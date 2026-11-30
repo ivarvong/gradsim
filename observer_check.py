@@ -6,12 +6,15 @@ The Moon's disc is found in the picture itself: two captures of the same frame, 
 differ only on its disc; the centroid of the pixels that differ is the drawn centre (unweighted: low in the sky the lower
 limb is much dimmer than the upper, and a weighted centroid would move up). At 99.7 % lit the lit
 area's centroid is 0.0007 degrees from the disc's centre (web/observer.js, Meeus ch. 48), far inside the tolerance."""
-import asyncio, base64, json, math, os, socket, subprocess, sys, time
+import asyncio, json, math, os, socket, subprocess, sys, time
 from playwright.async_api import async_playwright
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "web")
 TOL = 0.05   # degrees: the brief's tolerance for azimuth and apparent altitude
+PHONE = json.load(open(os.path.join(ROOT, "budgets.json")))["observerPhone"]
+IPHONE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+          "(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
 
 CENTROID = """async ([a, b]) => {
   const read = async (url) => { const img = new Image(); img.src = url; await img.decode();
@@ -58,12 +61,45 @@ async def moon_check(page, label, when, fov=2.0):
     assert abs(d_az) < TOL and abs(d_alt) < TOL, (label, d_az, d_alt)
     return d_az, d_alt
 
+HEAP_PROBE = """() => {
+  const u = performance.memory && performance.memory.usedJSHeapSize;
+  if (u > window.__heapPeak) window.__heapPeak = u;
+  const g = sim.inspect("terrain").airportGround;
+  const bytes = g.fields.reduce((n, f) => n + f.texels[0] * f.texels[1], 0);
+  return { heap: window.__heapPeak, device: sim.device(), tier: sim.tier(), gpu: g.gpuBytes, fields: g.fields, bytes };
+}"""
+
+async def phone_heap(browser, base, errors):
+    """The Manhattanhenge URL at an iPhone viewport: the retained heap and the pavement textures stay under budget."""
+    w, h = PHONE["viewport"]
+    page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=PHONE["deviceScaleFactor"],
+                                  user_agent=IPHONE, is_mobile=True, has_touch=True)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    await page.add_init_script("window.__heapPeak = 0; setInterval(() => { const u = performance.memory && performance.memory.usedJSHeapSize; if (u > window.__heapPeak) window.__heapPeak = u; }, 20);")
+    await page.goto(base + PHONE["path"].replace("/index.html", ""))
+    await page.wait_for_function("window.sim && window.sim.observer && performance.memory", timeout=180000)
+    await page.wait_for_timeout(3000)
+    got = await page.evaluate(HEAP_PROBE)
+    await page.close()
+    print(f"New York observer, iPhone viewport: device {got['device']}, tier {got['tier']}, "
+          f"JS heap {got['heap'] / 1e6:.0f} MB (limit {PHONE['jsHeapBytes'] / 1e6:.0f}), "
+          f"airport gpuBytes {got['gpu'] / 1e6:.1f} MB (limit {PHONE['airportGpuBytes'] / 1e6:.0f}), "
+          f"fields {got['fields']}")
+    assert got["device"] == "phone", got["device"]
+    assert got["tier"] in ("medium", "low"), got["tier"]
+    assert got["heap"] > 0 and got["heap"] <= PHONE["jsHeapBytes"], (got["heap"], PHONE["jsHeapBytes"])
+    assert len(got["fields"]) == 3 and got["bytes"] < 32 * 1048576, got["fields"]
+    for f in got["fields"]:
+        assert f["texels"][0] <= 8192 and f["texels"][1] <= 8192, f
+    assert got["gpu"] <= PHONE["airportGpuBytes"], (got["gpu"], PHONE["airportGpuBytes"])
+
 async def main():
     server, port = serve_web()
     errors = []
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+            browser = await p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--enable-precise-memory-info"])
             page = await browser.new_page(viewport={"width": 640, "height": 480}, device_scale_factor=1)
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -85,12 +121,14 @@ async def main():
             await page.goto(base + "?quality=low")
             await page.wait_for_function("window.sim && window.sim.core", timeout=180000)
             assert not await page.evaluate("!!sim.observer"), "the default page is the flight sim"
+            await page.close()
+            await phone_heap(browser, base, errors)
             await browser.close()
     finally:
         server.terminate()
     real = [e for e in errors if "GPU stall" not in e]
     assert not real, real
-    print("observer mode: Moon within 0.05 degrees of the ephemeris in both regions; mode and place switches without errors")
+    print("observer mode: Moon within 0.05 degrees of the ephemeris in both regions; the Manhattanhenge phone view is under its heap budget; mode and place switches without errors")
 
 def serve_web():
     """Serve the web directory from a separate process on a free port (as browser_check.py does)."""

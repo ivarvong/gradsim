@@ -15,9 +15,10 @@
 //     is the bilinear interpolation of the 1" heights (core/src/terrain.rs); the terrain pass draws two triangles per
 //     cell, which departs from the bilinear surface by up to a quarter of the cell's twist (h00 - h10 - h01 + h11,
 //     up to 5.7 m here). Each cell is cut into n x n sub-cells at the bilinear heights, n chosen so that the departure,
-//     |twist| / (4 n^2), stays under a tolerance.
+//     |twist| / (4 n^2), stays under a tolerance. The distance grid that selects those cells is at most WHEEL_GRID_MAX floats.
 //  3. `runwayPaint`: per runway, a texture in the runway frame (s along, c across) holding the paint's signed distance
-//     (for the near field) and its exact coverage (box-filtered, then mipmapped, for the far field).
+//     (for the near field) and its exact coverage (box-filtered, then mipmapped, for the far field). The runway's length
+//     chooses the texel, and the texel grows until the texture and the stacked atlas both fit in FIELD_MAX_TEXELS.
 import { gl3 } from "./render.js";
 
 /** The product's coordinates (integer offsets in `unit_deg`) to [lat, lon] pairs. */
@@ -155,8 +156,23 @@ export function runwayGroups(airports, frame) {
  * `reach` CHOSEN: 45 m, beyond the edge of a 150-ft runway's safety-area grading that an excursion would cross first.
  */
 export const WHEEL_REACH = 45;
-/** Floats in the wheel-cell distance grid. Above this, the outlines are solved one polygon at a time (one airport fits). */
-const WHEEL_GRID_MAX = 1500 * 1500;
+/**
+ * Floats in the wheel-cell distance grid. Outlines are solved one polygon at a time when the 5 m grid would exceed this
+ * (one airport fits). A single outline that still does not fit coarsens its texel (`wheelFieldGrid`).
+ */
+export const WHEEL_GRID_MAX = 1500 * 1500;
+
+/** The 5 m distance grid of `rings`, or a coarser texel when that grid would exceed WHEEL_GRID_MAX. */
+export function wheelFieldGrid(rings, reach = WHEEL_REACH) {
+  let texel = 5, grid = fieldGrid(rings, texel, reach + 40);
+  while (grid.w * grid.h > WHEEL_GRID_MAX) {
+    texel *= Math.max(grid.w / Math.sqrt(WHEEL_GRID_MAX), grid.h / Math.sqrt(WHEEL_GRID_MAX), 1.001) * 1.001;
+    if (texel > 1000) throw new Error(`wheel grid does not fit in ${WHEEL_GRID_MAX} at ${texel} m`);
+    grid = fieldGrid(rings, texel, reach + 40);
+  }
+  return grid;
+}
+
 export function wheelCells(tile, frame, outlineXZ, reach = WHEEL_REACH) {
   const R = tile.rows - 1, C = tile.cols - 1, cells = new Uint8Array(R * C);
   const rings = outlineXZ.flat();
@@ -173,7 +189,7 @@ export function wheelCells(tile, frame, outlineXZ, reach = WHEEL_REACH) {
   const corners = [latLonOf(frame, x0 - reach, z1 + reach), latLonOf(frame, x1 + reach, z0 - reach)];
   const i0 = Math.max(0, Math.floor((corners[0][0] - tile.south) / tile.step) - 1), i1 = Math.min(R - 1, Math.ceil((corners[1][0] - tile.south) / tile.step) + 1);
   const j0 = Math.max(0, Math.floor((corners[0][1] - tile.west) / tile.step) - 1), j1 = Math.min(C - 1, Math.ceil((corners[1][1] - tile.west) / tile.step) + 1);
-  const grid = fieldGrid(rings, 5, reach + 40);
+  const grid = wheelFieldGrid(rings, reach);
   const d = signedDistance(rings, grid, reach + 30);
   const at = (x, z) => {
     const c = Math.min(grid.w - 1, Math.max(0, Math.round((x - grid.x0) / grid.texel))), r = Math.min(grid.h - 1, Math.max(0, Math.round((z - grid.z0) / grid.texel)));
@@ -264,10 +280,31 @@ export function measureGap(tile, frame, mesh, per = 4) {
  * c from -W/2 - margin to W/2 + margin. Returns { w, h, s0, c0, ds, dc, bytes (RG interleaved) }.
  */
 export const PAINT_FIELD = { along: 0.5, across: 0.25, band: 1.0, margin: 2 };
-export function runwayPaint(markings, length, width, spec = PAINT_FIELD) {
-  const ds = spec.along, dc = spec.across, band = spec.band;
+
+/** Texel counts of one runway's paint at `spec`, before the texture limit. */
+export function paintGrid(length, width, spec = PAINT_FIELD) {
+  return {
+    w: Math.ceil((length + 2 * spec.margin) / spec.along) + 1,
+    h: Math.ceil((width + 2 * spec.margin) / spec.across) + 1,
+  };
+}
+
+/**
+ * One runway's paint. `maxTexels` caps both sides (the page passes the device's MAX_TEXTURE_SIZE when smaller):
+ * `along` and `across` grow from `spec` until the grid fits, so the bytes allocated are a texture the device can hold.
+ */
+export function runwayPaint(markings, length, width, spec = PAINT_FIELD, maxTexels = FIELD_MAX_TEXELS) {
+  let ds = spec.along, dc = spec.across;
+  let grid = paintGrid(length, width, { ...spec, along: ds, across: dc });
+  while (grid.w > maxTexels || grid.h > maxTexels) {
+    if (grid.w > maxTexels) ds *= (grid.w / maxTexels) * 1.001;
+    if (grid.h > maxTexels) dc *= (grid.h / maxTexels) * 1.001;
+    if (ds > 1000 || dc > 1000) throw new Error(`runway paint does not fit in ${maxTexels}`);
+    grid = paintGrid(length, width, { ...spec, along: ds, across: dc });
+  }
+  const band = spec.band;
   const s0 = -spec.margin, c0 = -width / 2 - spec.margin;
-  const w = Math.ceil((length + 2 * spec.margin) / ds) + 1, h = Math.ceil((width + 2 * spec.margin) / dc) + 1;
+  const { w, h } = grid;
   const dist = new Float32Array(w * h).fill(band), cover = new Float32Array(w * h);
   for (const m of markings) {
     const P = m.points;
@@ -306,6 +343,25 @@ export function runwayPaint(markings, length, width, spec = PAINT_FIELD) {
     bytes[2 * k + 1] = Math.round(255 * cover[k]);
   }
   return { w, h, s0, c0, ds, dc, band, bytes };
+}
+
+/**
+ * Paint for every runway, coarsened together so the atlas they stack into (each row `pad` texels below the last)
+ * fits in `maxTexels` on both sides. Each paint is also capped on its own (`runwayPaint`).
+ */
+export function runwayPaints(runways, spec = PAINT_FIELD, maxTexels = FIELD_MAX_TEXELS, pad = 8) {
+  if (!runways.length) return { paints: [], atlasW: 1, atlasH: 1 };
+  let along = spec.along, across = spec.across;
+  for (let n = 0; n < 12; n++) {
+    const s = { ...spec, along, across };
+    const paints = runways.map((r) => runwayPaint(r.markings, r.length, r.width, s, maxTexels));
+    const atlasW = Math.max(...paints.map((p) => p.w));
+    const atlasH = paints.reduce((sum, p) => sum + p.h + pad, 0);
+    if (atlasW <= maxTexels && atlasH <= maxTexels) return { paints, atlasW, atlasH };
+    if (atlasW > maxTexels) along *= (atlasW / maxTexels) * 1.001;
+    if (atlasH > maxTexels) across *= (atlasH / maxTexels) * 1.001;
+  }
+  throw new Error(`paint atlas does not fit in ${maxTexels}`);
 }
 
 // ---- Taxiway paint ([M] AC 150/5340-1M Change 1) --------------------------------------------------------
