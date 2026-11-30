@@ -11,7 +11,7 @@ import { PAVEMENT_GLSL, microTexture, ALBEDO } from "../gfx/pavement.js";
 const ALB_ASPHALT = ALBEDO.asphalt;
 import { GROUND_GLSL } from "./terrain.js";
 import { parseRunway, runwayMarkings } from "../aids.js";
-import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, groundMesh, runwayPaint, taxiwayLines, toneInto, WHEEL_REACH, PAVEMENT_FIELD, FIELD_MAX_TEXELS } from "../airport.js";
+import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, groundMesh, runwayPaints, taxiwayLines, toneInto, WHEEL_REACH, PAVEMENT_FIELD, PAINT_FIELD, FIELD_MAX_TEXELS } from "../airport.js";
 import { UNITS } from "../gfx/gl.js";
 
 const MAX_RUNWAYS = 2;
@@ -237,8 +237,9 @@ export function airportLayers({ gl, frame, tile, manifest, caps, product, base =
 
   // Runways, longest first (it owns an intersection), each with its paint laid out into one atlas.
   const raws = manifest.airports.flatMap((a) => a.runways).map((raw) => ({ raw, rw: parseRunway(raw) })).sort((a, b) => b.rw.length - a.rw.length).slice(0, MAX_RUNWAYS);
-  const paints = raws.map(({ rw }) => runwayPaint(runwayMarkings(rw), rw.length, rw.width));
-  const PAD = 8, atlasW = Math.max(...paints.map((p) => p.w)), atlasH = paints.reduce((n, p) => n + p.h + PAD, 0);
+  const PAD = 8;
+  const laid = runwayPaints(raws.map(({ rw }) => ({ markings: runwayMarkings(rw), length: rw.length, width: rw.width })), PAINT_FIELD, maxTex, PAD);
+  const paints = laid.paints, atlasW = laid.atlasW, atlasH = laid.atlasH;
   // RGBA: R the paint's distance field, G its coverage, B the runway's photographed tone (128 = its median), A unused.
   const atlas = new Uint8Array(atlasW * atlasH * 4);
   for (let k = 0; k < atlas.length; k += 4) { atlas[k] = 255; atlas[k + 2] = 128; atlas[k + 3] = 255; }

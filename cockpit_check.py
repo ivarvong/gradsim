@@ -127,7 +127,8 @@ async def main():
             assert len(sixteen) == 4 and [u["colour"] for u in sixteen] == ["red", "red", "white", "white"], (name, sixteen)
             gaps = [math.hypot(a["x"] - b["x"], a["y"] - b["y"]) for a, b in zip(sixteen, sixteen[1:])]
             assert min(gaps) >= 7.99, (name, gaps)
-            await page.screenshot(path=os.path.join(SHOTS, f"{name}-final.png"))
+            # A software frame at 3x can take longer than the page's other timeouts before the compositor will be captured.
+            await page.screenshot(path=os.path.join(SHOTS, f"{name}-final.png"), timeout=300000, animations="disabled")
             await page.evaluate("sim.scene(false)")
             # Cost: what the panel redraws in normal flight, then forced full redraws, on this machine's CPU.
             await page.evaluate("sim.pause(false); sim.resetStats()")
@@ -155,12 +156,12 @@ async def main():
                 check_geometry("portrait cockpit", g2, True)
                 await page.evaluate("sim.pause(true); sim.scene(true); sim.setTime('2026-11-27T16:42:00Z')")
                 await page.wait_for_timeout(1500)
-                await page.screenshot(path=os.path.join(SHOTS, "phone-portrait-cockpit.png"))
+                await page.screenshot(path=os.path.join(SHOTS, "phone-portrait-cockpit.png"), timeout=300000, animations="disabled")
                 await page.evaluate("sim.scene(false); sim.pause(false); sim.camera({mode: 'eye'})")
                 # Night, and an orientation change without a reload.
                 await page.evaluate("sim.pause(true); sim.scene(true); sim.shiftHours(9)")
                 await page.wait_for_timeout(1500)
-                await page.screenshot(path=os.path.join(SHOTS, "phone-portrait-night.png"))
+                await page.screenshot(path=os.path.join(SHOTS, "phone-portrait-night.png"), timeout=300000, animations="disabled")
                 await page.evaluate("sim.shiftHours(0); sim.scene(false)")
                 await page.set_viewport_size({"width": 852, "height": 393})
                 await page.wait_for_timeout(600)
@@ -170,7 +171,7 @@ async def main():
                 check_geometry("portrait turned to landscape", turned, False)
                 await page.evaluate("sim.menu(true)")
                 await page.wait_for_timeout(300)
-                await page.screenshot(path=os.path.join(SHOTS, "phone-landscape-menu.png"))
+                await page.screenshot(path=os.path.join(SHOTS, "phone-landscape-menu.png"), timeout=300000, animations="disabled")
                 # The menu's controls reach everything the old bar had, and each is a full-size target.
                 menu = json.loads(await page.evaluate("""JSON.stringify([...document.querySelectorAll('#menu button')].map((b) => [b.id, b.getBoundingClientRect().height]))"""))
                 ids = {m[0] for m in menu}

@@ -122,8 +122,11 @@ Physics:
     (owner's call).
 15. SR-71 misses: unstart lateral response a third of the YF-12's, hot-day fuel flow, approach alpha, transonic
     acceleration, c.g. after tanking.
-16. Native replay of the SR-71 browser flight prints `WrongTerrain` (echoed, not asserted): probably the replay is
-    given only the region tile. Unconfirmed.
+16. Fixed 2026-11-30: the SR-71 browser log names the layered chain (the region tile and CONUS `conus-180s`,
+    fingerprint `bb41d5327b8db3f3`). `check.sh` handed the replay only `web/world/*.simtile.bin`, so it printed
+    `WrongTerrain` and was not asserted. It now passes both tiles. In `./check.sh --browser` on 30 November the
+    take-off reached tick 4803 fingerprint `d78fb57039b2bd78` and the cruise tick 4841 fingerprint `6265b0ea48ae6528`;
+    both MATCH.
 
 Process:
 17. Fixed 2026-11-29 (branch `gate-fixes`): the gate's "the reservoir should be water-coloured" failure was a check
@@ -161,9 +164,16 @@ Process:
     New York's airports are JFK, LGA and TEB, about 26 km across: 26,778 x 26,277 texels, a Float32 of 2.8 GB while
     the bytes were encoded and 671 MB retained, on every tier including `quality=low`. The skyline of that camera is
     28 cells and 6.4 MB. A field is now one airport, and it cannot exceed the texture limit (`FIELD_MAX_TEXELS`, or
-    the device's `MAX_TEXTURE_SIZE` when smaller). Measured after the split: three fields, 28.4 MB; JS heap 159 MB
-    (phone, medium) and 231 MB (`quality=low`). `test/airport.test.mjs` holds the bound. Not run on an iPhone.
-    Not deployed.
+    the device's `MAX_TEXTURE_SIZE` when smaller). The wheel-cell distance grid is capped at 1500² floats, and runway
+    paint coarsens until the texture and the stacked atlas fit: JFK 13R/31L at 0.5 m is 8,855 texels, over 8192.
+    Baked grids (terrain, land cover, city heights 1681, water mask 1024) are under the WebGL2 minimum of 4096.
+    Measured after the split: three fields, 28.4 MB; JS heap 159 MB (phone, medium) and 231 MB (`quality=low`)
+    in the earlier headless Chromium. A Playwright probe of the same URL peaked at 405 MB and held 229 MB, with
+    `gpuBytes` 44.1 MB and a paint atlas of 8184 x 538. Inside `./check.sh --browser` the phone check recorded a
+    peak of 401 MB and the same 44.1 MB, under `budgets.json` `observerPhone` (512 MiB and 64 MiB). Flight budgets
+    passed, and the cockpit captures needed a 300 s timeout because one software screenshot took 142 s. The
+    text-pack half of that run was still going when this branch was cut, so it is not claimed. `test/airport.test.mjs`
+    holds the bounds. Not run on an iPhone. Not deployed.
 
 ## 7. What was learned
 

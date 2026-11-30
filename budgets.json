@@ -87,5 +87,13 @@
    "aircraftTriangles": 25924,
    "aircraftDrawCalls": 2
   }
+ },
+ "observerPhone": {
+  "about": "Manhattanhenge observer URL at an iPhone viewport, enforced by observer_check.py. jsHeapBytes is the peak performance.memory.usedJSHeapSize sampled every 20 ms from navigation until 3 s after sim.observer (--enable-precise-memory-info). airportGpuBytes is sim.inspect('terrain').airportGround.gpuBytes. Before the split the retained heap was about 913 MB and one pavement texture was 719 MB. After it, on this Playwright Chromium: peak 405 MB, 229 MB still in use, gpuBytes 44.1 MB, three 1 m fields, paint atlas 8184 x 538. The limits sit above that peak and below the failure.",
+  "path": "/index.html?mode=observe&place=nyc&lat=40.7490&lon=-73.9702&h=12&ref=ground&bearing=299&el=0.8&fov=10&t=2027-07-13T00:20:00Z&rate=0&vis=150",
+  "viewport": [393, 852],
+  "deviceScaleFactor": 3,
+  "jsHeapBytes": 536870912,
+  "airportGpuBytes": 67108864
  }
 }

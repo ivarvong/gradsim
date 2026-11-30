@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { localFrame, parseTile, runwayEnd } from "../web/world.js";
 import { parseRunway, runwayMarkings } from "../web/aids.js";
-import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, groundMesh, measureGap, runwayPaint, taxiwayLines, inside, signedDistance, fieldGrid, subdivisions, PAVEMENT_FIELD, FIELD_MAX_TEXELS } from "../web/airport.js";
+import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, wheelFieldGrid, groundMesh, measureGap, runwayPaint, runwayPaints, paintGrid, taxiwayLines, inside, signedDistance, fieldGrid, subdivisions, PAVEMENT_FIELD, PAINT_FIELD, FIELD_MAX_TEXELS, WHEEL_GRID_MAX, WHEEL_REACH } from "../web/airport.js";
 
 const dir = new URL("../web/world/", import.meta.url);
 const world = JSON.parse(readFileSync(new URL("world.json", dir), "utf8"));
@@ -122,4 +122,40 @@ test("New York's three airports are three pavement fields, each at 1 m and toget
   // One grid over every runway is the empty city between JFK, LGA and TEB: the allocation that killed the phone.
   const union = fieldGrid(groups.flat(2), 1, PAVEMENT_FIELD.margin);
   assert.ok(union.w * union.h > 100_000_000, `${union.w}x${union.h} = ${union.w * union.h}`);
+  // Each airport's wheel-cell grid still fits at 5 m, so the page does not coarsen it.
+  for (const g of groups) {
+    const cells = fieldGrid(g.flat(), 5, WHEEL_REACH + 40);
+    assert.equal(cells.texel, 5);
+    assert.ok(cells.w * cells.h <= WHEEL_GRID_MAX, `${cells.w}x${cells.h}`);
+  }
+});
+
+test("a wheel distance grid stays inside its float cap when one outline spans the city", () => {
+  const city = [[[0, 0], [40000, 0], [40000, 40000], [0, 40000]]];
+  const open = fieldGrid(city, 5, WHEEL_REACH + 40);
+  assert.ok(open.w * open.h > WHEEL_GRID_MAX, `${open.w}x${open.h}`);
+  const fit = wheelFieldGrid(city);
+  assert.ok(fit.w * fit.h <= WHEEL_GRID_MAX, `${fit.w}x${fit.h} at ${fit.texel} m`);
+  assert.ok(fit.texel > 5);
+});
+
+test("runway paint and the stacked atlas fit in the texture limit", () => {
+  const open = paintGrid(20000, 45);
+  assert.ok(open.w > FIELD_MAX_TEXELS, open.w);
+  const capped = runwayPaint([], 20000, 45, PAINT_FIELD, 4096);
+  assert.ok(capped.w <= 4096 && capped.h <= 4096, `${capped.w}x${capped.h}`);
+  assert.equal(capped.bytes.length, capped.w * capped.h * 2);
+  assert.ok(capped.ds > PAINT_FIELD.along);
+  // New York's longest runway (JFK 13R/31L, 14,511 ft) is wider than 8192 at 0.5 m. The two longest share one atlas.
+  const nyc = JSON.parse(readFileSync(new URL("nyc/world.json", dir), "utf8"));
+  const longest = nyc.airports.flatMap((a) => a.runways).map(parseRunway).sort((a, b) => b.length - a.length).slice(0, 2);
+  assert.ok(paintGrid(longest[0].length, longest[0].width).w > FIELD_MAX_TEXELS);
+  const laid = runwayPaints(longest.map((rw) => ({ markings: [], length: rw.length, width: rw.width })));
+  assert.ok(laid.atlasW <= FIELD_MAX_TEXELS && laid.atlasH <= FIELD_MAX_TEXELS, `${laid.atlasW}x${laid.atlasH}`);
+  assert.ok(laid.paints.every((p) => p.w <= FIELD_MAX_TEXELS && p.h <= FIELD_MAX_TEXELS && p.bytes.length === p.w * p.h * 2));
+  // Two runways too wide to stack: the shared across-texel grows until the atlas height fits.
+  const wide = [{ markings: [], length: 100, width: 4000 }, { markings: [], length: 100, width: 4000 }];
+  const stacked = runwayPaints(wide, PAINT_FIELD, 512);
+  assert.ok(stacked.atlasW <= 512 && stacked.atlasH <= 512, `${stacked.atlasW}x${stacked.atlasH}`);
+  assert.ok(paintGrid(100, 4000).h > 512);
 });

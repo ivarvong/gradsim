@@ -48,8 +48,10 @@ if [ "${1:-}" = "--browser" ]; then
   echo "native x86-64 replay of the browser flight flown by the Tape autopilot: $(core/target/release/replay out/autopilot-browser.simlog web/world/*.simtile.bin)"
   echo "== the SR-71A in the page (?vehicle=sr71): take-off and Mach 3 with its Tape SAS and autopilot, replay natively"
   python3 -I sr71_browser_check.py
-  echo "native x86-64 replay of the browser SR-71 take-off: $(core/target/release/replay out/sr71-browser.simlog web/world/*.simtile.bin)"
-  echo "native x86-64 replay of the browser SR-71 cruise: $(core/target/release/replay out/sr71-browser-cruise.simlog web/world/*.simtile.bin)"
+  # The page flies the SR-71 on the layered chain (the region tile and the CONUS coarse tile). Both have to be handed to the replay.
+  sr71_tiles=(web/world/*.simtile.bin web/world/conus/conus-180s-*.simtile.bin)
+  echo "native x86-64 replay of the browser SR-71 take-off: $(core/target/release/replay out/sr71-browser.simlog "${sr71_tiles[@]}")"
+  echo "native x86-64 replay of the browser SR-71 cruise: $(core/target/release/replay out/sr71-browser-cruise.simlog "${sr71_tiles[@]}")"
   echo "== the cockpit at phone and desktop sizes"
   python3 -I cockpit_check.py
   echo "== budgets: work counted per quality tier (budgets.json)"
