@@ -18,6 +18,7 @@ import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY } from "./camera.js";
 import { buildUrl } from "./scene.js";
+import { shape, keyAxis, readDevice, primaryDevice, deviceActive } from "./stick.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
 const START = { airport: "HPN", runway: "16" };
@@ -42,6 +43,9 @@ const canvas = document.getElementById("c");
 let ctx = null;
 const $ = (id) => document.getElementById(id);
 const showMsg = (t) => { $("msg").textContent = t; $("msg").style.display = t ? "block" : "none"; };
+addEventListener("gamepadconnected", (e) => {
+  showMsg((e.gamepad.mapping === "standard" ? "Gamepad" : "HOTAS") + " connected. The bindings are in the menu.");
+});
 
 // ---- Input: produces analogue control positions, nothing else --------------
 const keys = new Set();
@@ -52,8 +56,8 @@ const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 const head = { id: null, x: 0, y: 0, lastTap: 0, held: false };
 const lever = { id: null };
 let brakeHeld = false;
-const expo = (x) => x * (0.45 + 0.55 * x * x);
 const nudgeTrim = (d) => { input.trim = Math.max(-1, Math.min(1, input.trim + d)); };
+let padHeld = {};
 // The Cessna's cockpit controls beyond stick, rudder, throttle and trim (schema 7 controls, by name): the flap lever's
 // detent (0..3 for 0, 10, 20, 30 degrees), mixture (1 full rich .. 0 idle cut-off), carburettor heat, the magneto
 // switch and the fuel selector (named positions from the schema), the starter held, differential toe brakes.
@@ -360,15 +364,32 @@ $("logcopy").addEventListener("click", async () => {
 
 function readInput(dt, onGround) {
   const ramp = (cur, target) => cur + Math.max(-dt * 2.5, Math.min(dt * 2.5, target - cur));
-  const axis = (pos, neg) => (keys.has(pos) ? 1 : 0) - (keys.has(neg) ? 1 : 0);
-  if (stick.id !== null) { input.pitch = expo(stick.y); input.roll = expo(stick.x); }
-  else { input.pitch = ramp(input.pitch, axis("ArrowDown", "ArrowUp") * 0.45); input.roll = ramp(input.roll, axis("ArrowRight", "ArrowLeft") * 0.8); }
-  input.rudder = ramp(input.rudder, axis("KeyD", "KeyA"));
-  if (keys.has("KeyW")) input.throttle = Math.min(1, input.throttle + dt * 0.6);
-  if (keys.has("KeyS")) input.throttle = Math.max(0, input.throttle - dt * 0.6);
+  const held = (code) => keys.has(code);
+  let pads = [];
+  try { pads = navigator.getGamepads?.() ?? []; } catch { pads = []; }
+  const sample = readDevice(primaryDevice(() => pads), padHeld);
+  if (sample) padHeld = sample.held;
+  if (deviceActive(sample)) {
+    input.pitch = sample.pitch; input.roll = sample.roll; input.rudder = sample.rudder;
+    if (sample.throttle != null) input.throttle = sample.throttle;
+    else if (sample.throttleRate) input.throttle = Math.min(1, Math.max(0, input.throttle + dt * 0.6 * sample.throttleRate));
+    if (sample.trimStep) nudgeTrim(sample.trimStep);
+  } else if (stick.id !== null) {
+    input.pitch = shape(stick.y); input.roll = shape(stick.x);
+    input.rudder = ramp(input.rudder, shape(keyAxis(held, "KeyD", "KeyA")));
+  } else {
+    // The keys go to the stop. Pull is positive (ArrowDown). The stick moves at a limited rate, so a tap is not a full throw.
+    input.pitch = ramp(input.pitch, shape(keyAxis(held, "ArrowDown", "ArrowUp")));
+    input.roll = ramp(input.roll, shape(keyAxis(held, "ArrowRight", "ArrowLeft")));
+    input.rudder = ramp(input.rudder, shape(keyAxis(held, "KeyD", "KeyA")));
+  }
+  if (!deviceActive(sample)) {
+    if (keys.has("KeyW")) input.throttle = Math.min(1, input.throttle + dt * 0.6);
+    if (keys.has("KeyS")) input.throttle = Math.max(0, input.throttle - dt * 0.6);
+  }
   input.brake = brakeHeld || keys.has("KeyB") ? 1 : 0;
-  // Auto-rudder: the stick steers the nosewheel on the ground and coordinates turns in the air.
-  const yaw = input.rudder + input.roll * (onGround ? 1 : 0.5);
+  // Auto-rudder, unless the pilot is already on the pedals: the stick steers the nosewheel on the ground and coordinates turns in the air.
+  const yaw = input.rudder + (Math.abs(input.rudder) > 0.05 ? 0 : input.roll * (onGround ? 1 : 0.5));
   const legacy = [input.pitch, input.roll, yaw, input.trim, input.throttle, input.brake];
   if (sr71) return legacy;
   // The Cessna: mixture held with Z (richer) and X (leaner); the starter while E is held (or the menu's two seconds);
