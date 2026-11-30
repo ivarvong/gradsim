@@ -4,7 +4,7 @@
 
 /** The camera modes, in the order the key and the menu cycle through them: the pilot's seat with the airframe around it,
  * outside behind the aircraft, and the pilot's eye with no airframe drawn (an unobstructed view). */
-export const VIEWS = ["cockpit", "chase", "eye"];
+export const VIEWS = ["cockpit", "chase", "tower", "eye"];
 
 /**
  * The view a layout starts in, until the pilot picks one. Portrait (a phone held upright): "eye", the outside view to
@@ -25,6 +25,33 @@ export const SILL_TAN = (EYE_BODY[2] - -0.14) / (EYE_BODY[0] - 1.0);
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a) => { const k = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / k, a[1] / k, a[2] / k]; };
 
+/**
+ * Where a tower camera stands the moment the pilot selects it: 180 m out to the aircraft's right and 18 m above
+ * the centre of gravity, in scene NED. The caller stores this and passes it back as `view.towerEye`, so the tower
+ * stays put while the airplane moves. CHOSEN (a light-aircraft pattern, close enough to read the attitude).
+ */
+export function placeTower(body, eyeBody = EYE_BODY) {
+  const cg = centreOfGravity(body, eyeBody);
+  let right = [body.right[0], body.right[1], 0];
+  if (Math.hypot(right[0], right[1]) < 1e-3) right = [1, 0, 0];
+  right = unit(right);
+  return [cg[0] + right[0] * 180, cg[1] + right[1] * 180, cg[2] - 18];
+}
+
+/** Eye at `eye`, looking at `target`, then yawed about world-down and pitched. Writes `out`. */
+function lookAt(eye, target, yaw, pitch, out) {
+  const to = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const yawed = [to[0] * c - to[1] * s, to[0] * s + to[1] * c, to[2]];
+  const horiz = Math.hypot(yawed[0], yawed[1]) || 1;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const fwd = unit([yawed[0] * cp, yawed[1] * cp, yawed[2] * cp - horiz * sp]);
+  const r = unit(cross([0, 0, 1], fwd));
+  const down = cross(fwd, r);
+  out.eye.set(eye); out.fwd.set(fwd); out.right.set(r); out.down.set(down);
+  return out;
+}
+
 /** The centre of gravity in the scene's NED frame from a body camera (the eye and the body axes); `eyeBody` the eye's
  * offset from it in body axes (the Cessna's by default; SR71_EYE_BODY below has the SR-71's). */
 export function centreOfGravity(body, eyeBody = EYE_BODY) {
@@ -37,10 +64,17 @@ export function centreOfGravity(body, eyeBody = EYE_BODY) {
  * The view camera for `view` = { mode, yaw, pitch, distance, height } (radians, metres) from the body camera `body`.
  * cockpit: the pilot's eye, turned by yaw (right positive) about the body's down axis and pitch (up positive).
  * chase: behind the aircraft along its heading (not its roll or pitch, as a chase aircraft would fly), `distance`
- * back and `height` up, turned about the vertical by yaw, looking at the centre of gravity. Writes into `out`.
+ * back and `height` up, turned about the vertical by yaw, looking at the centre of gravity.
+ * tower: a fixed eye (`view.towerEye`, scene NED, from `placeTower` once) that looks at the centre of gravity.
+ * Writes into `out`.
  */
 export function viewCamera(body, view, out) {
   const mode = view?.mode ?? "cockpit", yaw = view?.yaw ?? 0, pitch = view?.pitch ?? 0;
+  if (mode === "tower") {
+    const cg = centreOfGravity(body, view?.eyeBody);
+    const eye = view?.towerEye ?? placeTower(body, view?.eyeBody);
+    return lookAt(eye, [cg[0], cg[1], cg[2] - 0.6], yaw, pitch, out);
+  }
   if (mode === "chase") {
     const cg = centreOfGravity(body, view?.eyeBody);
     // The heading in the horizontal plane (NED: z down), from the body's forward axis, or its down axis when vertical.
@@ -100,7 +134,7 @@ export function recentre(view, rest, dt) {
 
 /** Whether a press at screen y starts a look-around rather than the stick: in the cockpit and chase views, above the
  * boresight's band (the upper part of the screen, where the stick is not used in practice). */
-export const looksAround = (mode, y, cy) => (mode === "cockpit" || mode === "chase") && y < cy - 60;
+export const looksAround = (mode, y, cy) => (mode === "cockpit" || mode === "chase" || mode === "tower") && y < cy - 60;
 
 // ==== Which airframe, and how it is framed ====================================
 // Which airframe is drawn, and how each is framed. Pure; tested.

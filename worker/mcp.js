@@ -18,7 +18,7 @@ const TOOLS = [
         kind: { type: "string", enum: ["home", "flight", "observe", "orbit"] },
         place: { type: "string" }, preset: { type: "string" }, vehicle: { type: "string" },
         start: { type: "string", enum: ["runway", "final"] },
-        view: { type: "string", enum: ["cockpit", "chase", "eye"] },
+        view: { type: "string", enum: ["cockpit", "chase", "tower", "eye"] },
         lat: { type: "number" }, lon: { type: "number" }, h: { type: "number" },
         ref: { type: "string", enum: ["ellipsoid", "ground", "msl"] },
         bearing: { type: "number" }, el: { type: "number" }, fov: { type: "number" }, vis: { type: "number" },

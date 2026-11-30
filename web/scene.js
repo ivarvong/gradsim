@@ -249,7 +249,7 @@ function parseFlight(q, tools, catalog) {
   const start = q.get("start") ?? "runway";
   if (start !== "runway" && start !== "final") return fail("bad-parameter", "start must be runway or final.");
   const view = q.get("view");
-  if (view !== null && !["cockpit", "chase", "eye"].includes(view)) return fail("bad-parameter", "view must be cockpit, chase or eye.");
+  if (view !== null && !["cockpit", "chase", "tower", "eye"].includes(view)) return fail("bad-parameter", "view must be cockpit, chase, tower or eye.");
   let time = null;
   if (q.has("t")) {
     time = instant(q.get("t"), catalog);
