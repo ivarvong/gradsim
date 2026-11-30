@@ -334,19 +334,19 @@ export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryS
   }
   // The tile-wide buildings (bake/wide.py), when baked: they replace the lidar window's own building mesh.
   const wide = { entry: manifest.buildings ?? null, layer: null, error: null };
-  if (wide.entry && later) {
-    later("buildings").then(async (buf) => {
-      wide.layer = createBuildings(gl, frame, place, await parseBuildings(buf), imageryScale);
-    }).catch((err) => { wide.error = String(err); console.error(err); });
-  }
   // The tile-wide canopy (bake/wide.py): trees DERIVED from it stand beyond the lidar window, generated per 1 km cell
   // as the eye comes within the impostor distance (and dropped again far behind).
   const canopy = { entry: manifest.canopy ?? null, grid: null, error: null, cells: new Map(), radiusAt: null, generated: 0 };
-  if (canopy.entry && later) {
-    later("canopy").then(async (buf) => { canopy.grid = await parseCanopy(buf); canopy.shell = createCanopyShell(gl, canopy.grid, place); }).catch((err) => { canopy.error = String(err); console.error(err); });
-  }
-  if (entry && later) {
-    later("objects").then(async (buf) => {
+  // Fetched on the first frame that needs them, so their parse does not sit in front of the sky and the terrain.
+  let laterStarted = false;
+  function startLater() {
+    if (laterStarted || !later) return;
+    laterStarted = true;
+    if (wide.entry) later("buildings").then(async (buf) => {
+      wide.layer = createBuildings(gl, frame, place, await parseBuildings(buf), imageryScale);
+    }).catch((err) => { wide.error = String(err); console.error(err); });
+    if (canopy.entry) later("canopy").then(async (buf) => { canopy.grid = await parseCanopy(buf); canopy.shell = createCanopyShell(gl, canopy.grid, place); }).catch((err) => { canopy.error = String(err); console.error(err); });
+    if (entry) later("objects").then(async (buf) => {
       const { parseObjects } = await import("../surroundings.js");
       build(parseObjects(buf));
     }).catch((err) => { state.error = String(err); console.error(err); });
@@ -586,6 +586,7 @@ export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryS
     },
     /** Before the shadows and the scene: the atlas for the season and tier, and the near list. */
     prepare(f) {
+      startLater();
       state.shadowCalls = 0; state.lastF = f;
       if (!state.loaded) return;
       const lod = lodOf(f);

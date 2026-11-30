@@ -872,7 +872,8 @@ lists what it has, and every layer draws what its manifest lists and nothing oth
 airport surfaces, trees or lidar objects; Westchester has no far field, skyline or city heights. Products shared by
 both (the DE440 blocks and the star catalogue) are kept once, in `web/world/`, and referenced as `../`. With no place in
 the URL, nothing changes for Westchester: `regions.json` is fetched 1.5 s after the first frame, for the menu's new "Look
-(observer mode)" list, so **the first-frame download is the same as before** (the observer module is not loaded).
+(observer mode)" list. The flight stack is `web/flight-page.js`, loaded only for a flight, so an observer URL does not
+download it and the observer module is not loaded for the default page.
 
 | Region | Bounds | Modes | Products |
 |---|---|---|---|
@@ -884,8 +885,9 @@ manifest carries NASR's JFK, LGA and TEB, but no aircraft start is defined there
 
 ### Observer mode
 
-`web/observer-page.js` (the page hands over to it when the URL names a place, a preset or `mode=observe`; the core is
-not loaded: physics, replay and both fingerprints are untouched), `web/observer.js` (pure, `test/observer.test.mjs`).
+`web/observer-page.js` (`index.html` loads it, and not the flight page, when the URL names a place, a preset or
+`mode=observe`; the core is not loaded: physics, replay and both fingerprints are untouched), `web/observer.js`
+(pure, `test/observer.test.mjs`).
 
 - **Eye**: latitude, longitude, height above the ellipsoid, sea level or the ground. The scene is anchored on the ground
   under the eye, so its tangent plane is the eye's horizontal (camera-relative: positions stay small near the eye).
@@ -894,10 +896,13 @@ not loaded: physics, replay and both fingerprints are untouched), `web/observer.
   arrows, +/-. Near plane 20 m, far plane 170 km (24-bit depth: 0.4 m of depth resolution at 5 km, 58 m at 70 km, where
   only water and far terrain are).
 - **Clock**: an instant, "Now" (real time) or time-lapse at -600, -60, -10, -1, 0, 1, 10, 60, 600x; a scrubber of three
-  hours either side of the start; Space pauses, [ ] slower and faster.
-- **Readout** (top): local time and UTC; bearing, elevation, field of view, rate; Sun and Moon azimuth and apparent
-  altitude (true altitude beside it) and the Moon's illuminated fraction; with `?fps=1` the frame-time line (tier, median,
-  p95, p99, scene size, governor). Quality tiers, the governor and the menu (scenes, places, graphics, layers) as in flight.
+  hours either side of the start, clipped to the baked ephemeris (16 Oct 2026 00:00 UTC through 5 Jan 2028 00:00 UTC).
+  An instant outside that span is not representable: the clock, the scrubber and the flight Time button stop at the
+  nearest endpoint, and a URL that asks for one says so. Space pauses, [ ] slower and faster.
+- **Readout** (top): the local time in large type, then the zone, the date and UTC; Sun and Moon azimuth and apparent
+  altitude, and the Moon's illuminated fraction; bearing, elevation, field of view and visibility. With `?fps=1` the
+  frame-time line (tier, median, p95, p99, scene size, governor). Quality tiers, the governor and the menu (scenes,
+  places, graphics, layers) as in flight.
   No 2D instruments.
 - Clouds are off by default (`clouds=1` turns them on): they are procedural, not weather, and would hide the event.
 - **Visibility** (`vis=`, km, or a preset's `visibility`): the haze the sky's tables are built for (Koschmieder; default

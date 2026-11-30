@@ -188,6 +188,7 @@ export async function runLauncher({ catalog }) {
     if (e.key === "ArrowLeft" || e.key === "ArrowUp") { links[Math.max(0, i < 0 ? 0 : i - 1)]?.focus(); e.preventDefault(); }
   });
   window.sim = { launcher: true, catalog: () => catalog };
+  window.gradsimBoot?.frame();
 }
 
 export function showRejection(error) {
@@ -209,4 +210,5 @@ export function showRejection(error) {
   root.append(h, p, row);
   document.body.append(root);
   window.sim = { launcher: true, error: error.code };
+  window.gradsimBoot?.frame();
 }

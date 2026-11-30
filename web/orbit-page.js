@@ -62,6 +62,7 @@ function program(gl) {
 }
 
 export async function runOrbit({ scene, sceneCanvas, touch }) {
+  window.gradsimBoot?.mark("modules");
   for (const id of ["quick", "topright", "thumbs", "trims", "menu", "inst", "systems", "brief", "cockpit"]) {
     const el = document.getElementById(id); if (el) el.style.display = "none";
   }
@@ -237,10 +238,12 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
     const c = state.pos;
     drawArrays(0, new Float32Array([c[0] / 1000, c[2] / 1000, c[1] / 1000]), [0.96, 0.97, 1, 1], 8, gl.POINTS);
   }
+  let drew = false;
   function frame() {
     if (!paused) { if (phase === "replay") stepReplay(); else stepLive(); }
     paintHud();
     draw();
+    if (!drew) { drew = true; window.gradsimBoot?.frame(); }
     requestAnimationFrame(frame);
   }
   paintHud();
