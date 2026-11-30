@@ -5,11 +5,12 @@
 // scene frame (x east, y up, z south, metres; render.js) or in the terrain tile's grid (i rows north, j columns east).
 //
 // Three products for the renderer:
-//  1. `pavementField`: the signed distance to the paved outline (negative on pavement) on a regular grid of the scene's
-//     x and z, so the ground shader draws the pavement's edge crisply at any distance: a distance field magnifies
-//     without blurring straight edges (bilinear interpolation reproduces a linear field exactly) and its screen
-//     derivative gives an anisotropic, analytic antialiasing width (Green 2007, "Improved alpha-tested magnification
-//     for vector textures and special effects", SIGGRAPH course notes).
+//  1. `pavementField`: the signed distance to one airport's paved outline (negative on pavement) on a regular grid of
+//     the scene's x and z, so the ground shader draws the pavement's edge crisply at any distance: a distance field
+//     magnifies without blurring straight edges (bilinear interpolation reproduces a linear field exactly) and its
+//     screen derivative gives an anisotropic, analytic antialiasing width (Green 2007, "Improved alpha-tested
+//     magnification for vector textures and special effects", SIGGRAPH course notes). One field is one airport: a grid
+//     over every airport in a region is the empty ground between them. The grid is at most FIELD_MAX_TEXELS on a side.
 //  2. `groundMesh`: the terrain cells within reach of the wheels, drawn on the physics surface itself. The core's ground
 //     is the bilinear interpolation of the 1" heights (core/src/terrain.rs); the terrain pass draws two triangles per
 //     cell, which departs from the bilinear surface by up to a quarter of the cell's twist (h00 - h10 - h01 + h11,
@@ -104,12 +105,45 @@ export function encodeField(d, band) {
   return out;
 }
 
-/** The pavement's signed distance field: the grid, its bytes and the encoding's band (see `encodeField`). */
+/**
+ * The pavement's signed distance field: the grid, its bytes and the encoding's band (see `encodeField`).
+ * `texel` is metres (1: a curved taxiway's edge stays within a metre). A field is one airport's outline.
+ */
 export const PAVEMENT_FIELD = { texel: 1.0, band: 8, margin: 40 };
-export function pavementField(outlineXZ, spec = PAVEMENT_FIELD) {
+/**
+ * The most texels on a side a field may have. The page passes the device's MAX_TEXTURE_SIZE when that is smaller
+ * (layers/airport.js). The texel grows from `PAVEMENT_FIELD.texel` until both sides fit, so the bytes allocated are
+ * the bytes of a texture the device can hold.
+ */
+export const FIELD_MAX_TEXELS = 8192;
+
+/** Texel size at which `rings` fits in `maxTexels`, or `spec.texel` when it already does. */
+function texelThatFits(rings, spec, maxTexels) {
+  let texel = spec.texel, grid = fieldGrid(rings, texel, spec.margin);
+  while (grid.w > maxTexels || grid.h > maxTexels) {
+    texel *= Math.max(grid.w / maxTexels, grid.h / maxTexels) * 1.001;
+    if (texel > 1000) throw new Error(`pavement field does not fit in ${maxTexels} at ${texel} m`);
+    grid = fieldGrid(rings, texel, spec.margin);
+  }
+  return grid;
+}
+
+export function pavementField(outlineXZ, spec = PAVEMENT_FIELD, maxTexels = FIELD_MAX_TEXELS) {
   const rings = outlineXZ.flat();
-  const grid = fieldGrid(rings, spec.texel, spec.margin);
+  const grid = texelThatFits(rings, spec, maxTexels);
   return { grid, band: spec.band, bytes: encodeField(signedDistance(rings, grid, spec.band), spec.band) };
+}
+
+/**
+ * One group of polygons per airport: each runway as its NASR rectangle (no airport-mapping product).
+ * The renderer builds one pavement field per group (web/layers/airport.js).
+ */
+export function runwayGroups(airports, frame) {
+  return airports.map((a) => a.runways.map((rw) => {
+    const [A, B] = rw.ends.map((e) => sceneXZ(frame, [e.lat, e.lon]));
+    const L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, u = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], h = rw.width_ft * 0.3048 / 2, n = [-u[1] * h, u[0] * h];
+    return [[[A[0] - n[0], A[1] - n[1]], [B[0] - n[0], B[1] - n[1]], [B[0] + n[0], B[1] + n[1]], [A[0] + n[0], A[1] + n[1]]]];
+  }));
 }
 
 // ---- The ground the wheels touch -----------------------------------------------------------------------
@@ -121,9 +155,19 @@ export function pavementField(outlineXZ, spec = PAVEMENT_FIELD) {
  * `reach` CHOSEN: 45 m, beyond the edge of a 150-ft runway's safety-area grading that an excursion would cross first.
  */
 export const WHEEL_REACH = 45;
+/** Floats in the wheel-cell distance grid. Above this, the outlines are solved one polygon at a time (one airport fits). */
+const WHEEL_GRID_MAX = 1500 * 1500;
 export function wheelCells(tile, frame, outlineXZ, reach = WHEEL_REACH) {
   const R = tile.rows - 1, C = tile.cols - 1, cells = new Uint8Array(R * C);
   const rings = outlineXZ.flat();
+  const preview = fieldGrid(rings, 5, reach + 40);
+  if (outlineXZ.length > 1 && preview.w * preview.h > WHEEL_GRID_MAX) {
+    for (const poly of outlineXZ) {
+      const part = wheelCells(tile, frame, [poly], reach);
+      for (let k = 0; k < cells.length; k++) if (part[k] > cells[k]) cells[k] = part[k];
+    }
+    return cells;
+  }
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const r of rings) for (const [x, z] of r) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
   const corners = [latLonOf(frame, x0 - reach, z1 + reach), latLonOf(frame, x1 + reach, z0 - reach)];

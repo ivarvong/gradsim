@@ -470,7 +470,7 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
       // The cells the wheels can reach, on the physics surface (layers/airport.js).
       if (airport) airport.draw(f, bindGround);
     },
-    inspect() { return { drawCalls: 2 + (airport ? 1 : 0), vertices: coarse.vertices + fine.vertices + (airport ? airport.mesh.vertices.length / 5 : 0), triangles: (coarse.count + fine.count + (airport ? airport.mesh.indices.length : 0)) / 3, airportGround: airport?.inspect(), fineTerrain: fineTerrain?.inspect(), landCover: !!(usable && cover?.on), shadowPasses }; },
+    inspect() { return { drawCalls: 2 + (airport ? airport.partCount ?? 1 : 0), vertices: coarse.vertices + fine.vertices + (airport ? airport.mesh.vertices.length / 5 : 0), triangles: (coarse.count + fine.count + (airport ? airport.mesh.indices.length : 0)) / 3, airportGround: airport?.inspect(), fineTerrain: fineTerrain?.inspect(), landCover: !!(usable && cover?.on), shadowPasses }; },
   };
 }
 

@@ -11,7 +11,7 @@ import { PAVEMENT_GLSL, microTexture, ALBEDO } from "../gfx/pavement.js";
 const ALB_ASPHALT = ALBEDO.asphalt;
 import { GROUND_GLSL } from "./terrain.js";
 import { parseRunway, runwayMarkings } from "../aids.js";
-import { parseAirport, sceneXZ, latLonOf, pavementField, wheelCells, groundMesh, runwayPaint, taxiwayLines, toneInto, WHEEL_REACH } from "../airport.js";
+import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, groundMesh, runwayPaint, taxiwayLines, toneInto, WHEEL_REACH, PAVEMENT_FIELD, FIELD_MAX_TEXELS } from "../airport.js";
 import { UNITS } from "../gfx/gl.js";
 
 const MAX_RUNWAYS = 2;
@@ -208,13 +208,9 @@ function lineRibbons(lines, tile, frame) {
   return [new Float32Array(verts), new Uint32Array(idx)];
 }
 
-/** The pavement outline when the manifest has no airport product: NASR's runway rectangles alone. */
+/** The pavement outline when the manifest has no airport product: NASR's runway rectangles, one group per airport. */
 function runwayOutline(manifest, frame) {
-  return manifest.airports.flatMap((a) => a.runways.map((rw) => {
-    const [A, B] = rw.ends.map((e) => sceneXZ(frame, [e.lat, e.lon]));
-    const L = Math.hypot(B[0] - A[0], B[1] - A[1]), u = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], h = rw.width_ft * 0.3048 / 2, n = [-u[1] * h, u[0] * h];
-    return [[[A[0] - n[0], A[1] - n[1]], [B[0] - n[0], B[1] - n[1]], [B[0] + n[0], B[1] + n[1]], [A[0] + n[0], A[1] + n[1]]]];
-  }));
+  return runwayGroups(manifest.airports, frame);
 }
 
 /**
@@ -223,10 +219,21 @@ function runwayOutline(manifest, frame) {
  */
 export function airportLayers({ gl, frame, tile, manifest, caps, product, base = "world/", fetchBytes = async (u) => (await fetch(u)).arrayBuffer() }) {
   const model = product ? parseAirport(product) : null;
-  const outline = model ? model.outline.map((poly) => poly.map((r) => r.map((ll) => sceneXZ(frame, ll)))) : runwayOutline(manifest, frame);
-  const cells = wheelCells(tile, frame, outline, WHEEL_REACH);
-  const mesh = groundMesh(tile, frame, cells);
-  const field = pavementField(outline);
+  // One group per airport. A product is one airport; NASR runways are grouped so each field covers that airport
+  // and not the ground between airports (New York's three fields are a few kilometres each, not 26 km square).
+  const groups = model ? [model.outline.map((poly) => poly.map((r) => r.map((ll) => sceneXZ(frame, ll))))] : runwayOutline(manifest, frame);
+  const maxTex = Math.min(FIELD_MAX_TEXELS, gl.getParameter(gl.MAX_TEXTURE_SIZE) || FIELD_MAX_TEXELS);
+  const built = groups.filter((g) => g.length).map((group) => {
+    const cells = wheelCells(tile, frame, group, WHEEL_REACH);
+    return { cells, mesh: groundMesh(tile, frame, cells), field: pavementField(group, PAVEMENT_FIELD, maxTex) };
+  });
+  const cells = new Uint8Array(built[0].cells.length);
+  for (const b of built) for (let k = 0; k < cells.length; k++) if (b.cells[k] > cells[k]) cells[k] = b.cells[k];
+  const mesh = {
+    vertices: { length: built.reduce((s, b) => s + b.mesh.vertices.length, 0) },
+    indices: { length: built.reduce((s, b) => s + b.mesh.indices.length, 0) },
+    cells: built.reduce((s, b) => s + b.mesh.cells, 0),
+  };
 
   // Runways, longest first (it owns an intersection), each with its paint laid out into one atlas.
   const raws = manifest.airports.flatMap((a) => a.runways).map((raw) => ({ raw, rw: parseRunway(raw) })).sort((a, b) => b.rw.length - a.rw.length).slice(0, MAX_RUNWAYS);
@@ -257,20 +264,8 @@ export function airportLayers({ gl, frame, tile, manifest, caps, product, base =
     };
   });
 
-  // GPU resources.
+  // GPU resources. One mesh and one distance texture per airport; the draw binds each in turn.
   const prog = program(gl, GROUND_VS, groundFs()), U = prog.uniforms;
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
-  for (const [name, size, at] of [["a_pos", 3, 0], ["a_cell", 2, 12]]) {
-    const loc = gl.getAttribLocation(prog.p, name);
-    if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 20, at); }
-  }
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
-  gl.bindVertexArray(null);
-
   const tex = (w, h, internal, format, data, mips, wrap) => {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -285,7 +280,26 @@ export function airportLayers({ gl, frame, tile, manifest, caps, product, base =
     gl.bindTexture(gl.TEXTURE_2D, null);
     return t;
   };
-  const fieldTex = tex(field.grid.w, field.grid.h, gl.R8, gl.RED, field.bytes, false, gl.CLAMP_TO_EDGE);
+  const parts = built.map((b) => {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, b.mesh.vertices, gl.STATIC_DRAW);
+    for (const [name, size, at] of [["a_pos", 3, 0], ["a_cell", 2, 12]]) {
+      const loc = gl.getAttribLocation(prog.p, name);
+      if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 20, at); }
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, b.mesh.indices, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    const fg = b.field.grid;
+    const uploaded = tex(fg.w, fg.h, gl.R8, gl.RED, b.field.bytes, false, gl.CLAMP_TO_EDGE);
+    b.field.bytes = null;
+    return {
+      vao, count: b.mesh.indices.length, mesh: b.mesh, tex: uploaded, band: b.field.band, grid: fg,
+      gridU: [fg.x0 - fg.texel / 2, fg.z0 - fg.texel / 2, 1 / (fg.w * fg.texel), 1 / (fg.h * fg.texel)],
+    };
+  });
   const paintTex = tex(atlasW, atlasH, gl.RGBA8, gl.RGBA, atlas, true, gl.CLAMP_TO_EDGE);
   const MICRO = 512, microTex = tex(MICRO, MICRO, gl.RGBA8, gl.RGBA, microTexture(MICRO), true, gl.REPEAT);
 
@@ -305,14 +319,13 @@ export function airportLayers({ gl, frame, tile, manifest, caps, product, base =
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, lineIdx, gl.STATIC_DRAW);
   gl.bindVertexArray(null);
 
-  const fg = field.grid;
-  const gridU = [fg.x0 - fg.texel / 2, fg.z0 - fg.texel / 2, 1 / (fg.w * fg.texel), 1 / (fg.h * fg.texel)];
-  const bindOwn = (P) => {
-    gl.activeTexture(gl.TEXTURE0 + U_FIELD); gl.bindTexture(gl.TEXTURE_2D, fieldTex); gl.uniform1i(P.u_paveField, U_FIELD);
+  // Taxiway lines belong to the product's one airport, so they sample that field. Each ground part binds its own.
+  const bindTextures = (P, part) => {
+    gl.activeTexture(gl.TEXTURE0 + U_FIELD); gl.bindTexture(gl.TEXTURE_2D, part.tex); gl.uniform1i(P.u_paveField, U_FIELD);
     gl.activeTexture(gl.TEXTURE0 + U_PAINT); gl.bindTexture(gl.TEXTURE_2D, paintTex); if (P.u_paint) gl.uniform1i(P.u_paint, U_PAINT);
     gl.activeTexture(gl.TEXTURE0 + U_MICRO); gl.bindTexture(gl.TEXTURE_2D, microTex); gl.uniform1i(P.u_micro, U_MICRO);
     gl.activeTexture(gl.TEXTURE0);
-    gl.uniform4f(P.u_paveGrid, ...gridU); gl.uniform1f(P.u_paveBand, field.band);
+    gl.uniform4f(P.u_paveGrid, ...part.gridU); gl.uniform1f(P.u_paveBand, part.band);
   };
   const state = { wet: 0, tone: product?.runway_tone ? "loading" : "none" };
   // The runways' photographed tone (bake/airport.py), after the first frame: resampled into the atlas's B channel.
@@ -343,35 +356,47 @@ export function airportLayers({ gl, frame, tile, manifest, caps, product, base =
     } catch (err) { state.tone = "failed: " + err; }
   })();
   const runways = { id: "runways", label: "Runways", source: model ? "FAA AIS Airport Mapping pavement outlines, FAA NASR runways" : "FAA NASR runway ends and widths",
-    draw() {}, inspect: () => ({ drawCalls: 0, pavedCells: cells.reduce((n, c) => n + (c === 2), 0), outlinePolygons: outline.length, wet: state.wet, tone: state.tone }) };
+    draw() {}, inspect: () => ({ drawCalls: 0, pavedCells: cells.reduce((n, c) => n + (c === 2), 0), outlinePolygons: groups.reduce((n, g) => n + g.length, 0), wet: state.wet, tone: state.tone }) };
   const markings = { id: "markings", label: "Markings", source: "FAA NASR marking codes, AC 150/5340-1M; taxiway lines from FAA AIS outlines",
     draw(f) {
       if (!lineIdx.length) return;
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(lineProg.p); bindOwn(LU);
+      gl.useProgram(lineProg.p); bindTextures(LU, parts[0]);
       gl.bindVertexArray(lineVao); gl.drawElements(gl.TRIANGLES, lineIdx.length, gl.UNSIGNED_INT, 0);
       gl.disable(gl.BLEND); gl.depthMask(true);
     },
     inspect: () => ({ drawCalls: lineIdx.length ? 1 : 0, lines: lines.length, vertices: lineVerts.length / LINE_FLOATS, triangles: lineIdx.length / 3,
       paintAtlas: [atlasW, atlasH], holds: model?.holds.length ?? 0 }) };
   const ground = {
-    cells, mesh,
+    cells, mesh, partCount: parts.length,
     /** Draw the wheel cells with the terrain pass's shared state already bound (terrain.js `bindGround`). */
     draw(f, bindGround) {
       gl.useProgram(prog.p);
       bindGround(U);
-      bindOwn(U);
       gl.uniform1f(U.u_paveScale, paveScale);
       gl.uniform1f(U.u_paveOn, runways.on ? 1 : 0); gl.uniform1f(U.u_paintOn, markings.on ? 1 : 0); gl.uniform1f(U.u_wet, state.wet);
       gl.uniform1i(U.u_rwCount, rwUniforms.length);
       gl.uniform2f(U.u_atlasSize, atlasW, atlasH);
       gl.uniform4fv(U["u_rwA[0]"], rwUniforms.flatMap((r) => r.A)); gl.uniform4fv(U["u_rwB[0]"], rwUniforms.flatMap((r) => r.B));
       gl.uniform4fv(U["u_rwP[0]"], rwUniforms.flatMap((r) => r.P)); gl.uniform2fv(U["u_rwR[0]"], rwUniforms.flatMap((r) => r.R));
-      gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0);
+      for (const p of parts) {
+        bindTextures(U, p);
+        gl.bindVertexArray(p.vao); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0);
+      }
     },
-    inspect: () => ({ cells: mesh.cells, vertices: mesh.vertices.length / 5, triangles: mesh.indices.length / 3, maxDeparture: mesh.maxDeparture, histogram: mesh.histogram,
-      fieldTexels: [field.grid.w, field.grid.h], gpuBytes: mesh.vertices.byteLength + mesh.indices.byteLength + field.grid.w * field.grid.h + Math.round(atlasW * atlasH * 2 * 4 / 3) + Math.round(MICRO * MICRO * 4 * 4 / 3) + lineVerts.byteLength + lineIdx.byteLength }),
+    inspect() {
+      const histogram = {};
+      for (const p of parts) for (const [k, v] of Object.entries(p.mesh.histogram)) histogram[k] = (histogram[k] ?? 0) + v;
+      const fieldBytes = parts.reduce((s, p) => s + p.grid.w * p.grid.h, 0);
+      return {
+        cells: mesh.cells, vertices: mesh.vertices.length / 5, triangles: mesh.indices.length / 3,
+        maxDeparture: Math.max(...parts.map((p) => p.mesh.maxDeparture)), histogram,
+        fields: parts.map((p) => ({ texels: [p.grid.w, p.grid.h], texel: p.grid.texel })),
+        fieldTexels: [Math.max(...parts.map((p) => p.grid.w)), Math.max(...parts.map((p) => p.grid.h))],
+        gpuBytes: mesh.vertices.length * 4 + mesh.indices.length * 4 + fieldBytes + Math.round(atlasW * atlasH * 2 * 4 / 3) + Math.round(MICRO * MICRO * 4 * 4 / 3) + lineVerts.byteLength + lineIdx.byteLength,
+      };
+    },
     setWet: (w) => { state.wet = Math.min(1, Math.max(0, w)); },
   };
   return { ground, runways, markings };
