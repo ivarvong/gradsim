@@ -1,0 +1,259 @@
+# SR-71A aerodynamic data, baseline configuration, body axes, moment reference 25 % MAC.
+#
+# Source unless a table says otherwise:
+#   [TP02] T. R. Moes and K. Iliff, "Stability and Control Estimation Flight Test Results for the SR-71
+#          Aircraft With Externally Mounted Experiments", NASA/TP-2002-210718, June 2002 (NTRS 20020057965).
+#          Flight-determined (pEst output-error) derivatives, baseline configuration, figures 15-18 and 35-40.
+#          Values are read by eye from the faired "High-KEAS" flight curve (the 450 KEAS schedule); above
+#          Mach 2.9 only the "Low-KEAS" curve exists and is used. Reading resolution is about 5 % of each
+#          figure's full scale. Model form is the report's equations 21-25: linear in alpha, beta, rates and
+#          surface deflections about the average condition of each maneuver ("b" terms are the report's biases).
+#   [LASRE] T. R. Moes, B. R. Cobleigh et al., "Flight Stability and Control and Performance Results from the
+#          Linear Aerospike SR-71 Experiment (LASRE)", NASA/TM-1998-206565 (NTRS 19980217098), figure 13:
+#          predicted trimmed drag of the baseline SR-71 at 4 deg alpha.
+# No data below Mach 0.6 exist in [TP02]: every table holds its Mach 0.6 value down to Mach 0 unless noted.
+# Above the last listed Mach the last value is held (to Mach 3.5).
+# Reference geometry [TP02, p. 12]: S = 1605 ft^2, mean aerodynamic chord 37.7 ft, span 56.7 ft.
+# Angles are in degrees where the unit says 1/deg; rate derivatives are per radian of the nondimensional rate
+# (p b / 2V, q c / 2V, r b / 2V). Alpha is relative to the wing reference plane, which is 1.2 deg nose-down
+# from the fuselage reference line [TP02, p. 5].
+#
+# Format: a [name] line, then rows of "mach value". Rows must be in increasing Mach.
+
+[cn0]  normal-force bias, TP02 fig 15a
+0.6   -0.010
+0.7   -0.015
+0.8   -0.025
+0.9   -0.035
+0.95  -0.040
+1.05  -0.030
+1.2   -0.025
+1.5   -0.020
+1.8   -0.010
+2.0    0.000
+2.5    0.020
+3.0    0.030
+3.2    0.033
+
+[cn_alpha]  1/deg, TP02 fig 16a
+0.6   0.040
+0.7   0.043
+0.8   0.046
+0.9   0.048
+0.95  0.049
+1.0   0.048
+1.1   0.045
+1.2   0.043
+1.3   0.040
+1.5   0.034
+1.8   0.031
+2.0   0.029
+2.5   0.026
+2.9   0.025
+3.0   0.024
+3.2   0.0235
+
+[cn_q]  1/rad, TP02 fig 17a
+0.6  -10.0
+1.0  -20.0
+2.0  -20.0
+2.5  -27.0
+3.0  -35.0
+
+[cn_de]  1/deg, TP02 fig 18a, PREDICTED (Lockheed) curve: the flight estimates are near zero with wide
+# bounds, which would make the elevon a pure couple; the predicted curve is physically consistent with
+# the flight-determined Cm_de and is used instead.
+0.6   0.0100
+0.8   0.0100
+1.0   0.0060
+1.25  0.0030
+2.0   0.0025
+2.5   0.0020
+3.0   0.0015
+
+[cm0]  pitching-moment bias, TP02 fig 15b (High-KEAS to 2.5, Low-KEAS beyond)
+0.6   0.0030
+0.9   0.0030
+0.95  0.0060
+1.05  0.0120
+1.2   0.0085
+1.5   0.0065
+2.0   0.0035
+2.5   0.0020
+3.0   0.0010
+
+[cm_alpha]  1/deg at 0.25 MAC, TP02 fig 16b. Positive (unstable at 25 %) below Mach 0.9: the subsonic
+# neutral point is forward of 25 % MAC, which is why the c.g. must be at or forward of 22 % subsonic.
+0.6   0.0012
+0.7   0.0010
+0.8   0.0005
+0.9  -0.0006
+0.95 -0.0010
+1.05 -0.0028
+1.2  -0.0033
+1.5  -0.0026
+1.8  -0.0018
+2.0  -0.0014
+2.4  -0.0010
+2.9  -0.0010
+3.0  -0.0007
+3.2  -0.0005
+
+[cm_q]  1/rad, TP02 fig 17b
+0.6  -1.7
+0.9  -2.6
+1.0  -2.8
+1.2  -2.7
+1.5  -2.4
+2.0  -1.9
+2.5  -1.3
+3.0  -1.0
+
+[cm_de]  1/deg, TP02 fig 18b
+0.6  -0.0048
+0.9  -0.0047
+1.0  -0.0038
+1.1  -0.0022
+1.2  -0.00185
+1.5  -0.0018
+2.0  -0.0017
+2.5  -0.0014
+2.9  -0.0013
+3.1  -0.0011
+
+[ca0]  zero-lift axial force, INSTALLED. Mach 0.9 to 1.4 derived from [LASRE] fig 13 (trimmed CD at 4 deg
+# minus the normal-force tilt CN sin(alpha) of this model); held subsonic. Mach 1.6 to 3.5 CALIBRATED (not
+# measured): chosen so the whole model reproduces the published cruise fuel flows (Merlin, AIAA 2009-1522,
+# NTRS 20090007797: 38 000 lb/h at Mach 3.0 and 100 000 lb) together with the calibrated engine; it therefore
+# also carries inlet bleed, bypass and nozzle-base drag, which is why it rises with Mach. See README.
+0.0   0.0120
+0.9   0.0120
+0.95  0.0122
+1.05  0.0130
+1.1   0.0138
+1.2   0.0102
+1.4   0.0096
+1.6   0.0105
+2.0   0.0118
+2.5   0.0130
+3.0   0.0142
+3.5   0.0118
+
+[cy_beta]  1/deg, TP02 fig 36a
+0.6  -0.0072
+0.9  -0.0075
+1.0  -0.0078
+1.2  -0.0068
+1.5  -0.0058
+2.0  -0.0062
+2.5  -0.0058
+3.0  -0.0062
+
+[cl_beta]  1/deg, TP02 fig 36b
+0.6  -0.0008
+0.9  -0.0005
+1.05 -0.0010
+1.2  -0.0008
+1.5  -0.0010
+2.0  -0.0010
+2.5  -0.0006
+3.0  -0.0003
+3.2  -0.0002
+
+[cn_beta]  1/deg at 0.25 MAC, TP02 fig 36c. Falls with Mach to a small positive value at Mach 3.2: the
+# design choice the yaw SAS exists for [TP02, p. 7].
+0.6   0.0013
+0.9   0.0015
+1.05  0.0020
+1.2   0.0016
+1.5   0.0009
+1.8   0.0010
+2.0   0.0010
+2.5   0.0007
+3.0   0.00055
+3.2   0.0005
+
+[cy_p]  1/rad, TP02 fig 37a
+0.6   0.0
+1.5   0.1
+3.0   0.1
+
+[cl_p]  1/rad, TP02 fig 37b
+0.6  -0.16
+1.0  -0.18
+1.2  -0.19
+1.5  -0.17
+2.0  -0.12
+2.5  -0.10
+3.0  -0.10
+
+[cn_p]  1/rad, TP02 fig 37c (Low-KEAS above 2.5)
+0.6  -0.02
+2.5  -0.02
+3.0  -0.06
+
+[cy_r]  1/rad, TP02 fig 38a
+0.6  -0.5
+1.5  -1.0
+2.0  -1.8
+2.5  -2.8
+3.0  -4.0
+
+[cl_r]  1/rad, TP02 fig 38b (faired through scattered flight points)
+0.6   0.12
+1.0   0.10
+1.5   0.17
+2.0   0.22
+2.5   0.30
+3.0   0.25
+
+[cn_r]  1/rad at 0.25 MAC, TP02 fig 38c. High-KEAS flight to 2.5; at 3.0 the PREDICTED value (-0.05) is
+# used because the Low-KEAS flight estimate there is positive (+0.1) with SAS-on data that likely confound it.
+0.6  -0.20
+1.0  -0.28
+1.5  -0.27
+2.0  -0.25
+2.3  -0.20
+2.5  -0.08
+3.0  -0.05
+
+[cy_dr]  1/deg, TP02 fig 39a (rudder positive trailing edge left)
+0.6   0.0030
+1.0   0.0040
+1.5   0.0027
+2.0   0.0020
+2.5   0.0016
+3.0   0.0012
+
+[cl_dr]  1/deg, TP02 fig 39b
+0.6   0.00010
+1.0   0.00015
+1.2   0.00025
+2.0   0.00022
+2.5   0.00020
+3.0   0.00015
+
+[cn_dr]  1/deg at 0.25 MAC, TP02 fig 39c
+0.6  -0.0012
+0.9  -0.0014
+1.0  -0.0015
+1.2  -0.0013
+1.5  -0.0010
+2.0  -0.0008
+2.5  -0.0006
+3.0  -0.0005
+3.2  -0.00045
+
+[cl_da]  1/deg, TP02 fig 40b (aileron = half the inboard elevon difference, left minus right)
+0.6   0.0017
+0.9   0.0015
+1.0   0.0012
+1.2   0.0007
+1.5   0.0006
+2.0   0.0005
+2.5   0.00045
+3.0   0.00042
+
+[cn_da]  1/deg at 0.25 MAC, TP02 fig 40c
+0.6   0.00005
+3.0   0.00005

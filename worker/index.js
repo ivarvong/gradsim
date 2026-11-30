@@ -1,0 +1,108 @@
+// The gradsim Worker's only code: the telemetry sink at POST /t (web/telemetry.js sends to it). Every other request is
+// served by Workers static assets without running this (cloudflare.config.ts: assets.runWorkerFirst = ["/t"]); this
+// handler sees a non-/t request only when no asset matched, and answers it with the same bare 404 the assets layer gives.
+//
+// Privacy: no IP, no User-Agent string, no cookies, no request headers are stored. The server adds country, colo and
+// HTTP protocol from request.cf and a coarse browser and OS family parsed here. Row layout: docs/deploy.md, "Telemetry".
+
+const SCHEMA = "1";
+const MAX_BODY = 8192;          // bytes; a larger body is refused (413)
+const MAX_EVENTS = 8;           // per request (a pagehide sends perf + session + at most a few errors)
+const ORIGINS = new Set(["https://gradsim.com", "https://gradsim.ivar.workers.dev"]);
+const TYPES = new Set(["load", "perf", "env", "error", "session"]);
+
+// Per event type: the client's field names, in order, for blobs 14..20 and doubles 1..20 (docs/deploy.md, "Telemetry").
+const LAYOUT = {
+  load: { b: ["cache", "nav", "tier"], d: ["ttfb", "dcl", "loadev", "frame1", "ready", "world", "navBytes", "bytes", "reqs", "fromCache", "reval", "navBody"] },
+  perf: { b: ["tier", "view"], d: ["frames", "p50", "p95", "p99", "over33", "over50", "fps", "max", "heap", "heapLimit", "secs", "seq"] },
+  env: { b: ["gpuVendor", "input", "vp", "motion"], d: ["dpr", "cores", "mem", "maxTex", "maxRb", "maxSamples", "max3d", "maxUnits", "floatRt", "touch"] },
+  error: { b: ["kind", "msg", "src"], d: ["n", "at"] },
+  session: { b: ["end"], d: ["dur", "flying", "live", "visible"] },
+};
+const COMMON = ["dev", "mode", "craft", "region"];   // client blobs 8..11, on every event; blob13 is the GPU (also common)
+
+const empty = (status) => new Response(null, { status, headers: { "cache-control": "no-store" } });
+
+/** Printable ASCII only, trimmed to n characters (strings come from the page, so treat them as hostile). */
+function str(v, n) {
+  if (typeof v !== "string") return "";
+  return v.replace(/[^\x20-\x7e]/g, "?").slice(0, n);
+}
+function num(v) {
+  return typeof v === "number" && Number.isFinite(v) ? Math.max(-1e12, Math.min(1e12, v)) : 0;
+}
+
+function browserOf(ua) {
+  if (/HeadlessChrome|Lighthouse|bot|crawl|spider/i.test(ua)) return "headless";
+  if (/Edg\//.test(ua)) return "edge";
+  if (/SamsungBrowser/.test(ua)) return "samsung";
+  if (/Firefox\/|FxiOS/.test(ua)) return "firefox";
+  if (/CriOS|Chrome\//.test(ua)) return "chrome";
+  if (/Safari\//.test(ua) && /Version\//.test(ua)) return "safari";
+  if (/AppleWebKit/.test(ua)) return "webview";
+  return "other";
+}
+function osOf(ua) {
+  if (/iPhone|iPod/.test(ua)) return "ios";
+  if (/iPad/.test(ua)) return "ipados";
+  if (/Android/.test(ua)) return "android";
+  if (/CrOS/.test(ua)) return "chromeos";
+  if (/Mac OS X|Macintosh/.test(ua)) return "macos";
+  if (/Windows/.test(ua)) return "windows";
+  if (/Linux/.test(ua)) return "linux";
+  return "other";
+}
+
+async function sink(request, env) {
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  const origin = request.headers.get("origin");
+  if (origin && !ORIGINS.has(origin)) return empty(403);
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY) return empty(413);
+  // Read at most MAX_BODY + 1 bytes even when the length is not declared (chunked).
+  const reader = request.body?.getReader();
+  if (!reader) return empty(400);
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) { await reader.cancel(); return empty(413); }
+    chunks.push(value);
+  }
+  let body;
+  try {
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
+    body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return empty(400);
+  }
+  if (!body || body.v !== 1 || typeof body.s !== "string" || !/^[0-9a-z]{12}$/.test(body.s)) return empty(400);
+  const events = body.e;
+  if (!Array.isArray(events) || events.length === 0 || events.length > MAX_EVENTS) return empty(400);
+  if (!events.every((ev) => ev && typeof ev === "object" && TYPES.has(ev.t))) return empty(400);
+
+  const cf = request.cf ?? {};
+  const ua = request.headers.get("user-agent") ?? "";
+  const server = [str(cf.country ?? "", 2) || "XX", str(cf.colo ?? "", 4), str(cf.httpProtocol ?? "", 12), browserOf(ua), osOf(ua)];
+  const version = str(env.VERSION?.id ?? "", 8);
+  const common = body.c && typeof body.c === "object" ? body.c : {};
+  for (const ev of events) {
+    const layout = LAYOUT[ev.t];
+    const blobs = [SCHEMA, ev.t, ...server, ...COMMON.map((k) => str(common[k], 16)), version, str(common.gpu, 96), ...layout.b.map((k) => str(ev[k], k === "msg" ? 200 : 96))];
+    const doubles = layout.d.map((k) => num(ev[k]));
+    env.TELEMETRY.writeDataPoint({ indexes: [body.s], blobs, doubles });
+  }
+  return empty(204);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/t") return sink(request, env);
+    return new Response(null, { status: 404 });
+  },
+};

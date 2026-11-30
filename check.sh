@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# The whole gate: format, lint, tests, WebAssembly build, and bit-equality across targets.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+echo "== baked world"
+python3 -I bake/verify.py web/world || { echo "run bake/bake.py --out web/world"; exit 1; }
+
+echo "== cited documents kept in the repository (docs/sources)"
+(cd docs/sources && if command -v sha256sum > /dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
+
+echo "== format and lint"
+(cd kernel && cargo fmt --check && cargo clippy --release --all-targets --quiet -- -D warnings)
+(cd core && cargo fmt --check && cargo clippy --release --all-targets --quiet -- -D warnings)
+
+echo "== the kernel on its own"
+(cd kernel && cargo test --release --quiet -- --nocapture --test-threads=1 2>&1 | grep -E "^\.*(One orbit|Burn of|Dumped|Torque-free)|^test result: .* [1-9][0-9]* passed|FAILED|panicked")
+echo "kernel: $(cat kernel/src/*.rs | grep -cvE '^\s*(//|$)') lines of Rust excluding comments and blanks, one dependency (libm)"
+
+echo "== headless physics tests"
+(cd core && cargo test --release --quiet -- --test-threads=1 2>&1 | grep -E "^test result|FAILED|panicked" )
+
+echo "== visual-aid model and host geodesy (node --test)"
+mkdir -p out
+if node --test --test-reporter=tap test/*.test.mjs > out/node-test.txt 2>&1; then grep -E "^# (tests|pass|fail) " out/node-test.txt; else cat out/node-test.txt; exit 1; fi
+
+echo "== WebAssembly build"
+# The toolchain's and cargo's local paths end up in panic-location strings: name them neutrally (nothing else changes).
+WASM_REMAP="--remap-path-prefix=$(rustc --print sysroot)=/rust-toolchain --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/gradsim"
+(cd core && RUSTFLAGS="$WASM_REMAP" cargo build --profile wasm --lib --target wasm32-unknown-unknown --quiet)
+cp core/target/wasm32-unknown-unknown/wasm/simcore.wasm web/sim.wasm
+ls -l web/sim.wasm | awk '{print "sim.wasm", $5, "bytes"}'
+
+echo "== fly in WebAssembly, replay natively"
+mkdir -p out
+node smoke.mjs web/sim.wasm web/world out/smoke.simlog
+(cd core && cargo build --release --bin replay --quiet)
+echo "native x86-64 replay of the WebAssembly flight: $(core/target/release/replay out/smoke.simlog web/world/*.simtile.bin)"
+echo "native x86-64 replay of the Cessna circuit (crosswind, gusts, turbulence, flaps, engine controls): $(core/target/release/replay out/c172-circuit.simlog web/world/*.simtile.bin)"
+echo "native x86-64 replay of the SR-71 take-off: $(core/target/release/replay out/sr71-takeoff.simlog web/world/*.simtile.bin)"
+echo "native x86-64 replay of the SR-71 cruise and unstart: $(core/target/release/replay out/sr71-cruise.simlog web/world/*.simtile.bin)"
+
+if [ "${1:-}" = "--browser" ]; then
+  echo "== fly in a headless browser, replay natively"
+  python3 -I browser_check.py
+  echo "native x86-64 replay of the browser flight: $(core/target/release/replay out/browser.simlog web/world/*.simtile.bin)"
+  echo "native x86-64 replay of the browser approach: $(core/target/release/replay out/approach.simlog web/world/*.simtile.bin)"
+  echo "native x86-64 replay of the browser flight flown by the Tape autopilot: $(core/target/release/replay out/autopilot-browser.simlog web/world/*.simtile.bin)"
+  echo "== the SR-71A in the page (?vehicle=sr71): take-off and Mach 3 with its Tape SAS and autopilot, replay natively"
+  python3 -I sr71_browser_check.py
+  echo "native x86-64 replay of the browser SR-71 take-off: $(core/target/release/replay out/sr71-browser.simlog web/world/*.simtile.bin)"
+  echo "native x86-64 replay of the browser SR-71 cruise: $(core/target/release/replay out/sr71-browser-cruise.simlog web/world/*.simtile.bin)"
+  echo "== the cockpit at phone and desktop sizes"
+  python3 -I cockpit_check.py
+  echo "== budgets: work counted per quality tier (budgets.json)"
+  python3 -I budget_check.py
+  echo "== observer mode: the Moon where the ephemeris puts it, in each region"
+  python3 -I observer_check.py
+  echo "== the same flight from the text-only packaging used for publishing"
+  python3 -I bake/pack_text.py web out/publish > /dev/null
+  python3 -I browser_check.py out/publish
+  echo "native x86-64 replay: $(core/target/release/replay out/browser.simlog web/world/*.simtile.bin)"
+  echo "native x86-64 replay of the approach: $(core/target/release/replay out/approach.simlog web/world/*.simtile.bin)"
+fi
+if [ -n "${TAPE_DIR:-}" ]; then
+  # Optional: extensions written in Tape (github.com/ivarvong/tape), run locally. Needs Node 25 as NODE25.
+  NODE25="${NODE25:-node}"
+  quiet() { grep -v "ExperimentalWarning\|--trace-warnings" || true; }
+  echo "== Tape: the programs, their examples and layout"
+  (cd "$TAPE_DIR" && "$NODE25" tape.ts fmt --check "$OLDPWD/tape/recorder.tape" "$OLDPWD/tape/autopilot.tape" 2>&1 | quiet)
+  (cd "$TAPE_DIR" && "$NODE25" tape.ts test "$OLDPWD/tape/autopilot.tape" 2>&1 | quiet | tail -1)
+  echo "== Tape: the recorder under the fault simulator"
+  (cd "$TAPE_DIR" && "$NODE25" tape.ts sim "$OLDPWD/tape/recorder.tape" 2>&1 | quiet | grep "^ok\|wrong\|failed" )
+  echo "== Tape: record a flight through the recorder, replay natively"
+  "$NODE25" tape/record-flight.ts web/sim.wasm web/world out/recorded.simlog 2>&1 | quiet
+  echo "native x86-64 replay of the log read back from the recorder: $(core/target/release/replay out/recorded.simlog web/world/*.simtile.bin)"
+  echo "== Tape: fly with the autopilot, replay natively without it"
+  "$NODE25" tape/autopilot-flight.ts web/sim.wasm web/world out/autopilot.simlog 2>&1 | quiet
+  echo "native x86-64 replay of the autopilot flight: $(core/target/release/replay out/autopilot.simlog web/world/*.simtile.bin)"
+  echo "== Tape: the SR-71 SAS and autopilot, its examples, a flight, and a native replay without it"
+  (cd "$TAPE_DIR" && "$NODE25" tape.ts fmt --check "$OLDPWD/tape/sr71.tape" 2>&1 | quiet)
+  (cd "$TAPE_DIR" && "$NODE25" tape.ts test "$OLDPWD/tape/sr71.tape" 2>&1 | quiet | tail -1)
+  "$NODE25" tape/sr71-flight.ts web/sim.wasm web/world out/sr71-flight.simlog 2>&1 | quiet
+  echo "native x86-64 replay of the SR-71 flight: $(core/target/release/replay out/sr71-flight.simlog web/world/*.simtile.bin)"
+fi
+echo "ALL CHECKS PASSED"

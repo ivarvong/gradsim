@@ -1,0 +1,33 @@
+// The gradsim Worker (https://gradsim.com). web/ is served as Workers static assets; the only code is the telemetry
+// sink worker/index.js, which runs for POST /t alone (runWorkerFirst) and for requests that match no asset (a bare 404).
+// Caching rules: web/_headers. Build, deploy and the telemetry row layout: docs/deploy.md.
+import { bindings, defineConfig } from 'cf/config';
+
+export default defineConfig({
+  worker: {
+    name: 'gradsim',
+    compatibilityDate: '2026-11-01',
+    entrypoint: './worker/index.js',
+    // apex only; www.gradsim.com is a proxied AAAA 100:: record plus a zone Single Redirect (301 to the apex)
+    domains: ['gradsim.com'],
+    workersDev: true,
+    previewUrls: false,
+    assets: {
+      // one page (index.html); `/index.html` redirects to `/`
+      htmlHandling: 'auto-trailing-slash',
+      // a missing file is a real 404, never index.html: the loader treats a 404 as absent (docs/serving.md)
+      notFoundHandling: 'none',
+      // only the telemetry beacon runs Worker code before the asset lookup; every asset is served without it
+      runWorkerFirst: ['/t'],
+    },
+    env: {
+      TELEMETRY: bindings.analyticsEngineDataset({ name: 'gradsim_telemetry' }),
+      VERSION: bindings.versionMetadata(),
+    },
+    observability: {
+      enabled: true,
+      headSamplingRate: 1,
+      logs: { enabled: true, invocationLogs: true },
+    },
+  },
+});

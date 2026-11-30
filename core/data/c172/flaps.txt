@@ -1,0 +1,38 @@
+# Increments of a single-slotted flap, by flap deflection (degrees), applied to each wing strip that carries the flap.
+#
+# Source: Wenzinger and Harris, NACA Report 664, "Wind-tunnel investigation of an N.A.C.A. 23012 airfoil with
+# various arrangements of slotted flaps" (1939), NTRS 19930091739, figure 34: the 0.2566c slotted flap 2-h on a
+# rectangular wing of aspect ratio 6 at an effective Reynolds number of 8,200,000. Read from the figure's curves:
+# the shift of the zero-lift angle (taken on the linear part, at C_L = 0.8) and the increment of maximum lift over
+# the plain wing (1.62); the report's text gives the 40 deg maximum, 2.86. 10 deg was not tested: INTERPOLATED.
+# The 172P's flap chord ratio is not known here; the report's 0.2566c is ASSUMED. The increments are those of an
+# aspect-ratio-6 wing applied to strips (a 3D-to-section difference of order 10 % is neglected).
+[alpha0_shift_deg]
+0    0
+10  -5.5
+20  -9.9
+30  -14.4
+40  -17.6
+[clmax_increment]
+0    0
+10   0.30
+20   0.60
+30   0.98
+40   1.24
+# Profile-drag increment of the flapped section. ESTIMATE, FROM MEMORY (typical slotted-flap values for a 25 %
+# chord flap; NACA Report 664's profile-drag envelopes, figure 39, were not read into numbers).
+[cd0_increment]
+0    0
+10   0.008
+20   0.020
+30   0.045
+40   0.080
+# Pitching-moment increment about the quarter chord: thin-aerofoil theory for a flap of chord ratio E = 0.2566,
+# dCm/dCl = -0.5 sin(t)(1 - cos t) / (2 (pi - t + sin t)) with t = acos(2E - 1): -0.168, times the section lift
+# increment 2 pi (-alpha0 shift) (Glauert 1927; Abbott and von Doenhoff, Theory of Wing Sections, 1959, ch. 8).
+[cm_increment]
+0    0
+10  -0.101
+20  -0.182
+30  -0.265
+40  -0.324

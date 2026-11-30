@@ -1,0 +1,1806 @@
+{
+ "format": 3,
+ "terrain": {
+  "file": "N40.60W074.10-1.5s-e17b408f6765.simtile.bin",
+  "sha256": "e17b408f6765b5c4c300ad3bcc32d6b28510c219c23b3d8ee13749429f796ec7",
+  "bytes": 1414778,
+  "south": 40.6,
+  "west": -74.1,
+  "north": 40.95,
+  "east": -73.75,
+  "step_arcsec": 1.5,
+  "rows": 841,
+  "cols": 841,
+  "fingerprint": "d73089eb8dcfacb8",
+  "height": {
+   "reference": "ellipsoid",
+   "min_m": -43.151590248778604,
+   "max_m": 113.73505650784793
+  },
+  "orthometric": {
+   "min_m": -11.075114600125657,
+   "max_m": 145.1441064956409
+  },
+  "geoid": {
+   "model": "GEOID18",
+   "min_m": -32.166900634765625,
+   "max_m": -30.96179962158203
+  }
+ },
+ "airports": [
+  {
+   "id": "JFK",
+   "name": "John F Kennedy Intl",
+   "city": "New York",
+   "kind": "A",
+   "use": "PU",
+   "lat": 40.63992805,
+   "lon": -73.77869222,
+   "elevation_ft": 13.0,
+   "magnetic_variation": "13W",
+   "beacon": {
+    "lens": {
+     "code": "WG",
+     "meaning": "WHITE-GREEN (LIGHTED LAND AIRPORT)"
+    },
+    "schedule": "SS-SR"
+   },
+   "lighting_schedule": null,
+   "remarks": [],
+   "runways": [
+    {
+     "id": "04L/22R",
+     "length_ft": 12079.0,
+     "width_ft": 200.0,
+     "surface": "CONC",
+     "condition": "EXCELLENT",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "04L",
+       "lat": 40.62202094,
+       "lon": -73.78558413,
+       "elevation_ft": 11.9,
+       "true_heading": 31.0,
+       "displaced_ft": 460.0,
+       "displaced_threshold": {
+        "length_ft": 460.0,
+        "lat": 40.62310611,
+        "lon": -73.78473736,
+        "elevation_ft": 12.4
+       },
+       "touchdown_zone_elevation_ft": 12.7,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 75.0,
+       "approach_lights": null,
+       "reil": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 11010.0,
+       "remarks": []
+      },
+      {
+       "id": "22R",
+       "lat": 40.65050938,
+       "lon": -73.76332211,
+       "elevation_ft": 12.5,
+       "true_heading": 211.0,
+       "displaced_ft": 3424.0,
+       "displaced_threshold": {
+        "length_ft": 3424.0,
+        "lat": 40.64243358,
+        "lon": -73.76963536,
+        "elevation_ft": 12.6
+       },
+       "touchdown_zone_elevation_ft": 12.7,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 77.0,
+       "approach_lights": null,
+       "reil": null,
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "landing_distance_available_ft": 7795.0,
+       "remarks": [
+        {
+         "column": "VGSI_CODE",
+         "text": "RWY 22R PAPI UNUSBL BYD 8 DEG RIGHT OF CNTRLN."
+        },
+        {
+         "column": "OBSTN_CLNC_SLOPE",
+         "text": "APCH RATIO 50:1 TO DTHR."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "04R/22L",
+     "length_ft": 8400.0,
+     "width_ft": 200.0,
+     "surface": "ASPH",
+     "condition": "EXCELLENT",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "04R",
+       "lat": 40.62542827,
+       "lon": -73.77034558,
+       "elevation_ft": 11.9,
+       "true_heading": 31.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 12.0,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 69.0,
+       "approach_lights": {
+        "code": "ALSF2",
+        "meaning": "STANDARD 2,400 FOOT HIGH INTENSITY APPROACH LIGHTING SYSTEM WITH SEQUENCED FLASHERS, CATEGORY II OR III CONFIGURATION"
+       },
+       "reil": null,
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 8400.0,
+       "remarks": []
+      },
+      {
+       "id": "22L",
+       "lat": 40.64523697,
+       "lon": -73.75486186,
+       "elevation_ft": 11.9,
+       "true_heading": 211.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 12.0,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 66.0,
+       "approach_lights": {
+        "code": "ALSF2",
+        "meaning": "STANDARD 2,400 FOOT HIGH INTENSITY APPROACH LIGHTING SYSTEM WITH SEQUENCED FLASHERS, CATEGORY II OR III CONFIGURATION"
+       },
+       "reil": null,
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 8400.0,
+       "remarks": [
+        {
+         "column": "APCH_LGT_SYSTEM_CODE",
+         "text": "NSTD LIGHT SPACING."
+        },
+        {
+         "column": "VGSI_CODE",
+         "text": "RWY 22L PAPI HORIZONTAL OFFSET 4 DEG TO LEFT."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "13L/31R",
+     "length_ft": 10000.0,
+     "width_ft": 200.0,
+     "surface": "CONC",
+     "condition": "EXCELLENT",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "13L",
+       "lat": 40.65776444,
+       "lon": -73.79023905,
+       "elevation_ft": 12.9,
+       "true_heading": 121.0,
+       "displaced_ft": 907.0,
+       "displaced_threshold": {
+        "length_ft": 907.0,
+        "lat": 40.65649133,
+        "lon": -73.78743047,
+        "elevation_ft": 13.0
+       },
+       "touchdown_zone_elevation_ft": 13.0,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 74.0,
+       "approach_lights": {
+        "code": "ALSF2",
+        "meaning": "STANDARD 2,400 FOOT HIGH INTENSITY APPROACH LIGHTING SYSTEM WITH SEQUENCED FLASHERS, CATEGORY II OR III CONFIGURATION"
+       },
+       "reil": null,
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 9093.0,
+       "remarks": [
+        {
+         "column": "APCH_LGT_SYSTEM_CODE",
+         "text": "RLLS."
+        },
+        {
+         "column": "VGSI_CODE",
+         "text": "RWY 13L PAPI ROTATED 10 DEG RIGHT OF RWY CNTRLN. RWY 13L PAPI UNUSBL LEFT OF RWY CNTRLN."
+        },
+        {
+         "column": "OBSTN_CLNC_SLOPE",
+         "text": "APCH RATIO 50:1 TO DTHR."
+        }
+       ]
+      },
+      {
+       "id": "31R",
+       "lat": 40.64372458,
+       "lon": -73.75927272,
+       "elevation_ft": 12.6,
+       "true_heading": 301.0,
+       "displaced_ft": 1027.0,
+       "displaced_threshold": {
+        "length_ft": 1027.0,
+        "lat": 40.64516677,
+        "lon": -73.76245294,
+        "elevation_ft": 12.6
+       },
+       "touchdown_zone_elevation_ft": 13.0,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4R",
+        "meaning": "4-LGT PAPI ON RIGHT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 54.0,
+       "approach_lights": {
+        "code": "MALSR",
+        "meaning": "1,400 FOOT MEDIUM INTENSITY APPROACH LIGHTING SYSTEM WITH RUNWAY ALIGNMENT INDICATOR LIGHTS"
+       },
+       "reil": null,
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 8486.0,
+       "remarks": []
+      }
+     ]
+    },
+    {
+     "id": "13R/31L",
+     "length_ft": 14511.0,
+     "width_ft": 200.0,
+     "surface": "CONC",
+     "condition": "EXCELLENT",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "13R",
+       "lat": 40.64836133,
+       "lon": -73.81671472,
+       "elevation_ft": 12.5,
+       "true_heading": 121.0,
+       "displaced_ft": 2044.0,
+       "displaced_threshold": {
+        "length_ft": 2044.0,
+        "lat": 40.64549422,
+        "lon": -73.8103848,
+        "elevation_ft": 12.5
+       },
+       "touchdown_zone_elevation_ft": 12.6,
+       "ils": null,
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 79.0,
+       "approach_lights": {
+        "code": "RLLS",
+        "meaning": "RUNWAY LEAD-IN LIGHT SYSTEM"
+       },
+       "reil": null,
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "landing_distance_available_ft": 12467.0,
+       "remarks": [
+        {
+         "column": "RWY_END_ID",
+         "text": "CAUTION RWY 13R CAN BE CONFUSED WITH RWY 13L."
+        },
+        {
+         "column": "VGSI_CODE",
+         "text": "RWY 13R FIRST P4L HORIZONTAL OFFSET 22 DEG LEFT. RWY 13R HAS SECOND  P4L WITH TRANSITIONAL TCH AND 3.00 DEG VGSI."
+        }
+       ]
+      },
+      {
+       "id": "31L",
+       "lat": 40.62799441,
+       "lon": -73.77178075,
+       "elevation_ft": 12.6,
+       "true_heading": 301.0,
+       "displaced_ft": 3264.0,
+       "displaced_threshold": {
+        "length_ft": 3264.0,
+        "lat": 40.63257736,
+        "lon": -73.78188547,
+        "elevation_ft": 12.6
+       },
+       "touchdown_zone_elevation_ft": 12.7,
+       "ils": {
+        "code": "ILS",
+        "meaning": "INSTRUMENT LANDING SYSTEM"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 74.0,
+       "approach_lights": null,
+       "reil": null,
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "landing_distance_available_ft": 11247.0,
+       "remarks": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "LGA",
+   "name": "Laguardia",
+   "city": "New York",
+   "kind": "A",
+   "use": "PU",
+   "lat": 40.77724222,
+   "lon": -73.87260555,
+   "elevation_ft": 20.7,
+   "magnetic_variation": "12W",
+   "beacon": {
+    "lens": {
+     "code": "WG",
+     "meaning": "WHITE-GREEN (LIGHTED LAND AIRPORT)"
+    },
+    "schedule": "SS-SR"
+   },
+   "lighting_schedule": null,
+   "remarks": [],
+   "runways": [
+    {
+     "id": "04/22",
+     "length_ft": 7002.0,
+     "width_ft": 150.0,
+     "surface": "ASPH-CONC",
+     "condition": "GOOD",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "04",
+       "lat": 40.76916258,
+       "lon": -73.88411902,
+       "elevation_ft": 20.5,
+       "true_heading": 32.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 20.7,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4R",
+        "meaning": "4-LGT PAPI ON RIGHT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3.14",
+        "degrees": 3.14
+       },
+       "threshold_crossing_height_ft": 54.0,
+       "approach_lights": {
+        "code": "MALSR",
+        "meaning": "1,400 FOOT MEDIUM INTENSITY APPROACH LIGHTING SYSTEM WITH RUNWAY ALIGNMENT INDICATOR LIGHTS"
+       },
+       "reil": null,
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 7002.0,
+       "remarks": [
+        {
+         "column": "CLOSE_IN_OBSTN",
+         "text": "+11 FT FENCE 245 FT RIGHT OF RWY END."
+        }
+       ]
+      },
+      {
+       "id": "22",
+       "lat": 40.78543666,
+       "lon": -73.87067336,
+       "elevation_ft": 11.5,
+       "true_heading": 212.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 12.8,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4R",
+        "meaning": "4-LGT PAPI ON RIGHT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 67.0,
+       "approach_lights": {
+        "code": "ALSF1",
+        "meaning": "STANDARD 2,400 FOOT HIGH INTENSITY APPROACH LIGHTING SYSTEM WITH SEQUENCED FLASHERS, CATEGORY I CONFIG."
+       },
+       "reil": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 7002.0,
+       "remarks": []
+      }
+     ]
+    },
+    {
+     "id": "13/31",
+     "length_ft": 7002.0,
+     "width_ft": 150.0,
+     "surface": "ASPH-CONC",
+     "condition": "GOOD",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "13",
+       "lat": 40.78229586,
+       "lon": -73.87851916,
+       "elevation_ft": 11.6,
+       "true_heading": 122.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 11.6,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3.1",
+        "degrees": 3.1
+       },
+       "threshold_crossing_height_ft": 55.0,
+       "approach_lights": {
+        "code": "MALSR",
+        "meaning": "1,400 FOOT MEDIUM INTENSITY APPROACH LIGHTING SYSTEM WITH RUNWAY ALIGNMENT INDICATOR LIGHTS"
+       },
+       "reil": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 7002.0,
+       "remarks": [
+        {
+         "column": "VGSI_CODE",
+         "text": "PAPI RWY 13 UNUSBL 8 DEGS LEFT OF CNTRLN AND 9 DEGS RIGHT OF CNTRLN."
+        }
+       ]
+      },
+      {
+       "id": "31",
+       "lat": 40.77207144,
+       "lon": -73.85711158,
+       "elevation_ft": 6.5,
+       "true_heading": 302.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 6.7,
+       "ils": {
+        "code": "LOC/DME",
+        "meaning": "LOCALIZER/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4R",
+        "meaning": "4-LGT PAPI ON RIGHT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 71.0,
+       "approach_lights": null,
+       "reil": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "landing_distance_available_ft": 7002.0,
+       "remarks": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "TEB",
+   "name": "Teterboro",
+   "city": "Teterboro",
+   "kind": "A",
+   "use": "PU",
+   "lat": 40.85010194,
+   "lon": -74.06083333,
+   "elevation_ft": 8.3,
+   "magnetic_variation": "12W",
+   "beacon": {
+    "lens": {
+     "code": "WG",
+     "meaning": "WHITE-GREEN (LIGHTED LAND AIRPORT)"
+    },
+    "schedule": "SS-SR"
+   },
+   "lighting_schedule": "SS-SR",
+   "remarks": [],
+   "runways": [
+    {
+     "id": "01/19",
+     "length_ft": 6997.0,
+     "width_ft": 150.0,
+     "surface": "ASPH",
+     "condition": "GOOD",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "01",
+       "lat": 40.83868208,
+       "lon": -74.0603705,
+       "elevation_ft": 8.3,
+       "true_heading": 3.0,
+       "displaced_ft": 770.0,
+       "displaced_threshold": {
+        "length_ft": 770.0,
+        "lat": 40.84079344,
+        "lon": -74.06021461,
+        "elevation_ft": 8.3
+       },
+       "touchdown_zone_elevation_ft": 8.3,
+       "ils": null,
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3.1",
+        "degrees": 3.1
+       },
+       "threshold_crossing_height_ft": 56.0,
+       "approach_lights": null,
+       "reil": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": null,
+       "landing_distance_available_ft": 6159.0,
+       "remarks": [
+        {
+         "column": "CNTRLN_LGTS_AVBL_FLAG",
+         "text": "RWY 01/19  DTHR CNTRLN LGTS OTS INDEFLY."
+        },
+        {
+         "column": "OBSTN_CLNC_SLOPE",
+         "text": "RWY 01 67 FT TREE DIST 1200 FT, 400 FT RIGHT, 16:1 BASED ON DTHR."
+        }
+       ]
+      },
+      {
+       "id": "19",
+       "lat": 40.85785627,
+       "lon": -74.05895641,
+       "elevation_ft": 6.3,
+       "true_heading": 183.0,
+       "displaced_ft": 767.0,
+       "displaced_threshold": {
+        "length_ft": 767.0,
+        "lat": 40.85575447,
+        "lon": -74.05911141,
+        "elevation_ft": 5.9
+       },
+       "touchdown_zone_elevation_ft": 5.9,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 57.0,
+       "approach_lights": null,
+       "reil": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 6230.0,
+       "remarks": [
+        {
+         "column": "OBSTN_CLNC_SLOPE",
+         "text": "RWY 19 APCH RATIO 25:1 TO DTHR."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "06/24",
+     "length_ft": 6014.0,
+     "width_ft": 150.0,
+     "surface": "ASPH",
+     "condition": "GOOD",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "06",
+       "lat": 40.84672886,
+       "lon": -74.07029227,
+       "elevation_ft": 4.8,
+       "true_heading": 48.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 4.9,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": null,
+       "glide_path_angle": null,
+       "threshold_crossing_height_ft": null,
+       "approach_lights": {
+        "code": "MALSR",
+        "meaning": "1,400 FOOT MEDIUM INTENSITY APPROACH LIGHTING SYSTEM WITH RUNWAY ALIGNMENT INDICATOR LIGHTS"
+       },
+       "reil": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "landing_distance_available_ft": 6014.0,
+       "remarks": []
+      },
+      {
+       "id": "24",
+       "lat": 40.85773911,
+       "lon": -74.05409561,
+       "elevation_ft": 6.7,
+       "true_heading": 228.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 6.8,
+       "ils": null,
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3.2",
+        "degrees": 3.2
+       },
+       "threshold_crossing_height_ft": 46.0,
+       "approach_lights": null,
+       "reil": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": null,
+       "landing_distance_available_ft": 6014.0,
+       "remarks": []
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "ephemeris": {
+  "file": "../de440-b5442-n14-e3a94db5d6fa.bin",
+  "sha256": "e3a94db5d6fa4c8276b748548263c5f7b52d01c802d10c1cef7f3457bbd9ae9a",
+  "bytes": 114016,
+  "first_block": 5442,
+  "blocks": 14,
+  "block_bytes": 8144,
+  "covers": [
+   "2026-10-15T00:00:00Z",
+   "2028-01-06T00:00:00Z"
+  ]
+ },
+ "sources": {
+  "dem": {
+   "product": "USGS 3DEP 1/3 arc-second",
+   "vertical_datum": "NAVD88",
+   "files": [
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n41w075/USGS_13_n41w075.tif",
+     "bytes": 496124434,
+     "etag": "20881b7741958c574c33835bd4d6b0fd-95",
+     "last_modified": "Fri, 30 Oct 2026 15:12:24 GMT",
+     "crs": "EPSG:4269"
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n41w074/USGS_13_n41w074.tif",
+     "bytes": 165776270,
+     "etag": "02fe0b7c39d43b570742e25e02c0462c",
+     "last_modified": "Thu, 17 Sep 2026 20:27:10 GMT",
+     "crs": "EPSG:4269"
+    }
+   ]
+  },
+  "geoid": {
+   "url": "https://cdn.proj.org/us_noaa_g2018u0.tif",
+   "sha256": "fa9a407ac7ee3f5a3694008e4bcd09ce9cc250452f0c3b11700a4960340abce2",
+   "bytes": 16742155
+  },
+  "nasr": {
+   "url": "https://nfdc.faa.gov/webContent/28DaySub/extra/29_Oct_2026_APT_CSV.zip",
+   "sha256": "6e1e422f483d44cc8a38a1c97cf98e97588a6fc3fa857b39b5bdcbcfe8331154",
+   "bytes": 8502128,
+   "cycle": "29_Oct_2026",
+   "code_tables": {
+    "member": "APT DATA LAYOUT.pdf",
+    "sha256": "c6c4240dd96864e854f76a0d0fd836ecf8bf137cf54518d37375f8287cc1318a",
+    "title": "Landing Facility Data, Comma-Separated Values (CSV) Record Layout (APT files), information effective 09/03/2026"
+   }
+  },
+  "ephemeris": {
+   "url": "https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440",
+   "file_sha256": "29915576d0a6555766b99485ac3056ee415e86df4fce282611c31afb329ad062",
+   "byte_range": [
+    44335936,
+    44449951
+   ],
+   "evaluator": "@ephem/core (web/vendor/ephem-core.js)"
+  },
+  "water": {
+   "product": "USGS National Hydrography Dataset (NHD), high resolution",
+   "service": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer",
+   "vintage": "service data refreshed October 2026 (service copyright text); per-feature FDATE kept",
+   "licence": "Public domain (U.S. Government work); NHD use constraints: none",
+   "ftypes": {
+    "390": "LakePond",
+    "436": "Reservoir",
+    "493": "Estuary",
+    "445": "SeaOcean",
+    "460": "StreamRiver",
+    "312": "BayInlet"
+   },
+   "files": [
+    {
+     "layer": 12,
+     "title": "Waterbody - Large Scale",
+     "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12/query?geometry=-74.1%2C40.6%2C-73.75%2C40.95&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&where=FTYPE+IN+%28390%2C436%2C493%2C445%2C460%2C312%29&outFields=GNIS_NAME%2CFTYPE%2CFCODE%2CAREASQKM%2CFDATE%2CPERMANENT_IDENTIFIER&returnGeometry=true&geometryPrecision=7&orderByFields=OBJECTID&resultOffset=0&resultRecordCount=500&f=geojson",
+     "sha256": "105be4581d55cd872e18f9bef58d1128b837fbd6859dac98f693e480475c50dc",
+     "bytes": 2434174
+    },
+    {
+     "layer": 12,
+     "title": "Waterbody - Large Scale",
+     "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12/query?geometry=-74.1%2C40.6%2C-73.75%2C40.95&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&where=FTYPE+IN+%28390%2C436%2C493%2C445%2C460%2C312%29&outFields=GNIS_NAME%2CFTYPE%2CFCODE%2CAREASQKM%2CFDATE%2CPERMANENT_IDENTIFIER&returnGeometry=true&geometryPrecision=7&orderByFields=OBJECTID&resultOffset=500&resultRecordCount=500&f=geojson",
+     "sha256": "07a42988b3abf7a365581660eb00196e1ba0d7e95958ad605dbe20553a05eaf1",
+     "bytes": 2825721
+    },
+    {
+     "layer": 9,
+     "title": "Area - Large Scale",
+     "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/9/query?geometry=-74.1%2C40.6%2C-73.75%2C40.95&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&where=FTYPE+IN+%28390%2C436%2C493%2C445%2C460%2C312%29&outFields=GNIS_NAME%2CFTYPE%2CFCODE%2CAREASQKM%2CFDATE%2CPERMANENT_IDENTIFIER&returnGeometry=true&geometryPrecision=7&orderByFields=OBJECTID&resultOffset=0&resultRecordCount=500&f=geojson",
+     "sha256": "bfc822825eff4d36960294b93b2d3b675f9eaddad761493cb3a6693263fb3868",
+     "bytes": 3014280
+    }
+   ]
+  },
+  "roads": {
+   "product": "US Census Bureau TIGER/Line Shapefiles 2025, Primary and Secondary Roads",
+   "vintage": "TIGER/Line 2025",
+   "licence": "Public domain (U.S. Government work)",
+   "files": [
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/PRISECROADS/tl_2025_36_prisecroads.zip",
+     "sha256": "f96453fdc03029be40d78203559e8833f34fa79d006d8d35901ed58340661a2f",
+     "bytes": 8182789
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/PRISECROADS/tl_2025_34_prisecroads.zip",
+     "sha256": "3a539b3ec10fae675c7215086be9da06714f78ddcf3c753a39c6d2f8af24daf7",
+     "bytes": 2390964
+    }
+   ]
+  },
+  "landcover": {
+   "product": "MRLC Annual NLCD Collection 1.2, Land Cover (CONUS, 30 m)",
+   "vintage": "product year 2025 (WCS time 2025-01-01)",
+   "released": "2026-06-30 (USGS EROS announcement of Collection 1.2)",
+   "licence": "Public domain (U.S. Government work)",
+   "url": "https://www.mrlc.gov/geoserver/ows?service=WCS&version=1.0.0&request=GetCoverage&coverage=mrlc_Land-Cover-Native_conus_year_data%3ALand-Cover-Native_conus_year_data&crs=EPSG%3A5070&bbox=1812255%2C2164695%2C1850415%2C2210205&resx=30&resy=30&format=GeoTIFF&time=2025-01-01T00%3A00%3A00.000Z",
+   "sha256": "7ac99b68139de836a5aa0e2e251576647ff37b9d122114d5fd87f8452dc9aaaf",
+   "bytes": 2925786,
+   "crs": "EPSG:5070",
+   "nodata": 250
+  },
+  "horizon": {
+   "product": "USGS 3DEP 1 arc-second DEM (NAVD88), COG overview 1 (4 arc-seconds) averaged to the grid",
+   "licence": "Public domain (U.S. Government work)",
+   "files": [
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n40w076/USGS_1_n40w076.tif",
+     "bytes": 56004735,
+     "etag": "6965bf2aba5b7ab8612cb9fb3c598303",
+     "last_modified": "Fri, 30 Oct 2026 15:07:52 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n40w075/USGS_1_n40w075.tif",
+     "bytes": 39456542,
+     "etag": "34a83955ae2c16e9c96501fbb189ef22",
+     "last_modified": "Tue, 30 Aug 2022 16:26:56 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n40w074/USGS_1_n40w074.tif",
+     "missing": "HTTP Error 404: Not Found"
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n40w073/USGS_1_n40w073.tif",
+     "missing": "HTTP Error 404: Not Found"
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n41w076/USGS_1_n41w076.tif",
+     "bytes": 58449644,
+     "etag": "97784860b30cebd9af01eff4801b385b",
+     "last_modified": "Fri, 30 Oct 2026 15:06:24 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n41w075/USGS_1_n41w075.tif",
+     "bytes": 59626876,
+     "etag": "7eb24c7b5994360dfd7cbf0603dcc689",
+     "last_modified": "Fri, 30 Oct 2026 15:06:40 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n41w074/USGS_1_n41w074.tif",
+     "bytes": 20582281,
+     "etag": "af292b4c03d8a6a784182a8e687c6f1c",
+     "last_modified": "Thu, 17 Sep 2026 20:25:59 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n41w073/USGS_1_n41w073.tif",
+     "bytes": 8740930,
+     "etag": "1297eb1b263af5c44c1418072b0be2bf",
+     "last_modified": "Mon, 24 Aug 2026 15:40:42 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n42w076/USGS_1_n42w076.tif",
+     "bytes": 55709209,
+     "etag": "3efdb971712c4b5631fe84a608d4cff1",
+     "last_modified": "Fri, 30 Oct 2026 15:05:39 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n42w075/USGS_1_n42w075.tif",
+     "bytes": 57487883,
+     "etag": "3b90d0cc16f33d69667928cd6eeaf59f",
+     "last_modified": "Thu, 17 Sep 2026 20:25:22 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n42w074/USGS_1_n42w074.tif",
+     "bytes": 56240235,
+     "etag": "b932dec29495eaaa70ad4fbe72cdf000",
+     "last_modified": "Thu, 17 Sep 2026 20:25:42 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    },
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n42w073/USGS_1_n42w073.tif",
+     "bytes": 47664795,
+     "etag": "dc498c103a1e6328ec06ae28af870a0e",
+     "last_modified": "Mon, 24 Aug 2026 15:40:27 GMT",
+     "crs": "EPSG:4269",
+     "overview_level": 1
+    }
+   ],
+   "geoid": {
+    "url": "https://cdn.proj.org/us_noaa_g2018u0.tif",
+    "sha256": "fa9a407ac7ee3f5a3694008e4bcd09ce9cc250452f0c3b11700a4960340abce2"
+   },
+   "landcover": {
+    "product": "MRLC Annual NLCD Collection 1.2, Land Cover, product year 2025, WCS at 120 m",
+    "url": "https://www.mrlc.gov/geoserver/ows?service=WCS&version=1.0.0&request=GetCoverage&coverage=mrlc_Land-Cover-Native_conus_year_data%3ALand-Cover-Native_conus_year_data&crs=EPSG%3A5070&bbox=1714575%2C2075085%2C1966695%2C2321685&resx=120&resy=120&format=GeoTIFF&time=2025-01-01T00%3A00%3A00.000Z",
+    "sha256": "55e5f12c6fac1d6a00448fc5a88b31d77cbb5dd84ccf101ba803408fe442f197",
+    "licence": "Public domain (U.S. Government work)"
+   }
+  },
+  "stars": {
+   "product": "Yale Bright Star Catalogue, 5th revised edition (Hoffleit and Warren 1991), NASA HEASARC table heasarc_bsc5p (from CDS V/50)",
+   "vintage": "1991 (HEASARC table modified 2022-02-03)",
+   "licence": "Public domain; distributed by NASA HEASARC without restriction",
+   "files": [
+    {
+     "url": "https://heasarc.gsfc.nasa.gov/FTP/heasarc/dbase/tdat_files/heasarc_bsc5p.tdat.gz",
+     "sha256": "122628cde2d8bedf7e16ddf5f888167ac58c04b5592d6155408ce297f3073931",
+     "bytes": 913895
+    }
+   ]
+  },
+  "imagery": {
+   "product": "USDA NAIP (National Agriculture Imagery Program) orthoimagery, natural colour bands 1-3",
+   "service": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
+   "requests": 12,
+   "licence": "Public domain (U.S. Government work, USDA FPAC-BC)",
+   "vintage": [
+    {
+     "state": "NJ",
+     "year": 2023,
+     "resolution_m": 0.3,
+     "agency": "USDA",
+     "images": 17,
+     "dates": [
+      "2023-08-09",
+      "2023-08-20",
+      "2023-09-01"
+     ]
+    },
+    {
+     "state": "NY",
+     "year": 2019,
+     "resolution_m": 0.6,
+     "agency": "USDA",
+     "images": 33,
+     "dates": [
+      "2019-08-09",
+      "2019-08-30"
+     ]
+    }
+   ],
+   "season": "leaf-on summer (July to September); the simulator's date may be any season",
+   "note": "no colour match (the region has no Connecticut part); the states' flights differ"
+  },
+  "skyline": {
+   "footprints": {
+    "product": "FEMA / ORNL USA Structures (USA_Structures_View feature service)",
+    "service": "https://services2.arcgis.com/FiaPA4ga0iQKduv3/ArcGIS/rest/services/USA_Structures_View/FeatureServer/0/query",
+    "licence": "U.S. Government Works (data.gov)",
+    "count": 550599,
+    "image_dates": [
+     "2005-01-01",
+     "2025-10-22"
+    ],
+    "height_field": "NGA HEIGHT, 'Unverified'; used only where the lidar has no points"
+   },
+   "lidar": {
+    "product": "USGS 3DEP lidar point cloud, EPT on AWS Open Data",
+    "licence": "Public domain (U.S. Government work)",
+    "near": {
+     "dataset": "NY_NewYorkCity",
+     "ept": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NY_NewYorkCity/ept.json",
+     "depth": 7,
+     "nodes": 788,
+     "points_read": 82143029,
+     "laz_bytes": 561149280,
+     "gps_time_range": [
+      59739713.87945664,
+      82156556.9439826
+     ],
+     "flown": [
+      "2013-08-05",
+      "2014-04-21"
+     ],
+     "points_total_in_dataset": 4755025996,
+     "window": {
+      "south": 40.695,
+      "north": 40.77,
+      "west": -74.03,
+      "east": -73.925
+     },
+     "cell_m": 2.0
+    },
+    "far": {
+     "dataset": "NY_NewYorkCity",
+     "ept": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NY_NewYorkCity/ept.json",
+     "depth": 5,
+     "nodes": 615,
+     "points_read": 55242659,
+     "laz_bytes": 475774388,
+     "gps_time_range": [
+      59739714.64176786,
+      82156556.9439826
+     ],
+     "flown": [
+      "2013-08-05",
+      "2014-04-21"
+     ],
+     "points_total_in_dataset": 4755025996,
+     "window": {
+      "south": 40.6,
+      "west": -74.1,
+      "north": 40.9219763768611,
+      "east": -73.75
+     },
+     "cell_m": 5.0
+    }
+   }
+  },
+  "streets": {
+   "product": "US Census Bureau TIGER/Line Shapefiles 2025, All Roads (county files), MTFCC S1400",
+   "vintage": "TIGER/Line 2025",
+   "licence": "Public domain (U.S. Government work)",
+   "files": [
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_36061_roads.zip",
+     "sha256": "dd3c7163c148f70afb4d004cfbfa0dae221d9b854962973da5ce7e595eb675ca",
+     "bytes": 327473
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_36047_roads.zip",
+     "sha256": "29594fb7e690887d5d88bc0e69b6184ee9c4ca51ba009e82f9f16f263a897d8a",
+     "bytes": 515653
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_36081_roads.zip",
+     "sha256": "e8160c63f467739cc7a1815b405b04d783b5802e1457c2580452f972bb4be6dd",
+     "bytes": 1067181
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_36005_roads.zip",
+     "sha256": "5a7b397bf7ae6f42abd76e517c662927348c7af1a4d70ee8ffe726fe1c3d2960",
+     "bytes": 430733
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_36085_roads.zip",
+     "sha256": "df78a7961a77b33a371bf5a7cd7b897ba9384ab44a9e6bd7b2084c29057a83c5",
+     "bytes": 476677
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_36059_roads.zip",
+     "sha256": "59da572eb55d3946c93d1748767e22307295e25ca43aa1b26ce86f9c1aced3c3",
+     "bytes": 2909736
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_36119_roads.zip",
+     "sha256": "402786ef284d3d1f62fca20363dab0dd71ee07ee5f2d1eee9ad886a56aa1ab91",
+     "bytes": 3394232
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_34017_roads.zip",
+     "sha256": "ca77834664e095c078b0e34a78daef1a667570a0ba063aea291a3bd13d1ebdf2",
+     "bytes": 441555
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_34003_roads.zip",
+     "sha256": "5e97ac2cd12771e4abcd944f9a0aec2273a63e328b87ca71791444858453f237",
+     "bytes": 2074775
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_34013_roads.zip",
+     "sha256": "cd657bd8a0545051bc3463781bcf389a249a4a005da6757ae16a87c150d673d1",
+     "bytes": 1175469
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_34039_roads.zip",
+     "sha256": "63bacd2d066ff9309008057129740ec24f3f90c1536a4df2abcce7f9582df84a",
+     "bytes": 964775
+    },
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_34031_roads.zip",
+     "sha256": "094d94ae040b940cbfbcce5fb12a5e896a4d3c81ca333c0a58ac14bc42975052",
+     "bytes": 1229686
+    }
+   ],
+   "use": "where street lights stand at night; their placement along each street is illustrative"
+  }
+ },
+ "notes": [
+  "Horizontal datum NAD83 is treated as WGS84 (about 1 m).",
+  "NASR visual glide path angles are stored in degrees: the record layout says hundredths of a degree, the data does not.",
+  "Heights are NAVD88 + GEOID18, i.e. NAD83 ellipsoidal, treated as WGS84 ellipsoidal (about 1 m).",
+  "Shared with the Westchester region (one copy, in the parent directory): the DE440 ephemeris blocks and the star catalogue."
+ ],
+ "water": {
+  "file": "water-79cb3c4293eb.simvec.bin",
+  "sha256": "79cb3c4293eba4729e958eda156de0ab4bcd4c99b9cdba6a76f5bff35f770460",
+  "bytes": 128496,
+  "bounds": {
+   "south": 40.6,
+   "west": -74.1,
+   "north": 40.95,
+   "east": -73.75
+  },
+  "features": 77,
+  "rings": 395,
+  "points": 27037,
+  "named": [
+   "Baisley Pond",
+   "Bowery Bay",
+   "Bushwick Inlet",
+   "East Mill Basin",
+   "Eastchester Bay",
+   "Echo Bay",
+   "Flushing Bay",
+   "Grasmere Lake",
+   "Gravesend Bay",
+   "Green Brook Pond",
+   "Hackensack Reservoir Number Two",
+   "Harlem Meer",
+   "Hawtree Basin",
+   "Hillview Reservoir",
+   "Huguenot Lake",
+   "Indian Lake",
+   "Jacqueline Kennedy Onassis Reservoir",
+   "Jerome Park Reservoir",
+   "Kissena Lake",
+   "Little Bay",
+   "Little Neck Bay",
+   "Long Island Sound",
+   "Manhasset Bay",
+   "Maspeth Creek",
+   "Meadow Lake",
+   "Mill Basin",
+   "Oakland Lake",
+   "Pelham Bay",
+   "Powell Cove",
+   "Prospect Park Lake",
+   "Raritan Bay",
+   "Reservoir Number Three",
+   "Reservoir Number Two",
+   "Ridgewood Reservoir",
+   "Silver Lake Reservoir",
+   "The Lake",
+   "Upper Bay",
+   "Van Cortlandt Lake",
+   "Wallabout Channel",
+   "West Pond",
+   "Willow Lake"
+  ],
+  "min_area_m2": 20000,
+  "tolerance_m": 4.0,
+  "heights": "ellipsoidal, from the hydro-flattened 3DEP tile (90th percentile of nodes 2 posts inside the shore)",
+  "dropped_edge_islands": 5,
+  "polygons_below_min_area": 561
+ },
+ "roads": {
+  "file": "roads-19e659c1b8d4.simvec.bin",
+  "sha256": "19e659c1b8d4b07fc2c8ac9231bacd9000e454957d8c789540703c7ba474df00",
+  "bytes": 104916,
+  "bounds": {
+   "south": 40.6,
+   "west": -74.1,
+   "north": 40.95,
+   "east": -73.75
+  },
+  "features": 782,
+  "points": 12132,
+  "tolerance_m": 3.0,
+  "length_km": {
+   "S1100": 1468.2,
+   "S1200": 608.4
+  },
+  "mtfcc": {
+   "S1100": "Primary Road",
+   "S1200": "Secondary Road"
+  }
+ },
+ "landcover": {
+  "file": "landcover-5623fba4f6ff.simgrid.bin",
+  "sha256": "5623fba4f6ff527021538099252994f6694e5bcf78243f5afcd093a96f39e34b",
+  "bytes": 118156,
+  "bounds": {
+   "south": 40.6,
+   "west": -74.1,
+   "north": 40.95,
+   "east": -73.75
+  },
+  "rows": 841,
+  "cols": 841,
+  "encoding": "u8 NLCD class per terrain node, row 0 south, zlib",
+  "classes": {
+   "11": "Open Water",
+   "12": "Perennial Ice/Snow",
+   "21": "Developed, Open Space",
+   "22": "Developed, Low Intensity",
+   "23": "Developed, Medium Intensity",
+   "24": "Developed, High Intensity",
+   "31": "Barren Land (Rock/Sand/Clay)",
+   "41": "Deciduous Forest",
+   "42": "Evergreen Forest",
+   "43": "Mixed Forest",
+   "52": "Shrub/Scrub",
+   "71": "Grassland/Herbaceous",
+   "81": "Pasture/Hay",
+   "82": "Cultivated Crops",
+   "90": "Woody Wetlands",
+   "95": "Emergent Herbaceous Wetlands"
+  },
+  "histogram": {
+   "11": 133608,
+   "21": 53504,
+   "22": 84437,
+   "23": 209550,
+   "24": 193154,
+   "31": 1265,
+   "41": 8070,
+   "42": 3,
+   "43": 49,
+   "52": 204,
+   "71": 2087,
+   "81": 72,
+   "82": 51,
+   "90": 3969,
+   "95": 17258
+  },
+  "resampling": "nearest 30 m cell to each node"
+ },
+ "horizon": {
+  "file": "horizon-a616f496229d.simtile.bin",
+  "sha256": "a616f496229debd61cccced7aa7d931a30d91b140a53fefbbdfabb00596861f9",
+  "bytes": 521114,
+  "bounds": {
+   "south": 39.95,
+   "west": -75.05,
+   "north": 41.75,
+   "east": -72.55
+  },
+  "rows": 433,
+  "cols": 601,
+  "step_arcsec": 15.0,
+  "fingerprint": "6e3fe64205b6e35b",
+  "orthometric": {
+   "min_m": -43.69113804253163,
+   "max_m": 691.2764942805137
+  },
+  "sea_nodes_set_to_0m": 4178,
+  "geoid": {
+   "model": "GEOID18",
+   "lattice": 12
+  }
+ },
+ "horizon_cover": {
+  "file": "horizoncover-3200da1de810.simgrid.bin",
+  "sha256": "3200da1de810146e7d7fe8f05da8a85819c489307fa13155df4e3aecd73d77af",
+  "bytes": 71162,
+  "bounds": {
+   "south": 39.95,
+   "west": -75.05,
+   "north": 41.75,
+   "east": -72.55
+  },
+  "rows": 433,
+  "cols": 601,
+  "encoding": "u8 NLCD class per node, row 0 south, zlib; 0 = no NLCD data (open sea)",
+  "water_nodes": 84801
+ },
+ "stars": {
+  "file": "../stars-be90c0ed14fd.simstar.bin",
+  "sha256": "be90c0ed14fd0157421073589ee6796cc5b89ea5b19e744dfd5a2057930073bf",
+  "bytes": 30496,
+  "count": 5080,
+  "limit_v": 6.0,
+  "epoch": "J2000.0",
+  "brightest": "HR 2491",
+  "encoding": "SIMSTAR1, u32 count, u32 header bytes (16); per star <HhBb: RA / 360 * 65536, Dec / 90 * 32767, (V + 1.5) / 0.03, (B-V) / 0.02; sorted by HR number"
+ },
+ "region": {
+  "id": "nyc",
+  "observation_only": true,
+  "focus": {
+   "lat": 40.713,
+   "lon": -74.0132
+  }
+ },
+ "imagery": {
+  "file": "imagery-e08a5bd148d3.json",
+  "dir": "imagery-e08a5bd148d3",
+  "sha256": "e08a5bd148d3b117893184c477ee533ee548bd24239e824294e913cc123e17f3",
+  "bytes": 19336,
+  "tiles": 561,
+  "tile_bytes": 10094342,
+  "levels": {
+   "0": {
+    "tiles": 1,
+    "bytes": 13776
+   },
+   "1": {
+    "tiles": 4,
+    "bytes": 60118
+   },
+   "2": {
+    "tiles": 16,
+    "bytes": 265418
+   },
+   "3": {
+    "tiles": 64,
+    "bytes": 1165114
+   },
+   "4": {
+    "tiles": 256,
+    "bytes": 4968570
+   },
+   "5": {
+    "tiles": 128,
+    "bytes": 2256282
+   },
+   "6": {
+    "tiles": 92,
+    "bytes": 1365064
+   }
+  },
+  "bounds": {
+   "south": 40.6,
+   "west": -74.1,
+   "north": 40.95,
+   "east": -73.75
+  },
+  "pixel_m": {
+   "0": [
+    161.8,
+    123.05
+   ],
+   "1": [
+    80.9,
+    61.53
+   ],
+   "2": [
+    40.45,
+    30.76
+   ],
+   "3": [
+    20.23,
+    15.38
+   ],
+   "4": [
+    10.11,
+    7.69
+   ],
+   "5": [
+    5.06,
+    3.85
+   ],
+   "6": [
+    2.53,
+    1.92
+   ],
+   "7": [
+    1.26,
+    0.96
+   ],
+   "8": [
+    0.63,
+    0.48
+   ]
+  }
+ },
+ "cityheight": {
+  "file": "cityheight-046fe087df5e.simhgt.bin",
+  "sha256": "046fe087df5e19ba1590ebb4b3caeb6f9d93b330a608f01af0b456d5e8489bb7",
+  "bytes": 2328065,
+  "rows": 1681,
+  "cols": 1681,
+  "step_arcsec": 0.75,
+  "encoding": "u16 x 0.25 m from -50 m, orthometric (NAVD88), row 0 south, differences along each row (mod 65536), zlib",
+  "contents": "max of bare ground, lidar class 1/17 surface (2 m and 5 m rasters) and every drawn part; for the scene's city shadows",
+  "max_m": 545.239990234375
+ },
+ "skyline": {
+  "files": [
+   {
+    "file": "skyline-1c7e2fbfb4be-0.simsky.bin",
+    "sha256": "1c7e2fbfb4bee1ed917781b6ef5def96becd68213b2496c8959c57f9505d9be0",
+    "bytes": 309140,
+    "ring": 0,
+    "parts": 4662
+   },
+   {
+    "file": "skyline-b36691009c09-1.simsky.bin",
+    "sha256": "b36691009c097ab4f57a385e5dc7a9fa15fb67f20613c3e192a111790797a2bb",
+    "bytes": 2125487,
+    "ring": 1,
+    "parts": 51983
+   },
+   {
+    "file": "skyline-d675bb087784-2.simsky.bin",
+    "sha256": "d675bb087784f96431b6a142f8b02ecdb77649ba87bd85c2f64e8af9332afb1d",
+    "bytes": 4983044,
+    "ring": 2,
+    "parts": 177372
+   },
+   {
+    "file": "skyline-4ca4d6dfd086-3.simsky.bin",
+    "sha256": "4ca4d6dfd086cf7065e31f675e67711dc1fa11a4f2fb355fe91abbfc4acc78df",
+    "bytes": 8814556,
+    "ring": 3,
+    "parts": 326485
+   }
+  ],
+  "focus": {
+   "lat": 40.713,
+   "lon": -74.0132
+  },
+  "rings_m": [
+   3000,
+   8000,
+   15000
+  ],
+  "stats": {
+   "footprints": 549945,
+   "lidar": 337335,
+   "nga": 87346,
+   "derived": 125203,
+   "tiers": 5867,
+   "spires": 69,
+   "bridge_parts": 4683,
+   "dropped": 61,
+   "bridge_towers": 102,
+   "despiked_cells": {
+    "above_560m": 841,
+    "spikes_5m": 14441
+   }
+  },
+  "bounds": {
+   "south": 40.6,
+   "west": -74.1,
+   "north": 40.95,
+   "east": -73.75
+  },
+  "near_window": {
+   "south": 40.695,
+   "north": 40.77,
+   "west": -74.03,
+   "east": -73.925
+  }
+ },
+ "streets": {
+  "file": "streets-54e29d734a33.simvec.bin",
+  "sha256": "54e29d734a33dac41fa426106a48cf239c1f497784885aa0240220aedc20a9d4",
+  "bytes": 802268,
+  "bounds": {
+   "south": 40.6,
+   "west": -74.1,
+   "north": 40.95,
+   "east": -73.75
+  },
+  "features": 23011,
+  "points": 74767,
+  "tolerance_m": 4.0,
+  "length_km": 11514.5,
+  "mtfcc": {
+   "S1400": "Local Neighborhood Road, Rural Road, City Street"
+  }
+ }
+}

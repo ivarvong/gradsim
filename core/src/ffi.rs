@@ -1,0 +1,363 @@
+//! The WebAssembly boundary: numbers in, numbers out, one session behind it.
+//! Hosts learn the snapshot layout, control order and return codes from `sim_schema`.
+#![allow(unsafe_code)] // `#[no_mangle]` exports only; there is no unsafe block in this crate.
+use crate::c172::scenario::Scenario;
+use crate::controls::Controls;
+use crate::env::Geodetic;
+use crate::num::Angle;
+use crate::session::{AdvanceError, Kind, Session, Sr71Start, TICK_HZ};
+use crate::snapshot::{schema_json, to_wire, Provenance};
+use crate::sr71::FuelLoad;
+use crate::terrain::{Terrain, Tile};
+use crate::world::Spawn;
+use core::cell::RefCell;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Code {
+    Ok,
+    NotInitialised,
+    BadPlace,
+    BadProvenance,
+    BadControls,
+    Diverged,
+    BadTerrain,
+    BadTicks,
+    BadSpawn,
+    BadVehicle,
+    BadFuel,
+    BadScenario,
+    BadState,
+}
+
+const CODES: [(Code, &str); 13] = [
+    (Code::Ok, "ok"),
+    (Code::NotInitialised, "sim_init has not been called"),
+    (Code::BadPlace, "spawn coordinates rejected"),
+    (Code::BadProvenance, "unknown provenance code"),
+    (Code::BadControls, "control value out of range"),
+    (Code::Diverged, "integration diverged"),
+    (Code::BadTerrain, "terrain data rejected"),
+    (Code::BadTicks, "tick count is negative"),
+    (Code::BadSpawn, "airborne spawn height or speed rejected"),
+    (Code::BadVehicle, "unknown vehicle, or controls for another vehicle"),
+    (Code::BadFuel, "fuel load or power rejected"),
+    (Code::BadScenario, "scenario rejected"),
+    (Code::BadState, "saved state rejected (another vehicle, scenario, anchor or tick rate, or not a saved state)"),
+];
+
+fn code(c: Code) -> u32 {
+    CODES.iter().position(|(x, _)| *x == c).map_or(u32::MAX, |i| i as u32)
+}
+
+thread_local! {
+    static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+    static TERRAIN: RefCell<Terrain> = const { RefCell::new(Terrain::Level { elevation: 0.0 }) };
+    static INBOX: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Coarser tiles and the level height outside every tile: when set, sessions use the layered chain.
+    static COARSE: RefCell<Vec<Tile>> = const { RefCell::new(Vec::new()) };
+    static OUTSIDE: RefCell<Option<f64>> = const { RefCell::new(None) };
+    static VEHICLE: RefCell<Kind> = const { RefCell::new(Kind::C172) };
+    static START: RefCell<Option<Sr71Start>> = const { RefCell::new(None) };
+    static SCENARIO: RefCell<Option<Scenario>> = const { RefCell::new(None) };
+    static CONTROLS: RefCell<[i32; 16]> = const { RefCell::new([0; 16]) };
+    static WIRE: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    static OUTBOX: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static SCHEMA: String = schema_json(TICK_HZ, &CODES.map(|(_, label)| label));
+}
+
+fn publish(session: &Session) {
+    let wire = to_wire(&session.snapshot());
+    WIRE.with(|w| {
+        let mut buf = w.borrow_mut();
+        buf.clear();
+        buf.extend_from_slice(&wire);
+    });
+}
+
+/// Reserve `len` bytes for the host to write a file into, and return where to write them.
+#[no_mangle]
+pub extern "C" fn sim_inbox(len: u32) -> *mut u8 {
+    INBOX.with(|b| {
+        let mut buf = b.borrow_mut();
+        buf.clear();
+        buf.resize(len as usize, 0);
+        buf.as_mut_ptr()
+    })
+}
+
+/// Use the terrain tile the host wrote into the inbox for every later `sim_init`.
+#[no_mangle]
+pub extern "C" fn sim_terrain_tile() -> u32 {
+    let parsed = INBOX.with(|b| Tile::parse(&b.borrow()));
+    INBOX.with(|b| *b.borrow_mut() = Vec::new());
+    match parsed {
+        Ok(tile) => {
+            TERRAIN.with(|t| *t.borrow_mut() = Terrain::Tile(tile));
+            code(Code::Ok)
+        }
+        Err(_) => code(Code::BadTerrain),
+    }
+}
+
+/// Use level ground at `elevation_m` above the ellipsoid for every later `sim_init`.
+#[no_mangle]
+pub extern "C" fn sim_terrain_level(elevation_m: f64) -> u32 {
+    if !elevation_m.is_finite() {
+        return code(Code::BadTerrain);
+    }
+    TERRAIN.with(|t| *t.borrow_mut() = Terrain::Level { elevation: elevation_m });
+    code(Code::Ok)
+}
+
+fn init(lat_deg: f64, lon_deg: f64, heading_deg: f64, how: Spawn, provenance: u32) -> u32 {
+    let Ok(at) = Geodetic::parse(lat_deg, lon_deg) else {
+        return code(Code::BadPlace);
+    };
+    if !heading_deg.is_finite() {
+        return code(Code::BadPlace);
+    }
+    let Some(provenance) = Provenance::parse(provenance) else {
+        return code(Code::BadProvenance);
+    };
+    let base = TERRAIN.with(|t| t.borrow().clone());
+    let terrain = match (OUTSIDE.with(|o| *o.borrow()), base) {
+        (None, base) => base,
+        (Some(outside), Terrain::Tile(tile)) => {
+            Terrain::Layered { tiles: [tile].into_iter().chain(COARSE.with(|c| c.borrow().clone())).collect(), outside }
+        }
+        (Some(outside), Terrain::Level { .. } | Terrain::Layered { .. }) => {
+            Terrain::Layered { tiles: COARSE.with(|c| c.borrow().clone()), outside }
+        }
+    };
+    let heading = Angle::from_degrees(heading_deg);
+    let session = match VEHICLE.with(|v| *v.borrow()) {
+        Kind::C172 => {
+            let scenario = SCENARIO.with(|s| s.borrow().clone()).unwrap_or_default();
+            Session::c172(terrain, at, heading, how, &scenario, TICK_HZ, provenance).map_err(|_| Code::Diverged)
+        }
+        Kind::Sr71 => {
+            let start = START.with(|s| *s.borrow()).unwrap_or(Sr71Start { fuel: FuelLoad::full(), power: 0.0 });
+            Session::sr71(terrain, at, heading, how, start, TICK_HZ, provenance).map_err(|_| Code::BadVehicle)
+        }
+    };
+    let session = match session {
+        Ok(s) => s,
+        Err(c) => return code(c),
+    };
+    publish(&session);
+    SESSION.with(|s| *s.borrow_mut() = Some(session));
+    code(Code::Ok)
+}
+
+/// Also use a coarser tile the host wrote into the inbox, where the finer tiles do not reach. Coarse tiles
+/// are consulted in the order given, after the main tile; they take effect once `sim_terrain_outside` is set.
+#[no_mangle]
+pub extern "C" fn sim_terrain_coarse_tile() -> u32 {
+    let parsed = INBOX.with(|b| Tile::parse(&b.borrow()));
+    INBOX.with(|b| *b.borrow_mut() = Vec::new());
+    match parsed {
+        Ok(tile) => {
+            COARSE.with(|c| c.borrow_mut().push(tile));
+            code(Code::Ok)
+        }
+        Err(_) => code(Code::BadTerrain),
+    }
+}
+
+/// Outside every tile, level ground `elevation_m` above the ellipsoid. Setting this switches later sessions to
+/// the layered chain: tile, else coarse tiles, else this level.
+#[no_mangle]
+pub extern "C" fn sim_terrain_outside(elevation_m: f64) -> u32 {
+    if !elevation_m.is_finite() {
+        return code(Code::BadTerrain);
+    }
+    OUTSIDE.with(|o| *o.borrow_mut() = Some(elevation_m));
+    code(Code::Ok)
+}
+
+/// Choose the vehicle for later `sim_init` calls: an index into the schema's `vehicles`.
+#[no_mangle]
+pub extern "C" fn sim_vehicle(index: u32) -> u32 {
+    match Kind::ALL.get(index as usize) {
+        Some(k) => {
+            VEHICLE.with(|v| *v.borrow_mut() = *k);
+            code(Code::Ok)
+        }
+        None => code(Code::BadVehicle),
+    }
+}
+
+/// The SR-71's fuel for later inits, kg per tank (1A 1 2 3 4 5 6A 6B), and its engines' power state (0..1)
+/// when spawned airborne.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn sim_sr71_start(t1a: f64, t1: f64, t2: f64, t3: f64, t4: f64, t5: f64, t6a: f64, t6b: f64, power: f64) -> u32 {
+    let Ok(fuel) = FuelLoad::parse([t1a, t1, t2, t3, t4, t5, t6a, t6b]) else {
+        return code(Code::BadFuel);
+    };
+    if !(0.0..=1.0).contains(&power) {
+        return code(Code::BadFuel);
+    }
+    START.with(|s| *s.borrow_mut() = Some(Sr71Start { fuel, power }));
+    code(Code::Ok)
+}
+
+/// Use the scenario the host wrote into the inbox (UTF-8 directives, one per line; empty for calm and standard)
+/// for every later C172 `sim_init`. On error the previous scenario stays.
+#[no_mangle]
+pub extern "C" fn sim_scenario() -> u32 {
+    let parsed = INBOX.with(|b| core::str::from_utf8(&b.borrow()).ok().map(Scenario::parse));
+    INBOX.with(|b| *b.borrow_mut() = Vec::new());
+    match parsed {
+        Some(Ok(scenario)) => {
+            SCENARIO.with(|s| *s.borrow_mut() = Some(scenario));
+            code(Code::Ok)
+        }
+        Some(Err(_)) | None => code(Code::BadScenario),
+    }
+}
+
+/// Where the host writes a vehicle's controls (up to 16 integers in the schema's `vehicle_controls` order)
+/// before `sim_step_controls`.
+#[no_mangle]
+pub extern "C" fn sim_controls_ptr() -> *mut i32 {
+    CONTROLS.with(|c| c.borrow_mut().as_mut_ptr())
+}
+
+/// Advance `ticks` steps holding the controls in the controls buffer, read as the current vehicle's.
+#[no_mangle]
+pub extern "C" fn sim_step_controls(ticks: i32) -> u32 {
+    if ticks < 0 {
+        return code(Code::BadTicks);
+    }
+    let buffer = CONTROLS.with(|c| *c.borrow());
+    SESSION.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(session) = guard.as_mut() else {
+            return code(Code::NotInitialised);
+        };
+        let n = session.kind().controls().len();
+        let outcome = session.advance_wire(&buffer[..n], ticks as u64);
+        publish(session);
+        match outcome {
+            Ok(()) => code(Code::Ok),
+            Err(AdvanceError::Controls(_) | AdvanceError::WrongCount { .. }) => code(Code::BadControls),
+            Err(AdvanceError::Sim(_)) => code(Code::Diverged),
+        }
+    })
+}
+
+/// Place the aircraft at rest on the ground. `provenance` is an index into the schema's list.
+#[no_mangle]
+pub extern "C" fn sim_init(lat_deg: f64, lon_deg: f64, heading_deg: f64, provenance: u32) -> u32 {
+    init(lat_deg, lon_deg, heading_deg, Spawn::Parked, provenance)
+}
+
+/// Place the aircraft in flight, wings level along `heading_deg`, `height_m` above the ground at the
+/// given point and moving at `speed_mps` over it. The anchor of every later snapshot is the ground below.
+#[no_mangle]
+pub extern "C" fn sim_init_airborne(lat_deg: f64, lon_deg: f64, heading_deg: f64, height_m: f64, speed_mps: f64, provenance: u32) -> u32 {
+    match Spawn::airborne(height_m, speed_mps) {
+        Ok(how) => init(lat_deg, lon_deg, heading_deg, how, provenance),
+        Err(_) => code(Code::BadSpawn),
+    }
+}
+
+/// Advance a C172 `ticks` fixed steps holding the six legacy controls, in thousandths (the brake on both wheels,
+/// every other cockpit control at its neutral position). New hosts use `sim_step_controls`.
+/// `ticks` is signed so that a negative count from the host is an error, not four billion steps.
+#[no_mangle]
+pub extern "C" fn sim_step(ticks: i32, pitch: i32, roll: i32, yaw: i32, trim: i32, throttle: i32, brake: i32) -> u32 {
+    let Ok(controls) = Controls::parse_legacy([pitch, roll, yaw, trim, throttle, brake]) else {
+        return code(Code::BadControls);
+    };
+    SESSION.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(session) = guard.as_mut() else {
+            return code(Code::NotInitialised);
+        };
+        match session.kind() {
+            Kind::C172 => {}
+            Kind::Sr71 => return code(Code::BadVehicle),
+        }
+        let outcome = session.advance(&controls, ticks as u64);
+        publish(session);
+        match outcome {
+            Ok(()) => code(Code::Ok),
+            Err(_) => code(Code::Diverged),
+        }
+    })
+}
+
+/// Save the session's whole state into the outbox (`sim_outbox_ptr`, `sim_outbox_len`): a blob to start another
+/// session from with `sim_state_load` (README, "Saved states and forks").
+#[no_mangle]
+pub extern "C" fn sim_state_save() -> u32 {
+    SESSION.with(|cell| {
+        let guard = cell.borrow();
+        let Some(session) = guard.as_ref() else {
+            return code(Code::NotInitialised);
+        };
+        match session.save() {
+            Ok(blob) => {
+                OUTBOX.with(|o| *o.borrow_mut() = blob);
+                code(Code::Ok)
+            }
+            Err(_) => code(Code::BadVehicle),
+        }
+    })
+}
+
+/// Continue the current session from the saved state the host wrote into the inbox. The session must have been
+/// initialised the same way (vehicle, scenario, place, tick rate; the same world). On error it is unchanged.
+#[no_mangle]
+pub extern "C" fn sim_state_load() -> u32 {
+    let blob = INBOX.with(|b| core::mem::take(&mut *b.borrow_mut()));
+    SESSION.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(session) = guard.as_mut() else {
+            return code(Code::NotInitialised);
+        };
+        let outcome = session.restore(&blob);
+        publish(session);
+        match outcome {
+            Ok(()) => code(Code::Ok),
+            Err(_) => code(Code::BadState),
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sim_outbox_ptr() -> *const u8 {
+    OUTBOX.with(|o| o.borrow().as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn sim_outbox_len() -> u32 {
+    OUTBOX.with(|o| o.borrow().len() as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn sim_snapshot_ptr() -> *const f64 {
+    WIRE.with(|w| w.borrow().as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn sim_snapshot_len() -> u32 {
+    WIRE.with(|w| w.borrow().len() as u32)
+}
+
+/// The schema text the host reads through `sim_schema_ptr`, for native callers.
+pub fn schema() -> String {
+    SCHEMA.with(|s| s.clone())
+}
+
+#[no_mangle]
+pub extern "C" fn sim_schema_ptr() -> *const u8 {
+    SCHEMA.with(|s| s.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn sim_schema_len() -> u32 {
+    SCHEMA.with(|s| s.len() as u32)
+}

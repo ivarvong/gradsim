@@ -1,0 +1,57 @@
+# Lycoming O-320-D2J (160 hp at 2700 rpm, FAA TCDS 3A12) and the 172P's McCauley fixed-pitch propeller.
+#
+# No power chart is tabulated here: the engine's power comes from a physical model (c172::engine) whose one
+# power constant is set by the type certificate's rating, 160 hp at 2700 rpm. The tables below are general relations
+# for gasoline aero engines from public US-government sources, not data of this engine.
+#
+# Power at a mixture, as a fraction of the power at best-power mixture, against the equivalence ratio phi (fuel-air
+# ratio over the model's stoichiometric 0.0667). Sources: FAA-H-8083-32B, Aviation Maintenance Technician Handbook -
+# Powerplant, ch. 2 ("Air-Fuel Mixtures"): stoichiometric 0.067; best power, "power remains essentially constant",
+# from 0.0725 to 0.080 (phi 1.09 to 1.20); best economy 0.060 to 0.065 (phi 0.90 to 0.97, placed at its middle,
+# 0.935); mixtures burn from 16:1 to 8:1 and may blow out beyond. NACA Report 189 (Sparrow, 1924, "Relation of
+# Fuel-Air Ratio to Engine Performance"): maximum power at 0.07 to 0.08; nearly minimum specific fuel consumption
+# when leaned until the power is 95 % of its maximum, the true minimum often at 85 % (so power falls in proportion
+# to fuel between those two: phi 0.837 at 85 %); a comparatively small loss of power with 50 % excess fuel.
+# phi 1.00 lies on the straight line from best economy to the start of best power (DERIVED). The rich side past
+# phi 1.20 (0.975 at 1.45, 0.95 at 1.60, 0.85 at the 8:1 limit, phi 1.875) is an ESTIMATE within NACA 189's "small
+# loss"; the lean misfire at phi 0.70 and the rich blow-out at 2.0 are CHOSEN.
+[mixture_power]
+0.60   0.0
+0.70   0.0
+0.837  0.85
+0.935  0.95
+1.00   0.971
+1.09   1.0
+1.20   1.0
+1.45   0.975
+1.60   0.95
+1.875  0.85
+2.00   0.0
+# Exhaust gas temperature relative to its peak, K, against phi. Peak at the stoichiometric mixture (FAA-H-8083-32B
+# ch. 2: the stoichiometric mixture "produces the highest combustion temperatures"). The drop is the model's peak EGT
+# rise at 75 % power (about 750 K, c172::data egt_peak_rise) times the fall in the energy released per pound of air:
+# lean of stoichiometric that energy is in proportion to the fuel (phi); rich of it, NACA Report 189 table III
+# (percentage of available energy per pound of air: 100, 97, 95, 91, 86, 80 at fuel-air 0.067, 0.071, 0.077, 0.083,
+# 0.091, 0.100). DERIVED; the point at phi 2.0 continues the last slope (ESTIMATE).
+[egt_drop]
+0.60   -300
+0.80   -150
+0.90   -75
+1.00   0
+1.065  -22
+1.155  -38
+1.245  -68
+1.365  -105
+1.50   -150
+2.00   -317
+# Propeller blade chord over tip radius against radius over tip radius. ESTIMATE: a typical fixed-pitch metal blade;
+# McCauley does not publish the 1C160 blade's planform. The chord scale is CALIBRATED (c172::propeller) to the
+# static rpm of the type certificate.
+[prop_chord]
+0.20  0.080
+0.30  0.090
+0.50  0.100
+0.70  0.092
+0.85  0.075
+0.95  0.055
+1.00  0.040

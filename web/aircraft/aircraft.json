@@ -1,0 +1,79 @@
+{
+ "format": 1,
+ "sr71": {
+  "file": "sr71-8deb6e882301.simacm.bin",
+  "sha256": "8deb6e882301b6c634bdaa80ededf1ce328d697aab5796f3859603140f4656ab",
+  "bytes": 522852,
+  "levels": [
+   {
+    "vertices": 15476,
+    "triangles": 25168,
+    "vertexOffset": 0,
+    "indexOffset": 185712,
+    "meanOcclusion": 0.772
+   },
+   {
+    "vertices": 7021,
+    "triangles": 9000,
+    "vertexOffset": 336720,
+    "indexOffset": 420972,
+    "meanOcclusion": 0.683
+   },
+   {
+    "vertices": 2593,
+    "triangles": 2500,
+    "vertexOffset": 474972,
+    "indexOffset": 506088,
+    "meanOcclusion": 0.644
+   }
+  ],
+  "built": "in code (bake/aircraft.py sr71()): no public-domain SR-71 model was found (see bake/aircraft.py header)",
+  "sources": [
+   {
+    "what": "dimensions",
+    "source": "SR-71A-1 Flight Manual, section I 'Dimensions' (USAF, 31 Oct 1989, declassified)",
+    "where": "https://archive.org/details/0003756-lockheed-sr-71-03",
+    "terms": "Public Domain Mark 1.0 (archive.org item metadata); a work of the U.S. Government"
+   },
+   {
+    "what": "proportions (APPROXIMATE)",
+    "source": "NASA photographs EC91-0365-7, EC97-44295-84, EC97-44295-29, EC97-44295-100 (NASA Image and Video Library)",
+    "where": "https://images.nasa.gov",
+    "terms": "NASA media usage guidelines: NASA content is generally not subject to copyright in the United States"
+   },
+   {
+    "what": "panel layout",
+    "source": "SR-71A-1 Flight Manual Figure 1-12 'Center instrument panel - forward cockpit' and Figure 1-13 'Instrument side panels'",
+    "where": "https://archive.org/details/0003756-lockheed-sr-71-03",
+    "terms": "as above"
+   }
+  ],
+  "published": {
+   "length_m": 32.736,
+   "span_m": 16.947,
+   "height_m": 5.639,
+   "tread_m": 5.081,
+   "wing_area_m2": 149.109
+  },
+  "measured": {
+   "length_m": 32.736,
+   "span_m": 16.947,
+   "height_m": 5.651,
+   "tread_m": 5.081
+  },
+  "error_m": {
+   "length_m": 0.0,
+   "span_m": 0.0,
+   "height_m": 0.012
+  }
+ },
+ "c172_ao": {
+  "file": "c172-ao-4e7952996448.bin",
+  "sha256": "4e7952996448884233f5dbfcb82a801460f1edab8df2d24b8c039b553e56aa46",
+  "bytes": 3728,
+  "vertices": 3728,
+  "positions_sha256": "078d290bf8a643519b3be2038b18cb8f6274c52a44f9e5650cd6e4390ac605a2",
+  "built": "occlusion of layers/aircraft.js c172Mesh (built in code), 128 directions, 2 cm texels",
+  "mean": 0.843
+ }
+}

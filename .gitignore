@@ -1,0 +1,15 @@
+core/target/
+kernel/target/
+out/
+*.png
+__pycache__/
+bake/inputs/
+shots/
+node_modules/
+.cloudflare/
+.claude/
+.venv/
+venv/
+.env*
+.dev.vars*
+dist/

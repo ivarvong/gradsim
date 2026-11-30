@@ -1,0 +1,93 @@
+// The airport as surfaces (web/airport.js) against the FAA data it is built from and the physics surface.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { localFrame, parseTile, runwayEnd } from "../web/world.js";
+import { parseRunway, runwayMarkings } from "../web/aids.js";
+import { parseAirport, sceneXZ, latLonOf, pavementField, wheelCells, groundMesh, measureGap, runwayPaint, taxiwayLines, inside, signedDistance, fieldGrid, subdivisions } from "../web/airport.js";
+
+const dir = new URL("../web/world/", import.meta.url);
+const world = JSON.parse(readFileSync(new URL("world.json", dir), "utf8"));
+const bytes = readFileSync(new URL(readdirSync(dir).find((f) => f.endsWith(".simtile.bin")), dir));
+const tile = parseTile(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+const product = JSON.parse(readFileSync(new URL(world.airport_surfaces.file, dir), "utf8"));
+const model = parseAirport(product);
+const { end } = runwayEnd(world, "HPN", "16");
+const frame = localFrame(end.lat, end.lon, tile.ground(end.lat, end.lon).height);
+const outline = model.outline.map((poly) => poly.map((r) => r.map((ll) => sceneXZ(frame, ll))));
+
+test("a signed distance field of a square: negative inside, the distance to the nearest edge", () => {
+  const sq = [[[0, 0], [10, 0], [10, 10], [0, 10]]];
+  const grid = fieldGrid(sq, 1, 3), d = signedDistance(sq, grid, 3);
+  const at = (x, z) => d[Math.round((z - grid.z0) / grid.texel) * grid.w + Math.round((x - grid.x0) / grid.texel)];
+  assert.equal(at(5, 5), -3);                 // clamped to the band
+  assert.ok(Math.abs(at(1, 5) + 1) < 1e-6 && Math.abs(at(12, 5) - 2) < 1e-6 && Math.abs(at(10, 10)) < 1e-6);
+  assert.ok(Math.abs(at(12, 12) - Math.SQRT2 * 2) < 1e-6);
+});
+
+test("the paved outline holds both runways' FAA thresholds and the ramp, and not the grass between the runways", () => {
+  const rings = outline.flat();
+  // Each runway end, 2 m in from the end of the pavement.
+  for (const r of world.airports[0].runways) for (const [k, e] of r.ends.entries()) {
+    const o = r.ends[1 - k], f = 2 / Math.hypot(...sceneXZ(frame, [o.lat, o.lon]).map((v, i) => v - sceneXZ(frame, [e.lat, e.lon])[i]));
+    const p = sceneXZ(frame, [e.lat + (o.lat - e.lat) * f, e.lon + (o.lon - e.lon) * f]);
+    assert.ok(inside(rings, ...p), `runway end ${e.id} on pavement`);
+  }
+  // The infield north-east of the runways' crossing (grass in the photo; NASR's runway ends bound it).
+  assert.ok(!inside(rings, ...sceneXZ(frame, [41.0693, -73.7097])), "infield grass is not pavement");
+  const area = Math.abs(outline.flat().reduce((sum, r) => sum + r.reduce((a, p, k) => { const q = r[(k + 1) % r.length]; return a + (p[0] * q[1] - q[0] * p[1]) / 2; }, 0), 0));
+  // Both runways alone are 152,000 m2 (NASR); taxiways and aprons add more than as much again.
+  assert.ok(area > 400000 && area < 900000, `paved area ${area}`);
+});
+
+test("the pavement field says paved at the runway's centre and grass 30 m outside its edge", () => {
+  const f = pavementField(outline);
+  const at = (x, z) => f.bytes[Math.round((z - f.grid.z0) / f.grid.texel) * f.grid.w + Math.round((x - f.grid.x0) / f.grid.texel)];
+  const rw = world.airports[0].runways.find((r) => r.id === "16/34");
+  const [a, b] = rw.ends.map((e) => sceneXZ(frame, [e.lat, e.lon]));
+  const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], u = [(b[0] - a[0]), (b[1] - a[1])], L = Math.hypot(...u), n = [-u[1] / L, u[0] / L];
+  assert.equal(at(...mid), 0);
+  assert.equal(at(mid[0] - n[0] * 35, mid[1] - n[1] * 35), 255);
+  // The edge (22.86 m from the centreline) within a texel and a half.
+  let edge = null;
+  for (let t = 15; t < 35; t += 0.25) if (at(mid[0] - n[0] * t, mid[1] - n[1] * t) >= 128) { edge = t; break; }
+  assert.ok(edge !== null && Math.abs(edge - 22.86) < 1.5, `edge at ${edge}`);
+});
+
+test("where the wheels can touch, the drawn ground is the physics surface to within a centimetre and a half", () => {
+  const cells = wheelCells(tile, frame, outline);
+  const mesh = groundMesh(tile, frame, cells, { tol: 0.005, tolGrass: 0.01 });
+  assert.ok(mesh.cells > 1000 && mesh.cells < 6000, `${mesh.cells} cells`);
+  assert.ok(mesh.maxDeparture <= 0.0101, `analytic ${mesh.maxDeparture}`);
+  assert.ok(mesh.maxPavedDeparture <= 0.0051, `analytic on pavement ${mesh.maxPavedDeparture}`);
+  const gap = measureGap(tile, frame, mesh, 3);
+  assert.ok(gap.worst < 0.015, `measured ${gap.worst} m at ${gap.where}`);
+  // Every runway end is in a drawn cell.
+  for (const r of world.airports[0].runways) for (const e of r.ends) {
+    const i = Math.floor((e.lat - tile.south) / tile.step), j = Math.floor((e.lon - tile.west) / tile.step);
+    assert.equal(cells[i * (tile.cols - 1) + j], 2, `runway ${e.id}`);
+  }
+});
+
+test("sub-cells per side keep the bilinear surface within tolerance", () => {
+  for (const tw of [0, 0.04, 0.3, 2, 5.7]) { const n = subdivisions(tw, 0.01); assert.ok(Math.abs(tw) / (4 * n * n) <= 0.01 + 1e-12, `${tw} -> ${n}`); }
+});
+
+test("runway paint: coverage 1 inside a threshold stripe, 0 between, and the distance field's edge where AC 150/5340-1M puts it", () => {
+  const raw = world.airports[0].runways.find((r) => r.id === "16/34"), rw = parseRunway(raw);
+  const p = runwayPaint(runwayMarkings(rw), rw.length, rw.width);
+  const at = (s, c, ch) => p.bytes[2 * (Math.round((c - p.c0) / p.dc) * p.w + Math.round((s - p.s0) / p.ds)) + ch];
+  // Runway 16's threshold stripes: 20 to 170 ft from the threshold, the innermost pair 5.75 to 11.5 ft from the centreline.
+  assert.equal(at(30, 8.75 * 0.3048 * 1, 1), 255);
+  assert.equal(at(30, 2.5 * 0.3048 * 0 + 1.0, 1), 0);
+  assert.ok(at(30, 8.75 * 0.3048, 0) < 128 && at(30, 1.0, 0) > 128);
+});
+
+test("taxiway lines: one centreline per derived line, and four lines per runway holding position", () => {
+  const lines = taxiwayLines(model, frame);
+  assert.equal(lines.filter((l) => l.kind === "centreline").length, model.centrelines.length);
+  assert.equal(lines.filter((l) => l.kind === "hold").length, 4 * model.holds.length);
+  assert.ok(model.holds.length >= 10, `${model.holds.length} holding positions`);
+  // Holding positions are 25 to 100 m from their runway's centreline (AC 150/5300-13B: 250 ft for C and D).
+  for (const h of model.holds) assert.ok(h.fromCentreline > 25 && h.fromCentreline < 100, JSON.stringify(h));
+});

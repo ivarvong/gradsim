@@ -1,0 +1,66 @@
+{
+ "format": 3,
+ "base_only": true,
+ "name": "The conterminous United States (the continental base only)",
+ "terrain": {
+  "file": "conus-600s-251009915a86.simtile.bin",
+  "sha256": "251009915a8674ba92632cc5c91334c4f319bc3e72ebb3c1d25b80a368daad35",
+  "bytes": 210060,
+  "rows": 156,
+  "cols": 354,
+  "south": 24.083333333333332,
+  "west": -124.91666666666667,
+  "step_arcsec": 600,
+  "north": 49.916666666666664,
+  "east": -66.08333333333334,
+  "fingerprint": "fed6fa1a254875fa",
+  "geoid_lattice": [
+   105,
+   237,
+   0.25
+  ],
+  "height": {
+   "reference": "ellipsoid",
+   "min_m": -103.67930555120401,
+   "max_m": 3613.1674192649293
+  }
+ },
+ "ephemeris": {
+  "file": "../de440-b5442-n14-e3a94db5d6fa.bin",
+  "sha256": "e3a94db5d6fa4c8276b748548263c5f7b52d01c802d10c1cef7f3457bbd9ae9a",
+  "bytes": 114016,
+  "first_block": 5442,
+  "blocks": 14,
+  "block_bytes": 8144,
+  "covers": [
+   "2026-10-15T00:00:00Z",
+   "2028-01-06T00:00:00Z"
+  ]
+ },
+ "airports": [],
+ "sources": {
+  "terrain": "the continental base's terrain at 600 arc-seconds (bake/conus.py bake_physics; the physics tile is manifest.json physics)",
+  "ephemeris": {
+   "url": "https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440",
+   "file_sha256": "29915576d0a6555766b99485ac3056ee415e86df4fce282611c31afb329ad062",
+   "byte_range": [
+    44335936,
+    44449951
+   ],
+   "evaluator": "@ephem/core (web/vendor/ephem-core.js)"
+  }
+ },
+ "notes": [
+  "No region products: the continental base (layers/globe.js) draws the ground; this manifest only gives the eye its ground and geoid."
+ ],
+ "stars": {
+  "file": "../stars-be90c0ed14fd.simstar.bin",
+  "sha256": "be90c0ed14fd0157421073589ee6796cc5b89ea5b19e744dfd5a2057930073bf",
+  "bytes": 30496,
+  "count": 5080,
+  "limit_v": 6.0,
+  "epoch": "J2000.0",
+  "brightest": "HR 2491",
+  "encoding": "SIMSTAR1, u32 count, u32 header bytes (16); per star <HhBb: RA / 360 * 65536, Dec / 90 * 32767, (V + 1.5) / 0.03, (B-V) / 0.02; sorted by HR number"
+ }
+}

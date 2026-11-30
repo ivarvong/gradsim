@@ -1,0 +1,262 @@
+// Host side of the physics core. Works in a browser and in Node; knows nothing about rendering.
+// Everything about the core's layout comes from the schema it exports, never from constants here.
+
+export const LOG_FORMAT = 4;
+/** Log formats this host still reads (2: C172 only; 2 and 3: the C172 with six legacy controls). */
+export const LOG_READS = [2, 3, 4];
+
+/**
+ * A C172's wire controls from the six legacy ones (pitch, roll, yaw, trim, throttle, one brake for both wheels):
+ * the brake on both toe brakes and every other control at the core's neutral position (schema.c172_neutral).
+ * Arrays already in the full order are returned as they are.
+ */
+export function c172Wire(schema, controls) {
+  const neutral = schema.c172_neutral;
+  if (!neutral || controls.length === neutral.length) return controls;
+  if (controls.length !== 6) throw new Error(`a c172 takes ${neutral.length} controls (or the six legacy ones), got ${controls.length}`);
+  return [...controls.slice(0, 6), controls[5], ...neutral.slice(7)];
+}
+
+/** FNV-1a (32-bit) of the WebAssembly binary: identifies the exact build that flew a flight. */
+export function buildId(bytes) {
+  let h = 0x811c9dc5;
+  for (const b of new Uint8Array(bytes)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+
+export async function loadCore(bytes) {
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const x = instance.exports;
+  // Ask for pointers before touching memory.buffer: a call may grow memory and detach the old buffer.
+  const view = (Type, ptr, len) => new Type(x.memory.buffer, ptr, len);
+  const schema = JSON.parse(new TextDecoder().decode(view(Uint8Array, x.sim_schema_ptr(), x.sim_schema_len())));
+  const field = Object.fromEntries(schema.fields.map((name, i) => [name, i]));
+  const provenance = Object.fromEntries(schema.provenance.map((name, i) => [name, i]));
+  const check = (code) => { if (code !== 0) throw new Error(schema.errors[code] ?? "core error " + code); };
+  const wire = () => view(Float64Array, x.sim_snapshot_ptr(), x.sim_snapshot_len());
+  let terrain = "level 0", mainTile = null, coarse = [], outside = null;
+  let vehicle = "c172", start = null, scenario = "";
+  const tileName = (src) => [...src.slice(-8)].reverse().map((b) => b.toString(16).padStart(2, "0")).join("");
+  const inbox = (src) => { const b = new Uint8Array(src); view(Uint8Array, x.sim_inbox(b.length), b.length).set(b); return b; };
+  // Schema 5 cores name their vehicles; an older core is a C172 core.
+  const vehicles = schema.vehicles ?? ["c172"];
+  const controlsOf = (v) => (schema.vehicle_controls ?? { c172: schema.controls })[v];
+  const named = () => outside === null ? terrain : `layered ${[mainTile, ...coarse].filter(Boolean).join(",")} ${outside}`;
+  return {
+    schema,
+    build: buildId(bytes),
+    /** How the current terrain is named in a flight log: "tile <fingerprint>", "level <metres>" or "layered <tiles> <metres>". */
+    get terrain() { return named(); },
+    /** Use a baked terrain tile (the bytes of a .simtile file) for every later init. */
+    setTerrainTile(tile) {
+      const src = inbox(tile);
+      check(x.sim_terrain_tile());
+      // The tile ends with its own fingerprint, a little-endian u64.
+      mainTile = tileName(src);
+      terrain = "tile " + mainTile;
+    },
+    /** Use level ground at `elevation` metres above the ellipsoid for every later init. */
+    setTerrainLevel(elevation) { check(x.sim_terrain_level(elevation)); terrain = "level " + elevation; mainTile = null; },
+    /** Add a coarser tile, consulted where the main tile does not reach (takes effect with setTerrainOutside). */
+    setCoarseTile(tile) { const src = inbox(tile); check(x.sim_terrain_coarse_tile()); coarse.push(tileName(src)); },
+    /** Outside every tile, level ground `elevation` metres above the ellipsoid: switches later inits to the chain tile, coarse, level. */
+    setTerrainOutside(elevation) { check(x.sim_terrain_outside(elevation)); outside = elevation; },
+    /** The vehicles this core can fly, and the one later inits use. */
+    vehicles,
+    get vehicle() { return vehicle; },
+    /** The current vehicle's control names, in wire order. */
+    get controls() { return controlsOf(vehicle); },
+    /** Choose the vehicle for later inits: "c172" (default) or "sr71". */
+    setVehicle(name) {
+      const i = vehicles.indexOf(name);
+      if (i < 0) throw new Error("this core has no vehicle " + name);
+      if (x.sim_vehicle) check(x.sim_vehicle(i));
+      vehicle = name;
+    },
+    /** The SR-71's start for later inits: { fuel: [kg per tank, 1A 1 2 3 4 5 6A 6B], power: 0..1 when airborne }. */
+    setSr71Start(s) { check(x.sim_sr71_start(...s.fuel, s.power ?? 0)); start = { fuel: [...s.fuel], power: s.power ?? 0 }; },
+    get sr71Start() { return start; },
+    /**
+     * The C172's scenario for later inits: directives one per line (README, "The Cessna 172P", Scenario), e.g.
+     * "wind surface 270 15\nturbulence 7 moderate". Empty text is calm and standard. Throws on a rejected scenario.
+     */
+    setScenario(text) {
+      const body = String(text ?? "").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).join("\n");
+      if (!x.sim_scenario) { if (body) throw new Error("this core takes no scenario"); return; }
+      inbox(new TextEncoder().encode(body));
+      check(x.sim_scenario());
+      scenario = body;
+    },
+    /** The scenario later inits use, as normalised directive lines. */
+    get scenario() { return scenario; },
+    /**
+     * place: { lat, lon, heading } in degrees, and optionally `spawn`: { kind: "airborne", height, speed }
+     * (metres above the ground there, metres per second over it). Without it the aircraft is parked.
+     */
+    init(place, source = "integrated") {
+      const spawn = place.spawn ?? { kind: "parked" };
+      if (spawn.kind === "parked") check(x.sim_init(place.lat, place.lon, place.heading, provenance[source]));
+      else if (spawn.kind === "airborne") check(x.sim_init_airborne(place.lat, place.lon, place.heading, spawn.height, spawn.speed, provenance[source]));
+      else throw new Error("unknown spawn kind " + spawn.kind);
+    },
+    /** controls: integers in the vehicle's control order (schema.controls for the C172), in wire units. */
+    step(ticks, controls) {
+      if (!Number.isInteger(ticks) || ticks < 0) throw new Error("tick count must be a non-negative integer, got " + ticks);
+      if (vehicle === "c172" && !schema.c172_neutral) return check(x.sim_step(ticks, ...controls));
+      if (vehicle === "c172") controls = c172Wire(schema, controls);
+      const n = controlsOf(vehicle).length;
+      if (controls.length !== n) throw new Error(`${vehicle} takes ${n} controls, got ${controls.length}`);
+      view(Int32Array, x.sim_controls_ptr(), n).set(controls);
+      check(x.sim_step_controls(ticks));
+    },
+    /** One named value from the current snapshot. Angles are radians, the rest SI. */
+    get(name) { return wire()[field[name]]; },
+    /** The whole snapshot as an object. */
+    snapshot() { const w = wire(); return Object.fromEntries(schema.fields.map((name, i) => [name, w[i]])); },
+    statusLabel(code) { return schema.status[code]; },
+    /**
+     * The whole state as a blob (a Uint8Array copy): start another session from it with loadState, after an init with
+     * the same vehicle, scenario, place and tick rate in the same world (README, "Saved states and forks").
+     */
+    saveState() {
+      if (!x.sim_state_save) throw new Error("this core cannot save states");
+      check(x.sim_state_save());
+      return view(Uint8Array, x.sim_outbox_ptr(), x.sim_outbox_len()).slice();
+    },
+    /** Continue the current session from a blob saveState gave. Throws, leaving the session as it was, on a mismatch. */
+    loadState(blob) {
+      if (!x.sim_state_load) throw new Error("this core cannot load states");
+      inbox(blob);
+      check(x.sim_state_load());
+    },
+    fingerprint() {
+      const w = wire();
+      return w[field.fingerprint_hi].toString(16).padStart(8, "0") + w[field.fingerprint_lo].toString(16).padStart(8, "0");
+    },
+  };
+}
+
+/** Quantise analogue control positions (-1..1 or 0..1) to the core's integer wire values. For the SR-71 the first four are
+ * axes (-1..1), the next three levers (0..1: two power levers and the brake), and the rest switch positions, passed as given.
+ * For the C172 (schema 6): pitch, roll, yaw, trim are axes; throttle, both toe brakes, mixture and carburettor heat are levers;
+ * flaps (detent 0..3), magnetos (0..4), fuel selector (0..3) and the altimeter setting (hundredths of an inch) are passed as
+ * given. Six values are the legacy controls, expanded with the brake on both wheels (c172Wire). */
+export function quantise(core, analog) {
+  const scale = core.schema.control_scale;
+  const lever = (v, lo) => Math.round(Math.min(1, Math.max(lo, v)) * scale);
+  if ((core.vehicle ?? "c172") === "sr71") return analog.map((v, i) => i < 7 ? lever(v, i < 4 ? -1 : 0) : Math.round(v));
+  if (analog.length === 6) return c172Wire(core.schema, analog.map((v, i) => lever(v, i < 4 ? -1 : 0)));
+  const levers = [4, 5, 6, 8, 9];
+  return analog.map((v, i) => i < 4 ? lever(v, -1) : levers.includes(i) ? lever(v, 0) : Math.round(v));
+}
+
+/** Records a flight as control changes, and writes the self-describing log text the core's tools read. */
+export class Recorder {
+  /** `epoch` is the UTC Date of tick zero, or null when the flight has no place in real time. */
+  constructor(core, place, epoch = null) {
+    this.core = core; this.place = place; this.rows = []; this.end = null; this.scenario = core.scenario ?? "";
+    this.epoch = epoch ? epoch.toISOString().slice(0, 19) + "Z" : null;
+  }
+  /** Call before stepping from `tick` with `controls`; stores a row only when the controls changed. */
+  note(tick, controls) {
+    if ((this.core.vehicle ?? "c172") === "c172") controls = c172Wire(this.core.schema, controls);
+    const last = this.rows[this.rows.length - 1];
+    if (!last || last.controls.some((v, i) => v !== controls[i])) this.rows.push({ tick, controls: [...controls] });
+  }
+  /** Mark where the flight currently ends. */
+  seal(tick, fingerprint) { this.end = { tick, fingerprint }; }
+  text() {
+    const p = this.place, s = this.core.schema;
+    return [
+      `simlog ${LOG_FORMAT}`,
+      `core ${s.core} ${this.core.build}`,
+      `hz ${s.tick_hz}`,
+      `vehicle ${this.core.vehicle ?? "c172"}`,
+      `terrain ${this.core.terrain}`,
+      spawnLine(p),
+      ...((this.core.vehicle ?? "c172") === "sr71" ? [`fuel ${this.core.sr71Start.fuel.join(" ")}`, `power ${this.core.sr71Start.power}`] : []),
+      ...((this.core.vehicle ?? "c172") === "c172" && this.scenario ? this.scenario.split("\n").map((l) => `scenario ${l}`) : []),
+      ...(this.epoch ? [`epoch ${this.epoch}`] : []),
+      ...this.rows.map((r) => `row ${r.tick} ${r.controls.join(" ")}`),
+      `end ${this.end.tick} ${this.end.fingerprint}`,
+    ].join("\n") + "\n";
+  }
+}
+
+/** The log's spawn line for a place, in the core's log grammar. */
+function spawnLine(p) {
+  const s = p.spawn ?? { kind: "parked" };
+  return s.kind === "airborne" ? `spawn airborne ${p.lat} ${p.lon} ${p.heading} ${s.height} ${s.speed}` : `spawn parked ${p.lat} ${p.lon} ${p.heading}`;
+}
+
+/** Parse log text into what a host needs to replay it. Throws with a line number on bad input. */
+export function parseLog(text) {
+  const log = { rows: [], scenario: [] };
+  const lines = text.split("\n").map((l) => l.trim());
+  lines.forEach((line, i) => {
+    if (!line) return;
+    const [key, ...w] = line.split(/\s+/);
+    const bad = (why) => { throw new Error(`log line ${i + 1}: ${why}`); };
+    if (key === "simlog") { if (!LOG_READS.includes(Number(w[0]))) bad("unsupported format " + w[0]); log.format = Number(w[0]); }
+    else if (key === "core") { log.core = w[0]; log.build = w[1] ?? "-"; }
+    else if (key === "hz") log.hz = Number(w[0]);
+    else if (key === "vehicle") log.vehicle = w[0];
+    else if (key === "terrain") log.terrain = w.join(" ");
+    else if (key === "epoch") log.epoch = w[0];
+    else if (key === "scenario") { if (log.format < 4) bad("scenario lines need format 4"); log.scenario.push(w.join(" ")); }
+    else if (key === "fuel") { const n = w.map(Number); if (n.length !== 8 || n.some((v) => !Number.isFinite(v))) bad("fuel is eight tank masses in kg"); log.fuel = n; }
+    else if (key === "power") { const v = Number(w[0]); if (!(v >= 0 && v <= 1)) bad("power is 0..1"); log.power = v; }
+    else if (key === "spawn") {
+      const n = w.slice(1).map(Number);
+      if (n.some((v) => !Number.isFinite(v))) bad("spawn numbers must be finite");
+      if (w[0] === "parked" && n.length === 3) log.place = { lat: n[0], lon: n[1], heading: n[2] };
+      else if (w[0] === "airborne" && n.length === 5) log.place = { lat: n[0], lon: n[1], heading: n[2], spawn: { kind: "airborne", height: n[3], speed: n[4] } };
+      else bad("spawn is parked <lat> <lon> <heading> or airborne <lat> <lon> <heading> <height> <speed>");
+    }
+    else if (key === "row") {
+      const n = w.map(Number);
+      if (n.length < 2 || n.some((v) => !Number.isInteger(v))) bad("a row is a tick and the vehicle's integer controls");
+      log.rows.push({ tick: n[0], controls: n.slice(1) });
+    }
+    else if (key === "end") log.end = { tick: Number(w[0]), fingerprint: w[1] };
+    else bad("unknown keyword " + key);
+  });
+  for (const need of ["format", "core", "hz", "terrain", "place", "end"]) if (log[need] === undefined) throw new Error("log is missing " + need);
+  log.vehicle = log.vehicle ?? "c172";
+  const width = log.vehicle === "sr71" ? 12 : log.format >= 4 ? 13 : 6;
+  if (log.rows.some((r) => r.controls.length !== width)) throw new Error(`a ${log.vehicle} row has ${width} controls in format ${log.format}`);
+  if (log.vehicle === "sr71" && !log.fuel) throw new Error("an sr71 log needs its fuel line");
+  if (!log.rows.length || log.rows[0].tick !== 0) throw new Error("log must start with a row at tick 0");
+  return log;
+}
+
+/**
+ * Steps a core through a parsed log. Call advance(n) each frame for real-time playback,
+ * or finish() to run it all at once. `verdict` is null until the end, then "match" or "diverged".
+ */
+export class Replay {
+  constructor(core, log) {
+    this.core = core; this.log = log; this.row = 0; this.verdict = null;
+    this.sameBuild = log.build === core.build;
+    if (log.terrain !== core.terrain) throw new Error(`log was flown over terrain "${log.terrain}", but "${core.terrain}" is loaded`);
+    if (core.setVehicle) core.setVehicle(log.vehicle);
+    if (log.vehicle === "sr71") core.setSr71Start({ fuel: log.fuel, power: log.power ?? 0 });
+    else if (core.setScenario) core.setScenario(log.scenario.join("\n"));
+    core.init(log.place, "replayed");
+  }
+  get controls() { return this.log.rows[this.row].controls; }
+  advance(ticks) {
+    const { rows, end } = this.log;
+    let tick = this.core.get("tick");
+    while (ticks > 0 && tick < end.tick) {
+      while (this.row + 1 < rows.length && rows[this.row + 1].tick <= tick) this.row++;
+      const until = this.row + 1 < rows.length ? rows[this.row + 1].tick : end.tick;
+      const n = Math.min(ticks, until - tick);
+      this.core.step(n, rows[this.row].controls);
+      tick += n; ticks -= n;
+    }
+    if (tick >= end.tick && this.verdict === null) this.verdict = this.core.fingerprint() === end.fingerprint ? "match" : "diverged";
+    return this.verdict;
+  }
+  finish() { return this.advance(Number.MAX_SAFE_INTEGER); }
+}

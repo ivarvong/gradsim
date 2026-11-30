@@ -1,0 +1,256 @@
+//! The Cessna 172P's airframe as data: lifting strips, fuselage, propeller, gear, structure points.
+//!
+//! Sources. Reference geometry, mass and inertia: JSBSim `c172p.xml` (wing 174 ft^2, span 35.8 ft,
+//! chord 4.9 ft, horizontal tail 21.9 ft^2 at 15.7 ft, vertical tail 16.5 ft^2, Ixx/Iyy/Izz
+//! 948/1346/1967 slug ft^2, aero reference 2.2 in aft and 22.9 in above the CG, eye point).
+//! Planform taper, washout and dihedral: Cessna 172 type data (NACA 2412, +1.5 deg root to
+//! -1.5 deg tip, 1.73 deg dihedral). Lift slopes: Helmbold's finite-wing formula.
+//! Wing-fuselage interference of a high wing is represented as extra effective dihedral (DATCOM estimate).
+//! Calibrated against performance, and labelled so in the tests: wing `cl_max`, the wing rigging
+//! datum (+1 deg), fuselage `drag_area.x`, tailplane incidence, propeller curve.
+use super::aero::{helmbold, Fuselage, Hinge, Plane, Section, Side, Strip, Wash};
+use crate::frames::{v, Body, V};
+use crate::num::{self, Angle};
+use crate::vehicle::{Braking, GearLeg, Part, Steering};
+use core::f64::consts::PI;
+
+pub const WING_AREA: f64 = 16.17;
+pub const WING_SPAN: f64 = 10.91;
+const TAIL_SPAN: f64 = 3.45;
+const WING_AT: (f64, f64) = (-0.056, -0.58);
+const TAIL_ARM: f64 = 4.79;
+/// Rigging: the rudder's ground-adjustable trim tab and the ailerons' rigging, as fixed angle-of-attack changes on the
+/// fin's and the ailerons' strips, rad. CALIBRATED: zero rudder and aileron in level cruise at 2450 rpm (106 KIAS, sea
+/// level), as a mechanic rigs the aircraft; without them the model needed 10 % right rudder and 2 % right aileron there.
+const RUDDER_TAB: f64 = -0.0156;
+const AILERON_RIG: f64 = 0.00237;
+
+/// Lifting-line relief of antisymmetric loading; see `Surface::roll_relief`.
+fn roll_relief(aspect: f64) -> f64 {
+    (aspect + 2.0) / (aspect + 4.0)
+}
+
+/// Scale strip loadings so the surface as a whole keeps its lift slope.
+fn normalised(mut strips: Vec<Strip>) -> Vec<Strip> {
+    let area: f64 = strips.iter().map(|s| s.area).sum();
+    let loaded: f64 = strips.iter().map(|s| s.area * s.loading).sum();
+    for s in &mut strips {
+        s.loading *= area / loaded;
+    }
+    strips
+}
+
+fn wing() -> Vec<Strip> {
+    const STRIPS: usize = 6;
+    let half = WING_SPAN / 2.0;
+    let aspect = WING_SPAN * WING_SPAN / WING_AREA;
+    let section = Section {
+        lift_slope: helmbold(aspect),
+        aspect,
+        slope_factor: 1.0,
+        zero_lift_alpha: Angle::from_degrees(-2.1).radians(),
+        cl_max: 1.86,
+        max_alpha: 0.40,
+        stall_sharpness: 80.0,
+        drag_min: 0.008,
+        induced: 1.0 / (PI * 0.8 * aspect),
+        moment: -0.05,
+    };
+    // Constant 1.63 m chord inboard, tapering to 1.13 m at the tip.
+    let chord_at = |y: f64| {
+        if y < 2.6 {
+            1.63
+        } else {
+            1.63 - (y - 2.6) / (half - 2.6) * 0.50
+        }
+    };
+    let dihedral = Angle::from_degrees(1.73);
+    // Geometric dihedral plus 2.4 deg for high-wing fuselage interference; orients the normals only.
+    let effective = Angle::from_degrees(1.73 + 2.4);
+    let mean_chord = WING_AREA / WING_SPAN;
+    let mut strips = Vec::new();
+    for side in [Side::Left, Side::Right] {
+        let sign = match side {
+            Side::Left => -1.0,
+            Side::Right => 1.0,
+        };
+        for i in 0..STRIPS {
+            let width = half / STRIPS as f64;
+            let y = (i as f64 + 0.5) * width;
+            let eta = y / half;
+            let incidence = Angle::from_degrees(2.5 - 3.0 * eta);
+            let chord = chord_at(y);
+            strips.push(Strip {
+                at: v(WING_AT.0, sign * y, WING_AT.1 - y * dihedral.tan()),
+                chord_dir: v(incidence.cos(), 0.0, -incidence.sin()),
+                normal: v(
+                    -effective.cos() * incidence.sin(),
+                    -sign * effective.sin() * incidence.cos(),
+                    -effective.cos() * incidence.cos(),
+                ),
+                area: width * chord,
+                chord,
+                loading: num::sqrt(1.0 - eta * eta) * mean_chord / chord,
+                roll_relief: roll_relief(aspect),
+                section,
+                // Ailerons span roughly the outer 40%.
+                hinge: if eta > 0.6 { Hinge::Aileron { effect: 0.40 * roll_relief(aspect), travel: 0.30, side } } else { Hinge::Fixed },
+                wash: Wash::Free,
+                plane: Plane::Wing { span: WING_SPAN },
+                // Single-slotted flaps span the wing inboard of the ailerons.
+                flap: if eta <= 0.6 { Some(side) } else { None },
+                rig: if eta > 0.6 { -sign * AILERON_RIG } else { 0.0 },
+            });
+        }
+    }
+    normalised(strips)
+}
+
+fn tailplane() -> Vec<Strip> {
+    const STRIPS: usize = 2;
+    let (area, span) = (2.035, TAIL_SPAN);
+    let aspect = span * span / area;
+    let section = Section {
+        lift_slope: 0.9 * helmbold(aspect),
+        aspect,
+        slope_factor: 0.9,
+        zero_lift_alpha: 0.0,
+        cl_max: 1.2,
+        max_alpha: 0.30,
+        stall_sharpness: 40.0,
+        drag_min: 0.009,
+        induced: 1.0 / (PI * 0.8 * aspect),
+        moment: 0.0,
+    };
+    let wing_aspect = WING_SPAN * WING_SPAN / WING_AREA;
+    let incidence = Angle::from_degrees(-2.0);
+    let chord = area / span;
+    let mut strips = Vec::new();
+    for sign in [-1.0, 1.0] {
+        for i in 0..STRIPS {
+            let width = span / 2.0 / STRIPS as f64;
+            let y = (i as f64 + 0.5) * width;
+            let eta = y / (span / 2.0);
+            strips.push(Strip {
+                at: v(-TAIL_ARM, sign * y, -0.25),
+                chord_dir: v(incidence.cos(), 0.0, -incidence.sin()),
+                normal: v(-incidence.sin(), 0.0, -incidence.cos()),
+                area: width * chord,
+                chord,
+                loading: num::sqrt(1.0 - eta * eta),
+                roll_relief: roll_relief(aspect),
+                section,
+                hinge: Hinge::Elevator { effect: 0.65, travel: 0.44 },
+                wash: Wash::BehindWing { per_cl: 2.0 / (PI * wing_aspect) },
+                plane: Plane::Tailplane { span: TAIL_SPAN },
+                flap: None,
+                rig: 0.0,
+            });
+        }
+    }
+    normalised(strips)
+}
+
+fn fin() -> Vec<Strip> {
+    const STRIPS: usize = 2;
+    let (area, height) = (1.533, 1.6);
+    let aspect = height * height / area;
+    let section = Section {
+        lift_slope: 0.9 * helmbold(aspect),
+        aspect,
+        slope_factor: 0.9,
+        zero_lift_alpha: 0.0,
+        cl_max: 1.2,
+        max_alpha: 0.30,
+        stall_sharpness: 40.0,
+        drag_min: 0.009,
+        induced: 1.0 / (PI * 0.8 * aspect),
+        moment: 0.0,
+    };
+    let chord = area / height;
+    let strips = (0..STRIPS)
+        .map(|i| {
+            let width = height / STRIPS as f64;
+            let up = (i as f64 + 0.5) * width;
+            let eta = up / height;
+            Strip {
+                at: v(-TAIL_ARM, 0.0, -0.25 - up),
+                chord_dir: v(1.0, 0.0, 0.0),
+                normal: v(0.0, 1.0, 0.0),
+                area: width * chord,
+                chord,
+                loading: num::sqrt(1.0 - eta * eta),
+                roll_relief: 1.0,
+                section,
+                hinge: Hinge::Rudder { effect: 0.50, travel: 0.30 },
+                wash: Wash::Free,
+                plane: Plane::Fin,
+                flap: None,
+                rig: RUDDER_TAB,
+            }
+        })
+        .collect();
+    normalised(strips)
+}
+
+fn gear() -> Vec<GearLeg> {
+    let main = GearLeg {
+        at: v(-0.30, 1.27, 1.20),
+        stiffness: 52_000.0,
+        damping: 4_500.0,
+        max_travel: 0.35,
+        rolling_friction: 0.02,
+        side_friction: 0.7,
+        steering: Steering::Fixed,
+        braking: Braking::Toe { mu: 0.4, side: Side::Right },
+    };
+    vec![
+        GearLeg {
+            at: v(1.35, 0.0, 1.20),
+            stiffness: 23_000.0,
+            damping: 2_500.0,
+            steering: Steering::Steered(super::NOSE_STEERING),
+            braking: Braking::None,
+            ..main
+        },
+        GearLeg { at: v(-0.30, -1.27, 1.20), braking: Braking::Toe { mu: 0.4, side: Side::Left }, ..main },
+        main,
+        // Tail skid: an over-rotation scrapes instead of ending the flight.
+        GearLeg {
+            at: v(-4.6, 0.0, 0.15),
+            stiffness: 80_000.0,
+            damping: 6_000.0,
+            rolling_friction: 0.5,
+            side_friction: 0.5,
+            braking: Braking::None,
+            ..main
+        },
+    ]
+}
+
+/// The airframe's parts as data.
+pub struct Airframe {
+    pub strips: Vec<Strip>,
+    pub fuselage: Fuselage,
+    pub gear: Vec<GearLeg>,
+    pub structure: Vec<(Part, V<Body>)>,
+    pub eye: V<Body>,
+    pub rest_height: f64,
+}
+
+pub fn airframe() -> Airframe {
+    let tip_z = WING_AT.1 - WING_SPAN / 2.0 * Angle::from_degrees(1.73).tan();
+    Airframe {
+        strips: wing().into_iter().chain(tailplane()).chain(fin()).collect(),
+        fuselage: Fuselage { drag_area: v(0.31, 1.0, 1.0), munk_volume: 2.3 },
+        gear: gear(),
+        structure: vec![
+            (Part::Nose, v(2.0, 0.0, 0.55)),
+            (Part::LeftWingtip, v(WING_AT.0, -WING_SPAN / 2.0, tip_z)),
+            (Part::RightWingtip, v(WING_AT.0, WING_SPAN / 2.0, tip_z)),
+            (Part::Roof, v(0.0, 0.0, -1.3)),
+        ],
+        eye: v(0.10, 0.0, -0.29),
+        rest_height: 1.12,
+    }
+}

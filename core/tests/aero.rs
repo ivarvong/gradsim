@@ -1,0 +1,92 @@
+//! The airframe's aerodynamics, checked against independent references.
+//! Nothing here is an input to the model: the strips know only geometry and section data,
+//! and these numbers are what falls out.
+#![allow(clippy::disallowed_methods)] // tests compare, they do not need bit-portability
+mod common;
+use common::*;
+use simcore::controls::Controls;
+use simcore::frames::V;
+
+fn within(name: &str, got: f64, reference: f64, tolerance: f64) {
+    let off = (got - reference) / reference.abs();
+    println!("  {name:<28} {got:>9.4}   reference {reference:>9.4}   {:+5.0}%", off * 100.0);
+    assert!(off.abs() <= tolerance, "{name}: {got} is not within {:.0}% of {reference}", tolerance * 100.0);
+}
+
+#[test]
+fn predicted_derivatives_match_published_values() {
+    // References: JSBSim c172p.xml where it gives a constant, otherwise Roskam's Cessna 172 set.
+    let veh = vehicle();
+    let d = derivatives(&veh, 55.0, 0.03);
+    println!("Stability derivatives that emerge from blade elements (per radian):");
+    within("lift / alpha", d.lift_alpha, 5.0, 0.12);
+    within("pitch / alpha", d.pitch_alpha, -1.35, 0.35); // Roskam -0.89, JSBSim -1.8
+    within("pitch / pitch rate", d.pitch_q, -12.4, 0.25);
+    within("side / sideslip", d.side_beta, -0.31, 0.30);
+    within("roll / sideslip", d.roll_beta, -0.0923, 0.30);
+    within("yaw / sideslip", d.yaw_beta, 0.0587, 0.30);
+    within("roll / roll rate", d.roll_p, -0.484, 0.25);
+    within("yaw / yaw rate", d.yaw_r, -0.0937, 0.30);
+    within("roll / yaw rate", d.roll_r, 0.096, 0.40);
+    println!("Control power (per radian of surface deflection):");
+    within("pitch / elevator", -d.pitch_elevator / 0.44, -1.122, 0.25);
+    within("roll / aileron", d.roll_aileron / 0.30, 0.178, 0.30);
+    within("yaw / rudder", d.yaw_rudder / 0.30, 0.043, 0.30);
+}
+
+#[test]
+fn symmetric_flow_produces_no_lateral_response() {
+    // The airframe without its rigging (the rudder tab and aileron rigging are deliberate asymmetries).
+    let mut veh = vehicle();
+    for strip in &mut veh.strips {
+        strip.rig = 0.0;
+    }
+    for alpha in [-0.05, 0.0, 0.1, 0.25] {
+        let c = clean(&veh, 50.0, alpha);
+        assert!(c.side.abs() < 1e-12 && c.roll.abs() < 1e-12 && c.yaw.abs() < 1e-12, "asymmetry at alpha {alpha}: {c:?}");
+    }
+    // Mirror the sideslip and the lateral response mirrors with it.
+    let (l, r) = (coeffs(&veh, 50.0, 0.05, -0.1, V::ZERO, &Controls::NEUTRAL), coeffs(&veh, 50.0, 0.05, 0.1, V::ZERO, &Controls::NEUTRAL));
+    assert!((l.roll + r.roll).abs() < 1e-12 && (l.yaw + r.yaw).abs() < 1e-12 && (l.lift - r.lift).abs() < 1e-12);
+}
+
+#[test]
+fn level_flight_alpha_tracks_jsbsim() {
+    // JSBSim c172p trimmed in level flight at 2300 lb (oracle/ref.json); calibrated airspeed, so the
+    // same dynamic pressure as sea-level true airspeed here.
+    // One constant was calibrated against this curve: the wing rigging datum. Its shape is predicted.
+    let jsbsim = [(60.0, 9.51), (70.0, 5.62), (80.0, 3.89), (90.0, 2.37), (100.0, 1.27), (110.0, 0.45), (120.0, -0.18)];
+    let veh = vehicle();
+    println!("Level-flight angle of attack at 2300 lb:");
+    for (kt, reference) in jsbsim {
+        let (alpha, _) = level_trim(&veh, kt * KT, 2300.0 * LB);
+        println!("  {kt:>4.0} kt   {:>5.2} deg   JSBSim {reference:>5.2} deg", alpha.to_degrees());
+        assert!((alpha.to_degrees() - reference).abs() < 1.0);
+    }
+}
+
+#[test]
+fn calibrated_stall_speed_matches_handbook() {
+    // Calibrated: wing section cl_max was chosen to land here. Handbook: 51 KCAS clean at 2400 lb.
+    let veh = vehicle();
+    let (cl, alpha) = cl_max(&veh);
+    let vs =
+        (2.0 * simcore::c172::mass::mass_props(&simcore::c172::mass::Loading::REFERENCE, [simcore::c172::mass::full_tank(); 2]).0.mass * G
+            / (RHO * S * cl))
+            .sqrt()
+            / KT;
+    println!("Clean stall: CLmax {cl:.2} at {:.1} deg body alpha, {vs:.1} kt (handbook 51 KCAS)", alpha.to_degrees());
+    assert!((vs - 51.0).abs() < 2.0);
+}
+
+#[test]
+fn ailerons_still_work_at_the_stall() {
+    // Washout and elliptic loading stall the root first, so the tips keep flying.
+    // This is a consequence of per-strip stall, not something entered as data.
+    let veh = vehicle();
+    let (_, alpha) = cl_max(&veh);
+    let roll = |a: f64| derivatives(&veh, 30.0, a).roll_aileron;
+    let (cruise, stalled) = (roll(0.05), roll(alpha + 0.02));
+    println!("Aileron power at the stall: {:.0}% of cruise", stalled / cruise * 100.0);
+    assert!(stalled > 0.5 * cruise);
+}

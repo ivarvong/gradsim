@@ -1,0 +1,149 @@
+// Slice 8, light: the eye's point-spread function and the light sprite, fixture photometry and brightness steps, street
+// lights, the tone curve's night toe. Pure parts only (the GPU passes are checked by looking: shots_light.py).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ciePsf, haloPsf, coreFraction, psfIntegral, sprite, HALO_PEAK, SPRITE_MAX } from "../web/gfx/glare.js";
+import { BEAMS, beamFactor, stepFraction, STEPS, STEP5, fixtureFor } from "../web/gfx/photometry.js";
+import { groundIlluminance, relativeIntensity, LUMINAIRES } from "../web/gfx/streetlights.js";
+import { neutral, neutralToe, toeFor, MAX_EXPOSURE } from "../web/gfx/tone.js";
+import { railLights } from "../web/layers/lights.js";
+
+test("glare: the CIE 135 point-spread function integrates to about 1 and falls steeply", () => {
+  const total = psfIntegral((t) => ciePsf(t));
+  assert.ok(total > 0.98 && total < 1.1, `integral ${total}`);
+  // Most of the light within a tenth of a degree, nearly all within a degree (the eye's PSF, not a disc).
+  const within = (deg) => psfIntegral((t) => ciePsf(t), deg) / total;
+  assert.ok(within(0.1) > 0.6 && within(1) > 0.9, `${within(0.1)} ${within(1)}`);
+  assert.ok(Math.abs(coreFraction() - psfIntegral((t) => ciePsf(t) - haloPsf(t))) < 0.01, "the core term's closed-form share");
+  let prev = Infinity;
+  for (let t = 0.001; t < 30; t *= 1.2) { const v = ciePsf(t); assert.ok(v < prev); prev = v; }
+});
+
+test("glare: a dim light is drawn as the PSF; a bright one keeps its halo's first pixel and grows slowly, within its sprite", () => {
+  const pix = 0.055;                                 // degrees per pixel, 1280 px over 70 degrees
+  const dim = sprite(1e-7, pix, 0.6);
+  assert.equal(dim.s, 1);
+  assert.ok(Math.abs(dim.haloAt(3) - 1e-7 * haloPsf(3 * pix)) < 1e-12, "physical below saturation");
+  const a = sprite(1e-3, pix, 0.6), b = sprite(1e-1, pix, 0.6);
+  assert.ok(Math.abs(a.haloAt(1) - HALO_PEAK) < 1e-9 && Math.abs(b.haloAt(1) - HALO_PEAK) < 1e-9, "the first pixel held at HALO_PEAK");
+  assert.ok(b.haloAt(8) > a.haloAt(8) && b.radius >= a.radius && b.radius <= SPRITE_MAX);
+  // 100 times the light: the far halo grows by about its square root (Stevens's exponent for a point source), not 100 times.
+  const ratio = b.haloAt(12) / a.haloAt(12);
+  assert.ok(ratio > 5 && ratio < 20, `far halo ratio ${ratio}`);
+  // Twice the pixel density (a phone at 2x): the halo is the same angle, so twice the pixels.
+  const fine = sprite(1e-3, pix / 2, 0.6);
+  assert.ok(Math.abs(fine.haloAt(8) / a.haloAt(4) - 1) < 0.25, "same halo at the same angle");
+});
+
+test("photometry: AC 150/5345-46F beams, 1 in the main beam, a tenth on the 10 % curve, falling outside", () => {
+  for (const [name, beam] of Object.entries(BEAMS)) {
+    const [h0, h1, v0, v1] = beam.main, [t0, t1, u0, u1] = beam.ten;
+    assert.equal(beamFactor(0.5 * (h0 + h1), 0.5 * (v0 + v1), beam), 1, name);
+    if (name === "omni") continue;
+    // On the 10 % curve straight above the main beam's centre (an ellipse through (hc, u1)).
+    const f = beamFactor(0.5 * (h0 + h1), u1, beam);
+    assert.ok(f > 0.06 && f < 0.16, `${name}: ${f} at the top of the 10 % curve`);
+    assert.ok(beamFactor(0.5 * (h0 + h1), u1 + 5, beam) < f, name);
+  }
+  // The GLSL closed form (BEAM_GLSL) against the bisection, over a grid of directions.
+  const glsl = (h, v, b) => {
+    const [h0, h1, v0, v1] = b.main, [t0, t1, u0, u1] = b.ten;
+    const c = [0.5 * (h0 + h1), 0.5 * (v0 + v1)], w = [0.5 * (h1 - h0), 0.5 * (v1 - v0)];
+    const d = [h - c[0], v - c[1]], r = Math.hypot(d[0] / w[0], d[1] / w[1]);
+    if (r <= 1) return 1;
+    const tc = [0.5 * (t0 + t1), 0.5 * (u0 + u1)], tw = [0.5 * (t1 - t0), 0.5 * (u1 - u0)];
+    const e = [d[0] / r / tw[0], d[1] / r / tw[1]], o = [(c[0] - tc[0]) / tw[0], (c[1] - tc[1]) / tw[1]];
+    const A = e[0] ** 2 + e[1] ** 2, B = o[0] * e[0] + o[1] * e[1], C = o[0] ** 2 + o[1] ** 2 - 1;
+    const k10 = Math.max((-B + Math.sqrt(Math.max(B * B - A * C, 0))) / A, 1.001);
+    return Math.max(Math.pow(10, -(r - 1) / (k10 - 1)), b.omni);
+  };
+  for (const beam of Object.values(BEAMS)) for (let h = -20; h <= 20; h += 2.5) for (let v = -5; v <= 20; v += 2.5) {
+    assert.ok(Math.abs(Math.log10(glsl(h, v, beam)) - Math.log10(beamFactor(h, v, beam))) < 0.02, `${h} ${v}`);
+  }
+});
+
+test("photometry: night steps from JO 7110.65 for clear weather, continuous into day", () => {
+  assert.equal(stepFraction("runway", 0), STEP5[0], "HIRL step 1 at night, visibility over 5 miles");
+  assert.equal(stepFraction("runway", 1), 1);
+  assert.equal(stepFraction("papi", 0), STEPS.night.papi);
+  let prev = 0;
+  for (let d = 0; d <= 1.0001; d += 0.01) { const s = stepFraction("approach", d); assert.ok(s > prev && s / prev < 1.1 || prev === 0); prev = s; }
+  const hirl = fixtureFor("edge", "HIGH"), mirl = fixtureFor("edge", "MED");
+  assert.equal(hirl.cd.white, 10000); assert.equal(mirl.cd.white, 125); assert.equal(hirl.beam, "hirl");
+});
+
+test("RAIL: five flashers on the extended centreline, 1,600 to 2,400 ft out, sequenced towards the threshold", () => {
+  const rw = { length: 2000, ends: [{ approachLights: "MALSR", threshold: 0 }, { approachLights: null, threshold: 0 }] };
+  const r = railLights(rw);
+  assert.equal(r.length, 5);
+  assert.deepEqual(r.map((l) => Math.round(-l.s / 0.3048)), [2400, 2200, 2000, 1800, 1600]);
+  // Each flashes later than the one before it (phase falls): the sequence runs towards the runway.
+  for (let i = 1; i < 5; i++) assert.ok(r[i].flash.phase < r[i - 1].flash.phase);
+});
+
+test("street lights: about 3 lux along a residential street, nothing above the horizontal from a full-cutoff head", () => {
+  let s = 0, n = 0;
+  for (let x = 0; x <= 35; x += 0.5) { s += groundIlluminance(x, "street") + groundIlluminance(70 - x, "street"); n++; }
+  const avg = s / n;
+  assert.ok(avg > 2.5 && avg < 4.5, `average ${avg} lux (IES RP-8 local streets: 3 to 4)`);
+  assert.equal(relativeIntensity(95, "street"), 0);
+  assert.ok(relativeIntensity(95, "streetDrop") > 0 && relativeIntensity(95, "streetDrop") <= LUMINAIRES.streetDrop.up);
+  assert.equal(relativeIntensity(70, "street"), 1);
+});
+
+test("tone: the night toe is the PBR Neutral curve by day and relaxes as rods take over", () => {
+  for (const x of [0.001, 0.01, 0.05, 0.1, 0.18, 1, 5]) assert.deepEqual(neutralToe([x, x, x], 1), neutral([x, x, x]));
+  assert.ok(toeFor(1e-4) > 0.999, "daylight exposure: full toe");
+  assert.ok(toeFor(MAX_EXPOSURE) < 0.3, `dark-adapted: ${toeFor(MAX_EXPOSURE)}`);
+  for (const toe of [0, 0.3, 1]) { let prev = -1; for (let x = 0; x < 4; x += 0.002) { const y = neutralToe([x, x, x], toe)[0]; assert.ok(y >= prev - 1e-12); prev = y; } }
+  // Moonlit ground at the night key 0.03: black under the full toe, readable without it.
+  assert.ok(neutralToe([0.03, 0.03, 0.03], 1)[0] < 0.006 && neutralToe([0.03, 0.03, 0.03], toeFor(MAX_EXPOSURE))[0] > 0.02);
+});
+
+test("stars: Meeus's examples for sidereal time and precession; Sirius and Polaris where they are over HPN", async () => {
+  const { gmst, precess, horizontal, julianDay, parseStars, temperature, blackbodyRgb } = await import("../web/gfx/stars.js");
+  const { readFileSync } = await import("node:fs");
+  // Meeus (1998) example 12.a: 1987 April 10, 0h UT: 13h10m46.3668s.
+  assert.ok(Math.abs(gmst(julianDay(new Date(Date.UTC(1987, 3, 10)))) - (13 + 10 / 60 + 46.3668 / 3600) * 15) < 1e-5);
+  // Example 21.b: theta Persei to 2028 November 13.19 TD (its proper motion applied first): 2h46m11.331s, +49 20' 54.54".
+  const [a, d] = precess((2 + 44 / 60 + 11.986 / 3600) * 15 + 0.03425 * 15 / 3600 * 28.86699, 49 + 13 / 60 + 42.48 / 3600 - 0.0895 / 3600 * 28.86699, 2462088.69);
+  assert.ok(Math.abs(a - (2 + 46 / 60 + 11.331 / 3600) * 15) < 2e-5 && Math.abs(d - (49 + 20 / 60 + 54.54 / 3600)) < 2e-5, `${a} ${d}`);
+  const manifest = JSON.parse(readFileSync(new URL("../web/world/world.json", import.meta.url)));
+  const b = readFileSync(new URL("../web/world/" + manifest.stars.file, import.meta.url));
+  const cat = parseStars(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  assert.equal(cat.count, manifest.stars.count);
+  const sirius = [...cat.v].indexOf(Math.min(...cat.v)), polaris = [...cat.dec].indexOf(Math.max(...cat.dec));
+  const at = julianDay(new Date("2026-11-27T03:30:00Z"));
+  const p = horizontal(cat.ra[polaris], cat.dec[polaris], at, 41.0756, -73.7133);
+  assert.ok(Math.abs(p.altitude - 41.0756) < 1.0 && (p.azimuth < 2 || p.azimuth > 358), `Polaris ${JSON.stringify(p)}`);
+  // Sirius rises in the east-south-east before local midnight in late November.
+  const s = horizontal(cat.ra[sirius], cat.dec[sirius], at, 41.0756, -73.7133);
+  assert.ok(s.altitude > 0 && s.altitude < 25 && s.azimuth > 100 && s.azimuth < 150, `Sirius ${JSON.stringify(s)}`);
+  // Colours: hot stars bluer than the Sun, cool ones redder.
+  const blue = blackbodyRgb(temperature(-0.2)), sun = blackbodyRgb(temperature(0.65)), red = blackbodyRgb(temperature(1.6));
+  assert.ok(blue[2] > blue[0] && red[0] > red[2] && Math.abs(sun[0] / sun[2] - 1) < 0.35);
+});
+
+test("water: the JONSWAP wave trains carry about the Cox-Munk slope variance; reflector heights and the mask agree with NHD", async () => {
+  const { waveTrains, slopeVariance } = await import("../web/layers/water.js");
+  const { trains, peakWavelength } = waveTrains(2, 2000);
+  assert.ok(peakWavelength > 0.8 && peakWavelength < 3, `peak wavelength ${peakWavelength} m for 2 m/s over 2 km`);
+  const variance = trains.reduce((s, w) => s + 0.5 * (w.amp * w.k) ** 2, 0);
+  // The resolved trains hold part of the total mean-square slope (the rest is capillary: Cox-Munk keeps it).
+  assert.ok(variance > 0.1 * slopeVariance(2) && variance < slopeVariance(2), `trains ${variance}, Cox-Munk ${slopeVariance(2)}`);
+  for (const w of trains) assert.ok(Math.abs(w.omega ** 2 - 9.81 * w.k) < 1e-9, "deep-water dispersion");
+  const { distanceToWater } = await import("../web/gfx/glitter.js");
+  const r = new Uint8Array(25); r[12] = 1;
+  const dist = distanceToWater(r, 5);
+  assert.equal(dist[12], 0); assert.equal(dist[13], 1); assert.ok(Math.abs(dist[18] - 4 / 3) < 1e-6);
+});
+
+test("sky glow: brighter towards New York City and the towns than towards the north, mean 1 over the horizon", async () => {
+  const { glowByAzimuth, GLOW_BINS } = await import("../web/gfx/skyglow.js");
+  const t = glowByAzimuth(null, null, 41.0756, -73.7133, () => 0);
+  const mean = t.reduce((s, x) => s + x, 0) / GLOW_BINS;
+  assert.ok(Math.abs(mean - 1) < 1e-6);
+  const at = (az) => t[Math.floor(az / 360 * GLOW_BINS)];
+  assert.ok(at(215) > 3 * at(0), `towards NYC ${at(215)}, north ${at(0)}`);
+  assert.ok(Math.min(...t) > 0.3, "never dark");
+});

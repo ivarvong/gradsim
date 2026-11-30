@@ -1,0 +1,20 @@
+# Determinism: transcendental functions must go through `num`, which uses one pure-Rust
+# implementation on every target. The platform's libm differs between native and WebAssembly.
+disallowed-methods = [
+    { path = "f64::sin", reason = "use num::sin" },
+    { path = "f64::cos", reason = "use num::cos" },
+    { path = "f64::tan", reason = "use num::sin / num::cos" },
+    { path = "f64::sin_cos", reason = "use num::sin and num::cos" },
+    { path = "f64::asin", reason = "use num::asin" },
+    { path = "f64::acos", reason = "add it to num" },
+    { path = "f64::atan", reason = "use num::atan2" },
+    { path = "f64::atan2", reason = "use num::atan2" },
+    { path = "f64::exp", reason = "use num::exp" },
+    { path = "f64::ln", reason = "add it to num" },
+    { path = "f64::powf", reason = "use num::pow" },
+    { path = "f64::powi", reason = "multiply it out" },
+    { path = "f64::tanh", reason = "use num::tanh" },
+    { path = "f64::hypot", reason = "use num::sqrt" },
+    { path = "f64::to_radians", reason = "use Angle::from_degrees" },
+    { path = "f64::to_degrees", reason = "use Angle::degrees" },
+]

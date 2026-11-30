@@ -1,0 +1,213 @@
+//! Terrain as baked data: a regular latitude/longitude grid of heights above the ellipsoid,
+//! plus a coarse lattice of geoid heights so displays can report altitude above mean sea level.
+//! The file format is written by `bake/bake.py`; this module is its only reader in the core.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileError {
+    TooShort,
+    BadMagic,
+    BadDimensions,
+    BadGeometry,
+    WrongLength {
+        expected: usize,
+        actual: usize,
+    },
+    /// The trailing fingerprint does not match the contents.
+    Corrupt,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    rows: usize,
+    cols: usize,
+    /// Latitude of row 0 and longitude of column 0, degrees.
+    south: f64,
+    west: f64,
+    /// Node spacing in degrees, the same in both directions.
+    step: f64,
+    scale: f64,
+    offset: f64,
+    /// Row-major from the south-west corner, encoded: metres = raw * scale + offset.
+    heights: Vec<u16>,
+    geoid_rows: usize,
+    geoid_cols: usize,
+    geoid: Vec<f32>,
+    fingerprint: u64,
+}
+
+/// The ground at one point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    /// Height above the ellipsoid, m.
+    pub height: f64,
+    /// Change in height per degree of latitude and of longitude.
+    pub per_degree_north: f64,
+    pub per_degree_east: f64,
+    /// Geoid height above the ellipsoid, m. Height above mean sea level is `height - geoid`.
+    pub geoid: f64,
+}
+
+const MAGIC: &[u8; 8] = b"SIMTILE1";
+const HEADER: usize = 8 + 4 + 4 + 8 * 5 + 4 + 4;
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// A little-endian cursor over bytes whose length has already been checked.
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> [u8; N] {
+        let (head, rest) = self.0.split_at(N);
+        self.0 = rest;
+        let mut out = [0u8; N];
+        out.copy_from_slice(head);
+        out
+    }
+    fn u32(&mut self) -> usize {
+        u32::from_le_bytes(self.take()) as usize
+    }
+    fn f64(&mut self) -> f64 {
+        f64::from_le_bytes(self.take())
+    }
+}
+
+/// Bilinear weights for a fractional index into `n` nodes, clamped to the grid.
+fn cell(position: f64, n: usize) -> (usize, f64) {
+    let clamped = position.clamp(0.0, (n - 1) as f64);
+    let i = (clamped.floor() as usize).min(n - 2);
+    (i, clamped - i as f64)
+}
+
+impl Tile {
+    pub fn parse(bytes: &[u8]) -> Result<Tile, TileError> {
+        if bytes.len() < HEADER + 8 {
+            return Err(TileError::TooShort);
+        }
+        let (body, tail) = bytes.split_at(bytes.len() - 8);
+        let mut r = Reader(body);
+        if &r.take::<8>() != MAGIC {
+            return Err(TileError::BadMagic);
+        }
+        let (rows, cols) = (r.u32(), r.u32());
+        let (south, west, step, scale, offset) = (r.f64(), r.f64(), r.f64(), r.f64(), r.f64());
+        let (geoid_rows, geoid_cols) = (r.u32(), r.u32());
+        let sane = |n: usize| (2..=20_000).contains(&n);
+        if !(sane(rows) && sane(cols) && sane(geoid_rows) && sane(geoid_cols)) {
+            return Err(TileError::BadDimensions);
+        }
+        let finite = [south, west, step, scale, offset].iter().all(|x| x.is_finite());
+        if !(finite && step > 0.0 && scale > 0.0 && south.abs() <= 90.0 && west.abs() <= 180.0) {
+            return Err(TileError::BadGeometry);
+        }
+        let expected = HEADER + geoid_rows * geoid_cols * 4 + rows * cols * 2 + 8;
+        if bytes.len() != expected {
+            return Err(TileError::WrongLength { expected, actual: bytes.len() });
+        }
+        let mut tail_bytes = [0u8; 8];
+        tail_bytes.copy_from_slice(tail);
+        let fingerprint = u64::from_le_bytes(tail_bytes);
+        if fnv1a(body) != fingerprint {
+            return Err(TileError::Corrupt);
+        }
+        let (geoid_bytes, height_bytes) = r.0.split_at(geoid_rows * geoid_cols * 4);
+        let geoid: Vec<f32> = geoid_bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        if !geoid.iter().all(|g| g.is_finite()) {
+            return Err(TileError::BadGeometry);
+        }
+        Ok(Tile {
+            rows,
+            cols,
+            south,
+            west,
+            step,
+            scale,
+            offset,
+            heights: height_bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
+            geoid_rows,
+            geoid_cols,
+            geoid,
+            fingerprint,
+        })
+    }
+
+    /// Identifies the exact terrain a flight was flown over.
+    pub fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+
+    fn height(&self, row: usize, col: usize) -> f64 {
+        self.heights[row * self.cols + col] as f64 * self.scale + self.offset
+    }
+
+    /// Whether a point lies within the tile's grid (edges included).
+    pub fn contains(&self, lat_deg: f64, lon_deg: f64) -> bool {
+        let (y, x) = ((lat_deg - self.south) / self.step, (lon_deg - self.west) / self.step);
+        (0.0..=(self.rows - 1) as f64).contains(&y) && (0.0..=(self.cols - 1) as f64).contains(&x)
+    }
+
+    /// Bilinear ground height and slope. Outside the tile the nearest edge is extended level.
+    pub fn ground(&self, lat_deg: f64, lon_deg: f64) -> Ground {
+        let (y, x) = ((lat_deg - self.south) / self.step, (lon_deg - self.west) / self.step);
+        let ((i, ty), (j, tx)) = (cell(y, self.rows), cell(x, self.cols));
+        let (sw, se, nw, ne) = (self.height(i, j), self.height(i, j + 1), self.height(i + 1, j), self.height(i + 1, j + 1));
+        let inside = (0.0..=(self.rows - 1) as f64).contains(&y) && (0.0..=(self.cols - 1) as f64).contains(&x);
+        let slope = if inside { 1.0 / self.step } else { 0.0 };
+
+        let gy = (lat_deg - self.south) / (self.step * (self.rows - 1) as f64) * (self.geoid_rows - 1) as f64;
+        let gx = (lon_deg - self.west) / (self.step * (self.cols - 1) as f64) * (self.geoid_cols - 1) as f64;
+        let ((gi, gty), (gj, gtx)) = (cell(gy, self.geoid_rows), cell(gx, self.geoid_cols));
+        let g = |r: usize, c: usize| self.geoid[r * self.geoid_cols + c] as f64;
+        Ground {
+            height: (sw * (1.0 - tx) + se * tx) * (1.0 - ty) + (nw * (1.0 - tx) + ne * tx) * ty,
+            per_degree_north: ((nw - sw) * (1.0 - tx) + (ne - se) * tx) * slope,
+            per_degree_east: ((se - sw) * (1.0 - ty) + (ne - nw) * ty) * slope,
+            geoid: (g(gi, gj) * (1.0 - gtx) + g(gi, gj + 1) * gtx) * (1.0 - gty)
+                + (g(gi + 1, gj) * (1.0 - gtx) + g(gi + 1, gj + 1) * gtx) * gty,
+        }
+    }
+}
+
+/// What the ground is made of. Exhaustive, so adding a streamed tile pyramid later is a compile-time tour.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Terrain {
+    /// The ellipsoid raised to one height everywhere, with no geoid model.
+    Level { elevation: f64 },
+    /// One tile; outside it the nearest edge is extended level (the original behaviour, kept for the
+    /// recorded flights that depend on it).
+    Tile(Tile),
+    /// The fallback chain for vehicles that leave a tile in seconds: the first tile in `tiles` that contains
+    /// the point (finest first, e.g. the 1 arc-second airport tile, then a coarse continental tile), else
+    /// level ground `outside` metres above the ellipsoid with no geoid. Where a finer tile ends the ground
+    /// steps to the coarser tile's value: the bake is expected to make them agree at the seam.
+    Layered { tiles: Vec<Tile>, outside: f64 },
+}
+
+/// Which link of a `Terrain::Layered` chain answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Level,
+    /// Index into the chain's tiles (0 is the finest).
+    Tile(usize),
+    Outside,
+}
+
+impl Terrain {
+    pub fn ground(&self, lat_deg: f64, lon_deg: f64) -> Ground {
+        self.ground_from(lat_deg, lon_deg).0
+    }
+
+    /// The ground and which data it came from.
+    pub fn ground_from(&self, lat_deg: f64, lon_deg: f64) -> (Ground, Source) {
+        let level = |h: f64| Ground { height: h, per_degree_north: 0.0, per_degree_east: 0.0, geoid: 0.0 };
+        match self {
+            Terrain::Level { elevation } => (level(*elevation), Source::Level),
+            Terrain::Tile(tile) => (tile.ground(lat_deg, lon_deg), Source::Tile(0)),
+            Terrain::Layered { tiles, outside } => match tiles.iter().enumerate().find(|(_, t)| t.contains(lat_deg, lon_deg)) {
+                Some((i, tile)) => (tile.ground(lat_deg, lon_deg), Source::Tile(i)),
+                None => (level(*outside), Source::Outside),
+            },
+        }
+    }
+}

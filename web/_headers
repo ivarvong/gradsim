@@ -1,0 +1,45 @@
+# Workers static assets response headers (this file is not served). Rules apply in file order; a path matched by
+# two rules gets both values joined, so a narrower rule detaches (`! Cache-Control`) and sets its own value.
+# Contract: docs/serving.md and HANDOFF.md section 2. Max 100 rules.
+#
+# These rules are for the BUILT assets (scripts/build.mjs), not for web/ served as is: the build moves every *.js and
+# *.wasm to /code/<dir>/<name>.<sha256:12>.<ext> (and refuses to leave one elsewhere), so no rule names a .js or .wasm.
+
+# Everything under /world/ carries a content hash in its name or its directory: immutable for a year.
+/world/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# All code, content-hashed by the build: immutable for a year. index.html (no-cache) names the hashed files.
+/code/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Aircraft geometry carries a content hash in its name (aircraft.json names it): immutable. aircraft.json: revalidate.
+/aircraft/*.bin
+  Cache-Control: public, max-age=31536000, immutable
+/aircraft/aircraft.json
+  Cache-Control: no-cache
+
+# Binary tiles and meshes: the platform types .bin as application/octet-stream, which Cloudflare does not compress.
+# A type on Cloudflare's compressible list makes the edge send them br/zstd (the loader reads bytes and ignores the
+# type). Content-Type is set by no other rule, so nothing joins.
+/*.bin
+  Content-Type: application/x-protobuf
+
+# Mutable names: always revalidate (ETag). The /world/ ones come after the broad rule and detach it; listed by exact
+# path because a detach on a splat rule did not remove the /world/* value (measured 2026-11-29, version eba06897).
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/world/world.json
+  ! Cache-Control
+  Cache-Control: no-cache
+/world/:region/world.json
+  ! Cache-Control
+  Cache-Control: no-cache
+/world/regions.json
+  ! Cache-Control
+  Cache-Control: no-cache
+/world/conus/manifest.json
+  ! Cache-Control
+  Cache-Control: no-cache

@@ -1,0 +1,205 @@
+# Handoff: final state, 29 November 2026
+
+Where the project stands, what is verified, what is wrong, what was learned and what to do next.
+`README.md` is the reference for how each part works; `docs/serving.md` covers hosting; the platform
+design is a separate document (see "Design").
+
+## 1. Run it
+
+```
+git clone <this repository> gradsim && cd gradsim
+python3 -m http.server -d web 8000        # open http://localhost:8000/
+./check.sh                                # Rust, node tests, replay fingerprints (minutes)
+./check.sh --browser                      # full gate with headless Chromium (25 to 40 minutes)
+```
+
+- Needs Rust with `wasm32-unknown-unknown`, Node 22+, Python 3 with Playwright for `--browser`.
+- The Tape part of the gate runs only with `TAPE_DIR` (a checkout of `ivarvong/tape` at `5c36a87`) and
+  `NODE25` (a Node 25 binary) set; otherwise it is skipped.
+- No build step for the page: plain ES modules, raw GLSL, WebGL2. `web/sim.wasm` is committed (the gate's
+  own build); the gate rebuilds it, so `git checkout web/sim.wasm` after a run and never commit it casually.
+
+## 2. Deploy it
+
+Deployed at https://gradsim.com since 29 November 2026: `web/` as Cloudflare Workers static assets (JS and wasm
+content-hashed at deploy time by `scripts/build.mjs`) plus one small Worker, `worker/index.js`, the telemetry sink.
+`docs/deploy.md` has the build, the caching rules, the deploy steps and the telemetry layout and privacy rules.
+
+- `web/` at HEAD is the deployable tree: about 103 MB, 4,000 files. Serve it from any static host with
+  `application/wasm` for `.wasm`, long-lived immutable caching for everything under `world/` (file names carry
+  content hashes) and no-cache for `index.html`, `*.js` and `world/**/world.json`, `regions.json`, `manifest.json`
+  (`docs/serving.md`; the hashed Cloudflare build makes `*.js` immutable instead).
+- Cloudflare: Workers static assets or Pages takes the tree as is (largest file is under the 25 MiB asset limit;
+  check with `find web -size +25M`). `docs/serving.md` has the tile-host layout for R2 when the world outgrows
+  one deployment.
+- No secrets and no data services: all data is baked. The only server code is the telemetry sink (opt-out honoured:
+  Do Not Track, Global Privacy Control, `?telemetry=off`). On gradsim.com the edge also injects Cloudflare Web
+  Analytics.
+- Hosts that serve few file types: `python3 -I bake/pack_text.py web out/publish` (binaries as base64 JSON,
+  imagery tiles in packs; the loader handles both forms).
+- Before a public deploy: section 6, items marked BLOCKER.
+
+URL parameters: `?vehicle=sr71[&start=final]`, `?place=conus|kbab|nyc`, `?mode=flight|observer`,
+`?preset=wtc-moonrise-2026-11-24`, `?preset=wtc-moonrise-2026-12-23`, `?fps=1`, `?report=1`, `?bench=1`,
+`?tier=low|medium|high`. Everything is also reachable from the Menu.
+
+## 3. What exists
+
+| Part | State |
+|---|---|
+| `kernel/` | Deterministic rigid-body step (RK4, integer ticks, frame-typed vectors, `libm` only). No knowledge of aircraft or Earth. |
+| `core/` | WGS-84 + J2, 1976 atmosphere, layered terrain, Cessna 172P, SR-71A, sessions, scenarios, logs (format 4), replay, saved states and forks. Snapshot schema 7. |
+| `web/` | Renderer and page, about 14k lines of plain JS and GLSL: HDR pipeline, Hillaire sky from live DE440 Sun and Moon, volumetric clouds, water, NAIP virtual texture, CDLOD terrain, FAA airport surfaces, lidar trees and buildings, cascaded shadows, photometric lights, both aircraft with cockpits, flight display (`pfd.js`), quality tiers and governor, device report, benchmark, gyro look, observer mode. |
+| `web/world/` | Westchester KHPN (flyable), Beale KBAB (flyable), New York (observer), CONUS base (ETOPO 2022, Blue Marble, Black Marble, MODIS water). |
+| `tape/` | Extensions written in Tape: flight recorder, C172 autopilot, SR-71 SAS and autopilot. |
+| `bake/` | Reproducible bake from US-government public data, `verify.py` checks against independent facts. |
+
+## 4. Invariants the gate holds
+
+- Fingerprints identical in WebAssembly and native: smoke `b983d33dcee13472`, Cessna circuit
+  `a55dd09fbc94344e` (also forked half-way from a saved state), autopilot `0babea2afbb82e1a`, SR-71 take-off
+  `a40b4c8f3f9ed2b3`, SR-71 cruise and unstart `b6878df0c097698e`, SR-71 with Tape `0311a265023bdec7`. The three
+  Cessna values changed on 29 November 2026 with the derived engine model (were `52982ea7e52aa811`,
+  `5122cf72358f829b`, `ef4ca23227d12432`); the SR-71's did not. No golden values are stored: each log seals its
+  own fingerprint and the replay must reproduce it on the other target; these are recorded for reference.
+- The C172 engine's power is derived (TCDS rating, NACA Reports 108 and 189, FAA-H-8083-32B), not fitted to a
+  manufacturer's chart; its lapse with height is checked against Gagg and Farrar (README, "The Cessna 172P").
+- Validation tables (`core/tests/c172_validation.rs`, `sr71_validation.rs`): every row has a declared outcome
+  (PASS, CALIBRATION, MISS); a row that changes outcome fails. Cessna: 87 pass, 14 miss, 11 calibration.
+- Drawn surface within 1.03 cm of the physics surface where wheels touch; photo's runway 16 threshold 1.0 m from
+  the FAA position; Moon's drawn position against the ephemeris; PAPI colours; marking geometry.
+- Layout facts (44 pt targets inside the safe area, no overlaps, runway region clear), counted work per tier
+  against `budgets.json`.
+
+## 5. Measured on real hardware (everything else is a software render)
+
+| Device | Build | Tier | Median | p95 | p99 |
+|---|---|---|---|---|---|
+| iPhone (Pro Max class, 440x956 pt at 3x), Claude app web view | 28 Nov, before phone fixes | high | 22.0 ms | 24.0 | 29.0 |
+| same | same | medium | 17.0 ms | 26.0 | 59.0 |
+| M5 MacBook Pro, Chrome, 500x823 CSS window at 2x | 29 Nov, final build | high | 8.3 ms | 10.2 | 24.2 |
+
+Mac device report, final build: ANGLE Metal, RGBA16F scene 1000x1646, MSAA 4 of 4, float filtering yes,
+highp/mediump/lowp all 23-bit, 236 photo tiles resident of 256 wanted, 338.6 MB by the page's accounting.
+
+NOT measured: the final build on the iPhone (frame times, governor rung, MSAA obtained, shader precision, whether
+runway banding is gone); bit-exactness of the physics on Safari or ARM (only x86-64 native vs Chromium WASM).
+
+## 6. Known problems
+
+Rendering and interface (most visible first):
+1. Mid-ground and trees too dark on final; lower third murky (seen on the Mac GPU).
+2. Runway and ground close to the eye are a stretched smear; no close-range detail layer that holds up.
+3. Buildings are extruded footprints with painted facades; the Cessna is code-built geometry. These two most
+   separate the picture from the best mobile sims.
+4. 3D cockpit panel is a flat surface with dials; few controls modelled.
+5. Device report overlay covers the top buttons. Tape numerals clip at tape ends; heading box overlaps a label.
+6. SR-71 readout is unstyled text; observer telephoto smears distant buildings; night city lights from the CONUS
+   base are flat.
+7. Clouds: rims near the Sun improved, not confirmed on the phone; coarse inside the layer.
+8. Airport: no taxiway lines, signs, lights, beacon or parked aircraft.
+9. Aerial photo is summer; season is a model on top.
+
+Physics:
+10. C172 take-off roll 31 % short (618 vs 892 ft). Thrust per torque agrees with NACA Report 640; the gap is in
+    installed power, real McCauley blade geometry or rolling resistance. Needs measured static thrust or a
+    take-off time history.
+11. C172 top speed 6 % high (130 vs 123 KTAS); cause not isolated.
+12. C172 does not spin (spiral at 13 deg alpha): missing stalled-wing wake on the tail and rotary aerodynamics.
+    NASA CR-3097 is the data. Stalls mush rather than break.
+13. C172 handbook figures marked "(recalled)": the POH has no official public host (Textron sells it; searched again
+    2026-11-29), so its rows stay "(recalled)". FAA TCDS 3A12 Rev. 89 was obtained from FAA DRS on 2026-11-29
+    (`docs/sources/`, SHA-256 checked by `check.sh`): it confirmed the static rpm range, propeller, weights, stations
+    and fuel, and corrected the c.g. envelope's forward limits (+39.5 in at 2400 lb, +36.5 at 2100 lb utility); those
+    rows now cite it. Inertias trace to JSBSim's c172p; replace with a citable source. BLOCKER for calling the
+    validation table independent (the POH rows), unless the owner accepts another source (README, Sources).
+14. Touch stick: full elevator is a 70 pt drag, so a normal-feeling pull strikes the tail. Throw not changed
+    (owner's call).
+15. SR-71 misses: unstart lateral response a third of the YF-12's, hot-day fuel flow, approach alpha, transonic
+    acceleration, c.g. after tanking.
+16. Native replay of the SR-71 browser flight prints `WrongTerrain` (echoed, not asserted): probably the replay is
+    given only the region tile. Unconfirmed.
+
+Process:
+17. Fixed 2026-11-29 (branch `gate-fixes`): the gate's "the reservoir should be water-coloured" failure was a check
+    whose picture was not reproducible, not a water defect. browser_check.py took the sky (date, Sun, cloud drift,
+    season) from the wall clock, and the approach its world checks look from was 9 s of wall clock (3 s of flight on
+    a loaded machine). At a late-November noon the Sun stands near the Rye Lake probe's bearing from final, where
+    water at a grazing angle shows the pale sky round the Sun (glint off: still grey), so blue-minus-red hovered at
+    8-13 around the threshold of 10. The page's Date is now pinned (2026-11-29T12:00Z) and the approach is counted in
+    ticks; assertions unchanged. Margins that depend on the pinned date: the reservoir passes by 3-4 levels (blue minus
+    red 13-14 against > 10); the land cover check fails at June and September dates (season model). Also fixed on the
+    way to green: telemetry beacons 501'd on the local server (console errors; now skipped on loopback), Node 23+
+    needed `--test-reporter=tap`, and observer_check read a stale `sim.sky()` (the last painted frame's) after
+    changing the time. Full gate green 2026-11-29 on macOS arm64 (Node 24.18, Python 3.14.6, rustc 1.96.1, Tape
+    5c36a87 with Node 25.2.1).
+18. Tape recorder extension needs `uses db` to compile at Tape HEAD; builds against `5c36a87`.
+19. Resolved 29 November 2026: with the derived engine the hands-off 9 s approach ended 14 ft higher and 3 deg
+    further left, Rye Lake's one baked "inside" point left the check's screen box and the reservoir check probed
+    Wooley Pond behind trees ("the reservoir should be drawn": on = off). The check tested where the flight left the
+    camera, not the renderer. Now browser_check.py checks the world's layers from a fixed camera (WORLD_POSE via
+    `sim.pose`, near the approach's end, 150 deg true, 4 deg down; the flight restarted and paused at tick 0, so the
+    clouds' drift and the waves' phase are fixed too). The reservoir is checked at its own instant (WATER_TIME,
+    2026-11-29T20:00Z, the Sun 76 deg right of the view) over Rye Lake's projected interior (new
+    `sim.debug("water", "outline")`, computed only when called), eroded 8 px from the shore, pixels brighter than the
+    sky's median left out as glint, from the scene canvas without the HUD: median on/off difference > 30 with more
+    than half the interior changed, at most half glint, median blue minus red > 10 (thresholds as before, now on
+    medians; the white-glint alternative is gone). Measured: 154214 interior pixels, 0.758 changed (median 86), glint
+    0.104, blue minus red 39 (10th percentile 18), identical across page loads. Passes at June, September and
+    November 15:00Z too (21-41), and fails when water is painted as land (-9) or not drawn (0 changed). The ~1.7x
+    brightness spread seen in item 17 was the single probe pixel on a steep gradient (3.6x within 10 px) at a
+    run-dependent approach end, not renderer non-determinism. Land cover from the pose: 27499 pixels (> 5000).
+    Full gate green twice in a row on this commit (2026-11-30).
+
+## 7. What was learned
+
+- Judge the picture on the target device or not at all. Headless Chromium here is SwiftShader at 1 s per frame;
+  it hid stair-stepping, cloud rims and banding for days. Two changes ended the guessing: running each build on a
+  real GPU, and the device report that draws the device's facts into a screenshot.
+- The worst phone faults had one cause: the frame-time governor had dropped the phone to the lowest tier (0.75 of
+  a 2x canvas, no MSAA, flat clouds, no trees). A governor must shed what the eye misses first and never
+  resolution first, and every rung must be a picture someone looked at.
+- Mobile GPUs: declare `highp` for floats and every sampler type; no `sin()` hashes (use integer hashes).
+- A screen that accretes is not designed. One display, one type and colour system, no value shown twice, engine
+  data quiet until abnormal.
+- Physics: where a number cannot be tied to a source, leave the model alone and record the miss. Two plausible
+  fixes for the take-off roll each broke climb. Declared MISS rows in a gated table kept this honest.
+- A fingerprint chain per commit made every physics change auditable and proved the SR-71 untouched through the
+  whole Cessna rework.
+- Budgets in the gate (draw calls, vertices, memory by tier) stop silent growth; re-record them deliberately.
+- Working with agents: parallel agents need disjoint file ownership stated up front (`web/index.html` was the
+  one shared file and the one source of conflicts); commit early and often (the host restarted and killed agents
+  four times); keep helper scripts out of `/tmp`; ask for evidence per claim and "not reproduced" as a valid answer.
+- Published artifacts cannot carry URL parameters: every tool must be reachable from the Menu.
+
+## 8. To do, in order
+
+1. Device report and benchmark screenshots from the iPhone on the final build; fix what they show.
+2. Exposure of mid-ground and trees; close-range ground detail; runway near field.
+3. Buildings and aircraft models that hold up (the largest remaining picture gap). Public data only.
+4. Interface polish (item 5), SR-71 display in the same system, cockpit panel with real controls.
+5. C172: obtain the POH (TCDS done); settle take-off roll with measured data; tail-wake and rotary model for spins.
+6. Determinism check on Safari and ARM.
+7. Touch stick throw (decision), then sound and TypeScript (both deliberately deferred).
+8. Platform build, from the design document: packages and layers, program contract (WASM) and shaders (GLSL),
+   feature flags, presence, channels (ATC), registry, on Cloudflare Durable Objects.
+
+## 9. Decisions on record
+
+- A physics platform, built by engineers: defects get root causes, not caveats. Rendering is critical and must be
+  top tier. "Code Mode simulator": users build anything in code (aircraft, spacecraft, cars, tractors).
+- The platform owns physics. Extensions are WASM (programs) and GLSL (shaders). Default open and shared, multiple
+  of everything, private overrides. Clever gaps are acceptable. One core, hotfixed forward; feature flags, not
+  versioned old cores. Runs become training data (consent is an open question).
+- Real public data only (US-government public domain or openly licensed government sources). No OpenStreetMap, no
+  commercial data. New York State orthoimagery not used (terms are a disclaimer, not a licence).
+- Raw GLSL on WebGL2, no frameworks. TypeScript agreed, deferred. Sound not started.
+
+## 10. Design
+
+"Open-world physics sim: platform design" is a separate document, not in this repository. Its open questions are the
+owner's to decide.
+
+## 11. Elsewhere
+
+- Tape review: issues 31 to 37 and tracking issue 38 on `ivarvong/tape`.

@@ -1,0 +1,91 @@
+{
+ "about": "Limits on counted work per view and tier (budget_check.py): the counts recorded on 2026-11-29 plus 3 % headroom. Raise a limit only with a reason in the commit.",
+ "measured": {
+  "c172-final-cockpit/low": {
+   "drawCalls": 32,
+   "vertices": 1824793,
+   "gpuMemoryBytes": 139757292,
+   "aircraftTriangles": 7780,
+   "aircraftDrawCalls": 4
+  },
+  "c172-final-cockpit/medium": {
+   "drawCalls": 100,
+   "vertices": 6580953,
+   "gpuMemoryBytes": 227621316,
+   "aircraftTriangles": 7780,
+   "aircraftDrawCalls": 4
+  },
+  "c172-final-cockpit/high": {
+   "drawCalls": 150,
+   "vertices": 18118287,
+   "gpuMemoryBytes": 316750120,
+   "aircraftTriangles": 7780,
+   "aircraftDrawCalls": 4
+  },
+  "sr71-final-chase/low": {
+   "drawCalls": 28,
+   "vertices": 1877145,
+   "gpuMemoryBytes": 137428104,
+   "aircraftTriangles": 25168,
+   "aircraftDrawCalls": 1
+  },
+  "sr71-final-chase/medium": {
+   "drawCalls": 100,
+   "vertices": 7251889,
+   "gpuMemoryBytes": 225292956,
+   "aircraftTriangles": 25168,
+   "aircraftDrawCalls": 1
+  },
+  "sr71-final-chase/high": {
+   "drawCalls": 157,
+   "vertices": 19200439,
+   "gpuMemoryBytes": 314422012,
+   "aircraftTriangles": 25168,
+   "aircraftDrawCalls": 1
+  }
+ },
+ "limits": {
+  "c172-final-cockpit/low": {
+   "drawCalls": 33,
+   "vertices": 1879537,
+   "gpuMemoryBytes": 143950011,
+   "aircraftTriangles": 8014,
+   "aircraftDrawCalls": 5
+  },
+  "c172-final-cockpit/medium": {
+   "drawCalls": 103,
+   "vertices": 6778382,
+   "gpuMemoryBytes": 234449956,
+   "aircraftTriangles": 8014,
+   "aircraftDrawCalls": 5
+  },
+  "c172-final-cockpit/high": {
+   "drawCalls": 155,
+   "vertices": 18661836,
+   "gpuMemoryBytes": 326252624,
+   "aircraftTriangles": 8014,
+   "aircraftDrawCalls": 5
+  },
+  "sr71-final-chase/low": {
+   "drawCalls": 29,
+   "vertices": 1933460,
+   "gpuMemoryBytes": 141550948,
+   "aircraftTriangles": 25924,
+   "aircraftDrawCalls": 2
+  },
+  "sr71-final-chase/medium": {
+   "drawCalls": 103,
+   "vertices": 7469446,
+   "gpuMemoryBytes": 232051745,
+   "aircraftTriangles": 25924,
+   "aircraftDrawCalls": 2
+  },
+  "sr71-final-chase/high": {
+   "drawCalls": 162,
+   "vertices": 19776453,
+   "gpuMemoryBytes": 323854673,
+   "aircraftTriangles": 25924,
+   "aircraftDrawCalls": 2
+  }
+ }
+}

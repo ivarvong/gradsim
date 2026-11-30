@@ -1,0 +1,73 @@
+"""Budgets the gate can check without a GPU: per quality tier, the work the page counts itself (gfx/glcount.js, `?count=1`)
+for fixed views must not exceed the limits in budgets.json. Exceeding one fails with the offender's name.
+Views: on final 1,460 m out by day in the cockpit view (the Cessna) at 1280 x 800, and the SR-71 in the chase view
+40 m behind it (TEMPORARY: drawn with ?visual=sr71 on the Cessna's physics until the SR-71 physics is merged).
+Counts: draw calls and vertices submitted in one frame, and GPU memory by the page's own accounting (textures,
+renderbuffers, buffers), after the view's streaming has settled; the aircraft's own triangles, draw calls and bytes.
+Run from the repository root: python3 -I budget_check.py [--record]  (--record writes the current counts as limits)."""
+import asyncio, json, os, socket, subprocess, sys, time
+from playwright.async_api import async_playwright
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+WEB = os.path.join(ROOT, "web")
+BUDGETS = os.path.join(ROOT, "budgets.json")
+HEADROOM = 1.03     # limits are the recorded counts plus 3 % (CHOSEN: streaming settles to slightly different sets run to run)
+VIEWS = [("c172-final-cockpit", "", "{mode: 'cockpit'}"), ("sr71-final-chase", "&visual=sr71", "{mode: 'chase', yaw: 0.6, distance: 40, height: 6}")]
+
+def serve():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0)); port = probe.getsockname()[1]
+    server = subprocess.Popen([sys.executable, "-I", "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", WEB], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        try: socket.create_connection(("127.0.0.1", port), timeout=0.2).close(); return server, port
+        except OSError: time.sleep(0.1)
+    raise RuntimeError("web server did not start")
+
+async def measure():
+    server, port = serve()
+    out = {}
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        for name, query, camera in VIEWS:
+            page = await browser.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=1)
+            page.set_default_timeout(120000)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            await page.goto(f"http://127.0.0.1:{port}/index.html?count=1{query}")
+            await page.wait_for_function("window.sim !== undefined", timeout=120000)
+            for tier in ["low", "medium", "high"]:
+                await page.evaluate(f"sim.scene(false); sim.tier('{tier}'); sim.start('final', 1460); sim.pause(true); sim.camera({camera}); sim.setTime('2026-11-26T16:42:00Z')")
+                await page.evaluate("sim.settle(60000)")
+                await page.evaluate("sim.count()")
+                c = json.loads(await page.evaluate("JSON.stringify(sim.count())"))
+                a = json.loads(await page.evaluate("JSON.stringify(sim.inspect('aircraft'))"))
+                mem = c["memory"]
+                out[f"{name}/{tier}"] = {"drawCalls": c["drawCalls"], "vertices": c["vertices"], "gpuMemoryBytes": mem["textures"] + mem["renderbuffers"] + mem["buffers"],
+                                         "aircraftTriangles": a.get("triangles", 0) + ((a.get("cockpit") or {}).get("triangles", 0)), "aircraftDrawCalls": a.get("drawCalls", 0)}
+            assert not errors, errors
+            await page.close()
+        await browser.close()
+    server.terminate()
+    return out
+
+def main():
+    counts = asyncio.run(measure())
+    if "--record" in sys.argv:
+        doc = {"about": "Limits on counted work per view and tier (budget_check.py): the counts recorded on " + time.strftime("%Y-%m-%d") +
+               f" plus {round((HEADROOM - 1) * 100)} % headroom. Raise a limit only with a reason in the commit.",
+               "measured": counts, "limits": {k: {m: int(v * HEADROOM + 0.999) for m, v in d.items()} for k, d in counts.items()}}
+        json.dump(doc, open(BUDGETS, "w"), indent=1)
+        print("recorded", BUDGETS)
+    limits = json.load(open(BUDGETS))["limits"]
+    over = []
+    for key, d in counts.items():
+        for m, v in d.items():
+            lim = limits.get(key, {}).get(m)
+            if lim is None: over.append(f"{key} {m}: no limit recorded")
+            elif v > lim: over.append(f"{key} {m}: {v} over the limit {lim}")
+        print(f"budget {key}: " + ", ".join(f"{m} {v} (limit {limits.get(key, {}).get(m)})" for m, v in d.items()))
+    if over:
+        print("OVER BUDGET:\n  " + "\n  ".join(over)); sys.exit(1)
+    print("budgets: every counted quantity within its limit")
+
+main()

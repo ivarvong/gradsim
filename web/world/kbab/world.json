@@ -1,0 +1,530 @@
+{
+ "format": 3,
+ "terrain": {
+  "file": "N39.01W121.56-1s-baa0aac7813e.simtile.bin",
+  "sha256": "baa0aac7813e69079c67f79b1c5758a0ddba07ae43c8213b60d5094214de5b3d",
+  "bytes": 1623818,
+  "south": 39.01,
+  "west": -121.56,
+  "north": 39.26,
+  "east": -121.31,
+  "step_arcsec": 1.0,
+  "rows": 901,
+  "cols": 901,
+  "fingerprint": "71d0517ccaec81ad",
+  "height": {
+   "reference": "ellipsoid",
+   "min_m": -22.788528017011277,
+   "max_m": 310.38534813321456
+  },
+  "orthometric": {
+   "min_m": 5.92926787775281,
+   "max_m": 338.10422292679704
+  },
+  "geoid": {
+   "model": "GEOID18",
+   "min_m": -29.579999923706055,
+   "max_m": -27.326400756835938
+  }
+ },
+ "airports": [
+  {
+   "id": "BAB",
+   "name": "Beale Afb",
+   "city": "Marysville",
+   "kind": "A",
+   "use": "PR",
+   "lat": 39.13610077,
+   "lon": -121.43658697,
+   "elevation_ft": 112.9,
+   "magnetic_variation": "16E",
+   "beacon": {
+    "lens": {
+     "code": "SWG",
+     "meaning": "SPLIT-WHITE-GREEN (LIGHTED MILITARY AIRPORT)"
+    },
+    "schedule": "SS-SR"
+   },
+   "lighting_schedule": "SS-SR",
+   "remarks": [],
+   "runways": [
+    {
+     "id": "15/33",
+     "length_ft": 12001.0,
+     "width_ft": 300.0,
+     "surface": "CONC",
+     "condition": null,
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "15",
+       "lat": 39.15171036,
+       "lon": -121.44335119,
+       "elevation_ft": 112.7,
+       "true_heading": 161.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 112.7,
+       "ils": {
+        "code": "LOC/GS",
+        "meaning": "LOCALIZER/GLIDE SLOPE"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "2.75",
+        "degrees": 2.75
+       },
+       "threshold_crossing_height_ft": 54.0,
+       "approach_lights": {
+        "code": "ALSF1",
+        "meaning": "STANDARD 2,400 FOOT HIGH INTENSITY APPROACH LIGHTING SYSTEM WITH SEQUENCED FLASHERS, CATEGORY I CONFIG."
+       },
+       "reil": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "centerline_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "touchdown_zone_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "landing_distance_available_ft": null,
+       "remarks": []
+      },
+      {
+       "id": "33",
+       "lat": 39.12049116,
+       "lon": -121.42982275,
+       "elevation_ft": 105.1,
+       "true_heading": 341.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 105.1,
+       "ils": {
+        "code": "LOC/GS",
+        "meaning": "LOCALIZER/GLIDE SLOPE"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 51.0,
+       "approach_lights": {
+        "code": "ALSF1",
+        "meaning": "STANDARD 2,400 FOOT HIGH INTENSITY APPROACH LIGHTING SYSTEM WITH SEQUENCED FLASHERS, CATEGORY I CONFIG."
+       },
+       "reil": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "centerline_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "touchdown_zone_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "landing_distance_available_ft": null,
+       "remarks": []
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "ephemeris": {
+  "file": "../de440-b5442-n14-e3a94db5d6fa.bin",
+  "sha256": "e3a94db5d6fa4c8276b748548263c5f7b52d01c802d10c1cef7f3457bbd9ae9a",
+  "bytes": 114016,
+  "first_block": 5442,
+  "blocks": 14,
+  "block_bytes": 8144,
+  "covers": [
+   "2026-10-15T00:00:00Z",
+   "2028-01-06T00:00:00Z"
+  ]
+ },
+ "stars": {
+  "file": "../stars-be90c0ed14fd.simstar.bin",
+  "sha256": "be90c0ed14fd0157421073589ee6796cc5b89ea5b19e744dfd5a2057930073bf",
+  "bytes": 30496,
+  "count": 5080,
+  "limit_v": 6.0,
+  "epoch": "J2000.0",
+  "brightest": "HR 2491",
+  "encoding": "SIMSTAR1, u32 count, u32 header bytes (16); per star <HhBb: RA / 360 * 65536, Dec / 90 * 32767, (V + 1.5) / 0.03, (B-V) / 0.02; sorted by HR number"
+ },
+ "states": [
+  "06"
+ ],
+ "sources": {
+  "dem": {
+   "product": "USGS 3DEP 1/3 arc-second",
+   "vertical_datum": "NAVD88",
+   "files": [
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n40w122/USGS_13_n40w122.tif",
+     "bytes": 462429634,
+     "etag": "08cb486c0e1c51e7e8c90321f66ce117-89",
+     "last_modified": "Thu, 15 May 2025 18:16:24 GMT",
+     "crs": "EPSG:4269"
+    }
+   ]
+  },
+  "geoid": {
+   "url": "https://cdn.proj.org/us_noaa_g2018u0.tif",
+   "sha256": "fa9a407ac7ee3f5a3694008e4bcd09ce9cc250452f0c3b11700a4960340abce2",
+   "bytes": 16742155
+  },
+  "nasr": {
+   "url": "https://nfdc.faa.gov/webContent/28DaySub/extra/29_Oct_2026_APT_CSV.zip",
+   "sha256": "6e1e422f483d44cc8a38a1c97cf98e97588a6fc3fa857b39b5bdcbcfe8331154",
+   "bytes": 8502128,
+   "cycle": "29_Oct_2026",
+   "code_tables": {
+    "member": "APT DATA LAYOUT.pdf",
+    "sha256": "c6c4240dd96864e854f76a0d0fd836ecf8bf137cf54518d37375f8287cc1318a",
+    "title": "Landing Facility Data, Comma-Separated Values (CSV) Record Layout (APT files), information effective 09/03/2026"
+   }
+  },
+  "ephemeris": {
+   "url": "https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440",
+   "file_sha256": "29915576d0a6555766b99485ac3056ee415e86df4fce282611c31afb329ad062",
+   "byte_range": [
+    44335936,
+    44449951
+   ],
+   "evaluator": "@ephem/core (web/vendor/ephem-core.js)"
+  },
+  "water": {
+   "product": "USGS National Hydrography Dataset (NHD), high resolution",
+   "service": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer",
+   "vintage": "service data refreshed October 2026 (service copyright text); per-feature FDATE kept",
+   "licence": "Public domain (U.S. Government work); NHD use constraints: none",
+   "ftypes": {
+    "390": "LakePond",
+    "436": "Reservoir",
+    "493": "Estuary",
+    "445": "SeaOcean",
+    "460": "StreamRiver",
+    "312": "BayInlet"
+   },
+   "files": [
+    {
+     "layer": 12,
+     "title": "Waterbody - Large Scale",
+     "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12/query?geometry=-121.56%2C39.01%2C-121.31%2C39.26&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&where=FTYPE+IN+%28390%2C436%2C493%2C445%2C460%2C312%29&outFields=GNIS_NAME%2CFTYPE%2CFCODE%2CAREASQKM%2CFDATE%2CPERMANENT_IDENTIFIER&returnGeometry=true&geometryPrecision=7&orderByFields=OBJECTID&resultOffset=0&resultRecordCount=500&f=geojson",
+     "sha256": "105c012a3696b7a3709076c68b9229067430c0a018d2998079f1b4eccdc49dbb",
+     "bytes": 537203
+    },
+    {
+     "layer": 12,
+     "title": "Waterbody - Large Scale",
+     "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12/query?geometry=-121.56%2C39.01%2C-121.31%2C39.26&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&where=FTYPE+IN+%28390%2C436%2C493%2C445%2C460%2C312%29&outFields=GNIS_NAME%2CFTYPE%2CFCODE%2CAREASQKM%2CFDATE%2CPERMANENT_IDENTIFIER&returnGeometry=true&geometryPrecision=7&orderByFields=OBJECTID&resultOffset=500&resultRecordCount=500&f=geojson",
+     "sha256": "f519dac5d6875176205a8ba08664db3d78871cb2fdc82a0398b3b5f400adeba4",
+     "bytes": 95453
+    },
+    {
+     "layer": 9,
+     "title": "Area - Large Scale",
+     "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/9/query?geometry=-121.56%2C39.01%2C-121.31%2C39.26&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&where=FTYPE+IN+%28390%2C436%2C493%2C445%2C460%2C312%29&outFields=GNIS_NAME%2CFTYPE%2CFCODE%2CAREASQKM%2CFDATE%2CPERMANENT_IDENTIFIER&returnGeometry=true&geometryPrecision=7&orderByFields=OBJECTID&resultOffset=0&resultRecordCount=500&f=geojson",
+     "sha256": "37c71d015ad30b57116f2e1ddacc4e529b4451c7daa30b4e5b2e90717f33ddd8",
+     "bytes": 443819
+    }
+   ]
+  },
+  "roads": {
+   "product": "US Census Bureau TIGER/Line Shapefiles 2025, Primary and Secondary Roads",
+   "vintage": "TIGER/Line 2025",
+   "licence": "Public domain (U.S. Government work)",
+   "files": [
+    {
+     "url": "https://www2.census.gov/geo/tiger/TIGER2025/PRISECROADS/tl_2025_06_prisecroads.zip",
+     "sha256": "79d8485a0ed8e1971390efb55f4e832e449c857a28be97db1ded3850b9f5f8cf",
+     "bytes": 12776420
+    }
+   ]
+  },
+  "landcover": {
+   "product": "MRLC Annual NLCD Collection 1.2, Land Cover (CONUS, 30 m)",
+   "vintage": "product year 2025 (WCS time 2025-01-01)",
+   "released": "2026-06-30 (USGS EROS announcement of Collection 1.2)",
+   "licence": "Public domain (U.S. Government work)",
+   "url": "https://www.mrlc.gov/geoserver/ows?service=WCS&version=1.0.0&request=GetCoverage&coverage=mrlc_Land-Cover-Native_conus_year_data%3ALand-Cover-Native_conus_year_data&crs=EPSG%3A5070&bbox=-2166765%2C2063145%2C-2138085%2C2096475&resx=30&resy=30&format=GeoTIFF&time=2025-01-01T00%3A00%3A00.000Z",
+   "sha256": "f0f7c66e4c13ceafaf147d7c0a2bb5817d763490f59f3454ab8b52ca7b9d6232",
+   "bytes": 1077170,
+   "crs": "EPSG:5070",
+   "nodata": 250
+  },
+  "imagery": {
+   "product": "USDA NAIP (National Agriculture Imagery Program) orthoimagery, natural colour bands 1-3",
+   "service": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
+   "requests": 60,
+   "licence": "Public domain (U.S. Government work, USDA FPAC-BC)",
+   "vintage": [
+    {
+     "state": "CA",
+     "year": 2022,
+     "resolution_m": 0.6,
+     "agency": "USDA",
+     "images": 30,
+     "dates": [
+      "2022-07-09",
+      "2022-07-21"
+     ]
+    }
+   ],
+   "season": "leaf-on summer (July to September); the simulator's date may be any season",
+   "note": "no colour match (one state's flights only, or the region has no Connecticut part)"
+  }
+ },
+ "notes": [
+  "Baked by bake/pipeline.py region KBAB (bake/region.py).",
+  "Horizontal datum NAD83 is treated as WGS84 (about 1 m).",
+  "Heights are NAVD88 + GEOID18, i.e. NAD83 ellipsoidal, treated as WGS84 ellipsoidal (about 1 m).",
+  "No FAA Airport Mapping surfaces: too many indices for array: array is 1-dimensional, but 2 were indexed"
+ ],
+ "water": {
+  "file": "water-953af4dcf43a.simvec.bin",
+  "sha256": "953af4dcf43a0a383e27e849384dc2fefaca5386053cb3fd8b41cc69a75df8e6",
+  "bytes": 46816,
+  "bounds": {
+   "south": 39.01,
+   "west": -121.56,
+   "north": 39.26,
+   "east": -121.31
+  },
+  "features": 108,
+  "rings": 120,
+  "points": 5660,
+  "named": [
+   "Best Slough",
+   "Camp Far West Reservoir",
+   "Lower Blackwelder Lake",
+   "Marysville Lake",
+   "Miller Lake"
+  ],
+  "min_area_m2": 20000,
+  "tolerance_m": 4.0,
+  "heights": "ellipsoidal, from the hydro-flattened 3DEP tile (90th percentile of nodes 2 posts inside the shore)",
+  "dropped_edge_islands": 0,
+  "polygons_below_min_area": 560
+ },
+ "roads": {
+  "file": "roads-8447eb9e4b3f.simvec.bin",
+  "sha256": "8447eb9e4b3fd2d7c70dd3662468dba3344fc1fd064c07a07ecd1959e80332d3",
+  "bytes": 2876,
+  "bounds": {
+   "south": 39.01,
+   "west": -121.56,
+   "north": 39.26,
+   "east": -121.31
+  },
+  "features": 19,
+  "points": 356,
+  "tolerance_m": 3.0,
+  "length_km": {
+   "S1100": 37.7,
+   "S1200": 49.8
+  },
+  "mtfcc": {
+   "S1100": "Primary Road",
+   "S1200": "Secondary Road"
+  }
+ },
+ "landcover": {
+  "file": "landcover-1fcbcf49acc2.simgrid.bin",
+  "sha256": "1fcbcf49acc27d4f134a04a1d5bcbe20aec44fdd78c965cd6729ce5b0d7868c7",
+  "bytes": 75262,
+  "bounds": {
+   "south": 39.01,
+   "west": -121.56,
+   "north": 39.26,
+   "east": -121.31
+  },
+  "rows": 901,
+  "cols": 901,
+  "encoding": "u8 NLCD class per terrain node, row 0 south, zlib",
+  "classes": {
+   "11": "Open Water",
+   "12": "Perennial Ice/Snow",
+   "21": "Developed, Open Space",
+   "22": "Developed, Low Intensity",
+   "23": "Developed, Medium Intensity",
+   "24": "Developed, High Intensity",
+   "31": "Barren Land (Rock/Sand/Clay)",
+   "41": "Deciduous Forest",
+   "42": "Evergreen Forest",
+   "43": "Mixed Forest",
+   "52": "Shrub/Scrub",
+   "71": "Grassland/Herbaceous",
+   "81": "Pasture/Hay",
+   "82": "Cultivated Crops",
+   "90": "Woody Wetlands",
+   "95": "Emergent Herbaceous Wetlands"
+  },
+  "histogram": {
+   "11": 10574,
+   "21": 33868,
+   "22": 21687,
+   "23": 13836,
+   "24": 1557,
+   "31": 35489,
+   "41": 14697,
+   "42": 5784,
+   "43": 409,
+   "52": 27437,
+   "71": 319051,
+   "81": 3503,
+   "82": 317855,
+   "90": 3354,
+   "95": 2700
+  },
+  "resampling": "nearest 30 m cell to each node"
+ },
+ "imagery_options": {
+  "colour_match": false,
+  "finals": [
+   [
+    "15",
+    "33"
+   ],
+   [
+    "33",
+    "15"
+   ]
+  ],
+  "registration_end": "33",
+  "registration_method": "edges"
+ },
+ "imagery": {
+  "file": "imagery-d2cbb5a4c610.json",
+  "dir": "imagery-d2cbb5a4c610",
+  "sha256": "d2cbb5a4c610ad51f2966d3f76fa8e83de2c857af9f100b6e3aca28becb00cd5",
+  "bytes": 59665,
+  "tiles": 1746,
+  "tile_bytes": 8132034,
+  "levels": {
+   "0": {
+    "tiles": 1,
+    "bytes": 11376
+   },
+   "1": {
+    "tiles": 4,
+    "bytes": 40914
+   },
+   "2": {
+    "tiles": 16,
+    "bytes": 153962
+   },
+   "3": {
+    "tiles": 64,
+    "bytes": 592174
+   },
+   "4": {
+    "tiles": 256,
+    "bytes": 2226768
+   },
+   "5": {
+    "tiles": 389,
+    "bytes": 2109382
+   },
+   "6": {
+    "tiles": 355,
+    "bytes": 1250254
+   },
+   "7": {
+    "tiles": 506,
+    "bytes": 1481664
+   },
+   "8": {
+    "tiles": 155,
+    "bytes": 265540
+   }
+  },
+  "bounds": {
+   "south": 39.01,
+   "west": -121.56,
+   "north": 39.26,
+   "east": -121.31
+  },
+  "pixel_m": {
+   "0": [
+    115.57,
+    87.42
+   ],
+   "1": [
+    57.79,
+    43.71
+   ],
+   "2": [
+    28.89,
+    21.86
+   ],
+   "3": [
+    14.45,
+    10.93
+   ],
+   "4": [
+    7.22,
+    5.46
+   ],
+   "5": [
+    3.61,
+    2.73
+   ],
+   "6": [
+    1.81,
+    1.37
+   ],
+   "7": [
+    0.9,
+    0.68
+   ],
+   "8": [
+    0.45,
+    0.34
+   ]
+  },
+  "registration": {
+   "runway_end": "33",
+   "level": 7,
+   "lateral_m": 0.53,
+   "longitudinal_m": -3.25,
+   "offset_m": 3.29,
+   "edge_profiles_used": 20,
+   "method": "bake/registration.py measure_edges: pavement edges' midpoint across, the overrun-to-runway edge along"
+  },
+  "mean_linear_luminance": 0.34333
+ }
+}

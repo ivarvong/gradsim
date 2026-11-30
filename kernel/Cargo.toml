@@ -1,0 +1,8 @@
+[package]
+name = "simkernel"
+version = "0.1.0"
+edition = "2021"
+description = "The trusted core of the simulator: vocabulary, the world seam, and one deterministic step."
+
+[dependencies]
+libm = "0.2"

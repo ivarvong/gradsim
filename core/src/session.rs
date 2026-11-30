@@ -1,0 +1,285 @@
+//! One vehicle, one world, one clock. The only stateful object in the crate,
+//! and it changes only by calling the pure step of the vehicle it holds.
+use crate::c172::scenario::Scenario;
+use crate::c172::{self, C172};
+use crate::controls::{ControlError, Controls};
+use crate::earth::Earth;
+use crate::env::Geodetic;
+use crate::num::Angle;
+use crate::sim::SimError;
+use crate::snapshot::{observe, observe_sr71, Provenance, Snapshot};
+use crate::sr71::{self, FuelLoad, Sr71};
+use crate::terrain::Terrain;
+use crate::time::{Dt, Tick, TimeError};
+use crate::world::{Anchor, Spawn};
+
+pub const TICK_HZ: u32 = 120;
+
+/// Which vehicle, by its log and wire name. Exhaustive: a new vehicle is a compile-time tour of every host seam.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    C172,
+    Sr71,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 2] = [Kind::C172, Kind::Sr71];
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::C172 => "c172",
+            Kind::Sr71 => "sr71",
+        }
+    }
+    pub fn parse(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.name() == name)
+    }
+    pub fn code(self) -> u32 {
+        Kind::ALL.iter().position(|k| *k == self).map_or(0, |i| i as u32)
+    }
+    /// The controls on the wire, in order.
+    pub fn controls(self) -> &'static [&'static str] {
+        match self {
+            Kind::C172 => &crate::controls::NAMES,
+            Kind::Sr71 => &sr71::controls::NAMES,
+        }
+    }
+}
+
+/// How an SR-71 starts: its fuel by tank and, when airborne, its engines' power (lever-equivalent 0..1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sr71Start {
+    pub fuel: FuelLoad,
+    pub power: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionError {
+    Timestep(TimeError),
+    /// The SR-71's data files did not parse (a build defect; the tests catch it).
+    Data(sr71::BuildError),
+    /// The C172's data files did not parse (a build defect; the tests catch it).
+    C172Data(c172::data::DataError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AdvanceError {
+    /// Wire controls of the wrong count or out of range for this vehicle.
+    Controls(ControlError),
+    WrongCount {
+        expected: usize,
+        got: usize,
+    },
+    Sim(SimError),
+}
+
+// One session per process: the variants' sizes do not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug)]
+enum Craft {
+    C172 { vehicle: Box<C172>, state: c172::State, controls: Controls },
+    Sr71 { vehicle: Box<Sr71>, state: sr71::State, controls: sr71::controls::Controls },
+}
+
+#[derive(Clone)]
+pub struct Session {
+    craft: Craft,
+    env: Earth,
+    anchor: Anchor,
+    dt: Dt,
+    provenance: Provenance,
+    /// Hash of the scenario's directives (`fork::scenario_hash`), for checking a saved state against this session.
+    scenario: u64,
+}
+
+impl Session {
+    /// Put a C172 into a world with the given terrain, on the ground (or above it) at `at`.
+    /// The C172 flies in the 1976 standard atmosphere referenced to mean sea level (`AirModel::Msl`).
+    pub fn new(
+        terrain: Terrain,
+        at: Geodetic,
+        heading: Angle,
+        how: Spawn,
+        hz: u32,
+        provenance: Provenance,
+    ) -> Result<Session, SessionError> {
+        Session::c172(terrain, at, heading, how, &Scenario::default(), hz, provenance)
+    }
+
+    /// Put a C172 into a world with the given terrain and scenario (weather, and later loading and failures).
+    pub fn c172(
+        terrain: Terrain,
+        at: Geodetic,
+        heading: Angle,
+        how: Spawn,
+        scenario: &Scenario,
+        hz: u32,
+        provenance: Provenance,
+    ) -> Result<Session, SessionError> {
+        let dt = Dt::from_hz(hz).map_err(SessionError::Timestep)?;
+        let vehicle = C172::build().map_err(SessionError::C172Data)?;
+        let env = Earth::over(terrain).on_day(scenario.day).with_wind(scenario.wind.clone());
+        let anchor = Anchor::on_ground(&env, at, heading);
+        let state = c172::spawn(&vehicle, &env, &anchor, how, scenario);
+        let craft = Craft::C172 { vehicle: Box::new(vehicle), state, controls: Controls::NEUTRAL };
+        Ok(Session { craft, env, anchor, dt, provenance, scenario: crate::fork::scenario_hash(&scenario.text) })
+    }
+
+    /// Put an SR-71A into a world with the 1976 standard atmosphere.
+    pub fn sr71(
+        terrain: Terrain,
+        at: Geodetic,
+        heading: Angle,
+        how: Spawn,
+        start: Sr71Start,
+        hz: u32,
+        provenance: Provenance,
+    ) -> Result<Session, SessionError> {
+        let dt = Dt::from_hz(hz).map_err(SessionError::Timestep)?;
+        let vehicle = Sr71::build().map_err(SessionError::Data)?;
+        let env = Earth::level(0.0).with_us1976();
+        let env = Earth { terrain, ..env };
+        let anchor = Anchor::on_ground(&env, at, heading);
+        let mut controls = sr71::controls::Controls::PARKED;
+        if let Spawn::Airborne { .. } = how {
+            controls.gear = sr71::controls::GearLever::Up;
+            // The levers where the engines are spooled, so the trim is solved with that thrust.
+            let lever = crate::controls::Lever::parse("power", (start.power.clamp(0.0, 1.0) * 1000.0).round() as i32);
+            controls.power = [lever.unwrap_or(crate::controls::Lever::OFF); 2];
+        }
+        // Airborne starts trimmed: pitch for the lift, and the trim the session's controls (and snapshot) carry.
+        let (state, controls) = sr71::trimmed(&vehicle, &env, &sr71::spawn(&env, &anchor, how, &start.fuel, start.power), &controls);
+        Ok(Session { craft: Craft::Sr71 { vehicle: Box::new(vehicle), state, controls }, env, anchor, dt, provenance, scenario: 0 })
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self.craft {
+            Craft::C172 { .. } => Kind::C172,
+            Craft::Sr71 { .. } => Kind::Sr71,
+        }
+    }
+
+    /// Advance a C172 `ticks` steps holding one set of controls. On error the session keeps its last good state.
+    pub fn advance(&mut self, controls: &Controls, ticks: u64) -> Result<(), SimError> {
+        match &mut self.craft {
+            Craft::C172 { vehicle, state, controls: held } => {
+                *held = *controls;
+                for _ in 0..ticks {
+                    *state = c172::step(vehicle, &self.env, state, controls, self.dt)?;
+                }
+                Ok(())
+            }
+            Craft::Sr71 { .. } => Ok(()),
+        }
+    }
+
+    /// Advance an SR-71 `ticks` steps holding one set of controls.
+    pub fn advance_sr71(&mut self, controls: &sr71::controls::Controls, ticks: u64) -> Result<(), SimError> {
+        match &mut self.craft {
+            Craft::Sr71 { vehicle, state, controls: held } => {
+                *held = *controls;
+                for _ in 0..ticks {
+                    *state = sr71::step(vehicle, &self.env, state, controls, self.dt)?;
+                }
+                Ok(())
+            }
+            Craft::C172 { .. } => Ok(()),
+        }
+    }
+
+    /// Advance with controls as wire integers in this vehicle's order.
+    pub fn advance_wire(&mut self, wire: &[i32], ticks: u64) -> Result<(), AdvanceError> {
+        match self.kind() {
+            Kind::C172 => {
+                let n = crate::controls::COUNT;
+                let raw: [i32; crate::controls::COUNT] =
+                    wire.try_into().map_err(|_| AdvanceError::WrongCount { expected: n, got: wire.len() })?;
+                let u = Controls::parse(raw).map_err(AdvanceError::Controls)?;
+                self.advance(&u, ticks).map_err(AdvanceError::Sim)
+            }
+            Kind::Sr71 => {
+                let n = sr71::controls::COUNT;
+                let raw: [i32; sr71::controls::COUNT] =
+                    wire.try_into().map_err(|_| AdvanceError::WrongCount { expected: n, got: wire.len() })?;
+                let u = sr71::controls::Controls::parse(raw).map_err(AdvanceError::Controls)?;
+                self.advance_sr71(&u, ticks).map_err(AdvanceError::Sim)
+            }
+        }
+    }
+
+    pub fn tick(&self) -> Tick {
+        match &self.craft {
+            Craft::C172 { state, .. } => state.tick(),
+            Craft::Sr71 { state, .. } => state.tick(),
+        }
+    }
+
+    /// Equal fingerprints mean bit-identical flights.
+    pub fn fingerprint(&self) -> u64 {
+        match &self.craft {
+            Craft::C172 { state, .. } => c172::fingerprint(state),
+            Craft::Sr71 { state, .. } => sr71::fingerprint(state),
+        }
+    }
+
+    /// The C172's state, when this session flies one.
+    pub fn c172_state(&self) -> Option<&c172::State> {
+        match &self.craft {
+            Craft::C172 { state, .. } => Some(state),
+            Craft::Sr71 { .. } => None,
+        }
+    }
+
+    pub fn sr71_state(&self) -> Option<&sr71::State> {
+        match &self.craft {
+            Craft::Sr71 { state, .. } => Some(state),
+            Craft::C172 { .. } => None,
+        }
+    }
+
+    fn context(&self) -> crate::fork::Context {
+        crate::fork::Context {
+            vehicle: self.kind().code() as u64,
+            hz: (1.0 / self.dt.seconds()).round() as u64,
+            scenario: self.scenario,
+            anchor: [
+                self.anchor.at.lat().radians().to_bits(),
+                self.anchor.at.lon().radians().to_bits(),
+                self.anchor.heading.radians().to_bits(),
+            ],
+        }
+    }
+
+    /// The whole state as a blob (`fork`), to start another session from. C172 only.
+    pub fn save(&self) -> Result<Vec<u8>, crate::fork::ForkError> {
+        match &self.craft {
+            Craft::C172 { state, controls, .. } => Ok(crate::fork::to_bytes(&crate::fork::save_c172(&self.context(), state, controls))),
+            Craft::Sr71 { .. } => Err(crate::fork::ForkError::Vehicle),
+        }
+    }
+
+    /// Continue from a saved state: this session must have been built with the same scenario, anchor and tick rate
+    /// (and the host's same world). On error the session is unchanged.
+    pub fn restore(&mut self, blob: &[u8]) -> Result<(), crate::fork::ForkError> {
+        let cx = self.context();
+        let words = crate::fork::from_bytes(blob)?;
+        match &mut self.craft {
+            Craft::C172 { state, controls, .. } => {
+                let (s, u) = crate::fork::load_c172(&cx, &words)?;
+                (*state, *controls) = (s, u);
+                Ok(())
+            }
+            Craft::Sr71 { .. } => Err(crate::fork::ForkError::Vehicle),
+        }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        match &self.craft {
+            Craft::C172 { vehicle, state, controls } => {
+                observe(vehicle, &self.env, &self.anchor, self.dt, state, controls, self.provenance)
+            }
+            Craft::Sr71 { vehicle, state, controls } => {
+                observe_sr71(vehicle, &self.env, &self.anchor, self.dt, state, controls, self.provenance)
+            }
+        }
+    }
+}

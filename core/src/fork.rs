@@ -1,0 +1,280 @@
+//! Saved states: a C172 session's whole state as a blob a host can keep and start a new session from (a fork).
+//!
+//! The blob is little-endian 64-bit words: `MAGIC`, `VERSION`, the vehicle, the tick rate, a hash of the scenario
+//! text and the anchor (latitude, longitude, heading bits), then every field of the state in a fixed order, and the
+//! held controls. A blob restores only into a session built on the same scenario, anchor and tick rate (the world,
+//! terrain included, is the host's to rebuild the same way): those are checked; the terrain is not. Every float goes
+//! as its bits, so a restored session continues bit for bit: same inputs, same fingerprint
+//! (`tests/record.rs`, `a_forked_session_flies_the_same_bits`).
+use crate::c172::systems::{Instruments, Scheduled, Strike, Surface, System, Systems, Touchdown, Trigger, Wheel, MAX_FAILURES};
+use crate::c172::turbulence::{Gust, Gusts, Intensity, Rng, Turbulence};
+use crate::c172::{self, mass, Discrete, EngineState};
+use crate::controls::{Controls, COUNT};
+use crate::frames::{v, Rot};
+use crate::sim::{CrashCause, Status};
+use crate::time::Tick;
+use crate::vehicle::Part;
+use simkernel::body::Motion;
+use simkernel::step::RigidBody;
+
+pub const MAGIC: u64 = u64::from_le_bytes(*b"SIMSTATE");
+pub const VERSION: u64 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkError {
+    /// Not a saved state, or one of another version.
+    Magic,
+    Version,
+    /// This session flies another vehicle, or the vehicle cannot be saved (the SR-71 cannot yet).
+    Vehicle,
+    /// The blob was saved from a session with another scenario, anchor or tick rate.
+    Context,
+    /// The blob ends early or has bytes over.
+    Length,
+    /// A field out of its range (an enum code, a quaternion that is not a unit one, a control value).
+    Value(&'static str),
+}
+
+/// What a saved state must match in the session it is restored into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Context {
+    pub vehicle: u64,
+    pub hz: u64,
+    pub scenario: u64,
+    pub anchor: [u64; 3],
+}
+
+/// FNV-1a over the scenario's directives, one per line.
+pub fn scenario_hash(lines: &[String]) -> u64 {
+    lines
+        .iter()
+        .flat_map(|l| l.bytes().chain(*b"\n"))
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+fn bits(x: f64) -> u64 {
+    x.to_bits()
+}
+
+/// The words of a C172 state, its held controls and its context.
+pub fn save_c172(cx: &Context, s: &c172::State, u: &Controls) -> Vec<u64> {
+    let m = &s.body.motion;
+    let d = &s.discrete;
+    let mut w = vec![MAGIC, VERSION, cx.vehicle, cx.hz, cx.scenario, cx.anchor[0], cx.anchor[1], cx.anchor[2], s.body.tick.0];
+    w.extend([m.pos.x, m.pos.y, m.pos.z, m.vel.x, m.vel.y, m.vel.z].map(bits));
+    w.extend(m.att.wxyz().map(bits));
+    w.extend([m.omega.x, m.omega.y, m.omega.z].map(bits));
+    w.extend(s.body.stores.map(bits));
+    match &d.turbulence {
+        None => w.push(0),
+        Some(t) => {
+            let (code, value) = match t.intensity {
+                Intensity::Light => (0, 0.0),
+                Intensity::Moderate => (1, 0.0),
+                Intensity::Severe => (2, 0.0),
+                Intensity::Wind(w20) => (3, w20),
+            };
+            w.extend([1, t.rng.0, code, bits(value)]);
+            w.extend(t.state.map(bits));
+            w.extend(t.gust.linear.map(bits));
+            w.extend(t.gust.gradient.map(bits));
+        }
+    }
+    match &d.gusts {
+        None => w.push(0),
+        Some(g) => w.extend([1, g.rng.0].into_iter().chain([g.amplitude, g.toward[0], g.toward[1], g.clock, g.length, g.peak].map(bits))),
+    }
+    w.extend(d.flaps.map(bits));
+    let e = &d.engine;
+    w.extend([e.fuel_in_lines, e.ice, e.oil, e.egt].map(bits));
+    w.push(e.icing as u64);
+    let l = &d.loading;
+    w.extend([l.front, l.rear, l.baggage1, l.baggage2].map(bits));
+    let y = &d.systems;
+    w.extend([y.surface.code(), y.failed as u64, y.strikes as u64, y.touching as u64, bits(y.strike_time), y.strike_parts as u64]);
+    for f in &y.schedule {
+        w.extend(match f {
+            None => [0, 0, 0],
+            Some(Scheduled { system, trigger: Trigger::At(t) }) => [1, system.code(), bits(*t)],
+            Some(Scheduled { system, trigger: Trigger::Above(h) }) => [2, system.code(), bits(*h)],
+        });
+    }
+    let i = &y.instruments;
+    w.extend(
+        [i.pitot_trapped, i.static_trapped, i.vsi, i.last_altitude, i.spin, i.ai_error[0], i.ai_error[1], i.dg_error, i.battery].map(bits),
+    );
+    match &y.touchdown {
+        None => w.push(0),
+        Some(t) => {
+            w.push(1);
+            w.extend([t.time].into_iter().chain(t.pos).chain(t.vel).chain(t.att).map(bits));
+            w.push(t.first.code());
+        }
+    }
+    w.push(bits(y.air_time));
+    w.push(match s.status {
+        Status::Flying => 0,
+        Status::Crashed(CrashCause::GearCollapse) => 1,
+        Status::Crashed(CrashCause::Overstress) => 2,
+        Status::Crashed(CrashCause::Struck(p)) => 3 + part_code(p),
+    });
+    w.extend(u.wire().map(|x| x as i64 as u64));
+    w
+}
+
+const PARTS: [Part; 6] = [Part::Nose, Part::LeftWingtip, Part::RightWingtip, Part::Roof, Part::Tail, Part::Belly];
+fn part_code(p: Part) -> u64 {
+    PARTS.iter().position(|x| *x == p).map_or(0, |i| i as u64)
+}
+
+struct Reader<'a> {
+    words: &'a [u64],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn u(&mut self) -> Result<u64, ForkError> {
+        let w = self.words.get(self.at).copied().ok_or(ForkError::Length)?;
+        self.at += 1;
+        Ok(w)
+    }
+    fn f(&mut self) -> Result<f64, ForkError> {
+        self.u().map(f64::from_bits)
+    }
+    fn fs<const N: usize>(&mut self) -> Result<[f64; N], ForkError> {
+        let mut out = [0.0; N];
+        for x in &mut out {
+            *x = self.f()?;
+        }
+        Ok(out)
+    }
+    fn flag(&mut self, what: &'static str) -> Result<bool, ForkError> {
+        match self.u()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(ForkError::Value(what)),
+        }
+    }
+    fn pick<T: Copy>(&mut self, all: &[T], what: &'static str) -> Result<T, ForkError> {
+        let k = self.u()?;
+        all.get(k as usize).copied().ok_or(ForkError::Value(what))
+    }
+}
+
+/// Words to a C172 state and its held controls, for a session with context `cx`.
+pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls), ForkError> {
+    let mut r = Reader { words, at: 0 };
+    if r.u()? != MAGIC {
+        return Err(ForkError::Magic);
+    }
+    if r.u()? != VERSION {
+        return Err(ForkError::Version);
+    }
+    if r.u()? != cx.vehicle {
+        return Err(ForkError::Vehicle);
+    }
+    let saved = [r.u()?, r.u()?, r.u()?, r.u()?, r.u()?];
+    if saved != [cx.hz, cx.scenario, cx.anchor[0], cx.anchor[1], cx.anchor[2]] {
+        return Err(ForkError::Context);
+    }
+    let tick = Tick(r.u()?);
+    let [px, py, pz, vx, vy, vz] = r.fs::<6>()?;
+    let att = Rot::from_wxyz(r.fs::<4>()?).ok_or(ForkError::Value("attitude"))?;
+    let [ox, oy, oz] = r.fs::<3>()?;
+    let motion = Motion { pos: v(px, py, pz), vel: v(vx, vy, vz), att, omega: v(ox, oy, oz) };
+    let stores: c172::Stores = r.fs::<{ c172::STORES }>()?;
+    let turbulence = if r.flag("turbulence")? {
+        let rng = Rng(r.u()?);
+        let code = r.u()?;
+        let value = r.f()?;
+        let intensity = match code {
+            0 => Intensity::Light,
+            1 => Intensity::Moderate,
+            2 => Intensity::Severe,
+            3 => Intensity::Wind(value),
+            _ => return Err(ForkError::Value("turbulence intensity")),
+        };
+        let state = r.fs::<8>()?;
+        let gust = Gust { linear: r.fs::<3>()?, gradient: r.fs::<3>()? };
+        Some(Turbulence { rng, intensity, state, gust })
+    } else {
+        None
+    };
+    let gusts = if r.flag("gusts")? {
+        let rng = Rng(r.u()?);
+        let [amplitude, t0, t1, clock, length, peak] = r.fs::<6>()?;
+        Some(Gusts { rng, amplitude, toward: [t0, t1], clock, length, peak })
+    } else {
+        None
+    };
+    let flaps = r.fs::<2>()?;
+    let [fuel_in_lines, ice, oil, egt] = r.fs::<4>()?;
+    let icing = r.flag("icing")?;
+    let engine = EngineState { fuel_in_lines, ice, oil, egt, icing };
+    let [front, rear, baggage1, baggage2] = r.fs::<4>()?;
+    let loading = mass::Loading { front, rear, baggage1, baggage2 };
+    let surface = r.pick(&Surface::ALL, "surface")?;
+    let failed = u32::try_from(r.u()?).map_err(|_| ForkError::Value("failed systems"))?;
+    let strikes = u32::try_from(r.u()?).map_err(|_| ForkError::Value("strikes"))?;
+    let touching = u32::try_from(r.u()?).map_err(|_| ForkError::Value("strikes"))?;
+    let strike_time = r.f()?;
+    let strike_parts = u32::try_from(r.u()?).map_err(|_| ForkError::Value("strikes"))?;
+    if failed >> System::ALL.len() != 0 || (strikes | touching | strike_parts) >> Strike::ALL.len() != 0 {
+        return Err(ForkError::Value("failure or strike bits"));
+    }
+    let mut schedule = [None; MAX_FAILURES];
+    for slot in &mut schedule {
+        let tag = r.u()?;
+        let system = r.pick(&System::ALL, "failure")?;
+        let value = r.f()?;
+        *slot = match tag {
+            0 => None,
+            1 => Some(Scheduled { system, trigger: Trigger::At(value) }),
+            2 => Some(Scheduled { system, trigger: Trigger::Above(value) }),
+            _ => return Err(ForkError::Value("failure trigger")),
+        };
+    }
+    let [pitot_trapped, static_trapped, vsi, last_altitude, spin, ai0, ai1, dg_error, battery] = r.fs::<9>()?;
+    let instruments = Instruments { pitot_trapped, static_trapped, vsi, last_altitude, spin, ai_error: [ai0, ai1], dg_error, battery };
+    let touchdown = if r.flag("touchdown")? {
+        let time = r.f()?;
+        let pos = r.fs::<3>()?;
+        let vel = r.fs::<3>()?;
+        let att = r.fs::<4>()?;
+        let first = r.pick(&Wheel::ALL, "first wheel")?;
+        Some(Touchdown { time, pos, vel, att, first })
+    } else {
+        None
+    };
+    let air_time = r.f()?;
+    let systems = Systems { surface, schedule, failed, instruments, strikes, touching, strike_time, strike_parts, touchdown, air_time };
+    let status = match r.u()? {
+        0 => Status::Flying,
+        1 => Status::Crashed(CrashCause::GearCollapse),
+        2 => Status::Crashed(CrashCause::Overstress),
+        k => Status::Crashed(CrashCause::Struck(*PARTS.get((k - 3) as usize).ok_or(ForkError::Value("status"))?)),
+    };
+    let mut wire = [0_i32; COUNT];
+    for x in &mut wire {
+        *x = i32::try_from(r.u()? as i64).map_err(|_| ForkError::Value("control"))?;
+    }
+    let controls = Controls::parse(wire).map_err(|_| ForkError::Value("control"))?;
+    if r.at != words.len() {
+        return Err(ForkError::Length);
+    }
+    let discrete = Discrete { turbulence, gusts, flaps, engine, loading, systems };
+    let mass = mass::mass_props(&loading, [stores[c172::FUEL_LEFT], stores[c172::FUEL_RIGHT]]).0;
+    Ok((c172::State { body: RigidBody { tick, motion, stores, mass }, discrete, status }, controls))
+}
+
+/// Words to bytes and back, little-endian.
+pub fn to_bytes(words: &[u64]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+pub fn from_bytes(bytes: &[u8]) -> Result<Vec<u64>, ForkError> {
+    if !bytes.len().is_multiple_of(8) {
+        return Err(ForkError::Length);
+    }
+    Ok(bytes.chunks_exact(8).map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect())
+}

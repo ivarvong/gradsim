@@ -1,0 +1,29 @@
+# SR-71A airspeed limits, T.O. SR-71A-1 (Issue E, 31 Oct 1986, change 2, 31 Jul 1989), figure 5-3 "Limit speed
+# and altitude envelope", data basis flight test. Read from the scan in archive.org item
+# 0003756-lockheed-sr-71-03 (an individual's upload of the declassified manual; content cross-checked against
+# NASA reports where they overlap, e.g. tank capacities and surface limits): the shaded band's edges were
+# measured on the page at 200 dpi and converted with the 1976 atmosphere. Reading uncertainty about 10 KEAS.
+#
+# [vh_keas]: maximum airspeed for normal operation (Vh). [vl_keas]: design limit speed (VL). Subsonic both
+# follow the 450 and 500 KEAS lines of the same figure.
+# Format: [name] then rows of "mach value".
+
+[vh_keas]
+0.0   450
+1.0   455
+1.5   461
+2.0   466
+2.5   442
+3.0   404
+3.2   390
+3.3   385
+
+[vl_keas]
+0.0   500
+1.0   505
+1.5   505
+2.0   512
+2.5   485
+3.0   443
+3.2   425
+3.3   420

@@ -1,0 +1,129 @@
+// Small WebGL2 helpers shared by the renderer's passes: programs with the frame's uniform block and common texture
+// units, render targets, and the full-screen triangle.
+
+/**
+ * Texture units every scene program may read without binding them itself (bound once per frame by render.js).
+ * Layers use units 0 to 2 for their own textures.
+ */
+export const UNITS = { u_detail: 3, u_shadow: 4, u_trans: 5, u_skyView: 6, u_aerial: 7, u_cover: 8, u_terrainNormal: 9, u_imgArray: 10, u_imgPages: 11, u_imgFinest: 12, u_objShadow: 13, u_cityHeight: 15 };   // 14 is the water pass's previous-frame blur (layers/water.js)
+
+/** The uniform block binding point of the frame block. */
+export const FRAME_BINDING = 0;
+
+/**
+ * Compile and link. `gl.simDefines` (set once by the renderer, e.g. "#define LDR 1") is inserted after #version.
+ * Binds the Frame block if the program uses it, and points the common samplers at their units.
+ */
+/**
+ * Precision for every program, inserted before its own declarations (a shader's own later statement still wins).
+ * GLSL ES 3.00 (section 4.5.4) gives sampler2D and samplerCube a DEFAULT of lowp in both stages, and float no default in
+ * fragment shaders; drivers that honour lowp and mediump (Apple GPUs run them as 16-bit) then return 10-bit-mantissa
+ * values from every texture() of an undeclared sampler: heights, depths, sky tables, the cloud plan. So: highp for
+ * floats, ints and every sampler type the page uses. Costs nothing where the driver ignores precision.
+ */
+export const PRECISION = "precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray; " +
+  "precision highp sampler3D; precision highp usampler2D; precision highp isampler2D; precision highp samplerCube; precision highp sampler2DShadow;\n";
+/**
+ * A hash for every program (prelude, after the precision): from the floats' bits through integer mixing (a 32-bit
+ * avalanche after Wang and the "lowbias32" constants), uniform in [0, 1). It replaces fract(sin(x) * 43758.5453),
+ * which degenerates into stripes and blocks on GPUs whose sin() is accurate only over a small range (mobile GPUs: the
+ * arguments here reached 10^5), the banding seen across the phone's runway (29 November).
+ */
+export const HASH = `float simHash(vec2 p) { uvec2 u = floatBitsToUint(p); uint h = u.x * 0x8da6b343u ^ (u.y + 0x9e3779b9u) * 0xd8163841u;
+  h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16; return float(h >> 8) * (1.0 / 16777216.0); }
+float simHash(float x) { return simHash(vec2(x, 0.618)); }
+`;
+export function program(gl, vs, fs) {
+  const defines = (gl.simDefines ?? "") + PRECISION + HASH;
+  const withDefines = (src) => src.replace(/^#version 300 es\n/, (m) => m + defines);
+  const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, withDefines(src)); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(s), lines = withDefines(src).split("\n");
+      const m = /ERROR: \d+:(\d+)/.exec(log), at = m ? Number(m[1]) : 0;
+      throw new Error(log + (at ? "\n" + lines.slice(Math.max(0, at - 3), at + 2).map((l, k) => `${at - 2 + k}: ${l}`).join("\n") : ""));
+    }
+    return s;
+  };
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const block = gl.getUniformBlockIndex(p, "Frame");
+  if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, block, FRAME_BINDING);
+  // The object shadows' block (gfx/shadow.js), binding 1, in every program that includes the common GLSL.
+  const shadowBlock = gl.getUniformBlockIndex(p, "Shadow");
+  if (shadowBlock !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, shadowBlock, 1);
+  const uniforms = {};
+  gl.useProgram(p);
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+    const name = gl.getActiveUniform(p, i).name, loc = gl.getUniformLocation(p, name);
+    if (!loc) continue;
+    uniforms[name] = loc;
+    if (UNITS[name] !== undefined) gl.uniform1i(loc, UNITS[name]);
+  }
+  return { p, uniforms };
+}
+
+/** A 2D texture with storage of `internal` format, sampled with `filter` and clamped. */
+export function texture2d(gl, w, h, internal, format, type, filter = gl.LINEAR, data = null) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return t;
+}
+
+/** A framebuffer drawing into a texture. */
+export function target(gl, tex) {
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return fb;
+}
+
+/** Vertex shader of a full-screen triangle (no attributes), with uv in [0, 1]. */
+export const FULLSCREEN_VS = `#version 300 es
+out vec2 v_uv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  v_uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+/** Draw the full-screen triangle into the bound framebuffer at w x h with program `prog`. */
+export function fullscreen(gl, vao, w, h) {
+  gl.viewport(0, 0, w, h);
+  gl.bindVertexArray(vao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/** What render targets this context can have: float colour buffers (HDR) or only 8-bit. */
+export function capabilities(gl) {
+  const cbf = gl.getExtension("EXT_color_buffer_float"), cbh = cbf ? null : gl.getExtension("EXT_color_buffer_half_float");
+  const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+  let hdr = !!(cbf || cbh), msaaHdr = 0;
+  if (hdr) {
+    // The extension may be there and the format still not renderable: try it.
+    const t = texture2d(gl, 4, 4, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+    const fb = target(gl, t);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    hdr = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteTexture(t);
+    if (hdr) {
+      const samples = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
+      msaaHdr = samples && samples.length ? Math.max(...samples) : 0;
+    }
+  }
+  const samples8 = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES);
+  return {
+    hdr, msaa: hdr ? msaaHdr : (samples8 && samples8.length ? Math.max(...samples8) : 0),
+    anisotropy: aniso ? { ext: aniso, max: gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) } : null,
+    colour: hdr ? { internal: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT } : { internal: gl.RGBA8, format: gl.RGBA, type: gl.UNSIGNED_BYTE },
+  };
+}

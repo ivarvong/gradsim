@@ -1,0 +1,19 @@
+[package]
+name = "simcore"
+version = "0.4.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+
+# Used only for the WebAssembly library: cargo build --profile wasm --lib --target wasm32-unknown-unknown
+[profile.wasm]
+inherits = "release"
+lto = true
+panic = "abort"
+
+[dependencies]
+simkernel = { path = "../kernel" }

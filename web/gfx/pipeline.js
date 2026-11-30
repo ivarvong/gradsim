@@ -1,0 +1,249 @@
+// The frame's render targets and post-processing:
+//   1. scene      RGBA16F colour + DEPTH24 renderbuffers, 4x MSAA (tiers medium, high), at sceneScale x canvas
+//   2. resolve    blitFramebuffer into an RGBA16F texture (the MSAA resolve)
+//   3. bloom      a mip chain of RGBA16F textures, half size down to 1/2^n: n downsamples with Jimenez's 13-tap
+//                 filter (the first with Karis's luminance weighting against fireflies), n - 1 tent upsamples
+//                 added into the level above (Jimenez 2014, "Next Generation Post Processing in Call of Duty:
+//                 Advanced Warfare", SIGGRAPH Advances in Real-Time Rendering)
+//   4. composite  to the canvas: bloom mixed in, scotopic shift, PBR Neutral tone curve, sRGB, dither (tone.js)
+// Without float colour buffers (LDR), every pass tone-maps its own output (shading.js finish) into an RGBA8
+// target, and the composite only copies it to the canvas.
+import { program, texture2d, target, FULLSCREEN_VS, fullscreen } from "./gl.js";
+import { TONE_GLSL } from "./tone.js";
+
+/** Fraction of the image's light spread into the bloom, CHOSEN: a few per cent, the order of the eye's veiling glare. */
+export const BLOOM_STRENGTH = 0.03;
+/** Largest luminance (display units) a pixel brings into the bloom chain, CHOSEN: 64, about 6 stops over white. */
+export const BLOOM_INPUT_LIMIT = 64;
+/**
+ * Local adaptation. The eye adapts to the luminance around where it looks, not only to the frame's mean: a lit street
+ * seen over moonlit fields, or the sky round a low Sun over a darker landscape, is compressed towards the frame's key
+ * instead of clipping. The local adapting luminance is the bloom chain's blur at 1/8 of the scene (Reinhard et al.
+ * 2002, "Photographic tone reproduction", the local operator's surround; Ledda, Santos and Chalmers 2004, "A local model
+ * of eye adaptation for high dynamic range images"): where it is brighter than LOCAL_START (display units) the image is
+ * scaled by (LOCAL_START / L_local)^LOCAL_STRENGTH, never brightened. CHOSEN: LOCAL_START 0.45, 1.3 stops over display
+ * mid-grey, so lit ground by day (concrete, paint) is left alone and only what is far over the frame's key is
+ * compressed (the sky round the Sun, lit streets at night); LOCAL_STRENGTH 0.45, so a region four stops over the start
+ * keeps two of them (the halo at a sharp bright-dark edge stays under a stop).
+ */
+export const LOCAL_STRENGTH = 0.45, LOCAL_LEVEL = 2, LOCAL_START = 0.45;
+
+const DOWN_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_src; uniform vec2 u_texel; uniform float u_karis;
+in vec2 v_uv; out vec4 o;
+// On the first level, each sample's luminance is limited to BLOOM_INPUT_LIMIT display units (colour scaled): a disc
+// thousands of times over white (the Moon, the Sun) otherwise fills the coarsest levels and shows as their blocks.
+vec3 s(vec2 d) {
+  vec3 c = texture(u_src, v_uv + d * u_texel).rgb;
+  if (u_karis > 0.5) { float y = dot(c, vec3(0.2126, 0.7152, 0.0722)); c *= min(1.0, ${BLOOM_INPUT_LIMIT.toFixed(1)} / max(y, 1e-6)); }
+  return c;
+}
+float w(vec3 c) { return u_karis > 0.5 ? 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722))) : 1.0; }
+vec3 box(vec3 a, vec3 b, vec3 c, vec3 d) { float wa = w(a), wb = w(b), wc = w(c), wd = w(d); return (a * wa + b * wb + c * wc + d * wd) / (wa + wb + wc + wd); }
+void main() {
+  vec3 a = s(vec2(-2, 2)), b = s(vec2(0, 2)), c = s(vec2(2, 2)), d = s(vec2(-2, 0)), e = s(vec2(0, 0)), f = s(vec2(2, 0));
+  vec3 g = s(vec2(-2, -2)), h = s(vec2(0, -2)), i = s(vec2(2, -2)), j = s(vec2(-1, 1)), k = s(vec2(1, 1)), l = s(vec2(-1, -1)), m = s(vec2(1, -1));
+  vec3 r = box(j, k, l, m) * 0.5 + (box(a, b, d, e) + box(b, c, e, f) + box(d, e, g, h) + box(e, f, h, i)) * 0.125;
+  o = vec4(r, 1.0);
+}`;
+const UP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_src; uniform vec2 u_texel;
+in vec2 v_uv; out vec4 o;
+void main() {
+  vec3 r = vec3(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0) / 16.0;
+    r += w * texture(u_src, v_uv + vec2(x, y) * u_texel).rgb;
+  }
+  o = vec4(r, 1.0);
+}`;
+const COMPOSITE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_scene; uniform sampler2D u_bloom; uniform float u_bloomOn; uniform sampler2D u_local; uniform float u_localScale; uniform float u_exposure; uniform float u_ldr; uniform vec3 u_white; uniform float u_bloomScale;
+uniform float u_upscale;
+uniform vec4 u_tan;       // the view's tangents: left, right, bottom, top
+uniform vec4 u_sunCam;    // the Sun's direction in camera axes (x right, y up, z forward), w: its angular radius (rad)
+uniform vec3 u_sunE;      // its illuminance at the eye x exposure (pre-exposed display units x sr); 0: no glare
+uniform vec3 u_sunUv;     // where its disc is on screen (uv), z: the disc's luminance as drawn when unobstructed
+in vec2 v_uv; out vec4 o;
+// The eye's glare round the Sun ([CIE135] general glare equation without its sub-pixel core term, as gfx/glare.js
+// haloPsf, a 40-year-old with brown eyes): luminance = E x PSF(theta). The sky pass draws the disc at its true size and
+// luminance; without this its glare was only the bloom chain's 3 %, and the Sun showed as a small white dot (the
+// "stray dot" above the flight-path marker, 29 November). Occlusion: the resolved scene read at the disc against the
+// disc as drawn unobstructed (a cloud, a hill or the airframe in front lowers it); off screen, faded out at the edges.
+float halo(float t) {
+  float t2 = t * t;
+  return 0.99147 * 1.5e5 / pow(1.0 + t2 / 0.002025, 1.5) + 1.17055 * (400.0 / (1.0 + t2 / 0.01) + 3e-8 * t2 + 0.5 * (1300.0 / pow(1.0 + t2 / 0.01, 1.5) + 0.8 / sqrt(1.0 + t2 / 0.01))) + 1.25e-3;
+}
+vec3 sunGlare(vec2 uv) {
+  if (u_sunE.g <= 0.0) return vec3(0.0);
+  float vis = 0.0;
+  vec2 ts = 1.0 / vec2(textureSize(u_scene, 0));
+  for (int k = 0; k < 5; k++) {
+    vec2 o2 = k == 0 ? vec2(0.0) : vec2(k == 1 ? 1.0 : (k == 2 ? -1.0 : 0.0), k == 3 ? 1.0 : (k == 4 ? -1.0 : 0.0)) * 1.5;
+    vis += dot(texture(u_scene, u_sunUv.xy + o2 * ts).rgb, vec3(0.2126, 0.7152, 0.0722));
+  }
+  vis = clamp(vis / 5.0 / max(u_sunUv.z, 1e-6), 0.0, 1.0);
+  vec2 edge = min(u_sunUv.xy, 1.0 - u_sunUv.xy);
+  vis *= smoothstep(0.0, 0.03, min(edge.x, edge.y));
+  if (vis <= 0.0) return vec3(0.0);
+  vec3 d = normalize(vec3(mix(u_tan.x, u_tan.y, uv.x), mix(u_tan.z, u_tan.w, uv.y), 1.0));
+  float th = acos(clamp(dot(d, u_sunCam.xyz), -1.0, 1.0));
+  if (th < u_sunCam.w) return vec3(0.0);                // the disc itself is the sky pass's
+  return u_sunE * halo(degrees(th)) * vis;
+}
+${TONE_GLSL}
+// The scene to the canvas when the canvas has more pixels than the scene (a 3x phone: the scene at 2x, the canvas at the
+// screen's own 3x, so the browser never stretches it): Catmull-Rom (Keys 1981, cubic convolution a = -0.5) from 5
+// bilinear taps with the corner taps dropped (Jimenez 2016, "Filmic SMAA", the TAA history fetch), then clamped to the
+// four nearest texels' range so its negative lobes do not ring at high-contrast HDR edges. Sharper than the bilinear
+// stretch it replaces (which was the browser's, from a 2x canvas), and no stair-steps: the edges were resolved by the
+// scene's MSAA at 2x.
+vec3 upscaled(vec2 uv) {
+  vec2 size = vec2(textureSize(u_scene, 0)), p = uv * size - 0.5, f = fract(p), c = floor(p) + 0.5;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, t0 = (c - 1.0) / size, t3 = (c + 2.0) / size, t12 = (c + w2 / w12) / size;
+  vec3 r = texture(u_scene, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y) + texture(u_scene, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
+         + texture(u_scene, t12).rgb * (w12.x * w12.y) + texture(u_scene, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y) + texture(u_scene, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
+  r /= w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+  ivec2 q = ivec2(floor(p)), m = ivec2(size) - 1;
+  vec3 a = texelFetch(u_scene, clamp(q, ivec2(0), m), 0).rgb, b = texelFetch(u_scene, clamp(q + ivec2(1, 0), ivec2(0), m), 0).rgb;
+  vec3 d = texelFetch(u_scene, clamp(q + ivec2(0, 1), ivec2(0), m), 0).rgb, e = texelFetch(u_scene, clamp(q + ivec2(1, 1), ivec2(0), m), 0).rgb;
+  return clamp(r, min(min(a, b), min(d, e)), max(max(a, b), max(d, e)));
+}
+void main() {
+  vec3 c = u_upscale > 0.5 ? upscaled(v_uv) : texture(u_scene, v_uv).rgb;
+  if (u_ldr > 0.5) { o = vec4(c, 1.0); return; }
+  c += sunGlare(v_uv);
+  if (u_bloomOn > 0.5) {
+    float Ll = dot(texture(u_local, v_uv).rgb * u_localScale, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(c, texture(u_bloom, v_uv).rgb * u_bloomScale, ${BLOOM_STRENGTH});
+    c *= min(1.0, pow(${LOCAL_START} / max(Ll, 1e-6), ${LOCAL_STRENGTH}));
+  }
+  c = srgbEncode(neutralToneToe(scotopic(c * u_white, u_exposure), toeFor(u_exposure)));
+  o = vec4(c + (ign(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+}`;
+
+export function createPipeline(gl, caps, vao) {
+  const fmt = caps.colour;
+  const down = program(gl, FULLSCREEN_VS, DOWN_FS), up = program(gl, FULLSCREEN_VS, UP_FS), comp = program(gl, FULLSCREEN_VS, COMPOSITE_FS);
+  let size = null, scene = null, resolve = null, chain = [], tier = null, lastCanvas = null;
+  const free = () => {
+    if (!scene) return;
+    for (const rb of [scene.colour, scene.depth]) if (rb) gl.deleteRenderbuffer(rb);
+    if (scene.tex) gl.deleteTexture(scene.tex);
+    gl.deleteFramebuffer(scene.fb);
+    if (resolve) { gl.deleteFramebuffer(resolve.fb); gl.deleteTexture(resolve.t); }
+    for (const c of chain) { gl.deleteFramebuffer(c.fb); gl.deleteTexture(c.t); }
+    scene = resolve = null; chain = [];
+  };
+  function allocate(w, h, t) {
+    free();
+    const samples = Math.min(t.msaa, caps.msaa);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    const depth = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    if (samples > 0) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+    else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    let colour = null, tex = null;
+    if (samples > 0) {
+      colour = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, colour);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, fmt.internal, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colour);
+    } else {
+      tex = texture2d(gl, w, h, fmt.internal, fmt.format, fmt.type);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    }
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ok) throw new Error("scene render target incomplete");
+    // The samples the driver actually gave (it may round the request up, or down to what the format supports).
+    let obtained = 0;
+    if (colour) { gl.bindRenderbuffer(gl.RENDERBUFFER, colour); obtained = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES); gl.bindRenderbuffer(gl.RENDERBUFFER, null); }
+    scene = { fb, colour, depth, tex, samples, w, h, asked: t.msaa, obtained };
+    if (samples > 0) { const t2 = texture2d(gl, w, h, fmt.internal, fmt.format, fmt.type); resolve = { t: t2, fb: target(gl, t2) }; }
+    const levels = caps.hdr ? t.bloom : 0;
+    for (let k = 1, cw = w, ch = h; k <= levels; k++) {
+      cw = Math.max(1, cw >> 1); ch = Math.max(1, ch >> 1);
+      const tt = texture2d(gl, cw, ch, fmt.internal, fmt.format, fmt.type);
+      chain.push({ t: tt, fb: target(gl, tt), w: cw, h: ch });
+    }
+  }
+  const pass = (p, src, srcW, srcH, out, extra) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out.fb);
+    gl.useProgram(p.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src); gl.uniform1i(p.uniforms.u_src, 0);
+    gl.uniform2f(p.uniforms.u_texel, 1 / srcW, 1 / srcH);
+    if (extra) extra();
+    fullscreen(gl, vao, out.w, out.h);
+  };
+  return {
+    /** Counts for the README and checks: the last frame's targets and passes. */
+    describe() {
+      if (!scene) return null;
+      return { hdr: caps.hdr, format: caps.hdr ? "RGBA16F" : "RGBA8", samples: scene.samples, asked: scene.asked, obtained: scene.obtained, scene: [scene.w, scene.h], canvas: lastCanvas, upscale: lastCanvas && lastCanvas[0] > scene.w * 1.01 ? "catmull-rom" : "none",
+        bloom: chain.map((c) => [c.w, c.h]), passes: 1 + (resolve ? 1 : 0) + (chain.length ? 2 * chain.length - 1 : 0) + 1 };
+    },
+    /**
+     * The last frame's resolved scene (pre-exposed HDR) for reflections in this one, or null (no MSAA resolve: the scene
+     * target itself is being drawn into, or an 8-bit display-encoded target).
+     */
+    previous: () => (resolve && caps.hdr ? resolve.t : null),
+    /**
+     * A blurred copy of the last frame for wide reflections: bloom level 1 (a quarter of the scene) after the upsamples,
+     * the sum of the levels from it down, and the factor that makes it their mean; null without a bloom chain.
+     */
+    previousBlurred: () => (resolve && caps.hdr && chain.length > 1 ? { t: chain[1].t, scale: 1 / (chain.length - 1) } : null),
+    /** Bind the scene target for a canvas of cw x ch at tier `t`; reallocates when either changes. */
+    begin(cw, ch, t, sw = cw * t.sceneScale, sh = ch * t.sceneScale) {
+      const w = Math.max(1, Math.round(sw)), h = Math.max(1, Math.round(sh));
+      if (!size || size[0] !== w || size[1] !== h || tier !== t) { allocate(w, h, t); size = [w, h]; tier = t; }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fb);
+      gl.viewport(0, 0, w, h);
+      return scene;
+    },
+    /** Resolve, bloom and composite to the canvas (cw x ch). */
+    end(cw, ch, exposure, white, glare = null) {
+      lastCanvas = [cw, ch];
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
+      let src = scene.tex;
+      if (resolve) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolve.fb);
+        gl.blitFramebuffer(0, 0, scene.w, scene.h, 0, 0, scene.w, scene.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+        src = resolve.t;
+      }
+      if (chain.length) {
+        let w = scene.w, h = scene.h, from = src;
+        chain.forEach((c, k) => { pass(down, from, w, h, c, () => gl.uniform1f(down.uniforms.u_karis, k === 0 ? 1 : 0)); from = c.t; w = c.w; h = c.h; });
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+        for (let k = chain.length - 1; k > 0; k--) pass(up, chain[k].t, chain[k].w, chain[k].h, chain[k - 1]);
+        gl.disable(gl.BLEND);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.useProgram(comp.p);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src); gl.uniform1i(comp.uniforms.u_scene, 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, chain.length ? chain[0].t : src); gl.uniform1i(comp.uniforms.u_bloom, 1);
+      gl.uniform1f(comp.uniforms.u_bloomOn, chain.length ? 1 : 0); gl.uniform1f(comp.uniforms.u_exposure, exposure);
+      gl.uniform1f(comp.uniforms.u_ldr, caps.hdr ? 0 : 1);
+      gl.uniform1f(comp.uniforms.u_upscale, cw > scene.w * 1.01 || ch > scene.h * 1.01 ? 1 : 0);
+      gl.uniform3fv(comp.uniforms.u_sunE, glare ? glare.E : [0, 0, 0]);
+      if (glare) { gl.uniform4fv(comp.uniforms.u_tan, glare.tan); gl.uniform4fv(comp.uniforms.u_sunCam, glare.cam); gl.uniform3fv(comp.uniforms.u_sunUv, glare.uv); }
+      gl.uniform3fv(comp.uniforms.u_white, white); gl.uniform1f(comp.uniforms.u_bloomScale, 1 / Math.max(1, chain.length));
+      // The local adaptation's surround: level LOCAL_LEVEL of the chain after the upsamples holds the sum of the levels
+      // from it to the last, each a wider blur of the image; divided by their count, a multi-scale surround.
+      const li = Math.min(LOCAL_LEVEL, Math.max(0, chain.length - 1));
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, chain.length ? chain[li].t : src); gl.uniform1i(comp.uniforms.u_local, 2);
+      gl.uniform1f(comp.uniforms.u_localScale, 1 / Math.max(1, chain.length - li));
+      fullscreen(gl, vao, cw, ch);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
+    },
+  };
+}

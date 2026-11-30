@@ -1,0 +1,174 @@
+{
+ "format": 1,
+ "default": "hpn",
+ "regions": [
+  {
+   "id": "hpn",
+   "name": "Westchester County Airport (HPN)",
+   "bounds": {
+    "south": 40.95,
+    "west": -73.85,
+    "north": 41.2,
+    "east": -73.6
+   },
+   "modes": [
+    "flight",
+    "observe"
+   ],
+   "manifest": "world.json",
+   "tz": "America/New_York",
+   "focus": {
+    "lat": 41.07555311,
+    "lon": -73.71330558
+   }
+  },
+  {
+   "id": "nyc",
+   "name": "New York City from One World Trade Center",
+   "bounds": {
+    "south": 40.6,
+    "west": -74.1,
+    "north": 40.95,
+    "east": -73.75
+   },
+   "modes": [
+    "observe"
+   ],
+   "manifest": "nyc/world.json",
+   "tz": "America/New_York",
+   "focus": {
+    "lat": 40.713,
+    "lon": -74.0132
+   },
+   "note": "Observation only: no aircraft start is defined here (the terrain tile is in the physics format)."
+  },
+  {
+   "id": "kbab",
+   "name": "Beale Air Force Base (KBAB), California",
+   "bounds": {
+    "south": 39.01,
+    "west": -121.56,
+    "north": 39.26,
+    "east": -121.31
+   },
+   "modes": [
+    "flight",
+    "observe"
+   ],
+   "manifest": "kbab/world.json",
+   "tz": "America/Los_Angeles",
+   "focus": {
+    "lat": 39.13610077,
+    "lon": -121.43658697
+   },
+   "start": {
+    "airport": "BAB",
+    "runway": "33"
+   },
+   "baked_by": "bake/region.py"
+  },
+  {
+   "id": "conus",
+   "name": "Anywhere in the conterminous US (the continental base)",
+   "bounds": {
+    "south": 24.0,
+    "west": -125.0,
+    "north": 50.0,
+    "east": -66.0
+   },
+   "modes": [
+    "observe"
+   ],
+   "manifest": "conus/world.json",
+   "tz": "America/Chicago",
+   "focus": {
+    "lat": 39.136,
+    "lon": -121.437
+   }
+  }
+ ],
+ "presets": [
+  {
+   "id": "wtc-moonrise-2026-11-24",
+   "name": "One WTC 88th floor, Moon rise 24 Nov 2026",
+   "place": "nyc",
+   "lat": 40.713,
+   "lon": -74.0132,
+   "height": 320,
+   "heightRef": "ellipsoid",
+   "bearing": 54.9,
+   "elevation": -0.2,
+   "fov": 20,
+   "rate": 10,
+   "start": "2026-11-24T21:10:04Z",
+   "note": "A minute before the first limb: the ephem API's moonrise 21:11:03.7Z (upper limb at the sea horizon, -0.562 degrees, Bennett refraction), azimuth 53.8. Visibility 150 km (CHOSEN: a clear evening after a cold front; that evening's observation is not in the data). At the renderer's default 60 km the Moon shows only once 1-2 degrees up; open it with &vis=60 to compare.",
+   "visibility": 150
+  },
+  {
+   "id": "wtc-moonrise-2026-12-23",
+   "name": "One WTC 88th floor, Moon rise 23 Dec 2026",
+   "place": "nyc",
+   "lat": 40.713,
+   "lon": -74.0132,
+   "height": 320,
+   "heightRef": "ellipsoid",
+   "bearing": 52.0,
+   "elevation": -0.2,
+   "fov": 20,
+   "rate": 10,
+   "start": "2026-12-23T20:52:25Z",
+   "note": "A minute before the first limb: the ephem API's moonrise 20:53:24.7Z, azimuth 51.9. Visibility 150 km (CHOSEN: a clear evening after a cold front; that evening's observation is not in the data). At the renderer's default 60 km the Moon shows only once 1-2 degrees up; open it with &vis=60 to compare.",
+   "visibility": 150
+  },
+  {
+   "id": "wtc-sunset-2026-11-24",
+   "name": "One WTC 88th floor, sunset over New Jersey 24 Nov 2026",
+   "place": "nyc",
+   "lat": 40.713,
+   "lon": -74.0132,
+   "height": 320,
+   "heightRef": "ellipsoid",
+   "bearing": 243.0,
+   "elevation": -0.5,
+   "fov": 30,
+   "rate": 10,
+   "start": "2026-11-24T21:28:00Z",
+   "note": "The Sun's upper limb reaches the sea-horizon altitude at 21:36:05Z (ephem API), azimuth 243.7."
+  },
+  {
+   "id": "hpn-16-moonrise-2026-11-24",
+   "name": "HPN runway 16 threshold, Moon rise 24 Nov 2026",
+   "place": "hpn",
+   "lat": 41.07555311,
+   "lon": -73.71330558,
+   "height": 1.7,
+   "heightRef": "ground",
+   "bearing": 53.9,
+   "elevation": 0.5,
+   "fov": 30,
+   "rate": 10,
+   "start": "2026-11-24T21:09:11Z",
+   "note": "Eye 1.7 m over the threshold; a minute before the Moon's upper limb would meet a sea horizon from there (21:10:11Z); the real horizon is woods and hills."
+  }
+ ],
+ "sky": {
+  "moon_albedo": {
+   "file": "moon-60b5cd6e71c1.webp",
+   "sha256": "60b5cd6e71c101085d329ca6c0a1035d349291a4798a94b14c184fcbad3682c4",
+   "bytes": 103654,
+   "width": 1024,
+   "height": 512,
+   "projection": "equirectangular, longitude -180 at the left edge, positive east, planetocentric latitude, north up",
+   "scale_to_bytes": 1.2635,
+   "source": {
+    "product": "Clementine UVVIS 750 nm Global Mosaic 118 m v2.1 (USGS Astrogeology, data set Clem_UVVIS_Mosaic_Global_256ppd_v02)",
+    "url": "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/Lunar_Clementine_UVVIS_750nm_Global_Mosaic_118m_v2.1.tif",
+    "licence": "Public domain (U.S. Government work: USGS Astrogeology; Clementine, BMDO/NASA)",
+    "vintage": "Clementine mission 1994; mosaic v2.1 posted 2022-11-08 (bucket LastModified)",
+    "resampling": "block mean of 90 x 90 source pixels, no-data (0) excluded; WebP q92 m6 (libwebp 1.6.0)"
+   },
+   "near_side_mean": 0.15398,
+   "near_side_mean_note": "mean of the map values (0-1) over the disc seen from the Earth at zero libration, weighted by projected area"
+  }
+ }
+}
