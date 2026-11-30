@@ -1,0 +1,147 @@
+# Airplane mode against a professional flight sim
+
+Audited 30 November 2026, against the bar the owner set: X-Plane / MSFS-grade *feel and instrumentation* for the Cessna 172P and the SR-71A, on the deterministic kernel that already flies them. gradsim.com stays a general-purpose physics sim. This note is only Airplane mode.
+
+The bar is what a pilot notices in the first circuit, not a feature checklist. A number already in the validation table (`core/tests/c172_validation.rs`, `core/tests/performance.rs`, README "The Cessna 172P") is cited from there. Gaps are ranked by how much they change that impression. Later items are real and are not the reason the airplane does not yet feel like a sim.
+
+## What already clears the bar
+
+Saying this first, because a gap list that ignores it will send the next change at the wrong layer.
+
+- The C172P is a blade-element airframe with flaps, ground effect, weight and balance against TCDS 3A12, and separate propeller terms: torque, P-factor, slipstream, swirl, gyroscopic precession. Stability derivatives are measured outputs (`core/tests/aero.rs`), not typed-in coefficients.
+- The O-320 is a derived engine: manifold pressure, mixture, rpm, carburettor heat, magnetos, starter, two tanks and a selector. Power lapse is checked against Gagg and Farrar, not fitted to a chart.
+- The 1976 atmosphere, a Kollsman altimeter, a wind profile, 1-cos gusts and Dryden turbulence are in the kernel. Pitot and static blockages, VSI lag and vacuum-gyro rundown are too (`core/src/c172/systems.rs`), and the tests assert the handbook symptoms.
+- Stall *speeds* at 2,400 lb are close to the recalled POH: flaps up 50.7 KCAS against 51, flaps 30 43.9 KCAS against 46. Vy climb is 717 ft/min against a recalled 700. A flaps-up take-off roll is 841 ft against a recalled 890.
+- The page already has a six-pack with the POH arcs, a chase camera, cockpit head-look, phone gyro look, trim, pause, bit-exact replay, photometric runway lights and a time of day from DE440.
+
+The SR-71A is a separate, already serious model (inlets, unstart, KEAS, fuel CG). Its cockpit is a set of faces. The gaps below are mostly the C172, which is the airplane a pilot judges "flight sim" by. Where the SR-71 shares a host gap (no audio, no gamepad, no tower), it is called out.
+
+## Ranked gaps
+
+### 1. The take-off is the wrong airplane
+
+Short-field ground roll, flaps 10, 2,400 lb, sea level, 15 °C: **618 ft against the PHAK figure 11-24 value of 892 ft (−31%)**. Over 50 ft: 1,079 ft against 1,628. At 5,000 ft and 30 °C the roll is 870 ft against 1,620, and the hot-and-high ratio is 1.41 against 1.82. All five rows are declared misses.
+
+This is the departure the pilot flies every time. The airplane accelerates like it has more thrust than a 160 hp 172, rotates early, and is airborne before the runway picture says it should be. The flaps-up roll (841 vs 890 ft, inside 20%) hides it; the short-field procedure does not.
+
+The force budget is already written down (README, known defect 1). Static thrust per torque agrees with NACA Report 640. The model's thrust coefficient *rises* from advance ratio 0 to 0.2 and sits 25–38% above that report at 0.4–0.6, because the static blade is stalled and unstalls as it moves. A slipstream-drag trial that lengthened the roll 7% cut the sea-level climb from about 700 ft/min to 600, so it was not kept. Climb at Vy is 717 ft/min against 700 and must not be spent to buy the roll.
+
+**Impact.** Highest. It is the first thing the airplane does, and it is wrong by a third.
+**Fix.** A propeller whose thrust falls with advance ratio the way Report 640's does, re-fitted so the static rpm stays inside 2,300–2,420, with the Vy climb still inside 15% of 700 ft/min. Then assert the short-field roll, the 50 ft distance, and a 75% cruise TAS (below) as passes.
+
+### 2. Silence
+
+There is no audio path. `web/` never opens an `AudioContext`. The stall warning is a word on the status line. The engine, the wind and the horn are how a 172 tells you what it is doing when you are not staring at the tach: power against rpm on a fixed-pitch prop, airspeed in the wind, the reed before the break.
+
+**Impact.** As high as the take-off for "is this a sim", and it applies to both airplanes. A correct force model with no sound still feels like a viewer.
+**Fix.** Presentation only, off the fingerprint: an engine note driven by rpm and manifold pressure, wind by indicated airspeed, a stall horn driven by the kernel's `stall_warning`. Start on a gesture (iOS will not start audio otherwise). No per-frame allocation.
+
+### 3. The stall does not break, and the airplane does not spin
+
+Speeds are in the right place. Behaviour is not.
+
+- Flaps up, power off, forward c.g.: the nose does not drop. The wing mushes near 15° angle of attack.
+- Flaps 30: the horn comes 12 kt early (12.3 against 5–10), the nose does not drop, and the height lost in the recovery is 63 ft against a recalled "up to 230".
+- A skidded stall does not drop the inside wing. A power-on stall with the stick held and the ball centred rolls about 95°.
+- Held pro-spin controls from a utility-category stall give a spiral: mean alpha about 13°, a turn in about 13 s, speed rising. The model does not spin. README says so in one sentence, and the cause is named: the tail keeps full dynamic pressure after the wing stalls, so it cannot be held past the break. The missing physics is the stalled wing's wake on the tail, the fuselage at high alpha, and rotary derivatives (NASA CR-3097).
+
+**Impact.** The second thing a CFI does, after the take-off. A mush that will not drop a wing is the difference between "flies" and "teaches stalls".
+**Fix.** Not a constant. A wake that cuts tail dynamic pressure past the stall, then a check that the nose drops and that pro-spin controls reach a high-alpha autorotation. Until that data is in the model, the spiral stays a declared miss rather than a faked spin.
+
+### 4. Nothing flies it but the keyboard and a thumb
+
+Keyboard: arrows ramp toward partial throw (pitch 0.45, roll 0.8), W/S throttle, A/D rudder, `[` `]` trim. Touch: full elevator is a 70 px drag, so an ordinary pull strikes the tail (HANDOFF item 14; the throw was left as the owner's call). The Gamepad API is consulted once, for a telemetry flag (`web/telemetry.js`), and never for axes.
+
+A yoke, a HOTAS or a gamepad does nothing. There is no deadzone, no per-axis curve on the keyboard, no hat-switch trim, and no picture of the bindings except a paragraph in the menu.
+
+**Impact.** High for anyone who owns a stick, and the keyboard's partial throw plus the touch scale are why the airplane is either numb or violent.
+**Fix.** One input mapping, pure and tested: keyboard with a curve, Gamepad API axes and buttons (stick, throttle, rudder, hat trim, buttons for flaps, brakes, view), the same trim the rocker already writes. Bindings drawn on screen, not a second HUD.
+
+### 5. The six-pack draws the truth, not the instruments
+
+The faces are the right instruments and the kernel already lies to them in the ways the PHAK describes for a blocked pitot, a blocked static port and a dead vacuum pump. Three things a scan still does not do:
+
+- **No magnetic compass.** Northerly turning error and the acceleration error are not modelled (README, "Not modelled"). The heading card is slaved to magnetic heading. It does not drift, and the pilot cannot set it. A directional gyro you set, and that precesses, is the instrument; a compass card that cannot be wrong is a heading readout.
+- **The turn coordinator is not a gyro.** `turnRate` is the instantaneous heading rate. No lag, no electric rotor, no failure. The ball is the specific force, and that part is right.
+- **The attitude indicator is perfect until the pump fails.** No pendulous-erection error, no pitch-up in a coordinated turn. After a vacuum failure it drifts at a chosen rate. That shows the failure and not the instrument.
+
+In the 3D cockpit the six-pack is a texture on a flat surface, and the landscape layout hides the 2D panel behind it. Oil, EGT and the ammeter are a status string. A 172P has a tachometer rather than a manifold-pressure gauge; manifold pressure in the status line is the right place for it. Oil pressure and the ammeter are not.
+
+**Impact.** High once the airplane is off the runway and the pilot looks down. Partial-panel is already in the kernel and almost invisible as a procedure. The compass and the gyro dynamics are what make the panel feel mechanical.
+**Fix.** Keep the kernel's pitot-static and vacuum behaviour (it is the one that replays). Add, as instrument state stepped on simulation ticks: a magnetic compass with the PHAK turning and acceleration errors and its own lag; a rate gyro for the turn coordinator with a time constant; a directional gyro the pilot sets, with a small drift, separate from the vacuum-failure drift already in the kernel. Draw the compass. Do not invent a second airspeed model in JavaScript.
+
+### 6. Two outside views, and neither is a tower
+
+`camera.js` has cockpit (head-look, limited to about what a strapped-in pilot can see), chase (orbits the aircraft), and eye (the cockpit with no airframe). There is no tower or spot camera fixed to the field, which is the view that shows whether a landing was on the centreline. The chase orbit is the external camera; it is not a separate "orbit" mode and it yaws with the aircraft's heading rather than staying put in the world.
+
+**Impact.** Medium. The landing picture from the cockpit is already there; the picture of the landing is not.
+**Fix.** A tower camera placed off the runway, looking at the aircraft, cycled with the others. Head-look in the cockpit stays.
+
+### 7. Cruise speed is unaudited, and the top speed is 6% high
+
+Maximum level speed, sea level, full throttle: **130 KTAS against a recalled 123**. Declared miss, tolerance 5%.
+
+Cruise at 75% power (120 bhp) and 8,000 ft is printed by `cruise_at_75_percent` and not asserted. The run settles near 124 KTAS and about 2,700 rpm. The POH cruise table was not obtained (no official public host; README, Sources), so the row cannot honestly be labelled with a page number. A published figure that *is* in hand should be asserted; a recalled 75% cruise should be asserted as recalled, the same way the stall speeds are, so a model change cannot move it silently.
+
+**Impact.** Medium. Seven knots of extra cruise is real and is the same propeller error as the take-off, felt less urgently.
+**Fix.** In the same change as gap 1, assert 75% cruise TAS and move the top-speed row only if the propeller change actually moves it. Do not fit a drag number to the recalled 123 kt; the glide is already calibrated there.
+
+### 8. No radio navigation
+
+No VOR, localizer, glideslope or GPS course. The visual aids are ahead of this: PAPI, markings and lights are built from the ACs and checked. A VFR circuit at HPN does not need a CDI. An instrument approach does, and it is a large piece of work (station database, needle dynamics, GPS course) that will not make the pattern feel different.
+
+**Impact.** Medium for an IFR claim, low for the first circuit. Ranked under the instruments that are already on the panel.
+**Not in the first changes.**
+
+### 9. Weather is a scenario file
+
+Wind, gusts, Dryden turbulence and carburettor icing are modelled and deterministic. The page offers a few presets. The clouds are fair-weather cumulus with no ceiling, visibility or precipitation, and they are not driven by the wind the kernel is using. No airframe icing, no rain. A gusty preset feels like turbulence; it does not look like weather.
+
+**Impact.** Medium, and mostly a picture problem. The turbulence model itself is not the gap.
+**Not in the first changes.** Wiring the existing scenario wind to a visible ceiling is the smallest later step.
+
+### 10. Failures are a language, not a procedure
+
+The kernel schedules engine, either flap, pitot, pitot-and-drain, static, alternator and vacuum. One menu preset fires the engine at 400 ft. There is no way, from the airplane, to fail a gyro or block the pitot and fly the consequence without writing a scenario. The behaviour is tested. The pilot cannot reach it.
+
+**Impact.** Medium for training, low for a first flight. The instrument work (gap 5) should leave the kernel failures visible on the new compass and gyros; a failure menu can follow.
+
+### 11. Pause and replay are real; time compression of the flight is not
+
+Space pauses. P replays the sealed log, and the replay matches on the other target. The URL rate moves the sky clock. The airplane always integrates at 1×. There is no 2× flight rate and no slew. A pattern does not need it. A climb to 8,000 ft does.
+
+**Impact.** Low for feel, real for use. Leave it until the airplane at 1× is right.
+
+### 12. The world is ahead of the cockpit geometry
+
+NAIP, FAA pavement and markings, photometric lights, DE440 sun and moon, shadows: this is the part that already looks considered. What still reads as a technical demonstration, from HANDOFF: the panel is flat, the airframe is code-built, the ground close to the eye smears, the mid-field is dark. Fixing those is a rendering programme. It is not why the take-off feels short or the cockpit is silent.
+
+**Impact.** High on a screenshot, lower on "does it fly" once sound, the roll and the panel dynamics are in. Not the first flight-model or instrument change.
+
+### 13. Setup is a menu
+
+Two aircraft, the baked places, runway or final, time by the hour, the scenario presets. No airport search, no runway picker beyond the place's default, no weight-and-balance form (loading is a scenario line the menu does not edit). Enough for HPN and Beale. Not a flight-planning screen.
+
+**Impact.** Low until the flight itself feels right. The menu already reaches aircraft, place and start.
+
+### Smaller rows, so they are not forgotten
+
+| Item | State | Feel |
+|---|---|---|
+| Flaps-10 stall, indicated | 40.7 KIAS against a recalled 35; KCAS is 49.4 against 48 | Likely the recalled indicated figure or the calibration table. Low. |
+| Stopped propeller glides worse than a windmilling one | 9.5 against 9.8 : 1, declared miss | Subtle, and the stopped blade is modelled too dirty. |
+| Carburettor heat at run-up | Passes by about 1 rpm | Does not feel like "up to 15%" of power. |
+| Touch stick | 70 px to full elevator | Owner's call; the input curve in gap 4 is the place to revisit it. |
+| SR-71 misses | Unstart lateral response, hot-day fuel flow, approach alpha, transonic acceleration | Real, and not what a 172 circuit teaches. Leave the SR-71 laws alone while the 172's roll is being fixed. |
+
+## What the first changes should be
+
+In this order, each its own change, each small enough to replay:
+
+1. **This note.**
+2. **Propeller thrust against advance ratio**, so the short-field roll and the distance to 50 ft move toward PHAK figure 11-24, Vy climb stays inside 15% of 700 ft/min, and 75% cruise TAS is asserted. Fingerprints move only because the forces moved; say so and record the new ones. Do not touch the SR-71.
+3. **Compass, rate gyro, settable directional gyro**, stepped on simulation ticks, drawn on the panel the kernel's pitot-static instruments already feed.
+4. **Gamepad and keyboard as one mapping**, with curves, hat trim, and the bindings on screen.
+5. **A tower camera, and engine, wind and stall-horn audio.**
+
+Navigation, a weather picture, a failure menu, time compression and the rendering debt stay behind those. They are gaps. They are not the ones a pilot hits first.
