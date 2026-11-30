@@ -15,11 +15,14 @@
   /* One design system for the page (README, "The interface"; the same values as web/pfd.js UI): the platform's UI sans
      (SF Pro on Apple) with tabular figures; white current values, cyan selected, magenta targets, green normal, amber
      caution, red warning; one translucent surface with a blur; corner radius 10 (6 inside); 8-pt grid; 44-pt targets. */
-  :root { --ink: #f4f6f8; --dim: rgba(244,246,248,.64); --faint: rgba(244,246,248,.26); --cyan: #3fd0ff; --magenta: #ff5adc;
+  :root { --bg: #0b1016; --ink: #f4f6f8; --dim: rgba(244,246,248,.64); --faint: rgba(244,246,248,.26); --cyan: #3fd0ff; --magenta: #ff5adc;
     --green: #38d67a; --amber: #ffb020; --red: #ff4a42; --surface: rgba(16,20,28,.62); --surface-strong: rgba(14,18,24,.94);
     --hair: rgba(255,255,255,.16); --radius: 10px; --font: -apple-system, system-ui, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
-    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; --panel: var(--surface); --line: var(--hair); --alert: var(--red); }
-  html, body { margin: 0; height: 100%; background: #0b1016; overflow: hidden; overscroll-behavior: none; position: fixed; inset: 0; }
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; --panel: var(--surface); --line: var(--hair); --alert: var(--red);
+    color-scheme: dark; }
+  html[data-theme="light"] { --bg: #f3f5f7; --ink: #14181e; --dim: rgba(20,24,30,.62); --faint: rgba(20,24,30,.38);
+    --surface: rgba(255,255,255,.74); --surface-strong: rgba(255,255,255,.96); --hair: rgba(20,24,30,.14); color-scheme: light; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; overscroll-behavior: none; position: fixed; inset: 0; }
   body { font: 500 15px/1.35 var(--font); font-variant-numeric: tabular-nums; color: var(--ink);
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: none; }
@@ -34,6 +37,8 @@
     padding: 0 10px; min-width: 44px; min-height: 44px; touch-action: none; -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
   .group button { white-space: nowrap; padding: 0 4px; }
   button:active { background: rgba(244,246,248,.22); }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   button.on { color: #071018; background: var(--cyan); border-color: var(--cyan); }
   button.primary { color: #071018; background: var(--ink); border-color: var(--ink); font-weight: 700; }
   button.warn.on { background: var(--amber); border-color: var(--amber); }
@@ -143,6 +148,7 @@
 </div>
 <div id="menu" class="sheet" role="dialog" aria-label="Menu">
   <div class="row"><h1 style="flex:1">Menu</h1><button id="resume" class="primary" style="flex:0 0 96px">Done</button></div>
+  <div class="row"><button id="share">Copy link</button><button id="modes">All modes</button></div>
   <div class="row"><button id="reset">Reset flight</button></div>
   <h2>Flight</h2>
   <div class="row"><button id="where" aria-label="Switch between starting on the runway and on final approach">Final</button>
@@ -181,6 +187,7 @@
 </div>
 <script type="module">
 import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire } from "./sim-host.js";
+import { catalogFromWorld, parseScene, buildUrl } from "./scene.js";
 import { loadWorld, runwayEnd, localFrame, relate, finalApproach } from "./world.js";
 import { createSky } from "./sky.js";
 import { createAutopilot } from "./autopilot.js";
@@ -251,7 +258,9 @@ function paintCockpit() {
   $("mHeat").classList.toggle("on", cab.heat > 0);
 }
 
+let pageKind = (!location.search || location.search === "?") ? "home" : "flight";
 addEventListener("keydown", (e) => {
+  if (pageKind !== "flight") return;
   if (e.target instanceof HTMLTextAreaElement) return;
   // Held keys repeat; switches must not toggle back and forth while held.
   if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNU]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
@@ -261,7 +270,7 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyP") startReplay();
   if (e.code === "KeyL") showLog();
   if (e.code === "KeyQ") toggleAutopilot();
-  if (e.code === "KeyT") skyShift += 1;
+  if (e.code === "KeyT") { skyShift += 1; timeTouched = true; noteFlight(); }
   if (e.code === "KeyF") switchStart();
   if (e.code === "KeyC") cycleView();
   if (/^Digit[0-9]$/.test(e.code)) toggleLayer((Number(e.code.slice(5)) + 9) % 10);
@@ -289,6 +298,7 @@ const setLever = (y) => { const r = leverRect(); input.throttle = Math.min(1, Ma
 /** The lever's touch zone: its rectangle widened for a thumb, to the screen edge on the right. */
 const onLever = (x, y) => { const r = leverRect(); return x >= r.x - 20 && y >= r.y - 16 && y <= r.y + r.h + 16; };
 canvas.addEventListener("pointerdown", (e) => {
+  if (pageKind !== "flight") return;
   canvas.setPointerCapture(e.pointerId);
   if (menuOpen()) { openMenu(false); return; }
   if (onLever(e.clientX, e.clientY)) { lever.id = e.pointerId; setLever(e.clientY); }
@@ -340,7 +350,13 @@ tap("resume", () => openMenu(false));
 tap("reset", () => { reset(); openMenu(false); });
 tap("replay", () => { startReplay(); openMenu(false); });
 tap("log", () => { openMenu(false); showLog(); });
-tap("time", () => { skyShift += 1; });
+tap("time", () => { skyShift += 1; timeTouched = true; noteFlight(); });
+tap("share", async () => {
+  noteFlight();
+  try { await navigator.clipboard.writeText(location.href); showMsg("Link copied."); setTimeout(() => { if ($("msg").textContent === "Link copied.") showMsg(""); }, 2000); }
+  catch { showMsg(location.href); }
+});
+tap("modes", () => { location.assign(location.pathname); });
 tap("where", () => { switchStart(); openMenu(false); });
 tap("instBtn", () => setInstruments(!instrumentsOn));
 tap("mFlapUp", () => flapStep(-1));
@@ -488,7 +504,7 @@ function drawDeviceReport(now) {
   mark(0, r.y + r.h + 4, 310, 116, 0);
 }
 let viewChosen = false;       // until the pilot picks a view, each layout gets its own default (camera.js defaultView)
-function setView(mode) { viewChosen = true; view.mode = mode; showView(); if (W) relayout(); }
+function setView(mode) { viewChosen = true; view.mode = mode; showView(); if (W) relayout(); noteFlight(); }
 function showView() { const mode = view.mode; $("viewBtn").textContent = "View: " + mode; $("viewBtn").classList.toggle("on", mode !== "cockpit"); }
 function cycleView() { setView(VIEWS[(VIEWS.indexOf(view.mode) + 1) % VIEWS.length]); }
 
@@ -550,6 +566,7 @@ const ap = { on: false, heading: 0, pitch: 0, stick: null, asked: false, calls: 
 let sky = null, skyNow = null, skyKey = -1;   // live Sun and Moon from DE440
 let epoch = new Date();        // UTC instant of tick zero
 let skyShift = 0;              // hours added by the Time button: changes the light, not the flight
+let flightScene = null, timeTouched = false;
 let sceneOn = true;
 let mode = "live";          // "live" | "replay" | "stopped"
 let acc = 0, last = 0, govFrames = 0;
@@ -585,7 +602,25 @@ function reset() {
   $("altQnh").textContent = "QNH " + (localSetting() / 100).toFixed(2);
   showMsg("");
 }
-function switchStart() { where = where === "runway" ? "final" : "runway"; reset(); }
+function switchStart() { where = where === "runway" ? "final" : "runway"; reset(); noteFlight(); }
+function noteFlight() {
+  if (pageKind !== "flight" || !flightScene || !epoch || !sky) return;
+  const base = epoch.getTime();
+  let ms = base + skyShift * 3600000;
+  const lo = sky.from.getTime(), hi = sky.to.getTime();
+  if (ms < lo) { skyShift = (lo - base) / 3600000; ms = lo; }
+  else if (ms > hi) { skyShift = (hi - base) / 3600000; ms = hi; }
+  const sec = Math.min(hi, Math.max(lo, Math.round(ms / 1000) * 1000));
+  const placed = where === "view" && flightScene.lat != null;
+  const next = buildUrl({
+    kind: "flight", vehicle: flightScene.vehicle, place: flightScene.place,
+    start: where === "final" ? "final" : "runway", view: viewChosen ? view.mode : null,
+    time: timeTouched ? new Date(sec).toISOString().replace(".000Z", "Z") : null,
+    lat: placed ? flightScene.lat : null, lon: placed ? flightScene.lon : null, h: placed ? flightScene.h : null,
+    ref: placed ? flightScene.ref : "ellipsoid", tools: flightScene.tools,
+  });
+  if (location.search !== next) history.replaceState(null, "", next);
+}
 
 // ---- Layers: the renderer's registry, listed and toggled here ---------------
 function toggleLayer(i, on) {
@@ -693,7 +728,7 @@ function insets() {
   return { top: px(cs.paddingTop), right: px(cs.paddingRight), bottom: px(cs.paddingBottom), left: px(cs.paddingLeft) };
 }
 function place(el, r) {
-  if (!r) { el.style.display = "none"; return; }
+  if (pageKind !== "flight" || !r) { el.style.display = "none"; return; }
   Object.assign(el.style, { display: "flex", left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
   el.classList.toggle("column", r.direction === "column");
 }
@@ -933,14 +968,40 @@ async function startBench() {
 
 async function boot() {
   resize();
-  // Observer mode (web/observer-page.js): a place, a preset or mode=observe in the URL. No core is loaded and nothing
-  // below runs; the default page (no place) is the flight sim exactly as before.
-  const observe = params.get("mode") === "observe" || ((params.has("place") || params.has("preset")) && params.get("mode") !== "flight");
-  if (observe) {
-    try { const { runObserver } = await import("./observer-page.js"); await runObserver({ params, sceneCanvas, touch: canvas, showMsg }); }
-    catch (err) { console.error(err); showMsg("Could not start.\n" + err); dispatchEvent(new CustomEvent("sim:fatal", { detail: err })); }
+  // The URL is a scene (web/scene.js). An empty query is the launcher. A query of only tool flags is the airplane,
+  // as those URLs always were. A scene that does not parse is a message, not a guess.
+  let catalog, scene;
+  try {
+    const regions = await (await fetch("world/regions.json")).json();
+    const root = await (await fetch("world/world.json")).json();
+    catalog = catalogFromWorld(regions, root.ephemeris);
+    const parsed = parseScene(location.search, catalog);
+    if (!parsed.ok) {
+      pageKind = "home"; relayout();
+      const { showRejection } = await import("./launcher.js");
+      showRejection(parsed.error);
+      window.sim = { launcher: true, error: parsed.error.code };
+      return;
+    }
+    scene = parsed.scene;
+  } catch (err) {
+    showMsg("Could not read the scene.\n" + err);
+    dispatchEvent(new CustomEvent("sim:fatal", { detail: err }));
     return;
   }
+  if (scene.kind !== "flight") {
+    pageKind = scene.kind === "home" ? "home" : scene.kind;
+    relayout();
+    try {
+      if (scene.kind === "home") { const { runLauncher } = await import("./launcher.js"); await runLauncher({ catalog }); }
+      else if (scene.kind === "orbit") { document.documentElement.dataset.theme = "dark"; const { runOrbit } = await import("./orbit-page.js"); await runOrbit({ scene, sceneCanvas, touch: canvas }); }
+      else { document.documentElement.dataset.theme = "dark"; const { runObserver } = await import("./observer-page.js"); await runObserver({ params, scene, catalog, sceneCanvas, touch: canvas, showMsg }); }
+    } catch (err) { console.error(err); showMsg("Could not start.\n" + err); dispatchEvent(new CustomEvent("sim:fatal", { detail: err })); }
+    return;
+  }
+  pageKind = "flight";
+  document.documentElement.dataset.theme = "dark";
+  flightScene = scene;
   try {
     const bytes = async (url) => (await fetch(url)).arrayBuffer();
     let wasm;
@@ -1006,6 +1067,16 @@ async function boot() {
     sky = createSky(world.ephemerisBytes, world.manifest.ephemeris);
     where = params.get("start") === "final" ? "final" : "runway";
     reset();
+    if (scene.lat != null) {
+      const g = world.tile.ground(scene.lat, scene.lon);
+      const h = scene.h ?? 300;
+      const ell = scene.ref === "msl" ? h + g.geoid : scene.ref === "ground" ? g.height + h : h;
+      PLACES.view = { lat: scene.lat, lon: scene.lon, heading: end.true_heading, spawn: { kind: "airborne", height: Math.max(2, ell - g.height), speed: FINAL.speed } };
+      where = "view"; reset();
+    }
+    if (scene.time) { timeTouched = true; skyShift = (Date.parse(scene.time) - epoch.getTime()) / 3600000; }
+    if (scene.view) setView(scene.view);
+    noteFlight();
     // The briefing sheet (the data's credits are in the menu, About).
     openBrief(`Runway ${end.id}, ${airport.name}`, [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Drag anywhere to fly; the throttle is on the right edge.`,
       "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "Flaps and trim are at the bottom; mixture, magnetos and fuel under Systems."]);
@@ -1084,8 +1155,8 @@ async function boot() {
     setTimeout(() => fetch("world/regions.json").then((r) => r.json()).then((regions) => {
       const go = (q, text) => { const b = document.createElement("button"); b.textContent = text; b.addEventListener("click", (e) => { e.preventDefault(); location.search = q; }); return b; };
       const aircraft = params.get("vehicle") === "sr71"
-        ? [go("?", "Fly the Cessna 172"), go("?vehicle=sr71&start=final", "SR-71A: Mach 3 at 75,000 ft")]
-        : [go("?vehicle=sr71", "Fly the SR-71A (parked, runway 16)"), go("?vehicle=sr71&start=final", "SR-71A: Mach 3 at 75,000 ft")];
+        ? [go("?mode=flight", "Fly the Cessna 172"), go("?mode=flight&vehicle=sr71&start=final", "SR-71A: Mach 3 at 75,000 ft")]
+        : [go("?mode=flight&vehicle=sr71", "Fly the SR-71A (parked, runway 16)"), go("?mode=flight&vehicle=sr71&start=final", "SR-71A: Mach 3 at 75,000 ft")];
       $("places").replaceChildren(...aircraft, ...regions.regions.filter((r) => r.modes.includes("observe")).map((r) => go("?place=" + r.id, "Look from " + r.name)),
         ...(regions.presets ?? []).map((p) => go("?preset=" + encodeURIComponent(p.id), p.name)));
     }).catch(() => {}), 1500);

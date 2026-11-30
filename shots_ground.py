@@ -93,7 +93,7 @@ async def main():
             page.set_default_timeout(300000)
             page.on("pageerror", lambda e: print("pageerror", e, flush=True))
             page.on("console", lambda m: print("console", m.text, flush=True) if m.type in ("error", "warning") else None)
-            await page.goto(f"http://127.0.0.1:{port}/index.html{os.environ.get('QUERY', '')}")
+            await page.goto(f"http://127.0.0.1:{port}/index.html{os.environ.get('QUERY', '?mode=flight')}")
             await page.wait_for_function("window.sim !== undefined", timeout=300000)
             await page.evaluate("sim.scene(false); sim.instruments(false); sim.start('runway'); sim.pause(true)")
             if os.environ.get("SEQ"):

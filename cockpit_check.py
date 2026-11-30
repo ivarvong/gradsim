@@ -107,7 +107,7 @@ async def main():
             errors = []
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
-            await page.goto(f"http://127.0.0.1:{port}/index.html")
+            await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight")
             await page.wait_for_function("window.sim !== undefined", timeout=60000)
             await page.evaluate("sim.scene(false); sim.start('final')")
             await page.wait_for_function("sim.core.get('tick') > 240", timeout=60000)

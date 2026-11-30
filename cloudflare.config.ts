@@ -1,5 +1,6 @@
-// The gradsim Worker (https://gradsim.com). web/ is served as Workers static assets; the only code is the telemetry
-// sink worker/index.js, which runs for POST /t alone (runWorkerFirst) and for requests that match no asset (a bare 404).
+// The gradsim Worker (https://gradsim.com). web/ is served as Workers static assets. worker/index.js is the telemetry
+// sink (POST /t) and the scene MCP endpoint (POST /mcp). Both run before the asset lookup (runWorkerFirst). A request
+// that matches no asset is a bare 404.
 // Caching rules: web/_headers. Build, deploy and the telemetry row layout: docs/deploy.md.
 import { bindings, defineConfig } from 'cf/config';
 
@@ -17,8 +18,8 @@ export default defineConfig({
       htmlHandling: 'auto-trailing-slash',
       // a missing file is a real 404, never index.html: the loader treats a 404 as absent (docs/serving.md)
       notFoundHandling: 'none',
-      // only the telemetry beacon runs Worker code before the asset lookup; every asset is served without it
-      runWorkerFirst: ['/t'],
+      // the telemetry beacon and the stateless MCP endpoint run Worker code before the asset lookup
+      runWorkerFirst: ['/t', '/mcp'],
     },
     env: {
       TELEMETRY: bindings.analyticsEngineDataset({ name: 'gradsim_telemetry' }),

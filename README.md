@@ -1,10 +1,15 @@
 # gradsim
 
-A flight simulator in the browser, built on public data. Fly a Cessna 172P or an SR-71A out of Westchester County
-(HPN) or Beale (KBAB), over terrain, aerial photographs, buildings and trees baked from US-government sources, under a
-sky computed from JPL's DE440 ephemeris. The physics is a deterministic Rust core compiled to WebAssembly: the same
-inputs give the same bits in the browser and natively, and every flight can be replayed. The page is plain ES
-modules, WebGL2 and GLSL, with no framework and no build step.
+A physics simulator in the browser. The kernel is a deterministic rigid body. Airplane mode is one vehicle on it:
+a Cessna 172P or an SR-71A out of Westchester County (HPN) or Beale (KBAB). Sky mode is an eye, a bearing and a
+clock, over the same baked ground, including the 8 April 2024 total eclipse from Ohio. Orbit mode is the kernel
+with a point-mass planet and nothing else, the same sandbox the kernel tests fly. The world is public data. The
+sky is JPL DE440. The same inputs give the same bits in the browser and natively, and every flight can be replayed.
+The page is plain ES modules, WebGL2 and GLSL, with no framework and no build step.
+
+The empty URL is the launcher. A scene is a URL: mode, place or lat/lon/height, time, camera, vehicle and start,
+time rate. The contract, the examples (Ohio, and why a Cessna cannot fly that shadow), and the limits of the bake
+are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. It stores nothing.
 
 **Live: https://gradsim.com**
 
@@ -12,9 +17,10 @@ modules, WebGL2 and GLSL, with no framework and no build step.
 
 **Controls.** Touch: drag anywhere to fly; the throttle is on the right edge, flaps and trim at the bottom. Keyboard:
 arrows stick, W/S throttle, A/D rudder, B brake, `[` `]` trim, G/Y flaps, Space pause, C view, F runway or final,
-Q autopilot, P replay, M menu. The Menu has everything else (aircraft, place, time of day, observer mode, layers,
-quality, benchmark), the full key list and the data credits. URL parameters: `?vehicle=sr71`, `?place=kbab|nyc|conus`,
-`?mode=observer`, `?tier=low|medium|high`.
+Q autopilot, P replay, M menu. The Menu has everything else (aircraft, place, time of day, the sky, layers,
+quality, benchmark), the full key list and the data credits. On the launcher, 1, 2 and 3 open Airplane, Sky and
+Orbit. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|nyc|conus`, `?mode=observe`, `?mode=orbit`,
+`?tier=low|medium|high`. A query of only a tool flag still opens the airplane.
 
 **Run it locally.** The page needs no build:
 

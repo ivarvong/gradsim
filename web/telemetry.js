@@ -9,7 +9,8 @@
   if (N.doNotTrack === "1" || W.doNotTrack === "1" || N.globalPrivacyControl || q.get("telemetry") === "off" || !W.JSON) return;
   if (location.protocol === "file:" || /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/.test(location.hostname)) return;
   const sid = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
-  const mode = q.get("mode") === "observe" || ((q.has("place") || q.has("preset")) && q.get("mode") !== "flight") ? "observe" : q.has("bench") ? "bench" : "flight";
+  const empty = [...q.keys()].length === 0;
+  const mode = empty ? "home" : (q.get("mode") === "orbit" || q.has("setup") || q.has("warp")) ? "orbit" : (q.get("mode") === "observe" || q.get("mode") === "observer" || ((q.has("place") || q.has("preset")) && q.get("mode") !== "flight")) ? "observe" : q.has("bench") ? "bench" : "flight";
   const common = { mode, craft: q.get("vehicle") === "sr71" ? "sr71" : "c172", region: (q.get("place") || q.get("preset") || "khpn").slice(0, 16), dev: "?", gpu: "" };
   const r1 = (x) => Math.round(x * 10) / 10, sim = () => W.sim, mark = (n) => P.getEntriesByName(n, "mark")[0]?.startTime ?? 0;
   const tryv = (f, d) => { try { return f(); } catch { return d; } };

@@ -6,7 +6,7 @@ from playwright.async_api import async_playwright
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "web")
 # The instant the page's Date reads (see main): the checks' light no longer depends on the day they run.
-CLOCK = "2026-11-29T12:00:00Z"   # inside the baked ephemeris (world.json: 2026-10-15 to 2028-01-06; sky.js maps any other date into it)
+CLOCK = "2026-11-29T12:00:00Z"   # inside the baked ephemeris (world.json covers 2024-02-28 to 2028-01-06; usable 2024-02-29 to 2028-01-05)
 
 def serve():
     """Serve web/ from a separate process on a free port."""
@@ -234,7 +234,7 @@ async def main():
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
-        await page.goto(f"http://127.0.0.1:{port}/index.html")
+        await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight")
         await page.wait_for_function("window.sim !== undefined", timeout=60000)
         # The checks of the world's layers read pixels of the outside view: from the pilot's eye with no airframe drawn
         # (the cockpit view's glareshield and sill cover the lower part of the frame); the cockpit is checked on its own below.

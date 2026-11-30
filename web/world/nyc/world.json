@@ -1022,14 +1022,14 @@
   }
  ],
  "ephemeris": {
-  "file": "../de440-b5442-n14-e3a94db5d6fa.bin",
-  "sha256": "e3a94db5d6fa4c8276b748548263c5f7b52d01c802d10c1cef7f3457bbd9ae9a",
-  "bytes": 114016,
-  "first_block": 5442,
-  "blocks": 14,
+  "file": "../de440-b5412-n44-71ac1656df5f.bin",
+  "sha256": "71ac1656df5f6d2b9a57bb73eb0219754f79d6fb7ca30c6b088422ef943e7b6d",
+  "bytes": 358336,
+  "first_block": 5412,
+  "blocks": 44,
   "block_bytes": 8144,
   "covers": [
-   "2026-10-15T00:00:00Z",
+   "2024-02-28T00:00:00Z",
    "2028-01-06T00:00:00Z"
   ]
  },
@@ -1074,7 +1074,7 @@
    "url": "https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440",
    "file_sha256": "29915576d0a6555766b99485ac3056ee415e86df4fce282611c31afb329ad062",
    "byte_range": [
-    44335936,
+    44091616,
     44449951
    ],
    "evaluator": "@ephem/core (web/vendor/ephem-core.js)"

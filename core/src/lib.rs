@@ -13,6 +13,7 @@ pub mod earth;
 pub mod ffi;
 pub mod fork;
 pub mod log;
+pub mod orbit;
 pub mod session;
 pub mod sim;
 pub mod snapshot;

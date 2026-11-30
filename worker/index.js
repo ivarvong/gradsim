@@ -1,6 +1,9 @@
-// The gradsim Worker's only code: the telemetry sink at POST /t (web/telemetry.js sends to it). Every other request is
-// served by Workers static assets without running this (cloudflare.config.ts: assets.runWorkerFirst = ["/t"]); this
-// handler sees a non-/t request only when no asset matched, and answers it with the same bare 404 the assets layer gives.
+// The gradsim Worker: the telemetry sink at POST /t (web/telemetry.js) and a stateless MCP endpoint at POST /mcp
+// (worker/mcp.js). Assets run first except those two paths (cloudflare.config.ts: assets.runWorkerFirst). A request
+// that matches no asset still reaches this handler, which answers it with the same bare 404 the assets layer gives.
+import { handleMcp } from "./mcp.js";
+import { createSky } from "../web/sky.js";
+import { catalogFromWorld, angularSeparation } from "../web/scene.js";
 //
 // Privacy: no IP, no User-Agent string, no cookies, no request headers are stored. The server adds country, colo and
 // HTTP protocol from request.cf and a coarse browser and OS family parsed here. Row layout: docs/deploy.md, "Telemetry".
@@ -99,10 +102,45 @@ async function sink(request, env) {
   return empty(204);
 }
 
+// The DE440 file and the two JSON manifests are immutable public assets. This cache is that file, not a user.
+let baked = null;
+function bake(env, request) {
+  if (!baked) baked = loadBake(env, request);
+  return baked;
+}
+async function loadBake(env, request) {
+  const origin = new URL(request.url).origin;
+  const get = async (path) => {
+    const res = await env.ASSETS.fetch(new Request(origin + path));
+    if (!res.ok) throw new Error(path + " " + res.status);
+    return res;
+  };
+  const regions = await (await get("/world/regions.json")).json();
+  const world = await (await get("/world/world.json")).json();
+  const bytes = await (await get("/world/" + world.ephemeris.file)).arrayBuffer();
+  const sky = createSky(bytes, world.ephemeris);
+  return {
+    catalog: catalogFromWorld(regions, world.ephemeris),
+    at(lat, lon, h) {
+      return (ms) => {
+        const s = sky.at(new Date(ms), lat, lon, h);
+        return {
+          sepDeg: angularSeparation({ azimuth: s.sun.azimuth, altitude: s.sun.trueAltitude }, { azimuth: s.moon.azimuth, altitude: s.moon.trueAltitude }),
+          sunAlt: s.sun.trueAltitude, sunAz: s.sun.azimuth, sunR: s.sunRadius, moonR: s.moonRadius,
+        };
+      };
+    },
+  };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/t") return sink(request, env);
+    if (url.pathname === "/mcp") {
+      try { return await handleMcp(request, await bake(env, request)); }
+      catch (err) { return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: String(err?.message ?? err) } }), { status: 500, headers: { "content-type": "application/json", "cache-control": "no-store" } }); }
+    }
     return new Response(null, { status: 404 });
   },
 };

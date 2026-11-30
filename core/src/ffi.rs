@@ -5,6 +5,7 @@ use crate::c172::scenario::Scenario;
 use crate::controls::Controls;
 use crate::env::Geodetic;
 use crate::num::Angle;
+use crate::orbit::{self, OrbitError};
 use crate::session::{AdvanceError, Kind, Session, Sr71Start, TICK_HZ};
 use crate::snapshot::{schema_json, to_wire, Provenance};
 use crate::sr71::FuelLoad;
@@ -355,6 +356,101 @@ pub fn schema() -> String {
 #[no_mangle]
 pub extern "C" fn sim_schema_ptr() -> *const u8 {
     SCHEMA.with(|s| s.as_ptr())
+}
+
+// ---- Orbit sandbox (core/src/orbit.rs). Its own session: the flight's thread-locals are not touched. ----
+// Codes: 0 ok, 1 not spawned, 2 spawn rejected, 3 burn rejected, 4 tick count rejected, 5 diverged.
+// `orbit_state` is 12 f64: tick, position xyz (m), velocity xyz (m/s), mass (kg), propellant (kg),
+// radius (m), speed (m/s), specific energy (J/kg). The fingerprint is two u32, low then high.
+
+const ORBIT_OK: u32 = 0;
+const ORBIT_NOT_INIT: u32 = 1;
+const ORBIT_BAD_SPAWN: u32 = 2;
+const ORBIT_BAD_BURN: u32 = 3;
+const ORBIT_BAD_TICKS: u32 = 4;
+const ORBIT_DIVERGED: u32 = 5;
+
+thread_local! {
+    static ORBIT: RefCell<Option<orbit::Sandbox>> = const { RefCell::new(None) };
+    static ORBIT_STATE: RefCell<[f64; 12]> = const { RefCell::new([0.0; 12]) };
+    static ORBIT_FP: RefCell<u64> = const { RefCell::new(0) };
+}
+
+fn orbit_fail(err: OrbitError) -> u32 {
+    match err {
+        OrbitError::Ticks => ORBIT_BAD_TICKS,
+        OrbitError::Thrust | OrbitError::Axis => ORBIT_BAD_BURN,
+        OrbitError::Diverged { .. } => ORBIT_DIVERGED,
+        OrbitError::NotFinite | OrbitError::Altitude | OrbitError::Speed | OrbitError::FlightPath | OrbitError::Propellant => {
+            ORBIT_BAD_SPAWN
+        }
+    }
+}
+
+fn orbit_publish(sandbox: &orbit::Sandbox) {
+    let r = orbit::readout(sandbox);
+    ORBIT_STATE.with(|s| {
+        *s.borrow_mut() =
+            [r.tick as f64, r.pos[0], r.pos[1], r.pos[2], r.vel[0], r.vel[1], r.vel[2], r.mass, r.propellant, r.radius, r.speed, r.energy];
+    });
+    ORBIT_FP.with(|f| *f.borrow_mut() = orbit::fingerprint_of(sandbox));
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_spawn(alt_m: f64, speed: f64, fpa_deg: f64, propellant: f64) -> u32 {
+    match orbit::spawn(alt_m, speed, fpa_deg, propellant) {
+        Ok(sandbox) => {
+            orbit_publish(&sandbox);
+            ORBIT.with(|s| *s.borrow_mut() = Some(sandbox));
+            ORBIT_OK
+        }
+        Err(err) => orbit_fail(err),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_step(ticks: i32, thrust_n: f64, axis: u32) -> u32 {
+    if ticks < 0 {
+        return ORBIT_BAD_TICKS;
+    }
+    let burn = match orbit::parse_burn(thrust_n, axis) {
+        Ok(burn) => burn,
+        Err(err) => return orbit_fail(err),
+    };
+    ORBIT.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(sandbox) = guard.as_mut() else {
+            return ORBIT_NOT_INIT;
+        };
+        match orbit::step_n(sandbox, burn, ticks as u64) {
+            Ok(next) => {
+                *sandbox = next;
+                orbit_publish(sandbox);
+                ORBIT_OK
+            }
+            Err(err) => orbit_fail(err),
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_state_ptr() -> *const f64 {
+    ORBIT_STATE.with(|s| s.borrow().as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_state_len() -> u32 {
+    12
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_fingerprint_lo() -> u32 {
+    ORBIT_FP.with(|f| *f.borrow() as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_fingerprint_hi() -> u32 {
+    ORBIT_FP.with(|f| (*f.borrow() >> 32) as u32)
 }
 
 #[no_mangle]

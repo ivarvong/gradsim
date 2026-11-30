@@ -30,6 +30,7 @@ ${COMMON_GLSL}
 uniform float u_hashStars;
 // Observer mode (u_obs.x > 0): the Sun and Moon at their true size, squashed by refraction, the Moon from its albedo map.
 uniform vec4 u_obs;          // Moon: true radius, refracted vertical semi-axis; Sun: the same (radians); 0 in flight
+uniform float u_cover;       // fraction of the solar disc the Moon hides (0 outside an eclipse)
 uniform mat3 u_moonBody;     // the Moon's body axes (0 E, 90 E, north pole) in scene axes (web/observer.js moonOrientation)
 uniform vec3 u_moonPhot;     // 1 / (mean Lommel-Seeliger factor over the disc), 1 / (the map's near-side mean), 0
 uniform sampler2D u_moonTex; // albedo, equirectangular, longitude -180 at the left (bake/moon.py)
@@ -58,14 +59,20 @@ void main() {
     // transmittance along its own line of sight relative to the centre's (the lower limb redder and dimmer).
     vec3 rgt, upv; vec2 dq = discCoords(ray, sunDir.xyz, u_obs.z, u_obs.w, rgt, upv);
     float q2 = dot(dq, dq);
-    if (q2 < 1.0 && dot(ray, sunDir.xyz) > 0.0) {
+    vec3 mr_, mu_; vec2 mq = discCoords(ray, moonDir.xyz, u_obs.x, u_obs.y, mr_, mu_);
+    float m2 = dot(mq, mq);
+    // The Moon's true disc (observer radii, not the enlarged flight moon) hides the Sun. The landscape's dimming is
+    // a separate scalar (web/gfx/light.js); this is only the silhouette.
+    bool moonCoversSun = m2 < 1.0 && dot(ray, moonDir.xyz) > 0.0;
+    if (q2 < 1.0 && dot(ray, sunDir.xyz) > 0.0 && !moonCoversSun) {
       float mu = sqrt(1.0 - q2);
       vec3 Tc = transmittanceTo(u_trans, r, muSun), Tr = transmittanceTo(u_trans, r, muRay);
       vec3 rel = Tr / max(Tc, vec3(1e-6));
-      c += sunE.rgb * rel / (M_PI * sr * sr) * (1.0 - LIMB * (1.0 - mu)) / (1.0 - LIMB / 3.0) * ex * smoothstep(1.0, 0.985, q2);
+      // sunE is the beam after the covered fraction (web/gfx/light.js). The photosphere that is still
+      // showing keeps its surface brightness; the Moon's disc is what removes the rest.
+      float open = max(1.0 - u_cover, 1e-4);
+      c += sunE.rgb * rel / (M_PI * sr * sr) * (1.0 - LIMB * (1.0 - mu)) / (1.0 - LIMB / 3.0) * ex * smoothstep(1.0, 0.985, q2) / open;
     }
-    vec3 mr_, mu_; vec2 mq = discCoords(ray, moonDir.xyz, u_obs.x, u_obs.y, mr_, mu_);
-    float m2 = dot(mq, mq);
     if (m2 < 1.0 && dot(ray, moonDir.xyz) > 0.0 && moonE.w > 0.0) {
       // The sphere point this pixel images: n faces the observer; lit by the Sun's direction (its parallax is negligible).
       vec3 n = mq.x * mr_ + mq.y * mu_ - sqrt(max(1.0 - m2, 0.0)) * moonDir.xyz;
@@ -203,6 +210,7 @@ export function skyLayer({ gl, emptyVao, frame, later, moonAlbedo }) {
       gl.useProgram(prog.p);
       gl.uniform1f(prog.uniforms.u_hashStars, stars ? 0 : 1);
       const ob = f.sky.observer;
+      gl.uniform1f(prog.uniforms.u_cover, f.light?.eclipse?.covered ?? 0);
       if (ob && moonTex) {
         gl.uniform4f(prog.uniforms.u_obs, ob.moonR, ob.moonRv, ob.sunR, ob.sunRv);
         gl.uniformMatrix3fv(prog.uniforms.u_moonBody, false, ob.moonBody);
