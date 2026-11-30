@@ -1840,9 +1840,11 @@ in the separation angle (DATCOM plain-flap ratio); the propeller's ground cleara
 
 ### Not modelled
 
-Icing on the airframe; the compass and its turning errors; the turn coordinator's own gyro and the electrics behind
-it; radios and navigation; the primer and engine fire; tyre wear, hydroplaning and brake fade; the wing's structural
-flexing; prop wash on the ground of other aircraft; any aircraft-to-aircraft traffic.
+Icing on the airframe; radios and navigation; the primer and engine fire; tyre wear, hydroplaning and brake fade;
+the wing's structural flexing; prop wash on the ground of other aircraft; any aircraft-to-aircraft traffic. The
+magnetic compass (northerly turning error and the acceleration error), the turn coordinator's rate gyro, the
+directional gyro's earth-rate drift and the horizon's pendulous erection are computed by the panel
+(`web/instruments.js`), not integrated in this kernel.
 
 ### Known defects and their causes
 
@@ -2144,10 +2146,14 @@ and command recording; rasterising and compositing happen on the GPU and are not
 
 **Known limits.** The core's standard atmosphere is a function of height above the ellipsoid, not sea level, so at
 29.92 the altimeter reads about 105 ft below the field elevation at HPN (geoid -32 m); QNH (30.03 here) corrects it, as
-a real setting would. No instrument errors: no pitot-static position error, gyro drift or precession, DG
-misalignment, turn-coordinator roll-rate response, ball damping, or VSI reversal; no magnetic compass. The tachometer
-is an estimate. The 172P tachometer's green arc (2100-2700 RPM) is from the 172N figure and STC supplements; the 172P
-POH figure itself was not checked. The PAPI overlay is not hidden by terrain and has no azimuth limit (as the lights layer).
+a real setting would. No pitot-static position error, no turn-coordinator roll-rate response, no ball damping, no
+VSI reversal. The wet compass has the handbook's northerly turning error (lead or lag about equal to the latitude)
+and the acceleration error, on a lagged card; the degrees per g of the acceleration error are an estimate. The
+directional gyro drifts at earth rate and is set to the compass with K. The attitude indicator follows the aircraft
+and erects toward the apparent vertical. A vacuum failure is still the kernel's: the gyros run down and drift there.
+The tachometer is an estimate. The 172P tachometer's green arc (2100-2700 RPM) is from the 172N figure and STC
+supplements; the 172P POH figure itself was not checked. The PAPI overlay is not hidden by terrain and has no azimuth
+limit (as the lights layer).
 
 ## Known gaps
 

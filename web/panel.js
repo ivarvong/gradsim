@@ -298,7 +298,9 @@ const LIVE = {
     c.fillStyle = p.symbol; c.beginPath(); c.moveTo(0, -R + r * 0.02); c.lineTo(-r * 0.06, -R - r * 0.07); c.lineTo(r * 0.06, -R - r * 0.07); c.fill();
     for (const a of [45, 135, 225, 315]) tick(c, R + r * 0.01, R + r * 0.06, a, r * 0.03, p.ink);
     aircraftSymbol(c, r * 0.3, p.symbol);
-    label(c, v.headingRef === "M" ? "MAG" : "TRUE", 0, r * 0.47, r * 0.09, v.headingRef === "M" ? p.dim : p.yellow, 600);
+    // The rose is the directional gyro. The wet compass is a number under the aircraft, so the two can disagree.
+    const compass = Number.isFinite(v.compass) ? `C ${String(Math.round(v.compass)).padStart(3, "0")}` : (v.headingRef === "M" ? "MAG" : "TRUE");
+    label(c, compass, 0, r * 0.47, r * 0.11, v.headingRef === "M" ? p.dim : p.yellow, 600);
   },
   attitude(c, r, p, v) {
     const R = r * 0.86, k = r * 0.03;               // pixels per degree of pitch
@@ -525,7 +527,7 @@ const KEYS = {
   altimeter: (v) => `${Math.round(v.altitude)}|${v.setting}`,
   vsi: (v) => Math.round(v.vsi / 5),
   tach: (v) => Math.round(v.rpm / 5),
-  heading: (v) => `${Math.round(v.heading * 10)}|${v.headingRef}`,
+  heading: (v) => `${Math.round(v.heading * 10)}|${Math.round((v.compass ?? v.heading) * 10)}|${v.headingRef}`,
   attitude: (v) => `${Math.round(v.pitch * 10)}|${Math.round(v.bank * 10)}`,
   turn: (v) => `${Math.round(v.turnRate * 50)}|${Math.round(v.ball * 20)}`,
   trim: (v) => Math.round(v.trim * 200),
