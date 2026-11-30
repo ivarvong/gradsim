@@ -122,6 +122,132 @@ export const vsiRate = (state) => (state.h - state.hc) / VSI_TAU;
  */
 export const turnRate = (p, q, r, roll, pitch) => (q * Math.sin(roll) + r * Math.cos(roll)) / Math.cos(pitch);
 export const STANDARD_RATE = 3;           // deg/s [PHAK]
+/** Standard rate in rad/s, for the compass and the turn coordinator. */
+export const STANDARD_RATE_RAD = STANDARD_RATE * DEG;
+
+// ---- Magnetic compass ---------------------------------------------------------------------------------
+//
+// A wet compass card, lagged, with the two errors [PHAK] chapter 8 actually describes:
+// northerly turning error and the acceleration error. The amount of lead or lag "is approximately
+// equal to the latitude". ANDS: on an east or west heading, accelerate and the card swings toward
+// north. The latitude scale of the acceleration error is an ESTIMATE (the handbook gives the sign
+// and the headings, not a degrees-per-g figure); one g forward on east equals the latitude in degrees,
+// the same scale as the turning rule.
+
+/**
+ * Compass deviation in degrees, added to the magnetic heading to get the card's unsettled target.
+ * `magDeg` magnetic heading, `turnRate` rad/s right-positive, `ax` forward specific force in m/s^2
+ * (positive forward), `latDeg` geodetic latitude in degrees (north positive).
+ */
+export function compassDeviation(magDeg, turnRate, ax, latDeg) {
+  const h = magDeg * DEG;
+  const turn = -latDeg * Math.cos(h) * (turnRate / STANDARD_RATE_RAD);
+  const accel = -latDeg * Math.sin(h) * (ax / 9.80665);
+  return turn + accel;
+}
+
+/** Card damping, s. CHOSEN: a wet compass swings and is usable again in about a second. */
+export const COMPASS_TAU = 0.5;
+
+/** A compass card showing `heading` degrees at `tick`. */
+export const compassAt = (tick, heading) => ({ tick, heading: wrap360(heading) });
+
+/**
+ * Advance the card. Exact exponential between samples, on simulation ticks, so a pause or a replay
+ * restarts it rather than integrating wall-clock time.
+ */
+export function compassStep(state, tick, magDeg, turnRate, ax, latDeg, tickHz) {
+  const target = wrap360(magDeg + compassDeviation(magDeg, turnRate, ax, latDeg));
+  const dt = state ? (tick - state.tick) / tickHz : NaN;
+  if (!(dt >= 0) || dt > VSI_RESTART) return compassAt(tick, target);
+  if (dt === 0) return state;
+  const k = 1 - Math.exp(-dt / COMPASS_TAU);
+  const err = ((target - state.heading + 540) % 360) - 180;
+  return { tick, heading: wrap360(state.heading + err * k) };
+}
+
+// ---- Turn coordinator: an electric rate gyro ----------------------------------------------------------
+
+/** Indication lag, s. CHOSEN: a turn coordinator is quick, and settled well inside a second. */
+export const TC_TAU = 0.3;
+/** Rotor rundown after the bus dies, s. ESTIMATE (an electric gyro is usable for a minute or so). */
+export const TC_RUNDOWN = 90;
+
+/** A rate gyro at `rate` deg/s with rotor fraction `spin`, at `tick`. */
+export const rateGyroAt = (tick, rate, spin = 1) => ({ tick, rate, spin });
+
+/**
+ * Advance the rate gyro. `powered` is the electrical bus: dead, the rotor decays and the needle
+ * falls with it. A restart (a gap, a rewind) shows the rate it is given, rotor up if powered.
+ */
+export function rateGyroStep(state, tick, rateDeg, powered, tickHz) {
+  const dt = state ? (tick - state.tick) / tickHz : NaN;
+  if (!(dt >= 0) || dt > VSI_RESTART) return rateGyroAt(tick, rateDeg, powered ? 1 : (state?.spin ?? 1));
+  if (dt === 0) return state;
+  const spin = powered ? 1 : state.spin * Math.exp(-dt / TC_RUNDOWN);
+  const target = rateDeg * spin;
+  const k = 1 - Math.exp(-dt / TC_TAU);
+  return { tick, rate: state.rate + (target - state.rate) * k, spin };
+}
+
+// ---- Directional gyro ---------------------------------------------------------------------------------
+
+/** Sidereal earth rate, deg/s. The vertical component is this times sin(latitude). */
+export const EARTH_RATE_DPS = 15.041 / 3600;
+
+/**
+ * Apparent drift of an unslaved directional gyro, deg/s. Northern hemisphere: the indication
+ * increases (PHAK chapter 8: earth rate makes a free gyro drift, and it is reset to the compass).
+ * Magnitude is earth rate times sin(latitude).
+ */
+export const dgDrift = (latDeg) => EARTH_RATE_DPS * Math.sin(latDeg * DEG);
+
+/**
+ * Advance the gyro's offset from magnetic heading (degrees; indicated = magnetic + offset).
+ * `cageTo`, when a number, is the compass reading the pilot sets the gyro to.
+ */
+export function dgStep(state, tick, magDeg, latDeg, cageTo, tickHz) {
+  const dt = state ? (tick - state.tick) / tickHz : NaN;
+  // A gap or a rewind starts the gyro aligned with magnetic heading again, the way a new flight does.
+  let offset = dt >= 0 && dt <= VSI_RESTART ? (state?.offset ?? 0) : 0;
+  if (dt > 0 && dt <= VSI_RESTART) offset += dgDrift(latDeg) * dt;
+  if (typeof cageTo === "number" && Number.isFinite(cageTo)) offset = ((cageTo - magDeg + 540) % 360) - 180;
+  return { tick, offset };
+}
+
+export const dgHeading = (offset, magDeg) => wrap360(magDeg + (offset ?? 0));
+
+// ---- Attitude indicator: pendulous erection -----------------------------------------------------------
+
+/**
+ * Erection time constant, s. A vacuum horizon erects at a few degrees a minute; 180 s is about
+ * 3 deg/min toward a 10 deg error. CHOSEN inside that description ([PHAK] ch. 8, pendulous vanes).
+ */
+export const AI_ERECTION_TAU = 180;
+
+/** Apparent pitch and bank (degrees) from specific force, body axes: what the vanes erect toward. */
+export function apparentAttitude(fx, fy, fz) {
+  return {
+    pitch: Math.atan2(fx, Math.hypot(fy, fz) || 1) / DEG,
+    bank: Math.atan2(-fy, -fz) / DEG,
+  };
+}
+
+/**
+ * The horizon's indication. It follows the aircraft immediately except for an error that erects
+ * toward the apparent attitude. `pitchDeg` and `bankDeg` are the gyro's own input (the kernel's
+ * horizon, including a vacuum failure). A gap restarts aligned with that input.
+ */
+export function attitudeStep(state, tick, pitchDeg, bankDeg, fx, fy, fz, tickHz) {
+  const dt = state ? (tick - state.tick) / tickHz : NaN;
+  const apparent = apparentAttitude(fx, fy, fz);
+  if (!(dt >= 0) || dt > VSI_RESTART) return { tick, pitch: pitchDeg, bank: bankDeg, errP: 0, errB: 0 };
+  if (dt === 0) return state;
+  const k = 1 - Math.exp(-dt / AI_ERECTION_TAU);
+  const errP = state.errP + (apparent.pitch - pitchDeg - state.errP) * k;
+  const errB = state.errB + (apparent.bank - bankDeg - state.errB) * k;
+  return { tick, pitch: pitchDeg + errP, bank: bankDeg + errB, errP, errB };
+}
 
 /**
  * The inclinometer ball, in degrees right of centre: the ball settles where the apparent gravity (minus the
@@ -205,8 +331,8 @@ export const panelConfig = (variationText, hundredths = SETTING.standard) => {
   return { hundredths, variationEast: v.ok ? v.east : null };
 };
 
-/** The instruments' own state: only the VSI has any. */
-export const panelState = (s) => ({ vsi: vsiAt(s.tick, pressureAltitude(s.static_pressure)) });
+/** The instruments' own state: the VSI, the compass card, the rate gyro, the directional gyro and the horizon. */
+export const panelState = (s) => ({ vsi: vsiAt(s.tick, pressureAltitude(s.static_indicated ?? s.static_pressure)), compass: null, gyro: null, dg: null, ai: null });
 
 /**
  * One reading of every instrument from a snapshot `s` (the core's field names), the panel's state and its
@@ -217,24 +343,40 @@ export function readPanel(s, state, config, tickHz) {
   // What the static port and pitot feed the instruments (schema 7: blockages included), else the true air.
   const staticSeen = s.static_indicated ?? s.static_pressure;
   const ph = pressureAltitude(staticSeen);
-  const vsi = vsiStep(state.vsi, s.tick, ph, tickHz);
-  // The vacuum gyros' readings (schema 7: they drift after a vacuum failure), else the true attitude.
-  const trueHeading = wrap360((s.heading_indicator ?? s.heading) / DEG);
+  const vsi = vsiStep(state?.vsi, s.tick, ph, tickHz);
+  // The aircraft's heading, and the vacuum directional gyro's (schema 7: it drifts after a vacuum failure).
+  // The compass follows the aircraft. The gyro's rose starts from the kernel's gyro and adds earth-rate drift.
+  const trueDeg = wrap360((s.heading ?? 0) / DEG);
+  const gyroDeg = wrap360((s.heading_indicator ?? s.heading ?? 0) / DEG);
   const magnetic = config.variationEast !== null;
+  const toMag = (deg) => magnetic ? wrap360(deg - config.variationEast) : deg;
+  const rate = turnRate(s.roll_rate ?? 0, s.pitch_rate ?? 0, s.yaw_rate ?? 0, s.roll ?? 0, s.pitch ?? 0);
+  const latDeg = (s.lat ?? 0) / DEG;
+  const ax = s.specific_force_x ?? 0;
+  const powered = (s.bus_voltage ?? 28) >= 18;
+  const compass = compassStep(state?.compass, s.tick, toMag(trueDeg), rate, ax, latDeg, tickHz);
+  const gyro = rateGyroStep(state?.gyro, s.tick, rate / DEG, powered, tickHz);
+  const magGyro = toMag(gyroDeg);
+  const dg = dgStep(state?.dg, s.tick, magGyro, latDeg, config.cageDg ? compass.heading : null, tickHz);
+  const pitchIn = (s.attitude_pitch ?? s.pitch ?? 0) / DEG;
+  const bankIn = (s.attitude_roll ?? s.roll ?? 0) / DEG;
+  const ai = attitudeStep(state?.ai, s.tick, pitchIn, bankIn, ax, s.specific_force_y ?? 0, s.specific_force_z ?? -9.80665, tickHz);
   return {
-    state: { vsi },
+    state: { vsi, compass, gyro, dg, ai },
     readings: {
       // The core's indicated airspeed: through the 172P's airspeed calibration, with any pitot-static blockage.
       airspeed: (s.indicated_airspeed ?? calibratedAirspeed(s.impact_pressure)) / KT,
       altitude: indicatedAltitude(staticSeen, config.hundredths) / FT,
       setting: config.hundredths / 100,
       vsi: vsiRate(vsi) / FT * 60,
-      pitch: (s.attitude_pitch ?? s.pitch) / DEG,
-      bank: (s.attitude_roll ?? s.roll) / DEG,
-      heading: magnetic ? wrap360(trueHeading - config.variationEast) : trueHeading,
+      pitch: ai.pitch,
+      bank: ai.bank,
+      // The directional gyro: magnetic heading plus earth-rate drift, or caged to the compass card.
+      heading: dgHeading(dg.offset, magGyro),
+      compass: compass.heading,
       headingRef: magnetic ? "M" : "T",
-      turnRate: turnRate(s.roll_rate, s.pitch_rate, s.yaw_rate, s.roll, s.pitch) / DEG,
-      ball: ballAngle(s.specific_force_y, s.specific_force_z),
+      turnRate: gyro.rate,
+      ball: ballAngle(s.specific_force_y ?? 0, s.specific_force_z ?? -9.80665),
       rpm: s.engine_rpm ?? 0,
       flaps: ((s.flap_left ?? 0) + (s.flap_right ?? 0)) / 2,
       trim: s.trim,

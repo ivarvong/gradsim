@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import {
   KT, FT, INHG, ISA, C172P, SETTING, calibratedAirspeed, pressureAltitude, indicatedAltitude, pressureAt, parseSetting, settingFor, datum,
   vsiAt, vsiStep, vsiRate, VSI_TAU, turnRate, ballAngle, parseVariation, ENGINE, KG_PER_GAL, PSI, readSystems, panelConfig, panelState, readPanel,
+  compassDeviation, compassStep, compassAt, COMPASS_TAU, rateGyroStep, TC_TAU, dgStep, dgDrift, dgHeading, EARTH_RATE_DPS, attitudeStep, AI_ERECTION_TAU, apparentAttitude,
 } from "../web/instruments.js";
 import { loadCore, quantise } from "../web/sim-host.js";
 
@@ -154,6 +155,90 @@ test("the engine and systems readings: units, named bits from the schema, and th
   assert.deepEqual(y.strike, { time: 12.5, parts: ["propeller"] }, "the last strike as an event");
   assert.equal(readSystems({ ...s, strike_time: -1 }, schema).strike, null);
   assert.equal(ENGINE.redline, 2700);
+});
+
+// ---- Compass, turn coordinator, directional gyro, horizon ---------------------------------------
+
+test("the magnetic compass lags a right turn through north and leads through south, by the latitude", () => {
+  // [PHAK] ch. 8: northerly turning error is approximately the latitude. A right turn from north lags.
+  const lat = 40, std = 3 * DEG;
+  near(compassDeviation(0, std, 0, lat), -lat, 1e-9, "north, right, standard rate");
+  near(compassDeviation(180, std, 0, lat), lat, 1e-9, "south, right, standard rate");
+  near(compassDeviation(90, std, 0, lat), 0, 1e-9, "east, no turning error");
+  // ANDS: accelerate on an east heading and the card swings toward north.
+  near(compassDeviation(90, 0, G, lat), -lat, 1e-9, "east, one g forward");
+  near(compassDeviation(270, 0, G, lat), lat, 1e-9, "west, one g forward, toward north");
+});
+
+test("the compass card settles with its time constant and holds still when the tick does not move", () => {
+  const hz = 120;
+  let card = compassAt(0, 0);
+  const steps = Math.round(COMPASS_TAU * hz);
+  for (let i = 1; i <= steps; i++) card = compassStep(card, i, 0, 3 * DEG, 0, 40, hz);
+  // One time constant toward a -40 deg deviation: the card has moved about 63% of the way, and lags.
+  const moved = ((card.heading + 180) % 360) - 180;
+  near(moved, -40 * (1 - Math.exp(-1)), 0.5, "one tau of northerly turning error");
+  const held = compassStep(card, card.tick, 90, 0, 0, 40, hz);
+  assert.equal(held, card, "a repeated read of the same tick does not move the card");
+});
+
+test("the turn coordinator is a lagged rate gyro and runs down when the bus dies", () => {
+  const hz = 120;
+  let g = rateGyroStep(null, 0, 0, true, hz);
+  const steps = Math.round(TC_TAU * hz);
+  for (let i = 1; i <= steps; i++) g = rateGyroStep(g, i, 3, true, hz);
+  near(g.rate, 3 * (1 - Math.exp(-1)), 0.05, "one tau toward standard rate");
+  for (let i = 1; i <= hz * 5; i++) g = rateGyroStep(g, steps + i, 3, true, hz);
+  near(g.rate, 3, 0.02, "settled on the true rate");
+  // The bus dies and the rotor coasts. Stepped in 10 s pieces, which is as long as one sample may be.
+  let dead = g;
+  for (let i = 1; i <= 9; i++) dead = rateGyroStep(dead, g.tick + i * 10 * hz, 3, false, hz);
+  near(dead.spin, 1 / Math.E, 0.02, "rotor after one rundown time constant");
+  near(dead.rate, 3 / Math.E, 0.05, "the needle falls with the rotor");
+});
+
+test("the directional gyro drifts at earth rate and cages to the compass", () => {
+  const lat = 41;
+  near(dgDrift(lat), EARTH_RATE_DPS * Math.sin(lat * DEG), 1e-12, "earth rate times sin(latitude)");
+  assert.ok(dgDrift(lat) > 0, "northern hemisphere: the indication increases");
+  const hz = 120;
+  let dg = dgStep(null, 0, 0, lat, null, hz);
+  // An hour, in 10 s steps: a gap longer than that restarts the gyro rather than integrating across it.
+  for (let i = 1; i <= 360; i++) dg = dgStep(dg, i * 10 * hz, 0, lat, null, hz);
+  near(dg.offset, dgDrift(lat) * 3600, 1e-4, "one hour of drift");
+  const caged = dgStep(dg, dg.tick, 10, lat, 12, hz);
+  near(dgHeading(caged.offset, 10), 12, 1e-9, "caged to the compass reading");
+});
+
+test("a failed directional gyro does not drag the magnetic compass", () => {
+  const s = {
+    tick: 0, static_pressure: 101325, impact_pressure: 0,
+    heading: 0, heading_indicator: 40 * DEG, pitch: 0, roll: 0,
+    roll_rate: 0, pitch_rate: 0, yaw_rate: 0,
+    specific_force_x: 0, specific_force_y: 0, specific_force_z: -G,
+    lat: 40 * DEG, engine_rpm: 0, flap_left: 0, flap_right: 0, trim: 0,
+  };
+  const { readings } = readPanel(s, panelState(s), panelConfig("0E"), 120);
+  near(readings.compass, 0, 0.5, "the compass stays on the aircraft");
+  near(readings.heading, 40, 0.5, "the gyro shows its own error");
+});
+
+test("the horizon erects toward the apparent attitude and stays aligned in unaccelerated flight", () => {
+  // Parked, nose 2 deg up. The ground's push is g along the body, so the vanes and the aircraft agree.
+  const hz = 120, pitch = 2 * DEG;
+  const fx = G * Math.sin(pitch), fz = -G * Math.cos(pitch);
+  let ai = attitudeStep(null, 0, 2, 0, fx, 0, fz, hz);
+  for (let i = 1; i <= hz * 30; i++) ai = attitudeStep(ai, i, 2, 0, fx, 0, fz, hz);
+  near(ai.pitch, 2, 1e-6, "pitch held");
+  near(ai.bank, 0, 1e-6, "bank held");
+  // A coordinated 30 deg bank: the ball is centred, so the vanes see wings level and the indication starts to erect.
+  const bank = 30;
+  const apparent = apparentAttitude(0, 0, -G);
+  near(apparent.bank, 0, 1e-9, "coordinated: apparent bank is zero");
+  let turned = attitudeStep(null, 0, 0, bank, 0, 0, -G, hz);
+  const n = Math.round(AI_ERECTION_TAU * hz);
+  for (let i = 1; i <= n; i++) turned = attitudeStep(turned, i, 0, bank, 0, 0, -G, hz);
+  near(turned.bank, bank * Math.exp(-1), 0.05, "one erection time constant toward wings-level");
 });
 
 // ---- With the flight core ------------------------------------------------------------------------

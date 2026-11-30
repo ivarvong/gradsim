@@ -89,8 +89,11 @@ def check_readings(name, s, r, variation_east):
     # At 29.92 the altimeter reads the core's pressure altitude (the 1976 atmosphere referenced to mean sea level,
     # README "The Cessna 172P", Atmosphere): the panel's own barometric formula against the core's, a foot or so apart.
     assert abs(r["altitude"] - s["pressure_altitude"] / FT) < 2, (name, r["altitude"], s["pressure_altitude"] / FT)
-    assert abs((r["heading"] - (math.degrees(s["heading"]) - variation_east) + 180) % 360 - 180) < 0.05, (name, r["heading"])
-    assert abs(r["pitch"] - math.degrees(s["pitch"])) < 1e-6 and abs(r["bank"] - math.degrees(s["roll"])) < 1e-6, name
+    # The directional gyro is set to magnetic heading at the start of the flight and then drifts at earth rate
+    # (about 0.01 deg in the few seconds this approach runs). The horizon follows the aircraft except for
+    # pendulous-vane erection, a few tenths of a degree in that same time. test/instruments.test.mjs checks the laws.
+    assert abs((r["heading"] - (math.degrees(s["heading"]) - variation_east) + 180) % 360 - 180) < 0.3, (name, r["heading"])
+    assert abs(r["pitch"] - math.degrees(s["pitch"])) < 0.5 and abs(r["bank"] - math.degrees(s["roll"])) < 0.5, name
     assert abs(r["ball"]) < 2 and abs(r["turnRate"]) < 1, (name, r["ball"], r["turnRate"])
     assert abs(r["trim"] - s["trim"]) < 1e-9 and r["headingRef"] == "M", name
 

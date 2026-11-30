@@ -73,7 +73,7 @@ function paintCockpit() {
 addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLTextAreaElement) return;
   // Held keys repeat; switches must not toggle back and forth while held.
-  if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNU]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
+  if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNUK]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
   keys.add(e.code);
   if (sr71?.key(e.code, e.repeat)) { e.preventDefault(); return; }   // ?vehicle=sr71: its own switches
   if (e.code === "KeyR") reset();
@@ -104,6 +104,7 @@ addEventListener("keydown", (e) => {
     if (e.code === "KeyH") { cab.heat = cab.heat ? 0 : 1; paintCockpit(); }
     if (e.code === "KeyN") { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); }
     if (e.code === "KeyU") { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); }
+    if (e.code === "KeyK") panelCfg.cageDg = true;
   }
   if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
 });
@@ -707,6 +708,7 @@ function paint() {
   const t0 = performance.now();
   work.panel = 0; work.hud = 0;
   ({ readings, state: panelNow } = readPanel(s, panelNow ?? panelState(s), panelCfg, core.schema.tick_hz));
+  panelCfg.cageDg = false;
   // The HUD shares the instruments' canvas: last frame's HUD is cleared and the instruments under it redrawn first.
   ctx = panel.context();
   const pr = Math.min(3, devicePixelRatio || 1);
