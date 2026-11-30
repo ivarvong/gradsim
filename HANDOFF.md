@@ -1,6 +1,7 @@
 # Handoff: final state, 29 November 2026
 
 Where the project stands, what is verified, what is wrong, what was learned and what to do next.
+The interface pass of 30 November 2026 is section 12.
 `README.md` is the reference for how each part works; `docs/serving.md` covers hosting; the platform
 design is a separate document (see "Design").
 
@@ -99,6 +100,7 @@ Rendering and interface (most visible first):
    separate the picture from the best mobile sims.
 4. 3D cockpit panel is a flat surface with dials; few controls modelled.
 5. Device report overlay covers the top buttons. Tape numerals clip at tape ends; heading box overlaps a label.
+   The observer's own readout was rebuilt on 30 November 2026 (section 12); this item is the flight overlays.
 6. SR-71 readout is unstyled text; observer telephoto smears distant buildings; night city lights from the CONUS
    base are flat.
 7. Clouds: rims near the Sun improved, not confirmed on the phone; coarse inside the layer.
@@ -201,7 +203,9 @@ Process:
 1. Device report and benchmark screenshots from the iPhone on the final build; fix what they show.
 2. Exposure of mid-ground and trees; close-range ground detail; runway near field.
 3. Buildings and aircraft models that hold up (the largest remaining picture gap). Public data only.
-4. Interface polish (item 5), SR-71 display in the same system, cockpit panel with real controls.
+4. Interface polish that remains: the device-report overlay and the SR-71 readout (items 5 and 6), then a cockpit
+   panel with real controls. The observer HUD, the loading state and the ephemeris span were done on 30 November 2026
+   (section 12).
 5. C172: obtain the POH (TCDS done); settle take-off roll with measured data; tail-wake and rotary model for spins.
 6. Determinism check on Safari and ARM.
 7. Touch stick throw (decision), then sound and TypeScript (both deliberately deferred).
@@ -227,3 +231,40 @@ owner's to decide.
 ## 11. Elsewhere
 
 - Tape review: issues 31 to 37 and tracking issue 38 on `ivarvong/tape`.
+
+## 12. Interface, 30 November 2026
+
+The page paints a loading state in the first HTML, before any module runs: the name, the place, and a progress line
+for the bytes that are actually in flight (modules, physics on a flight, terrain, ephemeris, then buildings and
+imagery, which keep streaming after the first picture). An observer URL no longer downloads the aircraft. The flight
+page is `web/flight-page.js`; `index.html` only chooses. Buildings and the city objects wait until the first frame
+asks for them, so the sky and the terrain are not queued behind a 15 MB skyline.
+
+Measured on this machine with headless Chrome and SwiftShader (`--use-angle=swiftshader`), not on an iPhone. First
+paint is the loading state. The first WebGL frame is still the shader compile; that did not move much.
+
+| | First paint | `sim` ready | Two frames drawn |
+|---|---|---|---|
+| Desktop Manhattanhenge, before | 148 ms, a blank page with the flight buttons | 8.8 s | 11.0 s |
+| Desktop Manhattanhenge, after | 84 ms, the loading state (modules marked at 128 ms; first WebGL frame at 8.4 s) | 8.4 s | 10.6 s |
+| Phone 393×852, before | 52 ms, the same blank page | 9.1 s | 12.3 s |
+| Phone 393×852, after | 76 ms, the loading state (first WebGL frame at 11.1 s) | 11.1 s | 13.8 s |
+
+The phone's ready time moved the wrong way by about two seconds on a second run of the same machine; the compile
+dominates and the run-to-run spread is that large. What changed for a person is that those seconds are a designed
+screen, and the flight controls never appear on an observer URL.
+
+The baked DE440 is usable from 16 October 2026 00:00 UTC through 5 January 2028 00:00 UTC (one day inside the
+blocks). `sky.within` used to replay the same UTC time of day on a covered day and say nothing. It now clamps to the
+nearest endpoint, and so do the observer clock, its scrubber and the flight Time button. A URL whose `t` is outside
+that span shows the range and the instant on screen. `test/observer.test.mjs` locks both.
+
+The Sun disc at 2027-07-13T00:12:00Z in the 42nd Street view (apparent altitude 2.05°, azimuth 297.8°, 1.2° left of
+the street's 299°) is behind the canyon. With the buildings not drawn it is a white disc at both 00:12Z and 00:20Z.
+Refraction at 2° squashes it by about 2 arcmin. Left as it is.
+
+`./check.sh` passed on this machine with rustc 1.96.1 (the tree's own 1.83 could not compile `is_multiple_of`).
+`cockpit_check.py`, `budget_check.py` and `observer_check.py` passed. The rest of `./check.sh --browser`
+(the flight replay in a browser, the SR-71 page, the text-only package) was not re-run. A paused flight draws
+the frame that shows the pause and then stops, so a screenshot is not waiting on a renderer that never goes idle;
+dragging the view, or the gyro, keeps the frames coming.

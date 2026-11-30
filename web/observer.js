@@ -155,16 +155,23 @@ export const RATES = [-600, -60, -10, -1, 0, 1, 10, 60, 600];
  * The observer's clock: an instant that advances at `rate` from a real-time anchor. `live` follows the system clock.
  * `now(realMs)` gives the sim's UTC milliseconds. Pure: the caller passes real time.
  */
-export function createClock({ utcMs, rate = 1, live = false }, realMs) {
-  let anchorUtc = utcMs, anchorReal = realMs, r = rate, isLive = live;
-  const now = (real) => (isLive ? real : anchorUtc + (real - anchorReal) * r);
+export function createClock({ utcMs, rate = 1, live = false, from = -Infinity, to = Infinity }, realMs) {
+  const clamp = (ms) => Math.min(to, Math.max(from, ms));
+  let anchorUtc = clamp(utcMs), anchorReal = realMs, r = rate, isLive = live && utcMs >= from && utcMs <= to;
+  const now = (real) => clamp(isLive ? real : anchorUtc + (real - anchorReal) * r);
   return {
     now,
     rate: () => (isLive ? 1 : r),
     live: () => isLive,
+    /** The span the clock can represent, milliseconds (the ephemeris, when the page passes one). */
+    span: () => ({ from, to }),
     setRate(next, real) { anchorUtc = now(real); anchorReal = real; r = next; isLive = false; },
-    set(utc, real) { anchorUtc = utc; anchorReal = real; isLive = false; },
-    goLive(real) { isLive = true; anchorUtc = real; anchorReal = real; r = 1; },
+    set(utc, real) { anchorUtc = clamp(utc); anchorReal = real; isLive = false; },
+    /** Follow the system clock. False when that instant is outside the span: the clock stays at the nearest endpoint. */
+    goLive(real) {
+      if (real < from || real > to) { anchorUtc = clamp(real); anchorReal = real; r = 0; isLive = false; return false; }
+      isLive = true; anchorUtc = real; anchorReal = real; r = 1; return true;
+    },
   };
 }
 

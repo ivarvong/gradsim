@@ -146,6 +146,43 @@ test("the clock: rates forwards and backwards, set and live", () => {
   c.goLive(10); assert.equal(c.now(20), 20); assert.equal(c.rate(), 1);
 });
 
+test("an instant outside the ephemeris is the nearest covered endpoint, not the same clock time on another day", () => {
+  // One day inside the baked blocks: 16 Oct 2026 00:00 UTC through 5 Jan 2028 00:00 UTC.
+  assert.equal(sky.from.toISOString(), "2026-10-16T00:00:00.000Z");
+  assert.equal(sky.to.toISOString(), "2028-01-05T00:00:00.000Z");
+  const asked = new Date("2030-03-12T00:20:00Z");
+  assert.equal(sky.covers(asked), false);
+  assert.equal(sky.clamp(asked).toISOString(), sky.to.toISOString());
+  const shown = sky.at(asked, WTC.lat, WTC.lon, WTC.h);
+  assert.equal(shown.outside, true);
+  assert.equal(shown.used.toISOString(), sky.to.toISOString());
+  // 00:20 UTC on a day the file does cover is a different Sun. The old within() drew that and said nothing.
+  const sameClock = sky.at(new Date("2027-07-13T00:20:00Z"), WTC.lat, WTC.lon, WTC.h);
+  assert.equal(sameClock.outside, false);
+  assert.ok(Math.abs(shown.sun.altitude - sameClock.sun.altitude) > 1, `${shown.sun.altitude} vs ${sameClock.sun.altitude}`);
+  const early = new Date("2020-01-01T12:00:00Z");
+  assert.equal(sky.clamp(early).toISOString(), sky.from.toISOString());
+});
+
+test("the clock cannot represent an instant outside its span", () => {
+  const from = sky.from.getTime(), to = sky.to.getTime();
+  const c = createClock({ utcMs: Date.parse("2030-03-12T00:20:00Z"), rate: 60, from, to }, 0);
+  assert.equal(c.now(0), to);
+  c.setRate(600, 0);
+  assert.equal(c.now(10_000), to, "playing forward at the end stays on the end");
+  c.set(from - 1000, 0);
+  assert.equal(c.now(0), from);
+  c.setRate(-60, 0);
+  assert.equal(c.now(10_000), from, "playing backward at the start stays on the start");
+  assert.equal(c.goLive(Date.parse("2030-01-01T00:00:00Z")), false);
+  assert.equal(c.live(), false);
+  assert.equal(c.rate(), 0);
+  assert.equal(c.now(0), to);
+  const real = Date.parse("2027-06-01T12:00:00Z");
+  assert.equal(c.goLive(real), true);
+  assert.equal(c.now(real + 1000), real + 1000);
+});
+
 test("the observer's camera and the URL", () => {
   const out = { eye: new Float64Array(3), fwd: new Float64Array(3), right: new Float64Array(3), down: new Float64Array(3) };
   observerCamera([0, 0, -300], 90, 10, out);

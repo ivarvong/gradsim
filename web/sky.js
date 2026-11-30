@@ -18,14 +18,19 @@ export function createSky(blocks, info) {
   // Usable span, one day inside each end so light-time and time-scale offsets never reach past the data.
   const from = jdToMs(DE440.jdStart + info.first_block * DE440.blockDays) + DAY;
   const to = jdToMs(DE440.jdStart + (info.first_block + info.blocks) * DE440.blockDays) - DAY;
+  const clampMs = (ms) => Math.min(to, Math.max(from, ms));
   return {
     from: new Date(from), to: new Date(to),
-    /** `date` itself when the ephemeris covers it, otherwise the same UTC time of day on a covered day. */
-    within(date) {
-      const ms = date.getTime();
-      if (ms >= from && ms <= to) return date;
-      return new Date(from + ((((ms - from) % DAY) + DAY) % DAY));
-    },
+    /** True when `date` is inside the usable span (one day inside the baked blocks). */
+    covers(date) { const ms = date.getTime(); return ms >= from && ms <= to; },
+    /**
+     * `date` itself when the ephemeris covers it, otherwise the nearest endpoint of the usable span.
+     * An instant outside the span is not a different day with the same clock time: that used to be drawn
+     * without saying so, and the picture was a real sky for the wrong day.
+     */
+    clamp(date) { const ms = date.getTime(); return ms >= from && ms <= to ? date : new Date(clampMs(ms)); },
+    /** @deprecated use clamp. Kept so older callers still receive an instant the ephemeris can evaluate. */
+    within(date) { return this.clamp(date); },
     /**
      * Sun and Moon for an observer: lat and lon in degrees, height in metres above the ellipsoid.
      * Altitudes include refraction when the body is above the horizon. Angles in degrees.
@@ -34,12 +39,14 @@ export function createSky(blocks, info) {
      * but above a dipped sea horizon is refracted too (web/observer.js).
      */
     at(date, lat, lon, height, horizon = undefined) {
-      const p = position(source, { utcMs: this.within(date).getTime(), geo: { lat, lon, height }, ...(horizon === undefined ? {} : { horizon }) });
+      const used = this.clamp(date);
+      const p = position(source, { utcMs: used.getTime(), geo: { lat, lon, height }, ...(horizon === undefined ? {} : { horizon }) });
       const body = (b) => ({ azimuth: b.azimuth, altitude: b.apparentAltitude ?? b.altitude, trueAltitude: b.altitude, refracted: b.apparentAltitude !== null, distanceKm: b.distanceKm });
       return {
         sun: body(p.sun), moon: body(p.moon), sunRadius: p.sun.angularRadius, moonRadius: p.moon.angularRadius,
         illuminated: p.moon.phase.illuminatedFraction, phase: p.moon.phase.name,
         brightLimbFromVertical: p.moon.brightLimbAngleFromVertical,
+        used, outside: used.getTime() !== date.getTime(),
       };
     },
   };

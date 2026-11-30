@@ -87,8 +87,12 @@ export function skylineLayer(ctx) {
   const entry = manifest.skyline;
   const rings = [];
   let prog = null, loaded = !entry, pending = entry ? entry.files.length : 0;
-  if (entry) {
-    // The rings nearest the focus first: each is drawn as soon as it has arrived.
+  let started = false;
+  // The rings are fetched on the first draw, not while the renderer is still compiling: a skyline is about 15 MB and
+  // its parse would otherwise land on the main thread before the sky and the terrain had been shown.
+  function start() {
+    if (started || !entry) return;
+    started = true;
     entry.files.slice().sort((a, b) => a.ring - b.ring).reduce((chain, file) => chain.then(() => ctx.laterEntry(file).then((buf) => {
       rings.push(parseSkyline(buf)); pending--; if (pending === 0) loaded = true;
     })), Promise.resolve()).catch((err) => { console.warn("skyline: " + err); loaded = true; });
@@ -186,8 +190,9 @@ export function skylineLayer(ctx) {
     settled: () => loaded && stats.waiting === 0,
     inspect: () => ({ ...stats, meshes: meshes.size, gpuBytes: bytes, rings: rings.length }),
     /** Build what the last frame's view wants, for up to `ms` milliseconds, without drawing (checks and captures). */
-    pump(f, ms = 250) { if (rings.length && f) { if (!prog) prog = program(gl, VS, FS); select(f, ms); } },
+    pump(f, ms = 250) { start(); if (rings.length && f) { if (!prog) prog = program(gl, VS, FS); select(f, ms); } },
     draw(f) {
+      start();
       if (!rings.length) return;
       if (!prog) prog = program(gl, VS, FS);
       const { draws, t0 } = select(f, BUILD_MS);
