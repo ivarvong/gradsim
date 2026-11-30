@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { localFrame, parseTile, runwayEnd } from "../web/world.js";
 import { parseRunway, runwayMarkings } from "../web/aids.js";
-import { parseAirport, sceneXZ, latLonOf, pavementField, wheelCells, groundMesh, measureGap, runwayPaint, taxiwayLines, inside, signedDistance, fieldGrid, subdivisions } from "../web/airport.js";
+import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, groundMesh, measureGap, runwayPaint, taxiwayLines, inside, signedDistance, fieldGrid, subdivisions, PAVEMENT_FIELD, FIELD_MAX_TEXELS } from "../web/airport.js";
 
 const dir = new URL("../web/world/", import.meta.url);
 const world = JSON.parse(readFileSync(new URL("world.json", dir), "utf8"));
@@ -90,4 +90,36 @@ test("taxiway lines: one centreline per derived line, and four lines per runway 
   assert.ok(model.holds.length >= 10, `${model.holds.length} holding positions`);
   // Holding positions are 25 to 100 m from their runway's centreline (AC 150/5300-13B: 250 ft for C and D).
   for (const h of model.holds) assert.ok(h.fromCentreline > 25 && h.fromCentreline < 100, JSON.stringify(h));
+});
+
+test("a pavement field fits in the texture limit: two outlines 30 km apart do not allocate the ground between them", () => {
+  const west = [[[0, 0], [80, 0], [80, 30], [0, 30]]];
+  const east = [[[30000, 0], [30080, 0], [30080, 30], [30000, 30]]];
+  const a = pavementField([west]), b = pavementField([east]);
+  assert.equal(a.grid.texel, 1);
+  assert.equal(b.grid.texel, 1);
+  assert.ok(a.bytes.length < 200 * 200 && b.bytes.length < 200 * 200, `${a.bytes.length} ${b.bytes.length}`);
+  const capped = pavementField([west, east], PAVEMENT_FIELD, 128);
+  assert.ok(capped.grid.texel > 1, capped.grid.texel);
+  assert.ok(capped.grid.w <= 128 && capped.grid.h <= 128, `${capped.grid.w}x${capped.grid.h}`);
+  assert.ok(capped.bytes.length <= 128 * 128);
+});
+
+test("New York's three airports are three pavement fields, each at 1 m and together under 32 MB", () => {
+  const nyc = JSON.parse(readFileSync(new URL("nyc/world.json", dir), "utf8"));
+  const end = nyc.airports[0].runways[0].ends[0];
+  const nycFrame = localFrame(end.lat, end.lon, 0);
+  const groups = runwayGroups(nyc.airports, nycFrame);
+  assert.deepEqual(groups.map((g) => g.length), nyc.airports.map((a) => a.runways.length));
+  const fields = groups.map((g) => pavementField(g));
+  let bytes = 0;
+  for (const f of fields) {
+    bytes += f.bytes.length;
+    assert.equal(f.grid.texel, 1, f.grid.texel);
+    assert.ok(f.grid.w <= FIELD_MAX_TEXELS && f.grid.h <= FIELD_MAX_TEXELS, `${f.grid.w}x${f.grid.h}`);
+  }
+  assert.ok(bytes < 32 * 1048576, bytes);
+  // One grid over every runway is the empty city between JFK, LGA and TEB: the allocation that killed the phone.
+  const union = fieldGrid(groups.flat(2), 1, PAVEMENT_FIELD.margin);
+  assert.ok(union.w * union.h > 100_000_000, `${union.w}x${union.h} = ${union.w * union.h}`);
 });

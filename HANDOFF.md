@@ -85,6 +85,11 @@ highp/mediump/lowp all 23-bit, 236 photo tiles resident of 256 wanted, 338.6 MB 
 NOT measured: the final build on the iPhone (frame times, governor rung, MSAA obtained, shader precision, whether
 runway banding is gone); bit-exactness of the physics on Safari or ARM (only x86-64 native vs Chromium WASM).
 
+Measured 30 November 2026, headless Chromium only, the Tudor City observer URL (bearing 299, fov 10, vis 150,
+2027-07-13T00:20Z; phone 393 x 852 at 3x): JS heap 913 MB before the airport-field split and 159 MB after (medium),
+231 MB at `quality=low`. The retained object was one pavement field of 26,778 x 26,277 texels (671 MB). After the
+split, JFK, LGA and TEB are three fields, 28.4 MB. See README, "Airport pavement".
+
 ## 6. Known problems
 
 Rendering and interface (most visible first):
@@ -150,6 +155,15 @@ Process:
     brightness spread seen in item 17 was the single probe pixel on a steep gradient (3.6x within 10 px) at a
     run-dependent approach end, not renderer non-determinism. Land cover from the pose: 27499 pixels (> 5000).
     Full gate green twice in a row on this commit (2026-11-30).
+20. Fixed 2026-11-30: iOS Safari killed the Manhattanhenge observer URL and reloaded it ("A problem repeatedly
+    occurred"); desktop Chromium rendered it and once died with "Aw, Snap! Error code 9". The narrow field and
+    `vis=150` do not select the geometry. `pavementField` rasterised every NASR runway in the region onto one grid.
+    New York's airports are JFK, LGA and TEB, about 26 km across: 26,778 x 26,277 texels, a Float32 of 2.8 GB while
+    the bytes were encoded and 671 MB retained, on every tier including `quality=low`. The skyline of that camera is
+    28 cells and 6.4 MB. A field is now one airport, and it cannot exceed the texture limit (`FIELD_MAX_TEXELS`, or
+    the device's `MAX_TEXTURE_SIZE` when smaller). Measured after the split: three fields, 28.4 MB; JS heap 159 MB
+    (phone, medium) and 231 MB (`quality=low`). `test/airport.test.mjs` holds the bound. Not run on an iPhone.
+    Not deployed.
 
 ## 7. What was learned
 

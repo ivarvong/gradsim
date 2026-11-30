@@ -1018,8 +1018,10 @@ GPU memory, New York (exact from formats; the phone's medium tier): the scene's 
 city meshes at most 32 MB (measured 22-28 MB); far field 8.6 MB (194,400 vertices x 32 bytes + indices); city heights
 R16F 1681 x 1681 = 5.7 MB; terrain mesh and its textures about 15 MB (137,899 vertices x 44 bytes, indices, cover,
 normals, shadows at 841 x 841); the Moon's map with mips 2.8 MB; water masks 2.8 MB; night lights 18.1 MB (247,104 points x 40 bytes on 11,515 km of real streets, 227,508 reflections x 36 bytes); bloom chain and sky tables about 5 MB. No trees,
-lidar objects, fine terrain or airport ground. In all about 199 MB on the phone's medium tier with the city at its cap (about 190 MB at the views measured),
-against Westchester's medium tier near 200 MB.
+lidar objects or fine terrain. In all about 199 MB on the phone's medium tier with the city at its cap (about 190 MB at the views measured),
+against Westchester's medium tier near 200 MB, before the airport fields below.
+
+**Airport pavement (30 November 2026).** The manifest's airports are JFK, LGA and TEB, as NASR runway rectangles (no airport-mapping product). Each airport is one signed-distance field at 1 m (`web/airport.js` `pavementField`). A field is at most `FIELD_MAX_TEXELS` (8192) on a side, or the device's `MAX_TEXTURE_SIZE` when that is smaller: the texel grows until the grid fits, so a field that cannot be a texture is not built. Measured from the runway ends: JFK 5,355 x 4,093 (20.9 MB), LGA 2,394 x 1,912 (4.4 MB), TEB 1,482 x 2,215 (3.1 MB), **28.4 MB** of R8. On the running page `sim.inspect("terrain").airportGround` reports the same three grids (5,356 x 4,092, 2,393 x 1,915, 1,479 x 2,216) and `gpuBytes` 45.0 MB, which adds the wheel meshes, the paint atlas and the 512² micro texture. One grid over all three runways is the empty ground between them: 26,778 x 26,277 texels (`test/airport.test.mjs` asserts that product is over 100 million). Encoding it allocated a Float32 of 2.8 GB and retained 671 MB of bytes, which the page then uploaded. Headless Chromium, the Tudor City URL (`lat=40.7490&lon=-73.9702&h=12&ref=ground&bearing=299&el=0.8&fov=10&t=2027-07-13T00:20:00Z&vis=150`), phone viewport 393 x 852 at 3x, iPhone Safari user agent, sampled about 2 s after `sim.observer` existed and before any skyline mesh was uploaded: JS heap (`performance.memory.usedJSHeapSize`) **913 MB before** the split and **159 MB after** on the medium tier, **231 MB** with `quality=low` (the fields do not depend on the tier). The skyline of that camera is 28 cells and 6.4 MB, under the 32 MB cap. `vis` changes the haze tables only; the far plane stays 170 km. Chrome's process RSS on this machine went from 2.3 GB to 1.6 GB. The iPhone was not run; 913 MB of heap plus a 671 MB texture is over a WebContent jetsam limit, and 159 MB plus 28 MB of fields is not. Desktop Chromium at 1280 x 800 rendered the same scene and once died with "Aw, Snap! Error code 9" during the old allocation. Buildings still stream: at `quality=low` this view wants 40 imagery tiles, 136 on medium, 232 on high, a few uploads a frame.
 
 **Downloads.** Before the first frame (binary): `world.json` 46 KB, `regions.json` 4 KB, terrain 1.41 MB, water, roads
 and land cover 0.35 MB, ephemeris 0.11 MB: **1.93 MB**. The first usable moonrise frame adds the far field (0.59 MB),
@@ -1035,6 +1037,9 @@ published (`bake/pack_text.py` wraps binaries in base64 JSON): first frame 2.56 
   November and 23 December), Meeus example 53.a and the IAU frame against it, the clock, the URL and presets.
 - `test/skyline.test.mjs` (node, in the gate): the rings decode, tallest-first prefixes, meshes, the eye's tower hidden,
   landmarks against published coordinates and heights, the far field's Sound at sea level, the city heights.
+- `test/airport.test.mjs` (node, in the gate): the HPN pavement, wheel mesh and paint as before, and New York's three
+  airports as three fields at 1 m whose bytes stay under 32 MB. The union of those runways at 1 m is over 100 million
+  texels; a field is not allowed to allocate it.
 - `observer_check.py` (in `check.sh --browser`): the drawn Moon's centre against the ephemeris in each region, the menu,
   and back to the flight page.
 - `bake/verify.py`: every region's products as hashed; New York's water near sea level, the Sound in the far field, One
@@ -1087,7 +1092,9 @@ lidar has the top (Empire State mast, One Court Square, Whitestone) and miss by 
 
 ### Known limits of observer mode and the New York region
 
-- **Device frame rates and memory are unverified** (SwiftShader only, about a second a frame here).
+- **Device frame rates are unverified** (SwiftShader only, about a second a frame here). The JS heap of the Tudor City
+  observer URL was measured in headless Chromium on 30 November 2026 (159 MB on the phone's medium tier after the
+  airport fields were split; see above). An iPhone has not run this build.
 - **The data are of 2013-14**: nothing built since stands in the city (see above). The skyline the owner saw on 24 November
   2026 has more towers than this one, especially in Long Island City, Brooklyn and Hudson Yards.
 - **Haze is a parameter, not that evening's weather**: the moonrise presets use 150 km (CHOSEN), the default 60 km. At 60
