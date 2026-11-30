@@ -18,25 +18,68 @@ import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
 
 const RAD = Math.PI / 180;
+const ICON = {
+  back: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5 8 12l6.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  fwd: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5 16 12l-6.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.8v12.4L18.2 12 8 5.8z" fill="currentColor"/></svg>`,
+  menu: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
+};
 const STYLE = `
-  #obsTop { position: fixed; left: calc(env(safe-area-inset-left, 0px) + 8px); top: calc(env(safe-area-inset-top, 0px) + 8px);
-    right: calc(env(safe-area-inset-right, 0px) + 8px); pointer-events: none; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
-  #obsTop div { background: var(--surface); border-radius: 6px; padding: 2px 8px; font: 600 12px/1.35 var(--font); white-space: pre; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-  #obsBar { position: fixed; left: calc(env(safe-area-inset-left, 0px) + 8px); right: calc(env(safe-area-inset-right, 0px) + 8px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); display: flex; flex-direction: column; gap: 8px; }
-  #obsBar .row { display: flex; gap: 8px; } #obsBar .row button { flex: 1 1 0; }
-  #obsScrub { width: 100%; height: 36px; accent-color: var(--cyan); touch-action: none; }
-  #obsMenu { position: fixed; display: none; flex-direction: column; gap: 8px; overflow-y: auto; touch-action: pan-y;
-    top: calc(env(safe-area-inset-top, 0px) + 8px); bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); left: 50%; transform: translateX(-50%);
-    width: min(420px, calc(100% - 16px)); max-height: max-content; box-sizing: border-box; padding: 16px; background: var(--surface-strong); z-index: 10;
-    border: 1px solid var(--hair); border-radius: 16px; -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
-  #obsMenu.open { display: flex; } #obsMenu .row { display: flex; gap: 6px; } #obsMenu .row > button { flex: 1 1 0; }
+  #obsTop { position: fixed; z-index: 5; pointer-events: none; display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+    left: calc(env(safe-area-inset-left, 0px) + 12px); top: calc(env(safe-area-inset-top, 0px) + 12px);
+    width: min(320px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 24px)); }
+  #obsRead, #obsFps, #obsBar, #obsNotice { background: var(--surface); border: 1px solid var(--hair); border-radius: var(--radius);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .28); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4); }
+  #obsRead { padding: 12px 14px 11px; width: 100%; box-sizing: border-box; }
+  #obsPlace { font: 600 11px/1 var(--font); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  #obsClock { margin-top: 4px; font: 600 32px/1 var(--font); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  #obsSub { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 5px; font: 600 12px/1.3 var(--font); font-variant-numeric: tabular-nums; color: var(--dim); }
+  #obsBodies { margin-top: 11px; display: grid; gap: 4px; font: 600 13px/1.25 var(--font); font-variant-numeric: tabular-nums; }
+  #obsBodies div { display: grid; grid-template-columns: 44px 1fr; column-gap: 8px; align-items: baseline; }
+  #obsBodies .k { color: var(--dim); font: 600 11px/1 var(--font); letter-spacing: .06em; text-transform: uppercase; }
+  #obsStream { margin-top: 8px; font: 500 11px/1.3 var(--font); color: var(--dim); }
+  #obsFps { padding: 8px 10px; font: 500 11px/1.35 var(--mono); white-space: pre-wrap; color: var(--dim); }
+  #obsBar { position: fixed; z-index: 5; left: calc(env(safe-area-inset-left, 0px) + 12px); right: calc(env(safe-area-inset-right, 0px) + 12px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); display: flex; flex-direction: column; gap: 2px; padding: 4px 10px 10px; }
+  #obsBar .row { display: flex; gap: 6px; }
+  #obsBar .row button { flex: 1 1 0; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  #obsBar svg { width: 22px; height: 22px; display: block; }
+  #obsScrub { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; margin: 0; background: transparent; cursor: pointer; touch-action: none; }
+  #obsScrub:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  #obsScrub::-webkit-slider-runnable-track { height: 3px; border-radius: 999px; background: rgba(255, 255, 255, .35); }
+  #obsScrub::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; margin-top: -9.5px; border-radius: 50%; background: #f4f6f8; box-shadow: 0 1px 4px rgba(0, 0, 0, .45); }
+  #obsScrub::-moz-range-track { height: 3px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .35); }
+  #obsScrub::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: #f4f6f8; }
+  #obsNotice { position: fixed; z-index: 6; left: calc(env(safe-area-inset-left, 0px) + 12px); right: calc(env(safe-area-inset-right, 0px) + 12px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 148px); width: min(440px, calc(100vw - 24px)); padding: 14px 16px 12px; box-sizing: border-box; }
+  #obsNotice h2 { margin: 0 0 6px; font: 600 15px/1.3 var(--font); letter-spacing: 0; text-transform: none; color: var(--ink); }
+  #obsNotice p { margin: 0; font: 500 13px/1.45 var(--font); color: var(--dim); }
+  #obsNotice .row { display: flex; justify-content: flex-end; margin-top: 12px; }
+  #obsNotice .row button { flex: 0 0 auto; min-width: 72px; }
+  #obsMenu { position: fixed; display: none; flex-direction: column; gap: 8px; overflow-y: auto; touch-action: pan-y; z-index: 12;
+    top: calc(env(safe-area-inset-top, 0px) + 12px); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); left: 50%; transform: translateX(-50%);
+    width: min(440px, calc(100% - 24px)); max-height: none;
+    box-sizing: border-box; padding: 16px; background: var(--surface-strong); border: 1px solid var(--hair); border-radius: 16px;
+    -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+  #obsMenu.open { display: flex; max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px); }
+  #obsBar[hidden] { display: none !important; }
+  #obsMenu .row { display: flex; gap: 6px; align-items: center; } #obsMenu .row > button { flex: 1 1 0; }
+  #obsMenu h1 { font: 600 22px/1.2 var(--font); margin: 0; letter-spacing: -.02em; }
   #obsMenu h2 { font: 700 11px/1 var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 8px 0 0; }
   #obsMenu label { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; }
   #obsKeys { opacity: .7; font-size: 11px; } @media (pointer: coarse) { #obsKeys { display: none; } }
+  @media (max-height: 500px) {
+    #obsClock { font-size: 22px; } #obsBodies { margin-top: 6px; }
+    #obsNotice { top: calc(env(safe-area-inset-top, 0px) + 12px); bottom: auto; left: auto; width: min(340px, 48vw); }
+  }
+  @media (prefers-contrast: more) {
+    #obsScrub::-webkit-slider-runnable-track, #obsScrub::-moz-range-track { background: #fff; height: 4px; }
+    #obsPlace, #obsSub, #obsBodies .k, #obsNotice p { color: var(--ink); }
+  }
 `;
 
 export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
+  window.gradsimBoot?.mark("modules");
   const $ = (id) => document.getElementById(id);
   const fetchJson = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.json(); };
   const bytes = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.arrayBuffer(); };
@@ -46,7 +89,11 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
   const region = regionOf(regions, want.place);
   if (!supports(region, "observe")) throw new Error(`region ${region.id} has no observer mode`);
   const base = regionBase("world/", region);
-  const world = await loadWorld(base, bytes, fetchJson);
+  window.gradsimBoot?.working("terrain");
+  window.gradsimBoot?.working("ephemeris");
+  const world = await loadWorld(base, bytes, fetchJson, (kind, phase) => {
+    if (phase === "done" && (kind === "terrain" || kind === "ephemeris")) window.gradsimBoot?.mark(kind);
+  });
   const tile = world.tile;
   // The eye: the URL's or preset's place, else the region's focus; heights above the ellipsoid, sea level or ground.
   let lat = want.lat ?? region.focus.lat, lon = want.lon ?? region.focus.lon;
@@ -70,6 +117,9 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
   // A clear sky by default: the clouds are procedural (not weather) and would hide the event being watched.
   if (params.get("clouds") !== "1") renderer.setLayer("clouds", false);
   const sky = createSky(world.ephemerisBytes, world.manifest.ephemeris);
+  window.gradsimBoot?.working("buildings");
+  window.gradsimBoot?.working("imagery");
+  window.gradsimBoot?.watch(() => renderer.unsettled());
   let eyeNed = renderer.frame.toNed(lat, lon, hEll);
   /** Move the eye (checks and screenshots: a descent, a tour of the continent): heights as the URL's `ref`. */
   const placeEye = (p) => {
@@ -81,25 +131,60 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
 
   // ---- State: view and clock ----
   const view = { bearing: want.bearing, elevation: want.elevation, fov: want.fov };
-  const startMs = want.utcMs ?? Date.now();
-  const clock = createClock({ utcMs: startMs, rate: want.rate, live: want.live }, Date.now());
+  // The URL's instant, then the nearest one the baked ephemeris can represent. The clock is built on the second, so
+  // the scrubber cannot be moved back to a day the file does not contain.
+  const rawMs = want.utcMs ?? Date.now();
+  const spanFrom = sky.from.getTime(), spanTo = sky.to.getTime();
+  const startMs = Math.min(spanTo, Math.max(spanFrom, rawMs));
+  const outside = startMs !== rawMs;
+  const clock = createClock({ utcMs: startMs, rate: want.rate, live: want.live && !outside, from: spanFrom, to: spanTo }, Date.now());
   let paused = false, pausedAt = null;
   const nowMs = () => (paused ? pausedAt : clock.now(Date.now()));
   const setRate = (r) => { if (paused) { paused = false; clock.set(pausedAt, Date.now()); } clock.setRate(r, Date.now()); ui(); };
   const setPaused = (on) => { if (on && !paused) { pausedAt = clock.now(Date.now()); paused = true; } else if (!on && paused) { clock.set(pausedAt, Date.now()); paused = false; } ui(); };
-  const setTime = (ms) => { if (paused) pausedAt = ms; else clock.set(ms, Date.now()); renderer.jumped(); };
+  const setTime = (ms) => { ms = Math.min(spanTo, Math.max(spanFrom, ms)); if (paused) pausedAt = ms; else clock.set(ms, Date.now()); renderer.jumped(); };
 
   // ---- DOM: hide the flight controls, add ours ----
   for (const id of ["quick", "topright", "thumbs", "trims", "menu", "inst", "systems", "brief"]) { const el = $(id); if (el) el.style.display = "none"; }
   document.title = "Observer: " + region.name;
   const style = document.createElement("style"); style.textContent = STYLE; document.head.append(style);
-  const top = document.createElement("div"); top.id = "obsTop"; document.body.append(top);
-  const lines = [0, 1, 2, 3, 4].map(() => { const d = document.createElement("div"); top.append(d); return d; });
+  const top = document.createElement("div"); top.id = "obsTop";
+  top.innerHTML = `<div id="obsRead"><div id="obsPlace"></div><div id="obsClock"></div><div id="obsSub"><span id="obsZone"></span><span id="obsWhen"></span></div><div id="obsBodies"><div><span class="k">Sun</span><span id="obsSun"></span></div><div><span class="k">Moon</span><span id="obsMoon"></span></div><div><span class="k">Look</span><span id="obsLook"></span></div></div><div id="obsStream" hidden></div></div><div id="obsFps" hidden></div>`;
+  const placeName = { nyc: "New York", hpn: "Westchester", kbab: "Beale", conus: "Continental US" };
+  top.querySelector("#obsPlace").textContent = placeName[region.id] || region.name;
+  document.body.append(top);
   const bar = document.createElement("div"); bar.id = "obsBar";
-  bar.innerHTML = `<input id="obsScrub" type="range" min="-10800" max="10800" step="1" value="0" aria-label="Time: three hours either side of the start">
-    <div class="row"><button id="obsSlower" aria-label="Slower, or backwards">&laquo;</button><button id="obsRate" aria-label="Pause or run">1x</button>
-    <button id="obsFaster" aria-label="Faster">&raquo;</button><button id="obsNow" aria-label="Now, in real time">Now</button><button id="obsMenuBtn">Menu</button></div>`;
+  bar.innerHTML = `<input id="obsScrub" type="range" min="-10800" max="10800" step="1" value="0" aria-label="Time, within three hours and within the ephemeris">
+    <div class="row"><button id="obsSlower" aria-label="Slower, or backwards">${ICON.back}</button><button id="obsRate" aria-label="Pause or run">1×</button>
+    <button id="obsFaster" aria-label="Faster">${ICON.fwd}</button><button id="obsNow" aria-label="Now, in real time">Now</button>
+    <button id="obsMenuBtn" aria-label="Menu">${ICON.menu}</button></div>`;
   document.body.append(bar);
+  const scrubLimit = (ms) => Math.round((ms - startMs) / 1000);
+  $("obsScrub").min = String(Math.max(-10800, scrubLimit(spanFrom)));
+  $("obsScrub").max = String(Math.min(10800, scrubLimit(spanTo)));
+  const notice = document.createElement("div");
+  notice.id = "obsNotice"; notice.hidden = true; notice.setAttribute("role", "status");
+  const noticeTitle = document.createElement("h2"), noticeBody = document.createElement("p");
+  const noticeRow = document.createElement("div"); noticeRow.className = "row";
+  const noticeOk = document.createElement("button");
+  noticeOk.type = "button"; noticeOk.className = "primary"; noticeOk.textContent = "OK";
+  noticeOk.addEventListener("click", () => { notice.hidden = true; });
+  noticeRow.append(noticeOk); notice.append(noticeTitle, noticeBody, noticeRow);
+  document.body.append(notice);
+  const civil = (ms) => {
+    const d = new Date(ms), p = (n) => String(n).padStart(2, "0");
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return d.getUTCDate() + " " + months[d.getUTCMonth()] + " " + d.getUTCFullYear() + ", " + p(d.getUTCHours()) + ":" + p(d.getUTCMinutes()) + " UTC";
+  };
+  const showNotice = (askedMs, shownMs, because) => {
+    noticeTitle.textContent = "Outside the ephemeris";
+    const range = civil(spanFrom) + " through " + civil(spanTo);
+    noticeBody.textContent = because === "now"
+      ? "The present (" + civil(askedMs) + ") is outside the baked ephemeris (" + range + "). Showing " + civil(shownMs) + "."
+      : "This link asks for " + civil(askedMs) + ", outside the baked ephemeris (" + range + "). Showing " + civil(shownMs) + ".";
+    notice.hidden = false;
+  };
+  if (outside) showNotice(rawMs, startMs, "link");
   const menu = document.createElement("div"); menu.id = "obsMenu"; menu.setAttribute("role", "dialog");
   document.body.append(menu);
 
@@ -107,7 +192,11 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
   tap($("obsSlower"), () => setRate(RATES[Math.max(0, RATES.indexOf(nearestRate()) - 1)] || -1));
   tap($("obsFaster"), () => setRate(RATES[Math.min(RATES.length - 1, RATES.indexOf(nearestRate()) + 1)] || 1));
   tap($("obsRate"), () => setPaused(!paused));
-  tap($("obsNow"), () => { paused = false; clock.goLive(Date.now()); renderer.jumped(); ui(); });
+  tap($("obsNow"), () => {
+    const real = Date.now();
+    if (!clock.goLive(real)) { showNotice(real, clock.now(real), "now"); setPaused(true); return; }
+    paused = false; renderer.jumped(); ui();
+  });
   tap($("obsMenuBtn"), () => openMenu(!menu.classList.contains("open")));
   const nearestRate = () => RATES.reduce((a, b) => (Math.abs(b - clock.rate()) < Math.abs(a - clock.rate()) ? b : a));
   const scrub = $("obsScrub");
@@ -125,7 +214,11 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     const h = (t) => { const e = document.createElement("h2"); e.textContent = t; return e; };
     const row = (...els) => { const r = document.createElement("div"); r.className = "row"; r.append(...els); return r; };
     const btn = (t, f, on = false) => { const b = document.createElement("button"); b.textContent = t; b.classList.toggle("on", on); tap(b, f); return b; };
-    const items = [row(btn("Close", () => openMenu(false)))];
+    const head = document.createElement("div"); head.className = "row";
+    const title = document.createElement("h1"); title.textContent = "Menu"; title.style.flex = "1";
+    const done = btn("Done", () => openMenu(false)); done.className = "primary"; done.style.flex = "0 0 96px";
+    head.append(title, done);
+    const items = [head];
     items.push(h("Scenes"));
     for (const p of presets) items.push(row(btn(p.name, () => { location.search = presetUrl(p); }, p.id === want.preset)));
     items.push(h("Places"));
@@ -155,7 +248,7 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     items.push(keys);
     menu.replaceChildren(...items);
   }
-  const openMenu = (open) => { if (open) buildMenu(); menu.classList.toggle("open", open); };
+  const openMenu = (open) => { if (open) buildMenu(); menu.classList.toggle("open", open); bar.hidden = !!open; };
 
   // ---- Input: drag to look, pinch or wheel to zoom ----
   const pointers = new Map();
@@ -223,24 +316,36 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
   }
   resize();
   addEventListener("resize", resize);
-  const fmt = (x, d = 2) => (x >= 0 ? " " : "") + x.toFixed(d);
+  const num = (x, d) => x.toFixed(d) + "°";
   function ui() {
-    $("obsRate").textContent = paused ? "Paused" : clock.live() ? "Live" : `${clock.rate()}x`;
-    $("obsRate").classList.toggle("on", paused);
+    const b = $("obsRate");
+    if (paused) { b.innerHTML = ICON.play; b.setAttribute("aria-label", "Paused"); }
+    else { const text = clock.live() ? "Live" : clock.rate() + "×"; b.textContent = text; b.setAttribute("aria-label", text); }
+    b.classList.toggle("on", paused);
   }
   function readout(ms, s) {
     const c = clockText(ms, region.tz);
-    lines[0].textContent = `${c.local}   ${c.utc}`;
-    lines[1].textContent = `Look ${view.bearing.toFixed(1)}° el ${fmt(view.elevation, 2)}°  fov ${view.fov.toFixed(view.fov < 10 ? 2 : 1)}°  ${paused ? "paused" : clock.live() ? "live" : clock.rate() + "x"}  vis ${renderer.visibility()} km`;
-    lines[2].textContent = `Sun  az ${s.sun.azimuth.toFixed(2)}° alt ${fmt(s.sun.altitude)}° (true ${fmt(s.sun.trueAltitude)})`;
-    lines[3].textContent = `Moon az ${s.moon.azimuth.toFixed(2)}° alt ${fmt(s.moon.altitude)}° (true ${fmt(s.moon.trueAltitude)})  ${(s.illuminated * 100).toFixed(1)}% lit`;
+    const parsed = c.local.match(/^(.*),\s*(\d{2}:\d{2}:\d{2})\s+(\S+)$/);
+    const year = new Date(ms).toLocaleString("en-US", { timeZone: region.tz, year: "numeric" });
+    $("obsClock").textContent = parsed ? parsed[2] : c.local;
+    $("obsZone").textContent = parsed ? parsed[3] : "";
+    $("obsWhen").textContent = (parsed ? parsed[1] + ", " + year + "  ·  " : "") + c.utc.replace("Z", " UTC");
+    $("obsSun").textContent = num(s.sun.azimuth, 1) + " az  ·  " + num(s.sun.altitude, Math.abs(s.sun.altitude) < 5 ? 2 : 1) + " el";
+    $("obsMoon").textContent = num(s.moon.azimuth, 0) + " az  ·  " + num(s.moon.altitude, 0) + " el  ·  " + (s.illuminated * 100).toFixed(0) + "%";
+    $("obsLook").textContent = num(view.bearing, 1) + "  ·  " + num(view.elevation, 1) + "  ·  " + num(view.fov, view.fov < 10 ? 2 : 1) + "  ·  " + renderer.visibility() + " km";
+    const pending = renderer.unsettled();
+    const streamName = { imagery: "photographs", globe: "horizon", clouds: "clouds", skyline: "buildings", objects: "buildings", horizon: "horizon", night: "lights", sky: "sky" };
+    const words = [...new Set(pending.map((id) => streamName[id] || id))];
+    $("obsStream").hidden = words.length === 0;
+    if (words.length) $("obsStream").textContent = "Still streaming " + words.join(", ");
+    const fps = $("obsFps");
     if (fpsOn) {
       const t = frameClock.stats(), sc = renderer.sceneSize();
-      lines[4].style.display = "";
-      const c = renderer.counters(), cache = c.cache;
-      lines[4].textContent = `${renderer.tier()}  frame ${t.median.toFixed(1)} ms  p95 ${t.p95.toFixed(1)}  p99 ${t.p99.toFixed(1)}  scene ${sc.size ? sc.size.join("x") : "-"}  governor ${governor ? governor.label() : "off"}\n`
-        + `stream ${c.inFlight ?? 0} in flight  ${c.decoded ?? 0} decoded  ${c.uploaded ?? 0} up  ` + (cache ? `cache t${cache.terrain} c${cache.color} n${cache.night}  ` : "") + `worst up ${(c.worstUploadMs ?? 0).toFixed(1)} ms`;
-    } else lines[4].style.display = "none";
+      fps.hidden = false;
+      const counts = renderer.counters(), cache = counts.cache;
+      fps.textContent = `${renderer.tier()}  frame ${t.median.toFixed(1)} ms  p95 ${t.p95.toFixed(1)}  p99 ${t.p99.toFixed(1)}  scene ${sc.size ? sc.size.join("x") : "-"}  governor ${governor ? governor.label() : "off"}\n`
+        + `stream ${counts.inFlight ?? 0} in flight  ${counts.decoded ?? 0} decoded  ${counts.uploaded ?? 0} up  ` + (cache ? `cache t${cache.terrain} c${cache.color} n${cache.night}  ` : "") + `worst up ${(counts.worstUploadMs ?? 0).toFixed(1)} ms`;
+    } else fps.hidden = true;
   }
   let lastReadout = 0;
   function paint(force = false) {
@@ -255,11 +360,16 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     const real = performance.now();
     if (force || real - lastReadout > 120) {
       readout(ms, s); lastReadout = real;
-      if (document.activeElement !== scrub) scrub.value = String(Math.max(-10800, Math.min(10800, Math.round((ms - startMs) / 1000))));
+      if (document.activeElement !== scrub) scrub.value = String(Math.max(Number(scrub.min), Math.min(Number(scrub.max), Math.round((ms - startMs) / 1000))));
     }
   }
+  let bootedFrame = false;
   function frame(now) {
     frameClock.tick(now); profile.tick(now);
+    if (!paused && !clock.live() && clock.rate() !== 0) {
+      const t = clock.now(Date.now());
+      if (t <= spanFrom || t >= spanTo) { clock.setRate(0, Date.now()); setPaused(true); }
+    }
     if (governor && ++govFrames % 30 === 0) {
       const step = governor.update(now, frameClock.stats());
       if (step !== govStep) { govStep = step; renderer.setTier(step.tier, step.scale ?? 1); }
@@ -267,12 +377,11 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     const turned = gyro.turn();
     if (turned) { view.bearing = gyroBase.bearing + turned.yaw * 180 / Math.PI; view.elevation = gyroBase.elevation + turned.pitch * 180 / Math.PI; clampView(); }
     paint();
+    if (!bootedFrame) { bootedFrame = true; window.gradsimBoot?.frame(); }
     if (fpsOn) profile.record({ ...renderer.timing() }, { tiles: 0, cells: 0 });
     requestAnimationFrame(frame);
   }
   ui();
-  showMsg(want.preset ? presets.find((p) => p.id === want.preset).name : region.name);
-  setTimeout(() => showMsg(""), 3500);
 
   // For automated checks and screenshots: the same objects the page draws with.
   const project = (dir) => {
@@ -320,6 +429,7 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     layers: () => renderer.layers(), layer: (id, on) => renderer.setLayer(id, on), inspect: (id) => renderer.inspect(id),
     tier: (name) => { if (name) { governor?.disable(); renderer.setTier(name); } return renderer.tier(); }, frameTimes: () => frameClock.stats(), fps: (on) => { fpsOn = on; },
     timing: () => renderer.timing(), menu: (open) => openMenu(open), device: () => device, unsettled: () => renderer.unsettled(),
+    ephemeris: () => ({ from: sky.from.toISOString(), to: sky.to.toISOString(), outside }),
     /** For the check that finds the drawn disc by difference (observer_check.py): draw without the Moon. */
     hideMoon: (on) => { moonHidden = !!on; },
   };

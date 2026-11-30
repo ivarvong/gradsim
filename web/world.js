@@ -127,7 +127,7 @@ export const SURROUNDINGS = ["water", "roads", "landcover"];
  * Binary files arrive as-is, or wrapped in base64 JSON when the manifest says the host cannot serve
  * binary. Either way the bytes must hash to what the manifest recorded at bake time.
  */
-export async function loadWorld(base, fetchBytes, fetchJson) {
+export async function loadWorld(base, fetchBytes, fetchJson, onProduct) {
   const manifest = await fetchJson(base + "world.json");
   const load = async (entry) => {
     let buffer;
@@ -141,7 +141,13 @@ export async function loadWorld(base, fetchBytes, fetchJson) {
     return buffer;
   };
   const extra = SURROUNDINGS.filter((kind) => manifest[kind]);
-  const [tileBytes, ephemerisBytes, ...more] = await Promise.all([load(manifest.terrain), load(manifest.ephemeris), ...extra.map((kind) => load(manifest[kind]))]);
+  const tracked = async (kind, entry) => {
+    onProduct?.(kind, "start");
+    const buffer = await load(entry);
+    onProduct?.(kind, "done");
+    return buffer;
+  };
+  const [tileBytes, ephemerisBytes, ...more] = await Promise.all([tracked("terrain", manifest.terrain), tracked("ephemeris", manifest.ephemeris), ...extra.map((kind) => tracked(kind, manifest[kind]))]);
   const surroundings = await parseSurroundings(Object.fromEntries(extra.map((kind, k) => [kind, more[k]])));
   // The airport's surfaces (bake/airport.py): a small JSON product, served as itself in either transport.
   let airportSurfaces = null;
