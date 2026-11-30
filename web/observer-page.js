@@ -16,6 +16,7 @@ import { frameTimes, frameProfile } from "./gfx/frametime.js";
 import { createGyro } from "./gyro.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
+import { buildUrl } from "./scene.js";
 
 const RAD = Math.PI / 180;
 const ICON = {
@@ -78,7 +79,7 @@ const STYLE = `
   }
 `;
 
-export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
+export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }) {
   window.gradsimBoot?.mark("modules");
   const $ = (id) => document.getElementById(id);
   const fetchJson = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.json(); };
@@ -140,9 +141,26 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
   const clock = createClock({ utcMs: startMs, rate: want.rate, live: want.live && !outside, from: spanFrom, to: spanTo }, Date.now());
   let paused = false, pausedAt = null;
   const nowMs = () => (paused ? pausedAt : clock.now(Date.now()));
-  const setRate = (r) => { if (paused) { paused = false; clock.set(pausedAt, Date.now()); } clock.setRate(r, Date.now()); ui(); };
-  const setPaused = (on) => { if (on && !paused) { pausedAt = clock.now(Date.now()); paused = true; } else if (!on && paused) { clock.set(pausedAt, Date.now()); paused = false; } ui(); };
-  const setTime = (ms) => { ms = Math.min(spanTo, Math.max(spanFrom, ms)); if (paused) pausedAt = ms; else clock.set(ms, Date.now()); renderer.jumped(); };
+  const setRate = (r) => { if (paused) { paused = false; clock.set(pausedAt, Date.now()); } clock.setRate(r, Date.now()); ui(); publish(); };
+  const setPaused = (on) => { if (on && !paused) { pausedAt = clock.now(Date.now()); paused = true; } else if (!on && paused) { clock.set(pausedAt, Date.now()); paused = false; } ui(); publish(); };
+  const setTime = (ms) => { ms = Math.min(spanTo, Math.max(spanFrom, ms)); if (paused) pausedAt = ms; else clock.set(ms, Date.now()); renderer.jumped(); publish(); };
+  const round = (n, d) => { const p = 10 ** d; return Math.round(n * p) / p; };
+  const stamp = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
+  function writeUrl() {
+    const live = clock.live() && !paused;
+    let ms = !edited && want.utcMs != null ? Math.round(want.utcMs / 1000) * 1000 : Math.round(nowMs() / 1000) * 1000;
+    ms = Math.min(sky.to.getTime(), Math.max(sky.from.getTime(), ms));
+    const url = buildUrl({
+      kind: "observe", place: region.id, preset: want.preset,
+      lat: round(lat, 5), lon: round(lon, 5), h: round(h0, 2), ref,
+      bearing: round(view.bearing, 2), el: round(view.elevation, 2), fov: round(view.fov, 2),
+      vis: visibility ?? null, time: live ? null : stamp(ms), rate: clock.rate(), live,
+      tools: scene?.tools ?? {},
+    });
+    if (location.search !== url) history.replaceState(null, "", url);
+  }
+  let pubTimer = 0, edited = false;
+  const publish = () => { edited = true; clearTimeout(pubTimer); pubTimer = setTimeout(writeUrl, 200); };
 
   // ---- DOM: hide the flight controls, add ours ----
   for (const id of ["quick", "topright", "thumbs", "trims", "menu", "inst", "systems", "brief"]) { const el = $(id); if (el) el.style.display = "none"; }
@@ -218,13 +236,17 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     const title = document.createElement("h1"); title.textContent = "Menu"; title.style.flex = "1";
     const done = btn("Done", () => openMenu(false)); done.className = "primary"; done.style.flex = "0 0 96px";
     head.append(title, done);
-    const items = [head];
+    const items = [head, row(btn("Copy link", async () => {
+      writeUrl();
+      try { await navigator.clipboard.writeText(location.href); showMsg?.("Link copied."); }
+      catch { showMsg?.(location.href); }
+    }), btn("All modes", () => { location.assign(location.pathname); }))];
     items.push(h("Scenes"));
     for (const p of presets) items.push(row(btn(p.name, () => { location.search = presetUrl(p); }, p.id === want.preset)));
     items.push(h("Places"));
     for (const r of regions.regions) {
       const b = [btn("Look from " + r.name, () => { location.search = `?place=${r.id}`; }, r.id === region.id)];
-      if (supports(r, "flight")) b.push(btn("Fly", () => { location.search = r.id === regions.default ? "" : `?place=${r.id}&mode=flight`; }));
+      if (supports(r, "flight")) b.push(btn("Fly", () => { location.search = r.id === regions.default ? "?mode=flight" : `?mode=flight&place=${r.id}`; }));
       items.push(row(...b));
     }
     items.push(h("Look"));
@@ -277,9 +299,9 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     if (pointers.size === 2 && pinch) { const [a, b] = [...pointers.values()]; view.fov = pinch.fov * pinch.d / Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1); }
     clampView();
   });
-  const up = (e) => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch = null; };
+  const up = (e) => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch = null; publish(); };
   touch.addEventListener("pointerup", up); touch.addEventListener("pointercancel", up);
-  addEventListener("wheel", (e) => { e.preventDefault(); view.fov *= Math.exp(e.deltaY * 0.0015); clampView(); }, { passive: false });
+  addEventListener("wheel", (e) => { if (e.target.closest("#obsMenu, #obsBar")) return; e.preventDefault(); view.fov *= Math.exp(e.deltaY * 0.0015); clampView(); publish(); }, { passive: false });
   addEventListener("keydown", (e) => {
     const k = view.fov / 10;
     if (e.code === "ArrowLeft") view.bearing -= k; if (e.code === "ArrowRight") view.bearing += k;
@@ -289,6 +311,7 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     if (e.code === "Space") setPaused(!paused); if (e.code === "KeyN") $("obsNow").click(); if (e.code === "KeyM") openMenu(!menu.classList.contains("open"));
     if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
     clampView();
+    publish();
   });
 
   // ---- The sky for the eye, with what observer mode adds (web/observer.js) ----
@@ -433,5 +456,6 @@ export async function runObserver({ params, sceneCanvas, touch, showMsg }) {
     /** For the check that finds the drawn disc by difference (observer_check.py): draw without the Moon. */
     hideMoon: (on) => { moonHidden = !!on; },
   };
+  writeUrl();
   requestAnimationFrame(frame);
 }

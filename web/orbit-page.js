@@ -1,0 +1,272 @@
+// Orbit mode. The page holds an explicit phase and asks the wasm sandbox to step.
+// phase: "live" the burn is whatever the controls say; "replay" the log is played back and the controls do not apply.
+// A frame takes `warp` steps of 1 s. The trail is a drawing of positions, not part of the fingerprint.
+
+import { loadOrbit, circularSpeed, hohmannThrust, ORBIT_RADIUS } from "./orbit-host.js";
+import { buildUrl } from "./scene.js";
+
+const VS = `#version 300 es
+layout(location=0) in vec3 a_pos;
+uniform mat4 u_mvp;
+uniform float u_size;
+void main() { gl_Position = u_mvp * vec4(a_pos, 1.0); gl_PointSize = u_size; }`;
+const FS = `#version 300 es
+precision highp float;
+uniform vec4 u_color;
+out vec4 o;
+void main() { o = u_color; }`;
+
+const STYLE = `
+  #orbHud, #orbBar { position: fixed; z-index: 6; display: flex; gap: 8px; align-items: center; }
+  #orbHud { left: calc(env(safe-area-inset-left, 0px) + 12px); right: calc(env(safe-area-inset-right, 0px) + 12px);
+    top: calc(env(safe-area-inset-top, 0px) + 12px); justify-content: space-between; pointer-events: none; }
+  #orbHud .read { background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; padding: 8px 12px;
+    -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3); pointer-events: auto;
+    font: 600 13px/1.35 var(--font); font-variant-numeric: tabular-nums; }
+  #orbHud a, #orbBar button { pointer-events: auto; }
+  #orbBar { left: calc(env(safe-area-inset-left, 0px) + 12px); right: calc(env(safe-area-inset-right, 0px) + 12px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); flex-wrap: wrap; }
+  #orbBar button, #orbHud a { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+  #orbBar .seg { display: flex; }
+  #fp { font: 600 12px/1.3 var(--mono); color: var(--dim); }
+  #orbNote { color: var(--green); }
+`;
+
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  }
+  return o;
+}
+function lookAt(eye, target) {
+  const f = norm(sub(target, eye)), s = norm(cross(f, [0, 1, 0])), u = cross(s, f);
+  return new Float32Array([s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, -dot(s, eye), -dot(u, eye), dot(f, eye), 1]);
+}
+function perspective(fovy, aspect, near, far) {
+  const t = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+function norm(a) { const n = Math.hypot(...a) || 1; return a.map((v) => v / n); }
+
+function program(gl) {
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(p);
+  return { p, mvp: gl.getUniformLocation(p, "u_mvp"), color: gl.getUniformLocation(p, "u_color"), size: gl.getUniformLocation(p, "u_size") };
+}
+
+export async function runOrbit({ scene, sceneCanvas, touch }) {
+  window.gradsimBoot?.mark("modules");
+  for (const id of ["quick", "topright", "thumbs", "trims", "menu", "inst", "systems", "brief", "cockpit"]) {
+    const el = document.getElementById(id); if (el) el.style.display = "none";
+  }
+  document.documentElement.dataset.theme = "dark";
+  document.title = "Orbit";
+  const style = document.createElement("style"); style.textContent = STYLE; document.head.append(style);
+  const hud = document.createElement("div"); hud.id = "orbHud";
+  hud.innerHTML = `<a href="?" aria-label="All modes">Modes</a><div class="read"><div id="orbLine"></div><div id="fp"></div><div id="orbNote"></div></div>`;
+  const bar = document.createElement("div"); bar.id = "orbBar";
+  const axes = [["Coast", 0], ["Prograde", 1], ["Retrograde", 2], ["Out", 3], ["Normal", 4]];
+  bar.innerHTML = `
+    <button id="orbPause" aria-label="Pause">Pause</button>
+    <div class="seg" role="group" aria-label="Time warp">${[1, 10, 60, 600].map((w) => `<button data-warp="${w}">${w}×</button>`).join("")}</div>
+    <div class="seg" role="group" aria-label="Thrust axis">${axes.map(([n, a]) => `<button data-axis="${a}">${n}</button>`).join("")}</div>
+    <button id="orbHohmann">Hohmann</button>
+    <button id="orbReplay">Replay</button>
+    <button id="orbCopy">Copy link</button>`;
+  document.body.append(hud, bar);
+  const $ = (id) => document.getElementById(id);
+
+  const bytes = await (await fetch("sim.wasm")).arrayBuffer();
+  const orbit = await loadOrbit(bytes);
+  const alt = scene.alt, prop = scene.prop, fpa = scene.fpa;
+  const speed = scene.spd ?? circularSpeed(alt);
+  let burn = { thrust: 0, axis: 0 };
+  let hohmannUntil = 0;
+  let setup = scene.setup;
+  if (setup === "hohmann") {
+    burn = { thrust: hohmannThrust(400000, 800000, prop, 20), axis: 1 };
+    hohmannUntil = 20;
+  }
+  // phase is "live" or "replay". replay plays a copy of `log` from the spawn and ignores the buttons.
+  let phase = "live";
+  let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let warp = scene.warp;
+  let log = [];
+  let cursor = 0;
+  let playedFp = null;
+  let note = "";
+  const trail = [];
+  const spawnNow = () => { trail.length = 0; return orbit.spawn(alt, speed, fpa, prop); };
+  let state = spawnNow();
+  trail.push(state.pos.slice());
+
+  const gl = sceneCanvas.getContext("webgl2", { antialias: true, alpha: false });
+  const prog = program(gl);
+  const buf = gl.createBuffer();
+  const planet = sphere();
+  let cam = { az: 0.5, el: 0.4, dragging: null };
+  touch.addEventListener("pointerdown", (e) => { if (e.target.closest("button, a")) return; cam.dragging = { x: e.clientX, y: e.clientY, az: cam.az, el: cam.el }; });
+  touch.addEventListener("pointermove", (e) => { if (!cam.dragging) return; cam.az = cam.dragging.az - (e.clientX - cam.dragging.x) * 0.005; cam.el = Math.max(-1.2, Math.min(1.2, cam.dragging.el + (e.clientY - cam.dragging.y) * 0.005)); });
+  const up = () => { cam.dragging = null; };
+  touch.addEventListener("pointerup", up); touch.addEventListener("pointercancel", up);
+
+  function pushLog(ticks, b) {
+    const last = log[log.length - 1];
+    if (last && last.thrust === b.thrust && last.axis === b.axis) last.ticks += ticks;
+    else log.push({ ticks, thrust: b.thrust, axis: b.axis });
+  }
+  function heldBurn() {
+    if (hohmannUntil && state.tick < hohmannUntil) return { thrust: burn.thrust, axis: 1 };
+    if (hohmannUntil) return { thrust: 0, axis: 0 };
+    return burn;
+  }
+  function stepLive() {
+    let left = Math.min(warp, 100000);
+    while (left > 0) {
+      const b = heldBurn();
+      const room = hohmannUntil && state.tick < hohmannUntil ? hohmannUntil - state.tick : left;
+      const n = Math.min(left, room);
+      state = orbit.step(n, b.thrust, b.axis);
+      pushLog(n, b);
+      left -= n;
+    }
+    trail.push(state.pos.slice());
+    if (trail.length > 6000) trail.shift();
+  }
+  function locate(tick) {
+    let n = 0;
+    for (const seg of log) {
+      if (tick < n + seg.ticks) return { seg, left: n + seg.ticks - tick };
+      n += seg.ticks;
+    }
+    return null;
+  }
+  function startReplay() {
+    if (!log.length || phase === "replay") return;
+    playedFp = state.fingerprint;
+    phase = "replay"; cursor = 0; note = "";
+    state = spawnNow();
+    trail.push(state.pos.slice());
+  }
+  function stepReplay() {
+    const total = log.reduce((a, s) => a + s.ticks, 0);
+    let left = Math.min(warp, total - cursor);
+    while (left > 0) {
+      const at = locate(cursor);
+      const n = Math.min(left, at.left);
+      state = orbit.step(n, at.seg.thrust, at.seg.axis);
+      cursor += n; left -= n;
+    }
+    trail.push(state.pos.slice());
+    if (cursor >= total) {
+      note = state.fingerprint === playedFp ? "Bit-exact." : "Replay did not match.";
+      phase = "live";
+    }
+  }
+
+  const paintHud = () => {
+    const altKm = (state.radius - ORBIT_RADIUS) / 1000;
+    $("orbLine").textContent = `t ${state.tick} s   ${altKm.toFixed(1)} km   ${state.speed.toFixed(0)} m/s   warp ${warp}`;
+    $("fp").textContent = state.fingerprint;
+    $("orbNote").textContent = note;
+    $("orbPause").textContent = paused ? "Run" : "Pause";
+    $("orbPause").classList.toggle("on", paused);
+    for (const b of bar.querySelectorAll("[data-warp]")) b.classList.toggle("on", Number(b.dataset.warp) === warp);
+    for (const b of bar.querySelectorAll("[data-axis]")) b.classList.toggle("on", Number(b.dataset.axis) === (hohmannUntil && state.tick < hohmannUntil ? 1 : burn.axis));
+  };
+  const publish = () => {
+    const next = buildUrl({ ...scene, warp, setup });
+    if (next !== location.pathname + location.search && next !== location.search) history.replaceState(null, "", next);
+  };
+  $("orbPause").addEventListener("click", () => { paused = !paused; });
+  $("orbReplay").addEventListener("click", () => { if (log.length) startReplay(); });
+  $("orbCopy").addEventListener("click", async () => {
+    publish();
+    try { await navigator.clipboard.writeText(location.href); note = "Link copied."; } catch { note = location.href; }
+  });
+  $("orbHohmann").addEventListener("click", () => { location.search = "?mode=orbit&setup=hohmann"; });
+  for (const b of bar.querySelectorAll("[data-warp]")) b.addEventListener("click", () => { warp = Number(b.dataset.warp); publish(); });
+  for (const b of bar.querySelectorAll("[data-axis]")) b.addEventListener("click", () => {
+    if (phase === "replay") return;
+    hohmannUntil = 0; setup = "leo"; burn = { thrust: Number(b.dataset.axis) === 0 ? 0 : 2000, axis: Number(b.dataset.axis) };
+    publish();
+  });
+  addEventListener("keydown", (e) => {
+    if (e.target.closest("input, textarea")) return;
+    if (e.code === "Space") { paused = !paused; e.preventDefault(); }
+    if (e.code === "BracketLeft") warp = [1, 10, 60, 600].filter((w) => w < warp).pop() ?? 1;
+    if (e.code === "BracketRight") warp = [1, 10, 60, 600].find((w) => w > warp) ?? 600;
+    if (e.code === "KeyR") { if (log.length) startReplay(); }
+  });
+
+  function draw() {
+    const w = sceneCanvas.clientWidth, h = sceneCanvas.clientHeight;
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    const W = Math.max(2, Math.round(w * dpr)), H = Math.max(2, Math.round(h * dpr));
+    if (sceneCanvas.width !== W || sceneCanvas.height !== H) { sceneCanvas.width = W; sceneCanvas.height = H; }
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(0.015, 0.02, 0.035, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    const reach = Math.max(ORBIT_RADIUS * 1.15, ...trail.map((p) => Math.hypot(...p))) * 2.4 / 1000;
+    const eye = [Math.cos(cam.el) * Math.sin(cam.az) * reach, Math.sin(cam.el) * reach, Math.cos(cam.el) * Math.cos(cam.az) * reach];
+    const vp = mul(perspective(0.9, W / H, reach / 100, reach * 8), lookAt(eye, [0, 0, 0]));
+    gl.useProgram(prog.p);
+    gl.uniformMatrix4fv(prog.mvp, false, vp);
+    const drawArrays = (mode, data, color, size, kind) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.uniform4fv(prog.color, color);
+      gl.uniform1f(prog.size, size);
+      gl.drawArrays(kind, 0, data.length / 3);
+    };
+    drawArrays(0, planet, [0.16, 0.45, 0.58, 1], 1, gl.TRIANGLES);
+    if (trail.length > 1) {
+      const line = new Float32Array(trail.length * 3);
+      trail.forEach((p, i) => { line[i * 3] = p[0] / 1000; line[i * 3 + 1] = p[2] / 1000; line[i * 3 + 2] = p[1] / 1000; });
+      drawArrays(0, line, [0.25, 0.78, 0.95, 0.9], 1, gl.LINE_STRIP);
+    }
+    const c = state.pos;
+    drawArrays(0, new Float32Array([c[0] / 1000, c[2] / 1000, c[1] / 1000]), [0.96, 0.97, 1, 1], 8, gl.POINTS);
+  }
+  let drew = false;
+  function frame() {
+    if (!paused) { if (phase === "replay") stepReplay(); else stepLive(); }
+    paintHud();
+    draw();
+    if (!drew) { drew = true; window.gradsimBoot?.frame(); }
+    requestAnimationFrame(frame);
+  }
+  paintHud();
+  publish();
+  requestAnimationFrame(frame);
+  window.sim = {
+    orbit: true,
+    state: () => state,
+    mode: () => phase,
+    pause: (on) => { paused = on; },
+    fingerprint: () => state.fingerprint,
+  };
+}
+
+function sphere() {
+  const lat = 18, lon = 28, r = ORBIT_RADIUS / 1000, out = [];
+  for (let i = 0; i < lat; i++) for (let j = 0; j < lon; j++) {
+    const v = (a, b) => {
+      const th = a / lat * Math.PI, ph = b / lon * Math.PI * 2;
+      return [r * Math.sin(th) * Math.cos(ph), r * Math.cos(th), r * Math.sin(th) * Math.sin(ph)];
+    };
+    const p00 = v(i, j), p10 = v(i + 1, j), p01 = v(i, j + 1), p11 = v(i + 1, j + 1);
+    for (const v of [p00, p10, p11, p00, p11, p01]) out.push(...v);
+  }
+  return new Float32Array(out);
+}

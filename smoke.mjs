@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { loadCore, quantise, Recorder, Replay, parseLog } from "./web/sim-host.js";
 import { loadWorld, runwayEnd } from "./web/world.js";
 import { createSky } from "./web/sky.js";
+import { loadOrbit, circularSpeed, hohmannThrust } from "./web/orbit-host.js";
 
 const [wasmPath, worldDir, logPath] = process.argv.slice(2);
 const KT = 0.514444, FT = 0.3048;
@@ -146,3 +147,26 @@ const cruise = sr71Flight("sr71-cruise", { fuel: cruiseFuel, power: 0.72 }, { ki
 });
 if (verdict !== "match" || live.status !== 0 || takeoff.v !== "match" || cruise.v !== "match") process.exit(1);
 if (circuitVerdict !== "match" || forkVerdict !== "match" || circuitEnd.status !== 0) process.exit(1);
+
+// The orbit sandbox is a second session in the same wasm (core/src/orbit.rs). A coast and a short Hohmann burn
+// replay to the same fingerprint. The full transfer is the Rust test.
+const orbit = await loadOrbit(readFileSync(wasmPath));
+const coastAlt = 400000;
+const coast0 = orbit.spawn(coastAlt, circularSpeed(coastAlt), 0, 400);
+const coast1 = orbit.step(200, 0, 0);
+orbit.spawn(coastAlt, circularSpeed(coastAlt), 0, 400);
+const coast2 = orbit.step(200, 0, 0);
+const radiusError = Math.abs(coast1.radius - (6378137 + coastAlt));
+if (coast1.fingerprint !== coast2.fingerprint || radiusError > 1) {
+  console.error(`orbit coast mismatch ${coast1.fingerprint} ${coast2.fingerprint} radius error ${radiusError}`);
+  process.exit(1);
+}
+const thrust = hohmannThrust(400000, 800000, 400, 20);
+orbit.spawn(400000, circularSpeed(400000), 0, 400);
+const burn = orbit.step(20, thrust, 1);
+const after = orbit.step(30, 0, 0);
+orbit.spawn(400000, circularSpeed(400000), 0, 400);
+orbit.step(20, thrust, 1);
+const again = orbit.step(30, 0, 0);
+if (after.fingerprint !== again.fingerprint) { console.error("orbit burn replay mismatch"); process.exit(1); }
+console.log(`orbit: coast 200 s, radius error ${radiusError.toExponential(2)} m, fingerprint ${coast1.fingerprint}; Hohmann burn ${thrust.toFixed(1)} N, replay ${after.fingerprint}; spawn tick ${coast0.tick}, burn tick ${burn.tick}`);

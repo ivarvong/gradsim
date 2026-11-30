@@ -1,5 +1,7 @@
-// Writes the Build Output (.cloudflare/output/v1) for the gradsim Worker without a bundler: the Worker is one plain
-// ES module with no imports (worker/index.js), so it is copied as is; web/ becomes the static assets. cf has no
+// Writes the Build Output (.cloudflare/output/v1) for the gradsim Worker without a bundler. The Worker is a handful of
+// plain ES modules: worker/index.js plus worker/mcp.js, and the scene and ephemeris modules they share with the page
+// (web/scene.js, web/sky.js, web/vendor/ephem-core.js), copied beside it with the import specifiers rewritten.
+// web/ becomes the static assets. cf has no
 // built-in no-bundle path for a Worker with an entrypoint (it wants the Vite plugin or Wrangler), and Wrangler is not
 // used here. Deploy with `cf deploy --prebuilt` / `cf workers versions create --prebuilt` (docs/deploy.md).
 //
@@ -34,9 +36,21 @@ const assets = getWorkerAssetsDir(root);
 await hashCode(assets);
 const bundle = getWorkerBundleDir(root);
 await mkdir(bundle, { recursive: true });
-await copyFile(join(root, "worker/index.js"), join(bundle, "index.js"));
-await writeWorkerConfig({ root, config, manifest: { type: "complete", mainModule: "index.js", modules: { "index.js": { type: "esm" } } } });
-console.log("build output written: .cloudflare/output/v1 (worker/index.js + web/, js/wasm content-hashed under /code/)");
+const workerFiles = {
+  "index.js": await readFile(join(root, "worker/index.js"), "utf8"),
+  "mcp.js": await readFile(join(root, "worker/mcp.js"), "utf8"),
+  "scene.js": await readFile(join(root, "web/scene.js"), "utf8"),
+  "sky.js": await readFile(join(root, "web/sky.js"), "utf8"),
+  "ephem-core.js": await readFile(join(root, "web/vendor/ephem-core.js"), "utf8"),
+};
+const rewrite = (s) => s
+  .replaceAll('from "../web/scene.js"', 'from "./scene.js"')
+  .replaceAll('from "../web/sky.js"', 'from "./sky.js"')
+  .replaceAll('from "./vendor/ephem-core.js"', 'from "./ephem-core.js"');
+for (const [name, text] of Object.entries(workerFiles)) await writeFile(join(bundle, name), rewrite(text));
+const modules = Object.fromEntries(Object.keys(workerFiles).map((name) => [name, { type: "esm" }]));
+await writeWorkerConfig({ root, config, manifest: { type: "complete", mainModule: "index.js", modules } });
+console.log("build output written: .cloudflare/output/v1 (worker modules + web/, js/wasm content-hashed under /code/)");
 
 async function hashCode(dir) {
   const files = (await readdir(dir, { recursive: true, withFileTypes: true })).filter((d) => d.isFile())

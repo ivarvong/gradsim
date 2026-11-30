@@ -15,11 +15,14 @@
   /* One design system for the page (README, "The interface"; the same values as web/pfd.js UI): the platform's UI sans
      (SF Pro on Apple) with tabular figures; white current values, cyan selected, magenta targets, green normal, amber
      caution, red warning; one translucent surface with a blur; corner radius 10 (6 inside); 8-pt grid; 44-pt targets. */
-  :root { --ink: #f4f6f8; --dim: rgba(244,246,248,.64); --faint: rgba(244,246,248,.26); --cyan: #3fd0ff; --magenta: #ff5adc;
+  :root { --bg: #0b1016; --ink: #f4f6f8; --dim: rgba(244,246,248,.64); --faint: rgba(244,246,248,.26); --cyan: #3fd0ff; --magenta: #ff5adc;
     --green: #38d67a; --amber: #ffb020; --red: #ff4a42; --surface: rgba(16,20,28,.62); --surface-strong: rgba(14,18,24,.94);
     --hair: rgba(255,255,255,.16); --radius: 10px; --font: -apple-system, system-ui, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
-    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; --panel: var(--surface); --line: var(--hair); --alert: var(--red); }
-  html, body { margin: 0; height: 100%; background: #0b1016; overflow: hidden; overscroll-behavior: none; position: fixed; inset: 0; }
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; --panel: var(--surface); --line: var(--hair); --alert: var(--red);
+    color-scheme: dark; }
+  html[data-theme="light"] { --bg: #f3f5f7; --ink: #14181e; --dim: rgba(20,24,30,.62); --faint: rgba(20,24,30,.38);
+    --surface: rgba(255,255,255,.74); --surface-strong: rgba(255,255,255,.96); --hair: rgba(20,24,30,.14); color-scheme: light; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; overscroll-behavior: none; position: fixed; inset: 0; }
   body { font: 500 15px/1.35 var(--font); font-variant-numeric: tabular-nums; color: var(--ink);
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: none; }
@@ -34,6 +37,8 @@
     padding: 0 10px; min-width: 44px; min-height: 44px; touch-action: none; -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
   .group button { white-space: nowrap; padding: 0 4px; }
   button:active { background: rgba(244,246,248,.22); }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   button.on { color: #071018; background: var(--cyan); border-color: var(--cyan); }
   button.primary { color: #071018; background: var(--ink); border-color: var(--ink); font-weight: 700; }
   button.warn.on { background: var(--amber); border-color: var(--amber); }
@@ -95,9 +100,14 @@
     :root { --surface: rgba(8, 10, 14, .94); --surface-strong: #07090d; --hair: rgba(255, 255, 255, .72); --dim: rgba(244, 246, 248, .9); }
     button, .sheet { border-width: 2px; }
   }
-  /* Observer mode hides the flight chrome before its module runs, so a phone never paints the flight buttons over a black canvas. */
+  /* Observer, the launcher and orbit hide the flight chrome before a module runs, so a phone never paints the flight buttons first. */
   html.mode-observe #quick, html.mode-observe #topright, html.mode-observe #thumbs, html.mode-observe #trims,
-  html.mode-observe #menu, html.mode-observe #systems, html.mode-observe #brief, html.mode-observe #inst { display: none !important; }
+  html.mode-observe #menu, html.mode-observe #systems, html.mode-observe #brief, html.mode-observe #inst,
+  html.mode-home #quick, html.mode-home #topright, html.mode-home #thumbs, html.mode-home #trims,
+  html.mode-home #menu, html.mode-home #systems, html.mode-home #brief, html.mode-home #inst,
+  html.mode-orbit #quick, html.mode-orbit #topright, html.mode-orbit #thumbs, html.mode-orbit #trims,
+  html.mode-orbit #menu, html.mode-orbit #systems, html.mode-orbit #brief, html.mode-orbit #inst { display: none !important; }
+  html.mode-home #boot { display: none; }
   /* The first paint: a designed sky, before any module has loaded. The scene crossfades in over it. */
   #boot { position: fixed; inset: 0; z-index: 40; display: grid; place-items: end center;
     padding: calc(env(safe-area-inset-top, 0px) + 28px) 22px calc(env(safe-area-inset-bottom, 0px) + 28px);
@@ -122,9 +132,13 @@
 <script>
 /* Class the document before the body is parsed, so the first paint is the right mode. */
 (function () {
-  var p = new URLSearchParams(location.search);
-  var observe = p.get("mode") === "observe" || ((p.has("place") || p.has("preset")) && p.get("mode") !== "flight");
-  document.documentElement.classList.add(observe ? "mode-observe" : "mode-flight");
+  var p = new URLSearchParams(location.search), mode = p.get("mode"), n = 0;
+  p.forEach(function () { n++; });
+  var observe = mode === "observe" || mode === "observer" || ((p.has("place") || p.has("preset")) && mode !== "flight");
+  var orbit = mode === "orbit" || (mode === null && (p.has("setup") || p.has("alt") || p.has("spd") || p.has("fpa") || p.has("prop") || p.has("warp")));
+  var kind = observe ? "observe" : orbit ? "orbit" : n === 0 ? "home" : "flight";
+  document.documentElement.dataset.boot = kind;
+  document.documentElement.classList.add(kind === "observe" ? "mode-observe" : kind === "flight" ? "mode-flight" : kind === "orbit" ? "mode-orbit" : "mode-home");
 })();
 </script>
 </head>
@@ -142,15 +156,17 @@
 /* The loading stages, filled before any module loads. The page marks each one as the bytes actually arrive. */
 (function () {
   var p = new URLSearchParams(location.search);
-  var observe = p.get("mode") === "observe" || ((p.has("place") || p.has("preset")) && p.get("mode") !== "flight");
-  var stages = observe
+  var kind = document.documentElement.dataset.boot || "flight";
+  var stages = kind === "observe"
     ? [["modules", "Modules"], ["terrain", "Terrain"], ["ephemeris", "Ephemeris"], ["buildings", "Buildings"], ["imagery", "Imagery"]]
-    : [["modules", "Modules"], ["wasm", "Physics"], ["terrain", "Terrain"], ["ephemeris", "Ephemeris"], ["buildings", "Buildings"], ["imagery", "Imagery"]];
+    : kind === "flight"
+    ? [["modules", "Modules"], ["wasm", "Physics"], ["terrain", "Terrain"], ["ephemeris", "Ephemeris"], ["buildings", "Buildings"], ["imagery", "Imagery"]]
+    : [["modules", "Modules"]];
   var state = {};
   for (var i = 0; i < stages.length; i++) state[stages[i][0]] = "pending";
   var names = { nyc: "New York", hpn: "Westchester", kbab: "Beale", conus: "The continent" };
   var place = document.getElementById("boot-place");
-  place.textContent = names[p.get("place")] || (p.get("preset") ? "A preset" : (observe ? "The sky" : "Westchester"));
+  place.textContent = kind === "home" ? "Choose a mode" : kind === "orbit" ? "Orbit" : (names[p.get("place")] || (p.get("preset") ? "A preset" : (kind === "observe" ? "The sky" : "Westchester")));
   var list = document.getElementById("boot-stages"), bar = document.getElementById("boot-bar"), items = {};
   for (var j = 0; j < stages.length; j++) {
     var id = stages[j][0], li = document.createElement("li");
@@ -254,6 +270,7 @@
 </div>
 <div id="menu" class="sheet" role="dialog" aria-label="Menu">
   <div class="row"><h1 style="flex:1">Menu</h1><button id="resume" class="primary" style="flex:0 0 96px">Done</button></div>
+  <div class="row"><button id="share">Copy link</button><button id="modes">All modes</button></div>
   <div class="row"><button id="reset">Reset flight</button></div>
   <h2>Flight</h2>
   <div class="row"><button id="where" aria-label="Switch between starting on the runway and on final approach">Final</button>
@@ -291,18 +308,44 @@
   <div style="display:flex; gap:6px; justify-content:flex-end"><button id="logcopy">Copy</button><button id="logclose">Close</button></div>
 </div>
 <script type="module">
-// The flight page and the observer are separate modules, so an observer URL does not download the aircraft, the
-// instruments or the physics before the first frame. The splash above is already on screen.
-const params = new URLSearchParams(location.search);
-const observe = params.get("mode") === "observe" || ((params.has("place") || params.has("preset")) && params.get("mode") !== "flight");
+import { catalogFromWorld, parseScene } from "./scene.js";
+
 const showMsg = (t) => { const m = document.getElementById("msg"); m.textContent = t; m.style.display = t ? "block" : "none"; };
+
+// One URL names the whole scene. A sky or orbit address never downloads the aircraft; an address that names nothing is the launcher.
 window.gradsimBoot?.working("modules");
 try {
-  if (observe) {
+  const [regions, world] = await Promise.all([
+    fetch("world/regions.json").then((r) => r.json()),
+    fetch("world/world.json").then((r) => r.json()),
+  ]);
+  const catalog = catalogFromWorld(regions, world.ephemeris);
+  const parsed = parseScene(location.search, catalog);
+  const boot = document.getElementById("boot");
+  const scene = parsed.ok ? parsed.scene : null;
+  if (!parsed.ok) {
+    boot?.remove();
+    document.documentElement.className = "mode-home";
+    const { showRejection } = await import("./launcher.js");
+    showRejection(parsed.error);
+  } else if (scene.kind === "home") {
+    const { runLauncher } = await import("./launcher.js");
+    await runLauncher({ catalog });
+  } else if (scene.kind === "orbit") {
+    document.documentElement.dataset.theme = "dark";
+    const { runOrbit } = await import("./orbit-page.js");
+    await runOrbit({ scene, sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c") });
+  } else if (scene.kind === "observe") {
+    document.documentElement.dataset.theme = "dark";
     const { runObserver } = await import("./observer-page.js");
-    await runObserver({ params, sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c"), showMsg });
+    await runObserver({
+      params: new URLSearchParams(location.search), scene, catalog,
+      sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c"), showMsg,
+    });
   } else {
-    await import("./flight-page.js");
+    document.documentElement.dataset.theme = "dark";
+    const { bootFlight } = await import("./flight-page.js");
+    await bootFlight(scene);
   }
 } catch (err) {
   console.error(err);

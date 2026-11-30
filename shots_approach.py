@@ -32,7 +32,7 @@ async def main():
         w, h, dpr = (1280, 800, 1) if VP == "desk" else (393, 852, 3)
         page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=dpr, has_touch=dpr > 1, is_mobile=dpr > 1)
         page.set_default_timeout(180000)
-        await page.goto(f"http://127.0.0.1:{port}/index.html")
+        await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight")
         await page.wait_for_function("window.sim !== undefined", timeout=120000)
         await page.evaluate("sim.scene(false); sim.instruments(false)")
         await page.evaluate("sim.start('final', 1040); sim.pause(true)")

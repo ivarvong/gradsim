@@ -1,18 +1,20 @@
 # Deploying gradsim
 
-gradsim is served as a Cloudflare Worker: the files under `web/` as Workers static assets, plus one small Worker
-module, `worker/index.js`, which is the telemetry sink at `POST /t`. Nothing else runs on the server. `web/` itself is
-a complete static site (`python3 -m http.server -d web 8000`); everything below is about the hosted build. For a
-generic static host, `docs/serving.md` has the caching contract and `bake/pack_text.py` the text-only packaging.
+gradsim is served as a Cloudflare Worker: the files under `web/` as Workers static assets, plus `worker/index.js`.
+That module is the telemetry sink at `POST /t` and a stateless MCP endpoint at `POST /mcp` (`docs/deeplinks.md`).
+Nothing is stored. `web/` itself is a complete static site (`python3 -m http.server -d web 8000`); everything below
+is about the hosted build. For a generic static host, `docs/serving.md` has the caching contract and
+`bake/pack_text.py` the text-only packaging. A static host has no `/mcp`; the page's URLs still work.
 
 ## What is deployed
 
 `cloudflare.config.ts` owns the Worker's configuration:
 
-- `entrypoint: './worker/index.js'`, one plain ES module with no imports (no bundler).
-- `assets.runWorkerFirst: ['/t']`: the Worker runs before the asset lookup only for `/t`. Every asset request is
-  answered by the assets layer without running Worker code. The Worker also sees requests that match no asset and
-  answers them with a bare 404.
+- `entrypoint: './worker/index.js'`. The build copies it with `worker/mcp.js`, `web/scene.js`, `web/sky.js` and
+  `web/vendor/ephem-core.js`, and rewrites those imports so the bundle is five modules and no bundler.
+- `assets.runWorkerFirst: ['/t', '/mcp']`: the Worker runs before the asset lookup only for those two paths. Every
+  other asset request is answered by the assets layer without running Worker code. The Worker also sees requests
+  that match no asset and answers them with a bare 404.
 - `assets.notFoundHandling: 'none'`: a missing file is a real 404, never `index.html`. The tile loader treats a 404 as
   "absent" and draws the parent tile instead (`docs/serving.md`), so a fallback page would break it.
 - `assets.htmlHandling: 'auto-trailing-slash'` (`/index.html` redirects to `/`).

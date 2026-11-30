@@ -1,7 +1,8 @@
 // The light of the frame, in physical units, from the live Sun and Moon: the beams' illuminance at the eye after
 // the atmosphere, the sky's illuminance on the ground, and the exposure that follows. Pure (no WebGL).
 import { skyModel, atmosphere, SOLAR_ILLUMINANCE, DEFAULT_VISIBILITY } from "./atmosphere.js";
-import { phaseAngle, illuminatedFraction, moonIlluminance } from "./moon.js";
+import { phaseAngle, illuminatedFraction, moonIlluminance, elongation } from "./moon.js";
+import { solarDiscCovered } from "../scene.js";
 import { exposureFor, viewExposure, SCENE_REFLECTANCE } from "./tone.js";
 
 const RAD = Math.PI / 180;
@@ -145,12 +146,18 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
     at(sky, eyeMsl, lightsOn = 0) {
       const hKm = Math.max(eyeMsl, 0) / 1000;
       const sunDir = direction(sky.sun), moonDir = direction(sky.moon);
+      // Geometric eclipse: the fraction of the solar disc the Moon leaves uncovered. 1 whenever the
+      // discs do not meet, so a normal sky is unchanged. No limb darkening and no corona.
+      const sep = (sky.sunRadius > 0 && sky.moonRadius > 0)
+        ? elongation(direction({ azimuth: sky.sun.azimuth, altitude: sky.sun.trueAltitude ?? sky.sun.altitude }), direction({ azimuth: sky.moon.azimuth, altitude: sky.moon.trueAltitude ?? sky.moon.altitude }))
+        : null;
+      const open = sep === null ? 1 : 1 - solarDiscCovered(sep, sky.sunRadius, sky.moonRadius);
       const sunT = model.sunTransmittance(hKm, sunDir[1]);
-      const sunE = sunT.map((t) => t * SOLAR_ILLUMINANCE);
+      const sunE = sunT.map((t) => t * SOLAR_ILLUMINANCE * open);
       const alpha = phaseAngle(sunDir, moonDir), fraction = illuminatedFraction(alpha);
       const moonTOA = moonIlluminance(alpha, sky.moonRadius);
       const moonE = model.sunTransmittance(hKm, moonDir[1]).map((t, i) => t * moonTOA * MOON_TINT[i]);
-      const kTw = twilight(sky.sun.altitude), sunTOA = SOLAR_ILLUMINANCE * kTw;
+      const kTw = twilight(sky.sun.altitude), sunTOA = SOLAR_ILLUMINANCE * kTw * open;
       const sunSky = skyIrradiance(sky.sun.altitude, hKm), moonSky = skyIrradiance(sky.moon.altitude, hKm);
       const glow = SKY_GLOW * lightsOn;
       const skyE = sunSky.map((x, i) => x * sunTOA + moonSky[i] * moonTOA * MOON_TINT[i] + glow * SKY_GLOW_IRRADIANCE * GLOW_TINT[i]);
@@ -159,6 +166,7 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
       return {
         white: whiteGains(illuminant, reference, adaptationDegree(sky.sun.altitude, horizontal * SCENE_REFLECTANCE / Math.PI)),
         sunDir, moonDir, sunE, moonE, skyE, horizontal, glow, sunTOA, twilight: kTw, moonTOA,
+        eclipse: sep === null ? null : { separation: sep, covered: 1 - open },
         moon: { phaseAngle: alpha, fraction }, exposure: exposureFor(horizontal),
       };
     },

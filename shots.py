@@ -9,7 +9,7 @@ from playwright.async_api import async_playwright
 
 OUT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else "shots"
 WEB = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-QUERY = sys.argv[3] if len(sys.argv) > 3 else ""
+QUERY = sys.argv[3] if len(sys.argv) > 3 else "?mode=flight"
 TIMES = {"noon": "2026-11-26T16:42:00Z", "presunset": "2026-11-26T20:29:00Z", "dusk": "2026-11-26T21:59:00Z", "night": "2026-11-27T03:30:00Z"}
 FT = 0.3048
 # Places: the runway 16 threshold on the ground; short final at 300 ft above the ground; Kensico Reservoir at

@@ -147,8 +147,8 @@ test("the clock: rates forwards and backwards, set and live", () => {
 });
 
 test("an instant outside the ephemeris is the nearest covered endpoint, not the same clock time on another day", () => {
-  // One day inside the baked blocks: 16 Oct 2026 00:00 UTC through 5 Jan 2028 00:00 UTC.
-  assert.equal(sky.from.toISOString(), "2026-10-16T00:00:00.000Z");
+  // One day inside the baked blocks: 29 Feb 2024 00:00 UTC through 5 Jan 2028 00:00 UTC.
+  assert.equal(sky.from.toISOString(), "2024-02-29T00:00:00.000Z");
   assert.equal(sky.to.toISOString(), "2028-01-05T00:00:00.000Z");
   const asked = new Date("2030-03-12T00:20:00Z");
   assert.equal(sky.covers(asked), false);

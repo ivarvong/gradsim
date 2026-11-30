@@ -1,3 +1,31 @@
+# Handoff: final state, 30 November 2026
+
+The 29 November handoff below still describes the flight core, the fingerprints and the deploy. This note is what changed.
+
+## Modes
+
+The empty URL is a launcher (`web/launcher.js`) with three cards: Airplane, Sky, Orbit. A scene URL skips it. `?quality=`, `?count=` and the other tool flags still open the airplane, so the budget and observer checks that load those URLs did not move. `browser_check.py` and `cockpit_check.py` open `?mode=flight`. The sky's Fly link and the flight menu's Cessna link do too. A bare `?` is the launcher.
+
+Orbit (`core/src/orbit.rs`, exports on the flight wasm, a separate session) is the kernel test's planet and tug: coast at 400 km, and a Hohmann burn toward 800 km. The page replays the logged burns and compares the fingerprint. `web/orbit-host.js` is the wasm boundary. The Rust tests print the coast drift and the far-side altitude. `smoke.mjs` checks a short wasm replay after the gate rebuilds `web/sim.wasm`. That wasm is committed because the page needs the new exports. The gate still rebuilds it; do not commit a casual rebuild that only moves panic paths.
+
+## Scene URLs and MCP
+
+`web/scene.js` is the contract the page and the Worker share. Kinds: home, flight, observe, orbit. Illegal combinations return `{ ok: false, error: { code, message, hint? } }` and the page shows the sentence. `docs/deeplinks.md` is the schema and the examples.
+
+The ephemeris bake now starts at DE440 block 5412 (44 blocks, sha256 `71ac1656df5f6d2b9a57bb73eb0219754f79d6fb7ca30c6b088422ef943e7b6d`). Usable window, one day inside the block edges: **2024-02-29 to 2028-01-05**. The window and the regions are read from `world.json` and `regions.json`. Widening either is a bake.
+
+Ohio, 8 April 2024, is inside that window and inside `conus`. The watch URL is in `docs/deeplinks.md`. Flying it is `flight-not-baked`: `conus` has no runway. The light of that afternoon at HPN is a legal flight and a deep partial, not totality and not Ohio. The 12 August 2026 eclipse (Iceland and Spain) is inside the ephemeris and outside every region (`conus` stops at 50°N, 66°W). The error says so.
+
+The eclipse picture: in sky mode the Moon's disc is drawn over the Sun, and direct sun plus sky irradiance scale with the uncovered fraction of the disc (geometric areas, no limb darkening). The photosphere that is still showing keeps its surface brightness. The exposure meter lifts a partial the way it lifts a cloudy day, until the beam is gone and the meter hits its dark-adaptation limit. Totality is that limit: no solar disc, moonlight only. There is no corona and no umbra on the ground. Terrain shadows stay a point-source Sun.
+
+`POST /mcp` (`worker/mcp.js`) is streamable HTTP, no secrets, no session. Tools: `build_url`, `describe_url`, `list_places`, `find_event`. The Worker caches the public DE440 file in the isolate. That cache is the file, not the caller. `assets.runWorkerFirst` is `/t` and `/mcp`. The build copies the shared modules into the Worker bundle and rewrites their import specifiers. Tests: `test/scene.test.mjs`, `test/mcp.test.mjs`.
+
+## What is next
+
+A flight region that contains Ohio, if flying the shadow is the point. A corona, and a shadow map that is the Moon's penumbra rather than a point Sun. The 2026 eclipse needs a region; the ephemeris already covers the day.
+
+---
+
 # Handoff: final state, 29 November 2026
 
 Where the project stands, what is verified, what is wrong, what was learned and what to do next.
@@ -40,7 +68,7 @@ content-hashed at deploy time by `scripts/build.mjs`) plus one small Worker, `wo
   imagery tiles in packs; the loader handles both forms).
 - Before a public deploy: section 6, items marked BLOCKER.
 
-URL parameters: `?vehicle=sr71[&start=final]`, `?place=conus|kbab|nyc`, `?mode=flight|observer`,
+URL parameters: `?vehicle=sr71[&start=final]`, `?place=conus|kbab|nyc`, `?mode=flight|observe|orbit`,
 `?preset=wtc-moonrise-2026-11-24`, `?preset=wtc-moonrise-2026-12-23`, `?fps=1`, `?report=1`, `?bench=1`,
 `?tier=low|medium|high`. Everything is also reachable from the Menu.
 
@@ -236,9 +264,9 @@ owner's to decide.
 
 The page paints a loading state in the first HTML, before any module runs: the name, the place, and a progress line
 for the bytes that are actually in flight (modules, physics on a flight, terrain, ephemeris, then buildings and
-imagery, which keep streaming after the first picture). An observer URL no longer downloads the aircraft. The flight
-page is `web/flight-page.js`; `index.html` only chooses. Buildings and the city objects wait until the first frame
-asks for them, so the sky and the terrain are not queued behind a 15 MB skyline.
+imagery, which keep streaming after the first picture). An observer URL, the launcher and orbit do not download the
+aircraft. The flight page is `web/flight-page.js`; `index.html` chooses the mode. Buildings and the city objects wait
+until the first frame asks for them, so the sky and the terrain are not queued behind a 15 MB skyline.
 
 Measured on this machine with headless Chrome and SwiftShader (`--use-angle=swiftshader`), not on an iPhone. First
 paint is the loading state. The first WebGL frame is still the shader compile; that did not move much.
@@ -254,10 +282,11 @@ The phone's ready time moved the wrong way by about two seconds on a second run 
 dominates and the run-to-run spread is that large. What changed for a person is that those seconds are a designed
 screen, and the flight controls never appear on an observer URL.
 
-The baked DE440 is usable from 16 October 2026 00:00 UTC through 5 January 2028 00:00 UTC (one day inside the
-blocks). `sky.within` used to replay the same UTC time of day on a covered day and say nothing. It now clamps to the
-nearest endpoint, and so do the observer clock, its scrubber and the flight Time button. A URL whose `t` is outside
-that span shows the range and the instant on screen. `test/observer.test.mjs` locks both.
+The baked DE440 is usable from 29 February 2024 00:00 UTC through 5 January 2028 00:00 UTC (one day inside the
+blocks). `sky.within` clamps to the nearest endpoint, and so do the observer clock, its scrubber and the flight Time
+button. An explicit `t` outside that window is rejected by the scene parser and shown on the page. Once a scene is
+open, the live clock stays inside the span and says so. `test/observer.test.mjs` locks the clamp. `test/scene.test.mjs`
+locks the rejection.
 
 The Sun disc at 2027-07-13T00:12:00Z in the 42nd Street view (apparent altitude 2.05°, azimuth 297.8°, 1.2° left of
 the street's 299°) is behind the canyon. With the buildings not drawn it is a white disc at both 00:12Z and 00:20Z.

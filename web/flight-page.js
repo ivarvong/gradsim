@@ -17,6 +17,7 @@ import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY } from "./camera.js";
+import { buildUrl } from "./scene.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
 const START = { airport: "HPN", runway: "16" };
@@ -79,7 +80,13 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyP") startReplay();
   if (e.code === "KeyL") showLog();
   if (e.code === "KeyQ") toggleAutopilot();
-  if (e.code === "KeyT") skyShift += 1;
+  if (e.code === "KeyT") {
+    if (sky && core) {
+      const next = new Date(epoch.getTime() + core.get("tick") / core.schema.tick_hz * 1000 + (skyShift + 1) * 3600000);
+      if (!sky.covers(next)) { showMsg("The ephemeris ends " + sky.to.toISOString().slice(0, 10) + ".\nThe clock stays inside it."); }
+      else { skyShift += 1; timeTouched = true; noteFlight(); }
+    } else { skyShift += 1; timeTouched = true; noteFlight(); }
+  }
   if (e.code === "KeyF") switchStart();
   if (e.code === "KeyC") cycleView();
   if (/^Digit[0-9]$/.test(e.code)) toggleLayer((Number(e.code.slice(5)) + 9) % 10);
@@ -165,7 +172,15 @@ tap("time", () => {
     if (!sky.covers(next)) { showMsg("The ephemeris ends " + sky.to.toISOString().slice(0, 10) + ".\nThe clock stays inside it."); return; }
   }
   skyShift += 1;
+  timeTouched = true;
+  noteFlight();
 });
+tap("share", async () => {
+  noteFlight();
+  try { await navigator.clipboard.writeText(location.href); showMsg("Link copied."); }
+  catch { showMsg(location.href); }
+});
+tap("modes", () => { location.assign(location.pathname); });
 tap("where", () => { switchStart(); openMenu(false); });
 tap("instBtn", () => setInstruments(!instrumentsOn));
 tap("mFlapUp", () => flapStep(-1));
@@ -313,7 +328,7 @@ function drawDeviceReport(now) {
   mark(0, r.y + r.h + 4, 310, 116, 0);
 }
 let viewChosen = false;       // until the pilot picks a view, each layout gets its own default (camera.js defaultView)
-function setView(mode) { viewChosen = true; view.mode = mode; showView(); if (W) relayout(); }
+function setView(mode) { viewChosen = true; view.mode = mode; showView(); if (W) relayout(); noteFlight(); }
 function showView() { const mode = view.mode; $("viewBtn").textContent = "View: " + mode; $("viewBtn").classList.toggle("on", mode !== "cockpit"); }
 function cycleView() { setView(VIEWS[(VIEWS.indexOf(view.mode) + 1) % VIEWS.length]); }
 
@@ -375,6 +390,7 @@ const ap = { on: false, heading: 0, pitch: 0, stick: null, asked: false, calls: 
 let sky = null, skyNow = null, skyKey = -1;   // live Sun and Moon from DE440
 let epoch = new Date();        // UTC instant of tick zero
 let skyShift = 0;              // hours added by the Time button: changes the light, not the flight
+let flightScene = null, timeTouched = false;
 let sceneOn = true;
 let mode = "live";          // "live" | "replay" | "stopped"
 let acc = 0, last = 0, govFrames = 0;
@@ -410,7 +426,25 @@ function reset() {
   $("altQnh").textContent = "QNH " + (localSetting() / 100).toFixed(2);
   showMsg("");
 }
-function switchStart() { where = where === "runway" ? "final" : "runway"; reset(); }
+function switchStart() { where = where === "runway" ? "final" : "runway"; reset(); noteFlight(); }
+function noteFlight() {
+  if (!flightScene || !epoch || !sky) return;
+  const base = epoch.getTime();
+  let ms = base + skyShift * 3600000;
+  const lo = sky.from.getTime(), hi = sky.to.getTime();
+  if (ms < lo) { skyShift = (lo - base) / 3600000; ms = lo; }
+  else if (ms > hi) { skyShift = (hi - base) / 3600000; ms = hi; }
+  const sec = Math.min(hi, Math.max(lo, Math.round(ms / 1000) * 1000));
+  const placed = where === "view" && flightScene.lat != null;
+  const next = buildUrl({
+    kind: "flight", vehicle: flightScene.vehicle, place: flightScene.place,
+    start: where === "final" ? "final" : "runway", view: viewChosen ? view.mode : null,
+    time: timeTouched ? new Date(sec).toISOString().replace(".000Z", "Z") : null,
+    lat: placed ? flightScene.lat : null, lon: placed ? flightScene.lon : null, h: placed ? flightScene.h : null,
+    ref: placed ? flightScene.ref : "ellipsoid", tools: flightScene.tools,
+  });
+  if (location.search !== next) history.replaceState(null, "", next);
+}
 
 // ---- Layers: the renderer's registry, listed and toggled here ---------------
 function toggleLayer(i, on) {
@@ -764,7 +798,8 @@ async function startBench() {
   showReport(doc, { again: startBench, close: () => { benchActive = false; setPaused(false); last = performance.now(); ensureFrame(); } });
 }
 
-async function boot() {
+export async function bootFlight(scene) {
+  flightScene = scene;
   resize();
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
@@ -843,6 +878,16 @@ async function boot() {
     window.gradsimBoot?.watch(() => renderer.unsettled());
     where = params.get("start") === "final" ? "final" : "runway";
     reset();
+    if (scene.lat != null) {
+      const g = world.tile.ground(scene.lat, scene.lon);
+      const h = scene.h ?? 300;
+      const ell = scene.ref === "msl" ? h + g.geoid : scene.ref === "ground" ? g.height + h : h;
+      PLACES.view = { lat: scene.lat, lon: scene.lon, heading: end.true_heading, spawn: { kind: "airborne", height: Math.max(2, ell - g.height), speed: FINAL.speed } };
+      where = "view"; reset();
+    }
+    if (scene.time) { timeTouched = true; skyShift = (Date.parse(scene.time) - epoch.getTime()) / 3600000; }
+    if (scene.view) setView(scene.view);
+    noteFlight();
     // The briefing sheet (the data's credits are in the menu, About).
     openBrief(`Runway ${end.id}, ${airport.name}`, [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Drag anywhere to fly; the throttle is on the right edge.`,
       "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "Flaps and trim are at the bottom; mixture, magnetos and fuel under Systems."]);
@@ -927,14 +972,14 @@ async function boot() {
     setTimeout(() => fetch("world/regions.json").then((r) => r.json()).then((regions) => {
       const go = (q, text) => { const b = document.createElement("button"); b.textContent = text; b.addEventListener("click", (e) => { e.preventDefault(); location.search = q; }); return b; };
       const aircraft = params.get("vehicle") === "sr71"
-        ? [go("?", "Fly the Cessna 172"), go("?vehicle=sr71&start=final", "SR-71A: Mach 3 at 75,000 ft")]
-        : [go("?vehicle=sr71", "Fly the SR-71A (parked, runway 16)"), go("?vehicle=sr71&start=final", "SR-71A: Mach 3 at 75,000 ft")];
+        ? [go("?mode=flight", "Fly the Cessna 172"), go("?mode=flight&vehicle=sr71&start=final", "SR-71A: Mach 3 at 75,000 ft")]
+        : [go("?mode=flight&vehicle=sr71", "Fly the SR-71A (parked, runway 16)"), go("?mode=flight&vehicle=sr71&start=final", "SR-71A: Mach 3 at 75,000 ft")];
       $("places").replaceChildren(...aircraft, ...regions.regions.filter((r) => r.modes.includes("observe")).map((r) => go("?place=" + r.id, "Look from " + r.name)),
         ...(regions.presets ?? []).map((p) => go("?preset=" + encodeURIComponent(p.id), p.name)));
     }).catch(() => {}), 1500);
   } catch (err) {
     showMsg("Could not start.\n" + err);
+    document.getElementById("boot")?.classList.add("is-done");
     dispatchEvent(new CustomEvent("sim:fatal", { detail: err }));
   }
 }
-boot();
