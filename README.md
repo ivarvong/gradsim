@@ -1871,8 +1871,12 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
    C_D0 is 0.030 with span efficiency 0.77. Either drag at speed is low (the fuselage drag area is calibrated to the
    glide at 65-72 kt with the propeller windmilling, so a too-low windmilling drag would hide airframe drag - the
    stopped-propeller row points the other way) or power at 2,700+ rpm is high (the rating is at 2,700 rpm; above
-   it the model extrapolates). Cruise at 75 % power (120 bhp) and 8,000 ft settles at 124 KTAS and 2,700 rpm
-   (`c172_power.rs`, printed, not asserted: the handbook's cruise table is not available). Not resolved.
+   it the model extrapolates). Cruise at 75 % power (120 bhp) and 8,000 ft settles at 123.8 KTAS and 2,700 rpm
+   (`c172_power.rs`, asserted within 3 % of a recalled 122 KTAS; the handbook's cruise table is not available).
+   Scaling the propeller's finished load onto NACA Report 640's C_T against advance ratio, thrust and torque by the
+   same factor so T D / Q stayed, did not lengthen the roll: the engine found a higher rpm and the thrust came back
+   (621 ft against 618). The 75 % cruise then held 120 bhp at 2,823 rpm, and the glide and the carburettor-heat drop
+   left their rows. That correction was not kept. Not resolved.
 3. **No spin** (a spiral: 27 deg/s, alpha 13 deg, 2,200 ft/min). NASA's spin flight tests of light single-engine
    airplanes found developed spins at 40-60 deg angle of attack and 145-208 deg/s (NTRS 19870007382, low-wing;
    NTRS 19850016937: 43 deg). Diagnosis: with the stick fully back and the power off, the model's pitching moment
@@ -2033,6 +2037,7 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Overweight shows the weight limit | 16.00 | 16.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: 2,400 lb |
 | Aft of the envelope shows the c.g. limit | 32.00 | 32.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15 |
 | Forward c.g. needs more nose-up elevator than aft at 70 KIAS | 1.00 | 1.00 | 0 | PASS | PHAK ch. 10 (effects of c.g. position) |
+| Cruise at 75 % power (120 bhp), 8,000 ft standard (KTAS) | 122 kt | 123.8 kt | 3 % | PASS | POH cruise, 75 % at 8,000 ft (recalled); `c172_power.rs` |
 | Maximum level speed, sea level, full throttle (KTAS) | 123 kt | 130 kt | 5 % | **MISS** | POH (recalled); `performance.rs` |
 | Take-off ground roll, flaps up, rotate at 55 KIAS | 890 ft | 841 ft | 20 % | PASS | POH (recalled); `performance.rs` |
 | Rate of climb at Vy, sea level, flaps up | 700 ft/min | 739 ft/min | 15 % | PASS | POH (recalled); `performance.rs` |
