@@ -24,6 +24,8 @@ export default defineConfig({
     env: {
       TELEMETRY: bindings.analyticsEngineDataset({ name: 'gradsim_telemetry' }),
       VERSION: bindings.versionMetadata(),
+      // /mcp reads the baked ephemeris and manifests through this binding
+      ASSETS: bindings.assets(),
     },
     observability: {
       enabled: true,
