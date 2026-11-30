@@ -203,8 +203,10 @@ fn elevator_authority_at_high_alpha() {
     }
 }
 
-/// Cruise at 75 % power (120 bhp), 8,000 ft standard, mixture at best power, 2,400 lb: the true airspeed it settles
-/// to. A diagnostic (printed, not asserted): the handbook's cruise table is not available (README, Sources).
+/// Cruise at 75 % power (120 bhp), 8,000 ft standard, mixture at best power, 2,400 lb. The 172P handbook's cruise
+/// table was not obtained (README, Sources); 122 KTAS is the recalled figure for 75 % at 8,000 ft, asserted so a
+/// propeller or drag change cannot move it silently. The settled rpm is printed: the model holds 120 bhp near
+/// 2,700 rpm, not the handbook's lower cruise rpm.
 #[test]
 fn cruise_at_75_percent() {
     use simcore::c172::scenario::Scenario;
@@ -255,12 +257,15 @@ fn cruise_at_75_percent() {
             n += 1;
         }
         if i == steps - 1 {
+            let ktas = sum / n as f64;
             println!(
-                "CRUISE 75 % (bhp {bhp:.1}), 8,000 ft standard: {:.1} KTAS at {:.0} rpm, height error {:.0} ft",
-                sum / n as f64,
+                "CRUISE 75 % (bhp {bhp:.1}), 8,000 ft standard: {ktas:.1} KTAS at {:.0} rpm, height error {:.0} ft",
                 rpm / n as f64,
                 err / FT
             );
+            let off = (ktas - 122.0) / 122.0;
+            assert!(off.abs() <= 0.03, "75% cruise {ktas:.1} KTAS is not within 3% of the recalled 122 KTAS");
+            assert!(err.abs() / FT < 50.0, "the cruise was not level");
         }
     }
 }

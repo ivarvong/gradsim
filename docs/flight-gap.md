@@ -27,7 +27,7 @@ This is the departure the pilot flies every time. The airplane accelerates like 
 The force budget is already written down (README, known defect 1). Static thrust per torque agrees with NACA Report 640. The model's thrust coefficient *rises* from advance ratio 0 to 0.2 and sits 25–38% above that report at 0.4–0.6, because the static blade is stalled and unstalls as it moves. A slipstream-drag trial that lengthened the roll 7% cut the sea-level climb from about 700 ft/min to 600, so it was not kept. Climb at Vy is 717 ft/min against 700 and must not be spent to buy the roll.
 
 **Impact.** Highest. It is the first thing the airplane does, and it is wrong by a third.
-**Fix.** A propeller whose thrust falls with advance ratio the way Report 640's does, re-fitted so the static rpm stays inside 2,300–2,420, with the Vy climb still inside 15% of 700 ft/min. Then assert the short-field roll, the 50 ft distance, and a 75% cruise TAS (below) as passes.
+**Fix.** Not a multiplier on C_T(J) that keeps thrust over torque. Scaling the blade-element load onto Report 640's figure 8 that way put C_T on the report and left the roll at 621 ft against 618: the engine sped up and the thrust returned. It also moved the glide and the carburettor-heat drop off their rows, so it was not kept. A drag of about 750 N would make the distance, and the same drag in the air removes the climb, which is already inside 15% of 700 ft/min. 75% cruise is now asserted (123.8 KTAS against a recalled 122). The short-field roll stays a declared miss until the missing force is one that exists on the runway and is gone in the climb.
 
 ### 2. Silence
 
@@ -77,14 +77,14 @@ In the 3D cockpit the six-pack is a texture on a flat surface, and the landscape
 **Impact.** Medium. The landing picture from the cockpit is already there; the picture of the landing is not.
 **Fix.** A tower camera placed off the runway, looking at the aircraft, cycled with the others. Head-look in the cockpit stays.
 
-### 7. Cruise speed is unaudited, and the top speed is 6% high
+### 7. Top speed is 6% high. Cruise at 75% is now asserted.
 
 Maximum level speed, sea level, full throttle: **130 KTAS against a recalled 123**. Declared miss, tolerance 5%.
 
-Cruise at 75% power (120 bhp) and 8,000 ft is printed by `cruise_at_75_percent` and not asserted. The run settles near 124 KTAS and about 2,700 rpm. The POH cruise table was not obtained (no official public host; README, Sources), so the row cannot honestly be labelled with a page number. A published figure that *is* in hand should be asserted; a recalled 75% cruise should be asserted as recalled, the same way the stall speeds are, so a model change cannot move it silently.
+Cruise at 75% power (120 bhp) and 8,000 ft settles at 123.8 KTAS and 2,700 rpm, asserted within 3% of a recalled 122 KTAS. The POH cruise table was not obtained, so the row is marked recalled, the same way the stall speeds are.
 
-**Impact.** Medium. Seven knots of extra cruise is real and is the same propeller error as the take-off, felt less urgently.
-**Fix.** In the same change as gap 1, assert 75% cruise TAS and move the top-speed row only if the propeller change actually moves it. Do not fit a drag number to the recalled 123 kt; the glide is already calibrated there.
+**Impact.** Medium. Seven knots of extra top speed is real. The 75% cruise number itself is close.
+**Fix.** Do not fit a drag number to the recalled 123 kt. The glide is already calibrated there, and gap 1's trial showed a C_T shape correction does not buy the top speed without the rpm (and the glide) moving.
 
 ### 8. No radio navigation
 
@@ -139,7 +139,7 @@ Two aircraft, the baked places, runway or final, time by the hour, the scenario 
 In this order, each its own change, each small enough to replay:
 
 1. **This note.**
-2. **Propeller thrust against advance ratio**, so the short-field roll and the distance to 50 ft move toward PHAK figure 11-24, Vy climb stays inside 15% of 700 ft/min, and 75% cruise TAS is asserted. Fingerprints move only because the forces moved; say so and record the new ones. Do not touch the SR-71.
+2. **Assert 75% cruise** (done with this note's update). Leave the short-field roll a declared miss: the force that would fix it is not one the climb can afford, and a C_T(J) scale that keeps thrust over torque does not move the roll. Do not touch the SR-71.
 3. **Compass, rate gyro, settable directional gyro**, stepped on simulation ticks, drawn on the panel the kernel's pitot-static instruments already feed.
 4. **Gamepad and keyboard as one mapping**, with curves, hat trim, and the bindings on screen.
 5. **A tower camera, and engine, wind and stall-horn audio.**
