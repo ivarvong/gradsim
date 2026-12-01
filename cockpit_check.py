@@ -119,21 +119,14 @@ def check_papi(name, sixteen, probe):
         assert len(sixteen) == 4 and [u["colour"] for u in sixteen] == ["red", "red", "white", "white"], (name, sixteen)
         assert min(gaps(sixteen)) >= 7.99, (name, gaps(sixteen))
         return
+    # The cockpit draws no overlay. The sprites are depth-tested; a unit on the dash must not leave a red or white core.
+    assert sixteen == [], (name, "cockpit PAPI is the depth-tested sprite, not the overlay", sixteen)
     assert probe["units"], (name, "runway 16 PAPI did not project")
     for u in probe["units"]:
         if u["onDash"]:
             assert u["hot"] == 0, (name, "PAPI painted on the glareshield", u)
-    visible = [u for u in probe["units"] if not u["onDash"]]
-    assert len(sixteen) == len(visible), (name, sixteen, probe["units"])
-    if len(sixteen) == 4:
-        assert [u["colour"] for u in sixteen] == ["red", "red", "white", "white"], (name, sixteen)
-        assert min(gaps(sixteen)) >= 7.99, (name, gaps(sixteen))
-    elif len(sixteen) >= 2:
-        assert min(gaps(sixteen)) >= 7.99, (name, gaps(sixteen))
     if name == "desktop":
-        # This approach puts all four units on the glareshield. They used to be drawn there (red and white dots).
         assert all(u["onDash"] and u["hot"] == 0 for u in probe["units"]), (name, probe["units"])
-        assert sixteen == [], (name, sixteen)
 
 def check_readings(name, s, r, variation_east):
     """The instruments against the snapshot, by independent arithmetic."""
