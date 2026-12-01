@@ -274,19 +274,22 @@ function addFrame(g, sp) {
   // high wing. Every vertex stays at x >= 0.70, past the occlusion cut. Not a curved bow.
   const sides = Math.max(6, sp.frame[0] > 40 ? 8 : 6);
   const post = (a, b) => sweep(g, [a, b], 0.016, sides, 0, false);
-  post([0.86, -0.50, -0.16], [0.74, -0.16, -0.62]);
-  post([0.86, 0.50, -0.16], [0.74, 0.16, -0.62]);
-  post([0.84, 0.0, -0.18], [0.74, 0.0, -0.60]);
-  post([0.74, -0.18, -0.61], [0.74, 0.18, -0.61]);
+  // The header sits about 62 degrees above the pilot's forward axis. A sun at 48 degrees,
+  // and the corona a few degrees around it, then clears the wing root while the horizon
+  // ring is still in the same windscreen.
+  post([0.86, -0.50, -0.16], [0.74, -0.16, -1.50]);
+  post([0.86, 0.50, -0.16], [0.74, 0.16, -1.50]);
+  post([0.84, 0.0, -0.18], [0.74, 0.0, -1.48]);
+  post([0.74, -0.18, -1.50], [0.74, 0.18, -1.50]);
   // Compass on the glareshield, just ahead of the centre post.
   const c = [0.76, 0, -0.22];
   g.quad([c[0], -0.018, c[2] - 0.012], [c[0], 0.018, c[2] - 0.012], [c[0], 0.018, c[2] + 0.012], [c[0], -0.018, c[2] + 0.012], [-1, 0, 0], 2);
   g.quad([c[0] + 0.02, -0.016, c[2] - 0.008], [c[0] + 0.02, 0.016, c[2] - 0.008], [c[0] - 0.004, 0.016, c[2] - 0.008], [c[0] - 0.004, -0.016, c[2] - 0.008], [0, 0, -1], 2);
   // High-wing root across the top of the glass, and the light headliner just aft of it.
   grid(g, sp.frame[0] > 40 ? 24 : 8, 4, (u, v) => {
-    const y = -0.55 + u * 1.10;
-    const z = -0.62 - v * 0.06;
-    const x = 0.78 + v * 0.28 + y * y * 0.04;
+    const y = -0.16 + u * 0.32;
+    const z = -1.55 - v * 0.04;
+    const x = 0.70 + v * 0.16 + y * y * 0.02;
     return [x, y, z];
   }, 11, [0, 0, 1]);
   // Left window in the forward wall, the part of the door that sits inside the seat's field of view.
@@ -351,19 +354,24 @@ function addSeatsAndLiner(g, sp) {
       return [x, y, z];
     }, 11, [-1, 0, 0]);
   }
+  // Crown and rolled sides from the cabin liner, then a rise forward so the liner meets the header
+  // that was lifted to clear a 48 degree sun. Without the rise the header posts hang in open air.
+  const linerZ = (x, y) => {
+    const roll = Math.pow(Math.min(1, Math.abs(y) / 0.44), 2);
+    const rise = Math.min(1, Math.max(0, (x - 0.22) / 0.52));
+    return -0.56 - rise * 0.94 + roll * 0.07;
+  };
   grid(g, sp.liner[0], sp.liner[1], (u, v) => {
     const x = 0.22 + u * 0.85, y = -0.46 + v * 0.92;
-    // Crown along the centreline. The sides roll down toward the window tops so the edge is not a cut slab.
-    const roll = Math.pow(Math.min(1, Math.abs(y) / 0.44), 2);
-    const z = -0.56 - 0.04 * Math.sin(u * Math.PI) - 0.03 * Math.sin(v * Math.PI) + roll * 0.07;
-    return [x, y, z];
+    return [x, y, linerZ(x, y)];
   }, 5, [0, 0, 1]);
   // Overhead vent, a dark mouth in the headliner just left of the centreline. Coarse on the fallback tier.
   const vent = sp.liner[0] > 8 ? [8, 6] : [4, 3];
   grid(g, vent[0], vent[1], (u, v) => {
     const a = (u - 0.5) * 1.4, b = (v - 0.5) * 1.1;
     const e = Math.min(1, a * a + b * b);
-    return [0.32 + u * 0.10, -0.16 + v * 0.08, -0.555 + e * 0.025];
+    const x = 0.32 + u * 0.10, y = -0.16 + v * 0.08;
+    return [x, y, linerZ(x, y) + e * 0.02];
   }, 13, [0, 0, 1]);
   for (const s of [-1, 1]) {
     grid(g, sp.wall[0], sp.wall[1], (u, v) => {

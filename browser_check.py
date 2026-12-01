@@ -249,13 +249,33 @@ async def main():
         sky = json.loads(await page.evaluate("JSON.stringify(sim.sky())"))
         await page.evaluate("sim.input.throttle = 1")
         await page.wait_for_function("sim.core.get('indicated_airspeed') > 29", timeout=60000)
+        # Counted in ticks, as the approach below is. readInput samples the key set once a frame, so a wall-clock
+        # hold can be pressed and released between two slow frames and never move the stick.
+        hz = await page.evaluate("sim.core.schema.tick_hz")
+        async def fly(seconds):
+            start = await page.evaluate("sim.core.get('tick')")
+            await page.wait_for_function(
+                f"sim.core.get('tick') >= {start + int(round(seconds * hz))} || sim.core.get('status') !== 0",
+                timeout=180000)
+        # Full aft stick held until the wheels unload rotates through to about 26 degrees at 45 kt. The nose
+        # stays there on the trim, the left wing drops in the stall and the wingtip strikes about two seconds
+        # later — with the frames fast, so it is the rotation, not a missed key. Ease off once the nose is up
+        # and the aircraft is light on its wheels, then pick up the wing the torque has lowered.
         await page.keyboard.down("ArrowDown")
-        await page.wait_for_function("sim.core.get('contacts') === 0", timeout=20000)
+        start = await page.evaluate("sim.core.get('tick')")
+        await page.wait_for_function(
+            f"(sim.core.get('pitch') > 0.16 && sim.core.get('agl') > 1) || sim.core.get('tick') >= {start + int(8 * hz)} || sim.core.get('status') !== 0",
+            timeout=60000)
         await page.keyboard.up("ArrowDown")
         await page.evaluate("sim.input.trim = 0.12")
-        await page.wait_for_timeout(8000)
-        await page.keyboard.down("ArrowLeft"); await page.wait_for_timeout(700); await page.keyboard.up("ArrowLeft")
-        await page.wait_for_timeout(2500)
+        await fly(6)
+        await page.keyboard.down("ArrowRight")
+        start = await page.evaluate("sim.core.get('tick')")
+        await page.wait_for_function(
+            f"sim.core.get('roll') > -0.05 || sim.core.get('tick') >= {start + int(4 * hz)} || sim.core.get('status') !== 0",
+            timeout=60000)
+        await page.keyboard.up("ArrowRight")
+        await fly(3)
         flight = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
         await capture("airborne.png")
         await capture("dusk.png", hours=4.6)

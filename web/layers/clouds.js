@@ -79,7 +79,7 @@ float density(vec3 p, bool erode, bool fine, float fp) {
   vec2 warp = (sn.gb - 0.5) * 700.0 * (0.3 + 0.7 * hf);
   // A cumulus is narrower at its flat base than a little above it (its sides curve in to the base, CHOSEN: the column's
   // coverage reduced to 55 % at the base, full by a quarter of the layer), so its edges are not vertical walls.
-  float cov = cloudCoverage(p.xz + warp) * mix(0.55, 1.0, smoothstep(0.0, 0.25, hf));
+  float cov = cloudCoverageAt(p.xz + warp, clamp(log2(max(fp / 700.0, 1.0)), 0.0, 5.0)) * mix(0.55, 1.0, smoothstep(0.0, 0.25, hf));
   if (cov < 0.01) return 0.0;
   float w = sn.g * 0.625 + sn.b * 0.25 + sn.a * 0.125;
   float shape = remap(sn.r, w - 1.0, 1.0, 0.0, 1.0);
@@ -98,6 +98,7 @@ float density(vec3 p, bool erode, bool fine, float fp) {
   }
   return d;
 }
+float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
 void main() {
   vec2 uv = v_uv + u_jitter;
   vec3 dir = normalize(camFwd.xyz + mix(camRight.w, camUp.w, uv.x) * camRight.xyz + mix(camFwd.w, misc.x, uv.y) * camUp.xyz);
@@ -147,9 +148,11 @@ void main() {
       vec3 Cp = p - C;
       float lp = length(Cp), rp = RG + max(lp - EARTH_R, 1.0) * 0.001;      // the tables' Earth is 6,360 km
       // The Moon's parallax (gfx/eclipse.js): a sample in the umbra loses the Sun. Outside an eclipse, eclipseOpen is 1.
-      vec3 sunP = sunHere(p), skyP = skyHere(p);
+      float eOpen = eclipseOpen(p);
+      vec3 sunP = eclGeom.w < 0.5 ? sunE.rgb : sunFull.rgb * eclipseShown(eOpen), skyP = skyHere(p);
       vec3 Eground = (sunP * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w + ${CITY_UP};
-      vec3 Elight = u_lightE * transmittanceTo(u_trans, rp, dot(u_lightDir, Cp) / lp) * eclipseShown(eclipseOpen(p));
+      vec3 Elight = u_lightE * transmittanceTo(u_trans, rp, dot(u_lightDir, Cp) / lp) * eclipseShown(eOpen);
+      if (eclGeom.w > 0.5) Elight *= eclipseBeam(eOpen);
       // Three octaves of multiple scattering [H16], the first with the powder term.
       vec3 S = vec3(0.0);
       float a = 1.0, b = 1.0, cc = 1.0;
@@ -286,8 +289,10 @@ in vec3 v_pos; in float v_edge;
 ${COMMON_GLSL}
 out vec4 o;
 float hg(float c, float g) { return (1.0 - g * g) / (4.0 * M_PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
+// A pixel that straddles the penumbra samples one side of a steep beam and clips to a white spark.
+float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
 void main() {
-  float cov = cloudCoverage(v_pos.xz) * (1.0 - smoothstep(0.7, 1.0, v_edge));
+  float cov = cloudCoverageAt(v_pos.xz, clamp(log2(max(length(fwidth(v_pos.xz)) / 700.0, 1.0)), 0.0, 5.0)) * (1.0 - smoothstep(0.7, 1.0, v_edge));
   if (cov < 0.004) discard;
   vec3 toEye = eyeT.xyz - v_pos; float d = length(toEye); vec3 V = toEye / d;
   float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * cov * cov * (0.4 + 0.6 * cov);
@@ -310,6 +315,7 @@ void main() {
   float sunFace = dot(-V, sunDir.xyz);
   vec3 single = sunP * hg(sunFace, 0.6) * alpha * exp(-tau * 0.6);
   single *= 1.0 + 1.1 * smoothstep(0.45, 0.92, sunFace) * smoothstep(0.22, -0.02, sunDir.y);
+  if (eclGeom.w > 0.5) single *= eclipseBeam(eclipseOpen(v_pos));
   vec4 a = aerial(v_pos);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
 #ifdef LDR
@@ -346,10 +352,11 @@ in vec3 v_rel; in float v_d;
 ${COMMON_GLSL}
 out vec4 o;
 float hgd(float c, float g) { return (1.0 - g * g) / (4.0 * M_PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
+float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
 void main() {
   vec2 xz = eyeT.xz + v_rel.xz;
   float fade = smoothstep(40000.0, 55000.0, v_d);
-  float cov = cloudCoverage(xz) * fade;
+  float cov = cloudCoverageAt(xz, clamp(log2(max(length(fwidth(xz)) / 700.0, 1.0)), 0.0, 5.0)) * fade;
   if (cov < 0.004) discard;
   float d = length(v_rel); vec3 V = -v_rel / d;
   vec3 up = normalize(vec3(v_rel.x, v_rel.y + 6371000.0 + atmo.x, v_rel.z));
@@ -372,6 +379,7 @@ void main() {
   float sunFace = dot(-V, sunDir.xyz);
   vec3 single = sunP * hgd(sunFace, 0.6) * alpha * exp(-tau * 0.6);
   single *= 1.0 + 1.1 * smoothstep(0.45, 0.92, sunFace) * smoothstep(0.22, -0.02, sunDir.y);
+  if (eclGeom.w > 0.5) single *= eclipseBeam(eclipseOpen(deckP));
   vec4 a = aerialRel(v_rel);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
 #ifdef LDR

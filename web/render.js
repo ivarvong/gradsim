@@ -546,7 +546,19 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       put(FRAME.eclGeom, ec?.moonDist ?? 0, ec?.moonRadiusM ?? 0, ec?.covered ?? 0, ec && ec.covered > 0 ? 1 : 0);
       put(FRAME.umbraE, UMBRA_HORIZONTAL[0], UMBRA_HORIZONTAL[1], UMBRA_HORIZONTAL[2], 0);
       // The Moon stays where the sky computed it (the aircraft). A posed camera then sees the same shadow.
-      const moonRef = f.vehicle?.body?.eye ?? E;
+      // Past SWITCH the scene frame floats under the camera; the aircraft's eye is still in the region frame,
+      // so the anchor is carried across or the shadow would follow the camera.
+      let moonRef = f.vehicle?.body?.eye ?? null;
+      if (moonRef && sf !== frame) {
+        const rel = chooser.relate(frame, sf), m = rel.rotation, v = moonRef;
+        const ned = [
+          m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + rel.offset[0],
+          m[3] * v[0] + m[4] * v[1] + m[5] * v[2] + rel.offset[1],
+          m[6] * v[0] + m[7] * v[1] + m[8] * v[2] + rel.offset[2],
+        ];
+        moonRef = [ned[1], -ned[2], -ned[0]];
+      }
+      if (!moonRef) moonRef = E;
       const moonDist = ec?.moonDist ?? 0;
       put(FRAME.moonAt, moonRef[0] + L.moonDir[0] * moonDist, moonRef[1] + L.moonDir[1] * moonDist, moonRef[2] + L.moonDir[2] * moonDist, 0);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);

@@ -424,6 +424,8 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
       gl.activeTexture(gl.TEXTURE0);
     },
     draw(f) {
+      // Above 8 km the globe is the ground. The region's photograph would be one bright tile in the umbra.
+      if (f.eye && f.eye[1] > 8000) return;
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
       gl.useProgram(prog.p);
       const img = imagery?.();

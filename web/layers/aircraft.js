@@ -421,7 +421,8 @@ void main() {
     Surface su = Surface(albedo, 0.0, 0.45, 1.0, 0.07, v_ao, vec3(0.0));
     if (v_mat > 0.5 && v_mat < 1.5) { su.roughness = 0.85; su.clearCoat = 0.0; }
     else if (v_mat > 1.5) { su.albedo = vec3(${METAL_F0.aluminium.join(", ")}) * 0.85; su.metallic = 1.0; su.roughness = 0.38; su.clearCoat = 0.0; }
-    vec3 skyDiffuse = skyE.rgb * (0.5 + 0.5 * n.y) + (sunE.rgb * max(sunDir.y, 0.0) * cloudShadow(v_pos, sunDir.xyz) + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb) * skyE.w * (0.5 - 0.5 * n.y);
+    vec3 skyL = skyHere(v_pos);
+    vec3 skyDiffuse = skyL * (0.5 + 0.5 * n.y) + (sunE.rgb * max(sunDir.y, 0.0) * cloudShadow(v_pos, sunDir.xyz) + moonE.rgb * max(moonDir.y, 0.0) + skyL) * skyE.w * (0.5 - 0.5 * n.y);
     L = pbrLight(su, n, V, sunDir.xyz, sunE.rgb * vis.x * cloudShadow(v_pos, sunDir.xyz)) + pbrLight(su, n, V, moonDir.xyz, moonE.rgb * vis.y) + lampLight(v_pos, n) * su.albedo / M_PI;
     L += pbrAmbient(su, n, V, skyDiffuse) / max(exposure(), 1e-9);
   }
