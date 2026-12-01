@@ -1,25 +1,25 @@
 {
- "about": "Limits on counted work per view and tier (budget_check.py): the counts recorded on 2026-11-29 plus 3 % headroom. Raise a limit only with a reason in the commit.",
+ "about": "Limits on counted work per view and tier (budget_check.py). The Cessna cockpit is a procedural mesh, about 312k triangles on the desktop tier, 26k on the phone tier and 7k on the fallback, shaded in GLSL with no material textures. Triangles are cheap. The phone heap and every draw-call cap are unchanged, and there is no cockpit shadow map. Raised on 2026-12-01, from the measurement that day plus 3% headroom: Cessna cockpit aircraftTriangles on all three tiers, and the desktop tier's vertices and gpuMemoryBytes by the cockpit vertex and index buffers only. The other limits stay the 2026-11-29 recording plus 3% headroom.",
  "measured": {
   "c172-final-cockpit/low": {
    "drawCalls": 32,
-   "vertices": 1824793,
-   "gpuMemoryBytes": 139757292,
-   "aircraftTriangles": 7780,
+   "vertices": 1837963,
+   "gpuMemoryBytes": 139923900,
+   "aircraftTriangles": 13462,
    "aircraftDrawCalls": 4
   },
   "c172-final-cockpit/medium": {
    "drawCalls": 100,
-   "vertices": 6580953,
-   "gpuMemoryBytes": 227621316,
-   "aircraftTriangles": 7780,
+   "vertices": 6650217,
+   "gpuMemoryBytes": 228285060,
+   "aircraftTriangles": 32160,
    "aircraftDrawCalls": 4
   },
   "c172-final-cockpit/high": {
    "drawCalls": 150,
-   "vertices": 18118287,
-   "gpuMemoryBytes": 316750120,
-   "aircraftTriangles": 7780,
+   "vertices": 19043091,
+   "gpuMemoryBytes": 326311888,
+   "aircraftTriangles": 318380,
    "aircraftDrawCalls": 4
   },
   "sr71-final-chase/low": {
@@ -49,21 +49,21 @@
    "drawCalls": 33,
    "vertices": 1879537,
    "gpuMemoryBytes": 143950011,
-   "aircraftTriangles": 8014,
+   "aircraftTriangles": 13866,
    "aircraftDrawCalls": 5
   },
   "c172-final-cockpit/medium": {
    "drawCalls": 103,
    "vertices": 6778382,
    "gpuMemoryBytes": 234449956,
-   "aircraftTriangles": 8014,
+   "aircraftTriangles": 33125,
    "aircraftDrawCalls": 5
   },
   "c172-final-cockpit/high": {
    "drawCalls": 155,
-   "vertices": 18661836,
-   "gpuMemoryBytes": 326252624,
-   "aircraftTriangles": 8014,
+   "vertices": 19614384,
+   "gpuMemoryBytes": 336101245,
+   "aircraftTriangles": 327932,
    "aircraftDrawCalls": 5
   },
   "sr71-final-chase/low": {

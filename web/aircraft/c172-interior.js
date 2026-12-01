@@ -1,0 +1,435 @@
+// The Cessna cabin around the six-pack. One mesh, two draw passes (opaque, then instrument glass) in cockpit.js.
+//
+// Materials are not textures. cockpit.js shades this mesh with analytic noise: vinyl grain, crinkle paint,
+// curvature wear, SDF labels, glass dust. This file is only the surface.
+//
+// Occlusion rule, which cockpit_check and the aircraft test both enforce. The instrument faces sit near x = 0.61
+// (panelX + the well). A triangle can hide a face only when it lies on the segment from the eye (0.10, 0, -0.29)
+// to that face, which means its x is smaller than the face. The glareshield, the window bow and the posts stay
+// at x >= 0.64, behind the faces. The padded lip is the one closer surface, and it stays above the faces.
+// Do not pull that lip down over the airspeed indicator, the attitude indicator or the altimeter.
+
+import { C172_PANEL, PANEL_AXES, panelX } from "./panel-layout.js";
+
+const EYE = [0.10, 0, -0.29];
+
+/** Segment counts per tier. High is the desktop mesh; medium is the phone; low is the fallback. */
+const LOD = {
+  high:   { panel: [150, 96], glare: [450, 280], lip: [140, 18], frame: [96, 16], side: [64, 12], bezel: [80, 10], yoke: [56, 14], seat: [36, 22], liner: [48, 28], wall: [40, 28] },
+  medium: { panel: [72, 44],  glare: [96, 56],   lip: [48, 10],  frame: [36, 10], side: [28, 8],  bezel: [40, 6],  yoke: [24, 10], seat: [16, 10], liner: [16, 10], wall: [16, 12] },
+  low:    { panel: [36, 22],  glare: [40, 24],   lip: [20, 7],   frame: [16, 7],  side: [12, 6],  bezel: [20, 4],  yoke: [12, 7],  seat: [8, 5],   liner: [6, 4],   wall: [8, 5] },
+};
+
+const sub = (a, b) => a.map((x, i) => x - b[i]);
+const addv = (a, b) => a.map((x, i) => x + b[i]);
+const mul = (a, k) => a.map((x) => x * k);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const facing = (n, prefer) => dot(n, prefer) < 0 ? mul(n, -1) : n;
+
+/** Airframe glareshield (layers/aircraft.js), so this surface can sit just in front of those facets. */
+const shelfZ = (x, y) => -0.13 + (x - 0.62) * 0.02 + y * y * 0.10;
+
+function specOf(lod) {
+  return LOD[lod] ?? LOD.high;
+}
+
+/** A grid. `point(u, v)` in 0..1. `prefer` picks which way the averaged normal points. Quads whose centre fails `keep` are holes. */
+function grid(g, nu, nv, point, mat, prefer, keep = null) {
+  const pts = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) pts.push(point(i / nu, j / nv));
+  const at = (i, j) => pts[j * (nu + 1) + i];
+  const base = g.v.length / 9;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const du = sub(at(Math.min(nu, i + 1), j), at(Math.max(0, i - 1), j));
+    const dv = sub(at(i, Math.min(nv, j + 1)), at(i, Math.max(0, j - 1)));
+    g.add(at(i, j), facing(norm(cross(du, dv)), prefer), [i / nu, j / nv], mat);
+  }
+  // Front faces point along `prefer`. The other winding is the back, and the shader then flips the normal, so the
+  // glareshield was lit as a downward surface and the panel as one facing away from the pilot.
+  const ccw = dot(norm(cross(sub(at(1, 0), at(0, 0)), sub(at(0, 1), at(0, 0)))), prefer) >= 0;
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    if (keep) {
+      const u = (i + 0.5) / nu, v = (j + 0.5) / nv;
+      if (!keep(u, v, point(u, v))) continue;
+    }
+    const a = base + j * (nu + 1) + i, b = a + 1, d = a + nu + 1, c = d + 1;
+    if (ccw) g.idx.push(a, b, c, a, c, d);
+    else g.idx.push(a, c, b, a, d, c);
+  }
+}
+
+/** A tube along `pts`. Parallel-transported frame, so a curve does not twist into a ribbon. */
+function sweep(g, pts, radius, sides, mat, capIt = true) {
+  if (pts.length < 2 || sides < 3) return;
+  const frames = [];
+  let bin = null;
+  for (let i = 0; i < pts.length; i++) {
+    const t = norm(sub(pts[Math.min(pts.length - 1, i + 1)], pts[Math.max(0, i - 1)]));
+    if (!bin) {
+      const up = Math.abs(t[2]) < 0.85 ? [0, 0, -1] : [1, 0, 0];
+      bin = norm(cross(t, up));
+    } else bin = norm(sub(bin, mul(t, dot(bin, t))));
+    if (!Number.isFinite(bin[0])) {
+      const up = Math.abs(t[2]) < 0.85 ? [0, 0, -1] : [1, 0, 0];
+      bin = norm(cross(t, up));
+    }
+    frames.push({ p: pts[i], t, b: bin, n: cross(bin, t) });
+  }
+  const base = g.v.length / 9;
+  for (let i = 0; i < frames.length; i++) for (let k = 0; k < sides; k++) {
+    const a = 2 * Math.PI * k / sides;
+    const radial = addv(mul(frames[i].b, Math.cos(a)), mul(frames[i].n, Math.sin(a)));
+    g.add(addv(frames[i].p, mul(radial, radius)), radial, [i / (frames.length - 1), k / sides], mat);
+  }
+  for (let i = 0; i < frames.length - 1; i++) for (let k = 0; k < sides; k++) {
+    const k1 = (k + 1) % sides;
+    const a = base + i * sides + k, b = base + i * sides + k1;
+    const c = base + (i + 1) * sides + k1, d = base + (i + 1) * sides + k;
+    g.idx.push(a, b, c, a, c, d);
+  }
+  if (!capIt) return;
+  const cap = (frame, sign) => {
+    const ring = [];
+    for (let k = 0; k < sides; k++) {
+      const a = 2 * Math.PI * k / sides;
+      const radial = addv(mul(frame.b, Math.cos(a)), mul(frame.n, Math.sin(a)));
+      ring.push(addv(frame.p, mul(radial, radius)));
+    }
+    g.fan(frame.p, sign < 0 ? ring.slice().reverse() : ring, mul(frame.t, sign), mat);
+  };
+  cap(frames[0], -1);
+  cap(frames[frames.length - 1], 1);
+}
+
+function bezier(p0, p1, p2, p3, n) {
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    pts.push([0, 1, 2].map((k) => u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k]));
+  }
+  return pts;
+}
+
+function screw(g, c) {
+  const R = 0.0021, H = 0.0016, K = 7;
+  const base = g.v.length / 9;
+  for (let s = 0; s < 2; s++) for (let k = 0; k < K; k++) {
+    const a = 2 * Math.PI * k / K, cy = Math.cos(a), sy = Math.sin(a);
+    g.add([c[0] - H * s, c[1] + cy * R, c[2] + sy * R], norm([-0.15, cy, sy]), [k / K, s], 12);
+  }
+  for (let k = 0; k < K; k++) {
+    const k1 = (k + 1) % K;
+    g.idx.push(base + k, base + k1, base + K + k1, base + k, base + K + k1, base + K + k);
+  }
+  g.fan([c[0] - H, c[1], c[2]], Array.from({ length: K }, (_, k) => {
+    const a = 2 * Math.PI * k / K;
+    return [c[0] - H, c[1] + Math.cos(a) * R, c[2] + Math.sin(a) * R];
+  }), [-1, 0, 0], 12);
+}
+
+/** Flat panel skin with holes, plus a collar wide enough to hide the grid's cut. The collar, not the cell size, is the edge. */
+function addPanel(g, sp) {
+  const y0 = -0.52, y1 = 0.52, z0 = -0.162, z1 = 0.30;
+  const [ny, nz] = sp.panel;
+  const rounds = Object.values(C172_PANEL.instruments);
+  const trim = C172_PANEL.trim, radio = C172_PANEL.radios;
+  const cell = Math.hypot((y1 - y0) / ny, (z1 - z0) / nz);
+  const holeR = (h) => h.d / 2 * 1.12;
+  const inRound = (y, z) => rounds.some((h) => (y - h.y) ** 2 + (z - h.z) ** 2 < holeR(h) ** 2);
+  const inTrim = (y, z) => Math.abs(y - trim.y) < trim.w * 0.62 && Math.abs(z - trim.z) < trim.h * 0.58;
+  const inRadio = (y, z) => y > radio.y0 - 0.004 && y < radio.y1 + 0.004 && z > radio.z0 - 0.004 && z < radio.z1 + 0.004;
+  const blocked = (y, z) => inRound(y, z) || inTrim(y, z) || inRadio(y, z);
+  grid(g, ny, nz, (u, v) => {
+    const y = y0 + (y1 - y0) * u, z = z0 + (z1 - z0) * v;
+    return [panelX(z) - 0.0012, y, z];
+  }, 0, [-1, 0, 0], (u, v) => {
+    const y = y0 + (y1 - y0) * u, z = z0 + (z1 - z0) * v;
+    if (blocked(y, z)) return false;
+    const ys = [y - (y1 - y0) / ny * 0.5, y + (y1 - y0) / ny * 0.5];
+    const zs = [z - (z1 - z0) / nz * 0.5, z + (z1 - z0) / nz * 0.5];
+    for (const yy of ys) for (const zz of zs) if (blocked(yy, zz)) return false;
+    return true;
+  });
+  // Collar. One cell of paint past the hole, so a coarse grid cannot leave the airframe showing.
+  const Ncap = sp.bezel[0];
+  rounds.forEach((h, index) => {
+    const r0 = holeR(h), r1 = r0 + cell * 1.25, N = Math.max(12, Math.min(96, Ncap));
+    const x = panelX(h.z) - 0.0016;
+    for (let k = 0; k < N; k++) {
+      const a0 = 2 * Math.PI * k / N, a1 = a0 + 2 * Math.PI / N, mid = (a0 + a1) / 2;
+      const my = h.y + Math.cos(mid) * (r0 + r1) * 0.5, mz = h.z + Math.sin(mid) * (r0 + r1) * 0.5;
+      const mine = (my - h.y) ** 2 + (mz - h.z) ** 2;
+      if (rounds.some((o, j) => j !== index && (my - o.y) ** 2 + (mz - o.z) ** 2 < mine)) continue;
+      const at = (a, r) => [x, h.y + Math.cos(a) * r, h.z + Math.sin(a) * r];
+      g.quad(at(a0, r0), at(a1, r0), at(a1, r1), at(a0, r1), [-1, 0, 0], 0);
+    }
+    for (const a of [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4]) {
+      screw(g, [x - 0.0008, h.y + Math.cos(a) * h.d * 0.70, h.z + Math.sin(a) * h.d * 0.70]);
+    }
+  });
+  const collar = (yA, yB, zA, zB, m) => {
+    const P = (y, z) => [panelX(z) - 0.0016, y, z];
+    g.quad(P(yA - m, zA - m), P(yB + m, zA - m), P(yB + m, zA), P(yA - m, zA), [-1, 0, 0], 0);
+    g.quad(P(yA - m, zB), P(yB + m, zB), P(yB + m, zB + m), P(yA - m, zB + m), [-1, 0, 0], 0);
+    g.quad(P(yA - m, zA), P(yA, zA), P(yA, zB), P(yA - m, zB), [-1, 0, 0], 0);
+    g.quad(P(yB, zA), P(yB + m, zA), P(yB + m, zB), P(yB, zB), [-1, 0, 0], 0);
+  };
+  collar(trim.y - trim.w / 2, trim.y + trim.w / 2, trim.z - trim.h / 2, trim.z + trim.h / 2, cell * 0.9);
+  collar(radio.y0, radio.y1, radio.z0, radio.z1, cell * 1.15);
+}
+
+/** The radio well. The CDI face is drawn into it by c172Cockpit (nav.js), and nowhere else. */
+function addRadios(g) {
+  const r = C172_PANEL.radios;
+  const n = PANEL_AXES.n;
+  const xw = (z) => panelX(z) + r.recess;
+  const rw = (y, z, into = 0) => [xw(z) + into, y, z];
+  g.quad(rw(r.y0, r.z0), rw(r.y1, r.z0), rw(r.y1, r.z1), rw(r.y0, r.z1), n, 13);
+  g.quad(rw(r.y0, r.z0, -r.recess), rw(r.y1, r.z0, -r.recess), rw(r.y1, r.z0), rw(r.y0, r.z0), [0, 0, -1], 13);
+  g.quad(rw(r.y0, r.z1), rw(r.y1, r.z1), rw(r.y1, r.z1, -r.recess), rw(r.y0, r.z1, -r.recess), [0, 0, 1], 13);
+  g.quad(rw(r.y0, r.z0, -r.recess), rw(r.y0, r.z1, -r.recess), rw(r.y0, r.z1), rw(r.y0, r.z0), [0, -1, 0], 13);
+  g.quad(rw(r.y1, r.z1, -r.recess), rw(r.y1, r.z0, -r.recess), rw(r.y1, r.z0), rw(r.y1, r.z1), [0, 1, 0], 13);
+  const lip = 0.0035, proud = -0.003;
+  const o = (y, z) => [xw((r.z0 + r.z1) / 2) + proud, y, z];
+  g.quad(o(r.y0 - lip, r.z0 - lip), o(r.y1 + lip, r.z0 - lip), o(r.y1 + lip, r.z0), o(r.y0 - lip, r.z0), n, 2);
+  g.quad(o(r.y0 - lip, r.z1), o(r.y1 + lip, r.z1), o(r.y1 + lip, r.z1 + lip), o(r.y0 - lip, r.z1 + lip), n, 2);
+  g.quad(o(r.y0 - lip, r.z0), o(r.y0, r.z0), o(r.y0, r.z1), o(r.y0 - lip, r.z1), n, 2);
+  g.quad(o(r.y1, r.z0), o(r.y1 + lip, r.z0), o(r.y1 + lip, r.z1), o(r.y1, r.z1), n, 2);
+}
+
+function addGlareshield(g, sp) {
+  const [nu, nv] = sp.glare;
+  grid(g, nu, nv, (u, v) => {
+    const x0 = 0.66 + u * 0.40, y = -0.54 + v * 1.08;
+    const z0 = shelfZ(Math.min(x0, 1.02), y);
+    const pull = 0.018 + u * 0.07;
+    return [x0, y, z0].map((c, i) => c + (EYE[i] - c) * pull);
+  }, 11, [0, 0, -1]);
+  // Padded lip along the rear edge. Centre stays at x > 0.64; the radius reaches toward the pilot but not over the faces.
+  const [ln, sides] = sp.lip;
+  const lip = [];
+  for (let i = 0; i <= ln; i++) {
+    const v = i / ln, y = -0.50 + v * 1.00;
+    const x0 = 0.665, z0 = shelfZ(x0, y) - 0.004;
+    const pull = 0.02;
+    lip.push([x0, y, z0].map((c, k) => c + (EYE[k] - c) * pull));
+  }
+  sweep(g, lip, 0.011, sides, 11, false);
+}
+
+/** A bar of rectangular section along `pts`, the wide face turned toward the pilot. A round tube read as a cable. */
+function ribbon(g, pts, width, depth, mat) {
+  if (pts.length < 2) return;
+  const hw = width * 0.5, hd = depth * 0.5;
+  const frames = pts.map((p, i) => {
+    const t = norm(sub(pts[Math.min(pts.length - 1, i + 1)], pts[Math.max(0, i - 1)]));
+    const view = norm(sub(p, EYE));
+    let wide = norm(cross(t, view));
+    if (Math.hypot(...wide) < 1e-4) wide = [0, 1, 0];
+    return { p, wide, n: mul(view, -1) };
+  });
+  const K = 4;
+  const corner = (f, k) => {
+    const sx = k === 0 || k === 3 ? 1 : -1, sy = k < 2 ? 1 : -1;
+    return addv(f.p, addv(mul(f.wide, sx * hw), mul(f.n, sy * hd)));
+  };
+  const normal = (f, k) => [f.wide, f.n, mul(f.wide, -1), mul(f.n, -1)][k];
+  const base = g.v.length / 9;
+  for (let i = 0; i < frames.length; i++) for (let k = 0; k < K; k++) {
+    g.add(corner(frames[i], k), normal(frames[i], k), [i / (frames.length - 1), k / K], mat);
+  }
+  for (let i = 0; i < frames.length - 1; i++) for (let k = 0; k < K; k++) {
+    const k1 = (k + 1) % K;
+    const a = base + i * K + k, b = base + i * K + k1;
+    const c = base + (i + 1) * K + k1, d = base + (i + 1) * K + k;
+    g.idx.push(a, b, c, a, c, d);
+  }
+}
+
+function addFrame(g, sp) {
+  // One bow on the glass edge: a flat painted section, 46 mm across, facing the pilot. A round tube read as a
+  // cable. Centre x >= 0.70 and the section is 14 mm deep, so the near face stays past the occlusion test's
+  // 0.66 cut. Side-window loops sat beside the eye and read as a knot; the door glass stays the airframe's cut.
+  const [n] = sp.frame;
+  const left = bezier([1.02, -0.50, -0.155], [0.94, -0.52, -0.30], [0.86, -0.50, -0.44], [0.78, -0.38, -0.54], Math.ceil(n * 0.34));
+  const bow = bezier([0.78, -0.38, -0.54], [0.70, -0.14, -0.64], [0.70, 0.14, -0.64], [0.78, 0.38, -0.54], Math.ceil(n * 0.40));
+  const right = bezier([0.78, 0.38, -0.54], [0.86, 0.50, -0.44], [0.94, 0.52, -0.30], [1.02, 0.50, -0.155], Math.ceil(n * 0.34));
+  ribbon(g, [...left, ...bow.slice(1), ...right.slice(1)], 0.046, 0.014, 0);
+}
+
+function addSeatsAndLiner(g, sp) {
+  for (const s of [-1, 1]) {
+    const y0 = s * 0.30, y1 = s * 0.50;
+    grid(g, sp.seat[0], sp.seat[1], (u, v) => {
+      const x = 0.18 + u * 0.40, y = y0 + (y1 - y0) * v;
+      const z = 0.22 + 0.05 * Math.sin(u * Math.PI) + 0.02 * (1 - v);
+      return [x, y, z];
+    }, 11, [0, 0, -1]);
+    grid(g, Math.max(4, sp.seat[0] >> 1), sp.seat[1], (u, v) => {
+      const x = 0.18 + u * 0.06, y = y0 + (y1 - y0) * v;
+      const z = 0.18 - u * 0.28;
+      return [x, y, z];
+    }, 11, [-1, 0, 0]);
+  }
+  grid(g, sp.liner[0], sp.liner[1], (u, v) => {
+    const x = 0.25 + u * 0.85, y = -0.48 + v * 0.96;
+    const z = -0.58 - 0.08 * Math.sin(u * Math.PI) + y * y * 0.06;
+    return [x, y, z];
+  }, 5, [0, 0, 1]);
+  for (const s of [-1, 1]) {
+    grid(g, sp.wall[0], sp.wall[1], (u, v) => {
+      const x = 0.20 + u * 0.70;
+      const z = -0.20 + v * 0.42;
+      const y = s * (0.50 - 0.04 * Math.sin(u * Math.PI) * (1 - v));
+      return [x, y, z];
+    }, 0, [0, -s, 0]);
+  }
+}
+
+function addSwitches(g) {
+  for (const s of C172_PANEL.switches) {
+    const x = panelX(s.z) - 0.004, y = s.y, z = s.z;
+    g.quad([x, y - 0.009, z - 0.007], [x, y + 0.009, z - 0.007], [x, y + 0.009, z + 0.007], [x, y - 0.009, z + 0.007], [-1, 0, 0], 5);
+    const tip = s.up ? -0.012 : 0.012;
+    g.quad([x - 0.006, y - 0.0022, z], [x - 0.006, y + 0.0022, z], [x - 0.001, y + 0.0022, z + tip], [x - 0.001, y - 0.0022, z + tip], [-1, 0, 0], 12);
+  }
+}
+
+function addControls(g, sp) {
+  const [yn, sides] = sp.yoke;
+  for (const side of [C172_PANEL.controls.yokeL, C172_PANEL.controls.yokeR]) {
+    const pivot = [panelX(side.z), side.y, side.z];
+    const hub = [pivot[0] - 0.18, side.y, side.z + 0.012];
+    const shaft = [];
+    for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
+      const t = i / Math.max(4, yn >> 2);
+      shaft.push(pivot.map((c, k) => c + (hub[k] - pivot[k]) * t));
+    }
+    sweep(g, shaft, 0.014, Math.max(6, sides - 2), 4, false);
+    const horn = [];
+    for (let i = 0; i <= yn; i++) {
+      const a = -Math.PI * 0.78 + (i / yn) * Math.PI * 1.56;
+      horn.push([
+        hub[0] - 0.006 * Math.cos(a),
+        side.y + Math.sin(a) * 0.078,
+        hub[2] - 0.006 + (1 - Math.cos(a)) * 0.042,
+      ]);
+    }
+    sweep(g, horn, 0.011, sides, 4);
+  }
+  const ped = [panelX(0.11) - 0.002, 0.012, 0.098];
+  g.quad([ped[0], ped[1] - 0.045, ped[2]], [ped[0], ped[1] + 0.055, ped[2]], [ped[0], ped[1] + 0.055, ped[2] + 0.028], [ped[0], ped[1] - 0.045, ped[2] + 0.028], [-1, 0, 0], 5);
+  const lever = (y, mat) => {
+    const b = [panelX(0.105) - 0.010, y, 0.105];
+    sweep(g, [[b[0] + 0.004, y, b[2] + 0.012], [b[0] - 0.002, y, b[2] - 0.004], [b[0] - 0.012, y, b[2] - 0.008]], 0.006, 7, mat);
+  };
+  lever(C172_PANEL.controls.throttle.y, 6);
+  lever(C172_PANEL.controls.mixture.y, 7);
+  const tw = C172_PANEL.controls.trim;
+  const tc = [panelX(tw.z) - 0.008, tw.y, tw.z];
+  const ring = [];
+  const kn = Math.max(12, sp.yoke[0]);
+  for (let i = 0; i <= kn; i++) {
+    const a = 2 * Math.PI * i / kn;
+    ring.push([tc[0] - 0.003, tc[1] + Math.cos(a) * 0.016, tc[2] + Math.sin(a) * 0.016]);
+  }
+  sweep(g, ring, 0.0032, 6, 8, false);
+  const fl = C172_PANEL.controls.flaps, fc = [panelX(fl.z) - 0.006, fl.y, fl.z];
+  g.quad([fc[0], fc[1] - 0.014, fc[2] + 0.004], [fc[0], fc[1] + 0.014, fc[2] + 0.004], [fc[0], fc[1] + 0.014, fc[2] + 0.012], [fc[0], fc[1] - 0.014, fc[2] + 0.012], [-1, 0, 0], 5);
+  sweep(g, [[fc[0] - 0.001, fc[1], fc[2] + 0.004], [fc[0] - 0.008, fc[1], fc[2] - 0.018]], 0.004, 6, 9);
+  const fu = C172_PANEL.controls.fuel, fuc = [panelX(fu.z) - 0.006, fu.y, fu.z];
+  g.fan(fuc, Array.from({ length: 12 }, (_, k) => {
+    const a = 2 * Math.PI * k / 12;
+    return [fuc[0], fuc[1] + Math.cos(a) * 0.013, fuc[2] + Math.sin(a) * 0.013];
+  }), [-1, 0, 0], 5);
+  sweep(g, [[fuc[0] - 0.002, fuc[1], fuc[2]], [fuc[0] - 0.002, fuc[1], fuc[2] - 0.016]], 0.0025, 5, 10);
+}
+
+/** The cabin. `lod` is "high", "medium" or "low". Instruments are added by c172Cockpit, not here. */
+export function addC172Interior(g, lod = "high") {
+  const sp = specOf(lod);
+  addPanel(g, sp);
+  addRadios(g);
+  addGlareshield(g, sp);
+  addFrame(g, sp);
+  addSeatsAndLiner(g, sp);
+  addSwitches(g);
+  addControls(g, sp);
+}
+
+export function bezelSegments(lod = "high") {
+  const sp = specOf(lod);
+  return { segments: sp.bezel[0], profile: sp.bezel[1] };
+}
+
+/**
+ * Faces the glareshield must not cover: the six primary instruments, the tachometer and the trim card.
+ * A sample on the face disc is occluded when a triangle that is not that instrument's own bezel, glass or screw
+ * lies between the eye and the sample. Returns { ok, blocked }.
+ */
+export function occludedInstruments(geometry) {
+  const v = geometry.v, idx = geometry.idx;
+  const tris = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const ia = idx[i] * 9, ib = idx[i + 1] * 9, ic = idx[i + 2] * 9;
+    const a = [v[ia], v[ia + 1], v[ia + 2]], b = [v[ib], v[ib + 1], v[ib + 2]], c = [v[ic], v[ic + 1], v[ic + 2]];
+    const minX = Math.min(a[0], b[0], c[0]);
+    if (minX > 0.66) continue;
+    tris.push({
+      a, b, c, mat: Math.round(v[ia + 8]),
+      minY: Math.min(a[1], b[1], c[1]), maxY: Math.max(a[1], b[1], c[1]),
+      minZ: Math.min(a[2], b[2], c[2]), maxZ: Math.max(a[2], b[2], c[2]),
+    });
+  }
+  const targets = [
+    ...Object.entries(C172_PANEL.instruments).map(([id, h]) => ({ id, y: h.y, z: h.z, r: h.d / 2, round: true })),
+    { id: "trim", y: C172_PANEL.trim.y, z: C172_PANEL.trim.z, r: Math.hypot(C172_PANEL.trim.w, C172_PANEL.trim.h) / 2, round: false,
+      hw: C172_PANEL.trim.w / 2, hh: C172_PANEL.trim.h / 2 },
+  ];
+  const blocked = [];
+  for (const h of targets) {
+    const faceX = panelX(h.z) + 0.007;
+    const samples = [[h.y, h.z]];
+    if (h.round) {
+      for (let k = 0; k < 8; k++) {
+        const a = 2 * Math.PI * k / 8;
+        samples.push([h.y + Math.cos(a) * h.r * 0.55, h.z + Math.sin(a) * h.r * 0.55]);
+        samples.push([h.y + Math.cos(a) * h.r * 0.92, h.z + Math.sin(a) * h.r * 0.92]);
+      }
+    } else {
+      for (const sy of [-0.8, 0.8]) for (const sz of [-0.8, 0.8]) samples.push([h.y + sy * h.hw, h.z + sz * h.hh]);
+    }
+    let hit = false;
+    for (const [y, z] of samples) {
+      if (hit) break;
+      const target = [faceX - 0.0004, y, z];
+      const dir = sub(target, EYE);
+      const minY = Math.min(EYE[1], y) - 0.03, maxY = Math.max(EYE[1], y) + 0.03;
+      const minZ = Math.min(EYE[2], z) - 0.03, maxZ = Math.max(EYE[2], z) + 0.03;
+      for (const t of tris) {
+        if (t.maxY < minY || t.minY > maxY || t.maxZ < minZ || t.minZ > maxZ) continue;
+        if (t.mat === 1 || t.mat === 2 || t.mat === 3 || t.mat === 12) {
+          const cy = (t.a[1] + t.b[1] + t.c[1]) / 3, cz = (t.a[2] + t.b[2] + t.c[2]) / 3;
+          if ((cy - h.y) ** 2 + (cz - h.z) ** 2 < (h.r * 1.55) ** 2) continue;
+        }
+        const ab = sub(t.b, t.a), ac = sub(t.c, t.a);
+        const pvec = cross(dir, ac);
+        const det = dot(ab, pvec);
+        if (Math.abs(det) < 1e-12) continue;
+        const inv = 1 / det;
+        const tvec = sub(EYE, t.a);
+        const u = dot(tvec, pvec) * inv;
+        if (u < 0 || u > 1) continue;
+        const qvec = cross(tvec, ab);
+        const vv = dot(dir, qvec) * inv;
+        if (vv < 0 || u + vv > 1) continue;
+        const tt = dot(ac, qvec) * inv;
+        if (tt > 0.03 && tt < 0.97) { hit = true; break; }
+      }
+    }
+    if (hit) blocked.push(h.id);
+  }
+  return { ok: blocked.length === 0, blocked };
+}

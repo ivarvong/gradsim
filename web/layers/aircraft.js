@@ -627,7 +627,10 @@ export function createAircraft(gl) {
       // The instrument panel in 3D (aircraft/cockpit.js): the instruments drawn into it from the panel's own faces.
       state.cockpitCalls = 0;
       if (inCockpit && veh.view === "cockpit" && veh.panel3d !== false) {
-        panel3d ??= createCockpit(gl, c172Cockpit());
+        // High on desktop, medium on a phone, low if the governor steps down. The mesh is rebuilt; the program is not.
+        const lod = (f.tier?.detail ?? 0) >= 2 ? "high" : (f.tier?.detail ?? 0) >= 1 ? "medium" : "low";
+        if (!panel3d) panel3d = createCockpit(gl, c172Cockpit(lod));
+        else if (panel3d.lod !== lod) panel3d.rebuild(c172Cockpit(lod));
         panel3d.draw(f, model, vp, veh.readings ?? null, veh.palette ?? "day", 1 - (f.light?.day ?? 1), veh.controls ?? null);
         state.cockpitCalls = panel3d.stats.drawCalls;
       }

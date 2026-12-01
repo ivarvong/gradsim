@@ -13,6 +13,7 @@ import { PBR_GLSL } from "../gfx/model.js";
 import { CABIN_GLSL } from "../gfx/cabin.js";
 import { createInstrumentAtlas } from "../panel.js";
 import { C172_PANEL, PANEL_AXES, panelX } from "./panel-layout.js";
+import { addC172Interior, bezelSegments, occludedInstruments } from "./c172-interior.js";
 import { NAV_FACE } from "../nav.js";
 import * as SR71FACES from "./sr71.js";
 
@@ -71,6 +72,57 @@ uniform sampler2D u_atlas;
 uniform vec4 u_flood;        // night flood colour (rgb) x illuminance (lux) on the panel; w: 1 to draw only cover glass
 uniform vec4 u_cabin;        // share of the sky's light reaching the panel, of the Sun's beam, panel albedo, crinkle on
 out vec4 o;
+// Value noise from the page hash. Continuous, so dFdx of it is a normal instead of a block.
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = simHash(i), b = simHash(i + vec2(1.0, 0.0)), c = simHash(i + vec2(0.0, 1.0)), d = simHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// The plane of the surface, so the grain follows the panel, the glareshield and the sidewalls alike.
+vec2 surfUv(vec3 p, vec3 nrm) {
+  vec3 a = abs(nrm);
+  return a.x > a.y && a.x > a.z ? p.yz : a.y > a.z ? p.xz : p.xy;
+}
+float crinkle(vec2 p) {
+  float n = vnoise(p);
+  vec2 w = vec2(vnoise(p + 4.2), vnoise(p + 8.7));
+  return vnoise(p * 2.6 + w * 0.85) * 0.55 + n * 0.45;
+}
+// Leather pores: distance to the nearest jittered cell centre.
+float pores(vec2 p) {
+  vec2 i = floor(p);
+  float m = 1.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 c = i + vec2(float(x), float(y));
+    vec2 o = vec2(simHash(c + 1.7), simHash(c + 9.2));
+    m = min(m, length(p - c - o));
+  }
+  return m;
+}
+float sdSeg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+float glyph(int id, vec2 p) {
+  if (id == 0) return min(sdSeg(p, vec2(-0.30, -0.46), vec2(-0.30, 0.46)), min(sdSeg(p, vec2(-0.30, 0.46), vec2(0.32, -0.46)), sdSeg(p, vec2(0.32, -0.46), vec2(0.32, 0.46))));
+  if (id == 1) return min(sdSeg(p, vec2(-0.32, -0.46), vec2(0.0, 0.46)), min(sdSeg(p, vec2(0.0, 0.46), vec2(0.32, -0.46)), sdSeg(p, vec2(-0.16, -0.02), vec2(0.16, -0.02))));
+  if (id == 2) return min(sdSeg(p, vec2(-0.30, 0.46), vec2(0.0, -0.46)), sdSeg(p, vec2(0.0, -0.46), vec2(0.30, 0.46)));
+  if (id == 3) return min(sdSeg(p, vec2(-0.16, 0.46), vec2(0.22, 0.46)), min(sdSeg(p, vec2(-0.16, -0.46), vec2(0.22, -0.46)), min(sdSeg(p, vec2(-0.28, 0.46), vec2(-0.28, -0.46)), sdSeg(p, vec2(0.22, 0.30), vec2(0.22, -0.30)))));
+  if (id == 4) return abs(length(p * vec2(1.15, 0.85)) - 0.34);
+  if (id == 6) return min(min(sdSeg(p, vec2(-0.28, 0.46), vec2(-0.28, -0.46)), sdSeg(p, vec2(-0.28, 0.46), vec2(0.20, 0.46))), min(sdSeg(p, vec2(-0.28, -0.46), vec2(0.12, -0.46)), sdSeg(p, vec2(0.20, 0.46), vec2(0.20, 0.02))));
+  if (id == 7) return min(sdSeg(p, vec2(-0.26, -0.46), vec2(-0.26, 0.46)), min(sdSeg(p, vec2(-0.26, 0.46), vec2(0.24, 0.46)), sdSeg(p, vec2(-0.26, 0.02), vec2(0.16, 0.02))));
+  return min(sdSeg(p, vec2(-0.32, -0.46), vec2(-0.32, 0.46)), min(sdSeg(p, vec2(-0.32, 0.46), vec2(0.0, -0.08)), min(sdSeg(p, vec2(0.0, -0.08), vec2(0.32, 0.46)), sdSeg(p, vec2(0.32, 0.46), vec2(0.32, -0.46)))));
+}
+// Three letters across a screen. ids: 0 N, 1 A, 2 V, 3 C, 4 O, 5 M, 6 D, 7 F.
+float word(vec2 uv, int a, int b, int c) {
+  vec2 s = vec2(5.2, 2.4);
+  float d = glyph(a, (uv - vec2(0.22, 0.58)) * s);
+  d = min(d, glyph(b, (uv - vec2(0.50, 0.58)) * s));
+  d = min(d, glyph(c, (uv - vec2(0.78, 0.58)) * s));
+  return d;
+}
 void main() {
   vec3 n = normalize(v_normal);
   if (!gl_FrontFacing) n = -n;
@@ -78,49 +130,105 @@ void main() {
   int mat = int(v_mat + 0.5);
   if ((u_flood.w > 0.5) != (mat == 3)) discard;      // pass 1: everything but the cover glass; pass 2: the glass only
   if (mat == 3) {
-    // Cover glass: the sky reflected by Fresnel (n = 1.5), and the Sun as a glint when the glass mirrors it.
+    // Cover glass. Fresnel of n = 1.5, a sun glint, and procedural dust and micro-scratches. No dirt texture.
     vec3 R = reflect(-V, n);
     float F = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
     float glint = pow(max(dot(normalize(R), sunDir.xyz), 0.0), 56.0);
+    vec2 gp = v_body.yz;
+    float dust = smoothstep(0.72, 0.94, vnoise(gp * 70.0)) * smoothstep(0.55, 0.9, vnoise(gp * 14.0 + 3.0));
+    float lane = abs(fract(gp.y * 46.0 + vnoise(gp * 9.0) * 1.4) - 0.5);
+    float scratch = smoothstep(0.018, 0.0, lane) * step(0.78, simHash(vec2(floor(gp.y * 46.0), 2.3)));
     vec3 L = pbrEnvironment(R, 0.05) * F * 0.65 + sunE.rgb * exposure() * glint * F * 2.2;
+    L += vec3(0.035) * dust * exposure();
+    L += sunE.rgb * exposure() * scratch * F * 0.55;
+    L *= 1.0 - dust * 0.25;
     o = vec4(min(L, vec3(60000.0)), 0.0);
     return;
   }
+  vec3 nGeo = n;
   vec3 albedo; float rough = 0.85, metal = 0.0;
   float wear = cabinWear(v_body);
+  vec2 su = surfUv(v_body, nGeo);
   if (mat == 1) {
     // An instrument face from the atlas (sRGB texture: linear albedo), round faces cut at the cell's circle.
     vec4 t = texture(u_atlas, v_uv);
     albedo = t.rgb * 0.92;
     rough = 0.55;
-  } else if (mat == 2) { albedo = vec3(0.045, 0.046, 0.048); rough = 0.30; metal = 0.82; }   // bezel: satin metal
-  else if (mat == 4) { albedo = vec3(0.055, 0.052, 0.048); rough = 0.42; }                             // yoke, worn plastic
-  else if (mat == 5) { albedo = vec3(0.05, 0.048, 0.045); rough = 0.95; }
-  else if (mat == 6) { albedo = vec3(0.02, 0.02, 0.022); rough = 0.40; }                               // throttle
-  else if (mat == 7) { albedo = vec3(0.40, 0.045, 0.038); rough = 0.46; }                              // mixture, red
-  else if (mat == 8 || mat == 9 || mat == 10) { albedo = vec3(0.028, 0.028, 0.03); rough = 0.48; }    // trim, flaps, fuel
-  else if (mat == 11) {                                                                                // glareshield leather, a pebbled grain
-    float grain = simHash(v_body.xy * vec2(86.0, 64.0));
-    float pore = simHash(v_body.yx * vec2(31.0, 27.0) + 4.0);
-    albedo = vec3(0.085, 0.030, 0.020) * (0.55 + 0.9 * pore) * (0.82 + 0.36 * grain);
-    rough = 0.78;
-  } else if (mat == 12) { albedo = vec3(0.58, 0.56, 0.52); rough = 0.30; metal = 0.9; }                // screws, switch bats
-  else if (mat == 13) { albedo = vec3(0.010, 0.011, 0.013); rough = 0.7; }                             // radio well
-  else {
-    // Panel paint: powder-coat crinkle from the mipmapped detail texture, worn by scratches and scuffs.
-    float g = texture(u_detail, v_body.yz / 0.41 + v_body.x * 0.37).r - 0.5, g2 = texture(u_detail, v_body.yz / 12.3).g - 0.5;
-    float grit = simHash(floor(v_body.yz * 36.0));
-    albedo = vec3(u_cabin.z) * 1.15 * (1.0 + (0.28 * g + 0.16 * g2) * u_cabin.w) * (0.86 + 0.28 * grit);
-    albedo *= 1.0 - 0.32 * wear;
-    rough = mix(0.82, 0.46, wear);
+  } else if (mat == 2) { albedo = vec3(0.040, 0.041, 0.043); rough = 0.32; metal = 0.84; }
+  else if (mat == 4) {
+    float grain = vnoise(su * 48.0);
+    albedo = vec3(0.045, 0.044, 0.042) * (0.86 + 0.22 * grain);
+    rough = 0.40;
+  } else if (mat == 5) {
+    float cloth = crinkle(su * 22.0);
+    albedo = vec3(0.055, 0.054, 0.052) * (0.80 + 0.30 * cloth);
+    rough = 0.92;
+  } else if (mat == 6) { albedo = vec3(0.018, 0.018, 0.020); rough = 0.38; }
+  else if (mat == 7) { albedo = vec3(0.42, 0.040, 0.034); rough = 0.42; }
+  else if (mat == 8) {
+    float knurl = 0.5 + 0.5 * sin(atan(v_body.y + 0.28, v_body.z - 0.07) * 26.0);
+    albedo = vec3(0.030, 0.030, 0.032) * (0.70 + 0.45 * knurl);
+    rough = 0.38;
+  } else if (mat == 9 || mat == 10) { albedo = vec3(0.028, 0.028, 0.030); rough = 0.46; }
+  else if (mat == 11) {
+    // Glareshield and seats: grey vinyl. The warm cast is the sunlight, not the albedo.
+    float pore = pores(su * vec2(38.0, 30.0));
+    float grain = vnoise(su * vec2(90.0, 70.0));
+    float fine = vnoise(su * vec2(220.0, 180.0) + 4.0);
+    float pit = smoothstep(0.16, 0.34, pore);
+    // Dark anti-glare pad. 0.20 read as a blown orange sheet under the low sun (L ~140 against the old shelf's ~85).
+    albedo = vec3(0.095, 0.093, 0.088) * (0.84 + 0.18 * grain) * (0.94 + 0.08 * fine) * (1.0 - 0.16 * pit);
+    float seam = exp(-pow((v_body.x - 0.70) / 0.0035, 2.0));
+    albedo *= 1.0 - 0.40 * seam;
+    rough = mix(0.58, 0.82, pit);
+  } else if (mat == 12) { albedo = vec3(0.52, 0.51, 0.48); rough = 0.30; metal = 0.92; }
+  else if (mat == 13) { albedo = vec3(0.012, 0.013, 0.015); rough = 0.72; }
+  else if (mat == 14) {
+    // Blank radio faces. The integer part of u selects NAV, COM or ADF. Etched, not a lit display: the radio
+    // work draws into this well (panel-layout.js) and replaces the label.
+    int w = int(floor(v_uv.x));
+    // u increases to the pilot's right. v increases downward (body +z), so the glyphs, whose +y is up, take 1 - v.
+    vec2 guv = vec2(fract(v_uv.x), 1.0 - v_uv.y);
+    float d = w == 0 ? word(guv, 0, 1, 2) : w == 1 ? word(guv, 3, 4, 5) : word(guv, 1, 6, 7);
+    float ink = 1.0 - smoothstep(0.055, 0.085, d);
+    albedo = mix(vec3(0.010, 0.012, 0.014), vec3(0.62, 0.63, 0.60), ink);
+    rough = mix(0.55, 0.28, ink);
+  } else {
+    // Panel paint. Crinkle from noise, not the shared detail texture. Albedo stays the cabin grey.
+    float c = crinkle(su * 36.0);
+    float micro = vnoise(su * 140.0 + 2.0);
+    float flake = vnoise(su * 5.5);
+    albedo = vec3(u_cabin.z) * (0.90 + 0.14 * c) * (0.94 + 0.08 * micro) * (0.96 + 0.06 * flake);
+    albedo *= 1.0 - 0.28 * wear;
+    float speck = smoothstep(0.965, 0.995, simHash(floor(su * 160.0)));
+    albedo *= 1.0 - 0.45 * speck;
+    rough = mix(0.84, 0.48, wear);
   }
+  if (mat == 2 || mat == 12) {
+    // Worn edges: where the normal changes quickly in screen space the coating is gone and the metal is bright.
+    float edge = smoothstep(0.010, 0.16, length(fwidth(nGeo)));
+    albedo = mix(albedo, vec3(0.64, 0.62, 0.56), edge * 0.80);
+    rough = mix(rough, 0.20, edge);
+    metal = mix(metal, 1.0, edge * 0.35);
+  }
+  // Bump from a height computed on every fragment. dFdx inside a material branch is undefined where the branch differs
+  // across a pixel quad, and that showed up as sparkle on the bezel edge.
+  float h = crinkle(su * 40.0);
+  float amp = mat == 11 ? 1.15 : mat == 5 ? 0.55 : mat == 0 ? 1.05 : 0.0;
+  vec3 bumped = nGeo - (dFdx(h) * dFdx(v_pos) + dFdy(h) * dFdy(v_pos)) * amp;
+  if (amp > 0.0 && length(bumped) > 1e-4) n = normalize(bumped);
   float ao = clamp(1.0 - length(fwidth(n)) * 4.5, 0.62, 1.0);
   // The fill is sky through the glazing. The Sun is a separate beam, and only where the glazing lets it through.
   vec2 vis = terrainShadow(v_pos);
   float win = cabinSun(v_body);
   vec3 E = irradiance(n, v_pos, vec2(0.0, vis.y * 0.25), u_cabin.x);
-  { vec3 ill = sunE.rgb * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb; E = dot(E, vec3(0.2126, 0.7152, 0.0722)) * ill / max(dot(ill, vec3(0.2126, 0.7152, 0.0722)), 1e-9); }
-  E += u_flood.rgb;
+  { vec3 ill = sunE.rgb * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb;
+    // Full illuminant, not a grey light: the tone map adapts to the sun, and a grey albedo stays grey.
+    // A colourless fill is pushed blue under a low sun (the navy panel of 29 November).
+    E = dot(E, vec3(0.2126, 0.7152, 0.0722)) * ill / max(dot(ill, vec3(0.2126, 0.7152, 0.0722)), 1e-9); }
+  // 0.8 lux is the instrument flood. The whole cabin used to be only the bezels, so the same term could wash
+  // every fragment; on this interior it lifts the panel to daylight at night. Faces take it all, paint a trace.
+  E += u_flood.rgb * (mat == 1 ? 1.0 : 0.06);
   Surface s = Surface(albedo, metal, rough, 0.0, 0.0, ao, vec3(0.0));
   vec3 L = albedo / M_PI * E * exposure() * ao;
   vec3 sun = sunE.rgb * win * vis.x * cloudShadow(v_pos, sunDir.xyz);
@@ -128,15 +236,13 @@ void main() {
   float nl = dot(n, sunDir.xyz);
   // Faces look back at the pilot. Brighter toward the glareshield, so the sun reads as coming from the windscreen.
   float height = smoothstep(0.16, -0.12, v_body.z);
-  float toward = clamp(0.16 + 0.28 * height * max(-bn.x, 0.0) + 0.7 * max(-bn.z, 0.0), 0.0, 1.0);
+  float toward = clamp(0.10 + 0.80 * max(-bn.z, 0.0) + 0.22 * height * max(-bn.x, 0.0), 0.0, 1.0);
   L += albedo / M_PI * sun * toward * exposure();
   if (nl > 0.0) L += pbrLight(s, n, V, sunDir.xyz, sun) * exposure();
   // The glareshield brow and the door posts throw a soft shadow down the panel. No shadow map: one smoothstep.
   float brow = smoothstep(-0.03, 0.14, v_body.z + 0.12);
   float post = smoothstep(0.30, 0.48, abs(v_body.y));
-  if (mat == 0 || mat == 2 || mat == 13) L *= mix(0.62, 1.0, brow) * mix(1.0, 0.84, post);
-  // Instrument faces. The flood is a fraction of a lux, which daylight swamps; at night it is the backlight.
-  if (mat == 1) L += albedo * u_flood.rgb * exposure() * 5.5;
+  if (mat == 0 || mat == 2 || mat == 13 || mat == 14) L *= mix(0.74, 1.0, brow) * mix(1.0, 0.88, post);
   o = finish(L, 1.0);
 }`;
 
@@ -168,7 +274,7 @@ const norm = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l
  * behind it) and the cover glass under the lip. `well` (m) sinks the face into the panel instead, with the lip
  * 3 mm proud: the Cessna's panel has holes, so the face stays visible at the bottom of the well. Pure geometry.
  */
-export function addInstrument(g, { c, u, w, n, d, cell, atlasSize, shape = "round", well = 0, segments = 24 }) {
+export function addInstrument(g, { c, u, w, n, d, cell, atlasSize, shape = "round", well = 0, segments = 24, profile = 0 }) {
   const faceLift = well > 0 ? -well : 0.002, lipLift = well > 0 ? 0.003 : 0.012, glassLift = well > 0 ? 0.001 : 0.009;
   const back = mul(n, faceLift), r = d / 2;
   const uv = (x, y) => [(cell.x + (x * 0.5 + 0.5) * cell.size) / atlasSize[0], (cell.y + (y * 0.5 + 0.5) * cell.size) / atlasSize[1]];
@@ -185,8 +291,39 @@ export function addInstrument(g, { c, u, w, n, d, cell, atlasSize, shape = "roun
     const ci = g.add(addv(c, back), n, uv(0, 0), 1), f0 = g.v.length / 9;
     ring.forEach((p, k) => g.add(p, n, uvs[k], 1));
     for (let k = 0; k < K; k++) g.idx.push(ci, f0 + k, f0 + (k + 1) % K);
-    // Bezel: from the face's edge up to the lip, then out and down to the panel.
-    g.strip(ring, top, 2); g.strip(top, rim, 2);
+    // Bezel. profile >= 3 sweeps a rounded lip (the Cessna). The default two strips are the SR-71's.
+    if (profile >= 3) {
+      const steps = profile, samples = [];
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        let lift, rad;
+        if (t <= 0.6) {
+          const ang = (t / 0.6) * Math.PI * 0.5;
+          lift = faceLift + Math.sin(ang) * (lipLift - faceLift);
+          rad = r + (1 - Math.cos(ang)) * (r * lipR - r);
+        } else {
+          const u = (t - 0.6) / 0.4;
+          lift = lipLift + (rimLift - lipLift) * u;
+          rad = r * lipR + (r * rimR - r * lipR) * u;
+        }
+        samples.push({ lift, rad });
+      }
+      const base = g.v.length / 9;
+      for (let s = 0; s <= steps; s++) {
+        const prev = samples[Math.max(0, s - 1)], next = samples[Math.min(steps, s + 1)];
+        const dRad = next.rad - prev.rad, dLift = next.lift - prev.lift, ln = Math.hypot(dRad, dLift) || 1;
+        for (let k = 0; k < K; k++) {
+          const a = 2 * Math.PI * k / K, radial = addv(mul(u, Math.cos(a)), mul(w, Math.sin(a)));
+          const p = addv(addv(c, mul(n, samples[s].lift)), mul(radial, samples[s].rad));
+          g.add(p, norm(addv(mul(n, dRad / ln), mul(radial, -dLift / ln))), [k / K, s / steps], 2);
+        }
+      }
+      for (let s = 0; s < steps; s++) for (let k = 0; k < K; k++) {
+        const k1 = (k + 1) % K;
+        const a = base + s * K + k, b = base + s * K + k1, c2 = base + (s + 1) * K + k1, d2 = base + (s + 1) * K + k;
+        g.idx.push(a, b, c2, a, c2, d2);
+      }
+    } else { g.strip(ring, top, 2); g.strip(top, rim, 2); }
     // Glass, flush with the lip.
     g.fan(addv(c, mul(n, glassLift)), top.map((p) => addv(p, mul(n, -0.002))), n, 3);
   } else {
@@ -214,20 +351,41 @@ export function packAtlas(items, width = 1024) {
   return { cells, size: [width, h] };
 }
 
-// A placard for the empty avionics well. Drawn once (its key never changes). The radio work replaces the well, not this.
-const PLACARDS = {
-  FACES: {
-    placardNav(c, r) {
-      c.fillStyle = "#141618"; c.fillRect(-r, -r, r * 2, r * 2);
-      c.fillStyle = "#e4e0d6"; c.font = `600 ${Math.round(r * 0.32)}px sans-serif`; c.textAlign = "center"; c.textBaseline = "middle";
-      c.fillText("NAV / COM", 0, -r * 0.12);
-      c.fillStyle = "#8e949b"; c.font = `500 ${Math.round(r * 0.18)}px sans-serif`;
-      c.fillText("SLOT", 0, r * 0.32);
-    },
-  },
-  LIVE: {},
-  KEYS: { placardNav: () => 0 },
-};
+// The Cessna cabin mesh is aircraft/c172-interior.js. Labels on the blank radios are SDF in the shader above.
+const c172Built = new Map();
+
+/** The Cessna 172P cockpit. `lod` is "high" (desktop), "medium" (phone) or "low".
+ *  The six-pack stays on the centreline (the eye is there; panel-layout.js). Panel and glareshield albedos are
+ *  dark greys; the sunlight does the warming. */
+export function c172Cockpit(lod = "high") {
+  const key = lod === "low" || lod === "medium" ? lod : "high";
+  if (c172Built.has(key)) return c172Built.get(key);
+  const ids = [["airspeed", 256], ["attitude", 256], ["altimeter", 256], ["turn", 256], ["heading", 256], ["vsi", 256], ["tach", 128], ["trim", 128], ["nav", 256]];
+  const atlas = packAtlas(ids.map(([id, size]) => ({ id, size })), 1024);
+  const g = geometry();
+  const { n, u, w } = PANEL_AXES;
+  const bez = bezelSegments(key);
+  for (const [id, h] of Object.entries(C172_PANEL.instruments)) {
+    addInstrument(g, { c: [panelX(h.z), h.y, h.z], u, w, n, d: h.d, cell: atlas.cells[id], atlasSize: atlas.size, well: 0.007, segments: bez.segments, profile: bez.profile });
+  }
+  const t = C172_PANEL.trim;
+  addInstrument(g, { c: [panelX(t.z), t.y, t.z], u, w, n, d: 0.08, cell: atlas.cells.trim, atlasSize: atlas.size, shape: [t.w, t.h], well: 0.007 });
+  addC172Interior(g, key);
+  // The CDI fills the radio well and nothing outside it (nav.js, panel-layout.js RADIOS).
+  const rad = C172_PANEL.radios, S = atlas.size, nav = atlas.cells.nav;
+  const xw = (z) => panelX(z) + rad.recess;
+  const rw = (y, z) => [xw(z) - 0.001, y, z];
+  const nuv = (x, y) => [(nav.x + x * nav.size) / S[0], (nav.y + y * nav.size) / S[1]];
+  g.quad(rw(rad.y0 + 0.004, rad.z0 + 0.004), rw(rad.y1 - 0.004, rad.z0 + 0.004), rw(rad.y1 - 0.004, rad.z1 - 0.004), rw(rad.y0 + 0.004, rad.z1 - 0.004), n, 1, [nuv(0, 0), nuv(1, 0), nuv(1, 1), nuv(0, 1)]);
+  const def = { id: "c172", lod: key, atlas, cells: ids.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [1.0, 0.82, 0.6], cabin: [0.35, 0.3, 0.125, 1], sets: [NAV_FACE] };
+  c172Built.set(key, def);
+  return def;
+}
+
+/** Every primary face, the tachometer and the trim card, unoccluded from the pilot's eye. See c172-interior.js. */
+export function facesClear(lod = "high") {
+  return occludedInstruments(c172Cockpit(lod).geometry);
+}
 
 /** A square tube between two points, material `m`. Axis-aligned rings, so a post or a header reads as a frame. */
 function tubeAlong(g, a, b, rx, ry, m, kN = 6) {
@@ -243,172 +401,6 @@ function tubeAlong(g, a, b, rx, ry, m, kN = 6) {
   g.strip(ring(a), ring(b), m);
 }
 
-/** The Cessna's cabin around the instruments: panel skin with holes, leather glareshield, windshield frame,
- *  door posts, the radio well, switches and the controls. Same mesh as the instruments, so no extra draw. */
-function addC172Cabin(g, atlas) {
-  const { n } = PANEL_AXES;
-  const holes = [
-    ...Object.values(C172_PANEL.instruments),
-    { y: C172_PANEL.trim.y, z: C172_PANEL.trim.z, d: 0.09 },
-  ];
-  const rad = C172_PANEL.radios;
-  // How far the painted collar around a hole reaches. Coarse cells that touch the hole are dropped; the collar
-  // is wide enough to cover the dropped cell, and each collar yields to a nearer instrument (no shared crack).
-  const collar = (h) => h.d / 2 * 1.12 + 0.055;
-  const inHole = (y, z) => holes.some((h) => (y - h.y) ** 2 + (z - h.z) ** 2 < (h.d / 2 * 1.12) ** 2);
-  const inRadio = (y, z) => y > rad.y0 - 0.006 && y < rad.y1 + 0.006 && z > rad.z0 - 0.006 && z < rad.z1 + 0.006;
-  // Panel skin, in front of the airframe's faceted panel. A cell is dropped when it meets a well.
-  const y0 = -0.50, y1 = 0.50, z0 = -0.14, z1 = 0.26, NY = 14, NZ = 8;
-  for (let iz = 0; iz < NZ; iz++) for (let iy = 0; iy < NY; iy++) {
-    const za = z0 + (z1 - z0) * iz / NZ, zb = z0 + (z1 - z0) * (iz + 1) / NZ;
-    const ya = y0 + (y1 - y0) * iy / NY, yb = y0 + (y1 - y0) * (iy + 1) / NY;
-    const corners = [[ya, za], [yb, za], [ya, zb], [yb, zb]];
-    if (corners.some(([y, z]) => inHole(y, z) || inRadio(y, z))) continue;
-    const p = (y, z) => [panelX(z), y, z];
-    g.quad(p(ya, za), p(yb, za), p(yb, zb), p(ya, zb), n, 0);
-  }
-  // Exact collars so the coarse hole does not show the airframe. Overlap goes to the nearer instrument.
-  holes.forEach((h, index) => {
-    const r0 = h.d / 2 * 1.10, r1 = collar(h), N = 12, lift = 0.0015;
-    const x = panelX(h.z) - lift;
-    for (let k = 0; k < N; k++) {
-      const a0 = 2 * Math.PI * k / N, a1 = a0 + 2 * Math.PI / N, mid = (a0 + a1) / 2;
-      const my = h.y + Math.cos(mid) * (r0 + r1) * 0.5, mz = h.z + Math.sin(mid) * (r0 + r1) * 0.5;
-      const mine = (my - h.y) ** 2 + (mz - h.z) ** 2;
-      if (holes.some((o, j) => j !== index && (my - o.y) ** 2 + (mz - o.z) ** 2 < mine)) continue;
-      const at = (a, r) => [x, h.y + Math.cos(a) * r, h.z + Math.sin(a) * r];
-      const e = 0.02;
-      g.quad(at(a0 - e, r0), at(a1 + e, r0), at(a1 + e, r1), at(a0 - e, r1), n, 0);
-    }
-  });
-  // Screws, four around each round instrument, just outside the bezel.
-  for (const h of holes) {
-    for (const a of [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4]) {
-      const y = h.y + Math.cos(a) * h.d * 0.68, z = h.z + Math.sin(a) * h.d * 0.68;
-      const c = [panelX(z) - 0.001, y, z], s = 0.004;
-      g.quad(addv(c, [-0.0005, -s, -s]), addv(c, [-0.0005, s, -s]), addv(c, [-0.0005, s, s]), addv(c, [-0.0005, -s, s]), n, 12);
-    }
-  }
-  // Leather glareshield. Well clear of the airframe's shelf (that shelf is five facets; this one is the surface
-  // the pilot sees) and fine enough that the curve does not read as plywood.
-  const GX = 10, GY = 12;
-  const zf = (x, y) => -0.13 + (x - 0.62) * 0.02 + y * y * 0.10 - 0.014;
-  for (let i = 0; i < GX; i++) for (let j = 0; j < GY; j++) {
-    const xa = 0.60 + i * (0.42 / GX), xb = xa + 0.42 / GX, ya = -0.52 + j * (1.04 / GY), yb = ya + 1.04 / GY;
-    const p = (x, y) => [x - 0.022, y, zf(x, y)];
-    const ym = (ya + yb) / 2;
-    g.quad(p(xa, ya), p(xb, ya), p(xb, yb), p(xa, yb), norm([0.02, 2 * ym * 0.10, -1]), 11);
-  }
-  // One padded roll along the lip. The grain is in the shader, so the roll does not need a dense tube.
-  tubeAlong(g, [0.575, -0.46, zf(0.60, 0) + 0.01], [0.575, 0.46, zf(0.60, 0) + 0.01], 0.012, 0.016, 11, 5);
-  // Windshield bow and the two door posts. Thin, so the world fraction stays above the cockpit check's 0.4.
-  tubeAlong(g, [0.78, -0.46, -0.20], [0.98, -0.46, -0.46], 0.012, 0.016, 5, 4);
-  tubeAlong(g, [0.78, 0.46, -0.20], [0.98, 0.46, -0.46], 0.012, 0.016, 5, 4);
-  tubeAlong(g, [0.98, -0.46, -0.46], [0.98, 0.46, -0.46], 0.014, 0.012, 5, 4);
-  // Overhead, a dark liner. It sits above the rested view; looking up finds it.
-  g.quad([0.15, -0.42, -0.58], [0.95, -0.42, -0.50], [0.95, 0.42, -0.50], [0.15, 0.42, -0.58], [0, 0, 1], 5);
-  // Seat bolsters at the lower corners, leather.
-  for (const s of [-1, 1]) {
-    const y = s * 0.34;
-    g.quad([0.25, y, 0.16], [0.55, y, 0.10], [0.55, y + s * 0.10, 0.22], [0.25, y + s * 0.10, 0.28], [0, -s, -0.4], 11);
-  }
-  // Radio well: a recess and three blank faces. panel-layout.js documents the slot.
-  const xw = (z) => panelX(z) + rad.recess;
-  const rw = (y, z, into = 0) => [xw(z) + into, y, z];
-  g.quad(rw(rad.y0, rad.z0), rw(rad.y1, rad.z0), rw(rad.y1, rad.z1), rw(rad.y0, rad.z1), n, 13);
-  g.quad(rw(rad.y0, rad.z0, -rad.recess), rw(rad.y1, rad.z0, -rad.recess), rw(rad.y1, rad.z0), rw(rad.y0, rad.z0), [0, 0, -1], 13);
-  g.quad(rw(rad.y0, rad.z1), rw(rad.y1, rad.z1), rw(rad.y1, rad.z1, -rad.recess), rw(rad.y0, rad.z1, -rad.recess), [0, 0, 1], 13);
-  g.quad(rw(rad.y0, rad.z0, -rad.recess), rw(rad.y0, rad.z1, -rad.recess), rw(rad.y0, rad.z1), rw(rad.y0, rad.z0), [0, -1, 0], 13);
-  g.quad(rw(rad.y1, rad.z1, -rad.recess), rw(rad.y1, rad.z0, -rad.recess), rw(rad.y1, rad.z0), rw(rad.y1, rad.z1), [0, 1, 0], 13);
-  // A flat collar around the well. Coarse cells that touch the well are dropped whole, so this reaches past them.
-  {
-    const x = panelX((rad.z0 + rad.z1) / 2) - 0.0015, m = 0.048;
-    const P = (y, z) => [x, y, z];
-    g.quad(P(rad.y0 - m, rad.z0 - m), P(rad.y1 + m, rad.z0 - m), P(rad.y1 + m, rad.z0), P(rad.y0 - m, rad.z0), n, 0);
-    g.quad(P(rad.y0 - m, rad.z1), P(rad.y1 + m, rad.z1), P(rad.y1 + m, rad.z1 + m), P(rad.y0 - m, rad.z1 + m), n, 0);
-    g.quad(P(rad.y0 - m, rad.z0), P(rad.y0, rad.z0), P(rad.y0, rad.z1), P(rad.y0 - m, rad.z1), n, 0);
-    g.quad(P(rad.y1, rad.z0), P(rad.y1 + m, rad.z0), P(rad.y1 + m, rad.z1), P(rad.y1, rad.z1), n, 0);
-  }
-  // The nav radio and its CDI, filling the well and nothing outside it (panel-layout.js RADIOS).
-  const S = atlas.size;
-  const nav = atlas.cells.nav;
-  const nuv = (x, y) => [(nav.x + x * nav.size) / S[0], (nav.y + y * nav.size) / S[1]];
-  g.quad(rw(rad.y0 + 0.004, rad.z0 + 0.004, -0.001), rw(rad.y1 - 0.004, rad.z0 + 0.004, -0.001),
-    rw(rad.y1 - 0.004, rad.z1 - 0.004, -0.001), rw(rad.y0 + 0.004, rad.z1 - 0.004, -0.001), n, 1,
-    [nuv(0, 0), nuv(1, 0), nuv(1, 1), nuv(0, 1)]);
-  const cell = atlas.cells.placardNav;
-  const uv = (x, y) => [(cell.x + x * cell.size) / S[0], (cell.y + y * cell.size) / S[1]];
-  const pz = rad.z0 - 0.012;
-  g.quad(rw(rad.y0, pz, -0.001), rw(rad.y1, pz, -0.001), rw(rad.y1, pz + 0.02, -0.001), rw(rad.y0, pz + 0.02, -0.001), n, 1,
-    [uv(0, 0), uv(1, 0), uv(1, 1), uv(0, 1)]);
-  // Switches: a pedestal and a bat, some up and some down.
-  for (const s of C172_PANEL.switches) {
-    const c = [panelX(s.z) - 0.006, s.y, s.z];
-    g.quad(addv(c, [0, -0.012, -0.008]), addv(c, [0, 0.012, -0.008]), addv(c, [0, 0.012, 0.008]), addv(c, [0, -0.012, 0.008]), n, 5);
-    const tip = s.up ? -0.014 : 0.014;
-    g.quad(addv(c, [-0.006, -0.003, 0]), addv(c, [-0.006, 0.003, 0]), addv(c, [-0.001, 0.003, tip]), addv(c, [-0.001, -0.003, tip]), n, 12);
-  }
-  // Yokes (material 4, posed in the vertex shader). A column out of the panel and a ram's horn.
-  for (const side of [C172_PANEL.controls.yokeL, C172_PANEL.controls.yokeR]) {
-    const pivot = [panelX(side.z), side.y, side.z];
-    const hub = [pivot[0] - 0.20, side.y, side.z + 0.01];
-    tubeAlong(g, pivot, hub, 0.014, 0.014, 4, 5);
-    const sign = Math.sign(side.y);
-    const grip = [];
-    for (let k = 0; k <= 5; k++) {
-      const a = Math.PI * k / 5;
-      // A ram's horn: inboard tip, down through the grip, outboard tip. Stays below the six-pack.
-      grip.push([hub[0] - 0.012, side.y - sign * (-0.015 + Math.cos(a) * 0.05), hub[2] + Math.sin(a) * 0.016]);
-    }
-    for (let k = 0; k < 5; k++) tubeAlong(g, grip[k], grip[k + 1], 0.016, 0.013, 4, 4);
-  }
-  // Throttle and mixture: short levers (materials 6 and 7) on a pedestal.
-  const ped = [panelX(0.11), 0.01, 0.10];
-  g.quad(addv(ped, [0.002, -0.04, 0]), addv(ped, [0.002, 0.05, 0]), addv(ped, [0.002, 0.05, 0.03]), addv(ped, [0.002, -0.04, 0.03]), n, 5);
-  const lever = (y, mat) => {
-    const b = [panelX(0.105) - 0.008, y, 0.105];
-    g.quad(addv(b, [0, -0.006, -0.004]), addv(b, [0, 0.006, -0.004]), addv(b, [0, 0.006, 0.016]), addv(b, [0, -0.006, 0.016]), n, mat);
-    g.quad(addv(b, [-0.008, -0.008, -0.006]), addv(b, [-0.008, 0.008, -0.006]), addv(b, [-0.008, 0.008, 0.002]), addv(b, [-0.008, -0.008, 0.002]), n, mat);
-  };
-  lever(C172_PANEL.controls.throttle.y, 6);
-  lever(C172_PANEL.controls.mixture.y, 7);
-  // Trim wheel (8): a disc the shader rolls about its centre.
-  const tw = C172_PANEL.controls.trim, tc = [panelX(tw.z) - 0.007, tw.y, tw.z];
-  const ring = Array.from({ length: 10 }, (_, k) => {
-    const a = 2 * Math.PI * k / 10;
-    return [tc[0] - 0.002, tc[1] + Math.cos(a) * 0.018, tc[2] + Math.sin(a) * 0.018];
-  });
-  g.fan(tc, ring, n, 8);
-  // Flap lever (9), a bat standing up from a gate.
-  const fl = C172_PANEL.controls.flaps, fc = [panelX(fl.z) - 0.007, fl.y, fl.z];
-  g.quad(addv(fc, [0, -0.016, 0.004]), addv(fc, [0, 0.016, 0.004]), addv(fc, [0, 0.016, 0.012]), addv(fc, [0, -0.016, 0.012]), n, 5);
-  g.quad(addv(fc, [-0.006, -0.004, -0.02]), addv(fc, [-0.006, 0.004, -0.02]), addv(fc, [-0.001, 0.004, 0.004]), addv(fc, [-0.001, -0.004, 0.004]), n, 9);
-  // Fuel selector (10): a pointer on a disc.
-  const fu = C172_PANEL.controls.fuel, fuc = [panelX(fu.z) - 0.007, fu.y, fu.z];
-  g.fan(fuc, Array.from({ length: 8 }, (_, k) => {
-    const a = 2 * Math.PI * k / 8;
-    return [fuc[0], fuc[1] + Math.cos(a) * 0.014, fuc[2] + Math.sin(a) * 0.014];
-  }), n, 5);
-  g.quad(addv(fuc, [-0.003, -0.003, 0]), addv(fuc, [-0.003, 0.003, 0]), addv(fuc, [-0.003, 0.003, -0.016]), addv(fuc, [-0.003, -0.003, -0.016]), n, 10);
-}
-
-/** The Cessna 172P's cockpit (APPROXIMATE): the six flight instruments and tachometer in front of the eye on the
- * airframe's panel face (layers/aircraft.js: x 0.60-0.62, the glareshield's sill 1.0 m ahead), trim beside them.
- * The core's eye is on the centreline (c172.rs), so the six-pack is centred on it, not 0.28 m left as in the aircraft.
- * Slots and the controls that move are web/aircraft/panel-layout.js. */
-export function c172Cockpit() {
-  const ids = [["airspeed", 256], ["attitude", 256], ["altimeter", 256], ["turn", 256], ["heading", 256], ["vsi", 256], ["tach", 128], ["trim", 128], ["placardNav", 128], ["nav", 256]];
-  const atlas = packAtlas(ids.map(([id, size]) => ({ id, size })), 1024);
-  const g = geometry();
-  const { n, u, w } = PANEL_AXES;
-  for (const [id, h] of Object.entries(C172_PANEL.instruments)) {
-    addInstrument(g, { c: [panelX(h.z), h.y, h.z], u, w, n, d: h.d, cell: atlas.cells[id], atlasSize: atlas.size, well: 0.007, segments: 16 });
-  }
-  const t = C172_PANEL.trim;
-  addInstrument(g, { c: [panelX(t.z), t.y, t.z], u, w, n, d: 0.08, cell: atlas.cells.trim, atlasSize: atlas.size, shape: [t.w, t.h], well: 0.007 });
-  addC172Cabin(g, atlas);
-  return { id: "c172", atlas, cells: ids.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [1.0, 0.82, 0.6], cabin: [0.35, 0.3, 0.11, 1], sets: [PLACARDS, NAV_FACE] };
-}
 
 /** The SR-71's forward cockpit: the centre instrument panel after Figure 1-12, scaled 0.6 mm per pixel of the scan
  * (1,160 px wide: 0.70 m), 0.72 m ahead of the eye with its top 0.16 m below it, leaning back 15 degrees (APPROXIMATE);
@@ -480,15 +472,30 @@ export function sr71Cockpit(eye) {
 export function createCockpit(gl, def) {
   const prog = program(gl, VS, FS);
   const vao = gl.createVertexArray();
+  const vbo = gl.createBuffer(), ebo = gl.createBuffer();
   gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(def.geometry.v), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
   for (const [name, size, at] of [["a_pos", 3, 0], ["a_normal", 3, 12], ["a_uv", 2, 24], ["a_mat", 1, 32]]) {
     const loc = gl.getAttribLocation(prog.p, name);
     if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 36, at); }
   }
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(def.geometry.idx), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
   gl.bindVertexArray(null);
-  const count = def.geometry.idx.length;
+  // Opaque and glass are separate ranges of one index buffer, so each triangle is submitted once. Above 65535
+  // vertices the desktop mesh uses 32-bit indices (WebGL2). The phone meshes stay in 16-bit.
+  let indexType = gl.UNSIGNED_SHORT, indexBytes = 2, opaqueN = 0, glassN = 0;
+  const upload = (mesh) => {
+    const v = mesh.v, idx = mesh.idx, opaque = [], glass = [];
+    for (let i = 0; i < idx.length; i += 3) (Math.round(v[idx[i] * 9 + 8]) === 3 ? glass : opaque).push(idx[i], idx[i + 1], idx[i + 2]);
+    const big = v.length / 9 > 65535;
+    const all = new (big ? Uint32Array : Uint16Array)(opaque.length + glass.length);
+    all.set(opaque, 0); all.set(glass, opaque.length);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, all, gl.STATIC_DRAW);
+    indexType = big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT; indexBytes = big ? 4 : 2;
+    opaqueN = opaque.length; glassN = glass.length;
+    stats.triangles = idx.length / 3; stats.vertexBytes = v.length * 4 + all.byteLength;
+  };
   // The atlas: sRGB so the faces' colours are linearised by the sampler.
   const [AW, AH] = def.atlas.size;
   const tex = gl.createTexture();
@@ -503,9 +510,13 @@ export function createCockpit(gl, def) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
   const atlas = createInstrumentAtlas(def.cells, def.sets ?? []);
-  const stats = { triangles: count / 3, drawCalls: 0, uploads: 0, uploadedCells: 0, textureBytes: Math.round(AW * AH * 4 * 4 / 3), vertexBytes: def.geometry.v.length * 4 + count * 2 };
-  return {
+  const stats = { triangles: 0, drawCalls: 0, uploads: 0, uploadedCells: 0, textureBytes: Math.round(AW * AH * 4 * 4 / 3), vertexBytes: 0 };
+  upload(def.geometry);
+  const api = {
     stats,
+    lod: def.lod ?? null,
+    /** Swap the mesh when the quality tier changes. The program and the atlas stay. */
+    rebuild(next) { upload(next.geometry); api.lod = next.lod ?? null; },
     /** Redraw changed instruments into the atlas and upload them; then draw the panel, faces and bezels, then glass.
      *  `controls` poses the Cessna's yokes and levers (panel-layout.js). Absent, they sit at rest. */
     draw(f, model, vp, readings, palette, night, controls = null) {
@@ -537,12 +548,12 @@ export function createCockpit(gl, def) {
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.CULL_FACE);
       gl.depthRange(0, 0.0005);
       gl.bindVertexArray(vao);
-      // Opaque first, then the cover glass's reflection added over the faces.
+      // Opaque first, then the cover glass's reflection added over the faces. Two draws, whatever the LOD.
       gl.disable(gl.BLEND);
-      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
+      gl.drawElements(gl.TRIANGLES, opaqueN, indexType, 0);
       gl.uniform4f(prog.uniforms.u_flood, def.flood[0] * flood, def.flood[1] * flood, def.flood[2] * flood, 1);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
-      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
+      gl.drawElements(gl.TRIANGLES, glassN, indexType, opaqueN * indexBytes);
       gl.disable(gl.BLEND); gl.depthMask(true);
       stats.drawCalls = 2;
       gl.bindVertexArray(null);
@@ -550,4 +561,5 @@ export function createCockpit(gl, def) {
     },
     atlasStats: () => atlas.stats,
   };
+  return api;
 }
