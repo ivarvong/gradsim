@@ -12,9 +12,10 @@ is about the hosted build. For a generic static host, `docs/serving.md` has the 
 
 - `entrypoint: './worker/index.js'`. The build copies it with `worker/mcp.js`, `web/scene.js`, `web/sky.js` and
   `web/vendor/ephem-core.js`, and rewrites those imports so the bundle is five modules and no bundler.
-- `assets.runWorkerFirst: ['/t', '/mcp']`: the Worker runs before the asset lookup only for those two paths. Every
-  other asset request is answered by the assets layer without running Worker code. The Worker also sees requests
-  that match no asset and answers them with a bare 404.
+- `assets.runWorkerFirst: ['/t', '/mcp', '/code/*']`: the Worker runs before the asset lookup for those paths. The
+  `*` matches nested paths. Every other asset request is answered by the assets layer without running Worker code.
+  A `/code/<name>.<12 hex>.js` (or `.wasm`) request the selected version does not have is answered from the unhashed
+  copy of that file, `cache-control: no-store`. Any other request that matches no asset is a bare 404.
 - `assets.notFoundHandling: 'none'`: a missing file is a real 404, never `index.html`. The tile loader treats a 404 as
   "absent" and draws the parent tile instead (`docs/serving.md`), so a fallback page would break it.
 - `assets.htmlHandling: 'auto-trailing-slash'` (`/index.html` redirects to `/`).
@@ -41,8 +42,8 @@ version id at 100 %.
 ## The build and content hashing (`scripts/build.mjs`)
 
 The build copies `web/` into `.cloudflare/output/v1/workers/default/assets`. `web/` stays the unhashed, runnable
-source tree. In the copy, every `*.js` and `*.wasm` moves to `/code/<same dir>/<name>.<sha256:12>.<ext>` and the
-original is deleted:
+source tree. In the copy, every `*.js` and `*.wasm` moves to `/code/<same dir>/<name>.<sha256:12>.<ext>`. The same
+bytes are also written at `/code/<same dir>/<name>.<ext>`, and the original is deleted:
 
 1. WebAssembly first: each quoted literal `"<path>.wasm"` in the JS and `index.html` (`sim.wasm`,
    `ext/autopilot.wasm`, `ext/sr71.wasm`) is rewritten to `"code/<hashed path>"`. Every wasm must be referenced by at
@@ -64,8 +65,11 @@ Consequences:
 - A new JS file needs nothing: it is hashed automatically.
 - A new way of naming a `.js` or `.wasm` that is not a literal (a computed URL, `new URL(..., import.meta.url)`) will
   break in the deployed build only. Teach `build.mjs` about it.
-- A tab left open across a deploy that lazily `import()`s a module (bench, observer, surroundings) gets a 404 for the
-  old hash. This is accepted.
+- A hashed `/code/` name missing from the version that received the request (the new hash, while a deploy is still
+  spreading, or an old hash after it) is served from the unhashed copy with `cache-control: no-store`. The browser
+  does not keep that stand-in for a year under the hashed URL. The next request, once the hash is in the manifest,
+  is the immutable file. The copy is the version's own bytes, so a location still on the previous version serves the
+  previous bytes rather than 404.
 - `web/telemetry.js` recognises `sim.wasm` by `/\/sim(\.[0-9a-f]{12})?\.wasm$/`.
 
 ## Caching: `web/_headers`
