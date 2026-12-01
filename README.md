@@ -1879,21 +1879,19 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
    same factor so T D / Q stayed, did not lengthen the roll: the engine found a higher rpm and the thrust came back
    (621 ft against 618). The 75 % cruise then held 120 bhp at 2,823 rpm, and the glide and the carburettor-heat drop
    left their rows. That correction was not kept. Not resolved.
-3. **No spin** (a spiral: 27 deg/s, alpha 13 deg, 2,200 ft/min). NASA's spin flight tests of light single-engine
-   airplanes found developed spins at 40-60 deg angle of attack and 145-208 deg/s (NTRS 19870007382, low-wing;
-   NTRS 19850016937: 43 deg). Diagnosis: with the stick fully back and the power off, the model's pitching moment
-   balances at alpha 15 deg at the Utility c.g. used for the spin and 19 deg at the reference c.g. (Cm -0.30 at
-   25 deg), so the wing cannot be held stalled and the autorotation never starts. The cause is the tailplane: it
-   keeps the full free-stream dynamic pressure and loses the wing's downwash as the wing's lift falls after the
-   stall, so its nose-down moment grows steeply. Missing physics: the stalled wing's wake over the tail (a loss of
-   tail dynamic pressure), the fuselage's high-alpha pitching moment, and rotary aerodynamics. NASA CR-3097 (rotary
-   balance data for a high-wing general-aviation model, alpha 8-90 deg) is the data a credible spin model needs;
-   it was not modelled, and the spiral is left as it is rather than a spin forced by a constant.
-4. **Stall characteristics**: no nose drop at the forward c.g. (the same pitch balance as 3: the airplane mushes
-   at alpha 15 deg); the warning horn 12 kt early with flaps 30 (the reed's strip is flapped and the warning is a
-   fixed fraction of its stall angle); a skidded stall does not drop the wing and a power-on stall with full aft
-   stick held rolls 94 deg (the slipstream and P-factor asymmetry on a wing at the edge of the stall with no wake
-   or rotary terms). Causes as in 3; not fixed.
+3. **The spin turns slowly.** Held pro-spin controls from a power-off stall (Utility loading) now hold the wing
+   stalled: mean alpha about 32 deg over the last turn, about 8,000 ft/min down, and PARE (power idle, ailerons
+   neutral, opposite rudder, elevator forward) stops the rotation within a turn. The turn rate is about 65 deg/s,
+   against 145-208 deg/s in NASA's light-airplane spin tests (NTRS 19870007382, a low-wing; NTRS 19850016937: 43
+   deg). The model is a steep spin, not that faster one. What holds it is the stalled wing's retained downwash
+   (capped so the elevator can still unstall the tail), viscous crossflow on the forebody (Allen and Perkins,
+   NACA Report 1048) and a roll-damping residual for the stall notch (the quasi-steady strips snap; NASA CR-3097
+   is the rotary-balance data this residual stands in for, and it was not digitized). The rate row stays a miss.
+4. **Stall characteristics, what is left.** The nose now drops, flaps up and flaps 30, and the height lost in the
+   textbook recovery is inside the recalled "up to 230 ft". Still wrong: the warning horn about 12 kt early with
+   flaps 30 (the reed's strip is flapped and the warning is a fixed fraction of its stall angle); a skidded stall
+   does not drop the wing past 15 deg; a power-on stall with the ball centred and the stick held rolls about 63
+   deg (P-factor and the slipstream on a wing at the stall).
 5. **Stopped propeller glides no better than windmilling** (9.5 against 9.8:1): the blade-element model gives a
    windmilling propeller less drag than a stopped one, the reverse of the AFH. Likely cause: the stopped blades
    are modelled as flat plates at their full chord (the calibrated chord), overstating stopped drag.
@@ -1927,10 +1925,10 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 
 | Item | Published | Modelled | Tolerance | Outcome | Source |
 |---|---|---|---|---|---|
-| Pro-spin controls give a developed spin (mean alpha above 25 deg over the last turn) | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled) |
-| Turn rate in the last held turn below a spin's (no faster than 60 deg/s) | 1.00 | 1.00 | 0 | PASS | what the model does, not a published figure |
+| Pro-spin controls give a developed spin (mean alpha above 25 deg over the last turn) | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled) |
+| Turn rate in the last held turn | 170.00 deg/s | 65.26 deg/s | 40 deg/s | **MISS** | NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382) |
 | PARE recovery stops the rotation within one turn | 1.00 | 1.00 | 0 | PASS | AFH ch. 5; POH sec. 4 spin recovery (recalled) |
-| Back in level flight with height to spare (lost from entry, ft) | 1000.00 ft | 833.08 ft | 1000 ft | PASS | what the model does, not a published figure |
+| Height lost from the entry, through a 20 s hold, to level flight | 2500.00 ft | 2542.44 ft | 1200 ft | PASS | the 20 s hold in this test; the POH does not publish a height for that long a spin |
 | Altimeter at 29.92, standard day, parked on HPN 16, less the c.g. height | 439.00 ft | 438.43 ft | 3 ft | PASS | FAA NASR (HPN 16 threshold elevation) |
 | Altimeter set to QNH 30.30 on a 30.30 day | 439.00 ft | 438.43 ft | 3 ft | PASS | FAA NASR; definition of QNH |
 | Same day, altimeter left at 29.92: reads low by | -347.00 ft | -349.07 ft | 10 ft | PASS | PHAK FAA-H-8083-25C ch. 8 (about 1 in. Hg per 1,000 ft); 29.92-30.30 by the standard relation |
@@ -2012,20 +2010,20 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Selector to BOTH: it restarts windmilling at 80 KIAS | 1.00 | 1.00 | 0 | PASS | POH sec. 3 (recalled): restart in flight |
 | Glide ratio at 65 KIAS, propeller windmilling | 9.00 :1 | 9.80 :1 | 1 :1 | PASS | POH sec. 3: best glide 65 KIAS (recalled), AFH ch. 17 |
 | A stopped propeller glides farther than a windmilling one | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 17 (windmilling drag) |
-| Stall flaps up, power off, forward c.g.: KCAS | 51.00 kt | 50.71 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall flaps up: KIAS | 44.00 kt | 43.75 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall warning margin, flaps up | 7.50 kt | 7.92 kt | 2.5 kt | CALIBRATION | POH sec. 7: 5 to 10 kt (recalled) |
-| The nose drops at the break, flaps up | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (stall characteristics) |
-| Height lost in the textbook recovery, flaps up | 230.00 ft | 158.04 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
-| Stall flaps 30, power off, forward c.g.: KCAS | 46.00 kt | 43.94 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall flaps 30: KIAS | 33.00 kt | 31.52 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall warning margin, flaps 30 | 7.50 kt | 12.34 kt | 2.5 kt | **MISS** | POH sec. 7: 5 to 10 kt (recalled) |
-| The nose drops at the break, flaps 30 | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (stall characteristics) |
-| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 63.03 ft | 150 ft | **MISS** | POH fig. 5-3 note: up to 230 ft (recalled) |
-| Coordinated stall: wing drop small | 0.00 deg | 1.56 deg | 10 deg | PASS | AFH ch. 5 |
+| Stall flaps up, power off, forward c.g.: KCAS | 51.00 kt | 50.55 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
+| Stall flaps up: KIAS | 44.00 kt | 43.61 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
+| Stall warning margin, flaps up | 7.50 kt | 8.09 kt | 2.5 kt | CALIBRATION | POH sec. 7: 5 to 10 kt (recalled) |
+| The nose drops at the break, flaps up | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics) |
+| Height lost in the textbook recovery, flaps up | 230.00 ft | 283.68 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
+| Stall flaps 30, power off, forward c.g.: KCAS | 46.00 kt | 44.06 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
+| Stall flaps 30: KIAS | 33.00 kt | 31.60 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
+| Stall warning margin, flaps 30 | 7.50 kt | 12.22 kt | 2.5 kt | **MISS** | POH sec. 7: 5 to 10 kt (recalled) |
+| The nose drops at the break, flaps 30 | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics) |
+| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 182.71 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
+| Coordinated stall: wing drop small | 0.00 deg | 3.01 deg | 10 deg | PASS | AFH ch. 5 |
 | Uncoordinated (right rudder) stall: the right wing drops past 15 deg | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (cross-control stall) |
 | Power-on stall speed below power-off | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (power-on stalls) |
-| Power-on stall, ball centred: wing drop within 30 deg | 0.00 deg | -94.98 deg | 30 deg | **MISS** | POH: conventional stall characteristics (recalled) |
+| Power-on stall, ball centred: wing drop within 30 deg | 0.00 deg | -63.02 deg | 30 deg | **MISS** | POH: conventional stall characteristics (recalled) |
 | Turbulence RMS u, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled) |
 | Turbulence RMS v, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled) |
 | Turbulence RMS w, moderate, 300 ft | 1.54 m/s | 1.56 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled) |
@@ -2044,10 +2042,11 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Take-off ground roll, flaps up, rotate at 55 KIAS | 890 ft | 841 ft | 20 % | PASS | POH (recalled); `performance.rs` |
 | Rate of climb at Vy, sea level, flaps up | 700 ft/min | 739 ft/min | 15 % | PASS | POH (recalled); `performance.rs` |
 
-A spin, said plainly: **the model does not spin.** Held pro-spin controls from a power-off stall (Utility loading)
-give a spiral: mean angle of attack 13 deg, a turn in about 13 s (27 deg/s), speed rising past 75 kt, about 2,200
-ft/min down; PARE stops the rotation within a turn and the aircraft is level again about 840 ft below the entry. Why:
-"Known defects", 3.
+A spin, said plainly: **it spins, steep and slow, and it recovers.** Held pro-spin controls from a power-off
+stall (Utility loading) hold about 32 deg angle of attack over the last turn, about 65 deg/s, about 8,000 ft/min
+down. PARE stops the rotation within a turn. The turn is slower than the 145-208 deg/s NASA measured on a
+low-wing single (NTRS 19870007382). A 20 s hold descends about 2,500 ft before the pull-out. Why the rate is
+short: "Known defects", 3.
 
 ## Rules the code enforces
 

@@ -35,6 +35,24 @@ fn predicted_derivatives_match_published_values() {
 }
 
 #[test]
+fn separated_wake_cuts_dynamic_pressure_and_attached_flow_does_not() {
+    use simcore::c172::aero::WingWake;
+    use simcore::frames::v;
+    let wake = WingWake { te: v(0.0, 0.0, 0.0), velocity: v(30.0, 0.0, 8.0), separated: 1.0, chord: 1.5 };
+    let clear = WingWake { separated: 0.0, ..wake };
+    // Attached: exactly free stream, wherever the tail sits.
+    assert_eq!(clear.eta(v(-4.0, 0.0, -1.0)), 1.0);
+    // On the sheet, a chord downstream of a fully separated wing, most of the dynamic pressure is gone.
+    let z = -4.0 * (8.0 / 30.0);
+    let on = wake.eta(v(-4.0, 0.0, z));
+    assert!(on < 0.45, "centreline dynamic pressure ratio {on}");
+    // A tail well below the sheet is back in free air.
+    assert!(wake.eta(v(-4.0, 0.0, z + 4.0)) > 0.85);
+    // Nothing upstream of the trailing edge is blanked.
+    assert_eq!(wake.eta(v(1.0, 0.0, 0.0)), 1.0);
+}
+
+#[test]
 fn symmetric_flow_produces_no_lateral_response() {
     // The airframe without its rigging (the rudder tab and aileron rigging are deliberate asymmetries).
     let mut veh = vehicle();

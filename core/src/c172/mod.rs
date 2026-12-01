@@ -23,7 +23,7 @@ pub mod scenario;
 pub mod systems;
 pub mod turbulence;
 
-use self::aero::{Flow, Fuselage, Plane, Side, Slipstream, Strip, StripState, WingState};
+use self::aero::{Flow, Fuselage, Plane, Side, Slipstream, Strip, StripState, WingState, WingWake};
 use self::data::{Data, DataError, FlapIncrement};
 use self::engine::{EngineOutput, Intake};
 use self::mass::Loading;
@@ -291,33 +291,82 @@ impl C172 {
     pub fn airframe_wrench_about(&self, flow: &Flow, u: &Controls, flaps: [f64; 2], cg: V<Body>) -> (Wrench, Vec<StripState>, WingState) {
         let sigma_wing = self.strips.iter().find(|s| matches!(s.plane, Plane::Wing { .. })).map_or(0.0, |s| s.sigma(flow));
         let increments = [self.data.flaps.at(flaps[0]), self.data.flaps.at(flaps[1])];
-        let mut wing = WingState { lift_coefficient: 0.0, ground_effect: sigma_wing };
+        let mut wing = WingState { lift_coefficient: 0.0, downwash_cl: 0.0, ground_effect: sigma_wing };
         let mut lift = 0.0;
         let mut states = Vec::with_capacity(self.strips.len());
         let mut w = Wrench::ZERO;
         let moved = cg != V::ZERO;
         let local = |strip: &Strip| if moved { Strip { at: strip.at - cg, ..*strip } } else { *strip };
         let flow_here = Flow { slipstream: flow.slipstream.map(|ss| Slipstream { hub: ss.hub - cg, ..ss }), ..*flow };
+        // The wing is integrated first. Its separated fraction, trailing edge and lift close the wake before any
+        // tail strip is evaluated, so the tailplane and fin meet the stalled wing.
+        let mut te_sum = V::ZERO;
+        let mut te_area = 0.0;
+        let mut chord_sum = 0.0;
+        let mut sep_area = 0.0;
+        let mut wing_area = 0.0;
+        let mut wake = WingWake::CLEAR;
+        let mut wing_closed = false;
         for strip in &self.strips {
             let flap = match strip.flap {
                 None => FlapIncrement::NONE,
                 Some(Side::Left) => increments[0],
                 Some(Side::Right) => increments[1],
             };
-            if !matches!(strip.plane, Plane::Wing { .. }) && lift != 0.0 {
+            let here = local(strip);
+            let is_wing = matches!(strip.plane, Plane::Wing { .. });
+            if !is_wing && !wing_closed {
+                wing_closed = true;
                 let qs = flow.qbar() * airframe::WING_AREA;
-                wing.lift_coefficient = if qs > 1.0 { lift / qs } else { 0.0 };
-                lift = 0.0;
+                let cl = if qs > 1.0 { lift / qs } else { 0.0 };
+                let sep = if wing_area > 0.0 { sep_area / wing_area } else { 0.0 };
+                // Below this the logistic tail of the stall gate is numerical noise. Gating it keeps an unstalled
+                // flight bit-for-bit (no wake, downwash from the real lift).
+                let sep_eff = if sep < 1.0e-3 { 0.0 } else { sep };
+                wing.lift_coefficient = cl;
+                // The stalled wake keeps turning the flow at the tail, so the downwash does not follow the
+                // collapsed lift all the way. A deflected flap's extra downwash is bound to the flap and does
+                // collapse with the flapped section: retention falls as the flaps come down, which is the
+                // flaps-down nose drop.
+                let flap = 0.5 * (flaps[0] + flaps[1]) / 30.0;
+                let retain = aero::DOWNWASH_RETAINED * (1.0 - 0.75 * flap.clamp(0.0, 1.0));
+                let held = if sep_eff == 0.0 { cl } else { cl / (1.0 - retain * sep_eff).max(0.12) };
+                let per_cl = self.strips.iter().find_map(|s| match s.wash {
+                    aero::Wash::BehindWing { per_cl } => Some(per_cl),
+                    _ => None,
+                });
+                let cap = per_cl.map_or(held, |p| if p > 0.0 { aero::DOWNWASH_CAP / p } else { held });
+                wing.downwash_cl = if sep_eff == 0.0 { cl } else { held.min(cap) };
+                wake = WingWake {
+                    te: if te_area > 0.0 { te_sum * (1.0 / te_area) } else { V::ZERO },
+                    velocity: flow.velocity,
+                    separated: sep_eff,
+                    chord: if te_area > 0.0 { chord_sum / te_area } else { 1.5 },
+                };
             }
-            let (force, moment, state, strip_lift) = local(strip).wrench(&flow_here, u, &wing, &flap);
-            if matches!(strip.plane, Plane::Wing { .. }) {
+            let q_scale = if is_wing { 1.0 } else { wake.on_strip(&flow_here, &here) };
+            let (force, moment, state, strip_lift) = here.wrench(&flow_here, u, &wing, &flap, q_scale);
+            if is_wing {
                 lift += strip_lift;
+                // The tail sits behind the inboard wing, so the wake it meets is the inboard separation,
+                // not the average out to the tips (the tips stall later and their wake misses the tail).
+                let influence = num::exp(-0.5 * (here.at.y / 1.8) * (here.at.y / 1.8));
+                wing_area += here.area * influence;
+                sep_area += state.separated * here.area * influence;
+                let te = here.at - here.chord_dir * (0.75 * here.chord);
+                te_sum = te_sum + te * here.area;
+                te_area += here.area;
+                chord_sum += here.chord * here.area;
             }
             w = w.plus(Wrench { force, moment });
             states.push(state);
         }
         let (force, moment) = self.fuselage.wrench(flow);
-        (w.plus(Wrench { force, moment }), states, wing)
+        let forebody = self.fuselage.forebody(flow, wake.separated);
+        // Opposes roll rate only. A spin's yaw rate is untouched, so pro-spin yaw can still drive the roll
+        // through the strips; this stops the notch from snapping the airplane over before the yaw couples.
+        let rotary = v(-flow.qbar() * aero::STALLED_ROLL_DAMPING * wake.separated * flow.omega.x, 0.0, 0.0);
+        (w.plus(Wrench { force, moment: moment + forebody + rotary }), states, wing)
     }
 
     /// The airframe's aerodynamics about the reference centre of mass, no slipstream.
@@ -376,7 +425,7 @@ impl C172 {
         let gust = d.turbulence.map_or(Gust::NONE, |t| t.gust);
         let flow = self.flow(t, m, &gust, d.gusts.as_ref(), env);
         let (_, feeds) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], 1.0);
-        let still = WingState { lift_coefficient: 0.0, ground_effect: 0.0 };
+        let still = WingState { lift_coefficient: 0.0, downwash_cl: 0.0, ground_effect: 0.0 };
         let (aero, strips, wing, propulsion) = match flow {
             None => (Wrench::ZERO, Vec::new(), still, Propulsion::none(s[ENGINE])),
             Some(f) => {

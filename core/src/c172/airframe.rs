@@ -51,7 +51,7 @@ fn wing() -> Vec<Strip> {
         zero_lift_alpha: Angle::from_degrees(-2.1).radians(),
         cl_max: 1.86,
         max_alpha: 0.40,
-        stall_sharpness: 80.0,
+        stall_sharpness: 120.0,
         drag_min: 0.008,
         induced: 1.0 / (PI * 0.8 * aspect),
         moment: -0.05,
