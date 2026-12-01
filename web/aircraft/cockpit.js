@@ -10,6 +10,7 @@
 import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { PBR_GLSL } from "../gfx/model.js";
+import { CABIN_GLSL } from "../gfx/cabin.js";
 import { createInstrumentAtlas } from "../panel.js";
 import * as SR71FACES from "./sr71.js";
 
@@ -27,6 +28,7 @@ precision highp float;
 in vec3 v_pos; in vec3 v_normal; in vec2 v_uv; in float v_mat; in vec3 v_body;
 ${COMMON_GLSL}
 ${PBR_GLSL}
+${CABIN_GLSL}
 uniform sampler2D u_atlas;
 uniform vec4 u_flood;        // night flood colour (rgb) x illuminance (lux) on the panel; w: 1 to draw only cover glass
 uniform vec4 u_cabin;        // share of the sky's light reaching the panel, of the Sun's beam, panel albedo, crinkle on
@@ -37,40 +39,49 @@ void main() {
   vec3 V = normalize(eyeT.xyz - v_pos);
   int mat = int(v_mat + 0.5);
   if ((u_flood.w > 0.5) != (mat == 3)) discard;      // pass 1: everything but the cover glass; pass 2: the glass only
-  // Light in the cockpit: the sky through the glazing (a CHOSEN share), the Sun's beam where it reaches (a CHOSEN share:
-  // the shadow maps are too coarse to cut window-shaped patches), and the flood at night.
-  vec2 vis = terrainShadow(v_pos);
-  vec3 E = irradiance(n, v_pos, vis * u_cabin.y, u_cabin.x);
-  // The light inside is a mix from all round, in the frame's illuminant colour (as layers/aircraft.js: colourless light
-  // turns blue under the display's chromatic adaptation).
-  { vec3 ill = sunE.rgb * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb; E = dot(E, vec3(0.2126, 0.7152, 0.0722)) * ill / max(dot(ill, vec3(0.2126, 0.7152, 0.0722)), 1e-9); }
-  E += u_flood.rgb;
   if (mat == 3) {
-    // Cover glass: the environment reflected by Fresnel (n = 1.5), dimmed by the cockpit around it; nothing behind it
-    // is drawn twice (blended over the face).
+    // Cover glass: the sky reflected by Fresnel (n = 1.5), and the Sun as a glint when the glass mirrors it.
     vec3 R = reflect(-V, n);
     float F = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
-    vec3 L = pbrEnvironment(R, 0.08) * F * u_cabin.x * 0.1;   // the canopy, its frames and the pilot hide most of the sky (CHOSEN)
+    float glint = pow(max(dot(normalize(R), sunDir.xyz), 0.0), 56.0);
+    vec3 L = pbrEnvironment(R, 0.05) * F * 0.65 + sunE.rgb * exposure() * glint * F * 2.2;
     o = vec4(min(L, vec3(60000.0)), 0.0);
     return;
   }
   vec3 albedo; float rough = 0.85, metal = 0.0;
+  float wear = cabinWear(v_body);
   if (mat == 1) {
     // An instrument face from the atlas (sRGB texture: linear albedo), round faces cut at the cell's circle.
     vec4 t = texture(u_atlas, v_uv);
     albedo = t.rgb * 0.92;
-    rough = 0.6;
-  } else if (mat == 2) { albedo = vec3(0.025); rough = 0.35; metal = 0.0; }
-  else if (mat == 4) { albedo = vec3(0.012); rough = 0.7; }
+    rough = 0.55;
+  } else if (mat == 2) { albedo = vec3(0.045, 0.046, 0.048); rough = 0.30; metal = 0.82; }   // bezel: satin metal
+  else if (mat == 4) { albedo = vec3(0.012); rough = 0.62; }
   else if (mat == 5) { albedo = vec3(0.05, 0.048, 0.045); rough = 0.95; }
   else {
-    // Panel paint: powder-coat crinkle from the mipmapped detail texture (as layers/aircraft.js), filtered at any density.
+    // Panel paint: powder-coat crinkle from the mipmapped detail texture, worn by scratches and scuffs.
     float g = texture(u_detail, v_body.yz / 0.41 + v_body.x * 0.37).r - 0.5, g2 = texture(u_detail, v_body.yz / 12.3).g - 0.5;
-    albedo = vec3(u_cabin.z) * 1.35 * (1.0 + (0.16 * g + 0.10 * g2) * u_cabin.w);
-    rough = 0.9;
+    albedo = vec3(u_cabin.z) * 1.2 * (1.0 + (0.16 * g + 0.10 * g2) * u_cabin.w);
+    albedo *= 1.0 - 0.32 * wear;
+    rough = mix(0.82, 0.46, wear);
   }
-  Surface s = Surface(albedo, metal, rough, 0.0, 0.0, 1.0, vec3(0.0));
-  vec3 L = albedo / M_PI * E * exposure() + pbrLight(s, n, V, sunDir.xyz, vec3(dot(sunE.rgb, vec3(0.2126, 0.7152, 0.0722))) * vis.x * cloudShadow(v_pos, sunDir.xyz) * u_cabin.y) * exposure();
+  float ao = clamp(1.0 - length(fwidth(n)) * 4.5, 0.62, 1.0);
+  // The fill is sky through the glazing. The Sun is a separate beam, and only where the glazing lets it through.
+  vec2 vis = terrainShadow(v_pos);
+  float win = cabinSun(v_body);
+  vec3 E = irradiance(n, v_pos, vec2(0.0, vis.y * 0.25), u_cabin.x);
+  { vec3 ill = sunE.rgb * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb; E = dot(E, vec3(0.2126, 0.7152, 0.0722)) * ill / max(dot(ill, vec3(0.2126, 0.7152, 0.0722)), 1e-9); }
+  E += u_flood.rgb;
+  Surface s = Surface(albedo, metal, rough, 0.0, 0.0, ao, vec3(0.0));
+  vec3 L = albedo / M_PI * E * exposure() * ao;
+  vec3 sun = sunE.rgb * win * vis.x * cloudShadow(v_pos, sunDir.xyz);
+  vec3 bn = normalize(transpose(mat3(u_model)) * n);
+  float nl = dot(n, sunDir.xyz);
+  // Faces look back at the pilot. Brighter toward the glareshield, so the sun reads as coming from the windscreen.
+  float height = smoothstep(0.16, -0.12, v_body.z);
+  float toward = clamp(0.16 + 0.28 * height * max(-bn.x, 0.0) + 0.7 * max(-bn.z, 0.0), 0.0, 1.0);
+  L += albedo / M_PI * sun * toward * exposure();
+  if (nl > 0.0) L += pbrLight(s, n, V, sunDir.xyz, sun) * exposure();
   o = finish(L, 1.0);
 }`;
 
@@ -155,9 +166,11 @@ export function c172Cockpit() {
   const n = [-1, 0, 0], u = [0, 1, 0], w = [0, 0, 1];
   // The panel's face leans from x 0.62 at its top (z -0.13) to 0.60 at z 0.35 (layers/aircraft.js): sit on it.
   const X = (z) => 0.62 - (z + 0.13) / 0.48 * 0.02 - 0.001;
-  const pos = { airspeed: [-0.097, -0.062], attitude: [0, -0.062], altimeter: [0.097, -0.062], turn: [-0.097, 0.035], heading: [0, 0.035], vsi: [0.097, 0.035], tach: [-0.19, 0.035] };
+  // Raised 3 cm toward the glareshield (z more negative): with the seat's downward look, the lower row stays inside
+  // a landscape phone's view instead of running off the bottom of the screen.
+  const pos = { airspeed: [-0.097, -0.092], attitude: [0, -0.092], altimeter: [0.097, -0.092], turn: [-0.097, 0.005], heading: [0, 0.005], vsi: [0.097, 0.005], tach: [-0.19, 0.005] };
   for (const [id, [y, z]] of Object.entries(pos)) addInstrument(g, { c: [X(z), y, z], u, w, n, d: id === "tach" ? 0.066 : 0.08, cell: atlas.cells[id], atlasSize: atlas.size });
-  addInstrument(g, { c: [X(-0.065), -0.175, -0.062], u, w, n, d: 0.08, cell: atlas.cells.trim, atlasSize: atlas.size, shape: [0.026, 0.08] });
+  addInstrument(g, { c: [X(-0.095), -0.175, -0.092], u, w, n, d: 0.08, cell: atlas.cells.trim, atlasSize: atlas.size, shape: [0.026, 0.08] });
   // Yokes (ILLUSTRATIVE shape): a shaft from the panel and a ram's-horn grip, left and right of the centre.
   for (const yc of [-0.30, 0.30]) {
     const tube = (a, b, r) => { const ring = (p) => Array.from({ length: 8 }, (_, k) => [p[0], p[1] + r * Math.cos(k * Math.PI / 4), p[2] + r * Math.sin(k * Math.PI / 4)]); g.strip(ring(a), ring(b), 4); };

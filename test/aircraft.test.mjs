@@ -177,7 +177,7 @@ test("look-around stays within the head's limits and recentres; orbit wraps; onl
   for (let i = 0; i < 100; i++) v = look(v, 50, 50);
   assert.ok(v.yaw <= 2.36 && v.pitch >= -0.96);
   for (let i = 0; i < 200; i++) v = recentre(v, FRAMING.c172.rest, 1 / 60);
-  assert.equal(v.yaw, 0); assert.equal(v.pitch, 0);
+  assert.equal(v.yaw, FRAMING.c172.rest.yaw); assert.equal(v.pitch, FRAMING.c172.rest.pitch);
   let c = { mode: "chase", yaw: 3.1, distance: 16, height: 3.5 };
   c = look(c, -100, 0);
   assert.ok(c.yaw >= -Math.PI && c.yaw <= Math.PI);

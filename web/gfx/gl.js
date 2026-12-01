@@ -36,9 +36,15 @@ float simHash(float x) { return simHash(vec2(x, 0.618)); }
 export function program(gl, vs, fs) {
   const defines = (gl.simDefines ?? "") + PRECISION + HASH;
   const withDefines = (src) => src.replace(/^#version 300 es\n/, (m) => m + defines);
+  // Compile both stages before asking either for its status. getShaderParameter(COMPILE_STATUS) waits, so checking
+  // the vertex shader before compiling the fragment one runs them one after the other. KHR_parallel_shader_compile
+  // (and drivers that pipeline compiles without it) overlap the two while this returns.
   const compile = (type, src) => {
     const s = gl.createShader(type);
     gl.shaderSource(s, withDefines(src)); gl.compileShader(s);
+    return { s, src };
+  };
+  const check = ({ s, src }) => {
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(s), lines = withDefines(src).split("\n");
       const m = /ERROR: \d+:(\d+)/.exec(log), at = m ? Number(m[1]) : 0;
@@ -47,7 +53,8 @@ export function program(gl, vs, fs) {
     return s;
   };
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  const vert = compile(gl.VERTEX_SHADER, vs), frag = compile(gl.FRAGMENT_SHADER, fs);
+  gl.attachShader(p, check(vert)); gl.attachShader(p, check(frag));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   const block = gl.getUniformBlockIndex(p, "Frame");

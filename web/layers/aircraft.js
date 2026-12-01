@@ -21,6 +21,7 @@
 import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { PBR_GLSL, METAL_F0 } from "../gfx/model.js";
+import { CABIN_GLSL } from "../gfx/cabin.js";
 import { createCockpit, c172Cockpit } from "../aircraft/cockpit.js";
 
 const D = Math.PI / 180;
@@ -284,6 +285,7 @@ precision highp float;
 in vec3 v_pos; in vec3 v_normal; in vec3 v_col; in float v_mat; in vec3 v_body; in vec3 v_bodyN; in float v_ao;
 ${COMMON_GLSL}
 ${PBR_GLSL}
+${CABIN_GLSL}
 uniform float u_cockpit;
 out vec4 o;
 // Paint scheme and glazing from the body position (ILLUSTRATIVE scheme; window outlines APPROXIMATE, POH three-view).
@@ -332,13 +334,15 @@ void main() {
     // texture (1.6 mm texels, and a 5 cm mottle), so it fades by its own filtering at any distance and density. It was a
     // per-cell sin() hash of 4 mm cells, unfiltered once a cell spans more than a pixel: on a phone, the panel's coarse
     // square "noise" (screenshots of 29 November); sin() of large arguments is also imprecise on mobile GPUs.
-    rough = 0.9;
+    float wear = cabinWear(v_body);
+    rough = mix(0.78, 0.42, wear);
     float g = texture(u_detail, v_body.yz / 0.41 + v_body.x * 0.37).r - 0.5, g2 = texture(u_detail, v_body.yz / 12.3).g - 0.5;
     albedo *= 1.0 + 0.16 * g + 0.10 * g2;
+    albedo *= 1.0 - 0.38 * wear;
     bool shelf = normalize(v_bodyN).z < -0.5;
-    if (shelf) albedo *= 0.55;                                            // the anti-glare top: darker, flatter
-    else albedo *= 1.35 + 0.15 * smoothstep(0.35, -0.1, v_body.z);     // the face, lighter towards its top
-    if (shelf && v_body.x < 0.645) albedo *= 2.2;                         // the lip
+    if (shelf) albedo *= 0.40;                                            // the anti-glare top: darker, flatter
+    else albedo *= 1.15 + 0.12 * smoothstep(0.35, -0.1, v_body.z);     // the face, lighter towards its top
+    if (shelf && v_body.x < 0.70) albedo *= 1.7;                          // the lip, so the shelf's edge reads
   }
   if (inside) {
     // From inside the cabin: the glass is not drawn (it is looked through); the rest is the cabin's lining and trim.
@@ -349,9 +353,11 @@ void main() {
   // The panel sees the sky through the windscreen more directly than the lining does (CHOSEN 0.8 against 0.5).
   float shade = v_mat > 2.5 ? 0.8 : (inside ? 0.5 : 1.0);
   vec2 vis = terrainShadow(v_pos);
-  // Inside the cabin the Sun reaches the lining and panel only in patches through the glazing: a sixth of its beam
-  // (CHOSEN; the shadow map's texels are too coarse to cut window-shaped patches out of the cabin).
-  if (inside || v_mat > 2.5) vis *= v_mat > 2.5 ? 0.3 : 0.16;
+  // The Sun reaches the cabin only through the glazing (gfx/cabin.js). The shadow map is too coarse to cut the windows.
+  float win = (inside || v_mat > 2.5) ? cabinSun(v_body) : 1.0;
+  float sunVis = vis.x;
+  if (v_mat > 2.5) vis.x = 0.0;
+  else if (inside) vis.x *= mix(0.04, 0.45, win);
   vec3 E = irradiance(n, v_pos, vis, inside ? 0.25 : 1.0);
   // The cabin's light comes through tinted glazing and off the lining: the sky's blue mostly gone (CHOSEN 70 %).
   // Its colour is the frame's illuminant (Sun plus sky), the light the eye is adapted to (tone.js chromatic adaptation):
@@ -369,11 +375,22 @@ void main() {
     return;
   }
   if (inside || v_mat > 2.5) {
-    // The cabin and panel: lit through the windows as before (CHOSEN shares above), diffuse.
-    L = albedo / M_PI * E * shade;
-    // A soft sheen of the windscreen's sky on the satin panel and glareshield (Schlick Fresnel, F0 0.04, CHOSEN 15 %
-    // of the reflected sky reaching it past the frames): it gives the surfaces their shape, not a flat band.
-    if (v_mat > 2.5) { float Fr = 0.04 + 0.96 * pow(1.0 - abs(dot(n, V)), 5.0); L += Fr * 0.15 * E / M_PI; }
+    float ao = v_mat > 2.5 ? clamp(v_ao, 0.4, 1.0) * clamp(1.0 - length(fwidth(normalize(v_bodyN))) * 5.0, 0.6, 1.0) : 0.85;
+    L = albedo / M_PI * E * shade * ao;
+    // The panel and glareshield take the Sun as a real beam through the windows, with a satin highlight on the lip.
+    if (v_mat > 2.5) {
+      Surface su = Surface(albedo, 0.0, rough, 0.0, 0.0, ao, vec3(0.0));
+      vec3 sun = sunE.rgb * win * sunVis * cloudShadow(v_pos, sunDir.xyz);
+      // Body normal: the shelf faces up (-z), the panel face faces the pilot (-x). n is in scene axes.
+      vec3 bn = normalize(transpose(mat3(u_model)) * n);
+      float nl = dot(n, sunDir.xyz);
+      float height = smoothstep(0.28, -0.14, v_body.z);
+      float toward = clamp(0.10 + 0.80 * max(-bn.z, 0.0) + 0.22 * height * max(-bn.x, 0.0), 0.0, 1.0);
+      L += albedo / M_PI * sun * toward;
+      if (nl > 0.0) L += pbrLight(su, n, V, sunDir.xyz, sun);
+      float Fr = 0.04 + 0.96 * pow(1.0 - abs(dot(n, V)), 5.0);
+      L += Fr * 0.06 * E / M_PI;
+    }
   } else {
     // Outside: the material model of gfx/pbr.js with the baked per-vertex occlusion (bake/aircraft.py c172_occlusion):
     // white paint under a glossy clear coat, rough tyres and trim, bare aluminium struts and legs (ILLUSTRATIVE values).
