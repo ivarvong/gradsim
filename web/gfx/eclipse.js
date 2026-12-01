@@ -1,11 +1,12 @@
 // What totality adds to a geometric eclipse (scene.js solarDiscCovered): the corona, the chromosphere and
 // prominences, Baily's beads from a rough lunar limb, and the umbral sky.
 //
-// The corona's radial fall is the K-corona's, between r^-2.5 and r^-3 (van de Hulst 1950, "On the polar rays of the
-// corona", BAN 11; November and Koutchmy 1996, "Large-scale density structures in the corona", ApJ 466, give a mean
-// near r^-2.7). Its brightness at one solar radius is taken as 10^-6 of the photosphere's mean luminance, which
-// integrates to a few tenths of a lux (the corona's illuminance is about a millionth of the Sun's). Streamers are a
-// low-order azimuthal modulation seeded by the UTC date, so the same day always draws the same corona.
+// The corona's radial fall is Baumbach's (1937): a steep inner K-corona (r^-7 and r^-16, most of the light within
+// about one solar radius of the limb) plus an outer fall between r^-2.5 and r^-3 (van de Hulst 1950, "On the polar
+// rays of the corona", BAN 11; November and Koutchmy 1996 give a mean near r^-2.7). Brightness is in units of 10^-6
+// of the photosphere's mean luminance, which integrates to a few tenths of a lux. Streamers are many octaves of
+// date-seeded noise in position angle, stretched along radius, so the same day always draws the same fine rays
+// rather than a handful of wide lobes. Polar plumes are the same field falling faster toward the seed's poles.
 //
 // The lunar limb is not a circle: relief of a few kilometres is a few arcseconds, a few thousandths of the Moon's
 // radius (the scale of Watts's limb charts). It is fixed to position angle, not to the date. Where that rough limb
@@ -39,13 +40,60 @@ export function eclipseSeed(utcMs) {
   return h / 4294967296;
 }
 
-/** Streamer weight in [0, 1] at a position angle. The same seed and angle always give the same weight.
- * Narrow peaks (a cosine raised to a power) rather than a gentle oval, so the rays read as streamers. */
-export function streamer(angleRad, seed) {
-  const s = seed * Math.PI * 2;
-  const ray = (k, p, ph) => Math.pow(Math.max(0, Math.cos(k * angleRad + ph)), p);
-  const n = ray(2, 4, s) + 0.65 * ray(3, 6, s * 1.7) + 0.4 * ray(5, 8, s * 2.3);
-  return Math.min(1, n);
+/** Unit hash of an integer bin and a salt. The same pair always gives the same value in [0, 1). */
+function hash01(i, salt) {
+  let n = Math.imul((i + Math.floor(salt * 4096)) | 0, 0x9e3779b1);
+  n = Math.imul(n ^ (n >>> 16), 0x7feb352d);
+  n = Math.imul(n ^ (n >>> 15), 0x846ca68b);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Value noise on the circle: `bins` samples, smooth, periodic in angle. */
+function circleNoise(angle, bins, salt) {
+  const b = bins | 0;
+  const x = angle / (Math.PI * 2) * b;
+  const i0 = Math.floor(x), f = x - i0, u = f * f * (3 - 2 * f);
+  const h = (i) => hash01(((i % b) + b) % b, salt);
+  return h(i0) * (1 - u) + h(i0 + 1) * u;
+}
+
+/**
+ * Streamer weight in [0, 1] at a position angle and radius. Several octaves of seeded angular noise, the higher
+ * ones finer; the sample angle drifts slowly with log(rho), so a feature is a radial ray rather than a blob.
+ * The same seed, angle and radius always give the same weight.
+ */
+export function streamer(angleRad, seed, rho = 1.5) {
+  const radial = Math.log(Math.max(rho, 1));
+  const octaves = [[7, 0.15], [15, 0.35], [31, 0.85], [63, 0.75], [127, 0.40]];
+  let n = 0, s = 0;
+  for (let o = 0; o < octaves.length; o++) {
+    const [bins, amp] = octaves[o];
+    n += amp * circleNoise(angleRad + radial * (0.12 + 0.04 * o), bins, seed * 997 + o * 19);
+    s += amp;
+  }
+  return n / s;
+}
+
+/** Hermite fade, 1 inside 8 solar radii and 0 past 14, so the outer corona thins out instead of ending on a ring. */
+function coronaFade(rho) {
+  if (rho <= 8) return 1;
+  if (rho >= 14) return 0;
+  const t = (rho - 8) / 6;
+  return 1 - t * t * (3 - 2 * t);
+}
+
+/**
+ * Corona structure in units of 10^-6 of the mean photosphere: Baumbach's inner terms, tight to the limb, and an
+ * outer fall between r^-2.5 and r^-3 that is a little slower along a bright ray and faster toward the poles.
+ */
+function coronaProfile(rho, angleRad, seed) {
+  const field = streamer(angleRad, seed, rho);
+  const pole = Math.abs(Math.cos(angleRad - seed * Math.PI * 2));
+  const n = CORONA_INDEX_LO + (CORONA_INDEX_HI - CORONA_INDEX_LO) * (1 - field) + 0.9 * pole * pole;
+  const outer = 0.0532 * (0.18 + 1.65 * field) * rho ** -n;
+  const inner = (0.70 * rho ** -7 + 2.565 * rho ** -16) * (0.92 + 0.16 * field);
+  const plumes = pole ** 3 * circleNoise(angleRad, 90, seed * 997 + 8) * Math.exp(-(rho - 1) * 2.4) * 0.06;
+  return outer + inner + plumes;
 }
 
 /**
@@ -54,12 +102,9 @@ export function streamer(angleRad, seed) {
  */
 export function coronaLuminance(rho, angleRad, seed, meanL) {
   if (!(rho > 1) || !(meanL > 0)) return 0;
-  const w = streamer(angleRad, seed);
-  const n = CORONA_INDEX_LO + (CORONA_INDEX_HI - CORONA_INDEX_LO) * w;
-  // Dark lanes between the streamers, so the rays survive the tone curve instead of a flat disc. The mean
-  // amplitude stays near 1, which keeps the integrated illuminance (coronaIlluminance) where the test locks it.
-  const amp = 0.28 + 2.2 * w;
-  return meanL * CORONA_LIMB * amp * rho ** -n;
+  const fade = coronaFade(rho);
+  if (fade <= 0) return 0;
+  return meanL * CORONA_LIMB * coronaProfile(rho, angleRad, seed) * fade;
 }
 
 /** Mean photosphere luminance (cd/m²) from the beam's illuminance and the disc's angular radius. */
@@ -92,11 +137,11 @@ export function limbRelief(angleRad) {
 
 /** Prominence height in solar radii at a position angle. The tallest exceed a magnitude-1.06 eclipse. */
 export function prominenceHeight(angleRad) {
-  const peaks = [[0.8, 0.07], [2.2, 0.045], [3.6, 0.06], [5.0, 0.03], [5.8, 0.055]];
+  const peaks = [[0.8, 1.15], [2.2, 0.55], [3.6, 0.85], [5.0, 0.28], [5.8, 0.62]];
   let h = 0;
   for (const [a, ht] of peaks) {
     const d = Math.atan2(Math.sin(angleRad - a), Math.cos(angleRad - a));
-    h = Math.max(h, ht * Math.exp(-0.5 * (d / 0.08) ** 2));
+    h = Math.max(h, ht * Math.exp(-0.5 * (d / 0.010) ** 2));
   }
   return h;
 }
@@ -132,6 +177,15 @@ function lumColor(rgb, L) {
 }
 export const UMBRA_ZENITH_RGB = lumColor(UMBRA_ZENITH, UMBRA_ZENITH_L);
 export const UMBRA_HORIZON_RGB = lumColor(UMBRA_HORIZON, UMBRA_HORIZON_L);
+/**
+ * Exposure ceiling while the eye is in the umbra. Incident metering of a few lux would open the iris until the
+ * zenith (about 1 cd/m², ten thousand times down from a blue day) displayed as mid-blue and the horizon clipped
+ * to white. Totality lasts minutes, not the half hour of full dark adaptation, and a link that opens in the
+ * shadow must not snap to that day-blue exposure. The cap leaves the horizon's red channel in the tone curve's
+ * shoulder (it stays orange, because green and blue are far below it) and the zenith just high enough that the
+ * curve's toe does not crush it to black.
+ */
+export const UMBRA_EXPOSURE_CAP = 1.15 / Math.max(...UMBRA_HORIZON_RGB);
 const ZENITH_RGB = UMBRA_ZENITH_RGB;
 const HORIZON_RGB = UMBRA_HORIZON_RGB;
 
@@ -171,14 +225,14 @@ export function eclipseOpenAt(p, eye, sunDir, moonDir, moonDist, moonRadiusM, su
 
 /** GLSL for the frame block: the same coverage, per scene point, and the beams that follow from it. */
 export const ECLIPSE_GLSL = `
-float eclipseCovered(vec3 p) {
+float eclipseCoveredBias(vec3 p, float bias) {
   if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 0.0;
   vec3 toMoon = eyeT.xyz + moonDir.xyz * eclGeom.x - p;
   float dist = length(toMoon);
   float sep = acos(clamp(dot(toMoon / dist, sunDir.xyz), -1.0, 1.0));
   float mrad = asin(min(0.5, eclGeom.y / dist));
   float srad = sunDir.w;
-  float R = srad, r = mrad, d = sep;
+  float R = srad, r = mrad, d = sep + bias;
   if (d >= R + r) return 0.0;
   if (d <= abs(R - r)) return r >= R ? 1.0 : (r * r) / (R * R);
   float R2 = R * R, r2 = r * r, d2 = d * d;
@@ -187,12 +241,32 @@ float eclipseCovered(vec3 p) {
   float area = R2 * a + r2 * b - 0.5 * sqrt(max(0.0, (-d + r + R) * (d + r - R) * (d - r + R) * (d + r + R)));
   return clamp(area / (M_PI * R2), 0.0, 1.0);
 }
-float eclipseOpen(vec3 p) { return 1.0 - eclipseCovered(p); }
-vec3 sunHere(vec3 p) { return eclGeom.w < 0.5 ? sunE.rgb : sunFull.rgb * eclipseOpen(p); }
+float eclipseCovered(vec3 p) { return eclipseCoveredBias(p, 0.0); }
+float eclipseOpen(vec3 p) {
+  // Outside an eclipse this is exactly 1, and sunHere/skyHere do not call it.
+  if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 1.0;
+  return 1.0 - eclipseCovered(p);
+}
+// Fraction of the full beam to draw. Geometric open is right in daylight (a partial eclipse just
+// dims the Sun). Once the eye is in the umbra, skyFull.w is 1 and the exposure is twilight, and a
+// geometric open of a couple of percent — about 80 km outside the umbra — is already far above the
+// tone curve. Everything past that clipped to one colour, so the shadow read as a cut disc. The
+// smoothstep spends that exposure on the deep penumbra and lets the sunlit ground come up after.
+float eclipseShown(float o) {
+  float u = skyFull.w;
+  if (u < 0.001) return o;
+  float Y = dot(sunFull.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float over = Y * max(sunDir.y, 0.12) * 0.13 / M_PI * max(sunE.w, 1e-6);
+  float cap = 1.35 / max(over, 1.0);
+  float t = clamp(o / 0.025, 0.0, 1.0);
+  return mix(o, t * t * (3.0 - 2.0 * t) * cap, u);
+}
+vec3 sunHere(vec3 p) { return eclGeom.w < 0.5 ? sunE.rgb : sunFull.rgb * eclipseShown(eclipseOpen(p)); }
 vec3 skyHere(vec3 p) {
   if (eclGeom.w < 0.5) return skyE.rgb;
   float o = eclipseOpen(p);
-  float u = smoothstep(0.97, 1.0, 1.0 - o);
+  // Twilight ambient across the inner penumbra, not a switch at 97 percent.
+  float u = smoothstep(0.90, 1.0, 1.0 - o);
   return mix(skyFull.rgb * o, umbraE.rgb, u);
 }
 `;

@@ -44,20 +44,52 @@ uniform sampler2D u_moonTex; // albedo, equirectangular, longitude -180 at the l
 float limbRelief(float ang) {
   return 0.0016 * sin(3.0 * ang) + 0.0011 * sin(5.0 * ang + 1.2) + 0.0008 * sin(8.0 * ang + 2.1) + 0.0005 * sin(13.0 * ang + 0.4);
 }
-float streamerW(float ang) {
-  float s = u_seed * 6.2831853;
-  float a = pow(max(0.0, cos(2.0 * ang + s)), 4.0);
-  float b = pow(max(0.0, cos(3.0 * ang + s * 1.7)), 6.0);
-  float c = pow(max(0.0, cos(5.0 * ang + s * 2.3)), 8.0);
-  return clamp(a + 0.65 * b + 0.4 * c, 0.0, 1.0);
+float hash01(float i, float salt) {
+  uint n = uint(int(i + salt * 4096.0)) * 0x9e3779b1u;
+  n = (n ^ (n >> 16)) * 0x7feb352du;
+  n = (n ^ (n >> 15)) * 0x846ca68bu;
+  n = n ^ (n >> 16);
+  return float(n) * (1.0 / 4294967296.0);
+}
+float circleNoise(float ang, float bins, float salt) {
+  float b = bins, x = ang / 6.2831853 * b;
+  float i0 = floor(x), f = x - i0, u = f * f * (3.0 - 2.0 * f);
+  float h0 = hash01(floor(mod(mod(i0, b) + b, b)), salt);
+  float h1 = hash01(floor(mod(mod(i0 + 1.0, b) + b, b)), salt);
+  return mix(h0, h1, u);
+}
+// Many octaves of date-seeded noise in position angle, stretched along radius (gfx/eclipse.js streamer).
+float streamerW(float ang, float rho) {
+  float radial = log(max(rho, 1.0));
+  float n = 0.0, s = 0.0;
+  n += 0.15 * circleNoise(ang + radial * 0.12, 7.0, u_seed * 997.0); s += 0.15;
+  n += 0.35 * circleNoise(ang + radial * 0.16, 15.0, u_seed * 997.0 + 19.0); s += 0.35;
+  n += 0.85 * circleNoise(ang + radial * 0.20, 31.0, u_seed * 997.0 + 38.0); s += 0.85;
+  n += 0.75 * circleNoise(ang + radial * 0.24, 63.0, u_seed * 997.0 + 57.0); s += 0.75;
+  n += 0.40 * circleNoise(ang + radial * 0.28, 127.0, u_seed * 997.0 + 76.0); s += 0.40;
+  return n / s;
+}
+float coronaFade(float rho) {
+  float t = clamp((rho - 8.0) / 6.0, 0.0, 1.0);
+  return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+// Baumbach's inner K-corona plus an outer fall between r^-2.5 and r^-3 (gfx/eclipse.js coronaProfile).
+float coronaProfile(float rho, float ang) {
+  float field = streamerW(ang, rho);
+  float pole = abs(cos(ang - u_seed * 6.2831853));
+  float n = 2.5 + 0.5 * (1.0 - field) + 0.9 * pole * pole;
+  float outer = 0.0532 * (0.18 + 1.65 * field) * pow(rho, -n);
+  float inner = (0.70 * pow(rho, -7.0) + 2.565 * pow(rho, -16.0)) * (0.92 + 0.16 * field);
+  float plumes = pole * pole * pole * circleNoise(ang, 90.0, u_seed * 997.0 + 8.0) * exp(-(rho - 1.0) * 2.4) * 0.06;
+  return outer + inner + plumes;
 }
 float prominenceH(float ang) {
   float h = 0.0;
-  h = max(h, 0.070 * exp(-0.5 * pow(atan(sin(ang - 0.8), cos(ang - 0.8)) / 0.08, 2.0)));
-  h = max(h, 0.045 * exp(-0.5 * pow(atan(sin(ang - 2.2), cos(ang - 2.2)) / 0.08, 2.0)));
-  h = max(h, 0.060 * exp(-0.5 * pow(atan(sin(ang - 3.6), cos(ang - 3.6)) / 0.08, 2.0)));
-  h = max(h, 0.030 * exp(-0.5 * pow(atan(sin(ang - 5.0), cos(ang - 5.0)) / 0.08, 2.0)));
-  h = max(h, 0.055 * exp(-0.5 * pow(atan(sin(ang - 5.8), cos(ang - 5.8)) / 0.08, 2.0)));
+  h = max(h, 1.150 * exp(-0.5 * pow(atan(sin(ang - 0.8), cos(ang - 0.8)) / 0.010, 2.0)));
+  h = max(h, 0.550 * exp(-0.5 * pow(atan(sin(ang - 2.2), cos(ang - 2.2)) / 0.010, 2.0)));
+  h = max(h, 0.850 * exp(-0.5 * pow(atan(sin(ang - 3.6), cos(ang - 3.6)) / 0.010, 2.0)));
+  h = max(h, 0.280 * exp(-0.5 * pow(atan(sin(ang - 5.0), cos(ang - 5.0)) / 0.010, 2.0)));
+  h = max(h, 0.620 * exp(-0.5 * pow(atan(sin(ang - 5.8), cos(ang - 5.8)) / 0.010, 2.0)));
   return h;
 }
 vec3 umbraSkyRad(float el) {
@@ -102,7 +134,15 @@ void main() {
   // The umbral sky replaces the daylight table only past 97 percent coverage (gfx/eclipse.js). The discs and the
   // corona are added after this, so a diamond ring is not mixed back into the twilight.
   float uW = smoothstep(0.97, 1.0, u_eclCover);
-  if (uW > 0.0) c = mix(c, umbraSkyRad(asin(clamp(toLocal(ray).y, -1.0, 1.0))) * ex, uW);
+  vec3 umbraCol = umbraSkyRad(asin(clamp(toLocal(ray).y, -1.0, 1.0))) * ex;
+  if (eclGeom.w > 0.5) {
+    // The umbra is a volume. A point along the ray says whether this direction looks into it,
+    // so the sky darkens toward the shadow even when the eye itself is still in daylight.
+    float along = mix(8000.0, 35000.0, smoothstep(-0.05, 0.35, toLocal(ray).y));
+    float oH = eclipseOpen(eyeT.xyz + ray * along);
+    float dirW = (1.0 - smoothstep(0.0, 0.30, oH)) * (1.0 - uW);
+    c = mix(c, umbraCol, clamp(max(uW, dirW * 0.85), 0.0, 1.0));
+  } else if (uW > 0.0) c = mix(c, umbraCol, uW);
   // The Sun: its beam's illuminance at the eye spread over its disc, limb-darkened.
   float sr = sunDir.w, a = acos(clamp(dot(ray, sunDir.xyz), -1.0, 1.0));
   float moonTrue = max(u_moonTrue, 1e-8);
@@ -128,7 +168,8 @@ void main() {
       // the limb relief, is what removes the rest: a bead is a point the relief lets through, at full brightness.
       c += sunFull.rgb * rel / (M_PI * sr * sr) * (1.0 - LIMB * (1.0 - mu)) / (1.0 - LIMB / 3.0) * ex * smoothstep(1.0, 0.985, q2);
     }
-    if (m2 < mEdge * mEdge && dot(ray, moonDir.xyz) > 0.0 && moonE.w > 0.0) {
+    if (m2 < mEdge * mEdge && dot(ray, moonDir.xyz) > 0.0 && (eclipseGeom || u_eclCover > 0.5)) c = vec3(0.0);
+    else if (m2 < mEdge * mEdge && dot(ray, moonDir.xyz) > 0.0 && moonE.w > 0.0) {
       // The sphere point this pixel images: n faces the observer; lit by the Sun's direction (its parallax is negligible).
       vec3 n = mq.x * mr_ + mq.y * mu_ - sqrt(max(1.0 - m2, 0.0)) * moonDir.xyz;
       vec3 b = n * u_moonBody;                                  // selenographic: x to 0 E, y to 90 E, z north
@@ -195,21 +236,36 @@ void main() {
     float sang = atan(dot(sq, sUp), dot(sq, sAxis));
     float rho = a / max(sr, 1e-6);
     bool hid = behindMoon(ray, moonTrue);
+    // The Moon occults the sky. During a solar eclipse its near side is the night side, so the disc is black.
+    if (u_obs.x <= 0.0 && hid) c = vec3(0.0);
     if (rho > 1.0 && rho < 14.0 && !hid && dot(ray, sunDir.xyz) > 0.0) {
-      float w = streamerW(sang);
-      float n = 2.5 + 0.5 * w;
-      float amp = 0.28 + 2.2 * w;
       float meanL = dot(sunFull.rgb, vec3(0.2126, 0.7152, 0.0722)) / (M_PI * sr * sr);
-      // The beam is the uneclipsed one (sunFull). The outer corona fades out instead of ending on a circle.
-      float fade = 1.0 - smoothstep(7.0, 13.0, rho);
-      c += vec3(1.0, 0.985, 0.94) * (meanL * 1e-6 * amp * pow(max(rho, 1.0), -n)) * T * ex * fade;
+      // Pearly white, not the warm tint the air and the tone curve turned cream.
+      // The inner K-corona is thousands of cd/m². Held at the twilight exposure that keeps the zenith
+      // blue-black, that peak clipped and bloomed into a disc, so a knee leaves it the brightest part
+      // without smearing the streamers and the prominences.
+      float raw = meanL * 1e-6 * coronaProfile(max(rho, 1.001), sang) * coronaFade(rho);
+      // Knee so the inner corona stays the brightest part without clipping into a white disc
+      // that bloom would smear over the streamers and the prominences.
+      float y = 100.0 * raw / (raw + 400.0);
+      // Pearly, and not the air's reddening: keep the transmittance's luminance, replace its hue.
+      float tL = dot(T, vec3(0.2126, 0.7152, 0.0722));
+      c += vec3(0.93, 0.98, 1.05) * tL * y * ex;
     }
-    if (rho > 1.0 && rho < 1.012 && !hid && dot(ray, sunDir.xyz) > 0.0) {
-      float I = 4000.0 * exp(-(rho - 1.0) / 0.0035);
-      c += vec3(1.8, 0.45, 0.7) * I * T * ex;
+    // Chromosphere: a few thousand kilometres, broken into beads, only where the Moon does not cover it.
+    if (rho > 1.0 && rho < 1.0032 && !hid && dot(ray, sunDir.xyz) > 0.0) {
+      float bead = smoothstep(0.28, 0.62, circleNoise(sang, 64.0, 3.0));
+      float I = 2400.0 * exp(-(rho - 1.0) / 0.0008) * bead;
+      c += vec3(1.7, 0.26, 0.40) * I * T * ex;
     }
     float ph = prominenceH(sang);
-    if (ph > 0.0 && rho > 1.0 && rho < 1.0 + ph && !hid && dot(ray, sunDir.xyz) > 0.0) c += vec3(1.9, 0.35, 0.55) * 2500.0 * T * ex;
+    if (ph > 0.004 && rho > 1.0 && rho < 1.0 + ph && !hid && dot(ray, sunDir.xyz) > 0.0) {
+      // Bright across the spike, not only in the first thousand kilometres, so a bead still
+      // reads pink where it clears the Moon and the inner corona's knee.
+      float u = clamp((rho - 1.0) / ph, 0.0, 1.0);
+      float tL = dot(T, vec3(0.2126, 0.7152, 0.0722));
+      c += vec3(1.9, 0.22, 0.38) * tL * 260.0 * exp(-2.2 * u * u) * ex;
+    }
     // The diamond ring is the last photosphere, at second and third contact: the gap between the limbs is a
     // sliver. Mid-totality has the Moon well over the Sun (gap negative by more than the limb relief), and the
     // direction sunDir - moonDir is then too small to normalise, so the spike stays off.
