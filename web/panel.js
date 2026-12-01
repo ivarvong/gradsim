@@ -150,7 +150,8 @@ const FONT = "system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif";
 
 function tick(c, r0, r1, clock, width, colour) {
   const [x0, y0] = polar(r0, clock), [x1, y1] = polar(r1, clock);
-  c.strokeStyle = colour; c.lineWidth = width; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+  c.lineCap = "round"; c.lineJoin = "round";
+  c.strokeStyle = colour; c.lineWidth = Math.max(width, 1.25); c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
 }
 function label(c, text, x, y, size, colour, weight = 600) {
   c.fillStyle = colour; c.font = `${weight} ${size}px ${FONT}`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(text, x, y);

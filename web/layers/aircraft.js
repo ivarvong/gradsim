@@ -347,7 +347,20 @@ void main() {
   if (inside) {
     // From inside the cabin: the glass is not drawn (it is looked through); the rest is the cabin's lining and trim.
     if (glass > 0.5) discard;
-    n = -n; albedo = v_mat > 2.5 ? albedo : vec3(0.22, 0.20, 0.18);   // a grey-beige cabin lining (ILLUSTRATIVE)
+    n = -n;
+    if (v_mat < 2.5) {
+      // The shell is a coarse loft. Shade the lining as a smooth section, with a little grain and a seam.
+      vec3 bn = normalize(v_bodyN);
+      vec2 rad = v_body.yz - vec2(0.0, -0.02);
+      if (length(rad) > 0.05) {
+        vec3 sb = normalize(vec3(bn.x * 0.20, normalize(rad)));
+        if (dot(sb, bn) < 0.0) sb = -sb;
+        n = normalize(mat3(u_model) * normalize(mix(bn, sb, 0.88)));
+      }
+      float grain = simHash(floor(v_body.yz * 70.0)), mottle = simHash(v_body.yz * 9.0);
+      float seam = exp(-pow((v_body.z + 0.04) / 0.0035, 2.0));
+      albedo = vec3(0.42, 0.40, 0.36) * (0.88 + 0.14 * grain) * (0.94 + 0.08 * mottle) * (1.0 - 0.35 * seam);
+    } else albedo = vec3(0.018, 0.018, 0.017);
   }
   // The cabin's inside is lit through its windows only: 50 % of the light outside (CHOSEN).
   // The panel sees the sky through the windscreen more directly than the lining does (CHOSEN 0.8 against 0.5).
@@ -363,7 +376,14 @@ void main() {
   // Its colour is the frame's illuminant (Sun plus sky), the light the eye is adapted to (tone.js chromatic adaptation):
   // a grey panel then shows grey. Colourless light (this was 70 % grey) is turned blue by that adaptation under a low,
   // yellow Sun: the navy panel and glareshield of the phone's screenshots (29 November).
-  if (inside || v_mat > 2.5) { vec3 ill = sunE.rgb * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb; E = dot(E, vec3(0.2126, 0.7152, 0.0722)) * ill / max(dot(ill, vec3(0.2126, 0.7152, 0.0722)), 1e-9); }
+  if (inside || v_mat > 2.5) {
+    // Same split as the cockpit: ambient is the inverse of the display white balance, so lining greys stay grey.
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    float Ey = dot(E, LUMA);
+    vec3 neutral = 1.0 / max(white.rgb, vec3(0.04));
+    float lift = mix(8.0, 12.0, smoothstep(0.08, 0.55, sunDir.y));
+    E = neutral * (Ey / max(dot(neutral, LUMA), 1e-6)) * lift;
+  }
   vec3 L;
   if (glass > 0.5) {
     // Tinted glazing over a dark cabin: the sky and ground reflected by Fresnel (Schlick, n = 1.5).
@@ -384,10 +404,13 @@ void main() {
       // Body normal: the shelf faces up (-z), the panel face faces the pilot (-x). n is in scene axes.
       vec3 bn = normalize(transpose(mat3(u_model)) * n);
       float nl = dot(n, sunDir.xyz);
-      float height = smoothstep(0.28, -0.14, v_body.z);
-      float toward = clamp(0.10 + 0.80 * max(-bn.z, 0.0) + 0.22 * height * max(-bn.x, 0.0), 0.0, 1.0);
-      L += albedo / M_PI * sun * toward;
-      if (nl > 0.0) L += pbrLight(su, n, V, sunDir.xyz, sun);
+      float toward = clamp(0.06 * max(-bn.z, 0.0), 0.0, 1.0);
+      float sunY = max(dot(sun, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+      L += albedo / M_PI * mix(vec3(sunY), sun, 0.58) * toward;
+      // The shelf faces the sky. A full sun here is what blew the lip to white; a trace keeps the warm rim.
+      if (nl > 0.0 && -bn.z > 0.25) L += pbrLight(su, n, V, sunDir.xyz, sun * 0.08);
+      // The airframe's own shelf shows past the cockpit lip. Same charcoal hold as the interior.
+      L *= mix(1.0, 0.012, smoothstep(0.1, 0.6, max(-bn.z, 0.0)));
       float Fr = 0.04 + 0.96 * pow(1.0 - abs(dot(n, V)), 5.0);
       L += Fr * 0.06 * E / M_PI;
     }
