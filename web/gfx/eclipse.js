@@ -223,8 +223,18 @@ export function eclipseOpenAt(p, eye, sunDir, moonDir, moonDist, moonRadiusM, su
   return 1 - solarDiscCovered(sep / RAD, sunRadiusRad / RAD, mrad / RAD);
 }
 
+const glsl3 = (c) => c.map((x) => x.toFixed(5)).join(", ");
+
 /** GLSL for the frame block: the same coverage, per scene point, and the beams that follow from it. */
 export const ECLIPSE_GLSL = `
+// Same curve as umbraRadiance: deep blue overhead, the orange ring at the horizon.
+vec3 umbraSkyRad(float el) {
+  return mix(vec3(${glsl3(UMBRA_ZENITH_RGB)}), vec3(${glsl3(UMBRA_HORIZON_RGB)}), exp(-max(el, 0.0) / ${UMBRA_SCALE.toFixed(6)}));
+}
+// The metered umbral illuminance is a few lux, which is right for the sky and for the exposure cap.
+// On a surface the tone curve's toe turns that into black. This scale is the horizon ring lighting
+// the land and the airframe, added only to surface irradiance, not to the sky's radiance.
+const float UMBRA_SURFACE = 18.0;
 float eclipseCoveredBias(vec3 p, float bias) {
   if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 0.0;
   // moonAt is where the sky placed the Moon. Falling back to the eye keeps a frame that has not set it.
@@ -277,6 +287,6 @@ vec3 skyHere(vec3 p) {
   float o = eclipseOpen(p);
   // Twilight ambient across the inner penumbra, not a switch at 97 percent.
   float u = smoothstep(0.90, 1.0, 1.0 - o);
-  return mix(skyFull.rgb * o, umbraE.rgb, u);
+  return mix(skyFull.rgb * o, umbraE.rgb * UMBRA_SURFACE, u);
 }
 `;

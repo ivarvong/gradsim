@@ -165,7 +165,8 @@ void main() {
     o = finish(applyAerial(L, v_pos), 1.0);
     return;
   }
-  vec3 skyDiffuse = skyE.rgb * (0.5 + 0.5 * n.y) + (sunE.rgb * max(sunDir.y, 0.0) * cs + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb) * skyE.w * (0.5 - 0.5 * n.y);
+  vec3 skyL = skyHere(v_pos);
+  vec3 skyDiffuse = skyL * (0.5 + 0.5 * n.y) + (sunE.rgb * max(sunDir.y, 0.0) * cs + moonE.rgb * max(moonDir.y, 0.0) + skyL) * skyE.w * (0.5 - 0.5 * n.y);
   vec3 L = pbrLight(s, n, V, sunDir.xyz, sunE.rgb * vis.x * cs) + pbrLight(s, n, V, moonDir.xyz, moonE.rgb * vis.y);
   L = L * exposure() + pbrAmbient(s, n, V, skyDiffuse);
   if (inside && mat != 6) L *= 0.3;

@@ -143,11 +143,12 @@ vec4 smoothTexel(vec2 q) {
 // 23, 7.3 and 2.9 km (ratios not commensurate, so the field does not visibly repeat), thresholded softly so that
 // the chosen coverage of the sky is cloud (cloud.z holds the threshold, render.js). The volume (clouds.js) carves its shapes
 // inside these columns; the shadows below use the same field, so they fall where the clouds are.
-float cloudCoverage(vec2 xz) {
+float cloudCoverageAt(vec2 xz, float lod) {
   vec2 q = xz + cloudWind.xy;
-  float n = ${COVERAGE_OCTAVES.map(([w, s, o]) => `${w.toFixed(2)} * textureLod(u_detail, q / ${s.toFixed(1)} + ${o.toFixed(2)}, 0.0).${o > 0.5 ? "g" : "r"}`).join(" + ")};
+  float n = ${COVERAGE_OCTAVES.map(([w, s, o]) => `${w.toFixed(2)} * textureLod(u_detail, q / ${s.toFixed(1)} + ${o.toFixed(2)}, lod).${o > 0.5 ? "g" : "r"}`).join(" + ")};
   return smoothstep(cloud.z - 0.06, cloud.z + 0.10, n);
 }
+float cloudCoverage(vec2 xz) { return cloudCoverageAt(xz, 0.0); }
 /** Cloud density (0 to 1) of the layer above a horizontal position, for the reflections and the low tier's sheet. */
 float cloudDensity(vec2 xz) { float c = cloudCoverage(xz); return c * c; }
 /**

@@ -57,10 +57,11 @@ in vec4 i_a;                          // aux layer and window
 in vec4 i_g;                          // north (rad), west (rad), size (rad), node size (m)
 uniform mat4 u_vp;                    // view-projection without the eye's translation (camera-relative)
 uniform mat3 u_toScene;               // ECEF to scene axes
+uniform vec4 u_limb;                  // ellipsoid centre relative to the eye (scene, m) and radius; 0 disables the limb
 uniform highp sampler2DArray u_pos;   // node vertex positions relative to the node centre (ECEF, m)
 uniform highp sampler2DArray u_hgt;   // terrain tiles, 24-bit heights in RGB
 uniform float u_k;                    // terrestrial refraction (observer mode), 0 in flight
-out vec3 v_rel; out vec3 v_geo; out float v_morph; out float v_texel;
+out vec3 v_rel; out vec3 v_bent; out vec3 v_geo; out float v_morph; out float v_texel;
 out vec3 v_nst; out vec3 v_nstp; out vec3 v_cst; out vec3 v_cstp; out vec3 v_ast;
 float decode(vec3 c) { vec3 v = floor(c * 255.0 + 0.5); return (v.r * 65536.0 + v.g * 256.0 + v.b) / ${4.0.toFixed(1)} - 1000.0; }
 float heightAt(vec4 m, vec2 u) {
@@ -91,13 +92,24 @@ void main() {
   v_nst = vec3((i_h.yz + u * i_h.w) * ${((POSTS - 1) / POSTS).toFixed(6)} + ${(0.5 / POSTS).toFixed(6)}, i_h.x);
   v_nstp = vec3((i_hp.yz + u * i_hp.w) * ${((POSTS - 1) / POSTS).toFixed(6)} + ${(0.5 / POSTS).toFixed(6)}, i_hp.x);
   v_cst = st(i_k, u, ${IMG}.0, ${GUTTER}.0); v_cstp = st(i_kp, u, ${IMG}.0, ${GUTTER}.0); v_ast = st(i_a, u, ${AUX.size}.0, ${AUX.gutter}.0);
-  vec3 bent = vec3(rel.x, rel.y + u_k * dot(rel.xz, rel.xz) / (2.0 * 6371000.0), rel.z);
+  // A coarse tile's edge is a chord, so from altitude the limb is a staircase of notches. Distant
+  // vertices are pushed out past the tangent; the fragment shader cuts them back to the ellipsoid.
+  vec3 bent = rel;
+  if (u_limb.w > 1000.0) {
+    vec3 radial = rel - u_limb.xyz;
+    float span = i_g.z * 0.03125;
+    float puff = u_limb.w * span * span * 0.30;
+    float far = smoothstep(20000.0, 80000.0, length(rel));
+    bent += radial * (puff * far / max(length(radial), 1.0));
+  }
+  v_bent = bent;
+  bent.y += u_k * dot(rel.xz, rel.xz) / (2.0 * 6371000.0);
   gl_Position = u_vp * vec4(bent, 1.0);
 }`;
 
 const FS = `#version 300 es
 precision highp float; precision highp sampler2DArray;
-in vec3 v_rel; in vec3 v_geo; in float v_morph; in float v_texel;
+in vec3 v_rel; in vec3 v_bent; in vec3 v_geo; in float v_morph; in float v_texel;
 in vec3 v_nst; in vec3 v_nstp; in vec3 v_cst; in vec3 v_cstp; in vec3 v_ast;
 ${COMMON_GLSL}
 uniform highp sampler2DArray u_nrm; uniform highp sampler2DArray u_col; uniform highp sampler2DArray u_aux;
@@ -111,6 +123,7 @@ uniform vec4 u_seamMatch;             // the colour's gain at the region's edge 
 uniform vec3 u_skyG[32];              // sky illuminance on level ground at sea level (lux), Sun at -18 + 108 (i / 31)^2 deg
 uniform float u_debug;                // 1: the water mask alone, white on black (landmarks_conus.py); 2: flat green (holes)
 uniform vec4 u_groundLight;           // the Sun's illuminance above the atmosphere (lux), and the Moon's and glow's sky (rgb)
+uniform vec4 u_limb;                  // ellipsoid centre relative to the eye (scene, m) and radius; 0 below the limb pass
 out vec4 o;
 // The light on the ground where it is, not at the eye: from 24 km the eye's Sun is nearly the one above the atmosphere
 // and its sky is dark, while ground a few hundred km off sees its own Sun altitude through its own air mass (the
@@ -123,7 +136,19 @@ vec3 groundSky(float muS) {
 float beckmann(float tan2, float s2) { return exp(-tan2 / s2) / (M_PI * s2); }
 bool inside(vec4 r, vec2 ll) { return ll.x > r.x && ll.x < r.z && ll.y > r.y && ll.y < r.w; }
 void main() {
-  if (inside(u_hole, v_geo.xy) || inside(u_hole2, v_geo.xy)) discard;
+  // From altitude the region mesh is not drawn, so the globe keeps the ground under the aircraft.
+  if (u_limb.w < 1000.0 && (inside(u_hole, v_geo.xy) || inside(u_hole2, v_geo.xy))) discard;
+  float glow = 0.0;
+  if (u_limb.w > 1000.0) {
+    vec3 rd = normalize(v_bent);
+    vec3 oc = u_limb.xyz;
+    float b = dot(rd, oc);
+    float disc = b * b - (dot(oc, oc) - u_limb.w * u_limb.w);
+    if (disc < 0.0) discard;
+    float alpha = acos(clamp(b / max(length(oc), 1.0), -1.0, 1.0));
+    float alphaL = asin(clamp(u_limb.w / max(length(oc), 1.0), 0.0, 1.0));
+    glow = 1.0 - smoothstep(0.0, 0.008, alphaL - alpha);
+  }
   float lat = v_geo.x, lon = v_geo.y;
   vec3 east = u_toScene * vec3(-sin(lon), cos(lon), 0.0);
   vec3 north = u_toScene * vec3(-sin(lat) * cos(lon), -sin(lat) * sin(lon), cos(lat));
@@ -165,7 +190,7 @@ void main() {
   float eOpen = eclipseOpen(p);
   vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * eclipseShown(eOpen);
   vec3 skyG = groundSky(muS);
-  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb, smoothstep(0.90, 1.0, 1.0 - eOpen));
+  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb * UMBRA_SURFACE, smoothstep(0.90, 1.0, 1.0 - eOpen));
   vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
   vec3 E = sunG * max(dot(n, sunDir.xyz), 0.0) * shadow * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0)
@@ -198,7 +223,19 @@ void main() {
     float rad = code >= 255.0 ? u_night.w : u_night.z * (exp(aux.r * 255.0 / 254.0 * log(1.0 + u_night.w / u_night.z)) - 1.0);
     L += vec3(1.0, 0.72, 0.45) * rad * u_night.x * atmo.w * (1.0 - water);
   }
-  o = finish(applyAerialRel(L * exposure(), v_rel), 1.0);
+  vec3 shown = applyAerialRel(L * exposure(), v_rel);
+  // From altitude the air column eats the umbral ground, and the tone curve then crushes what remains.
+  // Put the horizon-ring fill back on the deep umbra so the shadow is twilight, not a black cutout.
+  if (eclGeom.w > 0.5 && glow < 0.5) {
+    float u = smoothstep(0.92, 1.0, 1.0 - eOpen);
+    vec3 fill = umbraE.rgb * UMBRA_SURFACE * 0.16 / M_PI * exposure();
+    shown = mix(shown, fill, u * 0.75);
+  }
+  if (glow > 0.001) {
+    vec3 gcol = eclGeom.w > 0.5 ? umbraSkyRad(0.0) * exposure() : skyLookup(normalize(v_bent));
+    shown = mix(shown, gcol, glow);
+  }
+  o = finish(shown, 1.0);
 }`;
 
 // The normal map of a terrain tile (and its Sun shadow, blue), drawn into the normal array's layer when the tile
@@ -481,6 +518,7 @@ function build(ctx, man) {
 
   const stats = { drawn: 0, vertices: 0, triangles: 0, levels: {}, wanted: 0, uploads: { terrain: 0, color: 0, night: 0 }, predicted: 0, culled: 0, maxLevel: 0 };
   const toScene = new Float32Array(9), m64 = new Float64Array(9);
+  let limbEye = [0, 0, 0], limbR = 6371000;
   let lastEye = null, lastT = null, vel = [0, 0, 0];
   let drawList = [], count = 0;
   const hole = [1, 1, 0, 0], hole2 = [1, 1, 0, 0];
@@ -502,6 +540,7 @@ function build(ctx, man) {
     const toEcef = (v) => [E[0] * v[0] - D[0] * v[1] - N[0] * v[2], E[1] * v[0] - D[1] * v[1] - N[1] * v[2], E[2] * v[0] - D[2] * v[1] - N[2] * v[2]];
     const e = toEcef(f.eye64 ?? f.eye);
     const eye = [fi.origin[0] + e[0], fi.origin[1] + e[1], fi.origin[2] + e[2]];
+    limbEye = eye; limbR = Math.hypot(fi.origin[0], fi.origin[1], fi.origin[2]);
     const axes = { right: toEcef(f.right), up: toEcef(f.up), fwd: toEcef(f.fwd) };
     // Velocity, for streaming ahead of the flight path (world/lod.js select at predicted eyes).
     const now = performance.now() / 1000;
@@ -541,11 +580,14 @@ function build(ctx, man) {
     stats.tau = tau;
     // Requests: the roots always (levels 0-2, which the page should never be without), then what the view wants,
     // then what it will want: the selection for the eye 4 and 15 s ahead along its velocity, at lower priority.
-    // (In a region's frame only level 0: the small arrays hold the ring round the region.)
-    for (let z = 0; z <= (region ? 0 : 1); z++) for (let y = 0; y < 2 ** z; y++) for (let x = 0; x < 2 ** (z + 1); x++)
+    // In a region's frame the arrays hold the ring round the region, so only level 0 — except from altitude,
+    // where that ring is the whole view and level 0's 5.6° edges are a staircase. The same 44-node pool then
+    // takes the finer tiles the view asks for.
+    const aloft = region && Math.hypot(eye[0], eye[1], eye[2]) - limbR > 5000;
+    for (let z = 0; z <= (aloft ? 3 : region ? 0 : 1); z++) for (let y = 0; y < 2 ** z; y++) for (let x = 0; x < 2 ** (z + 1); x++)
       for (const L of kinds) want(L, z, x, y, 1e12 - z);
     let wanted = 0;
-    for (const w of sel.want.slice(0, region ? 8 : 96)) {
+    for (const w of sel.want.slice(0, aloft ? 40 : region ? 8 : 96)) {
       const pr = 1e6 + Math.min(w.need, 1e5) * 10 - w.z;
       let asked = false;
       for (const L of kinds) asked = want(L, w.z, w.x, w.y, pr) || asked;
@@ -641,6 +683,14 @@ function build(ctx, man) {
     gl.useProgram(prog.p);
     gl.uniformMatrix4fv(U.u_vp, false, vp);
     gl.uniformMatrix3fv(U.u_toScene, false, toScene);
+    const alt = Math.hypot(limbEye[0], limbEye[1], limbEye[2]) - limbR;
+    if (alt > 5000) {
+      const m = toScene, v = limbEye;
+      const cx = -(m[0] * v[0] + m[3] * v[1] + m[6] * v[2]);
+      const cy = -(m[1] * v[0] + m[4] * v[1] + m[7] * v[2]);
+      const cz = -(m[2] * v[0] + m[5] * v[1] + m[8] * v[2]);
+      gl.uniform4f(U.u_limb, cx, cy, cz, limbR + 400);
+    } else gl.uniform4f(U.u_limb, 0, 0, 0, 0);
     gl.uniform1f(U.u_k, f.refraction ?? 0);
     gl.uniform1f(U.u_debug, ctx.debug === "water" ? 1 : ctx.debug === "coverage" ? 2 : 0);
     gl.uniform4f(U.u_hole, ...hole); gl.uniform4f(U.u_hole2, ...hole2);
