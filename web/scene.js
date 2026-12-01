@@ -429,9 +429,14 @@ export function describeScene(scene, catalog) {
   return `Sky mode: looking from ${where}${scene.time ? " at " + scene.time : ""}.`;
 }
 
-/** The Ohio totality URL, and the flight that leaves the ground at Burke Lakefront when that region is baked. */
+/** The Ohio totality URLs. `fly` is a C172 at about 9,000 ft. `above` is the SR-71 at its cruise altitude, for the umbra seen from above. */
 export function ohioEclipse(catalog) {
   const watch = { kind: "observe", place: "conus", preset: null, lat: OHIO.lat, lon: OHIO.lon, h: OHIO.h, ref: "ellipsoid", bearing: OHIO.bearing, el: OHIO.el, fov: OHIO.fov, vis: null, time: OHIO.t, rate: OHIO.rate, live: false, tools: {} };
   const fly = parseScene(`?mode=flight&vehicle=c172&place=bkl&lat=${OHIO.lat}&lon=${OHIO.lon}&h=3000&t=2024-04-08T19:16:00Z&view=cockpit`, catalog);
-  return { watch: buildUrl(watch), watchScene: watch, fly: fly.ok ? buildUrl(fly.scene) : null, flyError: fly.ok ? null : fly.error };
+  const above = parseScene(`?mode=flight&vehicle=sr71&place=bkl&lat=${OHIO.lat}&lon=${OHIO.lon}&h=22860&t=2024-04-08T19:16:00Z&view=chase`, catalog);
+  return {
+    watch: buildUrl(watch), watchScene: watch,
+    fly: fly.ok ? buildUrl(fly.scene) : null, flyError: fly.ok ? null : fly.error,
+    above: above.ok ? buildUrl(above.scene) : null,
+  };
 }

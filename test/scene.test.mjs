@@ -88,6 +88,12 @@ test("Ohio totality is a sky URL, and flying it is refused in words", () => {
   assert.equal(flown.scene.place, "bkl");
   assert.equal(flown.scene.view, "cockpit");
   assert.equal(flown.scene.h, 3000);
+  const above = parseScene(pair.above, catalog);
+  assert.equal(above.ok, true, above.ok ? "" : above.error.message);
+  assert.equal(above.scene.vehicle, "sr71");
+  assert.equal(above.scene.place, "bkl");
+  assert.equal(above.scene.h, 22860);
+  assert.equal(above.scene.view, "chase");
 });
 
 test("a point or a time the bake does not have is an error, not a guess", () => {

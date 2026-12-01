@@ -47,14 +47,20 @@ A time outside the usable window is `outside-ephemeris`. A point in no region is
 
 `conus` covers Ohio, so the ground is the continental base.
 
-What the picture does. The Moon's disc is drawn in front of the Sun, so the silhouette is the geometric occultation. Direct sun and the sky's irradiance are scaled by the fraction of the solar disc the Moon leaves uncovered (`web/gfx/light.js`, areas, no limb darkening). The photosphere that is still showing keeps its surface brightness. Past about 97 percent coverage the sky drops to deep twilight: blue overhead, an orange horizon all the way around (`web/gfx/eclipse.js`). At totality the corona is drawn around the limb, falling off between r^−2.5 and r^−3 with streamers seeded by the UTC date, and the chromosphere and prominences show as a pink rim near second and third contact. Baily's beads and the diamond ring come from the lunar limb's relief against the photosphere. Venus and Jupiter are drawn when the coverage is that deep. The exposure meter sees the corona and the twilight, so the frame is not black. The same Moon parallax darkens the ground and the clouds: the umbra and the penumbra move with the ephemeris, and from altitude the dark spot is on the terrain.
+What the picture does. The Moon's disc is drawn in front of the Sun, so the silhouette is the geometric occultation, and during the eclipse that disc is black. Direct sun and the sky's irradiance are scaled by the fraction of the solar disc the Moon leaves uncovered (`web/gfx/light.js`, areas, no limb darkening). The photosphere that is still showing keeps its surface brightness. Past about 97 percent coverage the sky drops to deep twilight: blue-black overhead, an orange horizon all the way around (`web/gfx/eclipse.js`). The exposure is capped there, so the meter does not lift that twilight back up to a blue day. At totality the corona is a steep inner glow plus an outer fall between r^−2.5 and r^−3, with many date-seeded rays rather than a few wide lobes, and the chromosphere and prominences are thin pink beads at the limb near second and third contact. Baily's beads and the diamond ring come from the lunar limb's relief against the photosphere. Venus and Jupiter are drawn when the coverage is that deep. The same Moon parallax darkens the ground, the clouds and the haze, and the shadow's edge is spread over a few tens of kilometres. From altitude the dark spot is on the terrain.
 
 ## Fly a C172 through it
 
-Burke Lakefront (`bkl`) is on the path. This URL spawns airborne over Cleveland at mid-totality, in the cockpit, heading down runway 24R. `h` is metres above the ellipsoid; the field is about 180 m, so 3000 m is roughly 2800 m above the ground, high enough to see the umbra's edge.
+Burke Lakefront (`bkl`) is on the path. This URL spawns a C172 airborne over Cleveland at mid-totality, in the cockpit, heading down runway 24R. `h` is metres above the ellipsoid; the field is about 180 m, so 3000 m is about 9,800 ft, inside the 172's ceiling. Above pattern altitude the spawn is a cruise (120 kt true, about 70 percent power), not the 70 kt final.
 
 ```
 ?mode=flight&place=bkl&lat=41.4993&lon=-81.6944&h=3000&t=2024-04-08T19:16:00Z&view=cockpit
+```
+
+The umbra from above is the SR-71 at its cruise, 75,000 ft (`h` 22860 m), chase view, same instant:
+
+```
+?mode=flight&vehicle=sr71&place=bkl&lat=41.4993&lon=-81.6944&h=22860&t=2024-04-08T19:16:00Z&view=chase
 ```
 
 `conus` still has no runway. The parser rejects a flight there:

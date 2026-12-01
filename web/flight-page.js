@@ -452,7 +452,9 @@ function reset() {
   view.towerEye = null;       // the tower is placed again, beside wherever this flight starts
   setAutopilot(false);
   const airborne = PLACE.spawn?.kind === "airborne";
-  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: airborne ? FINAL.trim : 0, throttle: airborne ? FINAL.throttle : 0 });
+  // Cruise links hold approach-power off: 70 percent and a little nose-up, instead of the final's 25 percent.
+  const cruise = PLACE.cruise === true;
+  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: airborne ? (cruise ? 0.10 : FINAL.trim) : 0, throttle: airborne ? (cruise ? 0.70 : FINAL.throttle) : 0 });
   sr71?.reset(input, airborne);
   // A new flight: flaps up, full rich, heat off, both magnetos, both tanks.
   Object.assign(cab, { flaps: 0, mixture: 1, heat: 0, mags: "both", fuel: "both", startUntil: 0 });
@@ -931,7 +933,13 @@ export async function bootFlight(scene) {
       const g = world.tile.ground(scene.lat, scene.lon);
       const h = scene.h ?? 300;
       const ell = scene.ref === "msl" ? h + g.geoid : scene.ref === "ground" ? g.height + h : h;
-      PLACES.view = { lat: scene.lat, lon: scene.lon, heading: end.true_heading, spawn: { kind: "airborne", height: Math.max(2, ell - g.height), speed: FINAL.speed } };
+      const agl = Math.max(2, ell - g.height);
+      // A position link above the pattern is a cruise, not the 70 kt final. At 9,000 ft a C172
+      // indicating 70 kt is below a useful cruise, and the same link on the SR-71 is its Mach 3
+      // cruise (sr71-page.js), not the Cessna's approach speed.
+      const high = agl > 500;
+      const speed = sr71 ? (high ? 3 * 296.9 : 180) : (high ? 120 * KT : FINAL.speed);
+      PLACES.view = { lat: scene.lat, lon: scene.lon, heading: end.true_heading, spawn: { kind: "airborne", height: agl, speed }, cruise: high && !sr71 };
       where = "view"; reset();
     }
     if (scene.time) { timeTouched = true; skyShift = (Date.parse(scene.time) - epoch.getTime()) / 3600000; }
