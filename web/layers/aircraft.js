@@ -628,7 +628,7 @@ export function createAircraft(gl) {
       state.cockpitCalls = 0;
       if (inCockpit && veh.view === "cockpit" && veh.panel3d !== false) {
         panel3d ??= createCockpit(gl, c172Cockpit());
-        panel3d.draw(f, model, vp, veh.readings ?? null, veh.palette ?? "day", 1 - (f.light?.day ?? 1));
+        panel3d.draw(f, model, vp, veh.readings ?? null, veh.palette ?? "day", 1 - (f.light?.day ?? 1), veh.controls ?? null);
         state.cockpitCalls = panel3d.stats.drawCalls;
       }
     },

@@ -9,6 +9,7 @@ import { dGGX, vSmith, fSchlick, envBRDF, specularOcclusion } from "../web/gfx/m
 import { readSr71, plume, isa, animateTowards, SR71_FIELDS } from "../web/aircraft/sr71.js";
 import { scaffoldBody, SR71_EYE_BODY, SR71_CONTACT_Z, visualAircraft, scaffolded, FRAMING } from "../web/camera.js";
 import { packAtlas, addInstrument, c172Cockpit, sr71Cockpit } from "../web/aircraft/cockpit.js";
+import { C172_PANEL } from "../web/aircraft/panel-layout.js";
 import { look, recentre, looksAround } from "../web/camera.js";
 import * as FACES from "../web/aircraft/sr71.js";
 
@@ -157,12 +158,16 @@ test("cockpits: atlases fit, instruments sit in front of the eye, face UVs insid
       if (v[k + 8] === 1) assert.ok(v[k + 6] >= 0 && v[k + 6] <= 1 && v[k + 7] >= 0 && v[k + 7] <= 1);
     }
     assert.ok(def.geometry.idx.length / 3 < 6000, "cockpit triangles within budget");
+    assert.ok(def.geometry.v.length / 9 < 65535, "cockpit vertices fit a 16-bit index");
   }
   const g = { v: [], idx: [], add(p, n, uv, m) { this.v.push(...p, ...n, ...uv, m); return this.v.length / 9 - 1; }, fan() {}, strip() {} };
   addInstrument(g, { c: [1, 0, 0], u: [0, 1, 0], w: [0, 0, 1], n: [-1, 0, 0], d: 0.08, cell: { x: 256, y: 0, size: 256 }, atlasSize: [1024, 512] });
   const us = []; for (let k = 0; k < g.v.length; k += 9) if (g.v[k + 8] === 1) us.push(g.v[k + 6]);
   assert.ok(Math.min(...us) >= 0.25 - 1e-9 && Math.max(...us) <= 0.5 + 1e-9);
   assert.deepEqual(packAtlas([{ id: "a", size: 256 }, { id: "b", size: 128 }], 256).size, [256, 512]);
+  // The avionics well is the only place a radio or CDI may draw. It stays clear of the six-pack.
+  assert.equal(C172_PANEL.radiosClear(), true);
+  assert.ok(c172Cockpit().geometry.v.some((v, i) => i % 9 === 8 && v === 4), "the Cessna has yokes");
 });
 
 test("every SR-71 panel instrument has a face, a needle and a redraw key", () => {

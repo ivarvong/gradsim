@@ -164,12 +164,17 @@ function bezel(c, r, p) {
   c.strokeStyle = p.rim; c.lineWidth = r * 0.03; c.beginPath(); c.arc(0, 0, r * 0.97, 0, 7); c.stroke();
   c.fillStyle = p.face; c.beginPath(); c.arc(0, 0, r * 0.9, 0, 7); c.fill();
 }
-/** A pointer: a tapered needle from the hub out to `len`, with a short tail. */
+/** A pointer: a tapered needle from the hub out to `len`, with a short tail. A dark copy, shifted down-right,
+ *  is the needle's shadow on the face (the 2D panel and the cockpit atlas share this). */
 function needle(c, clock, len, width, colour, tail = 0.18) {
-  c.save(); c.rotate(clock * RAD);
-  c.fillStyle = colour; c.beginPath();
-  c.moveTo(-width / 2, len * tail); c.lineTo(-width / 2, -len * 0.82); c.lineTo(0, -len); c.lineTo(width / 2, -len * 0.82); c.lineTo(width / 2, len * tail);
-  c.closePath(); c.fill(); c.restore();
+  const draw = (ox, oy, col) => {
+    c.save(); c.rotate(clock * RAD); c.translate(ox, oy);
+    c.fillStyle = col; c.beginPath();
+    c.moveTo(-width / 2, len * tail); c.lineTo(-width / 2, -len * 0.82); c.lineTo(0, -len); c.lineTo(width / 2, -len * 0.82); c.lineTo(width / 2, len * tail);
+    c.closePath(); c.fill(); c.restore();
+  };
+  draw(width * 0.45, width * 0.7, "rgba(0,0,0,0.38)");
+  draw(0, 0, colour);
 }
 function hub(c, r, p) { c.fillStyle = p.bezel; c.beginPath(); c.arc(0, 0, r, 0, 7); c.fill(); c.strokeStyle = p.dim; c.lineWidth = 1; c.stroke(); }
 

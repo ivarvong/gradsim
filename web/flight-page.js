@@ -729,9 +729,13 @@ function paint() {
     if (SCAFFOLD) body = scaffoldBody(body, scaffoldCam);
     if (view.mode === "tower" && !view.towerEye) view.towerEye = placeTower(body, view.eyeBody);
     const names = core.controls ?? core.schema.controls, scale = core.schema.control_scale;
-    const control = (name) => (flownControls ? flownControls[names.indexOf(name)] / scale : 0);
+    const raw = (name) => { const i = names.indexOf(name); return flownControls && i >= 0 ? flownControls[i] : 0; };
+    const control = (name) => raw(name) / scale;
+    // flaps and fuel_selector are position indices (core/src/controls.rs), not thousandths. The cockpit poses from these.
+    const controls = { pitch: control("pitch"), roll: control("roll"), throttle: control("throttle"), mixture: control("mixture"),
+      trim: control("trim"), flaps: raw("flaps") / 3, fuel: raw("fuel_selector") };
     const vehicle = { body, view: view.mode, pitch: control("pitch"), roll: control("roll"), yaw: control("yaw"), brake: sr71 ? control("brake") : Math.max(control("brake_left"), control("brake_right")),
-      throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed,
+      throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
       type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds: s.tick / core.schema.tick_hz,
       readings, palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
     renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, F, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
