@@ -200,16 +200,20 @@ void main() {
   else if (mat == 4) {
     float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
     float radial = length(vec2(v_body.y - sideY, v_body.z - u_yoke.y));
-    bool shaft = c172 && radial < 0.016 && v_body.x > 0.34;
+    // The shaft is the part back toward the panel. The wheel, further forward, stays black.
+    bool shaft = c172 && radial < 0.014 && v_body.x > u_yoke.x - 0.096;
     float grain = vnoise(su * 48.0);
-    albedo = shaft ? vec3(0.62, 0.63, 0.64) : vec3(0.034, 0.034, 0.036) * (0.90 + 0.12 * grain);
+    albedo = shaft ? vec3(0.62, 0.63, 0.64) : vec3(0.018, 0.018, 0.019) * (0.90 + 0.12 * grain);
     rough = shaft ? 0.18 : 0.48;
     metal = shaft ? 1.0 : 0.0;
   } else if (mat == 5) {
-    float grain = vnoise(su * vec2(80.0, 60.0));
-    float fine = vnoise(su * vec2(220.0, 180.0));
-    albedo = (c172 ? vec3(0.34, 0.32, 0.28) : vec3(0.055)) * (0.90 + 0.12 * grain) * (0.95 + 0.06 * fine);
-    rough = c172 ? 0.72 : 0.92;
+    float cloth = vnoise(su * vec2(36.0, 28.0));
+    float fine = vnoise(su * vec2(140.0, 110.0));
+    bool ceiling = v_body.z < -0.42;
+    vec3 fabric = ceiling ? vec3(0.50, 0.45, 0.38) : vec3(0.42, 0.37, 0.31);
+    float shade = smoothstep(0.18, 0.52, abs(v_body.y)) * 0.40 + smoothstep(0.25, 0.85, v_body.x) * 0.30;
+    albedo = (c172 ? fabric : vec3(0.055)) * (0.86 + 0.16 * cloth) * (0.94 + 0.08 * fine) * (1.0 - (c172 ? shade : 0.0));
+    rough = c172 ? 0.88 : 0.92;
   } else if (mat == 6) { albedo = vec3(0.012, 0.012, 0.013); rough = 0.45; }
   else if (mat == 7) { albedo = vec3(0.42, 0.040, 0.034); rough = 0.42; }
   else if (mat == 8) {
@@ -231,24 +235,20 @@ void main() {
     rough = seat ? 0.62 : mix(0.78, 0.92, pit);
   } else if (mat == 12) { albedo = vec3(0.72, 0.71, 0.66); rough = 0.16; metal = 1.0; }
   else if (mat == 15) {
-    // A paper placard (uv.y < 2) or the label strip under the coaming. Ink is SDF, not a texture.
-    vec2 uv = v_uv;
-    float ink = 0.0;
-    if (uv.y < 1.5) {
-      ink = max(ink, 1.0 - smoothstep(0.008, 0.02, abs(uv.y - 0.72)));
-      ink = max(ink, 1.0 - smoothstep(0.008, 0.02, abs(uv.y - 0.52)));
-      ink = max(ink, 1.0 - smoothstep(0.008, 0.02, abs(uv.y - 0.32)));
-      ink = max(ink, 1.0 - smoothstep(0.012, 0.028, abs(uv.x - 0.08)) * step(uv.y, 0.84));
-    } else {
-      float row = abs(fract(uv.y * 3.0) - 0.5);
-      ink = 1.0 - smoothstep(0.08, 0.22, row);
-    }
-    albedo = mix(vec3(0.55, 0.52, 0.44), vec3(0.04, 0.035, 0.03), clamp(ink, 0.0, 1.0));
-    rough = 0.62;
-  } else if (mat == 16) {
-    // Cowling, seen over the coaming: the airplane's white paint, lit as the outside is.
-    albedo = vec3(0.78, 0.78, 0.75);
-    rough = 0.34;
+    // Clock face. uv is centred; 12 o'clock is -y (up the panel, which is -z).
+    vec2 uv = v_uv - 0.5;
+    float d = length(uv);
+    float ang = atan(uv.x, -uv.y);
+    float sector = abs(fract(ang * 1.909859 + 0.5) - 0.5);
+    float tick = (1.0 - smoothstep(0.012, 0.04, sector)) * smoothstep(0.30, 0.40, d) * (1.0 - smoothstep(0.46, 0.49, d));
+    float hand = 1.0 - smoothstep(0.018, 0.045, sdSeg(uv, vec2(0.0), vec2(0.0, -0.30)));
+    hand = max(hand, 1.0 - smoothstep(0.014, 0.038, sdSeg(uv, vec2(0.0), vec2(0.22, 0.06))));
+    float rim = smoothstep(0.42, 0.46, d) * (1.0 - smoothstep(0.49, 0.50, d));
+    float face = 1.0 - smoothstep(0.48, 0.50, d);
+    vec3 dial = mix(vec3(0.05, 0.048, 0.045), vec3(0.82, 0.80, 0.74), max(tick, hand));
+    dial = mix(dial, vec3(0.72, 0.70, 0.64), rim);
+    albedo = mix(vec3(0.02), dial, face);
+    rough = 0.40;
   }
   else if (mat == 13) { albedo = vec3(0.008, 0.008, 0.009); rough = 0.72; }
   else if (mat == 14) {
@@ -381,21 +381,11 @@ void main() {
   if (nl > 0.0 && up > 0.2 && mat != 2 && mat != 12) L += pbrLight(s, n, V, sunDir.xyz, sun * 0.08) * exposure();
   // Satin screws face the pilot, so the upward-only key misses them. A tight specular off the sun.
   if (mat == 12 && nl > 0.0) L += pbrLight(s, n, V, sunDir.xyz, sun * 0.55) * exposure();
-  // The cowling is outside the cabin: the same sun the sky is exposed for, not the dim fill.
-  if (mat == 16) {
-    // Outside the cabin. skyLookup is already exposed; sample the upper sky and paint it as white metal.
-    vec3 upSky = skyLookup(normalize(vec3(0.04, 0.96, 0.06)));
-    float skyY = dot(upSky, vec3(0.2126, 0.7152, 0.0722));
-    float day = clamp(nl, 0.0, 1.0);
-    L = vec3(0.93, 0.91, 0.86) * skyY * 1.35 + vec3(0.90, 0.86, 0.78) * sunE.rgb * day * exposure() * 0.45;
-    float seam = smoothstep(0.006, 0.0, abs(v_body.x - 1.30));
-    seam = max(seam, smoothstep(0.007, 0.0, abs(v_body.y)));
-    L *= 1.0 - seam * 0.55;
-  }
+  if (c172 && mat == 5 && v_body.z < -0.40) L *= mix(0.62, 1.0, smoothstep(0.75, 0.28, v_body.x));
   if (c172 && mat == 4) {
     float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
     float radial = length(vec2(v_body.y - sideY, v_body.z - u_yoke.y));
-    if (!(radial < 0.016 && v_body.x > 0.34)) {
+    if (!(radial < 0.014 && v_body.x > u_yoke.x - 0.096)) {
       float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 2.0);
       L += vec3(0.62, 0.64, 0.66) * rim * 0.28 * exposure();
     }

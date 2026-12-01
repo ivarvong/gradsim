@@ -53,8 +53,9 @@ export const SWITCHES = [
  * the flap lever by the detent (0..1 across the four stops), the fuel handle by the selector position (0..3).
  */
 export const CONTROLS = {
-yokeL: { y: -0.27, z: -0.010 },
-yokeR: { y: 0.36, z: -0.010 },
+  // Shafts leave the panel just under the lower row of the six-pack, not from the footwell corners.
+  yokeL: { y: -0.30, z: 0.048 },
+  yokeR: { y: 0.44, z: 0.048 },
   throttle: { y: 0.145, z: 0.02 },
   mixture: { y: 0.185, z: 0.02 },
   trim: { y: -0.28, z: 0.07 },
