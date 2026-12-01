@@ -303,7 +303,8 @@ export function createSr71(gl, base = "aircraft/") {
     for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) vp[c * 4 + rr] = P[rr] * Vw[c * 4] + P[4 + rr] * Vw[c * 4 + 1] + P[8 + rr] * Vw[c * 4 + 2] + P[12 + rr] * Vw[c * 4 + 3];
     return vp;
   }
-  const inCockpit = (f) => f.vehicle.view !== "chase";
+  // Outside views (chase, tower) draw the airframe as an object in the world. Only the cockpit view uses the interior projection.
+  const inCockpit = (f) => f.vehicle.view === "cockpit";
   function prepare(f) {
     const veh = f.vehicle, sr = readSr71(veh.snapshot ?? null, veh.stub ?? {});
     const dt = state.lastSeconds === null ? 0 : Math.max(0, Math.min(0.5, f.seconds - state.lastSeconds));
