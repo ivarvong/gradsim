@@ -115,17 +115,20 @@ vec3 applyAerial(vec3 exposed, vec3 p) {
   // Daylight path is the line above, unchanged. In an eclipse the air along a ray into the
   // umbra scatters twilight, not the sunlit table, so the haze darkens toward the shadow.
   if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
-  float o = eclipseOpen(mix(eyeT.xyz, p, 0.45));
+  // Sample the surface, not mid-ray: a ray that ends in sunlight has its midpoint still in the
+  // shadow column, and darkening that killed the sunlit ring. Umbra air keeps a quarter of the
+  // table so the shadowed distance still has form.
+  float o = eclipseOpen(p);
   float sh = 1.0 - smoothstep(0.0, 0.04, o);
-  return exposed * a.a + a.rgb * mix(1.0, 0.06, sh);
+  return exposed * a.a + a.rgb * mix(1.0, 0.25, sh);
 }
 /** The same for a position relative to the eye (camera-relative passes: the continental world, layers/globe.js). */
 vec3 applyAerialRel(vec3 exposed, vec3 v) {
   vec4 a = aerialRel(v);
   if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
-  float o = eclipseOpen(eyeT.xyz + v * 0.45);
+  float o = eclipseOpen(eyeT.xyz + v);
   float sh = 1.0 - smoothstep(0.0, 0.04, o);
-  return exposed * a.a + a.rgb * mix(1.0, 0.06, sh);
+  return exposed * a.a + a.rgb * mix(1.0, 0.25, sh);
 }
 
 // The detail texture with C2 interpolation between texels (Quilez, "improved texture interpolation"): bilinear's
