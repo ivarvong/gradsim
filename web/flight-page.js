@@ -20,6 +20,7 @@ import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY } from "./camera.js";
 import { buildUrl } from "./scene.js";
 import { shape, keyAxis, readDevice, primaryDevice, deviceActive } from "./stick.js";
+import { facesClear } from "./aircraft/cockpit.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
 const START = { airport: "HPN", runway: "16" };
@@ -973,6 +974,15 @@ export async function bootFlight(scene) {
       camera: (v) => { if (v) { Object.assign(view, v); view.pinned = v.yaw !== undefined || v.pitch !== undefined; if (v.mode) setView(v.mode); else relayout(); ensureFrame(); } return { ...view }; },
       /** The fraction of the viewport that shows the world (not the airframe), from the last frame's aircraft pass. */
       coverage: () => renderer.inspect("aircraft").worldFraction ?? 1,
+      /** Primary faces, tachometer and trim, clear of the cabin mesh at the rest eye. Every LOD. */
+      facesClear: () => {
+        const blocked = {};
+        for (const lod of ["low", "medium", "high"]) {
+          const r = facesClear(lod);
+          if (!r.ok) blocked[lod] = r.blocked;
+        }
+        return { ok: Object.keys(blocked).length === 0, blocked };
+      },
       /** Screenshots: place the camera ({ lat, lon, agl, heading, pitch } in degrees and metres), or null for the aircraft's eye. */
       pose: (p) => { pose = p; ensureFrame(); },
       /** For checks and screenshots: draw frames until the streamed imagery for this view is in (or `ms` pass). */

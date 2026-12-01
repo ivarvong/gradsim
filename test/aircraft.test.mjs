@@ -8,7 +8,7 @@ import { parseModel, decodeVertex, octDecode, chooseLevel, hingeMatrix, gpuBytes
 import { dGGX, vSmith, fSchlick, envBRDF, specularOcclusion } from "../web/gfx/model.js";
 import { readSr71, plume, isa, animateTowards, SR71_FIELDS } from "../web/aircraft/sr71.js";
 import { scaffoldBody, SR71_EYE_BODY, SR71_CONTACT_Z, visualAircraft, scaffolded, FRAMING } from "../web/camera.js";
-import { packAtlas, addInstrument, c172Cockpit, sr71Cockpit } from "../web/aircraft/cockpit.js";
+import { packAtlas, addInstrument, c172Cockpit, sr71Cockpit, facesClear } from "../web/aircraft/cockpit.js";
 import { C172_PANEL } from "../web/aircraft/panel-layout.js";
 import { look, recentre, looksAround } from "../web/camera.js";
 import * as FACES from "../web/aircraft/sr71.js";
@@ -144,7 +144,7 @@ test("scaffolding: the SR-71 on the Cessna's physics keeps its attitude and stan
 });
 
 test("cockpits: atlases fit, instruments sit in front of the eye, face UVs inside their own cells", () => {
-  for (const [def, eye] of [[c172Cockpit(), [0.10, 0, -0.29]], [sr71Cockpit(SR71_EYE_BODY), SR71_EYE_BODY]]) {
+  for (const [def, eye] of [[c172Cockpit("low"), [0.10, 0, -0.29]], [sr71Cockpit(SR71_EYE_BODY), SR71_EYE_BODY]]) {
     const [W, H] = def.atlas.size;
     assert.ok(W <= 1024 && H <= 1024);
     const cells = Object.values(def.atlas.cells);
@@ -157,8 +157,12 @@ test("cockpits: atlases fit, instruments sit in front of the eye, face UVs insid
       assert.ok(v[k] > eye[0] - 0.6, "geometry ahead of (or beside) the eye");
       if (v[k + 8] === 1) assert.ok(v[k + 6] >= 0 && v[k + 6] <= 1 && v[k + 7] >= 0 && v[k + 7] <= 1);
     }
-    assert.ok(def.geometry.idx.length / 3 < 6000, "cockpit triangles within budget");
-    assert.ok(def.geometry.v.length / 9 < 65535, "cockpit vertices fit a 16-bit index");
+    if (def.id === "sr71") {
+      assert.ok(def.geometry.idx.length / 3 < 6000, "SR-71 cockpit triangles within budget");
+      assert.ok(def.geometry.v.length / 9 < 65535, "SR-71 cockpit vertices fit a 16-bit index");
+    }
+    const verts = def.geometry.v.length / 9;
+    for (let i = 0; i < def.geometry.idx.length; i += 97) assert.ok(def.geometry.idx[i] < verts, "index in range");
   }
   const g = { v: [], idx: [], add(p, n, uv, m) { this.v.push(...p, ...n, ...uv, m); return this.v.length / 9 - 1; }, fan() {}, strip() {} };
   addInstrument(g, { c: [1, 0, 0], u: [0, 1, 0], w: [0, 0, 1], n: [-1, 0, 0], d: 0.08, cell: { x: 256, y: 0, size: 256 }, atlasSize: [1024, 512] });
@@ -167,7 +171,17 @@ test("cockpits: atlases fit, instruments sit in front of the eye, face UVs insid
   assert.deepEqual(packAtlas([{ id: "a", size: 256 }, { id: "b", size: 128 }], 256).size, [256, 512]);
   // The avionics well is the only place a radio or CDI may draw. It stays clear of the six-pack.
   assert.equal(C172_PANEL.radiosClear(), true);
-  assert.ok(c172Cockpit().geometry.v.some((v, i) => i % 9 === 8 && v === 4), "the Cessna has yokes");
+  assert.ok(c172Cockpit("low").geometry.v.some((v, i) => i % 9 === 8 && v === 4), "the Cessna has yokes");
+});
+
+test("Cessna cockpit: every LOD leaves the six-pack, tachometer and trim clear, and the desktop mesh is the dense one", () => {
+  const expect = { low: [5000, 20000], medium: [20000, 80000], high: [280000, 500000] };
+  for (const lod of ["low", "medium", "high"]) {
+    const n = c172Cockpit(lod).geometry.idx.length / 3;
+    const clear = facesClear(lod);
+    assert.equal(clear.ok, true, `${lod} covers ${clear.blocked.join(",")}`);
+    assert.ok(n >= expect[lod][0] && n < expect[lod][1], `${lod} has ${n} triangles`);
+  }
 });
 
 test("every SR-71 panel instrument has a face, a needle and a redraw key", () => {

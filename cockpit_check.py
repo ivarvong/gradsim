@@ -87,8 +87,9 @@ def check_geometry(name, g, portrait):
     assert g["scroll"] == [0, 0] and g["zoom"] == 1, (name, g["scroll"], g["zoom"])
 
 # Where runway 16's PAPI projects, and whether those pixels are a dash with a light painted on it.
-# The ring (9 to 16 px out) is the glareshield when it is dark; the core (inside 6 px) is the bug when it is a
-# red or white PAPI point. CSS pixels in the unit, framebuffer pixels in the sample.
+# The ring (9 to 16 px out) is the glareshield: dark on the cowling, or the lit grey pad (warm, under the sky's
+# luminance). The core (inside 6 px) is the bug when it is a red or white PAPI point. CSS pixels in the unit,
+# framebuffer pixels in the sample.
 DASH = """async () => {
   const url = sim.capture(), img = new Image(); img.src = url; await img.decode();
   const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
@@ -103,7 +104,12 @@ DASH = """async () => {
       const px = x + dx, py = y + dy;
       if (px < 0 || py < 0 || px >= c.width || py >= c.height) continue;
       const [r, gc, b] = at(px, py), rad = Math.hypot(dx, dy);
-      if (rad >= 9 && rad <= 16) { ringN++; if (0.2126 * r + 0.7152 * gc + 0.0722 * b < 48) ring++; }
+      if (rad >= 9 && rad <= 16) {
+        ringN++;
+        const l = 0.2126 * r + 0.7152 * gc + 0.0722 * b;
+        // The cowling is dark. The glareshield is a lit grey pad, warm under the sun, and still not the sky.
+        if (l < 48 || (l < 160 && r > b + 6)) ring++;
+      }
       if (rad <= 6 && ((r > 170 && r > gc * 2 && r > b * 2) || (r > 220 && gc > 200 && b > 170))) hot++;
     }
     out.push({ x: u.x, y: u.y, colour: u.colour, onDash: ringN > 20 && ring / ringN > 0.75, hot });
@@ -195,6 +201,11 @@ async def main():
                 assert comp["view"] == "eye" and comp["coverage"] == 1 and comp["worldRows"] >= 0.97, (name, comp)
             else:
                 assert comp["view"] == "cockpit" and 0.4 < comp["coverage"] < 0.85, (name, comp)
+                # The glareshield must not cut a primary face. Geometric, at the rest eye, for every LOD
+                # (desktop draws high, a phone draws medium, the governor can fall back to low).
+                faces = json.loads(await page.evaluate("JSON.stringify(sim.facesClear())"))
+                assert faces["ok"], (name, faces)
+                report.setdefault("faces", {})[name] = faces
             if name == "phone-portrait":
                 # The cockpit view held upright: the six instruments go on the airframe's panel under the glareshield.
                 await page.evaluate("sim.camera({mode: 'cockpit'})")
@@ -236,12 +247,14 @@ async def main():
             await page.close()
         await browser.close()
     server.terminate()
-    for name, (stats, bench) in ((k, v) for k, v in report.items() if k not in ("qnh", "composition")):
+    for name, (stats, bench) in ((k, v) for k, v in report.items() if k not in ("qnh", "composition", "faces")):
         frames = max(1, stats["paintFrames"])
         print(f"cockpit {name}: {bench['elements']} elements; in flight {stats['redrawn'] / max(1, stats['frames']):.1f} redrawn per frame, "
               f"{stats['paintPanelMs'] / frames:.2f} ms per frame (model and drawing) over {frames} frames; "
               f"bench: all redrawn {bench['full']:.2f} ms, manoeuvring {bench['moving']:.2f} ms, steady {bench['still']:.3f} ms "
               "(headless Chromium, software rendering, this machine's CPU)")
+    for name, faces in report.get("faces", {}).items():
+        print(f"faces {name}: {'clear' if faces['ok'] else 'blocked ' + ','.join(faces['blocked'])}")
     for name, c in report["composition"].items():
         print(f"composition {name}: starts in the {c['view']} view; world {c['coverage'] * 100:.0f} % of the viewport (the airframe the rest); "
               f"{c['worldRows'] * 100:.0f} % of the rows down to the buttons have texture (the world, or the textured panel where it shows)")
