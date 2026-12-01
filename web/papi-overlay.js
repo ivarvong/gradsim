@@ -2,9 +2,10 @@
 // (aids.js papiOnScreen), in the colours the lights layer computed for this eye, where they truly project.
 // It shows nothing the lights layer does not: when that layer is off, or the PAPI is behind the eye, out of
 // view or beyond its range, it draws nothing.
-// This canvas has no depth. `below` is the bottom of the window (a screen y, or a function of screen x): a unit
-// under it is behind the glareshield and is not drawn. The photometric sprites in the lights layer are a
-// different pass; they depth-test and the cockpit already hides them.
+// This canvas has no depth, so the cockpit does not draw it (flight-page.js passes below = -1 and nothing is kept).
+// The photometric sprites are the lights there: angle from the eye, the point-spread, and the depth test, so the
+// glareshield hides a unit it covers. The eye and tower views, which have no airframe in front, pass the full height
+// and this overlay enlarges the same colours. `below` is a screen y, or a function of screen x: a unit under it is not drawn.
 import { runwayPlacer } from "./render.js";
 import { parseRunway, papiUnits, papiOnScreen } from "./aids.js";
 
