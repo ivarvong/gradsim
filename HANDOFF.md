@@ -85,16 +85,15 @@ URL parameters: `?vehicle=sr71[&start=final]`, `?place=conus|kbab|nyc`, `?mode=f
 
 ## 4. Invariants the gate holds
 
-- Fingerprints identical in WebAssembly and native: smoke `04195886d3ada6b1`, Cessna circuit
-  `99cec31649ddb061` (also forked half-way from a saved state), SR-71 take-off `a40b4c8f3f9ed2b3`, SR-71 cruise
-  and unstart `b6878df0c097698e`. The two Cessna prints moved with the stall and spin model (1 December 2026;
-  were `b983d33dcee13472` and `a55dd09fbc94344e`). The stall curve is a blend at every angle of attack, so a
-  steeper break and a lower post-stall lift change an ordinary circuit by a few bits even though the wake,
-  retained downwash, forebody and stalled roll damping are exactly zero while the wing is attached. The SR-71
-  prints did not move. The Tape autopilot print (`0babea2afbb82e1a` on 29 November) and the Tape SR-71 print
-  (`0311a265023bdec7`) were not re-flown here; the autopilot flies the Cessna, so that print will differ, and
-  the SR-71 one should not. No golden values are stored: each log seals its own fingerprint and the replay
-  must reproduce it on the other target; these are recorded for reference.
+- Fingerprints identical in WebAssembly and native: smoke `7821fb14c735d751`, Cessna circuit
+  `16b26390bb7c6eb7` (also forked half-way from a saved state), SR-71 take-off `a40b4c8f3f9ed2b3`, SR-71 cruise
+  and unstart `b6878df0c097698e`. The two Cessna prints moved again with the measured McCauley propeller
+  (1 December 2026; were `04195886d3ada6b1` and `99cec31649ddb061`): the blade's thrust and drag changed at
+  every speed, so the whole circuit moved, not just the stall. The SR-71 prints did not move. The Tape
+  autopilot print (`0babea2afbb82e1a` on 29 November) and the Tape SR-71 print (`0311a265023bdec7`) were not
+  re-flown here; the autopilot flies the Cessna, so that print will differ, and the SR-71 one should not. No
+  golden values are stored: each log seals its own fingerprint and the replay must reproduce it on the other
+  target; these are recorded for reference.
 - The C172 engine's power is derived (TCDS rating, NACA Reports 108 and 189, FAA-H-8083-32B), not fitted to a
   manufacturer's chart; its lapse with height is checked against Gagg and Farrar (README, "The Cessna 172P").
 - Validation tables (`core/tests/c172_validation.rs`, `sr71_validation.rs`): every row has a declared outcome

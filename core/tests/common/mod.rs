@@ -212,8 +212,12 @@ pub fn step(veh: &C172, env: &Earth, s: &State, u: &Controls) -> State {
 /// (zero sideslip), as the handbook's performance figures are flown. On the ground the rudder holds the heading.
 pub fn level(s: &Snapshot) -> (f64, f64) {
     let roll = (-s.roll.radians() * 2.0 - s.body_rate[0] * 0.5).clamp(-0.6, 0.6);
+    // On the ground a steady left-turning moment (torque, P-factor, slipstream) is balanced by rudder.
+    // Rate feedback alone leaves a residual rate, and the heading walks off the runway; the along-track
+    // distance then under-reads the roll. The gain is high so that residual is a fraction of a degree
+    // per second. In the air the feet centre the ball, as before.
     let yaw = if s.contacts > 0 {
-        (-s.body_rate[2] * 2.0).clamp(-1.0, 1.0)
+        (-s.body_rate[2] * 12.0).clamp(-1.0, 1.0)
     } else {
         (s.beta.radians() * 4.0 - s.body_rate[2] * 1.0).clamp(-1.0, 1.0)
     };
