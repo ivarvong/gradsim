@@ -53,10 +53,10 @@ export const SWITCHES = [
  * the flap lever by the detent (0..1 across the four stops), the fuel handle by the selector position (0..3).
  */
 export const CONTROLS = {
-  yokeL: { y: -0.32, z: 0.072 },
-  yokeR: { y: 0.42, z: 0.072 },
-  throttle: { y: -0.02, z: 0.105 },
-  mixture: { y: 0.045, z: 0.105 },
+  yokeL: { y: -0.30, z: -0.02 },
+  yokeR: { y: 0.40, z: -0.02 },
+  throttle: { y: 0.145, z: 0.02 },
+  mixture: { y: 0.185, z: 0.02 },
   trim: { y: -0.28, z: 0.07 },
   flaps: { y: 0.16, z: 0.078 },
   fuel: { y: -0.30, z: 0.10 },

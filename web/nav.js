@@ -89,6 +89,7 @@ export const NAV_FACE = {
       c.fillRect(-r, -r, r * 2, r * 2);
       // The deviation scale: a centre line and five dots each side, two degrees a dot on a VOR.
       c.strokeStyle = "#3c4148";
+      c.lineCap = "round";
       c.lineWidth = r * 0.012;
       c.beginPath();
       c.moveTo(0, -r * 0.42);
@@ -140,6 +141,7 @@ export const NAV_FACE = {
       // The course deviation needle. Positive is fly right, so it deflects to the right.
       const x = Math.max(-1, Math.min(1, n.needle)) * r * 0.65;
       c.strokeStyle = n.flag === 2 ? "#c4524a" : "#e8edf2";
+      c.lineCap = "round";
       c.lineWidth = r * 0.03;
       c.beginPath();
       c.moveTo(x, -r * 0.36);
@@ -149,6 +151,7 @@ export const NAV_FACE = {
       if (n.mode === "ILS" && n.glideslopeValid) {
         const y = Math.max(-1, Math.min(1, n.glideslope)) * r * 0.3;
         c.strokeStyle = n.falseLobe ? "#e0a15a" : "#6ee7a8";
+        c.lineCap = "round";
         c.lineWidth = r * 0.03;
         c.beginPath();
         c.moveTo(-r * 0.5, y);
