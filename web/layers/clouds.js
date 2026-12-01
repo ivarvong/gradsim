@@ -154,8 +154,10 @@ void main() {
       for (int k = 0; k < 3; k++) {
         float beer = exp(-tauL * a);
         float pw = k == 0 ? mix(1.0, 1.0 - exp(-2.0 * sigma * 80.0), 0.5) : 1.0;
-        // Octave k: anisotropy reduced by blending the phase towards isotropic by cc.
-        S += b * Elight * (dualLobe(c) * cc + (1.0 - cc) / (4.0 * M_PI)) * beer * pw;
+        // Octave k: anisotropy reduced by blending the phase towards isotropic by cc. At a low Sun the first octave's
+        // forward lobe is lifted (CHOSEN, still times the beer term) so a cloud's sunward edge carries the beam.
+        float lining = k == 0 ? 1.0 + 0.85 * smoothstep(0.45, 0.92, c) * smoothstep(0.22, -0.02, sunDir.y) : 1.0;
+        S += b * Elight * (dualLobe(c) * cc + (1.0 - cc) / (4.0 * M_PI)) * beer * pw * lining;
         a *= 0.5; b *= 0.5; cc *= 0.5;
       }
       vec3 amb = skyE.rgb / M_PI * mix(0.45, 1.0, hf) + Eground / M_PI * (1.0 - hf) * 0.35;
@@ -302,7 +304,9 @@ void main() {
   // off hard where the coverage test discards (the "holes" of the phone's screenshots, 29 November).
   float Td = max(0.0, 1.0 - R - exp(-tau / max(abs(V.y), 0.06)));
   vec3 ambient = (skyE.rgb * (above ? R : Td) + Eground * (above ? Td : R)) / M_PI;
-  vec3 single = sunE.rgb * hg(dot(-V, sunDir.xyz), 0.6) * alpha * exp(-tau * 0.6);
+  float sunFace = dot(-V, sunDir.xyz);
+  vec3 single = sunE.rgb * hg(sunFace, 0.6) * alpha * exp(-tau * 0.6);
+  single *= 1.0 + 1.1 * smoothstep(0.45, 0.92, sunFace) * smoothstep(0.22, -0.02, sunDir.y);
   vec4 a = aerial(v_pos);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
 #ifdef LDR
@@ -360,7 +364,9 @@ void main() {
   // As the sheet: the far side's light by the slab's diffuse transmission only (it vanishes with tau).
   float Td = max(0.0, 1.0 - R - exp(-tau / max(cosV, 0.06)));
   vec3 ambient = (skyE.rgb * (above ? R : Td) + Eground * (above ? Td : R)) / M_PI;
-  vec3 single = sunE.rgb * hgd(dot(-V, sunDir.xyz), 0.6) * alpha * exp(-tau * 0.6);
+  float sunFace = dot(-V, sunDir.xyz);
+  vec3 single = sunE.rgb * hgd(sunFace, 0.6) * alpha * exp(-tau * 0.6);
+  single *= 1.0 + 1.1 * smoothstep(0.45, 0.92, sunFace) * smoothstep(0.22, -0.02, sunDir.y);
   vec4 a = aerialRel(v_rel);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
 #ifdef LDR

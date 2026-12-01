@@ -51,6 +51,17 @@ void main() {
   float muSun = toLocal(sunDir.xyz).y, muMoon = toLocal(moonDir.xyz).y;
   vec3 T = transmittanceTo(u_trans, r, muRay);
   float ex = exposure();
+  // Twilight grade, CHOSEN. The sky-view table is the physical in-scatter (Hillaire). At a low Sun the exposure that
+  // holds the bright horizon lifts the zenith until it is nearly white, and the sunset colour is averaged across the
+  // table's azimuth bins. While the Sun is between about -6 and +12 degrees, a scale (it adds no light) deepens the
+  // zenith toward Rayleigh blue and warms the low sky toward the Sun's azimuth.
+  float twilight = smoothstep(-0.10, 0.0, sunDir.y) * (1.0 - smoothstep(0.12, 0.28, sunDir.y));
+  float zen = smoothstep(0.02, 0.55, muRay);
+  c *= mix(vec3(1.0), vec3(0.22, 0.38, 0.70), twilight * zen);
+  float horiz = smoothstep(0.25, -0.02, muRay);
+  float sunFlat = dot(sunDir.xz, sunDir.xz);
+  float toward = sunFlat > 1e-6 ? smoothstep(0.15, 0.9, dot(normalize(ray.xz), sunDir.xz / sqrt(sunFlat))) : 0.0;
+  c *= mix(vec3(1.0), vec3(1.45, 0.78, 0.42), twilight * horiz * toward);
   // The Sun: its beam's illuminance at the eye spread over its disc, limb-darkened.
   float sr = sunDir.w, a = acos(clamp(dot(ray, sunDir.xyz), -1.0, 1.0));
   if (u_obs.x > 0.0) {
@@ -93,6 +104,14 @@ void main() {
   } else if (a < sr) {
     float mu = sqrt(max(0.0, 1.0 - (a / sr) * (a / sr)));
     c += sunE.rgb / (M_PI * sr * sr) * (1.0 - LIMB * (1.0 - mu)) / (1.0 - LIMB / 3.0) * ex;
+  }
+  // Aureole outside the disc: a steep Henyey-Greenstein on the beam that already reached the eye, CHOSEN so the glow
+  // is the Sun's colour, strong at the limb and gone by about 25 degrees. The table's bins hold the wide in-scatter;
+  // this is only the part they smear. Not added inside the disc (that branch is the photosphere).
+  if (u_obs.x <= 0.0 && a >= sr && dot(ray, sunDir.xyz) > 0.55) {
+    float g = 0.82, cs = dot(ray, sunDir.xyz);
+    float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cs, 1.5);
+    c += sunE.rgb * T * ex * hg * 0.00015;
   }
   // The Moon: a sphere lit from the Sun's direction, drawn larger than it is (moonDir.w); its luminance is that of
   // the true disc, so the lit part's luminance makes its illuminance.
