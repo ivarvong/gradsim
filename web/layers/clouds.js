@@ -124,7 +124,6 @@ void main() {
     float jit = fract(ign(gl_FragCoord.xy + 5.588238 * u_frame) );
     float c = dot(dir, u_lightDir);
     float ext = cloud.w;
-    vec3 Eground = (sunE.rgb * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb) * skyE.w + ${CITY_UP};
     for (int i = 0; i < 128; i++) {
       if (float(i) >= n || T < 0.01) break;
       float u0 = (float(i) + jit) / n, u1 = (float(i) + 1.0 + jit) / n;
@@ -147,7 +146,10 @@ void main() {
       // of sunset, and is lit pink after the Sun has set for the ground.
       vec3 Cp = p - C;
       float lp = length(Cp), rp = RG + max(lp - EARTH_R, 1.0) * 0.001;      // the tables' Earth is 6,360 km
-      vec3 Elight = u_lightE * transmittanceTo(u_trans, rp, dot(u_lightDir, Cp) / lp);
+      // The Moon's parallax (gfx/eclipse.js): a sample in the umbra loses the Sun. Outside an eclipse, eclipseOpen is 1.
+      vec3 sunP = sunHere(p), skyP = skyHere(p);
+      vec3 Eground = (sunP * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w + ${CITY_UP};
+      vec3 Elight = u_lightE * transmittanceTo(u_trans, rp, dot(u_lightDir, Cp) / lp) * eclipseOpen(p);
       // Three octaves of multiple scattering [H16], the first with the powder term.
       vec3 S = vec3(0.0);
       float a = 1.0, b = 1.0, cc = 1.0;
@@ -160,7 +162,7 @@ void main() {
         S += b * Elight * (dualLobe(c) * cc + (1.0 - cc) / (4.0 * M_PI)) * beer * pw * lining;
         a *= 0.5; b *= 0.5; cc *= 0.5;
       }
-      vec3 amb = skyE.rgb / M_PI * mix(0.45, 1.0, hf) + Eground / M_PI * (1.0 - hf) * 0.35;
+      vec3 amb = skyP / M_PI * mix(0.45, 1.0, hf) + Eground / M_PI * (1.0 - hf) * 0.35;
       vec3 Lsc = S + amb;
       float absorb = 1.0 - exp(-sigma * dt);
       L += T * Lsc * absorb;
@@ -295,17 +297,18 @@ void main() {
   float tp = 0.15 * tau, R = tp / (2.0 + tp);
   float Ts = max(0.0, 1.0 - R - exp(-tau / muS));
   bool sunSide = (sunDir.y > 0.0) == above;
-  vec3 Esun = sunE.rgb * max(sunDir.y, 0.0) / max(sunDir.y, 0.05) * muS;
-  vec3 Eground = (sunE.rgb * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb) * skyE.w + ${CITY_UP};
+  vec3 sunP = sunHere(v_pos), skyP = skyHere(v_pos);
+  vec3 Esun = sunP * max(sunDir.y, 0.0) / max(sunDir.y, 0.05) * muS;
+  vec3 Eground = (sunP * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w + ${CITY_UP};
   vec3 diffuse = Esun * (sunSide ? R : Ts) / M_PI + moonE.rgb * max(moonDir.y, 0.0) * R / M_PI;
   // Diffuse light from the far side reaches the eye only as the slab's DIFFUSE transmission, 1 - R - exp(-tau / mu): the
   // direct part is the sky or ground behind, already in the target and kept by the blend's (1 - alpha). The term was
   // 1 - R, which does not vanish as tau does: every pixel with any coverage got a veil of the sky's own luminance, cut
   // off hard where the coverage test discards (the "holes" of the phone's screenshots, 29 November).
   float Td = max(0.0, 1.0 - R - exp(-tau / max(abs(V.y), 0.06)));
-  vec3 ambient = (skyE.rgb * (above ? R : Td) + Eground * (above ? Td : R)) / M_PI;
+  vec3 ambient = (skyP * (above ? R : Td) + Eground * (above ? Td : R)) / M_PI;
   float sunFace = dot(-V, sunDir.xyz);
-  vec3 single = sunE.rgb * hg(sunFace, 0.6) * alpha * exp(-tau * 0.6);
+  vec3 single = sunP * hg(sunFace, 0.6) * alpha * exp(-tau * 0.6);
   single *= 1.0 + 1.1 * smoothstep(0.45, 0.92, sunFace) * smoothstep(0.22, -0.02, sunDir.y);
   vec4 a = aerial(v_pos);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
@@ -358,14 +361,16 @@ void main() {
   float tp = 0.15 * tau, R = tp / (2.0 + tp);
   float Ts = max(0.0, 1.0 - R - exp(-tau / muS));
   bool sunSide = (sunUp > 0.0) == above;
-  vec3 Esun = sunE.rgb * max(sunUp, 0.0);
-  vec3 Eground = (sunE.rgb * max(sunUp, 0.0) + skyE.rgb) * skyE.w + ${CITY_UP};
+  vec3 deckP = eyeT.xyz + v_rel;
+  vec3 sunP = sunHere(deckP), skyP = skyHere(deckP);
+  vec3 Esun = sunP * max(sunUp, 0.0);
+  vec3 Eground = (sunP * max(sunUp, 0.0) + skyP) * skyE.w + ${CITY_UP};
   vec3 diffuse = Esun * (sunSide ? R : Ts) / M_PI + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) * R / M_PI;
   // As the sheet: the far side's light by the slab's diffuse transmission only (it vanishes with tau).
   float Td = max(0.0, 1.0 - R - exp(-tau / max(cosV, 0.06)));
-  vec3 ambient = (skyE.rgb * (above ? R : Td) + Eground * (above ? Td : R)) / M_PI;
+  vec3 ambient = (skyP * (above ? R : Td) + Eground * (above ? Td : R)) / M_PI;
   float sunFace = dot(-V, sunDir.xyz);
-  vec3 single = sunE.rgb * hgd(sunFace, 0.6) * alpha * exp(-tau * 0.6);
+  vec3 single = sunP * hgd(sunFace, 0.6) * alpha * exp(-tau * 0.6);
   single *= 1.0 + 1.1 * smoothstep(0.45, 0.92, sunFace) * smoothstep(0.22, -0.02, sunDir.y);
   vec4 a = aerialRel(v_rel);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;

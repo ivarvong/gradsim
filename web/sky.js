@@ -1,6 +1,7 @@
 // Where the Sun and Moon are, computed live from JPL DE440 by the vendored @ephem/core.
 // The baked world supplies raw DE440 blocks; nothing here is tabulated or approximated.
 import { position, DE440 } from "./vendor/ephem-core.js";
+import { brightPlanets } from "./gfx/planets.js";
 
 const DAY = 86400000;
 const jdToMs = (jd) => (jd - 2440587.5) * DAY;
@@ -42,12 +43,17 @@ export function createSky(blocks, info) {
       const used = this.clamp(date);
       const p = position(source, { utcMs: used.getTime(), geo: { lat, lon, height }, ...(horizon === undefined ? {} : { horizon }) });
       const body = (b) => ({ azimuth: b.azimuth, altitude: b.apparentAltitude ?? b.altitude, trueAltitude: b.altitude, refracted: b.apparentAltitude !== null, distanceKm: b.distanceKm });
-      return {
+      const sky = {
         sun: body(p.sun), moon: body(p.moon), sunRadius: p.sun.angularRadius, moonRadius: p.moon.angularRadius,
         illuminated: p.moon.phase.illuminatedFraction, phase: p.moon.phase.name,
         brightLimbFromVertical: p.moon.brightLimbAngleFromVertical,
         used, outside: used.getTime() !== date.getTime(),
       };
+      // Venus and Jupiter, computed only when something reads them (the sky pass). The eclipse search calls at()
+      // a few hundred times and never draws.
+      let planets = null;
+      Object.defineProperty(sky, "planets", { get() { return planets ?? (planets = brightPlanets(source, used.getTime(), sky)); } });
+      return sky;
     },
   };
 }
