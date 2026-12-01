@@ -36,18 +36,25 @@ const assets = getWorkerAssetsDir(root);
 await hashCode(assets);
 const bundle = getWorkerBundleDir(root);
 await mkdir(bundle, { recursive: true });
-const workerFiles = {
-  "index.js": await readFile(join(root, "worker/index.js"), "utf8"),
-  "mcp.js": await readFile(join(root, "worker/mcp.js"), "utf8"),
-  "scene.js": await readFile(join(root, "web/scene.js"), "utf8"),
-  "sky.js": await readFile(join(root, "web/sky.js"), "utf8"),
-  "ephem-core.js": await readFile(join(root, "web/vendor/ephem-core.js"), "utf8"),
+// The Worker's module graph, walked from worker/index.js. The upload is flat, so each module gets a flat name (its repo
+// path with "/" as "__", index.js for the entry) and every relative import is rewritten to that name. A module added
+// to the graph (web/sky.js -> web/gfx/planets.js -> web/gfx/stars.js ...) ships with it.
+const sources = {};
+const importRe = /(\bfrom\s*["'])(\.{1,2}\/[^"']+)(["'])/g;
+const resolveFrom = (rel, spec) => posix.normalize(posix.join(posix.dirname(rel), spec));
+const walk = async (rel) => {
+  if (rel in sources) return;
+  const text = await readFile(join(root, rel), "utf8");
+  sources[rel] = text;
+  for (const m of text.matchAll(importRe)) await walk(resolveFrom(rel, m[2]));
 };
-const rewrite = (s) => s
-  .replaceAll('from "../web/scene.js"', 'from "./scene.js"')
-  .replaceAll('from "../web/sky.js"', 'from "./sky.js"')
-  .replaceAll('from "./vendor/ephem-core.js"', 'from "./ephem-core.js"');
-for (const [name, text] of Object.entries(workerFiles)) await writeFile(join(bundle, name), rewrite(text));
+await walk("worker/index.js");
+const flat = (rel) => (rel === "worker/index.js" ? "index.js" : rel.replaceAll("/", "__"));
+const workerFiles = {};
+for (const [rel, text] of Object.entries(sources)) {
+  workerFiles[flat(rel)] = text.replace(importRe, (_, a, spec, b) => a + "./" + flat(resolveFrom(rel, spec)) + b);
+}
+for (const [name, text] of Object.entries(workerFiles)) await writeFile(join(bundle, name), text);
 const modules = Object.fromEntries(Object.keys(workerFiles).map((name) => [name, { type: "esm" }]));
 await writeWorkerConfig({ root, config, manifest: { type: "complete", mainModule: "index.js", modules } });
 console.log("build output written: .cloudflare/output/v1 (worker modules + web/, js/wasm content-hashed under /code/)");
