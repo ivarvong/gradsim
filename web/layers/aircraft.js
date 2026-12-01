@@ -381,7 +381,8 @@ void main() {
     const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
     float Ey = dot(E, LUMA);
     vec3 neutral = 1.0 / max(white.rgb, vec3(0.04));
-    float lift = mix(8.0, 12.0, smoothstep(0.08, 0.55, sunDir.y));
+    // The lining follows the cockpit: the sky sets exposure, and the cabin is the darker interior of the photo.
+    float lift = mix(3.2, 4.4, smoothstep(0.08, 0.55, sunDir.y));
     E = neutral * (Ey / max(dot(neutral, LUMA), 1e-6)) * lift;
   }
   vec3 L;

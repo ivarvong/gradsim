@@ -207,23 +207,46 @@ function addRadios(g) {
 }
 
 function addGlareshield(g, sp) {
+  // A deep coaming. The near lip is 12 cm toward the pilot from the panel face (x ≈ 0.62) and stays above the
+  // six-pack. The far edge sits under the cowl crown, so the white nose shows beyond it. u = 0 is the lip.
   const [nu, nv] = sp.glare;
   grid(g, nu, nv, (u, v) => {
-    const x0 = 0.66 + u * 0.40, y = -0.54 + v * 1.08;
-    const z0 = shelfZ(Math.min(x0, 1.02), y);
-    const pull = 0.018 + u * 0.07;
-    return [x0, y, z0].map((c, i) => c + (EYE[i] - c) * pull);
+    const y = -0.52 + v * 1.04;
+    const x = 0.50 + u * 0.40;
+    // The lip stays above the six-pack. The far edge rises toward the windscreen: a shelf that
+    // drops away sits edge-on to the eye and reads as a sliver, with no nose beyond it.
+    const z = -0.208 - u * 0.020 + y * y * 0.030;
+    return [x, y, z];
   }, 11, [0, 0, -1]);
-  // Padded lip along the rear edge. Centre stays at x > 0.64; the radius reaches toward the pilot but not over the faces.
+  // The underside, a few centimetres below the top, so the lip has thickness and a shadow line onto the panel.
+  const nu2 = Math.max(6, Math.min(18, nu >> 4)), nv2 = Math.max(4, Math.min(10, nv >> 5));
+  grid(g, nu2, nv2, (u, v) => {
+    const y = -0.50 + v * 1.00;
+    const x = 0.50 + u * 0.14;
+    const z = -0.178 + u * 0.02 + y * y * 0.04;
+    return [x, y, z];
+  }, 11, [0, 0, 1]);
   const [ln, sides] = sp.lip;
   const lip = [];
   for (let i = 0; i <= ln; i++) {
     const v = i / ln, y = -0.50 + v * 1.00;
-    const x0 = 0.665, z0 = shelfZ(x0, y) - 0.004;
-    const pull = 0.02;
-    lip.push([x0, y, z0].map((c, k) => c + (EYE[k] - c) * pull));
+    lip.push([0.498, y, -0.204 + y * y * 0.05]);
   }
-  sweep(g, lip, 0.020, sides, 11, false);
+  sweep(g, lip, 0.015, sides, 11, false);
+}
+
+/** The cowling deck the pilot sees over the coaming: the white nose, not the sky. Past the occlusion cut. */
+function addCowl(g, sp) {
+  // The fallback tier only needs the crown's silhouette. Phone and desktop keep the seam grid.
+  const n = sp.frame[0] > 40 ? 24 : sp.frame[0] > 20 ? 8 : 4;
+  const m = sp.frame[0] > 20 ? 8 : 3;
+  grid(g, n, m, (u, v) => {
+    // Inset from the A-pillars. A sheet that runs into the posts shows as jagged black triangles.
+    const y = -0.38 + v * 0.76;
+    const x = 1.04 + u * 0.58;
+    const crown = -0.302 + (x - 1.04) * 0.065 + y * y * 0.055;
+    return [x, y, crown];
+  }, 16, [0, 0, -1]);
 }
 
 /** A bar along `pts`, flat toward the pilot, corners rounded so the silhouette is not a box. A round tube read as a cable. */
@@ -282,12 +305,27 @@ function addFrame(g, sp) {
     const x = 0.78 + v * 0.28 + y * y * 0.04;
     return [x, y, z];
   }, 11, [0, 0, 1]);
-  // Door frames: a thin rectangle each side, in the peripheral view.
+  // Door frames, pulled in so the left one is in the peripheral view, and the left door window.
+  const bar = (a, b) => sweep(g, [a, b], 0.014, sides, 2, false);
   for (const s of [-1, 1]) {
-    const y = s * 0.50;
-    const frame = [[0.35, y, -0.28], [0.95, y, -0.22], [0.95, y, 0.16], [0.35, y, 0.08]];
-    for (let i = 0; i < 4; i++) post(frame[i], frame[(i + 1) % 4]);
+    const y = s * 0.47;
+    const frame = [[0.28, y, -0.32], [0.92, y, -0.24], [0.92, y, 0.10], [0.28, y, 0.02]];
+    for (let i = 0; i < 4; i++) bar(frame[i], frame[(i + 1) % 4]);
   }
+  const win = sp.frame[0] > 20 ? [6, 4] : [3, 2];
+  grid(g, win[0], win[1], (u, v) => [0.40 + u * 0.42, -0.468, -0.46 + v * 0.22], 3, [0, 1, 0]);
+}
+
+/** A limitations placard left of the six-pack, and a label strip under the coaming. */
+function addPlacard(g) {
+  const x = panelX(-0.02) - 0.0025;
+  g.quad(
+    [x, -0.230, 0.045], [x, -0.148, 0.045], [x, -0.148, -0.055], [x, -0.230, -0.055],
+    [-1, 0, 0], 15, [[0, 1], [1, 1], [1, 0], [0, 0]]);
+  const xs = panelX(-0.155) - 0.002;
+  g.quad(
+    [xs, -0.18, -0.148], [xs, 0.20, -0.148], [xs, 0.20, -0.132], [xs, -0.18, -0.132],
+    [-1, 0, 0], 15, [[0, 2.2], [1, 2.2], [1, 2.8], [0, 2.8]]);
 }
 
 /** Two flat windscreen panes, glass in the second draw. Vertices stay past the occlusion cut. */
@@ -307,8 +345,8 @@ function addSeatsAndLiner(g, sp) {
   for (const s of [-1, 1]) {
     const y0 = s * 0.30, y1 = s * 0.50;
     grid(g, sp.seat[0], sp.seat[1], (u, v) => {
-      const x = 0.18 + u * 0.40, y = y0 + (y1 - y0) * v;
-      const z = 0.22 + 0.05 * Math.sin(u * Math.PI) + 0.02 * (1 - v);
+      const x = 0.02 + u * 0.32, y = y0 + (y1 - y0) * v;
+      const z = 0.04 + 0.10 * Math.sin(u * Math.PI) + 0.02 * (1 - v);
       return [x, y, z];
     }, 11, [0, 0, -1]);
     grid(g, Math.max(4, sp.seat[0] >> 1), sp.seat[1], (u, v) => {
@@ -322,6 +360,13 @@ function addSeatsAndLiner(g, sp) {
     const z = -0.58 - 0.08 * Math.sin(u * Math.PI) + y * y * 0.06;
     return [x, y, z];
   }, 5, [0, 0, 1]);
+  // Overhead vent, a dark mouth in the headliner just left of the centreline. Coarse on the fallback tier.
+  const vent = sp.liner[0] > 8 ? [8, 6] : [4, 3];
+  grid(g, vent[0], vent[1], (u, v) => {
+    const a = (u - 0.5) * 1.4, b = (v - 0.5) * 1.1;
+    const e = Math.min(1, a * a + b * b);
+    return [0.32 + u * 0.10, -0.16 + v * 0.08, -0.555 + e * 0.025];
+  }, 13, [0, 0, 1]);
   for (const s of [-1, 1]) {
     grid(g, sp.wall[0], sp.wall[1], (u, v) => {
       const x = 0.16 + u * 0.78;
@@ -346,23 +391,40 @@ function addControls(g, sp) {
   const [yn, sides] = sp.yoke;
   for (const side of [C172_PANEL.controls.yokeL, C172_PANEL.controls.yokeR]) {
     const pivot = [panelX(side.z), side.y, side.z];
-    const hub = [pivot[0] - 0.10, side.y, side.z + 0.006];
+    const hub = [pivot[0] - 0.16, side.y, side.z];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
       shaft.push(pivot.map((c, k) => c + (hub[k] - pivot[k]) * t));
     }
-    sweep(g, shaft, 0.014, Math.max(6, sides - 2), 4, false);
-    const horn = [];
-    for (let i = 0; i <= yn; i++) {
-      const a = -Math.PI * 0.78 + (i / yn) * Math.PI * 1.56;
-      horn.push([
-        hub[0] - 0.006 * Math.cos(a),
-        side.y + Math.sin(a) * 0.078,
-        hub[2] - 0.006 + (1 - Math.cos(a)) * 0.042,
-      ]);
+    sweep(g, shaft, 0.012, Math.max(6, sides - 2), 4, false);
+    g.fan(hub, Array.from({ length: 12 }, (_, k) => {
+      const a = 2 * Math.PI * k / 12;
+      return [hub[0] - 0.004, hub[1] + Math.cos(a) * 0.022, hub[2] + Math.sin(a) * 0.022];
+    }), [-1, 0, 0], 4);
+    // A ram's horn in the yz plane: the bottom passes through the hub, the ends rise.
+    // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
+    {
+      const R = 0.100, tube = 0.0105, a0 = -1.05, a1 = 1.05;
+      const cx = hub[0] - 0.012, cy = side.y, cz = hub[2] - R;
+      const base = g.v.length / 9;
+      const seg = Math.max(yn, 8);
+      for (let i = 0; i <= seg; i++) {
+        const phi = a0 + (a1 - a0) * (i / seg);
+        const oy = Math.sin(phi), oz = Math.cos(phi);
+        const cy0 = cy + oy * R, cz0 = cz + oz * R;
+        for (let k = 0; k < sides; k++) {
+          const t = 2 * Math.PI * k / sides, ex = Math.cos(t), er = Math.sin(t);
+          g.add([cx + ex * tube, cy0 + oy * er * tube, cz0 + oz * er * tube], [ex, oy * er, oz * er], [i / seg, k / sides], 4);
+        }
+      }
+      for (let i = 0; i < seg; i++) for (let k = 0; k < sides; k++) {
+        const k1 = (k + 1) % sides;
+        const a = base + i * sides + k, b = base + i * sides + k1;
+        const c = base + (i + 1) * sides + k1, d = base + (i + 1) * sides + k;
+        g.idx.push(a, b, c, a, c, d);
+      }
     }
-    sweep(g, horn, 0.011, sides, 4);
   }
   const ped = [panelX(0.11) - 0.002, 0.012, 0.098];
   g.quad([ped[0], ped[1] - 0.045, ped[2]], [ped[0], ped[1] + 0.055, ped[2]], [ped[0], ped[1] + 0.055, ped[2] + 0.028], [ped[0], ped[1] - 0.045, ped[2] + 0.028], [-1, 0, 0], 0);
@@ -410,6 +472,8 @@ export function addC172Interior(g, lod = "high") {
   addPanel(g, sp);
   addRadios(g);
   addGlareshield(g, sp);
+  addCowl(g, sp);
+  addPlacard(g);
   addFrame(g, sp);
   addWindscreen(g, sp);
   addSeatsAndLiner(g, sp);
