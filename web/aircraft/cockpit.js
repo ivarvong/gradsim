@@ -456,6 +456,19 @@ export function sr71Cockpit(eye) {
   // Control stick (ILLUSTRATIVE): a column between the knees.
   const st = (p) => Array.from({ length: 8 }, (_, k) => [p[0] + 0.016 * Math.cos(k * Math.PI / 4), p[1] + 0.016 * Math.sin(k * Math.PI / 4), p[2]]);
   g.strip(st([eye[0] + 0.42, 0, eye[2] + 0.62]), st([eye[0] + 0.36, 0, eye[2] + 0.30]), 4);
+  // Canopy frame around the windscreen. Thin, so it stays inside the aircraft triangle budget. The rails run aft but
+  // stay ahead of the eye's test limit (eye.x - 0.6).
+  const ex = eye[0], ez = eye[2];
+  tubeAlong(g, [ex + 0.88, -0.30, ez + 0.02], [ex + 0.52, -0.32, ez - 0.32], 0.016, 0.022, 5, 4);
+  tubeAlong(g, [ex + 0.88, 0.30, ez + 0.02], [ex + 0.52, 0.32, ez - 0.32], 0.016, 0.022, 5, 4);
+  tubeAlong(g, [ex + 0.52, -0.32, ez - 0.32], [ex + 0.52, 0.32, ez - 0.32], 0.018, 0.014, 5, 4);
+  tubeAlong(g, [ex + 0.52, -0.32, ez - 0.24], [ex - 0.20, -0.28, ez - 0.16], 0.012, 0.016, 5, 4);
+  tubeAlong(g, [ex + 0.52, 0.32, ez - 0.24], [ex - 0.20, 0.28, ez - 0.16], 0.012, 0.016, 5, 4);
+  // Seat bolsters, one each side of the stick, below the consoles.
+  for (const sd of [-1, 1]) {
+    const y = sd * 0.16;
+    g.quad([ex + 0.08, y, ez + 0.48], [ex + 0.42, y, ez + 0.38], [ex + 0.42, y + sd * 0.14, ez + 0.50], [ex + 0.08, y + sd * 0.16, ez + 0.62], [0, -sd, -0.35], 5);
+  }
   return { id: "sr71", atlas, cells: P.map(([id, , , , size]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [0.8, 0.32, 0.26], cabin: [0.22, 0.2, 0.022, 1], sets: [{ FACES: SR71FACES.FACES, LIVE: SR71FACES.LIVE, KEYS: SR71FACES.KEYS }] };
 }
 
