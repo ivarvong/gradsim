@@ -6,6 +6,7 @@ import { createSr71Page } from "./sr71-page.js";
 import { loadCoarsePhysics } from "./world/conus.js";
 import { createRenderer, cameraFromSnapshot, newCamera } from "./render.js";
 import { readPanel, readSystems, panelConfig, panelState, parseSetting, settingFor, SETTING } from "./instruments.js";
+import { createRadio } from "./nav.js";
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
 import { createPapiOverlay } from "./papi-overlay.js";
 import { frameTimes, frameProfile } from "./gfx/frametime.js";
@@ -81,7 +82,7 @@ addEventListener("keydown", (e) => {
   sound.resume();
   if (e.target instanceof HTMLTextAreaElement) return;
   // Held keys repeat; switches must not toggle back and forth while held.
-  if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNUK]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
+  if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNUKVXJ]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
   keys.add(e.code);
   if (sr71?.key(e.code, e.repeat)) { e.preventDefault(); return; }   // ?vehicle=sr71: its own switches
   if (e.code === "KeyR") reset();
@@ -113,6 +114,12 @@ addEventListener("keydown", (e) => {
     if (e.code === "KeyN") { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); }
     if (e.code === "KeyU") { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); }
     if (e.code === "KeyK") panelCfg.cageDg = true;
+    // The nav radio: V cycles VOR, ILS, GPS; X the tuned station; comma and period the OBS; J a GPS direct-to.
+    if (e.code === "KeyV") radio.mode(e.shiftKey ? -1 : 1);
+    if (e.code === "KeyX") radio.step(e.shiftKey ? -1 : 1);
+    if (e.code === "Comma") radio.obs(e.shiftKey ? -10 : -1);
+    if (e.code === "Period") radio.obs(e.shiftKey ? 10 : 1);
+    if (e.code === "KeyJ") radio.directTo({ lat: core.get("lat") * 180 / Math.PI, lon: core.get("lon") * 180 / Math.PI });
   }
   if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
 });
@@ -353,6 +360,7 @@ function setPaused(on) { paused = on; $("pause").classList.toggle("on", on); $("
 let instrumentsOn = true;
 function setInstruments(on) { instrumentsOn = on; $("instBtn").textContent = on ? "Instruments on" : "Instruments off"; $("instBtn").classList.toggle("on", on); resize(); }
 let panelCfg = panelConfig(null), panelNow = null, readings = null;
+const radio = createRadio();
 function setSetting(hundredths) {
   const parsed = parseSetting(hundredths / 100);
   if (!parsed.ok) return;
@@ -745,6 +753,8 @@ function paint() {
   const t0 = performance.now();
   work.panel = 0; work.hud = 0;
   ({ readings, state: panelNow } = readPanel(s, panelNow ?? panelState(s), panelCfg, core.schema.tick_hz));
+  const navReading = sr71 ? null : radio.read(core);
+  if (navReading) readings.nav = navReading;
   panelCfg.cageDg = false;
   // The HUD shares the instruments' canvas: last frame's HUD is cleared and the instruments under it redrawn first.
   ctx = panel.context();
@@ -938,6 +948,10 @@ export async function bootFlight(scene) {
       autopilot: () => toggleAutopilot(), ap: () => ({ loaded: autopilot !== null, on: ap.on, calls: ap.calls, micros: ap.micros, heading: ap.heading, stick: ap.stick }),
       sr71: () => sr71?.state() ?? null,
       core, input, capture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
+      /** The nav radio: its state, and mode/step/obs/directTo. */
+      radio,
+      /** Aim the view: setView(mode) and a look yaw (right positive) and pitch, degrees, for checks. */
+      look: (mode, yaw = 0, pitch = 0) => { setView(mode); view.yaw = yaw * Math.PI / 180; view.pitch = pitch * Math.PI / 180; },
       scene: (on) => { sceneOn = on; ensureFrame(); }, shiftHours: (h) => { skyShift = h; ensureFrame(); }, sky: () => skyAt(core.snapshot()),
       /** Start again on the runway ("runway") or on final approach ("final"). */
       start: (kind, metres) => {

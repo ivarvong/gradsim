@@ -10,7 +10,7 @@ const MAX_BODY = 65536;
 const TOOLS = [
   {
     name: "build_url",
-    description: "Build a canonical gradsim URL from a scene. Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab). Ohio is inside conus, which is observe only.",
+    description: "Build a canonical gradsim URL from a scene. Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab, bkl). conus is observe only.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -42,7 +42,7 @@ const TOOLS = [
   },
   {
     name: "find_event",
-    description: "The next solar eclipse (Sun up, discs meeting) at a lat/lon inside a baked region, within the ephemeris window. Returns a sky URL aimed at the Sun. Outside every region is an error. The 12 Aug 2026 eclipse (Iceland and Spain) is inside the ephemeris and outside every region.",
+    description: "The next solar eclipse (Sun up, discs meeting) at a lat/lon inside a baked region, within the ephemeris window. Returns a sky URL aimed at the Sun, and a flight URL when that point is in a flyable region. Outside every region is an error. The 12 Aug 2026 eclipse (Iceland and Spain) is inside the ephemeris and outside every region.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -144,13 +144,19 @@ function findEvent(args, ctx) {
     bearing: Number.isFinite(hit.sunAz) ? Math.round(hit.sunAz * 10) / 10 : 0,
     el: Math.round(hit.sunAlt * 10) / 10, fov: 2, vis: null, time: hit.time, rate: 20, live: false, tools: {},
   });
-  return toolResult({
+  // A flight URL only when some baked region with a runway contains the point. conus does not, so a
+  // point that is only in conus is watchable and not flyable, and `fly` is left out.
+  const flyH = 3000;
+  const flyParsed = parseScene(`?mode=flight&lat=${lat}&lon=${lon}&h=${flyH}&t=${hit.time}&view=cockpit`, catalog);
+  const body = {
     ok: true,
     event: { kind: hit.kind, time: hit.time, separation: hit.sepDeg, covered: hit.covered, sunAltitude: hit.sunAlt, sunAzimuth: hit.sunAz ?? null },
     place: probe.scene.place,
     watch,
     description: describeScene(parseScene(watch, catalog).scene, catalog),
-  });
+  };
+  if (flyParsed.ok) body.fly = buildUrl(flyParsed.scene);
+  return toolResult(body);
 }
 
 function rpc(id, result) {
@@ -172,7 +178,7 @@ function dispatch(msg, ctx) {
       protocolVersion: version,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "gradsim", version: "1" },
-      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake. Ohio on 8 Apr 2024 can be watched from conus and cannot be flown. Nothing here is stored.",
+      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake. Ohio on 8 Apr 2024 can be watched from conus and flown from bkl. Nothing here is stored.",
     });
   }
   if (msg.method === "tools/list") return rpc(id, { tools: TOOLS });

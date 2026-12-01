@@ -4,6 +4,7 @@
 use crate::c172::scenario::Scenario;
 use crate::controls::Controls;
 use crate::env::Geodetic;
+use crate::nav;
 use crate::num::Angle;
 use crate::orbit::{self, OrbitError};
 use crate::session::{AdvanceError, Kind, Session, Sr71Start, TICK_HZ};
@@ -456,4 +457,47 @@ pub extern "C" fn orbit_fingerprint_hi() -> u32 {
 #[no_mangle]
 pub extern "C" fn sim_schema_len() -> u32 {
     SCHEMA.with(|s| s.len() as u32)
+}
+
+// ---- The nav radio (core/src/nav.rs). A pure function of position and the tuned frequency, so it is not part of
+// the flight state and does not move a replay fingerprint. `sim_nav` writes nine f64: valid, needle (-1..1),
+// flag, glideslope needle, glideslope valid, false lobe, distance (m), course (degrees), station index.
+// Mode: 0 VOR, 1 ILS, 2 GPS.
+
+thread_local! {
+    static NAV: RefCell<[f64; 9]> = const { RefCell::new([0.0; 9]) };
+}
+
+#[no_mangle]
+pub extern "C" fn sim_nav(
+    mode: u32,
+    freq: f64,
+    obs: f64,
+    lat: f64,
+    lon: f64,
+    alt: f64,
+    from_lat: f64,
+    from_lon: f64,
+    wp_lat: f64,
+    wp_lon: f64,
+) -> u32 {
+    let mode = match mode {
+        0 => nav::Mode::Vor,
+        1 => nav::Mode::Ils,
+        2 => nav::Mode::Gps,
+        _ => return 1,
+    };
+    let direct = nav::DirectTo { from_lat, from_lon, wp_lat, wp_lon };
+    NAV.with(|n| *n.borrow_mut() = nav::radio(mode, freq, obs, lat, lon, alt, direct));
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn sim_nav_ptr() -> *const f64 {
+    NAV.with(|n| n.borrow().as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn sim_nav_len() -> u32 {
+    9
 }

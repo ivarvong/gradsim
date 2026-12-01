@@ -8,12 +8,12 @@
 //! asymmetry is the P-factor: an explicit, separately testable consequence (`Output::moment` about the hub, and the
 //! in-plane `Output::normal` force).
 //!
-//! Geometry: McCauley 1C160/DTM7557, two blades, 75 in diameter, 57 in pitch (the model designation's numbers;
-//! the landplane propeller listed for the 172P in FAA TCDS 3A12 Rev. 89, p. 14: hub 1C160/DTM 7557, diameter not
-//! over 75 in, not under 74 in), a constant geometric pitch (helical blade) from 0.2 R to the tip. Chord:
-//! `prop_chord` table, an ESTIMATE, scaled by a factor CALIBRATED to a static speed of 2360 rpm (the middle of the
-//! certificate's static range at maximum permissible throttle, "not over 2420, not under 2300", TCDS 3A12 p. 14). Section: a cambered propeller section (Clark Y family; lift slope 5.7 per rad, zero lift at -4 deg,
-//! maximum lift 1.25, drag 0.010 + 0.008 cl^2), with Prandtl-Glauert below Mach 0.75 and a drag rise above (ESTIMATES).
+//! Geometry: McCauley 1C160/DTM7557, two blades, 75 in diameter (the landplane propeller listed for the 172P in
+//! FAA TCDS 3A12 Rev. 89, p. 14: hub 1C160/DTM 7557, diameter not over 75 in, not under 74 in). Chord and the
+//! chord-line angle at each station are Ho's measurements (ERAU master's thesis, 2000, table 7, the "chord
+//! geometrical pitch angle" he fed to ROTOR II), not a constant-pitch helix of the designation's 57 in. Section: a
+//! cambered propeller section (Clark Y family; lift slope 5.7 per rad, zero lift at -4 deg), with Prandtl-Glauert
+//! below Mach 0.75 and a drag rise above. The lift slope, the zero-lift angle and the drag are ESTIMATES.
 use crate::frames::{v, Body, V};
 use crate::num;
 use crate::sr71::table::Table;
@@ -23,20 +23,25 @@ pub const STATIONS: usize = 8;
 pub const AZIMUTHS: usize = 4;
 pub const BLADES: f64 = 2.0;
 pub const RADIUS: f64 = 75.0 * 0.0254 / 2.0;
-pub const PITCH: f64 = 57.0 * 0.0254;
-/// The chord table's scale: CALIBRATED to a static speed of 2360 rpm at full throttle, sea level, standard day, full
-/// rich (TCDS 3A12 Rev. 89 p. 14: 2300-2420 rpm). It puts the chord at 0.75 R near 0.15 m (6 in).
-pub const CHORD_SCALE: f64 = 1.82;
 const ROOT: f64 = 0.2;
-/// The blade section's maximum lift coefficient. CALIBRATED (with `CHORD_SCALE`): see the module notes.
-pub const SECTION_CL_MAX: f64 = 1.45;
+/// The blade section's maximum lift coefficient. ESTIMATE. It sets how hard the blade stalls at low advance ratio,
+/// and with it the static thrust and the static rpm: 1.70 puts the full-throttle static rpm inside the TCDS band
+/// and the static thrust near the 465 lbf Chen measured on a 172 (ZS-MWL, O-320, McCauley 1C160).
+pub const SECTION_CL_MAX: f64 = 1.70;
+/// Attached-flow lift slope per radian. A cambered section runs a little under the thin-aerofoil 2 pi. ESTIMATE.
+const LIFT_SLOPE: f64 = 5.7;
+/// Added to Ho's measured chord-line angle, degrees. His chord line at 0.75 R is 23.4 deg and the McCauley "7557"
+/// designation is a 57 in flat-face pitch, 17.9 deg at the same station; the section's aerodynamic pitch lies
+/// between the two references and this is the only free angle. One degree finer is the value at which the thrust
+/// curve meets the short-field roll, the maximum speed and the 75 % cruise together.
+const PITCH_BIAS_DEG: f64 = -1.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Propeller {
     /// Chord over tip radius against radius over tip radius.
     pub chord: Table,
-    /// Calibration factor on the chord.
-    pub chord_scale: f64,
+    /// Chord-line angle, degrees, against radius over tip radius.
+    pub beta_deg: Table,
     /// Hub position from the centre of mass of the reference loading.
     pub hub: V<Body>,
 }
@@ -62,8 +67,8 @@ impl Output {
 fn section(a: f64, m: f64) -> (f64, f64) {
     let a0 = -4.0 * PI / 180.0;
     let rel = a - a0;
-    let slope = 5.7 / num::sqrt(1.0 - m.min(0.75) * m.min(0.75));
-    let stall = SECTION_CL_MAX / 5.7;
+    let slope = LIFT_SLOPE / num::sqrt(1.0 - m.min(0.75) * m.min(0.75));
+    let stall = SECTION_CL_MAX / LIFT_SLOPE;
     let gate = |x: f64| 1.0 / (1.0 + num::exp(-40.0 * x));
     let sep = (gate(rel - stall) + gate(-rel - stall)).min(1.0);
     let (s, c) = (num::sin(a), num::cos(a));
@@ -85,7 +90,7 @@ fn tip_loss(r: f64, phi: f64) -> f64 {
 
 impl Propeller {
     fn chord_at(&self, x: f64) -> f64 {
-        self.chord.linear(x) * self.chord_scale * RADIUS
+        self.chord.linear(x) * RADIUS
     }
 
     /// The propeller at speed `w` (rad/s, positive turning clockwise seen from behind: +x body), air density
@@ -103,7 +108,7 @@ impl Propeller {
         for i in 0..STATIONS {
             let r = (ROOT + (i as f64 + 0.5) * (1.0 - ROOT) / STATIONS as f64) * RADIUS;
             let chord = self.chord_at(r / RADIUS);
-            let beta = num::atan2(PITCH, 2.0 * PI * r);
+            let beta = (self.beta_deg.linear(r / RADIUS) + PITCH_BIAS_DEG) * PI / 180.0;
             // Axisymmetric induction: axial v and swirl factor a', relaxed fixed-point iterations.
             let (mut vi, mut ap) = (0.0, 0.0);
             for _ in 0..12 {

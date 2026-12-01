@@ -5,6 +5,7 @@
 import { TONE_GLSL } from "./tone.js";
 import { atmosphere, atmosphereGlsl } from "./atmosphere.js";
 import { SHADOW_GLSL } from "./shadow.js";
+import { ECLIPSE_GLSL } from "./eclipse.js";
 
 /** The cloud plan's noise octaves: weight, scale (m), offset. Shared with the coverage quantile (clouds.js). */
 export const COVERAGE_OCTAVES = [[0.55, 23000, 0.0], [0.30, 7300, 0.31], [0.15, 2900, 0.7]];
@@ -14,7 +15,8 @@ export const FRAME = {
   viewProj: 0, eyeT: 16, sunDir: 20, sunE: 24, moonDir: 28, moonE: 32, skyE: 36, camRight: 40, camUp: 44, camFwd: 48,
   misc: 52, grid0: 56, grid1: 60, grid2: 64, gridSize: 68, atmo: 72, lightTOA: 76, cloud: 80, cloudWind: 84, season: 88, white: 92, observer: 96,
   localX: 100, localY: 104, localZ: 108, horizon: 112,
-  size: 116,
+  sunFull: 116, skyFull: 120, eclGeom: 124, umbraE: 128,
+  size: 132,
 };
 
 export const FRAME_GLSL = `
@@ -43,6 +45,11 @@ layout(std140) uniform Frame {
   // tables are in the eye's frame; the scene's frame is the region's, or one re-anchored under the eye far from any).
   vec4 localX; vec4 localY; vec4 localZ;
   vec4 horizon;    // elevation of the atmosphere model's horizon from the eye (rad, <= 0), the aerial table's range (m), 0, 0
+  // The eclipse (gfx/eclipse.js). eclGeom.w is 0 outside one, and then sunHere and skyHere are the eye's beams exactly.
+  vec4 sunFull;    // the Sun's beam with the Moon out of the way (lux); w unused
+  vec4 skyFull;    // the daylight sky's illuminance with the Moon out of the way (lux); w the eye's umbra weight
+  vec4 eclGeom;    // Moon distance (m), Moon radius (m), fraction of the Sun covered at the eye, 1 while an eclipse is on
+  vec4 umbraE;     // umbral sky illuminance on a horizontal surface (lux)
 };
 /** A scene direction in the eye's own east-up-south axes (the sky's tables). */
 vec3 toLocal(vec3 d) { return vec3(dot(localX.xyz, d), dot(localY.xyz, d), dot(localZ.xyz, d)); }
@@ -140,6 +147,7 @@ float cloudShadow(vec3 p, vec3 L) {
   return mix(exp(-tau / L.y), 1.0 / (1.0 + 0.75 * 0.15 * tau), 0.5);
 }
 ${SHADOW_GLSL}
+${ECLIPSE_GLSL}
 /** Sun and Moon visibility past the terrain (r, g of the shadow texture) and past the objects (gfx/shadow.js) at p. */
 /** The city's shadow on p from a low Sun (gfx/cityshadow.js): 1 lit, 0 shadowed; 1 when the region has no city grid. */
 float cityShadow(vec3 p) {
@@ -163,9 +171,10 @@ vec2 terrainShadow(vec3 p) { return texture(u_shadow, gridUv(p)).rg * objectShad
  */
 vec3 irradiance(vec3 n, vec3 p, vec2 vis, float skyVis) {
   float cs = cloudShadow(p, sunDir.xyz);
-  vec3 beam = sunE.rgb * max(dot(n, sunDir.xyz), 0.0) * vis.x * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0) * vis.y;
-  vec3 down = (sunE.rgb * max(sunDir.y, 0.0) * cs + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb) * skyE.w;
-  return beam + skyE.rgb * (0.5 + 0.5 * n.y) * skyVis + down * (0.5 - 0.5 * n.y) + lampLight(p, n);
+  vec3 sunP = sunHere(p), skyP = skyHere(p);
+  vec3 beam = sunP * max(dot(n, sunDir.xyz), 0.0) * vis.x * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0) * vis.y;
+  vec3 down = (sunP * max(sunDir.y, 0.0) * cs + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w;
+  return beam + skyP * (0.5 + 0.5 * n.y) * skyVis + down * (0.5 - 0.5 * n.y) + lampLight(p, n);
 }
 ${TONE_GLSL}
 /** A pass's output: pre-exposed luminance, alpha. Without float targets (LDR) the display transform happens here. */

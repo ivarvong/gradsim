@@ -11,7 +11,7 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 | Key | Meaning |
 |---|---|
 | `mode` | `flight`, `observe` (alias `observer`), `orbit`. Absent with `place` or `preset`: observe. Absent with `vehicle`, `start` or `view`: flight. |
-| `place` | `hpn`, `nyc`, `kbab`, `conus`. From `web/world/regions.json`. |
+| `place` | `hpn`, `nyc`, `kbab`, `bkl`, `conus`. From `web/world/regions.json`. |
 | `preset` | A named sky scene in that file. |
 | `vehicle` | `c172` (default), `sr71`. Flight only. |
 | `start` | `runway` (default), `final`. Flight only. |
@@ -33,7 +33,7 @@ Anything else is `unknown-parameter`, except the tool flags, which ride along an
 Coverage comes from the files the bake writes.
 
 - Ephemeris window: `ephemeris.covers` in each `world.json`. The usable window is one day inside each end, the same rule as `web/sky.js`. Today that is **2024-02-29T00:00:00Z to 2028-01-05T00:00:00Z** (`covers` 2024-02-28 to 2028-01-06, DE440 blocks 5412–5455, file `web/world/de440-b5412-n44-71ac1656df5f.bin`). A wider window is a new byte range in `bake/bake.py`, not a change here.
-- Regions: `web/world/regions.json`. `hpn` and `kbab` can be flown and watched. `nyc` and `conus` are watch only. `conus` is 24°N–50°N, 125°W–66°W.
+- Regions: `web/world/regions.json`. `hpn`, `kbab` and `bkl` can be flown and watched. `nyc` and `conus` are watch only. `conus` is 24°N–50°N, 125°W–66°W. `bkl` is Burke Lakefront, a 0.25° tile on the 8 Apr 2024 path of totality.
 
 A time outside the usable window is `outside-ephemeris`. A point in no region is `outside-coverage`. A flight in a watch-only region is `flight-not-baked`.
 
@@ -47,17 +47,23 @@ A time outside the usable window is `outside-ephemeris`. A point in no region is
 
 `conus` covers Ohio, so the ground is the continental base.
 
-What the picture does, and what it does not. The Moon's disc is drawn in front of the Sun in sky mode, so the silhouette is the geometric occultation. Direct sun and the sky's irradiance are scaled by the fraction of the solar disc the Moon leaves uncovered (`web/gfx/light.js`, areas, no limb darkening). The photosphere that is still showing keeps its surface brightness; the dimming is the area the Moon hides. The page's exposure meter then lifts a partial the way it lifts a cloudy day, until the beam is gone and the meter hits its dark-adaptation limit. Totality is that limit: the Sun's disc contributes nothing. There is no corona, no diamond ring, and no umbra on the ground. Terrain shadows stay a point-source Sun.
+What the picture does. The Moon's disc is drawn in front of the Sun, so the silhouette is the geometric occultation. Direct sun and the sky's irradiance are scaled by the fraction of the solar disc the Moon leaves uncovered (`web/gfx/light.js`, areas, no limb darkening). The photosphere that is still showing keeps its surface brightness. Past about 97 percent coverage the sky drops to deep twilight: blue overhead, an orange horizon all the way around (`web/gfx/eclipse.js`). At totality the corona is drawn around the limb, falling off between r^−2.5 and r^−3 with streamers seeded by the UTC date, and the chromosphere and prominences show as a pink rim near second and third contact. Baily's beads and the diamond ring come from the lunar limb's relief against the photosphere. Venus and Jupiter are drawn when the coverage is that deep. The exposure meter sees the corona and the twilight, so the frame is not black. The same Moon parallax darkens the ground and the clouds: the umbra and the penumbra move with the ephemeris, and from altitude the dark spot is on the terrain.
 
 ## Fly a C172 through it
 
-Not over Ohio. `conus` has no runway. The parser rejects it:
+Burke Lakefront (`bkl`) is on the path. This URL spawns airborne over Cleveland at mid-totality, in the cockpit, heading down runway 24R. `h` is metres above the ellipsoid; the field is about 180 m, so 3000 m is roughly 2800 m above the ground, high enough to see the umbra's edge.
+
+```
+?mode=flight&place=bkl&lat=41.4993&lon=-81.6944&h=3000&t=2024-04-08T19:16:00Z&view=cockpit
+```
+
+`conus` still has no runway. The parser rejects a flight there:
 
 ```
 ?mode=flight&vehicle=c172&place=conus&lat=41.4993&lon=-81.6944&h=1500&t=2024-04-08T19:14:00Z
 ```
 
-`flight-not-baked`. The message names the flyable regions (`hpn`, `kbab`) and points at the sky URL above.
+`flight-not-baked`. The message names the flyable regions and points at the sky URL above. `find_event` for a point inside `bkl` returns that flight URL as `fly` next to `watch`. A point that is only inside `conus` has no `fly`.
 
 The light of that afternoon at Westchester is a legal flight. It is a deep partial, not totality, and it is not Ohio:
 
@@ -97,6 +103,6 @@ No Earth, no ephemeris, no place. A 400 km circle, or the Hohmann burn the kerne
 | `build_url` | A scene object in, the canonical URL out, or the parser's error. |
 | `describe_url` | A URL in, the scene and one sentence out, or the error. |
 | `list_places` | Regions, presets, vehicles, modes, and the ephemeris window. |
-| `find_event` | Next solar eclipse with the Sun up at a lat/lon inside a region. The answer includes a sky URL. A point outside every region is the coverage error. |
+| `find_event` | Next solar eclipse with the Sun up at a lat/lon inside a region. The answer includes a sky URL, and a flight URL when the point is in a flyable region. A point outside every region is the coverage error. |
 
 `build_url` for the Ohio watch is the object `{ "kind": "observe", "place": "conus", "lat": 41.4993, "lon": -81.6944, "h": 200, "bearing": 222, "el": 48.5, "fov": 2, "time": "2024-04-08T19:12:00Z", "rate": 20 }`.

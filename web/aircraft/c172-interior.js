@@ -180,7 +180,7 @@ function addPanel(g, sp) {
   collar(radio.y0, radio.y1, radio.z0, radio.z1, cell * 1.15);
 }
 
-/** Three blank avionics faces in the documented well. Labels are SDF in the shader (material 14), not a texture. */
+/** The radio well. The CDI face is drawn into it by c172Cockpit (nav.js), and nowhere else. */
 function addRadios(g) {
   const r = C172_PANEL.radios;
   const n = PANEL_AXES.n;
@@ -191,20 +191,12 @@ function addRadios(g) {
   g.quad(rw(r.y0, r.z1), rw(r.y1, r.z1), rw(r.y1, r.z1, -r.recess), rw(r.y0, r.z1, -r.recess), [0, 0, 1], 13);
   g.quad(rw(r.y0, r.z0, -r.recess), rw(r.y0, r.z1, -r.recess), rw(r.y0, r.z1), rw(r.y0, r.z0), [0, -1, 0], 13);
   g.quad(rw(r.y1, r.z1, -r.recess), rw(r.y1, r.z0, -r.recess), rw(r.y1, r.z0), rw(r.y1, r.z1), [0, 1, 0], 13);
-  const span = r.z1 - r.z0, gap = 0.007, h = (span - gap * 2) / 3;
-  for (let i = 0; i < 3; i++) {
-    const z0 = r.z0 + 0.004 + i * (h + gap), z1 = z0 + h - 0.004;
-    const y0 = r.y0 + 0.006, y1 = r.y1 - 0.006;
-    const face = (y, z) => [xw(z) - 0.0015, y, z];
-    // Word index is the integer part of u. The shader draws NAV, COM, ADF.
-    g.quad(face(y0, z0), face(y1, z0), face(y1, z1), face(y0, z1), n, 14, [[i, 0], [i + 1, 0], [i + 1, 1], [i, 1]]);
-    const lip = 0.0035, proud = -0.003;
-    const o = (y, z) => [xw((z0 + z1) / 2) + proud, y, z];
-    g.quad(o(y0 - lip, z0 - lip), o(y1 + lip, z0 - lip), o(y1 + lip, z0), o(y0 - lip, z0), n, 2);
-    g.quad(o(y0 - lip, z1), o(y1 + lip, z1), o(y1 + lip, z1 + lip), o(y0 - lip, z1 + lip), n, 2);
-    g.quad(o(y0 - lip, z0), o(y0, z0), o(y0, z1), o(y0 - lip, z1), n, 2);
-    g.quad(o(y1, z0), o(y1 + lip, z0), o(y1 + lip, z1), o(y1, z1), n, 2);
-  }
+  const lip = 0.0035, proud = -0.003;
+  const o = (y, z) => [xw((r.z0 + r.z1) / 2) + proud, y, z];
+  g.quad(o(r.y0 - lip, r.z0 - lip), o(r.y1 + lip, r.z0 - lip), o(r.y1 + lip, r.z0), o(r.y0 - lip, r.z0), n, 2);
+  g.quad(o(r.y0 - lip, r.z1), o(r.y1 + lip, r.z1), o(r.y1 + lip, r.z1 + lip), o(r.y0 - lip, r.z1 + lip), n, 2);
+  g.quad(o(r.y0 - lip, r.z0), o(r.y0, r.z0), o(r.y0, r.z1), o(r.y0 - lip, r.z1), n, 2);
+  g.quad(o(r.y1, r.z0), o(r.y1 + lip, r.z0), o(r.y1 + lip, r.z1), o(r.y1, r.z1), n, 2);
 }
 
 function addGlareshield(g, sp) {

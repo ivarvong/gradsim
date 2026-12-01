@@ -35,12 +35,14 @@ impl Surface {
     pub fn parse(word: &str) -> Option<Surface> {
         Surface::ALL.into_iter().find(|s| s.name() == word)
     }
-    /// Dry paved: rolling 0.02 and braking 0.4 (ESTIMATES, typical light-aircraft values); peak side friction 0.7.
+    /// Dry paved: rolling 0.02 and peak side friction 0.7 (ESTIMATES, typical light-aircraft values). Braking 0.46 is
+    /// an ESTIMATE in the same range, chosen so the maximum-braking landing roll stays within 15 % of the POH once
+    /// the propeller is the measured blade, which drags less on the roll-out than the old estimated planform did.
     /// Wet: braking and side friction halved (ESTIMATE). Grass (short, dry, firm): rolling resistance CALIBRATED so the
     /// take-off ground roll grows by the PHAK's 15 % (figure 11-24's note), braking and side friction ESTIMATES.
     pub fn friction(self) -> Friction {
         match self {
-            Surface::Dry => Friction { rolling: 0.02, braking: 0.4, side: 0.7 },
+            Surface::Dry => Friction { rolling: 0.02, braking: 0.46, side: 0.7 },
             Surface::Wet => Friction { rolling: 0.02, braking: 0.2, side: 0.35 },
             Surface::Grass => Friction { rolling: GRASS_ROLLING, braking: 0.3, side: 0.5 },
         }
@@ -51,7 +53,7 @@ impl Surface {
 }
 
 /// Rolling resistance on short dry grass. CALIBRATED (see `Surface::friction`).
-pub const GRASS_ROLLING: f64 = 0.085;
+pub const GRASS_ROLLING: f64 = 0.056;
 
 /// What a scenario can make fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -14,6 +14,7 @@ import { CABIN_GLSL } from "../gfx/cabin.js";
 import { createInstrumentAtlas } from "../panel.js";
 import { C172_PANEL, PANEL_AXES, panelX } from "./panel-layout.js";
 import { addC172Interior, bezelSegments, occludedInstruments } from "./c172-interior.js";
+import { NAV_FACE } from "../nav.js";
 import * as SR71FACES from "./sr71.js";
 
 const VS = `#version 300 es
@@ -359,7 +360,7 @@ const c172Built = new Map();
 export function c172Cockpit(lod = "high") {
   const key = lod === "low" || lod === "medium" ? lod : "high";
   if (c172Built.has(key)) return c172Built.get(key);
-  const ids = [["airspeed", 256], ["attitude", 256], ["altimeter", 256], ["turn", 256], ["heading", 256], ["vsi", 256], ["tach", 128], ["trim", 128]];
+  const ids = [["airspeed", 256], ["attitude", 256], ["altimeter", 256], ["turn", 256], ["heading", 256], ["vsi", 256], ["tach", 128], ["trim", 128], ["nav", 256]];
   const atlas = packAtlas(ids.map(([id, size]) => ({ id, size })), 1024);
   const g = geometry();
   const { n, u, w } = PANEL_AXES;
@@ -370,7 +371,13 @@ export function c172Cockpit(lod = "high") {
   const t = C172_PANEL.trim;
   addInstrument(g, { c: [panelX(t.z), t.y, t.z], u, w, n, d: 0.08, cell: atlas.cells.trim, atlasSize: atlas.size, shape: [t.w, t.h], well: 0.007 });
   addC172Interior(g, key);
-  const def = { id: "c172", lod: key, atlas, cells: ids.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [1.0, 0.82, 0.6], cabin: [0.35, 0.3, 0.125, 1] };
+  // The CDI fills the radio well and nothing outside it (nav.js, panel-layout.js RADIOS).
+  const rad = C172_PANEL.radios, S = atlas.size, nav = atlas.cells.nav;
+  const xw = (z) => panelX(z) + rad.recess;
+  const rw = (y, z) => [xw(z) - 0.001, y, z];
+  const nuv = (x, y) => [(nav.x + x * nav.size) / S[0], (nav.y + y * nav.size) / S[1]];
+  g.quad(rw(rad.y0 + 0.004, rad.z0 + 0.004), rw(rad.y1 - 0.004, rad.z0 + 0.004), rw(rad.y1 - 0.004, rad.z1 - 0.004), rw(rad.y0 + 0.004, rad.z1 - 0.004), n, 1, [nuv(0, 0), nuv(1, 0), nuv(1, 1), nuv(0, 1)]);
+  const def = { id: "c172", lod: key, atlas, cells: ids.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [1.0, 0.82, 0.6], cabin: [0.35, 0.3, 0.125, 1], sets: [NAV_FACE] };
   c172Built.set(key, def);
   return def;
 }

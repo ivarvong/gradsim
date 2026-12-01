@@ -73,14 +73,21 @@ test("build_url and describe_url round-trip, and an illegal flight is the error"
 
 test("list_places is the bake, and find_event sees Cleveland and refuses Iceland", async () => {
   const places = JSON.parse((await call("list_places", {})).body.result.content[0].text);
-  assert.deepEqual(places.places.map((p) => p.id), ["hpn", "nyc", "kbab", "conus"]);
+  assert.deepEqual(places.places.map((p) => p.id), ["hpn", "nyc", "kbab", "bkl", "conus"]);
   assert.deepEqual(places.coverage.ephemeris.usable, ["2024-02-29T00:00:00Z", "2028-01-05T00:00:00Z"]);
   assert.ok(places.coverage.notedEvents.some((e) => e.region === null && /Iceland/.test(e.name)));
   const hit = JSON.parse((await call("find_event", { lat: 41.4993, lon: -81.6944, h: 200, from: "2024-04-08T00:00:00Z", to: "2024-04-09T00:00:00Z" })).body.result.content[0].text);
   assert.equal(hit.ok, true);
   assert.equal(hit.event.kind, "total");
   assert.equal(hit.event.time.slice(0, 10), "2024-04-08");
-  assert.equal(hit.place, "conus");
+  assert.equal(hit.place, "bkl");
+  const flown = JSON.parse((await call("describe_url", { url: hit.fly })).body.result.content[0].text);
+  assert.equal(flown.ok, true);
+  assert.equal(flown.scene.kind, "flight");
+  assert.equal(flown.scene.place, "bkl");
+  assert.equal(flown.scene.view, "cockpit");
+  const kansas = JSON.parse((await call("find_event", { lat: 39.0, lon: -98.0, from: "2024-04-08T00:00:00Z", to: "2024-04-09T00:00:00Z" })).body.result.content[0].text);
+  if (kansas.ok && kansas.event) assert.equal(kansas.fly, undefined);
   const watch = JSON.parse((await call("describe_url", { url: hit.watch })).body.result.content[0].text);
   assert.equal(watch.ok, true);
   assert.equal(watch.scene.kind, "observe");
