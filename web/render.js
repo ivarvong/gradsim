@@ -322,6 +322,10 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   // (world/frame.js); one streaming scheduler for its tiles (world/stream.js). `?globe=0` leaves it out; `?tiles=<URL>`
   // reads a deeper pyramid from a tile host (docs/serving.md).
   const urlParams = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+  if (urlParams.has("wet") && airport.ground?.setWet) {
+    const w = Number(urlParams.get("wet"));
+    if (Number.isFinite(w)) airport.ground.setWet(w);
+  }
   const chooser = createFrameChooser(frame, world.manifest.base_only ? null : { lat: world.tile.south + world.tile.step * (world.tile.rows - 1) / 2, lon: world.tile.west + world.tile.step * (world.tile.cols - 1) / 2 });
   const globe = urlParams.get("globe") === "0" ? null : globeLayer({ gl, caps, scheduler, streamModule, emptyVao, colorArray, conusBase: options.conusBase ?? "world/conus/",
     tiles: urlParams.get("tiles"), debug: urlParams.get("globe"), tierName: () => tierName, month: () => f.month, monthOther: () => f.monthOther,
@@ -365,6 +369,8 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       layer.on = !!on;
     },
     tier: () => tierName,
+    /** Runway wetness, 0 dry to 1 soaked (layers/airport.js). Omit the argument to read it. */
+    wet: (w) => (w === undefined ? airport.runways.inspect?.().wet : airport.ground?.setWet?.(w)),
     /** The meteorological visibility (km) the sky's tables were built for. */
     visibility: () => lightModel.atmosphere.visibility,
     /** The last draw's main-thread time by part (ms), and the streaming counters (tiles uploaded, cells generated). */
