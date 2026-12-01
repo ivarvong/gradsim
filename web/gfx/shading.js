@@ -108,9 +108,24 @@ vec4 aerialRel(vec3 v) {
   return mix(a, b, clamp(s - k0, 0.0, 1.0));
 }
 vec4 aerial(vec3 p) { return aerialRel(p - eyeT.xyz); }
-vec3 applyAerial(vec3 exposed, vec3 p) { vec4 a = aerial(p); return exposed * a.a + a.rgb; }
+float eclipseOpen(vec3 p);
+vec3 applyAerial(vec3 exposed, vec3 p) {
+  vec4 a = aerial(p);
+  // Daylight path is the line above, unchanged. In an eclipse the air along a ray into the
+  // umbra scatters twilight, not the sunlit table, so the haze darkens toward the shadow.
+  if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
+  float o = eclipseOpen(mix(eyeT.xyz, p, 0.45));
+  float sh = 1.0 - smoothstep(0.0, 0.04, o);
+  return exposed * a.a + a.rgb * mix(1.0, 0.06, sh);
+}
 /** The same for a position relative to the eye (camera-relative passes: the continental world, layers/globe.js). */
-vec3 applyAerialRel(vec3 exposed, vec3 v) { vec4 a = aerialRel(v); return exposed * a.a + a.rgb; }
+vec3 applyAerialRel(vec3 exposed, vec3 v) {
+  vec4 a = aerialRel(v);
+  if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
+  float o = eclipseOpen(eyeT.xyz + v * 0.45);
+  float sh = 1.0 - smoothstep(0.0, 0.04, o);
+  return exposed * a.a + a.rgb * mix(1.0, 0.06, sh);
+}
 
 // The detail texture with C2 interpolation between texels (Quilez, "improved texture interpolation"): bilinear's
 // creases would show as straight edges where a threshold cuts the noise (cloud edges). Base level only.

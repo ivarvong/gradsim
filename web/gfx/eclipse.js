@@ -251,13 +251,15 @@ float eclipseOpen(vec3 p) {
 // dims the Sun). Once the eye is in the umbra, skyFull.w is 1 and the exposure is twilight, and a
 // geometric open of a couple of percent — about 80 km outside the umbra — is already far above the
 // tone curve. Everything past that clipped to one colour, so the shadow read as a cut disc. The
-// smoothstep spends that exposure on the deep penumbra and lets the sunlit ground come up after.
+// smoothstep spends the deep penumbra (o from 0 to 0.025, a few tens of kilometres past the umbra's
+// edge) on the climb out of that clip. The top of the climb is several times the twilight horizon,
+// so sunlit land stays day-bright against the umbra instead of matching the orange glow.
 float eclipseShown(float o) {
   float u = skyFull.w;
   if (u < 0.001) return o;
   float Y = dot(sunFull.rgb, vec3(0.2126, 0.7152, 0.0722));
   float over = Y * max(sunDir.y, 0.12) * 0.13 / M_PI * max(sunE.w, 1e-6);
-  float cap = 1.35 / max(over, 1.0);
+  float cap = 5.0 / max(over, 1.0);
   float t = clamp(o / 0.025, 0.0, 1.0);
   return mix(o, t * t * (3.0 - 2.0 * t) * cap, u);
 }

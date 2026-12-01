@@ -149,7 +149,7 @@ void main() {
       // The Moon's parallax (gfx/eclipse.js): a sample in the umbra loses the Sun. Outside an eclipse, eclipseOpen is 1.
       vec3 sunP = sunHere(p), skyP = skyHere(p);
       vec3 Eground = (sunP * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w + ${CITY_UP};
-      vec3 Elight = u_lightE * transmittanceTo(u_trans, rp, dot(u_lightDir, Cp) / lp) * eclipseOpen(p);
+      vec3 Elight = u_lightE * transmittanceTo(u_trans, rp, dot(u_lightDir, Cp) / lp) * eclipseShown(eclipseOpen(p));
       // Three octaves of multiple scattering [H16], the first with the powder term.
       vec3 S = vec3(0.0);
       float a = 1.0, b = 1.0, cc = 1.0;
