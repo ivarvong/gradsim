@@ -1827,9 +1827,10 @@ fuel gauges, EGT, oil, volts and amps, limits, strikes and the touchdown; STALL 
 | Friction scale 0.6206 | mechanical efficiency 0.90 at rated power (FAA-H-8083-32B ch. 1) |
 | Throttle bore 1.29e-3 m^2 (ESTIMATE: a 40.5 mm effective bore), idle leak 0.24e-4 m^2 | idle 623 rpm |
 | Single-magneto factor 0.91 | a magneto drop inside the 125 rpm limit (recalled) |
-| Propeller chord scale 1.82 (section cl_max 1.45) | static 2360 rpm (TCDS 3A12: 2300-2420) |
-| Fuselage and windmilling drag | the glide (9.8:1 at 65-72 kt) |
-| Grass rolling resistance 0.085 | PHAK +15 % ground roll on dry grass |
+| Propeller section cl_max 1.70, and a -1 deg pitch bias | static 2,359 rpm (TCDS 3A12: 2300-2420). The chord and twist are Ho's measurements of the 1C160/DTM7557, not fitted; the bias sits between his 23.4 deg chord line and the 17.9 deg flat-face pitch of the "7557" designation, and is the one angle that meets the roll, the maximum speed and the cruise together |
+| Fuselage drag area 0.31 | was the glide; with the measured blade the glide is now a miss (10.1:1, below), so this drag is no longer what holds it |
+| Dry braking friction 0.46 | the landing roll (555 ft against 520) |
+| Grass rolling resistance 0.056 | PHAK +15 % ground roll on dry grass |
 
 ### From memory, unverified
 
@@ -1851,34 +1852,27 @@ directional gyro's earth-rate drift and the horizon's pendulous erection are com
 Each discrepancy below is in the validation table; the numbers come from `core/tests/c172_power.rs` (power
 accounting, drag polar, propeller coefficients, elevator authority) and the flown tests.
 
-1. **Short-field take-off 30 % short** (sea level 616 ft against 892; 5,000 ft and 30 C 890 against 1,620; to 50 ft
-   1,077 against 1,628). The procedure is the chart's (flaps 10, full power before brake release, lift-off at 50.3
-   KIAS / 55 KCAS, measured to the first wheel off). Force budget along the roll: thrust 2,690 N falling to 2,430 N
-   at 38 kt, rolling resistance and aerodynamic drag 230-350 N, so a mean net force near 2,300 N; the chart's
-   distance needs about 1,600 N. Hypotheses tested: *static thrust too high* - the static thrust per torque, T D / Q
-   = 12.0, agrees with NACA Report 640's full-scale two-blade Clark Y propeller at this blade angle (fig. 43: about
-   12.5 at 18 deg), and the torque is the engine model's at the static rpm, so static thrust (about 600 lbf) is
-   consistent with the report and was not changed; *thrust falling too slowly with speed* - against the same
-   report's C_T curves (fig. 8) the model's C_T rises from J = 0 to 0.2 and is 25-38 % above the report's shape at
-   J = 0.4-0.6 (the static blade is stalled in the model and unstalls as it moves); a rotational-augmentation
-   (Snel) correction gave the report's C_T shape but raised static T D / Q to 13.6 (against 12.5) and shortened
-   the take-off by 3 % (a trial without re-fitting the static rpm, which rose to 2,476), so it was not kept; *slipstream drag on the fuselage* (not modelled) - adding it at 0.8 of the fuselage's
-   drag area lengthened the roll 7 % but cut the sea-level climb to 600 ft/min (POH 700), so it was not kept either.
-   Remaining hypotheses, unresolved: installed engine power below the bench chart at full throttle and low speed
-   (induction, exhaust and cooling losses), the real propeller's blade angle and section (the McCauley 1C160 data
-   were not obtained), rolling resistance of the 172's low-pressure tyres (0.02 is used; 0.04 would add about
-   200 N). What would settle it: a measured static thrust or a take-off time history of a 172P.
-2. **Maximum level speed 6 % high** (130 against 123 KTAS). At 123 kt the propeller turns 2,720 rpm at 160 bhp
-   (full rich) with an efficiency of 0.83 (NACA Report 640: about 0.80-0.82 at that advance ratio), and the airframe's
-   C_D0 is 0.030 with span efficiency 0.77. Either drag at speed is low (the fuselage drag area is calibrated to the
-   glide at 65-72 kt with the propeller windmilling, so a too-low windmilling drag would hide airframe drag - the
-   stopped-propeller row points the other way) or power at 2,700+ rpm is high (the rating is at 2,700 rpm; above
-   it the model extrapolates). Cruise at 75 % power (120 bhp) and 8,000 ft settles at 123.8 KTAS and 2,700 rpm
-   (`c172_power.rs`, asserted within 3 % of a recalled 122 KTAS; the handbook's cruise table is not available).
-   Scaling the propeller's finished load onto NACA Report 640's C_T against advance ratio, thrust and torque by the
-   same factor so T D / Q stayed, did not lengthen the roll: the engine found a higher rpm and the thrust came back
-   (621 ft against 618). The 75 % cruise then held 120 bhp at 2,823 rpm, and the glide and the carburettor-heat drop
-   left their rows. That correction was not kept. Not resolved.
+1. **Short-field take-off, sea level: resolved.** The roll is 802 ft against the chart's 892 and the distance over
+   50 ft is 1,537 against 1,628 (both within 15 %). The cause was the propeller. The old model was a constant-pitch
+   helix of the "7557" designation's 57 in with the chord inflated 1.82 times to hold the static rpm, and its thrust
+   stayed near 500 lbf through the 40-55 kt where the roll is decided: C_T ran 25-38 % above NACA Report 640's
+   two-blade Clark Y propeller (fig. 8) at advance ratio 0.4-0.6. The blade is now the McCauley 1C160/DTM7557 as Ho
+   measured it (ERAU master's thesis, 2000, table 7: chord and chord-line angle at ten stations), with the section's
+   lift ceiling at 1.70 so the static blade is partly stalled. Static thrust falls to about 540 lbf, near the 465 lbf
+   Chen measured on a 172, and the static rpm is 2,359 (TCDS band 2300-2420). Rolling resistance, flap profile drag
+   and ground effect were each too small to account for the missing 700 N, and a thrust cut that keeps the thrust-torque
+   ratio does not survive: the engine speeds up and the thrust returns. The test also holds the runway heading. The
+   measured blade's torque walked the nose off the centreline and the along-track distance then under-read the roll.
+   Still short, and still declared misses: the 5,000 ft / 30 C roll (1,338 ft against 1,620) and its distance over
+   50 ft (2,540 against 3,160). And a 9 kt headwind now cuts the roll by 20 % rather than the chart note's flat 10 %:
+   the note is an allowance, and with the thrust that finally matches the calm roll the acceleration is slow enough
+   that the headwind is a larger share of the groundspeed.
+2. **Maximum level speed: resolved** (127 KTAS against 123, within 5 %). The same measured blade, coarser than the
+   old helix and narrower, makes less thrust at high advance ratio. The 75 % cruise at 8,000 ft is 119.8 KTAS, within
+   3 % of the recalled 122, at the 110 bhp the engine delivers at the 2,408 rpm the blade holds it to: the power chart
+   wants about 2,700 rpm for a full 120 bhp at that height, and the blade will not turn that fast. One degree of pitch
+   bias, toward the designation's flat-face pitch and away from Ho's chord line, is what lets the roll, this speed and
+   the cruise be met together; the two references differ by about five degrees.
 3. **The spin turns slowly.** Held pro-spin controls from a power-off stall (Utility loading) now hold the wing
    stalled: mean alpha about 32 deg over the last turn, about 8,000 ft/min down, and PARE (power idle, ailerons
    neutral, opposite rudder, elevator forward) stops the rotation within a turn. The turn rate is about 65 deg/s,
@@ -1892,14 +1886,19 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
    flaps 30 (the reed's strip is flapped and the warning is a fixed fraction of its stall angle); a skidded stall
    does not drop the wing past 15 deg; a power-on stall with the ball centred and the stick held rolls about 63
    deg (P-factor and the slipstream on a wing at the stall).
-5. **Stopped propeller glides no better than windmilling** (9.5 against 9.8:1): the blade-element model gives a
-   windmilling propeller less drag than a stopped one, the reverse of the AFH. Likely cause: the stopped blades
-   are modelled as flat plates at their full chord (the calibrated chord), overstating stopped drag.
+5. **The glide is flat, and a stopped propeller still glides no better than a windmilling one.** With the measured
+   blade the power-off glide is 10.1:1 at 65 KIAS (the recalled 9:1, now outside its ±1) and the best glide is
+   11.1:1. The blade is narrower than the old estimated planform, so it windmills with less drag, and the fuselage
+   drag was left where the old glide had put it. A stopped propeller gives 9.8:1 against the windmilling 10.1, still
+   the reverse of the AFH: the stopped blades, stalled and broadside to the flow, should drag more than a propeller
+   the airflow is driving, and here they drag less.
 6. **Carburettor heat drop 21 rpm** at the run-up (criterion: more than 20, CHOSEN; it was 19 before the engine was
    derived): heat enters the power law only through the sqrt(T0/T) temperature correction, so the row passes by
    1 rpm. PHAK ch. 7 gives "up to 15 percent" of power for carburettor heat; not asserted.
-7. **Climb at 12,000 ft 143 against about 160 ft/min** (recalled; a pass within 25 % since the engine was derived,
-   98 before): the full-throttle power at 12,000 ft is 0.625 of sea level (Gagg and Farrar 0.653).
+7. **Climb at 12,000 ft 86 against about 160 ft/min** (recalled; outside the 25 %, a miss again). The sea-level,
+   4,000 ft and 8,000 ft climbs are inside 25 % (637, 497 and 286 ft/min). The blade's torque holds the rpm down, and
+   at 12,000 ft the engine at that rpm no longer makes the power the climb needs. A finer pitch restores it but
+   shortens the take-off roll back past the chart, so the roll was kept and this row given up.
 8. **Tail strikes on a held pull at rotation** (found from the owner's flight): the tail touches past 12.9 deg
    pitch on the mains (15.5 deg just after lift-off). A normal rotation to 8-9 deg never reaches it; half stick or
    more held from 50 KIAS through lift-off does, within 0.7 s (peak pitch rate 40-54 deg/s at full aft stick, a
@@ -1908,9 +1907,10 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
    disc; carrying the tube down with the wing's downwash (a trial) moved the strike attitude by under 1 deg. The
    page's touch stick reaches full elevator with a 70 pt drag, so an ordinary-looking pull is a large input. Strikes
    are now events with a time (`strike_time`, `strike_parts`) and the page shows one for 10 s.
-9. **Calibrations that stand in for predictions**: the propeller's static rpm (its chord is scaled to 2,360 rpm:
-   the McCauley 1C160/DTM7557 blade geometry was not obtained), the wing section's cl_max (to the recalled stall
-   speed), the stall-warning ratio, the rigging, the glide (fuselage drag area) and the grass rolling resistance.
+9. **Calibrations that stand in for predictions**: the propeller's section lift ceiling and its one degree of pitch
+   bias (the blade's chord and twist are now Ho's measurements of the 1C160/DTM7557, not a chord scaled to the
+   static rpm), the wing section's cl_max (to the recalled stall speed), the stall-warning ratio, the rigging, the
+   dry braking friction (to the landing roll) and the grass rolling resistance.
    The engine has one power constant, set by the type certificate's rating; its behaviour with height and
    throttle is a prediction (Gagg and Farrar row).
 10. Recalled figures: the POH is still not reachable from an official public host, so its figures stand, marked
@@ -1951,7 +1951,7 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Induced drag reduction, wing at h = b x 0.1 | 47.60 % | 48.49 % | 2 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect) |
 | Airframe induced-drag reduction at CL 0.8, wing at b x 0.25 | 23.50 % | 23.13 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included |
 | Airframe induced-drag reduction at CL 0.8, wing at b x 0.1 | 47.60 % | 47.90 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included |
-| Landing ground roll, flaps 30, maximum braking, S.L. 15 C | 520.00 ft | 593.63 ft | 15 % | PASS | POH fig. 5-10 (recalled) |
+| Landing ground roll, flaps 30, maximum braking, S.L. 15 C | 520.00 ft | 555.00 ft | 15 % | PASS | POH fig. 5-10 (recalled) |
 | Wet runway lengthens the landing roll (ratio above 1.2) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (wet runways, reduced braking) |
 | Landing, calm: the flight continues (no crash) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
 | Landing, calm: no strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
@@ -1966,7 +1966,7 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Landing, 15 kt crosswind from the right: crab at touchdown within 3 deg | 0.00 deg | 0.64 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
 | Landing, 15 kt crosswind from the right: drift at touchdown within 1 m/s | 0.00 m/s | 0.18 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
 | Wing-low crosswind landing: the upwind main touches first | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Static rpm, full throttle, sea level standard | 2360.00 rpm | 2367.15 rpm | 30 rpm | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: 2300-2420 |
+| Static rpm, full throttle, sea level standard | 2360.00 rpm | 2358.64 rpm | 30 rpm | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: 2300-2420 |
 | Idle rpm, throttle closed, full rich | 650.00 rpm | 623.37 rpm | 50 rpm | CALIBRATION | POH (recalled, about 600-700) |
 | Magneto drop at an 1800 rpm run-up (within the 125 rpm limit) | 75.00 rpm | 61.43 rpm | 50 rpm | CALIBRATION | POH sec. 4 (recalled: under 125 rpm) |
 | Carburettor heat at the run-up: rpm drops | 1.00 | 1.00 | 0 | PASS | PHAK ch. 7 (carburetor heat decreases power); AFH ch. 2 |
@@ -1983,13 +1983,13 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Vacuum failed 5 min ago: the attitude indicator's bank is off by more than 5 deg | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros) |
 | Alternator failed: the ammeter shows a discharge | 1.00 | 1.00 | 0 | PASS | POH sec. 3 (recalled: low-voltage light, ammeter discharge) |
 | Left flap jammed, 30 selected: the left stays up, the aircraft rolls left | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (asymmetric flaps) |
-| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 617.95 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1079.41 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 869.53 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 1425.22 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Hot and high over sea level, ground roll ratio | 1.82 | 1.41 | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 802.37 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1536.73 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1337.56 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2540.49 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Hot and high over sea level, ground roll ratio | 1.82 | 1.67 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
 | Dry grass over paved, ground roll ratio | 1.15 | 1.14 | 0.02 | CALIBRATION | PHAK fig. 11-24 note 3: +15 % |
-| 9 kt headwind over calm, ground roll ratio | 0.90 | 0.92 | 0.04 | PASS | PHAK fig. 11-24 note 2: -10 % per 9 kt |
+| 9 kt headwind over calm, ground roll ratio | 0.90 | 0.80 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt |
 | Stall, flaps 0, 2400 lb, static CLmax 1.55: KCAS | 51.00 kt | 51.25 kt | 2.5 kt | CALIBRATION | POH fig. 5-3 (recalled) |
 | Stall, flaps 0: indicated, through the airspeed calibration | 44.00 kt | 44.38 kt | 3 kt | CALIBRATION | POH fig. 5-3, 5-1 (recalled) |
 | Stall, flaps 10, 2400 lb, static CLmax 1.66: KCAS | 48.00 kt | 49.44 kt | 2.5 kt | PASS | POH fig. 5-3 (recalled) |
@@ -1998,17 +1998,17 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Stall, flaps 30: indicated, through the airspeed calibration | 33.00 kt | 32.10 kt | 3 kt | PASS | POH fig. 5-3, 5-1 (recalled) |
 | Track minus air-relative course, 20 kt direct crosswind | 9.40 deg | 9.26 deg | 0.5 deg | PASS | wind triangle (asin Vw / TAS) |
 | Altimeter reading at 5,000 ft true, ISA+20, set to QNH | 4629.63 ft | 4669.39 ft | 1 % | PASS | 4 % per 10 C rule (ICAO cold-temperature correction, used warm) |
-| Rate of climb at Vy, 0 ft standard, 2,400 lb | 700.00 ft/min | 717.48 ft/min | 25 % | PASS | POH fig. 5-6 (recalled, unverified) |
-| Rate of climb at Vy, 4000 ft standard, 2,400 lb | 520.00 ft/min | 572.02 ft/min | 25 % | PASS | POH fig. 5-6 (recalled, unverified) |
-| Rate of climb at Vy, 8000 ft standard, 2,400 lb | 340.00 ft/min | 351.37 ft/min | 25 % | PASS | POH fig. 5-6 (recalled, unverified) |
-| Rate of climb at Vy, 12000 ft standard, 2,400 lb | 160.00 ft/min | 142.89 ft/min | 25 % | PASS | POH fig. 5-6 (recalled, unverified) |
+| Rate of climb at Vy, 0 ft standard, 2,400 lb | 700.00 ft/min | 636.68 ft/min | 25 % | PASS | POH fig. 5-6 (recalled, unverified) |
+| Rate of climb at Vy, 4000 ft standard, 2,400 lb | 520.00 ft/min | 497.33 ft/min | 25 % | PASS | POH fig. 5-6 (recalled, unverified) |
+| Rate of climb at Vy, 8000 ft standard, 2,400 lb | 340.00 ft/min | 285.69 ft/min | 25 % | PASS | POH fig. 5-6 (recalled, unverified) |
+| Rate of climb at Vy, 12000 ft standard, 2,400 lb | 160.00 ft/min | 85.90 ft/min | 25 % | **MISS** | POH fig. 5-6 (recalled, unverified) |
 | Same throttle: rpm higher at 110 KIAS than at 70 | 1.00 | 1.00 | 0 | PASS | AFH ch. 2 (fixed-pitch propeller) |
 | Full-power climb at Vy: right rudder centres the ball | 1.00 | 1.00 | 0 | PASS | AFH ch. 3 (left-turning tendencies) |
 | Torque reaction rolls left | 1.00 | 1.00 | 0 | PASS | PHAK ch. 5 (torque reaction) |
 | P-factor yaws left at climb angle of attack | 1.00 | 1.00 | 0 | PASS | PHAK ch. 5 (asymmetric loading) |
 | Left tank dry and selected: the engine stops | 0.00 | 0.00 | 0 | PASS | POH sec. 3 (recalled): fuel starvation |
 | Selector to BOTH: it restarts windmilling at 80 KIAS | 1.00 | 1.00 | 0 | PASS | POH sec. 3 (recalled): restart in flight |
-| Glide ratio at 65 KIAS, propeller windmilling | 9.00 :1 | 9.80 :1 | 1 :1 | PASS | POH sec. 3: best glide 65 KIAS (recalled), AFH ch. 17 |
+| Glide ratio at 65 KIAS, propeller windmilling | 9.00 :1 | 10.08 :1 | 1 :1 | **MISS** | POH sec. 3: best glide 65 KIAS (recalled), AFH ch. 17 |
 | A stopped propeller glides farther than a windmilling one | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 17 (windmilling drag) |
 | Stall flaps up, power off, forward c.g.: KCAS | 51.00 kt | 50.55 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
 | Stall flaps up: KIAS | 44.00 kt | 43.61 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
@@ -2037,10 +2037,10 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Overweight shows the weight limit | 16.00 | 16.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: 2,400 lb |
 | Aft of the envelope shows the c.g. limit | 32.00 | 32.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15 |
 | Forward c.g. needs more nose-up elevator than aft at 70 KIAS | 1.00 | 1.00 | 0 | PASS | PHAK ch. 10 (effects of c.g. position) |
-| Cruise at 75 % power (120 bhp), 8,000 ft standard (KTAS) | 122 kt | 123.8 kt | 3 % | PASS | POH cruise, 75 % at 8,000 ft (recalled); `c172_power.rs` |
-| Maximum level speed, sea level, full throttle (KTAS) | 123 kt | 130 kt | 5 % | **MISS** | POH (recalled); `performance.rs` |
-| Take-off ground roll, flaps up, rotate at 55 KIAS | 890 ft | 841 ft | 20 % | PASS | POH (recalled); `performance.rs` |
-| Rate of climb at Vy, sea level, flaps up | 700 ft/min | 739 ft/min | 15 % | PASS | POH (recalled); `performance.rs` |
+| Cruise at 75 % power (120 bhp), 8,000 ft standard (KTAS) | 122 kt | 119.8 kt | 3 % | PASS | POH cruise, 75 % at 8,000 ft (recalled); `c172_power.rs` |
+| Maximum level speed, sea level, full throttle (KTAS) | 123 kt | 127 kt | 5 % | PASS | POH (recalled); `performance.rs` |
+| Take-off ground roll, flaps up, rotate at 55 KIAS | 890 ft | 898 ft | 20 % | PASS | POH (recalled); `performance.rs` |
+| Rate of climb at Vy, sea level, flaps up | 700 ft/min | 658 ft/min | 15 % | PASS | POH (recalled); `performance.rs` |
 
 A spin, said plainly: **it spins, steep and slow, and it recovers.** Held pro-spin controls from a power-off
 stall (Utility loading) hold about 32 deg angle of attack over the last turn, about 65 deg/s, about 8,000 ft/min

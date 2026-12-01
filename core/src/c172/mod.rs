@@ -237,7 +237,7 @@ impl C172 {
         Ok(C172 {
             strips: a.strips,
             fuselage: a.fuselage,
-            propeller: Propeller { chord: data.engine.prop_chord.clone(), chord_scale: propeller::CHORD_SCALE, hub: HUB },
+            propeller: Propeller { chord: data.engine.prop_chord.clone(), beta_deg: data.engine.prop_beta_deg.clone(), hub: HUB },
             gear: a.gear,
             structure: a.structure,
             eye: a.eye,

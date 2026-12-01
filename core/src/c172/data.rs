@@ -39,6 +39,8 @@ pub struct EngineData {
     /// cruise power, from memory).
     pub egt_peak_rise: f64,
     pub prop_chord: Table,
+    /// Chord-line angle of the blade, degrees, against radius over tip radius.
+    pub prop_beta_deg: Table,
 }
 
 impl EngineData {
@@ -47,6 +49,7 @@ impl EngineData {
         let mixture_power = f.take("mixture_power").map_err(DataError::Engine)?;
         let egt_drop = f.take("egt_drop").map_err(DataError::Engine)?;
         let prop_chord = f.take("prop_chord").map_err(DataError::Engine)?;
+        let prop_beta_deg = f.take("prop_beta_deg").map_err(DataError::Engine)?;
         f.finish().map_err(DataError::Engine)?;
         let e = EngineData {
             a0: 1.0,
@@ -59,6 +62,7 @@ impl EngineData {
             ram_recovery: 0.7,
             egt_peak_rise: 840.0,
             prop_chord,
+            prop_beta_deg,
         };
         e.rate()
     }

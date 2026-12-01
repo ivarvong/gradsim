@@ -143,23 +143,22 @@ fn power_lapse_with_height() {
 }
 
 /// The propeller's thrust and power coefficients against advance ratio at 2,300 rpm, sea level, beside NACA Report
-/// 640's propeller 5868-9 (Clark Y, 2 blades), figures 6 and 8, read by eye at 15 and 20 deg (0.75 R) and
-/// interpolated to this propeller's 17.9 deg.
+/// 640's propeller 5868-9 (Clark Y, 2 blades), figure 8, read by eye at 20 deg (0.75 R). This blade's chord-line
+/// angle is 22.4 deg at 0.75 R, so the 20 deg column is the nearest and not a match to interpolate to.
 #[test]
 fn propeller_coefficients() {
     let veh = vehicle();
     let (rho, sound) = (1.225, 340.3);
     let n = 2300.0 / 60.0;
     let d = 1.905;
-    // NACA TR 640 fig. 8, C_T at 15 and 20 deg, by eye.
-    let naca_ct = [(0.0, 0.100, 0.104), (0.2, 0.090, 0.104), (0.4, 0.065, 0.095), (0.6, 0.035, 0.065), (0.8, 0.005, 0.035)];
-    for (j, c15, c20) in naca_ct {
+    // NACA TR 640 fig. 8, C_T at 20 deg (0.75 R), by eye.
+    let naca_ct = [(0.0, 0.104), (0.2, 0.104), (0.4, 0.095), (0.6, 0.065), (0.8, 0.035)];
+    for (j, c20) in naca_ct {
         let v = j * n * d;
         let p = veh.propeller.evaluate(2.0 * core::f64::consts::PI * n, rho, sound, simkernel::frames::v(v, 0.0, 0.0));
         let ct = p.thrust / (rho * n * n * d.powi(4));
         let cp = p.torque * 2.0 * core::f64::consts::PI * n / (rho * n.powi(3) * d.powi(5));
-        let naca = c15 + (17.9 - 15.0) / 5.0 * (c20 - c15);
-        println!("PROP J {j:.1}: C_T {ct:.4} (NACA 640 at 17.9 deg {naca:.3}), C_P {cp:.4}");
+        println!("PROP J {j:.1}: C_T {ct:.4} (NACA 640 at 20 deg {c20:.3}), C_P {cp:.4}");
     }
 }
 
