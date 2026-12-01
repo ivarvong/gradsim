@@ -235,6 +235,9 @@ vec3 umbraSkyRad(float el) {
 // On a surface the tone curve's toe turns that into black. This scale is the horizon ring lighting
 // the land and the airframe, added only to surface irradiance, not to the sky's radiance.
 const float UMBRA_SURFACE = 18.0;
+// Geometric open at which the view from inside the umbra reaches a sunlit ground. About 750 km
+// off the axis; the penumbra itself runs on to roughly 4000 km (see eclipseShown).
+const float PENUMBRA_OPEN = 0.22;
 float eclipseCoveredBias(vec3 p, float bias) {
   if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 0.0;
   // moonAt is where the sky placed the Moon. Falling back to the eye keeps a frame that has not set it.
@@ -264,12 +267,11 @@ float eclipseOpen(vec3 p) {
   return 1.0 - eclipseCovered(p);
 }
 // Fraction of the full beam to draw. Geometric open is right in daylight (a partial eclipse just
-// dims the Sun). Once the eye is in the umbra, skyFull.w is 1 and the exposure is twilight, and a
-// geometric open of a couple of percent — about 80 km outside the umbra — is already far above the
-// tone curve. Everything past that clipped to one colour, so the shadow read as a cut disc. The
-// smoothstep spends the deep penumbra (o from 0 to 0.025, a few tens of kilometres past the umbra's
-// edge) on the climb. The top sits just over the tone shoulder, so sunlit land reads brighter than
-// the twilight horizon and still holds its texture.
+// dims the Sun). Once the eye is in the umbra, skyFull.w is 1 and the exposure is twilight, and the
+// raw beam would clip to one colour a few dozen kilometres outside the shadow. The umbra (open 0)
+// is about 240 km across here; open is still only ~0.12 at 500 km, ~0.30 at 1000 km and 1 near
+// 4000 km, which is the real penumbra. PENUMBRA_OPEN spends that climb on the tone curve, so the
+// edge is a broad gradient and the far land is sunlit without going flat white.
 float eclipseShown(float o) {
   float u = skyFull.w;
   if (u < 0.001) return o;
@@ -278,15 +280,18 @@ float eclipseShown(float o) {
   // 1.6 puts a mid-grey Lambertian just over the tone shoulder: sunlit land stays brighter than the
   // twilight horizon, and the ground's own texture is not blown out to white noise.
   float cap = 1.6 / max(over, 1.0);
-  float t = clamp(o / 0.025, 0.0, 1.0);
-  return mix(o, t * t * (3.0 - 2.0 * t) * cap, u);
+  float t = clamp(o / PENUMBRA_OPEN, 0.0, 1.0);
+  // A root, not a smoothstep: the smoothstep stays dark until most of the penumbra is behind the eye,
+  // so the shadow read as a disc. The climb starts at the umbra's edge and is full near 750 km.
+  float s = pow(t, 0.55);
+  return mix(o, s * cap, u);
 }
 vec3 sunHere(vec3 p) { return eclGeom.w < 0.5 ? sunE.rgb : sunFull.rgb * eclipseShown(eclipseOpen(p)); }
 vec3 skyHere(vec3 p) {
   if (eclGeom.w < 0.5) return skyE.rgb;
   float o = eclipseOpen(p);
-  // Twilight ambient across the inner penumbra, not a switch at 97 percent.
-  float u = smoothstep(0.90, 1.0, 1.0 - o);
+  // Twilight ambient through the same broad penumbra as the beam, full only in the umbra.
+  float u = 1.0 - smoothstep(0.0, PENUMBRA_OPEN, o);
   return mix(skyFull.rgb * o, umbraE.rgb * UMBRA_SURFACE, u);
 }
 `;

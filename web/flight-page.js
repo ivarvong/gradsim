@@ -939,7 +939,27 @@ export async function bootFlight(scene) {
       // cruise (sr71-page.js), not the Cessna's approach speed.
       const high = agl > 500;
       const speed = sr71 ? (high ? 3 * 296.9 : 180) : (high ? 120 * KT : FINAL.speed);
-      PLACES.view = { lat: scene.lat, lon: scene.lon, heading: end.true_heading, spawn: { kind: "airborne", height: agl, speed }, cruise: high && !sr71 };
+      // Totality: point the nose at the Sun and rest the head so the corona sits in the upper
+      // windscreen with the horizon still in frame. The pattern rest looks 10° down and loses it,
+      // and a look off to one side shows the door instead of the windscreen.
+      let heading = end.true_heading;
+      if (!sr71 && high && scene.time && (scene.view ?? "cockpit") === "cockpit") {
+        const want = Date.parse(scene.time);
+        if (Number.isFinite(want)) {
+          const when = new Date(Math.min(sky.to.getTime(), Math.max(sky.from.getTime(), want)));
+          const here = sky.at(when, scene.lat, scene.lon, ell);
+          const sep = Math.hypot(here.sun.azimuth - here.moon.azimuth, here.sun.trueAltitude - here.moon.trueAltitude);
+          if (sep < 0.2 && here.sun.trueAltitude > 10) {
+            heading = here.sun.azimuth;
+            view.yaw = 0;
+            // 24.6° under the Sun: the disc clears the top of the 60° windscreen and the glareshield
+            // stays along the bottom. Higher, and the cabin is the ceiling; lower, and the corona leaves.
+            view.pitch = here.sun.trueAltitude * DEG - 24.6 * DEG;
+            view.pinned = true;
+          }
+        }
+      }
+      PLACES.view = { lat: scene.lat, lon: scene.lon, heading, spawn: { kind: "airborne", height: agl, speed }, cruise: high && !sr71 };
       where = "view"; reset();
     }
     if (scene.time) { timeTouched = true; skyShift = (Date.parse(scene.time) - epoch.getTime()) / 3600000; }

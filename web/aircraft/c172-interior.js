@@ -361,8 +361,9 @@ function addSeatsAndLiner(g, sp) {
     const rise = Math.min(1, Math.max(0, (x - 0.22) / 0.52));
     return -0.56 - rise * 0.94 + roll * 0.07;
   };
+  // Stop at the header. Carried forward of it, the liner crosses the windscreen as a slab.
   grid(g, sp.liner[0], sp.liner[1], (u, v) => {
-    const x = 0.22 + u * 0.85, y = -0.46 + v * 0.92;
+    const x = 0.22 + u * 0.50, y = -0.46 + v * 0.92;
     return [x, y, linerZ(x, y)];
   }, 5, [0, 0, 1]);
   // Overhead vent, a dark mouth in the headliner just left of the centreline. Coarse on the fallback tier.

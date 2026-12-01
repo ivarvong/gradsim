@@ -24,7 +24,7 @@ vec3 surfaceLight(vec3 albedo, vec3 n, vec3 p, float skyVis) {
   // does not sit in the oval as a hole. Close ground (the cockpit's view) is unchanged.
   if (eclGeom.w > 0.5) {
     float o = eclipseOpen(p);
-    float u = smoothstep(0.92, 1.0, 1.0 - o);
+    float u = 1.0 - smoothstep(0.0, 0.04, o);
     float far = smoothstep(6.0, 30.0, length(fwidth(p)));
     vec3 fill = umbraE.rgb * UMBRA_SURFACE * 0.16 / M_PI;
     L = mix(L, fill, u * far);

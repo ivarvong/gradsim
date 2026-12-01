@@ -156,7 +156,27 @@ void main() {
   vec4 nt = mix(texture(u_nrm, v_nst), texture(u_nrm, v_nstp), v_morph);
   vec2 ne = nt.rg * 2.0 - 1.0;
   vec3 n = normalize(east * ne.x + north * ne.y + up * sqrt(max(1.0 - dot(ne, ne), 0.0)));
-  vec4 col = mix(texture(u_col, v_cst), texture(u_col, v_cstp), v_morph);
+  float dist = length(v_rel);
+  float foot = length(vec2(length(dFdx(v_rel)), length(dFdy(v_rel))));
+  // A minified normal map aliases into dark speckle. Fade it to vertical, and from altitude drop it:
+  // a 65-texel map over a kilometre-wide pixel is noise, not relief.
+  float nPix = max(length(dFdx(v_nst.xy)), length(dFdy(v_nst.xy))) * ${POSTS.toFixed(1)};
+  float nKeep = (1.0 - smoothstep(0.6, 2.2, nPix)) * (1.0 - smoothstep(12000.0, 50000.0, dist));
+  n = normalize(mix(up, n, nKeep));
+  // Mip by the pixel's footprint. From the high limb pass the colour's four levels still leave a texel
+  // or two a pixel at the limb, which reads as speckle, so those samples are a wide average of the
+  // coarsest level: soft geographic patches, not the imagery's grain. The relief goes too.
+  float screenLod = log2(max(foot / max(v_texel, 1.0), 1.0));
+  float lod = clamp(screenLod, 0.0, 3.0);
+  vec4 col;
+  if (u_limb.w > 1000.0) {
+    n = up;
+    vec2 gx = vec2(0.16, 0.0), gy = vec2(0.0, 0.16);
+    col = textureLod(u_col, v_cst, 3.0) * 0.36
+        + (textureLod(u_col, vec3(v_cst.xy + gx, v_cst.z), 3.0) + textureLod(u_col, vec3(v_cst.xy - gx, v_cst.z), 3.0)
+         + textureLod(u_col, vec3(v_cst.xy + gy, v_cst.z), 3.0) + textureLod(u_col, vec3(v_cst.xy - gy, v_cst.z), 3.0)) * 0.16;
+    col = mix(col, textureLod(u_col, v_cstp, 3.0), v_morph);
+  } else col = mix(textureLod(u_col, v_cst, lod), textureLod(u_col, v_cstp, lod), v_morph);
   vec3 colour = col.rgb;
   vec4 aux = texture(u_aux, v_ast);
   float water = smoothstep(0.35, 0.65, col.a);       // the colour tile's alpha: the water mask (bake/conus.py)
@@ -169,28 +189,32 @@ void main() {
     float dn = max(max(u_seam.x - lat, lat - u_seam.z), 0.0) * 6371000.0, de = max(max(u_seam.y - lon, lon - u_seam.w), 0.0) * 6371000.0 * cos(lat);
     albedo *= mix(vec3(1.0), u_seamMatch.rgb, 1.0 - smoothstep(0.0, u_seamMatch.w, length(vec2(dn, de))));
   }
-  // Where the satellite colour is magnified (a texel over several pixels: low over the continent, or any view of the
-  // published 650 m colour from closer than about 30 km), its blur reads as fog: fields and woods at a third and a ninth
-  // of a texel from the shared detail noise, anchored to the ground (ILLUSTRATIVE: not data; CHOSEN amplitudes), fading
-  // in from 2 to 8 pixels a texel; a little relief in the normal from the same noise (ILLUSTRATIVE).
-  float foot = length(vec2(length(dFdx(v_rel)), length(dFdy(v_rel))));
-  float mag = smoothstep(2.0, 8.0, v_texel / max(foot, 1e-3)) * (1.0 - water);
+  // Where the satellite colour is magnified (a texel over several pixels), its blur reads as fog: soft
+  // patches from the detail noise, anchored to the ground (ILLUSTRATIVE). The wavelength is kept to a few
+  // pixels and the sample takes that footprint's mip: from altitude the base level is a few metres a texel
+  // and aliases to a tiled speckle. Amplitudes CHOSEN, fading in from 2 to 8 pixels a colour texel.
+  vec2 q = vec2(lon * cos(lat), lat) * 6371000.0;
+  vec2 qdx = dFdx(q), qdy = dFdy(q);
+  // Gone once a pixel covers more than a few tens of metres: the octaves are then finer than the land.
+  float mag = smoothstep(2.0, 8.0, v_texel / max(foot, 1e-3)) * (1.0 - water) * (1.0 - smoothstep(4000.0, 20000.0, dist));
   if (mag > 0.0) {
-    vec2 q = vec2(lon * cos(lat), lat) * 6371000.0;
-    float s1 = v_texel * 0.33, s2 = v_texel * 0.11;
-    vec4 d1 = texture(u_detail, q / s1 + 0.37), d2 = texture(u_detail, q / s2 + 0.71);
-    albedo *= 1.0 + mag * ((d1.r - 0.5) * 0.45 + (d2.g - 0.5) * 0.3);
-    vec2 g = vec2(d1.b - 0.5, d1.a - 0.5) * 0.25 * mag;
+    float s1 = max(v_texel * 0.33, foot * 3.0), s2 = max(v_texel * 0.11, foot * 6.0);
+    vec4 d1 = textureGrad(u_detail, q / s1 + 0.37, qdx / s1, qdy / s1);
+    vec4 d2 = textureGrad(u_detail, q / s2 + 0.71, qdx / s2, qdy / s2);
+    albedo *= 1.0 + mag * ((d1.r - 0.5) * 0.22 + (d2.g - 0.5) * 0.12);
+    vec2 g = vec2(d1.b - 0.5, d1.a - 0.5) * 0.10 * mag;
     n = normalize(n + east * g.x + north * g.y);
   }
   vec3 p = eyeT.xyz + v_rel;
-  float shadow = nt.b;
+  // The horizon-shadow channel is the normal map's blue, and that map has no mips. From altitude a
+  // pixel covers many of its texels and the channel aliases to dark speckle. Hills don't read there.
+  float shadow = u_limb.w > 1000.0 ? 1.0 : nt.b;
   float muS = dot(up, sunDir.xyz), cs = cloudShadow(p, sunDir.xyz);
   // The Moon's parallax (gfx/eclipse.js). Outside an eclipse eclipseOpen is 1 and this is the uneclipsed beam, as before.
   float eOpen = eclipseOpen(p);
   vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * eclipseShown(eOpen);
   vec3 skyG = groundSky(muS);
-  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb * UMBRA_SURFACE, smoothstep(0.90, 1.0, 1.0 - eOpen));
+  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb * UMBRA_SURFACE, 1.0 - smoothstep(0.0, PENUMBRA_OPEN, eOpen));
   vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
   vec3 E = sunG * max(dot(n, sunDir.xyz), 0.0) * shadow * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0)
@@ -227,9 +251,23 @@ void main() {
   // From altitude the air column eats the umbral ground, and the tone curve then crushes what remains.
   // Put the horizon-ring fill back on the deep umbra so the shadow is twilight, not a black cutout.
   if (eclGeom.w > 0.5 && glow < 0.5) {
-    float u = smoothstep(0.92, 1.0, 1.0 - eOpen);
+    // Only the deep umbra. A wider mix painted the whole penumbra one flat colour.
+    float u = 1.0 - smoothstep(0.0, 0.02, eOpen);
     vec3 fill = umbraE.rgb * UMBRA_SURFACE * 0.16 / M_PI * exposure();
     shown = mix(shown, fill, u * 0.75);
+  }
+  // From high up the aerial table is exposed for the eye's Sun, which is gone in the umbra, so the
+  // sunlit land past the shadow has no blue distance. A Rayleigh veil grows with the path length.
+  if (u_limb.w > 1000.0) {
+    // The aerial table's in-scatter is scaled by the eye's Sun, which is gone in the umbra, so it
+    // cannot blue the lit land. A Rayleigh veil in the exposed picture, stronger with the path.
+    float haze = 1.0 - exp(-max(dist - 20000.0, 0.0) / 140000.0);
+    // The umbra stays dark. The penumbra is already bright well before it is fully open, and that
+    // is the land the haze has to turn blue.
+    float lit = smoothstep(0.0, 0.05, eOpen);
+    float Y = max(dot(shown, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+    vec3 aerial = vec3(0.50, 0.66, 1.15) * Y;
+    shown = mix(shown, aerial, clamp(haze * lit, 0.0, 0.88));
   }
   if (glow > 0.001) {
     vec3 gcol = eclGeom.w > 0.5 ? umbraSkyRad(0.0) * exposure() : skyLookup(normalize(v_bent));

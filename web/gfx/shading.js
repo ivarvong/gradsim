@@ -162,7 +162,11 @@ float cloudShadow(vec3 p, vec3 L) {
   float h = altitudeOf(p), mid = cloud.x + 0.35 * (cloud.y - cloud.x);
   if (h > mid) return 1.0;
   vec2 at = p.xz + L.xz / L.y * (mid - h);
-  float c = cloudCoverage(at);
+  // The finest coverage octave is about 11 m a texel. misc.y is radians a pixel, so this is the
+  // pixel's footprint. Lod 0 from altitude aliases that octave into a tiled speckle on the ground.
+  float foot = length(p - eyeT.xyz) * max(misc.y, 1e-5);
+  float lod = clamp(log2(max(foot / 12.0, 1.0)), 0.0, 8.0);
+  float c = cloudCoverageAt(at, lod);
   float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * c * c * (0.4 + 0.6 * c);
   return mix(exp(-tau / L.y), 1.0 / (1.0 + 0.75 * 0.15 * tau), 0.5);
 }
