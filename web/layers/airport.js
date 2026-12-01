@@ -118,9 +118,10 @@ void main() {
       pa = mix(pa, white, paint);
       prough = mix(prough, 0.6, paint);
     }
-    // Wet pavement (a parameter for weather; 0 now): darker and smoother (Lekner and Dorf 1988: water filling a rough
-    // surface's pores darkens it; CHOSEN 40 %).
-    pa *= mix(1.0, 0.6, u_wet); prough = mix(prough, 0.12, u_wet);
+    // Wet pavement (weather is not simulated; the default is a light film, and ?wet= sets it, 0 dry to 1 soaked).
+    // Lekner and Dorf 1988: water filling a rough surface's pores darkens it (CHOSEN 45 %) and leaves a smooth film,
+    // so the sky reflection in surfaceSpecular reads as a sheen instead of a dull highlight.
+    pa *= mix(1.0, 0.55, u_wet); prough = mix(prough, 0.05, u_wet);
     albedo = mix(albedo, pa, paved);
     rough = mix(rough, prough, paved);
     n = normalize(mix(n, vec3(0.0, 1.0, 0.0), paved));
@@ -328,7 +329,8 @@ export function airportLayers({ gl, frame, tile, manifest, caps, product, base =
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform4f(P.u_paveGrid, ...part.gridU); gl.uniform1f(P.u_paveBand, part.band);
   };
-  const state = { wet: 0, tone: product?.runway_tone ? "loading" : "none" };
+  // CHOSEN 0.4: a light film, so the runway carries a sky sheen. ?wet=0 is dry. Not weather; there is no rain model.
+  const state = { wet: 0.4, tone: product?.runway_tone ? "loading" : "none" };
   // The runways' photographed tone (bake/airport.py), after the first frame: resampled into the atlas's B channel.
   // Until it arrives the runways are a plain mean shade. The pavement's albedo scale comes from its median.
   const toneInfo = product?.runway_tone ?? null;

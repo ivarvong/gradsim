@@ -987,6 +987,8 @@ export async function bootFlight(scene) {
       config: () => ({ ...panelCfg }),
       /** The airframe drawn and its stand-in state for effects the physics does not have yet (aircraft/sr71.js readSr71). */
       visual: () => VISUAL,
+      /** Runway wetness, 0 dry to 1 soaked. Omit the argument to read it. */
+      wet: (w) => (w === undefined ? renderer.wet() : (renderer.wet(w), ensureFrame(), renderer.wet())),
       /** One frame drawn now with the page's own counts (?count=1 or ?bench=1): draw calls, vertices, GPU memory by kind. */
       count: () => { if (!glCounts) return null; const was = sceneOn; sceneOn = true; glCounts.beginFrame(); paint(); sceneOn = was; return { ...glCounts.frame, memory: glCounts.memory() }; },
       benchReport: () => window.__benchReport ?? null, visualStub: (o) => { if (o) Object.assign(visualStub, o); return { ...visualStub }; },
