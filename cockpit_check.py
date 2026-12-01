@@ -60,7 +60,10 @@ COMPOSITION = """async () => {
 def check_geometry(name, g, portrait):
     l = g["layout"]
     items = list(l["items"].items())
-    assert items, f"{name}: no instruments (the flight display, the dials or, with the 3D panel, the engine strip)"
+    if l["kind"] == "panel3d":
+        assert not items, (name, "the 3D panel is the instrument; the overlay stays clear of it", items)
+    else:
+        assert items, f"{name}: no instruments (the flight display or the dials)"
     assert len(g["buttons"]) == 11, (name, g["buttons"])
     for b in g["buttons"]:
         assert b["w"] >= 44 and b["h"] >= 44, f"{name}: button {b['id']} is {b['w']:.0f} x {b['h']:.0f}, under 44 pt"

@@ -79,14 +79,13 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
   lever.h = Math.max(44, C.trim.y - GAP2 - lever.y);
   if (!instruments || (panel3d && !portrait)) {
     // Instruments off, or the 3D panel (landscape and desktop cockpit view): the panel is the instrument. The brake and the
-    // flap selector stand in a column at the left edge and the engine strip at the top left, so nothing covers the panel.
+    // flap selector stand in a column at the left edge. No engine strip over the picture: the tachometer is on the panel.
     if (instruments && panel3d) {
       const flapsV = { x: L + GAP2, y: C.trim.y + C.trim.h - 4 * 44, w: 64, h: 4 * 44, vertical: true };
       const brakeV = { x: L + GAP2, y: flapsV.y - GAP2 - 52, w: 64, h: 52 };
       const thumbs = { x: brakeV.x, y: brakeV.y, w: 64, h: flapsV.y + flapsV.h - brakeV.y, direction: "column" };
-      const ex = L + GAP2 + 64 + GAP2, engine = { x: ex, y: C.top + GAP2 + 24 + GAP2, w: Math.min(300, runway.x - GAP2 - ex), h: 52 };
-      return { ...base, brake: brakeV, flaps: flapsV, thumbs, kind: "panel3d", lever, items: { engine }, items3d: true, fma,
-        annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: engine.x + 2, y: engine.y + engine.h + 14 } };
+      return { ...base, brake: brakeV, flaps: flapsV, thumbs, kind: "panel3d", lever, items: {}, items3d: true, fma,
+        annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: L + GAP2 + 2, y: C.top + GAP2 + 24 + GAP2 + 22 } };
     }
     return { ...base, kind: "none", lever, items: {}, items3d: true, fma, annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: L + GAP2 + 2, y: C.top + GAP2 + 40 } };
   }

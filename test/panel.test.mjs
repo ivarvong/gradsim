@@ -54,10 +54,10 @@ test("the instruments take little of the outside view: under a quarter of a phon
 test("cockpit view in landscape and on a desktop: the 3D panel is the instrument (no 2D dials or tapes)", () => {
   for (const name of ["landscape", "desktop"]) {
     const l = layoutPanel({ ...SCREENS[name], sill: SCREENS[name].height * 0.6, panel3d: true });
-    assert.equal(l.kind, "panel3d"); assert.deepEqual(Object.keys(l.items), ["engine"]);
+    assert.equal(l.kind, "panel3d"); assert.deepEqual(Object.keys(l.items), []);
     // Nothing over the panel: the brake and the flap detents in a column at the left edge, each at least 44 pt.
     assert.ok(l.flaps.vertical && l.flaps.h / 4 >= 44 && l.flaps.w >= 44 && l.brake.h >= 44 && l.flaps.x + l.flaps.w < l.width * 0.2);
-    for (const c of [l.brake, l.flaps, l.trim, l.lever, l.quick, l.topright]) assert.ok(!overlaps(c, l.items.engine) && !overlaps(c, l.runway));
+    for (const c of [l.brake, l.flaps, l.trim, l.lever, l.quick, l.topright]) assert.ok(!overlaps(c, l.runway));
   }
 });
 
