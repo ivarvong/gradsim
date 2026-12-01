@@ -18,7 +18,7 @@ import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
-import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY } from "./camera.js";
+import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, C172_SEAT, flightFocal } from "./camera.js";
 import { buildUrl } from "./scene.js";
 import { shape, keyAxis, readDevice, primaryDevice, deviceActive } from "./stick.js";
 import { facesClear } from "./aircraft/cockpit.js";
@@ -301,7 +301,7 @@ const frameClock = frameTimes(4), profile = frameProfile(4);
 // scaffolding that draws it on the Cessna's physics). Its chase framing; stub state for the SR-71's effects until the
 // physics has the fields (aircraft/sr71.js readSr71): `?ab=` afterburner 0..1, `?gear=0|1`, `?chute=1`.
 const VISUAL = visualAircraft(params), SCAFFOLD = scaffolded(params), scaffoldCam = newCamera();
-Object.assign(view, FRAMING[VISUAL], FRAMING[VISUAL].rest, { eyeBody: VISUAL === "sr71" ? SR71_EYE_BODY : C172_EYE_BODY });
+Object.assign(view, FRAMING[VISUAL], FRAMING[VISUAL].rest, { eyeBody: VISUAL === "sr71" ? SR71_EYE_BODY : C172_EYE_BODY, seat: VISUAL === "sr71" ? null : C172_SEAT });
 const visualStub = {};
 // Benchmark mode (bench.js): the page's own GPU accounting (bench.js installGlCounters) is installed before the renderer's context
 // exists, also for ?count=1 (the gate's budget check); the page's own loop stands still while the benchmark runs.
@@ -601,7 +601,7 @@ function resize() {
   W = innerWidth; H = innerHeight;
   sceneCanvas.width = Math.round(W * DPR); sceneCanvas.height = Math.round(H * DPR);
   canvas.width = 1; canvas.height = 1;
-  F = Math.hypot(W, H) * 0.46;
+  F = flightFocal(W, H);
   document.body.classList.toggle("portrait", H > W);
   if (!viewChosen) { view.mode = defaultView(H > W ? "portrait" : "landscape"); showView(); }
   relayout();

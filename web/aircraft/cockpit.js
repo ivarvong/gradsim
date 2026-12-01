@@ -42,7 +42,7 @@ void pose(inout vec3 p, inout vec3 nr) {
     float lever = part == 6 ? u_ctrl.z : u_ctrl.w;
     p.z -= (lever - 0.5) * 0.020;
   } else if (part == 8) {
-    vec2 c = vec2(-0.28, 0.07);
+    vec2 c = vec2(-0.40, 0.07);
     vec2 q = p.yz - c; float a = u_ctrl2.x * 0.9, ca = cos(a), sa = sin(a);
     p.yz = c + mat2(ca, -sa, sa, ca) * q;
   } else if (part == 9) {
@@ -51,7 +51,7 @@ void pose(inout vec3 p, inout vec3 nr) {
     q.xz = mat2(ca, sa, -sa, ca) * q.xz;
     p = base + q;
   } else if (part == 10) {
-    vec2 c = vec2(-0.30, 0.10);
+    vec2 c = vec2(-0.44, 0.10);
     vec2 q = p.yz - c; float a = u_ctrl2.z * 0.40, ca = cos(a), sa = sin(a);
     p.yz = c + mat2(ca, -sa, sa, ca) * q;
   }
@@ -201,7 +201,7 @@ void main() {
     float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
     float radial = length(vec2(v_body.y - sideY, v_body.z - u_yoke.y));
     // The shaft is the part back toward the panel. The wheel, further forward, stays black.
-    bool shaft = c172 && radial < 0.014 && v_body.x > u_yoke.x - 0.096;
+    bool shaft = c172 && radial < 0.014 && v_body.x > u_yoke.x - 0.062;
     float grain = vnoise(su * 48.0);
     albedo = shaft ? vec3(0.62, 0.63, 0.64) : vec3(0.018, 0.018, 0.019) * (0.90 + 0.12 * grain);
     rough = shaft ? 0.18 : 0.48;
@@ -385,7 +385,7 @@ void main() {
   if (c172 && mat == 4) {
     float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
     float radial = length(vec2(v_body.y - sideY, v_body.z - u_yoke.y));
-    if (!(radial < 0.014 && v_body.x > u_yoke.x - 0.096)) {
+    if (!(radial < 0.014 && v_body.x > u_yoke.x - 0.062)) {
       float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 2.0);
       L += vec3(0.62, 0.64, 0.66) * rim * 0.28 * exposure();
     }
@@ -513,7 +513,7 @@ export function packAtlas(items, width = 1024) {
 const c172Built = new Map();
 
 /** The Cessna 172P cockpit. `lod` is "high" (desktop), "medium" (phone) or "low".
- *  The six-pack stays on the centreline (the eye is there; panel-layout.js). Panel and glareshield albedos are
+ *  The six-pack sits in front of the left seat (panel-layout.js, camera.js C172_SEAT). Panel and glareshield albedos are
  *  dark greys; the sunlight does the warming. */
 export function c172Cockpit(lod = "high") {
   const key = lod === "low" || lod === "medium" ? lod : "high";

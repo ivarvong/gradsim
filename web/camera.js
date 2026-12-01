@@ -101,7 +101,11 @@ export function viewCamera(body, view, out) {
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
   const f2 = [0, 1, 2].map((i) => f1[i] * cp - body.down[i] * sp);
   const d2 = [0, 1, 2].map((i) => body.down[i] * cp + f1[i] * sp);
-  out.eye.set(body.eye); out.fwd.set(f2); out.right.set(r1); out.down.set(d2);
+  out.eye.set(body.eye);
+  // The left seat (view.seat, body axes). The head still yaws and pitches about that point.
+  const seat = view?.seat;
+  if (seat) for (let i = 0; i < 3; i++) out.eye[i] += body.fwd[i] * (seat[0] || 0) + body.right[i] * (seat[1] || 0) + body.down[i] * (seat[2] || 0);
+  out.fwd.set(f2); out.right.set(r1); out.down.set(d2);
   return out;
 }
 
@@ -154,9 +158,10 @@ export const scaffolded = (params) => params.get("visual") === "sr71" && params.
 
 /** Chase-view framing per airframe: distance behind and height above the centre of gravity (m), orbit limits. */
 export const FRAMING = {
-  // The seat looks 10 degrees down (CHOSEN): the coaming and the panel fill the frame the way a 172S photo does,
-  // and the sill stays above 40 % of the viewport (cockpit_check). A phone in landscape still holds the lower row.
-  c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0, pitch: -0.175 }, sillTan: 0.15 / 0.90 },
+  // The left seat looks 11 degrees down and 7 degrees right (CHOSEN): the six-pack stays in front of the pilot,
+  // the stack and the copilot yoke come into a photo's 80 degree frame, and the sill stays above 40 % of the
+  // viewport (cockpit_check). A phone in landscape still holds the lower row.
+  c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0.12, pitch: -0.19 }, sillTan: 0.15 / 0.90 },
   // The SR-71's cockpit view rests 10 degrees down (CHOSEN): its instruments sit 25 to 45 degrees under the eye line.
   // Its sill: the coaming's edge 1.0 m ahead of and 0.125 m under the eye (aircraft/cockpit.js sr71Cockpit).
   sr71: { distance: 46, height: 8, target: 1.0, rest: { yaw: 0, pitch: -0.17 }, sillTan: 0.125 / 1.0 },
@@ -166,6 +171,16 @@ export const FRAMING = {
  * file in test/aircraft.test.mjs), and the Cessna's (core/src/c172.rs: eye; gear contact 1.20 m below the CG). */
 export const SR71_EYE_BODY = [13.45, 0.0, -0.9], SR71_CONTACT_Z = 1.9;
 export const C172_EYE_BODY = [0.10, 0.0, -0.29], C172_CONTACT_Z = 1.20;
+/** Where the left-seat pilot sits relative to the physics eye (body axes, metres). The physics eye stays on the
+ *  centreline (core c172.rs); chase and tower still derive the centre of gravity from C172_EYE_BODY. The cockpit
+ *  and the eye view add this, so the camera is the left seat. */
+export const C172_SEAT = [0, -0.20, 0];
+/** Horizontal field of the seat view, the framing of a 172 cockpit photo. Portrait keeps the older focal length. */
+export const C172_HFOV = 80 * Math.PI / 180;
+export function flightFocal(width, height) {
+  if (width >= height) return (width / 2) / Math.tan(C172_HFOV / 2);
+  return Math.hypot(width, height) * 0.46;
+}
 
 /**
  * SCAFFOLDING: the body camera of an SR-71 standing where the Cessna's physics is: same attitude, its wheels on the
