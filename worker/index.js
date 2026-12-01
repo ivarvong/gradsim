@@ -1,6 +1,7 @@
-// The gradsim Worker: the telemetry sink at POST /t (web/telemetry.js) and a stateless MCP endpoint at POST /mcp
-// (worker/mcp.js). Assets run first except those two paths (cloudflare.config.ts: assets.runWorkerFirst). A request
-// that matches no asset still reaches this handler, which answers it with the same bare 404 the assets layer gives.
+// The gradsim Worker: the telemetry sink at POST /t (web/telemetry.js), a stateless MCP endpoint at POST /mcp
+// (worker/mcp.js), and the /code/ assets (cloudflare.config.ts: assets.runWorkerFirst). A hashed /code/ name the
+// selected version does not have is answered from the unhashed copy of that file, no-store. Anything else that
+// matches no asset is the same bare 404 the assets layer gives.
 import { handleMcp } from "./mcp.js";
 import { createSky } from "../web/sky.js";
 import { catalogFromWorld, angularSeparation } from "../web/scene.js";
@@ -133,6 +134,37 @@ async function loadBake(env, request) {
   };
 }
 
+// scripts/build.mjs names a file code/<dir>/<name>.<sha256:12>.<ext> and writes the same bytes at code/<dir>/<name>.<ext>.
+// During a deploy, one location can serve the new index.html while another still has the previous version, whose
+// manifest has no new hash (version skew). The miss is answered with that copy, so the hash the page named does not 404.
+const HASHED_CODE = /^\/code\/(.+)\.([0-9a-f]{12})\.(js|wasm)$/;
+
+function withCache(response, cacheControl) {
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", cacheControl);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function codeAsset(request, env) {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  if (!env.ASSETS) return null;
+  const url = new URL(request.url);
+  const hit = await env.ASSETS.fetch(request);
+  // The unhashed twin changes every deploy. A direct request must revalidate; the /code/* header would pin it for a year.
+  if (hit.status !== 404) return HASHED_CODE.test(url.pathname) ? hit : withCache(hit, "no-cache");
+  const m = HASHED_CODE.exec(url.pathname);
+  if (!m) return null;
+  const plain = `/code/${m[1]}.${m[3]}`;
+  if (plain.includes("..")) return null;
+  const fallbackUrl = new URL(request.url);
+  fallbackUrl.pathname = plain;
+  fallbackUrl.search = "";
+  const fallback = await env.ASSETS.fetch(new Request(fallbackUrl, request));
+  // no-store: the stand-in must not be cached for a year under the hashed URL it stood in for.
+  if (fallback.status === 404) return null;
+  return withCache(fallback, "no-store");
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -140,6 +172,10 @@ export default {
     if (url.pathname === "/mcp") {
       try { return await handleMcp(request, await bake(env, request)); }
       catch (err) { return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: String(err?.message ?? err) } }), { status: 500, headers: { "content-type": "application/json", "cache-control": "no-store" } }); }
+    }
+    if (url.pathname.startsWith("/code/")) {
+      const asset = await codeAsset(request, env);
+      if (asset) return asset;
     }
     return new Response(null, { status: 404 });
   },
