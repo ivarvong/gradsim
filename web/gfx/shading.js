@@ -15,8 +15,8 @@ export const FRAME = {
   viewProj: 0, eyeT: 16, sunDir: 20, sunE: 24, moonDir: 28, moonE: 32, skyE: 36, camRight: 40, camUp: 44, camFwd: 48,
   misc: 52, grid0: 56, grid1: 60, grid2: 64, gridSize: 68, atmo: 72, lightTOA: 76, cloud: 80, cloudWind: 84, season: 88, white: 92, observer: 96,
   localX: 100, localY: 104, localZ: 108, horizon: 112,
-  sunFull: 116, skyFull: 120, eclGeom: 124, umbraE: 128,
-  size: 132,
+  sunFull: 116, skyFull: 120, eclGeom: 124, umbraE: 128, moonAt: 132,
+  size: 136,
 };
 
 export const FRAME_GLSL = `
@@ -50,6 +50,7 @@ layout(std140) uniform Frame {
   vec4 skyFull;    // the daylight sky's illuminance with the Moon out of the way (lux); w the eye's umbra weight
   vec4 eclGeom;    // Moon distance (m), Moon radius (m), fraction of the Sun covered at the eye, 1 while an eclipse is on
   vec4 umbraE;     // umbral sky illuminance on a horizontal surface (lux)
+  vec4 moonAt;     // the Moon's position in scene metres, where the sky was computed (the aircraft, or this eye)
 };
 /** A scene direction in the eye's own east-up-south axes (the sky's tables). */
 vec3 toLocal(vec3 d) { return vec3(dot(localX.xyz, d), dot(localY.xyz, d), dot(localZ.xyz, d)); }

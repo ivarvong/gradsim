@@ -227,7 +227,9 @@ export function eclipseOpenAt(p, eye, sunDir, moonDir, moonDist, moonRadiusM, su
 export const ECLIPSE_GLSL = `
 float eclipseCoveredBias(vec3 p, float bias) {
   if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 0.0;
-  vec3 toMoon = eyeT.xyz + moonDir.xyz * eclGeom.x - p;
+  // moonAt is where the sky placed the Moon. Falling back to the eye keeps a frame that has not set it.
+  vec3 moonPos = dot(moonAt.xyz, moonAt.xyz) > 1.0 ? moonAt.xyz : eyeT.xyz + moonDir.xyz * eclGeom.x;
+  vec3 toMoon = moonPos - p;
   float dist = length(toMoon);
   float sep = acos(clamp(dot(toMoon / dist, sunDir.xyz), -1.0, 1.0));
   float mrad = asin(min(0.5, eclGeom.y / dist));

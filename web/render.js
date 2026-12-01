@@ -536,6 +536,10 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       put(FRAME.skyFull, ...(L.skyFull ?? [0, 0, 0]), L.umbraWeight ?? 0);
       put(FRAME.eclGeom, ec?.moonDist ?? 0, ec?.moonRadiusM ?? 0, ec?.covered ?? 0, ec && ec.covered > 0 ? 1 : 0);
       put(FRAME.umbraE, UMBRA_HORIZONTAL[0], UMBRA_HORIZONTAL[1], UMBRA_HORIZONTAL[2], 0);
+      // The Moon stays where the sky computed it (the aircraft). A posed camera then sees the same shadow.
+      const moonRef = f.vehicle?.body?.eye ?? E;
+      const moonDist = ec?.moonDist ?? 0;
+      put(FRAME.moonAt, moonRef[0] + L.moonDir[0] * moonDist, moonRef[1] + L.moonDir[1] * moonDist, moonRef[2] + L.moonDir[2] * moonDist, 0);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
       gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frameData);
 
