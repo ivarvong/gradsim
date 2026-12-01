@@ -557,12 +557,14 @@ export function createAircraft(gl) {
      * centreline and of the scene's origin (the runway 16 threshold): the runway is clear while it is above the sill. */
     inspect: () => ({ aircraft: "c172", drawn: state.drawn, view: state.view, vertices: state.vertices, triangles: state.triangles, drawCalls: state.drawn ? 2 + (state.cockpitCalls ?? 0) : 0,
       sillY: state.sillY, thresholdY: state.thresholdY, worldFraction: state.worldFraction ?? 1,
+      // The opaque edge in front of the pilot, left to right, in NDC: the glareshield lip or the cowl crown, whichever is higher.
+      edge: state.edge ? state.edge.map((p) => ({ x: p.x, y: p.y })) : null,
       cockpit: panel3d && state.cockpitCalls ? { ...panel3d.stats, atlas: panel3d.atlasStats() } : null }),
     draw(f) {
       state.drawn = false;
       const veh = f.vehicle;
       state.worldFraction = 1;
-      if (!veh?.body || veh.view === "eye") return;
+      if (!veh?.body || veh.view === "eye") { state.edge = null; return; }
       pose(veh);
       surfaceTransforms(veh.pitch ?? 0, veh.roll ?? 0, veh.yaw ?? 0, parts);
       gl.useProgram(prog.p);
@@ -578,10 +580,28 @@ export function createAircraft(gl) {
       if (inCockpit) {
         gl.depthRange(0, 0.0005);
         const ndcY = (m, p) => { const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; return (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w; };
-        const sill = [0, 1, 2].map((i) => model[12 + i] + model[i] * 1.0 + model[8 + i] * -0.14);
+        const ndcX = (m, p) => { const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; return w > 0.05 ? (m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w : null; }
+        const world = (b) => [0, 1, 2].map((i) => model[12 + i] + model[i] * b[0] + model[4 + i] * b[1] + model[8 + i] * b[2]);
+        const sill = world([1.0, 0, -0.14]);
         state.sillY = ndcY(vp, sill); state.thresholdY = ndcY(f.viewProj, [0, 0, 0]);
         state.worldFraction = Math.min(1, Math.max(0, (1 - state.sillY) / 2));
-      } else { state.sillY = null; state.thresholdY = null; state.worldFraction = 1; }
+        // The dash the pilot cannot see through: the glareshield lip, and the cowl crown where it rises above that lip.
+        // The cabin roof (above the windshield cut, z < -0.25) is not part of it. NDC of the world projection, the same
+        // one the runway lights use, so a light's screen position can be tested against this edge.
+        state.edge = [-0.52, -0.34, -0.17, 0, 0.17, 0.34, 0.52].map((y) => {
+          let best = null, ny = -Infinity;
+          const consider = (b) => {
+            if (b[2] < -0.25) return;
+            const p = world(b), x = ndcX(f.viewProj, p);
+            if (x === null) return;
+            const yk = ndcY(f.viewProj, p);
+            if (yk > ny) { ny = yk; best = { x, y: yk }; }
+          };
+          consider([0.98, y, -0.13 + (0.98 - 0.62) * 0.02 + y * y * 0.10]);
+          for (const s of STATIONS) if (s[0] > 0.4 && Math.abs(y) <= s[3]) consider([s[0], y, s[1]]);
+          return best;
+        }).filter(Boolean);
+      } else { state.sillY = null; state.thresholdY = null; state.worldFraction = 1; state.edge = null; }
       gl.bindVertexArray(vao);
       gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0);
       gl.bindVertexArray(null);

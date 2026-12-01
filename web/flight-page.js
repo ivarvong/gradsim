@@ -604,6 +604,7 @@ function relayout() {
   // 3D panel's own at the seat's true distance: unreadable on the owner's phone, 29 November); the 3D instruments only in
   // landscape and on a desktop, where the panel is large enough to read.
   layout = layoutPanel({ width: W, height: H, inset: insets(), instruments: instrumentsOn, sill, panel3d: view.mode === "cockpit" && W > H });
+  layout.sill = sill;
   hudClear = true;
   panel.setLayout(layout, Math.min(3, devicePixelRatio || 1));
   place($("quick"), layout.quick); place($("topright"), layout.topright); place($("thumbs"), layout.thumbs); place($("trims"), layout.trim);
@@ -628,10 +629,32 @@ function hud(s) {
   }
   ctx.lineCap = "butt"; ctx.lineJoin = "miter";
   mark(cx - 34, cy - 2, 68, 12);
-  // The PAPI enlarged for a small screen (papi-overlay.js): a pilot's aid, so not in the chase view (it is drawn over
-  // whatever is in front of it, and floated over the wing there); in the cockpit only above the glareshield's sill.
+  // The PAPI enlarged for a small screen (papi-overlay.js). The HUD canvas has no depth, so this used to paint the
+  // discs over the glareshield on a desktop cockpit (layout kind "panel3d" passed the full screen as the clip, and
+  // only the portrait kind clipped at the sill). The photometric sprites are a later pass with the depth test on;
+  // the airframe's depth is in [0, 0.0005], in front of the world's near plane, so the cockpit already hides them.
+  // This overlay keeps to the same edge: the glareshield lip and the cowl crown (aircraft inspect `edge`). Not in
+  // the chase view, where the same canvas would float the discs over the wing.
   if (sceneOn && view.mode !== "chase") {
-    papiOverlay.draw(ctx, W, H, layout.kind === "cockpit" ? layout.lever.y - 10 : H, Object.values(layout.items));
+    const edge = view.mode === "cockpit" ? renderer.inspect("aircraft")?.edge : null;
+    let below = H;
+    if (view.mode === "cockpit") {
+      if (edge?.length >= 2) {
+        const sx = edge.map((p) => ({ x: (p.x + 1) / 2 * W, y: (1 - p.y) / 2 * H })).sort((a, b) => a.x - b.x);
+        below = (x) => {
+          if (x <= sx[0].x) return sx[0].y;
+          if (x >= sx[sx.length - 1].x) return sx[sx.length - 1].y;
+          let i = 1;
+          while (i < sx.length && sx[i].x < x) i++;
+          const a = sx[i - 1], b = sx[i], t = (x - a.x) / (b.x - a.x || 1);
+          return a.y + (b.y - a.y) * t;
+        };
+      } else {
+        const ndc = renderer.inspect("aircraft")?.sillY;
+        below = ndc == null ? (layout.sill ?? H) : (1 - ndc) / 2 * H;
+      }
+    }
+    papiOverlay.draw(ctx, W, H, below, Object.values(layout.items));
     for (const d of papiOverlay.inspect()) mark(d.x - d.d / 2, d.y - d.d / 2, d.d, d.d);
   }
 
@@ -978,7 +1001,7 @@ export async function bootFlight(scene) {
       /** The instruments: last readings, the layout, what the panel redrew, and the PAPI as drawn on screen. */
       readings: () => readings, layout: () => layout, panelStats: () => ({ ...panel.stats, paintPanelMs: cost.panelMs, paintFrames: cost.frames }),
       resetStats: () => { Object.assign(panel.stats, { frames: 0, redrawn: 0, ms: 0, worstMs: 0 }); cost.panelMs = 0; cost.frames = 0; },
-      papi: () => papiOverlay.inspect(), instruments: (on) => { setInstruments(on); ensureFrame(); }, setting: (hundredths) => setSetting(hundredths),
+      papi: () => papiOverlay.inspect(), papiProjected: () => papiOverlay.projected(), instruments: (on) => { setInstruments(on); ensureFrame(); }, setting: (hundredths) => setSetting(hundredths),
       localSetting: () => localSetting(), pause: (on) => setPaused(on), paused: () => paused, menu: (open) => openMenu(open),
       config: () => ({ ...panelCfg }),
       /** The airframe drawn and its stand-in state for effects the physics does not have yet (aircraft/sr71.js readSr71). */
