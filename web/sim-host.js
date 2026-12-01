@@ -113,6 +113,18 @@ export async function loadCore(bytes) {
     get(name) { return wire()[field[name]]; },
     /** The whole snapshot as an object. */
     snapshot() { const w = wire(); return Object.fromEntries(schema.fields.map((name, i) => [name, w[i]])); },
+    /**
+     * The nav radio at the aircraft's current position (core/src/nav.rs). `mode`: 0 VOR, 1 ILS, 2 GPS. `freq` in MHz,
+     * `obs` the selected course in degrees magnetic. `from` and `wp` are { lat, lon } in degrees for a GPS direct-to.
+     * Returns null on a core built without the radio. A reading is derived, not part of the flight state.
+     */
+    nav(mode, freq, obs, from, wp) {
+      if (!x.sim_nav) return null;
+      const w = wire(), deg = 180 / Math.PI;
+      x.sim_nav(mode, freq, obs ?? 0, w[field.lat] * deg, w[field.lon] * deg, w[field.altitude_msl], from?.lat ?? 0, from?.lon ?? 0, wp?.lat ?? 0, wp?.lon ?? 0);
+      const b = view(Float64Array, x.sim_nav_ptr(), x.sim_nav_len());
+      return { valid: b[0] === 1, needle: b[1], flag: b[2], glideslope: b[3], glideslopeValid: b[4] === 1, falseLobe: b[5] === 1, distance: b[6], course: b[7], index: b[8] };
+    },
     statusLabel(code) { return schema.status[code]; },
     /**
      * The whole state as a blob (a Uint8Array copy): start another session from it with loadState, after an init with

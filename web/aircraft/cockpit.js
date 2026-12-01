@@ -13,6 +13,7 @@ import { PBR_GLSL } from "../gfx/model.js";
 import { CABIN_GLSL } from "../gfx/cabin.js";
 import { createInstrumentAtlas } from "../panel.js";
 import { C172_PANEL, PANEL_AXES, panelX } from "./panel-layout.js";
+import { NAV_FACE } from "../nav.js";
 import * as SR71FACES from "./sr71.js";
 
 const VS = `#version 300 es
@@ -328,11 +329,14 @@ function addC172Cabin(g, atlas) {
     g.quad(P(rad.y0 - m, rad.z0), P(rad.y0, rad.z0), P(rad.y0, rad.z1), P(rad.y0 - m, rad.z1), n, 0);
     g.quad(P(rad.y1, rad.z0), P(rad.y1 + m, rad.z0), P(rad.y1 + m, rad.z1), P(rad.y1, rad.z1), n, 0);
   }
-  for (let i = 0; i < 3; i++) {
-    const z = rad.z0 + 0.02 + i * (rad.z1 - rad.z0 - 0.03) / 3;
-    g.quad(rw(rad.y0 + 0.008, z, -0.002), rw(rad.y1 - 0.008, z, -0.002), rw(rad.y1 - 0.008, z + 0.012, -0.002), rw(rad.y0 + 0.008, z + 0.012, -0.002), n, 5);
-  }
-  const cell = atlas.cells.placardNav, S = atlas.size;
+  // The nav radio and its CDI, filling the well and nothing outside it (panel-layout.js RADIOS).
+  const S = atlas.size;
+  const nav = atlas.cells.nav;
+  const nuv = (x, y) => [(nav.x + x * nav.size) / S[0], (nav.y + y * nav.size) / S[1]];
+  g.quad(rw(rad.y0 + 0.004, rad.z0 + 0.004, -0.001), rw(rad.y1 - 0.004, rad.z0 + 0.004, -0.001),
+    rw(rad.y1 - 0.004, rad.z1 - 0.004, -0.001), rw(rad.y0 + 0.004, rad.z1 - 0.004, -0.001), n, 1,
+    [nuv(0, 0), nuv(1, 0), nuv(1, 1), nuv(0, 1)]);
+  const cell = atlas.cells.placardNav;
   const uv = (x, y) => [(cell.x + x * cell.size) / S[0], (cell.y + y * cell.size) / S[1]];
   const pz = rad.z0 - 0.012;
   g.quad(rw(rad.y0, pz, -0.001), rw(rad.y1, pz, -0.001), rw(rad.y1, pz + 0.02, -0.001), rw(rad.y0, pz + 0.02, -0.001), n, 1,
@@ -393,7 +397,7 @@ function addC172Cabin(g, atlas) {
  * The core's eye is on the centreline (c172.rs), so the six-pack is centred on it, not 0.28 m left as in the aircraft.
  * Slots and the controls that move are web/aircraft/panel-layout.js. */
 export function c172Cockpit() {
-  const ids = [["airspeed", 256], ["attitude", 256], ["altimeter", 256], ["turn", 256], ["heading", 256], ["vsi", 256], ["tach", 128], ["trim", 128], ["placardNav", 128]];
+  const ids = [["airspeed", 256], ["attitude", 256], ["altimeter", 256], ["turn", 256], ["heading", 256], ["vsi", 256], ["tach", 128], ["trim", 128], ["placardNav", 128], ["nav", 256]];
   const atlas = packAtlas(ids.map(([id, size]) => ({ id, size })), 1024);
   const g = geometry();
   const { n, u, w } = PANEL_AXES;
@@ -403,7 +407,7 @@ export function c172Cockpit() {
   const t = C172_PANEL.trim;
   addInstrument(g, { c: [panelX(t.z), t.y, t.z], u, w, n, d: 0.08, cell: atlas.cells.trim, atlasSize: atlas.size, shape: [t.w, t.h], well: 0.007 });
   addC172Cabin(g, atlas);
-  return { id: "c172", atlas, cells: ids.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [1.0, 0.82, 0.6], cabin: [0.35, 0.3, 0.11, 1], sets: [PLACARDS] };
+  return { id: "c172", atlas, cells: ids.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [1.0, 0.82, 0.6], cabin: [0.35, 0.3, 0.11, 1], sets: [PLACARDS, NAV_FACE] };
 }
 
 /** The SR-71's forward cockpit: the centre instrument panel after Figure 1-12, scaled 0.6 mm per pixel of the scan
