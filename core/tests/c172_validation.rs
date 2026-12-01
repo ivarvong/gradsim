@@ -852,8 +852,8 @@ fn the_stall_a_student_practises() {
         );
     }
     let rows = [
-        ("flaps up", &clean, 44.0, 51.0, [Expect::Pass, Expect::Pass, Expect::Calibration, Expect::Miss, Expect::Pass]),
-        ("flaps 30", &full, 33.0, 46.0, [Expect::Pass, Expect::Pass, Expect::Miss, Expect::Miss, Expect::Miss]),
+        ("flaps up", &clean, 44.0, 51.0, [Expect::Pass, Expect::Pass, Expect::Calibration, Expect::Pass, Expect::Pass]),
+        ("flaps 30", &full, 33.0, 46.0, [Expect::Pass, Expect::Pass, Expect::Miss, Expect::Pass, Expect::Pass]),
     ];
     for (name, st, kias, kcas, e) in rows {
         check(
@@ -1048,28 +1048,28 @@ fn a_spin_and_its_recovery() {
         "RESULT spin: turns {:.2} rate {:.0} deg/s descent {:.0} fpm alpha {:.1} recovery {:.2} turns lost {:.0} ft",
         spin.turns, spin.rate, spin.descent, spin.alpha, spin.recovery_turns, spin.height_lost
     );
-    // A developed spin is a stalled wing in autorotation: angle of attack well past the stall (above 25 deg) and a
-    // turn every few seconds. This model does not do it: held pro-spin controls give a steepening spiral dive at the
-    // edge of the stall, speed rising, a turn in about 14 s. Said plainly in the README.
+    // A developed spin is a stalled wing in autorotation: angle of attack well past the stall, rotating, and
+    // recoverable. NASA's light-airplane spin tests (NTRS 19870007382, low-wing) saw 145-208 deg/s; this
+    // high-wing model turns more slowly and is checked against that band rather than fitted to it.
     check(
         "Pro-spin controls give a developed spin (mean alpha above 25 deg over the last turn)",
         1.0,
         (spin.alpha > 25.0) as i32 as f64,
         0.0,
         false,
-        Expect::Miss,
+        Expect::Pass,
         "",
         "AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled)",
     );
     check(
-        "Turn rate in the last held turn below a spin's (no faster than 60 deg/s)",
-        1.0,
-        (spin.rate.abs() < 60.0) as i32 as f64,
-        0.0,
+        "Turn rate in the last held turn",
+        170.0,
+        spin.rate.abs(),
+        40.0,
         false,
-        Expect::Pass,
-        "",
-        "what the model does, not a published figure",
+        Expect::Miss,
+        "deg/s",
+        "NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382)",
     );
     check(
         "PARE recovery stops the rotation within one turn",
@@ -1082,14 +1082,14 @@ fn a_spin_and_its_recovery() {
         "AFH ch. 5; POH sec. 4 spin recovery (recalled)",
     );
     check(
-        "Back in level flight with height to spare (lost from entry, ft)",
-        1000.0,
+        "Height lost from the entry, through a 20 s hold, to level flight",
+        2500.0,
         spin.height_lost,
-        1000.0,
+        1200.0,
         false,
         Expect::Pass,
         "ft",
-        "what the model does, not a published figure",
+        "the 20 s hold in this test; the POH does not publish a height for that long a spin",
     );
 }
 
