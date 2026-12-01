@@ -47,7 +47,7 @@ A time outside the usable window is `outside-ephemeris`. A point in no region is
 
 `conus` covers Ohio, so the ground is the continental base.
 
-What the picture does, and what it does not. The Moon's disc is drawn in front of the Sun in sky mode, so the silhouette is the geometric occultation. Direct sun and the sky's irradiance are scaled by the fraction of the solar disc the Moon leaves uncovered (`web/gfx/light.js`, areas, no limb darkening). The photosphere that is still showing keeps its surface brightness; the dimming is the area the Moon hides. The page's exposure meter then lifts a partial the way it lifts a cloudy day, until the beam is gone and the meter hits its dark-adaptation limit. Totality is that limit: the Sun's disc contributes nothing. There is no corona, no diamond ring, and no umbra on the ground. Terrain shadows stay a point-source Sun.
+What the picture does. The Moon's disc is drawn in front of the Sun, so the silhouette is the geometric occultation. Direct sun and the sky's irradiance are scaled by the fraction of the solar disc the Moon leaves uncovered (`web/gfx/light.js`, areas, no limb darkening). The photosphere that is still showing keeps its surface brightness. Past about 97 percent coverage the sky drops to deep twilight: blue overhead, an orange horizon all the way around (`web/gfx/eclipse.js`). At totality the corona is drawn around the limb, falling off between r^−2.5 and r^−3 with streamers seeded by the UTC date, and the chromosphere and prominences show as a pink rim near second and third contact. Baily's beads and the diamond ring come from the lunar limb's relief against the photosphere. Venus and Jupiter are drawn when the coverage is that deep. The exposure meter sees the corona and the twilight, so the frame is not black. The same Moon parallax darkens the ground and the clouds: the umbra and the penumbra move with the ephemeris, and from altitude the dark spot is on the terrain.
 
 ## Fly a C172 through it
 
@@ -97,6 +97,6 @@ No Earth, no ephemeris, no place. A 400 km circle, or the Hohmann burn the kerne
 | `build_url` | A scene object in, the canonical URL out, or the parser's error. |
 | `describe_url` | A URL in, the scene and one sentence out, or the error. |
 | `list_places` | Regions, presets, vehicles, modes, and the ephemeris window. |
-| `find_event` | Next solar eclipse with the Sun up at a lat/lon inside a region. The answer includes a sky URL. A point outside every region is the coverage error. |
+| `find_event` | Next solar eclipse with the Sun up at a lat/lon inside a region. The answer includes a sky URL, and a flight URL when the point is in a flyable region. A point outside every region is the coverage error. |
 
 `build_url` for the Ohio watch is the object `{ "kind": "observe", "place": "conus", "lat": 41.4993, "lon": -81.6944, "h": 200, "bearing": 222, "el": 48.5, "fov": 2, "time": "2024-04-08T19:12:00Z", "rate": 20 }`.

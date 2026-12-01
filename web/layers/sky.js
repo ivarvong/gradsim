@@ -16,6 +16,9 @@ import { program } from "../render.js";
 import { COMMON_GLSL } from "../gfx/shading.js";
 import { SPRITE_VS_GLSL, SPRITE_FS_GLSL } from "../gfx/glare.js";
 import { parseStars, starVertices, equatorialToScene, julianDay } from "../gfx/stars.js";
+import { UMBRA_HORIZON_RGB, UMBRA_ZENITH_RGB } from "../gfx/eclipse.js";
+
+const glsl3 = (c) => c.map((x) => x.toFixed(5)).join(", ");
 
 const VS = `#version 300 es
 out vec2 v_uv;
@@ -30,10 +33,44 @@ ${COMMON_GLSL}
 uniform float u_hashStars;
 // Observer mode (u_obs.x > 0): the Sun and Moon at their true size, squashed by refraction, the Moon from its albedo map.
 uniform vec4 u_obs;          // Moon: true radius, refracted vertical semi-axis; Sun: the same (radians); 0 in flight
-uniform float u_cover;       // fraction of the solar disc the Moon hides (0 outside an eclipse)
+uniform float u_eclCover;    // fraction of the solar disc the Moon hides (0 outside an eclipse). Not named u_cover: that is a texture unit.
+uniform float u_moonTrue;    // the Moon's true angular radius (radians); moonDir.w is the one it is drawn at
+uniform float u_seed;        // corona streamers, constant through one UTC day (gfx/eclipse.js eclipseSeed)
+uniform vec4 u_planet0;      // scene direction and illuminance (lux); w = 0 draws nothing
+uniform vec4 u_planet1;
 uniform mat3 u_moonBody;     // the Moon's body axes (0 E, 90 E, north pole) in scene axes (web/observer.js moonOrientation)
 uniform vec3 u_moonPhot;     // 1 / (mean Lommel-Seeliger factor over the disc), 1 / (the map's near-side mean), 0
 uniform sampler2D u_moonTex; // albedo, equirectangular, longitude -180 at the left (bake/moon.py)
+float limbRelief(float ang) {
+  return 0.0016 * sin(3.0 * ang) + 0.0011 * sin(5.0 * ang + 1.2) + 0.0008 * sin(8.0 * ang + 2.1) + 0.0005 * sin(13.0 * ang + 0.4);
+}
+float streamerW(float ang) {
+  float s = u_seed * 6.2831853;
+  float a = pow(max(0.0, cos(2.0 * ang + s)), 4.0);
+  float b = pow(max(0.0, cos(3.0 * ang + s * 1.7)), 6.0);
+  float c = pow(max(0.0, cos(5.0 * ang + s * 2.3)), 8.0);
+  return clamp(a + 0.65 * b + 0.4 * c, 0.0, 1.0);
+}
+float prominenceH(float ang) {
+  float h = 0.0;
+  h = max(h, 0.070 * exp(-0.5 * pow(atan(sin(ang - 0.8), cos(ang - 0.8)) / 0.08, 2.0)));
+  h = max(h, 0.045 * exp(-0.5 * pow(atan(sin(ang - 2.2), cos(ang - 2.2)) / 0.08, 2.0)));
+  h = max(h, 0.060 * exp(-0.5 * pow(atan(sin(ang - 3.6), cos(ang - 3.6)) / 0.08, 2.0)));
+  h = max(h, 0.030 * exp(-0.5 * pow(atan(sin(ang - 5.0), cos(ang - 5.0)) / 0.08, 2.0)));
+  h = max(h, 0.055 * exp(-0.5 * pow(atan(sin(ang - 5.8), cos(ang - 5.8)) / 0.08, 2.0)));
+  return h;
+}
+vec3 umbraSkyRad(float el) {
+  return mix(vec3(${glsl3(UMBRA_ZENITH_RGB)}), vec3(${glsl3(UMBRA_HORIZON_RGB)}), exp(-max(el, 0.0) / ${(6 * Math.PI / 180).toFixed(6)}));
+}
+bool behindMoon(vec3 ray, float mr) {
+  if (dot(ray, moonDir.xyz) <= 0.0) return false;
+  vec3 ref = abs(moonDir.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+  vec3 axis = normalize(cross(moonDir.xyz, ref));
+  vec3 up = cross(axis, moonDir.xyz);
+  vec3 q = ray - moonDir.xyz * dot(ray, moonDir.xyz);
+  return acos(clamp(dot(ray, moonDir.xyz), -1.0, 1.0)) < mr * (1.0 + limbRelief(atan(dot(q, up), dot(q, axis))));
+}
 out vec4 o;
 /** Where a ray falls on a disc of horizontal semi-axis rh and vertical semi-axis rv around direction c: the disc's
  * normalised coordinates (1 at the limb), and the disc's right and up axes. */
@@ -62,8 +99,15 @@ void main() {
   float sunFlat = dot(sunDir.xz, sunDir.xz);
   float toward = sunFlat > 1e-6 ? smoothstep(0.15, 0.9, dot(normalize(ray.xz), sunDir.xz / sqrt(sunFlat))) : 0.0;
   c *= mix(vec3(1.0), vec3(1.45, 0.78, 0.42), twilight * horiz * toward);
+  // The umbral sky replaces the daylight table only past 97 percent coverage (gfx/eclipse.js). The discs and the
+  // corona are added after this, so a diamond ring is not mixed back into the twilight.
+  float uW = smoothstep(0.97, 1.0, u_eclCover);
+  if (uW > 0.0) c = mix(c, umbraSkyRad(asin(clamp(toLocal(ray).y, -1.0, 1.0))) * ex, uW);
   // The Sun: its beam's illuminance at the eye spread over its disc, limb-darkened.
   float sr = sunDir.w, a = acos(clamp(dot(ray, sunDir.xyz), -1.0, 1.0));
+  float moonTrue = max(u_moonTrue, 1e-8);
+  float sepSM = acos(clamp(dot(sunDir.xyz, moonDir.xyz), -1.0, 1.0));
+  bool eclipseGeom = moonTrue > 1e-5 && sepSM < sr + moonTrue + 0.002;
   if (u_obs.x > 0.0) {
     // The refracted disc: an ellipse whose vertical axis is shortened by differential refraction (web/observer.js
     // refractedDisc); each point keeps the limb darkening of the unrefracted disc point it images, and the air's
@@ -72,19 +116,19 @@ void main() {
     float q2 = dot(dq, dq);
     vec3 mr_, mu_; vec2 mq = discCoords(ray, moonDir.xyz, u_obs.x, u_obs.y, mr_, mu_);
     float m2 = dot(mq, mq);
-    // The Moon's true disc (observer radii, not the enlarged flight moon) hides the Sun. The landscape's dimming is
-    // a separate scalar (web/gfx/light.js); this is only the silhouette.
-    bool moonCoversSun = m2 < 1.0 && dot(ray, moonDir.xyz) > 0.0;
+    // The Moon's true disc (observer radii, not the enlarged flight moon) hides the Sun. The limb is rough by a
+    // few arcseconds (gfx/eclipse.js limbRelief): the points of photosphere that poke through are Baily's beads.
+    float mEdge = 1.0 + limbRelief(atan(mq.y, mq.x));
+    bool moonCoversSun = m2 < mEdge * mEdge && dot(ray, moonDir.xyz) > 0.0;
     if (q2 < 1.0 && dot(ray, sunDir.xyz) > 0.0 && !moonCoversSun) {
       float mu = sqrt(1.0 - q2);
       vec3 Tc = transmittanceTo(u_trans, r, muSun), Tr = transmittanceTo(u_trans, r, muRay);
       vec3 rel = Tr / max(Tc, vec3(1e-6));
-      // sunE is the beam after the covered fraction (web/gfx/light.js). The photosphere that is still
-      // showing keeps its surface brightness; the Moon's disc is what removes the rest.
-      float open = max(1.0 - u_cover, 1e-4);
-      c += sunE.rgb * rel / (M_PI * sr * sr) * (1.0 - LIMB * (1.0 - mu)) / (1.0 - LIMB / 3.0) * ex * smoothstep(1.0, 0.985, q2) / open;
+      // The photosphere that is still showing keeps its surface brightness (sunFull). The Moon's disc, rough by
+      // the limb relief, is what removes the rest: a bead is a point the relief lets through, at full brightness.
+      c += sunFull.rgb * rel / (M_PI * sr * sr) * (1.0 - LIMB * (1.0 - mu)) / (1.0 - LIMB / 3.0) * ex * smoothstep(1.0, 0.985, q2);
     }
-    if (m2 < 1.0 && dot(ray, moonDir.xyz) > 0.0 && moonE.w > 0.0) {
+    if (m2 < mEdge * mEdge && dot(ray, moonDir.xyz) > 0.0 && moonE.w > 0.0) {
       // The sphere point this pixel images: n faces the observer; lit by the Sun's direction (its parallax is negligible).
       vec3 n = mq.x * mr_ + mq.y * mu_ - sqrt(max(1.0 - m2, 0.0)) * moonDir.xyz;
       vec3 b = n * u_moonBody;                                  // selenographic: x to 0 E, y to 90 E, z north
@@ -101,14 +145,16 @@ void main() {
       vec3 L = moonE.rgb * rel / (M_PI * rt * rt) * ls * u_moonPhot.x * alb;
       c += L * ex * smoothstep(1.0, 0.985, m2);
     }
-  } else if (a < sr) {
+  } else if (a < sr && !(eclipseGeom && behindMoon(ray, moonTrue))) {
     float mu = sqrt(max(0.0, 1.0 - (a / sr) * (a / sr)));
-    c += sunE.rgb / (M_PI * sr * sr) * (1.0 - LIMB * (1.0 - mu)) / (1.0 - LIMB / 3.0) * ex;
+    // During an eclipse the uncovered photosphere keeps its surface brightness (sunFull); otherwise the beam is sunE.
+    vec3 beam = eclipseGeom ? sunFull.rgb : sunE.rgb;
+    c += beam / (M_PI * sr * sr) * (1.0 - LIMB * (1.0 - mu)) / (1.0 - LIMB / 3.0) * ex;
   }
   // Aureole outside the disc: a steep Henyey-Greenstein on the beam that already reached the eye, CHOSEN so the glow
   // is the Sun's colour, strong at the limb and gone by about 25 degrees. The table's bins hold the wide in-scatter;
   // this is only the part they smear. Not added inside the disc (that branch is the photosphere).
-  if (u_obs.x <= 0.0 && a >= sr && dot(ray, sunDir.xyz) > 0.55) {
+  if (u_obs.x <= 0.0 && !eclipseGeom && a >= sr && dot(ray, sunDir.xyz) > 0.55) {
     float g = 0.82, cs = dot(ray, sunDir.xyz);
     float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cs, 1.5);
     c += sunE.rgb * T * ex * hg * 0.00015;
@@ -116,14 +162,14 @@ void main() {
   // The Moon: a sphere lit from the Sun's direction, drawn larger than it is (moonDir.w); its luminance is that of
   // the true disc, so the lit part's luminance makes its illuminance.
   float mr = moonDir.w, ma = acos(clamp(dot(ray, moonDir.xyz), -1.0, 1.0));
-  if (u_obs.x <= 0.0 && ma < mr && moonE.w > 0.0) {
+  if (u_obs.x <= 0.0 && !eclipseGeom && ma < mr && moonE.w > 0.0) {
     vec3 q = (ray - moonDir.xyz * dot(ray, moonDir.xyz)) / sin(mr);
     vec3 n = q - moonDir.xyz * sqrt(max(1.0 - dot(q, q), 0.0));
     float lit = max(dot(n, sunDir.xyz), 0.0);
     float rt = mr / ${(3.0).toFixed(1)};
     vec3 L = moonE.rgb / (M_PI * rt * rt * max(moonE.w, 0.05)) * lit * 1.5 * smoothstep(1.0, 0.97, length(q));
     c += L * ex;
-  } else if (muRay > 0.0 && u_hashStars > 0.5 && u_obs.x <= 0.0) {
+  } else if (!eclipseGeom && muRay > 0.0 && u_hashStars > 0.5 && u_obs.x <= 0.0) {
     // Stars, in cells of a cube lattice of directions; each cell holds at most one, jittered inside it.
     const float K = 300.0;
     vec3 base = floor(ray * K);
@@ -137,6 +183,48 @@ void main() {
       float d = acos(clamp(dot(ray, s), -1.0, 1.0));
       c += E * T / (2.0 * M_PI * sigma * sigma) * exp(-0.5 * d * d / (sigma * sigma)) * ex;
     }
+  }
+  // Totality (gfx/eclipse.js). The daylight table is already dark; this puts the umbral twilight back, then the
+  // corona, the chromosphere and the prominences outside the lunar limb. Nothing is added when the discs are apart,
+  // so a normal sky is the one above.
+  if (eclipseGeom || u_eclCover > 0.5) {
+    vec3 ref = abs(sunDir.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 sAxis = normalize(cross(sunDir.xyz, ref));
+    vec3 sUp = cross(sAxis, sunDir.xyz);
+    vec3 sq = ray - sunDir.xyz * dot(ray, sunDir.xyz);
+    float sang = atan(dot(sq, sUp), dot(sq, sAxis));
+    float rho = a / max(sr, 1e-6);
+    bool hid = behindMoon(ray, moonTrue);
+    if (rho > 1.0 && rho < 14.0 && !hid && dot(ray, sunDir.xyz) > 0.0) {
+      float w = streamerW(sang);
+      float n = 2.5 + 0.5 * w;
+      float amp = 0.28 + 2.2 * w;
+      float meanL = dot(sunFull.rgb, vec3(0.2126, 0.7152, 0.0722)) / (M_PI * sr * sr);
+      // The beam is the uneclipsed one (sunFull). The outer corona fades out instead of ending on a circle.
+      float fade = 1.0 - smoothstep(7.0, 13.0, rho);
+      c += vec3(1.0, 0.985, 0.94) * (meanL * 1e-6 * amp * pow(max(rho, 1.0), -n)) * T * ex * fade;
+    }
+    if (rho > 1.0 && rho < 1.012 && !hid && dot(ray, sunDir.xyz) > 0.0) {
+      float I = 4000.0 * exp(-(rho - 1.0) / 0.0035);
+      c += vec3(1.8, 0.45, 0.7) * I * T * ex;
+    }
+    float ph = prominenceH(sang);
+    if (ph > 0.0 && rho > 1.0 && rho < 1.0 + ph && !hid && dot(ray, sunDir.xyz) > 0.0) c += vec3(1.9, 0.35, 0.55) * 2500.0 * T * ex;
+    // The diamond ring is the last photosphere, at second and third contact: the gap between the limbs is a
+    // sliver. Mid-totality has the Moon well over the Sun (gap negative by more than the limb relief), and the
+    // direction sunDir - moonDir is then too small to normalise, so the spike stays off.
+    float gap = sepSM + sr - moonTrue;
+    if (u_eclCover > 0.9 && gap > -0.00004 && gap < 0.00015 && sepSM > 0.00005) {
+      vec3 axis = normalize(sunDir.xyz - moonDir.xyz);
+      float along = dot(ray - sunDir.xyz, axis);
+      vec3 perp = ray - sunDir.xyz - axis * along;
+      if (along > 0.0 && along < 0.016) c += vec3(1.0, 0.98, 0.92) * 90000.0 * exp(-dot(perp, perp) / 1.5e-8) * exp(-along * 160.0) * ex;
+    }
+  }
+  if (u_planet0.w > 0.0 || u_planet1.w > 0.0) {
+    float sigma = 0.8 * misc.y;
+    if (u_planet0.w > 0.0) { float d = acos(clamp(dot(ray, u_planet0.xyz), -1.0, 1.0)); c += u_planet0.w * vec3(1.0, 0.97, 0.90) * T / (2.0 * M_PI * sigma * sigma) * exp(-0.5 * d * d / (sigma * sigma)) * ex; }
+    if (u_planet1.w > 0.0) { float d = acos(clamp(dot(ray, u_planet1.xyz), -1.0, 1.0)); c += u_planet1.w * vec3(1.0, 0.94, 0.82) * T / (2.0 * M_PI * sigma * sigma) * exp(-0.5 * d * d / (sigma * sigma)) * ex; }
   }
   o = finish(c, 1.0);
 }`.replace("RG_EYE()", "(RG + max(atmo.x, 1.0) * 0.001)");
@@ -229,7 +317,17 @@ export function skyLayer({ gl, emptyVao, frame, later, moonAlbedo }) {
       gl.useProgram(prog.p);
       gl.uniform1f(prog.uniforms.u_hashStars, stars ? 0 : 1);
       const ob = f.sky.observer;
-      gl.uniform1f(prog.uniforms.u_cover, f.light?.eclipse?.covered ?? 0);
+      gl.uniform1f(prog.uniforms.u_eclCover, f.light?.eclipse?.covered ?? 0);
+      gl.uniform1f(prog.uniforms.u_moonTrue, (f.sky.moonRadius ?? 0) * Math.PI / 180);
+      gl.uniform1f(prog.uniforms.u_seed, f.light?.eclipse?.seed ?? 0);
+      // Planets when the stars are out, and through totality (the Sun is still high then). Daytime leaves both at 0,
+      // so the planet branch in the shader is not taken.
+      const showPlanets = f.light.sunDir[1] < 0.05 || (f.light.eclipse?.covered ?? 0) > 0.97;
+      const ax = f.localAxes;
+      const toS = (v) => ax ? [ax[0][0] * v[0] + ax[1][0] * v[1] + ax[2][0] * v[2], ax[0][1] * v[0] + ax[1][1] * v[1] + ax[2][1] * v[2], ax[0][2] * v[0] + ax[1][2] * v[1] + ax[2][2] * v[2]] : v;
+      const putPlanet = (loc, p) => { const d = p && showPlanets ? toS(p.dir) : [0, 1, 0]; gl.uniform4f(loc, d[0], d[1], d[2], p && showPlanets ? p.illuminance : 0); };
+      const planets = showPlanets ? (f.sky.planets ?? []) : [];
+      putPlanet(prog.uniforms.u_planet0, planets[0]); putPlanet(prog.uniforms.u_planet1, planets[1]);
       if (ob && moonTex) {
         gl.uniform4f(prog.uniforms.u_obs, ob.moonR, ob.moonRv, ob.sunR, ob.sunRv);
         gl.uniformMatrix3fv(prog.uniforms.u_moonBody, false, ob.moonBody);
@@ -238,7 +336,7 @@ export function skyLayer({ gl, emptyVao, frame, later, moonAlbedo }) {
       } else gl.uniform4f(prog.uniforms.u_obs, 0, 0, 0, 0);
       gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.disable(gl.BLEND);
-      if (stars && f.date && f.light.sunDir[1] < 0.05) {
+      if (stars && f.date && (f.light.sunDir[1] < 0.05 || (f.light.eclipse?.covered ?? 0) > 0.98)) {
         // The sky turns by 0.25 degrees a minute: the matrix is recomputed when the date moves by a second, for the eye's
         // own latitude and longitude, then turned into the scene's axes (the eye's frame differs from the scene's far from
         // its origin: world/frame.js).

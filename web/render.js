@@ -22,6 +22,7 @@ import { FRAME, FRAME_GLSL, COMMON_GLSL } from "./gfx/shading.js";
 import { createPipeline } from "./gfx/pipeline.js";
 import { createSkyLuts } from "./gfx/sky-luts.js";
 import { createLightModel } from "./gfx/light.js";
+import { UMBRA_HORIZONTAL } from "./gfx/eclipse.js";
 import { adapt, SCENE_REFLECTANCE } from "./gfx/tone.js";
 import { detailTexture } from "./gfx/noise.js";
 import { season } from "./gfx/season.js";
@@ -463,7 +464,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
         const dip = Math.acos(6371000 / (6371000 + eyeMsl)) / RAD;
         const Ls = lightModel.at({ ...sky, sun: { ...sky.sun, altitude: sky.sun.altitude + dip } }, eyeMsl, lightsOn);
         const k = Ls.twilight / Math.max(L.twilight, 1e-12);
-        if (Math.abs(k - 1) > 1e-6) { L.sunTOA *= k; L.skyE = L.skyE.map((v) => v * k); L.twilight = Ls.twilight; L.horizontal = L.horizontal + (k - 1) * (0.2126 * L.skyE[0] + 0.7152 * L.skyE[1] + 0.0722 * L.skyE[2]) / k; }
+        if (Math.abs(k - 1) > 1e-6) { L.sunTOA *= k; L.skyE = L.skyE.map((v) => v * k); if (L.skyFull) L.skyFull = L.skyFull.map((v) => v * k); L.twilight = Ls.twilight; L.horizontal = L.horizontal + (k - 1) * (0.2126 * L.skyE[0] + 0.7152 * L.skyE[1] + 0.0722 * L.skyE[2]) / k; }
       }
       // The continental ground's own light (layers/globe.js): sky illuminance at sea level against the Sun's altitude
       // there, the Sun above the atmosphere, and the Moon's and the glow's share of the sky at the eye's Sun.
@@ -530,6 +531,11 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       put(FRAME.season, seasonNow.leaf, seasonNow.autumn, seasonNow.grass, 1);
       put(FRAME.white, ...L.white, 1);
       put(FRAME.observer, obs?.k ?? 0, cityTex ? 1 : 0, cityGrid?.cols ?? 1, cityGrid?.rows ?? 1);
+      const ec = L.eclipse;
+      put(FRAME.sunFull, ...(L.sunFull ?? [0, 0, 0]), 0);
+      put(FRAME.skyFull, ...(L.skyFull ?? [0, 0, 0]), L.umbraWeight ?? 0);
+      put(FRAME.eclGeom, ec?.moonDist ?? 0, ec?.moonRadiusM ?? 0, ec?.covered ?? 0, ec && ec.covered > 0 ? 1 : 0);
+      put(FRAME.umbraE, UMBRA_HORIZONTAL[0], UMBRA_HORIZONTAL[1], UMBRA_HORIZONTAL[2], 0);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
       gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frameData);
 

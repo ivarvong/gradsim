@@ -4,6 +4,7 @@ import { skyModel, atmosphere, SOLAR_ILLUMINANCE, DEFAULT_VISIBILITY } from "./a
 import { phaseAngle, illuminatedFraction, moonIlluminance, elongation } from "./moon.js";
 import { solarDiscCovered } from "../scene.js";
 import { exposureFor, viewExposure, SCENE_REFLECTANCE } from "./tone.js";
+import { coronaLuminance, eclipseSeed, meanSolarLuminance, umbraRadiance, umbraWeight, UMBRA_HORIZONTAL } from "./eclipse.js";
 
 const RAD = Math.PI / 180;
 /** Scene direction (x east, y up, z south) of a body at an azimuth and altitude in degrees. */
@@ -133,7 +134,19 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
       for (const d of dirs) {
         // From high up (above 3 km) the air between the eye and the ground is part of the view: its own light (the
         // model's path radiance down that direction) is added to the ground's, which at a low Sun it far exceeds.
-        const sky = d[1] > dip ? skyLum(d, L.sunDir, hKm, L.sunTOA) + L.glow : hKm > 3 ? ground + skyLum(d, L.sunDir, hKm, L.sunTOA) : ground;
+        let sky = d[1] > dip ? skyLum(d, L.sunDir, hKm, L.sunTOA) + L.glow : hKm > 3 ? ground + skyLum(d, L.sunDir, hKm, L.sunTOA) : ground;
+        // Totality: the daylight table is dark, and the corona and the umbral sky are what the meter has to hold.
+        // A tight field on the corona would otherwise sit at the dark-adaptation limit and blow the streamers out.
+        if (L.umbraWeight > 0 && d[1] > dip) {
+          const u = umbraRadiance(Math.asin(Math.max(-1, Math.min(1, d[1]))));
+          sky = sky * (1 - L.umbraWeight) + luminance(u) * L.umbraWeight;
+        }
+        const ec = L.eclipse;
+        if (ec && ec.covered > 0.5 && d[1] > 0 && ec.meanL > 0) {
+          const cs = Math.max(-1, Math.min(1, d[0] * L.sunDir[0] + d[1] * L.sunDir[1] + d[2] * L.sunDir[2]));
+          const ax = Math.acos(cs);
+          if (ax > ec.sunRadiusRad) sky += coronaLuminance(ax / ec.sunRadiusRad, 0, ec.seed, ec.meanL);
+        }
         sum += Math.log(Math.max(sky, 1e-6));
       }
       const logAverage = Math.exp(sum / dirs.length);
@@ -147,26 +160,41 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
       const hKm = Math.max(eyeMsl, 0) / 1000;
       const sunDir = direction(sky.sun), moonDir = direction(sky.moon);
       // Geometric eclipse: the fraction of the solar disc the Moon leaves uncovered. 1 whenever the
-      // discs do not meet, so a normal sky is unchanged. No limb darkening and no corona.
+      // discs do not meet, so a normal sky is unchanged. No limb darkening. The corona and the umbral
+      // sky are added below, and drawn by layers/sky.js; they are zero outside totality's approach.
       const sep = (sky.sunRadius > 0 && sky.moonRadius > 0)
         ? elongation(direction({ azimuth: sky.sun.azimuth, altitude: sky.sun.trueAltitude ?? sky.sun.altitude }), direction({ azimuth: sky.moon.azimuth, altitude: sky.moon.trueAltitude ?? sky.moon.altitude }))
         : null;
       const open = sep === null ? 1 : 1 - solarDiscCovered(sep, sky.sunRadius, sky.moonRadius);
       const sunT = model.sunTransmittance(hKm, sunDir[1]);
-      const sunE = sunT.map((t) => t * SOLAR_ILLUMINANCE * open);
+      const sunFull = sunT.map((t) => t * SOLAR_ILLUMINANCE);
+      const sunE = sunFull.map((v) => v * open);
       const alpha = phaseAngle(sunDir, moonDir), fraction = illuminatedFraction(alpha);
       const moonTOA = moonIlluminance(alpha, sky.moonRadius);
       const moonE = model.sunTransmittance(hKm, moonDir[1]).map((t, i) => t * moonTOA * MOON_TINT[i]);
-      const kTw = twilight(sky.sun.altitude), sunTOA = SOLAR_ILLUMINANCE * kTw * open;
+      const kTw = twilight(sky.sun.altitude), sunTOAFull = SOLAR_ILLUMINANCE * kTw, sunTOA = sunTOAFull * open;
       const sunSky = skyIrradiance(sky.sun.altitude, hKm), moonSky = skyIrradiance(sky.moon.altitude, hKm);
       const glow = SKY_GLOW * lightsOn;
+      const skyFull = sunSky.map((x) => x * sunTOAFull);
       const skyE = sunSky.map((x, i) => x * sunTOA + moonSky[i] * moonTOA * MOON_TINT[i] + glow * SKY_GLOW_IRRADIANCE * GLOW_TINT[i]);
+      const covered = sep === null ? 0 : 1 - open;
+      const uW = umbraWeight(covered);
+      // The umbral sky is light the daylight table does not have. Added to the eye's sky illuminance, so the
+      // ground, the water and the cabin take it; a point outside the umbra uses skyFull instead (shading.js skyHere).
+      if (uW > 0) for (let i = 0; i < 3; i++) skyE[i] += UMBRA_HORIZONTAL[i] * uW;
+      const moonDist = (sky.moon.distanceKm ?? 0) * 1000;
+      const moonRadiusM = moonDist * Math.sin((sky.moonRadius ?? 0) * RAD);
+      const sunRadiusRad = (sky.sunRadius ?? 0) * RAD;
       const horizontal = luminance(sunE) * Math.max(sunDir[1], 0) + luminance(moonE) * Math.max(moonDir[1], 0) + luminance(skyE);
       const illuminant = [0, 1, 2].map((i) => sunE[i] * Math.max(sunDir[1], 0) + moonE[i] * Math.max(moonDir[1], 0) + skyE[i]);
       return {
         white: whiteGains(illuminant, reference, adaptationDegree(sky.sun.altitude, horizontal * SCENE_REFLECTANCE / Math.PI)),
-        sunDir, moonDir, sunE, moonE, skyE, horizontal, glow, sunTOA, twilight: kTw, moonTOA,
-        eclipse: sep === null ? null : { separation: sep, covered: 1 - open },
+        sunDir, moonDir, sunE, moonE, skyE, sunFull, skyFull, horizontal, glow, sunTOA, twilight: kTw, moonTOA,
+        umbraWeight: uW,
+        eclipse: sep === null ? null : {
+          separation: sep, covered, seed: eclipseSeed(sky.used?.getTime?.() ?? 0),
+          sunRadiusRad, moonDist, moonRadiusM, meanL: meanSolarLuminance(luminance(sunFull), Math.max(sunRadiusRad, 1e-6)),
+        },
         moon: { phaseAngle: alpha, fraction }, exposure: exposureFor(horizontal),
       };
     },

@@ -161,8 +161,12 @@ void main() {
   vec3 p = eyeT.xyz + v_rel;
   float shadow = nt.b;
   float muS = dot(up, sunDir.xyz), cs = cloudShadow(p, sunDir.xyz);
-  vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS);
-  vec3 skyG = groundSky(muS), nUp = vec3(dot(n, up));
+  // The Moon's parallax (gfx/eclipse.js). Outside an eclipse eclipseOpen is 1 and this is the uneclipsed beam, as before.
+  float eOpen = eclipseOpen(p);
+  vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * eOpen;
+  vec3 skyG = groundSky(muS);
+  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb, smoothstep(0.97, 1.0, 1.0 - eOpen));
+  vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
   vec3 E = sunG * max(dot(n, sunDir.xyz), 0.0) * shadow * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0)
          + skyG * (0.5 + 0.5 * nUp) + down * (0.5 - 0.5 * nUp);

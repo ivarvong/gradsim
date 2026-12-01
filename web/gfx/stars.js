@@ -12,8 +12,8 @@
 //          functions", JCGT 2(2): the multi-lobe fit, integrated here against Planck's law for each star's colour.
 //   [SRGB] IEC 61966-2-1: XYZ to linear sRGB.
 // Left out, and why: nutation (under 20"), aberration (20"), proper motion (bake/night.py) and refraction (0.5 degrees
-// at the horizon, where the stars are dimmed out by the air's transmittance anyway); planets (the ephemeris here has the
-// Sun and the Moon only).
+// at the horizon, where the stars are dimmed out by the air's transmittance anyway). Venus and Jupiter are drawn
+// separately (gfx/planets.js) from the same DE440 blocks, in the Sun and Moon's frame rather than this one.
 
 const RAD = Math.PI / 180;
 
