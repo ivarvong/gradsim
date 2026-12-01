@@ -19,7 +19,7 @@ are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. 
 arrows stick, W/S throttle, A/D rudder, B brake, `[` `]` trim, G/Y flaps, Space pause, C view, F runway or final,
 Q autopilot, P replay, M menu. The Menu has everything else (aircraft, place, time of day, the sky, layers,
 quality, benchmark), the full key list and the data credits. On the launcher, 1, 2 and 3 open Airplane, Sky and
-Orbit. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|nyc|conus`, `?mode=observe`, `?mode=orbit`,
+Orbit. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|bkl|nyc|conus`, `?mode=observe`, `?mode=orbit`,
 `?tier=low|medium|high`. A query of only a tool flag still opens the airplane.
 
 **Run it locally.** The page needs no build:

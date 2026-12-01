@@ -68,6 +68,31 @@
    "baked_by": "bake/region.py"
   },
   {
+   "id": "bkl",
+   "name": "Burke Lakefront Airport (BKL), Cleveland",
+   "bounds": {
+    "south": 41.39,
+    "west": -81.81,
+    "north": 41.64,
+    "east": -81.56
+   },
+   "modes": [
+    "flight",
+    "observe"
+   ],
+   "manifest": "bkl/world.json",
+   "tz": "America/New_York",
+   "focus": {
+    "lat": 41.51786111,
+    "lon": -81.68263888
+   },
+   "start": {
+    "airport": "BKL",
+    "runway": "24R"
+   },
+   "baked_by": "bake/region.py"
+  },
+  {
    "id": "conus",
    "name": "Anywhere in the conterminous US (the continental base)",
    "bounds": {

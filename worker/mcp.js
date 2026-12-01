@@ -10,7 +10,7 @@ const MAX_BODY = 65536;
 const TOOLS = [
   {
     name: "build_url",
-    description: "Build a canonical gradsim URL from a scene. Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab). Ohio is inside conus, which is observe only.",
+    description: "Build a canonical gradsim URL from a scene. Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab, bkl). conus is observe only.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -178,7 +178,7 @@ function dispatch(msg, ctx) {
       protocolVersion: version,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "gradsim", version: "1" },
-      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake. Ohio on 8 Apr 2024 can be watched from conus and cannot be flown. Nothing here is stored.",
+      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake. Ohio on 8 Apr 2024 can be watched from conus and flown from bkl. Nothing here is stored.",
     });
   }
   if (msg.method === "tools/list") return rpc(id, { tools: TOOLS });

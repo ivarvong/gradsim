@@ -175,7 +175,11 @@ function outsideMessage(catalog, lat, lon) {
 function flightRefused(catalog, place) {
   const flyable = catalog.regions.filter((r) => r.modes.includes("flight")).map((r) => `${r.id} (${r.name})`).join(", ");
   const watch = `?mode=observe&place=conus&lat=${OHIO.lat}&lon=${OHIO.lon}&h=${OHIO.h}&bearing=${OHIO.bearing}&el=${OHIO.el}&fov=${OHIO.fov}&t=${OHIO.t}&rate=${OHIO.rate}`;
-  return fail("flight-not-baked", `${place.name} (${place.id}) can be watched, not flown: airplane mode needs a runway, and this region has none. Flyable regions: ${flyable}. Ohio is inside conus, so the 8 Apr 2024 eclipse can be watched from there and not flown.`, watch);
+  const ohio = parseScene(`?mode=flight&place=bkl&lat=${OHIO.lat}&lon=${OHIO.lon}&h=3000&t=2024-04-08T19:16:00Z&view=cockpit`, catalog);
+  const where = ohio.ok
+    ? " The 8 Apr 2024 eclipse can be flown from bkl."
+    : " Ohio is inside conus, so the 8 Apr 2024 eclipse can be watched from there and not flown.";
+  return fail("flight-not-baked", `${place.name} (${place.id}) can be watched, not flown: airplane mode needs a runway, and this region has none. Flyable regions: ${flyable}.${where}`, watch);
 }
 
 /**
@@ -425,9 +429,9 @@ export function describeScene(scene, catalog) {
   return `Sky mode: looking from ${where}${scene.time ? " at " + scene.time : ""}.`;
 }
 
-/** The Ohio totality URL, and the flight URL the bake refuses, for docs and the rejection hint. */
+/** The Ohio totality URL, and the flight that leaves the ground at Burke Lakefront when that region is baked. */
 export function ohioEclipse(catalog) {
   const watch = { kind: "observe", place: "conus", preset: null, lat: OHIO.lat, lon: OHIO.lon, h: OHIO.h, ref: "ellipsoid", bearing: OHIO.bearing, el: OHIO.el, fov: OHIO.fov, vis: null, time: OHIO.t, rate: OHIO.rate, live: false, tools: {} };
-  const fly = parseScene(`?mode=flight&vehicle=c172&place=conus&lat=${OHIO.lat}&lon=${OHIO.lon}&h=1500&t=2024-04-08T19:14:00Z`, catalog);
+  const fly = parseScene(`?mode=flight&vehicle=c172&place=bkl&lat=${OHIO.lat}&lon=${OHIO.lon}&h=3000&t=2024-04-08T19:16:00Z&view=cockpit`, catalog);
   return { watch: buildUrl(watch), watchScene: watch, fly: fly.ok ? buildUrl(fly.scene) : null, flyError: fly.ok ? null : fly.error };
 }
