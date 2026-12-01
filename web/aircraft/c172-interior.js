@@ -207,46 +207,30 @@ function addRadios(g) {
 }
 
 function addGlareshield(g, sp) {
-  // A deep coaming. The near lip is 12 cm toward the pilot from the panel face (x ≈ 0.62) and stays above the
-  // six-pack. The far edge sits under the cowl crown, so the white nose shows beyond it. u = 0 is the lip.
+  // A short lip, not a deck across the windscreen. u = 0 is toward the pilot and lower; the far edge
+  // is the windscreen base, a little higher, so the surface curves down toward the seat. The lip stays
+  // above the six-pack. There is no separate cowling: a slab in the sky read as a floating panel.
   const [nu, nv] = sp.glare;
   grid(g, nu, nv, (u, v) => {
-    const y = -0.52 + v * 1.04;
-    const x = 0.50 + u * 0.40;
-    // The lip stays above the six-pack. The far edge rises toward the windscreen: a shelf that
-    // drops away sits edge-on to the eye and reads as a sliver, with no nose beyond it.
-    const z = -0.208 - u * 0.020 + y * y * 0.030;
+    const y = -0.44 + v * 0.88;
+    const x = 0.545 + u * 0.18;
+    const z = -0.178 - u * 0.010 + y * y * 0.055;
     return [x, y, z];
   }, 11, [0, 0, -1]);
-  // The underside, a few centimetres below the top, so the lip has thickness and a shadow line onto the panel.
   const nu2 = Math.max(6, Math.min(18, nu >> 4)), nv2 = Math.max(4, Math.min(10, nv >> 5));
   grid(g, nu2, nv2, (u, v) => {
-    const y = -0.50 + v * 1.00;
-    const x = 0.50 + u * 0.14;
-    const z = -0.178 + u * 0.02 + y * y * 0.04;
+    const y = -0.42 + v * 0.84;
+    const x = 0.545 + u * 0.05;
+    const z = -0.162 + y * y * 0.05;
     return [x, y, z];
   }, 11, [0, 0, 1]);
   const [ln, sides] = sp.lip;
   const lip = [];
   for (let i = 0; i <= ln; i++) {
-    const v = i / ln, y = -0.50 + v * 1.00;
-    lip.push([0.498, y, -0.204 + y * y * 0.05]);
+    const v = i / ln, y = -0.42 + v * 0.84;
+    lip.push([0.540, y, -0.172 + y * y * 0.05]);
   }
-  sweep(g, lip, 0.015, sides, 11, false);
-}
-
-/** The cowling deck the pilot sees over the coaming: the white nose, not the sky. Past the occlusion cut. */
-function addCowl(g, sp) {
-  // The fallback tier only needs the crown's silhouette. Phone and desktop keep the seam grid.
-  const n = sp.frame[0] > 40 ? 24 : sp.frame[0] > 20 ? 8 : 4;
-  const m = sp.frame[0] > 20 ? 8 : 3;
-  grid(g, n, m, (u, v) => {
-    // Inset from the A-pillars. A sheet that runs into the posts shows as jagged black triangles.
-    const y = -0.38 + v * 0.76;
-    const x = 1.04 + u * 0.58;
-    const crown = -0.302 + (x - 1.04) * 0.065 + y * y * 0.055;
-    return [x, y, crown];
-  }, 16, [0, 0, -1]);
+  sweep(g, lip, 0.012, sides, 11, false);
 }
 
 /** A bar along `pts`, flat toward the pilot, corners rounded so the silhouette is not a box. A round tube read as a cable. */
@@ -305,27 +289,39 @@ function addFrame(g, sp) {
     const x = 0.78 + v * 0.28 + y * y * 0.04;
     return [x, y, z];
   }, 11, [0, 0, 1]);
-  // Door frames, pulled in so the left one is in the peripheral view, and the left door window.
-  const bar = (a, b) => sweep(g, [a, b], 0.014, sides, 2, false);
-  for (const s of [-1, 1]) {
-    const y = s * 0.47;
-    const frame = [[0.28, y, -0.32], [0.92, y, -0.24], [0.92, y, 0.10], [0.28, y, 0.02]];
-    for (let i = 0; i < 4; i++) bar(frame[i], frame[(i + 1) % 4]);
-  }
-  const win = sp.frame[0] > 20 ? [6, 4] : [3, 2];
-  grid(g, win[0], win[1], (u, v) => [0.40 + u * 0.42, -0.468, -0.46 + v * 0.22], 3, [0, 1, 0]);
+  // Left window in the forward wall, the part of the door that sits inside the seat's field of view.
+  const yb = -0.392;
+  const ring = [[0.54, -0.43], [0.67, -0.41], [0.67, -0.25], [0.54, -0.27], [0.54, -0.43]];
+  const tubeN = Math.min(sides, 6);
+  sweep(g, ring.map(([x, z]) => [x, yb, z]), 0.007, tubeN, 2, false);
+  const sealN = sp.frame[0] > 20 ? 5 : 4;
+  const ys = -0.386;
+  const gasket = [[0.555, -0.408], [0.652, -0.392], [0.652, -0.270], [0.555, -0.284], [0.555, -0.408]];
+  sweep(g, gasket.map(([x, z]) => [x, ys, z]), 0.0035, sealN, 13, false);
+  const win = sp.frame[0] > 20 ? [4, 3] : [2, 2];
+  grid(g, win[0], win[1], (u, v) => [0.56 + u * 0.09, -0.408, -0.40 + v * 0.12], 3, [0, 1, 0]);
+  const hx = 0.60, hy = -0.384, hz = -0.222;
+  sweep(g, [[hx, hy, hz], [hx, hy + 0.013, hz + 0.004], [hx, hy + 0.013, hz + 0.032]], 0.0036, sealN, 12, false);
+  grid(g, 4, 2, (u, v) => {
+    const x = 0.55 + u * 0.12;
+    const crown = Math.sin(u * Math.PI) * Math.sin(Math.max(v, 0.001) * Math.PI) * 0.005;
+    return [x, -0.398 + v * 0.032, -0.195 - crown];
+  }, 11, [0, 0, -1]);
 }
 
-/** A limitations placard left of the six-pack, and a label strip under the coaming. */
-function addPlacard(g) {
-  const x = panelX(-0.02) - 0.0025;
-  g.quad(
-    [x, -0.230, 0.045], [x, -0.148, 0.045], [x, -0.148, -0.055], [x, -0.230, -0.055],
-    [-1, 0, 0], 15, [[0, 1], [1, 1], [1, 0], [0, 0]]);
-  const xs = panelX(-0.155) - 0.002;
-  g.quad(
-    [xs, -0.18, -0.148], [xs, 0.20, -0.148], [xs, 0.20, -0.132], [xs, -0.18, -0.132],
-    [-1, 0, 0], 15, [[0, 2.2], [1, 2.2], [1, 2.8], [0, 2.8]]);
+/** A small clock low-left of the tachometer. The ruled card that sat here read as a stray gauge. */
+function addClock(g) {
+  const c = [panelX(-0.02) - 0.002, -0.385, -0.01];
+  const N = 18, r = 0.020;
+  const base = g.v.length / 9;
+  g.add([c[0], c[1], c[2]], [-1, 0, 0], [0.5, 0.5], 15);
+  for (let k = 0; k < N; k++) {
+    const a = 2 * Math.PI * k / N;
+    g.add(
+      [c[0] - 0.001, c[1] + Math.cos(a) * r, c[2] + Math.sin(a) * r],
+      [-1, 0, 0], [0.5 + 0.5 * Math.cos(a), 0.5 + 0.5 * Math.sin(a)], 15);
+  }
+  for (let k = 0; k < N; k++) g.idx.push(base, base + 1 + k, base + 1 + (k + 1) % N);
 }
 
 /** Two flat windscreen panes, glass in the second draw. Vertices stay past the occlusion cut. */
@@ -356,8 +352,10 @@ function addSeatsAndLiner(g, sp) {
     }, 11, [-1, 0, 0]);
   }
   grid(g, sp.liner[0], sp.liner[1], (u, v) => {
-    const x = 0.25 + u * 0.85, y = -0.48 + v * 0.96;
-    const z = -0.58 - 0.08 * Math.sin(u * Math.PI) + y * y * 0.06;
+    const x = 0.22 + u * 0.85, y = -0.46 + v * 0.92;
+    // Crown along the centreline. The sides roll down toward the window tops so the edge is not a cut slab.
+    const roll = Math.pow(Math.min(1, Math.abs(y) / 0.44), 2);
+    const z = -0.56 - 0.04 * Math.sin(u * Math.PI) - 0.03 * Math.sin(v * Math.PI) + roll * 0.07;
     return [x, y, z];
   }, 5, [0, 0, 1]);
   // Overhead vent, a dark mouth in the headliner just left of the centreline. Coarse on the fallback tier.
@@ -369,12 +367,17 @@ function addSeatsAndLiner(g, sp) {
   }, 13, [0, 0, 1]);
   for (const s of [-1, 1]) {
     grid(g, sp.wall[0], sp.wall[1], (u, v) => {
-      const x = 0.16 + u * 0.78;
-      const edge = Math.sin(Math.min(v, 0.16) / 0.16 * Math.PI * 0.5);
-      const z = -0.36 + v * 0.58;
-      const y = s * (0.52 - 0.055 * edge - 0.025 * Math.sin(u * Math.PI) * (0.35 + 0.65 * v));
+      const x = 0.14 + u * 0.78;
+      // Bow into the cabin, and roll the top out and up into the headliner.
+      const bow = Math.sin(Math.PI * v) * 0.035;
+      const tuck = Math.pow(1 - v, 3);
+      const z = -0.48 + v * 0.74 - tuck * 0.06;
+      const y = s * (0.40 - bow + tuck * 0.05);
       return [x, y, z];
-    }, 5, [0, -s, 0]);
+    }, 5, [0, -s, 0], (u, v, p) => {
+      if (s > 0) return true;
+      return !(p[0] > 0.545 && p[0] < 0.665 && p[2] > -0.415 && p[2] < -0.26);
+    });
   }
 }
 
@@ -391,7 +394,8 @@ function addControls(g, sp) {
   const [yn, sides] = sp.yoke;
   for (const side of [C172_PANEL.controls.yokeL, C172_PANEL.controls.yokeR]) {
     const pivot = [panelX(side.z), side.y, side.z];
-    const hub = [pivot[0] - 0.16, side.y, side.z];
+    // Straight out of the face, about 10 cm. A long diagonal read as a pipe from the corner.
+    const hub = [pivot[0] - 0.10, side.y, side.z];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
@@ -400,12 +404,12 @@ function addControls(g, sp) {
     sweep(g, shaft, 0.012, Math.max(6, sides - 2), 4, false);
     g.fan(hub, Array.from({ length: 12 }, (_, k) => {
       const a = 2 * Math.PI * k / 12;
-      return [hub[0] - 0.004, hub[1] + Math.cos(a) * 0.022, hub[2] + Math.sin(a) * 0.022];
+      return [hub[0] - 0.006, hub[1] + Math.cos(a) * 0.014, hub[2] + Math.sin(a) * 0.014];
     }), [-1, 0, 0], 4);
     // A ram's horn in the yz plane: the bottom passes through the hub, the ends rise.
     // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
     {
-      const R = 0.100, tube = 0.0105, a0 = -1.05, a1 = 1.05;
+      const R = 0.064, tube = 0.009, a0 = -1.35, a1 = 1.35;
       const cx = hub[0] - 0.012, cy = side.y, cz = hub[2] - R;
       const base = g.v.length / 9;
       const seg = Math.max(yn, 8);
@@ -472,8 +476,7 @@ export function addC172Interior(g, lod = "high") {
   addPanel(g, sp);
   addRadios(g);
   addGlareshield(g, sp);
-  addCowl(g, sp);
-  addPlacard(g);
+  addClock(g);
   addFrame(g, sp);
   addWindscreen(g, sp);
   addSeatsAndLiner(g, sp);
