@@ -12,7 +12,7 @@ import { elongation } from "../web/gfx/moon.js";
 
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 const regions = read("../web/world/regions.json");
-const worlds = ["../web/world/world.json", "../web/world/nyc/world.json", "../web/world/kbab/world.json", "../web/world/conus/world.json"].map(read);
+const worlds = ["../web/world/world.json", "../web/world/nyc/world.json", "../web/world/kbab/world.json", "../web/world/bkl/world.json", "../web/world/conus/world.json"].map(read);
 const catalog = catalogFromWorld(regions, worlds[0].ephemeris);
 
 test("the ephemeris window is one bake, shared by every region", () => {
@@ -81,8 +81,13 @@ test("Ohio totality is a sky URL, and flying it is refused in words", () => {
   assert.match(fly.error.hint, /mode=observe/);
   const pair = ohioEclipse(catalog);
   assert.equal(parseScene(pair.watch, catalog).ok, true);
-  assert.equal(pair.fly, null);
-  assert.equal(pair.flyError.code, "flight-not-baked");
+  assert.equal(pair.watch.includes("place=conus"), true);
+  const flown = parseScene(pair.fly, catalog);
+  assert.equal(flown.ok, true, flown.ok ? "" : flown.error.message);
+  assert.equal(flown.scene.kind, "flight");
+  assert.equal(flown.scene.place, "bkl");
+  assert.equal(flown.scene.view, "cockpit");
+  assert.equal(flown.scene.h, 3000);
 });
 
 test("a point or a time the bake does not have is an error, not a guess", () => {

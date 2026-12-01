@@ -168,7 +168,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
   const style = document.createElement("style"); style.textContent = STYLE; document.head.append(style);
   const top = document.createElement("div"); top.id = "obsTop";
   top.innerHTML = `<div id="obsRead"><div id="obsPlace"></div><div id="obsClock"></div><div id="obsSub"><span id="obsZone"></span><span id="obsWhen"></span></div><div id="obsBodies"><div><span class="k">Sun</span><span id="obsSun"></span></div><div><span class="k">Moon</span><span id="obsMoon"></span></div><div><span class="k">Look</span><span id="obsLook"></span></div></div><div id="obsStream" hidden></div></div><div id="obsFps" hidden></div>`;
-  const placeName = { nyc: "New York", hpn: "Westchester", kbab: "Beale", conus: "Continental US" };
+  const placeName = { nyc: "New York", hpn: "Westchester", kbab: "Beale", bkl: "Cleveland", conus: "Continental US" };
   top.querySelector("#obsPlace").textContent = placeName[region.id] || region.name;
   document.body.append(top);
   const bar = document.createElement("div"); bar.id = "obsBar";

@@ -11,7 +11,7 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 | Key | Meaning |
 |---|---|
 | `mode` | `flight`, `observe` (alias `observer`), `orbit`. Absent with `place` or `preset`: observe. Absent with `vehicle`, `start` or `view`: flight. |
-| `place` | `hpn`, `nyc`, `kbab`, `conus`. From `web/world/regions.json`. |
+| `place` | `hpn`, `nyc`, `kbab`, `bkl`, `conus`. From `web/world/regions.json`. |
 | `preset` | A named sky scene in that file. |
 | `vehicle` | `c172` (default), `sr71`. Flight only. |
 | `start` | `runway` (default), `final`. Flight only. |
@@ -33,7 +33,7 @@ Anything else is `unknown-parameter`, except the tool flags, which ride along an
 Coverage comes from the files the bake writes.
 
 - Ephemeris window: `ephemeris.covers` in each `world.json`. The usable window is one day inside each end, the same rule as `web/sky.js`. Today that is **2024-02-29T00:00:00Z to 2028-01-05T00:00:00Z** (`covers` 2024-02-28 to 2028-01-06, DE440 blocks 5412–5455, file `web/world/de440-b5412-n44-71ac1656df5f.bin`). A wider window is a new byte range in `bake/bake.py`, not a change here.
-- Regions: `web/world/regions.json`. `hpn` and `kbab` can be flown and watched. `nyc` and `conus` are watch only. `conus` is 24°N–50°N, 125°W–66°W.
+- Regions: `web/world/regions.json`. `hpn`, `kbab` and `bkl` can be flown and watched. `nyc` and `conus` are watch only. `conus` is 24°N–50°N, 125°W–66°W. `bkl` is Burke Lakefront, a 0.25° tile on the 8 Apr 2024 path of totality.
 
 A time outside the usable window is `outside-ephemeris`. A point in no region is `outside-coverage`. A flight in a watch-only region is `flight-not-baked`.
 
@@ -51,13 +51,19 @@ What the picture does. The Moon's disc is drawn in front of the Sun, so the silh
 
 ## Fly a C172 through it
 
-Not over Ohio. `conus` has no runway. The parser rejects it:
+Burke Lakefront (`bkl`) is on the path. This URL spawns airborne over Cleveland at mid-totality, in the cockpit, heading down runway 24R. `h` is metres above the ellipsoid; the field is about 180 m, so 3000 m is roughly 2800 m above the ground, high enough to see the umbra's edge.
+
+```
+?mode=flight&place=bkl&lat=41.4993&lon=-81.6944&h=3000&t=2024-04-08T19:16:00Z&view=cockpit
+```
+
+`conus` still has no runway. The parser rejects a flight there:
 
 ```
 ?mode=flight&vehicle=c172&place=conus&lat=41.4993&lon=-81.6944&h=1500&t=2024-04-08T19:14:00Z
 ```
 
-`flight-not-baked`. The message names the flyable regions (`hpn`, `kbab`) and points at the sky URL above.
+`flight-not-baked`. The message names the flyable regions and points at the sky URL above. `find_event` for a point inside `bkl` returns that flight URL as `fly` next to `watch`. A point that is only inside `conus` has no `fly`.
 
 The light of that afternoon at Westchester is a legal flight. It is a deep partial, not totality, and it is not Ohio:
 
