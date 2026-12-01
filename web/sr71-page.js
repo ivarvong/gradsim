@@ -79,7 +79,11 @@ export async function createSr71Page(core, { bytes, end, ground, places }) {
       input.trim = airborne ? core.get("trim") : 0;
     },
     /** Before each init: the fuel for the start. */
-    start(kind) { core.setSr71Start({ fuel: load(FUEL_LB[kind] ?? FUEL_LB.runway), power: kind === "final" || kind === "cruise" ? CRUISE.power : 0 }); },
+    start(kind) {
+      // "view" is a lat/lon link (the eclipse from above). It is the same cruise as "final".
+      const cruise = kind === "final" || kind === "cruise" || kind === "view";
+      core.setSr71Start({ fuel: load(FUEL_LB[kind] ?? (cruise ? FUEL_LB.cruise : FUEL_LB.runway)), power: cruise ? CRUISE.power : 0 });
+    },
     /** A key the SR-71 takes (true), or one for the page (false). */
     key(code, repeat) {
       if (repeat && /^Key[GKHUN]$/.test(code)) return true;
