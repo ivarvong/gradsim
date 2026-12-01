@@ -35,7 +35,7 @@ vec3 surfaceSpecular(vec3 n, vec3 p, float rough, float f0) {
   float vis = 0.5 / max(gv + gl, 1e-5);
   float F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
   float cs = cloudShadow(p, l);
-  vec3 sun = sunE.rgb * (d * vis * F * nl) * sunVisibility(p).x * cs;
+  vec3 sun = sunHere(p) * (d * vis * F * nl) * sunVisibility(p).x * cs;
   // Sky reflection: Fresnel at the view angle, damped by roughness (rough surfaces scatter the sky into a dull sheen).
   float Fv = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - nv, 5.0);
   vec3 r = reflect(-v, n); r.y = max(r.y, 0.02);

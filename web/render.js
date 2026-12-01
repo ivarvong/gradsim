@@ -471,7 +471,16 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       {
         const key = [sky.sun.altitude.toFixed(2), sky.moon.altitude.toFixed(1), lightsOn.toFixed(2)].join("|");
         if (!groundLight || groundLight.key !== key) {
-          const at = (alt, moon, on) => lightModel.at({ ...sky, sun: { ...sky.sun, altitude: alt }, moon: moon ? sky.moon : { ...sky.moon, altitude: -90 } }, 0, on);
+          // The globe's table is the uneclipsed sun. light.at reads moon.trueAltitude ahead of altitude, so
+        // moving the Moon to -90 does not clear an eclipse, and the whole disc stayed at the umbral sun.
+        // Per-point coverage (gfx/eclipse.js eclipseShown) puts the shadow on afterwards. Outside an eclipse
+        // the arguments are unchanged.
+        const eclipsed = L.eclipse && L.eclipse.covered > 0;
+        const at = (alt, moon, on) => lightModel.at({
+          ...sky,
+          sun: { ...sky.sun, altitude: alt, ...(eclipsed ? { trueAltitude: alt } : {}) },
+          moon: moon ? sky.moon : { ...sky.moon, altitude: -90, ...(eclipsed ? { trueAltitude: -90 } : {}) },
+        }, 0, on);
           const tab = new Float32Array(96);
           for (let i = 0; i < 32; i++) tab.set(at(-18 + 108 * (i / 31) ** 2, false, 0).skyE, i * 3);
           const own = at(sky.sun.altitude, true, lightsOn).skyE, bare = at(sky.sun.altitude, false, 0).skyE;
@@ -536,6 +545,10 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       put(FRAME.skyFull, ...(L.skyFull ?? [0, 0, 0]), L.umbraWeight ?? 0);
       put(FRAME.eclGeom, ec?.moonDist ?? 0, ec?.moonRadiusM ?? 0, ec?.covered ?? 0, ec && ec.covered > 0 ? 1 : 0);
       put(FRAME.umbraE, UMBRA_HORIZONTAL[0], UMBRA_HORIZONTAL[1], UMBRA_HORIZONTAL[2], 0);
+      // The Moon stays where the sky computed it (the aircraft). A posed camera then sees the same shadow.
+      const moonRef = f.vehicle?.body?.eye ?? E;
+      const moonDist = ec?.moonDist ?? 0;
+      put(FRAME.moonAt, moonRef[0] + L.moonDir[0] * moonDist, moonRef[1] + L.moonDir[1] * moonDist, moonRef[2] + L.moonDir[2] * moonDist, 0);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
       gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frameData);
 

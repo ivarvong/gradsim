@@ -140,7 +140,7 @@ void main() {
     // so the sky darkens toward the shadow even when the eye itself is still in daylight.
     float along = mix(8000.0, 35000.0, smoothstep(-0.05, 0.35, toLocal(ray).y));
     float oH = eclipseOpen(eyeT.xyz + ray * along);
-    float dirW = (1.0 - smoothstep(0.0, 0.30, oH)) * (1.0 - uW);
+    float dirW = (1.0 - smoothstep(0.0, 0.05, oH)) * (1.0 - uW);
     c = mix(c, umbraCol, clamp(max(uW, dirW * 0.85), 0.0, 1.0));
   } else if (uW > 0.0) c = mix(c, umbraCol, uW);
   // The Sun: its beam's illuminance at the eye spread over its disc, limb-darkened.

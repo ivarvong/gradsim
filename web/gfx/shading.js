@@ -15,8 +15,8 @@ export const FRAME = {
   viewProj: 0, eyeT: 16, sunDir: 20, sunE: 24, moonDir: 28, moonE: 32, skyE: 36, camRight: 40, camUp: 44, camFwd: 48,
   misc: 52, grid0: 56, grid1: 60, grid2: 64, gridSize: 68, atmo: 72, lightTOA: 76, cloud: 80, cloudWind: 84, season: 88, white: 92, observer: 96,
   localX: 100, localY: 104, localZ: 108, horizon: 112,
-  sunFull: 116, skyFull: 120, eclGeom: 124, umbraE: 128,
-  size: 132,
+  sunFull: 116, skyFull: 120, eclGeom: 124, umbraE: 128, moonAt: 132,
+  size: 136,
 };
 
 export const FRAME_GLSL = `
@@ -50,6 +50,7 @@ layout(std140) uniform Frame {
   vec4 skyFull;    // the daylight sky's illuminance with the Moon out of the way (lux); w the eye's umbra weight
   vec4 eclGeom;    // Moon distance (m), Moon radius (m), fraction of the Sun covered at the eye, 1 while an eclipse is on
   vec4 umbraE;     // umbral sky illuminance on a horizontal surface (lux)
+  vec4 moonAt;     // the Moon's position in scene metres, where the sky was computed (the aircraft, or this eye)
 };
 /** A scene direction in the eye's own east-up-south axes (the sky's tables). */
 vec3 toLocal(vec3 d) { return vec3(dot(localX.xyz, d), dot(localY.xyz, d), dot(localZ.xyz, d)); }
@@ -108,9 +109,27 @@ vec4 aerialRel(vec3 v) {
   return mix(a, b, clamp(s - k0, 0.0, 1.0));
 }
 vec4 aerial(vec3 p) { return aerialRel(p - eyeT.xyz); }
-vec3 applyAerial(vec3 exposed, vec3 p) { vec4 a = aerial(p); return exposed * a.a + a.rgb; }
+float eclipseOpen(vec3 p);
+vec3 applyAerial(vec3 exposed, vec3 p) {
+  vec4 a = aerial(p);
+  // Daylight path is the line above, unchanged. In an eclipse the air along a ray into the
+  // umbra scatters twilight, not the sunlit table, so the haze darkens toward the shadow.
+  if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
+  // Sample the surface, not mid-ray: a ray that ends in sunlight has its midpoint still in the
+  // shadow column, and darkening that killed the sunlit ring. Umbra air keeps a quarter of the
+  // table so the shadowed distance still has form.
+  float o = eclipseOpen(p);
+  float sh = 1.0 - smoothstep(0.0, 0.04, o);
+  return exposed * a.a + a.rgb * mix(1.0, 0.25, sh);
+}
 /** The same for a position relative to the eye (camera-relative passes: the continental world, layers/globe.js). */
-vec3 applyAerialRel(vec3 exposed, vec3 v) { vec4 a = aerialRel(v); return exposed * a.a + a.rgb; }
+vec3 applyAerialRel(vec3 exposed, vec3 v) {
+  vec4 a = aerialRel(v);
+  if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
+  float o = eclipseOpen(eyeT.xyz + v);
+  float sh = 1.0 - smoothstep(0.0, 0.04, o);
+  return exposed * a.a + a.rgb * mix(1.0, 0.25, sh);
+}
 
 // The detail texture with C2 interpolation between texels (Quilez, "improved texture interpolation"): bilinear's
 // creases would show as straight edges where a threshold cuts the noise (cloud edges). Base level only.

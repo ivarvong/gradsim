@@ -36,6 +36,9 @@ void main() {
   if (g.x > u_holeGrid.x && g.x < u_holeGrid.y && g.y > u_holeGrid.z && g.y < u_holeGrid.w) discard;
   float water = v_attr.x, imp = v_attr.y;
   vec3 V = normalize(eyeT.xyz - v_pos);
+  // Outside an eclipse these are the eye's beams exactly. In one, the shadow is this point's, so the
+  // penumbra falls across the far field instead of the whole ring going dark with the eye.
+  vec3 sunH = sunHere(v_pos), skyH = skyHere(v_pos);
   vec3 L;
   if (water > 0.5) {
     // A level sea: the normal is the local vertical (the mesh's normal at water nodes).
@@ -48,16 +51,19 @@ void main() {
     float s2 = 0.003 + 0.00512 * 2.0;
     vec3 Hs = normalize(sunDir.xyz + V), Hm = normalize(moonDir.xyz + V);
     float ts = max(dot(Hs, n), 1e-3), tm = max(dot(Hm, n), 1e-3);
-    float gs = beckmann((1.0 - ts * ts) / (ts * ts), s2) / (4.0 * ts * ts * ts * ts * max(c, 0.02)) * F;
-    float gm = beckmann((1.0 - tm * tm) / (tm * tm), s2) / (4.0 * tm * tm * tm * tm * max(c, 0.02)) * F;
-    vec3 glint = (sunE.rgb * gs * step(0.0, sunDir.y + 0.01) + moonE.rgb * gm * step(0.0, moonDir.y + 0.01)) * exposure();
-    vec3 body = vec3(0.004, 0.010, 0.012) * skyE.rgb / M_PI * exposure();
+    // The far sea's glint is narrower than a pixel; widen it by the half-vector's derivative (Toksvig).
+    float sSun = s2 + dot(vec2(dFdx(ts), dFdy(ts)), vec2(dFdx(ts), dFdy(ts))) / max(ts * ts, 1e-3);
+    float sMoon = s2 + dot(vec2(dFdx(tm), dFdy(tm)), vec2(dFdx(tm), dFdy(tm))) / max(tm * tm, 1e-3);
+    float gs = beckmann((1.0 - ts * ts) / (ts * ts), max(sSun, 0.04)) / (4.0 * ts * ts * ts * ts * max(c, 0.02)) * F;
+    float gm = beckmann((1.0 - tm * tm) / (tm * tm), max(sMoon, 0.04)) / (4.0 * tm * tm * tm * tm * max(c, 0.02)) * F;
+    vec3 glint = (sunH * gs * step(0.0, sunDir.y + 0.01) + moonE.rgb * gm * step(0.0, moonDir.y + 0.01)) * exposure();
+    vec3 body = vec3(0.004, 0.010, 0.012) * skyH / M_PI * exposure();
     L = sky * F + glint + body * (1.0 - F);
   } else {
     vec3 n = normalize(v_normal);
     float alb = v_attr.y < 0.0 ? 0.075 : mix(0.10, 0.15, imp);
     vec3 albedo = v_attr.y < 0.0 ? vec3(0.085, 0.075, 0.062) : mix(vec3(0.105, 0.098, 0.082), vec3(0.15, 0.145, 0.14), imp);
-    vec3 E = sunE.rgb * max(dot(n, sunDir.xyz), 0.0) + moonE.rgb * max(dot(n, moonDir.xyz), 0.0) + skyE.rgb * (0.5 + 0.5 * n.y);
+    vec3 E = sunH * max(dot(n, sunDir.xyz), 0.0) + moonE.rgb * max(dot(n, moonDir.xyz), 0.0) + skyH * (0.5 + 0.5 * n.y);
     L = albedo / M_PI * E * exposure();
     // Lit towns after dusk (ILLUSTRATIVE).
     L += vec3(1.0, 0.72, 0.45) * 0.03 * max(imp, 0.0) * atmo.w * exposure();

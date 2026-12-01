@@ -90,6 +90,17 @@ float lambdaBeckmann(float cosT, float s2) {
   float a = cosT / sqrt(max(s2 * (1.0 - cosT * cosT), 1e-6));
   return a < 1.6 ? (1.0 - 1.259 * a + 0.396 * a * a) / (3.535 * a + 2.181 * a * a) : 0.0;
 }
+// Slope variance the pixel actually resolves. Toksvig (2004): the shading normal's screen-space variance is
+// unresolved roughness, and a pixel that covers many metres cannot hold a sub-pixel glint (it aliases to white
+// noise). Close water, a footprint under a few metres, keeps the Cox-Munk variance the reservoir probe sees.
+float filteredS2(vec3 n, vec3 h, float s2, float foot) {
+  vec3 dx = dFdx(n), dy = dFdy(n);
+  float nvar = 0.5 * (dx.x * dx.x + dx.z * dx.z + dy.x * dy.x + dy.z * dy.z);
+  float dNh = length(vec2(dFdx(dot(n, h)), dFdy(dot(n, h))));
+  float px = dNh * dNh / max(dot(n, h) * dot(n, h), 1e-3);
+  float lod = smoothstep(6.0, 60.0, foot);
+  return mix(s2 + nvar + px, max(s2 + nvar + px, 0.10), lod);
+}
 // Reflected luminance from a light of illuminance E (normal to the beam) in direction L, slope variance s2 about n.
 vec3 glint(vec3 V, vec3 L, vec3 n, vec3 E, float s2) {
   if (L.y <= 0.0) return vec3(0.0);
@@ -198,7 +209,9 @@ void main() {
   float F = fresnel(dot(n, V));
   float ex = exposure();
   vec3 cs = vec3(cloudShadow(v_pos, sunDir.xyz));
-  vec3 Ein = sunE.rgb * max(sunDir.y, 0.0) * cs + moonE.rgb * max(moonDir.y, 0.0) + skyE.rgb;
+  // The eye's beams outside an eclipse (sunHere/skyHere return them). In one, this point's penumbra.
+  vec3 sunW = sunHere(v_pos), skyW = skyHere(v_pos);
+  vec3 Ein = sunW * max(sunDir.y, 0.0) * cs + moonE.rgb * max(moonDir.y, 0.0) + skyW;
   // Near the shore (the mask's coarse mips fall below 1 within about 20-40 m), the bottom shows: lighter, greener body.
   vec2 uv = gridUv(v_pos);
   float shore = 1.0 - smoothstep(0.55, 0.95, textureLod(u_mask, uv, 1.5).r);
@@ -218,8 +231,10 @@ void main() {
   float sparkle = mix(1.0, float(hh & 0xffffu) / 65535.0 < 0.22 ? spot / 0.22 : 0.0, wsp);
   // Only the glint beyond display white (0.8 display units, CHOSEN) sparkles: the blown-out column becomes glitter, while
   // water under a moderate glint keeps its colour exactly (browser_check.py's reservoir probe).
-  vec3 gs = glint(V, sunDir.xyz, n, sunE.rgb * vis.x * cs, s2) * ex, gb = min(gs, vec3(0.8));
-  c += gb + (gs - gb) * sparkle + glint(V, moonDir.xyz, n, moonE.rgb * vis.y, s2) * ex;
+  vec3 Hs = normalize(sunDir.xyz + V), Hm = normalize(moonDir.xyz + V);
+  float sSun = filteredS2(n, Hs, s2, foot), sMoon = filteredS2(n, Hm, s2, foot);
+  vec3 gs = glint(V, sunDir.xyz, n, sunW * vis.x * cs, sSun) * ex, gb = min(gs, vec3(0.8));
+  c += gb + (gs - gb) * sparkle + glint(V, moonDir.xyz, n, moonE.rgb * vis.y, sMoon) * ex;
   o = finish(applyAerial(c, v_pos), 1.0);
 }`;
 

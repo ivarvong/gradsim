@@ -227,9 +227,15 @@ export function eclipseOpenAt(p, eye, sunDir, moonDir, moonDist, moonRadiusM, su
 export const ECLIPSE_GLSL = `
 float eclipseCoveredBias(vec3 p, float bias) {
   if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 0.0;
-  vec3 toMoon = eyeT.xyz + moonDir.xyz * eclGeom.x - p;
+  // moonAt is where the sky placed the Moon. Falling back to the eye keeps a frame that has not set it.
+  vec3 moonPos = dot(moonAt.xyz, moonAt.xyz) > 1.0 ? moonAt.xyz : eyeT.xyz + moonDir.xyz * eclGeom.x;
+  vec3 toMoon = moonPos - p;
   float dist = length(toMoon);
-  float sep = acos(clamp(dot(toMoon / dist, sunDir.xyz), -1.0, 1.0));
+  // The Moon exceeds the Sun by about 0.00024 rad at totality, which is below what acos(dot) can
+  // tell apart in float32 (1 - cos of that angle is ~3e-8, under machine epsilon). The cross product
+  // keeps the small angle, so the umbra stays a disc instead of per-pixel noise.
+  vec3 md = toMoon * inversesqrt(max(dot(toMoon, toMoon), 1e-20));
+  float sep = atan(length(cross(md, sunDir.xyz)), dot(md, sunDir.xyz));
   float mrad = asin(min(0.5, eclGeom.y / dist));
   float srad = sunDir.w;
   float R = srad, r = mrad, d = sep + bias;
@@ -251,13 +257,17 @@ float eclipseOpen(vec3 p) {
 // dims the Sun). Once the eye is in the umbra, skyFull.w is 1 and the exposure is twilight, and a
 // geometric open of a couple of percent — about 80 km outside the umbra — is already far above the
 // tone curve. Everything past that clipped to one colour, so the shadow read as a cut disc. The
-// smoothstep spends that exposure on the deep penumbra and lets the sunlit ground come up after.
+// smoothstep spends the deep penumbra (o from 0 to 0.025, a few tens of kilometres past the umbra's
+// edge) on the climb. The top sits just over the tone shoulder, so sunlit land reads brighter than
+// the twilight horizon and still holds its texture.
 float eclipseShown(float o) {
   float u = skyFull.w;
   if (u < 0.001) return o;
   float Y = dot(sunFull.rgb, vec3(0.2126, 0.7152, 0.0722));
   float over = Y * max(sunDir.y, 0.12) * 0.13 / M_PI * max(sunE.w, 1e-6);
-  float cap = 1.35 / max(over, 1.0);
+  // 1.6 puts a mid-grey Lambertian just over the tone shoulder: sunlit land stays brighter than the
+  // twilight horizon, and the ground's own texture is not blown out to white noise.
+  float cap = 1.6 / max(over, 1.0);
   float t = clamp(o / 0.025, 0.0, 1.0);
   return mix(o, t * t * (3.0 - 2.0 * t) * cap, u);
 }

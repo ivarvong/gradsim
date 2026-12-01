@@ -163,9 +163,9 @@ void main() {
   float muS = dot(up, sunDir.xyz), cs = cloudShadow(p, sunDir.xyz);
   // The Moon's parallax (gfx/eclipse.js). Outside an eclipse eclipseOpen is 1 and this is the uneclipsed beam, as before.
   float eOpen = eclipseOpen(p);
-  vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * eOpen;
+  vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * eclipseShown(eOpen);
   vec3 skyG = groundSky(muS);
-  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb, smoothstep(0.97, 1.0, 1.0 - eOpen));
+  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb, smoothstep(0.90, 1.0, 1.0 - eOpen));
   vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
   vec3 E = sunG * max(dot(n, sunDir.xyz), 0.0) * shadow * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0)
@@ -180,8 +180,14 @@ void main() {
     float s2 = 0.003 + 0.00512 * 2.0;       // Cox and Munk (1954), U = 2 m/s (CHOSEN)
     vec3 Hs = normalize(sunDir.xyz + V), Hm = normalize(moonDir.xyz + V);
     float ts = max(dot(Hs, up), 1e-3), tm = max(dot(Hm, up), 1e-3);
-    float gs = beckmann((1.0 - ts * ts) / (ts * ts), s2) / (4.0 * ts * ts * ts * ts * max(c, 0.02)) * Fr;
-    float gm = beckmann((1.0 - tm * tm) / (tm * tm), s2) / (4.0 * tm * tm * tm * tm * max(c, 0.02)) * Fr;
+    // Toksvig: a glint narrower than the pixel aliases. Widen by the half-vector's screen derivative,
+    // and by the footprint once a texel covers tens of metres (the distant lake stops shimmering).
+    float sSun = s2 + dot(vec2(dFdx(ts), dFdy(ts)), vec2(dFdx(ts), dFdy(ts))) / max(ts * ts, 1e-3);
+    float sMoon = s2 + dot(vec2(dFdx(tm), dFdy(tm)), vec2(dFdx(tm), dFdy(tm))) / max(tm * tm, 1e-3);
+    float lod = smoothstep(40.0, 300.0, foot);
+    sSun = mix(sSun, max(sSun, 0.12), lod); sMoon = mix(sMoon, max(sMoon, 0.12), lod);
+    float gs = beckmann((1.0 - ts * ts) / (ts * ts), sSun) / (4.0 * ts * ts * ts * ts * max(c, 0.02)) * Fr;
+    float gm = beckmann((1.0 - tm * tm) / (tm * tm), sMoon) / (4.0 * tm * tm * tm * tm * max(c, 0.02)) * Fr;
     vec3 glint = sunG * gs * step(0.0, dot(sunDir.xyz, up) + 0.01) * shadow * cs + moonE.rgb * gm * step(0.0, dot(moonDir.xyz, up) + 0.01);
     vec3 body = vec3(0.004, 0.010, 0.012) * E / M_PI;
     L = mix(L, sky * Fr + glint + body * (1.0 - Fr), water);
