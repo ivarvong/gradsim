@@ -13,16 +13,32 @@ import { createSky } from "../web/sky.js";
 
 const RAD = Math.PI / 180;
 
-test("the corona falls between r^-3 and r^-2.5, and a date changes the streamers but not the day", () => {
+test("the corona is a steep inner glow plus an outer fall between r^-3 and r^-2.5, with many rays", () => {
   const mean = meanSolarLuminance(SOLAR_ILLUMINANCE, 0.00465);
   const seed = eclipseSeed(Date.parse("2024-04-08T19:16:00Z"));
-  const limb = coronaLuminance(1.05, 0.4, seed, mean);
-  const twice = coronaLuminance(2.1, 0.4, seed, mean);
-  const ratio = limb / twice;
-  assert.ok(ratio > 2 ** 2.4 && ratio < 2 ** 3.1, `fall ${ratio}`);
+  // Past the inner K-corona the fall is the outer power law. A factor of two in radius.
+  const mid = coronaLuminance(4, 0.4, seed, mean);
+  const far = coronaLuminance(8, 0.4, seed, mean);
+  const ratio = mid / far;
+  // A bright ray falls a little slower than r^-2.5 because its weight changes along the radius.
+  assert.ok(ratio > 2 ** 2.15 && ratio < 2 ** 3.4, `outer fall ${ratio}`);
+  // The inner glow is much brighter than that power law continued inward: most of the light sits near the limb.
+  const inner = coronaLuminance(1.05, 0.4, seed, mean);
+  const extrapolated = mid * (4 / 1.05) ** 2.7;
+  assert.ok(inner > extrapolated * 3, `inner ${inner} extrapolated ${extrapolated}`);
   assert.equal(coronaLuminance(0.9, 0.4, seed, mean), 0);
   const e = coronaIlluminance(seed, mean, 0.00465);
   assert.ok(e > 0.05 && e < 2, `corona illuminance ${e} lux`);
+  // Many narrow rays around the circle, not a few wide lobes.
+  let peaks = 0, prev = coronaLuminance(2.2, 0, seed, mean), rising = false;
+  const N = 720;
+  for (let i = 1; i <= N; i++) {
+    const v = coronaLuminance(2.2, (i % N) / N * Math.PI * 2, seed, mean);
+    if (v > prev) rising = true;
+    else if (rising) { peaks++; rising = false; }
+    prev = v;
+  }
+  assert.ok(peaks >= 24, `rays ${peaks}`);
   assert.equal(eclipseSeed(Date.parse("2024-04-08T12:00:00Z")), seed);
   assert.notEqual(eclipseSeed(Date.parse("2024-04-09T19:16:00Z")), seed);
   assert.notEqual(streamer(0.4, seed), streamer(0.4, eclipseSeed(Date.parse("2024-04-09T19:16:00Z"))));
@@ -79,6 +95,11 @@ test("totality meters as twilight, not as a black frame", () => {
   assert.equal(L.umbraWeight, 1);
   assert.ok(L.horizontal > 6 && L.horizontal < 20, `horizontal ${L.horizontal}`);
   assert.ok(L.exposure < MAX_EXPOSURE, `exposure ${L.exposure} hit the dark-adaptation limit`);
+  // The meter must not open up until the zenith displays as day blue or the horizon clips to white.
+  const zen = umbraRadiance(Math.PI / 2), hor = umbraRadiance(0);
+  assert.ok(luminance(zen) * L.exposure < 0.04, `zenith display ${luminance(zen) * L.exposure}`);
+  const horizonPeak = Math.max(...hor) * L.exposure;
+  assert.ok(horizonPeak > 0.5 && horizonPeak < 1.3, `horizon channel ${horizonPeak}`);
   assert.ok(L.sunE.every((v) => v === 0));
   const day = light.at({ ...sky, moon: { ...sky.moon, azimuth: 180, altitude: 10 } }, 200, 0);
   assert.equal(day.umbraWeight, 0);

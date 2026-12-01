@@ -4,7 +4,7 @@ import { skyModel, atmosphere, SOLAR_ILLUMINANCE, DEFAULT_VISIBILITY } from "./a
 import { phaseAngle, illuminatedFraction, moonIlluminance, elongation } from "./moon.js";
 import { solarDiscCovered } from "../scene.js";
 import { exposureFor, viewExposure, SCENE_REFLECTANCE } from "./tone.js";
-import { coronaLuminance, eclipseSeed, meanSolarLuminance, umbraRadiance, umbraWeight, UMBRA_HORIZONTAL } from "./eclipse.js";
+import { coronaLuminance, eclipseSeed, meanSolarLuminance, umbraRadiance, umbraWeight, UMBRA_EXPOSURE_CAP, UMBRA_HORIZONTAL } from "./eclipse.js";
 
 const RAD = Math.PI / 180;
 /** Scene direction (x east, y up, z south) of a body at an azimuth and altitude in degrees. */
@@ -187,6 +187,10 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
       const sunRadiusRad = (sky.sunRadius ?? 0) * RAD;
       const horizontal = luminance(sunE) * Math.max(sunDir[1], 0) + luminance(moonE) * Math.max(moonDir[1], 0) + luminance(skyE);
       const illuminant = [0, 1, 2].map((i) => sunE[i] * Math.max(sunDir[1], 0) + moonE[i] * Math.max(moonDir[1], 0) + skyE[i]);
+      // Deep in the umbra the meter must not lift twilight back up to a blue day (eclipse.js UMBRA_EXPOSURE_CAP).
+      // Outside an eclipse uW is 0 and this is exposureFor exactly, so a daytime frame is unchanged.
+      const incident = exposureFor(horizontal);
+      const exposure = uW > 0 ? incident * (1 - uW) + Math.min(incident, UMBRA_EXPOSURE_CAP) * uW : incident;
       return {
         white: whiteGains(illuminant, reference, adaptationDegree(sky.sun.altitude, horizontal * SCENE_REFLECTANCE / Math.PI)),
         sunDir, moonDir, sunE, moonE, skyE, sunFull, skyFull, horizontal, glow, sunTOA, twilight: kTw, moonTOA,
@@ -195,7 +199,7 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
           separation: sep, covered, seed: eclipseSeed(sky.used?.getTime?.() ?? 0),
           sunRadiusRad, moonDist, moonRadiusM, meanL: meanSolarLuminance(luminance(sunFull), Math.max(sunRadiusRad, 1e-6)),
         },
-        moon: { phaseAngle: alpha, fraction }, exposure: exposureFor(horizontal),
+        moon: { phaseAngle: alpha, fraction }, exposure,
       };
     },
   };
