@@ -5,7 +5,7 @@
 //                 filter (the first with Karis's luminance weighting against fireflies), n - 1 tent upsamples
 //                 added into the level above (Jimenez 2014, "Next Generation Post Processing in Call of Duty:
 //                 Advanced Warfare", SIGGRAPH Advances in Real-Time Rendering)
-//   4. composite  to the canvas: bloom mixed in, scotopic shift, PBR Neutral tone curve, sRGB, dither (tone.js)
+//   4. composite  to the canvas: bloom mixed in, scotopic shift, PBR Neutral tone curve, sRGB, a corner vignette, dither (tone.js)
 // Without float colour buffers (LDR), every pass tone-maps its own output (shading.js finish) into an RGBA8
 // target, and the composite only copies it to the canvas.
 import { program, texture2d, target, FULLSCREEN_VS, fullscreen } from "./gl.js";
@@ -113,9 +113,17 @@ vec3 upscaled(vec2 uv) {
   vec3 d = texelFetch(u_scene, clamp(q + ivec2(0, 1), ivec2(0), m), 0).rgb, e = texelFetch(u_scene, clamp(q + ivec2(1, 1), ivec2(0), m), 0).rgb;
   return clamp(r, min(min(a, b), min(d, e)), max(max(a, b), max(d, e)));
 }
+// Corner darkening in display space, CHOSEN: none inside about 0.74 of the half-diagonal, 18 % at the corner.
+// After the tone curve, so it does not move the exposure the scene was metered for. The panel sits inside the clear
+// region. A history buffer for TAA would not fit the phone GPU budget (budgets.json); the scene is MSAA'd and the
+// upscale is Catmull-Rom.
+vec3 vignette(vec3 col, vec2 uv) {
+  vec2 q = uv * 2.0 - 1.0;
+  return col * mix(1.0, 0.82, smoothstep(0.55, 1.35, dot(q, q)));
+}
 void main() {
   vec3 c = u_upscale > 0.5 ? upscaled(v_uv) : texture(u_scene, v_uv).rgb;
-  if (u_ldr > 0.5) { o = vec4(c, 1.0); return; }
+  if (u_ldr > 0.5) { o = vec4(vignette(c, v_uv), 1.0); return; }
   c += sunGlare(v_uv);
   if (u_bloomOn > 0.5) {
     float Ll = dot(texture(u_local, v_uv).rgb * u_localScale, vec3(0.2126, 0.7152, 0.0722));
@@ -123,6 +131,7 @@ void main() {
     c *= min(1.0, pow(${LOCAL_START} / max(Ll, 1e-6), ${LOCAL_STRENGTH}));
   }
   c = srgbEncode(neutralToneToe(scotopic(c * u_white, u_exposure), toeFor(u_exposure)));
+  c = vignette(c, v_uv);
   o = vec4(c + (ign(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }`;
 
