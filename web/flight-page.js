@@ -9,7 +9,8 @@ import { readPanel, readSystems, panelConfig, panelState, parseSetting, settingF
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
 import { createPapiOverlay } from "./papi-overlay.js";
 import { frameTimes, frameProfile } from "./gfx/frametime.js";
-import { VIEWS, viewCamera, defaultView, SILL_TAN, look, recentre, looksAround } from "./camera.js";
+import { VIEWS, viewCamera, defaultView, SILL_TAN, look, recentre, looksAround, placeTower } from "./camera.js";
+import { createSound } from "./sound.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
 import { createGyro } from "./gyro.js";
@@ -33,7 +34,8 @@ let PLACE = null;          // the place the current flight started from
 let toScene = null;        // relates the core's anchor frame to the scene frame
 const camera = newCamera();
 // The view: from the pilot's eye or outside (camera.js); the aircraft's controls as last flown, for its control surfaces.
-const view = { mode: "cockpit", yaw: 0, pitch: 0, distance: 16, height: 3.5 };
+const view = { mode: "cockpit", yaw: 0, pitch: 0, distance: 16, height: 3.5, towerEye: null };
+const sound = createSound();
 const viewCam = newCamera();
 let flownControls = null;
 
@@ -75,6 +77,7 @@ function paintCockpit() {
 }
 
 addEventListener("keydown", (e) => {
+  sound.resume();
   if (e.target instanceof HTMLTextAreaElement) return;
   // Held keys repeat; switches must not toggle back and forth while held.
   if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNUK]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
@@ -119,6 +122,7 @@ const setLever = (y) => { const r = leverRect(); input.throttle = Math.min(1, Ma
 /** The lever's touch zone: its rectangle widened for a thumb, to the screen edge on the right. */
 const onLever = (x, y) => { const r = leverRect(); return x >= r.x - 20 && y >= r.y - 16 && y <= r.y + r.h + 16; };
 canvas.addEventListener("pointerdown", (e) => {
+  sound.resume();
   canvas.setPointerCapture(e.pointerId);
   if (menuOpen()) { openMenu(false); return; }
   if (onLever(e.clientX, e.clientY)) { lever.id = e.pointerId; setLever(e.clientY); }
@@ -436,6 +440,7 @@ function reset() {
   epoch = sky.within(new Date());
   recorder = new Recorder(core, PLACE, epoch); replay = null; mode = "live"; acc = 0;
   panelNow = null;            // a new flight: the instruments start from rest
+  view.towerEye = null;       // the tower is placed again, beside wherever this flight starts
   setAutopilot(false);
   const airborne = PLACE.spawn?.kind === "airborne";
   Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: airborne ? FINAL.trim : 0, throttle: airborne ? FINAL.throttle : 0 });
@@ -660,6 +665,7 @@ function hud(s) {
   // The stall warning horn (the core's `stall_warning`: the reed on the left wing's leading edge); a vehicle without it
   // (the SR-71) keeps the angle-of-attack cue.
   const horn = core.schema.c172_systems && !sr71 ? s.stall_warning > 0.5 : s.contacts === 0 && s.alpha > 13.5 * DEG;
+  sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn && s.status === 0);
   if (horn && s.status === 0) {
     ctx.font = "700 22px system-ui, -apple-system, sans-serif"; ctx.textAlign = "center";
     ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.strokeText("STALL", cx, cy - 60);
@@ -717,6 +723,7 @@ function paint() {
     // The aircraft as drawn (layers/aircraft.js): its pose is the pilot's eye and the body axes; controls by schema name.
     let body = cameraFromSnapshot(s, toScene, camera);
     if (SCAFFOLD) body = scaffoldBody(body, scaffoldCam);
+    if (view.mode === "tower" && !view.towerEye) view.towerEye = placeTower(body, view.eyeBody);
     const names = core.controls ?? core.schema.controls, scale = core.schema.control_scale;
     const control = (name) => (flownControls ? flownControls[names.indexOf(name)] / scale : 0);
     const vehicle = { body, view: view.mode, pitch: control("pitch"), roll: control("roll"), yaw: control("yaw"), brake: sr71 ? control("brake") : Math.max(control("brake_left"), control("brake_right")),

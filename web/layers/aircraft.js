@@ -545,7 +545,8 @@ export function createAircraft(gl) {
     for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) vp[c * 4 + rr] = P[rr] * V[c * 4] + P[4 + rr] * V[c * 4 + 1] + P[8 + rr] * V[c * 4 + 2] + P[12 + rr] * V[c * 4 + 3];
     return vp;
   }
-  const cockpit = (f) => f.vehicle.view !== "chase";
+  // The cockpit draws the airframe as the interior around the pilot. Chase and tower are outside, so the airplane is an ordinary object. The eye view draws no airframe at all.
+  const cockpit = (f) => f.vehicle.view === "cockpit";
   // The landing light: in the left wing's leading edge (172P), aimed 4 degrees down from the body axis; 100,000 cd with a
   // beam about 14 degrees wide (CHOSEN, the order of a PAR-36 landing lamp); on when the street lights are (render.js
   // lightsOn: from civil dusk), as a pilot would switch it on at night (ILLUSTRATIVE rule: the sim has no light switch).
