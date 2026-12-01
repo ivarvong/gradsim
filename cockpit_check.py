@@ -83,6 +83,55 @@ def check_geometry(name, g, portrait):
             assert not overlaps(c, l["runway"]), f"{name}: {c['id']} covers the runway region"
     assert g["scroll"] == [0, 0] and g["zoom"] == 1, (name, g["scroll"], g["zoom"])
 
+# Where runway 16's PAPI projects, and whether those pixels are a dash with a light painted on it.
+# The ring (9 to 16 px out) is the glareshield when it is dark; the core (inside 6 px) is the bug when it is a
+# red or white PAPI point. CSS pixels in the unit, framebuffer pixels in the sample.
+DASH = """async () => {
+  const url = sim.capture(), img = new Image(); img.src = url; await img.decode();
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data, k = c.width / innerWidth;
+  const at = (x, y) => { const i = 4 * (y * c.width + x); return [d[i], d[i + 1], d[i + 2]]; };
+  const out = [];
+  for (const u of sim.papiProjected().filter((u) => u.end === "16")) {
+    const x = Math.round(u.x * k), y = Math.round(u.y * k);
+    let ring = 0, ringN = 0, hot = 0;
+    for (let dy = -16; dy <= 16; dy++) for (let dx = -16; dx <= 16; dx++) {
+      const px = x + dx, py = y + dy;
+      if (px < 0 || py < 0 || px >= c.width || py >= c.height) continue;
+      const [r, gc, b] = at(px, py), rad = Math.hypot(dx, dy);
+      if (rad >= 9 && rad <= 16) { ringN++; if (0.2126 * r + 0.7152 * gc + 0.0722 * b < 48) ring++; }
+      if (rad <= 6 && ((r > 170 && r > gc * 2 && r > b * 2) || (r > 220 && gc > 200 && b > 170))) hot++;
+    }
+    out.push({ x: u.x, y: u.y, colour: u.colour, onDash: ringN > 20 && ring / ringN > 0.75, hot });
+  }
+  return JSON.stringify({ view: sim.camera().mode, units: out });
+}"""
+
+def check_papi(name, sixteen, probe):
+    """The eye view draws four readable units. A unit that projects onto the cockpit dash is not painted there."""
+    def gaps(units):
+        return [math.hypot(a["x"] - b["x"], a["y"] - b["y"]) for a, b in zip(units, units[1:])]
+    if probe["view"] != "cockpit":
+        assert len(sixteen) == 4 and [u["colour"] for u in sixteen] == ["red", "red", "white", "white"], (name, sixteen)
+        assert min(gaps(sixteen)) >= 7.99, (name, gaps(sixteen))
+        return
+    assert probe["units"], (name, "runway 16 PAPI did not project")
+    for u in probe["units"]:
+        if u["onDash"]:
+            assert u["hot"] == 0, (name, "PAPI painted on the glareshield", u)
+    visible = [u for u in probe["units"] if not u["onDash"]]
+    assert len(sixteen) == len(visible), (name, sixteen, probe["units"])
+    if len(sixteen) == 4:
+        assert [u["colour"] for u in sixteen] == ["red", "red", "white", "white"], (name, sixteen)
+        assert min(gaps(sixteen)) >= 7.99, (name, gaps(sixteen))
+    elif len(sixteen) >= 2:
+        assert min(gaps(sixteen)) >= 7.99, (name, gaps(sixteen))
+    if name == "desktop":
+        # This approach puts all four units on the glareshield. They used to be drawn there (red and white dots).
+        assert all(u["onDash"] and u["hot"] == 0 for u in probe["units"]), (name, probe["units"])
+        assert sixteen == [], (name, sixteen)
+
 def check_readings(name, s, r, variation_east):
     """The instruments against the snapshot, by independent arithmetic."""
     assert abs(r["airspeed"] - s["indicated_airspeed"] / KT) < 0.5, (name, r["airspeed"], s["indicated_airspeed"] / KT)
@@ -127,9 +176,8 @@ async def main():
             await page.wait_for_timeout(1500)
             papi = json.loads(await page.evaluate("JSON.stringify(sim.papi())"))
             sixteen = [u for u in papi if u["end"] == "16"]
-            assert len(sixteen) == 4 and [u["colour"] for u in sixteen] == ["red", "red", "white", "white"], (name, sixteen)
-            gaps = [math.hypot(a["x"] - b["x"], a["y"] - b["y"]) for a, b in zip(sixteen, sixteen[1:])]
-            assert min(gaps) >= 7.99, (name, gaps)
+            probe = json.loads(await page.evaluate(f"({DASH})()"))
+            check_papi(name, sixteen, probe)
             # A software frame at 3x can take longer than the page's other timeouts before the compositor will be captured.
             await page.screenshot(path=os.path.join(SHOTS, f"{name}-final.png"), timeout=300000, animations="disabled")
             await page.evaluate("sim.scene(false)")

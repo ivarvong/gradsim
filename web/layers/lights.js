@@ -182,6 +182,8 @@ export function lightLayer({ gl, frame, tile, manifest, water }) {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, papiData);
       SYSTEMS.forEach((s, i) => { steps[i] = stepFraction(s, f.light.day); });
 
+      // The cockpit is already drawn, its window depth in [0, 0.0005] (layers/aircraft.js). A light's window depth is
+      // near 1, so the airframe rejects the sprite. The halo does not write depth, or it would hide the ground behind it.
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
       gl.useProgram(prog.p);

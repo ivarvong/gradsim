@@ -2,6 +2,9 @@
 // (aids.js papiOnScreen), in the colours the lights layer computed for this eye, where they truly project.
 // It shows nothing the lights layer does not: when that layer is off, or the PAPI is behind the eye, out of
 // view or beyond its range, it draws nothing.
+// This canvas has no depth. `below` is the bottom of the window (a screen y, or a function of screen x): a unit
+// under it is behind the glareshield and is not drawn. The photometric sprites in the lights layer are a
+// different pass; they depth-test and the cockpit already hides them.
 import { runwayPlacer } from "./render.js";
 import { parseRunway, papiUnits, papiOnScreen } from "./aids.js";
 
@@ -21,13 +24,17 @@ export function createPapiOverlay(world, renderer) {
       if (units.length) papis.push({ end: end.id, units, axis: placer.axis, towards: k === 0 ? -1 : 1 });
     });
   }
-  const shown = [];
+  const shown = [], placed = [];
   return {
     /** For checks: what was drawn last frame, per runway end: [{ x, y, d, colour }]. */
     inspect: () => shown.map((s) => ({ ...s })),
-    /** Draw on a 2D context whose transform is in CSS pixels, over a scene `width` x `height` CSS pixels. */
+    /** Where each unit projects, drawn or not: the dash probe looks here for lights that must not be painted. */
+    projected: () => placed.map((s) => ({ ...s })),
+    /** Draw on a 2D context whose transform is in CSS pixels, over a scene `width` x `height` CSS pixels.
+     * `below`: a unit with screen y greater than this is behind the glareshield (a number, or (screen x) => y). */
     draw(ctx, width, height, below = height, avoid = []) {
-      shown.length = 0;
+      shown.length = 0; placed.length = 0;
+      const limit = typeof below === "function" ? below : () => below;
       const lights = renderer.layers().find((l) => l.id === "lights");
       const f = renderer.frameState();
       if (!lights?.on || !f?.light) return;
@@ -47,9 +54,15 @@ export function createPapiOverlay(world, renderer) {
           if (Math.abs(nx) > 1 || Math.abs(ny) > 1) break;
           pts.push({ x: (nx + 1) / 2 * width, y: (1 - ny) / 2 * height });
         }
-        if (pts.length !== p.units.length || pts.some((q) => q.y > below || avoid.some((r) => q.x > r.x - 6 && q.x < r.x + r.w + 6 && q.y > r.y - 6 && q.y < r.y + r.h + 6))) continue;
-        const discs = papiOnScreen(pts);
-        discs.forEach((d, i) => {
+        if (pts.length !== p.units.length) continue;
+        pts.forEach((q, i) => placed.push({ end: p.end, x: q.x, y: q.y, colour: seen[i] ?? "transition" }));
+        // An instrument rect hides the whole bar, as before. The glareshield hides only the units behind it.
+        if (pts.some((q) => avoid.some((r) => q.x > r.x - 6 && q.x < r.x + r.w + 6 && q.y > r.y - 6 && q.y < r.y + r.h + 6))) continue;
+        const keep = pts.map((_, i) => i).filter((i) => pts[i].y <= limit(pts[i].x));
+        if (!keep.length) continue;
+        const discs = papiOnScreen(keep.map((i) => pts[i]));
+        discs.forEach((d, j) => {
+          const i = keep[j];
           const colour = COLOURS[seen[i]] ?? COLOURS.transition;
           // A light, not a disc: a bright core of a third of the spacing and a glow falling to nothing at half of it, in
           // the unit's colour (was a flat disc with a dark outline, "huge flat discs" on a real GPU, 29 November). The
