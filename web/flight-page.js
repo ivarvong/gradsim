@@ -786,6 +786,11 @@ function capture() {
   for (const cv of [sceneCanvas, instCanvas, canvas]) c2.drawImage(cv, 0, 0, out.width, out.height);
   return out.toDataURL("image/png");
 }
+/** The scene canvas alone, for review frames. No instruments, no HUD text. */
+function sceneCapture() {
+  const was = sceneOn; sceneOn = true; renderer.snap(); paint(); sceneOn = was;
+  return sceneCanvas.toDataURL("image/png");
+}
 
 // One frame queued at a time. A paused flight draws the frame that shows the pause, then stops, so a screenshot is
 // not waiting on a software renderer that never goes idle. Looking around, or the gyro, keeps the frames coming.
@@ -950,17 +955,19 @@ export async function bootFlight(scene) {
           const here = sky.at(when, scene.lat, scene.lon, ell);
           const sep = Math.hypot(here.sun.azimuth - here.moon.azimuth, here.sun.trueAltitude - here.moon.trueAltitude);
           if (sep < 0.2 && here.sun.trueAltitude > 10) {
-            // The centre post is fixed on the nose, so a pure head yaw keeps the Sun behind it.
-            // A small offset puts the post just beside the disc.
-            // The post, seen from the leaned eye, is about 4 degrees wide. 9 degrees puts the disc beside it.
-            heading = here.sun.azimuth + 9;
-            view.yaw = -9 * DEG;
-            // Lean toward the glass. From the seat the 85° frame takes in the door and both walls;
-            // from here the door is behind the eye and the walls fall outside the windscreen posts.
-            // The eye sits just above the glareshield, so the coaming is a band along the bottom
-            // while the Sun (23.5° above the view centre) stays inside the glass.
-            view.lean = [0.52, 0.0, 0.05];
-            view.pitch = here.sun.trueAltitude * DEG - 23.5 * DEG;
+            // The centre post is on the nose. 38 degrees puts it on the right edge of the 85 degree
+            // frame and the corona in the left pane. A 9 degree offset left the post filling the middle.
+            // The left pane is about 30 degrees wide. Past that the look leaves the glass and
+            // the cabin wall fills the frame. 24 degrees keeps the disc in the pane and the post
+            // to the right, with the wall outside the field.
+            heading = here.sun.azimuth + 16;
+            // The left pane is about 30 degrees wide. Looking 30 degrees left of the nose
+            // puts the corona in that pane and the centre post on the frame's edge.
+            view.yaw = -30 * DEG;
+            view.lean = [0.46, -0.06, 0.0];
+            // The Sun is 49 degrees up, the vertical field is 60. This keeps the disc in the glass
+            // and the horizon ring, with a strip of ground, along the bottom.
+            view.pitch = here.sun.trueAltitude * DEG - 27 * DEG;
             view.pinned = true;
           }
         }
@@ -981,7 +988,7 @@ export async function bootFlight(scene) {
       /** The Tape autopilot: toggle it, and read what it is doing. */
       autopilot: () => toggleAutopilot(), ap: () => ({ loaded: autopilot !== null, on: ap.on, calls: ap.calls, micros: ap.micros, heading: ap.heading, stick: ap.stick }),
       sr71: () => sr71?.state() ?? null,
-      core, input, capture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
+      core, input, capture, sceneCapture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
       /** The nav radio: its state, and mode/step/obs/directTo. */
       radio,
       /** Aim the view: setView(mode) and a look yaw (right positive) and pitch, degrees, for checks. */

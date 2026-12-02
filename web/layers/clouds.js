@@ -365,7 +365,8 @@ void main() {
   if (atmo.x > 18000.0) {
     float fall = eclGeom.w > 0.5 ? eclipseFalloff(eyeT.xyz + v_rel) : 1.0;
     float n = valueNoise(xz / 240000.0);
-    float veil = smoothstep(0.42, 0.78, n) * 0.55 * fade;
+    // The veil is a white sheet. In the umbra it covered the black hole, so it fades with the sun.
+    float veil = smoothstep(0.58, 0.88, n) * 0.18 * fade * smoothstep(0.05, 0.45, fall);
     if (veil < 0.02) discard;
     vec3 wool = vec3(0.94, 0.95, 0.97) * mix(0.30, 1.0, fall) * veil;
 #ifdef LDR

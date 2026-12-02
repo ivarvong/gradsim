@@ -120,10 +120,12 @@ vec3 applyAerial(vec3 exposed, vec3 p) {
   // table so the shadowed distance still has form.
   float o = eclipseOpen(p);
   float sh = 1.0 - smoothstep(0.0, 0.25, o);
-  // The air column from altitude would otherwise erase the shadowed ground.
-  // Keep enough of it that coast, cloud and land still read.
-  float trans = mix(a.a, max(a.a, 0.62), sh);
-  return exposed * trans + a.rgb * mix(1.0, 0.35, sh);
+  // The shadowed ground stays dark. A transmittance floor and a strong in-scatter lit it back up
+  // to a yellow-green photograph. From the cockpit the whole view is inside the shadow, so the
+  // penumbral ground is dark grey too, not the daylight table.
+  if (atmo.x < 8000.0) return exposed * a.a * 0.18 + a.rgb * 0.02;
+  float trans = mix(a.a, a.a * 0.30, sh);
+  return exposed * trans + a.rgb * mix(1.0, 0.05, sh);
 }
 /** The same for a position relative to the eye (camera-relative passes: the continental world, layers/globe.js). */
 vec3 applyAerialRel(vec3 exposed, vec3 v) {
@@ -131,8 +133,9 @@ vec3 applyAerialRel(vec3 exposed, vec3 v) {
   if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
   float o = eclipseOpen(eyeT.xyz + v);
   float sh = 1.0 - smoothstep(0.0, 0.25, o);
-  float trans = mix(a.a, max(a.a, 0.62), sh);
-  return exposed * trans + a.rgb * mix(1.0, 0.35, sh);
+  if (atmo.x < 8000.0) return exposed * a.a * 0.18 + a.rgb * 0.02;
+  float trans = mix(a.a, a.a * 0.30, sh);
+  return exposed * trans + a.rgb * mix(1.0, 0.05, sh);
 }
 
 // The detail texture with C2 interpolation between texels (Quilez, "improved texture interpolation"): bilinear's

@@ -162,17 +162,22 @@ export function umbraWeight(covered) {
   return t * t * (3 - 2 * t);
 }
 
-// Umbral sky radiance. The horizon colour is a glow a couple of degrees high, not a ramp that
-// paints the whole dome orange: above it a deep-blue dome darkens toward the zenith. The dome's
-// luminance is what keeps the horizontal illuminance (umbraHorizontal) between 6 and 15 lux; the
-// horizon's red channel stays on the tone curve's shoulder instead of clipping to white.
-const UMBRA_ZENITH = [0.35, 0.45, 0.90];
-const UMBRA_HORIZON = [1.0, 0.42, 0.12];
-const UMBRA_ZENITH_L = 5.5;
-const UMBRA_HORIZON_L = 36;
-const UMBRA_GLOW = 1.35 * RAD;
-const UMBRA_DOME = 28 * RAD;
-const UMBRA_FLOOR = 0.12;
+// Umbral sky radiance. A warm-white core a degree high, an orange shoulder a few degrees above
+// that, and a zenith that is already black. The glow's width is what keeps the horizontal
+// illuminance between 6 and 15 lux; a deep-blue dome of several tens of degrees painted the
+// whole sky navy. The horizon's brightest channel stays on the tone curve's shoulder.
+const UMBRA_ZENITH = [0.75, 0.82, 0.92];
+const UMBRA_HORIZON = [1.0, 0.46, 0.12];
+const UMBRA_CORE = [1.0, 0.95, 0.78];
+const UMBRA_ZENITH_L = 0.12;
+const UMBRA_HORIZON_L = 320;
+const UMBRA_CORE_L = 800;
+const UMBRA_GLOW = 3.6 * RAD;
+const UMBRA_CORE_W = 0.75 * RAD;
+const UMBRA_DOME = 30 * RAD;
+// The floor is the whole dome. It is dim enough to display black, and its solid angle is what
+// keeps the horizontal illuminance above 6 lux while the visible glow stays a few degrees high.
+const UMBRA_FLOOR = 1.0;
 
 function lumColor(rgb, L) {
   const y = LUM(rgb);
@@ -180,26 +185,29 @@ function lumColor(rgb, L) {
 }
 export const UMBRA_ZENITH_RGB = lumColor(UMBRA_ZENITH, UMBRA_ZENITH_L);
 export const UMBRA_HORIZON_RGB = lumColor(UMBRA_HORIZON, UMBRA_HORIZON_L);
-/**
- * Exposure ceiling while the eye is in the umbra. Incident metering of a few lux would open the iris until the
- * zenith (about 1 cd/m², ten thousand times down from a blue day) displayed as mid-blue and the horizon clipped
- * to white. Totality lasts minutes, not the half hour of full dark adaptation, and a link that opens in the
- * shadow must not snap to that day-blue exposure. The cap leaves the horizon's red channel in the tone curve's
- * shoulder (it stays orange, because green and blue are far below it) and the zenith just high enough that the
- * curve's toe does not crush it to black.
- */
-export const UMBRA_EXPOSURE_CAP = 1.15 / Math.max(...UMBRA_HORIZON_RGB);
+export const UMBRA_CORE_RGB = lumColor(UMBRA_CORE, UMBRA_CORE_L);
 const ZENITH_RGB = UMBRA_ZENITH_RGB;
 const HORIZON_RGB = UMBRA_HORIZON_RGB;
+const CORE_RGB = UMBRA_CORE_RGB;
 
 /** Umbral sky radiance (cd/m², linear sRGB) at an elevation in radians. Below the horizon it holds the horizon value. */
 export function umbraRadiance(elRad) {
   const el = Math.max(elRad, 0);
+  const core = Math.exp(-el / UMBRA_CORE_W);
   const glow = Math.exp(-el / UMBRA_GLOW);
   const dome = Math.exp(-el / UMBRA_DOME);
   const blue = ZENITH_RGB.map((c) => c * (UMBRA_FLOOR + (1 - UMBRA_FLOOR) * dome));
-  return blue.map((c, i) => c + (HORIZON_RGB[i] - c) * glow);
+  const band = HORIZON_RGB.map((c, i) => c + (CORE_RGB[i] - c) * core);
+  return blue.map((c, i) => c + (band[i] - c) * glow);
 }
+
+/**
+ * Exposure ceiling while the eye is in the umbra. Incident metering of a few lux would open the iris until the
+ * zenith displayed as mid-blue and the horizon clipped to white. Totality lasts minutes, not the half hour of
+ * full dark adaptation. The cap is taken from the horizon core, so that channel sits on the tone curve's shoulder
+ * and the zenith, which is already near black, stays there.
+ */
+export const UMBRA_EXPOSURE_CAP = 1.15 / Math.max(...umbraRadiance(0));
 
 function integrateUmbra() {
   const n = 256, e = [0, 0, 0];
@@ -233,14 +241,19 @@ const glsl3 = (c) => c.map((x) => x.toFixed(5)).join(", ");
 
 /** GLSL for the frame block: the same coverage, per scene point, and the beams that follow from it. */
 export const ECLIPSE_GLSL = `
-// Same curve as umbraRadiance: black-blue at the zenith, a deep-blue dome, the orange glow
-// only in the last couple of degrees above the horizon.
+// Same curve as umbraRadiance: black at the zenith, a warm-white core on the horizon, orange above it.
 vec3 umbraSkyRad(float el) {
   float e = max(el, 0.0);
+  float core = exp(-e / ${UMBRA_CORE_W.toFixed(6)});
   float glow = exp(-e / ${UMBRA_GLOW.toFixed(6)});
   float dome = exp(-e / ${UMBRA_DOME.toFixed(6)});
   vec3 blue = vec3(${glsl3(UMBRA_ZENITH_RGB)}) * (${UMBRA_FLOOR.toFixed(4)} + ${(1 - UMBRA_FLOOR).toFixed(4)} * dome);
-  return mix(blue, vec3(${glsl3(UMBRA_HORIZON_RGB)}), glow);
+  vec3 band = mix(vec3(${glsl3(UMBRA_HORIZON_RGB)}), vec3(${glsl3(UMBRA_CORE_RGB)}), core);
+  vec3 rad = mix(blue, band, glow);
+  // Above the horizon this is umbraRadiance. Below it the white core is not a sky: the
+  // ground draws there, and a full-white quad was showing through every gap as cream.
+  if (el < 0.0) rad *= exp(el / 0.012);
+  return rad;
 }
 // Air density relative to sea level (atmosphere.js airDensity). h is metres.
 float airRhoM(float h) {
@@ -273,12 +286,13 @@ vec3 rayleighLimb(float eyeH, float el) {
   // under a degree from 70 km, blue rather than the saturated white core.
   float tb = max(tau.b, 1e-6);
   float line = exp(-pow(log(tb) - log(5.0), 2.0) * 1.7);
-  return vec3(0.28, 0.55, 1.0) * line * 70.0;
+  return vec3(0.28, 0.55, 1.0) * line * 160.0;
 }
 // The metered umbral illuminance is a few lux, which is right for the sky and for the exposure cap.
-// On a surface the tone curve's toe turns that into black. This scale is the horizon ring lighting
-// the land and the airframe, added only to surface irradiance, not to the sky's radiance.
-const float UMBRA_SURFACE = 18.0;
+// On a surface the tone curve's toe turns that into black. This scale lights the land and the airframe
+// from the umbral sky only. It stays small so the ground under the cockpit reads dark grey, not a
+// lit photograph. The altitude hole is black by eclipseFalloff, not by this.
+const float UMBRA_SURFACE = 4.0;
 float eclipseCoveredBias(vec3 p, float bias) {
   if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 0.0;
   // moonAt is where the sky placed the Moon. Falling back to the eye keeps a frame that has not set it.
@@ -313,10 +327,10 @@ float eclipseAxisDistance(vec3 p) {
   vec3 moonPos = dot(moonAt.xyz, moonAt.xyz) > 1.0 ? moonAt.xyz : eyeT.xyz + moonDir.xyz * eclGeom.x;
   return length(cross(p - moonPos, sunDir.xyz));
 }
-// Display shade from a high eye. 0 on the axis, 1 about 1500 km out: the umbra is an
-// ellipse and the penumbra is a continuous radial falloff, not the geometric limb's step.
+// Display shade from a high eye. 0 inside about 70 km of the axis, 1 by about 380 km.
+// The core is black under an exposure set for the lit ground. The ramp between is the penumbra.
 float eclipseFalloff(vec3 p) {
-  return smoothstep(100000.0, 700000.0, eclipseAxisDistance(p));
+  return smoothstep(70000.0, 380000.0, eclipseAxisDistance(p));
 }
 // Fraction of the full beam to draw. Geometric open is right in daylight (a partial eclipse just
 // dims the Sun). Once the eye is in the umbra, skyFull.w is 1 and the exposure is twilight, and the

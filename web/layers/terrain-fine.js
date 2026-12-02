@@ -94,6 +94,7 @@ ${test ? `  // Cells the airport's ground draws on the physics surface (G of the
   Ground G = groundMaterial(v_pos, v_cell, vec3(0.6), vec4(normalize(v_n), 1.0));
   vec3 L = surfaceLight(G.albedo, G.n, v_pos, 1.0 - 0.25 * G.trees);
   L += atmo.w * 0.04 * G.impervious * G.impervious * vec3(1.0, 0.72, 0.45);
+  if (eclGeom.w > 0.5 && atmo.x < 8000.0) L *= 0.045;
   o = finish(applyAerial(L * exposure(), v_pos), 1.0);
 }`;
 
