@@ -147,6 +147,36 @@ void main() {
     float oH = eclipseOpen(eyeT.xyz + ray * along);
     float dirW = (1.0 - smoothstep(0.0, 0.05, oH)) * (1.0 - uW);
     c = mix(c, umbraCol, clamp(max(uW, dirW * 0.85), 0.0, 1.0));
+    // A photograph of totality is navy, not a vacuum. The physical zenith is a tenth
+    // of a candela, which the horizon cap displays as black. This floor is display
+    // light only (it is not in umbraRadiance), so the meter stays a few lux and the
+    // altitude limb, which took the branch above, is unchanged.
+    if (atmo.x < 18000.0 && elSky < -0.012) {
+      // This region has no far-field mesh, so past the terrain tile the below-horizon
+      // sky is what shows, and the exposure cap makes it black. Fill it with the same
+      // dark blue-grey as the terrain, with a little variation, so the pane under the
+      // band is ground. The terrain, where it drew, already owns those pixels.
+      float az = atan(ray.z, ray.x);
+      vec2 uv = vec2(az * 3.2, elSky * 9.0);
+      vec2 i = floor(uv);
+      vec2 f = fract(uv);
+      f = f * f * (3.0 - 2.0 * f);
+      float h00 = fract(sin(dot(i, vec2(12.9898, 78.233))) * 43758.5453);
+      float h10 = fract(sin(dot(i + vec2(1.0, 0.0), vec2(12.9898, 78.233))) * 43758.5453);
+      float h01 = fract(sin(dot(i + vec2(0.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+      float h11 = fract(sin(dot(i + vec2(1.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+      float pat = mix(0.88, 1.14, mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y));
+      c = vec3(0.050, 0.056, 0.086) * pat * uW / max(white.rgb, vec3(0.02));
+    } else if (atmo.x < 18000.0 && elSky > -0.005) {
+      float shoulder = exp(-max(elSky, 0.0) / 0.10);
+      // Pre-tone values. The neutral curve's toe subtracts the darkest channel,
+      // so a dim navy would display with no red. These are set so the toe leaves
+      // about (10, 15, 30) at the zenith and a lighter steel blue by the band.
+      vec3 navy = vec3(0.024, 0.026, 0.034);
+      vec3 steel = vec3(0.046, 0.056, 0.080);
+      float above = smoothstep(0.008, 0.04, elSky);
+      c += mix(navy, steel, shoulder) * above * uW / max(white.rgb, vec3(0.02));
+    }
   } else if (uW > 0.0) c = mix(c, umbraCol, uW);
   // The Sun: its beam's illuminance at the eye spread over its disc, limb-darkened.
   float sr = sunDir.w, a = acos(clamp(dot(ray, sunDir.xyz), -1.0, 1.0));

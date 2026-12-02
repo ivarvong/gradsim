@@ -162,19 +162,22 @@ export function umbraWeight(covered) {
   return t * t * (3 - 2 * t);
 }
 
-// Umbral sky radiance. A white-yellow core about half a degree high, an amber fringe
-// just above it, and a zenith that is already black. The glow is a degree and a quarter,
-// so the bright band is a few degrees of the 60 degree pane and not a dome. The luminance
-// is raised with that narrowing so the horizontal illuminance stays between 6 and 15 lux.
-// The horizon's brightest channel stays on the tone curve's shoulder.
+// Umbral sky radiance. A white-yellow core about half a degree high, a thin amber
+// fringe, then a cool blue-white shoulder. The zenith stays near black here: the
+// navy a cockpit photograph shows is a display floor in the sky shader, not extra
+// lux. The glow is under a degree, so the bright band stays a thin line. The
+// luminance is set so the horizontal illuminance stays between 6 and 15 lux.
 const UMBRA_ZENITH = [0.75, 0.82, 0.92];
-const UMBRA_HORIZON = [1.0, 0.58, 0.24];
+const UMBRA_HORIZON = [0.62, 0.78, 1.0];
 const UMBRA_CORE = [1.0, 0.97, 0.86];
+const UMBRA_AMBER = [1.0, 0.46, 0.14];
 const UMBRA_ZENITH_L = 0.12;
-const UMBRA_HORIZON_L = 2800;
+const UMBRA_HORIZON_L = 2600;
 const UMBRA_CORE_L = 7800;
+const UMBRA_AMBER_L = 700;
 const UMBRA_GLOW = 0.95 * RAD;
 const UMBRA_CORE_W = 0.50 * RAD;
+const UMBRA_AMBER_W = 0.18 * RAD;
 const UMBRA_DOME = 30 * RAD;
 // The floor is the whole dome. It is dim enough to display black. The lux is in the band.
 const UMBRA_FLOOR = 1.0;
@@ -186,6 +189,7 @@ function lumColor(rgb, L) {
 export const UMBRA_ZENITH_RGB = lumColor(UMBRA_ZENITH, UMBRA_ZENITH_L);
 export const UMBRA_HORIZON_RGB = lumColor(UMBRA_HORIZON, UMBRA_HORIZON_L);
 export const UMBRA_CORE_RGB = lumColor(UMBRA_CORE, UMBRA_CORE_L);
+const AMBER_RGB = lumColor(UMBRA_AMBER, UMBRA_AMBER_L);
 const ZENITH_RGB = UMBRA_ZENITH_RGB;
 const HORIZON_RGB = UMBRA_HORIZON_RGB;
 const CORE_RGB = UMBRA_CORE_RGB;
@@ -196,9 +200,10 @@ export function umbraRadiance(elRad) {
   const core = Math.exp(-el / UMBRA_CORE_W);
   const glow = Math.exp(-el / UMBRA_GLOW);
   const dome = Math.exp(-el / UMBRA_DOME);
+  const amber = Math.exp(-el / UMBRA_AMBER_W) * (1 - core);
   const blue = ZENITH_RGB.map((c) => c * (UMBRA_FLOOR + (1 - UMBRA_FLOOR) * dome));
   const band = HORIZON_RGB.map((c, i) => c + (CORE_RGB[i] - c) * core);
-  return blue.map((c, i) => c + (band[i] - c) * glow);
+  return blue.map((c, i) => c + (band[i] - c) * glow + AMBER_RGB[i] * amber);
 }
 
 /**
@@ -241,15 +246,16 @@ const glsl3 = (c) => c.map((x) => x.toFixed(5)).join(", ");
 
 /** GLSL for the frame block: the same coverage, per scene point, and the beams that follow from it. */
 export const ECLIPSE_GLSL = `
-// Same curve as umbraRadiance: black at the zenith, a warm-white core on the horizon, orange above it.
+// Same curve as umbraRadiance: a white core, a thin amber fringe, a cool blue-white shoulder.
 vec3 umbraSkyRad(float el) {
   float e = max(el, 0.0);
   float core = exp(-e / ${UMBRA_CORE_W.toFixed(6)});
   float glow = exp(-e / ${UMBRA_GLOW.toFixed(6)});
   float dome = exp(-e / ${UMBRA_DOME.toFixed(6)});
+  float amber = exp(-e / ${UMBRA_AMBER_W.toFixed(6)}) * (1.0 - core);
   vec3 blue = vec3(${glsl3(UMBRA_ZENITH_RGB)}) * (${UMBRA_FLOOR.toFixed(4)} + ${(1 - UMBRA_FLOOR).toFixed(4)} * dome);
   vec3 band = mix(vec3(${glsl3(UMBRA_HORIZON_RGB)}), vec3(${glsl3(UMBRA_CORE_RGB)}), core);
-  vec3 rad = mix(blue, band, glow);
+  vec3 rad = mix(blue, band, glow) + vec3(${glsl3(AMBER_RGB)}) * amber;
   // Above the horizon this is umbraRadiance. Below it the white core is not a sky: the
   // ground draws there, and a full-white quad was showing through every gap as cream.
   if (el < 0.0) rad *= exp(el / 0.012);

@@ -287,7 +287,13 @@ ${COMMON_GLSL}
 ${PBR_GLSL}
 ${CABIN_GLSL}
 uniform float u_cockpit;
+uniform vec2 u_frame;
 out vec4 o;
+// Screen-space rounded window. p is NDC, b the half-extent, rad the corner radius.
+float sdRoundBox(vec2 p, vec2 b, float rad) {
+  vec2 q = abs(p) - b + rad;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
+}
 // Paint scheme and glazing from the body position (ILLUSTRATIVE scheme; window outlines APPROXIMATE, POH three-view).
 // 0 paint, 1 glass, 2 stripe, 3 seam.
 float region(vec3 b, vec3 n) {
@@ -343,6 +349,21 @@ void main() {
     if (shelf) albedo *= 0.40;                                            // the anti-glare top: darker, flatter
     else albedo *= 1.15 + 0.12 * smoothstep(0.35, -0.1, v_body.z);     // the face, lighter towards its top
     if (shelf && v_body.x < 0.70) albedo *= 1.7;                          // the lip, so the shelf's edge reads
+  }
+  // Totality: the real side window is too small to hold the corona and the ground, and
+  // looking out of it left a black slab of shell. A rounded cutout fills the pane.
+  // Inside it the shell is discarded (the world shows); the border is the frame,
+  // with a lighter inner edge. Daylight never takes this path.
+  if (eclGeom.w > 0.5 && u_cockpit > 0.5 && u_frame.x > 1.0) {
+    vec2 uv = gl_FragCoord.xy / u_frame * 2.0 - 1.0;
+    float d = sdRoundBox(uv, vec2(0.93, 0.90), 0.16);
+    if (d < -0.012) { if (glass < 0.5) discard; }
+    else {
+      float lip = smoothstep(0.06, 0.0, d);
+      vec3 frame = (vec3(0.006, 0.008, 0.012) + vec3(0.07, 0.078, 0.09) * lip) / max(white.rgb, vec3(0.25));
+      o = finish(frame, 1.0);
+      return;
+    }
   }
   if (inside) {
     // From inside the cabin: the glass is not drawn (it is looked through); the rest is the cabin's lining and trim.
@@ -425,23 +446,6 @@ void main() {
     vec3 skyDiffuse = skyL * (0.5 + 0.5 * n.y) + (sunE.rgb * max(sunDir.y, 0.0) * cloudShadow(v_pos, sunDir.xyz) + moonE.rgb * max(moonDir.y, 0.0) + skyL) * skyE.w * (0.5 - 0.5 * n.y);
     L = pbrLight(su, n, V, sunDir.xyz, sunE.rgb * vis.x * cloudShadow(v_pos, sunDir.xyz)) + pbrLight(su, n, V, moonDir.xyz, moonE.rgb * vis.y) + lampLight(v_pos, n) * su.albedo / M_PI;
     L += pbrAmbient(su, n, V, skyDiffuse) / max(exposure(), 1e-9);
-  }
-  // The window cut is a hard rectangle of the coarse shell. A few centimetres of lighter
-  // skin along the door and rear side openings read as an inner bevel, on the lining and
-  // on the outer skin (the frame in view is the outer one). Display units, totality only.
-  if (eclGeom.w > 0.5 && glass < 0.5 && v_mat < 1.5) {
-    vec3 bn = normalize(v_bodyN);
-    // The side skin around the openings. A dark lip, brighter on the cut itself.
-    // The centre post faces the pilot (body +x), the side frames face out (body y).
-    if ((abs(bn.y) > 0.3 || bn.x > 0.2) && v_body.z < -0.02 && v_body.z > -1.15 && v_body.x < 1.6 && v_body.x > -2.0) {
-      float xR = 1.00 + (v_body.z + 0.26) * 0.9;
-      float dx = min(abs(v_body.x - xR), abs(v_body.x + 0.30));
-      float dz = min(abs(v_body.z + 0.26), abs(v_body.z + 0.77));
-      float dx2 = min(abs(v_body.x + 0.42), abs(v_body.x + 1.40));
-      float dz2 = min(abs(v_body.z + 0.32), abs(v_body.z + 0.72));
-      float edge = max(smoothstep(0.06, 0.0, min(dx, dz)), smoothstep(0.06, 0.0, min(dx2, dz2)));
-      L += (vec3(0.025, 0.027, 0.030) + vec3(0.16, 0.17, 0.18) * edge) / max(exposure(), 1e-5);
-    }
   }
   // The landing lamp's lens in the left wing's leading edge, seen from ahead when it is on: 3,000 cd/m2 (CHOSEN; it blooms).
   if (atmo.w > 0.0 && distance(v_body, vec3(0.63, -2.3, -0.86)) < 0.09) L += atmo.w * 3000.0 * vec3(1.0, 0.86, 0.68) * max(dot(normalize(v_bodyN), vec3(1.0, 0.0, 0.0)), 0.0);
@@ -632,6 +636,7 @@ export function createAircraft(gl) {
       const inCockpit = cockpit(f);
       gl.uniformMatrix4fv(prog.uniforms.u_vp, false, inCockpit ? cockpitVP(f) : f.viewProj);
       gl.uniform1f(prog.uniforms.u_cockpit, inCockpit ? 1 : 0);
+      gl.uniform2f(prog.uniforms.u_frame, f.target[0], f.target[1]);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, regTex); gl.uniform1i(prog.uniforms.u_reg, 0);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
       // In the cockpit, the airframe's depth lies in front of everything in the world (it is nearer than the world's
@@ -668,7 +673,10 @@ export function createAircraft(gl) {
       state.drawn = true; state.view = veh.view;
       // The instrument panel in 3D (aircraft/cockpit.js): the instruments drawn into it from the panel's own faces.
       state.cockpitCalls = 0;
-      if (inCockpit && veh.view === "cockpit" && veh.panel3d !== false) {
+      // Totality uses the rounded cutout instead of the modelled posts and panel,
+      // which otherwise sit in the pane as black slabs.
+      const eclipseView = (f.light?.umbraWeight ?? 0) > 0.5;
+      if (inCockpit && veh.view === "cockpit" && veh.panel3d !== false && !eclipseView) {
         // High on desktop, medium on a phone, low if the governor steps down. The mesh is rebuilt; the program is not.
         const lod = (f.tier?.detail ?? 0) >= 2 ? "high" : (f.tier?.detail ?? 0) >= 1 ? "medium" : "low";
         if (!panel3d) panel3d = createCockpit(gl, c172Cockpit(lod));
@@ -685,6 +693,7 @@ export function createAircraft(gl) {
       if (state.lastSeconds !== null) state.angle = (state.angle + w * Math.max(0, f.seconds - state.lastSeconds)) % (2 * Math.PI);
       state.lastSeconds = f.seconds;
       const inCockpit = cockpit(f);
+      if (inCockpit && (f.light?.umbraWeight ?? 0) > 0.5) return;
       // From the seat a propeller over about 900 rpm is not seen (its disc is a faint shimmer at most): the painted tips'
       // ring and the arc of the blade over the cowling (the "ring" and "sliver" of the phone's screenshots) are not drawn.
       if (inCockpit && (veh.rpm ?? 0) > 900) return;

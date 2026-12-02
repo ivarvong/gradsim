@@ -749,7 +749,10 @@ function paint() {
       throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
       type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds: s.tick / core.schema.tick_hz,
       readings, palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
-    renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, F, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
+    // Totality widens only this pane (view.wide). The chase cameras, and a daylight
+    // cockpit, keep the focal length from resize().
+    const focal = view.wide ? F * view.wide : F;
+    renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, focal, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
   }
   // The instruments: the model's readings, then only what changed is redrawn.
   const t0 = performance.now();
@@ -961,15 +964,16 @@ export async function bootFlight(scene) {
             // the cabin wall fills the frame. 24 degrees keeps the disc in the pane and the post
             // to the right, with the wall outside the field.
             heading = here.sun.azimuth + 16;
-            // The left pane is about 30 degrees wide. Looking 30 degrees left of the nose
-            // puts the corona in that pane and the centre post on the frame's edge.
-            view.yaw = -30 * DEG;
+            // Looking out the left side. The shell beside that window is replaced, for this
+            // view only, by a rounded cutout (layers/aircraft.js), so the pane can be wider
+            // than the real opening.
+            view.yaw = -22 * DEG;
             view.lean = [0.46, -0.06, 0.0];
-            // The Sun is 49 degrees up and the pane is 60 degrees tall. 23 degrees below the
-            // Sun keeps the corona inside the glass, about a tenth of the way down, and leaves
-            // a strip of ground under the horizon. 25 percent down would put the horizon
-            // below the frame.
-            view.pitch = here.sun.trueAltitude * DEG - 23 * DEG;
+            // The Sun is 49 degrees up. A look 16 degrees above level, through a pane about
+            // 1.8 times wider than the usual one, puts the corona near 15 percent down and
+            // the horizon near 60 percent down, with the ground filling the rest.
+            view.pitch = 16 * DEG;
+            view.wide = 0.55;
             view.pinned = true;
           }
         }

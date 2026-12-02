@@ -96,8 +96,8 @@ ${test ? `  // Cells the airport's ground draws on the physics surface (G of the
   L += atmo.w * 0.04 * G.impervious * G.impervious * vec3(1.0, 0.72, 0.45);
   vec3 shown = applyAerial(L * exposure(), v_pos);
   if (eclGeom.w > 0.5 && atmo.x < 8000.0) {
-    float Yg = dot(shown, vec3(0.2126, 0.7152, 0.0722));
-    shown = mix(shown, Yg * vec3(0.42, 0.58, 0.95), 0.88) + vec3(0.003, 0.010, 0.026);
+    float pat = clamp(dot(G.albedo, vec3(0.25, 0.55, 0.20)) * 4.0, 0.70, 1.25);
+    shown = vec3(0.050, 0.056, 0.086) * pat / max(white.rgb, vec3(0.02));
   }
   o = finish(shown, 1.0);
 }`;
