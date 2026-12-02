@@ -46,7 +46,7 @@ export const SWITCHES = [
   { name: "nav", y: -0.23, up: true },
   { name: "strobe", y: -0.18, up: true },
   { name: "pitot", y: -0.13, up: false },
-].map((s) => ({ ...s, z: 0.108 }));
+].map((s) => ({ ...s, z: 0.185 }));
 
 /**
  * Controls that move with the sim. Pivots are in body axes. The vertex shader poses them (aircraft/cockpit.js):

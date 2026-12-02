@@ -603,7 +603,13 @@ function resize() {
   canvas.width = 1; canvas.height = 1;
   F = flightFocal(W, H);
   document.body.classList.toggle("portrait", H > W);
-  if (!viewChosen) { view.mode = defaultView(H > W ? "portrait" : "landscape"); showView(); }
+  if (!viewChosen) {
+    view.mode = defaultView(H > W ? "portrait" : "landscape");
+    // The cockpit rest looks across the panel. The outside eye view looks down the runway: that same yaw
+    // puts the approach lights past the edge of the narrow portrait frame.
+    if (view.mode === "eye") view.yaw = 0;
+    showView();
+  }
   relayout();
 }
 /** The instruments' layout for the size and the view: in portrait's cockpit view they sit on the airframe's panel. */

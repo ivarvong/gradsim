@@ -175,7 +175,8 @@ function addPanel(g, sp) {
       const at = (a, r) => [x, h.y + Math.cos(a) * r, h.z + Math.sin(a) * r];
       g.quad(at(a0, r0), at(a1, r0), at(a1, r1), at(a0, r1), [-1, 0, 0], 0);
     }
-    for (const a of [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4]) {
+    // Two screws, top and bottom. Four a gauge read as a ring of dots.
+    for (const a of [-Math.PI / 2, Math.PI / 2]) {
       screw(g, [x - 0.0008, h.y + Math.cos(a) * h.d * 0.70, h.z + Math.sin(a) * h.d * 0.70]);
     }
   });
@@ -457,7 +458,8 @@ function addSeatsAndLiner(g, sp) {
   for (const s of [-1, 1]) {
     grid(g, sp.wall[0], sp.wall[1], (u, v) => {
       const x = 0.14 + u * 0.74;
-      const bow = Math.sin(Math.PI * Math.min(1, v * 1.15)) * 0.045 + Math.sin(u * Math.PI) * 0.018;
+      // Kept at the wall. A bow toward the pilot fills the left of the seat view.
+      const bow = Math.sin(Math.PI * Math.min(1, v * 1.15)) * 0.010 + Math.sin(u * Math.PI) * 0.004;
       const z = -0.12 + v * 0.40;
       return [x, s * (0.50 - bow), z];
     }, 5, [0, -s, 0]);
@@ -466,10 +468,11 @@ function addSeatsAndLiner(g, sp) {
 
 function addSwitches(g) {
   for (const s of C172_PANEL.switches) {
-    const x = panelX(s.z) - 0.004, y = s.y, z = s.z;
-    g.quad([x, y - 0.009, z - 0.007], [x, y + 0.009, z - 0.007], [x, y + 0.009, z + 0.007], [x, y - 0.009, z + 0.007], [-1, 0, 0], 0);
-    const tip = s.up ? -0.012 : 0.012;
-    g.quad([x - 0.006, y - 0.0022, z], [x - 0.006, y + 0.0022, z], [x - 0.001, y + 0.0022, z + tip], [x - 0.001, y - 0.0022, z + tip], [-1, 0, 0], 12);
+    const x = panelX(s.z) - 0.003, y = s.y, z = s.z;
+    // A dark slot, then a small rocker. The slot is the contrast; the rocker stays dark silver.
+    g.quad([x, y - 0.007, z - 0.005], [x, y + 0.007, z - 0.005], [x, y + 0.007, z + 0.005], [x, y - 0.007, z + 0.005], [-1, 0, 0], 13);
+    const tip = s.up ? -0.008 : 0.008;
+    g.quad([x - 0.004, y - 0.0016, z], [x - 0.004, y + 0.0016, z], [x - 0.001, y + 0.0016, z + tip], [x - 0.001, y - 0.0016, z + tip], [-1, 0, 0], 12);
   }
 }
 
@@ -480,9 +483,9 @@ function addControls(g, sp) {
     // The pilot's hub is close to the seat, so the horn fills the lower left. The copilot's hub
     // sits low and right, mostly outside the left-seat frame.
     const left = side.y < 0;
-    // Pilot: the horn's top is in the lower-left of the seat view and the grip runs off the bottom edge.
-    // Copilot: low and right of the stack, so the left seat sees only the corner of it.
-    const hub = left ? [pivot[0] - 0.34, -0.40, 0.02] : [pivot[0] - 0.12, 0.42, 0.16];
+    // The pilot's grip sits in the lower-left corner, close to the panel so it stays a horn and not a black mass.
+    // The copilot's stays low and right of the stack.
+    const hub = left ? [pivot[0] - 0.11, -0.44, 0.205] : [pivot[0] - 0.12, 0.42, 0.16];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
@@ -497,7 +500,7 @@ function addControls(g, sp) {
     // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
     {
       // The pilot's right tip stays left of the six-pack. The copilot's arc is short, so it stays out of the stack.
-      const R = left ? 0.13 : 0.040, tube = left ? 0.018 : 0.008, a0 = left ? -1.05 : -0.35, a1 = left ? 0.85 : 0.30;
+      const R = left ? 0.050 : 0.040, tube = left ? 0.010 : 0.008, a0 = left ? -0.85 : -0.35, a1 = left ? 0.65 : 0.30;
       const cx = hub[0] - 0.012, cy = hub[1], cz = hub[2] - R;
       const base = g.v.length / 9;
       const seg = Math.max(yn, 8);
@@ -572,7 +575,8 @@ function roundGauge(g, y, z, d, kind, n) {
       const p = (a, t) => [x + proud(t), y + Math.cos(a) * rad(t), z + Math.sin(a) * rad(t)];
       const out = Math.sin(((t0 + t1) * 0.5) * Math.PI * 0.5);
       const am = (a0 + a1) * 0.5;
-      g.quad(p(a0, t0), p(a1, t0), p(a1, t1), p(a0, t1), [-Math.cos(((t0 + t1) * 0.5) * Math.PI * 0.5), Math.cos(am) * out, Math.sin(am) * out], 2);
+      const tm = (t0 + t1) * 0.5;
+      g.quad(p(a0, t0), p(a1, t0), p(a1, t1), p(a0, t1), [-Math.cos(tm * Math.PI * 0.5), Math.cos(am) * out, Math.sin(am) * out], 2, [[0, t0], [1, t0], [1, t1], [0, t1]]);
     }
   }
   const base = g.v.length / 9;
@@ -584,6 +588,12 @@ function roundGauge(g, y, z, d, kind, n) {
       [-1, 0, 0], [0.5 + 0.46 * Math.cos(a), kind + 0.5 + 0.46 * Math.sin(a)], 15);
   }
   for (let k = 0; k < N; k++) g.idx.push(base, base + 1 + k, base + 1 + (k + 1) % N);
+  const glass = [];
+  for (let k = 0; k < N; k++) {
+    const a = 2 * Math.PI * k / N;
+    glass.push([x - 0.0045, y + Math.cos(a) * r2, z + Math.sin(a) * r2]);
+  }
+  g.fan([x - 0.0045, y, z], glass, [-1, 0, 0], 3);
 }
 
 /** A small plate. `word` is packed into the integer part of u so the shader can pick a label. */
@@ -610,12 +620,9 @@ function addDressing(g, sp) {
   roundGauge(g, 0.055, -0.010, 0.062, 4, n);
   roundGauge(g, 0.055, 0.078, 0.056, 1, n);
   // Checklist card on the right edge of the panel, past the stack.
-  placard(g, 0.455, -0.06, 0.08, 0.07, 1);
-  placard(g, 0.455, 0.03, 0.08, 0.07, 2);
-  placard(g, 0.455, 0.12, 0.08, 0.055, 0);
-  placard(g, -0.405, -0.145, 0.026, 0.010, 0);
-  placard(g, 0.045, -0.136, 0.040, 0.010, 1);
-  placard(g, 0.24, 0.175, 0.046, 0.012, 2);
+  placard(g, 0.455, -0.06, 0.07, 0.055, 1);
+  placard(g, 0.455, 0.02, 0.07, 0.055, 2);
+  placard(g, 0.455, 0.10, 0.07, 0.042, 0);
   // Red annunciator above the six-pack.
   {
     const z = -0.138, y = -0.055, x = panelX(z) - 0.003;
@@ -623,28 +630,13 @@ function addDressing(g, sp) {
     g.quad([x - 0.001, y - 0.022, z - 0.003], [x - 0.001, y + 0.022, z - 0.003], [x - 0.001, y + 0.022, z + 0.003], [x - 0.001, y - 0.022, z + 0.003], [-1, 0, 0], 7);
   }
   if (!fine) return;
-  // The band under the six-pack, above the yokes: two switch rows and a placard, where the photo is packed.
-  for (let row = 0; row < 2; row++) for (let i = 0; i < 7; i++) {
-    const y = -0.16 + i * 0.048, z = 0.062 + row * 0.036;
-    const x = panelX(z) - 0.003;
-    g.quad([x, y - 0.010, z - 0.007], [x, y + 0.010, z - 0.007], [x, y + 0.010, z + 0.007], [x, y - 0.010, z + 0.007], [-1, 0, 0], 0);
-    g.quad([x - 0.006, y - 0.0025, z], [x - 0.006, y + 0.0025, z], [x - 0.001, y + 0.0025, z - 0.012], [x - 0.001, y - 0.0025, z - 0.012], [-1, 0, 0], 12);
-  }
-  placard(g, -0.28, 0.100, 0.048, 0.014, 0);
-  // A switch and breaker row across the lower panel, under the six-pack, where the photo is packed.
-  for (let i = 0; i < 8; i++) {
-    const y = -0.22 + i * 0.045, z = 0.155;
-    const x = panelX(z) - 0.003;
-    g.quad([x, y - 0.008, z - 0.006], [x, y + 0.008, z - 0.006], [x, y + 0.008, z + 0.006], [x, y - 0.008, z + 0.006], [-1, 0, 0], 0);
-    g.quad([x - 0.005, y - 0.002, z], [x - 0.005, y + 0.002, z], [x - 0.001, y + 0.002, z - 0.010], [x - 0.001, y - 0.002, z - 0.010], [-1, 0, 0], 12);
-  }
-  // Circuit breakers in the gap between the round column and the radio stack, where the frame still sees them.
-  for (let row = 0; row < 6; row++) for (let col = 0; col < 2; col++) {
-    const y = 0.100 + col * 0.018, z = -0.10 + row * 0.038;
-    const x = panelX(z) - 0.003;
+  // Breakers in the gap between the round column and the radio stack. Small caps, one row.
+  for (let i = 0; i < 6; i++) {
+    const y = 0.108, z = -0.10 + i * 0.036;
+    const x = panelX(z) - 0.002;
     g.fan([x - 0.001, y, z], Array.from({ length: 6 }, (_, k) => {
       const a = 2 * Math.PI * k / 6;
-      return [x - 0.001, y + Math.cos(a) * 0.004, z + Math.sin(a) * 0.004];
+      return [x - 0.001, y + Math.cos(a) * 0.0026, z + Math.sin(a) * 0.0026];
     }), [-1, 0, 0], 12);
   }
 }
