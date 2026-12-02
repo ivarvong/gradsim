@@ -207,13 +207,25 @@ function addRadios(g) {
   g.quad(o(r.y0 - lip, r.z1), o(r.y1 + lip, r.z1), o(r.y1 + lip, r.z1 + lip), o(r.y0 - lip, r.z1 + lip), n, 2);
   g.quad(o(r.y0 - lip, r.z0), o(r.y0, r.z0), o(r.y0, r.z1), o(r.y0 - lip, r.z1), n, 2);
   g.quad(o(r.y1, r.z0), o(r.y1 + lip, r.z0), o(r.y1 + lip, r.z1), o(r.y1, r.z1), n, 2);
-  // Audio, GPS and transponder. The CDI occupies z -0.008 to 0.048 (cockpit.js). Lit in the shader.
+  // Six units. Slot 2 is the CDI face (cockpit.js). The other five are lit displays with a bezel and two knobs.
+  const slots = 6, h = (r.z1 - r.z0) / slots;
   const band = (z0, z1, row) => g.quad(
-    rw(r.y0 + 0.005, z0, -0.001), rw(r.y1 - 0.005, z0, -0.001), rw(r.y1 - 0.005, z1, -0.001), rw(r.y0 + 0.005, z1, -0.001),
+    rw(r.y0 + 0.006, z0, -0.001), rw(r.y1 - 0.022, z0, -0.001), rw(r.y1 - 0.022, z1, -0.001), rw(r.y0 + 0.006, z1, -0.001),
     n, 14, [[0, row], [1, row], [1, row + 0.9], [0, row + 0.9]]);
-  band(r.z0 + 0.004, r.z0 + 0.040, 0.05);
-  band(-0.055, -0.014, 1.05);
-  band(0.054, r.z1 - 0.004, 2.05);
+  for (let i = 0; i < slots; i++) {
+    const z0 = r.z0 + i * h, z1 = z0 + h;
+    g.quad(o(r.y0, z0), o(r.y1, z0), o(r.y1, z0 + 0.003), o(r.y0, z0 + 0.003), n, 2);
+    g.quad(o(r.y1 - 0.004, z0), o(r.y1, z0), o(r.y1, z1), o(r.y1 - 0.004, z1), n, 2);
+    if (i === 2) continue;
+    band(z0 + 0.004, z1 - 0.004, i + 0.05);
+    for (const kz of [z0 + h * 0.32, z0 + h * 0.68]) {
+      const kc = [xw(kz) - 0.004, r.y1 - 0.012, kz];
+      g.fan(kc, Array.from({ length: 8 }, (_, k) => {
+        const a = 2 * Math.PI * k / 8;
+        return [kc[0] - 0.002, kc[1] + Math.cos(a) * 0.005, kc[2] + Math.sin(a) * 0.005];
+      }), n, 12);
+    }
+  }
 }
 
 function addGlareshield(g, sp) {
@@ -224,13 +236,21 @@ function addGlareshield(g, sp) {
   grid(g, nu, nv, (u, v) => {
     const y = -CABIN_Y + v * (2 * CABIN_Y);
     const edge = Math.min(1, Math.abs(y) / CABIN_Y);
-    // A thin pad. The near edge rolls toward the pilot; the deck stays nearly level so the eye looks over it.
-    const a = u * Math.PI * 0.5;
-    let x = 0.602 - Math.sin(a) * 0.032;
-    let z = -0.150 - (1 - Math.cos(a)) * 0.012;
-    z += -edge * edge * 0.008 * u;
+    // Thick pad: a round nose 6 cm toward the pilot, then a flat top back to the glass.
+    // The top stays near z -0.19 so the horizon remains above it.
+    let x, z;
+    if (u < 0.55) {
+      const a = (u / 0.55) * Math.PI * 0.5;
+      x = 0.600 - Math.sin(a) * 0.082;
+      z = -0.144 - (1 - Math.cos(a)) * 0.058;
+    } else {
+      const t = (u - 0.55) / 0.45;
+      x = 0.518 + t * 0.095;
+      z = -0.202 - t * 0.004;
+    }
+    z += -edge * edge * 0.008 * Math.min(1, u * 2);
     return [x, y, z];
-  }, 11, [-0.45, 0, -0.9]);
+  }, 11, [-0.55, 0, -0.84]);
 }
 
 /** A bar along `pts`, flat toward the pilot, corners rounded so the silhouette is not a box. A round tube read as a cable. */
@@ -283,9 +303,15 @@ function addFrame(g, sp) {
   post([GLASS_BOT.x, yb, GLASS_BOT.z], [GLASS_TOP.x, yt, GLASS_TOP.z]);
   post([GLASS_BOT.x + 0.01, 0, GLASS_BOT.z], [GLASS_TOP.x, 0, GLASS_TOP.z + 0.01]);
   post([GLASS_TOP.x, -yt, GLASS_TOP.z], [GLASS_TOP.x, yt, GLASS_TOP.z]);
-  // Compass housing on the deck, centred, the black lump in the photo.
-  const c = [0.70, 0, -0.195];
-  sweep(g, [[c[0] + 0.012, c[1], c[2] + 0.006], [c[0] - 0.008, c[1], c[2] - 0.004]], 0.014, sides, 2, true);
+  // Vertical card compass on the pad, centred: a black housing and a lit card window.
+  {
+    const c = [0.56, 0, -0.172];
+    g.quad([c[0], -0.032, c[2] + 0.004], [c[0], 0.032, c[2] + 0.004], [c[0], 0.032, c[2] - 0.026], [c[0], -0.032, c[2] - 0.026], [-1, 0, 0], 2);
+    g.quad(
+      [c[0] - 0.002, -0.016, c[2] - 0.002], [c[0] - 0.002, 0.016, c[2] - 0.002],
+      [c[0] - 0.002, 0.016, c[2] - 0.020], [c[0] - 0.002, -0.016, c[2] - 0.020],
+      [-1, 0, 0], 15, [[0.08, 6.08], [0.92, 6.08], [0.92, 6.92], [0.08, 6.92]]);
+  }
   // Underside of the high wing, a short belly from the header forward. Dark, and attached to the header.
   const wn = sp.frame[0] > 40 ? 64 : sp.frame[0] > 12 ? 12 : 4;
   const wv = sp.frame[0] > 40 ? 16 : 3;
@@ -344,7 +370,7 @@ function addDoor(g, sp, s) {
 
 /** A small clock low-left of the tachometer. The ruled card that sat here read as a stray gauge. */
 function addClock(g) {
-  const c = [panelX(-0.09) - 0.002, -0.46, -0.09];
+  const c = [panelX(-0.145) - 0.002, -0.455, -0.145];
   const N = 18, r = 0.020;
   const base = g.v.length / 9;
   g.add([c[0], c[1], c[2]], [-1, 0, 0], [0.5, 0.5], 15);
@@ -434,7 +460,11 @@ function addControls(g, sp) {
   for (const side of [C172_PANEL.controls.yokeL, C172_PANEL.controls.yokeR]) {
     const pivot = [panelX(side.z), side.y, side.z];
     // Horizontal: the same height and the same side as the pivot, straight out of the panel.
-    const hub = [pivot[0] - 0.045, side.y, side.z];
+    // The left shaft is long, so its horn fills the lower-left corner. The right shaft is shorter,
+    // so its horn stays inside the frame from the left seat. Both rise toward the pilot.
+    const left = side.y < 0;
+    const reach = left ? 0.18 : 0.10;
+    const hub = [pivot[0] - reach, side.y, side.z - reach * (0.06 / 0.18)];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
@@ -448,7 +478,7 @@ function addControls(g, sp) {
     // A ram's horn in the yz plane: the bottom passes through the hub, the ends rise.
     // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
     {
-      const R = 0.064, tube = 0.010, a0 = -0.72, a1 = 0.72;
+      const R = left ? 0.105 : 0.10, tube = 0.016, a0 = left ? -0.95 : -0.78, a1 = left ? 0.95 : 0.78;
       const cx = hub[0] - 0.012, cy = side.y, cz = hub[2] - R;
       const base = g.v.length / 9;
       const seg = Math.max(yn, 8);
@@ -469,7 +499,7 @@ function addControls(g, sp) {
       }
     }
   }
-  const ped = [panelX(0.11) - 0.002, 0.012, 0.098];
+  const ped = [panelX(0.20) - 0.002, 0.26, 0.20];
   g.quad([ped[0], ped[1] - 0.045, ped[2]], [ped[0], ped[1] + 0.055, ped[2]], [ped[0], ped[1] + 0.055, ped[2] + 0.028], [ped[0], ped[1] - 0.045, ped[2] + 0.028], [-1, 0, 0], 0);
   const lever = (ctl, mat) => {
     const b = [panelX(ctl.z) - 0.004, ctl.y, ctl.z];
@@ -509,6 +539,74 @@ function addControls(g, sp) {
   sweep(g, [[fuc[0] - 0.002, fuc[1], fuc[2]], [fuc[0] - 0.002, fuc[1], fuc[2] - 0.016]], 0.0025, 5, 10);
 }
 
+/** Round gauge proud of the panel. `kind` selects the dial drawn in the cockpit shader (mat 15). */
+function roundGauge(g, y, z, d, kind, n) {
+  const x = panelX(z) - 0.003;
+  const r0 = d * 0.5, r2 = r0 * 0.88;
+  const N = n, steps = 3;
+  for (let k = 0; k < N; k++) {
+    const a0 = 2 * Math.PI * k / N, a1 = a0 + 2 * Math.PI / N;
+    for (let s = 0; s < steps; s++) {
+      const t0 = s / steps, t1 = (s + 1) / steps;
+      const rad = (t) => r0 + Math.sin(t * Math.PI * 0.5) * 0.0045;
+      const proud = (t) => -(1 - Math.cos(t * Math.PI * 0.5)) * 0.0035;
+      const p = (a, t) => [x + proud(t), y + Math.cos(a) * rad(t), z + Math.sin(a) * rad(t)];
+      const out = Math.sin(((t0 + t1) * 0.5) * Math.PI * 0.5);
+      const am = (a0 + a1) * 0.5;
+      g.quad(p(a0, t0), p(a1, t0), p(a1, t1), p(a0, t1), [-Math.cos(((t0 + t1) * 0.5) * Math.PI * 0.5), Math.cos(am) * out, Math.sin(am) * out], 2);
+    }
+  }
+  const base = g.v.length / 9;
+  g.add([x - 0.001, y, z], [-1, 0, 0], [0.5, kind + 0.5], 15);
+  for (let k = 0; k < N; k++) {
+    const a = 2 * Math.PI * k / N;
+    g.add(
+      [x - 0.001, y + Math.cos(a) * r2, z + Math.sin(a) * r2],
+      [-1, 0, 0], [0.5 + 0.46 * Math.cos(a), kind + 0.5 + 0.46 * Math.sin(a)], 15);
+  }
+  for (let k = 0; k < N; k++) g.idx.push(base, base + 1 + k, base + 1 + (k + 1) % N);
+}
+
+/** A small plate. `word` is packed into the integer part of u so the shader can pick a label. */
+function placard(g, y, z, w, h, word) {
+  const x = panelX(z) - 0.0025;
+  const u0 = word + 0.04, u1 = word + 0.96;
+  g.quad(
+    [x, y - w / 2, z - h / 2], [x, y + w / 2, z - h / 2], [x, y + w / 2, z + h / 2], [x, y - w / 2, z + h / 2],
+    [-1, 0, 0], 15, [[u0, 5.08], [u1, 5.08], [u1, 5.92], [u0, 5.92]]);
+}
+
+/** The packed panel: engine cluster, a second round column, breakers, placards, a red annunciator. */
+function addDressing(g, sp) {
+  const fine = sp.yoke[0] > 8;
+  const n = fine ? 16 : 8;
+  // Left engine and fuel cluster, clear of the tach.
+  const zs = [-0.105, -0.055, 0.000, 0.055, 0.115];
+  zs.forEach((z, i) => roundGauge(g, -0.475, z, 0.034, 1 + (i % 4), n));
+  // CDI / ADF column between the six-pack and the stack.
+  roundGauge(g, 0.045, -0.090, 0.056, 3, n);
+  roundGauge(g, 0.045, -0.012, 0.056, 4, n);
+  placard(g, -0.405, -0.145, 0.026, 0.010, 0);
+  placard(g, 0.045, -0.136, 0.040, 0.010, 1);
+  placard(g, 0.24, 0.175, 0.046, 0.012, 2);
+  // Red annunciator above the six-pack.
+  {
+    const z = -0.138, y = -0.055, x = panelX(z) - 0.003;
+    g.quad([x, y - 0.028, z - 0.006], [x, y + 0.028, z - 0.006], [x, y + 0.028, z + 0.006], [x, y - 0.028, z + 0.006], [-1, 0, 0], 2);
+    g.quad([x - 0.001, y - 0.022, z - 0.003], [x - 0.001, y + 0.022, z - 0.003], [x - 0.001, y + 0.022, z + 0.003], [x - 0.001, y - 0.022, z + 0.003], [-1, 0, 0], 7);
+  }
+  if (!fine) return;
+  // Circuit breakers in the gap between the round column and the radio stack, where the frame still sees them.
+  for (let row = 0; row < 6; row++) for (let col = 0; col < 2; col++) {
+    const y = 0.100 + col * 0.018, z = -0.10 + row * 0.038;
+    const x = panelX(z) - 0.003;
+    g.fan([x - 0.001, y, z], Array.from({ length: 6 }, (_, k) => {
+      const a = 2 * Math.PI * k / 6;
+      return [x - 0.001, y + Math.cos(a) * 0.004, z + Math.sin(a) * 0.004];
+    }), [-1, 0, 0], 12);
+  }
+}
+
 /** The cabin. `lod` is "high", "medium" or "low". Instruments are added by c172Cockpit, not here. */
 export function addC172Interior(g, lod = "high") {
   const sp = specOf(lod);
@@ -516,6 +614,7 @@ export function addC172Interior(g, lod = "high") {
   addRadios(g);
   addGlareshield(g, sp);
   addClock(g);
+  addDressing(g, sp);
   addFrame(g, sp);
   addWindscreen(g, sp);
   addSeatsAndLiner(g, sp);

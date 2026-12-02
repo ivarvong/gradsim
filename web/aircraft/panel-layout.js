@@ -25,7 +25,7 @@ const FLIGHT = {
   turn: { y: -0.347, z: 0.005, d: 0.08 },
   heading: { y: -0.250, z: 0.005, d: 0.08 },
   vsi: { y: -0.153, z: 0.005, d: 0.08 },
-  tach: { y: -0.440, z: 0.005, d: 0.066 },
+  tach: { y: -0.400, z: 0.090, d: 0.066 },
 };
 
 /** Rectangular trim indicator, left of the airspeed indicator. */
@@ -36,7 +36,7 @@ export const TRIM_SLOT = { y: -0.415, z: -0.092, w: 0.026, h: 0.08 };
  * and nowhere else on the panel. Coordinates are the face of the well (the back is 12 mm into the panel).
  * y0..y1 rightward, z0..z1 downward.
  */
-export const RADIOS = { y0: 0.16, y1: 0.30, z0: -0.10, z1: 0.09, recess: 0.008 };
+export const RADIOS = { y0: 0.155, y1: 0.33, z0: -0.135, z1: 0.155, recess: 0.008 };
 
 /** Rocker switches under the six-pack, left to right. Poses are static (up or down); they are not wired to the kernel. */
 export const SWITCHES = [
@@ -46,7 +46,7 @@ export const SWITCHES = [
   { name: "nav", y: -0.23, up: true },
   { name: "strobe", y: -0.18, up: true },
   { name: "pitot", y: -0.13, up: false },
-].map((s) => ({ ...s, z: 0.062 }));
+].map((s) => ({ ...s, z: 0.108 }));
 
 /**
  * Controls that move with the sim. Pivots are in body axes. The vertex shader poses them (aircraft/cockpit.js):
@@ -54,14 +54,14 @@ export const SWITCHES = [
  * the flap lever by the detent (0..1 across the four stops), the fuel handle by the selector position (0..3).
  */
 export const CONTROLS = {
-  // Shafts leave the panel horizontally, just under the lower row, and run straight back to each seat.
-  yokeL: { y: -0.25, z: 0.062 },
-  yokeR: { y: 0.40, z: 0.062 },
-  throttle: { y: 0.06, z: 0.02 },
-  mixture: { y: 0.11, z: 0.02 },
-  trim: { y: -0.42, z: 0.10 },
-  flaps: { y: 0.16, z: 0.078 },
-  fuel: { y: -0.46, z: 0.12 },
+  // Shafts leave the panel horizontally and run back to each seat. The horns sit in the lower frame.
+  yokeL: { y: -0.50, z: -0.02 },
+  yokeR: { y: 0.10, z: -0.02 },
+  throttle: { y: 0.37, z: 0.175 },
+  mixture: { y: 0.43, z: 0.175 },
+  trim: { y: -0.34, z: 0.16 },
+  flaps: { y: 0.40, z: 0.22 },
+  fuel: { y: -0.46, z: 0.18 },
 };
 
 export const C172_PANEL = {
