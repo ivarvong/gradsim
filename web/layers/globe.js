@@ -261,15 +261,8 @@ void main() {
     amb = 1.0 - fall;
     skyG *= fall;
   } else if (eclGeom.w > 0.5) {
-    // The cockpit pass. The umbral sky, so the ground goes dark grey rather than a lit photograph.
-    // eclipseShown's cap tracks the exposure, which would leave the penumbra daylight-bright.
-    skyG = mix(skyG * (1.0 - amb), umbraE.rgb * 4.0, amb);
-    if (atmo.x < 8000.0) {
-      sunG *= 0.05;
-      // Brown albedo under this exposure reads as dirt. Slate blue-grey, with the texture kept.
-      float Yg = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-      albedo = mix(albedo, Yg * vec3(0.74, 0.84, 0.96), 0.62);
-    }
+    // Ground level, as before the altitude grade: the umbral sky fills the deep shadow.
+    skyG = mix(skyG * eOpen, umbraE.rgb * UMBRA_SURFACE, smoothstep(0.90, 1.0, 1.0 - eOpen));
   }
   vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
@@ -324,10 +317,12 @@ void main() {
     shown = mix(shown, haze, eclGeom.w > 0.5 ? clamp(air * open * 0.04, 0.0, 0.045) : 0.0);
   } else {
     shown = applyAerialRel(L * exposure(), v_rel);
-    // Same slate floor as the terrain, for the far ground the globe still draws.
-    if (eclGeom.w > 0.5 && atmo.x < 8000.0) {
-      float Ys = dot(shown, vec3(0.2126, 0.7152, 0.0722));
-      shown = mix(shown, Ys * vec3(0.42, 0.58, 0.95), 0.88) + vec3(0.003, 0.010, 0.026);
+    // Ground level, as before the altitude grade. The horizon-ring fill keeps the deep
+    // umbra from reading as a cutout when this pass is the cockpit's far ground.
+    if (eclGeom.w > 0.5 && glow < 0.5) {
+      float u = smoothstep(0.92, 1.0, 1.0 - eOpen);
+      vec3 fill = umbraE.rgb * UMBRA_SURFACE * 0.16 / M_PI * exposure();
+      shown = mix(shown, fill, u * 0.75);
     }
   }
   if (glow > 0.001) {

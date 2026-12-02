@@ -68,19 +68,7 @@ void main() {
     // Lit towns after dusk (ILLUSTRATIVE).
     L += vec3(1.0, 0.72, 0.45) * 0.03 * max(imp, 0.0) * atmo.w * exposure();
   }
-  // The far field under the twilight exposure is a brown line. Dark slate, with the land's own
-  // variation kept, so the ground below the horizon is blue-grey rather than brown-black.
-  vec3 shown = applyAerial(L, v_pos);
-  // The twilight cap leaves this mesh black, and the aerial haze left a beige smear.
-  // A display-space blue-grey, modulated by the land cover, so the ground under the
-  // band has texture. Above 8 km this is skipped: the altitude frames use the globe.
-  if (eclGeom.w > 0.5 && atmo.x < 8000.0) {
-    float pat = water > 0.5 ? 0.64 : (v_attr.y < 0.0 ? 0.80 : mix(0.84, 1.16, clamp(imp, 0.0, 1.0)));
-    float hill = 0.84 + 0.16 * clamp(normalize(v_normal).y, 0.0, 1.0);
-    // Above the tone curve's toe, so the land stays a dark blue-grey instead of black.
-    shown = vec3(0.050, 0.056, 0.086) * pat * hill / max(white.rgb, vec3(0.02));
-  }
-  o = finish(shown, 1.0);
+  o = finish(applyAerial(L, v_pos), 1.0);
 }`;
 
 /**

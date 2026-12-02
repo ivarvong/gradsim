@@ -119,11 +119,14 @@ vec3 applyAerial(vec3 exposed, vec3 p) {
   // shadow column, and darkening that killed the sunlit ring. Umbra air keeps a quarter of the
   // table so the shadowed distance still has form.
   float o = eclipseOpen(p);
+  // Below 8 km this is the ground-level aerial, as before the altitude grade. The cockpit
+  // totality view uses it. Above that the shadowed ground stays dark: a transmittance floor
+  // and a strong in-scatter lit the umbra back up to a yellow-green photograph.
+  if (atmo.x < 8000.0) {
+    float shLow = 1.0 - smoothstep(0.0, 0.04, o);
+    return exposed * a.a + a.rgb * mix(1.0, 0.25, shLow);
+  }
   float sh = 1.0 - smoothstep(0.0, 0.25, o);
-  // The shadowed ground stays dark. A transmittance floor and a strong in-scatter lit it back up
-  // to a yellow-green photograph. From the cockpit the whole view is inside the shadow, so the
-  // penumbral ground is dark grey too, not the daylight table.
-  if (atmo.x < 8000.0) return exposed * a.a * 0.18 + a.rgb * 0.02;
   float trans = mix(a.a, a.a * 0.30, sh);
   return exposed * trans + a.rgb * mix(1.0, 0.05, sh);
 }
@@ -132,8 +135,11 @@ vec3 applyAerialRel(vec3 exposed, vec3 v) {
   vec4 a = aerialRel(v);
   if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
   float o = eclipseOpen(eyeT.xyz + v);
+  if (atmo.x < 8000.0) {
+    float shLow = 1.0 - smoothstep(0.0, 0.04, o);
+    return exposed * a.a + a.rgb * mix(1.0, 0.25, shLow);
+  }
   float sh = 1.0 - smoothstep(0.0, 0.25, o);
-  if (atmo.x < 8000.0) return exposed * a.a * 0.18 + a.rgb * 0.02;
   float trans = mix(a.a, a.a * 0.30, sh);
   return exposed * trans + a.rgb * mix(1.0, 0.05, sh);
 }

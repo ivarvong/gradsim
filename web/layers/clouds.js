@@ -293,9 +293,6 @@ float hg(float c, float g) { return (1.0 - g * g) / (4.0 * M_PI * pow(1.0 + g * 
 // A pixel that straddles the penumbra samples one side of a steep beam and clips to a white spark.
 float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
 void main() {
-  // An unlit deck in the umbra is a black blotch over the ground. The altitude
-  // veil is a different shader and is left alone.
-  if (eclGeom.w > 0.5 && atmo.x < 18000.0 && eclipseOpen(v_pos) < 0.2) discard;
   // Band-limit each coverage octave by the pixel's footprint, which grows with distance,
   // so a far sheet is a soft field rather than the 11 m octave aliased to a grid.
   float foot = max(length(fwidth(v_pos.xz)), length(eyeT.xyz - v_pos) * max(misc.y, 1e-5));
@@ -379,8 +376,6 @@ void main() {
 #endif
     return;
   }
-  // Same as the near sheet: an unlit umbral deck would paint black over the ground.
-  if (eclGeom.w > 0.5 && eclipseOpen(eyeT.xyz + v_rel) < 0.2) discard;
   float foot = max(length(fwidth(xz)), v_d * max(misc.y, 1e-5));
   float cov = cloudCoverageAt(xz, foot) * fade;
   if (cov < 0.004) discard;

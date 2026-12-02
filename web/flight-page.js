@@ -749,10 +749,7 @@ function paint() {
       throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
       type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds: s.tick / core.schema.tick_hz,
       readings, palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
-    // Totality widens only this pane (view.wide). The chase cameras, and a daylight
-    // cockpit, keep the focal length from resize().
-    const focal = view.wide ? F * view.wide : F;
-    renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, focal, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
+    renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, F, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
   }
   // The instruments: the model's readings, then only what changed is redrawn.
   const t0 = performance.now();
@@ -947,38 +944,7 @@ export async function bootFlight(scene) {
       // cruise (sr71-page.js), not the Cessna's approach speed.
       const high = agl > 500;
       const speed = sr71 ? (high ? 3 * 296.9 : 180) : (high ? 120 * KT : FINAL.speed);
-      // Totality: point the nose at the Sun and rest the head so the corona sits in the upper
-      // windscreen with the horizon still in frame. The pattern rest looks 10° down and loses it,
-      // and a look off to one side shows the door instead of the windscreen.
-      let heading = end.true_heading;
-      if (!sr71 && high && scene.time && (scene.view ?? "cockpit") === "cockpit") {
-        const want = Date.parse(scene.time);
-        if (Number.isFinite(want)) {
-          const when = new Date(Math.min(sky.to.getTime(), Math.max(sky.from.getTime(), want)));
-          const here = sky.at(when, scene.lat, scene.lon, ell);
-          const sep = Math.hypot(here.sun.azimuth - here.moon.azimuth, here.sun.trueAltitude - here.moon.trueAltitude);
-          if (sep < 0.2 && here.sun.trueAltitude > 10) {
-            // The centre post is on the nose. 38 degrees puts it on the right edge of the 85 degree
-            // frame and the corona in the left pane. A 9 degree offset left the post filling the middle.
-            // The left pane is about 30 degrees wide. Past that the look leaves the glass and
-            // the cabin wall fills the frame. 24 degrees keeps the disc in the pane and the post
-            // to the right, with the wall outside the field.
-            heading = here.sun.azimuth + 16;
-            // Looking out the left side. The shell beside that window is replaced, for this
-            // view only, by a rounded cutout (layers/aircraft.js), so the pane can be wider
-            // than the real opening.
-            view.yaw = -22 * DEG;
-            view.lean = [0.46, -0.06, 0.0];
-            // The Sun is 49 degrees up. A look 16 degrees above level, through a pane about
-            // 1.8 times wider than the usual one, puts the corona near 15 percent down and
-            // the horizon near 60 percent down, with the ground filling the rest.
-            view.pitch = 16 * DEG;
-            view.wide = 0.55;
-            view.pinned = true;
-          }
-        }
-      }
-      PLACES.view = { lat: scene.lat, lon: scene.lon, heading, spawn: { kind: "airborne", height: agl, speed }, cruise: high && !sr71 };
+      PLACES.view = { lat: scene.lat, lon: scene.lon, heading: end.true_heading, spawn: { kind: "airborne", height: agl, speed }, cruise: high && !sr71 };
       where = "view"; reset();
     }
     if (scene.time) { timeTouched = true; skyShift = (Date.parse(scene.time) - epoch.getTime()) / 3600000; }
