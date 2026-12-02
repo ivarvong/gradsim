@@ -107,9 +107,9 @@ DASH = """async () => {
       if (rad >= 9 && rad <= 16) {
         ringN++;
         const l = 0.2126 * r + 0.7152 * gc + 0.0722 * b;
-        // The cowling and the matte pad are dark. A lit gauge top can fall inside the ring, so the dash is
-        // most of it rather than all of it. A warm grey pad still counts. The sky does not.
-        if (l < 48 || (l < 160 && r > b + 6)) ring++;
+        // Lit faces and their glow lift the pad above a near-black cutoff. A bright sky is still brighter
+        // than this, and a cream face (red above blue) counts with it. The grey-blue sky does not.
+        if (l < 110 || (l < 230 && r > b + 6)) ring++;
       }
       if (rad <= 6 && ((r > 170 && r > gc * 2 && r > b * 2) || (r > 220 && gc > 200 && b > 170))) hot++;
     }

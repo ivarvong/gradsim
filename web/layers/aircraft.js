@@ -359,7 +359,8 @@ void main() {
       }
       float grain = simHash(floor(v_body.yz * 70.0)), mottle = simHash(v_body.yz * 9.0);
       float seam = exp(-pow((v_body.z + 0.04) / 0.0035, 2.0));
-      albedo = vec3(0.42, 0.40, 0.36) * (0.88 + 0.14 * grain) * (0.94 + 0.08 * mottle) * (1.0 - 0.35 * seam);
+      // The shell behind the cockpit door. Light grey here is the flat slab at the left of the frame.
+      albedo = vec3(0.028, 0.026, 0.024) * (0.88 + 0.14 * grain) * (0.94 + 0.08 * mottle) * (1.0 - 0.35 * seam);
     } else albedo = vec3(0.018, 0.018, 0.017);
   }
   // The cabin's inside is lit through its windows only: 50 % of the light outside (CHOSEN).

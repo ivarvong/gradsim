@@ -143,6 +143,10 @@ void main() {
     vec3 R = reflect(-V, n);
     float F = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
     vec3 sky = R.y > -0.02 ? skyLookup(R) : vec3(dot(skyE.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.10 / M_PI) * exposure();
+    // The lookup is the physical sunset. On the side windows that reflection is the orange wedge.
+    float below = smoothstep(0.0, -0.035, sunDir.y) * (1.0 - smoothstep(-0.12, -0.22, sunDir.y));
+    float sy = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+    sky = mix(sky, vec3(0.14, 0.16, 0.22) * min(sy, 0.6), below);
     bool screen = (v_body.z < -0.20 && v_body.x > 0.72) || abs(v_body.y) > 0.42;
     vec3 L = sky * F * (screen ? 0.42 : 0.10);
     if (!screen) {
@@ -175,12 +179,12 @@ void main() {
     float px = max(length(fw * vec2(textureSize(u_atlas, 0))), 1e-4);
     float lod = max(log2(px) - 0.45, 0.0);
     vec3 face = textureLod(u_atlas, v_uv, lod).rgb;
-    // Black faces, white markings. A coarse mip mixes the green arc into the field and lifts it
-    // just bright enough to read as an olive face, so only the bright ink is kept.
+    // The atlas is a black field with white ink. A lit steam gauge is the inverse: a cream face, black marks.
+    // The CDI sits in the radio stack (y > 0.14); it stays a dark screen, not a cream slab.
     float fy = dot(face, vec3(0.2126, 0.7152, 0.0722));
-    // The ink is white. Keeping the texel colour here left the green arc's mip as an olive field.
-    faceInk = smoothstep(0.42, 0.72, fy);
-    albedo = mix(vec3(0.008), vec3(0.82), faceInk);
+    bool stackFace = v_body.y > 0.14;
+    faceInk = stackFace ? smoothstep(0.15, 0.55, fy) : smoothstep(0.22, 0.55, fy);
+    albedo = stackFace ? vec3(0.004, 0.003, 0.002) : mix(vec3(0.74, 0.64, 0.46), vec3(0.02), faceInk);
     rough = 0.42;
   } else if (mat == 2) { albedo = vec3(0.010, 0.010, 0.011); rough = 0.42; metal = c172 ? 0.15 : 0.84; }
   else if (mat == 4) {
@@ -240,13 +244,15 @@ void main() {
       hand = 1.0 - smoothstep(0.018, 0.045, sdSeg(uv, vec2(0.0), vec2(0.0, -0.30)));
       hand = max(hand, 1.0 - smoothstep(0.014, 0.038, sdSeg(uv, vec2(0.0), vec2(0.22, 0.06))));
     } else if (kind < 4.5) {
+      paper = vec3(0.74, 0.64, 0.46);
+      ink = vec3(0.03, 0.025, 0.02);
       float na = kind < 1.5 ? 0.7 : kind < 2.5 ? -0.5 : kind < 3.5 ? 1.3 : -1.2;
       vec2 tip = vec2(sin(na), -cos(na)) * 0.34;
       hand = 1.0 - smoothstep(0.016, 0.04, sdSeg(uv, vec2(0.0), tip));
       float arc = kind < 2.5 ? 0.15 : 0.55;
       float inArc = smoothstep(0.30, 0.36, d) * (1.0 - smoothstep(0.42, 0.47, d)) * smoothstep(0.15, 0.0, abs(ang - arc));
-      ink = mix(ink, vec3(0.86, 0.84, 0.78), inArc);
       hand = max(hand, inArc);
+      faceInk = max(tick, hand);
     } else if (kind < 5.5) {
       paper = vec3(0.74, 0.72, 0.64);
       ink = vec3(0.10, 0.09, 0.08);
@@ -262,6 +268,7 @@ void main() {
       hand = 1.0 - smoothstep(0.008, 0.025, abs(uv.x));
     }
     float mark = max(tick, hand);
+    if (kind < 5.5) faceInk = mark;
     if (kind < 4.5) {
       float rim = smoothstep(0.42, 0.46, d) * (1.0 - smoothstep(0.49, 0.50, d));
       float face = 1.0 - smoothstep(0.48, 0.50, d);
@@ -280,9 +287,9 @@ void main() {
     vec2 uv = vec2(fract(v_uv.x), fract(v_uv.y));
     bool onScreen = uv.x > 0.06 && uv.x < 0.72 && uv.y > 0.18 && uv.y < 0.84;
     // Distinct racks: audio is a knob row, then amber COM, the CDI is the atlas slot, amber NAV, red transponder, amber ADF.
-    lamp = unit < 0.5 ? vec3(0.20, 0.85, 0.32) : unit < 3.5 ? vec3(1.00, 0.55, 0.10) : unit < 4.5 ? vec3(1.00, 0.16, 0.05) : vec3(1.00, 0.62, 0.16);
+    lamp = vec3(1.00, 0.42, 0.05);
     // Seven-segment faces, one pattern per unit: comm 121.50, nav 118.10, transponder 1200.
-    int seq = unit < 0.5 ? 12150 : unit < 1.5 ? 11810 : unit < 2.5 ? 1200 : unit < 3.5 ? 12485 : unit < 4.5 ? 11020 : 7000;
+    int seq = unit < 0.5 ? 11810 : unit < 1.5 ? 12280 : unit < 2.5 ? 11595 : unit < 3.5 ? 11595 : unit < 4.5 ? 12485 : 12150;
     int place = 10000;
     float digits = 0.0;
     for (int i = 0; i < 5; i++) {
@@ -290,7 +297,7 @@ void main() {
       place /= 10;
       if (((unit > 1.5 && unit < 2.5) || unit > 4.5) && i == 0) continue;
       int g = d == 1 ? 6 : d == 2 ? 91 : d == 3 ? 79 : d == 4 ? 102 : d == 5 ? 109 : d == 6 ? 125 : d == 7 ? 7 : d == 8 ? 127 : d == 9 ? 111 : 63;
-      vec2 p = (uv - vec2(0.16 + float(i) * 0.11, 0.52)) * vec2(10.0, -3.4);
+      vec2 p = (uv - vec2(0.14 + float(i) * 0.13, 0.50)) * vec2(7.2, -2.5);
       float col = 2.0;
       if ((g & 1) != 0) col = min(col, sdSeg(p, vec2(-0.26, 0.40), vec2(0.26, 0.40)));
       if ((g & 2) != 0) col = min(col, sdSeg(p, vec2(0.26, 0.02), vec2(0.26, 0.40)));
@@ -300,23 +307,22 @@ void main() {
       if ((g & 32) != 0) col = min(col, sdSeg(p, vec2(-0.26, 0.02), vec2(-0.26, 0.40)));
       if ((g & 64) != 0) col = min(col, sdSeg(p, vec2(-0.26, 0.0), vec2(0.26, 0.0)));
       digits = max(digits, 1.0 - smoothstep(0.06, 0.14, col));
-      if (i == 2 && unit < 1.5) {
+      if (i == 2) {
         float dotd = length(p - vec2(0.55, -0.55));
         digits = max(digits, 1.0 - smoothstep(0.08, 0.16, dotd));
       }
     }
     float knob = 0.0;
     if (unit < 0.5) {
-      digits = 0.0;
-      for (int i = 0; i < 6; i++) knob = max(knob, 1.0 - smoothstep(0.035, 0.06, length(uv - vec2(0.14 + float(i) * 0.13, 0.55))));
+      for (int i = 0; i < 6; i++) knob = max(knob, 1.0 - smoothstep(0.035, 0.06, length(uv - vec2(0.14 + float(i) * 0.13, 0.28))));
     } else {
       knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.40))));
       knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.68))));
     }
-    bool show = onScreen && unit > 0.5;
-    albedo = show ? mix(vec3(0.004, 0.005, 0.006), lamp, digits) : vec3(0.012, 0.012, 0.013);
+    bool show = onScreen;
+    albedo = vec3(0.004, 0.003, 0.002);
     albedo = mix(albedo, vec3(0.03, 0.03, 0.032), knob);
-    rough = show ? 0.22 : 0.55;
+    rough = 0.35;
     glow = show ? digits : 0.0;
   } else {
     // Instrument panel: flat medium-dark grey. The glareshield is a different, darker material.
@@ -396,9 +402,8 @@ void main() {
   vec3 sun = sunE.rgb * win * vis.x * cloudShadow(v_pos, sunDir.xyz);
   vec3 sunB = normalize(transpose(mat3(u_model)) * sunDir.xyz);
   // The three windscreen posts, as capsules. They cut the sun, not the sky fill.
-  float postD = segRay(v_body, sunB, vec3(0.585, -0.47, -0.168), vec3(0.78, -0.40, -0.50));
-  postD = min(postD, segRay(v_body, sunB, vec3(0.585, 0.47, -0.168), vec3(0.78, 0.40, -0.50)));
-  postD = min(postD, segRay(v_body, sunB, vec3(0.595, 0.0, -0.168), vec3(0.78, 0.0, -0.49)));
+  float postD = segRay(v_body, sunB, vec3(0.585, -0.72, -0.168), vec3(0.78, -0.70, -0.50));
+  postD = min(postD, segRay(v_body, sunB, vec3(0.585, 0.72, -0.168), vec3(0.78, 0.70, -0.50)));
   float framed = smoothstep(0.006, 0.028, postD);
   sun *= framed;
   vec3 bn = normalize(transpose(mat3(u_model)) * n);
@@ -435,7 +440,7 @@ void main() {
     L += vec3(0.20, 0.21, 0.22) * fres * 0.10 * exposure();
   }
   // Lit displays. Added after exposure so they stay readable when the cabin is dark.
-  if (glow > 0.0) L += lamp * glow * mix(1.4, 0.35, clamp(sunDir.y * 2.0, 0.0, 1.0));
+  if (glow > 0.0) L = vec3(0.002) + lamp * glow * 7.0;
   if (c172 && mat == 7 && v_body.z < -0.10) L += vec3(0.90, 0.04, 0.02) * 1.4;
   // The shelf faces the sky, so the same fill that reads as grey on the panel blows a dark albedo to white.
   // Upward faces are held to charcoal. The lip's normal rolls from up to toward the pilot, so it keeps a
@@ -451,8 +456,11 @@ void main() {
     float spec = pow(max(dot(n, normalize(V + sunDir.xyz)), 0.0), 24.0);
     L += vec3(0.55, 0.46, 0.34) * spec * (1.0 - skyFace) * exposure();
   }
-  // The face is black with white marks. Written last so the fill cannot tint it.
-  if (c172 && mat == 1) L = mix(vec3(0.012), vec3(1.7), faceInk);
+  // Lit dials: cream field, black markings, bright enough to read at thumbnail. The atlas ink is faceInk.
+  // The white balance that cancels the dusk sky boosts green and cuts blue, so the field is pre-shifted.
+  if (c172 && mat == 1 && v_body.y > 0.14) L = mix(vec3(0.004), vec3(1.0, 0.42, 0.05) * 2.2, faceInk);
+  else if (c172 && mat == 15 && floor(v_uv.y) > 4.5 && floor(v_uv.y) < 5.5) L = mix(vec3(2.4, 2.2, 1.9), vec3(0.04), faceInk);
+  else if (c172 && (mat == 1 || (mat == 15 && floor(v_uv.y) <= 4.0))) L = mix(vec3(0.55, 0.38, 0.40), vec3(0.008), faceInk);
   o = finish(L, 1.0);
 }`;
 

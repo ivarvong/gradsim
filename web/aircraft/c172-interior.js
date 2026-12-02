@@ -311,12 +311,11 @@ const GLASS_TOP = { x: 0.78, z: -0.50, y: 0.40 };
 function addFrame(g, sp) {
   // Slim straight posts around a wide trapezoid. Vertices stay at x >= 0.74, past the occlusion cut.
   const sides = sp.frame[0] > 40 ? 12 : sp.frame[0] > 12 ? 8 : 5;
-  const post = (a, b) => sweep(g, [a, b], 0.018, sides, 2, false);
-  const yb = GLASS_BOT.y, yt = GLASS_TOP.y;
-  post([GLASS_BOT.x, -yb, GLASS_BOT.z], [GLASS_TOP.x, -yt, GLASS_TOP.z]);
-  post([GLASS_BOT.x, yb, GLASS_BOT.z], [GLASS_TOP.x, yt, GLASS_TOP.z]);
-  post([GLASS_BOT.x + 0.01, 0, GLASS_BOT.z], [GLASS_TOP.x, 0, GLASS_TOP.z + 0.01]);
-  post([GLASS_TOP.x, -yt, GLASS_TOP.z], [GLASS_TOP.x, yt, GLASS_TOP.z]);
+  // A 172 windscreen is one piece. Only the A-pillars, out at the cabin edges.
+  const post = (a, b) => sweep(g, [a, b], 0.016, sides, 2, false);
+  // Out at the cabin edge, so from the left seat they fall on the frame rather than across the glass.
+  post([GLASS_BOT.x, -0.72, GLASS_BOT.z], [GLASS_TOP.x, -0.70, GLASS_TOP.z]);
+  post([GLASS_BOT.x, 0.72, GLASS_BOT.z], [GLASS_TOP.x, 0.70, GLASS_TOP.z]);
   // Wet compass on top of the pad, centred. The card faces the pilot; the housing is black.
   {
     const x0 = 0.53, x1 = 0.50, y = 0.026, z0 = -0.236, z1 = -0.282;
@@ -367,11 +366,12 @@ function windowLoop(x0, x1, z0, z1, r, n) {
 function addDoor(g, sp, s) {
   const low = sp.yoke[0] <= 8;
   const tubeN = low ? 4 : sp.frame[0] > 40 ? 8 : 5;
+  // The frame sits beside the seat, aft of the windscreen. A frame ahead of the pilot reads as a strut through the glass.
   const yb = s * 0.502;
-  const loop = windowLoop(0.16, 0.86, -0.50, -0.16, 0.045, low ? 2 : 4);
-  sweep(g, loop.map(([x, z]) => [x, yb, z]), 0.016, tubeN, 2, false);
+  const loop = windowLoop(-0.46, -0.02, -0.50, -0.16, 0.045, low ? 2 : 4);
+  sweep(g, loop.map(([x, z]) => [x, yb, z]), 0.012, tubeN, 2, false);
   if (!low) {
-    const gasket = windowLoop(0.19, 0.83, -0.47, -0.19, 0.032, 2);
+    const gasket = windowLoop(-0.42, -0.06, -0.47, -0.19, 0.032, 2);
     sweep(g, gasket.map(([x, z]) => [x, s * 0.494, z]), 0.0032, 4, 13, false);
   }
   const win = low ? [3, 2] : sp.frame[0] > 40 ? [10, 6] : [5, 3];
@@ -411,20 +411,18 @@ function linerZ(x, y) {
   return crown * (1 - front) + GLASS_TOP.z * front;
 }
 
-/** Two bowed panes. The bow is a few centimetres forward in the middle of each pane. */
+/** One bowed pane, the full width. The bow is a few centimetres forward in the middle. */
 function addWindscreen(g, sp) {
-  const nu = sp.frame[0], nv = sp.frame[1];
-  const pane = (sign) => grid(g, nu, nv, (u, v) => {
-    const yb = sign * (0.025 + v * (GLASS_BOT.y - 0.025));
-    const yt = sign * (0.015 + v * (GLASS_TOP.y - 0.015));
+  const nu = sp.frame[0], nv = sp.frame[1] * 2;
+  grid(g, nu, nv, (u, v) => {
+    const yb = -GLASS_BOT.y + v * 2 * GLASS_BOT.y;
+    const yt = -GLASS_TOP.y + v * 2 * GLASS_TOP.y;
     const y = yb + u * (yt - yb);
     const z = GLASS_BOT.z + u * (GLASS_TOP.z - GLASS_BOT.z);
     const across = Math.sin(v * Math.PI);
     const x = GLASS_BOT.x + u * (GLASS_TOP.x - GLASS_BOT.x) + across * (1 - u * 0.35) * 0.030;
     return [x, y, z];
   }, 3, [-1, 0, 0]);
-  pane(-1);
-  pane(1);
 }
 
 function addSeatsAndLiner(g, sp) {
@@ -484,7 +482,7 @@ function addControls(g, sp) {
     const left = side.y < 0;
     // Pilot: the horn's top is in the lower-left of the seat view and the grip runs off the bottom edge.
     // Copilot: low and right of the stack, so the left seat sees only the corner of it.
-    const hub = left ? [pivot[0] - 0.34, -0.40, 0.02] : [pivot[0] - 0.30, 0.16, 0.06];
+    const hub = left ? [pivot[0] - 0.34, -0.40, 0.02] : [pivot[0] - 0.12, 0.42, 0.16];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
@@ -499,7 +497,7 @@ function addControls(g, sp) {
     // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
     {
       // The pilot's right tip stays left of the six-pack. The copilot's arc is short, so it stays out of the stack.
-      const R = 0.13, tube = 0.018, a0 = left ? -1.05 : -1.10, a1 = left ? 0.85 : 0.90;
+      const R = left ? 0.13 : 0.040, tube = left ? 0.018 : 0.008, a0 = left ? -1.05 : -0.35, a1 = left ? 0.85 : 0.30;
       const cx = hub[0] - 0.012, cy = hub[1], cz = hub[2] - R;
       const base = g.v.length / 9;
       const seg = Math.max(yn, 8);
@@ -604,9 +602,17 @@ function addDressing(g, sp) {
   // Left engine and fuel cluster, clear of the tach.
   const zs = [-0.105, -0.055, 0.000, 0.055, 0.115];
   zs.forEach((z, i) => roundGauge(g, -0.475, z, 0.034, 1 + (i % 4), n));
-  // CDI / ADF column between the six-pack and the stack.
-  roundGauge(g, 0.045, -0.090, 0.056, 3, n);
-  roundGauge(g, 0.045, -0.012, 0.056, 4, n);
+  // A lower row under the six-pack: tach is already at the left, then two more round gauges.
+  roundGauge(g, -0.250, 0.108, 0.060, 1, n);
+  roundGauge(g, -0.145, 0.108, 0.060, 2, n);
+  // VOR / CDI column in the gap between the six-pack and the radio stack.
+  roundGauge(g, 0.055, -0.092, 0.062, 3, n);
+  roundGauge(g, 0.055, -0.010, 0.062, 4, n);
+  roundGauge(g, 0.055, 0.078, 0.056, 1, n);
+  // Checklist card on the right edge of the panel, past the stack.
+  placard(g, 0.455, -0.06, 0.08, 0.07, 1);
+  placard(g, 0.455, 0.03, 0.08, 0.07, 2);
+  placard(g, 0.455, 0.12, 0.08, 0.055, 0);
   placard(g, -0.405, -0.145, 0.026, 0.010, 0);
   placard(g, 0.045, -0.136, 0.040, 0.010, 1);
   placard(g, 0.24, 0.175, 0.046, 0.012, 2);
