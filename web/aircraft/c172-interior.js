@@ -4,20 +4,30 @@
 // curvature wear, SDF labels, glass dust. This file is only the surface.
 //
 // Occlusion rule, which cockpit_check and the aircraft test both enforce. The instrument faces sit near x = 0.61
-// (panelX + the well). A triangle can hide a face only when it lies on the segment from the eye (0.10, 0, -0.29)
+// (panelX + the well). A triangle can hide a face only when it lies on the segment from the left-seat eye
 // to that face, which means its x is smaller than the face. The glareshield, the window bow and the posts stay
 // at x >= 0.64, behind the faces. The padded lip is the one closer surface, and it stays above the faces.
 // Do not pull that lip down over the airspeed indicator, the attitude indicator or the altimeter.
+// The eye here is the left seat (camera.js C172_SEAT added to the physics eye), the same point the view uses.
 
 import { C172_PANEL, PANEL_AXES, panelX } from "./panel-layout.js";
+import { C172_EYE_BODY, C172_SEAT } from "../camera.js";
 
-const EYE = [0.10, 0, -0.29];
+const EYE = [C172_EYE_BODY[0] + C172_SEAT[0], C172_EYE_BODY[1] + C172_SEAT[1], C172_EYE_BODY[2] + C172_SEAT[2]];
+
+// Cessna 172S cabin (Skyhawk SP specification, April 2001, serial 172S8704 and on):
+// width 39.5 in, so the shoulders and the panel run to ±0.50 m; height 48 in.
+// The door opening is 32.5 in wide at the top, 37 in at the bottom, 40.5 in high at the front.
+// The pilot's eye is 0.25 m left of the centreline (camera.js C172_SEAT). The windscreen is the
+// real bow: full width at the glareshield, a little narrower at the high-wing root, the root about
+// 22 degrees above the eye. Not an arch cut into a wall, and not the tall hole cut for the eclipse.
+const CABIN_Y = 0.50;
 
 /** Segment counts per tier. High is the desktop mesh; medium is the phone; low is the fallback. */
 const LOD = {
-  high:   { panel: [150, 96], glare: [450, 280], lip: [140, 18], frame: [128, 16], side: [64, 12], bezel: [80, 10], yoke: [56, 14], seat: [36, 22], liner: [48, 28], wall: [48, 32] },
-  medium: { panel: [72, 44],  glare: [96, 56],   lip: [48, 10],  frame: [36, 10], side: [28, 8],  bezel: [40, 6],  yoke: [24, 10], seat: [16, 10], liner: [16, 10], wall: [16, 12] },
-  low:    { panel: [36, 22],  glare: [40, 24],   lip: [20, 7],   frame: [16, 7],  side: [12, 6],  bezel: [20, 4],  yoke: [12, 7],  seat: [8, 5],   liner: [6, 4],   wall: [8, 5] },
+  high:   { panel: [140, 88], glare: [540, 210], lip: [160, 18], frame: [96, 40], side: [48, 12], bezel: [72, 8], yoke: [48, 16], seat: [32, 18], liner: [72, 40], wall: [28, 16] },
+  medium: { panel: [64, 36],  glare: [100, 44],  lip: [36, 8],   frame: [28, 14], side: [16, 6],  bezel: [32, 5],  yoke: [18, 10], seat: [12, 8],  liner: [24, 14], wall: [10, 6] },
+  low:    { panel: [32, 18],  glare: [48, 18],   lip: [12, 5],   frame: [8, 4],   side: [6, 3],   bezel: [14, 3],  yoke: [8, 6],   seat: [6, 4],   liner: [8, 4],   wall: [6, 3] },
 };
 
 const sub = (a, b) => a.map((x, i) => x - b[i]);
@@ -131,7 +141,7 @@ function screw(g, c) {
 
 /** Flat panel skin with holes, plus a collar wide enough to hide the grid's cut. The collar, not the cell size, is the edge. */
 function addPanel(g, sp) {
-  const y0 = -0.52, y1 = 0.52, z0 = -0.162, z1 = 0.30;
+  const y0 = -CABIN_Y, y1 = CABIN_Y, z0 = -0.155, z1 = 0.30;
   const [ny, nz] = sp.panel;
   const rounds = Object.values(C172_PANEL.instruments);
   const trim = C172_PANEL.trim, radio = C172_PANEL.radios;
@@ -165,7 +175,8 @@ function addPanel(g, sp) {
       const at = (a, r) => [x, h.y + Math.cos(a) * r, h.z + Math.sin(a) * r];
       g.quad(at(a0, r0), at(a1, r0), at(a1, r1), at(a0, r1), [-1, 0, 0], 0);
     }
-    for (const a of [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4]) {
+    // Two screws, top and bottom. Four a gauge read as a ring of dots.
+    for (const a of [-Math.PI / 2, Math.PI / 2]) {
       screw(g, [x - 0.0008, h.y + Math.cos(a) * h.d * 0.70, h.z + Math.sin(a) * h.d * 0.70]);
     }
   });
@@ -197,40 +208,64 @@ function addRadios(g) {
   g.quad(o(r.y0 - lip, r.z1), o(r.y1 + lip, r.z1), o(r.y1 + lip, r.z1 + lip), o(r.y0 - lip, r.z1 + lip), n, 2);
   g.quad(o(r.y0 - lip, r.z0), o(r.y0, r.z0), o(r.y0, r.z1), o(r.y0 - lip, r.z1), n, 2);
   g.quad(o(r.y1, r.z0), o(r.y1 + lip, r.z0), o(r.y1 + lip, r.z1), o(r.y1, r.z1), n, 2);
-  // Audio, GPS and transponder. The CDI occupies z -0.008 to 0.048 (cockpit.js). Lit in the shader.
+  // Six units. Slot 2 is the CDI face (cockpit.js). The other five are lit displays with a bezel and two knobs.
+  const slots = 6, h = (r.z1 - r.z0) / slots;
   const band = (z0, z1, row) => g.quad(
-    rw(r.y0 + 0.005, z0, -0.001), rw(r.y1 - 0.005, z0, -0.001), rw(r.y1 - 0.005, z1, -0.001), rw(r.y0 + 0.005, z1, -0.001),
+    rw(r.y0 + 0.006, z0, -0.001), rw(r.y1 - 0.022, z0, -0.001), rw(r.y1 - 0.022, z1, -0.001), rw(r.y0 + 0.006, z1, -0.001),
     n, 14, [[0, row], [1, row], [1, row + 0.9], [0, row + 0.9]]);
-  band(r.z0 + 0.004, r.z0 + 0.040, 0.05);
-  band(-0.055, -0.014, 1.05);
-  band(0.054, r.z1 - 0.004, 2.05);
+  const knob = (kz, ky, rad) => {
+    const kc = [xw(kz) - 0.005, ky, kz];
+    g.fan(kc, Array.from({ length: 8 }, (_, k) => {
+      const a = 2 * Math.PI * k / 8;
+      return [kc[0] - 0.002, kc[1] + Math.cos(a) * rad, kc[2] + Math.sin(a) * rad];
+    }), n, 12);
+  };
+  for (let i = 0; i < slots; i++) {
+    const z0 = r.z0 + i * h, z1 = z0 + h;
+    g.quad(o(r.y0, z0), o(r.y1, z0), o(r.y1, z0 + 0.003), o(r.y0, z0 + 0.003), n, 2);
+    if (i === 2) continue;
+    // Audio is a full-width knob row. The COM and NAV leave a knob column. The transponder is a short window.
+    const right = i === 0 ? 0.006 : 0.028;
+    const inset = i === 4 ? 0.012 : 0.004;
+    g.quad(o(r.y1 - right, z0), o(r.y1, z0), o(r.y1, z1), o(r.y1 - right, z1), n, 2);
+    band(z0 + inset, z1 - inset, i + 0.05);
+    const ky = r.y1 - 0.014;
+    if (i === 0) {
+      for (let k = 0; k < 6; k++) knob(z0 + h * (0.12 + k * 0.13), r.y0 + 0.014 + (k % 2) * 0.008, 0.004);
+    } else if (i === 4) {
+      for (let k = 0; k < 4; k++) knob(z0 + h * (0.18 + k * 0.18), ky, 0.0045);
+    } else if (i === 5) {
+      knob((z0 + z1) * 0.5, ky, 0.009);
+    } else {
+      knob(z0 + h * 0.35, ky, 0.007);
+      knob(z0 + h * 0.68, ky, 0.005);
+    }
+  }
 }
 
 function addGlareshield(g, sp) {
-  // A short lip, not a deck across the windscreen. u = 0 is toward the pilot and lower; the far edge
-  // is the windscreen base, a little higher, so the surface curves down toward the seat. The lip stays
-  // above the six-pack. There is no separate cowling: a slab in the sky read as a floating panel.
+  // One rolled pad, the full cabin width. u goes from the panel face, around a quarter-ellipse
+  // (so the edge toward the pilot is round), then along a short deck to the glass. The deck
+  // rises a little toward the A-pillars. The whole lip stays above the six-pack.
   const [nu, nv] = sp.glare;
   grid(g, nu, nv, (u, v) => {
-    const y = -0.44 + v * 0.88;
-    const x = 0.545 + u * 0.18;
-    const z = -0.178 - u * 0.010 + y * y * 0.055;
+    const y = -CABIN_Y + v * (2 * CABIN_Y);
+    const edge = Math.min(1, Math.abs(y) / CABIN_Y);
+    // A thick padded roll: 11 cm toward the pilot and 9 cm deep, then a short top back to the glass.
+    // The nose stays above the six-pack's face samples, and the analytic coaming throws the shadow.
+    let x, z;
+    if (u < 0.62) {
+      const a = (u / 0.62) * Math.PI * 0.5;
+      x = 0.600 - Math.sin(a) * 0.100;
+      z = -0.158 - (1 - Math.cos(a)) * 0.070;
+    } else {
+      const t = (u - 0.62) / 0.38;
+      x = 0.500 + t * 0.150;
+      z = -0.228 - t * 0.006;
+    }
+    z += -edge * edge * 0.008 * Math.min(1, u * 2);
     return [x, y, z];
-  }, 11, [0, 0, -1]);
-  const nu2 = Math.max(6, Math.min(18, nu >> 4)), nv2 = Math.max(4, Math.min(10, nv >> 5));
-  grid(g, nu2, nv2, (u, v) => {
-    const y = -0.42 + v * 0.84;
-    const x = 0.545 + u * 0.05;
-    const z = -0.162 + y * y * 0.05;
-    return [x, y, z];
-  }, 11, [0, 0, 1]);
-  const [ln, sides] = sp.lip;
-  const lip = [];
-  for (let i = 0; i <= ln; i++) {
-    const v = i / ln, y = -0.42 + v * 0.84;
-    lip.push([0.540, y, -0.172 + y * y * 0.05]);
-  }
-  sweep(g, lip, 0.012, sides, 11, false);
+  }, 11, [-0.55, 0, -0.84]);
 }
 
 /** A bar along `pts`, flat toward the pilot, corners rounded so the silhouette is not a box. A round tube read as a cable. */
@@ -269,52 +304,94 @@ function ribbon(g, pts, width, depth, mat) {
   }
 }
 
+// Windscreen in body axes. Bottom corners at the glareshield, top corners at the wing root.
+// The root is 0.27 m above and 0.74 m ahead of the eye, about 20 degrees up.
+const GLASS_BOT = { x: 0.585, z: -0.168, y: 0.47 };
+const GLASS_TOP = { x: 0.78, z: -0.50, y: 0.40 };
+
 function addFrame(g, sp) {
-  // Straight slim posts, the 172's windscreen: two angled A-pillars, a centre divider, a header under the
-  // high wing. Every vertex stays at x >= 0.70, past the occlusion cut. Not a curved bow.
-  const sides = Math.max(6, sp.frame[0] > 40 ? 8 : 6);
-  const post = (a, b) => sweep(g, [a, b], 0.016, sides, 0, false);
-  // The header sits about 62 degrees above the pilot's forward axis. A sun at 48 degrees,
-  // and the corona a few degrees around it, then clears the wing root while the horizon
-  // ring is still in the same windscreen.
-  post([0.86, -0.50, -0.16], [0.74, -0.16, -1.50]);
-  post([0.86, 0.50, -0.16], [0.74, 0.16, -1.50]);
-  post([0.84, 0.0, -0.18], [0.74, 0.0, -1.48]);
-  post([0.74, -0.18, -1.50], [0.74, 0.18, -1.50]);
-  // Compass on the glareshield, just ahead of the centre post.
-  const c = [0.76, 0, -0.22];
-  g.quad([c[0], -0.018, c[2] - 0.012], [c[0], 0.018, c[2] - 0.012], [c[0], 0.018, c[2] + 0.012], [c[0], -0.018, c[2] + 0.012], [-1, 0, 0], 2);
-  g.quad([c[0] + 0.02, -0.016, c[2] - 0.008], [c[0] + 0.02, 0.016, c[2] - 0.008], [c[0] - 0.004, 0.016, c[2] - 0.008], [c[0] - 0.004, -0.016, c[2] - 0.008], [0, 0, -1], 2);
-  // High-wing root across the top of the glass, and the light headliner just aft of it.
-  grid(g, sp.frame[0] > 40 ? 24 : 8, 4, (u, v) => {
-    const y = -0.16 + u * 0.32;
-    const z = -1.55 - v * 0.04;
-    const x = 0.70 + v * 0.16 + y * y * 0.02;
+  // Slim straight posts around a wide trapezoid. Vertices stay at x >= 0.74, past the occlusion cut.
+  const sides = sp.frame[0] > 40 ? 12 : sp.frame[0] > 12 ? 8 : 5;
+  // A 172 windscreen is one piece. Only the A-pillars, out at the cabin edges.
+  const post = (a, b) => sweep(g, [a, b], 0.016, sides, 2, false);
+  // Out at the cabin edge, so from the left seat they fall on the frame rather than across the glass.
+  post([GLASS_BOT.x, -0.72, GLASS_BOT.z], [GLASS_TOP.x, -0.70, GLASS_TOP.z]);
+  post([GLASS_BOT.x, 0.72, GLASS_BOT.z], [GLASS_TOP.x, 0.70, GLASS_TOP.z]);
+  // Wet compass on top of the pad, centred. The card faces the pilot; the housing is black.
+  {
+    const x0 = 0.53, x1 = 0.50, y = 0.026, z0 = -0.236, z1 = -0.282;
+    g.quad([x0, -y, z0], [x0, y, z0], [x0, y, z1], [x0, -y, z1], [-1, 0, 0], 2);
+    g.quad([x1, y, z0], [x1, -y, z0], [x1, -y, z1], [x1, y, z1], [1, 0, 0], 2);
+    g.quad([x0, -y, z1], [x0, y, z1], [x1, y, z1], [x1, -y, z1], [0, 0, -1], 2);
+    g.quad([x1, -y, z0], [x1, y, z0], [x0, y, z0], [x0, -y, z0], [0, 0, 1], 2);
+    g.quad([x0, -y, z0], [x1, -y, z0], [x1, -y, z1], [x0, -y, z1], [0, -1, 0], 2);
+    g.quad([x1, y, z0], [x0, y, z0], [x0, y, z1], [x1, y, z1], [0, 1, 0], 2);
+    // The card faces the pilot, on the near side of the housing.
+    g.quad(
+      [x0 - 0.002, -0.016, z0 + 0.008], [x0 - 0.002, 0.016, z0 + 0.008],
+      [x0 - 0.002, 0.016, z1 + 0.010], [x0 - 0.002, -0.016, z1 + 0.010],
+      [-1, 0, 0], 15, [[0.12, 6.12], [0.88, 6.12], [0.88, 6.88], [0.12, 6.88]]);
+  }
+  // Underside of the high wing, a short belly from the header forward. Dark, and attached to the header.
+  const wn = sp.frame[0] > 40 ? 64 : sp.frame[0] > 12 ? 12 : 4;
+  const wv = sp.frame[0] > 40 ? 16 : 3;
+  grid(g, wn, wv, (u, v) => {
+    const y = -0.42 + u * 0.84;
+    const edge = Math.min(1, Math.abs(y) / 0.42);
+    const x = GLASS_TOP.x + v * 0.22;
+    const z = GLASS_TOP.z - v * 0.06 - (1 - edge * edge) * 0.008;
     return [x, y, z];
   }, 11, [0, 0, 1]);
-  // Left window in the forward wall, the part of the door that sits inside the seat's field of view.
-  const yb = -0.392;
-  const ring = [[0.54, -0.43], [0.67, -0.41], [0.67, -0.25], [0.54, -0.27], [0.54, -0.43]];
-  const tubeN = Math.min(sides, 6);
-  sweep(g, ring.map(([x, z]) => [x, yb, z]), 0.007, tubeN, 2, false);
-  const sealN = sp.frame[0] > 20 ? 5 : 4;
-  const ys = -0.386;
-  const gasket = [[0.555, -0.408], [0.652, -0.392], [0.652, -0.270], [0.555, -0.284], [0.555, -0.408]];
-  sweep(g, gasket.map(([x, z]) => [x, ys, z]), 0.0035, sealN, 13, false);
-  const win = sp.frame[0] > 20 ? [4, 3] : [2, 2];
-  grid(g, win[0], win[1], (u, v) => [0.56 + u * 0.09, -0.408, -0.40 + v * 0.12], 3, [0, 1, 0]);
-  const hx = 0.60, hy = -0.384, hz = -0.222;
-  sweep(g, [[hx, hy, hz], [hx, hy + 0.013, hz + 0.004], [hx, hy + 0.013, hz + 0.032]], 0.0036, sealN, 12, false);
-  grid(g, 4, 2, (u, v) => {
-    const x = 0.55 + u * 0.12;
-    const crown = Math.sin(u * Math.PI) * Math.sin(Math.max(v, 0.001) * Math.PI) * 0.005;
-    return [x, -0.398 + v * 0.032, -0.195 - crown];
-  }, 11, [0, 0, -1]);
+  addDoor(g, sp, -1);
+  addDoor(g, sp, 1);
+}
+
+/** Rounded window outline in the x-z plane. z0 is the top (up), z1 the bottom. */
+function windowLoop(x0, x1, z0, z1, r, n) {
+  const pts = [];
+  const push = (cx, cz, a0, a1) => {
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (a1 - a0) * i / n;
+      pts.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]);
+    }
+  };
+  push(x0 + r, z1 - r, Math.PI / 2, Math.PI);
+  push(x0 + r, z0 + r, Math.PI, Math.PI * 1.5);
+  push(x1 - r, z0 + r, Math.PI * 1.5, Math.PI * 2);
+  push(x1 - r, z1 - r, 0, Math.PI / 2);
+  pts.push(pts[0]);
+  return pts;
+}
+
+/** Both doors. The 172S opening is about 0.83 m wide and a metre high; the window is the upper part of it. */
+function addDoor(g, sp, s) {
+  const low = sp.yoke[0] <= 8;
+  const tubeN = low ? 4 : sp.frame[0] > 40 ? 8 : 5;
+  // The frame sits beside the seat, aft of the windscreen. A frame ahead of the pilot reads as a strut through the glass.
+  const yb = s * 0.502;
+  const loop = windowLoop(-0.46, -0.02, -0.50, -0.16, 0.045, low ? 2 : 4);
+  sweep(g, loop.map(([x, z]) => [x, yb, z]), 0.012, tubeN, 2, false);
+  if (!low) {
+    const gasket = windowLoop(-0.42, -0.06, -0.47, -0.19, 0.032, 2);
+    sweep(g, gasket.map(([x, z]) => [x, s * 0.494, z]), 0.0032, 4, 13, false);
+  }
+  const win = low ? [3, 2] : sp.frame[0] > 40 ? [10, 6] : [5, 3];
+  grid(g, win[0], win[1], (u, v) => {
+    const x = 0.22 + u * 0.58;
+    const z = -0.46 + v * 0.26;
+    const bow = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.010;
+    return [x, s * (0.508 + bow), z];
+  }, 3, [0, s, 0]);
+  if (s < 0 && !low) {
+    const hx = 0.55, hy = -0.488, hz = -0.12;
+    sweep(g, [[hx, hy, hz], [hx, hy + 0.014, hz + 0.004], [hx, hy + 0.014, hz + 0.028]], 0.0032, 5, 12, false);
+    grid(g, 8, 3, (u, v) => [0.40 + u * 0.28, -0.492 + v * 0.018, -0.145 + Math.sin(u * Math.PI) * 0.004], 11, [0, 1, 0]);
+  }
 }
 
 /** A small clock low-left of the tachometer. The ruled card that sat here read as a stray gauge. */
 function addClock(g) {
-  const c = [panelX(-0.02) - 0.002, -0.385, -0.01];
+  const c = [panelX(-0.145) - 0.002, -0.455, -0.145];
   const N = 18, r = 0.020;
   const base = g.v.length / 9;
   g.add([c[0], c[1], c[2]], [-1, 0, 0], [0.5, 0.5], 15);
@@ -327,74 +404,75 @@ function addClock(g) {
   for (let k = 0; k < N; k++) g.idx.push(base, base + 1 + k, base + 1 + (k + 1) % N);
 }
 
-/** Two flat windscreen panes, glass in the second draw. Vertices stay past the occlusion cut. */
+/** Headliner height. Meets the wing-root header at the front and crowns over the seats. */
+function linerZ(x, y) {
+  const edge = Math.min(1, Math.abs(y) / 0.48);
+  const front = Math.min(1, Math.max(0, (x - 0.18) / 0.64));
+  const crown = -0.70 + edge * edge * 0.14;
+  return crown * (1 - front) + GLASS_TOP.z * front;
+}
+
+/** One bowed pane, the full width. The bow is a few centimetres forward in the middle. */
 function addWindscreen(g, sp) {
-  const n = sp.frame[0] > 40 ? 10 : 4;
-  const pane = (y0, y1) => grid(g, n, 6, (u, v) => {
-    const y = y0 + v * (y1 - y0);
-    const z = -0.26 - u * 0.32;
-    const x = 0.84 + u * 0.08 + Math.abs(y) * 0.06;
+  const nu = sp.frame[0], nv = sp.frame[1] * 2;
+  grid(g, nu, nv, (u, v) => {
+    const yb = -GLASS_BOT.y + v * 2 * GLASS_BOT.y;
+    const yt = -GLASS_TOP.y + v * 2 * GLASS_TOP.y;
+    const y = yb + u * (yt - yb);
+    const z = GLASS_BOT.z + u * (GLASS_TOP.z - GLASS_BOT.z);
+    const across = Math.sin(v * Math.PI);
+    const x = GLASS_BOT.x + u * (GLASS_TOP.x - GLASS_BOT.x) + across * (1 - u * 0.35) * 0.030;
     return [x, y, z];
   }, 3, [-1, 0, 0]);
-  pane(-0.42, -0.03);
-  pane(0.03, 0.42);
 }
 
 function addSeatsAndLiner(g, sp) {
+  // Seat cushions under each occupant: the pilot left of centre, the copilot right of it.
   for (const s of [-1, 1]) {
-    const y0 = s * 0.30, y1 = s * 0.50;
+    const y0 = s * 0.08, y1 = s * 0.40;
     grid(g, sp.seat[0], sp.seat[1], (u, v) => {
-      const x = 0.02 + u * 0.32, y = y0 + (y1 - y0) * v;
-      const z = 0.04 + 0.10 * Math.sin(u * Math.PI) + 0.02 * (1 - v);
+      const x = -0.20 + u * 0.34;
+      const y = y0 + (y1 - y0) * v;
+      const z = 0.05 + 0.09 * Math.sin(u * Math.PI) + 0.015 * (1 - Math.sin(v * Math.PI));
       return [x, y, z];
     }, 11, [0, 0, -1]);
     grid(g, Math.max(4, sp.seat[0] >> 1), sp.seat[1], (u, v) => {
-      const x = 0.18 + u * 0.06, y = y0 + (y1 - y0) * v;
-      const z = 0.18 - u * 0.28;
+      const x = -0.02 + u * 0.05;
+      const y = y0 + (y1 - y0) * v;
+      const z = 0.16 - u * 0.30 + 0.012 * Math.sin(v * Math.PI);
       return [x, y, z];
     }, 11, [-1, 0, 0]);
   }
-  // Crown and rolled sides from the cabin liner, then a rise forward so the liner meets the header
-  // that was lifted to clear a 48 degree sun. Without the rise the header posts hang in open air.
-  const linerZ = (x, y) => {
-    const roll = Math.pow(Math.min(1, Math.abs(y) / 0.44), 2);
-    const rise = Math.min(1, Math.max(0, (x - 0.22) / 0.52));
-    return -0.56 - rise * 0.94 + roll * 0.07;
-  };
   grid(g, sp.liner[0], sp.liner[1], (u, v) => {
-    const x = 0.22 + u * 0.85, y = -0.46 + v * 0.92;
+    const x = 0.12 + u * 0.70, y = -0.48 + v * 0.96;
     return [x, y, linerZ(x, y)];
   }, 5, [0, 0, 1]);
-  // Overhead vent, a dark mouth in the headliner just left of the centreline. Coarse on the fallback tier.
-  const vent = sp.liner[0] > 8 ? [8, 6] : [4, 3];
+  const vent = sp.liner[0] > 8 ? [8, 6] : [3, 2];
   grid(g, vent[0], vent[1], (u, v) => {
     const a = (u - 0.5) * 1.4, b = (v - 0.5) * 1.1;
     const e = Math.min(1, a * a + b * b);
-    const x = 0.32 + u * 0.10, y = -0.16 + v * 0.08;
-    return [x, y, linerZ(x, y) + e * 0.02];
+    const x = 0.30 + u * 0.10, y = -0.22 + v * 0.08;
+    return [x, y, linerZ(x, y) + 0.004 + e * 0.018];
   }, 13, [0, 0, 1]);
+  // Door cards only, below the glass. The side of the cabin is the window, not a beige wall.
   for (const s of [-1, 1]) {
     grid(g, sp.wall[0], sp.wall[1], (u, v) => {
-      const x = 0.14 + u * 0.78;
-      // Bow into the cabin, and roll the top out and up into the headliner.
-      const bow = Math.sin(Math.PI * v) * 0.035;
-      const tuck = Math.pow(1 - v, 3);
-      const z = -0.48 + v * 0.74 - tuck * 0.06;
-      const y = s * (0.40 - bow + tuck * 0.05);
-      return [x, y, z];
-    }, 5, [0, -s, 0], (u, v, p) => {
-      if (s > 0) return true;
-      return !(p[0] > 0.545 && p[0] < 0.665 && p[2] > -0.415 && p[2] < -0.26);
-    });
+      const x = 0.14 + u * 0.74;
+      // Kept at the wall. A bow toward the pilot fills the left of the seat view.
+      const bow = Math.sin(Math.PI * Math.min(1, v * 1.15)) * 0.010 + Math.sin(u * Math.PI) * 0.004;
+      const z = -0.12 + v * 0.40;
+      return [x, s * (0.50 - bow), z];
+    }, 5, [0, -s, 0]);
   }
 }
 
 function addSwitches(g) {
   for (const s of C172_PANEL.switches) {
-    const x = panelX(s.z) - 0.004, y = s.y, z = s.z;
-    g.quad([x, y - 0.009, z - 0.007], [x, y + 0.009, z - 0.007], [x, y + 0.009, z + 0.007], [x, y - 0.009, z + 0.007], [-1, 0, 0], 0);
-    const tip = s.up ? -0.012 : 0.012;
-    g.quad([x - 0.006, y - 0.0022, z], [x - 0.006, y + 0.0022, z], [x - 0.001, y + 0.0022, z + tip], [x - 0.001, y - 0.0022, z + tip], [-1, 0, 0], 12);
+    const x = panelX(s.z) - 0.003, y = s.y, z = s.z;
+    // A dark slot, then a small rocker. The slot is the contrast; the rocker stays dark silver.
+    g.quad([x, y - 0.007, z - 0.005], [x, y + 0.007, z - 0.005], [x, y + 0.007, z + 0.005], [x, y - 0.007, z + 0.005], [-1, 0, 0], 13);
+    const tip = s.up ? -0.008 : 0.008;
+    g.quad([x - 0.004, y - 0.0016, z], [x - 0.004, y + 0.0016, z], [x - 0.001, y + 0.0016, z + tip], [x - 0.001, y - 0.0016, z + tip], [-1, 0, 0], 12);
   }
 }
 
@@ -402,8 +480,12 @@ function addControls(g, sp) {
   const [yn, sides] = sp.yoke;
   for (const side of [C172_PANEL.controls.yokeL, C172_PANEL.controls.yokeR]) {
     const pivot = [panelX(side.z), side.y, side.z];
-    // Straight out of the face, about 10 cm. A long diagonal read as a pipe from the corner.
-    const hub = [pivot[0] - 0.10, side.y, side.z];
+    // The pilot's hub is close to the seat, so the horn fills the lower left. The copilot's hub
+    // sits low and right, mostly outside the left-seat frame.
+    const left = side.y < 0;
+    // The pilot's grip sits in the lower-left corner, close to the panel so it stays a horn and not a black mass.
+    // The copilot's stays low and right of the stack.
+    const hub = left ? [pivot[0] - 0.11, -0.44, 0.205] : [pivot[0] - 0.12, 0.42, 0.16];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
@@ -417,8 +499,9 @@ function addControls(g, sp) {
     // A ram's horn in the yz plane: the bottom passes through the hub, the ends rise.
     // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
     {
-      const R = 0.064, tube = 0.009, a0 = -1.35, a1 = 1.35;
-      const cx = hub[0] - 0.012, cy = side.y, cz = hub[2] - R;
+      // The pilot's right tip stays left of the six-pack. The copilot's arc is short, so it stays out of the stack.
+      const R = left ? 0.050 : 0.040, tube = left ? 0.010 : 0.008, a0 = left ? -0.85 : -0.35, a1 = left ? 0.65 : 0.30;
+      const cx = hub[0] - 0.012, cy = hub[1], cz = hub[2] - R;
       const base = g.v.length / 9;
       const seg = Math.max(yn, 8);
       for (let i = 0; i <= seg; i++) {
@@ -427,7 +510,7 @@ function addControls(g, sp) {
         const cy0 = cy + oy * R, cz0 = cz + oz * R;
         for (let k = 0; k < sides; k++) {
           const t = 2 * Math.PI * k / sides, ex = Math.cos(t), er = Math.sin(t);
-          g.add([cx + ex * tube, cy0 + oy * er * tube, cz0 + oz * er * tube], [ex, oy * er, oz * er], [i / seg, k / sides], 4);
+          g.add([cx + ex * tube, cy0 + oy * er * tube, cz0 + oz * er * tube], [ex, oy * er, oz * er], [i / seg, k / sides], 17);
         }
       }
       for (let i = 0; i < seg; i++) for (let k = 0; k < sides; k++) {
@@ -438,13 +521,13 @@ function addControls(g, sp) {
       }
     }
   }
-  const ped = [panelX(0.11) - 0.002, 0.012, 0.098];
+  const ped = [panelX(0.20) - 0.002, 0.26, 0.20];
   g.quad([ped[0], ped[1] - 0.045, ped[2]], [ped[0], ped[1] + 0.055, ped[2]], [ped[0], ped[1] + 0.055, ped[2] + 0.028], [ped[0], ped[1] - 0.045, ped[2] + 0.028], [-1, 0, 0], 0);
   const lever = (ctl, mat) => {
     const b = [panelX(ctl.z) - 0.004, ctl.y, ctl.z];
-    sweep(g, [[b[0] + 0.002, ctl.y, b[2] + 0.016], [b[0] - 0.006, ctl.y, b[2]], [b[0] - 0.028, ctl.y, b[2] - 0.006]], 0.007, 8, mat);
+    sweep(g, [[b[0] + 0.002, ctl.y, b[2] + 0.016], [b[0] - 0.006, ctl.y, b[2]], [b[0] - 0.040, ctl.y, b[2] - 0.010]], 0.010, 8, mat);
     // The knob, toward the pilot.
-    const k = [b[0] - 0.034, ctl.y, b[2] - 0.008];
+    const k = [b[0] - 0.046, ctl.y, b[2] - 0.012];
     g.fan(k, Array.from({ length: 10 }, (_, i) => {
       const a = 2 * Math.PI * i / 10;
       return [k[0] - 0.006, k[1] + Math.cos(a) * 0.012, k[2] + Math.sin(a) * 0.012];
@@ -454,7 +537,7 @@ function addControls(g, sp) {
   lever(C172_PANEL.controls.mixture, 7);
   // Magneto key, low left of the six-pack.
   {
-    const k = [panelX(0.04) - 0.004, -0.22, 0.04];
+    const k = [panelX(0.10) - 0.004, -0.36, 0.105];
     sweep(g, [[k[0] + 0.002, k[1], k[2]], [k[0] - 0.012, k[1], k[2] - 0.004]], 0.004, 6, 12);
     g.quad([k[0] - 0.012, k[1] - 0.003, k[2] - 0.004], [k[0] - 0.012, k[1] + 0.003, k[2] - 0.004], [k[0] - 0.028, k[1] + 0.003, k[2] + 0.006], [k[0] - 0.028, k[1] - 0.003, k[2] + 0.006], [-1, 0, 0], 4);
   }
@@ -478,6 +561,86 @@ function addControls(g, sp) {
   sweep(g, [[fuc[0] - 0.002, fuc[1], fuc[2]], [fuc[0] - 0.002, fuc[1], fuc[2] - 0.016]], 0.0025, 5, 10);
 }
 
+/** Round gauge proud of the panel. `kind` selects the dial drawn in the cockpit shader (mat 15). */
+function roundGauge(g, y, z, d, kind, n) {
+  const x = panelX(z) - 0.003;
+  const r0 = d * 0.5, r2 = r0 * 0.88;
+  const N = n, steps = 3;
+  for (let k = 0; k < N; k++) {
+    const a0 = 2 * Math.PI * k / N, a1 = a0 + 2 * Math.PI / N;
+    for (let s = 0; s < steps; s++) {
+      const t0 = s / steps, t1 = (s + 1) / steps;
+      const rad = (t) => r0 + Math.sin(t * Math.PI * 0.5) * 0.0045;
+      const proud = (t) => -(1 - Math.cos(t * Math.PI * 0.5)) * 0.0035;
+      const p = (a, t) => [x + proud(t), y + Math.cos(a) * rad(t), z + Math.sin(a) * rad(t)];
+      const out = Math.sin(((t0 + t1) * 0.5) * Math.PI * 0.5);
+      const am = (a0 + a1) * 0.5;
+      const tm = (t0 + t1) * 0.5;
+      g.quad(p(a0, t0), p(a1, t0), p(a1, t1), p(a0, t1), [-Math.cos(tm * Math.PI * 0.5), Math.cos(am) * out, Math.sin(am) * out], 2, [[0, t0], [1, t0], [1, t1], [0, t1]]);
+    }
+  }
+  const base = g.v.length / 9;
+  g.add([x - 0.001, y, z], [-1, 0, 0], [0.5, kind + 0.5], 15);
+  for (let k = 0; k < N; k++) {
+    const a = 2 * Math.PI * k / N;
+    g.add(
+      [x - 0.001, y + Math.cos(a) * r2, z + Math.sin(a) * r2],
+      [-1, 0, 0], [0.5 + 0.46 * Math.cos(a), kind + 0.5 + 0.46 * Math.sin(a)], 15);
+  }
+  for (let k = 0; k < N; k++) g.idx.push(base, base + 1 + k, base + 1 + (k + 1) % N);
+  const glass = [];
+  for (let k = 0; k < N; k++) {
+    const a = 2 * Math.PI * k / N;
+    glass.push([x - 0.0045, y + Math.cos(a) * r2, z + Math.sin(a) * r2]);
+  }
+  g.fan([x - 0.0045, y, z], glass, [-1, 0, 0], 3);
+}
+
+/** A small plate. `word` is packed into the integer part of u so the shader can pick a label. */
+function placard(g, y, z, w, h, word) {
+  const x = panelX(z) - 0.0025;
+  const u0 = word + 0.04, u1 = word + 0.96;
+  g.quad(
+    [x, y - w / 2, z - h / 2], [x, y + w / 2, z - h / 2], [x, y + w / 2, z + h / 2], [x, y - w / 2, z + h / 2],
+    [-1, 0, 0], 15, [[u0, 5.08], [u1, 5.08], [u1, 5.92], [u0, 5.92]]);
+}
+
+/** The packed panel: engine cluster, a second round column, breakers, placards, a red annunciator. */
+function addDressing(g, sp) {
+  const fine = sp.yoke[0] > 8;
+  const n = fine ? 16 : 8;
+  // Left engine and fuel cluster, clear of the tach.
+  const zs = [-0.105, -0.055, 0.000, 0.055, 0.115];
+  zs.forEach((z, i) => roundGauge(g, -0.475, z, 0.034, 1 + (i % 4), n));
+  // A lower row under the six-pack: tach is already at the left, then two more round gauges.
+  roundGauge(g, -0.250, 0.108, 0.060, 1, n);
+  roundGauge(g, -0.145, 0.108, 0.060, 2, n);
+  // VOR / CDI column in the gap between the six-pack and the radio stack.
+  roundGauge(g, 0.055, -0.092, 0.062, 3, n);
+  roundGauge(g, 0.055, -0.010, 0.062, 4, n);
+  roundGauge(g, 0.055, 0.078, 0.056, 1, n);
+  // Checklist card on the right edge of the panel, past the stack.
+  placard(g, 0.455, -0.06, 0.07, 0.055, 1);
+  placard(g, 0.455, 0.02, 0.07, 0.055, 2);
+  placard(g, 0.455, 0.10, 0.07, 0.042, 0);
+  // Red annunciator above the six-pack.
+  {
+    const z = -0.138, y = -0.055, x = panelX(z) - 0.003;
+    g.quad([x, y - 0.028, z - 0.006], [x, y + 0.028, z - 0.006], [x, y + 0.028, z + 0.006], [x, y - 0.028, z + 0.006], [-1, 0, 0], 2);
+    g.quad([x - 0.001, y - 0.022, z - 0.003], [x - 0.001, y + 0.022, z - 0.003], [x - 0.001, y + 0.022, z + 0.003], [x - 0.001, y - 0.022, z + 0.003], [-1, 0, 0], 7);
+  }
+  if (!fine) return;
+  // Breakers in the gap between the round column and the radio stack. Small caps, one row.
+  for (let i = 0; i < 6; i++) {
+    const y = 0.108, z = -0.10 + i * 0.036;
+    const x = panelX(z) - 0.002;
+    g.fan([x - 0.001, y, z], Array.from({ length: 6 }, (_, k) => {
+      const a = 2 * Math.PI * k / 6;
+      return [x - 0.001, y + Math.cos(a) * 0.0026, z + Math.sin(a) * 0.0026];
+    }), [-1, 0, 0], 12);
+  }
+}
+
 /** The cabin. `lod` is "high", "medium" or "low". Instruments are added by c172Cockpit, not here. */
 export function addC172Interior(g, lod = "high") {
   const sp = specOf(lod);
@@ -485,6 +648,7 @@ export function addC172Interior(g, lod = "high") {
   addRadios(g);
   addGlareshield(g, sp);
   addClock(g);
+  addDressing(g, sp);
   addFrame(g, sp);
   addWindscreen(g, sp);
   addSeatsAndLiner(g, sp);

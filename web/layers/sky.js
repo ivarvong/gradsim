@@ -118,12 +118,22 @@ void main() {
   // table's azimuth bins. While the Sun is between about -6 and +12 degrees, a scale (it adds no light) deepens the
   // zenith toward Rayleigh blue and warms the low sky toward the Sun's azimuth.
   float twilight = smoothstep(-0.10, 0.0, sunDir.y) * (1.0 - smoothstep(0.12, 0.28, sunDir.y));
+  // Once the Sun is below the horizon the grade is a grey-blue haze, not the sunset orange.
+  // Civil dusk only. Deeper night keeps the physical sky, which is already dark.
+  float below = smoothstep(0.0, -0.035, sunDir.y) * (1.0 - smoothstep(-0.12, -0.22, sunDir.y));
   float zen = smoothstep(0.02, 0.55, muRay);
-  c *= mix(vec3(1.0), vec3(0.22, 0.38, 0.70), twilight * zen);
+  c *= mix(vec3(1.0), vec3(0.22, 0.38, 0.70), twilight * zen * (1.0 - below));
   float horiz = smoothstep(0.25, -0.02, muRay);
   float sunFlat = dot(sunDir.xz, sunDir.xz);
   float toward = sunFlat > 1e-6 ? smoothstep(0.15, 0.9, dot(normalize(ray.xz), sunDir.xz / sqrt(sunFlat))) : 0.0;
-  c *= mix(vec3(1.0), vec3(1.45, 0.78, 0.42), twilight * horiz * toward);
+  c *= mix(vec3(1.0), vec3(1.45, 0.78, 0.42), twilight * horiz * toward * (1.0 - below));
+  // Below the horizon the physical sky clips to a white band. Replace it with a grey-blue that
+  // darkens toward the ground, independent of the table's luminance.
+  float t = smoothstep(0.0, 0.22, muRay);
+  // Pre-shifted: the dusk white balance cuts blue, so a blue-heavy value lands on grey-blue.
+  // The low end is the hazy ground horizon, darker than the upper sky.
+  vec3 skyCol = mix(vec3(0.08, 0.07, 0.18), vec3(0.86, 0.82, 1.70), t);
+  c = mix(c, skyCol, below);
   // The umbral sky replaces the daylight table only past 97 percent coverage (gfx/eclipse.js). The discs and the
   // corona are added after this, so a diamond ring is not mixed back into the twilight.
   float uW = smoothstep(0.97, 1.0, u_eclCover);

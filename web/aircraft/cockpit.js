@@ -28,7 +28,7 @@ out vec3 v_pos; out vec3 v_normal; out vec2 v_uv; out float v_mat; out vec3 v_bo
 // The mesh is built at rest. Material ids 4 and 6..10 are the Cessna's controls (addC172Cabin).
 void pose(inout vec3 p, inout vec3 nr) {
   int part = int(a_mat + 0.5);
-  if (part == 4) {
+  if (part == 4 || part == 17) {
     vec3 piv = vec3(u_yoke.x, p.y < 0.0 ? u_yoke.z : u_yoke.w, u_yoke.y);
     vec3 q = p - piv;
     float ap = -u_ctrl.x * 0.18, cp = cos(ap), sp = sin(ap);
@@ -42,16 +42,16 @@ void pose(inout vec3 p, inout vec3 nr) {
     float lever = part == 6 ? u_ctrl.z : u_ctrl.w;
     p.z -= (lever - 0.5) * 0.020;
   } else if (part == 8) {
-    vec2 c = vec2(-0.28, 0.07);
+    vec2 c = vec2(-0.34, 0.16);
     vec2 q = p.yz - c; float a = u_ctrl2.x * 0.9, ca = cos(a), sa = sin(a);
     p.yz = c + mat2(ca, -sa, sa, ca) * q;
   } else if (part == 9) {
-    vec3 base = vec3(u_yoke.x, 0.16, 0.082);
+    vec3 base = vec3(u_yoke.x, 0.40, 0.22);
     vec3 q = p - base; float a = u_ctrl2.y * 0.55, ca = cos(a), sa = sin(a);
     q.xz = mat2(ca, sa, -sa, ca) * q.xz;
     p = base + q;
   } else if (part == 10) {
-    vec2 c = vec2(-0.30, 0.10);
+    vec2 c = vec2(-0.46, 0.18);
     vec2 q = p.yz - c; float a = u_ctrl2.z * 0.40, ca = cos(a), sa = sin(a);
     p.yz = c + mat2(ca, -sa, sa, ca) * q;
   }
@@ -131,6 +131,30 @@ float word(vec2 uv, int a, int b, int c) {
   d = min(d, glyph(c, (uv - vec2(0.78, 0.58)) * s));
   return d;
 }
+// Offset from the nearest dial centre, and that dial's radius. The six-pack, the tachometer and the extra round gauges.
+vec3 dialLocal(vec2 yz) {
+  vec3 c = vec3(-0.347, -0.092, 0.040);
+  float best = length(yz - c.xy);
+  vec3 t;
+  t = vec3(-0.250, -0.092, 0.040); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.153, -0.092, 0.040); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.347,  0.005, 0.040); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.250,  0.005, 0.040); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.153,  0.005, 0.040); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.400,  0.090, 0.033); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.475, -0.105, 0.017); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.475, -0.055, 0.017); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.475,  0.000, 0.017); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.475,  0.055, 0.017); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.475,  0.115, 0.017); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.250,  0.108, 0.030); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.145,  0.108, 0.030); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3( 0.055, -0.092, 0.031); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3( 0.055, -0.010, 0.031); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3( 0.055,  0.078, 0.028); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  t = vec3(-0.455, -0.145, 0.020); if (length(yz - t.xy) < best) { best = length(yz - t.xy); c = t; }
+  return vec3(yz - c.xy, c.z);
+}
 void main() {
   vec3 n = normalize(v_normal);
   if (!gl_FrontFacing) n = -n;
@@ -143,47 +167,29 @@ void main() {
     vec3 R = reflect(-V, n);
     float F = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
     vec3 sky = R.y > -0.02 ? skyLookup(R) : vec3(dot(skyE.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.10 / M_PI) * exposure();
-    bool screen = (v_body.z < -0.20 && v_body.x > 0.72) || abs(v_body.y) > 0.42;
-    vec3 L = sky * F * (screen ? 0.42 : 0.55);
-    if (!screen) {
-      // A reflection band across the gauge glass, and the bezel's contact reads as a darker ring outside the glass.
-      float band = exp(-pow((v_body.z + 0.055) / 0.012, 2.0)) + 0.65 * exp(-pow((v_body.z - 0.012) / 0.010, 2.0));
-      L += sky * band * 0.28;
-      float glint = pow(max(dot(normalize(R), sunDir.xyz), 0.0), 64.0);
-      vec2 gp = v_body.yz;
-      float dust = smoothstep(0.72, 0.94, vnoise(gp * 70.0)) * smoothstep(0.55, 0.9, vnoise(gp * 14.0 + 3.0));
-      float lane = abs(fract(gp.y * 46.0 + vnoise(gp * 9.0) * 1.4) - 0.5);
-      float scratch = smoothstep(0.018, 0.0, lane) * step(0.78, simHash(vec2(floor(gp.y * 46.0), 2.3)));
-      L += sunE.rgb * exposure() * glint * F * 1.15;
-      L += vec3(0.02) * dust * exposure();
-      L += sunE.rgb * exposure() * scratch * F * 0.35;
-      L *= 1.0 - dust * 0.18;
+    // The lookup is the physical sunset. On the side windows that reflection is the orange wedge.
+    float below = smoothstep(0.0, -0.035, sunDir.y) * (1.0 - smoothstep(-0.12, -0.22, sunDir.y));
+    float sy = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+    sky = mix(sky, vec3(0.14, 0.16, 0.22) * min(sy, 0.6), below);
+    bool windscreen = v_body.z < -0.16 && v_body.x > 0.55;
+    bool doorWin = abs(v_body.y) > 0.495;
+    vec3 L = sky * F * (windscreen ? 0.42 : 0.08);
+    if (doorWin && v_body.y < 0.0) {
+      // The pilot's side window only. The right pane is in this view and a warm tint there is a yellow wall.
+      L = mix(sky * 0.20, vec3(0.62, 0.32, 0.14), below);
+    } else if (doorWin) {
+      L = sky * 0.22;
+    } else if (!windscreen) {
+      // One faint streak across each dial, in that dial's own plane.
+      vec3 loc = dialLocal(v_body.yz);
+      float streak = exp(-pow((loc.x * 0.75 + loc.y) / max(loc.z * 0.20, 0.004), 2.0));
+      L += vec3(0.70, 0.74, 0.90) * streak * 0.09;
     }
     o = vec4(min(L, vec3(60000.0)), 0.0);
     return;
   }
   vec3 nGeo = n;
-  // Sidewalls and the glareshield are lofts. Shade them with the section's curvature so a coarse triangle is not a facet.
-  {
-    vec3 bn0 = normalize(transpose(mat3(u_model)) * nGeo);
-    float side = smoothstep(0.26, 0.44, abs(v_body.y));
-    if (side > 0.0 && mat != 1) {
-      vec2 rad = v_body.yz - vec2(0.0, -0.02);
-      vec3 radial = normalize(vec3(bn0.x * 0.16, rad));
-      if (dot(radial, bn0) < 0.0) radial = -radial;
-      bn0 = normalize(mix(bn0, radial, side * 0.92));
-    }
-    if (mat == 11 && v_body.z < -0.05) {
-      // The shelf is a coarse loft, so shade it as one up-facing surface. The lip is a swept round: where its
-      // geometric normal rolls toward the pilot, keep that normal so the thickness reads.
-      vec3 shelf = normalize(vec3(0.03, 0.18 * v_body.y, -1.0));
-      float upFacing = smoothstep(-0.05, 0.55, -bn0.z);
-      bn0 = normalize(mix(bn0, shelf, 0.82 * upFacing));
-    }
-    n = normalize(mat3(u_model) * bn0);
-    nGeo = n;
-  }
-  vec3 albedo; float rough = 0.85, metal = 0.0, glow = 0.0;
+  vec3 albedo; float rough = 0.85, metal = 0.0, glow = 0.0, faceInk = 0.0;
   vec3 lamp = vec3(1.0);
   float wear = cabinWear(v_body);
   vec2 su = surfUv(v_body, nGeo);
@@ -194,23 +200,34 @@ void main() {
     vec2 fw = fwidth(v_uv);
     float px = max(length(fw * vec2(textureSize(u_atlas, 0))), 1e-4);
     float lod = max(log2(px) - 0.45, 0.0);
-    albedo = textureLod(u_atlas, v_uv, lod).rgb * 0.92;
-    rough = 0.55;
+    vec3 face = textureLod(u_atlas, v_uv, lod).rgb;
+    // The atlas is a black field with white ink. A lit steam gauge is the inverse: a cream face, black marks.
+    // The CDI sits in the radio stack (y > 0.14); it stays a dark screen, not a cream slab.
+    float fy = dot(face, vec3(0.2126, 0.7152, 0.0722));
+    bool stackFace = v_body.y > 0.14;
+    // A low threshold keeps thin numerals, which a mip turns grey, from disappearing into the cream.
+    faceInk = stackFace ? smoothstep(0.15, 0.55, fy) : smoothstep(0.05, 0.28, fy);
+    albedo = stackFace ? vec3(0.004, 0.003, 0.002) : mix(vec3(0.74, 0.64, 0.46), vec3(0.02), faceInk);
+    rough = 0.42;
   } else if (mat == 2) { albedo = vec3(0.010, 0.010, 0.011); rough = 0.42; metal = c172 ? 0.15 : 0.84; }
   else if (mat == 4) {
-    float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
-    float radial = length(vec2(v_body.y - sideY, v_body.z - u_yoke.y));
-    // The shaft is the part back toward the panel. The wheel, further forward, stays black.
-    bool shaft = c172 && radial < 0.014 && v_body.x > u_yoke.x - 0.096;
+    // The shaft. The horn is mat 17, so this stays chrome on the 172. The SR-71 yoke is one piece.
     float grain = vnoise(su * 48.0);
-    albedo = shaft ? vec3(0.62, 0.63, 0.64) : vec3(0.018, 0.018, 0.019) * (0.90 + 0.12 * grain);
-    rough = shaft ? 0.18 : 0.48;
-    metal = shaft ? 1.0 : 0.0;
+    albedo = c172 ? vec3(0.62, 0.63, 0.64) : vec3(0.018, 0.018, 0.019) * (0.90 + 0.12 * grain);
+    rough = c172 ? 0.18 : 0.48;
+    metal = c172 ? 1.0 : 0.0;
+  } else if (mat == 17) {
+    albedo = vec3(0.040, 0.039, 0.038);
+    rough = 0.42;
   } else if (mat == 5) {
     float cloth = vnoise(su * vec2(36.0, 28.0));
     float fine = vnoise(su * vec2(140.0, 110.0));
     bool ceiling = v_body.z < -0.42;
-    vec3 fabric = ceiling ? vec3(0.50, 0.45, 0.38) : vec3(0.42, 0.37, 0.31);
+    // The side walls sit in the cabin's shadow. The left one, beside the pilot, is the dark slab in the photo.
+    vec3 fabric = ceiling ? vec3(0.16, 0.15, 0.13) : vec3(0.035, 0.030, 0.026);
+    // The pilot's door is a dark curved panel in shadow. A vertical rib keeps it from reading as one flat polygon.
+    if (!ceiling) fabric *= 0.85 + 0.15 * sin(v_body.x * 28.0);
+    if (!ceiling && abs(v_body.y) > 0.05) fabric *= 0.40;
     float shade = smoothstep(0.18, 0.52, abs(v_body.y)) * 0.40 + smoothstep(0.25, 0.85, v_body.x) * 0.30;
     albedo = (c172 ? fabric : vec3(0.055)) * (0.86 + 0.16 * cloth) * (0.94 + 0.08 * fine) * (1.0 - (c172 ? shade : 0.0));
     rough = c172 ? 0.88 : 0.92;
@@ -228,26 +245,63 @@ void main() {
     float pit = smoothstep(0.16, 0.34, pore);
     bool seat = v_body.z > 0.02;
     // Glareshield: dark matte charcoal, crinkle. Seats: darker grey vinyl. Not the panel's grey.
-    vec3 base = seat ? vec3(0.045, 0.044, 0.042) : vec3(0.040, 0.040, 0.038);
+    vec3 base = seat ? vec3(0.045, 0.044, 0.042) : vec3(0.012, 0.012, 0.013);
     albedo = base * (0.82 + 0.20 * grain) * (0.94 + 0.08 * fine) * (1.0 - 0.22 * pit);
     float seam = exp(-pow((v_body.x - 0.70) / 0.0035, 2.0));
     albedo *= 1.0 - 0.45 * seam * (seat ? 0.0 : 1.0);
-    rough = seat ? 0.62 : mix(0.78, 0.92, pit);
-  } else if (mat == 12) { albedo = vec3(0.72, 0.71, 0.66); rough = 0.16; metal = 1.0; }
+    rough = seat ? 0.62 : 0.86;
+    metal = 0.0;
+  } else if (mat == 12) { albedo = vec3(0.11, 0.11, 0.12); rough = 0.55; metal = 0.0; }
   else if (mat == 15) {
-    // Clock face. uv is centred; 12 o'clock is -y (up the panel, which is -z).
-    vec2 uv = v_uv - 0.5;
+    // Procedural faces. floor(v) is the kind: 0 clock, 1-4 engine and nav dials, 5 a placard, 6 the compass card.
+    float kind = v_uv.y <= 1.0 ? 0.0 : floor(v_uv.y);
+    vec2 uv = vec2(fract(v_uv.x), fract(v_uv.y)) - 0.5;
     float d = length(uv);
     float ang = atan(uv.x, -uv.y);
     float sector = abs(fract(ang * 1.909859 + 0.5) - 0.5);
-    float tick = (1.0 - smoothstep(0.012, 0.04, sector)) * smoothstep(0.30, 0.40, d) * (1.0 - smoothstep(0.46, 0.49, d));
-    float hand = 1.0 - smoothstep(0.018, 0.045, sdSeg(uv, vec2(0.0), vec2(0.0, -0.30)));
-    hand = max(hand, 1.0 - smoothstep(0.014, 0.038, sdSeg(uv, vec2(0.0), vec2(0.22, 0.06))));
-    float rim = smoothstep(0.42, 0.46, d) * (1.0 - smoothstep(0.49, 0.50, d));
-    float face = 1.0 - smoothstep(0.48, 0.50, d);
-    vec3 dial = mix(vec3(0.05, 0.048, 0.045), vec3(0.82, 0.80, 0.74), max(tick, hand));
-    dial = mix(dial, vec3(0.72, 0.70, 0.64), rim);
-    albedo = mix(vec3(0.02), dial, face);
+    float tick = (1.0 - smoothstep(0.020, 0.055, sector)) * smoothstep(0.28, 0.38, d) * (1.0 - smoothstep(0.46, 0.49, d));
+    float hand = 0.0;
+    vec3 ink = vec3(0.82, 0.80, 0.74);
+    vec3 paper = vec3(0.05, 0.048, 0.045);
+    if (kind < 0.5) {
+      hand = 1.0 - smoothstep(0.018, 0.045, sdSeg(uv, vec2(0.0), vec2(0.0, -0.30)));
+      hand = max(hand, 1.0 - smoothstep(0.014, 0.038, sdSeg(uv, vec2(0.0), vec2(0.22, 0.06))));
+    } else if (kind < 4.5) {
+      paper = vec3(0.74, 0.64, 0.46);
+      ink = vec3(0.03, 0.025, 0.02);
+      float na = kind < 1.5 ? 0.7 : kind < 2.5 ? -0.5 : kind < 3.5 ? 1.3 : -1.2;
+      vec2 tip = vec2(sin(na), -cos(na)) * 0.34;
+      hand = 1.0 - smoothstep(0.022, 0.050, sdSeg(uv, vec2(0.0), tip));
+      float arc = kind < 2.5 ? 0.15 : 0.55;
+      float inArc = smoothstep(0.30, 0.36, d) * (1.0 - smoothstep(0.42, 0.47, d)) * smoothstep(0.15, 0.0, abs(ang - arc));
+      hand = max(hand, inArc);
+      faceInk = max(tick, hand);
+    } else if (kind < 5.5) {
+      paper = vec3(0.74, 0.72, 0.64);
+      ink = vec3(0.10, 0.09, 0.08);
+      vec2 puv = vec2(fract(v_uv.x), fract(v_uv.y));
+      // Ruled lines, the look of a printed card. Stroke words at this size turned into confetti.
+      float row = abs(fract(puv.y * 6.0) - 0.45);
+      float inked = (1.0 - smoothstep(0.04, 0.12, row)) * smoothstep(0.08, 0.16, puv.x) * (1.0 - smoothstep(0.78, 0.90, puv.x));
+      hand = inked;
+      tick = 0.0;
+    } else {
+      paper = vec3(0.55, 0.54, 0.50);
+      ink = vec3(0.82, 0.80, 0.74);
+      tick = (1.0 - smoothstep(0.015, 0.05, abs(fract(uv.x * 8.0) - 0.5))) * (1.0 - smoothstep(0.28, 0.42, abs(uv.y)));
+      hand = 1.0 - smoothstep(0.008, 0.025, abs(uv.x));
+    }
+    float mark = max(tick, hand);
+    if (kind < 5.5) faceInk = mark;
+    if (kind < 4.5) {
+      float rim = smoothstep(0.42, 0.46, d) * (1.0 - smoothstep(0.49, 0.50, d));
+      float face = 1.0 - smoothstep(0.48, 0.50, d);
+      vec3 dial = mix(paper, ink, mark);
+      dial = mix(dial, vec3(0.72, 0.70, 0.64), rim);
+      albedo = mix(vec3(0.02), dial, face);
+    } else {
+      albedo = mix(paper, ink, mark);
+    }
     rough = 0.40;
   }
   else if (mat == 13) { albedo = vec3(0.008, 0.008, 0.009); rough = 0.72; }
@@ -256,17 +310,18 @@ void main() {
     float unit = floor(v_uv.y);
     vec2 uv = vec2(fract(v_uv.x), fract(v_uv.y));
     bool onScreen = uv.x > 0.06 && uv.x < 0.72 && uv.y > 0.18 && uv.y < 0.84;
-    lamp = unit < 0.5 ? vec3(0.25, 0.95, 0.40) : vec3(1.0, 0.28, 0.06);
+    // Distinct racks: audio is a knob row, then amber COM, the CDI is the atlas slot, amber NAV, red transponder, amber ADF.
+    lamp = vec3(1.00, 0.42, 0.05);
     // Seven-segment faces, one pattern per unit: comm 121.50, nav 118.10, transponder 1200.
-    int seq = unit < 0.5 ? 12150 : (unit < 1.5 ? 11810 : 1200);
+    int seq = unit < 0.5 ? 11810 : unit < 1.5 ? 12280 : unit < 2.5 ? 11595 : unit < 3.5 ? 11595 : unit < 4.5 ? 12485 : 12150;
     int place = 10000;
     float digits = 0.0;
     for (int i = 0; i < 5; i++) {
       int d = (seq / place) - (seq / place / 10) * 10;
       place /= 10;
-      if (unit >= 1.5 && i == 0) continue;
+      if (((unit > 1.5 && unit < 2.5) || unit > 4.5) && i == 0) continue;
       int g = d == 1 ? 6 : d == 2 ? 91 : d == 3 ? 79 : d == 4 ? 102 : d == 5 ? 109 : d == 6 ? 125 : d == 7 ? 7 : d == 8 ? 127 : d == 9 ? 111 : 63;
-      vec2 p = (uv - vec2(0.16 + float(i) * 0.11, 0.52)) * vec2(10.0, -3.4);
+      vec2 p = (uv - vec2(0.14 + float(i) * 0.13, 0.50)) * vec2(7.2, -2.5);
       float col = 2.0;
       if ((g & 1) != 0) col = min(col, sdSeg(p, vec2(-0.26, 0.40), vec2(0.26, 0.40)));
       if ((g & 2) != 0) col = min(col, sdSeg(p, vec2(0.26, 0.02), vec2(0.26, 0.40)));
@@ -276,33 +331,50 @@ void main() {
       if ((g & 32) != 0) col = min(col, sdSeg(p, vec2(-0.26, 0.02), vec2(-0.26, 0.40)));
       if ((g & 64) != 0) col = min(col, sdSeg(p, vec2(-0.26, 0.0), vec2(0.26, 0.0)));
       digits = max(digits, 1.0 - smoothstep(0.06, 0.14, col));
-      if (i == 2 && unit < 1.5) {
+      if (i == 2) {
         float dotd = length(p - vec2(0.55, -0.55));
         digits = max(digits, 1.0 - smoothstep(0.08, 0.16, dotd));
       }
     }
     float knob = 0.0;
-    knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.40))));
-    knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.68))));
-    albedo = onScreen ? mix(vec3(0.004, 0.005, 0.006), lamp, digits) : vec3(0.015, 0.015, 0.016);
+    if (unit < 0.5) {
+      for (int i = 0; i < 6; i++) knob = max(knob, 1.0 - smoothstep(0.035, 0.06, length(uv - vec2(0.14 + float(i) * 0.13, 0.28))));
+    } else {
+      knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.40))));
+      knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.68))));
+    }
+    bool show = onScreen;
+    albedo = vec3(0.004, 0.003, 0.002);
     albedo = mix(albedo, vec3(0.03, 0.03, 0.032), knob);
-    rough = onScreen ? 0.22 : 0.5;
-    glow = onScreen ? digits : 0.0;
+    rough = 0.35;
+    glow = show ? digits : 0.0;
   } else {
     // Instrument panel: flat medium-dark grey. The glareshield is a different, darker material.
     float c = crinkle(su * 28.0);
     float micro = vnoise(su * 120.0 + 2.0);
     // Posts and the header sit above the panel (z < -0.15). They are the dark frame, not the panel's grey.
     bool post = c172 && v_body.z < -0.15 && v_body.x > 0.70;
-    vec3 paint = c172 ? (post ? vec3(0.010, 0.010, 0.011) : vec3(0.055, 0.056, 0.058)) : vec3(u_cabin.z);
+    vec3 paint = c172 ? (post ? vec3(0.012, 0.012, 0.013) : vec3(0.050, 0.050, 0.052)) : vec3(u_cabin.z);
     albedo = paint * (0.94 + 0.06 * c) * (0.97 + 0.04 * micro);
+    if (c172 && !post) {
+      // Engraved captions above the rocker row. Short strokes, a little lighter than the paint.
+      float cap = 0.0;
+      vec2 a = (v_body.yz - vec2(-0.330, 0.168)) * vec2(70.0, 160.0);
+      vec2 b = (v_body.yz - vec2(-0.230, 0.168)) * vec2(70.0, 160.0);
+      vec2 e = (v_body.yz - vec2(-0.130, 0.168)) * vec2(70.0, 160.0);
+      if (abs(a.x) < 1.1 && abs(a.y) < 1.1) cap = max(cap, 1.0 - smoothstep(0.05, 0.14, word(a * 0.5 + 0.5, 0, 1, 2)));
+      if (abs(b.x) < 1.1 && abs(b.y) < 1.1) cap = max(cap, 1.0 - smoothstep(0.05, 0.14, word(b * 0.5 + 0.5, 3, 4, 5)));
+      if (abs(e.x) < 1.1 && abs(e.y) < 1.1) cap = max(cap, 1.0 - smoothstep(0.05, 0.14, word(e * 0.5 + 0.5, 1, 6, 7)));
+      albedo += vec3(0.040, 0.038, 0.034) * cap;
+    }
     albedo *= 1.0 - 0.15 * wear;
-    rough = c172 ? 0.90 : mix(0.84, 0.48, wear);
+    rough = c172 ? 0.46 : mix(0.84, 0.48, wear);
+    if (c172 && !post) metal = 0.10;
   }
   if (mat == 12) {
     // Worn edges: where the normal changes quickly in screen space the coating is gone and the metal is bright.
     float edge = smoothstep(0.010, 0.16, length(fwidth(nGeo)));
-    albedo = mix(albedo, vec3(0.64, 0.62, 0.56), edge * 0.80);
+    albedo = mix(albedo, vec3(0.18, 0.18, 0.17), edge * 0.25);
     rough = mix(rough, 0.20, edge);
     metal = mix(metal, 1.0, edge * 0.35);
   }
@@ -311,7 +383,7 @@ void main() {
   // Finer across the glareshield's width than along its depth: the shelf is seen nearly edge-on,
   // and an isotropic frequency turns into horizontal streaks.
   float h = crinkle(su * vec2(34.0, 96.0)) * 0.55 + crinkle(su * vec2(120.0, 280.0));
-  float amp = mat == 11 ? 0.55 : mat == 5 ? 0.85 : mat == 0 ? 0.70 : 0.0;
+  float amp = mat == 11 ? 0.55 : mat == 5 ? 0.85 : mat == 0 ? 0.12 : 0.0;
   vec3 bumped = nGeo - (dFdx(h) * dFdx(v_pos) + dFdy(h) * dFdy(v_pos)) * amp;
   if (amp > 0.0 && length(bumped) > 1e-4) n = normalize(bumped);
   float ao = clamp(1.0 - length(fwidth(n)) * 5.0, 0.55, 1.0);
@@ -320,26 +392,23 @@ void main() {
   float bezel = 0.0;
   if (mat == 0 || mat == 2) {
     vec2 yz = v_body.yz;
-    float ring = abs(length(yz - vec2(-0.097, -0.092)) - 0.046);
-    ring = min(ring, abs(length(yz - vec2( 0.000, -0.092)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2( 0.097, -0.092)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2(-0.097,  0.005)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2( 0.000,  0.005)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2( 0.097,  0.005)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2(-0.190,  0.005)) - 0.039));
+    float ring = abs(length(yz - vec2(-0.347, -0.092)) - 0.046);
+    ring = min(ring, abs(length(yz - vec2(-0.250, -0.092)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.153, -0.092)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.347,  0.005)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.250,  0.005)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.153,  0.005)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.400,  0.090)) - 0.039));
     bezel = smoothstep(0.012, 0.0, ring);
   }
   ao *= mix(1.0, 0.46, foot) * mix(1.0, 0.38, bezel);
   if (c172 && (mat == 0 || mat == 2 || mat == 15)) {
-    // The coaming throws a shadow down the panel: darkest under the lip, easing toward the bottom.
-    float coaming = smoothstep(0.08, -0.15, v_body.z);
-    coaming *= coaming;
-    // Corners of the panel, and the gap around the radio stack.
+    // Corners of the panel, and the gap around the radio stack. The glareshield's shadow is applied to the paint below.
     float corner = smoothstep(0.18, 0.48, abs(v_body.y)) * smoothstep(0.10, -0.08, v_body.z);
-    float dy = max(max(0.20 - v_body.y, v_body.y - 0.36), 0.0);
-    float dzs = max(max(-0.10 - v_body.z, v_body.z - 0.09), 0.0);
+    float dy = max(max(0.155 - v_body.y, v_body.y - 0.33), 0.0);
+    float dzs = max(max(-0.135 - v_body.z, v_body.z - 0.155), 0.0);
     float stack = 1.0 - smoothstep(0.0, 0.016, abs(length(vec2(dy, dzs)) - 0.006));
-    ao *= mix(1.0, 0.48, coaming) * mix(1.0, 0.62, corner) * mix(1.0, 0.55, stack);
+    ao *= mix(1.0, 0.72, corner) * mix(1.0, 0.62, stack);
   }
   // The fill is sky through the glazing. The Sun is a separate beam, and only where the glazing lets it through.
   vec2 vis = terrainShadow(v_pos);
@@ -365,9 +434,8 @@ void main() {
   vec3 sun = sunE.rgb * win * vis.x * cloudShadow(v_pos, sunDir.xyz);
   vec3 sunB = normalize(transpose(mat3(u_model)) * sunDir.xyz);
   // The three windscreen posts, as capsules. They cut the sun, not the sky fill.
-  float postD = segRay(v_body, sunB, vec3(0.86, -0.50, -0.16), vec3(0.74, -0.16, -0.62));
-  postD = min(postD, segRay(v_body, sunB, vec3(0.86, 0.50, -0.16), vec3(0.74, 0.16, -0.62)));
-  postD = min(postD, segRay(v_body, sunB, vec3(0.84, 0.0, -0.18), vec3(0.74, 0.0, -0.60)));
+  float postD = segRay(v_body, sunB, vec3(0.585, -0.72, -0.168), vec3(0.78, -0.70, -0.50));
+  postD = min(postD, segRay(v_body, sunB, vec3(0.585, 0.72, -0.168), vec3(0.78, 0.70, -0.50)));
   float framed = smoothstep(0.006, 0.028, postD);
   sun *= framed;
   vec3 bn = normalize(transpose(mat3(u_model)) * n);
@@ -380,18 +448,42 @@ void main() {
   if (mat != 2) L += albedo / M_PI * sunKey * up * 0.05 * exposure();
   if (nl > 0.0 && up > 0.2 && mat != 2 && mat != 12) L += pbrLight(s, n, V, sunDir.xyz, sun * 0.08) * exposure();
   // Satin screws face the pilot, so the upward-only key misses them. A tight specular off the sun.
-  if (mat == 12 && nl > 0.0) L += pbrLight(s, n, V, sunDir.xyz, sun * 0.55) * exposure();
+  if (mat == 12 && nl > 0.0) L += pbrLight(s, n, V, sunDir.xyz, sun * 0.06) * exposure();
   if (c172 && mat == 5 && v_body.z < -0.40) L *= mix(0.62, 1.0, smoothstep(0.75, 0.28, v_body.x));
+  // The pilot's door is in shadow in the photo. The fill otherwise lights that wall brighter than the panel.
+  if (c172 && mat == 5 && abs(v_body.y) > 0.05 && v_body.z > -0.40) L *= 0.16;
   if (c172 && mat == 4) {
-    float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
-    float radial = length(vec2(v_body.y - sideY, v_body.z - u_yoke.y));
-    if (!(radial < 0.014 && v_body.x > u_yoke.x - 0.096)) {
-      float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 2.0);
-      L += vec3(0.62, 0.64, 0.66) * rim * 0.28 * exposure();
-    }
+    // Chrome is a dark shaft with a glint on the silhouette. A broad rim painted the tube white.
+    L *= 0.08;
+    float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.5);
+    L += vec3(0.78, 0.80, 0.84) * rim * 0.20 * exposure();
+  }
+  // Satin on the near-black panel, and a bright edge on each bezel. The faces and the lit displays stay the contrast.
+  if (c172 && mat == 0) {
+    float spec = pow(max(dot(n, normalize(V + sunDir.xyz)), 0.0), 48.0);
+    L += vec3(0.22, 0.21, 0.19) * spec * 0.06 * exposure();
+  }
+  if (c172 && mat == 1) {
+    float glass = pow(1.0 - max(dot(n, V), 0.0), 3.2);
+    L += vec3(0.55, 0.58, 0.62) * glass * 0.10 * exposure();
+  }
+  if (c172 && mat == 2 && v_body.x > 0.50 && v_body.z > -0.16) {
+    // The lip faces the pilot; the root, against the face, is the recess.
+    float root = 1.0 - smoothstep(0.05, 0.55, v_uv.y);
+    L *= mix(1.0, 0.22, root);
+    float crown = pow(clamp(dot(n, V), 0.0, 1.0), 14.0);
+    // Pre-shifted so the dusk white balance lands on a grey rim, not a green one.
+    L += vec3(0.28, 0.30, 0.55) * crown * 0.22;
+  }
+  if (c172 && mat == 17) {
+    float nd = clamp(dot(n, V), 0.0, 1.0);
+    L *= 0.45 + 0.85 * nd;
+    float rim = pow(1.0 - nd, 2.6);
+    L += vec3(0.55, 0.58, 0.85) * rim * 1.15;
   }
   // Lit displays. Added after exposure so they stay readable when the cabin is dark.
-  if (glow > 0.0) L += lamp * glow * mix(1.4, 0.35, clamp(sunDir.y * 2.0, 0.0, 1.0));
+  if (glow > 0.0) L = vec3(0.002) + lamp * glow * 7.0;
+  if (c172 && mat == 7 && v_body.z < -0.10) L += vec3(0.90, 0.04, 0.02) * 1.4;
   // The shelf faces the sky, so the same fill that reads as grey on the panel blows a dark albedo to white.
   // Upward faces are held to charcoal. The lip's normal rolls from up to toward the pilot, so it keeps a
   // highlight on the round and a darker underside: that gradient is the lip, and the analytic AO is the shadow line.
@@ -399,7 +491,28 @@ void main() {
     // Linear in the up-component, so the crinkle normal is not crushed by a saturated step.
     // The underside stays darker; the panel's own occlusion is the shadow under the lip.
     float skyFace = clamp(-bn.z, 0.0, 1.0);
-    L *= mix(0.38, 0.92, skyFace);
+    L *= mix(0.45, 0.70, skyFace);
+    // Matte pad. A small lift on the round nose, not a grey sheen.
+    float fres = pow(1.0 - max(dot(n, V), 0.0), 2.2);
+    L *= mix(1.0, 1.25, fres);
+    float spec = pow(max(dot(n, normalize(V + sunDir.xyz)), 0.0), 24.0);
+    L += vec3(0.55, 0.46, 0.34) * spec * (1.0 - skyFace) * exposure();
+  }
+  if (c172 && mat == 0) {
+    // Brighter under the windscreen, falling to the footwell. A soft band is the glareshield's shadow on the top tenth.
+    float fall = smoothstep(-0.08, 0.30, v_body.z);
+    L *= mix(2.6, 0.14, fall);
+    float band = smoothstep(-0.158, -0.146, v_body.z) * (1.0 - smoothstep(-0.128, -0.108, v_body.z));
+    L *= mix(1.0, 0.42, band);
+  }
+  // Lit dials: cream field, black markings, darker toward the rim. The atlas ink is faceInk.
+  // The white balance that cancels the dusk sky boosts green and cuts blue, so the field is pre-shifted.
+  if (c172 && mat == 1 && v_body.y > 0.14) L = mix(vec3(0.004), vec3(1.0, 0.42, 0.05) * 2.2, faceInk);
+  else if (c172 && mat == 15 && floor(v_uv.y) > 4.5 && floor(v_uv.y) < 5.5) L = mix(vec3(0.33, 0.27, 0.62), vec3(0.05), faceInk);
+  else if (c172 && (mat == 1 || (mat == 15 && floor(v_uv.y) <= 4.0))) {
+    vec3 loc = dialLocal(v_body.yz);
+    float vig = mix(1.0, 0.46, smoothstep(0.12, 0.92, length(loc.xy) / max(loc.z, 1e-3)));
+    L = mix(vec3(0.55, 0.38, 0.40), vec3(0.008), faceInk) * vig;
   }
   o = finish(L, 1.0);
 }`;
@@ -513,7 +626,7 @@ export function packAtlas(items, width = 1024) {
 const c172Built = new Map();
 
 /** The Cessna 172P cockpit. `lod` is "high" (desktop), "medium" (phone) or "low".
- *  The six-pack stays on the centreline (the eye is there; panel-layout.js). Panel and glareshield albedos are
+ *  The six-pack sits in front of the left seat (panel-layout.js, camera.js C172_SEAT). Panel and glareshield albedos are
  *  dark greys; the sunlight does the warming. */
 export function c172Cockpit(lod = "high") {
   const key = lod === "low" || lod === "medium" ? lod : "high";
@@ -535,7 +648,8 @@ export function c172Cockpit(lod = "high") {
   const rw = (y, z) => [xw(z) - 0.001, y, z];
   const nuv = (x, y) => [(nav.x + x * nav.size) / S[0], (nav.y + y * nav.size) / S[1]];
   // The CDI sits in the middle of the stack. The audio, GPS and transponder faces are drawn with it (c172-interior.js).
-  g.quad(rw(rad.y0 + 0.006, -0.008), rw(rad.y1 - 0.006, -0.008), rw(rad.y1 - 0.006, 0.048), rw(rad.y0 + 0.006, 0.048), n, 1, [nuv(0, 0), nuv(1, 0), nuv(1, 1), nuv(0, 1)]);
+  const slot = (rad.z1 - rad.z0) / 6, za = rad.z0 + 2 * slot + 0.003, zb = rad.z0 + 3 * slot - 0.003;
+  g.quad(rw(rad.y0 + 0.006, za), rw(rad.y1 - 0.006, za), rw(rad.y1 - 0.006, zb), rw(rad.y0 + 0.006, zb), n, 1, [nuv(0, 0), nuv(1, 0), nuv(1, 1), nuv(0, 1)]);
   const def = { id: "c172", lod: key, atlas, cells: ids.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [0.72, 0.64, 0.58], cabin: [0.35, 0.3, 0.125, 1], sets: [NAV_FACE] };
   c172Built.set(key, def);
   return def;

@@ -110,11 +110,21 @@ vec4 aerialRel(vec3 v) {
 }
 vec4 aerial(vec3 p) { return aerialRel(p - eyeT.xyz); }
 float eclipseOpen(vec3 p);
+vec3 duskHaze(vec3 exposed, vec4 a) {
+  // With the Sun below the horizon the ground is a dark grey-blue band, not sunlit earth.
+  float dusk = smoothstep(0.01, -0.045, sunDir.y) * (1.0 - smoothstep(-0.12, -0.22, sunDir.y));
+  float ly = min(dot(exposed, vec3(0.2126, 0.7152, 0.0722)), 0.12);
+  // Capped and blue-heavy: the dusk white balance cuts blue, and an uncapped horizon clips back to orange.
+  exposed = mix(exposed, vec3(0.35, 0.42, 0.95) * ly, dusk);
+  float hl = min(dot(a.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.05);
+  vec3 haze = mix(a.rgb, vec3(0.30, 0.36, 0.85) * hl, dusk);
+  return exposed * a.a + haze;
+}
 vec3 applyAerial(vec3 exposed, vec3 p) {
   vec4 a = aerial(p);
   // Daylight path is the line above, unchanged. In an eclipse the air along a ray into the
   // umbra scatters twilight, not the sunlit table, so the haze darkens toward the shadow.
-  if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
+  if (eclGeom.w < 0.5) return duskHaze(exposed, a);
   // Sample the surface, not mid-ray: a ray that ends in sunlight has its midpoint still in the
   // shadow column, and darkening that killed the sunlit ring. Umbra air keeps a quarter of the
   // table so the shadowed distance still has form.
@@ -125,7 +135,7 @@ vec3 applyAerial(vec3 exposed, vec3 p) {
 /** The same for a position relative to the eye (camera-relative passes: the continental world, layers/globe.js). */
 vec3 applyAerialRel(vec3 exposed, vec3 v) {
   vec4 a = aerialRel(v);
-  if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
+  if (eclGeom.w < 0.5) return duskHaze(exposed, a);
   float o = eclipseOpen(eyeT.xyz + v);
   float sh = 1.0 - smoothstep(0.0, 0.04, o);
   return exposed * a.a + a.rgb * mix(1.0, 0.25, sh);

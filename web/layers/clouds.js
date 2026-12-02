@@ -176,6 +176,10 @@ void main() {
   float depth = wsum > 1e-4 ? depthW / wsum : 30000.0;
   vec4 air = aerial(eyeT.xyz + dir * min(depth, atmo.z * 0.999));
   vec3 col = (L * exposure()) * air.a + air.rgb * (1.0 - T);
+  // Civil twilight: the cumulus dissolves into the haze instead of sitting on the sky as hard puffs.
+  float dusk = smoothstep(0.02, -0.045, sunDir.y) * (1.0 - smoothstep(-0.12, -0.22, sunDir.y));
+  T = mix(T, 1.0, dusk * 0.96);
+  col *= 1.0 - dusk * 0.96;
   o_col = vec4(min(col, vec3(60000.0)), T);
   o_depth = vec4(depth, wsum > 1e-4 ? 1.0 : 0.0, 0.0, 1.0);
 }`;
@@ -318,6 +322,7 @@ void main() {
   if (eclGeom.w > 0.5) single *= eclipseBeam(eclipseOpen(v_pos));
   vec4 a = aerial(v_pos);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
+  alpha *= 1.0 - smoothstep(0.02, -0.045, sunDir.y) * 0.96;
 #ifdef LDR
   // Premultiplied for the blend (ONE, ONE_MINUS_SRC_ALPHA): the display transform of the cloud's own radiance, times alpha.
   o = finish(c / max(alpha, 1e-3), alpha); o.rgb *= alpha;
@@ -382,6 +387,7 @@ void main() {
   if (eclGeom.w > 0.5) single *= eclipseBeam(eclipseOpen(deckP));
   vec4 a = aerialRel(v_rel);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
+  alpha *= 1.0 - smoothstep(0.02, -0.045, sunDir.y) * 0.96;
 #ifdef LDR
   o = finish(c / max(alpha, 1e-3), alpha); o.rgb *= alpha;
 #else
