@@ -19,16 +19,6 @@ vec2 sunVisibility(vec3 p) {
 /** Diffuse luminance (cd/m2, not yet exposed) of a surface of the given albedo and normal n at p. */
 vec3 surfaceLight(vec3 albedo, vec3 n, vec3 p, float skyVis) {
   vec3 L = albedo / M_PI * irradiance(n, p, sunVisibility(p), skyVis);
-  // From high up the region's photograph is a bright tile inside the globe's twilight umbra.
-  // Far pixels in the deep shadow take the same horizon-ring fill the globe uses, so the tile
-  // does not sit in the oval as a hole. Close ground (the cockpit's view) is unchanged.
-  if (eclGeom.w > 0.5) {
-    float o = eclipseOpen(p);
-    float u = smoothstep(0.92, 1.0, 1.0 - o);
-    float far = smoothstep(6.0, 30.0, length(fwidth(p)));
-    vec3 fill = umbraE.rgb * UMBRA_SURFACE * 0.16 / M_PI;
-    L = mix(L, fill, u * far);
-  }
   return L;
 }
 /**

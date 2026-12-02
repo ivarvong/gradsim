@@ -786,6 +786,11 @@ function capture() {
   for (const cv of [sceneCanvas, instCanvas, canvas]) c2.drawImage(cv, 0, 0, out.width, out.height);
   return out.toDataURL("image/png");
 }
+/** The scene canvas alone, for review frames. No instruments, no HUD text. */
+function sceneCapture() {
+  const was = sceneOn; sceneOn = true; renderer.snap(); paint(); sceneOn = was;
+  return sceneCanvas.toDataURL("image/png");
+}
 
 // One frame queued at a time. A paused flight draws the frame that shows the pause, then stops, so a screenshot is
 // not waiting on a software renderer that never goes idle. Looking around, or the gyro, keeps the frames coming.
@@ -955,7 +960,7 @@ export async function bootFlight(scene) {
       /** The Tape autopilot: toggle it, and read what it is doing. */
       autopilot: () => toggleAutopilot(), ap: () => ({ loaded: autopilot !== null, on: ap.on, calls: ap.calls, micros: ap.micros, heading: ap.heading, stick: ap.stick }),
       sr71: () => sr71?.state() ?? null,
-      core, input, capture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
+      core, input, capture, sceneCapture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
       /** The nav radio: its state, and mode/step/obs/directTo. */
       radio,
       /** Aim the view: setView(mode) and a look yaw (right positive) and pitch, degrees, for checks. */

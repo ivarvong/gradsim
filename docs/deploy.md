@@ -12,8 +12,8 @@ is about the hosted build. For a generic static host, `docs/serving.md` has the 
 
 - `entrypoint: './worker/index.js'`. The build copies it with `worker/mcp.js`, `web/scene.js`, `web/sky.js` and
   `web/vendor/ephem-core.js`, and rewrites those imports so the bundle is five modules and no bundler.
-- `assets.runWorkerFirst: ['/t', '/mcp', '/code/*']`: the Worker runs before the asset lookup for those paths. The
-  `*` matches nested paths. Every other asset request is answered by the assets layer without running Worker code.
+- `assets.runWorkerFirst: ['/t', '/mcp', '/code/*', '/gibs/*']`: the Worker runs before the asset lookup for those paths. The
+  `*` matches nested paths. `/gibs/<date>/<z>/<y>/<x>.jpg` is the dated MODIS Terra tile, fetched from GIBS and kept in the Workers Cache. Every other asset request is answered by the assets layer without running Worker code.
   A `/code/<name>.<12 hex>.js` (or `.wasm`) request the selected version does not have is answered from the unhashed
   copy of that file, `cache-control: no-store`. Any other request that matches no asset is a bare 404.
 - `assets.notFoundHandling: 'none'`: a missing file is a real 404, never `index.html`. The tile loader treats a 404 as

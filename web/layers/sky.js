@@ -127,8 +127,20 @@ void main() {
   // The umbral sky replaces the daylight table only past 97 percent coverage (gfx/eclipse.js). The discs and the
   // corona are added after this, so a diamond ring is not mixed back into the twilight.
   float uW = smoothstep(0.97, 1.0, u_eclCover);
-  vec3 umbraCol = umbraSkyRad(asin(clamp(toLocal(ray).y, -1.0, 1.0))) * ex;
-  if (eclGeom.w > 0.5) {
+  float elSky = asin(clamp(toLocal(ray).y, -1.0, 1.0));
+  vec3 umbraCol = umbraSkyRad(elSky) * ex;
+  // Above about 60 kft the eye is over most of the Rayleigh atmosphere. The daylight table is
+  // black in the umbra (the Sun's illuminance at the eye is zero), so the limb is drawn from
+  // the grazing air mass: space above it, a thin blue line on it. The orange totality colours
+  // are only the last fraction of a degree of that limb, and only where the line of sight is
+  // still inside the shadow.
+  if (atmo.x > 18000.0 && eclGeom.w > 0.5) {
+    // Space, and a white-cyan limb fading to deep blue. The orange 360° ring is a ground-level
+    // totality sky; from this height it would paint the limb orange.
+    // The exposure cap is set by the horizon core. 52.5 puts the line back where it sat
+    // before that core was brightened so a narrower band could still carry the lux.
+    c = rayleighLimb(atmo.x, elSky) * ex * mix(1.0, 52.5, uW);
+  } else if (eclGeom.w > 0.5) {
     // The umbra is a volume. A point along the ray says whether this direction looks into it,
     // so the sky darkens toward the shadow even when the eye itself is still in daylight.
     float along = mix(8000.0, 35000.0, smoothstep(-0.05, 0.35, toLocal(ray).y));
@@ -227,12 +239,11 @@ void main() {
     vec3 sUp = cross(sAxis, sunDir.xyz);
     vec3 sq = ray - sunDir.xyz * dot(ray, sunDir.xyz);
     float sang = atan(dot(sq, sUp), dot(sq, sAxis));
-    // In flight the Moon is drawn at 3x so its phase reads (render.js MOON_SCALE). The corona's light is
-    // spread over many radii, so that same factor still leaves it a dot at a 60 degree view. Stretched
-    // from the true limb, the streamers clear the posts and read above the horizon ring. The observer
-    // (u_obs.x > 0) keeps the true angular size.
-    float stretch = u_obs.x > 0.0 ? 1.0 : 6.0;
-    float rho = 1.0 + (a / max(sr, 1e-6) - 1.0) / stretch;
+    // True angular size, flight and observer. The ray above is built from the same edge tangents as
+    // the projection (render.js), so a circle in angle is a circle on the screen. Stretching the
+    // radius to make the corona fill a 60 degree view was an aspect error: the Moon is half a degree
+    // across and the corona a few solar radii, a small disc, not a windscreen-sized glow.
+    float rho = a / max(sr, 1e-6);
     bool hid = behindMoon(ray, moonTrue);
     // The Moon occults the sky. During a solar eclipse its near side is the night side, so the disc is black.
     if (u_obs.x <= 0.0 && hid) c = vec3(0.0);
@@ -243,18 +254,24 @@ void main() {
       // blue-black, that peak clipped and bloomed into a disc, so a knee leaves it the brightest part
       // without smearing the streamers and the prominences.
       float raw = meanL * 1e-6 * coronaProfile(max(rho, 1.001), sang) * coronaFade(rho);
+      // At a 60° windscreen the physical fall past two solar radii is under the
+      // sky. Lift only that outer part, and only in flight: the observer's narrow
+      // field already resolves the unscaled profile.
+      if (u_obs.x <= 0.0) raw *= mix(1.0, 16.0, smoothstep(1.15, 3.2, rho));
       // Knee so the inner corona stays the brightest part without clipping into a white disc
       // that bloom would smear over the streamers and the prominences.
       float y = 100.0 * raw / (raw + 400.0);
       // Pearly, and not the air's reddening: keep the transmittance's luminance, replace its hue.
       float tL = dot(T, vec3(0.2126, 0.7152, 0.0722));
-      c += vec3(0.93, 0.98, 1.05) * tL * y * ex;
+      // 52.5 undoes the tighter umbral exposure cap (eclipse.js), so the disc stays as bright
+      // as it was when the cap was set by a dimmer horizon. Totality only.
+      c += vec3(0.93, 0.98, 1.05) * tL * y * ex * mix(1.0, 52.5, uW);
     }
     // Chromosphere: a few thousand kilometres, broken into beads, only where the Moon does not cover it.
     if (rho > 1.0 && rho < 1.0032 && !hid && dot(ray, sunDir.xyz) > 0.0) {
       float bead = smoothstep(0.28, 0.62, circleNoise(sang, 64.0, 3.0));
       float I = 2400.0 * exp(-(rho - 1.0) / 0.0008) * bead;
-      c += vec3(1.7, 0.26, 0.40) * I * T * ex;
+      c += vec3(1.7, 0.26, 0.40) * I * T * ex * mix(1.0, 52.5, uW);
     }
     float ph = prominenceH(sang);
     if (ph > 0.004 && rho > 1.0 && rho < 1.0 + ph && !hid && dot(ray, sunDir.xyz) > 0.0) {
@@ -262,7 +279,7 @@ void main() {
       // reads pink where it clears the Moon and the inner corona's knee.
       float u = clamp((rho - 1.0) / ph, 0.0, 1.0);
       float tL = dot(T, vec3(0.2126, 0.7152, 0.0722));
-      c += vec3(1.9, 0.22, 0.38) * tL * 260.0 * exp(-2.2 * u * u) * ex;
+      c += vec3(1.9, 0.22, 0.38) * tL * 260.0 * exp(-2.2 * u * u) * ex * mix(1.0, 52.5, uW);
     }
     // The diamond ring is the last photosphere, at second and third contact: the gap between the limbs is a
     // sliver. Mid-totality has the Moon well over the Sun (gap negative by more than the limb relief), and the

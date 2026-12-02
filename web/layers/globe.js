@@ -61,7 +61,7 @@ uniform vec4 u_limb;                  // ellipsoid centre relative to the eye (s
 uniform highp sampler2DArray u_pos;   // node vertex positions relative to the node centre (ECEF, m)
 uniform highp sampler2DArray u_hgt;   // terrain tiles, 24-bit heights in RGB
 uniform float u_k;                    // terrestrial refraction (observer mode), 0 in flight
-out vec3 v_rel; out vec3 v_bent; out vec3 v_geo; out float v_morph; out float v_texel;
+out vec3 v_rel; out vec3 v_bent; out vec3 v_geo; out float v_morph; out float v_texel; out vec2 v_uv;
 out vec3 v_nst; out vec3 v_nstp; out vec3 v_cst; out vec3 v_cstp; out vec3 v_ast;
 float decode(vec3 c) { vec3 v = floor(c * 255.0 + 0.5); return (v.r * 65536.0 + v.g * 256.0 + v.b) / ${4.0.toFixed(1)} - 1000.0; }
 float heightAt(vec4 m, vec2 u) {
@@ -85,9 +85,11 @@ void main() {
   float lat = i_g.x - u.y * i_g.z, lon = i_g.y + u.x * i_g.z;
   vec3 up = vec3(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat));
   float h = mix(heightAt(i_h, u0), heightAt(i_hp, u1), k);
+  // Coarse posts from altitude read as terraces. Keep a little relief so coasts still have form.
+  if (u_limb.w > 1000.0) h *= 0.22;
   if (a_grid.z > 0.5) h -= ${SKIRT} * i_g.w;
   vec3 rel = i_c.xyz + u_toScene * (pl + up * h);
-  v_rel = rel; v_geo = vec3(lat, lon, h); v_morph = k;
+  v_rel = rel; v_geo = vec3(lat, lon, h); v_morph = k; v_uv = u;
   v_texel = i_g.w * i_k.w / ${CONTENT}.0;        // metres a texel of the colour this node shows (its own or an ancestor's)
   v_nst = vec3((i_h.yz + u * i_h.w) * ${((POSTS - 1) / POSTS).toFixed(6)} + ${(0.5 / POSTS).toFixed(6)}, i_h.x);
   v_nstp = vec3((i_hp.yz + u * i_hp.w) * ${((POSTS - 1) / POSTS).toFixed(6)} + ${(0.5 / POSTS).toFixed(6)}, i_hp.x);
@@ -109,7 +111,7 @@ void main() {
 
 const FS = `#version 300 es
 precision highp float; precision highp sampler2DArray;
-in vec3 v_rel; in vec3 v_bent; in vec3 v_geo; in float v_morph; in float v_texel;
+in vec3 v_rel; in vec3 v_bent; in vec3 v_geo; in float v_morph; in float v_texel; in vec2 v_uv;
 in vec3 v_nst; in vec3 v_nstp; in vec3 v_cst; in vec3 v_cstp; in vec3 v_ast;
 ${COMMON_GLSL}
 uniform highp sampler2DArray u_nrm; uniform highp sampler2DArray u_col; uniform highp sampler2DArray u_aux;
@@ -124,6 +126,9 @@ uniform vec3 u_skyG[32];              // sky illuminance on level ground at sea 
 uniform float u_debug;                // 1: the water mask alone, white on black (landmarks_conus.py); 2: flat green (holes)
 uniform vec4 u_groundLight;           // the Sun's illuminance above the atmosphere (lux), and the Moon's and glow's sky (rgb)
 uniform vec4 u_limb;                  // ellipsoid centre relative to the eye (scene, m) and radius; 0 below the limb pass
+uniform sampler2D u_hi;               // Blue Marble mosaic (NASA GIBS), web mercator, for the altitude pass
+uniform vec4 u_hiBox;                 // west lon, north mercator, east lon, south mercator
+uniform float u_hiOn;
 out vec4 o;
 // The light on the ground where it is, not at the eye: from 24 km the eye's Sun is nearly the one above the atmosphere
 // and its sky is dark, while ground a few hundred km off sees its own Sun altitude through its own air mass (the
@@ -156,8 +161,34 @@ void main() {
   vec4 nt = mix(texture(u_nrm, v_nst), texture(u_nrm, v_nstp), v_morph);
   vec2 ne = nt.rg * 2.0 - 1.0;
   vec3 n = normalize(east * ne.x + north * ne.y + up * sqrt(max(1.0 - dot(ne, ne), 0.0)));
-  vec4 col = mix(texture(u_col, v_cst), texture(u_col, v_cstp), v_morph);
+  float dist = length(v_rel);
+  float foot = length(vec2(length(dFdx(v_rel)), length(dFdy(v_rel))));
+  // A minified normal map aliases into dark speckle. Fade it to vertical, and from altitude drop it:
+  // a 65-texel map over a kilometre-wide pixel is noise, not relief.
+  float nPix = max(length(dFdx(v_nst.xy)), length(dFdy(v_nst.xy))) * ${POSTS.toFixed(1)};
+  float nKeep = (1.0 - smoothstep(0.6, 2.2, nPix)) * (1.0 - smoothstep(12000.0, 50000.0, dist));
+  n = normalize(mix(up, n, nKeep));
+  // Mip by the pixel's footprint. From the high limb pass the colour's four levels still leave a texel
+  // or two a pixel at the limb, which reads as speckle, so those samples are a wide average of the
+  // coarsest level: soft geographic patches, not the imagery's grain. The relief goes too.
+  float screenLod = log2(max(foot / max(v_texel, 1.0), 1.0));
+  float lod = clamp(screenLod, 0.0, 3.0);
+  // From altitude a fine tile meets a coarser neighbour on a hard curve. Fade the outer edge to the
+  // parent, which is what that neighbour shows, so the boundary is continuous instead of a seam.
+  float edge = u_limb.w > 1000.0 ? smoothstep(0.0, 0.10, min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y))) : 1.0;
+  // v_texel is the mesh posting, far finer than the colour tile, so a lod from it blurs a whole lake
+  // into one mip texel. The colour coordinate's own derivatives are the right lod, and the parent
+  // mix is the coarse tile the view is trying to leave behind.
+  vec4 col = u_limb.w > 1000.0 ? texture(u_col, v_cst) : mix(textureLod(u_col, v_cst, lod), textureLod(u_col, v_cstp, lod), mix(1.0, v_morph, edge));
   vec3 colour = col.rgb;
+  // Level 4 is about 5 km a texel. From 75,000 ft that is a block. The mosaic is Blue Marble at
+  // about 1 km (NASA GIBS), in the same sRGB the calibration below linearises.
+  if (u_hiOn > 0.5 && u_limb.w > 1000.0) {
+    float merc = 0.5 - log((1.0 + sin(lat)) / max(1.0 - sin(lat), 1e-4)) / 12.566371;
+    float hu = (lon - u_hiBox.x) / (u_hiBox.z - u_hiBox.x);
+    float hv = (u_hiBox.w - merc) / (u_hiBox.w - u_hiBox.y);
+    if (hu > 0.0 && hu < 1.0 && hv > 0.0 && hv < 1.0) colour = textureLod(u_hi, vec2(hu, hv), 0.0).rgb;
+  }
   vec4 aux = texture(u_aux, v_ast);
   float water = smoothstep(0.35, 0.65, col.a);       // the colour tile's alpha: the water mask (bake/conus.py)
   if (u_debug > 1.5) { o = vec4(0.0, 0.4, 0.0, 1.0); return; }                          // ?globe=coverage (holes_conus.py)
@@ -165,38 +196,82 @@ void main() {
   // Blue Marble's linear colour to albedo: 2 c / (1 + c) (bake/conus.py bmng_albedo, CHOSEN calibration), and near a
   // region the low-frequency match to its photo (bake/conus.py seam_correction), fading out over u_seamMatch.w.
   vec3 albedo = 2.0 * colour / (1.0 + colour) * u_albedo.x;
+  // Blue Marble tiles are sRGB. The calibration 2c/(1+c) (bake/conus.py bmng_albedo) is on the
+  // linear colour. On the encoded bytes it lifts mid greens and turns lake water teal.
+  if (u_limb.w > 1000.0) {
+    vec3 lo = colour / 12.92;
+    vec3 hi = pow(max((colour + 0.055) / 1.055, vec3(0.0)), vec3(2.4));
+    vec3 lin = mix(lo, hi, step(vec3(0.04045), colour));
+    albedo = 2.0 * lin / (1.0 + lin) * u_albedo.x;
+  }
   if (u_seamMatch.w > 0.0) {
     float dn = max(max(u_seam.x - lat, lat - u_seam.z), 0.0) * 6371000.0, de = max(max(u_seam.y - lon, lon - u_seam.w), 0.0) * 6371000.0 * cos(lat);
     albedo *= mix(vec3(1.0), u_seamMatch.rgb, 1.0 - smoothstep(0.0, u_seamMatch.w, length(vec2(dn, de))));
   }
-  // Where the satellite colour is magnified (a texel over several pixels: low over the continent, or any view of the
-  // published 650 m colour from closer than about 30 km), its blur reads as fog: fields and woods at a third and a ninth
-  // of a texel from the shared detail noise, anchored to the ground (ILLUSTRATIVE: not data; CHOSEN amplitudes), fading
-  // in from 2 to 8 pixels a texel; a little relief in the normal from the same noise (ILLUSTRATIVE).
-  float foot = length(vec2(length(dFdx(v_rel)), length(dFdy(v_rel))));
-  float mag = smoothstep(2.0, 8.0, v_texel / max(foot, 1e-3)) * (1.0 - water);
+  // Where the satellite colour is magnified (a texel over several pixels), its blur reads as fog: soft
+  // patches from the detail noise, anchored to the ground (ILLUSTRATIVE). The wavelength is kept to a few
+  // pixels and the sample takes that footprint's mip: from altitude the base level is a few metres a texel
+  // and aliases to a tiled speckle. Amplitudes CHOSEN, fading in from 2 to 8 pixels a colour texel.
+  vec2 q = vec2(lon * cos(lat), lat) * 6371000.0;
+  vec2 qdx = dFdx(q), qdy = dFdy(q);
+  // Gone once a pixel covers more than a few tens of metres: the octaves are then finer than the land.
+  float mag = smoothstep(2.0, 8.0, v_texel / max(foot, 1e-3)) * (1.0 - water) * (1.0 - smoothstep(4000.0, 20000.0, dist));
   if (mag > 0.0) {
-    vec2 q = vec2(lon * cos(lat), lat) * 6371000.0;
-    float s1 = v_texel * 0.33, s2 = v_texel * 0.11;
-    vec4 d1 = texture(u_detail, q / s1 + 0.37), d2 = texture(u_detail, q / s2 + 0.71);
-    albedo *= 1.0 + mag * ((d1.r - 0.5) * 0.45 + (d2.g - 0.5) * 0.3);
-    vec2 g = vec2(d1.b - 0.5, d1.a - 0.5) * 0.25 * mag;
+    float s1 = max(v_texel * 0.33, foot * 3.0), s2 = max(v_texel * 0.11, foot * 6.0);
+    vec4 d1 = textureGrad(u_detail, q / s1 + 0.37, qdx / s1, qdy / s1);
+    vec4 d2 = textureGrad(u_detail, q / s2 + 0.71, qdx / s2, qdy / s2);
+    albedo *= 1.0 + mag * ((d1.r - 0.5) * 0.22 + (d2.g - 0.5) * 0.12);
+    vec2 g = vec2(d1.b - 0.5, d1.a - 0.5) * 0.10 * mag;
     n = normalize(n + east * g.x + north * g.y);
   }
+  if (u_limb.w > 1000.0) {
+    float Y = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    float farC = smoothstep(25000.0, 280000.0, dist);
+    // A light pull toward grey takes the yellow out of the far haze. Snow, forest and water stay apart.
+    if (eclGeom.w > 0.5) albedo = mix(albedo, vec3(Y), mix(0.12, 0.22, farC));
+    // Dark navy where the pixel itself is blue. The level-4 water mask is a block at this scale.
+    float blue = albedo.b - max(albedo.r, albedo.g);
+    albedo = mix(albedo, vec3(0.012, 0.028, 0.050), smoothstep(0.006, 0.045, blue));
+  }
   vec3 p = eyeT.xyz + v_rel;
-  float shadow = nt.b;
+  // The horizon-shadow channel is the normal map's blue, and that map has no mips. From altitude a
+  // pixel covers many of its texels and the channel aliases to dark speckle. Hills don't read there.
+  float shadow = u_limb.w > 1000.0 ? 1.0 : nt.b;
   float muS = dot(up, sunDir.xyz), cs = cloudShadow(p, sunDir.xyz);
+  // On the ellipsoid, not the tile's chord. A coarse tile is a flat facet, and the shadow cone
+  // cuts each facet in a straight line, so the umbra came out a polygon. Lat/lon reconstructs
+  // the same ground point on every tile.
+  vec3 pE = p;
+  if (u_limb.w > 1000.0) {
+    vec3 nE = vec3(cos(v_geo.x) * cos(v_geo.y), cos(v_geo.x) * sin(v_geo.y), sin(v_geo.x));
+    pE = eyeT.xyz + u_limb.xyz + u_toScene * (nE * 6371000.0);
+  }
   // The Moon's parallax (gfx/eclipse.js). Outside an eclipse eclipseOpen is 1 and this is the uneclipsed beam, as before.
-  float eOpen = eclipseOpen(p);
-  vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * eclipseShown(eOpen);
+  float eOpen = eclipseOpen(pE);
+  float shownSun = eclipseShown(eOpen);
+  float amb = eclGeom.w > 0.5 ? 1.0 - smoothstep(0.0, 0.55, eOpen) : 0.0;
+  vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * shownSun;
   vec3 skyG = groundSky(muS);
-  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb * UMBRA_SURFACE, smoothstep(0.90, 1.0, 1.0 - eOpen));
+  if (u_limb.w > 1000.0 && eclGeom.w > 0.5) {
+    // The hole is the sun's falloff and nothing else. A daylight fill here, under an exposure
+    // set for the lit ground, is why the core read as a darker green instead of black.
+    float fall = eclipseFalloff(pE);
+    shownSun = fall * eclipseShown(1.0) * 0.50;
+    sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * shownSun;
+    amb = 1.0 - fall;
+    skyG *= fall;
+  } else if (eclGeom.w > 0.5) {
+    // Ground level, as before the altitude grade: the umbral sky fills the deep shadow.
+    skyG = mix(skyG * eOpen, umbraE.rgb * UMBRA_SURFACE, smoothstep(0.90, 1.0, 1.0 - eOpen));
+  }
   vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
   vec3 E = sunG * max(dot(n, sunDir.xyz), 0.0) * shadow * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0)
          + skyG * (0.5 + 0.5 * nUp) + down * (0.5 - 0.5 * nUp);
   vec3 L = albedo / M_PI * E;
-  if (water > 0.0) {
+  // From orbit the water mask is a few texels wide and the procedural water replaces the
+  // satellite blue with flat blobs. Blue Marble already carries the lake colour.
+  if (water > 0.0 && u_limb.w < 1000.0) {
     vec3 V = normalize(-v_rel);
     float c = clamp(dot(up, V), 0.0, 1.0);
     float Fr = 0.02 + 0.98 * pow(1.0 - c, 5.0);
@@ -223,16 +298,40 @@ void main() {
     float rad = code >= 255.0 ? u_night.w : u_night.z * (exp(aux.r * 255.0 / 254.0 * log(1.0 + u_night.w / u_night.z)) - 1.0);
     L += vec3(1.0, 0.72, 0.45) * rad * u_night.x * atmo.w * (1.0 - water);
   }
-  vec3 shown = applyAerialRel(L * exposure(), v_rel);
-  // From altitude the air column eats the umbral ground, and the tone curve then crushes what remains.
-  // Put the horizon-ring fill back on the deep umbra so the shadow is twilight, not a black cutout.
-  if (eclGeom.w > 0.5 && glow < 0.5) {
-    float u = smoothstep(0.92, 1.0, 1.0 - eOpen);
-    vec3 fill = umbraE.rgb * UMBRA_SURFACE * 0.16 / M_PI * exposure();
-    shown = mix(shown, fill, u * 0.75);
+  vec3 shown;
+  if (u_limb.w > 1000.0) {
+    vec4 a = aerialRel(v_rel);
+    float open = eclGeom.w > 0.5 ? 1.0 - amb : 1.0;
+    float path = max(dist, 0.0);
+    float air = 1.0 - exp(-path / 140000.0);
+    // Zero transmittance in the core. Flooring it was the green hole. Outside, the table's
+    // transmittance can be near zero (the eye is in the umbra), so the lit ground keeps a floor.
+    float trans = mix(0.0, max(a.a, 0.70), open);
+    // eclipseShown divides by the exposure, so this grade is the lit ground's display scale
+    // and the core (open 0, fall 0) stays black. 0.40 puts sunlit snow near the middle of
+    // the tone curve. Daylight is not graded.
+    float grade = eclGeom.w > 0.5 ? mix(1.0, 0.40, open) : 1.0;
+    shown = L * exposure() * trans * mix(1.0, 0.98, air) * grade;
+    // A thin veil on the longest paths only. A heavier one turned the far sunlit rim into a grey smear.
+    vec3 haze = vec3(0.70, 0.76, 0.82) * (0.015 + 0.05 * smoothstep(360000.0, 900000.0, path));
+    shown = mix(shown, haze, eclGeom.w > 0.5 ? clamp(air * open * 0.04, 0.0, 0.045) : 0.0);
+  } else {
+    shown = applyAerialRel(L * exposure(), v_rel);
+    // Ground level, as before the altitude grade. The horizon-ring fill keeps the deep
+    // umbra from reading as a cutout when this pass is the cockpit's far ground.
+    if (eclGeom.w > 0.5 && glow < 0.5) {
+      float u = smoothstep(0.92, 1.0, 1.0 - eOpen);
+      vec3 fill = umbraE.rgb * UMBRA_SURFACE * 0.16 / M_PI * exposure();
+      shown = mix(shown, fill, u * 0.75);
+    }
   }
   if (glow > 0.001) {
-    vec3 gcol = eclGeom.w > 0.5 ? umbraSkyRad(0.0) * exposure() : skyLookup(normalize(v_bent));
+    vec3 gcol;
+    if (atmo.x > 18000.0) {
+      float el = asin(clamp(toLocal(normalize(v_bent)).y, -1.0, 1.0));
+      gcol = rayleighLimb(atmo.x, el) * exposure() * (eclGeom.w > 0.5 ? 52.5 : 1.0);
+    } else if (eclGeom.w > 0.5) gcol = umbraSkyRad(0.0) * exposure();
+    else gcol = skyLookup(normalize(v_bent));
     shown = mix(shown, gcol, glow);
   }
   o = finish(shown, 1.0);
@@ -350,7 +449,7 @@ export function globeLayer(ctx) {
   let impl = null, failed = null;
   const layer = {
     id: "globe", label: "Continental base (terrain, colour, water, night lights)",
-    source: "NOAA NCEI ETOPO 2022; NASA Blue Marble: Next Generation (2004); NASA GIBS: VIIRS Black Marble, MODIS/SRTM water mask",
+    source: "NOAA NCEI ETOPO 2022; NASA Blue Marble: Next Generation (2004); NASA GIBS MODIS Terra Corrected Reflectance True Color for the flight date, the mosaic used from altitude; NASA GIBS: VIIRS Black Marble, MODIS/SRTM water mask",
     prepare(f) { impl?.prepare(f); },
     draw(f, vp) { impl?.draw(f, vp ?? f.vpRelNear); },
     heightRange: (lat, lon) => impl?.heightRange(lat, lon) ?? null,
@@ -377,6 +476,80 @@ function build(ctx, man) {
   const byteCache = createByteCache(T().cpuMB * 1048576);
   const data = createConus({ manifest: man, base: ctx.conusBase, tiles: ctx.tiles, fetchBytes: ctx.fetchBytes, decode, cache: byteCache });
   const prog = program(gl, VS, FS), U = prog.uniforms;
+  const hiTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, hiTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([40, 48, 36]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  // About 1 km a pixel over a 26 degree box, fetched once per region. Unit 8 is the land-cover
+  // sampler; this pass does not read it, and the terrain pass rebinds it. Only bound while the
+  // mosaic is on, which is the altitude pass, where that terrain is not drawn.
+  const hires = { on: 0, box: new Float32Array(4), key: "", busy: false, failed: "" };
+  function requestHires(lat, lon) {
+    const key = Math.round(lat / 2) + ":" + Math.round(lon / 2);
+    if (hires.busy || hires.key === key || hires.failed === key) return;
+    hires.busy = true;
+    // MODIS Terra corrected reflectance for the flight's day: the real snow and the real clouds.
+    // Blue Marble ignores a date and is one summer composite. The box is wide enough to reach
+    // the horizon (about 13 degrees from this eye); z=8 of that span is over the tile cap and
+    // past the texture size. z=7 is about a kilometre a pixel. Local pages fetch GIBS (CORS *).
+    // Production fetches the same tiles through /gibs, which the Worker caches.
+    const Z = 7, n = 2 ** Z, span = 13;
+    const west = lon - span, east = lon + span, south = Math.max(-55, lat - span), north = Math.min(72, lat + span);
+    const x0 = Math.max(0, Math.floor((west + 180) / 360 * n));
+    const x1 = Math.min(n, Math.ceil((east + 180) / 360 * n));
+    const yOf = (la) => { const s = Math.sin(la * Math.PI / 180); return (1 - Math.log((1 + s) / (1 - s)) / (2 * Math.PI)) / 2 * n; };
+    const yNorth = Math.max(0, Math.floor(yOf(north)));
+    const ySouth = Math.min(n, Math.ceil(yOf(south)));
+    const tw = x1 - x0, th = ySouth - yNorth;
+    if (tw < 1 || th < 1 || tw * th > 140) { hires.busy = false; hires.failed = key; return; }
+    const day = (new URLSearchParams(location.search).get("t") || "").slice(0, 10);
+    const dated = /^\d{4}-\d{2}-\d{2}$/.test(day);
+    const local = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+    const canvas = document.createElement("canvas");
+    canvas.width = tw * 256; canvas.height = th * 256;
+    const g2 = canvas.getContext("2d");
+    const jobs = [];
+    for (let y = yNorth; y < ySouth; y++) for (let x = x0; x < x1; x++) jobs.push([x, y]);
+    const load = ([x, y]) => new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => { g2.drawImage(img, (x - x0) * 256, (y - yNorth) * 256); resolve(true); };
+      img.onerror = () => resolve(false);
+      const tile = Z + "/" + y + "/" + x;
+      img.src = dated
+        ? (local
+          ? "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/" + day + "/GoogleMapsCompatible_Level9/" + tile + ".jpg"
+          : "/gibs/" + day + "/" + tile + ".jpg")
+        : "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_NextGeneration/default/GoogleMapsCompatible_Level8/" + tile + ".jpeg";
+    });
+    (async () => {
+      let ok = 0;
+      try {
+        for (let i = 0; i < jobs.length; i += 8) ok += (await Promise.all(jobs.slice(i, i + 8).map(load))).filter(Boolean).length;
+        if (ok > jobs.length * 0.6) {
+          gl.bindTexture(gl.TEXTURE_2D, hiTex);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, canvas);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          gl.bindTexture(gl.TEXTURE_2D, null);
+          const RAD = Math.PI / 180;
+          hires.box[0] = (x0 / n * 360 - 180) * RAD;
+          hires.box[1] = yNorth / n;
+          hires.box[2] = (x1 / n * 360 - 180) * RAD;
+          hires.box[3] = ySouth / n;
+          hires.on = 1;
+          hires.key = key;
+        } else hires.failed = key;
+      } catch (err) { hires.failed = key; console.warn("modis mosaic: " + err); }
+      hires.busy = false;
+    })();
+  }
   const nprog = program(gl, NORMAL_VS, NORMAL_FS);
   const t0 = GLOBE_TIERS.high;
   // Pools are sized for the tier the page starts on; a tier change keeps them (they are bounds, not targets).
@@ -412,6 +585,9 @@ function build(ctx, man) {
     return data.depth("color/" + b) > data.depth("color/" + a) ? b : a;
   };
   const colorLayer = () => "color/" + (data.depth("color/" + month()) >= 0 ? month() : Object.keys(man.layers.color.months)[0]);
+  // From altitude a node may draw on an ancestor's colour, so the mesh refines to the level the
+  // colour actually exists at (April stops at level 4) instead of waiting for a tile that fills the quota.
+  let colorFromAncestor = false;
   const resident = (layer, z, x, y) => {
     const arr = layer === "terrain" ? hgtArr : layer === "night" ? auxArr : colArr;
     // Touched when asked about: a tile the view is waiting on (a sibling set filling, a root) is not reclaimed by the
@@ -423,7 +599,12 @@ function build(ctx, man) {
   const layerIn = (layer, z, x, y) => {
     if (resident(layer, z, x, y)) return true;
     const e = data.entry(layer, z, x, y);
-    return e === null;
+    if (e === null) return true;
+    if (colorFromAncestor && layer.startsWith("color/")) {
+      for (let zz = z - 1, xx = x >> 1, yy = y >> 1; zz >= 0; zz--, xx >>= 1, yy >>= 1)
+        if (resident(layer, zz, xx, yy)) return true;
+    }
+    return false;
   };
   const bnds = new Map();
   const boundOf = (z, x, y) => {
@@ -478,12 +659,20 @@ function build(ctx, man) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
   const shadowed = new Map();   // terrain layer -> sun key it was shaded for
-  let colourQuota = Infinity, nightNeeded = true;
+  let colourQuota = Infinity, nightNeeded = true, aloftKeep = null;
   const uploader = (layer, z, x, y) => (bmp) => {
     const arr = layer === "terrain" ? hgtArr : layer === "night" ? auxArr : colArr;
     // In a region's frame the base gives back its own oldest colour layer before it takes another beyond its quota.
     if (arr === colArr && colArr.pool.count("color/") >= colourQuota) {
-      const old = colArr.oldest("color/");
+      let old = null;
+      if (aloftKeep) {
+        // The keep set is the colour the view draws. A tile outside it must not take a slot, or the
+        // twelve layers fill with tiles the camera never sees and the ground stays a two-tile blur.
+        const id = layer + ":" + key(z, x, y);
+        if (!aloftKeep.has(id)) { bmp.close?.(); return false; }
+        for (const k of colArr.pool.keys()) if (k.startsWith("color/") && !aloftKeep.has(k)) { old = k; break; }
+      }
+      if (old === null) old = colArr.oldest("color/");
       if (old === null) { bmp.close?.(); return false; }
       colArr.pool.release(old);
     }
@@ -541,6 +730,7 @@ function build(ctx, man) {
     const e = toEcef(f.eye64 ?? f.eye);
     const eye = [fi.origin[0] + e[0], fi.origin[1] + e[1], fi.origin[2] + e[2]];
     limbEye = eye; limbR = Math.hypot(fi.origin[0], fi.origin[1], fi.origin[2]);
+    if (f.geo && Math.hypot(eye[0], eye[1], eye[2]) - limbR > 8000) requestHires(f.geo.lat, f.geo.lon);
     const axes = { right: toEcef(f.right), up: toEcef(f.up), fwd: toEcef(f.fwd) };
     // Velocity, for streaming ahead of the flight path (world/lod.js select at predicted eyes).
     const now = performance.now() / 1000;
@@ -573,24 +763,70 @@ function build(ctx, man) {
     nightNeeded = (f.light?.lightsOn ?? 1) > 0;
     const kinds = nightNeeded ? ["terrain", cl, "night"] : ["terrain", cl];
     const planes = frustumPlanes(axes, f.tan);
+    const aloft = region && Math.hypot(eye[0], eye[1], eye[2]) - limbR > 5000;
+    colorFromAncestor = aloft;
     // The node cap is a bound, not a target: a selection larger than it (a telephoto at the horizon) is made again with
     // coarser texels until it fits, so nothing is ever left out (a hole).
     let tau = tier.tau, sel = null;
     for (let k = 0; k < 6; k++) { sel = select({ eye, planes, K, tau, maxLevel: maxLevel(), bound: boundOf, ready }); if (sel.draw.length <= Math.min(MAXN, tier.nodes)) break; tau *= 1.6; }
     stats.tau = tau;
-    // Requests: the roots always (levels 0-2, which the page should never be without), then what the view wants,
-    // then what it will want: the selection for the eye 4 and 15 s ahead along its velocity, at lower priority.
-    // In a region's frame the arrays hold the ring round the region, so only level 0 — except from altitude,
-    // where that ring is the whole view and level 0's 5.6° edges are a staircase. The same 44-node pool then
-    // takes the finer tiles the view asks for.
-    const aloft = region && Math.hypot(eye[0], eye[1], eye[2]) - limbR > 5000;
-    for (let z = 0; z <= (aloft ? 3 : region ? 0 : 1); z++) for (let y = 0; y < 2 ** z; y++) for (let x = 0; x < 2 ** (z + 1); x++)
+    // Colour the view actually draws. April stops at level 4, so each drawn node keeps that ancestor.
+    aloftKeep = null;
+    if (aloft) {
+      const keep = new Set();
+      for (let x = 0; x < 2; x++) keep.add(cl + ":0/" + x + "/0");
+      const ranked = [];
+      const cd = data.depth(cl);
+      for (const nd of sel.draw) {
+        const z = Math.min(nd.z, cd), d = nd.z - z, x = nd.x >> d, y = nd.y >> d;
+        ranked.push({ z, x, y, dist: nd.distance, id: cl + ":" + key(z, x, y) });
+      }
+      ranked.sort((a, b) => a.dist - b.dist);
+      const seen = new Set();
+      for (const w of ranked) {
+        if (keep.size >= colourQuota) break;
+        if (seen.has(w.id)) continue;
+        seen.add(w.id);
+        keep.add(w.id);
+        want(cl, w.z, w.x, w.y, 1e13);
+      }
+      // The frame's edges fall outside the drawn nodes' own tiles. Their level-4 neighbours, while the
+      // quota has room, so the limb is not the two-tile hemisphere.
+      const held = [...keep];
+      for (const id of held) {
+        const m = /:4\/(\d+)\/(\d+)$/.exec(id);
+        if (!m) continue;
+        const x = +m[1], y = +m[2];
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (keep.size >= colourQuota) break;
+          const id2 = cl + ":4/" + (x + dx) + "/" + (y + dy);
+          if (keep.has(id2) || !data.entry(cl, 4, x + dx, y + dy)) continue;
+          keep.add(id2);
+          want(cl, 4, x + dx, y + dy, 1e13);
+        }
+      }
+      aloftKeep = keep;
+      // Coarse colour left over from the first frames would sit in the quota forever. The draw does not
+      // depend on it (a node samples an ancestor), so letting it go cannot change the keep set.
+      for (const k of colArr.pool.keys()) if (k.startsWith("color/") && !keep.has(k)) colArr.pool.release(k);
+    }
+    // Requests: the level-0 fallback first, then what the view wants, then what it will want along its
+    // velocity. In a region's frame the colour quota is twelve layers. Requesting every tile down to
+    // level 3 from altitude (a few hundred of them) at top priority fills that quota with tiles the view
+    // never draws, and the ground stays the two-tile blur with no coast. The fallback is level 0 only;
+    // the selection below spends the quota on the tiles that cover the screen.
+    for (let z = 0; z <= (region ? 0 : 1); z++) for (let y = 0; y < 2 ** z; y++) for (let x = 0; x < 2 ** (z + 1); x++)
       for (const L of kinds) want(L, z, x, y, 1e12 - z);
     let wanted = 0;
     for (const w of sel.want.slice(0, aloft ? 40 : region ? 8 : 96)) {
       const pr = 1e6 + Math.min(w.need, 1e5) * 10 - w.z;
       let asked = false;
-      for (const L of kinds) asked = want(L, w.z, w.x, w.y, pr) || asked;
+      for (const L of kinds) {
+        // Colour outside the keep set is refused by the uploader. Asking for it anyway fills the
+        // in-flight slots and the keep tiles never arrive.
+        if (aloftKeep && L === cl && !aloftKeep.has(L + ":" + key(w.z, w.x, w.y))) continue;
+        asked = want(L, w.z, w.x, w.y, pr) || asked;
+      }
       if (asked) wanted++;
     }
     let predicted = 0;
@@ -691,6 +927,13 @@ function build(ctx, man) {
       const cz = -(m[2] * v[0] + m[5] * v[1] + m[8] * v[2]);
       gl.uniform4f(U.u_limb, cx, cy, cz, limbR + 400);
     } else gl.uniform4f(U.u_limb, 0, 0, 0, 0);
+    gl.uniform1f(U.u_hiOn, hires.on);
+    gl.uniform4fv(U.u_hiBox, hires.box);
+    if (hires.on > 0) {
+      gl.activeTexture(gl.TEXTURE0 + 8);
+      gl.bindTexture(gl.TEXTURE_2D, hiTex);
+      gl.uniform1i(U.u_hi, 8);
+    }
     gl.uniform1f(U.u_k, f.refraction ?? 0);
     gl.uniform1f(U.u_debug, ctx.debug === "water" ? 1 : ctx.debug === "coverage" ? 2 : 0);
     gl.uniform4f(U.u_hole, ...hole); gl.uniform4f(U.u_hole2, ...hole2);
@@ -723,8 +966,8 @@ function build(ctx, man) {
     geoid: (lat, lon) => (man.geoid ? geoidHeight(man.geoid, lat, lon) : 0),
     /** The region's photo's half of the seam match: [r, g, b, band (m)] (layers/terrain.js), or null. */
     seamInside: () => (seamNow ? [...seamNow.match_rgb.map((v) => 1 / Math.sqrt(v)), seamNow.band_km * 1000] : null),
-    settled: () => count > 0 && stats.wanted === 0 && scheduler.idle(),
-    inspect: () => ({ ...stats, nodesCap: T().nodes, resident: { positions: posArr.pool.resident(), terrain: hgtArr.pool.resident(), color: colArr.pool.resident(), night: auxArr.pool.resident() },
+    settled: () => count > 0 && stats.wanted === 0 && scheduler.idle() && !hires.busy,
+    inspect: () => ({ ...stats, hires: hires.on, hiresKey: hires.key, nodesCap: T().nodes, resident: { positions: posArr.pool.resident(), terrain: hgtArr.pool.resident(), color: colArr.pool.resident(), night: auxArr.pool.resident() },
       gpuBytes: memory(), cpuCache: { bytes: byteCache.bytes(), max: byteCache.max(), packs: byteCache.count() }, month: colorLayer(), depth: { terrain: data.depth("terrain"), color: data.depth(colorLayer()), aux: data.depth("night") },
       scheduler: scheduler.stats() }),
   };

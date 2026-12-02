@@ -119,16 +119,29 @@ vec3 applyAerial(vec3 exposed, vec3 p) {
   // shadow column, and darkening that killed the sunlit ring. Umbra air keeps a quarter of the
   // table so the shadowed distance still has form.
   float o = eclipseOpen(p);
-  float sh = 1.0 - smoothstep(0.0, 0.04, o);
-  return exposed * a.a + a.rgb * mix(1.0, 0.25, sh);
+  // Below 8 km this is the ground-level aerial, as before the altitude grade. The cockpit
+  // totality view uses it. Above that the shadowed ground stays dark: a transmittance floor
+  // and a strong in-scatter lit the umbra back up to a yellow-green photograph.
+  if (atmo.x < 8000.0) {
+    float shLow = 1.0 - smoothstep(0.0, 0.04, o);
+    return exposed * a.a + a.rgb * mix(1.0, 0.25, shLow);
+  }
+  float sh = 1.0 - smoothstep(0.0, 0.25, o);
+  float trans = mix(a.a, a.a * 0.30, sh);
+  return exposed * trans + a.rgb * mix(1.0, 0.05, sh);
 }
 /** The same for a position relative to the eye (camera-relative passes: the continental world, layers/globe.js). */
 vec3 applyAerialRel(vec3 exposed, vec3 v) {
   vec4 a = aerialRel(v);
   if (eclGeom.w < 0.5) return exposed * a.a + a.rgb;
   float o = eclipseOpen(eyeT.xyz + v);
-  float sh = 1.0 - smoothstep(0.0, 0.04, o);
-  return exposed * a.a + a.rgb * mix(1.0, 0.25, sh);
+  if (atmo.x < 8000.0) {
+    float shLow = 1.0 - smoothstep(0.0, 0.04, o);
+    return exposed * a.a + a.rgb * mix(1.0, 0.25, shLow);
+  }
+  float sh = 1.0 - smoothstep(0.0, 0.25, o);
+  float trans = mix(a.a, a.a * 0.30, sh);
+  return exposed * trans + a.rgb * mix(1.0, 0.05, sh);
 }
 
 // The detail texture with C2 interpolation between texels (Quilez, "improved texture interpolation"): bilinear's
@@ -143,10 +156,47 @@ vec4 smoothTexel(vec2 q) {
 // 23, 7.3 and 2.9 km (ratios not commensurate, so the field does not visibly repeat), thresholded softly so that
 // the chosen coverage of the sky is cloud (cloud.z holds the threshold, render.js). The volume (clouds.js) carves its shapes
 // inside these columns; the shadows below use the same field, so they fall where the clouds are.
-float cloudCoverageAt(vec2 xz, float lod) {
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float valueNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i), b = hash21(i + vec2(1.0, 0.0)), c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// foot is the pixel's footprint in metres (distance times radians per pixel). Each octave is
+// band-limited to that footprint and faded once the pixel is coarser than its features, so a
+// far deck is a soft field and not the finest octave aliased to a grid. At foot 0 this is the
+// three texture octaves exactly, which is what coverageThreshold quantiles.
+float cloudCoverageAt(vec2 xz, float foot) {
   vec2 q = xz + cloudWind.xy;
-  float n = ${COVERAGE_OCTAVES.map(([w, s, o]) => `${w.toFixed(2)} * textureLod(u_detail, q / ${s.toFixed(1)} + ${o.toFixed(2)}, lod).${o > 0.5 ? "g" : "r"}`).join(" + ")};
-  return smoothstep(cloud.z - 0.06, cloud.z + 0.10, n);
+  float n = 0.0, wsum = 0.0;
+  ${COVERAGE_OCTAVES.map(([w, s, o]) => {
+    const ch = o > 0.5 ? "g" : "r";
+    return `{
+    float feature = ${s.toFixed(1)} * 0.22;
+    float keep = 1.0 - smoothstep(feature * 0.45, feature * 1.6, foot);
+    if (keep > 0.02) {
+      vec2 uv = q / ${s.toFixed(1)} + ${o.toFixed(2)};
+      float texel = ${s.toFixed(1)} / 256.0;
+      float lod = clamp(log2(max(foot / texel, 1.0)), 0.0, 8.0);
+      float tex = textureLod(u_detail, uv, lod).${ch};
+      // Past a couple of texels a pixel, the mip is not trusted: a value noise
+      // at least four pixels across cannot alias into a grid.
+      float wave = max(feature, foot * 4.0);
+      float analytic = valueNoise(q / wave + ${o.toFixed(2)});
+      float far = smoothstep(texel * 1.5, texel * 5.0, foot);
+      n += ${w.toFixed(2)} * keep * mix(tex, analytic, far);
+      wsum += ${w.toFixed(2)} * keep;
+    }
+  }`;
+  }).join("\n  ")}
+  n = n / max(wsum, 1e-3);
+  float edge = 0.06 + min(foot / 9000.0, 0.10);
+  return smoothstep(cloud.z - edge, cloud.z + 0.10 + edge, n);
 }
 float cloudCoverage(vec2 xz) { return cloudCoverageAt(xz, 0.0); }
 /** Cloud density (0 to 1) of the layer above a horizontal position, for the reflections and the low tier's sheet. */
@@ -162,9 +212,20 @@ float cloudShadow(vec3 p, vec3 L) {
   float h = altitudeOf(p), mid = cloud.x + 0.35 * (cloud.y - cloud.x);
   if (h > mid) return 1.0;
   vec2 at = p.xz + L.xz / L.y * (mid - h);
-  float c = cloudCoverage(at);
+  // misc.y is radians a pixel. The footprint (and, through it, the distance) band-limits the
+  // coverage octaves, so a shadow from altitude is a soft field and not a tiled speckle.
+  float dist = length(p - eyeT.xyz);
+  float foot = dist * max(misc.y, 1e-5);
+  float c = cloudCoverageAt(at, foot);
   float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * c * c * (0.4 + 0.6 * c);
-  return mix(exp(-tau / L.y), 1.0 / (1.0 + 0.75 * 0.15 * tau), 0.5);
+  float sh = mix(exp(-tau / L.y), 1.0 / (1.0 + 0.75 * 0.15 * tau), 0.5);
+  // A shadow cast tens of kilometres away is a soft stain; it must not punch a black hole.
+  // From orbit the coverage noise is a camouflage pattern. A broad, faint stain instead.
+  if (dist > 30000.0) {
+    float broad = valueNoise(at / 220000.0);
+    return mix(0.86, 1.0, smoothstep(0.35, 0.75, broad));
+  }
+  return mix(sh, max(sh, 0.55), smoothstep(10000.0, 40000.0, dist));
 }
 ${SHADOW_GLSL}
 ${ECLIPSE_GLSL}

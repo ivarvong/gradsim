@@ -1,7 +1,8 @@
 // The gradsim Worker: the telemetry sink at POST /t (web/telemetry.js), a stateless MCP endpoint at POST /mcp
-// (worker/mcp.js), and the /code/ assets (cloudflare.config.ts: assets.runWorkerFirst). A hashed /code/ name the
-// selected version does not have is answered from the unhashed copy of that file, no-store. Anything else that
-// matches no asset is the same bare 404 the assets layer gives.
+// (worker/mcp.js), the /code/ assets (cloudflare.config.ts: assets.runWorkerFirst), and a cached proxy for the
+// dated MODIS tiles the altitude mosaic asks for. A hashed /code/ name the selected version does not have is
+// answered from the unhashed copy of that file, no-store. Anything else that matches no asset is the same bare
+// 404 the assets layer gives.
 import { handleMcp } from "./mcp.js";
 import { createSky } from "../web/sky.js";
 import { catalogFromWorld, angularSeparation } from "../web/scene.js";
@@ -165,10 +166,42 @@ async function codeAsset(request, env) {
   return withCache(fallback, "no-store");
 }
 
+// Dated MODIS Terra true colour. The page asks for /gibs/<YYYY-MM-DD>/<z>/<y>/<x>.jpg and this
+// fetches that one GIBS tile, then keeps it in the Workers Cache. Not KV, not D1.
+const GIBS_TILE = /^\/gibs\/(\d{4}-\d{2}-\d{2})\/([0-9])\/(\d+)\/(\d+)\.jpg$/;
+
+async function gibsTile(request) {
+  if (request.method !== "GET" && request.method !== "HEAD") return empty(405);
+  const url = new URL(request.url);
+  const m = GIBS_TILE.exec(url.pathname);
+  if (!m) return empty(404);
+  const day = m[1], z = Number(m[2]), y = Number(m[3]), x = Number(m[4]);
+  const n = 2 ** z;
+  if (z > 9 || y >= n || x >= n) return empty(404);
+  const key = new Request(url.origin + url.pathname, { method: "GET" });
+  const cache = globalThis.caches?.default;
+  if (cache) {
+    const hit = await cache.match(key);
+    if (hit) return hit;
+  }
+  const upstream = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/"
+    + day + "/GoogleMapsCompatible_Level9/" + z + "/" + y + "/" + x + ".jpg";
+  const res = await fetch(upstream);
+  if (!res.ok) return new Response(null, { status: res.status, headers: { "cache-control": "no-store" } });
+  const headers = new Headers();
+  headers.set("content-type", "image/jpeg");
+  headers.set("cache-control", "public, max-age=86400");
+  headers.set("access-control-allow-origin", "*");
+  const out = new Response(res.body, { status: 200, headers });
+  if (cache) { try { await cache.put(key, out.clone()); } catch { /* still serve the tile */ } }
+  return out;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/t") return sink(request, env);
+    if (url.pathname.startsWith("/gibs/")) return gibsTile(request);
     if (url.pathname === "/mcp") {
       try { return await handleMcp(request, await bake(env, request)); }
       catch (err) { return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: String(err?.message ?? err) } }), { status: 500, headers: { "content-type": "application/json", "cache-control": "no-store" } }); }

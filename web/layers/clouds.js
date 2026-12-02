@@ -79,7 +79,8 @@ float density(vec3 p, bool erode, bool fine, float fp) {
   vec2 warp = (sn.gb - 0.5) * 700.0 * (0.3 + 0.7 * hf);
   // A cumulus is narrower at its flat base than a little above it (its sides curve in to the base, CHOSEN: the column's
   // coverage reduced to 55 % at the base, full by a quarter of the layer), so its edges are not vertical walls.
-  float cov = cloudCoverageAt(p.xz + warp, clamp(log2(max(fp / 700.0, 1.0)), 0.0, 5.0)) * mix(0.55, 1.0, smoothstep(0.0, 0.25, hf));
+  // 12 m, not 700: the finest plan octave is about 11 m a texel, and a coarser threshold aliases it.
+  float cov = cloudCoverageAt(p.xz + warp, fp) * mix(0.55, 1.0, smoothstep(0.0, 0.25, hf));
   if (cov < 0.01) return 0.0;
   float w = sn.g * 0.625 + sn.b * 0.25 + sn.a * 0.125;
   float shape = remap(sn.r, w - 1.0, 1.0, 0.0, 1.0);
@@ -292,7 +293,10 @@ float hg(float c, float g) { return (1.0 - g * g) / (4.0 * M_PI * pow(1.0 + g * 
 // A pixel that straddles the penumbra samples one side of a steep beam and clips to a white spark.
 float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
 void main() {
-  float cov = cloudCoverageAt(v_pos.xz, clamp(log2(max(length(fwidth(v_pos.xz)) / 700.0, 1.0)), 0.0, 5.0)) * (1.0 - smoothstep(0.7, 1.0, v_edge));
+  // Band-limit each coverage octave by the pixel's footprint, which grows with distance,
+  // so a far sheet is a soft field rather than the 11 m octave aliased to a grid.
+  float foot = max(length(fwidth(v_pos.xz)), length(eyeT.xyz - v_pos) * max(misc.y, 1e-5));
+  float cov = cloudCoverageAt(v_pos.xz, foot) * (1.0 - smoothstep(0.7, 1.0, v_edge));
   if (cov < 0.004) discard;
   vec3 toEye = eyeT.xyz - v_pos; float d = length(toEye); vec3 V = toEye / d;
   float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * cov * cov * (0.4 + 0.6 * cov);
@@ -356,7 +360,24 @@ float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dF
 void main() {
   vec2 xz = eyeT.xz + v_rel.xz;
   float fade = smoothstep(40000.0, 55000.0, v_d);
-  float cov = cloudCoverageAt(xz, clamp(log2(max(length(fwidth(xz)) / 700.0, 1.0)), 0.0, 5.0)) * fade;
+  // From orbit the coverage field is a camouflage pattern. A few broad white decks instead,
+  // on the same radial shade as the ground, with the Earth showing through.
+  if (atmo.x > 18000.0) {
+    float fall = eclGeom.w > 0.5 ? eclipseFalloff(eyeT.xyz + v_rel) : 1.0;
+    float n = valueNoise(xz / 240000.0);
+    // The veil is a white sheet. In the umbra it covered the black hole, so it fades with the sun.
+    float veil = smoothstep(0.58, 0.88, n) * 0.18 * fade * smoothstep(0.05, 0.45, fall);
+    if (veil < 0.02) discard;
+    vec3 wool = vec3(0.94, 0.95, 0.97) * mix(0.30, 1.0, fall) * veil;
+#ifdef LDR
+    o = finish(wool / max(veil, 1e-3), veil); o.rgb *= veil;
+#else
+    o = finish(wool, veil);
+#endif
+    return;
+  }
+  float foot = max(length(fwidth(xz)), v_d * max(misc.y, 1e-5));
+  float cov = cloudCoverageAt(xz, foot) * fade;
   if (cov < 0.004) discard;
   float d = length(v_rel); vec3 V = -v_rel / d;
   vec3 up = normalize(vec3(v_rel.x, v_rel.y + 6371000.0 + atmo.x, v_rel.z));
@@ -566,6 +587,9 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     drawFar(f, vp) { if (this.on) drawDeck(f, vp); },
     draw(f) {
       drawDeck(f, f.vpRelNear);
+      // The near sheet's coverage noise, seen from orbit, is a camouflage pattern over the ground.
+      // The deck above is the cloud field from here.
+      if ((f.eyeMsl ?? 0) > 18000) return;
       if (mode === "volume") {
         const below = f.light && f.eyeMsl < f.cloudBase;
         const composite = composites[below ? 0 : 1];
