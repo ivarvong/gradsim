@@ -16,10 +16,6 @@ import { program } from "../render.js";
 import { COMMON_GLSL } from "../gfx/shading.js";
 import { SPRITE_VS_GLSL, SPRITE_FS_GLSL } from "../gfx/glare.js";
 import { parseStars, starVertices, equatorialToScene, julianDay } from "../gfx/stars.js";
-import { UMBRA_HORIZON_RGB, UMBRA_ZENITH_RGB } from "../gfx/eclipse.js";
-
-const glsl3 = (c) => c.map((x) => x.toFixed(5)).join(", ");
-
 const VS = `#version 300 es
 out vec2 v_uv;
 void main() {
@@ -91,9 +87,6 @@ float prominenceH(float ang) {
   h = max(h, 0.280 * exp(-0.5 * pow(atan(sin(ang - 5.0), cos(ang - 5.0)) / 0.010, 2.0)));
   h = max(h, 0.620 * exp(-0.5 * pow(atan(sin(ang - 5.8), cos(ang - 5.8)) / 0.010, 2.0)));
   return h;
-}
-vec3 umbraSkyRad(float el) {
-  return mix(vec3(${glsl3(UMBRA_ZENITH_RGB)}), vec3(${glsl3(UMBRA_HORIZON_RGB)}), exp(-max(el, 0.0) / ${(6 * Math.PI / 180).toFixed(6)}));
 }
 bool behindMoon(vec3 ray, float mr) {
   if (dot(ray, moonDir.xyz) <= 0.0) return false;
@@ -234,7 +227,12 @@ void main() {
     vec3 sUp = cross(sAxis, sunDir.xyz);
     vec3 sq = ray - sunDir.xyz * dot(ray, sunDir.xyz);
     float sang = atan(dot(sq, sUp), dot(sq, sAxis));
-    float rho = a / max(sr, 1e-6);
+    // In flight the Moon is drawn at 3x so its phase reads (render.js MOON_SCALE). The corona's light is
+    // spread over many radii, so that same factor still leaves it a dot at a 60 degree view. Stretched
+    // from the true limb, the streamers clear the posts and read above the horizon ring. The observer
+    // (u_obs.x > 0) keeps the true angular size.
+    float stretch = u_obs.x > 0.0 ? 1.0 : 6.0;
+    float rho = 1.0 + (a / max(sr, 1e-6) - 1.0) / stretch;
     bool hid = behindMoon(ray, moonTrue);
     // The Moon occults the sky. During a solar eclipse its near side is the night side, so the disc is black.
     if (u_obs.x <= 0.0 && hid) c = vec3(0.0);

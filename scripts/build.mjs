@@ -7,6 +7,8 @@
 //
 // Content hashing (deploy time only; web/ stays the runnable, unhashed source tree): in the copied assets every *.js
 // and *.wasm moves to /code/<same dir>/<name>.<sha256:12>.<ext>, so web/_headers can make /code/* immutable.
+// The same bytes are also written at /code/<same dir>/<name>.<ext>. index.html does not reference that path. The
+// Worker serves it, no-store, when a request for the hashed name misses the selected version's manifest.
 //  1. wasm first: each quoted literal "<path>.wasm" in the JS and index.html (fetch paths, relative to the page at /)
 //     becomes "code/<hashed path>"; every wasm must be referenced at least once.
 //  2. then each JS is hashed on its (rewritten) bytes. Module contents are otherwise untouched: an import map in
@@ -16,7 +18,7 @@
 //  4. checks: every relative import specifier in every module resolves to a known file; no *.js/*.wasm is left outside
 //     /code/; PRELOAD=none|modules|wasm (default none: measured, no win) adds <link rel=modulepreload> for the page's static module graph,
 //     and with wasm also <link rel=preload as=fetch> for sim.wasm and ext/autopilot.wasm.
-import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { loadAndParseConfig } from "@cloudflare/config";
@@ -111,8 +113,12 @@ async function hashCode(dir) {
 
   for (const [p, h] of out) {
     await mkdir(join(dir, dirname(h)), { recursive: true });
-    if (text.has(p)) { await writeFile(join(dir, h), text.get(p)); await rm(join(dir, p)); }
-    else await rename(join(dir, p), join(dir, h));
+    const plain = h.replace(/\.[0-9a-f]{12}\.(js|wasm)$/, ".$1");
+    if (plain === h) throw new Error("hashed path has no hash suffix: " + h);
+    const bytes = text.has(p) ? text.get(p) : await readFile(join(dir, p));
+    await writeFile(join(dir, h), bytes);
+    await writeFile(join(dir, plain), bytes);
+    await rm(join(dir, p));
   }
   await writeFile(join(dir, "index.html"), html);
   const left = (await readdir(dir, { recursive: true })).map((p) => p.split("\\").join("/")).filter((p) => (isJs(p) || isWasm(p)) && !p.startsWith("code/"));
