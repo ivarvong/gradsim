@@ -950,8 +950,11 @@ export async function bootFlight(scene) {
           const here = sky.at(when, scene.lat, scene.lon, ell);
           const sep = Math.hypot(here.sun.azimuth - here.moon.azimuth, here.sun.trueAltitude - here.moon.trueAltitude);
           if (sep < 0.2 && here.sun.trueAltitude > 10) {
-            heading = here.sun.azimuth;
-            view.yaw = 0;
+            // The centre post is fixed on the nose, so a pure head yaw keeps the Sun behind it.
+            // Point the nose 9° off the Sun and look back: the post sits in the other pane and
+            // the true-size corona (half a degree, streamers a couple of degrees) is in clear glass.
+            heading = here.sun.azimuth + 9;
+            view.yaw = -9 * DEG;
             // 24.6° under the Sun: the disc clears the top of the 60° windscreen and the glareshield
             // stays along the bottom. Higher, and the cabin is the ceiling; lower, and the corona leaves.
             view.pitch = here.sun.trueAltitude * DEG - 24.6 * DEG;

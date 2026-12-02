@@ -127,8 +127,18 @@ void main() {
   // The umbral sky replaces the daylight table only past 97 percent coverage (gfx/eclipse.js). The discs and the
   // corona are added after this, so a diamond ring is not mixed back into the twilight.
   float uW = smoothstep(0.97, 1.0, u_eclCover);
-  vec3 umbraCol = umbraSkyRad(asin(clamp(toLocal(ray).y, -1.0, 1.0))) * ex;
-  if (eclGeom.w > 0.5) {
+  float elSky = asin(clamp(toLocal(ray).y, -1.0, 1.0));
+  vec3 umbraCol = umbraSkyRad(elSky) * ex;
+  // Above about 60 kft the eye is over most of the Rayleigh atmosphere. The daylight table is
+  // black in the umbra (the Sun's illuminance at the eye is zero), so the limb is drawn from
+  // the grazing air mass: space above it, a thin blue line on it. The orange totality colours
+  // are only the last fraction of a degree of that limb, and only where the line of sight is
+  // still inside the shadow.
+  if (atmo.x > 18000.0 && eclGeom.w > 0.5) {
+    // Space, and a thin blue limb. The orange 360° ring is a ground-level
+    // totality sky; from this height it would paint the limb orange.
+    c = rayleighLimb(atmo.x, elSky) * ex;
+  } else if (eclGeom.w > 0.5) {
     // The umbra is a volume. A point along the ray says whether this direction looks into it,
     // so the sky darkens toward the shadow even when the eye itself is still in daylight.
     float along = mix(8000.0, 35000.0, smoothstep(-0.05, 0.35, toLocal(ray).y));
@@ -227,12 +237,11 @@ void main() {
     vec3 sUp = cross(sAxis, sunDir.xyz);
     vec3 sq = ray - sunDir.xyz * dot(ray, sunDir.xyz);
     float sang = atan(dot(sq, sUp), dot(sq, sAxis));
-    // In flight the Moon is drawn at 3x so its phase reads (render.js MOON_SCALE). The corona's light is
-    // spread over many radii, so that same factor still leaves it a dot at a 60 degree view. Stretched
-    // from the true limb, the streamers clear the posts and read above the horizon ring. The observer
-    // (u_obs.x > 0) keeps the true angular size.
-    float stretch = u_obs.x > 0.0 ? 1.0 : 6.0;
-    float rho = 1.0 + (a / max(sr, 1e-6) - 1.0) / stretch;
+    // True angular size, flight and observer. The ray above is built from the same edge tangents as
+    // the projection (render.js), so a circle in angle is a circle on the screen. Stretching the
+    // radius to make the corona fill a 60 degree view was an aspect error: the Moon is half a degree
+    // across and the corona a few solar radii, a small disc, not a windscreen-sized glow.
+    float rho = a / max(sr, 1e-6);
     bool hid = behindMoon(ray, moonTrue);
     // The Moon occults the sky. During a solar eclipse its near side is the night side, so the disc is black.
     if (u_obs.x <= 0.0 && hid) c = vec3(0.0);
@@ -243,6 +252,10 @@ void main() {
       // blue-black, that peak clipped and bloomed into a disc, so a knee leaves it the brightest part
       // without smearing the streamers and the prominences.
       float raw = meanL * 1e-6 * coronaProfile(max(rho, 1.001), sang) * coronaFade(rho);
+      // At a 60° windscreen the physical fall past two solar radii is under the
+      // sky. Lift only that outer part, and only in flight: the observer's narrow
+      // field already resolves the unscaled profile.
+      if (u_obs.x <= 0.0) raw *= mix(1.0, 16.0, smoothstep(1.15, 3.2, rho));
       // Knee so the inner corona stays the brightest part without clipping into a white disc
       // that bloom would smear over the streamers and the prominences.
       float y = 100.0 * raw / (raw + 400.0);

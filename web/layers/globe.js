@@ -61,7 +61,7 @@ uniform vec4 u_limb;                  // ellipsoid centre relative to the eye (s
 uniform highp sampler2DArray u_pos;   // node vertex positions relative to the node centre (ECEF, m)
 uniform highp sampler2DArray u_hgt;   // terrain tiles, 24-bit heights in RGB
 uniform float u_k;                    // terrestrial refraction (observer mode), 0 in flight
-out vec3 v_rel; out vec3 v_bent; out vec3 v_geo; out float v_morph; out float v_texel;
+out vec3 v_rel; out vec3 v_bent; out vec3 v_geo; out float v_morph; out float v_texel; out vec2 v_uv;
 out vec3 v_nst; out vec3 v_nstp; out vec3 v_cst; out vec3 v_cstp; out vec3 v_ast;
 float decode(vec3 c) { vec3 v = floor(c * 255.0 + 0.5); return (v.r * 65536.0 + v.g * 256.0 + v.b) / ${4.0.toFixed(1)} - 1000.0; }
 float heightAt(vec4 m, vec2 u) {
@@ -87,7 +87,7 @@ void main() {
   float h = mix(heightAt(i_h, u0), heightAt(i_hp, u1), k);
   if (a_grid.z > 0.5) h -= ${SKIRT} * i_g.w;
   vec3 rel = i_c.xyz + u_toScene * (pl + up * h);
-  v_rel = rel; v_geo = vec3(lat, lon, h); v_morph = k;
+  v_rel = rel; v_geo = vec3(lat, lon, h); v_morph = k; v_uv = u;
   v_texel = i_g.w * i_k.w / ${CONTENT}.0;        // metres a texel of the colour this node shows (its own or an ancestor's)
   v_nst = vec3((i_h.yz + u * i_h.w) * ${((POSTS - 1) / POSTS).toFixed(6)} + ${(0.5 / POSTS).toFixed(6)}, i_h.x);
   v_nstp = vec3((i_hp.yz + u * i_hp.w) * ${((POSTS - 1) / POSTS).toFixed(6)} + ${(0.5 / POSTS).toFixed(6)}, i_hp.x);
@@ -109,7 +109,7 @@ void main() {
 
 const FS = `#version 300 es
 precision highp float; precision highp sampler2DArray;
-in vec3 v_rel; in vec3 v_bent; in vec3 v_geo; in float v_morph; in float v_texel;
+in vec3 v_rel; in vec3 v_bent; in vec3 v_geo; in float v_morph; in float v_texel; in vec2 v_uv;
 in vec3 v_nst; in vec3 v_nstp; in vec3 v_cst; in vec3 v_cstp; in vec3 v_ast;
 ${COMMON_GLSL}
 uniform highp sampler2DArray u_nrm; uniform highp sampler2DArray u_col; uniform highp sampler2DArray u_aux;
@@ -168,15 +168,10 @@ void main() {
   // coarsest level: soft geographic patches, not the imagery's grain. The relief goes too.
   float screenLod = log2(max(foot / max(v_texel, 1.0), 1.0));
   float lod = clamp(screenLod, 0.0, 3.0);
-  vec4 col;
-  if (u_limb.w > 1000.0) {
-    n = up;
-    vec2 gx = vec2(0.16, 0.0), gy = vec2(0.0, 0.16);
-    col = textureLod(u_col, v_cst, 3.0) * 0.36
-        + (textureLod(u_col, vec3(v_cst.xy + gx, v_cst.z), 3.0) + textureLod(u_col, vec3(v_cst.xy - gx, v_cst.z), 3.0)
-         + textureLod(u_col, vec3(v_cst.xy + gy, v_cst.z), 3.0) + textureLod(u_col, vec3(v_cst.xy - gy, v_cst.z), 3.0)) * 0.16;
-    col = mix(col, textureLod(u_col, v_cstp, 3.0), v_morph);
-  } else col = mix(textureLod(u_col, v_cst, lod), textureLod(u_col, v_cstp, lod), v_morph);
+  // From altitude a fine tile meets a coarser neighbour on a hard curve. Fade the outer edge to the
+  // parent, which is what that neighbour shows, so the boundary is continuous instead of a seam.
+  float edge = u_limb.w > 1000.0 ? smoothstep(0.0, 0.10, min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y))) : 1.0;
+  vec4 col = mix(textureLod(u_col, v_cst, lod), textureLod(u_col, v_cstp, lod), mix(1.0, v_morph, edge));
   vec3 colour = col.rgb;
   vec4 aux = texture(u_aux, v_ast);
   float water = smoothstep(0.35, 0.65, col.a);       // the colour tile's alpha: the water mask (bake/conus.py)
@@ -214,7 +209,16 @@ void main() {
   float eOpen = eclipseOpen(p);
   vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * eclipseShown(eOpen);
   vec3 skyG = groundSky(muS);
-  if (eclGeom.w > 0.5) skyG = mix(skyG * eOpen, umbraE.rgb * UMBRA_SURFACE, 1.0 - smoothstep(0.0, PENUMBRA_OPEN, eOpen));
+  if (eclGeom.w > 0.5) {
+    // Surrounding-sky light in the shadow. A few lux sits in the tone curve's toe and
+    // the ground is a flat black oval; this multiple clears the toe so cloud, coast
+    // and land stay distinct, and is still about a thousandth of daylight. The Sun's
+    // own ramp (eclipseShown) is the penumbra.
+    float u = 1.0 - smoothstep(0.0, 0.55, eOpen);
+    // The blue umbral sky plus a neutral floor. The blue alone leaves the red channel in
+    // the tone curve's toe, so land and coast (which differ in all three channels) vanish.
+    skyG = mix(skyG * eOpen, umbraE.rgb * 260.0 + vec3(220.0), u);
+  }
   vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
   vec3 E = sunG * max(dot(n, sunDir.xyz), 0.0) * shadow * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0)
@@ -248,29 +252,22 @@ void main() {
     L += vec3(1.0, 0.72, 0.45) * rad * u_night.x * atmo.w * (1.0 - water);
   }
   vec3 shown = applyAerialRel(L * exposure(), v_rel);
-  // From altitude the air column eats the umbral ground, and the tone curve then crushes what remains.
-  // Put the horizon-ring fill back on the deep umbra so the shadow is twilight, not a black cutout.
-  if (eclGeom.w > 0.5 && glow < 0.5) {
-    // Only the deep umbra. A wider mix painted the whole penumbra one flat colour.
-    float u = 1.0 - smoothstep(0.0, 0.02, eOpen);
-    vec3 fill = umbraE.rgb * UMBRA_SURFACE * 0.16 / M_PI * exposure();
-    shown = mix(shown, fill, u * 0.75);
-  }
-  // From high up the aerial table is exposed for the eye's Sun, which is gone in the umbra, so the
-  // sunlit land past the shadow has no blue distance. A Rayleigh veil grows with the path length.
+  // From high up the aerial table is scaled by the eye's Sun, which is gone in the umbra, so the
+  // lit land past the shadow has no blue distance. Add a Rayleigh in-scatter that grows with the
+  // path and leaves the ground's own colour in place.
   if (u_limb.w > 1000.0) {
-    // The aerial table's in-scatter is scaled by the eye's Sun, which is gone in the umbra, so it
-    // cannot blue the lit land. A Rayleigh veil in the exposed picture, stronger with the path.
-    float haze = 1.0 - exp(-max(dist - 20000.0, 0.0) / 140000.0);
-    // The umbra stays dark. The penumbra is already bright well before it is fully open, and that
-    // is the land the haze has to turn blue.
-    float lit = smoothstep(0.0, 0.05, eOpen);
-    float Y = max(dot(shown, vec3(0.2126, 0.7152, 0.0722)), 0.0);
-    vec3 aerial = vec3(0.50, 0.66, 1.15) * Y;
-    shown = mix(shown, aerial, clamp(haze * lit, 0.0, 0.88));
+    float haze = 1.0 - exp(-max(dist - 40000.0, 0.0) / 320000.0);
+    float open = smoothstep(0.0, 0.40, eOpen);
+    vec3 scatter = vec3(0.42, 0.58, 0.95) * haze * mix(0.03, 0.42, open);
+    shown = shown * (1.0 - haze * mix(0.15, 0.62, open)) + scatter;
   }
   if (glow > 0.001) {
-    vec3 gcol = eclGeom.w > 0.5 ? umbraSkyRad(0.0) * exposure() : skyLookup(normalize(v_bent));
+    vec3 gcol;
+    if (atmo.x > 18000.0) {
+      float el = asin(clamp(toLocal(normalize(v_bent)).y, -1.0, 1.0));
+      gcol = rayleighLimb(atmo.x, el) * exposure();
+    } else if (eclGeom.w > 0.5) gcol = umbraSkyRad(0.0) * exposure();
+    else gcol = skyLookup(normalize(v_bent));
     shown = mix(shown, gcol, glow);
   }
   o = finish(shown, 1.0);
@@ -616,13 +613,13 @@ function build(ctx, man) {
     let tau = tier.tau, sel = null;
     for (let k = 0; k < 6; k++) { sel = select({ eye, planes, K, tau, maxLevel: maxLevel(), bound: boundOf, ready }); if (sel.draw.length <= Math.min(MAXN, tier.nodes)) break; tau *= 1.6; }
     stats.tau = tau;
-    // Requests: the roots always (levels 0-2, which the page should never be without), then what the view wants,
-    // then what it will want: the selection for the eye 4 and 15 s ahead along its velocity, at lower priority.
-    // In a region's frame the arrays hold the ring round the region, so only level 0 — except from altitude,
-    // where that ring is the whole view and level 0's 5.6° edges are a staircase. The same 44-node pool then
-    // takes the finer tiles the view asks for.
     const aloft = region && Math.hypot(eye[0], eye[1], eye[2]) - limbR > 5000;
-    for (let z = 0; z <= (aloft ? 3 : region ? 0 : 1); z++) for (let y = 0; y < 2 ** z; y++) for (let x = 0; x < 2 ** (z + 1); x++)
+    // Requests: the level-0 fallback first, then what the view wants, then what it will want along its
+    // velocity. In a region's frame the colour quota is twelve layers. Requesting every tile down to
+    // level 3 from altitude (a few hundred of them) at top priority fills that quota with tiles the view
+    // never draws, and the ground stays the two-tile blur with no coast. The fallback is level 0 only;
+    // the selection below spends the quota on the tiles that cover the screen.
+    for (let z = 0; z <= (region ? 0 : 1); z++) for (let y = 0; y < 2 ** z; y++) for (let x = 0; x < 2 ** (z + 1); x++)
       for (const L of kinds) want(L, z, x, y, 1e12 - z);
     let wanted = 0;
     for (const w of sel.want.slice(0, aloft ? 40 : region ? 8 : 96)) {

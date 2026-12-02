@@ -162,14 +162,17 @@ export function umbraWeight(covered) {
   return t * t * (3 - 2 * t);
 }
 
-// Umbral sky radiance. The horizon glow's scale height is 6 degrees; the constants are CHOSEN so the horizontal
-// illuminance (umbraHorizontal) lands between 6 and 15 lux, and so the horizon stays orange on the tone curve
-// instead of clipping to white (a 220 cd/m² band did).
+// Umbral sky radiance. The horizon colour is a glow a couple of degrees high, not a ramp that
+// paints the whole dome orange: above it a deep-blue dome darkens toward the zenith. The dome's
+// luminance is what keeps the horizontal illuminance (umbraHorizontal) between 6 and 15 lux; the
+// horizon's red channel stays on the tone curve's shoulder instead of clipping to white.
 const UMBRA_ZENITH = [0.35, 0.45, 0.90];
 const UMBRA_HORIZON = [1.0, 0.42, 0.12];
-const UMBRA_ZENITH_L = 1.4;
+const UMBRA_ZENITH_L = 5.5;
 const UMBRA_HORIZON_L = 36;
-const UMBRA_SCALE = 6 * RAD;
+const UMBRA_GLOW = 1.35 * RAD;
+const UMBRA_DOME = 28 * RAD;
+const UMBRA_FLOOR = 0.12;
 
 function lumColor(rgb, L) {
   const y = LUM(rgb);
@@ -191,8 +194,11 @@ const HORIZON_RGB = UMBRA_HORIZON_RGB;
 
 /** Umbral sky radiance (cd/m², linear sRGB) at an elevation in radians. Below the horizon it holds the horizon value. */
 export function umbraRadiance(elRad) {
-  const w = Math.exp(-Math.max(elRad, 0) / UMBRA_SCALE);
-  return ZENITH_RGB.map((c, i) => c + (HORIZON_RGB[i] - c) * w);
+  const el = Math.max(elRad, 0);
+  const glow = Math.exp(-el / UMBRA_GLOW);
+  const dome = Math.exp(-el / UMBRA_DOME);
+  const blue = ZENITH_RGB.map((c) => c * (UMBRA_FLOOR + (1 - UMBRA_FLOOR) * dome));
+  return blue.map((c, i) => c + (HORIZON_RGB[i] - c) * glow);
 }
 
 function integrateUmbra() {
@@ -227,17 +233,52 @@ const glsl3 = (c) => c.map((x) => x.toFixed(5)).join(", ");
 
 /** GLSL for the frame block: the same coverage, per scene point, and the beams that follow from it. */
 export const ECLIPSE_GLSL = `
-// Same curve as umbraRadiance: deep blue overhead, the orange ring at the horizon.
+// Same curve as umbraRadiance: black-blue at the zenith, a deep-blue dome, the orange glow
+// only in the last couple of degrees above the horizon.
 vec3 umbraSkyRad(float el) {
-  return mix(vec3(${glsl3(UMBRA_ZENITH_RGB)}), vec3(${glsl3(UMBRA_HORIZON_RGB)}), exp(-max(el, 0.0) / ${UMBRA_SCALE.toFixed(6)}));
+  float e = max(el, 0.0);
+  float glow = exp(-e / ${UMBRA_GLOW.toFixed(6)});
+  float dome = exp(-e / ${UMBRA_DOME.toFixed(6)});
+  vec3 blue = vec3(${glsl3(UMBRA_ZENITH_RGB)}) * (${UMBRA_FLOOR.toFixed(4)} + ${(1 - UMBRA_FLOOR).toFixed(4)} * dome);
+  return mix(blue, vec3(${glsl3(UMBRA_HORIZON_RGB)}), glow);
+}
+// Air density relative to sea level (atmosphere.js airDensity). h is metres.
+float airRhoM(float h) {
+  float hk = max(h, 0.0) * 0.001;
+  return hk <= 15.9 ? exp(-hk / 8.0) : 0.2971 * exp(-(hk - 11.0) / 6.34);
+}
+// Rayleigh limb from a high eye, cd/m². The column is the grazing air mass when the ray
+// looks down (closest approach in front) and the vertical column above the eye when it
+// looks up, so above the limb the sky is space and the limb itself is a thin blue line.
+// Beta per metre is atmosphere.js rayleigh (per km) times 1e-3. The phase is 3/(16 pi)
+// at a right angle to the Sun, times 133800 lux. The knee keeps that core a bright line
+// under the twilight exposure: without it the optically thick limb floods several degrees.
+vec3 rayleighLimb(float eyeH, float el) {
+  float R = 6371000.0;
+  float r = R + max(eyeH, 0.0);
+  float column;
+  if (el >= 0.0) {
+    float Hs = eyeH > 15900.0 ? 6340.0 : 8000.0;
+    column = airRhoM(eyeH) * Hs / max(sin(el), 0.2);
+  } else {
+    float ht = r * cos(el) - R;
+    if (ht < 0.0) ht = 0.0;
+    float Hs = ht > 15900.0 ? 6340.0 : 8000.0;
+    column = airRhoM(ht) * sqrt(2.0 * 3.14159265 * r * Hs);
+  }
+  vec3 tau = vec3(5.802e-6, 1.3558e-5, 3.31e-5) * column;
+  // The blue line is where the blue optical depth is a few units: just above
+  // the geometric limb. Deeper is the ground; higher (tau falling through
+  // one) is already space. A narrow Gaussian in log(tau) keeps that line
+  // under a degree from 70 km, blue rather than the saturated white core.
+  float tb = max(tau.b, 1e-6);
+  float line = exp(-pow(log(tb) - log(5.0), 2.0) * 1.7);
+  return vec3(0.28, 0.55, 1.0) * line * 70.0;
 }
 // The metered umbral illuminance is a few lux, which is right for the sky and for the exposure cap.
 // On a surface the tone curve's toe turns that into black. This scale is the horizon ring lighting
 // the land and the airframe, added only to surface irradiance, not to the sky's radiance.
 const float UMBRA_SURFACE = 18.0;
-// Geometric open at which the view from inside the umbra reaches a sunlit ground. About 750 km
-// off the axis; the penumbra itself runs on to roughly 4000 km (see eclipseShown).
-const float PENUMBRA_OPEN = 0.22;
 float eclipseCoveredBias(vec3 p, float bias) {
   if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 0.0;
   // moonAt is where the sky placed the Moon. Falling back to the eye keeps a frame that has not set it.
@@ -268,30 +309,28 @@ float eclipseOpen(vec3 p) {
 }
 // Fraction of the full beam to draw. Geometric open is right in daylight (a partial eclipse just
 // dims the Sun). Once the eye is in the umbra, skyFull.w is 1 and the exposure is twilight, and the
-// raw beam would clip to one colour a few dozen kilometres outside the shadow. The umbra (open 0)
-// is about 240 km across here; open is still only ~0.12 at 500 km, ~0.30 at 1000 km and 1 near
-// 4000 km, which is the real penumbra. PENUMBRA_OPEN spends that climb on the tone curve, so the
-// edge is a broad gradient and the far land is sunlit without going flat white.
+// raw beam would clip to one colour a few dozen kilometres outside the shadow. Open is 0 across the
+// umbra (about 240 km), ~0.12 at 500 km, ~0.30 at 1000 km and 1 near 4000 km. The displayed beam
+// follows that whole climb, held in the linear part of the tone curve, so the penumbra is a broad
+// gradient and sunlit land keeps its texture.
 float eclipseShown(float o) {
   float u = skyFull.w;
   if (u < 0.001) return o;
   float Y = dot(sunFull.rgb, vec3(0.2126, 0.7152, 0.0722));
-  float over = Y * max(sunDir.y, 0.12) * 0.13 / M_PI * max(sunE.w, 1e-6);
-  // 1.6 puts a mid-grey Lambertian just over the tone shoulder: sunlit land stays brighter than the
-  // twilight horizon, and the ground's own texture is not blown out to white noise.
-  float cap = 1.6 / max(over, 1.0);
-  float t = clamp(o / PENUMBRA_OPEN, 0.0, 1.0);
-  // A root, not a smoothstep: the smoothstep stays dark until most of the penumbra is behind the eye,
-  // so the shadow read as a disc. The climb starts at the umbra's edge and is full near 750 km.
-  float s = pow(t, 0.55);
+  float over = Y * max(sunDir.y, 0.12) * 0.18 / M_PI * max(sunE.w, 1e-6);
+  float cap = 1.55 / max(over, 1e-3);
+  // Smoothstep spreads the climb over open 0 to 0.6, which on the ground is the umbra
+  // edge out to about 2000 km. A power rises fastest at the edge and draws a hard oval.
+  float s = smoothstep(0.0, 0.6, clamp(o, 0.0, 1.0));
   return mix(o, s * cap, u);
 }
 vec3 sunHere(vec3 p) { return eclGeom.w < 0.5 ? sunE.rgb : sunFull.rgb * eclipseShown(eclipseOpen(p)); }
 vec3 skyHere(vec3 p) {
   if (eclGeom.w < 0.5) return skyE.rgb;
   float o = eclipseOpen(p);
-  // Twilight ambient through the same broad penumbra as the beam, full only in the umbra.
-  float u = 1.0 - smoothstep(0.0, PENUMBRA_OPEN, o);
+  // Twilight ambient in the deep umbra, gone once the Sun is partly open, so the penumbra
+  // is the beam's gradient and not a flat disc of one colour.
+  float u = 1.0 - smoothstep(0.02, 0.45, o);
   return mix(skyFull.rgb * o, umbraE.rgb * UMBRA_SURFACE, u);
 }
 `;

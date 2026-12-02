@@ -80,7 +80,7 @@ float density(vec3 p, bool erode, bool fine, float fp) {
   // A cumulus is narrower at its flat base than a little above it (its sides curve in to the base, CHOSEN: the column's
   // coverage reduced to 55 % at the base, full by a quarter of the layer), so its edges are not vertical walls.
   // 12 m, not 700: the finest plan octave is about 11 m a texel, and a coarser threshold aliases it.
-  float cov = cloudCoverageAt(p.xz + warp, clamp(log2(max(fp / 12.0, 1.0)), 0.0, 8.0)) * mix(0.55, 1.0, smoothstep(0.0, 0.25, hf));
+  float cov = cloudCoverageAt(p.xz + warp, fp) * mix(0.55, 1.0, smoothstep(0.0, 0.25, hf));
   if (cov < 0.01) return 0.0;
   float w = sn.g * 0.625 + sn.b * 0.25 + sn.a * 0.125;
   float shape = remap(sn.r, w - 1.0, 1.0, 0.0, 1.0);
@@ -293,11 +293,10 @@ float hg(float c, float g) { return (1.0 - g * g) / (4.0 * M_PI * pow(1.0 + g * 
 // A pixel that straddles the penumbra samples one side of a steep beam and clips to a white spark.
 float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
 void main() {
-  // The finest coverage octave is about 11 m a texel. A 700 m threshold left that octave at lod 0 from
-  // altitude, and the sheet aliased to speckle. The pixel's footprint (the larger of the derivatives
-  // and the view angle) picks the mip.
+  // Band-limit each coverage octave by the pixel's footprint, which grows with distance,
+  // so a far sheet is a soft field rather than the 11 m octave aliased to a grid.
   float foot = max(length(fwidth(v_pos.xz)), length(eyeT.xyz - v_pos) * max(misc.y, 1e-5));
-  float cov = cloudCoverageAt(v_pos.xz, clamp(log2(max(foot / 12.0, 1.0)), 0.0, 8.0)) * (1.0 - smoothstep(0.7, 1.0, v_edge));
+  float cov = cloudCoverageAt(v_pos.xz, foot) * (1.0 - smoothstep(0.7, 1.0, v_edge));
   if (cov < 0.004) discard;
   vec3 toEye = eyeT.xyz - v_pos; float d = length(toEye); vec3 V = toEye / d;
   float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * cov * cov * (0.4 + 0.6 * cov);
@@ -362,7 +361,7 @@ void main() {
   vec2 xz = eyeT.xz + v_rel.xz;
   float fade = smoothstep(40000.0, 55000.0, v_d);
   float foot = max(length(fwidth(xz)), v_d * max(misc.y, 1e-5));
-  float cov = cloudCoverageAt(xz, clamp(log2(max(foot / 12.0, 1.0)), 0.0, 8.0)) * fade;
+  float cov = cloudCoverageAt(xz, foot) * fade;
   if (cov < 0.004) discard;
   float d = length(v_rel); vec3 V = -v_rel / d;
   vec3 up = normalize(vec3(v_rel.x, v_rel.y + 6371000.0 + atmo.x, v_rel.z));
@@ -388,6 +387,14 @@ void main() {
   if (eclGeom.w > 0.5) single *= eclipseBeam(eclipseOpen(deckP));
   vec4 a = aerialRel(v_rel);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
+  // From high up the slab's two-stream light is a dark patch, not a cloud field.
+  // A soft wool colour, dimmed in the umbra and white where the Sun is open.
+  if (atmo.x > 18000.0) {
+    // c is already exposure-scaled. A reflectance times exposure() alone is black.
+    float open = clamp(eclipseOpen(deckP), 0.0, 1.0);
+    float k = 0.20 + 0.85 * pow(open, 0.5);
+    c = vec3(0.84, 0.87, 0.91) * k * alpha + a.rgb * alpha;
+  }
 #ifdef LDR
   o = finish(c / max(alpha, 1e-3), alpha); o.rgb *= alpha;
 #else
