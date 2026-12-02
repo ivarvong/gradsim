@@ -426,6 +426,23 @@ void main() {
     L = pbrLight(su, n, V, sunDir.xyz, sunE.rgb * vis.x * cloudShadow(v_pos, sunDir.xyz)) + pbrLight(su, n, V, moonDir.xyz, moonE.rgb * vis.y) + lampLight(v_pos, n) * su.albedo / M_PI;
     L += pbrAmbient(su, n, V, skyDiffuse) / max(exposure(), 1e-9);
   }
+  // The window cut is a hard rectangle of the coarse shell. A few centimetres of lighter
+  // skin along the door and rear side openings read as an inner bevel, on the lining and
+  // on the outer skin (the frame in view is the outer one). Display units, totality only.
+  if (eclGeom.w > 0.5 && glass < 0.5 && v_mat < 1.5) {
+    vec3 bn = normalize(v_bodyN);
+    // The side skin around the openings. A dark lip, brighter on the cut itself.
+    // The centre post faces the pilot (body +x), the side frames face out (body y).
+    if ((abs(bn.y) > 0.3 || bn.x > 0.2) && v_body.z < -0.02 && v_body.z > -1.15 && v_body.x < 1.6 && v_body.x > -2.0) {
+      float xR = 1.00 + (v_body.z + 0.26) * 0.9;
+      float dx = min(abs(v_body.x - xR), abs(v_body.x + 0.30));
+      float dz = min(abs(v_body.z + 0.26), abs(v_body.z + 0.77));
+      float dx2 = min(abs(v_body.x + 0.42), abs(v_body.x + 1.40));
+      float dz2 = min(abs(v_body.z + 0.32), abs(v_body.z + 0.72));
+      float edge = max(smoothstep(0.06, 0.0, min(dx, dz)), smoothstep(0.06, 0.0, min(dx2, dz2)));
+      L += (vec3(0.025, 0.027, 0.030) + vec3(0.16, 0.17, 0.18) * edge) / max(exposure(), 1e-5);
+    }
+  }
   // The landing lamp's lens in the left wing's leading edge, seen from ahead when it is on: 3,000 cd/m2 (CHOSEN; it blooms).
   if (atmo.w > 0.0 && distance(v_body, vec3(0.63, -2.3, -0.86)) < 0.09) L += atmo.w * 3000.0 * vec3(1.0, 0.86, 0.68) * max(dot(normalize(v_bodyN), vec3(1.0, 0.0, 0.0)), 0.0);
   // Navigation lights (14 CFR 23.2530 colours): red at the left wing tip, green at the right, white at the tail; seen

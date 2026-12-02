@@ -227,8 +227,8 @@ void main() {
   if (u_limb.w > 1000.0) {
     float Y = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
     float farC = smoothstep(25000.0, 280000.0, dist);
-    // In the shadow the reference land is grey-blue, not the summer green of this mosaic.
-    if (eclGeom.w > 0.5) albedo = mix(albedo, vec3(Y), mix(0.62, 0.84, farC));
+    // A light pull toward grey takes the yellow out of the far haze. Snow, forest and water stay apart.
+    if (eclGeom.w > 0.5) albedo = mix(albedo, vec3(Y), mix(0.12, 0.22, farC));
     // Dark navy where the pixel itself is blue. The level-4 water mask is a block at this scale.
     float blue = albedo.b - max(albedo.r, albedo.g);
     albedo = mix(albedo, vec3(0.012, 0.028, 0.050), smoothstep(0.006, 0.045, blue));
@@ -264,7 +264,12 @@ void main() {
     // The cockpit pass. The umbral sky, so the ground goes dark grey rather than a lit photograph.
     // eclipseShown's cap tracks the exposure, which would leave the penumbra daylight-bright.
     skyG = mix(skyG * (1.0 - amb), umbraE.rgb * 4.0, amb);
-    if (atmo.x < 8000.0) sunG *= 0.05;
+    if (atmo.x < 8000.0) {
+      sunG *= 0.05;
+      // Brown albedo under this exposure reads as dirt. Slate blue-grey, with the texture kept.
+      float Yg = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+      albedo = mix(albedo, Yg * vec3(0.74, 0.84, 0.96), 0.62);
+    }
   }
   vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
@@ -309,24 +314,27 @@ void main() {
     // Zero transmittance in the core. Flooring it was the green hole. Outside, the table's
     // transmittance can be near zero (the eye is in the umbra), so the lit ground keeps a floor.
     float trans = mix(0.0, max(a.a, 0.70), open);
-    // 5.5 is the same lift as the corona (layers/sky.js): the umbral exposure cap is set by the
-    // horizon core, and without it the lit ground falls under the haze. The core stays at zero.
-    // eclipseShown already holds a mid albedo near the top of the tone curve. Another lift
-    // clipped the land to white and left only the water. This keeps snow bright and forest grey.
-    // Daylight keeps the exposure the table was built for. In the umbra the cap is set by
-    // the horizon sky, so the same scale blows the sunlit ground out to white.
-    float grade = eclGeom.w > 0.5 ? mix(1.0, 0.15, open) : 1.0;
-    shown = L * exposure() * trans * mix(1.0, 0.90, air) * grade;
-    // Rayleigh in-scatter toward blue-white, only on the long paths. A heavier veil
-    // turned the sunlit ground into a flat white band and hid the coast.
-    vec3 haze = vec3(0.55, 0.68, 0.86) * (0.05 + 0.20 * smoothstep(220000.0, 680000.0, path));
-    shown = mix(shown, haze, eclGeom.w > 0.5 ? clamp(air * open * 0.12, 0.0, 0.16) : 0.0);
-  } else shown = applyAerialRel(L * exposure(), v_rel);
+    // eclipseShown divides by the exposure, so this grade is the lit ground's display scale
+    // and the core (open 0, fall 0) stays black. 0.40 puts sunlit snow near the middle of
+    // the tone curve. Daylight is not graded.
+    float grade = eclGeom.w > 0.5 ? mix(1.0, 0.40, open) : 1.0;
+    shown = L * exposure() * trans * mix(1.0, 0.98, air) * grade;
+    // A thin veil on the longest paths only. A heavier one turned the far sunlit rim into a grey smear.
+    vec3 haze = vec3(0.70, 0.76, 0.82) * (0.015 + 0.05 * smoothstep(360000.0, 900000.0, path));
+    shown = mix(shown, haze, eclGeom.w > 0.5 ? clamp(air * open * 0.04, 0.0, 0.045) : 0.0);
+  } else {
+    shown = applyAerialRel(L * exposure(), v_rel);
+    // Same slate floor as the terrain, for the far ground the globe still draws.
+    if (eclGeom.w > 0.5 && atmo.x < 8000.0) {
+      float Ys = dot(shown, vec3(0.2126, 0.7152, 0.0722));
+      shown = mix(shown, Ys * vec3(0.42, 0.58, 0.95), 0.88) + vec3(0.003, 0.010, 0.026);
+    }
+  }
   if (glow > 0.001) {
     vec3 gcol;
     if (atmo.x > 18000.0) {
       float el = asin(clamp(toLocal(normalize(v_bent)).y, -1.0, 1.0));
-      gcol = rayleighLimb(atmo.x, el) * exposure();
+      gcol = rayleighLimb(atmo.x, el) * exposure() * (eclGeom.w > 0.5 ? 52.5 : 1.0);
     } else if (eclGeom.w > 0.5) gcol = umbraSkyRad(0.0) * exposure();
     else gcol = skyLookup(normalize(v_bent));
     shown = mix(shown, gcol, glow);
@@ -446,7 +454,7 @@ export function globeLayer(ctx) {
   let impl = null, failed = null;
   const layer = {
     id: "globe", label: "Continental base (terrain, colour, water, night lights)",
-    source: "NOAA NCEI ETOPO 2022; NASA Blue Marble: Next Generation (2004), including the GIBS mosaic used from altitude; NASA GIBS: VIIRS Black Marble, MODIS/SRTM water mask",
+    source: "NOAA NCEI ETOPO 2022; NASA Blue Marble: Next Generation (2004); NASA GIBS MODIS Terra Corrected Reflectance True Color for the flight date, the mosaic used from altitude; NASA GIBS: VIIRS Black Marble, MODIS/SRTM water mask",
     prepare(f) { impl?.prepare(f); },
     draw(f, vp) { impl?.draw(f, vp ?? f.vpRelNear); },
     heightRange: (lat, lon) => impl?.heightRange(lat, lon) ?? null,
@@ -481,7 +489,7 @@ function build(ctx, man) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
-  // About 1 km a pixel over a 20 degree box, fetched once per region. Unit 8 is the land-cover
+  // About 1 km a pixel over a 26 degree box, fetched once per region. Unit 8 is the land-cover
   // sampler; this pass does not read it, and the terrain pass rebinds it. Only bound while the
   // mosaic is on, which is the altitude pass, where that terrain is not drawn.
   const hires = { on: 0, box: new Float32Array(4), key: "", busy: false, failed: "" };
@@ -489,7 +497,12 @@ function build(ctx, man) {
     const key = Math.round(lat / 2) + ":" + Math.round(lon / 2);
     if (hires.busy || hires.key === key || hires.failed === key) return;
     hires.busy = true;
-    const Z = 7, n = 2 ** Z, span = 10;
+    // MODIS Terra corrected reflectance for the flight's day: the real snow and the real clouds.
+    // Blue Marble ignores a date and is one summer composite. The box is wide enough to reach
+    // the horizon (about 13 degrees from this eye); z=8 of that span is over the tile cap and
+    // past the texture size. z=7 is about a kilometre a pixel. Local pages fetch GIBS (CORS *).
+    // Production fetches the same tiles through /gibs, which the Worker caches.
+    const Z = 7, n = 2 ** Z, span = 13;
     const west = lon - span, east = lon + span, south = Math.max(-55, lat - span), north = Math.min(72, lat + span);
     const x0 = Math.max(0, Math.floor((west + 180) / 360 * n));
     const x1 = Math.min(n, Math.ceil((east + 180) / 360 * n));
@@ -498,6 +511,9 @@ function build(ctx, man) {
     const ySouth = Math.min(n, Math.ceil(yOf(south)));
     const tw = x1 - x0, th = ySouth - yNorth;
     if (tw < 1 || th < 1 || tw * th > 140) { hires.busy = false; hires.failed = key; return; }
+    const day = (new URLSearchParams(location.search).get("t") || "").slice(0, 10);
+    const dated = /^\d{4}-\d{2}-\d{2}$/.test(day);
+    const local = location.hostname === "127.0.0.1" || location.hostname === "localhost";
     const canvas = document.createElement("canvas");
     canvas.width = tw * 256; canvas.height = th * 256;
     const g2 = canvas.getContext("2d");
@@ -508,7 +524,12 @@ function build(ctx, man) {
       img.crossOrigin = "anonymous";
       img.onload = () => { g2.drawImage(img, (x - x0) * 256, (y - yNorth) * 256); resolve(true); };
       img.onerror = () => resolve(false);
-      img.src = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_NextGeneration/default/GoogleMapsCompatible_Level8/" + Z + "/" + y + "/" + x + ".jpeg";
+      const tile = Z + "/" + y + "/" + x;
+      img.src = dated
+        ? (local
+          ? "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/" + day + "/GoogleMapsCompatible_Level9/" + tile + ".jpg"
+          : "/gibs/" + day + "/" + tile + ".jpg")
+        : "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_NextGeneration/default/GoogleMapsCompatible_Level8/" + tile + ".jpeg";
     });
     (async () => {
       let ok = 0;
@@ -530,7 +551,7 @@ function build(ctx, man) {
           hires.on = 1;
           hires.key = key;
         } else hires.failed = key;
-      } catch (err) { hires.failed = key; console.warn("blue marble mosaic: " + err); }
+      } catch (err) { hires.failed = key; console.warn("modis mosaic: " + err); }
       hires.busy = false;
     })();
   }

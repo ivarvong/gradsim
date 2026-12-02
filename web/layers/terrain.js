@@ -248,10 +248,15 @@ void main() {
   // Built-up land at night: street and building light scattered off streets and roofs, 0.04 cd/m2 averaged over
   // fully built-up land (CHOSEN: a fraction of EN 13201-2's 0.3 to 2 cd/m2 for lit roads, spread over roofs and yards).
   L += atmo.w * 0.04 * G.impervious * G.impervious * vec3(1.0, 0.72, 0.45);
-  // Under the twilight exposure the unscaled beam still paints the photograph cream. The ground
-  // in the shadow should be dark grey; the horizon ring is the sky, not the land.
-  if (eclGeom.w > 0.5 && atmo.x < 8000.0) L *= 0.045;
-  o = finish(applyAerial(L * exposure(), v_pos), 1.0);
+  // Under the twilight exposure the unscaled beam still paints the photograph cream.
+  // The aerial crush then puts what's left in the tone curve's toe, which reads brown-black.
+  // The floor is added after that crush: dark slate, with the photograph modulating it.
+  vec3 shown = applyAerial(L * exposure(), v_pos);
+  if (eclGeom.w > 0.5 && atmo.x < 8000.0) {
+    float Yg = dot(shown, vec3(0.2126, 0.7152, 0.0722));
+    shown = mix(shown, Yg * vec3(0.42, 0.58, 0.95), 0.88) + vec3(0.003, 0.010, 0.026);
+  }
+  o = finish(shown, 1.0);
 }`;
 
 // The horizon test (see the header): one texel per node, R the Sun's visibility, G the Moon's.

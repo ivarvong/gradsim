@@ -162,21 +162,21 @@ export function umbraWeight(covered) {
   return t * t * (3 - 2 * t);
 }
 
-// Umbral sky radiance. A warm-white core a degree high, an orange shoulder a few degrees above
-// that, and a zenith that is already black. The glow's width is what keeps the horizontal
-// illuminance between 6 and 15 lux; a deep-blue dome of several tens of degrees painted the
-// whole sky navy. The horizon's brightest channel stays on the tone curve's shoulder.
+// Umbral sky radiance. A white-yellow core about half a degree high, an amber fringe
+// just above it, and a zenith that is already black. The glow is a degree and a quarter,
+// so the bright band is a few degrees of the 60 degree pane and not a dome. The luminance
+// is raised with that narrowing so the horizontal illuminance stays between 6 and 15 lux.
+// The horizon's brightest channel stays on the tone curve's shoulder.
 const UMBRA_ZENITH = [0.75, 0.82, 0.92];
-const UMBRA_HORIZON = [1.0, 0.46, 0.12];
-const UMBRA_CORE = [1.0, 0.95, 0.78];
+const UMBRA_HORIZON = [1.0, 0.58, 0.24];
+const UMBRA_CORE = [1.0, 0.97, 0.86];
 const UMBRA_ZENITH_L = 0.12;
-const UMBRA_HORIZON_L = 320;
-const UMBRA_CORE_L = 800;
-const UMBRA_GLOW = 3.6 * RAD;
-const UMBRA_CORE_W = 0.75 * RAD;
+const UMBRA_HORIZON_L = 2800;
+const UMBRA_CORE_L = 7800;
+const UMBRA_GLOW = 0.95 * RAD;
+const UMBRA_CORE_W = 0.50 * RAD;
 const UMBRA_DOME = 30 * RAD;
-// The floor is the whole dome. It is dim enough to display black, and its solid angle is what
-// keeps the horizontal illuminance above 6 lux while the visible glow stays a few degrees high.
+// The floor is the whole dome. It is dim enough to display black. The lux is in the band.
 const UMBRA_FLOOR = 1.0;
 
 function lumColor(rgb, L) {
@@ -285,8 +285,10 @@ vec3 rayleighLimb(float eyeH, float el) {
   // one) is already space. A narrow Gaussian in log(tau) keeps that line
   // under a degree from 70 km, blue rather than the saturated white core.
   float tb = max(tau.b, 1e-6);
-  float line = exp(-pow(log(tb) - log(5.0), 2.0) * 1.7);
-  return vec3(0.28, 0.55, 1.0) * line * 160.0;
+  // Wider than a one-degree line. The thickest column is white-cyan; the wings are deep blue.
+  float line = exp(-pow(log(tb) - log(4.2), 2.0) * 0.85);
+  float core = exp(-pow(log(tb) - log(9.0), 2.0) * 2.6);
+  return mix(vec3(0.10, 0.28, 0.85), vec3(0.78, 0.94, 1.0), core) * line * 190.0;
 }
 // The metered umbral illuminance is a few lux, which is right for the sky and for the exposure cap.
 // On a surface the tone curve's toe turns that into black. This scale lights the land and the airframe

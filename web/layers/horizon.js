@@ -68,7 +68,16 @@ void main() {
     // Lit towns after dusk (ILLUSTRATIVE).
     L += vec3(1.0, 0.72, 0.45) * 0.03 * max(imp, 0.0) * atmo.w * exposure();
   }
-  o = finish(applyAerial(L, v_pos), 1.0);
+  // The far field under the twilight exposure is a brown line. Dark slate, with the land's own
+  // variation kept, so the ground below the horizon is blue-grey rather than brown-black.
+  vec3 shown = applyAerial(L, v_pos);
+  if (eclGeom.w > 0.5 && atmo.x < 8000.0) {
+    float Yg = dot(shown, vec3(0.2126, 0.7152, 0.0722));
+    // Divide out the frame's white balance so the display is slate, not the warm illuminant.
+    vec3 slate = vec3(0.016, 0.024, 0.046) / max(white.rgb, vec3(0.2));
+    shown = mix(shown, slate, 0.78);
+  }
+  o = finish(shown, 1.0);
 }`;
 
 /**

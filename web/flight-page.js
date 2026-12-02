@@ -965,9 +965,11 @@ export async function bootFlight(scene) {
             // puts the corona in that pane and the centre post on the frame's edge.
             view.yaw = -30 * DEG;
             view.lean = [0.46, -0.06, 0.0];
-            // The Sun is 49 degrees up, the vertical field is 60. This keeps the disc in the glass
-            // and the horizon ring, with a strip of ground, along the bottom.
-            view.pitch = here.sun.trueAltitude * DEG - 27 * DEG;
+            // The Sun is 49 degrees up and the pane is 60 degrees tall. 23 degrees below the
+            // Sun keeps the corona inside the glass, about a tenth of the way down, and leaves
+            // a strip of ground under the horizon. 25 percent down would put the horizon
+            // below the frame.
+            view.pitch = here.sun.trueAltitude * DEG - 23 * DEG;
             view.pinned = true;
           }
         }

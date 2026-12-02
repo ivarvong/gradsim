@@ -135,11 +135,11 @@ void main() {
   // are only the last fraction of a degree of that limb, and only where the line of sight is
   // still inside the shadow.
   if (atmo.x > 18000.0 && eclGeom.w > 0.5) {
-    // Space, and a thin blue limb. The orange 360° ring is a ground-level
+    // Space, and a white-cyan limb fading to deep blue. The orange 360° ring is a ground-level
     // totality sky; from this height it would paint the limb orange.
-    // The exposure cap is set by the horizon core. This puts the blue line back where it sat
-    // before that core was bright enough to carry the umbral illuminance on its own.
-    c = rayleighLimb(atmo.x, elSky) * ex * mix(1.0, 5.5, uW);
+    // The exposure cap is set by the horizon core. 52.5 puts the line back where it sat
+    // before that core was brightened so a narrower band could still carry the lux.
+    c = rayleighLimb(atmo.x, elSky) * ex * mix(1.0, 52.5, uW);
   } else if (eclGeom.w > 0.5) {
     // The umbra is a volume. A point along the ray says whether this direction looks into it,
     // so the sky darkens toward the shadow even when the eye itself is still in daylight.
@@ -263,15 +263,15 @@ void main() {
       float y = 100.0 * raw / (raw + 400.0);
       // Pearly, and not the air's reddening: keep the transmittance's luminance, replace its hue.
       float tL = dot(T, vec3(0.2126, 0.7152, 0.0722));
-      // 5.5 undoes the tighter umbral exposure cap (eclipse.js), so the disc stays as bright
+      // 52.5 undoes the tighter umbral exposure cap (eclipse.js), so the disc stays as bright
       // as it was when the cap was set by a dimmer horizon. Totality only.
-      c += vec3(0.93, 0.98, 1.05) * tL * y * ex * mix(1.0, 5.5, uW);
+      c += vec3(0.93, 0.98, 1.05) * tL * y * ex * mix(1.0, 52.5, uW);
     }
     // Chromosphere: a few thousand kilometres, broken into beads, only where the Moon does not cover it.
     if (rho > 1.0 && rho < 1.0032 && !hid && dot(ray, sunDir.xyz) > 0.0) {
       float bead = smoothstep(0.28, 0.62, circleNoise(sang, 64.0, 3.0));
       float I = 2400.0 * exp(-(rho - 1.0) / 0.0008) * bead;
-      c += vec3(1.7, 0.26, 0.40) * I * T * ex * mix(1.0, 5.5, uW);
+      c += vec3(1.7, 0.26, 0.40) * I * T * ex * mix(1.0, 52.5, uW);
     }
     float ph = prominenceH(sang);
     if (ph > 0.004 && rho > 1.0 && rho < 1.0 + ph && !hid && dot(ray, sunDir.xyz) > 0.0) {
@@ -279,7 +279,7 @@ void main() {
       // reads pink where it clears the Moon and the inner corona's knee.
       float u = clamp((rho - 1.0) / ph, 0.0, 1.0);
       float tL = dot(T, vec3(0.2126, 0.7152, 0.0722));
-      c += vec3(1.9, 0.22, 0.38) * tL * 260.0 * exp(-2.2 * u * u) * ex * mix(1.0, 5.5, uW);
+      c += vec3(1.9, 0.22, 0.38) * tL * 260.0 * exp(-2.2 * u * u) * ex * mix(1.0, 52.5, uW);
     }
     // The diamond ring is the last photosphere, at second and third contact: the gap between the limbs is a
     // sliver. Mid-totality has the Moon well over the Sun (gap negative by more than the limb relief), and the
