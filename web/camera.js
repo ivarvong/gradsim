@@ -102,6 +102,12 @@ export function viewCamera(body, view, out) {
   const f2 = [0, 1, 2].map((i) => f1[i] * cp - body.down[i] * sp);
   const d2 = [0, 1, 2].map((i) => body.down[i] * cp + f1[i] * sp);
   out.eye.set(body.eye); out.fwd.set(f2); out.right.set(r1); out.down.set(d2);
+  // A lean (metres, body axes: forward, right, down) moves the eye within the cabin. The totality
+  // shot leans toward the windscreen so the frame is the coaming and the posts.
+  if (view?.lean) {
+    const L = view.lean;
+    for (let i = 0; i < 3; i++) out.eye[i] += body.fwd[i] * L[0] + body.right[i] * L[1] + body.down[i] * L[2];
+  }
   return out;
 }
 

@@ -191,8 +191,12 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
       // Outside an eclipse uW is 0 and this is exposureFor exactly, so a daytime frame is unchanged.
       const incident = exposureFor(horizontal);
       const exposure = uW > 0 ? incident * (1 - uW) + Math.min(incident, UMBRA_EXPOSURE_CAP) * uW : incident;
+      // The eye (and a photograph) is balanced on the daylight it just left, not on the blue umbral
+      // sky. Adapting to that sky boosts red and turns the sunlit ground yellow.
+      const dayIlluminant = [0, 1, 2].map((i) => sunFull[i] * Math.max(sunDir[1], 0) + skyFull[i]);
+      const adaptIlluminant = uW > 0 ? dayIlluminant.map((v, i) => illuminant[i] * (1 - uW) + v * uW) : illuminant;
       return {
-        white: whiteGains(illuminant, reference, adaptationDegree(sky.sun.altitude, horizontal * SCENE_REFLECTANCE / Math.PI)),
+        white: whiteGains(adaptIlluminant, reference, adaptationDegree(sky.sun.altitude, horizontal * SCENE_REFLECTANCE / Math.PI)),
         sunDir, moonDir, sunE, moonE, skyE, sunFull, skyFull, horizontal, glow, sunTOA, twilight: kTw, moonTOA,
         umbraWeight: uW,
         eclipse: sep === null ? null : {

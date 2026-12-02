@@ -171,7 +171,10 @@ void main() {
   // From altitude a fine tile meets a coarser neighbour on a hard curve. Fade the outer edge to the
   // parent, which is what that neighbour shows, so the boundary is continuous instead of a seam.
   float edge = u_limb.w > 1000.0 ? smoothstep(0.0, 0.10, min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y))) : 1.0;
-  vec4 col = mix(textureLod(u_col, v_cst, lod), textureLod(u_col, v_cstp, lod), mix(1.0, v_morph, edge));
+  // v_texel is the mesh posting, far finer than the colour tile, so a lod from it blurs a whole lake
+  // into one mip texel. The colour coordinate's own derivatives are the right lod, and the parent
+  // mix is the coarse tile the view is trying to leave behind.
+  vec4 col = u_limb.w > 1000.0 ? texture(u_col, v_cst) : mix(textureLod(u_col, v_cst, lod), textureLod(u_col, v_cstp, lod), mix(1.0, v_morph, edge));
   vec3 colour = col.rgb;
   vec4 aux = texture(u_aux, v_ast);
   float water = smoothstep(0.35, 0.65, col.a);       // the colour tile's alpha: the water mask (bake/conus.py)
@@ -205,26 +208,40 @@ void main() {
   // pixel covers many of its texels and the channel aliases to dark speckle. Hills don't read there.
   float shadow = u_limb.w > 1000.0 ? 1.0 : nt.b;
   float muS = dot(up, sunDir.xyz), cs = cloudShadow(p, sunDir.xyz);
+  // On the ellipsoid, not the tile's chord. A coarse tile is a flat facet, and the shadow cone
+  // cuts each facet in a straight line, so the umbra came out a polygon. Lat/lon reconstructs
+  // the same ground point on every tile.
+  vec3 pE = p;
+  if (u_limb.w > 1000.0) {
+    vec3 nE = vec3(cos(v_geo.x) * cos(v_geo.y), cos(v_geo.x) * sin(v_geo.y), sin(v_geo.x));
+    pE = eyeT.xyz + u_limb.xyz + u_toScene * (nE * 6371000.0);
+  }
   // The Moon's parallax (gfx/eclipse.js). Outside an eclipse eclipseOpen is 1 and this is the uneclipsed beam, as before.
-  float eOpen = eclipseOpen(p);
-  vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * eclipseShown(eOpen);
+  float eOpen = eclipseOpen(pE);
+  float shownSun = eclipseShown(eOpen);
+  float amb = eclGeom.w > 0.5 ? 1.0 - smoothstep(0.0, 0.55, eOpen) : 0.0;
+  if (u_limb.w > 1000.0 && eclGeom.w > 0.5) {
+    // Wide radial falloff: darkest on the axis, full sun about 1500 km out. The same
+    // function on the ground, the haze and the clouds.
+    float fall = eclipseFalloff(pE);
+    shownSun = fall * eclipseShown(1.0) * 0.42;
+    amb = 1.0 - fall;
+  }
+  vec3 sunG = u_groundLight.x * transmittanceTo(u_trans, RG + max(v_geo.z, 0.0) * 0.001, muS) * shownSun;
   vec3 skyG = groundSky(muS);
   if (eclGeom.w > 0.5) {
-    // Surrounding-sky light in the shadow. A few lux sits in the tone curve's toe and
-    // the ground is a flat black oval; this multiple clears the toe so cloud, coast
-    // and land stay distinct, and is still about a thousandth of daylight. The Sun's
-    // own ramp (eclipseShown) is the penumbra.
-    float u = 1.0 - smoothstep(0.0, 0.55, eOpen);
-    // The blue umbral sky plus a neutral floor. The blue alone leaves the red channel in
-    // the tone curve's toe, so land and coast (which differ in all three channels) vanish.
-    skyG = mix(skyG * eOpen, umbraE.rgb * 260.0 + vec3(220.0), u);
+    // Surrounding light in the shadow, slightly blue but neutral enough that the ground's own
+    // colour survives the tone curve. A blue-only fill crushes the red and the land goes flat.
+    skyG = mix(skyG * (1.0 - amb), vec3(820.0, 880.0, 1000.0), amb);
   }
   vec3 nUp = vec3(dot(n, up));
   vec3 down = (sunG * max(muS, 0.0) * cs + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) + skyG) * skyE.w;
   vec3 E = sunG * max(dot(n, sunDir.xyz), 0.0) * shadow * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0)
          + skyG * (0.5 + 0.5 * nUp) + down * (0.5 - 0.5 * nUp);
   vec3 L = albedo / M_PI * E;
-  if (water > 0.0) {
+  // From orbit the water mask is a few texels wide and the procedural water replaces the
+  // satellite blue with flat blobs. Blue Marble already carries the lake colour.
+  if (water > 0.0 && u_limb.w < 1000.0) {
     vec3 V = normalize(-v_rel);
     float c = clamp(dot(up, V), 0.0, 1.0);
     float Fr = 0.02 + 0.98 * pow(1.0 - c, 5.0);
@@ -251,16 +268,20 @@ void main() {
     float rad = code >= 255.0 ? u_night.w : u_night.z * (exp(aux.r * 255.0 / 254.0 * log(1.0 + u_night.w / u_night.z)) - 1.0);
     L += vec3(1.0, 0.72, 0.45) * rad * u_night.x * atmo.w * (1.0 - water);
   }
-  vec3 shown = applyAerialRel(L * exposure(), v_rel);
-  // From high up the aerial table is scaled by the eye's Sun, which is gone in the umbra, so the
-  // lit land past the shadow has no blue distance. Add a Rayleigh in-scatter that grows with the
-  // path and leaves the ground's own colour in place.
+  vec3 shown;
   if (u_limb.w > 1000.0) {
+    // The shared aerial darkens by the chord's eclipse, which is the polygon again. Do it here
+    // from the same radial falloff as the ground.
+    vec4 a = aerialRel(v_rel);
+    float sh = eclGeom.w > 0.5 ? amb : 0.0;
+    // Keep the satellite colour. A strong blue in-scatter, on top of a dim umbra, paints the
+    // whole shadow one blue and the lakes disappear.
+    shown = L * exposure() * mix(a.a, max(a.a, 0.78), sh) + a.rgb * mix(1.0, 0.06, sh);
     float haze = 1.0 - exp(-max(dist - 40000.0, 0.0) / 320000.0);
-    float open = smoothstep(0.0, 0.40, eOpen);
-    vec3 scatter = vec3(0.42, 0.58, 0.95) * haze * mix(0.03, 0.42, open);
-    shown = shown * (1.0 - haze * mix(0.15, 0.62, open)) + scatter;
-  }
+    float open = 1.0 - amb;
+    vec3 scatter = vec3(0.42, 0.58, 0.95) * haze * mix(0.015, 0.28, open);
+    shown = shown * (1.0 - haze * mix(0.04, 0.45, open)) + scatter;
+  } else shown = applyAerialRel(L * exposure(), v_rel);
   if (glow > 0.001) {
     vec3 gcol;
     if (atmo.x > 18000.0) {
@@ -447,6 +468,9 @@ function build(ctx, man) {
     return data.depth("color/" + b) > data.depth("color/" + a) ? b : a;
   };
   const colorLayer = () => "color/" + (data.depth("color/" + month()) >= 0 ? month() : Object.keys(man.layers.color.months)[0]);
+  // From altitude a node may draw on an ancestor's colour, so the mesh refines to the level the
+  // colour actually exists at (April stops at level 4) instead of waiting for a tile that fills the quota.
+  let colorFromAncestor = false;
   const resident = (layer, z, x, y) => {
     const arr = layer === "terrain" ? hgtArr : layer === "night" ? auxArr : colArr;
     // Touched when asked about: a tile the view is waiting on (a sibling set filling, a root) is not reclaimed by the
@@ -458,7 +482,12 @@ function build(ctx, man) {
   const layerIn = (layer, z, x, y) => {
     if (resident(layer, z, x, y)) return true;
     const e = data.entry(layer, z, x, y);
-    return e === null;
+    if (e === null) return true;
+    if (colorFromAncestor && layer.startsWith("color/")) {
+      for (let zz = z - 1, xx = x >> 1, yy = y >> 1; zz >= 0; zz--, xx >>= 1, yy >>= 1)
+        if (resident(layer, zz, xx, yy)) return true;
+    }
+    return false;
   };
   const bnds = new Map();
   const boundOf = (z, x, y) => {
@@ -513,12 +542,20 @@ function build(ctx, man) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
   const shadowed = new Map();   // terrain layer -> sun key it was shaded for
-  let colourQuota = Infinity, nightNeeded = true;
+  let colourQuota = Infinity, nightNeeded = true, aloftKeep = null;
   const uploader = (layer, z, x, y) => (bmp) => {
     const arr = layer === "terrain" ? hgtArr : layer === "night" ? auxArr : colArr;
     // In a region's frame the base gives back its own oldest colour layer before it takes another beyond its quota.
     if (arr === colArr && colArr.pool.count("color/") >= colourQuota) {
-      const old = colArr.oldest("color/");
+      let old = null;
+      if (aloftKeep) {
+        // The keep set is the colour the view draws. A tile outside it must not take a slot, or the
+        // twelve layers fill with tiles the camera never sees and the ground stays a two-tile blur.
+        const id = layer + ":" + key(z, x, y);
+        if (!aloftKeep.has(id)) { bmp.close?.(); return false; }
+        for (const k of colArr.pool.keys()) if (k.startsWith("color/") && !aloftKeep.has(k)) { old = k; break; }
+      }
+      if (old === null) old = colArr.oldest("color/");
       if (old === null) { bmp.close?.(); return false; }
       colArr.pool.release(old);
     }
@@ -608,12 +645,53 @@ function build(ctx, man) {
     nightNeeded = (f.light?.lightsOn ?? 1) > 0;
     const kinds = nightNeeded ? ["terrain", cl, "night"] : ["terrain", cl];
     const planes = frustumPlanes(axes, f.tan);
+    const aloft = region && Math.hypot(eye[0], eye[1], eye[2]) - limbR > 5000;
+    colorFromAncestor = aloft;
     // The node cap is a bound, not a target: a selection larger than it (a telephoto at the horizon) is made again with
     // coarser texels until it fits, so nothing is ever left out (a hole).
     let tau = tier.tau, sel = null;
     for (let k = 0; k < 6; k++) { sel = select({ eye, planes, K, tau, maxLevel: maxLevel(), bound: boundOf, ready }); if (sel.draw.length <= Math.min(MAXN, tier.nodes)) break; tau *= 1.6; }
     stats.tau = tau;
-    const aloft = region && Math.hypot(eye[0], eye[1], eye[2]) - limbR > 5000;
+    // Colour the view actually draws. April stops at level 4, so each drawn node keeps that ancestor.
+    aloftKeep = null;
+    if (aloft) {
+      const keep = new Set();
+      for (let x = 0; x < 2; x++) keep.add(cl + ":0/" + x + "/0");
+      const ranked = [];
+      const cd = data.depth(cl);
+      for (const nd of sel.draw) {
+        const z = Math.min(nd.z, cd), d = nd.z - z, x = nd.x >> d, y = nd.y >> d;
+        ranked.push({ z, x, y, dist: nd.distance, id: cl + ":" + key(z, x, y) });
+      }
+      ranked.sort((a, b) => a.dist - b.dist);
+      const seen = new Set();
+      for (const w of ranked) {
+        if (keep.size >= colourQuota) break;
+        if (seen.has(w.id)) continue;
+        seen.add(w.id);
+        keep.add(w.id);
+        want(cl, w.z, w.x, w.y, 1e13);
+      }
+      // The frame's edges fall outside the drawn nodes' own tiles. Their level-4 neighbours, while the
+      // quota has room, so the limb is not the two-tile hemisphere.
+      const held = [...keep];
+      for (const id of held) {
+        const m = /:4\/(\d+)\/(\d+)$/.exec(id);
+        if (!m) continue;
+        const x = +m[1], y = +m[2];
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (keep.size >= colourQuota) break;
+          const id2 = cl + ":4/" + (x + dx) + "/" + (y + dy);
+          if (keep.has(id2) || !data.entry(cl, 4, x + dx, y + dy)) continue;
+          keep.add(id2);
+          want(cl, 4, x + dx, y + dy, 1e13);
+        }
+      }
+      aloftKeep = keep;
+      // Coarse colour left over from the first frames would sit in the quota forever. The draw does not
+      // depend on it (a node samples an ancestor), so letting it go cannot change the keep set.
+      for (const k of colArr.pool.keys()) if (k.startsWith("color/") && !keep.has(k)) colArr.pool.release(k);
+    }
     // Requests: the level-0 fallback first, then what the view wants, then what it will want along its
     // velocity. In a region's frame the colour quota is twelve layers. Requesting every tile down to
     // level 3 from altitude (a few hundred of them) at top priority fills that quota with tiles the view
@@ -625,7 +703,12 @@ function build(ctx, man) {
     for (const w of sel.want.slice(0, aloft ? 40 : region ? 8 : 96)) {
       const pr = 1e6 + Math.min(w.need, 1e5) * 10 - w.z;
       let asked = false;
-      for (const L of kinds) asked = want(L, w.z, w.x, w.y, pr) || asked;
+      for (const L of kinds) {
+        // Colour outside the keep set is refused by the uploader. Asking for it anyway fills the
+        // in-flight slots and the keep tiles never arrive.
+        if (aloftKeep && L === cl && !aloftKeep.has(L + ":" + key(w.z, w.x, w.y))) continue;
+        asked = want(L, w.z, w.x, w.y, pr) || asked;
+      }
       if (asked) wanted++;
     }
     let predicted = 0;

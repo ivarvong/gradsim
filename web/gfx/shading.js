@@ -211,6 +211,11 @@ float cloudShadow(vec3 p, vec3 L) {
   float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * c * c * (0.4 + 0.6 * c);
   float sh = mix(exp(-tau / L.y), 1.0 / (1.0 + 0.75 * 0.15 * tau), 0.5);
   // A shadow cast tens of kilometres away is a soft stain; it must not punch a black hole.
+  // From orbit the coverage noise is a camouflage pattern. A broad, faint stain instead.
+  if (dist > 30000.0) {
+    float broad = valueNoise(at / 220000.0);
+    return mix(0.86, 1.0, smoothstep(0.35, 0.75, broad));
+  }
   return mix(sh, max(sh, 0.55), smoothstep(10000.0, 40000.0, dist));
 }
 ${SHADOW_GLSL}

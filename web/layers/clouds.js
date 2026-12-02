@@ -360,6 +360,21 @@ float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dF
 void main() {
   vec2 xz = eyeT.xz + v_rel.xz;
   float fade = smoothstep(40000.0, 55000.0, v_d);
+  // From orbit the coverage field is a camouflage pattern. A few broad white decks instead,
+  // on the same radial shade as the ground, with the Earth showing through.
+  if (atmo.x > 18000.0) {
+    float fall = eclGeom.w > 0.5 ? eclipseFalloff(eyeT.xyz + v_rel) : 1.0;
+    float n = valueNoise(xz / 240000.0);
+    float veil = smoothstep(0.42, 0.78, n) * 0.55 * fade;
+    if (veil < 0.02) discard;
+    vec3 wool = vec3(0.94, 0.95, 0.97) * mix(0.30, 1.0, fall) * veil;
+#ifdef LDR
+    o = finish(wool / max(veil, 1e-3), veil); o.rgb *= veil;
+#else
+    o = finish(wool, veil);
+#endif
+    return;
+  }
   float foot = max(length(fwidth(xz)), v_d * max(misc.y, 1e-5));
   float cov = cloudCoverageAt(xz, foot) * fade;
   if (cov < 0.004) discard;
@@ -387,14 +402,6 @@ void main() {
   if (eclGeom.w > 0.5) single *= eclipseBeam(eclipseOpen(deckP));
   vec4 a = aerialRel(v_rel);
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
-  // From high up the slab's two-stream light is a dark patch, not a cloud field.
-  // A soft wool colour, dimmed in the umbra and white where the Sun is open.
-  if (atmo.x > 18000.0) {
-    // c is already exposure-scaled. A reflectance times exposure() alone is black.
-    float open = clamp(eclipseOpen(deckP), 0.0, 1.0);
-    float k = 0.20 + 0.85 * pow(open, 0.5);
-    c = vec3(0.84, 0.87, 0.91) * k * alpha + a.rgb * alpha;
-  }
 #ifdef LDR
   o = finish(c / max(alpha, 1e-3), alpha); o.rgb *= alpha;
 #else
@@ -579,6 +586,9 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     drawFar(f, vp) { if (this.on) drawDeck(f, vp); },
     draw(f) {
       drawDeck(f, f.vpRelNear);
+      // The near sheet's coverage noise, seen from orbit, is a camouflage pattern over the ground.
+      // The deck above is the cloud field from here.
+      if ((f.eyeMsl ?? 0) > 18000) return;
       if (mode === "volume") {
         const below = f.light && f.eyeMsl < f.cloudBase;
         const composite = composites[below ? 0 : 1];

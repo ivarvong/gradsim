@@ -951,13 +951,16 @@ export async function bootFlight(scene) {
           const sep = Math.hypot(here.sun.azimuth - here.moon.azimuth, here.sun.trueAltitude - here.moon.trueAltitude);
           if (sep < 0.2 && here.sun.trueAltitude > 10) {
             // The centre post is fixed on the nose, so a pure head yaw keeps the Sun behind it.
-            // Point the nose 9° off the Sun and look back: the post sits in the other pane and
-            // the true-size corona (half a degree, streamers a couple of degrees) is in clear glass.
+            // A small offset puts the post just beside the disc.
+            // The post, seen from the leaned eye, is about 4 degrees wide. 9 degrees puts the disc beside it.
             heading = here.sun.azimuth + 9;
             view.yaw = -9 * DEG;
-            // 24.6° under the Sun: the disc clears the top of the 60° windscreen and the glareshield
-            // stays along the bottom. Higher, and the cabin is the ceiling; lower, and the corona leaves.
-            view.pitch = here.sun.trueAltitude * DEG - 24.6 * DEG;
+            // Lean toward the glass. From the seat the 85° frame takes in the door and both walls;
+            // from here the door is behind the eye and the walls fall outside the windscreen posts.
+            // The eye sits just above the glareshield, so the coaming is a band along the bottom
+            // while the Sun (23.5° above the view centre) stays inside the glass.
+            view.lean = [0.52, 0.0, 0.05];
+            view.pitch = here.sun.trueAltitude * DEG - 23.5 * DEG;
             view.pinned = true;
           }
         }

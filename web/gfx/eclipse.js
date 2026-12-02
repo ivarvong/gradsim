@@ -307,6 +307,17 @@ float eclipseOpen(vec3 p) {
   if (eclGeom.w < 0.5 || eclGeom.x < 1.0) return 1.0;
   return 1.0 - eclipseCovered(p);
 }
+// Metres from the shadow's axis (the Sun's direction through the Moon). Smooth on an
+// ellipsoid point: a coarse mesh's chord turns the same test into a polygon.
+float eclipseAxisDistance(vec3 p) {
+  vec3 moonPos = dot(moonAt.xyz, moonAt.xyz) > 1.0 ? moonAt.xyz : eyeT.xyz + moonDir.xyz * eclGeom.x;
+  return length(cross(p - moonPos, sunDir.xyz));
+}
+// Display shade from a high eye. 0 on the axis, 1 about 1500 km out: the umbra is an
+// ellipse and the penumbra is a continuous radial falloff, not the geometric limb's step.
+float eclipseFalloff(vec3 p) {
+  return smoothstep(100000.0, 700000.0, eclipseAxisDistance(p));
+}
 // Fraction of the full beam to draw. Geometric open is right in daylight (a partial eclipse just
 // dims the Sun). Once the eye is in the umbra, skyFull.w is 1 and the exposure is twilight, and the
 // raw beam would clip to one colour a few dozen kilometres outside the shadow. Open is 0 across the
