@@ -144,11 +144,11 @@ void main() {
     float F = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
     vec3 sky = R.y > -0.02 ? skyLookup(R) : vec3(dot(skyE.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.10 / M_PI) * exposure();
     bool screen = (v_body.z < -0.20 && v_body.x > 0.72) || abs(v_body.y) > 0.42;
-    vec3 L = sky * F * (screen ? 0.42 : 0.55);
+    vec3 L = sky * F * (screen ? 0.42 : 0.10);
     if (!screen) {
       // A reflection band across the gauge glass, and the bezel's contact reads as a darker ring outside the glass.
       float band = exp(-pow((v_body.z + 0.055) / 0.012, 2.0)) + 0.65 * exp(-pow((v_body.z - 0.012) / 0.010, 2.0));
-      L += sky * band * 0.28;
+      L += sky * band * 0.06;
       float glint = pow(max(dot(normalize(R), sunDir.xyz), 0.0), 64.0);
       vec2 gp = v_body.yz;
       float dust = smoothstep(0.72, 0.94, vnoise(gp * 70.0)) * smoothstep(0.55, 0.9, vnoise(gp * 14.0 + 3.0));
@@ -163,7 +163,7 @@ void main() {
     return;
   }
   vec3 nGeo = n;
-  vec3 albedo; float rough = 0.85, metal = 0.0, glow = 0.0;
+  vec3 albedo; float rough = 0.85, metal = 0.0, glow = 0.0, faceInk = 0.0;
   vec3 lamp = vec3(1.0);
   float wear = cabinWear(v_body);
   vec2 su = surfUv(v_body, nGeo);
@@ -174,8 +174,14 @@ void main() {
     vec2 fw = fwidth(v_uv);
     float px = max(length(fw * vec2(textureSize(u_atlas, 0))), 1e-4);
     float lod = max(log2(px) - 0.45, 0.0);
-    albedo = textureLod(u_atlas, v_uv, lod).rgb * 0.92;
-    rough = 0.55;
+    vec3 face = textureLod(u_atlas, v_uv, lod).rgb;
+    // Black faces, white markings. A coarse mip mixes the green arc into the field and lifts it
+    // just bright enough to read as an olive face, so only the bright ink is kept.
+    float fy = dot(face, vec3(0.2126, 0.7152, 0.0722));
+    // The ink is white. Keeping the texel colour here left the green arc's mip as an olive field.
+    faceInk = smoothstep(0.42, 0.72, fy);
+    albedo = mix(vec3(0.008), vec3(0.82), faceInk);
+    rough = 0.42;
   } else if (mat == 2) { albedo = vec3(0.010, 0.010, 0.011); rough = 0.42; metal = c172 ? 0.15 : 0.84; }
   else if (mat == 4) {
     // The shaft. The horn is mat 17, so this stays chrome on the 172. The SR-71 yoke is one piece.
@@ -191,9 +197,10 @@ void main() {
     float fine = vnoise(su * vec2(140.0, 110.0));
     bool ceiling = v_body.z < -0.42;
     // The side walls sit in the cabin's shadow. The left one, beside the pilot, is the dark slab in the photo.
-    vec3 fabric = ceiling ? vec3(0.22, 0.20, 0.17) : vec3(0.10, 0.075, 0.055);
-    // The pilot's wall is the dark door in the photo: warm brown in shadow, not the beige slab and not a black hole.
-    if (!ceiling && v_body.y < -0.05) fabric *= 0.72;
+    vec3 fabric = ceiling ? vec3(0.16, 0.15, 0.13) : vec3(0.035, 0.030, 0.026);
+    // The pilot's door is a dark curved panel in shadow. A vertical rib keeps it from reading as one flat polygon.
+    if (!ceiling) fabric *= 0.85 + 0.15 * sin(v_body.x * 28.0);
+    if (!ceiling && abs(v_body.y) > 0.05) fabric *= 0.40;
     float shade = smoothstep(0.18, 0.52, abs(v_body.y)) * 0.40 + smoothstep(0.25, 0.85, v_body.x) * 0.30;
     albedo = (c172 ? fabric : vec3(0.055)) * (0.86 + 0.16 * cloth) * (0.94 + 0.08 * fine) * (1.0 - (c172 ? shade : 0.0));
     rough = c172 ? 0.88 : 0.92;
@@ -211,12 +218,12 @@ void main() {
     float pit = smoothstep(0.16, 0.34, pore);
     bool seat = v_body.z > 0.02;
     // Glareshield: dark matte charcoal, crinkle. Seats: darker grey vinyl. Not the panel's grey.
-    vec3 base = seat ? vec3(0.045, 0.044, 0.042) : vec3(0.042, 0.042, 0.040);
+    vec3 base = seat ? vec3(0.045, 0.044, 0.042) : vec3(0.012, 0.012, 0.013);
     albedo = base * (0.82 + 0.20 * grain) * (0.94 + 0.08 * fine) * (1.0 - 0.22 * pit);
     float seam = exp(-pow((v_body.x - 0.70) / 0.0035, 2.0));
     albedo *= 1.0 - 0.45 * seam * (seat ? 0.0 : 1.0);
-    rough = seat ? 0.62 : mix(0.55, 0.72, pit);
-    metal = seat ? 0.0 : 0.08;
+    rough = seat ? 0.62 : 0.86;
+    metal = 0.0;
   } else if (mat == 12) { albedo = vec3(0.72, 0.71, 0.66); rough = 0.16; metal = 1.0; }
   else if (mat == 15) {
     // Procedural faces. floor(v) is the kind: 0 clock, 1-4 engine and nav dials, 5 a placard, 6 the compass card.
@@ -238,7 +245,7 @@ void main() {
       hand = 1.0 - smoothstep(0.016, 0.04, sdSeg(uv, vec2(0.0), tip));
       float arc = kind < 2.5 ? 0.15 : 0.55;
       float inArc = smoothstep(0.30, 0.36, d) * (1.0 - smoothstep(0.42, 0.47, d)) * smoothstep(0.15, 0.0, abs(ang - arc));
-      ink = mix(ink, kind < 2.5 ? vec3(0.20, 0.78, 0.28) : vec3(0.90, 0.74, 0.16), inArc);
+      ink = mix(ink, vec3(0.86, 0.84, 0.78), inArc);
       hand = max(hand, inArc);
     } else if (kind < 5.5) {
       paper = vec3(0.74, 0.72, 0.64);
@@ -249,8 +256,8 @@ void main() {
       hand = 1.0 - smoothstep(0.05, 0.11, wd);
       tick = 0.0;
     } else {
-      paper = vec3(0.80, 0.78, 0.70);
-      ink = vec3(0.08, 0.07, 0.06);
+      paper = vec3(0.55, 0.54, 0.50);
+      ink = vec3(0.82, 0.80, 0.74);
       tick = (1.0 - smoothstep(0.015, 0.05, abs(fract(uv.x * 8.0) - 0.5))) * (1.0 - smoothstep(0.28, 0.42, abs(uv.y)));
       hand = 1.0 - smoothstep(0.008, 0.025, abs(uv.x));
     }
@@ -272,7 +279,8 @@ void main() {
     float unit = floor(v_uv.y);
     vec2 uv = vec2(fract(v_uv.x), fract(v_uv.y));
     bool onScreen = uv.x > 0.06 && uv.x < 0.72 && uv.y > 0.18 && uv.y < 0.84;
-    lamp = unit < 0.5 ? vec3(0.25, 0.95, 0.40) : vec3(1.0, 0.28, 0.06);
+    // Distinct racks: audio is a knob row, then amber COM, the CDI is the atlas slot, amber NAV, red transponder, amber ADF.
+    lamp = unit < 0.5 ? vec3(0.20, 0.85, 0.32) : unit < 3.5 ? vec3(1.00, 0.55, 0.10) : unit < 4.5 ? vec3(1.00, 0.16, 0.05) : vec3(1.00, 0.62, 0.16);
     // Seven-segment faces, one pattern per unit: comm 121.50, nav 118.10, transponder 1200.
     int seq = unit < 0.5 ? 12150 : unit < 1.5 ? 11810 : unit < 2.5 ? 1200 : unit < 3.5 ? 12485 : unit < 4.5 ? 11020 : 7000;
     int place = 10000;
@@ -298,12 +306,18 @@ void main() {
       }
     }
     float knob = 0.0;
-    knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.40))));
-    knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.68))));
-    albedo = onScreen ? mix(vec3(0.004, 0.005, 0.006), lamp, digits) : vec3(0.015, 0.015, 0.016);
+    if (unit < 0.5) {
+      digits = 0.0;
+      for (int i = 0; i < 6; i++) knob = max(knob, 1.0 - smoothstep(0.035, 0.06, length(uv - vec2(0.14 + float(i) * 0.13, 0.55))));
+    } else {
+      knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.40))));
+      knob = max(knob, 1.0 - smoothstep(0.045, 0.07, length(uv - vec2(0.86, 0.68))));
+    }
+    bool show = onScreen && unit > 0.5;
+    albedo = show ? mix(vec3(0.004, 0.005, 0.006), lamp, digits) : vec3(0.012, 0.012, 0.013);
     albedo = mix(albedo, vec3(0.03, 0.03, 0.032), knob);
-    rough = onScreen ? 0.22 : 0.5;
-    glow = onScreen ? digits : 0.0;
+    rough = show ? 0.22 : 0.55;
+    glow = show ? digits : 0.0;
   } else {
     // Instrument panel: flat medium-dark grey. The glareshield is a different, darker material.
     float c = crinkle(su * 28.0);
@@ -356,7 +370,7 @@ void main() {
     float dy = max(max(0.155 - v_body.y, v_body.y - 0.33), 0.0);
     float dzs = max(max(-0.135 - v_body.z, v_body.z - 0.155), 0.0);
     float stack = 1.0 - smoothstep(0.0, 0.016, abs(length(vec2(dy, dzs)) - 0.006));
-    ao *= mix(1.0, 0.55, coaming) * mix(1.0, 0.72, corner) * mix(1.0, 0.62, stack);
+    ao *= mix(1.0, 0.28, coaming) * mix(1.0, 0.72, corner) * mix(1.0, 0.62, stack);
   }
   // The fill is sky through the glazing. The Sun is a separate beam, and only where the glazing lets it through.
   vec2 vis = terrainShadow(v_pos);
@@ -400,7 +414,7 @@ void main() {
   if (mat == 12 && nl > 0.0) L += pbrLight(s, n, V, sunDir.xyz, sun * 0.55) * exposure();
   if (c172 && mat == 5 && v_body.z < -0.40) L *= mix(0.62, 1.0, smoothstep(0.75, 0.28, v_body.x));
   // The pilot's door is in shadow in the photo. The fill otherwise lights that wall brighter than the panel.
-  if (c172 && mat == 5 && v_body.y < -0.05 && v_body.z > -0.40) L *= 0.34;
+  if (c172 && mat == 5 && abs(v_body.y) > 0.05 && v_body.z > -0.40) L *= 0.16;
   if (c172 && mat == 4) {
     // Chrome is a dark shaft with a glint on the silhouette. A broad rim painted the tube white.
     L *= 0.08;
@@ -412,10 +426,13 @@ void main() {
     float spec = pow(max(dot(n, normalize(V + sunDir.xyz)), 0.0), 40.0);
     L += vec3(0.40, 0.39, 0.36) * spec * 0.45 * exposure();
   }
+  if (c172 && mat == 1) {
+    float glass = pow(1.0 - max(dot(n, V), 0.0), 3.2);
+    L += vec3(0.55, 0.58, 0.62) * glass * 0.10 * exposure();
+  }
   if (c172 && mat == 2) {
-    float fres = pow(1.0 - max(dot(n, V), 0.0), 2.4);
-    float edge = smoothstep(0.02, 0.18, length(fwidth(nGeo)));
-    L += vec3(0.55, 0.55, 0.56) * max(fres * 0.35, edge * 0.80) * exposure();
+    float fres = pow(1.0 - max(dot(n, V), 0.0), 2.8);
+    L += vec3(0.20, 0.21, 0.22) * fres * 0.10 * exposure();
   }
   // Lit displays. Added after exposure so they stay readable when the cabin is dark.
   if (glow > 0.0) L += lamp * glow * mix(1.4, 0.35, clamp(sunDir.y * 2.0, 0.0, 1.0));
@@ -427,13 +444,15 @@ void main() {
     // Linear in the up-component, so the crinkle normal is not crushed by a saturated step.
     // The underside stays darker; the panel's own occlusion is the shadow under the lip.
     float skyFace = clamp(-bn.z, 0.0, 1.0);
-    L *= mix(0.72, 0.95, skyFace);
-    // The round nose is seen at a grazing angle. Lift it against the flat top so the pad reads as a pad.
-    float fres = pow(1.0 - max(dot(n, V), 0.0), 1.5);
-    L *= mix(1.0, 2.6, fres);
+    L *= mix(0.45, 0.70, skyFace);
+    // Matte pad. A small lift on the round nose, not a grey sheen.
+    float fres = pow(1.0 - max(dot(n, V), 0.0), 2.2);
+    L *= mix(1.0, 1.25, fres);
     float spec = pow(max(dot(n, normalize(V + sunDir.xyz)), 0.0), 24.0);
     L += vec3(0.55, 0.46, 0.34) * spec * (1.0 - skyFace) * exposure();
   }
+  // The face is black with white marks. Written last so the fill cannot tint it.
+  if (c172 && mat == 1) L = mix(vec3(0.012), vec3(1.7), faceInk);
   o = finish(L, 1.0);
 }`;
 

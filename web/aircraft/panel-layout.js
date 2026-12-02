@@ -55,12 +55,13 @@ export const SWITCHES = [
  */
 export const CONTROLS = {
   // The pilot's horn sits in the lower-left foreground, its pivot below the left gauges so the shaft
-  // does not cross them. The copilot's pivot is the bottom-right corner, so from the left seat the horn
-  // is mostly outside the frame rather than across the radios.
+  // does not cross them. The copilot's pivot stays right of the stack; the horn itself is drawn forward
+  // of that pivot so both grips are in the lower foreground.
   yokeL: { y: -0.40, z: 0.175 },
   yokeR: { y: 0.47, z: 0.23 },
-  throttle: { y: 0.37, z: 0.175 },
-  mixture: { y: 0.43, z: 0.175 },
+  // Center pedestal, between the two horns, where the photo's quadrant sits.
+  throttle: { y: -0.04, z: 0.128 },
+  mixture: { y: 0.045, z: 0.128 },
   trim: { y: -0.34, z: 0.16 },
   flaps: { y: 0.40, z: 0.22 },
   fuel: { y: -0.46, z: 0.18 },

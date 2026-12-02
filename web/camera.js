@@ -158,9 +158,9 @@ export const scaffolded = (params) => params.get("visual") === "sr71" && params.
 
 /** Chase-view framing per airframe: distance behind and height above the centre of gravity (m), orbit limits. */
 export const FRAMING = {
-  // The left seat looks 9 degrees down and 9 degrees right (CHOSEN): the six-pack stays in front of the pilot,
-  // the stack comes into a 78 degree frame, and the sill stays above 40 % of the viewport (cockpit_check).
-  c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0.16, pitch: -0.16 }, sillTan: 0.15 / 0.90 },
+  // The left seat looks 14 degrees down and 9 degrees right (CHOSEN): the glareshield top sits about
+  // 30 % down the frame, matching the left-seat photo, and the sill stays above 22 % (cockpit_check).
+  c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0.16, pitch: -0.24 }, sillTan: 0.15 / 0.90 },
   // The SR-71's cockpit view rests 10 degrees down (CHOSEN): its instruments sit 25 to 45 degrees under the eye line.
   // Its sill: the coaming's edge 1.0 m ahead of and 0.125 m under the eye (aircraft/cockpit.js sr71Cockpit).
   sr71: { distance: 46, height: 8, target: 1.0, rest: { yaw: 0, pitch: -0.17 }, sillTan: 0.125 / 1.0 },

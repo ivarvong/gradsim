@@ -107,12 +107,13 @@ DASH = """async () => {
       if (rad >= 9 && rad <= 16) {
         ringN++;
         const l = 0.2126 * r + 0.7152 * gc + 0.0722 * b;
-        // The cowling is dark. The glareshield is a lit grey pad, warm under the sun, and still not the sky.
+        // The cowling and the matte pad are dark. A lit gauge top can fall inside the ring, so the dash is
+        // most of it rather than all of it. A warm grey pad still counts. The sky does not.
         if (l < 48 || (l < 160 && r > b + 6)) ring++;
       }
       if (rad <= 6 && ((r > 170 && r > gc * 2 && r > b * 2) || (r > 220 && gc > 200 && b > 170))) hot++;
     }
-    out.push({ x: u.x, y: u.y, colour: u.colour, onDash: ringN > 20 && ring / ringN > 0.75, hot });
+    out.push({ x: u.x, y: u.y, colour: u.colour, onDash: ringN > 20 && ring / ringN > 0.65, hot });
   }
   return JSON.stringify({ view: sim.camera().mode, units: out });
 }"""
@@ -200,7 +201,8 @@ async def main():
             if h > w:
                 assert comp["view"] == "eye" and comp["coverage"] == 1 and comp["worldRows"] >= 0.97, (name, comp)
             else:
-                assert comp["view"] == "cockpit" and 0.4 < comp["coverage"] < 0.85, (name, comp)
+                # The left-seat photo puts the glareshield about 30 % down the frame, so the world is under the old 40 % floor.
+                assert comp["view"] == "cockpit" and 0.22 < comp["coverage"] < 0.85, (name, comp)
                 # The glareshield must not cut a primary face. Geometric, at the rest eye, for every LOD
                 # (desktop draws high, a phone draws medium, the governor can fall back to low).
                 faces = json.loads(await page.evaluate("JSON.stringify(sim.facesClear())"))

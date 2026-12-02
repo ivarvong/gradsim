@@ -212,18 +212,32 @@ function addRadios(g) {
   const band = (z0, z1, row) => g.quad(
     rw(r.y0 + 0.006, z0, -0.001), rw(r.y1 - 0.022, z0, -0.001), rw(r.y1 - 0.022, z1, -0.001), rw(r.y0 + 0.006, z1, -0.001),
     n, 14, [[0, row], [1, row], [1, row + 0.9], [0, row + 0.9]]);
+  const knob = (kz, ky, rad) => {
+    const kc = [xw(kz) - 0.005, ky, kz];
+    g.fan(kc, Array.from({ length: 8 }, (_, k) => {
+      const a = 2 * Math.PI * k / 8;
+      return [kc[0] - 0.002, kc[1] + Math.cos(a) * rad, kc[2] + Math.sin(a) * rad];
+    }), n, 12);
+  };
   for (let i = 0; i < slots; i++) {
     const z0 = r.z0 + i * h, z1 = z0 + h;
     g.quad(o(r.y0, z0), o(r.y1, z0), o(r.y1, z0 + 0.003), o(r.y0, z0 + 0.003), n, 2);
-    g.quad(o(r.y1 - 0.004, z0), o(r.y1, z0), o(r.y1, z1), o(r.y1 - 0.004, z1), n, 2);
     if (i === 2) continue;
-    band(z0 + 0.004, z1 - 0.004, i + 0.05);
-    for (const kz of [z0 + h * 0.32, z0 + h * 0.68]) {
-      const kc = [xw(kz) - 0.004, r.y1 - 0.012, kz];
-      g.fan(kc, Array.from({ length: 8 }, (_, k) => {
-        const a = 2 * Math.PI * k / 8;
-        return [kc[0] - 0.002, kc[1] + Math.cos(a) * 0.005, kc[2] + Math.sin(a) * 0.005];
-      }), n, 12);
+    // Audio is a full-width knob row. The COM and NAV leave a knob column. The transponder is a short window.
+    const right = i === 0 ? 0.006 : 0.028;
+    const inset = i === 4 ? 0.012 : 0.004;
+    g.quad(o(r.y1 - right, z0), o(r.y1, z0), o(r.y1, z1), o(r.y1 - right, z1), n, 2);
+    band(z0 + inset, z1 - inset, i + 0.05);
+    const ky = r.y1 - 0.014;
+    if (i === 0) {
+      for (let k = 0; k < 6; k++) knob(z0 + h * (0.12 + k * 0.13), r.y0 + 0.014 + (k % 2) * 0.008, 0.004);
+    } else if (i === 4) {
+      for (let k = 0; k < 4; k++) knob(z0 + h * (0.18 + k * 0.18), ky, 0.0045);
+    } else if (i === 5) {
+      knob((z0 + z1) * 0.5, ky, 0.009);
+    } else {
+      knob(z0 + h * 0.35, ky, 0.007);
+      knob(z0 + h * 0.68, ky, 0.005);
     }
   }
 }
@@ -236,17 +250,17 @@ function addGlareshield(g, sp) {
   grid(g, nu, nv, (u, v) => {
     const y = -CABIN_Y + v * (2 * CABIN_Y);
     const edge = Math.min(1, Math.abs(y) / CABIN_Y);
-    // Thick pad: a round nose 6 cm toward the pilot, then a flat top back to the glass.
-    // The top stays near z -0.19 so the horizon remains above it.
+    // A thick padded roll: 11 cm toward the pilot and 9 cm deep, then a short top back to the glass.
+    // The nose stays above the six-pack's face samples, and the analytic coaming throws the shadow.
     let x, z;
-    if (u < 0.55) {
-      const a = (u / 0.55) * Math.PI * 0.5;
-      x = 0.600 - Math.sin(a) * 0.082;
-      z = -0.144 - (1 - Math.cos(a)) * 0.058;
+    if (u < 0.62) {
+      const a = (u / 0.62) * Math.PI * 0.5;
+      x = 0.600 - Math.sin(a) * 0.100;
+      z = -0.158 - (1 - Math.cos(a)) * 0.070;
     } else {
-      const t = (u - 0.55) / 0.45;
-      x = 0.518 + t * 0.095;
-      z = -0.202 - t * 0.004;
+      const t = (u - 0.62) / 0.38;
+      x = 0.500 + t * 0.150;
+      z = -0.228 - t * 0.006;
     }
     z += -edge * edge * 0.008 * Math.min(1, u * 2);
     return [x, y, z];
@@ -297,20 +311,26 @@ const GLASS_TOP = { x: 0.78, z: -0.50, y: 0.40 };
 function addFrame(g, sp) {
   // Slim straight posts around a wide trapezoid. Vertices stay at x >= 0.74, past the occlusion cut.
   const sides = sp.frame[0] > 40 ? 12 : sp.frame[0] > 12 ? 8 : 5;
-  const post = (a, b) => sweep(g, [a, b], 0.007, sides, 0, false);
+  const post = (a, b) => sweep(g, [a, b], 0.018, sides, 2, false);
   const yb = GLASS_BOT.y, yt = GLASS_TOP.y;
   post([GLASS_BOT.x, -yb, GLASS_BOT.z], [GLASS_TOP.x, -yt, GLASS_TOP.z]);
   post([GLASS_BOT.x, yb, GLASS_BOT.z], [GLASS_TOP.x, yt, GLASS_TOP.z]);
   post([GLASS_BOT.x + 0.01, 0, GLASS_BOT.z], [GLASS_TOP.x, 0, GLASS_TOP.z + 0.01]);
   post([GLASS_TOP.x, -yt, GLASS_TOP.z], [GLASS_TOP.x, yt, GLASS_TOP.z]);
-  // Vertical card compass on the pad, centred: a black housing and a lit card window.
+  // Wet compass on top of the pad, centred. The card faces the pilot; the housing is black.
   {
-    const c = [0.56, 0, -0.172];
-    g.quad([c[0], -0.032, c[2] + 0.004], [c[0], 0.032, c[2] + 0.004], [c[0], 0.032, c[2] - 0.026], [c[0], -0.032, c[2] - 0.026], [-1, 0, 0], 2);
+    const x0 = 0.53, x1 = 0.50, y = 0.026, z0 = -0.236, z1 = -0.282;
+    g.quad([x0, -y, z0], [x0, y, z0], [x0, y, z1], [x0, -y, z1], [-1, 0, 0], 2);
+    g.quad([x1, y, z0], [x1, -y, z0], [x1, -y, z1], [x1, y, z1], [1, 0, 0], 2);
+    g.quad([x0, -y, z1], [x0, y, z1], [x1, y, z1], [x1, -y, z1], [0, 0, -1], 2);
+    g.quad([x1, -y, z0], [x1, y, z0], [x0, y, z0], [x0, -y, z0], [0, 0, 1], 2);
+    g.quad([x0, -y, z0], [x1, -y, z0], [x1, -y, z1], [x0, -y, z1], [0, -1, 0], 2);
+    g.quad([x1, y, z0], [x0, y, z0], [x0, y, z1], [x1, y, z1], [0, 1, 0], 2);
+    // The card faces the pilot, on the near side of the housing.
     g.quad(
-      [c[0] - 0.002, -0.016, c[2] - 0.002], [c[0] - 0.002, 0.016, c[2] - 0.002],
-      [c[0] - 0.002, 0.016, c[2] - 0.020], [c[0] - 0.002, -0.016, c[2] - 0.020],
-      [-1, 0, 0], 15, [[0.08, 6.08], [0.92, 6.08], [0.92, 6.92], [0.08, 6.92]]);
+      [x0 - 0.002, -0.016, z0 + 0.008], [x0 - 0.002, 0.016, z0 + 0.008],
+      [x0 - 0.002, 0.016, z1 + 0.010], [x0 - 0.002, -0.016, z1 + 0.010],
+      [-1, 0, 0], 15, [[0.12, 6.12], [0.88, 6.12], [0.88, 6.88], [0.12, 6.88]]);
   }
   // Underside of the high wing, a short belly from the header forward. Dark, and attached to the header.
   const wn = sp.frame[0] > 40 ? 64 : sp.frame[0] > 12 ? 12 : 4;
@@ -349,7 +369,7 @@ function addDoor(g, sp, s) {
   const tubeN = low ? 4 : sp.frame[0] > 40 ? 8 : 5;
   const yb = s * 0.502;
   const loop = windowLoop(0.16, 0.86, -0.50, -0.16, 0.045, low ? 2 : 4);
-  sweep(g, loop.map(([x, z]) => [x, yb, z]), 0.007, tubeN, 2, false);
+  sweep(g, loop.map(([x, z]) => [x, yb, z]), 0.016, tubeN, 2, false);
   if (!low) {
     const gasket = windowLoop(0.19, 0.83, -0.47, -0.19, 0.032, 2);
     sweep(g, gasket.map(([x, z]) => [x, s * 0.494, z]), 0.0032, 4, 13, false);
@@ -439,7 +459,7 @@ function addSeatsAndLiner(g, sp) {
   for (const s of [-1, 1]) {
     grid(g, sp.wall[0], sp.wall[1], (u, v) => {
       const x = 0.14 + u * 0.74;
-      const bow = Math.sin(Math.PI * Math.min(1, v * 1.4)) * 0.012;
+      const bow = Math.sin(Math.PI * Math.min(1, v * 1.15)) * 0.045 + Math.sin(u * Math.PI) * 0.018;
       const z = -0.12 + v * 0.40;
       return [x, s * (0.50 - bow), z];
     }, 5, [0, -s, 0]);
@@ -464,7 +484,7 @@ function addControls(g, sp) {
     const left = side.y < 0;
     // Pilot: the horn's top is in the lower-left of the seat view and the grip runs off the bottom edge.
     // Copilot: low and right of the stack, so the left seat sees only the corner of it.
-    const hub = left ? [pivot[0] - 0.375, -0.47, -0.045] : [pivot[0] - 0.12, 0.50, 0.20];
+    const hub = left ? [pivot[0] - 0.34, -0.40, 0.02] : [pivot[0] - 0.30, 0.16, 0.06];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
@@ -479,7 +499,7 @@ function addControls(g, sp) {
     // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
     {
       // The pilot's right tip stays left of the six-pack. The copilot's arc is short, so it stays out of the stack.
-      const R = left ? 0.12 : 0.06, tube = 0.016, a0 = left ? -0.35 : -0.25, a1 = left ? 0.90 : 0.20;
+      const R = 0.13, tube = 0.018, a0 = left ? -1.05 : -1.10, a1 = left ? 0.85 : 0.90;
       const cx = hub[0] - 0.012, cy = hub[1], cz = hub[2] - R;
       const base = g.v.length / 9;
       const seg = Math.max(yn, 8);
@@ -504,9 +524,9 @@ function addControls(g, sp) {
   g.quad([ped[0], ped[1] - 0.045, ped[2]], [ped[0], ped[1] + 0.055, ped[2]], [ped[0], ped[1] + 0.055, ped[2] + 0.028], [ped[0], ped[1] - 0.045, ped[2] + 0.028], [-1, 0, 0], 0);
   const lever = (ctl, mat) => {
     const b = [panelX(ctl.z) - 0.004, ctl.y, ctl.z];
-    sweep(g, [[b[0] + 0.002, ctl.y, b[2] + 0.016], [b[0] - 0.006, ctl.y, b[2]], [b[0] - 0.028, ctl.y, b[2] - 0.006]], 0.007, 8, mat);
+    sweep(g, [[b[0] + 0.002, ctl.y, b[2] + 0.016], [b[0] - 0.006, ctl.y, b[2]], [b[0] - 0.040, ctl.y, b[2] - 0.010]], 0.010, 8, mat);
     // The knob, toward the pilot.
-    const k = [b[0] - 0.034, ctl.y, b[2] - 0.008];
+    const k = [b[0] - 0.046, ctl.y, b[2] - 0.012];
     g.fan(k, Array.from({ length: 10 }, (_, i) => {
       const a = 2 * Math.PI * i / 10;
       return [k[0] - 0.006, k[1] + Math.cos(a) * 0.012, k[2] + Math.sin(a) * 0.012];
@@ -597,6 +617,21 @@ function addDressing(g, sp) {
     g.quad([x - 0.001, y - 0.022, z - 0.003], [x - 0.001, y + 0.022, z - 0.003], [x - 0.001, y + 0.022, z + 0.003], [x - 0.001, y - 0.022, z + 0.003], [-1, 0, 0], 7);
   }
   if (!fine) return;
+  // The band under the six-pack, above the yokes: two switch rows and a placard, where the photo is packed.
+  for (let row = 0; row < 2; row++) for (let i = 0; i < 7; i++) {
+    const y = -0.16 + i * 0.048, z = 0.062 + row * 0.036;
+    const x = panelX(z) - 0.003;
+    g.quad([x, y - 0.010, z - 0.007], [x, y + 0.010, z - 0.007], [x, y + 0.010, z + 0.007], [x, y - 0.010, z + 0.007], [-1, 0, 0], 0);
+    g.quad([x - 0.006, y - 0.0025, z], [x - 0.006, y + 0.0025, z], [x - 0.001, y + 0.0025, z - 0.012], [x - 0.001, y - 0.0025, z - 0.012], [-1, 0, 0], 12);
+  }
+  placard(g, -0.28, 0.100, 0.048, 0.014, 0);
+  // A switch and breaker row across the lower panel, under the six-pack, where the photo is packed.
+  for (let i = 0; i < 8; i++) {
+    const y = -0.22 + i * 0.045, z = 0.155;
+    const x = panelX(z) - 0.003;
+    g.quad([x, y - 0.008, z - 0.006], [x, y + 0.008, z - 0.006], [x, y + 0.008, z + 0.006], [x, y - 0.008, z + 0.006], [-1, 0, 0], 0);
+    g.quad([x - 0.005, y - 0.002, z], [x - 0.005, y + 0.002, z], [x - 0.001, y + 0.002, z - 0.010], [x - 0.001, y - 0.002, z - 0.010], [-1, 0, 0], 12);
+  }
   // Circuit breakers in the gap between the round column and the radio stack, where the frame still sees them.
   for (let row = 0; row < 6; row++) for (let col = 0; col < 2; col++) {
     const y = 0.100 + col * 0.018, z = -0.10 + row * 0.038;
