@@ -158,9 +158,9 @@ export const scaffolded = (params) => params.get("visual") === "sr71" && params.
 
 /** Chase-view framing per airframe: distance behind and height above the centre of gravity (m), orbit limits. */
 export const FRAMING = {
-  // The left seat looks 10 degrees down and 9 degrees right (CHOSEN): the six-pack stays in front of the pilot,
+  // The left seat looks 9 degrees down and 9 degrees right (CHOSEN): the six-pack stays in front of the pilot,
   // the stack comes into a 78 degree frame, and the sill stays above 40 % of the viewport (cockpit_check).
-  c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0.16, pitch: -0.17 }, sillTan: 0.15 / 0.90 },
+  c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0.16, pitch: -0.16 }, sillTan: 0.15 / 0.90 },
   // The SR-71's cockpit view rests 10 degrees down (CHOSEN): its instruments sit 25 to 45 degrees under the eye line.
   // Its sill: the coaming's edge 1.0 m ahead of and 0.125 m under the eye (aircraft/cockpit.js sr71Cockpit).
   sr71: { distance: 46, height: 8, target: 1.0, rest: { yaw: 0, pitch: -0.17 }, sillTan: 0.125 / 1.0 },
@@ -172,8 +172,9 @@ export const SR71_EYE_BODY = [13.45, 0.0, -0.9], SR71_CONTACT_Z = 1.9;
 export const C172_EYE_BODY = [0.10, 0.0, -0.29], C172_CONTACT_Z = 1.20;
 /** Where the left-seat pilot sits relative to the physics eye (body axes, metres). The physics eye stays on the
  *  centreline (core c172.rs); chase and tower still derive the centre of gravity from C172_EYE_BODY. The cockpit
- *  and the eye view add this, so the camera is the left seat. */
-export const C172_SEAT = [0, -0.25, 0];
+ *  and the eye view add this, so the camera is the left seat. x is aft, so an 80 mm instrument is about
+ *  75 cm from the eye. At 78° that is about 87 px on a 1280-wide frame, and the whole panel stays in view. */
+export const C172_SEAT = [-0.22, -0.25, 0];
 /** Horizontal field of the seat view, the framing of the reference 172 photo. Portrait keeps the older focal length. */
 export const C172_HFOV = 78 * Math.PI / 180;
 export function flightFocal(width, height) {

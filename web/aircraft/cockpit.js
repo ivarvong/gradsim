@@ -28,7 +28,7 @@ out vec3 v_pos; out vec3 v_normal; out vec2 v_uv; out float v_mat; out vec3 v_bo
 // The mesh is built at rest. Material ids 4 and 6..10 are the Cessna's controls (addC172Cabin).
 void pose(inout vec3 p, inout vec3 nr) {
   int part = int(a_mat + 0.5);
-  if (part == 4) {
+  if (part == 4 || part == 17) {
     vec3 piv = vec3(u_yoke.x, p.y < 0.0 ? u_yoke.z : u_yoke.w, u_yoke.y);
     vec3 q = p - piv;
     float ap = -u_ctrl.x * 0.18, cp = cos(ap), sp = sin(ap);
@@ -178,20 +178,22 @@ void main() {
     rough = 0.55;
   } else if (mat == 2) { albedo = vec3(0.010, 0.010, 0.011); rough = 0.42; metal = c172 ? 0.15 : 0.84; }
   else if (mat == 4) {
-    float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
-    float along = clamp((u_yoke.x - v_body.x) / 0.18, 0.0, 1.0);
-    float radial = length(vec2(v_body.y - sideY, v_body.z - (u_yoke.y - along * 0.06)));
-    // The shaft is the part back toward the panel. The wheel, further forward, stays black.
-    bool shaft = c172 && radial < 0.018 && v_body.x > u_yoke.x - 0.20;
+    // The shaft. The horn is mat 17, so this stays chrome on the 172. The SR-71 yoke is one piece.
     float grain = vnoise(su * 48.0);
-    albedo = shaft ? vec3(0.62, 0.63, 0.64) : vec3(0.018, 0.018, 0.019) * (0.90 + 0.12 * grain);
-    rough = shaft ? 0.18 : 0.48;
-    metal = shaft ? 1.0 : 0.0;
+    albedo = c172 ? vec3(0.62, 0.63, 0.64) : vec3(0.018, 0.018, 0.019) * (0.90 + 0.12 * grain);
+    rough = c172 ? 0.18 : 0.48;
+    metal = c172 ? 1.0 : 0.0;
+  } else if (mat == 17) {
+    albedo = vec3(0.012, 0.012, 0.013);
+    rough = 0.55;
   } else if (mat == 5) {
     float cloth = vnoise(su * vec2(36.0, 28.0));
     float fine = vnoise(su * vec2(140.0, 110.0));
     bool ceiling = v_body.z < -0.42;
-    vec3 fabric = ceiling ? vec3(0.50, 0.45, 0.38) : vec3(0.42, 0.37, 0.31);
+    // The side walls sit in the cabin's shadow. The left one, beside the pilot, is the dark slab in the photo.
+    vec3 fabric = ceiling ? vec3(0.22, 0.20, 0.17) : vec3(0.10, 0.075, 0.055);
+    // The pilot's wall is the dark door in the photo: warm brown in shadow, not the beige slab and not a black hole.
+    if (!ceiling && v_body.y < -0.05) fabric *= 0.72;
     float shade = smoothstep(0.18, 0.52, abs(v_body.y)) * 0.40 + smoothstep(0.25, 0.85, v_body.x) * 0.30;
     albedo = (c172 ? fabric : vec3(0.055)) * (0.86 + 0.16 * cloth) * (0.94 + 0.08 * fine) * (1.0 - (c172 ? shade : 0.0));
     rough = c172 ? 0.88 : 0.92;
@@ -397,14 +399,13 @@ void main() {
   // Satin screws face the pilot, so the upward-only key misses them. A tight specular off the sun.
   if (mat == 12 && nl > 0.0) L += pbrLight(s, n, V, sunDir.xyz, sun * 0.55) * exposure();
   if (c172 && mat == 5 && v_body.z < -0.40) L *= mix(0.62, 1.0, smoothstep(0.75, 0.28, v_body.x));
+  // The pilot's door is in shadow in the photo. The fill otherwise lights that wall brighter than the panel.
+  if (c172 && mat == 5 && v_body.y < -0.05 && v_body.z > -0.40) L *= 0.34;
   if (c172 && mat == 4) {
-    float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
-    float along = clamp((u_yoke.x - v_body.x) / 0.18, 0.0, 1.0);
-    float radial = length(vec2(v_body.y - sideY, v_body.z - (u_yoke.y - along * 0.06)));
-    if (!(radial < 0.018 && v_body.x > u_yoke.x - 0.20)) {
-      float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 1.6);
-      L += vec3(0.70, 0.72, 0.74) * rim * 0.85 * exposure();
-    }
+    // Chrome is a dark shaft with a glint on the silhouette. A broad rim painted the tube white.
+    L *= 0.08;
+    float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.5);
+    L += vec3(0.78, 0.80, 0.84) * rim * 0.20 * exposure();
   }
   // Satin on the near-black panel, and a bright edge on each bezel. The faces and the lit displays stay the contrast.
   if (c172 && mat == 0) {

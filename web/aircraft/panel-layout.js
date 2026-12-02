@@ -54,9 +54,11 @@ export const SWITCHES = [
  * the flap lever by the detent (0..1 across the four stops), the fuel handle by the selector position (0..3).
  */
 export const CONTROLS = {
-  // Shafts leave the panel horizontally and run back to each seat. The horns sit in the lower frame.
-  yokeL: { y: -0.50, z: -0.02 },
-  yokeR: { y: 0.10, z: -0.02 },
+  // The pilot's horn sits in the lower-left foreground, its pivot below the left gauges so the shaft
+  // does not cross them. The copilot's pivot is the bottom-right corner, so from the left seat the horn
+  // is mostly outside the frame rather than across the radios.
+  yokeL: { y: -0.40, z: 0.175 },
+  yokeR: { y: 0.47, z: 0.23 },
   throttle: { y: 0.37, z: 0.175 },
   mixture: { y: 0.43, z: 0.175 },
   trim: { y: -0.34, z: 0.16 },

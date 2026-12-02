@@ -412,13 +412,13 @@ function addSeatsAndLiner(g, sp) {
   for (const s of [-1, 1]) {
     const y0 = s * 0.08, y1 = s * 0.40;
     grid(g, sp.seat[0], sp.seat[1], (u, v) => {
-      const x = 0.02 + u * 0.34;
+      const x = -0.20 + u * 0.34;
       const y = y0 + (y1 - y0) * v;
       const z = 0.05 + 0.09 * Math.sin(u * Math.PI) + 0.015 * (1 - Math.sin(v * Math.PI));
       return [x, y, z];
     }, 11, [0, 0, -1]);
     grid(g, Math.max(4, sp.seat[0] >> 1), sp.seat[1], (u, v) => {
-      const x = 0.20 + u * 0.05;
+      const x = -0.02 + u * 0.05;
       const y = y0 + (y1 - y0) * v;
       const z = 0.16 - u * 0.30 + 0.012 * Math.sin(v * Math.PI);
       return [x, y, z];
@@ -459,12 +459,12 @@ function addControls(g, sp) {
   const [yn, sides] = sp.yoke;
   for (const side of [C172_PANEL.controls.yokeL, C172_PANEL.controls.yokeR]) {
     const pivot = [panelX(side.z), side.y, side.z];
-    // Horizontal: the same height and the same side as the pivot, straight out of the panel.
-    // The left shaft is long, so its horn fills the lower-left corner. The right shaft is shorter,
-    // so its horn stays inside the frame from the left seat. Both rise toward the pilot.
+    // The pilot's hub is close to the seat, so the horn fills the lower left. The copilot's hub
+    // sits low and right, mostly outside the left-seat frame.
     const left = side.y < 0;
-    const reach = left ? 0.18 : 0.10;
-    const hub = [pivot[0] - reach, side.y, side.z - reach * (0.06 / 0.18)];
+    // Pilot: the horn's top is in the lower-left of the seat view and the grip runs off the bottom edge.
+    // Copilot: low and right of the stack, so the left seat sees only the corner of it.
+    const hub = left ? [pivot[0] - 0.375, -0.47, -0.045] : [pivot[0] - 0.12, 0.50, 0.20];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
@@ -478,8 +478,9 @@ function addControls(g, sp) {
     // A ram's horn in the yz plane: the bottom passes through the hub, the ends rise.
     // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
     {
-      const R = left ? 0.105 : 0.10, tube = 0.016, a0 = left ? -0.95 : -0.78, a1 = left ? 0.95 : 0.78;
-      const cx = hub[0] - 0.012, cy = side.y, cz = hub[2] - R;
+      // The pilot's right tip stays left of the six-pack. The copilot's arc is short, so it stays out of the stack.
+      const R = left ? 0.12 : 0.06, tube = 0.016, a0 = left ? -0.35 : -0.25, a1 = left ? 0.90 : 0.20;
+      const cx = hub[0] - 0.012, cy = hub[1], cz = hub[2] - R;
       const base = g.v.length / 9;
       const seg = Math.max(yn, 8);
       for (let i = 0; i <= seg; i++) {
@@ -488,7 +489,7 @@ function addControls(g, sp) {
         const cy0 = cy + oy * R, cz0 = cz + oz * R;
         for (let k = 0; k < sides; k++) {
           const t = 2 * Math.PI * k / sides, ex = Math.cos(t), er = Math.sin(t);
-          g.add([cx + ex * tube, cy0 + oy * er * tube, cz0 + oz * er * tube], [ex, oy * er, oz * er], [i / seg, k / sides], 4);
+          g.add([cx + ex * tube, cy0 + oy * er * tube, cz0 + oz * er * tube], [ex, oy * er, oz * er], [i / seg, k / sides], 17);
         }
       }
       for (let i = 0; i < seg; i++) for (let k = 0; k < sides; k++) {

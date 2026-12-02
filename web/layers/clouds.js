@@ -267,11 +267,6 @@ void main() {
 #else
   o = vec4(c.rgb, 1.0 - c.a);
 #endif
-  // After the display grade, which puts the sunset back into a grey cloud. Clear sky is discarded above.
-  // The puff is a thin veil, so the blue sky shows through and it reads as a saturated cartoon.
-  // Cover with a cool grey in proportion to how much cloud the march found.
-  o.a = clamp(o.a * 5.0, 0.0, 0.88);
-  o.rgb = vec3(0.58, 0.61, 0.67);
 }`;
 
 // The low tier's sheet.
@@ -329,8 +324,6 @@ void main() {
 #else
   o = finish(c, alpha);
 #endif
-  o.a = clamp(alpha * 5.0, 0.0, 0.88);
-  o.rgb = vec3(0.58, 0.61, 0.67);
 }`;
 
 // The far deck (the continental world): the same clouds beyond the volume's 60 km, out to the horizon, seen from above
@@ -394,8 +387,6 @@ void main() {
 #else
   o = finish(c, alpha);
 #endif
-  o.a = clamp(alpha * 5.0, 0.0, 0.88);
-  o.rgb = vec3(0.58, 0.61, 0.67);
 }`;
 
 /**
