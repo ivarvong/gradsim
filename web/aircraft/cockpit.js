@@ -42,7 +42,7 @@ void pose(inout vec3 p, inout vec3 nr) {
     float lever = part == 6 ? u_ctrl.z : u_ctrl.w;
     p.z -= (lever - 0.5) * 0.020;
   } else if (part == 8) {
-    vec2 c = vec2(-0.40, 0.07);
+    vec2 c = vec2(-0.42, 0.10);
     vec2 q = p.yz - c; float a = u_ctrl2.x * 0.9, ca = cos(a), sa = sin(a);
     p.yz = c + mat2(ca, -sa, sa, ca) * q;
   } else if (part == 9) {
@@ -51,7 +51,7 @@ void pose(inout vec3 p, inout vec3 nr) {
     q.xz = mat2(ca, sa, -sa, ca) * q.xz;
     p = base + q;
   } else if (part == 10) {
-    vec2 c = vec2(-0.44, 0.10);
+    vec2 c = vec2(-0.46, 0.12);
     vec2 q = p.yz - c; float a = u_ctrl2.z * 0.40, ca = cos(a), sa = sin(a);
     p.yz = c + mat2(ca, -sa, sa, ca) * q;
   }
@@ -163,26 +163,6 @@ void main() {
     return;
   }
   vec3 nGeo = n;
-  // Sidewalls and the glareshield are lofts. Shade them with the section's curvature so a coarse triangle is not a facet.
-  {
-    vec3 bn0 = normalize(transpose(mat3(u_model)) * nGeo);
-    float side = smoothstep(0.26, 0.44, abs(v_body.y));
-    if (side > 0.0 && mat != 1) {
-      vec2 rad = v_body.yz - vec2(0.0, -0.02);
-      vec3 radial = normalize(vec3(bn0.x * 0.16, rad));
-      if (dot(radial, bn0) < 0.0) radial = -radial;
-      bn0 = normalize(mix(bn0, radial, side * 0.92));
-    }
-    if (mat == 11 && v_body.z < -0.05) {
-      // The shelf is a coarse loft, so shade it as one up-facing surface. The lip is a swept round: where its
-      // geometric normal rolls toward the pilot, keep that normal so the thickness reads.
-      vec3 shelf = normalize(vec3(0.03, 0.18 * v_body.y, -1.0));
-      float upFacing = smoothstep(-0.05, 0.55, -bn0.z);
-      bn0 = normalize(mix(bn0, shelf, 0.82 * upFacing));
-    }
-    n = normalize(mat3(u_model) * bn0);
-    nGeo = n;
-  }
   vec3 albedo; float rough = 0.85, metal = 0.0, glow = 0.0;
   vec3 lamp = vec3(1.0);
   float wear = cabinWear(v_body);
@@ -201,7 +181,7 @@ void main() {
     float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
     float radial = length(vec2(v_body.y - sideY, v_body.z - u_yoke.y));
     // The shaft is the part back toward the panel. The wheel, further forward, stays black.
-    bool shaft = c172 && radial < 0.014 && v_body.x > u_yoke.x - 0.062;
+    bool shaft = c172 && radial < 0.014 && v_body.x > u_yoke.x - 0.040;
     float grain = vnoise(su * 48.0);
     albedo = shaft ? vec3(0.62, 0.63, 0.64) : vec3(0.018, 0.018, 0.019) * (0.90 + 0.12 * grain);
     rough = shaft ? 0.18 : 0.48;
@@ -294,7 +274,7 @@ void main() {
     float micro = vnoise(su * 120.0 + 2.0);
     // Posts and the header sit above the panel (z < -0.15). They are the dark frame, not the panel's grey.
     bool post = c172 && v_body.z < -0.15 && v_body.x > 0.70;
-    vec3 paint = c172 ? (post ? vec3(0.010, 0.010, 0.011) : vec3(0.055, 0.056, 0.058)) : vec3(u_cabin.z);
+    vec3 paint = c172 ? (post ? vec3(0.012, 0.012, 0.013) : vec3(0.11, 0.112, 0.108)) : vec3(u_cabin.z);
     albedo = paint * (0.94 + 0.06 * c) * (0.97 + 0.04 * micro);
     albedo *= 1.0 - 0.15 * wear;
     rough = c172 ? 0.90 : mix(0.84, 0.48, wear);
@@ -320,13 +300,13 @@ void main() {
   float bezel = 0.0;
   if (mat == 0 || mat == 2) {
     vec2 yz = v_body.yz;
-    float ring = abs(length(yz - vec2(-0.097, -0.092)) - 0.046);
-    ring = min(ring, abs(length(yz - vec2( 0.000, -0.092)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2( 0.097, -0.092)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2(-0.097,  0.005)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2( 0.000,  0.005)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2( 0.097,  0.005)) - 0.046));
-    ring = min(ring, abs(length(yz - vec2(-0.190,  0.005)) - 0.039));
+    float ring = abs(length(yz - vec2(-0.347, -0.092)) - 0.046);
+    ring = min(ring, abs(length(yz - vec2(-0.250, -0.092)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.153, -0.092)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.347,  0.005)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.250,  0.005)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.153,  0.005)) - 0.046));
+    ring = min(ring, abs(length(yz - vec2(-0.440,  0.005)) - 0.039));
     bezel = smoothstep(0.012, 0.0, ring);
   }
   ao *= mix(1.0, 0.46, foot) * mix(1.0, 0.38, bezel);
@@ -336,10 +316,10 @@ void main() {
     coaming *= coaming;
     // Corners of the panel, and the gap around the radio stack.
     float corner = smoothstep(0.18, 0.48, abs(v_body.y)) * smoothstep(0.10, -0.08, v_body.z);
-    float dy = max(max(0.20 - v_body.y, v_body.y - 0.36), 0.0);
+    float dy = max(max(0.16 - v_body.y, v_body.y - 0.30), 0.0);
     float dzs = max(max(-0.10 - v_body.z, v_body.z - 0.09), 0.0);
     float stack = 1.0 - smoothstep(0.0, 0.016, abs(length(vec2(dy, dzs)) - 0.006));
-    ao *= mix(1.0, 0.48, coaming) * mix(1.0, 0.62, corner) * mix(1.0, 0.55, stack);
+    ao *= mix(1.0, 0.70, coaming) * mix(1.0, 0.72, corner) * mix(1.0, 0.62, stack);
   }
   // The fill is sky through the glazing. The Sun is a separate beam, and only where the glazing lets it through.
   vec2 vis = terrainShadow(v_pos);
@@ -385,7 +365,7 @@ void main() {
   if (c172 && mat == 4) {
     float sideY = v_body.y < 0.05 ? u_yoke.z : u_yoke.w;
     float radial = length(vec2(v_body.y - sideY, v_body.z - u_yoke.y));
-    if (!(radial < 0.014 && v_body.x > u_yoke.x - 0.062)) {
+    if (!(radial < 0.014 && v_body.x > u_yoke.x - 0.040)) {
       float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 2.0);
       L += vec3(0.62, 0.64, 0.66) * rim * 0.28 * exposure();
     }

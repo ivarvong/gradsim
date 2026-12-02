@@ -15,11 +15,19 @@ import { C172_EYE_BODY, C172_SEAT } from "../camera.js";
 
 const EYE = [C172_EYE_BODY[0] + C172_SEAT[0], C172_EYE_BODY[1] + C172_SEAT[1], C172_EYE_BODY[2] + C172_SEAT[2]];
 
+// Cessna 172S cabin (Skyhawk SP specification, April 2001, serial 172S8704 and on):
+// width 39.5 in, so the shoulders and the panel run to ±0.50 m; height 48 in.
+// The door opening is 32.5 in wide at the top, 37 in at the bottom, 40.5 in high at the front.
+// The pilot's eye is 0.25 m left of the centreline (camera.js C172_SEAT). The windscreen is the
+// real bow: full width at the glareshield, a little narrower at the high-wing root, the root about
+// 22 degrees above the eye. Not an arch cut into a wall, and not the tall hole cut for the eclipse.
+const CABIN_Y = 0.50;
+
 /** Segment counts per tier. High is the desktop mesh; medium is the phone; low is the fallback. */
 const LOD = {
-  high:   { panel: [150, 96], glare: [450, 280], lip: [140, 18], frame: [128, 16], side: [64, 12], bezel: [80, 10], yoke: [56, 14], seat: [36, 22], liner: [48, 28], wall: [48, 32] },
-  medium: { panel: [72, 44],  glare: [96, 56],   lip: [48, 10],  frame: [36, 10], side: [28, 8],  bezel: [40, 6],  yoke: [24, 10], seat: [16, 10], liner: [16, 10], wall: [16, 12] },
-  low:    { panel: [36, 22],  glare: [40, 24],   lip: [20, 7],   frame: [16, 7],  side: [12, 6],  bezel: [20, 4],  yoke: [12, 7],  seat: [8, 5],   liner: [6, 4],   wall: [8, 5] },
+  high:   { panel: [140, 88], glare: [540, 210], lip: [160, 18], frame: [96, 40], side: [48, 12], bezel: [72, 8], yoke: [48, 16], seat: [32, 18], liner: [72, 40], wall: [28, 16] },
+  medium: { panel: [64, 36],  glare: [100, 44],  lip: [36, 8],   frame: [28, 14], side: [16, 6],  bezel: [32, 5],  yoke: [18, 10], seat: [12, 8],  liner: [24, 14], wall: [10, 6] },
+  low:    { panel: [32, 18],  glare: [48, 18],   lip: [12, 5],   frame: [8, 4],   side: [6, 3],   bezel: [14, 3],  yoke: [8, 6],   seat: [6, 4],   liner: [8, 4],   wall: [6, 3] },
 };
 
 const sub = (a, b) => a.map((x, i) => x - b[i]);
@@ -133,7 +141,7 @@ function screw(g, c) {
 
 /** Flat panel skin with holes, plus a collar wide enough to hide the grid's cut. The collar, not the cell size, is the edge. */
 function addPanel(g, sp) {
-  const y0 = -0.54, y1 = 0.54, z0 = -0.162, z1 = 0.30;
+  const y0 = -CABIN_Y, y1 = CABIN_Y, z0 = -0.155, z1 = 0.30;
   const [ny, nz] = sp.panel;
   const rounds = Object.values(C172_PANEL.instruments);
   const trim = C172_PANEL.trim, radio = C172_PANEL.radios;
@@ -209,30 +217,20 @@ function addRadios(g) {
 }
 
 function addGlareshield(g, sp) {
-  // A short lip, not a deck across the windscreen. u = 0 is toward the pilot and lower; the far edge
-  // is the windscreen base, a little higher, so the surface curves down toward the seat. The lip stays
-  // above the six-pack. There is no separate cowling: a slab in the sky read as a floating panel.
+  // One rolled pad, the full cabin width. u goes from the panel face, around a quarter-ellipse
+  // (so the edge toward the pilot is round), then along a short deck to the glass. The deck
+  // rises a little toward the A-pillars. The whole lip stays above the six-pack.
   const [nu, nv] = sp.glare;
   grid(g, nu, nv, (u, v) => {
-    const y = -0.54 + v * 1.08;
-    const x = 0.545 + u * 0.18;
-    const z = -0.178 - u * 0.010 + y * y * 0.028;
+    const y = -CABIN_Y + v * (2 * CABIN_Y);
+    const edge = Math.min(1, Math.abs(y) / CABIN_Y);
+    // A thin pad. The near edge rolls toward the pilot; the deck stays nearly level so the eye looks over it.
+    const a = u * Math.PI * 0.5;
+    let x = 0.602 - Math.sin(a) * 0.032;
+    let z = -0.150 - (1 - Math.cos(a)) * 0.012;
+    z += -edge * edge * 0.008 * u;
     return [x, y, z];
-  }, 11, [0, 0, -1]);
-  const nu2 = Math.max(6, Math.min(18, nu >> 4)), nv2 = Math.max(4, Math.min(10, nv >> 5));
-  grid(g, nu2, nv2, (u, v) => {
-    const y = -0.52 + v * 1.04;
-    const x = 0.545 + u * 0.05;
-    const z = -0.162 + y * y * 0.026;
-    return [x, y, z];
-  }, 11, [0, 0, 1]);
-  const [ln, sides] = sp.lip;
-  const lip = [];
-  for (let i = 0; i <= ln; i++) {
-    const v = i / ln, y = -0.52 + v * 1.04;
-    lip.push([0.540, y, -0.172 + y * y * 0.026]);
-  }
-  sweep(g, lip, 0.012, sides, 11, false);
+  }, 11, [-0.45, 0, -0.9]);
 }
 
 /** A bar along `pts`, flat toward the pilot, corners rounded so the silhouette is not a box. A round tube read as a cable. */
@@ -271,58 +269,82 @@ function ribbon(g, pts, width, depth, mat) {
   }
 }
 
+// Windscreen in body axes. Bottom corners at the glareshield, top corners at the wing root.
+// The root is 0.27 m above and 0.74 m ahead of the eye, about 20 degrees up.
+const GLASS_BOT = { x: 0.585, z: -0.168, y: 0.47 };
+const GLASS_TOP = { x: 0.78, z: -0.50, y: 0.40 };
+
 function addFrame(g, sp) {
-  // Straight slim posts, the 172's windscreen: two angled A-pillars, a centre divider, a header under the
-  // high wing. Every vertex stays at x >= 0.70, past the occlusion cut. Not a curved bow.
-  const sides = Math.max(5, sp.frame[0] > 40 ? 7 : 5);
-  const post = (a, b) => sweep(g, [a, b], 0.011, sides, 0, false);
-  // A wide trapezoid: the top is only a little narrower than the glareshield, not an arch.
-  post([0.84, -0.52, -0.17], [0.76, -0.40, -0.54]);
-  post([0.84, 0.52, -0.17], [0.76, 0.40, -0.54]);
-  post([0.82, 0.0, -0.175], [0.75, 0.0, -0.53]);
-  post([0.76, -0.40, -0.54], [0.76, 0.40, -0.54]);
-  // Compass on the glareshield, just ahead of the centre post.
-  const c = [0.76, 0, -0.22];
-  g.quad([c[0], -0.018, c[2] - 0.012], [c[0], 0.018, c[2] - 0.012], [c[0], 0.018, c[2] + 0.012], [c[0], -0.018, c[2] + 0.012], [-1, 0, 0], 2);
-  g.quad([c[0] + 0.02, -0.016, c[2] - 0.008], [c[0] + 0.02, 0.016, c[2] - 0.008], [c[0] - 0.004, 0.016, c[2] - 0.008], [c[0] - 0.004, -0.016, c[2] - 0.008], [0, 0, -1], 2);
-  // High-wing root across the top of the glass, and the light headliner just aft of it.
-  grid(g, sp.frame[0] > 40 ? 16 : 6, 3, (u, v) => {
-    const y = -0.54 + u * 1.08;
-    const z = -0.58 - v * 0.05;
-    const x = 0.78 + v * 0.22;
+  // Slim straight posts around a wide trapezoid. Vertices stay at x >= 0.74, past the occlusion cut.
+  const sides = sp.frame[0] > 40 ? 12 : sp.frame[0] > 12 ? 8 : 5;
+  const post = (a, b) => sweep(g, [a, b], 0.007, sides, 0, false);
+  const yb = GLASS_BOT.y, yt = GLASS_TOP.y;
+  post([GLASS_BOT.x, -yb, GLASS_BOT.z], [GLASS_TOP.x, -yt, GLASS_TOP.z]);
+  post([GLASS_BOT.x, yb, GLASS_BOT.z], [GLASS_TOP.x, yt, GLASS_TOP.z]);
+  post([GLASS_BOT.x + 0.01, 0, GLASS_BOT.z], [GLASS_TOP.x, 0, GLASS_TOP.z + 0.01]);
+  post([GLASS_TOP.x, -yt, GLASS_TOP.z], [GLASS_TOP.x, yt, GLASS_TOP.z]);
+  // Compass housing on the deck, centred, the black lump in the photo.
+  const c = [0.70, 0, -0.195];
+  sweep(g, [[c[0] + 0.012, c[1], c[2] + 0.006], [c[0] - 0.008, c[1], c[2] - 0.004]], 0.014, sides, 2, true);
+  // Underside of the high wing, a short belly from the header forward. Dark, and attached to the header.
+  const wn = sp.frame[0] > 40 ? 64 : sp.frame[0] > 12 ? 12 : 4;
+  const wv = sp.frame[0] > 40 ? 16 : 3;
+  grid(g, wn, wv, (u, v) => {
+    const y = -0.42 + u * 0.84;
+    const edge = Math.min(1, Math.abs(y) / 0.42);
+    const x = GLASS_TOP.x + v * 0.22;
+    const z = GLASS_TOP.z - v * 0.06 - (1 - edge * edge) * 0.008;
     return [x, y, z];
   }, 11, [0, 0, 1]);
   addDoor(g, sp, -1);
   addDoor(g, sp, 1);
 }
 
-/** A door: most of the side is glass, with a thin frame, a rubber seal, a handle and an armrest. */
+/** Rounded window outline in the x-z plane. z0 is the top (up), z1 the bottom. */
+function windowLoop(x0, x1, z0, z1, r, n) {
+  const pts = [];
+  const push = (cx, cz, a0, a1) => {
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (a1 - a0) * i / n;
+      pts.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]);
+    }
+  };
+  push(x0 + r, z1 - r, Math.PI / 2, Math.PI);
+  push(x0 + r, z0 + r, Math.PI, Math.PI * 1.5);
+  push(x1 - r, z0 + r, Math.PI * 1.5, Math.PI * 2);
+  push(x1 - r, z1 - r, 0, Math.PI / 2);
+  pts.push(pts[0]);
+  return pts;
+}
+
+/** Both doors. The 172S opening is about 0.83 m wide and a metre high; the window is the upper part of it. */
 function addDoor(g, sp, s) {
-  const low = sp.frame[0] <= 20;
-  const tubeN = low ? 4 : 5;
-  const yb = s * 0.505;
-  const ring = [[0.32, -0.50], [0.78, -0.46], [0.78, -0.18], [0.32, -0.20], [0.32, -0.50]];
-  sweep(g, ring.map(([x, z]) => [x, yb, z]), 0.008, tubeN, 2, false);
+  const low = sp.yoke[0] <= 8;
+  const tubeN = low ? 4 : sp.frame[0] > 40 ? 8 : 5;
+  const yb = s * 0.502;
+  const loop = windowLoop(0.16, 0.86, -0.50, -0.16, 0.045, low ? 2 : 4);
+  sweep(g, loop.map(([x, z]) => [x, yb, z]), 0.007, tubeN, 2, false);
   if (!low) {
-    const ys = s * 0.492;
-    const gasket = [[0.36, -0.46], [0.74, -0.43], [0.74, -0.22], [0.36, -0.24], [0.36, -0.46]];
-    sweep(g, gasket.map(([x, z]) => [x, ys, z]), 0.0035, 4, 13, false);
+    const gasket = windowLoop(0.19, 0.83, -0.47, -0.19, 0.032, 2);
+    sweep(g, gasket.map(([x, z]) => [x, s * 0.494, z]), 0.0032, 4, 13, false);
   }
-  const win = low ? [2, 2] : [4, 3];
-  grid(g, win[0], win[1], (u, v) => [0.38 + u * 0.34, s * 0.52, -0.44 + v * 0.22], 3, [0, s, 0]);
+  const win = low ? [3, 2] : sp.frame[0] > 40 ? [10, 6] : [5, 3];
+  grid(g, win[0], win[1], (u, v) => {
+    const x = 0.22 + u * 0.58;
+    const z = -0.46 + v * 0.26;
+    const bow = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.010;
+    return [x, s * (0.508 + bow), z];
+  }, 3, [0, s, 0]);
   if (s < 0 && !low) {
-    const hx = 0.55, hy = -0.49, hz = -0.14;
-    sweep(g, [[hx, hy, hz], [hx, hy + 0.016, hz + 0.004], [hx, hy + 0.016, hz + 0.030]], 0.0034, 4, 12, false);
-    grid(g, 4, 2, (u, v) => {
-      const x = 0.42 + u * 0.22;
-      return [x, -0.49 + v * 0.03, -0.145];
-    }, 11, [0, 1, 0]);
+    const hx = 0.55, hy = -0.488, hz = -0.12;
+    sweep(g, [[hx, hy, hz], [hx, hy + 0.014, hz + 0.004], [hx, hy + 0.014, hz + 0.028]], 0.0032, 5, 12, false);
+    grid(g, 8, 3, (u, v) => [0.40 + u * 0.28, -0.492 + v * 0.018, -0.145 + Math.sin(u * Math.PI) * 0.004], 11, [0, 1, 0]);
   }
 }
 
 /** A small clock low-left of the tachometer. The ruled card that sat here read as a stray gauge. */
 function addClock(g) {
-  const c = [panelX(-0.02) - 0.002, -0.44, -0.01];
+  const c = [panelX(-0.09) - 0.002, -0.46, -0.09];
   const N = 18, r = 0.020;
   const base = g.v.length / 9;
   g.add([c[0], c[1], c[2]], [-1, 0, 0], [0.5, 0.5], 15);
@@ -335,56 +357,66 @@ function addClock(g) {
   for (let k = 0; k < N; k++) g.idx.push(base, base + 1 + k, base + 1 + (k + 1) % N);
 }
 
-/** Two flat windscreen panes, glass in the second draw. Vertices stay past the occlusion cut. */
+/** Headliner height. Meets the wing-root header at the front and crowns over the seats. */
+function linerZ(x, y) {
+  const edge = Math.min(1, Math.abs(y) / 0.48);
+  const front = Math.min(1, Math.max(0, (x - 0.18) / 0.64));
+  const crown = -0.70 + edge * edge * 0.14;
+  return crown * (1 - front) + GLASS_TOP.z * front;
+}
+
+/** Two bowed panes. The bow is a few centimetres forward in the middle of each pane. */
 function addWindscreen(g, sp) {
-  const n = sp.frame[0] > 40 ? 8 : 3;
-  const pane = (y0, y1, top0, top1) => grid(g, n, 4, (u, v) => {
-    const yb = y0 + v * (y1 - y0), yt = top0 + v * (top1 - top0);
+  const nu = sp.frame[0], nv = sp.frame[1];
+  const pane = (sign) => grid(g, nu, nv, (u, v) => {
+    const yb = sign * (0.025 + v * (GLASS_BOT.y - 0.025));
+    const yt = sign * (0.015 + v * (GLASS_TOP.y - 0.015));
     const y = yb + u * (yt - yb);
-    const z = -0.22 - u * 0.30;
-    const x = 0.82 + u * 0.04;
+    const z = GLASS_BOT.z + u * (GLASS_TOP.z - GLASS_BOT.z);
+    const across = Math.sin(v * Math.PI);
+    const x = GLASS_BOT.x + u * (GLASS_TOP.x - GLASS_BOT.x) + across * (1 - u * 0.35) * 0.030;
     return [x, y, z];
   }, 3, [-1, 0, 0]);
-  pane(-0.48, -0.03, -0.38, -0.02);
-  pane(0.03, 0.48, 0.02, 0.38);
+  pane(-1);
+  pane(1);
 }
 
 function addSeatsAndLiner(g, sp) {
+  // Seat cushions under each occupant: the pilot left of centre, the copilot right of it.
   for (const s of [-1, 1]) {
-    const y0 = s * 0.30, y1 = s * 0.50;
+    const y0 = s * 0.08, y1 = s * 0.40;
     grid(g, sp.seat[0], sp.seat[1], (u, v) => {
-      const x = 0.02 + u * 0.32, y = y0 + (y1 - y0) * v;
-      const z = 0.04 + 0.10 * Math.sin(u * Math.PI) + 0.02 * (1 - v);
+      const x = 0.02 + u * 0.34;
+      const y = y0 + (y1 - y0) * v;
+      const z = 0.05 + 0.09 * Math.sin(u * Math.PI) + 0.015 * (1 - Math.sin(v * Math.PI));
       return [x, y, z];
     }, 11, [0, 0, -1]);
     grid(g, Math.max(4, sp.seat[0] >> 1), sp.seat[1], (u, v) => {
-      const x = 0.18 + u * 0.06, y = y0 + (y1 - y0) * v;
-      const z = 0.18 - u * 0.28;
+      const x = 0.20 + u * 0.05;
+      const y = y0 + (y1 - y0) * v;
+      const z = 0.16 - u * 0.30 + 0.012 * Math.sin(v * Math.PI);
       return [x, y, z];
     }, 11, [-1, 0, 0]);
   }
   grid(g, sp.liner[0], sp.liner[1], (u, v) => {
-    const x = 0.18 + u * 0.90, y = -0.50 + v * 1.00;
-    // A shallow crown. The edges stay up at the window headers instead of dropping into side slabs.
-    const roll = Math.pow(Math.min(1, Math.abs(y) / 0.50), 2);
-    const z = -0.58 - 0.035 * Math.sin(u * Math.PI) - 0.02 * Math.sin(v * Math.PI) + roll * 0.03;
-    return [x, y, z];
+    const x = 0.12 + u * 0.70, y = -0.48 + v * 0.96;
+    return [x, y, linerZ(x, y)];
   }, 5, [0, 0, 1]);
-  // Overhead vent, a dark mouth in the headliner just left of the centreline. Coarse on the fallback tier.
-  const vent = sp.liner[0] > 8 ? [8, 6] : [4, 3];
+  const vent = sp.liner[0] > 8 ? [8, 6] : [3, 2];
   grid(g, vent[0], vent[1], (u, v) => {
     const a = (u - 0.5) * 1.4, b = (v - 0.5) * 1.1;
     const e = Math.min(1, a * a + b * b);
-    return [0.32 + u * 0.10, -0.16 + v * 0.08, -0.555 + e * 0.025];
+    const x = 0.30 + u * 0.10, y = -0.22 + v * 0.08;
+    return [x, y, linerZ(x, y) + 0.004 + e * 0.018];
   }, 13, [0, 0, 1]);
+  // Door cards only, below the glass. The side of the cabin is the window, not a beige wall.
   for (const s of [-1, 1]) {
     grid(g, sp.wall[0], sp.wall[1], (u, v) => {
-      const x = 0.16 + u * 0.72;
-      const bow = Math.sin(Math.PI * v) * 0.02;
-      const z = -0.52 + v * 0.82;
-      const y = s * (0.54 - bow);
-      return [x, y, z];
-    }, 5, [0, -s, 0], (u, v, p) => !(p[0] > 0.34 && p[0] < 0.76 && p[2] > -0.48 && p[2] < -0.19));
+      const x = 0.14 + u * 0.74;
+      const bow = Math.sin(Math.PI * Math.min(1, v * 1.4)) * 0.012;
+      const z = -0.12 + v * 0.40;
+      return [x, s * (0.50 - bow), z];
+    }, 5, [0, -s, 0]);
   }
 }
 
@@ -401,9 +433,8 @@ function addControls(g, sp) {
   const [yn, sides] = sp.yoke;
   for (const side of [C172_PANEL.controls.yokeL, C172_PANEL.controls.yokeR]) {
     const pivot = [panelX(side.z), side.y, side.z];
-    // A short horizontal run, same height and same side as the pivot, aimed at the seat.
-    // A long shaft below the eye foreshortens into a pipe that seems to rise off the floor.
-    const hub = [pivot[0] - 0.07, side.y, side.z];
+    // Horizontal: the same height and the same side as the pivot, straight out of the panel.
+    const hub = [pivot[0] - 0.045, side.y, side.z];
     const shaft = [];
     for (let i = 0; i <= Math.max(4, yn >> 2); i++) {
       const t = i / Math.max(4, yn >> 2);
@@ -417,7 +448,7 @@ function addControls(g, sp) {
     // A ram's horn in the yz plane: the bottom passes through the hub, the ends rise.
     // An explicit frame, so the tube cannot twist the way a parallel-transported sweep does on this turn.
     {
-      const R = 0.058, tube = 0.008, a0 = -1.25, a1 = 1.25;
+      const R = 0.064, tube = 0.010, a0 = -0.72, a1 = 0.72;
       const cx = hub[0] - 0.012, cy = side.y, cz = hub[2] - R;
       const base = g.v.length / 9;
       const seg = Math.max(yn, 8);
@@ -454,7 +485,7 @@ function addControls(g, sp) {
   lever(C172_PANEL.controls.mixture, 7);
   // Magneto key, low left of the six-pack.
   {
-    const k = [panelX(0.04) - 0.004, -0.22, 0.04];
+    const k = [panelX(0.10) - 0.004, -0.36, 0.105];
     sweep(g, [[k[0] + 0.002, k[1], k[2]], [k[0] - 0.012, k[1], k[2] - 0.004]], 0.004, 6, 12);
     g.quad([k[0] - 0.012, k[1] - 0.003, k[2] - 0.004], [k[0] - 0.012, k[1] + 0.003, k[2] - 0.004], [k[0] - 0.028, k[1] + 0.003, k[2] + 0.006], [k[0] - 0.028, k[1] - 0.003, k[2] + 0.006], [-1, 0, 0], 4);
   }

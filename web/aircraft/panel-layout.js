@@ -19,33 +19,33 @@ export const PANEL_AXES = { u: [0, 1, 0], w: [0, 0, 1], n: [-1, 0, 0] };
 // Six primary flight instruments, the tachometer and the trim indicator. y, z, and the diameter (m).
 // Positions are the ones the phone landscape view was framed for. Do not spread them.
 const FLIGHT = {
-  airspeed: { y: -0.217, z: -0.092, d: 0.08 },
-  attitude: { y: -0.12, z: -0.092, d: 0.08 },
-  altimeter: { y: -0.023, z: -0.092, d: 0.08 },
-  turn: { y: -0.217, z: 0.005, d: 0.08 },
-  heading: { y: -0.12, z: 0.005, d: 0.08 },
-  vsi: { y: -0.023, z: 0.005, d: 0.08 },
-  tach: { y: -0.36, z: 0.005, d: 0.066 },
+  airspeed: { y: -0.347, z: -0.092, d: 0.08 },
+  attitude: { y: -0.250, z: -0.092, d: 0.08 },
+  altimeter: { y: -0.153, z: -0.092, d: 0.08 },
+  turn: { y: -0.347, z: 0.005, d: 0.08 },
+  heading: { y: -0.250, z: 0.005, d: 0.08 },
+  vsi: { y: -0.153, z: 0.005, d: 0.08 },
+  tach: { y: -0.440, z: 0.005, d: 0.066 },
 };
 
 /** Rectangular trim indicator, left of the airspeed indicator. */
-export const TRIM_SLOT = { y: -0.295, z: -0.092, w: 0.026, h: 0.08 };
+export const TRIM_SLOT = { y: -0.415, z: -0.092, w: 0.026, h: 0.08 };
 
 /**
  * The empty avionics well, right of the six-pack. A nav radio, a com radio or a CDI draws into this rectangle
  * and nowhere else on the panel. Coordinates are the face of the well (the back is 12 mm into the panel).
  * y0..y1 rightward, z0..z1 downward.
  */
-export const RADIOS = { y0: 0.20, y1: 0.36, z0: -0.10, z1: 0.09, recess: 0.008 };
+export const RADIOS = { y0: 0.16, y1: 0.30, z0: -0.10, z1: 0.09, recess: 0.008 };
 
 /** Rocker switches under the six-pack, left to right. Poses are static (up or down); they are not wired to the kernel. */
 export const SWITCHES = [
-  { name: "beacon", y: -0.27, up: true },
-  { name: "land", y: -0.225, up: false },
-  { name: "taxi", y: -0.18, up: false },
-  { name: "nav", y: -0.135, up: true },
-  { name: "strobe", y: -0.09, up: true },
-  { name: "pitot", y: -0.045, up: false },
+  { name: "beacon", y: -0.38, up: true },
+  { name: "land", y: -0.33, up: false },
+  { name: "taxi", y: -0.28, up: false },
+  { name: "nav", y: -0.23, up: true },
+  { name: "strobe", y: -0.18, up: true },
+  { name: "pitot", y: -0.13, up: false },
 ].map((s) => ({ ...s, z: 0.062 }));
 
 /**
@@ -55,13 +55,13 @@ export const SWITCHES = [
  */
 export const CONTROLS = {
   // Shafts leave the panel horizontally, just under the lower row, and run straight back to each seat.
-  yokeL: { y: -0.20, z: 0.048 },
-  yokeR: { y: 0.38, z: 0.048 },
-  throttle: { y: 0.145, z: 0.02 },
-  mixture: { y: 0.185, z: 0.02 },
-  trim: { y: -0.40, z: 0.07 },
+  yokeL: { y: -0.25, z: 0.062 },
+  yokeR: { y: 0.40, z: 0.062 },
+  throttle: { y: 0.06, z: 0.02 },
+  mixture: { y: 0.11, z: 0.02 },
+  trim: { y: -0.42, z: 0.10 },
   flaps: { y: 0.16, z: 0.078 },
-  fuel: { y: -0.44, z: 0.10 },
+  fuel: { y: -0.46, z: 0.12 },
 };
 
 export const C172_PANEL = {

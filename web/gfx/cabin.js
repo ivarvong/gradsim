@@ -14,8 +14,8 @@ float cabinSun(vec3 b) {
     float t = (0.95 - b.x) / s.x;
     if (t > 0.0) {
       vec2 q = b.yz + s.yz * t;
-      float wy = 1.0 - smoothstep(0.44, 0.54, abs(q.x));
-      float wz = smoothstep(-0.80, -0.64, q.y) * (1.0 - smoothstep(-0.22, -0.12, q.y));
+      float wy = 1.0 - smoothstep(0.34, 0.48, abs(q.x));
+      float wz = smoothstep(-0.52, -0.42, q.y) * (1.0 - smoothstep(-0.22, -0.14, q.y));
       m = max(m, wy * wz);
     }
   }
@@ -24,8 +24,8 @@ float cabinSun(vec3 b) {
     float t = (ys - b.y) / s.y;
     if (t > 0.0 && t < 5.0) {
       float x = b.x + s.x * t, z = b.z + s.z * t;
-      float wx = smoothstep(-1.50, -1.10, x) * (1.0 - smoothstep(0.82, 1.05, x));
-      float wz = smoothstep(-0.76, -0.58, z) * (1.0 - smoothstep(-0.32, -0.18, z));
+      float wx = smoothstep(0.12, 0.24, x) * (1.0 - smoothstep(0.82, 0.96, x));
+      float wz = smoothstep(-0.52, -0.42, z) * (1.0 - smoothstep(-0.22, -0.12, z));
       m = max(m, wx * wz * 0.7);
     }
   }
