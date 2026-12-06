@@ -66,11 +66,25 @@ A state is restored only where it is exactly true:
 | `state-version` | A later envelope or saved-state format. |
 | `state-without-flight` | `#s=` on a sky or orbit URL. |
 | `state-vehicle`, `state-scenario` | The query names another vehicle or scenario than the state. |
-| `state-from-another-core` | Saved by another build of `sim.wasm`. The message names both builds. |
-| `state-from-another-terrain` | Saved over other ground. |
-| `state-context` | Another start point, tick rate or scenario text. |
+| `state-rejected` | The core itself refused the state. |
 
-In each case the page opens the query's starting scene and shows the sentence. It never restores a state it cannot vouch for. The build is the hash of the `sim.wasm` bytes, the same `core` the flight log prints, so **a new build of the core retires every earlier state link**: those links open at their start.
+In each of these the page opens the query's starting scene and shows the sentence.
+
+### A link outlives the core that saved it
+
+The build in a state is the hash of the `sim.wasm` bytes, the same `core` the flight log prints, and a state continues bit for bit only on that build. So every build is kept: `web/cores/<build>.wasm` (`web/core-archive.js`, `scripts/archive-core.mjs`). The page reads the build from the link and chooses its core:
+
+| The link's build | What flies | What the reader sees |
+|---|---|---|
+| The current one | The current core. Exact. | "Paused at the linked instant". |
+| Another, in the archive, with an ABI the page still drives | That archived build. Exact, bit for bit. | The same, and a quiet note: "Flying on core `<build>`" with **Continue on the current core**. |
+| Another, not in the archive, or with an ABI the page no longer drives, or whose archived bytes do not hash to its name | The current core, started from the state's motion. Approximate. | A sentence that says which, and that it is approximate. |
+
+"Started from the state's motion" is `sim_state_adopt`: position, velocity, attitude, body rates and the tick are the saved ones, bit for bit, and the held controls go back on the levers. Engine, systems, fuel, gusts and failures start fresh, as an airborne spawn has them. The same happens, with its own sentence, for a state from another terrain, scenario text or start point, and when the fragment says `&core=current` (what the Continue button adds). Only a state for another vehicle, or a damaged one, falls back to the starting scene.
+
+The ABI the page drives is `CORE_ABI` in `web/core-archive.js`: a version, the export set a flight with a state calls, and the snapshot schema range (7 today). Raise the version when the page starts to need something an older core lacks. Cores archived before that then become motion-only for the new page, and nothing else changes.
+
+A state the saved-state format of which the page cannot read (`state-version`) has no motion the page can find either. Format 2 and later keep the motion in the thirteen words after the head, and `sim_state_adopt` must keep reading older formats when the format moves.
 
 Not in a state link: the autopilot's engagement and targets, the flight log and Replay of what was flown before the link (Replay and Save log are off after a restore), a look-around held on the gyro, and the graphics tier.
 

@@ -21,6 +21,7 @@ import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY } from "./camera.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { trimCruise } from "./spawn-trim.js";
+import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls } from "./state-url.js";
 import { shape, keyAxis, readDevice, primaryDevice, deviceActive } from "./stick.js";
 import { facesClear } from "./aircraft/cockpit.js";
@@ -429,6 +430,9 @@ let flightScene = null, timeTouched = false;
 // A flight opened from a state link (state-url.js): `forked` until the next reset (its log does not start at tick zero),
 // what the page says about a state it refused, and how long a paused start keeps drawing while the world streams in.
 let flightCatalog = null, forked = false, stateNote = null, settleUntil = 0, layerDefault = {};
+// Which core this page flies and why (core-archive.js): the current one, the archived build a link was saved on, or
+// the current one started from a link's motion.
+let coreChoice = { how: "current", why: null, build: null, wanted: null };
 let sceneOn = true;
 let mode = "live";          // "live" | "replay" | "stopped"
 let acc = 0, last = 0, govFrames = 0;
@@ -524,10 +528,29 @@ function restoreState(saved) {
   if (!decoded.ok) return refuse(decoded.error);
   const st = decoded.state, here = readHeader(core.saveState());
   const what = headerMismatch(st.words, here.words);
-  if (what) return refuse(mismatchError(what, st.header, here.header).error);
-  try { core.loadState(st.blob); }
-  catch (err) { return refuse({ code: "state-rejected", message: `The core refused the flight state in this link (${err.message}). It was not restored.`, hint: "The link's starting scene was opened instead." }); }
-  const page = st.page, w = heldControls(st.blob, core.controls.length), scale = core.schema.control_scale;
+  if (what === "vehicle") return refuse(mismatchError(what, st.header, here.header).error);
+  const w = heldControls(st.blob, core.controls.length), scale = core.schema.control_scale;
+  // Exactly, on the build, terrain and start that saved it. Otherwise the state lends its motion to a new flight on
+  // this core: where the aircraft was, how it was moving, and the controls as they were held.
+  let approximate = null;
+  if (coreChoice.how !== "kinematic" && !what) {
+    try { core.loadState(st.blob); }
+    catch (err) { return refuse({ code: "state-rejected", message: `The core refused the flight state in this link (${err.message}). It was not restored.`, hint: "The link's starting scene was opened instead." }); }
+  } else {
+    try {
+      core.adoptMotion(st.blob);
+      const s = core.snapshot();
+      if (s.contacts === 0 && s.agl > 3) {
+        // Airborne: start this session as a flight at that height and speed (engines and systems as in flight), then put it there.
+        if (sr71 && core.sr71Start) core.setSr71Start({ fuel: core.sr71Start.fuel, power: Math.max(w[4], w[5]) / scale });
+        core.init({ lat: PLACE.lat, lon: PLACE.lon, heading: PLACE.heading, spawn: { kind: "airborne", height: s.agl, speed: Math.max(s.true_airspeed, 20) } });
+        core.adoptMotion(st.blob);
+      }
+    } catch (err) { return refuse({ code: "state-rejected", message: `The core could not start from the flight state in this link (${err.message}).`, hint: "The link's starting scene was opened instead." }); }
+    approximate = kinematicNote(coreChoice.how === "kinematic" ? coreChoice.why : what === "anchor" ? "start" : what, st.header.build, core.build);
+    stateNote = { code: "state-approximate", text: approximate };
+  }
+  const page = st.page;
   epoch = new Date(page.lightMs); skyShift = 0; timeTouched = true; skyKey = -1;
   recorder = new Recorder(core, PLACE, epoch); forked = true;
   panelNow = sr71 ? null : unpackPanel(page.instruments, st.header.tick);
@@ -544,8 +567,30 @@ function restoreState(saved) {
   setView(page.view.mode);
   settleUntil = performance.now() + 30000;
   setPaused(true);
-  showMsg(`Paused at the linked instant, ${(st.header.tick / st.header.hz).toFixed(1)} s into the flight.\nSpace or the play button flies on from here.`);
-  return true;
+  const at = `${(st.header.tick / st.header.hz).toFixed(1)} s into the flight`;
+  if (approximate) showMsg(`${approximate}\nPaused, ${at}.`);
+  else showMsg(`Paused at the linked instant, ${at}.\nSpace or the play button flies on from here.`);
+  if (coreChoice.how === "archived") coreNote();
+  return approximate ? "approximate" : true;
+}
+
+/** The quiet note of a flight on an archived core, with the way to the current one. */
+function coreNote() {
+  const box = document.createElement("div");
+  box.id = "coreNote";
+  box.style.cssText = "position:fixed;left:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);z-index:9;font:12px system-ui,sans-serif;color:#dfe6ee;background:rgba(18,22,28,.72);border-radius:8px;padding:6px 8px;display:flex;gap:8px;align-items:center";
+  const text = document.createElement("span"), go = document.createElement("button");
+  text.textContent = `Flying on core ${coreChoice.build}, the build that saved this flight.`;
+  go.textContent = "Continue on the current core";
+  go.title = "Starts from this instant's position, attitude, speed and controls on the current core. Approximate.";
+  go.style.cssText = "font:inherit;padding:3px 8px;border-radius:6px;border:1px solid #6f7b88;background:transparent;color:inherit;cursor:pointer";
+  go.addEventListener("click", () => {
+    noteFlight(true);
+    const h = location.hash.replace(/^#/, "").split("&").filter((part) => part && part !== "core=current");
+    location.hash = [...h, "core=current"].join("&");
+    location.reload();
+  });
+  box.append(text, go); document.body.append(box);
 }
 
 // ---- Layers: the renderer's registry, listed and toggled here ---------------
@@ -942,7 +987,10 @@ export async function bootFlight(scene, catalog = null) {
       bytes("sim.wasm").then((b) => { window.gradsimBoot?.mark("wasm"); return b; }),
       loadWorld(worldBase, bytes, async (url) => (await fetch(url)).json(), note),
     ]);
-    core = await loadCore(wasm);
+    // A link to an instant names the build that saved it: fly that build from the archive when this page can drive it.
+    const archived = async (path) => { const res = await fetch(path); return res.ok ? res.arrayBuffer() : null; };
+    coreChoice = await chooseCore(scene.state, wasm, archived, { preferCurrent: wantsCurrentCore(location.hash) });
+    core = coreChoice.core; wasm = coreChoice.bytes;
     // The autopilot is optional: without it the page still flies, and the AP button is hidden.
     try { autopilot = createAutopilot(await bytes("ext/autopilot.wasm")); } catch (err) { console.warn("no autopilot: " + err); $("ap").hidden = true; }
     core.setTerrainTile(world.tileBytes);
@@ -1039,7 +1087,7 @@ export async function bootFlight(scene, catalog = null) {
       sr71: () => sr71?.state() ?? null,
       /** The address of this instant, written now (Copy link without the clipboard), and what became of the state this page was opened with. */
       link: () => { noteFlight(true); return location.href; },
-      state: () => ({ carried: !!scene.state, restored, forked, refused: stateNote }),
+      state: () => ({ carried: !!scene.state, restored, forked, refused: restored ? null : stateNote, note: stateNote, core: { how: coreChoice.how, build: core.build, wanted: coreChoice.wanted, why: coreChoice.why } }),
       core, input, capture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
       /** The nav radio: its state, and mode/step/obs/directTo. */
       radio,

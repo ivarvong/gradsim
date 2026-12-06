@@ -44,11 +44,24 @@ test("a hashed miss is the unhashed twin, and the browser must not store it", as
   assert.equal(res.headers.get("cache-control").includes("immutable"), false);
   assert.deepEqual(env.ASSETS.seen, [`/code/gfx/tone.${HASH}.js`, "/code/gfx/tone.js"]);
 
-  const wasm = await get(`/code/sim.${HASH}.wasm`, env);
-  assert.equal(wasm.status, 200);
-  assert.equal(await wasm.text(), "wasm-bytes");
-  assert.equal(wasm.headers.get("content-type"), "application/wasm");
-  assert.equal(wasm.headers.get("cache-control"), "no-store");
+});
+
+test("a hashed wasm miss is a 404: the twin is another build of the core, and is never served for the one asked for", async () => {
+  const env = { ASSETS: assets({ "/code/sim.wasm": "another-build", "/code/ext/autopilot.wasm": "another-autopilot", [`/code/sim.${HASH}.wasm`]: "this-build" }) };
+  const hit = await get(`/code/sim.${HASH}.wasm`, env);
+  assert.equal(await hit.text(), "this-build");
+  assert.equal(hit.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  env.ASSETS.seen.length = 0;
+  for (const path of ["/code/sim.ba9876543210.wasm", "/code/ext/autopilot.ba9876543210.wasm"]) {
+    const miss = await get(path, env);
+    assert.equal(miss.status, 404);
+    assert.equal(await miss.text(), "");
+  }
+  assert.deepEqual(env.ASSETS.seen, ["/code/sim.ba9876543210.wasm", "/code/ext/autopilot.ba9876543210.wasm"], "the unhashed twin is not even fetched");
+  // The twin asked for by its own name is still itself, revalidated.
+  const twin = await get("/code/sim.wasm", env);
+  assert.equal(await twin.text(), "another-build");
+  assert.equal(twin.headers.get("cache-control"), "no-cache");
 });
 
 test("a miss of both names is a bare 404, and the unhashed path is not fetched twice", async () => {
