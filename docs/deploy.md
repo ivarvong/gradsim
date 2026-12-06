@@ -14,8 +14,9 @@ is about the hosted build. For a generic static host, `docs/serving.md` has the 
   `web/vendor/ephem-core.js`, and rewrites those imports so the bundle is five modules and no bundler.
 - `assets.runWorkerFirst: ['/t', '/mcp', '/code/*']`: the Worker runs before the asset lookup for those paths. The
   `*` matches nested paths. Every other asset request is answered by the assets layer without running Worker code.
-  A `/code/<name>.<12 hex>.js` (or `.wasm`) request the selected version does not have is answered from the unhashed
-  copy of that file, `cache-control: no-store`. Any other request that matches no asset is a bare 404.
+  A `/code/<name>.<12 hex>.js` request the selected version does not have is answered from the unhashed
+  copy of that file, `cache-control: no-store`. A `.wasm` miss is not: it is a bare 404, like any other request that
+  matches no asset (see "The core archive").
 - `assets.notFoundHandling: 'none'`: a missing file is a real 404, never `index.html`. The tile loader treats a 404 as
   "absent" and draws the parent tile instead (`docs/serving.md`), so a fallback page would break it.
 - `assets.htmlHandling: 'auto-trailing-slash'` (`/index.html` redirects to `/`).
@@ -65,12 +66,39 @@ Consequences:
 - A new JS file needs nothing: it is hashed automatically.
 - A new way of naming a `.js` or `.wasm` that is not a literal (a computed URL, `new URL(..., import.meta.url)`) will
   break in the deployed build only. Teach `build.mjs` about it.
-- A hashed `/code/` name missing from the version that received the request (the new hash, while a deploy is still
+- A hashed `/code/` JS name missing from the version that received the request (the new hash, while a deploy is still
   spreading, or an old hash after it) is served from the unhashed copy with `cache-control: no-store`. The browser
   does not keep that stand-in for a year under the hashed URL. The next request, once the hash is in the manifest,
   is the immutable file. The copy is the version's own bytes, so a location still on the previous version serves the
   previous bytes rather than 404.
 - `web/telemetry.js` recognises `sim.wasm` by `/\/sim(\.[0-9a-f]{12})?\.wasm$/`.
+
+## The core archive (`web/cores/`)
+
+A flight-state link (`docs/deeplinks.md`) restores bit for bit only on the build of `sim.wasm` that saved it. Every
+build is therefore kept at `web/cores/<build>.wasm`, where `<build>` is the id a state carries (FNV-1a 32 of the
+bytes, `buildId` in `web/sim-host.js`).
+
+- `check.sh` runs `node scripts/archive-core.mjs` after building the core: it copies `web/sim.wasm` to its archive
+  name if it is not there. Commit the archive file with the `sim.wasm` it is. Nothing is ever deleted from `web/cores/`.
+- `scripts/build.mjs` (`scripts/hash-code.mjs`) leaves `cores/` where it is: the name is already the content, and the
+  page computes the path. It fails if a file there does not hash to its name, if anything else is in the directory,
+  or if the `sim.wasm` being shipped is not archived. `test/core-archive.test.mjs` checks the same in the tree.
+- `/cores/*` is `immutable` in `_headers` and is not under `/code/`, so the Worker never runs for it and a missing
+  build is the assets layer's own 404. The page then starts the flight on the current core from the state's motion.
+- The unhashed-twin fallback no longer covers WebAssembly. The twin of `sim.<hash>.wasm` is whatever core that
+  version has, which during a deploy is another build than the page asked for: a flight on it would write states and
+  logs under the wrong build. The cost is that a page caught by version skew fails to boot on a 404 for the core
+  (the `wasm` error in telemetry) where it used to boot on the neighbour's core. A reload fixes it.
+
+Limits. One build is about 0.4 MB. The built site is 5,856 files and 127 MB with two cores (2026-12-06). Workers
+static assets allow 20,000 files per version on the free plan (100,000 paid) and 25 MiB per file, so the file count
+does not bind for thousands of builds. What binds first is the repository and the upload: at several core builds a
+day the archive adds about 1 MB a day to git, for good. **Move the archive to R2 when it passes about 250 builds
+(100 MB)**, or sooner if deploys slow down: keep the path (`/cores/<build>.wasm`), bind a bucket, add `/cores/*` to
+`runWorkerFirst`, serve the object with the same immutable header, and have `archive-core.mjs` upload with `cf`
+where it now copies. The page, the links and the tests do not change. Until then a build that never shipped (a
+branch's intermediate core) is archived too; that is harmless and is the reason for the threshold.
 
 ## Caching: `web/_headers`
 
@@ -82,6 +110,7 @@ narrower rule first detaches the header (`! Cache-Control`) and then sets its ow
 |---|---|---|
 | `/world/*` | `public, max-age=31536000, immutable` | every name or directory under `world/` carries a content hash |
 | `/code/*` | `public, max-age=31536000, immutable` | all JS and wasm, hashed by the build |
+| `/cores/*` | `public, max-age=31536000, immutable` | the core archive, named by build id |
 | `/aircraft/*.bin` | `public, max-age=31536000, immutable` | hashed names |
 | `/`, `/index.html`, `/aircraft/aircraft.json`, `/world/world.json`, `/world/:region/world.json`, `/world/regions.json`, `/world/conus/manifest.json` | `no-cache` | mutable names, revalidated by ETag |
 

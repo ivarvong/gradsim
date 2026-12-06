@@ -30,6 +30,7 @@ WASM_REMAP="--remap-path-prefix=$(rustc --print sysroot)=/rust-toolchain --remap
 (cd core && RUSTFLAGS="$WASM_REMAP" cargo build --profile wasm --lib --target wasm32-unknown-unknown --quiet)
 cp core/target/wasm32-unknown-unknown/wasm/simcore.wasm web/sim.wasm
 ls -l web/sim.wasm | awk '{print "sim.wasm", $5, "bytes"}'
+node scripts/archive-core.mjs
 
 echo "== fly in WebAssembly, replay natively"
 mkdir -p out

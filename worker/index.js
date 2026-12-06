@@ -136,7 +136,8 @@ async function loadBake(env, request) {
 
 // scripts/build.mjs names a file code/<dir>/<name>.<sha256:12>.<ext> and writes the same bytes at code/<dir>/<name>.<ext>.
 // During a deploy, one location can serve the new index.html while another still has the previous version, whose
-// manifest has no new hash (version skew). The miss is answered with that copy, so the hash the page named does not 404.
+// manifest has no new hash (version skew). A JS miss is answered with that copy, so the hash the page named does not 404.
+// A wasm miss is not: see below.
 const HASHED_CODE = /^\/code\/(.+)\.([0-9a-f]{12})\.(js|wasm)$/;
 
 function withCache(response, cacheControl) {
@@ -154,6 +155,9 @@ async function codeAsset(request, env) {
   if (hit.status !== 404) return HASHED_CODE.test(url.pathname) ? hit : withCache(hit, "no-cache");
   const m = HASHED_CODE.exec(url.pathname);
   if (!m) return null;
+  // Not for WebAssembly. A JS module from the neighbouring version still runs; a core from it is another build, and
+  // flight states and logs are tied to the exact build (web/core-archive.js). The miss stays a 404.
+  if (m[3] === "wasm") return null;
   const plain = `/code/${m[1]}.${m[3]}`;
   if (plain.includes("..")) return null;
   const fallbackUrl = new URL(request.url);
