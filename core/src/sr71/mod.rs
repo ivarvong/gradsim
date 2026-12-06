@@ -175,6 +175,45 @@ impl Discrete {
         };
         [inlet(self.inlets[0]), inlet(self.inlets[1]), gear, chute, test, 0x5352_3731]
     }
+
+    /// How many of `words` are the state: the last is a constant that tells this vehicle's fingerprint from another's.
+    pub const STATE_WORDS: usize = 5;
+
+    /// The inverse of `words` over its state words, for a saved state (`fork`). `None` for anything `words` cannot
+    /// produce.
+    pub fn from_words(w: [u64; Discrete::STATE_WORDS]) -> Option<Discrete> {
+        let inlet = |w: u64| -> Option<InletState> {
+            let ticks = w as u32;
+            match (w >> 32, ticks) {
+                (0, 0) => Some(InletState::Started),
+                (1, _) => Some(InletState::Unstarted { ticks }),
+                (2, _) => Some(InletState::CrossTied { ticks }),
+                (3, _) => Some(InletState::Recovering { ticks }),
+                _ => None,
+            }
+        };
+        let gear = match (w[2] >> 32, w[2] as u32) {
+            (0, 0) => GearState::Down,
+            (0, 1) => GearState::Up,
+            (2, ticks) => GearState::Moving { toward: GearLever::Up, ticks },
+            (3, ticks) => GearState::Moving { toward: GearLever::Down, ticks },
+            _ => return None,
+        };
+        let chute = match w[3] {
+            0 => ChuteState::Stowed,
+            1 => ChuteState::Deployed,
+            2 => ChuteState::Jettisoned,
+            3 => ChuteState::Failed,
+            _ => return None,
+        };
+        let last_test = match w[4] {
+            0 => UnstartTest::None,
+            1 => UnstartTest::Left,
+            2 => UnstartTest::Right,
+            _ => return None,
+        };
+        Some(Discrete { inlets: [inlet(w[0])?, inlet(w[1])?], gear, chute, last_test })
+    }
 }
 
 /// What the kernel steps with: the pilot's controls and the discrete state held over the step.

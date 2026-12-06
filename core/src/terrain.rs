@@ -51,7 +51,11 @@ const MAGIC: &[u8; 8] = b"SIMTILE1";
 const HEADER: usize = 8 + 4 + 4 + 8 * 5 + 4 + 4;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3))
+    fnv1a_from(0xcbf2_9ce4_8422_2325_u64, bytes)
+}
+
+fn fnv1a_from(start: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(start, |h, b| (h ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
 /// A little-endian cursor over bytes whose length has already been checked.
@@ -194,6 +198,18 @@ pub enum Source {
 }
 
 impl Terrain {
+    /// One word that names this ground, for a saved state to be checked against (`fork`): the kind, each tile's
+    /// fingerprint in the chain's order, and the level heights as bits, through FNV-1a.
+    pub fn identity(&self) -> u64 {
+        let mix = |h: u64, w: u64| fnv1a_from(h, &w.to_le_bytes());
+        let start = 0xcbf2_9ce4_8422_2325_u64;
+        match self {
+            Terrain::Level { elevation } => mix(mix(start, 0), elevation.to_bits()),
+            Terrain::Tile(tile) => mix(mix(start, 1), tile.fingerprint()),
+            Terrain::Layered { tiles, outside } => mix(tiles.iter().fold(mix(start, 2), |h, t| mix(h, t.fingerprint())), outside.to_bits()),
+        }
+    }
+
     pub fn ground(&self, lat_deg: f64, lon_deg: f64) -> Ground {
         self.ground_from(lat_deg, lon_deg).0
     }
