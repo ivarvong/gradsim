@@ -1,6 +1,8 @@
 # Scene URLs
 
-A scene is a URL. The query string is the whole scene: the mode, the place or the lat/lon/height, the time, the camera, the vehicle and its start, and the time rate. The page reads it with one parser (`web/scene.js`) and writes it back with `history.replaceState` when the view, the clock or the start changes. Copy link (in the flight menu, the sky menu, and the orbit bar) copies that URL.
+A scene is a URL. The query string is the starting scene: the mode, the place or the lat/lon/height, the time, the camera, the vehicle and its start, the scenario, the layers, and the time rate. The page reads it with one parser (`web/scene.js`) and writes it back with `history.replaceState` when the view, the clock, the layers or the start changes. Copy link (in the flight menu, the sky menu, and the orbit bar) copies that URL.
+
+In Airplane mode the URL can also be an instant of the flight. The query still says the start, and the fragment (`#s=...`) carries the state at that instant. See "An instant of a flight" below.
 
 The same module answers `POST /mcp`. An illegal combination is an error with a code and a sentence, on the page and from the tool. It is not dropped.
 
@@ -10,12 +12,16 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 
 | Key | Meaning |
 |---|---|
-| `mode` | `flight`, `observe` (alias `observer`), `orbit`. Absent with `place` or `preset`: observe. Absent with `vehicle`, `start` or `view`: flight. |
+| `v` | The version of this contract. `1`, and absent means 1. Every URL the page or the tool builds carries it. Another number is `bad-version`. |
+| `mode` | `flight`, `observe` (alias `observer`), `orbit`. Absent with `vehicle`, `start`, `view`, `scenario` or `wet`: flight, also when there is a `place` (`?vehicle=sr71&place=kbab` is the SR-71 at Beale). Otherwise absent with `place` or `preset`: observe. |
 | `place` | `hpn`, `nyc`, `kbab`, `bkl`, `conus`. From `web/world/regions.json`. |
 | `preset` | A named sky scene in that file. |
 | `vehicle` | `c172` (default), `sr71`. Flight only. |
 | `start` | `runway` (default), `final`. Flight only. |
-| `view` | `cockpit`, `chase`, `eye`. Flight only. Absent: the layout's own default. |
+| `scenario` | `calm` (default), `xwind`, `gusty`, `hot`, `efato`. The Cessna's weather and failures. Flight, C172 only. |
+| `wet` | Runway wetness, 0 to 1. Flight only. |
+| `view` | `cockpit`, `chase`, `tower`, `eye`. Flight only. Absent: the layout's own default. |
+| `hide`, `show` | Scene layers switched against the mode's defaults, by id, comma-separated (`hide=clouds,objects`). Ids: `LAYERS` in `web/scene.js`. Flight and observe. A layer the place does not have is named in a message and the rest of the link opens. |
 | `lat`, `lon` | Degrees. A pair. The smallest region that contains the point and supports the mode. |
 | `h` | Metres, −500 to 100000. |
 | `ref` | `ellipsoid` (default), `ground`, `msl`. |
@@ -23,10 +29,50 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 | `vis` | Visibility, kilometres. |
 | `t` | UTC `YYYY-MM-DDTHH:MM:SSZ`. Inside the usable ephemeris window. |
 | `rate` | Sky clock, sim-seconds per real second. `live=1` follows the wall clock and cannot carry `t`. |
+| `paused` | `1`: the sky clock is held at `t`. Observe only. Not with `live=1`. |
 | `setup` | Orbit: `leo` (default) or `hohmann`. |
 | `alt`, `spd`, `fpa`, `prop`, `warp` | Orbit: metres, m/s, flight-path angle, propellant kg, steps of 1 s per frame. |
 
-Anything else is `unknown-parameter`, except the tool flags, which ride along and do not choose a mode by themselves.
+Anything else is `unknown-parameter`, except the tool flags, which ride along and do not choose a mode by themselves. The graphics tier (`quality`) is a tool flag: it belongs to the device, so the page does not write it into a link unless the link came with it.
+
+A flight URL the page writes always carries `t`, the light at tick zero. A link without it would show its reader their own wall clock.
+
+In the sky, Copy link writes the instant on the clock and `paused=1` when the clock is held. A clock that is not live starts counting when the first frame is drawn, so the seconds the shaders take to compile are not seconds of the scene.
+
+## An instant of a flight
+
+```
+?mode=flight&start=final&scenario=gusty&view=chase&t=2026-11-25T17:00:00Z&v=1#s=R1MB...
+```
+
+The page writes this on pause, on Copy link (the Menu, or the `O` key), and when the tab is hidden. It does not write it per frame. Opening it restores the flight paused at that tick, with the same panel (gyros and compass), camera and light. Unpausing continues the same deterministic flight: the test `test/state-url.test.mjs` sends a C172 and an SR-71 instant through a URL into a fresh WebAssembly instance and gets the fingerprint of the uninterrupted flight.
+
+The fragment never reaches a server. The Worker stores nothing.
+
+What is in `s` (`web/state-url.js`), base64url:
+
+- `GS`, envelope version 1, flags (paused, camera pinned, tower eye), the view.
+- The page's own state: the light at tick zero (ms), the camera's yaw, pitch, distance and height, the tower eye, the panel's instrument state, the SR-71 page's stability-augmentation memory.
+- The core's saved state (`core/src/fork.rs`, format 2), with its all-zero 64-bit words dropped under a bitmap. Its head names the vehicle, the tick rate, the scenario, the start point, the core build and the terrain.
+- A 32-bit FNV-1a checksum.
+
+Lengths, whole URL on `https://gradsim.com/`: a C172 on a gusty final 1,110 characters, an SR-71 at Mach 3 724. The test asserts the worst case (every word non-zero, every query key) stays under 2,000: it is 1,823. The bitmap saves about a third and needs no library. Nothing else is compressed.
+
+A state is restored only where it is exactly true:
+
+| Code | When |
+|---|---|
+| `bad-state` | The fragment is cut, altered, or not a state. |
+| `state-version` | A later envelope or saved-state format. |
+| `state-without-flight` | `#s=` on a sky or orbit URL. |
+| `state-vehicle`, `state-scenario` | The query names another vehicle or scenario than the state. |
+| `state-from-another-core` | Saved by another build of `sim.wasm`. The message names both builds. |
+| `state-from-another-terrain` | Saved over other ground. |
+| `state-context` | Another start point, tick rate or scenario text. |
+
+In each case the page opens the query's starting scene and shows the sentence. It never restores a state it cannot vouch for. The build is the hash of the `sim.wasm` bytes, the same `core` the flight log prints, so **a new build of the core retires every earlier state link**: those links open at their start.
+
+Not in a state link: the autopilot's engagement and targets, the flight log and Replay of what was flown before the link (Replay and Save log are off after a restore), a look-around held on the gyro, and the graphics tier.
 
 ## The bake, not the parser
 
@@ -51,7 +97,7 @@ What the picture does. The Moon's disc is drawn in front of the Sun, so the silh
 
 ## Fly a C172 through it
 
-Burke Lakefront (`bkl`) is on the path. This URL spawns a C172 airborne over Cleveland at mid-totality, in the cockpit, heading down runway 24R. `h` is metres above the ellipsoid; the field is about 180 m, so 3000 m is about 9,800 ft, inside the 172's ceiling. Above pattern altitude the spawn is a cruise (120 kt true, about 70 percent power), not the 70 kt final.
+Burke Lakefront (`bkl`) is on the path. This URL spawns a C172 airborne over Cleveland at mid-totality, in the cockpit, heading down runway 24R. `h` is metres above the ellipsoid; the field is about 180 m, so 3000 m is about 9,800 ft, inside the 172's ceiling. Above pattern altitude the spawn is a cruise, not the 70 kt final. The page solves it into trim with the core before the first frame (`web/spawn-trim.js`): full throttle, the elevator trim that holds level flight, and 120 kt true or the fastest speed the engine holds at that height (114 kt here). Hands off, it stays within 100 ft for 30 s (`test/spawn-trim.test.mjs`).
 
 ```
 ?mode=flight&place=bkl&lat=41.4993&lon=-81.6944&h=3000&t=2024-04-08T19:16:00Z&view=cockpit
@@ -106,9 +152,9 @@ No Earth, no ephemeris, no place. A 400 km circle, or the Hohmann burn the kerne
 
 | Tool | What it does |
 |---|---|
-| `build_url` | A scene object in, the canonical URL out, or the parser's error. |
-| `describe_url` | A URL in, the scene and one sentence out, or the error. |
-| `list_places` | Regions, presets, vehicles, modes, and the ephemeris window. |
+| `build_url` | A scene object in, the canonical URL out, or the parser's error. `scenario`, `wet`, `hide`, `show`, `paused`; `state` is the text after `#s=`, checked and carried, and refused if it cannot be that scene's. |
+| `describe_url` | A URL in, the scene and one sentence out, or the error. With a `#s=` fragment, `scene.state` is what the state says about itself (vehicle, tick, core build, terrain, light) or why it cannot be used. The tool reads the head. It does not fly the state or store it, and only the page decides whether the build and terrain match. |
+| `list_places` | Regions, presets, vehicles, scenarios, modes, and the ephemeris window. |
 | `find_event` | Next solar eclipse with the Sun up at a lat/lon inside a region. The answer includes a sky URL, and a flight URL when the point is in a flyable region. A point outside every region is the coverage error. |
 
-`build_url` for the Ohio watch is the object `{ "kind": "observe", "place": "conus", "lat": 41.4993, "lon": -81.6944, "h": 200, "bearing": 222, "el": 48.5, "fov": 2, "time": "2024-04-08T19:12:00Z", "rate": 20 }`.
+`build_url` for the Ohio watch is the object `{ "kind": "observe", "place": "conus", "lat": 41.4993, "lon": -81.6944, "h": 200, "bearing": 222, "el": 48.5, "fov": 2, "time": "2024-04-08T19:12:00Z", "rate": 20 }`. The URL comes back with `&v=1`.
