@@ -256,9 +256,8 @@ impl C172 {
         let up_i: V<Inertial> = down.normal;
         let to_body = m.att.inverse();
         // The steady wind's change with height, by difference over one metre (zero when the wind is calm).
-        let w0 = env.wind(t, m.pos);
-        let shear =
-            if w0 == V::ZERO && env.wind(t, m.pos + up_i) == V::ZERO { V::ZERO } else { to_body.apply(env.wind(t, m.pos + up_i) - w0) };
+        let (w0, w1) = (env.wind(t, m.pos), env.wind(t, m.pos + up_i));
+        let shear = if w0 == V::ZERO && w1 == V::ZERO { V::ZERO } else { to_body.apply(w1 - w0) };
         let gusting = gust.linear != [0.0; 3] || gusts.is_some_and(|g| g.speed() != 0.0);
         let gust_air: V<Inertial> = if gusting {
             let local = env.locate(t, m.pos);
@@ -374,9 +373,9 @@ impl C172 {
         self.airframe_wrench_about(flow, u, flaps, V::ZERO)
     }
 
-    /// Engine and propeller at one instant.
+    /// The engine at one instant, and the speed of sound of the air it breathes (which the propeller needs too).
     #[allow(clippy::too_many_arguments)]
-    pub fn propulsion<E: Env>(
+    pub fn engine<E: Env>(
         &self,
         t: Time,
         m: &Motion,
@@ -386,8 +385,7 @@ impl C172 {
         flow: &Flow,
         env: &E,
         feeds: bool,
-    ) -> Propulsion {
-        let w = s[ENGINE];
+    ) -> (EngineOutput, f64) {
         let (pressure, temperature, sound) = match env.atmosphere(t, m.pos) {
             Atmosphere::Gas { density, speed_of_sound, .. } => {
                 let temp = speed_of_sound * speed_of_sound / (crate::air::GAMMA * crate::air::R);
@@ -403,7 +401,24 @@ impl C172 {
             failed: d.systems.has(System::Engine) || d.systems.strikes & Strike::Propeller.bit() != 0,
             ice: d.engine.ice,
         };
-        let engine = self.data.engine.evaluate(w, u, &intake);
+        (self.data.engine.evaluate(s[ENGINE], u, &intake), sound)
+    }
+
+    /// Engine and propeller at one instant.
+    #[allow(clippy::too_many_arguments)]
+    pub fn propulsion<E: Env>(
+        &self,
+        t: Time,
+        m: &Motion,
+        s: &Stores,
+        u: &Controls,
+        d: &Discrete,
+        flow: &Flow,
+        env: &E,
+        feeds: bool,
+    ) -> Propulsion {
+        let w = s[ENGINE];
+        let (engine, sound) = self.engine(t, m, s, u, d, flow, env, feeds);
         let hub_air = flow.velocity + flow.omega.cross(self.propeller.hub);
         let prop = self.propeller.evaluate(w, flow.density, sound, hub_air);
         let shaft = engine.shaft_torque();
@@ -505,8 +520,9 @@ impl C172 {
         let e = &d.engine;
         let (_, feeds) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], 1.0);
         let fuel_in_lines = if feeds { FUEL_IN_LINES } else { (e.fuel_in_lines - dt).max(0.0) };
-        let p = flow.map(|f| self.propulsion(t, m, s, u, d, &f, env, feeds));
-        let (running, power, egt_target) = p.map_or((false, 0.0, e.egt), |p| (p.engine.running, p.engine.brake_power, p.engine.egt));
+        // The slow states follow the engine alone: the propeller's blade elements are not needed here.
+        let p = flow.map(|f| self.engine(t, m, s, u, d, &f, env, feeds).0);
+        let (running, power, egt_target) = p.map_or((false, 0.0, e.egt), |p| (p.running, p.brake_power, p.egt));
         // Ice grows in the icing condition with the heat off and part throttle; heat melts it (rates CHOSEN to give a
         // gradual rpm loss over a few minutes, the documented symptom: PHAK FAA-H-8083-25C ch. 7, carburetor icing).
         let heat = u.carb_heat.get();

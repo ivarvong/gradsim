@@ -79,9 +79,9 @@ fn section(a: f64, m: f64) -> (f64, f64) {
     (cl, cd)
 }
 
-/// Prandtl's tip-loss factor.
-fn tip_loss(r: f64, phi: f64) -> f64 {
-    let s = num::sin(phi).abs().max(1e-3);
+/// Prandtl's tip-loss factor at radius `r` for an inflow angle whose sine is `sin_phi`.
+fn tip_loss(r: f64, sin_phi: f64) -> f64 {
+    let s = sin_phi.abs().max(1e-3);
     let f = BLADES * (RADIUS - r) / (2.0 * r * s);
     let e = num::exp(-f).clamp(0.0, 1.0);
     // acos(e) = pi/2 - asin(e)
@@ -105,6 +105,11 @@ impl Propeller {
         let mut torque = 0.0;
         let mut normal = V::ZERO;
         let mut moment = V::ZERO;
+        // The azimuths' sines and cosines are the same at every station: found once (the same bits as before).
+        let around: [(f64, f64); AZIMUTHS] = core::array::from_fn(|j| {
+            let psi = 2.0 * PI * j as f64 / AZIMUTHS as f64;
+            (num::sin(psi), num::cos(psi))
+        });
         for i in 0..STATIONS {
             let r = (ROOT + (i as f64 + 0.5) * (1.0 - ROOT) / STATIONS as f64) * RADIUS;
             let chord = self.chord_at(r / RADIUS);
@@ -121,7 +126,7 @@ impl Propeller {
                 let q = 0.5 * density * w2 * chord * dr * BLADES;
                 let dt = q * (cl * cp - cd * sp);
                 let dq = q * (cl * sp + cd * cp) * r;
-                let f = tip_loss(r, phi);
+                let f = tip_loss(r, sp);
                 let k = 4.0 * PI * r * density * f * dr;
                 let disc = axial * axial + 4.0 * dt / k;
                 let vi_new = 0.5 * (-axial + num::sqrt(disc.max(0.0)));
@@ -131,9 +136,7 @@ impl Propeller {
                 ap = 0.5 * ap + 0.5 * ap_new;
             }
             // The revolution: each azimuth with the hub's in-plane velocity on the element's tangential speed.
-            for j in 0..AZIMUTHS {
-                let psi = 2.0 * PI * j as f64 / AZIMUTHS as f64;
-                let (s, c) = (num::sin(psi), num::cos(psi));
+            for (s, c) in around {
                 let radial: V<Body> = v(0.0, c, s);
                 let tangent: V<Body> = v(0.0, -s, c);
                 let va = axial + vi;
