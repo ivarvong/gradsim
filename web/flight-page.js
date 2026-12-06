@@ -126,6 +126,17 @@ function toggleAssist() {
   assistSet.session = null; assistSet.stored = on; saveChoice(store, SETTING_KEYS.assist, on);
   assistSay = ++assistSeq; paintControls(); ensureFrame();
 }
+// The runway's lights by day (render.js runwayLightsByDay): off, as an airport has them in good visibility, unless the
+// pilot asks for them. The pilot's choice is kept on this device; sim.runwayLights is for this page load only.
+let runwayLights = loadChoice(store, SETTING_KEYS.runwayLights) === true;
+function setRunwayLights(on, keep) {
+  runwayLights = !!on;
+  if (keep) saveChoice(store, SETTING_KEYS.runwayLights, runwayLights);
+  if (renderer?.runwayLightsByDay) runwayLights = !!renderer.runwayLightsByDay(runwayLights);
+  $("rwyLightsBtn").textContent = runwayLights ? "Runway lights by day: on" : "Runway lights by day: off"; $("rwyLightsBtn").classList.toggle("on", runwayLights);
+  ensureFrame();
+  return runwayLights;
+}
 function setParking(on) { parking = on; if (!on && hands === "keys") say("PARK BRAKE OFF", "info", "park"); paintControls(); ensureFrame(); }
 const deviceNow = () => deviceOf({ stick: (padNow ?? pollPads()).has.stick, locked: mouse.locked, coarse: matchMedia("(pointer: coarse)").matches });
 /** The menu's Controls buttons and the brake button, as the state is. */
@@ -332,6 +343,7 @@ tap("pauseBtn", () => { openMenu(false); KEY_ACTIONS.pause(); });
 tap("helpBtn", () => openHelp(true));
 tap("helpClose", () => openHelp(false));
 tap("assistBtn", () => toggleAssist());
+tap("rwyLightsBtn", () => setRunwayLights(!runwayLights, true));
 tap("parkBtn", () => setParking(!parking));
 tap("mouseBtn", () => { openMenu(false); toggleMouseYoke(); });
 tap("instBtn", () => setInstruments(!instrumentsOn));
@@ -1313,6 +1325,7 @@ export async function bootFlight(scene, catalog = null) {
     if (device !== "desktop" && !params.get("quality") && params.get("governor") !== "0") { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
     setTier(renderer.tier(), false);
     setReport(reportOn);
+    setRunwayLights(runwayLights, false);
 
     // The heading indicator is magnetic with the airport's NASR variation; without one it is labelled true.
     panelCfg = panelConfig(airport.magnetic_variation, panelCfg.hundredths);
@@ -1415,6 +1428,8 @@ export async function bootFlight(scene, catalog = null) {
       tier: (name) => { if (name) setTier(name); return renderer.tier(); }, frameTimes: () => frameClock.stats(), fps: (on) => setFps(on),
       /** The device class the page detected and the frame-rate governor's state (null when it is off). */
       device: () => device, governor: () => governor && { ...governor.state, steps: governor.steps.length },
+      /** The runway's lights by day: set them on or off for this page load (nothing is stored); returns the setting. */
+      runwayLights: (on) => (on === undefined ? runwayLights : setRunwayLights(on, false)),
       /** The annunciator's active keys (hud-status.js), for checks. */
       annunciations: () => alerts.active(), annunciationsShown: () => lastShown,
       /** For captures (headless timing means nothing): put the governor on rung `i` of its ladder and hold it there. */

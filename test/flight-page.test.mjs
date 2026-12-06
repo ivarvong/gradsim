@@ -378,6 +378,25 @@ test("from six kilometres out the start on final stays on the glide path for a m
   press("KeyR"); frames(1);
 });
 
+test("runway lights by day: off unless asked for, the menu's choice kept on this device, sim.runwayLights for this load only", { skip }, async () => {
+  const { seen } = await import("./support/render-stub.mjs");
+  assert.equal(sim.runwayLights(), false, "off by default");
+  assert.equal(seen.runwayLightsByDay, false, "and the renderer was told so at the start");
+  assert.equal($("rwyLightsBtn").textContent, "Runway lights by day: off");
+  $("rwyLightsBtn").fire("click");
+  assert.equal(seen.runwayLightsByDay, true, "the menu's button turns them on in the renderer");
+  assert.equal(sim.runwayLights(), true);
+  assert.equal($("rwyLightsBtn").textContent, "Runway lights by day: on");
+  assert.equal(stored.get(SETTING_KEYS.runwayLights), "on", "kept on this device");
+  assert.ok(!/lights|rwy/i.test(location.search + location.hash), "and never in the link");
+  assert.equal(sim.runwayLights(false), false, "sim.runwayLights sets and returns the setting");
+  assert.equal(seen.runwayLightsByDay, false);
+  assert.equal(stored.get(SETTING_KEYS.runwayLights), "on", "and stores nothing");
+  $("rwyLightsBtn").fire("click"); $("rwyLightsBtn").fire("click");
+  assert.equal(stored.get(SETTING_KEYS.runwayLights), "off");
+  assert.equal(seen.runwayLightsByDay, false);
+});
+
 test("the menu's Controls section shows the state and holds the controllers' binding screen", { skip }, async () => {
   press("KeyM");
   assert.equal($("menu").classList.contains("open"), true);
