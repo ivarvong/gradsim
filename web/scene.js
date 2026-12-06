@@ -12,6 +12,7 @@
 
 import { decodeState, stateText, logText, summary, scenarioHash } from "./state-url.js";
 import { orbitText, decodeOrbit, orbitSummary } from "./orbit-link.js";
+import { parseWeather, formatWeather } from "./gfx/weather.js";
 
 /** The contract a built URL was written under (`v`). An absent `v` is 1; a later one is refused, not guessed at. */
 export const URL_VERSION = 1;
@@ -35,7 +36,7 @@ const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "telemetry", "governor", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles"];
 /** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids of web/render.js's registry. */
 export const LAYERS = ["sky", "globe", "horizon", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects", "skyline"];
-const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "start", "scenario", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
+const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "start", "scenario", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "wx", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
 const ENUM_TOOLS = { quality: ["low", "medium", "high"], tier: ["low", "medium", "high"] };
 
 const OHIO = { lat: 41.4993, lon: -81.6944, t: "2024-04-08T19:12:00Z", bearing: 222, el: 48.5, fov: 2, h: 200, rate: 20 };
@@ -287,11 +288,17 @@ function parseQuery(search, catalog) {
   }
   const both = parsed.scene.hide.find((id) => parsed.scene.show.includes(id));
   if (both) return fail("illegal-combination", `The layer “${both}” is in both hide and show.`);
+  // The weather (gfx/weather.js: a named sky and tokens, `wx=bkn,ci40`), in flight and observe. `scene.wx` is its
+  // canonical text, absent for the default sky (fair-weather cumulus, what every link meant before `wx` existed).
+  if (q.has("wx")) {
+    if (!TOKEN.test(q.get("wx"))) return fail("bad-parameter", "wx has an empty or illegal value.");
+    try { const wx = formatWeather(parseWeather(q.get("wx"))); if (wx) parsed.scene.wx = wx; } catch (e) { return fail("bad-parameter", e.message); }
+  }
   return parsed;
 }
 
 function parseOrbit(q, tools, catalog) {
-  for (const k of ["place", "preset", "vehicle", "start", "scenario", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live"]) {
+  for (const k of ["place", "preset", "vehicle", "start", "scenario", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "wx", "view", "t", "rate", "live"]) {
     if (q.has(k)) return fail("illegal-combination", `orbit mode has no ${k}. The sandbox is one craft and a point-mass planet, not a place on the baked Earth.`);
   }
   const setup = q.get("setup") ?? "leo";
@@ -447,7 +454,7 @@ function placeFor(q, catalog, mode, preset = null) {
   return { ok: true, place, lat, lon, h, ref };
 }
 
-const ORDER = ["mode", "place", "preset", "vehicle", "start", "scenario", "wet", "view", "setup", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "hide", "show", "t", "rate", "live", "paused", "alt", "spd", "fpa", "prop", "warp", "v", ...TOOL_KEYS];
+const ORDER = ["mode", "place", "preset", "vehicle", "start", "scenario", "wet", "view", "setup", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "wx", "hide", "show", "t", "rate", "live", "paused", "alt", "spd", "fpa", "prop", "warp", "v", ...TOOL_KEYS];
 
 /**
  * Canonical query, including the leading `?`, and the state fragment (`#s=...`) when the scene carries a good one.
@@ -469,6 +476,7 @@ export function buildUrl(scene, catalog = null) {
     put("lat", scene.lat); put("lon", scene.lon);
     put("h", scene.h);
     if (scene.ref && scene.ref !== "ellipsoid") put("ref", scene.ref);
+    put("wx", scene.wx);
     put("t", scene.time);
   } else if (scene.kind === "observe") {
     put("mode", "observe");
@@ -480,6 +488,7 @@ export function buildUrl(scene, catalog = null) {
     if (scene.el) put("el", scene.el);
     if (scene.fov !== 60 && scene.fov != null) put("fov", scene.fov);
     put("vis", scene.vis);
+    put("wx", scene.wx);
     // live follows the clock, so it carries no t. A preset has its own start, and live=1 is what keeps the clock.
     if (scene.live) { if (scene.preset) put("live", "1"); }
     else put("t", scene.time);

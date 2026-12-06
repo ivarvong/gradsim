@@ -28,6 +28,7 @@ import { detailTexture } from "./gfx/noise.js";
 import { season } from "./gfx/season.js";
 import { TIERS, chooseTier, effectiveTier } from "./gfx/quality.js";
 import { CLOUD_DEFAULTS } from "./gfx/cloudnoise.js";
+import { parseWeather, cloudParameters } from "./gfx/weather.js";
 import { createShadows, eyeAboveGround } from "./gfx/shadow.js";
 import { createAircraft } from "./layers/aircraft.js";
 import { horizonLayer } from "./layers/horizon.js";
@@ -268,12 +269,18 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
   if (caps.anisotropy) gl.texParameterf(gl.TEXTURE_2D, caps.anisotropy.ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, caps.anisotropy.max));
   gl.bindTexture(gl.TEXTURE_2D, null);
-  const lightModel = createLightModel(options.visibility);
+  // The weather (gfx/weather.js): the URL's `wx` as the page passes it (options.weather), the fair-weather default
+  // without one. A value that does not parse draws the default (scene.js has already refused it with its reason).
+  let weather; try { weather = parseWeather(options.weather); } catch { weather = parseWeather(""); }
+  const wx = cloudParameters(weather);
+  const lightModel = createLightModel(options.visibility ?? wx.visibility ?? undefined);
   const luts = createSkyLuts(gl, lightModel.atmosphere, caps.colour, emptyVao);
   luts.setGlow(glowByAzimuth(world.surroundings?.cover ?? null, world.tile, anchor.lat, anchor.lon, (code) => NLCD.find((c) => c.code === code)?.impervious ?? 0));
   const pipeline = createPipeline(gl, caps, emptyVao);
   const fit = gridFit(world.tile, frame);
-  const clouds = { ...CLOUDS, threshold: coverageThreshold(detailBytes, detailSize, CLOUDS.coverage) };
+  // The plan's threshold for the layer's cover: none at all for a clear sky, and for an overcast one far enough under
+  // the noise's least value that every column is full.
+  const clouds = { ...CLOUDS, ...wx, threshold: wx.coverage <= 0 ? 9 : coverageThreshold(detailBytes, detailSize, wx.coverage) - (wx.coverage >= 1 ? 0.3 : 0) };
 
   // Per-frame state, allocated once.
   const f = {
@@ -381,8 +388,8 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
     stream: () => ({ ...scheduler.stats(), globe: globe?.inspect?.() ?? null }), resetStreamWorst: () => scheduler.resetWorst(),
     /** Whether streamed data (the imagery tiles) is all in for the current view. */
     /** Which streamed parts are still arriving (for checks): layer ids. */
-    unsettled: () => [["imagery", imagery.settled()], ["globe", globe?.settled?.() ?? true], ["objects", objects.settled?.() ?? true], ["clouds", clouds_.settled?.() ?? true], ["night", night.settled()], ["sky", sky_.settled?.() ?? true], ...layers.filter((l) => l.id === "skyline" || l.id === "horizon").map((l) => [l.id, l.settled()])].filter(([, ok]) => !ok).map(([id]) => id),
-    settled: () => imagery.settled() && (!globe || !globe.on || globe.settled()) && layers.every((l) => !(l.id === "skyline" || l.id === "horizon") || l.settled()) && (objects.settled?.() ?? true) && (clouds_.settled?.() ?? true) && night.settled() && (sky_.settled?.() ?? true),
+    unsettled: () => [["imagery", imagery.settled()], ["globe", globe?.settled?.() ?? true], ["objects", objects.settled?.() ?? true], ["clouds", !clouds_.on || (clouds_.settled?.() ?? true)], ["night", night.settled()], ["sky", sky_.settled?.() ?? true], ...layers.filter((l) => l.id === "skyline" || l.id === "horizon").map((l) => [l.id, l.settled()])].filter(([, ok]) => !ok).map(([id]) => id),
+    settled: () => imagery.settled() && (!globe || !globe.on || globe.settled()) && layers.every((l) => !(l.id === "skyline" || l.id === "horizon") || l.settled()) && (objects.settled?.() ?? true) && (!clouds_.on || (clouds_.settled?.() ?? true)) && night.settled() && (sky_.settled?.() ?? true),
     /** Stream for the last frame's view without drawing: up to `uploads` tiles now (checks and screenshots). */
     pump: (uploads) => { if (f.light && globe?.on) { globe.prepare(f); scheduler.pump(); } if (f.light && imagery.on && f.regionLayers !== false) imagery.prepare(f, uploads); if (f.light && objects.on) objects.pump?.(f); if (f.light) for (const l of layers) if (l.on && l.id === "skyline") l.pump(f); },
     tiers: () => Object.keys(TIERS),
@@ -512,7 +519,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
           L.exposure *= exposureFor(shaded) / exposureFor(L.horizontal); L.horizontal = shaded; L.cloudBeam = beam;
         }
       }
-      const meter = lightModel.viewMeter(L, meterDirs.map(toLocal3), eyeMsl);
+      const meter = lightModel.viewMeter(L, meterDirs.map(toLocal3), eyeMsl, clouds_.on && eyeMsl > clouds.top ? clouds : null);
       L.incidentExposure = L.exposure; L.exposure = meter.exposure; L.viewLogAverage = meter.logAverage;
       L.sunDir = toScene3(L.sunDir); L.moonDir = toScene3(L.moonDir);
       const now = performance.now();
@@ -548,7 +555,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       const cloudsOn = clouds_.on ? 1 : 0;
       put(FRAME.cloud, clouds.base, clouds.top, clouds.threshold, clouds.extinction);
       put(FRAME.cloudWind, -clouds.wind[0] * seconds, -clouds.wind[1] * seconds, 0, cloudsOn);
-      f.eyeMsl = eyeMsl; f.cloudBase = clouds.base; f.cloudTop = clouds.top;
+      f.eyeMsl = eyeMsl; f.cloudBase = clouds.base; f.cloudTop = clouds.top; f.clouds = clouds;
       put(FRAME.cloudMap, ...(clouds_.on ? clouds_.shadowPlan(f, E, L.sunDir, [-clouds.wind[0] * seconds, -clouds.wind[1] * seconds], sceneMsl, clouds) : [0, 0, 0, 0]));
       put(FRAME.season, seasonNow.leaf, seasonNow.autumn, seasonNow.grass, 1);
       put(FRAME.white, ...L.white, 1);
@@ -610,7 +617,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       // The far pass (world/lod.js depthResolution, README "Depth"): the continental base beyond the near pass's far
       // plane, with its own near and far planes and depth, then the depth is cleared for the near pass, whose content
       // is all nearer. Two frusta instead of one: a 24-bit depth buffer from 1 m to 900 km would resolve 50 km at 900 km.
-      if (f.farPass && globe?.on) { globe.draw(f, f.vpRelFar); clouds_.drawFar?.(f, f.vpRelFar); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); }
+      if (f.farPass && globe?.on) { globe.draw(f, f.vpRelFar); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); }
       // Opaque layers, then the sky where nothing was drawn, then lights and clouds over them.
       // The trees (objects.js drawTrees) are blended over what is behind them: after the sky, and when the eye is below the
       // clouds' base after the clouds too (they stand in front of them); above the base, before (the clouds are in front).

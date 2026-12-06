@@ -27,6 +27,7 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 | `ref` | `ellipsoid` (default), `ground`, `msl`. |
 | `bearing`, `el`, `fov` | Sky look, degrees. Defaults 0, 0, 60. |
 | `vis` | Visibility, kilometres. |
+| `wx` | The weather (`web/gfx/weather.js`), flight and observe. A named sky: `clear`, `fair` (the default: scattered fair-weather cumulus), `few`, `sct`, `bkn`, `ovc`, `hazy`; then, comma-separated, any of `cu30` `sc70` `st100` (the low layer's kind and per cent of sky), `b1200` `t2400` (its base and top, metres above sea), `w250:12` (wind from 250 degrees at 12 m/s). `wx=bkn,b900,t1500`, `wx=cu45,b1200,t2600`. |
 | `t` | UTC `YYYY-MM-DDTHH:MM:SSZ`. Inside the usable ephemeris window. |
 | `rate` | Sky clock, sim-seconds per real second. `live=1` follows the wall clock and cannot carry `t`. |
 | `paused` | `1`: the sky clock is held at `t`. Observe only. Not with `live=1`. |

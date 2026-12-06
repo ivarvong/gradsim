@@ -119,7 +119,7 @@ export const stepScatter = (S, sigma, dt) => S * (1 - Math.exp(-sigma * dt));
  * inside the 0.02-0.1 m^-1 of fair-weather cumulus (liquid water 0.2-0.5 g/m3, droplet radius 6-10 micrometres;
  * Stephens 1978, "Radiation profiles in extended water clouds").
  */
-export const CLOUD_DEFAULTS = { base: 1830, top: 2500, coverage: 0.3, wind: [7, 2], extinction: 0.05 };
+export const CLOUD_DEFAULTS = { base: 1830, top: 2500, coverage: 0.22, wind: [7, 2], extinction: 0.1 };
 
 /** GLSL twin of `remap` and the phase, for the passes. */
 export const CLOUD_PHASE_GLSL = `

@@ -127,7 +127,7 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
      * viewExposure). `dirs`: unit view directions sampled over the frame (scene axes, y up); light `L` from at().
      * Directions below the horizon see the landscape at the meter's assumed reflectance; the Sun's disc is left out.
      */
-    viewMeter(L, dirs, eyeMsl) {
+    viewMeter(L, dirs, eyeMsl, deck = null) {
       const hKm = Math.max(eyeMsl, 0) / 1000, ground = SCENE_REFLECTANCE * L.horizontal / Math.PI;
       const dip = -Math.sqrt(2 * Math.max(eyeMsl, 1) / 6371000);              // the horizon's dip below level
       let sum = 0;
@@ -146,6 +146,12 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
           const cs = Math.max(-1, Math.min(1, d[0] * L.sunDir[0] + d[1] * L.sunDir[1] + d[2] * L.sunDir[2]));
           const ax = Math.acos(cs);
           if (ax > ec.sunRadiusRad) sky += coronaLuminance(ax / ec.sunRadiusRad, 0, ec.seed, ec.meanL);
+        }
+        // Above a cloud layer the view down holds its sunlit tops, which are to stay white (so the meter is told 0.3 of the light, not the 0.7 they return: a meter that read them in full would draw them mid-grey): over the fraction of
+        // the direction's path through the layer that is cloud, the meter reads them, and the exposure closes for them.
+        if (deck && d[1] < 0 && deck.coverage > 0) {
+          const pc = 1 - Math.pow(1 - Math.min(deck.coverage, 0.999), Math.min(1 / Math.max(-d[1], 0.05), 8));
+          sky = sky * (1 - pc) + pc * (0.3 * L.horizontal / Math.PI + (hKm > 3 ? skyLum(d, L.sunDir, hKm, L.sunTOA) : 0));
         }
         sum += Math.log(Math.max(sky, 1e-6));
       }

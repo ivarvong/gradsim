@@ -507,7 +507,7 @@ function noteFlight(withState = paused) {
     if (state && !forked && mode === "live" && recorder.rows.length) { try { state.log = encodeLog(recorder.rows); } catch { /* the link goes without */ } }
   }
   const url = (st) => buildUrl({
-    kind: "flight", vehicle: flightScene.vehicle, place: flightScene.place,
+    kind: "flight", vehicle: flightScene.vehicle, place: flightScene.place, wx: flightScene.wx ?? null,
     start: where === "final" ? "final" : "runway", scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
     hide: renderer.layers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
     show: renderer.layers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
@@ -1050,7 +1050,7 @@ export async function bootFlight(scene, catalog = null) {
     const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
       touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
     deviceKind = device;
-    renderer = createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
+    renderer = createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase, weather: params.get("wx") });
     if (device !== "desktop" && !params.get("quality") && params.get("governor") !== "0") { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
     setTier(renderer.tier(), false);
     setReport(reportOn);

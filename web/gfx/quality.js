@@ -13,8 +13,8 @@ export const TIERS = {
 // (layers/clouds.js; 2: a quarter-resolution march converges to half resolution over 4 frames).
 // trees: the lidar trees' drawn distance as a fraction of objects.js TREE_DISTANCE (0: none).
   low: { msaa: 0, bloom: 0, detail: 0, sceneScale: 0.75, trees: 0, imagery: { layers: 64, bias: 2.5, perFrame: 2 }, clouds: { scale: 0, steps: 0, light: 0 } },
-  medium: { msaa: 2, bloom: 4, detail: 1, sceneScale: 1, trees: 0.6, imagery: { layers: 160, bias: 1.5, perFrame: 3 }, clouds: { scale: 0.25, steps: 24, light: 3, up: 2 } },
-  high: { msaa: 4, bloom: 6, detail: 2, sceneScale: 1, trees: 1, imagery: { layers: 256, bias: 1, perFrame: 4 }, clouds: { scale: 0.5, steps: 48, light: 5, up: 1 } },
+  medium: { msaa: 2, bloom: 4, detail: 1, sceneScale: 1, trees: 0.6, imagery: { layers: 160, bias: 1.5, perFrame: 3 }, clouds: { scale: 0.25, steps: 64, light: 4, up: 2, fine: [0.012, 24, 36] } },
+  high: { msaa: 4, bloom: 6, detail: 2, sceneScale: 1, trees: 1, imagery: { layers: 256, bias: 1, perFrame: 4 }, clouds: { scale: 0.5, steps: 160, light: 6, up: 2, fine: [0.003, 10, 22] } },
 };
 // Objects (things.js owner): shadow: cascades, texels a side, distance (m) (gfx/shadow.js); forest: the tree levels of detail
 // (gfx/trees.js): mesh and impostor distances (m), impostor frame size (px), canopy shell on (layers/objects.js).
