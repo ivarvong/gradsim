@@ -32,7 +32,7 @@ import { rng } from "../gfx/trees.js";
 /** Cell side (m), blades in a patch, and per tier: range (m) and the share of the patch drawn at full density. */
 /** `full`: the distance (m) within which every blade stands; beyond it the density falls as its inverse square (a constant
  * number of blades a screen area) and to nothing at `range`. */
-export const GRASS = { cell: 2, blades: 4200, tiers: { 0: null, 1: { range: 20, full: 2.5 }, 2: { range: 36, full: 4 } } };
+export const GRASS = { cell: 2, blades: 4200, tiers: { 0: null, 1: { range: 20, full: 2.5 }, 2: { range: 36, full: 3.6 } } };
 const U_FIELD = 0;
 
 const VS = `#version 300 es
@@ -45,7 +45,7 @@ ${IMAGERY_GLSL}
 uniform sampler2D u_detail; uniform sampler2D u_cover; uniform float u_coverOn; uniform float u_imageryOn; uniform float u_imgScale;
 uniform sampler2D u_paveField; uniform vec4 u_paveGrid; uniform float u_paveBand; uniform float u_paveOn;
 uniform vec4 u_grass;     // cell side (m), range (m), the distance of full density (m), 0
-out vec3 v_pos; out vec3 v_root; out vec3 v_col; out vec3 v_n; out float v_t; out float v_green;
+out vec3 v_pos; out vec3 v_root; out vec3 v_col; out vec3 v_n; out float v_t; out float v_green; out float v_far;
 vec2 gridOf(vec2 xz) {
   float x = xz.x, z = xz.y;
   return vec2(grid0.x + grid0.y * x + grid0.z * z + grid0.w * x * x + grid1.x * x * z + grid1.y * z * z,
@@ -107,42 +107,57 @@ void main() {
       a = mix(ph, mix(dormant, ph, season.z), green); greenness = green;
     }
   }
+  // The turf fractal the ground itself is painted with (GROUND_GLSL's octaves, same scales, turns and offsets), so the
+  // blades' patches are the ground's patches and the sward runs into the far field without a change of tone:
+  // straw or green by patch, broad-leaved weeds (clover, plantain) in theirs, and thin, worn spots with few blades.
+  #define TURNED(sc, o, c, sn) textureLod(u_detail, mat2(c, sn, -(sn), c) * xz / (sc) + (o), 0.0)
+  float b1 = TURNED(0.61, 0.29, 0.28, 0.96).g, b2 = TURNED(1.7, 0.41, 0.9363, -0.3511).r, b3 = TURNED(4.9, 0.13, 0.6, -0.8).g;
+  float patchy = textureLod(u_detail, xz / 61.0 + 0.37, 0.0).g, patchy3 = textureLod(u_detail, xz / 17.0 + 0.53, 0.0).r;
+  float weed = smoothstep(0.56, 0.66, 0.5 * b2 + 0.5 * TURNED(2.7, 0.83, 0.5, 0.866).r) * greenness;
+  vec3 hue = mix(vec3(1.14, 1.0, 0.76), vec3(0.92, 1.06, 0.9), smoothstep(0.38, 0.62, 0.35 * b3 + 0.35 * patchy3 + 0.3 * patchy));
+  hue = mix(hue, vec3(0.74, 0.9, 0.78), weed * 0.6);
+  // Thin spots: where the two finest octaves are both low the turf is worn to thatch (about a tenth of a lawn, CHOSEN).
+  grows *= smoothstep(0.30, 0.42, 0.5 * b1 + 0.5 * b2 + 0.25 * (rnd - 0.5));
   // Height: mown near pavement, rough beyond 30 to 50 m of it (and everywhere without an airport's field).
   float rough = smoothstep(30.0, 50.0, sd + (nz2.g - 0.5) * 30.0);
-  float mown = 0.05 + 0.04 * nz.g, wild = 0.12 + 0.23 * nz2.r * (0.5 + nz.r);
-  float h = mix(mown, wild, rough) * (0.55 + 0.9 * a_blade.w) * alive * grows;
-  // Width: 6 mm at the root (CHOSEN, wider than a real blade's 3 to 4 mm: one drawn blade stands for several), wider as
+  float mown = 0.06 + 0.05 * nz.g, wild = 0.12 + 0.23 * nz2.r * (0.5 + nz.r);
+  float h = mix(mown, wild, rough) * (0.55 + 0.9 * a_blade.w) * mix(1.0, 0.6, weed) * alive * grows;
+  // Width: 5.5 mm at the root (a real blade's 3 to 5 mm; broad-leaved weeds 2.6 times that), wider as
   // the sward thins, and never under 1.3 pixels.
-  float w = 0.008 * (1.0 + rough) / sqrt(max(dens, 0.02));
-  w = max(w, 0.65 * d * misc.y) * step(1e-4, h);
+  float w = 0.0055 * (1.0 + 0.6 * rough) * mix(1.0, 2.6, weed) * min(1.0 / sqrt(max(dens, 0.02)), 2.5);
+  w = max(w, 0.55 * d * misc.y) * step(1e-4, h);
   float t = a_blade.x, ang = (a_blade.z + a_cell.w) * 6.2831853;
   vec2 face = vec2(cos(ang), sin(ang));
   // The blade leans the way it faces and bends over; a light air moves the tips (ILLUSTRATIVE, as the trees' breeze).
   float lean = 0.25 + 0.6 * rnd2 + 0.5 * rough * rnd;
   float gust = sin(eyeT.w * 1.7 + dot(xz, vec2(0.35, 0.21))) * 0.12 + sin(eyeT.w * 3.1 + dot(xz, vec2(-0.5, 0.83))) * 0.05;
   vec3 up = vec3(0.0, 1.0, 0.0), out_ = vec3(face.x, 0.0, face.y);
-  vec3 p = root + up * (h * t * (1.0 - 0.25 * lean * t)) + out_ * (h * (lean + gust) * t * t) + vec3(0.8, 0.0, 0.6) * (gust * h * t * t);
+  // An arc: upright at the root, bending over towards the tip (the tip of a leaning blade droops below its shoulder).
+  float bendT = t * t * (0.6 + 0.9 * t);
+  vec3 p = root + up * (h * (t - 0.42 * lean * bendT)) + out_ * (h * (lean + gust) * bendT) + vec3(0.8, 0.0, 0.6) * (gust * h * t * t);
   // Across the blade: its own facing turned part of the way to the eye, so a blade seen edge-on still has width.
   vec3 side = vec3(-face.y, 0.0, face.x), ve = normalize(cross(up, toEye));
   if (dot(side, ve) < 0.0) side = -side;
   vec3 across = normalize(mix(side, ve, 0.6));
-  p += across * (a_blade.y * w * (1.0 - 0.75 * t));
+  p += across * (a_blade.y * w * (1.0 - 0.55 * t * t));
   v_pos = p; v_root = root; v_t = t;
   v_n = normalize(cross(across, up * (1.0 - 0.6 * t) + out_ * (0.4 + 1.2 * lean * t)));
   // Each blade its own tint: straw to green (as the turf fractal's hues), and its own brightness.
-  vec3 tint = mix(vec3(1.16, 1.0, 0.72), vec3(0.9, 1.07, 0.88), smoothstep(0.3, 0.9, 0.6 * rnd + 0.4 * nz.g)) * (0.8 + 0.4 * rnd2) * (0.8 + 0.4 * nz2.g);
+  vec3 tint = hue * mix(vec3(1.08, 1.0, 0.86), vec3(0.95, 1.03, 0.95), rnd) * (0.8 + 0.4 * rnd2);
   // Tips dry first: straw at the top of a rough blade.
   tint = mix(tint, tint * vec3(1.25, 1.1, 0.8), rough * t * t * 0.6);
   // Where the photograph is not green (dry grass, stubble), the ground's own colour with a little variation: the blades
   // must fade into the ground they stand on at the end of their range.
   tint = mix(vec3(0.82 + 0.3 * rnd2), tint, greenness);
   v_col = a * tint; v_green = greenness;
+  // Towards the end of the range a blade is the ground's own tone and light (v_far 1): nothing changes where they stop.
+  v_far = smoothstep(0.3 * u_grass.y, 0.8 * u_grass.y, d);
   gl_Position = viewProj * vec4(bend(p), 1.0);
 }`;
 
 const FS = `#version 300 es
 precision highp float;
-in vec3 v_pos; in vec3 v_root; in vec3 v_col; in vec3 v_n; in float v_t; in float v_green;
+in vec3 v_pos; in vec3 v_root; in vec3 v_col; in vec3 v_n; in float v_t; in float v_green; in float v_far;
 ${COMMON_GLSL}
 ${SURFACE_LIGHT_GLSL}
 out vec4 o;
@@ -152,17 +167,20 @@ void main() {
   if (dot(nf, V) < 0.0) nf = -nf;
   vec3 up = vec3(0.0, 1.0, 0.0);
   // A sward scatters as a rough volume: the diffuse normal is mostly the ground's.
-  vec3 n = normalize(mix(up, nf, 0.35));
+  vec3 n = normalize(mix(up, nf, 0.35 * (1.0 - v_far)));
   vec2 vis = sunVisibility(v_root);
   float cs = cloudShadow(v_root, sunDir.xyz);
   // Deep in the sward the sky and the Sun are hidden by the blades around: 35 % at the root (CHOSEN), all at the tip.
-  float open = mix(0.35, 1.0, smoothstep(0.0, 0.8, v_t));
-  vec3 E = irradiance(n, v_root, vis, open);
-  vec3 sunP = sunHere(v_root) * vis.x * cs;
-  vec3 albedo = v_col * mix(mix(0.8, 0.7, v_green), mix(1.12, 1.35, v_green), v_t);
+  // The root stands in its neighbours' shade, from the Sun as from the sky (20 % at the root, all at the tip; CHOSEN).
+  float open = mix(mix(0.2, 1.0, smoothstep(0.0, 0.75, v_t)), 1.0, v_far);
+  vec3 E = irradiance(n, v_root, vis * vec2(mix(0.45, 1.0, open), 1.0), open);
+  vec3 sunP = sunHere(v_root) * vis.x * cs * (1.0 - v_far);
+  vec3 albedo = v_col * mix(mix(mix(0.8, 0.7, v_green), mix(1.2, 1.5, v_green), v_t), 1.0, v_far);
   vec3 L = albedo / M_PI * E;
   // Lit from behind: transmitted light, yellower than the reflected (chlorophyll absorbs the blue and red it passes less).
-  L += albedo * mix(vec3(1.0), vec3(1.0, 1.05, 0.55), v_green) / M_PI * sunP * max(dot(-nf, sunDir.xyz), 0.0) * 0.5 * open;
+  // Strongest looking towards the Sun (the forward lobe of a thin leaf), with the tip and the edges brightest.
+  float fwd = 0.4 + 0.8 * pow(max(dot(-V, sunDir.xyz), 0.0), 2.0);
+  L += albedo * mix(vec3(1.0), vec3(1.0, 1.05, 0.6), v_green) / M_PI * sunP * max(dot(-nf, sunDir.xyz), 0.0) * 0.45 * fwd * open;
   // The cuticle's sheen, on the upper part of the blade.
   vec3 ns = normalize(mix(up, nf, 0.55));
   vec3 h = normalize(sunDir.xyz + V);
@@ -173,17 +191,23 @@ void main() {
   o = finish(applyAerial(L * exposure(), v_pos), 1.0);
 }`;
 
+/** Vertices and indices of one blade: three segments tapering to a point. */
+const VPB = 7, IPB = 15;
 /** The patch: `n` blades with random roots in the unit square, in random order (so any prefix is a thinner sward). */
 export function grassPatch(n = GRASS.blades, seed = 97) {
-  const R = rng(seed), verts = new Float32Array(n * 5 * 8), idx = new Uint16Array(n * 9), tri = new Uint16Array(n * 3);
+  const R = rng(seed), verts = new Float32Array(n * VPB * 8), idx = new Uint16Array(n * IPB), tri = new Uint16Array(n * 3);
+  // Blades grow in clumps (the tillers of one plant): three to six from within 5 cm, fanning out from the clump's own
+  // lean. A clump thins as a whole with distance (its blades' ranks are close), so a far sward is fewer clumps, not
+  // lone blades.
+  let cx = 0, cz = 0, lean = 0, rankC = 0, left = 0, hC = 0;
   for (let b = 0; b < n; b++) {
-    // Roots in clumps of three or so (tillers of one plant), 2 to 4 cm apart in a 4 m cell.
-    const cx = R(), cz = R(), spread = 0.016 * R();
-    const ux = (cx + (R() - 0.5) * spread + 1) % 1, uz = (cz + (R() - 0.5) * spread + 1) % 1;
-    const rank = (b + R()) / n, rnd = R(), facing = R(), hf = R();
-    [[0, -1], [0, 1], [0.5, -1], [0.5, 1], [1, 0]].forEach(([t, side], k) => verts.set([ux, uz, rank, rnd, t, side, facing, hf], (b * 5 + k) * 8));
-    idx.set([0, 1, 2, 1, 3, 2, 2, 3, 4].map((k) => b * 5 + k), b * 9);
-    tri.set([0, 1, 4].map((k) => b * 5 + k), b * 3);
+    if (left <= 0) { cx = R(); cz = R(); lean = R(); rankC = R(); hC = R(); left = 3 + Math.floor(R() * 4); }
+    left--;
+    const ux = (cx + (R() - 0.5) * 0.05 + 1) % 1, uz = (cz + (R() - 0.5) * 0.05 + 1) % 1;
+    const rank = Math.min(0.999, Math.max(0.001, rankC + (R() - 0.5) * 0.3)), rnd = R(), facing = (lean + (R() - 0.5) * 0.45 + 1) % 1, hf = 0.6 * hC + 0.4 * R();
+    [[0, -1], [0, 1], [0.4, -1], [0.4, 1], [0.75, -1], [0.75, 1], [1, 0]].forEach(([t, side], k) => verts.set([ux, uz, rank, rnd, t, side, facing, hf], (b * VPB + k) * 8));
+    idx.set([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6].map((k) => b * VPB + k), b * IPB);
+    tri.set([0, 1, 6].map((k) => b * VPB + k), b * 3);
   }
   return { verts, idx, tri, blades: n };
 }
@@ -299,8 +323,8 @@ export function createGrass({ gl, frame, tile, win, wheel = null, fineTerrain = 
       for (const [first, count, blades, tri] of ranges) {
         attr("a_cell", 4, 32, first * 32, 1); attr("a_h", 4, 32, first * 32 + 16, 1);
         if (tri) gl.drawElementsInstanced(gl.TRIANGLES, blades * 3, gl.UNSIGNED_SHORT, patch.idx.length * 2, count);
-        else gl.drawElementsInstanced(gl.TRIANGLES, blades * 9, gl.UNSIGNED_SHORT, 0, count);
-        state.blades += blades * count; state.vertices += blades * count * (tri ? 3 : 5); state.drawCalls++;
+        else gl.drawElementsInstanced(gl.TRIANGLES, blades * IPB, gl.UNSIGNED_SHORT, 0, count);
+        state.blades += blades * count; state.vertices += blades * count * (tri ? 3 : VPB); state.drawCalls++;
       }
       state.cells = k;
       gl.bindVertexArray(null);
