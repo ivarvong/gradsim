@@ -9,6 +9,9 @@
 //           5-step series circuit (0.16, 0.8, 4, 20, 100) and of a 3-step one (10, 30, 100); 3-5.3.3 and Figure 3-9: the
 //           MALSR's RAIL, five sequenced flashers on the centreline 1,600 to 2,400 ft out, 200 ft apart, and its bars of
 //           150 W PAR-38 spot lamps.
+//   [28H]   FAA AC 150/5345-28H (2019), Precision Approach Path Indicator (PAPI) Systems: Figure 3-1, the light
+//           distribution of one L-880/L-881 light unit as isocandela contours in white and in red (white twice red);
+//           3.3.6 day mode at full intensity by photocell; 3.3.8 two night settings, about 5 and 20 per cent of day.
 //   [7110]  FAA Order JO 7110.65, 3-4: intensity settings by visibility. At night with visibility over 5 miles: HIRL,
 //           centreline and touchdown zone step 1 (TBL 3-4-8), MIRL step 1 (TBL 3-4-10), MALS and REIL setting 1 of 3
 //           (TBL 3-4-7, 3-4-1); PAPI step 3 of 5 (TBL 3-4-4). The scene's visibility (60 km) is over 5 miles.
@@ -37,25 +40,52 @@ export const BEAMS = {
   approach: { main: [-7, 7, 2, 10], ten: [-15, 15, -2, 16], omni: 0 },
   // Condenser-discharge flashers (REIL, sequenced flashers, RAIL), CHOSEN: +-15 / 0 to 10 main, +-30 / -5 to 20 at 10 %.
   flasher: { main: [-15, 15, 0, 10], ten: [-30, 30, -5, 20], omni: 0 },
+  // No shaping in the shader: the intensity handed over is already the one towards the eye (the PAPI, whose beam
+  // is split by colour and is worked out per unit per frame: papiIntensity below, lights.js).
+  given: { main: [-1000, 1000, -1000, 1000], ten: [-2000, 2000, -2000, 2000], omni: 1 },
 };
-export const BEAM_ORDER = ["hirl", "omni", "threshold", "end", "centreline", "touchdown", "approach", "flasher"];
+export const BEAM_ORDER = ["hirl", "omni", "threshold", "end", "centreline", "touchdown", "approach", "flasher", "given"];
 
 /** Brightness systems: each light is dimmed by its circuit's step. */
 export const SYSTEMS = ["runway", "mirl", "approach", "flasher", "papi"];
 /** [UFC] Table 12-2: fraction of full intensity at each step, 5-step and 3-step circuits. */
 export const STEP5 = [0.0016, 0.008, 0.04, 0.2, 1], STEP3 = [0.1, 0.3, 1];
 /**
+ * The PAPI's own control ([28H] 3.3.6, 3.3.8): a photocell holds day mode, the full intensity of Figure 3-1, and at
+ * night one of two settings, about 5 and 20 per cent of it. CHOSEN: the lower, for a clear night ([7110] TBL 3-4-4
+ * gives the lower steps to good visibility).
+ */
+export const PAPI_NIGHT = 0.05;
+/**
  * Steps at night (visibility over 5 miles [7110]) and by day. By day in clear weather [7110] leaves the setting to the
  * pilot's request; CHOSEN: the top step, so the lights read against daylight as before this slice.
  */
 export const STEPS = {
-  night: { runway: STEP5[0], mirl: STEP3[0], approach: STEP3[0], flasher: STEP3[0], papi: STEP5[2] },
-  day: { runway: STEP5[4], mirl: STEP3[2], approach: STEP3[2], flasher: STEP3[2], papi: STEP5[3] },
+  night: { runway: STEP5[0], mirl: STEP3[0], approach: STEP3[0], flasher: STEP3[0], papi: PAPI_NIGHT },
+  day: { runway: STEP5[4], mirl: STEP3[2], approach: STEP3[2], flasher: STEP3[2], papi: 1 },
 };
+/**
+ * Who is lit by day. [7110] 3-4-10 has the runway edge lights on between sunset and sunrise, and by day only in
+ * low visibility or ceiling or when a pilot asks; the approach lights and REIL likewise. The scene's air is clear
+ * (60 km), so by day they are off: a pilot on a fine afternoon sees the runway's paint, not its lights. The PAPI
+ * serves the runway in use day and night ([28H] 3.3.6: its photocell picks the setting). Set DAY_ON_REQUEST to light
+ * the others by day at STEPS.day, as a pilot may ask of the tower.
+ */
+export const DAY_ON_REQUEST = false;
+export const ALWAYS_ON = ["papi"];
+/**
+ * render.js's `day` (a smooth step of the Sun's altitude from -10 to 5 degrees) at sunrise and sunset, the Sun's
+ * centre 0.833 degrees below the horizon; the switch is drawn over the last 0.06 of `day` before it (about a
+ * degree of the Sun's climb: CHOSEN so nothing pops in a frame).
+ */
+export const DAY_AT_SUNRISE = (() => { const t = (-0.833 + 10) / 15; return t * t * (3 - 2 * t); })();
 /** The step fraction for a system between night (day = 0) and day (1), log-linear so twilight has no jump. */
 export function stepFraction(system, day) {
-  const n = STEPS.night[system], d = STEPS.day[system];
-  return n * Math.pow(d / n, Math.min(1, Math.max(0, day)));
+  const n = STEPS.night[system], d = STEPS.day[system], x = Math.min(1, Math.max(0, day));
+  const step = n * Math.pow(d / n, x);
+  if (DAY_ON_REQUEST || ALWAYS_ON.includes(system)) return step;
+  const u = Math.min(1, Math.max(0, (DAY_AT_SUNRISE - x) / 0.06));
+  return step * u * u * (3 - 2 * u);
 }
 
 /**
@@ -63,7 +93,7 @@ export function stepFraction(system, day) {
  * threshold green 3,200 (the row's colour is read from the matching L-850D row), end red 2,500; L-861 white 125,
  * yellow 67, green 46, red 5; L-860 white 25; L-850A white 5,000, red 750; L-850B white 5,000.
  * CHOSEN where the ACs give no figure: MALS PAR-38 bars 10,000 cd (a 150 W spot lamp's centre beam), condenser-discharge
- * flashers 20,000 cd effective, PAPI 20,000 white and 4,000 red (red filters pass about a fifth).
+ * flashers 20,000 cd effective. The PAPI's entry is the centre of [28H] Figure 3-1 (papiIntensity has the rest).
  */
 export const FIXTURES = {
   edge: { HIGH: { beam: "hirl", system: "runway", cd: { white: 10000, yellow: 5000, green: 2500, red: 2000 } },
@@ -81,7 +111,7 @@ export const FIXTURES = {
   "approach flasher": { beam: "flasher", system: "flasher", cd: { white: 20000 } },
   REIL: { beam: "flasher", system: "flasher", cd: { white: 20000 } },
   RAIL: { beam: "flasher", system: "flasher", cd: { white: 20000 } },
-  PAPI: { beam: "omni", system: "papi", cd: { white: 20000, red: 4000 } },
+  PAPI: { beam: "given", system: "papi", cd: { white: 30000, red: 15000 } },
 };
 /** The fixture for a light of aids.js runwayLights (`kind`) on a runway whose edge lights are `edge` (HIGH, MED, LOW). */
 export function fixtureFor(kind, edge) {
@@ -125,3 +155,36 @@ float beamFactor(float h, float v, vec4 mainB, vec4 tenB, float omni) {
   float k10 = max((-B + sqrt(max(B * B - A * C, 0.0))) / A, 1.001);
   return max(pow(10.0, -(r - 1.0) / (k10 - 1.0)), omni);
 }`;
+
+/**
+ * [28H] Figure 3-1, the isocandela contours of one PAPI light unit: each is a rectangle `az` degrees either side of
+ * the beam's axis with ends rounded to the radius `el`, its height either side of the beam centre (the first is a
+ * circle), with the minimum intensity in cd inside it in the red sector. The white sector is twice the red.
+ */
+export const PAPI_CONTOURS = [
+  { az: 2, el: 2, red: 15000 }, { az: 4, el: 2.5, red: 10000 }, { az: 6, el: 3, red: 7000 },
+  { az: 8, el: 3.5, red: 4000 }, { az: 10, el: 4, red: 2500 },
+];
+export const PAPI_WHITE_OVER_RED = 2;
+/** Whether (az, el) lies inside the contour of half-width a and half-height b. */
+const inStadium = (az, el, a, b) => Math.abs(el) <= b && (Math.abs(az) <= a - b || Math.hypot(Math.abs(az) - (a - b), el) <= b);
+/**
+ * Intensity (cd) of a PAPI unit in its red sector towards `az` degrees off the beam's axis and `el` degrees from the
+ * beam centre (the transition): [28H] Figure 3-1's minimum inside the innermost contour, and between contours
+ * interpolated in log intensity along the family of contours (CHOSEN: the figure gives only the five; they step 2
+ * degrees in azimuth and half a degree in elevation, and the family is continued at the last step's rate outside
+ * the fifth, where the figure asks for nothing, down to nothing at twice its size). Behind the unit there is none.
+ */
+export function papiIntensity(az, el) {
+  if (!(Math.abs(az) < 90)) return 0;
+  const C = PAPI_CONTOURS, inside = (t) => inStadium(az, el, 2 + 2 * t, 2 + 0.5 * t);
+  if (inside(0)) return C[0].red;
+  const last = C.length - 1, end = 2 * last + 1;
+  if (!inside(end)) return 0;
+  let lo = 0, hi = end;
+  for (let i = 0; i < 40; i++) { const m = 0.5 * (lo + hi); if (inside(m)) hi = m; else lo = m; }
+  const t = hi, i = Math.min(Math.floor(t), last - 1), u = t - i;
+  const cd = Math.exp(Math.log(C[i].red) + (Math.log(C[i + 1].red) - Math.log(C[i].red)) * u);
+  // Outside the last contour: the same rate of fall, and a fade to zero over the outer half so the light has an edge.
+  return t <= last ? cd : cd * Math.min(1, (end - t) / (0.5 * (end - last)));
+}
