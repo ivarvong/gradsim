@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { localFrame, parseTile, runwayEnd } from "../web/world.js";
 import { parseRunway, runwayMarkings } from "../web/aids.js";
-import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, wheelFieldGrid, groundMesh, measureGap, runwayPaint, runwayPaints, paintGrid, taxiwayLines, inside, signedDistance, fieldGrid, subdivisions, PAVEMENT_FIELD, PAINT_FIELD, FIELD_MAX_TEXELS, WHEEL_GRID_MAX, WHEEL_REACH } from "../web/airport.js";
+import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, wheelFieldGrid, groundMesh, measureGap, runwayPaint, runwayPaints, paintGrid, taxiwayLines, inside, signedDistance, unionDistance, fieldGrid, subdivisions, PAVEMENT_FIELD, PAINT_FIELD, FIELD_MAX_TEXELS, WHEEL_GRID_MAX, WHEEL_REACH } from "../web/airport.js";
 
 const dir = new URL("../web/world/", import.meta.url);
 const world = JSON.parse(readFileSync(new URL("world.json", dir), "utf8"));
@@ -38,6 +38,39 @@ test("the paved outline holds both runways' FAA thresholds and the ramp, and not
   const area = Math.abs(outline.flat().reduce((sum, r) => sum + r.reduce((a, p, k) => { const q = r[(k + 1) % r.length]; return a + (p[0] * q[1] - q[0] * p[1]) / 2; }, 0), 0));
   // Both runways alone are 152,000 m2 (NASR); taxiways and aprons add more than as much again.
   assert.ok(area > 400000 && area < 900000, `paved area ${area}`);
+});
+
+test("overlapping outlines are pavement where they overlap: the field is of their union", () => {
+  const A = [[[0, 0], [10, 0], [10, 10], [0, 10]]], B = [[[8, 2], [20, 2], [20, 8], [8, 8]]];
+  const grid = fieldGrid([...A, ...B], 1, 3), d = unionDistance([A, B], grid, 3);
+  const at = (x, z) => d[Math.round((z - grid.z0) / grid.texel) * grid.w + Math.round((x - grid.x0) / grid.texel)];
+  assert.ok(at(9, 5) < -0.9, `the overlap is paved (${at(9, 5)})`);            // even-odd over all rings made it a hole
+  assert.ok(at(5, 5) < 0 && at(15, 5) < 0 && at(15, 10) > 0 && Math.abs(at(22, 5) - 2) < 1e-6);
+});
+
+test("a joint between two abutting outlines is pavement; a strip of grass between two taxiways is not", () => {
+  const A = [[[0, 0], [10, 0], [10, 20], [0, 20]]], near = [[[10.8, 0], [20, 0], [20, 20], [10.8, 20]]], far = [[[16, 0], [26, 0], [26, 20], [16, 20]]];
+  for (const [B, paved] of [[near, true], [far, false]]) {
+    const grid = fieldGrid([...A, ...B], 1, 3), d = unionDistance([A, B], grid, 3);
+    const at = (x, z) => d[Math.round((z - grid.z0) / grid.texel) * grid.w + Math.round((x - grid.x0) / grid.texel)];
+    for (let z = 2; z <= 18; z++) assert.equal(at(B === near ? 10 : 13, z) < 0, paved, `gap at z ${z}: ${at(B === near ? 10 : 13, z)}`);
+    assert.ok(at(-2, 10) > 0 && at(5, 22) > 0, "the outer edge is not moved");
+  }
+});
+
+test("each runway is paved from edge to edge along its whole length (no holes where outlines overlap)", () => {
+  const f = pavementField(outline);
+  const sd = (x, z) => (f.bytes[Math.round((z - f.grid.z0) / f.grid.texel) * f.grid.w + Math.round((x - f.grid.x0) / f.grid.texel)] - 127.5) / 127.5 * f.band;
+  for (const rw of world.airports[0].runways) {
+    const [a, b] = rw.ends.map((e) => sceneXZ(frame, [e.lat, e.lon]));
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = [-u[1], u[0]], half = rw.width_ft * 0.3048 / 2;
+    let holes = 0, worst = null;
+    for (let s = 5; s < L - 5; s += 1) for (const c of [-(half - 3), -half / 2, 0, half / 2, half - 3]) {
+      const x = a[0] + u[0] * s + n[0] * c, z = a[1] + u[1] * s + n[1] * c;
+      if (sd(x, z) > 0) { holes++; worst ??= [Math.round(s), c]; }
+    }
+    assert.equal(holes, 0, `runway ${rw.id}: ${holes} unpaved samples, first at ${worst}`);
+  }
 });
 
 test("the pavement field says paved at the runway's centre and grass 30 m outside its edge", () => {

@@ -129,10 +129,66 @@ function texelThatFits(rings, spec, maxTexels) {
   return grid;
 }
 
+/**
+ * Signed distance to the UNION of `polygons` (each a list of rings, even-odd within itself): the least of the polygons'
+ * own signed distances, each solved over its bounding box widened by the band. Exact outside the union and at its edge;
+ * inside, the depth is the deepest any one polygon gives (never less paved than it is). Where two outlines overlap (a
+ * runway and the shoulder or blast pad drawn over its edge) the overlap is pavement: filling all rings even-odd as one
+ * shape made it a hole in the runway.
+ */
+export function unionDistance(polygons, grid, band) {
+  const { x0, z0, texel, w, h } = grid;
+  const d = new Float32Array(w * h).fill(band);
+  for (const rings of polygons) {
+    let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
+    for (const r of rings) for (const [x, z] of r) { ax = Math.min(ax, x); az = Math.min(az, z); bx = Math.max(bx, x); bz = Math.max(bz, z); }
+    const c0 = Math.max(0, Math.floor((ax - band - x0) / texel)), c1 = Math.min(w - 1, Math.ceil((bx + band - x0) / texel));
+    const r0 = Math.max(0, Math.floor((az - band - z0) / texel)), r1 = Math.min(h - 1, Math.ceil((bz + band - z0) / texel));
+    if (c1 < c0 || r1 < r0) continue;
+    const sub = { x0: x0 + c0 * texel, z0: z0 + r0 * texel, texel, w: c1 - c0 + 1, h: r1 - r0 + 1 };
+    const ds = signedDistance(rings, sub, band);
+    for (let r = 0; r < sub.h; r++) for (let c = 0; c < sub.w; c++) {
+      const k = (r0 + r) * w + c0 + c, v = ds[r * sub.w + c];
+      if (v < d[k]) d[k] = v;
+    }
+  }
+  closeJoints(d, grid);
+  return d;
+}
+
+/**
+ * Widest strip of ground (m) between two pavements that is a joint in the survey and not ground: where separately
+ * surveyed outlines abut (a runway and its shoulder), their edges miss each other by decimetres to a metre, and the
+ * field showed the photo's ground through the pavement in scallops along the seam. CHOSEN 2.5 m: narrower than any
+ * grass island an airport keeps.
+ */
+export const JOINT_WIDTH = 2.5;
+/** Close the joints of a signed distance field in place: a point just outside (0 < d < JOINT_WIDTH / 2) with pavement
+ * within JOINT_WIDTH on two opposite sides, in any of eight directions, is pavement (its distance mirrored). */
+export function closeJoints(d, grid, width = JOINT_WIDTH) {
+  const { texel, w, h } = grid, n = Math.max(1, Math.ceil(width / texel)), flip = [];
+  const dirs = [[1, 0], [0, 1], [1, 1], [1, -1], [2, 1], [1, 2], [2, -1], [1, -2]];
+  const neg = (c, r) => c >= 0 && r >= 0 && c < w && r < h && d[r * w + c] < 0;
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const v = d[r * w + c];
+    if (!(v >= 0 && v < width / 2 + texel)) continue;
+    search: for (const [dx, dz] of dirs) {
+      const len = Math.hypot(dx, dz);
+      for (let a = 1; a * len <= n; a++) {
+        if (!neg(c + dx * a, r + dz * a)) continue;
+        for (let b = 1; (a + b) * len * texel <= width + texel; b++) if (neg(c - dx * b, r - dz * b)) { flip.push(r * w + c); break search; }
+        break;
+      }
+    }
+  }
+  for (const k of flip) d[k] = -Math.max(d[k], 0.25 * texel);
+  return flip.length;
+}
+
 export function pavementField(outlineXZ, spec = PAVEMENT_FIELD, maxTexels = FIELD_MAX_TEXELS) {
   const rings = outlineXZ.flat();
   const grid = texelThatFits(rings, spec, maxTexels);
-  return { grid, band: spec.band, bytes: encodeField(signedDistance(rings, grid, spec.band), spec.band) };
+  return { grid, band: spec.band, bytes: encodeField(unionDistance(outlineXZ, grid, spec.band), spec.band) };
 }
 
 /**
