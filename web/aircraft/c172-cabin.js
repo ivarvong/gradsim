@@ -5,7 +5,7 @@
 //
 // A vertex is 12 floats: position (body axes, metres), normal, uv, material, instrument, part, occlusion.
 // Every surface is wound so its front faces the way its normal points (checked in test/cockpit.test.mjs).
-import { IN, at, EYE, PANEL, panelFS, GLARE, glareWL, topWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
+import { IN, at, EYE, PANEL, panelFS, GLARE, COMPASS, glareWL, topWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
 import { INST } from "./c172-faces-glsl.js";
 
 export const MAT = { face: 0, panel: 1, bezel: 2, glare: 3, trim: 4, liner: 5, seat: 6, carpet: 7, black: 8, metal: 9, red: 10, white: 11, rubber: 12, label: 13, screen: 14, lens: 15, glass: 16, window: 17, post: 18 };
@@ -98,6 +98,8 @@ const DETAIL = { low: 0.5, medium: 1, high: 2 };
 
 export function buildCabin(tier = "high") {
   const K = DETAIL[tier] ?? 1, seg = (n, min = 2) => Math.max(min, Math.round(n * K));
+  // The low tier (a phone under load): coarser floors for the small round things, which are a few pixels there.
+  const LOW = K < 1;
   const v = [], idx = [];
   let mat = 0, inst = 0, part = 0;
   const vert = (p, n, uv = [0, 0], ao = 1) => { v.push(p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], mat, inst, part, ao); return v.length / 12 - 1; };
@@ -157,6 +159,7 @@ export function buildCabin(tier = "high") {
   }
   /** A surface of revolution about the axis through c along unit ax: profile [[along, radius], ...] in metres. */
   function lathe(c, ax, profile, n = 24, opts = {}) {
+    if (LOW && n <= 8) n = 5;
     const e1 = norm(cross(ax, Math.abs(ax[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0])), e2 = cross(ax, e1), m = profile.length - 1;
     const centre = add3(c, mul(ax, profile.reduce((s, q) => s + q[0], 0) / profile.length));
     grid(n, m, (u, w) => {
@@ -168,13 +171,15 @@ export function buildCabin(tier = "high") {
   function rbox(c, ex, ey, ez, h, n = 6, nu = 16, nv = 10) {
     const e = 2 / n;
     const at_ = (u, w) => { const a = (u - 0.5) * 2 * Math.PI, b = (w - 0.5) * Math.PI; return [spow(Math.cos(b), e) * spow(Math.cos(a), e), spow(Math.cos(b), e) * spow(Math.sin(a), e), spow(Math.sin(b), e)]; };
-    grid(seg(nu, 8), seg(nv, 6), (u, w) => { const q = at_(u, w); return add3(c, add3(mul(ex, q[0] * h[0]), add3(mul(ey, q[1] * h[1]), mul(ez, q[2] * h[2])))); }, {
+    const small = LOW && Math.max(h[0], h[1], h[2]) < 0.03;
+    grid(seg(nu, small ? 4 : LOW ? 6 : 8), seg(nv, small ? 3 : LOW ? 4 : 6), (u, w) => { const q = at_(u, w); return add3(c, add3(mul(ex, q[0] * h[0]), add3(mul(ey, q[1] * h[1]), mul(ez, q[2] * h[2])))); }, {
       wrapU: true,
       normal: (u, w) => { const a = (u - 0.5) * 2 * Math.PI, b = (w - 0.5) * Math.PI, f = 2 - e; const q = [spow(Math.cos(b), f) * spow(Math.cos(a), f) / h[0], spow(Math.cos(b), f) * spow(Math.sin(a), f) / h[1], spow(Math.sin(b), f) / h[2]]; return norm(add3(mul(ex, q[0]), add3(mul(ey, q[1]), mul(ez, q[2])))); },
     });
   }
   /** A tube along a path of points with radii (rx across `side`, ry the other way), closed with caps. */
   function tube(path, rx, ry = rx, n = 10, side = [0, 1, 0], caps = true) {
+    if (LOW) n = Math.min(n, 5);
     const m = path.length - 1, frames = [];
     for (let k = 0; k <= m; k++) {
       const t = norm(sub(path[Math.min(m, k + 1)], path[Math.max(0, k - 1)]));
@@ -207,17 +212,18 @@ export function buildCabin(tier = "high") {
   // Instruments: a can behind the hole, the face at its bottom, a bezel round the hole, and the cover glass.
   const N = PANEL_N, back = mul(N, -1);
   for (const [name, b, w, r] of INSTRUMENTS) {
-    const c = onPanel(b, w), R = r * IN, n = seg(r > 1.2 ? 28 : 20, 12);
+    const c = onPanel(b, w), R = r * IN, n = seg(r > 1.2 ? 28 : 20, LOW ? 10 : 12);
     set(MAT.black);
     lathe(c, N, [[0.0, R * 1.02], [-0.42 * IN, R * 1.02]], n, { toward: c });
     set(MAT.face, 0, INST[name]);
-    disc(add3(c, mul(N, -0.40 * IN)), PANEL_R, PANEL_U, R * 1.02, n * 2);
+    disc(add3(c, mul(N, -0.40 * IN)), PANEL_R, PANEL_U, R * 1.02, LOW ? n : n * 2);
     set(MAT.bezel);
-    lathe(c, N, [[0.0, R * 1.20], [0.07 * IN, R * 1.185], [0.12 * IN, R * 1.13], [0.13 * IN, R * 1.07], [0.09 * IN, R * 1.015], [-0.03 * IN, R * 1.0]], n * 2);
+    if (LOW) lathe(c, N, [[0.0, R * 1.20], [0.12 * IN, R * 1.13], [0.09 * IN, R * 1.015], [-0.03 * IN, R * 1.0]], n);
+    else lathe(c, N, [[0.0, R * 1.20], [0.07 * IN, R * 1.185], [0.12 * IN, R * 1.13], [0.13 * IN, R * 1.07], [0.09 * IN, R * 1.015], [-0.03 * IN, R * 1.0]], n * 2);
     set(MAT.glass, 0, INST[name]);
     disc(add3(c, mul(N, -0.05 * IN)), PANEL_R, PANEL_U, R * 1.0, n);
     // Mounting screws at the corners of the 3 1/8 in pattern.
-    if (r > 1.2 && K >= 1) { set(MAT.black); for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) lathe(onPanel(b + sx * r * 1.0, w + sy * r * 1.0), N, [[0, 0.11 * IN], [0.04 * IN, 0.10 * IN], [0.05 * IN, 0.0001]], 8); }
+    if (r > 1.2 && K >= 1) { set(MAT.black); for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) lathe(onPanel(b + sx * r * 1.0, w + sy * r * 1.0), N, [[0, 0.11 * IN], [0.04 * IN, 0.10 * IN], [0.05 * IN, 0.0001]], K > 1 ? 8 : 6); }
     // Knobs: the altimeter's setting, the directional gyro's and the course indicator's, the attitude's.
     const knob = name === "alt" || name === "dg" || name === "attitude" ? [-0.92, -0.92] : name === "cdi" ? [-0.92, -0.92] : null;
     if (knob) { set(MAT.black); lathe(onPanel(b + knob[0] * r * (name === "attitude" ? 0 : 1), w + knob[1] * r * (name === "attitude" ? 1.12 : 1)), N, [[0, 0.20 * IN], [0.30 * IN, 0.22 * IN], [0.42 * IN, 0.19 * IN], [0.45 * IN, 0.0001]], seg(12, 8)); }
@@ -296,9 +302,9 @@ export function buildCabin(tier = "high") {
   for (const p of LAMPS.flood) { const hx = 0.5 * IN, hy = 0.12 * IN; poly([[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([y, x]) => [p[0] + x, p[1] + y, p[2] - 0.002]), [0, 0, 1], () => [1 / (4 * hx * hy), 0]); }
   // The magnetic compass on the glareshield's crown.
   {
-    const c = at(13.5, 0, GLARE.baseWL + 2.0), ex = [0, 1, 0], ey = [0, 0, -1], ez = [-1, 0, 0];
-    set(MAT.black); rbox(c, ex, ey, ez, [1.45 * IN, 1.15 * IN, 1.3 * IN], 5, 14, 8);
-    set(MAT.black); tube([at(13.5, 0, GLARE.baseWL + 0.9), at(13.5, 0, GLARE.baseWL - 0.3)], 0.45 * IN, 0.45 * IN, 8);
+    const c = at(COMPASS.fs, COMPASS.bl, COMPASS.wl), ex = [0, 1, 0], ey = [0, 0, -1], ez = [-1, 0, 0];
+    set(MAT.black); rbox(c, ex, ey, ez, [COMPASS.half[1] * IN, COMPASS.half[2] * IN, COMPASS.half[0] * IN], 5, 14, 8);
+    set(MAT.black); tube([at(COMPASS.fs, 0, GLARE.baseWL + 0.9), at(COMPASS.fs, 0, GLARE.baseWL - 0.3)], 0.45 * IN, 0.45 * IN, 8);
     set(MAT.face, 0, INST.compass); rect(add3(c, mul(ez, 1.32 * IN)), ex, ey, 1.15 * IN, 0.62 * IN);
     set(MAT.glass, 0, INST.compass); rect(add3(c, mul(ez, 1.36 * IN)), ex, ey, 1.15 * IN, 0.62 * IN);
   }
