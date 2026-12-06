@@ -191,7 +191,7 @@ void main() {
   // the light came through): the terrain's and the clouds' shadow only, and half of the objects'. Bare twigs pass 0.4 of leaves'.
   vec2 ll = leafLight(n, V, sunDir.xyz, beam) * card;
   float cs = cloudShadow(v_pos, sunDir.xyz);
-  float open = mix(texture(u_shadow, gridUv(v_pos)).r, terrainShadow(v_pos).x, 0.5) * cs;
+  float open = mix(textureLod(u_ground, vec3(gridUv(v_pos), 0.0), 0.0).r, terrainShadow(v_pos).x, 0.5) * cs;
   vec3 sunP = sunHere(v_pos);
   vec3 L = albedo / M_PI * E + albedo * mix(vec3(1.0), vec3(1.05, 1.1, 0.45), foliage) / M_PI * sunP * ll.x * open * (0.4 + 0.6 * foliage)
          + sunP / M_PI * ll.y * vis.x * cs * foliage;
@@ -331,7 +331,7 @@ void main() {
   vec3 E = irradiance(n, p, vis, 0.85);
   vec2 ll = leafLight(n, V, sunDir.xyz, beam);
   float cs = cloudShadow(p, sunDir.xyz);
-  float open = mix(texture(u_shadow, gridUv(p)).r, terrainShadow(p).x, 0.5) * cs;
+  float open = mix(textureLod(u_ground, vec3(gridUv(p), 0.0), 0.0).r, terrainShadow(p).x, 0.5) * cs;
   vec3 sunP = sunHere(p);
   vec3 L = albedo / M_PI * E + albedo * mix(vec3(1.0), vec3(1.05, 1.1, 0.45), foliage) / M_PI * sunP * ll.x * open * (0.4 + 0.6 * foliage)
          + sunP / M_PI * ll.y * vis.x * cs * foliage;

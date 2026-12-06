@@ -42,7 +42,7 @@ in vec4 a_cell;     // cell origin x, z (scene m), quarter turns, seed
 in vec4 a_h;        // drawn ground height (scene y) at the cell's corners: (0,0) (1,0) (0,1) (1,1)
 ${FRAME_GLSL}
 ${IMAGERY_GLSL}
-uniform sampler2D u_detail; uniform sampler2D u_cover; uniform float u_coverOn; uniform float u_imageryOn; uniform float u_imgScale;
+uniform sampler2D u_detail; uniform highp sampler2DArray u_ground; uniform float u_coverOn; uniform float u_imageryOn; uniform float u_imgScale;
 uniform sampler2D u_paveField; uniform vec4 u_paveGrid; uniform float u_paveBand; uniform float u_paveOn;
 uniform vec4 u_grass;     // cell side (m), range (m), the distance of full density (m), 0
 out vec3 v_pos; out vec3 v_root; out vec3 v_col; out vec3 v_n; out float v_t; out float v_green; out float v_far;
@@ -86,7 +86,7 @@ void main() {
   float edge = sd + (nz.r - 0.5) * 0.9 + (rnd - 0.5) * 0.25;
   float grows = smoothstep(0.0, 0.25, edge);
   vec2 cell = gridOf(photoAt), size = gridSize.xy;
-  vec4 comp = u_coverOn > 0.5 ? textureLod(u_cover, (cell + 0.5) / size, 0.0) : vec4(0.0);
+  vec4 comp = u_coverOn > 0.5 ? textureLod(u_ground, vec3((cell + 0.5) / size, 2.0), 0.0) : vec4(0.0);
   grows *= 1.0 - smoothstep(0.3, 0.6, comp.a);
   vec3 a = vec3(0.055, 0.095, 0.032);
   vec3 dormantC = vec3(0.16, 0.13, 0.08);
