@@ -548,7 +548,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       const cloudsOn = clouds_.on ? 1 : 0;
       put(FRAME.cloud, clouds.base, clouds.top, clouds.threshold, clouds.extinction);
       put(FRAME.cloudWind, -clouds.wind[0] * seconds, -clouds.wind[1] * seconds, 0, cloudsOn);
-      f.eyeMsl = eyeMsl; f.cloudBase = clouds.base; f.cloudTop = clouds.top;
+      f.eyeMsl = eyeMsl; f.cloudBase = clouds.base; f.cloudTop = clouds.top; f.clouds = clouds;
       put(FRAME.cloudMap, ...(clouds_.on ? clouds_.shadowPlan(f, E, L.sunDir, [-clouds.wind[0] * seconds, -clouds.wind[1] * seconds], sceneMsl, clouds) : [0, 0, 0, 0]));
       put(FRAME.season, seasonNow.leaf, seasonNow.autumn, seasonNow.grass, 1);
       put(FRAME.white, ...L.white, 1);

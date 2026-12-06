@@ -26,7 +26,7 @@ export const GOVERNOR = { late: 19.5, samples: 90, settle: 4500, warmup: 6000 };
  * high: high at full scale, high at 85 %, then medium's ladder. low (no float targets): low only.
  */
 export const SHED = {
-  clouds: { clouds: { scale: 0.25, steps: 16, light: 2, up: 2, shadow: { size: 512, texel: 64, steps: 12 } }, bloom: 3 },
+  clouds: { clouds: { scale: 0.25, steps: 40, light: 3, up: 2, fine: [0.016, 30, 44], shadow: { size: 512, texel: 64, steps: 12 } }, bloom: 3 },
   objects: { shadow: { cascades: 1, size: 1536, distance: 700 }, forest: { mesh: 60, fade: 15, impostor: 1400, grid: 8, frame: 48 }, houses: 3000, trees: 0.45 },
 };
 export function ladder(tier) {

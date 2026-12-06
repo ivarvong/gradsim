@@ -155,7 +155,14 @@ float cloudCoverageAt(vec2 xz, float lod) {
   // own texel (a 256-texel tile), half a level sharp: one level for all aliased the fine octaves to grain far away.
   float fpx = 700.0 * exp2(lod), on = smoothstep(0.0, 1.0, lod);
   float n = ${COVERAGE_OCTAVES.map(([w, s, o]) => `${w.toFixed(2)} * textureLod(u_detail, mat2(${Math.cos(o * 7 + 0.4).toFixed(5)}, ${Math.sin(o * 7 + 0.4).toFixed(5)}, ${(-Math.sin(o * 7 + 0.4)).toFixed(5)}, ${Math.cos(o * 7 + 0.4).toFixed(5)}) * q / ${s.toFixed(1)} + ${o.toFixed(2)}, on * max(log2(fpx * ${(256 / s).toFixed(5)}) - 0.5, 0.0)).${o > 0.5 ? "g" : "r"}`).join(" + ")};
-  return smoothstep(cloud.z - 0.06, cloud.z + 0.10, n);
+  // An octave read at a level that blurs it away no longer moves n across the threshold, and far clouds would vanish
+  // (a pixel 5 km wide holds a field's worth of cumulus, not none). What is asked of such a footprint is the fraction of
+  // it that is cloud: the chance that the blurred-away octaves, of standard deviation s, lift n over the threshold, a
+  // normal distribution's, here a smoothstep 1.7 s to either side. Each octave's share fades in from the level where
+  // its features (a tile's eighth, 32 texels) begin to blur to where they are gone; a channel's deviation is 0.21.
+  float s2 = ${COVERAGE_OCTAVES.map(([w, s]) => `${(w * w * 0.21 * 0.21).toFixed(6)} * smoothstep(2.0, 5.5, on * log2(fpx * ${(256 / s).toFixed(5)}))`).join(" + ")};
+  float wide = 1.7 * sqrt(max(s2, 0.0));
+  return smoothstep(cloud.z - 0.06 - wide, cloud.z + 0.10 + wide, n);
 }
 float cloudCoverage(vec2 xz) { return cloudCoverageAt(xz, 0.0); }
 /** Cloud density (0 to 1) of the layer above a horizontal position, for the reflections and the low tier's sheet. */

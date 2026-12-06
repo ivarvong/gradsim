@@ -28,11 +28,12 @@
 import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL, COVERAGE_OCTAVES } from "../gfx/shading.js";
 import { FULLSCREEN_VS, fullscreen, texture2d, target, UNITS } from "../gfx/gl.js";
-import { shapeNoiseSlices, CLOUD_PHASE_GLSL } from "../gfx/cloudnoise.js";
+import { CLOUD_PHASE_GLSL } from "../gfx/cloudnoise.js";
 import { SOLAR_ILLUMINANCE } from "../gfx/atmosphere.js";
 import { MOON_TINT } from "../gfx/light.js";
 
-export const SHAPE_SIZE = 48, SHAPE_TILE = 3100;      // voxels per side; metres per tile (CHOSEN: towers about 800 m across)
+/** The shape noise: voxels a side and metres a tile (33 m voxels); the fine erosion noise likewise (7.5 m voxels). */
+export const SHAPE_SIZE = 96, SHAPE_TILE = 3200, FINE_SIZE = 64, FINE_TILE = 480;
 /**
  * Light from the lit towns below onto the clouds' bases at night: the upward illuminance of a wide plane of luminance
  * L is pi L. L CHOSEN 0.012 cd/m2, the region's mean: built-up land's own glow (terrain, 0.04 impervious^2) over this
@@ -42,48 +43,114 @@ export const SHAPE_SIZE = 48, SHAPE_TILE = 3100;      // voxels per side; metres
 export const CITY_LUMINANCE = 0.012;
 const CITY_UP = `(atmo.w * ${(Math.PI * CITY_LUMINANCE).toFixed(5)} * vec3(1.18, 0.95, 0.72))`;
 
-// The volume's density at a point: shared by the march and the shadow map.
-const DENSITY_GLSL = `
-uniform sampler3D u_shape;
-float profile(float hf, float cov) {
-  // A cumulus: a flat, rounded base and a top that rises with the column's coverage (tall where it is thick).
-  float topH = 0.35 + 0.65 * cov;
-  return smoothstep(0.0, 0.08, hf) * (1.0 - smoothstep(0.55 * topH, topH, hf));
+// The noise volumes, drawn on the GPU one slice a draw (integer hashing: the same voxels on every machine).
+// u_what 0, the shape (tile SHAPE_TILE): R Perlin-Worley [S15] (Perlin fBm at 4 cells dilated by Worley), G, B, A
+// inverted Worley fBm at 8, 16 and 24 cells (billows: 1 at the cell's centre). u_what 1, the fine volume (tile
+// FINE_TILE): R, G, B inverted Worley fBm at 4, 8 and 16 cells, A Perlin at 4 (a turbulence the wisps follow).
+const NOISE_FS = `#version 300 es
+in vec2 v_uv;
+uniform float u_z; uniform int u_what;
+out vec4 o;
+uvec3 pcg3d(uvec3 v) {
+  v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return v;
 }
-// fp: the sample's footprint (m): a march pixel's width at its distance, or the light step's length. Every noise read
-// takes its mip level from it (textureLod): texture()'s own level, from screen derivatives inside the march loop, is
-// meaningless there (neighbouring pixels sample other distances) and picked levels at random; and each erosion octave
-// fades out once its voxels (14 m, 5 m) are smaller than the footprint, instead of aliasing into specks on distant
-// clouds (the "small detached specks" seen on a real GPU, 29 November).
-float density(vec3 p, bool erode, bool fine, float fp) {
-  float hf = (altitudeOf(p) - cloud.x) / (cloud.y - cloud.x);
-  if (hf < 0.0 || hf > 1.0) return 0.0;
-  vec3 q = (p + vec3(cloudWind.x, 0.0, cloudWind.y)) / ${SHAPE_TILE}.0;
-  const float VOX = ${(SHAPE_TILE / SHAPE_SIZE).toFixed(3)};
-  vec4 sn = textureLod(u_shape, q, log2(max(fp / VOX, 1.0)));
-  // The plan is read through a warp that grows with height (the shape noise's own octaves, up to 350 m, CHOSEN), so a
-  // column's sides lean and bulge instead of rising as a straight extrusion of its outline.
-  vec2 warp = (sn.gb - 0.5) * 700.0 * (0.3 + 0.7 * hf);
-  // A cumulus is narrower at its flat base than a little above it (its sides curve in to the base, CHOSEN: the column's
-  // coverage reduced to 55 % at the base, full by a quarter of the layer), so its edges are not vertical walls.
-  float cov = cloudCoverageAt(p.xz + warp, clamp(log2(max(fp / 700.0, 1.0)), 0.0, 5.0)) * mix(0.55, 1.0, smoothstep(0.0, 0.25, hf));
-  if (cov < 0.01) return 0.0;
-  float w = sn.g * 0.625 + sn.b * 0.25 + sn.a * 0.125;
-  float shape = remap(sn.r, w - 1.0, 1.0, 0.0, 1.0);
-  float d = clamp(remap(shape * profile(hf, cov), 1.0 - cov, 1.0, 0.0, 1.0), 0.0, 1.0);
-  float we = 1.0 - smoothstep(1.0, 3.0, fp / (VOX / 4.7));
-  if (erode && d > 0.0 && we > 0.0) {
-    vec4 dn = textureLod(u_shape, q * 4.7 + 0.37, log2(max(fp / (VOX / 4.7), 1.0)));
-    float e = dn.g * 0.625 + dn.b * 0.25 + dn.a * 0.125;
-    // Within 5 km a second, finer octave (a 240 m tile, 5 m voxels: CHOSEN), so a near cloud's edges and the texture
-    // inside its outline come from the noise, not from more march resolution; one more read per sample in a cloud.
-    float wf = 1.0 - smoothstep(1.0, 3.0, fp / (VOX / 12.9));
-    if (fine && wf > 0.0) { vec4 dn2 = textureLod(u_shape, q * 12.9 + 0.71, log2(max(fp / (VOX / 12.9), 1.0))); e = mix(e, e * 0.62 + (dn2.g * 0.625 + dn2.b * 0.25 + dn2.a * 0.125) * 0.38, wf); }
-    e = mix(1.0 - e, e, clamp(hf * 3.0, 0.0, 1.0));          // wispy at the base, billowy above
-    // Faded with the footprint towards the erosion's mean effect (0.5 x 0.35), so far clouds keep their density.
-    d = clamp(remap(d, mix(0.175, e * 0.35, we), 1.0, 0.0, 1.0), 0.0, 1.0);
+vec3 cellHash(ivec3 c, int period, uint seed) {
+  ivec3 m = ((c % period) + period) % period;
+  return vec3(pcg3d(uvec3(m) + seed * 7919u) >> 8u) * (1.0 / 16777216.0);
+}
+float worley(vec3 p, int period, uint seed) {
+  p *= float(period); ivec3 ci = ivec3(floor(p)); vec3 f = p - vec3(ci); float best = 9.0;
+  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec3 d = vec3(i, j, k) + cellHash(ci + ivec3(i, j, k), period, seed) - f; best = min(best, dot(d, d));
   }
-  return d;
+  return 1.0 - min(sqrt(best), 1.0);
+}
+float worleyFbm(vec3 p, int period, uint seed) {
+  return 0.625 * worley(p, period, seed) + 0.25 * worley(p, period * 2, seed + 1u) + 0.125 * worley(p, period * 4, seed + 2u);
+}
+float perlin(vec3 p, int period, uint seed) {
+  p *= float(period); ivec3 ci = ivec3(floor(p)); vec3 f = p - vec3(ci), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float n[8];
+  for (int k = 0; k < 8; k++) {
+    ivec3 c = ivec3(k & 1, (k >> 1) & 1, k >> 2);
+    n[k] = dot(normalize(cellHash(ci + c, period, seed) * 2.0 - 1.0 + 1e-4), f - vec3(c));
+  }
+  return mix(mix(mix(n[0], n[1], u.x), mix(n[2], n[3], u.x), u.y), mix(mix(n[4], n[5], u.x), mix(n[6], n[7], u.x), u.y), u.z);
+}
+float remap(float x, float a, float b, float c, float d) { return c + (x - a) / (b - a) * (d - c); }
+void main() {
+  vec3 p = vec3(v_uv, u_z);
+  if (u_what == 0) {
+    float pf = perlin(p, 4, 11u) + 0.5 * perlin(p, 8, 12u) + 0.25 * perlin(p, 16, 13u);
+    pf = clamp(0.5 + 0.62 * pf, 0.0, 1.0);
+    float pw = clamp(remap(pf, -worleyFbm(p, 4, 21u), 1.0, 0.0, 1.0), 0.0, 1.0);
+    o = vec4(pw, worleyFbm(p, 8, 31u), 0.7 * worley(p, 16, 41u) + 0.3 * worley(p, 32, 42u), worley(p, 24, 51u));
+  } else {
+    o = vec4(worleyFbm(p, 4, 61u), 0.7 * worley(p, 8, 71u) + 0.3 * worley(p, 16, 72u), worley(p, 16, 81u),
+             clamp(0.5 + 0.9 * (perlin(p, 4, 91u) + 0.5 * perlin(p, 8, 92u)), 0.0, 1.0));
+  }
+}`;
+
+// The volume's density at a point: shared by the march and the shadow map.
+// u_kind: x how stratiform the layer is (0 cumulus: tops rise with the column's coverage, 1 stratus: a slab), y the
+// edge's sharpness (density per unit of carved noise), z the erosion's strength, w the layer's mean density in cloud.
+const DENSITY_GLSL = `
+uniform highp sampler3D u_shape; uniform highp sampler3D u_fine;
+uniform vec4 u_kind;
+float g_cov, g_x, g_top;                                     // the last density()'s column: coverage, height in it, its top
+float g_probe = 0.0;
+// fp: the sample's footprint (m): a march pixel's width at its distance, or the step's length. Every noise read takes
+// its mip level from it (textureLod), and each octave fades to its mean once its voxels are smaller than the footprint.
+// q: 0 the shape alone (the erosion's mean effect), 1 with the fine volume's erosion, 2 with its second octave too.
+float density(vec3 p, int q, float fp) {
+  float hf = (altitudeOf(p) - cloud.x) / (cloud.y - cloud.x);
+  if (hf <= 0.0 || hf >= 1.0) return 0.0;
+  vec3 w = p + vec3(cloudWind.x, 0.0, cloudWind.y);
+  // The wind is stronger aloft: the tops lean downwind by a tenth of a tile (CHOSEN).
+  vec3 qs = (w + vec3(hf * 320.0, 0.0, hf * 90.0)) / ${SHAPE_TILE}.0;
+  const float VOX = ${(SHAPE_TILE / SHAPE_SIZE).toFixed(3)}, FVOX = ${(FINE_TILE / FINE_SIZE).toFixed(3)};
+  vec4 sn = textureLod(u_shape, qs, log2(max(fp / VOX, 1.0)));
+  // The plan is read through a warp that grows with height, so a column's sides lean and bulge.
+  vec2 warp = (sn.gb - 0.5) * 520.0 * (0.25 + 0.75 * hf);
+  float lod = clamp(log2(max(fp / 700.0, 1.0)), 0.0, 5.0);
+  float cov = cloudCoverageAt(p.xz + warp, lod);
+  if (cov < 0.01) return 0.0;
+  float st = u_kind.x;
+  // The column: a cumulus rises higher where its plan is thicker; a stratiform layer fills its slab.
+  float top = mix(0.25 + 0.75 * cov * cov, 1.0, st), x = hf / top;
+  g_cov = cov; g_x = x; g_top = top;
+  if (x >= 1.0) return 0.0;
+  // Its envelope: a flat base at the condensation level, widest a little above it, narrowing into a dome.
+  float env = smoothstep(0.0, mix(0.07, 0.25, st), x) * (1.0 - smoothstep(mix(0.35, 0.6, st), 1.0, x) * mix(0.85, 1.0, st));
+  float c = cov * env;
+  // g_probe (the march's coarse steps): the shape read at a coarse step's footprint is lifted by what its blurred-away
+  // octaves could add, so a probe finds every cloud its step could cross (a turret or a wisp narrower than the step was
+  // found by some frames' jitter and missed by others: bristles along every outline).
+  float shape = remap(sn.r, (sn.g * 0.625 + sn.b * 0.25 + sn.a * 0.125) - 1.0, 1.0, 0.0, 1.0) + g_probe;
+  float d = clamp(remap(shape, 1.0 - c, 1.0, 0.0, 1.0), 0.0, 1.0);
+  // Far away a march pixel is wider than a cloud: the shape's mips tend to its mean and would carve nothing, so the
+  // density goes to the plan's own (the layer's mean), which the plan's level of detail keeps at the coverage asked for.
+  float far = smoothstep(260.0, 1100.0, fp);
+  d = mix(d, c * c * u_kind.w, far);
+  if (d <= 0.0) return 0.0;
+  float er = u_kind.z * (1.0 - far);
+  float we = q > 0 ? 1.0 - smoothstep(1.0, 3.0, fp / FVOX) : 0.0;
+  float e = 0.5;
+  if (we > 0.0 && d < 0.75) {
+    // Wisps follow a turbulence (the shape's own octaves displace the fine volume's lookup, more at the base).
+    vec3 qf = w / ${FINE_TILE}.0 + (sn.gba - 0.5) * 0.35 * (1.0 - 0.6 * x);
+    vec4 fn = textureLod(u_fine, qf, log2(max(fp / FVOX, 1.0)));
+    e = fn.r * 0.55 + fn.g * 0.30 + fn.b * 0.15;
+    float wf = q > 1 ? 1.0 - smoothstep(1.0, 3.0, fp / (FVOX / 4.3)) : 0.0;
+    if (wf > 0.0) { vec4 f2 = textureLod(u_fine, qf * 4.3 + 0.37, log2(max(fp / (FVOX / 4.3), 1.0))); e = mix(e, e * 0.7 + (f2.r * 0.6 + f2.g * 0.4) * 0.3, wf); }
+    // Billows (cauliflower) where the cloud is rising, wisps at the evaporating base and in a stratiform layer.
+    e = mix(e, 1.0 - e, clamp(x * 4.0, 0.0, 1.0) * (1.0 - 0.7 * st));
+    e = mix(0.5, e, we);
+  }
+  d = clamp(remap(d, er * e, 1.0, 0.0, 1.0), 0.0, 1.0);
+  // Liquid water rises with height above the base (adiabatic): tops dense and sharp-edged, bases thin.
+  return clamp(d * u_kind.y, 0.0, 1.0) * mix(mix(0.45, 1.0, clamp(x * 1.6, 0.0, 1.0)), 0.8, st);
 }
 `;
 
@@ -109,9 +176,7 @@ void main() {
   float tau = 0.0;
   for (int i = 0; i < 48; i++) {
     if (float(i) >= u_steps) break;
-    float d = density(p0 + u_lightDir * (s0 + (float(i) + 0.5) * ds), false, false, u_texel);
-    // The erosion's mean effect (density(), its far-field form): the map's texels are wider than the erosion's voxels.
-    tau += clamp(remap(d, 0.175, 1.0, 0.0, 1.0), 0.0, 1.0);
+    tau += density(p0 + u_lightDir * (s0 + (float(i) + 0.5) * ds), 0, u_texel);
   }
   tau *= cloud.w * ds;
   float t = cloudTransmission(tau * u_lightDir.y, u_lightDir.y);
@@ -125,7 +190,7 @@ in vec2 v_uv;
 ${COMMON_GLSL}
 ${CLOUD_PHASE_GLSL}
 uniform vec2 u_jitter; uniform float u_steps; uniform float u_lightSteps; uniform float u_frame; uniform float u_pixel;
-uniform vec3 u_lightDir; uniform vec3 u_lightE;
+uniform vec3 u_lightDir; uniform vec3 u_lightE; uniform vec4 u_march;      // fine step: fraction of the distance, least (m); first light step (m); reach (m)
 layout(location = 0) out vec4 o_col;
 layout(location = 1) out vec4 o_depth;
 vec2 sphere(vec3 o, vec3 d, float R) {
@@ -149,35 +214,47 @@ void main() {
   else if (tt.x > 0.0) { t0 = tt.x; t1 = tb.x > 0.0 ? tb.x : tt.y; }          // above: in through the top
   else { t0 = 1.0; t1 = 0.0; }
   if (t0 < 0.0) t0 = 0.0;
-  t1 = min(t1, t0 + 30000.0);
-  // The clouds' extent: 60 km around the eye, as the sky's tables reach.
-  vec3 L = vec3(0.0); float T = 1.0, depthW = 0.0, wsum = 0.0;
-  if (cloudWind.w > 0.5 && t1 > t0 && t0 < 60000.0) {
-    // Steps grow with distance along the ray: sample k (of n) at t0 + len ((k + jitter) / n)^2, so the march is fine
-    // where the layer is near (and large on screen) and coarse far away, where the aerial perspective and the pixel's
-    // own footprint hide it. Uniform steps over a grazing path through the layer (up to 30 km from just below the base)
-    // were 1 km long: wider than a cumulus tower, seen as vertical streaks on the clouds' sides.
-    float n = u_steps, len = t1 - t0;
-    float jit = fract(ign(gl_FragCoord.xy + 5.588238 * u_frame) );
-    float c = dot(dir, u_lightDir);
-    float ext = cloud.w;
-    for (int i = 0; i < 128; i++) {
-      if (float(i) >= n || T < 0.01) break;
-      float u0 = (float(i) + jit) / n, u1 = (float(i) + 1.0 + jit) / n;
-      float t = t0 + len * u0 * u0, dt = len * (u1 * u1 - u0 * u0);
+  // The layer is marched as far as it is seen: to where the ray leaves it, or the reach (the horizon's distance from
+  // the eye and the layer, render-side), where the air has taken everything.
+  t1 = min(t1, u_march.w);
+  vec3 col = vec3(0.0); float T = 1.0, depthW = 0.0, wsum = 0.0;
+  if (cloudWind.w > 0.5 && t1 > t0) {
+    // Two kinds of step. Coarse ones (5 % of the distance, at least 60 m) look for cloud with the shape alone, read at
+    // the step's own footprint so nothing between two samples is missed for long; on finding some the march goes back
+    // one coarse step and takes fine ones (u_march.x of the distance, at least u_march.y m) through the cloud with the
+    // erosion on, until it has been in clear air for five of them. Steps grow with distance, as a pixel's footprint does.
+    float jit = fract(ign(gl_FragCoord.xy) + 0.61803399 * u_frame);
+    float c = dot(dir, u_lightDir), ext = cloud.w, thick = cloud.y - cloud.x;
+    float t = t0 + jit * clamp(t0 * 0.05, 60.0, 4000.0), tDone = t0, gap = 0.0, airT = -1.0;
+    bool fine = false; vec4 air = vec4(0.0, 0.0, 0.0, 1.0);
+    float mu0 = max(u_lightDir.y, 0.35);
+    for (int i = 0; i < 160; i++) {
+      if (float(i) >= u_steps || T < 0.01 || t >= t1) break;
+      float sC = clamp(t * 0.05, 60.0, 4000.0), sF = min(max(t * u_march.x, u_march.y), sC);
       vec3 p = eyeT.xyz + dir * t;
-      float d = density(p, t < 15000.0, t < 5000.0, max(t * u_pixel, 1.0));
-      if (d <= 0.0) continue;
+      float fp = max(t * u_pixel, 1.0);
+      if (!fine) {
+        g_probe = 0.25;
+        float found = density(p, 0, max(fp, 0.5 * sC));
+        g_probe = 0.0;
+        if (found > 0.0) { fine = true; gap = 0.0; t = max(t - sC, tDone); continue; }
+        t += sC; continue;
+      }
+      float d = density(p, fp < 6.0 ? 2 : 1, max(fp, 0.35 * sF));
+      float dt = min(sF, t1 - t);
+      t += sF;
+      if (d <= 0.0) { gap += 1.0; if (gap > 5.0) { fine = false; tDone = t; } continue; }
+      gap = 0.0;
+      float cov = g_cov, x = g_x, top = g_top;
       float sigma = ext * d;
-      // Optical depth towards the light: a cone of growing steps.
-      float tauL = 0.0, s = 40.0, along = 0.0;
+      // Optical depth towards the light: steps doubling from u_march.z, the nearest two with the erosion (near the eye).
+      float tauL = 0.0, s = u_march.z, along = 0.0;
       for (int k = 0; k < 6; k++) {
         if (float(k) >= u_lightSteps) break;
-        along += s;
-        tauL += ext * density(p + u_lightDir * along, false, false, s) * s;
-        s *= 2.0;
+        tauL += density(p + u_lightDir * (along + 0.5 * s), (k < 2 && fp < 12.0) ? 1 : 0, max(fp, 0.5 * s)) * s;
+        along += s; s *= 2.0;
       }
-      float hf = clamp((altitudeOf(p) - cloud.x) / (cloud.y - cloud.x), 0.0, 1.0);
+      tauL *= ext;
       // The light's beam where the sample is, not at the eye: through the air above the cloud (the tables'
       // transmittance from the sample's height), so a cloud keeps its sunlight when the eye, below it, is in the haze
       // of sunset, and is lit pink after the Sun has set for the ground.
@@ -186,41 +263,42 @@ void main() {
       // The Moon's parallax (gfx/eclipse.js): a sample in the umbra loses the Sun. Outside an eclipse, eclipseOpen is 1.
       float eOpen = eclipseOpen(p);
       vec3 sunP = eclGeom.w < 0.5 ? sunE.rgb : sunFull.rgb * eclipseShown(eOpen), skyP = skyHere(p);
-      vec3 Eground = (sunP * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w + ${CITY_UP};
       vec3 Elight = u_lightE * transmittanceTo(u_trans, rp, dot(u_lightDir, Cp) / lp) * eclipseShown(eOpen);
       if (eclGeom.w > 0.5) Elight *= eclipseBeam(eOpen);
-      // Single scattering exactly (the beam, the phase function, the powder term), and everything scattered more than
-      // once as the diffuse field of a conservatively scattering layer in the Eddington approximation (Shettle and
-      // Weinman 1970; similarity-scaled depths tau' = (1 - g) tau, g = 0.85). In a layer of depth T' that passes the
-      // fraction t = (2/3 + mu0) / (4/3 + T') of a beam of irradiance E at cosine mu0, the mean radiance at a point
-      // with depth b' of cloud beyond it is (mu0 E / pi) t (1/2 + 3/4 b'): 1/2 + 3/4 mu0 of the beam's flux at the lit
-      // face of a deep cloud (its albedo), t / 2 at its far face (its grey base). The column's t is the clouds' shadow
-      // map's own value on the Sun's ray through the sample (shading.js cloudColumn); the depth already passed is the
-      // light march's. Thin columns scatter once: the term fades in over tau' of a quarter (CHOSEN).
-      // The three octaves this replaces [H16] gave a lit face about a third of this: from above, clouds as dark as
-      // the ground under them. A tower's side faces a low Sun as its top a high one: mu0 no lower than 0.35 (CHOSEN).
-      float mu0 = max(u_lightDir.y, 0.35);
-      float tCol = clamp(cloudColumn(p, u_lightDir), 0.02, 1.0);
-      // The map holds the column's transmission for the Sun's true cosine: inverted with it to the column's depth along
-      // the ray, then measured along the lit face's normal (mu0), as the depth already passed is.
-      float muR = max(u_lightDir.y, 0.05);
-      float tauAll = max((2.0 / 3.0 + muR) / tCol - 4.0 / 3.0, 0.0) / muR * mu0, tauPast = 0.15 * tauL * mu0;
+      // The column the sample stands in, from the plan (its coverage and top) at the layer's mean density: its optical
+      // depth above and below the sample, measured along the vertical.
+      float tauCol = ext * thick * top * cov * u_kind.w * 1.6, tauUp = tauCol * (1.0 - x), tauDn = tauCol * x;
+      // Light scattered a few times keeps the beam's direction and dies with the depth towards the Sun, so a billow's
+      // sunward face is bright and the crease behind it dark: the single scattering exactly (the beam, the phase
+      // function), and two more octaves of it with the extinction and the anisotropy halved each time (Wrenninge et
+      // al. 2013, [H16]). Everything scattered many times is the diffuse field of a conservatively scattering layer in
+      // the Eddington approximation (Shettle and Weinman 1970; similarity-scaled depths tau' = (1 - g) tau, g = 0.85):
+      // in a layer of depth T' that passes the fraction t = (2/3 + mu0) / (4/3 + T') of a beam of irradiance E at
+      // cosine mu0, the mean radiance at a point with depth b' of cloud beyond it is (mu0 E / pi) t (1/2 + 3/4 b'):
+      // most at the lit face of a deep cloud, t / 2 at its far face (its grey base). A tower's side faces a low Sun as
+      // its top a high one: mu0 no lower than 0.35 (CHOSEN).
+      float tauAll = 0.15 * max(tauCol, tauL * mu0), tauPast = 0.15 * tauL * mu0;
       float diffuse = min((2.0 / 3.0 + mu0) / (4.0 / 3.0 + tauAll), 1.0) * (0.5 + 0.75 * max(tauAll - tauPast, 0.0)) * (1.0 - exp(-4.0 * tauAll));
-      float pw = mix(1.0, 1.0 - exp(-2.0 * sigma * 80.0), 0.5);
-      // At a low Sun the forward lobe is lifted (CHOSEN, still times the beer term) so a cloud's sunward edge carries the beam.
-      float lining = 1.0 + 0.85 * smoothstep(0.45, 0.92, c) * smoothstep(0.22, -0.02, sunDir.y);
-      vec3 S = Elight * (dualLobe(c) * exp(-tauL) * pw * lining + mu0 / M_PI * diffuse);
-      vec3 amb = skyP / M_PI * mix(0.45, 1.0, hf) + Eground / M_PI * (1.0 - hf) * 0.35;
+      // Between the two, the light scattered a handful of times: it has lost the beam's direction but not yet its
+      // place, so it leaves near where it entered, as from a white surface, and dies a few free paths in (CHOSEN: 0.45
+      // of the lit face's light, e-folding over a depth of 3 towards the Sun). It is what shades a cloud's relief.
+      float few = dualLobe(c) * exp(-tauL) + mu0 / M_PI * 0.45 * exp(-0.33 * tauL);
+      vec3 S = Elight * (few + mu0 / M_PI * diffuse * 0.5);
+      // The sky lights the cloud from above and the ground from below, each through the column between (the diffuse
+      // transmission of a conservative layer, 1 / (1 + 3/4 tau')).
+      vec3 Eground = (sunP * max(sunDir.y, 0.0) * cloudTransmission(tauCol, max(sunDir.y, 0.05)) + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w + ${CITY_UP};
+      vec3 amb = skyP / M_PI / (1.0 + 0.1125 * tauUp) + Eground / M_PI / (1.0 + 0.1125 * tauDn);
       vec3 Lsc = S + amb;
       float absorb = 1.0 - exp(-sigma * dt);
-      L += T * Lsc * absorb;
-      depthW += T * absorb * t; wsum += T * absorb;
+      // The air between the eye and the sample (aerial perspective), looked up again when the distance has grown by a fifth.
+      float tm = t - sF + 0.5 * dt;
+      if (tm > airT * 1.2) { air = aerial(eyeT.xyz + dir * min(tm, atmo.z * 0.999)); airT = tm; }
+      col += T * absorb * (Lsc * exposure() * air.a + air.rgb);
+      depthW += T * absorb * tm; wsum += T * absorb;
       T *= 1.0 - absorb;
     }
   }
   float depth = wsum > 1e-4 ? depthW / wsum : 30000.0;
-  vec4 air = aerial(eyeT.xyz + dir * min(depth, atmo.z * 0.999));
-  vec3 col = (L * exposure()) * air.a + air.rgb * (1.0 - T);
   o_col = vec4(min(col, vec3(60000.0)), T);
   o_depth = vec4(depth, wsum > 1e-4 ? 1.0 : 0.0, 0.0, 1.0);
 }`;
@@ -466,24 +544,46 @@ export function cloudLayer({ gl, caps, emptyVao }) {
   const resolve = caps.hdr ? program(gl, FULLSCREEN_VS, RESOLVE_FS) : null;
   const composites = [program(gl, COMPOSITE_VS, COMPOSITE_FS(false)), program(gl, COMPOSITE_VS, COMPOSITE_FS(true))];
   const sheet = program(gl, SHEET_VS, SHEET_FS);
-  // The shape noise, built a few slices a frame after the first frame (gfx/cloudnoise.js), then a 3D texture.
-  const shapeTex = gl.createTexture();
-  let shapeReady = false;
-  const gen = shapeNoiseSlices(SHAPE_SIZE, 4, 11);
-  const step = () => {
-    const t = performance.now();
-    let r;
-    while (!(r = gen.next()).done) if (performance.now() - t > 12) return setTimeout(step, 0);
-    gl.bindTexture(gl.TEXTURE_3D, shapeTex);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, SHAPE_SIZE, SHAPE_SIZE, SHAPE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, r.value);
-    gl.generateMipmap(gl.TEXTURE_3D);
+  // The noise volumes (NOISE_FS), drawn a few slices a frame from the first prepare(), then mipmapped.
+  const noiseProg = march ? program(gl, FULLSCREEN_VS, NOISE_FS) : null;
+  const volumeTex = (n) => {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_3D, t);
+    gl.texStorage3D(gl.TEXTURE_3D, Math.floor(Math.log2(n)) + 1, gl.RGBA8, n, n, n);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, w, gl.REPEAT);
     gl.bindTexture(gl.TEXTURE_3D, null);
+    return t;
+  };
+  const shapeTex = march ? volumeTex(SHAPE_SIZE) : null, fineTex = march ? volumeTex(FINE_SIZE) : null;
+  const noiseFb = march ? gl.createFramebuffer() : null;
+  let shapeReady = false, noiseSlice = 0;
+  const buildNoise = () => {
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, noiseFb);
+    gl.useProgram(noiseProg.p);
+    for (let k = 0; k < 24 && noiseSlice < SHAPE_SIZE + FINE_SIZE; k++, noiseSlice++) {
+      const fineOne = noiseSlice >= SHAPE_SIZE, n = fineOne ? FINE_SIZE : SHAPE_SIZE, z = fineOne ? noiseSlice - SHAPE_SIZE : noiseSlice;
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, fineOne ? fineTex : shapeTex, 0, z);
+      gl.uniform1f(noiseProg.uniforms.u_z, (z + 0.5) / n); gl.uniform1i(noiseProg.uniforms.u_what, fineOne ? 1 : 0);
+      fullscreen(gl, emptyVao, n, n);
+    }
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, null, 0, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (noiseSlice < SHAPE_SIZE + FINE_SIZE) return;
+    for (const t of [shapeTex, fineTex]) { gl.bindTexture(gl.TEXTURE_3D, t); gl.generateMipmap(gl.TEXTURE_3D); }
+    gl.bindTexture(gl.TEXTURE_3D, null);
     shapeReady = true;
   };
-  if (march) setTimeout(step, 0);
+  /** The two volumes on their units (13, 14: 3D targets, the 2D textures of those units are untouched), or off them. */
+  const bindVolumes = (U, on) => {
+    gl.activeTexture(gl.TEXTURE0 + 13); gl.bindTexture(gl.TEXTURE_3D, on ? shapeTex : null); if (on) gl.uniform1i(U.u_shape, 13);
+    gl.activeTexture(gl.TEXTURE0 + 14); gl.bindTexture(gl.TEXTURE_3D, on ? fineTex : null); if (on) gl.uniform1i(U.u_fine, 14);
+    gl.activeTexture(gl.TEXTURE0);
+  };
+  /** The layer's kind for the density (DENSITY_GLSL u_kind), from the frame's weather (render.js f.clouds). */
+  const kindOf = (f) => f?.clouds?.kind ?? [0, 3.2, 0.5, 0.35];
   // Targets: the march (colour + depth, MRT), and two resolved colours (ping-pong history).
   let size = null, histSize = null, up = 1, cur = null, curDepth = null, marchFb = null, hist = [], histFb = [], ping = 0, histValid = false, frameNo = 0;
   const prevViewProj = new Float32Array(16);
@@ -562,12 +662,12 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, map.fb);
     gl.useProgram(shadowProg.p);
     const U = shadowProg.uniforms;
-    gl.activeTexture(gl.TEXTURE0 + 13); gl.bindTexture(gl.TEXTURE_3D, shapeTex); gl.uniform1i(U.u_shape, 13);
-    gl.uniform3f(U.u_map, w.cx, w.cz, w.side); gl.uniform3f(U.u_lightDir, ...w.dir);
+    bindVolumes(U, true);
+    gl.uniform3f(U.u_map, w.cx, w.cz, w.side); gl.uniform3f(U.u_lightDir, ...w.dir); gl.uniform4f(U.u_kind, ...w.kind);
     gl.uniform1f(U.u_steps, w.steps); gl.uniform1f(U.u_texel, w.side / w.size);
     fullscreen(gl, emptyVao, w.size, w.size);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.activeTexture(gl.TEXTURE0 + 13); gl.bindTexture(gl.TEXTURE_3D, null);
+    bindVolumes(U, false);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, map.tex); gl.generateMipmap(gl.TEXTURE_2D); gl.bindTexture(gl.TEXTURE_2D, null);
     // A coarse copy for the meter (render.js: the exposure follows the light where the eye is): the 32 x 32 mip level.
     const level = Math.round(Math.log2(w.size / 32));
@@ -603,12 +703,13 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       // Where the rays that light the ground under the eye cross the reference height, in the drifting frame.
       const cx = eye[0] + sunDir[0] * reach + drift[0], cz = eye[2] + sunDir[2] * reach + drift[1];
       const d = map.drawn;
-      const key = [clouds.base, clouds.top, clouds.threshold, clouds.extinction, S.size, S.texel, S.steps].join();
+      const kind = clouds.kind ?? kindOf(null);
+      const key = [clouds.base, clouds.top, clouds.threshold, clouds.extinction, ...kind, S.size, S.texel, S.steps].join();
       // Stale: the Sun's rays have moved half a texel at the ground, or the wanted centre is an eighth of the side away.
       const turned = d ? Math.hypot(sunDir[0] / sunDir[1] - d.dir[0] / d.dir[1], sunDir[2] / sunDir[1] - d.dir[2] / d.dir[1]) * (mid - groundMsl) : Infinity;
       if (!d || d.key !== key || turned > 0.5 * S.texel || Math.max(Math.abs(cx - d.cx), Math.abs(cz - d.cz)) > side / 8) {
         const snap = (v) => Math.round(v / S.texel) * S.texel;
-        map.want = { cx: snap(cx), cz: snap(cz), side, size: S.size, steps: S.steps, dir: [...sunDir], key };
+        map.want = { cx: snap(cx), cz: snap(cz), side, size: S.size, steps: S.steps, dir: [...sunDir], key, kind };
       } else map.want = d;
       return [map.want.cx, map.want.cz, 1 / side, 1];
     },
@@ -629,6 +730,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     },
     shadowTexture: () => (map.want && map.drawn === map.want ? map.tex : lit),
     prepare(f) {
+      if (march && !shapeReady) buildNoise();
       mode = volumetric(f) ? "volume" : "sheet";
       if (mode === "volume" && map.want && map.want !== map.drawn) drawShadowMap();
       if (mode !== "volume") { lastWork = null; return; }
@@ -647,7 +749,11 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, marchFb);
       gl.useProgram(march.p);
       const U = march.uniforms;
-      gl.activeTexture(gl.TEXTURE0 + 13); gl.bindTexture(gl.TEXTURE_3D, shapeTex); gl.uniform1i(U.u_shape, 13);
+      bindVolumes(U, true);
+      gl.uniform4f(U.u_kind, ...kindOf(f));
+      // The march's reach: to the layer's horizon (where a ray from the eye grazing the sea leaves the layer's top).
+      const RE = 6371000, reach = Math.min(600000, Math.sqrt(2 * RE * Math.max(f.eyeMsl, 2)) + Math.sqrt(2 * RE * f.cloudTop));
+      gl.uniform4f(U.u_march, T.fine?.[0] ?? 0.006, T.fine?.[1] ?? 14, T.fine?.[2] ?? 22, reach);
       // Which history pixel under each march pixel this frame's rays go through, and where inside it: with up = 2 the
       // four quarters in turn and, every four frames, the next of four places inside the quarter, so in 16 frames the
       // rays pass through each of the 4 x 4 scene pixels under a march pixel at a quarter of the scene's resolution.
@@ -659,6 +765,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       gl.uniform1f(U.u_steps, steps); gl.uniform1f(U.u_lightSteps, T.light); gl.uniform1f(U.u_frame, frameNo % 64);
       gl.uniform3f(U.u_lightDir, ...lightDir); gl.uniform3f(U.u_lightE, ...lightE);
       fullscreen(gl, emptyVao, w, h);
+      bindVolumes(U, false);
       // Resolve into the history.
       const out = 1 - ping;
       gl.bindFramebuffer(gl.FRAMEBUFFER, histFb[out]);
@@ -672,7 +779,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       // The new sample's weight where it lands: 15 % a frame when every history pixel is marched each frame (as before),
       // 20 % when each is marched every fourth frame (CHOSEN: about 9 samples averaged, over a third of a second at 60 Hz;
       // faster changes are held off by the clamp).
-      gl.uniform1f(R.u_fresh, up === 2 ? 0.2 : 0.15);
+      gl.uniform1f(R.u_fresh, up === 2 ? 0.2 : 0.08);
       fullscreen(gl, emptyVao, histSize[0], histSize[1]);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
@@ -683,9 +790,8 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       lastWork = { pixels: w * h, steps, lightSteps: T.light, densityReadsPerPixelMax: steps * (1 + T.light), resolvePixels: histSize[0] * histSize[1] };
     },
     /** The far pass (render.js): the deck beyond the near pass's far plane. */
-    drawFar(f, vp) { if (this.on) drawDeck(f, vp); },
+    drawFar() {},
     draw(f) {
-      drawDeck(f, f.vpRelNear);
       if (mode === "volume") {
         const below = f.light && f.eyeMsl < f.cloudBase;
         const composite = composites[below ? 0 : 1];
