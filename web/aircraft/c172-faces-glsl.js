@@ -251,7 +251,7 @@ Face instrument(int id, vec2 q) {
     // The card seen from behind through the window: figures to the right of the lubber line are smaller headings.
     float xw = clamp(q.x, -1.0, 1.0);
     float deg = u_i[4].w / ${f(RAD)} - asin(xw * 0.94) / ${f(RAD)} * 0.62;
-    float u = ${f(STRIP_PAD)} + fract(deg / 360.0) * ${f(1 - 2 * STRIP_PAD)};
+    float u = ${f(STRIP_PAD)} + (1.0 - fract(deg / 360.0)) * ${f(1 - 2 * STRIP_PAD)};   // the strip is drawn with headings falling to the right, so its figures read
     vec2 cell = vec2(float(${CELLS.strips % GRID}), float(${Math.floor(CELLS.strips / GRID)}));
     vec2 uv = (cell + vec2(u, (0.5 - q.y * 0.44) * 0.25)) / ${f(GRID)};
     float fp = max(length(dFdx(q)), length(dFdy(q))) * 0.62 * 54.0 / 360.0 * ${f(1 - 2 * STRIP_PAD)} / ${f(GRID)} * float(textureSize(u_faces, 0).x);
