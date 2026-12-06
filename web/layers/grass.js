@@ -32,7 +32,7 @@ import { rng } from "../gfx/trees.js";
 /** Cell side (m), blades in a patch, and per tier: range (m) and the share of the patch drawn at full density. */
 /** `full`: the distance (m) within which every blade stands; beyond it the density falls as its inverse square (a constant
  * number of blades a screen area) and to nothing at `range`. */
-export const GRASS = { cell: 2, blades: 4200, tiers: { 0: null, 1: { range: 20, full: 2.5 }, 2: { range: 36, full: 3.6 } } };
+export const GRASS = { cell: 2, blades: 4200, tiers: { 0: null, 1: { range: 20, full: 2.5 }, 2: { range: 40, full: 5 } } };
 const U_FIELD = 0;
 
 const VS = `#version 300 es
@@ -116,8 +116,8 @@ void main() {
   float weed = smoothstep(0.56, 0.66, 0.5 * b2 + 0.5 * TURNED(2.7, 0.83, 0.5, 0.866).r) * greenness;
   vec3 hue = mix(vec3(1.14, 1.0, 0.76), vec3(0.92, 1.06, 0.9), smoothstep(0.38, 0.62, 0.35 * b3 + 0.35 * patchy3 + 0.3 * patchy));
   hue = mix(hue, vec3(0.74, 0.9, 0.78), weed * 0.6);
-  // Thin spots: where the two finest octaves are both low the turf is worn to thatch (about a tenth of a lawn, CHOSEN).
-  grows *= smoothstep(0.30, 0.42, 0.5 * b1 + 0.5 * b2 + 0.25 * (rnd - 0.5));
+  // Thin spots: where the two finest octaves are both low the turf is worn to thatch (a few per cent of a lawn, CHOSEN).
+  grows *= smoothstep(0.24, 0.33, 0.5 * b1 + 0.5 * b2 + 0.15 * (rnd - 0.5));
   // Height: mown near pavement, rough beyond 30 to 50 m of it (and everywhere without an airport's field).
   float rough = smoothstep(30.0, 50.0, sd + (nz2.g - 0.5) * 30.0);
   float mown = 0.06 + 0.05 * nz.g, wild = 0.12 + 0.23 * nz2.r * (0.5 + nz.r);
@@ -197,15 +197,15 @@ const VPB = 7, IPB = 15;
 /** The patch: `n` blades with random roots in the unit square, in random order (so any prefix is a thinner sward). */
 export function grassPatch(n = GRASS.blades, seed = 97) {
   const R = rng(seed), verts = new Float32Array(n * VPB * 8), idx = new Uint16Array(n * IPB), tri = new Uint16Array(n * 3);
-  // Blades grow in clumps (the tillers of one plant): three to six from within 5 cm, fanning out from the clump's own
-  // lean. A clump thins as a whole with distance (its blades' ranks are close), so a far sward is fewer clumps, not
-  // lone blades.
+  // Blades grow in clumps (the tillers of one plant): three to six from within 7 cm, fanning out from the clump's own
+  // lean. Blades thin one by one with distance (ranks nearly independent of the clump): thinning by whole clumps left
+  // bare ground between tufts in the mid-field.
   let cx = 0, cz = 0, lean = 0, rankC = 0, left = 0, hC = 0;
   for (let b = 0; b < n; b++) {
     if (left <= 0) { cx = R(); cz = R(); lean = R(); rankC = R(); hC = R(); left = 3 + Math.floor(R() * 4); }
     left--;
-    const ux = (cx + (R() - 0.5) * 0.05 + 1) % 1, uz = (cz + (R() - 0.5) * 0.05 + 1) % 1;
-    const rank = Math.min(0.999, Math.max(0.001, rankC + (R() - 0.5) * 0.3)), rnd = R(), facing = (lean + (R() - 0.5) * 0.45 + 1) % 1, hf = 0.6 * hC + 0.4 * R();
+    const ux = (cx + (R() - 0.5) * 0.07 + 1) % 1, uz = (cz + (R() - 0.5) * 0.07 + 1) % 1;
+    const rank = Math.min(0.999, Math.max(0.001, 0.25 * rankC + 0.75 * R())), rnd = R(), facing = (lean + (R() - 0.5) * 0.45 + 1) % 1, hf = 0.6 * hC + 0.4 * R();
     [[0, -1], [0, 1], [0.4, -1], [0.4, 1], [0.75, -1], [0.75, 1], [1, 0]].forEach(([t, side], k) => verts.set([ux, uz, rank, rnd, t, side, facing, hf], (b * VPB + k) * 8));
     idx.set([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6].map((k) => b * VPB + k), b * IPB);
     tri.set([0, 1, 6].map((k) => b * VPB + k), b * 3);
