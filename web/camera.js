@@ -101,9 +101,19 @@ export function viewCamera(body, view, out) {
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
   const f2 = [0, 1, 2].map((i) => f1[i] * cp - body.down[i] * sp);
   const d2 = [0, 1, 2].map((i) => body.down[i] * cp + f1[i] * sp);
-  out.eye.set(body.eye); out.fwd.set(f2); out.right.set(r1); out.down.set(d2);
+  // The seat (`view.seat`: the design eye's offset from the core's eye in body axes, metres; aircraft/c172-geometry.js),
+  // the seat's height adjustment (`view.seatHeight`, metres up) and a lean towards the panel (`view.lean`, metres
+  // forward along the body's axis, dropping a fifth as much, as a torso does about the hips). The eyes sit ahead of the
+  // neck's pivot (NECK, CHOSEN 0.09 m: atlanto-occipital joint to the corneas), so a turned head also moves the eye.
+  const seat = view?.seat ?? null, lean = view?.lean ?? 0, up = view?.seatHeight ?? 0;
+  const neck = seat ? NECK : 0;
+  const bx = (seat?.[0] ?? 0) + lean - neck, by = seat?.[1] ?? 0, bz = (seat?.[2] ?? 0) - up + lean * 0.2;
+  for (let i = 0; i < 3; i++) out.eye[i] = body.eye[i] + body.fwd[i] * bx + body.right[i] * by + body.down[i] * bz + f2[i] * neck;
+  out.fwd.set(f2); out.right.set(r1); out.down.set(d2);
   return out;
 }
+/** The eyes ahead of the neck's pivot, m (CHOSEN; see viewCamera). */
+export const NECK = 0.09;
 
 /**
  * Look-around and orbit by dragging (index.html): `dx`, `dy` in CSS pixels moved since the last event. Cockpit and eye
@@ -119,9 +129,16 @@ export function look(view, dx, dy) {
     out.height = d * Math.tan(Math.max(-5, Math.min(80, elev * 180 / Math.PI)) * Math.PI / 180);
     return out;
   }
-  out.yaw = Math.max(-2.36, Math.min(2.36, (view.yaw ?? 0) + dx * k));
-  out.pitch = Math.max(-0.96, Math.min(1.05, (view.pitch ?? 0) - dy * k));
+  out.yaw = soft(view.yaw ?? 0, dx * k, -2.36, 2.36);
+  out.pitch = soft(view.pitch ?? 0, -dy * k, -0.96, 1.05);
   return out;
+}
+
+/** Move `x` by `d` towards limits that ease in: within `band` (0.2 rad, CHOSEN) of a stop the step shrinks in
+ * proportion to the room left, so the head slows into its stop instead of hitting it. Never past [lo, hi]. */
+export function soft(x, d, lo, hi, band = 0.2) {
+  const room = d > 0 ? hi - x : x - lo;
+  return Math.max(lo, Math.min(hi, x + d * Math.max(0, Math.min(1, room / band))));
 }
 
 /** The head returning to `rest` ({ yaw, pitch }) after a look-around: exponential, time constant 0.12 s (CHOSEN). Pure. */
