@@ -10,7 +10,7 @@ use simcore::env::Geodetic;
 use simcore::num::Angle;
 use simcore::session::Session;
 use simcore::snapshot::Provenance;
-use simcore::terrain::{Terrain, Tile};
+use simcore::terrain::Terrain;
 use simcore::vehicle::{grip, Tread, Tyre};
 use simcore::world::Spawn;
 
@@ -21,38 +21,6 @@ fn row(item: &str, published: f64, modelled: f64, tolerance: f64, unit: &str, so
         if pass { "PASS" } else { "MISS" }
     );
     assert!(pass, "{item}: modelled {modelled} against {published} beyond {tolerance} {unit}");
-}
-
-/// A plane of ground rising to the north at `grade` (rise over run), as a terrain tile around `at`.
-fn slope(at: (f64, f64), grade: f64) -> Tile {
-    let step = 0.01_f64;
-    let (south, west) = (at.0 - step / 2.0, at.1 - step / 2.0);
-    // Metres along the meridian for `step` degrees at this latitude (WGS-84).
-    let (a, e2) = (6_378_137.0_f64, 0.006_694_379_990_14_f64);
-    let s = at.0.to_radians().sin();
-    let north_m = a * (1.0 - e2) / (1.0 - e2 * s * s).powf(1.5) * step.to_radians();
-    let rise = grade * north_m;
-    let scale = 0.001;
-    let raw = (rise / scale).round() as u16;
-    let mut body = Vec::new();
-    body.extend_from_slice(b"SIMTILE1");
-    body.extend_from_slice(&2u32.to_le_bytes());
-    body.extend_from_slice(&2u32.to_le_bytes());
-    for x in [south, west, step, scale, 100.0] {
-        body.extend_from_slice(&x.to_le_bytes());
-    }
-    body.extend_from_slice(&2u32.to_le_bytes());
-    body.extend_from_slice(&2u32.to_le_bytes());
-    for _ in 0..4 {
-        body.extend_from_slice(&0.0f32.to_le_bytes());
-    }
-    // Row-major from the south-west corner: the south row low, the north row high.
-    for h in [0u16, 0, raw, raw] {
-        body.extend_from_slice(&h.to_le_bytes());
-    }
-    let print = body.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3));
-    body.extend_from_slice(&print.to_le_bytes());
-    Tile::parse(&body).expect("the slope tile parses")
 }
 
 const PLACE: (f64, f64) = (36.013_615, -75.672_877_6);
@@ -149,7 +117,7 @@ fn the_tyre_is_smiley_and_hornes() {
 fn parked_on_a_slope_it_stays_put() {
     // Brakes set on a 2 % slope, engine stopped: nose downhill, nose uphill and across the slope.
     for (heading, name) in [(180.0, "nose downhill"), (0.0, "nose uphill"), (90.0, "across the slope")] {
-        let mut s = parked(Terrain::Tile(slope(PLACE, 0.02)), heading, "engine stopped");
+        let mut s = parked(Terrain::Tile(sloped_tile(PLACE, 0.02)), heading, "engine stopped");
         let (moved, swung) = drift(&mut s, &brakes(1.0), 20.0, 120.0);
         row(
             &format!("Brakes set on a 2 % slope, {name}: movement from 20 s to 120 s"),
@@ -163,7 +131,7 @@ fn parked_on_a_slope_it_stays_put() {
         assert_eq!(s.snapshot().contacts, 3);
     }
     // Brakes off: rolling resistance (0.02 of the load) holds on a 1.5 % slope and lets go on a 3 % one.
-    let mut gentle = parked(Terrain::Tile(slope(PLACE, 0.015)), 180.0, "engine stopped");
+    let mut gentle = parked(Terrain::Tile(sloped_tile(PLACE, 0.015)), 180.0, "engine stopped");
     let (moved, _) = drift(&mut gentle, &brakes(0.0), 20.0, 120.0);
     row(
         "Brakes off on a 1.5 % slope: movement from 20 s to 120 s",
@@ -173,7 +141,7 @@ fn parked_on_a_slope_it_stays_put() {
         "mm",
         "rolling resistance 0.02 exceeds the slope",
     );
-    let mut steep = parked(Terrain::Tile(slope(PLACE, 0.03)), 180.0, "engine stopped");
+    let mut steep = parked(Terrain::Tile(sloped_tile(PLACE, 0.03)), 180.0, "engine stopped");
     let (rolled, _) = drift(&mut steep, &brakes(0.0), 0.0, 20.0);
     // Uniform acceleration g (0.03 - 0.02) for 20 s is 19.6 m; the nose-down attitude and the air take a little off.
     row("Brakes off on a 3 % slope: distance rolled in 20 s", 19.6, rolled, 2.0, "m", "g (slope - rolling resistance) t^2 / 2");

@@ -53,7 +53,7 @@ What is in `s` (`web/state-url.js`), base64url:
 
 - `GS`, envelope version 1, flags (paused, camera pinned, tower eye), the view.
 - The page's own state: the light at tick zero (ms), the camera's yaw, pitch, distance and height, the tower eye, the panel's instrument state, the SR-71 page's stability-augmentation memory.
-- The core's saved state (`core/src/fork.rs`, format 2), with its all-zero 64-bit words dropped under a bitmap. Its head names the vehicle, the tick rate, the scenario, the start point, the core build and the terrain.
+- The core's saved state (`core/src/fork.rs`, format 3; a format 2 link is another build's, flown from the archive or adopted by its motion), with its all-zero 64-bit words dropped under a bitmap. Its head names the vehicle, the tick rate, the scenario, the start point, the core build and the terrain.
 - A 32-bit FNV-1a checksum.
 
 Lengths, whole URL on `https://gradsim.com/`: a C172 on a gusty final 1,110 characters, an SR-71 at Mach 3 724. The test asserts the worst case (every word non-zero, every query key) stays under 2,000: it is 1,823. The bitmap saves about a third and needs no library. Nothing else is compressed.
