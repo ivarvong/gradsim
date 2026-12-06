@@ -68,8 +68,9 @@ export const STEPS = {
  * Who is lit by day. [7110] 3-4-10 has the runway edge lights on between sunset and sunrise, and by day only in
  * low visibility or ceiling or when a pilot asks; the approach lights and REIL likewise. The scene's air is clear
  * (60 km), so by day they are off: a pilot on a fine afternoon sees the runway's paint, not its lights. The PAPI
- * serves the runway in use day and night ([28H] 3.3.6: its photocell picks the setting). Set DAY_ON_REQUEST to light
- * the others by day at STEPS.day, as a pilot may ask of the tower.
+ * serves the runway in use day and night ([28H] 3.3.6: its photocell picks the setting). The others can be asked
+ * for by day, as a pilot asks the tower: stepFraction's third argument (a setting of the page, off unless asked),
+ * and then they burn at STEPS.day, HIRL step 5, which is seen by day.
  */
 export const DAY_ON_REQUEST = false;
 export const ALWAYS_ON = ["papi"];
@@ -80,10 +81,10 @@ export const ALWAYS_ON = ["papi"];
  */
 export const DAY_AT_SUNRISE = (() => { const t = (-0.833 + 10) / 15; return t * t * (3 - 2 * t); })();
 /** The step fraction for a system between night (day = 0) and day (1), log-linear so twilight has no jump. */
-export function stepFraction(system, day) {
+export function stepFraction(system, day, onRequest = DAY_ON_REQUEST) {
   const n = STEPS.night[system], d = STEPS.day[system], x = Math.min(1, Math.max(0, day));
   const step = n * Math.pow(d / n, x);
-  if (DAY_ON_REQUEST || ALWAYS_ON.includes(system)) return step;
+  if (onRequest || ALWAYS_ON.includes(system)) return step;
   const u = Math.min(1, Math.max(0, (DAY_AT_SUNRISE - x) / 0.06));
   return step * u * u * (3 - 2 * u);
 }

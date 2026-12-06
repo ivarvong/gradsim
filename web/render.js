@@ -432,6 +432,8 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
     setReport(top) { reportTop = top; },
     /** Adapt the exposure at once on the next frame (a capture, a reset). */
     snap() { exposure = null; },
+    /** Runway lights by day: on request (true) or by the rule (false, the default). Returns the setting. */
+    runwayLightsByDay(on) { return lights_.byDay(on); },
     /** Forget temporal history (the clouds'): the view jumped (a start, a reset). */
     jumped() { clouds_.reset(); water.reset(); pipeline.resetHistory(); prevValid = false; },
     /**

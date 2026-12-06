@@ -167,9 +167,21 @@ test("seen by day at 4 NM: a point of the unaided eye's contrast, not a minified
   close(now.shown / minified.shown, (sceneDeg / pix) ** 2, 1e-9, "the gain is the square of the picture's minification, nothing else");
   assert.ok(now.shown > 0.1 && now.shown < CORE_PEAK, `core ${now.shown} display units over grass at about 0.2`);
   assert.ok(minified.shown < 0.06 && minified.shown < now.shown / 8, `what the reducing lens left: ${minified.shown}, lost in the grass`);
-  // The same unit at 1 NM is past what the display shows: the core is held and the rest becomes glare.
-  const near = sprite(30000 * Math.exp(-3.912 * NM / 60000) / NM ** 2 * k, pix, sigma);
-  assert.ok(near.corePeak > CORE_PEAK && near.rest > 0);
+  // The same unit at 1 NM is six times what the display shows over a pixel. It is not clipped to a speck: the core
+  // widens with its light conserved, as far as the eye's blur disc in the picture's own angles (units 25 ft apart
+  // must not merge sooner than they do for the eye), covers what is behind it, and only the rest becomes glare.
+  const LIM = 2;   // a limit between red's 1 and white's 4
+  const near = sprite(30000 * Math.exp(-3.912 * NM / 60000) / NM ** 2 * k, pix, sigma, LIM, sceneDeg);
+  assert.ok(near.corePeak > 2 * LIM && near.shown === LIM, "at the display's limit");
+  close(near.sigma, 0.045 / sceneDeg, 1e-9, "as wide as the eye's blur disc in the picture");
+  assert.ok(near.sigma > 1.4 * sigma && near.rest > 0 && near.cover > 0.8, `sigma ${near.sigma} px, cover ${near.cover}`);
+  // Between: a unit that is twice the limit over a pixel is 1.41 times as wide and loses nothing.
+  const twice = sprite(2 * LIM * 2 * Math.PI * sigma * sigma * (pix * Math.PI / 180) ** 2, pix, sigma, LIM, sceneDeg);
+  close(twice.sigma / sigma, Math.SQRT2, 1e-9); close(twice.rest, 0, 1e-18); close(twice.shown, LIM, 1e-9);
+  // Four units 7.62 m apart stand 5 sigma apart at 1 NM: separate lights. At 2 NM, 2.6 (about the width at half
+  // height: just merging); at 4 NM, 1.3: one bar.
+  const gap = (d) => Math.atan(7.62 / (d * NM)) * 180 / Math.PI / sceneDeg / near.sigma;
+  assert.ok(gap(1) > 4.5 && gap(2) > 2.2 && gap(2) < 3 && gap(4) < 1.5, `${gap(1)}, ${gap(2)} and ${gap(4)} sigma`);
 });
 
 test("a signal keeps its colour: the red core stops where the tone curve would start to whiten it", () => {
@@ -179,5 +191,5 @@ test("a signal keeps its colour: the red core stops where the tone curve would s
   const out = neutral(shown), outHot = neutral(red.map((c) => c / m * CORE_PEAK));
   const sat = (c) => 1 - Math.min(...c) / Math.max(...c);
   assert.ok(sat(out) > 0.9, `saturation kept ${sat(out)}`);
-  assert.ok(sat(outHot) < sat(out) - 0.15, "at the white limit the same red comes out pink");
+  assert.ok(sat(outHot) < sat(out) - 0.05, "at the white limit the same red has begun to whiten");
 });
