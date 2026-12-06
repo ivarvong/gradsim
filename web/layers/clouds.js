@@ -202,7 +202,7 @@ layout(location = 0) out vec4 o_col;
 layout(location = 1) out vec4 o_depth;
 vec2 sphere(vec3 o, vec3 d, float R) {
   float b = dot(o, d), c = dot(o, o) - R * R, h = b * b - c;
-  if (h < 0.0) return vec2(1e9, -1e9);
+  if (h < 0.0) return vec2(-1e9, -1e9);                      // a miss: both behind (a "1e9 ahead" here read as "the ray meets the ground" for every ray between the horizon and its mirror above eye level, and no cloud was marched there: the band at the horizon)
   h = sqrt(h); return vec2(-b - h, -b + h);
 }
 ${DENSITY_GLSL}
@@ -349,6 +349,25 @@ void main() {
   if (pc.w <= 0.0 || any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0)))) { o = c; return; }
   vec4 h = clamp(texture(u_hist, puv), lo, hi);
   o = fresh ? mix(h, own, u_fresh) : h;
+}`;
+
+// Development probe (sim.debug("clouds", { column: u })): down one screen column, the two models of the air that a far
+// cloud and the sky behind it are drawn from. Columns of the output: the aerial table at 20, 60, 110 and 250 km along
+// the pixel's ray (pre-exposed in-scatter, transmittance); the sky-view table that way (rgb) and the ray's elevation
+// (rad); the table's range (m), the horizon's dip (rad), the exposure.
+const PROBE_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform float u_x;
+${COMMON_GLSL}
+out vec4 o;
+void main() {
+  vec2 uv = vec2(u_x, v_uv.y);
+  vec3 dir = normalize(camFwd.xyz + mix(camRight.w, camUp.w, uv.x) * camRight.xyz + mix(camFwd.w, misc.x, uv.y) * camUp.xyz);
+  int c = int(gl_FragCoord.x);
+  if (c < 4) o = aerial(eyeT.xyz + dir * (c == 0 ? 20000.0 : c == 1 ? 60000.0 : c == 2 ? 110000.0 : 250000.0));
+  else if (c == 4) o = vec4(skyLookup(dir), asin(clamp(toLocal(dir).y, -1.0, 1.0)));
+  else o = vec4(atmo.z, horizon.x, exposure(), 0.0);
 }`;
 
 const COMPOSITE_VS = `#version 300 es
@@ -656,6 +675,25 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     gl.disable(gl.BLEND); gl.depthMask(true);
   };
   let mode = "sheet", lastWork = null;
+  // The development probe (PROBE_FS): armed by debug({ column }), drawn and read at the end of the next prepare().
+  let probeProg = null, probeTex = null, probeFb = null, probeWant = null, probeOut = null;
+  const runProbe = (h) => {
+    probeProg ??= program(gl, FULLSCREEN_VS, PROBE_FS);
+    if (!probeTex) { probeTex = texture2d(gl, 6, 256, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST); probeFb = target(gl, probeTex); }
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, probeFb);
+    gl.useProgram(probeProg.p); gl.uniform1f(probeProg.uniforms.u_x, probeWant);
+    fullscreen(gl, emptyVao, 6, 256);
+    const air = new Float32Array(6 * 256 * 4); gl.readPixels(0, 0, 6, 256, gl.RGBA, gl.FLOAT, air);
+    // The resolved clouds down the same column (premultiplied pre-exposed radiance, transmittance) and their depth (m).
+    const hx = Math.min(histSize[0] - 1, Math.floor(probeWant * histSize[0])), mx = Math.min(size[0] - 1, Math.floor(probeWant * size[0]));
+    const clouds = new Float32Array(histSize[1] * 4), depth = new Float32Array(size[1] * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, histFb[ping]); gl.readPixels(hx, 0, 1, histSize[1], gl.RGBA, gl.FLOAT, clouds);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, marchFb); gl.readBuffer(gl.COLOR_ATTACHMENT1); gl.readPixels(mx, 0, 1, size[1], gl.RGBA, gl.FLOAT, depth); gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    probeOut = { column: probeWant, air: Array.from(air), clouds: Array.from(clouds), depth: Array.from(depth), error: gl.getError() };
+    probeWant = null;
+  };
   const volumetric = (f) => march && shapeReady && f.tier.clouds?.scale > 0;
   // The shadow map (SHADOW_FS). `map.drawn` is what the texture holds; `map.want` what this frame asks for.
   const shadowProg = march ? program(gl, FULLSCREEN_VS, SHADOW_FS) : null;
@@ -699,6 +737,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     settled: () => !march || shapeReady,
     /** Reset the history (a jump in view or time). */
     reset() { histValid = false; },
+    debug(what) { if (what && what.column !== undefined) { probeWant = what.column; probeOut = null; return "armed"; } return probeOut; },
     inspect() {
       return { mode, shapeReady, drawCalls: mode === "volume" ? 1 : 1, passes: mode === "volume" ? 2 : 0, target: size, history: histSize, up,
         gpuBytes: size ? size[0] * size[1] * 12 + 2 * histSize[0] * histSize[1] * 8 : 0, ...(lastWork ?? {}),
@@ -801,6 +840,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       ping = out; histValid = true;
       prevViewProj.set(f.viewProj);
+      if (probeWant !== null) runProbe();
       lastWork = { pixels: w * h, steps, lightSteps: T.light, densityReadsPerPixelMax: steps * (1 + T.light), resolvePixels: histSize[0] * histSize[1] };
     },
     /** The far pass (render.js): the deck beyond the near pass's far plane. */
