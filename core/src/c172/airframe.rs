@@ -11,7 +11,7 @@
 use super::aero::{helmbold, Fuselage, Hinge, Plane, Section, Side, Strip, Wash};
 use crate::frames::{v, Body, V};
 use crate::num::{self, Angle};
-use crate::vehicle::{Braking, GearLeg, Part, Steering};
+use crate::vehicle::{Braking, GearLeg, Part, Steering, Tread, Tyre};
 use core::f64::consts::PI;
 
 pub const WING_AREA: f64 = 16.17;
@@ -193,8 +193,18 @@ fn fin() -> Vec<Strip> {
     normalised(strips)
 }
 
+const PSI: f64 = 6_894.757;
+const INCH: f64 = 0.0254;
+/// Main tyres, 6.00-6 type III: outside diameter 16.80 to 17.50 in and section width 5.90 to 6.30 in (MIL-T-5041G
+/// table IX; the middle of each), rated inflation 42 psi for the 6-ply rating (table III). Inflated to 28 psi (FROM
+/// MEMORY, UNVERIFIED: the 172P handbook's main tyre pressure).
+const MAIN_TYRE: Tyre = Tyre::type_iii(17.15 * INCH, 6.10 * INCH, 28.0 * PSI, 42.0 * PSI);
+/// Nose tyre, 5.00-5 type III: 14.2 in by 4.95 in, rated 50 psi, inflated to 34 psi (all FROM MEMORY, UNVERIFIED).
+const NOSE_TYRE: Tyre = Tyre::type_iii(14.2 * INCH, 4.95 * INCH, 34.0 * PSI, 50.0 * PSI);
+
 fn gear() -> Vec<GearLeg> {
     let main = GearLeg {
+        tread: Tread::Tyre(MAIN_TYRE),
         at: v(-0.30, 1.27, 1.20),
         stiffness: 52_000.0,
         damping: 4_500.0,
@@ -211,6 +221,7 @@ fn gear() -> Vec<GearLeg> {
             damping: 2_500.0,
             steering: Steering::Steered(super::NOSE_STEERING),
             braking: Braking::None,
+            tread: Tread::Tyre(NOSE_TYRE),
             ..main
         },
         GearLeg { at: v(-0.30, -1.27, 1.20), braking: Braking::Toe { mu: 0.4, side: Side::Left }, ..main },
@@ -223,6 +234,7 @@ fn gear() -> Vec<GearLeg> {
             rolling_friction: 0.5,
             side_friction: 0.5,
             braking: Braking::None,
+            tread: Tread::Skid { stiffness: 80_000.0 },
             ..main
         },
     ]
@@ -242,7 +254,9 @@ pub fn airframe() -> Airframe {
     let tip_z = WING_AT.1 - WING_SPAN / 2.0 * Angle::from_degrees(1.73).tan();
     Airframe {
         strips: wing().into_iter().chain(tailplane()).chain(fin()).collect(),
-        fuselage: Fuselage { drag_area: v(0.31, 1.0, 1.0), munk_volume: 2.3 },
+        // Drag area along x: CALIBRATED to the handbook's cruise speed at 66 % power, 8,000 ft (112 KTAS at 2,500 rpm,
+        // C172P POH fig. 5-8 in NTSB docket item 40478291; `tests/c172_power.rs`). It was 0.31, set to a recalled glide.
+        fuselage: Fuselage { drag_area: v(0.37, 1.0, 1.0), munk_volume: 2.3 },
         gear: gear(),
         structure: vec![
             (Part::Nose, v(2.0, 0.0, 0.55)),

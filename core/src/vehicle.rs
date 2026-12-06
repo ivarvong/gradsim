@@ -3,7 +3,7 @@
 use crate::controls::Controls;
 use crate::env::{Atmosphere, Env, SEA_LEVEL_DENSITY};
 use crate::frames::{v, Body, V};
-use crate::num;
+use crate::num::{self, Scalar};
 use crate::time::Time;
 pub use simkernel::body::{Inertia, MassProps, Motion, Wrench};
 use simkernel::step::{Forces, Load};
@@ -292,6 +292,205 @@ pub enum Braking {
     },
 }
 
+/// A pneumatic aircraft tyre by Smiley and Horne's empirical relations (NACA TN 4110, 1958, "Mechanical properties
+/// of pneumatic tires with special reference to modern aircraft tires", NTRS 19930084870; `docs/sources/`). Every
+/// relation is dimensionally homogeneous: SI here. The equation numbers are the report's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tyre {
+    /// Outside diameter d and maximum width w of the free tyre, m.
+    pub diameter: f64,
+    pub width: f64,
+    /// Inflation pressure p and rated pressure p_r (the specification's inflation pressure, a quarter of the
+    /// bursting pressure: TN 4110 p. 9), Pa gauge.
+    pub pressure: f64,
+    pub rated_pressure: f64,
+    /// Lateral stiffness coefficient tau_lambda (eqs. 34, 35: 3 for type I, 2 for types III and VII).
+    pub lateral: f64,
+    /// Fore-and-aft stiffness coefficient k_1 (eq. 47: 0.6 type VII; eq. 48: 0.53 type III).
+    pub fore_aft: f64,
+    /// Vertical-deflection constant C_z (eq. 23: 0.02 type I, 0.03 types III and VII).
+    pub vertical: f64,
+    /// Tyres sharing this leg's load (one for a light aircraft's wheel, three on an SR-71 main truck).
+    pub count: f64,
+}
+
+/// What a tyre is at one load: its springs and the distance it rolls to build its side force.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TyreState<T = f64> {
+    /// Lateral and fore-and-aft spring constants of the leg's tyres together, N/m.
+    pub lateral: T,
+    pub fore_aft: T,
+    /// Relaxation length of the lumped lateral spring, m: yawed-rolling relaxation length plus the footprint's
+    /// half-length, so that the steady side force is the cornering power N = (L_y + h) K_lambda (eq. 83).
+    pub relaxation: T,
+}
+
+/// Hysteresis parameters (maximum hysteresis force over maximum total force, independent of frequency), fore-and-aft
+/// then lateral: 0.12 (TN 4110 eq. 140) and 0.1 (eq. 135, near rated pressure).
+pub const TYRE_HYSTERESIS: [f64; 2] = [0.12, 0.10];
+
+impl Tyre {
+    pub const fn type_iii(diameter: f64, width: f64, pressure: f64, rated_pressure: f64) -> Tyre {
+        Tyre { diameter, width, pressure, rated_pressure, lateral: 2.0, fore_aft: 0.53, vertical: 0.03, count: 1.0 }
+    }
+    pub const fn type_vii(diameter: f64, width: f64, pressure: f64, rated_pressure: f64, count: f64) -> Tyre {
+        Tyre { diameter, width, pressure, rated_pressure, lateral: 2.0, fore_aft: 0.6, vertical: 0.03, count }
+    }
+
+    /// Vertical deflection of one tyre under `load` (N), m: eq. 23 solved for the deflection.
+    /// F_z / ((p + 0.08 p_r) w sqrt(w d)) = 0.96 x + 0.216 x^2 / C_z for x = delta / w up to (10/3) C_z, and
+    /// 2.4 (x - C_z) beyond.
+    ///
+    /// In any scalar, as is `at`. The curve's two pieces meet with the same slope at the knee; the empirical
+    /// fits switch where the report's do (`f >= 2.4 (knee - C_z)`, `dd <= 0.053`, `dd <= 0.068`) and a derivative
+    /// is of the piece the value is on.
+    pub fn deflection<T: Scalar>(&self, load: T) -> T {
+        let (w, d, cz) = (self.width, self.diameter, self.vertical);
+        let f = load.max(0.0) / ((self.pressure + 0.08 * self.rated_pressure) * w * num::sqrt(w * d));
+        let knee = 10.0 / 3.0 * cz;
+        let x = if f >= 2.4 * (knee - cz) {
+            f / 2.4 + cz
+        } else {
+            // The positive root of 0.216 x^2 / C_z + 0.96 x - f = 0.
+            let a = 0.216 / cz;
+            (num::sqrt(f * (4.0 * a) + 0.96 * 0.96) - 0.96) / (2.0 * a)
+        };
+        x * w
+    }
+
+    /// The leg's tyres under a total vertical load (N).
+    pub fn at<T: Scalar>(&self, load: T) -> TyreState<T> {
+        let (w, d, p, pr) = (self.width, self.diameter, self.pressure, self.rated_pressure);
+        let delta = self.deflection(load / self.count);
+        let dd = delta / d;
+        // Eq. 33: K_lambda = tau_lambda w (p + 0.24 p_r) (1 - 0.7 delta / w).
+        let lateral = (T::ONE - delta * 0.7 / w).max(0.0) * (self.lateral * w * (p + 0.24 * pr));
+        // Eqs. 47, 48: K_x = k_1 d (p + 4 p_r) (delta / d)^(1/3).
+        let fore_aft = num::pow(dd, 1.0 / 3.0) * (self.fore_aft * d * (p + 4.0 * pr));
+        // Eq. 64: the yawed-rolling relaxation length over the width (the printed equation omits the w that
+        // eq. 43 and the figure carry) and over (2.8 - 0.8 p / p_r).
+        let shape = if dd <= 0.053 {
+            dd * 11.0
+        } else if dd <= 0.068 {
+            dd * 64.0 - dd * 500.0 * dd - 1.4045
+        } else {
+            (T::from_f64(0.9075) - dd * 4.0).max(0.0)
+        };
+        let ly = shape * (2.8 - 0.8 * p / pr) * w;
+        // Eq. 5: the footprint's half-length, h / d = 0.85 sqrt(delta / d - (delta / d)^2).
+        let h = num::sqrt((dd - dd * dd).max(0.0)) * (0.85 * d);
+        TyreState { lateral: lateral * self.count, fore_aft: fore_aft * self.count, relaxation: ly + h }
+    }
+}
+
+/// What meets the ground at the end of a leg.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tread {
+    Tyre(Tyre),
+    /// A skid: structure of this stiffness (N/m) dragging on the surface. It does not roll.
+    Skid {
+        stiffness: f64,
+    },
+}
+
+/// The contact's elastic state: how far the tread at the ground has been carried from where the wheel stands over
+/// it, along and across the wheel's heading, m. Integrated by the kernel with the body (two stores a leg).
+pub type Deflection<T = f64> = [T; 2];
+
+/// Time constant with which a deflection past its limit returns to it, and the shortest lag of the lateral
+/// relaxation, s. CHOSEN for the step: the integration must resolve it (0.42 of it at 120 Hz).
+pub const GRIP_TAU: f64 = 0.02;
+
+/// The slip velocity a deflection may follow. Inside its limit `cap` the tread sticks: the deflection follows
+/// the slip. At the limit it slides: it stops growing. Past it (the load or the brake came off) it returns in
+/// `GRIP_TAU`. No iteration and no memory beyond the deflection itself.
+///
+/// This is the stick-slide switch, and a derivative is of the side the value took (`min`: the slip when the two
+/// are equal, so a tread exactly at its limit differentiates as stuck). Stuck, the rate is the slip and does not
+/// depend on the deflection or the limit; sliding, it is `(cap - |z|) / GRIP_TAU` and does not depend on the slip.
+/// A deflection whose value is exactly zero takes the first branch whatever derivatives it carries (the test is
+/// of the value: the two branches differ in value there, and a number carrying derivatives must follow the plain
+/// one), and its rate is then the slip's derivative inside `cap / GRIP_TAU` and the bound's outside.
+fn follow<T: Scalar>(rate: T, z: T, cap: T) -> T {
+    if z.value() == 0.0 {
+        return rate.clamp(-cap / GRIP_TAU, cap / GRIP_TAU);
+    }
+    let s = z.value().signum();
+    ((rate * s).min((cap - z.abs()) / GRIP_TAU)) * s
+}
+
+/// The rates that carry a deflection back to nothing when the contact is off the ground.
+fn released<T: Scalar>(z: Deflection<T>) -> [T; 2] {
+    [-z[0] / GRIP_TAU, -z[1] / GRIP_TAU]
+}
+
+/// Friction of one contact with true static holding: the ground's force on the tread along and across the
+/// wheel's heading (N), and the deflection's rates (m/s).
+///
+/// Along the heading the tread is an elastic and perfectly plastic element: a spring `k[0]` up to
+/// `limit_along` (rolling resistance plus brake, N), sliding at that force beyond. At rest it holds whatever is
+/// asked of it below the limit, with no creep; in motion it is Coulomb friction.
+///
+/// Across the heading it is the stretched-string tyre: the deflection grows with the sideways slip and decays
+/// over the relaxation length as the wheel rolls, d z / d t = v_across - |v_along| z / L (the first-order form of
+/// von Schlippe and Dietrich's theory; TN 4110, "Yawed-rolling relaxation length", and eq. 83). The force is
+/// Smiley and Horne's curve for the normal force of a yawed rolling tyre, F / (mu F_z) = phi - (4 / 27) phi^3 up
+/// to phi = 1.5 and 1 beyond (eq. 79), with phi = K_lambda z / (mu F_z). Rolling steadily at a yaw angle psi the
+/// deflection is L tan psi and phi is N psi / (mu F_z), the report's eq. 80; standing still it is the tyre's
+/// static lateral spring K_lambda (eq. 33) under the same ceiling, so a parked aircraft leans on its tyres and
+/// stays. Using that curve at rest is an ASSUMPTION (the report gives the static spring and the friction limit,
+/// not the curve between them). A skid (`relaxation` None) is elastic and perfectly plastic both ways.
+///
+/// Hysteresis (`TYRE_HYSTERESIS`) enters as a viscous term on the deflection's rate, sized at the natural
+/// frequency of the supported mass on that spring (a DERIVED approximation: the report's parameter is independent
+/// of frequency). It is zero when the deflection is steady, rolling or sliding.
+///
+/// In any scalar: the same arithmetic on `f64` (the simulator, the same bits as when this was written for `f64`)
+/// and on numbers carrying derivatives. Its switches, each a physical one, and the derivative at each (the branch
+/// the value took; `c172::grad` has the table): the wheel off the ground (`load <= 0`: no force, the deflection
+/// released); stuck or sliding (`follow`, and the force's `clamp` at the friction limit, where the force is the
+/// limit and follows the load and the brake but not the deflection or the slip); the side force's ceiling
+/// (`phi` clamped at 1.5, where the cubic's slope is already zero, so the force's slope is continuous there);
+/// the relaxation's reach (`max` of the length and the distance rolled in `GRIP_TAU`).
+#[allow(clippy::too_many_arguments)] // one contact: two springs, two limits, two slips
+pub fn grip<T: Scalar>(
+    k: [T; 2],
+    relaxation: Option<T>,
+    load: T,
+    limit_along: T,
+    limit_across: T,
+    z: Deflection<T>,
+    along: T,
+    across: T,
+) -> ([T; 2], [T; 2]) {
+    if load <= 0.0 {
+        return ([T::ZERO; 2], released(z));
+    }
+    // Viscous equivalent of the hysteresis parameter at the supported mass's natural frequency: eta sqrt(K m).
+    let mass = load / 9.806_65;
+    let damper = |i: usize| num::sqrt(k[i] * mass) * TYRE_HYSTERESIS[i];
+    let plastic = |i: usize, slip: T, limit: T| {
+        let cap = if k[i] > 0.0 { limit / k[i] } else { T::ZERO };
+        let rate = follow(slip, z[i], cap);
+        (-(k[i] * z[i] + damper(i) * rate).clamp(-limit, limit), rate)
+    };
+    let (f_along, rate_along) = plastic(0, along, limit_along);
+    let (f_across, rate_across) = match relaxation {
+        Some(length) => {
+            // The relaxation's lag is not allowed below `GRIP_TAU`: past the speed L / tau the state is a longer
+            // string of the same steady force.
+            let reach = length.max(along.abs() * GRIP_TAU).max(1.0e-6);
+            let stiffness = k[1] * (length / reach);
+            let unit = if stiffness > 0.0 { limit_across / stiffness } else { T::ZERO };
+            let rate = follow(across - along.abs() * z[1] / reach, z[1], unit * 1.5);
+            let phi = if limit_across > 0.0 { ((stiffness * z[1] + damper(1) * rate) / limit_across).clamp(-1.5, 1.5) } else { T::ZERO };
+            (-limit_across * (phi - phi * 4.0 * phi * phi / 27.0), rate)
+        }
+        None => plastic(1, across, limit_across),
+    };
+    ([f_along, f_across], [rate_along, rate_across])
+}
+
 /// One contact point on a spring-damper strut.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GearLeg {
@@ -304,6 +503,7 @@ pub struct GearLeg {
     pub side_friction: f64,
     pub steering: Steering,
     pub braking: Braking,
+    pub tread: Tread,
 }
 
 impl GearLeg {
@@ -312,6 +512,9 @@ impl GearLeg {
         env.surface(t, m.pos + m.att.apply(self.at)).depth.max(0.0)
     }
 
+    /// In a vehicle without stores the contact has no elastic state: it starts every instant undeflected, and
+    /// only the hysteresis term resists slip. (The store-less `Vehicle` is a test fixture; both aircraft carry
+    /// their deflections as stores.)
     fn wrench<E: Env>(&self, s: &Situation<E>) -> Wrench {
         let u = s.controls;
         let brake = match self.braking {
@@ -321,15 +524,27 @@ impl GearLeg {
             // A one-brake vehicle flown with a C172's controls: the mean of the two pedals.
             Braking::Brakes(_) => 0.5 * (u.brake_left.get() + u.brake_right.get()),
         };
-        self.contact(s.env, s.t, s.motion, u.yaw.get(), brake)
+        self.contact(s.env, s.t, s.motion, u.yaw.get(), brake, [0.0; 2]).0
+    }
+
+    /// The tread's springs (along, across) and its relaxation length under `load`.
+    pub fn springs<T: Scalar>(&self, load: T) -> ([T; 2], Option<T>) {
+        match self.tread {
+            Tread::Tyre(tyre) => {
+                let s = tyre.at(load);
+                ([s.fore_aft, s.lateral], Some(s.relaxation))
+            }
+            Tread::Skid { stiffness } => ([T::from_f64(stiffness); 2], None),
+        }
     }
 
     /// The strut's force and moment about the centre of mass with the steering command `yaw` (-1..1, times
-    /// the steering limit) and brake lever `brake` (0..1). Any vehicle with struts uses this.
-    pub fn contact<E: Env>(&self, env: &E, t: Time, m: &Motion, yaw: f64, brake: f64) -> Wrench {
+    /// the steering limit) and brake lever `brake` (0..1), and the rates of the contact's deflection `z`.
+    /// Any vehicle with struts uses this.
+    pub fn contact<E: Env>(&self, env: &E, t: Time, m: &Motion, yaw: f64, brake: f64, z: Deflection) -> (Wrench, [f64; 2]) {
         let probe = env.surface(t, m.pos + m.att.apply(self.at));
         if probe.depth <= 0.0 {
-            return Wrench::ZERO;
+            return (Wrench::ZERO, released(z));
         }
         let n = probe.normal;
         // Velocity of the contact point relative to the ground under it.
@@ -346,19 +561,18 @@ impl GearLeg {
             Braking::None => 0.0,
             Braking::Brakes(mu) | Braking::Toe { mu, .. } => mu * brake,
         };
-        // tanh regularises Coulomb friction so the force is continuous through zero speed. There is no
-        // true static friction: a wheel on a slope creeps at a few millimetres per second.
-        let friction = match (heading - n * heading.dot(n)).unit() {
-            None => V::ZERO,
+        let (friction, rates) = match (heading - n * heading.dot(n)).unit() {
+            None => (V::ZERO, released(z)),
             Some(fwd) => {
                 let side = n.cross(fwd);
                 let tangent = slip - n * closing;
-                let along = tangent.dot(fwd);
-                let grip = self.rolling_friction * num::tanh(along / 0.01) + mu_brake * num::tanh(along / 0.1);
-                fwd * (-grip * load) + side * (-self.side_friction * load * num::tanh(tangent.dot(side) / 0.3))
+                let (k, relaxation) = self.springs(load);
+                let limit = (self.rolling_friction + mu_brake) * load;
+                let (f, rates) = grip(k, relaxation, load, limit, self.side_friction * load, z, tangent.dot(fwd), tangent.dot(side));
+                (fwd * f[0] + side * f[1], rates)
             }
         };
-        Wrench::at(self.at, m.att.inverse().apply(n * load + friction))
+        (Wrench::at(self.at, m.att.inverse().apply(n * load + friction)), rates)
     }
 }
 

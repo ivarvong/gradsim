@@ -41,6 +41,9 @@ use std::time::Instant;
 const N: usize = grad::N;
 /// The share of an entry by which a difference of the converged solvers may differ from the root's derivative.
 const SOLVER: f64 = 2e-6;
+/// The half step of a tyre's deflection, m: a hundredth of the smallest limit a deflection has on the ground (the
+/// rolling resistance's, about 0.6 mm on a main wheel), so a difference stays on one side of stick and slide.
+const TYRE_STEP: f64 = 1e-6;
 /// Central-difference half steps: position m, velocity m/s, quaternion components, body rate rad/s, crankshaft
 /// rad/s, fuel kg, then the controls (fraction of travel) and the parameters.
 fn steps() -> [f64; N] {
@@ -51,6 +54,7 @@ fn steps() -> [f64; N] {
     h[10..13].fill(1e-5);
     h[13] = 1e-3;
     h[14..16].fill(1e-3);
+    h[16..NX].fill(TYRE_STEP);
     h
 }
 
@@ -420,6 +424,7 @@ fn on_the_ground_the_force_model_matches_differences() {
     h[10..13].fill(1e-5);
     h[13] = 1e-3;
     h[14..16].fill(1.0);
+    h[16..NX].fill(TYRE_STEP);
     h[NX + NU + 1] = 1e-3;
     let mut worst = (0.0, String::new());
     let mut failures = 0;
@@ -722,13 +727,14 @@ fn exact_linear(veh: &C172, env: &Earth, state: &State, inputs: &Inputs, dt: Dt)
         omega: simkernel::frames::v(x[10], x[11], x[12]),
     };
     let _ = start;
-    let fuel = [state.body.stores[c172::FUEL_LEFT], state.body.stores[c172::FUEL_RIGHT]];
     let mut u: Inputs<Dual<LM>> = Inputs::from_array(inputs.to_array().map(Dual::constant), inputs.magnetos, inputs.fuel_selector);
     u.pitch = Dual::variable(inputs.pitch, linear::N);
     u.roll = Dual::variable(inputs.roll, linear::N + 1);
     u.yaw = Dual::variable(inputs.yaw, linear::N + 2);
     u.throttle = Dual::variable(inputs.throttle, linear::N + 3);
-    let stores = [x[13], Dual::constant(fuel[0]), Dual::constant(fuel[1])];
+    // The engine speed is a flight coordinate; the tanks and the tyres' deflections are held (`linear::differences`).
+    let mut stores = state.body.stores.map(Dual::constant);
+    stores[c172::ENGINE] = x[13];
     let out = grad::rates(veh, env, tick, dt, &lifted, &stores, &Command { inputs: u, discrete: state.discrete }, None);
     let a = (0..linear::N * linear::N).map(|k| out[k / linear::N].d[k % linear::N]).collect();
     let b = (0..linear::N * linear::M).map(|k| out[k / linear::M].d[linear::N + k % linear::M]).collect();
@@ -843,8 +849,8 @@ fn bench(scenario: &[&str]) -> u64 {
 
 #[test]
 fn the_f64_step_is_the_recorded_one() {
-    assert_eq!(format!("{:016x}", bench(&[])), "fd8881a3b12b042f");
-    assert_eq!(format!("{:016x}", bench(&WIND)), "6bf39f3266a69393");
+    assert_eq!(format!("{:016x}", bench(&[])), "a7cf2fe88887c4f4");
+    assert_eq!(format!("{:016x}", bench(&WIND)), "7d7e5f53250085c2");
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------

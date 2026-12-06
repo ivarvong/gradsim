@@ -316,12 +316,22 @@ impl Session {
     /// The tick comes with them (the position is inertial). Everything else (engine, systems, fuel, weather) stays
     /// this session's own, so this is a new flight from the old one's kinematics, not a continuation. The state may be from another build, terrain,
     /// scenario or start; it must be the same vehicle. On error the session is unchanged.
+    ///
+    /// The tyres start unstrained (their deflections zero), as at a spawn: the saved ones belong to another model
+    /// and are not read. Standing on level ground that is the settled state; on a slope or in a crosswind they take
+    /// up their load within a few hundredths of a second, with no stored energy to release.
     pub fn adopt_motion(&mut self, blob: &[u8]) -> Result<(), crate::fork::ForkError> {
         let words = crate::fork::from_bytes(blob)?;
         let (tick, motion) = crate::fork::motion_of(self.kind().code() as u64, &words)?;
         match &mut self.craft {
-            Craft::C172 { state, .. } => (state.body.tick, state.body.motion) = (tick, motion),
-            Craft::Sr71 { state, .. } => (state.body.tick, state.body.motion) = (tick, motion),
+            Craft::C172 { state, .. } => {
+                (state.body.tick, state.body.motion) = (tick, motion);
+                state.body.stores[crate::c172::DEFLECTION..].fill(0.0);
+            }
+            Craft::Sr71 { state, .. } => {
+                (state.body.tick, state.body.motion) = (tick, motion);
+                state.body.stores[crate::sr71::DEFLECTION..].fill(0.0);
+            }
         }
         Ok(())
     }

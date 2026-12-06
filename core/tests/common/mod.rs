@@ -31,6 +31,38 @@ pub fn kffa() -> (Earth, Anchor) {
     (env, anchor)
 }
 
+/// A plane of ground rising to the north at `grade` (rise over run), as a terrain tile around `at`.
+pub fn sloped_tile(at: (f64, f64), grade: f64) -> simcore::terrain::Tile {
+    let step = 0.01_f64;
+    let (south, west) = (at.0 - step / 2.0, at.1 - step / 2.0);
+    // Metres along the meridian for `step` degrees at this latitude (WGS-84).
+    let (a, e2) = (6_378_137.0_f64, 0.006_694_379_990_14_f64);
+    let s = at.0.to_radians().sin();
+    let north_m = a * (1.0 - e2) / (1.0 - e2 * s * s).powf(1.5) * step.to_radians();
+    let rise = grade * north_m;
+    let scale = 0.001;
+    let raw = (rise / scale).round() as u16;
+    let mut body = Vec::new();
+    body.extend_from_slice(b"SIMTILE1");
+    body.extend_from_slice(&2u32.to_le_bytes());
+    body.extend_from_slice(&2u32.to_le_bytes());
+    for x in [south, west, step, scale, 100.0] {
+        body.extend_from_slice(&x.to_le_bytes());
+    }
+    body.extend_from_slice(&2u32.to_le_bytes());
+    body.extend_from_slice(&2u32.to_le_bytes());
+    for _ in 0..4 {
+        body.extend_from_slice(&0.0f32.to_le_bytes());
+    }
+    // Row-major from the south-west corner: the south row low, the north row high.
+    for h in [0u16, 0, raw, raw] {
+        body.extend_from_slice(&h.to_le_bytes());
+    }
+    let print = body.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3));
+    body.extend_from_slice(&print.to_le_bytes());
+    simcore::terrain::Tile::parse(&body).expect("the slope tile parses")
+}
+
 /// The baked terrain tile around Westchester County Airport (run bake/bake.py to produce it).
 pub fn hpn_tile() -> simcore::terrain::Tile {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/world");

@@ -202,3 +202,77 @@ fn the_motion_of_a_state_from_another_build_can_be_adopted() {
     assert!(jet.adopt_motion(&blob[..64]).is_err());
     assert_eq!(jet.fingerprint(), held);
 }
+
+/// A parked Cessna on a 2 % slope in a crosswind, brakes set: its tyres are strained, and that strain is state.
+fn parked_on_a_slope() -> Session {
+    let at = Geodetic::parse(41.067, -73.7076).unwrap();
+    let scenario = Scenario::parse("wind surface 250 15\nengine stopped").unwrap();
+    let slope = common::sloped_tile((41.067, -73.7076), 0.02);
+    Session::c172(Terrain::Tile(slope), at, Angle::from_degrees(160.0), Spawn::Parked, &scenario, HZ, Provenance::Integrated).unwrap()
+}
+
+/// Format 3: the tyres' deflections are in the saved state. A Cessna standing on a slope with its tyres strained is
+/// saved, restored and released, and rolls away on the same bits; the blob is the format-2 length plus eight words.
+#[test]
+fn strained_tyres_are_saved_and_restored_to_the_bit() {
+    let law = |i: u64| {
+        // Brakes held for the first 40 holds, then released: the roll that follows depends on the stored strain.
+        let brake = if i < 40 { 1000 } else { 0 };
+        Controls::parse_legacy([0, 0, 0, 0, 0, brake]).unwrap().wire().to_vec()
+    };
+    let blob = forks_the_same("c172 parked on a 2 % slope", parked_on_a_slope(), parked_on_a_slope(), 30, 80, law);
+    let words = fork::from_bytes(&blob).unwrap();
+    assert_eq!(words[1], fork::VERSION);
+    assert_eq!(fork::VERSION, 3);
+    // The stores follow the head and the thirteen words of motion: engine, two tanks, then two words a gear leg.
+    let stores = &words[fork::HEAD + 13..fork::HEAD + 13 + simcore::c172::STORES];
+    let strain: Vec<f64> = stores[simcore::c172::DEFLECTION..].iter().map(|w| f64::from_bits(*w)).collect();
+    println!(
+        "saved tyre deflections (along, across; nose, left, right, skid), mm: {:?}",
+        strain.iter().map(|x| x * 1000.0).collect::<Vec<_>>()
+    );
+    assert!(strain[..6].iter().any(|x| x.abs() > 1.0e-4), "the standing tyres carry the slope and the wind: {strain:?}");
+    assert!(strain.iter().all(|x| x.is_finite() && x.abs() < 0.05));
+}
+
+/// A state of an older format, or another build's, gives its motion; the tyres then start unstrained and take up the
+/// load without a kick: adopted while standing on the slope with the brakes set, the aircraft stays where it is.
+#[test]
+fn an_adopted_standing_aircraft_settles_on_fresh_tyres() {
+    let brakes = Controls::parse_legacy([0, 0, 0, 0, 0, 1000]).unwrap();
+    let mut old = parked_on_a_slope();
+    old.set_build(0x1111_2222);
+    old.advance(&brakes, 20 * HZ as u64).unwrap();
+    let mut blob = old.save();
+    // As an older build would have written its head: format 2. (Its stores were laid out differently; they are not read.)
+    blob[8..16].copy_from_slice(&2u64.to_le_bytes());
+    let mut new = parked_on_a_slope();
+    new.set_build(0x3333_4444);
+    assert_eq!(new.restore(&blob), Err(ForkError::Version));
+    new.adopt_motion(&blob).unwrap();
+    let at = |s: &Session| {
+        let n = s.snapshot();
+        (n.north, n.east, n.heading.radians())
+    };
+    let start = at(&new);
+    let mut fastest = 0.0_f64;
+    for _ in 0..(10 * HZ as u64 / 4) {
+        new.advance(&brakes, 4).unwrap();
+        fastest = fastest.max(new.snapshot().ground_speed);
+    }
+    let end = at(&new);
+    let moved = (end.0 - start.0).hypot(end.1 - start.1);
+    println!(
+        "adopted standing on a 2 % slope: moved {:.3} mm in 10 s, fastest {:.2e} m/s, heading {:+.5} deg",
+        moved * 1000.0,
+        fastest,
+        (end.2 - start.2).to_degrees()
+    );
+    assert_eq!(new.snapshot().status, Status::Flying);
+    // The fresh tyres stretch by the strain the old ones held (under 2 mm) and stop there.
+    assert!(moved < 0.003 && fastest < 0.02, "moved {moved} m, fastest {fastest} m/s");
+    let mut later = new.clone();
+    later.advance(&brakes, 10 * HZ as u64).unwrap();
+    let rest = at(&later);
+    assert!((rest.0 - end.0).hypot(rest.1 - end.1) < 1.0e-6, "and then it stands");
+}

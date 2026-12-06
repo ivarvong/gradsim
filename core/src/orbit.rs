@@ -93,7 +93,10 @@ impl Burn {
 }
 
 /// The tug: one engine, one propellant tank. Thrust is along the commanded inertial direction,
-/// expressed in the body frame. Propellant flows at thrust / exhaust velocity and stops at empty.
+/// expressed in the body frame. Propellant flows at thrust / exhaust velocity. The force model does not
+/// look at the tank: a rate held over a whole step would drain it below empty (0.22 kg below, seen in the
+/// page on 6 December 2026). `advance` owns depletion and cuts the burn inside the tick at the instant
+/// the tank empties, so the mass never goes below `DRY_KG`.
 pub struct Craft;
 
 impl Forces for Craft {
@@ -104,8 +107,9 @@ impl Forces for Craft {
         MassProps { mass: m, inertia: Inertia::Principal(v(0.4 * m, 0.4 * m, 0.4 * m)) }
     }
     fn load<E: Env>(&self, _: Time, motion: &Motion, stores: &[f64; 1], burn: &Burn, _: &E) -> Load<[f64; 1]> {
+        let _ = stores;
         let dir = thrust_direction(motion, burn.axis);
-        let thrust = if stores[0] > 0.0 { dir.map_or(0.0, |_| burn.thrust_n) } else { 0.0 };
+        let thrust = dir.map_or(0.0, |_| burn.thrust_n);
         let force = dir.unwrap_or(V::ZERO) * thrust;
         Load { wrench: Wrench { force, moment: V::ZERO }, flow: [-thrust / EXHAUST_VELOCITY] }
     }
@@ -195,6 +199,50 @@ pub fn parse_burn(thrust_n: f64, axis: u32) -> Result<Burn, OrbitError> {
     Ok(Burn { thrust_n, axis })
 }
 
+/// One tick of the tug in `env` holding `burn`, with the burn cut at the instant the tank empties.
+///
+/// The propellant flow is constant while the engine burns, so the time to empty is exact:
+/// `propellant * EXHAUST_VELOCITY / thrust`. A tick that has more propellant than it needs is one kernel
+/// step, as before (same bits). A tick that would run dry is two kernel steps: the burn to the instant of
+/// depletion, then a coast for the rest of the tick. The tank is then exactly empty, and stays so.
+/// Nothing here iterates or depends on the history: the same state and burn give the same bits.
+pub fn advance<E: Env>(env: &E, body: &RigidBody<[f64; 1]>, burn: &Burn, dt: Dt) -> Result<RigidBody<[f64; 1]>, StepError> {
+    let h = dt.seconds();
+    let propellant = body.stores[0];
+    let rate = burn.thrust_n / EXHAUST_VELOCITY;
+    let burning = rate > 0.0 && thrust_direction(&body.motion, burn.axis).is_some();
+    if !burning {
+        return step(&Craft, env, body, &Burn::COAST, dt);
+    }
+    if propellant >= rate * h {
+        let next = step(&Craft, env, body, burn, dt)?;
+        // Rounding in the last full tick may leave the tank a few ulps below zero; empty is empty.
+        return Ok(settle(next));
+    }
+    if propellant <= 0.0 {
+        return step(&Craft, env, body, &Burn::COAST, dt);
+    }
+    let until = propellant / rate;
+    let (Ok(first), Ok(rest)) = (Dt::parse(until), Dt::parse(h - until)) else {
+        // The burn fills the tick to rounding, or lasts no time at all.
+        let whole = if until >= h { *burn } else { Burn::COAST };
+        return step(&Craft, env, body, &whole, dt).map(settle);
+    };
+    let burnt = step(&Craft, env, body, burn, first)?;
+    let empty = RigidBody { stores: [0.0], mass: Craft.mass(&[0.0]), ..burnt };
+    let coasted = step(&Craft, env, &empty, &Burn::COAST, rest)?;
+    Ok(RigidBody { tick: body.tick.next(), ..coasted })
+}
+
+/// A tank within rounding of empty is empty.
+fn settle(body: RigidBody<[f64; 1]>) -> RigidBody<[f64; 1]> {
+    if body.stores[0] < 0.0 {
+        RigidBody { stores: [0.0], mass: Craft.mass(&[0.0]), ..body }
+    } else {
+        body
+    }
+}
+
 /// Advance `ticks` steps holding `burn`. The step size stays `DT_SECONDS`.
 pub fn step_n(sandbox: &Sandbox, burn: Burn, ticks: u64) -> Result<Sandbox, OrbitError> {
     if ticks > 1_000_000 {
@@ -202,7 +250,7 @@ pub fn step_n(sandbox: &Sandbox, burn: Burn, ticks: u64) -> Result<Sandbox, Orbi
     }
     let mut body = sandbox.body;
     for _ in 0..ticks {
-        body = match step(&Craft, &PointMass, &body, &burn, sandbox.dt) {
+        body = match advance(&PointMass, &body, &burn, sandbox.dt) {
             Ok(next) => next,
             Err(StepError::Diverged { tick }) => return Err(OrbitError::Diverged { tick: tick.0 }),
         };
