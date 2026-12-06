@@ -1,0 +1,339 @@
+// The flight page's controls, flown under node (test/support/page.mjs): the real page module, core and world behind
+// a stub of the browser. Keys are events on the window, as a script or a keyboard sends them. One flight, in order.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { KEYS, heldValues, helpGroups } from "../web/keys.js";
+import { TRIM, SETTING_KEYS, shape, MOUSE } from "../web/fly.js";
+import { supported, boot, frames, fly, idle, keyDown, keyUp, press, hold, $, drawn, stored, pads, standardPad, windowEvent, documentEvent } from "./support/page.mjs";
+
+const page = readFileSync(new URL("../web/flight-page.js", import.meta.url), "utf8");
+const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+const KT = 0.514444, DEG = Math.PI / 180;
+const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} is not within ${tol} of ${b}`);
+
+test("the page has an action for every key that acts, and reads every held name", () => {
+  const at = page.indexOf("const KEY_ACTIONS = {");
+  assert.ok(at > 0, "flight-page.js has no KEY_ACTIONS table");
+  const block = page.slice(at, page.indexOf("\n};", at));
+  for (const act of new Set(KEYS.filter((r) => r.act).map((r) => r.act))) assert.ok(new RegExp(`\\n  ${act}[:(]`).test(block), `no action "${act}" in the page`);
+  for (const name of Object.keys(heldValues([]))) assert.ok(new RegExp(`\\bheld\\.${name}\\b`).test(page), `the page never reads held.${name}`);
+  assert.ok(!/isTrusted/.test(page), "synthetic key events must drive the page as real ones do");
+  assert.ok(!/stick\.js/.test(page), "the old reader is gone");
+});
+
+test("every element the page asks for by id is in index.html", () => {
+  const made = new Set(["sr71sw", "coreNote"]);           // created by the page itself
+  const ids = new Set();
+  for (const m of page.matchAll(/(?:\$|tap|press|sheetOpen)\("([A-Za-z][\w-]*)"/g)) ids.add(m[1]);
+  for (const m of page.matchAll(/getElementById\("([\w-]+)"\)/g)) ids.add(m[1]);
+  assert.ok(ids.size > 60, "the scan found the page's ids");
+  for (const id of ids) if (!made.has(id)) assert.ok(html.includes(`id="${id}"`), `index.html has no #${id}`);
+  for (const phrase of ["Put me on final", "Put me on the runway", "Pause", "Reset flight", "All keys"]) assert.ok(html.includes(phrase), `the menu lacks "${phrase}"`);
+  const menu = html.slice(html.indexOf('id="bindings"'), html.indexOf('id="bindings"') + 1200);
+  for (const phrase of ["left stick", "right stick", "rudder", "d-pad", "trim", "throttle", "a tap is a small input"]) assert.ok(menu.includes(phrase), `the menu's controls text lacks "${phrase}"`);
+  assert.ok(!html.includes("to the stop"), "the arrows no longer drive the stick to the stop");
+});
+
+const skip = supported ? false : "this node cannot replace a module (module.registerHooks)";
+const sim = supported ? await boot("?mode=flight") : null;
+const controls = () => sim.controls();
+const get = (name) => sim.core.get(name);
+/** Fly until `done()` or for `seconds`; `each` runs before every frame (a pilot's hands). */
+function until(done, seconds, each = () => {}) { for (let i = 0; i < seconds * 60 && !done(); i++) { each(); frames(1); } return done(); }
+const want = (() => { const down = new Set(); return (code, on) => { if (on && !down.has(code)) { down.add(code); keyDown(code); } else if (!on && down.has(code)) { down.delete(code); keyUp(code); } }; })();
+/** Keep the wings level with the arrow keys, as the take-off of test/pilot.test.mjs does. */
+const wingsLevel = () => { const roll = get("roll"); want("ArrowLeft", roll > 1 * DEG); want("ArrowRight", roll < -1 * DEG); };
+
+test("it opens on the runway with the flight waiting under a briefing that says how to fly with the keys", { skip }, () => {
+  assert.equal(sim.paused(), true, "the flight waits while the briefing is read");
+  assert.equal($("briefTitle").textContent.startsWith("Runway 16"), true);
+  const brief = $("briefLines").text;
+  for (const phrase of ["Hold W", "Arrows: yoke (down is pull)", "55 kt", "[ and ]", "B: brakes", "?: all keys", "Space or Enter"]) assert.ok(brief.includes(phrase), `the briefing lacks "${phrase}"`);
+  const c = controls();
+  assert.equal(c.device, "keyboard");
+  assert.deepEqual(c.assist, { on: true, rudder: 0, line: false }, "no rudder axis: the auto-rudder is on");
+  assert.equal(c.parkingBrake, false, "the parking brake starts off");
+  assert.deepEqual(c.flown, { pitch: 0, roll: 0, rudder: 0, trim: 0, throttle: 0, brakeLeft: 0, brakeRight: 0, flaps: 0 });
+});
+
+test("? and F1 open the list of every key without pausing; Escape or the same key closes it", { skip }, () => {
+  assert.ok(press("Space").defaultPrevented, "Space is the page's");
+  assert.equal(sim.paused(), false, "Space starts the flight");
+  assert.equal($("brief").classList.contains("open"), false);
+  frames(2);
+  press("Slash", { shiftKey: true });
+  assert.equal($("help").classList.contains("open"), true);
+  assert.equal(sim.paused(), false, "the help does not pause");
+  const text = $("helpBody").text;
+  for (const g of helpGroups("c172")) { assert.ok(text.includes(g.group)); for (const r of g.rows) assert.ok(text.includes(r.keys) && text.includes(r.does), `the sheet lacks ${r.keys}`); }
+  assert.deepEqual(sim.keys(), helpGroups("c172"));
+  press("Escape");
+  assert.equal($("help").classList.contains("open"), false);
+  assert.ok(press("F1").defaultPrevented, "F1 does not open the browser's help");
+  assert.equal($("help").classList.contains("open"), true);
+  press("F1");
+  assert.equal($("help").classList.contains("open"), false);
+  assert.equal(frames(3), 3, "and the flight is still running");
+});
+
+test("a controller with a rudder axis turns the auto-rudder off by default, flies, and its Start button pauses and resumes", { skip }, async () => {
+  pads.push(standardPad({ axes: [0, 1, 0, 0] }));
+  windowEvent("gamepadconnected", { gamepad: pads[0] });
+  fly(0.1);
+  let c = controls();
+  assert.equal(c.device, "gamepad");
+  assert.equal(c.flown.pitch, 1, "the left stick pulled back is a pull");
+  assert.equal(c.assist.on, false, "a rudder axis: the pedals are the pilot's unless they say otherwise");
+  pads[0] = standardPad({ axes: [0, 0, 1, 0] });
+  fly(0.1);
+  assert.equal(controls().flown.rudder, 1, "the right stick is the rudder");
+  pads[0] = standardPad({ down: [9] });
+  frames(2);
+  assert.equal(sim.paused(), true, "Start pauses");
+  pads[0] = standardPad();
+  await idle(250);
+  pads[0] = standardPad({ down: [9] });
+  await idle(250);
+  assert.equal(sim.paused(), false, "and Start resumes a paused flight, which draws no frames");
+  pads[0] = standardPad({ down: [1] });
+  frames(2);
+  assert.equal(controls().parkingBrake, true, "B on the pad is the parking brake");
+  pads[0] = standardPad();
+  frames(2);
+  pads[0] = standardPad({ down: [1] });
+  frames(2);
+  assert.equal(controls().parkingBrake, false);
+  pads.length = 0;
+  windowEvent("gamepaddisconnected", {});
+  fly(0.1);
+  c = controls();
+  assert.equal(c.device, "keyboard");
+  assert.equal(c.assist.on, true, "the controller gone, the default is on again");
+  assert.equal(stored.has(SETTING_KEYS.assist), false, "a default is not a stored choice");
+});
+
+test("keys only: full power, the auto-rudder holds the heading down the runway, a pull at 55 kt and it flies", { skip }, () => {
+  press("KeyR");
+  const heading = get("heading"), north = get("north"), east = get("east");
+  drawn.length = 0;
+  hold("KeyW", 2);
+  assert.equal(sim.input.throttle, 1, "two seconds of W is full power");
+  let across = 0, lines = 0, n = 0, rudder = 0;
+  assert.ok(until(() => get("indicated_airspeed") > 55 * KT, 40, () => {
+    const c = controls();
+    across = Math.max(across, Math.abs((get("east") - east) * Math.cos(heading) - (get("north") - north) * Math.sin(heading)));
+    if (get("ground_speed") > 2) { n++; if (c.assist.line) lines++; rudder = Math.max(rudder, c.flown.rudder); }
+  }), "it reaches 55 kt");
+  assert.equal(lines, n, "the runway's centreline was found on every frame of the roll");
+  assert.ok(across < 2, `the roll stayed within two metres of the line it started on (${across.toFixed(2)} m)`);
+  assert.ok(rudder > 0.2, "with right rudder, which the propeller asks for");
+  assert.deepEqual(controls().yoke, { pitch: 0, roll: 0, rudder: 0 }, "the pilot never touched a yoke key or a pedal");
+  assert.ok(drawn.includes("AUTO RUDDER ON"), "the start of the flight says the auto-rudder is on");
+  assert.ok(drawn.includes("AUTO RUDDER"), "and the indicator keeps saying so");
+  // Rotate: hold the down arrow until the nose is up. A held key is not the stop at once.
+  keyDown("ArrowDown");
+  frames(6);
+  const tap = controls().yoke.pitch;
+  assert.ok(tap > 0.01 && tap < 0.08, `a tenth of a second of pull is ${tap.toFixed(3)} of the throw`);
+  assert.ok(until(() => get("pitch") > 7.5 * DEG && get("agl") > 1, 8, wingsLevel), "it rotates and lifts off");
+  keyUp("ArrowDown");
+  until(() => false, 3, () => { wingsLevel(); want("ArrowDown", get("pitch") < 6 * DEG); });
+  want("ArrowDown", false); want("ArrowLeft", false); want("ArrowRight", false);
+  assert.equal(get("contacts"), 0);
+  assert.equal(get("status"), 0, "still flying");
+  assert.ok(get("agl") > 3, `airborne, ${get("agl").toFixed(1)} m up`);
+  const c = controls();
+  assert.equal(c.assist.line, false, "no centreline in the air");
+  assert.ok(Math.abs(get("specific_force_y") / 9.80665) < 0.05, "the ball is near the middle");
+  assert.equal(c.stall, false);
+});
+
+test("trim: a tap of ] is one small step nose up, holding it runs the wheel, and the position is drawn", { skip }, () => {
+  const t0 = sim.input.trim;
+  press("BracketRight");
+  near(sim.input.trim - t0, TRIM.tap, 1e-12, "a tap between two frames");
+  fly(0.2);
+  near(sim.input.trim - t0, TRIM.tap, 1e-12, "and nothing more after it");
+  hold("BracketRight", 1.3);
+  near(sim.input.trim - t0, 2 * TRIM.tap + TRIM.rate * (1.3 - TRIM.delay), 0.004, "held for 1.3 s");
+  const t1 = sim.input.trim;
+  press("BracketLeft");
+  near(sim.input.trim - t1, -TRIM.tap, 1e-12, "[ is nose down");
+  frames(1);
+  near(controls().flown.trim, sim.input.trim, 0.001, "what is flown is the wheel's position");
+  // The rocker on a touch screen does the same.
+  const t2 = sim.input.trim;
+  $("trimDn").fire("pointerdown"); fly(1.3); $("trimDn").fire("pointerup");
+  near(sim.input.trim - t2, -(TRIM.tap + TRIM.rate * (1.3 - TRIM.delay)), 0.004, "the rocker held");
+});
+
+test("flaps, brakes and the parking brake, and what the screen says of them", { skip }, () => {
+  press("KeyG"); frames(1);
+  assert.equal(controls().flown.flaps, 10, "G: one notch");
+  press("KeyY"); frames(1);
+  assert.equal(controls().flown.flaps, 0, "Y: up again");
+  keyDown("Comma"); frames(1);
+  assert.deepEqual([controls().flown.brakeLeft, controls().flown.brakeRight], [1, 0], "comma is the left brake");
+  keyUp("Comma"); keyDown("Period"); frames(1);
+  assert.deepEqual([controls().flown.brakeLeft, controls().flown.brakeRight], [0, 1], "full stop is the right brake");
+  keyUp("Period"); drawn.length = 0; keyDown("KeyB"); frames(1);
+  assert.deepEqual([controls().flown.brakeLeft, controls().flown.brakeRight], [1, 1], "B is both");
+  assert.ok(drawn.includes("BRAKES"));
+  keyUp("KeyB"); frames(1);
+  assert.deepEqual([controls().flown.brakeLeft, controls().flown.brakeRight], [0, 0], "and only while held");
+  drawn.length = 0;
+  press("KeyB", { shiftKey: true }); frames(2);
+  assert.equal(controls().parkingBrake, true, "Shift+B sets the parking brake");
+  assert.deepEqual([controls().flown.brakeLeft, controls().flown.brakeRight], [1, 1], "which holds both brakes with no key down");
+  assert.ok(drawn.includes("PARK BRAKE"));
+  assert.equal($("brake").textContent, "PARK");
+  assert.ok(sim.annunciations().includes("park"));
+  press("KeyB", { shiftKey: true }); frames(2);
+  assert.equal(controls().parkingBrake, false);
+  assert.deepEqual([controls().flown.brakeLeft, controls().flown.brakeRight], [0, 0]);
+  $("parkBtn").fire("click"); frames(1);
+  assert.equal(controls().parkingBrake, true, "the menu's button does the same");
+  $("brake").fire("pointerdown"); $("brake").fire("pointerup"); frames(1);
+  assert.equal(controls().parkingBrake, false, "pressing the brake lets the parking brake off");
+});
+
+test("the keys that collided: X is the mixture only, comma and full stop the brakes only, the radio has its own", { skip }, () => {
+  const radio = sim.radio.state, before = { ...radio };
+  hold("KeyX", 0.5); hold("Comma", 0.1); hold("Period", 0.1);
+  assert.deepEqual({ ...radio }, before, "none of them turned a radio knob");
+  press("Backquote");
+  assert.equal(radio.station, before.station + 1, "` is the next station");
+  press("Backquote", { shiftKey: true });
+  assert.equal(radio.station, before.station);
+  press("Quote"); press("Quote", { repeat: true });
+  assert.equal(radio.obs, (before.obs + 2) % 360, "' turns the OBS up, and repeats while held");
+  press("Semicolon", { shiftKey: true });
+  assert.equal(radio.obs, (before.obs + 2 - 10 + 360) % 360, "Shift+; is ten degrees down");
+  press("KeyV"); assert.equal(radio.mode, (before.mode + 1) % 3); press("KeyV", { shiftKey: true });
+  hold("KeyZ", 1);
+  // The browser's own shortcuts are not the aircraft's: Ctrl+R must not reset the flight.
+  const tick = get("tick");
+  assert.equal(press("KeyR", { ctrlKey: true }).defaultPrevented, false);
+  frames(1);
+  assert.ok(get("tick") > tick, "the flight went on");
+  // A key that repeats does not toggle a switch back and forth.
+  press("KeyH"); press("KeyH", { repeat: true }); frames(1);
+  assert.ok(sim.annunciations().includes("heat"), "carburettor heat on, once");
+  press("KeyH");
+});
+
+test("the auto-rudder: \\ switches it and the choice is kept on this device; sim.assist is for this load only", { skip }, () => {
+  assert.equal(controls().assist.on, true);
+  drawn.length = 0;
+  press("Backslash"); frames(2);
+  assert.equal(controls().assist.on, false);
+  assert.equal(stored.get(SETTING_KEYS.assist), "off");
+  assert.ok(drawn.includes("AUTO RUDDER OFF"));
+  assert.equal(controls().assist.rudder, 0);
+  near(controls().flown.rudder, 0, 0.001, "the pedals are the pilot's, who is not on them");
+  hold("KeyD", 0.5);
+  press("Backslash"); frames(2);
+  assert.equal(stored.get(SETTING_KEYS.assist), "on");
+  assert.deepEqual(Object.keys(sim.assist(false)), ["on", "rudder", "line"]);
+  assert.equal(controls().assist.on, false);
+  assert.equal(stored.get(SETTING_KEYS.assist), "on", "sim.assist stores nothing");
+  assert.equal(sim.assist(true).on, true);
+  $("assistBtn").fire("click");
+  assert.equal(controls().assist.on, false, "the menu's button switches it too");
+  assert.equal($("assistBtn").textContent, "Auto-rudder off");
+  $("assistBtn").fire("click");
+  // The pilot's feet take the pedals from it while they are on them.
+  keyDown("KeyA"); fly(1);
+  const feet = controls();
+  assert.ok(feet.yoke.rudder < -0.15, `A is left rudder (${feet.yoke.rudder.toFixed(2)})`);
+  near(feet.flown.rudder, feet.yoke.rudder, 0.001, "flown as given");
+  keyUp("KeyA");
+});
+
+test("the mouse: a drag flies with a dead centre, and Backspace gives the mouse to the yoke until it is turned off", { skip }, () => {
+  fly(1);
+  const down = { pointerId: 7, clientX: 400, clientY: 600, button: 0, pointerType: "mouse" };
+  $("c").fire("pointerdown", down);
+  $("c").fire("pointermove", { ...down, clientX: 400 + MOUSE.radius, clientY: 603 });
+  frames(1);
+  assert.deepEqual([controls().flown.roll, controls().flown.pitch], [1, 0], "a full drag right; three pixels down is inside the dead centre");
+  $("c").fire("pointerup", down); frames(1);
+  assert.equal(controls().flown.roll, 0, "released, the drag is over");
+  press("Backspace");
+  assert.deepEqual(controls().mouseYoke, { on: true, locked: true });
+  assert.equal(controls().device, "mouse");
+  assert.equal(stored.get(SETTING_KEYS.mouseYoke), "on");
+  documentEvent("mousemove", { movementX: MOUSE.lockRadius / 2, movementY: 2 * MOUSE.lockRadius }); frames(1);
+  near(controls().flown.roll, shape(0.5, MOUSE.dead), 0.001, "half the travel to the right");
+  assert.equal(controls().flown.pitch, 1, "back to the stop is a full pull");
+  frames(30);
+  near(controls().flown.roll, shape(0.5, MOUSE.dead), 0.001, "it stays where it is put");
+  $("c").fire("pointerdown", down); frames(1);
+  assert.deepEqual([controls().flown.roll, controls().flown.pitch], [0, 0], "a click centres it");
+  document.exitPointerLock();
+  assert.deepEqual(controls().mouseYoke, { on: true, locked: false }, "Escape lets the mouse go; the setting stays");
+  $("c").fire("pointerdown", down);
+  assert.equal(controls().mouseYoke.locked, true, "and a click on the view takes it again");
+  press("Backspace");
+  assert.deepEqual(controls().mouseYoke, { on: false, locked: false });
+  assert.equal(stored.get(SETTING_KEYS.mouseYoke), "off");
+  assert.equal(controls().device, "keyboard");
+});
+
+test("the flight replays bit for bit: the auto-rudder and the yoke are input, and a replay runs neither", { skip }, () => {
+  assert.equal(get("status"), 0, "the flight is still good");
+  const log = sim.log();
+  assert.ok(log.split("\n").length > 100, "a log with the flight's inputs");
+  sim.replay();
+  assert.equal(sim.mode(), "replay");
+  assert.ok(until(() => sim.mode() === "stopped", 120), "the replay ends");
+  assert.ok(sim.message().startsWith("Replay matched bit-for-bit"), sim.message());
+});
+
+test("put me on final, put me on the runway, pause and reset: keys and the menu's buttons", { skip }, () => {
+  press("KeyF"); frames(2);
+  assert.equal(sim.mode(), "live");
+  assert.ok(get("contacts") === 0 && get("agl") > 30, "F: on final");
+  assert.ok(sim.message().includes("On final for runway 16"), sim.message());
+  assert.equal(controls().flown.throttle, 0.25, "with approach power set");
+  $("toRunway").fire("click"); frames(2);
+  assert.ok(get("contacts") > 0, "the menu's button: on the runway");
+  assert.ok(sim.message().includes("Runway 16"));
+  $("toFinal").fire("click"); frames(2);
+  assert.equal(get("contacts"), 0, "the menu's button: on final");
+  fly(1);
+  const tick = get("tick");
+  press("KeyR"); frames(1);
+  assert.ok(get("tick") < tick && get("contacts") === 0, "R starts the same flight again");
+  $("pauseBtn").fire("click");
+  assert.equal(sim.paused(), true);
+  assert.equal($("pauseBtn").textContent, "Resume");
+  press("Space");
+  assert.equal(sim.paused(), false);
+});
+
+test("the menu's Controls section shows the state and holds the controllers' binding screen", { skip }, async () => {
+  press("KeyM");
+  assert.equal($("menu").classList.contains("open"), true);
+  assert.equal($("assistBtn").textContent, "Auto-rudder on");
+  assert.equal($("parkBtn").textContent, "Parking brake off");
+  assert.equal($("mouseBtn").textContent, "Mouse yoke off");
+  assert.ok($("padScreen").text.includes("No controller connected"));
+  pads.push(standardPad({ down: [1] }));
+  windowEvent("gamepadconnected", { gamepad: pads[0] });
+  const screen = $("padScreen").text;
+  for (const phrase of ["Standard Pad", "Pitch", "Auto-rudder on/off", "Parking brake", "Button 1 (B)"]) assert.ok(screen.includes(phrase), `the binding screen lacks "${phrase}"`);
+  await idle(120);
+  frames(2);
+  assert.equal(controls().parkingBrake, false, "a button pressed while the menu is open is for the binding screen, not the aircraft");
+  pads[0] = standardPad();
+  frames(2);
+  press("Escape");
+  assert.equal($("menu").classList.contains("open"), false);
+  pads[0] = standardPad({ down: [1] });
+  frames(2);
+  assert.equal(controls().parkingBrake, true, "with the menu closed it is the parking brake again");
+  pads.length = 0;
+  windowEvent("gamepaddisconnected", {});
+});

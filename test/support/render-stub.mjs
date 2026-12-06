@@ -1,0 +1,18 @@
+// Stands in for web/render.js when the flight page is run under node (test/support/page.mjs): the real camera
+// maths, and a renderer that draws nothing. Only flight-page.js is given this; every other module gets the real one.
+import { localFrame } from "../../web/world.js";
+export { cameraFromSnapshot, newCamera } from "../../web/render.js";
+
+/** What the page asked the renderer to draw: the number of frames, and the last frame's vehicle. */
+export const seen = { draws: 0, vehicle: null };
+
+export function createRenderer(canvas, world, anchor) {
+  const layers = [{ id: "markings", label: "Markings", on: true, source: "stub" }];
+  return {
+    frame: localFrame(anchor.lat, anchor.lon, anchor.elevation),
+    draw(...args) { seen.draws++; seen.vehicle = args[args.length - 1]; },
+    layers: () => layers, setLayer(id, on) { const l = layers.find((x) => x.id === id); if (l) l.on = on; },
+    tier: () => "high", setTier() {}, setReport() {}, jumped() {}, settled: () => true, unsettled: () => [], sceneSize: () => ({}),
+    counters: () => ({ tiles: 0, cells: 0 }), timing: () => ({}), inspect: () => ({}), debug() {}, wet: () => 0, snap() {}, pump() {},
+  };
+}

@@ -70,7 +70,7 @@ const BUTTON_NAMES = NAMES.filter((n) => CONTROLS[n].kind === "button");
  *   out = (1 - c) u + c u^3
  * which is the usual "expo" of RC transmitters and simulators: slope 1 - c at the centre for fine
  * control near trim, and the full throw still at the stop. It is monotonic for every c in 0..1
- * (slope 1 - c + 3 c u^2 >= 0). The touch stick's curve in stick.js is this with c = 0.55.
+ * (slope 1 - c + 3 c u^2 >= 0). The touch stick's curve (fly.js shape) is this with c = 0.55.
  *
  * "half": a lever or a trigger that rests at one end: -1..1 becomes 0..1 first, the dead zone is
  * at the bottom (so a brake that does not quite return is still off), and the same curve follows.
@@ -166,7 +166,7 @@ export function readControl(pad, name, binding) {
 // ---- Defaults -------------------------------------------------------------------------------
 
 // Tuning. None of these comes from a source; each is CHOSEN, and each is on a slider.
-/** A thumbstick: the dead zone and the curve the old reader used (0.12, and stick.js's 0.55 cubic share). Short throw, poor centring. */
+/** A thumbstick: the dead zone and the curve the old reader used (0.12, and the 0.55 cubic share of fly.js shape). Short throw, poor centring. */
 const THUMB = { deadzone: 0.12, curve: 0.55 };
 /** A hand-held stick or a yoke: long throw and better centring, so less of both. */
 const STICK = { deadzone: 0.05, curve: 0.25 };
@@ -237,7 +237,7 @@ export function padKind(pad) {
  *   7+     by HID usage                    0 / 1       5 (Rz)        6 if the id is a   axis 9, if there
  *                                                                    slider stick, or 2
  *
- * The "otherwise" rows are what the old reader in stick.js did for every device (throttle on axis
+ * The "otherwise" rows are what the reader before this one did for every device (throttle on axis
  * 2 read as (axis + 1) / 2, rudder on axis 5 when there are more than five axes), kept as the
  * fallback. The throttle is NOT inverted by default, as before; many levers read -1 at full
  * forward, and Invert on the binding screen is for them. Trigger (button 0) is the brakes and
