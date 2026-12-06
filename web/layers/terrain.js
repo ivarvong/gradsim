@@ -27,6 +27,7 @@ export const FADE = [2500, 3500];
 import { IMAGERY_GLSL, IMAGERY_ALBEDO } from "../gfx/imagery.js";
 import { SURFACE_LIGHT_GLSL } from "../gfx/surface.js";
 import { createFineTerrain } from "./terrain-fine.js";
+import { createGrass } from "./grass.js";
 
 /**
  * The photograph as albedo (see the README's Rendering section): gfx/imagery.js IMAGERY_ALBEDO.
@@ -226,6 +227,10 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
       vec3 hue = mix(straw, green, smoothstep(0.38, 0.62, 0.35 * b3 + 0.35 * patchy3 + 0.3 * patchy));
       vec3 grassDetail = max(turf, 0.3) * mix(hue, vec3(0.74, 0.9, 0.78), weed * 0.6);
       a *= mix(vec3(1.0), grassDetail, grassy);
+      // Under the blades drawn near the eye (layers/grass.js) the ground is thatch and soil in the sward's shade
+      // (CHOSEN 30 % darker within a few metres, easing out with the blades' own density).
+      float dEye = distance(p, eyeT.xyz);
+      a *= 1.0 - 0.3 * grassy * min(1.0, 20.0 / (dEye * dEye)) ;
     }
     if (near > 0.0) {
       float fine = DETAIL(3.1, 0.0).r - 0.5, finer = DETAIL(0.83, 0.0).g - 0.5;
@@ -390,10 +395,13 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
   const heightTex = texture2d(gl, tile.cols, tile.rows, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST, heights);
   // The fine terrain (USGS 3DEP 1 m, bake/terrain_fine.py) in a CDLOD quadtree over its region, once it has arrived.
   const fineTerrain = fineRegion ? createFineTerrain({ gl, frame, tile, manifest, base, caps, heightTex, wheel, groundGlsl: GROUND_GLSL, fs: { COMMON_GLSL, SURFACE_LIGHT_GLSL } }) : null;
+  // Blades of grass near the eye (layers/grass.js), on the ground these passes draw.
+  const grass = createGrass({ gl, frame, tile, win: meshWindow(tile, detail), wheel, fineTerrain, field: airport?.field ?? null });
   const shadowTex = texture2d(gl, tile.cols, tile.rows, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
   const shadowFb = target(gl, shadowTex);
   const shadowProg = program(gl, FULLSCREEN_VS, SHADOW_FS);
   const metres = [tile.step * 111320 * Math.cos((tile.south + tile.step * tile.rows / 2) * Math.PI / 180), tile.step * 110950];
+  let grassOn = true;
   let lastSun = null, lastMoon = null, shadowPasses = 0, band = SHADOW_BANDS;
   const moved = (a, b, deg) => !a || a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < Math.cos(deg * Math.PI / 180);
   return {
@@ -478,8 +486,11 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
       if (fineOn) fineTerrain.draw(f, bindGround);
       // The cells the wheels can reach, on the physics surface (layers/airport.js).
       if (airport) airport.draw(f, bindGround);
+      if (grassOn) grass.draw(f, bindGround);
     },
-    inspect() { return { drawCalls: 2 + (airport ? airport.partCount ?? 1 : 0), vertices: coarse.vertices + fine.vertices + (airport ? airport.mesh.vertices.length / 5 : 0), triangles: (coarse.count + fine.count + (airport ? airport.mesh.indices.length : 0)) / 3, airportGround: airport?.inspect(), fineTerrain: fineTerrain?.inspect(), landCover: !!(usable && cover?.on), shadowPasses }; },
+    /** For checks and A/B timing: sim.debug("terrain", "grass-off" | "grass-on"). */
+    debug(what) { if (what === "grass-off") grassOn = false; if (what === "grass-on") grassOn = true; return { grass: grassOn }; },
+    inspect() { return { drawCalls: 2 + (airport ? airport.partCount ?? 1 : 0), vertices: coarse.vertices + fine.vertices + (airport ? airport.mesh.vertices.length / 5 : 0), triangles: (coarse.count + fine.count + (airport ? airport.mesh.indices.length : 0)) / 3, airportGround: airport?.inspect(), fineTerrain: fineTerrain?.inspect(), grass: grass.inspect(), landCover: !!(usable && cover?.on), shadowPasses }; },
   };
 }
 
