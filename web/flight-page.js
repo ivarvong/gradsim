@@ -27,7 +27,7 @@ import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf, ASS
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
-  dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, drawControls } from "./fly.js";
+  dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot } from "./fly.js";
 import { facesClear } from "./aircraft/c172-cabin.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
@@ -54,8 +54,11 @@ const canvas = document.getElementById("c");
 let ctx = null;
 const $ = (id) => document.getElementById(id);
 const showMsg = (t) => { $("msg").textContent = t; $("msg").style.display = t ? "block" : "none"; };
-/** A message that goes by itself after `ms`, unless something else has been said since. */
-const flash = (t, ms = 4000) => { showMsg(t); setTimeout(() => { if ($("msg").textContent === t) showMsg(""); }, ms); };
+// What the page tells the pilot in passing (a hint for the start, a controller plugged in, a lever moved by a key) is
+// an annunciation: one short line on the mode row at the top edge, gone in a few seconds. Never a box over the view.
+const said = [];
+let saidSeq = 0;
+function say(text, level = "info") { said.push({ key: "say:" + (++saidSeq), text, level, until: performance.now() + 7000 }); ensureFrame(); }
 // Settings kept on this device and never in a link (fly.js SETTING_KEYS, gamepad.js STORAGE_KEY). A browser may refuse storage.
 const store = (() => { try { return window.localStorage; } catch { return null; } })();
 // Controllers (gamepad.js): every connected device is read each frame through its bindings, which are loaded when a
@@ -65,7 +68,7 @@ let padBindings = {}, padPrev = null, padNow = null, padAt = 0, bindScreen = nul
 function refreshPads() { padBindings = bindingsFor(store, getPads()); bindScreen?.refresh(); armPausePoll(); }
 addEventListener("gamepadconnected", (e) => {
   refreshPads();
-  flash((e.gamepad.mapping === "standard" ? "Gamepad" : "Controller") + " connected. Its bindings are in the menu.");
+  say((e.gamepad.mapping === "standard" ? "GAMEPAD" : "CONTROLLER") + " CONNECTED: BINDINGS IN THE MENU");
 });
 addEventListener("gamepaddisconnected", () => refreshPads());
 /** One sample of the controllers (gamepad.js readPads); a button's press does what its key does. Not while the menu is open: a press there is for the binding screen. */
@@ -120,8 +123,8 @@ function paintControls() {
 // view takes it again. Backspace or the menu turns the setting off.
 function setMouseWant(on) { mouse.want = on; saveChoice(store, SETTING_KEYS.mouseYoke, on); paintControls(); }
 function lockMouse() {
-  try { const asked = canvas.requestPointerLock?.(); asked?.catch?.(() => flash("Click the view to give the mouse to the yoke.")); }
-  catch { flash("This browser would not lock the mouse."); }
+  try { const asked = canvas.requestPointerLock?.(); asked?.catch?.(() => say("MOUSE YOKE: CLICK THE VIEW")); }
+  catch { say("MOUSE YOKE: THE BROWSER REFUSED THE MOUSE", "caution"); }
 }
 function toggleMouseYoke() {
   if (mouse.want) { setMouseWant(false); if (mouse.locked) document.exitPointerLock?.(); return; }
@@ -130,7 +133,7 @@ function toggleMouseYoke() {
 document.addEventListener("pointerlockchange", () => {
   mouse.locked = document.pointerLockElement === canvas; mouse.pos = { x: 0, y: 0 };
   paintControls(); ensureFrame();
-  if (mouse.locked) flash("Mouse yoke: move the mouse to fly, click to centre.\nEscape lets the mouse go; Backspace turns this off.", 6000);
+  if (mouse.locked) say("MOUSE YOKE: CLICK CENTRES, BACKSPACE OFF");
 });
 document.addEventListener("mousemove", (e) => { if (mouse.locked) mouse.pos = lockTravel(mouse.pos, e.movementX || 0, e.movementY || 0); });
 // Look-around (cockpit) and orbit (chase) by dragging the upper part of the screen or with the right mouse button;
@@ -248,7 +251,7 @@ canvas.addEventListener("pointerdown", (e) => {
     if (now - head.lastTap < 300) Object.assign(view, view.mode === "chase" ? { yaw: 0, height: FRAMING[VISUAL].height } : FRAMING[VISUAL].rest);
     head.lastTap = now;
   }
-  else if (stick.id === null) { stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY; stick.x = stick.y = 0; }
+  else if (stick.id === null) { stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY; stick.x = stick.y = 0; stick.touch = e.pointerType !== "mouse"; }
 });
 canvas.addEventListener("pointermove", (e) => {
   if (e.pointerId === lever.id) setLever(e.clientY);
@@ -645,7 +648,7 @@ function reset() {
 function startAt(kind) {
   if (!core || !PLACES?.[kind]) return;
   where = kind; reset(); noteFlight();
-  if (!sr71) flash(startHint({ start: kind, device: deviceNow(), runway: startName, finalKt: Math.round(FINAL.speed / KT), vehicle: "c172" }), 6000);
+  if (!sr71) say(startHint({ start: kind, device: deviceNow(), runway: startName, finalKt: Math.round(FINAL.speed / KT), flapsDeg: [0, 10, 20, 30][cab.flaps], vehicle: "c172" }));
 }
 function switchStart() { startAt(where === "runway" ? "final" : "runway"); }
 /**
@@ -918,6 +921,11 @@ function relayout() {
   // landscape and on a desktop, where the panel is large enough to read.
   layout = layoutPanel({ width: W, height: H, inset: insets(), instruments: instrumentsOn, sill, cy, panel3d: view.mode === "cockpit" && W > H });
   layout.sill = sill;
+  // The middle of the view is the runway's and the horizon's (fly.js keepOut, hudItems): the flight display's bank scale
+  // stands at the bottom edge beside the control indicator, not over the boresight, and an engine strip that would reach
+  // into the middle is cut short or, on a phone on its side, gives way to the engine speed as a caption.
+  const cleared = hudItems(layout, W, H);
+  layout.items = cleared.items; layout.rpmCaption = cleared.rpmCaption;
   hudClear = true;
   panel.setLayout(layout, Math.min(3, devicePixelRatio || 1));
   place($("quick"), layout.quick); place($("topright"), layout.topright); place($("thumbs"), layout.thumbs); place($("trims"), layout.trim);
@@ -933,15 +941,9 @@ visualViewport?.addEventListener("resize", resize);
 screen.orientation?.addEventListener?.("change", resize);
 
 function hud(s) {
-  const cx = W / 2, cy = layout.cy, ui = "600 13px system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif";
-  // The boresight: the aircraft's reference mark, dark-edged so it reads over sky and ground alike.
-  ctx.lineCap = "round"; ctx.lineJoin = "round";
-  for (const [w, c] of [[4.5, "rgba(0,0,0,.45)"], [2, "rgba(255,210,90,.95)"]]) {
-    ctx.strokeStyle = c; ctx.lineWidth = w;
-    ctx.beginPath(); ctx.moveTo(cx - 34, cy); ctx.lineTo(cx - 12, cy); ctx.lineTo(cx, cy + 8); ctx.lineTo(cx + 12, cy); ctx.lineTo(cx + 34, cy); ctx.stroke();
-  }
-  ctx.lineCap = "butt"; ctx.lineJoin = "miter";
-  mark(cx - 34, cy - 2, 68, 12);
+  // Nothing is drawn over the middle of the view (fly.js keepOut; test/fly.test.mjs): no boresight mark, no bank scale,
+  // no warning text, no message. In a cockpit view the panel has the attitude; outside, the horizon itself is the pitch
+  // reference and the bank scale is at the bottom edge. A boresight mark on the glareshield told nothing they do not.
   // The PAPI is in the scene and nowhere else (layers/lights.js): each unit a photometric point source where its
   // housing stands, in every view. Nothing of it is drawn on this canvas.
 
@@ -949,7 +951,8 @@ function hud(s) {
   // annunciation line that clears, a quiet caption with the height above the ground and the time. The engine strip and
   // the flight display are the panel's (panel.js). The device report (gfx/report.js) takes the caption's place.
   const ys = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema) : null;
-  for (const r of drawModes(ctx, layout.fma, { ap: { on: ap.on, headingDeg: ap.heading / DEG - (panelCfg.variationEast ?? 0), pitchDeg: ap.pitch / DEG }, paused, replay: mode === "replay" ? `REPLAY ${s.tick}/${replay.log.end.tick}` : null })) mark(r.x, r.y, r.w, r.h, 1);
+  let pills = null;
+  for (const r of drawModes(ctx, layout.fma, { ap: { on: ap.on, headingDeg: ap.heading / DEG - (panelCfg.variationEast ?? 0), pitchDeg: ap.pitch / DEG }, paused, replay: mode === "replay" ? `REPLAY ${s.tick}/${replay.log.end.tick}` : null })) { mark(r.x, r.y, r.w, r.h, 1); pills = Math.max(pills ?? 0, r.x + r.w); }
   // The pilot's own controls, announced when they change: the auto-rudder's state (at the start of a flight when it is
   // on, and whenever it is switched), the brakes while held, the parking brake, and a take-off roll begun against it.
   const fl = flownNow(), braking = Math.max(fl.brakeLeft, fl.brakeRight) > 0, own = [];
@@ -959,14 +962,26 @@ function hud(s) {
     else if (braking) own.push({ key: "brakes", text: "BRAKES", level: "info" });
     if (parking && s.contacts > 0 && input.throttle > 0.25) own.push({ key: "parkroll", text: "PARKING BRAKE SET", level: "warning" });
   }
-  const shown = alerts.update(performance.now(), [...systemAlerts(ys, s.contacts > 0), ...(ys && cab.heat ? [{ key: "heat", text: "CARB HEAT ON", level: "info" }] : []), ...own]);
+  const nowMs = performance.now();
+  while (said.length && said[0].until <= nowMs) said.shift();
+  const shown = alerts.update(nowMs, [...systemAlerts(ys, s.contacts > 0), ...(ys && cab.heat ? [{ key: "heat", text: "CARB HEAT ON", level: "info" }] : []), ...own, ...said]);
   lastShown = shown;
-  for (const r of drawAnnunciationLine(ctx, layout.annunciate, shown, Math.min(340, W - 24), Number(params.get("annhold")) || undefined)) mark(r.x, r.y, r.w, r.h, 1);
+  // The stall warning horn (the core's `stall_warning`: the reed on the left wing's leading edge); a vehicle without it
+  // (the SR-71) keeps the angle-of-attack cue. Its word is on the screen for as long as the horn sounds.
+  const horn = (core.schema.c172_systems && !sr71 ? s.stall_warning > 0.5 : s.contacts === 0 && s.alpha > 13.5 * DEG) && s.status === 0;
+  pilot.horn = horn;
+  // One place for the annunciation and for the stall warning, which takes it while it lasts: the mode line's row at the
+  // top edge, right of the mode pills (fly.js annunciationSlot).
+  const slot = annunciationSlot(layout, W, pills);
+  for (const r of drawAnnunciationLine(ctx, slot, horn ? [{ key: "stall", text: "STALL", level: "warning", age: 1000 }] : shown, slot.maxW, Number(params.get("annhold")) || undefined)) mark(r.x, r.y, r.w, r.h, 1);
   if (reportOn) drawDeviceReport(performance.now());
   else {
     let { x, y } = layout.status;
     const cap = (t) => { const r = drawCaption(ctx, x, y, t); mark(r.x, r.y, r.w, r.h, 1); y += 16; };
-    cap((s.contacts > 0 ? "ON GROUND" : `${Math.round(s.agl / FT)} FT AGL`) + "   " + simDate(s).toISOString().slice(11, 16) + "Z");
+    // Upright, the caption stands beside the middle of the view: two short lines there, one line elsewhere.
+    const height = s.contacts > 0 ? "ON GROUND" : `${Math.round(s.agl / FT)} FT AGL`, clock = simDate(s).toISOString().slice(11, 16) + "Z";
+    if (H > W) { cap(height); cap(clock); } else cap(height + "   " + clock);
+    if (layout.rpmCaption && !sr71) cap(`${Math.round((s.engine_rpm ?? 0) / 10) * 10} RPM`);
     if (layout.kind === "none" || layout.kind === "panel3d") {
       const vs = Math.round(s.vertical_speed / FT * 6) * 10;
       if (layout.kind === "none") cap(`${(s.indicated_airspeed / KT).toFixed(0)} KT  ${(s.altitude_msl / FT).toFixed(0)} FT  ${vs >= 0 ? "+" : ""}${vs} FPM`);
@@ -981,17 +996,7 @@ function hud(s) {
       if (ap.on && ap.stick) cap(`Tape AP ${ap.micros.toFixed(0)} µs`);
     }
   }
-  // The stall warning horn (the core's `stall_warning`: the reed on the left wing's leading edge); a vehicle without it
-  // (the SR-71) keeps the angle-of-attack cue.
-  const horn = core.schema.c172_systems && !sr71 ? s.stall_warning > 0.5 : s.contacts === 0 && s.alpha > 13.5 * DEG;
-  pilot.horn = horn && s.status === 0;
-  sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn && s.status === 0);
-  if (horn && s.status === 0) {
-    ctx.font = "700 22px system-ui, -apple-system, sans-serif"; ctx.textAlign = "center";
-    ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.strokeText("STALL", cx, cy - 60);
-    ctx.fillStyle = "#ff4a42"; ctx.fillText("STALL", cx, cy - 60); ctx.textAlign = "left";
-    mark(cx - 45, cy - 82, 90, 28);
-  }
+  sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn);
 
   { const r = drawLever(ctx, leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
   if (layout.trim) { const r = drawTrimScale(ctx, layout.trim, input.trim); mark(r.x, r.y, r.w, r.h, 1); }
@@ -1006,7 +1011,9 @@ function hud(s) {
     mark(r.x, r.y, r.w, r.h, 1);
   }
 
-  if (stick.id !== null) {
+  // A finger's drag shows its ring under the finger. A mouse's does not: the indicator has the yoke, and the pointer
+  // is usually on the runway.
+  if (stick.id !== null && stick.touch) {
     const R = MOUSE.radius;
     ctx.strokeStyle = "rgba(232,241,245,.5)"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(stick.ox, stick.oy, R, 0, 7); ctx.stroke();
