@@ -33,9 +33,9 @@ fn conditions() -> Vec<(&'static str, f64, Condition)> {
     vec![
         ("level, 97 kt, 2,000 ft", 600.0, Condition::level(50.0)),
         ("level, 117 kt, 5,000 ft", 1524.0, Condition::level(60.0)),
-        // 56 kt, not 58: between about 30 and 32 m/s (9.5 to 10.5 deg angle of attack) the trim's Newton stalls at a
-        // residual near 5e-3, power on or off (the TM-80163 row at 31.6 m/s, idle, shows the same). Something in the
-        // force model steps there; it is listed in the README's known defects and is not the trim's fault.
+        // 56 kt, not 58: from 29.9 to 30.05 m/s (and from 30.95 to 31.1) the trim's Newton stalls at a residual near
+        // 5e-3, because the tailplane's lift steps where a strip passes through zero angle (`docs/flight-gap.md`,
+        // known defect 5). It is the force model's step, not the trim's fault.
         ("level, 56 kt, 2,000 ft (slow flight)", 600.0, Condition::level(29.0)),
         ("climb, full throttle, 76 kt", 600.0, Condition::climb(39.0, 1.0)),
         ("glide, throttle closed, 64 kt", 600.0, Condition::glide(33.0)),

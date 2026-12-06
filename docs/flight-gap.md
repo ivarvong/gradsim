@@ -134,7 +134,7 @@ Two aircraft, the baked places, runway or final, time by the hour, the scenario 
 | Roll mode | Time to half amplitude 0.049 s at 54.2 m/s against 0.092 s flight-estimated (0.066 against 0.124 at 40.7 m/s, 0.085 against 0.168 at 31.6 m/s): NASA TM-80163 table IX, `core/tests/linear.rs`. Declared miss, tolerance 25%. The report does not name its airplane; the geometry is the 172's | The roll starts and stops about twice as crisply as the flight data. Not tuned: the strips' roll damping is the place to look, and the report's roll inertia is only 8% above the model's. |
 | Short-period damping | Time to half amplitude 24 to 35% longer than TM-80163 table VI at the five conditions that trim, four of them outside 25% (periods 5 to 11% short). Declared miss, tolerance 25% | Slightly less pitch damping than flight. Low. |
 | Spiral at low speed | Unstable at CL 1.0 as in flight but twice as fast (23 s to double against 44 to 58); neutral at CL 0.6 where flight is stable (81 to 255 s to half); matches at CL 0.35 | Low: a slow mode the pilot corrects without noticing. |
-| Trim: idle glide near the stall | `trim glide` at 31.6 m/s indicated and 1,025 kg does not converge (residual 1e-3 m/s2, 4e-3 rad/s2); the same glide at the reference loading and 33 m/s does | A solver gap, not a flight one. The session starts untrimmed and the manifest says so. |
+| Trim: idle glide near the stall | `trim glide` at 31.6 m/s indicated and 1,025 kg does not converge (residual 1e-3 m/s2, 4e-3 rad/s2); the same glide at the reference loading and 33 m/s does | Not traced for the glide; the level-flight bands nearby are a step in the tailplane's lift at zero angle (known defect 5). The session starts untrimmed and the manifest says so. |
 | Touch stick | 70 px to full elevator | Owner's call; the input curve in gap 4 is the place to revisit it. |
 | SR-71 misses | Unstart lateral response, hot-day fuel flow, approach alpha, transonic acceleration | Real, and not what a 172 circuit teaches. Leave the SR-71 laws alone while the 172's roll is being fixed. |
 
@@ -171,9 +171,18 @@ What a pilot would notice first, in order. Each names the evidence in hand and w
    zero at omega b / 2V of 0.4 to 0.6 for alpha 30-50 deg (130-190 deg/s at 40 m/s) where the model settles at 0.15.
    The readings are in the lab notebook; the reference should be replaced with them and the post-stall estimates with
    that data before the row is judged.
-5. **A band of speeds will not trim: about 30-32 m/s (9.5-10.5 deg angle of attack), power on or off.** Newton stalls at
-   a residual near 5e-3. The clean airframe's coefficients are smooth there and so is the propeller, so the step is
-   in a power or rate effect (slipstream tube edges on the strips are the first suspect: `aero.rs`, `Slipstream::on`).
+5. **Two narrow bands of speed will not trim: 29.9-30.05 and 30.95-31.1 m/s in level flight at the reference
+   loading** (scanned every 0.05 m/s from 29.5 to 32.5; everything else there trims in 5 to 7 iterations). The cause
+   is a step in the tailplane's lift, not the solver. `Section::coefficients` (`aero.rs`) blends the attached and the
+   separated (Viterna) coefficients by the stall gate. The tailplane's gate (sharpness 40, stall 0.25 rad) is 9e-5 at
+   zero angle, and Viterna's lift has a `cos^2 / sin` term that is singular there, guarded by `sa > 1e-3`. So as a
+   tailplane strip's angle from zero lift crosses +/- 1e-3 rad its lift coefficient steps by about 0.01 (estimated from
+   the moment): at 31 m/s the trim sits where one pair of strips crosses (angle -1.001e-3 rad), and between two points
+   one unit in the last place apart the pitching moment goes from -158.0 to -135.3 N m and the pitch acceleration
+   from 1.9e-3 to 1.43e-2 rad/s^2. The band at 30 m/s was not traced; the other pair of tailplane strips passing through zero is the likely cause.
+   Newton walks to the step, halves its way to the edge and stays there. A line search cannot fix it (the residual
+   rises across the step in the direction the root is); the remedy is in the force model (bound that term, or drop
+   the separated branch where the gate is noise) and changes the flight, so it waits for a physics change.
 6. **The stalled propeller is fitted two ways that disagree by 8 %.** NACA TR 640's Clark Y propeller wants the
    stalled blade's drag near the full loss of leading-edge suction; the 172's static rpm (TCDS 2300-2420) wants 0.6
    of it. Static thrust is 526 lbf against Chen's 465. McCauley's own data for the 1C160/DTM would settle it.
