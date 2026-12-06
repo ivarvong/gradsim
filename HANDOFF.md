@@ -12,6 +12,8 @@ Orbit (`core/src/orbit.rs`, exports on the flight wasm, a separate session) is t
 
 `web/scene.js` is the contract the page and the Worker share. Kinds: home, flight, observe, orbit. Illegal combinations return `{ ok: false, error: { code, message, hint? } }` and the page shows the sentence. `docs/deeplinks.md` is the schema and the examples.
 
+Any instant of a flight is a URL: the query is the start (`v=1`, scenario, wet, layers, `t` always), the fragment `#s=` is the saved state plus the page's own (`web/state-url.js`). Written on pause, Copy link (`O`) and tab-away; opened paused. A state restores only on the exact `sim.wasm` build and terrain it was saved on, otherwise the page says why and opens the start. A core rebuild therefore retires earlier state links. Saved states are format 2 and cover the SR-71.
+
 The ephemeris bake now starts at DE440 block 5412 (44 blocks, sha256 `71ac1656df5f6d2b9a57bb73eb0219754f79d6fb7ca30c6b088422ef943e7b6d`). Usable window, one day inside the block edges: **2024-02-29 to 2028-01-05**. The window and the regions are read from `world.json` and `regions.json`. Widening either is a bake.
 
 Ohio, 8 April 2024, is inside that window and inside `conus`. The watch URL is in `docs/deeplinks.md`. Flying it is `flight-not-baked`: `conus` has no runway. The light of that afternoon at HPN is a legal flight and a deep partial, not totality and not Ohio. The 12 August 2026 eclipse (Iceland and Spain) is inside the ephemeris and outside every region (`conus` stops at 50°N, 66°W). The error says so.
@@ -68,7 +70,8 @@ content-hashed at deploy time by `scripts/build.mjs`) plus one small Worker, `wo
   imagery tiles in packs; the loader handles both forms).
 - Before a public deploy: section 6, items marked BLOCKER.
 
-URL parameters: `?vehicle=sr71[&start=final]`, `?place=conus|kbab|nyc`, `?mode=flight|observe|orbit`,
+URL parameters (the whole contract is `docs/deeplinks.md`): `?vehicle=sr71[&start=final]`, `?place=conus|kbab|nyc`, `?mode=flight|observe|orbit`,
+`?scenario=gusty`, `?hide=clouds`, `?paused=1` (sky), `#s=` (an instant of a flight),
 `?preset=wtc-moonrise-2026-11-24`, `?preset=wtc-moonrise-2026-12-23`, `?fps=1`, `?report=1`, `?bench=1`,
 `?tier=low|medium|high`. Everything is also reachable from the Menu.
 
