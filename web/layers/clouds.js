@@ -303,12 +303,9 @@ void main() {
       float absorb = 1.0 - exp(-sigma * dt);
       // The air between the eye and the sample (aerial perspective), looked up again when the distance has grown by a fifth.
       float tm = t - sF + 0.5 * dt;
-      // Past the table's far end the same air goes on: its transmittance to the power of the distance over the
-      // table's, its light towards the same limit (a cloud at 100 km is in the horizon's haze, not white at its edge).
+      // (Past the table: shading.js aerialRel.)
       if (tm > airT * 1.2) {
-        float zc = atmo.z * 0.999;
-        air = aerial(eyeT.xyz + dir * min(tm, zc)); airT = tm;
-        if (tm > zc) { float a2 = pow(max(air.a, 1e-4), tm / zc); air.rgb *= (1.0 - a2) / max(1.0 - air.a, 1e-4); air.a = a2; }
+        air = aerial(eyeT.xyz + dir * tm); airT = tm;
       }
       col += T * absorb * (Lsc * exposure() * air.a + air.rgb);
       depthW += T * absorb * tm; wsum += T * absorb;

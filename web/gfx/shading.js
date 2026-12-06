@@ -111,7 +111,16 @@ vec4 aerialRel(vec3 v) {
   vec4 a = lutUnpack(texture(u_aerial, vec2((k0 * float(${AERIAL.az + 2}) + u) / W, vv)));
   vec4 b = lutUnpack(texture(u_aerial, vec2((k1 * float(${AERIAL.az + 2}) + u) / W, vv)));
   if (s < 0.0) { float t = clamp(s + 1.0, 0.0, 1.0); return vec4(a.rgb * t, mix(1.0, a.a, t)); }
-  return mix(a, b, clamp(s - k0, 0.0, 1.0));
+  vec4 r = mix(a, b, clamp(s - k0, 0.0, 1.0));
+  // Past the table's far end (atmo.z) the same air goes on: its transmittance to the power of the distance over the
+  // table's, and its light towards what an endless path that way shows, which is the sky-view table's value there
+  // (above the horizon the sky, below it the air in front of the ground). So ground, cloud or a mountain 150 km off
+  // meets the sky at the horizon instead of standing in front of it in the table's last slice (a hard band there).
+  if (d > atmo.z) {
+    float f = pow(max(r.a, 1e-4), d / atmo.z - 1.0);
+    r = vec4(mix(skyLookup(v / d), r.rgb, f), r.a * f);
+  }
+  return r;
 }
 vec4 aerial(vec3 p) { return aerialRel(p - eyeT.xyz); }
 float eclipseOpen(vec3 p);
