@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ciePsf, haloPsf, coreFraction, psfIntegral, sprite, HALO_PEAK, SPRITE_MAX } from "../web/gfx/glare.js";
-import { BEAMS, beamFactor, stepFraction, STEPS, STEP5, fixtureFor } from "../web/gfx/photometry.js";
+import { BEAMS, beamFactor, stepFraction, STEPS, STEP5, fixtureFor, DAY_AT_SUNRISE } from "../web/gfx/photometry.js";
 import { groundIlluminance, relativeIntensity, LUMINAIRES } from "../web/gfx/streetlights.js";
 import { neutral, neutralToe, toeFor, MAX_EXPOSURE } from "../web/gfx/tone.js";
 import { railLights } from "../web/layers/lights.js";
@@ -19,11 +19,17 @@ test("glare: the CIE 135 point-spread function integrates to about 1 and falls s
   for (let t = 0.001; t < 30; t *= 1.2) { const v = ciePsf(t); assert.ok(v < prev); prev = v; }
 });
 
-test("glare: a dim light is drawn as the PSF; a bright one keeps its halo's first pixel and grows slowly, within its sprite", () => {
+test("glare: a dim light is a point with all its light; a bright one keeps its halo's first pixel and grows slowly, within its sprite", () => {
   const pix = 0.055;                                 // degrees per pixel, 1280 px over 70 degrees
   const dim = sprite(1e-7, pix, 0.6);
   assert.equal(dim.s, 1);
-  assert.ok(Math.abs(dim.haloAt(3) - 1e-7 * haloPsf(3 * pix)) < 1e-12, "physical below saturation");
+  // The display can show it, so the core carries every lumen and nothing is left for a painted halo: the viewer's own eye spreads it.
+  assert.equal(dim.rest, 0); assert.equal(dim.shown, dim.corePeak); assert.equal(dim.haloAt(3), 0);
+  assert.ok(Math.abs(dim.corePeak * 2 * Math.PI * 0.6 ** 2 * (pix * Math.PI / 180) ** 2 - 1e-7) < 1e-18, "the core's integral is the light");
+  // A light the core cannot show: the halo is the PSF of what was clipped, not of the whole.
+  const mid = sprite(2e-5, pix, 0.6);
+  assert.ok(mid.corePeak > mid.shown && mid.rest > 0 && mid.rest < 2e-5 && mid.s === 1);
+  assert.ok(Math.abs(mid.haloAt(3) - mid.rest * haloPsf(3 * pix)) < 1e-12, "physical below the halo's limit");
   const a = sprite(1e-3, pix, 0.6), b = sprite(1e-1, pix, 0.6);
   assert.ok(Math.abs(a.haloAt(1) - HALO_PEAK) < 1e-9 && Math.abs(b.haloAt(1) - HALO_PEAK) < 1e-9, "the first pixel held at HALO_PEAK");
   assert.ok(b.haloAt(8) > a.haloAt(8) && b.radius >= a.radius && b.radius <= SPRITE_MAX);
@@ -39,7 +45,7 @@ test("photometry: AC 150/5345-46F beams, 1 in the main beam, a tenth on the 10 %
   for (const [name, beam] of Object.entries(BEAMS)) {
     const [h0, h1, v0, v1] = beam.main, [t0, t1, u0, u1] = beam.ten;
     assert.equal(beamFactor(0.5 * (h0 + h1), 0.5 * (v0 + v1), beam), 1, name);
-    if (name === "omni") continue;
+    if (name === "omni" || name === "given") continue;
     // On the 10 % curve straight above the main beam's centre (an ellipse through (hc, u1)).
     const f = beamFactor(0.5 * (h0 + h1), u1, beam);
     assert.ok(f > 0.06 && f < 0.16, `${name}: ${f} at the top of the 10 % curve`);
@@ -64,10 +70,16 @@ test("photometry: AC 150/5345-46F beams, 1 in the main beam, a tenth on the 10 %
 
 test("photometry: night steps from JO 7110.65 for clear weather, continuous into day", () => {
   assert.equal(stepFraction("runway", 0), STEP5[0], "HIRL step 1 at night, visibility over 5 miles");
-  assert.equal(stepFraction("runway", 1), 1);
+  // JO 7110.65 3-4-10: between sunrise and sunset in clear air the runway's lights are off; the PAPI is not.
+  assert.equal(stepFraction("runway", 1), 0); assert.equal(stepFraction("approach", 1), 0); assert.equal(stepFraction("flasher", 1), 0);
+  assert.equal(stepFraction("runway", DAY_AT_SUNRISE), 0, "off at sunrise");
+  assert.ok(stepFraction("runway", DAY_AT_SUNRISE - 0.06) > STEP5[0], "on, and brighter than the night step, through twilight");
   assert.equal(stepFraction("papi", 0), STEPS.night.papi);
+  assert.equal(stepFraction("papi", 1), 1, "AC 150/5345-28H 3.3.6: day mode is the full intensity of Figure 3-1");
+  assert.equal(STEPS.night.papi, 0.05, "3.3.8: the lower night setting");
   let prev = 0;
-  for (let d = 0; d <= 1.0001; d += 0.01) { const s = stepFraction("approach", d); assert.ok(s > prev && s / prev < 1.1 || prev === 0); prev = s; }
+  for (let d = 0; d <= DAY_AT_SUNRISE - 0.06; d += 0.01) { const s = stepFraction("approach", d); assert.ok(s > prev && s / prev < 1.1 || prev === 0); prev = s; }
+  for (let d = 0, p = 1; d <= 1.0001; d += 0.002) { const s = stepFraction("runway", d); assert.ok(Math.abs(s - p) < 0.05 || d === 0, `no pop at ${d}`); p = s; }
   const hirl = fixtureFor("edge", "HIGH"), mirl = fixtureFor("edge", "MED");
   assert.equal(hirl.cd.white, 10000); assert.equal(mirl.cd.white, 125); assert.equal(hirl.beam, "hirl");
 });

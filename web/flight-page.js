@@ -8,7 +8,7 @@ import { createRenderer, cameraFromSnapshot, newCamera } from "./render.js";
 import { readPanel, readSystems, panelConfig, panelState, parseSetting, settingFor, SETTING } from "./instruments.js";
 import { createRadio } from "./nav.js";
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
-import { createPapiOverlay } from "./papi-overlay.js";
+
 import { frameTimes, frameProfile } from "./gfx/frametime.js";
 import { VIEWS, viewCamera, defaultView, SILL_TAN, look, recentre, looksAround, placeTower } from "./camera.js";
 import { createSound } from "./sound.js";
@@ -715,7 +715,7 @@ function stepReplay(ticks) {
 // ---- Display: the 3D scene (render.js), the instruments (panel.js), and this canvas for the HUD and touch ----
 const sceneCanvas = document.getElementById("scene"), instCanvas = document.getElementById("inst");
 const panel = createPanel(instCanvas);
-let papiOverlay = null;
+
 let W = 0, H = 0, F = 0, DPR = 1, layout = layoutPanel({ width: innerWidth, height: innerHeight });
 /** The safe-area insets in CSS pixels, from the probe element's env() padding. */
 function insets() {
@@ -777,15 +777,8 @@ function hud(s) {
   }
   ctx.lineCap = "butt"; ctx.lineJoin = "miter";
   mark(cx - 34, cy - 2, 68, 12);
-  // The PAPI the pilot flies is the photometric sprite (layers/lights.js): colour from the eye's angle, the point-spread
-  // for glare, and the depth test, so the cockpit hides a light the glareshield covers. The canvas overlay has no depth.
-  // It stays the enlarged aid in the eye and tower views, where there is no airframe in front of it. The cockpit used to
-  // clip that canvas to the glareshield; it is not drawn there now (below = -1 still projects, so a check can see where
-  // the lights fall). Not in the chase view, where it would float over the wing.
-  if (sceneOn && view.mode !== "chase") {
-    papiOverlay.draw(ctx, W, H, view.mode === "cockpit" ? -1 : H, Object.values(layout.items));
-    for (const d of papiOverlay.inspect()) mark(d.x - d.d / 2, d.y - d.d / 2, d.d, d.d);
-  }
+  // The PAPI is in the scene and nowhere else (layers/lights.js): each unit a photometric point source where its
+  // housing stands, in every view. Nothing of it is drawn on this canvas.
 
   // The readout (hud-status.js, in the design system of pfd.js): the mode line (autopilot, pause, replay), one
   // annunciation line that clears, a quiet caption with the height above the ground and the time. The engine strip and
@@ -1058,7 +1051,7 @@ export async function bootFlight(scene, catalog = null) {
     if (device !== "desktop" && !params.get("quality") && params.get("governor") !== "0") { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
     setTier(renderer.tier(), false);
     setReport(reportOn);
-    papiOverlay = createPapiOverlay(world, renderer);
+
     // The heading indicator is magnetic with the airport's NASR variation; without one it is labelled true.
     panelCfg = panelConfig(airport.magnetic_variation, panelCfg.hundredths);
     // Layers the link switches (`hide`, `show`), against the renderer's defaults; the menu's toggles are written back the same way.
@@ -1182,7 +1175,8 @@ export async function bootFlight(scene, catalog = null) {
       /** The instruments: last readings, the layout, what the panel redrew, and the PAPI as drawn on screen. */
       readings: () => readings, layout: () => layout, panelStats: () => ({ ...panel.stats, paintPanelMs: cost.panelMs, paintFrames: cost.frames }),
       resetStats: () => { Object.assign(panel.stats, { frames: 0, redrawn: 0, ms: 0, worstMs: 0 }); cost.panelMs = 0; cost.frames = 0; },
-      papi: () => papiOverlay.inspect(), papiProjected: () => papiOverlay.projected(), instruments: (on) => { setInstruments(on); ensureFrame(); }, setting: (hundredths) => setSetting(hundredths),
+      /** The PAPI's units as the scene drew them in the last frame (layers/lights.js inspect: colour, cd, distance, CSS x and y). */
+      papi: () => renderer.inspect("lights").papiUnits, instruments: (on) => { setInstruments(on); ensureFrame(); }, setting: (hundredths) => setSetting(hundredths),
       localSetting: () => localSetting(), pause: (on) => setPaused(on), paused: () => paused, menu: (open) => openMenu(open),
       config: () => ({ ...panelCfg }),
       /** The airframe drawn and its stand-in state for effects the physics does not have yet (aircraft/sr71.js readSr71). */

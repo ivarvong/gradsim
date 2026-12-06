@@ -317,7 +317,10 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   let sr71 = null;
   const airframe = () => (f.vehicle?.type === "sr71" ? (sr71 ??= createSr71(gl, options.aircraftBase ?? "aircraft/")) : aircraft);
   const water = waterLayer(ctx), night = nightLayer({ ...ground, roads, later: world.later, water: water.maps }), sky_ = skyLayer({ ...ctx, later: world.later });
-  const layers = [sky_, terrain, imagery, cover, water, roads, airport.runways, airport.markings, lightLayer({ ...ctx, water: water.maps }), night, clouds_, objects];
+  const lights_ = lightLayer({ ...ctx, water: water.maps });
+  const layers = [sky_, terrain, imagery, cover, water, roads, airport.runways, airport.markings, lights_, night, clouds_, objects];
+  // The PAPI's housings stand on the airfield whether or not its lights are on: they go with the runways.
+  const housings = () => (airport.runways.on && f.regionLayers ? lights_.housings : null);
   // A region's far field and city, when its manifest has them (bake/horizon.py, bake/skyline.py); Westchester has neither.
   if (world.manifest.horizon) layers.splice(2, 0, horizonLayer(ctx));
   if (world.manifest.skyline) layers.push(skylineLayer(ctx));
@@ -640,7 +643,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       // The streaming scheduler: cancel the stale, start the most wanted, upload within the frame's budget.
       t0 = clock(); scheduler.pump(); timing.stream = clock() - t0;
       t0 = clock();
-      shadows.render(f, [objects.on && pick.region ? objects : null, airframe()], pick.region ? eyeAboveGround(frame, world.tile, anchor.elevation, E) : 1e6, airframe().lamp(f));
+      shadows.render(f, [objects.on && pick.region ? objects : null, housings(), airframe()], pick.region ? eyeAboveGround(frame, world.tile, anchor.elevation, E) : 1e6, airframe().lamp(f));
       timing.shadows = clock() - t0; t0 = clock();
 
       pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH);
@@ -663,7 +666,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       const treesLate = eyeMsl < clouds.base;
       for (const phase of [undefined, "sky", "late"]) {
         for (const layer of layers) if (drawn(layer) && layer.phase === phase) { layer.draw(f); mark(layer.id); }
-        if (phase === undefined) { withAircraftDepth(f, () => airframe().draw(f)); mark("aircraft"); }
+        if (phase === undefined) { housings()?.draw(f); withAircraftDepth(f, () => airframe().draw(f)); mark("aircraft"); }
         if (objects.on && pick.region && phase === (treesLate ? "late" : "sky")) { objects.drawTrees(f); mark("trees"); }
       }
       withAircraftDepth(f, () => airframe().drawLate(f));
