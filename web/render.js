@@ -23,7 +23,7 @@ import { createPipeline } from "./gfx/pipeline.js";
 import { createSkyLuts } from "./gfx/sky-luts.js";
 import { createLightModel } from "./gfx/light.js";
 import { UMBRA_HORIZONTAL } from "./gfx/eclipse.js";
-import { adapt, SCENE_REFLECTANCE } from "./gfx/tone.js";
+import { adapt, exposureFor, SCENE_REFLECTANCE } from "./gfx/tone.js";
 import { detailTexture } from "./gfx/noise.js";
 import { season } from "./gfx/season.js";
 import { TIERS, chooseTier, effectiveTier } from "./gfx/quality.js";
@@ -500,6 +500,18 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
         d[0] = F[0] + R[0] * x + U[0] * y; d[1] = F[1] + R[1] * x + U[1] * y; d[2] = F[2] + R[2] * x + U[2] * y;
         const k = Math.hypot(d[0], d[1], d[2]); d[0] /= k; d[1] /= k; d[2] /= k;
       }
+      // Under a cloud the light that falls on the land below the eye is the shaded beam's: the meter
+      // (incident, ISO 2720) reads that, as a hand-held meter under the cloud would, so the exposure opens up in a
+      // cloud's shadow and closes again in the sunshine beyond it (adapt, below, takes the eye's time over it).
+      if (clouds_.on) {
+        const sunScene = toScene3(L.sunDir);
+        const beam = eyeMsl > clouds.base ? 1 : clouds_.beamAt(E[0], E[2], sceneMsl, sunScene, [-clouds.wind[0] * seconds, -clouds.wind[1] * seconds], clouds);
+        if (beam < 1) {
+          const sunH = (0.2126 * L.sunE[0] + 0.7152 * L.sunE[1] + 0.0722 * L.sunE[2]) * Math.max(L.sunDir[1], 0);
+          const shaded = Math.max(L.horizontal - sunH * (1 - beam), 1e-9);
+          L.exposure *= exposureFor(shaded) / exposureFor(L.horizontal); L.horizontal = shaded; L.cloudBeam = beam;
+        }
+      }
       const meter = lightModel.viewMeter(L, meterDirs.map(toLocal3), eyeMsl);
       L.incidentExposure = L.exposure; L.exposure = meter.exposure; L.viewLogAverage = meter.logAverage;
       L.sunDir = toScene3(L.sunDir); L.moonDir = toScene3(L.moonDir);
@@ -537,6 +549,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       put(FRAME.cloud, clouds.base, clouds.top, clouds.threshold, clouds.extinction);
       put(FRAME.cloudWind, -clouds.wind[0] * seconds, -clouds.wind[1] * seconds, 0, cloudsOn);
       f.eyeMsl = eyeMsl; f.cloudBase = clouds.base; f.cloudTop = clouds.top;
+      put(FRAME.cloudMap, ...(clouds_.on ? clouds_.shadowPlan(f, E, L.sunDir, [-clouds.wind[0] * seconds, -clouds.wind[1] * seconds], sceneMsl, clouds) : [0, 0, 0, 0]));
       put(FRAME.season, seasonNow.leaf, seasonNow.autumn, seasonNow.grass, 1);
       put(FRAME.white, ...L.white, 1);
       put(FRAME.observer, obs?.k ?? 0, cityTex ? 1 : 0, cityGrid?.cols ?? 1, cityGrid?.rows ?? 1);
@@ -575,6 +588,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       const bindShared = () => {
         bind(UNITS.u_detail, detailTex); bind(UNITS.u_trans, luts.transmittance); bind(UNITS.u_skyView, luts.skyView);
         bind(UNITS.u_aerial, luts.aerial); bind(UNITS.u_shadow, terrain.shadowTexture()); bind(UNITS.u_cityHeight, cityTex ?? cityStub);
+        bind(UNITS.u_cloudShadow, clouds_.shadowTexture());
         gl.activeTexture(gl.TEXTURE0); shadows.bind();
       };
       bindShared();

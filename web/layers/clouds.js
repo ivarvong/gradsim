@@ -27,7 +27,7 @@
 // tier come from the same plan (gfx/shading.js cloudShadow).
 import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL, COVERAGE_OCTAVES } from "../gfx/shading.js";
-import { FULLSCREEN_VS, fullscreen, texture2d, UNITS } from "../gfx/gl.js";
+import { FULLSCREEN_VS, fullscreen, texture2d, target, UNITS } from "../gfx/gl.js";
 import { shapeNoiseSlices, CLOUD_PHASE_GLSL } from "../gfx/cloudnoise.js";
 import { SOLAR_ILLUMINANCE } from "../gfx/atmosphere.js";
 import { MOON_TINT } from "../gfx/light.js";
@@ -42,22 +42,9 @@ export const SHAPE_SIZE = 48, SHAPE_TILE = 3100;      // voxels per side; metres
 export const CITY_LUMINANCE = 0.012;
 const CITY_UP = `(atmo.w * ${(Math.PI * CITY_LUMINANCE).toFixed(5)} * vec3(1.18, 0.95, 0.72))`;
 
-const MARCH_FS = `#version 300 es
-precision highp float;
-precision highp sampler3D;
-in vec2 v_uv;
-${COMMON_GLSL}
-${CLOUD_PHASE_GLSL}
+// The volume's density at a point: shared by the march and the shadow map.
+const DENSITY_GLSL = `
 uniform sampler3D u_shape;
-uniform vec2 u_jitter; uniform float u_steps; uniform float u_lightSteps; uniform float u_frame; uniform float u_pixel;
-uniform vec3 u_lightDir; uniform vec3 u_lightE;
-layout(location = 0) out vec4 o_col;
-layout(location = 1) out vec4 o_depth;
-vec2 sphere(vec3 o, vec3 d, float R) {
-  float b = dot(o, d), c = dot(o, o) - R * R, h = b * b - c;
-  if (h < 0.0) return vec2(1e9, -1e9);
-  h = sqrt(h); return vec2(-b - h, -b + h);
-}
 float profile(float hf, float cov) {
   // A cumulus: a flat, rounded base and a top that rises with the column's coverage (tall where it is thick).
   float topH = 0.35 + 0.65 * cov;
@@ -98,6 +85,55 @@ float density(vec3 p, bool erode, bool fine, float fp) {
   }
   return d;
 }
+`;
+
+// The clouds' shadow on everything below them: the fraction of the Sun's beam that passes the volume (the same density
+// the march draws), one ray per texel, addressed by where the ray crosses the reference height (shading.js cloudShadow:
+// 35 % up the layer). The map is fixed in the clouds' drifting frame, so the wind costs nothing; it is drawn again
+// when the Sun has moved its rays by half a texel at the ground, or the eye has moved an eighth of its side.
+// u_map: centre (m, drifting frame), side (m). The beam's total transmission (shading.js cloudTransmission).
+const SHADOW_FS = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+in vec2 v_uv;
+${COMMON_GLSL}
+${CLOUD_PHASE_GLSL}
+${DENSITY_GLSL}
+uniform vec3 u_map; uniform vec3 u_lightDir; uniform float u_steps; uniform float u_texel;
+out vec4 o;
+void main() {
+  vec2 xz = u_map.xy + (v_uv - 0.5) * u_map.z - cloudWind.xy;
+  float mid = cloud.x + 0.35 * (cloud.y - cloud.x);
+  vec3 p0 = vec3(xz.x, mid - atmo.y - dot(xz, xz) / (2.0 * EARTH_R), xz.y);
+  float s0 = (cloud.x - mid) / u_lightDir.y, s1 = (cloud.y - mid) / u_lightDir.y, ds = (s1 - s0) / u_steps;
+  float tau = 0.0;
+  for (int i = 0; i < 48; i++) {
+    if (float(i) >= u_steps) break;
+    float d = density(p0 + u_lightDir * (s0 + (float(i) + 0.5) * ds), false, false, u_texel);
+    // The erosion's mean effect (density(), its far-field form): the map's texels are wider than the erosion's voxels.
+    tau += clamp(remap(d, 0.175, 1.0, 0.0, 1.0), 0.0, 1.0);
+  }
+  tau *= cloud.w * ds;
+  float t = cloudTransmission(tau * u_lightDir.y, u_lightDir.y);
+  o = vec4(t, t, t, 1.0);
+}`;
+
+const MARCH_FS = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+in vec2 v_uv;
+${COMMON_GLSL}
+${CLOUD_PHASE_GLSL}
+uniform vec2 u_jitter; uniform float u_steps; uniform float u_lightSteps; uniform float u_frame; uniform float u_pixel;
+uniform vec3 u_lightDir; uniform vec3 u_lightE;
+layout(location = 0) out vec4 o_col;
+layout(location = 1) out vec4 o_depth;
+vec2 sphere(vec3 o, vec3 d, float R) {
+  float b = dot(o, d), c = dot(o, o) - R * R, h = b * b - c;
+  if (h < 0.0) return vec2(1e9, -1e9);
+  h = sqrt(h); return vec2(-b - h, -b + h);
+}
+${DENSITY_GLSL}
 float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
 void main() {
   vec2 uv = v_uv + u_jitter;
@@ -498,6 +534,42 @@ export function cloudLayer({ gl, caps, emptyVao }) {
   };
   let mode = "sheet", lastWork = null;
   const volumetric = (f) => march && shapeReady && f.tier.clouds?.scale > 0;
+  // The shadow map (SHADOW_FS). `map.drawn` is what the texture holds; `map.want` what this frame asks for.
+  const shadowProg = march ? program(gl, FULLSCREEN_VS, SHADOW_FS) : null;
+  const lit = texture2d(gl, 1, 1, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR, new Uint8Array([255]));
+  const map = { tex: null, fb: null, size: 0, drawn: null, want: null };
+  const drawShadowMap = () => {
+    const w = map.want;
+    if (map.size !== w.size) {
+      if (map.tex) { gl.deleteTexture(map.tex); gl.deleteFramebuffer(map.fb); }
+      map.tex = texture2d(gl, w.size, w.size, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR);
+      gl.bindTexture(gl.TEXTURE_2D, map.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      map.fb = target(gl, map.tex); map.size = w.size;
+    }
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, map.fb);
+    gl.useProgram(shadowProg.p);
+    const U = shadowProg.uniforms;
+    gl.activeTexture(gl.TEXTURE0 + 13); gl.bindTexture(gl.TEXTURE_3D, shapeTex); gl.uniform1i(U.u_shape, 13);
+    gl.uniform3f(U.u_map, w.cx, w.cz, w.side); gl.uniform3f(U.u_lightDir, ...w.dir);
+    gl.uniform1f(U.u_steps, w.steps); gl.uniform1f(U.u_texel, w.side / w.size);
+    fullscreen(gl, emptyVao, w.size, w.size);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0 + 13); gl.bindTexture(gl.TEXTURE_3D, null);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, map.tex); gl.generateMipmap(gl.TEXTURE_2D); gl.bindTexture(gl.TEXTURE_2D, null);
+    // A coarse copy for the meter (render.js: the exposure follows the light where the eye is): the 32 x 32 mip level.
+    const level = Math.round(Math.log2(w.size / 32));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, coarseFb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, map.tex, level);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) { gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, coarse); w.coarse = true; }
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    map.drawn = w;
+  };
+  const coarseFb = gl.createFramebuffer(), coarse = new Uint8Array(32 * 32 * 4);
   return {
     id: "clouds", label: "Clouds", source: "Illustrative fair-weather cumulus, volumetric (no weather data yet)", phase: "late",
     /** Whether the shape noise is built (or will never be: no float targets). */
@@ -509,8 +581,47 @@ export function cloudLayer({ gl, caps, emptyVao }) {
         gpuBytes: size ? size[0] * size[1] * 12 + 2 * histSize[0] * histSize[1] * 8 : 0, ...(lastWork ?? {}),
         vertices: mode === "sheet" ? grid.length / 2 : 3, triangles: mode === "sheet" ? idx.length / 3 : 1 };
     },
+    /**
+     * The shadow map this frame's shading reads (the frame block's cloudMap: centre x, z in the drifting frame, 1 / side,
+     * on), decided before the block is uploaded; prepare() draws it when it is stale. `drift`: the clouds' offset (m),
+     * `groundMsl` the height the shadows mostly fall on, `clouds` the layer's parameters, `sunDir` in scene axes.
+     */
+    shadowPlan(f, eye, sunDir, drift, groundMsl, clouds) {
+      const S = f.tier.clouds?.shadow;
+      if (!volumetric(f) || !S || !(sunDir[1] > 0.02)) { map.want = null; return [0, 0, 0, 0]; }
+      const mid = clouds.base + 0.35 * (clouds.top - clouds.base), reach = Math.max(mid - groundMsl, 0) / sunDir[1];
+      const side = S.size * S.texel;
+      // Where the rays that light the ground under the eye cross the reference height, in the drifting frame.
+      const cx = eye[0] + sunDir[0] * reach + drift[0], cz = eye[2] + sunDir[2] * reach + drift[1];
+      const d = map.drawn;
+      const key = [clouds.base, clouds.top, clouds.threshold, clouds.extinction, S.size, S.texel, S.steps].join();
+      // Stale: the Sun's rays have moved half a texel at the ground, or the wanted centre is an eighth of the side away.
+      const turned = d ? Math.hypot(sunDir[0] / sunDir[1] - d.dir[0] / d.dir[1], sunDir[2] / sunDir[1] - d.dir[2] / d.dir[1]) * (mid - groundMsl) : Infinity;
+      if (!d || d.key !== key || turned > 0.5 * S.texel || Math.max(Math.abs(cx - d.cx), Math.abs(cz - d.cz)) > side / 8) {
+        const snap = (v) => Math.round(v / S.texel) * S.texel;
+        map.want = { cx: snap(cx), cz: snap(cz), side, size: S.size, steps: S.steps, dir: [...sunDir], key };
+      } else map.want = d;
+      return [map.want.cx, map.want.cz, 1 / side, 1];
+    },
+    /**
+     * The fraction of the Sun's beam that reaches a scene point (x, z at `msl` metres above sea) through the clouds, from
+     * the drawn map's coarse copy (1.3 km cells, bilinear): for the meter. 1 with no map, above the layer or outside it.
+     */
+    beamAt(x, z, msl, sunDir, drift, clouds) {
+      const d = map.drawn;
+      if (!d || !d.coarse || !map.want || !(sunDir[1] > 0.02)) return 1;
+      const mid = clouds.base + 0.35 * (clouds.top - clouds.base);
+      if (msl > mid) return 1;
+      const k = (mid - msl) / sunDir[1];
+      const u = ((x + sunDir[0] * k + drift[0] - d.cx) / d.side + 0.5) * 32 - 0.5, v = ((z + sunDir[2] * k + drift[1] - d.cz) / d.side + 0.5) * 32 - 0.5;
+      if (u < 0 || v < 0 || u > 31 || v > 31) return 1;
+      const u0 = Math.min(30, Math.floor(u)), v0 = Math.min(30, Math.floor(v)), tu = u - u0, tv = v - v0, at = (i, j) => coarse[4 * (j * 32 + i)] / 255;
+      return (at(u0, v0) * (1 - tu) + at(u0 + 1, v0) * tu) * (1 - tv) + (at(u0, v0 + 1) * (1 - tu) + at(u0 + 1, v0 + 1) * tu) * tv;
+    },
+    shadowTexture: () => (map.want && map.drawn === map.want ? map.tex : lit),
     prepare(f) {
       mode = volumetric(f) ? "volume" : "sheet";
+      if (mode === "volume" && map.want && map.want !== map.drawn) drawShadowMap();
       if (mode !== "volume") { lastWork = null; return; }
       const T = f.tier.clouds;
       const w = Math.max(16, Math.round(f.target[0] * T.scale)), h = Math.max(16, Math.round(f.target[1] * T.scale)), k = T.up ?? 1;

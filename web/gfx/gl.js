@@ -5,7 +5,7 @@
  * Texture units every scene program may read without binding them itself (bound once per frame by render.js).
  * Layers use units 0 to 2 for their own textures.
  */
-export const UNITS = { u_detail: 3, u_shadow: 4, u_trans: 5, u_skyView: 6, u_aerial: 7, u_cover: 8, u_terrainNormal: 9, u_imgArray: 10, u_imgPages: 11, u_imgFinest: 12, u_objShadow: 13, u_cityHeight: 15 };   // 14 is the water pass's previous-frame blur (layers/water.js)
+export const UNITS = { u_detail: 3, u_shadow: 4, u_trans: 5, u_skyView: 6, u_aerial: 7, u_cover: 8, u_terrainNormal: 9, u_imgArray: 10, u_imgPages: 11, u_imgFinest: 12, u_objShadow: 13, u_cityHeight: 15, u_cloudShadow: 16 };   // 14 is the water pass's previous-frame blur (layers/water.js)
 
 /** The uniform block binding point of the frame block. */
 export const FRAME_BINDING = 0;

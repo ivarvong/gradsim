@@ -18,6 +18,9 @@ export const TIERS = {
 };
 // Objects (things.js owner): shadow: cascades, texels a side, distance (m) (gfx/shadow.js); forest: the tree levels of detail
 // (gfx/trees.js): mesh and impostor distances (m), impostor frame size (px), canopy shell on (layers/objects.js).
+// The clouds' shadow map (layers/clouds.js): texels a side, metres a texel, steps along each of the Sun's rays.
+TIERS.medium.clouds.shadow = { size: 512, texel: 64, steps: 12 };
+TIERS.high.clouds.shadow = { size: 1024, texel: 40, steps: 20 };
 TIERS.low.shadow = { cascades: 1, size: 1024, distance: 400 };
 TIERS.medium.shadow = { cascades: 2, size: 1536, distance: 1200 };
 TIERS.high.shadow = { cascades: 3, size: 2048, distance: 2000 };

@@ -15,8 +15,8 @@ export const FRAME = {
   viewProj: 0, eyeT: 16, sunDir: 20, sunE: 24, moonDir: 28, moonE: 32, skyE: 36, camRight: 40, camUp: 44, camFwd: 48,
   misc: 52, grid0: 56, grid1: 60, grid2: 64, gridSize: 68, atmo: 72, lightTOA: 76, cloud: 80, cloudWind: 84, season: 88, white: 92, observer: 96,
   localX: 100, localY: 104, localZ: 108, horizon: 112,
-  sunFull: 116, skyFull: 120, eclGeom: 124, umbraE: 128, moonAt: 132,
-  size: 136,
+  sunFull: 116, skyFull: 120, eclGeom: 124, umbraE: 128, moonAt: 132, cloudMap: 136,
+  size: 140,
 };
 
 export const FRAME_GLSL = `
@@ -51,6 +51,7 @@ layout(std140) uniform Frame {
   vec4 eclGeom;    // Moon distance (m), Moon radius (m), fraction of the Sun covered at the eye, 1 while an eclipse is on
   vec4 umbraE;     // umbral sky illuminance on a horizontal surface (lux)
   vec4 moonAt;     // the Moon's position in scene metres, where the sky was computed (the aircraft, or this eye)
+  vec4 cloudMap;   // the clouds' shadow map (layers/clouds.js): centre (m, in the drifting clouds' frame), 1 / its side (1/m), on (0/1)
 };
 /** A scene direction in the eye's own east-up-south axes (the sky's tables). */
 vec3 toLocal(vec3 d) { return vec3(dot(localX.xyz, d), dot(localY.xyz, d), dot(localZ.xyz, d)); }
@@ -64,7 +65,7 @@ export const AERIAL = { az: 48, el: 32, slices: 16 };
 
 export const COMMON_GLSL = `
 ${FRAME_GLSL}
-uniform sampler2D u_cityHeight;
+uniform sampler2D u_cityHeight; uniform sampler2D u_cloudShadow;
 uniform sampler2D u_detail; uniform sampler2D u_shadow; uniform sampler2D u_trans; uniform sampler2D u_skyView; uniform sampler2D u_aerial;
 ${atmosphereGlsl(atmosphere())}
 const float EARTH_R = 6371000.0;
@@ -152,19 +153,37 @@ float cloudCoverage(vec2 xz) { return cloudCoverageAt(xz, 0.0); }
 /** Cloud density (0 to 1) of the layer above a horizontal position, for the reflections and the low tier's sheet. */
 float cloudDensity(vec2 xz) { float c = cloudCoverage(xz); return c * c; }
 /**
- * Fraction of the direct beam from direction L that passes the cloud layer to reach p: optical depth of the column
- * the beam crosses at mid-layer, extinction x the column's thickness (taller where coverage is higher, as in the
- * volume) x its density; the direct beam plus forward-scattered light (two-stream diffuse transmission, asymmetry
- * 0.85; Bohren 1987).
+ * Fraction of the beam from direction L that reaches p through the cloud layer, direct and diffuse together
+ * (cloudTransmission below).
+ * With the volume drawn (medium and high tiers) the optical depth is the volume's own, marched along the Sun's rays
+ * into a map (layers/clouds.js, the shadow map: one texel per ray, addressed by where the ray crosses the reference
+ * height), so a shadow lies under each cumulus the eye sees and the gaps between them are sunlit. The plan alone
+ * (the low tier's sheet, and beyond the map's edge) gives the column's depth at mid-layer: extinction x the column's
+ * thickness (taller where coverage is higher) x its density.
  */
+/**
+ * Total transmission (direct plus diffuse) of a cloud of vertical optical depth tau for a beam at cosine mu0 from the
+ * vertical: the Eddington solution for conservative scattering (Shettle and Weinman 1970, "The transfer of solar
+ * irradiance through inhomogeneous turbid atmospheres evaluated by Eddington's approximation", J. Atmos. Sci. 27;
+ * Liou 2002, "An Introduction to Atmospheric Radiation", 6.5), asymmetry g = 0.85 for water droplets. Cloud droplets do
+ * not absorb visible light: what does not come out of the top comes out of the base, so a cumulus of depth 15 under
+ * a high Sun still passes 45 % of the beam, as diffuse light. (The form before this halved it: shadows 2.4x too dark.)
+ */
+float cloudTransmission(float tau, float mu0) {
+  return ((2.0 / 3.0 + mu0) + (2.0 / 3.0 - mu0) * exp(-tau / mu0)) / (4.0 / 3.0 + 0.15 * tau);
+}
 float cloudShadow(vec3 p, vec3 L) {
-  if (cloudWind.w < 0.5 || L.y < 0.02) return 1.0;
+  float ly = max(L.y, 0.02);
   float h = altitudeOf(p), mid = cloud.x + 0.35 * (cloud.y - cloud.x);
-  if (h > mid) return 1.0;
-  vec2 at = p.xz + L.xz / L.y * (mid - h);
+  vec2 at = p.xz + L.xz / ly * (mid - h);
+  vec2 uv = (at + cloudWind.xy - cloudMap.xy) * cloudMap.z + 0.5;
+  float m = texture(u_cloudShadow, uv).r;
+  if (cloudWind.w < 0.5 || L.y < 0.02 || h > mid) return 1.0;
+  float edge = cloudMap.w > 0.5 ? smoothstep(0.40, 0.49, max(abs(uv.x - 0.5), abs(uv.y - 0.5))) : 1.0;
+  if (edge <= 0.0) return m;
   float c = cloudCoverage(at);
   float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * c * c * (0.4 + 0.6 * c);
-  return mix(exp(-tau / L.y), 1.0 / (1.0 + 0.75 * 0.15 * tau), 0.5);
+  return mix(m, cloudTransmission(tau, L.y), edge);
 }
 ${SHADOW_GLSL}
 ${ECLIPSE_GLSL}
