@@ -144,14 +144,14 @@ vec4 previousBlur(vec3 at, vec2 spread) {
   vec4 sum = sharp * previousTap(u_prev, at.xy, u_prevScale);
   if (sharp < 1.0) {
     vec4 b = vec4(0.0);
-    // Taps jittered per pixel (interleaved gradient noise) within their strata, so what remains of a bright source
-    // is a smear rather than four copies.
-    float j = ign(gl_FragCoord.xy) - 0.5;
-    for (int k = 0; k < 4; k++) {
-      float x = (k == 0 ? -1.8 : k == 1 ? -0.6 : k == 2 ? 0.6 : 1.8) + 0.6 * j, w = k == 0 || k == 3 ? 0.198 : 0.835;
-      b += w * previousTap(u_prevBlur, at.xy + spread * x, u_prevScale * u_blurScale);
+    // Eight taps 0.6 standard deviations apart, Gaussian weights, of an image already blurred to a quarter of the
+    // resolution: close enough together that a bright source is a smear and not copies. They are not jittered: a
+    // per-pixel jitter showed on the water as a hatch, and fed itself back through the next frame's reflection.
+    for (int k = 0; k < 8; k++) {
+      float x = (float(k) - 3.5) * 0.6, w = exp(-0.5 * x * x);
+      b += vec4(w) * previousTap(u_prevBlur, at.xy + spread * x, u_prevScale * u_blurScale);
     }
-    sum += (1.0 - sharp) * b / (2.0 * (0.198 + 0.835));
+    sum += (1.0 - sharp) * b / 4.116;
   }
   return sum;
 }
