@@ -97,9 +97,12 @@ DASH = """async () => {
   const d = g.getImageData(0, 0, c.width, c.height).data, k = c.width / innerWidth;
   const at = (x, y) => { const i = 4 * (y * c.width + x); return [d[i], d[i + 1], d[i + 2]]; };
   const out = [];
+  // The compass's case on the glareshield (layers/aircraft.js inspect, NDC): its card has white graduations of its own.
+  const cb = sim.inspect("aircraft").compass;
+  const behindCompass = (u) => { if (!cb) return false; const nx = u.x / innerWidth * 2 - 1, ny = 1 - u.y / innerHeight * 2, m = 32 / innerHeight; return nx > cb.x0 - m && nx < cb.x1 + m && ny > cb.y0 - m && ny < cb.y1 + m; };
   for (const u of sim.papiProjected().filter((u) => u.end === "16")) {
     const x = Math.round(u.x * k), y = Math.round(u.y * k);
-    let ring = 0, ringN = 0, hot = 0;
+    let ring = 0, ringN = 0, hot = 0, ringHot = 0;
     for (let dy = -16; dy <= 16; dy++) for (let dx = -16; dx <= 16; dx++) {
       const px = x + dx, py = y + dy;
       if (px < 0 || py < 0 || px >= c.width || py >= c.height) continue;
@@ -107,12 +110,16 @@ DASH = """async () => {
       if (rad >= 9 && rad <= 16) {
         ringN++;
         const l = 0.2126 * r + 0.7152 * gc + 0.0722 * b;
-        // The cowling is dark. The glareshield is a lit grey pad, warm under the sun, and still not the sky.
+        // The glareshield is a dark pad, grey and warm under the sun, and still not the sky.
         if (l < 48 || (l < 160 && r > b + 6)) ring++;
       }
-      if (rad <= 6 && ((r > 170 && r > gc * 2 && r > b * 2) || (r > 220 && gc > 200 && b > 170))) hot++;
+      // A lamp's core is a spot: red or white within 6 px and none of it out in the ring. The cowling ahead of the
+      // glareshield is white paint in sunlight, a band that runs on through the ring; that is not a lamp.
+      const lit = (r > 170 && r > gc * 2 && r > b * 2) || (r > 220 && gc > 200 && b > 170);
+      if (rad <= 6 && lit) hot++;
+      if (rad >= 9 && rad <= 16 && lit) ringHot++;
     }
-    out.push({ x: u.x, y: u.y, colour: u.colour, onDash: ringN > 20 && ring / ringN > 0.75, hot });
+    out.push({ x: u.x, y: u.y, colour: u.colour, onDash: ringN > 20 && ring / ringN > 0.75, hot: ringHot > 0 ? 0 : hot, core: hot, ringHot, compass: behindCompass(u) });
   }
   return JSON.stringify({ view: sim.camera().mode, units: out });
 }"""
@@ -129,10 +136,11 @@ def check_papi(name, sixteen, probe):
     assert sixteen == [], (name, "cockpit PAPI is the depth-tested sprite, not the overlay", sixteen)
     assert probe["units"], (name, "runway 16 PAPI did not project")
     for u in probe["units"]:
-        if u["onDash"]:
+        # A unit behind the compass is under the card's own white graduations: the sample cannot tell them from a lamp.
+        if u["onDash"] and not u["compass"]:
             assert u["hot"] == 0, (name, "PAPI painted on the glareshield", u)
     if name == "desktop":
-        assert all(u["onDash"] and u["hot"] == 0 for u in probe["units"]), (name, probe["units"])
+        assert all(u["onDash"] and (u["hot"] == 0 or u["compass"]) for u in probe["units"]), (name, probe["units"])
 
 def check_readings(name, s, r, variation_east):
     """The instruments against the snapshot, by independent arithmetic."""

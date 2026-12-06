@@ -249,7 +249,8 @@ void main() {
   float ao = clamp(v_ao, 0.0, 1.0);
   // Illuminance, pre-exposed. The windows (per vertex, with the mesh's normal), the bounce, the lamps.
   vec3 fillE = v_fill * (${CABIN_ALBEDO.toFixed(2)} / (1.0 - ${CABIN_ALBEDO.toFixed(2)})) * 0.35 + u_bounce.rgb * ex;
-  vec3 E = (v_sky + fillE) * ao + lampE(v_body, nb) * ex * mix(1.0, ao, 0.5);
+  vec3 lamps = lampE(v_body, nb) * ex;
+  vec3 E = (v_sky + fillE) * ao + lamps * mix(1.0, ao, 0.5);
   vec3 L = albedo * (1.0 - metal) / M_PI * E, Lsun = vec3(0.0);
   // The Sun and the Moon through the glazing.
   vec2 vis = terrainShadow(v_pos);
@@ -273,7 +274,8 @@ void main() {
   }
   // A lamp's lens: the luminance that gives its intensity over its area (emit = 1 / area, m-2).
   if (emit > 0.0) L += WARM * (inst == 1 ? u_light.y : u_light.x) * emit * ex;
-  o = finish(adapt(L, Lsun, v_fill), 1.0);
+  // The illuminant the eye adapts to here: the windows' light and the lamps' together.
+  o = finish(adapt(L, Lsun, v_fill + lamps), 1.0);
 }`.replace(/CABIN_L\(([^)]+)\)/g, `($1 * ${(CABIN_ALBEDO / Math.PI).toFixed(4)})`);
 
 /**

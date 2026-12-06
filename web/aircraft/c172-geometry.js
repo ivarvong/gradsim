@@ -163,6 +163,8 @@ export const panelFS = (waterline) => PANEL.fs + (PANEL.midWL - waterline) * Mat
  * the skin), and its crown near the nose bowl is the cut-off.
  */
 export const GLARE = { lipFS: 20, lipWL: 16.5, baseWL: 16.3, roll: 1.0, droopFrom: 13, droop: 4.5, halfWidth: 19.9 };
+/** The magnetic compass on the glareshield's crown: its case's centre and half extents along FS, BL, WL (inches). */
+export const COMPASS = { fs: 13.5, bl: 0, wl: GLARE.baseWL + 2.0, half: [1.3, 1.45, 1.15] };
 /** The glareshield's top surface: WL at (FS, BL). */
 export function glareWL(station, butt) {
   const b = Math.abs(butt), d = b > GLARE.droopFrom ? Math.pow((b - GLARE.droopFrom) / (GLARE.halfWidth - GLARE.droopFrom), 2) * GLARE.droop : 0;

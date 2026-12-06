@@ -22,7 +22,7 @@ import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { PBR_GLSL, METAL_F0 } from "../gfx/model.js";
 import { createC172Cockpit } from "../aircraft/c172-cockpit.js";
-import { SECTIONS, sectionAt, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL_WL, FIN_TIP_WL, GLARE, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
+import { SECTIONS, sectionAt, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL_WL, FIN_TIP_WL, GLARE, COMPASS, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
 
 const D = Math.PI / 180;
 
@@ -522,7 +522,7 @@ export function createAircraft(gl) {
     inspect: () => ({ aircraft: "c172", drawn: state.drawn, view: state.view, vertices: state.vertices, triangles: state.triangles, drawCalls: state.drawn ? 2 + (state.cockpitCalls ?? 0) : 0,
       sillY: state.sillY, thresholdY: state.thresholdY, worldFraction: state.worldFraction ?? 1,
       // The opaque edge in front of the pilot, left to right, in NDC: the glareshield lip or the cowl crown, whichever is higher.
-      edge: state.edge ? state.edge.map((p) => ({ x: p.x, y: p.y })) : null,
+      edge: state.edge ? state.edge.map((p) => ({ x: p.x, y: p.y })) : null, compass: state.compass ?? null,
       cockpit: panel3d && state.cockpitCalls ? { ...panel3d.stats, atlas: panel3d.atlasStats() } : null, cockpitError: state.cockpitError ?? null }),
     draw(f) {
       state.drawn = false;
@@ -567,7 +567,16 @@ export function createAircraft(gl) {
           for (let station = Math.min(base, 7); station >= -36; station -= 6) consider(station, topWL(station, b));
           return best;
         }).filter(Boolean);
-      } else { state.sillY = null; state.thresholdY = null; state.worldFraction = 1; state.edge = null; }
+        // The compass's case stands on the glareshield in front of the world: its box on screen, NDC of the same projection.
+        const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+        for (let k = 0; k < 8; k++) {
+          const p = world(stationAt(COMPASS.fs + (k & 1 ? 1 : -1) * COMPASS.half[0], COMPASS.bl + (k & 2 ? 1 : -1) * COMPASS.half[1], COMPASS.wl + (k & 4 ? 1 : -1) * COMPASS.half[2]));
+          const x = ndcX(f.viewProj, p); if (x === null) continue;
+          const y = ndcY(f.viewProj, p);
+          box.x0 = Math.min(box.x0, x); box.x1 = Math.max(box.x1, x); box.y0 = Math.min(box.y0, y); box.y1 = Math.max(box.y1, y);
+        }
+        state.compass = Number.isFinite(box.x0) ? box : null;
+      } else { state.sillY = null; state.thresholdY = null; state.worldFraction = 1; state.edge = null; state.compass = null; }
       gl.bindVertexArray(vao);
       gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0);
       gl.bindVertexArray(null);
