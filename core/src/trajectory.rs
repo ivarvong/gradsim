@@ -44,7 +44,20 @@ pub struct Column {
     pub frame: &'static str,
 }
 
-const C172_STORES: [(&str, &str); c172::STORES] = [("engine_speed", "rad/s"), ("fuel_left", "kg"), ("fuel_right", "kg")];
+/// The tyres' elastic deflections follow the engine and the tanks: along and across each wheel, in gear order.
+const C172_STORES: [(&str, &str); c172::STORES] = [
+    ("engine_speed", "rad/s"),
+    ("fuel_left", "kg"),
+    ("fuel_right", "kg"),
+    ("tyre_nose_along", "m"),
+    ("tyre_nose_across", "m"),
+    ("tyre_left_along", "m"),
+    ("tyre_left_across", "m"),
+    ("tyre_right_along", "m"),
+    ("tyre_right_across", "m"),
+    ("tail_skid_along", "m"),
+    ("tail_skid_across", "m"),
+];
 const SR71_STORES: [(&str, &str); sr71::STORES] = [
     ("fuel_1a", "kg"),
     ("fuel_1", "kg"),
@@ -56,6 +69,12 @@ const SR71_STORES: [(&str, &str); sr71::STORES] = [
     ("fuel_6b", "kg"),
     ("power_left", "fraction"),
     ("power_right", "fraction"),
+    ("tyre_nose_along", "m"),
+    ("tyre_nose_across", "m"),
+    ("tyre_left_along", "m"),
+    ("tyre_left_across", "m"),
+    ("tyre_right_along", "m"),
+    ("tyre_right_across", "m"),
 ];
 
 /// The unit and frame of an observation field (`snapshot::WIRE`). Angles are radians and everything else SI unless

@@ -1758,7 +1758,12 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   oil temperature and pressure, two tanks and a selector with fuel burned from the stores; a blade-element-momentum
   propeller swept over the disc. Torque reaction, P-factor, spiralling slipstream, slipstream speed and gyroscopic
   precession are separate terms, each in the snapshot.
-- **Ground** (`mod.rs` `tyre`): slip-angle side force by Smiley and Horne, toe brakes per side, the nosewheel through
+- **Ground** (`mod.rs` `tyre`, `vehicle.rs` `grip` and `Tyre`): each contact carries an elastic deflection along and
+  across its wheel as two integrated stores, so friction holds at rest (parked on a 2 % slope or in a 25 kt crosswind
+  the aircraft does not move: `tests/ground.rs`). The tyre's lateral and fore-and-aft springs, relaxation length and
+  cornering power come from its size and pressure by NACA TN 4110 (eqs. 23, 33, 48, 64, 83; `docs/sources/`), and the
+  side force of a yawed rolling tyre is its eq. 79. Cornering power is 4.7 per radian per unit load at rest (it was an
+  estimated 3.0). Tyre size is MIL-T-5041G's 6.00-6; the pressures are from memory. Toe brakes per side, the nosewheel through
   its bungee (10 deg, castering past it), runway surfaces dry, wet and grass. Propeller, wingtip and tail strikes are
   statuses; a wingtip ends the flight only past 0.25 m.
 - **Weight and balance** (`mass.rs`, `observe.rs`): seats, baggage areas and tanks move the c.g. and inertia; Normal and

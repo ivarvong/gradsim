@@ -38,17 +38,21 @@ use crate::frames::{v, Body, Inertial, V};
 use crate::num;
 use crate::sim::{CrashCause, SimError, Status};
 use crate::time::{Dt, Tick, Time};
-use crate::vehicle::{Braking, GearLeg, Part, Steering};
+use crate::vehicle::{grip, Braking, Deflection, GearLeg, Part, Steering, Tread};
 use crate::world::{initial_motion, Anchor, Spawn};
 use simkernel::body::{MassProps, Motion, Wrench};
 use simkernel::step::{fingerprint_with, Forces, Load, RigidBody, StepError};
 
-/// Integrated stores: crankshaft speed (rad/s), then fuel in the left and right tanks (kg).
-pub const STORES: usize = 3;
+/// Integrated stores: crankshaft speed (rad/s), fuel in the left and right tanks (kg), then each gear contact's
+/// elastic deflection along and across its wheel (m; `vehicle::grip`), in `gear` order.
+pub const STORES: usize = 3 + 2 * LEGS;
+/// Gear contacts: nose, left main, right main, tail skid.
+pub const LEGS: usize = 4;
 pub type Stores = [f64; STORES];
 pub const ENGINE: usize = 0;
 pub const FUEL_LEFT: usize = 1;
 pub const FUEL_RIGHT: usize = 2;
+pub const DEFLECTION: usize = 3;
 
 /// Flap travel rate of the electric flap motor, degrees per second. FROM MEMORY, UNVERIFIED (about 10 s from 0 to
 /// 30 degrees); the handbook available here does not state it.
@@ -88,12 +92,6 @@ pub struct EngineState {
 /// beyond that the wheel castes and its side force stays at that limit.
 pub const NOSE_STEERING: f64 = 0.1745;
 pub const NOSE_BUNGEE: f64 = 0.35;
-/// Tyre cornering power per unit load, per radian: Smiley and Horne (NACA TN 4110, NTRS 19930084870), eq. 82 for a
-/// type III tyre with the 172P's 6.00-6 at about 30 psi and its static deflection (tyre data FROM MEMORY): about
-/// 3 per radian. ESTIMATE.
-pub const CORNERING: f64 = 3.0;
-/// Below this forward speed the slip angle is taken against it, m/s, so a wheel at rest holds. CHOSEN.
-pub const SLIP_FLOOR: f64 = 0.5;
 /// How deep a wingtip may dig before the flight ends (a strike above that is a status), m. CHOSEN.
 pub const WINGTIP_CRASH_DEPTH: f64 = 0.25;
 /// Propeller tip at the bottom of its arc, body axes from the reference c.g.: about 11 in (0.28 m) above the ground
@@ -470,8 +468,9 @@ impl C172 {
         };
         let mut gear = Wrench::ZERO;
         let mut contacts = 0;
+        let mut rates_out = [0.0; STORES];
         let friction = d.systems.surface.friction();
-        for leg in &self.gear {
+        for (leg_index, leg) in self.gear.iter().enumerate() {
             let brake = match leg.braking {
                 Braking::None => 0.0,
                 Braking::Toe { side: Side::Left, .. } => u.brake_left,
@@ -479,7 +478,10 @@ impl C172 {
                 Braking::Brakes(_) => 0.5 * (u.brake_left + u.brake_right),
             };
             let at = GearLeg { at: leg.at - cg, ..*leg };
-            gear = gear.plus(tyre(&at, &friction, env, t, m, u.yaw, brake));
+            let k = DEFLECTION + 2 * leg_index;
+            let (wrench, rates) = tyre(&at, &friction, env, t, m, u.yaw, brake, [s[k], s[k + 1]]);
+            gear = gear.plus(wrench);
+            (rates_out[k], rates_out[k + 1]) = (rates[0], rates[1]);
             contacts += (at.compression(env, t, m) > 0.0) as u32;
         }
         // Stores: the rotor's torque balance, the tanks feeding the engine.
@@ -492,7 +494,10 @@ impl C172 {
         let (draw, _) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], propulsion.engine.fuel_flow);
         Evaluation {
             wrench: aero.plus(thrust).plus(gear),
-            flow: [accel, -draw[0], -draw[1]],
+            flow: {
+                (rates_out[ENGINE], rates_out[FUEL_LEFT], rates_out[FUEL_RIGHT]) = (accel, -draw[0], -draw[1]);
+                rates_out
+            },
             mass,
             cg,
             contacts,
@@ -699,7 +704,8 @@ pub fn spawn<E: Env>(veh: &C172, env: &E, anchor: &Anchor, how: Spawn, scenario:
         },
         ..discrete
     };
-    let stores = [w, fuel[0], fuel[1]];
+    let mut stores = [0.0; STORES];
+    (stores[ENGINE], stores[FUEL_LEFT], stores[FUEL_RIGHT]) = (w, fuel[0], fuel[1]);
     let mass = mass::mass_props(&scenario.loading, fuel).0;
     State { body: RigidBody { tick: Tick(0), motion, stores, mass }, discrete, status: Status::Flying }
 }
@@ -738,23 +744,33 @@ pub fn step<E: Env>(veh: &C172, env: &E, s: &State, u: &Controls, dt: Dt) -> Res
     Ok(State { body: next, discrete, status: judge(veh, env, t, &next.motion, cg) })
 }
 
-/// One tyre on the ground (the C172's own; the shared `GearLeg::contact` stays as the SR-71 uses it): the strut's
-/// spring and damper; rolling resistance and toe-brake friction from the runway surface; side force from the slip
-/// angle by Smiley and Horne's empirical curve (NACA TN 4110, NTRS 19930084870, eq. 79: F / (mu Fz) = s - 4 s^3 / 27
-/// up to s = 1.5, then 1, with s = N psi / (mu Fz)); the nosewheel steered through its bungee and castering past the
-/// bungee's limit. The tail skid keeps its own friction.
+/// One tyre on the ground: the strut's spring and damper; rolling resistance and toe-brake friction from the runway
+/// surface; and the tread's grip with its elastic state `z` (`vehicle::grip`: static holding, the side force of a
+/// yawed rolling tyre by Smiley and Horne, NACA TN 4110 eqs. 33, 48, 64, 79 and 83, from the tyre's size and
+/// pressure). The nosewheel is steered through its bungee and casters past the bungee's limit. The tail skid keeps
+/// its own friction. Returns the wrench and the rates of `z`.
 #[allow(clippy::too_many_arguments)]
-fn tyre<E: Env>(leg: &GearLeg, surface: &systems::Friction, env: &E, t: Time, m: &Motion, yaw: f64, brake: f64) -> Wrench {
+fn tyre<E: Env>(
+    leg: &GearLeg,
+    surface: &systems::Friction,
+    env: &E,
+    t: Time,
+    m: &Motion,
+    yaw: f64,
+    brake: f64,
+    z: Deflection,
+) -> (Wrench, [f64; 2]) {
     let probe = env.surface(t, m.pos + m.att.apply(leg.at));
+    let (k0, _) = leg.springs(0.0);
     if probe.depth <= 0.0 {
-        return Wrench::ZERO;
+        return (Wrench::ZERO, grip(k0, None, 0.0, 0.0, 0.0, z, 0.0, 0.0).1);
     }
     let n = probe.normal;
     let slip = m.vel + m.att.apply(m.omega.cross(leg.at)) - probe.velocity;
     let closing = slip.dot(n);
     let load = (leg.stiffness * probe.depth - leg.damping * closing).max(0.0);
     let (steer, side_cap, wheel) = match leg.steering {
-        Steering::Fixed => (0.0, f64::INFINITY, !matches!(leg.braking, Braking::None) || leg.rolling_friction < 0.1),
+        Steering::Fixed => (0.0, f64::INFINITY, matches!(leg.tread, Tread::Tyre(_))),
         Steering::Steered(max) => (yaw * max, NOSE_BUNGEE, true),
     };
     let (rolling, mu_side, mu_brake) = match (wheel, leg.braking) {
@@ -763,23 +779,19 @@ fn tyre<E: Env>(leg: &GearLeg, surface: &systems::Friction, env: &E, t: Time, m:
         (true, Braking::Brakes(_) | Braking::Toe { .. }) => (surface.rolling, surface.side, surface.braking * brake),
     };
     let heading = m.att.apply(v(num::cos(steer), num::sin(steer), 0.0));
-    let friction = match (heading - n * heading.dot(n)).unit() {
-        None => V::ZERO,
+    let (friction, rates) = match (heading - n * heading.dot(n)).unit() {
+        None => (V::ZERO, grip(k0, None, 0.0, 0.0, 0.0, z, 0.0, 0.0).1),
         Some(fwd) => {
             let side = n.cross(fwd);
             let tangent = slip - n * closing;
-            let along = tangent.dot(fwd);
-            let across = tangent.dot(side);
-            let grip = rolling * num::tanh(along / 0.01) + mu_brake * num::tanh(along / 0.1);
-            // Slip angle against the rolling speed, floored so a wheel at rest still holds.
-            let psi = num::atan2(across, along.abs().max(SLIP_FLOOR));
-            let limit = mu_side * load;
-            let s = if limit > 0.0 { (CORNERING * load * psi.abs() / limit).min(1.5) } else { 0.0 };
-            let lateral = (limit * (s - 4.0 * s * s * s / 27.0)).min(side_cap * load);
-            fwd * (-grip * load) + side * (-lateral * psi.signum())
+            let (k, relaxation) = leg.springs(load);
+            let (f, rates) = grip(k, relaxation, load, (rolling + mu_brake) * load, mu_side * load, z, tangent.dot(fwd), tangent.dot(side));
+            // The bungee's limit on the nosewheel; the mains have none.
+            let across = if side_cap.is_finite() { f[1].clamp(-side_cap * load, side_cap * load) } else { f[1] };
+            (fwd * f[0] + side * across, rates)
         }
     };
-    Wrench::at(leg.at, m.att.inverse().apply(n * load + friction))
+    (Wrench::at(leg.at, m.att.inverse().apply(n * load + friction)), rates)
 }
 
 /// The kernel's fingerprint continued over the discrete state: equal fingerprints mean bit-identical flights.
