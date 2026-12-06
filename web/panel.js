@@ -47,9 +47,9 @@ const GAP2 = 8;
  * clear for the runway on final, `cy` the boresight's height (45 % down), where the status caption, the mode line (FMA)
  * and the annunciation go.
  */
-export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false }) {
+export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, cy: cyIn = null }) {
   const { top: T, right: R, bottom: B, left: L } = inset;
-  const cy = H * 0.45, cx = W / 2, portrait = H > W;
+  const cy = cyIn ?? H * 0.45, cx = W / 2, portrait = H > W;
   const half = Math.min(90, W * 0.22);
   const runway = { x: cx - half, y: cy - 30, w: 2 * half, h: 30 + Math.min(140, H * 0.23) };
   const C = controlRects(W, H, inset);

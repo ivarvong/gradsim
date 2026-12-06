@@ -18,7 +18,7 @@ import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
-import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY } from "./camera.js";
+import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight } from "./camera.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { trimCruise } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
@@ -741,13 +741,14 @@ function resize() {
 }
 /** The instruments' layout for the size and the view: in portrait's cockpit view they sit on the airframe's panel. */
 function relayout() {
-  const cy = H * 0.45;
+  // The view axis on screen: 45 % down, and in the Cessna's seat lower in the window so the panel is in it (camera.js).
+  const cy = view.mode === "cockpit" && VISUAL === "c172" && W > H ? cockpitBoresight(W, H, F) : H * 0.45;
   // The glareshield's sill on screen in the cockpit view (each airframe's own angle, camera.js FRAMING), with the head's pitch.
   const sill = view.mode === "cockpit" ? cy + F * Math.tan(Math.atan(FRAMING[VISUAL].sillTan) + (view.pitch ?? 0)) : null;
   // Portrait: the 2D dials, large, on the airframe's panel (about 120 CSS px each on a 440-wide phone, against 57 for the
   // 3D panel's own at the seat's true distance: unreadable on the owner's phone, 29 November); the 3D instruments only in
   // landscape and on a desktop, where the panel is large enough to read.
-  layout = layoutPanel({ width: W, height: H, inset: insets(), instruments: instrumentsOn, sill, panel3d: view.mode === "cockpit" && W > H });
+  layout = layoutPanel({ width: W, height: H, inset: insets(), instruments: instrumentsOn, sill, cy, panel3d: view.mode === "cockpit" && W > H });
   layout.sill = sill;
   hudClear = true;
   panel.setLayout(layout, Math.min(3, devicePixelRatio || 1));
@@ -877,11 +878,11 @@ function paint() {
     const control = (name) => raw(name) / scale;
     // flaps and fuel_selector are position indices (core/src/controls.rs), not thousandths. The cockpit poses from these.
     const controls = { pitch: control("pitch"), roll: control("roll"), throttle: control("throttle"), mixture: control("mixture"),
-      trim: control("trim"), flaps: raw("flaps") / 3, fuel: raw("fuel_selector") };
+      trim: control("trim"), flaps: raw("flaps") / 3, fuel: raw("fuel_selector"), yaw: control("yaw") };
     const vehicle = { body, view: view.mode, pitch: control("pitch"), roll: control("roll"), yaw: control("yaw"), brake: sr71 ? control("brake") : Math.max(control("brake_left"), control("brake_right")),
       throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
       type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds: s.tick / core.schema.tick_hz,
-      readings, palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
+      readings, systems: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema) : null, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
     renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, F, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
   }
   // The instruments: the model's readings, then only what changed is redrawn.

@@ -21,37 +21,22 @@
 import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { PBR_GLSL, METAL_F0 } from "../gfx/model.js";
-import { CABIN_GLSL } from "../gfx/cabin.js";
-import { createCockpit, c172Cockpit } from "../aircraft/cockpit.js";
+import { createC172Cockpit } from "../aircraft/c172-cockpit.js";
+import { SECTIONS, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL_WL, FIN_TIP_WL, GLARE, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
 
 const D = Math.PI / 180;
 
 /** Control travel (radians), TCDS 3A12. Positive: trailing edge down (elevator, ailerons), to the right (rudder). */
 export const TRAVEL = { elevatorUp: 28 * D, elevatorDown: 23 * D, aileronUp: 20 * D, aileronDown: 15 * D, rudder: 16.17 * D };
 
-/** Fuselage stations: [x, top z, bottom z, half width, squareness exponent] (APPROXIMATE, see the header). */
-export const STATIONS = [
-  [2.02, 0.065, 0.32, 0.30, 2.4],
-  [1.90, 0.025, 0.38, 0.42, 2.8],
-  [1.70, -0.005, 0.41, 0.47, 3.2],
-  [1.40, -0.05, 0.43, 0.50, 3.5],
-  [1.00, -0.14, 0.46, 0.52, 3.6],
-  [0.75, -0.42, 0.48, 0.53, 3.6],
-  [0.50, -0.66, 0.50, 0.53, 3.6],
-  [0.30, -0.80, 0.50, 0.53, 3.8],
-  [-0.20, -0.82, 0.50, 0.53, 3.8],
-  [-0.80, -0.82, 0.48, 0.52, 3.6],
-  [-1.20, -0.76, 0.44, 0.49, 3.2],
-  [-1.60, -0.64, 0.36, 0.43, 3.0],
-  [-2.20, -0.50, 0.22, 0.32, 2.8],
-  [-3.20, -0.40, 0.02, 0.22, 2.6],
-  [-4.40, -0.34, -0.16, 0.13, 2.4],
-  [-5.40, -0.32, -0.26, 0.06, 2.2],
-  [-5.80, -0.30, -0.29, 0.015, 2.0],
-];
-export const THRUST_Z = 0.135, PROP_X = 2.06, PROP_R = 1.905 / 2;
-const WING = { root: 0.55, le: 0.62, chord: 1.65, tipChord: 1.12, taperFrom: 2.55, tip: 5.46, z: -0.80, dihedral: 1.733 * D };
-const GEAR = { main: [-0.30, 1.27, 1.20], nose: [1.35, 0, 1.20], mainR: 0.19, noseR: 0.16 };
+/** Fuselage stations: [x, top z, bottom z, half width, squareness exponent], from the type's stations and waterlines
+ *  (aircraft/c172-geometry.js SECTIONS, where each number's source is). */
+export const STATIONS = SECTIONS.map(([station, top, bottom, half, e]) => [fs(station), wl(top), wl(bottom), half * IN, e]);
+export const THRUST_Z = wl(THRUST_WL), PROP_X = fs(PROP_STATION), PROP_R = PROP_DIAMETER_IN * IN / 2;
+// The wing's chord line at the root: 3.5 in above its lower surface there (NACA 2412 of 64 in chord).
+const WING = { root: WING_STATION.rootBL * IN, le: fs(WING_STATION.le), chord: WING_STATION.chord * IN, tipChord: 1.12, taperFrom: 2.55, tip: 5.46, z: wl(WING_STATION.lower + 3.5), dihedral: 1.733 * D };
+const GEAR = GEAR_BODY;
+const TAIL_Z = wl(TAIL_WL), FIN_Z = wl(TAIL_WL - 1), FIN_TIP_Z = wl(FIN_TIP_WL);
 
 // Parts (the vertex attribute): which rigid transform moves a vertex.
 export const PART = { body: 0, leftAileron: 1, rightAileron: 2, elevator: 3, rudder: 4 };
@@ -66,7 +51,7 @@ export function naca(t, camber, pos, thick) {
 /**
  * The airframe as triangles: Float32Array of [x y z, nx ny nz, r g b, material, part] per vertex (11 floats; body axes)
  * and Uint32 indices. Materials: 0 paint (the shader paints windows, stripe and seams on it from the body position),
- * 1 dark (tyres, interior trim), 2 metal (struts, legs), 3 interior (panel and glareshield). Pure; tested.
+ * 1 dark (tyres), 2 metal (struts, legs). The cabin's interior is its own mesh (aircraft/c172-cabin.js). Pure; tested.
  */
 export function c172Mesh() {
   const v = [], idx = [];
@@ -124,7 +109,7 @@ export function c172Mesh() {
   // Spinner: a cone from the nose bowl to its point.
   const spin = [];
   for (let i = 0; i <= 6; i++) {
-    const t = i / 6, r = 0.18 * Math.sqrt(1 - t * t) + 0.004, x = PROP_X + t * 0.26;
+    const t = i / 6, r = 0.18 * Math.sqrt(1 - t * t) + 0.004, x = PROP_X - 0.03 + t * (fs(SPINNER_TIP_FS) - PROP_X + 0.03);
     spin.push(Array.from({ length: 16 }, (_, k) => [x, r * Math.cos(2 * Math.PI * k / 16), THRUST_Z + r * Math.sin(2 * Math.PI * k / 16)]));
   }
   surface(spin, WHITE, 0, PART.body, true);
@@ -141,7 +126,7 @@ export function c172Mesh() {
     return out;
   };
   for (const side of [-1, 1]) {
-    surface([0.5, 1.5, 2.55, 2.9].map((y) => wingRow(y * side, 0, 1)), WHITE, 0, PART.body, true);
+    surface([WING.root, 1.5, 2.55, 2.9].map((y) => wingRow(y * side, 0, 1)), WHITE, 0, PART.body, true);
     surface([2.9, 4.0, 5.1].map((y) => wingRow(y * side, 0, 0.74)), WHITE, 0, PART.body, true);
     surface([5.1, 5.4].map((y) => wingRow(y * side, 0, 1)), WHITE, 0, PART.body, true);
     const ail = [2.9, 4.0, 5.1].map((y) => y * side);
@@ -150,17 +135,18 @@ export function c172Mesh() {
     const tipRow = wingRow(5.4 * side, 0, 1), c = tipRow.reduce((a, p) => a.map((x, k) => x + p[k] / tipRow.length), [0, 0, 0]);
     fan(tipRow, [c[0], 5.46 * side, c[2]], [0, side, 0], WHITE, 0);
     // Struts: streamlined tubes from the fuselage's lower side to the wing.
-    const a = [0.20, 0.50 * side, 0.42], b = [0.25, 2.55 * side, WING.z - 2.55 * Math.tan(WING.dihedral) + 0.02];
+    const foot = WING_STATION.strut.foot, head = WING_STATION.strut.head;
+    const a = stationAt(foot[0], foot[1] * side, foot[2]), b = stationAt(head[0], head[1] * side, head[2]);
     tube(a, b, 0.045, 0.02, METAL, 2);
     // Main gear: a spring-steel leg out and down to the wheel; the wheel and its fairing.
     const wheel = [GEAR.main[0], GEAR.main[1] * side, GEAR.main[2] - GEAR.mainR];
-    tube([GEAR.main[0], 0.45 * side, 0.46], [wheel[0], wheel[1] - 0.08 * side, wheel[2]], 0.045, 0.02, METAL, 2);
+    tube([GEAR.main[0], 0.45 * side, wl(-19)], [wheel[0], wheel[1] - 0.08 * side, wheel[2]], 0.045, 0.02, METAL, 2);
     wheelAt(wheel, GEAR.mainR, 0.13, DARK);
     fairing(wheel, GEAR.mainR, 0.13, side);
   }
   // Nose gear: strut and wheel.
   const nw = [GEAR.nose[0], 0, GEAR.nose[2] - GEAR.noseR];
-  tube([GEAR.nose[0] + 0.05, 0, 0.40], [nw[0], 0, nw[2]], 0.035, 0.035, METAL, 2);
+  tube([GEAR.nose[0] + 0.05, 0, wl(-17)], [nw[0], 0, nw[2]], 0.035, 0.035, METAL, 2);
   wheelAt(nw, GEAR.noseR, 0.11, DARK);
   fairing(nw, GEAR.noseR, 0.11, 0);
   // Horizontal tail (NACA 0012): root chord 1.2 m, tip 0.9 m, span 3.45 m; the aft 42 % is elevator.
@@ -177,12 +163,12 @@ export function c172Mesh() {
     const rowsH = ys.map((y) => tailRowS(y, 0, 0.58)), rowsE = ys.map((y) => tailRowS(y, 0.59, 1));
     surface(rowsH, WHITE, 0, PART.body, true);
     surface(rowsE, WHITE, 0, PART.elevator, true);
-    fan(tailRowS(1.725 * side, 0, 1), [htLe(1.725) - 0.45, 1.73 * side, -0.33], [0, side, 0], WHITE, 0);
+    fan(tailRowS(1.725 * side, 0, 1), [htLe(1.725) - 0.45, 1.73 * side, TAIL_Z], [0, side, 0], WHITE, 0);
   }
-  function tailRowS(y, from, to) { return tsT.filter((t) => t >= from - 1e-9 && t <= to + 1e-9).length ? tailRow(y, from, to, htLe(y), htCh(y), -0.33) : []; }
-  // Fin and rudder: swept, from the tailcone's top to 2.68 m above the ground (z -1.48); the aft 38 % is rudder.
+  function tailRowS(y, from, to) { return tsT.filter((t) => t >= from - 1e-9 && t <= to + 1e-9).length ? tailRow(y, from, to, htLe(y), htCh(y), TAIL_Z) : []; }
+  // Fin and rudder: swept, from the tailcone's top to its tip (2.64 m above the wheels); the aft 38 % is rudder.
   const finRow = (h, from, to) => {
-    const z = -0.36 - h * 1.12, xle = -3.95 - h * 1.15, chord = 1.55 - h * 0.75, out = [];
+    const z = FIN_Z + h * (FIN_TIP_Z - FIN_Z), xle = -3.95 - h * 1.15, chord = 1.55 - h * 0.75, out = [];
     const t2 = tsT.filter((t) => t >= from - 1e-9 && t <= to + 1e-9);
     for (const t of t2) out.push([xle - t * chord, naca(t, 0, 0.4, 0.10)[0] * chord, z]);
     for (const t of [...t2].reverse().slice(1, -1)) out.push([xle - t * chord, naca(t, 0, 0.4, 0.10)[1] * chord, z]);
@@ -191,12 +177,7 @@ export function c172Mesh() {
   surface([0, 0.5, 1].map((h) => finRow(h, 0, 0.58)), WHITE, 0, PART.body, true);
   surface([0, 0.5, 1].map((h) => finRow(h, 0.59, 1)), WHITE, 0, PART.rudder, true);
   // Dorsal fin: a low wedge ahead of the fin, along the tailcone's top.
-  for (const side of [-1, 1]) surface([[[-2.6, 0, -0.47], [-3.95, 0.035 * side, -0.37]], [[-2.6, 0, -0.47], [-3.97, 0, -0.66]]], WHITE, 0, 0, false, [0, side, 0]);
-  // Cockpit: glareshield (a dark shelf over the panel) and the panel's face.
-  const gs = [];
-  for (const x of [0.62, 0.80, 0.98]) gs.push([-0.5, -0.25, 0, 0.25, 0.5].map((y) => [x, y, -0.13 + (x - 0.62) * 0.02 + y * y * 0.10]));
-  surface(gs, PANEL, 3, 0, false, [0, 0, -1]);
-  surface([[-0.5, -0.25, 0, 0.25, 0.5].map((y) => [0.62, y, -0.13 + y * y * 0.10]), [-0.5, -0.25, 0, 0.25, 0.5].map((y) => [0.60, y, 0.35])], PANEL, 3, 0, false, [-1, 0, 0]);
+  for (const side of [-1, 1]) surface([[[-2.6, 0, FIN_Z - 0.09], [-3.95, 0.035 * side, FIN_Z]], [[-2.6, 0, FIN_Z - 0.09], [-3.97, 0, FIN_Z - 0.30]]], WHITE, 0, 0, false, [0, side, 0]);
   return { vertices: new Float32Array(v), indices: new Uint32Array(idx) };
 
   function tube(a, b, r0, r1, colour, mat) {
@@ -287,24 +268,25 @@ in vec3 v_pos; in vec3 v_normal; in vec3 v_col; in float v_mat; in vec3 v_body; 
 #define OCCLUSION_LOCKED 1
 ${COMMON_GLSL}
 ${PBR_GLSL}
-${CABIN_GLSL}
 uniform float u_cockpit;
 out vec4 o;
 // Paint scheme and glazing from the body position (ILLUSTRATIVE scheme; window outlines APPROXIMATE, POH three-view).
 // 0 paint, 1 glass, 2 stripe, 3 seam.
 float region(vec3 b, vec3 n) {
-  if (b.x < 1.02 && b.x > 0.28 && b.z < -0.15 && n.x > 0.06 && abs(b.y) < 0.515) return 1.0;    // windshield
+  // The glazing's outlines, from the type's stations (aircraft/c172-geometry.js): windscreen FS 7 to 33 above WL 18 (less at
+  // its wrapped corners), door windows FS 30.5 to 62.5 between WL 13 and 28.5, rear side windows to FS 98, rear window.
+  if (b.x < ${fs(7.5).toFixed(3)} && b.x > ${fs(33).toFixed(3)} && b.z < ${wl(17.6).toFixed(3)} + abs(b.y) * 0.16 && n.x > 0.06) return 1.0;    // windshield
   bool side = abs(n.y) > 0.5;
-  if (side && b.z < -0.26 && b.z > -0.77 && b.x < 1.00 + (b.z + 0.26) * 0.9 && b.x > -0.30) return 1.0;   // door windows
-  if (side && b.z < -0.32 && b.z > -0.72 + max(0.0, -0.45 - b.x) * 0.25 && b.x < -0.42 && b.x > -1.40) return 1.0;  // rear side windows
-  if (n.z < -0.45 && b.x < -0.95 && b.x > -1.95 && abs(b.y) < 0.36 && b.z < -0.45) return 1.0;    // rear window
-  if (side && abs(b.x - 1.02 - (b.z + 0.26) * 0.9) < 0.012 && b.z > -0.80 && b.z < 0.45) return 3.0;  // door seam (front)
-  if (side && abs(b.x + 0.34) < 0.010 && b.z > -0.80 && b.z < 0.45) return 3.0;                     // door seam (rear)
+  if (side && b.z < ${wl(13).toFixed(3)} && b.z > ${wl(28.5).toFixed(3)} && b.x < ${fs(30.5).toFixed(3)} + (b.z - ${wl(13).toFixed(3)}) * 0.29 && b.x > ${fs(62.5).toFixed(3)}) return 1.0;   // door windows
+  if (side && b.z < ${wl(13.5).toFixed(3)} && b.z > ${wl(28).toFixed(3)} + max(0.0, ${fs(88).toFixed(3)} - b.x) * 0.25 && b.x < ${fs(68.5).toFixed(3)} && b.x > ${fs(98).toFixed(3)} + (b.z - ${wl(13.5).toFixed(3)}) * 0.6) return 1.0;  // rear side windows
+  if (n.z < -0.45 && b.x < ${fs(92).toFixed(3)} && b.x > ${fs(112).toFixed(3)} && abs(b.y) < 0.34 && b.z < ${wl(22.5).toFixed(3)}) return 1.0;    // rear window
+  if (side && abs(b.x - ${fs(28).toFixed(3)} - (b.z - ${wl(13).toFixed(3)}) * 0.29) < 0.012 && b.z > ${wl(40).toFixed(3)} && b.z < ${wl(-19).toFixed(3)}) return 3.0;  // door seam (front)
+  if (side && abs(b.x - ${fs(65.3).toFixed(3)}) < 0.010 && b.z > ${wl(40).toFixed(3)} && b.z < ${wl(-19).toFixed(3)}) return 3.0;                     // door seam (rear)
   // A generic 1980s 172 scheme (ILLUSTRATIVE, no operator's): a dark blue cheat line from the cowl sweeping up the
   // tailcone, a gold pinstripe under it, and the same pair across the fin.
   float sweep = max(0.0, -3.9 - b.x) * 0.22;
-  if (side && b.z > -0.06 - sweep && b.z < 0.05 - sweep && b.x > -5.3 && b.x < 1.95) return 2.0;      // stripe
-  if (side && b.z > 0.075 - sweep && b.z < 0.105 - sweep && b.x > -5.0 && b.x < 1.9) return 4.0;     // pinstripe
+  if (side && b.z > 0.10 - sweep && b.z < 0.21 - sweep && b.x > -5.3 && b.x < 1.95) return 2.0;      // stripe
+  if (side && b.z > 0.235 - sweep && b.z < 0.265 - sweep && b.x > -5.0 && b.x < 1.9) return 4.0;     // pinstripe
   if (b.x < -4.6 && abs(n.y) > 0.6 && b.z < -0.90 && b.z > -1.05) return 2.0;                       // fin stripe
   if (b.x < -4.6 && abs(n.y) > 0.6 && b.z < -1.08 && b.z > -1.12) return 4.0;                       // fin pinstripe
   return 0.0;
@@ -313,7 +295,7 @@ uniform sampler2D u_reg;    // the registration's letters (createAircraft: drawn
 // The registration on the tailcone's sides, reading front to back on both sides; 0 where there are no letters.
 float registration(vec3 b, vec3 n) {
   if (abs(n.y) < 0.5) return 0.0;
-  float u = (b.x + 3.85) / 1.5, v = (b.z + 0.35) / 0.25;
+  float u = (b.x + 3.85) / 1.5, v = (b.z + 0.15) / 0.25;
   if (n.y < 0.0) u = 1.0 - u;
   if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) return 0.0;
   return texture(u_reg, vec2(u, v)).a;
@@ -331,65 +313,16 @@ void main() {
     else if (r > 2.5) albedo *= 0.35;
     if (glass < 0.5) albedo = mix(albedo, vec3(0.02, 0.03, 0.06), registration(v_body, normalize(v_bodyN)));
     rough = 0.32;
-  } else if (v_mat < 1.5) { rough = 0.8; } else if (v_mat < 2.5) { rough = 0.35; spec = 0.5; } else {
-    // Panel and glareshield (ILLUSTRATIVE): a powder-coat crinkle read from the mipmapped, anisotropically filtered detail
-    // texture (1.6 mm texels, and a 5 cm mottle), so it fades by its own filtering at any distance and density. It was a
-    // per-cell sin() hash of 4 mm cells, unfiltered once a cell spans more than a pixel: on a phone, the panel's coarse
-    // square "noise" (screenshots of 29 November); sin() of large arguments is also imprecise on mobile GPUs.
-    float wear = cabinWear(v_body);
-    rough = mix(0.78, 0.42, wear);
-    float g = texture(u_detail, v_body.yz / 0.41 + v_body.x * 0.37).r - 0.5, g2 = texture(u_detail, v_body.yz / 12.3).g - 0.5;
-    albedo *= 1.0 + 0.16 * g + 0.10 * g2;
-    albedo *= 1.0 - 0.38 * wear;
-    bool shelf = normalize(v_bodyN).z < -0.5;
-    if (shelf) albedo *= 0.40;                                            // the anti-glare top: darker, flatter
-    else albedo *= 1.15 + 0.12 * smoothstep(0.35, -0.1, v_body.z);     // the face, lighter towards its top
-    if (shelf && v_body.x < 0.70) albedo *= 1.7;                          // the lip, so the shelf's edge reads
-  }
-  if (inside) {
-    // From inside the cabin: the glass is not drawn (it is looked through); the rest is the cabin's lining and trim.
-    if (glass > 0.5) discard;
-    n = -n;
-    if (v_mat < 2.5) {
-      // The shell is a coarse loft. Shade the lining as a smooth section, with a little grain and a seam.
-      vec3 bn = normalize(v_bodyN);
-      vec2 rad = v_body.yz - vec2(0.0, -0.02);
-      if (length(rad) > 0.05) {
-        vec3 sb = normalize(vec3(bn.x * 0.20, normalize(rad)));
-        if (dot(sb, bn) < 0.0) sb = -sb;
-        n = normalize(mat3(u_model) * normalize(mix(bn, sb, 0.88)));
-      }
-      float grain = simHash(floor(v_body.yz * 70.0)), mottle = simHash(v_body.yz * 9.0);
-      float seam = exp(-pow((v_body.z + 0.04) / 0.0035, 2.0));
-      albedo = vec3(0.42, 0.40, 0.36) * (0.88 + 0.14 * grain) * (0.94 + 0.08 * mottle) * (1.0 - 0.35 * seam);
-    } else albedo = vec3(0.018, 0.018, 0.017);
-  }
-  // The cabin's inside is lit through its windows only: 50 % of the light outside (CHOSEN).
-  // The panel sees the sky through the windscreen more directly than the lining does (CHOSEN 0.8 against 0.5).
-  float shade = v_mat > 2.5 ? 0.8 : (inside ? 0.5 : 1.0);
+  } else if (v_mat < 1.5) { rough = 0.8; } else { rough = 0.35; spec = 0.5; }
+  // From the seat the airframe is what is seen of it outside the glazing: the cowling, the wings' undersides, the
+  // struts and the wheels. The cabin's shell, seen from its inside, is the cabin's own mesh (aircraft/c172-cabin.js).
+  if (u_cockpit > 0.5 && (inside || glass > 0.5)) discard;
+  if (inside) { if (glass > 0.5) discard; n = -n; }
   vec2 vis = terrainShadow(v_pos);
-  // The Sun reaches the cabin only through the glazing (gfx/cabin.js). The shadow map is too coarse to cut the windows.
-  float win = (inside || v_mat > 2.5) ? cabinSun(v_body) : 1.0;
-  float sunVis = vis.x;
-  if (v_mat > 2.5) vis.x = 0.0;
-  else if (inside) vis.x *= mix(0.04, 0.45, win);
-  vec3 E = irradiance(n, v_pos, vis, inside ? 0.25 : 1.0);
-  // The cabin's light comes through tinted glazing and off the lining: the sky's blue mostly gone (CHOSEN 70 %).
-  // Its colour is the frame's illuminant (Sun plus sky), the light the eye is adapted to (tone.js chromatic adaptation):
-  // a grey panel then shows grey. Colourless light (this was 70 % grey) is turned blue by that adaptation under a low,
-  // yellow Sun: the navy panel and glareshield of the phone's screenshots (29 November).
-  if (inside || v_mat > 2.5) {
-    // Same split as the cockpit: ambient is the inverse of the display white balance, so lining greys stay grey.
-    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-    float Ey = dot(E, LUMA);
-    vec3 neutral = 1.0 / max(white.rgb, vec3(0.04));
-    // The lining follows the cockpit: the sky sets exposure, and the cabin is the darker interior of the photo.
-    float lift = mix(3.2, 4.4, smoothstep(0.08, 0.55, sunDir.y));
-    E = neutral * (Ey / max(dot(neutral, LUMA), 1e-6)) * lift;
-  }
   vec3 L;
   if (glass > 0.5) {
     // Tinted glazing over a dark cabin: the sky and ground reflected by Fresnel (Schlick, n = 1.5).
+    vec3 E = irradiance(n, v_pos, vis, 1.0);
     vec3 R = reflect(-V, n);
     float F = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
     vec3 refl = R.y > 0.0 ? skyLookup(R) : vec3(dot(skyE.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.12 / M_PI) * exposure();
@@ -397,30 +330,12 @@ void main() {
     o = finish(applyAerial(L, v_pos), 1.0);
     return;
   }
-  if (inside || v_mat > 2.5) {
-    float ao = v_mat > 2.5 ? clamp(v_ao, 0.4, 1.0) * clamp(1.0 - length(fwidth(normalize(v_bodyN))) * 5.0, 0.6, 1.0) : 0.85;
-    L = albedo / M_PI * E * shade * ao;
-    // The panel and glareshield take the Sun as a real beam through the windows, with a satin highlight on the lip.
-    if (v_mat > 2.5) {
-      Surface su = Surface(albedo, 0.0, rough, 0.0, 0.0, ao, vec3(0.0));
-      vec3 sun = sunE.rgb * win * sunVis * cloudShadow(v_pos, sunDir.xyz);
-      // Body normal: the shelf faces up (-z), the panel face faces the pilot (-x). n is in scene axes.
-      vec3 bn = normalize(transpose(mat3(u_model)) * n);
-      float nl = dot(n, sunDir.xyz);
-      float toward = clamp(0.06 * max(-bn.z, 0.0), 0.0, 1.0);
-      float sunY = max(dot(sun, vec3(0.2126, 0.7152, 0.0722)), 0.0);
-      L += albedo / M_PI * mix(vec3(sunY), sun, 0.58) * toward;
-      // The shelf faces the sky. A full sun here is what blew the lip to white; a trace keeps the warm rim.
-      if (nl > 0.0 && -bn.z > 0.25) L += pbrLight(su, n, V, sunDir.xyz, sun * 0.08);
-      // The airframe's own shelf shows past the cockpit lip. Same charcoal hold as the interior.
-      L *= mix(1.0, 0.012, smoothstep(0.1, 0.6, max(-bn.z, 0.0)));
-      float Fr = 0.04 + 0.96 * pow(1.0 - abs(dot(n, V)), 5.0);
-      L += Fr * 0.06 * E / M_PI;
-    }
-  } else {
+  {
     // Outside: the material model of gfx/pbr.js with the baked per-vertex occlusion (bake/aircraft.py c172_occlusion):
     // white paint under a glossy clear coat, rough tyres and trim, bare aluminium struts and legs (ILLUSTRATIVE values).
-    Surface su = Surface(albedo, 0.0, 0.45, 1.0, 0.07, v_ao, vec3(0.0));
+    // The coat is a polyurethane that has weathered (clear-coat roughness 0.2, strength 0.6): it does not mirror the
+    // ground at the grazing angles the cowl's deck is seen from the seat.
+    Surface su = Surface(albedo, 0.0, 0.45, 0.6, 0.2, v_ao, vec3(0.0));
     if (v_mat > 0.5 && v_mat < 1.5) { su.roughness = 0.85; su.clearCoat = 0.0; }
     else if (v_mat > 1.5) { su.albedo = vec3(${METAL_F0.aluminium.join(", ")}) * 0.85; su.metallic = 1.0; su.roughness = 0.38; su.clearCoat = 0.0; }
     // Screen-space occlusion (gfx/occlusion.js) with the baked one, the darker of the two: the baked knows the airframe's
@@ -434,18 +349,16 @@ void main() {
     L += pbrAmbient(su, n, V, skyDiffuse) / max(exposure(), 1e-9);
   }
   // The landing lamp's lens in the left wing's leading edge, seen from ahead when it is on: 3,000 cd/m2 (CHOSEN; it blooms).
-  if (atmo.w > 0.0 && distance(v_body, vec3(0.63, -2.3, -0.86)) < 0.09) L += atmo.w * 3000.0 * vec3(1.0, 0.86, 0.68) * max(dot(normalize(v_bodyN), vec3(1.0, 0.0, 0.0)), 0.0);
+  if (atmo.w > 0.0 && distance(v_body, vec3(${(WING.le + 0.01).toFixed(3)}, -2.3, ${(WING.z - 2.3 * Math.tan(WING.dihedral)).toFixed(3)})) < 0.09) L += atmo.w * 3000.0 * vec3(1.0, 0.86, 0.68) * max(dot(normalize(v_bodyN), vec3(1.0, 0.0, 0.0)), 0.0);
   // Navigation lights (14 CFR 23.2530 colours): red at the left wing tip, green at the right, white at the tail; seen
   // from outside only, 300 cd/m2 on their lenses (CHOSEN: an LED lens's order of magnitude; visible by day as a spot).
   if (!inside && v_mat < 0.5) {
     // Lenses of about 8 cm: at the tip's leading edge, and at the tailcone's end (not the rudder's trailing edge above it).
-    vec3 tipL = vec3(0.50, -5.44, ${(WING.z - 5.44 * Math.tan(WING.dihedral)).toFixed(3)}), tipR = tipL * vec3(1.0, -1.0, 1.0);
+    vec3 tipL = vec3(${(WING.le - 0.12).toFixed(3)}, -5.44, ${(WING.z - 5.44 * Math.tan(WING.dihedral)).toFixed(3)}), tipR = tipL * vec3(1.0, -1.0, 1.0);
     if (distance(v_body, tipL) < 0.09) L += 300.0 * vec3(1.0, 0.05, 0.02);
     else if (distance(v_body, tipR) < 0.09) L += 300.0 * vec3(0.05, 1.0, 0.35);
-    else if (distance(v_body, vec3(-5.80, 0.0, -0.30)) < 0.07) L += 300.0 * vec3(1.0);
+    else if (distance(v_body, vec3(${STATIONS.at(-1)[0].toFixed(3)}, 0.0, ${((STATIONS.at(-1)[1] + STATIONS.at(-1)[2]) / 2).toFixed(3)})) < 0.07) L += 300.0 * vec3(1.0);
   }
-  // At night the panel's own lighting: a faint warm glow on the panel and glareshield (0.003 cd/m2, ILLUSTRATIVE).
-  if (v_mat > 2.5) L += atmo.w * 0.003 * vec3(1.0, 0.7, 0.5);
   o = finish(applyAerial(L * exposure(), v_pos), 1.0);
 }`;
 const AC_SHADOW_FS = `#version 300 es
@@ -599,7 +512,7 @@ export function createAircraft(gl) {
   // The landing light: in the left wing's leading edge (172P), aimed 4 degrees down from the body axis; 100,000 cd with a
   // beam about 14 degrees wide (CHOSEN, the order of a PAR-36 landing lamp); on when the street lights are (render.js
   // lightsOn: from civil dusk), as a pilot would switch it on at night (ILLUSTRATIVE rule: the sim has no light switch).
-  const LAMP = { body: [0.62, -2.3, -0.86], aim: [Math.cos(4 * D), 0, Math.sin(4 * D)], intensity: 100000, cosHalf: Math.cos(7 * D) };
+  const LAMP = { body: [WING.le, -2.3, WING.z - 2.3 * Math.tan(WING.dihedral)], aim: [Math.cos(4 * D), 0, Math.sin(4 * D)], intensity: 100000, cosHalf: Math.cos(7 * D) };
   const lampOut = { position: [0, 0, 0], direction: [0, 0, 0], intensity: 0, cosHalf: LAMP.cosHalf };
   return {
     /** The planes of the cockpit's projection (cockpitVP), drawn in the front depth range; null from outside. */
@@ -610,7 +523,7 @@ export function createAircraft(gl) {
       sillY: state.sillY, thresholdY: state.thresholdY, worldFraction: state.worldFraction ?? 1,
       // The opaque edge in front of the pilot, left to right, in NDC: the glareshield lip or the cowl crown, whichever is higher.
       edge: state.edge ? state.edge.map((p) => ({ x: p.x, y: p.y })) : null,
-      cockpit: panel3d && state.cockpitCalls ? { ...panel3d.stats, atlas: panel3d.atlasStats() } : null }),
+      cockpit: panel3d && state.cockpitCalls ? { ...panel3d.stats, atlas: panel3d.atlasStats() } : null, cockpitError: state.cockpitError ?? null }),
     draw(f) {
       state.drawn = false;
       const veh = f.vehicle;
@@ -633,23 +546,25 @@ export function createAircraft(gl) {
         const ndcY = (m, p) => { const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; return (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w; };
         const ndcX = (m, p) => { const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; return w > 0.05 ? (m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w : null; }
         const world = (b) => [0, 1, 2].map((i) => model[12 + i] + model[i] * b[0] + model[4 + i] * b[1] + model[8 + i] * b[2]);
-        const sill = world([1.0, 0, -0.14]);
-        state.sillY = ndcY(vp, sill); state.thresholdY = ndcY(f.viewProj, [0, 0, 0]);
+        // The cut-off straight ahead of the seat: the cowl's deck at the firewall or the glareshield's far edge.
+        const eb = EYE_STATION.bl;
+        state.sillY = Math.max(ndcY(vp, world(stationAt(0, eb, topWL(0, eb)))), ndcY(vp, world(stationAt(screenBaseFS(eb) + 0.5, eb, glareWL(screenBaseFS(eb) + 0.5, eb)))));
+        state.thresholdY = ndcY(f.viewProj, [0, 0, 0]);
         state.worldFraction = Math.min(1, Math.max(0, (1 - state.sillY) / 2));
-        // The dash the pilot cannot see through: the glareshield lip, and the cowl crown where it rises above that lip.
-        // The cabin roof (above the windshield cut, z < -0.25) is not part of it. NDC of the world projection, the same
-        // one the runway lights use, so a light's screen position can be tested against this edge.
-        state.edge = [-0.52, -0.34, -0.17, 0, 0.17, 0.34, 0.52].map((y) => {
+        // The dash the pilot cannot see through, left to right: the glareshield and the cowl's deck beyond it. NDC of the
+        // world projection, the same one the runway lights use, so a light's screen position can be tested against this edge.
+        state.edge = [-19, -13, -6.5, 0, 6.5, 13, 19].map((b) => {
           let best = null, ny = -Infinity;
-          const consider = (b) => {
-            if (b[2] < -0.25) return;
-            const p = world(b), x = ndcX(f.viewProj, p);
+          const consider = (station, waterline) => {
+            if (waterline === null) return;
+            const p = world(stationAt(station, b, waterline)), x = ndcX(f.viewProj, p);
             if (x === null) return;
             const yk = ndcY(f.viewProj, p);
             if (yk > ny) { ny = yk; best = { x, y: yk }; }
           };
-          consider([0.98, y, -0.13 + (0.98 - 0.62) * 0.02 + y * y * 0.10]);
-          for (const s of STATIONS) if (s[0] > 0.4 && Math.abs(y) <= s[3]) consider([s[0], y, s[1]]);
+          const base = screenBaseFS(b);
+          consider(GLARE.lipFS, glareWL(GLARE.lipFS, b)); consider(base + 0.5, glareWL(base + 0.5, b));
+          for (let station = Math.min(base, 7); station >= -36; station -= 6) consider(station, topWL(station, b));
           return best;
         }).filter(Boolean);
       } else { state.sillY = null; state.thresholdY = null; state.worldFraction = 1; state.edge = null; }
@@ -663,9 +578,10 @@ export function createAircraft(gl) {
       if (inCockpit && veh.view === "cockpit" && veh.panel3d !== false) {
         // High on desktop, medium on a phone, low if the governor steps down. The mesh is rebuilt; the program is not.
         const lod = (f.tier?.detail ?? 0) >= 2 ? "high" : (f.tier?.detail ?? 0) >= 1 ? "medium" : "low";
-        if (!panel3d) panel3d = createCockpit(gl, c172Cockpit(lod));
-        else if (panel3d.lod !== lod) panel3d.rebuild(c172Cockpit(lod));
-        panel3d.draw(f, model, vp, veh.readings ?? null, veh.palette ?? "day", 1 - (f.light?.day ?? 1), veh.controls ?? null);
+        // A cabin that fails to build (a driver refusing its shader) is reported once and not drawn; the flight goes on.
+        if (!panel3d && !state.cockpitError) { try { panel3d = createC172Cockpit(gl); } catch (err) { state.cockpitError = String(err?.message ?? err); console.warn("172 cockpit: " + state.cockpitError); } }
+        if (!panel3d) return;
+        panel3d.draw(f, model, vp, veh, lod);
         state.cockpitCalls = panel3d.stats.drawCalls;
       }
     },

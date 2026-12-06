@@ -1,6 +1,7 @@
 // Where the view is taken from: the pilot's eye (cockpit), or outside the aircraft (chase). Pure functions on the
 // camera that render.js's cameraFromSnapshot fills: { eye, fwd, right, down }, Float64Array(3) each, in the scene's
 // north-east-down frame. Physics never sees any of this.
+import { SEAT, EYE_STATION, PANEL, cutoff } from "./aircraft/c172-geometry.js";
 
 /** The camera modes, in the order the key and the menu cycle through them: the pilot's seat with the airframe around it,
  * outside behind the aircraft, and the pilot's eye with no airframe drawn (an unobstructed view). */
@@ -171,13 +172,26 @@ export const scaffolded = (params) => params.get("visual") === "sr71" && params.
 
 /** Chase-view framing per airframe: distance behind and height above the centre of gravity (m), orbit limits. */
 export const FRAMING = {
-  // The seat looks 10 degrees down (CHOSEN): the coaming and the panel fill the frame the way a 172S photo does,
-  // and the sill stays above 40 % of the viewport (cockpit_check). A phone in landscape still holds the lower row.
-  c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0, pitch: -0.175 }, sillTan: 0.15 / 0.90 },
+  // The Cessna's seat: the left seat's design eye (aircraft/c172-geometry.js SEAT, the offset from the core's eye),
+  // looking along the longitudinal axis. The sill is the cut-off over the nose straight ahead of that eye.
+  c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0, pitch: 0 }, sillTan: Math.tan(cutoff(0).deg * Math.PI / 180), seat: SEAT, seatHeight: 0, lean: 0 },
   // The SR-71's cockpit view rests 10 degrees down (CHOSEN): its instruments sit 25 to 45 degrees under the eye line.
   // Its sill: the coaming's edge 1.0 m ahead of and 0.125 m under the eye (aircraft/cockpit.js sr71Cockpit).
   sr71: { distance: 46, height: 8, target: 1.0, rest: { yaw: 0, pitch: -0.17 }, sillTan: 0.125 / 1.0 },
 };
+
+/**
+ * Where the view's axis meets the screen in the Cessna's cockpit, pixels from the top, for a W x H view of focal
+ * length F pixels. The eye looks along the aircraft's longitudinal axis; a screen is a window much smaller than the
+ * eye's field, so the window is placed lower than centred on that axis (an off-axis projection, the shift of a view
+ * camera: still one true perspective from the one eye, nothing tilted) until it reaches down to the second row of
+ * instruments, and never higher than a quarter of the way down so the sky keeps its share.
+ */
+export function cockpitBoresight(W, H, F) {
+  const down = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.0)) / (EYE_STATION.fs - PANEL.fs);
+  return Math.max(0.25 * H, Math.min(0.45 * H, H - down * F));
+}
+const PANEL_ROW2_WL = 7.35;
 
 /** The SR-71 model's pilot eye and gear contact in its body axes (bake/aircraft.py header; checked against the baked
  * file in test/aircraft.test.mjs), and the Cessna's (core/src/c172.rs: eye; gear contact 1.20 m below the CG). */
