@@ -55,7 +55,16 @@ export const CORE_PEAK = 4.0, HALO_PEAK = 0.5;
  */
 export const CORE_PEAK_SATURATED = 1.0;
 /** The core's limit for a colour (linear rgb), as the GLSL's corePeakFor. */
-export const corePeakFor = ([r, g, b]) => { const hi = Math.max(r, g, b), lo = Math.min(r, g, b); return CORE_PEAK + (CORE_PEAK_SATURATED - CORE_PEAK) * (hi > 0 ? 1 - lo / hi : 0); };
+export const corePeakFor = (c) => CORE_PEAK + (CORE_PEAK_SATURATED - CORE_PEAK) * signalColour(c);
+/**
+ * How far a light's colour is a signal's (0 a white, 1 a red, green or yellow): its saturation 1 - min / max taken
+ * from 0.6 to 0.9, CHOSEN so that a tungsten white (0.42) is no signal and aviation yellow (0.94) is one. A white
+ * brighter than the display clips to white in every channel, as it does on film and in the eye (a halogen lamp is
+ * orange only when it is dim enough to see its colour); a signal never does, because its colour is its meaning.
+ */
+export const signalColour = ([r, g, b]) => { const hi = Math.max(r, g, b), lo = Math.min(r, g, b), t = Math.min(1, Math.max(0, ((hi > 0 ? 1 - lo / hi : 0) - 0.6) / 0.3)); return t * t * (3 - 2 * t); };
+/** How many times its limit a white's channels may reach before they clip (to white), CHOSEN. */
+export const WHITE_OVERDRIVE = 8;
 /**
  * How large a point can look. A display cannot show more than its white, so a light whose core would exceed it is
  * not clipped (that throws its light away: a 15,000 cd PAPI unit a mile off by day is six times display white over a
@@ -131,10 +140,11 @@ export function sprite(b, pixelDeg, coreSigma, limit = CORE_PEAK, sceneDeg = pix
 const f = (x) => x.toPrecision(8);
 /** GLSL: haloPsf (sr^-1) at theta degrees for the OBSERVER. */
 export const PSF_GLSL = `
-float corePeakFor(vec3 c) {
+float signalColour(vec3 c) {
   float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
-  return mix(${CORE_PEAK.toFixed(1)}, ${CORE_PEAK_SATURATED.toFixed(1)}, hi > 0.0 ? 1.0 - lo / hi : 0.0);
+  return smoothstep(0.6, 0.9, hi > 0.0 ? 1.0 - lo / hi : 0.0);
 }
+float corePeakFor(vec3 c) { return mix(${CORE_PEAK.toFixed(1)}, ${CORE_PEAK_SATURATED.toFixed(1)}, signalColour(c)); }
 float haloPsf(float theta) {
   float t2 = theta * theta, q = 1.0 + t2 / 0.01;
   return ${f(1 - 0.08 * a4(OBSERVER.age))} * 1.5e5 / pow(1.0 + t2 / ${f(0.045 ** 2)}, 1.5)
@@ -169,7 +179,9 @@ float pointSprite(float E, vec3 colour) {
   float grow = min(max(corePeak / limit, 1.0), (sigmaMax / sigma0) * (sigmaMax / sigma0));
   float sigma = sigma0 * sqrt(grow);
   float shown = min(corePeak / grow, limit);
-  v_core = vec4(colour * shown, sigma);
+  // A white past the display's limit clips to white, channel by channel; a signal keeps its colour (signalColour).
+  float drive = min(corePeak, limit * mix(${WHITE_OVERDRIVE.toFixed(1)}, 1.0, signalColour(colour)));
+  v_core = vec4(min(colour * max(drive, shown), vec3(limit * cmax)), sigma);
   float p1 = haloPsf(pixDeg), h0 = b * (1.0 - shown * grow / max(corePeak, 1e-30)) * p1;
   float s = h0 > ${HALO_PEAK.toFixed(2)} ? pow(h0 / ${HALO_PEAK.toFixed(2)}, 1.0 / 6.0) : 1.0;
   float amp = min(h0, ${HALO_PEAK.toFixed(2)}) / haloPsf(pixDeg / s);
