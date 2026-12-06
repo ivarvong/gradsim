@@ -51,7 +51,7 @@ test("on the runway: its switches answer their keys, the brakes hold, and the au
 test("at Mach 3 the auto-rudder stands aside and a held arrow is a small input", { skip }, () => {
   press("KeyF"); frames(2);
   assert.ok(get("mach") > 2.9 && get("contacts") === 0, "F: cruising");
-  assert.equal(sim.message(), "", "the Cessna's hint for a final approach is not shown");
+  assert.ok(!sim.annunciationsShown().some((a) => a.text.includes("FINAL")), "the Cessna's hint for a final approach is not shown");
   fly(3);
   assert.deepEqual(sim.controls().assist, { on: true, rudder: 0, line: false }, "on, and commanding nothing in the air: the SAS has the yaw");
   keyDown("ArrowDown"); fly(2);

@@ -225,11 +225,78 @@ export function briefFor({ device = "keyboard", start = "runway", vehicle = "c17
       "The flight waits: Space or Enter starts it."];
 }
 
-/** One line shown for a few seconds when the start is switched in flight (F, or the menu). */
-export function startHint({ start = "runway", device = "keyboard", runway = "", finalKt = 70, vehicle = "c172" } = {}) {
+/**
+ * One line for the annunciation row when the start is switched in flight (F, or the menu): short, because it is
+ * shown at the top edge and never over the view. `flapsDeg`: the flaps a final start begins with.
+ */
+export function startHint({ start = "runway", device = "keyboard", runway = "", finalKt = 65, flapsDeg = 0, vehicle = "c172" } = {}) {
   const vr = ROTATE_KT[vehicle] ?? ROTATE_KT.c172;
-  if (start === "runway") return device === "touch" ? `Runway ${runway}. Throttle to the top; pull at ${vr} kt.` : `Runway ${runway}. Hold W for power; pull (down arrow) at ${vr} kt.`;
-  return device === "touch" ? `On final for runway ${runway}, ${finalKt} kt. Flaps 10, then 20; hold 65 kt.` : `On final for runway ${runway}, ${finalKt} kt. G: flaps. S: less power. Hold 65 kt.`;
+  if (start === "runway") return device === "touch" ? `RWY ${runway}: FULL THROTTLE, PULL AT ${vr} KT` : `RWY ${runway}: HOLD W, PULL AT ${vr} KT`;
+  const set = `FINAL RWY ${runway}: ${finalKt} KT${flapsDeg ? `, FLAPS ${flapsDeg}` : ""}`;
+  return device === "touch" ? set : `${set}. S: LESS POWER`;
+}
+
+// ---- The view's centre is kept clear ---------------------------------------------------------------------------------
+
+/**
+ * The part of the screen nothing of the HUD may cover: the middle 40 % of the width and the middle 50 % of the
+ * height, where the runway, its lights and the horizon ahead are on final (CHOSEN: the owner's standard is a sight
+ * picture with nothing on it; tapes and readouts live at the edges). In a cockpit view the picture ends at the
+ * glareshield: with `sill` (its screen y) the region stops there, and the panel below is the airframe's.
+ */
+export function keepOut(W, H, sill = null) {
+  const y = 0.25 * H, bottom = sill === null ? 0.75 * H : Math.min(0.75 * H, sill);
+  return { x: 0.3 * W, y, w: 0.4 * W, h: Math.max(0, bottom - y) };
+}
+
+/**
+ * Where the flight display's bank scale goes (pfd.js bankArc draws inside whatever box it is given): small, at the
+ * bottom, to the left of the control indicator and its words, instead of over the boresight.
+ */
+export function bankRect(layout, W, H) {
+  const box = indicatorBox(indicatorRect(layout, W, H)), w = 96, h = 48;
+  return { x: box.x - 8 - w, y: box.y + box.h - h, w, h };
+}
+
+/**
+ * The flight display's elements (panel.js layout.items) with the middle of the view cleared: the bank scale moved
+ * to the bottom edge, and an engine strip that would reach into the middle cut short of it, or left out when what
+ * remains is too narrow to read (under 180 pt: a phone on its side), in which case `rpmCaption` asks the page for
+ * the engine speed as a caption instead. Other layouts' items are returned as they are.
+ */
+export function hudItems(layout, W, H) {
+  if (layout.kind !== "pfd") return { items: layout.items, rpmCaption: false };
+  const items = { ...layout.items, bankArc: bankRect(layout, W, H) }, keep = keepOut(W, H), e = items.engine;
+  let rpmCaption = false;
+  if (e && e.x < keep.x + keep.w && keep.x < e.x + e.w && e.y < keep.y + keep.h && keep.y < e.y + e.h) {
+    const w = keep.x - 4 - e.x;
+    if (w >= 180) items.engine = { ...e, w }; else { delete items.engine; rpmCaption = true; }
+  }
+  return { items, rpmCaption };
+}
+
+/**
+ * Where the one annunciation goes: on the mode line's row at the top (panel.js `fma`), to the right of whatever
+ * mode pills are showing (`pillsRight`: the right edge of the last, or nothing), centred on the screen when there
+ * is room. Returns { x (the pill's centre), y, maxW }. The stall warning uses the same place.
+ */
+export function annunciationSlot(layout, W, pillsRight = null) {
+  const left = pillsRight === null ? layout.fma.x : pillsRight + 8, right = layout.topright.x + layout.topright.w;
+  const maxW = Math.max(60, Math.min(340, right - left));
+  return { x: clamp(W / 2, left + maxW / 2, Math.max(left + maxW / 2, right - maxW / 2)), y: layout.fma.y - 1, maxW };
+}
+
+/**
+ * Every rectangle the page's HUD and controls may occupy in `layout` (panel.js layoutPanel, with the bank scale
+ * moved by `bankRect`), by name, for the test that none of them is in `keepOut`. `portrait` captions are two short
+ * lines; a landscape caption is one.
+ */
+export function hudRects(layout, W, H) {
+  const out = { ...hudItems(layout, W, H).items, quick: layout.quick, topright: layout.topright, thumbs: layout.thumbs, trim: layout.trim, lever: layout.lever,
+    trimScale: { x: layout.trim.x - 18, y: layout.trim.y, w: 14, h: layout.trim.h }, indicator: indicatorBox(indicatorRect(layout, W, H)),
+    modeRow: { x: layout.fma.x, y: layout.fma.y - 1, w: layout.topright.x + layout.topright.w - layout.fma.x, h: 26 },
+    caption: { x: layout.status.x - 2, y: layout.status.y - 8, w: H > W ? 100 : 180, h: 32 } };
+  return out;
 }
 
 // ---- The control-position indicator ---------------------------------------------------------------------------------

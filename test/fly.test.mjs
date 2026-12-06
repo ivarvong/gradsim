@@ -7,7 +7,7 @@ import { loadWorld, runwayEnd } from "../web/world.js";
 import { layoutPanel, overlaps } from "../web/panel.js";
 import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf } from "../web/pilot.js";
 import { shape, ROTATE_KT, qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, RUNWAY_RANGE, assistDefault, assistWanted,
-  SETTING_KEYS, loadChoice, saveChoice, MOUSE, dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, indicatorBox, drawControls } from "../web/fly.js";
+  SETTING_KEYS, loadChoice, saveChoice, MOUSE, dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, indicatorBox, drawControls, keepOut, bankRect, annunciationSlot, hudRects, hudItems } from "../web/fly.js";
 
 const at = (p) => new URL(p, import.meta.url);
 const bytes = async (path) => { const b = readFileSync(path); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -130,8 +130,10 @@ test("the briefing is a few lines that say how to fly from this start with this 
     assert.ok(air.startsWith("In flight.") && !air.includes("runway 16") && !air.includes("55 kt"), `${device}: a start in the air somewhere names no runway`);
   }
   assert.ok(briefFor({ assist: false }).join(" ").includes("The rudder is yours"));
-  assert.ok(startHint({ start: "final", runway: "16" }).includes("final") && startHint({ start: "runway", runway: "16" }).includes("55 kt"));
-  assert.ok(!/\bW\b|\bG\b/.test(startHint({ start: "final", device: "touch" }) + startHint({ start: "runway", device: "touch" })));
+  assert.equal(startHint({ start: "final", runway: "16", finalKt: 65, flapsDeg: 20 }), "FINAL RWY 16: 65 KT, FLAPS 20. S: LESS POWER");
+  assert.equal(startHint({ start: "runway", runway: "16" }), "RWY 16: HOLD W, PULL AT 55 KT");
+  assert.ok(!/\bW\b|\bS\b/.test(startHint({ start: "final", device: "touch" }) + startHint({ start: "runway", device: "touch" })));
+  for (const start of ["runway", "final"]) for (const device of ["keyboard", "touch"]) assert.ok(startHint({ start, device, runway: "16L", flapsDeg: 30 }).length <= 46, "short enough for the annunciation row on a phone");
 });
 
 // ---- The indicator's place in every layout (panel.js) ----
@@ -162,6 +164,40 @@ test("the control indicator is on the screen, small on a phone, and covers no co
       assert.ok(!overlaps(box, { x: l.annunciate.x - aw / 2, y: l.annunciate.y, w: aw, h: 26 }), `${what}: over the annunciation line`);
     }
   }
+});
+
+test("nothing of the HUD is over the middle of the view: desktop, a phone upright and a phone on its side", () => {
+  assert.deepEqual(keepOut(1000, 800), { x: 300, y: 200, w: 400, h: 400 }, "the middle 40 % of the width and 50 % of the height");
+  assert.deepEqual(keepOut(1000, 800, 500), { x: 300, y: 200, w: 400, h: 300 }, "in a cockpit view it ends at the glareshield");
+  for (const name of ["desktop", "portrait", "landscape"]) {
+    const s = SCREENS[name], sill = s.height * 0.45 + Math.hypot(s.width, s.height) * 0.46 / 6;
+    // The outside views (eye, chase, tower) with the flight display and with the instruments off; the cockpit views.
+    const views = [[layoutPanel(s), null], [layoutPanel({ ...s, instruments: false }), null], [layoutPanel({ ...s, sill }), sill], [layoutPanel({ ...s, sill, panel3d: s.width > s.height }), sill]];
+    for (const [l, cut] of views) {
+      const keep = keepOut(s.width, s.height, cut), rects = hudRects(l, s.width, s.height);
+      assert.ok(Object.keys(rects).length >= 9);
+      for (const [id, r] of Object.entries(rects)) assert.ok(!overlaps(r, keep), `${name}, ${l.kind}: ${id} is over the middle of the view ${JSON.stringify(r)}`);
+      // The annunciation (and the stall warning in its place): on the mode row, with and without mode pills before it.
+      for (const pills of [null, l.fma.x + 150, l.fma.x + 240]) {
+        const slot = annunciationSlot(l, s.width, pills), r = { x: slot.x - slot.maxW / 2, y: slot.y, w: slot.maxW, h: 26 };
+        assert.ok(!overlaps(r, keep), `${name}, ${l.kind}: the annunciation is over the middle of the view`);
+        assert.ok(r.x >= (pills ?? 0) && r.x + r.w <= s.width - s.inset.right, `${name}, ${l.kind}: the annunciation is off its row ${JSON.stringify(r)}`);
+        for (const [id, item] of Object.entries(rects)) if (id !== "modeRow") assert.ok(!overlaps(r, item), `${name}, ${l.kind}: the annunciation covers ${id}`);
+      }
+      if (l.kind !== "pfd") continue;
+      const bank = bankRect(l, s.width, s.height);
+      assert.ok(bank.x >= s.inset.left && bank.y + bank.h <= s.height - s.inset.bottom, `${name}: the bank scale is on the screen`);
+      for (const [id, r] of Object.entries(rects)) if (id !== "bankArc") assert.ok(!overlaps(bank, r), `${name}: the bank scale covers ${id}`);
+    }
+  }
+  // The engine strip: whole on a desktop; on a phone on its side it would reach the middle, and gives way to a caption.
+  const desk = layoutPanel(SCREENS.desktop), side = layoutPanel(SCREENS.landscape);
+  assert.deepEqual(hudItems(desk, 1280, 800).items.engine, desk.items.engine);
+  assert.equal(hudItems(desk, 1280, 800).rpmCaption, false);
+  assert.equal(hudItems(side, 852, 393).items.engine, undefined);
+  assert.equal(hudItems(side, 852, 393).rpmCaption, true);
+  const dials = layoutPanel({ ...SCREENS.portrait, sill: 500 });
+  assert.equal(hudItems(dials, 393, 852).items, dials.items, "a cockpit layout's dials are the panel's and stay");
 });
 
 test("the indicator draws the yoke, the rudder and the trim inside its box", () => {
