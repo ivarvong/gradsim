@@ -22,7 +22,7 @@ import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { trimCruise } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
-import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls } from "./state-url.js";
+import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { shape, keyAxis, readDevice, primaryDevice, deviceActive } from "./stick.js";
 import { facesClear } from "./aircraft/cockpit.js";
 
@@ -105,6 +105,7 @@ addEventListener("keydown", (e) => {
   if (/^Digit[0-9]$/.test(e.code)) toggleLayer((Number(e.code.slice(5)) + 9) % 10);
   if (e.code === "BracketLeft") nudgeTrim(-0.02);
   if (e.code === "BracketRight") nudgeTrim(0.02);
+  if (briefShown && (e.code === "Space" || e.code === "Enter")) { closeBrief(); setPaused(false); e.preventDefault(); return; }
   if (e.code === "Space") setPaused(!paused);
   if (e.code === "KeyM") openMenu(!menuOpen());
   if (e.code === "KeyI") setInstruments(!instrumentsOn);
@@ -281,8 +282,12 @@ function syncControls(force = false) {
 }
 // The briefing: a sheet with the place and three short lines, and one button. It goes when flown or when a flight starts.
 let briefShown = false;
-function openBrief(title, lines) { $("briefTitle").textContent = title; $("briefLines").innerHTML = lines.map((l) => `<span style="display:block">${l}</span>`).join(""); sheetOpen("brief", true); briefShown = true; }
-function closeBrief() { sheetOpen("brief", false); briefShown = false; }
+function openBrief(title, lines) { $("briefTitle").textContent = title; $("briefLines").innerHTML = lines.map((l) => `<span style="display:block">${l}</span>`).join(""); sheetOpen("brief", true); briefShown = true; holdForBrief(); }
+function closeBrief() { sheetOpen("brief", false); briefShown = false; if (briefHeld) { briefHeld = false; setPaused(false); } }
+// The flight waits while the briefing is up: reading it does not cost the take-off roll or the approach. Not under
+// automation (navigator.webdriver): the checks load the page and fly without dismissing anything.
+let briefHeld = false;
+function holdForBrief() { if (navigator.webdriver || paused || !core) return; briefHeld = true; setPaused(true, true); }
 tap("briefGo", () => { closeBrief(); setPaused(false); });
 
 // No page zoom, scroll, selection or callouts while flying; the menu and the log may still scroll.
@@ -357,7 +362,7 @@ function openMenu(open) {
 }
 let paused = false;
 const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>', PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5l11 6.5-11 6.5z"/></svg>';
-function setPaused(on) { paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight"); if (on) noteFlight(); ensureFrame(); }
+function setPaused(on, quiet = false) { paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight"); if (on && !quiet) noteFlight(); ensureFrame(); }
 let instrumentsOn = true;
 function setInstruments(on) { instrumentsOn = on; $("instBtn").textContent = on ? "Instruments on" : "Instruments off"; $("instBtn").classList.toggle("on", on); resize(); }
 let panelCfg = panelConfig(null), panelNow = null, readings = null;
@@ -433,6 +438,8 @@ let flightCatalog = null, forked = false, stateNote = null, settleUntil = 0, lay
 // Which core this page flies and why (core-archive.js): the current one, the archived build a link was saved on, or
 // the current one started from a link's motion.
 let coreChoice = { how: "current", why: null, build: null, wanted: null };
+// Whether the last link written carried the flight's log.
+let linkLog = false;
 let sceneOn = true;
 let mode = "live";          // "live" | "replay" | "stopped"
 let acc = 0, last = 0, govFrames = 0;
@@ -496,8 +503,10 @@ function noteFlight(withState = paused) {
     // A link to an instant pins the light too: `t` is the light at tick zero, and the fragment has it to the millisecond.
     try { state = { ok: true, text: encodeState(core.saveState(), pageState(ms)) }; timeTouched = true; }
     catch (err) { console.warn("no flight state for the link: " + err); }
+    // How the flight got here, when the whole link still fits: a reader can then replay it from the spawn.
+    if (state && !forked && mode === "live" && recorder.rows.length) { try { state.log = encodeLog(recorder.rows); } catch { /* the link goes without */ } }
   }
-  const next = buildUrl({
+  const url = (st) => buildUrl({
     kind: "flight", vehicle: flightScene.vehicle, place: flightScene.place,
     start: where === "final" ? "final" : "runway", scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
     hide: renderer.layers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
@@ -505,14 +514,18 @@ function noteFlight(withState = paused) {
     // Always the light at tick zero: a link without it would show its reader their own wall clock.
     time: new Date(sec).toISOString().replace(".000Z", "Z"),
     lat: placed ? flightScene.lat : null, lon: placed ? flightScene.lon : null, h: placed ? flightScene.h : null,
-    ref: placed ? flightScene.ref : "ellipsoid", tools: flightScene.tools, state,
+    ref: placed ? flightScene.ref : "ellipsoid", tools: flightScene.tools, state: st,
   }, flightCatalog);
+  let next = url(state);
+  linkLog = !!state?.log;
+  if (state?.log && (location.origin + location.pathname + next).length >= URL_LIMIT) { next = url({ ...state, log: null }); linkLog = false; }
   if (location.search + location.hash !== next) history.replaceState(null, "", next);
 }
 /** What the page keeps outside the core, for a state link: the light, the look, the panel's gyros, the SR-71's SAS memory. */
 function pageState(lightMs) {
   return {
-    paused, lightMs, instruments: sr71 ? [] : packPanel(panelNow), vehicle: sr71 ? sr71.saved() : [],
+    // The vehicle's own numbers (the SR-71's six of SAS memory, or none), then the autopilot: engaged, and its targets.
+    paused, lightMs, instruments: sr71 ? [] : packPanel(panelNow), vehicle: [...(sr71 ? sr71.saved() : []), ap.on ? 1 : 0, ap.heading, ap.pitch],
     view: { mode: view.mode, yaw: view.yaw, pitch: view.pitch, distance: view.distance, height: view.height, pinned: !!view.pinned, towerEye: view.mode === "tower" ? view.towerEye : null },
   };
 }
@@ -553,16 +566,22 @@ function restoreState(saved) {
   const page = st.page;
   epoch = new Date(page.lightMs); skyShift = 0; timeTouched = true; skyKey = -1;
   recorder = new Recorder(core, PLACE, epoch); forked = true;
+  // With the log the link carried, an exact restore is still the whole flight: Replay and Log stay.
+  const rows = !approximate && saved.log ? decodeLog(saved.log) : null;
+  if (rows?.length && rows[0].tick === 0 && rows[0].controls.length === core.controls.length && rows[rows.length - 1].tick <= st.header.tick) { recorder.rows = rows; forked = false; }
   panelNow = sr71 ? null : unpackPanel(page.instruments, st.header.tick);
   flownControls = w;
   // The levers and switches where the held controls had them, so the first step after the pause flies the same inputs.
   Object.assign(input, { pitch: w[0] / scale, roll: w[1] / scale, rudder: 0, trim: w[3] / scale, throttle: w[4] / scale });
-  if (sr71) sr71.restore({ gear: w[7], chute: w[8], restart: w[10], sas: w[11] }, page.vehicle);
+  // The last three of the vehicle's numbers are the autopilot (links before that have none: it stays off).
+  const own = page.vehicle.length % 6 === 3 ? page.vehicle.slice(0, -3) : page.vehicle, auto = page.vehicle.length % 6 === 3 ? page.vehicle.slice(-3) : null;
+  if (sr71) sr71.restore({ gear: w[7], chute: w[8], restart: w[10], sas: w[11] }, own);
   else {
     const name = (list, i, start) => { const n = (core.schema[list] ?? [])[i]; return !n || n === "start" ? start : n; };
     Object.assign(cab, { flaps: w[7], mixture: w[8] / scale, heat: w[9] / scale, mags: name("magneto_positions", w[10], "both"), fuel: name("fuel_positions", w[11], "both"), startUntil: 0 });
     setSetting(w[12]); paintCockpit();
   }
+  if (auto && auto[0] === 1 && autopilot && !approximate) { setAutopilot(true); ap.heading = auto[1]; ap.pitch = auto[2]; } else setAutopilot(false);
   Object.assign(view, { yaw: page.view.yaw, pitch: page.view.pitch, distance: page.view.distance, height: page.view.height, pinned: page.view.pinned, towerEye: page.view.towerEye });
   setView(page.view.mode);
   settleUntil = performance.now() + 30000;
@@ -1072,9 +1091,17 @@ export async function bootFlight(scene, catalog = null) {
     noteFlight();
     if (sr71) setInstruments(false);
     // The briefing sheet (the data's credits are in the menu, About). A state link shows its instant, or its refusal, instead.
+    // The tab says what is flown and where, not the default place.
+    document.title = `${sr71 ? "SR-71A" : "Cessna 172"}: ${airport.name}`;
     if (!scene.state) {
-      openBrief(`Runway ${end.id}, ${airport.name}`, [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Drag anywhere to fly; the throttle is on the right edge.`,
-        "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "Flaps and trim are at the bottom; mixture, magnetos and fuel under Systems."]);
+      // The instructions of the device in hand: keys where there is a keyboard and a fine pointer, touch otherwise.
+      const touchFirst = matchMedia("(pointer: coarse)").matches;
+      openBrief(`Runway ${end.id}, ${airport.name}`, touchFirst
+        ? [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Drag anywhere to fly; the throttle is on the right edge.`,
+          "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "Flaps and trim are at the bottom; mixture, magnetos and fuel under Systems.", "The flight waits until you tap Fly."]
+        : [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Arrow keys move the stick (down pulls), W and S the throttle, A and D the rudder, B the brakes.`,
+          "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "[ and ] trim. Flaps are at the bottom; mixture, magnetos and fuel under Systems. M opens the menu, which lists every key.",
+          "The flight waits: Space or Enter starts it."]);
       if (sr71) openBrief("SR-71A", sr71.welcome.split("\n").filter(Boolean));
     }
     if (stateNote) showMsg(stateNote.text);
@@ -1086,7 +1113,7 @@ export async function bootFlight(scene, catalog = null) {
       autopilot: () => toggleAutopilot(), ap: () => ({ loaded: autopilot !== null, on: ap.on, calls: ap.calls, micros: ap.micros, heading: ap.heading, stick: ap.stick }),
       sr71: () => sr71?.state() ?? null,
       /** The address of this instant, written now (Copy link without the clipboard), and what became of the state this page was opened with. */
-      link: () => { noteFlight(true); return location.href; },
+      link: () => { noteFlight(true); return location.href; }, linkLog: () => ({ carried: linkLog, rows: recorder.rows.length }),
       state: () => ({ carried: !!scene.state, restored, forked, refused: restored ? null : stateNote, note: stateNote, core: { how: coreChoice.how, build: core.build, wanted: coreChoice.wanted, why: coreChoice.why } }),
       core, input, capture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
       /** The nav radio: its state, and mode/step/obs/directTo. */
