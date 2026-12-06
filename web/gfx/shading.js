@@ -8,7 +8,11 @@ import { SHADOW_GLSL } from "./shadow.js";
 import { ECLIPSE_GLSL } from "./eclipse.js";
 
 /** The cloud plan's noise octaves: weight, scale (m), offset. Shared with the coverage quantile (clouds.js). */
-export const COVERAGE_OCTAVES = [[0.55, 23000, 0.0], [0.30, 7300, 0.31], [0.15, 2900, 0.7]];
+// Fair-weather cumulus are 0.3 to 1 km across, many small and few large (a power law: Benner and Curry 1998, "Characteristics
+// of small tropical cumulus clouds and their impact on the environment", JGR 103), gathered in clusters with clear air
+// between: most of the weight is on the octaves whose features (a tile's eighth) are 1.2 km and 0.5 km, the 4.6 km
+// octave gathers them, the 0.2 km one breaks their outlines. (Before: 0.55 of the weight at 2.9 km, cumulus 3 to 10 km wide.)
+export const COVERAGE_OCTAVES = [[0.30, 37000, 0.0], [0.32, 9700, 0.31], [0.26, 4100, 0.7], [0.12, 1700, 0.13]];
 
 /** Float offsets of the frame block's members (std140: a mat4, then vec4s). */
 export const FRAME = {
@@ -146,7 +150,11 @@ vec4 smoothTexel(vec2 q) {
 // inside these columns; the shadows below use the same field, so they fall where the clouds are.
 float cloudCoverageAt(vec2 xz, float lod) {
   vec2 q = xz + cloudWind.xy;
-  float n = ${COVERAGE_OCTAVES.map(([w, s, o]) => `${w.toFixed(2)} * textureLod(u_detail, q / ${s.toFixed(1)} + ${o.toFixed(2)}, lod).${o > 0.5 ? "g" : "r"}`).join(" + ")};
+  // Each octave is turned by its own angle, so the tiles of two octaves never line up into a lattice seen from altitude.
+  // lod: log2 of the footprint over 700 m, 0 at and below it. Each octave takes its own level from the footprint and its
+  // own texel (a 256-texel tile), half a level sharp: one level for all aliased the fine octaves to grain far away.
+  float fpx = 700.0 * exp2(lod), on = smoothstep(0.0, 1.0, lod);
+  float n = ${COVERAGE_OCTAVES.map(([w, s, o]) => `${w.toFixed(2)} * textureLod(u_detail, mat2(${Math.cos(o * 7 + 0.4).toFixed(5)}, ${Math.sin(o * 7 + 0.4).toFixed(5)}, ${(-Math.sin(o * 7 + 0.4)).toFixed(5)}, ${Math.cos(o * 7 + 0.4).toFixed(5)}) * q / ${s.toFixed(1)} + ${o.toFixed(2)}, on * max(log2(fpx * ${(256 / s).toFixed(5)}) - 0.5, 0.0)).${o > 0.5 ? "g" : "r"}`).join(" + ")};
   return smoothstep(cloud.z - 0.06, cloud.z + 0.10, n);
 }
 float cloudCoverage(vec2 xz) { return cloudCoverageAt(xz, 0.0); }

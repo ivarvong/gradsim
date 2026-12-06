@@ -439,7 +439,7 @@ void main() {
  * (COVERAGE_OCTAVES over the detail texture), computed from the texture's own bytes, bilinear as sampled.
  * A point counts as cloud where cloudCoverage passes one half (n = threshold + 0.02).
  */
-export function coverageThreshold(bytes, size, coverage, octaves = COVERAGE_OCTAVES, tile = 23000) {
+export function coverageThreshold(bytes, size, coverage, octaves = COVERAGE_OCTAVES, tile = COVERAGE_OCTAVES[0][1]) {
   const at = (u, v, ch) => {
     const x = ((u * size - 0.5) % size + size) % size, y = ((v * size - 0.5) % size + size) % size;
     const x0 = Math.floor(x), y0 = Math.floor(y), tx = x - x0, ty = y - y0, x1 = (x0 + 1) % size, y1 = (y0 + 1) % size;
