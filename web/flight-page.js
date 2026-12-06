@@ -23,7 +23,11 @@ import { buildUrl, SCENARIOS } from "./scene.js";
 import { trimCruise } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
-import { shape, keyAxis, readDevice, primaryDevice, deviceActive } from "./stick.js";
+import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf, ASSIST } from "./pilot.js";
+import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
+import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
+import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
+  dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, drawControls } from "./fly.js";
 import { facesClear } from "./aircraft/c172-cabin.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
@@ -50,21 +54,91 @@ const canvas = document.getElementById("c");
 let ctx = null;
 const $ = (id) => document.getElementById(id);
 const showMsg = (t) => { $("msg").textContent = t; $("msg").style.display = t ? "block" : "none"; };
+/** A message that goes by itself after `ms`, unless something else has been said since. */
+const flash = (t, ms = 4000) => { showMsg(t); setTimeout(() => { if ($("msg").textContent === t) showMsg(""); }, ms); };
+// Settings kept on this device and never in a link (fly.js SETTING_KEYS, gamepad.js STORAGE_KEY). A browser may refuse storage.
+const store = (() => { try { return window.localStorage; } catch { return null; } })();
+// Controllers (gamepad.js): every connected device is read each frame through its bindings, which are loaded when a
+// device is plugged in or pulled out and changed on the binding screen in the menu.
+const getPads = () => { try { return navigator.getGamepads?.() ?? []; } catch { return []; } };
+let padBindings = {}, padPrev = null, padNow = null, padAt = 0, bindScreen = null, bindTimer = 0, pausePoll = 0;
+function refreshPads() { padBindings = bindingsFor(store, getPads()); bindScreen?.refresh(); armPausePoll(); }
 addEventListener("gamepadconnected", (e) => {
-  showMsg((e.gamepad.mapping === "standard" ? "Gamepad" : "HOTAS") + " connected. The bindings are in the menu.");
+  refreshPads();
+  flash((e.gamepad.mapping === "standard" ? "Gamepad" : "Controller") + " connected. Its bindings are in the menu.");
 });
+addEventListener("gamepaddisconnected", () => refreshPads());
+/** One sample of the controllers (gamepad.js readPads); a button's press does what its key does. Not while the menu is open: a press there is for the binding screen. */
+function pollPads() {
+  padAt = performance.now();
+  padNow = readPads(getPads(), padBindings, padPrev);
+  padPrev = padNow.next;
+  if (core && !menuOpen()) for (const name of padNow.pressed) PAD_ACTIONS[name]?.();
+  return padNow;
+}
+/** A paused flight draws no frames, so nothing would read the controller's pause button: read it slowly meanwhile. */
+function armPausePoll() {
+  if (!paused || pausePoll || connectedPads(getPads()).length === 0) return;
+  pausePoll = setInterval(() => { if (performance.now() - padAt > 60) pollPads(); }, 80);
+}
 
 // ---- Input: produces analogue control positions, nothing else --------------
 const keys = new Set();
-const input = { pitch: 0, roll: 0, rudder: 0, trim: 0, throttle: 0, brake: 0 };
+// What is flown: the yoke and the pedals as they stand after every device and the auto-rudder, and the levers.
+const input = { pitch: 0, roll: 0, rudder: 0, trim: 0, throttle: 0, brake: 0, brakeLeft: 0, brakeRight: 0 };
 const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
+// The pilot's hands and feet (pilot.js, fly.js): the keyboard's virtual yoke, the auto-rudder, the trim keys and the
+// rocker, the mouse in pointer-lock flying, the parking brake, and what the last frame did (the indicator, sim.controls).
+let yoke = createYoke(), assist = createAssist(), trimKey = createTrimKey();
+let trimBtn = 0;                     // the touch rocker held: -1 nose down, 1 nose up
+let parking = false;
+let runways = [];                    // fly.js runwayList: built once per world, for the auto-rudder's centreline
+let startName = "";                  // the runway end the flight starts on or approaches, for the hints
+const mouse = { want: loadChoice(store, SETTING_KEYS.mouseYoke) === true, locked: false, pos: { x: 0, y: 0 } };
+// The auto-rudder: `session` is sim.assist's word for this page load, `stored` the pilot's own choice on this device.
+const assistSet = { session: null, stored: loadChoice(store, SETTING_KEYS.assist) };
+let assistSay = 0, assistSeq = 0;    // which announcement of its state is showing (0: none)
+const pilot = { yoke: { pitch: 0, roll: 0, rudder: 0 }, assistOn: false, assistFlying: false, assistRudder: 0, line: false, horn: false };
+const assistIsOn = () => assistWanted({ session: assistSet.session, stored: assistSet.stored, has: padNow?.has });
+function toggleAssist() {
+  const on = !assistIsOn();
+  assistSet.session = null; assistSet.stored = on; saveChoice(store, SETTING_KEYS.assist, on);
+  assistSay = ++assistSeq; paintControls(); ensureFrame();
+}
+function setParking(on) { parking = on; paintControls(); ensureFrame(); }
+const deviceNow = () => deviceOf({ stick: (padNow ?? pollPads()).has.stick, locked: mouse.locked, coarse: matchMedia("(pointer: coarse)").matches });
+/** The menu's Controls buttons and the brake button, as the state is. */
+function paintControls() {
+  const on = assistIsOn();
+  $("assistBtn").textContent = on ? "Auto-rudder on" : "Auto-rudder off"; $("assistBtn").classList.toggle("on", on);
+  $("parkBtn").textContent = parking ? "Parking brake on" : "Parking brake off"; $("parkBtn").classList.toggle("on", parking);
+  $("mouseBtn").textContent = mouse.locked ? "Mouse yoke on" : mouse.want ? "Mouse yoke on: click the view" : "Mouse yoke off"; $("mouseBtn").classList.toggle("on", mouse.want);
+  $("brake").textContent = parking ? "PARK" : "BRAKE"; $("brake").classList.toggle("on", brakeHeld || parking);
+}
+// Mouse yoke (fly.js lockTravel): with the pointer locked the mouse moves the yoke, which stays where it is put; a
+// click centres it. The setting is the pilot's and is kept; Escape only lets the mouse go, and the next click on the
+// view takes it again. Backspace or the menu turns the setting off.
+function setMouseWant(on) { mouse.want = on; saveChoice(store, SETTING_KEYS.mouseYoke, on); paintControls(); }
+function lockMouse() {
+  try { const asked = canvas.requestPointerLock?.(); asked?.catch?.(() => flash("Click the view to give the mouse to the yoke.")); }
+  catch { flash("This browser would not lock the mouse."); }
+}
+function toggleMouseYoke() {
+  if (mouse.want) { setMouseWant(false); if (mouse.locked) document.exitPointerLock?.(); return; }
+  setMouseWant(true); lockMouse();
+}
+document.addEventListener("pointerlockchange", () => {
+  mouse.locked = document.pointerLockElement === canvas; mouse.pos = { x: 0, y: 0 };
+  paintControls(); ensureFrame();
+  if (mouse.locked) flash("Mouse yoke: move the mouse to fly, click to centre.\nEscape lets the mouse go; Backspace turns this off.", 6000);
+});
+document.addEventListener("mousemove", (e) => { if (mouse.locked) mouse.pos = lockTravel(mouse.pos, e.movementX || 0, e.movementY || 0); });
 // Look-around (cockpit) and orbit (chase) by dragging the upper part of the screen or with the right mouse button;
 // the head recentres on release, a double tap recentres the orbit too (camera.js look, recentre, looksAround).
 const head = { id: null, x: 0, y: 0, lastTap: 0, held: false };
 const lever = { id: null };
 let brakeHeld = false;
 const nudgeTrim = (d) => { input.trim = Math.max(-1, Math.min(1, input.trim + d)); };
-let padHeld = {};
 // The Cessna's cockpit controls beyond stick, rudder, throttle and trim (schema 7 controls, by name): the flap lever's
 // detent (0..3 for 0, 10, 20, 30 degrees), mixture (1 full rich .. 0 idle cut-off), carburettor heat, the magneto
 // switch and the fuel selector (named positions from the schema), the starter held, differential toe brakes.
@@ -81,54 +155,78 @@ function paintCockpit() {
   $("mHeat").classList.toggle("on", cab.heat > 0);
 }
 
+/** One hour later in the day, inside the baked DE440's span (sky.js): past its end the clock cannot show the day. */
+function advanceTime() {
+  if (sky && core) {
+    const next = new Date(epoch.getTime() + core.get("tick") / core.schema.tick_hz * 1000 + (skyShift + 1) * 3600000);
+    if (!sky.covers(next)) { showMsg("The ephemeris ends " + sky.to.toISOString().slice(0, 10) + ".\nThe clock stays inside it."); return; }
+  }
+  skyShift += 1; timeTouched = true; noteFlight();
+}
+// What each key that acts once per press does, by the action names of the key table (keys.js KEYS): the handler below
+// looks a key up there and calls its action here with the row's argument and whether Shift is down. The help sheet is
+// drawn from the same table (test/flight-page.test.mjs holds the two together).
+const KEY_ACTIONS = {
+  reset() { reset(); noteFlight(); },
+  replay() { startReplay(); },
+  log() { showLog(); },
+  copyLink() { copyLink(); },
+  autopilot() { toggleAutopilot(); },
+  time() { advanceTime(); },
+  switchStart() { switchStart(); },
+  view() { cycleView(); },
+  layer(i) { toggleLayer(i); },
+  pause() { if (briefShown) { closeBrief(); setPaused(false); } else setPaused(!paused); },
+  menu() { openMenu(!menuOpen()); },
+  help() { openHelp(!helpOpen()); },
+  escape() { if (helpOpen()) openHelp(false); else openMenu(false); },
+  instruments() { setInstruments(!instrumentsOn); },
+  altimeter(d) { nudgeSetting(d); },
+  assist() { toggleAssist(); },
+  mouseYoke() { toggleMouseYoke(); },
+  parkingBrake() { setParking(!parking); },
+  flaps(d) { if (!sr71) flapStep(d); },
+  carbHeat() { cab.heat = cab.heat ? 0 : 1; paintCockpit(); },
+  magnetos() { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); },
+  fuel() { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); },
+  cageDg() { panelCfg.cageDg = true; },
+  // The nav radio: the mode (VOR, ILS, GPS), the tuned station, the OBS (Shift: ten degrees), a GPS direct-to.
+  navMode(_, shift) { radio.mode(shift ? -1 : 1); },
+  navStation(_, shift) { radio.step(shift ? -1 : 1); },
+  obs(d, shift) { radio.obs(d * (shift ? 10 : 1)); },
+  directTo() { radio.directTo({ lat: core.get("lat") * 180 / Math.PI, lon: core.get("lon") * 180 / Math.PI }); },
+  sr71(code) { sr71?.key(code, false); },
+};
+// A controller's buttons (gamepad.js CONTROLS of kind "button") do what the keys do. `brakes` is held, not pressed.
+const PAD_ACTIONS = {
+  flapsDown: () => KEY_ACTIONS.flaps(1), flapsUp: () => KEY_ACTIONS.flaps(-1), parkingBrake: () => KEY_ACTIONS.parkingBrake(),
+  view: () => KEY_ACTIONS.view(), pause: () => KEY_ACTIONS.pause(), autopilot: () => KEY_ACTIONS.autopilot(),
+  assist: () => KEY_ACTIONS.assist(), reset: () => KEY_ACTIONS.reset(),
+};
+// Keys are taken from any keydown on the window, a script's as well as a keyboard's (the checks fly with them).
 addEventListener("keydown", (e) => {
   sound.resume();
-  if (e.target instanceof HTMLTextAreaElement) return;
-  // Held keys repeat; switches must not toggle back and forth while held.
-  if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNUKVXJO]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
-  keys.add(e.code);
-  if (sr71?.key(e.code, e.repeat)) { e.preventDefault(); return; }   // ?vehicle=sr71: its own switches
-  if (e.code === "KeyR") { reset(); noteFlight(); }
-  if (e.code === "KeyP") startReplay();
-  if (e.code === "KeyL") showLog();
-  if (e.code === "KeyO") copyLink();
-  if (e.code === "KeyQ") toggleAutopilot();
-  if (e.code === "KeyT") {
-    if (sky && core) {
-      const next = new Date(epoch.getTime() + core.get("tick") / core.schema.tick_hz * 1000 + (skyShift + 1) * 3600000);
-      if (!sky.covers(next)) { showMsg("The ephemeris ends " + sky.to.toISOString().slice(0, 10) + ".\nThe clock stays inside it."); }
-      else { skyShift += 1; timeTouched = true; noteFlight(); }
-    } else { skyShift += 1; timeTouched = true; noteFlight(); }
+  if (e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type === "range")) return;
+  // The browser's own shortcuts (reload, find, back) are not the aircraft's.
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const vehicle = sr71 ? "sr71" : "c172";
+  if (briefShown && e.code === "Enter") { closeBrief(); setPaused(false); e.preventDefault(); return; }
+  if (isHoldKey(e.code, e.shiftKey, vehicle)) {
+    // A trim key's tap is taken here, so one pressed and let go between two frames still trims (fly.js TRIM).
+    if (!e.repeat && !keys.has(e.code)) for (const [name, dir] of holdPairs(e.code, vehicle)) if (name === "trim") nudgeTrim(trimTap(dir));
+    keys.add(e.code); e.preventDefault(); return;
   }
-  if (e.code === "KeyF") switchStart();
-  if (e.code === "KeyC") cycleView();
-  if (/^Digit[0-9]$/.test(e.code)) toggleLayer((Number(e.code.slice(5)) + 9) % 10);
-  if (e.code === "BracketLeft") nudgeTrim(-0.02);
-  if (e.code === "BracketRight") nudgeTrim(0.02);
-  if (briefShown && (e.code === "Space" || e.code === "Enter")) { closeBrief(); setPaused(false); e.preventDefault(); return; }
-  if (e.code === "Space") setPaused(!paused);
-  if (e.code === "KeyM") openMenu(!menuOpen());
-  if (e.code === "KeyI") setInstruments(!instrumentsOn);
-  if (e.code === "Minus") nudgeSetting(-1);
-  if (e.code === "Equal") nudgeSetting(1);
-  if (e.code === "Escape") openMenu(false);
-  if (!sr71) {
-    if (e.code === "KeyG") flapStep(1);
-    if (e.code === "KeyY") flapStep(-1);
-    if (e.code === "KeyH") { cab.heat = cab.heat ? 0 : 1; paintCockpit(); }
-    if (e.code === "KeyN") { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); }
-    if (e.code === "KeyU") { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); }
-    if (e.code === "KeyK") panelCfg.cageDg = true;
-    // The nav radio: V cycles VOR, ILS, GPS; X the tuned station; comma and period the OBS; J a GPS direct-to.
-    if (e.code === "KeyV") radio.mode(e.shiftKey ? -1 : 1);
-    if (e.code === "KeyX") radio.step(e.shiftKey ? -1 : 1);
-    if (e.code === "Comma") radio.obs(e.shiftKey ? -10 : -1);
-    if (e.code === "Period") radio.obs(e.shiftKey ? 10 : 1);
-    if (e.code === "KeyJ") radio.directTo({ lat: core.get("lat") * 180 / Math.PI, lon: core.get("lon") * 180 / Math.PI });
-  }
-  if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+  const k = pressFor(e.code, e.shiftKey, vehicle);
+  if (!k) return;
+  e.preventDefault();
+  // Held keys repeat; a switch must not toggle back and forth while held. A knob (the OBS, the altimeter) turns on.
+  if (e.repeat && !k.repeat) return;
+  if (!core && !["menu", "help", "escape"].includes(k.act)) return;
+  KEY_ACTIONS[k.act](k.arg, e.shiftKey);
 });
 addEventListener("keyup", (e) => keys.delete(e.code));
+// A key let go while the window is elsewhere is never heard: no key stays down across that.
+addEventListener("blur", () => keys.clear());
 
 const leverRect = () => layout.lever;
 const setLever = (y) => { const r = leverRect(); input.throttle = Math.min(1, Math.max(0, 1 - (y - r.y) / r.h)); };
@@ -138,6 +236,10 @@ canvas.addEventListener("pointerdown", (e) => {
   sound.resume();
   canvas.setPointerCapture(e.pointerId);
   if (menuOpen()) { openMenu(false); return; }
+  if (helpOpen()) { openHelp(false); return; }
+  // Mouse yoke: a click centres the yoke; with the setting on and the mouse free, a left click on the view takes it.
+  if (mouse.locked) { mouse.pos = { x: 0, y: 0 }; return; }
+  if (mouse.want && e.pointerType === "mouse" && e.button === 0 && !onLever(e.clientX, e.clientY)) { lockMouse(); return; }
   if (onLever(e.clientX, e.clientY)) { lever.id = e.pointerId; setLever(e.clientY); }
   else if (head.id === null && (e.button === 2 || looksAround(view.mode, e.clientY, layout.cy))) {
     head.id = e.pointerId; head.x = e.clientX; head.y = e.clientY; head.held = true;
@@ -151,10 +253,7 @@ canvas.addEventListener("pointerdown", (e) => {
 canvas.addEventListener("pointermove", (e) => {
   if (e.pointerId === lever.id) setLever(e.clientY);
   if (e.pointerId === head.id) { Object.assign(view, look(view, e.clientX - head.x, e.clientY - head.y)); head.x = e.clientX; head.y = e.clientY; }
-  if (e.pointerId === stick.id) {
-    stick.x = Math.max(-1, Math.min(1, (e.clientX - stick.ox) / 70));
-    stick.y = Math.max(-1, Math.min(1, (e.clientY - stick.oy) / 70));
-  }
+  if (e.pointerId === stick.id) Object.assign(stick, dragTravel(e.clientX - stick.ox, e.clientY - stick.oy));
 });
 const release = (e) => {
   if (e.pointerId === lever.id) lever.id = null;
@@ -169,15 +268,17 @@ const press = (id, down, up) => {
   b.addEventListener("pointerdown", (e) => { e.preventDefault(); down(b); });
   if (up) for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => up(b));
 };
-press("brake", (b) => { brakeHeld = true; b.classList.add("on"); }, (b) => { brakeHeld = false; b.classList.remove("on"); });
-press("trimUp", () => nudgeTrim(0.02));
+// The brake button: held, it brakes; pressed with the parking brake set, it lets the parking brake off.
+press("brake", () => { if (parking) parking = false; brakeHeld = true; paintControls(); }, () => { brakeHeld = false; paintControls(); });
+// The trim rocker: a tap is a step, held it runs the wheel (fly.js TRIM), as the [ and ] keys do.
+press("trimUp", () => { nudgeTrim(trimTap(1)); trimBtn = 1; }, () => { if (trimBtn === 1) trimBtn = 0; });
 press("flapUp", () => flapStep(-1));
 press("flapDn", () => flapStep(1));
 press("heat", () => { cab.heat = cab.heat ? 0 : 1; paintCockpit(); });
 press("mix", () => cycleMix());
 press("mags", () => { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); });
 press("fuel", () => { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); });
-press("trimDn", () => nudgeTrim(-0.02));
+press("trimDn", () => { nudgeTrim(trimTap(-1)); trimBtn = -1; }, () => { if (trimBtn === -1) trimBtn = 0; });
 press("ap", () => toggleAutopilot());
 press("pause", () => setPaused(!paused));
 press("menuBtn", () => openMenu(!menuOpen()));
@@ -187,16 +288,7 @@ tap("resume", () => openMenu(false));
 tap("reset", () => { reset(); noteFlight(); openMenu(false); });
 tap("replay", () => { startReplay(); openMenu(false); });
 tap("log", () => { openMenu(false); showLog(); });
-tap("time", () => {
-  // The baked DE440 has a finite span (sky.js). Past the end the button does nothing: the clock cannot show a day the ephemeris does not cover.
-  if (sky && core) {
-    const next = new Date(epoch.getTime() + core.get("tick") / core.schema.tick_hz * 1000 + (skyShift + 1) * 3600000);
-    if (!sky.covers(next)) { showMsg("The ephemeris ends " + sky.to.toISOString().slice(0, 10) + ".\nThe clock stays inside it."); return; }
-  }
-  skyShift += 1;
-  timeTouched = true;
-  noteFlight();
-});
+tap("time", () => advanceTime());
 // Copy link (the menu, or O): the URL of this instant. The query is the scene; the fragment is the flight (state-url.js).
 async function copyLink() {
   noteFlight(true);
@@ -208,6 +300,14 @@ tap("share", () => copyLink());
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") noteFlight(true); });
 tap("modes", () => { location.assign(location.pathname); });
 tap("where", () => { switchStart(); openMenu(false); });
+tap("toRunway", () => { startAt("runway"); openMenu(false); });
+tap("toFinal", () => { startAt("final"); openMenu(false); });
+tap("pauseBtn", () => { openMenu(false); KEY_ACTIONS.pause(); });
+tap("helpBtn", () => openHelp(true));
+tap("helpClose", () => openHelp(false));
+tap("assistBtn", () => toggleAssist());
+tap("parkBtn", () => setParking(!parking));
+tap("mouseBtn", () => { openMenu(false); toggleMouseYoke(); });
 tap("instBtn", () => setInstruments(!instrumentsOn));
 tap("mFlapUp", () => flapStep(-1));
 tap("mFlapDn", () => flapStep(1));
@@ -282,16 +382,38 @@ function syncControls(force = false) {
 }
 // The briefing: a sheet with the place and three short lines, and one button. It goes when flown or when a flight starts.
 let briefShown = false;
-function openBrief(title, lines) { $("briefTitle").textContent = title; $("briefLines").innerHTML = lines.map((l) => `<span style="display:block">${l}</span>`).join(""); sheetOpen("brief", true); briefShown = true; holdForBrief(); }
+function openBrief(title, lines) {
+  $("briefTitle").textContent = title;
+  $("briefLines").replaceChildren(...lines.map((l) => { const line = document.createElement("span"); line.style.cssText = "display:block; margin-top:6px"; line.textContent = l; return line; }));
+  sheetOpen("brief", true); briefShown = true; holdForBrief();
+}
 function closeBrief() { sheetOpen("brief", false); briefShown = false; if (briefHeld) { briefHeld = false; setPaused(false); } }
 // The flight waits while the briefing is up: reading it does not cost the take-off roll or the approach. Not under
 // automation (navigator.webdriver): the checks load the page and fly without dismissing anything.
 let briefHeld = false;
 function holdForBrief() { if (navigator.webdriver || paused || !core) return; briefHeld = true; setPaused(true, true); }
 tap("briefGo", () => { closeBrief(); setPaused(false); });
+// The key help (the ? key, F1, or the menu): every key of this aircraft, grouped, from the table the handler reads
+// (keys.js). It does not pause the flight; Escape, the same key, Done or a click on the view closes it.
+const helpOpen = () => $("help").classList.contains("open");
+function openHelp(on) {
+  if (on) {
+    openMenu(false);
+    const cells = [];
+    for (const g of helpGroups(sr71 ? "sr71" : "c172")) {
+      const h = document.createElement("h2"); h.textContent = g.group; cells.push(h);
+      for (const r of g.rows) {
+        const k = document.createElement("span"), d = document.createElement("span");
+        k.className = "k"; k.textContent = r.keys; d.textContent = r.does; cells.push(k, d);
+      }
+    }
+    $("helpBody").replaceChildren(...cells);
+  }
+  sheetOpen("help", on);
+}
 
 // No page zoom, scroll, selection or callouts while flying; the menu and the log may still scroll.
-const scrollable = (t) => t instanceof Element && t.closest("#menu, #logbox");
+const scrollable = (t) => t instanceof Element && t.closest("#menu, #logbox, #help");
 document.addEventListener("touchmove", (e) => { if (!scrollable(e.target)) e.preventDefault(); }, { passive: false });
 for (const ev of ["gesturestart", "gesturechange", "dblclick", "contextmenu", "selectstart"]) document.addEventListener(ev, (e) => { if (!scrollable(e.target)) e.preventDefault(); });
 
@@ -359,10 +481,23 @@ function cycleView() { setView(VIEWS[(VIEWS.indexOf(view.mode) + 1) % VIEWS.leng
 const menuOpen = () => $("menu").classList.contains("open");
 function openMenu(open) {
   $("menu").classList.toggle("open", open); $("menuBtn").classList.toggle("on", open); $("menuBtn").setAttribute("aria-expanded", String(open));
+  // The controllers' binding screen (gamepad.js) lives in the menu's Controls section and runs only while it is open.
+  if (open) {
+    if (helpOpen()) openHelp(false);
+    bindScreen ??= createBindingScreen($("padScreen"), { getPads, storage: store, onChange: (all) => { padBindings = { ...padBindings, ...all }; } });
+    bindScreen.refresh(); paintControls();
+    if (!bindTimer) bindTimer = setInterval(() => bindScreen.tick(), 50);
+  } else if (bindTimer) { clearInterval(bindTimer); bindTimer = 0; }
 }
 let paused = false;
 const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>', PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5l11 6.5-11 6.5z"/></svg>';
-function setPaused(on, quiet = false) { paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight"); if (on && !quiet) noteFlight(); ensureFrame(); }
+function setPaused(on, quiet = false) {
+  paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight");
+  $("pauseBtn").textContent = on ? "Resume" : "Pause";
+  if (on) armPausePoll(); else if (pausePoll) { clearInterval(pausePoll); pausePoll = 0; }
+  if (on && !quiet) noteFlight();
+  ensureFrame();
+}
 let instrumentsOn = true;
 function setInstruments(on) { instrumentsOn = on; $("instBtn").textContent = on ? "Instruments on" : "Instruments off"; $("instBtn").classList.toggle("on", on); resize(); }
 let panelCfg = panelConfig(null), panelNow = null, readings = null;
@@ -381,45 +516,63 @@ $("logcopy").addEventListener("click", async () => {
   catch { $("logtext").focus(); $("logtext").select(); $("logcopy").textContent = "Select all, then copy"; }
 });
 
+/**
+ * This frame's control positions from every device: the keyboard's virtual yoke (pilot.js stepYoke: a tap is a small
+ * input, the throw falls with dynamic pressure, it centres when let go), a drag or the locked mouse, a controller's
+ * axes, added and held to the stops; the pedals from A and D and a rudder axis, or the auto-rudder's (pilot.js
+ * stepAssist) while the pilot is off them; the levers, the trim and the brakes. Everything ends as ordinary positions,
+ * which `flown` quantises and the recorder notes: a replay runs none of this.
+ */
 function readInput(dt, onGround) {
-  const ramp = (cur, target) => cur + Math.max(-dt * 2.5, Math.min(dt * 2.5, target - cur));
-  const held = (code) => keys.has(code);
-  let pads = [];
-  try { pads = navigator.getGamepads?.() ?? []; } catch { pads = []; }
-  const sample = readDevice(primaryDevice(() => pads), padHeld);
-  if (sample) padHeld = sample.held;
-  if (deviceActive(sample)) {
-    input.pitch = sample.pitch; input.roll = sample.roll; input.rudder = sample.rudder;
-    if (sample.throttle != null) input.throttle = sample.throttle;
-    else if (sample.throttleRate) input.throttle = Math.min(1, Math.max(0, input.throttle + dt * 0.6 * sample.throttleRate));
-    if (sample.trimStep) nudgeTrim(sample.trimStep);
-  } else if (stick.id !== null) {
-    input.pitch = shape(stick.y); input.roll = shape(stick.x);
-    input.rudder = ramp(input.rudder, shape(keyAxis(held, "KeyD", "KeyA")));
-  } else {
-    // The keys go to the stop. Pull is positive (ArrowDown). The stick moves at a limited rate, so a tap is not a full throw.
-    input.pitch = ramp(input.pitch, shape(keyAxis(held, "ArrowDown", "ArrowUp")));
-    input.roll = ramp(input.roll, shape(keyAxis(held, "ArrowRight", "ArrowLeft")));
-    input.rudder = ramp(input.rudder, shape(keyAxis(held, "KeyD", "KeyA")));
-  }
-  if (!deviceActive(sample)) {
-    if (keys.has("KeyW")) input.throttle = Math.min(1, input.throttle + dt * 0.6);
-    if (keys.has("KeyS")) input.throttle = Math.max(0, input.throttle - dt * 0.6);
-  }
-  input.brake = brakeHeld || keys.has("KeyB") ? 1 : 0;
-  // Auto-rudder, unless the pilot is already on the pedals: the stick steers the nosewheel on the ground and coordinates turns in the air.
-  const yaw = input.rudder + (Math.abs(input.rudder) > 0.05 ? 0 : input.roll * (onGround ? 1 : 0.5));
-  const legacy = [input.pitch, input.roll, yaw, input.trim, input.throttle, input.brake];
-  if (sr71) return legacy;
-  // The Cessna: mixture held with Z (richer) and X (leaner); the starter while E is held (or the menu's two seconds);
-  // differential braking with comma (left) and full stop (right).
-  if (keys.has("KeyX")) cab.mixture = Math.max(0, cab.mixture - dt * 0.25);
-  if (keys.has("KeyZ")) cab.mixture = Math.min(1, cab.mixture + dt * 0.25);
-  const starting = keys.has("KeyE") || cab.startUntil > performance.now();
+  const vehicle = sr71 ? "sr71" : "c172", held = heldValues(keys, vehicle), pad = padNow ?? pollPads();
+  const lim = (v) => Math.max(-1, Math.min(1, v)), flying = !paused && core.get("status") === 0;
+  stepYoke(yoke, { pitch: held.pitch, roll: held.roll, rudder: lim(held.rudder + pad.rates.rudder) }, dt, core.get("impact_pressure"), qRefFor(vehicle));
+  Object.assign(pilot.yoke, { pitch: yoke.pitch, roll: yoke.roll, rudder: yoke.rudder });
+  const hand = mouse.locked ? travelToYoke(mouse.pos) : stick.id !== null ? travelToYoke(stick) : { pitch: 0, roll: 0 };
+  input.pitch = lim(pad.axes.pitch + hand.pitch + yoke.pitch);
+  input.roll = lim(pad.axes.roll + hand.roll + yoke.roll);
+  // The pedals. The auto-rudder holds the centreline on the ground and the ball in the air; the SR-71 has its own
+  // yaw damper in the air (its SAS), so there it only holds the centreline. It learns nothing while the flight is
+  // paused or the autopilot has the aircraft.
+  const feet = lim(pad.axes.rudder + yoke.rudder), on = assistIsOn();
+  let rudder = feet, line = null;
+  if (on && !ap.on && (onGround || !sr71)) {
+    if (flying) {
+      if (onGround) line = groundLine(localRunways(runways, core.get("lat"), core.get("lon")), [0, 0], core.get("heading"));
+      rudder = stepAssist(assist, { onGround, heading: core.get("heading"), yawRate: core.get("yaw_rate"), groundSpeed: core.get("ground_speed"), ball: ballOf(core.get("specific_force_y")) }, line, feet, dt);
+    } else rudder = Math.abs(feet) > ASSIST.takeover ? feet : assist.rudder;
+  } else { assist.wasGround = onGround; assist.hold = null; assist.rudder = 0; }
+  input.rudder = rudder;
+  Object.assign(pilot, { assistOn: on, assistFlying: on && !ap.on && (onGround || !sr71) && Math.abs(feet) <= ASSIST.takeover, assistRudder: assist.rudder, line: line !== null });
+  // The throttle: W and S or a controller's triggers at 0.6 of the travel per second (CHOSEN: idle to full in under two
+  // seconds, slow enough to set a power), or a lever when it has moved (a parked lever does not fight the keys).
+  const power = lim(held.throttle + pad.rates.throttle);
+  if (power) input.throttle = Math.min(1, Math.max(0, input.throttle + dt * 0.6 * power));
+  if (pad.moved.throttle && pad.axes.throttle !== null) input.throttle = pad.axes.throttle;
+  // The trim: a held key or rocker runs the wheel after its tap (fly.js TRIM); a controller's trim is a held rate.
+  const wheel = stepTrimKey(trimKey, lim(held.trim + trimBtn), dt) + pad.rates.trim * TRIM.rate * dt;
+  if (wheel) nudgeTrim(wheel);
+  // The brakes: B, the brake button or a controller's button for both; comma and full stop or toe-brake axes for one
+  // side; the parking brake holds both until it is let off.
+  const both = brakeHeld || pad.held.brakes || parking ? 1 : 0;
+  input.brakeLeft = Math.max(both, held.brakeLeft, pad.axes.brakeLeft);
+  input.brakeRight = Math.max(both, held.brakeRight, pad.axes.brakeRight);
+  input.brake = Math.max(input.brakeLeft, input.brakeRight);
+  // The SR-71 has one brake control: both pedals.
+  if (sr71) return [input.pitch, input.roll, rudder, input.trim, input.throttle, Math.min(input.brakeLeft, input.brakeRight)];
+  // The Cessna: mixture held with Z (richer) and X (leaner); the starter while E is held (or the menu's two seconds).
+  if (held.mixture) cab.mixture = Math.min(1, Math.max(0, cab.mixture + dt * 0.25 * held.mixture));
+  const starting = held.starter > 0 || cab.startUntil > performance.now();
   const pos = (list, name) => Math.max(0, (core.schema[list] ?? []).indexOf(name));
-  const left = input.brake || keys.has("Comma") ? 1 : 0, right = input.brake || keys.has("Period") ? 1 : 0;
-  return [input.pitch, input.roll, yaw, input.trim, input.throttle, left, right, cab.flaps, cab.mixture, cab.heat,
+  return [input.pitch, input.roll, rudder, input.trim, input.throttle, input.brakeLeft, input.brakeRight, cab.flaps, cab.mixture, cab.heat,
     pos("magneto_positions", starting ? "start" : cab.mags), pos("fuel_positions", cab.fuel), panelCfg.hundredths];
+}
+/** The controls as last flown (the wire's, so the autopilot's and a replay's too), or as held before the first step. */
+function flownNow() {
+  const w = flownControls, scale = core.schema.control_scale, at = (i) => w[i] / scale;
+  if (!w) return { pitch: input.pitch, roll: input.roll, rudder: input.rudder, trim: input.trim, throttle: input.throttle, brakeLeft: input.brakeLeft, brakeRight: input.brakeRight, flaps: sr71 ? 0 : [0, 10, 20, 30][cab.flaps] };
+  return sr71 ? { pitch: at(0), roll: at(1), rudder: at(2), trim: at(3), throttle: Math.max(at(4), at(5)), brakeLeft: at(6), brakeRight: at(6), flaps: 0 }
+    : { pitch: at(0), roll: at(1), rudder: at(2), trim: at(3), throttle: at(4), brakeLeft: at(5), brakeRight: at(6), flaps: [0, 10, 20, 30][w[7]] ?? 0 };
 }
 
 // ---- Flight: live, replaying, or stopped -----------------------------------
@@ -474,7 +627,11 @@ function reset() {
   const airborne = PLACE.spawn?.kind === "airborne";
   // Cruise links hold the trim and throttle the spawn was solved with, instead of the final's nose-up trim and 25 percent.
   const cruise = PLACE.trimmed ?? null;
-  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: airborne ? (cruise ? cruise.trim : FINAL.trim) : 0, throttle: airborne ? (cruise ? cruise.throttle : FINAL.throttle) : 0 });
+  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: airborne ? (cruise ? cruise.trim : FINAL.trim) : 0, throttle: airborne ? (cruise ? cruise.throttle : FINAL.throttle) : 0, brake: 0, brakeLeft: 0, brakeRight: 0 });
+  // Hands and feet at rest, the parking brake off, nothing flown yet; the auto-rudder says so when it is on.
+  yoke = createYoke(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
+  assistSay = assistIsOn() ? ++assistSeq : 0;
+  paintControls();
   sr71?.reset(input, airborne);
   // A new flight: flaps up, full rich, heat off, both magnetos, both tanks.
   Object.assign(cab, { flaps: 0, mixture: 1, heat: 0, mags: "both", fuel: "both", startUntil: 0 });
@@ -484,7 +641,13 @@ function reset() {
   $("altQnh").textContent = "QNH " + (localSetting() / 100).toFixed(2);
   showMsg("");
 }
-function switchStart() { where = where === "runway" ? "final" : "runway"; reset(); noteFlight(); }
+/** Start again on the runway or on final ("put me on final"), with a line that says what to do there. */
+function startAt(kind) {
+  if (!core || !PLACES?.[kind]) return;
+  where = kind; reset(); noteFlight();
+  if (!sr71) flash(startHint({ start: kind, device: deviceNow(), runway: startName, finalKt: Math.round(FINAL.speed / KT), vehicle: "c172" }), 6000);
+}
+function switchStart() { startAt(where === "runway" ? "final" : "runway"); }
 /**
  * Write the flight into the address. The query is the scene as it starts; with `withState` (a pause, Copy link, the tab
  * going away) the fragment is this instant: the core's saved state and the page's own (state-url.js). Not per frame.
@@ -573,6 +736,8 @@ function restoreState(saved) {
   flownControls = w;
   // The levers and switches where the held controls had them, so the first step after the pause flies the same inputs.
   Object.assign(input, { pitch: w[0] / scale, roll: w[1] / scale, rudder: 0, trim: w[3] / scale, throttle: w[4] / scale });
+  // The keyboard's yoke starts where the stick was held and centres from there, as a hand letting go would.
+  yoke = createYoke(); yoke.pitch = w[0] / scale; yoke.roll = w[1] / scale;
   // The last three of the vehicle's numbers are the autopilot (links before that have none: it stays off).
   const own = page.vehicle.length % 6 === 3 ? page.vehicle.slice(0, -3) : page.vehicle, auto = page.vehicle.length % 6 === 3 ? page.vehicle.slice(-3) : null;
   if (sr71) sr71.restore({ gear: w[7], chute: w[8], restart: w[10], sas: w[11] }, own);
@@ -785,7 +950,16 @@ function hud(s) {
   // the flight display are the panel's (panel.js). The device report (gfx/report.js) takes the caption's place.
   const ys = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema) : null;
   for (const r of drawModes(ctx, layout.fma, { ap: { on: ap.on, headingDeg: ap.heading / DEG - (panelCfg.variationEast ?? 0), pitchDeg: ap.pitch / DEG }, paused, replay: mode === "replay" ? `REPLAY ${s.tick}/${replay.log.end.tick}` : null })) mark(r.x, r.y, r.w, r.h, 1);
-  const shown = alerts.update(performance.now(), [...systemAlerts(ys, s.contacts > 0), ...(ys && cab.heat ? [{ key: "heat", text: "CARB HEAT ON", level: "info" }] : [])]);
+  // The pilot's own controls, announced when they change: the auto-rudder's state (at the start of a flight when it is
+  // on, and whenever it is switched), the brakes while held, the parking brake, and a take-off roll begun against it.
+  const fl = flownNow(), braking = Math.max(fl.brakeLeft, fl.brakeRight) > 0, own = [];
+  if (mode === "live") {
+    if (assistSay) own.push({ key: "assist:" + assistSay, text: assistIsOn() ? "AUTO RUDDER ON" : "AUTO RUDDER OFF", level: "info" });
+    if (parking) own.push({ key: "park", text: "PARK BRAKE", level: "caution" });
+    else if (braking) own.push({ key: "brakes", text: "BRAKES", level: "info" });
+    if (parking && s.contacts > 0 && input.throttle > 0.25) own.push({ key: "parkroll", text: "PARKING BRAKE SET", level: "warning" });
+  }
+  const shown = alerts.update(performance.now(), [...systemAlerts(ys, s.contacts > 0), ...(ys && cab.heat ? [{ key: "heat", text: "CARB HEAT ON", level: "info" }] : []), ...own]);
   lastShown = shown;
   for (const r of drawAnnunciationLine(ctx, layout.annunciate, shown, Math.min(340, W - 24), Number(params.get("annhold")) || undefined)) mark(r.x, r.y, r.w, r.h, 1);
   if (reportOn) drawDeviceReport(performance.now());
@@ -810,6 +984,7 @@ function hud(s) {
   // The stall warning horn (the core's `stall_warning`: the reed on the left wing's leading edge); a vehicle without it
   // (the SR-71) keeps the angle-of-attack cue.
   const horn = core.schema.c172_systems && !sr71 ? s.stall_warning > 0.5 : s.contacts === 0 && s.alpha > 13.5 * DEG;
+  pilot.horn = horn && s.status === 0;
   sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn && s.status === 0);
   if (horn && s.status === 0) {
     ctx.font = "700 22px system-ui, -apple-system, sans-serif"; ctx.textAlign = "center";
@@ -819,14 +994,27 @@ function hud(s) {
   }
 
   { const r = drawLever(ctx, leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
-  if (!sr71 && layout.trim) { const r = drawTrimScale(ctx, layout.trim, input.trim); mark(r.x, r.y, r.w, r.h, 1); }
+  if (layout.trim) { const r = drawTrimScale(ctx, layout.trim, input.trim); mark(r.x, r.y, r.w, r.h, 1); }
+  // The controls as flown, whatever the device (fly.js drawControls): the yoke's dot, the rudder's bar (cyan while the
+  // auto-rudder has the pedals), the trim's mark, and in words what is not a position: the brakes and the auto-rudder.
+  {
+    const words = [];
+    if (mode === "live" && parking) words.push({ text: "PARK BRAKE", level: "caution" });
+    else if (braking) words.push({ text: "BRAKES", level: "caution" });
+    if (mode === "live" && pilot.assistOn) words.push({ text: "AUTO RUDDER", level: "info" });
+    const r = drawControls(ctx, indicatorRect(layout, W, H), fl, { assist: mode === "live" && pilot.assistFlying, words });
+    mark(r.x, r.y, r.w, r.h, 1);
+  }
 
   if (stick.id !== null) {
+    const R = MOUSE.radius;
     ctx.strokeStyle = "rgba(232,241,245,.5)"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(stick.ox, stick.oy, 70, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(stick.ox, stick.oy, R, 0, 7); ctx.stroke();
+    // The dead centre (fly.js MOUSE.dead): inside it the drag is no input.
+    ctx.beginPath(); ctx.arc(stick.ox, stick.oy, R * MOUSE.dead, 0, 7); ctx.stroke();
     ctx.fillStyle = "rgba(232,241,245,.6)";
-    ctx.beginPath(); ctx.arc(stick.ox + stick.x * 70, stick.oy + stick.y * 70, 16, 0, 7); ctx.fill();
-    mark(stick.ox - 72, stick.oy - 72, 144, 144);
+    ctx.beginPath(); ctx.arc(stick.ox + stick.x * R, stick.oy + stick.y * R, 16, 0, 7); ctx.fill();
+    mark(stick.ox - R - 18, stick.oy - R - 18, 2 * R + 36, 2 * R + 36);
   }
 }
 function roundRect(x, y, w, h, r) {
@@ -949,6 +1137,7 @@ function frame(now) {
   profile.tick(now);
   const t0 = performance.now();
   work.autopilot = 0;
+  pollPads();
   if (mode === "live") stepLive(ticks, dt);
   else if (mode === "replay") stepReplay(ticks);
   work.step = performance.now() - t0 - work.autopilot;
@@ -1010,7 +1199,10 @@ export async function bootFlight(scene, catalog = null) {
     // The autopilot is optional: without it the page still flies, and the AP button is hidden.
     try { autopilot = createAutopilot(await bytes("ext/autopilot.wasm")); } catch (err) { console.warn("no autopilot: " + err); $("ap").hidden = true; }
     core.setTerrainTile(world.tileBytes);
+    runways = runwayList(world.manifest);
+    refreshPads();
     const { airport, end, other } = runwayEnd(world.manifest, START.airport, START.runway);
+    startName = end.id;
     const ground = (lat, lon) => world.tile.ground(lat, lon).height;
     // The published visual glide path; 50 ft and 3 degrees where NASR gives none.
     const tch = (end.threshold_crossing_height_ft ?? 50) * FT, gpa = end.glide_path_angle?.degrees ?? 3;
@@ -1091,15 +1283,12 @@ export async function bootFlight(scene, catalog = null) {
     // The tab says what is flown and where, not the default place.
     document.title = `${sr71 ? "SR-71A" : "Cessna 172"}: ${airport.name}`;
     if (!scene.state) {
-      // The instructions of the device in hand: keys where there is a keyboard and a fine pointer, touch otherwise.
-      const touchFirst = matchMedia("(pointer: coarse)").matches;
-      openBrief(`Runway ${end.id}, ${airport.name}`, touchFirst
-        ? [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Drag anywhere to fly; the throttle is on the right edge.`,
-          "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "Flaps and trim are at the bottom; mixture, magnetos and fuel under Systems.", "The flight waits until you tap Fly."]
-        : [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Arrow keys move the stick (down pulls), W and S the throttle, A and D the rudder, B the brakes.`,
-          "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "[ and ] trim. Flaps are at the bottom; mixture, magnetos and fuel under Systems. M opens the menu, which lists every key.",
-          "The flight waits: Space or Enter starts it."]);
-      if (sr71) openBrief("SR-71A", sr71.welcome.split("\n").filter(Boolean));
+      // The instructions of the device in hand and of this start (fly.js briefFor): a controller, the keys where there is
+      // a keyboard and a fine pointer, touch otherwise; the runway, final, or in the air somewhere.
+      const kind = where === "runway" || where === "final" ? where : "air";
+      openBrief(kind === "final" ? `Final, runway ${end.id}, ${airport.name}` : kind === "air" ? `In flight near ${airport.name}` : `Runway ${end.id}, ${airport.name}`,
+        briefFor({ device: deviceNow(), start: kind, vehicle: "c172", assist: assistIsOn(), elevationFt: airport.elevation_ft, runway: end.id, finalKt: Math.round(FINAL.speed / KT) }));
+      if (sr71) openBrief("SR-71A", [...sr71.welcome.split("\n").filter(Boolean), "? or F1 lists every key. The rudder holds the centreline for you on the ground (\\ turns that off)."]);
     }
     if (stateNote) showMsg(stateNote.text);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
@@ -1113,6 +1302,20 @@ export async function bootFlight(scene, catalog = null) {
       link: () => { noteFlight(true); return location.href; }, linkLog: () => ({ carried: linkLog, rows: recorder.rows.length }),
       state: () => ({ carried: !!scene.state, restored, forked, refused: restored ? null : stateNote, note: stateNote, core: { how: coreChoice.how, build: core.build, wanted: coreChoice.wanted, why: coreChoice.why } }),
       core, input, capture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
+      /**
+       * The pilot's controls for the last frame: the keyboard's virtual yoke; what was flown (the wire's values: -1..1
+       * and 0..1, flaps in degrees); the auto-rudder (on, its own rudder, whether it has a runway's centreline); the
+       * parking brake; the device in hand ("keyboard", "mouse", "touch", "gamepad"); the stall warning; the mouse yoke.
+       */
+      controls: () => ({ yoke: { ...pilot.yoke }, flown: flownNow(), assist: { on: assistIsOn(), rudder: pilot.assistRudder, line: pilot.line },
+        parkingBrake: parking, device: deviceNow(), stall: pilot.horn, mouseYoke: { on: mouse.want, locked: mouse.locked } }),
+      /** Switch the auto-rudder for this page load only (nothing is stored); returns its state. */
+      assist: (on) => {
+        if (typeof on === "boolean") { assistSet.session = on; assistSay = ++assistSeq; paintControls(); ensureFrame(); }
+        return { on: assistIsOn(), rudder: pilot.assistRudder, line: pilot.line };
+      },
+      /** The key help: its content (keys.js helpGroups for this aircraft), and open or close the sheet. */
+      keys: () => helpGroups(sr71 ? "sr71" : "c172"), help: (open) => { openHelp(open); return helpOpen(); },
       /** The nav radio: its state, and mode/step/obs/directTo. */
       radio,
       /** Aim the view: setView(mode) and a look yaw (right positive) and pitch, degrees, for checks. */
