@@ -89,6 +89,8 @@ pub struct Session {
     provenance: Provenance,
     /// Hash of the scenario's directives (`fork::scenario_hash`), for checking a saved state against this session.
     scenario: u64,
+    /// The core build a saved state must match (`fork::core_build` until the host names its own).
+    build: u64,
 }
 
 impl Session {
@@ -121,7 +123,15 @@ impl Session {
         let anchor = Anchor::on_ground(&env, at, heading);
         let state = c172::spawn(&vehicle, &env, &anchor, how, scenario);
         let craft = Craft::C172 { vehicle: Box::new(vehicle), state, controls: Controls::NEUTRAL };
-        Ok(Session { craft, env, anchor, dt, provenance, scenario: crate::fork::scenario_hash(&scenario.text) })
+        Ok(Session {
+            craft,
+            env,
+            anchor,
+            dt,
+            provenance,
+            scenario: crate::fork::scenario_hash(&scenario.text),
+            build: crate::fork::core_build(),
+        })
     }
 
     /// Put an SR-71A into a world with the 1976 standard atmosphere.
@@ -148,7 +158,8 @@ impl Session {
         }
         // Airborne starts trimmed: pitch for the lift, and the trim the session's controls (and snapshot) carry.
         let (state, controls) = sr71::trimmed(&vehicle, &env, &sr71::spawn(&env, &anchor, how, &start.fuel, start.power), &controls);
-        Ok(Session { craft: Craft::Sr71 { vehicle: Box::new(vehicle), state, controls }, env, anchor, dt, provenance, scenario: 0 })
+        let craft = Craft::Sr71 { vehicle: Box::new(vehicle), state, controls };
+        Ok(Session { craft, env, anchor, dt, provenance, scenario: 0, build: crate::fork::core_build() })
     }
 
     pub fn kind(&self) -> Kind {
@@ -236,6 +247,16 @@ impl Session {
         }
     }
 
+    /// Name the build of the core this session runs on. A saved state carries it and restores only where it matches.
+    /// The WebAssembly host names the binary's own hash (`sim_build`); a native host may name its executable.
+    pub fn set_build(&mut self, build: u64) {
+        self.build = build;
+    }
+
+    pub fn build(&self) -> u64 {
+        self.build
+    }
+
     fn context(&self) -> crate::fork::Context {
         crate::fork::Context {
             vehicle: self.kind().code() as u64,
@@ -246,19 +267,22 @@ impl Session {
                 self.anchor.at.lon().radians().to_bits(),
                 self.anchor.heading.radians().to_bits(),
             ],
+            build: self.build,
+            terrain: self.env.terrain.identity(),
         }
     }
 
-    /// The whole state as a blob (`fork`), to start another session from. C172 only.
-    pub fn save(&self) -> Result<Vec<u8>, crate::fork::ForkError> {
-        match &self.craft {
-            Craft::C172 { state, controls, .. } => Ok(crate::fork::to_bytes(&crate::fork::save_c172(&self.context(), state, controls))),
-            Craft::Sr71 { .. } => Err(crate::fork::ForkError::Vehicle),
-        }
+    /// The whole state as a blob (`fork`), to start another session from.
+    pub fn save(&self) -> Vec<u8> {
+        let cx = self.context();
+        crate::fork::to_bytes(&match &self.craft {
+            Craft::C172 { state, controls, .. } => crate::fork::save_c172(&cx, state, controls),
+            Craft::Sr71 { state, controls, .. } => crate::fork::save_sr71(&cx, state, controls),
+        })
     }
 
-    /// Continue from a saved state: this session must have been built with the same scenario, anchor and tick rate
-    /// (and the host's same world). On error the session is unchanged.
+    /// Continue from a saved state: this session must fly the same vehicle on the same core build and terrain, and
+    /// have been built with the same scenario, anchor and tick rate. On error the session is unchanged.
     pub fn restore(&mut self, blob: &[u8]) -> Result<(), crate::fork::ForkError> {
         let cx = self.context();
         let words = crate::fork::from_bytes(blob)?;
@@ -266,10 +290,13 @@ impl Session {
             Craft::C172 { state, controls, .. } => {
                 let (s, u) = crate::fork::load_c172(&cx, &words)?;
                 (*state, *controls) = (s, u);
-                Ok(())
             }
-            Craft::Sr71 { .. } => Err(crate::fork::ForkError::Vehicle),
+            Craft::Sr71 { state, controls, .. } => {
+                let (s, u) = crate::fork::load_sr71(&cx, &words)?;
+                (*state, *controls) = (s, u);
+            }
         }
+        Ok(())
     }
 
     pub fn snapshot(&self) -> Snapshot {

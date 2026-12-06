@@ -252,7 +252,7 @@ fn a_forked_session_flies_the_same_bits() {
     for i in 0..60 {
         original.advance(&law(i), 12).unwrap();
     }
-    let blob = original.save().unwrap();
+    let blob = original.save();
     let mut fork = make();
     fork.restore(&blob).unwrap();
     assert_eq!(fork.fingerprint(), original.fingerprint(), "the restored state is the saved one");

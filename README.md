@@ -1800,10 +1800,14 @@ time, sink rate, ground speed, drift, crab, distance past the threshold, off the
 
 **Saved states and forks**: `Session::save`/`restore` (FFI `sim_state_save` into an outbox read with
 `sim_outbox_ptr`/`sim_outbox_len`; `sim_state_load` from the inbox; host `saveState()` and `loadState(blob)`). The blob
-(about 1 KB, `core/src/fork.rs`) is every field of the state as bits, with the held controls. It loads into a session
-initialised with the same vehicle, scenario, place and tick rate in the same world (checked, except the terrain), and
-the restored session flies on bit for bit: `tests/record.rs` and the gate's circuit flight fork half-way and reach the
-same fingerprint. A fork's own log is its parent's rows plus its own. The SR-71 cannot be saved yet.
+(`core/src/fork.rs`, format 2: 760 to 1,048 bytes for the Cessna, 416 for the SR-71) is every field of the state as
+bits, with the held controls. Its head names the vehicle, the tick rate, the scenario, the anchor, the core build the
+host gave (`sim_build`: the page's FNV-1a of `sim.wasm`, the same value a log's `core` line carries) and the terrain
+(`Terrain::identity`: the tiles' fingerprints and the level heights). It loads into a session initialised with the
+same vehicle, scenario, place and tick rate over the same terrain on the same build, each of them checked, and the
+restored session flies on bit for bit: `tests/fork.rs` (both vehicles, and every refusal), `tests/record.rs` and the
+gate's circuit flight fork part-way and reach the same fingerprint. A fork's own log is its parent's rows plus its own.
+A state URL is this blob in the fragment (`web/state-url.js`, `docs/deeplinks.md`).
 
 ### Flying it in the page
 

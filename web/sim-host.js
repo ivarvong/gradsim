@@ -41,10 +41,13 @@ export async function loadCore(bytes) {
   // Schema 5 cores name their vehicles; an older core is a C172 core.
   const vehicles = schema.vehicles ?? ["c172"];
   const controlsOf = (v) => (schema.vehicle_controls ?? { c172: schema.controls })[v];
+  // The core cannot hash its own binary: the host names the build, and every saved state carries it (core/src/fork.rs).
+  const build = buildId(bytes);
+  if (x.sim_build) check(x.sim_build(parseInt(build, 16)));
   const named = () => outside === null ? terrain : `layered ${[mainTile, ...coarse].filter(Boolean).join(",")} ${outside}`;
   return {
     schema,
-    build: buildId(bytes),
+    build,
     /** How the current terrain is named in a flight log: "tile <fingerprint>", "level <metres>" or "layered <tiles> <metres>". */
     get terrain() { return named(); },
     /** Use a baked terrain tile (the bytes of a .simtile file) for every later init. */
@@ -127,8 +130,9 @@ export async function loadCore(bytes) {
     },
     statusLabel(code) { return schema.status[code]; },
     /**
-     * The whole state as a blob (a Uint8Array copy): start another session from it with loadState, after an init with
-     * the same vehicle, scenario, place and tick rate in the same world (README, "Saved states and forks").
+     * The whole state as a blob (a Uint8Array copy), for either vehicle: start another session from it with loadState,
+     * after an init with the same vehicle, scenario, place and tick rate over the same terrain, on this build of the
+     * core (README, "Saved states and forks"). A state URL carries this blob (state-url.js).
      */
     saveState() {
       if (!x.sim_state_save) throw new Error("this core cannot save states");

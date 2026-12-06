@@ -44,7 +44,7 @@ const CODES: [(Code, &str); 13] = [
     (Code::BadVehicle, "unknown vehicle, or controls for another vehicle"),
     (Code::BadFuel, "fuel load or power rejected"),
     (Code::BadScenario, "scenario rejected"),
-    (Code::BadState, "saved state rejected (another vehicle, scenario, anchor or tick rate, or not a saved state)"),
+    (Code::BadState, "saved state rejected (another vehicle, core build, terrain, scenario, anchor or tick rate, or not a saved state)"),
 ];
 
 fn code(c: Code) -> u32 {
@@ -64,6 +64,8 @@ thread_local! {
     static CONTROLS: RefCell<[i32; 16]> = const { RefCell::new([0; 16]) };
     static WIRE: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     static OUTBOX: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// The build the host named (`sim_build`): the hash of this binary, which only the host can take.
+    static BUILD: RefCell<Option<u64>> = const { RefCell::new(None) };
     static SCHEMA: String = schema_json(TICK_HZ, &CODES.map(|(_, label)| label));
 }
 
@@ -142,10 +144,13 @@ fn init(lat_deg: f64, lon_deg: f64, heading_deg: f64, how: Spawn, provenance: u3
             Session::sr71(terrain, at, heading, how, start, TICK_HZ, provenance).map_err(|_| Code::BadVehicle)
         }
     };
-    let session = match session {
+    let mut session = match session {
         Ok(s) => s,
         Err(c) => return code(c),
     };
+    if let Some(build) = BUILD.with(|b| *b.borrow()) {
+        session.set_build(build);
+    }
     publish(&session);
     SESSION.with(|s| *s.borrow_mut() = Some(session));
     code(Code::Ok)
@@ -291,8 +296,22 @@ pub extern "C" fn sim_step(ticks: i32, pitch: i32, roll: i32, yaw: i32, trim: i3
     })
 }
 
+/// Name this build of the core: the host's hash of the binary (FNV-1a, 32 bits, as in a flight log's `core` line).
+/// Every saved state carries it, and `sim_state_load` refuses a state saved by another build. It applies to the
+/// current session and to later ones.
+#[no_mangle]
+pub extern "C" fn sim_build(id: u32) -> u32 {
+    BUILD.with(|b| *b.borrow_mut() = Some(id as u64));
+    SESSION.with(|cell| {
+        if let Some(session) = cell.borrow_mut().as_mut() {
+            session.set_build(id as u64);
+        }
+    });
+    code(Code::Ok)
+}
+
 /// Save the session's whole state into the outbox (`sim_outbox_ptr`, `sim_outbox_len`): a blob to start another
-/// session from with `sim_state_load` (README, "Saved states and forks").
+/// session from with `sim_state_load` (README, "Saved states and forks"). Either vehicle.
 #[no_mangle]
 pub extern "C" fn sim_state_save() -> u32 {
     SESSION.with(|cell| {
@@ -300,18 +319,14 @@ pub extern "C" fn sim_state_save() -> u32 {
         let Some(session) = guard.as_ref() else {
             return code(Code::NotInitialised);
         };
-        match session.save() {
-            Ok(blob) => {
-                OUTBOX.with(|o| *o.borrow_mut() = blob);
-                code(Code::Ok)
-            }
-            Err(_) => code(Code::BadVehicle),
-        }
+        OUTBOX.with(|o| *o.borrow_mut() = session.save());
+        code(Code::Ok)
     })
 }
 
 /// Continue the current session from the saved state the host wrote into the inbox. The session must have been
-/// initialised the same way (vehicle, scenario, place, tick rate; the same world). On error it is unchanged.
+/// initialised the same way (vehicle, scenario, place, tick rate) on the same build (`sim_build`) over the same
+/// terrain. On error it is unchanged.
 #[no_mangle]
 pub extern "C" fn sim_state_load() -> u32 {
     let blob = INBOX.with(|b| core::mem::take(&mut *b.borrow_mut()));
