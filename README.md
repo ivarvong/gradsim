@@ -1825,9 +1825,18 @@ A state URL is this blob in the fragment (`web/state-url.js`, `docs/deeplinks.md
 
 ### Flying it in the page
 
-Keys: arrows stick, W/S throttle, A/D rudder, B both brakes, comma and full stop left and right toe brake, G/Y flaps
+Keys (one table, `web/keys.js`, read by the page's key handler and by the key help that `?` or F1 opens): the arrows
+are a virtual yoke (`web/pilot.js`: a tap is a small input, the throw falls with dynamic pressure above rotation speed,
+it centres when let go; down is pull), W/S throttle, A/D rudder, `[` `]` trim (a tap is a step of 0.005, held it runs
+at 0.12 per second), B both brakes, comma and full stop left and right toe brake, Shift+B the parking brake, G/Y flaps
 down/up a notch, H carburettor heat, Z/X mixture richer/leaner (held), N magnetos (both, left, right, off), hold E to
-crank the starter, U fuel selector (both, left, right, off). Touch: the row above the buttons (Flap up, Flap down, Heat,
+crank the starter, U fuel selector (both, left, right, off); the nav radio on V (mode), backquote (station) and `;` `'`
+(OBS, Shift for ten degrees), J direct-to. Backslash switches the auto-rudder (on by default for a pilot with no rudder
+axis: it holds the runway's centreline on the ground and the ball in the air, and is input like any other, so a flight
+replays without it); Backspace gives the mouse to the yoke (pointer lock; a click centres it). Controllers are read
+through per-device bindings (`web/gamepad.js`), changed in the menu and kept on the device, as the auto-rudder and
+mouse-yoke choices are; none of them is in a link. A small indicator shows the yoke, rudder and trim as flown. The
+page's controls are flown under node, with no browser, in `test/flight-page.test.mjs`. Touch: the row above the buttons (Flap up, Flap down, Heat,
 Mix, Mags, Fuel); the menu repeats them with idle cut-off and a two-second start, and holds the scenario presets (calm,
 10 kt crosswind, gusty 15G25 with turbulence, hot and high, engine failure after take-off at 400 ft). The tachometer is
 the core's engine speed (the old JavaScript estimate is gone); the status lines show RPM, manifold pressure, flaps,
