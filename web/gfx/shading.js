@@ -6,6 +6,7 @@ import { TONE_GLSL } from "./tone.js";
 import { atmosphere, atmosphereGlsl } from "./atmosphere.js";
 import { SHADOW_GLSL } from "./shadow.js";
 import { ECLIPSE_GLSL } from "./eclipse.js";
+import { OCCLUSION_GLSL } from "./occlusion.js";
 
 /** The cloud plan's noise octaves: weight, scale (m), offset. Shared with the coverage quantile (clouds.js). */
 // Fair-weather cumulus are 0.3 to 1 km across, many small and few large (a power law: Benner and Curry 1998, "Characteristics
@@ -20,7 +21,8 @@ export const FRAME = {
   misc: 52, grid0: 56, grid1: 60, grid2: 64, gridSize: 68, atmo: 72, lightTOA: 76, cloud: 80, cloudWind: 84, season: 88, white: 92, observer: 96,
   localX: 100, localY: 104, localZ: 108, horizon: 112,
   sunFull: 116, skyFull: 120, eclGeom: 124, umbraE: 128, moonAt: 132, cloudMap: 136,
-  size: 140,
+  prevViewProj: 140, occl: 156, depthInfo: 160, depthFront: 164,
+  size: 168,
 };
 
 export const FRAME_GLSL = `
@@ -56,6 +58,11 @@ layout(std140) uniform Frame {
   vec4 umbraE;     // umbral sky illuminance on a horizontal surface (lux)
   vec4 moonAt;     // the Moon's position in scene metres, where the sky was computed (the aircraft, or this eye)
   vec4 cloudMap;   // the clouds' shadow map (layers/clouds.js): centre (m, in the drifting clouds' frame), 1 / its side (1/m), on (0/1)
+  // Last frame, for what is read from it (gfx/occlusion.js: screen-space occlusion and the resolved depth).
+  mat4 prevViewProj;   // scene point -> last frame's clip space
+  vec4 occl;       // 1 when u_occlusion holds a frame; the contact shadow's light (0 none, 1 Sun, 2 Moon); 1 / the scene target's width, height
+  vec4 depthInfo;  // last frame's near and far planes (m); unused; 1 when u_sceneDepth holds a frame
+  vec4 depthFront; // near and far planes (m) of what last frame drew in the front depth range (the cockpit, or the airframe from high up); 0: nothing
 };
 /** A scene direction in the eye's own east-up-south axes (the sky's tables). */
 vec3 toLocal(vec3 d) { return vec3(dot(localX.xyz, d), dot(localY.xyz, d), dot(localZ.xyz, d)); }
@@ -209,6 +216,7 @@ float cloudShadow(vec3 p, vec3 L) {
 }
 ${SHADOW_GLSL}
 ${ECLIPSE_GLSL}
+${OCCLUSION_GLSL}
 /** Sun and Moon visibility past the terrain (r, g of the shadow texture) and past the objects (gfx/shadow.js) at p. */
 /** The city's shadow on p from a low Sun (gfx/cityshadow.js): 1 lit, 0 shadowed; 1 when the region has no city grid. */
 float cityShadow(vec3 p) {
@@ -233,9 +241,18 @@ vec2 terrainShadow(vec3 p) { return texture(u_shadow, gridUv(p)).rg * objectShad
 vec3 irradiance(vec3 n, vec3 p, vec2 vis, float skyVis) {
   float cs = cloudShadow(p, sunDir.xyz);
   vec3 sunP = sunHere(p), skyP = skyHere(p);
+#ifndef OCCLUSION_OFF
+  // Screen-space occlusion from last frame (gfx/occlusion.js): contact shadows on the casting light's beam, ambient
+  // visibility (with the cavity's own bounce, for a mid albedo of 0.3) on the sky's light and the ground's.
+  vec2 occ = sceneOcclusion(p);
+  vis *= contactVis(occ);
+  float av = multiBounce(occ.x, 0.3);
+#else
+  float av = 1.0;
+#endif
   vec3 beam = sunP * max(dot(n, sunDir.xyz), 0.0) * vis.x * cs + moonE.rgb * max(dot(n, moonDir.xyz), 0.0) * vis.y;
   vec3 down = (sunP * max(sunDir.y, 0.0) * cs + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w;
-  return beam + skyP * (0.5 + 0.5 * n.y) * skyVis + down * (0.5 - 0.5 * n.y) + lampLight(p, n);
+  return beam + (skyP * (0.5 + 0.5 * n.y) * skyVis + down * (0.5 - 0.5 * n.y)) * av + lampLight(p, n);
 }
 ${TONE_GLSL}
 /** A pass's output: pre-exposed luminance, alpha. Without float targets (LDR) the display transform happens here. */

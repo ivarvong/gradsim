@@ -29,6 +29,16 @@ TIERS.high.shadow = { cascades: 3, size: 2048, distance: 2000 };
 TIERS.low.forest = null;
 TIERS.medium.forest = { mesh: 90, fade: 20, impostor: 2100, grid: 8, frame: 48 };
 TIERS.high.forest = { mesh: 170, fade: 30, impostor: 3500, grid: 8, frame: 64 };
+// ao: screen-space ambient occlusion and contact shadows from the resolved depth (gfx/occlusion.js): resolution as a
+// fraction of the scene's, slices and steps a side of the horizon search, steps of the contact shadow's march. null: none
+// (and no depth texture either). Memory: 4 bytes a scene pixel for the depth, 14 a pixel of the occlusion targets:
+// 7.68 MB at 1280 x 800 (MEASURED 6 December, the gate's views). The high tier takes that inside its limit's headroom.
+// The medium tier (phones, tablets) has none: with it both gate views pass the tier's memory limit (budgets.json) by
+// 1.3 to 1.9 MB, and its frame time on a phone is not measured. { scale: 0.5, slices: 2, steps: 3, contact: 6 } is the
+// setting tried for it.
+TIERS.low.ao = null;
+TIERS.medium.ao = null;
+TIERS.high.ao = { scale: 0.5, slices: 3, steps: 4, contact: 10 };
 // houses: the tile-wide buildings are drawn within this distance (m).
 TIERS.low.houses = 2500; TIERS.medium.houses = 4500; TIERS.high.houses = 7000;
 

@@ -5,7 +5,7 @@
  * Texture units every scene program may read without binding them itself (bound once per frame by render.js).
  * Layers use units 0 to 2 for their own textures.
  */
-export const UNITS = { u_detail: 3, u_shadow: 4, u_trans: 5, u_skyView: 6, u_aerial: 7, u_cover: 8, u_terrainNormal: 9, u_imgArray: 10, u_imgPages: 11, u_imgFinest: 12, u_objShadow: 13, u_cityHeight: 15, u_cloudShadow: 16 };   // 14 is the water pass's previous-frame blur (layers/water.js)
+export const UNITS = { u_detail: 3, u_shadow: 4, u_trans: 5, u_skyView: 6, u_aerial: 7, u_cover: 8, u_terrainNormal: 9, u_imgArray: 10, u_imgPages: 11, u_imgFinest: 12, u_objShadow: 13, u_cityHeight: 15, u_cloudShadow: 16, u_occlusion: 17, u_sceneDepth: 18 };   // 14 is the water pass's previous-frame blur (layers/water.js)
 
 /** The uniform block binding point of the frame block. */
 export const FRAME_BINDING = 0;
@@ -33,20 +33,23 @@ export const HASH = `float simHash(vec2 p) { uvec2 u = floatBitsToUint(p); uint 
   h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16; return float(h >> 8) * (1.0 / 16777216.0); }
 float simHash(float x) { return simHash(vec2(x, 0.618)); }
 `;
+// SAMPLER_2D, _3D, _CUBE, _2D_SHADOW, _2D_ARRAY, _2D_ARRAY_SHADOW, _CUBE_SHADOW, and the integer and unsigned 2D, 3D, cube, array ones.
+const SAMPLER_TYPES = new Set([0x8b5e, 0x8b5f, 0x8b60, 0x8b62, 0x8dc1, 0x8dc4, 0x8dc5, 0x8dca, 0x8dcb, 0x8dcc, 0x8dcf, 0x8dd2, 0x8dd3, 0x8dd4, 0x8dd7]);
 export function program(gl, vs, fs) {
   const defines = (gl.simDefines ?? "") + PRECISION + HASH;
-  const withDefines = (src) => src.replace(/^#version 300 es\n/, (m) => m + defines);
+  // SIM_FRAGMENT marks the fragment stage for the shared GLSL (derivatives and gl_FragCoord exist only there).
+  const withDefines = (src, frag = false) => src.replace(/^#version 300 es\n/, (m) => m + (frag ? "#define SIM_FRAGMENT 1\n" : "") + defines);
   // Compile both stages before asking either for its status. getShaderParameter(COMPILE_STATUS) waits, so checking
   // the vertex shader before compiling the fragment one runs them one after the other. KHR_parallel_shader_compile
   // (and drivers that pipeline compiles without it) overlap the two while this returns.
   const compile = (type, src) => {
     const s = gl.createShader(type);
-    gl.shaderSource(s, withDefines(src)); gl.compileShader(s);
-    return { s, src };
+    gl.shaderSource(s, withDefines(src, type === gl.FRAGMENT_SHADER)); gl.compileShader(s);
+    return { s, src, type };
   };
-  const check = ({ s, src }) => {
+  const check = ({ s, src, type }) => {
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      const log = gl.getShaderInfoLog(s), lines = withDefines(src).split("\n");
+      const log = gl.getShaderInfoLog(s), lines = withDefines(src, type === gl.FRAGMENT_SHADER).split("\n");
       const m = /ERROR: \d+:(\d+)/.exec(log), at = m ? Number(m[1]) : 0;
       throw new Error(log + (at ? "\n" + lines.slice(Math.max(0, at - 3), at + 2).map((l, k) => `${at - 2 + k}: ${l}`).join("\n") : ""));
     }
@@ -62,14 +65,19 @@ export function program(gl, vs, fs) {
   // The object shadows' block (gfx/shadow.js), binding 1, in every program that includes the common GLSL.
   const shadowBlock = gl.getUniformBlockIndex(p, "Shadow");
   if (shadowBlock !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, shadowBlock, 1);
-  const uniforms = {};
+  const uniforms = {}, samplers = [];
   gl.useProgram(p);
   for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
-    const name = gl.getActiveUniform(p, i).name, loc = gl.getUniformLocation(p, name);
+    const info = gl.getActiveUniform(p, i), name = info.name, loc = gl.getUniformLocation(p, name);
     if (!loc) continue;
     uniforms[name] = loc;
     if (UNITS[name] !== undefined) gl.uniform1i(loc, UNITS[name]);
+    if (SAMPLER_TYPES.has(info.type)) for (let k = 0; k < info.size; k++) samplers.push(name);
   }
+  // Every program's samplers, for the count against MAX_TEXTURE_IMAGE_UNITS (16 on most phones, and the least WebGL 2
+  // allows): render.js debug("pipeline", "samplers"). A shared sampler added to COMMON_GLSL lands in every program
+  // that reaches it.
+  (gl.simSamplers ??= []).push(samplers);
   return { p, uniforms };
 }
 

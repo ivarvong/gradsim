@@ -65,6 +65,8 @@ void main() {
 const FS = `#version 300 es
 precision highp float;
 in vec3 v_pos; in vec3 v_normal; in vec2 v_uv; in float v_mat; in vec3 v_body;
+// The airframe moves with the eye: last frame's occlusion is read at the fragment's own pixel (gfx/occlusion.js).
+#define OCCLUSION_LOCKED 1
 ${COMMON_GLSL}
 ${PBR_GLSL}
 ${CABIN_GLSL}
