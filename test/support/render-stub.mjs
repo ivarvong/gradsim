@@ -4,7 +4,7 @@ import { localFrame } from "../../web/world.js";
 export { cameraFromSnapshot, newCamera } from "../../web/render.js";
 
 /** What the page asked the renderer to draw: the number of frames, and the last frame's vehicle. */
-export const seen = { draws: 0, vehicle: null };
+export const seen = { draws: 0, vehicle: null, runwayLightsByDay: false };
 
 export function createRenderer(canvas, world, anchor) {
   const layers = [{ id: "markings", label: "Markings", on: true, source: "stub" }];
@@ -13,6 +13,7 @@ export function createRenderer(canvas, world, anchor) {
     draw(...args) { seen.draws++; seen.vehicle = args[args.length - 1]; },
     layers: () => layers, setLayer(id, on) { const l = layers.find((x) => x.id === id); if (l) l.on = on; },
     tier: () => "high", setTier() {}, setReport() {}, jumped() {}, settled: () => true, unsettled: () => [], sceneSize: () => ({}),
+    runwayLightsByDay(on) { if (on !== undefined) seen.runwayLightsByDay = !!on; return seen.runwayLightsByDay; },
     counters: () => ({ tiles: 0, cells: 0 }), timing: () => ({}), inspect: () => ({}), debug() {}, wet: () => 0, snap() {}, pump() {},
   };
 }
