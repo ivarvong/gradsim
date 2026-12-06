@@ -328,7 +328,9 @@ void main() {
   vec3 radial = vec3(qs.x / (S * v_meshR), (qs.y / H - 0.15) / 0.35, qs.z / (S * v_meshR));
   float beam = crownBeam(radial, sunDir.xyz);
   vis.x *= mix(1.0, beam, 0.35);
-  vec3 E = irradiance(n, p, vis, 0.85);
+  // crownOcclusion (MATERIAL_GLSL), not baked into the albedo.
+  float ao = mix(0.5, 1.0, smoothstep(0.15, 1.0, length(radial))) * mix(0.75, 1.0, clamp(radial.y * 0.5 + 0.5, 0.0, 1.0));
+  vec3 E = irradiance(n, p, vis, ao);
   vec2 ll = leafLight(n, V, sunDir.xyz, beam);
   float cs = cloudShadow(p, sunDir.xyz);
   float open = mix(texture(u_shadow, gridUv(p)).r, terrainShadow(p).x, 0.5) * cs;
@@ -383,7 +385,9 @@ void main() {
   float h = simHash(gl_FragCoord.xy + floor(v_extra.y * 4096.0) * vec2(7.0, 13.0));
   if (m.a < max(h, 0.04)) discard;
   float ao = crownOcclusion(v_radial);
-  o0 = vec4(m.rgb * mix(0.8, 1.0, ao) * ao, 1.0);
+  // The crown's occlusion of the SKY is not baked in: it darkened the Sun's light and the transmitted light as well,
+  // and every tree lost a fifth of its light where it changed from mesh to impostor. IMP_FS applies it, as MESH_FS does.
+  o0 = vec4(m.rgb * mix(0.8, 1.0, ao), 1.0);
   o1 = vec4(octEncode(n), clamp(v_depth * 0.5 + 0.5, 0.0, 1.0), foliage);
 }`;
 const DOWN_FS = `#version 300 es
