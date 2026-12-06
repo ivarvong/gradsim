@@ -86,10 +86,12 @@ def check_geometry(name, g, portrait):
             assert not overlaps(c, l["runway"]), f"{name}: {c['id']} covers the runway region"
     assert g["scroll"] == [0, 0] and g["zoom"] == 1, (name, g["scroll"], g["zoom"])
 
-# Where runway 16's PAPI projects, and whether those pixels are a dash with a light painted on it.
-# The ring (9 to 16 px out) is the glareshield: dark on the cowling, or the lit grey pad (warm, under the sky's
-# luminance). The core (inside 6 px) is the bug when it is a red or white PAPI point. CSS pixels in the unit,
-# framebuffer pixels in the sample.
+# Runway 16's PAPI in the rendered frame. sim.papi() says where the scene put each unit's light (its true
+# projection: nothing is moved or enlarged) and what colour it sent this eye; the frame is then measured there.
+# The ring (9 to 16 px out) is what stands behind the light: when it is the glareshield (dark on the cowling, or
+# the lit grey pad, warm, under the sky's luminance) a red or white core inside 6 px is the bug, a light painted
+# on the dash. Otherwise the light must be in the picture: `peak` is the brightest pixel within 3 px, `red` the
+# most red-dominant one, each against the ring's median. CSS pixels in the unit, framebuffer pixels in the sample.
 DASH = """async () => {
   const url = sim.capture(), img = new Image(); img.src = url; await img.decode();
   const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
@@ -100,9 +102,11 @@ DASH = """async () => {
   // The compass's case on the glareshield (layers/aircraft.js inspect, NDC): its card has white graduations of its own.
   const cb = sim.inspect("aircraft").compass;
   const behindCompass = (u) => { if (!cb) return false; const nx = u.x / innerWidth * 2 - 1, ny = 1 - u.y / innerHeight * 2, m = 32 / innerHeight; return nx > cb.x0 - m && nx < cb.x1 + m && ny > cb.y0 - m && ny < cb.y1 + m; };
-  for (const u of sim.papiProjected().filter((u) => u.end === "16")) {
+  const median = (a) => a.sort((p, q) => p - q)[a.length >> 1] ?? 0;
+  for (const u of sim.papi().filter((u) => u.end === "16" && u.x !== null)) {
     const x = Math.round(u.x * k), y = Math.round(u.y * k);
-    let ring = 0, ringN = 0, hot = 0, ringHot = 0;
+    let ring = 0, ringN = 0, hot = 0, ringHot = 0, peak = 0, red = -255;
+    const ringL = [], ringR = [];
     for (let dy = -16; dy <= 16; dy++) for (let dx = -16; dx <= 16; dx++) {
       const px = x + dx, py = y + dy;
       if (px < 0 || py < 0 || px >= c.width || py >= c.height) continue;
@@ -110,6 +114,7 @@ DASH = """async () => {
       if (rad >= 9 && rad <= 16) {
         ringN++;
         const l = 0.2126 * r + 0.7152 * gc + 0.0722 * b;
+        ringL.push(l); ringR.push(r - Math.max(gc, b));
         // The glareshield is a dark pad, grey and warm under the sun, and still not the sky.
         if (l < 48 || (l < 160 && r > b + 6)) ring++;
       }
@@ -118,28 +123,45 @@ DASH = """async () => {
       const lit = (r > 170 && r > gc * 2 && r > b * 2) || (r > 220 && gc > 200 && b > 170);
       if (rad <= 6 && lit) hot++;
       if (rad >= 9 && rad <= 16 && lit) ringHot++;
+      if (rad <= 3) { peak = Math.max(peak, 0.2126 * r + 0.7152 * gc + 0.0722 * b); red = Math.max(red, r - Math.max(gc, b)); }
     }
-    out.push({ x: u.x, y: u.y, colour: u.colour, onDash: ringN > 20 && ring / ringN > 0.75, hot: ringHot > 0 ? 0 : hot, core: hot, ringHot, compass: behindCompass(u) });
+    out.push({ x: u.x, y: u.y, colour: u.colour, cd: Math.round(u.cd), distance: Math.round(u.distance), onDash: ringN > 20 && ring / ringN > 0.75,
+      hot: ringHot > 0 ? 0 : hot, core: hot, ringHot, compass: behindCompass(u), peak: Math.round(peak - median(ringL)), red: Math.round(red - median(ringR)) });
   }
   return JSON.stringify({ view: sim.camera().mode, units: out });
 }"""
 
 def check_papi(name, sixteen, probe):
-    """The eye view draws four readable units. A unit that projects onto the cockpit dash is not painted there."""
-    def gaps(units):
-        return [math.hypot(a["x"] - b["x"], a["y"] - b["y"]) for a, b in zip(units, units[1:])]
-    if probe["view"] != "cockpit":
-        assert len(sixteen) == 4 and [u["colour"] for u in sixteen] == ["red", "red", "white", "white"], (name, sixteen)
-        assert min(gaps(sixteen)) >= 7.99, (name, gaps(sixteen))
-        return
-    # The cockpit draws no overlay. The sprites are depth-tested; a unit on the dash must not leave a red or white core.
-    assert sixteen == [], (name, "cockpit PAPI is the depth-tested sprite, not the overlay", sixteen)
+    """Four units where they stand, two red and two white from the start on the path, and each one in the frame:
+    a light where the world shows through, nothing where the airframe is in front of it."""
+    assert len(sixteen) == 4 and [u["colour"] for u in sixteen] == ["red", "red", "white", "white"], (name, sixteen)
+    # AC 150/5345-28H Figure 3-1: 15,000 cd red in the beam's centre, white twice that, at the setting the hour asks
+    # for (this check flies at the wall clock's light): all of it by day, 5 per cent at night.
+    cds = [round(u["cd"]) for u in sixteen]
+    assert cds[0] == cds[1] and cds[2] == cds[3] == 2 * cds[0] and 750 <= cds[0] <= 15000, (name, sixteen)
     assert probe["units"], (name, "runway 16 PAPI did not project")
+    # True scale: the units are 25 ft apart and nothing spreads them. Their spacing on screen is what that subtends
+    # (the old overlay held them 8 px apart; from a mile out on a phone the truth is under 2).
+    xs = [u["x"] for u in sixteen if u["x"] is not None]
+    if len(xs) == 4:
+        gaps = [abs(a - b) for a, b in zip(xs, xs[1:])]
+        assert max(gaps) - min(gaps) < 0.35 * max(gaps) + 0.2, (name, "evenly spaced, as placed", gaps)
+    # Behind the airframe or not is read from the frame (a dark or warm-grey ring round the unit), which only tells
+    # the cowling from the world by day: at night the ground is as dark as the cowling, so the claim is made by day.
+    day, cockpit = cds[0] == 15000, probe["view"] == "cockpit"
+    lit = [u for u in probe["units"] if not (cockpit and u["onDash"])]
     for u in probe["units"]:
         # A unit behind the compass is under the card's own white graduations: the sample cannot tell them from a lamp.
-        if u["onDash"] and not u["compass"]:
+        if cockpit and day and u["onDash"] and not u["compass"]:
             assert u["hot"] == 0, (name, "PAPI painted on the glareshield", u)
-    if name == "desktop":
+    if probe["view"] != "cockpit":
+        # Nothing stands in front of it: the bar is in the picture. The red half is redder than the ground round
+        # it and the white half brighter (the units may share pixels at this distance; each half is still read).
+        assert len(lit) == 4, (name, probe["units"])
+        reds, whites = [u for u in lit if u["colour"] == "red"], [u for u in lit if u["colour"] == "white"]
+        assert max(u["red"] for u in reds) > 25, (name, "the red units do not show red in the frame", reds)
+        assert max(u["peak"] for u in whites) > 25, (name, "the white units do not show in the frame", whites)
+    if name == "desktop" and day:
         assert all(u["onDash"] and (u["hot"] == 0 or u["compass"]) for u in probe["units"]), (name, probe["units"])
 
 def check_readings(name, s, r, variation_east):

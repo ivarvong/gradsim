@@ -145,7 +145,7 @@ float pointSprite(float E, vec3 colour) {
   // All of the light in the core, up to what the display shows; the halo is the glare of the rest (see the top).
   float corePeak = b / (6.2831853 * sigma * sigma * pixRad * pixRad);
   float cmax = max(colour.r, max(colour.g, colour.b));
-  float shown = min(corePeak, corePeakFor(colour) / cmax);
+  float shown = min(corePeak, corePeakFor(colour) / max(cmax, 1e-6));
   v_core = vec4(colour * shown, sigma);
   float p1 = haloPsf(pixDeg), h0 = b * (1.0 - shown / max(corePeak, 1e-30)) * p1;
   float s = h0 > ${HALO_PEAK.toFixed(2)} ? pow(h0 / ${HALO_PEAK.toFixed(2)}, 1.0 / 6.0) : 1.0;
