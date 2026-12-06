@@ -217,6 +217,29 @@ async def surroundings(page, day_h, night_h, timing=0):
     await page.evaluate("sim.shiftHours(0); sim.pose(null); sim.pause(false)")
     return out
 
+# Runway 16's PAPI in a captured frame: for each unit (sim.papi(): where the scene put its light, in CSS pixels),
+# the brightest and the most red-dominant pixel within 3 px against the median of the ring 9 to 16 px out.
+PAPI_FRAME = """async (url) => {
+  const img = new Image(); img.src = url; await img.decode();
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data, k = c.width / innerWidth;
+  const median = (a) => a.sort((p, q) => p - q)[a.length >> 1] ?? 0;
+  return JSON.stringify(sim.papi().filter((u) => u.end === "16").map((u) => {
+    if (u.x === null) return { colour: u.colour, cd: Math.round(u.cd), x: null };
+    const x = Math.round(u.x * k), y = Math.round(u.y * k), ringL = [], ringR = [];
+    let peak = 0, red = -255;
+    for (let dy = -16; dy <= 16; dy++) for (let dx = -16; dx <= 16; dx++) {
+      const px = x + dx, py = y + dy, rad = Math.hypot(dx, dy);
+      if (px < 0 || py < 0 || px >= c.width || py >= c.height) continue;
+      const i = 4 * (py * c.width + px), l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2], r = d[i] - Math.max(d[i + 1], d[i + 2]);
+      if (rad >= 9 && rad <= 16) { ringL.push(l); ringR.push(r); }
+      if (rad <= 3) { peak = Math.max(peak, l); red = Math.max(red, r); }
+    }
+    return { colour: u.colour, cd: Math.round(u.cd), x: +(u.x * k).toFixed(1), peak: Math.round(peak - median(ringL)), red: Math.round(red - median(ringR)) };
+  }));
+}"""
+
 async def main():
     server, port = serve()
     async with async_playwright() as p:
@@ -239,11 +262,13 @@ async def main():
         # The checks of the world's layers read pixels of the outside view: from the pilot's eye with no airframe drawn
         # (the cockpit view's glareshield and sill cover the lower part of the frame); the cockpit is checked on its own below.
         await page.evaluate("sim.camera({mode: 'eye'})")
-        async def capture(name, hours=0):
+        async def capture(name, hours=0, papi=False):
             await page.evaluate(f"sim.shiftHours({hours})")
             url = await page.evaluate("sim.capture()")
             open(os.path.join(ROOT, "out", name), "wb").write(base64.b64decode(url.split(",")[1]))
+            seen = json.loads(await page.evaluate(PAPI_FRAME, url)) if papi else None
             await page.evaluate("sim.shiftHours(0)")
+            return seen
         await page.evaluate("sim.scene(false)")
         await capture("ground.png")
         sky = json.loads(await page.evaluate("JSON.stringify(sim.sky())"))
@@ -305,10 +330,10 @@ async def main():
         day_h, night_h = max(sun)[1], min(sun)[1]
         dusk_h = min(sun, key=lambda a: abs(a[0] + 3))[1]
         start = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
-        await capture("final-day.png", hours=day_h)
+        frame_day = await capture("final-day.png", hours=day_h, papi=True)
         papi_day = json.loads(await page.evaluate("JSON.stringify(sim.inspect('lights'))"))
         await capture("final-dusk.png", hours=dusk_h)
-        await capture("final-night.png", hours=night_h)
+        frame_night = await capture("final-night.png", hours=night_h, papi=True)
         papi_night = json.loads(await page.evaluate("JSON.stringify(sim.inspect('lights'))"))
         # Close in (400 m out) to read the markings: designator, threshold stripes, touchdown zone.
         await page.evaluate("sim.start('final', 400)")
@@ -380,6 +405,8 @@ async def main():
     print(f"frames: day +{day_h} h (Sun {max(sun)[0]:.0f} deg), dusk +{dusk_h} h (Sun {min(sun, key=lambda a: abs(a[0] + 3))[0]:.0f} deg), night +{night_h} h (Sun {min(sun)[0]:.0f} deg)")
     print(f"PAPI 16 seen from the start, inboard first: {papi_day['papi']['16']} (day), {papi_night['papi']['16']} (night); {papi_day['lights']} other lights")
     print(f"PAPI 16 from 400 m out on the path: {papi_close['papi']['16']}")
+    print(f"PAPI 16 in the rendered frame, one mile out (levels over the ground round each unit; cd towards the eye): day {frame_day}; night {frame_night}")
+    print(f"brightness steps by day {papi_day['steps']}, at night {papi_night['steps']}")
     print(f"after {approach['tick'] / 120:.0f} s on final: {approach['indicated_airspeed'] / 0.514444:.0f} kt, {approach['vertical_speed'] / 0.3048 * 60:.0f} ft/min, "
           f"{approach['agl'] / 0.3048:.0f} ft above ground; PAPI 16 {papi_later['papi']['16']}")
     print("in-page replay of the approach:", approach_verdict.splitlines()[0])
@@ -457,6 +484,22 @@ async def main():
     assert world["night"]["warm_on"] > world["night"]["warm_off"] + 100, ("lights should appear at night", world["night"])
     assert start["contacts"] == 0 and start["status"] == 0, "expected to start in the air"
     assert papi_day["papi"]["16"] == ["red", "red", "white", "white"], papi_day
+    # The PAPI is the scene's: four housings, each light where it stands (sim.papi(): the true projection, nothing
+    # enlarged or spread), measured in the frame the page drew. From the start, a mile out on the path by day: the
+    # two units nearest the runway show red and the outer two white, at AC 150/5345-28H Figure 3-1's intensities.
+    assert papi_day["housings"] == 12 and len(papi_day["papiUnits"]) == 12, (papi_day["housings"], len(papi_day["papiUnits"]))
+    for frame, cds, what in ((frame_day, [15000, 15000, 30000, 30000], "day"), (frame_night, [750, 750, 1500, 1500], "night (5 per cent)")):
+        assert [u["colour"] for u in frame] == ["red", "red", "white", "white"] and [u["cd"] for u in frame] == cds, (what, frame)
+        assert all(u["x"] is not None for u in frame), (what, "on screen", frame)
+        xs = [u["x"] for u in frame]
+        gaps = [a - b for a, b in zip(xs, xs[1:])]
+        assert all(g > 0 for g in gaps) and max(gaps) - min(gaps) < 0.35 * max(gaps) + 0.2, (what, "left of the runway, outboard to the left, evenly spaced as placed", xs)
+        assert max(gaps) < 6, (what, "25 ft at a mile is about 3 px here: nothing spreads the units", gaps)
+        assert max(u["red"] for u in frame[:2]) > 25, (what, "the red units show red in the frame", frame)
+        assert max(u["peak"] for u in frame[2:]) > 25 and min(u["red"] for u in frame[2:]) < min(u["red"] for u in frame[:2]), (what, "the white units show, and the outer one not red (the inner shares pixels with its red neighbour)", frame)
+    # By day in clear air the runway's own lights are off (JO 7110.65 3-4-10) and the PAPI is at full intensity; at night all are lit.
+    assert papi_day["steps"]["runway"] == 0 and papi_day["steps"]["approach"] == 0 and papi_day["steps"]["papi"] == 1, papi_day["steps"]
+    assert papi_night["steps"]["runway"] > 0 and abs(papi_night["steps"]["papi"] - 0.05) < 1e-6, papi_night["steps"]
     assert approach_log.splitlines()[5].startswith("spawn airborne"), approach_log.splitlines()[5]
     assert approach["status"] == 0, "the approach should still be flying"
     assert approach_verdict.startswith("Replay matched"), approach_verdict
