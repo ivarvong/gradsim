@@ -30,7 +30,7 @@
 //!   650 rpm (FROM MEMORY).
 //! - Displacement 319.8 cu in and compression ratio 8.5: the O-320-D2J's published specification.
 use super::data::EngineData;
-use crate::controls::{Controls, Magnetos};
+use crate::controls::{Inputs, Magnetos};
 use crate::num;
 use core::f64::consts::PI;
 
@@ -305,16 +305,17 @@ impl EngineData {
     }
 
     /// The engine at crankshaft speed `w` (rad/s) with the pilot's controls and the air it breathes.
-    pub fn evaluate(&self, w: f64, u: &Controls, intake: &Intake) -> EngineOutput {
+    pub fn evaluate(&self, w: f64, u: impl Into<Inputs>, intake: &Intake) -> EngineOutput {
+        let u: Inputs = u.into();
         let w = w.max(0.0);
         // Carburettor heat warms the inlet air (and so lowers its density at the throttle).
-        let inlet_t = intake.temperature + CARB_HEAT_RISE * u.carb_heat.get();
+        let inlet_t = intake.temperature + CARB_HEAT_RISE * u.carb_heat;
         let p0 = intake.pressure + self.ram_recovery * intake.qbar;
-        let (map, air) = self.manifold(w, u.throttle.get(), intake.ice, p0, inlet_t, intake.pressure);
+        let (map, air) = self.manifold(w, u.throttle, intake.ice, p0, inlet_t, intake.pressure);
         // Mixture: a float carburettor meters fuel by the venturi's pressure drop, so the fuel-air ratio rises as
         // the air thins: phi = full-rich phi x lever factor x sqrt(rho_0 / rho_inlet). Idle cut-off below 5 %.
         let rho_inlet = intake.pressure / (crate::air::R * inlet_t);
-        let lever = u.mixture.get();
+        let lever = u.mixture;
         let metering = if lever < 0.05 { 0.0 } else { 0.4 + 0.6 * lever };
         let phi = FULL_RICH * metering * num::sqrt(crate::air::RHO0 / rho_inlet);
         let fuel_flow = if intake.fuel { air * phi * STOICHIOMETRIC } else { 0.0 };

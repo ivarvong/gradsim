@@ -13,7 +13,7 @@
 //! ground effect). The pilot's handbook's figures (FAA-H-8083-25C, ch. 5: induced drag reduced 1.4 % at h = b,
 //! 23.5 % at b/4, 47.6 % at b/10) are the validation.
 use super::data::FlapIncrement;
-use crate::controls::Controls;
+use crate::controls::Inputs;
 use crate::frames::{v, Body, V};
 use crate::num;
 pub use crate::vehicle::Side;
@@ -182,13 +182,13 @@ pub enum Hinge {
 
 impl Hinge {
     /// Equivalent change in angle of attack, positive toward the strip's normal.
-    pub fn delta_alpha(&self, u: &Controls) -> f64 {
+    pub fn delta_alpha(&self, u: &Inputs) -> f64 {
         match *self {
             Hinge::Fixed => 0.0,
-            Hinge::Elevator { effect, travel } => -(u.pitch.get() + u.trim.get()).clamp(-1.0, 1.0) * travel * effect,
-            Hinge::Aileron { effect, travel, side: Side::Right } => -u.roll.get() * travel * effect,
-            Hinge::Aileron { effect, travel, side: Side::Left } => u.roll.get() * travel * effect,
-            Hinge::Rudder { effect, travel } => -u.yaw.get() * travel * effect,
+            Hinge::Elevator { effect, travel } => -(u.pitch + u.trim).clamp(-1.0, 1.0) * travel * effect,
+            Hinge::Aileron { effect, travel, side: Side::Right } => -u.roll * travel * effect,
+            Hinge::Aileron { effect, travel, side: Side::Left } => u.roll * travel * effect,
+            Hinge::Rudder { effect, travel } => -u.yaw * travel * effect,
         }
     }
 }
@@ -456,7 +456,7 @@ impl Strip {
     pub fn wrench(
         &self,
         flow: &Flow,
-        u: &Controls,
+        u: &Inputs,
         wing: &WingState,
         flap: &FlapIncrement,
         q_scale: f64,
