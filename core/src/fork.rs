@@ -237,6 +237,32 @@ fn read_motion(r: &mut Reader) -> Result<Motion, ForkError> {
     Ok(Motion { pos: v(px, py, pz), vel: v(vx, vy, vz), att, omega: v(ox, oy, oz) })
 }
 
+/// The motion (position, velocity, attitude, body rates) of a saved state of `vehicle`, whatever build, terrain,
+/// scenario and start it was saved with. This is what survives a change of core: a session on another build cannot
+/// continue the state, but it can start from where the aircraft was and how it was moving. Formats 2 and later keep
+/// the motion in the thirteen words after the head. The tick comes with it: the position is inertial, so the same
+/// words are another longitude at another time.
+pub fn motion_of(vehicle: u64, words: &[u64]) -> Result<(Tick, Motion), ForkError> {
+    let mut r = Reader { words, at: 0 };
+    if r.u()? != MAGIC {
+        return Err(ForkError::Magic);
+    }
+    if r.u()? != VERSION {
+        return Err(ForkError::Version);
+    }
+    if r.u()? != vehicle {
+        return Err(ForkError::Vehicle);
+    }
+    r.at = HEAD - 1;
+    let tick = Tick(r.u()?);
+    let m = read_motion(&mut r)?;
+    let finite = |a: [f64; 3]| a.iter().all(|x| x.is_finite());
+    if !finite([m.pos.x, m.pos.y, m.pos.z]) || !finite([m.vel.x, m.vel.y, m.vel.z]) || !finite([m.omega.x, m.omega.y, m.omega.z]) {
+        return Err(ForkError::Value("motion"));
+    }
+    Ok((tick, m))
+}
+
 fn read_status(r: &mut Reader) -> Result<Status, ForkError> {
     Ok(match r.u()? {
         0 => Status::Flying,

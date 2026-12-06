@@ -324,6 +324,26 @@ pub extern "C" fn sim_state_save() -> u32 {
     })
 }
 
+/// Start the current session from the motion of the saved state the host wrote into the inbox (`Session::adopt_motion`):
+/// a state from another build or terrain cannot be continued, but its position, velocity, attitude and rates can be
+/// taken over. On error the session is unchanged.
+#[no_mangle]
+pub extern "C" fn sim_state_adopt() -> u32 {
+    let blob = INBOX.with(|b| core::mem::take(&mut *b.borrow_mut()));
+    SESSION.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(session) = guard.as_mut() else {
+            return code(Code::NotInitialised);
+        };
+        let outcome = session.adopt_motion(&blob);
+        publish(session);
+        match outcome {
+            Ok(()) => code(Code::Ok),
+            Err(_) => code(Code::BadState),
+        }
+    })
+}
+
 /// Continue the current session from the saved state the host wrote into the inbox. The session must have been
 /// initialised the same way (vehicle, scenario, place, tick rate) on the same build (`sim_build`) over the same
 /// terrain. On error it is unchanged.
