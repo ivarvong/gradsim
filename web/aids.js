@@ -111,58 +111,45 @@ export function papiUnits(rw, k) {
   });
 }
 
-/** [P] 3.2.1 item 3: the red-to-white transition is within 3 minutes of arc at the beam centre. */
+/** [P] 3.2.1 item 3: the red-to-white transition is within 3 minutes of arc at the beam centre and 5 at the beam's edges. */
 export const PAPI_TRANSITION_DEG = 3 * ARCMIN;
+const PAPI_TRANSITION_EDGE_DEG = 5 * ARCMIN, PAPI_EDGE_AZ = 10;   // [P] Figure 3-1: the beam is 10 degrees either side
+/** The transition's width in degrees seen `azDeg` off the beam's axis (linear between the two figures of [P] 3.2.1: CHOSEN). */
+export const papiTransition = (azDeg = 0) =>
+  PAPI_TRANSITION_DEG + (PAPI_TRANSITION_EDGE_DEG - PAPI_TRANSITION_DEG) * Math.min(1, Math.abs(azDeg) / PAPI_EDGE_AZ);
 
-/** How white a unit aimed at `aimDeg` looks from `elevationDeg` above it: 0 red, 1 white, between in the transition band. */
-export function papiWhiteness(aimDeg, elevationDeg) {
-  const t = (elevationDeg - aimDeg) / PAPI_TRANSITION_DEG + 0.5;
+/**
+ * How white a unit aimed at `aimDeg` looks from `elevationDeg` above its horizontal, `azDeg` off its axis: 0 red,
+ * 1 white, between in the transition band (a mixture of the two filters' light, pink).
+ */
+export function papiWhiteness(aimDeg, elevationDeg, azDeg = 0) {
+  const t = (elevationDeg - aimDeg) / papiTransition(azDeg) + 0.5;
   return t <= 0 ? 0 : t >= 1 ? 1 : t;
 }
 
 /** Elevation angle in degrees of a point `up` metres above and `across` metres away horizontally. */
 export const elevationAngle = (up, across) => Math.atan2(up, across) / DEG;
 
+/** "red", "white" or "transition" for a whiteness. */
+export const papiColour = (w) => (w === 0 ? "red" : w === 1 ? "white" : "transition");
+
 /**
  * What a pilot sees of a PAPI from an eye at (s, c) in the runway frame, `height` metres above the landing
  * threshold. Returns the units inboard first, each "red", "white" or "transition".
  */
 export function papiSignal(units, eye) {
-  return units.map((u) => {
-    const w = papiWhiteness(u.aim, elevationAngle(eye.height - u.elevation, Math.hypot(eye.s - u.s, eye.c - u.c)));
-    return w === 0 ? "red" : w === 1 ? "white" : "transition";
-  });
+  return units.map((u) => papiColour(papiWhiteness(u.aim, elevationAngle(eye.height - u.elevation, Math.hypot(eye.s - u.s, eye.c - u.c)))));
 }
 
 /**
- * The PAPI on a small screen. Seen from a mile out the four units, 25 ft apart, subtend about 14 minutes of arc each:
- * the eye resolves them easily (and their intensity makes each one a bright point), but a phone held at arm's length
- * maps that to under 2 pixels, so they merge and their colours cannot be read. The display keeps what the PAPI shows
- * and where: each unit's colour, their order, and the bar's centre where it truly projects. It only enforces a minimum
- * on-screen size and spacing, as intensity does for the eye. CHOSEN display minimums: 5 px discs 8 px apart
- * (CSS pixels), the smallest at which four coloured points stay separate and their colours readable on a phone.
+ * The light housing assembly of one PAPI unit (L-880/L-881), in metres. [P] 3.2.2 item 3: no higher than 40 in at
+ * its minimum mounting height; 3.2.3.1: three adjustable legs on frangible couplings; 3.7: International Orange.
+ * [L] 7.5.4.7.4: the beam centres of the units within an inch of one horizontal plane. The AC fixes no housing
+ * size: `length`, `width` and `height` are CHOSEN as a current two-lamp L-880 unit's (about 30 x 16 x 10 in), the
+ * lens centre 24 in above the ground (APPROXIMATE: [L] Figure A-82 draws the unit at about that height), the
+ * legs 2-in conduit ([P] 3.2.3.1 item 2b: 2-in frangible couplings), the lenses two of 4.5 in.
  */
-export const PAPI_DISPLAY = { diameter: 5, spacing: 8 };
-
-/**
- * Screen positions for a PAPI's units from their true projections `points` ([{ x, y }], inboard first).
- * Returns [{ x, y, d }]: unchanged where the units are already far enough apart, otherwise spread along the line
- * through them, symmetrically about their centroid, to the minimum spacing.
- */
-export function papiOnScreen(points, display = PAPI_DISPLAY) {
-  const n = points.length;
-  if (n === 0) return [];
-  const cx = points.reduce((a, p) => a + p.x, 0) / n, cy = points.reduce((a, p) => a + p.y, 0) / n;
-  const dx = points[n - 1].x - points[0].x, dy = points[n - 1].y - points[0].y, len = Math.hypot(dx, dy);
-  const spacing = n > 1 ? len / (n - 1) : Infinity;
-  if (spacing >= display.spacing) return points.map((p) => ({ x: p.x, y: p.y, d: display.diameter }));
-  // A degenerate line (all units on one pixel) spreads horizontally, outboard to the right as for a left-side PAPI.
-  const ux = len > 1e-9 ? dx / len : 1, uy = len > 1e-9 ? dy / len : 0;
-  return points.map((_, i) => {
-    const k = (i - (n - 1) / 2) * display.spacing;
-    return { x: cx + ux * k, y: cy + uy * k, d: display.diameter };
-  });
-}
+export const PAPI_UNIT = { length: 0.76, width: 0.41, height: 0.25, lens: 0.61, leg: 0.03, lensRadius: 0.057, lamps: 2, pad: 0.05 };
 
 // ---- Runway designators ([M] 2.3 and Figure A-6) -------------------------------------------------
 

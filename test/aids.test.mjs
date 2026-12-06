@@ -235,22 +235,3 @@ test("lights at HPN come from the NASR codes with the colours of AC 150/5340-30J
   assert.ok(runwayLights(rw1129).filter((l) => l.kind === "edge").every((l) => l.brightness < 1), "11/29 has medium intensity edge lights");
   assert.equal(runwayLights(rw1129).filter((l) => l.kind === "centreline").length, 0, "no centreline lights on 11/29");
 });
-
-test("on a phone the PAPI's four units stay four, in order, centred where the bar really is", async () => {
-  const { papiOnScreen, PAPI_DISPLAY } = await import("../web/aids.js");
-  // A mile out on a phone: 1.8 px between units, a little tilted.
-  const tight = [0, 1, 2, 3].map((i) => ({ x: 200 + 1.8 * i, y: 400 + 0.2 * i }));
-  const shown = papiOnScreen(tight);
-  const mean = (a, k) => a.reduce((s, p) => s + p[k], 0) / a.length;
-  assert.ok(Math.abs(mean(shown, "x") - mean(tight, "x")) < 1e-9 && Math.abs(mean(shown, "y") - mean(tight, "y")) < 1e-9);
-  for (let i = 1; i < 4; i++) {
-    assert.ok(Math.abs(Math.hypot(shown[i].x - shown[i - 1].x, shown[i].y - shown[i - 1].y) - PAPI_DISPLAY.spacing) < 1e-9);
-    assert.ok(shown[i].x > shown[i - 1].x, "order kept");
-  }
-  // Close in, already far apart: shown exactly where they are.
-  const wide = [0, 1, 2, 3].map((i) => ({ x: 100 + 20 * i, y: 300 }));
-  assert.deepEqual(papiOnScreen(wide).map(({ x, y }) => [x, y]), wide.map(({ x, y }) => [x, y]));
-  assert.ok(papiOnScreen(wide).every((p) => p.d === PAPI_DISPLAY.diameter));
-  // All on one pixel: still four, spread horizontally.
-  assert.equal(new Set(papiOnScreen(Array(4).fill({ x: 5, y: 5 })).map((p) => p.x)).size, 4);
-});
