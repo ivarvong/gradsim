@@ -27,7 +27,7 @@ import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf, ASS
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
-  dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot } from "./fly.js";
+  dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls } from "./fly.js";
 import { facesClear } from "./aircraft/c172-cabin.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
@@ -58,7 +58,22 @@ const showMsg = (t) => { $("msg").textContent = t; $("msg").style.display = t ? 
 // an annunciation: one short line on the mode row at the top edge, gone in a few seconds. Never a box over the view.
 const said = [];
 let saidSeq = 0;
-function say(text, level = "info") { said.push({ key: "say:" + (++saidSeq), text, level, until: performance.now() + 7000 }); ensureFrame(); }
+/** `tag`: a later line with the same tag takes the earlier one's place (the flaps stepped twice say one thing). */
+function say(text, level = "info", tag = null) {
+  if (tag) for (let i = said.length - 1; i >= 0; i--) if (said[i].tag === tag) said.splice(i, 1);
+  said.push({ key: "say:" + (++saidSeq), text, level, tag, until: performance.now() + 7000 }); ensureFrame();
+}
+// Whose hands (fly.js handsAfter): a finger has the brake button, the flap selector and the throttle lever on the screen;
+// a keyboard or a controller has none of them over the panel, and is told what changed instead. The last input decides,
+// and before any, the device's pointer.
+let hands = handsDefault(matchMedia("(pointer: coarse)").matches);
+function sawInput(kind) {
+  const next = handsAfter(hands, kind);
+  if (next === hands) return;
+  hands = next;
+  if (layout) { relayout(); ensureFrame(); }
+}
+addEventListener("pointerdown", (e) => sawInput(e.pointerType === "touch" || e.pointerType === "pen" ? "touch" : "mouse"), true);
 // Settings kept on this device and never in a link (fly.js SETTING_KEYS, gamepad.js STORAGE_KEY). A browser may refuse storage.
 const store = (() => { try { return window.localStorage; } catch { return null; } })();
 // Controllers (gamepad.js): every connected device is read each frame through its bindings, which are loaded when a
@@ -67,7 +82,7 @@ const getPads = () => { try { return navigator.getGamepads?.() ?? []; } catch { 
 let padBindings = {}, padPrev = null, padNow = null, padAt = 0, bindScreen = null, bindTimer = 0, pausePoll = 0;
 function refreshPads() { padBindings = bindingsFor(store, getPads()); bindScreen?.refresh(); armPausePoll(); }
 addEventListener("gamepadconnected", (e) => {
-  refreshPads();
+  refreshPads(); sawInput("pad");
   say((e.gamepad.mapping === "standard" ? "GAMEPAD" : "CONTROLLER") + " CONNECTED: BINDINGS IN THE MENU");
 });
 addEventListener("gamepaddisconnected", () => refreshPads());
@@ -76,6 +91,7 @@ function pollPads() {
   padAt = performance.now();
   padNow = readPads(getPads(), padBindings, padPrev);
   padPrev = padNow.next;
+  if (padNow.pressed.length) sawInput("pad");
   if (core && !menuOpen()) for (const name of padNow.pressed) PAD_ACTIONS[name]?.();
   return padNow;
 }
@@ -108,7 +124,7 @@ function toggleAssist() {
   assistSet.session = null; assistSet.stored = on; saveChoice(store, SETTING_KEYS.assist, on);
   assistSay = ++assistSeq; paintControls(); ensureFrame();
 }
-function setParking(on) { parking = on; paintControls(); ensureFrame(); }
+function setParking(on) { parking = on; if (!on && hands === "keys") say("PARK BRAKE OFF", "info", "park"); paintControls(); ensureFrame(); }
 const deviceNow = () => deviceOf({ stick: (padNow ?? pollPads()).has.stick, locked: mouse.locked, coarse: matchMedia("(pointer: coarse)").matches });
 /** The menu's Controls buttons and the brake button, as the state is. */
 function paintControls() {
@@ -148,7 +164,11 @@ const nudgeTrim = (d) => { input.trim = Math.max(-1, Math.min(1, input.trim + d)
 const cab = { flaps: 0, mixture: 1, heat: 0, mags: "both", fuel: "both", startUntil: 0, brakeLeft: false, brakeRight: false };
 const MAGS = ["both", "left", "right", "off"], FUELS = ["both", "left", "right", "off"];
 const nextOf = (list, v) => list[(list.indexOf(v) + 1) % list.length];
-const flapStep = (d) => { cab.flaps = Math.max(0, Math.min(3, cab.flaps + d)); paintCockpit(); };
+const flapStep = (d) => {
+  cab.flaps = Math.max(0, Math.min(3, cab.flaps + d)); paintCockpit();
+  // No selector on the screen to show it: said once, at the top edge.
+  if (hands === "keys") say(cab.flaps ? `FLAPS ${[0, 10, 20, 30][cab.flaps]}` : "FLAPS UP", "info", "flaps");
+};
 const cycleMix = () => { cab.mixture = cab.mixture > 0.95 ? 0.85 : cab.mixture > 0.8 ? 0.7 : 1; paintCockpit(); };
 function paintCockpit() {
   $("flapUp").textContent = "Flap↑"; $("flapDn").textContent = "Flap↓"; $("flapDn").title = `lever at ${[0, 10, 20, 30][cab.flaps]} deg`;
@@ -214,6 +234,7 @@ addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const vehicle = sr71 ? "sr71" : "c172";
   if (briefShown && e.code === "Enter") { closeBrief(); setPaused(false); e.preventDefault(); return; }
+  if (isHoldKey(e.code, e.shiftKey, vehicle) || pressFor(e.code, e.shiftKey, vehicle)) sawInput("key");
   if (isHoldKey(e.code, e.shiftKey, vehicle)) {
     // A trim key's tap is taken here, so one pressed and let go between two frames still trims (fly.js TRIM).
     if (!e.repeat && !keys.has(e.code)) for (const [name, dir] of holdPairs(e.code, vehicle)) if (name === "trim") nudgeTrim(trimTap(dir));
@@ -234,7 +255,7 @@ addEventListener("blur", () => keys.clear());
 const leverRect = () => layout.lever;
 const setLever = (y) => { const r = leverRect(); input.throttle = Math.min(1, Math.max(0, 1 - (y - r.y) / r.h)); };
 /** The lever's touch zone: its rectangle widened for a thumb, to the screen edge on the right. */
-const onLever = (x, y) => { const r = leverRect(); return x >= r.x - 20 && y >= r.y - 16 && y <= r.y + r.h + 16; };
+const onLever = (x, y) => { const r = leverRect(); return hands === "touch" && x >= r.x - 20 && y >= r.y - 16 && y <= r.y + r.h + 16; };
 canvas.addEventListener("pointerdown", (e) => {
   sound.resume();
   canvas.setPointerCapture(e.pointerId);
@@ -926,11 +947,17 @@ function relayout() {
   // into the middle is cut short or, on a phone on its side, gives way to the engine speed as a caption.
   const cleared = hudItems(layout, W, H);
   layout.items = cleared.items; layout.rpmCaption = cleared.rpmCaption;
+  // A finger's controls (fly.js touchControls): where the layout has them, or in the landscape cockpit view at the bottom
+  // right, clear of the six instruments. With a keyboard or a controller they are not on the screen at all.
+  layout.hands = hands;
+  if (hands === "touch") Object.assign(layout, touchControls(layout, W, H));
   hudClear = true;
   panel.setLayout(layout, Math.min(3, devicePixelRatio || 1));
-  place($("quick"), layout.quick); place($("topright"), layout.topright); place($("thumbs"), layout.thumbs); place($("trims"), layout.trim);
+  place($("quick"), layout.quick); place($("topright"), layout.topright); place($("thumbs"), hands === "touch" ? layout.thumbs : null); place($("trims"), layout.trim);
   place($("cockpit"), null);
+  $("flaps").classList.toggle("grid", !!layout.flaps.grid);
   // The brake's own size, and the flap selector across (thumb row) or down (beside the 3D panel).
+  $("thumbs").style.gap = layout.flaps.grid ? "4px" : "";
   $("brake").style.flex = `0 0 ${layout.thumbs.direction === "column" ? layout.brake.h : layout.brake.w}px`;
   $("flaps").style.flexDirection = layout.flaps.vertical ? "column" : "row";
   $("flaps").classList.toggle("vertical", !!layout.flaps.vertical);
@@ -982,6 +1009,8 @@ function hud(s) {
     const height = s.contacts > 0 ? "ON GROUND" : `${Math.round(s.agl / FT)} FT AGL`, clock = simDate(s).toISOString().slice(11, 16) + "Z";
     if (H > W) { cap(height); cap(clock); } else cap(height + "   " + clock);
     if (layout.rpmCaption && !sr71) cap(`${Math.round((s.engine_rpm ?? 0) / 10) * 10} RPM`);
+    // No lever on the screen: the throttle as a number.
+    if (hands === "keys") cap(`THR ${Math.round(input.throttle * 100)} %`);
     if (layout.kind === "none" || layout.kind === "panel3d") {
       const vs = Math.round(s.vertical_speed / FT * 6) * 10;
       if (layout.kind === "none") cap(`${(s.indicated_airspeed / KT).toFixed(0)} KT  ${(s.altitude_msl / FT).toFixed(0)} FT  ${vs >= 0 ? "+" : ""}${vs} FPM`);
@@ -998,7 +1027,7 @@ function hud(s) {
   }
   sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn);
 
-  { const r = drawLever(ctx, leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
+  if (hands === "touch") { const r = drawLever(ctx, leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
   if (layout.trim) { const r = drawTrimScale(ctx, layout.trim, input.trim); mark(r.x, r.y, r.w, r.h, 1); }
   // The controls as flown, whatever the device (fly.js drawControls): the yoke's dot, the rudder's bar (cyan while the
   // auto-rudder has the pedals), the trim's mark, and in words what is not a position: the brakes and the auto-rudder.
@@ -1007,7 +1036,7 @@ function hud(s) {
     if (mode === "live" && parking) words.push({ text: "PARK BRAKE", level: "caution" });
     else if (braking) words.push({ text: "BRAKES", level: "caution" });
     if (mode === "live" && pilot.assistOn) words.push({ text: "AUTO RUDDER", level: "info" });
-    const r = drawControls(ctx, indicatorRect(layout, W, H), fl, { assist: mode === "live" && pilot.assistFlying, words });
+    const r = drawControls(ctx, indicatorRect(layout, W, H, hands), fl, { assist: mode === "live" && pilot.assistFlying, words });
     mark(r.x, r.y, r.w, r.h, 1);
   }
 
@@ -1383,7 +1412,7 @@ export async function bootFlight(scene, catalog = null) {
         return false;
       },
       /** The instruments: last readings, the layout, what the panel redrew, and the PAPI as drawn on screen. */
-      readings: () => readings, layout: () => layout, panelStats: () => ({ ...panel.stats, paintPanelMs: cost.panelMs, paintFrames: cost.frames }),
+      readings: () => readings, layout: () => layout, hands: () => hands, panelStats: () => ({ ...panel.stats, paintPanelMs: cost.panelMs, paintFrames: cost.frames }),
       resetStats: () => { Object.assign(panel.stats, { frames: 0, redrawn: 0, ms: 0, worstMs: 0 }); cost.panelMs = 0; cost.frames = 0; },
       /** The PAPI's units as the scene drew them in the last frame (layers/lights.js inspect: colour, cd, distance, CSS x and y). */
       papi: () => renderer.inspect("lights").papiUnits, instruments: (on) => { setInstruments(on); ensureFrame(); }, setting: (hundredths) => setSetting(hundredths),
