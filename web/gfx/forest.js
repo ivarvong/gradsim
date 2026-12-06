@@ -142,7 +142,14 @@ void main() {
   vec3 n = normalize(v_normal); float foliage;
   vec4 m = treeMaterial(v_attr, v_extra, v_radial, V, n, foliage);
   if (u_shadowPass > 0.5) { if (m.a < 0.5) discard; o = vec4(0.0); return; }
-  if (m.a < 0.02) discard;
+  // A card's edge, sharpened to about a pixel (Golus 2017, "Anti-aliased alpha test: the esoteric alpha to coverage":
+  // coverage rescaled by its own screen-space gradient). The cards' texels are magnified near the eye and their soft
+  // edges were metres of faint, depth-writing fringe: the trees are not drawn in order of distance, so every crown wore a
+  // rim of whatever had been drawn before the trees behind it (the lake, the ground). Minified, the gradient is large
+  // and the coverage stays the texture's own average.
+  float cover = clamp((m.a - 0.4) / max(fwidth(m.a), 0.1) + 0.5, 0.0, 1.0);
+  if (cover < 0.1) discard;
+  m.a = cover;
   vec3 albedo = m.rgb * mix(vec3(1.0), clamp(v_tint, 0.6, 1.6), foliage * 0.7);
   float ao = crownOcclusion(v_radial);
   vec2 vis = terrainShadow(v_pos);
@@ -165,7 +172,7 @@ uniform vec4 u_atlas;        // grid, forms per row, rows, 0
 uniform vec4 u_window;       // lidar window (scene x0 z0 x1 z1): dissolve over its last 300 m; all zero: none
 uniform mat4 u_lightVP; uniform vec4 u_castPass;   // shadow pass: x 1, y light direction (object frame chosen per tree)
 uniform vec3 u_lightDir;
-out vec3 v_q; out vec2 v_uv0; out vec2 v_uv1; out vec2 v_uv2; out vec3 v_w; out vec3 v_d; out float v_fade;
+out vec3 v_q; out vec2 v_uv0; out vec2 v_uv1; out vec2 v_uv2; out vec3 v_w; out vec3 v_d; out float v_fade; out float v_fadeIn;
 out vec3 v_tint; flat out vec4 v_xform; flat out vec3 v_centre; flat out float v_bound;
 vec2 atlasUv(float form, vec2 frame, vec2 uv, out float inside) {
   float G = u_atlas.x;
@@ -189,7 +196,8 @@ void main() {
     float edge = min(min(a_inst.x - u_window.x, u_window.z - a_inst.x), min(a_inst.z - u_window.y, u_window.w - a_inst.z));
     fadeOut *= smoothstep(0.0, 300.0, edge);
   }
-  v_fade = shadow ? (d < u_lod.x - 0.5 * u_lod.y ? 0.0 : fadeOut) : fadeIn * fadeOut;
+  v_fade = shadow ? (d < u_lod.x - 0.5 * u_lod.y ? 0.0 : fadeOut) : fadeOut;
+  v_fadeIn = fadeIn;
   // The direction the tree is seen from (or lit from), in the form's own unit frame.
   vec3 toward = shadow ? u_lightDir * 1000.0 : eyeT.xyz - C;
   vec2 txz = inv * toward.xz;
@@ -224,12 +232,12 @@ void main() {
   v_xform = vec4(c, s, S, H); v_centre = C; v_bound = F.y;
   v_tint = a_tint.rgb * 2.0;
   vec4 clip = (shadow ? u_lightVP : viewProj) * vec4(P, 1.0);
-  gl_Position = v_fade > 0.0 ? clip : vec4(2.0, 2.0, 2.0, 1.0);
+  gl_Position = v_fade > 0.0 && (shadow || fadeIn > 0.0) ? clip : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
 const IMP_FS = `#version 300 es
 precision highp float;
-in vec3 v_q; in vec2 v_uv0; in vec2 v_uv1; in vec2 v_uv2; in vec3 v_w; in vec3 v_d; in float v_fade; in vec3 v_tint;
+in vec3 v_q; in vec2 v_uv0; in vec2 v_uv1; in vec2 v_uv2; in vec3 v_w; in vec3 v_d; in float v_fade; in float v_fadeIn; in vec3 v_tint;
 flat in vec4 v_xform; flat in vec3 v_centre; flat in float v_bound;
 ${COMMON_GLSL}
 ${OCT_GLSL}
@@ -246,9 +254,20 @@ void main() {
     if (a.a * v_fade < 0.08 || a.a * v_fade < h) discard;
     o = vec4(0.0); return;
   }
-  if (ignNoise(gl_FragCoord.xy) > v_fade) discard;
+  // The hand-overs, complementary in the same noise: the mesh keeps the pixels whose noise is at most its fade (1 - fadeIn),
+  // so the impostor takes the ones above it; at the far end the impostor keeps those at most fadeOut and the canopy shell
+  // (gfx/canopy.js) the ones above. (Both sides of each hand-over kept the LOW noise: at mid-fade half the pixels
+  // held both and half held neither, a stipple of the lake or the ground through every tree in the ring.)
+  float noise = ignNoise(gl_FragCoord.xy);
+  if (noise <= 1.0 - v_fadeIn || noise > v_fade) discard;
   vec4 a0 = texture(u_impAlbedo, v_uv0), a1 = texture(u_impAlbedo, v_uv1), a2 = texture(u_impAlbedo, v_uv2);
   vec4 col = a0 * v_w.x + a1 * v_w.y + a2 * v_w.z;
+  // The three frames are not parallax-corrected, so their silhouettes do not coincide: where only a frame of small
+  // weight has the tree, the blend left a faint copy of the crown beside the crown, and that ghost wrote depth: the trees
+  // drawn after it were cut out by it and the lake or the ground showed through, a pale rim on every tree line. The
+  // coverage is kept where the frames that have it carry most of the weight (continuous in the weights and the images).
+  float agree = v_w.x * smoothstep(0.0, 0.2, a0.a) + v_w.y * smoothstep(0.0, 0.2, a1.a) + v_w.z * smoothstep(0.0, 0.2, a2.a);
+  col *= smoothstep(0.25, 0.6, agree);
   if (col.a < 0.04) discard;
   vec3 albedo = col.rgb / col.a;
   vec4 nd = texture(u_impNormal, v_uv0);
@@ -272,7 +291,14 @@ void main() {
   // Coverage: the bake's twigs are thinner than the fine twigs they stand for (the card texture resolves the larger ones
   // only), so the frame's coverage a is opened to 1 - (1 - a)^2: a bare crown's 25 % becomes 44 %, inside the 30-60 %
   // optical density of leafless crowns in winter (CHOSEN after winter crown porosities of 0.4-0.7).
-  o = finish(applyAerial(L * exposure(), p), min(1.0, 1.0 - (1.0 - col.a) * (1.0 - col.a)));
+  float alpha = min(1.0, 1.0 - (1.0 - col.a) * (1.0 - col.a));
+  // The silhouette's edge narrowed towards a pixel, as the meshes' cards are (MESH_FS): a fragment writes depth
+  // whatever its coverage and the trees are not drawn in order of distance, so a wide faint edge cut a rim of the lake or
+  // the ground out of the trees behind it. Where the coverage is noisy rather than an edge (a bare crown's haze) its
+  // gradient is large and it is left nearly as it is.
+  alpha = clamp((alpha - 0.5) / max(fwidth(alpha), 0.1) + 0.5, 0.0, 1.0);
+  if (alpha < 0.1) discard;
+  o = finish(applyAerial(L * exposure(), p), alpha);
 }`;
 
 // ---- The bake: one form from one direction into its frame ---------------------------------------------------------
@@ -304,7 +330,10 @@ void main() {
   vec4 m = treeMaterial(v_attr, v_extra, v_radial, u_dir, n, foliage);
   // Stochastic coverage (a hashed threshold): thin twigs and needles leave the fraction of each pixel they cover, which
   // the 2 x 2 downsample and the mipmaps average into the haze a bare crown is from afar.
-  float h = simHash(gl_FragCoord.xy);
+  // The threshold differs from card to card (its own random number moves the hash): with one threshold per pixel every
+  // card behind the first failed the same test, so a crown twenty cards deep baked to the coverage of ONE card, about a
+  // third, and every tree in leaf was a veil with the lake or the sky showing through it.
+  float h = simHash(gl_FragCoord.xy + floor(v_extra.y * 4096.0) * vec2(7.0, 13.0));
   if (m.a < max(h, 0.04)) discard;
   float ao = crownOcclusion(v_radial);
   o0 = vec4(m.rgb * mix(0.8, 1.0, ao) * ao, 1.0);

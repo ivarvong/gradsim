@@ -32,7 +32,7 @@ void main() {
   float d = distance(eyeT.xz, v_pos.xz);
   float fade = smoothstep(u_fade.x - u_fade.y, u_fade.x, d);
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  if (noise >= fade) discard;
+  if (noise <= 1.0 - fade) discard;     // the impostors keep noise <= 1 - fade (forest.js): the shell takes the rest
   vec3 n = normalize(cross(dFdx(v_pos), dFdy(v_pos)));
   if (n.y < 0.0) n = -n;
   vec2 g = gridOf(v_pos.xz) / (gridSize.xy - 1.0);

@@ -629,7 +629,7 @@ export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryS
       const lod = lodOf(f);
       if (!lod || !forest.atlas()) return;
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.CULL_FACE);
-      gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      gl.disable(gl.BLEND); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       const cells = farCells(f, lod);
       state.impostorCells = cells.length;
       state.impostorsDrawn = cells.reduce((n, c) => n + c.count, 0);
@@ -637,7 +637,7 @@ export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryS
       if (state.near.count) state.drawCalls += forest.drawMeshes(state.near.groups, lod, state.season);
       state.drawnTrees = state.near.count + state.impostorsDrawn;
       gl.bindVertexArray(null);
-      gl.disable(gl.BLEND);
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     },
   };
 }
