@@ -1,0 +1,293 @@
+// What the flight page needs to put the pilot's devices on the aircraft, apart from the virtual yoke and the
+// auto-rudder themselves (pilot.js) and the gamepad reader (gamepad.js): the reference speed for the yoke's shaping,
+// the trim keys, the runways as the auto-rudder wants them, whether the auto-rudder is on, the mouse as a yoke, the
+// words of the briefing, and the small control-position indicator. Everything but `drawControls` is pure, and that
+// takes a 2D context in CSS pixels; nothing here touches the DOM, the core or storage at module level.
+
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const KT = 0.514444, FT = 0.3048;
+
+/**
+ * A spring-centred axis from a drag: `deadzone` is the share of the travel that stays zero, and past it the curve
+ * the touch stick has always had, soft in the middle and full at the stop: u (0.45 + 0.55 u^2). `x` is -1..1.
+ */
+export function shape(x, deadzone = 0) {
+  if (!Number.isFinite(x)) return 0;
+  const s = Math.sign(x), a = Math.min(1, Math.abs(x)), dz = deadzone > 0 && deadzone < 1 ? deadzone : 0;
+  if (a <= dz) return 0;
+  const u = (a - dz) / (1 - dz);
+  return s * u * (0.45 + 0.55 * u * u);
+}
+
+// ---- The yoke's reference speed --------------------------------------------------------------------------------
+
+/**
+ * Rotation speed by vehicle, KIAS: the speed at which the keyboard yoke (pilot.js) has its full throw; faster than
+ * this a key commands less. C172P: 55 (POH section 4, normal take-off). SR-71A: 210 (the flight manual's rotation
+ * speed at a light take-off weight, the same number the page's briefing gives).
+ */
+export const ROTATE_KT = Object.freeze({ c172: 55, sr71: 210 });
+
+/** Dynamic pressure at the rotation speed at sea level, Pa: the `qRef` of pilot.js stepYoke. */
+export function qRefFor(vehicle) {
+  const v = (ROTATE_KT[vehicle] ?? ROTATE_KT.c172) * KT;
+  return 0.5 * 1.225 * v * v;
+}
+
+// ---- Trim keys -------------------------------------------------------------------------------------------------
+
+/**
+ * The trim keys ([ and ]) and buttons. A tap is one small step, `tap` of the wheel's -1..1 (CHOSEN: five counts of
+ * the core's thousandths, a change in trimmed speed of a knot or two in the 172). Held longer than `delay` seconds
+ * (CHOSEN: longer than a deliberate tap) the wheel runs at `rate` per second (CHOSEN: stop to stop in 17 s, about
+ * what a hand rolling a 172's wheel does; fast enough to retrim for flaps, slow enough to stop where wanted).
+ */
+export const TRIM = Object.freeze({ tap: 0.005, rate: 0.12, delay: 0.3 });
+
+/** The trim keys at rest. */
+export const createTrimKey = () => ({ dir: 0, held: 0 });
+
+/**
+ * One frame of a held trim key: `dir` is -1 (nose down), 0 or 1 (nose up). Returns the change in trim for this
+ * frame from holding. The tap's own step is `trimTap`, taken when the key goes down, so a key pressed and let go
+ * between two frames still trims.
+ */
+export function stepTrimKey(t, dir, dt) {
+  dir = Math.sign(dir);
+  if (dir === 0 || dir !== t.dir) { t.dir = dir; t.held = 0; if (dir === 0) return 0; }
+  const before = t.held;
+  t.held += dt;
+  if (t.held <= TRIM.delay) return 0;
+  return dir * TRIM.rate * (t.held - Math.max(before, TRIM.delay));
+}
+
+/** The step of one tap in direction `dir`. */
+export const trimTap = (dir) => Math.sign(dir) * TRIM.tap;
+
+// ---- Runways for the auto-rudder ----------------------------------------------------------------------------------
+
+const RAD = Math.PI / 180;
+// WGS-84.
+const A = 6378137, E2 = 6.69437999014e-3;
+
+/**
+ * Every runway of a world manifest (`manifest.airports[].runways[]`, bake/airport.py: each with two `ends` in
+ * degrees and a `width_ft`) as { a: { lat, lon }, b: { lat, lon } (radians), width (metres), id }. Built once per
+ * world. A runway without two located ends is left out.
+ */
+export function runwayList(manifest) {
+  const out = [];
+  for (const airport of manifest?.airports ?? []) {
+    for (const r of airport.runways ?? []) {
+      const [p, q] = r.ends ?? [];
+      if (![p?.lat, p?.lon, q?.lat, q?.lon].every(Number.isFinite)) continue;
+      // A runway with no width given is taken as 75 ft, the narrowest paved runway NASR commonly lists.
+      const width = (Number.isFinite(r.width_ft) && r.width_ft > 0 ? r.width_ft : 75) * FT;
+      out.push({ a: { lat: p.lat * RAD, lon: p.lon * RAD }, b: { lat: q.lat * RAD, lon: q.lon * RAD }, width, id: `${airport.id} ${r.id}` });
+    }
+  }
+  return out;
+}
+
+/** How far from the aircraft a runway end may be and still be considered, metres. CHOSEN: longer than any runway. */
+export const RUNWAY_RANGE = 6000;
+
+/**
+ * The runways near the aircraft in its own local frame, as pilot.js groundLine takes them: { a: [north, east],
+ * b: [north, east], width } in metres with the aircraft at [0, 0]. `lat` and `lon` are the aircraft's, radians.
+ * Equirectangular about the aircraft with the ellipsoid's radii of curvature there: the map is linear and keeps the
+ * origin, so the distance of the aircraft from a centreline it stands near is right to a few millimetres.
+ */
+export function localRunways(list, lat, lon, range = RUNWAY_RANGE) {
+  const s = Math.sin(lat), w = Math.sqrt(1 - E2 * s * s);
+  const north = A * (1 - E2) / (w * w * w), east = A / w * Math.cos(lat);
+  const wrap = (d) => d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
+  const local = (p) => [(p.lat - lat) * north, wrap(p.lon - lon) * east];
+  const out = [];
+  for (const r of list) {
+    const a = local(r.a), b = local(r.b);
+    if (Math.min(Math.hypot(a[0], a[1]), Math.hypot(b[0], b[1])) > range) continue;
+    out.push({ a, b, width: r.width, id: r.id });
+  }
+  return out;
+}
+
+// ---- Whether the auto-rudder is on --------------------------------------------------------------------------------
+
+/**
+ * The auto-rudder's default from the devices present: on for a pilot with no proportional rudder (a keyboard, a
+ * touch screen, a gamepad or stick with no rudder axis bound), off when there is one. `has` is gamepad.js
+ * readPads' `has`, or nothing when no device has been read.
+ */
+export const assistDefault = (has) => !(has?.rudderAxis === true);
+
+/**
+ * Whether the auto-rudder flies: what the page was told for this load (`session`, true or false), else the pilot's
+ * own stored choice (`stored`), else the default from the devices. Null and undefined mean "not said".
+ */
+export function assistWanted({ session = null, stored = null, has = null } = {}) {
+  if (typeof session === "boolean") return session;
+  if (typeof stored === "boolean") return stored;
+  return assistDefault(has);
+}
+
+/** Device-local settings (never in a link): the keys in `localStorage`. */
+export const SETTING_KEYS = Object.freeze({ assist: "gradsim.assist.v1", mouseYoke: "gradsim.mouseyoke.v1" });
+
+/** A stored on/off choice: true, false, or null when nothing (or nothing readable) was stored. */
+export function loadChoice(storage, key) {
+  try { const v = storage?.getItem?.(key); return v === "on" ? true : v === "off" ? false : null; } catch { return null; }
+}
+
+/** Keeps an on/off choice; null forgets it. False when the storage would not take it. */
+export function saveChoice(storage, key, on) {
+  try { if (on === null) storage.removeItem(key); else storage.setItem(key, on ? "on" : "off"); return true; } catch { return false; }
+}
+
+// ---- The mouse (and a finger) as a yoke -----------------------------------------------------------------------------
+
+/**
+ * A drag: full throw `radius` px from where the pointer went down, with a dead zone at the centre so a click that
+ * wanders a few pixels is no input and the centre can be found again. In pointer-lock flying the mouse moves the
+ * yoke itself, which stays where it is put: full throw is `lockRadius` px of travel from the centre. All CHOSEN:
+ * 70 px is the touch stick's size since the first version; 8 % of it is 6 px, a mouse's or a thumb's resting
+ * wander; 220 px keeps a full aileron throw inside a wrist's movement at an ordinary pointer speed.
+ */
+export const MOUSE = Object.freeze({ radius: 70, dead: 0.08, lockRadius: 220 });
+
+/** A drag of (dx, dy) px from where it began, as raw yoke travel { x, y } in -1..1 (y positive is down, a pull). */
+export const dragTravel = (dx, dy, radius = MOUSE.radius) => ({ x: clamp(dx / radius, -1, 1), y: clamp(dy / radius, -1, 1) });
+
+/** Pointer-lock flying: the yoke's travel after the mouse moved (mx, my) px. It does not centre by itself. */
+export const lockTravel = (pos, mx, my, radius = MOUSE.lockRadius) => ({ x: clamp(pos.x + mx / radius, -1, 1), y: clamp(pos.y + my / radius, -1, 1) });
+
+/** Raw travel to control positions: { pitch (pull positive), roll (right positive) }. */
+export const travelToYoke = (pos, dead = MOUSE.dead) => ({ pitch: shape(pos.y, dead), roll: shape(pos.x, dead) });
+
+// ---- The device in hand, and the briefing ---------------------------------------------------------------------------
+
+/**
+ * What the pilot is flying with, for the briefing and the checks: "gamepad" when a stick is connected, "mouse" in
+ * pointer-lock flying, "touch" on a screen without a fine pointer, else "keyboard".
+ */
+export function deviceOf({ stick = false, locked = false, coarse = false } = {}) {
+  return stick ? "gamepad" : locked ? "mouse" : coarse ? "touch" : "keyboard";
+}
+
+/**
+ * The briefing: a few plain lines that are enough to fly from this start with the device present.
+ * `device`: deviceOf's answer; `start`: "runway" or "final" (anything else in the air reads as "final");
+ * `vehicle`: "c172"; `assist`: whether the auto-rudder is on; `elevationFt`: the field's; `runway`: its name;
+ * `finalKt`: the speed a final start begins at.
+ */
+export function briefFor({ device = "keyboard", start = "runway", vehicle = "c172", assist = true, elevationFt = null, runway = "", finalKt = 70 } = {}) {
+  const vr = ROTATE_KT[vehicle] ?? ROTATE_KT.c172;
+  const field = Number.isFinite(elevationFt) ? `Field elevation ${elevationFt.toFixed(0)} ft. ` : "";
+  const feet = assist ? "The rudder is flown for you" : "The rudder is yours";
+  const onFinal = start !== "runway";
+  if (device === "touch") {
+    return onFinal
+      ? [`On final for runway ${runway}, a mile out at ${finalKt} kt. Drag anywhere to fly: down pulls. The throttle is on the right edge.`,
+        "Flaps are at the bottom: 10, then 20. Hold about 65 kt and aim at the numbers; over the threshold close the throttle and pull gently.",
+        `${feet}. Hold BRAKE to stop. The flight waits until you tap Fly.`]
+      : [`${field}Drag anywhere to fly: down pulls. The throttle is on the right edge: push it to the top.`,
+        `Pull gently at ${vr} kt and climb at 73 kt. ${feet}; the trim rocker is at the bottom right.`,
+        "Flaps and BRAKE are at the bottom; mixture, magnetos and fuel under Systems. The flight waits until you tap Fly."];
+  }
+  const pedals = assist ? `${feet} (\\ turns that off; A and D are the pedals).` : `${feet}: A and D, or your pedals (\\ turns the auto-rudder on).`;
+  if (device === "gamepad") {
+    return onFinal
+      ? [`On final for runway ${runway}, a mile out at ${finalKt} kt. The stick flies (back is pull); the triggers or the lever are the power.`,
+        "G: flaps down a notch (d-pad right on a gamepad). Hold about 65 kt and aim at the numbers; over the threshold close the throttle and pull gently.",
+        `${pedals} B or the A button: brakes. ? lists every key; the menu has the controller's bindings.`,
+        "The flight waits: Space, Enter or Start begins it."]
+      : [`${field}The stick flies (back is pull). Full power: the right trigger or the lever, or hold W.`,
+        `Pull gently at ${vr} kt and climb at 73 kt. Trim: the d-pad or the hat, or [ and ].`,
+        `${pedals} B or the A button: brakes. ? lists every key; the menu has the controller's bindings.`,
+        "The flight waits: Space, Enter or Start begins it."];
+  }
+  const yoke = device === "mouse" ? "The mouse is the yoke (back is pull, click centres it); the arrows work too." : "Arrows: yoke (down is pull). A tap is a small input.";
+  return onFinal
+    ? [`On final for runway ${runway}, a mile out at ${finalKt} kt. ${yoke} W and S: power.`,
+      "G: flaps down a notch (Y: up). Hold about 65 kt and aim at the numbers; over the threshold close the throttle (hold S) and pull gently. B: brakes.",
+      `${pedals} [ and ]: trim. ?: all keys. F: back to the runway.`,
+      "The flight waits: Space or Enter starts it."]
+    : [`${field}Hold W for full power. ${yoke}`,
+      `Pull gently at ${vr} kt and climb at 73 kt. [ and ]: trim. G and Y: flaps. B: brakes.`,
+      `${pedals} ?: all keys. F: start on final instead. R: start again.`,
+      "The flight waits: Space or Enter starts it."];
+}
+
+/** One line shown for a few seconds when the start is switched in flight (F, or the menu). */
+export function startHint({ start = "runway", device = "keyboard", runway = "", finalKt = 70, vehicle = "c172" } = {}) {
+  const vr = ROTATE_KT[vehicle] ?? ROTATE_KT.c172;
+  if (start === "runway") return device === "touch" ? `Runway ${runway}. Throttle to the top; pull at ${vr} kt.` : `Runway ${runway}. Hold W for power; pull (down arrow) at ${vr} kt.`;
+  return device === "touch" ? `On final for runway ${runway}, ${finalKt} kt. Flaps 10, then 20; hold 65 kt.` : `On final for runway ${runway}, ${finalKt} kt. G: flaps. S: less power. Hold 65 kt.`;
+}
+
+// ---- The control-position indicator ---------------------------------------------------------------------------------
+
+/**
+ * Where the indicator goes in a layout of panel.js (`layout`, with the screen's `W` and `H`): a square for the yoke
+ * with the trim's scale on its left and the rudder's bar under it, and room for two short words. Small on a phone.
+ *   portrait cockpit view   at the right edge just above the glareshield, the words above it
+ *   any landscape layout    at the bottom, left of the trim rocker's own scale, the words to its left
+ *   any other portrait      left of the throttle lever, above the engine strip, the words to its left
+ * Never on the region kept clear for the runway on final, nor on a control or an instrument (test/fly.test.mjs).
+ */
+export function indicatorRect(layout, W, H) {
+  const size = Math.min(W, H) < 500 ? 44 : 56;
+  // Under the square: a gap of 4 and the rudder's bar of 6.
+  const under = 10;
+  if (layout.kind === "cockpit") return { x: layout.lever.x + layout.lever.w - size, y: layout.lever.y - 10 - 8 - under - size, size, words: "above" };
+  if (W > H) return { x: layout.trim.x - 14 - 4 - 8 - size, y: layout.trim.y + layout.trim.h - under - size, size, words: "left" };
+  return { x: layout.lever.x - 8 - size, y: layout.brake.y - 8 - 52 - 4 - under - size, size, words: "left" };
+}
+
+const WORD_W = 74, WORD_H = 13, SCALE_W = 12;
+
+/** Everything `drawControls` may paint for `r`: the square, the trim's scale, the rudder's bar and the words. */
+export function indicatorBox(r) {
+  const left = r.x - SCALE_W - (r.words === "left" ? WORD_W + 4 : 0), top = r.y - (r.words === "above" ? 2 * WORD_H + 4 : 0) - 1;
+  return { x: left - 1, y: top, w: r.x + r.size + 2 - left, h: r.y + r.size + 10 + 2 - top };
+}
+
+const INK = "#f4f6f8", DIM = "rgba(244,246,248,.64)", FAINT = "rgba(244,246,248,.26)", CYAN = "#3fd0ff", AMBER = "#ffb020";
+const FONT = "-apple-system, system-ui, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif";
+
+/**
+ * Draw the indicator at `r` (indicatorRect). `c`: { pitch, roll, rudder, trim } as flown, -1..1 (pull, right wing
+ * down, right pedal and nose up positive); `assist`: the auto-rudder is flying the pedals (its bar is cyan);
+ * `words`: up to two of [{ text, level: "info" | "caution" }]. Returns the rectangle painted.
+ *   The dot is the yoke: down the square is pull, as a hand moves it.
+ */
+export function drawControls(ctx, r, c, { assist = false, words = [] } = {}) {
+  const { x, y, size } = r, half = size / 2, cx = x + half, cy = y + half, lim = (v) => clamp(Number.isFinite(v) ? v : 0, -1, 1);
+  ctx.save();
+  ctx.fillStyle = "rgba(6,10,16,.5)"; ctx.fillRect(x, y, size, size);
+  ctx.strokeStyle = FAINT; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+  ctx.beginPath(); ctx.moveTo(cx + 0.5, y + 4); ctx.lineTo(cx + 0.5, y + size - 4); ctx.moveTo(x + 4, cy + 0.5); ctx.lineTo(x + size - 4, cy + 0.5); ctx.stroke();
+  const travel = half - 5;
+  ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(cx + lim(c.roll) * travel, cy + lim(c.pitch) * travel, 4, 0, 2 * Math.PI); ctx.fill();
+  // The rudder: a slot under the square, the pedal's position on it; cyan while the auto-rudder is on the pedals.
+  const by = y + size + 4;
+  ctx.fillStyle = "rgba(6,10,16,.5)"; ctx.fillRect(x, by, size, 6);
+  ctx.fillStyle = DIM; ctx.fillRect(Math.round(cx), by, 1, 6);
+  ctx.fillStyle = assist ? CYAN : INK; ctx.fillRect(cx + lim(c.rudder) * (half - 4) - 4, by, 8, 6);
+  // The trim: a slot on the left, nose up at the top, the take-off mark in the middle (as hud-status.js drawTrimScale).
+  const tx = x - 9;
+  ctx.fillStyle = "rgba(6,10,16,.5)"; ctx.fillRect(tx, y, 5, size);
+  ctx.fillStyle = DIM; ctx.fillRect(tx - 2, Math.round(cy), 9, 1);
+  const ty = cy - lim(c.trim) * (half - 3);
+  ctx.fillStyle = CYAN; ctx.beginPath(); ctx.moveTo(tx + 6, ty); ctx.lineTo(tx - 2, ty - 4); ctx.lineTo(tx - 2, ty + 4); ctx.fill();
+  // The words: right-aligned, above the square or to the left of the trim's scale.
+  ctx.font = "700 10px " + FONT; ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const list = words.slice(0, 2), wx = r.words === "above" ? x + size : x - SCALE_W - 4;
+  list.forEach((word, i) => {
+    const wy = r.words === "above" ? y - 4 - (list.length - i - 0.5) * WORD_H : y + size - (list.length - i - 0.5) * WORD_H;
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.strokeText(word.text, wx, wy, WORD_W);
+    ctx.fillStyle = word.level === "caution" ? AMBER : CYAN; ctx.fillText(word.text, wx, wy, WORD_W);
+  });
+  ctx.restore();
+  return indicatorBox(r);
+}
