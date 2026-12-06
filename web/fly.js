@@ -176,7 +176,7 @@ export function deviceOf({ stick = false, locked = false, coarse = false } = {})
 
 /**
  * The briefing: a few plain lines that are enough to fly from this start with the device present.
- * `device`: deviceOf's answer; `start`: "runway" or "final" (anything else in the air reads as "final");
+ * `device`: deviceOf's answer; `start`: "runway", "final", or anything else for a flight that begins in the air somewhere;
  * `vehicle`: "c172"; `assist`: whether the auto-rudder is on; `elevationFt`: the field's; `runway`: its name;
  * `finalKt`: the speed a final start begins at.
  */
@@ -184,7 +184,15 @@ export function briefFor({ device = "keyboard", start = "runway", vehicle = "c17
   const vr = ROTATE_KT[vehicle] ?? ROTATE_KT.c172;
   const field = Number.isFinite(elevationFt) ? `Field elevation ${elevationFt.toFixed(0)} ft. ` : "";
   const feet = assist ? "The rudder is flown for you" : "The rudder is yours";
-  const onFinal = start !== "runway";
+  const pedals = assist ? `${feet} (\\ turns that off; A and D are the pedals).` : `${feet}: A and D, or your pedals (\\ turns the auto-rudder on).`;
+  if (start !== "runway" && start !== "final") {
+    // In the air somewhere (a link to a place): there is no runway ahead to talk about, only the controls.
+    if (device === "touch") return ["In flight. Drag anywhere to fly: down pulls. The throttle is on the right edge.", `${feet}; the trim rocker is at the bottom right. The flight waits until you tap Fly.`];
+    const hands = device === "gamepad" ? "The stick flies (back is pull); the triggers or the lever are the power."
+      : device === "mouse" ? "The mouse is the yoke (back is pull, click centres it). W and S: power." : "Arrows: yoke (down is pull). W and S: power.";
+    return [`In flight. ${hands} [ and ]: trim.`, `${pedals} ?: all keys. F: start on the runway instead.`, "The flight waits: Space or Enter starts it."];
+  }
+  const onFinal = start === "final";
   if (device === "touch") {
     return onFinal
       ? [`On final for runway ${runway}, a mile out at ${finalKt} kt. Drag anywhere to fly: down pulls. The throttle is on the right edge.`,
@@ -194,7 +202,6 @@ export function briefFor({ device = "keyboard", start = "runway", vehicle = "c17
         `Pull gently at ${vr} kt and climb at 73 kt. ${feet}; the trim rocker is at the bottom right.`,
         "Flaps and BRAKE are at the bottom; mixture, magnetos and fuel under Systems. The flight waits until you tap Fly."];
   }
-  const pedals = assist ? `${feet} (\\ turns that off; A and D are the pedals).` : `${feet}: A and D, or your pedals (\\ turns the auto-rudder on).`;
   if (device === "gamepad") {
     return onFinal
       ? [`On final for runway ${runway}, a mile out at ${finalKt} kt. The stick flies (back is pull); the triggers or the lever are the power.`,
