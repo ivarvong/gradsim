@@ -244,3 +244,35 @@ test("a vehicle chooses flight, also with a place: the SR-71 at Beale", () => {
   const bealeChip = parseScene(chips.find(([, label]) => label === "Beale")[0], catalog).scene;
   assert.deepEqual([bealeChip.kind, bealeChip.place], ["flight", "kbab"]);
 });
+
+test("wx: the weather is a scene parameter of flight and observe, canonical, validated; absent it is the fair-weather sky", async () => {
+  const { parseWeather, formatWeather, cloudParameters, PRESETS, KINDS } = await import("../web/gfx/weather.js");
+  const { CLOUD_DEFAULTS } = await import("../web/gfx/cloudnoise.js");
+  // The default reproduces the one layer every link had before the parameter existed.
+  const fair = cloudParameters(parseWeather(""));
+  for (const k of ["base", "top", "coverage", "extinction"]) assert.equal(fair[k], CLOUD_DEFAULTS[k], k);
+  assert.deepEqual(fair.wind, CLOUD_DEFAULTS.wind);
+  assert.equal(fair.mid.coverage, 0); assert.equal(fair.high.coverage, 0); assert.equal(fair.visibility, null);
+  // Every named sky and a spelled-out one round-trip through their shortest text.
+  for (const name of Object.keys(PRESETS)) assert.equal(formatWeather(parseWeather(name)), name === "fair" ? "" : name);
+  for (const text of ["cu45,b1200,t2600,as20,ci40,w250:12", "ovc,b300,t900,w0:0", "bkn,ci40", "hazy,cu30"]) assert.equal(formatWeather(parseWeather(text)), text);
+  assert.deepEqual(parseWeather("bkn,ci40").high.coverage, 0.4);
+  assert.equal(parseWeather("ovc").low.kind, "st"); assert.ok(KINDS.st.extinction < KINDS.cu.extinction);
+  assert.ok(Math.abs(parseWeather("w270:10").wind[0] - 10) < 1e-9 && Math.abs(parseWeather("w270:10").wind[1]) < 1e-9, "a west wind drifts the clouds east");
+  for (const bad of ["storm", "cu130", "cu30,cu40", "b50", "b1000,t1100", "w400:5", "w250@12"]) assert.throws(() => parseWeather(bad), (e) => e.code === "bad-parameter", bad);
+  // In the URL.
+  const flight = parseScene("?mode=flight&wx=broken,ci40", catalog);
+  assert.ok(flight.ok); assert.equal(flight.scene.wx, "bkn,ci40");
+  assert.match(decodeURIComponent(buildUrl(flight.scene, catalog)), /wx=bkn,ci40/);
+  assert.equal(parseScene(buildUrl(flight.scene, catalog), catalog).scene.wx, "bkn,ci40");
+  const observe = parseScene("?mode=observe&place=nyc&wx=hazy", catalog);
+  assert.ok(observe.ok); assert.equal(observe.scene.wx, "hazy");
+  assert.match(buildUrl(observe.scene, catalog), /wx=hazy/);
+  assert.equal(parseScene("?mode=flight", catalog).scene.wx, undefined);
+  assert.equal(parseScene("?mode=flight&wx=fair", catalog).scene.wx, undefined);
+  assert.doesNotMatch(buildUrl(parseScene("?mode=flight&wx=fair", catalog).scene, catalog), /wx=/);
+  for (const bad of ["?mode=flight&wx=storm", "?mode=flight&wx=", "?mode=observe&place=nyc&wx=cu30;x"]) {
+    const r = parseScene(bad, catalog); assert.equal(r.ok, false, bad); assert.equal(r.error.code, "bad-parameter", bad);
+  }
+  assert.equal(parseScene("?mode=orbit&wx=sct", catalog).error.code, "illegal-combination");
+});

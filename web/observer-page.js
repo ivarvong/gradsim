@@ -111,7 +111,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
   const preset = presets.find((p) => p.id === want.preset);
   const visibility = Number(params.get("vis")) || preset?.visibility || undefined;
   const renderer = createRenderer(sceneCanvas, world, anchor, { lat, lon }, {
-    tier: params.get("quality"), device, base, visibility,
+    tier: params.get("quality"), device, base, visibility, weather: params.get("wx"),
     observer: { k: TERRESTRIAL_K, near: 20, far: 170000, hide: { lat, lon },
       moonAlbedo: moon ? { url: "world/" + moon.file, near_side_mean: moon.near_side_mean } : null },
   });
@@ -161,7 +161,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
       kind: "observe", place: region.id, preset: want.preset,
       lat: round(lat, 5), lon: round(lon, 5), h: round(h0, 2), ref,
       bearing: round(view.bearing, 2), el: round(view.elevation, 2), fov: round(view.fov, 2),
-      vis: visibility ?? null, time: live ? null : stamp(ms), rate: clock.rate(), live, paused,
+      vis: visibility ?? null, wx: params.get("wx"), time: live ? null : stamp(ms), rate: clock.rate(), live, paused,
       hide: renderer.layers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
       show: renderer.layers().filter((l) => l.on && !layerDefault[l.id]).map((l) => l.id),
       tools: scene?.tools ?? {},

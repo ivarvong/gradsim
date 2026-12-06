@@ -94,17 +94,27 @@ export function parseWeather(text) {
   return w;
 }
 
-/** The shortest `wx` value that parses to this state: a name when it is one, tokens otherwise; "" for the default sky. */
+/** The shortest `wx` value that parses to this state: a name and the tokens that differ from it; "" for the default sky. */
 export function formatWeather(w) {
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  for (const [name] of Object.entries(PRESETS)) if (same(parseWeather(name), w)) return name === DEFAULT_WEATHER ? "" : name;
-  const out = [`${w.low.kind}${round(w.low.coverage * 100)}`, `b${round(w.low.base)}`, `t${round(w.low.top)}`];
-  if (w.mid.coverage > 0) out.push(`as${round(w.mid.coverage * 100)}`);
-  if (w.high.coverage > 0) out.push(`ci${round(w.high.coverage * 100)}`);
-  const speed = Math.hypot(w.wind[0], w.wind[1]);
-  const from = (Math.round(Math.atan2(w.wind[0], -w.wind[1]) * 180 / Math.PI) + 180 + 360) % 360;
-  out.push(`w${from}:${round(speed, 1)}`);
-  return out.join(",");
+  const wind = (v) => {
+    const speed = round(Math.hypot(v[0], v[1]), 1);
+    return `w${speed ? (Math.round(Math.atan2(v[0], -v[1]) * 180 / Math.PI) + 180 + 360) % 360 : 0}:${speed}`;
+  };
+  let best = null, bestExtra = 0;
+  for (const name of Object.keys(PRESETS)) {
+    const p = parseWeather(name);
+    if (p.visibility !== w.visibility) continue;
+    const out = name === DEFAULT_WEATHER ? [] : [name];
+    if (p.low.kind !== w.low.kind || round(p.low.coverage * 100) !== round(w.low.coverage * 100)) out.push(`${w.low.kind}${round(w.low.coverage * 100)}`);
+    if (p.low.base !== w.low.base || p.low.top !== w.low.top) out.push(`b${round(w.low.base)}`, `t${round(w.low.top)}`);
+    if (round(p.mid.coverage * 100) !== round(w.mid.coverage * 100)) out.push(`as${round(w.mid.coverage * 100)}`);
+    if (round(p.high.coverage * 100) !== round(w.high.coverage * 100)) out.push(`ci${round(w.high.coverage * 100)}`);
+    if (wind(p.wind) !== wind(w.wind)) out.push(wind(w.wind));
+    const text = out.join(",");
+    const extra = out.length - (name === DEFAULT_WEATHER ? 0 : 1);       // fewest tokens beyond the name, then the shortest text
+    if (best === null || extra < bestExtra || (extra === bestExtra && text.length < best.length)) { best = text; bestExtra = extra; }
+  }
+  return best ?? "";
 }
 
 /**

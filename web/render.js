@@ -28,6 +28,7 @@ import { detailTexture } from "./gfx/noise.js";
 import { season } from "./gfx/season.js";
 import { TIERS, chooseTier, effectiveTier } from "./gfx/quality.js";
 import { CLOUD_DEFAULTS } from "./gfx/cloudnoise.js";
+import { parseWeather, cloudParameters } from "./gfx/weather.js";
 import { createShadows, eyeAboveGround } from "./gfx/shadow.js";
 import { createAircraft } from "./layers/aircraft.js";
 import { horizonLayer } from "./layers/horizon.js";
@@ -268,12 +269,18 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
   if (caps.anisotropy) gl.texParameterf(gl.TEXTURE_2D, caps.anisotropy.ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, caps.anisotropy.max));
   gl.bindTexture(gl.TEXTURE_2D, null);
-  const lightModel = createLightModel(options.visibility);
+  // The weather (gfx/weather.js): the URL's `wx` as the page passes it (options.weather), the fair-weather default
+  // without one. A value that does not parse draws the default (scene.js has already refused it with its reason).
+  let weather; try { weather = parseWeather(options.weather); } catch { weather = parseWeather(""); }
+  const wx = cloudParameters(weather);
+  const lightModel = createLightModel(options.visibility ?? wx.visibility ?? undefined);
   const luts = createSkyLuts(gl, lightModel.atmosphere, caps.colour, emptyVao);
   luts.setGlow(glowByAzimuth(world.surroundings?.cover ?? null, world.tile, anchor.lat, anchor.lon, (code) => NLCD.find((c) => c.code === code)?.impervious ?? 0));
   const pipeline = createPipeline(gl, caps, emptyVao);
   const fit = gridFit(world.tile, frame);
-  const clouds = { ...CLOUDS, threshold: coverageThreshold(detailBytes, detailSize, CLOUDS.coverage) };
+  // The plan's threshold for the layer's cover: none at all for a clear sky, and for an overcast one far enough under
+  // the noise's least value that every column is full.
+  const clouds = { ...CLOUDS, ...wx, threshold: wx.coverage <= 0 ? 9 : coverageThreshold(detailBytes, detailSize, wx.coverage) - (wx.coverage >= 1 ? 0.3 : 0) };
 
   // Per-frame state, allocated once.
   const f = {
