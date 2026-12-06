@@ -134,7 +134,7 @@ precision highp float;
 ${COMMON_GLSL}
 ${SPRITE_FS_GLSL}
 out vec4 o;
-void main() { o = finish(pointSpriteColour(), 1.0); }`;
+void main() { o = vec4(finish(pointSpriteColour(), 1.0).rgb, pointSpriteCover()); }`;
 
 /** Interleave lights into the vertex layout; returns the Float32Array. */
 function pack(entries) {
@@ -310,10 +310,14 @@ export function lightLayer({ gl, frame, tile, manifest, water }) {
     },
   };
   let lastF = null;
+  // Runway, approach and end-identifier lights by day: off unless asked for (photometry.js stepFraction).
+  let byDay = false;
 
   return {
     id: "lights", label: "Lights", phase: "late", source: "FAA NASR lighting codes, AC 150/5340-30J, AC 150/5345-46F photometry, PAPI per AC 150/5345-28H",
     housings,
+    /** Ask for the runway's lights by day (true), or leave them to the rule (false). Returns the setting. */
+    byDay(on) { if (on !== undefined) byDay = !!on; return byDay; },
     /**
      * For checks: what each PAPI showed in the last frame drawn, inboard unit first (`papi`), and each unit as drawn
      * (`papiUnits`): its runway end, colour, whiteness, intensity towards the eye in cd at the frame's setting, its
@@ -337,16 +341,18 @@ export function lightLayer({ gl, frame, tile, manifest, water }) {
       look(f); lastF = f;
       gl.bindBuffer(gl.ARRAY_BUFFER, papi.buffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, papiData);
-      SYSTEMS.forEach((s, i) => { steps[i] = stepFraction(s, f.light.day); });
+      SYSTEMS.forEach((s, i) => { steps[i] = stepFraction(s, f.light.day, byDay); });
 
       // The cockpit is already drawn, its window depth in [0, 0.0005] (layers/aircraft.js). A light's window depth is
       // near 1, so the airframe rejects the sprite. The halo does not write depth, or it would hide the ground behind it.
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+      // The light adds; a core brighter than the display's white also covers what is behind it (glare.js).
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(prog.p);
       gl.uniform4fv(U["u_beamMain[0]"], beamMain); gl.uniform4fv(U["u_beamTen[0]"], beamTen);
       gl.uniform1fv(U["u_beamOmni[0]"], beamOmni); gl.uniform1fv(U["u_step[0]"], steps);
       for (const v of drawables) { gl.bindVertexArray(v.vao); gl.drawArrays(gl.POINTS, 0, v.count); }
+      gl.blendFunc(gl.ONE, gl.ONE);
       if (f.light.day < 1) glitter?.draw(slopeVariance(WIND.speed), 1 - f.light.day);
       gl.disable(gl.BLEND); gl.depthMask(true);
     },

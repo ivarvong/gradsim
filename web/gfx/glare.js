@@ -56,6 +56,22 @@ export const CORE_PEAK = 4.0, HALO_PEAK = 0.5;
 export const CORE_PEAK_SATURATED = 1.0;
 /** The core's limit for a colour (linear rgb), as the GLSL's corePeakFor. */
 export const corePeakFor = ([r, g, b]) => { const hi = Math.max(r, g, b), lo = Math.min(r, g, b); return CORE_PEAK + (CORE_PEAK_SATURATED - CORE_PEAK) * (hi > 0 ? 1 - lo / hi : 0); };
+/**
+ * How large a point can look. A display cannot show more than its white, so a light whose core would exceed it is
+ * not clipped (that throws its light away: a 15,000 cd PAPI unit a mile off by day is six times display white over a
+ * pixel, and clipped to one pixel of white it is a speck no pilot would call a light). Its core is widened instead
+ * until its peak is what the display shows, the light conserved: sigma grows as the square root of the excess, which
+ * is how a bright point looks larger to an eye or a camera (irradiation: the same spread function, more of it above
+ * threshold). It grows only as far as the eye's own blur disc, the 0.045 degree term of [CIE135], measured in the
+ * picture's own angles (where the lights stand: four PAPI units 25 ft apart must not merge sooner on the screen than
+ * they do for the eye); light beyond that is veiling glare and goes to the halo as before.
+ *
+ * And it covers what is behind it. Light adds, but a display's sum clips: grass at 0.5 and a red at 1.0 make pink,
+ * where the world's sum (the red six times the grass) is red to any eye or camera that keeps hue as it saturates.
+ * So the core takes the background's place by the share the true sum gives it: cover = P / (P + 1) at its centre for
+ * a point P times display white, falling with the core's profile. A dim light (P far under 1) adds, as before.
+ */
+export const EYE_CORE_DEG = 0.045;
 /** Display value at which a sprite ends (the halo below it is not drawn), CHOSEN: under one 8-bit step after the night toe. */
 export const SPRITE_FLOOR = 0.004;
 /** Largest sprite radius in scene pixels, CHOSEN (fill cost: see README). */
@@ -97,17 +113,19 @@ export function psfIntegral(f, maxDeg = 180, n = 20000) {
  * `pixelDeg`: degrees per scene pixel; `coreSigma`: px. Returns { corePeak (display, before the colour scale),
  * haloScale s, haloAt(px) -> display, radius px }.
  */
-export function sprite(b, pixelDeg, coreSigma) {
+export function sprite(b, pixelDeg, coreSigma, limit = CORE_PEAK, sceneDeg = pixelDeg) {
   const omega = (pixelDeg * Math.PI / 180) ** 2;
   const corePeak = b / (2 * Math.PI * coreSigma * coreSigma * omega);
-  const shown = Math.min(corePeak, CORE_PEAK), rest = corePeak > 0 ? b * (1 - shown / corePeak) : 0;
+  const sigmaMax = Math.max(coreSigma, EYE_CORE_DEG / sceneDeg);
+  const grow = Math.min(Math.max(corePeak / limit, 1), (sigmaMax / coreSigma) ** 2), sigma = coreSigma * Math.sqrt(grow);
+  const shown = Math.min(corePeak / grow, limit), rest = corePeak > 0 ? b * (1 - shown * grow / corePeak) : 0;
   const h0 = rest * haloPsf(pixelDeg);
   const s = h0 > HALO_PEAK ? Math.pow(h0 / HALO_PEAK, 1 / 6) : 1;
   const amp = Math.min(h0, HALO_PEAK) / haloPsf(pixelDeg / s);
   const haloAt = (px) => amp * haloPsf(Math.max(px, 0.5) * pixelDeg / s);
   let radius = 2;
   while (radius < SPRITE_MAX && haloAt(radius) > SPRITE_FLOOR) radius *= 1.5;
-  return { corePeak, shown, rest, s, amp, haloAt, radius: Math.min(radius, SPRITE_MAX) };
+  return { corePeak, shown, sigma, rest, s, amp, haloAt, cover: corePeak / (corePeak + 1), radius: Math.max(Math.min(radius, SPRITE_MAX), 3 * sigma) };
 }
 
 const f = (x) => x.toPrecision(8);
@@ -133,35 +151,40 @@ float haloPsf(float theta) {
  */
 export const SPRITE_VS_GLSL = `
 ${PSF_GLSL}
-out vec4 v_core; out vec4 v_halo; out vec2 v_spr;
+out vec4 v_core; out vec4 v_halo; out vec3 v_spr;
 float pointSprite(float E, vec3 colour) {
   // The core is laid out over the pixel's angle at the viewer's eye, or the scene's own where the view magnifies
   // (spritePixelDeg); the halo keeps the scene's angle.
   float pixRad = min(misc.y, ${f(VIEWER_PIXEL_DEG * Math.PI / 180)} / misc.z), pixDeg = misc.y * 57.29578;
   // The core's width: CORE_SIGMA of a CSS pixel ([W3C]: a fixed angle at the viewing distance), so the point is the
   // same size on a phone at 3x as on a desktop at 1x, and never under 0.6 of a scene pixel (antialiasing).
-  float sigma = max(0.6, 0.42 * misc.z);
+  float sigma0 = max(0.6, 0.42 * misc.z);
   float b = E * exposure();
   // All of the light in the core, up to what the display shows; the halo is the glare of the rest (see the top).
-  float corePeak = b / (6.2831853 * sigma * sigma * pixRad * pixRad);
+  float corePeak = b / (6.2831853 * sigma0 * sigma0 * pixRad * pixRad);
   float cmax = max(colour.r, max(colour.g, colour.b));
-  float shown = min(corePeak, corePeakFor(colour) / max(cmax, 1e-6));
+  float limit = corePeakFor(colour) / max(cmax, 1e-6);
+  // Brighter than the display shows: wider, not clipped, as far as the eye's blur disc (EYE_CORE_DEG).
+  float sigmaMax = max(sigma0, ${f(EYE_CORE_DEG)} / pixDeg);
+  float grow = min(max(corePeak / limit, 1.0), (sigmaMax / sigma0) * (sigmaMax / sigma0));
+  float sigma = sigma0 * sqrt(grow);
+  float shown = min(corePeak / grow, limit);
   v_core = vec4(colour * shown, sigma);
-  float p1 = haloPsf(pixDeg), h0 = b * (1.0 - shown / max(corePeak, 1e-30)) * p1;
+  float p1 = haloPsf(pixDeg), h0 = b * (1.0 - shown * grow / max(corePeak, 1e-30)) * p1;
   float s = h0 > ${HALO_PEAK.toFixed(2)} ? pow(h0 / ${HALO_PEAK.toFixed(2)}, 1.0 / 6.0) : 1.0;
   float amp = min(h0, ${HALO_PEAK.toFixed(2)}) / haloPsf(pixDeg / s);
   v_halo = vec4(colour * amp, s);
   float radius = 2.0;
   for (int i = 0; i < 8; i++) { if (amp * cmax * haloPsf(radius * pixDeg / s) <= ${SPRITE_FLOOR}) break; radius *= 1.5; }
   radius = max(min(radius, ${SPRITE_MAX.toFixed(1)}), 3.0 * sigma);
-  v_spr = vec2(2.0 * radius, pixDeg);
+  v_spr = vec3(2.0 * radius, pixDeg, corePeak * cmax / (corePeak * cmax + 1.0));
   return 2.0 * radius;
 }
 `;
 /** GLSL for the sprite's fragment shader (needs PSF_GLSL and COMMON_GLSL's finish). */
 export const SPRITE_FS_GLSL = `
 ${PSF_GLSL}
-in vec4 v_core; in vec4 v_halo; in vec2 v_spr;
+in vec4 v_core; in vec4 v_halo; in vec3 v_spr;
 vec3 pointSpriteColour() {
   vec2 q = (gl_PointCoord - 0.5) * v_spr.x;
   float r = length(q);
@@ -171,5 +194,10 @@ vec3 pointSpriteColour() {
   c += v_halo.rgb * haloPsf(max(r, 0.5) * v_spr.y / v_halo.a);
   // Fade the last 20 % of the sprite so its edge never shows.
   return c * (1.0 - smoothstep(0.4 * v_spr.x, 0.5 * v_spr.x, r));
+}
+/** How much of what is behind it the core replaces (see EYE_CORE_DEG): for blending ONE, ONE_MINUS_SRC_ALPHA. */
+float pointSpriteCover() {
+  vec2 q = (gl_PointCoord - 0.5) * v_spr.x;
+  return v_spr.z * exp(-0.5 * dot(q, q) / (v_core.a * v_core.a));
 }
 `;
