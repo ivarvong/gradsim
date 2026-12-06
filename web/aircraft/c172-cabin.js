@@ -5,10 +5,10 @@
 //
 // A vertex is 12 floats: position (body axes, metres), normal, uv, material, instrument, part, occlusion.
 // Every surface is wound so its front faces the way its normal points (checked in test/cockpit.test.mjs).
-import { IN, at, EYE, PANEL, panelFS, GLARE, glareWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
+import { IN, at, EYE, PANEL, panelFS, GLARE, glareWL, topWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
 import { INST } from "./c172-faces-glsl.js";
 
-export const MAT = { face: 0, panel: 1, bezel: 2, glare: 3, trim: 4, liner: 5, seat: 6, carpet: 7, black: 8, metal: 9, red: 10, white: 11, rubber: 12, label: 13, screen: 14, lens: 15, glass: 16, window: 17 };
+export const MAT = { face: 0, panel: 1, bezel: 2, glare: 3, trim: 4, liner: 5, seat: 6, carpet: 7, black: 8, metal: 9, red: 10, white: 11, rubber: 12, label: 13, screen: 14, lens: 15, glass: 16, window: 17, post: 18 };
 export const PARTS = { count: 16, fixed: 0, yokeL: 1, yokeR: 2, throttle: 3, mixture: 4, carbHeat: 5, flapLever: 6, flapPointer: 7, trimWheel: 8, trimPointer: 9, fuelSelector: 10, pedalLL: 11, pedalLR: 12, pedalRL: 13, pedalRR: 14 };
 
 const RAD = Math.PI / 180;
@@ -284,6 +284,13 @@ export function buildCabin(tier = "high") {
       return at(lerp(lip - r, panelFS(h - 2 * r) - 0.05, (j - top - roll) / under), b, h - 2 * r);
     }, { dir: [-0.3, 0, -1] });
   }
+  // The seal at the windscreen's base: from the shelf's far edge forward under the cowl's skin, where the deck curls
+  // up into the glass. Without it a sight line just over the shelf's edge runs in under the skin.
+  set(MAT.black);
+  grid(seg(20), 1, (u, w) => {
+    const b = lerp(-14, 14, u), base = screenBaseFS(b) - 0.4, far = base - 2.6;
+    return w < 0.5 ? at(base, b, glareWL(base + 0.4, b)) : at(far, b, topWL(far, b) - 0.15);
+  }, { dir: [-0.3, 0, -1] });
   // The flood lamps under the lip: small lenses facing down the panel (uv.x: 1 / the lens's area).
   set(MAT.lens);
   for (const p of LAMPS.flood) { const hx = 0.5 * IN, hy = 0.12 * IN; poly([[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([y, x]) => [p[0] + x, p[1] + y, p[2] - 0.002]), [0, 0, 1], () => [1 / (4 * hx * hy), 0]); }
@@ -299,11 +306,13 @@ export function buildCabin(tier = "high") {
   // ---- Windscreen: the glass, its frame along the top, and the door posts. ----
   set(MAT.window);
   grid(seg(28), seg(8), (u, w) => at(...screenPoint(u * 2 - 1, lerp(-0.1, 1, w))), { toward: MIDDLE });
-  set(MAT.trim);
-  tube(curve((t) => at(...screenPoint(t * 2 - 1, 1.0)), seg(24)), 0.45 * IN, 0.6 * IN, seg(8, 6), [0, 0, 1]);
+  // The frame along the windscreen's top is a flat retainer strip, and the posts are 1.5 in across seen from the seat
+  // (ref/DIMENSIONS.md: the door post's section), in dark grey vinyl.
+  set(MAT.post);
+  tube(curve((t) => at(...screenPoint(t * 2 - 1, 1.0)), seg(24)), 0.22 * IN, 0.5 * IN, seg(8, 6), [0, 0, 1]);
   for (const s of [-1, 1]) {
     const foot = [SCREEN.postFootFS + 0.6, s * (SCREEN.postBL - 0.5), SCREEN.footWL - 2.2], head = [SCREEN.postHeadFS + 0.6, s * (SCREEN.headBL - 0.5), SCREEN.headWL + 0.6];
-    tube(curve((t) => at(...mix3(foot, head, t)), seg(6)), 0.95 * IN, 0.6 * IN, seg(10, 6), [1, 0, 0]);
+    tube(curve((t) => at(...mix3(foot, head, t)), seg(6)), 0.8 * IN, 0.5 * IN, seg(10, 6), [1, 0, 0]);
   }
 
   // ---- Walls, doors and windows. ----

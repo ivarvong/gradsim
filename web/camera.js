@@ -188,10 +188,23 @@ export const FRAMING = {
  * instruments, and never higher than a quarter of the way down so the sky keeps its share.
  */
 export function cockpitBoresight(W, H, F) {
-  const down = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.6)) / (EYE_STATION.fs - PANEL.fs);
-  return Math.max(0.25 * H, Math.min(0.45 * H, H - down * F));
+  return Math.max(0.25 * H, Math.min(0.45 * H, H - PANEL_DOWN * F));
 }
 const PANEL_ROW2_WL = 7.35;
+/** The tangent of the angle under the axis, from the design eye, of the bottom of the second row of instruments. */
+const PANEL_DOWN = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.6)) / (EYE_STATION.fs - PANEL.fs);
+/**
+ * The focal length, pixels, of the Cessna's cockpit view in a W x H landscape window: the longest (the largest
+ * instruments, the nearest to their true angular size on a monitor) that still holds, with the axis a quarter of the
+ * way down, both the sky over the nose and the bottom of the second row: F = 0.75 H / tan(down to that row) = 1.04 H.
+ * 1280 x 800: 833 px, 75 degrees across and 51 tall (14 above the axis, 36 below); a 3.125 in face 31 in from the
+ * eye (33 in from the top row) is 5.4 degrees: about 85 px, 195 px on a 2960-wide screen. Never shorter than 0.40 of the diagonal (a very wide window crops the second row
+ * instead of bending the view), and `zoom` multiplies it (the head forward, or a look through binoculars: the eye
+ * does not move).
+ */
+export function cockpitFocal(W, H, zoom = 1) {
+  return Math.max(0.75 * H / PANEL_DOWN, 0.40 * Math.hypot(W, H)) * zoom;
+}
 
 /** The SR-71 model's pilot eye and gear contact in its body axes (bake/aircraft.py header; checked against the baked
  * file in test/aircraft.test.mjs), and the Cessna's (core/src/c172.rs: eye; gear contact 1.20 m below the CG). */

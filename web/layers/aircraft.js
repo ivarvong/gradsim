@@ -22,7 +22,7 @@ import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { PBR_GLSL, METAL_F0 } from "../gfx/model.js";
 import { createC172Cockpit } from "../aircraft/c172-cockpit.js";
-import { SECTIONS, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL_WL, FIN_TIP_WL, GLARE, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
+import { SECTIONS, sectionAt, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL_WL, FIN_TIP_WL, GLARE, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
 
 const D = Math.PI / 180;
 
@@ -95,10 +95,10 @@ export function c172Mesh() {
   };
   const rows = [];
   for (let k = 0; k + 1 < STATIONS.length; k++) {
-    const a = STATIONS[k], b = STATIONS[k + 1], n = Math.max(1, Math.round((a[0] - b[0]) / 0.1));
+    const a = SECTIONS[k], b = SECTIONS[k + 1], n = Math.max(1, Math.round((b[0] - a[0]) * IN / 0.1));
     for (let i = 0; i < n; i++) {
-      const t = i / n, sm = t * t * (3 - 2 * t), m = a.map((x, j) => x + (b[j] - x) * (j === 0 ? t : sm));
-      rows.push(section(...m));
+      const [station, top, bottom, half, e] = sectionAt(a[0] + (b[0] - a[0]) * i / n);
+      rows.push(section(fs(station), wl(top), wl(bottom), half * IN, e));
     }
   }
   rows.push(section(...STATIONS.at(-1)));
@@ -273,9 +273,9 @@ out vec4 o;
 // Paint scheme and glazing from the body position (ILLUSTRATIVE scheme; window outlines APPROXIMATE, POH three-view).
 // 0 paint, 1 glass, 2 stripe, 3 seam.
 float region(vec3 b, vec3 n) {
-  // The glazing's outlines, from the type's stations (aircraft/c172-geometry.js): windscreen FS 7 to 33 above WL 18 (less at
+  // The glazing's outlines, from the type's stations (aircraft/c172-geometry.js): windscreen FS 7 to 33 above WL 16.4 (less at
   // its wrapped corners), door windows FS 30.5 to 62.5 between WL 13 and 28.5, rear side windows to FS 98, rear window.
-  if (b.x < ${fs(7.5).toFixed(3)} && b.x > ${fs(33).toFixed(3)} && b.z < ${wl(17.6).toFixed(3)} + abs(b.y) * 0.16 && n.x > 0.06) return 1.0;    // windshield
+  if (b.x < ${fs(7.5).toFixed(3)} && b.x > ${fs(33).toFixed(3)} && b.z < ${wl(16.4).toFixed(3)} + abs(b.y) * 0.16 && n.x > 0.06) return 1.0;    // windshield
   bool side = abs(n.y) > 0.5;
   if (side && b.z < ${wl(13).toFixed(3)} && b.z > ${wl(28.5).toFixed(3)} && b.x < ${fs(30.5).toFixed(3)} + (b.z - ${wl(13).toFixed(3)}) * 0.29 && b.x > ${fs(62.5).toFixed(3)}) return 1.0;   // door windows
   if (side && b.z < ${wl(13.5).toFixed(3)} && b.z > ${wl(28).toFixed(3)} + max(0.0, ${fs(88).toFixed(3)} - b.x) * 0.25 && b.x < ${fs(68.5).toFixed(3)} && b.x > ${fs(98).toFixed(3)} + (b.z - ${wl(13.5).toFixed(3)}) * 0.6) return 1.0;  // rear side windows
