@@ -47,6 +47,17 @@ void main() {
   vec2 uv = v_cell / (gridSize.xy - 1.0), uvdx = dFdx(uv), uvdy = dFdy(uv);
   // The pavement's edge: the distance field's zero, antialiased over its own screen-space rate of change.
   float sd = (texture(u_paveField, (p.xz - u_paveGrid.xy) * u_paveGrid.zw).r - 0.5) * 2.0 * u_paveBand;
+  // The edge is not a ruled line: turf and soil creep over the shoulder and the mat's edge crumbles (ILLUSTRATIVE,
+  // CHOSEN up to 12 cm over a metre or two and 3 cm over decimetres; the physics surface is not moved).
+  // Only at a true edge: where two outlines abut (a runway and its shoulder) the field is a shallow crease near zero, not
+  // an edge, and the ground must not show through it: the field 0.6 m further out along its gradient has to be outside.
+  if (abs(sd) < 0.3) {
+    vec2 euv = (p.xz - u_paveGrid.xy) * u_paveGrid.zw;
+    vec2 eg = vec2(textureLod(u_paveField, euv + vec2(u_paveGrid.z, 0.0), 0.0).r - textureLod(u_paveField, euv - vec2(u_paveGrid.z, 0.0), 0.0).r,
+                   textureLod(u_paveField, euv + vec2(0.0, u_paveGrid.w), 0.0).r - textureLod(u_paveField, euv - vec2(0.0, u_paveGrid.w), 0.0).r);
+    float sdOut = (textureLod(u_paveField, euv + eg / max(length(eg), 1e-5) * 0.6 * u_paveGrid.zw, 0.0).r - 0.5) * 2.0 * u_paveBand;
+    sd += smoothstep(0.15, 0.4, sdOut) * ((textureLod(u_micro, p.xz / 37.0, 0.0).b - 0.5) * 0.24 + (textureLod(u_micro, p.xz / 0.9, 0.0).g - 0.5) * 0.06);
+  }
   float fw = max(fwidth(sd), 1e-4);
   float paved = u_paveOn * clamp(0.5 - sd / fw, 0.0, 1.0);
   // The runway this point belongs to (the first, longest, wins at an intersection), in its own frame.
@@ -401,6 +412,11 @@ export function airportLayers({ gl, frame, tile, manifest, caps, product, base =
       };
     },
     setWet: (w) => { state.wet = Math.min(1, Math.max(0, w)); },
+    /** The pavement distance field covering scene (x, z), for passes that keep off the pavement (layers/grass.js), or null. */
+    field(x, z) {
+      for (const p of parts) { const g = p.grid; if (x > g.x0 && z > g.z0 && x < g.x0 + g.w * g.texel && z < g.z0 + g.h * g.texel) return { tex: p.tex, gridU: p.gridU, band: p.band }; }
+      return null;
+    },
   };
   return { ground, runways, markings };
 }
