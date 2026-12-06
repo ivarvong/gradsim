@@ -490,7 +490,7 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
     },
     /** For checks and A/B timing: sim.debug("terrain", "grass-off" | "grass-on"). */
     debug(what) { if (what === "grass-off") grassOn = false; if (what === "grass-on") grassOn = true; return { grass: grassOn }; },
-    inspect() { return { drawCalls: 2 + (airport ? airport.partCount ?? 1 : 0), vertices: coarse.vertices + fine.vertices + (airport ? airport.mesh.vertices.length / 5 : 0), triangles: (coarse.count + fine.count + (airport ? airport.mesh.indices.length : 0)) / 3, airportGround: airport?.inspect(), fineTerrain: fineTerrain?.inspect(), grass: grass.inspect(), landCover: !!(usable && cover?.on), shadowPasses }; },
+    inspect() { const g = grass.inspect(); return { drawCalls: 2 + (airport ? airport.partCount ?? 1 : 0) + g.drawCalls, vertices: coarse.vertices + fine.vertices + (airport ? airport.mesh.vertices.length / 5 : 0) + g.vertices, triangles: (coarse.count + fine.count + (airport ? airport.mesh.indices.length : 0)) / 3, airportGround: airport?.inspect(), fineTerrain: fineTerrain?.inspect(), grass: g, landCover: !!(usable && cover?.on), shadowPasses }; },
   };
 }
 
