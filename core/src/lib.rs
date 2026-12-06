@@ -20,6 +20,7 @@ pub mod sim;
 pub mod snapshot;
 pub mod sr71;
 pub mod terrain;
+pub mod trajectory;
 pub mod vehicle;
 pub mod weather;
 pub mod world;
