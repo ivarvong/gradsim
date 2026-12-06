@@ -15,12 +15,11 @@
 // The eye looking into the cabin from under a bright sky adapts part of the way to the cabin (u_light.w, computed in
 // `adaptation` below from the same illuminances): local adaptation, the reason a pilot can read a shaded panel.
 import { program } from "../render.js";
-import { FRAME_GLSL, COMMON_GLSL } from "../gfx/shading.js";
+import { FRAME_GLSL, COMMON_GLSL, SKY_VIEW, SKY_ATLAS } from "../gfx/shading.js";
 import { PBR_GLSL } from "../gfx/model.js";
-import { UNITS } from "../gfx/gl.js";
 import { FACES_GLSL } from "./c172-faces-glsl.js";
 import { buildAtlas, instrumentState, GRID, STATE_VEC4 } from "./c172-faces.js";
-import { buildCabin, MAT, PARTS, partTransforms } from "./c172-cabin.js";
+import { buildCabin, MAT, PARTS, partTransforms, HOLES } from "./c172-cabin.js";
 import { WINDOWS, BLOCKERS, GLARESHIELD_TOP, LAMPS } from "./c172-geometry.js";
 
 /** Transmittance of the acrylic glazing at normal incidence (clear 3 mm cast acrylic, 0.92). */
@@ -37,7 +36,7 @@ const VS = `#version 300 es
 precision highp float;
 in vec3 a_pos; in vec3 a_normal; in vec2 a_uv; in vec4 a_misc;       // misc: material, instrument, part, occlusion
 ${FRAME_GLSL}
-uniform highp sampler2D u_skyView;
+uniform highp sampler2D u_sky;
 uniform mat4 u_model; uniform mat4 u_vp;
 uniform mat4 u_part[${PARTS.count}];
 out vec3 v_pos; out vec3 v_normal; out vec2 v_uv; out vec3 v_body; out vec3 v_bodyN; out vec3 v_sky; out vec3 v_fill;
@@ -45,14 +44,15 @@ flat out vec3 v_ids; out float v_ao;
 const float M_PI = 3.14159265;
 const int NW = ${WINDOWS.length};
 ${quads("WIN", WINDOWS)}
-// The sky-view table, as gfx/shading.js skyLookup reads it (kept in step with it: test/cockpit.test.mjs).
+// The sky-view table, as gfx/shading.js skyLookup reads it (the shared GLSL is a fragment stage's; this is its copy).
 float elevationV(float y) {
   float el = asin(clamp(y, -1.0, 1.0)), h = horizon.x;
   return el >= h ? 0.5 + 0.5 * sqrt((el - h) / (0.5 * M_PI - h)) : 0.5 - 0.5 * sqrt((h - el) / (0.5 * M_PI + h));
 }
 vec3 skyLookup(vec3 d) {
   vec3 l = toLocal(d);
-  vec4 v = textureLod(u_skyView, vec2(fract(atan(l.x, -l.z) / (2.0 * M_PI) + 1.0), elevationV(l.y)), 0.0);
+  vec2 px = vec2(1.0 + fract(atan(l.x, -l.z) / (2.0 * M_PI) + 1.0) * ${SKY_VIEW[0]}.0, ${SKY_ATLAS.skyY}.0 + clamp(elevationV(l.y) * ${SKY_VIEW[1]}.0, 0.5, ${SKY_VIEW[1] - 0.5}));
+  vec4 v = textureLod(u_sky, px / vec2(${SKY_ATLAS.w}.0, ${SKY_ATLAS.h}.0), 0.0);
 #ifdef LDR
   return v.rgb / max(1.0 - v.rgb, 1.0 / 255.0);
 #else
@@ -115,6 +115,8 @@ ${quads("BLK", BLOCKERS)}
 ${quads("GS", [{ quad: GLARESHIELD_TOP }])}
 const vec3 FLOOD[${LAMPS.flood.length}] = vec3[${LAMPS.flood.length}](${LAMPS.flood.map(v3).join(", ")});
 const vec3 DOME = ${v3(LAMPS.dome)};
+// The instruments' holes in the panel's sheet: butt line, waterline, radius (inches; the sheet's uv is in the same).
+const vec3 HOLE[${HOLES.length}] = vec3[${HOLES.length}](${HOLES.map(v3).join(", ")});
 // Colours of the lamps: an incandescent bulb (2,700 K) relative to the display's white, and the same behind a red filter.
 const vec3 WARM = vec3(1.0, 0.72, 0.42);
 float vnoise(vec2 p) {
@@ -162,10 +164,26 @@ vec3 lampE(vec3 p, vec3 nb) {
   E += WARM * u_light.y * max(dot(nb, L), 0.0) / d2 * max(-L.z, 0.0);
   return E;
 }
+/**
+ * The eye's adaptation to the cabin. The frame is exposed for the world outside; looking into the cabin the eye
+ * adapts locally, in level and in colour: a dark surface is raised by up to u_light.w (c172-cockpit.js adaptation),
+ * a surface already as bright as the world outside (a sunlit patch) is left alone, and the cabin's own illuminant
+ * (the light through its windows, fill) is taken 70 % of the way to white (the incomplete adaptation of von Kries
+ * with D = 0.7, CIECAM02's order for a dim surround).
+ */
+vec3 adapt(vec3 L, vec3 fill) {
+  const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+  float Y = dot(L, LUMA), fy = dot(fill, LUMA);
+  vec3 wb = fy > 1e-9 ? mix(vec3(1.0), clamp(vec3(fy) / max(fill, vec3(fy * 0.25)), 0.25, 4.0), 0.7) : vec3(1.0);
+  wb /= max(dot(wb, LUMA), 1e-6);
+  float dark = 1.0 / (1.0 + Y / 0.03);
+  return L * mix(vec3(1.0), wb, dark) * (1.0 + (u_light.w - 1.0) * dark);
+}
 void main() {
   int mat = int(v_ids.x + 0.5), inst = int(v_ids.y + 0.5);
   bool glassPass = u_light.z > 0.5, isGlass = mat == ${MAT.glass} || mat == ${MAT.window};
   if (glassPass != isGlass) discard;
+  if (mat == ${MAT.panel}) for (int k = 0; k < ${HOLES.length}; k++) if (distance(v_uv, HOLE[k].xy) < HOLE[k].z) discard;
   vec3 n = normalize(v_normal), nb = normalize(v_bodyN);
   if (!gl_FrontFacing) { n = -n; nb = -nb; }
   vec3 V = normalize(eyeT.xyz - v_pos);
@@ -192,7 +210,7 @@ void main() {
     float open = glazing(v_body, Rb, 0.01);
     vec3 env = pbrEnvironment(M * Rb, 0.05) * ${GLASS_T.toFixed(2)};
     L = F * (env * open + CABIN_L(v_fill) * (1.0 - open));
-    o = vec4(min(L * gain, vec3(60000.0)), 1.0);
+    o = vec4(min(adapt(L, v_fill), vec3(60000.0)), 1.0);
     return;
   }
   vec3 albedo = vec3(0.05); float rough = 0.8, metal = 0.0, bump = 0.0, emit = 0.0;
@@ -251,7 +269,7 @@ void main() {
   }
   // A lamp's lens: the luminance that gives its intensity over its area (emit = 1 / area, m-2).
   if (emit > 0.0) L += WARM * (inst == 1 ? u_light.y : u_light.x) * emit * ex;
-  o = finish(L * gain, 1.0);
+  o = finish(adapt(L, v_fill), 1.0);
 }`.replace(/CABIN_L\(([^)]+)\)/g, `($1 * ${(CABIN_ALBEDO / Math.PI).toFixed(4)})`);
 
 /**
@@ -353,7 +371,6 @@ export function createC172Cockpit(gl) {
       const k = enter * GLASS_T * CABIN_ALBEDO / (1 - CABIN_ALBEDO) / CABIN_AREA * (L.cloudBeam ?? 1);
       gl.useProgram(prog.p);
       gl.activeTexture(gl.TEXTURE0 + FACE_UNIT); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(prog.uniforms.u_faces, FACE_UNIT);
-      gl.uniform1i(prog.uniforms.u_skyView, UNITS.u_skyView);
       gl.uniformMatrix4fv(prog.uniforms.u_model, false, model);
       gl.uniformMatrix4fv(prog.uniforms.u_vp, false, vp);
       gl.uniformMatrix4fv(prog.uniforms["u_part[0]"], false, parts);

@@ -38,11 +38,11 @@ export const at = (station, butt, waterline) => [fs(station), bl(butt), wl(water
  *     WL 37; a 50th-percentile man's eye is 4.8 in under the top of his head (ANSUR 1988: sitting height less sitting
  *     eye height) and sits with 4 to 6 in of head room: WL 26 to 28. JSBSim's eye point is WL 25.4, FlightGear's
  *     26.4 (M). E, +/- 3 in: this is what `seatHeight` adjusts.
- *   BL -10: the FAA's cockpit vision survey places the eye "in line with the longitudinal axis of the control column"
- *     (FAA-CT-81-40, Figure 55); the 172's control wheels are 20 in apart about the centreline (E from the panel's
- *     photographs: half the 39.5 in cabin less the seat's clearance to the door). +/- 2 in.
+ *   BL -9.5: the FAA's cockpit vision survey places the eye "in line with the longitudinal axis of the control column"
+ *     (FAA-CT-81-40, Figure 55); the attitude and heading indicators' column is at BL -8.7 in FlightGear's panel
+ *     (M) and the control wheel's shaft under it; a seat centred in half of the 39.5 in cabin is at BL -9.9. +/- 1.5 in.
  */
-export const EYE_STATION = { fs: 46, bl: -10, wl: 26 };
+export const EYE_STATION = { fs: 46, bl: -9.5, wl: 26 };
 export const EYE = at(EYE_STATION.fs, EYE_STATION.bl, EYE_STATION.wl);
 /** The core's eye (core/src/c172/airframe.rs: JSBSim's EYEPOINT about its own centre of gravity, on the centreline). */
 export const CORE_EYE = [0.10, 0, -0.29];
@@ -127,17 +127,22 @@ export const TAIL_WL = 15.5, FIN_TIP_WL = 65.5;
 /**
  * Instrument panel: its face at FS 16.5 at mid height (Q + E: POH Figure 6-4 dimensions the forward cabin station
  * 48 3/4 in ahead of FS 65.3), leaning its top 6 degrees forward of vertical (E from photographs), from under the
- * glareshield (WL 15.5) down to WL -5.5, the width of the cabin.
+ * glareshield (WL 14.6) down to WL -5.5, the width of the cabin.
  */
-export const PANEL = { fs: 16.5, topWL: 15.6, bottomWL: -5.5, lean: 6 * Math.PI / 180, midWL: 6, halfWidth: 19.9 };
+export const PANEL = { fs: 16.5, topWL: 14.6, bottomWL: -5.5, lean: 6 * Math.PI / 180, midWL: 6, halfWidth: 19.9 };
 /** The panel face's station at a waterline (it leans: lower is further aft). */
 export const panelFS = (waterline) => PANEL.fs + (PANEL.midWL - waterline) * Math.tan(PANEL.lean);
 /**
  * Glareshield: a padded shelf from the windscreen's base back over the panel, its lip 3.5 in aft of the panel's face
- * (FS 20: M, FlightGear's glareshield), the lip's crown at WL 17.5 and its underside at WL 15 (E: level with the
- * windscreen base at WL 18, S, less the pad's roll), drooping towards the cabin's sides as the panel's corners do.
+ * (FS 20: M, FlightGear's glareshield), drooping towards the cabin's sides as the panel's corners do. Its heights are
+ * set by three observations that agree. The lip is 20 degrees below the eye in FlightGear's model (M) and 21 to 24 in
+ * the FAA's binocular photograph of a 172 (FAA-CT-81-40 Figure 55): WL 16.5 at FS 20 from an eye at FS 46, WL 26. In a
+ * photograph from the left seat in level cruise (Wikimedia Commons, "Cessna 172 cockpit view in flight", ref/05) the
+ * cowl's deck stands above the glareshield's far edge by 0.22 of that edge's depth below the horizon: with the deck
+ * 11 degrees down, the edge is 14 down, WL 16.8 at the windscreen's base. So the shelf is nearly level, 1.2 in under
+ * the outer skin where the glass meets the cowl (WL 18, S).
  */
-export const GLARE = { lipFS: 20, lipWL: 17.5, baseWL: 18, roll: 1.25, droopFrom: 13, droop: 4.5, halfWidth: 19.9 };
+export const GLARE = { lipFS: 20, lipWL: 16.5, baseWL: 16.8, roll: 1.0, droopFrom: 13, droop: 4.5, halfWidth: 19.9 };
 /** The glareshield's top surface: WL at (FS, BL). */
 export function glareWL(station, butt) {
   const b = Math.abs(butt), d = b > GLARE.droopFrom ? Math.pow((b - GLARE.droopFrom) / (GLARE.halfWidth - GLARE.droopFrom), 2) * GLARE.droop : 0;
@@ -186,7 +191,11 @@ export function cutoff(yawDeg = 0, eye = EYE) {
     const station = eFS - r * dx, butt = eBL + r * dy;
     let h = null, what = null;
     if (station <= GLARE.lipFS && station >= screenBaseFS(butt) && Math.abs(butt) <= GLARE.halfWidth) { h = glareWL(station, butt); what = "glareshield"; }
-    else if (station < screenBaseFS(butt) && station >= SECTIONS[0][0]) { h = topWL(station, butt); what = "cowling"; }
+    else if (station < screenBaseFS(butt) && station >= SECTIONS[0][0]) {
+      // Ahead of the windscreen's base: the cowl's deck, and beside the wrapped corners the skin under the glass.
+      h = topWL(station, butt); what = "cowling";
+      if (h !== null && station > SCREEN_BASE_FS) h = Math.min(h, screenPoint(Math.sign(butt) * Math.min(1, Math.abs(butt) / SCREEN.postBL), 0)[2]);
+    }
     if (h === null) continue;
     const deg = Math.atan2(eWL - h, r) / RAD;
     if (deg < best.deg) best = { deg, what, fs: station };
