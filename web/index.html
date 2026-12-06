@@ -80,6 +80,12 @@
   #layers label { background: rgba(255,255,255,.04); border: 1px solid var(--hair); border-radius: var(--radius); display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; }
   #layers input { width: 22px; height: 22px; accent-color: var(--cyan); }
   #keys { color: var(--dim); font-size: 12px; }
+  /* The key help: two columns, the keys and what they do, under the group's heading. */
+  #help { width: min(560px, calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); }
+  #helpBody { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13px; color: var(--dim); -webkit-user-select: text; user-select: text; }
+  #helpBody h2 { grid-column: 1 / -1; }
+  #helpBody .k { font: 600 13px var(--mono); color: var(--ink); white-space: nowrap; }
+  #parkBtn.on { background: var(--amber); border-color: var(--amber); }
   #msg { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 11; text-align: center; background: var(--surface-strong);
     border: 1px solid var(--hair); border-radius: 16px; padding: 16px 20px; width: max-content; max-width: 82%; display: none; white-space: pre-line;
     pointer-events: none; font: 600 15px/1.4 var(--font); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: 0 12px 40px rgba(0,0,0,.45); }
@@ -102,11 +108,11 @@
   }
   /* Observer, the launcher and orbit hide the flight chrome before a module runs, so a phone never paints the flight buttons first. */
   html.mode-observe #quick, html.mode-observe #topright, html.mode-observe #thumbs, html.mode-observe #trims,
-  html.mode-observe #menu, html.mode-observe #systems, html.mode-observe #brief, html.mode-observe #inst,
+  html.mode-observe #menu, html.mode-observe #systems, html.mode-observe #brief, html.mode-observe #help, html.mode-observe #inst,
   html.mode-home #quick, html.mode-home #topright, html.mode-home #thumbs, html.mode-home #trims,
-  html.mode-home #menu, html.mode-home #systems, html.mode-home #brief, html.mode-home #inst,
+  html.mode-home #menu, html.mode-home #systems, html.mode-home #brief, html.mode-home #help, html.mode-home #inst,
   html.mode-orbit #quick, html.mode-orbit #topright, html.mode-orbit #thumbs, html.mode-orbit #trims,
-  html.mode-orbit #menu, html.mode-orbit #systems, html.mode-orbit #brief, html.mode-orbit #inst { display: none !important; }
+  html.mode-orbit #menu, html.mode-orbit #systems, html.mode-orbit #brief, html.mode-orbit #help, html.mode-orbit #inst { display: none !important; }
   html.mode-home #boot { display: none; }
   /* The first paint: a designed sky, before any module has loaded. The scene crossfades in over it. */
   #boot { position: fixed; inset: 0; z-index: 40; display: grid; place-items: end center;
@@ -245,7 +251,7 @@
   <button id="flapUp" aria-label="Flaps up one notch (key Y)">Flap&uarr;</button>
   <button id="flapDn" aria-label="Flaps down one notch (key G)">Flap&darr;</button>
   <button id="heat" aria-label="Carburettor heat on or off (key H)">Heat</button>
-  <button id="mix" aria-label="Mixture: rich, lean, leaner (keys Z and X)">Mix</button>
+  <button id="mix" aria-label="Mixture: rich, lean, leaner (hold Z for richer, X for leaner)">Mix</button>
   <button id="mags" aria-label="Magnetos: both, left, right, off (key N; hold E to start)">Mags</button>
   <button id="fuel" aria-label="Fuel selector: both, left, right, off (key U)">Fuel</button>
 </div>
@@ -271,13 +277,17 @@
 <div id="menu" class="sheet" role="dialog" aria-label="Menu">
   <div class="row"><h1 style="flex:1">Menu</h1><button id="resume" class="primary" style="flex:0 0 96px">Done</button></div>
   <div class="row"><button id="share">Copy link</button><button id="modes">All modes</button></div>
-  <div class="row"><button id="reset">Reset flight</button></div>
+  <div class="row"><button id="pauseBtn" aria-label="Pause or resume the flight (Space)">Pause</button><button id="reset" aria-label="Reset: start this flight again (R)">Reset flight</button></div>
   <h2>Flight</h2>
-  <div class="row"><button id="where" aria-label="Switch between starting on the runway and on final approach">Final</button>
+  <div class="row"><button id="toRunway" aria-label="Start again on the runway">Put me on the runway</button><button id="toFinal" aria-label="Start again on final approach, a mile out">Put me on final</button></div>
+  <div class="row"><button id="where" aria-label="Switch between starting on the runway and on final approach (F)">Final</button>
     <button id="time" aria-label="Advance the time of day by one hour">Time +1h</button></div>
   <div class="row"><button id="replay">Replay</button><button id="log">Log</button></div>
   <h2>Controls</h2>
-  <p id="bindings">Keyboard: the arrows are the stick to the stop (down is pull), A and D the rudder, W and S the throttle, [ and ] the trim. A standard gamepad: the left stick flies, the right stick is the rudder, the right trigger adds throttle and the left trigger takes it away, the d-pad steps the trim. A HOTAS with no standard mapping: the stick is the first two axes, the throttle is the third (back is idle), and the rudder is the sixth axis when the device has one.</p>
+  <div class="row"><button id="helpBtn" aria-label="The list of every key (the ? key, or F1)">All keys (?)</button><button id="mouseBtn" aria-label="Mouse yoke: the mouse moves the yoke, a click centres it (Backspace)">Mouse yoke off</button></div>
+  <div class="row"><button id="assistBtn" aria-label="Auto-rudder: holds the centreline on the ground and the ball in the air (the \ key)">Auto-rudder on</button><button id="parkBtn" aria-label="Parking brake (Shift+B)">Parking brake off</button></div>
+  <p id="bindings">Keyboard: the arrows are a yoke (down is pull): a tap is a small input, a held key moves it further, and it centres when let go. A and D are the rudder, W and S the throttle, [ and ] the trim. Mouse or finger: drag on the view to fly. A standard gamepad: the left stick flies, the right stick is the rudder, the right trigger adds throttle and the left trigger takes it away, the d-pad trims (up is nose down) and steps the flaps. A joystick, yoke or HOTAS flies on its first two axes. Every binding of a connected controller can be changed here, and is kept on this device.</p>
+  <div id="padScreen"></div>
   <h2>Instruments</h2>
   <div class="row"><button id="instBtn" aria-label="Show or hide the instruments">Instruments on</button></div>
   <h2>Scenario (applies on reset)</h2>
@@ -301,7 +311,11 @@
   <div id="layers" role="group" aria-label="Scene layers"></div>
   <h2>About</h2>
   <p id="about">Terrain: USGS 3DEP. Aerial photographs: USDA NAIP. Airport: FAA NASR. Land cover: MRLC NLCD. Roads: US Census TIGER/Line. Sky: JPL DE440 ephemeris. Continental ground: NOAA ETOPO 2022; Blue Marble imagery by NASA Earth Observatory; Black Marble and MODIS through NASA GIBS. Buildings: FEMA/ORNL USA Structures. Not affiliated with Textron Aviation (Cessna), Lockheed Martin, Lycoming or NASA. Clouds, night lights and fine ground detail are illustrative. The aircraft's registration (N0172) cannot belong to a real aircraft.</p>
-  <div id="keys">Arrows: stick to the stop (down = pull) &middot; W/S: throttle &middot; A/D: rudder &middot; B: brake &middot; [ ]: trim &middot; Space: pause &middot; M: menu &middot; I: instruments &middot; &minus;/=: altimeter &middot; R: reset &middot; P: replay &middot; L: log &middot; O: copy a link to this instant &middot; T: time +1h &middot; Q: autopilot &middot; C: view (cockpit, chase, tower, eye) &middot; F: runway or final &middot; 1-9, 0: layers &middot; Cessna: G/Y flaps down/up &middot; H carb heat &middot; Z/X mixture richer/leaner &middot; N magnetos &middot; hold E start &middot; U fuel selector &middot; K set the directional gyro to the compass &middot; , and . left and right toe brake</div>
+  <div id="keys">Press ? or F1 for the list of every key.</div>
+</div>
+<div id="help" class="sheet" role="dialog" aria-label="Keys">
+  <div class="row"><h1 style="flex:1">Keys</h1><button id="helpClose" class="primary" style="flex:0 0 96px">Done</button></div>
+  <div id="helpBody"></div>
 </div>
 <div id="msg"></div>
 <div id="logbox">
