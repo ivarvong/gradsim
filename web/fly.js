@@ -132,7 +132,7 @@ export function assistWanted({ session = null, stored = null, has = null } = {})
 }
 
 /** Device-local settings (never in a link): the keys in `localStorage`. */
-export const SETTING_KEYS = Object.freeze({ assist: "gradsim.assist.v1", mouseYoke: "gradsim.mouseyoke.v1" });
+export const SETTING_KEYS = Object.freeze({ assist: "gradsim.assist.v1", mouseYoke: "gradsim.mouseyoke.v1", runwayLights: "gradsim.runwaylights.v1" });
 
 /** A stored on/off choice: true, false, or null when nothing (or nothing readable) was stored. */
 export function loadChoice(storage, key) {
