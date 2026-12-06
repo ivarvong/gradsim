@@ -172,10 +172,11 @@ void main() {
   float cs = cloudShadow(v_root, sunDir.xyz);
   // Deep in the sward the sky and the Sun are hidden by the blades around: 35 % at the root (CHOSEN), all at the tip.
   // The root stands in its neighbours' shade, from the Sun as from the sky (20 % at the root, all at the tip; CHOSEN).
-  float open = mix(mix(0.2, 1.0, smoothstep(0.0, 0.75, v_t)), 1.0, v_far);
+  // Dry, sparse grass (the photo not green) stands open: straw scatters light down between the stems.
+  float open = mix(mix(mix(0.6, 0.2, v_green), 1.0, smoothstep(0.0, 0.75, v_t)), 1.0, v_far);
   vec3 E = irradiance(n, v_root, vis * vec2(mix(0.45, 1.0, open), 1.0), open);
   vec3 sunP = sunHere(v_root) * vis.x * cs * (1.0 - v_far);
-  vec3 albedo = v_col * mix(mix(mix(0.8, 0.7, v_green), mix(1.2, 1.5, v_green), v_t), 1.0, v_far);
+  vec3 albedo = v_col * mix(mix(mix(1.0, 0.7, v_green), mix(1.35, 1.5, v_green), v_t), 1.0, v_far);
   vec3 L = albedo / M_PI * E;
   // Lit from behind: transmitted light, yellower than the reflected (chlorophyll absorbs the blue and red it passes less).
   // Strongest looking towards the Sun (the forward lobe of a thin leaf), with the tip and the edges brightest.
