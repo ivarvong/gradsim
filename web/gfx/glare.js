@@ -21,15 +21,50 @@
 // keeps that value at one pixel and is stretched in angle by s = (excess)^(1/6): with the PSF's theta^-3 fall its far
 // field then grows as s^3, the square root of E, the exponent of [ST61] for a point source. A dim light is drawn exactly by the PSF;
 // a bright one reads brighter by a larger, still steep, glow and never becomes a flat disc.
+//
+// Whose angle. The picture is a wide field shown small: a scene pixel is several times the angle the same pixel
+// subtends at the viewer's eye ([W3C]; 60 degrees across a 900-pixel window is 0.067 degrees a pixel against 0.0213).
+// Surfaces do not care: luminance survives any magnification. A point does: through a reducing lens of angular
+// magnification m its illuminance at the eye falls as m^2 while the ground round it keeps its luminance, and a PAPI
+// that a pilot picks out at five miles is lost in the grass (measured: 0.016 of display white at 4 NM by day). No
+// pilot looks through a reducing lens. So a point light is drawn as the unaided eye receives it: its light E k is
+// laid out over the solid angle of the pixels as the VIEWER sees them, which keeps E / L, the
+// quantity that decides whether a light is seen against its background, what it is in the world. (The halo, below,
+// stays in the scene's angles: it is glare painted for a light the display cannot show, a part of the picture like
+// the Sun's, and at the viewer's angles a runway at night became one disc. Measured, 6 December 2026.) A view that
+// magnifies (the observer's telephoto, a scene pixel smaller than the viewer's) is left as optics has it: there
+// a point gains on its background, as through binoculars. One rule: the smaller of the two angles.
+//
+// Whose glare. Drawn at the viewer's own angles, a point that the display can show is best left a point: the eye
+// looking at the screen spreads it with its own point-spread function, and spreading it here as well would blur it
+// twice (measured before this: a PAPI's white unit at 1 NM by day, 15 times its background's luminance over a minute
+// of arc, came out at 0.37 of that because only the PSF's core term was put in the core). So the core carries ALL of
+// the light, up to what the display can show (CORE_PEAK), and the halo is drawn only for the rest: the share
+// 1 - shown / full of the light that the clipped core cannot deliver to the viewer's eye, and with it the glare that
+// eye will not make for itself. A dim light is a point; a bright one keeps its glow, as before.
 
 /** Age (years) and pigmentation of the observer for [CIE135], CHOSEN: a 40-year-old pilot with brown eyes. */
 export const OBSERVER = { age: 40, pigment: 0.5 };
 /** Largest core value (display units) and halo value one pixel out, CHOSEN so a coloured core keeps its hue under the tone curve (tone.js) and the halo never clips. */
 export const CORE_PEAK = 4.0, HALO_PEAK = 0.5;
+/**
+ * The same limit for a saturated colour, CHOSEN 1: the tone curve (tone.js, Khronos PBR Neutral) turns a channel
+ * above about 0.8 towards white, by a third at 4, and a signal's colour is its meaning: a PAPI's red at 4 came out
+ * salmon. At 1 it keeps 98 % of its saturation. A white core has no hue to lose and keeps CORE_PEAK; between, by
+ * the colour's saturation (1 - min / max).
+ */
+export const CORE_PEAK_SATURATED = 1.0;
+/** The core's limit for a colour (linear rgb), as the GLSL's corePeakFor. */
+export const corePeakFor = ([r, g, b]) => { const hi = Math.max(r, g, b), lo = Math.min(r, g, b); return CORE_PEAK + (CORE_PEAK_SATURATED - CORE_PEAK) * (hi > 0 ? 1 - lo / hi : 0); };
 /** Display value at which a sprite ends (the halo below it is not drawn), CHOSEN: under one 8-bit step after the night toe. */
 export const SPRITE_FLOOR = 0.004;
 /** Largest sprite radius in scene pixels, CHOSEN (fill cost: see README). */
 export const SPRITE_MAX = 24;
+
+/** [W3C] the reference pixel: the angle one CSS pixel subtends at the viewer's eye, degrees. */
+export const VIEWER_PIXEL_DEG = 0.0213;
+/** The angle a sprite's pixel stands for (degrees): `sceneDeg` per scene pixel, `dpr` scene pixels per CSS pixel. */
+export const spritePixelDeg = (sceneDeg, dpr = 1) => Math.min(sceneDeg, VIEWER_PIXEL_DEG / dpr);
 
 const a4 = (A) => (A / 70) ** 4;
 /** [CIE135] general glare equation: the PSF in sr^-1 at theta degrees. */
@@ -64,19 +99,24 @@ export function psfIntegral(f, maxDeg = 180, n = 20000) {
  */
 export function sprite(b, pixelDeg, coreSigma) {
   const omega = (pixelDeg * Math.PI / 180) ** 2;
-  const corePeak = coreFraction() * b / (2 * Math.PI * coreSigma * coreSigma * omega);
-  const h0 = b * haloPsf(pixelDeg);
+  const corePeak = b / (2 * Math.PI * coreSigma * coreSigma * omega);
+  const shown = Math.min(corePeak, CORE_PEAK), rest = corePeak > 0 ? b * (1 - shown / corePeak) : 0;
+  const h0 = rest * haloPsf(pixelDeg);
   const s = h0 > HALO_PEAK ? Math.pow(h0 / HALO_PEAK, 1 / 6) : 1;
   const amp = Math.min(h0, HALO_PEAK) / haloPsf(pixelDeg / s);
   const haloAt = (px) => amp * haloPsf(Math.max(px, 0.5) * pixelDeg / s);
   let radius = 2;
   while (radius < SPRITE_MAX && haloAt(radius) > SPRITE_FLOOR) radius *= 1.5;
-  return { corePeak, s, amp, haloAt, radius: Math.min(radius, SPRITE_MAX) };
+  return { corePeak, shown, rest, s, amp, haloAt, radius: Math.min(radius, SPRITE_MAX) };
 }
 
 const f = (x) => x.toPrecision(8);
 /** GLSL: haloPsf (sr^-1) at theta degrees for the OBSERVER. */
 export const PSF_GLSL = `
+float corePeakFor(vec3 c) {
+  float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
+  return mix(${CORE_PEAK.toFixed(1)}, ${CORE_PEAK_SATURATED.toFixed(1)}, hi > 0.0 ? 1.0 - lo / hi : 0.0);
+}
 float haloPsf(float theta) {
   float t2 = theta * theta, q = 1.0 + t2 / 0.01;
   return ${f(1 - 0.08 * a4(OBSERVER.age))} * 1.5e5 / pow(1.0 + t2 / ${f(0.045 ** 2)}, 1.5)
@@ -95,15 +135,19 @@ export const SPRITE_VS_GLSL = `
 ${PSF_GLSL}
 out vec4 v_core; out vec4 v_halo; out vec2 v_spr;
 float pointSprite(float E, vec3 colour) {
-  float pixRad = misc.y, pixDeg = pixRad * 57.29578;
+  // The core is laid out over the pixel's angle at the viewer's eye, or the scene's own where the view magnifies
+  // (spritePixelDeg); the halo keeps the scene's angle.
+  float pixRad = min(misc.y, ${f(VIEWER_PIXEL_DEG * Math.PI / 180)} / misc.z), pixDeg = misc.y * 57.29578;
   // The core's width: CORE_SIGMA of a CSS pixel ([W3C]: a fixed angle at the viewing distance), so the point is the
   // same size on a phone at 3x as on a desktop at 1x, and never under 0.6 of a scene pixel (antialiasing).
   float sigma = max(0.6, 0.42 * misc.z);
   float b = E * exposure();
-  float corePeak = ${f(coreFraction())} * b / (6.2831853 * sigma * sigma * pixRad * pixRad);
+  // All of the light in the core, up to what the display shows; the halo is the glare of the rest (see the top).
+  float corePeak = b / (6.2831853 * sigma * sigma * pixRad * pixRad);
   float cmax = max(colour.r, max(colour.g, colour.b));
-  v_core = vec4(colour * min(corePeak, ${CORE_PEAK.toFixed(1)} / cmax), sigma);
-  float p1 = haloPsf(pixDeg), h0 = b * p1;
+  float shown = min(corePeak, corePeakFor(colour) / cmax);
+  v_core = vec4(colour * shown, sigma);
+  float p1 = haloPsf(pixDeg), h0 = b * (1.0 - shown / max(corePeak, 1e-30)) * p1;
   float s = h0 > ${HALO_PEAK.toFixed(2)} ? pow(h0 / ${HALO_PEAK.toFixed(2)}, 1.0 / 6.0) : 1.0;
   float amp = min(h0, ${HALO_PEAK.toFixed(2)}) / haloPsf(pixDeg / s);
   v_halo = vec4(colour * amp, s);
