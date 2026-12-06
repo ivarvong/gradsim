@@ -325,7 +325,16 @@ test("put me on final, put me on the runway, pause and reset: keys and the menu'
   const told = () => sim.annunciationsShown().map((a) => a.text).join(" | ");
   assert.ok(told().includes("FINAL RWY 16"), told());
   assert.equal(sim.message(), "", "the hint is an annunciation at the top edge, not a box over the view");
-  assert.equal(controls().flown.throttle, 0.25, "with approach power set");
+  // Established (spawn-trim.js): the first twelve seconds were flown before this frame, to 65 KIAS with flaps 20 on the
+  // glide path, and the levers are where that leaves them.
+  assert.ok(told().includes("65 KT, FLAPS 20"), told());
+  assert.ok(get("tick") >= 12 * 120, "the settle is part of the flight");
+  assert.equal(controls().flown.flaps, 20);
+  near(get("flap_left"), 20, 0.01, "flaps run");
+  near(get("indicated_airspeed") / KT, 65, 1, "at the approach speed");
+  near(Math.asin(get("vertical_speed") / get("true_airspeed")) / DEG, -3, 0.3, "descending on the glide path");
+  assert.ok(controls().flown.throttle > 0.27 && controls().flown.throttle < 0.34 && controls().flown.trim < 0, `with the power and the trim that hold it (${controls().flown.throttle}, ${controls().flown.trim})`);
+  assert.deepEqual([controls().flown.pitch, controls().flown.roll], [0, 0], "and the yoke centred");
   $("toRunway").fire("click"); frames(2);
   assert.ok(get("contacts") > 0, "the menu's button: on the runway");
   assert.ok(told().includes("RWY 16: HOLD W"), told());
@@ -340,6 +349,33 @@ test("put me on final, put me on the runway, pause and reset: keys and the menu'
   assert.equal($("pauseBtn").textContent, "Resume");
   press("Space");
   assert.equal(sim.paused(), false);
+});
+
+// The pilot here only keeps the wings level, with taps of the left and right arrows: nothing in this aircraft does that
+// for him (the engine's torque rolls it left at most of a degree a second from any start, and the auto-rudder, which
+// keeps the ball centred, flies the turn that follows as a coordinated one). Pitch, power and trim are not touched.
+test("from six kilometres out the start on final stays on the glide path for a minute with the wings kept level, and replays", { skip }, () => {
+  sim.start("final", 6000); frames(1);
+  assert.equal(controls().assist.on, true);
+  const pitch0 = get("pitch") / DEG, seen = { path: [9, -9], kias: [999, 0], pitch: [99, -99] };
+  for (let i = 0; i < 60; i++) {
+    until(() => false, 1, wingsLevel);
+    const path = Math.asin(get("vertical_speed") / get("true_airspeed")) / DEG, kias = get("indicated_airspeed") / KT, pitch = get("pitch") / DEG;
+    seen.path = [Math.min(seen.path[0], path), Math.max(seen.path[1], path)]; seen.kias = [Math.min(seen.kias[0], kias), Math.max(seen.kias[1], kias)]; seen.pitch = [Math.min(seen.pitch[0], pitch), Math.max(seen.pitch[1], pitch)];
+  }
+  want("ArrowLeft", false); want("ArrowRight", false);
+  assert.ok(Math.abs(get("roll")) < 5 * DEG, "the wings were kept level");
+  console.log(`page, 60 s with the wings kept level and nothing else touched: path ${seen.path.map((v) => v.toFixed(2)).join("..")} deg, ${seen.kias.map((v) => v.toFixed(1)).join("..")} KIAS, pitch ${seen.pitch.map((v) => v.toFixed(2)).join("..")} deg, bank ${(get("roll") / DEG).toFixed(1)} deg at the end`);
+  assert.equal(get("status"), 0);
+  assert.ok(seen.path[0] > -3.5 && seen.path[1] < -2.5, `the flight path within half a degree of the glide path (${seen.path.join("..")})`);
+  assert.ok(seen.kias[0] > 62 && seen.kias[1] < 68, `the speed within 3 kt (${seen.kias.join("..")})`);
+  assert.ok(Math.abs(seen.pitch[0] - pitch0) < 2 && Math.abs(seen.pitch[1] - pitch0) < 2, `no pitch excursion over 2 degrees (${seen.pitch.join("..")})`);
+  sim.replay();
+  assert.equal(sim.mode(), "replay");
+  assert.ok(get("tick") >= 12 * 120, "the replay opens where the pilot's flight began, the settle already flown again");
+  assert.ok(until(() => sim.mode() === "stopped", 120), "the replay ends");
+  assert.ok(sim.message().startsWith("Replay matched bit-for-bit"), sim.message());
+  press("KeyR"); frames(1);
 });
 
 test("the menu's Controls section shows the state and holds the controllers' binding screen", { skip }, async () => {

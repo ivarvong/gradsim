@@ -1512,6 +1512,21 @@ schema. The log's spawn line records it (`spawn airborne <lat> <lon> <heading> <
 replay re-flies an approach bit for bit. The core's snapshots are relative to the ground under the spawn point;
 the scene stays anchored at the runway 16 threshold, and `world.js relate` maps one local frame into the other.
 
+**The Cessna starts established** (`web/spawn-trim.js establishFinal`, `flySettle`; `test/spawn-trim.test.mjs`). The
+core starts an airborne aircraft level at zero angle of attack with the flaps up, and takes no pitch, flight path or
+flap position. So the flight begins about 400 m further out and 15 m above the glide path, and for its first twelve
+seconds a small autopilot holds a pitch attitude, runs the elevator's force into the trim, keeps the wings level, the
+heading and the ball, while the flaps run to 20. Those seconds are flown before the first frame and are ordinary rows
+of the log (at most 120), so a replay flies them again and matches; the page's Replay skips past them. The pitch, the
+power and the spawn speed that end them at 65 KIAS on the published glide path with the speed steady are solved with
+the core (a fixed Newton step from sensitivities measured on it; one or two trials of twelve seconds, about 0.25 s
+each on a desktop). MEASURED at HPN 16, 6 km out: 65.0 KIAS, path -3.00 degrees, pitch -3.1, 360 ft/min, 1,550 rpm,
+throttle 0.304, trim -0.041, within a foot of the glide path; then, hands off for 60 s with the pedals left where
+the settle had them, path -2.99 to -2.85 degrees, 64.7 to 65.0 KIAS, pitch within 0.2 degrees, within 7 ft of the
+glide path. CHOSEN: flaps 20 (the last notch is the pilot's on short final) and 65 KIAS. A link made before this (its
+flight began level at the point itself) still opens as that flight (`test/flight-page-link.test.mjs`). The SR-71's
+start is unchanged.
+
 ## The SR-71A
 
 A second vehicle, built from public sources and checked against them. **Fly it:** `web/index.html?vehicle=sr71`
@@ -2197,8 +2212,11 @@ supplements; the 172P POH figure itself was not checked. The PAPI's intensity be
 
 - **World:** flight in one tile (Westchester); since slice 9 the world is a set of regions (New York City, observation only: see "Regions and observer mode"). NAD83 is treated as WGS84 (about 1 m).
   Surface depth is measured vertically, not along the normal. No wind. No CIFP procedures yet.
-- **Approach start:** the aircraft starts wings level with zero pitch at 70 kt; the page's approach power and trim
-  (0.25, +0.20) were found by flying it and settle into a phugoid around a 3-degree descent.
+- **Approach start:** the core can only start an airborne aircraft level with zero pitch, so the Cessna's start on
+  final is flown to its trimmed state in the flight's first twelve seconds ("Starting on final"). Hands off after
+  that, the engine's torque rolls the aircraft left at up to a degree a second, as from any start: the pilot keeps
+  the wings level (the auto-rudder centres the ball; it does not level the wings). A position link below the cruise
+  heights still starts level with the old approach power and trim (0.25, +0.20).
 - **Ground handling:** wheel friction is regularised with no true static friction, so a parked aircraft
   creeps a few millimetres per second on a slope.
 - **Aerodynamics:** no flaps, ground effect, propeller slipstream or torque, or downwash lag.
