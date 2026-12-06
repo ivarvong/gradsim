@@ -13,7 +13,8 @@
 //! chord-line angle at each station are Ho's measurements (ERAU master's thesis, 2000, table 7, the "chord
 //! geometrical pitch angle" he fed to ROTOR II), not a constant-pitch helix of the designation's 57 in. Section: a
 //! cambered propeller section (Clark Y family; lift slope 5.7 per rad, zero lift at -4 deg), with Prandtl-Glauert
-//! below Mach 0.75 and a drag rise above. The lift slope, the zero-lift angle and the drag are ESTIMATES.
+//! below Mach 0.75 and a drag rise above. The lift slope, the zero-lift angle and the attached drag are ESTIMATES; with them the blade-element code
+//! reproduces the attached range of NACA TR 640's Clark Y propeller within 0.004 in thrust and power coefficient.
 use crate::frames::{v, Body, V};
 use crate::num::{self, Scalar};
 use crate::sr71::table::Table;
@@ -25,17 +26,34 @@ pub const AZIMUTHS: usize = 4;
 pub const BLADES: f64 = 2.0;
 pub const RADIUS: f64 = 75.0 * 0.0254 / 2.0;
 const ROOT: f64 = 0.2;
-/// The blade section's maximum lift coefficient. ESTIMATE. It sets how hard the blade stalls at low advance ratio,
-/// and with it the static thrust and the static rpm: 1.70 puts the full-throttle static rpm inside the TCDS band
-/// and the static thrust near the 465 lbf Chen measured on a 172 (ZS-MWL, O-320, McCauley 1C160).
-pub const SECTION_CL_MAX: f64 = 1.70;
+/// The blade section's maximum lift coefficient at Mach `CL_MAX_MACH_AT`. CALIBRATION, with `PLATEAU`, against the
+/// measured thrust and power of NACA TR 640's two-blade Clark Y propeller where its blades are stalled (figures 6
+/// and 8, blade angles 15, 20 and 25 deg, advance ratios below the knee; its tunnel ran the 0.75 R station near
+/// Mach 0.35). `tests/propeller.rs`.
+pub const SECTION_CL_MAX: f64 = 1.3;
+/// The fall of the maximum lift coefficient per unit Mach number: NACA TN 1044 (Spreiter and Steffen 1946) figure
+/// 4, conventional sections in flight, between Mach 0.2 and 0.65: P-39N 1.37 at Mach 0.215 to 0.70 at 0.63 (1.6
+/// per unit Mach; the P-38F line gives 1.4 and the F6F-3 line 2.2). Outside that range the end value is held.
+pub const CL_MAX_MACH: f64 = 1.6;
+pub const CL_MAX_MACH_AT: f64 = 0.35;
+/// How far past the stall (rad) the rotating blade holds its maximum lift before the lift falls. CALIBRATION against
+/// TR 640 with `SECTION_CL_MAX`: its thrust coefficient stays level from the knee down to the static condition at
+/// all three blade angles.
+pub const PLATEAU: f64 = 0.40;
+/// The share of the leading-edge suction the stalled section loses: its drag across the plateau grows toward this
+/// times lift times the tangent of the angle. CALIBRATION against the full-throttle static rpm of the 172P with
+/// this propeller (FAA TCDS 3A12: 2300 to 2420). TR 640's stalled power alone would put it near 1.0; at 0.6 the
+/// model's power in TR 640's stalled range is 9 % under the measurement (declared in the validation table).
+pub const SUCTION_LOSS: f64 = 0.6;
 /// Attached-flow lift slope per radian. A cambered section runs a little under the thin-aerofoil 2 pi. ESTIMATE.
 const LIFT_SLOPE: f64 = 5.7;
 /// Added to Ho's measured chord-line angle, degrees. His chord line at 0.75 R is 23.4 deg and the McCauley "7557"
 /// designation is a 57 in flat-face pitch, 17.9 deg at the same station; the section's aerodynamic pitch lies
-/// between the two references and this is the only free angle. One degree finer is the value at which the thrust
-/// curve meets the short-field roll, the maximum speed and the 75 % cruise together.
-const PITCH_BIAS_DEG: f64 = -1.0;
+/// between the two references and this is the only free angle. CALIBRATION against the power the propeller absorbs
+/// at the thirty rpm, speed and height points of the 172P handbook's cruise table (figure 5-8, page 5-18, in NTSB
+/// docket item 40478291, `docs/sources/`): at -3.0 deg the mean error is +0.2 % (2.9 % rms); each half degree moves
+/// it 8 %. The blade then stands at 20.4 deg at 0.75 R, and TR 640's 20 deg propeller absorbs the same power there.
+pub const PITCH_DATUM_DEG: f64 = -3.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Propeller {
@@ -64,20 +82,71 @@ impl<T: Scalar> Output<T> {
     pub const NONE: Output<T> = Output { thrust: T::ZERO, torque: T::ZERO, normal: V::ZERO, moment: V::ZERO };
 }
 
-/// Section lift and drag at angle of attack `a` (rad) and Mach `m`.
-fn section<T: Scalar>(a: T, m: T) -> (T, T) {
+/// The blade's aspect ratio for the post-stall model: its length from the root cut-out to the tip (0.8 R) over its
+/// mean chord (0.130 R from the chord table).
+const BLADE_ASPECT: f64 = 6.2;
+/// Section profile drag attached, and its growth with lift squared. ESTIMATES.
+const CD_MIN: f64 = 0.010;
+const CD_LIFT: f64 = 0.008;
+/// The width (rad) over which the stall sets in. CHOSEN, for continuous slopes.
+const STALL_WIDTH: f64 = 0.015;
+
+/// Section lift and drag at angle of attack `a` (rad) and Mach `m`, in three ranges of the angle `x` from the
+/// zero-lift line (the same on either side of it):
+///
+/// - attached, up to `SECTION_CL_MAX`: the lift line and a parabolic drag polar;
+/// - stalled but holding its lift, for `PLATEAU` beyond: the lift stays at its maximum and the leading-edge suction
+///   is lost, so the drag grows as the lift times the tangent of the angle;
+/// - beyond: Viterna and Corrigan's flat-plate curves (NASA TM-82944, 1982), which carry lift and drag from the end
+///   of the plateau to the finite blade's broadside drag `1.11 + 0.018 AR` at 90 deg.
+///
+/// The three join without a step. The attached range is checked, unfitted, against TR 640's measured thrust and
+/// power; the stalled range is fitted to it and to the static rpm (see the constants).
+///
+/// In any scalar. The attached range and the plateau are one smooth expression (the rounding and the soft-plus);
+/// the switches a derivative meets are the deep stall (`past <= PLATEAU`, the plateau's side at equality: the value
+/// is continuous there and the slope is not), the fold of the angle at 90 degrees from the zero-lift line, the
+/// side of the zero-lift line, the Mach clamps and the soft-plus's `min(60)`. `c172::grad` lists them.
+pub fn section<T: Scalar>(a: T, m: T) -> (T, T) {
     let a0 = -4.0 * PI / 180.0;
     let rel = a - a0;
+    // |rel|, with the derivative of the positive side exactly on the zero-lift line: lift is odd and drag even
+    // in `rel` and both are smooth through it, so that side's derivative is the true one (`abs` alone would give
+    // zero there). The value is `rel.abs()` in every case.
+    let size = if rel.value() == 0.0 { rel.with_value(rel.value().abs()) } else { rel.abs() };
+    let x = size.min(T::from_f64(PI) - size);
     let slope = T::from_f64(LIFT_SLOPE) / num::sqrt(T::ONE - m.min(0.75) * m.min(0.75));
-    let stall = SECTION_CL_MAX / LIFT_SLOPE;
-    let gate = |x: T| (num::exp(x * -40.0) + 1.0).recip();
-    let sep = (gate(rel - stall) + gate(-rel - stall)).min(1.0);
-    let (s, c) = (num::sin(a), num::cos(a));
-    let cl_att = slope * rel;
-    let cl = (T::ONE - sep) * cl_att + sep * 2.0 * s * c;
+    let cl_max = T::from_f64(SECTION_CL_MAX) - (m.clamp(0.2, 0.65) - CL_MAX_MACH_AT) * CL_MAX_MACH;
+    let stall = cl_max / slope;
+    let tan = |y: T| num::sin(y) / num::cos(y);
+    // The lift line bends over into its maximum without a corner (t / (1 + t^12)^(1/12): 0.3 % under the line at
+    // 0.6 of the maximum, 5.6 % under at the corner), and the angle past the stall grows from zero as smoothly
+    // (a soft-plus 0.015 rad wide), so the solvers and the trim see continuous slopes through the stall.
+    let rounded = |x: T| {
+        let t = slope * x / cl_max;
+        cl_max * t / num::pow(num::pow(t, 12.0) + 1.0, 1.0 / 12.0)
+    };
+    let past = num::ln(num::exp(((x - stall) / STALL_WIDTH).min(60.0)) + 1.0) * STALL_WIDTH;
+    let (cl, cd) = if past <= PLATEAU {
+        let cl = rounded(x);
+        let lost = past / PLATEAU;
+        (cl, cl * CD_LIFT * cl + CD_MIN + cl * SUCTION_LOSS * (tan(stall + past) - (T::ONE - lost) * tan(stall)))
+    } else {
+        // Deep stall, far from any flight condition but a stopped or windmilling blade: a real switch.
+        let deep = stall + PLATEAU;
+        let cl_deep = rounded(deep);
+        let cd_deep = cl_deep * CD_LIFT * cl_deep + CD_MIN + cl_deep * SUCTION_LOSS * tan(deep);
+        let cd_max = 1.11 + 0.018 * BLADE_ASPECT;
+        let (ss, cs) = (num::sin(deep), num::cos(deep));
+        let a2 = (cl_deep - ss * cd_max * cs) * ss / (cs * cs);
+        let b2 = (cd_deep - ss * cd_max * ss) / cs;
+        let (s, c) = (num::sin(x), num::cos(x));
+        (s * cd_max * c + a2 * c * c / s, s * cd_max * s + b2 * c)
+    };
+    // Lift reverses with the side of the zero-lift line the flow is on, and again with flow from behind.
+    let side = if size <= 0.5 * PI { rel } else { -rel };
     let rise = (m - 0.75).max(0.0);
-    let cd = (T::ONE - sep) * 0.008 * cl_att * cl_att + 0.010 + sep * 2.0 * s * s + rise * 4.0 * rise;
-    (cl, cd)
+    (if side >= 0.0 { cl } else { -cl }, cd + rise * 4.0 * rise)
 }
 
 /// Prandtl's tip-loss factor at radius `r` for an inflow angle whose sine is `sin_phi`.
@@ -257,7 +326,7 @@ impl Propeller {
         Station {
             r,
             chord: self.chord_at(r / RADIUS),
-            beta: (self.beta_deg.linear(r / RADIUS) + PITCH_BIAS_DEG) * PI / 180.0,
+            beta: (self.beta_deg.linear(r / RADIUS) + PITCH_DATUM_DEG) * PI / 180.0,
             dr: (1.0 - ROOT) * RADIUS / STATIONS as f64,
         }
     }

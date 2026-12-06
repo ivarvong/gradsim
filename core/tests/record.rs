@@ -167,7 +167,8 @@ fn the_snapshot_carries_what_the_instruments_sense() {
     let mut parked =
         Session::c172(Terrain::Level { elevation: 3.54 }, anchor.at, anchor.heading, Spawn::Parked, &stopped, HZ, Provenance::Integrated)
             .unwrap();
-    parked.advance(&Controls::NEUTRAL, 600).unwrap();
+    // Fifteen seconds: with real rolling friction (no viscous creep term) the spawn takes about seven to settle on its tyres.
+    parked.advance(&Controls::NEUTRAL, 1800).unwrap();
     let s = parked.snapshot();
     let g = 9.80665;
     println!("parked: specific force {:?} m/s^2, body rates {:?} rad/s, static {:.1} Pa", s.specific_force, s.body_rate, s.static_pressure);

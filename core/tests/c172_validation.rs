@@ -1757,18 +1757,21 @@ fn the_engine_and_propeller_in_flight() {
         let m = if alt_ft > 3000.0 { best_power_mixture(&s) } else { 1.0 };
         fly_at(&mut s, kias, 1.0, m, 2, 45.0, &|x| x.vertical_speed / FT * 60.0)
     };
-    let table = [(0.0, 76.0, 700.0), (4000.0, 74.0, 520.0), (8000.0, 72.0, 340.0), (12000.0, 70.0, 160.0)];
+    // The handbook's figure 5-7: 700 ft/min at sea level and 655 at 1,000 ft (the flight here starts at 500 ft), 515
+    // at 4,000 ft, 330 at 8,000 ft, 145 at 12,000 ft, at 76, 74, 72 and 70 KIAS.
+    let table = [(500.0, 76.0, 677.5), (4000.0, 74.0, 515.0), (8000.0, 72.0, 330.0), (12000.0, 70.0, 145.0)];
     for (alt, kias, poh) in table {
         let got = climb(alt, kias);
         check(
             &format!("Rate of climb at Vy, {alt:.0} ft standard, 2,400 lb"),
             poh,
             got,
-            0.25,
+            0.15,
             true,
+            // At 12,000 ft the engine model has about 6 % less power than the handbook's cruise table implies there.
             if alt >= 12000.0 { Expect::Miss } else { Expect::Pass },
             "ft/min",
-            "POH fig. 5-6 (recalled, unverified)",
+            "C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291)",
         );
     }
     // Fixed throttle: the rpm rises in a dive and falls in a climb (a fixed-pitch propeller).
@@ -1866,7 +1869,7 @@ fn the_engine_and_propeller_in_flight() {
         windmill,
         1.0,
         false,
-        Expect::Miss,
+        Expect::Pass,
         ":1",
         "POH sec. 3: best glide 65 KIAS (recalled), AFH ch. 17",
     );
@@ -1876,7 +1879,7 @@ fn the_engine_and_propeller_in_flight() {
         (stopped > windmill + 0.3) as i32 as f64,
         0.0,
         false,
-        Expect::Miss,
+        Expect::Pass,
         "",
         "AFH ch. 17 (windmilling drag)",
     );

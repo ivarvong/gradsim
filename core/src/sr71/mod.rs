@@ -25,15 +25,18 @@ use crate::frames::{v, Body, Rot, V};
 use crate::num::{self, Angle};
 use crate::sim::{CrashCause, SimError, Status};
 use crate::time::{Dt, Tick, Time};
-use crate::vehicle::{Braking, GearLeg, Part, Steering};
+use crate::vehicle::{Braking, GearLeg, Part, Steering, Tread, Tyre};
 use crate::world::{initial_motion, Anchor, Spawn};
 use simkernel::body::{MassProps, Motion, Wrench};
 use simkernel::step::{fingerprint_with, Forces, Load, RigidBody, StepError};
 
 pub const LIMITS_DATA: &str = include_str!("../../data/sr71/limits.txt");
 
-/// Integrated stores: fuel in each tank (kg), then each engine's power state (lever-equivalent 0..1).
-pub const STORES: usize = TANKS + 2;
+/// Integrated stores: fuel in each tank (kg), each engine's power state (lever-equivalent 0..1), then each gear
+/// contact's elastic deflection along and across its wheels (m; `vehicle::grip`), in `struts` order.
+pub const STORES: usize = TANKS + 2 + 2 * LEGS;
+pub const LEGS: usize = 3;
+pub const DEFLECTION: usize = TANKS + 2;
 pub type Stores = [f64; STORES];
 
 pub const KT: f64 = 1852.0 / 3600.0;
@@ -252,8 +255,15 @@ struct Strut {
 /// pitch on the mains, the manual's touchdown limit ("must not exceed 14 degrees to avoid scraping the tail").
 /// Spring rates give about 0.25 m static compression at 140 000 lb. ESTIMATES. The mains at station 920
 /// (29.6 % MAC) stand about 23 deg behind the 20 % c.g. seen from the contact patch.
+///
+/// Tyres (FROM MEMORY, UNVERIFIED): mains 27.5 x 7.5-16 type VII, three to a truck, at 415 psi; nose 25 x 6.75,
+/// two wheels, at about 250 psi. Rated pressure is taken as the inflation pressure. Their stiffness and relaxation
+/// length follow from these by NACA TN 4110 (`vehicle::Tyre`).
 fn struts() -> [Strut; 3] {
+    const PSI: f64 = 6_894.757;
+    const INCH: f64 = 0.0254;
     let main = GearLeg {
+        tread: Tread::Tyre(Tyre::type_vii(27.5 * INCH, 7.5 * INCH, 415.0 * PSI, 415.0 * PSI, 3.0)),
         at: V::ZERO,
         stiffness: 1.05e6,
         damping: 2.0e5,
@@ -268,7 +278,14 @@ fn struts() -> [Strut; 3] {
             station: 466.0,
             bl: 0.0,
             down: 2.3,
-            leg: GearLeg { stiffness: 4.0e5, damping: 7.0e4, steering: Steering::Steered(0.2), braking: Braking::None, ..main },
+            leg: GearLeg {
+                stiffness: 4.0e5,
+                damping: 7.0e4,
+                steering: Steering::Steered(0.2),
+                braking: Braking::None,
+                tread: Tread::Tyre(Tyre::type_vii(25.0 * INCH, 6.75 * INCH, 250.0 * PSI, 250.0 * PSI, 2.0)),
+                ..main
+            },
         },
         Strut { station: 920.0, bl: -100.0, down: 2.3, leg: main },
         Strut { station: 920.0, bl: 100.0, down: 2.3, leg: main },
@@ -390,7 +407,15 @@ impl Sr71 {
 
     /// Stores for a fuel load (kg per tank) with both engines at `power`.
     pub fn stores(tanks: &Tanks, power: f64) -> Stores {
-        core::array::from_fn(|i| if i < TANKS { tanks[i] } else { power })
+        core::array::from_fn(|i| {
+            if i < TANKS {
+                tanks[i]
+            } else if i < DEFLECTION {
+                power
+            } else {
+                0.0
+            }
+        })
     }
 
     pub fn inlet_condition(state: InletState, restart: Switch, dt: f64) -> InletCondition {
@@ -484,17 +509,35 @@ impl Sr71 {
         });
 
         // Landing gear: struts in contact only when down and locked.
+        let mut grip_rates = [0.0; 2 * LEGS];
         let (gear, contacts) = match d.gear {
-            GearState::Down => struts().iter().fold((Wrench::ZERO, 0), |(acc, n), st| {
+            GearState::Down => struts().iter().enumerate().fold((Wrench::ZERO, 0), |(acc, n), (k, st)| {
                 let leg = GearLeg { at: here(st.station, st.bl, -st.down), ..st.leg };
                 let touching = leg.compression(env, t, m) > 0.0;
-                (acc.plus(leg.contact(env, t, m, u.yaw.get(), u.brake.get())), n + touching as u32)
+                let z = [s[DEFLECTION + 2 * k], s[DEFLECTION + 2 * k + 1]];
+                let (wrench, rates) = leg.contact(env, t, m, u.yaw.get(), u.brake.get(), z);
+                (grip_rates[2 * k], grip_rates[2 * k + 1]) = (rates[0], rates[1]);
+                (acc.plus(wrench), n + touching as u32)
             }),
-            GearState::Up | GearState::Moving { .. } => (Wrench::ZERO, 0),
+            // Off the ground and stowed, a deflection left from the last contact lets go.
+            GearState::Up | GearState::Moving { .. } => {
+                for (k, rate) in grip_rates.iter_mut().enumerate() {
+                    *rate = -s[DEFLECTION + k] / crate::vehicle::GRIP_TAU;
+                }
+                (Wrench::ZERO, 0)
+            }
         };
 
         let spool: [f64; 2] = core::array::from_fn(|i| (u.power[i].get() - s[TANKS + i]) / SPOOL_TIME);
-        let flow: Stores = core::array::from_fn(|i| if i < TANKS { tank_rates[i] } else { spool[i - TANKS] });
+        let flow: Stores = core::array::from_fn(|i| {
+            if i < TANKS {
+                tank_rates[i]
+            } else if i < DEFLECTION {
+                spool[i - TANKS]
+            } else {
+                grip_rates[i - DEFLECTION]
+            }
+        });
         Evaluation {
             wrench: aero_wrench.plus(chute).plus(propulsion).plus(gear),
             flow,

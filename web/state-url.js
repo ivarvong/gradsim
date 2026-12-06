@@ -23,7 +23,10 @@
 
 export const STATE_VERSION = 1;
 /** `fork::VERSION`: the saved-state layout this module reads the head of. */
-export const CORE_STATE_FORMAT = 2;
+export const CORE_STATE_FORMAT = 3;
+/** Formats whose head this module can read (the head has not changed since 2): an older one is another build's,
+ * found in the core archive or adopted by its motion. */
+export const CORE_STATE_FORMATS = [2, 3];
 export const VIEWS = ["cockpit", "chase", "tower", "eye"];
 /** `session::Kind::ALL`, by code. */
 export const VEHICLES = ["c172", "sr71"];
@@ -77,7 +80,7 @@ export function readHeader(blob) {
   const view = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
   const words = Array.from({ length: HEAD_WORDS }, (_, i) => view.getBigUint64(i * 8, true));
   if (words[0] !== MAGIC_WORD) return fail("bad-state", "The flight state in this link is not a saved state.");
-  if (words[1] !== BigInt(CORE_STATE_FORMAT)) {
+  if (!CORE_STATE_FORMATS.includes(Number(words[1]))) {
     return fail("state-version", `The flight state in this link is saved-state format ${words[1]}; this page reads format ${CORE_STATE_FORMAT}. It was not restored.`);
   }
   const vehicle = VEHICLES[Number(words[2])];

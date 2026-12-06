@@ -3,7 +3,7 @@
 //!
 //! What is differentiated. One tick is the kernel's fourth-order Runge-Kutta step of the force model
 //! (`c172::Stepped`), then the discrete update (`C172::update_with`) and the judge. The derivative is of the first:
-//! the 16 integrated numbers after the tick with respect to the 16 before it, the 9 continuous controls and the 9
+//! the 24 integrated numbers after the tick with respect to the 24 before it, the 9 continuous controls and the 9
 //! model parameters (`c172::Params`). The discrete state (flap deflection, gusts and turbulence, carburettor ice,
 //! oil and EGT, failures, strikes) is advanced on the values and is a constant of the differentiation: nothing
 //! flows through it, in one step or across the steps of a rollout. So a rollout's derivative leaves out, for
@@ -12,13 +12,16 @@
 //! unchanged from the tick it crashed.
 //!
 //! The state vector (`STATE_NAMES`): inertial position (3), inertial velocity (3), the attitude quaternion w, x,
-//! y, z (4), the body rate (3), then the stores: crankshaft speed and the fuel in the left and right tanks.
+//! y, z (4), the body rate (3), then the stores: crankshaft speed, the fuel in the left and right tanks, and the
+//! elastic deflection of each gear contact's tread along and across its wheel (nose, left main, right main, tail
+//! skid: `vehicle::grip`). The deflections are state like any other: a tyre that is holding the aircraft still
+//! holds it by its deflection, and the derivative of where the aircraft is a second later runs through it.
 //! The quaternion's four components are differentiated as free numbers (`Rot::from_wxyz_raw`). The step
 //! normalises the quaternion at the end of the tick, so the rows for the new quaternion are tangent to the unit
 //! sphere. A change of the old quaternion along itself (its length) has no physical meaning: inside the tick a
 //! quaternion that is not of unit length rotates and scales, and the Jacobian's value in that direction is the
 //! derivative of that arithmetic, nothing more. `Jacobian::reduced` gives the derivative in three rotation-vector
-//! components (body axes) instead: 15 by 15, every direction a physical one.
+//! components (body axes) instead: 23 by 23, every direction a physical one.
 //!
 //! The implicit solves are differentiated by the implicit-function theorem at the converged values, not through
 //! their iterations: the manifold pressure (`EngineData::manifold`) and the propeller's induction
@@ -56,16 +59,26 @@
 //! | slipstream (`thrust > 0.0`; `Slipstream::on`: behind the hub, overlap `min`/`max`, `reach.min(r)`) | strip outside the tube | no slipstream terms |
 //! | slipstream momentum (`slipstream`: `max(0)`, `max(0.1)`, `max(0.5)`) | at the bound | of the bound |
 //! | propeller (`evaluate`: `w.abs() < 0.5 && axial.abs() < 0.5`) | at rest in still air | zero |
-//! | propeller induction (`momentum`: `disc.max(0)`, `base.max(0.5)`, `clamp(-0.5, 0.5)` of the swirl, `w.abs() > 1`; `section`: `m.min(0.75)`, `(m - 0.75).max(0)`, `min(1)` of the gates; `tip_loss`: `max(1e-3)`, `clamp(0, 1)`) | at the bound | of the bound; the fixed point's derivative uses the pass's own Jacobian there |
-//! | tyre (`tyre`: `probe.depth <= 0.0`) | wheel off the ground | zero force and derivative |
-//! | tyre load `max(0)`, slip floor `max(SLIP_FLOOR)`, cornering `min(1.5)`, bungee `min(side_cap * load)`, `psi.signum()` | at the bound | of the operand selected; the sign is a constant |
-//! | tyre friction `tanh(along / 0.01)` | smooth but stiff | exact, and very large within a centimetre a second of rest |
+//! | propeller induction (`momentum`: `disc.max(0)`, `base.max(0.5)`, `clamp(-0.5, 0.5)` of the swirl, `w.abs() > 1`; `tip_loss`: `max(1e-3)`, `clamp(0, 1)`) | at the bound | of the bound; the fixed point's derivative uses the pass's own Jacobian there |
+//! | blade section, attached and across the plateau (`propeller::section`: the rounded lift line, the soft-plus of the angle past the stall) | none: one smooth expression from zero lift to `PLATEAU` past the stall | exact; the stall is not a switch |
+//! | blade section, deep stall (`section`: `past <= PLATEAU`; equality takes the plateau) | more than `PLATEAU` past the stall (a stopped or windmilling blade, the root at rest) | Viterna's curves' own; the value is continuous at the join and the slope is not |
+//! | blade section, the angle from the zero-lift line (`size.min(pi - size)`, `size <= pi/2`, `side >= 0.0`) | flow from behind the section; the side of the zero-lift line | of the branch; exactly on the zero-lift line the positive side's, which is the true derivative there (lift is odd and smooth through it) |
+//! | blade section, Mach (`m.min(0.75)`, `(m - 0.75).max(0)`, `m.clamp(0.2, 0.65)` in the maximum lift; the soft-plus's `min(60)`) | at the bound | of the bound: the maximum lift does not change with Mach outside 0.2 to 0.65 |
+//! | tyre (`tyre`: `probe.depth <= 0.0`; `grip`: `load <= 0.0`; no heading in the ground plane) | wheel off the ground | no force; the deflection is released, `dz/dt = -z / GRIP_TAU`, and that is its derivative |
+//! | tyre load `max(0)`, the bungee's `clamp` of the nosewheel's side force | at the bound | of the operand selected |
+//! | tyre, static holding along the wheel (`vehicle::follow`: `min` of the slip and `(cap - abs(z)) / GRIP_TAU`; the force's `clamp(-limit, limit)`) | stuck: the deflection is inside its limit `cap = limit / K` and the spring's force is inside the friction limit | stuck, `dz/dt` is the slip: the tread is a spring, the force's derivative with the deflection is `-K` and with the slip the hysteresis damper. Sliding, `dz/dt = (cap - abs(z)) / GRIP_TAU` and the force is the limit: neither depends on the slip, and the force follows the load and the brake. Equality of the two rates differentiates as stuck (`min` keeps its first operand); equality at the force's limit differentiates as the spring (`clamp` keeps `x` at its bounds) |
+//! | tyre, a deflection of exactly zero (`follow`: `z.value() == 0.0`) | the tread unstrained (every spawn, every adopted motion) | the slip's, inside `cap / GRIP_TAU` on either side (`clamp`); the test is of the value, so a zero that carries derivatives takes this branch as the plain number does |
+//! | tyre, across the wheel (`grip`: the same `follow` with the limit 1.5 units of the side-force curve; `phi.clamp(-1.5, 1.5)`; `reach = length.max(abs(along) GRIP_TAU).max(1e-6)`) | the side force at its ceiling `mu F_z`; rolling faster than a relaxation length in `GRIP_TAU` | of the branch. The cubic's slope is zero at `phi = 1.5`, so the force's derivative is continuous into the ceiling; the rate's is not |
+//! | tyre springs (`Tyre::deflection`: `f >= 2.4 (knee - C_z)`; `Tyre::at`: `dd <= 0.053`, `dd <= 0.068`, `max(0)` of the lateral stiffness and of the relaxation length; `k > 0`, `stiffness > 0`, `limit_across > 0`) | the pieces of TN 4110's empirical fits | of the piece the value is on. `(delta / d)^(1/3)` has an infinite slope at no load; `pow`'s convention gives zero exactly there, and the wheel is then off the ground |
+//! | tyre, rolling direction (`along.abs()` in the relaxation's decay) | the wheel at rest along its heading | zero (`abs` at zero). A corner when the tread is deflected sideways: the one-sided slopes of `dz/dt` with the rolling speed are `-z / reach` and `+z / reach` |
 //! | terrain (`Tile::ground`: bilinear cells, `clamp` at the tile's edge) | cell edges | the cell the point is in; level outside the tile |
 //! | atmosphere (`Standard::layer`, `inverse_temperature_integral`: `x <= top`; 86 km) | layer boundaries | the layer the value is in |
 //! | wind profile (`Wind::at`: `h <= Z0`, `h <= top`, each wind aloft) | segment ends | the segment the height is in |
 //! | shortcuts on exact zeros (`cg != V::ZERO`, `wind == V::ZERO`, `shear != V::ZERO`) | a value that is zero | taken only when the value and every derivative are zero |
 //! | Earth's memo of geodetic fixes | `f64` only | not used by a number carrying derivatives |
 use super::{judge, linear, mass, Command, Discrete, Params, State, Stepped, Stores, C172, FUEL_LEFT, FUEL_RIGHT, STORES};
+// The state vector is the motion's 13 numbers and then the stores as the kernel holds them.
+const _: () = assert!(NX == 13 + STORES);
 use crate::controls::{FlapLever, Inputs};
 use crate::env::{Atmosphere, Env};
 use crate::frames::{v, Ned, Rot, V};
@@ -78,7 +91,7 @@ use simkernel::num::Scalar;
 use simkernel::step::{Forces, RigidBody, StepError};
 
 /// The sizes of the state, control and parameter vectors, and of all three together.
-pub const NX: usize = 16;
+pub const NX: usize = 24;
 pub const NU: usize = 9;
 pub const NP: usize = Params::COUNT;
 pub const N: usize = NX + NU + NP;
@@ -101,6 +114,14 @@ pub const STATE_NAMES: [&str; NX] = [
     "engine_speed",
     "fuel_left",
     "fuel_right",
+    "nose_tyre_along",
+    "nose_tyre_across",
+    "left_tyre_along",
+    "left_tyre_across",
+    "right_tyre_along",
+    "right_tyre_across",
+    "tail_skid_along",
+    "tail_skid_across",
 ];
 /// The control vector's entries: the continuous controls of `Inputs`.
 pub const CONTROL_NAMES: [&str; NU] = Inputs::CONTINUOUS;
@@ -115,7 +136,8 @@ pub fn names() -> (&'static [&'static str], &'static [&'static str], &'static [&
 /// A rigid body's integrated numbers as the state vector.
 pub fn pack<T: Scalar>(b: &RigidBody<[T; STORES], T>) -> [T; NX] {
     let (m, q, s) = (&b.motion, b.motion.att.wxyz(), &b.stores);
-    [m.pos.x, m.pos.y, m.pos.z, m.vel.x, m.vel.y, m.vel.z, q[0], q[1], q[2], q[3], m.omega.x, m.omega.y, m.omega.z, s[0], s[1], s[2]]
+    let head = [m.pos.x, m.pos.y, m.pos.z, m.vel.x, m.vel.y, m.vel.z, q[0], q[1], q[2], q[3], m.omega.x, m.omega.y, m.omega.z];
+    core::array::from_fn(|i| if i < 13 { head[i] } else { s[i - 13] })
 }
 
 /// The motion and stores with this state vector. The quaternion is taken as given, not normalised.
@@ -126,7 +148,7 @@ pub fn unpack<T: Scalar>(x: &[T; NX]) -> (Motion<T>, [T; STORES]) {
         att: Rot::from_wxyz_raw([x[6], x[7], x[8], x[9]]),
         omega: v(x[10], x[11], x[12]),
     };
-    (motion, [x[13], x[14], x[15]])
+    (motion, core::array::from_fn(|i| x[13 + i]))
 }
 
 /// `state` with its integrated numbers replaced by `x` (for differences: the quaternion is not normalised).
@@ -158,7 +180,7 @@ pub struct Jacobian {
     pub dp: [[f64; NP]; NX],
 }
 
-/// A Jacobian with the attitude as a rotation vector in body axes: state 15 (position, velocity, rotation, body
+/// A Jacobian with the attitude as a rotation vector in body axes: state 23 (position, velocity, rotation, body
 /// rate, stores). Rows 6..9 are the rotation of the new attitude, columns 6..9 a rotation of the old one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reduced {
@@ -180,7 +202,7 @@ impl Jacobian {
     /// about the body axes, before (`from`, the attitude the step started at) and after.
     pub fn reduced(&self, from: &State) -> Reduced {
         let (g, h) = (tangent(from.body.motion.att.wxyz()), tangent(self.next.body.motion.att.wxyz()));
-        // Rows: 16 to 15.
+        // Rows: 24 to 23.
         let rows = |row: &dyn Fn(usize) -> Vec<f64>| -> Vec<Vec<f64>> {
             (0..NX - 1)
                 .map(|i| match i {
@@ -324,7 +346,7 @@ pub fn jvp<E: Env + Env<Dual<1>>>(
 }
 
 /// The state after `schedule`'s ticks from `state` and its Jacobian with respect to the state at the start, the
-/// controls and the parameters: all 34 directions carried through every tick at once (`Dual<34>`). The discrete
+/// controls and the parameters: all 42 directions carried through every tick at once (`Dual<42>`). The discrete
 /// state is advanced on the values between ticks.
 pub fn rollout_jacobian<E: Env + Env<Dual<N>>>(
     veh: &C172,
@@ -349,7 +371,7 @@ pub fn rollout_jacobian<E: Env + Env<Dual<N>>>(
     })
 }
 
-/// One step and its whole Jacobian, in one pass of the step on `Dual<34>`.
+/// One step and its whole Jacobian, in one pass of the step on `Dual<42>`.
 pub fn step_jacobian<E: Env + Env<Dual<N>>>(
     veh: &C172,
     env: &E,

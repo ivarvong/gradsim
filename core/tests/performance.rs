@@ -1,7 +1,7 @@
 //! Whole-flight performance at 2400 lb, sea level, against the Cessna 172P handbook figures:
 //! maximum speed 123 kt, climb 700 ft/min, takeoff ground roll 890 ft.
-//! These are predictions. The parameters calibrated elsewhere are stall (wing cl_max) and
-//! glide (fuselage and windmilling-propeller drag); the thrust curve was set before these ran.
+//! These are predictions. The parameters calibrated elsewhere are stall (wing cl_max), the fuselage drag (the
+//! handbook's cruise speed at 66 % power) and the propeller (`tests/propeller.rs`).
 #![allow(clippy::disallowed_methods)] // tests compare, they do not need bit-portability
 mod common;
 use common::*;
@@ -85,8 +85,13 @@ fn calibrated_glide_ratio() {
         ((b.north - a.north).hypot(b.east - a.east) / (a.altitude - b.altitude), b.indicated_airspeed / KT)
     };
     let (best, at) = [60.0, 65.0, 70.0, 75.0].iter().map(|&k| glide(k)).fold((0.0, 0.0), |b, x| if x.0 > b.0 { x } else { b });
-    println!("Best glide: {best:.1}:1 at {at:.0} kt (propeller windmilling)");
-    // The measured blade is narrower than the old estimated planform, so it windmills with less drag and the glide is
-    // flatter than the recalled 9:1. The band brackets the measured-blade result; the fuselage drag is unchanged.
-    assert!((10.4..11.8).contains(&best));
+    // The honest band is the handbook's about 9:1 (recalled; engine dead, propeller windmilling), within 1. This
+    // glide is flown with the engine idling, whose residual thrust flattens it, so it is a declared MISS here; the
+    // engine-out glide is the validation table's row (`c172_validation.rs`, "Glide ratio at 65 KIAS").
+    let miss = (best - 9.0).abs() > 1.0;
+    println!(
+        "VALIDATION | Best glide, throttle closed and engine idling | 9.00 :1 | {best:.2} :1 | 1 :1 | {} | POH sec. 3 (recalled); at {at:.0} kt",
+        if miss { "MISS" } else { "PASS" }
+    );
+    assert!(miss, "the idle glide now passes the 9:1 band: declare it a pass");
 }
