@@ -30,7 +30,7 @@ use self::mass::Loading;
 use self::propeller::Propeller;
 use self::systems::{Instruments, Strike, System, Systems, Touchdown, Trigger, Wheel};
 use self::turbulence::{Gust, Gusts, Turbulence};
-use crate::controls::{Controls, FuelSelector};
+use crate::controls::{Controls, FuelSelector, Inputs};
 use crate::env::{Atmosphere, Env};
 use crate::frames::{v, Body, Inertial, V};
 use crate::num;
@@ -128,10 +128,11 @@ impl Discrete {
     }
 }
 
-/// What the kernel steps with: the pilot's controls and the discrete state held over the step.
+/// What the kernel steps with: the pilot's controls as the forces read them and the discrete state held over the
+/// step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Command {
-    pub controls: Controls,
+    pub inputs: Inputs,
     pub discrete: Discrete,
 }
 
@@ -287,7 +288,14 @@ impl C172 {
     /// The aerodynamic wrench of the airframe alone (lifting strips and fuselage) in a given flow, with the flaps at
     /// `flaps` degrees (left, right), about the centre of mass `cg` (offset from the reference one). The wing's
     /// strips come first, so the tail meets the downwash of the wing's lift.
-    pub fn airframe_wrench_about(&self, flow: &Flow, u: &Controls, flaps: [f64; 2], cg: V<Body>) -> (Wrench, Vec<StripState>, WingState) {
+    pub fn airframe_wrench_about(
+        &self,
+        flow: &Flow,
+        u: impl Into<Inputs>,
+        flaps: [f64; 2],
+        cg: V<Body>,
+    ) -> (Wrench, Vec<StripState>, WingState) {
+        let u = &u.into();
         let sigma_wing = self.strips.iter().find(|s| matches!(s.plane, Plane::Wing { .. })).map_or(0.0, |s| s.sigma(flow));
         let increments = [self.data.flaps.at(flaps[0]), self.data.flaps.at(flaps[1])];
         let mut wing = WingState { lift_coefficient: 0.0, downwash_cl: 0.0, ground_effect: sigma_wing };
@@ -369,7 +377,7 @@ impl C172 {
     }
 
     /// The airframe's aerodynamics about the reference centre of mass, no slipstream.
-    pub fn airframe_wrench(&self, flow: &Flow, u: &Controls, flaps: [f64; 2]) -> (Wrench, Vec<StripState>, WingState) {
+    pub fn airframe_wrench(&self, flow: &Flow, u: impl Into<Inputs>, flaps: [f64; 2]) -> (Wrench, Vec<StripState>, WingState) {
         self.airframe_wrench_about(flow, u, flaps, V::ZERO)
     }
 
@@ -380,7 +388,7 @@ impl C172 {
         t: Time,
         m: &Motion,
         s: &Stores,
-        u: &Controls,
+        u: &Inputs,
         d: &Discrete,
         flow: &Flow,
         env: &E,
@@ -411,7 +419,7 @@ impl C172 {
         t: Time,
         m: &Motion,
         s: &Stores,
-        u: &Controls,
+        u: &Inputs,
         d: &Discrete,
         flow: &Flow,
         env: &E,
@@ -434,7 +442,7 @@ impl C172 {
 
     /// The whole force model at one instant.
     pub fn evaluate<E: Env>(&self, t: Time, m: &Motion, s: &Stores, cmd: &Command, env: &E) -> Evaluation {
-        let u = &cmd.controls;
+        let u = &cmd.inputs;
         let d = &cmd.discrete;
         let (mass, cg) = mass::mass_props(&d.loading, [s[FUEL_LEFT], s[FUEL_RIGHT]]);
         let gust = d.turbulence.map_or(Gust::NONE, |t| t.gust);
@@ -464,12 +472,12 @@ impl C172 {
         for leg in &self.gear {
             let brake = match leg.braking {
                 Braking::None => 0.0,
-                Braking::Toe { side: Side::Left, .. } => u.brake_left.get(),
-                Braking::Toe { side: Side::Right, .. } => u.brake_right.get(),
-                Braking::Brakes(_) => 0.5 * (u.brake_left.get() + u.brake_right.get()),
+                Braking::Toe { side: Side::Left, .. } => u.brake_left,
+                Braking::Toe { side: Side::Right, .. } => u.brake_right,
+                Braking::Brakes(_) => 0.5 * (u.brake_left + u.brake_right),
             };
             let at = GearLeg { at: leg.at - cg, ..*leg };
-            gear = gear.plus(tyre(&at, &friction, env, t, m, u.yaw.get(), brake));
+            gear = gear.plus(tyre(&at, &friction, env, t, m, u.yaw, brake));
             contacts += (at.compression(env, t, m) > 0.0) as u32;
         }
         // Stores: the rotor's torque balance, the tanks feeding the engine.
@@ -521,7 +529,7 @@ impl C172 {
         let (_, feeds) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], 1.0);
         let fuel_in_lines = if feeds { FUEL_IN_LINES } else { (e.fuel_in_lines - dt).max(0.0) };
         // The slow states follow the engine alone: the propeller's blade elements are not needed here.
-        let p = flow.map(|f| self.engine(t, m, s, u, d, &f, env, feeds).0);
+        let p = flow.map(|f| self.engine(t, m, s, &u.into(), d, &f, env, feeds).0);
         let (running, power, egt_target) = p.map_or((false, 0.0, e.egt), |p| (p.running, p.brake_power, p.egt));
         // Ice grows in the icing condition with the heat off and part throttle; heat melts it (rates CHOSEN to give a
         // gradual rpm loss over a few minutes, the documented symptom: PHAK FAA-H-8083-25C ch. 7, carburetor icing).
@@ -719,7 +727,7 @@ pub fn step<E: Env>(veh: &C172, env: &E, s: &State, u: &Controls, dt: Dt) -> Res
         Status::Crashed(_) => return Ok(State { body: RigidBody { tick: s.body.tick.next(), ..s.body }, ..*s }),
         Status::Flying => {}
     }
-    let cmd = Command { controls: *u, discrete: s.discrete };
+    let cmd = Command { inputs: u.into(), discrete: s.discrete };
     let next = simkernel::step::step(&Stepped { vehicle: veh, loading: s.discrete.loading }, env, &s.body, &cmd, dt)
         .map_err(|StepError::Diverged { tick }| SimError::Diverged { tick })?;
     let t = Time::at(s.body.tick, dt, 1.0);

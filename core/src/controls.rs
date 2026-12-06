@@ -159,6 +159,50 @@ fn index<T: PartialEq>(all: &[T], x: T) -> i32 {
     all.iter().position(|y| *y == x).map_or(0, |i| i as i32)
 }
 
+/// The controls as the force model reads them: every axis and lever a real number (axes -1..1, levers 0..1), the
+/// switches as they are. The wire's integers become these at the boundary (`From<&Controls>`: exactly the value
+/// `Axis::get` and `Lever::get` give), so a model can be trimmed and differentiated in controls that are not
+/// multiples of a thousandth. The flap lever and the altimeter setting are not here: the forces read the flaps'
+/// deflection from the vehicle's state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Inputs {
+    pub pitch: f64,
+    pub roll: f64,
+    pub yaw: f64,
+    pub trim: f64,
+    pub throttle: f64,
+    pub brake_left: f64,
+    pub brake_right: f64,
+    pub mixture: f64,
+    pub carb_heat: f64,
+    pub magnetos: Magnetos,
+    pub fuel_selector: FuelSelector,
+}
+
+impl From<&Controls> for Inputs {
+    fn from(u: &Controls) -> Inputs {
+        Inputs {
+            pitch: u.pitch.get(),
+            roll: u.roll.get(),
+            yaw: u.yaw.get(),
+            trim: u.trim.get(),
+            throttle: u.throttle.get(),
+            brake_left: u.brake_left.get(),
+            brake_right: u.brake_right.get(),
+            mixture: u.mixture.get(),
+            carb_heat: u.carb_heat.get(),
+            magnetos: u.magnetos,
+            fuel_selector: u.fuel_selector,
+        }
+    }
+}
+
+impl From<&Inputs> for Inputs {
+    fn from(u: &Inputs) -> Inputs {
+        *u
+    }
+}
+
 /// Sign convention: pitch + is nose up, roll + is right wing down, yaw + is nose right (right pedal).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Controls {

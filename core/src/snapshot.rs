@@ -215,7 +215,7 @@ pub fn observe<E: Env>(
 ) -> Snapshot {
     let t = Time::at(s.tick(), dt, 0.0);
     let m = &s.body.motion;
-    let e = veh.evaluate(t, m, &s.body.stores, &c172::Command { controls: *controls, discrete: s.discrete }, env);
+    let e = veh.evaluate(t, m, &s.body.stores, &c172::Command { inputs: controls.into(), discrete: s.discrete }, env);
     let force = e.wrench.force * (1.0 / e.mass.mass);
     let contacts = e.contacts;
     let held =
