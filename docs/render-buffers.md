@@ -60,7 +60,7 @@ spare.
 | Shared GLSL (`COMMON_GLSL`), in every program that lights a surface | `u_ground`, `u_detail`, `u_sky`, `u_objShadow`, `u_cityHeight`, `u_cloudShadow`, `u_occlusion`; and `u_trans`, `u_sceneDepth` where a pass calls for them |
 | The ground (`GROUND_GLSL` with the photo) | + `u_imgArray`, `u_imgPages` |
 | Airport pavement, the fullest program: 12 | + `u_micro`, `u_paveField`, `u_paint` |
-| Terrain, fine terrain: 12 | + `u_height`, `u_fine`, `u_fineW` |
+| Fine terrain (two programs): 12 | + `u_height`, `u_fine`, `u_fineW` |
 
 A driver drops a sampler the program does not reach, so a pass that never calls `irradiance()` or `terrainShadow()`
 carries few of the shared ones.
@@ -82,7 +82,7 @@ Before adding a sampler:
 2. If it is a pass's own texture, count the pass first: `sim.debug("pipeline", "samplers")` returns the limit, the
    fullest program's samplers and every program over the limit.
 3. A sampler added to `COMMON_GLSL` where `irradiance()` or `terrainShadow()` reaches it lands in every program above,
-   and takes the pavement and terrain programs to 13.
+   and takes the pavement and fine-terrain programs to 13.
 
 The gate fails a program over the limit (`budget_check.py`, the `samplers` count of each view and tier), and
 `test/samplers.test.mjs` fails when the shared GLSL declares more than it does today.

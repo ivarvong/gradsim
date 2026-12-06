@@ -1,47 +1,53 @@
 {
- "about": "Limits on counted work per view and tier (budget_check.py). The Cessna cockpit is a procedural mesh, about 312k triangles on the desktop tier, 26k on the phone tier and 7k on the fallback, shaded in GLSL with no material textures. Triangles are cheap. The phone heap and every draw-call cap are unchanged, and there is no cockpit shadow map. Raised on 2026-12-01, from the measurement that day plus 3% headroom: Cessna cockpit aircraftTriangles on all three tiers, and the desktop tier's vertices and gpuMemoryBytes by the cockpit vertex and index buffers only. The other limits stay the 2026-11-29 recording plus 3% headroom.",
+ "about": "Limits on counted work per view and tier (budget_check.py). The Cessna cockpit is a procedural mesh, about 312k triangles on the desktop tier, 26k on the phone tier and 7k on the fallback, shaded in GLSL with no material textures. Triangles are cheap. The phone heap and every draw-call cap are unchanged, and there is no cockpit shadow map. Raised on 2026-12-01, from the measurement that day plus 3% headroom: Cessna cockpit aircraftTriangles on all three tiers, and the desktop tier's vertices and gpuMemoryBytes by the cockpit vertex and index buffers only. The other limits stay the 2026-11-29 recording plus 3% headroom. Raised on 2026-12-06: the desktop tier's gpuMemoryBytes, to that day's measurement plus 3 % headroom, for the screen-space occlusion's targets (the resolved depth and the occlusion ping-pong: 7.68 MB at 1280 x 800). Added the same day: samplers, the most any one linked program uses; its limit is gfx/gl.js SAMPLER_LIMIT (12), not a recording.",
  "measured": {
   "c172-final-cockpit/low": {
    "drawCalls": 32,
    "vertices": 1837963,
    "gpuMemoryBytes": 139923900,
    "aircraftTriangles": 13462,
-   "aircraftDrawCalls": 4
+   "aircraftDrawCalls": 4,
+   "samplers": 12
   },
   "c172-final-cockpit/medium": {
    "drawCalls": 100,
    "vertices": 6650217,
    "gpuMemoryBytes": 228285060,
    "aircraftTriangles": 32160,
-   "aircraftDrawCalls": 4
+   "aircraftDrawCalls": 4,
+   "samplers": 12
   },
   "c172-final-cockpit/high": {
    "drawCalls": 150,
    "vertices": 19043091,
-   "gpuMemoryBytes": 326311888,
+   "gpuMemoryBytes": 333710569,
    "aircraftTriangles": 318380,
-   "aircraftDrawCalls": 4
+   "aircraftDrawCalls": 4,
+   "samplers": 12
   },
   "sr71-final-chase/low": {
    "drawCalls": 28,
    "vertices": 1877145,
    "gpuMemoryBytes": 137428104,
    "aircraftTriangles": 25168,
-   "aircraftDrawCalls": 1
+   "aircraftDrawCalls": 1,
+   "samplers": 12
   },
   "sr71-final-chase/medium": {
    "drawCalls": 100,
    "vertices": 7251889,
    "gpuMemoryBytes": 225292956,
    "aircraftTriangles": 25168,
-   "aircraftDrawCalls": 1
+   "aircraftDrawCalls": 1,
+   "samplers": 12
   },
   "sr71-final-chase/high": {
    "drawCalls": 157,
    "vertices": 19200439,
-   "gpuMemoryBytes": 314422012,
+   "gpuMemoryBytes": 321757993,
    "aircraftTriangles": 25168,
-   "aircraftDrawCalls": 1
+   "aircraftDrawCalls": 1,
+   "samplers": 12
   }
  },
  "limits": {
@@ -50,48 +56,57 @@
    "vertices": 1879537,
    "gpuMemoryBytes": 143950011,
    "aircraftTriangles": 13866,
-   "aircraftDrawCalls": 5
+   "aircraftDrawCalls": 5,
+   "samplers": 12
   },
   "c172-final-cockpit/medium": {
    "drawCalls": 103,
    "vertices": 6778382,
    "gpuMemoryBytes": 234449956,
    "aircraftTriangles": 33125,
-   "aircraftDrawCalls": 5
+   "aircraftDrawCalls": 5,
+   "samplers": 12
   },
   "c172-final-cockpit/high": {
    "drawCalls": 155,
    "vertices": 19614384,
-   "gpuMemoryBytes": 336101245,
+   "gpuMemoryBytes": 343721887,
    "aircraftTriangles": 327932,
-   "aircraftDrawCalls": 5
+   "aircraftDrawCalls": 5,
+   "samplers": 12
   },
   "sr71-final-chase/low": {
    "drawCalls": 29,
    "vertices": 1933460,
    "gpuMemoryBytes": 141550948,
    "aircraftTriangles": 25924,
-   "aircraftDrawCalls": 2
+   "aircraftDrawCalls": 2,
+   "samplers": 12
   },
   "sr71-final-chase/medium": {
    "drawCalls": 103,
    "vertices": 7469446,
    "gpuMemoryBytes": 232051745,
    "aircraftTriangles": 25924,
-   "aircraftDrawCalls": 2
+   "aircraftDrawCalls": 2,
+   "samplers": 12
   },
   "sr71-final-chase/high": {
    "drawCalls": 162,
    "vertices": 19776453,
-   "gpuMemoryBytes": 323854673,
+   "gpuMemoryBytes": 331410733,
    "aircraftTriangles": 25924,
-   "aircraftDrawCalls": 2
+   "aircraftDrawCalls": 2,
+   "samplers": 12
   }
  },
  "observerPhone": {
   "about": "Manhattanhenge observer URL at an iPhone viewport, enforced by observer_check.py. jsHeapBytes is the peak performance.memory.usedJSHeapSize sampled every 20 ms from navigation until 3 s after sim.observer (--enable-precise-memory-info). airportGpuBytes is sim.inspect('terrain').airportGround.gpuBytes. Before the split the retained heap was about 913 MB and one pavement texture was 719 MB. After it, on this Playwright Chromium: peak 405 MB, 229 MB still in use, gpuBytes 44.1 MB, three 1 m fields, paint atlas 8184 x 538. The limits sit above that peak and below the failure.",
   "path": "/index.html?mode=observe&place=nyc&lat=40.7490&lon=-73.9702&h=12&ref=ground&bearing=299&el=0.8&fov=10&t=2027-07-13T00:20:00Z&rate=0&vis=150",
-  "viewport": [393, 852],
+  "viewport": [
+   393,
+   852
+  ],
   "deviceScaleFactor": 3,
   "jsHeapBytes": 536870912,
   "airportGpuBytes": 67108864
