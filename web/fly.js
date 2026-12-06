@@ -178,9 +178,10 @@ export function deviceOf({ stick = false, locked = false, coarse = false } = {})
  * The briefing: a few plain lines that are enough to fly from this start with the device present.
  * `device`: deviceOf's answer; `start`: "runway", "final", or anything else for a flight that begins in the air somewhere;
  * `vehicle`: "c172"; `assist`: whether the auto-rudder is on; `elevationFt`: the field's; `runway`: its name;
- * `finalKt`: the speed a final start begins at.
+ * `finalKt`: the speed a final start begins at; `flapsDeg`: the flaps it begins with (above zero: it starts trimmed
+ * on the glide path, spawn-trim.js, and the words say so).
  */
-export function briefFor({ device = "keyboard", start = "runway", vehicle = "c172", assist = true, elevationFt = null, runway = "", finalKt = 70 } = {}) {
+export function briefFor({ device = "keyboard", start = "runway", vehicle = "c172", assist = true, elevationFt = null, runway = "", finalKt = 70, flapsDeg = 0 } = {}) {
   const vr = ROTATE_KT[vehicle] ?? ROTATE_KT.c172;
   const field = Number.isFinite(elevationFt) ? `Field elevation ${elevationFt.toFixed(0)} ft. ` : "";
   const feet = assist ? "The rudder is flown for you" : "The rudder is yours";
@@ -193,10 +194,12 @@ export function briefFor({ device = "keyboard", start = "runway", vehicle = "c17
     return [`In flight. ${hands} [ and ]: trim.`, `${pedals} ?: all keys. F: start on the runway instead.`, "The flight waits: Space or Enter starts it."];
   }
   const onFinal = start === "final";
+  const out = `On final for runway ${runway}, a mile out${flapsDeg ? `, trimmed at ${finalKt} kt with flaps ${flapsDeg}` : ` at ${finalKt} kt`}.`;
+  const land = flapsDeg ? "It holds the glide path as it is: keep the wings level and aim at the numbers; over the threshold close the throttle" : "Hold about 65 kt and aim at the numbers; over the threshold close the throttle";
   if (device === "touch") {
     return onFinal
-      ? [`On final for runway ${runway}, a mile out at ${finalKt} kt. Drag anywhere to fly: down pulls. The throttle is on the right edge.`,
-        "Flaps are at the bottom: 10, then 20. Hold about 65 kt and aim at the numbers; over the threshold close the throttle and pull gently.",
+      ? [`${out} Drag anywhere to fly: down pulls. The throttle is on the right edge.`,
+        `${flapsDeg ? "" : "Flaps are at the bottom: 10, then 20. "}${land} and pull gently.`,
         `${feet}. Hold BRAKE to stop. The flight waits until you tap Fly.`]
       : [`${field}Drag anywhere to fly: down pulls. The throttle is on the right edge: push it to the top.`,
         `Pull gently at ${vr} kt and climb at 73 kt. ${feet}; the trim rocker is at the bottom right.`,
@@ -204,8 +207,8 @@ export function briefFor({ device = "keyboard", start = "runway", vehicle = "c17
   }
   if (device === "gamepad") {
     return onFinal
-      ? [`On final for runway ${runway}, a mile out at ${finalKt} kt. The stick flies (back is pull); the triggers or the lever are the power.`,
-        "G: flaps down a notch (d-pad right on a gamepad). Hold about 65 kt and aim at the numbers; over the threshold close the throttle and pull gently.",
+      ? [`${out} The stick flies (back is pull); the triggers or the lever are the power.`,
+        `G: flaps down a notch (d-pad right on a gamepad). ${land} and pull gently.`,
         `${pedals} B or the A button: brakes. ? lists every key; the menu has the controller's bindings.`,
         "The flight waits: Space, Enter or Start begins it."]
       : [`${field}The stick flies (back is pull). Full power: the right trigger or the lever, or hold W.`,
@@ -215,8 +218,8 @@ export function briefFor({ device = "keyboard", start = "runway", vehicle = "c17
   }
   const yoke = device === "mouse" ? "The mouse is the yoke (back is pull, click centres it); the arrows work too." : "Arrows: yoke (down is pull). A tap is a small input.";
   return onFinal
-    ? [`On final for runway ${runway}, a mile out at ${finalKt} kt. ${yoke} W and S: power.`,
-      "G: flaps down a notch (Y: up). Hold about 65 kt and aim at the numbers; over the threshold close the throttle (hold S) and pull gently. B: brakes.",
+    ? [`${out} ${yoke} W and S: power.`,
+      `G: flaps down a notch (Y: up). ${land} (hold S) and pull gently. B: brakes.`,
       `${pedals} [ and ]: trim. ?: all keys. F: back to the runway.`,
       "The flight waits: Space or Enter starts it."]
     : [`${field}Hold W for full power. ${yoke}`,

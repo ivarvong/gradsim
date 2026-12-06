@@ -20,7 +20,7 @@ import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal } from "./camera.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
-import { trimCruise } from "./spawn-trim.js";
+import { trimCruise, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf, ASSIST } from "./pilot.js";
@@ -38,8 +38,10 @@ const KT = 0.514444, FT = 0.3048, DEG = Math.PI / 180;
 // from a handbook; the c172 branch's model holds 62 kt where the old one held 70: flaps are the pilot's to lower).
 const FINAL = { distance: 1852, speed: 70 * KT, throttle: 0.25, trim: 0.2 };
 let PLACES = null;         // { runway, final }: spawn places filled from the world manifest
+let finalPlace = null;     // (metres) => the start on final that far before the threshold
 let where = "runway";      // which of PLACES the next reset uses
 let PLACE = null;          // the place the current flight started from
+let flownFrom = 0;         // the tick at which the pilot's own flying began (after an established start's settle)
 let toScene = null;        // relates the core's anchor frame to the scene frame
 const camera = newCamera();
 // The view: from the pilot's eye or outside (camera.js); the aircraft's controls as last flown, for its control surfaces.
@@ -628,12 +630,24 @@ function useCoreAnchor(place) {
   const g = world.tile.ground(place.lat, place.lon).height;
   toScene = relate(localFrame(place.lat, place.lon, g), renderer.frame);
 }
-function reset() {
+/** Start the flight again from PLACES[where]. `level`: a start on final as it was before it was established (old links). */
+function reset(level = false) {
   if (briefShown && core) closeBrief();
   renderer?.jumped?.();
   if (!core) return;
   PLACE = PLACES[where];
   sr71?.start(where);
+  // "On final" in the Cessna starts established (spawn-trim.js establishFinal): trimmed on the glide path at the approach
+  // speed with approach flaps. Solved once per place, in the air the flight will have (the scenario's), with the core
+  // itself; the flight then starts further out and flies its first seconds, recorded like any others, before a frame.
+  // The solve depends on nothing but the place and the scenario, so a link to such a flight finds the same start.
+  let approach = null;
+  if (!sr71 && PLACE.approach && !level) {
+    if (core.setScenario) core.setScenario(SCENARIOS.find((sc) => sc.id === scenarioId)?.text ?? "");
+    if (PLACE.established?.scenario !== scenarioId) PLACE.established = { ...establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle), scenario: scenarioId };
+    approach = PLACE.established;
+    PLACE = approach.place;
+  }
   // A cruise spawn starts in trim (spawn-trim.js): solved once per place, in calm air, with the core itself.
   if (PLACE.cruise && !PLACE.trimmed) {
     core.setScenario?.("");
@@ -645,21 +659,24 @@ function reset() {
   useCoreAnchor(PLACE);
   epoch = sky.within(new Date());
   recorder = new Recorder(core, PLACE, epoch); replay = null; mode = "live"; acc = 0; forked = false;
+  if (approach) flySettle(core, PLACE, approach.hold, APPROACH, (tick, wire) => recorder.note(tick, wire));
+  flownFrom = approach ? core.get("tick") : 0;
   panelNow = null;            // a new flight: the instruments start from rest
   view.towerEye = null;       // the tower is placed again, beside wherever this flight starts
   setAutopilot(false);
   const airborne = PLACE.spawn?.kind === "airborne";
   // Cruise links hold the trim and throttle the spawn was solved with, instead of the final's nose-up trim and 25 percent.
   const cruise = PLACE.trimmed ?? null;
-  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: airborne ? (cruise ? cruise.trim : FINAL.trim) : 0, throttle: airborne ? (cruise ? cruise.throttle : FINAL.throttle) : 0, brake: 0, brakeLeft: 0, brakeRight: 0 });
+  const set = approach ?? cruise ?? (airborne ? FINAL : { trim: 0, throttle: 0 });
+  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: set.trim, throttle: set.throttle, brake: 0, brakeLeft: 0, brakeRight: 0 });
   // Hands and feet at rest, the parking brake off, nothing flown yet; the auto-rudder says so when it is on.
   yoke = createYoke(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
   assistSay = assistIsOn() ? ++assistSeq : 0;
   paintControls();
   sr71?.reset(input, airborne);
   // A new flight: flaps up, full rich, heat off, both magnetos, both tanks.
-  Object.assign(cab, { flaps: 0, mixture: 1, heat: 0, mags: "both", fuel: "both", startUntil: 0 });
-  if (!sr71) paintCockpit();
+  Object.assign(cab, { flaps: approach ? approach.flaps : 0, mixture: 1, heat: 0, mags: "both", fuel: "both", startUntil: 0 });
+  if (!sr71) { paintCockpit(); syncControls(true); }
   if (!sr71 && scenarioId === "hot") showMsg(`Density altitude ${Math.round(core.get("density_altitude") / FT / 100) * 100} ft`);
   $("where").textContent = airborne ? "Runway" : "Final";
   $("altQnh").textContent = "QNH " + (localSetting() / 100).toFixed(2);
@@ -669,7 +686,7 @@ function reset() {
 function startAt(kind) {
   if (!core || !PLACES?.[kind]) return;
   where = kind; reset(); noteFlight();
-  if (!sr71) say(startHint({ start: kind, device: deviceNow(), runway: startName, finalKt: Math.round(FINAL.speed / KT), flapsDeg: [0, 10, 20, 30][cab.flaps], vehicle: "c172" }));
+  if (!sr71) say(startHint({ start: kind, device: deviceNow(), runway: startName, finalKt: APPROACH.kias, flapsDeg: [0, 10, 20, 30][cab.flaps], vehicle: "c172" }));
 }
 function switchStart() { startAt(where === "runway" ? "final" : "runway"); }
 /**
@@ -726,8 +743,15 @@ function restoreState(saved) {
   if (!saved.ok) return refuse(saved.error);
   const decoded = decodeState(saved.text);
   if (!decoded.ok) return refuse(decoded.error);
-  const st = decoded.state, here = readHeader(core.saveState());
-  const what = headerMismatch(st.words, here.words);
+  const st = decoded.state;
+  let here = readHeader(core.saveState()), what = headerMismatch(st.words, here.words);
+  // A link made before starts on final were established began level at the point itself: start there, as it did, and
+  // its state and its log are that flight's exactly. (Anything else that differs: the established start again.)
+  if (what === "anchor" && !sr71 && PLACES[where]?.approach) {
+    reset(true);
+    here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words);
+    if (what) { reset(); here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words); }
+  }
   if (what === "vehicle") return refuse(mismatchError(what, st.header, here.header).error);
   const w = heldControls(st.blob, core.controls.length), scale = core.schema.control_scale;
   // Exactly, on the build, terrain and start that saved it. Otherwise the state lends its motion to a new flight on
@@ -830,6 +854,8 @@ function startReplay() {
   if (!core || mode === "replay" || recorder.rows.length === 0) return;
   const log = parseLog(sealed());
   replay = new Replay(core, log); mode = "replay"; acc = 0; showMsg("");
+  // An established start's settle is flown again at once, as it was the first time: the replay shows the pilot's flight.
+  if (flownFrom && !forked) replay.advance(flownFrom);
   panelNow = null;
   useCoreAnchor(log.place);
   if (log.epoch) epoch = new Date(log.epoch);
@@ -1242,9 +1268,17 @@ export async function bootFlight(scene, catalog = null) {
     const ground = (lat, lon) => world.tile.ground(lat, lon).height;
     // The published visual glide path; 50 ft and 3 degrees where NASR gives none.
     const tch = (end.threshold_crossing_height_ft ?? 50) * FT, gpa = end.glide_path_angle?.degrees ?? 3;
+    // On final, `metres` before the threshold on the glide path. The Cessna's carries what an established start is solved
+    // from (reset; spawn-trim.js): the same point from `back` metres further out and `up` metres above the glide path.
+    finalPlace = (metres) => {
+      const place = finalApproach(end, other, metres, tch, gpa, FINAL.speed, ground);
+      if (params.get("vehicle") === "sr71") return place;
+      const placeAt = (back, up, speed) => { const p = finalApproach(end, other, metres + back, tch, gpa, speed, ground); return { ...p, spawn: { ...p.spawn, height: p.spawn.height + up } }; };
+      return { ...place, approach: { placeAt, angle: gpa } };
+    };
     PLACES = {
       runway: { lat: end.lat, lon: end.lon, heading: end.true_heading },
-      final: finalApproach(end, other, FINAL.distance, tch, gpa, FINAL.speed, ground),
+      final: finalPlace(FINAL.distance),
     };
     if (params.get("vehicle") === "sr71") {
       // The continental base's coarse physics tile (world/conus/manifest.json physics, bake/conus.py): ground under the
@@ -1323,7 +1357,7 @@ export async function bootFlight(scene, catalog = null) {
       // a keyboard and a fine pointer, touch otherwise; the runway, final, or in the air somewhere.
       const kind = where === "runway" || where === "final" ? where : "air";
       openBrief(kind === "final" ? `Final, runway ${end.id}, ${airport.name}` : kind === "air" ? `In flight near ${airport.name}` : `Runway ${end.id}, ${airport.name}`,
-        briefFor({ device: deviceNow(), start: kind, vehicle: "c172", assist: assistIsOn(), elevationFt: airport.elevation_ft, runway: end.id, finalKt: Math.round(FINAL.speed / KT) }));
+        briefFor({ device: deviceNow(), start: kind, vehicle: "c172", assist: assistIsOn(), elevationFt: airport.elevation_ft, runway: end.id, finalKt: kind === "final" ? APPROACH.kias : Math.round(FINAL.speed / KT), flapsDeg: kind === "final" ? [0, 10, 20, 30][APPROACH.flaps] : 0 }));
       if (sr71) openBrief("SR-71A", [...sr71.welcome.split("\n").filter(Boolean), "? or F1 lists every key. The rudder holds the centreline for you on the ground (\\ turns that off)."]);
     }
     if (stateNote) showMsg(stateNote.text);
@@ -1360,7 +1394,7 @@ export async function bootFlight(scene, catalog = null) {
       /** Start again on the runway ("runway") or on final approach ("final"). */
       start: (kind, metres) => {
         if (!PLACES[kind]) throw new Error("no start " + kind);
-        if (kind === "final") PLACES.final = finalApproach(end, other, metres ?? FINAL.distance, tch, gpa, FINAL.speed, ground);
+        if (kind === "final") PLACES.final = finalPlace(metres ?? FINAL.distance);
         where = kind; reset();
       },
       /** For views and checks: start in level flight anywhere, `agl` metres above the ground, heading in degrees true. */

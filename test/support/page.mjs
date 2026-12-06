@@ -107,12 +107,14 @@ function install(width, height, coarse) {
  * Start the page on `search` (a flight address, e.g. "?mode=flight") and return its debug API (`window.sim`).
  * `coarse`: a touch device (`(pointer: coarse)` matches).
  */
-export async function boot(search = "?mode=flight", { width = 1280, height = 800, coarse = false } = {}) {
+export async function boot(address = "?mode=flight", { width = 1280, height = 800, coarse = false } = {}) {
   install(width, height, coarse);
-  location.search = search; location.href = location.origin + location.pathname + search;
+  // The address may carry a flight's state in its fragment (`#s=...`), as a link to an instant does.
+  const cut = address.indexOf("#"), search = cut < 0 ? address : address.slice(0, cut), hash = cut < 0 ? "" : address.slice(cut);
+  location.search = search; location.hash = hash; location.href = location.origin + location.pathname + address;
   const { catalogFromWorld, parseScene } = await import(new URL("scene.js", WEB).href);
   const regions = await (await fetch("world/regions.json")).json(), world = await (await fetch("world/world.json")).json();
-  const catalog = catalogFromWorld(regions, world.ephemeris), parsed = parseScene(search, catalog, "");
+  const catalog = catalogFromWorld(regions, world.ephemeris), parsed = parseScene(search, catalog, hash);
   if (!parsed.ok) throw new Error("not a scene: " + JSON.stringify(parsed.error));
   const page = await import(new URL("flight-page.js", WEB).href);
   await page.bootFlight(parsed.scene, catalog);
