@@ -196,7 +196,7 @@ void main() {
     float edge = min(min(a_inst.x - u_window.x, u_window.z - a_inst.x), min(a_inst.z - u_window.y, u_window.w - a_inst.z));
     fadeOut *= smoothstep(0.0, 300.0, edge);
   }
-  v_fade = shadow ? (d < u_lod.x - 0.5 * u_lod.y ? 0.0 : fadeOut) : fadeOut;
+  v_fade = shadow ? (u_castPass.y < 0.5 && d < u_lod.x - 0.5 * u_lod.y ? 0.0 : fadeOut) : fadeOut;
   v_fadeIn = fadeIn;
   // The direction the tree is seen from (or lit from), in the form's own unit frame.
   vec3 toward = shadow ? u_lightDir * 1000.0 : eyeT.xyz - C;
@@ -615,7 +615,7 @@ export function createForest(gl, emptyVao) {
       gl.uniform4fv(impProg.uniforms["u_forms[0]"], formUniform);
       gl.uniform4f(impProg.uniforms.u_atlas, atlas.grid, FORMS_PER_ROW, rows, 0);
       gl.uniform4f(impProg.uniforms.u_window, ...window);
-      gl.uniform4f(impProg.uniforms.u_castPass, shadow ? 1 : 0, 0, 0, 0);
+      gl.uniform4f(impProg.uniforms.u_castPass, shadow ? 1 : 0, shadow?.all ? 1 : 0, 0, 0);
       if (shadow) { gl.uniformMatrix4fv(impProg.uniforms.u_lightVP, false, shadow.viewProj); gl.uniform3f(impProg.uniforms.u_lightDir, ...shadow.light); }
       bindTextures();
       gl.bindVertexArray(impVao);

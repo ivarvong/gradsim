@@ -164,6 +164,13 @@ export function castingLight(sunAlt, moonAlt, moonFraction) {
   return { which: null, strength: 0 };
 }
 
+/**
+ * Far cascades are redrawn in turn, one a frame, and kept in between (their casters stand still, and a map drawn for where
+ * the view was is still a true shadow map wherever it reaches). Each is drawn this much larger than its slice needs
+ * (CHOSEN: 8 % and 4 m, at the cost of 8 % of its resolution), and is redrawn at once when the slice has left that margin
+ * or the light has turned more than LIGHT_SLACK (rad; CHOSEN: 0.1 degree, a tenth of a penumbra at 30 m).
+ */
+const STALE_PAD = 1.08, STALE_PAD_M = 4, LIGHT_SLACK = 0.0017;
 const VERTICAL_REACH = 400;     // m towards the light beyond a cascade's sphere for casters (CHOSEN: towers, tall trees)
 
 /**
@@ -177,7 +184,8 @@ export function createShadows(gl) {
   gl.bufferData(gl.UNIFORM_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
   gl.bindBufferBase(gl.UNIFORM_BUFFER, SHADOW_BINDING, ubo);
   let tex = null, fb = null, key = "";
-  const cascades = Array.from({ length: MAX_CASCADES }, (_, index) => ({ index, viewProj: new Float32Array(16), texel: 0, centre: [0, 0, 0], radius: 0, light: [0, 1, 0], far: 0, near: 0 }));
+  const cascades = Array.from({ length: MAX_CASCADES }, (_, index) => ({ index, viewProj: new Float32Array(16), texel: 0, centre: [0, 0, 0], radius: 0, light: [0, 1, 0], far: 0, near: 0, sample: new Float32Array(16), valid: false }));
+  let turn = 0;
   const stats = { cascades: 0, size: 0, bytes: 0, light: null, drawCalls: 0, splits: [] };
   // An empty 1 x 1 map, so programs always have something valid on the unit.
   const blank = gl.createTexture();
@@ -190,7 +198,7 @@ export function createShadows(gl) {
     const want = n + "x" + size;
     if (want === key) return;
     if (tex) { gl.deleteTexture(tex); gl.deleteFramebuffer(fb); tex = fb = null; }
-    key = want;
+    key = want; for (const c of cascades) c.valid = false;
     if (!n) return;
     tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -238,21 +246,31 @@ export function createShadows(gl) {
       gl.activeTexture(gl.TEXTURE0 + UNITS.u_objShadow); gl.bindTexture(gl.TEXTURE_2D, blank); gl.activeTexture(gl.TEXTURE0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.disable(gl.SCISSOR_TEST);
-      gl.depthMask(true); gl.clearDepth(1); gl.viewport(0, 0, n * T.size, T.size); gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.depthMask(true); gl.clearDepth(1);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
       gl.colorMask(false, false, false, false);
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2.0);
+      turn++;
       for (let i = 0; i < n; i++) {
         const s = sliceSphere(sp[i], sp[i + 1], l, r, b, t);
         const C = [0, 1, 2].map((k) => f.eye[k] + f.fwd[k] * s.along + f.right[k] * s.offsetX + f.up[k] * s.offsetY);
         const c = cascades[i];
-        const m = cascadeMatrix(C, s.radius, basis, T.size, VERTICAL_REACH, c.viewProj);
-        c.texel = m.texel; c.centre = C; c.radius = s.radius; c.light = L; c.near = sp[i]; c.far = sp[i + 1];
-        gl.viewport(i * T.size, 0, T.size, T.size);
-        for (const caster of casters) if (caster && caster.drawShadow) stats.drawCalls += caster.drawShadow(f, c) ?? 0;
-        // Sampling matrix: clip -> atlas (u, v, depth).
-        const bias = new Float32Array([0.5 / n, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, (i + 0.5) / n, 0.5, 0.5, 1]);
-        mul4(data, i * 16, bias, c.viewProj);
+        // The first cascade every frame (the aircraft moves in it); the others in turn, or at once when the kept map no
+        // longer holds the slice or its light has turned.
+        const holds = c.valid && Math.hypot(C[0] - c.centre[0], C[1] - c.centre[1], C[2] - c.centre[2]) + s.radius <= c.radius
+          && c.light[0] * L[0] + c.light[1] * L[1] + c.light[2] * L[2] > Math.cos(LIGHT_SLACK);
+        if (i === 0 || !holds || (n > 1 && turn % (n - 1) === i - 1)) {
+          const R = i === 0 ? s.radius : Math.ceil(s.radius * STALE_PAD + STALE_PAD_M);
+          const m = cascadeMatrix(C, R, basis, T.size, VERTICAL_REACH, c.viewProj);
+          c.texel = m.texel; c.centre = C; c.radius = R; c.light = [L[0], L[1], L[2]]; c.near = sp[i]; c.far = sp[i + 1]; c.valid = true;
+          gl.viewport(i * T.size, 0, T.size, T.size);
+          gl.enable(gl.SCISSOR_TEST); gl.scissor(i * T.size, 0, T.size, T.size); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST);
+          for (const caster of casters) if (caster && caster.drawShadow) stats.drawCalls += caster.drawShadow(f, c) ?? 0;
+          // Sampling matrix: clip -> atlas (u, v, depth).
+          const bias = new Float32Array([0.5 / n, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, (i + 0.5) / n, 0.5, 0.5, 1]);
+          mul4(c.sample, 0, bias, c.viewProj);
+        }
+        data.set(c.sample, i * 16);
       }
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.colorMask(true, true, true, true);

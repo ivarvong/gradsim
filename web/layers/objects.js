@@ -573,13 +573,16 @@ export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryS
       if (lod && forest.atlas()) {
         const season = state.season;
         const [cx, , cz] = cascade.centre;
-        if (Math.hypot(cx - f.eye[0], cz - f.eye[2]) < cascade.radius + lod[0] && state.near.count) calls += forest.drawMeshes(state.near.groups, lod, season, cascade.viewProj);
+        // The meshes cast only into a cascade whose slice starts inside their range: a shadow seen from further off than
+        // that falls in a later cascade, at a metre or so a texel, and there the near trees cast as every other tree does.
+        const meshes = cascade.near < lod[0] && state.near.count > 0;
+        if (meshes) calls += forest.drawMeshes(state.near.groups, lod, season, cascade.viewProj);
         const reach = cascade.radius + 40;
         const cells = allCells().filter((c) => {
           const dx = Math.max(c.x0 - cx, 0, cx - (c.x0 + FOREST_CELL)), dz = Math.max(c.z0 - cz, 0, cz - (c.z0 + FOREST_CELL));
           return c.count && Math.hypot(dx, dz) < reach;
         });
-        calls += byBuffer(cells, (buf, cs) => forest.drawImpostors(buf, cs, lod, windowFade(), { viewProj: cascade.viewProj, light: cascade.light }));
+        calls += byBuffer(cells, (buf, cs) => forest.drawImpostors(buf, cs, lod, windowFade(), { viewProj: cascade.viewProj, light: cascade.light, all: !meshes }));
       }
       state.shadowCalls += calls;
       return calls;
