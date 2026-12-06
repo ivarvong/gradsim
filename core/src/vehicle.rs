@@ -408,12 +408,21 @@ pub const GRIP_TAU: f64 = 0.02;
 /// This is the stick-slide switch, and a derivative is of the side the value took (`min`: the slip when the two
 /// are equal, so a tread exactly at its limit differentiates as stuck). Stuck, the rate is the slip and does not
 /// depend on the deflection or the limit; sliding, it is `(cap - |z|) / GRIP_TAU` and does not depend on the slip.
-/// A deflection whose value is exactly zero takes the first branch whatever derivatives it carries (the test is
-/// of the value: the two branches differ in value there, and a number carrying derivatives must follow the plain
-/// one), and its rate is then the slip's derivative inside `cap / GRIP_TAU` and the bound's outside.
+///
+/// A deflection of exactly zero (every spawn, every wheel that has not yet touched) is its own branch, and the
+/// test is of the value: a zero that carries derivatives follows the plain number. Its value is the slip held
+/// inside `cap / GRIP_TAU` either way. As a function of the deflection that is continuous only from the side the
+/// deflection is about to move into (from the other side a slip faster than the bound is followed whole), so the
+/// derivative taken there is that side's: the second branch's expression with the slip's sign for the
+/// deflection's. Where the slip is inside the bound both sides agree.
 fn follow<T: Scalar>(rate: T, z: T, cap: T) -> T {
     if z.value() == 0.0 {
-        return rate.clamp(-cap / GRIP_TAU, cap / GRIP_TAU);
+        let held = rate.clamp(-cap / GRIP_TAU, cap / GRIP_TAU);
+        if T::PLAIN {
+            return held;
+        }
+        let s = if rate.value() < 0.0 { -1.0 } else { 1.0 };
+        return (((rate * s).min((cap - z * s) / GRIP_TAU)) * s).with_value(held.value());
     }
     let s = z.value().signum();
     ((rate * s).min((cap - z.abs()) / GRIP_TAU)) * s
