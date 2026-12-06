@@ -10,11 +10,12 @@
 //!   the 32 m of geoid at Westchester are immaterial); kept bit for bit for them.
 use crate::air::{Day, Standard};
 use crate::env::{Atmosphere, Env, Geodetic, Local, SurfaceProbe};
-use crate::frames::{v, Frame, Inertial, Rot, V};
+use crate::frames::{v, Frame, Inertial, Ned, Rot, V};
 use crate::num::{self, Angle};
 use crate::terrain::Terrain;
 use crate::time::Time;
 use crate::weather::Wind;
+use core::cell::Cell;
 
 /// Earth-centred, Earth-fixed. Private: the rest of the core never sees planet-fixed vectors.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +35,50 @@ pub struct Earth {
     pub air: AirModel,
     /// The steady wind by height above the ground (`weather`). Calm unless a scenario gives one.
     pub wind: Wind,
+    /// The last few answers of the ellipsoid's geometry (`Fixes`). Not state: it never changes an answer.
+    pub fixes: Fixes,
+}
+
+/// Where an inertial position is on the rotating ellipsoid at a time: latitude and longitude (rad), height (m) and
+/// the local north-east-down axes. A function of the time and the position alone (no terrain, no weather).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fix {
+    lat: f64,
+    lon: f64,
+    altitude: f64,
+    ned: Rot<Ned, Inertial>,
+}
+
+const FIXES: usize = 16;
+
+/// A memo of `Fix` by the exact bits of the time and position asked. One force evaluation asks for the same
+/// point several times (the air, the ground under it, the wind, each strut twice), and the tick's end is the next
+/// tick's start; the geodetic iteration and its trigonometry are the cost of every one of those questions. An
+/// answer found here is the answer that would have been computed, bit for bit, so two Earths are equal whatever
+/// their memos hold, and a clone may share or lose the entries freely.
+#[derive(Clone, Debug, Default)]
+pub struct Fixes {
+    keys: [Cell<[u64; 4]>; FIXES],
+    found: [Cell<Option<Fix>>; FIXES],
+    next: Cell<usize>,
+}
+
+impl PartialEq for Fixes {
+    fn eq(&self, _: &Fixes) -> bool {
+        true
+    }
+}
+
+impl Fixes {
+    fn get(&self, key: [u64; 4]) -> Option<Fix> {
+        self.keys.iter().zip(&self.found).find(|(k, _)| k.get() == key).and_then(|(_, f)| f.get())
+    }
+    fn put(&self, key: [u64; 4], fix: Fix) {
+        let i = self.next.get();
+        self.keys[i].set(key);
+        self.found[i].set(Some(fix));
+        self.next.set((i + 1) % FIXES);
+    }
 }
 
 impl Earth {
@@ -51,7 +96,7 @@ impl Earth {
 
     /// An Earth over the given terrain with the standard atmosphere referenced to mean sea level.
     pub fn over(terrain: Terrain) -> Earth {
-        Earth { terrain, air: AirModel::Msl { standard: Box::default(), day: Day::STANDARD }, wind: Wind::Calm }
+        Earth { terrain, air: AirModel::Msl { standard: Box::default(), day: Day::STANDARD }, wind: Wind::Calm, fixes: Fixes::default() }
     }
 
     /// The same planet on another day (the atmosphere referenced to mean sea level).
@@ -96,13 +141,31 @@ impl Earth {
         let angle = Self::SPIN * t.seconds();
         (num::sin(angle), num::cos(angle))
     }
-    fn to_fixed(p: V<Inertial>, t: Time) -> V<Fixed> {
-        let (s, c) = Self::turned(t);
+    /// Between the inertial and the planet-fixed frame, given the sine and cosine of the angle turned.
+    fn to_fixed(p: V<Inertial>, (s, c): (f64, f64)) -> V<Fixed> {
         v(p.x * c + p.y * s, p.y * c - p.x * s, p.z)
     }
-    fn to_inertial(p: V<Fixed>, t: Time) -> V<Inertial> {
-        let (s, c) = Self::turned(t);
+    fn to_inertial(p: V<Fixed>, (s, c): (f64, f64)) -> V<Inertial> {
         v(p.x * c - p.y * s, p.x * s + p.y * c, p.z)
+    }
+
+    /// The point's place on the ellipsoid and its local axes, from the memo when this exact question was asked
+    /// before.
+    fn fix(&self, t: Time, pos: V<Inertial>) -> Fix {
+        let key = [t.seconds().to_bits(), pos.x.to_bits(), pos.y.to_bits(), pos.z.to_bits()];
+        if let Some(fix) = self.fixes.get(key) {
+            return fix;
+        }
+        let turned = Self::turned(t);
+        let (lat, lon, altitude) = Self::geodetic(Self::to_fixed(pos, turned));
+        let (sl, cl) = (num::sin(lat), num::cos(lat));
+        let (so, co) = (num::sin(lon), num::cos(lon));
+        let north = Self::to_inertial(v(-sl * co, -sl * so, cl), turned);
+        let east = Self::to_inertial(v(-so, co, 0.0), turned);
+        let down = Self::to_inertial(v(-cl * co, -cl * so, -sl), turned);
+        let fix = Fix { lat, lon, altitude, ned: Rot::from_axes(north, east, down) };
+        self.fixes.put(key, fix);
+        fix
     }
 
     /// Geodetic latitude, longitude and height of a planet-fixed position.
@@ -133,7 +196,7 @@ impl Env for Earth {
     }
 
     fn atmosphere(&self, t: Time, pos: V<Inertial>) -> Atmosphere {
-        let (lat, lon, h) = Self::geodetic(Self::to_fixed(pos, t));
+        let Fix { lat, lon, altitude: h, .. } = self.fix(t, pos);
         match self.air {
             AirModel::Msl { ref standard, day } => {
                 let geoid = self.terrain.ground(Angle::from_radians(lat).degrees(), Angle::from_radians(lon).degrees()).geoid;
@@ -177,17 +240,12 @@ impl Env for Earth {
     }
 
     fn locate(&self, t: Time, pos: V<Inertial>) -> Local {
-        let (lat, lon, altitude) = Self::geodetic(Self::to_fixed(pos, t));
-        let (sl, cl) = (num::sin(lat), num::cos(lat));
-        let (so, co) = (num::sin(lon), num::cos(lon));
-        let north = Self::to_inertial(v(-sl * co, -sl * so, cl), t);
-        let east = Self::to_inertial(v(-so, co, 0.0), t);
-        let down = Self::to_inertial(v(-cl * co, -cl * so, -sl), t);
+        let Fix { lat, lon, altitude, ned } = self.fix(t, pos);
         Local {
             at: Geodetic::from_angles(Angle::from_radians(lat), Angle::from_radians(lon)),
             altitude,
             geoid: self.terrain.ground(Angle::from_radians(lat).degrees(), Angle::from_radians(lon).degrees()).geoid,
-            ned: Rot::from_axes(north, east, down),
+            ned,
             frame_velocity: Self::spin().cross(pos),
             frame_spin: Self::spin(),
         }
@@ -209,6 +267,6 @@ impl Env for Earth {
         let (sl, cl) = (at.lat().sin(), at.lat().cos());
         let n = Self::A / num::sqrt(1.0 - Self::E2 * sl * sl);
         let fixed = v((n + altitude) * cl * at.lon().cos(), (n + altitude) * cl * at.lon().sin(), (n * (1.0 - Self::E2) + altitude) * sl);
-        Self::to_inertial(fixed, t)
+        Self::to_inertial(fixed, Self::turned(t))
     }
 }
