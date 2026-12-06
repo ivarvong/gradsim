@@ -145,6 +145,16 @@ export async function loadCore(bytes) {
       inbox(blob);
       check(x.sim_state_load());
     },
+    /**
+     * Put the aircraft where a saved state had it, moving as it moved (position, velocity, attitude, rates, and the
+     * tick, since the position is inertial). The state may be another build's or another terrain's; everything else
+     * stays this session's own. For a link whose own core cannot be flown here (core-archive.js). Throws on a refusal.
+     */
+    adoptMotion(blob) {
+      if (!x.sim_state_adopt) throw new Error("this core cannot adopt a state's motion");
+      inbox(blob);
+      check(x.sim_state_adopt());
+    },
     fingerprint() {
       const w = wire();
       return w[field.fingerprint_hi].toString(16).padStart(8, "0") + w[field.fingerprint_lo].toString(16).padStart(8, "0");

@@ -281,6 +281,20 @@ impl Session {
         })
     }
 
+    /// Put the aircraft where a saved state had it, moving as it moved: position, velocity, attitude and body rates.
+    /// The tick comes with them (the position is inertial). Everything else (engine, systems, fuel, weather) stays
+    /// this session's own, so this is a new flight from the old one's kinematics, not a continuation. The state may be from another build, terrain,
+    /// scenario or start; it must be the same vehicle. On error the session is unchanged.
+    pub fn adopt_motion(&mut self, blob: &[u8]) -> Result<(), crate::fork::ForkError> {
+        let words = crate::fork::from_bytes(blob)?;
+        let (tick, motion) = crate::fork::motion_of(self.kind().code() as u64, &words)?;
+        match &mut self.craft {
+            Craft::C172 { state, .. } => (state.body.tick, state.body.motion) = (tick, motion),
+            Craft::Sr71 { state, .. } => (state.body.tick, state.body.motion) = (tick, motion),
+        }
+        Ok(())
+    }
+
     /// Continue from a saved state: this session must fly the same vehicle on the same core build and terrain, and
     /// have been built with the same scenario, anchor and tick rate. On error the session is unchanged.
     pub fn restore(&mut self, blob: &[u8]) -> Result<(), crate::fork::ForkError> {

@@ -164,3 +164,41 @@ fn a_state_from_another_build_terrain_vehicle_or_start_is_refused() {
     gear[word * 8] = 9;
     refused(parked(), &gear, ForkError::Value("discrete state"));
 }
+
+/// A state another build saved cannot be continued, but its motion can be adopted: the aircraft is where it was,
+/// moving as it moved, and the flight goes on from there on this build.
+#[test]
+fn the_motion_of_a_state_from_another_build_can_be_adopted() {
+    let level = || Terrain::Level { elevation: 100.0 };
+    let mut old = c172_session(level());
+    old.set_build(0x1111_2222);
+    for i in 0..50 {
+        old.advance(&c172_law(i), HOLD).unwrap();
+    }
+    let blob = old.save();
+    let kin = |s: &Session| {
+        let n = s.snapshot();
+        format!("{:?}", (n.at, n.altitude, n.agl, n.roll, n.pitch, n.heading, n.true_airspeed, n.vertical_speed, n.ground_speed))
+    };
+
+    let mut new = c172_session(level());
+    new.set_build(0x3333_4444);
+    assert_eq!(new.restore(&blob), Err(ForkError::Build), "another build does not continue the state");
+    let before = kin(&new);
+    new.adopt_motion(&blob).unwrap();
+    assert_ne!(kin(&new), before);
+    assert_eq!(kin(&new), kin(&old), "the kinematics are the saved ones");
+    assert_eq!(new.snapshot().tick, old.snapshot().tick, "at the saved tick: the position is inertial");
+    assert_ne!(new.fingerprint(), old.fingerprint(), "a new flight from there, not the old one continued");
+    for i in 0..50 {
+        new.advance(&c172_law(i), HOLD).unwrap();
+    }
+    assert_eq!(new.snapshot().status, Status::Flying);
+
+    // Not another vehicle's, and not a cut one; a refusal changes nothing.
+    let mut jet = sr71_session(level(), Spawn::airborne(20_000.0, 800.0).unwrap(), 0.7);
+    let held = jet.fingerprint();
+    assert_eq!(jet.adopt_motion(&blob), Err(ForkError::Vehicle));
+    assert!(jet.adopt_motion(&blob[..64]).is_err());
+    assert_eq!(jet.fingerprint(), held);
+}
