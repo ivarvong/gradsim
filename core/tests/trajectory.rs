@@ -9,7 +9,8 @@ use simcore::sim::Status;
 use simcore::snapshot::{Provenance, WIRE};
 use simcore::terrain::Terrain;
 use simcore::trajectory::{
-    self, columns, episode_seed, export, fly, randomize, streams, Dataset, Ended, EpisodeRecord, Policy, Setup, Source,
+    self, columns, columns_with, episode_seed, export, export_with, fly, fly_with, randomize, streams, Dataset, Ended, EpisodeRecord,
+    Feedback, FlyError, Linearization, Options, Policy, Setup, Source,
 };
 use simcore::world::Spawn;
 
@@ -48,6 +49,7 @@ fn the_same_seed_gives_the_same_bytes() {
                 build: "test",
                 file: "t.f64",
                 episodes: &episodes,
+                linearization: None,
             })
         };
         assert_eq!(manifest(&a), manifest(&b));
@@ -277,4 +279,93 @@ fn the_pilots_keep_flying_and_the_random_one_explores() {
         assert_eq!((e.ended, e.status), (Ended::Completed, Status::Flying), "episode {index}");
         assert!(mach.0 > 2.7 && mach.1 < 3.35 && g.1 < 1.5 && roll.2 > 0.2_f64.to_radians());
     }
+}
+
+/// Format 2: a scenario's `trim` starts the episode steady and the manifest says how it went; `--linearize` adds a
+/// linear model to every row whose prediction of the next tick is the next row; a log exports with the same model;
+/// a feedback law with no gain holds the trimmed controls.
+#[test]
+fn a_trimmed_episode_carries_its_linear_model_and_flies_under_feedback() {
+    use simcore::c172::linear;
+    let setup = Setup { scenario: vec!["trim level".to_string()], ..Setup::default_for(Kind::C172) };
+    let step = Options { linearization: Some(Linearization::Step), feedback: None };
+    let e = fly_with(&setup, Policy::Hold, 0, 240, 1, 4, "test", &step).unwrap();
+    let cols = columns_with(Kind::C172, step.linearization);
+    let (n, m) = (linear::N, linear::M);
+    assert_eq!(cols.len(), columns(Kind::C172).len() + 2 * n + n * n + n * m);
+    assert_eq!((e.cols, e.rows()), (cols.len(), 241));
+    for (i, c) in cols.iter().enumerate() {
+        assert!(!c.unit.is_empty() && cols.iter().skip(i + 1).all(|d| d.name != c.name), "{}", c.name);
+    }
+    let at = |name: &str| cols.iter().position(|c| c.name == name).unwrap_or_else(|| panic!("no column {name}"));
+    let (z, f, a) = (at("lin.z.u"), at("lin.f.u"), at("lin.A.u.u"));
+    assert_eq!((f - z, a - f, at("lin.B.u.pitch") - a, cols.len() - at("lin.B.u.pitch")), (n, n, n * n, n * m));
+    // The step model's f is the state one tick on: the next row's point (north and east restart at every row).
+    let rows: Vec<&[f64]> = e.data.chunks(e.cols).collect();
+    let mut worst = 0.0_f64;
+    for pair in rows.windows(2) {
+        assert!(pair[0][z..].iter().all(|x| x.is_finite()));
+        assert_eq!((pair[0][z + linear::NORTH], pair[0][z + linear::EAST]), (0.0, 0.0));
+        for i in (0..n).filter(|i| *i != linear::NORTH && *i != linear::EAST) {
+            worst = worst.max((pair[0][f + i] - pair[1][z + i]).abs() / linear::STEPS[i]);
+        }
+    }
+    println!("FORMAT 2 | step model: lin.f against the next row's lin.z over 240 ticks, worst difference {worst:.2e} of a difference step");
+    assert!(worst < 1e-6, "{worst}");
+    // The trim is in the episode and in the manifest, with the model's description.
+    let trim = e.trim.expect("the scenario asked for a trim").expect("level flight at 50 m/s trims");
+    let record = EpisodeRecord::of(0, Some(0), 0, &setup, &e, None);
+    let manifest = |linearization| {
+        let source = Source::Policy { policy: Policy::Hold, seed: 0, ticks: 240, control_stride: 4, randomized: false };
+        trajectory::manifest(&Dataset {
+            kind: Kind::C172,
+            terrain: setup.terrain_ref(),
+            source,
+            stride: 1,
+            hz: setup.hz,
+            build: "test",
+            file: "t.f64",
+            episodes: core::slice::from_ref(&record),
+            linearization,
+        })
+    };
+    let with = manifest(step.linearization);
+    assert!(with.starts_with("{\"format\":\"gradsim-trajectory-2\""));
+    assert!(with.contains("\"linearization\":{\"kind\":\"step\"") && with.contains("\"trim\":{\"trimmed\":true,\"condition\":"));
+    assert!(with.contains(&format!("\"cols\":{}", cols.len())));
+    assert!(manifest(None).contains("\"linearization\":null"));
+    // Exported from its own log, the rows carry the same model (the provenance column aside).
+    let log = Log::parse(&e.log).unwrap();
+    let (again, verdict) = export_with(&log, &[], 1, "test", &step).unwrap();
+    assert_eq!(verdict, Verdict::Match);
+    let provenance = column(Kind::C172, "obs.provenance");
+    assert!(e.data.iter().zip(&again.data).enumerate().all(|(i, (x, y))| i % e.cols == provenance || x.to_bits() == y.to_bits()));
+    // The rates model has the same columns; its f is dz/dt, near zero in trim but for north and east.
+    let rates = Options { linearization: Some(Linearization::Rates), feedback: None };
+    let r = fly_with(&setup, Policy::Hold, 0, 0, 1, 4, "test", &rates).unwrap();
+    assert_eq!(r.cols, e.cols);
+    let rate = |i: usize| r.data[f + i].abs();
+    let steady = (0..linear::SPEED).filter(|i| *i != linear::NORTH && *i != linear::EAST).map(rate).fold(0.0, f64::max);
+    println!(
+        "FORMAT 2 | rates model at the trimmed start (wire-rounded controls): largest |dz/dt| of the airframe besides north and east {steady:.2e}, crankshaft {:.2e} rad/s2",
+        rate(linear::SPEED)
+    );
+    assert!(steady < 1e-2 && rate(linear::SPEED) < 0.5, "{steady} {}", rate(linear::SPEED));
+    // A feedback law with no gain holds u0: with the trimmed wire's controls it is the hands-off flight.
+    let held = trim.controls.wire();
+    let mut gains = vec![0.0; n * m + n];
+    gains.extend([0usize, 1, 2, 4].map(|slot| held[slot] as f64 / 1000.0));
+    let bytes: Vec<u8> = gains.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let law = Feedback::parse(&bytes).unwrap();
+    assert_eq!(bytes.len(), Feedback::LEN * 8);
+    assert!(Feedback::parse(&bytes[8..]).is_none());
+    let flown = fly_with(&setup, Policy::Feedback, 0, 3600, 12, 4, "test", &Options { linearization: None, feedback: Some(&law) }).unwrap();
+    assert_eq!((flown.ended, Log::parse(&flown.log).unwrap().flight.row_count()), (Ended::Completed, 1));
+    let alt = column(Kind::C172, "obs.altitude_msl");
+    let drift = flown.data.chunks(flown.cols).map(|row| (row[alt] - flown.data[alt]).abs()).fold(0.0, f64::max);
+    println!("FORMAT 2 | feedback with zero gain about the trim: 30 s, altitude within {drift:.2} m, controls {held:?}");
+    assert!(drift < 5.0, "{drift}");
+    // What is refused: the law without its gains, and either addition on the SR-71.
+    assert_eq!(fly_with(&setup, Policy::Feedback, 0, 10, 1, 1, "test", &Options::default()).unwrap_err(), FlyError::Gains);
+    assert_eq!(fly_with(&Setup::default_for(Kind::Sr71), Policy::Hold, 0, 10, 1, 1, "test", &step).unwrap_err(), FlyError::C172Only);
 }

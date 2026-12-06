@@ -91,6 +91,8 @@ pub struct Session {
     scenario: u64,
     /// The core build a saved state must match (`fork::core_build` until the host names its own).
     build: u64,
+    /// How the scenario's `trim` went at the start, if it asked for one (C172).
+    trim: Option<Result<c172::trim::Trimmed, c172::trim::TrimError>>,
 }
 
 impl Session {
@@ -121,8 +123,10 @@ impl Session {
         let vehicle = C172::build().map_err(SessionError::C172Data)?;
         let env = Earth::over(terrain).on_day(scenario.day).with_wind(scenario.wind.clone());
         let anchor = Anchor::on_ground(&env, at, heading);
-        let state = c172::spawn(&vehicle, &env, &anchor, how, scenario);
-        let craft = Craft::C172 { vehicle: Box::new(vehicle), state, controls: Controls::NEUTRAL };
+        let spawned = c172::spawn(&vehicle, &env, &anchor, how, scenario);
+        // An airborne start the scenario trims begins in steady flight, the session holding the controls that keep it.
+        let (state, controls, trim) = c172::trim::at_spawn(&vehicle, &env, spawned, how, scenario, dt);
+        let craft = Craft::C172 { vehicle: Box::new(vehicle), state, controls };
         Ok(Session {
             craft,
             env,
@@ -131,6 +135,7 @@ impl Session {
             provenance,
             scenario: crate::fork::scenario_hash(&scenario.text),
             build: crate::fork::core_build(),
+            trim,
         })
     }
 
@@ -159,7 +164,7 @@ impl Session {
         // Airborne starts trimmed: pitch for the lift, and the trim the session's controls (and snapshot) carry.
         let (state, controls) = sr71::trimmed(&vehicle, &env, &sr71::spawn(&env, &anchor, how, &start.fuel, start.power), &controls);
         let craft = Craft::Sr71 { vehicle: Box::new(vehicle), state, controls };
-        Ok(Session { craft, env, anchor, dt, provenance, scenario: 0, build: crate::fork::core_build() })
+        Ok(Session { craft, env, anchor, dt, provenance, scenario: 0, build: crate::fork::core_build(), trim: None })
     }
 
     pub fn kind(&self) -> Kind {
@@ -238,6 +243,32 @@ impl Session {
             Craft::C172 { state, .. } => Some(state),
             Craft::Sr71 { .. } => None,
         }
+    }
+
+    /// The C172, its world, its state and the controls it holds, for the library's trim and linearisation
+    /// (`c172::trim`, `c172::linear`), when this session flies one.
+    pub fn c172_parts(&self) -> Option<(&C172, &Earth, &c172::State, &Controls)> {
+        match &self.craft {
+            Craft::C172 { vehicle, state, controls } => Some((vehicle, &self.env, state, controls)),
+            Craft::Sr71 { .. } => None,
+        }
+    }
+
+    pub fn dt(&self) -> Dt {
+        self.dt
+    }
+
+    /// The controls the session holds, on the wire, in this vehicle's order.
+    pub fn held(&self) -> Vec<i32> {
+        match &self.craft {
+            Craft::C172 { controls, .. } => controls.wire().to_vec(),
+            Craft::Sr71 { controls, .. } => controls.wire().to_vec(),
+        }
+    }
+
+    /// How the start's trim went, when the scenario asked for one.
+    pub fn trim(&self) -> Option<&Result<c172::trim::Trimmed, c172::trim::TrimError>> {
+        self.trim.as_ref()
     }
 
     pub fn sr71_state(&self) -> Option<&sr71::State> {

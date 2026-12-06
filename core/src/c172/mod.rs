@@ -16,11 +16,13 @@ pub mod aero;
 pub mod airframe;
 pub mod data;
 pub mod engine;
+pub mod linear;
 pub mod mass;
 pub mod observe;
 pub mod propeller;
 pub mod scenario;
 pub mod systems;
+pub mod trim;
 pub mod turbulence;
 
 use self::aero::{Flow, Fuselage, Plane, Side, Slipstream, Strip, StripState, WingState, WingWake};

@@ -21,8 +21,8 @@ def load(directory):
     index maps a column name such as "obs.roll" to its position."""
     directory = Path(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
-    if manifest["format"] != "gradsim-trajectory-1":
-        raise ValueError(f"unknown format {manifest['format']}")
+    if manifest["format"] != "gradsim-trajectory-2":
+        raise ValueError(f"unknown format {manifest['format']} (this reader is for gradsim-trajectory-2)")
     data = manifest["data"]
     path = directory / data["file"]
     if data["rows"] == 0:
@@ -42,9 +42,22 @@ def episode(manifest, rows, i):
 
 
 def group(manifest, rows, name):
-    """The columns of one group: "state", "obs" or "action"."""
+    """The columns of one group: "state", "obs", "action", or "lin" when the rows carry a linear model."""
     cols = [c["index"] for c in manifest["columns"] if c["group"] == name]
     return rows[:, cols[0] : cols[-1] + 1]
+
+
+def linear(manifest, rows):
+    """The linear model of every row, when the dataset has one (`simrun --linearize`): (z, f, A, B) with shapes
+    (n, 13), (n, 13), (n, 13, 13) and (n, 13, 4); `manifest["linearization"]` says what they mean. Rows of a
+    crashed vehicle are NaN."""
+    lin = manifest["linearization"]
+    if lin is None:
+        return None
+    n, m = len(lin["state"]), len(lin["controls"])
+    x = group(manifest, rows, "lin")
+    z, f, a, b = np.split(x, [n, 2 * n, 2 * n + n * n], axis=1)
+    return z, f, a.reshape(-1, n, n), b.reshape(-1, n, m)
 
 
 def main(directory):
@@ -62,7 +75,21 @@ def main(directory):
 
     # Sanity: finite numbers, unit quaternions, ticks on the stride, and each episode's last row carrying the
     # fingerprint the manifest seals (when the episode ended on a sampled tick).
-    assert np.isfinite(rows).all(), "non-finite values"
+    plain = [c["index"] for c in manifest["columns"] if c["group"] != "lin"]
+    assert np.isfinite(rows[:, plain]).all(), "non-finite values"
+    trims = [e["trim"] for e in episodes if e.get("trim")]
+    if trims:
+        ok = [t for t in trims if t["trimmed"]]
+        worst = max((t["wire_residual"]["linear_mps2"] for t in ok), default=float("nan"))
+        print(f"trim: {len(ok)} of {len(trims)} episodes that asked for one start trimmed; worst residual with the wire's controls {worst:.1e} m/s2")
+    model = linear(manifest, rows)
+    if model is not None:
+        z, f, a, b = model
+        good = np.isfinite(a).all(axis=(1, 2))
+        print(f"linearization {manifest['linearization']['kind']}: A {a.shape}, B {b.shape}, {int(good.sum())} of {len(a)} rows have a model")
+        if manifest["linearization"]["kind"] == "rates" and good.any():
+            eig = np.linalg.eigvals(a[good][0])
+            print("  eigenvalues of A at the first row, 1/s: " + ", ".join(f"{v.real:.3f}{v.imag:+.3f}i" for v in sorted(eig, key=lambda v: (-abs(v.imag), v.real))))
     q = rows[:, [ix[f"state.att_{c}"] for c in "wxyz"]]
     print(f"attitude quaternion norm: max |1 - norm| = {np.abs(1 - np.linalg.norm(q, axis=1)).max():.2e}")
     assert (rows[:, ix["tick"]] % manifest["stride"] == 0).all()
