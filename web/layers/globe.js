@@ -100,6 +100,10 @@ void main() {
     float span = i_g.z * 0.03125;
     float puff = u_limb.w * span * span * 0.30;
     float far = smoothstep(20000.0, 80000.0, length(rel));
+    // Only towards the limb, where the view grazes the ground (within about 12 degrees of its tangent): a vertex pushed
+    // out is also nearer in depth, and ground seen from steeply above stood in front of the clouds over it (from
+    // 75,000 ft every cloud within 40 km was hidden behind ground drawn a kilometre or two too high).
+    far *= 1.0 - smoothstep(0.08, 0.2, -dot(normalize(rel), normalize(radial)));
     bent += radial * (puff * far / max(length(radial), 1.0));
   }
   v_bent = bent;
