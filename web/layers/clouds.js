@@ -571,7 +571,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     gl.activeTexture(gl.TEXTURE0);
   };
   /** The layer's kind for the density (DENSITY_GLSL u_kind), from the frame's weather (render.js f.clouds). */
-  const kindOf = (f) => f?.clouds?.kind ?? [0, 2.2, 0.5, 0.6];
+  const kindOf = (f) => f?.clouds?.kind ?? [0, 1.7, 0.5, 0.6];
   // Targets: the march (colour + depth, MRT), and two resolved colours (ping-pong history).
   let size = null, histSize = null, up = 1, cur = null, curDepth = null, marchFb = null, hist = [], histFb = [], ping = 0, histValid = false, frameNo = 0;
   const prevViewProj = new Float32Array(16);

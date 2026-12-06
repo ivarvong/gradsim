@@ -147,11 +147,11 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
           const ax = Math.acos(cs);
           if (ax > ec.sunRadiusRad) sky += coronaLuminance(ax / ec.sunRadiusRad, 0, ec.seed, ec.meanL);
         }
-        // Above a cloud layer the view down holds its sunlit tops (albedo 0.7 against the land's): over the fraction of
+        // Above a cloud layer the view down holds its sunlit tops, which are to stay white (so the meter is told 0.3 of the light, not the 0.7 they return: a meter that read them in full would draw them mid-grey): over the fraction of
         // the direction's path through the layer that is cloud, the meter reads them, and the exposure closes for them.
         if (deck && d[1] < 0 && deck.coverage > 0) {
           const pc = 1 - Math.pow(1 - Math.min(deck.coverage, 0.999), Math.min(1 / Math.max(-d[1], 0.05), 8));
-          sky = sky * (1 - pc) + pc * (0.7 * L.horizontal / Math.PI + (hKm > 3 ? skyLum(d, L.sunDir, hKm, L.sunTOA) : 0));
+          sky = sky * (1 - pc) + pc * (0.3 * L.horizontal / Math.PI + (hKm > 3 ? skyLum(d, L.sunDir, hKm, L.sunTOA) : 0));
         }
         sum += Math.log(Math.max(sky, 1e-6));
       }

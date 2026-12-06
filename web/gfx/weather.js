@@ -21,7 +21,7 @@
  * `extinction` per metre at full density. CHOSEN inside the ranges above, by eye against photographs of each genus.
  */
 export const KINDS = {
-  cu: { name: "cumulus", shape: [0, 2.2, 0.5, 0.6], extinction: 0.1 },
+  cu: { name: "cumulus", shape: [0, 1.7, 0.5, 0.6], extinction: 0.1 },
   sc: { name: "stratocumulus", shape: [0.55, 1.3, 0.55, 0.4], extinction: 0.045 },
   st: { name: "stratus", shape: [1, 1.0, 0.35, 0.5], extinction: 0.03 },
 };
@@ -37,7 +37,7 @@ const layer = (kind, coverage, base, top) => ({ kind, coverage, base, top });
  */
 export const PRESETS = {
   clear: sky(layer("cu", 0, 1830, 2500)),
-  fair: sky(layer("cu", 0.3, 1830, 2500)),
+  fair: sky(layer("cu", 0.22, 1830, 2500)),
   few: sky(layer("cu", 0.14, 1500, 2100)),
   sct: sky(layer("cu", 0.4, 1400, 2200)),
   bkn: sky(layer("sc", 0.72, 1200, 2000)),
