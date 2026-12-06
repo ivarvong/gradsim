@@ -254,7 +254,9 @@ pub fn airframe() -> Airframe {
     let tip_z = WING_AT.1 - WING_SPAN / 2.0 * Angle::from_degrees(1.73).tan();
     Airframe {
         strips: wing().into_iter().chain(tailplane()).chain(fin()).collect(),
-        fuselage: Fuselage { drag_area: v(0.31, 1.0, 1.0), munk_volume: 2.3 },
+        // Drag area along x: CALIBRATED to the handbook's cruise speed at 66 % power, 8,000 ft (112 KTAS at 2,500 rpm,
+        // C172P POH fig. 5-8 in NTSB docket item 40478291; `tests/c172_power.rs`). It was 0.31, set to a recalled glide.
+        fuselage: Fuselage { drag_area: v(0.37, 1.0, 1.0), munk_volume: 2.3 },
         gear: gear(),
         structure: vec![
             (Part::Nose, v(2.0, 0.0, 0.55)),
