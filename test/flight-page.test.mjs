@@ -202,6 +202,7 @@ test("with the keys there is no brake button, flap selector or lever on the scre
   const told = () => sim.annunciationsShown().map((a) => a.text);
   assert.equal(sim.hands(), "keys", "no coarse pointer and the keys in use");
   assert.equal($("thumbs").style.display, "none");
+  assert.equal($("trims").style.display, "none", "nor a trim rocker: the trim's mark is on the indicator");
   drawn.length = 0;
   press("KeyG"); press("KeyG"); frames(1);
   assert.deepEqual(told().filter((t) => t.startsWith("FLAPS")), ["FLAPS 20"], "two notches say one thing");
@@ -214,6 +215,7 @@ test("with the keys there is no brake button, flap selector or lever on the scre
   windowEvent("pointerdown", { pointerType: "touch" }); frames(1);
   assert.equal(sim.hands(), "touch");
   assert.equal($("thumbs").style.display, "flex");
+  assert.equal($("trims").style.display, "flex");
   const l = sim.layout();
   assert.equal($("thumbs").style.left, l.thumbs.x + "px");
   drawn.length = 0;

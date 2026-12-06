@@ -351,11 +351,13 @@ async def main():
         paint = await page.evaluate(PAINT, [paint_on, photo_only, bare])
         papi_close = json.loads(await page.evaluate("JSON.stringify(sim.inspect('lights'))"))
         await capture("final-close-night.png", hours=night_h)
-        await page.evaluate("sim.start('final')")
+        # A start on final is established (spawn-trim.js): the flight opens at tick 1440, after its settle, so every
+        # wait below counts from the tick the start leaves (they counted from zero).
+        approach_t0 = await page.evaluate("sim.start('final'); sim.core.get('tick')")
         # Fly the approach for 9 s of simulated time on the page's approach power and trim, then look again. Counted in
         # ticks, not wall-clock seconds: on a loaded machine 9 s of wall clock flew as little as 3 s, and this flight's
         # end is where the world's layers are checked from (surroundings), so the view was the machine's load's.
-        await page.wait_for_function("sim.core.get('tick') >= 9 * sim.core.schema.tick_hz", timeout=120000)
+        await page.wait_for_function(f"sim.core.get('tick') >= {approach_t0} + 9 * sim.core.schema.tick_hz", timeout=120000)
         approach = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
         await capture("final-later.png", hours=day_h)
         papi_later = json.loads(await page.evaluate("JSON.stringify(sim.inspect('lights'))"))
@@ -380,11 +382,11 @@ async def main():
         await page.set_viewport_size({"width": 1280, "height": 800})
         await page.wait_for_timeout(500)
         # The autopilot is a Tape program run in the page by Tape's own host. Engage it on final and let it fly.
-        await page.evaluate("sim.start('final'); sim.scene(false)")
-        await page.wait_for_function("sim.core.get('tick') > 240", timeout=60000)
+        ap_t0 = await page.evaluate("sim.start('final'); sim.scene(false); sim.core.get('tick')")
+        await page.wait_for_function(f"sim.core.get('tick') > {ap_t0 + 240}", timeout=60000)
         before = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
         await page.evaluate("sim.autopilot()")
-        await page.wait_for_function("sim.core.get('tick') > 240 + 120 * 12", timeout=120000)
+        await page.wait_for_function(f"sim.core.get('tick') > {ap_t0 + 240 + 120 * 12}", timeout=120000)
         tape = json.loads(await page.evaluate("JSON.stringify(sim.ap())"))
         after = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
         await capture("autopilot.png")
@@ -407,7 +409,7 @@ async def main():
     print(f"PAPI 16 from 400 m out on the path: {papi_close['papi']['16']}")
     print(f"PAPI 16 in the rendered frame, one mile out (levels over the ground round each unit; cd towards the eye): day {frame_day}; night {frame_night}")
     print(f"brightness steps by day {papi_day['steps']}, at night {papi_night['steps']}")
-    print(f"after {approach['tick'] / 120:.0f} s on final: {approach['indicated_airspeed'] / 0.514444:.0f} kt, {approach['vertical_speed'] / 0.3048 * 60:.0f} ft/min, "
+    print(f"after {(approach['tick'] - approach_t0) / 120:.0f} s on final: {approach['indicated_airspeed'] / 0.514444:.0f} kt, {approach['vertical_speed'] / 0.3048 * 60:.0f} ft/min, "
           f"{approach['agl'] / 0.3048:.0f} ft above ground; PAPI 16 {papi_later['papi']['16']}")
     print("in-page replay of the approach:", approach_verdict.splitlines()[0])
     w = world["water"]
@@ -443,6 +445,10 @@ async def main():
     assert cockpit["drawn"] and cockpit["view"] == "cockpit" and cockpit["thresholdY"] > cockpit["sillY"] + 0.02, cockpit
     assert shadows["light"] == "sun" and shadows["cascades"] >= 2 and shadows["drawCalls"] > 0, shadows
     assert tape["loaded"] and tape["on"] and tape["calls"] > 100, tape
+    # The autopilot now takes an established approach (65 KIAS, flaps 20, trimmed) and not a level 70 kt start. The
+    # limit is kept; the measured value is printed. In the node page (test/support/page.mjs) the same 12 s end
+    # 1.3 deg off the target with 0.1 deg of bank.
+    print(f"autopilot after 12 s: {ap_off:.2f} deg off its heading target (limit 4.0), bank {math.degrees(after['roll']):+.2f} deg (limit 5)")
     # 4 deg: the Tape law has no integral term, and the Cessna's propeller effects and rigging (README, "The Cessna
     # 172P") leave it about 3 deg off its target in steady flight (2 deg was the limit with the old thrust-only model).
     assert ap_off < 4.0 and abs(math.degrees(after["roll"])) < 5, (ap_off, after["roll"])
