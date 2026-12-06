@@ -275,6 +275,43 @@ export function hudItems(layout, W, H) {
   return { items, rpmCaption };
 }
 
+// ---- Whose hands: a finger's controls on the screen, or none -----------------------------------------------------------
+
+/**
+ * What the pilot flies with decides whether the screen carries controls for a finger: "touch" (the brake button, the
+ * flap selector and the throttle lever are shown) or "keys" (a keyboard or a controller has them: they are hidden,
+ * and their state is told by the indicator, a caption and a passing annunciation). Before any input, the device's
+ * pointer decides: a coarse one is a finger.
+ */
+export const handsDefault = (coarse) => (coarse ? "touch" : "keys");
+/** The hands after an input of `kind`: "touch" (a finger or a pen), "key", "pad", or "mouse" (which changes nothing). */
+export const handsAfter = (hands, kind) => (kind === "touch" ? "touch" : kind === "key" || kind === "pad" ? "keys" : hands);
+
+/**
+ * The brake and the flap selector for a finger. In the landscape cockpit view (panel.js "panel3d") the layout's own
+ * column at the left edge stands on the tachometer's side of the panel: there they go to the bottom right instead,
+ * left of the throttle lever and the trim rocker: the brake beside a two-by-two flap selector, 88 pt tall, so the
+ * block is under the glareshield and not in the view. It must also be right of the six instruments
+ * (aircraft/panel-layout.js: centred on the eye, their outer edge 0.137 m to the side). How far that is on the screen
+ * depends on the eye's distance from the panel, which this module does not know: CHOSEN, the block starts no nearer
+ * the middle than 0.27 of the focal length (the page's F, 0.46 of the diagonal), which is that edge seen from 0.5 m.
+ * On a screen too narrow for that the brake goes over the selector instead (narrower, 144 pt tall). Every other
+ * layout's row under the left thumb is kept. CHOSEN sizes: 48 pt cells, 44 pt rows.
+ */
+export function touchControls(layout, W, H) {
+  if (layout.kind !== "panel3d") return { brake: layout.brake, flaps: layout.flaps, thumbs: layout.thumbs };
+  const cell = 48, right = layout.trim.x - 18 - 4, bottom = layout.trim.y + layout.trim.h, clear = W / 2 + TOUCH_CLEAR * 0.46 * Math.hypot(W, H);
+  if (right - (3 * cell + 4) >= clear) {
+    const flaps = { x: right - 2 * cell, y: bottom - 88, w: 2 * cell, h: 88, grid: true };
+    const brake = { x: flaps.x - 4 - cell, y: flaps.y, w: cell, h: 88 };
+    return { brake, flaps, thumbs: { x: brake.x, y: brake.y, w: right - brake.x, h: 88, direction: "row" } };
+  }
+  const flaps = { x: right - 2 * cell, y: bottom - 88, w: 2 * cell, h: 88, grid: true };
+  const brake = { x: flaps.x, y: flaps.y - 4 - 52, w: 2 * cell, h: 52 };
+  return { brake, flaps, thumbs: { x: brake.x, y: brake.y, w: 2 * cell, h: bottom - brake.y, direction: "column" } };
+}
+export const TOUCH_CLEAR = 0.27;
+
 /**
  * Where the one annunciation goes: on the mode line's row at the top (panel.js `fma`), to the right of whatever
  * mode pills are showing (`pillsRight`: the right edge of the last, or nothing), centred on the screen when there
@@ -291,11 +328,15 @@ export function annunciationSlot(layout, W, pillsRight = null) {
  * moved by `bankRect`), by name, for the test that none of them is in `keepOut`. `portrait` captions are two short
  * lines; a landscape caption is one.
  */
-export function hudRects(layout, W, H) {
-  const out = { ...hudItems(layout, W, H).items, quick: layout.quick, topright: layout.topright, thumbs: layout.thumbs, trim: layout.trim, lever: layout.lever,
-    trimScale: { x: layout.trim.x - 18, y: layout.trim.y, w: 14, h: layout.trim.h }, indicator: indicatorBox(indicatorRect(layout, W, H)),
+export function hudRects(layout, W, H, hands = "touch") {
+  // The caption's lines (16 pt each): the height and the clock (two lines upright), the engine speed where the strip
+  // gave way to it, and the throttle's percent when no lever is drawn.
+  const cleared = hudItems(layout, W, H), lines = (H > W ? 2 : 1) + (cleared.rpmCaption ? 1 : 0) + (hands === "keys" ? 1 : 0);
+  const out = { ...cleared.items, quick: layout.quick, topright: layout.topright, trim: layout.trim,
+    trimScale: { x: layout.trim.x - 18, y: layout.trim.y, w: 14, h: layout.trim.h }, indicator: indicatorBox(indicatorRect(layout, W, H, hands)),
     modeRow: { x: layout.fma.x, y: layout.fma.y - 1, w: layout.topright.x + layout.topright.w - layout.fma.x, h: 26 },
-    caption: { x: layout.status.x - 2, y: layout.status.y - 8, w: H > W ? 100 : 180, h: 32 } };
+    caption: { x: layout.status.x - 2, y: layout.status.y - 8, w: H > W ? 100 : 180, h: 16 * lines } };
+  if (hands === "touch") { const t = touchControls(layout, W, H); out.brake = t.brake; out.flaps = t.flaps; out.lever = layout.lever; }
   return out;
 }
 
@@ -307,12 +348,15 @@ export function hudRects(layout, W, H) {
  *   portrait cockpit view   at the right edge just above the glareshield, the words above it
  *   any landscape layout    at the bottom, left of the trim rocker's own scale, the words to its left
  *   any other portrait      left of the throttle lever, above the engine strip, the words to its left
+ * With a finger's controls on the screen (`hands` "touch") in the landscape cockpit view, they have the bottom right
+ * (touchControls) and the indicator the bottom left corner, the words above it.
  * Never on the region kept clear for the runway on final, nor on a control or an instrument (test/fly.test.mjs).
  */
-export function indicatorRect(layout, W, H) {
+export function indicatorRect(layout, W, H, hands = "keys") {
   const size = Math.min(W, H) < 500 ? 44 : 56;
   // Under the square: a gap of 4 and the rudder's bar of 6.
   const under = 10;
+  if (layout.kind === "panel3d" && hands === "touch") return { x: layout.quick.x + 2 + 74 - size, y: layout.trim.y + layout.trim.h - under - size, size, words: "above" };
   if (layout.kind === "cockpit") return { x: layout.lever.x + layout.lever.w - size, y: layout.lever.y - 10 - 8 - under - size, size, words: "above" };
   if (W > H) return { x: layout.trim.x - 14 - 4 - 8 - size, y: layout.trim.y + layout.trim.h - under - size, size, words: "left" };
   return { x: layout.lever.x - 8 - size, y: layout.brake.y - 8 - 52 - 4 - under - size, size, words: "left" };
@@ -322,7 +366,8 @@ const WORD_W = 74, WORD_H = 13, SCALE_W = 12;
 
 /** Everything `drawControls` may paint for `r`: the square, the trim's scale, the rudder's bar and the words. */
 export function indicatorBox(r) {
-  const left = r.x - SCALE_W - (r.words === "left" ? WORD_W + 4 : 0), top = r.y - (r.words === "above" ? 2 * WORD_H + 4 : 0) - 1;
+  // Words above the square are right-aligned to its right edge and may be wider than it.
+  const left = r.words === "left" ? r.x - SCALE_W - WORD_W - 4 : Math.min(r.x - SCALE_W, r.x + r.size - WORD_W), top = r.y - (r.words === "above" ? 2 * WORD_H + 4 : 0) - 1;
   return { x: left - 1, y: top, w: r.x + r.size + 2 - left, h: r.y + r.size + 10 + 2 - top };
 }
 

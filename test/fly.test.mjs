@@ -7,7 +7,7 @@ import { loadWorld, runwayEnd } from "../web/world.js";
 import { layoutPanel, overlaps } from "../web/panel.js";
 import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf } from "../web/pilot.js";
 import { shape, ROTATE_KT, qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, RUNWAY_RANGE, assistDefault, assistWanted,
-  SETTING_KEYS, loadChoice, saveChoice, MOUSE, dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, indicatorBox, drawControls, keepOut, bankRect, annunciationSlot, hudRects, hudItems } from "../web/fly.js";
+  SETTING_KEYS, loadChoice, saveChoice, MOUSE, dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, indicatorBox, drawControls, keepOut, bankRect, annunciationSlot, hudRects, hudItems, handsDefault, handsAfter, touchControls, TOUCH_CLEAR } from "../web/fly.js";
 
 const at = (p) => new URL(p, import.meta.url);
 const bytes = async (path) => { const b = readFileSync(path); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -173,9 +173,10 @@ test("nothing of the HUD is over the middle of the view: desktop, a phone uprigh
     const s = SCREENS[name], sill = s.height * 0.45 + Math.hypot(s.width, s.height) * 0.46 / 6;
     // The outside views (eye, chase, tower) with the flight display and with the instruments off; the cockpit views.
     const views = [[layoutPanel(s), null], [layoutPanel({ ...s, instruments: false }), null], [layoutPanel({ ...s, sill }), sill], [layoutPanel({ ...s, sill, panel3d: s.width > s.height }), sill]];
-    for (const [l, cut] of views) {
-      const keep = keepOut(s.width, s.height, cut), rects = hudRects(l, s.width, s.height);
-      assert.ok(Object.keys(rects).length >= 9);
+    for (const [l, cut] of views) for (const hands of ["touch", "keys"]) {
+      const keep = keepOut(s.width, s.height, cut), rects = hudRects(l, s.width, s.height, hands);
+      assert.ok(Object.keys(rects).length >= 6);
+      assert.equal("lever" in rects && "brake" in rects && "flaps" in rects, hands === "touch", "a finger's controls are on the screen for a finger only");
       for (const [id, r] of Object.entries(rects)) assert.ok(!overlaps(r, keep), `${name}, ${l.kind}: ${id} is over the middle of the view ${JSON.stringify(r)}`);
       // The annunciation (and the stall warning in its place): on the mode row, with and without mode pills before it.
       for (const pills of [null, l.fma.x + 150, l.fma.x + 240]) {
@@ -198,6 +199,37 @@ test("nothing of the HUD is over the middle of the view: desktop, a phone uprigh
   assert.equal(hudItems(side, 852, 393).rpmCaption, true);
   const dials = layoutPanel({ ...SCREENS.portrait, sill: 500 });
   assert.equal(hudItems(dials, 393, 852).items, dials.items, "a cockpit layout's dials are the panel's and stay");
+});
+
+test("whose hands: a finger keeps its controls, a key or a controller's button takes them off the screen", () => {
+  assert.equal(handsDefault(true), "touch");
+  assert.equal(handsDefault(false), "keys");
+  assert.equal(handsAfter("touch", "key"), "keys");
+  assert.equal(handsAfter("touch", "pad"), "keys");
+  assert.equal(handsAfter("keys", "touch"), "touch");
+  assert.equal(handsAfter("keys", "mouse"), "keys", "a mouse is neither");
+  assert.equal(handsAfter("touch", "mouse"), "touch");
+});
+
+test("a finger's brake and flaps in the landscape cockpit view: bottom right, off the six instruments, clear of everything else", () => {
+  for (const name of ["landscape", "shortLandscape", "desktop", "laptop"]) {
+    const s = SCREENS[name], W = s.width, H = s.height, F = Math.hypot(W, H) * 0.46, sill = H * 0.45 + F / 6;
+    const l = layoutPanel({ ...s, sill, panel3d: true }), t = touchControls(l, W, H);
+    assert.equal(l.kind, "panel3d");
+    assert.ok(t.flaps.grid && t.flaps.h === 88 && t.flaps.w >= 2 * 44 && t.brake.w >= 44 && t.brake.h >= 44, `${name}: every target at least 44 pt`);
+    assert.ok(!overlaps(t.brake, t.flaps) && overlaps(t.thumbs, t.brake) && overlaps(t.thumbs, t.flaps));
+    assert.ok(t.thumbs.x - W / 2 >= TOUCH_CLEAR * F, `${name}: right of the six instruments (${(t.thumbs.x - W / 2).toFixed(0)} pt from the middle)`);
+    assert.ok(t.thumbs.y + t.thumbs.h <= H - s.inset.bottom && t.thumbs.x + t.thumbs.w <= l.lever.x, `${name}: on the screen, left of the lever`);
+    assert.ok(t.thumbs.y >= sill - 8, `${name}: under the glareshield (top ${t.thumbs.y}, sill ${sill.toFixed(0)})`);
+    const box = indicatorBox(indicatorRect(l, W, H, "touch"));
+    assert.ok(box.x >= s.inset.left && box.y + box.h <= H - s.inset.bottom, `${name}: the indicator is on the screen`);
+    for (const [id, r] of Object.entries({ lever: l.lever, trim: l.trim, trimScale: { x: l.trim.x - 18, y: l.trim.y, w: 14, h: l.trim.h }, quick: l.quick, topright: l.topright, indicator: box }))
+      assert.ok(!overlaps(t.thumbs, r), `${name}: the brake and flaps cover ${id}`);
+    assert.ok(box.x + box.w < W / 2 - TOUCH_CLEAR * F, `${name}: the indicator is left of the six instruments and the tachometer`);
+  }
+  // Every other layout keeps the row under the left thumb.
+  const p = layoutPanel(SCREENS.portrait);
+  assert.deepEqual(touchControls(p, 393, 852), { brake: p.brake, flaps: p.flaps, thumbs: p.thumbs });
 });
 
 test("the indicator draws the yoke, the rudder and the trim inside its box", () => {

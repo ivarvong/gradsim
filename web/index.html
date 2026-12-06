@@ -52,6 +52,9 @@
   .seg button + button { border-left: 1px solid var(--hair); }
   .seg.vertical button + button { border-left: 0; border-top: 1px solid var(--hair); }
   #flaps.vertical .cap { top: -14px; }
+  /* Two by two, beside the throttle in the landscape cockpit view (fly.js touchControls). */
+  #flaps.grid { flex-wrap: wrap; }
+  #flaps.grid button { flex: 1 1 40%; border: 0; box-shadow: 0 0 0 .5px var(--hair); }
   .seg button.on { background: var(--cyan); color: #071018; }
   #flaps { position: relative; }
   #flaps .cap { position: absolute; left: 8px; top: -14px; }

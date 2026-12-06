@@ -198,6 +198,33 @@ test("flaps, brakes and the parking brake, and what the screen says of them", { 
   assert.equal(controls().parkingBrake, false, "pressing the brake lets the parking brake off");
 });
 
+test("with the keys there is no brake button, flap selector or lever on the screen: a change is said once; a finger brings them back", { skip }, () => {
+  const told = () => sim.annunciationsShown().map((a) => a.text);
+  assert.equal(sim.hands(), "keys", "no coarse pointer and the keys in use");
+  assert.equal($("thumbs").style.display, "none");
+  drawn.length = 0;
+  press("KeyG"); press("KeyG"); frames(1);
+  assert.deepEqual(told().filter((t) => t.startsWith("FLAPS")), ["FLAPS 20"], "two notches say one thing");
+  assert.ok(drawn.some((t) => /^THR \d+ %$/.test(t)), "the throttle is a number at the edge");
+  press("KeyY"); press("KeyY"); frames(1);
+  assert.ok(told().includes("FLAPS UP"));
+  press("KeyB", { shiftKey: true }); frames(1); press("KeyB", { shiftKey: true }); frames(1);
+  assert.ok(told().includes("PARK BRAKE OFF"));
+  // A finger on the screen: its controls come back, where the layout has them, and the lever takes a touch again.
+  windowEvent("pointerdown", { pointerType: "touch" }); frames(1);
+  assert.equal(sim.hands(), "touch");
+  assert.equal($("thumbs").style.display, "flex");
+  const l = sim.layout();
+  assert.equal($("thumbs").style.left, l.thumbs.x + "px");
+  drawn.length = 0;
+  press("KeyG"); frames(1);
+  assert.equal(sim.hands(), "keys", "and a key takes them off again");
+  assert.equal($("thumbs").style.display, "none");
+  press("KeyY"); frames(1);
+  windowEvent("pointerdown", { pointerType: "mouse" }); frames(1);
+  assert.equal(sim.hands(), "keys", "a mouse changes nothing");
+});
+
 test("the keys that collided: X is the mixture only, comma and full stop the brakes only, the radio has its own", { skip }, () => {
   const radio = sim.radio.state, before = { ...radio };
   hold("KeyX", 0.5); hold("Comma", 0.1); hold("Period", 0.1);
@@ -229,7 +256,7 @@ test("the auto-rudder: \\ switches it and the choice is kept on this device; sim
   press("Backslash"); frames(2);
   assert.equal(controls().assist.on, false);
   assert.equal(stored.get(SETTING_KEYS.assist), "off");
-  assert.ok(drawn.includes("AUTO RUDDER OFF"));
+  assert.ok(drawn.some((t) => t.startsWith("AUTO RUDDER OFF")), JSON.stringify(drawn));
   assert.equal(controls().assist.rudder, 0);
   near(controls().flown.rudder, 0, 0.001, "the pedals are the pilot's, who is not on them");
   hold("KeyD", 0.5);
