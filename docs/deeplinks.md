@@ -86,7 +86,24 @@ The ABI the page drives is `CORE_ABI` in `web/core-archive.js`: a version, the e
 
 A state the saved-state format of which the page cannot read (`state-version`) has no motion the page can find either. Format 2 and later keep the motion in the thirteen words after the head, and `sim_state_adopt` must keep reading older formats when the format moves.
 
-Not in a state link: the autopilot's engagement and targets, the flight log and Replay of what was flown before the link (Replay and Save log are off after a restore), a look-around held on the gyro, and the graphics tier.
+The autopilot is in the link: whether it is engaged and its heading and pitch targets (three numbers after the vehicle's own in the page state; a link from before has none and opens with it off). The camera's look direction is in the link as yaw and pitch, which is also where a gyro look-around ends up; the gyro itself is the reader's device and is not switched on for them.
+
+### How the flight got there (`&l=`)
+
+When it fits, the link also carries the action log since the spawn, after the state: `#s=<state>&l=<log>`. It is the flight log's rows (one per change of the held controls) as deltas: ticks since the previous row, a mask of the controls that changed, and each change as a varint. A page that restores such a link exactly keeps Replay and Log: Replay starts again at the spawn and must end on the instant's fingerprint. Without the log (it did not fit, or it is damaged, or the restore was approximate) Replay and Log are off until Reset, as before.
+
+"Fits" means the whole URL stays under 2,000 characters. Beside a C172 state that leaves about 1,050 characters, 790 bytes (`test/state-url.test.mjs` measures it):
+
+| Flying | Rows a second | Flight that fits |
+|---|---|---|
+| Hands off, or the autopilot holding | none | any length |
+| An input every half second | 2 | about 43 s |
+| The gate's recorded circuit | 30 | about 4 s |
+| Continuous stick and rudder | 60 | about 2 s |
+
+So a link replays a short or a quiet flight, and a long hand-flown one is an instant without its history. The SR-71 has more room (its state is 420 characters shorter).
+
+Not in a state link: the graphics tier, and the autopilot's own timing (it is asked again on the first frame).
 
 ## The bake, not the parser
 

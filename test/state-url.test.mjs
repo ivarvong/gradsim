@@ -239,3 +239,56 @@ test("the longest state link stays under the limit", async () => {
   assert.ok(url.length < URL_LIMIT, `${url.length} characters`);
   assert.deepEqual(decodeState(text).state.blob, full);
 });
+
+test("a link carries how the flight got there when that fits, and a restored flight then replays from its spawn", async () => {
+  const { Recorder, Replay, parseLog } = await import("../web/sim-host.js");
+  const { encodeLog, decodeLog, logText } = await import("../web/state-url.js");
+  const scene = parseScene("?mode=flight&start=final&scenario=gusty", catalog).scene;
+  const place = { lat: end.lat, lon: end.lon, heading: end.true_heading, spawn: { kind: "airborne", height: 300, speed: 36 } };
+  const whole = await coreFor(scene), recorder = new Recorder(whole, place, new Date("2026-11-25T17:00:00Z"));
+  // Eight seconds: a few deliberate inputs, as a person makes them, and hands off between.
+  const inputs = { 0: [0, 0, 0, 0.05, 0.7], 90: [0.1, 0.2, 0, 0.05, 0.7], 198: [0.1, -0.1, 0, 0.05, 0.6], 420: [0, 0, 0, 0.06, 0.6], 702: [-0.05, 0, 0, 0.06, 0.8] };
+  let held = null;
+  for (let tick = 0; tick < 960; tick += 6) {
+    if (inputs[tick]) held = quantise(whole, [...inputs[tick], 0, 0, 0, 0.9, 1, 3, 2, 2992]);
+    recorder.note(tick, held);
+    whole.step(6, held);
+  }
+  assert.equal(recorder.rows.length, 5);
+  const log = encodeLog(recorder.rows);
+  assert.deepEqual(decodeLog(log), recorder.rows);
+  const text = encodeState(whole.saveState(), PAGE);
+  const url = ORIGIN + buildUrl({ ...scene, time: "2026-11-25T17:00:00Z", state: { ok: true, text, log } }, catalog);
+  assert.ok(url.length < URL_LIMIT, `${url.length}`);
+  const u = new URL(url), parsed = parseScene(u.search, catalog, u.hash);
+  assert.equal(parsed.scene.state.ok, true);
+  assert.equal(parsed.scene.state.log, log);
+  assert.equal(logText(u.hash), log);
+  assert.equal(buildUrl(parsed.scene, catalog), u.search + u.hash, "canonical with its log");
+  // The other side: restore the instant, then replay the whole flight from the spawn with the carried rows.
+  const fresh = await coreFor(parsed.scene);
+  fresh.loadState(decodeState(stateText(u.hash)).state.blob);
+  const again = new Recorder(fresh, place, new Date("2026-11-25T17:00:00Z"));
+  again.rows = decodeLog(parsed.scene.state.log);
+  again.seal(fresh.get("tick"), fresh.fingerprint());
+  const replay = new Replay(fresh, parseLog(again.text()));
+  let verdict = null;
+  while (verdict === null) verdict = replay.advance(120);
+  assert.equal(verdict, "match", "the replay from the spawn ends on the instant's fingerprint");
+  // A cut or altered log is no log (the instant still restores; Replay stays off).
+  for (let n = 0; n < log.length; n++) assert.equal(decodeLog(log.slice(0, n)), null);
+  assert.equal(decodeLog(log.slice(0, 9) + (log[9] === "A" ? "B" : "A") + log.slice(10)), null);
+  assert.equal(parseScene(u.search, catalog, "#s=" + text).scene.state.log, undefined);
+
+  // How much flight fits. The room is what the state leaves of 2,000 characters; a row costs by what changed.
+  const room = URL_LIMIT - 1 - (url.length - log.length - 3), bytes = Math.floor(room * 3 / 4);
+  const rowsThatFit = (rows) => { let n = rows.length; while (n > 1 && encodeLog(rows.slice(0, n)).length > room) n = Math.floor(n * 0.9); return n; };
+  // Hand flying: stick and rudder moving every frame (60 rows a second, two or three axes each). The circuit the gate
+  // records is 2,971 rows in 100 s, about 30 rows a second.
+  const busy = Array.from({ length: 4000 }, (_, i) => ({ tick: i * 2, controls: quantise(whole, [Math.sin(i / 9) * 0.3, Math.cos(i / 7) * 0.4, Math.sin(i / 13) * 0.1, 0.05, 0.7, 0, 0, 0, 0.9, 1, 3, 2, 2992]) }));
+  const circuit = busy.filter((_, i) => i % 2 === 0), calm = busy.filter((_, i) => i % 30 === 0);
+  const seconds = (rows) => { const n = rowsThatFit(rows); return [n, rows[n - 1].tick / 120]; };
+  const [nb, sb] = seconds(busy), [nc, sc] = seconds(circuit), [nk, sk] = seconds(calm);
+  console.log(`log in a link: ${room} characters of room (${bytes} bytes) beside a ${text.length}-character C172 state; continuous hand flying ${nb} rows = ${sb.toFixed(1)} s, at the circuit's rate ${nc} rows = ${sc.toFixed(1)} s, an input every half second ${nk} rows = ${sk.toFixed(0)} s; hands off: any length`);
+  assert.ok(sb > 1 && sk > sb);
+});

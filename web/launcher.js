@@ -181,7 +181,9 @@ export async function runLauncher({ catalog }) {
   document.body.append(root);
   const links = [...root.querySelectorAll("a.hit")];
   const keys = { Digit1: cards[0].href, Digit2: cards[1].href, Digit3: cards[2].href };
-  root.addEventListener("keydown", (e) => {
+  // On the document, not the launcher's own element: a key works before anything has been clicked or focused.
+  document.addEventListener("keydown", (e) => {
+    if (!root.isConnected || e.metaKey || e.ctrlKey || e.altKey) return;
     if (keys[e.code]) { location.href = keys[e.code]; return; }
     const i = links.indexOf(document.activeElement);
     if (e.key === "ArrowRight" || e.key === "ArrowDown") { links[Math.min(links.length - 1, Math.max(0, i) + 1)]?.focus(); e.preventDefault(); }

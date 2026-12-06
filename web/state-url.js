@@ -236,3 +236,55 @@ export function mismatchError(what, saved, here) {
   const named = what === "anchor" ? "start (place, runway or position)" : what === "scenario" ? "scenario" : "tick rate";
   return fail("state-context", `The flight state in this link was flown from another ${named} than the link's query names. It was not restored.`);
 }
+
+// ---- How the flight got here: the action log since the spawn, when it fits (`&l=` after `#s=`) ----------------------
+// The flight log's rows (sim-host.js Recorder: a row per change of the held controls), as deltas: a varint of ticks
+// since the previous row, a bitmask of the controls that changed, and a zigzag varint for each change. With it a
+// restored flight can still be replayed from its spawn and its log saved; without it (too long for a link) it cannot.
+//   "GL", version 1, control count, rows..., u32 FNV-1a.
+
+/** The log text in a fragment (`...&l=...`), or null. */
+export function logText(hash) {
+  for (const part of String(hash ?? "").replace(/^#/, "").split("&")) if (part.startsWith("l=")) return part.slice(2);
+  return null;
+}
+
+/** `rows`: [{ tick, controls: [integers] }] in tick order, the first at the spawn. Returns the text. */
+export function encodeLog(rows) {
+  const n = rows[0]?.controls.length ?? 0, maskBytes = Math.ceil(n / 8), out = [0x47, 0x4c, 1, n];
+  const varint = (v) => { while (v >= 0x80) { out.push((v % 0x80) | 0x80); v = Math.floor(v / 0x80); } out.push(v); };
+  let tick = 0, held = new Array(n).fill(0);
+  for (const r of rows) {
+    if (r.controls.length !== n || r.tick < tick) throw new Error("log rows are not in order, or change their width");
+    varint(r.tick - tick); tick = r.tick;
+    const mask = new Array(maskBytes).fill(0), deltas = [];
+    r.controls.forEach((v, i) => { if (v !== held[i]) { mask[i >> 3] |= 1 << (i & 7); deltas.push(v - held[i]); } });
+    out.push(...mask);
+    for (const d of deltas) varint(d < 0 ? -2 * d - 1 : 2 * d);
+    held = r.controls;
+  }
+  const b = new Uint8Array(out.length + 4);
+  b.set(out);
+  new DataView(b.buffer).setUint32(out.length, fnv32(b, out.length), true);
+  return toBase64Url(b);
+}
+
+/** The reverse: the rows, or null when the text is not a log (cut, altered, another version). */
+export function decodeLog(text) {
+  const raw = String(text ?? ""), b = fromBase64Url(raw);
+  if (!b || toBase64Url(b) !== raw || b.length < 8 || b[0] !== 0x47 || b[1] !== 0x4c || b[2] !== 1) return null;
+  const end = b.length - 4;
+  if (new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(end, true) !== fnv32(b, end)) return null;
+  const n = b[3], maskBytes = Math.ceil(n / 8), rows = [];
+  let at = 4, tick = 0, held = new Array(n).fill(0), bad = false;
+  const varint = () => { let v = 0, m = 1; for (;;) { if (at >= end) { bad = true; return 0; } const x = b[at++]; v += (x & 0x7f) * m; if (x < 0x80) return v; m *= 0x80; } };
+  while (at < end && !bad) {
+    tick += varint();
+    if (at + maskBytes > end) return null;
+    const mask = b.subarray(at, at + maskBytes); at += maskBytes;
+    const controls = held.slice();
+    for (let i = 0; i < n; i++) if (mask[i >> 3] & (1 << (i & 7))) { const z = varint(); controls[i] += z % 2 ? -(z + 1) / 2 : z / 2; }
+    rows.push({ tick, controls }); held = controls;
+  }
+  return bad ? null : rows;
+}

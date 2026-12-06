@@ -10,7 +10,7 @@
 // cannot be this scene's state is `{ ok: false, error }` there: the scene still opens as the query starts it, and the
 // page says why the state was not restored.
 
-import { decodeState, stateText, summary, scenarioHash } from "./state-url.js";
+import { decodeState, stateText, logText, summary, scenarioHash } from "./state-url.js";
 import { orbitText, decodeOrbit, orbitSummary } from "./orbit-link.js";
 
 /** The contract a built URL was written under (`v`). An absent `v` is 1; a later one is refused, not guessed at. */
@@ -213,6 +213,8 @@ export function parseScene(search, catalog, hash = "") {
   const parsed = parseQuery(search, catalog);
   const text = stateText(hash);
   if (parsed.ok && text !== null) parsed.scene.state = stateFor(parsed.scene, text, catalog);
+  // How the flight got to that instant, when the link had room for it (`&l=`, state-url.js). The page checks it.
+  if (parsed.ok && parsed.scene.state?.ok && logText(hash)) parsed.scene.state.log = logText(hash);
   // An instant of an orbit (`#o=`, orbit-link.js): the burn log since the spawn the query names. `scene.orbit`.
   const orbit = orbitText(hash);
   if (parsed.ok && orbit !== null) {
@@ -501,7 +503,7 @@ export function buildUrl(scene, catalog = null) {
   for (const k of keys) out.set(k, p.get(k));
   // URLSearchParams encodes ":" as %3A. A time is easier to read, and to copy, with the colon left as itself.
   const s = out.toString().replace(/%3A/g, ":").replace(/%2C/g, ",");
-  const state = scene.kind === "flight" && scene.state?.ok && scene.state.text ? "#s=" + scene.state.text
+  const state = scene.kind === "flight" && scene.state?.ok && scene.state.text ? "#s=" + scene.state.text + (scene.state.log ? "&l=" + scene.state.log : "")
     : scene.kind === "orbit" && scene.orbit?.ok && scene.orbit.text ? "#o=" + scene.orbit.text : "";
   return (s ? "?" + s : "?") + state;
 }
