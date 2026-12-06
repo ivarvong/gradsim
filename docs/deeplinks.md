@@ -160,13 +160,21 @@ No Earth, no ephemeris, no place. A 400 km circle, or the Hohmann burn the kerne
 
 `warp` is how many 1-second steps the page takes per frame. Replay repeats the logged burns and checks the fingerprint.
 
+An instant of an orbit is a link too, in the fragment `#o=` (`web/orbit-link.js`). The sandbox is determined by its spawn, which is the query, and the burns since. So the link carries the burn log, run-length (one entry per change of burn, a coast of any length is one), with the tick, the propellant left, the core build and the fingerprint. The page spawns, plays the log, and must arrive on that fingerprint: then it says "Bit-exact" and is paused there with Replay still available. Written on pause, Copy link and tab-away.
+
+```
+?mode=orbit&setup=hohmann&warp=60&v=1#o=R08BATG67IYEAAAANzcAAE_Pkc1-JHZAAAAAAAAAAAAAAAAAFAAAABQIyTjb7bRAASA1AAAAAAAAAAAAAAAPAAAAAAAAAABAn0AB9AEAAAAAAAAAAAAAAGqtQNujJgYqrnzurg
+```
+
+That is 3 h 55 min of orbit with two burns in 196 characters (with the origin). A link holds 96 burn changes (1,814 characters at the worst); past that the page says the link opens the starting orbit. A link from another core build is played on that build from the archive when it is there. On any core, a log that arrives on another fingerprint is shown as approximate, in words. A damaged fragment is `bad-orbit-state`, a later format `orbit-state-version`, and `#o=` on another mode `orbit-state-without-orbit`; the starting orbit opens.
+
 ## MCP
 
 `POST /mcp` on the Worker. Streamable HTTP: a JSON body, and `text/event-stream` when the `Accept` header asks for it, otherwise one JSON response. No `Mcp-Session-Id`, no secrets, no stored state. `GET` is 405. The only cache is the public DE440 file, which does not depend on the caller.
 
 | Tool | What it does |
 |---|---|
-| `build_url` | A scene object in, the canonical URL out, or the parser's error. `scenario`, `wet`, `hide`, `show`, `paused`; `state` is the text after `#s=`, checked and carried, and refused if it cannot be that scene's. |
+| `build_url` | A scene object in, the canonical URL out, or the parser's error. `scenario`, `wet`, `hide`, `show`, `paused`; `state` is the text after `#s=` (`orbit` after `#o=`), checked and carried, and refused if it cannot be that scene's. |
 | `describe_url` | A URL in, the scene and one sentence out, or the error. With a `#s=` fragment, `scene.state` is what the state says about itself (vehicle, tick, core build, terrain, light) or why it cannot be used. The tool reads the head. It does not fly the state or store it, and only the page decides whether the build and terrain match. |
 | `list_places` | Regions, presets, vehicles, scenarios, modes, and the ephemeris window. |
 | `find_event` | Next solar eclipse with the Sun up at a lat/lon inside a region. The answer includes a sky URL, and a flight URL when the point is in a flyable region. A point outside every region is the coverage error. |

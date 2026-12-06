@@ -23,6 +23,7 @@ const TOOLS = [
         hide: { type: "array", items: { type: "string" }, description: "Scene layers to switch off (flight, observe)." },
         show: { type: "array", items: { type: "string" }, description: "Scene layers to switch on that are off by default." },
         paused: { type: "boolean", description: "Observe: hold the clock at time." },
+        orbit: { type: "string", description: "Orbit: the text after #o= of an orbit link (the burn log since the spawn). Checked and carried, not flown." },
         state: { type: "string", description: "Flight: the text after #s= of a state link, an instant of a flight. It is checked (shape, checksum, vehicle, scenario) and carried, not flown." },
         view: { type: "string", enum: ["cockpit", "chase", "tower", "eye"] },
         lat: { type: "number" }, lon: { type: "number" }, h: { type: "number" },
@@ -124,10 +125,12 @@ function callTool(name, args, ctx) {
   }
   if (name === "build_url") {
     if (!args || typeof args.kind !== "string") return toolResult({ ok: false, error: { code: "bad-parameter", message: "kind is required." } }, true);
-    const parsed = parseScene(specToSearch(args), catalog, typeof args.state === "string" && args.state ? "#s=" + args.state : "");
+    const fragment = typeof args.state === "string" && args.state ? "#s=" + args.state : typeof args.orbit === "string" && args.orbit ? "#o=" + args.orbit : "";
+    const parsed = parseScene(specToSearch(args), catalog, fragment);
     if (!parsed.ok) return toolResult({ ok: false, error: parsed.error }, true);
     // Building is stricter than reading: a state that cannot be this scene's is refused, not left out.
     if (parsed.scene.state && !parsed.scene.state.ok) return toolResult({ ok: false, error: parsed.scene.state.error }, true);
+    if (parsed.scene.orbit && !parsed.scene.orbit.ok) return toolResult({ ok: false, error: parsed.scene.orbit.error }, true);
     const url = buildUrl(parsed.scene, catalog);
     return toolResult({ ok: true, url, scene: parsed.scene, description: describeScene(parsed.scene, catalog) });
   }

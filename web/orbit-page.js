@@ -4,6 +4,9 @@
 
 import { loadOrbit, circularSpeed, hohmannThrust, ORBIT_RADIUS } from "./orbit-host.js";
 import { buildUrl } from "./scene.js";
+import { buildId } from "./sim-host.js";
+import { encodeOrbit, decodeOrbit, orbitSummary, playOrbit } from "./orbit-link.js";
+import { corePath } from "./core-archive.js";
 
 const VS = `#version 300 es
 layout(location=0) in vec3 a_pos;
@@ -84,7 +87,16 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
   const $ = (id) => document.getElementById(id);
 
   const bytes = await (await fetch("sim.wasm")).arrayBuffer();
-  const orbit = await loadOrbit(bytes);
+  let orbit = await loadOrbit(bytes), build = buildId(bytes);
+  // A link to an instant (`#o=`) names the core that flew it. Another build is flown from the archive when it is
+  // there (core-archive.js); the fingerprint the link names then decides whether what arrives is that orbit.
+  const linked = scene.orbit?.ok ? decodeOrbit(scene.orbit.text) : null;
+  if (linked?.ok && linked.orbit.build !== build) {
+    try {
+      const res = await fetch(corePath(linked.orbit.build)), old = res.ok ? await res.arrayBuffer() : null;
+      if (old && buildId(old) === linked.orbit.build) { orbit = await loadOrbit(old); build = linked.orbit.build; }
+    } catch { /* not archived, or not an orbit core: the current one plays the log */ }
+  }
   const alt = scene.alt, prop = scene.prop, fpa = scene.fpa;
   const speed = scene.spd ?? circularSpeed(alt);
   let burn = { thrust: 0, axis: 0 };
@@ -106,6 +118,20 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
   const spawnNow = () => { trail.length = 0; return orbit.spawn(alt, speed, fpa, prop); };
   let state = spawnNow();
   trail.push(state.pos.slice());
+  // The linked instant: play its burns from the spawn. On the fingerprint it names, this is that orbit, bit for bit.
+  let restored = null;
+  if (scene.orbit && !scene.orbit.ok) note = scene.orbit.error.message;
+  else if (linked?.ok) {
+    try {
+      const played = playOrbit(orbit, { alt, speed, fpa, prop }, linked.orbit);
+      state = played.state; log = linked.orbit.log.map((seg) => ({ ...seg }));
+      trail.length = 0; trail.push(...played.trail.slice(-6000));
+      if (!hohmannUntil) burn = { ...linked.orbit.held };
+      paused = true; restored = played.exact ? "exact" : "approximate";
+      note = played.exact ? `The linked orbit, ${state.tick} s after its spawn. Bit-exact. Paused.`
+        : `The linked orbit was flown by core build ${linked.orbit.build}. Build ${build} plays its burns to another state, so this is approximate. Paused.`;
+    } catch (err) { state = spawnNow(); trail.push(state.pos.slice()); note = `The orbit in this link could not be played (${err.message}). The starting orbit was opened.`; restored = "refused"; }
+  }
 
   const gl = sceneCanvas.getContext("webgl2", { antialias: true, alpha: false });
   const prog = program(gl);
@@ -181,14 +207,23 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
     for (const b of bar.querySelectorAll("[data-warp]")) b.classList.toggle("on", Number(b.dataset.warp) === warp);
     for (const b of bar.querySelectorAll("[data-axis]")) b.classList.toggle("on", Number(b.dataset.axis) === (hohmannUntil && state.tick < hohmannUntil ? 1 : burn.axis));
   };
-  const publish = () => {
-    const next = buildUrl({ ...scene, warp, setup });
+  /** `instant`: write the orbit itself (its burn log) into the fragment. On pause, Copy link and when the tab is hidden. */
+  const publish = (instant = paused) => {
+    let link = null;
+    if (instant && phase === "live" && state.tick > 0) {
+      const text = encodeOrbit({ build, tick: state.tick, propellant: state.propellant, fingerprint: state.fingerprint, paused, held: heldBurn(), log });
+      if (text) link = orbitSummary(text, decodeOrbit(text).orbit);
+      else note = "Too many burn changes for a link: it opens the starting orbit.";
+    }
+    const next = buildUrl({ ...scene, warp, setup, orbit: link });
     if (next !== location.pathname + location.search && next !== location.search) history.replaceState(null, "", next);
   };
-  $("orbPause").addEventListener("click", () => { paused = !paused; });
+  const setPaused = (on) => { paused = on; publish(); };
+  $("orbPause").addEventListener("click", () => setPaused(!paused));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") publish(true); });
   $("orbReplay").addEventListener("click", () => { if (log.length) startReplay(); });
   $("orbCopy").addEventListener("click", async () => {
-    publish();
+    publish(true);
     try { await navigator.clipboard.writeText(location.href); note = "Link copied."; } catch { note = location.href; }
   });
   $("orbHohmann").addEventListener("click", () => { location.search = "?mode=orbit&setup=hohmann"; });
@@ -200,7 +235,7 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
   });
   addEventListener("keydown", (e) => {
     if (e.target.closest("input, textarea")) return;
-    if (e.code === "Space") { paused = !paused; e.preventDefault(); }
+    if (e.code === "Space") { setPaused(!paused); e.preventDefault(); }
     if (e.code === "BracketLeft") warp = [1, 10, 60, 600].filter((w) => w < warp).pop() ?? 1;
     if (e.code === "BracketRight") warp = [1, 10, 60, 600].find((w) => w > warp) ?? 600;
     if (e.code === "KeyR") { if (log.length) startReplay(); }
@@ -253,7 +288,12 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
     orbit: true,
     state: () => state,
     mode: () => phase,
-    pause: (on) => { paused = on; },
+    pause: (on) => setPaused(on),
+    /** The address of this instant, written now; what became of the link this page was opened with; one frame's stepping by hand. */
+    link: () => { publish(true); return location.href; },
+    restored: () => restored, build: () => build, log: () => log.map((seg) => ({ ...seg })), note: () => note,
+    burn: (thrust, axis) => { hohmannUntil = 0; burn = { thrust, axis }; },
+    advance: (ticks) => { const b = heldBurn(); state = orbit.step(ticks, b.thrust, b.axis); pushLog(ticks, b); return state; },
     fingerprint: () => state.fingerprint,
   };
 }

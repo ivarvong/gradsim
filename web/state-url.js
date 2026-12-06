@@ -36,7 +36,7 @@ const MAX_WORDS = 4096, MAX_VALUES = 32;
 const HINT = "The link's starting scene was opened instead.";
 const fail = (code, message) => ({ ok: false, error: { code, message, hint: HINT } });
 
-function fnv32(bytes, end) {
+export function fnv32(bytes, end) {
   let h = 0x811c9dc5;
   for (let i = 0; i < end; i++) h = Math.imul(h ^ bytes[i], 0x01000193) >>> 0;
   return h;
@@ -50,13 +50,13 @@ export function scenarioHash(text) {
   return h.toString(16).padStart(16, "0");
 }
 
-function toBase64Url(bytes) {
+export function toBase64Url(bytes) {
   let s = "";
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromBase64Url(text) {
+export function fromBase64Url(text) {
   if (!/^[A-Za-z0-9_-]+$/.test(text) || text.length % 4 === 1) return null;
   let s;
   try { s = atob(text.replace(/-/g, "+").replace(/_/g, "/")); } catch { return null; }
