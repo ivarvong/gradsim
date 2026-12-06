@@ -283,6 +283,8 @@ void main() {
 const AC_FS = `#version 300 es
 precision highp float;
 in vec3 v_pos; in vec3 v_normal; in vec3 v_col; in float v_mat; in vec3 v_body; in vec3 v_bodyN; in float v_ao;
+// The airframe moves with the eye: last frame's occlusion is read at the fragment's own pixel (gfx/occlusion.js).
+#define OCCLUSION_LOCKED 1
 ${COMMON_GLSL}
 ${PBR_GLSL}
 ${CABIN_GLSL}
@@ -421,6 +423,11 @@ void main() {
     Surface su = Surface(albedo, 0.0, 0.45, 1.0, 0.07, v_ao, vec3(0.0));
     if (v_mat > 0.5 && v_mat < 1.5) { su.roughness = 0.85; su.clearCoat = 0.0; }
     else if (v_mat > 1.5) { su.albedo = vec3(${METAL_F0.aluminium.join(", ")}) * 0.85; su.metallic = 1.0; su.roughness = 0.38; su.clearCoat = 0.0; }
+    // Screen-space occlusion (gfx/occlusion.js) with the baked one, the darker of the two: the baked knows the airframe's
+    // own corners at any distance, the screen's knows the ground under the wheels and the belly. Contact shadows on the beams.
+    vec2 occ = sceneOcclusion(v_pos);
+    vis *= contactVis(occ);
+    su.ao = min(su.ao, multiBounce(occ.x, dot(su.albedo, vec3(0.2126, 0.7152, 0.0722))));
     vec3 skyL = skyHere(v_pos);
     vec3 skyDiffuse = skyL * (0.5 + 0.5 * n.y) + (sunE.rgb * max(sunDir.y, 0.0) * cloudShadow(v_pos, sunDir.xyz) + moonE.rgb * max(moonDir.y, 0.0) + skyL) * skyE.w * (0.5 - 0.5 * n.y);
     L = pbrLight(su, n, V, sunDir.xyz, sunE.rgb * vis.x * cloudShadow(v_pos, sunDir.xyz)) + pbrLight(su, n, V, moonDir.xyz, moonE.rgb * vis.y) + lampLight(v_pos, n) * su.albedo / M_PI;
@@ -595,6 +602,8 @@ export function createAircraft(gl) {
   const LAMP = { body: [0.62, -2.3, -0.86], aim: [Math.cos(4 * D), 0, Math.sin(4 * D)], intensity: 100000, cosHalf: Math.cos(7 * D) };
   const lampOut = { position: [0, 0, 0], direction: [0, 0, 0], intensity: 0, cosHalf: LAMP.cosHalf };
   return {
+    /** The planes of the cockpit's projection (cockpitVP), drawn in the front depth range; null from outside. */
+    frontPlanes: (f) => (cockpit(f) ? [0.05, 40] : null),
     /** For checks: what was drawn, and in the cockpit the screen heights (NDC y) of the glareshield's sill on the
      * centreline and of the scene's origin (the runway 16 threshold): the runway is clear while it is above the sill. */
     inspect: () => ({ aircraft: "c172", drawn: state.drawn, view: state.view, vertices: state.vertices, triangles: state.triangles, drawCalls: state.drawn ? 2 + (state.cockpitCalls ?? 0) : 0,

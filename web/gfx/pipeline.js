@@ -1,5 +1,7 @@
 // The frame's render targets and post-processing:
 //   1. scene      RGBA16F colour + DEPTH24 renderbuffers, 4x MSAA (tiers medium, high), at sceneScale x canvas
+//   1a. depth     blitFramebuffer of the depth into a DEPTH24 texture, then the occlusion passes from it (gfx/occlusion.js),
+//                 both for the next frame's surfaces (tiers with `ao`; docs/render-buffers.md)
 //   2. resolve    blitFramebuffer into an RGBA16F texture (the MSAA resolve)
 //   3. bloom      a mip chain of RGBA16F textures, half size down to 1/2^n: n downsamples with Jimenez's 13-tap
 //                 filter (the first with Karis's luminance weighting against fireflies), n - 1 tent upsamples
@@ -10,6 +12,7 @@
 // target, and the composite only copies it to the canvas.
 import { program, texture2d, target, FULLSCREEN_VS, fullscreen } from "./gl.js";
 import { TONE_GLSL } from "./tone.js";
+import { createOcclusion } from "./occlusion.js";
 
 /** Fraction of the image's light spread into the bloom, CHOSEN: a few per cent, the order of the eye's veiling glare. */
 export const BLOOM_STRENGTH = 0.03;
@@ -135,12 +138,36 @@ void main() {
   o = vec4(c + (ign(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }`;
 
+// Class ids (pipeline.classes): a pixel whose resolved depth differs from the copy kept at the last mark is the marker's.
+const MARK_FS = `#version 300 es
+uniform sampler2D u_depth; uniform sampler2D u_prev; uniform float u_id;
+out vec4 o;
+void main() {
+  float d = texelFetch(u_depth, ivec2(gl_FragCoord.xy), 0).r;
+  if (d == texelFetch(u_prev, ivec2(gl_FragCoord.xy), 0).r) discard;
+  o = vec4(u_id, 0.0, 0.0, 1.0);
+}`;
+const COPY_FS = `#version 300 es
+uniform sampler2D u_depth;
+out vec4 o;
+void main() { o = vec4(texelFetch(u_depth, ivec2(gl_FragCoord.xy), 0).r); }`;
+
 export function createPipeline(gl, caps, vao) {
   const fmt = caps.colour;
   const down = program(gl, FULLSCREEN_VS, DOWN_FS), up = program(gl, FULLSCREEN_VS, UP_FS), comp = program(gl, FULLSCREEN_VS, COMPOSITE_FS);
   let size = null, scene = null, resolve = null, chain = [], tier = null, lastCanvas = null;
+  // The scene's depth resolved to a texture after each frame (for the occlusion passes, and for the next frame's readers:
+  // gfx/occlusion.js), when the tier has ambient occlusion or a debug or capture view asked for it.
+  const occlusion = createOcclusion(gl, caps, vao);
+  const depthStub = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, depthStub); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.bindTexture(gl.TEXTURE_2D, null);
+  let classProg = null, classT = null;
+  let depth = null, depthValid = false, wantDepth = false, debugView = null, lastView = null, aoOff = false;
   const free = () => {
     if (!scene) return;
+    if (depth) { gl.deleteFramebuffer(depth.fb); gl.deleteTexture(depth.t); depth = null; depthValid = false; }
+    occlusion.allocate(0, 0, null);
     for (const rb of [scene.colour, scene.depth]) if (rb) gl.deleteRenderbuffer(rb);
     if (scene.tex) gl.deleteTexture(scene.tex);
     gl.deleteFramebuffer(scene.fb);
@@ -153,11 +180,11 @@ export function createPipeline(gl, caps, vao) {
     const samples = Math.min(t.msaa, caps.msaa);
     const fb = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-    const depth = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    const depthRb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depthRb);
     if (samples > 0) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
     else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthRb);
     let colour = null, tex = null;
     if (samples > 0) {
       colour = gl.createRenderbuffer();
@@ -174,8 +201,22 @@ export function createPipeline(gl, caps, vao) {
     // The samples the driver actually gave (it may round the request up, or down to what the format supports).
     let obtained = 0;
     if (colour) { gl.bindRenderbuffer(gl.RENDERBUFFER, colour); obtained = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES); gl.bindRenderbuffer(gl.RENDERBUFFER, null); }
-    scene = { fb, colour, depth, tex, samples, w, h, asked: t.msaa, obtained };
+    scene = { fb, colour, depth: depthRb, tex, samples, w, h, asked: t.msaa, obtained };
     if (samples > 0) { const t2 = texture2d(gl, w, h, fmt.internal, fmt.format, fmt.type); resolve = { t: t2, fb: target(gl, t2) }; }
+    const ao = aoOff ? null : (t.ao ?? null);
+    if (ao || wantDepth) {
+      const dt = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, dt);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      const dfb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dfb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, dt, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      depth = { t: dt, fb: dfb };
+      occlusion.allocate(w, h, ao);
+    }
     const levels = caps.hdr ? t.bloom : 0;
     for (let k = 1, cw = w, ch = h; k <= levels; k++) {
       cw = Math.max(1, cw >> 1); ch = Math.max(1, ch >> 1);
@@ -195,7 +236,7 @@ export function createPipeline(gl, caps, vao) {
     /** Counts for the README and checks: the last frame's targets and passes. */
     describe() {
       if (!scene) return null;
-      return { hdr: caps.hdr, format: caps.hdr ? "RGBA16F" : "RGBA8", samples: scene.samples, asked: scene.asked, obtained: scene.obtained, scene: [scene.w, scene.h], canvas: lastCanvas, upscale: lastCanvas && lastCanvas[0] > scene.w * 1.01 ? "catmull-rom" : "none",
+      return { depth: !!depth, occlusion: occlusion.describe(), hdr: caps.hdr, format: caps.hdr ? "RGBA16F" : "RGBA8", samples: scene.samples, asked: scene.asked, obtained: scene.obtained, scene: [scene.w, scene.h], canvas: lastCanvas, upscale: lastCanvas && lastCanvas[0] > scene.w * 1.01 ? "catmull-rom" : "none",
         bloom: chain.map((c) => [c.w, c.h]), passes: 1 + (resolve ? 1 : 0) + (chain.length ? 2 * chain.length - 1 : 0) + 1 };
     },
     /**
@@ -208,6 +249,78 @@ export function createPipeline(gl, caps, vao) {
      * the sum of the levels from it down, and the factor that makes it their mean; null without a bloom chain.
      */
     previousBlurred: () => (resolve && caps.hdr && chain.length > 1 ? { t: chain[1].t, scale: 1 / (chain.length - 1) } : null),
+    /** Last frame's occlusion and depth for this frame's surfaces (gfx/occlusion.js): textures (stand-ins when there are none) and whether each holds a frame. */
+    occlusion: () => ({ texture: occlusion.texture(), valid: occlusion.valid(), depth: depth && depthValid ? depth.t : depthStub, depthValid: !!(depth && depthValid), view: lastView }),
+    /** Forget last frame's occlusion and depth: the view jumped, or the scene's frame changed. */
+    resetHistory() { occlusion.reset(); depthValid = false; },
+    /** Keep the depth texture on a tier without ambient occlusion (debug views, capture); and the debug view drawn over the canvas: null, "ao", "contact", "depth", "normal". */
+    setDebug(view) { debugView = view ?? null; if (view && !wantDepth) { wantDepth = true; size = null; } },
+    /** Ambient occlusion and contact shadows off or on whatever the tier says (a comparison, a timing). */
+    setOcclusion(on) { if (aoOff === !on) return; aoOff = !on; size = null; depthValid = false; },
+    /**
+     * Ground truth of the last frame at the scene's resolution (dataset capture; docs/render-buffers.md): Float32Arrays
+     * `depth` (metres along the view axis; Infinity where nothing was drawn) and `normal` (unit, scene axes: x east,
+     * y up, z south; 0 where nothing was drawn), rows from the bottom. Null without float colour targets or before a frame.
+     */
+    buffers() {
+      if (!depth || !depthValid || !lastView || !gl.getExtension("EXT_color_buffer_float")) { if (!wantDepth) { wantDepth = true; size = null; } return null; }
+      const t = texture2d(gl, scene.w, scene.h, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST), fb = target(gl, t);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+      occlusion.debug(4, depth.t, lastView, scene.w, scene.h);
+      const px = new Float32Array(scene.w * scene.h * 4);
+      gl.readPixels(0, 0, scene.w, scene.h, gl.RGBA, gl.FLOAT, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteTexture(t);
+      const n = scene.w * scene.h, d = new Float32Array(n), nm = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { const z = px[i * 4 + 3]; d[i] = z > 1e8 ? Infinity : z; nm[i * 3] = px[i * 4]; nm[i * 3 + 1] = px[i * 4 + 1]; nm[i * 3 + 2] = px[i * 4 + 2]; }
+      return { width: scene.w, height: scene.h, depth: d, normal: nm };
+    },
+    /**
+     * Class ids for the frame being drawn (dataset capture; docs/render-buffers.md): which draw owns each pixel's depth.
+     * Call after begin(); then `mark(id)` after each thing that writes depth (the pixels whose depth changed since the
+     * last mark get `id`, 1 to 255), `cleared()` after the depth buffer is cleared, and `read()` at the end of the scene
+     * for a Uint8Array (rows from the bottom; 0: nothing wrote depth, the sky). Each mark resolves the depth and draws
+     * two full-screen passes outside the scene target, so this is for capture frames only. During such a frame
+     * u_sceneDepth holds this frame's depth so far, not last frame's. Null without a depth texture or float targets.
+     */
+    classes() {
+      if (!depth || !gl.getExtension("EXT_color_buffer_float")) { if (!wantDepth) { wantDepth = true; size = null; } return null; }
+      classProg ??= { mark: program(gl, FULLSCREEN_VS, MARK_FS), copy: program(gl, FULLSCREEN_VS, COPY_FS) };
+      if (!classT || classT.w !== scene.w || classT.h !== scene.h) {
+        if (classT) for (const x of [classT.id, classT.prev]) { gl.deleteFramebuffer(x.fb); gl.deleteTexture(x.t); }
+        const id = texture2d(gl, scene.w, scene.h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST), prev = texture2d(gl, scene.w, scene.h, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST);
+        classT = { w: scene.w, h: scene.h, id: { t: id, fb: target(gl, id) }, prev: { t: prev, fb: target(gl, prev) } };
+      }
+      const clearTo = (fb, v) => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.clearColor(v, v, v, v); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 0); };
+      const back = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fb); gl.viewport(0, 0, scene.w, scene.h); };
+      clearTo(classT.id.fb, 0); clearTo(classT.prev.fb, 1); back();
+      return {
+        mark(id) {
+          const test = gl.isEnabled(gl.DEPTH_TEST), blend = gl.isEnabled(gl.BLEND), mask = gl.getParameter(gl.DEPTH_WRITEMASK);
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, depth.fb);
+          gl.blitFramebuffer(0, 0, scene.w, scene.h, 0, 0, scene.w, scene.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+          gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(false);
+          gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, classT.prev.t);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, depth.t);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, classT.id.fb);
+          gl.useProgram(classProg.mark.p); gl.uniform1i(classProg.mark.uniforms.u_depth, 0); gl.uniform1i(classProg.mark.uniforms.u_prev, 1); gl.uniform1f(classProg.mark.uniforms.u_id, id / 255);
+          fullscreen(gl, vao, scene.w, scene.h);
+          gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, classT.prev.fb);
+          gl.useProgram(classProg.copy.p); gl.uniform1i(classProg.copy.uniforms.u_depth, 0);
+          fullscreen(gl, vao, scene.w, scene.h);
+          gl.bindTexture(gl.TEXTURE_2D, null); gl.bindVertexArray(null);
+          if (test) gl.enable(gl.DEPTH_TEST); if (blend) gl.enable(gl.BLEND); gl.depthMask(mask);
+          back();
+        },
+        cleared() { clearTo(classT.prev.fb, 1); back(); },
+        read() {
+          const px = new Uint8Array(scene.w * scene.h * 4), out = new Uint8Array(scene.w * scene.h);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, classT.id.fb); gl.readPixels(0, 0, scene.w, scene.h, gl.RGBA, gl.UNSIGNED_BYTE, px); back();
+          for (let i = 0; i < out.length; i++) out[i] = px[i * 4];
+          return out;
+        },
+      };
+    },
     /** Bind the scene target for a canvas of cw x ch at tier `t`; reallocates when either changes. */
     begin(cw, ch, t, sw = cw * t.sceneScale, sh = ch * t.sceneScale) {
       const w = Math.max(1, Math.round(sw)), h = Math.max(1, Math.round(sh));
@@ -217,10 +330,20 @@ export function createPipeline(gl, caps, vao) {
       return scene;
     },
     /** Resolve, bloom and composite to the canvas (cw x ch). */
-    end(cw, ch, exposure, white, glare = null) {
+    end(cw, ch, exposure, white, glare = null, view = null) {
       lastCanvas = [cw, ch];
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
       let src = scene.tex;
+      // The frame's depth to a texture (the multisampled buffer's resolve takes one sample), then the occlusion passes
+      // from it: both are read by the next frame's surfaces.
+      if (depth && view) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, depth.fb);
+        gl.blitFramebuffer(0, 0, scene.w, scene.h, 0, 0, scene.w, scene.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+        depthValid = true; lastView = view;
+        occlusion.run(depth.t, view);
+        gl.depthMask(true);
+      }
       if (resolve) {
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolve.fb);
         gl.blitFramebuffer(0, 0, scene.w, scene.h, 0, 0, scene.w, scene.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -250,6 +373,7 @@ export function createPipeline(gl, caps, vao) {
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, chain.length ? chain[li].t : src); gl.uniform1i(comp.uniforms.u_local, 2);
       gl.uniform1f(comp.uniforms.u_localScale, 1 / Math.max(1, chain.length - li));
       fullscreen(gl, vao, cw, ch);
+      if (debugView && depth && depthValid && lastView) occlusion.debug(["ao", "contact", "depth", "normal"].indexOf(debugView), depth.t, lastView, cw, ch);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);

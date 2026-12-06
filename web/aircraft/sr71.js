@@ -41,6 +41,8 @@ void main() {
 const FS = `#version 300 es
 precision highp float;
 in vec3 v_pos; in vec3 v_normal; in vec3 v_rest; in vec3 v_restN; in float v_ao; in float v_mat;
+// The airframe moves with the eye: last frame's occlusion is read at the fragment's own pixel (gfx/occlusion.js).
+#define OCCLUSION_LOCKED 1
 ${COMMON_GLSL}
 ${PBR_GLSL}
 uniform mat4 u_model;
@@ -165,6 +167,10 @@ void main() {
     o = finish(applyAerial(L, v_pos), 1.0);
     return;
   }
+  // Screen-space occlusion (gfx/occlusion.js): ambient visibility on the sky's light, contact shadows on the beams.
+  vec2 occ = sceneOcclusion(v_pos);
+  vis *= contactVis(occ);
+  s.ao = min(s.ao, multiBounce(occ.x, dot(s.albedo, vec3(0.2126, 0.7152, 0.0722))));
   vec3 skyL = skyHere(v_pos);
   vec3 skyDiffuse = skyL * (0.5 + 0.5 * n.y) + (sunE.rgb * max(sunDir.y, 0.0) * cs + moonE.rgb * max(moonDir.y, 0.0) + skyL) * skyE.w * (0.5 - 0.5 * n.y);
   vec3 L = pbrLight(s, n, V, sunDir.xyz, sunE.rgb * vis.x * cs) + pbrLight(s, n, V, moonDir.xyz, moonE.rgb * vis.y);
@@ -316,6 +322,8 @@ export function createSr71(gl, base = "aircraft/") {
     return sr;
   }
   return {
+    /** The planes of the cockpit's projection (cockpitVP), drawn in the front depth range; null from outside. */
+    frontPlanes: (f) => (inCockpit(f) ? [0.05, 80] : null),
     ready: () => state.ready,
     header: () => header,
     inspect: () => ({ aircraft: "sr71", ready: state.ready, error: state.error, level: state.level, triangles: state.triangles, drawCalls: state.drawCalls,

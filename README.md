@@ -482,6 +482,7 @@ models and the GPU passes), `web/layers/` (what is drawn). Every constant is eit
 | 3a | Imagery tiles arriving: decode (createImageBitmap), upload to a scratch 256 x 256 sRGB texture, mipmaps, 4 copies into a cache layer; page tables rewritten | SRGB8_ALPHA8 array, R16UI mip chain, R8 | at most 4 (high), 3 (medium), 2 (low) tiles a frame, only while tiles arrive |
 | 3b | Clouds: ray march (2 targets) then temporal resolve | RGBA16F + RG16F, then RGBA16F ping-pong; march at scene x 0.5 (high), x 0.25 (medium); history at scene x 0.5 on both (medium upsamples 2 x 2 over four frames) | every frame, medium and high |
 | 4 | Scene: opaque layers (terrain with the photo, water, roads, runways, paint, buildings, tree shadows, trees), then the sky where nothing was drawn, then lights and the clouds' composite | RGBA16F + DEPTH24, 4x MSAA (low: none), scene scale x canvas | every frame |
+| 4a | Depth resolve (blitFramebuffer), then screen-space occlusion for the next frame's surfaces: linear depth, ambient occlusion and contact shadows, filter and accumulation over frames (`gfx/occlusion.js`, `docs/render-buffers.md`) | DEPTH24 texture, scene size; R32F, RG8 and RGBA8 ping-pong at scene x 0.5 | every frame, high |
 | 5 | MSAA resolve (blitFramebuffer) | RGBA16F, scene size | medium, high |
 | 6 | Bloom: n downsamples (13 taps, the first Karis-weighted) and n - 1 tent upsamples added upwards | RGBA16F, 1/2 to 1/2^n | n = 4 medium, 6 high |
 | 7 | Composite to the canvas: bloom (3 %), scotopic shift, chromatic adaptation, tone curve, sRGB, dither | canvas (RGBA8) | every frame |
@@ -643,6 +644,11 @@ phone or tablet, high elsewhere (`gfx/quality.js`; how a phone is recognised and
 | low | none | none | 0.75 | 64, 2.5, 2 | 2.5D sheet | none | all |
 
 A frame after a jump (start, reset, capture) marches twice the steps, having no history to average with.
+
+The high tier also has screen-space ambient occlusion and contact shadows (`TIERS.high.ao`: half resolution, 3 slices
+of 4 steps, 10 contact steps). They are read one frame late through `irradiance()`, so they darken the sky's light and
+the casting light's beam and never the finished picture. The medium tier has none: it would pass the tier's memory
+limit, and its cost on a phone is not measured (`docs/render-buffers.md`, "Cost").
 
 **Per-frame work, counted** (`sim.inspect`; on final to 16 by day at 1280 x 800, high tier, measured in `browser_check.py`):
 

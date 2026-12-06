@@ -347,6 +347,9 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   const meterDirs = Array.from({ length: 35 }, () => [0, 0, 0]);
   const toGl = (out, v) => { out[0] = v[1]; out[1] = -v[2]; out[2] = -v[0]; };
   let exposure = null, lastTime = null, lastEyeMsl = 0, groundLight = null, reportTop = null, patches = null;
+  // Last frame's view-projection for what this frame reads from last frame (gfx/occlusion.js); null after a cut.
+  const prevViewProj = new Float32Array(16);
+  let prevValid = false, classIds = null;
   const put = (at, ...v) => frameData.set(v, at);
 
   return {
@@ -363,7 +366,34 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       return layers.find((l) => l.id === id)?.inspect?.() ?? null;
     },
     /** For development captures: a layer's own debug output (e.g. the objects layer's impostor atlas as a data URL). */
-    debug: (id, what) => layers.find((l) => l.id === id)?.debug?.(what) ?? null,
+    /**
+     * "pipeline": { view: "ao" | "contact" | "depth" | "normal" | null } draws that buffer over the canvas from the next
+     * frame on, { ao: false } turns the occlusion off whatever the tier (true: back on), { classes: false } stops the
+     * class ids (they are drawn every frame once "buffers" has been asked for), "samplers" counts every
+     * program's samplers against the GPU's limit; "buffers" returns the last frame's ground truth (docs/render-buffers.md): linear depth, world normals and,
+     * once a frame has been drawn after the first call, a class id per pixel.
+     */
+    debug: (id, what) => {
+      if (id !== "pipeline") return layers.find((l) => l.id === id)?.debug?.(what) ?? null;
+      if (what === "samplers") {
+        const all = gl.simSamplers ?? [], most = all.reduce((a, s) => (s.length > a.length ? s : a), []);
+        return { limit: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), programs: all.length, most: most.length, names: most, over12: all.filter((s) => s.length > 12).map((s) => s.length + ": " + s.join(" ")) };
+      }
+      if (what && typeof what === "object") {
+        if ("ao" in what) pipeline.setOcclusion(!!what.ao);
+        if ("view" in what) pipeline.setDebug(what.view ?? null);
+        if (what.classes === false) classIds = null;
+        return pipeline.describe();
+      }
+      if (what === "buffers") {
+        const b = pipeline.buffers();
+        classIds ??= { on: true, data: null, names: null };
+        if (!b) return null;
+        return { ...b, classId: classIds.data, classes: classIds.names, tan: Array.from(f.tan), near: f.depthPlanes?.[0], far: f.depthPlanes?.[1],
+          camera: { eye: Array.from(f.eye), right: Array.from(f.right), up: Array.from(f.up), fwd: Array.from(f.fwd) } };
+      }
+      return null;
+    },
     setLayer(id, on) {
       const layer = layers.find((l) => l.id === id);
       if (!layer) throw new Error("no layer " + id);
@@ -398,7 +428,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
     /** Adapt the exposure at once on the next frame (a capture, a reset). */
     snap() { exposure = null; },
     /** Forget temporal history (the clouds'): the view jumped (a start, a reset). */
-    jumped() { clouds_.reset(); water.reset(); },
+    jumped() { clouds_.reset(); water.reset(); pipeline.resetHistory(); prevValid = false; },
     /**
      * camera: from cameraFromSnapshot. focal: focal length in CSS pixels. cy: the boresight's screen y in CSS pixels.
      * sky: { sun, moon } as { azimuth, altitude } in degrees, plus `illuminated` (Moon, 0 to 1) and the true angular radii.
@@ -413,6 +443,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       const sf = pick.frame;
       if (sf !== frame) camera = moveCamera(camera, chooser.relate(frame, sf), movedCamera);
       if (pick.changed && !pick.region) { clouds_.reset(); water.reset(); }
+      if (pick.changed) { pipeline.resetHistory(); prevValid = false; }
       f.frameInfo = sf; f.regionLayers = pick.region; f.refraction = obs?.k ?? 0; f.geo = pick.geo;
       // The two Blue Marble months around the date (composites stand for mid-month): the globe draws the one published deeper.
       f.month = (date.getUTCMonth() + (date.getUTCDate() >= 16 ? 1 : 0)) % 12 + 1;        // the nearest
@@ -529,6 +560,13 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       f.target = [scene.w, scene.h]; f.dpr = scene.w / width; f.pixel = (r - l) / scene.w;
       frameData.set(f.viewProj, FRAME.viewProj);
+      // Last frame for this one's readers (gfx/occlusion.js): its view-projection, occlusion and depth.
+      const occ = pipeline.occlusion(), lastV = occ.view;
+      frameData.set(prevValid ? prevViewProj : f.viewProj, FRAME.prevViewProj);
+      put(FRAME.occl, prevValid && occ.valid ? 1 : 0, lastV?.light.kind ?? 0, 1 / scene.w, 1 / scene.h);
+      put(FRAME.depthInfo, lastV?.near ?? 1, lastV?.far ?? 2, 0, prevValid && occ.depthValid ? 1 : 0);
+      put(FRAME.depthFront, lastV?.front?.[0] ?? 0, lastV?.front?.[1] ?? 0, 0, 0);
+      f.prevViewProj = prevValid ? prevViewProj : null; f.depthPlanes = [near, far];
       put(FRAME.eyeT, E[0], E[1], E[2], seconds);
       put(FRAME.sunDir, ...L.sunDir, sky.sunRadius * RAD);
       put(FRAME.sunE, ...L.sunE, exposure);
@@ -589,6 +627,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
         bind(UNITS.u_detail, detailTex); bind(UNITS.u_trans, luts.transmittance); bind(UNITS.u_skyView, luts.skyView);
         bind(UNITS.u_aerial, luts.aerial); bind(UNITS.u_shadow, terrain.shadowTexture()); bind(UNITS.u_cityHeight, cityTex ?? cityStub);
         bind(UNITS.u_cloudShadow, clouds_.shadowTexture());
+        bind(UNITS.u_occlusion, occ.texture); bind(UNITS.u_sceneDepth, occ.depth);
         gl.activeTexture(gl.TEXTURE0); shadows.bind();
       };
       bindShared();
@@ -610,17 +649,23 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       // The far pass (world/lod.js depthResolution, README "Depth"): the continental base beyond the near pass's far
       // plane, with its own near and far planes and depth, then the depth is cleared for the near pass, whose content
       // is all nearer. Two frusta instead of one: a 24-bit depth buffer from 1 m to 900 km would resolve 50 km at 900 km.
-      if (f.farPass && globe?.on) { globe.draw(f, f.vpRelFar); clouds_.drawFar?.(f, f.vpRelFar); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); }
+      // Class ids for a capture (pipeline.classes; docs/render-buffers.md): after each thing that writes depth, the pixels
+      // whose depth changed are its own. Ids: 1 + the layer's place in `classNames`.
+      const cls = classIds?.on ? pipeline.classes() : null;
+      const classNames = cls ? [...layers.map((l) => l.id), "aircraft", "trees", "far"] : null;
+      const mark = (name) => { if (cls) { cls.mark(1 + classNames.indexOf(name)); bindShared(); } };
+      if (f.farPass && globe?.on) { globe.draw(f, f.vpRelFar); clouds_.drawFar?.(f, f.vpRelFar); mark("far"); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); cls?.cleared(); }
       // Opaque layers, then the sky where nothing was drawn, then lights and clouds over them.
       // The trees (objects.js drawTrees) are blended over what is behind them: after the sky, and when the eye is below the
       // clouds' base after the clouds too (they stand in front of them); above the base, before (the clouds are in front).
       const treesLate = eyeMsl < clouds.base;
       for (const phase of [undefined, "sky", "late"]) {
-        for (const layer of layers) if (drawn(layer) && layer.phase === phase) layer.draw(f);
-        if (phase === undefined) withAircraftDepth(f, () => airframe().draw(f));
-        if (objects.on && pick.region && phase === (treesLate ? "late" : "sky")) objects.drawTrees(f);
+        for (const layer of layers) if (drawn(layer) && layer.phase === phase) { layer.draw(f); mark(layer.id); }
+        if (phase === undefined) { withAircraftDepth(f, () => airframe().draw(f)); mark("aircraft"); }
+        if (objects.on && pick.region && phase === (treesLate ? "late" : "sky")) { objects.drawTrees(f); mark("trees"); }
       }
       withAircraftDepth(f, () => airframe().drawLate(f));
+      if (cls) { mark("aircraft"); classIds.data = cls.read(); classIds.names = ["none", ...classNames]; }
       // The device report's test patches (gfx/report.js), into the scene target so they go through the whole pipeline.
       if (reportTop !== null) { patches ??= createPatches(gl, program, !caps.hdr); patches.draw(scene.w, scene.h, scene.w / width, reportTop); }
       gl.bindVertexArray(null);
@@ -636,7 +681,14 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
           glare = { E: L.sunE.map((v) => v * k), tan: [l, r, b, t], cam: [...cam, rad], uv: [ux, uy, disc] };
         }
       }
-      pipeline.end(canvas.width, canvas.height, exposure, L.white, glare);
+      // The frame's depth and view for the occlusion passes and the next frame's readers. The contact shadow's light is the
+      // one that casts: the Sun while it is up, the Moon when it is the direct light (as gfx/shadow.js).
+      // What the airframe drew in the front depth range: the cockpit with its own planes, or all of it from high up.
+      const front = (f.vehicle ? airframe().frontPlanes?.(f) : null) ?? (f.viewProjNear1 ? [f.nearRaised, far] : null);
+      const caster = sky.sun.altitude > -1 ? 1 : (sky.moon.altitude > 2 && sky.sun.altitude < -4 ? 2 : 0);
+      pipeline.end(canvas.width, canvas.height, exposure, L.white, glare, { tan: [l, r, b, t], near, far, front, right: R, up: U, fwd: F, eye: E,
+        prevViewProj: prevValid ? prevViewProj : null, light: { dir: caster === 2 ? L.moonDir : L.sunDir, kind: caster } });
+      prevViewProj.set(f.viewProj); prevValid = true;
       timing.post = clock() - t0;
     },
   };
