@@ -117,6 +117,11 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
   });
   // A clear sky by default: the clouds are procedural (not weather) and would hide the event being watched.
   if (params.get("clouds") !== "1") renderer.setLayer("clouds", false);
+  // Layers the link switches (`hide`, `show`), against the defaults above; a toggle in the menu is written back the same way.
+  const layerDefault = Object.fromEntries(renderer.layers().map((l) => [l.id, l.on]));
+  const noLayer = [...(scene?.hide ?? []), ...(scene?.show ?? [])].filter((id) => !(id in layerDefault));
+  for (const id of scene?.hide ?? []) if (id in layerDefault) renderer.setLayer(id, false);
+  for (const id of scene?.show ?? []) if (id in layerDefault) renderer.setLayer(id, true);
   const sky = createSky(world.ephemerisBytes, world.manifest.ephemeris);
   window.gradsimBoot?.working("buildings");
   window.gradsimBoot?.working("imagery");
@@ -139,22 +144,26 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
   const startMs = Math.min(spanTo, Math.max(spanFrom, rawMs));
   const outside = startMs !== rawMs;
   const clock = createClock({ utcMs: startMs, rate: want.rate, live: want.live && !outside, from: spanFrom, to: spanTo }, Date.now());
-  let paused = false, pausedAt = null;
+  // `paused=1`: the link is that instant, held.
+  let paused = scene?.paused === true, pausedAt = paused ? startMs : null;
   const nowMs = () => (paused ? pausedAt : clock.now(Date.now()));
   const setRate = (r) => { if (paused) { paused = false; clock.set(pausedAt, Date.now()); } clock.setRate(r, Date.now()); ui(); publish(); };
   const setPaused = (on) => { if (on && !paused) { pausedAt = clock.now(Date.now()); paused = true; } else if (!on && paused) { clock.set(pausedAt, Date.now()); paused = false; } ui(); publish(); };
   const setTime = (ms) => { ms = Math.min(spanTo, Math.max(spanFrom, ms)); if (paused) pausedAt = ms; else clock.set(ms, Date.now()); renderer.jumped(); publish(); };
   const round = (n, d) => { const p = 10 ** d; return Math.round(n * p) / p; };
   const stamp = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
-  function writeUrl() {
+  /** `now`: Copy link. The link is then the instant on the clock, not the one the page was opened with. */
+  function writeUrl(now = false) {
     const live = clock.live() && !paused;
-    let ms = !edited && want.utcMs != null ? Math.round(want.utcMs / 1000) * 1000 : Math.round(nowMs() / 1000) * 1000;
+    let ms = !edited && !now && want.utcMs != null ? Math.round(want.utcMs / 1000) * 1000 : Math.round(nowMs() / 1000) * 1000;
     ms = Math.min(sky.to.getTime(), Math.max(sky.from.getTime(), ms));
     const url = buildUrl({
       kind: "observe", place: region.id, preset: want.preset,
       lat: round(lat, 5), lon: round(lon, 5), h: round(h0, 2), ref,
       bearing: round(view.bearing, 2), el: round(view.elevation, 2), fov: round(view.fov, 2),
-      vis: visibility ?? null, time: live ? null : stamp(ms), rate: clock.rate(), live,
+      vis: visibility ?? null, time: live ? null : stamp(ms), rate: clock.rate(), live, paused,
+      hide: renderer.layers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
+      show: renderer.layers().filter((l) => l.on && !layerDefault[l.id]).map((l) => l.id),
       tools: scene?.tools ?? {},
     });
     if (location.search !== url) history.replaceState(null, "", url);
@@ -237,7 +246,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
     const done = btn("Done", () => openMenu(false)); done.className = "primary"; done.style.flex = "0 0 96px";
     head.append(title, done);
     const items = [head, row(btn("Copy link", async () => {
-      writeUrl();
+      clearTimeout(pubTimer); writeUrl(true);
       try { await navigator.clipboard.writeText(location.href); showMsg?.("Link copied."); }
       catch { showMsg?.(location.href); }
     }), btn("All modes", () => { location.assign(location.pathname); }))];
@@ -262,7 +271,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
     for (const l of renderer.layers()) {
       const label = document.createElement("label"), box = document.createElement("input");
       box.type = "checkbox"; box.checked = l.on; box.title = l.source;
-      box.addEventListener("change", () => renderer.setLayer(l.id, box.checked));
+      box.addEventListener("change", () => { renderer.setLayer(l.id, box.checked); publish(); });
       label.append(box, l.label); items.push(label);
     }
     const keys = document.createElement("div"); keys.id = "obsKeys";
@@ -400,7 +409,13 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
     const turned = gyro.turn();
     if (turned) { view.bearing = gyroBase.bearing + turned.yaw * 180 / Math.PI; view.elevation = gyroBase.elevation + turned.pitch * 180 / Math.PI; clampView(); }
     paint();
-    if (!bootedFrame) { bootedFrame = true; window.gradsimBoot?.frame(); }
+    if (!bootedFrame) {
+      bootedFrame = true; window.gradsimBoot?.frame();
+      // The first frame compiles the shaders, which takes seconds. The link's instant is where the picture starts, so a
+      // clock that is not following the wall starts counting here, not when the page began to load.
+      if (!clock.live() && !paused && !edited) clock.set(startMs, Date.now());
+      if (noLayer.length) showMsg?.(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
+    }
     if (fpsOn) profile.record({ ...renderer.timing() }, { tiles: 0, cells: 0 });
     requestAnimationFrame(frame);
   }
