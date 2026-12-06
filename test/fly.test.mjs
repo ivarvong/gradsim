@@ -125,6 +125,10 @@ test("the briefing is a few lines that say how to fly from this start with this 
   const pad = briefFor({ device: "gamepad", start: "runway" }).join(" ");
   assert.ok(pad.includes("stick") && pad.includes("bindings") && pad.includes("Start"));
   assert.ok(briefFor({ device: "mouse" }).join(" ").includes("mouse is the yoke"));
+  for (const device of ["keyboard", "touch", "gamepad", "mouse"]) {
+    const air = briefFor({ device, start: "view", runway: "16" }).join(" ");
+    assert.ok(air.startsWith("In flight.") && !air.includes("runway 16") && !air.includes("55 kt"), `${device}: a start in the air somewhere names no runway`);
+  }
   assert.ok(briefFor({ assist: false }).join(" ").includes("The rudder is yours"));
   assert.ok(startHint({ start: "final", runway: "16" }).includes("final") && startHint({ start: "runway", runway: "16" }).includes("55 kt"));
   assert.ok(!/\bW\b|\bG\b/.test(startHint({ start: "final", device: "touch" }) + startHint({ start: "runway", device: "touch" })));
