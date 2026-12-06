@@ -131,6 +131,10 @@ Two aircraft, the baked places, runway or final, time by the hour, the scenario 
 | Flaps-10 stall, indicated | 40.7 KIAS against a recalled 35; KCAS is 49.4 against 48 | Likely the recalled indicated figure or the calibration table. Low. |
 | Stopped propeller glides worse than a windmilling one | 9.5 against 9.8 : 1, declared miss | Subtle, and the stopped blade is modelled too dirty. |
 | Carburettor heat at run-up | Passes by about 1 rpm | Does not feel like "up to 15%" of power. |
+| Roll mode | Time to half amplitude 0.049 s at 54.2 m/s against 0.092 s flight-estimated (0.066 against 0.124 at 40.7 m/s, 0.085 against 0.168 at 31.6 m/s): NASA TM-80163 table IX, `core/tests/linear.rs`. Declared miss, tolerance 25%. The report does not name its airplane; the geometry is the 172's | The roll starts and stops about twice as crisply as the flight data. Not tuned: the strips' roll damping is the place to look, and the report's roll inertia is only 8% above the model's. |
+| Short-period damping | Time to half amplitude 24 to 35% longer than TM-80163 table VI at the five conditions that trim, four of them outside 25% (periods 5 to 11% short). Declared miss, tolerance 25% | Slightly less pitch damping than flight. Low. |
+| Spiral at low speed | Unstable at CL 1.0 as in flight but twice as fast (23 s to double against 44 to 58); neutral at CL 0.6 where flight is stable (81 to 255 s to half); matches at CL 0.35 | Low: a slow mode the pilot corrects without noticing. |
+| Trim: idle glide near the stall | `trim glide` at 31.6 m/s indicated and 1,025 kg does not converge (residual 1e-3 m/s2, 4e-3 rad/s2); the same glide at the reference loading and 33 m/s does | A solver gap, not a flight one. The session starts untrimmed and the manifest says so. |
 | Touch stick | 70 px to full elevator | Owner's call; the input curve in gap 4 is the place to revisit it. |
 | SR-71 misses | Unstart lateral response, hot-day fuel flow, approach alpha, transonic acceleration | Real, and not what a 172 circuit teaches. Leave the SR-71 laws alone while the 172's roll is being fixed. |
 

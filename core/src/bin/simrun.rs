@@ -1,21 +1,24 @@
 //! Fly flights with no human and no browser, and write them out as trajectory datasets (`simcore::trajectory`).
 //!
 //! ```text
-//! simrun fly    [--vehicle c172|sr71] [--policy hold|random] [--seed N] [--episodes N] [--ticks N] [--stride N]
-//!               [--control-stride N] [--randomize] [--height M] [--speed MPS] [--mach M] [--heading DEG] [--parked]
-//!               [--fuel KG] [--scenario "directive; directive"] [--scenario-file PATH] [--at LAT,LON] [--level M]
-//!               [--tile PATH]... [--outside M] [--threads N] [--no-logs] [--build ID] [--out DIR]
-//! simrun export <log.simlog> [--tile PATH]... [--stride N] [--build ID] --out DIR
+//! simrun fly    [--vehicle c172|sr71] [--policy hold|random|feedback] [--gains FILE] [--linearize rates|step]
+//!               [--seed N] [--episodes N] [--ticks N] [--stride N] [--control-stride N] [--randomize] [--height M]
+//!               [--speed MPS] [--mach M] [--heading DEG] [--parked] [--fuel KG] [--scenario "directive; directive"]
+//!               [--scenario-file PATH] [--at LAT,LON] [--level M] [--tile PATH]... [--outside M] [--threads N]
+//!               [--no-logs] [--build ID] [--out DIR]
+//! simrun export <log.simlog> [--tile PATH]... [--stride N] [--linearize rates|step] [--build ID] --out DIR
 //! simrun bench  [the start and scenario options of fly] [--ticks N]
 //! ```
 //! `fly` writes `DIR/trajectories.f64` (rows of little-endian doubles), `DIR/manifest.json` (columns, units, frames,
 //! build, terrain, seeds, fingerprints) and `DIR/logs/ep-NNNNNN.simlog` (each episode as a log `replay` accepts).
 //! `export` does the same for one recorded log and exits 1 if the replay does not reach the log's fingerprint.
-//! `bench` times the step alone under the hold pilot. docs/trajectories.md has the format.
+//! `bench` times the step alone under the hold pilot. `--linearize` appends a linear model of the C172 to every row
+//! and `--policy feedback --gains FILE` flies it by a linear state-feedback law (`trajectory::Feedback`); a scenario's
+//! `trim` directive starts an airborne C172 in steady flight. docs/trajectories.md has the format.
 use simcore::log::{Log, Verdict};
 use simcore::session::Kind;
 use simcore::terrain::{Terrain, Tile};
-use simcore::trajectory::{self, Dataset, Episode, EpisodeRecord, Policy, Setup, Source};
+use simcore::trajectory::{self, Dataset, Episode, EpisodeRecord, Feedback, Linearization, Options, Policy, Setup, Source};
 use simcore::world::Spawn;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -27,6 +30,8 @@ use std::time::Instant;
 
 const USAGE: &str = "usage: simrun fly|export|bench ... (see core/src/bin/simrun.rs or docs/trajectories.md)";
 const DATA_FILE: &str = "trajectories.f64";
+/// Degrees in a radian, for the summary lines.
+const DEG: f64 = 180.0 / std::f64::consts::PI;
 
 /// Command-line options: flags with a value, flags without, and positional words.
 struct Args {
@@ -73,6 +78,14 @@ impl Args {
             Some(k) => Err(format!("unknown option {k}\n{USAGE}")),
             None => Ok(()),
         }
+    }
+}
+
+/// `--linearize rates|step`: the linear model every row carries, if any.
+fn linearization(args: &Args) -> Result<Option<Linearization>, String> {
+    match args.get("--linearize") {
+        None => Ok(None),
+        Some(name) => Linearization::parse(name).map(Some).ok_or("--linearize must be rates or step".to_string()),
     }
 }
 
@@ -177,10 +190,35 @@ fn write_dataset(dir: &Path, manifest: &str) -> Result<(), String> {
 
 fn fly(args: &Args) -> Result<bool, String> {
     let mut allowed = START_OPTIONS.to_vec();
-    allowed.extend(["--policy", "--seed", "--episodes", "--stride", "--control-stride", "--threads", "--no-logs", "--out"]);
+    allowed.extend([
+        "--policy",
+        "--gains",
+        "--linearize",
+        "--seed",
+        "--episodes",
+        "--stride",
+        "--control-stride",
+        "--threads",
+        "--no-logs",
+        "--out",
+    ]);
     args.known(&allowed)?;
     let base = setup(args)?;
-    let policy = Policy::parse(args.get("--policy").unwrap_or("random")).ok_or("--policy must be hold or random")?;
+    let policy = Policy::parse(args.get("--policy").unwrap_or("random")).ok_or("--policy must be hold, random or feedback")?;
+    let linearization = linearization(args)?;
+    let gains = match (policy, args.get("--gains")) {
+        (Policy::Feedback, None) => return Err("--policy feedback needs --gains FILE".to_string()),
+        (Policy::Feedback, Some(path)) => {
+            let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+            let law = Feedback::parse(&bytes)
+                .ok_or(format!("{path} is not a gains file: {} finite little-endian doubles (K 4 x 13, z0, u0)", Feedback::LEN))?;
+            Some(law)
+        }
+        (_, Some(_)) => return Err("--gains goes with --policy feedback".to_string()),
+        (_, None) => None,
+    };
+    let options = Options { linearization, feedback: gains.as_ref() };
+    let cols = trajectory::columns_with(base.kind, linearization).len();
     let seed: u64 = args.number("--seed", 0)?;
     let episodes: u64 = args.number("--episodes", 1)?;
     let ticks: u64 = args.number("--ticks", 7200)?;
@@ -210,7 +248,7 @@ fn fly(args: &Args) -> Result<bool, String> {
     let mut failure: Option<String> = None;
     std::thread::scope(|scope| {
         for _ in 0..threads {
-            let (tx, base, build, next) = (tx.clone(), &base, &build, &next);
+            let (tx, base, build, next, options) = (tx.clone(), &base, &build, &next, &options);
             scope.spawn(move || loop {
                 let index = next.fetch_add(1, Ordering::Relaxed);
                 if index >= episodes {
@@ -220,7 +258,7 @@ fn fly(args: &Args) -> Result<bool, String> {
                 let seed = trajectory::episode_seed(seed, index);
                 let (world, pilot) = trajectory::streams(seed);
                 let setup = if randomized { trajectory::randomize(base, world) } else { base.clone() };
-                let flown = trajectory::fly(&setup, policy, pilot, ticks, stride, control_stride, build)
+                let flown = trajectory::fly_with(&setup, policy, pilot, ticks, stride, control_stride, build, options)
                     .map(|episode| Flown { index, seed, setup, episode, busy: clock.elapsed().as_secs_f64() })
                     .map_err(|e| format!("episode {index}: {e:?}"));
                 if tx.send(flown).is_err() {
@@ -278,44 +316,69 @@ fn fly(args: &Args) -> Result<bool, String> {
         let (kind, terrain, hz) = (base.kind, base.terrain_ref(), base.hz);
         write_dataset(
             dir,
-            &trajectory::manifest(&Dataset { kind, terrain, source, stride, hz, build: &build, file: DATA_FILE, episodes: &records }),
+            &trajectory::manifest(&Dataset {
+                kind,
+                terrain,
+                source,
+                stride,
+                hz,
+                build: &build,
+                file: DATA_FILE,
+                episodes: &records,
+                linearization,
+            }),
         )?;
     }
     let hz = base.hz as f64;
     let per_core = total_ticks as f64 / busy.max(1e-9);
     let aggregate = total_ticks as f64 / wall.max(1e-9);
     println!(
-        "{} {}: episodes {episodes} ({crashed} crashed, {diverged} diverged), rows {total_rows} x {} columns, ticks {total_ticks}, {wall:.2} s on {threads} threads; {per_core:.0} ticks/s per core ({:.1}x real time), {aggregate:.0} ticks/s in all ({:.0}x real time)",
+        "{} {}: episodes {episodes} ({crashed} crashed, {diverged} diverged), rows {total_rows} x {cols} columns, ticks {total_ticks}, {wall:.2} s on {threads} threads; {per_core:.0} ticks/s per core ({:.1}x real time), {aggregate:.0} ticks/s in all ({:.0}x real time)",
         base.kind.name(),
         policy.name(),
-        trajectory::columns(base.kind).len(),
         per_core / hz,
         aggregate / hz,
     );
     if let Some(dir) = &out {
-        println!(
-            "wrote {} ({} bytes) and manifest.json, build {build}",
-            dir.join(DATA_FILE).display(),
-            total_rows * 8 * trajectory::columns(base.kind).len() as u64
-        );
+        println!("wrote {} ({} bytes) and manifest.json, build {build}", dir.join(DATA_FILE).display(), total_rows * 8 * cols as u64);
+    }
+    let untrimmed = records.iter().filter(|r| matches!(r.trim, Some(Err(_)))).count();
+    if untrimmed > 0 {
+        println!("trim: {untrimmed} of {episodes} episodes did not trim and started as spawned (manifest: episodes[].trim)");
     }
     if let [only] = records.as_slice() {
+        if let Some(Ok(t)) = &only.trim {
+            println!(
+                "trim {}: alpha {:.3} deg, pitch {:.3} deg, path {:.3} deg, {:.0} rpm, throttle {:.4}; residual with the wire's controls {:.1e} m/s2, {:.1e} rad/s2",
+                t.condition.label(),
+                t.alpha * DEG,
+                t.pitch * DEG,
+                t.path * DEG,
+                t.engine_speed * 30.0 / std::f64::consts::PI,
+                t.inputs.throttle,
+                t.wire_residual.linear,
+                t.wire_residual.angular
+            );
+        }
         println!("end tick {} fingerprint {:016x} {}", only.end_tick, only.fingerprint, simcore::snapshot::status_label(only.status));
     }
     Ok(true)
 }
 
 fn export(args: &Args) -> Result<bool, String> {
-    args.known(&["--tile", "--stride", "--build", "--out"])?;
+    args.known(&["--tile", "--stride", "--linearize", "--build", "--out"])?;
     let path = args.words.get(1).ok_or(USAGE)?;
     let dir = PathBuf::from(args.get("--out").ok_or("export needs --out DIR")?);
     let stride: u64 = args.number("--stride", 4)?;
     let build = build_id(args);
+    let linearization = linearization(args)?;
+    let options = Options { linearization, feedback: None };
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let log = Log::parse(&text).map_err(|e| format!("not a valid log: {e:?}"))?;
     let tiles = tiles(args)?;
     let started = Instant::now();
-    let (episode, verdict) = trajectory::export(&log, &tiles, stride, &build).map_err(|e| format!("export failed: {e:?}"))?;
+    let (episode, verdict) =
+        trajectory::export_with(&log, &tiles, stride, &build, &options).map_err(|e| format!("export failed: {e:?}"))?;
     let wall = started.elapsed().as_secs_f64();
     let setup = Setup::from_log(&log, &tiles).map_err(|e| format!("export failed: {e:?}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
@@ -326,7 +389,17 @@ fn export(args: &Args) -> Result<bool, String> {
     let (kind, terrain, hz) = (setup.kind, setup.terrain_ref(), setup.hz);
     write_dataset(
         &dir,
-        &trajectory::manifest(&Dataset { kind, terrain, source, stride, hz, build: &build, file: DATA_FILE, episodes: &[record] }),
+        &trajectory::manifest(&Dataset {
+            kind,
+            terrain,
+            source,
+            stride,
+            hz,
+            build: &build,
+            file: DATA_FILE,
+            episodes: &[record],
+            linearization,
+        }),
     )?;
     let word = if verdict == Verdict::Match { "MATCH" } else { "DIVERGED" };
     println!(
@@ -350,7 +423,9 @@ fn bench(args: &Args) -> Result<bool, String> {
     let setup = if args.has("--randomize") { trajectory::randomize(&base, 1) } else { base };
     let mut session = setup.open(simcore::snapshot::Provenance::Integrated).map_err(|e| format!("{e:?}"))?;
     let every = 12;
-    let mut pilot = trajectory::Pilot::new(setup.kind, Policy::Hold, 0, &session.snapshot(), every as f64 / setup.hz as f64);
+    let (held, trimmed) = (session.held(), matches!(session.trim(), Some(Ok(_))));
+    let mut pilot =
+        trajectory::Pilot::new(setup.kind, Policy::Hold, 0, &session.snapshot(), every as f64 / setup.hz as f64, &held, trimmed);
     // Timed in chunks of 1,200 ticks: on a busy machine the best chunk is the step on an undisturbed core.
     let (mut spent, mut chunk, mut chunks) = (0.0, 0.0, Vec::new());
     let mut tick = 0;

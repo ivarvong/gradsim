@@ -12,11 +12,13 @@
 //! Row convention (the usual observation-then-action pairing): the row at tick `t` holds the state at `t`, the
 //! observation at `t` as the pilot saw it (so the fields that depend on the held controls, `specific_force_*`,
 //! `trim` and `throttle`, reflect the controls held coming into `t`), and the action applied from `t` on.
+use crate::c172::linear::{self, Linear};
 use crate::c172::observe::{category, Category};
 use crate::c172::scenario::Scenario;
+use crate::c172::trim::{TrimError, Trimmed};
 use crate::c172::turbulence::Rng;
 use crate::c172::{self, mass};
-use crate::controls::{self, SCALE};
+use crate::controls::{self, Controls, Inputs, SCALE};
 use crate::env::Geodetic;
 use crate::log::{Flight, Log, ReplayError, TerrainRef, Verdict};
 use crate::num::{self, Angle};
@@ -25,10 +27,11 @@ use crate::sim::Status;
 use crate::snapshot::{self, Provenance, Snapshot, WIRE};
 use crate::sr71::{self, FuelLoad};
 use crate::terrain::{Terrain, Tile};
+use crate::time::Time;
 use crate::weather::KT;
 use crate::world::Spawn;
 
-pub const FORMAT: &str = "gradsim-trajectory-1";
+pub const FORMAT: &str = "gradsim-trajectory-2";
 /// The reference world of the headless tests: level ground at First Flight Airport.
 pub const DEFAULT_PLACE: (f64, f64, f64) = (36.013_615, -75.672_877_6, 3.54);
 
@@ -148,6 +151,54 @@ pub fn columns(kind: Kind) -> Vec<Column> {
         col(format!("obs.{name}"), "obs", unit, frame)
     }));
     out.extend(kind.controls().iter().map(|name| col(format!("action.{name}"), "action", action_unit(name), "")));
+    out
+}
+
+/// Which linear model a row carries (C172 only), about the row's own state and action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Linearization {
+    /// `c172::linear::linearize`: A = d(dz/dt)/dz, B = d(dz/dt)/du, and f = dz/dt.
+    Rates,
+    /// `c172::linear::linearize_step`: A = dz[k+1]/dz[k], B = dz[k+1]/du[k], and f = z[k+1], over one tick.
+    Step,
+}
+
+impl Linearization {
+    pub fn name(self) -> &'static str {
+        match self {
+            Linearization::Rates => "rates",
+            Linearization::Step => "step",
+        }
+    }
+    pub fn parse(name: &str) -> Option<Linearization> {
+        [Linearization::Rates, Linearization::Step].into_iter().find(|l| l.name() == name)
+    }
+}
+
+/// The columns a linearisation adds to a row, after the action: the point `lin.z.*` (flight coordinates,
+/// `c172::linear::NAMES`; north and east are measured from the row's own position, so they are zero), what the
+/// model maps it to `lin.f.*`, then `lin.A.<out>.<in>` row by row and `lin.B.<out>.<control>` row by row.
+pub fn linear_columns() -> Vec<Column> {
+    const FRAME: &str = "flight coordinates (c172::linear)";
+    let col = |name: String, unit: &'static str| Column { name, group: "lin", unit, frame: FRAME };
+    let names = linear::NAMES;
+    let mut out: Vec<Column> = names.iter().map(|(n, unit)| col(format!("lin.z.{n}"), unit)).collect();
+    out.extend(names.iter().map(|(n, _)| col(format!("lin.f.{n}"), "see linearization.f")));
+    for (i, _) in names {
+        out.extend(names.iter().map(|(j, _)| col(format!("lin.A.{i}.{j}"), "see linearization.A")));
+    }
+    for (i, _) in names {
+        out.extend(linear::CONTROL_NAMES.iter().map(|j| col(format!("lin.B.{i}.{j}"), "see linearization.B")));
+    }
+    out
+}
+
+/// The columns of a row with an optional linearisation.
+pub fn columns_with(kind: Kind, linearization: Option<Linearization>) -> Vec<Column> {
+    let mut out = columns(kind);
+    if linearization.is_some() && kind == Kind::C172 {
+        out.extend(linear_columns());
+    }
     out
 }
 
@@ -332,6 +383,8 @@ pub struct Episode {
     pub ended: Ended,
     /// The flight as a format 4 log (`log`), sealed with `fingerprint`.
     pub log: String,
+    /// How the start's trim went, when the scenario asked for one (`trim level` and its kin).
+    pub trim: Option<Result<Trimmed, TrimError>>,
 }
 
 impl Episode {
@@ -353,6 +406,111 @@ pub enum FlyError {
     Sr71Parked,
     Controls(AdvanceError),
     Replay(ReplayError),
+    /// Linearisation and the feedback pilot are the C172's.
+    C172Only,
+    /// The feedback policy needs its gains (`Options::feedback`).
+    Gains,
+}
+
+/// What `fly_with` and `export_with` can add to a flight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Options<'a> {
+    /// Append a linear model to every row (C172).
+    pub linearization: Option<Linearization>,
+    /// The gains of the `Policy::Feedback` pilot.
+    pub feedback: Option<&'a Feedback>,
+}
+
+/// A linear state-feedback law in the flight coordinates of `c172::linear`: u = u0 - K (z - z0), for the four
+/// controls of `linear::CONTROL_NAMES` (pitch stick, roll, yaw, throttle; every other control stays as the session
+/// started). North and east in `z0` are offsets from where the episode starts; the heading error is taken the short
+/// way round. The controls are clamped to their travel and rounded to the wire.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Feedback {
+    /// Row-major, `linear::M` rows of `linear::N`.
+    pub k: Vec<f64>,
+    pub z0: [f64; linear::N],
+    pub u0: [f64; linear::M],
+}
+
+impl Feedback {
+    /// The number of doubles in a gains file: K (4 x 13, row-major), then z0 (13), then u0 (4).
+    pub const LEN: usize = linear::M * linear::N + linear::N + linear::M;
+
+    /// A gains file: `LEN` little-endian IEEE 754 doubles, all finite.
+    pub fn parse(bytes: &[u8]) -> Option<Feedback> {
+        if bytes.len() != Feedback::LEN * 8 {
+            return None;
+        }
+        let x: Vec<f64> = bytes.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap_or([0; 8]))).collect();
+        if x.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        let nk = linear::M * linear::N;
+        let mut z0 = [0.0; linear::N];
+        let mut u0 = [0.0; linear::M];
+        z0.copy_from_slice(&x[nk..nk + linear::N]);
+        u0.copy_from_slice(&x[nk + linear::N..]);
+        Some(Feedback { k: x[..nk].to_vec(), z0, u0 })
+    }
+
+    /// The controls on the wire for flight coordinates `z`, the other controls as `held`.
+    pub fn act(&self, z: &[f64; linear::N], held: &[i32]) -> Vec<i32> {
+        let pi = core::f64::consts::PI;
+        let mut wire = held.to_vec();
+        for (row, slot) in [0usize, 1, 2, 4].into_iter().enumerate() {
+            let mut u = self.u0[row];
+            for (j, (z, z0)) in z.iter().zip(&self.z0).enumerate() {
+                let mut d = z - z0;
+                if j == linear::HEADING {
+                    d = if d > pi {
+                        d - 2.0 * pi
+                    } else if d < -pi {
+                        d + 2.0 * pi
+                    } else {
+                        d
+                    };
+                }
+                u -= self.k[row * linear::N + j] * d;
+            }
+            if let Some(w) = wire.get_mut(slot) {
+                *w = quantise(u, if slot == 4 { 0.0 } else { -1.0 });
+            }
+        }
+        wire
+    }
+}
+
+/// The C172's flight coordinates in a session, north and east from `origin`.
+fn flight_coordinates(session: &Session, origin: &linear::Origin) -> Option<[f64; linear::N]> {
+    let (_, env, state, _) = session.c172_parts()?;
+    let t = Time::at(state.body.tick, session.dt(), 0.0);
+    Some(linear::to_flight(env, t, origin, &state.body.motion, &state.body.stores))
+}
+
+/// The linear model about a session's state under the controls `action`, as the columns of `linear_columns`.
+fn push_linear(out: &mut Vec<f64>, session: &Session, action: &[i32], kind: Linearization) {
+    let model: Option<Linear> = session.c172_parts().and_then(|(veh, env, state, _)| {
+        let raw: [i32; controls::COUNT] = action.try_into().ok()?;
+        let inputs = Inputs::from(&Controls::parse(raw).ok()?);
+        if state.status != Status::Flying {
+            return None;
+        }
+        Some(match kind {
+            Linearization::Rates => linear::linearize(veh, env, state, &inputs, session.dt(), 1.0),
+            Linearization::Step => linear::linearize_step(veh, env, state, &inputs, session.dt(), 1.0),
+        })
+    });
+    match model {
+        Some(m) => {
+            out.extend(m.z);
+            out.extend(m.f);
+            out.extend(m.a);
+            out.extend(m.b);
+        }
+        // A crashed vehicle has no dynamics to linearise.
+        None => out.extend(core::iter::repeat_n(f64::NAN, linear_columns().len())),
+    }
 }
 
 fn push_row(out: &mut Vec<f64>, session: &Session, snap: &Snapshot, action: &[i32]) {
@@ -384,24 +542,56 @@ pub fn fly(
     control_stride: u64,
     build: &str,
 ) -> Result<Episode, FlyError> {
+    fly_with(setup, policy, seed, ticks, stride, control_stride, build, &Options::default())
+}
+
+/// `fly` with a linear model on every row, or flown by a feedback law (`Options`).
+#[allow(clippy::too_many_arguments)]
+pub fn fly_with(
+    setup: &Setup,
+    policy: Policy,
+    seed: u64,
+    ticks: u64,
+    stride: u64,
+    control_stride: u64,
+    build: &str,
+    options: &Options,
+) -> Result<Episode, FlyError> {
     if stride == 0 || control_stride == 0 {
         return Err(FlyError::Stride);
     }
+    if setup.kind != Kind::C172 && (options.linearization.is_some() || policy == Policy::Feedback) {
+        return Err(FlyError::C172Only);
+    }
+    let gains = match (policy, options.feedback) {
+        (Policy::Feedback, None) => return Err(FlyError::Gains),
+        (Policy::Feedback, gains) => gains,
+        (Policy::Hold | Policy::Random, _) => None,
+    };
     if setup.kind == Kind::Sr71 && setup.spawn == Spawn::Parked {
         return Err(FlyError::Sr71Parked);
     }
     let mut session = setup.open(Provenance::Integrated).map_err(FlyError::Setup)?;
-    let cols = columns(setup.kind).len();
+    let cols = columns_with(setup.kind, options.linearization).len();
     let mut data = Vec::with_capacity(cols * (ticks / stride + 1) as usize);
     let mut log = setup.log_header(build);
-    let mut pilot = Pilot::new(setup.kind, policy, seed, &session.snapshot(), control_stride as f64 / setup.hz as f64);
+    let trim = session.trim().copied();
+    let held = session.held();
+    let trimmed = matches!(trim, Some(Ok(_)));
+    let mut pilot = Pilot::new(setup.kind, policy, seed, &session.snapshot(), control_stride as f64 / setup.hz as f64, &held, trimmed);
+    // The feedback law measures north and east from where the episode starts.
+    let origin = session.c172_parts().map(|(_, env, state, _)| linear::Origin::here(env, Time::EPOCH, state.body.motion.pos));
     let mut action: Vec<i32> = Vec::new();
     let mut ended = Ended::Completed;
     let mut tick = 0u64;
     loop {
         let snap = session.snapshot();
         if tick.is_multiple_of(control_stride) {
-            let next = pilot.act(&snap);
+            let z = origin.as_ref().and_then(|o| flight_coordinates(&session, o));
+            let next = match (gains, z) {
+                (Some(law), Some(z)) => law.act(&z, &held),
+                _ => pilot.act(&snap),
+            };
             if next != action {
                 log += &format!("row {tick} {}\n", next.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
                 action = next;
@@ -409,6 +599,9 @@ pub fn fly(
         }
         if tick.is_multiple_of(stride) {
             push_row(&mut data, &session, &snap, &action);
+            if let Some(kind) = options.linearization {
+                push_linear(&mut data, &session, &action, kind);
+            }
         }
         if snap.status != Status::Flying {
             ended = Ended::Crashed;
@@ -431,14 +624,22 @@ pub fn fly(
     let end_tick = session.tick().0;
     let fingerprint = session.fingerprint();
     log += &format!("end {end_tick} {fingerprint:016x}\n");
-    Ok(Episode { kind: setup.kind, data, cols, end_tick, fingerprint, status: session.snapshot().status, ended, log })
+    Ok(Episode { kind: setup.kind, data, cols, end_tick, fingerprint, status: session.snapshot().status, ended, log, trim })
 }
 
 /// Re-fly a log and sample it: the log's flight as a table. The verdict says whether the replay reached the
 /// fingerprint the log sealed; the episode's own `fingerprint` is where the replay ended.
 pub fn export(log: &Log, tiles: &[Tile], stride: u64, build: &str) -> Result<(Episode, Verdict), FlyError> {
+    export_with(log, tiles, stride, build, &Options::default())
+}
+
+/// `export` with a linear model on every row (`Options::linearization`; C172 logs).
+pub fn export_with(log: &Log, tiles: &[Tile], stride: u64, build: &str, options: &Options) -> Result<(Episode, Verdict), FlyError> {
     if stride == 0 {
         return Err(FlyError::Stride);
+    }
+    if log.flight.kind() != Kind::C172 && options.linearization.is_some() {
+        return Err(FlyError::C172Only);
     }
     let setup = Setup::from_log(log, tiles).map_err(FlyError::Replay)?;
     let mut session = setup.session(log.at, log.heading, Provenance::Replayed).map_err(FlyError::Setup)?;
@@ -446,9 +647,10 @@ pub fn export(log: &Log, tiles: &[Tile], stride: u64, build: &str) -> Result<(Ep
         Flight::C172 { rows, .. } => rows.iter().map(|(t, u)| (*t, u.wire().to_vec())).collect(),
         Flight::Sr71 { rows, .. } => rows.iter().map(|(t, u)| (*t, u.wire().to_vec())).collect(),
     };
-    let cols = columns(setup.kind).len();
+    let cols = columns_with(setup.kind, options.linearization).len();
     let mut data = Vec::with_capacity(cols * (log.end_tick / stride + 1) as usize);
     let mut text = setup.log_header(build);
+    let trim = session.trim().copied();
     for (tick, wire) in &rows {
         text += &format!("row {tick} {}\n", wire.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
     }
@@ -462,6 +664,9 @@ pub fn export(log: &Log, tiles: &[Tile], stride: u64, build: &str) -> Result<(Ep
         let action = rows.get(segment).map_or(&[][..], |(_, wire)| wire.as_slice());
         if tick.is_multiple_of(stride) {
             push_row(&mut data, &session, &session.snapshot(), action);
+            if let Some(kind) = options.linearization {
+                push_linear(&mut data, &session, action, kind);
+            }
         }
         if tick >= log.end_tick {
             break;
@@ -489,7 +694,7 @@ pub fn export(log: &Log, tiles: &[Tile], stride: u64, build: &str) -> Result<(Ep
     } else {
         Verdict::Diverged { recorded: log.end_fingerprint, replayed: fingerprint }
     };
-    Ok((Episode { kind: setup.kind, data, cols, end_tick, fingerprint, status, ended, log: text }, verdict))
+    Ok((Episode { kind: setup.kind, data, cols, end_tick, fingerprint, status, ended, log: text, trim }, verdict))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -504,6 +709,8 @@ pub enum Policy {
     /// The hold law chasing wandering targets (bank, altitude, speed, power) with band-limited stick and pedal
     /// noise on top, all from the seed. Protections for low height and low speed keep most episodes flying.
     Random,
+    /// A linear state-feedback law read from a gains file (`Feedback`; C172).
+    Feedback,
 }
 
 impl Policy {
@@ -511,10 +718,11 @@ impl Policy {
         match self {
             Policy::Hold => "hold",
             Policy::Random => "random",
+            Policy::Feedback => "feedback",
         }
     }
     pub fn parse(name: &str) -> Option<Policy> {
-        [Policy::Hold, Policy::Random].into_iter().find(|p| p.name() == name)
+        [Policy::Hold, Policy::Random, Policy::Feedback].into_iter().find(|p| p.name() == name)
     }
 }
 
@@ -553,6 +761,11 @@ pub struct Pilot {
     pitch: f64,
     trim: i32,
     power: f64,
+    /// The C172's stick, aileron, pedal and throttle that the laws work about: the trimmed controls the session
+    /// started with, or the gate circuit's constants for an untrimmed start.
+    about: [f64; 4],
+    /// The C172's pitch attitude for level flight: the trimmed attitude, or two hundredths of a radian.
+    level: f64,
     bank: Wander,
     climb: Wander,
     faster: Wander,
@@ -568,8 +781,11 @@ fn quantise(x: f64, low: f64) -> i32 {
 pub const SR71_CRUISE_POWER: f64 = 0.72;
 
 impl Pilot {
-    /// `start` is the snapshot at tick zero; `dt` the seconds between decisions.
-    pub fn new(kind: Kind, policy: Policy, seed: u64, start: &Snapshot, dt: f64) -> Pilot {
+    /// `start` is the snapshot at tick zero; `dt` the seconds between decisions; `held` the controls the session
+    /// starts with (`Session::held`) and `trimmed` whether they are a trim's (`Session::trim`).
+    pub fn new(kind: Kind, policy: Policy, seed: u64, start: &Snapshot, dt: f64, held: &[i32], trimmed: bool) -> Pilot {
+        let wire = |i: usize| held.get(i).map_or(0.0, |x| *x as f64 / SCALE as f64);
+        let c172_trimmed = trimmed && kind == Kind::C172;
         let parked = start.contacts > 0;
         let (altitude, speed) = match kind {
             // From the ground: climb 300 m and fly at 40 m/s (78 kt).
@@ -595,6 +811,8 @@ impl Pilot {
             pitch: start.pitch.radians(),
             trim: quantise(start.trim, -1.0),
             power: if start.throttle > 0.0 { start.throttle } else { SR71_CRUISE_POWER },
+            about: if c172_trimmed { [wire(0), wire(1), wire(2), wire(4)] } else { [0.1, 0.0, 0.0, 0.6] },
+            level: if c172_trimmed { start.pitch.radians() } else { 0.02 },
             bank,
             climb,
             faster,
@@ -639,20 +857,22 @@ impl Pilot {
         let slow = ias < C172_SLOW;
         let target_speed = (self.speed + faster).clamp(C172_SPEED.0, C172_SPEED.1);
         let target_bank = if low { 0.0 } else { bank.clamp(-C172_BANK, C172_BANK) };
-        let level = (0.02 + (self.altitude + climb - s.altitude_msl) * 0.003 - s.vertical_speed * 0.02).clamp(-0.12, 0.17);
+        let level = (self.level + (self.altitude + climb - s.altitude_msl) * 0.003 - s.vertical_speed * 0.02).clamp(-0.12, 0.17);
         let target_pitch = match (low, slow) {
             (_, true) => level.min(0.0),
             (true, false) => 0.10,
             (false, false) => level,
         };
         // Pitch: the gate circuit's attitude law. Roll and yaw: the tests' `level` (wings and ball), about a bank.
-        let pitch_stick = ((target_pitch - pitch) * 4.0 - q * 0.8 + 0.1).clamp(-1.0, 1.0) + stick[0];
-        let roll_stick = ((target_bank - roll) * 2.0 - p * 0.5).clamp(-0.6, 0.6) + stick[1];
-        let pedal = (s.beta.radians() * 4.0 - r * 1.0).clamp(-1.0, 1.0) + stick[2];
-        let throttle = if low || slow { 1.0 } else { (0.6 + (target_speed - ias) * 0.08 + push).clamp(0.15, 1.0) };
+        let [stick0, aileron0, pedal0, throttle0] = self.about;
+        let pitch_stick = ((target_pitch - pitch) * 4.0 - q * 0.8 + stick0).clamp(-1.0, 1.0) + stick[0];
+        let roll_stick = ((target_bank - roll) * 2.0 - p * 0.5 + aileron0).clamp(-0.6, 0.6) + stick[1];
+        let pedal = (s.beta.radians() * 4.0 - r * 1.0 + pedal0).clamp(-1.0, 1.0) + stick[2];
+        let throttle = if low || slow { 1.0 } else { (throttle0 + (target_speed - ias) * 0.08 + push).clamp(0.15, 1.0) };
         wire[0] = quantise(pitch_stick, -1.0);
         wire[1] = quantise(roll_stick, -1.0);
         wire[2] = quantise(pedal, -1.0);
+        wire[3] = self.trim;
         wire[4] = quantise(throttle, 0.0);
         wire
     }
@@ -863,6 +1083,8 @@ pub fn randomize(base: &Setup, seed: u64) -> Setup {
             }
             scenario.push(format!("load {} {} {} {}", lb[0], lb[1], lb[2], lb[3]));
             scenario.push(format!("fuel {} {}", gal[0], gal[1]));
+            // The episode starts in steady level flight at the drawn speed (no opening transient).
+            scenario.push("trim level".to_string());
             Setup { heading, spawn: Spawn::Airborne { height, speed }, scenario, ..base.clone() }
         }
         Kind::Sr71 => {
@@ -919,6 +1141,7 @@ pub struct EpisodeRecord {
     pub setup: Setup,
     /// The episode's log beside the trajectory file, when one was written.
     pub log: Option<String>,
+    pub trim: Option<Result<Trimmed, TrimError>>,
 }
 
 impl EpisodeRecord {
@@ -934,6 +1157,7 @@ impl EpisodeRecord {
             ended: e.ended,
             setup: setup.clone(),
             log,
+            trim: e.trim,
         }
     }
 
@@ -947,8 +1171,36 @@ impl EpisodeRecord {
             Kind::C172 => format!("\"scenario\":[{}]", s.scenario.iter().map(|l| json_string(l)).collect::<Vec<_>>().join(",")),
             Kind::Sr71 => format!("\"fuel_kg\":[{}],\"power\":{}", s.fuel.map(|x| x.to_string()).join(","), s.power),
         };
+        // The trim label: the condition, what was solved, and how steady it is with the wire's controls.
+        let trim = match &self.trim {
+            None => "null".to_string(),
+            Some(Err(e)) => format!("{{\"trimmed\":false,\"error\":{}}}", json_string(&format!("{e:?}"))),
+            Some(Ok(t)) => format!(
+                "{{\"trimmed\":true,\"condition\":{},\"true_airspeed_mps\":{},\"alpha_rad\":{},\"beta_rad\":{},\"roll_rad\":{},\"pitch_rad\":{},\"path_rad\":{},\"turn_rate_rad_s\":{},\"engine_speed_rad_s\":{},\"controls\":{{\"trim\":{},\"roll\":{},\"yaw\":{},\"throttle\":{}}},\"wire\":[{}],\"residual\":{{\"linear_mps2\":{:e},\"angular_rad_s2\":{:e}}},\"wire_residual\":{{\"linear_mps2\":{:e},\"angular_rad_s2\":{:e},\"engine_rad_s2\":{:e}}},\"newton_steps\":{}}}",
+                json_string(&t.condition.label()),
+                t.condition.speed,
+                t.alpha,
+                t.beta,
+                t.roll,
+                t.pitch,
+                t.path,
+                t.turn_rate,
+                t.engine_speed,
+                t.inputs.trim,
+                t.inputs.roll,
+                t.inputs.yaw,
+                t.inputs.throttle,
+                t.controls.wire().map(|x| x.to_string()).join(","),
+                t.residual.linear,
+                t.residual.angular,
+                t.wire_residual.linear,
+                t.wire_residual.angular,
+                t.wire_residual.engine,
+                t.iterations
+            ),
+        };
         format!(
-            "{{\"index\":{},\"seed\":{},\"row_start\":{},\"rows\":{},\"end_tick\":{},\"fingerprint\":\"{:016x}\",\"status\":{},\"ended\":\"{}\",\"spawn\":{{{spawn},\"lat_deg\":{},\"lon_deg\":{},\"heading_deg\":{}}},{vehicle},\"log\":{}}}",
+            "{{\"index\":{},\"seed\":{},\"row_start\":{},\"rows\":{},\"end_tick\":{},\"fingerprint\":\"{:016x}\",\"status\":{},\"ended\":\"{}\",\"spawn\":{{{spawn},\"lat_deg\":{},\"lon_deg\":{},\"heading_deg\":{}}},{vehicle},\"trim\":{trim},\"log\":{}}}",
             self.index,
             self.seed.map_or("null".to_string(), |x| x.to_string()),
             self.row_start,
@@ -987,13 +1239,48 @@ pub struct Dataset<'a> {
     /// The trajectory file's name beside the manifest.
     pub file: &'a str,
     pub episodes: &'a [EpisodeRecord],
+    /// The linear model every row carries, if any.
+    pub linearization: Option<Linearization>,
 }
 
 /// The sidecar manifest of a trajectory file, as JSON. Deterministic: no clock, no host name, no timing.
 pub fn manifest(d: &Dataset) -> String {
     let Dataset { kind, stride, hz, build, file, episodes, .. } = *d;
     let (terrain, source) = (&d.terrain, &d.source);
-    let cols = columns(kind);
+    let cols = columns_with(kind, d.linearization);
+    let names =
+        |xs: &[(&str, &str)]| xs.iter().map(|(n, u)| format!("{{\"name\":\"{n}\",\"unit\":\"{u}\"}}")).collect::<Vec<_>>().join(",");
+    let linearization = match d.linearization.filter(|_| kind == Kind::C172) {
+        None => "null".to_string(),
+        Some(l) => {
+            let (what, f, a, b) = match l {
+                Linearization::Rates => (
+                    "The continuous derivative of the flight coordinates z about the row's state x and action u, by central differences (c172::linear::linearize): dz/dt = f + A (z - lin.z) + B (u - action), to first order.",
+                    "dz/dt at the row: each state's unit per second",
+                    "d(dz_i/dt)/dz_j: unit of state i per second, per unit of state j",
+                    "d(dz_i/dt)/du_k: unit of state i per second, per unit of control travel",
+                ),
+                Linearization::Step => (
+                    "One pure step (one tick) in the flight coordinates z about the row's state and action, by central differences (c172::linear::linearize_step): z[next tick] = f + A (z - lin.z) + B (u - action), to first order, north and east measured from the row's position.",
+                    "z after one tick",
+                    "dz_i[next]/dz_j: unit of state i per unit of state j",
+                    "dz_i[next]/du_k: unit of state i per unit of control travel",
+                ),
+            };
+            format!(
+                "{{\"kind\":\"{}\",\"what\":{},\"state\":[{}],\"controls\":[{}],\"control_unit\":\"fraction of travel (the wire's thousandths / 1000): pitch is the stick, to which the trim wheel adds\",\"f\":{},\"A\":{},\"B\":{},\"layout\":\"lin.z (13), lin.f (13), lin.A (13 x 13, row-major: lin.A.<out>.<in>), lin.B (13 x 4, row-major)\",\"difference_steps\":{{\"state\":[{}],\"control\":{}}},\"held\":\"fuel, flaps, the engine's slow states, failures and the turbulence filters are held; a crashed row is NaN\"}}",
+                l.name(),
+                json_string(what),
+                names(&linear::NAMES),
+                linear::CONTROL_NAMES.map(|n| format!("\"{n}\"")).join(","),
+                json_string(f),
+                json_string(a),
+                json_string(b),
+                linear::STEPS.map(|x| x.to_string()).join(","),
+                linear::CONTROL_STEP
+            )
+        }
+    };
     let rows: u64 = episodes.iter().map(|e| e.rows).sum();
     let ticks: u64 = episodes.iter().map(|e| e.end_tick).sum();
     let hex = |f: &u64| format!("\"{f:016x}\"");
@@ -1038,7 +1325,7 @@ pub fn manifest(d: &Dataset) -> String {
         .join(",\n");
     let episodes_json = episodes.iter().map(|e| e.json()).collect::<Vec<_>>().join(",\n");
     format!(
-        "{{\"format\":\"{FORMAT}\",\n\"data\":{{\"file\":{},\"dtype\":\"<f8\",\"order\":\"row-major\",\"rows\":{rows},\"cols\":{}}},\n\"core\":{{\"version\":\"{}\",\"build\":{},\"snapshot_schema\":{},\"log_format\":{},\"tick_hz\":{hz}}},\n\"vehicle\":\"{}\",\n\"terrain\":{terrain},\n\"source\":{source},\n\"stride\":{stride},\n\"ticks\":{ticks},\n\"row\":\"One row every stride ticks from tick 0. state.* is the integrated rigid-body state and stores at the row's tick; obs.* is the core's snapshot at that tick as the pilot saw it (specific_force_*, trim and throttle reflect the controls held coming into the tick); action.* is the controls on the wire applied from that tick on. Angles are radians, everything else SI unless the unit says otherwise. Each episode's fingerprint is the sealed fingerprint of its state at end_tick: its log replays to it.\",\n\"columns\":[\n{columns}\n],\n\"schema\":{},\n\"episodes\":[\n{episodes_json}\n]}}\n",
+        "{{\"format\":\"{FORMAT}\",\n\"data\":{{\"file\":{},\"dtype\":\"<f8\",\"order\":\"row-major\",\"rows\":{rows},\"cols\":{}}},\n\"core\":{{\"version\":\"{}\",\"build\":{},\"snapshot_schema\":{},\"log_format\":{},\"tick_hz\":{hz}}},\n\"vehicle\":\"{}\",\n\"terrain\":{terrain},\n\"source\":{source},\n\"stride\":{stride},\n\"ticks\":{ticks},\n\"row\":\"One row every stride ticks from tick 0. state.* is the integrated rigid-body state and stores at the row's tick; obs.* is the core's snapshot at that tick as the pilot saw it (specific_force_*, trim and throttle reflect the controls held coming into the tick); action.* is the controls on the wire applied from that tick on. Angles are radians, everything else SI unless the unit says otherwise. Each episode's fingerprint is the sealed fingerprint of its state at end_tick: its log replays to it.\",\n\"columns\":[\n{columns}\n],\n\"linearization\":{linearization},\n\"schema\":{},\n\"episodes\":[\n{episodes_json}\n]}}\n",
         json_string(file),
         cols.len(),
         snapshot::CORE_VERSION,

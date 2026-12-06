@@ -17,6 +17,9 @@
 //! fail engine above 400     a failure: engine, flap_left, flap_right, pitot, pitot_and_drain, static, alternator or
 //! fail vacuum at 120        vacuum; from the start, `at` seconds into the flight, or `above` a height (ft) above
 //!                           the ground (at most 8 failures)
+//! trim level                an airborne start begins in steady flight at the spawn's speed (true airspeed), the
+//!                           session holding the controls that keep it (`c172::trim`): level, climb [throttle %],
+//!                           glide, descend <degrees>, or turn <bank degrees>
 //! ```
 use super::mass::{self, Loading, GALLON_KG, LB, TANK_CAPACITY_GAL};
 use super::systems::{self, Instruments, Scheduled, Surface, System, Systems, Trigger, MAX_FAILURES};
@@ -38,6 +41,8 @@ pub struct Scenario {
     pub carb_icing: bool,
     pub surface: Surface,
     pub failures: Vec<Scheduled>,
+    /// The steady flight condition an airborne start is trimmed to (the words after `trim`), if any.
+    pub trim: Option<String>,
     /// The directives as given, for the log.
     pub text: Vec<String>,
 }
@@ -61,6 +66,7 @@ impl Default for Scenario {
             carb_icing: false,
             surface: Surface::Dry,
             failures: Vec::new(),
+            trim: None,
             text: Vec::new(),
         }
     }
@@ -176,10 +182,20 @@ impl Scenario {
                     }
                     out.failures.push(Scheduled { system, trigger });
                 }
+                Some("trim") => {
+                    let words: Vec<&str> = w.collect();
+                    if super::trim::Condition::parse(&words, 50.0).is_none() {
+                        return Err(ScenarioError {
+                            line,
+                            expected: "level, climb [throttle %], glide, descend <degrees 0-30> or turn <bank degrees to 60>",
+                        });
+                    }
+                    out.trim = Some(words.join(" "));
+                }
                 _ => {
                     return Err(ScenarioError {
                         line,
-                        expected: "day, wind, gusts, turbulence, load, fuel, engine, carb_icing, runway or fail",
+                        expected: "day, wind, gusts, turbulence, load, fuel, engine, carb_icing, runway, fail or trim",
                     })
                 }
             }
