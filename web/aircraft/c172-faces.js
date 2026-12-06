@@ -228,7 +228,7 @@ export function drawFaces(c, S) {
     // Sixteenths 4..11: the Kollsman drum, 28.0 to 31.1 in eight overlapping rows.
     const x0 = -S / 2, y0 = -S / 2;
     const names = { 0: "N", 90: "E", 180: "S", 270: "W" };
-    const cw = S * (1 - 2 * STRIP_PAD), cx = (deg) => x0 + S * STRIP_PAD + deg / 360 * cw;
+    const cw = S * (1 - 2 * STRIP_PAD), cx = (deg) => x0 + S * STRIP_PAD + (1 - deg / 360) * cw;   // headings fall to the right, as on the card seen from behind
     for (let d = -30; d <= 390; d += 5) {
       const x = cx(d), h = d % 10 ? 0.10 : 0.16;
       c.fillRect(x - S * 0.0025, y0 + S * 0.01, S * 0.005, S * h * 0.6);
