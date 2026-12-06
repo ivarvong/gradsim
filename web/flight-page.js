@@ -18,7 +18,7 @@ import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
-import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight } from "./camera.js";
+import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal } from "./camera.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { trimCruise } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
@@ -742,7 +742,10 @@ function resize() {
 /** The instruments' layout for the size and the view: in portrait's cockpit view they sit on the airframe's panel. */
 function relayout() {
   // The view axis on screen: 45 % down, and in the Cessna's seat lower in the window so the panel is in it (camera.js).
-  const cy = view.mode === "cockpit" && VISUAL === "c172" && W > H ? cockpitBoresight(W, H, F) : H * 0.45;
+  // The focal length: 0.46 of the diagonal, and in the Cessna's seat on a landscape window the one that fits sky and panel.
+  const seat = view.mode === "cockpit" && VISUAL === "c172" && W > H;
+  F = seat ? cockpitFocal(W, H, view.zoom ?? 1) : Math.hypot(W, H) * 0.46;
+  const cy = seat ? cockpitBoresight(W, H, F) : H * 0.45;
   // The glareshield's sill on screen in the cockpit view (each airframe's own angle, camera.js FRAMING), with the head's pitch.
   const sill = view.mode === "cockpit" ? cy + F * Math.tan(Math.atan(FRAMING[VISUAL].sillTan) + (view.pitch ?? 0)) : null;
   // Portrait: the 2D dials, large, on the airframe's panel (about 120 CSS px each on a 440-wide phone, against 57 for the

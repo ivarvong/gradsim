@@ -56,20 +56,21 @@ export const SEAT_TRAVEL = 0.03;
 
 /**
  * Sections of the fuselage: [FS, top WL on the centreline, bottom WL, half width (in), superellipse exponent].
- * Top line: nose bowl WL 10 at FS -36, cowl WL 17 at the firewall, windscreen base FS 7 WL 18, windscreen top FS 27
- * WL 34, cabin top WL 41.5 (all S, POH Figure 6-1). Width: the cowling is 41.4 in across at the firewall (M,
+ * Top line: nose bowl WL 10 at FS -36, the cowl's deck rising evenly to WL 15.8 at the firewall and WL 16.6 at the
+ * windscreen's base, FS 7 (S, within the drawing's 1.5 in; a deck falling away from the glass all the way, as the
+ * photographs from the seat need: see GLARE), windscreen top FS 27 WL 34, cabin top WL 41.5 (all S, POH Figure 6-1). Width: the cowling is 41.4 in across at the firewall (M,
  * FlightGear); the cabin is 39.5 in inside at the window line (Q, Figure 6-4) under about an inch of door each side.
  * Bottom line: belly WL -20 at the firewall (S), floor WL -11 (S) over about 10 in of structure. The exponent squares
  * the section's shoulders: the cowl's top is 0.1 in lower at BL 8 and about 2.5 in lower at BL 18 than on the
  * centreline (M, FlightGear's cowling). Aft of the cabin the tailcone is APPROXIMATE (the three-view by eye).
  */
 export const SECTIONS = [
-  [-37.0, 9.3, -12.5, 14.0, 2.6],
-  [-31.0, 10.6, -15.5, 17.6, 3.2],
-  [-21.0, 12.7, -18.0, 19.6, 4.0],
-  [-9.0, 15.2, -19.5, 20.4, 4.4],
-  [0.0, 17.0, -20.0, 20.7, 4.6],
-  [7.0, 18.0, -20.5, 21.0, 4.6],
+  [-37.0, 9.5, -12.5, 14.0, 2.6],
+  [-31.0, 11.0, -15.5, 17.6, 3.2],
+  [-21.0, 12.8, -18.0, 19.6, 4.0],
+  [-9.0, 14.6, -19.5, 20.4, 4.4],
+  [0.0, 15.8, -20.0, 20.7, 4.6],
+  [7.0, 16.6, -20.5, 21.0, 4.6],
   [17.0, 26.2, -21.0, 21.3, 4.2],
   [27.0, 34.0, -21.5, 21.3, 4.0],
   [34.5, 39.0, -21.5, 21.3, 4.0],
@@ -85,19 +86,36 @@ export const SECTIONS = [
 ];
 export const FIREWALL_FS = 0, SCREEN_BASE_FS = 7;
 
-/** The section at a station, interpolated as the mesh is lofted (smoothstep between the table's rows). Inches. */
+/** The section at a station, as the mesh is lofted (layers/aircraft.js uses this function). Inches. */
 export function sectionAt(station) {
   const S = SECTIONS;
   if (station <= S[0][0]) return S[0].slice();
   for (let k = 0; k + 1 < S.length; k++) {
     const a = S[k], b = S[k + 1];
     if (station <= b[0]) {
-      const t = (station - a[0]) / (b[0] - a[0]), sm = t * t * (3 - 2 * t);
-      return a.map((v, j) => (j === 0 ? station : v + (b[j] - v) * sm));
+      const h = b[0] - a[0], t = (station - a[0]) / h, t2 = t * t, t3 = t2 * t;
+      return a.map((v, j) => (j === 0 ? station
+        : (2 * t3 - 3 * t2 + 1) * v + (t3 - 2 * t2 + t) * h * SLOPES[k][j] + (-2 * t3 + 3 * t2) * b[j] + (t3 - t2) * h * SLOPES[k + 1][j]));
     }
   }
   return S.at(-1).slice();
 }
+/** The loft between the table's rows: a monotone cubic (Fritsch and Carlson 1980) through each column, so the skin
+ *  has no step at a row and no overshoot between rows. SLOPES[row][column] is the column's slope per inch there. */
+const SLOPES = (() => {
+  const S = SECTIONS, n = S.length, out = S.map(() => [0, 0, 0, 0, 0]);
+  for (let j = 1; j < 5; j++) {
+    const d = []; for (let k = 0; k + 1 < n; k++) d.push((S[k + 1][j] - S[k][j]) / (S[k + 1][0] - S[k][0]));
+    const m = S.map((_, k) => (k === 0 ? d[0] : k === n - 1 ? d[n - 2] : d[k - 1] * d[k] <= 0 ? 0 : (d[k - 1] + d[k]) / 2));
+    for (let k = 0; k + 1 < n; k++) {
+      if (d[k] === 0) { m[k] = 0; m[k + 1] = 0; continue; }
+      const a = m[k] / d[k], b = m[k + 1] / d[k], r = a * a + b * b;
+      if (r > 9) { const t = 3 / Math.sqrt(r); m[k] = t * a * d[k]; m[k + 1] = t * b * d[k]; }
+    }
+    for (let k = 0; k < n; k++) out[k][j] = m[k];
+  }
+  return out;
+})();
 /** The skin's upper surface: WL at (FS, BL), or null outside the section's width. */
 export function topWL(station, butt) {
   const [, top, bot, hw, e] = sectionAt(station);
@@ -139,10 +157,12 @@ export const panelFS = (waterline) => PANEL.fs + (PANEL.midWL - waterline) * Mat
  * the FAA's binocular photograph of a 172 (FAA-CT-81-40 Figure 55): WL 16.5 at FS 20 from an eye at FS 46, WL 26. In a
  * photograph from the left seat in level cruise (Wikimedia Commons, "Cessna 172 cockpit view in flight", ref/05) the
  * cowl's deck stands above the glareshield's far edge by 0.22 of that edge's depth below the horizon: with the deck
- * 11 degrees down, the edge is 14 down, WL 16.8 at the windscreen's base. So the shelf is nearly level, 1.2 in under
- * the outer skin where the glass meets the cowl (WL 18, S).
+ * 11 degrees down, the edge is 14 down, WL 16.3 at the windscreen's base. So the shelf is nearly level, and it meets
+ * the glass where the glass meets the cowl's deck (WL 16.6): the deck must fall away from there to the nose bowl for
+ * any of it to show over the shelf (a deck that rose to the glass would hide itself, and the eye would look in under
+ * the skin), and its crown near the nose bowl is the cut-off.
  */
-export const GLARE = { lipFS: 20, lipWL: 16.5, baseWL: 16.8, roll: 1.0, droopFrom: 13, droop: 4.5, halfWidth: 19.9 };
+export const GLARE = { lipFS: 20, lipWL: 16.5, baseWL: 16.3, roll: 1.0, droopFrom: 13, droop: 4.5, halfWidth: 19.9 };
 /** The glareshield's top surface: WL at (FS, BL). */
 export function glareWL(station, butt) {
   const b = Math.abs(butt), d = b > GLARE.droopFrom ? Math.pow((b - GLARE.droopFrom) / (GLARE.halfWidth - GLARE.droopFrom), 2) * GLARE.droop : 0;
@@ -150,12 +170,12 @@ export function glareWL(station, butt) {
   return GLARE.lipWL + (GLARE.baseWL - GLARE.lipWL) * t - d;
 }
 /**
- * Windscreen: one piece, wrapped round to the front door posts. Its base runs from FS 7, WL 18 on the centreline (S)
+ * Windscreen: one piece, wrapped round to the front door posts. Its base runs from FS 7, WL 16.6 on the centreline (S)
  * round the cowl deck's corners to the posts at FS 28, BL 20.3 (M: FlightGear's door edge; the door opening is 37 in
  * wide at the bottom and 32 at the top ahead of the rear post at FS 65.3: Q, Figure 6-4), and its top edge from FS 27,
  * WL 34 (S) to the posts' heads at FS 33. In plan both edges are superellipses (exponent 2.6: E from photographs).
  */
-export const SCREEN = { baseFS: 7, baseWL: 18, topFS: 27, topWL: 34, postFootFS: 28, postHeadFS: 33, postBL: 20.3, headBL: 19.6, footWL: 14.2, headWL: 30.2, n: 2.6 };
+export const SCREEN = { baseFS: 7, baseWL: 16.6, topFS: 27, topWL: 34, postFootFS: 28, postHeadFS: 33, postBL: 20.3, headBL: 19.6, footWL: 14.2, headWL: 30.2, n: 2.6 };
 /** The windscreen's base in plan: FS at a butt line. */
 export function screenBaseFS(butt) {
   const u = Math.min(1, Math.abs(butt) / SCREEN.postBL);
@@ -225,9 +245,9 @@ const MID = [48, 0, 12];
  * and the rear window (the last three APPROXIMATE).
  */
 export const WINDOWS = [
-  window_("windscreen", [[8, -12.5, 18], [8, 12.5, 18], [27.5, 12, 34], [27.5, -12, 34]], MID),
-  window_("windscreen left", [[27.5, -20.2, 14.5], [10.5, -13.5, 17.6], [28, -12.5, 34], [32.5, -19.5, 30.2]], MID),
-  window_("windscreen right", [[10.5, 13.5, 17.6], [27.5, 20.2, 14.5], [32.5, 19.5, 30.2], [28, 12.5, 34]], MID),
+  window_("windscreen", [[7.5, -13.5, 16.5], [7.5, 13.5, 16.5], [27.5, 12.5, 34], [27.5, -12.5, 34]], MID),
+  window_("windscreen left", [[27.5, -20.2, 14.5], [10.5, -13.5, 16.4], [28, -12.5, 34], [32.5, -19.5, 30.2]], MID),
+  window_("windscreen right", [[10.5, 13.5, 16.4], [27.5, 20.2, 14.5], [32.5, 19.5, 30.2], [28, 12.5, 34]], MID),
   window_("left door", [[62.5, -20.3, 13], [30.5, -20.3, 13], [35, -19.9, 28.5], [62.5, -19.9, 28.5]], MID),
   window_("right door", [[30.5, 20.3, 13], [62.5, 20.3, 13], [62.5, 19.9, 28.5], [35, 19.9, 28.5]], MID),
   window_("left rear", [[98, -19.4, 15], [68.5, -20.2, 13.5], [68.5, -19.8, 28], [90, -19.2, 27]], MID),

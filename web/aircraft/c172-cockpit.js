@@ -167,18 +167,20 @@ vec3 lampE(vec3 p, vec3 nb) {
 /**
  * The eye's adaptation to the cabin. The frame is exposed for the world outside; looking into the cabin the eye
  * adapts locally, in level and in colour. A dark surface is raised by u_light.w (adaptation() below); the gain falls
- * to 1 for a surface as bright as the world outside (pre-exposed luminance 0.5: a sunlit white), so a patch of
- * sunlight in the cabin is as bright as the same surface outside and no brighter. The cabin's own illuminant (the
+ * to 1 for a surface as bright as the world outside (pre-exposed luminance 0.5: a sunlit white), and the Sun's
+ * direct light (Lsun) is never raised, so a patch of sunlight in the cabin is as bright as the same surface outside
+ * and no brighter. The cabin's own illuminant (the
  * light through its windows, fill) is taken 70 % of the way to white (von Kries with D = 0.7, the incomplete
  * adaptation of CIECAM02 for a dim surround), by the same weight.
  */
-vec3 adapt(vec3 L, vec3 fill) {
+vec3 adapt(vec3 L, vec3 Lsun, vec3 fill) {
   const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-  float Y = dot(L, LUMA), fy = dot(fill, LUMA), G = u_light.w;
+  float Y = dot(L + Lsun, LUMA), fy = dot(fill, LUMA), G = u_light.w;
   vec3 wb = fy > 1e-9 ? mix(vec3(1.0), clamp(vec3(fy) / max(fill, vec3(fy * 0.25)), 0.25, 4.0), 0.7) : vec3(1.0);
   wb /= max(dot(wb, LUMA), 1e-6);
+  // The shade's light is raised; the Sun's own is what the frame is exposed for and is left as it is.
   float w = 1.0 / (1.0 + (G - 1.0) * Y / 0.5);
-  return L * mix(vec3(1.0), wb, w) * (G * w);
+  return L * mix(vec3(1.0), wb, w) * (G * w) + Lsun;
 }
 void main() {
   int mat = int(v_ids.x + 0.5), inst = int(v_ids.y + 0.5);
@@ -211,7 +213,7 @@ void main() {
     float open = glazing(v_body, Rb, 0.01);
     vec3 env = pbrEnvironment(M * Rb, 0.05) * ${GLASS_T.toFixed(2)};
     L = F * (env * open + CABIN_L(v_fill) * (1.0 - open));
-    o = vec4(min(adapt(L, v_fill), vec3(60000.0)), 1.0);
+    o = vec4(min(adapt(L, vec3(0.0), v_fill), vec3(60000.0)), 1.0);
     return;
   }
   vec3 albedo = vec3(0.05); float rough = 0.8, metal = 0.0, bump = 0.0, emit = 0.0;
@@ -222,6 +224,7 @@ void main() {
   else if (mat == ${MAT.bezel}) { albedo = vec3(0.016); rough = 0.38; }
   else if (mat == ${MAT.glare}) { float c = vnoise(su * 600.0) * 0.5 + vnoise(su * 1700.0) * 0.5; albedo = vec3(0.032, 0.032, 0.031) * (0.85 + 0.3 * c); rough = 0.9; bump = 0.8; }
   else if (mat == ${MAT.trim}) { float c = vnoise(su * 700.0); albedo = vec3(0.42, 0.40, 0.36) * (0.95 + 0.1 * c); rough = 0.62; bump = 0.25; }
+  else if (mat == ${MAT.post}) { float c = vnoise(su * 900.0); albedo = vec3(0.105, 0.105, 0.11) * (0.92 + 0.16 * c); rough = 0.7; bump = 0.3; }
   else if (mat == ${MAT.liner}) { float c = vnoise(su * vec2(900.0, 1300.0)); albedo = vec3(0.55, 0.53, 0.48) * (0.93 + 0.14 * c); rough = 0.95; bump = 0.4; }
   else if (mat == ${MAT.seat}) { float c = vnoise(su * vec2(1400.0, 900.0)); albedo = vec3(0.16, 0.17, 0.20) * (0.88 + 0.24 * c); rough = 0.9; bump = 0.5; }
   else if (mat == ${MAT.carpet}) { float c = vnoise(su * 1800.0); albedo = vec3(0.07, 0.075, 0.085) * (0.7 + 0.6 * c); rough = 1.0; bump = 0.9; }
@@ -247,14 +250,14 @@ void main() {
   // Illuminance, pre-exposed. The windows (per vertex, with the mesh's normal), the bounce, the lamps.
   vec3 fillE = v_fill * (${CABIN_ALBEDO.toFixed(2)} / (1.0 - ${CABIN_ALBEDO.toFixed(2)})) * 0.35 + u_bounce.rgb * ex;
   vec3 E = (v_sky + fillE) * ao + lampE(v_body, nb) * ex * mix(1.0, ao, 0.5);
-  vec3 L = albedo * (1.0 - metal) / M_PI * E;
+  vec3 L = albedo * (1.0 - metal) / M_PI * E, Lsun = vec3(0.0);
   // The Sun and the Moon through the glazing.
   vec2 vis = terrainShadow(v_pos);
   Surface s = Surface(albedo, metal, rough, 0.0, 0.0, ao, vec3(0.0));
   float nls = dot(nb, sunB);
   if (nls > 0.0 && sunDir.y > -0.05) {
     float open = glazing(v_body + nb * 0.002, sunB, max(sunDir.w, 0.0046));
-    if (open > 0.0) L += pbrLight(s, n, V, sunDir.xyz, sunHere(v_pos) * (open * vis.x * cloudShadow(v_pos, sunDir.xyz) * ${GLASS_T.toFixed(2)})) * ex;
+    if (open > 0.0) Lsun = pbrLight(s, n, V, sunDir.xyz, sunHere(v_pos) * (open * vis.x * cloudShadow(v_pos, sunDir.xyz) * ${GLASS_T.toFixed(2)})) * ex;
   }
   if (dot(nb, moonB) > 0.0 && moonDir.y > 0.0) {
     float open = glazing(v_body + nb * 0.002, moonB, 0.0046);
@@ -270,7 +273,7 @@ void main() {
   }
   // A lamp's lens: the luminance that gives its intensity over its area (emit = 1 / area, m-2).
   if (emit > 0.0) L += WARM * (inst == 1 ? u_light.y : u_light.x) * emit * ex;
-  o = finish(adapt(L, v_fill), 1.0);
+  o = finish(adapt(L, Lsun, v_fill), 1.0);
 }`.replace(/CABIN_L\(([^)]+)\)/g, `($1 * ${(CABIN_ALBEDO / Math.PI).toFixed(4)})`);
 
 /**
