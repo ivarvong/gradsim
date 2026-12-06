@@ -126,6 +126,16 @@ export async function createSr71Page(core, { bytes, end, ground, places }) {
       if (st.answer) { controls[0] = st.answer.pitch; controls[1] = st.answer.roll; controls[2] = st.answer.yaw; }
       return controls;
     },
+    /** For a state link (state-url.js): the SAS law's filter memory. The switches ride in the core's held controls. */
+    saved() {
+      const m = st.memory, out = [m.q_in, m.q_washed, m.q_lagged, m.pitch_integral, m.pitch_ref, m.holding ? 1 : 0];
+      return out.every(Number.isFinite) ? out : [];
+    },
+    /** A flight restored from a state link: the switches as the held controls had them, and the law's memory. */
+    restore(sw, memory) {
+      Object.assign(st, { gear: sw.gear, chute: sw.chute, sas: sw.sas, restart: sw.restart, unstartUntil: -1, answer: null, asked: false, lastCall: -Infinity });
+      st.memory = memory.length === 6 ? { q_in: memory[0], q_washed: memory[1], q_lagged: memory[2], pitch_integral: memory[3], pitch_ref: memory[4], holding: memory[5] === 1 } : ZERO;
+    },
     /** For checks: what the SAS is doing. */
     state: () => ({ loaded: program !== null, calls: st.calls, target: { ...st.target }, sas: st.sas, gear: st.gear, answer: st.answer }),
     /**

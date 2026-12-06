@@ -19,7 +19,9 @@ import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY } from "./camera.js";
-import { buildUrl } from "./scene.js";
+import { buildUrl, SCENARIOS } from "./scene.js";
+import { trimCruise } from "./spawn-trim.js";
+import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls } from "./state-url.js";
 import { shape, keyAxis, readDevice, primaryDevice, deviceActive } from "./stick.js";
 import { facesClear } from "./aircraft/cockpit.js";
 
@@ -82,12 +84,13 @@ addEventListener("keydown", (e) => {
   sound.resume();
   if (e.target instanceof HTMLTextAreaElement) return;
   // Held keys repeat; switches must not toggle back and forth while held.
-  if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNUKVXJ]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
+  if (e.repeat && /^(Space|Escape|Key[MIRPLQTFCGYHNUKVXJO]|Digit[0-9])$/.test(e.code)) { e.preventDefault(); return; }
   keys.add(e.code);
   if (sr71?.key(e.code, e.repeat)) { e.preventDefault(); return; }   // ?vehicle=sr71: its own switches
-  if (e.code === "KeyR") reset();
+  if (e.code === "KeyR") { reset(); noteFlight(); }
   if (e.code === "KeyP") startReplay();
   if (e.code === "KeyL") showLog();
+  if (e.code === "KeyO") copyLink();
   if (e.code === "KeyQ") toggleAutopilot();
   if (e.code === "KeyT") {
     if (sky && core) {
@@ -179,7 +182,7 @@ press("menuBtn", () => openMenu(!menuOpen()));
 // Menu items act on release (click), so a scroll of the menu does not press them.
 const tap = (id, f) => $(id).addEventListener("click", (e) => { e.preventDefault(); f($(id)); });
 tap("resume", () => openMenu(false));
-tap("reset", () => { reset(); openMenu(false); });
+tap("reset", () => { reset(); noteFlight(); openMenu(false); });
 tap("replay", () => { startReplay(); openMenu(false); });
 tap("log", () => { openMenu(false); showLog(); });
 tap("time", () => {
@@ -192,11 +195,15 @@ tap("time", () => {
   timeTouched = true;
   noteFlight();
 });
-tap("share", async () => {
-  noteFlight();
-  try { await navigator.clipboard.writeText(location.href); showMsg("Link copied."); }
+// Copy link (the menu, or O): the URL of this instant. The query is the scene; the fragment is the flight (state-url.js).
+async function copyLink() {
+  noteFlight(true);
+  try { await navigator.clipboard.writeText(location.href); showMsg(location.hash ? "Link to this instant copied.\nIt opens paused, here." : "Link copied."); }
   catch { showMsg(location.href); }
-});
+}
+tap("share", () => copyLink());
+// The tab going away is the other moment worth keeping: the address then names where the flight was.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") noteFlight(true); });
 tap("modes", () => { location.assign(location.pathname); });
 tap("where", () => { switchStart(); openMenu(false); });
 tap("instBtn", () => setInstruments(!instrumentsOn));
@@ -208,20 +215,13 @@ tap("mStart", () => { cab.startUntil = performance.now() + 2000; paintCockpit();
 tap("mMags", () => { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); });
 tap("mFuel", () => { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); });
 tap("mHeat", () => { cab.heat = cab.heat ? 0 : 1; paintCockpit(); });
-// Scenario presets (README, "The Cessna 172P", Scenario): weather, the day and a failure, for the next flight.
-const SCENARIOS = [
-  { id: "calm", label: "Calm, standard day", text: "" },
-  { id: "xwind", label: "10 kt crosswind", text: "wind surface 250 10\nwind 3000 270 15" },
-  { id: "gusty", label: "Gusty 15G25 with turbulence", text: "wind surface 250 15\nwind 3000 270 22\ngusts 25 7\nturbulence 3 wind" },
-  { id: "hot", label: "Hot and high: 40 C, 993 hPa", text: "day 993 25" },
-  { id: "efato", label: "Engine failure after take-off (400 ft)", text: "fail engine above 400" },
-];
+// Scenario presets (scene.js SCENARIOS; `?scenario=<id>`): weather, the day and a failure, for the next flight.
 let scenarioId = "calm";
 function buildScenarioMenu() {
   $("scenarios").replaceChildren(...SCENARIOS.map((sc) => {
     const b = document.createElement("button");
     b.textContent = sc.label; b.classList.toggle("on", sc.id === scenarioId);
-    b.addEventListener("click", (e) => { e.preventDefault(); scenarioId = sc.id; buildScenarioMenu(); reset(); openMenu(false); });
+    b.addEventListener("click", (e) => { e.preventDefault(); scenarioId = sc.id; buildScenarioMenu(); reset(); noteFlight(); openMenu(false); });
     return b;
   }));
 }
@@ -356,7 +356,7 @@ function openMenu(open) {
 }
 let paused = false;
 const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>', PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5l11 6.5-11 6.5z"/></svg>';
-function setPaused(on) { paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight"); ensureFrame(); }
+function setPaused(on) { paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight"); if (on) noteFlight(); ensureFrame(); }
 let instrumentsOn = true;
 function setInstruments(on) { instrumentsOn = on; $("instBtn").textContent = on ? "Instruments on" : "Instruments off"; $("instBtn").classList.toggle("on", on); resize(); }
 let panelCfg = panelConfig(null), panelNow = null, readings = null;
@@ -426,6 +426,9 @@ let sky = null, skyNow = null, skyKey = -1;   // live Sun and Moon from DE440
 let epoch = new Date();        // UTC instant of tick zero
 let skyShift = 0;              // hours added by the Time button: changes the light, not the flight
 let flightScene = null, timeTouched = false;
+// A flight opened from a state link (state-url.js): `forked` until the next reset (its log does not start at tick zero),
+// what the page says about a state it refused, and how long a paused start keeps drawing while the world streams in.
+let flightCatalog = null, forked = false, stateNote = null, settleUntil = 0, layerDefault = {};
 let sceneOn = true;
 let mode = "live";          // "live" | "replay" | "stopped"
 let acc = 0, last = 0, govFrames = 0;
@@ -443,18 +446,24 @@ function reset() {
   if (!core) return;
   PLACE = PLACES[where];
   sr71?.start(where);
+  // A cruise spawn starts in trim (spawn-trim.js): solved once per place, in calm air, with the core itself.
+  if (PLACE.cruise && !PLACE.trimmed) {
+    core.setScenario?.("");
+    PLACE.trimmed = trimCruise(core, PLACE);
+    PLACE.spawn = { ...PLACE.spawn, speed: PLACE.trimmed.speed };
+  }
   if (!sr71 && core.setScenario) core.setScenario(SCENARIOS.find((sc) => sc.id === scenarioId)?.text ?? "");
   core.init(PLACE);
   useCoreAnchor(PLACE);
   epoch = sky.within(new Date());
-  recorder = new Recorder(core, PLACE, epoch); replay = null; mode = "live"; acc = 0;
+  recorder = new Recorder(core, PLACE, epoch); replay = null; mode = "live"; acc = 0; forked = false;
   panelNow = null;            // a new flight: the instruments start from rest
   view.towerEye = null;       // the tower is placed again, beside wherever this flight starts
   setAutopilot(false);
   const airborne = PLACE.spawn?.kind === "airborne";
-  // Cruise links hold approach-power off: 70 percent and a little nose-up, instead of the final's 25 percent.
-  const cruise = PLACE.cruise === true;
-  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: airborne ? (cruise ? 0.10 : FINAL.trim) : 0, throttle: airborne ? (cruise ? 0.70 : FINAL.throttle) : 0 });
+  // Cruise links hold the trim and throttle the spawn was solved with, instead of the final's nose-up trim and 25 percent.
+  const cruise = PLACE.trimmed ?? null;
+  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: airborne ? (cruise ? cruise.trim : FINAL.trim) : 0, throttle: airborne ? (cruise ? cruise.throttle : FINAL.throttle) : 0 });
   sr71?.reset(input, airborne);
   // A new flight: flaps up, full rich, heat off, both magnetos, both tanks.
   Object.assign(cab, { flaps: 0, mixture: 1, heat: 0, mags: "both", fuel: "both", startUntil: 0 });
@@ -465,7 +474,11 @@ function reset() {
   showMsg("");
 }
 function switchStart() { where = where === "runway" ? "final" : "runway"; reset(); noteFlight(); }
-function noteFlight() {
+/**
+ * Write the flight into the address. The query is the scene as it starts; with `withState` (a pause, Copy link, the tab
+ * going away) the fragment is this instant: the core's saved state and the page's own (state-url.js). Not per frame.
+ */
+function noteFlight(withState = paused) {
   if (!flightScene || !epoch || !sky) return;
   const base = epoch.getTime();
   let ms = base + skyShift * 3600000;
@@ -474,14 +487,65 @@ function noteFlight() {
   else if (ms > hi) { skyShift = (hi - base) / 3600000; ms = hi; }
   const sec = Math.min(hi, Math.max(lo, Math.round(ms / 1000) * 1000));
   const placed = where === "view" && flightScene.lat != null;
+  let state = null;
+  if (withState && core) {
+    // A link to an instant pins the light too: `t` is the light at tick zero, and the fragment has it to the millisecond.
+    try { state = { ok: true, text: encodeState(core.saveState(), pageState(ms)) }; timeTouched = true; }
+    catch (err) { console.warn("no flight state for the link: " + err); }
+  }
   const next = buildUrl({
     kind: "flight", vehicle: flightScene.vehicle, place: flightScene.place,
-    start: where === "final" ? "final" : "runway", view: viewChosen ? view.mode : null,
-    time: timeTouched ? new Date(sec).toISOString().replace(".000Z", "Z") : null,
+    start: where === "final" ? "final" : "runway", scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
+    hide: renderer.layers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
+    show: renderer.layers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
+    // Always the light at tick zero: a link without it would show its reader their own wall clock.
+    time: new Date(sec).toISOString().replace(".000Z", "Z"),
     lat: placed ? flightScene.lat : null, lon: placed ? flightScene.lon : null, h: placed ? flightScene.h : null,
-    ref: placed ? flightScene.ref : "ellipsoid", tools: flightScene.tools,
-  });
-  if (location.search !== next) history.replaceState(null, "", next);
+    ref: placed ? flightScene.ref : "ellipsoid", tools: flightScene.tools, state,
+  }, flightCatalog);
+  if (location.search + location.hash !== next) history.replaceState(null, "", next);
+}
+/** What the page keeps outside the core, for a state link: the light, the look, the panel's gyros, the SR-71's SAS memory. */
+function pageState(lightMs) {
+  return {
+    paused, lightMs, instruments: sr71 ? [] : packPanel(panelNow), vehicle: sr71 ? sr71.saved() : [],
+    view: { mode: view.mode, yaw: view.yaw, pitch: view.pitch, distance: view.distance, height: view.height, pinned: !!view.pinned, towerEye: view.mode === "tower" ? view.towerEye : null },
+  };
+}
+/**
+ * Continue from the state a link carries (`scene.state`, scene.js), paused at that instant. The session was just started
+ * as the query says; the state must be that session's: same vehicle, core build, terrain, scenario and start. Otherwise
+ * nothing is restored, the query's start stays, and the page says why.
+ */
+function restoreState(saved) {
+  const refuse = (error) => { stateNote = { code: error.code, text: error.message + (error.hint ? "\n" + error.hint : "") }; return false; };
+  if (!saved.ok) return refuse(saved.error);
+  const decoded = decodeState(saved.text);
+  if (!decoded.ok) return refuse(decoded.error);
+  const st = decoded.state, here = readHeader(core.saveState());
+  const what = headerMismatch(st.words, here.words);
+  if (what) return refuse(mismatchError(what, st.header, here.header).error);
+  try { core.loadState(st.blob); }
+  catch (err) { return refuse({ code: "state-rejected", message: `The core refused the flight state in this link (${err.message}). It was not restored.`, hint: "The link's starting scene was opened instead." }); }
+  const page = st.page, w = heldControls(st.blob, core.controls.length), scale = core.schema.control_scale;
+  epoch = new Date(page.lightMs); skyShift = 0; timeTouched = true; skyKey = -1;
+  recorder = new Recorder(core, PLACE, epoch); forked = true;
+  panelNow = sr71 ? null : unpackPanel(page.instruments, st.header.tick);
+  flownControls = w;
+  // The levers and switches where the held controls had them, so the first step after the pause flies the same inputs.
+  Object.assign(input, { pitch: w[0] / scale, roll: w[1] / scale, rudder: 0, trim: w[3] / scale, throttle: w[4] / scale });
+  if (sr71) sr71.restore({ gear: w[7], chute: w[8], restart: w[10], sas: w[11] }, page.vehicle);
+  else {
+    const name = (list, i, start) => { const n = (core.schema[list] ?? [])[i]; return !n || n === "start" ? start : n; };
+    Object.assign(cab, { flaps: w[7], mixture: w[8] / scale, heat: w[9] / scale, mags: name("magneto_positions", w[10], "both"), fuel: name("fuel_positions", w[11], "both"), startUntil: 0 });
+    setSetting(w[12]); paintCockpit();
+  }
+  Object.assign(view, { yaw: page.view.yaw, pitch: page.view.pitch, distance: page.view.distance, height: page.view.height, pinned: page.view.pinned, towerEye: page.view.towerEye });
+  setView(page.view.mode);
+  settleUntil = performance.now() + 30000;
+  setPaused(true);
+  showMsg(`Paused at the linked instant, ${(st.header.tick / st.header.hz).toFixed(1)} s into the flight.\nSpace or the play button flies on from here.`);
+  return true;
 }
 
 // ---- Layers: the renderer's registry, listed and toggled here ---------------
@@ -490,6 +554,7 @@ function toggleLayer(i, on) {
   if (!layer) return;
   renderer.setLayer(layer.id, on ?? !layer.on);
   buildLayerMenu();
+  noteFlight();
 }
 function buildLayerMenu() {
   const box = $("layers");
@@ -501,11 +566,14 @@ function buildLayerMenu() {
     return label;
   }));
 }
+const NO_LOG = "This flight was opened from a link to an instant, so its log does not start at take-off.\nReplay and Log come back after Reset.";
 function sealed() {
+  if (forked) return null;
   if (mode === "live") recorder.seal(core.get("tick"), core.fingerprint());
   return recorder.end ? recorder.text() : null;
 }
 function startReplay() {
+  if (forked) return showMsg(NO_LOG);
   if (!core || mode === "replay" || recorder.rows.length === 0) return;
   const log = parseLog(sealed());
   replay = new Replay(core, log); mode = "replay"; acc = 0; showMsg("");
@@ -514,6 +582,7 @@ function startReplay() {
   if (log.epoch) epoch = new Date(log.epoch);
 }
 function showLog() {
+  if (forked) return showMsg(NO_LOG);
   if (!core || mode === "replay") return;
   const text = sealed();
   if (!text) return;
@@ -830,7 +899,8 @@ function frame(now) {
     profile.record({ ...work, ...(sceneOn ? renderer.timing() : {}) }, { tiles: c.tiles - countsBefore.tiles, cells: c.cells - countsBefore.cells });
     countsBefore = c;
   }
-  if (!paused || gyro.on || head.held) ensureFrame();
+  // A flight opened paused from a link keeps drawing until the world it shows has streamed in.
+  if (!paused || gyro.on || head.held || (now < settleUntil && !renderer.settled())) ensureFrame();
 }
 
 /** Benchmark mode (bench.js): runs every scenario at every tier, then shows the report; Close resumes flying. */
@@ -849,8 +919,8 @@ async function startBench() {
   showReport(doc, { again: startBench, close: () => { benchActive = false; setPaused(false); last = performance.now(); ensureFrame(); } });
 }
 
-export async function bootFlight(scene) {
-  flightScene = scene;
+export async function bootFlight(scene, catalog = null) {
+  flightScene = scene; flightCatalog = catalog; scenarioId = scene.scenario ?? "calm";
   resize();
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
@@ -863,8 +933,8 @@ export async function bootFlight(scene) {
     // A region that can be flown, by `?place=<id>&mode=flight` (web/world/regions.json: its manifest and start runway);
     // without a place, Westchester exactly as before.
     let worldBase = "world/";
-    if (params.has("place") && params.get("mode") === "flight") {
-      const regions = await (await fetch("world/regions.json")).json(), r = regions.regions.find((x) => x.id === params.get("place"));
+    if (scene.place) {
+      const regions = await (await fetch("world/regions.json")).json(), r = regions.regions.find((x) => x.id === scene.place);
       if (r && r.modes.includes("flight") && r.start) { const k = r.manifest.lastIndexOf("/"); worldBase = k < 0 ? "world/" : "world/" + r.manifest.slice(0, k + 1); START.airport = r.start.airport; START.runway = r.start.runway; }
     }
     const note = (kind, phase) => { if (phase === "done" && (kind === "terrain" || kind === "ephemeris")) window.gradsimBoot?.mark(kind); };
@@ -920,6 +990,11 @@ export async function bootFlight(scene) {
     papiOverlay = createPapiOverlay(world, renderer);
     // The heading indicator is magnetic with the airport's NASR variation; without one it is labelled true.
     panelCfg = panelConfig(airport.magnetic_variation, panelCfg.hundredths);
+    // Layers the link switches (`hide`, `show`), against the renderer's defaults; the menu's toggles are written back the same way.
+    layerDefault = Object.fromEntries(renderer.layers().map((l) => [l.id, l.on]));
+    const noLayer = [...(scene.hide ?? []), ...(scene.show ?? [])].filter((id) => !(id in layerDefault));
+    for (const id of scene.hide ?? []) if (id in layerDefault) renderer.setLayer(id, false);
+    for (const id of scene.show ?? []) if (id in layerDefault) renderer.setLayer(id, true);
     buildLayerMenu();
     if (!sr71 && core.schema.c172_systems) buildScenarioMenu(); else $("scenarios").previousElementSibling.style.display = "none";
     relayout();
@@ -944,17 +1019,27 @@ export async function bootFlight(scene) {
     }
     if (scene.time) { timeTouched = true; skyShift = (Date.parse(scene.time) - epoch.getTime()) / 3600000; }
     if (scene.view) setView(scene.view);
+    // A link to an instant (`#s=`): continue from it, paused, or say why not and stay on the query's start.
+    const restored = scene.state ? restoreState(scene.state) : false;
     noteFlight();
-    // The briefing sheet (the data's credits are in the menu, About).
-    openBrief(`Runway ${end.id}, ${airport.name}`, [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Drag anywhere to fly; the throttle is on the right edge.`,
-      "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "Flaps and trim are at the bottom; mixture, magnetos and fuel under Systems."]);
-    if (sr71) { setInstruments(false); openBrief("SR-71A", sr71.welcome.split("\n").filter(Boolean)); }
-    setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
+    if (sr71) setInstruments(false);
+    // The briefing sheet (the data's credits are in the menu, About). A state link shows its instant, or its refusal, instead.
+    if (!scene.state) {
+      openBrief(`Runway ${end.id}, ${airport.name}`, [`Field elevation ${airport.elevation_ft.toFixed(0)} ft. Drag anywhere to fly; the throttle is on the right edge.`,
+        "Full power, rotate at 55 kt, climb at 73 kt (Vy).", "Flaps and trim are at the bottom; mixture, magnetos and fuel under Systems."]);
+      if (sr71) openBrief("SR-71A", sr71.welcome.split("\n").filter(Boolean));
+    }
+    if (stateNote) showMsg(stateNote.text);
+    else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
+    else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
     // For automated checks: the same objects the page flies with.
     window.sim = {
       /** The Tape autopilot: toggle it, and read what it is doing. */
       autopilot: () => toggleAutopilot(), ap: () => ({ loaded: autopilot !== null, on: ap.on, calls: ap.calls, micros: ap.micros, heading: ap.heading, stick: ap.stick }),
       sr71: () => sr71?.state() ?? null,
+      /** The address of this instant, written now (Copy link without the clipboard), and what became of the state this page was opened with. */
+      link: () => { noteFlight(true); return location.href; },
+      state: () => ({ carried: !!scene.state, restored, forked, refused: stateNote }),
       core, input, capture, log: () => sealed(), mode: () => mode, replay: () => startReplay(), message: () => $("msg").textContent,
       /** The nav radio: its state, and mode/step/obs/directTo. */
       radio,
