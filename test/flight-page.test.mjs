@@ -295,11 +295,13 @@ test("put me on final, put me on the runway, pause and reset: keys and the menu'
   press("KeyF"); frames(2);
   assert.equal(sim.mode(), "live");
   assert.ok(get("contacts") === 0 && get("agl") > 30, "F: on final");
-  assert.ok(sim.message().includes("On final for runway 16"), sim.message());
+  const told = () => sim.annunciationsShown().map((a) => a.text).join(" | ");
+  assert.ok(told().includes("FINAL RWY 16"), told());
+  assert.equal(sim.message(), "", "the hint is an annunciation at the top edge, not a box over the view");
   assert.equal(controls().flown.throttle, 0.25, "with approach power set");
   $("toRunway").fire("click"); frames(2);
   assert.ok(get("contacts") > 0, "the menu's button: on the runway");
-  assert.ok(sim.message().includes("Runway 16"));
+  assert.ok(told().includes("RWY 16: HOLD W"), told());
   $("toFinal").fire("click"); frames(2);
   assert.equal(get("contacts"), 0, "the menu's button: on final");
   fly(1);
