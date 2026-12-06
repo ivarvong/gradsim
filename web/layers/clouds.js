@@ -1,30 +1,30 @@
-// Cloud layer: volumetric fair-weather cumulus. Procedural (where the clouds are is not weather data): the
-// parameters a METAR would set (base, tops, coverage, wind) are `CLOUDS` in render.js, from gfx/cloudnoise.js.
+// Cloud layer: one low layer of cloud (cumulus, stratocumulus or stratus), volumetric from the eye to the horizon.
+// Procedural (where the clouds are is not weather data); what a METAR would set (kind, cover, base, top, wind) is the
+// weather state (gfx/weather.js, the URL's `wx`), which render.js puts in the frame block and in f.clouds.
 //
-// Medium and high tiers: a ray march through the layer between two spheres (base and top on the curved Earth) at a
-// fraction of the scene's resolution, then a temporal resolve, then a composite into the scene. Sources [S15], [H16]
-// in gfx/cloudnoise.js:
-//   Density: the plan's coverage (gfx/shading.js cloudCoverage: where columns stand) x a cumulus height profile
-//     (rounded base, top rising with the column's coverage), carving the 3D Perlin-Worley shape noise by the
-//     coverage (remap, [S15]) and eroding edges with its Worley octaves; the noise tile is 3.1 km and drifts with the
-//     wind. One sample costs 2 texture reads (plan, shape) plus 1 for erosion near the eye.
-//   Light: per sample, the optical depth towards the Sun (or the Moon at night) over `light` steps at growing
-//     distances (a cone, 40 m to 640 m); in-scattering by the dual-lobe Henyey-Greenstein phase with three octaves
-//     of multiple scattering (extinction, contribution and anisotropy halved each octave: a = b = c = 0.5 [H16]),
-//     with Schneider's powder term on the first octave (half strength, CHOSEN) so sunward edges are not too bright;
-//     ambient from the sky illuminance (darker towards the base) and from the ground below; each step's scattering
-//     integrated analytically [H16] so thick steps neither gain nor lose energy; aerial perspective applied at the
-//     transmittance-weighted depth.
-//   Sampling: `steps` steps over at most 30 km of ray, offset per pixel and per frame by interleaved gradient noise
-//     (Jimenez 2014) and a Halton (2, 3) sub-pixel jitter of the low-resolution grid; stops when transmittance < 1 %.
-//   Temporal resolve: last frame's clouds reprojected through their depth (previous view-projection), clamped to
-//     the current 3 x 3 neighbourhood's range (against ghosting), blended 85 % history. Reset on a jump (snap).
-//   Composite: bilinear from the resolved texture (RGBA16F is filterable in WebGL2), premultiplied. When the eye is
-//     below the base, only where nothing was drawn (depth at the far plane), so trees and hills in front of distant
-//     clouds keep them behind; at or above the base, over everything (the ground is always below the clouds).
-// Low tier: a 2.5D sheet at mid-layer with soft edges (the plan's smooth coverage), lit by two-stream slab
-// reflectance and transmittance (Bohren 1987) and a forward lobe at thin edges. Shadows on ground and water on every
-// tier come from the same plan (gfx/shading.js cloudShadow).
+// Medium and high tiers: a ray march between two spheres (base and top on the curved Earth) at a fraction of the
+// scene's resolution, a temporal resolve, a composite into the scene.
+//   Density (DENSITY_GLSL, shared with the shadow map): the plan's coverage (gfx/shading.js cloudCoverageAt: where
+//     columns stand) x a height profile (flat base, a dome as high as the column is thick and its cell vigorous),
+//     carving a 3D Perlin-Worley shape (Schneider 2015 [S15]); billows cut from the flanks by the shape's finer Worley
+//     cells; edges eroded by a finer Worley volume (two octaves near the eye). The noise volumes are drawn on the GPU
+//     (NOISE_FS). Every read is at the sample's footprint (mip level), so the field is band-limited before it is
+//     sampled; an edge is the field's own ramp, tens of metres wide.
+//   March: coarse steps (5 % of the distance) probe for cloud with the shape alone; on finding some the march steps
+//     back and takes fine steps (tier's `fine`: a fraction of the distance) until clear again. To the layer's horizon.
+//     Each fine sample is placed in its step by interleaved gradient noise (Jimenez 2014) and the frame's offset.
+//   Light: per sample the optical depth towards the Sun (or Moon) over `light` doubling steps; the beam scattered
+//     once (dual-lobe Henyey-Greenstein); light scattered a few to many times, dying with that depth at three rates
+//     (after Wrenninge et al. 2013, Hillaire 2016 [H16]); deep inside, the Eddington diffuse field (Shettle and
+//     Weinman 1970); sky from above and ground from below through the column; aerial perspective per sample.
+//   Temporal resolve: the march runs at 1 / up of the history's resolution, each frame through one of the up x up
+//     history pixels; the rest keep their history, reprojected through the clouds' depth and clamped to the current
+//     3 x 3 neighbourhood. Reset on a jump.
+//   Composite: Catmull-Rom from the history, premultiplied; below the base at the far plane, in or above the layer at
+//     the clouds' own depth.
+// Low tier: a 2.5D sheet at mid-layer (the plan's coverage), two-stream slab reflectance and transmittance (Bohren
+// 1987). Shadows on ground and water: medium and high from a map marched through the same density (SHADOW_FS), low
+// from the plan (gfx/shading.js cloudShadow).
 import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL, COVERAGE_OCTAVES } from "../gfx/shading.js";
 import { FULLSCREEN_VS, fullscreen, texture2d, target, UNITS } from "../gfx/gl.js";
@@ -100,6 +100,9 @@ uniform highp sampler3D u_shape; uniform highp sampler3D u_fine;
 uniform vec4 u_kind;
 float g_cov, g_x, g_top;                                     // the last density()'s column: coverage, height in it, its top
 float g_probe = 0.0;
+// Added to the shape so that what the carving and the erosion leave covers the fraction of the plan that the plan's
+// threshold was set for (measured looking straight down from 16 km: NOTES, round 2). CHOSEN by that measurement.
+const float SHAPE_LIFT = 0.2;
 // fp: the sample's footprint (m): a march pixel's width at its distance, or the step's length. Every noise read takes
 // its mip level from it (textureLod), and each octave fades to its mean once its voxels are smaller than the footprint.
 // q: 0 the shape alone (the erosion's mean effect), 1 with the fine volume's erosion, 2 with its second octave too.
@@ -130,7 +133,7 @@ float density(vec3 p, int q, float fp) {
   // g_probe (the march's coarse steps): the shape read at a coarse step's footprint is lifted by what its blurred-away
   // octaves could add, so a probe finds every cloud its step could cross (a turret or a wisp narrower than the step was
   // found by some frames' jitter and missed by others: bristles along every outline).
-  float shape = remap(sn.r, (sn.g * 0.625 + sn.b * 0.25 + sn.a * 0.125) - 1.0, 1.0, 0.0, 1.0) + g_probe;
+  float shape = remap(sn.r, (sn.g * 0.625 + sn.b * 0.25 + sn.a * 0.125) - 1.0, 1.0, 0.0, 1.0) + g_probe + SHAPE_LIFT;
   float d = clamp(remap(shape, 1.0 - c, 1.0, 0.0, 1.0), 0.0, 1.0);
   // Billows: the shape's own finer cells (200 and 130 m; inverted Worley, 1 at a cell's centre) are taken from the
   // boundary, more above the base, so a tower's flank is lobes with creases between them and not a smooth dome. Their
@@ -237,12 +240,14 @@ void main() {
     // erosion on, until it has been in clear air for five of them. Steps grow with distance, as a pixel's footprint does.
     float jit = fract(ign(gl_FragCoord.xy) + 0.61803399 * u_frame);
     float c = dot(dir, u_lightDir), ext = cloud.w, thick = cloud.y - cloud.x;
-    float t = t0 + jit * clamp(t0 * 0.05, 60.0, 4000.0), tDone = t0, gap = 0.0, airT = -1.0;
+    float t = t0 + jit * min(clamp(t0 * 0.05, 60.0, 4000.0), 150.0 / max(abs(dir.y + t0 / EARTH_R), 0.02)), tDone = t0, gap = 0.0, airT = -1.0;
     bool fine = false; vec4 air = vec4(0.0, 0.0, 0.0, 1.0);
     float mu0 = max(u_lightDir.y, 0.35);
+    // A coarse step climbs or sinks no more than 150 m: a probe is one point, and a longer step from above went over
+    // a low cumulus's top on one frame's offset and through it on the next (a third of the clouds, stippled).
     for (int i = 0; i < 160; i++) {
       if (float(i) >= u_steps || T < 0.01 || t >= t1) break;
-      float sC = clamp(t * 0.05, 60.0, 4000.0), sF = min(max(t * u_march.x, u_march.y) * (3.0 - 2.0 * T), sC);   // longer steps behind cloud: what is seen through 90 % cover needs a third of the care
+      float sC = min(clamp(t * 0.05, 60.0, 4000.0), 150.0 / max(abs(dir.y + t / EARTH_R), 0.02)), sF = min(max(t * u_march.x, u_march.y) * (3.0 - 2.0 * T), sC);   // longer steps behind cloud: what is seen through 90 % cover needs a third of the care
       // A fine step's sample is placed in its interval by the pixel's and the frame's offset (a fine march that begins
       // at the layer's edge or where the last one ended would otherwise sample every frame on the same shells around
       // the eye: terraces across a cloud's face and teeth along its outline that no number of frames averages away).
@@ -495,69 +500,6 @@ void main() {
 #endif
 }`;
 
-// The far deck (the continental world): the same clouds beyond the volume's 60 km, out to the horizon, seen from above
-// as a lit, shadow-casting layer (the ground's cloud shadows, shading.js cloudShadow, read the same plan). A polar mesh
-// round the eye at the layer's middle on the curved Earth, positions relative to the eye (drawn in the far pass too);
-// shading as the low tier's sheet (two-stream slab, Bohren 1987), faded in from 40 to 55 km where the volume fades out.
-// Driven by the same parameters as the volume (CLOUD_DEFAULTS: coverage, base, top); no weather data. How NOAA GOES
-// imagery could drive it later: README, "Clouds from above".
-const DECK = { az: 160, rings: 56, from: 38000 };
-const DECK_VS = `#version 300 es
-in vec2 a_polar;                         // azimuth (rad), distance (m)
-${FRAME_GLSL}
-uniform mat4 u_vp; uniform float u_reach;
-out vec3 v_rel; out float v_d;
-void main() {
-  float d = a_polar.y * u_reach;
-  vec2 xz = vec2(sin(a_polar.x), -cos(a_polar.x)) * d;
-  float mid = 0.5 * (cloud.x + cloud.y);
-  float y = mid - atmo.x - d * d / (2.0 * 6371000.0);
-  v_rel = vec3(xz.x, y, xz.y); v_d = d;
-  gl_Position = u_vp * vec4(v_rel, 1.0);
-}`;
-const DECK_FS = `#version 300 es
-precision highp float;
-in vec3 v_rel; in float v_d;
-${COMMON_GLSL}
-out vec4 o;
-float hgd(float c, float g) { return (1.0 - g * g) / (4.0 * M_PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
-float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
-void main() {
-  vec2 xz = eyeT.xz + v_rel.xz;
-  float fade = smoothstep(40000.0, 55000.0, v_d);
-  float cov = cloudCoverageAt(xz, clamp(log2(max(length(fwidth(xz)) / 700.0, 1.0)), 0.0, 5.0)) * fade;
-  if (cov < 0.004) discard;
-  float d = length(v_rel); vec3 V = -v_rel / d;
-  vec3 up = normalize(vec3(v_rel.x, v_rel.y + 6371000.0 + atmo.x, v_rel.z));
-  float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * cov * cov * (0.4 + 0.6 * cov);
-  float cosV = abs(dot(V, up));
-  float alpha = (1.0 - exp(-tau / max(cosV, 0.06))) * smoothstep(0.0, 0.5, cov);
-  bool above = atmo.x > 0.5 * (cloud.x + cloud.y);
-  float sunUp = dot(sunDir.xyz, up), muS = max(abs(sunUp), 0.05);
-  float tp = 0.15 * tau, R = tp / (2.0 + tp);
-  float Ts = max(0.0, 1.0 - R - exp(-tau / muS));
-  bool sunSide = (sunUp > 0.0) == above;
-  vec3 deckP = eyeT.xyz + v_rel;
-  vec3 sunP = sunHere(deckP), skyP = skyHere(deckP);
-  vec3 Esun = sunP * max(sunUp, 0.0);
-  vec3 Eground = (sunP * max(sunUp, 0.0) + skyP) * skyE.w + ${CITY_UP};
-  vec3 diffuse = Esun * (sunSide ? R : Ts) / M_PI + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) * R / M_PI;
-  // As the sheet: the far side's light by the slab's diffuse transmission only (it vanishes with tau).
-  float Td = max(0.0, 1.0 - R - exp(-tau / max(cosV, 0.06)));
-  vec3 ambient = (skyP * (above ? R : Td) + Eground * (above ? Td : R)) / M_PI;
-  float sunFace = dot(-V, sunDir.xyz);
-  vec3 single = sunP * hgd(sunFace, 0.6) * alpha * exp(-tau * 0.6);
-  single *= 1.0 + 1.1 * smoothstep(0.45, 0.92, sunFace) * smoothstep(0.22, -0.02, sunDir.y);
-  if (eclGeom.w > 0.5) single *= eclipseBeam(eclipseOpen(deckP));
-  vec4 a = aerialRel(v_rel);
-  vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
-#ifdef LDR
-  o = finish(c / max(alpha, 1e-3), alpha); o.rgb *= alpha;
-#else
-  o = finish(c, alpha);
-#endif
-}`;
-
 /**
  * The noise threshold at which `coverage` of the plan is cloud: the quantile of the shader's plan noise
  * (COVERAGE_OCTAVES over the detail texture), computed from the texture's own bytes, bilinear as sampled.
@@ -663,30 +605,6 @@ export function cloudLayer({ gl, caps, emptyVao }) {
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
   gl.bindVertexArray(null);
 
-  // The far deck's mesh: rings from DECK.from growing geometrically to the reach (a_polar.y in units of it).
-  const deckProg = program(gl, DECK_VS, DECK_FS);
-  const dv = [], di = [];
-  for (let r = 0; r < DECK.rings; r++) for (let a = 0; a <= DECK.az; a++) dv.push(a / DECK.az * 2 * Math.PI, Math.pow(r / (DECK.rings - 1), 1.6));
-  for (let r = 0; r + 1 < DECK.rings; r++) for (let a = 0; a < DECK.az; a++) { const k = r * (DECK.az + 1) + a; di.push(k, k + DECK.az + 1, k + 1, k + 1, k + DECK.az + 1, k + DECK.az + 2); }
-  const deckVao = gl.createVertexArray();
-  gl.bindVertexArray(deckVao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(dv), gl.STATIC_DRAW);
-  const dl = gl.getAttribLocation(deckProg.p, "a_polar"); gl.enableVertexAttribArray(dl); gl.vertexAttribPointer(dl, 2, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(di), gl.STATIC_DRAW);
-  gl.bindVertexArray(null);
-  /** The far deck, with a camera-relative view-projection (the far pass's or the near pass's): only above the layer. */
-  const drawDeck = (f, vp) => {
-    if (!f.light || !vp || f.eyeMsl < f.cloudTop) return;
-    const reach = Math.min(1.2e6, Math.sqrt(2 * 6371000 * Math.max(f.eyeMsl, 0)) + 300000);
-    gl.useProgram(deckProg.p);
-    gl.uniformMatrix4fv(deckProg.uniforms.u_vp, false, vp); gl.uniform1f(deckProg.uniforms.u_reach, reach);
-    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
-    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.disable(gl.CULL_FACE);
-    gl.bindVertexArray(deckVao); gl.drawElements(gl.TRIANGLES, di.length, gl.UNSIGNED_SHORT, 0);
-    gl.bindVertexArray(null);
-    gl.disable(gl.BLEND); gl.depthMask(true);
-  };
   let mode = "sheet", lastWork = null;
   // The development probe (PROBE_FS): armed by debug({ column }), drawn and read at the end of the next prepare().
   let probeProg = null, probeTex = null, probeFb = null, probeWant = null, probeOut = null;
@@ -856,8 +774,6 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       if (probeWant !== null) runProbe();
       lastWork = { pixels: w * h, steps, lightSteps: T.light, densityReadsPerPixelMax: steps * (1 + T.light), resolvePixels: histSize[0] * histSize[1] };
     },
-    /** The far pass (render.js): the deck beyond the near pass's far plane. */
-    drawFar() {},
     draw(f) {
       if (mode === "volume") {
         const below = f.light && f.eyeMsl < f.cloudBase;

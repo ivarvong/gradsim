@@ -388,8 +388,8 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
     stream: () => ({ ...scheduler.stats(), globe: globe?.inspect?.() ?? null }), resetStreamWorst: () => scheduler.resetWorst(),
     /** Whether streamed data (the imagery tiles) is all in for the current view. */
     /** Which streamed parts are still arriving (for checks): layer ids. */
-    unsettled: () => [["imagery", imagery.settled()], ["globe", globe?.settled?.() ?? true], ["objects", objects.settled?.() ?? true], ["clouds", clouds_.settled?.() ?? true], ["night", night.settled()], ["sky", sky_.settled?.() ?? true], ...layers.filter((l) => l.id === "skyline" || l.id === "horizon").map((l) => [l.id, l.settled()])].filter(([, ok]) => !ok).map(([id]) => id),
-    settled: () => imagery.settled() && (!globe || !globe.on || globe.settled()) && layers.every((l) => !(l.id === "skyline" || l.id === "horizon") || l.settled()) && (objects.settled?.() ?? true) && (clouds_.settled?.() ?? true) && night.settled() && (sky_.settled?.() ?? true),
+    unsettled: () => [["imagery", imagery.settled()], ["globe", globe?.settled?.() ?? true], ["objects", objects.settled?.() ?? true], ["clouds", !clouds_.on || (clouds_.settled?.() ?? true)], ["night", night.settled()], ["sky", sky_.settled?.() ?? true], ...layers.filter((l) => l.id === "skyline" || l.id === "horizon").map((l) => [l.id, l.settled()])].filter(([, ok]) => !ok).map(([id]) => id),
+    settled: () => imagery.settled() && (!globe || !globe.on || globe.settled()) && layers.every((l) => !(l.id === "skyline" || l.id === "horizon") || l.settled()) && (objects.settled?.() ?? true) && (!clouds_.on || (clouds_.settled?.() ?? true)) && night.settled() && (sky_.settled?.() ?? true),
     /** Stream for the last frame's view without drawing: up to `uploads` tiles now (checks and screenshots). */
     pump: (uploads) => { if (f.light && globe?.on) { globe.prepare(f); scheduler.pump(); } if (f.light && imagery.on && f.regionLayers !== false) imagery.prepare(f, uploads); if (f.light && objects.on) objects.pump?.(f); if (f.light) for (const l of layers) if (l.on && l.id === "skyline") l.pump(f); },
     tiers: () => Object.keys(TIERS),
@@ -617,7 +617,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       // The far pass (world/lod.js depthResolution, README "Depth"): the continental base beyond the near pass's far
       // plane, with its own near and far planes and depth, then the depth is cleared for the near pass, whose content
       // is all nearer. Two frusta instead of one: a 24-bit depth buffer from 1 m to 900 km would resolve 50 km at 900 km.
-      if (f.farPass && globe?.on) { globe.draw(f, f.vpRelFar); clouds_.drawFar?.(f, f.vpRelFar); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); }
+      if (f.farPass && globe?.on) { globe.draw(f, f.vpRelFar); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); }
       // Opaque layers, then the sky where nothing was drawn, then lights and clouds over them.
       // The trees (objects.js drawTrees) are blended over what is behind them: after the sky, and when the eye is below the
       // clouds' base after the clouds too (they stand in front of them); above the base, before (the clouds are in front).

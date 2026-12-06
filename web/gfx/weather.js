@@ -38,11 +38,11 @@ const layer = (kind, coverage, base, top) => ({ kind, coverage, base, top });
 export const PRESETS = {
   clear: sky(layer("cu", 0, 1830, 2500)),
   fair: sky(layer("cu", 0.3, 1830, 2500)),
-  few: sky(layer("cu", 0.14, 1500, 2100), 0, 0.2),
-  sct: sky(layer("cu", 0.42, 1400, 2700), 0, 0.3),
-  bkn: sky(layer("sc", 0.72, 1200, 2000), 0.35, 0),
-  ovc: sky(layer("st", 1, 600, 1400), 0.7, 0),
-  hazy: sky(layer("cu", 0.16, 1300, 1900), 0, 0.35, 9, [3, 1]),
+  few: sky(layer("cu", 0.14, 1500, 2100)),
+  sct: sky(layer("cu", 0.4, 1400, 2200)),
+  bkn: sky(layer("sc", 0.72, 1200, 2000)),
+  ovc: sky(layer("st", 1, 600, 1400)),
+  hazy: sky(layer("cu", 0.16, 1300, 1900), 0, 0, 9, [3, 1]),
 };
 const ALIASES = { scattered: "sct", broken: "bkn", overcast: "ovc", haze: "hazy", cavok: "clear" };
 export const DEFAULT_WEATHER = "fair";
@@ -56,9 +56,9 @@ const round = (x, n = 0) => Math.round(x * 10 ** n) / 10 ** n;
  *   a name            clear, fair, few, sct, bkn, ovc, hazy (also scattered, broken, overcast, haze)
  *   cu30 sc70 st100   the low layer's kind and the per cent of the sky it covers
  *   b1200 t2400       its base and top, metres above sea (base 100 to 6000; top 200 to 4000 above the base)
- *   as40 ci30         altostratus and cirrus cover, per cent
  *   w250:12           the wind the clouds drift on: from 250 degrees true at 12 m/s (0 to 60)
- * `wx=sct`, `wx=bkn,ci40`, `wx=cu45,b1200,t2600,w250:12`. Throws an Error with code "bad-parameter" and a sentence.
+ * `wx=sct`, `wx=bkn,b900`, `wx=cu45,b1200,t2600,w250:12`. The state carries a mid and a high sheet (altostratus,
+ * cirrus) that nothing draws yet: their cover is 0 in every named sky and their tokens (as40, ci30) are refused. Throws an Error with code "bad-parameter" and a sentence.
  */
 export function parseWeather(text) {
   if (text === undefined || text === null || text === "") return clone(PRESETS[DEFAULT_WEATHER]);
@@ -74,8 +74,7 @@ export function parseWeather(text) {
     if ((m = /^(cu|sc|st)(\d{1,3})$/.exec(tok))) { once("low"); w.low.kind = m[1]; w.low.coverage = pct(m[2], KINDS[m[1]].name); }
     else if ((m = /^b(\d{1,5})$/.exec(tok))) { once("b"); w.low.base = Number(m[1]); }
     else if ((m = /^t(\d{1,5})$/.exec(tok))) { once("t"); w.low.top = Number(m[1]); }
-    else if ((m = /^as(\d{1,3})$/.exec(tok))) { once("as"); w.mid.coverage = pct(m[1], "altostratus"); }
-    else if ((m = /^ci(\d{1,3})$/.exec(tok))) { once("ci"); w.high.coverage = pct(m[1], "cirrus"); }
+    else if (/^(as|ci)\d{1,3}$/.test(tok)) throw fail(`wx: altostratus (as) and cirrus (ci) are not drawn yet, so "${tok}" is refused rather than ignored`);
     else if ((m = /^w(\d{1,3}):(\d{1,2}(?:\.\d)?)$/.exec(tok))) {
       once("w");
       const from = Number(m[1]), speed = Number(m[2]);
@@ -83,7 +82,7 @@ export function parseWeather(text) {
       // Blowing FROM `from`: the drift is towards from + 180. East, south components.
       const a = (from + 180) * Math.PI / 180;
       w.wind = [round(speed * Math.sin(a), 2) + 0, round(-speed * Math.cos(a), 2) + 0];
-    } else throw fail(`wx does not know "${tok}": a name (${Object.keys(PRESETS).join(", ")}) or cu30, sc70, st100, b1200, t2400, as40, ci30, w250:12`);
+    } else throw fail(`wx does not know "${tok}": a name (${Object.keys(PRESETS).join(", ")}) or cu30, sc70, st100, b1200, t2400, w250:12`);
   }
   if (seen.has("b") && !seen.has("t")) w.low.top = w.low.base + (PRESETS[first]?.low ?? PRESETS[DEFAULT_WEATHER].low).top - (PRESETS[first]?.low ?? PRESETS[DEFAULT_WEATHER].low).base;
   if (!(w.low.base >= 100 && w.low.base <= 6000)) throw fail(`wx: the base is 100 to 6000 m above sea, not ${w.low.base}`);

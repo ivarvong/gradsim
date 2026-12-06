@@ -113,7 +113,9 @@ vec3 glint(vec3 V, vec3 L, vec3 n, vec3 E, float s2) {
 float cloudCover(vec3 R) {
   if (cloudWind.w < 0.5 || R.y < 0.02) return 0.0;
   float h = 0.5 * (cloud.x + cloud.y) - altitudeOf(v_pos);
-  return 0.8 * cloudDensity(v_pos.xz + R.xz / R.y * h);
+  // Through the air along the reflected ray (the aerial table's transmittance): a cloud mirrored in water near the
+  // horizon is tens of km up the ray and is the horizon's haze, not a white sheet lying on the water.
+  return 0.8 * cloudDensity(v_pos.xz + R.xz / R.y * h) * aerialRel(R * (h / R.y)).a;
 }
 vec3 cloudSeen() { return (sunE.rgb * max(sunDir.y, 0.0) * 0.25 + skyE.rgb * 0.6) / M_PI; }
 // The previous frame's screen position of a scene point (w = 1) or a direction (w = 0), and whether it was on screen.
