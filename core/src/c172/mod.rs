@@ -16,6 +16,7 @@ pub mod aero;
 pub mod airframe;
 pub mod data;
 pub mod engine;
+pub mod grad;
 pub mod linear;
 pub mod mass;
 pub mod observe;
