@@ -1,6 +1,32 @@
 //! The Cessna 172P's tabulated data, read from the cited text files under `core/data/c172` and validated once
 //! (`sr71::table`), interpolated linearly as a pilot reads them, held at the ends.
+use crate::num::Scalar;
 use crate::sr71::table::{Table, TableError, TableFile};
+
+/// `Table::linear` in any scalar. The value is the table's own (`f64`: nothing else runs). A number carrying
+/// derivatives gets the slope of the segment it is in: of the segment to the right at a breakpoint, as the lookup
+/// chooses it, and zero where the end values are held.
+pub fn linear<T: Scalar>(table: &Table, at: T) -> T {
+    let x = at.value();
+    let y = table.linear(x);
+    if T::PLAIN {
+        return T::from_f64(y);
+    }
+    let mut slope = 0.0;
+    let mut points = table.points();
+    if let Some(mut a) = points.next() {
+        if x > a.0 {
+            for b in points {
+                if x < b.0 {
+                    slope = (b.1 - a.1) / (b.0 - a.0);
+                    break;
+                }
+                a = b;
+            }
+        }
+    }
+    (at * slope).with_value(y)
+}
 
 pub const FLAPS_DATA: &str = include_str!("../../data/c172/flaps.txt");
 pub const AIRSPEED_DATA: &str = include_str!("../../data/c172/airspeed.txt");
@@ -91,9 +117,9 @@ impl EngineData {
 /// clearance volume expands from the exhaust pressure to the manifold pressure as p V^1.3 = const and takes that much
 /// of the cylinder from the fresh charge (NACA Report 108, Gage 1921, part III, assumptions 1-3; the ideal-cycle
 /// relation of Heywood ch. 6 has the same form): 1 - k ((p_e / MAP)^(1/1.3) - 1) / (r - 1), with k = 1.
-pub fn charge(k: f64, exhaust: f64, map: f64) -> f64 {
+pub fn charge<T: Scalar>(k: f64, exhaust: T, map: T) -> T {
     use super::engine::COMPRESSION;
-    1.0 - k * (crate::num::pow((exhaust / map.max(1.0)).max(0.05), 1.0 / 1.3) - 1.0) / (COMPRESSION - 1.0)
+    T::ONE - (crate::num::pow((exhaust / map.max(1.0)).max(0.05), 1.0 / 1.3) - 1.0) * k / (COMPRESSION - 1.0)
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -4,6 +4,7 @@
 //!
 //! The first six are the controls every earlier log carries (`LEGACY`); format 2 and 3 logs read with the
 //! cockpit's other controls at their defaults (`Controls::NEUTRAL`) and the one brake applied to both wheels.
+use crate::num::Scalar;
 
 pub const SCALE: i32 = 1000;
 pub const COUNT: usize = 13;
@@ -164,41 +165,62 @@ fn index<T: PartialEq>(all: &[T], x: T) -> i32 {
 /// `Axis::get` and `Lever::get` give), so a model can be trimmed and differentiated in controls that are not
 /// multiples of a thousandth. The flap lever and the altimeter setting are not here: the forces read the flaps'
 /// deflection from the vehicle's state.
+///
+/// The nine continuous controls are in a scalar `T`: `f64` for the simulator, a number carrying derivatives when
+/// the model is differentiated in them. The two switches are positions, not numbers.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Inputs {
-    pub pitch: f64,
-    pub roll: f64,
-    pub yaw: f64,
-    pub trim: f64,
-    pub throttle: f64,
-    pub brake_left: f64,
-    pub brake_right: f64,
-    pub mixture: f64,
-    pub carb_heat: f64,
+pub struct Inputs<T = f64> {
+    pub pitch: T,
+    pub roll: T,
+    pub yaw: T,
+    pub trim: T,
+    pub throttle: T,
+    pub brake_left: T,
+    pub brake_right: T,
+    pub mixture: T,
+    pub carb_heat: T,
     pub magnetos: Magnetos,
     pub fuel_selector: FuelSelector,
 }
 
-impl From<&Controls> for Inputs {
-    fn from(u: &Controls) -> Inputs {
+impl Inputs {
+    /// The continuous controls, in the order of `Inputs::to_array`.
+    pub const CONTINUOUS: [&'static str; 9] =
+        ["pitch", "roll", "yaw", "trim", "throttle", "brake_left", "brake_right", "mixture", "carb_heat"];
+}
+
+impl<T: Scalar> Inputs<T> {
+    /// The continuous controls as a vector (`Inputs::CONTINUOUS` names them).
+    pub fn to_array(&self) -> [T; 9] {
+        [self.pitch, self.roll, self.yaw, self.trim, self.throttle, self.brake_left, self.brake_right, self.mixture, self.carb_heat]
+    }
+    /// The inputs with these continuous controls and the given switches.
+    pub fn from_array(u: [T; 9], magnetos: Magnetos, fuel_selector: FuelSelector) -> Inputs<T> {
+        let [pitch, roll, yaw, trim, throttle, brake_left, brake_right, mixture, carb_heat] = u;
+        Inputs { pitch, roll, yaw, trim, throttle, brake_left, brake_right, mixture, carb_heat, magnetos, fuel_selector }
+    }
+}
+
+impl<T: Scalar> From<&Controls> for Inputs<T> {
+    fn from(u: &Controls) -> Inputs<T> {
         Inputs {
-            pitch: u.pitch.get(),
-            roll: u.roll.get(),
-            yaw: u.yaw.get(),
-            trim: u.trim.get(),
-            throttle: u.throttle.get(),
-            brake_left: u.brake_left.get(),
-            brake_right: u.brake_right.get(),
-            mixture: u.mixture.get(),
-            carb_heat: u.carb_heat.get(),
+            pitch: T::from_f64(u.pitch.get()),
+            roll: T::from_f64(u.roll.get()),
+            yaw: T::from_f64(u.yaw.get()),
+            trim: T::from_f64(u.trim.get()),
+            throttle: T::from_f64(u.throttle.get()),
+            brake_left: T::from_f64(u.brake_left.get()),
+            brake_right: T::from_f64(u.brake_right.get()),
+            mixture: T::from_f64(u.mixture.get()),
+            carb_heat: T::from_f64(u.carb_heat.get()),
             magnetos: u.magnetos,
             fuel_selector: u.fuel_selector,
         }
     }
 }
 
-impl From<&Inputs> for Inputs {
-    fn from(u: &Inputs) -> Inputs {
+impl<T: Scalar> From<&Inputs<T>> for Inputs<T> {
+    fn from(u: &Inputs<T>) -> Inputs<T> {
         *u
     }
 }

@@ -15,9 +15,10 @@
 //! cambered propeller section (Clark Y family; lift slope 5.7 per rad, zero lift at -4 deg), with Prandtl-Glauert
 //! below Mach 0.75 and a drag rise above. The lift slope, the zero-lift angle and the drag are ESTIMATES.
 use crate::frames::{v, Body, V};
-use crate::num;
+use crate::num::{self, Scalar};
 use crate::sr71::table::Table;
 use core::f64::consts::PI;
+use simkernel::dual::Dual;
 
 pub const STATIONS: usize = 8;
 pub const AZIMUTHS: usize = 4;
@@ -48,44 +49,44 @@ pub struct Propeller {
 
 /// What the propeller does at one instant.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Output {
+pub struct Output<T = f64> {
     /// Thrust along body x, N.
-    pub thrust: f64,
+    pub thrust: T,
     /// Aerodynamic torque resisting the rotation, N m.
-    pub torque: f64,
+    pub torque: T,
     /// In-plane force of the disc (body y, z), N.
-    pub normal: V<Body>,
+    pub normal: V<Body, T>,
     /// Moment about the hub from the disc's uneven loading (the P-factor), N m.
-    pub moment: V<Body>,
+    pub moment: V<Body, T>,
 }
 
-impl Output {
-    pub const NONE: Output = Output { thrust: 0.0, torque: 0.0, normal: V::ZERO, moment: V::ZERO };
+impl<T: Scalar> Output<T> {
+    pub const NONE: Output<T> = Output { thrust: T::ZERO, torque: T::ZERO, normal: V::ZERO, moment: V::ZERO };
 }
 
 /// Section lift and drag at angle of attack `a` (rad) and Mach `m`.
-fn section(a: f64, m: f64) -> (f64, f64) {
+fn section<T: Scalar>(a: T, m: T) -> (T, T) {
     let a0 = -4.0 * PI / 180.0;
     let rel = a - a0;
-    let slope = LIFT_SLOPE / num::sqrt(1.0 - m.min(0.75) * m.min(0.75));
+    let slope = T::from_f64(LIFT_SLOPE) / num::sqrt(T::ONE - m.min(0.75) * m.min(0.75));
     let stall = SECTION_CL_MAX / LIFT_SLOPE;
-    let gate = |x: f64| 1.0 / (1.0 + num::exp(-40.0 * x));
+    let gate = |x: T| (num::exp(x * -40.0) + 1.0).recip();
     let sep = (gate(rel - stall) + gate(-rel - stall)).min(1.0);
     let (s, c) = (num::sin(a), num::cos(a));
     let cl_att = slope * rel;
-    let cl = (1.0 - sep) * cl_att + sep * 2.0 * s * c;
+    let cl = (T::ONE - sep) * cl_att + sep * 2.0 * s * c;
     let rise = (m - 0.75).max(0.0);
-    let cd = 0.010 + (1.0 - sep) * 0.008 * cl_att * cl_att + sep * 2.0 * s * s + 4.0 * rise * rise;
+    let cd = (T::ONE - sep) * 0.008 * cl_att * cl_att + 0.010 + sep * 2.0 * s * s + rise * 4.0 * rise;
     (cl, cd)
 }
 
 /// Prandtl's tip-loss factor at radius `r` for an inflow angle whose sine is `sin_phi`.
-fn tip_loss(r: f64, sin_phi: f64) -> f64 {
+fn tip_loss<T: Scalar>(r: f64, sin_phi: T) -> T {
     let s = sin_phi.abs().max(1e-3);
-    let f = BLADES * (RADIUS - r) / (2.0 * r * s);
+    let f = T::from_f64(BLADES * (RADIUS - r)) / (s * (2.0 * r));
     let e = num::exp(-f).clamp(0.0, 1.0);
     // acos(e) = pi/2 - asin(e)
-    (2.0 / PI) * (0.5 * PI - num::asin(e))
+    (T::from_f64(0.5 * PI) - num::asin(e)) * (2.0 / PI)
 }
 
 /// One blade element: its radius (m), chord (m), chord-line angle (rad) and radial width (m).
@@ -113,24 +114,49 @@ pub struct Induction {
 impl Station {
     /// One pass of the blade-element momentum balance: the induction (axial velocity, swirl factor) that the annulus'
     /// momentum needs for the blade forces that the induction `(vi, ap)` gives. The solution is its fixed point.
-    pub fn momentum(&self, w: f64, axial: f64, density: f64, sound: f64, vi: f64, ap: f64) -> (f64, f64) {
+    pub fn momentum<T: Scalar>(&self, w: T, axial: T, density: T, sound: T, vi: T, ap: T) -> (T, T) {
         let Station { r, chord, beta, dr } = *self;
         let va = axial + vi;
-        let vt = w * r * (1.0 - ap);
+        let vt = w * r * (T::ONE - ap);
         let phi = num::atan2(va, vt);
         let w2 = va * va + vt * vt;
-        let (cl, cd) = section(beta - phi, num::sqrt(w2) / sound);
+        let (cl, cd) = section(T::from_f64(beta) - phi, num::sqrt(w2) / sound);
         let (sp, cp) = (num::sin(phi), num::cos(phi));
-        let q = 0.5 * density * w2 * chord * dr * BLADES;
+        let q = density * 0.5 * w2 * chord * dr * BLADES;
         let dt = q * (cl * cp - cd * sp);
         let dq = q * (cl * sp + cd * cp) * r;
         let f = tip_loss(r, sp);
-        let k = 4.0 * PI * r * density * f * dr;
-        let disc = axial * axial + 4.0 * dt / k;
-        let vi_new = 0.5 * (-axial + num::sqrt(disc.max(0.0)));
+        let k = density * (4.0 * PI * r) * f * dr;
+        let disc = axial * axial + dt * 4.0 / k;
+        let vi_new = (-axial + num::sqrt(disc.max(0.0))) * 0.5;
         let base = (axial + vi_new).abs().max(0.5);
-        let ap_new = if w.abs() > 1.0 { (dq / (k * r * r * base * w)).clamp(-0.5, 0.5) } else { 0.0 };
+        let ap_new = if w.abs() > 1.0 { (dq / (k * r * r * base * w)).clamp(-0.5, 0.5) } else { T::ZERO };
         (vi_new, ap_new)
+    }
+
+    /// The converged induction (axial velocity, swirl factor) in any scalar. The solve runs on the values
+    /// (`induction`); for `f64` that is all. A number carrying derivatives gets the fixed point's derivative from the
+    /// implicit-function theorem, not from the iteration: with x = g(x, p) at the solution,
+    /// dx = (I - dg/dx)^-1 (dg/dp dp). dg/dx is one pass of the momentum balance on two-direction duals seeded on
+    /// the induction; dg/dp dp is one pass in the caller's scalar with the induction held at the solution. Where
+    /// I - dg/dx is singular (it is the identity wherever the pass does not depend on the induction) the induction
+    /// is taken as constant.
+    pub fn induction_in<T: Scalar>(&self, w: T, axial: T, density: T, sound: T, start: [f64; 2]) -> (T, T) {
+        let solved = self.induction(w.value(), axial.value(), density.value(), sound.value(), start);
+        let (vi, ap) = (T::from_f64(solved.vi), T::from_f64(solved.ap));
+        if T::PLAIN {
+            return (vi, ap);
+        }
+        let k = |x: T| Dual::<2>::constant(x.value());
+        let (g0, g1) = self.momentum(k(w), k(axial), k(density), k(sound), Dual::variable(solved.vi, 0), Dual::variable(solved.ap, 1));
+        // The pass's own derivatives with the parameters, as the tangents of its outputs.
+        let (h0, h1) = self.momentum(w, axial, density, sound, vi, ap);
+        let (a, b, c, d) = (1.0 - g0.d[0], -g0.d[1], -g1.d[0], 1.0 - g1.d[1]);
+        let det = a * d - b * c;
+        if det == 0.0 || !det.is_finite() {
+            return (vi, ap);
+        }
+        ((h0 * (d / det) + h1 * (-b / det)).with_value(solved.vi), (h0 * (-c / det) + h1 * (a / det)).with_value(solved.ap))
     }
 
     /// The solver this module used before: twelve half-relaxed passes from zero, wherever that leaves the induction.
@@ -238,13 +264,13 @@ impl Propeller {
 
     /// The propeller at speed `w` (rad/s, positive turning clockwise seen from behind: +x body), air density
     /// `density`, speed of sound `sound`, the hub moving through the air at `u` (body axes).
-    pub fn evaluate(&self, w: f64, density: f64, sound: f64, u: V<Body>) -> Output {
+    pub fn evaluate<T: Scalar>(&self, w: T, density: T, sound: T, u: V<Body, T>) -> Output<T> {
         let axial = u.x;
         if w.abs() < 0.5 && axial.abs() < 0.5 {
             return Output::NONE;
         }
-        let mut thrust = 0.0;
-        let mut torque = 0.0;
+        let mut thrust = T::ZERO;
+        let mut torque = T::ZERO;
         let mut normal = V::ZERO;
         let mut moment = V::ZERO;
         // The azimuths' sines and cosines are the same at every station: found once (the same bits as before).
@@ -257,41 +283,41 @@ impl Propeller {
         for i in 0..STATIONS {
             let st = self.station(i);
             let Station { r, chord, beta, dr } = st;
-            let Induction { vi, ap, .. } = st.induction(w, axial, density, sound, inboard);
-            inboard = [vi, ap];
+            let (vi, ap) = st.induction_in(w, axial, density, sound, inboard);
+            inboard = [vi.value(), ap.value()];
             // The revolution: each azimuth with the hub's in-plane velocity on the element's tangential speed.
             for (s, c) in around {
-                let radial: V<Body> = v(0.0, c, s);
-                let tangent: V<Body> = v(0.0, -s, c);
+                let radial: V<Body, T> = v(0.0, c, s).lift();
+                let tangent: V<Body, T> = v(0.0, -s, c).lift();
                 let va = axial + vi;
-                let vt = w * r * (1.0 - ap) + u.dot(tangent);
+                let vt = w * r * (T::ONE - ap) + u.dot(tangent);
                 let phi = num::atan2(va, vt);
                 let w2 = va * va + vt * vt;
-                let (cl, cd) = section(beta - phi, num::sqrt(w2) / sound);
+                let (cl, cd) = section(T::from_f64(beta) - phi, num::sqrt(w2) / sound);
                 let (sp, cp) = (num::sin(phi), num::cos(phi));
-                let q = 0.5 * density * w2 * chord * dr * BLADES / AZIMUTHS as f64;
+                let q = density * 0.5 * w2 * chord * dr * BLADES / AZIMUTHS as f64;
                 let dt = q * (cl * cp - cd * sp);
                 let df = q * (cl * sp + cd * cp);
-                let force = v(dt, 0.0, 0.0) - tangent * df;
+                let force = v(dt, T::ZERO, T::ZERO) - tangent * df;
                 let at = radial * r;
                 thrust += dt;
                 torque += df * r;
-                normal = normal + v(0.0, force.y, force.z);
+                normal = normal + v(T::ZERO, force.y, force.z);
                 moment = moment + at.cross(force);
             }
         }
-        Output { thrust, torque, normal, moment: v(0.0, moment.y, moment.z) }
+        Output { thrust, torque, normal, moment: v(T::ZERO, moment.y, moment.z) }
     }
 }
 
 /// The slipstream behind the disc by momentum theory: the far-wake axial velocity increase over free stream (m/s),
 /// the contracted radius (m), and the swirl speed at its edge (m/s), from thrust `t`, torque `q`, axial speed `v0`.
-pub fn slipstream(t: f64, q: f64, density: f64, v0: f64) -> (f64, f64, f64) {
+pub fn slipstream<T: Scalar>(t: T, q: T, density: T, v0: T) -> (T, T, T) {
     let area = PI * RADIUS * RADIUS;
     let v0 = v0.max(0.0);
-    let vi = 0.5 * (-v0 + num::sqrt(v0 * v0 + 2.0 * t.max(0.0) / (density * area)));
-    let increase = 2.0 * vi;
-    let radius = RADIUS * num::sqrt((v0 + vi).max(0.1) / (v0 + 2.0 * vi).max(0.1));
+    let vi = (-v0 + num::sqrt(v0 * v0 + t.max(0.0) * 2.0 / (density * area))) * 0.5;
+    let increase = vi * 2.0;
+    let radius = num::sqrt((v0 + vi).max(0.1) / (v0 + vi * 2.0).max(0.1)) * RADIUS;
     // Angular momentum flux: q = mdot v_t r_e, with mdot = rho A (v0 + vi) and r_e = 0.7 R (CHOSEN).
     let mdot = density * area * (v0 + vi).max(0.5);
     let swirl = q.max(0.0) / (mdot * 0.7 * RADIUS);

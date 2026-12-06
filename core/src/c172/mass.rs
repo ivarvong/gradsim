@@ -13,7 +13,9 @@
 //! ESTIMATES: empty weight 1,474 lb at 39.0 in without fuel, the tanks' lateral centroid 1.8 m from the centreline,
 //! seats 0.3 m either side, the airframe's own inertia (the reference loading's 1,285 / 1,825 / 2,667 kg m^2 less its
 //! point masses).
+use super::Params;
 use crate::frames::{v, Body, V};
+use crate::num::Scalar;
 use simkernel::body::{Inertia, MassProps};
 
 pub const LB: f64 = 0.453_592_37;
@@ -55,17 +57,18 @@ pub fn unusable() -> f64 {
 }
 
 /// A point mass: kg, station (in), body y and z (m, about the reference centre of mass's waterline).
-type Point = (f64, f64, f64, f64);
+type Point<T = f64> = (T, f64, f64, f64);
 
-fn points(l: &Loading, fuel: [f64; 2]) -> [Point; 9] {
+fn points<T: Scalar>(l: &Loading, fuel: [T; 2]) -> [Point<T>; 9] {
+    let c = T::from_f64;
     [
-        (EMPTY_LB * LB, EMPTY_ARM, 0.0, 0.0),
-        (0.5 * l.front, FRONT_ARM, -SEAT_Y, 0.1),
-        (0.5 * l.front, FRONT_ARM, SEAT_Y, 0.1),
-        (0.5 * l.rear, REAR_ARM, -SEAT_Y, 0.1),
-        (0.5 * l.rear, REAR_ARM, SEAT_Y, 0.1),
-        (l.baggage1, BAGGAGE1_ARM, 0.0, 0.1),
-        (l.baggage2, BAGGAGE2_ARM, 0.0, 0.0),
+        (c(EMPTY_LB * LB), EMPTY_ARM, 0.0, 0.0),
+        (c(0.5 * l.front), FRONT_ARM, -SEAT_Y, 0.1),
+        (c(0.5 * l.front), FRONT_ARM, SEAT_Y, 0.1),
+        (c(0.5 * l.rear), REAR_ARM, -SEAT_Y, 0.1),
+        (c(0.5 * l.rear), REAR_ARM, SEAT_Y, 0.1),
+        (c(l.baggage1), BAGGAGE1_ARM, 0.0, 0.1),
+        (c(l.baggage2), BAGGAGE2_ARM, 0.0, 0.0),
         (fuel[0], FUEL_ARM, -TANK_Y, TANK_Z),
         (fuel[1], FUEL_ARM, TANK_Y, TANK_Z),
     ]
@@ -95,23 +98,36 @@ const REFERENCE_INERTIA: [f64; 3] = [1285.0, 1825.0, 2667.0];
 
 /// The mass properties for a loading and fuel, and the centre of mass's offset from the reference one (body axes):
 /// every lever arm measured from the reference centre of mass is shifted by minus this offset.
-pub fn mass_props(l: &Loading, fuel: [f64; 2]) -> (MassProps, V<Body>) {
+pub fn mass_props<T: Scalar>(l: &Loading, fuel: [T; 2]) -> (MassProps<T>, V<Body, T>) {
+    mass_props_with(l, fuel, None)
+}
+
+/// `mass_props` with the mass parameters varied (`c172::Params`: factors on the mass and on the three moments, the
+/// centre of mass moved along body x). `None` is the vehicle as built, with no arithmetic added.
+pub fn mass_props_with<T: Scalar>(l: &Loading, fuel: [T; 2], params: Option<&Params<T>>) -> (MassProps<T>, V<Body, T>) {
     let reference = reference_station();
-    let point_inertia = |pts: &[Point], about: V<Body>| {
-        pts.iter().fold([0.0; 3], |acc, &(m, s, y, z)| {
-            let r = body(s, y, z, reference) - about;
+    let point_inertia = |pts: &[Point<T>], about: V<Body, T>| {
+        pts.iter().fold([T::ZERO; 3], |acc, &(m, s, y, z)| {
+            let r = body(s, y, z, reference).lift::<T>() - about;
             [acc[0] + m * (r.y * r.y + r.z * r.z), acc[1] + m * (r.x * r.x + r.z * r.z), acc[2] + m * (r.x * r.x + r.y * r.y)]
         })
     };
     // The airframe's own inertia: the reference total less its point masses about the reference centre.
-    let ref_pts = points(&Loading::REFERENCE, [full_tank(); 2]);
+    let ref_pts = points(&Loading::REFERENCE, [T::from_f64(full_tank()); 2]);
     let ref_points = point_inertia(&ref_pts, V::ZERO);
-    let own = [REFERENCE_INERTIA[0] - ref_points[0], REFERENCE_INERTIA[1] - ref_points[1], REFERENCE_INERTIA[2] - ref_points[2]];
+    let c = T::from_f64;
+    let own = [c(REFERENCE_INERTIA[0]) - ref_points[0], c(REFERENCE_INERTIA[1]) - ref_points[1], c(REFERENCE_INERTIA[2]) - ref_points[2]];
     let pts = points(l, fuel);
-    let m: f64 = pts.iter().map(|x| x.0).sum();
-    let cg = pts.iter().fold(V::ZERO, |acc, &(pm, s, y, z)| acc + body(s, y, z, reference) * pm) * (1.0 / m);
+    let m = pts.iter().fold(T::ZERO, |acc, x| acc + x.0);
+    let cg = pts.iter().fold(V::ZERO, |acc, &(pm, s, y, z)| acc + body(s, y, z, reference).lift::<T>() * pm) * m.recip();
     // The airframe's own (distributed) inertia stays as it is; its mass is the empty point mass, carried in `pts`.
     let now = point_inertia(&pts, cg);
     let i = v(own[0] + now[0], own[1] + now[1], own[2] + now[2]);
-    (MassProps { mass: m, inertia: Inertia::Principal(i) }, cg)
+    match params {
+        None => (MassProps { mass: m, inertia: Inertia::Principal(i) }, cg),
+        Some(p) => (
+            MassProps { mass: m * p.mass, inertia: Inertia::Principal(v(i.x * p.ixx, i.y * p.iyy, i.z * p.izz)) },
+            cg + v(p.cg_x, T::ZERO, T::ZERO),
+        ),
+    }
 }

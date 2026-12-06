@@ -29,9 +29,9 @@
 //!   bore of 40.5 mm, about 1.3 in. Hg below ambient at 2700 rpm full throttle), A_idle CALIBRATED to an idle of about
 //!   650 rpm (FROM MEMORY).
 //! - Displacement 319.8 cu in and compression ratio 8.5: the O-320-D2J's published specification.
-use super::data::EngineData;
+use super::data::{linear, EngineData};
 use crate::controls::{Inputs, Magnetos};
-use crate::num;
+use crate::num::{self, Scalar};
 use core::f64::consts::PI;
 
 pub const INHG: f64 = 3_386.389;
@@ -60,12 +60,12 @@ pub const ROTOR_INERTIA: f64 = 2.3;
 
 /// The air the engine breathes and what feeds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Intake {
+pub struct Intake<T = f64> {
     /// Ambient static pressure, Pa, and temperature, K.
-    pub pressure: f64,
-    pub temperature: f64,
+    pub pressure: T,
+    pub temperature: T,
     /// Dynamic pressure at the carburettor inlet, Pa (ram recovery is applied here).
-    pub qbar: f64,
+    pub qbar: T,
     /// Fuel reaches the carburettor.
     pub fuel: bool,
     /// The scenario has failed the engine (no combustion).
@@ -76,37 +76,37 @@ pub struct Intake {
 
 /// What the engine does at one instant.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EngineOutput {
+pub struct EngineOutput<T = f64> {
     /// Torque of the gases on the crankshaft (combustion less pumping), N m.
-    pub gas_torque: f64,
+    pub gas_torque: T,
     /// Friction torque opposing rotation, N m (positive).
-    pub friction_torque: f64,
-    pub starter_torque: f64,
+    pub friction_torque: T,
+    pub starter_torque: T,
     /// Absolute manifold pressure, Pa.
-    pub manifold_pressure: f64,
+    pub manifold_pressure: T,
     /// Fuel flow, kg/s, and equivalence ratio.
-    pub fuel_flow: f64,
-    pub phi: f64,
+    pub fuel_flow: T,
+    pub phi: T,
     /// Firing.
     pub running: bool,
     /// Brake power, W (gas torque less friction, times speed).
-    pub brake_power: f64,
+    pub brake_power: T,
     /// Exhaust gas temperature the engine is heading for, K (the gauge lags it).
-    pub egt: f64,
+    pub egt: T,
 }
 
-impl EngineOutput {
+impl<T: Scalar> EngineOutput<T> {
     /// The crankshaft's net torque from the engine (before the propeller), N m.
-    pub fn shaft_torque(&self) -> f64 {
+    pub fn shaft_torque(&self) -> T {
         self.gas_torque - self.friction_torque + self.starter_torque
     }
 }
 
 /// Friction mean effective pressure, Pa, at crankshaft speed `w` (rad/s): the automotive correlation's form scaled
 /// by `FRICTION_SCALE` for a slow-turning, large-bore aero engine (17.9 hp at 2700 rpm).
-pub fn friction_mep(w: f64) -> f64 {
+pub fn friction_mep<T: Scalar>(w: T) -> T {
     let n = w.abs() * RPM / 1000.0;
-    FRICTION_SCALE * (0.97 + 0.15 * n + 0.05 * n * n) * 1.0e5
+    (n * 0.15 + 0.97 + n * 0.05 * n) * FRICTION_SCALE * 1.0e5
 }
 
 /// Scale on the friction correlation. DERIVED: friction and pumping take 10 % of the indicated power at 160 hp, 2700
@@ -117,42 +117,42 @@ pub fn friction_mep(w: f64) -> f64 {
 pub const FRICTION_SCALE: f64 = 0.6206;
 
 /// MEP to torque for a four-stroke engine: T = MEP V_d / (4 pi).
-fn torque(mep: f64) -> f64 {
+fn torque<T: Scalar>(mep: T) -> T {
     mep * DISPLACEMENT / (4.0 * PI)
 }
 
 /// The throttle's flow function and its slope: psi(r) for the pressure ratio `r` across the orifice (isentropic
 /// compressible flow, choked below the critical ratio), and d psi / d r. The slope is infinite at r = 1.
-fn flow_function(r: f64) -> (f64, f64) {
+fn flow_function<T: Scalar>(r: T) -> (T, T) {
     const G: f64 = 1.4;
     let critical = 0.528_28;
     if r <= critical {
-        return (0.684_7, 0.0);
+        return (T::from_f64(0.684_7), T::ZERO);
     }
     let (a, b) = (num::pow(r, 2.0 / G), num::pow(r, (G + 1.0) / G));
     let k = 2.0 * G / (G - 1.0);
-    let psi = num::sqrt((k * (a - b)).max(0.0));
-    (psi, k * ((2.0 / G) * a - ((G + 1.0) / G) * b) / (r * 2.0 * psi))
+    let psi = num::sqrt(((a - b) * k).max(0.0));
+    (psi, (a * (2.0 / G) - b * ((G + 1.0) / G)) * k / (r * 2.0 * psi))
 }
 
 /// Mass flow through an orifice of effective area `area` from total pressure `p0` (temperature `t0`) to `p`, and its
 /// slope with `p`.
-fn orifice(area: f64, p0: f64, t0: f64, p: f64) -> (f64, f64) {
+fn orifice<T: Scalar>(area: T, p0: T, t0: T, p: T) -> (T, T) {
     let r = (p / p0).clamp(0.0, 1.0);
     let (psi, slope) = flow_function(r);
-    let k = area * p0 / num::sqrt(crate::air::R * t0);
-    (k * psi, if p > 0.0 && p < p0 { k * slope / p0 } else { 0.0 })
+    let k = area * p0 / num::sqrt(t0 * crate::air::R);
+    (k * psi, if p > 0.0 && p < p0 { k * slope / p0 } else { T::ZERO })
 }
 
 /// Ideal-cycle volumetric efficiency for intake pressure `pi` and exhaust pressure `pe` (Heywood ch. 6), with an
 /// empirical breathing efficiency `eta` (the airflow calibration), and its slope with `pi`.
-fn volumetric(eta: f64, pi: f64, pe: f64) -> (f64, f64) {
+fn volumetric<T: Scalar>(eta: f64, pi: T, pe: T) -> (T, T) {
     let raw = pe / pi.max(100.0);
     let ratio = raw.clamp(0.2, 20.0);
     let power = num::pow(ratio, 1.0 / 1.4);
-    let free = eta * (COMPRESSION - power) / (COMPRESSION - 1.0);
+    let free = (T::from_f64(COMPRESSION) - power) * eta / (COMPRESSION - 1.0);
     let inside = pi > 100.0 && raw > 0.2 && raw < 20.0 && free > 0.0 && free < 1.2;
-    (free.clamp(0.0, 1.2), if inside { eta * power / (1.4 * pi * (COMPRESSION - 1.0)) } else { 0.0 })
+    (free.clamp(0.0, 1.2), if inside { power * eta / (pi * 1.4 * (COMPRESSION - 1.0)) } else { T::ZERO })
 }
 
 /// How a manifold-pressure solve went, for the tests and the validation table.
@@ -180,20 +180,20 @@ pub const MANIFOLD_EVALUATIONS: u32 = 120;
 
 impl EngineData {
     /// The throttle's open area, m^2, at lever `t` (0..1) with a fraction `ice` of the bore blocked.
-    pub fn throttle_area(&self, t: f64, ice: f64) -> f64 {
-        let open = self.throttle_idle + (self.throttle_max - self.throttle_idle) * (1.0 - num::cos(0.5 * PI * t));
+    pub fn throttle_area<T: Scalar>(&self, t: T, ice: f64) -> T {
+        let open = (T::ONE - num::cos(t * (0.5 * PI))) * (self.throttle_max - self.throttle_idle) + self.throttle_idle;
         open * (1.0 - ice.clamp(0.0, 1.0))
     }
 
     /// The engine's air mass flow (kg/s) at manifold pressure `map` and crankshaft speed `w`, and its slope with `map`.
-    fn demand(&self, w: f64, inlet_t: f64, ambient: f64, map: f64) -> (f64, f64) {
+    fn demand<T: Scalar>(&self, w: T, inlet_t: T, ambient: T, map: T) -> (T, T) {
         let (vol, slope) = volumetric(self.breathing, map, ambient);
-        let k = DISPLACEMENT * w / (4.0 * PI * crate::air::R * inlet_t);
+        let k = w * DISPLACEMENT / (inlet_t * (4.0 * PI * crate::air::R));
         (vol * map * k, (vol + map * slope) * k)
     }
 
     /// The manifold's mass balance at pressure `map`: throttle flow less engine demand (kg/s), and its slope.
-    pub fn manifold_balance(&self, w: f64, area: f64, p0: f64, inlet_t: f64, ambient: f64, map: f64) -> (f64, f64) {
+    pub fn manifold_balance<T: Scalar>(&self, w: T, area: T, p0: T, inlet_t: T, ambient: T, map: T) -> (T, T) {
         let (flow, flow_slope) = orifice(area, p0, inlet_t, map);
         let (demand, demand_slope) = self.demand(w, inlet_t, ambient, map);
         (flow - demand, flow_slope - demand_slope)
@@ -202,9 +202,35 @@ impl EngineData {
     /// Absolute manifold pressure (Pa) and the engine's air mass flow (kg/s) at crankshaft speed `w` (rad/s), throttle
     /// `t` (0..1), carburettor inlet total pressure `p0` and temperature `inlet_t`, exhausting to `ambient`: where the
     /// throttle's flow equals the engine's pumping.
-    pub fn manifold(&self, w: f64, t: f64, ice: f64, p0: f64, inlet_t: f64, ambient: f64) -> (f64, f64) {
-        let s = self.manifold_solve(w, self.throttle_area(t, ice), p0, inlet_t, ambient);
-        (s.map, s.air)
+    ///
+    /// The solve runs on the values (`manifold_solve`), whatever the scalar. A number carrying derivatives gets the
+    /// root's derivative from the implicit-function theorem, not from the iteration: with the balance R(MAP, x) = 0
+    /// at the root, dMAP = -(dR/dx dx) / (dR/dMAP), the numerator being the balance evaluated once in the scalar with
+    /// the manifold pressure held at the root, the denominator the slope the solve returns. At the floor of the
+    /// bracket the pressure is the constant `MANIFOLD_FLOOR` (derivative zero); at its top it is the inlet pressure
+    /// `p0`, and has `p0`'s derivative.
+    pub fn manifold<T: Scalar>(&self, w: T, t: T, ice: f64, p0: T, inlet_t: T, ambient: T) -> (T, T) {
+        let area = self.throttle_area(t, ice);
+        let s = self.manifold_solve(w.value(), area.value(), p0.value(), inlet_t.value(), ambient.value());
+        if T::PLAIN {
+            return (T::from_f64(s.map), T::from_f64(s.air));
+        }
+        // The derivative is that of the branch the value took, selected by the solve's own comparisons and nothing
+        // else (no blending, no second tolerance). `evaluations == 1`: `manifold_solve` returned at
+        // `at_lo.0 <= 0.0`, the floor (a balance of exactly zero at the floor takes the floor: derivative zero).
+        // `evaluations == 2`: it returned at `at_hi.0 >= 0.0`, the top (a balance of exactly zero at the inlet
+        // pressure takes the top: the derivative of `p0`). Otherwise the root is inside and the theorem applies.
+        let map = match s.evaluations {
+            1 => T::from_f64(s.map),
+            2 => p0.with_value(s.map),
+            _ if s.slope.is_finite() && s.slope != 0.0 => {
+                let (residual, _) = self.manifold_balance(w, area, p0, inlet_t, ambient, T::from_f64(s.map));
+                (residual * (-1.0 / s.slope)).with_value(s.map)
+            }
+            // A vertical tangent: the root is at the inlet pressure.
+            _ => p0.with_value(s.map),
+        };
+        (map, self.demand(w, inlet_t, ambient, map).0.with_value(s.air))
     }
 
     /// The manifold pressure by Newton's method inside a bracket (the throttle's flow falls with manifold pressure
@@ -300,46 +326,46 @@ impl EngineData {
     }
 
     /// Gross indicated mean effective pressure of combustion at best-power mixture, both magnetos, Pa.
-    pub fn gross_imep(&self, map: f64, exhaust: f64, inlet_t: f64) -> f64 {
-        self.a0 * map * super::data::charge(self.backflow, exhaust, map) * num::sqrt(crate::air::T0 / inlet_t)
+    pub fn gross_imep<T: Scalar>(&self, map: T, exhaust: T, inlet_t: T) -> T {
+        map * self.a0 * super::data::charge(self.backflow, exhaust, map) * num::sqrt(T::from_f64(crate::air::T0) / inlet_t)
     }
 
     /// The engine at crankshaft speed `w` (rad/s) with the pilot's controls and the air it breathes.
-    pub fn evaluate(&self, w: f64, u: impl Into<Inputs>, intake: &Intake) -> EngineOutput {
-        let u: Inputs = u.into();
+    pub fn evaluate<T: Scalar>(&self, w: T, u: impl Into<Inputs<T>>, intake: &Intake<T>) -> EngineOutput<T> {
+        let u: Inputs<T> = u.into();
         let w = w.max(0.0);
         // Carburettor heat warms the inlet air (and so lowers its density at the throttle).
-        let inlet_t = intake.temperature + CARB_HEAT_RISE * u.carb_heat;
-        let p0 = intake.pressure + self.ram_recovery * intake.qbar;
+        let inlet_t = intake.temperature + u.carb_heat * CARB_HEAT_RISE;
+        let p0 = intake.pressure + intake.qbar * self.ram_recovery;
         let (map, air) = self.manifold(w, u.throttle, intake.ice, p0, inlet_t, intake.pressure);
         // Mixture: a float carburettor meters fuel by the venturi's pressure drop, so the fuel-air ratio rises as
         // the air thins: phi = full-rich phi x lever factor x sqrt(rho_0 / rho_inlet). Idle cut-off below 5 %.
-        let rho_inlet = intake.pressure / (crate::air::R * inlet_t);
+        let rho_inlet = intake.pressure / (inlet_t * crate::air::R);
         let lever = u.mixture;
-        let metering = if lever < 0.05 { 0.0 } else { 0.4 + 0.6 * lever };
-        let phi = FULL_RICH * metering * num::sqrt(crate::air::RHO0 / rho_inlet);
-        let fuel_flow = if intake.fuel { air * phi * STOICHIOMETRIC } else { 0.0 };
-        let mixture = self.mixture_power.linear(phi);
+        let metering = if lever < 0.05 { T::ZERO } else { lever * 0.6 + 0.4 };
+        let phi = metering * FULL_RICH * num::sqrt(T::from_f64(crate::air::RHO0) / rho_inlet);
+        let fuel_flow = if intake.fuel { air * phi * STOICHIOMETRIC } else { T::ZERO };
+        let mixture = linear(&self.mixture_power, phi);
         let magnetos = match u.magnetos {
             Magnetos::Off => 0.0,
             Magnetos::Left | Magnetos::Right => SINGLE_MAGNETO,
             Magnetos::Both | Magnetos::Start => 1.0,
         };
         let running = intake.fuel && !intake.failed && magnetos > 0.0 && mixture > 0.0 && w > FIRING_SPEED;
-        let gross = if running { (self.gross_imep(map, intake.pressure, inlet_t) * mixture * magnetos).max(0.0) } else { 0.0 };
+        let gross = if running { (self.gross_imep(map, intake.pressure, inlet_t) * mixture * magnetos).max(0.0) } else { T::ZERO };
         let pumping = intake.pressure - map;
         let gas_torque = torque(gross - pumping);
         let friction_torque = torque(friction_mep(w)) * num::tanh(w / 2.0);
         let starter_torque = match u.magnetos {
-            Magnetos::Start => (STARTER_TORQUE * (1.0 - w / STARTER_FREE)).max(0.0),
-            Magnetos::Off | Magnetos::Left | Magnetos::Right | Magnetos::Both => 0.0,
+            Magnetos::Start => ((T::ONE - w / STARTER_FREE) * STARTER_TORQUE).max(0.0),
+            Magnetos::Off | Magnetos::Left | Magnetos::Right | Magnetos::Both => T::ZERO,
         };
         let brake_power = (gas_torque - friction_torque) * w;
         // EGT: a level that rises with power, and the mixture's shape around its peak.
         let egt = if running {
             intake.temperature
-                + self.egt_peak_rise * (0.55 + 0.45 * (brake_power / RATED_POWER).clamp(0.0, 1.2))
-                + self.egt_drop.linear(phi)
+                + ((brake_power / RATED_POWER).clamp(0.0, 1.2) * 0.45 + 0.55) * self.egt_peak_rise
+                + linear(&self.egt_drop, phi)
         } else {
             intake.temperature
         };
