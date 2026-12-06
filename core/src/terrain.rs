@@ -1,6 +1,7 @@
 //! Terrain as baked data: a regular latitude/longitude grid of heights above the ellipsoid,
 //! plus a coarse lattice of geoid heights so displays can report altitude above mean sea level.
 //! The file format is written by `bake/bake.py`; this module is its only reader in the core.
+use crate::num::Scalar;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileError {
@@ -35,16 +36,17 @@ pub struct Tile {
     fingerprint: u64,
 }
 
-/// The ground at one point.
+/// The ground at one point, in the scalar the point was given in: for a number carrying derivatives the bilinear
+/// interpolant is differentiated within its cell (the slope of the cell the point is in; level outside the tile).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ground {
+pub struct Ground<T = f64> {
     /// Height above the ellipsoid, m.
-    pub height: f64,
+    pub height: T,
     /// Change in height per degree of latitude and of longitude.
-    pub per_degree_north: f64,
-    pub per_degree_east: f64,
+    pub per_degree_north: T,
+    pub per_degree_east: T,
     /// Geoid height above the ellipsoid, m. Height above mean sea level is `height - geoid`.
-    pub geoid: f64,
+    pub geoid: T,
 }
 
 const MAGIC: &[u8; 8] = b"SIMTILE1";
@@ -78,9 +80,9 @@ impl Reader<'_> {
 }
 
 /// Bilinear weights for a fractional index into `n` nodes, clamped to the grid.
-fn cell(position: f64, n: usize) -> (usize, f64) {
+fn cell<T: Scalar>(position: T, n: usize) -> (usize, T) {
     let clamped = position.clamp(0.0, (n - 1) as f64);
-    let i = (clamped.floor() as usize).min(n - 2);
+    let i = (clamped.value().floor() as usize).min(n - 2);
     (i, clamped - i as f64)
 }
 
@@ -152,23 +154,24 @@ impl Tile {
     }
 
     /// Bilinear ground height and slope. Outside the tile the nearest edge is extended level.
-    pub fn ground(&self, lat_deg: f64, lon_deg: f64) -> Ground {
+    pub fn ground<T: Scalar>(&self, lat_deg: T, lon_deg: T) -> Ground<T> {
         let (y, x) = ((lat_deg - self.south) / self.step, (lon_deg - self.west) / self.step);
         let ((i, ty), (j, tx)) = (cell(y, self.rows), cell(x, self.cols));
         let (sw, se, nw, ne) = (self.height(i, j), self.height(i, j + 1), self.height(i + 1, j), self.height(i + 1, j + 1));
-        let inside = (0.0..=(self.rows - 1) as f64).contains(&y) && (0.0..=(self.cols - 1) as f64).contains(&x);
+        let inside = y >= 0.0 && y <= (self.rows - 1) as f64 && x >= 0.0 && x <= (self.cols - 1) as f64;
         let slope = if inside { 1.0 / self.step } else { 0.0 };
 
         let gy = (lat_deg - self.south) / (self.step * (self.rows - 1) as f64) * (self.geoid_rows - 1) as f64;
         let gx = (lon_deg - self.west) / (self.step * (self.cols - 1) as f64) * (self.geoid_cols - 1) as f64;
         let ((gi, gty), (gj, gtx)) = (cell(gy, self.geoid_rows), cell(gx, self.geoid_cols));
         let g = |r: usize, c: usize| self.geoid[r * self.geoid_cols + c] as f64;
+        let one = T::ONE;
         Ground {
-            height: (sw * (1.0 - tx) + se * tx) * (1.0 - ty) + (nw * (1.0 - tx) + ne * tx) * ty,
-            per_degree_north: ((nw - sw) * (1.0 - tx) + (ne - se) * tx) * slope,
-            per_degree_east: ((se - sw) * (1.0 - ty) + (ne - nw) * ty) * slope,
-            geoid: (g(gi, gj) * (1.0 - gtx) + g(gi, gj + 1) * gtx) * (1.0 - gty)
-                + (g(gi + 1, gj) * (1.0 - gtx) + g(gi + 1, gj + 1) * gtx) * gty,
+            height: ((one - tx) * sw + tx * se) * (one - ty) + ((one - tx) * nw + tx * ne) * ty,
+            per_degree_north: ((one - tx) * (nw - sw) + tx * (ne - se)) * slope,
+            per_degree_east: ((one - ty) * (se - sw) + ty * (ne - nw)) * slope,
+            geoid: ((one - gtx) * g(gi, gj) + gtx * g(gi, gj + 1)) * (one - gty)
+                + ((one - gtx) * g(gi + 1, gj) + gtx * g(gi + 1, gj + 1)) * gty,
         }
     }
 }
@@ -210,20 +213,22 @@ impl Terrain {
         }
     }
 
-    pub fn ground(&self, lat_deg: f64, lon_deg: f64) -> Ground {
+    pub fn ground<T: Scalar>(&self, lat_deg: T, lon_deg: T) -> Ground<T> {
         self.ground_from(lat_deg, lon_deg).0
     }
 
     /// The ground and which data it came from.
-    pub fn ground_from(&self, lat_deg: f64, lon_deg: f64) -> (Ground, Source) {
-        let level = |h: f64| Ground { height: h, per_degree_north: 0.0, per_degree_east: 0.0, geoid: 0.0 };
+    pub fn ground_from<T: Scalar>(&self, lat_deg: T, lon_deg: T) -> (Ground<T>, Source) {
+        let level = |h: f64| Ground { height: T::from_f64(h), per_degree_north: T::ZERO, per_degree_east: T::ZERO, geoid: T::ZERO };
         match self {
             Terrain::Level { elevation } => (level(*elevation), Source::Level),
             Terrain::Tile(tile) => (tile.ground(lat_deg, lon_deg), Source::Tile(0)),
-            Terrain::Layered { tiles, outside } => match tiles.iter().enumerate().find(|(_, t)| t.contains(lat_deg, lon_deg)) {
-                Some((i, tile)) => (tile.ground(lat_deg, lon_deg), Source::Tile(i)),
-                None => (level(*outside), Source::Outside),
-            },
+            Terrain::Layered { tiles, outside } => {
+                match tiles.iter().enumerate().find(|(_, t)| t.contains(lat_deg.value(), lon_deg.value())) {
+                    Some((i, tile)) => (tile.ground(lat_deg, lon_deg), Source::Tile(i)),
+                    None => (level(*outside), Source::Outside),
+                }
+            }
         }
     }
 }

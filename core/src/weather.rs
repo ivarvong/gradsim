@@ -12,7 +12,7 @@
 //! Gusts and turbulence are not here: they are random processes with state, advanced once per tick by the vehicle
 //! that meets them (`c172::turbulence`), from a seed the scenario records.
 use crate::frames::{v, Ned, V};
-use crate::num::{self, Angle};
+use crate::num::{self, Angle, Scalar};
 
 pub const KT: f64 = 1852.0 / 3600.0;
 pub const FT: f64 = 0.3048;
@@ -85,29 +85,29 @@ impl Wind {
     }
 
     /// The wind (velocity of the air in north-east-down axes, m/s) at `h` metres above the ground.
-    pub fn at(&self, h: f64) -> V<Ned> {
+    pub fn at<T: Scalar>(&self, h: T) -> V<Ned, T> {
         match self {
             Wind::Calm => V::ZERO,
             Wind::Field { surface, aloft } => {
                 let top = aloft.first().map_or(BOUNDARY_TOP, |w| w.height.min(BOUNDARY_TOP));
-                let log = |h: f64| {
+                let log = |h: T| {
                     if h <= Z0 {
                         V::ZERO
                     } else {
-                        surface.velocity() * (num::ln(h / Z0) / num::ln(H20 / Z0))
+                        surface.velocity().lift::<T>() * (num::ln(h / Z0) / num::ln(H20 / Z0))
                     }
                 };
                 if h <= top {
                     return log(h);
                 }
                 // Linear between the top of the profile and each wind aloft; held above the last.
-                let mut below = (top, log(top));
+                let mut below = (top, log(T::from_f64(top)));
                 for w in aloft.iter().filter(|w| w.height > top) {
                     if h <= w.height {
                         let f = (h - below.0) / (w.height - below.0);
-                        return below.1 + (w.velocity() - below.1) * f;
+                        return below.1 + (w.velocity().lift::<T>() - below.1) * f;
                     }
-                    below = (w.height, w.velocity());
+                    below = (w.height, w.velocity().lift());
                 }
                 below.1
             }
