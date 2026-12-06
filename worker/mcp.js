@@ -10,7 +10,7 @@ const MAX_BODY = 65536;
 const TOOLS = [
   {
     name: "build_url",
-    description: "Build a canonical gradsim URL from a scene. Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab, bkl). conus is observe only.",
+    description: "Build a canonical gradsim URL from a scene (v=1). Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab, bkl). conus is observe only.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -18,6 +18,12 @@ const TOOLS = [
         kind: { type: "string", enum: ["home", "flight", "observe", "orbit"] },
         place: { type: "string" }, preset: { type: "string" }, vehicle: { type: "string" },
         start: { type: "string", enum: ["runway", "final"] },
+        scenario: { type: "string", description: "The Cessna's weather and failures: calm, xwind, gusty, hot, efato." },
+        wet: { type: "number", description: "Runway wetness, 0 to 1. Flight only." },
+        hide: { type: "array", items: { type: "string" }, description: "Scene layers to switch off (flight, observe)." },
+        show: { type: "array", items: { type: "string" }, description: "Scene layers to switch on that are off by default." },
+        paused: { type: "boolean", description: "Observe: hold the clock at time." },
+        state: { type: "string", description: "Flight: the text after #s= of a state link, an instant of a flight. It is checked (shape, checksum, vehicle, scenario) and carried, not flown." },
         view: { type: "string", enum: ["cockpit", "chase", "tower", "eye"] },
         lat: { type: "number" }, lon: { type: "number" }, h: { type: "number" },
         ref: { type: "string", enum: ["ellipsoid", "ground", "msl"] },
@@ -32,7 +38,7 @@ const TOOLS = [
   },
   {
     name: "describe_url",
-    description: "Parse a gradsim URL or query string into its scene, or return the error. The error names the code and a message; nothing is silently ignored.",
+    description: "Parse a gradsim URL or query string into its scene, or return the error. The error names the code and a message; nothing is silently ignored. A flight URL may carry an instant of the flight in its fragment (#s=...): scene.state then says what it holds (vehicle, tick, core build, terrain, scenario, start point, light) or why it cannot be used. The state is read here, not flown and not stored; whether it restores is decided by the page, which refuses a state from another core build or terrain.",
     inputSchema: { type: "object", additionalProperties: false, properties: { url: { type: "string" } }, required: ["url"] },
   },
   {
@@ -63,22 +69,25 @@ const CORS = {
   "cache-control": "no-store",
 };
 
-function searchOf(url) {
+/** The query and the fragment of a URL, or of a bare query (`?a=b#s=...`, `a=b`). */
+function partsOf(url) {
   const s = String(url ?? "").trim();
-  if (!s) return "";
+  if (!s) return { search: "", hash: "" };
   try {
-    if (s.startsWith("http://") || s.startsWith("https://")) return new URL(s).search;
+    if (s.startsWith("http://") || s.startsWith("https://")) { const u = new URL(s); return { search: u.search, hash: u.hash }; }
   } catch { /* a query, not a URL */ }
-  return s.startsWith("?") ? s : "?" + s;
+  const at = s.indexOf("#"), query = at < 0 ? s : s.slice(0, at);
+  return { search: query.startsWith("?") ? query : "?" + query, hash: at < 0 ? "" : s.slice(at) };
 }
 
 function specToSearch(spec) {
   const q = new URLSearchParams();
   if (spec.kind && spec.kind !== "home") q.set("mode", spec.kind);
-  const keys = ["place", "preset", "vehicle", "start", "view", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "rate", "setup", "alt", "spd", "fpa", "prop", "warp"];
+  const keys = ["place", "preset", "vehicle", "start", "scenario", "wet", "hide", "show", "view", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "rate", "setup", "alt", "spd", "fpa", "prop", "warp"];
   for (const k of keys) if (spec[k] !== undefined && spec[k] !== null && spec[k] !== "") q.set(k, String(spec[k]));
   if (spec.time) q.set("t", String(spec.time));
   if (spec.live === true) q.set("live", "1");
+  if (spec.paused === true) q.set("paused", "1");
   if (spec.tools && typeof spec.tools === "object") for (const [k, v] of Object.entries(spec.tools)) q.set(k, String(v));
   const s = q.toString();
   return s ? "?" + s : "";
@@ -98,6 +107,7 @@ function callTool(name, args, ctx) {
       coverage: {
         ephemeris: catalog.ephemeris,
         vehicles: catalog.vehicles,
+        scenarios: catalog.scenarios.map((sc) => ({ id: sc.id, name: sc.name })),
         modes: catalog.modes,
         orbit: catalog.orbit,
         notedEvents: catalog.notedEvents,
@@ -106,15 +116,19 @@ function callTool(name, args, ctx) {
     });
   }
   if (name === "describe_url") {
-    const parsed = parseScene(searchOf(args.url), catalog);
+    const { search, hash } = partsOf(args.url);
+    const parsed = parseScene(search, catalog, hash);
     if (!parsed.ok) return toolResult({ ok: false, error: parsed.error }, true);
-    return toolResult({ ok: true, url: buildUrl(parsed.scene), scene: parsed.scene, description: describeScene(parsed.scene, catalog) });
+    // A state that cannot be used does not fail the scene (the page opens the query's start and says why): it is in scene.state.
+    return toolResult({ ok: true, url: buildUrl(parsed.scene, catalog), scene: parsed.scene, description: describeScene(parsed.scene, catalog) });
   }
   if (name === "build_url") {
     if (!args || typeof args.kind !== "string") return toolResult({ ok: false, error: { code: "bad-parameter", message: "kind is required." } }, true);
-    const parsed = parseScene(specToSearch(args), catalog);
+    const parsed = parseScene(specToSearch(args), catalog, typeof args.state === "string" && args.state ? "#s=" + args.state : "");
     if (!parsed.ok) return toolResult({ ok: false, error: parsed.error }, true);
-    const url = buildUrl(parsed.scene);
+    // Building is stricter than reading: a state that cannot be this scene's is refused, not left out.
+    if (parsed.scene.state && !parsed.scene.state.ok) return toolResult({ ok: false, error: parsed.scene.state.error }, true);
+    const url = buildUrl(parsed.scene, catalog);
     return toolResult({ ok: true, url, scene: parsed.scene, description: describeScene(parsed.scene, catalog) });
   }
   if (name === "find_event") return findEvent(args ?? {}, ctx);
@@ -143,7 +157,7 @@ function findEvent(args, ctx) {
     kind: "observe", place: probe.scene.place, preset: null, lat, lon, h, ref: "ellipsoid",
     bearing: Number.isFinite(hit.sunAz) ? Math.round(hit.sunAz * 10) / 10 : 0,
     el: Math.round(hit.sunAlt * 10) / 10, fov: 2, vis: null, time: hit.time, rate: 20, live: false, tools: {},
-  });
+  }, catalog);
   // A flight URL only when some baked region with a runway contains the point. conus does not, so a
   // point that is only in conus is watchable and not flyable, and `fly` is left out.
   const flyH = 3000;
@@ -155,7 +169,7 @@ function findEvent(args, ctx) {
     watch,
     description: describeScene(parseScene(watch, catalog).scene, catalog),
   };
-  if (flyParsed.ok) body.fly = buildUrl(flyParsed.scene);
+  if (flyParsed.ok) body.fly = buildUrl(flyParsed.scene, catalog);
   return toolResult(body);
 }
 

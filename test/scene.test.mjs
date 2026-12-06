@@ -159,3 +159,88 @@ test("Cleveland sees a total eclipse on 8 Apr 2024, inside the widened ephemeris
   assert.ok(ms < 5000, `search took ${ms.toFixed(0)} ms`);
   console.log(`ohio eclipse: ${hit.time} separation ${hit.sepDeg.toFixed(4)} deg, sun altitude ${hit.sunAlt.toFixed(2)} deg, covered ${hit.covered}, search ${ms.toFixed(0)} ms`);
 });
+
+test("a built URL says its version, and a later version is refused rather than guessed at", () => {
+  assert.equal(buildUrl(parseScene("?mode=flight", catalog).scene, catalog), "?mode=flight&v=1");
+  assert.equal(buildUrl(parseScene("?place=nyc", catalog).scene, catalog).endsWith("&v=1"), true);
+  assert.equal(buildUrl(parseScene("?mode=orbit", catalog).scene, catalog), "?mode=orbit&v=1");
+  assert.equal(buildUrl(parseScene("", catalog).scene, catalog), "?", "the launcher is the empty query");
+  assert.equal(roundTrip("?mode=flight&v=1").kind, "flight");
+  assert.equal(parseScene("?v=1", catalog).scene.kind, "home", "a version by itself names no scene");
+  assert.equal(roundTrip("?v=1&quality=low").kind, "flight");
+  const later = parseScene("?mode=flight&v=2", catalog);
+  assert.equal(later.ok, false);
+  assert.equal(later.error.code, "bad-version");
+  assert.match(later.error.message, /version 1/);
+});
+
+test("the default place is the catalog's, not a name in the code", () => {
+  const hpn = parseScene("?mode=flight", catalog).scene, kbab = parseScene("?mode=flight&place=kbab", catalog).scene;
+  assert.equal(catalog.defaultPlace, "hpn");
+  assert.equal(buildUrl(hpn, catalog), "?mode=flight&v=1");
+  assert.equal(buildUrl(kbab, catalog), "?mode=flight&place=kbab&v=1");
+  // Another bake, another default: the same scenes still say where they are.
+  const moved = { ...catalog, defaultPlace: "kbab" };
+  assert.equal(buildUrl(hpn, moved), "?mode=flight&place=hpn&v=1");
+  assert.equal(buildUrl(kbab, moved), "?mode=flight&v=1");
+  assert.equal(parseScene("?mode=flight", moved).scene.place, "kbab");
+  // Without a catalog nothing is assumed.
+  assert.equal(buildUrl(hpn), "?mode=flight&place=hpn&v=1");
+});
+
+test("the start of a flight is whole: scenario, wet runway and layers are scene, and round-trip", () => {
+  const gusty = roundTrip("?mode=flight&scenario=gusty&wet=0.6&hide=clouds,objects");
+  assert.equal(gusty.scenario, "gusty");
+  assert.equal(gusty.wet, 0.6);
+  assert.deepEqual(gusty.hide, ["clouds", "objects"]);
+  assert.equal(buildUrl(gusty, catalog), "?mode=flight&scenario=gusty&wet=0.6&hide=clouds,objects&v=1");
+  assert.equal(roundTrip("?mode=flight").scenario, "calm");
+  assert.equal(roundTrip("?scenario=hot").kind, "flight", "a scenario is something only an aircraft has");
+  assert.equal(roundTrip("?wet=1").kind, "flight");
+  assert.match(describeScene(gusty, catalog), /scenario gusty/);
+  for (const [bad, code] of [["?mode=flight&scenario=typhoon", "bad-parameter"], ["?mode=flight&wet=2", "bad-parameter"], ["?mode=flight&wet=damp", "bad-parameter"],
+    ["?mode=flight&vehicle=sr71&scenario=gusty", "illegal-combination"], ["?mode=observe&place=nyc&scenario=gusty", "illegal-combination"], ["?mode=observe&place=nyc&wet=1", "illegal-combination"],
+    ["?mode=orbit&wet=1", "illegal-combination"], ["?mode=flight&hide=fog", "bad-parameter"], ["?mode=flight&hide=clouds,clouds", "bad-parameter"],
+    ["?mode=flight&hide=clouds&show=clouds", "illegal-combination"], ["?mode=orbit&hide=clouds", "illegal-combination"], ["?mode=flight&paused=1", "illegal-combination"]]) {
+    const r = parseScene(bad, catalog);
+    assert.equal(r.ok, false, bad);
+    assert.equal(r.error.code, code, bad);
+  }
+  assert.deepEqual(catalog.scenarios.map((sc) => sc.id), ["calm", "xwind", "gusty", "hot", "efato"]);
+});
+
+test("a sky link can be the held instant, with its layers", () => {
+  const held = roundTrip("?mode=observe&place=conus&lat=41.4993&lon=-81.6944&h=200&bearing=222&el=48.5&fov=2&show=clouds&t=2024-04-08T19:15:14Z&rate=20&paused=1");
+  assert.equal(held.paused, true);
+  assert.equal(held.live, false);
+  assert.deepEqual(held.show, ["clouds"]);
+  assert.match(buildUrl(held, catalog), /&show=clouds&t=2024-04-08T19:15:14Z&rate=20&paused=1&v=1$/);
+  assert.equal(roundTrip("?place=nyc&t=2026-11-24T21:10:04Z").paused, false);
+  assert.equal(parseScene("?place=nyc&live=1&paused=1", catalog).error.code, "illegal-combination");
+  assert.equal(parseScene("?place=nyc&paused=yes", catalog).error.code, "bad-parameter");
+  // Paused with no time is paused now: not live, so the page writes the instant it holds.
+  assert.equal(parseScene("?place=nyc&paused=1", catalog).scene.live, false);
+});
+
+test("a vehicle chooses flight, also with a place: the SR-71 at Beale", () => {
+  const beale = roundTrip("?vehicle=sr71&place=kbab");
+  assert.equal(beale.kind, "flight");
+  assert.equal(beale.vehicle, "sr71");
+  assert.equal(beale.place, "kbab");
+  assert.equal(buildUrl(beale, catalog), "?mode=flight&place=kbab&vehicle=sr71&v=1");
+  assert.equal(roundTrip("?place=kbab&start=final").kind, "flight");
+  assert.equal(roundTrip("?place=kbab&view=chase").kind, "flight");
+  assert.equal(roundTrip("?place=kbab").kind, "observe", "a place alone is still the sky");
+  // A vehicle somewhere with no runway is the flight error, which names where to fly, not "observe mode has no vehicle".
+  const nyc = parseScene("?vehicle=sr71&place=nyc", catalog);
+  assert.equal(nyc.error.code, "flight-not-baked");
+  // The launcher's chips are scenes, and each is the place and vehicle its label says.
+  const launcher = readFileSync(new URL("../web/launcher.js", import.meta.url), "utf8");
+  const chips = [...launcher.matchAll(/\["(\?[^"]*)", "([^"]+)"\]/g)].map((m) => [m[1], m[2]]);
+  assert.ok(chips.length >= 3, `found ${chips.length} chips`);
+  for (const [query] of chips) assert.equal(parseScene(query, catalog).ok, true, query);
+  const sr71 = parseScene(chips.find(([, label]) => label === "SR-71A")[0], catalog).scene;
+  assert.deepEqual([sr71.kind, sr71.vehicle, sr71.place], ["flight", "sr71", "kbab"]);
+  const bealeChip = parseScene(chips.find(([, label]) => label === "Beale")[0], catalog).scene;
+  assert.deepEqual([bealeChip.kind, bealeChip.place], ["flight", "kbab"]);
+});

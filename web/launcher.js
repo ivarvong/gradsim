@@ -147,7 +147,7 @@ export async function runLauncher({ catalog }) {
   const cards = [
     { mode: 0, light: 0.15, kicker: "Airplane", title: "Fly", href: "?mode=flight",
       text: "Cessna 172P at Westchester, or the SR-71A at Beale. The flight model is unchanged.",
-      chips: [["?mode=flight&place=hpn", "Westchester"], ["?mode=flight&place=kbab", "Beale"], ["?vehicle=sr71", "SR-71A"]] },
+      chips: [["?mode=flight&place=hpn", "Westchester"], ["?mode=flight&place=kbab", "Beale"], ["?mode=flight&vehicle=sr71&place=kbab", "SR-71A"]] },
     { mode: 1, light: 0, kicker: "Sky", title: "Watch", href: "?place=nyc",
       text: "An eye, a bearing, a clock. New York from One World Trade Center, or the 8 April 2024 eclipse over Ohio.",
       chips: [["?place=nyc", "New York"], ["?place=hpn", "Westchester"], [ohio, "Ohio eclipse"]] },
