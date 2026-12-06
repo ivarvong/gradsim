@@ -21,35 +21,46 @@
 use crate::body::{MassProps, Motion, Wrench};
 use crate::env::Env;
 use crate::frames::{Body, Inertial, RotRate, V};
+use crate::num::Scalar;
 use crate::stores::Stores;
 use crate::time::{Dt, Tick, Time};
 
 /// What a force model answers at one instant: its wrench about the current centre of mass, and the
 /// rate of change of its stores.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Load<S> {
-    pub wrench: Wrench,
+pub struct Load<S, T = f64> {
+    pub wrench: Wrench<T>,
     pub flow: S,
 }
 
 /// Everything that pushes on a body apart from gravity, and what it consumes doing so.
-pub trait Forces {
+///
+/// `T` is the scalar the model is evaluated in: `f64` for the simulator (`impl Forces for X`), or a number that
+/// carries derivatives when a model implements `Forces<T>` for every scalar.
+pub trait Forces<T: Scalar = f64> {
     /// Whatever commands the vehicle each step: a pilot's stick, a guidance law, a throttle, nothing at all.
     type Controls;
     /// What it carries and uses up. `[f64; 0]` for a vehicle of fixed mass.
-    type Stores: Stores;
+    type Stores: Stores<T>;
     /// Mass and inertia about the centre of mass when the stores hold `stores`.
-    fn mass(&self, stores: &Self::Stores) -> MassProps;
-    fn load<E: Env>(&self, t: Time, motion: &Motion, stores: &Self::Stores, controls: &Self::Controls, env: &E) -> Load<Self::Stores>;
+    fn mass(&self, stores: &Self::Stores) -> MassProps<T>;
+    fn load<E: Env<T>>(
+        &self,
+        t: Time,
+        motion: &Motion<T>,
+        stores: &Self::Stores,
+        controls: &Self::Controls,
+        env: &E,
+    ) -> Load<Self::Stores, T>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RigidBody<S> {
+pub struct RigidBody<S, T = f64> {
     pub tick: Tick,
-    pub motion: Motion,
+    pub motion: Motion<T>,
     pub stores: S,
     /// Always `Forces::mass(&stores)`: kept with the state so observers and the fingerprint see it.
-    pub mass: MassProps,
+    pub mass: MassProps<T>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,27 +70,34 @@ pub enum StepError {
 }
 
 #[derive(Clone, Copy)]
-struct Rates<S> {
-    vel: V<Inertial>,
-    acc: V<Inertial>,
-    att: RotRate<Body, Inertial>,
-    spin: V<Body>,
+struct Rates<S, T> {
+    vel: V<Inertial, T>,
+    acc: V<Inertial, T>,
+    att: RotRate<Body, Inertial, T>,
+    spin: V<Body, T>,
     flow: S,
 }
 
-fn rates<F: Forces, E: Env>(forces: &F, env: &E, t: Time, m: &Motion, s: &F::Stores, u: &F::Controls) -> Rates<F::Stores> {
+fn rates<T: Scalar, F: Forces<T>, E: Env<T>>(
+    forces: &F,
+    env: &E,
+    t: Time,
+    m: &Motion<T>,
+    s: &F::Stores,
+    u: &F::Controls,
+) -> Rates<F::Stores, T> {
     let mass = forces.mass(s);
     let load = forces.load(t, m, s, u, env);
     Rates {
         vel: m.vel,
-        acc: m.att.apply(load.wrench.force) * (1.0 / mass.mass) + env.gravity(t, m.pos),
+        acc: m.att.apply(load.wrench.force) * mass.mass.recip() + env.gravity(t, m.pos),
         att: m.att.rate(m.omega),
         spin: mass.inertia.angular_acceleration(load.wrench.moment, m.omega),
         flow: load.flow,
     }
 }
 
-fn advance<S: Stores>(m: &Motion, s: &S, r: &Rates<S>, h: f64) -> (Motion, S) {
+fn advance<T: Scalar, S: Stores<T>>(m: &Motion<T>, s: &S, r: &Rates<S, T>, h: f64) -> (Motion<T>, S) {
     (
         Motion { pos: m.pos + r.vel * h, vel: m.vel + r.acc * h, att: m.att.advanced(r.att, h), omega: m.omega + r.spin * h },
         s.advanced(&r.flow, h),
@@ -88,13 +106,16 @@ fn advance<S: Stores>(m: &Motion, s: &S, r: &Rates<S>, h: f64) -> (Motion, S) {
 
 /// Advance one fixed step with classical fourth-order Runge-Kutta.
 /// No I/O, no clock, no globals: same arguments, same bits out, on every platform.
-pub fn step<F: Forces, E: Env>(
+///
+/// Generic over the scalar: with `f64` (inferred from an `f64` body) this is the simulator's step; with a number
+/// that carries derivatives, the same arithmetic gives the step's exact derivatives with it.
+pub fn step<T: Scalar, F: Forces<T>, E: Env<T>>(
     forces: &F,
     env: &E,
-    b: &RigidBody<F::Stores>,
+    b: &RigidBody<F::Stores, T>,
     u: &F::Controls,
     dt: Dt,
-) -> Result<RigidBody<F::Stores>, StepError> {
+) -> Result<RigidBody<F::Stores, T>, StepError> {
     let tick = b.tick.next();
     let h = dt.seconds();
     let at = |fraction: f64| Time::at(b.tick, dt, fraction);
@@ -111,7 +132,7 @@ pub fn step<F: Forces, E: Env>(
         acc: (k1.acc + k2.acc * 2.0 + k3.acc * 2.0 + k4.acc) * (1.0 / 6.0),
         att: k1.att.plus(k2.att.scale(2.0)).plus(k3.att.scale(2.0)).plus(k4.att).scale(1.0 / 6.0),
         spin: (k1.spin + k2.spin * 2.0 + k3.spin * 2.0 + k4.spin) * (1.0 / 6.0),
-        flow: F::Stores::mean(&k1.flow, &k2.flow, &k3.flow, &k4.flow),
+        flow: <F::Stores as Stores<T>>::mean(&k1.flow, &k2.flow, &k3.flow, &k4.flow),
     };
     let (next, stores) = advance(m, s, &mean, h);
     let mass = forces.mass(&stores);

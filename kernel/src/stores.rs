@@ -6,18 +6,21 @@
 //! A vehicle with nothing to consume uses `[f64; 0]`: no arithmetic is added, so its history is
 //! bit-for-bit what it was before stores existed.
 
-/// A fixed-size vector of integrated values. Implemented for arrays of `f64`.
-pub trait Stores: Copy + core::fmt::Debug + PartialEq {
+use crate::num::Scalar;
+
+/// A fixed-size vector of integrated values. Implemented for arrays of a scalar (`f64` unless the step is run on
+/// numbers that carry derivatives).
+pub trait Stores<T = f64>: Copy + core::fmt::Debug + PartialEq {
     /// `self + rate * h`, componentwise.
     fn advanced(&self, rate: &Self, h: f64) -> Self;
     /// The fourth-order Runge-Kutta mean rate `(k1 + 2 k2 + 2 k3 + k4) / 6`, in the motion's own operation order.
     fn mean(k1: &Self, k2: &Self, k3: &Self, k4: &Self) -> Self;
     fn is_finite(&self) -> bool;
-    /// The exact bits of every value, for fingerprints.
+    /// The exact bits of every value (derivatives are not part of them), for fingerprints.
     fn bits(&self) -> impl Iterator<Item = u64> + '_;
 }
 
-impl<const N: usize> Stores for [f64; N] {
+impl<T: Scalar, const N: usize> Stores<T> for [T; N] {
     fn advanced(&self, rate: &Self, h: f64) -> Self {
         core::array::from_fn(|i| self[i] + rate[i] * h)
     }
@@ -28,6 +31,6 @@ impl<const N: usize> Stores for [f64; N] {
         self.iter().all(|x| x.is_finite())
     }
     fn bits(&self) -> impl Iterator<Item = u64> + '_ {
-        self.iter().map(|x| x.to_bits())
+        self.iter().map(|x| x.value().to_bits())
     }
 }
