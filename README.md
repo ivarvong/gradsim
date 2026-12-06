@@ -769,7 +769,7 @@ user agent), each governor rung held (`sim.governStep(i)`), judged at 1:1:
 | Panel "crinkle" in coarse squares | A per-cell `sin()` hash of 4 mm cells, faded only once a cell is under a pixel; `sin` of large arguments is imprecise on mobile GPUs | The mipmapped, anisotropic detail texture (1.6 mm and 5 cm scales) |
 | Navy glareshield and panel | Cabin light made colourless, then the display's chromatic adaptation (tuned for a yellow low Sun) turned it blue | Cabin light in the frame's illuminant colour |
 | Dials small and unreadable | The 3D panel's dials at the seat's true distance are 57 pt on that phone | Portrait cockpit view: the large dials (about 100 pt); the 3D panel only in landscape and on a desktop |
-| Propeller ring and a sliver in the cockpit | The disc's painted tips; the overlay's PAPI drawn with no occlusion | No propeller from the seat over 900 rpm; PAPI enlargement never in the chase view, never below the glareshield, never over an instrument |
+| Propeller ring and a sliver in the cockpit | The disc's painted tips; the overlay's PAPI drawn with no occlusion | No propeller from the seat over 900 rpm; the PAPI overlay is gone (the units are in the scene, behind whatever stands in front of them) |
 | Mid-ground mush | The photo cache: 72 tiles usable on medium (96 less 24 for the continental base), the plan capped to it: at 1,222 ft the view wants 174 tiles to level 5 (3.6 m) and had 22 of the 65 level-5 tiles | 160 layers on medium (152 usable after the base's 8); the plan discounts ground outside the view's cone (that view now wants 115) |
 | Houses as toy blocks | No darkening at their foot; no shadow on the ground beyond the cascades' reach | Wall-base occlusion; an analytic ground shadow per house beyond the cascades (one quad, a slab test towards the Sun) |
 | Stray white dot in the sky | The Sun, at its true size, with only the bloom's 3 % as glare | The CIE 135 glare (gfx/glare.js's PSF) added in the composite, occlusion measured on the disc |
@@ -2150,9 +2150,22 @@ layers, altimeter) is in the menu (M); Space pauses. Safe-area insets come from 
 selection and callouts are blocked except inside the menu and log; orientation changes and resizes relayout without
 a reload. Night palette from the end of civil twilight (Sun below -6 degrees, 14 CFR 1.1 "night").
 
-**The PAPI on a phone.** A mile out its units are 1.8 px apart on a phone and merge. `papi-overlay.js` draws them over
-the scene at a minimum of 5 px, 8 px apart (CHOSEN), spread about the bar's true screen centre in the lights layer's
-own colours, only where that layer shows them (layer on, approach side, within 4 NM, in view): `aids.js papiOnScreen`.
+**The PAPI.** Four light housing assemblies per runway end that has one, in the scene and nowhere else: there is no
+overlay and no minimum size. Siting is AC 150/5340-30J (`aids.js papiUnits`: inboard unit 50 ft from the runway edge,
+25 ft apart, at the distance the published angle and threshold crossing height give; the angle, height and side are
+the baked FAA data's). Each unit is a modelled box on three frangible legs (`gfx/lha.js`, AC 150/5345-28H 3.2.2 and
+3.2.3.1: at most 40 in high, International Orange), lit by the scene and in the shadow cascades. Photometry is that
+AC's: aimed 2 deg 30', 2 deg 50', 3 deg 10', 3 deg 30' for a 3 degree path; white above the unit's angle and red
+below, the change taking 3' of arc at the beam's centre and 5' at its edges (3.2.1); 15,000 cd red and 30,000 cd
+white at the centre falling along Figure 3-1's isocandela contours (`gfx/photometry.js papiIntensity`; white over red
+is the figure's minimum of 2); all of it by day, 5 per cent at night (3.3.6, 3.3.8). It is drawn as every other point
+light: illuminance at the eye through the air, a core and the CIE glare of what the display cannot show
+(`gfx/glare.js`). The core is laid over the angle a pixel subtends at the viewer's eye (the W3C reference pixel,
+0.0213 degrees per CSS pixel) where that is smaller than the scene's pixel, because a wide field shown small would
+otherwise spread a point over many times the solid angle the viewer's eye gives it; that is what makes the lights
+readable at 4 NM by day without enlarging anything. A mile out on a phone the four units are under 2 px apart and
+merge, as they do for an eye of that acuity. Runway edge, approach and REIL lights are off by day in clear weather
+(JO 7110.65 3-4-10; `photometry.js DAY_ON_REQUEST`), the PAPI is not.
 
 **Cost.** One 2D canvas over the scene, backed at up to 3x (the scene stays at 2x). Faces are rendered once per size
 and palette; each frame the model runs and only the elements whose value changed, quantised below half a pixel of
@@ -2169,8 +2182,7 @@ and the acceleration error, on a lagged card; the degrees per g of the accelerat
 directional gyro drifts at earth rate and is set to the compass with K. The attitude indicator follows the aircraft
 and erects toward the apparent vertical. A vacuum failure is still the kernel's: the gyros run down and drift there.
 The tachometer is an estimate. The 172P tachometer's green arc (2100-2700 RPM) is from the 172N figure and STC
-supplements; the 172P POH figure itself was not checked. The PAPI overlay is not hidden by terrain and has no azimuth
-limit (as the lights layer).
+supplements; the 172P POH figure itself was not checked. The PAPI's intensity beyond Figure 3-1's last contour (10 degrees of azimuth) is extrapolated to zero, not measured.
 
 ## Known gaps
 

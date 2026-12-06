@@ -234,7 +234,7 @@ export function lightLayer({ gl, frame, tile, manifest, water }) {
     const name = l.a ?? l.b, g = toGrid(l.latLon);
     return { ...g, pos: l.pos, colour: COLOURS[name], cd: (l.cd[name] ?? 0) * STEPS.night[l.system], kind: 0, lat: l.latLon[0], lon: l.latLon[1] };
   }), (body, l) => gl3(frame.toNed(l.lat, l.lon, water.levels[body]))[1]) : null;
-  const papiData = pack(papis.map((p) => ({ ...p, a: null, b: null, beam: "given", system: "papi" })));
+  const papiData = pack(papis.map((p) => ({ ...p, a: null, b: null, beam: "given", system: "papi", side: 0 })));
   const papi = vertexArray(gl, prog, papiData, gl.DYNAMIC_DRAW);
   const seen = papis.map(() => ({ whiteness: 0, cd: 0, colour: COLOURS.red }));
   const drawables = [fixed, papi];
