@@ -197,7 +197,9 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
       float w = smoothstep(1.5, 4.0, mag) * photo.a;
       if (w > 0.0) {
         float g3 = clamp((a.g - max(a.r, a.b)) / max(lum, 1e-4) * 2.0, 0.0, 1.0);
-        float n = texture(u_detail, p.xz / (texel * 3.0) + 0.21).b - 0.5;
+        // Crown domes on wooded land; on open ground a fractal (the domes read as a net of cells on a lawn).
+        vec4 gr = texture(u_detail, p.xz / (texel * 3.0) + 0.21);
+        float n = mix(gr.g, gr.b, trees) - 0.5;
         a *= 1.0 + w * n * mix(0.12, 0.3, max(g3, trees));
       }
     }
@@ -210,7 +212,7 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
     // (Explicit derivatives: these are read in branches that differ between neighbouring pixels.)
     vec2 pdx = dFdx(p.xz), pdy = dFdy(p.xz);
     #define DETAIL(s, o) textureGrad(u_detail, p.xz / (s) + (o), pdx / (s), pdy / (s))
-    if (grassy > 0.0 && detail > 0.5) {
+    if (grassy > 0.0) {
       // Mown turf has no cells: it is a fractal of blades (centimetres), tufts and thin spots (decimetres), and patches
       // of other growth, clover, plantain and dry grass, from half a metre to tens of metres. The octaves ADD about a
       // mean of one (each a fractal noise of mean 0.5), so the contrast is the sum of small terms and never the
@@ -230,7 +232,7 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
       // Under the blades drawn near the eye (layers/grass.js) the ground is thatch and soil in the sward's shade
       // (CHOSEN 30 % darker within a few metres, easing out with the blades' own density).
       float dEye = distance(p, eyeT.xyz);
-      a *= 1.0 - 0.3 * grassy * min(1.0, 20.0 / (dEye * dEye)) ;
+      a *= 1.0 - 0.3 * grassy * min(1.0, 20.0 / (dEye * dEye)) * step(0.5, misc.w);      // no blades on the low tier
     }
     if (near > 0.0) {
       float fine = DETAIL(3.1, 0.0).r - 0.5, finer = DETAIL(0.83, 0.0).g - 0.5;
