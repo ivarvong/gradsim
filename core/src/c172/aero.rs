@@ -12,10 +12,15 @@
 //! wing's downwash at the tail times (1 - sigma) (the image vortex; Etkin and Reid, Dynamics of Flight, 3rd ed.,
 //! ground effect). The pilot's handbook's figures (FAA-H-8083-25C, ch. 5: induced drag reduced 1.4 % at h = b,
 //! 23.5 % at b/4, 47.6 % at b/10) are the validation.
+//!
+//! Everything here is written once for every scalar (`num::Scalar`): `f64` for the simulator, a number carrying
+//! derivatives for its gradients. A strip's data are in the scalar too (`Strip<T>`), so a model parameter (a lift
+//! slope, the centre of mass) can itself be differentiated; the airframe holds them as `f64` and `Strip::lift`
+//! carries them over.
 use super::data::FlapIncrement;
 use crate::controls::Inputs;
 use crate::frames::{v, Body, V};
-use crate::num;
+use crate::num::{self, Scalar};
 pub use crate::vehicle::Side;
 use core::f64::consts::PI;
 
@@ -72,49 +77,68 @@ pub const WAKE_SPREAD: f64 = 0.10;
 pub const HINGE_STALL_SHARE: f64 = 0.7;
 
 /// Helmbold: lift-curve slope of a finite wing with a 2 pi section.
-pub fn helmbold(aspect: f64) -> f64 {
-    2.0 * PI * aspect / (2.0 + num::sqrt(4.0 + aspect * aspect))
+pub fn helmbold<T: Scalar>(aspect: T) -> T {
+    aspect * (2.0 * PI) / (num::sqrt(aspect * aspect + 4.0) + 2.0)
 }
 
 /// Wieselsberger's ground-effect factor: the fraction by which induced drag is reduced at height h over span b.
-pub fn ground_effect(h_over_b: f64) -> f64 {
+pub fn ground_effect<T: Scalar>(h_over_b: T) -> T {
     let x = h_over_b.max(0.0);
     if x >= 0.758 {
-        0.0
+        T::ZERO
     } else {
-        ((1.0 - 1.32 * x) / (1.05 + 7.4 * x)).max(0.0)
+        ((T::ONE - x * 1.32) / (x * 7.4 + 1.05)).max(0.0)
     }
 }
 
 /// Aerofoil behaviour of one strip, corrected for the finite span of its surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Section {
+pub struct Section<T = f64> {
     /// Lift-curve slope of the whole surface in free air, per radian.
-    pub lift_slope: f64,
+    pub lift_slope: T,
     /// The surface's aspect ratio and the factor on its Helmbold slope (both define `lift_slope` in free air).
-    pub aspect: f64,
-    pub slope_factor: f64,
+    pub aspect: T,
+    pub slope_factor: T,
     /// Chord-line angle of attack at which the section makes no lift, rad.
-    pub zero_lift_alpha: f64,
+    pub zero_lift_alpha: T,
     /// Section lift coefficient at which flow separates.
-    pub cl_max: f64,
+    pub cl_max: T,
     /// Angle beyond zero-lift at which any section has stalled regardless of loading, rad.
-    pub max_alpha: f64,
-    pub stall_sharpness: f64,
-    pub drag_min: f64,
+    pub max_alpha: T,
+    pub stall_sharpness: T,
+    pub drag_min: T,
     /// Induced drag factor in free air, 1 / (pi * e * aspect ratio).
-    pub induced: f64,
+    pub induced: T,
     /// Pitching moment coefficient about the quarter chord.
-    pub moment: f64,
+    pub moment: T,
 }
 
 impl Section {
+    /// The same section as constants of another scalar (for `f64`, itself).
+    pub fn lift<T: Scalar>(&self) -> Section<T> {
+        let c = T::from_f64;
+        Section {
+            lift_slope: c(self.lift_slope),
+            aspect: c(self.aspect),
+            slope_factor: c(self.slope_factor),
+            zero_lift_alpha: c(self.zero_lift_alpha),
+            cl_max: c(self.cl_max),
+            max_alpha: c(self.max_alpha),
+            stall_sharpness: c(self.stall_sharpness),
+            drag_min: c(self.drag_min),
+            induced: c(self.induced),
+            moment: c(self.moment),
+        }
+    }
+}
+
+impl<T: Scalar> Section<T> {
     /// The angle beyond zero lift at which this section separates, rad, with a flap increment.
     /// The cap `max_alpha` moves with the flap's zero-lift shift: the flap stalls at about the plain section's chord
     /// angle (NACA Report 664, figure 34), so measured from its own zero lift it stalls later.
     /// `hinge` is the control surface's equivalent angle of attack (rad); `stall` is measured from zero lift without
     /// it, for the separation test `rel - HINGE_STALL_SHARE * hinge` against `+/- stall`.
-    pub fn stall(&self, loading: f64, flap: &FlapIncrement) -> f64 {
+    pub fn stall(&self, loading: T, flap: &FlapIncrement) -> T {
         ((self.cl_max + flap.cl_max) / (self.lift_slope * loading)).min(self.max_alpha - flap.alpha0)
     }
 
@@ -122,9 +146,10 @@ impl Section {
     /// scales the lift slope for the strip's spanwise station; `sigma` is the ground-effect factor (0 in free air);
     /// `flap` the flapped section's increments (`FlapIncrement::NONE` for a plain one).
     /// `hinge` is the part of `alpha` that a control deflection contributes, rad (0 for a fixed surface).
-    pub fn coefficients(&self, alpha: f64, hinge: f64, loading: f64, sigma: f64, flap: &FlapIncrement) -> (f64, f64, f64) {
+    pub fn coefficients(&self, alpha: T, hinge: T, loading: T, sigma: T, flap: &FlapIncrement) -> (T, T, T) {
+        let one = T::ONE;
         let (slope_free, induced) = if sigma > 0.0 {
-            (self.slope_factor * helmbold(self.aspect / (1.0 - sigma)), self.induced * (1.0 - sigma))
+            (self.slope_factor * helmbold(self.aspect / (one - sigma)), self.induced * (one - sigma))
         } else {
             (self.lift_slope, self.induced)
         };
@@ -132,20 +157,20 @@ impl Section {
         let alpha0 = self.zero_lift_alpha + flap.alpha0;
         let rel = alpha - alpha0;
         let stall = ((self.cl_max + flap.cl_max) / slope).min(self.max_alpha - flap.alpha0);
-        let gate = |x: f64| 1.0 / (1.0 + num::exp(-self.stall_sharpness * x));
-        let rel_separation = rel - HINGE_STALL_SHARE * hinge;
+        let gate = |x: T| (num::exp(-self.stall_sharpness * x) + 1.0).recip();
+        let rel_separation = rel - hinge * HINGE_STALL_SHARE;
         let separated = (gate(rel_separation - stall) + gate(-rel_separation - stall)).min(1.0);
         let attached = slope * rel;
         let cd0 = self.drag_min + flap.cd0;
         // Separated flow: Viterna and Corrigan's post-stall extrapolation (NASA CP-2230, NTRS 19830010962, eqs. 8 to
         // 18), matched to the attached values at the stall, with CD,max = 1.11 + 0.018 A for the surface's aspect
         // ratio; to 90 degrees past the stall on either side, then a flat plate of that CD,max to 180.
-        let cd_max = 1.11 + 0.018 * self.aspect.min(50.0);
+        let cd_max = self.aspect.min(50.0) * 0.018 + 1.11;
         let positive = rel_separation >= 0.0;
         // Mirror negative angles onto the positive branch (a symmetric post-stall, the stall taken from zero lift).
         // Separated flow is taken to ignore the control's share of the angle.
-        let alpha_separated = alpha - HINGE_STALL_SHARE * hinge;
-        let a = if positive { alpha_separated } else { 2.0 * alpha0 - alpha_separated };
+        let alpha_separated = alpha - hinge * HINGE_STALL_SHARE;
+        let a = if positive { alpha_separated } else { alpha0 * 2.0 - alpha_separated };
         let a_stall = alpha0 + stall;
         let (cl_post, cd_post) = {
             let (ss, cs) = (num::sin(a_stall), num::cos(a_stall).max(1e-3));
@@ -154,18 +179,18 @@ impl Section {
             // The separated branch starts below the attached maximum: a cambered section loses about half its
             // lift within a few degrees of the stall (NACA 24xx sections; ESTIMATE, Abbott and von Doenhoff's
             // 2412 polars drop by about that). Viterna's A2 is fitted to that, so the stall breaks rather than mushes.
-            let a2 = (POST_STALL_LIFT * cl_s - cd_max * ss * cs) * ss / (cs * cs);
+            let a2 = (cl_s * POST_STALL_LIFT - cd_max * ss * cs) * ss / (cs * cs);
             let b2 = (cd_s - cd_max * ss * ss) / cs;
             let (sa, ca) = (num::sin(a), num::cos(a));
             if a <= core::f64::consts::FRAC_PI_2 && sa > 1e-3 {
-                (0.5 * cd_max * num::sin(2.0 * a) + a2 * ca * ca / sa, cd_max * sa * sa + b2 * ca)
+                (cd_max * 0.5 * num::sin(a * 2.0) + a2 * ca * ca / sa, cd_max * sa * sa + b2 * ca)
             } else {
-                (0.5 * cd_max * num::sin(2.0 * a), cd_max * sa * sa + cd0)
+                (cd_max * 0.5 * num::sin(a * 2.0), cd_max * sa * sa + cd0)
             }
         };
         let cl_post = if positive { cl_post } else { -cl_post };
-        let cl = (1.0 - separated) * attached + separated * cl_post;
-        let cd = (1.0 - separated) * (cd0 + induced * attached * attached) + separated * cd_post.max(cd0);
+        let cl = (one - separated) * attached + separated * cl_post;
+        let cd = (one - separated) * (cd0 + induced * attached * attached) + separated * cd_post.max(cd0);
         (cl, cd, separated)
     }
 }
@@ -173,18 +198,31 @@ impl Section {
 /// A control surface on a strip. `effect` is the change in angle of attack per radian of deflection; `travel` is
 /// the deflection at full control, rad.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Hinge {
+pub enum Hinge<T = f64> {
     Fixed,
-    Elevator { effect: f64, travel: f64 },
-    Aileron { effect: f64, travel: f64, side: Side },
-    Rudder { effect: f64, travel: f64 },
+    Elevator { effect: T, travel: T },
+    Aileron { effect: T, travel: T, side: Side },
+    Rudder { effect: T, travel: T },
 }
 
 impl Hinge {
-    /// Equivalent change in angle of attack, positive toward the strip's normal.
-    pub fn delta_alpha(&self, u: &Inputs) -> f64 {
+    /// The same hinge as constants of another scalar (for `f64`, itself).
+    pub fn lift<T: Scalar>(&self) -> Hinge<T> {
+        let c = T::from_f64;
         match *self {
-            Hinge::Fixed => 0.0,
+            Hinge::Fixed => Hinge::Fixed,
+            Hinge::Elevator { effect, travel } => Hinge::Elevator { effect: c(effect), travel: c(travel) },
+            Hinge::Aileron { effect, travel, side } => Hinge::Aileron { effect: c(effect), travel: c(travel), side },
+            Hinge::Rudder { effect, travel } => Hinge::Rudder { effect: c(effect), travel: c(travel) },
+        }
+    }
+}
+
+impl<T: Scalar> Hinge<T> {
+    /// Equivalent change in angle of attack, positive toward the strip's normal.
+    pub fn delta_alpha(&self, u: &Inputs<T>) -> T {
+        match *self {
+            Hinge::Fixed => T::ZERO,
             Hinge::Elevator { effect, travel } => -(u.pitch + u.trim).clamp(-1.0, 1.0) * travel * effect,
             Hinge::Aileron { effect, travel, side: Side::Right } => -u.roll * travel * effect,
             Hinge::Aileron { effect, travel, side: Side::Left } => u.roll * travel * effect,
@@ -215,73 +253,96 @@ pub enum Plane {
 
 /// One spanwise strip of a wing or tail.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Strip {
+pub struct Strip<T = f64> {
     /// Quarter-chord point of the strip, from the centre of mass.
-    pub at: V<Body>,
+    pub at: V<Body, T>,
     /// Unit vector along the chord toward the leading edge.
-    pub chord_dir: V<Body>,
+    pub chord_dir: V<Body, T>,
     /// Unit vector normal to the strip, in the direction of positive lift.
-    pub normal: V<Body>,
-    pub area: f64,
-    pub chord: f64,
+    pub normal: V<Body, T>,
+    pub area: T,
+    pub chord: T,
     /// Spanwise lift-slope factor from the elliptic loading correction.
-    pub loading: f64,
+    pub loading: T,
     /// Fraction of the strip-theory response to rolling flow that survives the surface's own trailing vortices:
     /// (AR + 2) / (AR + 4) from lifting-line theory.
-    pub roll_relief: f64,
-    pub section: Section,
-    pub hinge: Hinge,
+    pub roll_relief: T,
+    pub section: Section<T>,
+    pub hinge: Hinge<T>,
     pub wash: Wash,
     pub plane: Plane,
     /// The wing flap on this strip, by side, if any.
     pub flap: Option<Side>,
     /// A fixed change of angle of attack from rigging (a ground-adjustable trim tab), rad.
-    pub rig: f64,
+    pub rig: T,
+}
+
+impl Strip {
+    /// The same strip as constants of another scalar (for `f64`, itself).
+    pub fn lift<T: Scalar>(&self) -> Strip<T> {
+        let c = T::from_f64;
+        Strip {
+            at: self.at.lift(),
+            chord_dir: self.chord_dir.lift(),
+            normal: self.normal.lift(),
+            area: c(self.area),
+            chord: c(self.chord),
+            loading: c(self.loading),
+            roll_relief: c(self.roll_relief),
+            section: self.section.lift(),
+            hinge: self.hinge.lift(),
+            wash: self.wash,
+            plane: self.plane,
+            flap: self.flap,
+            rig: c(self.rig),
+        }
+    }
 }
 
 /// The air as the airframe meets it at one instant, in body axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Flow {
-    pub density: f64,
+pub struct Flow<T = f64> {
+    pub density: T,
     /// Velocity of the centre of mass relative to the air there (steady wind and gust included), m/s.
-    pub velocity: V<Body>,
-    pub omega: V<Body>,
+    pub velocity: V<Body, T>,
+    pub omega: V<Body, T>,
     /// Local up, unit vector.
-    pub up: V<Body>,
+    pub up: V<Body, T>,
     /// Change of the steady wind (air velocity) per metre of height, 1/s.
-    pub shear: V<Body>,
-    /// Gust gradients dw/dy, dw/dx, dv/dx (air velocity per metre), 1/s.
+    pub shear: V<Body, T>,
+    /// Gust gradients dw/dy, dw/dx, dv/dx (air velocity per metre), 1/s. The gust field belongs to the discrete
+    /// state: plain numbers, constants of a differentiation.
     pub gust_gradient: [f64; 3],
     /// Height of the centre of mass above the ground, m.
-    pub height: f64,
+    pub height: T,
     /// The propeller's slipstream, if it is turning.
-    pub slipstream: Option<Slipstream>,
+    pub slipstream: Option<Slipstream<T>>,
 }
 
 /// The propeller's slipstream as a tube behind the disc (momentum theory, `propeller::slipstream`): axial speed-up
 /// and a solid-body swirl in the propeller's sense of rotation (CHOSEN profile), both full inside the tube's radius.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Slipstream {
+pub struct Slipstream<T = f64> {
     /// Hub position from the centre of mass, body axes.
-    pub hub: V<Body>,
+    pub hub: V<Body, T>,
     /// Axial velocity increase, m/s.
-    pub increase: f64,
+    pub increase: T,
     /// Tube radius, m.
-    pub radius: f64,
+    pub radius: T,
     /// Swirl speed at the tube's edge, m/s (the air turns with the propeller: +x body).
-    pub swirl: f64,
+    pub swirl: T,
 }
 
-impl Slipstream {
+impl<T: Scalar> Slipstream<T> {
     /// The slipstream's effect on a strip at `at` (width `width` across its span, horizontal or vertical): the
     /// fraction of the strip inside the tube, and the air velocity there (body axes, aft is -x).
-    pub fn on(&self, at: V<Body>, width: f64, vertical: bool) -> (f64, V<Body>) {
+    pub fn on(&self, at: V<Body, T>, width: T, vertical: bool) -> (T, V<Body, T>) {
         if at.x > self.hub.x || width <= 0.0 {
-            return (0.0, V::ZERO);
+            return (T::ZERO, V::ZERO);
         }
-        let d = v(0.0, at.y - self.hub.y, at.z - self.hub.z);
+        let d = v(T::ZERO, at.y - self.hub.y, at.z - self.hub.z);
         let r = self.radius;
-        let overlap = |c: f64, half: f64| ((c + 0.5 * width).min(half) - (c - 0.5 * width).max(-half)).max(0.0) / width;
+        let overlap = |c: T, half: T| ((c + width * 0.5).min(half) - (c - width * 0.5).max(-half)).max(0.0) / width;
         let fraction = if vertical {
             let half = num::sqrt((r * r - d.y * d.y).max(0.0));
             overlap(d.z, half)
@@ -290,39 +351,39 @@ impl Slipstream {
             overlap(d.y, half)
         };
         if fraction <= 0.0 {
-            return (0.0, V::ZERO);
+            return (T::ZERO, V::ZERO);
         }
         let reach = d.norm().min(r);
         let unit = d.unit().unwrap_or(V::ZERO);
         // Solid-body swirl: speed swirl * reach / r, in the direction x cross d.
-        let swirl = v(1.0, 0.0, 0.0).cross(unit) * (self.swirl * reach / r);
-        (fraction, v(-self.increase, 0.0, 0.0) + swirl)
+        let swirl = v(T::ONE, T::ZERO, T::ZERO).cross(unit) * (self.swirl * reach / r);
+        (fraction, v(-self.increase, T::ZERO, T::ZERO) + swirl)
     }
 }
 
-impl Flow {
-    pub fn speed(&self) -> f64 {
+impl<T: Scalar> Flow<T> {
+    pub fn speed(&self) -> T {
         self.velocity.norm()
     }
-    pub fn alpha(&self) -> f64 {
+    pub fn alpha(&self) -> T {
         num::atan2(self.velocity.z, self.velocity.x)
     }
-    pub fn beta(&self) -> f64 {
+    pub fn beta(&self) -> T {
         let s = self.speed();
         if s > 1e-6 {
             num::asin((self.velocity.y / s).clamp(-1.0, 1.0))
         } else {
-            0.0
+            T::ZERO
         }
     }
-    pub fn qbar(&self) -> f64 {
-        0.5 * self.density * self.velocity.dot(self.velocity)
+    pub fn qbar(&self) -> T {
+        self.density * 0.5 * self.velocity.dot(self.velocity)
     }
 
     /// The vehicle's velocity relative to the air at a point `r` of the airframe: rotation, shear and gust field.
-    fn at(&self, r: V<Body>, roll_relief: f64) -> V<Body> {
+    fn at(&self, r: V<Body, T>, roll_relief: T) -> V<Body, T> {
         let o = self.omega;
-        let mut u = self.velocity + v(0.0, o.y, o.z).cross(r) + v(o.x * roll_relief, 0.0, 0.0).cross(r);
+        let mut u = self.velocity + v(T::ZERO, o.y, o.z).cross(r) + v(o.x * roll_relief, T::ZERO, T::ZERO).cross(r);
         let rise = self.up.dot(r);
         if self.shear != V::ZERO {
             u = u - self.shear * rise;
@@ -331,7 +392,7 @@ impl Flow {
         // by the surface's trailing vortices as a roll rate is.
         let [dwdy, dwdx, dvdx] = self.gust_gradient;
         if dwdy != 0.0 || dwdx != 0.0 || dvdx != 0.0 {
-            u = u - v(0.0, r.x * dvdx, r.x * dwdx + r.y * dwdy * roll_relief);
+            u = u - v(T::ZERO, r.x * dvdx, r.x * dwdx + r.y * dwdy * roll_relief);
         }
         u
     }
@@ -341,51 +402,51 @@ impl Flow {
 /// the lift coefficient its downwash follows (held up through the stall; see `DOWNWASH_RETAINED`), and its
 /// ground-effect factor.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WingState {
-    pub lift_coefficient: f64,
-    pub downwash_cl: f64,
-    pub ground_effect: f64,
+pub struct WingState<T = f64> {
+    pub lift_coefficient: T,
+    pub downwash_cl: T,
+    pub ground_effect: T,
 }
 
 /// The wing's separated wake, as the tail meets it. Built from the wing strips; `eta` is the dynamic-pressure
 /// ratio a later surface sees. Exactly 1 while the wing is attached, so an unstalled flight does not move.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WingWake {
+pub struct WingWake<T = f64> {
     /// Area-weighted trailing edge, body axes.
-    pub te: V<Body>,
+    pub te: V<Body, T>,
     /// Velocity of the centre of mass relative to the air: the wake lies along it.
-    pub velocity: V<Body>,
+    pub velocity: V<Body, T>,
     /// Area-weighted separated fraction of the wing, 0..1. Below 1e-3 it is stored as 0.
-    pub separated: f64,
+    pub separated: T,
     /// Area-weighted wing chord, m.
-    pub chord: f64,
+    pub chord: T,
 }
 
-impl WingWake {
-    pub const CLEAR: WingWake = WingWake { te: V::ZERO, velocity: V::ZERO, separated: 0.0, chord: 0.0 };
+impl<T: Scalar> WingWake<T> {
+    pub const CLEAR: WingWake<T> = WingWake { te: V::ZERO, velocity: V::ZERO, separated: T::ZERO, chord: T::ZERO };
 
     /// Dynamic-pressure ratio at `at`. The sheet leaves the trailing edge along the relative wind and spreads
     /// vertically; a point on the centreline of a fully separated wake keeps `1 - WAKE_DEFICIT` of the free stream.
-    pub fn eta(self, at: V<Body>) -> f64 {
+    pub fn eta(self, at: V<Body, T>) -> T {
         if self.separated < 1.0e-3 || self.velocity.x.abs() < 1.0 {
-            return 1.0;
+            return T::ONE;
         }
         let dx = at.x - self.te.x;
         // Only downstream of the trailing edge. dx is negative behind the wing.
         if dx >= 0.0 {
-            return 1.0;
+            return T::ONE;
         }
         let z_w = self.te.z + dx * (self.velocity.z / self.velocity.x);
-        let half = (self.chord * WAKE_THICKNESS * self.separated + WAKE_SPREAD * (-dx)).max(0.25);
-        let immerse = num::exp(-0.5 * ((at.z - z_w) / half) * ((at.z - z_w) / half));
-        1.0 - WAKE_DEFICIT * self.separated * immerse
+        let half = (self.chord * WAKE_THICKNESS * self.separated + (-dx) * WAKE_SPREAD).max(0.25);
+        let immerse = num::exp(((at.z - z_w) / half) * -0.5 * ((at.z - z_w) / half));
+        T::ONE - self.separated * WAKE_DEFICIT * immerse
     }
 
     /// The ratio a strip should use. The wing is upstream of its own wake. A strip sitting in the propeller jet
     /// keeps that jet's dynamic pressure: the slipstream is not the wing's wake (power-on, the tail stays alive).
-    pub fn on_strip(self, flow: &Flow, strip: &Strip) -> f64 {
+    pub fn on_strip(self, flow: &Flow<T>, strip: &Strip<T>) -> T {
         if matches!(strip.plane, Plane::Wing { .. }) {
-            return 1.0;
+            return T::ONE;
         }
         let eta = self.eta(strip.at);
         let Some(ss) = flow.slipstream else { return eta };
@@ -393,26 +454,26 @@ impl WingWake {
         let (frac, _) = ss.on(strip.at, strip.area / strip.chord, fin);
         // The jet is only partly the wing's wake: half the deficit remains where the slipstream
         // washes the surface (the two flows mix over the fuselage). ESTIMATE.
-        eta + (1.0 - eta) * frac.clamp(0.0, 1.0) * 0.5
+        eta + (T::ONE - eta) * frac.clamp(0.0, 1.0) * 0.5
     }
 }
 
 /// What one strip did, for display and stall warning.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StripState {
+pub struct StripState<T = f64> {
     /// Angle of attack the section sees (geometric plus control), rad, and how far past its stall.
-    pub alpha: f64,
-    pub beyond_stall: f64,
+    pub alpha: T,
+    pub beyond_stall: T,
     /// The attached-flow lift coefficient (flap included) over the plain section's maximum: what the leading edge's
     /// suction, and so a stall-warning opening there, responds to.
-    pub lift_ratio: f64,
+    pub lift_ratio: T,
     /// Separated fraction of the section, 0..1 (the stall gate in `Section::coefficients`).
-    pub separated: f64,
+    pub separated: T,
 }
 
-impl Strip {
+impl<T: Scalar> Strip<T> {
     /// Geometric angle of attack, flow speed in the strip's plane and its direction, or `None` in still air.
-    pub fn local_flow(&self, flow: &Flow, wing: &WingState) -> Option<(f64, f64, V<Body>)> {
+    pub fn local_flow(&self, flow: &Flow<T>, wing: &WingState<T>) -> Option<(T, T, V<Body, T>)> {
         let mut u = flow.at(self.at, self.roll_relief);
         if let Some(ss) = flow.slipstream {
             let fin = matches!(self.plane, Plane::Fin);
@@ -420,15 +481,15 @@ impl Strip {
             if fraction > 0.0 {
                 // The swirl acts on the fin (the spiralling slipstream); at the wing root and tailplane the cowling,
                 // cabin and fuselage shield the strips from it (CHOSEN), so they see only the axial speed-up.
-                let air = if fin { air } else { v(air.x, 0.0, 0.0) };
+                let air = if fin { air } else { v(air.x, T::ZERO, T::ZERO) };
                 u = u - air * fraction;
             }
         }
         match self.wash {
             Wash::Free => {}
             Wash::BehindWing { per_cl } => {
-                let eps = per_cl * wing.downwash_cl * (1.0 - wing.ground_effect);
-                u = u - v(0.0, 0.0, eps * flow.speed());
+                let eps = wing.downwash_cl * per_cl * (T::ONE - wing.ground_effect);
+                u = u - v(T::ZERO, T::ZERO, eps * flow.speed());
             }
         }
         let span = self.normal.cross(self.chord_dir);
@@ -442,10 +503,10 @@ impl Strip {
     }
 
     /// Ground-effect factor at this strip.
-    pub fn sigma(&self, flow: &Flow) -> f64 {
+    pub fn sigma(&self, flow: &Flow<T>) -> T {
         match self.plane {
             Plane::Wing { span } | Plane::Tailplane { span } => ground_effect((flow.height + flow.up.dot(self.at)) / span),
-            Plane::Fin => 0.0,
+            Plane::Fin => T::ZERO,
         }
     }
 
@@ -455,19 +516,20 @@ impl Strip {
     /// wing and in an unstalled wake).
     pub fn wrench(
         &self,
-        flow: &Flow,
-        u: &Inputs,
-        wing: &WingState,
+        flow: &Flow<T>,
+        u: &Inputs<T>,
+        wing: &WingState<T>,
         flap: &FlapIncrement,
-        q_scale: f64,
-    ) -> (V<Body>, V<Body>, StripState, f64) {
+        q_scale: T,
+    ) -> (V<Body, T>, V<Body, T>, StripState<T>, T) {
         let Some((alpha, speed, dir)) = self.local_flow(flow, wing) else {
-            return (V::ZERO, V::ZERO, StripState { alpha: 0.0, beyond_stall: -1.0, lift_ratio: 0.0, separated: 0.0 }, 0.0);
+            let still = StripState { alpha: T::ZERO, beyond_stall: -T::ONE, lift_ratio: T::ZERO, separated: T::ZERO };
+            return (V::ZERO, V::ZERO, still, T::ZERO);
         };
         let hinge = self.hinge.delta_alpha(u);
         let a = alpha + hinge + self.rig;
         let (cl, cd, separated) = self.section.coefficients(a, hinge, self.loading, self.sigma(flow), flap);
-        let qs = 0.5 * flow.density * speed * speed * self.area * q_scale;
+        let qs = flow.density * 0.5 * speed * speed * self.area * q_scale;
         // Lift acts perpendicular to the local flow, on the normal's side; drag opposes motion.
         let lift_dir = (self.normal - dir * self.normal.dot(dir)).unit().unwrap_or(V::ZERO);
         let force = lift_dir * (qs * cl) - dir * (qs * cd);
@@ -475,15 +537,15 @@ impl Strip {
         // A stalled 2412's centre of pressure moves aft of the quarter chord. The force is applied at the quarter
         // chord, so the shift is a nose-down couple on the wing. Attached flow adds nothing.
         let shift =
-            if matches!(self.plane, Plane::Wing { .. }) && separated > 1.0e-3 { POST_STALL_CP * separated * cl.max(0.0) } else { 0.0 };
+            if matches!(self.plane, Plane::Wing { .. }) && separated > 1.0e-3 { separated * POST_STALL_CP * cl.max(0.0) } else { T::ZERO };
         // The attached-flow couple belongs to the attached fraction. A separated section keeps only the
         // post-stall centre-of-pressure shift, so the nose-down break does not keep growing once the
         // wing is fully stalled (that is what full aft has to hold in a spin).
-        let couple = (1.0 - separated) * (self.section.moment + flap.cm) - shift;
+        let couple = (T::ONE - separated) * (self.section.moment + flap.cm) - shift;
         let moment = self.at.cross(force) + nose_up * (qs * self.chord * couple);
         let stall = self.section.stall(self.loading, flap);
-        let rel = a - self.section.zero_lift_alpha - flap.alpha0 - HINGE_STALL_SHARE * hinge;
-        let lift_ratio = if stall > 0.0 { rel / stall } else { 1.0 };
+        let rel = a - self.section.zero_lift_alpha - flap.alpha0 - hinge * HINGE_STALL_SHARE;
+        let lift_ratio = if stall > 0.0 { rel / stall } else { T::ONE };
         (force, moment, StripState { alpha: a, beyond_stall: rel - stall, lift_ratio, separated }, qs * cl)
     }
 }
@@ -498,15 +560,15 @@ pub struct Fuselage {
 }
 
 impl Fuselage {
-    pub fn wrench(&self, flow: &Flow) -> (V<Body>, V<Body>) {
+    pub fn wrench<T: Scalar>(&self, flow: &Flow<T>) -> (V<Body, T>, V<Body, T>) {
         let u = flow.velocity;
-        let k = -0.5 * flow.density * flow.speed();
+        let k = flow.density * -0.5 * flow.speed();
         let m = flow.density * self.munk_volume;
-        (v(k * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z), v(0.0, m * u.x * u.z, -m * u.x * u.y))
+        (v(k * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z), v(T::ZERO, m * u.x * u.z, -m * u.x * u.y))
     }
 
     /// Nose-up moment from separated crossflow on the forebody. Exactly zero while `separated` is ~0.
-    pub fn forebody(&self, flow: &Flow, separated: f64) -> V<Body> {
+    pub fn forebody<T: Scalar>(&self, flow: &Flow<T>, separated: T) -> V<Body, T> {
         if separated < 1.0e-3 {
             return V::ZERO;
         }
@@ -515,9 +577,9 @@ impl Fuselage {
             return V::ZERO;
         }
         let s = flow.velocity.z / speed;
-        let q = 0.5 * flow.density * speed * speed;
+        let q = flow.density * 0.5 * speed * speed;
         // Upward force (negative body z) on the area ahead of the centre of mass.
         let up = q * FOREBODY_CD * FOREBODY_AREA * s * s * separated;
-        v(FOREBODY_ARM, 0.0, 0.0).cross(v(0.0, 0.0, -up))
+        v(T::from_f64(FOREBODY_ARM), T::ZERO, T::ZERO).cross(v(T::ZERO, T::ZERO, -up))
     }
 }

@@ -292,7 +292,7 @@ pub fn linearize_step<E: Env>(veh: &C172, env: &E, state: &State, inputs: &Input
     let after = Time::at(tick, dt, 1.0);
     differences(env, Time::at(tick, dt, 0.0), state, inputs, scale, Some(HEADING), |m, s, u| {
         let body = RigidBody { tick, motion: *m, stores: *s, mass: mass::mass_props(&loading, [s[FUEL_LEFT], s[FUEL_RIGHT]]).0 };
-        match simkernel::step::step(&Stepped { vehicle: veh, loading }, env, &body, &Command { inputs: *u, discrete }, dt) {
+        match simkernel::step::step(&Stepped { vehicle: veh, loading, params: None }, env, &body, &Command { inputs: *u, discrete }, dt) {
             Ok(next) => to_flight(env, after, &origin, &next.motion, &next.stores),
             Err(_) => [f64::NAN; N],
         }
