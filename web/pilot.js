@@ -1,0 +1,142 @@
+// The pilot's hands and feet between the keys and the aircraft: a virtual yoke for a keyboard, and an auto-rudder
+// that flies the pedals as a competent pilot would. Pure: no DOM, no core. Everything here ends as ordinary control
+// positions, which the page quantises, flies and records like any others, so a replay needs none of it.
+//
+// Why a virtual yoke. A key is on or off, and a yoke is neither. Driving the stick at a fixed rate to a fixed stop
+// (as before: 2.5 per second to the full throw) makes half a second of a key a full pull, at any speed: at 68 kt it
+// took the nose from 8 to 43 degrees. Three things a hand does that a key cannot are put back here:
+//   - it starts gently: the stick's rate grows with how long the key has been down, so a tap is a small, exact input;
+//   - it pulls less the faster it flies: a control surface's moment goes with dynamic pressure, and a pilot's hand
+//     moves a stick against that force, not through a distance; rate and throw fall as q_ref / q above q_ref;
+//   - it lets go: released, the stick returns to the trimmed position (zero: trim is its own control) on a short
+//     time constant, as a yoke does against its springs and the air.
+// Numbers are CHOSEN and say what they were tuned against (test/pilot.test.mjs flies them on the real core).
+
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); return (a < 0 ? a + 2 * Math.PI : a) - Math.PI; };
+
+/**
+ * Per axis: `slow` and `fast` are the stick's rate (full throws per second) when a key goes down and after `ramp`
+ * seconds of holding it; `centre` the time constant (s) of the return on release; `floor` the least share of the
+ * throw and rate left at high speed. Pitch is the gentlest: an elevator at cruise is the control that breaks things.
+ */
+export const YOKE = {
+  pitch: { slow: 0.30, fast: 1.5, ramp: 0.6, centre: 0.16, floor: 0.22 },
+  roll: { slow: 0.7, fast: 2.6, ramp: 0.4, centre: 0.14, floor: 0.35 },
+  rudder: { slow: 0.7, fast: 2.2, ramp: 0.4, centre: 0.18, floor: 0.35 },
+};
+
+/**
+ * The share of the throw a key commands at dynamic pressure `q` when full throw is right at `qRef` (the pressure at
+ * rotation speed: below it the surfaces need all of their travel): q_ref / q, never under the axis's floor.
+ */
+export const authority = (q, qRef, floor) => (q > qRef ? Math.max(floor, qRef / q) : 1);
+
+/** A yoke at rest. `held` is how long each axis's key has been down, seconds. */
+export const createYoke = () => ({ pitch: 0, roll: 0, rudder: 0, held: { pitch: 0, roll: 0, rudder: 0 } });
+
+/**
+ * One frame of the virtual yoke. `keys`: { pitch, roll, rudder }, each -1, 0 or 1 (the key held). `q` and `qRef`:
+ * dynamic pressure now and at rotation speed (any one unit). Returns the same object, moved.
+ */
+export function stepYoke(y, keys, dt, q = 0, qRef = 1) {
+  for (const axis of ["pitch", "roll", "rudder"]) {
+    const p = YOKE[axis], dir = Math.sign(keys[axis] ?? 0), a = authority(q, qRef, p.floor);
+    if (dir === 0) {
+      y.held[axis] = 0;
+      y[axis] *= Math.exp(-dt / p.centre);
+      if (Math.abs(y[axis]) < 1e-4) y[axis] = 0;
+      continue;
+    }
+    // A key against the stick's deflection first lets the stick come back (as fast as a release) and then pushes on.
+    if (y[axis] * dir < 0) { y.held[axis] = 0; y[axis] *= Math.exp(-dt / (0.5 * p.centre)); }
+    y.held[axis] += dt;
+    const rate = p.slow + (p.fast - p.slow) * Math.min(1, y.held[axis] / p.ramp);
+    y[axis] = clamp(y[axis] + dir * rate * a * dt, -a, a);
+  }
+  return y;
+}
+
+// ---- Auto-rudder ---------------------------------------------------------------------------------------------------
+//
+// On the ground the aircraft is right to swing: at full power a 172's slipstream, P-factor and torque want about half
+// the right pedal at 10 kt, and with none it leaves the runway in 17 seconds. A pilot holds the centreline with their
+// feet without thinking; a keyboard pilot has no feet. In the air the same feet keep the ball in the middle. The
+// assist does both and nothing else: it never touches pitch, roll or power, it stands aside while the pilot is on
+// the pedals, and what it commands is a rudder position like any other.
+//
+//   Ground: steer for a heading that leads back to the line (the runway's centreline when the aircraft is on a
+//     runway and roughly along it, otherwise the heading it had when it was last left alone), with the yaw rate as
+//     damping and an integrator for the steady pedal the propeller asks for.
+//   Air: the ball. Lateral specific force is what the inclinometer shows; the rudder goes to the side the ball is on
+//     ("step on the ball"), with an integrator for the steady part (climb power, a turn's adverse yaw).
+
+/** Gains, CHOSEN on the core (test/pilot.test.mjs): take-off from HPN 16 within 2 m of the centreline, ball within a quarter. */
+export const ASSIST = {
+  // Ground. Look-ahead in seconds and metres: the heading asked for is the line's, turned towards the line by the
+  // angle that would reach it `lead` seconds (at least `leadMin` metres) ahead, at most `capture` radians.
+  lead: 2.5, leadMin: 25, capture: 0.26,
+  kHeading: 3.2, kRate: 0.9, kIntegral: 1.6, integralLimit: 0.8,
+  // Air. Rudder per g of the ball's displacement and its integral per second; never more than `airLimit` of the pedal.
+  kBall: 6.0, kBallIntegral: 9.0, airLimit: 0.6,
+  // The pilot's own rudder beyond this takes the pedals.
+  takeover: 0.03,
+};
+
+export const createAssist = () => ({ integral: 0, hold: null, wasGround: null, rudder: 0 });
+
+/**
+ * The line an aircraft on the ground should hold: the centreline of the runway it stands on, in its direction of
+ * travel, or null. `runways`: [{ a: [north, east], b: [north, east], width }] in metres in one local frame (any
+ * origin); `pos` [north, east] in that frame; `heading` radians true. Returns { heading (rad), offset (m, positive
+ * to the right of the line), runway } when within the runway's edges (plus a width's margin, for a swing onto the
+ * grass) and within 45 degrees of one of its directions.
+ */
+export function groundLine(runways, pos, heading) {
+  let best = null;
+  for (const r of runways) {
+    const dn = r.b[0] - r.a[0], de = r.b[1] - r.a[1], len = Math.hypot(dn, de), un = dn / len, ue = de / len;
+    const pn = pos[0] - r.a[0], pe = pos[1] - r.a[1], along = pn * un + pe * ue, right = pe * un - pn * ue;
+    if (along < -60 || along > len + 60 || Math.abs(right) > r.width) continue;
+    let h = Math.atan2(ue, un), offset = right;
+    if (Math.abs(wrap(heading - h)) > Math.PI / 2) { h = wrap(h + Math.PI); offset = -right; }
+    if (Math.abs(wrap(heading - h)) > Math.PI / 4) continue;
+    if (!best || Math.abs(offset) < Math.abs(best.offset)) best = { heading: h, offset, runway: r };
+  }
+  return best;
+}
+
+/**
+ * Where the ball of the inclinometer sits, in g, positive to the right: it rolls to the low side of apparent gravity,
+ * which is opposite the lateral specific force (body y, positive to the right wing; m/s2).
+ */
+export const ballOf = (specificForceY, g = 9.80665) => -specificForceY / g;
+
+/**
+ * One frame of the auto-rudder. `s`: { onGround, heading, yawRate (rad/s, nose right positive), groundSpeed (m/s),
+ * ball (ballOf: g, positive when the ball is to the right) }. `line`: groundLine's answer or
+ * null. `pilot`: the pilot's own rudder (-1..1). Returns the rudder to fly (-1..1, right positive).
+ */
+export function stepAssist(a, s, line, pilot, dt) {
+  const G = ASSIST;
+  if (a.wasGround !== s.onGround) { a.wasGround = s.onGround; a.hold = null; if (!s.onGround) a.integral = clamp(a.integral, -G.airLimit, G.airLimit); }
+  if (Math.abs(pilot) > G.takeover) {
+    // The pilot's feet: theirs alone, flown as given. What the assist had learnt is kept for when they let go.
+    a.hold = null;
+    return a.rudder = clamp(pilot, -1, 1);
+  }
+  if (s.onGround) {
+    // Standing still there is nothing to steer and nothing to learn.
+    if (s.groundSpeed < 0.5) { a.hold = s.heading; return a.rudder = clamp(a.integral, -1, 1); }
+    let want;
+    if (line) {
+      a.hold = null;
+      want = line.heading - clamp(Math.atan2(line.offset, Math.max(G.leadMin, G.lead * s.groundSpeed)), -G.capture, G.capture);
+    } else want = a.hold ??= s.heading;
+    const err = wrap(want - s.heading);
+    a.integral = clamp(a.integral + G.kIntegral * err * dt, -G.integralLimit, G.integralLimit);
+    return a.rudder = clamp(G.kHeading * err - G.kRate * s.yawRate + a.integral, -1, 1);
+  }
+  a.integral = clamp(a.integral + G.kBallIntegral * s.ball * dt, -G.airLimit, G.airLimit);
+  return a.rudder = clamp(G.kBall * s.ball + a.integral, -G.airLimit, G.airLimit);
+}
