@@ -54,6 +54,35 @@ vec3 octDecode(vec2 e) {
   return normalize(n);
 }
 float ignNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+// Each tree its own leaf colour: within a species and a stand, crowns differ in hue (yellow-green to blue-green: leaf
+// age, nitrogen, sun or shade leaves) and in brightness by a fifth or so (CHOSEN ranges; the photograph's tint of each
+// crown, a_tint, is applied as well). In autumn the spread is wide: trees turn at their own time.
+vec3 treeVariety(float seed, float autumn) {
+  float h1 = fract(seed * 17.31), h2 = fract(seed * 71.73), h3 = fract(seed * 5.137);
+  vec3 hue = mix(vec3(1.16, 1.02, 0.66), vec3(0.84, 1.0, 1.08), h1);
+  hue = mix(hue, mix(vec3(0.75, 1.15, 0.8), vec3(1.5, 0.75, 0.55), h3), autumn * 0.7);
+  return hue * (0.8 + 0.5 * h2);
+}
+// The crown as a turbid sphere (Beer-Lambert): the share of the Sun's beam that reaches a point at r (the crown's unit
+// coordinates) after the foliage between it and the crown's sunward surface. Optical depth 1.3 a radius (CHOSEN: a leaf
+// area index of 4 to 5 through the whole crown). The shadow map resolves crown on crown; this is the shade inside one.
+float crownBeam(vec3 r, vec3 L) {
+  float b = dot(r, L), t = -b + sqrt(max(b * b - dot(r, r) + 1.0, 0.0));
+  return exp(-1.3 * max(t, 0.0));
+}
+// Light on foliage beyond the Lambert term (per unit of Sun illuminance, to multiply by albedo / pi):
+// x: transmitted - a leaf passes about as much as it reflects, yellower (PROSPECT, Jacquemoud and Baret 1990), so foliage
+//    facing away from the Sun still shines with what reaches it through the crown: backlit crowns glow at their rims;
+// y: the waxy cuticle's gloss (a dielectric lobe, F0 0.04, wide: leaves lie at all angles).
+vec2 leafLight(vec3 n, vec3 V, vec3 L, float beam) {
+  float back = 1.0 - max(dot(n, L), 0.0);
+  float fwd = 0.6 + 0.8 * pow(max(dot(-V, L), 0.0), 3.0);
+  vec3 h = normalize(L + V);
+  float nh = max(dot(n, h), 0.0), a2 = 0.16;
+  float D = a2 / (3.14159265 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+  float F = 0.04 + 0.96 * pow(1.0 - max(dot(V, h), 0.0), 5.0);
+  return vec2(0.75 * back * fwd * beam, D * F * max(dot(n, L), 0.0) * 0.25 * 3.14159265);
+}
 `;
 
 // ---- The near meshes ----------------------------------------------------------------------------------------
@@ -66,7 +95,8 @@ ${FRAME_GLSL}
 uniform vec4 u_lod;    // mesh distance, fade width, impostor distance, impostor fade
 uniform vec4 u_form;   // frame centre (of height), bounding radius, mesh radius, crown centre
 uniform mat4 u_lightVP; uniform float u_shadowPass;
-out vec3 v_pos; out vec3 v_normal; out vec4 v_attr; out vec2 v_extra; out vec3 v_tint; out float v_fade; out vec3 v_radial;
+out vec3 v_pos; out vec3 v_normal; out vec4 v_attr; out vec2 v_extra; out vec3 v_tint; out float v_fade; out vec3 v_radial; out vec3 v_var;
+${OCT_GLSL}
 void main() {
   float H = a_inst.w, S = a_crown.x, seed = a_crown.z;
   float c = cos(seed * 6.2831853), s = sin(seed * 6.2831853);
@@ -79,7 +109,7 @@ void main() {
   vec2 bend = vec2(0.8, 0.6) * (sin(t * 0.9 + ph) * 0.7 + sin(t * 2.1 + ph * 1.7) * 0.3) * 0.006 * H * w;
   p.xz += bend + a_attr.x * vec2(sin(t * 5.3 + a_extra.y * 40.0), cos(t * 4.7 + a_extra.y * 31.0)) * 0.04 * a_attr.w;
   v_pos = a_inst.xyz + p;
-  v_normal = n; v_attr = a_attr; v_extra = a_extra; v_tint = a_tint.rgb * 2.0;
+  v_normal = n; v_attr = a_attr; v_extra = a_extra; v_tint = a_tint.rgb * 2.0; v_var = treeVariety(seed, season.y * season.x);
   vec3 rel = vec3(p.x / (S * u_form.z), (p.y / H - u_form.w) / max(1.0 - u_form.w, 0.2), p.z / (S * u_form.z));
   v_radial = rel;
   float d = distance(eyeT.xz, a_inst.xz);
@@ -130,7 +160,7 @@ float crownOcclusion(vec3 radial) { return mix(0.5, 1.0, smoothstep(0.15, 1.0, l
 
 const MESH_FS = `#version 300 es
 precision highp float;
-in vec3 v_pos; in vec3 v_normal; in vec4 v_attr; in vec2 v_extra; in vec3 v_tint; in float v_fade; in vec3 v_radial;
+in vec3 v_pos; in vec3 v_normal; in vec4 v_attr; in vec2 v_extra; in vec3 v_tint; in float v_fade; in vec3 v_radial; in vec3 v_var;
 ${COMMON_GLSL}
 ${OCT_GLSL}
 ${MATERIAL_GLSL}
@@ -150,13 +180,21 @@ void main() {
   float cover = clamp((m.a - 0.4) / max(fwidth(m.a), 0.1) + 0.5, 0.0, 1.0);
   if (cover < 0.1) discard;
   m.a = cover;
-  vec3 albedo = m.rgb * mix(vec3(1.0), clamp(v_tint, 0.6, 1.6), foliage * 0.7);
+  vec3 albedo = m.rgb * mix(vec3(1.0), clamp(v_tint, 0.6, 1.6), foliage * 0.7) * mix(vec3(dot(v_var, vec3(0.333))), v_var, foliage);
   float ao = crownOcclusion(v_radial);
   vec2 vis = terrainShadow(v_pos);
+  float card = step(0.5, v_attr.x), beam = mix(1.0, crownBeam(v_radial, sunDir.xyz), card);
+  // The beam inside the crown: the shadow map already shades crown by crown, so the turbid sphere takes 35 % of its say.
+  vis.x *= mix(1.0, beam, 0.35);
   vec3 E = irradiance(n, v_pos, vis, ao) * mix(0.8, 1.0, ao);
-  // Light through leaves and needles towards the eye when the Sun is behind (forward lobe, 20 %, CHOSEN).
-  float through = pow(max(dot(-V, sunDir.xyz), 0.0), 4.0) * 0.2 * (foliage + 0.4 * (1.0 - foliage));   // bare twigs too: thin bark lit from behind rims bright (0.4 of leaves', CHOSEN; was leaves only: black crowns against a low Sun)
-  vec3 L = albedo / M_PI * E + albedo * sunE.rgb * through * vis.x * cloudShadow(v_pos, sunDir.xyz) / M_PI;
+  // Transmitted light and gloss (leafLight). Transmission is not cut by the tree's own cards in the shadow map (that is what
+  // the light came through): the terrain's and the clouds' shadow only, and half of the objects'. Bare twigs pass 0.4 of leaves'.
+  vec2 ll = leafLight(n, V, sunDir.xyz, beam) * card;
+  float cs = cloudShadow(v_pos, sunDir.xyz);
+  float open = mix(texture(u_shadow, gridUv(v_pos)).r, terrainShadow(v_pos).x, 0.5) * cs;
+  vec3 sunP = sunHere(v_pos);
+  vec3 L = albedo / M_PI * E + albedo * mix(vec3(1.0), vec3(1.05, 1.1, 0.45), foliage) / M_PI * sunP * ll.x * open * (0.4 + 0.6 * foliage)
+         + sunP / M_PI * ll.y * vis.x * cs * foliage;
   o = finish(applyAerial(L * exposure(), v_pos), m.a);
 }`;
 
@@ -173,7 +211,7 @@ uniform vec4 u_window;       // lidar window (scene x0 z0 x1 z1): dissolve over 
 uniform mat4 u_lightVP; uniform vec4 u_castPass;   // shadow pass: x 1, y light direction (object frame chosen per tree)
 uniform vec3 u_lightDir;
 out vec3 v_q; out vec2 v_uv0; out vec2 v_uv1; out vec2 v_uv2; out vec3 v_w; out vec3 v_d; out float v_fade; out float v_fadeIn;
-out vec3 v_tint; flat out vec4 v_xform; flat out vec3 v_centre; flat out float v_bound;
+out vec3 v_tint; flat out vec4 v_xform; flat out vec3 v_centre; flat out float v_bound; flat out vec3 v_var; flat out float v_meshR;
 vec2 atlasUv(float form, vec2 frame, vec2 uv, out float inside) {
   float G = u_atlas.x;
   inside = 1.0;
@@ -230,7 +268,7 @@ void main() {
   v_uv2 = atlasUv(form, f2, vec2(dot(Q, U2), dot(Q, V2)) * k + 0.5, inside);
   v_w = w; v_q = Q; v_d = d0;
   v_xform = vec4(c, s, S, H); v_centre = C; v_bound = F.y;
-  v_tint = a_tint.rgb * 2.0;
+  v_tint = a_tint.rgb * 2.0; v_var = treeVariety(seed, season.y * season.x); v_meshR = F.z;
   vec4 clip = (shadow ? u_lightVP : viewProj) * vec4(P, 1.0);
   gl_Position = v_fade > 0.0 && (shadow || fadeIn > 0.0) ? clip : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
@@ -238,7 +276,7 @@ void main() {
 const IMP_FS = `#version 300 es
 precision highp float;
 in vec3 v_q; in vec2 v_uv0; in vec2 v_uv1; in vec2 v_uv2; in vec3 v_w; in vec3 v_d; in float v_fade; in float v_fadeIn; in vec3 v_tint;
-flat in vec4 v_xform; flat in vec3 v_centre; flat in float v_bound;
+flat in vec4 v_xform; flat in vec3 v_centre; flat in float v_bound; flat in vec3 v_var; flat in float v_meshR;
 ${COMMON_GLSL}
 ${OCT_GLSL}
 uniform sampler2D u_impAlbedo; uniform sampler2D u_impNormal;
@@ -282,12 +320,21 @@ void main() {
   vec3 n = nObj / vec3(S, H, S); n.xz = turn * n.xz; n = normalize(n);
   vec3 qs = (v_q + v_d * depth) * vec3(S, H, S); qs.xz = turn * qs.xz;
   vec3 p = v_centre + qs;
-  albedo *= mix(vec3(1.0), clamp(v_tint, 0.6, 1.6), foliage * 0.7);
+  albedo *= mix(vec3(1.0), clamp(v_tint, 0.6, 1.6), foliage * 0.7) * mix(vec3(dot(v_var, vec3(0.333))), v_var, foliage);
   vec3 V = normalize(eyeT.xyz - p);
   vec2 vis = terrainShadow(p);
+  // As the meshes (MESH_FS): the point in the crown's unit coordinates (the crown's centre taken at 0.65 of the height),
+  // the beam through the crown, transmitted light and gloss.
+  vec3 radial = vec3(qs.x / (S * v_meshR), (qs.y / H - 0.15) / 0.35, qs.z / (S * v_meshR));
+  float beam = crownBeam(radial, sunDir.xyz);
+  vis.x *= mix(1.0, beam, 0.35);
   vec3 E = irradiance(n, p, vis, 0.85);
-  float through = pow(max(dot(-V, sunDir.xyz), 0.0), 4.0) * 0.2 * (foliage + 0.4 * (1.0 - foliage));   // bare twigs too: thin bark lit from behind rims bright (0.4 of leaves', CHOSEN; was leaves only: black crowns against a low Sun)
-  vec3 L = albedo / M_PI * E + albedo * sunE.rgb * through * vis.x * cloudShadow(p, sunDir.xyz) / M_PI;
+  vec2 ll = leafLight(n, V, sunDir.xyz, beam);
+  float cs = cloudShadow(p, sunDir.xyz);
+  float open = mix(texture(u_shadow, gridUv(p)).r, terrainShadow(p).x, 0.5) * cs;
+  vec3 sunP = sunHere(p);
+  vec3 L = albedo / M_PI * E + albedo * mix(vec3(1.0), vec3(1.05, 1.1, 0.45), foliage) / M_PI * sunP * ll.x * open * (0.4 + 0.6 * foliage)
+         + sunP / M_PI * ll.y * vis.x * cs * foliage;
   // Coverage: the bake's twigs are thinner than the fine twigs they stand for (the card texture resolves the larger ones
   // only), so the frame's coverage a is opened to 1 - (1 - a)^2: a bare crown's 25 % becomes 44 %, inside the 30-60 %
   // optical density of leafless crowns in winter (CHOSEN after winter crown porosities of 0.4-0.7).
