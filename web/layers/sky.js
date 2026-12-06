@@ -139,7 +139,9 @@ void main() {
   // The Sun: its beam's illuminance at the eye spread over its disc, limb-darkened.
   float sr = sunDir.w, a = acos(clamp(dot(ray, sunDir.xyz), -1.0, 1.0));
   float moonTrue = max(u_moonTrue, 1e-8);
-  float sepSM = acos(clamp(dot(sunDir.xyz, moonDir.xyz), -1.0, 1.0));
+  // The chord between the two directions, not acos of their dot product: near totality the angle is a few 1e-5 rad and
+  // acos(1 - x) in single precision resolves 3e-4, so every test on the gap between the limbs was noise.
+  float sepSM = 2.0 * asin(min(0.5 * length(sunDir.xyz - moonDir.xyz), 1.0));
   bool eclipseGeom = moonTrue > 1e-5 && sepSM < sr + moonTrue + 0.002;
   if (u_obs.x > 0.0) {
     // The refracted disc: an ellipse whose vertical axis is shortened by differential refraction (web/observer.js
@@ -268,11 +270,14 @@ void main() {
     // sliver. Mid-totality has the Moon well over the Sun (gap negative by more than the limb relief), and the
     // direction sunDir - moonDir is then too small to normalise, so the spike stays off.
     float gap = sepSM + sr - moonTrue;
-    if (u_eclCover > 0.9 && gap > -0.00004 && gap < 0.00015 && sepSM > 0.00005) {
+    // (Limb relief is about 2 arc seconds, 1e-5 rad.) The spike starts at the bead, the point of the Sun's limb
+    // farthest from the Moon's centre, and is not drawn over the Moon: it began at the Sun's centre, behind the Moon,
+    // and lay across the black disc as a white bar for the whole of a short totality.
+    if (u_eclCover > 0.9 && gap > -0.00001 && gap < 0.00015 && sepSM > 0.00002) {
       vec3 axis = normalize(sunDir.xyz - moonDir.xyz);
-      float along = dot(ray - sunDir.xyz, axis);
-      vec3 perp = ray - sunDir.xyz - axis * along;
-      if (along > 0.0 && along < 0.016) c += vec3(1.0, 0.98, 0.92) * 90000.0 * exp(-dot(perp, perp) / 1.5e-8) * exp(-along * 160.0) * ex;
+      float along = dot(ray - sunDir.xyz, axis) - sr;
+      vec3 perp = ray - sunDir.xyz - axis * (along + sr);
+      if (along > 0.0 && along < 0.016 && !hid) c += vec3(1.0, 0.98, 0.92) * 90000.0 * exp(-dot(perp, perp) / 1.5e-8) * exp(-along * 160.0) * ex;
     }
   }
   if (u_planet0.w > 0.0 || u_planet1.w > 0.0) {
