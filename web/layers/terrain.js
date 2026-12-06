@@ -210,14 +210,21 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
     vec2 pdx = dFdx(p.xz), pdy = dFdy(p.xz);
     #define DETAIL(s, o) textureGrad(u_detail, p.xz / (s) + (o), pdx / (s), pdy / (s))
     if (grassy > 0.0 && detail > 0.5) {
-      vec4 clump = DETAIL(7.7, 0.13);
-      float b1 = DETAIL(1.9, 0.41).r, b2 = DETAIL(0.47, 0.29).g, b3 = DETAIL(0.13, 0.71).r;
+      // Mown turf has no cells: it is a fractal of blades (centimetres), tufts and thin spots (decimetres), and patches
+      // of other growth, clover, plantain and dry grass, from half a metre to tens of metres. The octaves ADD about a
+      // mean of one (each a fractal noise of mean 0.5), so the contrast is the sum of small terms and never the
+      // product of seven; each fades through its own mipmaps.
+      // Each octave is turned by its own angle, so the tiles of two octaves never line up into a lattice.
+      #define TURNED(s, o, c, sn) textureGrad(u_detail, mat2(c, sn, -(sn), c) * p.xz / (s) + (o), mat2(c, sn, -(sn), c) * pdx / (s), mat2(c, sn, -(sn), c) * pdy / (s))
+      float b0 = TURNED(0.23, 0.71, 0.8, 0.6).r, b1 = TURNED(0.61, 0.29, 0.28, 0.96).g, b2 = TURNED(1.7, 0.41, 0.9363, -0.3511).r, b3 = TURNED(4.9, 0.13, 0.6, -0.8).g;
       float patchy = DETAIL(61.0, 0.37).g, patchy2 = DETAIL(233.0, 0.11).r, patchy3 = DETAIL(17.0, 0.53).r;
-      float turf = (0.5 + 1.0 * clump.b) * (0.6 + 0.8 * b1) * (0.65 + 0.7 * b2) * (0.7 + 0.6 * b3) / 0.85;
-      turf *= (0.65 + 0.7 * patchy) * (0.8 + 0.4 * patchy2) * (0.8 + 0.4 * patchy3);
-      vec3 straw = vec3(1.12, 1.0, 0.78), green = vec3(0.92, 1.06, 0.9);
-      vec3 hue = mix(straw, green, smoothstep(0.3, 0.8, clump.a * 0.4 + patchy * 0.3 + patchy3 * 0.3));
-      vec3 grassDetail = turf * hue * mix(1.0, 0.75, smoothstep(0.55, 0.8, 1.0 - clump.b) * 0.5 * near);
+      float turf = 1.0 + 0.9 * (b0 - 0.5) + 0.8 * (b1 - 0.5) + 0.7 * (b2 - 0.5) + 0.5 * (b3 - 0.5)
+                 + 0.6 * (patchy3 - 0.5) + 0.6 * (patchy - 0.5) + 0.4 * (patchy2 - 0.5);
+      // Broad-leaved weeds: darker, bluer-green patches of 0.3 to 1.5 m where two octaves agree (CHOSEN a fifth of a lawn).
+      float weed = smoothstep(0.56, 0.66, 0.5 * b2 + 0.5 * TURNED(2.7, 0.83, 0.5, 0.866).r);
+      vec3 straw = vec3(1.14, 1.0, 0.76), green = vec3(0.92, 1.06, 0.9);
+      vec3 hue = mix(straw, green, smoothstep(0.38, 0.62, 0.35 * b3 + 0.35 * patchy3 + 0.3 * patchy));
+      vec3 grassDetail = max(turf, 0.3) * mix(hue, vec3(0.74, 0.9, 0.78), weed * 0.6);
       a *= mix(vec3(1.0), grassDetail, grassy);
     }
     if (near > 0.0) {
