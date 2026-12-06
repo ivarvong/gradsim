@@ -24,7 +24,7 @@ import { trimCruise } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { shape, keyAxis, readDevice, primaryDevice, deviceActive } from "./stick.js";
-import { facesClear } from "./aircraft/cockpit.js";
+import { facesClear } from "./aircraft/c172-cabin.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
 const START = { airport: "HPN", runway: "16" };

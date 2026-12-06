@@ -188,7 +188,7 @@ export const FRAMING = {
  * instruments, and never higher than a quarter of the way down so the sky keeps its share.
  */
 export function cockpitBoresight(W, H, F) {
-  const down = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.0)) / (EYE_STATION.fs - PANEL.fs);
+  const down = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.6)) / (EYE_STATION.fs - PANEL.fs);
   return Math.max(0.25 * H, Math.min(0.45 * H, H - down * F));
 }
 const PANEL_ROW2_WL = 7.35;
