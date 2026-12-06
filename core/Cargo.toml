@@ -6,14 +6,7 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[profile.release]
-opt-level = 3
-
-# Used only for the WebAssembly library: cargo build --profile wasm --lib --target wasm32-unknown-unknown
-[profile.wasm]
-inherits = "release"
-lto = true
-panic = "abort"
+# Profiles (release, and wasm for the WebAssembly library) are the workspace's: ../Cargo.toml.
 
 [dependencies]
 simkernel = { path = "../kernel" }

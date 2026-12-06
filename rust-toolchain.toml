@@ -1,0 +1,7 @@
+# The toolchain check.sh is green on, and the one that built the cores in web/cores/ from 2026-12-06 on. A core's
+# build id is a hash of its bytes, so a different compiler is a different build: change this deliberately, and
+# commit the web/sim.wasm and web/cores/ entry the gate then produces.
+[toolchain]
+channel = "1.96.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]

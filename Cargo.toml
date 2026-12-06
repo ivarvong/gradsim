@@ -1,0 +1,19 @@
+# One workspace for the two crates, so that the WebAssembly core is the same bytes wherever the repository is checked
+# out. Cargo names a crate (its -C metadata, hence every symbol hash and the order of functions in the binary) by its
+# path relative to the workspace root when it is inside one, and by its absolute path when it is not. core/ used to
+# be its own root with kernel/ beside it, so the build id of web/sim.wasm changed with the directory of the checkout.
+# check.sh builds the core a second time in a copy elsewhere and compares.
+[workspace]
+members = ["core", "kernel"]
+# Agents' worktrees live under .claude/ inside the main checkout; one from before this file must not be taken for a member.
+exclude = [".claude"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+
+# Used only for the WebAssembly library: cargo build --profile wasm --lib --target wasm32-unknown-unknown (in core/)
+[profile.wasm]
+inherits = "release"
+lto = true
+panic = "abort"

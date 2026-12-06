@@ -2,6 +2,8 @@
 # The whole gate: format, lint, tests, WebAssembly build, and bit-equality across targets.
 set -euo pipefail
 cd "$(dirname "$0")"
+# The workspace (Cargo.toml) would build in ./target; keep building where core/ always built, so the paths below hold.
+export CARGO_TARGET_DIR="$PWD/core/target"
 
 echo "== baked world"
 python3 -I bake/verify.py web/world || { echo "run bake/bake.py --out web/world"; exit 1; }
@@ -26,10 +28,22 @@ if node --test --test-reporter=tap test/*.test.mjs > out/node-test.txt 2>&1; the
 
 echo "== WebAssembly build"
 # The toolchain's and cargo's local paths end up in panic-location strings: name them neutrally (nothing else changes).
-WASM_REMAP="--remap-path-prefix=$(rustc --print sysroot)=/rust-toolchain --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/gradsim"
-(cd core && RUSTFLAGS="$WASM_REMAP" cargo build --profile wasm --lib --target wasm32-unknown-unknown --quiet)
-cp core/target/wasm32-unknown-unknown/wasm/simcore.wasm web/sim.wasm
+# build_core <checkout>: build the core there, print the path of the binary.
+build_core() {
+  (cd "$1" && remap="--remap-path-prefix=$(rustc --print sysroot)=/rust-toolchain --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/gradsim" &&
+   cd core && RUSTFLAGS="$remap" cargo build --profile wasm --lib --target wasm32-unknown-unknown --quiet && echo "$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm/simcore.wasm")
+}
+core_wasm="$(build_core "$PWD")"
+cp "$core_wasm" web/sim.wasm
 ls -l web/sim.wasm | awk '{print "sim.wasm", $5, "bytes"}'
+# The build id of the core is a hash of its bytes (web/cores/), so the bytes must not depend on where the checkout is:
+# the same sources, copied to another directory of another depth, have to build to the same file.
+elsewhere="$(mktemp -d)/a/copy/somewhere/else"
+mkdir -p "$elsewhere"
+git ls-files -z --cached --others --exclude-standard -- Cargo.toml Cargo.lock rust-toolchain.toml core kernel | tar -cf - --null -T - | tar -xf - -C "$elsewhere"
+if cmp -s "$(CARGO_TARGET_DIR="$elsewhere/core/target" build_core "$elsewhere")" web/sim.wasm; then echo "the core builds to the same bytes in another directory (sha256 $(shasum -a 256 web/sim.wasm | cut -c1-16))"
+else echo "the core's bytes depend on the directory it is built in: $elsewhere against $PWD"; exit 1; fi
+rm -rf "${elsewhere%/a/copy/somewhere/else}"
 node scripts/archive-core.mjs
 
 echo "== fly in WebAssembly, replay natively"
