@@ -88,8 +88,8 @@ URL parameters (the whole contract is `docs/deeplinks.md`): `?vehicle=sr71[&star
 
 ## 4. Invariants the gate holds
 
-- Fingerprints identical in WebAssembly and native: smoke `7821fb14c735d751`, Cessna circuit
-  `16b26390bb7c6eb7` (also forked half-way from a saved state), SR-71 take-off `a40b4c8f3f9ed2b3`, SR-71 cruise
+- Fingerprints identical in WebAssembly and native: smoke `c32b17a23431c186`, Cessna circuit
+  `f1c6e0bb0c5958c0` (also forked half-way from a saved state), SR-71 take-off `a40b4c8f3f9ed2b3`, SR-71 cruise
   and unstart `b6878df0c097698e`. The two Cessna prints moved again with the measured McCauley propeller
   (1 December 2026; were `04195886d3ada6b1` and `99cec31649ddb061`): the blade's thrust and drag changed at
   every speed, so the whole circuit moved, not just the stall. The SR-71 prints did not move. The Tape

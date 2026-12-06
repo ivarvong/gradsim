@@ -2,8 +2,8 @@
 //! (angle of attack and sideslip at the hub) loads the descending blade more than the rising one.
 //!
 //! Method: Glauert's blade-element momentum theory with Prandtl's tip loss (McCormick, Aerodynamics, Aeronautics and
-//! Flight Mechanics, 2nd ed., ch. 6). At each of `STATIONS` radii the axial and swirl induction are found by a
-//! fixed number of relaxed iterations of the axisymmetric problem; the forces are then summed at `AZIMUTHS`
+//! Flight Mechanics, 2nd ed., ch. 6). At each of `STATIONS` radii the axial and swirl induction solve the
+//! axisymmetric momentum balance (`Station::induction`, to 1e-12 m/s); the forces are then summed at `AZIMUTHS`
 //! positions per revolution with the hub's in-plane velocity added to each element's tangential speed. That
 //! asymmetry is the P-factor: an explicit, separately testable consequence (`Output::moment` about the hub, and the
 //! in-plane `Output::normal` force).
@@ -88,9 +88,152 @@ fn tip_loss(r: f64, sin_phi: f64) -> f64 {
     (2.0 / PI) * (0.5 * PI - num::asin(e))
 }
 
+/// One blade element: its radius (m), chord (m), chord-line angle (rad) and radial width (m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Station {
+    pub r: f64,
+    pub chord: f64,
+    pub beta: f64,
+    pub dr: f64,
+}
+
+/// The axisymmetric induction at one station, and how its solve went.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Induction {
+    /// Axial induced velocity at the disc, m/s, and the swirl factor a'.
+    pub vi: f64,
+    pub ap: f64,
+    /// How far one more pass of the momentum balance would move them: |vi' - vi| (m/s) and |a'' - a'|. Zero at the
+    /// exact solution of the blade-element momentum equations.
+    pub residual: [f64; 2],
+    /// Passes of the momentum balance.
+    pub evaluations: u32,
+}
+
+impl Station {
+    /// One pass of the blade-element momentum balance: the induction (axial velocity, swirl factor) that the annulus'
+    /// momentum needs for the blade forces that the induction `(vi, ap)` gives. The solution is its fixed point.
+    pub fn momentum(&self, w: f64, axial: f64, density: f64, sound: f64, vi: f64, ap: f64) -> (f64, f64) {
+        let Station { r, chord, beta, dr } = *self;
+        let va = axial + vi;
+        let vt = w * r * (1.0 - ap);
+        let phi = num::atan2(va, vt);
+        let w2 = va * va + vt * vt;
+        let (cl, cd) = section(beta - phi, num::sqrt(w2) / sound);
+        let (sp, cp) = (num::sin(phi), num::cos(phi));
+        let q = 0.5 * density * w2 * chord * dr * BLADES;
+        let dt = q * (cl * cp - cd * sp);
+        let dq = q * (cl * sp + cd * cp) * r;
+        let f = tip_loss(r, sp);
+        let k = 4.0 * PI * r * density * f * dr;
+        let disc = axial * axial + 4.0 * dt / k;
+        let vi_new = 0.5 * (-axial + num::sqrt(disc.max(0.0)));
+        let base = (axial + vi_new).abs().max(0.5);
+        let ap_new = if w.abs() > 1.0 { (dq / (k * r * r * base * w)).clamp(-0.5, 0.5) } else { 0.0 };
+        (vi_new, ap_new)
+    }
+
+    /// The solver this module used before: twelve half-relaxed passes from zero, wherever that leaves the induction.
+    /// Kept as the reference the tests measure `induction` against; nothing flies on it.
+    pub fn induction_relaxed(&self, w: f64, axial: f64, density: f64, sound: f64) -> Induction {
+        let (mut vi, mut ap) = (0.0, 0.0);
+        for _ in 0..12 {
+            let (vi_new, ap_new) = self.momentum(w, axial, density, sound, vi, ap);
+            vi = 0.5 * vi + 0.5 * vi_new;
+            ap = 0.5 * ap + 0.5 * ap_new;
+        }
+        let (a, b) = self.momentum(w, axial, density, sound, vi, ap);
+        Induction { vi, ap, residual: [(a - vi).abs(), (b - ap).abs()], evaluations: 13 }
+    }
+
+    /// The size of a residual of the momentum balance, m/s: the axial part plus the swirl part at the element's
+    /// tangential speed.
+    fn miss(&self, w: f64, f: [f64; 2]) -> f64 {
+        f[0].abs() + (w * self.r).abs() * f[1].abs()
+    }
+
+    /// The induction at which the momentum balance reproduces itself, to `INDUCTION_TOLERANCE`, starting from
+    /// `start` (the station inboard of this one, or zero).
+    ///
+    /// Broyden's method on F(x) = momentum(x) - x for x = (vi, a'): the first step is the plain pass (the inverse
+    /// Jacobian starts at minus the identity), each later step uses the secant information of the steps before it.
+    /// A step that does not reduce the residual is thrown away for one half-relaxed pass (the old iteration's
+    /// step, which contracts wherever the old solver converged) and the secant matrix starts again. It ends at the
+    /// tolerance or after `INDUCTION_PASSES` passes, returning the best iterate seen. The arithmetic is IEEE and
+    /// `num` only, in one fixed order with no state from outside the call, so the passes and their count are the
+    /// same bits on every platform and for every history of the flight.
+    pub fn induction(&self, w: f64, axial: f64, density: f64, sound: f64, start: [f64; 2]) -> Induction {
+        let g = |x: [f64; 2]| {
+            let (vi, ap) = self.momentum(w, axial, density, sound, x[0], x[1]);
+            [vi - x[0], ap - x[1]]
+        };
+        const START: [[f64; 2]; 2] = [[-1.0, 0.0], [0.0, -1.0]];
+        let mut x = start;
+        let mut f = g(x);
+        let mut evaluations = 1;
+        let mut h = START;
+        while evaluations < INDUCTION_PASSES && self.miss(w, f) > INDUCTION_TOLERANCE {
+            let dx = [-(h[0][0] * f[0] + h[0][1] * f[1]), -(h[1][0] * f[0] + h[1][1] * f[1])];
+            let tried = [x[0] + dx[0], x[1] + dx[1]];
+            let f_tried = g(tried);
+            evaluations += 1;
+            if self.miss(w, f_tried) < self.miss(w, f) {
+                // Broyden's update of the inverse: H += (dx - H df) (dx' H) / (dx' H df).
+                let df = [f_tried[0] - f[0], f_tried[1] - f[1]];
+                let hdf = [h[0][0] * df[0] + h[0][1] * df[1], h[1][0] * df[0] + h[1][1] * df[1]];
+                let dxh = [dx[0] * h[0][0] + dx[1] * h[1][0], dx[0] * h[0][1] + dx[1] * h[1][1]];
+                let den = dx[0] * hdf[0] + dx[1] * hdf[1];
+                if den != 0.0 && den.is_finite() {
+                    let u = [(dx[0] - hdf[0]) / den, (dx[1] - hdf[1]) / den];
+                    h = [[h[0][0] + u[0] * dxh[0], h[0][1] + u[0] * dxh[1]], [h[1][0] + u[1] * dxh[0], h[1][1] + u[1] * dxh[1]]];
+                }
+                (x, f) = (tried, f_tried);
+            } else {
+                let relaxed = [x[0] + 0.5 * f[0], x[1] + 0.5 * f[1]];
+                let f_relaxed = g(relaxed);
+                evaluations += 1;
+                h = START;
+                // Keep the better of the two: the half pass may also be a step up where the balance has a corner.
+                if self.miss(w, f_relaxed) < self.miss(w, f) || !(self.miss(w, f).is_finite()) {
+                    (x, f) = (relaxed, f_relaxed);
+                } else {
+                    // Neither step helps (a corner of the stall gate or a clamp): halve toward the pass again, shorter.
+                    let short = [x[0] + 0.125 * f[0], x[1] + 0.125 * f[1]];
+                    let f_short = g(short);
+                    evaluations += 1;
+                    if self.miss(w, f_short) < self.miss(w, f) {
+                        (x, f) = (short, f_short);
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        Induction { vi: x[0], ap: x[1], residual: [f[0].abs(), f[1].abs()], evaluations }
+    }
+}
+
+/// The induction is solved until one more pass of the momentum balance would move it by less than this, m/s (the
+/// axial velocity plus the swirl factor times the element's tangential speed). The twelve relaxed passes this
+/// replaces left up to 0.5 m/s at full power and low speed (`core/tests/solvers.rs` prints both).
+pub const INDUCTION_TOLERANCE: f64 = 1.0e-12;
+/// The most passes one station's solve may take: a bound, so the loop provably ends.
+pub const INDUCTION_PASSES: u32 = 80;
+
 impl Propeller {
     fn chord_at(&self, x: f64) -> f64 {
         self.chord.linear(x) * RADIUS
+    }
+
+    /// The blade element at station `i` of `STATIONS`, root to tip.
+    pub fn station(&self, i: usize) -> Station {
+        let r = (ROOT + (i as f64 + 0.5) * (1.0 - ROOT) / STATIONS as f64) * RADIUS;
+        Station {
+            r,
+            chord: self.chord_at(r / RADIUS),
+            beta: (self.beta_deg.linear(r / RADIUS) + PITCH_BIAS_DEG) * PI / 180.0,
+            dr: (1.0 - ROOT) * RADIUS / STATIONS as f64,
+        }
     }
 
     /// The propeller at speed `w` (rad/s, positive turning clockwise seen from behind: +x body), air density
@@ -100,7 +243,6 @@ impl Propeller {
         if w.abs() < 0.5 && axial.abs() < 0.5 {
             return Output::NONE;
         }
-        let dr = (1.0 - ROOT) * RADIUS / STATIONS as f64;
         let mut thrust = 0.0;
         let mut torque = 0.0;
         let mut normal = V::ZERO;
@@ -110,31 +252,13 @@ impl Propeller {
             let psi = 2.0 * PI * j as f64 / AZIMUTHS as f64;
             (num::sin(psi), num::cos(psi))
         });
+        // Each station's solve starts from its inboard neighbour's solution.
+        let mut inboard = [0.0, 0.0];
         for i in 0..STATIONS {
-            let r = (ROOT + (i as f64 + 0.5) * (1.0 - ROOT) / STATIONS as f64) * RADIUS;
-            let chord = self.chord_at(r / RADIUS);
-            let beta = (self.beta_deg.linear(r / RADIUS) + PITCH_BIAS_DEG) * PI / 180.0;
-            // Axisymmetric induction: axial v and swirl factor a', relaxed fixed-point iterations.
-            let (mut vi, mut ap) = (0.0, 0.0);
-            for _ in 0..12 {
-                let va = axial + vi;
-                let vt = w * r * (1.0 - ap);
-                let phi = num::atan2(va, vt);
-                let w2 = va * va + vt * vt;
-                let (cl, cd) = section(beta - phi, num::sqrt(w2) / sound);
-                let (sp, cp) = (num::sin(phi), num::cos(phi));
-                let q = 0.5 * density * w2 * chord * dr * BLADES;
-                let dt = q * (cl * cp - cd * sp);
-                let dq = q * (cl * sp + cd * cp) * r;
-                let f = tip_loss(r, sp);
-                let k = 4.0 * PI * r * density * f * dr;
-                let disc = axial * axial + 4.0 * dt / k;
-                let vi_new = 0.5 * (-axial + num::sqrt(disc.max(0.0)));
-                let base = (axial + vi_new).abs().max(0.5);
-                let ap_new = if w.abs() > 1.0 { (dq / (k * r * r * base * w)).clamp(-0.5, 0.5) } else { 0.0 };
-                vi = 0.5 * vi + 0.5 * vi_new;
-                ap = 0.5 * ap + 0.5 * ap_new;
-            }
+            let st = self.station(i);
+            let Station { r, chord, beta, dr } = st;
+            let Induction { vi, ap, .. } = st.induction(w, axial, density, sound, inboard);
+            inboard = [vi, ap];
             // The revolution: each azimuth with the hub's in-plane velocity on the element's tangential speed.
             for (s, c) in around {
                 let radial: V<Body> = v(0.0, c, s);
