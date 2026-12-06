@@ -17,13 +17,13 @@
 
 /**
  * The low layer's kinds. `shape` is the density's u_kind (layers/clouds.js DENSITY_GLSL): how stratiform (0 a cumulus
- * whose tops rise with the column, 1 a slab), the edge's sharpness, the erosion's strength, the mean density in cloud;
+ * whose tops rise with the column, 1 a slab), the edge's slope (density per unit of carved noise), the erosion's strength, the mean density in cloud;
  * `extinction` per metre at full density. CHOSEN inside the ranges above, by eye against photographs of each genus.
  */
 export const KINDS = {
-  cu: { name: "cumulus", shape: [0, 3.2, 0.5, 0.6], extinction: 0.1 },
-  sc: { name: "stratocumulus", shape: [0.55, 2.0, 0.55, 0.4], extinction: 0.045 },
-  st: { name: "stratus", shape: [1, 1.2, 0.35, 0.5], extinction: 0.03 },
+  cu: { name: "cumulus", shape: [0, 2.2, 0.5, 0.6], extinction: 0.1 },
+  sc: { name: "stratocumulus", shape: [0.55, 1.3, 0.55, 0.4], extinction: 0.045 },
+  st: { name: "stratus", shape: [1, 1.0, 0.35, 0.5], extinction: 0.03 },
 };
 
 /** Optical depth of the sheets where they are thickest (vertical). CHOSEN inside the sources' ranges. */

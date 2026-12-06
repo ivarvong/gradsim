@@ -519,7 +519,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
           L.exposure *= exposureFor(shaded) / exposureFor(L.horizontal); L.horizontal = shaded; L.cloudBeam = beam;
         }
       }
-      const meter = lightModel.viewMeter(L, meterDirs.map(toLocal3), eyeMsl);
+      const meter = lightModel.viewMeter(L, meterDirs.map(toLocal3), eyeMsl, clouds_.on && eyeMsl > clouds.top ? clouds : null);
       L.incidentExposure = L.exposure; L.exposure = meter.exposure; L.viewLogAverage = meter.logAverage;
       L.sunDir = toScene3(L.sunDir); L.moonDir = toScene3(L.moonDir);
       const now = performance.now();
