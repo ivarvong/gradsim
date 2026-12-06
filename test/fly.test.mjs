@@ -175,8 +175,8 @@ test("nothing of the HUD is over the middle of the view: desktop, a phone uprigh
     const views = [[layoutPanel(s), null], [layoutPanel({ ...s, instruments: false }), null], [layoutPanel({ ...s, sill }), sill], [layoutPanel({ ...s, sill, panel3d: s.width > s.height }), sill]];
     for (const [l, cut] of views) for (const hands of ["touch", "keys"]) {
       const keep = keepOut(s.width, s.height, cut), rects = hudRects(l, s.width, s.height, hands);
-      assert.ok(Object.keys(rects).length >= 6);
-      assert.equal("lever" in rects && "brake" in rects && "flaps" in rects, hands === "touch", "a finger's controls are on the screen for a finger only");
+      assert.ok(Object.keys(rects).length >= 5);
+      for (const id of ["lever", "brake", "flaps", "trim", "trimScale"]) assert.equal(id in rects, hands === "touch", `${id}: a finger's controls are on the screen for a finger only`);
       for (const [id, r] of Object.entries(rects)) assert.ok(!overlaps(r, keep), `${name}, ${l.kind}: ${id} is over the middle of the view ${JSON.stringify(r)}`);
       // The annunciation (and the stall warning in its place): on the mode row, with and without mode pills before it.
       for (const pills of [null, l.fma.x + 150, l.fma.x + 240]) {

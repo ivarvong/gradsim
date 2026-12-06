@@ -32,10 +32,12 @@ GEOMETRY = """() => {
   const visible = (el) => el.offsetParent !== null || getComputedStyle(el).position === "fixed" && getComputedStyle(el.parentElement).display !== "none";
   // The controls (README, "The interface"): Menu and AP, Systems and Pause at the top; the brake and the four flap detents
   // under the left thumb; the trim rocker's two halves under the right (the throttle lever is the layout's).
+  // The brake, the flaps, the trim rocker and the lever are a finger's: with a keyboard or a controller (sim.hands()
+  // "keys") the page hides them, so only the four at the top are found here.
   const buttons = [...document.querySelectorAll("#quick button, #topright button, #thumbs button, #trims button")].filter((b) => !b.hidden && b.offsetParent !== null).map(r);
   const cockpit = [...document.querySelectorAll("#cockpit button")].filter((b) => getComputedStyle(b.parentElement).display !== "none").map(r);
   const l = sim.layout();
-  return { buttons, cockpit, layout: l, inst: { w: document.getElementById("inst").width, h: document.getElementById("inst").height },
+  return { buttons, cockpit, layout: l, hands: sim.hands(), inst: { w: document.getElementById("inst").width, h: document.getElementById("inst").height },
            viewport: { w: innerWidth, h: innerHeight }, scroll: [scrollX, scrollY], zoom: visualViewport ? visualViewport.scale : 1 };
 }"""
 
@@ -64,7 +66,10 @@ def check_geometry(name, g, portrait):
         assert not items, (name, "the 3D panel is the instrument; the overlay stays clear of it", items)
     else:
         assert items, f"{name}: no instruments (the flight display or the dials)"
-    assert len(g["buttons"]) == 11, (name, g["buttons"])
+    # Whose hands (fly.js handsAfter; before any input a coarse pointer is a finger): a finger has all eleven buttons and
+    # the lever; the keys have the four at the top and nothing over the panel. Was 11 everywhere.
+    touch = g["hands"] == "touch"
+    assert len(g["buttons"]) == (11 if touch else 4), (name, g["hands"], g["buttons"])
     for b in g["buttons"]:
         assert b["w"] >= 44 and b["h"] >= 44, f"{name}: button {b['id']} is {b['w']:.0f} x {b['h']:.0f}, under 44 pt"
         assert 0 <= b["x"] and b["x"] + b["w"] <= g["viewport"]["w"] and 0 <= b["y"] and b["y"] + b["h"] <= g["viewport"]["h"], (name, b)
@@ -72,7 +77,8 @@ def check_geometry(name, g, portrait):
     assert len(g["cockpit"]) == 0, (name, g["cockpit"])
     for b in g["cockpit"]:
         assert b["w"] >= 44 and b["h"] >= 44, f"{name}: button {b['id']} is {b['w']:.0f} x {b['h']:.0f}, under 44 pt"
-    controls = g["buttons"] + g["cockpit"] + [dict(l["lever"], id="lever")]
+    # The lever is drawn (and takes a touch) only for a finger: with the keys it is not a control on the screen.
+    controls = g["buttons"] + g["cockpit"] + ([dict(l["lever"], id="lever")] if touch else [])
     for i, a in enumerate(controls):
         for c in controls[i + 1:]:
             assert not overlaps(a, c), f"{name}: {a['id']} overlaps {c['id']}"
@@ -193,8 +199,13 @@ async def main():
             page.on("pageerror", lambda e: errors.append(str(e)))
             await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight")
             await page.wait_for_function("window.sim !== undefined", timeout=60000)
-            await page.evaluate("sim.scene(false); sim.start('final')")
-            await page.wait_for_function("sim.core.get('tick') > 240", timeout=60000)
+            # A phone's pointer is coarse (has_touch, is_mobile): a finger's controls. The desktop has the keys.
+            hands = await page.evaluate("sim.hands()")
+            assert hands == ("touch" if mobile else "keys"), (name, hands)
+            # A start on final opens after its settle (spawn-trim.js: tick 1440, not 0), so two seconds of flight are
+            # counted from the tick it starts at. Was `tick > 240`.
+            t0 = await page.evaluate("sim.scene(false); sim.start('final'); sim.core.get('tick')")
+            await page.wait_for_function(f"sim.core.get('tick') > {t0 + 240}", timeout=60000)
             await page.evaluate("sim.pause(true)")
             await page.wait_for_timeout(200)
             s = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))

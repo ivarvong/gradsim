@@ -991,7 +991,7 @@ function relayout() {
   if (hands === "touch") Object.assign(layout, touchControls(layout, W, H));
   hudClear = true;
   panel.setLayout(layout, Math.min(3, devicePixelRatio || 1));
-  place($("quick"), layout.quick); place($("topright"), layout.topright); place($("thumbs"), hands === "touch" ? layout.thumbs : null); place($("trims"), layout.trim);
+  place($("quick"), layout.quick); place($("topright"), layout.topright); place($("thumbs"), hands === "touch" ? layout.thumbs : null); place($("trims"), hands === "touch" ? layout.trim : null);
   place($("cockpit"), null);
   $("flaps").classList.toggle("grid", !!layout.flaps.grid);
   // The brake's own size, and the flap selector across (thumb row) or down (beside the 3D panel).
@@ -1066,7 +1066,8 @@ function hud(s) {
   sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn);
 
   if (hands === "touch") { const r = drawLever(ctx, leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
-  if (layout.trim) { const r = drawTrimScale(ctx, layout.trim, input.trim); mark(r.x, r.y, r.w, r.h, 1); }
+  // The trim rocker and its scale are a finger's too: with the keys the trim's mark is on the control indicator.
+  if (layout.trim && hands === "touch") { const r = drawTrimScale(ctx, layout.trim, input.trim); mark(r.x, r.y, r.w, r.h, 1); }
   // The controls as flown, whatever the device (fly.js drawControls): the yoke's dot, the rudder's bar (cyan while the
   // auto-rudder has the pedals), the trim's mark, and in words what is not a position: the brakes and the auto-rudder.
   {

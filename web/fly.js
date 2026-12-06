@@ -282,7 +282,7 @@ export function hudItems(layout, W, H) {
 
 /**
  * What the pilot flies with decides whether the screen carries controls for a finger: "touch" (the brake button, the
- * flap selector and the throttle lever are shown) or "keys" (a keyboard or a controller has them: they are hidden,
+ * flap selector, the throttle lever and the trim rocker are shown) or "keys" (a keyboard or a controller has them: they are hidden,
  * and their state is told by the indicator, a caption and a passing annunciation). Before any input, the device's
  * pointer decides: a coarse one is a finger.
  */
@@ -335,11 +335,13 @@ export function hudRects(layout, W, H, hands = "touch") {
   // The caption's lines (16 pt each): the height and the clock (two lines upright), the engine speed where the strip
   // gave way to it, and the throttle's percent when no lever is drawn.
   const cleared = hudItems(layout, W, H), lines = (H > W ? 2 : 1) + (cleared.rpmCaption ? 1 : 0) + (hands === "keys" ? 1 : 0);
-  const out = { ...cleared.items, quick: layout.quick, topright: layout.topright, trim: layout.trim,
-    trimScale: { x: layout.trim.x - 18, y: layout.trim.y, w: 14, h: layout.trim.h }, indicator: indicatorBox(indicatorRect(layout, W, H, hands)),
+  const out = { ...cleared.items, quick: layout.quick, topright: layout.topright, indicator: indicatorBox(indicatorRect(layout, W, H, hands)),
     modeRow: { x: layout.fma.x, y: layout.fma.y - 1, w: layout.topright.x + layout.topright.w - layout.fma.x, h: 26 },
     caption: { x: layout.status.x - 2, y: layout.status.y - 8, w: H > W ? 100 : 180, h: 16 * lines } };
-  if (hands === "touch") { const t = touchControls(layout, W, H); out.brake = t.brake; out.flaps = t.flaps; out.lever = layout.lever; }
+  if (hands === "touch") {
+    const t = touchControls(layout, W, H);
+    Object.assign(out, { brake: t.brake, flaps: t.flaps, lever: layout.lever, trim: layout.trim, trimScale: { x: layout.trim.x - 18, y: layout.trim.y, w: 14, h: layout.trim.h } });
+  }
   return out;
 }
 
