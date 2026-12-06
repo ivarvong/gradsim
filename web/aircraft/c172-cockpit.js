@@ -170,13 +170,14 @@ vec3 lampE(vec3 p, vec3 nb) {
  * to 1 for a surface as bright as the world outside (pre-exposed luminance 0.5: a sunlit white), and the Sun's
  * direct light (Lsun) is never raised, so a patch of sunlight in the cabin is as bright as the same surface outside
  * and no brighter. The cabin's own illuminant (the
- * light through its windows, fill) is taken 70 % of the way to white (von Kries with D = 0.7, the incomplete
- * adaptation of CIECAM02 for a dim surround), by the same weight.
+ * light through its windows and from its lamps, fill) is taken half way to white (von Kries with D = 0.5: CIECAM02's
+ * incomplete adaptation runs from 0.6 in the dark to 1; less is CHOSEN here so a tungsten flood still reads warm and a
+ * magenta dusk does not turn the lamp-lit panel green), by the same weight.
  */
 vec3 adapt(vec3 L, vec3 Lsun, vec3 fill) {
   const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
   float Y = dot(L + Lsun, LUMA), fy = dot(fill, LUMA), G = u_light.w;
-  vec3 wb = fy > 1e-9 ? mix(vec3(1.0), clamp(vec3(fy) / max(fill, vec3(fy * 0.25)), 0.25, 4.0), 0.7) : vec3(1.0);
+  vec3 wb = fy > 1e-9 ? mix(vec3(1.0), clamp(vec3(fy) / max(fill, vec3(fy * 0.25)), 0.25, 4.0), 0.5) : vec3(1.0);
   wb /= max(dot(wb, LUMA), 1e-6);
   // The shade's light is raised; the Sun's own is what the frame is exposed for and is left as it is.
   float w = 1.0 / (1.0 + (G - 1.0) * Y / 0.5);
@@ -364,9 +365,14 @@ export function createC172Cockpit(gl) {
       // under 5 lux, off above 50 (CHOSEN; about the illuminances of deep twilight and of sunset on a shaded panel).
       const ambient = 0.10 * (skyLux + 0.3 * sunLux * sunUp);
       const auto = Math.max(0, Math.min(1, (Math.log10(50) - Math.log10(Math.max(ambient, 1e-6))) / (Math.log10(50) - Math.log10(5))));
-      const dim = veh.lights ?? auto;
+      // And no further than the eye wants: adapted to the night outside (the frame's exposure), the faces' white marks
+      // (reflectance 0.8) are set to a light grey (pre-exposed luminance 0.3, CHOSEN), not to a glare that would cost
+      // the view outside. In deep night that is a small fraction of the lamps' full output, as a real dimmer is set.
+      const fullLux = LAMPS.floodCd * LAMPS.flood.length / (0.25 * 0.25) * 0.5;    // on the faces, a quarter of a metre below
+      const comfort = Math.min(1, 0.3 * Math.PI / 0.8 / Math.max(exposure, 1e-12) / fullLux);
+      const dim = veh.lights ?? auto * comfort;
       const flood = LAMPS.floodCd * dim, dome = LAMPS.domeCd * (veh.dome ?? 0);
-      const lampLux = flood * LAMPS.flood.length / (0.25 * 0.25) * 0.5;       // on the faces, a quarter of a metre below
+      const lampLux = fullLux * dim;
       const gain = adaptation(skyLux, sunLux * sunUp, lampLux, exposure);
       stats.lights = dim; stats.gain = gain;
       // The Sun's flux entering through the glazing, spread over the cabin's surfaces after one reflection.

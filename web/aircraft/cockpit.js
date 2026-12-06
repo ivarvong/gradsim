@@ -685,11 +685,14 @@ export function createCockpit(gl, def) {
       if (readings) {
         const changed = atlas.draw(readings, palette);
         if (changed.length) {
+          if (stats.uploads === 0) while (gl.getError()) { /* errors raised before this upload are not its own */ }
           gl.bindTexture(gl.TEXTURE_2D, tex);
           gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
           for (const it of changed) gl.texSubImage2D(gl.TEXTURE_2D, 0, it.x, it.y, gl.RGBA, gl.UNSIGNED_BYTE, it.canvas);
           gl.generateMipmap(gl.TEXTURE_2D);
-          const err = gl.getError(); if (err) console.warn("cockpit atlas upload: GL error " + err);
+          // getError is a synchronous round trip to the GPU process and reports the oldest error of the whole context,
+          // whoever raised it: asked once, after the first upload, with the context's earlier errors drained before it.
+          if (stats.uploads === 0) { const err = gl.getError(); if (err) console.warn("cockpit atlas upload: GL error " + err); }
           stats.uploads++; stats.uploadedCells += changed.length;
         }
       }
