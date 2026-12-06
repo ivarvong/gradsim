@@ -239,7 +239,7 @@ fn a_product_of_inertia_couples_roll_and_yaw_and_conserves_angular_momentum() {
         }
     }
     let (ix, iy, iz, ixz) = (3.0e5, 1.3e6, 1.6e6, 2.6e4);
-    let h_body = |o: V<Body>| v::<Body>(ix * o.x - ixz * o.z, iy * o.y, iz * o.z - ixz * o.x);
+    let h_body = |o: V<Body>| v::<Body, f64>(ix * o.x - ixz * o.z, iy * o.y, iz * o.z - ixz * o.x);
     let energy = |o: V<Body>| 0.5 * o.dot(h_body(o));
     let mut b = RigidBody { tick: Tick(0), motion: in_orbit(RADIUS).motion, stores: [], mass: Tumbler.mass(&[]) };
     b.motion.omega = v(0.3, 0.02, 0.0);

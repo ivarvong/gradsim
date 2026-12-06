@@ -1,28 +1,28 @@
 //! The world as the core sees it. Every query takes the time and an inertial position,
 //! so a rotating planet, weather that changes, or a second gravitating body need no new seams.
 use crate::frames::{Inertial, Ned, Rot, V};
-use crate::num::Angle;
+use crate::num::{Angle, Scalar};
 use crate::time::Time;
 
 /// Exhaustive: code that reads the air must also say what happens with no air.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Atmosphere {
+pub enum Atmosphere<T = f64> {
     Vacuum,
     /// `velocity` is the motion of the air mass itself, including co-rotation with the planet.
     Gas {
-        density: f64,
-        speed_of_sound: f64,
-        velocity: V<Inertial>,
+        density: T,
+        speed_of_sound: T,
+        velocity: V<Inertial, T>,
     },
 }
 
 /// What is under a point. `depth > 0` means the point is below the surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SurfaceProbe {
-    pub depth: f64,
-    pub normal: V<Inertial>,
+pub struct SurfaceProbe<T = f64> {
+    pub depth: T,
+    pub normal: V<Inertial, T>,
     /// Velocity of the ground at that point.
-    pub velocity: V<Inertial>,
+    pub velocity: V<Inertial, T>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,31 +66,35 @@ impl Geodetic {
 
 /// Where an inertial position is, in the planet's own terms.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Local {
+pub struct Local<T = f64> {
+    /// The latitude and longitude as plain numbers: a label of the place, without derivatives. Everything a force
+    /// model computes with (`altitude`, `ned`, the frame's motion) is in the scalar.
     pub at: Geodetic,
     /// Height above the reference ellipsoid, metres.
-    pub altitude: f64,
+    pub altitude: T,
     /// Height of the geoid above the ellipsoid here; altitude above mean sea level is `altitude - geoid`.
-    pub geoid: f64,
-    pub ned: Rot<Ned, Inertial>,
+    pub geoid: T,
+    pub ned: Rot<Ned, Inertial, T>,
     /// Velocity of the planet-fixed frame at this point; subtract it to get ground-relative velocity.
-    pub frame_velocity: V<Inertial>,
+    pub frame_velocity: V<Inertial, T>,
     /// Angular velocity of the planet-fixed frame.
-    pub frame_spin: V<Inertial>,
+    pub frame_spin: V<Inertial, T>,
 }
 
-pub trait Env {
+/// The world, answering in the scalar `T` it is asked in: `f64` for the simulator, a number carrying derivatives
+/// for its gradients. `impl Env for X` is the `f64` world, as it always was.
+pub trait Env<T: Scalar = f64> {
     /// Gravitational acceleration, m/s^2.
-    fn gravity(&self, t: Time, pos: V<Inertial>) -> V<Inertial>;
-    fn atmosphere(&self, t: Time, pos: V<Inertial>) -> Atmosphere;
-    fn surface(&self, t: Time, pos: V<Inertial>) -> SurfaceProbe;
-    fn locate(&self, t: Time, pos: V<Inertial>) -> Local;
+    fn gravity(&self, t: Time, pos: V<Inertial, T>) -> V<Inertial, T>;
+    fn atmosphere(&self, t: Time, pos: V<Inertial, T>) -> Atmosphere<T>;
+    fn surface(&self, t: Time, pos: V<Inertial, T>) -> SurfaceProbe<T>;
+    fn locate(&self, t: Time, pos: V<Inertial, T>) -> Local<T>;
     /// Inverse of `locate`.
-    fn place(&self, t: Time, at: Geodetic, altitude: f64) -> V<Inertial>;
+    fn place(&self, t: Time, at: Geodetic, altitude: T) -> V<Inertial, T>;
     /// Wind: velocity of the air relative to the planet-fixed frame at this point and time. An
     /// environment with weather overrides it and includes it in `Atmosphere::Gas::velocity`;
     /// the default is still air.
-    fn wind(&self, _t: Time, _pos: V<Inertial>) -> V<Inertial> {
+    fn wind(&self, _t: Time, _pos: V<Inertial, T>) -> V<Inertial, T> {
         V::ZERO
     }
 }
