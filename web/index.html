@@ -301,7 +301,7 @@
   <div id="layers" role="group" aria-label="Scene layers"></div>
   <h2>About</h2>
   <p id="about">Terrain: USGS 3DEP. Aerial photographs: USDA NAIP. Airport: FAA NASR. Land cover: MRLC NLCD. Roads: US Census TIGER/Line. Sky: JPL DE440 ephemeris. Continental ground: NOAA ETOPO 2022; Blue Marble imagery by NASA Earth Observatory; Black Marble and MODIS through NASA GIBS. Buildings: FEMA/ORNL USA Structures. Not affiliated with Textron Aviation (Cessna), Lockheed Martin, Lycoming or NASA. Clouds, night lights and fine ground detail are illustrative. The aircraft's registration (N0172) cannot belong to a real aircraft.</p>
-  <div id="keys">Arrows: stick to the stop (down = pull) &middot; W/S: throttle &middot; A/D: rudder &middot; B: brake &middot; [ ]: trim &middot; Space: pause &middot; M: menu &middot; I: instruments &middot; &minus;/=: altimeter &middot; R: reset &middot; P: replay &middot; L: log &middot; T: time +1h &middot; Q: autopilot &middot; C: view (cockpit, chase, tower, eye) &middot; F: runway or final &middot; 1-9, 0: layers &middot; Cessna: G/Y flaps down/up &middot; H carb heat &middot; Z/X mixture richer/leaner &middot; N magnetos &middot; hold E start &middot; U fuel selector &middot; K set the directional gyro to the compass &middot; , and . left and right toe brake</div>
+  <div id="keys">Arrows: stick to the stop (down = pull) &middot; W/S: throttle &middot; A/D: rudder &middot; B: brake &middot; [ ]: trim &middot; Space: pause &middot; M: menu &middot; I: instruments &middot; &minus;/=: altimeter &middot; R: reset &middot; P: replay &middot; L: log &middot; O: copy a link to this instant &middot; T: time +1h &middot; Q: autopilot &middot; C: view (cockpit, chase, tower, eye) &middot; F: runway or final &middot; 1-9, 0: layers &middot; Cessna: G/Y flaps down/up &middot; H carb heat &middot; Z/X mixture richer/leaner &middot; N magnetos &middot; hold E start &middot; U fuel selector &middot; K set the directional gyro to the compass &middot; , and . left and right toe brake</div>
 </div>
 <div id="msg"></div>
 <div id="logbox">
@@ -322,7 +322,7 @@ try {
     fetch("world/world.json").then((r) => r.json()),
   ]);
   const catalog = catalogFromWorld(regions, world.ephemeris);
-  const parsed = parseScene(location.search, catalog);
+  const parsed = parseScene(location.search, catalog, location.hash);
   const boot = document.getElementById("boot");
   const scene = parsed.ok ? parsed.scene : null;
   if (!parsed.ok) {
@@ -347,7 +347,7 @@ try {
   } else {
     document.documentElement.dataset.theme = "dark";
     const { bootFlight } = await import("./flight-page.js");
-    await bootFlight(scene);
+    await bootFlight(scene, catalog);
   }
 } catch (err) {
   console.error(err);

@@ -104,3 +104,50 @@ test("a streamable client gets one SSE message", async () => {
   assert.match(res.text, /^event: message\ndata: /);
   assert.equal(res.body.result.tools.length, 4);
 });
+
+test("describe_url reads the flight state a link carries, without flying it; build_url carries one or refuses it", async () => {
+  const { encodeState } = await import("../web/state-url.js");
+  const { loadCore, buildId } = await import("../web/sim-host.js");
+  const wasm = readFileSync(new URL("../web/sim.wasm", import.meta.url));
+  const core = await loadCore(wasm);
+  core.setTerrainLevel(120);
+  core.setScenario("day 993 25");
+  core.init({ lat: 41.067, lon: -73.7076, heading: 160, spawn: { kind: "airborne", height: 300, speed: 40 } });
+  core.step(600, [0, 0, 0, 50, 700, 0]);
+  const text = encodeState(core.saveState(), { paused: true, lightMs: Date.parse("2026-11-25T17:00:00Z"), view: { mode: "chase", yaw: 0, pitch: 0, distance: 16, height: 3.5 } });
+  const url = `https://gradsim.com/?mode=flight&scenario=hot&t=2026-11-25T17:00:00Z&v=1#s=${text}`;
+  const read = JSON.parse((await call("describe_url", { url })).body.result.content[0].text);
+  assert.equal(read.ok, true);
+  assert.equal(read.url, url.slice("https://gradsim.com/".length), "the canonical URL keeps the state");
+  assert.deepEqual(
+    { ok: read.scene.state.ok, vehicle: read.scene.state.vehicle, tick: read.scene.state.tick, seconds: read.scene.state.seconds, build: read.scene.state.build, paused: read.scene.state.paused, view: read.scene.state.view, light: read.scene.state.light },
+    { ok: true, vehicle: "c172", tick: 600, seconds: 5, build: buildId(wasm), paused: true, view: "chase", light: "2026-11-25T17:00:00.000Z" });
+  assert.match(read.scene.state.terrain, /^[0-9a-f]{16}$/);
+  assert.match(read.description, /tick 600/);
+  assert.match(read.description, /on that build and terrain only/);
+  // A bare query with a fragment reads the same.
+  const bare = JSON.parse((await call("describe_url", { url: `?mode=flight&scenario=hot#s=${text}` })).body.result.content[0].text);
+  assert.equal(bare.scene.state.tick, 600);
+  // A cut state does not fail the scene: it is described, and it is not written back.
+  const cut = JSON.parse((await call("describe_url", { url: url.slice(0, -40) })).body.result.content[0].text);
+  assert.equal(cut.ok, true);
+  assert.equal(cut.scene.state.ok, false);
+  assert.equal(cut.scene.state.error.code, "bad-state");
+  assert.match(cut.description, /cannot be used/);
+  assert.equal(cut.url.includes("#"), false);
+  // build_url carries a state that fits the scene, and refuses one that does not.
+  const built = JSON.parse((await call("build_url", { kind: "flight", scenario: "hot", time: "2026-11-25T17:00:00Z", state: text })).body.result.content[0].text);
+  assert.equal(built.url, read.url);
+  const wrong = await call("build_url", { kind: "flight", vehicle: "sr71", state: text });
+  assert.equal(wrong.body.result.isError, true);
+  assert.equal(JSON.parse(wrong.body.result.content[0].text).error.code, "state-vehicle");
+  const calm = await call("build_url", { kind: "flight", state: text });
+  assert.equal(JSON.parse(calm.body.result.content[0].text).error.code, "state-scenario");
+  // The rest of the start: scenario, wet, layers, a held sky.
+  const whole = JSON.parse((await call("build_url", { kind: "flight", place: "kbab", scenario: "gusty", wet: 0.5, hide: ["clouds"] })).body.result.content[0].text);
+  assert.equal(whole.url, "?mode=flight&place=kbab&scenario=gusty&wet=0.5&hide=clouds&v=1");
+  const held = JSON.parse((await call("build_url", { kind: "observe", place: "nyc", time: "2026-11-24T21:10:04Z", paused: true })).body.result.content[0].text);
+  assert.match(held.url, /&t=2026-11-24T21:10:04Z&paused=1&v=1$/);
+  const places = JSON.parse((await call("list_places", {})).body.result.content[0].text);
+  assert.deepEqual(places.coverage.scenarios.map((sc) => sc.id), ["calm", "xwind", "gusty", "hot", "efato"]);
+});
