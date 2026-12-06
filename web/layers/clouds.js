@@ -189,18 +189,27 @@ void main() {
       vec3 Eground = (sunP * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0) + skyP) * skyE.w + ${CITY_UP};
       vec3 Elight = u_lightE * transmittanceTo(u_trans, rp, dot(u_lightDir, Cp) / lp) * eclipseShown(eOpen);
       if (eclGeom.w > 0.5) Elight *= eclipseBeam(eOpen);
-      // Three octaves of multiple scattering [H16], the first with the powder term.
-      vec3 S = vec3(0.0);
-      float a = 1.0, b = 1.0, cc = 1.0;
-      for (int k = 0; k < 3; k++) {
-        float beer = exp(-tauL * a);
-        float pw = k == 0 ? mix(1.0, 1.0 - exp(-2.0 * sigma * 80.0), 0.5) : 1.0;
-        // Octave k: anisotropy reduced by blending the phase towards isotropic by cc. At a low Sun the first octave's
-        // forward lobe is lifted (CHOSEN, still times the beer term) so a cloud's sunward edge carries the beam.
-        float lining = k == 0 ? 1.0 + 0.85 * smoothstep(0.45, 0.92, c) * smoothstep(0.22, -0.02, sunDir.y) : 1.0;
-        S += b * Elight * (dualLobe(c) * cc + (1.0 - cc) / (4.0 * M_PI)) * beer * pw * lining;
-        a *= 0.5; b *= 0.5; cc *= 0.5;
-      }
+      // Single scattering exactly (the beam, the phase function, the powder term), and everything scattered more than
+      // once as the diffuse field of a conservatively scattering layer in the Eddington approximation (Shettle and
+      // Weinman 1970; similarity-scaled depths tau' = (1 - g) tau, g = 0.85). In a layer of depth T' that passes the
+      // fraction t = (2/3 + mu0) / (4/3 + T') of a beam of irradiance E at cosine mu0, the mean radiance at a point
+      // with depth b' of cloud beyond it is (mu0 E / pi) t (1/2 + 3/4 b'): 1/2 + 3/4 mu0 of the beam's flux at the lit
+      // face of a deep cloud (its albedo), t / 2 at its far face (its grey base). The column's t is the clouds' shadow
+      // map's own value on the Sun's ray through the sample (shading.js cloudColumn); the depth already passed is the
+      // light march's. Thin columns scatter once: the term fades in over tau' of a quarter (CHOSEN).
+      // The three octaves this replaces [H16] gave a lit face about a third of this: from above, clouds as dark as
+      // the ground under them. A tower's side faces a low Sun as its top a high one: mu0 no lower than 0.35 (CHOSEN).
+      float mu0 = max(u_lightDir.y, 0.35);
+      float tCol = clamp(cloudColumn(p, u_lightDir), 0.02, 1.0);
+      // The map holds the column's transmission for the Sun's true cosine: inverted with it to the column's depth along
+      // the ray, then measured along the lit face's normal (mu0), as the depth already passed is.
+      float muR = max(u_lightDir.y, 0.05);
+      float tauAll = max((2.0 / 3.0 + muR) / tCol - 4.0 / 3.0, 0.0) / muR * mu0, tauPast = 0.15 * tauL * mu0;
+      float diffuse = min((2.0 / 3.0 + mu0) / (4.0 / 3.0 + tauAll), 1.0) * (0.5 + 0.75 * max(tauAll - tauPast, 0.0)) * (1.0 - exp(-4.0 * tauAll));
+      float pw = mix(1.0, 1.0 - exp(-2.0 * sigma * 80.0), 0.5);
+      // At a low Sun the forward lobe is lifted (CHOSEN, still times the beer term) so a cloud's sunward edge carries the beam.
+      float lining = 1.0 + 0.85 * smoothstep(0.45, 0.92, c) * smoothstep(0.22, -0.02, sunDir.y);
+      vec3 S = Elight * (dualLobe(c) * exp(-tauL) * pw * lining + mu0 / M_PI * diffuse);
       vec3 amb = skyP / M_PI * mix(0.45, 1.0, hf) + Eground / M_PI * (1.0 - hf) * 0.35;
       vec3 Lsc = S + amb;
       float absorb = 1.0 - exp(-sigma * dt);
