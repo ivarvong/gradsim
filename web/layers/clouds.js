@@ -99,7 +99,7 @@ const DENSITY_GLSL = `
 uniform highp sampler3D u_shape; uniform highp sampler3D u_fine;
 uniform vec4 u_kind;
 float g_cov, g_x, g_top;                                     // the last density()'s column: coverage, height in it, its top
-float g_probe = 0.0;
+float g_probe = 0.0, g_ramp = 1.0;
 // fp: the sample's footprint (m): a march pixel's width at its distance, or the step's length. Every noise read takes
 // its mip level from it (textureLod), and each octave fades to its mean once its voxels are smaller than the footprint.
 // q: 0 the shape alone (the erosion's mean effect), 1 with the fine volume's erosion, 2 with its second octave too.
@@ -118,7 +118,7 @@ float density(vec3 p, int q, float fp) {
   if (cov < 0.01) return 0.0;
   float st = u_kind.x;
   // The column: a cumulus rises higher where its plan is thicker; a stratiform layer fills its slab.
-  float top = mix(0.25 + 0.75 * cov * cov, 1.0, st), x = hf / top;
+  float top = mix(0.2 + 0.8 * cov * (2.0 - cov) * (0.45 + 0.55 * sn.g), 1.0, st), x = hf / top;      // a dome over a patch of the plan (a parabola: steep sides, a round top, not a tent), its height uneven by the shape noise (turrets)
   g_cov = cov; g_x = x; g_top = top;
   if (x >= 1.0) return 0.0;
   // Its envelope: a flat base at the condensation level, widest a little above it, narrowing into a dome.
@@ -149,8 +149,15 @@ float density(vec3 p, int q, float fp) {
     e = mix(0.5, e, we);
   }
   d = clamp(remap(d, er * e, 1.0, 0.0, 1.0), 0.0, 1.0);
-  // Liquid water rises with height above the base (adiabatic): tops dense and sharp-edged, bases thin.
-  return clamp(d * u_kind.y, 0.0, 1.0) * mix(mix(0.45, 1.0, clamp(x * 1.6, 0.0, 1.0)), 0.8, st);
+  // Liquid water rises with height above the base (adiabatic): tops dense, bases thin. A rising turret's edge is a
+  // few metres wide (the carved noise crossing zero there would give a ramp of a hundred): the density saturates
+  // quickly above the base (u_kind.y per unit of noise, four times that in a cumulus's upper half), slowly at the
+  // evaporating base and in a stratiform layer, whose edges stay soft.
+  // No edge is drawn narrower than what samples it (g_ramp: the march's step or pixel, m; the carved field changes
+  // by one over about 150 m): narrower, a sample is in the cloud or out of it by its offset alone, and the outline is
+  // noise that the history only half averages.
+  float sharp = min(u_kind.y * mix(1.0, 2.5, smoothstep(0.12, 0.55, x) * (1.0 - st)), max(150.0 / g_ramp, 1.0));
+  return clamp(d * sharp, 0.0, 1.0) * mix(mix(0.45, 1.0, clamp(x * 1.6, 0.0, 1.0)), 0.8, st);
 }
 `;
 
@@ -230,8 +237,11 @@ void main() {
     float mu0 = max(u_lightDir.y, 0.35);
     for (int i = 0; i < 160; i++) {
       if (float(i) >= u_steps || T < 0.01 || t >= t1) break;
-      float sC = clamp(t * 0.05, 60.0, 4000.0), sF = min(max(t * u_march.x, u_march.y), sC);
-      vec3 p = eyeT.xyz + dir * t;
+      float sC = clamp(t * 0.05, 60.0, 4000.0), sF = min(max(t * u_march.x, u_march.y) * (3.0 - 2.0 * T), sC);   // longer steps behind cloud: what is seen through 90 % cover needs a third of the care
+      // A fine step's sample is placed in its interval by the pixel's and the frame's offset (a fine march that begins
+      // at the layer's edge or where the last one ended would otherwise sample every frame on the same shells around
+      // the eye: terraces across a cloud's face and teeth along its outline that no number of frames averages away).
+      vec3 p = eyeT.xyz + dir * (fine ? min(t + jit * sF, t1) : t);
       float fp = max(t * u_pixel, 1.0);
       if (!fine) {
         g_probe = 0.25;
@@ -240,6 +250,7 @@ void main() {
         if (found > 0.0) { fine = true; gap = 0.0; t = max(t - sC, tDone); continue; }
         t += sC; continue;
       }
+      g_ramp = max(fp, sF);
       float d = density(p, fp < 6.0 ? 2 : 1, max(fp, 0.35 * sF));
       float dt = min(sF, t1 - t);
       t += sF;
@@ -292,7 +303,13 @@ void main() {
       float absorb = 1.0 - exp(-sigma * dt);
       // The air between the eye and the sample (aerial perspective), looked up again when the distance has grown by a fifth.
       float tm = t - sF + 0.5 * dt;
-      if (tm > airT * 1.2) { air = aerial(eyeT.xyz + dir * min(tm, atmo.z * 0.999)); airT = tm; }
+      // Past the table's far end the same air goes on: its transmittance to the power of the distance over the
+      // table's, its light towards the same limit (a cloud at 100 km is in the horizon's haze, not white at its edge).
+      if (tm > airT * 1.2) {
+        float zc = atmo.z * 0.999;
+        air = aerial(eyeT.xyz + dir * min(tm, zc)); airT = tm;
+        if (tm > zc) { float a2 = pow(max(air.a, 1e-4), tm / zc); air.rgb *= (1.0 - a2) / max(1.0 - air.a, 1e-4); air.a = a2; }
+      }
       col += T * absorb * (Lsc * exposure() * air.a + air.rgb);
       depthW += T * absorb * tm; wsum += T * absorb;
       T *= 1.0 - absorb;
@@ -583,7 +600,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     gl.activeTexture(gl.TEXTURE0);
   };
   /** The layer's kind for the density (DENSITY_GLSL u_kind), from the frame's weather (render.js f.clouds). */
-  const kindOf = (f) => f?.clouds?.kind ?? [0, 3.2, 0.5, 0.35];
+  const kindOf = (f) => f?.clouds?.kind ?? [0, 3.2, 0.5, 0.6];
   // Targets: the march (colour + depth, MRT), and two resolved colours (ping-pong history).
   let size = null, histSize = null, up = 1, cur = null, curDepth = null, marchFb = null, hist = [], histFb = [], ping = 0, histValid = false, frameNo = 0;
   const prevViewProj = new Float32Array(16);

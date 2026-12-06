@@ -21,7 +21,7 @@
  * `extinction` per metre at full density. CHOSEN inside the ranges above, by eye against photographs of each genus.
  */
 export const KINDS = {
-  cu: { name: "cumulus", shape: [0, 3.2, 0.5, 0.35], extinction: 0.06 },
+  cu: { name: "cumulus", shape: [0, 3.2, 0.5, 0.6], extinction: 0.1 },
   sc: { name: "stratocumulus", shape: [0.55, 2.0, 0.55, 0.4], extinction: 0.045 },
   st: { name: "stratus", shape: [1, 1.2, 0.35, 0.5], extinction: 0.03 },
 };
@@ -57,8 +57,8 @@ const round = (x, n = 0) => Math.round(x * 10 ** n) / 10 ** n;
  *   cu30 sc70 st100   the low layer's kind and the per cent of the sky it covers
  *   b1200 t2400       its base and top, metres above sea (base 100 to 6000; top 200 to 4000 above the base)
  *   as40 ci30         altostratus and cirrus cover, per cent
- *   w250@12           the wind the clouds drift on: from 250 degrees true at 12 m/s (0 to 60)
- * `wx=sct`, `wx=bkn,ci40`, `wx=cu45,b1200,t2600,w250@12`. Throws an Error with code "bad-parameter" and a sentence.
+ *   w250:12           the wind the clouds drift on: from 250 degrees true at 12 m/s (0 to 60)
+ * `wx=sct`, `wx=bkn,ci40`, `wx=cu45,b1200,t2600,w250:12`. Throws an Error with code "bad-parameter" and a sentence.
  */
 export function parseWeather(text) {
   if (text === undefined || text === null || text === "") return clone(PRESETS[DEFAULT_WEATHER]);
@@ -76,14 +76,14 @@ export function parseWeather(text) {
     else if ((m = /^t(\d{1,5})$/.exec(tok))) { once("t"); w.low.top = Number(m[1]); }
     else if ((m = /^as(\d{1,3})$/.exec(tok))) { once("as"); w.mid.coverage = pct(m[1], "altostratus"); }
     else if ((m = /^ci(\d{1,3})$/.exec(tok))) { once("ci"); w.high.coverage = pct(m[1], "cirrus"); }
-    else if ((m = /^w(\d{1,3})@(\d{1,2}(?:\.\d)?)$/.exec(tok))) {
+    else if ((m = /^w(\d{1,3}):(\d{1,2}(?:\.\d)?)$/.exec(tok))) {
       once("w");
       const from = Number(m[1]), speed = Number(m[2]);
       if (from > 360 || speed > 60) throw fail(`wx: wind is a direction to 360 degrees and a speed to 60 m/s, not "${tok}"`);
       // Blowing FROM `from`: the drift is towards from + 180. East, south components.
       const a = (from + 180) * Math.PI / 180;
       w.wind = [round(speed * Math.sin(a), 2) + 0, round(-speed * Math.cos(a), 2) + 0];
-    } else throw fail(`wx does not know "${tok}": a name (${Object.keys(PRESETS).join(", ")}) or cu30, sc70, st100, b1200, t2400, as40, ci30, w250@12`);
+    } else throw fail(`wx does not know "${tok}": a name (${Object.keys(PRESETS).join(", ")}) or cu30, sc70, st100, b1200, t2400, as40, ci30, w250:12`);
   }
   if (seen.has("b") && !seen.has("t")) w.low.top = w.low.base + (PRESETS[first]?.low ?? PRESETS[DEFAULT_WEATHER].low).top - (PRESETS[first]?.low ?? PRESETS[DEFAULT_WEATHER].low).base;
   if (!(w.low.base >= 100 && w.low.base <= 6000)) throw fail(`wx: the base is 100 to 6000 m above sea, not ${w.low.base}`);
@@ -103,7 +103,7 @@ export function formatWeather(w) {
   if (w.high.coverage > 0) out.push(`ci${round(w.high.coverage * 100)}`);
   const speed = Math.hypot(w.wind[0], w.wind[1]);
   const from = (Math.round(Math.atan2(w.wind[0], -w.wind[1]) * 180 / Math.PI) + 180 + 360) % 360;
-  out.push(`w${from}@${round(speed, 1)}`);
+  out.push(`w${from}:${round(speed, 1)}`);
   return out.join(",");
 }
 
