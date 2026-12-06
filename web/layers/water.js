@@ -34,7 +34,14 @@ export const slopeVariance = (U) => 0.003 + 0.00512 * U;
 /** Water mask raster size (cells over the tile's width and height): 1024, about 21 x 27 m a cell here. */
 export const MASK_SIZE = 1024;
 /** Largest share of the Cox-Munk slope variance the resolved wave trains carry, CHOSEN: 0.7. */
-export const RESOLVED_SHARE = 0.7;
+export const RESOLVED_SHARE = 0.25;
+/**
+ * Share of the Cox-Munk variance carried by the chop: short waves and ripples of every heading (a fractal slope field,
+ * four octaves from 23 m to 1.7 m a tile, each as two layers crossing at their own headings and speeds), CHOSEN 0.45. A few
+ * sinusoidal trains alone read as a washboard: a real wind sea a few hundred metres from the shore is short-crested,
+ * its energy spread +-60 degrees and more about the wind (Mitsuyasu et al. 1975; Donelan et al. 1985).
+ */
+export const CHOP_SHARE = 0.45;
 
 /**
  * Eight wave trains from the JONSWAP spectrum (Hasselmann et al. 1973): peak frequency fp = 3.5 (g^2 / (U F))^(1/3) / (2 pi)
@@ -53,7 +60,7 @@ export function waveTrains(U = WIND.speed, F = WIND.fetch, windDir = [CLOUD_DEFA
     const s = f <= fp ? 0.07 : 0.09, r = Math.exp(-((f - fp) ** 2) / (2 * s * s * fp * fp));
     const S = alpha * g * g / ((2 * Math.PI) ** 4 * f ** 5) * Math.exp(-1.25 * (fp / f) ** 4) * Math.pow(3.3, r);
     const amp = Math.sqrt(2 * S * df), omega = 2 * Math.PI * f, k = omega * omega / g;
-    const spread = (((i * 0.618034) % 1) - 0.5) * 2 * 40 * Math.PI / 180;
+    const spread = (((i * 0.618034) % 1) - 0.5) * 2 * 65 * Math.PI / 180;
     const c = Math.cos(spread), sn = Math.sin(spread);
     out.push({ dir: [wx * c - wz * sn, wx * sn + wz * c], k, amp, omega, phase: (i * 2.399963) % (2 * Math.PI) });
   }
@@ -80,7 +87,7 @@ const FS = `#version 300 es
 precision highp float;
 in vec3 v_pos;
 ${COMMON_GLSL}
-uniform float u_sigma2;
+uniform float u_sigma2; uniform vec3 u_chop;      // the wind's heading (x, z) and the chop's share of the slope variance
 uniform vec4 u_waves[8]; uniform vec2 u_wavePhase[8];          // dir.xz, k, amplitude; omega, phase
 uniform sampler2D u_hf; uniform sampler2D u_mask; uniform sampler2D u_prev; uniform sampler2D u_prevBlur; uniform float u_blurScale;
 uniform mat4 u_prevVP; uniform float u_prevOn; uniform float u_prevScale;
@@ -137,7 +144,7 @@ vec4 previousTap(sampler2D t, vec2 uv, float scale) {
   c *= min(1.0, 8.0 / max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-6));
   return vec4(c * edge, edge);
 }
-vec4 previousBlur(vec3 at, vec2 spread) {
+vec4 previousBlur(vec3 at, vec2 spread, float upOnly) {
   if (at.z < 0.5) return vec4(0.0);
   float px = length(spread * vec2(textureSize(u_prev, 0)));
   float sharp = u_blurScale > 0.0 ? 1.0 - smoothstep(1.5, 6.0, px) : 1.0;
@@ -149,6 +156,9 @@ vec4 previousBlur(vec3 at, vec2 spread) {
     // per-pixel jitter showed on the water as a hatch, and fed itself back through the next frame's reflection.
     for (int k = 0; k < 8; k++) {
       float x = (float(k) - 3.5) * 0.6, w = exp(-0.5 * x * x);
+      // A ray that met the land spreads upward only: tilted down it meets the land lower, never the water in front,
+      // whose own image in the previous frame it would otherwise average in (a grey band along every shore).
+      x = mix(x, abs(x), upOnly);
       b += vec4(w) * previousTap(u_prevBlur, at.xy + spread * x, u_prevScale * u_blurScale);
     }
     sum += (1.0 - sharp) * b / 4.116;
@@ -165,7 +175,12 @@ vec3 reflected(vec3 W, vec3 R, vec3 Ein, float s2) {
       if (above < 0.0) {
         // One secant step between the last sample above and this one below.
         vec3 q = W + R * tPrev; float aq = altitudeOf(q) - texture(u_hf, gridUv(q)).r;
-        P = mix(q, p, clamp(aq / max(aq - above, 1e-3), 0.0, 1.0)); hit = true; break;
+        P = mix(q, p, clamp(aq / max(aq - above, 1e-3), 0.0, 1.0));
+        // The height field ramps over one 30 m cell from the water up to the canopy, so the ray meets that ramp out over
+        // the water, in front of the trees it stands for: looked up there, the previous frame showed this same water,
+        // which fed itself back as a flat grey band along every shore. One cell further along the ray is in the trees.
+        P += R * (30.0 / max(length(R.xz), 0.2));
+        hit = true; break;
       }
       tPrev = t; t *= 1.55;
     }
@@ -178,13 +193,15 @@ vec3 reflected(vec3 W, vec3 R, vec3 Ein, float s2) {
     spread = a.z > 0.5 && b.z > 0.5 ? b.xy - a.xy : vec2(0.0);
   }
   if (hit) {
-    vec4 seen = u_prevOn > 0.5 ? previousBlur(previousUv(vec4(P, 1.0)), spread) : vec4(0.0);
-    // Off screen: what stands there, dark (CHOSEN albedo 0.08 for woods and roofs) under this frame's light, plus the
+    vec4 seen = u_prevOn > 0.5 ? previousBlur(previousUv(vec4(P, 1.0)), spread, 1.0) : vec4(0.0);
+    // Off screen: what stands there, dark (CHOSEN albedo 0.08 for woods: canopy in leaf 0.03 with its own shade, bare 0.04) under this frame's light, plus the
     // glow of built-up land at night (as the terrain's) seen through the air between.
-    vec3 est = applyAerial(0.08 / M_PI * Ein * exposure() + atmo.w * 0.01 * exposure(), P);
+    // (Was a neutral 0.08: the reflected shore read as a flat grey band round every lake.)
+    vec3 woods = mix(vec3(0.045, 0.040, 0.036), vec3(0.020, 0.034, 0.014), season.x);
+    vec3 est = applyAerial(woods / M_PI * Ein * exposure() + atmo.w * 0.01 * exposure(), P);
     return seen.rgb + est * (1.0 - seen.a);
   }
-  vec4 seen = u_prevOn > 0.5 ? previousBlur(previousUv(vec4(R, 0.0)), spread) : vec4(0.0);
+  vec4 seen = u_prevOn > 0.5 ? previousBlur(previousUv(vec4(R, 0.0)), spread, 0.0) : vec4(0.0);
   vec3 sky = mix(skyLookup(R), cloudSeen() * exposure(), 0.7 * cloudCover(R));
   return seen.rgb + sky * (1.0 - seen.a);
 }
@@ -203,7 +220,35 @@ void main() {
     slope += keep * s * cos(w.z * dot(w.xy, v_pos.xz) - u_wavePhase[k].x * t + u_wavePhase[k].y) * w.xy;
     resolved += keep * 0.5 * s * s;
   }
-  float s2 = max(u_sigma2 - resolved, 0.15 * u_sigma2);
+  // Gusts: the wind reaches the water in patches a few hundred metres across that drift with it (cat's paws); between
+  // them the surface is nearly slick. The slope variance follows the patch (0.15 to 1.9 times the mean, CHOSEN).
+  vec2 wdir = u_chop.xy, drift = wdir * t;
+  float gust = textureLod(u_detail, (v_pos.xz - drift * 1.5) / 2900.0, 0.0).r * 0.6 + textureLod(u_detail, (v_pos.xz - drift * 2.5) / 830.0 + 0.37, 0.0).g * 0.4;
+  gust = 0.15 + 1.75 * smoothstep(0.3, 0.7, gust);
+  slope *= sqrt(gust); resolved *= gust;
+  // The chop: octaves of the detail noise as slopes (its two fractal channels, about zero), each octave two layers
+  // crossing; a layer the pixel no longer resolves fades through its own mipmaps and hands its variance to the glint.
+  float chopVar = 0.0;
+  {
+    float tot = u_chop.z * u_sigma2 * gust;                // the chop's variance: most of it in the short waves
+        vec2 px = dFdx(v_pos.xz), py = dFdy(v_pos.xz);
+    for (int k = 0; k < 4; k++) {
+      if (u_chop.z <= 0.0) break;
+      float sc = k == 0 ? 23.0 : k == 1 ? 9.7 : k == 2 ? 4.1 : 1.7;
+      float per = tot * (k == 0 ? 0.08 : k == 1 ? 0.17 : k == 2 ? 0.30 : 0.45);
+      float A = sqrt(per / 0.115);                         // a layer pair of amplitude A carries 0.115 A^2 (fbm, sigma 0.12)
+      float keep = 1.0 - smoothstep(0.5, 2.0, foot / (sc / 48.0));
+      if (keep <= 0.0) continue;
+      float ca = k == 0 ? 0.8 : k == 1 ? 0.28 : k == 2 ? 0.9363 : 0.6, sa = k == 0 ? 0.6 : k == 1 ? 0.96 : k == 2 ? -0.3511 : -0.8;
+      mat2 r1 = mat2(ca, sa, -sa, ca), r2 = mat2(sa, ca, -ca, sa);
+      float sp = 0.35 * sqrt(sc);                          // m/s: shorter waves run slower (deep water, c ~ sqrt(lambda))
+      vec2 q1 = r1 * (v_pos.xz - drift * sp) / sc, q2 = r2 * (v_pos.xz - drift * sp * 0.6 + wdir.yx * t * 0.3) / (sc * 0.83) + 0.41;
+      vec2 a = textureGrad(u_detail, q1, r1 * px / sc, r1 * py / sc).rg - 0.5, b = textureGrad(u_detail, q2, r2 * px / (sc * 0.83), r2 * py / (sc * 0.83)).gr - 0.5;
+      slope += keep * A * 2.0 * (a * r1 + b * r2);
+      chopVar += keep * per;
+    }
+  }
+  float s2 = max(u_sigma2 * gust - resolved - chopVar, 0.12 * u_sigma2);
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
   vec3 R = reflect(-V, n); R.y = abs(R.y);
   float F = fresnel(dot(n, V));
@@ -279,6 +324,7 @@ export function waterLayer({ gl, frame, tile, surroundings, previous, previousBl
   const parts = waterMeshes(surroundings?.water, frame);
   const maps = waterMaps(gl, tile, surroundings);
   const { trains } = waveTrains();
+  const windLen = Math.hypot(CLOUD_DEFAULTS.wind[0], CLOUD_DEFAULTS.wind[1]) || 1, windX = CLOUD_DEFAULTS.wind[0] / windLen, windZ = CLOUD_DEFAULTS.wind[1] / windLen;
   const waveData = new Float32Array(trains.flatMap((w) => [w.dir[0], w.dir[1], w.k, w.amp]));
   const wavePhase = new Float32Array(trains.flatMap((w) => [w.omega, w.phase]));
   let vertices = 0;
@@ -344,7 +390,7 @@ export function waterLayer({ gl, frame, tile, surroundings, previous, previousBl
       last.set(f.viewProj); drawn = true;
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
       gl.useProgram(prog.p);
-      gl.uniform1f(U.u_sigma2, slopeVariance(WIND.speed));
+      gl.uniform1f(U.u_sigma2, slopeVariance(WIND.speed)); gl.uniform3f(U.u_chop, windX, windZ, CHOP_SHARE);
       gl.uniform4fv(U["u_waves[0]"], waveData); gl.uniform2fv(U["u_wavePhase[0]"], wavePhase);
       const prev = previous?.() ?? null, usePrev = !!prev && havePrev && prevExposure > 0;
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, maps.hf); gl.uniform1i(U.u_hf, 0);
