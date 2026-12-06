@@ -240,8 +240,8 @@ void main() {
     // erosion on, until it has been in clear air for five of them. Steps grow with distance, as a pixel's footprint does.
     float jit = fract(ign(gl_FragCoord.xy) + 0.61803399 * u_frame);
     float c = dot(dir, u_lightDir), ext = cloud.w, thick = cloud.y - cloud.x;
-    float t = t0 + jit * min(clamp(t0 * 0.05, 60.0, 4000.0), 150.0 / max(abs(dir.y + t0 / EARTH_R), 0.02)), tDone = t0, gap = 0.0, airT = -1.0;
-    bool fine = false; vec4 air = vec4(0.0, 0.0, 0.0, 1.0);
+    float t = t0 + jit * min(clamp(t0 * 0.05, 60.0, 4000.0), 150.0 / max(abs(dir.y + t0 / EARTH_R), 0.02)), tDone = t0, gap = 0.0, airT = -1.0, tClear = t0;
+    bool fine = false, inside = false; vec4 air = vec4(0.0, 0.0, 0.0, 1.0);
     float mu0 = max(u_lightDir.y, 0.35);
     // A coarse step climbs or sinks no more than 150 m: a probe is one point, and a longer step from above went over
     // a low cumulus's top on one frame's offset and through it on the next (a third of the clouds, stippled).
@@ -260,13 +260,31 @@ void main() {
         if (found > 0.0) { fine = true; gap = 0.0; t = max(t - sC, tDone); continue; }
         t += sC; continue;
       }
-      float d = density(p, fp < 6.0 ? 2 : 1, max(fp, 0.35 * sF));
-      float dt = min(sF, t1 - t);
+      int q = fp < 6.0 ? 2 : 1;
+      float fpS = max(fp, 0.35 * sF), ts = min(t + jit * sF, t1);
+      float d = density(p, q, fpS);
+      float tIn = t, tOut = min(t + sF, t1);
       t += sF;
-      if (d <= 0.0) { gap += 1.0; if (gap > 5.0) { fine = false; tDone = t; } continue; }
+      if (d <= 0.0) { gap += 1.0; inside = false; tClear = ts; if (gap > 5.0) { fine = false; tDone = t; } continue; }
       gap = 0.0;
       float cov = g_cov, x = g_x, top = g_top;
       float sigma = ext * d;
+      // Where the ray enters the cloud. A step far away is many mean free paths long (10 m in a cumulus), so what the
+      // eye sees of it is its first few tens of metres: a sample taken anywhere in the step and lit where it fell was
+      // lit some way inside, where the Sun's light has died, and a field of white cumulus seen from 20 km up came out
+      // grey and stippled (each pixel a different depth each frame). So the cloud's surface is found (a bisection
+      // between the last clear sample and this one), the step is the cloud from there on, and its light is taken
+      // where the step's scattering towards the eye is centred: the mean of s under sigma exp(-sigma s) over the
+      // step, one mean free path in when the step is opaque and its middle when it is thin.
+      if (!inside) {
+        float a = max(tClear, tDone), b = ts;
+        for (int k = 0; k < 4; k++) { float m = 0.5 * (a + b); if (density(eyeT.xyz + dir * m, q, fpS) > 0.0) b = m; else a = m; }
+        tIn = min(b, ts);
+      }
+      inside = true;
+      float dt = max(tOut - tIn, 1.0), tauS = sigma * dt;
+      float tm = tIn + (tauS > 1e-3 ? 1.0 / sigma - dt / (exp(tauS) - 1.0) : 0.5 * dt);
+      p = eyeT.xyz + dir * tm;
       // Optical depth towards the light: steps doubling from u_march.z, the nearest two with the erosion (near the eye).
       float tauL = 0.0, s = u_march.z, along = 0.0;
       for (int k = 0; k < 6; k++) {
@@ -320,7 +338,6 @@ void main() {
       vec3 Lsc = S + amb;
       float absorb = 1.0 - exp(-sigma * dt);
       // The air between the eye and the sample (aerial perspective), looked up again when the distance has grown by a fifth.
-      float tm = t - sF + 0.5 * dt;
       // (Past the table: shading.js aerialRel.)
       if (tm > airT * 1.2) {
         air = aerial(eyeT.xyz + dir * tm); airT = tm;
