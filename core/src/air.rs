@@ -8,7 +8,7 @@
 //! kg/(s m K^0.5) and S = 110.4 K; gamma = 1.4. Layer base temperatures and lapse rates are the standard's
 //! table 4; base pressures are derived from them here rather than copied, so the layers join exactly.
 //! The checks in `tests/air.rs` compare with the standard's printed Table I.
-use crate::num;
+use crate::num::{self, Scalar};
 
 pub const P0: f64 = 101_325.0;
 pub const T0: f64 = 288.15;
@@ -34,21 +34,24 @@ pub const TOP_GEOPOTENTIAL: f64 = 84_852.0;
 /// Geometric altitude of the standard's top layer boundary.
 pub const TOP_GEOMETRIC: f64 = 86_000.0;
 
-/// State of the air at one altitude.
+/// State of the air at one altitude, in the scalar the altitude was given in.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Air {
+pub struct Air<T = f64> {
     /// Kinetic temperature, K.
-    pub temperature: f64,
+    pub temperature: T,
     /// Static pressure, Pa.
-    pub pressure: f64,
+    pub pressure: T,
     /// Density, kg/m^3.
-    pub density: f64,
+    pub density: T,
+}
+
+impl<T: Scalar> Air<T> {
+    pub fn speed_of_sound(&self) -> T {
+        num::sqrt(self.temperature * (GAMMA * R))
+    }
 }
 
 impl Air {
-    pub fn speed_of_sound(&self) -> f64 {
-        num::sqrt(GAMMA * R * self.temperature)
-    }
     /// Dynamic viscosity by Sutherland's law, Pa s (the standard's equation 51).
     pub fn viscosity(&self) -> f64 {
         viscosity(self.temperature)
@@ -60,8 +63,8 @@ pub fn viscosity(temperature: f64) -> f64 {
 }
 
 /// Geopotential altitude for a geometric altitude, m (the standard's equation 18).
-pub fn geopotential(z: f64) -> f64 {
-    R0 * z / (R0 + z)
+pub fn geopotential<T: Scalar>(z: T) -> T {
+    z * R0 / (z + R0)
 }
 
 /// The atmosphere with each layer's base temperature and pressure worked out once from the layer table.
@@ -83,14 +86,14 @@ impl Standard {
     }
     /// The standard atmosphere at geometric altitude `z` metres, or `None` above 86 km. Below sea level the
     /// lowest layer is extended (the standard itself tabulates to -5 km with the same law).
-    pub fn at(&self, z: f64) -> Option<Air> {
+    pub fn at<T: Scalar>(&self, z: T) -> Option<Air<T>> {
         if !(z.is_finite() && z <= TOP_GEOMETRIC) {
             return None;
         }
         let h = geopotential(z);
         let (base, lapse, t, p) = self.bases.iter().rev().find(|(b, ..)| h >= *b).copied().unwrap_or(self.bases[0]);
         let (temperature, pressure) = within(lapse, t, p, h - base);
-        Some(Air { temperature, pressure, density: pressure / (R * temperature) })
+        Some(Air { temperature, pressure, density: pressure / (temperature * R) })
     }
 }
 
@@ -108,13 +111,13 @@ fn bases() -> [(f64, f64, f64, f64); 7] {
 }
 
 /// Temperature and pressure `dh` metres of geopotential altitude above a layer base.
-fn within(lapse: f64, t: f64, p: f64, dh: f64) -> (f64, f64) {
+fn within<T: Scalar>(lapse: f64, t: f64, p: f64, dh: T) -> (T, T) {
     let k = G0 * MOLAR_MASS / R_STAR;
     if lapse == 0.0 {
-        (t, p * num::exp(-k * dh / t))
+        (T::from_f64(t), num::exp(dh * -k / t) * p)
     } else {
-        let t1 = t + lapse * dh;
-        (t1, p * num::pow(t / t1, k / lapse))
+        let t1 = dh * lapse + t;
+        (t1, num::pow(T::from_f64(t) / t1, k / lapse) * p)
     }
 }
 
@@ -155,14 +158,14 @@ impl Day {
 
 impl Standard {
     /// Standard temperature at geopotential pressure altitude `x`, K (the lowest layer extended below sea level).
-    pub fn temperature_at(&self, x: f64) -> f64 {
-        let (base, lapse, t, _) = self.layer(x);
-        t + lapse * (x - base)
+    pub fn temperature_at<T: Scalar>(&self, x: T) -> T {
+        let (base, lapse, t, _) = self.layer(x.value());
+        (x - base) * lapse + t
     }
 
     /// Standard pressure at geopotential altitude `x`, Pa.
-    pub fn pressure_at(&self, x: f64) -> f64 {
-        let (base, lapse, t, p) = self.layer(x);
+    pub fn pressure_at<T: Scalar>(&self, x: T) -> T {
+        let (base, lapse, t, p) = self.layer(x.value());
         within(lapse, t, p, x - base).1
     }
 
@@ -183,13 +186,13 @@ impl Standard {
 
     /// The integral of 1/T over standard pressure altitude from 0 to `x`: the troposphere (extended below sea
     /// level) and the isothermal layer above it, continued isothermal past 20 km.
-    fn inverse_temperature_integral(&self, x: f64) -> f64 {
+    fn inverse_temperature_integral<T: Scalar>(&self, x: T) -> T {
         let (_, lapse, t0, _) = self.bases[0];
         let (top, _, t1, _) = self.bases[1];
         if x <= top {
-            num::ln((t0 + lapse * x) / t0) / lapse
+            num::ln((x * lapse + t0) / t0) / lapse
         } else {
-            num::ln(t1 / t0) / lapse + (x - top) / t1
+            (x - top) / t1 + num::ln(t1 / t0) / lapse
         }
     }
 
@@ -197,7 +200,10 @@ impl Standard {
     /// from the hydrostatic equation with T = T_std(x) + dT: dH/dx = 1 + dT / T_std(x), from H = 0 where the
     /// pressure is the day's sea-level pressure; solved for x by Newton's method with a fixed number of steps.
     /// On the standard day this is `at(z)` to the bit. `None` above 86 km.
-    pub fn on_day(&self, day: &Day, z: f64) -> Option<Air> {
+    ///
+    /// In a scalar that carries derivatives the five Newton steps are differentiated as they run (the day is a
+    /// constant): the derivative of the pressure altitude to the precision the iteration reaches.
+    pub fn on_day<T: Scalar>(&self, day: &Day, z: T) -> Option<Air<T>> {
         if !(z.is_finite() && z <= TOP_GEOMETRIC) {
             return None;
         }
@@ -205,14 +211,14 @@ impl Standard {
         let dt = day.temperature_offset;
         let x0 = self.pressure_altitude(day.sea_level_pressure);
         let g0 = self.inverse_temperature_integral(x0);
-        let mut x = x0 + h;
+        let mut x = h + x0;
         for _ in 0..5 {
-            let f = (x - x0) + dt * (self.inverse_temperature_integral(x) - g0) - h;
-            x -= f / (1.0 + dt / self.temperature_at(x));
+            let f = (x - x0) + (self.inverse_temperature_integral(x) - g0) * dt - h;
+            x -= f / (T::from_f64(dt) / self.temperature_at(x) + 1.0);
         }
         let temperature = self.temperature_at(x) + dt;
         let pressure = self.pressure_at(x);
-        Some(Air { temperature, pressure, density: pressure / (R * temperature) })
+        Some(Air { temperature, pressure, density: pressure / (temperature * R) })
     }
 
     /// Density altitude (geopotential, m): the standard altitude with this density. Troposphere only.
