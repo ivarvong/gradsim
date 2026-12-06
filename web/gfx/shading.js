@@ -172,6 +172,20 @@ float cloudDensity(vec2 xz) { float c = cloudCoverage(xz); return c * c; }
 float cloudTransmission(float tau, float mu0) {
   return ((2.0 / 3.0 + mu0) + (2.0 / 3.0 - mu0) * exp(-tau / mu0)) / (4.0 / 3.0 + 0.15 * tau);
 }
+/** The fraction of a beam from L that the whole cloud column on the ray through p passes (direct plus diffuse), wherever p is on it. */
+float cloudColumn(vec3 p, vec3 L) {
+  float ly = max(L.y, 0.02);
+  float h = altitudeOf(p), mid = cloud.x + 0.35 * (cloud.y - cloud.x);
+  vec2 at = p.xz + L.xz / ly * (mid - h);
+  vec2 uv = (at + cloudWind.xy - cloudMap.xy) * cloudMap.z + 0.5;
+  float m = textureLod(u_cloudShadow, uv, 0.0).r;
+  if (cloudWind.w < 0.5 || L.y < 0.02) return 1.0;
+  float edge = cloudMap.w > 0.5 ? smoothstep(0.40, 0.49, max(abs(uv.x - 0.5), abs(uv.y - 0.5))) : 1.0;
+  if (edge <= 0.0) return m;
+  float c = cloudCoverage(at);
+  float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * c * c * (0.4 + 0.6 * c);
+  return mix(m, cloudTransmission(tau, L.y), edge);
+}
 float cloudShadow(vec3 p, vec3 L) {
   float ly = max(L.y, 0.02);
   float h = altitudeOf(p), mid = cloud.x + 0.35 * (cloud.y - cloud.x);
