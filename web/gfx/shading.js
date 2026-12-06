@@ -73,11 +73,25 @@ vec3 bend(vec3 p) { vec2 d = p.xz - eyeT.xz; return vec3(p.x, p.y + observer.x *
 
 /** The aerial-perspective table's layout: azimuth bins (+2 wrap columns) per slice, elevation bins, distance slices. */
 export const AERIAL = { az: 48, el: 32, slices: 16 };
+/** The sky-view table's size: azimuth, elevation. */
+export const SKY_VIEW = [192, 108];
+/**
+ * The two tables written every frame share one texture (u_sky: one sampler in every scene program instead of two): the
+ * aerial table in the rows from 0, then `gap` empty rows, then the sky view from row `skyY` with one wrap column each
+ * side (azimuth is periodic; the table's own texture had REPEAT). Lookups keep half a texel inside their own rows
+ * (skyLookup, aerialRel below), as CLAMP_TO_EDGE did. Written by gfx/sky-luts.js.
+ */
+export const SKY_ATLAS = { w: Math.max((AERIAL.az + 2) * AERIAL.slices, SKY_VIEW[0] + 2), h: AERIAL.el + 2 + SKY_VIEW[1], skyY: AERIAL.el + 2, gap: 2 };
 
 export const COMMON_GLSL = `
 ${FRAME_GLSL}
 uniform sampler2D u_cityHeight; uniform sampler2D u_cloudShadow;
-uniform sampler2D u_detail; uniform sampler2D u_shadow; uniform sampler2D u_trans; uniform sampler2D u_skyView; uniform sampler2D u_aerial;
+// The region's grid maps, one array (layers/terrain.js): layer 0 the terrain's shadow (r Sun, g Moon), 1 the terrain's
+// normal (rg) and water mask (b), 2 the land cover's composition. One sampler instead of three.
+uniform highp sampler2DArray u_ground;
+uniform sampler2D u_detail; uniform sampler2D u_trans;
+// The sky-view and aerial-perspective tables in one texture (gfx/sky-luts.js SKY_ATLAS).
+uniform sampler2D u_sky;
 ${atmosphereGlsl(atmosphere())}
 const float EARTH_R = 6371000.0;
 const float M_PI = 3.14159265;
@@ -107,16 +121,20 @@ vec4 lutUnpack(vec4 v) {
 #endif
 }
 /** The sky's pre-exposed luminance in direction d (no Sun or Moon disc), from the sky-view table. */
-vec3 skyLookup(vec3 d) { vec3 l = toLocal(d); return lutUnpack(texture(u_skyView, vec2(azimuthU(l), elevationV(l.y)))).rgb; }
+vec3 skyLookup(vec3 d) {
+  vec3 l = toLocal(d);
+  vec2 px = vec2(1.0 + azimuthU(l) * ${SKY_VIEW[0]}.0, ${SKY_ATLAS.skyY}.0 + clamp(elevationV(l.y) * ${SKY_VIEW[1]}.0, 0.5, ${SKY_VIEW[1] - 0.5}));
+  return lutUnpack(textureLod(u_sky, px / vec2(${SKY_ATLAS.w}.0, ${SKY_ATLAS.h}.0), 0.0)).rgb;
+}
 /** Aerial perspective between the eye and p: pre-exposed in-scattered luminance and transmittance. */
 vec4 aerialRel(vec3 v) {
   float d = length(v); vec3 dir = toLocal(v / max(d, 1e-3));
   float s = float(${AERIAL.slices}) * sqrt(d / atmo.z) - 1.0;
-  float u = azimuthU(dir) * float(${AERIAL.az}) + 1.0, vv = elevationV(dir.y);
-  float W = float(${(AERIAL.az + 2) * AERIAL.slices});
+  float u = azimuthU(dir) * float(${AERIAL.az}) + 1.0, vv = clamp(elevationV(dir.y) * ${AERIAL.el}.0, 0.5, ${AERIAL.el - 0.5}) / ${SKY_ATLAS.h}.0;
+  float W = ${SKY_ATLAS.w}.0;
   float k0 = clamp(floor(s), 0.0, float(${AERIAL.slices - 1})), k1 = min(k0 + 1.0, float(${AERIAL.slices - 1}));
-  vec4 a = lutUnpack(texture(u_aerial, vec2((k0 * float(${AERIAL.az + 2}) + u) / W, vv)));
-  vec4 b = lutUnpack(texture(u_aerial, vec2((k1 * float(${AERIAL.az + 2}) + u) / W, vv)));
+  vec4 a = lutUnpack(textureLod(u_sky, vec2((k0 * float(${AERIAL.az + 2}) + u) / W, vv), 0.0));
+  vec4 b = lutUnpack(textureLod(u_sky, vec2((k1 * float(${AERIAL.az + 2}) + u) / W, vv), 0.0));
   if (s < 0.0) { float t = clamp(s + 1.0, 0.0, 1.0); return vec4(a.rgb * t, mix(1.0, a.a, t)); }
   return mix(a, b, clamp(s - k0, 0.0, 1.0));
 }
@@ -232,7 +250,7 @@ float cityShadow(vec3 p) {
   }
   return vis;
 }
-vec2 terrainShadow(vec3 p) { return texture(u_shadow, gridUv(p)).rg * objectShadow(p) * vec2(cityShadow(p), 1.0); }
+vec2 terrainShadow(vec3 p) { return textureLod(u_ground, vec3(gridUv(p), 0.0), 0.0).rg * objectShadow(p) * vec2(cityShadow(p), 1.0); }
 /**
  * Illuminance (lux) on a surface with normal n at p: the Sun's and Moon's beams where they are not shadowed,
  * the sky (half the hemisphere's light for a vertical surface, none for one facing down), and light from the
@@ -256,6 +274,9 @@ vec3 irradiance(vec3 n, vec3 p, vec2 vis, float skyVis) {
 }
 ${TONE_GLSL}
 /** A pass's output: pre-exposed luminance, alpha. Without float targets (LDR) the display transform happens here. */
+// Fragment stage only (the dither reads gl_FragCoord): a vertex shader that includes this GLSL did not compile without
+// float targets, so the page did not start there (found 6 December with ?ldr=1).
+#ifdef SIM_FRAGMENT
 vec4 finish(vec3 c, float alpha) {
 #ifdef LDR
   vec3 s = srgbEncode(neutralTone(scotopic(c * white.rgb, exposure())));
@@ -264,4 +285,5 @@ vec4 finish(vec3 c, float alpha) {
   return vec4(min(c, vec3(60000.0)), alpha);
 #endif
 }
+#endif
 `;

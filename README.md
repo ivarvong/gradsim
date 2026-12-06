@@ -476,10 +476,10 @@ models and the GPU passes), `web/layers/` (what is drawn). Every constant is eit
 |---|---|---|---|
 | 0 | Transmittance table (40 steps per texel) | RGBA16F 256 x 64 | once at load |
 | 0 | Multiple-scattering table (64 directions x 20 steps) | RGBA16F 32 x 32 | once at load |
-| 1 | Sky-view table: 30 steps per texel, Sun and (when up) Moon | RGBA16F 192 x 108 | every frame |
-| 2 | Aerial-perspective table: 48 azimuths (+2 wrap columns) x 32 elevations x 16 distances to 90 km, 12 steps | RGBA16F 800 x 32 | every frame |
-| 3 | Terrain shadows: horizon test towards the Sun and the Moon, up to 32 height fetches each | RGBA8 901 x 901 | when either has moved 0.1 degrees (about every 24 s for the Sun) |
-| 3a | Imagery tiles arriving: decode (createImageBitmap), upload to a scratch 256 x 256 sRGB texture, mipmaps, 4 copies into a cache layer; page tables rewritten | SRGB8_ALPHA8 array, R16UI mip chain, R8 | at most 4 (high), 3 (medium), 2 (low) tiles a frame, only while tiles arrive |
+| 1 | Sky-view table: 30 steps per texel, Sun and (when up) Moon | 192 x 108 (+2 wrap columns) of the shared RGBA16F 800 x 142 sky texture (`u_sky`) | every frame |
+| 2 | Aerial-perspective table: 48 azimuths (+2 wrap columns) x 32 elevations x 16 distances to 90 km, 12 steps | 800 x 32 of the same texture | every frame |
+| 3 | Terrain shadows: horizon test towards the Sun and the Moon, up to 32 height fetches each | layer 0 of the RGBA8 901 x 901 x 3 ground array (`u_ground`; layers 1 and 2: the terrain's normal, the land cover) | when either has moved 0.1 degrees (about every 24 s for the Sun) |
+| 3a | Imagery tiles arriving: decode (createImageBitmap), upload to a scratch 256 x 256 sRGB texture, mipmaps, 4 copies into a cache layer; page tables rewritten | SRGB8_ALPHA8 array, R16UI mip chain (its finest level also carries the finest resident level per cell) | at most 4 (high), 3 (medium), 2 (low) tiles a frame, only while tiles arrive |
 | 3b | Clouds: ray march (2 targets) then temporal resolve | RGBA16F + RG16F, then RGBA16F ping-pong; march at scene x 0.5 (high), x 0.25 (medium); history at scene x 0.5 on both (medium upsamples 2 x 2 over four frames) | every frame, medium and high |
 | 4 | Scene: opaque layers (terrain with the photo, water, roads, runways, paint, buildings, tree shadows, trees), then the sky where nothing was drawn, then lights and the clouds' composite | RGBA16F + DEPTH24, 4x MSAA (low: none), scene scale x canvas | every frame |
 | 4a | Depth resolve (blitFramebuffer), then screen-space occlusion for the next frame's surfaces: linear depth, ambient occlusion and contact shadows, filter and accumulation over frames (`gfx/occlusion.js`, `docs/render-buffers.md`) | DEPTH24 texture, scene size; R32F, RG8 and RGBA8 ping-pong at scene x 0.5 | every frame, high |
@@ -487,10 +487,18 @@ models and the GPU passes), `web/layers/` (what is drawn). Every constant is eit
 | 6 | Bloom: n downsamples (13 taps, the first Karis-weighted) and n - 1 tent upsamples added upwards | RGBA16F, 1/2 to 1/2^n | n = 4 medium, 6 high |
 | 7 | Composite to the canvas: bloom (3 %), scotopic shift, chromatic adaptation, tone curve, sRGB, dither | canvas (RGBA8) | every frame |
 
+**Samplers.** No program uses more than 12 (`gfx/gl.js SAMPLER_LIMIT`; a WebGL 2 fragment shader is sure of 16, and a
+phone has exactly that). The ground's programs were at 15 and 16 until 6 December; three merges brought them to 12:
+the terrain's shadow, normal and land cover as layers of one array, the sky-view and aerial tables in one texture, and
+the photo's finest-level map in the page table's spare bits. The gate counts every linked program
+(`budget_check.py`, "samplers"), and `test/samplers.test.mjs` holds the shared GLSL's own count. What a new pass may
+add: `docs/render-buffers.md`, "Samplers".
+
 Without float colour buffers (neither `EXT_color_buffer_float` nor `EXT_color_buffer_half_float`, or a format that
 does not complete a framebuffer), the same passes write RGBA8: every scene pass applies the display transform itself
 (`#define LDR`), the tables are packed x / (1 + x), and there is no bloom. The canvas itself is created without
 antialiasing or depth; MSAA is on the scene target (`gl.getInternalformatParameter` gives the sample counts).
+`?ldr=1` forces this path on a device that has float targets.
 
 ### Units and exposure
 

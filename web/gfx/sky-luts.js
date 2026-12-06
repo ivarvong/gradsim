@@ -10,7 +10,7 @@
 // Sky view and aerial tables are written pre-exposed. Without float render targets they are packed x / (1 + x).
 import { program, texture2d, target, FULLSCREEN_VS, fullscreen } from "./gl.js";
 import { atmosphereGlsl } from "./atmosphere.js";
-import { FRAME_GLSL, AERIAL } from "./shading.js";
+import { FRAME_GLSL, AERIAL, SKY_VIEW, SKY_ATLAS } from "./shading.js";
 import { GLOW_BINS } from "./skyglow.js";
 
 // The sky glow's azimuthal shape (skyglow.js), interpolated between bins; 1 everywhere until set.
@@ -22,7 +22,7 @@ float glowAt(vec3 d) {
   return mix(u_glow[i0], u_glow[i1], f);
 }`;
 
-export const SIZES = { trans: [256, 64], ms: [32, 32], skyView: [192, 108], aerial: [(AERIAL.az + 2) * AERIAL.slices, AERIAL.el] };
+export const SIZES = { trans: [256, 64], ms: [32, 32], skyView: SKY_VIEW, aerial: [(AERIAL.az + 2) * AERIAL.slices, AERIAL.el] };
 
 const head = (a) => `#version 300 es
 precision highp float;
@@ -133,7 +133,8 @@ const SKYVIEW_FS = (a) => `${head(a)}
 ${GLOW_GLSL}
 ${MARCH}
 void main() {
-  float az = v_uv.x * 2.0 * PI, el = elevationOf(v_uv.y);
+  // The pass covers the table and a wrap column each side (SKY_ATLAS): column j is azimuth (j - 1 + 0.5) / width, wrapped.
+  float az = fract((v_uv.x * ${SIZES.skyView[0] + 2}.0 - 1.0) / ${SIZES.skyView[0]}.0) * 2.0 * PI, el = elevationOf(v_uv.y);
   vec3 dir = vec3(sin(az) * cos(el), sin(el), -cos(az) * cos(el));
   float r = eyeRadius();
   bool ground = hitsGround(r, dir.y);
@@ -179,10 +180,8 @@ void main() {
 export function createSkyLuts(gl, a, fmt, vao) {
   const half = fmt.type === gl.HALF_FLOAT;
   const make = ([w, h], f = fmt) => { const t = texture2d(gl, w, h, f.internal, f.format, f.type); return { t, fb: target(gl, t), w, h }; };
-  const trans = make(SIZES.trans), ms = make(SIZES.ms), skyView = make(SIZES.skyView), aerial = make(SIZES.aerial);
-  gl.bindTexture(gl.TEXTURE_2D, skyView.t);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-  gl.bindTexture(gl.TEXTURE_2D, null);
+  const trans = make(SIZES.trans), ms = make(SIZES.ms), sky = make([SKY_ATLAS.w, SKY_ATLAS.h]);
+  const skyView = { fb: sky.fb, x: 0, y: SKY_ATLAS.skyY, w: SIZES.skyView[0] + 2, h: SIZES.skyView[1] }, aerial = { fb: sky.fb, x: 0, y: 0, w: SIZES.aerial[0], h: SIZES.aerial[1] };
   const progs = { trans: program(gl, FULLSCREEN_VS, TRANS_FS(a)), ms: program(gl, FULLSCREEN_VS, MS_FS(a)),
     skyView: program(gl, FULLSCREEN_VS, SKYVIEW_FS(a)), aerial: program(gl, FULLSCREEN_VS, AERIAL_FS(a)) };
   const run = (p, out, inputs) => {
@@ -190,7 +189,9 @@ export function createSkyLuts(gl, a, fmt, vao) {
     gl.useProgram(p.p);
     inputs.forEach(([name, tex], k) => { gl.activeTexture(gl.TEXTURE0 + 10 + k); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(p.uniforms[name], 10 + k); });
     if (p.uniforms["u_glow[0]"]) gl.uniform1fv(p.uniforms["u_glow[0]"], glow);
-    fullscreen(gl, vao, out.w, out.h);
+    // A table of the shared texture is a viewport of it; fullscreen() sets the viewport from the origin.
+    if (out.x === undefined) fullscreen(gl, vao, out.w, out.h);
+    else { gl.viewport(out.x, out.y, out.w, out.h); gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLES, 0, 3); }
   };
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
   run(progs.trans, trans, []);
@@ -198,7 +199,7 @@ export function createSkyLuts(gl, a, fmt, vao) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const glow = new Float32Array(GLOW_BINS).fill(1);
   return {
-    half, transmittance: trans.t, skyView: skyView.t, aerial: aerial.t,
+    half, transmittance: trans.t, sky: sky.t,
     /** The sky glow's relative brightness by azimuth (skyglow.js glowByAzimuth). */
     setGlow(table) { glow.set(table); },
     /** Render the per-frame tables (the frame block must be bound and current). 2 passes. */

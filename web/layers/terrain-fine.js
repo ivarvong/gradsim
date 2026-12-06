@@ -231,7 +231,7 @@ export function createFineTerrain({ gl, frame, tile, manifest, base, caps, heigh
         gl.useProgram(P.p);
         bindGround(u);
         gl.uniform1i(u.u_fine, U_FINE); gl.uniform1i(u.u_fineW, U_FINEW); gl.uniform1i(u.u_height, U_HEIGHT);
-        for (const [name, unit] of [["u_detail", 3], ["u_shadow", 4], ["u_trans", 5], ["u_skyView", 6], ["u_aerial", 7], ["u_cover", 8], ["u_terrainNormal", 9], ["u_imgArray", 10], ["u_imgPages", 11], ["u_imgFinest", 12]]) if (u[name]) gl.uniform1i(u[name], unit);
+        for (const [name, unit] of [["u_detail", 3], ["u_ground", 4], ["u_trans", 5], ["u_sky", 6], ["u_imgArray", 10], ["u_imgPages", 11]]) if (u[name]) gl.uniform1i(u[name], unit);
         gl.uniform4f(u.u_region, R.i0, R.j0, tree.size, info.per_node);
         gl.uniform2f(u.u_fineSize, info.cols, info.rows);
         gl.uniform4fv(u["u_morph[0]"], mm);
