@@ -48,10 +48,44 @@ Two defines, placed before `COMMON_GLSL`:
   frame's; reproject with `prevUv()`.
 - **The depth holds whatever wrote depth**: trees and water included. A translucent pass should not treat its own
   depth from last frame as an occluder.
-- **Samplers.** `MAX_TEXTURE_IMAGE_UNITS` is 16 on the development GPU and is the least WebGL 2 allows. With
-  `u_occlusion`, the airport pavement program uses 16 of 16 and the two terrain programs 15. A program that reaches
-  `irradiance()` and already has 16 samplers will not link. `sim.debug("pipeline", "samplers")` returns the limit, the
-  fullest program's samplers and every program over 12.
+
+### Samplers
+
+A WebGL 2 fragment shader is sure of 16 texture units (`MAX_TEXTURE_IMAGE_UNITS`; phones have exactly 16), and a
+program over that does not link. The page's own limit is **12 a program** (`gfx/gl.js SAMPLER_LIMIT`), which leaves four
+spare.
+
+| Where | Samplers |
+|---|---|
+| Shared GLSL (`COMMON_GLSL`), in every program that lights a surface | `u_ground`, `u_detail`, `u_sky`, `u_objShadow`, `u_cityHeight`, `u_cloudShadow`, `u_occlusion`; and `u_trans`, `u_sceneDepth` where a pass calls for them |
+| The ground (`GROUND_GLSL` with the photo) | + `u_imgArray`, `u_imgPages` |
+| Airport pavement, the fullest program: 12 | + `u_micro`, `u_paveField`, `u_paint` |
+| Terrain, fine terrain: 12 | + `u_height`, `u_fine`, `u_fineW` |
+
+A driver drops a sampler the program does not reach, so a pass that never calls `irradiance()` or `terrainShadow()`
+carries few of the shared ones.
+
+Three textures were merged on 6 December to get from 16 to 12:
+
+- `u_ground`: an RGBA8 array on the region's grid. Layer 0 the terrain's shadow (r Sun, g Moon; read at level 0), layer
+  1 the terrain's normal (rg) and water mask (b), layer 2 the land cover's composition. It replaces `u_shadow`,
+  `u_terrainNormal` and `u_cover`.
+- `u_sky`: the aerial-perspective table in rows 0 to 31, the sky-view table from row 34 with a wrap column each side
+  (`gfx/shading.js SKY_ATLAS`). It replaces `u_aerial` and `u_skyView`. Read it through `skyLookup()` and `aerialRel()`.
+- The photo's finest resident level per cell lives in the top 4 bits of the finest page table's texels
+  (`gfx/imagery.js FINEST_SHIFT`), read with `imgFinest(uv)`. It replaces `u_imgFinest`.
+
+Before adding a sampler:
+
+1. If it is on the region's grid, RGBA8, add a layer to `u_ground`. If it is a small table written every frame, give
+   it rows of `u_sky`.
+2. If it is a pass's own texture, count the pass first: `sim.debug("pipeline", "samplers")` returns the limit, the
+   fullest program's samplers and every program over the limit.
+3. A sampler added to `COMMON_GLSL` where `irradiance()` or `terrainShadow()` reaches it lands in every program above,
+   and takes the pavement and terrain programs to 13.
+
+The gate fails a program over the limit (`budget_check.py`, the `samplers` count of each view and tier), and
+`test/samplers.test.mjs` fails when the shared GLSL declares more than it does today.
 
 ### The front depth range
 
@@ -122,7 +156,8 @@ While class ids are on, every frame resolves the depth after each layer and draw
 (about 30 extra passes). It is for capture, not for flying. During such a frame `u_sceneDepth` holds this frame's
 depth so far instead of last frame's. The picture is unchanged (checked: the canvas is byte-identical with ids on and off).
 
-`buffers()` needs `EXT_color_buffer_float`.
+`buffers()` needs `EXT_color_buffer_float`. On the 8-bit path (`?ldr=1`, or a device without float targets) there is
+no occlusion and no capture; the page draws as before.
 
 ## Cost (MEASURED 6 December 2026, Apple GPU, high tier)
 

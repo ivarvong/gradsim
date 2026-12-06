@@ -1,5 +1,6 @@
 """Budgets the gate can check without a GPU: per quality tier, the work the page counts itself (gfx/glcount.js, `?count=1`)
 for fixed views must not exceed the limits in budgets.json. Exceeding one fails with the offender's name.
+Also the most samplers any one linked program uses (gfx/gl.js SAMPLER_LIMIT: the limit is that constant, not a recording).
 Views: on final 1,460 m out by day in the cockpit view (the Cessna) at 1280 x 800, and the SR-71 in the chase view
 40 m behind it (TEMPORARY: drawn with ?visual=sr71 on the Cessna's physics until the SR-71 physics is merged).
 Counts: draw calls and vertices submitted in one frame, and GPU memory by the page's own accounting (textures,
@@ -23,6 +24,8 @@ def serve():
         except OSError: time.sleep(0.1)
     raise RuntimeError("web server did not start")
 
+sampler_limit = [None]
+
 async def measure():
     server, port = serve()
     out = {}
@@ -41,9 +44,11 @@ async def measure():
                 await page.evaluate("sim.count()")
                 c = json.loads(await page.evaluate("JSON.stringify(sim.count())"))
                 a = json.loads(await page.evaluate("JSON.stringify(sim.inspect('aircraft'))"))
+                s = json.loads(await page.evaluate("JSON.stringify(sim.debug('pipeline', 'samplers'))"))
+                sampler_limit[0] = s["limit"]
                 mem = c["memory"]
                 out[f"{name}/{tier}"] = {"drawCalls": c["drawCalls"], "vertices": c["vertices"], "gpuMemoryBytes": mem["textures"] + mem["renderbuffers"] + mem["buffers"],
-                                         "aircraftTriangles": a.get("triangles", 0) + ((a.get("cockpit") or {}).get("triangles", 0)), "aircraftDrawCalls": a.get("drawCalls", 0)}
+                                         "aircraftTriangles": a.get("triangles", 0) + ((a.get("cockpit") or {}).get("triangles", 0)), "aircraftDrawCalls": a.get("drawCalls", 0), "samplers": s["most"]}
             assert not errors, errors
             await page.close()
         await browser.close()
@@ -55,7 +60,7 @@ def main():
     if "--record" in sys.argv:
         doc = {"about": "Limits on counted work per view and tier (budget_check.py): the counts recorded on " + time.strftime("%Y-%m-%d") +
                f" plus {round((HEADROOM - 1) * 100)} % headroom. Raise a limit only with a reason in the commit.",
-               "measured": counts, "limits": {k: {m: int(v * HEADROOM + 0.999) for m, v in d.items()} for k, d in counts.items()}}
+               "measured": counts, "limits": {k: {m: (sampler_limit[0] if m == "samplers" else int(v * HEADROOM + 0.999)) for m, v in d.items()} for k, d in counts.items()}}
         json.dump(doc, open(BUDGETS, "w"), indent=1)
         print("recorded", BUDGETS)
     limits = json.load(open(BUDGETS))["limits"]

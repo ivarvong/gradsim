@@ -17,7 +17,7 @@ import { objectLayer } from "./layers/objects.js";
 import { imageryLayer } from "./layers/imagery.js";
 import { cityLights, NLCD } from "./surroundings.js";
 import { glowByAzimuth } from "./gfx/skyglow.js";
-import { program, capabilities, UNITS, FRAME_BINDING } from "./gfx/gl.js";
+import { program, capabilities, UNITS, FRAME_BINDING, SAMPLER_LIMIT } from "./gfx/gl.js";
 import { FRAME, FRAME_GLSL, COMMON_GLSL } from "./gfx/shading.js";
 import { createPipeline } from "./gfx/pipeline.js";
 import { createSkyLuts } from "./gfx/sky-luts.js";
@@ -242,7 +242,9 @@ export const CLOUDS = { ...CLOUD_DEFAULTS };
 export function createRenderer(canvas, world, anchor, detail, options = {}) {
   const gl = canvas.getContext("webgl2", { antialias: false, depth: false, alpha: false, powerPreference: "high-performance" });
   if (!gl) throw new Error("this browser has no WebGL2");
-  const caps = capabilities(gl);
+  // `?ldr=1`: the path of a device without float render targets (8-bit targets, every pass tone-maps its own output, no
+  // bloom, no screen-space occlusion), on one that has them, so it can be looked at and tested.
+  const caps = capabilities(gl, new URLSearchParams(globalThis.location?.search ?? "").get("ldr") === "1");
   gl.simDefines = caps.hdr ? "" : "#define LDR 1\n";
   let tierName = chooseTier({ param: options.tier, hdr: caps.hdr, coarsePointer: options.coarsePointer ?? false, device: options.device ?? null });
   // The scene's resolution relative to the tier's own (the frame-rate governor's lever, gfx/governor.js): the tier's
@@ -377,7 +379,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       if (id !== "pipeline") return layers.find((l) => l.id === id)?.debug?.(what) ?? null;
       if (what === "samplers") {
         const all = gl.simSamplers ?? [], most = all.reduce((a, s) => (s.length > a.length ? s : a), []);
-        return { limit: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), programs: all.length, most: most.length, names: most, over12: all.filter((s) => s.length > 12).map((s) => s.length + ": " + s.join(" ")) };
+        return { limit: SAMPLER_LIMIT, units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), programs: all.length, most: most.length, names: most, over: all.filter((s) => s.length > SAMPLER_LIMIT).map((s) => s.length + ": " + s.join(" ")) };
       }
       if (what && typeof what === "object") {
         if ("ao" in what) pipeline.setOcclusion(!!what.ao);
@@ -624,8 +626,8 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       timing.sky = clock() - t0;
       const bind = (unit, tex) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); };
       const bindShared = () => {
-        bind(UNITS.u_detail, detailTex); bind(UNITS.u_trans, luts.transmittance); bind(UNITS.u_skyView, luts.skyView);
-        bind(UNITS.u_aerial, luts.aerial); bind(UNITS.u_shadow, terrain.shadowTexture()); bind(UNITS.u_cityHeight, cityTex ?? cityStub);
+        bind(UNITS.u_detail, detailTex); bind(UNITS.u_trans, luts.transmittance); bind(UNITS.u_sky, luts.sky);
+        gl.activeTexture(gl.TEXTURE0 + UNITS.u_ground); gl.bindTexture(gl.TEXTURE_2D_ARRAY, terrain.groundTexture()); bind(UNITS.u_cityHeight, cityTex ?? cityStub);
         bind(UNITS.u_cloudShadow, clouds_.shadowTexture());
         bind(UNITS.u_occlusion, occ.texture); bind(UNITS.u_sceneDepth, occ.depth);
         gl.activeTexture(gl.TEXTURE0); shadows.bind();

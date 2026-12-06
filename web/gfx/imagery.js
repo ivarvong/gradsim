@@ -10,8 +10,10 @@
 //     free of other tiles' pixels), anisotropic filtering: the resident tiles (an LRU cache);
 //   - a page table, R16UI with 9 mip levels: level m holds, for the pyramid's level 8 - m, layer + 1 of each
 //     resident tile (0 absent) - one texelFetch finds a tile at any level;
-//   - the finest resident level per level-8 cell, minimised over the 3 x 3 neighbourhood and read with bilinear
-//     filtering, so that the level a fragment may use changes smoothly across the edge of finer coverage (no seam).
+//   - the finest resident level per level-8 cell, minimised over the 3 x 3 neighbourhood, in the top 4 bits of the
+//     level-8 page table's texels and interpolated between cells by the shader (four texelFetches), so that the level
+//     a fragment may use changes smoothly across the edge of finer coverage (no seam). It was its own R8 texture;
+//     in the page table it costs the ground's programs no sampler.
 // The fragment's level is the one whose texels match its footprint; it blends the two levels around it.
 //
 // Streaming (pure, `plan`): a tile is wanted when its parent's texels would be coarser than `bias` pixels at the
@@ -116,6 +118,8 @@ export function plan(index, bounds, eye, pixel, budget, bias = 1) {
  * and the finest resident level per finest-level cell minimised over 3 x 3 cells, as bytes (level + 1) x FINEST_STEP (0 none).
  * A tile counts only if its parent does, so the finest level at a cell has every coarser level under it.
  */
+/** The bit the finest level's code starts at in the top page table's texels; layer + 1 is below it (so at most 4,095 layers). */
+export const FINEST_SHIFT = 12;
 export function pageTables(resident) {
   // Level by level from the root: each cell's finest resident level is its own level where its tile is resident (and so
   // counts: its parent did), else its parent's. 87,381 cells in all instead of filling the level-8 grid once per tile
@@ -144,7 +148,10 @@ export function pageTables(resident) {
     const m = Math.min(rowMin[Math.max(0, y - 1) * N + x], rowMin[y * N + x], rowMin[Math.min(N - 1, y + 1) * N + x]);
     smooth[y * N + x] = (m + 1) * FINEST_STEP;
   }
-  return { pages, finest, smooth };
+  // The finest level's table as uploaded: the smoothed level's code (level + 1, 0 none) in the top 4 bits over layer + 1
+  // in the low 12 (FINEST_SHIFT). The shader reads both from the one integer texture: one sampler fewer in the ground's programs.
+  const top = Uint16Array.from(pages[LEVELS - 1], (v, i) => v | (smooth[i] / FINEST_STEP) << FINEST_SHIFT);
+  return { pages, finest, smooth, top };
 }
 
 /** Bytes of GPU memory for `layers` resident tiles (4 mip levels, 4 bytes a texel), plus the page tables. */
@@ -154,23 +161,23 @@ export function imageryMemory(layers) {
   const N = 1 << (LEVELS - 1);
   let pageTexels = 0;
   for (let m = 0, s = N; m < LEVELS; m++, s >>= 1) pageTexels += s * s;
-  return { tiles: layers * texels * 4, pages: pageTexels * 2 + N * N, perLayer: texels * 4 };
+  return { tiles: layers * texels * 4, pages: pageTexels * 2, perLayer: texels * 4 };
 }
 
 /**
  * GLSL: `vec4 imagery(vec2 uv, vec2 dx, vec2 dy)` returns the photograph's linear colour and its weight (0 where no
  * tile is resident) at grid coordinates uv (0..1, u east, v north) with the uv's screen derivatives.
- * Needs uniforms u_imgArray (sampler2DArray), u_imgPages (usampler2D), u_imgFinest (sampler2D), u_imgTexel0 (texels
+ * Needs uniforms u_imgArray (sampler2DArray), u_imgPages (usampler2D), u_imgTexel0 (texels
  * of level 0 per unit of u and v).
  */
 export const IMAGERY_GLSL = `
-uniform highp sampler2DArray u_imgArray; uniform highp usampler2D u_imgPages; uniform sampler2D u_imgFinest;
+uniform highp sampler2DArray u_imgArray; uniform highp usampler2D u_imgPages;
 uniform vec2 u_imgTexel0;
 vec3 imgTile(vec2 uv, int k, vec2 dx, vec2 dy, out float ok) {
   float n = float(1 << k);
   vec2 t = uv * n;
   ivec2 c = clamp(ivec2(floor(t)), ivec2(0), ivec2(int(n) - 1));
-  uint layer = texelFetch(u_imgPages, c, ${LEVELS - 1} - k).r;
+  uint layer = texelFetch(u_imgPages, c, ${LEVELS - 1} - k).r & ${(1 << 12) - 1}u;
   ok = layer > 0u ? 1.0 : 0.0;
   if (layer == 0u) return vec3(0.0);
   vec2 local = t - vec2(c);
@@ -178,8 +185,15 @@ vec3 imgTile(vec2 uv, int k, vec2 dx, vec2 dy, out float ok) {
   float g = n * ${CONTENT}.0 / ${TILE}.0;
   return textureGrad(u_imgArray, vec3(st, float(layer - 1u)), vec2(dx.x, -dx.y) * g, vec2(dy.x, -dy.y) * g).rgb;
 }
+/** The finest level resident at uv (-1: none), smoothed: the codes in the top page table's high bits, interpolated between cells. */
+float imgFinest(vec2 uv) {
+  vec2 q = uv * ${1 << 8}.0 - 0.5, fl = floor(q), f = q - fl; ivec2 i = ivec2(fl), m = ivec2(${(1 << 8) - 1});
+  float a = float(texelFetch(u_imgPages, clamp(i, ivec2(0), m), 0).r >> ${12}), b = float(texelFetch(u_imgPages, clamp(i + ivec2(1, 0), ivec2(0), m), 0).r >> ${12});
+  float c = float(texelFetch(u_imgPages, clamp(i + ivec2(0, 1), ivec2(0), m), 0).r >> ${12}), d = float(texelFetch(u_imgPages, clamp(i + ivec2(1, 1), ivec2(0), m), 0).r >> ${12});
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) - 1.0;
+}
 vec4 imagery(vec2 uv, vec2 dx, vec2 dy) {
-  float finest = texture(u_imgFinest, uv).r * (255.0 / ${28}.0) - 1.0;
+  float finest = imgFinest(uv);
   if (finest < -0.5) return vec4(0.0);
   // Footprint in level-0 texels: the longer axis, shortened by what anisotropic filtering resolves (up to 8 times).
   vec2 ax = dx * u_imgTexel0, ay = dy * u_imgTexel0;
@@ -220,10 +234,6 @@ export function createImagery(gl, caps, base, entry, layers, fetchBytes = async 
   gl.texStorage2D(gl.TEXTURE_2D, LEVELS, gl.R16UI, N, N);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  const finestTex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, finestTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, N, N, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(N * N));
-  for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
   // Scratch: one tile, mipmapped, copied level by level into its layer.
   const scratch = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, scratch);
@@ -312,24 +322,21 @@ export function createImagery(gl, caps, base, entry, layers, fetchBytes = async 
     return lo < 0 ? null : [lo, hi + 1];
   };
   function writePages() {
-    const { pages, smooth } = pageTables(state.resident);
+    const { pages, top } = pageTables(state.resident); pages[LEVELS - 1] = top;
     gl.bindTexture(gl.TEXTURE_2D, pages_);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     for (let k = 0; k < LEVELS; k++) {
       const n = 1 << k, rows = changedRows(pages[k], written?.pages[k], n);
       if (rows) gl.texSubImage2D(gl.TEXTURE_2D, LEVELS - 1 - k, 0, rows[0], n, rows[1] - rows[0], gl.RED_INTEGER, gl.UNSIGNED_SHORT, pages[k].subarray(rows[0] * n, rows[1] * n));
     }
-    gl.bindTexture(gl.TEXTURE_2D, finestTex);
-    const rows = changedRows(smooth, written?.smooth, N);
-    if (rows) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, rows[0], N, rows[1] - rows[0], gl.RED, gl.UNSIGNED_BYTE, smooth.subarray(rows[0] * N, rows[1] * N));
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    written = { pages, smooth };
+    written = { pages };
   }
   const pages_ = pages;
 
   return {
-    array, pages, finest: finestTex, layers,
+    array, pages, layers,
     /** `eye` as for `plan`; `perFrame` uploads at most. */
     update(eye, pixel, bias, perFrame) {
       state.frame++;
@@ -381,10 +388,6 @@ function createSharedImagery(gl, base, entry, layers, fetchBytes, { array: arr, 
   gl.texStorage2D(gl.TEXTURE_2D, LEVELS, gl.R16UI, N, N);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  const finestTex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, finestTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, N, N, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(N * N));
-  for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
   gl.bindTexture(gl.TEXTURE_2D, null);
   const OWNER = "naip-" + entry.sha256.slice(0, 8);
   const state = { index: null, hashes: new Map(), resident: new Map(), wanted: [], wantedSet: new Set(), uploaded: 0, failed: 0, bytes: 0, dirty: true, lastPlan: null, error: null, frame: 0, dirtyPlan: false };
@@ -440,22 +443,19 @@ function createSharedImagery(gl, base, entry, layers, fetchBytes, { array: arr, 
     return lo < 0 ? null : [lo, hi + 1];
   };
   function writePages() {
-    const { pages: pg, smooth } = pageTables(state.resident);
+    const { pages: pg, top } = pageTables(state.resident); pg[LEVELS - 1] = top;
     gl.bindTexture(gl.TEXTURE_2D, pages);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     for (let k = 0; k < LEVELS; k++) {
       const n = 1 << k, rows = changedRows(pg[k], written?.pages[k], n);
       if (rows) gl.texSubImage2D(gl.TEXTURE_2D, LEVELS - 1 - k, 0, rows[0], n, rows[1] - rows[0], gl.RED_INTEGER, gl.UNSIGNED_SHORT, pg[k].subarray(rows[0] * n, rows[1] * n));
     }
-    gl.bindTexture(gl.TEXTURE_2D, finestTex);
-    const rows = changedRows(smooth, written?.smooth, N);
-    if (rows) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, rows[0], N, rows[1] - rows[0], gl.RED, gl.UNSIGNED_BYTE, smooth.subarray(rows[0] * N, rows[1] * N));
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    written = { pages: pg, smooth };
+    written = { pages: pg };
   }
   return {
-    get array() { return arr.tex; }, pages, finest: finestTex, get layers() { return arr.layers; }, shared: true,
+    get array() { return arr.tex; }, pages, get layers() { return arr.layers; }, shared: true,
     update(eye, pixel, bias) {
       state.frame++;
       if (!state.index) return;

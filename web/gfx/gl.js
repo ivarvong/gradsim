@@ -5,7 +5,7 @@
  * Texture units every scene program may read without binding them itself (bound once per frame by render.js).
  * Layers use units 0 to 2 for their own textures.
  */
-export const UNITS = { u_detail: 3, u_shadow: 4, u_trans: 5, u_skyView: 6, u_aerial: 7, u_cover: 8, u_terrainNormal: 9, u_imgArray: 10, u_imgPages: 11, u_imgFinest: 12, u_objShadow: 13, u_cityHeight: 15, u_cloudShadow: 16, u_occlusion: 17, u_sceneDepth: 18 };   // 14 is the water pass's previous-frame blur (layers/water.js)
+export const UNITS = { u_detail: 3, u_ground: 4, u_trans: 5, u_sky: 6, u_imgArray: 10, u_imgPages: 11, u_objShadow: 13, u_cityHeight: 15, u_cloudShadow: 16, u_occlusion: 17, u_sceneDepth: 18 };   // 14 is the water pass's previous-frame blur (layers/water.js)
 
 /** The uniform block binding point of the frame block. */
 export const FRAME_BINDING = 0;
@@ -35,6 +35,24 @@ float simHash(float x) { return simHash(vec2(x, 0.618)); }
 `;
 // SAMPLER_2D, _3D, _CUBE, _2D_SHADOW, _2D_ARRAY, _2D_ARRAY_SHADOW, _CUBE_SHADOW, and the integer and unsigned 2D, 3D, cube, array ones.
 const SAMPLER_TYPES = new Set([0x8b5e, 0x8b5f, 0x8b60, 0x8b62, 0x8dc1, 0x8dc4, 0x8dc5, 0x8dca, 0x8dcb, 0x8dcc, 0x8dcf, 0x8dd2, 0x8dd3, 0x8dd4, 0x8dd7]);
+/**
+ * The most samplers any one program may use. A WebGL 2 fragment shader is sure of 16 texture units
+ * (MAX_TEXTURE_IMAGE_UNITS; phones have exactly that), and a program over it does not link. CHOSEN 12: four spare, so a
+ * feature that adds a sampler to the shared GLSL does not break the ground's programs on the day it lands. The gate
+ * holds every program to it (budget_check.py "samplers"); test/samplers.test.mjs holds the shared GLSL's own count.
+ */
+export const SAMPLER_LIMIT = 12;
+/** The names of the samplers among a program's active uniforms ({ name, type, size } each), an array's once per element. Pure. */
+export function samplersOf(activeUniforms) {
+  const out = [];
+  for (const u of activeUniforms) if (SAMPLER_TYPES.has(u.type)) for (let k = 0; k < u.size; k++) out.push(u.name);
+  return out;
+}
+/** The names of the samplers a GLSL source declares (comments ignored): an upper bound on what a program with it uses. Pure. */
+export function declaredSamplers(source) {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  return [...new Set([...code.matchAll(/\buniform\s+(?:(?:highp|mediump|lowp)\s+)?[iu]?sampler\w+\s+(\w+)/g)].map((m) => m[1]))];
+}
 export function program(gl, vs, fs) {
   const defines = (gl.simDefines ?? "") + PRECISION + HASH;
   // SIM_FRAGMENT marks the fragment stage for the shared GLSL (derivatives and gl_FragCoord exist only there).
@@ -65,19 +83,19 @@ export function program(gl, vs, fs) {
   // The object shadows' block (gfx/shadow.js), binding 1, in every program that includes the common GLSL.
   const shadowBlock = gl.getUniformBlockIndex(p, "Shadow");
   if (shadowBlock !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, shadowBlock, 1);
-  const uniforms = {}, samplers = [];
+  const uniforms = {}, active = [];
   gl.useProgram(p);
   for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
     const info = gl.getActiveUniform(p, i), name = info.name, loc = gl.getUniformLocation(p, name);
     if (!loc) continue;
     uniforms[name] = loc;
     if (UNITS[name] !== undefined) gl.uniform1i(loc, UNITS[name]);
-    if (SAMPLER_TYPES.has(info.type)) for (let k = 0; k < info.size; k++) samplers.push(name);
+    active.push(info);
   }
   // Every program's samplers, for the count against MAX_TEXTURE_IMAGE_UNITS (16 on most phones, and the least WebGL 2
   // allows): render.js debug("pipeline", "samplers"). A shared sampler added to COMMON_GLSL lands in every program
   // that reaches it.
-  (gl.simSamplers ??= []).push(samplers);
+  (gl.simSamplers ??= []).push(samplersOf(active));
   return { p, uniforms };
 }
 
@@ -119,8 +137,8 @@ export function fullscreen(gl, vao, w, h) {
 }
 
 /** What render targets this context can have: float colour buffers (HDR) or only 8-bit. */
-export function capabilities(gl) {
-  const cbf = gl.getExtension("EXT_color_buffer_float"), cbh = cbf ? null : gl.getExtension("EXT_color_buffer_half_float");
+export function capabilities(gl, ldr = false) {
+  const cbf = ldr ? null : gl.getExtension("EXT_color_buffer_float"), cbh = cbf || ldr ? null : gl.getExtension("EXT_color_buffer_half_float");
   const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
   let hdr = !!(cbf || cbh), msaaHdr = 0;
   if (hdr) {

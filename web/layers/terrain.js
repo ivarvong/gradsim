@@ -67,7 +67,6 @@ void main() { v_col = a_col; v_pos = a_pos; v_cell = a_cell; gl_Position = viewP
 // The ground's material at a point, shared by the terrain pass and the airport's ground (layers/airport.js):
 // the photograph where a tile is resident, else the land-cover materials, with the season; and the shading normal.
 export const GROUND_GLSL = `
-uniform sampler2D u_cover; uniform sampler2D u_terrainNormal;
 uniform float u_coverOn; uniform vec4 u_trees; uniform float u_treesOn;
 uniform float u_imageryOn; uniform float u_imgScale;
 uniform vec4 u_seamIn;     // the continental base's colour match at the tile's edge: rgb gain at the edge, band (m) (layers/globe.js)
@@ -82,7 +81,7 @@ struct Ground { vec3 albedo; vec3 n; float trees; float impervious; vec4 photo; 
 Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
   Ground G;
   vec2 size = gridSize.xy;
-  vec4 nt = texture(u_terrainNormal, (cell + 0.5) / size);
+  vec4 nt = texture(u_ground, vec3((cell + 0.5) / size, 1.0));
   vec2 nxz = nt.rg * 2.0 - 1.0;
   vec3 n = normalize(vec3(nxz.x, sqrt(max(1.0 - dot(nxz, nxz), 0.0)), nxz.y));
   if (nOver.w > 0.5) n = nOver.xyz;
@@ -94,12 +93,12 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
   vec2 uvdx = dFdx(uv), uvdy = dFdy(uv);
   vec4 photo = u_imageryOn > 0.5 ? imagery(uv, uvdx, uvdy) : vec4(0.0);
   vec4 comp = vec4(0.0);
-  if (u_coverOn > 0.5) { comp = texture(u_cover, (cell + 0.5) / size); impervious = comp.b; }
+  if (u_coverOn > 0.5) { comp = texture(u_ground, vec3((cell + 0.5) / size, 2.0)); impervious = comp.b; }
   if (photo.a < 0.999) {
   if (u_coverOn > 0.5) {
     // Warp the lookup by up to about a cell so that classes meet in irregular edges.
     vec2 warp = (texture(u_detail, p.xz / 173.0).rg - 0.5) * 2.2;
-    vec4 cw = texture(u_cover, (cell + warp + 0.5) / size);
+    vec4 cw = texture(u_ground, vec3((cell + warp + 0.5) / size, 2.0));
     cw.a = max(cw.a, nt.b);
     vec4 comp = cw;                         // nodes under water whose bed is lowered: wet ground
     float decid = comp.r, ever = comp.g; impervious = comp.b;
@@ -192,7 +191,7 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
     // Where the finest photo here is magnified (a texel over more than about two pixels: level 5's 3.6 m seen from
     // 1,500 ft), its blur reads as fog: grain at a third of a texel, stronger on vegetation (crowns), CHOSEN 12 %.
     {
-      float texel = ${(115.57).toFixed(2)} / exp2(max(texture(u_imgFinest, uv).r * (255.0 / 28.0) - 1.0, 0.0));
+      float texel = ${(115.57).toFixed(2)} / exp2(max(imgFinest(uv), 0.0));
       float mag = texel / max(foot, 1e-3);
       float w = smoothstep(1.5, 4.0, mag) * photo.a;
       if (w > 0.0) {
@@ -356,15 +355,24 @@ export function normalTexels(tile) {
   return out;
 }
 
-const mipmapped = (gl, w, h, data) => {
+/**
+ * The region's grid maps as one RGBA8 array (u_ground, gfx/shading.js): layer 0 the terrain's shadow (drawn into, read at
+ * level 0 only), 1 `normal`, 2 `cover` (null: zeros). Mipmapped for the two that are read with derivatives. One sampler
+ * in every scene program instead of three: the ground's programs were at the 16 a WebGL 2 fragment shader is sure of.
+ */
+const groundArray = (gl, w, h, normal, cover) => {
   const t = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, t);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
-  gl.generateMipmap(gl.TEXTURE_2D);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
-  gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+  const data = new Uint8Array(w * h * 4 * 3);
+  data.fill(255, 0, w * h * 4);
+  if (normal) data.set(normal, w * h * 4);
+  if (cover) data.set(cover, w * h * 8);
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, w, h, 3, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, p, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
   return t;
 };
 
@@ -375,8 +383,8 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
   // A base-only place (web/world/regions.json "conus": an eye anywhere, the continental base draws the ground): the tile is
   // the coarse CONUS physics tile, used for the eye's ground and geoid only, and nothing is drawn from it here.
   if (manifest?.base_only) {
-    const white = texture2d(gl, 1, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST, new Uint8Array([255, 255, 255, 255]));
-    return { id: "terrain", label: "Terrain", source: "(drawn by the continental base)", shadowTexture: () => white, heightAt: () => null, fineTerrain: null,
+    const white = groundArray(gl, 1, 1, null, null);
+    return { id: "terrain", label: "Terrain", source: "(drawn by the continental base)", groundTexture: () => white, heightAt: () => null, fineTerrain: null,
       prepare() {}, draw() {}, inspect: () => ({ drawCalls: 0, vertices: 0, triangles: 0, baseOnly: true }) };
   }
   const { coarse: COARSE, i0, i1, j0, j1 } = meshWindow(tile, detail);
@@ -389,8 +397,7 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
   const fine = mesh(gl, prog, fv, fi);
   const grid = surroundings?.cover;
   const usable = grid && grid.rows === tile.rows && grid.cols === tile.cols;
-  const coverTex = mipmapped(gl, usable ? grid.cols : 1, usable ? grid.rows : 1, usable ? coverComposition(grid) : new Uint8Array(4));
-  const normalTex = mipmapped(gl, tile.cols, tile.rows, normalTexels(tile));
+  const groundTex = groundArray(gl, tile.cols, tile.rows, normalTexels(tile), usable ? coverComposition(grid) : null);
   // Heights for the shadow pass (read with texelFetch only, so a float format needs no filtering extension).
   const heights = new Float32Array(tile.rows * tile.cols);
   for (let i = 0, k = 0; i < tile.rows; i++) for (let j = 0; j < tile.cols; j++, k++) heights[k] = tile.height(i, j);
@@ -399,8 +406,8 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
   const fineTerrain = fineRegion ? createFineTerrain({ gl, frame, tile, manifest, base, caps, heightTex, wheel, groundGlsl: GROUND_GLSL, fs: { COMMON_GLSL, SURFACE_LIGHT_GLSL } }) : null;
   // Blades of grass near the eye (layers/grass.js), on the ground these passes draw.
   const grass = createGrass({ gl, frame, tile, win: meshWindow(tile, detail), wheel, fineTerrain, field: airport?.field ?? null });
-  const shadowTex = texture2d(gl, tile.cols, tile.rows, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
-  const shadowFb = target(gl, shadowTex);
+  const shadowFb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, groundTex, 0, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const shadowProg = program(gl, FULLSCREEN_VS, SHADOW_FS);
   const metres = [tile.step * 111320 * Math.cos((tile.south + tile.step * tile.rows / 2) * Math.PI / 180), tile.step * 110950];
   let grassOn = true;
@@ -408,7 +415,8 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
   const moved = (a, b, deg) => !a || a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < Math.cos(deg * Math.PI / 180);
   return {
     id: "terrain", label: "Terrain", source: "USGS 3DEP 1/3 arc-second, NOAA GEOID18",
-    shadowTexture: () => shadowTex,
+    /** The region's grid maps (u_ground): the shadow drawn here, the normal, the cover. Bound once a frame by render.js. */
+    groundTexture: () => groundTex,
     /** Drawn height (m above the ellipsoid) at grid position (i, j), the fine terrain's where it is in (for objects). */
     heightAt: (i, j) => fineTerrain?.heightAt(i, j) ?? null,
     /** The fine terrain (terrain-fine.js) for passes that lie on it, or null. */
@@ -461,22 +469,18 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
             const arr = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, arr);
             gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
             gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-            stubs = { array: arr, pages: t2(gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, new Uint16Array(1)), finest: t2(gl.R8, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1)) };
+            stubs = { array: arr, pages: t2(gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, new Uint16Array(1)) };
           }
           gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgArray); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stubs.array);
           gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgPages); gl.bindTexture(gl.TEXTURE_2D, stubs.pages);
-          gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgFinest); gl.bindTexture(gl.TEXTURE_2D, stubs.finest);
         }
         if (img?.stream) {
           gl.uniform1f(U.u_imgScale, img.scale); gl.uniform2f(U.u_imgTexel0, 240, 240);
           gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgArray); gl.bindTexture(gl.TEXTURE_2D_ARRAY, img.stream.array);
           gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgPages); gl.bindTexture(gl.TEXTURE_2D, img.stream.pages);
-          gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgFinest); gl.bindTexture(gl.TEXTURE_2D, img.stream.finest);
         }
         const sm = seamInside?.() ?? null;
         gl.uniform4f(U.u_seamIn, ...(sm ?? [1, 1, 1, 0])); gl.uniform2f(U.u_seamCell, metres[0], metres[1]);
-        gl.activeTexture(gl.TEXTURE0 + UNITS.u_cover); gl.bindTexture(gl.TEXTURE_2D, coverTex);
-        gl.activeTexture(gl.TEXTURE0 + UNITS.u_terrainNormal); gl.bindTexture(gl.TEXTURE_2D, normalTex);
         gl.activeTexture(gl.TEXTURE0);
       };
       bindGround(prog.uniforms);

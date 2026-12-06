@@ -13,7 +13,7 @@ export function imageryLayer({ gl, caps, frame, tile, manifest, base, anchorHeig
     // A new cache size (a tier change) starts a new cache; the old one's textures are freed. With the shared photo
     // array (render.js) the plan's budget changes and the array stays.
     if (stream && shared) { layersFor = t.imagery.layers; return; }
-    if (stream) for (const tex of [stream.array, stream.pages, stream.finest]) gl.deleteTexture(tex);
+    if (stream) for (const tex of [stream.array, stream.pages]) gl.deleteTexture(tex);
     stream = createImagery(gl, caps, base, entry, t.imagery.layers, undefined, shared?.());
     layersFor = t.imagery.layers;
   };
