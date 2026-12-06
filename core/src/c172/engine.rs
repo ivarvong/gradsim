@@ -121,49 +121,182 @@ fn torque(mep: f64) -> f64 {
     mep * DISPLACEMENT / (4.0 * PI)
 }
 
-/// Mass flow through an orifice of effective area `area` from total pressure `p0` (temperature `t0`) to `p`: the
-/// isentropic compressible flow, choked below the critical ratio.
-fn orifice(area: f64, p0: f64, t0: f64, p: f64) -> f64 {
+/// The throttle's flow function and its slope: psi(r) for the pressure ratio `r` across the orifice (isentropic
+/// compressible flow, choked below the critical ratio), and d psi / d r. The slope is infinite at r = 1.
+fn flow_function(r: f64) -> (f64, f64) {
     const G: f64 = 1.4;
-    let r = (p / p0).clamp(0.0, 1.0);
     let critical = 0.528_28;
-    let psi = if r <= critical {
-        0.684_7
-    } else {
-        num::sqrt((2.0 * G / (G - 1.0) * (num::pow(r, 2.0 / G) - num::pow(r, (G + 1.0) / G))).max(0.0))
-    };
-    area * p0 / num::sqrt(crate::air::R * t0) * psi
+    if r <= critical {
+        return (0.684_7, 0.0);
+    }
+    let (a, b) = (num::pow(r, 2.0 / G), num::pow(r, (G + 1.0) / G));
+    let k = 2.0 * G / (G - 1.0);
+    let psi = num::sqrt((k * (a - b)).max(0.0));
+    (psi, k * ((2.0 / G) * a - ((G + 1.0) / G) * b) / (r * 2.0 * psi))
+}
+
+/// Mass flow through an orifice of effective area `area` from total pressure `p0` (temperature `t0`) to `p`, and its
+/// slope with `p`.
+fn orifice(area: f64, p0: f64, t0: f64, p: f64) -> (f64, f64) {
+    let r = (p / p0).clamp(0.0, 1.0);
+    let (psi, slope) = flow_function(r);
+    let k = area * p0 / num::sqrt(crate::air::R * t0);
+    (k * psi, if p > 0.0 && p < p0 { k * slope / p0 } else { 0.0 })
 }
 
 /// Ideal-cycle volumetric efficiency for intake pressure `pi` and exhaust pressure `pe` (Heywood ch. 6), with an
-/// empirical breathing efficiency `eta` (the airflow calibration).
-fn volumetric(eta: f64, pi: f64, pe: f64) -> f64 {
-    let ratio = (pe / pi.max(100.0)).clamp(0.2, 20.0);
-    (eta * (COMPRESSION - num::pow(ratio, 1.0 / 1.4)) / (COMPRESSION - 1.0)).clamp(0.0, 1.2)
+/// empirical breathing efficiency `eta` (the airflow calibration), and its slope with `pi`.
+fn volumetric(eta: f64, pi: f64, pe: f64) -> (f64, f64) {
+    let raw = pe / pi.max(100.0);
+    let ratio = raw.clamp(0.2, 20.0);
+    let power = num::pow(ratio, 1.0 / 1.4);
+    let free = eta * (COMPRESSION - power) / (COMPRESSION - 1.0);
+    let inside = pi > 100.0 && raw > 0.2 && raw < 20.0 && free > 0.0 && free < 1.2;
+    (free.clamp(0.0, 1.2), if inside { eta * power / (1.4 * pi * (COMPRESSION - 1.0)) } else { 0.0 })
 }
 
+/// How a manifold-pressure solve went, for the tests and the validation table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ManifoldSolve {
+    /// Absolute manifold pressure, Pa, and the engine's air mass flow there, kg/s.
+    pub map: f64,
+    pub air: f64,
+    /// Throttle flow less engine demand at `map`, kg/s: zero at the exact solution.
+    pub residual: f64,
+    /// The slope of that residual with manifold pressure, kg/s per Pa (negative: the flow falls and the demand rises).
+    pub slope: f64,
+    /// Evaluations of the residual.
+    pub evaluations: u32,
+}
+
+/// The lowest manifold pressure the solve considers, Pa.
+pub const MANIFOLD_FLOOR: f64 = 500.0;
+/// A manifold solve ends when its Newton step, as a pressure, is below this fraction (2^-49) of the inlet total
+/// pressure: 1.8e-10 Pa at sea level, about a dozen units in the last place of the pressure.
+pub const MANIFOLD_STEP: f64 = 1.0 / 562_949_953_421_312.0;
+/// The most residual evaluations a manifold solve may take: a bound, so the loop provably ends. The most any solve
+/// took in the tests' sweep is printed by `core/tests/solvers.rs`.
+pub const MANIFOLD_EVALUATIONS: u32 = 120;
+
 impl EngineData {
+    /// The throttle's open area, m^2, at lever `t` (0..1) with a fraction `ice` of the bore blocked.
+    pub fn throttle_area(&self, t: f64, ice: f64) -> f64 {
+        let open = self.throttle_idle + (self.throttle_max - self.throttle_idle) * (1.0 - num::cos(0.5 * PI * t));
+        open * (1.0 - ice.clamp(0.0, 1.0))
+    }
+
+    /// The engine's air mass flow (kg/s) at manifold pressure `map` and crankshaft speed `w`, and its slope with `map`.
+    fn demand(&self, w: f64, inlet_t: f64, ambient: f64, map: f64) -> (f64, f64) {
+        let (vol, slope) = volumetric(self.breathing, map, ambient);
+        let k = DISPLACEMENT * w / (4.0 * PI * crate::air::R * inlet_t);
+        (vol * map * k, (vol + map * slope) * k)
+    }
+
+    /// The manifold's mass balance at pressure `map`: throttle flow less engine demand (kg/s), and its slope.
+    pub fn manifold_balance(&self, w: f64, area: f64, p0: f64, inlet_t: f64, ambient: f64, map: f64) -> (f64, f64) {
+        let (flow, flow_slope) = orifice(area, p0, inlet_t, map);
+        let (demand, demand_slope) = self.demand(w, inlet_t, ambient, map);
+        (flow - demand, flow_slope - demand_slope)
+    }
+
     /// Absolute manifold pressure (Pa) and the engine's air mass flow (kg/s) at crankshaft speed `w` (rad/s), throttle
     /// `t` (0..1), carburettor inlet total pressure `p0` and temperature `inlet_t`, exhausting to `ambient`: where the
-    /// throttle's flow equals the engine's pumping, by bisection (fixed count: same bits everywhere).
+    /// throttle's flow equals the engine's pumping.
     pub fn manifold(&self, w: f64, t: f64, ice: f64, p0: f64, inlet_t: f64, ambient: f64) -> (f64, f64) {
-        let open = self.throttle_idle + (self.throttle_max - self.throttle_idle) * (1.0 - num::cos(0.5 * PI * t));
-        let area = open * (1.0 - ice.clamp(0.0, 1.0));
-        let demand = |map: f64| {
-            let rho = map / (crate::air::R * inlet_t);
-            volumetric(self.breathing, map, ambient) * rho * DISPLACEMENT * w / (4.0 * PI)
+        let s = self.manifold_solve(w, self.throttle_area(t, ice), p0, inlet_t, ambient);
+        (s.map, s.air)
+    }
+
+    /// The manifold pressure by Newton's method inside a bracket (the throttle's flow falls with manifold pressure
+    /// and the engine's demand rises, so the balance has one root between `MANIFOLD_FLOOR` and `p0`).
+    ///
+    /// Every iterate stays inside the bracket, and the bracket closes on the sign of the balance: a Newton step that
+    /// would leave it, or that is converging slower than bisection, is replaced by a bisection. It ends when
+    /// Newton's step is below `MANIFOLD_STEP` of the inlet pressure (under 2e-10 Pa; the 40 bisections this replaces
+    /// stopped at 9e-8 Pa), when the balance is exactly zero, or when the bracket has no floating-point number strictly inside.
+    /// The arithmetic is IEEE add, multiply, divide, square root and `num::pow` only, in one fixed order, so the
+    /// iterates and their count are the same bits on every platform (`core/tests/solvers.rs`, and the gate's
+    /// fingerprints in WebAssembly and native).
+    pub fn manifold_solve(&self, w: f64, area: f64, p0: f64, inlet_t: f64, ambient: f64) -> ManifoldSolve {
+        let f = |map: f64| self.manifold_balance(w, area, p0, inlet_t, ambient, map);
+        let done = |map: f64, (residual, slope): (f64, f64), evaluations: u32| ManifoldSolve {
+            map,
+            air: self.demand(w, inlet_t, ambient, map).0,
+            residual,
+            slope,
+            evaluations,
         };
-        let (mut lo, mut hi) = (500.0, p0);
+        let (mut lo, mut hi) = (MANIFOLD_FLOOR, p0);
+        // The ends: a throttle that passes less than the engine takes at the floor, an engine that takes nothing.
+        let at_lo = f(lo);
+        if at_lo.0 <= 0.0 || hi <= lo || at_lo.0.is_nan() {
+            return done(lo, at_lo, 1);
+        }
+        let at_hi = f(hi);
+        if at_hi.0 >= 0.0 || at_hi.0.is_nan() {
+            return done(hi, at_hi, 2);
+        }
+        // The unknown is s = sqrt(p0 - MAP): the throttle's flow goes as the square root of the pressure drop near an
+        // open throttle, so the balance is smooth in s where it has a vertical tangent in MAP. It rises with s.
+        let f = |s: f64| {
+            let (balance, slope) = f(p0 - s * s);
+            (balance, -2.0 * s * slope)
+        };
+        (lo, hi) = (0.0, num::sqrt(hi - lo));
+        let mut x = 0.5 * (lo + hi);
+        let mut fx = f(x);
+        let mut evaluations = 3;
+        // The last step and the one before it.
+        let (mut step, mut before) = (0.5 * (hi - lo), hi - lo);
+        while evaluations < MANIFOLD_EVALUATIONS && fx.0 != 0.0 {
+            if fx.0 < 0.0 {
+                lo = x
+            } else {
+                hi = x
+            }
+            let newton = x - fx.0 / fx.1;
+            // Done when Newton's step is below the tolerance as a pressure (d MAP = 2 s ds).
+            if 2.0 * x * (newton - x).abs() <= p0 * MANIFOLD_STEP {
+                if newton > lo && newton < hi {
+                    x = newton;
+                }
+                break;
+            }
+            // Newton's step unless it leaves the bracket or the balance is falling slower than a bisection would
+            // make it (twice the balance against the slope times the step before last: Press et al., Numerical
+            // Recipes, `rtsafe`).
+            let converging = (2.0 * fx.0).abs() <= (before * fx.1).abs();
+            let next = if newton > lo && newton < hi && converging { newton } else { 0.5 * (lo + hi) };
+            if !(next > lo && next < hi) {
+                break;
+            }
+            before = step;
+            step = (next - x).abs();
+            x = next;
+            fx = f(x);
+            evaluations += 1;
+        }
+        let x = p0 - x * x;
+        let fx = self.manifold_balance(w, area, p0, inlet_t, ambient, x);
+        done(x, fx, evaluations)
+    }
+
+    /// The solver this module used before: 40 bisections of the same balance. Kept as the reference the tests and the
+    /// validation table measure the Newton solve against; nothing flies on it.
+    pub fn manifold_bisection(&self, w: f64, area: f64, p0: f64, inlet_t: f64, ambient: f64) -> ManifoldSolve {
+        let f = |map: f64| self.manifold_balance(w, area, p0, inlet_t, ambient, map);
+        let (mut lo, mut hi) = (MANIFOLD_FLOOR, p0);
         for _ in 0..40 {
             let mid = 0.5 * (lo + hi);
-            if orifice(area, p0, inlet_t, mid) > demand(mid) {
+            if f(mid).0 > 0.0 {
                 lo = mid
             } else {
                 hi = mid
             }
         }
         let map = 0.5 * (lo + hi);
-        (map, demand(map))
+        let (residual, slope) = f(map);
+        ManifoldSolve { map, air: self.demand(w, inlet_t, ambient, map).0, residual, slope, evaluations: 41 }
     }
 
     /// Gross indicated mean effective pressure of combustion at best-power mixture, both magnetos, Pa.
