@@ -166,18 +166,19 @@ vec3 lampE(vec3 p, vec3 nb) {
 }
 /**
  * The eye's adaptation to the cabin. The frame is exposed for the world outside; looking into the cabin the eye
- * adapts locally, in level and in colour: a dark surface is raised by up to u_light.w (c172-cockpit.js adaptation),
- * a surface already as bright as the world outside (a sunlit patch) is left alone, and the cabin's own illuminant
- * (the light through its windows, fill) is taken 70 % of the way to white (the incomplete adaptation of von Kries
- * with D = 0.7, CIECAM02's order for a dim surround).
+ * adapts locally, in level and in colour. A dark surface is raised by u_light.w (adaptation() below); the gain falls
+ * to 1 for a surface as bright as the world outside (pre-exposed luminance 0.5: a sunlit white), so a patch of
+ * sunlight in the cabin is as bright as the same surface outside and no brighter. The cabin's own illuminant (the
+ * light through its windows, fill) is taken 70 % of the way to white (von Kries with D = 0.7, the incomplete
+ * adaptation of CIECAM02 for a dim surround), by the same weight.
  */
 vec3 adapt(vec3 L, vec3 fill) {
   const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-  float Y = dot(L, LUMA), fy = dot(fill, LUMA);
+  float Y = dot(L, LUMA), fy = dot(fill, LUMA), G = u_light.w;
   vec3 wb = fy > 1e-9 ? mix(vec3(1.0), clamp(vec3(fy) / max(fill, vec3(fy * 0.25)), 0.25, 4.0), 0.7) : vec3(1.0);
   wb /= max(dot(wb, LUMA), 1e-6);
-  float dark = 1.0 / (1.0 + Y / 0.03);
-  return L * mix(vec3(1.0), wb, dark) * (1.0 + (u_light.w - 1.0) * dark);
+  float w = 1.0 / (1.0 + (G - 1.0) * Y / 0.5);
+  return L * mix(vec3(1.0), wb, w) * (G * w);
 }
 void main() {
   int mat = int(v_ids.x + 0.5), inst = int(v_ids.y + 0.5);
@@ -217,7 +218,7 @@ void main() {
   vec3 ab = abs(nb);
   vec2 su = ab.x > ab.y && ab.x > ab.z ? v_body.yz : ab.y > ab.z ? v_body.xz : v_body.xy;
   if (mat == ${MAT.face}) { Face fc = instrument(inst, v_uv); albedo = fc.albedo; rough = fc.rough; }
-  else if (mat == ${MAT.panel}) { float c = vnoise(su * 900.0) * 0.6 + vnoise(su * 2300.0) * 0.4; albedo = vec3(0.060, 0.061, 0.063) * (0.9 + 0.2 * c); rough = 0.86; bump = 0.5; }
+  else if (mat == ${MAT.panel}) { float c = vnoise(su * 900.0) * 0.6 + vnoise(su * 2300.0) * 0.4; albedo = vec3(0.095, 0.096, 0.100) * (0.9 + 0.2 * c); rough = 0.86; bump = 0.5; }
   else if (mat == ${MAT.bezel}) { albedo = vec3(0.016); rough = 0.38; }
   else if (mat == ${MAT.glare}) { float c = vnoise(su * 600.0) * 0.5 + vnoise(su * 1700.0) * 0.5; albedo = vec3(0.032, 0.032, 0.031) * (0.85 + 0.3 * c); rough = 0.9; bump = 0.8; }
   else if (mat == ${MAT.trim}) { float c = vnoise(su * 700.0); albedo = vec3(0.42, 0.40, 0.36) * (0.95 + 0.1 * c); rough = 0.62; bump = 0.25; }
@@ -232,7 +233,7 @@ void main() {
   else if (mat == ${MAT.label}) {
     // White print on the panel's paint, from the atlas (v_uv is the atlas position).
     float ink_ = texture(u_faces, v_uv).r;
-    albedo = mix(vec3(0.060, 0.061, 0.063), INK, ink_); rough = 0.8;
+    albedo = mix(vec3(0.095, 0.096, 0.100), INK, ink_); rough = 0.8;
   }
   else if (mat == ${MAT.screen}) { albedo = vec3(0.012, 0.014, 0.013); rough = 0.25; }
   else if (mat == ${MAT.lens}) { albedo = vec3(0.6); rough = 0.3; emit = v_uv.x; }
@@ -276,14 +277,15 @@ void main() {
  * The eye's adaptation to the cabin, as a gain on the cabin's luminance. The frame's exposure is set for the world
  * outside (gfx/light.js). The cabin's own adapting luminance is its mean reflectance under the light that gets in:
  * `skyLux` and `sunLux` (horizontal sky illuminance and the Sun's beam, lux) through glazing that the point sees over
- * about a tenth of its hemisphere (ESTIMATE), plus the lamps' `lampLux` on the panel. The eye, glancing between the
- * two, adapts half way in log luminance (CHOSEN 0.5; Stevens' brightness law makes a full match unnatural), never
- * below the outside exposure and never by more than three stops. Pure; tested.
+ * about a twenty-fifth of its hemisphere (ESTIMATE: the panel faces aft, away from the windscreen), plus the lamps' `lampLux` on the panel. The eye, glancing between the
+ * two, adapts 70 % of the way in log luminance (CHOSEN: with less the shaded panel's white marks sit under a
+ * mid grey and are hard to read; with all of it the cabin looks floodlit), never below the outside exposure and never
+ * by more than 3.5 stops. Pure; tested.
  */
 export function adaptation(skyLux, sunLux, lampLux, exposure) {
   const outside = 0.18 / Math.max(exposure, 1e-12);                                  // the luminance shown at mid grey
-  const cabin = CABIN_ALBEDO / Math.PI * (0.10 * (skyLux + 0.3 * sunLux) + lampLux);
-  return Math.max(1, Math.min(8, Math.sqrt(outside / Math.max(cabin, 1e-9))));
+  const cabin = CABIN_ALBEDO / Math.PI * (0.04 * (skyLux + 0.3 * sunLux) + lampLux);
+  return Math.max(1, Math.min(11.3, Math.pow(outside / Math.max(cabin, 1e-9), 0.7)));
 }
 
 /** The cockpit renderer. draw(f, model, vp, vehicle) draws both passes with the frame's light. */

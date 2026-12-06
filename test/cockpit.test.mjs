@@ -142,7 +142,7 @@ test("sight picture: the camera sits at the design eye and looks along the longi
     const F = Math.hypot(W, H) * 0.46, cy = cockpitBoresight(W, H, F);
     assert.ok(cy >= 0.25 * H && cy <= 0.45 * H, `${W}x${H}: boresight ${cy}`);
   }
-  near(cockpitBoresight(1280, 800, Math.hypot(1280, 800) * 0.46), 800 - (26 - 5.35) / (46 - 16.5) * Math.hypot(1280, 800) * 0.46, 1e-6, "1280 x 800");
+  near(cockpitBoresight(1280, 800, Math.hypot(1280, 800) * 0.46), 800 - (26 - 4.75) / (46 - 16.5) * Math.hypot(1280, 800) * 0.46, 1e-6, "1280 x 800");
 });
 
 test("cabin controls move as the pilot's do", () => {
@@ -158,4 +158,10 @@ test("cabin controls move as the pilot's do", () => {
   const turned = partTransforms({ roll: 1 }, {}), c = onPanel(-YOKE.bl, YOKE.wl), horn = [c[0], c[1] + 0.14, c[2]];
   const z = turned[o + 2] * horn[0] + turned[o + 6] * horn[1] + turned[o + 10] * horn[2] + turned[o + 14];
   assert.ok(z > horn[2] + 0.1, "right horn down");
+});
+
+import { facesClear } from "../web/aircraft/c172-cabin.js";
+test("every instrument's face is in plain view from the design eye, at each tier, and from a seat 3 cm either way", () => {
+  for (const tier of ["low", "medium", "high"]) assert.deepEqual(facesClear(tier), { ok: true, blocked: [] }, tier);
+  for (const dz of [-0.03, 0.03]) assert.ok(facesClear("medium", [G.EYE[0], G.EYE[1], G.EYE[2] + dz]).ok, "seat " + dz);
 });

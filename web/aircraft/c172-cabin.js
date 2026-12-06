@@ -42,7 +42,7 @@ export const INSTRUMENTS = [
   ["asi", -13.1, 11.3, R3], ["attitude", -9.5, 11.3, R3], ["alt", -5.9, 11.3, R3],
   ["tc", -13.1, 7.35, R3], ["dg", -9.5, 7.35, R3], ["vsi", -5.9, 7.35, R3],
   ["cdi", -2.2, 11.3, R3], ["tach", -5.7, 3.15, R3],
-  ["clock", -17.3, 11.0, 1.05], ["fuel", -18.5, 7.6, R2], ["oil", -16.25, 7.6, R2], ["amm", -18.5, 5.2, R2], ["suction", -16.25, 5.2, R2],
+  ["clock", -17.0, 10.5, 1.05], ["fuel", -18.5, 7.6, R2], ["oil", -16.25, 7.6, R2], ["amm", -18.5, 5.2, R2], ["suction", -16.25, 5.2, R2],
 ];
 /** Holes in the panel's sheet (the shader cuts them): [BL, WL, radius], inches. */
 export const HOLES = INSTRUMENTS.map(([, b, w, r]) => [b, w, r * 1.02]).concat([[-2.2, 7.35, R3 * 1.02]]);
@@ -428,3 +428,38 @@ export function buildCabin(tier = "high") {
 }
 const fsOf = (station) => at(station, 0, 0)[0];
 export { EYE };
+
+/**
+ * Whether every instrument's face is in plain view from the design eye: the segments from the eye to the face's
+ * centre and to four points at 0.6 of its radius meet no fixed opaque surface (the panel's sheet is cut at the faces
+ * by the shader and the control wheels move, so neither counts). { ok, blocked: [names] }. Pure; tested.
+ */
+export function facesClear(tier = "high", eye = EYE) {
+  const { v, idx } = buildCabin(tier), blocked = [];
+  const tris = [];
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t] * 12, m = v[a + 8];
+    if (m === MAT.glass || m === MAT.window || m === MAT.panel || m === MAT.face || v[a + 10] !== PARTS.fixed) continue;
+    tris.push([a, idx[t + 1] * 12, idx[t + 2] * 12]);
+  }
+  const hit = (to) => {
+    const d = sub(to, eye);
+    for (const [a, b, c] of tris) {
+      const p0 = [v[a], v[a + 1], v[a + 2]], e1 = [v[b] - p0[0], v[b + 1] - p0[1], v[b + 2] - p0[2]], e2 = [v[c] - p0[0], v[c + 1] - p0[1], v[c + 2] - p0[2]];
+      const h = cross(d, e2), det = dot(e1, h);
+      if (Math.abs(det) < 1e-14) continue;
+      const s = sub(eye, p0), u = dot(s, h) / det;
+      if (u < 0 || u > 1) continue;
+      const q = cross(s, e1), w = dot(d, q) / det;
+      if (w < 0 || u + w > 1) continue;
+      const t = dot(e2, q) / det;
+      if (t > 1e-4 && t < 0.995) return true;
+    }
+    return false;
+  };
+  for (const [name, b, w, r] of INSTRUMENTS) {
+    const pts = [[0, 0], [0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].map(([x, y]) => onPanel(b + x * r, w + y * r, -0.40));
+    if (pts.some(hit)) blocked.push(name);
+  }
+  return { ok: blocked.length === 0, blocked };
+}
