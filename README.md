@@ -520,6 +520,14 @@ antialiasing or depth; MSAA is on the scene target (`gl.getInternalformatParamet
   keeps its own colour against it: aviation white is warm white at every hour and red is red (test/light.test.mjs).
   Before 6 December 2026 the degree rose in twilight (to CIECAM02's 0.82) to hide a mauve sky, and its gains at -4
   degrees (0.75, 1.12, 0.58) turned every white light yellow-green and a lamp-lit cabin olive.
+- **Ozone**: the Chappuis band's absorption per channel is its mean over the display primary's band (cross-sections
+  of Serdyuchenko, Gorshelev et al. 2014 in 10 nm bins, weighted by the solar spectrum and the positive lobe of the
+  primary's CIE 1931 colour-matching function): 2.107, 1.554 and 0.158 e-3 per km at the layer's peak, where
+  Hillaire's single-wavelength values (680, 550, 440 nm) are 0.650, 1.881 and 0.085. The band peaks at 600 nm, and
+  680 nm sees a quarter of it; with those the twilight zenith was purple (CIE x, y 0.286, 0.237 with the Sun 4 degrees
+  down), and with the means it is blue (0.254, 0.245), which is what ozone does to twilight (Hulburt 1953). By day the
+  Sun's light is 3 to 5 per cent less red: a white card in the open at noon moves from sRGB 217, 210, 204 to
+  214, 211, 204 (`gfx/atmosphere.js OZONE`; test/light.test.mjs).
 - **Aerosol phase** g = 0.7 (OPAC's continental aerosols; was 0.8). Against the CIE standard clear sky (ISO 15469,
   type 12), the sky's luminance relative to its zenith is now within 1.2-1.6 times 4 to 10 degrees from the Sun and
   within about 30 % from 20 degrees out, for the Sun at 26 degrees (noon) and 7 degrees (an hour before sunset); with

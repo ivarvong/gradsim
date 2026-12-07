@@ -186,3 +186,18 @@ test("adaptation: the daylight degree by day, Hunt's as the light goes; a white 
     assert.ok(Math.abs(luminance(w) - 1) < 1e-9);
   }
 });
+
+test("twilight: with the Sun down the zenith and the light on the ground are blue, not purple", async () => {
+  const { createLightModel } = await import("../web/gfx/light.js");
+  const L = createLightModel(), R = Math.PI / 180;
+  const xy = (c) => { const X = 0.4124 * c[0] + 0.3576 * c[1] + 0.1805 * c[2], Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], Z = 0.0193 * c[0] + 0.1192 * c[1] + 0.9505 * c[2]; return [X / (X + Y + Z), Y / (X + Y + Z)]; };
+  for (const alt of [-2, -4]) {
+    const zen = L.model.radiance(0.15, [0, 1, 0], [Math.cos(alt * R), Math.sin(alt * R), 0], 12), [x, y] = xy(zen);
+    // A blue lies on or above the line y = x - 0.015 here; a purple well under it. (The single-wavelength ozone
+    // coefficients gave 0.286, 0.237 at -4 degrees: atmosphere.js.)
+    assert.ok(x > 0.22 && x < 0.27 && y > x - 0.015, `zenith at ${alt}: ${x.toFixed(3)}, ${y.toFixed(3)}`);
+    assert.ok(zen[2] > zen[1] && zen[1] > zen[0], `zenith rgb at ${alt}: ${zen.map((v) => v.toExponential(2))}`);
+    const l = L.at({ sun: { altitude: alt, azimuth: 240 }, moon: { altitude: -30, azimuth: 0 }, moonRadius: 0.26 }, 150, 0);
+    assert.ok(l.skyE[2] > l.skyE[1] && l.skyE[1] > l.skyE[0], `sky light at ${alt}`);
+  }
+});
