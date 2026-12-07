@@ -27,6 +27,20 @@ export const YOKE = {
 };
 
 /**
+ * The yoke per aircraft. An axis may have a `throw`: the share of the control's travel (and of its rate) a held key
+ * commands at and below rotation speed (1 when absent); above it the throw falls as q_ref / q to the same floor.
+ *
+ * SR-71A pitch 0.40, CHOSEN on the core through the page (test/flight-page-sr71-takeoff.test.mjs). The aircraft
+ * rotates about its main gear with the pitch rate still growing, and the tail meets the runway near 0.205 rad. At the
+ * full throw a key held from 205 KIAS has the nose passing 0.16 rad at 0.3 rad/s 1.6 s later, and no release saves
+ * it. At 0.40 the key can be held from anywhere between 180 and 230 KIAS until the wheels leave the ground: the most
+ * pitch on the ground is 0.18 rad (from 180 KIAS), and lift-off comes at 235 to 275 KIAS. (Until 30 November the
+ * keys' pitch throw was 0.45 for both aircraft; "the keys at full throw" removed it and the virtual yoke kept the
+ * full throw.)
+ */
+export const YOKES = { c172: YOKE, sr71: { ...YOKE, pitch: { ...YOKE.pitch, throw: 0.40 } } };
+
+/**
  * The share of the throw a key commands at dynamic pressure `q` when full throw is right at `qRef` (the pressure at
  * rotation speed: below it the surfaces need all of their travel): q_ref / q, never under the axis's floor.
  */
@@ -36,12 +50,13 @@ export const authority = (q, qRef, floor) => (q > qRef ? Math.max(floor, qRef / 
 export const createYoke = () => ({ pitch: 0, roll: 0, rudder: 0, held: { pitch: 0, roll: 0, rudder: 0 } });
 
 /**
- * One frame of the virtual yoke. `keys`: { pitch, roll, rudder }, each -1, 0 or 1 (the key held). `q` and `qRef`:
- * dynamic pressure now and at rotation speed (any one unit). Returns the same object, moved.
+ * One step of the virtual yoke. `keys`: { pitch, roll, rudder }, each -1, 0 or 1 (the key held). `q` and `qRef`:
+ * dynamic pressure now and at rotation speed (any one unit). `law`: the aircraft's yoke (YOKES). Returns the same
+ * object, moved.
  */
-export function stepYoke(y, keys, dt, q = 0, qRef = 1) {
+export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
   for (const axis of ["pitch", "roll", "rudder"]) {
-    const p = YOKE[axis], dir = Math.sign(keys[axis] ?? 0), a = authority(q, qRef, p.floor);
+    const p = law[axis], dir = Math.sign(keys[axis] ?? 0), a = Math.max(p.floor, (p.throw ?? 1) * authority(q, qRef, 0));
     if (dir === 0) {
       y.held[axis] = 0;
       y[axis] *= Math.exp(-dt / p.centre);
