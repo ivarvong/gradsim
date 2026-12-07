@@ -28,7 +28,7 @@ import { createYoke, stepYoke, YOKES, createHand, stepHand, createAssist, stepAs
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
-  dragTravel, lockTravel, travelToYoke, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls } from "./fly.js";
+  dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls } from "./fly.js";
 import { facesClear } from "./aircraft/c172-cabin.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
@@ -605,7 +605,7 @@ function readInput(dt, onGround) {
   Object.assign(pilot.yoke, { pitch: yoke.pitch, roll: yoke.roll, rudder: yoke.rudder });
   // A finger (or a dragging mouse) is the stick through the hand's law (pilot.js stepHand: the keys' authority with
   // airspeed, a short follow, the yoke's own centring when it lifts). The locked mouse is the yoke itself, as before.
-  stepHand(handYoke, stick.id !== null ? travelToYoke(stick) : null, dt, q, qRef, YOKES[vehicle]);
+  stepHand(handYoke, stick.id !== null ? travelToHand(stick) : null, dt, q, qRef, YOKES[vehicle]);
   const hand = mouse.locked ? travelToYoke(mouse.pos) : handYoke;
   input.pitch = lim(pad.axes.pitch + hand.pitch + yoke.pitch);
   input.roll = lim(pad.axes.roll + hand.roll + yoke.roll);

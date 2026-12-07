@@ -6,7 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { supported, boot, frames, press, windowEvent, documentEvent, $ } from "./support/page.mjs";
 import { MOUSE } from "../web/fly.js";
-import { HAND, YOKE, createHand, stepHand } from "../web/pilot.js";
+import { HAND, YOKE, createHand, stepHand, handCurve } from "../web/pilot.js";
+const P = HAND.throw.pitch;
 
 const skip = supported ? false : "this node cannot replace a module (module.registerHooks)";
 const sim = supported ? await boot("?mode=flight", { width: 390, height: 844, coarse: true }) : null;
@@ -26,18 +27,20 @@ function fresh(where = "final") {
 test("the hand's law: a finger's throw falls with airspeed, the stick follows it and centres when it lifts", () => {
   const run = (h, f, s, q = 0, dt = 1 / 120) => { for (let t = 0; t < s - 1e-9; t += dt) stepHand(h, f, dt, q, 1); return h; };
   const slow = run(createHand(), { pitch: 1, roll: 1 }, 1);
-  assert.ok(slow.pitch > 0.999 && slow.roll > 0.999, "at and below rotation speed the whole circle is the whole throw");
+  assert.ok(Math.abs(slow.pitch - P) < 0.001 && slow.roll > 0.999, "at and below rotation speed the whole circle is the hand's whole throw");
   const fast = run(createHand(), { pitch: 1, roll: 1 }, 1, 3);
-  assert.ok(Math.abs(fast.pitch - 1 / 3) < 0.001 && Math.abs(fast.roll - Math.max(YOKE.roll.floor, 1 / 3)) < 0.001, `at three times that pressure: ${fast.pitch}, ${fast.roll}`);
+  assert.ok(Math.abs(fast.pitch - P / 3) < 0.001 && Math.abs(fast.roll - Math.max(YOKE.roll.floor, 1 / 3)) < 0.001, `at three times that pressure: ${fast.pitch}, ${fast.roll}`);
   const floor = run(createHand(), { pitch: 1 }, 1, 100);
-  assert.ok(Math.abs(floor.pitch - YOKE.pitch.floor) < 0.001, "never under the floor");
+  assert.ok(Math.abs(floor.pitch - P * YOKE.pitch.floor) < 0.001, "never under the floor");
+  // The circle's curve: soft at the centre, the whole throw at the edge.
+  assert.ok(handCurve(0.25) < 0.13 && handCurve(1) === 1 && handCurve(-0.5) === -handCurve(0.5));
   // Following: 63 per cent after one time constant, whatever the step.
   for (const dt of [1 / 120, 1 / 60, 1 / 30]) {
     const h = run(createHand(), { pitch: 1 }, 0.1, 0, dt);
-    assert.ok(Math.abs(h.pitch - (1 - Math.exp(-0.1 / HAND.follow))) < 1e-9, `after a tenth of a second at dt ${dt}: ${h.pitch}`);
+    assert.ok(Math.abs(h.pitch - P * (1 - Math.exp(-0.1 / HAND.follow))) < 1e-9, `after a tenth of a second at dt ${dt}: ${h.pitch}`);
   }
   const let_go = run(run(createHand(), { pitch: 1, roll: -1 }, 1), null, YOKE.pitch.centre);
-  assert.ok(Math.abs(let_go.pitch - Math.exp(-1)) < 0.02, "lifted, it centres on the yoke's time constant");
+  assert.ok(Math.abs(let_go.pitch - P * Math.exp(-1)) < 0.02, "lifted, it centres on the yoke's time constant");
   const rest = run(let_go, null, 3);
   assert.deepEqual([rest.pitch, rest.roll], [0, 0], "and ends at zero exactly");
 });
@@ -71,9 +74,9 @@ test("the stick on final: a full pull is a firm pull and not a snap, a small mov
   assert.ok(controls().flown.pitch < 0.5, `one frame later the stick is on its way, not there: ${controls().flown.pitch}`);
   let g = 0, stickMax = 0;
   for (let i = 0; i < 60; i++) { frames(1); g = Math.max(g, -get("specific_force_z") / G); stickMax = Math.max(stickMax, controls().flown.pitch); }
-  assert.ok(stickMax > 0.5 && stickMax <= 1, `a full pull at ${kias.toFixed(0)} kt is ${stickMax} of the stick`);
+  assert.ok(stickMax > 0.4 && stickMax <= 0.75, `a full pull at ${kias.toFixed(0)} kt is ${stickMax} of the stick`);
   if (process.env.SHOW) console.log({ kias, small, stickMax, g });
-  assert.ok(g < 2.6, `a second of full pull on final peaks at ${g.toFixed(2)} g`);
+  assert.ok(g < 2.2, `a second of full pull on final peaks at ${g.toFixed(2)} g`);
   up(); frames(6);
   assert.ok(controls().flown.pitch > 0.2 * stickMax && controls().flown.pitch < 0.8 * stickMax, "lifted, the stick comes back as a yoke does");
   frames(120);
@@ -85,7 +88,7 @@ test("at cruise speed the same thumb is gentler: the whole circle is less of the
   down(); move(0, MOUSE.radius); frames(40);
   const onFinal = controls().flown.pitch; up(); frames(60);
   // Dive to speed with the nose held down by trim-free push, then pull the full circle.
-  down(); move(0, -MOUSE.radius * 0.5);
+  down(); move(0, -MOUSE.radius * 0.7);
   for (let i = 0; i < 600 && get("indicated_airspeed") / KT < 115; i++) frames(1);
   up(); frames(30);
   const kias = get("indicated_airspeed") / KT;
@@ -128,4 +131,43 @@ test("a slow frame flies the same stick: a drag at 10 frames a second ends where
   };
   const a = fly(1000 / 60), b = fly(100);
   for (let i = 0; i < 4; i++) assert.ok(Math.abs(a[i] - b[i]) < 0.03, `value ${i}: ${a[i]} at 60 frames a second, ${b[i]} at 10`);
+});
+
+// The flare a new pilot makes: over the numbers, power off and a pull to one place on the circle, held to the ground.
+// (A fixed stick is a fixed trimmed speed, so this is not how a flare is flown well; it is what the law must forgive.)
+function flare(frac, wheels) {
+  sim.start("final", 900);
+  if (sim.paused()) press("Space");
+  frames(2); down();
+  const out = { balloon: 0, sink: null, status: 0 };
+  let t0 = null, agl0 = 0, i = 0;
+  for (; i < 60 * 90 && get("status") === 0; i++) {
+    const agl = get("agl") - 1.3;                       // the wheels are 1.3 m under the reference point
+    if (t0 === null && agl < wheels) { t0 = i; agl0 = agl; sim.input.throttle = 0; }
+    const pull = t0 === null ? 0 : frac * Math.min(1, (i - t0) / 24);   // the thumb takes 0.4 s to get there
+    if (t0 !== null) out.balloon = Math.max(out.balloon, agl - agl0);
+    if (t0 !== null && get("contacts") !== 0) { out.sink = -get("vertical_speed"); break; }
+    move(Math.max(-0.5, Math.min(0.5, -3 * get("roll"))) * MOUSE.radius, pull * MOUSE.radius);   // and keeps the wings level
+    frames(1);
+  }
+  out.kias = get("indicated_airspeed") / KT;
+  frames(120); up();
+  return { ...out, status: sim.core.statusLabel(get("status")) };
+}
+
+test("a new pilot's flare: a third to half of the circle held from 10 or 15 ft lands without a balloon", { skip }, () => {
+  const none = flare(0, 3.2);
+  assert.ok(none.sink > 2.0, `with no flare it arrives at the approach's sink: ${none.sink} m/s`);
+  for (const wheels of [3.2, 4.7]) for (const frac of [0.33, 0.4, 0.5]) {
+    const r = flare(frac, wheels), what = `${frac} of the circle from ${wheels} m: balloon ${r.balloon.toFixed(2)} m, touchdown at ${r.sink?.toFixed(2)} m/s and ${r.kias.toFixed(0)} kt, ${r.status}`;
+    if (process.env.SHOW) console.log(what);
+    assert.equal(r.status, "Flying", what);
+    assert.ok(r.balloon < 0.15, what);
+    assert.ok(r.sink !== null && r.sink < none.sink + 0.5, what);
+    if (frac === 0.5) assert.ok(r.sink < 1.8, `half the circle is a flare: ${what}`);
+  }
+  // Past that the aircraft, not the law, has the say: 0.6 held from 15 ft floats and comes down hard but whole.
+  const far = flare(0.6, 4.7);
+  if (process.env.SHOW) console.log("0.6:", far);
+  assert.equal(far.status, "Flying", JSON.stringify(far));
 });

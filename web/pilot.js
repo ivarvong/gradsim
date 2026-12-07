@@ -84,15 +84,28 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
 //     instantly; a tap or a jerk of the thumb is rounded off, and a slow frame cannot turn a drag into a step.
 //   - Lifted, it returns to the trimmed position on the yoke's own centring time constant. Trim is its own control.
 
-/** `follow`: the time constant (s) with which the stick follows the finger, CHOSEN: 0.06 s, under a tenth of the
- *  Cessna's short-period period, so it is not felt as lag, and four ticks of a 60 Hz frame. */
-export const HAND = { follow: 0.06 };
+/**
+ * `follow`: the time constant (s) with which the stick follows the finger, CHOSEN: 0.06 s, under a tenth of the
+ * Cessna's short-period period, so it is not felt as lag, and four ticks of a 60 Hz frame.
+ * `soft`: the circle's curve (handCurve), the touch stick's since the first version.
+ * `throw.pitch`: the share of the keys' pitch throw the whole circle commands, CHOSEN 0.75 from the flare a new pilot
+ * makes (test/flight-page-touch.test.mjs flies it on the core): a pull to a fixed place on the circle, held. On short
+ * final at 65 KIAS, flaps 30, power off at the flare, this aircraft lands softly with 0.14 to 0.20 of the stick held,
+ * arrives at the approach's own sink (2.2 to 2.7 m/s) with under 0.10, and with 0.24 or more held it balloons,
+ * stalls and drops. That window is the aircraft's. At 1.0 half the circle was 0.26 of the stick (a 1.2 m balloon from
+ * 15 ft); at 0.75 a third to a half of the circle is 0.08 to 0.19: no balloon from 10 or 15 ft, and half the circle
+ * lands at 1.3 to 1.6 m/s. The whole circle is still 0.75 of the elevator at rotation speed.
+ */
+export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.75, roll: 1 } };
+
+/** The circle's curve: travel u (0..1 past the dead centre) to the share of the throw, u (soft + (1 - soft) u^2). */
+export const handCurve = (x, soft = HAND.soft) => { const u = Math.min(1, Math.abs(x)); return Math.sign(x) * u * (soft + (1 - soft) * u * u); };
 
 /** A hand off the stick. */
 export const createHand = () => ({ pitch: 0, roll: 0 });
 
 /**
- * One step of the finger's stick. `finger`: { pitch, roll } in -1..1 (fly.js travelToYoke: the shaped travel), or
+ * One step of the finger's stick. `finger`: { pitch, roll } in -1..1 (fly.js travelToHand: the travel past the dead centre), or
  * null when no finger is down. `q`, `qRef` and `law` as stepYoke's. Returns the same object, moved.
  */
 export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE) {
@@ -103,8 +116,8 @@ export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE) {
       if (Math.abs(h[axis]) < 1e-4) h[axis] = 0;
       continue;
     }
-    const a = Math.max(p.floor, (p.throw ?? 1) * authority(q, qRef, 0));
-    const want = clamp(finger[axis] ?? 0, -1, 1) * a;
+    const a = (HAND.throw[axis] ?? 1) * Math.max(p.floor, (p.throw ?? 1) * authority(q, qRef, 0));
+    const want = handCurve(finger[axis] ?? 0) * a;
     h[axis] += (want - h[axis]) * (1 - Math.exp(-dt / HAND.follow));
   }
   return h;
