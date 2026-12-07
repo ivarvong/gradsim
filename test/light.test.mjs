@@ -159,3 +159,30 @@ test("sky glow: brighter towards New York City and the towns than towards the no
   assert.ok(at(215) > 3 * at(0), `towards NYC ${at(215)}, north ${at(0)}`);
   assert.ok(Math.min(...t) > 0.3, "never dark");
 });
+
+test("adaptation: the daylight degree by day, Hunt's as the light goes; a white lamp stays warm white and a red stays red at every hour", async () => {
+  const { createLightModel, adaptationDegree, huntD, ADAPTATION, luminance } = await import("../web/gfx/light.js");
+  const { SCENE_REFLECTANCE } = await import("../web/gfx/tone.js");
+  const { COLOURS } = await import("../web/layers/lights.js");
+  // The degree: capped by day (the same number in any daylight, so a day frame does not move), falling with the light.
+  for (const LA of [103, 600, 2000, 4000, 20000]) assert.equal(adaptationDegree(LA), ADAPTATION);
+  assert.ok(Math.abs(huntD(1) - 1 / 3) < 1e-12 && Math.abs(huntD(8) - 0.5) < 1e-12);
+  let last = 1;
+  for (const LA of [100, 20, 3.7, 0.69, 0.12, 0.017, 1e-3, 0]) { const D = adaptationDegree(LA); assert.ok(D < last && D >= 0, `D ${D} at ${LA}`); last = D; }
+  assert.ok(adaptationDegree(0.69) > 0.28 && adaptationDegree(0.69) < 0.34 && adaptationDegree(1e-3) < 0.05);
+  const L = createLightModel();
+  const at = (alt) => L.at({ sun: { altitude: alt, azimuth: 240 }, moon: { altitude: -30, azimuth: 0 }, moonRadius: 0.26 }, 150, 1);
+  // By day the adapting luminance is over the cap's 102 cd/m2, so the gains are those of degree 0.7 exactly.
+  for (const alt of [50, 26, 10]) assert.ok(at(alt).horizontal * SCENE_REFLECTANCE / Math.PI > 103, `daylight at ${alt}`);
+  const sat = (c) => 1 - Math.min(...c) / Math.max(...c);
+  const day = at(40).white, white0 = COLOURS.white.map((x, i) => x * day[i]);
+  for (const alt of [5, 2, 0, -2, -4, -6, -8, -12, -30]) {
+    const w = at(alt).white, white = COLOURS.white.map((x, i) => x * w[i]), red = COLOURS.red.map((x, i) => x * w[i]);
+    // Aviation white: red over green over blue (white to warm), never green over red, and its blue never under 0.6
+    // of what daylight shows (an amber is 0.1).
+    assert.ok(white[0] > white[1] && white[1] > white[2], `white at ${alt}: ${white.map((x) => x.toFixed(2))}`);
+    assert.ok(white[2] / white[0] > 0.6 * white0[2] / white0[0], `white keeps its blue at ${alt}: ${white.map((x) => x.toFixed(2))}`);
+    assert.ok(sat(red) > 0.9 && red[0] > 4 * red[1], `red at ${alt}`);
+    assert.ok(Math.abs(luminance(w) - 1) < 1e-9);
+  }
+});
