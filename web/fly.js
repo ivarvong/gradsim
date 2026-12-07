@@ -164,6 +164,12 @@ export const lockTravel = (pos, mx, my, radius = MOUSE.lockRadius) => ({ x: clam
 /** Raw travel to control positions: { pitch (pull positive), roll (right positive) }. */
 export const travelToYoke = (pos, dead = MOUSE.dead) => ({ pitch: shape(pos.y, dead), roll: shape(pos.x, dead) });
 
+/** Raw travel to the hand's (pilot.js stepHand, which has the curve): linear past the dead centre, -1..1. */
+export const travelToHand = (pos, dead = MOUSE.dead) => {
+  const lin = (x) => { const a = Math.min(1, Math.abs(x)); return a <= dead ? 0 : Math.sign(x) * (a - dead) / (1 - dead); };
+  return { pitch: lin(pos.y), roll: lin(pos.x) };
+};
+
 // ---- The device in hand, and the briefing ---------------------------------------------------------------------------
 
 /**
