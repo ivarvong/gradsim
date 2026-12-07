@@ -584,7 +584,9 @@ export function createAircraft(gl) {
       state.drawn = true; state.view = veh.view;
       // The instrument panel in 3D (aircraft/cockpit.js): the instruments drawn into it from the panel's own faces.
       state.cockpitCalls = 0;
-      if (inCockpit && veh.view === "cockpit" && veh.panel3d !== false) {
+      // In every window's shape: a tall phone that shows its own large dials over the view (veh.panel3d false) still
+      // sits in the same cabin, at the same eye; without it the cowl hung in the air under the dials.
+      if (inCockpit && veh.view === "cockpit") {
         // High on desktop, medium on a phone, low if the governor steps down. The mesh is rebuilt; the program is not.
         const lod = (f.tier?.detail ?? 0) >= 2 ? "high" : (f.tier?.detail ?? 0) >= 1 ? "medium" : "low";
         // A cabin that fails to build (a driver refusing its shader) is reported once and not drawn; the flight goes on.
