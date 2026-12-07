@@ -9,8 +9,13 @@ Live: gradsim.com = Worker version `0ccf26df-de2d-49e2-aad8-c1c63edb8dd4` at 100
 
 **`03f87bd` was shipped UNGATED on the owner's instruction** ("bypass all safeguards"). After deploy only
 `verify_live.sh` (passed) and `ship_smoke.py` against production (6/6) were run. NOT run on this tree: `./check.sh`,
-the node suite, any Playwright check. First job for whoever picks this up: run `./check.sh --browser` on main and
-fix or re-record what it reports. Expected sealed fingerprints (from the core's author, branch `ground-pitch`
+the node suite, any Playwright check. Gate run on main `5c8b80d` afterwards (quiet machine): `cockpit_check`, `sr71_browser_check` (passes again, replays
+bit-for-bit), `browser_check` and `budget_check` all PASS. `./check.sh` FAILS in the node suite, 373 pass / 4 fail,
+all in the scripted keyboard pilot on the new core: tests 134 and 304 assert the take-off roll takes RIGHT rudder
+(it no longer does — check the sign and size of the yaw on the roll with the new gear contact point and propeller
+before touching the test: a clockwise propeller should still ask for right rudder), and tests 60/61 fly the last
+mile at 3.18-3.29 deg to the PAPI against a 2.84-3.16 band. The Rust half of check.sh did not get reported past
+that point; rerun it. First job: these four. Expected sealed fingerprints (from the core's author, branch `ground-pitch`
 216f5a5): smoke `8677dd9d37bdcc7a`, C172 circuit `41e3507d9dffded6`, SR-71 take-off `d550661ce3648150`, SR-71 cruise
 `ff2f3169d137f88e`; validation 160 PASS / 29 MISS / 26 CALIBRATION; saved-state format 3.
 
