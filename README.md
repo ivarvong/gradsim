@@ -2187,9 +2187,13 @@ light: illuminance at the eye through the air, a core and the CIE glare of what 
 (`gfx/glare.js`). The core is laid over the angle a pixel subtends at the viewer's eye (the W3C reference pixel,
 0.0213 degrees per CSS pixel) where that is smaller than the scene's pixel, because a wide field shown small would
 otherwise spread a point over many times the solid angle the viewer's eye gives it; that is what makes the lights
-readable at 4 NM by day without enlarging anything. A mile out on a phone the four units are under 2 px apart and
-merge, as they do for an eye of that acuity. Runway edge, approach and REIL lights are off by day in clear weather
-(JO 7110.65 3-4-10; `photometry.js DAY_ON_REQUEST`), the PAPI is not.
+readable at 4 NM by day. A unit inside 2 NM is several times brighter than the display's white: its core then widens
+with its light conserved, as far as the eye's own blur disc (0.045 degrees, the narrow term of the CIE glare
+function, in the scene's angles), instead of clipping in one pixel, and it takes the place of what is behind it by
+the share the true sum gives it, so red stays red over sunlit grass. A white light past the limit clips to white; a
+signal colour never does. The four units are four lights at 1 NM, merging pairs at 2 NM and one bar at 4 NM. Runway
+edge, approach and REIL lights are off by day in clear weather (JO 7110.65 3-4-10) unless the Menu's "Runway lights
+by day" asks for them (kept on the device; `renderer.runwayLightsByDay`); the PAPI is always on.
 
 **Cost.** One 2D canvas over the scene, backed at up to 3x (the scene stays at 2x). Faces are rendered once per size
 and palette; each frame the model runs and only the elements whose value changed, quantised below half a pixel of
