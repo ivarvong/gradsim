@@ -254,16 +254,17 @@ void main() {
   vec3 E = (v_sky + fillE) * ao + lamps * mix(1.0, ao, 0.5);
   vec3 L = albedo * (1.0 - metal) / M_PI * E, Lsun = vec3(0.0);
   // The Sun and the Moon through the glazing.
-  vec2 vis = terrainShadow(v_pos);
+  // The scene's shadows (terrain, things, clouds) are looked up only where a beam gets in through the glazing: most
+  // of the cabin faces away from the Sun or sits in the airframe's own shade.
   Surface s = Surface(albedo, metal, rough, 0.0, 0.0, ao, vec3(0.0));
   float nls = dot(nb, sunB);
   if (nls > 0.0 && sunDir.y > -0.05) {
     float open = glazing(v_body + nb * 0.002, sunB, max(sunDir.w, 0.0046));
-    if (open > 0.0) Lsun = pbrLight(s, n, V, sunDir.xyz, sunHere(v_pos) * (open * vis.x * cloudShadow(v_pos, sunDir.xyz) * ${GLASS_T.toFixed(2)})) * ex;
+    if (open > 0.0) Lsun = pbrLight(s, n, V, sunDir.xyz, sunHere(v_pos) * (open * terrainShadow(v_pos).x * cloudShadow(v_pos, sunDir.xyz) * ${GLASS_T.toFixed(2)})) * ex;
   }
   if (dot(nb, moonB) > 0.0 && moonDir.y > 0.0) {
     float open = glazing(v_body + nb * 0.002, moonB, 0.0046);
-    if (open > 0.0) L += pbrLight(s, n, V, moonDir.xyz, moonE.rgb * (open * vis.y * ${GLASS_T.toFixed(2)})) * ex;
+    if (open > 0.0) L += pbrLight(s, n, V, moonDir.xyz, moonE.rgb * (open * terrainShadow(v_pos).y * ${GLASS_T.toFixed(2)})) * ex;
   }
   // Gloss: what the surface mirrors, a window's sky or the cabin.
   if (rough < 0.6 || metal > 0.5) {
@@ -389,10 +390,10 @@ export function createC172Cockpit(gl) {
       gl.uniformMatrix4fv(prog.uniforms["u_part[0]"], false, parts);
       gl.uniform4fv(prog.uniforms["u_i[0]"], state);
       gl.uniform4f(prog.uniforms.u_bounce, (L.sunE?.[0] ?? 0) * k, (L.sunE?.[1] ?? 0) * k, (L.sunE?.[2] ?? 0) * k, 0);
-      gl.uniform4f(prog.uniforms.u_light, flood, dome, 0, gain);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.disable(gl.BLEND);
       gl.depthRange(0, 0.0005);
       gl.bindVertexArray(vao);
+      gl.uniform4f(prog.uniforms.u_light, flood, dome, 0, gain);
       gl.drawElements(gl.TRIANGLES, opaqueN, gl.UNSIGNED_INT, 0);
       // The glass: what it reflects is added, what is behind it is multiplied by its alpha.
       gl.uniform4f(prog.uniforms.u_light, flood, dome, 1, gain);
