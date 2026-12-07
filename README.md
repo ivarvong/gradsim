@@ -725,6 +725,18 @@ change, it steps down one rung: medium at full scene resolution, 85 %, 72 % (72 
 low. It never steps up (under vsync a frame with headroom still takes 16.7 ms, so headroom cannot be seen without trying,
 and trying is what oscillates), so it settles in at most three steps. The readout shows the step.
 
+**Frame pacer** (`gfx/pacer.js`, tested in `test/pacer.test.mjs`): on a desktop, unless a tier was asked for (`?quality=`,
+the menu, `sim.tier`), `?governor=0`, or the page is driven by automation (`navigator.webdriver`: the checks and
+captures draw at scale 1; `?governor=1` turns it on there). It scales the scene target only (the canvas, HUD and page
+keep their size; the composite's Catmull-Rom upscales, MSAA resolves at the scene's size) through 100, 85, 75, 67 and
+60 % to hold the display's refresh divided by the largest whole number that leaves 50 Hz (120 Hz: 60; 60: 60; 144: 72):
+it never blurs the picture to reach 120, only to stop missing 60. Late is an interval over 1.25 of that budget; two
+windows of 60 frames with over 15 % late step down, and at 60 % high becomes medium (never low). Headroom cannot be seen
+under vsync, so after 6 s with under 5 % late it tries one step up; a try that fails within a window of 30 frames is
+undone and the wait doubles (to 2 minutes); one that holds 30 s resets it. A scene target over 4 million pixels starts at
+75 % and climbs. `sim.renderScale(1)` pins a scale by hand; `sim.governor()` and the frame-time readout show the scale
+and the rate held.
+
 **Clouds on medium.** The march stays at a quarter of the scene in each axis (on a 440 x 835 phone 220 x 418 =
 92 K rays) but now 24 steps instead of 32, with a finer second erosion octave within 5 km (texture inside the outline,
 not resolution). The history is at half resolution (440 x 836): each frame the rays go through one of the 2 x 2 history

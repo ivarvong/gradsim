@@ -14,6 +14,7 @@ import { VIEWS, viewCamera, defaultView, SILL_TAN, look, recentre, looksAround, 
 import { createSound } from "./sound.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
+import { createPacer, estimatePeriod } from "./gfx/pacer.js";
 import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
@@ -520,7 +521,17 @@ let fpsOn = params.get("fps") === "1";
 function setFps(on) { fpsOn = on; $("fpsBtn").textContent = on ? "Frame time on" : "Frame time off"; $("fpsBtn").classList.toggle("on", on); }
 // The frame-rate governor (gfx/governor.js) on phones and tablets unless a tier was asked for (?quality=, the menu,
 // sim.tier) or ?governor=0; it steps the scene's resolution, then the tier, down when frames are sustainedly late.
+// On a desktop the frame pacer (gfx/pacer.js) instead: the scene's resolution down and up to hold a steady rate. It is
+// off under the same conditions and under automation (navigator.webdriver: the checks and captures draw at scale 1,
+// and headless timing means nothing) unless ?governor=1; sim.renderScale(1) pins it by hand.
 let governor = null, govStep = null;
+// The display's refresh interval, from the frames before the scene is up (the pacer's first guess).
+const refreshProbe = [];
+if (typeof requestAnimationFrame === "function") {
+  let last = null;
+  const probe = (t) => { if (last !== null) refreshProbe.push(t - last); last = t; if (refreshProbe.length < 90 && !renderer) requestAnimationFrame(probe); };
+  requestAnimationFrame(probe);
+}
 function setTier(name, byHand = true) {
   if (!renderer) return;
   if (byHand) governor?.disable();
@@ -1291,8 +1302,8 @@ function frame(now) {
     if (view.mode === "cockpit") relayout();
   }
   if (!head.held && view.mode === "cockpit" && (view.yaw !== FRAMING[VISUAL].rest.yaw || view.pitch !== FRAMING[VISUAL].rest.pitch) && !view.pinned) Object.assign(view, recentre(view, FRAMING[VISUAL].rest, dt));
-  if (governor && ++govFrames % 30 === 0) {
-    const step = governor.update(now, frameClock.stats());
+  if (governor && (governor.frame || ++govFrames % 30 === 0)) {
+    const step = governor.frame ? governor.frame(now) : governor.update(now, frameClock.stats());
     if (step !== govStep) { govStep = step; setTier(step.tier, false); }
   }
   acc = paused ? 0 : acc + dt;
@@ -1429,6 +1440,11 @@ export async function bootFlight(scene, catalog = null) {
     deviceKind = device;
     renderer = createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
     if (device !== "desktop" && !params.get("quality") && params.get("governor") !== "0") { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
+    else if (device === "desktop" && renderer.tier() !== "low" && !params.get("quality") && params.get("governor") !== "0" && (!navigator.webdriver || params.get("governor") === "1")) {
+      const density = Math.min(devicePixelRatio || 1, 2);   // render.js SCENE_DENSITY
+      governor = createPacer({ tier: renderer.tier(), pixels: sceneCanvas.clientWidth * sceneCanvas.clientHeight * density * density, period: estimatePeriod(refreshProbe) });
+      govStep = governor.step();
+    }
     setTier(renderer.tier(), false);
     setReport(reportOn);
     setRunwayLights(runwayLights, false);
@@ -1540,6 +1556,11 @@ export async function bootFlight(scene, catalog = null) {
       runwayLights: (on) => (on === undefined ? runwayLights : setRunwayLights(on, false)),
       /** The annunciator's active keys (hud-status.js), for checks. */
       annunciations: () => alerts.active(), annunciationsShown: () => lastShown,
+      /** Hold the scene at `scale` of the tier's resolution (1: full, for captures; the pacer's nearest step) and stop pacing; returns the scale drawn. */
+      renderScale: (scale) => {
+        if (scale !== undefined) { if (!governor?.pin) governor = createPacer({ tier: renderer.tier() }); govStep = governor.pin(scale); renderer.setTier(renderer.tier(), govStep); }
+        return renderer.sceneSize().factor;
+      },
       /** For captures (headless timing means nothing): put the governor on rung `i` of its ladder and hold it there. */
       governStep: (i) => { if (!governor) governor = createGovernor(renderer.tier()); governor.force(i); govStep = governor.step(); setTier(govStep.tier, false); governor.disable(); return { ...govStep }; },
       inspect: (id) => renderer.inspect(id), debug: (id, what) => renderer.debug(id, what),
