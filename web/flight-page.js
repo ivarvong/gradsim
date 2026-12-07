@@ -741,7 +741,7 @@ function noteFlight(withState = paused) {
 function pageState(lightMs) {
   return {
     // The vehicle's own numbers (the SR-71's six of SAS memory, or none), then the autopilot: engaged, and its targets.
-    paused, lightMs, instruments: sr71 ? [] : packPanel(panelNow), vehicle: [...(sr71 ? sr71.saved() : []), ap.on ? 1 : 0, ap.heading, ap.pitch],
+    paused, parkingBrake: parking, lightMs, instruments: sr71 ? [] : packPanel(panelNow), vehicle: [...(sr71 ? sr71.saved() : []), ap.on ? 1 : 0, ap.heading, ap.pitch],
     view: { mode: view.mode, yaw: view.yaw, pitch: view.pitch, distance: view.distance, height: view.height, pinned: !!view.pinned, towerEye: view.mode === "tower" ? view.towerEye : null },
   };
 }
@@ -809,6 +809,8 @@ function restoreState(saved) {
   if (auto && auto[0] === 1 && autopilot && !approximate) { setAutopilot(true); ap.heading = auto[1]; ap.pitch = auto[2]; } else setAutopilot(false);
   Object.assign(view, { yaw: page.view.yaw, pitch: page.view.pitch, distance: page.view.distance, height: page.view.height, pinned: page.view.pinned, towerEye: page.view.towerEye });
   setView(page.view.mode);
+  // The parking brake as the link has it (a link from before 7 December 2026 has none: off, as the page starts).
+  parking = page.parkingBrake === true; paintControls();
   settleUntil = performance.now() + 30000;
   setPaused(true);
   const at = `${(st.header.tick / st.header.hz).toFixed(1)} s into the flight`;
