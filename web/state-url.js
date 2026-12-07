@@ -6,7 +6,8 @@
 // The envelope, little-endian, before base64url:
 //   0   "GS"
 //   2   u8   envelope version (STATE_VERSION)
-//   3   u8   flags: 1 paused, 2 look pinned, 4 a tower eye follows the look
+//   3   u8   flags: 1 paused, 2 look pinned, 4 a tower eye follows the look, 8 the parking brake is set (since
+//            7 December 2026; a link made before has the bit clear, which is the brake off, as the page then started)
 //   4   u8   view (index into VIEWS)
 //   5   u8   n, the count of instrument values
 //   6   u8   m, the count of vehicle values
@@ -107,7 +108,7 @@ export function headerMismatch(saved, here) {
 
 /**
  * A saved state and the page's own state as the text after `#s=`.
- * `page`: { paused, lightMs, view: { mode, yaw, pitch, distance, height, pinned, towerEye }, instruments: number[], vehicle: number[] }.
+ * `page`: { paused, parkingBrake, lightMs, view: { mode, yaw, pitch, distance, height, pinned, towerEye }, instruments: number[], vehicle: number[] }.
  */
 export function encodeState(blob, page = {}) {
   if (!(blob instanceof Uint8Array) || blob.length % 8 !== 0 || blob.length / 8 > MAX_WORDS) throw new Error("a saved state is whole 64-bit words");
@@ -122,7 +123,7 @@ export function encodeState(blob, page = {}) {
   if (!floats.every(Number.isFinite)) throw new Error("page state must be finite numbers");
   const size = 8 + floats.length * 8 + 2 + Math.ceil(words / 8) + kept.length * 8 + 4;
   const out = new Uint8Array(size), dv = new DataView(out.buffer);
-  out.set([0x47, 0x53, STATE_VERSION, (page.paused ? 1 : 0) | (view.pinned ? 2 : 0) | (tower ? 4 : 0), mode, inst.length, veh.length, 0]);
+  out.set([0x47, 0x53, STATE_VERSION, (page.paused ? 1 : 0) | (view.pinned ? 2 : 0) | (tower ? 4 : 0) | (page.parkingBrake ? 8 : 0), mode, inst.length, veh.length, 0]);
   let at = 8;
   for (const f of floats) { dv.setFloat64(at, f, true); at += 8; }
   dv.setUint16(at, words, true); at += 2;
@@ -151,7 +152,7 @@ export function decodeState(text) {
   const dv = new DataView(bytes.buffer), end = bytes.length - 4;
   if (dv.getUint32(end, true) !== fnv32(bytes, end)) return damaged("its checksum does not match");
   const flags = bytes[3], mode = VIEWS[bytes[4]], n = bytes[5], m = bytes[6];
-  if (flags > 7 || !mode || n > MAX_VALUES || m > MAX_VALUES || bytes[7] !== 0) return damaged("its head is out of range");
+  if (flags > 15 || !mode || n > MAX_VALUES || m > MAX_VALUES || bytes[7] !== 0) return damaged("its head is out of range");
   const count = 5 + (flags & 4 ? 3 : 0) + n + m;
   let at = 8;
   if (at + count * 8 + 2 > end) return damaged("the page state runs past the end");
@@ -181,7 +182,7 @@ export function decodeState(text) {
     ok: true,
     state: {
       version: bytes[2], blob, header: head.header, words: head.words,
-      page: { paused: (flags & 1) === 1, lightMs, view: { mode, yaw, pitch, distance, height, pinned: (flags & 2) === 2, towerEye: tower }, instruments: rest.slice(0, n), vehicle: rest.slice(n) },
+      page: { paused: (flags & 1) === 1, parkingBrake: (flags & 8) === 8, lightMs, view: { mode, yaw, pitch, distance, height, pinned: (flags & 2) === 2, towerEye: tower }, instruments: rest.slice(0, n), vehicle: rest.slice(n) },
     },
   };
 }

@@ -97,7 +97,7 @@ async function roundTrip(query, law, save, stop, page) {
   return { url, blob, scene: parsed.scene };
 }
 
-const PAGE = { paused: true, lightMs: Date.parse("2026-11-25T17:00:00.250Z"), vehicle: [], view: { mode: "chase", yaw: 0.31, pitch: -0.12, distance: 16, height: 3.5, pinned: true, towerEye: null } };
+const PAGE = { paused: true, parkingBrake: false, lightMs: Date.parse("2026-11-25T17:00:00.250Z"), vehicle: [], view: { mode: "chase", yaw: 0.31, pitch: -0.12, distance: 16, height: 3.5, pinned: true, towerEye: null } };
 
 test("a C172 instant goes through a URL into a fresh core and flies the same bits", async () => {
   const { url, blob } = await roundTrip("?mode=flight&start=final&scenario=gusty&view=chase", c172Law, 90, 400, PAGE);
@@ -244,7 +244,7 @@ test("the longest state link stays under the limit", async () => {
   assert.ok(real.length <= words * 8, `a gusty state is ${real.length} bytes`);
   const full = new Uint8Array(words * 8).fill(0xa5);
   full.set(real.subarray(0, 88));
-  const page = { paused: true, lightMs: 1.8e12, instruments: Array(10).fill(123.456789), vehicle: [], view: { mode: "tower", yaw: 1, pitch: 1, distance: 16, height: 3.5, pinned: true, towerEye: [1, 2, 3] } };
+  const page = { paused: true, parkingBrake: false, lightMs: 1.8e12, instruments: Array(10).fill(123.456789), vehicle: [], view: { mode: "tower", yaw: 1, pitch: 1, distance: 16, height: 3.5, pinned: true, towerEye: [1, 2, 3] } };
   const text = encodeState(full, page);
   const scene = parseScene("?mode=flight&place=kbab&start=final&scenario=gusty&wet=0.75&view=tower&lat=39.1361&lon=-121.4366&h=3000.5&ref=ground&hide=clouds,objects,roads&t=2027-12-31T23:59:59Z&quality=medium&fps=1", catalog).scene;
   const url = ORIGIN + buildUrl({ ...scene, state: { ok: true, text } }, catalog);
@@ -304,4 +304,25 @@ test("a link carries how the flight got there when that fits, and a restored fli
   const [nb, sb] = seconds(busy), [nc, sc] = seconds(circuit), [nk, sk] = seconds(calm);
   console.log(`log in a link: ${room} characters of room (${bytes} bytes) beside a ${text.length}-character C172 state; continuous hand flying ${nb} rows = ${sb.toFixed(1)} s, at the circuit's rate ${nc} rows = ${sc.toFixed(1)} s, an input every half second ${nk} rows = ${sk.toFixed(0)} s; hands off: any length`);
   assert.ok(sb > 1 && sk > sb);
+});
+
+test("the parking brake rides in the state link, and a link from before it had one reads as brake off", async () => {
+  const core = await coreFor({ vehicle: "c172", scenario: "calm", start: "runway" });
+  core.init({ lat: end.lat, lon: end.lon, heading: end.true_heading });
+  const blob = core.saveState();
+  const { fromBase64Url, toBase64Url, fnv32 } = await import("../web/state-url.js");
+  const set = encodeState(blob, { ...PAGE, parkingBrake: true }), off = encodeState(blob, { ...PAGE, parkingBrake: false }), old = encodeState(blob, { ...PAGE, parkingBrake: undefined });
+  assert.equal(decodeState(set).state.page.parkingBrake, true);
+  assert.equal(decodeState(off).state.page.parkingBrake, false);
+  // The envelope is the one a page before 7 December 2026 wrote when the brake is off: the same text, bit for bit.
+  assert.equal(off, old);
+  assert.equal(decodeState(old).state.page.parkingBrake, false);
+  assert.notEqual(set, off);
+  // Everything else is as it was, and the flag is one bit: flags past it are still damage.
+  const a = decodeState(set).state, b = decodeState(off).state;
+  assert.deepEqual({ ...a.page, parkingBrake: false }, b.page);
+  assert.deepEqual(a.blob, b.blob);
+  const bytes = fromBase64Url(set); bytes[3] |= 16;
+  new DataView(bytes.buffer).setUint32(bytes.length - 4, fnv32(bytes, bytes.length - 4), true);
+  assert.equal(decodeState(toBase64Url(bytes)).ok, false);
 });
