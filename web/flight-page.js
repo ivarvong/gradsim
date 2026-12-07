@@ -18,7 +18,7 @@ import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
-import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal } from "./camera.js";
+import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal, seatViewStep } from "./camera.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { trimCruise, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
@@ -61,6 +61,12 @@ const showMsg = (t) => { $("msg").textContent = t; $("msg").style.display = t ? 
 const said = [];
 let saidSeq = 0;
 /** `tag`: a later line with the same tag takes the earlier one's place (the flaps stepped twice say one thing). */
+/** One press of a seat-view key: only in the Cessna's cockpit view, where the seat is. */
+function seatView(what, dir, words) {
+  if (sr71 || view.mode !== "cockpit") return;
+  view[what] = seatViewStep(what, view[what], dir);
+  say(words(view[what]), "info", "seatview"); relayout(); ensureFrame();
+}
 function say(text, level = "info", tag = null) {
   if (tag) for (let i = said.length - 1; i >= 0; i--) if (said[i].tag === tag) said.splice(i, 1);
   said.push({ key: "say:" + (++saidSeq), text, level, tag, until: performance.now() + 7000 }); ensureFrame();
@@ -218,6 +224,10 @@ const KEY_ACTIONS = {
   escape() { if (helpOpen()) openHelp(false); else openMenu(false); },
   instruments() { setInstruments(!instrumentsOn); },
   altimeter(d) { nudgeSetting(d); },
+  // The seat view's own adjustments (camera.js SEAT_VIEW): the seat's height, a lean towards the panel, the zoom.
+  seat(d) { seatView("seatHeight", d, (v) => `SEAT ${v > 0 ? "+" : ""}${Math.round(v * 100)} CM`); },
+  lean(d) { seatView("lean", d, (v) => `LEAN ${Math.round(v * 100)} CM`); },
+  zoom(d) { seatView("zoom", d, (v) => `ZOOM ${v.toFixed(1)}`); },
   assist() { toggleAssist(); },
   mouseYoke() { toggleMouseYoke(); },
   parkingBrake() { setParking(!parking); },

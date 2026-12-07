@@ -51,7 +51,7 @@ export const KEYS = Object.freeze([
   { group: "Instruments and radio", keys: "`", does: "Next station (Shift: the one before)", act: "navStation", codes: { Backquote: null }, only: "c172" },
   { group: "Instruments and radio", keys: ";  '", does: "OBS down and up a degree (Shift: ten)", act: "obs", repeat: true, codes: { Semicolon: -1, Quote: 1 }, only: "c172" },
   { group: "Instruments and radio", keys: "J", does: "GPS direct-to from here", act: "directTo", codes: { KeyJ: null }, only: "c172" },
-  { group: "Instruments and radio", keys: "-  =", does: "Altimeter setting down and up", act: "altimeter", repeat: true, codes: { Minus: -1, Equal: 1 } },
+  { group: "Instruments and radio", keys: "-  =", does: "Altimeter setting down and up", act: "altimeter", shift: false, repeat: true, codes: { Minus: -1, Equal: 1 } },
   { group: "Instruments and radio", keys: "I", does: "Instruments on or off", act: "instruments", codes: { KeyI: null } },
 
   { group: "Flight", keys: "Space", does: "Pause and resume", act: "pause", codes: { Space: null } },
@@ -63,6 +63,9 @@ export const KEYS = Object.freeze([
   { group: "Flight", keys: "T", does: "Time of day, one hour later", act: "time", codes: { KeyT: null } },
 
   { group: "View and page", keys: "C", does: "Next view: cockpit, chase, tower, eye", act: "view", codes: { KeyC: null } },
+  { group: "View and page", keys: "PgUp  PgDn", does: "Seat up and down a centimetre (cockpit view)", act: "seat", repeat: true, codes: { PageUp: 1, PageDown: -1 }, only: "c172" },
+  { group: "View and page", keys: "Home  End", does: "Lean towards the panel and sit back (cockpit view)", act: "lean", repeat: true, codes: { Home: 1, End: -1 }, only: "c172" },
+  { group: "View and page", keys: "Shift+=  Shift+-", does: "Zoom in and out; the eye stays where it is (cockpit view)", act: "zoom", shift: true, repeat: true, codes: { Equal: 1, Minus: -1 }, only: "c172" },
   { group: "View and page", keys: "1-9, 0", does: "Scene layers on or off", act: "layer", codes: digits },
   { group: "View and page", keys: "M", does: "Menu", act: "menu", codes: { KeyM: null } },
   { group: "View and page", keys: "?  F1", does: "This list of keys", act: "help", codes: { Slash: null, F1: null } },

@@ -1,7 +1,7 @@
 // Where the view is taken from: the pilot's eye (cockpit), or outside the aircraft (chase). Pure functions on the
 // camera that render.js's cameraFromSnapshot fills: { eye, fwd, right, down }, Float64Array(3) each, in the scene's
 // north-east-down frame. Physics never sees any of this.
-import { SEAT, EYE_STATION, PANEL, cutoff } from "./aircraft/c172-geometry.js";
+import { SEAT, SEAT_TRAVEL, EYE_STATION, PANEL, cutoff } from "./aircraft/c172-geometry.js";
 
 /** The camera modes, in the order the key and the menu cycle through them: the pilot's seat with the airframe around it,
  * outside behind the aircraft, and the pilot's eye with no airframe drawn (an unobstructed view). */
@@ -223,4 +223,24 @@ export function scaffoldBody(body, out) {
     out.eye[i] = cgSr + body.fwd[i] * SR71_EYE_BODY[0] + body.right[i] * SR71_EYE_BODY[1] + body.down[i] * SR71_EYE_BODY[2];
   }
   return out;
+}
+
+/**
+ * The pilot's own adjustments of the seat view, each with its range and the step one key press makes:
+ * `seatHeight` (metres up; the seat's travel, aircraft/c172-geometry.js), `lean` (metres towards the panel: as far
+ * as a strapped-in torso goes, CHOSEN 0.25 m) and `zoom` (times the focal length, the eye where it is; steps of a
+ * sixth of a stop of field, CHOSEN, from the whole second row at 1 to a single instrument at 4).
+ */
+export const SEAT_VIEW = Object.freeze({
+  seatHeight: { min: -SEAT_TRAVEL, max: SEAT_TRAVEL, step: 0.01, rest: 0 },
+  lean: { min: 0, max: 0.25, step: 0.025, rest: 0 },
+  zoom: { min: 1, max: 4, factor: Math.pow(2, 1 / 4), rest: 1 },
+});
+/** One press: `what` of SEAT_VIEW moved one step in direction `dir` (+1 or -1) from `value`, kept in its range. */
+export function seatViewStep(what, value, dir) {
+  const r = SEAT_VIEW[what], v = value ?? r.rest;
+  const next = r.factor ? v * Math.pow(r.factor, dir) : v + r.step * dir;
+  // Snap to the step grid (so ten presses up and ten down come back exactly) and to the range.
+  const snapped = r.factor ? Math.pow(r.factor, Math.round(Math.log(next) / Math.log(r.factor))) : Math.round(next / r.step) * r.step;
+  return Math.min(r.max, Math.max(r.min, +snapped.toFixed(6)));
 }

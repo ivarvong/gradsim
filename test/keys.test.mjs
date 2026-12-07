@@ -88,3 +88,30 @@ test("the help lists every key of the aircraft, grouped, and nothing else", () =
   for (const phrase of ["Arrows", "Pause", "Reset", "final approach", "Parking brake", "Auto-rudder", "Mouse yoke", "This list"]) assert.ok(text.includes(phrase), `the help lacks "${phrase}"`);
   assert.ok(allCodes("c172").has("F1") && allCodes("c172").has("ArrowUp") && !allCodes("sr71").has("KeyY"));
 });
+
+test("seat height, lean and zoom have keys, with ranges and steps that come back to rest", async () => {
+  const { SEAT_VIEW, seatViewStep } = await import("../web/camera.js");
+  assert.deepEqual(pressFor("PageUp", false, "c172"), { act: "seat", arg: 1, repeat: true });
+  assert.deepEqual(pressFor("PageDown", false, "c172"), { act: "seat", arg: -1, repeat: true });
+  assert.deepEqual(pressFor("Home", false, "c172"), { act: "lean", arg: 1, repeat: true });
+  assert.deepEqual(pressFor("End", false, "c172"), { act: "lean", arg: -1, repeat: true });
+  assert.deepEqual(pressFor("Equal", true, "c172"), { act: "zoom", arg: 1, repeat: true });
+  assert.deepEqual(pressFor("Minus", true, "c172"), { act: "zoom", arg: -1, repeat: true });
+  // Without Shift the same keys are still the altimeter's; the SR-71 has no seat view and keeps them so with Shift too... as nothing.
+  assert.equal(pressFor("Equal", false, "c172").act, "altimeter"); assert.equal(pressFor("Minus", false, "sr71").act, "altimeter");
+  assert.equal(pressFor("Equal", true, "sr71"), null); assert.equal(pressFor("PageUp", false, "sr71"), null);
+  for (const what of Object.keys(SEAT_VIEW)) {
+    const r = SEAT_VIEW[what];
+    let v = r.rest;
+    for (let i = 0; i < 40; i++) v = seatViewStep(what, v, 1);
+    assert.equal(v, r.max, `${what} stops at its most`);
+    for (let i = 0; i < 80; i++) v = seatViewStep(what, v, -1);
+    assert.equal(v, r.min, `${what} stops at its least`);
+    v = r.rest;
+    for (let i = 0; i < 3; i++) v = seatViewStep(what, v, 1);
+    assert.notEqual(v, r.rest);
+    for (let i = 0; i < 3; i++) v = seatViewStep(what, v, -1);
+    assert.ok(Math.abs(v - r.rest) < 1e-9, `${what} comes back to rest: ${v}`);
+  }
+  assert.equal(seatViewStep("zoom", undefined, -1), 1, "no zooming out past the seat's own field");
+});
