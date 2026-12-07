@@ -82,7 +82,8 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
 //     stick circle is useful at every speed, and a millimetre of thumb is a small input at cruise as on final.
 //   - It follows the finger on a short time constant (`follow`): a hand moves a real stick against force, not
 //     instantly; a tap or a jerk of the thumb is rounded off, and a slow frame cannot turn a drag into a step.
-//   - Lifted, it returns to the trimmed position on the yoke's own centring time constant. Trim is its own control.
+//   - Lifted, it returns to the trimmed position: in roll on the yoke's own centring time constant, in pitch over
+//     a second (`centre.pitch`), as a yoke let go in the flare relaxes and does not jump. Trim is its own control.
 
 /**
  * `follow`: the time constant (s) with which the stick follows the finger, CHOSEN: 0.06 s, under a tenth of the
@@ -95,8 +96,13 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
  * stalls and drops. That window is the aircraft's. At 1.0 half the circle was 0.26 of the stick (a 1.2 m balloon from
  * 15 ft); at 0.75 a third to a half of the circle is 0.08 to 0.19: no balloon from 10 or 15 ft, and half the circle
  * lands at 1.3 to 1.6 m/s. The whole circle is still 0.75 of the elevator at rotation speed.
+ * `centre.pitch`: the time constant (s) of the pitch stick's return when the finger lifts, CHOSEN 1.0 from the same
+ * flare with the thumb lifted 1, 2 and 3 s into it (a phone pilot does). The worst case is half the circle from 15 ft
+ * let go after a second: at the yoke's 0.16 s the nose falls to -8 degrees and it lands at 3.65 m/s; at 0.6 s 3.3,
+ * at 1.0 s 3.0, at 1.5 s 2.9, at 2.5 s 2.6 (with no flare at all: 2.3 to 2.7). All intact. One second keeps most of
+ * that and leaves a released pull in ordinary flight gone in three.
  */
-export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.75, roll: 1 } };
+export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.75, roll: 1 }, centre: { pitch: 1.0 } };
 
 /** The circle's curve: travel u (0..1 past the dead centre) to the share of the throw, u (soft + (1 - soft) u^2). */
 export const handCurve = (x, soft = HAND.soft) => { const u = Math.min(1, Math.abs(x)); return Math.sign(x) * u * (soft + (1 - soft) * u * u); };
@@ -112,7 +118,7 @@ export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE) {
   for (const axis of ["pitch", "roll"]) {
     const p = law[axis];
     if (!finger) {
-      h[axis] *= Math.exp(-dt / p.centre);
+      h[axis] *= Math.exp(-dt / (HAND.centre[axis] ?? p.centre));
       if (Math.abs(h[axis]) < 1e-4) h[axis] = 0;
       continue;
     }

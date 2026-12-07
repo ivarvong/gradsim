@@ -39,9 +39,10 @@ test("the hand's law: a finger's throw falls with airspeed, the stick follows it
     const h = run(createHand(), { pitch: 1 }, 0.1, 0, dt);
     assert.ok(Math.abs(h.pitch - P * (1 - Math.exp(-0.1 / HAND.follow))) < 1e-9, `after a tenth of a second at dt ${dt}: ${h.pitch}`);
   }
-  const let_go = run(run(createHand(), { pitch: 1, roll: -1 }, 1), null, YOKE.pitch.centre);
-  assert.ok(Math.abs(let_go.pitch - P * Math.exp(-1)) < 0.02, "lifted, it centres on the yoke's time constant");
-  const rest = run(let_go, null, 3);
+  const let_go = run(run(createHand(), { pitch: 1, roll: -1 }, 1), null, HAND.centre.pitch);
+  assert.ok(Math.abs(let_go.pitch - P * Math.exp(-1)) < 0.02, "lifted, the pitch stick relaxes over a second");
+  assert.ok(Math.abs(let_go.roll) < 0.01, "and the roll stick centres as the yoke does");
+  const rest = run(let_go, null, 12);
   assert.deepEqual([rest.pitch, rest.roll], [0, 0], "and ends at zero exactly");
 });
 
@@ -78,8 +79,10 @@ test("the stick on final: a full pull is a firm pull and not a snap, a small mov
   if (process.env.SHOW) console.log({ kias, small, stickMax, g });
   assert.ok(g < 2.2, `a second of full pull on final peaks at ${g.toFixed(2)} g`);
   up(); frames(6);
-  assert.ok(controls().flown.pitch > 0.2 * stickMax && controls().flown.pitch < 0.8 * stickMax, "lifted, the stick comes back as a yoke does");
-  frames(120);
+  assert.ok(controls().flown.pitch > 0.8 * stickMax, "lifted, the stick does not jump");
+  frames(54);
+  assert.ok(controls().flown.pitch > 0.2 * stickMax && controls().flown.pitch < 0.5 * stickMax, "it relaxes over a second");
+  frames(600);
   assert.equal(controls().flown.pitch, 0, "to the trimmed position");
 });
 
@@ -135,7 +138,7 @@ test("a slow frame flies the same stick: a drag at 10 frames a second ends where
 
 // The flare a new pilot makes: over the numbers, power off and a pull to one place on the circle, held to the ground.
 // (A fixed stick is a fixed trimmed speed, so this is not how a flare is flown well; it is what the law must forgive.)
-function flare(frac, wheels) {
+function flare(frac, wheels, lift = Infinity) {
   sim.start("final", 900);
   if (sim.paused()) press("Space");
   frames(2); down();
@@ -147,7 +150,8 @@ function flare(frac, wheels) {
     const pull = t0 === null ? 0 : frac * Math.min(1, (i - t0) / 24);   // the thumb takes 0.4 s to get there
     if (t0 !== null) out.balloon = Math.max(out.balloon, agl - agl0);
     if (t0 !== null && get("contacts") !== 0) { out.sink = -get("vertical_speed"); break; }
-    move(Math.max(-0.5, Math.min(0.5, -3 * get("roll"))) * MOUSE.radius, pull * MOUSE.radius);   // and keeps the wings level
+    if (t0 !== null && i - t0 >= lift * 60) { if (!out.lifted) { out.lifted = true; up(); } }   // the thumb comes off the glass
+    else move(Math.max(-0.5, Math.min(0.5, -3 * get("roll"))) * MOUSE.radius, pull * MOUSE.radius);   // and keeps the wings level
     frames(1);
   }
   out.kias = get("indicated_airspeed") / KT;
@@ -165,6 +169,13 @@ test("a new pilot's flare: a third to half of the circle held from 10 or 15 ft l
     assert.ok(r.balloon < 0.15, what);
     assert.ok(r.sink !== null && r.sink < none.sink + 0.5, what);
     if (frac === 0.5) assert.ok(r.sink < 1.8, `half the circle is a flare: ${what}`);
+  }
+  // The thumb lifted in the flare: the stick relaxes, the nose is not dropped, and the landing is firm but whole.
+  for (const wheels of [3.2, 4.7]) for (const lift of [1, 2, 3]) {
+    const r = flare(0.5, wheels, lift), what = `half the circle from ${wheels} m, let go after ${lift} s: touchdown at ${r.sink?.toFixed(2)} m/s, ${r.status}`;
+    if (process.env.SHOW) console.log(what);
+    assert.equal(r.status, "Flying", what);
+    assert.ok(r.balloon < 0.15 && r.sink !== null && r.sink < 3.2, what);
   }
   // Past that the aircraft, not the law, has the say: 0.6 held from 15 ft floats and comes down hard but whole.
   const far = flare(0.6, 4.7);
