@@ -79,3 +79,56 @@ test("at the full throw the same recipe strikes the tail: the throw is what hold
     assert.equal(r.label, "Tail struck the ground", say(r));
   } finally { YOKES.sr71.pitch.throw = kept; }
 });
+
+// The 0.40 throw must still fly the aircraft where the nose is hardest to move: the heaviest take-off, and a flare
+// at approach speed (below rotation speed, where the key has its whole 0.40 and the least dynamic pressure).
+test("with the manual's full fuel load (80 280 lb) the key still rotates it and it flies off without a strike", { skip }, async () => {
+  const set = sim.core.setSr71Start, light = 45000;
+  sim.core.setSr71Start = (s) => set({ ...s, fuel: s.fuel.map((f) => f * 80280 / light) });
+  try {
+    const r = await takeOff({ ms: 1000 / 60, rotate: 210 });
+    if (process.env.SHOW) console.log("heavy", say(r), sim.core.sr71Start.fuel.reduce((a, b) => a + b, 0));
+    assert.equal(r.status, 0, say(r));
+    assert.ok(r.lift && r.lift.kias < 300 && r.groundPitch < 0.195, say(r));
+  } finally { sim.core.setSr71Start = set; }
+});
+
+test("at approach speed the key still raises the nose and loads the wing: a flare is in its throw", { skip }, async () => {
+  const r = await takeOff({ ms: 1000 / 60 });
+  assert.equal(r.status, 0, say(r));
+  // Power to idle and the keys hold an attitude while the speed comes back to 215 KIAS: the manual's 175 KIAS
+  // approach at a landing weight near 70 000 lb, scaled by the square root of this aircraft's 106 000 lb. (At 175
+  // KIAS and this weight the same key raises the nose 0.25 rad in three seconds and the wing has no more lift to
+  // give: 0.98 g. The limit there is the wing, not the key.)
+  let down = false, upk = false;
+  const keys = (d, u) => { if (d !== down) { (d ? keyDown : keyUp)("ArrowDown"); down = d; } if (u !== upk) { (u ? keyDown : keyUp)("ArrowUp"); upk = u; } };
+  // First some height to do it in: 0.2 rad held with the keys at take-off power for twenty seconds.
+  for (let i = 0; i < 60 * 20 && get("status") === 0; i++) { const p = get("pitch") + 0.5 * get("pitch_rate"); keys(p < 0.19, p > 0.21); await frame(1000 / 60); }
+  keys(false, false);
+  keyDown("KeyS"); for (let i = 0; i < 180; i++) await frame(1000 / 60); keyUp("KeyS");
+  const limit = get("tick") + 120 * 240;
+  while (get("calibrated_airspeed") > 215 * KT && get("status") === 0 && get("tick") < limit) {
+    // An attitude for level flight, more nose-up as it sinks; the keys nudge the nose to it.
+    const want = Math.max(0, Math.min(0.2, 0.09 - 0.01 * get("vertical_speed"))), pitch = get("pitch") + 0.5 * get("pitch_rate");
+    keys(pitch < want - 0.01, pitch > want + 0.01);
+    if (process.env.SHOW && get("tick") % 600 === 0) console.log((get("calibrated_airspeed") / KT).toFixed(0), get("pitch").toFixed(3), get("vertical_speed").toFixed(1), get("altitude").toFixed(0));
+    await frame(1000 / 60);
+  }
+  keys(false, false);
+  assert.equal(get("status"), 0, sim.core.statusLabel(get("status")));
+  const kias = get("calibrated_airspeed") / KT;
+  assert.ok(kias < 218, `slowed to ${kias.toFixed(0)} KIAS`);
+  // The flare: the key held for three seconds.
+  const before = { pitch: get("pitch"), vs: get("vertical_speed") };
+  let g = 0, stick = 0, best = -Infinity;
+  keyDown("ArrowDown");
+  for (let i = 0; i < 180; i++) { await frame(1000 / 60); g = Math.max(g, -get("specific_force_z") / 9.80665); stick = Math.max(stick, sim.controls().yoke.pitch); best = Math.max(best, get("vertical_speed")); }
+  keyUp("ArrowDown");
+  const after = { pitch: get("pitch"), vs: get("vertical_speed") };
+  if (process.env.SHOW) console.log("flare", { kias, best, before, after, g, stick, kiasEnd: get("calibrated_airspeed") / KT });
+  assert.equal(get("status"), 0, sim.core.statusLabel(get("status")));
+  assert.ok(after.pitch - before.pitch > 0.05, `three seconds of the key raise the nose ${(after.pitch - before.pitch).toFixed(3)} rad`);
+  assert.ok(g > 1.15, `and pull ${g.toFixed(2)} g`);
+  // Not asserted: the sink arrested. At idle at this weight the aircraft is behind its drag curve and the sink falls
+  // by under 1 m/s; a real approach carries power. What the key owes the pilot is the nose and the load, shown above.
+});
