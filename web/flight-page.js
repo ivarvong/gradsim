@@ -23,7 +23,8 @@ import { buildUrl, SCENARIOS } from "./scene.js";
 import { trimCruise, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
-import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf, ASSIST } from "./pilot.js";
+import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
+import { createYoke, stepYoke, YOKES, createAssist, stepAssist, groundLine, ballOf, ASSIST } from "./pilot.js";
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
@@ -110,7 +111,14 @@ function armPausePoll() {
 }
 
 // ---- Input: produces analogue control positions, nothing else --------------
-const keys = new Set();
+// Held keys (keytime.js): `pressed` is the keyboard as the window last heard it; `keys` is what the flight has been
+// told, tick by tick, from the events' own times, so a key held for 0.2 s is 24 ticks of input at any frame rate.
+const keyline = createKeyTimeline(), keys = keyline.down, pressed = new Set();
+let keyWall = 0;                     // the page's clock at the last frame: where this frame's keys begin
+// An event's own time, on the page's clock, never ahead of it (a script's event may carry none).
+const keyStamp = (e) => { const now = performance.now(); return e.timeStamp > 0 && e.timeStamp < now ? e.timeStamp : now; };
+/** The window has lost the keyboard, or may have: no key stays down, and nothing waits to be flown. */
+function dropKeys() { pressed.clear(); clearKeys(keyline); }
 // What is flown: the yoke and the pedals as they stand after every device and the auto-rudder, and the levers.
 const input = { pitch: 0, roll: 0, rudder: 0, trim: 0, throttle: 0, brake: 0, brakeLeft: 0, brakeRight: 0 };
 const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
@@ -254,14 +262,18 @@ addEventListener("keydown", (e) => {
   sound.resume();
   if (e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type === "range")) return;
   // The browser's own shortcuts (reload, find, back) are not the aircraft's.
+  // (macOS sends no keyup for a key let go while Command is down: with Command, nothing is held any more.)
+  if (e.metaKey) dropKeys();
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const vehicle = sr71 ? "sr71" : "c172";
   if (briefShown && e.code === "Enter") { closeBrief(); setPaused(false); e.preventDefault(); return; }
   if (isHoldKey(e.code, e.shiftKey, vehicle) || pressFor(e.code, e.shiftKey, vehicle)) sawInput("key");
   if (isHoldKey(e.code, e.shiftKey, vehicle)) {
     // A trim key's tap is taken here, so one pressed and let go between two frames still trims (fly.js TRIM).
-    if (!e.repeat && !keys.has(e.code)) for (const [name, dir] of holdPairs(e.code, vehicle)) if (name === "trim") nudgeTrim(trimTap(dir));
-    keys.add(e.code); e.preventDefault(); return;
+    if (!e.repeat && !pressed.has(e.code)) for (const [name, dir] of holdPairs(e.code, vehicle)) if (name === "trim") nudgeTrim(trimTap(dir));
+    // A repeat of a key already down says nothing new; after the window was away it is how a key still held comes back.
+    if (!pressed.has(e.code)) { pressed.add(e.code); keyEvent(keyline, e.code, true, keyStamp(e)); }
+    e.preventDefault(); return;
   }
   const k = pressFor(e.code, e.shiftKey, vehicle);
   if (!k) return;
@@ -271,9 +283,13 @@ addEventListener("keydown", (e) => {
   if (!core && !["menu", "help", "escape"].includes(k.act)) return;
   KEY_ACTIONS[k.act](k.arg, e.shiftKey);
 });
-addEventListener("keyup", (e) => keys.delete(e.code));
+addEventListener("keyup", (e) => {
+  if (e.code === "MetaLeft" || e.code === "MetaRight") return dropKeys();
+  if (pressed.delete(e.code)) keyEvent(keyline, e.code, false, keyStamp(e));
+});
 // A key let go while the window is elsewhere is never heard: no key stays down across that.
-addEventListener("blur", () => keys.clear());
+addEventListener("blur", dropKeys);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") dropKeys(); });
 
 const leverRect = () => layout.lever;
 const setLever = (y) => { const r = leverRect(); input.throttle = Math.min(1, Math.max(0, 1 - (y - r.y) / r.h)); };
@@ -574,7 +590,7 @@ $("logcopy").addEventListener("click", async () => {
 function readInput(dt, onGround) {
   const vehicle = sr71 ? "sr71" : "c172", held = heldValues(keys, vehicle), pad = padNow ?? pollPads();
   const lim = (v) => Math.max(-1, Math.min(1, v)), flying = !paused && core.get("status") === 0;
-  stepYoke(yoke, { pitch: held.pitch, roll: held.roll, rudder: lim(held.rudder + pad.rates.rudder) }, dt, core.get("impact_pressure"), qRefFor(vehicle));
+  stepYoke(yoke, { pitch: held.pitch, roll: held.roll, rudder: lim(held.rudder + pad.rates.rudder) }, dt, core.get("impact_pressure"), qRefFor(vehicle), YOKES[vehicle]);
   Object.assign(pilot.yoke, { pitch: yoke.pitch, roll: yoke.roll, rudder: yoke.rudder });
   const hand = mouse.locked ? travelToYoke(mouse.pos) : stick.id !== null ? travelToYoke(stick) : { pitch: 0, roll: 0 };
   input.pitch = lim(pad.axes.pitch + hand.pitch + yoke.pitch);
@@ -928,18 +944,60 @@ function flown(analog, dt) {
   controls[0] = ap.stick.pitch; controls[1] = ap.stick.roll; controls[2] = Math.round(ap.stick.roll * 0.4); controls[3] = 0;
   return controls;
 }
-function stepLive(ticks, dt) {
-  const ta = performance.now();
-  const analog = readInput(dt, core.get("contacts") > 0);
-  const controls = sr71 ? sr71.flown(analog, ap, dt, (why) => setAutopilot(false, why)) : flown(analog, dt);
-  work.autopilot = performance.now() - ta;
-  if (ticks === 0 || paused || core.get("status") !== 0) return;
-  recorder.note(core.get("tick"), controls);
-  flownControls = controls;
-  try { core.step(ticks, controls); }
-  catch (err) { mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); return; }
-  const status = core.get("status");
-  if (status !== 0) showMsg(core.statusLabel(status) + ".\nReset to fly again, or Replay to watch it back.");
+/**
+ * A live frame of `ticks` ticks. The pilot's part runs once per tick, not once per frame: the keys as they stood at
+ * that tick (keytime.js; the frame's ticks stand for the page's clock from `from` to `to`), the yoke, the auto-rudder,
+ * the levers and the control law each stepped by one tick, and that tick flown and noted. So what a held key, a tap
+ * or the auto-rudder does is the same at 15 frames per second as at 120, and the log is what was flown, tick by tick.
+ * (Positions that are sampled, a controller's axes, a finger, the mouse, are the frame's for all of its ticks. The
+ * C172's autopilot is asked once per frame at most and answers after it.)
+ *
+ * The SR-71's SAS is a sampled law: asked every fourth tick, its answer flown for those four ticks (tape/sr71-flight.ts
+ * flies it so). It answers on a microtask, so the tick it was asked for waits for it: `flyRun` then returns false with
+ * the run unfinished, and the frame goes on when the law has answered (`frame`), before anything is drawn. Returns
+ * the frame's run, or null when nothing is flown (paused, or the flight is over).
+ */
+function beginLive(ticks, dt, from, to) {
+  if (paused || core.get("status") !== 0) {
+    // Nothing is flown. The controls still follow the hands (the levers can be set under a pause), a frame at a time.
+    const ta = performance.now();
+    settleKeys(keyline);
+    const analog = readInput(dt, core.get("contacts") > 0);
+    if (sr71) sr71.flown(analog, ap, dt, autopilotOff); else flown(analog, dt);
+    work.autopilot = performance.now() - ta;
+    return null;
+  }
+  work.autopilot = 0;
+  return { k: 0, ticks, from, to, analog: null, controls: null, recorder };
+}
+const autopilotOff = (why) => setAutopilot(false, why);
+/** Fly the rest of a run. `wait`: stop (false) at a tick whose law has been asked and has not answered yet. */
+function flyRun(run, wait) {
+  const step = 1 / core.schema.tick_hz;
+  // A flight that was reset, restored, paused or ended while a frame waited has no use for the rest of that frame.
+  while (run.k < run.ticks && run.recorder === recorder && mode === "live" && !paused) {
+    const ta = performance.now();
+    if (run.analog === null) {
+      advanceKeys(keyline, tickTime(run.k, run.ticks, run.from, run.to));
+      run.analog = readInput(step, core.get("contacts") > 0);
+      run.controls = sr71 ? sr71.flown(run.analog, ap, step, autopilotOff) : flown(run.analog, step);
+      work.autopilot += performance.now() - ta;
+      if (wait && sr71?.answering()) return false;
+    } else if (sr71 && !sr71.answering()) {
+      // The law has answered for this tick: the same hands, its surfaces.
+      run.controls = sr71.flown(run.analog, ap, 0, autopilotOff);
+      work.autopilot += performance.now() - ta;
+    }
+    const controls = run.controls;
+    run.analog = run.controls = null; run.k++;
+    recorder.note(core.get("tick"), controls);
+    flownControls = controls;
+    try { core.step(1, controls); }
+    catch (err) { mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); break; }
+    const status = core.get("status");
+    if (status !== 0) { showMsg(core.statusLabel(status) + ".\nReset to fly again, or Replay to watch it back."); break; }
+  }
+  return true;
 }
 function stepReplay(ticks) {
   const verdict = replay.advance(ticks);
@@ -1200,8 +1258,12 @@ function ensureFrame() {
   frameQueued = true;
   requestAnimationFrame((t) => { frameQueued = false; frame(t); });
 }
+let liveRun = null;                  // a frame's ticks still to fly, while the SR-71's law answers (flyRun)
 function frame(now) {
   if (benchActive) return;
+  // A frame that was still waiting for the law when the next one came (a script stepping frames with no pause
+  // between them; a browser runs the answer first): fly what is left of it with the law's last answer.
+  if (liveRun) { const run = liveRun; liveRun = null; flyRun(run, false); }
   // The frame timestamp can predate `last` on the first frame, so clamp both ways.
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   frameClock.tick(now);
@@ -1225,8 +1287,24 @@ function frame(now) {
   const t0 = performance.now();
   work.autopilot = 0;
   pollPads();
-  if (mode === "live") stepLive(ticks, dt);
-  else if (mode === "replay") stepReplay(ticks);
+  const keysFrom = keyWall; keyWall = performance.now();
+  if (mode === "live") {
+    const run = beginLive(ticks, dt, keysFrom, keyWall);
+    if (run && !flyRun(run, true)) {
+      liveRun = run;
+      ensureFrame();                                                  // the flight is live: there is a next frame whatever the law does
+      const resume = () => {
+        if (liveRun !== run) return;                                  // the next frame took it over
+        if (!flyRun(run, true)) return void sr71.answering().then(resume);
+        liveRun = null;
+        endFrame(now, t0);
+      };
+      return void sr71.answering().then(resume);
+    }
+  } else if (mode === "replay") stepReplay(ticks);
+  endFrame(now, t0);
+}
+function endFrame(now, t0) {
   work.step = performance.now() - t0 - work.autopilot;
   paint();
   if (!markedFrame) { markedFrame = true; performance.mark("sim:frame1"); window.gradsimBoot?.frame(); }
@@ -1411,6 +1489,8 @@ export async function bootFlight(scene, catalog = null) {
         return { on: assistIsOn(), rudder: pilot.assistRudder, line: pilot.line };
       },
       /** The key help: its content (keys.js helpGroups for this aircraft), and open or close the sheet. */
+      /** The hold keys the flight has down as of its last tick, and those heard but not yet flown: for a script that presses keys. */
+      held: () => ({ flown: [...keys], heard: [...pressed] }),
       keys: () => helpGroups(sr71 ? "sr71" : "c172"), help: (open) => { openHelp(open); return helpOpen(); },
       /** The nav radio: its state, and mode/step/obs/directTo. */
       radio,
