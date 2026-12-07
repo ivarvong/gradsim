@@ -1,5 +1,44 @@
 # Handoff: final state, 30 November 2026
 
+## State at 2026-12-07 04:55Z (read this first)
+
+Live: gradsim.com = Worker version `0ccf26df-de2d-49e2-aad8-c1c63edb8dd4` at 100 %, main `03f87bd`, core build
+`9364d370`. Rollback target (last fully gated deploy): `ef11e2f4-67ab-4201-b00f-e8dd4804d1a1` (main `c05520f`, core
+`5866f590`): `cf workers deployments create --worker gradsim --strategy percentage --versions
+'[{"version_id":"ef11e2f4-67ab-4201-b00f-e8dd4804d1a1","percentage":100}]'`.
+
+**`03f87bd` was shipped UNGATED on the owner's instruction** ("bypass all safeguards"). After deploy only
+`verify_live.sh` (passed) and `ship_smoke.py` against production (6/6) were run. NOT run on this tree: `./check.sh`,
+the node suite, any Playwright check. First job for whoever picks this up: run `./check.sh --browser` on main and
+fix or re-record what it reports. Expected sealed fingerprints (from the core's author, branch `ground-pitch`
+216f5a5): smoke `8677dd9d37bdcc7a`, C172 circuit `41e3507d9dffded6`, SR-71 take-off `d550661ce3648150`, SR-71 cruise
+`ff2f3169d137f88e`; validation 160 PASS / 29 MISS / 26 CALIBRATION; saved-state format 3.
+
+What `03f87bd` contains on top of `c05520f` (real PAPI units, keyboard/mouse/gamepad yoke, auto-rudder, new C172
+cockpit): merge of `ground-pitch` (gear forces act where the wheel stands, wheel stations 58.2/-6.8 in — the 58.2
+is UNVERIFIED; TN 4110 tyres; corrected propeller; exact gradients through ground contact); `fly-2-work` (parking
+brake in the state link, seat/lean/zoom keys, SR-71 key pitch throw 0.40 and per-tick keys/SAS, touch stick law,
+"TAIL STRIKE"); `perf-governor` (desktop dynamic-resolution pacer, `web/gfx/pacer.js`; off under automation and
+`?governor=0`).
+
+Known defects, in priority order:
+1. Full throttle with full aft stick: nose wheel lifts at ~3.5 kt, tail drags, crash near 48 kt (propeller
+   slipstream on the tail too strong). At idle the nose, once up above ~30 KIAS, stays on the tail skid to 18 KIAS.
+2. Flap covers 72 % of wing area: flaps-30 approach is ~5 deg too nose-low. Fix exists, gated, on `ground-pitch-2`
+   (025ab33) but moves four stall rows PASS->MISS — needs a decision (see lab notebook ground-pitch/NOTES.md).
+3. Frame rate: high tier is GPU-bound at Retina sizes (perf/PROFILE.md: trees 4.5-6.4 ms, terrain 2.8-4.4, MSAA
+   2.7-3.3, occlusion 1-3, clouds 1.9-2.6). The pacer holds ~60 but mixes 8.3 and 16.7 ms frames; needs a limiter.
+4. Dusk: white lights yellow-green, cabin olive (twilight sky model is magenta: red-channel ozone coefficient).
+   Fix on `fly-2-colour`, never seen in a browser. Night point lights too fat on short final (same branch).
+5. Touch flying has never been flown in a real browser or on a real phone; only node tests.
+6. C172 trim fails in 29.9-30.05 and 30.95-31.1 m/s (tailplane lift discontinuity, `sa > 1e-3` guard in aero.rs).
+7. Cockpit: placards, radio faces, yoke shape, dead old-172 code, glareshield sun patch.
+Parked branches: `ground-pitch-2`, `fly-2-colour`, `render-clouds`, `render-clouds-3` (clouds failed their bar).
+Ship procedure, lock for the one shared Chrome, and every deploy's evidence: `~/code/lab_notebook/gradsim-lookaround-2026-12-06/ship/`
+(RUNBOOK.md, SHIPLOG.md). Use the `cf` CLI, never wrangler. No DO alarm or cron ships without Ivar's approval.
+Everything below this section predates 2026-12-06 in places; trust this section where they disagree.
+
+
 The 29 November handoff below still describes the flight core, the fingerprints and the deploy. This note is what changed.
 
 ## Modes
