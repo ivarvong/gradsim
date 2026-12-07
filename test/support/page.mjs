@@ -122,11 +122,13 @@ export async function boot(address = "?mode=flight", { width = 1280, height = 80
   return globalThis.sim;
 }
 
-/** Run up to `n` frames of 1/60 s; returns how many ran (a paused page stops asking for frames). */
-export function frames(n = 1) {
-  for (let i = 0; i < n; i++) { const f = raf; raf = null; if (!f) return i; now += 1000 / 60; f(now); }
+/** Run up to `n` frames of `ms` each (1/60 s unless given); returns how many ran (a paused page stops asking for frames). */
+export function frames(n = 1, ms = 1000 / 60) {
+  for (let i = 0; i < n; i++) { const f = raf; raf = null; if (!f) return i; now += ms; f(now); }
   return n;
 }
+/** Move the page's clock on by `ms` with no frame and no waiting (to place a key event between two frames). */
+export function clock(ms) { now += ms; }
 /** Let `ms` of real time pass with no frame drawn (a paused page's own timers run), and the page's clock with it. */
 export async function idle(ms) { now += ms; await new Promise((done) => realTimeout(done, ms)); }
 /** Frames for `seconds` of flight. */

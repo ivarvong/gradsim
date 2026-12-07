@@ -1586,7 +1586,14 @@ The default page, its C172 and its two reference fingerprints are unchanged.
 - **Call rate**: 30 calls a second, every 4 ticks of simulated time. Measured (`sas_call_rate`): the SAS-on Dutch
   roll at Mach 3 is 1.65 rad/s, damping 0.389 at 30 Hz, 0.385 at 15 Hz and 0.380 at 10 Hz, so 30 Hz has a wide
   margin. A call costs 70 to 170 microseconds in Node, varying from run to run (0.2 to 0.5 % of real time at 30 Hz). In the page the call
-  is asynchronous, so a per-tick call is not possible there anyway.
+  is asynchronous (it answers on a microtask), so a per-tick call is not possible there anyway; the page holds the
+  tick the law was asked for until it has answered and then flies its answer for those four ticks, as
+  `tape/sr71-flight.ts` does, so the law runs at 30 Hz of simulated time whatever the frame rate
+  (`test/flight-page-sr71-takeoff.test.mjs`: the same take-off at 60, 15 and 10 frames per second).
+- **Rotating on the keys**: the nose-up key's throw is 0.40 of the stick for this aircraft (`web/pilot.js` `YOKES`).
+  It rotates about the main gear with the pitch rate still growing and the tail meets the runway near 0.205 rad; at
+  the full throw no release saves it. At 0.40 the key can be held from 180 to 230 KIAS until the wheels leave the
+  ground (most pitch on the ground 0.18 rad; lift-off at 235 to 275 KIAS).
 - **Host**: the vehicle is chosen through the FFI (`sim_vehicle`, `sim_sr71_start`, `sim_step_controls`);
   snapshot **schema 5** adds `vehicle`, `mach`, `total_temperature`, `equivalent_airspeed`, `calibrated_airspeed`,
   `load_factor`, CIT and CIP per side, fuel per tank, total and flow, `cg_mac`, `mass`, power, afterburner, thrust,
@@ -1861,8 +1868,14 @@ crank the starter, U fuel selector (both, left, right, off); the nav radio on V 
 axis: it holds the runway's centreline on the ground and the ball in the air, and is input like any other, so a flight
 replays without it); Backspace gives the mouse to the yoke (pointer lock; a click centres it). Controllers are read
 through per-device bindings (`web/gamepad.js`), changed in the menu and kept on the device, as the auto-rudder and
-mouse-yoke choices are; none of them is in a link. A small indicator shows the yoke, rudder and trim as flown. The
-page's controls are flown under node, with no browser, in `test/flight-page.test.mjs`. Touch: the row above the buttons (Flap up, Flap down, Heat,
+mouse-yoke choices are; none of them is in a link. A small indicator shows the yoke, rudder and trim as flown. Keys
+are flown in the flight's own time, not the display's (`web/keytime.js`): each key event keeps the time it happened
+and is applied at the tick it belongs to, and the yoke, the auto-rudder and the levers are stepped once per tick, so
+a key held for 0.2 s is 24 ticks of input at 10 frames per second as at 120, a tap between two slow frames is still
+one tick, and the log has every tick's controls. No key stays down when the window loses the keyboard (blur, a
+hidden tab, a Command chord on macOS); a script that presses keys must send them again after that, as a keyboard's
+auto-repeat does (`sim.held()` says what the flight has down). The
+page's controls are flown under node, with no browser, in `test/flight-page.test.mjs` and `test/flight-page-input.test.mjs`. Touch: the row above the buttons (Flap up, Flap down, Heat,
 Mix, Mags, Fuel); the menu repeats them with idle cut-off and a two-second start, and holds the scenario presets (calm,
 10 kt crosswind, gusty 15G25 with turbulence, hot and high, engine failure after take-off at 400 ft). The tachometer is
 the core's engine speed (the old JavaScript estimate is gone); the status lines show RPM, manifold pressure, flaps,
