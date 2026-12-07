@@ -235,3 +235,86 @@ fn a_crosswind_takeoff_roll_needs_the_feet_and_answers_them() {
         "AFH ch. 6 (weathervaning)",
     );
 }
+
+/// Idle, flaps 30, the stick held full aft from 45 KIAS on the runway (reached at full throttle): the nose goes up
+/// to the tail skid, as a real one would if hauled back at that speed, and must come back down as the speed decays.
+/// Returns the indicated airspeed (kt) at which the nose wheel is back on the runway, and the verdicts at 15 and
+/// 11 KIAS (three wheels on the ground, the tail skid clear).
+fn stick_held_back_after_landing() -> (f64, bool, bool) {
+    use simcore::controls::FlapLever;
+    let mut s = parked(Terrain::Level { elevation: 3.54 }, 0.0, "");
+    let with = |pitch: f64, throttle: f64, yaw: f64| Controls { flaps: FlapLever::Thirty, ..analog(pitch, 0.0, yaw, throttle) };
+    while s.snapshot().indicated_airspeed < 45.0 * KT {
+        let (_, yaw) = level(&s.snapshot());
+        s.advance(&with(-0.1, 1.0, yaw), 1).unwrap();
+        assert!(s.tick().0 < 60 * HZ as u64, "45 KIAS was not reached");
+    }
+    let on_three = |x: &simcore::snapshot::Snapshot| x.contacts == 3 && x.pitch.degrees() < 3.0;
+    let (mut raised, mut down_at, mut at15, mut at11) = (false, f64::NAN, false, false);
+    let mut last = s.snapshot().indicated_airspeed / KT;
+    for _ in 0..(120 * HZ) {
+        let x = s.snapshot();
+        let ias = x.indicated_airspeed / KT;
+        raised |= x.pitch.degrees() > 8.0;
+        if raised && down_at.is_nan() && on_three(&x) {
+            down_at = ias;
+        }
+        if last >= 15.0 && ias < 15.0 {
+            at15 = on_three(&x);
+        }
+        if last >= 11.0 && ias < 11.0 {
+            at11 = on_three(&x);
+            break;
+        }
+        last = ias;
+        let (_, yaw) = level(&x);
+        s.advance(&with(1.0, 0.0, yaw), 1).unwrap();
+    }
+    assert!(raised, "the nose never came up: the check did not exercise the tail-down attitude");
+    (down_at, at15, at11)
+}
+
+#[test]
+fn the_nose_wheel_comes_down_with_the_stick_held_back() {
+    let (down_at, at15, at11) = stick_held_back_after_landing();
+    println!("RESULT stick held full aft from 45 KIAS, idle, flaps 30: the nose wheel is back on the runway at {down_at:.1} KIAS");
+    let src = "statics: on the tail skid the weight is ahead of the main wheels; the elevator's moment falls with q";
+    row("Full aft stick at idle, flaps 30, decelerating: nose wheel on the runway at 15 KIAS", 1.0, at15 as i32 as f64, 0.0, "", src);
+    row("Full aft stick at idle, flaps 30, decelerating: nose wheel on the runway at 11 KIAS", 1.0, at11 as i32 as f64, 0.0, "", src);
+}
+
+#[test]
+fn it_cannot_rest_on_its_tail() {
+    // Engine stopped, calm, set down on the main wheels with the tail skid at the ground (12.3 deg nose-up) and let
+    // go: at the reference loading and at the aft limit of the envelope the weight is ahead of the main wheels, so
+    // the nose comes down and the aircraft stands on its three wheels.
+    use simcore::frames::{v, Body, Rot};
+    let (env, anchor) = kffa();
+    let veh = vehicle();
+    // 2,382 lb at 47.25 in: the aft limit is 47.3 in (TCDS 3A12 Rev. 89 p. 15).
+    for (name, load) in [("reference loading, 44.6 in", "load 340 300 28 0"), ("aft limit, 47.25 in", "load 200 340 110 0")] {
+        let scenario = Scenario::parse(&format!("engine stopped\n{load}")).unwrap();
+        let mut s = simcore::c172::spawn(&veh, &env, &anchor, Spawn::Parked, &scenario);
+        let (sin, cos) = 12.3_f64.to_radians().sin_cos();
+        let up: Rot<Body, Body> = Rot::from_axes(v(cos, 0.0, -sin), v(0.0, 1.0, 0.0), v(sin, 0.0, cos));
+        s.body.motion.att = up.then(s.body.motion.att);
+        assert!(look(&veh, &env, &anchor, &s).pitch.degrees() > 12.0, "the start is not nose-up");
+        let s = fly(&veh, &env, &anchor, s, 15.0, |_| Controls::NEUTRAL);
+        let x = look(&veh, &env, &anchor, &s);
+        println!(
+            "RESULT let go on the tail skid, {name}: pitch {:.2} deg after 15 s, {} wheels on the ground, {:?}",
+            x.pitch.degrees(),
+            x.contacts,
+            x.status
+        );
+        assert_eq!(x.status, simcore::sim::Status::Flying, "the nose gear did not survive coming down");
+        row(
+            &format!("Let go on the tail skid, engine stopped, {name}: stands on three wheels"),
+            1.0,
+            (x.contacts == 3 && x.pitch.degrees().abs() < 2.0) as i32 as f64,
+            0.0,
+            "",
+            "statics: c.g. ahead of the main wheels at the tail-down angle; TCDS 3A12 Rev. 89 p. 15 (aft limit 47.3 in)",
+        );
+    }
+}

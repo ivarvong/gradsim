@@ -274,5 +274,6 @@ fn an_adopted_standing_aircraft_settles_on_fresh_tyres() {
     let mut later = new.clone();
     later.advance(&brakes, 10 * HZ as u64).unwrap();
     let rest = at(&later);
-    assert!((rest.0 - end.0).hypot(rest.1 - end.1) < 1.0e-6, "and then it stands");
+    let crept = (rest.0 - end.0).hypot(rest.1 - end.1);
+    assert!(crept < 1.0e-6, "and then it stands: moved {crept} m in the next 10 s");
 }

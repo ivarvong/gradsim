@@ -907,7 +907,8 @@ pub fn step_with<E: Env>(
 /// pressure). The nosewheel is steered through its bungee and casters past the bungee's limit. The tail skid keeps
 /// its own friction. Returns the wrench and the rates of `z`.
 ///
-/// `at` is the leg's contact point from the centre of mass (the leg's own `at` is from the reference one).
+/// `at` is the leg's contact point from the centre of mass with the strut extended (the leg's own `at` is from the
+/// reference one); the force acts where the wheel stands on the ground (`vehicle::standing`).
 #[allow(clippy::too_many_arguments)]
 pub fn tyre<T: Scalar, E: Env<T>>(
     leg: &GearLeg,
@@ -927,7 +928,9 @@ pub fn tyre<T: Scalar, E: Env<T>>(
         return (Wrench::ZERO, off());
     }
     let n = probe.normal;
-    let slip = m.vel + m.att.apply(m.omega.cross(at)) - probe.velocity;
+    let at = crate::vehicle::standing(at, m.att.inverse().apply(n), probe.depth);
+    // The ground's velocity is taken where the wheel stands too (the Earth turns: 9 cm lower it moves 7 um/s faster).
+    let slip = m.vel + m.att.apply(m.omega.cross(at)) - env.surface(t, m.pos + m.att.apply(at)).velocity;
     let closing = slip.dot(n);
     let load = (probe.depth * leg.stiffness - closing * leg.damping).max(0.0);
     let (steer, side_cap, wheel) = match leg.steering {

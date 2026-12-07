@@ -202,10 +202,24 @@ const MAIN_TYRE: Tyre = Tyre::type_iii(17.15 * INCH, 6.10 * INCH, 28.0 * PSI, 42
 /// Nose tyre, 5.00-5 type III: 14.2 in by 4.95 in, rated 50 psi, inflated to 34 psi (all FROM MEMORY, UNVERIFIED).
 const NOSE_TYRE: Tyre = Tyre::type_iii(14.2 * INCH, 4.95 * INCH, 34.0 * PSI, 50.0 * PSI);
 
+/// Fuselage stations of the wheels, inches aft of the datum (the firewall's front face). The wheel base is 65 in
+/// (172P handbook, figure 1-1, three view; that page is not among `docs/sources`). The main wheels' station is not
+/// printed in the handbook (its weighing procedure, section 6, has it measured on each aircraft): 58.2 in is FROM
+/// WEIGHING RECORDS AS OWNERS REPORT THEM (58 in, nose wheel -7 in), UNVERIFIED against the manufacturer's
+/// maintenance manual, and agrees with JSBSim's c172p (58.2 and -6.8; a cross-check only). The legs were at 56.4 and
+/// -8.6 in (0.30 m aft and 1.35 m ahead of the reference centre of mass).
+pub const MAIN_STATION: f64 = 58.2;
+pub const NOSE_STATION: f64 = MAIN_STATION - 65.0;
+
+/// A station (in) as body x from the reference centre of mass, m.
+fn station_x(station: f64) -> f64 {
+    -(station - super::mass::reference_station()) * super::mass::IN
+}
+
 fn gear() -> Vec<GearLeg> {
     let main = GearLeg {
         tread: Tread::Tyre(MAIN_TYRE),
-        at: v(-0.30, 1.27, 1.20),
+        at: v(station_x(MAIN_STATION), 1.27, 1.20),
         stiffness: 52_000.0,
         damping: 4_500.0,
         max_travel: 0.35,
@@ -216,7 +230,7 @@ fn gear() -> Vec<GearLeg> {
     };
     vec![
         GearLeg {
-            at: v(1.35, 0.0, 1.20),
+            at: v(station_x(NOSE_STATION), 0.0, 1.20),
             stiffness: 23_000.0,
             damping: 2_500.0,
             steering: Steering::Steered(super::NOSE_STEERING),
@@ -224,7 +238,7 @@ fn gear() -> Vec<GearLeg> {
             tread: Tread::Tyre(NOSE_TYRE),
             ..main
         },
-        GearLeg { at: v(-0.30, -1.27, 1.20), braking: Braking::Toe { mu: 0.4, side: Side::Left }, ..main },
+        GearLeg { at: v(station_x(MAIN_STATION), -1.27, 1.20), braking: Braking::Toe { mu: 0.4, side: Side::Left }, ..main },
         main,
         // Tail skid: an over-rotation scrapes instead of ending the flight.
         GearLeg {

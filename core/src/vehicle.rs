@@ -500,6 +500,17 @@ pub fn grip<T: Scalar>(
     ([f_along, f_across], [rate_along, rate_across])
 }
 
+/// Where a compressed leg's wheel stands on the ground, in body axes. `at` is the contact point with the strut
+/// extended, which is `depth` (m, along the ground's normal `up`, body axes) under the surface; the strut shortens
+/// along body z until the point is on the surface, so the ground's force acts there and not under the runway. (Applied
+/// at the extended point, the force's lever arm about the centre of mass was wrong by the compression times the sine
+/// of the tilt: 2 cm of the 4 cm by which a C172 on its tail skid has its weight ahead of the main wheels.) The
+/// strut's axis is taken as body z for every leg (CHOSEN: a C172's spring-steel main leg moves its wheel up and a
+/// little out); past 60 degrees of tilt the travel is held at twice the depth.
+pub fn standing<T: Scalar>(at: V<Body, T>, up: V<Body, T>, depth: T) -> V<Body, T> {
+    v(at.x, at.y, at.z - depth / (-up.z).max(0.5))
+}
+
 /// One contact point on a spring-damper strut.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GearLeg {
@@ -556,8 +567,10 @@ impl GearLeg {
             return (Wrench::ZERO, released(z));
         }
         let n = probe.normal;
-        // Velocity of the contact point relative to the ground under it.
-        let slip = m.vel + m.att.apply(m.omega.cross(self.at)) - probe.velocity;
+        let at = standing(self.at, m.att.inverse().apply(n), probe.depth);
+        // Velocity of the contact point relative to the ground under it (the ground's velocity taken there too: the
+        // Earth turns, and 9 cm lower it moves 7 um/s faster).
+        let slip = m.vel + m.att.apply(m.omega.cross(at)) - env.surface(t, m.pos + m.att.apply(at)).velocity;
         let closing = slip.dot(n);
         let load = (self.stiffness * probe.depth - self.damping * closing).max(0.0);
 
@@ -581,7 +594,7 @@ impl GearLeg {
                 (fwd * f[0] + side * f[1], rates)
             }
         };
-        (Wrench::at(self.at, m.att.inverse().apply(n * load + friction)), rates)
+        (Wrench::at(at, m.att.inverse().apply(n * load + friction)), rates)
     }
 }
 

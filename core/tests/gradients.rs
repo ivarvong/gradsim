@@ -141,9 +141,13 @@ fn rolling() -> Session {
     driven(open(Spawn::Parked, &[]), 1000, 0, 6)
 }
 
-/// Held on the brakes at full throttle for three seconds: every tread stuck, the mains carrying the thrust.
+/// Held on the brakes at full throttle for three seconds, then at 95 % for one: every tread stuck, the mains
+/// carrying the thrust. Full throttle alone leaves the nosewheel on its corner: the mains' tyres give about 5 mm under
+/// the thrust, the free nosewheel rolls that far forward, and its rolling resistance (0.5 mm of tread) is at its limit.
+/// Easing the throttle lets the mains' treads carry the aircraft a quarter of a millimetre back, and the nosewheel's
+/// tread with them, inside its limit.
 fn held_on_the_brakes() -> Session {
-    driven(open(Spawn::Parked, &[]), 1000, 1000, 3)
+    driven(driven(open(Spawn::Parked, &[]), 1000, 1000, 3), 950, 1000, 1)
 }
 
 /// The take-off roll, then the throttle closed and both brakes at 60 % for one second.

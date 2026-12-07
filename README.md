@@ -1769,7 +1769,18 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   side force of a yawed rolling tyre is its eq. 79. Cornering power is 4.7 per radian per unit load at rest (it was an
   estimated 3.0). Tyre size is MIL-T-5041G's 6.00-6; the pressures are from memory. Toe brakes per side, the nosewheel through
   its bungee (10 deg, castering past it), runway surfaces dry, wet and grass. Propeller, wingtip and tail strikes are
-  statuses; a wingtip ends the flight only past 0.25 m.
+  statuses; a wingtip ends the flight only past 0.25 m. A leg's force acts where its wheel stands on the runway
+  (`vehicle::standing`: the strut shortens along body z), not at the extended strut's end under the surface, and the
+  main wheels are at station 58.2 in, the nose wheel 65 in ahead (the handbook's wheel base; the main wheels' station
+  is from owners' weighing records, unverified against the maintenance manual, and agrees with JSBSim's c172p as a
+  cross-check). Both were wrong until 6 December 2026 (force at the extended point, wheels at 56.4 and -8.6 in), and
+  together they left the weight only 2.5 cm ahead of the main wheels with the tail skid on the ground: an aircraft
+  hauled onto its tail at 45 KIAS stayed there, stick back, down to 8 KIAS at idle. It now comes down at 18 KIAS, and
+  let go on its tail with the engine stopped it falls back onto its nose wheel at the reference loading and at the
+  aft limit (`tests/ground.rs`). The centre of mass is 1.15 m above the runway at rest (ESTIMATE from component
+  heights: engine and thrust line 1.24 m by the handbook's propeller clearance, wing and fuel 1.9 m, occupants 1.0 m;
+  not changed). The thrust line (`HUB`) is 0.17 m lower than that propeller clearance puts it: an estimate left as
+  it was, because every trim in the table was calibrated with it.
 - **Weight and balance** (`mass.rs`, `observe.rs`): seats, baggage areas and tanks move the c.g. and inertia; Normal and
   Utility categories and the limits (Vne, Vno, flap speed, load factor, weight, c.g., overspeed) are statuses.
 - **Systems and failures** (`systems.rs`): engine, either flap drive (asymmetric flaps), pitot (drain open or blocked),
