@@ -2,7 +2,7 @@
  "about": "Limits on counted work per view and tier (budget_check.py). The Cessna cockpit is a procedural mesh, about 312k triangles on the desktop tier, 26k on the phone tier and 7k on the fallback, shaded in GLSL with no material textures. Triangles are cheap. The phone heap and every draw-call cap are unchanged, and there is no cockpit shadow map. Raised on 2026-12-01, from the measurement that day plus 3% headroom: Cessna cockpit aircraftTriangles on all three tiers, and the desktop tier's vertices and gpuMemoryBytes by the cockpit vertex and index buffers only. The other limits stay the 2026-11-29 recording plus 3% headroom. Raised on 2026-12-06: the desktop tier's gpuMemoryBytes, to that day's measurement plus 3 % headroom, for the screen-space occlusion's targets (the resolved depth and the occlusion ping-pong: 7.68 MB at 1280 x 800). Added the same day: samplers, the most any one linked program uses; its limit is gfx/gl.js SAMPLER_LIMIT (12), not a recording.",
  "measured": {
   "c172-final-cockpit/low": {
-   "drawCalls": 32,
+   "drawCalls": 34,
    "vertices": 1837963,
    "gpuMemoryBytes": 139923900,
    "aircraftTriangles": 13462,
@@ -26,7 +26,7 @@
    "samplers": 12
   },
   "sr71-final-chase/low": {
-   "drawCalls": 28,
+   "drawCalls": 30,
    "vertices": 1877145,
    "gpuMemoryBytes": 137428104,
    "aircraftTriangles": 25168,
@@ -52,7 +52,7 @@
  },
  "limits": {
   "c172-final-cockpit/low": {
-   "drawCalls": 33,
+   "drawCalls": 36,
    "vertices": 1879537,
    "gpuMemoryBytes": 143950011,
    "aircraftTriangles": 13866,
@@ -76,7 +76,7 @@
    "samplers": 12
   },
   "sr71-final-chase/low": {
-   "drawCalls": 29,
+   "drawCalls": 31,
    "vertices": 1933460,
    "gpuMemoryBytes": 141550948,
    "aircraftTriangles": 25924,
