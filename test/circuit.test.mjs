@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 import { loadCore, quantise } from "../web/sim-host.js";
 import { loadWorld, runwayEnd } from "../web/world.js";
 import { createYoke, stepYoke, createAssist, stepAssist, groundLine, ballOf } from "../web/pilot.js";
-import { createKeyPilot } from "./keypilot.mjs";
+import { createKeyPilot, papiAngle } from "./keypilot.mjs";
+import { parseRunway, papiUnits, PAPI_UNIT } from "../web/aids.js";
+import { localFrame } from "../web/world.js";
 
 const at = (p) => new URL(p, import.meta.url);
 const bytes = async (path) => { const b = readFileSync(path); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -18,6 +20,16 @@ const core = await loadCore(readFileSync(at("../web/sim.wasm")));
 core.setTerrainTile(world.tileBytes);
 const { end, runway } = runwayEnd(world.manifest, "HPN", "16");
 const pos = (list, name) => Math.max(0, (core.schema[list] ?? []).indexOf(name));
+// The runway's PAPI where it stands: each unit's lens by latitude, longitude and height (above the ellipsoid: the tile's
+// ground under it plus the lens height), for the pilot to read (keypilot.mjs papiAngle).
+const PAPI = (() => {
+  const rw = parseRunway(runway), k = runway.ends.indexOf(end), [A, B] = runway.ends;
+  const f = localFrame(A.lat, A.lon, 0), b = f.toNed(B.lat, B.lon, 0), len = Math.hypot(b[0], b[1]), un = b[0] / len, ue = b[1] / len, sc = len / rw.length;
+  return papiUnits(rw, k).map((u) => {
+    const [lat, lon] = f.toGeodetic(un * u.s * sc - ue * u.c, ue * u.s * sc + un * u.c);
+    return { lat, lon, msl: world.tile.ground(lat, lon).height + PAPI_UNIT.lens, aim: u.aim };
+  });
+})();
 const AIM = 414;   // runway 16's PAPI stands 414 m from the threshold (aids.js papiUnits; lab notebook papi-where.mjs)
 
 /** Fly from brake release to a stop with keys only. Returns the flight's measures. */
@@ -35,7 +47,10 @@ export function flyCircuit({ assistOn, limit = 600, verbose = +(process.env.VERB
     const onGround = g("contacts") > 0, heading = g("heading");
     const s = { dt: DT, onGround, ias: g("indicated_airspeed"), gs: g("ground_speed"), vs: g("vertical_speed"), pitch: g("pitch"), roll: g("roll"), heading,
       pitchRate: g("pitch_rate"), rollRate: g("roll_rate"), yawRate: g("yaw_rate"), ball: ballOf(g("specific_force_y")), agl: g("agl"), height: g("altitude_msl") - z0,
-      along, cross, yoke, throttle, flaps, trim };
+      along, cross, yoke, throttle, flaps, trim,
+
+      // The core's eye, 0.29 m above its origin; heights here are the tile's (above the ellipsoid), as the core's "altitude" is.
+      papi: papiAngle(PAPI, { lat: g("lat") / DEG, lon: g("lon") / DEG, msl: g("altitude") + 0.29 }) };
     const out = pilot.step(s), keys = out.keys, has = (c) => keys.has(c);
     // The page's part: keys to control positions.
     stepYoke(yoke, { pitch: has("ArrowDown") - has("ArrowUp"), roll: has("ArrowRight") - has("ArrowLeft"), rudder: has("KeyD") - has("KeyA") }, DT, g("impact_pressure"), qRef);
@@ -82,7 +97,11 @@ for (const assistOn of [true, false]) {
     assert.ok(m.rolloutDeviation < 15, "the rollout stays on the pavement");
     assert.ok(m.pitchMax < 16 && m.pitchMin > -10 && m.bankMax < 35, "no wild attitudes");
     assert.ok(m.heightMax > 900 && m.heightMax < 1200, "a circuit at about 1000 ft");
-    assert.ok(m.pathAngle[0] > 2.7 && m.pathAngle[1] < 3.3, `the last mile is flown between ${m.pathAngle[0]} and ${m.pathAngle[1]} degrees to the PAPI: two white, two red`);
+    // The pilot reads the lights (keypilot.mjs papiAngle): the eye stays between the middle units' settings, 2 deg 50' and
+    // 3 deg 10', so the PAPI shows two white and two red from a mile out to the flare. (Until 7 December 2026 the
+    // bound was 2.7 to 3.3 of an angle taken to the threshold's elevation, which let three whites through.)
+    assert.ok(m.pathAngle[0] > 2.84 && m.pathAngle[1] < 3.16, `the last mile is flown between ${m.pathAngle[0]} and ${m.pathAngle[1]} degrees to the PAPI: two white, two red`);
+    assert.ok(m.touchdown.along > 414 && m.touchdown.along < 700, `touchdown ${m.touchdown.along} m in, beyond the PAPI's aiming point (414 m) by the flare`);
     assert.ok(m.finalSpeed[0] >= 60 && m.finalSpeed[1] <= 70, `the last mile is flown between ${m.finalSpeed[0]} and ${m.finalSpeed[1]} kt`);
   });
 }
