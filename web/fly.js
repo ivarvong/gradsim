@@ -304,9 +304,11 @@ export const handsAfter = (hands, kind) => (kind === "touch" ? "touch" : kind ==
 export function touchControls(layout, W, H) {
   if (layout.kind !== "panel3d") return { brake: layout.brake, flaps: layout.flaps, thumbs: layout.thumbs };
   const cell = 48, right = layout.trim.x - 18 - 4, bottom = layout.trim.y + layout.trim.h, clear = W / 2 + TOUCH_CLEAR * 0.46 * Math.hypot(W, H);
-  if (right - (3 * cell + 4) >= clear) {
+  // The brake's word needs 64 pt (seen in a browser at 844 x 390: at 48 pt "BRAKE" ran under the flap selector).
+  const wide = 64;
+  if (right - (2 * cell + 4 + wide) >= clear) {
     const flaps = { x: right - 2 * cell, y: bottom - 88, w: 2 * cell, h: 88, grid: true };
-    const brake = { x: flaps.x - 4 - cell, y: flaps.y, w: cell, h: 88 };
+    const brake = { x: flaps.x - 4 - wide, y: flaps.y, w: wide, h: 88 };
     return { brake, flaps, thumbs: { x: brake.x, y: brake.y, w: right - brake.x, h: 88, direction: "row" } };
   }
   const flaps = { x: right - 2 * cell, y: bottom - 88, w: 2 * cell, h: 88, grid: true };
