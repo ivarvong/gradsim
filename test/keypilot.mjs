@@ -125,7 +125,12 @@ export function createKeyPilot(cfg) {
   /** The flight-path angle to ask for on the approach: 3 degrees down, steeper above the path to the aiming point and
    *  shallower below it. */
   function glide(s) {
-    const d = Math.max(30, cfg.aim - s.along), angle = Math.atan2(s.height - cfg.eye - (cfg.aimHeight ?? 0), d);
+    // What the pilot flies by: the lights (s.papi, the eye's elevation over the PAPI's units in degrees, which is
+    // what their colours say: two white and two red between the middle units' settings). Without a reading, the
+    // angle to the aiming point at the threshold's elevation, which is not the same thing where the runway slopes:
+    // HPN 16 falls 14 ft from the threshold to the PAPI, and that pilot flew 3.15 degrees to the lights (three white).
+    const d = Math.max(30, cfg.aim - s.along);
+    const angle = Number.isFinite(s.papi) ? s.papi * DEG : Math.atan2(s.height - cfg.eye - (cfg.aimHeight ?? 0), d);
     st.angle = angle;
     // Proportional alone settles low (measured: 2.5 degrees, four reds); what is left is worked off slowly, as a
     // pilot who sees three reds holds a little less descent until the fourth light turns.
@@ -142,4 +147,20 @@ export function createKeyPilot(cfg) {
   }
 
   return { step, state: st };
+}
+
+/**
+ * What a PAPI tells an eye: the eye's elevation above the units' horizontal, in degrees, the mean over the units
+ * (the on-path angle is the mean of their settings). `lights`: [{ lat, lon, msl }] the units' lenses; `eye`:
+ * { lat, lon, msl }. Distances here are a few miles: a local flat frame.
+ */
+export function papiAngle(lights, eye) {
+  const R = 6371000, D = Math.PI / 180;
+  let sum = 0;
+  for (const u of lights) {
+    const dn = (eye.lat - u.lat) * D * R, de = (eye.lon - u.lon) * D * R * Math.cos(u.lat * D), d = Math.hypot(dn, de);
+    // The Earth's curve under the sight line: d^2 / 2R (0.2 m at a mile).
+    sum += Math.atan2(eye.msl - u.msl - d * d / (2 * R), d) / D;
+  }
+  return sum / lights.length;
 }
