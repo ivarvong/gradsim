@@ -341,13 +341,16 @@ async def main():
         await page.evaluate("sim.settle(60000)")
         await capture("final-close-day.png", hours=day_h)
         # The photograph's paint against ours, 400 m out on the path: markings on; off with the photo; off without it.
-        await page.evaluate(f"sim.shiftHours({day_h}); sim.layer('clouds', false); sim.layer('objects', false)")
+        # Paused: the three frames are compared pixel by pixel, and the start on final now descends on the glide path at
+        # 65 KIAS (it used to hang level), so between unpaused captures the runway moved under the comparison and
+        # everything that moved counted as "paint" (20,153 pixels at a ratio of 1.38, against about 8,500 at 1.55).
+        await page.evaluate(f"sim.pause(true); sim.shiftHours({day_h}); sim.layer('clouds', false); sim.layer('objects', false)")
         paint_on = await page.evaluate("sim.capture()")
         await page.evaluate("sim.layer('markings', false)")
         photo_only = await page.evaluate("sim.capture()")
         await page.evaluate("sim.layer('imagery', false)")
         bare = await page.evaluate("sim.capture()")
-        await page.evaluate("sim.layer('imagery', true); sim.layer('markings', true); sim.layer('clouds', true); sim.layer('objects', true); sim.shiftHours(0)")
+        await page.evaluate("sim.layer('imagery', true); sim.layer('markings', true); sim.layer('clouds', true); sim.layer('objects', true); sim.shiftHours(0); sim.pause(false)")
         paint = await page.evaluate(PAINT, [paint_on, photo_only, bare])
         papi_close = json.loads(await page.evaluate("JSON.stringify(sim.inspect('lights'))"))
         await capture("final-close-night.png", hours=night_h)
