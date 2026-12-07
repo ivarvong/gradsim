@@ -517,9 +517,13 @@ antialiasing or depth; MSAA is on the scene target (`gl.getInternalformatParamet
   and 3.5-2 lux for a clear evening. The Sun's light into the sky (its tables and its illuminance together, so sky and
   ground agree) is scaled to 500 lux at 0 degrees, 3 at -6 and 0.008 at -12 (log-linear; `gfx/light.js TWILIGHT`),
   untouched above +5 degrees: now 500.5 lux at sunset and 2.97 lux at civil dusk (test/real.test.mjs).
-- **Twilight colour**: below the horizon the degree of chromatic adaptation moves from 0.7 to CIECAM02's value for the
-  adapting luminance (CIE 159:2004; 0.82 at civil dusk's 0.12 cd/m2), which takes out most of the three-wavelength
-  model's mauve; above the horizon it stays 0.7 so a low Sun is still golden.
+- **Twilight colour**: the degree of chromatic adaptation falls with the light. It is 0.7 in daylight (CHOSEN) and
+  never more; under about 100 cd/m2 of adapting luminance (the Sun 4 degrees up) it is Hunt's luminance term
+  (Hunt 1991; Fairchild 1991), LA^(1/3) / (2 + LA^(1/3)): 0.58 at sunset, 0.31 with the Sun 4 degrees down, 0.2 at civil
+  dusk, a few hundredths at night (`gfx/light.js adaptationDegree`). Twilight is shown blue, as it looks, and a lamp
+  keeps its own colour against it: aviation white is warm white at every hour and red is red (test/light.test.mjs).
+  Before 6 December 2026 the degree rose in twilight (to CIECAM02's 0.82) to hide a mauve sky, and its gains at -4
+  degrees (0.75, 1.12, 0.58) turned every white light yellow-green and a lamp-lit cabin olive.
 - **Aerosol phase** g = 0.7 (OPAC's continental aerosols; was 0.8). Against the CIE standard clear sky (ISO 15469,
   type 12), the sky's luminance relative to its zenith is now within 1.2-1.6 times 4 to 10 degrees from the Sun and
   within about 30 % from 20 degrees out, for the Sun at 26 degrees (noon) and 7 degrees (an hour before sunset); with
@@ -538,9 +542,8 @@ antialiasing or depth; MSAA is on the scene target (`gl.getInternalformatParamet
 - **Display**: the Khronos PBR Neutral tone curve (2024): identity to 0.76 and a soft shoulder, hue kept; scene mid-grey
   0.18 shows as 0.14 (sRGB 105/255); nothing below 8 (44 x mid-grey) reaches the last 8-bit code. sRGB encoding
   (IEC 61966-2-1); one 8-bit step of interleaved-gradient-noise dither (Jimenez 2014) against banding. Scotopic blue shift
-  (Krawczyk et al. 2005) at half strength, and von Kries chromatic adaptation of degree 0.7 towards high-Sun daylight
-  (degree CHOSEN, as CIECAM02 models incomplete adaptation): three-wavelength Rayleigh-plus-ozone twilight otherwise turns
-  violet on screen.
+  (Krawczyk et al. 2005) at half strength, and von Kries chromatic adaptation towards high-Sun daylight, of degree 0.7 by day
+  (CHOSEN: incomplete, so a low Sun stays golden) and less as the light goes (Twilight colour, above).
 
 ### Techniques
 

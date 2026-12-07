@@ -25,23 +25,28 @@ const GLOW_TINT = [1.0, 0.72, 0.45];
 
 /**
  * Chromatic adaptation: von Kries gains (per channel, in linear sRGB as a stand-in for cone space) that move the
- * scene's illuminant part of the way to the reference daylight. Degree of adaptation D = 0.7, CHOSEN: incomplete
- * adaptation as in CIECAM02's model of it (CIE 159:2004), so a low Sun still looks golden and twilight still blue,
- * but three-wavelength twilight (red kept, green absorbed by ozone) does not turn the whole scene violet.
- * Gains are normalised to keep luminance.
+ * scene's illuminant part of the way to the reference daylight. Gains are normalised to keep luminance.
+ *
+ * The degree. In daylight D = 0.7, CHOSEN: incomplete adaptation, so a low Sun still looks golden. It is the most
+ * the eye is given here; in less light it adapts less, because the cones' gain control stops following the light as
+ * the light goes (von Kries scaling is the Weber regime of the cones; under it their gain is fixed). The published
+ * form of that is the luminance term of R. W. G. Hunt's model ("Revised colour-appearance model for related and
+ * unrelated colours", Color Res. Appl. 16, 1991; the same term in M. D. Fairchild's incomplete-adaptation model,
+ * Color Res. Appl. 16, 1991, and his Color Appearance Models, ch. 9 and 12): each cone's adaptation factor is
+ * (1 + LA^(1/3) + h) / (1 + LA^(1/3) + 1/h) for an illuminant whose cone signal is h times an equal-energy white's,
+ * which is no adaptation at LA = 0 and all of it in bright light. For an illuminant near white that is a von Kries
+ * gain of degree LA^(1/3) / (2 + LA^(1/3)) (hunt below): 0.86 in December's noon, 0.7 at 100 cd/m2 (the Sun about
+ * 4 degrees up), 0.58 at sunset, 0.31 with the Sun 4 degrees down, 0.20 at civil dusk, 0.1 at -8 degrees, a few
+ * hundredths at night. So twilight is shown blue, as it looks and as daylight film takes it, and a lamp keeps its
+ * own colour against it: a tungsten or aviation white is warm white at every hour, a red is red. (Before 6 December
+ * 2026 the degree ROSE in twilight, to CIECAM02's 0.82, to take out a mauve that was the atmosphere's fault: see
+ * atmosphere.js on ozone. Its gains at -4 degrees, 0.75 1.12 0.58, turned every white light yellow-green.)
  */
 export const ADAPTATION = 0.7;
-/**
- * CIECAM02's degree of adaptation for an adapting luminance LA (cd/m2) in an average surround (F = 1; CIE 159:2004,
- * eq. 7): D = F (1 - exp((-LA - 42) / 92) / 3.6). With the Sun below the horizon the scene's light is the twilight
- * sky's, purple in a three-wavelength model; there the adaptation moves from ADAPTATION (kept above the horizon, so a
- * low Sun stays golden) to this value by -6 degrees: 0.82 at civil dusk's 0.12 cd/m2, which removes most of the cast.
- */
-export const ciecamD = (LA) => 1 - Math.exp((-LA - 42) / 92) / 3.6;
-export function adaptationDegree(sunAltitude, LA) {
-  const t = Math.min(1, Math.max(0, -sunAltitude / 6));
-  return ADAPTATION + (Math.max(ADAPTATION, ciecamD(LA)) - ADAPTATION) * t * t * (3 - 2 * t);
-}
+/** Hunt's degree of adaptation for an adapting luminance LA (cd/m2) and an illuminant near white. */
+export const huntD = (LA) => { const c = Math.cbrt(Math.max(LA, 0)); return c / (2 + c); };
+/** The degree of chromatic adaptation at an adapting luminance LA (cd/m2): Hunt's, never more than ADAPTATION. */
+export const adaptationDegree = (LA) => Math.min(ADAPTATION, huntD(LA));
 export function whiteGains(illuminant, reference, D = ADAPTATION) {
   const li = luminance(illuminant), lr = luminance(reference);
   if (!(li > 0)) return [1, 1, 1];
@@ -192,7 +197,7 @@ export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
       const incident = exposureFor(horizontal);
       const exposure = uW > 0 ? incident * (1 - uW) + Math.min(incident, UMBRA_EXPOSURE_CAP) * uW : incident;
       return {
-        white: whiteGains(illuminant, reference, adaptationDegree(sky.sun.altitude, horizontal * SCENE_REFLECTANCE / Math.PI)),
+        white: whiteGains(illuminant, reference, adaptationDegree(horizontal * SCENE_REFLECTANCE / Math.PI)),
         sunDir, moonDir, sunE, moonE, skyE, sunFull, skyFull, horizontal, glow, sunTOA, twilight: kTw, moonTOA,
         umbraWeight: uW,
         eclipse: sep === null ? null : {
