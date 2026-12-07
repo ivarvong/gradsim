@@ -61,6 +61,7 @@ export function flyCircuit({ assistOn, limit = 600, verbose = +(process.env.VERB
     if (phase === "final" && !m.approach && along > -926) m.approach = { kias: +(s.ias / KT).toFixed(1), pitchDeg: +(s.pitch / DEG).toFixed(2), alphaDeg: +(g("alpha") / DEG).toFixed(2),
       fpaDeg: +(Math.atan2(s.vs, s.gs) / DEG).toFixed(2), vsFpm: Math.round(s.vs / FT * 60), flapDeg: +g("flap_left").toFixed(1), flapDetent: flaps, throttle: +throttle.toFixed(2), rpm: Math.round(g("engine_rpm")),
       massKg: +g("mass").toFixed(1), trim: +trim.toFixed(3), heightFt: Math.round(s.height / FT), cgStation: +g("cg_station").toFixed(3) };
+    if (phase === "final" && along > -1852 && along < 0) { const a = pilot.state.angle / DEG; m.pathAngle = [Math.min(m.pathAngle?.[0] ?? 9, +a.toFixed(2)), Math.max(m.pathAngle?.[1] ?? 0, +a.toFixed(2))]; }
     if (out.touchdown && !m.touchdown) m.touchdown = { along: Math.round(out.touchdown.along), cross: +out.touchdown.cross.toFixed(1), sinkFpm: Math.round(out.touchdown.sink / FT * 60), kias: Math.round(out.touchdown.ias / KT), pitch: +(out.touchdown.pitch / DEG).toFixed(1) };
     if (verbose && i % (verbose * 60) === 0) console.log(`${String(Math.round(m.time)).padStart(4)} ${phase.padEnd(9)} ias ${(s.ias / KT).toFixed(0).padStart(3)} h ${(s.height / FT).toFixed(0).padStart(5)} vs ${(s.vs / FT * 60).toFixed(0).padStart(5)} pitch ${(s.pitch / DEG).toFixed(1).padStart(5)} bank ${(s.roll / DEG).toFixed(0).padStart(4)} hdg ${((heading / DEG + 360) % 360).toFixed(0).padStart(3)} along ${along.toFixed(0).padStart(6)} cross ${cross.toFixed(0).padStart(6)} thr ${throttle.toFixed(2)} trim ${trim.toFixed(2)} flaps ${flaps} yoke ${yoke.pitch.toFixed(2)} ${yoke.roll.toFixed(2)} rud ${rudder.toFixed(2)}`);
     if (m.status !== 0) break;
@@ -81,6 +82,7 @@ for (const assistOn of [true, false]) {
     assert.ok(m.rolloutDeviation < 15, "the rollout stays on the pavement");
     assert.ok(m.pitchMax < 16 && m.pitchMin > -10 && m.bankMax < 35, "no wild attitudes");
     assert.ok(m.heightMax > 900 && m.heightMax < 1200, "a circuit at about 1000 ft");
+    assert.ok(m.pathAngle[0] > 2.7 && m.pathAngle[1] < 3.3, `the last mile is flown between ${m.pathAngle[0]} and ${m.pathAngle[1]} degrees to the PAPI: two white, two red`);
     assert.ok(m.finalSpeed[0] >= 60 && m.finalSpeed[1] <= 70, `the last mile is flown between ${m.finalSpeed[0]} and ${m.finalSpeed[1]} kt`);
   });
 }
