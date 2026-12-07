@@ -11,7 +11,7 @@
 use super::aero::{helmbold, Fuselage, Hinge, Plane, Section, Side, Strip, Wash};
 use crate::frames::{v, Body, V};
 use crate::num::{self, Angle};
-use crate::vehicle::{Braking, GearLeg, Part, Steering};
+use crate::vehicle::{Braking, GearLeg, Part, Steering, Tread, Tyre};
 use core::f64::consts::PI;
 
 pub const WING_AREA: f64 = 16.17;
@@ -193,9 +193,33 @@ fn fin() -> Vec<Strip> {
     normalised(strips)
 }
 
+const PSI: f64 = 6_894.757;
+const INCH: f64 = 0.0254;
+/// Main tyres, 6.00-6 type III: outside diameter 16.80 to 17.50 in and section width 5.90 to 6.30 in (MIL-T-5041G
+/// table IX; the middle of each), rated inflation 42 psi for the 6-ply rating (table III). Inflated to 28 psi (FROM
+/// MEMORY, UNVERIFIED: the 172P handbook's main tyre pressure).
+const MAIN_TYRE: Tyre = Tyre::type_iii(17.15 * INCH, 6.10 * INCH, 28.0 * PSI, 42.0 * PSI);
+/// Nose tyre, 5.00-5 type III: 14.2 in by 4.95 in, rated 50 psi, inflated to 34 psi (all FROM MEMORY, UNVERIFIED).
+const NOSE_TYRE: Tyre = Tyre::type_iii(14.2 * INCH, 4.95 * INCH, 34.0 * PSI, 50.0 * PSI);
+
+/// Fuselage stations of the wheels, inches aft of the datum (the firewall's front face). The wheel base is 65 in
+/// (172P handbook, figure 1-1, three view; that page is not among `docs/sources`). The main wheels' station is not
+/// printed in the handbook (its weighing procedure, section 6, has it measured on each aircraft): 58.2 in is FROM
+/// WEIGHING RECORDS AS OWNERS REPORT THEM (58 in, nose wheel -7 in), UNVERIFIED against the manufacturer's
+/// maintenance manual, and agrees with JSBSim's c172p (58.2 and -6.8; a cross-check only). The legs were at 56.4 and
+/// -8.6 in (0.30 m aft and 1.35 m ahead of the reference centre of mass).
+pub const MAIN_STATION: f64 = 58.2;
+pub const NOSE_STATION: f64 = MAIN_STATION - 65.0;
+
+/// A station (in) as body x from the reference centre of mass, m.
+fn station_x(station: f64) -> f64 {
+    -(station - super::mass::reference_station()) * super::mass::IN
+}
+
 fn gear() -> Vec<GearLeg> {
     let main = GearLeg {
-        at: v(-0.30, 1.27, 1.20),
+        tread: Tread::Tyre(MAIN_TYRE),
+        at: v(station_x(MAIN_STATION), 1.27, 1.20),
         stiffness: 52_000.0,
         damping: 4_500.0,
         max_travel: 0.35,
@@ -206,14 +230,15 @@ fn gear() -> Vec<GearLeg> {
     };
     vec![
         GearLeg {
-            at: v(1.35, 0.0, 1.20),
+            at: v(station_x(NOSE_STATION), 0.0, 1.20),
             stiffness: 23_000.0,
             damping: 2_500.0,
             steering: Steering::Steered(super::NOSE_STEERING),
             braking: Braking::None,
+            tread: Tread::Tyre(NOSE_TYRE),
             ..main
         },
-        GearLeg { at: v(-0.30, -1.27, 1.20), braking: Braking::Toe { mu: 0.4, side: Side::Left }, ..main },
+        GearLeg { at: v(station_x(MAIN_STATION), -1.27, 1.20), braking: Braking::Toe { mu: 0.4, side: Side::Left }, ..main },
         main,
         // Tail skid: an over-rotation scrapes instead of ending the flight.
         GearLeg {
@@ -223,6 +248,7 @@ fn gear() -> Vec<GearLeg> {
             rolling_friction: 0.5,
             side_friction: 0.5,
             braking: Braking::None,
+            tread: Tread::Skid { stiffness: 80_000.0 },
             ..main
         },
     ]
@@ -242,7 +268,9 @@ pub fn airframe() -> Airframe {
     let tip_z = WING_AT.1 - WING_SPAN / 2.0 * Angle::from_degrees(1.73).tan();
     Airframe {
         strips: wing().into_iter().chain(tailplane()).chain(fin()).collect(),
-        fuselage: Fuselage { drag_area: v(0.31, 1.0, 1.0), munk_volume: 2.3 },
+        // Drag area along x: CALIBRATED to the handbook's cruise speed at 66 % power, 8,000 ft (112 KTAS at 2,500 rpm,
+        // C172P POH fig. 5-8 in NTSB docket item 40478291; `tests/c172_power.rs`). It was 0.31, set to a recalled glide.
+        fuselage: Fuselage { drag_area: v(0.37, 1.0, 1.0), munk_volume: 2.3 },
         gear: gear(),
         structure: vec![
             (Part::Nose, v(2.0, 0.0, 0.55)),

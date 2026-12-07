@@ -105,6 +105,19 @@ test("a C172 instant goes through a URL into a fresh core and flies the same bit
   assert.equal(readHeader(blob).header.format, CORE_STATE_FORMAT);
 });
 
+test("the head of an older saved-state format still reads, so its build can be found or its motion adopted", async () => {
+  const { blob } = await roundTrip("?mode=flight&start=final&scenario=gusty&view=chase", c172Law, 20, 40, PAGE);
+  assert.equal(CORE_STATE_FORMAT, 3);
+  const older = Uint8Array.from(blob);
+  new DataView(older.buffer).setBigUint64(8, 2n, true);
+  const read = readHeader(older);
+  assert.equal(read.ok, true);
+  assert.equal(read.header.format, 2);
+  assert.equal(read.header.build, readHeader(blob).header.build);
+  new DataView(older.buffer).setBigUint64(8, 1n, true);
+  assert.equal(readHeader(older).ok, false);
+});
+
 test("an SR-71 instant at Mach 3, mid-unstart, does the same", async () => {
   const probe = await coreFor({ vehicle: "sr71", start: "final" });
   const law = sr71Law(probe.get("trim"));

@@ -232,12 +232,15 @@ fn differences<E: Env>(
     f: impl Fn(&Motion, &Stores, &Inputs) -> [f64; N],
 ) -> Linear {
     let m = &state.body.motion;
-    let fuel = [state.body.stores[FUEL_LEFT], state.body.stores[FUEL_RIGHT]];
+    let held = state.body.stores;
     let origin = Origin::here(env, t, m.pos);
     let z = to_flight(env, t, &origin, m, &state.body.stores);
     let at = |z: &[f64; N], u: &Inputs| {
         let (motion, speed) = from_flight(env, t, &origin, z);
-        f(&motion, &[speed, fuel[0], fuel[1]], u)
+        // The engine speed is a flight coordinate; the tanks and the tyres' deflections are held as they are.
+        let mut stores = held;
+        stores[super::ENGINE] = speed;
+        f(&motion, &stores, u)
     };
     let turn = |x: f64| {
         if x > core::f64::consts::PI {

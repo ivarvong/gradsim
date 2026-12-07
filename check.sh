@@ -22,10 +22,6 @@ echo "kernel: $(cat kernel/src/*.rs | grep -cvE '^\s*(//|$)') lines of Rust excl
 echo "== headless physics tests"
 (cd core && cargo test --release --quiet -- --test-threads=1 2>&1 | grep -E "^test result|FAILED|panicked" )
 
-echo "== visual-aid model and host geodesy (node --test)"
-mkdir -p out
-if node --test --test-reporter=tap test/*.test.mjs > out/node-test.txt 2>&1; then grep -E "^# (tests|pass|fail) " out/node-test.txt; else cat out/node-test.txt; exit 1; fi
-
 echo "== WebAssembly build"
 # The toolchain's and cargo's local paths end up in panic-location strings: name them neutrally (nothing else changes).
 # build_core <checkout>: build the core there, print the path of the binary.
@@ -45,6 +41,12 @@ if cmp -s "$(CARGO_TARGET_DIR="$elsewhere/core/target" build_core "$elsewhere")"
 else echo "the core's bytes depend on the directory it is built in: $elsewhere against $PWD"; exit 1; fi
 rm -rf "${elsewhere%/a/copy/somewhere/else}"
 node scripts/archive-core.mjs
+
+# The node tests load web/sim.wasm and check web/cores/ against it, so they run after the core is built and archived:
+# run before, they would test the previous build's binary.
+echo "== visual-aid model and host geodesy (node --test)"
+mkdir -p out
+if node --test --test-reporter=tap test/*.test.mjs > out/node-test.txt 2>&1; then grep -E "^# (tests|pass|fail) " out/node-test.txt; else cat out/node-test.txt; exit 1; fi
 
 echo "== fly in WebAssembly, replay natively"
 mkdir -p out

@@ -202,12 +202,13 @@ fn elevator_authority_at_high_alpha() {
     }
 }
 
-/// Cruise at 75 % power (120 bhp), 8,000 ft standard, mixture at best power, 2,400 lb. The 172P handbook's cruise
-/// table was not obtained (README, Sources); 122 KTAS is the recalled figure for 75 % at 8,000 ft, asserted so a
-/// propeller or drag change cannot move it silently. The settled rpm is printed: the model holds 120 bhp near
-/// 2,700 rpm, not the handbook's lower cruise rpm.
+/// Cruise at 66 % power (105.6 bhp), 8,000 ft standard, mixture at best power, 2,400 lb: a row of the 172P
+/// handbook's cruise table (figure 5-8, page 5-18, NTSB docket item 40478291): 2,500 rpm, 112 KTAS with speed
+/// fairings. The fuselage's drag area is CALIBRATED to the speed; the rpm at which the propeller absorbs that power
+/// at that speed is then a check of the pitch datum. (The handbook's 77 % at 8,000 ft is more than the engine model
+/// has there: see the README's known defects.)
 #[test]
-fn cruise_at_75_percent() {
+fn cruise_at_66_percent() {
     use simcore::c172::scenario::Scenario;
     use simcore::num::Angle;
     use simcore::session::Session;
@@ -242,7 +243,7 @@ fn cruise_at_75_percent() {
         let mut u = analog(0.0, 0.0, 0.0, throttle);
         u.mixture = Controls::from_analog([0.0, 0.0, 0.0, 0.0, lever, 0.0]).unwrap().throttle;
         let bhp = veh.data.engine.evaluate(x.c172.unwrap().rpm / RPM, &u, &intake).brake_power / 745.7;
-        throttle = (throttle + (120.0 - bhp) * dt * 0.002).clamp(0.0, 1.0);
+        throttle = (throttle + (105.6 - bhp) * dt * 0.002).clamp(0.0, 1.0);
         let err = target_h - x.agl;
         integral = (integral + err * dt * 0.0004).clamp(-1.0, 1.0);
         let pitch = (err * 0.004 - x.vertical_speed * 0.05 + integral - x.body_rate[1] * 0.5).clamp(-1.0, 1.0);
@@ -258,12 +259,14 @@ fn cruise_at_75_percent() {
         if i == steps - 1 {
             let ktas = sum / n as f64;
             println!(
-                "CRUISE 75 % (bhp {bhp:.1}), 8,000 ft standard: {ktas:.1} KTAS at {:.0} rpm, height error {:.0} ft",
+                "CRUISE 66 % (bhp {bhp:.1}), 8,000 ft standard: {ktas:.1} KTAS at {:.0} rpm, height error {:.0} ft",
                 rpm / n as f64,
                 err / FT
             );
-            let off = (ktas - 122.0) / 122.0;
-            assert!(off.abs() <= 0.03, "75% cruise {ktas:.1} KTAS is not within 3% of the recalled 122 KTAS");
+            assert!((bhp - 105.6).abs() < 0.5, "the engine did not hold 66 %: {bhp:.1} bhp");
+            assert!((ktas / 112.0 - 1.0).abs() <= 0.015, "66 % cruise {ktas:.1} KTAS is not within 1.5 % of the handbook's 112 KTAS");
+            let turning = rpm / n as f64;
+            assert!((turning / 2500.0 - 1.0).abs() <= 0.02, "66 % cruise at {turning:.0} rpm, not within 2 % of the handbook's 2,500");
             assert!(err.abs() / FT < 50.0, "the cruise was not level");
         }
     }

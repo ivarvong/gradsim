@@ -94,7 +94,11 @@ URL parameters (the whole contract is `docs/deeplinks.md`): `?vehicle=sr71[&star
   (1 December 2026; were `04195886d3ada6b1` and `99cec31649ddb061`): the blade's thrust and drag changed at
   every speed, so the whole circuit moved, not just the stall. The SR-71 prints did not move. The Tape
   autopilot print (`0babea2afbb82e1a` on 29 November) and the Tape SR-71 print (`0311a265023bdec7`) were not
-  re-flown here; the autopilot flies the Cessna, so that print will differ, and the SR-71 one should not. No
+  re-flown here; the autopilot flies the Cessna, so that print will differ, and the SR-71 one should not. On
+  6 December 2026 (`ground-pitch`, core 9364d370 after 002c482f) the gear's force moved to where the wheel stands
+  and the C172's wheels to stations 58.2 and -6.8 in: smoke `8dce0e22ae1ec445` to `8677dd9d37bdcc7a`, Cessna
+  circuit `ff720f10d47decf1` to `41e3507d9dffded6`, SR-71 take-off `e6052c9b828aa815` to `d550661ce3648150` (it
+  shares the gear leg's contact); SR-71 cruise and unstart `ff2f3169d137f88e` and the orbit prints did not move. No
   golden values are stored: each log seals its own fingerprint and the replay must reproduce it on the other
   target; these are recorded for reference.
 - The C172 engine's power is derived (TCDS rating, NACA Reports 108 and 189, FAA-H-8083-32B), not fitted to a

@@ -22,7 +22,10 @@ use simkernel::step::RigidBody;
 
 pub const MAGIC: u64 = u64::from_le_bytes(*b"SIMSTATE");
 /// 2: the head carries the core build and the terrain identity, and the SR-71 has a layout.
-pub const VERSION: u64 = 2;
+/// 3: each vehicle's stores end with its tyres' deflections (two a gear leg: `c172::STORES` 11, `sr71::STORES` 18).
+pub const VERSION: u64 = 3;
+/// The oldest format whose head and motion are laid out as this one's (`motion_of` reads them).
+pub const OLDEST_MOTION: u64 = 2;
 /// Words in the head, the tick last.
 pub const HEAD: usize = 11;
 
@@ -247,7 +250,7 @@ pub fn motion_of(vehicle: u64, words: &[u64]) -> Result<(Tick, Motion), ForkErro
     if r.u()? != MAGIC {
         return Err(ForkError::Magic);
     }
-    if r.u()? != VERSION {
+    if !(OLDEST_MOTION..=VERSION).contains(&r.u()?) {
         return Err(ForkError::Version);
     }
     if r.u()? != vehicle {

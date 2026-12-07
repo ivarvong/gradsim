@@ -128,14 +128,22 @@ fn parked_aircraft_rides_the_rotating_earth() {
     let veh = vehicle();
     let (env, anchor) = kffa();
     let start = spawn_stopped(&veh, &env, &anchor, Spawn::Parked);
-    let s = fly(&veh, &env, &anchor, start, 30.0, |_| Controls::NEUTRAL);
-    let snap = look(&veh, &env, &anchor, &s);
+    // The spawn is level and the aircraft stands 0.65 deg nose-down on its struts: in the first ten seconds it pitches
+    // about its wheels and the centre of mass, 1.15 m above them, goes 13 mm forward. After that it must not move.
+    let settled = fly(&veh, &env, &anchor, start, 10.0, |_| Controls::NEUTRAL);
+    let s = fly(&veh, &env, &anchor, settled, 20.0, |_| Controls::NEUTRAL);
+    let (early, snap) = (look(&veh, &env, &anchor, &settled), look(&veh, &env, &anchor, &s));
     let carried = (s.body.motion.pos - start.body.motion.pos).norm();
-    println!("Parked 30 s: carried {carried:.0} m through inertial space, moved {:.4} m over the ground", snap.north.hypot(snap.east));
+    let crept = (snap.north - early.north).hypot(snap.east - early.east);
+    println!(
+        "Parked 30 s: carried {carried:.0} m through inertial space, moved {:.4} m over the ground settling on its struts and {:.2e} m in the 20 s after",
+        snap.north.hypot(snap.east),
+        crept
+    );
     assert_eq!(s.status, Status::Flying);
     assert_eq!(snap.contacts, 3);
     assert!(carried > 10_000.0);
-    assert!(snap.north.hypot(snap.east) < 0.01 && snap.ground_speed < 0.001);
+    assert!(snap.north.hypot(snap.east) < 0.03 && crept < 1.0e-5 && snap.ground_speed < 0.001);
 }
 
 #[test]

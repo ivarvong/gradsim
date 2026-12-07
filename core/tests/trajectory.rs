@@ -350,7 +350,8 @@ fn a_trimmed_episode_carries_its_linear_model_and_flies_under_feedback() {
         "FORMAT 2 | rates model at the trimmed start (wire-rounded controls): largest |dz/dt| of the airframe besides north and east {steady:.2e}, crankshaft {:.2e} rad/s2",
         rate(linear::SPEED)
     );
-    assert!(steady < 1e-2 && rate(linear::SPEED) < 0.5, "{steady} {}", rate(linear::SPEED));
+    // The bound is what the wire's 0.001 control steps leave: 1.1e-2 with the propeller of `tests/propeller.rs`.
+    assert!(steady < 2e-2 && rate(linear::SPEED) < 0.5, "{steady} {}", rate(linear::SPEED));
     // A feedback law with no gain holds u0: with the trimmed wire's controls it is the hands-off flight.
     let held = trim.controls.wire();
     let mut gains = vec![0.0; n * m + n];

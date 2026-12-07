@@ -20,6 +20,19 @@
 //! directly instead (`on_the_ground_the_force_model_matches_differences`). Nothing else is allowed. An entry
 //! outside that is a failure unless the two one-sided differences there disagree with each other and the dual number matches one of them:
 //! the point sits on a corner of the model (`c172::grad`'s table), and the entry is printed as a KINK line.
+//!
+//! On the ground there is a second thing a difference cannot do, and it is not rounding. A tread that rolls or
+//! slides sits at its friction limit: its deflection relaxes onto `limit / K` in `GRIP_TAU` and stays within the
+//! distance the limit moved in the last `GRIP_TAU` (a fraction of a micrometre in a steady roll). That is the corner
+//! between stick and slide (`vehicle::follow`, the force's `clamp`). Any perturbation that moves the limit or the
+//! deflection by more than that gap crosses it, in one direction only, so a central difference averages the two
+//! sides. The dual number is the derivative on the side the value is on, which is the derivative of the function
+//! in the neighbourhood the gap leaves. So the tyres are checked where a difference is clean: `vehicle::grip`
+//! itself on each side of every switch; the whole force model and the whole step with the vehicle held on its
+//! brakes (stuck: no corner near) and rolling with the treads set 5 % inside or 5 % past their limits (one side
+//! each); and at the natural rolling state the one-sided differences, which the dual number must match on one
+//! side. Rollouts through a touchdown and a braked ground roll are compared with differences too, and what those
+//! resolve is printed and bounded, not assumed (`rollouts_on_the_ground`).
 #![allow(clippy::disallowed_methods)] // tests compare, they do not need bit-portability
 #![allow(clippy::needless_range_loop, clippy::too_many_arguments, clippy::type_complexity)]
 use simcore::c172::grad::{self, Jacobian, Schedule, NP, NU, NX};
@@ -30,8 +43,9 @@ use simcore::controls::{Controls, FlapLever, Inputs};
 use simcore::earth::Earth;
 use simcore::session::{Kind, Session};
 use simcore::snapshot::Provenance;
-use simcore::time::Dt;
+use simcore::time::{Dt, Time};
 use simcore::trajectory::{Pilot, Policy, Setup};
+use simcore::vehicle::{grip, Tread, GRIP_TAU};
 use simcore::world::Spawn;
 use simkernel::body::Motion;
 use simkernel::dual::Dual;
@@ -41,6 +55,9 @@ use std::time::Instant;
 const N: usize = grad::N;
 /// The share of an entry by which a difference of the converged solvers may differ from the root's derivative.
 const SOLVER: f64 = 2e-6;
+/// The half step of a tyre's deflection, m: a hundredth of the smallest limit a deflection has on the ground (the
+/// rolling resistance's, about 0.6 mm on a main wheel), so a difference stays on one side of stick and slide.
+const TYRE_STEP: f64 = 1e-6;
 /// Central-difference half steps: position m, velocity m/s, quaternion components, body rate rad/s, crankshaft
 /// rad/s, fuel kg, then the controls (fraction of travel) and the parameters.
 fn steps() -> [f64; N] {
@@ -51,6 +68,15 @@ fn steps() -> [f64; N] {
     h[10..13].fill(1e-5);
     h[13] = 1e-3;
     h[14..16].fill(1e-3);
+    h[16..NX].fill(TYRE_STEP);
+    h
+}
+
+/// The half steps on the ground: small enough that a tread set 5 % from its limit stays on its side (a position
+/// step of 0.1 mm changes a main wheel's load by 5 N in 4,000 and its limit's deflection by a thousandth).
+fn ground_steps() -> [f64; N] {
+    let mut h = steps();
+    h[0..3].fill(1e-4);
     h
 }
 
@@ -92,20 +118,63 @@ fn cases() -> Vec<(&'static str, Session)> {
         ("level turn, 30 degrees of bank, trimmed", airborne(600.0, 50.0, &["trim turn 30"])),
         ("glide, throttle closed, 64 kt, trimmed", airborne(600.0, 33.0, &["trim glide"])),
     ];
-    // A take-off roll: parked, full throttle for six seconds.
-    let mut roll = open(Spawn::Parked, &[]);
-    let mut wire = roll.held();
-    wire[4] = 1000;
-    wire[5] = 0;
-    wire[6] = 0;
-    roll.advance_wire(&wire, 6 * 120).unwrap();
-    out.push(("ground roll, full throttle, six seconds in", roll));
     // Wind, gusts and turbulence, five seconds in, untrimmed.
     let mut windy = airborne(914.4, 51.44, &WIND);
     let held = windy.held();
     windy.advance_wire(&held, 5 * 120).unwrap();
     out.push(("wind, gusts and turbulence, five seconds in", windy));
     out
+}
+
+/// A parked C172 flown on the wire for `seconds`: throttle and both brakes in thousandths.
+fn driven(mut s: Session, throttle: i32, brakes: i32, seconds: u64) -> Session {
+    let mut wire = s.held();
+    wire[4] = throttle;
+    wire[5] = brakes;
+    wire[6] = brakes;
+    s.advance_wire(&wire, seconds * 120).unwrap();
+    s
+}
+
+/// A take-off roll: parked, full throttle for six seconds (about 10 m/s).
+fn rolling() -> Session {
+    driven(open(Spawn::Parked, &[]), 1000, 0, 6)
+}
+
+/// Held on the brakes at full throttle for three seconds, then at 95 % for one: every tread stuck, the mains
+/// carrying the thrust. Full throttle alone leaves the nosewheel on its corner: the mains' tyres give about 5 mm under
+/// the thrust, the free nosewheel rolls that far forward, and its rolling resistance (0.5 mm of tread) is at its limit.
+/// Easing the throttle lets the mains' treads carry the aircraft a quarter of a millimetre back, and the nosewheel's
+/// tread with them, inside its limit.
+fn held_on_the_brakes() -> Session {
+    driven(driven(open(Spawn::Parked, &[]), 1000, 1000, 3), 950, 1000, 1)
+}
+
+/// The take-off roll, then the throttle closed and both brakes at 60 % for one second.
+fn braking() -> Session {
+    driven(rolling(), 0, 600, 1)
+}
+
+/// `state` with each wheel's deflection along its heading scaled by `by`. A rolling or sliding tread sits at its
+/// limit, so 1.05 puts it past the limit (sliding, the force at the limit) and 0.95 inside it (the spring).
+fn treads(state: &State, by: f64) -> State {
+    let mut out = *state;
+    for leg in 0..3 {
+        out.body.stores[c172::DEFLECTION + 2 * leg] *= by;
+    }
+    out
+}
+
+/// The points on the ground: the vehicle held by static friction, and rolling and braking with the treads on one
+/// side of their limit.
+fn ground_cases() -> Vec<(&'static str, Session, f64)> {
+    vec![
+        ("held on the brakes, full throttle (every tread stuck)", held_on_the_brakes(), 1.0),
+        ("ground roll, full throttle, treads 5 % past their limits (sliding)", rolling(), 1.05),
+        ("ground roll, full throttle, treads 5 % inside their limits", rolling(), 0.95),
+        ("braking at 60 %, treads 5 % past their limits (sliding)", braking(), 1.05),
+        ("braking at 60 %, treads 5 % inside their limits", braking(), 0.95),
+    ]
 }
 
 fn split(z: &[f64; N]) -> ([f64; NX], [f64; NU], [f64; NP]) {
@@ -140,11 +209,25 @@ struct Report {
     resolved: [(usize, usize); 3],
     kinks: Vec<String>,
     failures: Vec<String>,
+    /// Every entry outside the difference's own error (the kinks and the failures): how far the dual number is
+    /// from the central difference as a share of the entry, and whether the difference resolves the entry (its
+    /// own error under a thousandth of it).
+    misses: Vec<(f64, bool)>,
+    /// Over every entry that is not zero, inside the difference's error or not: how many the difference resolves
+    /// to a thousandth, a hundredth and a tenth of the entry (`LEVELS`), and the largest disagreement with the
+    /// dual number among each, as a share of the entry.
+    levels: [(usize, f64); 3],
 }
+
+const LEVELS: [f64; 3] = [1e-3, 1e-2, 1e-1];
 
 /// Compare `jac` (rows of d f_i / d z_j) with central differences of `f` about `z`.
 fn compare(label: &str, jac: &[[f64; N]], z: &[f64; N], f: &dyn Fn(&[f64; N]) -> [f64; NX]) -> Report {
-    let h = steps();
+    compare_at(label, jac, z, &steps(), f)
+}
+
+/// `compare` with the half steps given.
+fn compare_at(label: &str, jac: &[[f64; N]], z: &[f64; N], h: &[f64; N], f: &dyn Fn(&[f64; N]) -> [f64; NX]) -> Report {
     let f0 = f(z);
     let at = |j: usize, by: f64| {
         let mut w = *z;
@@ -160,6 +243,8 @@ fn compare(label: &str, jac: &[[f64; N]], z: &[f64; N], f: &dyn Fn(&[f64; N]) ->
         resolved: [(0, 0); 3],
         kinks: Vec::new(),
         failures: Vec::new(),
+        misses: Vec::new(),
+        levels: [(0, 0.0); 3],
     };
     let block = |j: usize| {
         if j < NX {
@@ -180,6 +265,12 @@ fn compare(label: &str, jac: &[[f64; N]], z: &[f64; N], f: &dyn Fn(&[f64; N]) ->
             let spread = (two[i] - one[i]).abs().max((one[i] - half[i]).abs());
             let resolution = 4.0 * spread + (16.0 * f64::EPSILON * f0[i].abs().max(1.0) + quantum[i]) / h[j];
             let tolerance = resolution + SOLVER * exact.abs();
+            let entry = exact.abs().max(one[i].abs());
+            for (k, level) in LEVELS.iter().enumerate() {
+                if entry > 0.0 && resolution < level * entry {
+                    report.levels[k] = (report.levels[k].0 + 1, report.levels[k].1.max(error / entry));
+                }
+            }
             if error > tolerance {
                 let (up, down) = *sides.get_or_insert_with(|| {
                     let (hi, lo) = (at(j, h[j]), at(j, -h[j]));
@@ -194,6 +285,8 @@ fn compare(label: &str, jac: &[[f64; N]], z: &[f64; N], f: &dyn Fn(&[f64; N]) ->
                     down[i],
                     up[i]
                 );
+                let size = exact.abs().max(one[i].abs());
+                report.misses.push((error / size, resolution < 1e-3 * size));
                 let matches = |side: f64| (exact - side).abs() <= 0.05 * jump + tolerance;
                 if jump > 10.0 * tolerance && (matches(up[i]) || matches(down[i])) {
                     report.kinks.push(line);
@@ -295,14 +388,68 @@ fn the_step_jacobian_matches_central_differences() {
     let mut bad = 0;
     for (label, s) in cases() {
         let (veh, env, state, u, lever) = parts(&s);
-        let dt = s.dt();
+        bad += check_step(label, veh, env, state, u, lever, s.dt(), &steps());
+    }
+    assert_eq!(bad, 0, "entries outside the differences' error that are not corners (FAIL lines above)");
+}
+
+/// The same on the ground, at the points where a difference stays on one side of stick and slide.
+#[test]
+fn on_the_ground_the_step_jacobian_matches_central_differences() {
+    let mut bad = 0;
+    for (label, s, by) in ground_cases() {
+        let (veh, env, state, u, lever) = parts(&s);
+        bad += check_step(label, veh, env, treads(&state, by), u, lever, s.dt(), &ground_steps());
+    }
+    assert_eq!(bad, 0, "entries outside the differences' error that are not corners (FAIL lines above)");
+}
+
+/// The whole step at the natural rolling state, where every tread is on its corner: what a difference resolves
+/// there, printed by level as for the rollouts (`rollouts_on_the_ground`), with the same bound.
+#[test]
+fn on_rolling_tyres_a_step_difference_straddles_the_corner() {
+    for (label, s) in [
+        ("ground roll, full throttle, six seconds in (treads at their limits)", rolling()),
+        ("braking at 60 %, one second in (treads at their limits)", braking()),
+    ] {
+        let (veh, env, state, u, lever) = parts(&s);
+        let (dt, p) = (s.dt(), Params::NOMINAL);
+        let jac = grad::step_jacobian(veh, env, &state, &u, lever, &p, dt).unwrap();
+        assert_eq!(jac.next, c172::step_with(veh, env, &state, &u, lever, Some(&p), dt).unwrap(), "{label}: dual values");
+        let r =
+            compare_at(label, &flat(&jac), &join(&state, &u, &p), &ground_steps(), &|z| step_values(veh, env, &state, &u, lever, dt, z));
+        let inside: usize = r.resolved.iter().map(|x| x.1).sum();
+        let l = r.levels;
+        println!(
+            "CORNER | {label} | one step: entries not zero {} | the difference resolves {} to a thousandth, the dual number within {:.1e} of those; {} to a hundredth, within {:.1e}; {} to a tenth, within {:.1e} | outside the difference's own error {}: {} with the two sides apart and the dual number on one, {} others",
+            inside + r.misses.len(),
+            l[0].0,
+            l[0].1,
+            l[1].0,
+            l[1].1,
+            l[2].0,
+            l[2].1,
+            r.misses.len(),
+            r.kinks.len(),
+            r.failures.len()
+        );
+        for line in r.kinks.iter().chain(r.failures.iter()).take(4) {
+            println!("CORNER |   outside: {line}");
+        }
+    }
+}
+
+/// One step's Jacobian at a point against differences with half steps `h`; the number of entries outside.
+fn check_step(label: &str, veh: &C172, env: &Earth, state: State, u: Inputs, lever: FlapLever, dt: Dt, h: &[f64; N]) -> usize {
+    let mut bad = 0;
+    {
         let p = Params::NOMINAL;
         let jac = grad::step_jacobian(veh, env, &state, &u, lever, &p, dt).unwrap();
         // The values are the step's own: bit for bit through the parameterised path and without it.
         let plain = c172::step_with(veh, env, &state, &u, lever, None, dt).unwrap();
         assert_eq!(jac.next, c172::step_with(veh, env, &state, &u, lever, Some(&p), dt).unwrap(), "{label}: dual values");
         assert_eq!(c172::fingerprint(&jac.next), c172::fingerprint(&plain), "{label}: nominal parameters change the step");
-        let r = compare(label, &flat(&jac), &join(&state, &u, &p), &|z| step_values(veh, env, &state, &u, lever, dt, z));
+        let r = compare_at(label, &flat(&jac), &join(&state, &u, &p), h, &|z| step_values(veh, env, &state, &u, lever, dt, z));
         print("STEP", label, &r);
         bad += r.failures.len();
         // A directional derivative is the Jacobian applied to the direction.
@@ -357,7 +504,7 @@ fn the_step_jacobian_matches_central_differences() {
         let rounding = quantum(&flat(&jac), &join(&state, &u, &p)).into_iter().fold(0.0, f64::max) / h;
         assert!(worst < 1e-6 + rounding, "{label}: rotation-vector form {worst}");
     }
-    assert_eq!(bad, 0, "entries outside the differences' error that are not corners (FAIL lines above)");
+    bad
 }
 
 /// A point on a corner of the model: the glide with the crankshaft stopped, its speed exactly zero (`w.max(0.0)` in
@@ -380,79 +527,474 @@ fn a_corner_is_reported_not_averaged() {
     assert!(!r.kinks.is_empty() && r.kinks.iter().all(|k| k.contains("/ d engine_speed |")), "the corner is in the crankshaft's speed");
 }
 
-/// The tyres' derivative, on the force model itself (`grad::rates`: the accelerations at one instant), where a
-/// difference is not limited by the position's rounding inside a tick: the state, the controls and the parameters
-/// against central differences at the ground roll.
+/// A small function's derivatives by dual numbers against differences: `jac[i][j]` is d output i / d input j at
+/// `x`, `h` the half steps. A column listed in `sided` is differenced on that side only (+1 above, -1 below: the
+/// point is on a corner in that input and the derivative is one side's); the others centrally. A difference is
+/// trusted to four times its change between two step sizes, a ten-millionth of the entry and the rounding of
+/// the output over the step. Returns the worst disagreement relative to the entry (over entries above the
+/// rounding) and the number of entries outside; prints those.
+fn small(
+    label: &str,
+    x: &[f64],
+    h: &[f64],
+    sided: &[(usize, f64)],
+    f: &dyn Fn(&[f64]) -> Vec<f64>,
+    jac: &[Vec<f64>],
+    outputs: &[&str],
+    inputs: &[&str],
+) -> (f64, usize) {
+    let f0 = f(x);
+    let (mut worst, mut failures): (f64, usize) = (0.0, 0);
+    for j in 0..x.len() {
+        let at = |by: f64| {
+            let mut w = x.to_vec();
+            w[j] += by;
+            f(&w)
+        };
+        let side = sided.iter().find(|(k, _)| *k == j).map(|(_, s)| *s);
+        // The difference at the step and its error estimate, per output.
+        let (fd, spread): (Vec<f64>, Vec<f64>) = match side {
+            Some(s) => {
+                // One-sided at h and h/2, extrapolated: the error left is second order.
+                let (one, half) = (at(s * h[j]), at(s * 0.5 * h[j]));
+                (0..f0.len())
+                    .map(|i| {
+                        let (a, b) = ((one[i] - f0[i]) / (s * h[j]), (half[i] - f0[i]) / (s * 0.5 * h[j]));
+                        (2.0 * b - a, (b - a).abs())
+                    })
+                    .unzip()
+            }
+            None => {
+                let (hi, lo, hi2, lo2) = (at(h[j]), at(-h[j]), at(2.0 * h[j]), at(-2.0 * h[j]));
+                (0..f0.len())
+                    .map(|i| {
+                        let (a, b) = ((hi[i] - lo[i]) / (2.0 * h[j]), (hi2[i] - lo2[i]) / (4.0 * h[j]));
+                        (a, (b - a).abs())
+                    })
+                    .unzip()
+            }
+        };
+        for i in 0..f0.len() {
+            let exact = jac[i][j];
+            let error = (exact - fd[i]).abs();
+            let rounding = 64.0 * f64::EPSILON * f0[i].abs().max(1e-12) / h[j];
+            let allowed = 4.0 * spread[i] + 1e-7 * exact.abs() + rounding;
+            let size = exact.abs().max(fd[i].abs());
+            if size > 1e3 * rounding {
+                worst = worst.max(error / size);
+            }
+            if error > allowed {
+                failures += 1;
+                println!(
+                    "FAIL | {label} | d {} / d {} | dual {exact:+.9e} | difference {:+.9e} | allowed {allowed:.1e}",
+                    outputs[i], inputs[j], fd[i]
+                );
+            }
+        }
+    }
+    (worst, failures)
+}
+
+/// The tyre's friction on its own (`vehicle::grip`): the ground's force along and across the wheel and the
+/// deflection's two rates, differentiated in all ten of its arguments, on each side of every switch it has. This is
+/// where static holding is checked: stuck (the deflection follows the slip, the force is the spring's) and sliding
+/// (the deflection held at the limit, the force the friction limit's), forward and back, and the unstrained
+/// tread at the instant of touchdown, where the derivative is one-sided by definition.
 #[test]
-fn on_the_ground_the_force_model_matches_differences() {
-    let (label, s) = cases().into_iter().find(|(l, _)| l.starts_with("ground")).unwrap();
-    let (veh, env, state, u, _) = parts(&s);
-    let (tick, dt) = (state.body.tick, s.dt());
-    let z0 = join(&state, &u, &Params::NOMINAL);
-    assert!(
-        veh.evaluate(
-            simcore::time::Time::at(tick, dt, 0.0),
-            &state.body.motion,
-            &state.body.stores,
-            &Command { inputs: u, discrete: state.discrete },
-            env
-        )
-        .contacts
-            == 3
+fn the_tyre_grip_matches_differences_on_each_side_of_stick_and_slide() {
+    let veh = C172::build().unwrap();
+    let Tread::Tyre(tyre) = veh.gear[1].tread else { panic!("the left main wheel has a tyre") };
+    let Tread::Skid { stiffness: skid } = veh.gear[3].tread else { panic!("the tail has a skid") };
+    let load = 4366.0;
+    let springs = tyre.at(load);
+    let (kx, ky, length) = (springs.fore_aft, springs.lateral, springs.relaxation);
+    // The springs with the load, by the same route: Smiley and Horne's fits, on each of their pieces.
+    let mut spring_worst: f64 = 0.0;
+    for load in [300.0, 1500.0, 2700.0, 4366.0, 9000.0, 16_000.0, 30_000.0] {
+        let run = |x: &[f64]| {
+            let s = tyre.at(x[0]);
+            vec![tyre.deflection(x[0]), s.fore_aft, s.lateral, s.relaxation]
+        };
+        let d = Dual::<1>::variable(load, 0);
+        let s = tyre.at(d);
+        let jac: Vec<Vec<f64>> = [tyre.deflection(d), s.fore_aft, s.lateral, s.relaxation].iter().map(|o| o.d.to_vec()).collect();
+        let names = ["deflection", "K_x", "K_lambda", "relaxation"];
+        let (worst, failures) = small(&format!("springs at {load} N"), &[load], &[load * 1e-5], &[], &run, &jac, &names, &["load"]);
+        println!(
+            "TYRE | springs at {load:>6} N | deflection {:.2} mm of {:.0} mm width | d K_x / d load {:+.4e} | d K_lambda / d load {:+.4e} | d relaxation / d load {:+.4e} | worst {worst:.1e}",
+            1e3 * tyre.deflection(load),
+            1e3 * tyre.width,
+            jac[1][0],
+            jac[2][0],
+            jac[3][0]
+        );
+        assert_eq!(failures, 0);
+        spring_worst = spring_worst.max(worst);
+    }
+    let names =
+        ["K_x", "K_lambda", "relaxation", "load", "limit_along", "limit_across", "z_along", "z_across", "slip_along", "slip_across"];
+    let outputs = ["F_along", "F_across", "dz_along/dt", "dz_across/dt"];
+    let value = |x: &[f64], tyre: bool| -> Vec<f64> {
+        let (f, r) = grip([x[0], x[1]], tyre.then_some(x[2]), x[3], x[4], x[5], [x[6], x[7]], x[8], x[9]);
+        vec![f[0], f[1], r[0], r[1]]
+    };
+    let dual = |x: &[f64; 10], tyre: bool| -> (Vec<f64>, Vec<Vec<f64>>) {
+        let d: [Dual<10>; 10] = core::array::from_fn(|i| Dual::variable(x[i], i));
+        let (f, r) = grip([d[0], d[1]], tyre.then_some(d[2]), d[3], d[4], d[5], [d[6], d[7]], d[8], d[9]);
+        let out = [f[0], f[1], r[0], r[1]];
+        (out.iter().map(|o| o.v).collect(), out.iter().map(|o| o.d.to_vec()).collect())
+    };
+    // The limits: rolling resistance alone, rolling plus full brake, and the side force's (a dry runway).
+    let (rolling, braked, across) = (0.02 * load, 0.48 * load, 0.7 * load);
+    let (cap_r, cap_b, unit) = (rolling / kx, braked / kx, across / ky);
+    // Rolling at 30 m/s the lateral state is a longer string: the reach is the distance rolled in `GRIP_TAU`.
+    let fast = 30.0;
+    let unit_fast = unit * (fast * GRIP_TAU / length);
+    let skid_load = 500.0;
+    let cap_s = 0.5 * skid_load / skid;
+    println!(
+        "TYRE | main wheel at {load} N: K_x {kx:.0} N/m, K_lambda {ky:.0} N/m, relaxation {length:.4} m | limit deflections: rolling {:.3} mm, braked {:.2} mm, side {:.1} mm",
+        1e3 * cap_r,
+        1e3 * cap_b,
+        1e3 * 1.5 * unit
     );
-    let f = |z: &[f64; N]| -> [f64; linear::N] {
+    let wheel = |limit: f64, z: [f64; 2], slip: [f64; 2]| [kx, ky, length, load, limit, across, z[0], z[1], slip[0], slip[1]];
+    let tail = |z: [f64; 2], slip: [f64; 2]| [skid, skid, 0.0, skid_load, 0.5 * skid_load, 0.5 * skid_load, z[0], z[1], slip[0], slip[1]];
+    let tau = GRIP_TAU;
+    // (label, arguments, a tyre or a skid, columns differenced on one side, what the branch must show)
+    type Shows = Box<dyn Fn(&[Vec<f64>]) -> bool>;
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs().max(1.0);
+    let cases: Vec<(&str, [f64; 10], bool, Vec<(usize, f64)>, Shows)> = vec![
+        (
+            "held on the brakes, pulled forward: stuck",
+            wheel(braked, [0.4 * cap_b, 0.3 * unit], [0.003, 0.002]),
+            true,
+            vec![],
+            // The deflection follows the slip and nothing else; the force is the spring's.
+            Box::new(move |j| j[2][8] == 1.0 && j[2][6] == 0.0 && j[2][4] == 0.0 && near(j[0][6], -kx) && j[0][4] == 0.0 && j[0][8] < 0.0),
+        ),
+        (
+            "held on the brakes, pushed back: stuck",
+            wheel(braked, [-0.4 * cap_b, -0.3 * unit], [-0.003, -0.002]),
+            true,
+            vec![],
+            Box::new(move |j| j[2][8] == 1.0 && j[2][6] == 0.0 && near(j[0][6], -kx) && j[0][4] == 0.0),
+        ),
+        (
+            "brakes on at 30 m/s: sliding forward",
+            wheel(braked, [1.02 * cap_b, 0.3 * unit_fast], [fast, 0.5]),
+            true,
+            vec![],
+            // The deflection returns to its limit and does not follow the slip; the force is the limit.
+            Box::new(move |j| j[2][8] == 0.0 && near(j[2][6], -1.0 / tau) && j[0][6] == 0.0 && j[0][8] == 0.0 && j[0][4] == -1.0),
+        ),
+        (
+            "brakes on at 30 m/s backwards: sliding back",
+            wheel(braked, [-1.02 * cap_b, -0.3 * unit_fast], [-fast, -0.5]),
+            true,
+            vec![],
+            Box::new(move |j| j[2][8] == 0.0 && near(j[2][6], -1.0 / tau) && j[0][6] == 0.0 && j[0][8] == 0.0 && j[0][4] == 1.0),
+        ),
+        (
+            "rolling at 30 m/s, the tread 10 % short of its limit",
+            wheel(rolling, [0.9 * cap_r, 0.2 * unit_fast], [fast, 0.3]),
+            true,
+            vec![],
+            // The deflection closes on its limit (not the slip); the force is still the spring's.
+            Box::new(move |j| j[2][8] == 0.0 && near(j[2][6], -1.0 / tau) && j[0][6] < -0.5 * kx && j[0][4] != 0.0),
+        ),
+        (
+            "unstrained and held: the slip inside the bound",
+            wheel(braked, [0.0, 0.0], [0.01, 0.005]),
+            true,
+            vec![],
+            Box::new(|j| j[2][8] == 1.0 && j[2][6] == 0.0 && j[3][9] == 1.0),
+        ),
+        (
+            "unstrained at touchdown, 30 m/s forward: sliding from the first instant",
+            wheel(rolling, [0.0, 0.0], [fast, 2.0]),
+            true,
+            vec![(6, 1.0)],
+            // One-sided in the deflection: the side it is moving into.
+            Box::new(move |j| j[2][8] == 0.0 && near(j[2][6], -1.0 / tau) && near(j[2][4], 1.0 / (kx * tau))),
+        ),
+        (
+            "unstrained at touchdown, 30 m/s backwards",
+            wheel(rolling, [0.0, 0.0], [-fast, -2.0]),
+            true,
+            vec![(6, -1.0)],
+            Box::new(move |j| j[2][8] == 0.0 && near(j[2][6], -1.0 / tau) && near(j[2][4], -1.0 / (kx * tau))),
+        ),
+        (
+            "yawed rolling at 30 m/s, the side force below its ceiling",
+            wheel(rolling, [1.02 * cap_r, 0.4 * unit_fast], [fast, 0.5]),
+            true,
+            vec![],
+            Box::new(|j| j[1][7] < 0.0 && j[3][9] == 1.0 && j[3][7] < 0.0),
+        ),
+        (
+            "yawed rolling at 5 m/s (the reach is the relaxation length)",
+            wheel(rolling, [1.02 * cap_r, -0.4 * unit], [5.0, -0.2]),
+            true,
+            vec![],
+            Box::new(|j| j[1][7] < 0.0 && j[3][9] == 1.0 && j[3][2] != 0.0),
+        ),
+        (
+            "skidding sideways at 30 m/s: the side force at its ceiling",
+            wheel(rolling, [1.02 * cap_r, 1.7 * unit_fast], [fast, 20.0]),
+            true,
+            vec![],
+            // The force is the side limit: it does not change with the deflection or the slip.
+            Box::new(|j| j[1][7] == 0.0 && j[1][9] == 0.0 && j[1][5] == -1.0 && j[3][9] == 0.0),
+        ),
+        (
+            "skidding the other way",
+            wheel(rolling, [1.02 * cap_r, -1.7 * unit_fast], [fast, -20.0]),
+            true,
+            vec![],
+            Box::new(|j| j[1][7] == 0.0 && j[1][9] == 0.0 && j[1][5] == 1.0 && j[3][9] == 0.0),
+        ),
+        (
+            "tail skid, held",
+            tail([0.4 * cap_s, -0.4 * cap_s], [0.002, -0.001]),
+            false,
+            vec![],
+            Box::new(move |j| j[2][8] == 1.0 && j[3][9] == 1.0 && near(j[0][6], -skid) && near(j[1][7], -skid)),
+        ),
+        (
+            "tail skid, dragging",
+            tail([1.05 * cap_s, -1.05 * cap_s], [20.0, -3.0]),
+            false,
+            vec![],
+            Box::new(|j| j[2][8] == 0.0 && j[3][9] == 0.0 && j[0][6] == 0.0 && j[1][7] == 0.0 && j[0][4] == -1.0 && j[1][5] == 1.0),
+        ),
+        (
+            "wheel off the ground: the deflection released",
+            {
+                let mut x = wheel(rolling, [0.3 * cap_r, -0.2 * unit], [fast, 0.5]);
+                x[3] = -10.0;
+                x
+            },
+            true,
+            vec![],
+            Box::new(move |j| {
+                (0..10).all(|k| j[0][k] == 0.0 && j[1][k] == 0.0)
+                    && near(j[2][6], -1.0 / tau)
+                    && near(j[3][7], -1.0 / tau)
+                    && j[2][8] == 0.0
+            }),
+        ),
+    ];
+    let mut worst: f64 = 0.0;
+    let mut bad = 0;
+    for (label, x, tyre, sided, shows) in cases {
+        let (values, jac) = dual(&x, tyre);
+        assert_eq!(
+            values.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            value(&x, tyre).iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "{label}: values"
+        );
+        // Half steps: a millionth of each spring, load and limit; ten nanometres of deflection (every case is at
+        // least 2 % of the smallest limit, 12 micrometres, from a switch); a micrometre a second of slip.
+        let mut h: [f64; 10] = core::array::from_fn(|k| 1e-6 * x[k].abs().max(1.0));
+        (h[6], h[7], h[8], h[9]) = (1e-8, 1e-8, 1e-6, 1e-6);
+        let (w, failures) = small(label, &x, &h, &sided, &|x| value(x, tyre), &jac, &outputs, &names);
+        println!(
+            "GRIP | {label} | F {:+.1} N, {:+.1} N; dz/dt {:+.4} m/s, {:+.4} m/s | d F_along / d z_along {:+.4e}, / d slip {:+.4e}, / d limit {:+.3} | d dz_along/dt / d slip {:+.3}, / d z_along {:+.3} | d F_across / d z_across {:+.4e} | worst {w:.1e} | failures {failures}",
+            values[0], values[1], values[2], values[3], jac[0][6], jac[0][8], jac[0][4], jac[2][8], jac[2][6], jac[1][7]
+        );
+        assert!(shows(&jac), "{label}: the derivative is not the branch's");
+        worst = worst.max(w);
+        bad += failures;
+    }
+    println!("GRIP | worst relative disagreement over every branch {worst:.1e}; the springs with load {spring_worst:.1e}");
+    assert_eq!(bad, 0);
+}
+
+/// The rows the force model is checked on at the ground: the six accelerations and the crankshaft's
+/// (`grad::rates`), then the eight rates of the treads' deflections.
+const GROUND_ROWS: usize = 15;
+fn ground_row_name(i: usize) -> String {
+    match i {
+        0..=5 => format!("{}'", linear::NAMES[i].0),
+        6 => "engine_speed'".to_string(),
+        _ => format!("{}'", grad::STATE_NAMES[16 + i - 7]),
+    }
+}
+
+fn ground_rows<T: Scalar>(
+    veh: &C172,
+    env: &Earth,
+    state: &State,
+    dt: Dt,
+    m: &Motion<T>,
+    st: &[T; c172::STORES],
+    cmd: &Command<T>,
+    p: &Params<T>,
+) -> [T; GROUND_ROWS]
+where
+    Earth: simcore::env::Env<T>,
+{
+    let tick = state.body.tick;
+    let r = grad::rates(veh, env, tick, dt, m, st, cmd, Some(p));
+    let e = veh.evaluate_with(Time::at(tick, dt, 0.0), m, st, cmd, env, Some(p));
+    core::array::from_fn(|i| match i {
+        0..=5 => r[i],
+        6 => r[12],
+        _ => e.flow[c172::DEFLECTION + i - 7],
+    })
+}
+
+/// The force model's values and its exact Jacobian at a state: `GROUND_ROWS` by `N`.
+fn ground_model<'a>(
+    veh: &'a C172,
+    env: &'a Earth,
+    state: &State,
+    u: &Inputs,
+    dt: Dt,
+) -> ([f64; N], impl Fn(&[f64; N]) -> [f64; GROUND_ROWS] + 'a, Vec<[f64; N]>) {
+    let z0 = join(state, u, &Params::NOMINAL);
+    let (state, u) = (*state, *u);
+    let f = move |z: &[f64; N]| -> [f64; GROUND_ROWS] {
         let (x, ua, pa) = split(z);
         let (m, st) = grad::unpack(&x);
         let cmd = Command { inputs: Inputs::from_array(ua, u.magnetos, u.fuel_selector), discrete: state.discrete };
-        grad::rates(veh, env, tick, dt, &m, &st, &cmd, Some(&Params::from_array(pa)))
+        ground_rows(veh, env, &state, dt, &m, &st, &cmd, &Params::from_array(pa))
     };
     let zd: [Dual<N>; N] = core::array::from_fn(|i| Dual::variable(z0[i], i));
     let (m, st) = grad::unpack::<Dual<N>>(&core::array::from_fn(|i| zd[i]));
     let cmd =
         Command { inputs: Inputs::from_array(core::array::from_fn(|j| zd[NX + j]), u.magnetos, u.fuel_selector), discrete: state.discrete };
-    let out = grad::rates(veh, env, tick, dt, &m, &st, &cmd, Some(&Params::from_array(core::array::from_fn(|j| zd[NX + NU + j]))));
-    // Steps a thousand times the position's rounding where the tyres see them: a contact point moves by the step
-    // (position), by the step times its arm (quaternion), or with the centre of mass (fuel, cg_x).
+    let out = ground_rows(veh, env, &state, dt, &m, &st, &cmd, &Params::from_array(core::array::from_fn(|j| zd[NX + NU + j])));
+    assert_eq!(out.map(|o| o.v.to_bits()), f(&z0).map(f64::to_bits), "the dual run's values are the plain one's");
+    (z0, f, out.iter().map(|o| o.d).collect())
+}
+
+/// The half steps for the force model on the ground. Steps a thousand times the position's rounding where the tyres
+/// see them: a contact point moves by the step (position), by the step times its arm (quaternion), or with the
+/// centre of mass (fuel, cg_x); and small enough that a tread 5 % from its limit stays on its side.
+fn force_steps() -> [f64; N] {
     let mut h = [1e-5; N];
-    h[0..3].fill(1e-3);
+    h[0..3].fill(1e-4);
     h[3..6].fill(1e-4);
-    h[6..10].fill(1e-4);
+    h[6..10].fill(1e-5);
     h[10..13].fill(1e-5);
     h[13] = 1e-3;
     h[14..16].fill(1.0);
-    h[NX + NU + 1] = 1e-3;
-    let mut worst = (0.0, String::new());
-    let mut failures = 0;
-    for j in 0..N {
-        let d = |h: f64| -> [f64; linear::N] {
-            let (mut hi, mut lo) = (z0, z0);
-            hi[j] += h;
-            lo[j] -= h;
-            let (a, b) = (f(&hi), f(&lo));
-            core::array::from_fn(|i| (a[i] - b[i]) / (2.0 * h))
-        };
-        let (one, two) = (d(h[j]), d(2.0 * h[j]));
-        // The accelerations and the crankshaft's: rows u', v', w', p', q', r', engine_speed'.
-        for i in [0, 1, 2, 3, 4, 5, 12] {
-            let exact = out[i].d[j];
-            let error = (exact - one[i]).abs();
-            // The tyres' forces round with the contact point's position: stiffness 1e5 N/m times 1 nm, over h.
-            let allowed = 4.0 * (two[i] - one[i]).abs() + 1e-4 * exact.abs() + 1e-6 / h[j];
-            let size = exact.abs().max(one[i].abs());
-            if size > 1e-2 / h[j] * 1e-4 && error / size > worst.0 {
-                worst = (error / size, format!("d {}' / d {}: {exact:+.6e} against {:+.6e}", linear::NAMES[i].0, name(j), one[i]));
-            }
-            if error > allowed {
-                failures += 1;
-                println!("FAIL | {label} | d {}' / d {} | dual {exact:+.9e} | central {:+.9e}, {:+.9e} at twice the step | allowed {allowed:.1e}", linear::NAMES[i].0, name(j), one[i], two[i]);
+    h[16..NX].fill(TYRE_STEP);
+    h[NX + NU + 1] = 1e-4;
+    h
+}
+
+/// The tyres' derivative, on the force model itself (the accelerations and the deflections' rates at one instant),
+/// where a difference is not limited by the position's rounding inside a tick: the state, the controls and the
+/// parameters against central differences, with the vehicle held by static friction and with its treads on each
+/// side of their limits.
+#[test]
+fn on_the_ground_the_force_model_matches_differences() {
+    let mut bad = 0;
+    for (label, s, by) in ground_cases() {
+        let (veh, env, state, u, _) = parts(&s);
+        let (state, dt) = (treads(&state, by), s.dt());
+        let cmd = Command { inputs: u, discrete: state.discrete };
+        assert_eq!(veh.evaluate(Time::at(state.body.tick, dt, 0.0), &state.body.motion, &state.body.stores, &cmd, env).contacts, 3);
+        let (z0, f, jac) = ground_model(veh, env, &state, &u, dt);
+        let h = force_steps();
+        let mut worst = (0.0, String::new());
+        let mut failures = 0;
+        for j in 0..N {
+            let d = |h: f64| -> [f64; GROUND_ROWS] {
+                let (mut hi, mut lo) = (z0, z0);
+                hi[j] += h;
+                lo[j] -= h;
+                let (a, b) = (f(&hi), f(&lo));
+                core::array::from_fn(|i| (a[i] - b[i]) / (2.0 * h))
+            };
+            let (one, two) = (d(h[j]), d(2.0 * h[j]));
+            for i in 0..GROUND_ROWS {
+                let exact = jac[i][j];
+                let error = (exact - one[i]).abs();
+                // The tyres' forces round with the contact point's position: stiffness 1e5 N/m times 1 nm, over h
+                // (a deflection's own step moves no position).
+                let floor = if (16..NX).contains(&j) { 1e-10 } else { 1e-6 };
+                let allowed = 4.0 * (two[i] - one[i]).abs() + 1e-4 * exact.abs() + floor / h[j];
+                let size = exact.abs().max(one[i].abs());
+                if size > 1e-2 / h[j] * 1e-4 && error / size > worst.0 {
+                    worst = (error / size, format!("d {} / d {}: {exact:+.6e} against {:+.6e}", ground_row_name(i), name(j), one[i]));
+                }
+                if error > allowed {
+                    failures += 1;
+                    println!(
+                        "FAIL | {label} | d {} / d {} | dual {exact:+.9e} | central {:+.9e}, {:+.9e} at twice the step | allowed {allowed:.1e}",
+                        ground_row_name(i),
+                        name(j),
+                        one[i],
+                        two[i]
+                    );
+                }
             }
         }
+        // Which side each wheel is on, read from the derivative: a stuck tread's deflection follows the slip (its
+        // rate changes one for one with the velocity along the wheel), a sliding one's does not.
+        let ahead = state.body.motion.att.apply(simkernel::frames::v(1.0, 0.0, 0.0));
+        let follows: Vec<f64> =
+            (0..3).map(|leg| (0..3).map(|k| jac[7 + 2 * leg][3 + k] * [ahead.x, ahead.y, ahead.z][k]).sum::<f64>()).collect();
+        let springs: Vec<f64> = (0..3).map(|leg| jac[0][16 + 2 * leg]).collect();
+        println!(
+            "GROUND | {label} | force model, {GROUND_ROWS} rates by {N} columns: worst relative disagreement {:.1e} ({}) | failures {failures} | d dz_along/dt / d speed along the wheel, nose left right: {:.3} {:.3} {:.3} | d u' / d z_along: {:+.1} {:+.1} {:+.1}",
+            worst.0, worst.1, follows[0], follows[1], follows[2], springs[0], springs[1], springs[2]
+        );
+        if label.starts_with("held") {
+            assert!(follows.iter().all(|f| (*f - 1.0).abs() < 0.01), "{label}: every tread stuck");
+            assert!(springs.iter().all(|k| *k < -1.0), "{label}: every tread a spring");
+        } else {
+            // Rolling: no tread's deflection follows the slip. Past the limit the force does not see the deflection.
+            assert!(follows.iter().all(|f| f.abs() < 0.1), "{label}: no tread follows the slip");
+            assert!(springs.iter().all(|k| if by > 1.0 { *k == 0.0 } else { *k < -1.0 }), "{label}: the side of the limit");
+        }
+        bad += failures;
     }
-    println!(
-        "GROUND | {label} | force model, 7 rates by 34 columns: worst relative disagreement {:.1e} ({}) | failures {failures}",
-        worst.0, worst.1
-    );
-    assert_eq!(failures, 0);
+    assert_eq!(bad, 0);
+}
+
+/// The corner itself. In a ground roll each tread sits at its limit, so a difference in anything that moves the
+/// deflection or the limit crosses from sliding to stuck on one side. Here: the natural state six seconds into the
+/// roll and one second into braking, differenced in each wheel's deflection on each side. The two sides disagree
+/// (by the tread's whole stiffness) and the dual number is one of them: the side the value is on.
+#[test]
+fn a_rolling_tread_is_on_the_corner_between_stick_and_slide() {
+    for (label, s) in [("ground roll, full throttle, six seconds in", rolling()), ("braking at 60 %, one second in", braking())] {
+        let (veh, env, state, u, _) = parts(&s);
+        let (z0, f, jac) = ground_model(veh, env, &state, &u, s.dt());
+        for leg in 0..3 {
+            let j = 16 + 2 * leg;
+            // A step of 2 % of the deflection, outward (past the limit) and inward: well beyond the gap the tread
+            // keeps from its limit.
+            let h = 0.02 * z0[j];
+            let (mut out, mut inn) = (z0, z0);
+            out[j] += h;
+            inn[j] -= h;
+            let (f0, a, b) = (f(&z0), f(&out), f(&inn));
+            // d u' / d z_along: the tread's stiffness over the mass on the inside, nothing past the limit.
+            let (past, inside, exact) = ((a[0] - f0[0]) / h, (f0[0] - b[0]) / h, jac[0][j]);
+            let close = |x: f64| (exact - x).abs() <= 1e-3 * past.abs().max(inside.abs());
+            let side = if close(past) {
+                "past the limit (sliding)"
+            } else if close(inside) {
+                "inside the limit (the spring)"
+            } else {
+                "neither"
+            };
+            println!(
+                "CORNER | {label} | {} = {:.6} mm | d u' / d z: dual {exact:+.4}, difference inside {inside:+.4}, past {past:+.4}, central {:+.4} | the dual number is the side {side}",
+                grad::STATE_NAMES[j],
+                1e3 * z0[j],
+                0.5 * (past + inside)
+            );
+            assert!(side != "neither", "{label}: the dual number is neither side's derivative");
+            assert!((past - inside).abs() > 10.0, "{label}: the two sides differ by the tread's stiffness over the mass");
+        }
+    }
 }
 
 // ---- (c) a rollout -----------------------------------------------------------------------------------------------
@@ -562,6 +1104,165 @@ fn name_of(j: usize) -> &'static str {
     name(j)
 }
 
+// ---- rollouts through ground contact --------------------------------------------------------------------------------
+
+/// A rollout of `steps` ticks with the controls held, its Jacobian by dual numbers and the comparison with
+/// differences of the same rollout (the discrete state of the unperturbed flight, as the derivative holds it).
+/// Also the ticks at which the number of wheels on the ground changes.
+fn ground_rollout(
+    label: &str,
+    s: &Session,
+    state: State,
+    u: Inputs,
+    lever: FlapLever,
+    steps: usize,
+) -> (Jacobian, Report, Vec<(usize, u32)>) {
+    let (veh, env, _, _, _) = parts(s);
+    let (dt, p) = (s.dt(), Params::NOMINAL);
+    let jac = grad::rollout_jacobian(veh, env, &state, Schedule::Held { inputs: &u, lever, steps }, &p, dt).unwrap();
+    let at = |_: usize, ua: &[f64; NU]| Inputs::from_array(*ua, u.magnetos, u.fuel_selector);
+    let mut flight = vec![state];
+    let mut contacts: Vec<(usize, u32)> = Vec::new();
+    for k in 0..=steps {
+        let now = &flight[k];
+        let cmd = Command { inputs: u, discrete: now.discrete };
+        let n = veh.evaluate(Time::at(now.body.tick, dt, 0.0), &now.body.motion, &now.body.stores, &cmd, env).contacts;
+        if contacts.last().is_none_or(|(_, last)| *last != n) {
+            contacts.push((k, n));
+        }
+        if k < steps {
+            flight.push(c172::step_with(veh, env, now, &u, lever, Some(&p), dt).unwrap());
+        }
+    }
+    assert_eq!(jac.next, flight[steps], "{label}: the rollout's values are the flight's");
+    assert_eq!(jac.next.status, simcore::sim::Status::Flying, "{label}: the flight ended");
+    let z = join(&state, &u, &p);
+    let r =
+        compare_at(label, &flat(&jac), &z, &ground_steps(), &|z| rollout_values(veh, env, &state, &at, lever, dt, Some(&flight), steps, z));
+    (jac, r, contacts)
+}
+
+/// Rollouts on the ground: held by static friction, through a touchdown, and braking.
+///
+/// None of the three is a smooth function of its start in the neighbourhood a difference samples. Rolling or
+/// braking, each tread is on the corner between stick and slide for the whole of its time on the ground (the
+/// module's notes). Held on the brakes the mains are stuck and far from their limit, but the nosewheel, which has
+/// only its rolling resistance to hold it, stands near its limit, and every standing wheel is on a second corner:
+/// its rolling speed is zero and the relaxation's decay takes the speed's magnitude (`grip`: `along.abs()`). A
+/// perturbed rollout crosses these at one tick or another, differently at each step size.
+///
+/// So the comparison here is by what the difference itself resolves. Each entry's difference is taken at three
+/// step sizes and its error estimated from their spread (as everywhere in this file). On the ground that estimate
+/// is under a thousandth of the entry for an eighth to a quarter of the entries (three quarters in the air). The
+/// test prints, for each of three levels (a thousandth, a hundredth, a tenth), how many entries the difference
+/// resolves that well and the largest disagreement with the dual number among them, and requires the dual number
+/// within twice the level. What that establishes: the rollout's derivative through a touchdown and through
+/// braking is right wherever a difference can see it. What it cannot establish is the rest of the entries to
+/// better than the difference's own scatter, nor which side of a corner the derivative is on; that is checked on
+/// the force model and the single step, off the corner on each side (above), and by the chain rule here (the
+/// whole rollout's Jacobian is the product of its two halves' to rounding, across the touchdown).
+#[test]
+fn rollouts_on_the_ground() {
+    const STEPS: usize = 120;
+    // Held on the brakes at full throttle.
+    let s = held_on_the_brakes();
+    let (_, _, state, u, lever) = parts(&s);
+    let name = format!("held on the brakes, full throttle, {STEPS} ticks");
+    let (_, r, contacts) = ground_rollout(&name, &s, state, u, lever, STEPS);
+    print_ground(&name, &r, &contacts);
+    assert_eq!(contacts, vec![(0, 3)]);
+    let held = r.levels;
+
+    // A touchdown: half a metre above its wheels at 27 m/s with the throttle closed, two seconds.
+    let rest = C172::build().unwrap().rest_height;
+    let s = open(Spawn::Airborne { height: rest + 0.5, speed: 27.0 }, &[]);
+    let (veh, env, state, u, lever) = parts(&s);
+    let name = format!("touchdown from 0.5 m at 27 m/s, throttle closed, {} ticks", 2 * STEPS);
+    let (whole, r, contacts) = ground_rollout(&name, &s, state, u, lever, 2 * STEPS);
+    print_ground(&name, &r, &contacts);
+    assert!(contacts.first() == Some(&(0, 0)) && contacts.last().is_some_and(|(_, n)| *n == 3), "{name}: from the air onto three wheels");
+    let touchdown = r.levels;
+    // The chain rule across the touchdown: the first second's Jacobian, then the second second's from where it ended.
+    let (dt, p) = (s.dt(), Params::NOMINAL);
+    let first = grad::rollout_jacobian(veh, env, &state, Schedule::Held { inputs: &u, lever, steps: STEPS }, &p, dt).unwrap();
+    let second = grad::rollout_jacobian(veh, env, &first.next, Schedule::Held { inputs: &u, lever, steps: STEPS }, &p, dt).unwrap();
+    assert_eq!(second.next, whole.next);
+    let mut chain: f64 = 0.0;
+    for i in 0..NX {
+        let scale = flat(&whole)[i].iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        for j in 0..N {
+            let through: f64 = (0..NX).map(|k| second.dx[i][k] * flat(&first)[k][j]).sum::<f64>()
+                + if j >= NX + NU {
+                    second.dp[i][j - NX - NU]
+                } else if j >= NX {
+                    second.du[i][j - NX]
+                } else {
+                    0.0
+                };
+            if scale > 0.0 {
+                chain = chain.max((through - flat(&whole)[i][j]).abs() / scale);
+            }
+        }
+    }
+    println!("ROLLOUT | {name} | the whole Jacobian against the product of its two halves': {chain:.1e} of a row's largest entry");
+    assert!(chain < 1e-9, "{name}: the chain rule across the touchdown, {chain}");
+
+    // Braking: six seconds into the take-off roll, the throttle closed and both brakes at 60 % for a second.
+    let s = rolling();
+    let (_, env, state, mut u, lever) = parts(&s);
+    (u.throttle, u.brake_left, u.brake_right) = (0.0, 0.6, 0.6);
+    let name = format!("ground roll with the brakes at 60 %, {STEPS} ticks");
+    let (jac, r, contacts) = ground_rollout(&name, &s, state, u, lever, STEPS);
+    print_ground(&name, &r, &contacts);
+    assert_eq!(contacts, vec![(0, 3)]);
+    let braking = r.levels;
+    // The brakes slow it: the derivative of the speed along the runway with each brake, against the deceleration
+    // the friction coefficient gives.
+    let (v0, v1) = (state.body.motion.vel, jac.next.body.motion.vel);
+    let along = (v0 - env_velocity(env, &state, dt)).unit().unwrap();
+    let slowed: f64 = (0..3).map(|k| [along.x, along.y, along.z][k] * (jac.du[3 + k][5] + jac.du[3 + k][6])).sum();
+    println!(
+        "ROLLOUT | {name} | {:.2} m/s to {:.2} m/s | d speed / d both brakes {slowed:+.3} m/s per unit of brake",
+        (v0 - env_velocity(env, &state, dt)).norm(),
+        (v1 - env_velocity(env, &jac.next, dt)).norm()
+    );
+    assert!(slowed < -2.0 && slowed > -6.0, "{name}: a second of braking, d speed / d brake {slowed}");
+    // The bound: wherever a difference resolves an entry to a level, the dual number is within twice that level.
+    for (what, levels) in [("held on the brakes", held), ("touchdown", touchdown), ("braking", braking)] {
+        for (k, level) in LEVELS.iter().enumerate() {
+            assert!(levels[k].1 < 2.0 * level, "{what}: an entry the difference resolves to {level} is off by {:.2e}", levels[k].1);
+        }
+    }
+    let _ = veh;
+}
+
+/// The velocity of the ground under a state (the Earth turning), to take a ground speed.
+fn env_velocity(env: &Earth, state: &State, dt: Dt) -> simkernel::frames::V<simkernel::frames::Inertial> {
+    use simcore::env::Env;
+    env.locate(Time::at(state.body.tick, dt, 0.0), state.body.motion.pos).frame_velocity
+}
+
+fn print_ground(name: &str, r: &Report, contacts: &[(usize, u32)]) {
+    let inside: usize = r.resolved.iter().map(|x| x.1).sum();
+    let l = &r.levels;
+    println!(
+        "ROLLOUT | {name} | wheels on the ground by tick {contacts:?} | entries not zero {} | the difference resolves {} of them to a thousandth, and the dual number is within {:.1e} of those; {} to a hundredth, within {:.1e}; {} to a tenth, within {:.1e} | outside the difference's own error: {}",
+        inside + r.misses.len(),
+        l[0].0,
+        l[0].1,
+        l[1].0,
+        l[1].1,
+        l[2].0,
+        l[2].1,
+        r.misses.len()
+    );
+    let mut lines: Vec<&String> = r.kinks.iter().chain(r.failures.iter()).collect();
+    lines.truncate(8);
+    for l in lines {
+        println!("ROLLOUT |   outside: {l}");
+    }
+}
+
 // ---- (d) the implicit solves ------------------------------------------------------------------------------------
 
 #[test]
@@ -627,6 +1328,10 @@ fn the_induction_derivative_is_the_converged_solvers() {
         ("static, 2,300 rpm", [241.0, 0.0, 1.225, 340.0]),
         ("climb, 2,500 rpm at 39 m/s", [262.0, 39.0, 1.15, 338.0]),
         ("windmilling, 1,000 rpm at 45 m/s", [105.0, 45.0, 1.1, 335.0]),
+        // The blade stalled along its whole length (the plateau), and far past it (Viterna's curves, lift reversed).
+        ("full throttle at 10 m/s, 2,340 rpm (the blade on its plateau)", [245.0, 10.0, 1.225, 340.0]),
+        ("turned slowly by the air, 200 rpm at 33 m/s (stalled from behind the zero-lift line)", [21.0, 33.0, 1.1, 335.0]),
+        ("stopped engine turned by the air, 60 rpm at 45 m/s (deep stall)", [6.3, 45.0, 1.1, 335.0]),
     ] {
         for i in [0, 3, 7] {
             let st = veh.propeller.station(i);
@@ -659,6 +1364,159 @@ fn the_induction_derivative_is_the_converged_solvers() {
         }
     }
     println!("INDUCTION | worst relative disagreement {worst:.1e}");
+}
+
+/// The blade section in each of its ranges and on each side of its switches (`propeller::section`): attached, the
+/// plateau past the stall, the deep stall on Viterna's curves, flow from behind, both sides of the zero-lift
+/// line, and the Mach number inside and outside the range the maximum lift falls over.
+#[test]
+fn the_blade_section_matches_differences_through_the_stall() {
+    use simcore::c172::propeller::{section, CL_MAX_MACH, CL_MAX_MACH_AT, PLATEAU, SECTION_CL_MAX};
+    let a0 = -4.0_f64.to_radians();
+    // The stall angle from the zero-lift line at a Mach number, as `section` has it.
+    let stall =
+        |m: f64| (SECTION_CL_MAX - CL_MAX_MACH * (m.clamp(0.2, 0.65) - CL_MAX_MACH_AT)) / (5.7 / (1.0 - m.min(0.75).powi(2)).sqrt());
+    let value = |x: &[f64]| {
+        let (cl, cd) = section(x[0], x[1]);
+        vec![cl, cd]
+    };
+    let mut worst: f64 = 0.0;
+    let mut bad = 0;
+    let mut ranges = [0; 3];
+    for m in [0.1, 0.3, 0.5, 0.62, 0.7, 0.8] {
+        let s = stall(m);
+        // Angles from the zero-lift line: attached, the knee, the plateau, deep stall, broadside, from behind.
+        let points = [
+            ("attached", 0.4 * s),
+            ("at the stall", s),
+            ("on the plateau", s + 0.5 * PLATEAU),
+            ("near the end of the plateau", s + 0.97 * PLATEAU),
+            ("deep stall", s + PLATEAU + 0.2),
+            ("broadside", 1.5),
+            ("from behind", 2.6),
+        ];
+        for (what, x) in points {
+            for sign in [1.0, -1.0] {
+                let rel = sign * x;
+                let at = [a0 + rel, m];
+                let d = section(Dual::<2>::variable(at[0], 0), Dual::<2>::variable(at[1], 1));
+                let plain = section(at[0], at[1]);
+                assert_eq!((d.0.v.to_bits(), d.1.v.to_bits()), (plain.0.to_bits(), plain.1.to_bits()), "{what}: values");
+                let jac = vec![d.0.d.to_vec(), d.1.d.to_vec()];
+                let label = format!("section, Mach {m}, {what}, {:+.1} deg from zero lift", rel.to_degrees());
+                let (w, failures) = small(&label, &at, &[1e-6, 1e-6], &[], &value, &jac, &["cl", "cd"], &["angle", "Mach"]);
+                worst = worst.max(w);
+                bad += failures;
+                // The range by the angle; its marks in the derivative.
+                let past = x - s;
+                let range = if x > 0.5 * core::f64::consts::PI || past > PLATEAU { 2 } else { (past > 0.0) as usize };
+                ranges[range] += 1;
+                if sign > 0.0 && m == 0.3 {
+                    println!(
+                        "SECTION | Mach {m} | {what:<27} | {:+6.1} deg | cl {:+.4} cd {:.4} | d cl / d angle {:+.4}, d cd / d angle {:+.4} | d cl / d Mach {:+.4} | worst {w:.1e}",
+                        rel.to_degrees(),
+                        plain.0,
+                        plain.1,
+                        jac[0][0],
+                        jac[1][0],
+                        jac[0][1]
+                    );
+                }
+                match what {
+                    // The lift line: its slope, a little under it from the rounding.
+                    "attached" => assert!(jac[0][0] > 5.0 && jac[0][0] < 9.0, "{label}"),
+                    // The plateau holds its lift (the slope with angle is gone) while the drag climbs.
+                    "on the plateau" => assert!(jac[0][0].abs() < 0.05 && sign * jac[1][0] > 0.3, "{label}: {jac:?}"),
+                    // Past the plateau the lift falls with the angle.
+                    "deep stall" => assert!(jac[0][0] < -0.1, "{label}: {jac:?}"),
+                    _ => {}
+                }
+                // The maximum lift falls with Mach between 0.2 and 0.65 and is held outside.
+                if what == "on the plateau" {
+                    let falls = (0.2..0.65).contains(&m);
+                    assert_eq!(sign * jac[0][1] < -1.0, falls, "{label}: d cl / d Mach {}", jac[0][1]);
+                }
+            }
+        }
+        // The join of the plateau and the deep stall: no step in value (the slope has one).
+        let join = a0 + s + PLATEAU;
+        let (below, above) = (section(join - 1e-9, m), section(join + 1e-9, m));
+        assert!((below.0 - above.0).abs() < 1e-7 && (below.1 - above.1).abs() < 1e-7, "Mach {m}: a step at the deep stall");
+    }
+    // Exactly on the zero-lift line the derivative is the lift line's slope, not `abs`'s zero.
+    let on = section(Dual::<1>::variable(a0, 0), Dual::<1>::constant(0.3));
+    println!("SECTION | on the zero-lift line: cl {:+.1e}, d cl / d angle {:+.4}, d cd / d angle {:+.1e}", on.0.v, on.0.d[0], on.1.d[0]);
+    assert!(on.0.v == 0.0 && on.0.d[0] > 5.0 && on.1.d[0].abs() < 1e-6);
+    println!(
+        "SECTION | worst relative disagreement {worst:.1e} over {} attached, {} plateau and {} deep-stall or reversed points | failures {bad}",
+        ranges[0], ranges[1], ranges[2]
+    );
+    assert_eq!(bad, 0);
+}
+
+/// The whole propeller (`Propeller::evaluate`: every station's induction by the implicit-function theorem, then the
+/// blade forces around the disc) with its blade attached, stalled along its length, and in deep stall: thrust,
+/// torque, the in-plane force and the hub moment against differences in the speed, the air and the hub's velocity.
+#[test]
+fn the_propeller_matches_differences_with_its_blade_stalled() {
+    use simcore::c172::propeller::{section, PLATEAU};
+    use simkernel::frames::v;
+    let veh = C172::build().unwrap();
+    let prop = &veh.propeller;
+    let names = ["speed", "density", "speed of sound", "u", "v", "w"];
+    let outputs = ["thrust", "torque", "normal_y", "normal_z", "moment_y", "moment_z"];
+    let value = |x: &[f64]| {
+        let o = prop.evaluate(x[0], x[1], x[2], v(x[3], x[4], x[5]));
+        vec![o.thrust, o.torque, o.normal.y, o.normal.z, o.moment.y, o.moment.z]
+    };
+    let mut worst: f64 = 0.0;
+    let mut bad = 0;
+    for (label, x) in [
+        ("cruise, 2,400 rpm at 50 m/s with the hub at incidence", [251.0, 1.1, 335.0, 50.0, 1.5, 3.0]),
+        ("static, full throttle, 2,336 rpm, a 3 m/s crosswind", [244.6, 1.225, 340.0, 0.0, 3.0, 0.5]),
+        ("take-off roll, 2,400 rpm at 15 m/s", [251.0, 1.225, 340.0, 15.0, 0.5, 1.0]),
+        ("climb, 2,500 rpm at 39 m/s, nose high", [262.0, 1.15, 338.0, 38.0, 0.8, 6.0]),
+        ("turned slowly by the air, 200 rpm at 33 m/s (stalled from behind the zero-lift line)", [21.0, 1.1, 335.0, 33.0, 1.0, 2.0]),
+        ("stopped engine turned by the air, 60 rpm at 45 m/s", [6.3, 1.1, 335.0, 45.0, -1.0, 2.5]),
+    ] {
+        let d: [Dual<6>; 6] = core::array::from_fn(|k| Dual::variable(x[k], k));
+        let o = prop.evaluate(d[0], d[1], d[2], v(d[3], d[4], d[5]));
+        let out = [o.thrust, o.torque, o.normal.y, o.normal.z, o.moment.y, o.moment.z];
+        assert_eq!(out.map(|o| o.v.to_bits()).to_vec(), value(&x).iter().map(|v| v.to_bits()).collect::<Vec<_>>(), "{label}: values");
+        let jac: Vec<Vec<f64>> = out.iter().map(|o| o.d.to_vec()).collect();
+        // Where each station's blade is at the converged induction: how far past its stall, in units of the plateau.
+        let mut stations = [0; 3];
+        for i in 0..simcore::c172::propeller::STATIONS {
+            let st = prop.station(i);
+            let s = st.induction(x[0], x[3], x[1], x[2], [0.0, 0.0]);
+            let (va, vt) = (x[3] + s.vi, x[0] * st.r * (1.0 - s.ap));
+            let (alpha, mach) = (st.beta - va.atan2(vt), (va * va + vt * vt).sqrt() / x[2]);
+            // Stalled when the lift has left the line by more than the rounding's 6 %; deep when past the plateau.
+            let (cl, _) = section(alpha, mach);
+            let line = 5.7 / (1.0 - mach.min(0.75).powi(2)).sqrt() * (alpha + 4.0_f64.to_radians());
+            let from_zero = (alpha + 4.0_f64.to_radians()).abs();
+            let deep = from_zero > 1.3 / 5.7 + PLATEAU + 0.1;
+            stations[if deep { 2 } else { ((cl - line).abs() > 0.1 * line.abs()) as usize }] += 1;
+        }
+        // The differences: the induction converges to 1e-12 m/s, so a difference of the forces is good to about
+        // 1e-9 of them over the step.
+        let h = [1e-3, 1e-6, 1e-2, 1e-3, 1e-3, 1e-3];
+        let (w, failures) = small(label, &x, &h, &[], &value, &jac, &outputs, &names);
+        println!(
+            "PROPELLER | {label} | thrust {:+.1} N, torque {:+.2} N m | stations attached {}, stalled {}, deep {} | d thrust / d speed {:+.4e}, / d u {:+.4e} | d torque / d speed {:+.4e} | worst {w:.1e} | failures {failures}",
+            out[0].v, out[1].v, stations[0], stations[1], stations[2], jac[0][0], jac[0][3], jac[1][0]
+        );
+        if label.starts_with("static") {
+            assert!(stations[1] + stations[2] >= 2, "{label}: stations of the blade are stalled");
+        }
+        if label.starts_with("stopped") {
+            assert!(stations[2] >= 4, "{label}: the blade is in deep stall");
+        }
+        worst = worst.max(w);
+        bad += failures;
+    }
+    println!("PROPELLER | worst relative disagreement {worst:.1e}");
+    assert_eq!(bad, 0);
 }
 
 // ---- the continuous derivative against `linear::linearize` -------------------------------------------------------
@@ -722,13 +1580,14 @@ fn exact_linear(veh: &C172, env: &Earth, state: &State, inputs: &Inputs, dt: Dt)
         omega: simkernel::frames::v(x[10], x[11], x[12]),
     };
     let _ = start;
-    let fuel = [state.body.stores[c172::FUEL_LEFT], state.body.stores[c172::FUEL_RIGHT]];
     let mut u: Inputs<Dual<LM>> = Inputs::from_array(inputs.to_array().map(Dual::constant), inputs.magnetos, inputs.fuel_selector);
     u.pitch = Dual::variable(inputs.pitch, linear::N);
     u.roll = Dual::variable(inputs.roll, linear::N + 1);
     u.yaw = Dual::variable(inputs.yaw, linear::N + 2);
     u.throttle = Dual::variable(inputs.throttle, linear::N + 3);
-    let stores = [x[13], Dual::constant(fuel[0]), Dual::constant(fuel[1])];
+    // The engine speed is a flight coordinate; the tanks and the tyres' deflections are held (`linear::differences`).
+    let mut stores = state.body.stores.map(Dual::constant);
+    stores[c172::ENGINE] = x[13];
     let out = grad::rates(veh, env, tick, dt, &lifted, &stores, &Command { inputs: u, discrete: state.discrete }, None);
     let a = (0..linear::N * linear::N).map(|k| out[k / linear::N].d[k % linear::N]).collect();
     let b = (0..linear::N * linear::M).map(|k| out[k / linear::M].d[linear::N + k % linear::M]).collect();
@@ -756,7 +1615,7 @@ fn the_exact_linearisation_agrees_with_the_differenced_one() {
     let conditions: Vec<(&str, f64, Condition)> = vec![
         ("level, 97 kt, 2,000 ft", 600.0, Condition::level(50.0)),
         ("level, 117 kt, 5,000 ft", 1524.0, Condition::level(60.0)),
-        ("level, 58 kt, 2,000 ft (slow flight)", 600.0, Condition::level(30.0)),
+        ("level, 56 kt, 2,000 ft (slow flight)", 600.0, Condition::level(29.0)),
         ("climb, full throttle, 76 kt", 600.0, Condition::climb(39.0, 1.0)),
         ("glide, throttle closed, 64 kt", 600.0, Condition::glide(33.0)),
         (
@@ -843,8 +1702,8 @@ fn bench(scenario: &[&str]) -> u64 {
 
 #[test]
 fn the_f64_step_is_the_recorded_one() {
-    assert_eq!(format!("{:016x}", bench(&[])), "fd8881a3b12b042f");
-    assert_eq!(format!("{:016x}", bench(&WIND)), "6bf39f3266a69393");
+    assert_eq!(format!("{:016x}", bench(&[])), "a7cf2fe88887c4f4");
+    assert_eq!(format!("{:016x}", bench(&WIND)), "7d7e5f53250085c2");
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------
@@ -877,9 +1736,10 @@ fn what_a_derivative_costs() {
         std::hint::black_box(grad::step_jacobian(veh, env, std::hint::black_box(&state), &u, lever, &p, dt).unwrap());
     });
     println!(
-        "COST | one step: {plain:.0} us in f64 | {one:.0} us with one directional derivative (jvp), {:.1}x | {full:.0} us with the whole 16 x 34 Jacobian in one pass, {:.1}x (68 steps by central differences: {:.0} us)",
+        "COST | one step: {plain:.0} us in f64 | {one:.0} us with one directional derivative (jvp), {:.1}x | {full:.0} us with the whole {NX} x {N} Jacobian in one pass, {:.1}x ({} steps by central differences: {:.0} us)",
         one / plain,
         full / plain,
-        68.0 * plain
+        2 * N,
+        (2 * N) as f64 * plain
     );
 }
