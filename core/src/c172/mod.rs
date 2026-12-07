@@ -421,8 +421,8 @@ impl C172 {
         for strip in &self.strips {
             let flap = match strip.flap {
                 None => FlapIncrement::NONE,
-                Some(Side::Left) => increments[0],
-                Some(Side::Right) => increments[1],
+                Some((Side::Left, share)) => increments[0].over(share),
+                Some((Side::Right, share)) => increments[1].over(share),
             };
             let here = local(strip);
             let is_wing = matches!(strip.plane, Plane::Wing { .. });

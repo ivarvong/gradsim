@@ -98,7 +98,11 @@ URL parameters (the whole contract is `docs/deeplinks.md`): `?vehicle=sr71[&star
   6 December 2026 (`ground-pitch`, core 9364d370 after 002c482f) the gear's force moved to where the wheel stands
   and the C172's wheels to stations 58.2 and -6.8 in: smoke `8dce0e22ae1ec445` to `8677dd9d37bdcc7a`, Cessna
   circuit `ff720f10d47decf1` to `41e3507d9dffded6`, SR-71 take-off `e6052c9b828aa815` to `d550661ce3648150` (it
-  shares the gear leg's contact); SR-71 cruise and unstart `ff2f3169d137f88e` and the orbit prints did not move. No
+  shares the gear leg's contact); SR-71 cruise and unstart `ff2f3169d137f88e` and the orbit prints did not move.
+  The same day (`ground-pitch-2`, core d427253a after 9364d370) the C172's flap went to its real span (wing station
+  23.62 in to 46.1 % of the semi-span) and the grass rolling resistance was refitted (0.052): Cessna circuit
+  `41e3507d9dffded6` to `72676dcebd48d69f`; smoke `8677dd9d37bdcc7a`, SR-71 take-off `d550661ce3648150`, SR-71
+  cruise and the orbit prints did not move (none of them lowers a flap). No
   golden values are stored: each log seals its own fingerprint and the replay must reproduce it on the other
   target; these are recorded for reference.
 - The C172 engine's power is derived (TCDS rating, NACA Reports 108 and 189, FAA-H-8083-32B), not fitted to a

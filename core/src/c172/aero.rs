@@ -271,8 +271,8 @@ pub struct Strip<T = f64> {
     pub hinge: Hinge<T>,
     pub wash: Wash,
     pub plane: Plane,
-    /// The wing flap on this strip, by side, if any.
-    pub flap: Option<Side>,
+    /// The wing flap on this strip, if any: its side and the fraction of the strip's span it covers.
+    pub flap: Option<(Side, f64)>,
     /// A fixed change of angle of attack from rigging (a ground-adjustable trim tab), rad.
     pub rig: T,
 }

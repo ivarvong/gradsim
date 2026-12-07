@@ -1856,7 +1856,7 @@ fuel gauges, EGT, oil, volts and amps, limits, strikes and the touchdown; STALL 
 | Stalled blade's lost leading-edge suction 0.6 | static 2,336 rpm (TCDS 3A12: 2300-2420). TR 640's stalled power alone would put it near 1.0; at 0.6 the model is 9 % under TR 640's power in the stalled range |
 | Fuselage drag area 0.37 | the handbook's cruise at 66 % power, 8,000 ft: 112 KTAS (model 112.1, at 2,486 rpm against the handbook's 2,500) |
 | Dry braking friction 0.46 | the landing roll (555 ft against 520) |
-| Grass rolling resistance 0.056 | PHAK +15 % ground roll on dry grass |
+| Grass rolling resistance 0.052 (0.056 until the flap's span was corrected, 6 December 2026) | PHAK +15 % ground roll on dry grass |
 
 ### From memory, unverified
 
@@ -1864,6 +1864,8 @@ The 172P handbook figures in the table marked "(recalled)"; the propeller's pitc
 the c.g. envelope, weights and stations are now from TCDS 3A12); the flap motor's rate; the nosewheel's 10 deg steering;
 the stall-warning reed's place on the left wing; the battery (24 V, 12.75 A h); the 0.7 share of a control deflection
 in the separation angle (DATCOM plain-flap ratio); the propeller's ground clearance (11 in); gyro run-down time.
+The flap's span (wing station 23.62 in to 46.1 % of the semi-span, 21.2 ft^2) is from tabulated summaries of the 172's
+dimensions, not from the maintenance manual; the main wheels' station (58.2 in) is from owners' weighing records.
 
 ### Not modelled
 
@@ -1913,8 +1915,15 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
    NACA Report 1048) and a roll-damping residual for the stall notch (the quasi-steady strips snap; NASA CR-3097
    is the rotary-balance data this residual stands in for, and it was not digitized). The rate row stays a miss.
 4. **Stall characteristics, what is left.** The nose now drops, flaps up and flaps 30, and the height lost in the
-   textbook recovery is inside the recalled "up to 230 ft". Still wrong: the warning horn about 12 kt early with
-   flaps 30 (the reed's strip is flapped and the warning is a fixed fraction of its stall angle); a skidded stall
+   textbook recovery is inside the recalled "up to 230 ft". The warning horn's margin with flaps 30 is now 8.7 kt (it was 12 kt early
+   while the flap covered the reed's strip; the flap ends at 46 % of the semi-span since 6 December 2026). With the
+   flap at its real span the flapped stall is now too fast, not too slow: 47.6 KCAS flown at flaps 30 against 46
+   (it was 44.1), a static C_L max of 1.72 against the handbook's implied 1.93 (it was 2.01), and 51.1 KCAS at flaps
+   10 against 48. Four rows went from pass to miss with it (the two static flap speeds and the two flaps-30
+   indicated speeds, where the calibration table turns 1.6 kt into 8). The section increments are NACA Report 664's
+   for an aspect-ratio-6 wing and the 10 deg one is interpolated; carrying the flap's lift across the cabin (a gap
+   narrower than the chord) would give 46.9 KCAS flown and was not done, the flap being where the aircraft has it.
+   Still wrong: a skidded stall
    does not drop the wing past 15 deg; a power-on stall with the ball centred and the stick held rolls about 63
    deg (P-factor and the slipstream on a wing at the stall).
 5. **The glide and the stopped propeller: resolved.** Engine out at 65 KIAS the glide is 9.6:1 (the recalled 9:1,
@@ -1940,6 +1949,18 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
    disc; carrying the tube down with the wing's downwash (a trial) moved the strike attitude by under 1 deg. The
    page's touch stick reaches full elevator with a 70 pt drag, so an ordinary-looking pull is a large input. Strikes
    are now events with a time (`strike_time`, `strike_parts`) and the page shows one for 10 s.
+   On the ground roll the same slipstream is too strong, and the aircraft is unstable in pitch on its main wheels
+   with the stick fixed (the weight's arm ahead of the wheels shrinks as the nose rises, about 12 kN m per radian,
+   and nothing in the model takes the elevator's authority away as the tail nears the runway). Measured on 6
+   December 2026 (`tests/ground.rs` holds the first three): held on the brakes at full throttle with the stick full
+   aft the nose wheel stays down (1.9 kN on it: the weight's 3.6 kN m and the thrust line's 2.7 kN m against the
+   slipstream's 3.0 kN m on the tail); at idle with flaps 30 full aft stick cannot raise it at 20 KIAS and does at 40
+   (it first comes up near 27-30 KIAS, which agrees with holding the nose wheel off to 30-35 KIAS on a roll-out),
+   but once up the nose goes on to the tail skid and stays there down to 18 KIAS, where a real 172 settles back as
+   it slows; and a full-throttle take-off with the stick held full aft lifts the nose wheel at about 4 kt and drags
+   the tail from 7 kt (no published figure; a real 172 will not raise its nose wheel much below 25-30 KIAS at full
+   power). Not fixed: the tailplane's loss of lift near the ground and at large negative angles in the slipstream
+   has no data here.
 9. **Calibrations that stand in for predictions**: the propeller's section lift ceiling and its one degree of pitch
    bias (the blade's chord and twist are now Ho's measurements of the 1C160/DTM7557, not a chord scaled to the
    static rpm), the wing section's cl_max (to the recalled stall speed), the stall-warning ratio, the rigging, the
@@ -1976,7 +1997,7 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Fuel flow at 100 % power, best-power mixture | 13.70 gal/h | 13.73 gal/h | 0.2 gal/h | CALIBRATION | Lycoming 60297-30 fig. 3-10 |
 | Minimum fuel flow at 75 % power, 2500 rpm | 8.80 gal/h | 8.54 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10 |
 | Minimum fuel flow at 60 % power, 2500 rpm | 7.00 gal/h | 7.24 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10 |
-| Lift increase on lowering 10 deg of flap (the balloon), CL | 0.25 | 0.35 | 0.25 | PASS | AFH ch. 9: initial flap balloons (sign; magnitude not published) |
+| Lift increase on lowering 10 deg of flap (the balloon), CL | 0.25 | 0.19 | 0.25 | PASS | AFH ch. 9: initial flap balloons (sign; magnitude not published) |
 | Pitch attitude rises when 30 deg of flap runs out, controls held | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (balloon, pitch up) |
 | The aircraft climbs (balloons) as the flaps run out | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 |
 | Induced drag reduction, wing at h = b x 1 | 1.40 % | 0.00 % | 1.5 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect) |
@@ -1984,7 +2005,7 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Induced drag reduction, wing at h = b x 0.1 | 47.60 % | 48.49 % | 2 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect) |
 | Airframe induced-drag reduction at CL 0.8, wing at b x 0.25 | 23.50 % | 23.14 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included |
 | Airframe induced-drag reduction at CL 0.8, wing at b x 0.1 | 47.60 % | 47.91 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included |
-| Landing ground roll, flaps 30, maximum braking, S.L. 15 C | 520.00 ft | 547.13 ft | 15 % | PASS | POH fig. 5-10 (recalled) |
+| Landing ground roll, flaps 30, maximum braking, S.L. 15 C | 520.00 ft | 570.75 ft | 15 % | PASS | POH fig. 5-10 (recalled) |
 | Wet runway lengthens the landing roll (ratio above 1.2) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (wet runways, reduced braking) |
 | Landing, calm: the flight continues (no crash) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
 | Landing, calm: no strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
@@ -2016,19 +2037,19 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Vacuum failed 5 min ago: the attitude indicator's bank is off by more than 5 deg | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros) |
 | Alternator failed: the ammeter shows a discharge | 1.00 | 1.00 | 0 | PASS | POH sec. 3 (recalled: low-voltage light, ammeter discharge) |
 | Left flap jammed, 30 selected: the left stays up, the aircraft rolls left | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (asymmetric flaps) |
-| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 835.64 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1571.01 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1376.42 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2562.56 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Hot and high over sea level, ground roll ratio | 1.82 | 1.65 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 821.78 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1517.82 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1334.12 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2437.99 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Hot and high over sea level, ground roll ratio | 1.82 | 1.62 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
 | Dry grass over paved, ground roll ratio | 1.15 | 1.15 | 0.02 | CALIBRATION | PHAK fig. 11-24 note 3: +15 % |
 | 9 kt headwind over calm, ground roll ratio | 0.90 | 0.81 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt |
 | Stall, flaps 0, 2400 lb, static CLmax 1.55: KCAS | 51.00 kt | 51.25 kt | 2.5 kt | CALIBRATION | POH fig. 5-3 (recalled) |
 | Stall, flaps 0: indicated, through the airspeed calibration | 44.00 kt | 45.59 kt | 3 kt | CALIBRATION | POH fig. 5-3, 5-1 (recalled) |
-| Stall, flaps 10, 2400 lb, static CLmax 1.66: KCAS | 48.00 kt | 49.44 kt | 2.5 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall, flaps 10: indicated, through the airspeed calibration | 35.00 kt | 41.71 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled) |
-| Stall, flaps 30, 2400 lb, static CLmax 2.03: KCAS | 46.00 kt | 44.74 kt | 2.5 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall, flaps 30: indicated, through the airspeed calibration | 33.00 kt | 32.31 kt | 3 kt | PASS | POH fig. 5-3, 5-1 (recalled) |
+| Stall, flaps 10, 2400 lb, static CLmax 1.56: KCAS | 48.00 kt | 51.08 kt | 2.5 kt | **MISS** | POH fig. 5-3 (recalled) |
+| Stall, flaps 10: indicated, through the airspeed calibration | 35.00 kt | 43.46 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled) |
+| Stall, flaps 30, 2400 lb, static CLmax 1.72: KCAS | 46.00 kt | 48.70 kt | 2.5 kt | **MISS** | POH fig. 5-3 (recalled) |
+| Stall, flaps 30: indicated, through the airspeed calibration | 33.00 kt | 42.43 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled) |
 | Track minus air-relative course, 20 kt direct crosswind | 9.97 deg | 9.82 deg | 0.5 deg | PASS | wind triangle (asin Vw / TAS) |
 | Altimeter reading at 5,000 ft true, ISA+20, set to QNH | 4629.63 ft | 4669.39 ft | 1 % | PASS | 4 % per 10 C rule (ICAO cold-temperature correction, used warm) |
 | Rate of climb at Vy, 500 ft standard, 2,400 lb | 677.50 ft/min | 654.10 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
@@ -2075,11 +2096,11 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Stall warning margin, flaps up | 7.50 kt | 8.10 kt | 2.5 kt | CALIBRATION | POH sec. 7: 5 to 10 kt (recalled) |
 | The nose drops at the break, flaps up | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics) |
 | Height lost in the textbook recovery, flaps up | 230.00 ft | 282.08 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
-| Stall flaps 30, power off, forward c.g.: KCAS | 46.00 kt | 44.05 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall flaps 30: KIAS | 33.00 kt | 31.60 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall warning margin, flaps 30 | 7.50 kt | 12.22 kt | 2.5 kt | **MISS** | POH sec. 7: 5 to 10 kt (recalled) |
+| Stall flaps 30, power off, forward c.g.: KCAS | 46.00 kt | 47.56 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
+| Stall flaps 30: KIAS | 33.00 kt | 40.80 kt | 4 kt | **MISS** | POH fig. 5-3 (recalled) |
+| Stall warning margin, flaps 30 | 7.50 kt | 8.71 kt | 2.5 kt | PASS | POH sec. 7: 5 to 10 kt (recalled) |
 | The nose drops at the break, flaps 30 | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics) |
-| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 178.98 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
+| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 199.58 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
 | Coordinated stall: wing drop small | 0.00 deg | 3.08 deg | 10 deg | PASS | AFH ch. 5 |
 | Uncoordinated (right rudder) stall: the right wing drops past 15 deg | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (cross-control stall) |
 | Power-on stall speed below power-off | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (power-on stalls) |

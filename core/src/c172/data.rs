@@ -142,6 +142,13 @@ pub struct FlapIncrement {
 
 impl FlapIncrement {
     pub const NONE: FlapIncrement = FlapIncrement { alpha0: 0.0, cl_max: 0.0, cd0: 0.0, cm: 0.0 };
+
+    /// The increments of a strip whose flap covers `share` of its span: the strip is one section, so it takes the
+    /// span-weighted mean of the flapped and the plain section (lift, drag and moment are linear in each; taking
+    /// the maximum lift the same way is an APPROXIMATION).
+    pub fn over(self, share: f64) -> FlapIncrement {
+        FlapIncrement { alpha0: self.alpha0 * share, cl_max: self.cl_max * share, cd0: self.cd0 * share, cm: self.cm * share }
+    }
 }
 
 impl Flaps {
