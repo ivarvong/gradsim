@@ -5,7 +5,7 @@
 // Placement and photometry are illustrative (no public inventory of luminaires exists): see gfx/streetlights.js.
 import { program, gl3 } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
-import { SPRITE_VS_GLSL, SPRITE_FS_GLSL, sprite } from "../gfx/glare.js";
+import { SPRITE_VS_GLSL, SPRITE_FS_GLSL, sprite, pointExposure } from "../gfx/glare.js";
 import { relativeIntensity } from "../gfx/streetlights.js";
 import { LAMPS, LUMINAIRES, LUMINAIRE_ORDER, LUMINAIRE_GLSL, streetLuminaires } from "../gfx/streetlights.js";
 import { meshWindow, meshHeight, nightLights, cityLights, parseVectors } from "../surroundings.js";
@@ -160,7 +160,7 @@ export function nightLayer({ gl, frame, tile, detail, surroundings, roads, later
       const dx = f.eye[0] - x, dy = f.eye[1] - y, dz = f.eye[2] - z, d = Math.max(Math.hypot(dx, dy, dz), 1);
       const kind = LUMINAIRE_ORDER[p.data[o + 8]], gamma = Math.acos(Math.max(-1, Math.min(1, -dy / d))) * 180 / Math.PI;
       const E = p.data[o + 7] * relativeIntensity(gamma, kind) / (d * d) * on;
-      if (E * f.exposure > 1e-9) { const s = sprite(E * f.exposure, pixDeg, sigma); sprites++; spriteFragments += (2 * Math.max(s.radius, 3 * sigma)) ** 2; }
+      if (E * f.exposure > 1e-9) { const s = sprite(E * pointExposure(E, f.exposure), pixDeg, sigma); sprites++; spriteFragments += (2 * Math.max(s.radius, 3 * sigma)) ** 2; }
       if (LUMINAIRES[kind].pool) {
         const R = 3.5 * LUMINAIRES[kind].height / (d * f.pixel);
         if (R > 1.5) { poolsDrawn++; poolFragments += 4 * R * R; }

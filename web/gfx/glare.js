@@ -9,6 +9,8 @@
 //   [ST61]   S. S. Stevens (1961), "To honor Fechner and repeal his law", Science 133: brightness grows as a power of
 //            luminous intensity, exponent 0.5 for a point source seen by the dark-adapted eye.
 //   [W3C]    CSS Values and Units Level 4, 5.2: the reference pixel, 0.0213 degrees at arm's length.
+//   [RP13]   M. Rolfs (2009), "Microsaccades: small steps on a long way", Vision Research 49, and the fixation
+//            literature it reviews: with the eye held on a point its image drifts and jumps over 5 to 10 minutes of arc.
 // Values not from these are CHOSEN and say why.
 //
 // The sprite. A light of illuminance E (lux) at the eye, at exposure k (display units per cd/m2), has b = E k display
@@ -43,6 +45,46 @@
 // 1 - shown / full of the light that the clipped core cannot deliver to the viewer's eye, and with it the glare that
 // eye will not make for itself. A dim light is a point; a bright one keeps its glow, as before.
 
+import { KEY, displayKey } from "./tone.js";
+
+/**
+ * Whose exposure. The frame's exposure is the eye's adaptation to the scene: by day a few thousand cd/m2, on a
+ * moonless night the dark limit, where display white is a fifth of a cd/m2. A light is not seen at that adaptation.
+ * The patch of retina its image falls on is lit by the light itself and adapts to it, which is why a lamp at night
+ * is a brilliant point with a soft glow and not a white disc, and why four PAPI units a quarter of a degree apart
+ * are four lights at night as by day. (Exposed for the dark, a 1,500 cd unit a mile off is 13,000 times display
+ * white over a pixel; before 6 December 2026 it was drawn so, clipped, and every light on short final at night was
+ * a disc ten pixels across.) So a point light is exposed for the luminance its own retinal patch adapts to: the
+ * frame's adapted luminance plus the light's illuminance E spread by the eye's point-spread function [CIE135] and
+ * averaged over the patch the image wanders across during fixation, a disc of radius ADAPT_POOL_DEG [RP13]; and the
+ * exposure for that luminance is the frame's own rule (tone.js displayKey: the photopic key over the luminance,
+ * falling through the mesopic range). A dim light changes nothing (a faint star, a town on the horizon, a PAPI four
+ * miles off by day); the brighter the light the less the exposure, and its core tends to a fixed size instead of
+ * growing without limit: E k -> key / POOL as E grows. The halo is the glare of the same light at the same exposure.
+ * What is left out: the veil a bright light throws over dark ground degrees away, where the retina is adapted to
+ * the dark (disability glare); the viewer's own eye makes that for the point the display shows.
+ */
+export const ADAPT_POOL_DEG = 0.1;
+/** The mean of [CIE135]'s PSF over the pool, sr^-1: the luminance (cd/m2) the patch sees per lux of the light. */
+export const adaptPool = () => {
+  const r = ADAPT_POOL_DEG * Math.PI / 180;
+  return psfIntegral((t) => ciePsf(t), ADAPT_POOL_DEG, 4000) / (Math.PI * r * r);
+};
+/** The luminance (cd/m2) an exposure k is adapted to: the inverse of tone.js's rule displayKey(L) / L. */
+export function adaptedLuminance(k) {
+  const hi = KEY.photopic / k, lo = KEY.scotopic / k;
+  if (hi >= KEY.photopicL) return hi;
+  if (lo <= KEY.scotopicL) return lo;
+  // Mesopic: log key is linear in log L, so log k is too.
+  const span = Math.log(KEY.photopicL / KEY.scotopicL), slope = Math.log(KEY.photopic / KEY.scotopic) / span - 1;
+  return KEY.scotopicL * Math.exp(Math.log(k * KEY.scotopicL / KEY.scotopic) / slope);
+}
+/** The exposure a point light of illuminance E (lux) is seen at, in a frame exposed at k (display units per cd/m2). */
+export function pointExposure(E, k, pool = POOL) {
+  const L = adaptedLuminance(k) + pool * Math.max(E, 0);
+  return Math.min(k, displayKey(L) / L);
+}
+
 /** Age (years) and pigmentation of the observer for [CIE135], CHOSEN: a 40-year-old pilot with brown eyes. */
 export const OBSERVER = { age: 40, pigment: 0.5 };
 /** Largest core value (display units) and halo value one pixel out, CHOSEN so a coloured core keeps its hue under the tone curve (tone.js) and the halo never clips. */
@@ -63,8 +105,14 @@ export const corePeakFor = (c) => CORE_PEAK + (CORE_PEAK_SATURATED - CORE_PEAK) 
  * orange only when it is dim enough to see its colour); a signal never does, because its colour is its meaning.
  */
 export const signalColour = ([r, g, b]) => { const hi = Math.max(r, g, b), lo = Math.min(r, g, b), t = Math.min(1, Math.max(0, ((hi > 0 ? 1 - lo / hi : 0) - 0.6) / 0.3)); return t * t * (3 - 2 * t); };
-/** How many times its limit a white's channels may reach before they clip (to white), CHOSEN. */
-export const WHITE_OVERDRIVE = 8;
+/**
+ * How many times its limit a white's core is driven before it clips: 1, the widened core's light conserved. (It was
+ * 8 until 6 December 2026, to clip a bright white's three channels to white: that drew up to eight times the light
+ * the core has, at the widened width, and its plateau, 2 sigma in radius, joined the two white PAPI units at 1 NM
+ * at night into a bar. At CORE_PEAK every channel of a tungsten white is already past display white, and the tone
+ * curve's shoulder takes it to a warm white.)
+ */
+export const WHITE_OVERDRIVE = 1;
 /**
  * How large a point can look. A display cannot show more than its white, so a light whose core would exceed it is
  * not clipped (that throws its light away: a 15,000 cd PAPI unit a mile off by day is six times display white over a
@@ -117,6 +165,8 @@ export function psfIntegral(f, maxDeg = 180, n = 20000) {
   return sum;
 }
 
+export const POOL = adaptPool();
+
 /**
  * What the sprite draws for a light, as the GLSL does (for tests and the README's counts). `b`: E k (display x sr);
  * `pixelDeg`: degrees per scene pixel; `coreSigma`: px. Returns { corePeak (display, before the colour scale),
@@ -128,10 +178,10 @@ export function sprite(b, pixelDeg, coreSigma, limit = CORE_PEAK, sceneDeg = pix
   const sigmaMax = Math.max(coreSigma, EYE_CORE_DEG / sceneDeg);
   const grow = Math.min(Math.max(corePeak / limit, 1), (sigmaMax / coreSigma) ** 2), sigma = coreSigma * Math.sqrt(grow);
   const shown = Math.min(corePeak / grow, limit), rest = corePeak > 0 ? b * (1 - shown * grow / corePeak) : 0;
-  const h0 = rest * haloPsf(pixelDeg);
+  const h0 = rest * haloPsf(sceneDeg);                // the halo is in the scene's angles, as the shader has it
   const s = h0 > HALO_PEAK ? Math.pow(h0 / HALO_PEAK, 1 / 6) : 1;
-  const amp = Math.min(h0, HALO_PEAK) / haloPsf(pixelDeg / s);
-  const haloAt = (px) => amp * haloPsf(Math.max(px, 0.5) * pixelDeg / s);
+  const amp = Math.min(h0, HALO_PEAK) / haloPsf(sceneDeg / s);
+  const haloAt = (px) => amp * haloPsf(Math.max(px, 0.5) * sceneDeg / s);
   let radius = 2;
   while (radius < SPRITE_MAX && haloAt(radius) > SPRITE_FLOOR) radius *= 1.5;
   return { corePeak, shown, sigma, rest, s, amp, haloAt, cover: corePeak / (corePeak + 1), radius: Math.max(Math.min(radius, SPRITE_MAX), 3 * sigma) };
@@ -162,6 +212,16 @@ float haloPsf(float theta) {
 export const SPRITE_VS_GLSL = `
 ${PSF_GLSL}
 out vec4 v_core; out vec4 v_halo; out vec3 v_spr;
+// The exposure a point light is seen at (pointExposure above): the frame's rule at the luminance the light's own
+// retinal patch adapts to.
+float pointExposure(float E, float k) {
+  float hi = ${f(KEY.photopic)} / k, lo = ${f(KEY.scotopic)} / k;
+  float Lf = hi >= ${f(KEY.photopicL)} ? hi : lo <= ${f(KEY.scotopicL)} ? lo
+    : ${f(KEY.scotopicL)} * exp(log(k * ${f(KEY.scotopicL / KEY.scotopic)}) / ${f(Math.log(KEY.photopic / KEY.scotopic) / Math.log(KEY.photopicL / KEY.scotopicL) - 1)});
+  float L = Lf + ${f(POOL)} * max(E, 0.0);
+  float t = clamp(log(L / ${f(KEY.scotopicL)}) / ${f(Math.log(KEY.photopicL / KEY.scotopicL))}, 0.0, 1.0);
+  return min(k, ${f(KEY.scotopic)} * pow(${f(KEY.photopic / KEY.scotopic)}, t) / L);
+}
 float pointSprite(float E, vec3 colour) {
   // The core is laid out over the pixel's angle at the viewer's eye, or the scene's own where the view magnifies
   // (spritePixelDeg); the halo keeps the scene's angle.
@@ -169,7 +229,7 @@ float pointSprite(float E, vec3 colour) {
   // The core's width: CORE_SIGMA of a CSS pixel ([W3C]: a fixed angle at the viewing distance), so the point is the
   // same size on a phone at 3x as on a desktop at 1x, and never under 0.6 of a scene pixel (antialiasing).
   float sigma0 = max(0.6, 0.42 * misc.z);
-  float b = E * exposure();
+  float b = E * pointExposure(E, exposure());
   // All of the light in the core, up to what the display shows; the halo is the glare of the rest (see the top).
   float corePeak = b / (6.2831853 * sigma0 * sigma0 * pixRad * pixRad);
   float cmax = max(colour.r, max(colour.g, colour.b));
