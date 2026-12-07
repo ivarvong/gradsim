@@ -35,7 +35,7 @@ test("device report: every line fits a phone held upright, and the facts that ex
 });
 
 test("status: warnings are annunciations with a time, they clear, and come back when the condition does", () => {
-  const a = annunciator(1000), w = [{ key: "strike:tail", text: "STRIKE TAIL", level: "warning" }];
+  const a = annunciator(1000), w = [{ key: "strike:tail", text: "TAIL STRIKE", level: "warning" }];
   assert.equal(a.update(0, w)[0].age, 0);
   assert.equal(a.update(999, w).length, 1);
   assert.equal(a.update(1000, w).length, 0, "it clears while the condition lasts");
@@ -45,7 +45,7 @@ test("status: warnings are annunciations with a time, they clear, and come back 
   const y = { rpm: 2314, manifold: 27.66, fuelGal: [20.9, 20.86], egtF: 1172, oilF: 135.2, oilPsi: 73.4, volts: 28.04, amps: 2.2, running: true, lowVoltage: true, limits: [], strikes: ["tail"], failed: [], flapSplit: 0 };
   assert.deepEqual(engineRows(y).map(([k]) => k), ["MP", "FUEL", "EGT", "OIL", "BUS"], "no RPM: the tachometer shows it");
   assert.deepEqual(engineRows(y)[1], ["FUEL", "20.9 20.9"]);
-  assert.deepEqual(systemAlerts(y, false).map((x) => x.text), ["LOW VOLTS", "STRIKE TAIL"]);
+  assert.deepEqual(systemAlerts(y, false).map((x) => x.text), ["LOW VOLTS", "TAIL STRIKE"]);
   const st = statusText({ agl: 1222.4, onGround: false, time: "14:05Z", paused: false, ap: { on: true, headingDeg: 154.2, pitchDeg: 6 } });
   assert.equal(st.text, "1222 ft AGL  14:05Z"); assert.deepEqual(st.flags, ["AP HDG 154 P+6"]);
 });

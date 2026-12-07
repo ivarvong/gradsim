@@ -72,6 +72,44 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
   return y;
 }
 
+// ---- A finger on the glass ------------------------------------------------------------------------------------------
+//
+// The on-screen stick (and a mouse drag) is a position control: the finger's offset from where it went down is the
+// stick. It needs the same three things the keys got, for the same reasons. Raw, a thumb's full travel was the full
+// elevator at any speed (on a phone at 110 kt: 4 g in a third of a second), the control stepped to wherever the
+// finger was in one frame, and lifting the finger let the stick go to zero in that same frame.
+//   - Its throw falls with dynamic pressure exactly as the keys' does (the same `law`: YOKES), so the whole of the
+//     stick circle is useful at every speed, and a millimetre of thumb is a small input at cruise as on final.
+//   - It follows the finger on a short time constant (`follow`): a hand moves a real stick against force, not
+//     instantly; a tap or a jerk of the thumb is rounded off, and a slow frame cannot turn a drag into a step.
+//   - Lifted, it returns to the trimmed position on the yoke's own centring time constant. Trim is its own control.
+
+/** `follow`: the time constant (s) with which the stick follows the finger, CHOSEN: 0.06 s, under a tenth of the
+ *  Cessna's short-period period, so it is not felt as lag, and four ticks of a 60 Hz frame. */
+export const HAND = { follow: 0.06 };
+
+/** A hand off the stick. */
+export const createHand = () => ({ pitch: 0, roll: 0 });
+
+/**
+ * One step of the finger's stick. `finger`: { pitch, roll } in -1..1 (fly.js travelToYoke: the shaped travel), or
+ * null when no finger is down. `q`, `qRef` and `law` as stepYoke's. Returns the same object, moved.
+ */
+export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE) {
+  for (const axis of ["pitch", "roll"]) {
+    const p = law[axis];
+    if (!finger) {
+      h[axis] *= Math.exp(-dt / p.centre);
+      if (Math.abs(h[axis]) < 1e-4) h[axis] = 0;
+      continue;
+    }
+    const a = Math.max(p.floor, (p.throw ?? 1) * authority(q, qRef, 0));
+    const want = clamp(finger[axis] ?? 0, -1, 1) * a;
+    h[axis] += (want - h[axis]) * (1 - Math.exp(-dt / HAND.follow));
+  }
+  return h;
+}
+
 // ---- Auto-rudder ---------------------------------------------------------------------------------------------------
 //
 // On the ground the aircraft is right to swing: at full power a 172's slipstream, P-factor and torque want about half
