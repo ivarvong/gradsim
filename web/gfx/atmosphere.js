@@ -22,7 +22,8 @@ export const SOLAR_ILLUMINANCE = 133800;                    // lux at 1 AU [DKG]
 export const DEFAULT_VISIBILITY = 60;
 
 /**
- * The atmosphere's optical constants for a given surface visibility. Rayleigh and ozone are [H20]'s. The aerosol
+ * The atmosphere's optical constants for a given surface visibility. Rayleigh and the ozone layer's shape are
+ * [H20]'s; ozone's coefficients are OZONE below. The aerosol
  * extinction at sea level is what makes the visibility [KOS] after Rayleigh's share at 550 nm; it is split into
  * scattering and absorption by a single-scattering albedo of 0.9 [OPAC], and falls off with [H20]'s 1.2 km scale
  * height. The ground albedo of 0.12 is CHOSEN inside [OKE]'s range for dormant grass and leafless woods.
@@ -41,6 +42,27 @@ export const AEROSOL_G = 0.7;
  * long path's Rayleigh extinction took the blue out and nothing put it back.
  */
 export const ANGSTROM = 1.3;
+/**
+ * Ozone's absorption (the Chappuis band) per km at the layer's peak, 300 Dobson units in the 15 km triangle below,
+ * as the mean over each display primary's band. The band peaks at 600 nm, in the middle of what the display's red
+ * shows; [H20]'s coefficients (0.650, 1.881, 0.085 e-3) are the single 10 nm bins at 680, 550 and 440 nm of the same
+ * table, and 680 nm sees a quarter of the peak. That is harmless by day (a vertical optical depth of 0.01 against
+ * 0.03) and wrong at twilight, when the sky's light has crossed some hundreds of kilometres of the layer: red came
+ * through, green did not, and the zenith with the Sun 4 degrees down was purple (CIE x, y 0.286, 0.237) where the
+ * real one is blue, and blue because of this band (E. O. Hulburt 1953, "Explanation of the brightness and color of
+ * the sky, particularly the twilight sky", J. Opt. Soc. Am. 43). With the means it is 0.254, 0.245.
+ *
+ * The averaging: cross-sections [O3] in 10 nm bins from 380 to 750 nm, each weighted by the extraterrestrial solar
+ * irradiance in the bin (the same table's, ASTM G173) times the primary's colour-matching function where that is
+ * positive (CIE 1931 2-degree x, y, z to linear sRGB; red's lobes are 380-440 and 550-750 nm, green's 470-610,
+ * blue's 380-520): 2.107, 1.554 and 0.158 e-3 per km. A weak-absorption mean: along the longest twilight paths the
+ * band's wings carry more of the light than this gives them. Rayleigh and the aerosols vary smoothly across a
+ * primary and keep WAVELENGTHS.
+ *   [O3] Serdyuchenko, Gorshelev et al. (2014), "High spectral resolution ozone absorption cross-sections", Atmos.
+ *        Meas. Tech. 7 (IUP Bremen, 233 K), as binned in E. Bruneton's reference implementation of [B17]
+ *        (atmosphere/demo/demo.cc kOzoneCrossSection), the table [H20]'s three values come from.
+ */
+export const OZONE = [2.107e-3, 1.554e-3, 0.158e-3];
 /** Wavelengths (nm) the three channels stand for, as [H20]'s Rayleigh coefficients do. */
 export const WAVELENGTHS = [680, 550, 440];
 export function atmosphere(visibilityKm = DEFAULT_VISIBILITY) {
@@ -50,7 +72,7 @@ export function atmosphere(visibilityKm = DEFAULT_VISIBILITY) {
   return {
     visibility: visibilityKm, rayleigh, rayleighH: 8,
     mieScat: spectral.map((s) => 0.9 * mieExt * s), mieAbs: spectral.map((s) => 0.1 * mieExt * s), mieH: 1.2, g: AEROSOL_G,
-    ozone: [0.650e-3, 1.881e-3, 0.085e-3], ozoneCentre: 25, ozoneHalf: 15, albedo: 0.12,
+    ozone: OZONE, ozoneCentre: 25, ozoneHalf: 15, albedo: 0.12,
   };
 }
 
