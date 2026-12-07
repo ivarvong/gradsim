@@ -125,8 +125,12 @@ export function createKeyPilot(cfg) {
   /** The flight-path angle to ask for on the approach: 3 degrees down, steeper above the path to the aiming point and
    *  shallower below it. */
   function glide(s) {
-    const d = Math.max(30, cfg.aim - s.along), angle = Math.atan2(s.height - cfg.eye, d);
-    return clamp(-3 * DEG - 1.5 * (angle - 3 * DEG), -6.5 * DEG, 0.5 * DEG);
+    const d = Math.max(30, cfg.aim - s.along), angle = Math.atan2(s.height - cfg.eye - (cfg.aimHeight ?? 0), d);
+    st.angle = angle;
+    // Proportional alone settles low (measured: 2.5 degrees, four reds); what is left is worked off slowly, as a
+    // pilot who sees three reds holds a little less descent until the fourth light turns.
+    if (d > 300) st.glideI = clamp((st.glideI ?? 0) + 0.05 * (angle - 3 * DEG) * s.dt, -2 * DEG, 2 * DEG);
+    return clamp(-3 * DEG - 5 * (angle - 3 * DEG) - (st.glideI ?? 0), -6.5 * DEG, 0.5 * DEG);
   }
 
   /** The key that takes the yoke from where it is (`have`) towards `want`: the key on that side, or none when
