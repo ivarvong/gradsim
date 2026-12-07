@@ -24,7 +24,7 @@ import { trimCruise, establishFinal, flySettle, APPROACH } from "./spawn-trim.js
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
-import { createYoke, stepYoke, YOKES, createAssist, stepAssist, groundLine, ballOf, ASSIST } from "./pilot.js";
+import { createYoke, stepYoke, YOKES, createHand, stepHand, createAssist, stepAssist, groundLine, ballOf, ASSIST } from "./pilot.js";
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
@@ -124,7 +124,7 @@ const input = { pitch: 0, roll: 0, rudder: 0, trim: 0, throttle: 0, brake: 0, br
 const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 // The pilot's hands and feet (pilot.js, fly.js): the keyboard's virtual yoke, the auto-rudder, the trim keys and the
 // rocker, the mouse in pointer-lock flying, the parking brake, and what the last frame did (the indicator, sim.controls).
-let yoke = createYoke(), assist = createAssist(), trimKey = createTrimKey();
+let yoke = createYoke(), handYoke = createHand(), assist = createAssist(), trimKey = createTrimKey();
 let trimBtn = 0;                     // the touch rocker held: -1 nose down, 1 nose up
 let parking = false;
 let runways = [];                    // fly.js runwayList: built once per world, for the auto-rudder's centreline
@@ -183,7 +183,7 @@ document.addEventListener("mousemove", (e) => { if (mouse.locked) mouse.pos = lo
 // the head recentres on release, a double tap recentres the orbit too (camera.js look, recentre, looksAround).
 const head = { id: null, x: 0, y: 0, lastTap: 0, held: false };
 const lever = { id: null };
-let brakeHeld = false;
+let brakeHeld = false, brakeTap = false;   // brakeTap: touched since the last tick flown, so a tap between two slow frames still brakes for a tick
 const nudgeTrim = (d) => { input.trim = Math.max(-1, Math.min(1, input.trim + d)); };
 // The Cessna's cockpit controls beyond stick, rudder, throttle and trim (schema 7 controls, by name): the flap lever's
 // detent (0..3 for 0, 10, 20, 30 degrees), mixture (1 full rich .. 0 idle cut-off), carburettor heat, the magneto
@@ -290,6 +290,16 @@ addEventListener("keyup", (e) => {
 // A key let go while the window is elsewhere is never heard: no key stays down across that.
 addEventListener("blur", dropKeys);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") dropKeys(); });
+// The same for fingers: a page that is hidden or loses the window while a finger is down (a call, the app switcher,
+// a notification pulled over it) may never be told the finger lifted. No stick, lever, brake or trim rocker stays
+// held across that; the parking brake is a switch and stays as it was set.
+function dropPointers() {
+  stick.id = null; stick.x = stick.y = 0; lever.id = null; head.id = null; head.held = false;
+  if (brakeHeld || trimBtn) { brakeHeld = brakeTap = false; trimBtn = 0; paintControls(); }
+}
+addEventListener("blur", dropPointers);
+addEventListener("pagehide", dropPointers);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") dropPointers(); });
 
 const leverRect = () => layout.lever;
 const setLever = (y) => { const r = leverRect(); input.throttle = Math.min(1, Math.max(0, 1 - (y - r.y) / r.h)); };
@@ -332,7 +342,7 @@ const press = (id, down, up) => {
   if (up) for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, () => up(b));
 };
 // The brake button: held, it brakes; pressed with the parking brake set, it lets the parking brake off.
-press("brake", () => { if (parking) parking = false; brakeHeld = true; paintControls(); }, () => { brakeHeld = false; paintControls(); });
+press("brake", () => { if (parking) parking = false; brakeHeld = brakeTap = true; paintControls(); }, () => { brakeHeld = false; paintControls(); });
 // The trim rocker: a tap is a step, held it runs the wheel (fly.js TRIM), as the [ and ] keys do.
 press("trimUp", () => { nudgeTrim(trimTap(1)); trimBtn = 1; }, () => { if (trimBtn === 1) trimBtn = 0; });
 press("flapUp", () => flapStep(-1));
@@ -590,9 +600,13 @@ $("logcopy").addEventListener("click", async () => {
 function readInput(dt, onGround) {
   const vehicle = sr71 ? "sr71" : "c172", held = heldValues(keys, vehicle), pad = padNow ?? pollPads();
   const lim = (v) => Math.max(-1, Math.min(1, v)), flying = !paused && core.get("status") === 0;
-  stepYoke(yoke, { pitch: held.pitch, roll: held.roll, rudder: lim(held.rudder + pad.rates.rudder) }, dt, core.get("impact_pressure"), qRefFor(vehicle), YOKES[vehicle]);
+  const q = core.get("impact_pressure"), qRef = qRefFor(vehicle);
+  stepYoke(yoke, { pitch: held.pitch, roll: held.roll, rudder: lim(held.rudder + pad.rates.rudder) }, dt, q, qRef, YOKES[vehicle]);
   Object.assign(pilot.yoke, { pitch: yoke.pitch, roll: yoke.roll, rudder: yoke.rudder });
-  const hand = mouse.locked ? travelToYoke(mouse.pos) : stick.id !== null ? travelToYoke(stick) : { pitch: 0, roll: 0 };
+  // A finger (or a dragging mouse) is the stick through the hand's law (pilot.js stepHand: the keys' authority with
+  // airspeed, a short follow, the yoke's own centring when it lifts). The locked mouse is the yoke itself, as before.
+  stepHand(handYoke, stick.id !== null ? travelToYoke(stick) : null, dt, q, qRef, YOKES[vehicle]);
+  const hand = mouse.locked ? travelToYoke(mouse.pos) : handYoke;
   input.pitch = lim(pad.axes.pitch + hand.pitch + yoke.pitch);
   input.roll = lim(pad.axes.roll + hand.roll + yoke.roll);
   // The pedals. The auto-rudder holds the centreline on the ground and the ball in the air; the SR-71 has its own
@@ -618,7 +632,8 @@ function readInput(dt, onGround) {
   if (wheel) nudgeTrim(wheel);
   // The brakes: B, the brake button or a controller's button for both; comma and full stop or toe-brake axes for one
   // side; the parking brake holds both until it is let off.
-  const both = brakeHeld || pad.held.brakes || parking ? 1 : 0;
+  const both = brakeHeld || brakeTap || pad.held.brakes || parking ? 1 : 0;
+  brakeTap = false;
   input.brakeLeft = Math.max(both, held.brakeLeft, pad.axes.brakeLeft);
   input.brakeRight = Math.max(both, held.brakeRight, pad.axes.brakeRight);
   input.brake = Math.max(input.brakeLeft, input.brakeRight);
@@ -708,7 +723,7 @@ function reset(level = false) {
   const set = approach ?? cruise ?? (airborne ? FINAL : { trim: 0, throttle: 0 });
   Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: set.trim, throttle: set.throttle, brake: 0, brakeLeft: 0, brakeRight: 0 });
   // Hands and feet at rest, the parking brake off, nothing flown yet; the auto-rudder says so when it is on.
-  yoke = createYoke(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
+  yoke = createYoke(); handYoke = createHand(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
   assistSay = assistIsOn() ? ++assistSeq : 0;
   paintControls();
   sr71?.reset(input, airborne);
@@ -823,7 +838,7 @@ function restoreState(saved) {
   // The levers and switches where the held controls had them, so the first step after the pause flies the same inputs.
   Object.assign(input, { pitch: w[0] / scale, roll: w[1] / scale, rudder: 0, trim: w[3] / scale, throttle: w[4] / scale });
   // The keyboard's yoke starts where the stick was held and centres from there, as a hand letting go would.
-  yoke = createYoke(); yoke.pitch = w[0] / scale; yoke.roll = w[1] / scale;
+  yoke = createYoke(); yoke.pitch = w[0] / scale; yoke.roll = w[1] / scale; handYoke = createHand();
   // The last three of the vehicle's numbers are the autopilot (links before that have none: it stays off).
   const own = page.vehicle.length % 6 === 3 ? page.vehicle.slice(0, -3) : page.vehicle, auto = page.vehicle.length % 6 === 3 ? page.vehicle.slice(-3) : null;
   if (sr71) sr71.restore({ gear: w[7], chute: w[8], restart: w[10], sas: w[11] }, own);

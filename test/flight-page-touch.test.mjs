@@ -1,0 +1,131 @@
+// Flying with a finger on a phone held upright (390 x 844, a coarse pointer), through the real page code under node
+// (test/support/page.mjs): the on-screen stick goes through the hand's law (pilot.js stepHand), the auto-rudder is
+// on, the stick centres when the finger lifts, nothing stays held when the page is hidden, and a slow frame flies
+// the same stick as a fast one.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { supported, boot, frames, press, windowEvent, documentEvent, $ } from "./support/page.mjs";
+import { MOUSE } from "../web/fly.js";
+import { HAND, YOKE, createHand, stepHand } from "../web/pilot.js";
+
+const skip = supported ? false : "this node cannot replace a module (module.registerHooks)";
+const sim = supported ? await boot("?mode=flight", { width: 390, height: 844, coarse: true }) : null;
+const get = (name) => sim.core.get(name), controls = () => sim.controls(), G = 9.80665, KT = 0.514444;
+const finger = (id, x, y) => ({ pointerId: id, clientX: x, clientY: y, button: 0, pointerType: "touch" });
+// A place on the glass that is the stick's: the lower middle of the view, left of the lever.
+const AT = [150, 640];
+const down = (id = 1) => $("c").fire("pointerdown", finger(id, ...AT));
+const move = (dx, dy, id = 1) => $("c").fire("pointermove", finger(id, AT[0] + dx, AT[1] + dy));
+const up = (id = 1) => $("c").fire("pointerup", finger(id, ...AT));
+function fresh(where = "final") {
+  sim.start(where, 3000);
+  if (sim.paused()) press("Space");
+  frames(2);
+}
+
+test("the hand's law: a finger's throw falls with airspeed, the stick follows it and centres when it lifts", () => {
+  const run = (h, f, s, q = 0, dt = 1 / 120) => { for (let t = 0; t < s - 1e-9; t += dt) stepHand(h, f, dt, q, 1); return h; };
+  const slow = run(createHand(), { pitch: 1, roll: 1 }, 1);
+  assert.ok(slow.pitch > 0.999 && slow.roll > 0.999, "at and below rotation speed the whole circle is the whole throw");
+  const fast = run(createHand(), { pitch: 1, roll: 1 }, 1, 3);
+  assert.ok(Math.abs(fast.pitch - 1 / 3) < 0.001 && Math.abs(fast.roll - Math.max(YOKE.roll.floor, 1 / 3)) < 0.001, `at three times that pressure: ${fast.pitch}, ${fast.roll}`);
+  const floor = run(createHand(), { pitch: 1 }, 1, 100);
+  assert.ok(Math.abs(floor.pitch - YOKE.pitch.floor) < 0.001, "never under the floor");
+  // Following: 63 per cent after one time constant, whatever the step.
+  for (const dt of [1 / 120, 1 / 60, 1 / 30]) {
+    const h = run(createHand(), { pitch: 1 }, 0.1, 0, dt);
+    assert.ok(Math.abs(h.pitch - (1 - Math.exp(-0.1 / HAND.follow))) < 1e-9, `after a tenth of a second at dt ${dt}: ${h.pitch}`);
+  }
+  const let_go = run(run(createHand(), { pitch: 1, roll: -1 }, 1), null, YOKE.pitch.centre);
+  assert.ok(Math.abs(let_go.pitch - Math.exp(-1)) < 0.02, "lifted, it centres on the yoke's time constant");
+  const rest = run(let_go, null, 3);
+  assert.deepEqual([rest.pitch, rest.roll], [0, 0], "and ends at zero exactly");
+});
+
+test("a phone held upright: touch controls, the auto-rudder on, the trim rocker and the brake on the glass", { skip }, () => {
+  fresh();
+  assert.equal(sim.hands(), "touch");
+  assert.equal(controls().assist.on, true, "no pedals on a phone: the auto-rudder flies them");
+  const trim0 = controls().flown.trim;
+  $("trimUp").fire("pointerdown", { preventDefault() {} }); frames(30); $("trimUp").fire("pointerup", {}); frames(2);
+  assert.ok(controls().flown.trim > trim0, "the rocker moves the trim");
+  // A tap on the brake that begins and ends between two frames still brakes for a tick.
+  $("brake").fire("pointerdown", { preventDefault() {} }); $("brake").fire("pointerup", {});
+  frames(1, 100);
+  assert.ok(sim.log().split("\n").filter((l) => l.startsWith("row ")).some((l) => Number(l.split(" ")[7]) > 0), "the tap is in the log");
+  const t1 = controls().flown.trim; frames(20);
+  assert.equal(controls().flown.trim, t1, "and stops when it is let go");
+});
+
+test("the stick on final: a full pull is a firm pull and not a snap, a small move is a small input, lifting centres", { skip }, () => {
+  fresh();
+  const kias = get("indicated_airspeed") / KT;
+  assert.ok(kias > 55 && kias < 80, `on final at ${kias} kt`);
+  // A small move: a quarter of the circle.
+  down(); move(0, MOUSE.radius * 0.25); frames(30);
+  const small = controls().flown.pitch;
+  assert.ok(small > 0.01 && small < 0.12, `a quarter of the circle is ${small} of the stick`);
+  // The full pull, as fast as a thumb can go: one event.
+  move(0, MOUSE.radius);
+  frames(1);
+  assert.ok(controls().flown.pitch < 0.5, `one frame later the stick is on its way, not there: ${controls().flown.pitch}`);
+  let g = 0, stickMax = 0;
+  for (let i = 0; i < 60; i++) { frames(1); g = Math.max(g, -get("specific_force_z") / G); stickMax = Math.max(stickMax, controls().flown.pitch); }
+  assert.ok(stickMax > 0.5 && stickMax <= 1, `a full pull at ${kias.toFixed(0)} kt is ${stickMax} of the stick`);
+  if (process.env.SHOW) console.log({ kias, small, stickMax, g });
+  assert.ok(g < 2.6, `a second of full pull on final peaks at ${g.toFixed(2)} g`);
+  up(); frames(6);
+  assert.ok(controls().flown.pitch > 0.2 * stickMax && controls().flown.pitch < 0.8 * stickMax, "lifted, the stick comes back as a yoke does");
+  frames(120);
+  assert.equal(controls().flown.pitch, 0, "to the trimmed position");
+});
+
+test("at cruise speed the same thumb is gentler: the whole circle is less of the elevator", { skip }, () => {
+  fresh();
+  down(); move(0, MOUSE.radius); frames(40);
+  const onFinal = controls().flown.pitch; up(); frames(60);
+  // Dive to speed with the nose held down by trim-free push, then pull the full circle.
+  down(); move(0, -MOUSE.radius * 0.5);
+  for (let i = 0; i < 600 && get("indicated_airspeed") / KT < 115; i++) frames(1);
+  up(); frames(30);
+  const kias = get("indicated_airspeed") / KT;
+  assert.ok(kias > 95, `dived to ${kias} kt`);
+  down(); move(0, MOUSE.radius); frames(20);
+  const fast = controls().flown.pitch; up();
+  if (process.env.SHOW) console.log({ kias, fast, onFinal });
+  assert.ok(fast < 0.7 * onFinal, `the full circle at ${kias.toFixed(0)} kt is ${fast}; on final it was ${onFinal}`);
+});
+
+test("no finger stays down across a hidden page or a lost window: stick, lever, brake and trim let go", { skip }, () => {
+  fresh();
+  down(); move(MOUSE.radius, 0); frames(30);
+  assert.ok(controls().flown.roll > 0.3);
+  $("brake").fire("pointerdown", { preventDefault() {} }); frames(2);
+  assert.equal(controls().flown.brakeLeft, 1);
+  document.visibilityState = "hidden"; documentEvent("visibilitychange"); document.visibilityState = "visible";
+  frames(120);
+  assert.equal(controls().flown.roll, 0, "the stick was let go though no pointerup came");
+  assert.equal(controls().flown.brakeLeft, 0, "and the brake");
+  // The finger is still on the glass and moves: it is no longer the stick's.
+  move(-MOUSE.radius, 0); frames(10);
+  assert.equal(controls().flown.roll, 0, "a move from the forgotten finger flies nothing");
+  up();
+  down(2); move(MOUSE.radius, 0, 2); frames(30);
+  assert.ok(controls().flown.roll > 0.3, "a new touch is a new stick");
+  windowEvent("blur"); frames(120);
+  assert.equal(controls().flown.roll, 0, "blur lets go too");
+  up(2);
+});
+
+test("a slow frame flies the same stick: a drag at 10 frames a second ends where it does at 60", { skip }, () => {
+  const fly = (ms) => {
+    fresh();
+    down(); move(MOUSE.radius * 0.6, MOUSE.radius * 0.4);
+    frames(Math.round(500 / ms), ms);
+    const out = [controls().flown.roll, controls().flown.pitch];
+    up(); frames(Math.round(400 / ms), ms);
+    return [...out, controls().flown.roll, controls().flown.pitch];
+  };
+  const a = fly(1000 / 60), b = fly(100);
+  for (let i = 0; i < 4; i++) assert.ok(Math.abs(a[i] - b[i]) < 0.03, `value ${i}: ${a[i]} at 60 frames a second, ${b[i]} at 10`);
+});
