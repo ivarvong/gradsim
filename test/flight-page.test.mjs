@@ -285,9 +285,18 @@ test("the mouse: a drag flies with a dead centre, and Backspace gives the mouse 
   const down = { pointerId: 7, clientX: 400, clientY: 600, button: 0, pointerType: "mouse" };
   $("c").fire("pointerdown", down);
   $("c").fire("pointermove", { ...down, clientX: 400 + MOUSE.radius, clientY: 603 });
+  // The stick follows the hand on a short time constant and centres on the yoke's when the hand lets go (pilot.js
+  // stepHand, 7 December 2026; before, both were a step within the frame).
   frames(1);
-  assert.deepEqual([controls().flown.roll, controls().flown.pitch], [1, 0], "a full drag right; three pixels down is inside the dead centre");
-  $("c").fire("pointerup", down); frames(1);
+  assert.ok(controls().flown.roll > 0.05 && controls().flown.roll < 0.5, `one frame into a full drag right the stick is on its way: ${controls().flown.roll}`);
+  frames(30);
+  const full = controls().flown.roll;
+  assert.ok(full >= 0.35 && full <= 1, `a full drag right is the throw the airspeed leaves (the keys' own authority): ${full}`);
+  frames(10); near(controls().flown.roll, full, 0.03, "and it stays there");
+  assert.equal(controls().flown.pitch, 0, "three pixels down is inside the dead centre");
+  $("c").fire("pointerup", down); frames(6);
+  assert.ok(controls().flown.roll > 0.2 * full && controls().flown.roll < 0.7 * full, `let go, it centres as the yoke does: ${controls().flown.roll} after a tenth of a second`);
+  frames(120);
   assert.equal(controls().flown.roll, 0, "released, the drag is over");
   press("Backspace");
   assert.deepEqual(controls().mouseYoke, { on: true, locked: true });

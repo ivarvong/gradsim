@@ -55,10 +55,11 @@ export function systemAlerts(y, onGround) {
   if (y.fuelGal && Math.min(...y.fuelGal) < 5) out.push({ key: "fuellow", text: "LOW FUEL", level: "caution" });
   if (y.lowVoltage) out.push({ key: "lowvolts", text: "LOW VOLTS", level: "caution" });
   for (const l of y.limits ?? []) out.push({ key: "limit:" + l, text: String(l).toUpperCase().replace(/_/g, " "), level: "caution" });
+  // Worded as a pilot says it, the part first: TAIL STRIKE, PROPELLER STRIKE (as ENGINE FAIL below).
   // A strike is an event (instruments.js `strike`: when, and what began touching then): keyed by its time, so each new
   // one is announced; the latched set (`strikes`) is not shown. Older builds without the event: the latched set.
-  if (y.strike) { for (const k of y.strike.parts ?? []) out.push({ key: `strike:${k}:${y.strike.time}`, text: `STRIKE ${String(k).replace(/_/g, " ").toUpperCase()}`, level: "warning" }); }
-  else for (const k of y.strikes ?? []) out.push({ key: "strike:" + k, text: "STRIKE " + String(k).replace(/_/g, " ").toUpperCase(), level: "warning" });
+  if (y.strike) { for (const k of y.strike.parts ?? []) out.push({ key: `strike:${k}:${y.strike.time}`, text: `${String(k).replace(/_/g, " ").toUpperCase()} STRIKE`, level: "warning" }); }
+  else for (const k of y.strikes ?? []) out.push({ key: "strike:" + k, text: String(k).replace(/_/g, " ").toUpperCase() + " STRIKE", level: "warning" });
   for (const k of y.failed ?? []) out.push({ key: "fail:" + k, text: String(k).toUpperCase().replace(/_/g, " ") + " FAIL", level: "warning" });
   if (y.flapSplit > 2) out.push({ key: "flapsplit", text: "FLAP SPLIT", level: "warning" });
   if (y.touchdown && onGround) {
