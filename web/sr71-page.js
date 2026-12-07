@@ -59,12 +59,14 @@ export async function createSr71Page(core, { bytes, end, ground, places }) {
       sas: st.sas === 1, mode: apOn ? st.target.mode : "off", heading_hold: apOn,
       target_heading: st.target.heading, target_pitch: st.target.pitch, target_mach: st.target.mach, memory: st.memory,
     };
-    program.app.serve({ method: program.method.name, fingerprint: program.method.fingerprint }, enc.encode(JSON.stringify(message)), { transaction: inline })
+    st.pending = program.app.serve({ method: program.method.name, fingerprint: program.method.fingerprint }, enc.encode(JSON.stringify(message)), { transaction: inline })
       .then((served) => {
         st.asked = false; st.calls++;
         if (served.status === "ok") { const a = JSON.parse(dec.decode(served.body)); st.answer = a; st.memory = a.memory; st.why = null; }
         else { st.answer = null; st.memory = ZERO; st.why = "The SAS let go: banked past 69 degrees."; }
-      });
+      })
+      // A call that fails is a call with no answer: the pilot's own controls are flown, and the law is asked again.
+      .catch((err) => { st.asked = false; st.answer = null; st.memory = ZERO; console.warn("SR-71 SAS: " + err); });
   }
 
   return {
@@ -126,6 +128,12 @@ export async function createSr71Page(core, { bytes, end, ground, places }) {
       if (st.answer) { controls[0] = st.answer.pitch; controls[1] = st.answer.roll; controls[2] = st.answer.yaw; }
       return controls;
     },
+    /**
+     * While the law has been asked at this tick and has not answered: a promise that settles when it has; otherwise
+     * null. The page holds the tick the law was asked for until then (flight-page.js flyRun), so its answer is flown
+     * for the four ticks it was computed for, at any frame rate. (An older call still out is not waited for.)
+     */
+    answering: () => (st.asked && st.lastCall === core.get("tick") ? st.pending : null),
     /** For a state link (state-url.js): the SAS law's filter memory. The switches ride in the core's held controls. */
     saved() {
       const m = st.memory, out = [m.q_in, m.q_washed, m.q_lagged, m.pitch_integral, m.pitch_ref, m.holding ? 1 : 0];
