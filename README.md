@@ -18,7 +18,7 @@ are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. 
 **Controls.** Touch: drag anywhere to fly; the throttle is on the right edge, flaps and trim at the bottom. The finger's
 stick is a hand on a yoke (`web/pilot.js stepHand`): the circle's edge is the throw the airspeed leaves (the keys'
 own authority, all of it at rotation speed and less as dynamic pressure grows; in pitch 0.75 of it, chosen from a new pilot's flare), the stick follows the finger on a
-0.06 s time constant and returns to the trimmed position when the finger lifts; the auto-rudder is on, and no finger,
+0.06 s time constant and returns to the trimmed position when the finger lifts (in pitch over a second, so a thumb lifted in the flare does not drop the nose); the auto-rudder is on, and no finger,
 brake or trim rocker stays held when the page is hidden or loses the window. Keyboard:
 arrows stick, W/S throttle, A/D rudder, B brake, `[` `]` trim, G/Y flaps, Space pause, C view, F runway or final,
 Q autopilot, P replay, M menu. The Menu has everything else (aircraft, place, time of day, the sky, layers,
