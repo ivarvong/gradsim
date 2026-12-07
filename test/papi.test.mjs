@@ -8,8 +8,8 @@ import { FT, parseRunway, papiUnits, papiSignal, papiWhiteness, papiTransition, 
 import { papiIntensity, PAPI_CONTOURS, PAPI_WHITE_OVER_RED, PAPI_NIGHT, stepFraction, FIXTURES } from "../web/gfx/photometry.js";
 import { papiTowards, placePapi, COLOURS } from "../web/layers/lights.js";
 import { lhaMesh, lensArea, LHA_ALBEDO } from "../web/gfx/lha.js";
-import { sprite, spritePixelDeg, corePeakFor, VIEWER_PIXEL_DEG, CORE_PEAK } from "../web/gfx/glare.js";
-import { neutral } from "../web/gfx/tone.js";
+import { sprite, spritePixelDeg, corePeakFor, pointExposure, adaptedLuminance, POOL, WHITE_OVERDRIVE, VIEWER_PIXEL_DEG, CORE_PEAK } from "../web/gfx/glare.js";
+import { neutral, MAX_EXPOSURE, exposureFor, displayKey } from "../web/gfx/tone.js";
 
 const world = JSON.parse(readFileSync(new URL("../web/world/world.json", import.meta.url), "utf8"));
 const hpn = world.airports.find((a) => a.id === "HPN");
@@ -192,4 +192,34 @@ test("a signal keeps its colour: the red core stops where the tone curve would s
   const sat = (c) => 1 - Math.min(...c) / Math.max(...c);
   assert.ok(sat(out) > 0.9, `saturation kept ${sat(out)}`);
   assert.ok(sat(outHot) < sat(out) - 0.05, "at the white limit the same red has begun to whiten");
+});
+
+test("a light is exposed for the retina it lights: dim points unchanged, bright ones bounded, four units at 1 NM at night", () => {
+  // The inverse of the frame's exposure rule, through day, the mesopic range and the dark limit.
+  for (const E of [100000, 3000, 100, 3, 0.1, 0.01]) { const k = exposureFor(E), L = adaptedLuminance(k); close(displayKey(L) / L, k, k * 1e-9, `rule inverted at ${E} lx`); }
+  const night = MAX_EXPOSURE, day = 1.4e-4;
+  close(pointExposure(0, night), night, 1e-9, "a dark point, night"); close(pointExposure(0, day), day, 1e-13, "a dark point, day");
+  // A star of magnitude 5 (2.1e-8 lx) and a PAPI at 4 NM by day keep nearly all of the frame's exposure.
+  assert.ok(pointExposure(2.1e-8, night) > 0.8 * night && pointExposure(3.4e-4, day) > 0.97 * day);
+  // E k never passes key / POOL, and grows with E all the way.
+  let last = 0;
+  for (let E = 1e-9; E < 10; E *= 3) { const b = E * pointExposure(E, night); assert.ok(b > last && b < 0.18 / POOL, `E ${E}`); last = b; }
+  // Short final at night, a desktop window in the seat (75 degrees over 1280 CSS pixels at 2 device pixels each):
+  // the white units' 1,500 cd and the red units' 750 cd at 1 NM in clear air, at the dark limit's exposure.
+  const dpr = 2, sceneDeg = 75 / 1280 / dpr, pix = spritePixelDeg(sceneDeg, dpr), sigma0 = 0.42 * dpr;
+  const gapPx = Math.atan(7.62 / NM) * 180 / Math.PI / sceneDeg;
+  const mid = (cd, colour, k) => {
+    const E = cd * Math.exp(-3.912 * NM / 60000) / NM ** 2, cmax = Math.max(...colour), limit = corePeakFor(colour) / cmax;
+    const s = sprite(E * k, pix, sigma0, limit, sceneDeg);
+    // As the shader: a white is driven up to WHITE_OVERDRIVE times its limit and clipped there. Two neighbours' light half way between them.
+    const drive = Math.max(Math.min(s.corePeak, limit * (colour === COLOURS.white ? WHITE_OVERDRIVE : 1)), s.shown);
+    return { peak: s.corePeak, between: 2 * cmax * (drive * Math.exp(-0.5 * (gapPx / 2) ** 2 / s.sigma ** 2) + s.haloAt(gapPx / 2)) };
+  };
+  for (const [cd, colour] of [[1500, COLOURS.white], [750, COLOURS.red]]) {
+    const E = cd * Math.exp(-3.912 * NM / 60000) / NM ** 2;
+    const was = mid(cd, colour, night), now = mid(cd, colour, pointExposure(E, night));
+    assert.ok(was.peak > 5000 && was.between > 2 * now.between, `exposed for the dark: ${was.peak} times white, ${was.between} between two units`);
+    assert.ok(now.peak > 3 && now.peak < 30, `exposed for itself: ${now.peak} times white`);
+    assert.ok(now.between < 0.5, `between two units ${now.between} of display white: separate lights`);
+  }
 });
