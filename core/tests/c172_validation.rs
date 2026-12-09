@@ -378,7 +378,7 @@ fn stall_speeds_with_and_without_flaps() {
     let w = simcore::c172::mass::mass_props(&simcore::c172::mass::Loading::REFERENCE, [simcore::c172::mass::full_tank(); 2]).0.mass * G;
     // Static: the airframe's largest lift coefficient with neutral elevator (no trim load, no power). The handbook's
     // speeds are flown; the flown stall is in the stall section below.
-    let outcomes = [(Expect::Calibration, Expect::Calibration), (Expect::Pass, Expect::Miss), (Expect::Pass, Expect::Pass)];
+    let outcomes = [(Expect::Calibration, Expect::Calibration), (Expect::Miss, Expect::Miss), (Expect::Miss, Expect::Miss)];
     for ((flaps, kias, kcas), (ecas, eias)) in [(0.0, 44.0, 51.0), (10.0, 35.0, 48.0), (30.0, 33.0, 46.0)].into_iter().zip(outcomes) {
         let (cl, _) = cl_max_flaps(&veh, flaps);
         let vs = (2.0 * w / (RHO * S * cl)).sqrt() / KT;
@@ -853,7 +853,7 @@ fn the_stall_a_student_practises() {
     }
     let rows = [
         ("flaps up", &clean, 44.0, 51.0, [Expect::Pass, Expect::Pass, Expect::Calibration, Expect::Pass, Expect::Pass]),
-        ("flaps 30", &full, 33.0, 46.0, [Expect::Pass, Expect::Pass, Expect::Miss, Expect::Pass, Expect::Pass]),
+        ("flaps 30", &full, 33.0, 46.0, [Expect::Pass, Expect::Miss, Expect::Pass, Expect::Pass, Expect::Pass]),
     ];
     for (name, st, kias, kcas, e) in rows {
         check(

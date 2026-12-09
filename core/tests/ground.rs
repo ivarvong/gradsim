@@ -318,3 +318,96 @@ fn it_cannot_rest_on_its_tail() {
         );
     }
 }
+
+/// The load each leg carries (N, along the ground's normal: strut stiffness times compression), nose, left, right.
+fn leg_loads(s: &Session) -> [f64; 3] {
+    use simcore::c172::{mass, FUEL_LEFT, FUEL_RIGHT};
+    use simcore::time::Time;
+    use simcore::vehicle::GearLeg;
+    let (veh, env, state, _) = s.c172_parts().unwrap();
+    let cg = mass::mass_props(&state.discrete.loading, [state.body.stores[FUEL_LEFT], state.body.stores[FUEL_RIGHT]]).1;
+    let t = Time::at(state.body.tick, s.dt(), 0.0);
+    core::array::from_fn(|i| {
+        let leg = GearLeg { at: veh.gear[i].at - cg, ..veh.gear[i] };
+        leg.stiffness * leg.compression(env, t, &state.body.motion)
+    })
+}
+
+#[test]
+fn at_rest_the_nose_wheel_carries_its_share() {
+    // Engine stopped, calm, level ground, the reference loading (2,400 lb at 44.59 in): by statics the nose wheel
+    // carries (58.2 - 44.59) / 65 of the weight. The attitude follows from the struts (all three legs end at the same
+    // body z, an ASSUMPTION; no published ground attitude was found, so it is printed and not judged).
+    let mut s = parked(Terrain::Level { elevation: 3.54 }, 0.0, "engine stopped");
+    s.advance(&Controls::NEUTRAL, 30 * HZ as u64).unwrap();
+    let loads = leg_loads(&s);
+    let share = loads[0] / loads.iter().sum::<f64>();
+    println!(
+        "RESULT at rest, engine stopped: pitch {:+.2} deg (body x; the wing's root chord is 2.5 deg above it), nose wheel {:.0} N, main wheels {:.0} and {:.0} N",
+        s.snapshot().pitch.degrees(),
+        loads[0],
+        loads[1],
+        loads[2]
+    );
+    row(
+        "Nose wheel's share of the weight at rest, 2,400 lb at 44.59 in",
+        (58.2 - 44.59) / 65.0,
+        share,
+        0.012,
+        "",
+        "level statics; standing 0.73 deg nose down adds the c.g.'s height x sin(pitch) / wheel base, 0.009; wheel base 65 in (172P handbook fig. 1-1), main wheels at 58.2 in (weighing records, UNVERIFIED)",
+    );
+}
+
+#[test]
+fn full_throttle_on_the_brakes_does_not_lift_the_nose_wheel() {
+    // Full throttle held on the brakes with the stick full aft: the slipstream on the raised elevator (momentum
+    // theory's jet) lightens the nose wheel and does not lift it.
+    let mut s = parked(Terrain::Level { elevation: 3.54 }, 0.0, "");
+    let held = Controls { pitch: analog(1.0, 0.0, 0.0, 0.0).pitch, ..Controls::from_analog([0.0, 0.0, 0.0, 0.0, 1.0, 1.0]).unwrap() };
+    s.advance(&held, 10 * HZ as u64).unwrap();
+    let (x, loads) = (s.snapshot(), leg_loads(&s));
+    println!("RESULT full throttle on the brakes, stick full aft: pitch {:+.2} deg, nose wheel {:.0} N", x.pitch.degrees(), loads[0]);
+    row(
+        "Full throttle on the brakes, stick full aft: the nose wheel stays on the ground",
+        1.0,
+        (x.contacts == 3 && loads[0] > 500.0) as i32 as f64,
+        0.0,
+        "",
+        "statics: weight and thrust line about the main wheels against the slipstream on the tail",
+    );
+}
+
+/// At idle on the runway with the flaps at 30, the stick pulled full aft at `kias` (reached by a full-throttle run
+/// to 5 kt more and a coast down): the highest pitch attitude in the next 4 s, deg.
+fn pulled_at_idle(kias: f64) -> f64 {
+    use simcore::controls::FlapLever;
+    let mut s = parked(Terrain::Level { elevation: 3.54 }, 0.0, "");
+    let with = |pitch: f64, throttle: f64, yaw: f64| Controls { flaps: FlapLever::Thirty, ..analog(pitch, 0.0, yaw, throttle) };
+    s.advance(&with(0.0, 0.0, 0.0), 12 * HZ as u64).unwrap();
+    for (throttle, until) in [(1.0, kias + 5.0), (0.0, kias)] {
+        while (s.snapshot().indicated_airspeed / KT - until) * (2.0 * throttle - 1.0) < 0.0 {
+            let (_, yaw) = level(&s.snapshot());
+            s.advance(&with(-0.15, throttle, yaw), 1).unwrap();
+            assert!(s.tick().0 < 120 * HZ as u64, "{kias} KIAS was not reached");
+        }
+    }
+    let mut peak = f64::MIN;
+    for _ in 0..(4 * HZ) {
+        let (_, yaw) = level(&s.snapshot());
+        s.advance(&with(1.0, 0.0, yaw), 1).unwrap();
+        peak = peak.max(s.snapshot().pitch.degrees());
+    }
+    peak
+}
+
+#[test]
+fn at_idle_the_elevator_raises_the_nose_wheel_only_with_speed() {
+    // Holding the nose wheel off after a landing works down to 30-35 KIAS in a 172 (pilots' experience; no published
+    // figure was found, so the rows bracket it): full aft at idle cannot raise the nose wheel at 20 KIAS and can at 40.
+    let (slow, fast) = (pulled_at_idle(20.0), pulled_at_idle(40.0));
+    println!("RESULT stick pulled full aft at idle, flaps 30: peak pitch {slow:+.1} deg from 20 KIAS, {fast:+.1} deg from 40 KIAS");
+    let src = "the elevator's moment against the weight ahead of the main wheels (experience: nose wheel held off to 30-35 KIAS)";
+    row("Full aft stick at idle, flaps 30, at 20 KIAS: the nose wheel stays down", 1.0, (slow < 3.0) as i32 as f64, 0.0, "", src);
+    row("Full aft stick at idle, flaps 30, at 40 KIAS: the nose wheel comes up", 1.0, (fast > 5.0) as i32 as f64, 0.0, "", src);
+}
