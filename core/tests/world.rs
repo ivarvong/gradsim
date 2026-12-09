@@ -128,7 +128,7 @@ fn parked_aircraft_rides_the_rotating_earth() {
     let veh = vehicle();
     let (env, anchor) = kffa();
     let start = spawn_stopped(&veh, &env, &anchor, Spawn::Parked);
-    // The spawn is level and the aircraft stands 0.65 deg nose-down on its struts: in the first ten seconds it pitches
+    // The spawn is level and the aircraft stands 0.73 deg nose-down on its struts: in the first ten seconds it pitches
     // about its wheels and the centre of mass, 1.15 m above them, goes 13 mm forward. After that it must not move.
     let settled = fly(&veh, &env, &anchor, start, 10.0, |_| Controls::NEUTRAL);
     let s = fly(&veh, &env, &anchor, settled, 20.0, |_| Controls::NEUTRAL);

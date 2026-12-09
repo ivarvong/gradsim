@@ -25,6 +25,18 @@ const TAIL_ARM: f64 = 4.79;
 const RUDDER_TAB: f64 = -0.0156;
 const AILERON_RIG: f64 = 0.00237;
 
+/// The flap's inboard and outboard ends, m from the centreline: from the wing's root rib at wing station 23.62 in
+/// (the fuselage side) to 46.1 % of the semi-span, where the aileron begins. FROM TABULATED 172 DIMENSIONS (flap
+/// area 21.2 ft^2, flap span to 46.1 %, wing stations 23.62 to 208 in, as design summaries of the 172 list them),
+/// UNVERIFIED against the manufacturer's maintenance manual (chapter 6, dimensions and areas); neither the type
+/// certificate data sheet nor the handbook pages in `docs/sources` give the flap's span. No lift is carried across
+/// the fuselage for the flap (DATCOM's span factor K_b for a flap from 11 % to 46 % of the semi-span is about 0.42;
+/// the covered strips' share of the elliptic loading here is the same). Until 6 December 2026 the flap was on the
+/// four inboard strips whole: the centreline to 67 % of the semi-span, 72 % of the wing's area.
+/// Checked against the handbook's flapped stall speed (README, known defect 4): 47.6 KCAS flown at flaps 30 against
+/// 46, where the wider flap gave 44.1; with the flap carried across the cabin it would be 46.9.
+const FLAP_SPAN: (f64, f64) = (23.62 * 0.0254, 0.461 * WING_SPAN / 2.0);
+
 /// Lifting-line relief of antisymmetric loading; see `Surface::roll_relief`.
 fn roll_relief(aspect: f64) -> f64 {
     (aspect + 2.0) / (aspect + 4.0)
@@ -97,8 +109,16 @@ fn wing() -> Vec<Strip> {
                 hinge: if eta > 0.6 { Hinge::Aileron { effect: 0.40 * roll_relief(aspect), travel: 0.30, side } } else { Hinge::Fixed },
                 wash: Wash::Free,
                 plane: Plane::Wing { span: WING_SPAN },
-                // Single-slotted flaps span the wing inboard of the ailerons.
-                flap: if eta <= 0.6 { Some(side) } else { None },
+                // The single-slotted flap, by the part of this strip's span it covers.
+                flap: {
+                    let (inner, outer) = (y - 0.5 * width, y + 0.5 * width);
+                    let covered = (outer.min(FLAP_SPAN.1) - inner.max(FLAP_SPAN.0)).max(0.0) / width;
+                    if covered > 0.0 {
+                        Some((side, covered))
+                    } else {
+                        None
+                    }
+                },
                 rig: if eta > 0.6 { -sign * AILERON_RIG } else { 0.0 },
             });
         }
