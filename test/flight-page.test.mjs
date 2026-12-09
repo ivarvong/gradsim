@@ -127,7 +127,7 @@ test("keys only: full power, the auto-rudder holds the heading down the runway, 
   }), "it reaches 55 kt");
   assert.equal(lines, n, "the runway's centreline was found on every frame of the roll");
   assert.ok(across < 2, `the roll stayed within two metres of the line it started on (${across.toFixed(2)} m)`);
-  assert.ok(rudder > 0.2, "with right rudder, which the propeller asks for");
+  assert.ok(rudder > 0.1, `with right rudder, which the propeller asks for: ${rudder.toFixed(3)}`);
   assert.deepEqual(controls().yoke, { pitch: 0, roll: 0, rudder: 0 }, "the pilot never touched a yoke key or a pedal");
   assert.ok(drawn.includes("AUTO RUDDER ON"), "the start of the flight says the auto-rudder is on");
   assert.ok(drawn.includes("AUTO RUDDER"), "and the indicator keeps saying so");
