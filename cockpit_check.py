@@ -167,8 +167,10 @@ def check_papi(name, sixteen, probe):
         reds, whites = [u for u in lit if u["colour"] == "red"], [u for u in lit if u["colour"] == "white"]
         assert max(u["red"] for u in reds) > 25, (name, "the red units do not show red in the frame", reds)
         assert max(u["peak"] for u in whites) > 25, (name, "the white units do not show in the frame", whites)
-    if name == "desktop" and day:
-        assert all(u["onDash"] and (u["hot"] == 0 or u["compass"]) for u in probe["units"]), (name, probe["units"])
+    if name == "desktop" and day and cockpit:
+        # From the established start on final the nose is near level and the units are seen through the windscreen:
+        # each is either behind the airframe with no lamp painted on it, or in the world with a lit core.
+        assert all((u["hot"] == 0 or u["compass"]) if u["onDash"] else u["core"] > 0 for u in probe["units"]), (name, probe["units"])
 
 def check_readings(name, s, r, variation_east):
     """The instruments against the snapshot, by independent arithmetic."""
