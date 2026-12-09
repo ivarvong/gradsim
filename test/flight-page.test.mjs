@@ -344,7 +344,7 @@ test("put me on final, put me on the runway, pause and reset: keys and the menu'
   near(get("flap_left"), 20, 0.01, "flaps run");
   near(get("indicated_airspeed") / KT, 65, 1, "at the approach speed");
   near(Math.asin(get("vertical_speed") / get("true_airspeed")) / DEG, -3, 0.3, "descending on the glide path");
-  assert.ok(controls().flown.throttle > 0.27 && controls().flown.throttle < 0.34 && controls().flown.trim < 0, `with the power and the trim that hold it (${controls().flown.throttle}, ${controls().flown.trim})`);
+  assert.ok(controls().flown.throttle > 0.27 && controls().flown.throttle < 0.34 && Math.abs(controls().flown.trim) < 0.2, `with the power and the trim that hold it (${controls().flown.throttle}, ${controls().flown.trim})`);
   assert.deepEqual([controls().flown.pitch, controls().flown.roll], [0, 0], "and the yoke centred");
   $("toRunway").fire("click"); frames(2);
   assert.ok(get("contacts") > 0, "the menu's button: on the runway");

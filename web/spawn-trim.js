@@ -56,7 +56,7 @@ const DEG = Math.PI / 180;
 export const APPROACH = {
   kias: 65, flaps: 2, settle: 12, every: 12,
   gains: { pitch: 4, pitchRate: 1.5, trim: 2, roll: 2, rollRate: 0.5, slip: 2, heading: 1.5, bank: 0.15 },
-  guess: { speed: 55.45 * KT, pitch: -3.081 * DEG, throttle: 0.299, trim: 0.03 },
+  guess: { speed: 60.67 * KT, pitch: 0.434 * DEG, throttle: 0.293, trim: 0.03 },
   correct: [[0.9931, -2.487, 22.47], [-0.009159, 0.8461, 0.007833], [0.004745, 2.458, -0.2406]],
   // The solve stops when the settle ends within these of the approach speed (m/s), the glide path's angle (rad) and
   // a steady speed (m/s^2), or after `trials`.
