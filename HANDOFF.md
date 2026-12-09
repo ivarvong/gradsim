@@ -5,8 +5,12 @@
 Live: version `6e598a9f-1a22-4074-9240-8356fce04b27` at 100 %, main `8cd3c70`, core `d427253a`. `./check.sh` on that
 tree: ALL CHECKS PASSED, node 377/0; fingerprints smoke `8677dd9d37bdcc7a`, C172 circuit `72676dcebd48d69f`, SR-71
 take-off `d550661ce3648150`, SR-71 cruise `ff2f3169d137f88e`. After deploy: verify_live passed, production smoke 6/6.
-Playwright checks were NOT rerun on this tree (they passed on `5c8b80d`, the tree before the flap change): run
-cockpit_check, browser_check, sr71_browser_check, budget_check. Rollback: `0ccf26df-de2d-49e2-aad8-c1c63edb8dd4`.
+Playwright on this tree: sr71_browser_check, browser_check, budget_check PASS. cockpit_check FAILS on desktop in
+`check_papi`: by day from the new start on final (pitch +0.4 deg, was -3) a PAPI unit seen through the windscreen
+has lit pixels in its 9-16 px ring (ringHot 168, core 34, onDash False). Not investigated: either something bright
+now sits beside the units in that pose (cowl edge, runway paint) and the spot test needs a better premise, or the
+glare is wider than intended there. Look at the frame in shots/ first. (A rounding fault in the same check's
+candela comparison is fixed.) Rollback: `0ccf26df-de2d-49e2-aad8-c1c63edb8dd4`.
 What changed since the section below: the flap is on its real span (approach pitch -1.4 deg at flaps 30; Vs0 47.6
 KCAS against POH 46, four stall rows declared MISS; span figure unverified); the final-approach start was
 re-measured (web/spawn-trim.js guess; its sensitivity matrix is still the old core's); three test bounds changed

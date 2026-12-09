@@ -144,7 +144,7 @@ def check_papi(name, sixteen, probe):
     # AC 150/5345-28H Figure 3-1: 15,000 cd red in the beam's centre, white twice that, at the setting the hour asks
     # for (this check flies at the wall clock's light): all of it by day, 5 per cent at night.
     cds = [round(u["cd"]) for u in sixteen]
-    assert cds[0] == cds[1] and cds[2] == cds[3] == 2 * cds[0] and 750 <= cds[0] <= 15000, (name, sixteen)
+    assert cds[0] == cds[1] and cds[2] == cds[3] and abs(cds[2] - 2 * cds[0]) <= 1 and 750 <= cds[0] <= 15000, (name, sixteen)
     assert probe["units"], (name, "runway 16 PAPI did not project")
     # True scale: the units are 25 ft apart and nothing spreads them. Their spacing on screen is what that subtends
     # (the old overlay held them 8 px apart; from a mile out on a phone the truth is under 2).
