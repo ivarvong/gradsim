@@ -9,6 +9,7 @@ import { growTree, VERTEX_BYTES, DENSITY_GRID } from "./grow.js";
 import { paintAtlas } from "./atlas.js";
 import { cullWGSL, meshWGSL } from "./shaders.js";
 import { createImpostors } from "./impostor.js";
+import { createCanopy } from "./canopy.js";
 import { placeLidarTrees, makeTileSource, TILE_CAP, INST_FLOATS } from "./place.js";
 
 const TILES = 2;
@@ -190,6 +191,7 @@ export async function createVegetation(ctx) {
     stats.derived = derived; stats.tiles = tiles.size; stats.tilesPending = Math.max(0, want.length - (tiles.size ? 0 : 0));
   }
 
+  const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
   const stats = { instances: count, measured: nLidar, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow,
     bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0 } };
   let cascades = [null, null, null, null], reading = false, frameNo = 0, host = null;
@@ -232,6 +234,7 @@ export async function createVegetation(ctx) {
       state.prevTime = state.time; state.time = host?.time ?? state.time;
       writeVeg();
       impostors?.update(state);
+      canopy?.update(st.eye);
       // Stills (the page stopped) take what they need at once; a running page spends a few milliseconds a frame.
       stream(st.eye, host?.stopped || host?.playing === false ? 400 : 3);
       device.queue.writeBuffer(indB, 0, template);
@@ -249,6 +252,7 @@ export async function createVegetation(ctx) {
       pass.setPipeline(P.mesh); pass.setVertexBuffer(0, meshV); pass.setIndexBuffer(meshI, "uint32");
       for (let f = 0; f < NF; f++) { drawBucket(pass, 0, 2 * f); drawBucket(pass, 0, 2 * f + 1); }
       impostors?.draw(pass, g0, (p) => drawBucket(p, 0, 2 * NF, false));
+      canopy?.draw(pass, g0);
       // The cull runs in its own submission, queued before the frame's (this encoder is still open): the draws above
       // read the indirect and visible buffers when they execute.
       CU.set([...st.eye, count], 0);

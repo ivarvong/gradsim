@@ -171,7 +171,8 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   let pxm = dist * F.proj.y * 2.0 / F.res.y;                     // metres per pixel at the tree
   let texel = 2.0 * Fm.b.z * max(pl.sxz, pl.sy) / FIT / CELL;     // metres per atlas texel
   o.tri = vec4f(s.upper, select(log2(max(pxm / texel, 1.0)), 0.0, parallel), meshFade(d, V), f32(form));
-  o.tree = vec4f(I.c.xyz, I.b.z);
+  // w: how far the canopy sheet has taken over (canopy.js fades in by the same horizontal distance).
+  o.tree = vec4f(I.c.xyz, smoothstep(V.range.w - V.range2.x, V.range.w, distance(I.a.xz, F.camPos.xz)));
   o.rot = vec4f(pl.cs, pl.sxz, pl.sy);
   return o;
 }
@@ -211,6 +212,7 @@ fn surface(i: IOut) -> Surf {
   let dn = ign(i.pos.xy, F.misc.y);
   if (s.A.a < 0.5) { discard; }
   if (i.tri.z > 0.0 && dn <= i.tri.z) { discard; }
+  if (dn <= i.tree.w) { discard; }
   let form = u32(i.tri.w + 0.5); let Fm = FM[form];
   let inv = 1.0 / s.A.a;
   let shade = s.A.r * inv; let lr = s.A.g * inv; let blade = s.A.b * inv;

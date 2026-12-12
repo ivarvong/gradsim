@@ -113,7 +113,8 @@ fn push(view: u32, b: u32, i: u32) {
   let rad = max(I.a.w * 0.62, I.b.x * 1.5) + 1.0;
   let centre = I.a.xyz + vec3f(0.0, I.a.w * 0.5, 0.0);
   let d = lodDist(I, C.eye.xyz);
-  if (d < V.range.w) {
+  // The far limit is on the plain horizontal distance (the canopy sheet fades in by the same measure); small plants end sooner.
+  if (distance(I.a.xz, C.eye.xz) / clamp(I.a.w / 14.0, 0.3, 1.0) < V.range.w) {
     var seen = true;
     for (var p = 0; p < 6; p++) { if (dot(C.planes[p].xyz, centre) + C.planes[p].w < -rad) { seen = false; } }
     if (seen) {

@@ -129,7 +129,7 @@ struct VOut {
   let k = clamp((d - 0.78) / 0.17, 0.0, 1.0);
   let odd = fract(xz / (2.0 * s)) * 2.0 * s;   // 0 or s
   xz -= odd * k;
-  let h = surfaceH(xz);
+  let h = bareH(xz) + shellH(xz) * SHELL_DRAWN;   // veg/ draws the forest itself (canopy.js): the shell then only casts the far shadow
   let world = vec3f(xz.x, h, xz.y);
   var o: VOut;
   let rel = curve(world - F.camPos.xyz);
@@ -183,7 +183,7 @@ fn paintAt(t: texture_2d<f32>, k: i32, xz: vec2f, gx: vec2f, gy: vec2f) -> f32 {
   let can = textureSampleLevel(canopyT, linC, cuv, 0.0);
   let cover = can.g * wR;
   let sw = shellW(xz);
-  if (sw > 0.0) { slope += textureSampleLevel(derShellT, linC, cuv, 0.0).rg * sw; }
+  if (sw > 0.0) { slope += textureSampleLevel(derShellT, linC, cuv, 0.0).rg * sw * SHELL_DRAWN; }
 
   // Colour: the photo where there is one, Blue Marble beyond.
   let far = textureSampleLevel(farColorT, linC, ((xz - T.far.xy) * T.far.zw + 0.5) / T.sizes2.x, 0.0);
@@ -206,7 +206,13 @@ fn paintAt(t: texture_2d<f32>, k: i32, xz: vec2f, gx: vec2f, gy: vec2f) -> f32 {
   var bump = vec2f(0.0);
   // Tree crowns (in the shell and in the photo): leaves, with a crown-scale bump so the canopy is not a sheet.
   let fol = smoothstep(0.35, 0.75, cover);
-  if (fol > 0.0) {
+  if (SHELL_DRAWN < 0.5) {
+    // With the vegetation module the trees are objects: under them the ground is the forest floor (leaf litter, in
+    // deep shade), not the photograph of their summer crowns. The boundary with veg/ (README): veg owns what grows,
+    // this file the ground; the litter's colour here is a stand-in until the ground material takes the canopy mask.
+    let lit = vec3f(0.085, 0.060, 0.038) * (0.7 + 0.6 * vnoise(xz * 0.9)) * (0.8 + 0.4 * vnoise(xz * 0.13));
+    albedo = mix(albedo, lit, fol * 0.9);
+  } else if (fol > 0.0) {
     let fade = sat(1.0 - dist / 9000.0);
     let p = xz / 9.0;
     let e = 0.35;
@@ -331,7 +337,7 @@ export function makeGroundAt(world) {
   };
 }
 
-export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world, objects, mipper, gbufFormats, onProgress = () => {}) {
+export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world, objects, mipper, gbufFormats, onProgress = () => {}, opts = {}) {
   const { device } = gpu;
   const { terrain: R, fine: Fi, far: Fa, canopy: C, water: W, imagery: I } = world;
   const up = (label, format, w, h, data, bpp, mips = 1) => {
@@ -444,7 +450,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(ibuf, 0, idx);
 
-  const module = await shader(gpu, "terrain", TERRAIN_WGSL);
+  const module = await shader(gpu, "terrain", `const SHELL_DRAWN: f32 = ${opts.vegetation ? "0.0" : "1.0"};\n` + TERRAIN_WGSL);
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const aniso = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }] });

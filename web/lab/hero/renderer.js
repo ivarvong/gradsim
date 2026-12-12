@@ -225,7 +225,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- systems ----
   status("building renderer");
   const atmo = await createAtmosphere(gpu, frameBuffer, mipper);
-  const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status);
+  const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule });
   const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
   const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
   const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
