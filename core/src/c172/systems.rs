@@ -75,10 +75,32 @@ pub enum System {
     Alternator,
     /// The engine-driven vacuum pump fails: the attitude and heading indicators run down and drift.
     Vacuum,
+    /// A magneto fails (its plugs stop firing): the engine runs on the other, rougher; on that magneto alone it stops.
+    MagnetoLeft,
+    MagnetoRight,
+    /// An oil line leaks: the sump empties at about a quart a minute; the pressure falls, the bearings starve.
+    OilLeak,
+    /// An exhaust valve sticks open: one cylinder of four makes no power, the engine runs rough.
+    StuckValve,
+    /// The induction is blocked (air box collapsed, filter iced or clogged): a partial power loss.
+    Induction,
+    /// The voltage regulator fails high: the bus over-voltage trips the alternator's field.
+    Regulator,
+    /// The battery fails open: no battery on the bus.
+    Battery,
+    /// A fuel tank's vent is blocked: the tank stops feeding as a vacuum forms.
+    VentLeft,
+    VentRight,
+    /// A short to ground behind a breaker: it trips.
+    ShortLandingLight,
+    ShortPitotHeat,
+    /// The flap motor fails: both flaps stay where they are.
+    FlapMotor,
 }
 
 impl System {
-    pub const ALL: [System; 8] = [
+    /// In the order of their bits; new failures go at the end.
+    pub const ALL: [System; 20] = [
         System::Engine,
         System::FlapLeft,
         System::FlapRight,
@@ -87,6 +109,18 @@ impl System {
         System::Static,
         System::Alternator,
         System::Vacuum,
+        System::MagnetoLeft,
+        System::MagnetoRight,
+        System::OilLeak,
+        System::StuckValve,
+        System::Induction,
+        System::Regulator,
+        System::Battery,
+        System::VentLeft,
+        System::VentRight,
+        System::ShortLandingLight,
+        System::ShortPitotHeat,
+        System::FlapMotor,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -98,12 +132,24 @@ impl System {
             System::Static => "static",
             System::Alternator => "alternator",
             System::Vacuum => "vacuum",
+            System::MagnetoLeft => "magneto_left",
+            System::MagnetoRight => "magneto_right",
+            System::OilLeak => "oil_leak",
+            System::StuckValve => "stuck_valve",
+            System::Induction => "induction",
+            System::Regulator => "regulator",
+            System::Battery => "battery",
+            System::VentLeft => "vent_left",
+            System::VentRight => "vent_right",
+            System::ShortLandingLight => "short_landing_light",
+            System::ShortPitotHeat => "short_pitot_heat",
+            System::FlapMotor => "flap_motor",
         }
     }
     pub fn parse(word: &str) -> Option<System> {
         System::ALL.into_iter().find(|s| s.name() == word)
     }
-    pub fn bit(self) -> u32 {
+    pub fn bit(self) -> u64 {
         1 << System::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
     pub fn code(self) -> u64 {
@@ -211,8 +257,6 @@ pub struct Instruments {
     /// Errors of the attitude indicator (pitch, roll) and the heading indicator, rad.
     pub ai_error: [f64; 2],
     pub dg_error: f64,
-    /// Battery charge, ampere-seconds.
-    pub battery: f64,
 }
 
 /// VSI lag time constant, s: the PHAK's 6 to 9 s to settle is about three time constants. ESTIMATE.
@@ -225,19 +269,13 @@ pub const GYRO_RUNDOWN: f64 = 180.0;
 /// a few minutes, as instructors describe).
 pub const AI_DRIFT: [f64; 2] = [0.004, 0.012];
 pub const DG_DRIFT: f64 = 0.010;
-/// Battery: 24 V, 12.75 A h (FROM MEMORY, UNVERIFIED for the 172P), the bus drawing 15 A with radios on (ESTIMATE).
-pub const BATTERY_CAPACITY: f64 = 12.75 * 3600.0;
-pub const BUS_LOAD: f64 = 15.0;
-/// The alternator holds the bus at 28 V; on the battery alone it falls from 24 V toward 20 V as the charge goes, and
-/// below `BUS_DEAD` the electric flap motor and fuel gauges stop. ESTIMATES.
-pub const BUS_DEAD: f64 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Systems {
     pub surface: Surface,
     pub schedule: [Option<Scheduled>; MAX_FAILURES],
     /// Failed systems (bits of `System::bit`).
-    pub failed: u32,
+    pub failed: u64,
     pub instruments: Instruments,
     /// Strikes so far (bits of `Strike::bit`), latched for the flight.
     pub strikes: u32,
@@ -256,30 +294,6 @@ impl Systems {
         self.failed & s.bit() != 0
     }
 
-    /// Bus voltage, V.
-    pub fn bus_voltage(&self) -> f64 {
-        if !self.has(System::Alternator) {
-            28.0
-        } else if self.instruments.battery <= 0.0 {
-            0.0
-        } else {
-            20.0 + 4.0 * (self.instruments.battery / BATTERY_CAPACITY).clamp(0.0, 1.0)
-        }
-    }
-
-    /// Battery current, A (positive charging).
-    pub fn ammeter(&self) -> f64 {
-        match (self.has(System::Alternator), self.instruments.battery > 0.0) {
-            (false, _) => 2.0,
-            (true, true) => -BUS_LOAD,
-            (true, false) => 0.0,
-        }
-    }
-
-    pub fn bus_alive(&self) -> bool {
-        self.bus_voltage() >= BUS_DEAD
-    }
-
     pub fn words(&self) -> impl Iterator<Item = u64> + '_ {
         let i = &self.instruments;
         let schedule = self.schedule.iter().flat_map(|s| match s {
@@ -293,7 +307,7 @@ impl Systems {
             .flat_map(|t| [t.time].into_iter().chain(t.pos).chain(t.vel).chain(t.att).map(f64::to_bits).chain([t.first.code()]));
         [
             self.surface.code(),
-            self.failed as u64,
+            self.failed,
             self.strikes as u64,
             self.touching as u64,
             self.strike_time.to_bits(),
@@ -303,8 +317,7 @@ impl Systems {
         .into_iter()
         .chain(schedule)
         .chain(
-            [i.pitot_trapped, i.static_trapped, i.vsi, i.last_altitude, i.spin, i.ai_error[0], i.ai_error[1], i.dg_error, i.battery]
-                .map(f64::to_bits),
+            [i.pitot_trapped, i.static_trapped, i.vsi, i.last_altitude, i.spin, i.ai_error[0], i.ai_error[1], i.dg_error].map(f64::to_bits),
         )
         .chain([self.air_time.to_bits()])
         .chain(touchdown)

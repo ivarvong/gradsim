@@ -72,6 +72,69 @@ pub struct Intake<T = f64> {
     pub failed: bool,
     /// Fraction of the throttle bore blocked by ice, 0..1.
     pub ice: f64,
+    /// The engine's slow state as the combustion sees it this tick (`Condition::NORMAL`: a warm, healthy engine).
+    pub condition: Condition,
+}
+
+/// What the engine's slow state (`powerplant`) makes of each combustion this tick: plain numbers, held over the
+/// step, constants to a differentiation. At `NORMAL` every factor is exactly 1 or 0, so a warm, healthy engine
+/// computes the same bits as the model had before these existed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Condition {
+    /// Fraction of the carburettor's fuel that reaches the cylinders in a burnable form (1 when warm and turning
+    /// faster than a crank; less when the intake is cold and the fuel wets its walls instead).
+    pub vaporised: f64,
+    /// Equivalence ratio added to the charge by liquid fuel on the intake's walls (the primer's spray, a flooded
+    /// intake), drawn in with the air; 0 when the walls are dry.
+    pub film: f64,
+    /// Of each magneto's plugs, left and right, the fraction that fire (fouling and a failed magneto take it down).
+    pub sparks: [f64; 2],
+    /// Fraction of the cylinders making power (a stuck valve leaves three of four).
+    pub cylinders: f64,
+    /// Factor on the indicated power from damage (detonation, overheating).
+    pub power: f64,
+    /// Factor on friction (oil starvation raises it; a seized engine has it very large).
+    pub friction: f64,
+    /// The starter's supply as a fraction of a fully charged battery's open-circuit voltage at rest (0 with the
+    /// battery off or flat): the starter's stall torque and free speed are in proportion to it.
+    pub starter: f64,
+}
+
+impl Condition {
+    pub const NORMAL: Condition =
+        Condition { vaporised: 1.0, film: 0.0, sparks: [1.0, 1.0], cylinders: 1.0, power: 1.0, friction: 1.0, starter: 1.0 };
+
+    /// The burn of all four cylinders with these magnetos, relative to both firing clean: a cylinder with both plugs
+    /// firing burns at 1, one at `SINGLE_MAGNETO`, none at 0 (each cylinder has one plug fed by each magneto).
+    pub fn ignition(&self, magnetos: Magnetos) -> f64 {
+        let [l, r] = self.sparks;
+        match magnetos {
+            Magnetos::Off => 0.0,
+            Magnetos::Left => SINGLE_MAGNETO * l,
+            Magnetos::Right => SINGLE_MAGNETO * r,
+            Magnetos::Both | Magnetos::Start => l * r + (l * (1.0 - r) + r * (1.0 - l)) * SINGLE_MAGNETO,
+        }
+    }
+
+    /// How unevenly the cylinders fire, 0 (smooth) and up: the spread of the per-cylinder burn about its mean, over
+    /// the mean, with the dead cylinders of a stuck valve counted. For sound and vibration; not a force.
+    pub fn roughness(&self, magnetos: Magnetos) -> f64 {
+        let [l, r] = self.sparks;
+        // Per cylinder: both plugs fire (burn 1), one (SINGLE_MAGNETO), none (0).
+        let (p2, p1) = match magnetos {
+            Magnetos::Off => (0.0, 0.0),
+            Magnetos::Left => (0.0, l),
+            Magnetos::Right => (0.0, r),
+            Magnetos::Both | Magnetos::Start => (l * r, l * (1.0 - r) + r * (1.0 - l)),
+        };
+        let live = self.cylinders.clamp(0.0, 1.0);
+        let mean = live * (p2 + p1 * SINGLE_MAGNETO);
+        let square = live * (p2 + p1 * SINGLE_MAGNETO * SINGLE_MAGNETO);
+        if mean <= 1e-9 {
+            return 0.0;
+        }
+        num::sqrt((square - mean * mean).max(0.0)) / mean
+    }
 }
 
 /// What the engine does at one instant.
@@ -182,7 +245,17 @@ impl EngineData {
     /// The throttle's open area, m^2, at lever `t` (0..1) with a fraction `ice` of the bore blocked.
     pub fn throttle_area<T: Scalar>(&self, t: T, ice: f64) -> T {
         let open = (T::ONE - num::cos(t * (0.5 * PI))) * (self.throttle_max - self.throttle_idle) + self.throttle_idle;
-        open * (1.0 - ice.clamp(0.0, 1.0))
+        // Ice grows on the bore and the plate's edge and closes the gap around the plate: it takes an area from the
+        // opening, not a fraction of it, so the same ice chokes a nearly closed throttle (glide power) where an open
+        // one hardly notices it (the FAA's icing chart: worst at glide power). `ice` is the fraction of the bore's
+        // full area it covers. With none the area is the opening's, bit for bit.
+        if ice > 0.0 {
+            // A leak past the plate stays until the bore is iced shut (ice 1).
+            let ice = ice.clamp(0.0, 1.0);
+            (open - self.throttle_max * ice).max(self.throttle_idle * 0.05 * (1.0 - ice))
+        } else {
+            open
+        }
     }
 
     /// The engine's air mass flow (kg/s) at manifold pressure `map` and crankshaft speed `w`, and its slope with `map`.
@@ -343,21 +416,26 @@ impl EngineData {
         let rho_inlet = intake.pressure / (inlet_t * crate::air::R);
         let lever = u.mixture;
         let metering = if lever < 0.05 { T::ZERO } else { lever * 0.6 + 0.4 };
-        let phi = metering * FULL_RICH * num::sqrt(T::from_f64(crate::air::RHO0) / rho_inlet);
-        let fuel_flow = if intake.fuel { air * phi * STOICHIOMETRIC } else { T::ZERO };
+        let metered = metering * FULL_RICH * num::sqrt(T::from_f64(crate::air::RHO0) / rho_inlet);
+        let fuel_flow = if intake.fuel { air * metered * STOICHIOMETRIC } else { T::ZERO };
+        // The charge's equivalence ratio: what the carburettor meters and reaches the cylinders burnable, and what the
+        // wet intake adds. Warm and dry (`Condition::NORMAL`) it is the metered ratio itself.
+        let c = &intake.condition;
+        let carried = if c.vaporised == 1.0 { metered } else { metered * c.vaporised };
+        let carried = if intake.fuel { carried } else { T::ZERO };
+        let phi = if c.film > 0.0 { carried + c.film } else { carried };
         let mixture = linear(&self.mixture_power, phi);
-        let magnetos = match u.magnetos {
-            Magnetos::Off => 0.0,
-            Magnetos::Left | Magnetos::Right => SINGLE_MAGNETO,
-            Magnetos::Both | Magnetos::Start => 1.0,
-        };
-        let running = intake.fuel && !intake.failed && magnetos > 0.0 && mixture > 0.0 && w > FIRING_SPEED;
+        let magnetos = c.ignition(u.magnetos);
+        let lit = intake.fuel || c.film > 0.0;
+        let running = lit && !intake.failed && magnetos > 0.0 && mixture > 0.0 && w > FIRING_SPEED;
         let gross = if running { (self.gross_imep(map, intake.pressure, inlet_t) * mixture * magnetos).max(0.0) } else { T::ZERO };
+        let gross = if c.cylinders == 1.0 && c.power == 1.0 { gross } else { gross * (c.cylinders * c.power) };
         let pumping = intake.pressure - map;
         let gas_torque = torque(gross - pumping);
         let friction_torque = torque(friction_mep(w)) * num::tanh(w / 2.0);
+        let friction_torque = if c.friction == 1.0 { friction_torque } else { friction_torque * c.friction };
         let starter_torque = match u.magnetos {
-            Magnetos::Start => ((T::ONE - w / STARTER_FREE) * STARTER_TORQUE).max(0.0),
+            Magnetos::Start => ((T::from_f64(c.starter) - w / STARTER_FREE) * STARTER_TORQUE).max(0.0),
             Magnetos::Off | Magnetos::Left | Magnetos::Right | Magnetos::Both => T::ZERO,
         };
         let brake_power = (gas_torque - friction_torque) * w;

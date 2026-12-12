@@ -72,6 +72,17 @@ pub enum AdvanceError {
     Sim(SimError),
 }
 
+/// Why a `set` was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetError {
+    /// No such item.
+    Unknown,
+    /// Out of its range or spacing.
+    Value,
+    /// This vehicle has no such panel.
+    Vehicle,
+}
+
 // One session per process: the variants' sizes do not matter.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
@@ -186,6 +197,26 @@ impl Session {
             }
             Craft::Sr71 { .. } => Ok(()),
         }
+    }
+
+    /// Set a C172's panel item or failure `i` (`c172::settable`) to `value`, now, between ticks. A host records it as a
+    /// log's `set` line at the current tick, so a replay sets it at the same point.
+    pub fn set(&mut self, i: usize, value: i32) -> Result<(), SetError> {
+        match &mut self.craft {
+            Craft::C172 { state, controls, .. } => {
+                let fuel_on = !matches!(controls.fuel_selector, crate::controls::FuelSelector::Off);
+                c172::set(state, i, value, fuel_on).map_err(|e| match e {
+                    c172::panel::PanelError::Unknown => SetError::Unknown,
+                    c172::panel::PanelError::Value => SetError::Value,
+                })
+            }
+            Craft::Sr71 { .. } => Err(SetError::Vehicle),
+        }
+    }
+
+    /// The C172's panel, when this session flies one.
+    pub fn panel(&self) -> Option<&c172::panel::Panel> {
+        self.c172_state().map(|s| &s.discrete.panel)
     }
 
     /// Advance an SR-71 `ticks` steps holding one set of controls.

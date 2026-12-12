@@ -25,6 +25,9 @@
 //! `scenario <directive>` (format 4, C172 only, any number): the flight's scenario, line by line in the grammar of
 //! `c172::scenario` (weather, loading, surface, failures). Without any, the scenario is calm and standard.
 //! A `row` is the tick at which the controls changed, then the controls in their wire units.
+//! `set <tick> <item> <value>` (format 5, C172 only, any number, ticks not decreasing): the pilot or an instructor set
+//! a panel item or a failure (`c172::settable`: `master_battery`, `com1_standby`, `fail.vacuum`, ...) before that
+//! tick's step, in the order the lines are written.
 //!
 //! Version 2 logs (C172 only, no fuel, no layered terrain) are still read.
 use crate::c172::scenario::Scenario;
@@ -39,9 +42,9 @@ use crate::terrain::{Terrain, Tile};
 use crate::time::TimeError;
 use crate::world::Spawn;
 
-pub const FORMAT: u32 = 4;
+pub const FORMAT: u32 = 5;
 /// Older formats this reader still accepts.
-pub const READS: [u32; 3] = [2, 3, 4];
+pub const READS: [u32; 4] = [2, 3, 4, 5];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LogError {
@@ -86,6 +89,10 @@ pub enum LogError {
     RowsNotAscending {
         line: usize,
     },
+    /// A `set` line naming no item, with a value the item cannot take, or out of tick order.
+    Set {
+        line: usize,
+    },
     EndBeforeLastRow,
     Timestep(TimeError),
 }
@@ -101,7 +108,7 @@ pub enum TerrainRef {
 /// The vehicle and how it started, with its control rows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Flight {
-    C172 { scenario: Scenario, rows: Vec<(u64, Controls)> },
+    C172 { scenario: Scenario, rows: Vec<(u64, Controls)>, sets: Vec<(u64, usize, i32)> },
     Sr71 { start: Sr71Start, rows: Vec<(u64, sr71::controls::Controls)> },
 }
 
@@ -188,6 +195,7 @@ impl Log {
         let (mut fuel, mut power): (Seen<FuelLoad>, Seen<f64>) = (None, None);
         let mut raw_rows: Vec<(usize, u64, Vec<i32>)> = Vec::new();
         let mut scenario_lines: Vec<(usize, String)> = Vec::new();
+        let mut sets: Vec<(usize, u64, usize, i32)> = Vec::new();
         for (line, text) in lines {
             let mut w = text.split_whitespace();
             match w.next() {
@@ -266,6 +274,18 @@ impl Log {
                         _ => raw_rows.push((line, tick, values)),
                     }
                 }
+                Some("set") if format >= 5 => {
+                    let tick: u64 = number(w.next(), line, "tick")?;
+                    let item = w.next().and_then(crate::c172::settable).ok_or(LogError::Set { line })?;
+                    let value: i32 = number(w.next(), line, "integer value")?;
+                    if item < crate::c172::panel::COUNT && crate::c172::panel::Panel::valid(item, value).is_err() {
+                        return Err(LogError::Set { line });
+                    }
+                    if sets.last().is_some_and(|(_, t, _, _)| tick < *t) {
+                        return Err(LogError::Set { line });
+                    }
+                    sets.push((line, tick, item, value));
+                }
                 Some("end") => {
                     let tick: u64 = number(w.next(), line, "end tick")?;
                     once(&mut end, (tick, hex(w.next(), line, "hex fingerprint")?), line, "end")?;
@@ -316,11 +336,14 @@ impl Log {
                         Ok((tick, parsed.map_err(|error| LogError::Controls { line, error })?))
                     })
                     .collect::<Result<Vec<_>, LogError>>()?;
-                Flight::C172 { scenario, rows }
+                Flight::C172 { scenario, rows, sets: sets.iter().map(|(_, t, i, v)| (*t, *i, *v)).collect() }
             }
             Kind::Sr71 => {
                 if let Some((line, _)) = scenario_lines.first() {
                     return Err(LogError::NotForThisVehicle { line: *line, keyword: "scenario" });
+                }
+                if let Some((line, ..)) = sets.first() {
+                    return Err(LogError::NotForThisVehicle { line: *line, keyword: "set" });
                 }
                 let (_, fuel) = fuel.ok_or(LogError::Missing("fuel"))?;
                 let power = power.map_or(0.0, |(_, p)| p);
@@ -368,6 +391,10 @@ pub enum ReplayError {
     Timestep(TimeError),
     Session(SessionError),
     Sim(SimError),
+    /// A logged `set` the session refused.
+    Set {
+        tick: u64,
+    },
 }
 
 /// Where a replay ended.
@@ -405,9 +432,27 @@ pub fn replay(log: &Log, tiles: &[Tile]) -> Result<(Ended, Verdict), ReplayError
         };
     let until = ends(log.flight.ticks());
     match &log.flight {
-        Flight::C172 { rows, .. } => {
+        Flight::C172 { rows, sets, .. } => {
+            // Advance row by row, stopping at each `set` to apply it before its tick's step.
+            let mut next_set = sets.iter().peekable();
             for ((from, controls), until) in rows.iter().zip(until) {
-                session.advance(controls, until - from).map_err(ReplayError::Sim)?;
+                let mut at = *from;
+                loop {
+                    while let Some((_, item, value)) = next_set.next_if(|(t, _, _)| *t <= at) {
+                        session.set(*item, *value).map_err(|_| ReplayError::Set { tick: at })?;
+                    }
+                    let stop = next_set.peek().map_or(until, |(t, _, _)| (*t).min(until));
+                    session.advance(controls, stop - at).map_err(ReplayError::Sim)?;
+                    at = stop;
+                    if at >= until {
+                        break;
+                    }
+                }
+            }
+            for (t, item, value) in next_set {
+                if *t <= log.end_tick {
+                    session.set(*item, *value).map_err(|_| ReplayError::Set { tick: *t })?;
+                }
             }
         }
         Flight::Sr71 { rows, .. } => {

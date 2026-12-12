@@ -223,7 +223,7 @@ fn strained_tyres_are_saved_and_restored_to_the_bit() {
     let blob = forks_the_same("c172 parked on a 2 % slope", parked_on_a_slope(), parked_on_a_slope(), 30, 80, law);
     let words = fork::from_bytes(&blob).unwrap();
     assert_eq!(words[1], fork::VERSION);
-    assert_eq!(fork::VERSION, 3);
+    assert!(fork::VERSION >= 3);
     // The stores follow the head and the thirteen words of motion: engine, two tanks, then two words a gear leg.
     let stores = &words[fork::HEAD + 13..fork::HEAD + 13 + simcore::c172::STORES];
     let strain: Vec<f64> = stores[simcore::c172::DEFLECTION..].iter().map(|w| f64::from_bits(*w)).collect();

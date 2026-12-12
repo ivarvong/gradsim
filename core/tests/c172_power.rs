@@ -35,7 +35,15 @@ pub fn equilibrium(h: f64, tas: f64, mixture: f64) -> Equilibrium {
     let (p, t) = (st.pressure_at(h), st.temperature_at(h));
     let rho = p / (287.052_87 * t);
     let sound = (1.4 * 287.052_87 * t).sqrt();
-    let intake = Intake { pressure: p, temperature: t, qbar: 0.5 * rho * tas * tas, fuel: true, failed: false, ice: 0.0 };
+    let intake = Intake {
+        pressure: p,
+        temperature: t,
+        qbar: 0.5 * rho * tas * tas,
+        fuel: true,
+        failed: false,
+        ice: 0.0,
+        condition: simcore::c172::engine::Condition::NORMAL,
+    };
     let u = controls(mixture);
     let net = |w: f64| {
         let e = veh.data.engine.evaluate(w, &u, &intake);
@@ -121,14 +129,30 @@ fn power_lapse_with_height() {
         for ft in [0.0, 4000.0, 8000.0, 12000.0] {
             let h = ft * FT;
             let (p, t) = (st.pressure_at(h), st.temperature_at(h));
-            let intake = Intake { pressure: p, temperature: t, qbar: 0.0, fuel: true, failed: false, ice: 0.0 };
+            let intake = Intake {
+                pressure: p,
+                temperature: t,
+                qbar: 0.0,
+                fuel: true,
+                failed: false,
+                ice: 0.0,
+                condition: simcore::c172::engine::Condition::NORMAL,
+            };
             let best =
                 (0..=30).map(|k| veh.data.engine.evaluate(w, &controls(1.0 - k as f64 * 0.02), &intake).brake_power).fold(0.0, f64::max);
             let rich = veh.data.engine.evaluate(w, &controls(1.0), &intake).brake_power;
             let sigma = p / t / (101_325.0 / 288.15);
             let gagg = (sigma - 0.117) / 0.883;
             let sl = {
-                let i0 = Intake { pressure: 101_325.0, temperature: 288.15, qbar: 0.0, fuel: true, failed: false, ice: 0.0 };
+                let i0 = Intake {
+                    pressure: 101_325.0,
+                    temperature: 288.15,
+                    qbar: 0.0,
+                    fuel: true,
+                    failed: false,
+                    ice: 0.0,
+                    condition: simcore::c172::engine::Condition::NORMAL,
+                };
                 (0..=30).map(|k| veh.data.engine.evaluate(w, &controls(1.0 - k as f64 * 0.02), &i0).brake_power).fold(0.0, f64::max)
             };
             println!(
@@ -239,7 +263,15 @@ fn cruise_at_66_percent() {
     let steps = (300.0 / dt) as usize;
     for i in 0..steps {
         let x = s.snapshot();
-        let intake = Intake { pressure: p, temperature: t, qbar: 0.5 * rho * x.true_airspeed.powi(2), fuel: true, failed: false, ice: 0.0 };
+        let intake = Intake {
+            pressure: p,
+            temperature: t,
+            qbar: 0.5 * rho * x.true_airspeed.powi(2),
+            fuel: true,
+            failed: false,
+            ice: 0.0,
+            condition: simcore::c172::engine::Condition::NORMAL,
+        };
         let mut u = analog(0.0, 0.0, 0.0, throttle);
         u.mixture = Controls::from_analog([0.0, 0.0, 0.0, 0.0, lever, 0.0]).unwrap().throttle;
         let bhp = veh.data.engine.evaluate(x.c172.unwrap().rpm / RPM, &u, &intake).brake_power / 745.7;

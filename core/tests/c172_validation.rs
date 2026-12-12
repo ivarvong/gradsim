@@ -502,7 +502,15 @@ fn flaps_balloon_and_pitch_up_and_steepen_the_glide() {
 use simcore::c172::engine::{Intake, RPM};
 
 fn sea_level_intake() -> Intake {
-    Intake { pressure: air::P0, temperature: 288.15, qbar: 0.0, fuel: true, failed: false, ice: 0.0 }
+    Intake {
+        pressure: air::P0,
+        temperature: 288.15,
+        qbar: 0.0,
+        fuel: true,
+        failed: false,
+        ice: 0.0,
+        condition: simcore::c172::engine::Condition::NORMAL,
+    }
 }
 
 /// Controls with a throttle and a mixture lever (0..1).
@@ -574,7 +582,15 @@ fn engine_against_the_rating_and_public_relations() {
     // Height: full throttle, the best mixture the lever finds, standard day, against Gagg and Farrar.
     let best_at = |h: f64| {
         let (p, t) = (st.pressure_at(h), st.temperature_at(h));
-        let at = Intake { pressure: p, temperature: t, qbar: 0.0, fuel: true, failed: false, ice: 0.0 };
+        let at = Intake {
+            pressure: p,
+            temperature: t,
+            qbar: 0.0,
+            fuel: true,
+            failed: false,
+            ice: 0.0,
+            condition: simcore::c172::engine::Condition::NORMAL,
+        };
         (0..=40).map(|k| veh.data.engine.evaluate(w, &engine_controls(1.0, 1.0 - k as f64 * 0.02), &at).brake_power).fold(0.0, f64::max)
     };
     let sl = best_at(0.0);
@@ -1537,10 +1553,14 @@ fn scheduled_failures_do_what_the_handbooks_describe() {
         src8,
     );
 
-    // Alternator: the battery carries the bus and the low-voltage light comes on.
+    // Alternator: the battery carries the bus; within a minute its polarisation takes it under 24.5 V, the light on.
     let mut s = kffa_session(&Scenario::parse("fail alternator").unwrap(), 3000.0 * FT, 100.0 * KT);
-    hold(&mut s, 5.0, 0.0, 3000.0 * FT, 0.75);
+    hold(&mut s, 60.0, 0.0, 3000.0 * FT, 0.75);
     let r = s.snapshot().c172.unwrap();
+    println!(
+        "RESULT alternator: bus {:.2} V, ammeter {:.1} A, low voltage {}, charge {:.3}",
+        r.bus_voltage, r.ammeter, r.low_voltage, r.electric.battery_charge
+    );
     check(
         "Alternator failed: the ammeter shows a discharge",
         1.0,
@@ -1549,7 +1569,7 @@ fn scheduled_failures_do_what_the_handbooks_describe() {
         false,
         Expect::Pass,
         "",
-        "POH sec. 3 (recalled: low-voltage light, ammeter discharge)",
+        "PHAK ch. 7 p. 7-31 (ammeter discharge); POH sec. 3 (low-voltage light below 24.5 V, recalled)",
     );
 
     // Asymmetric flaps: the left drive jammed up, 30 selected: the right wing lifts more and the aircraft rolls left.

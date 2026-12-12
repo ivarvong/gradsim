@@ -17,7 +17,7 @@ use crate::world::Anchor;
 use simkernel::body::Motion;
 use simkernel::frames::V as Vec3;
 
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Ratio of specific heats of air, as the Earth's standard atmosphere uses it for the speed of sound.
 const GAMMA: f64 = 1.4;
@@ -223,7 +223,12 @@ pub fn observe<E: Env>(
     let eye = veh.eye - e.cg;
     let mut snap =
         frame(env, anchor, dt, s.tick().0, m, eye, force, contacts, s.status, held, c172::fingerprint(s), provenance, Kind::C172);
-    let r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m));
+    let outside = match env.atmosphere(t, m.pos) {
+        Atmosphere::Gas { speed_of_sound, .. } => speed_of_sound * speed_of_sound / (GAMMA * air::R),
+        Atmosphere::Vacuum => 216.65,
+    };
+    let inlet = outside + controls.carb_heat.get() * c172::engine::CARB_HEAT_RISE;
+    let r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m), controls.magnetos, inlet);
     snap.indicated_airspeed = r.indicated_airspeed;
     snap.c172 = Some(r);
     snap.touchdown = s.discrete.systems.touchdown.and_then(|td| touchdown_terms(env, anchor, dt, &td));
@@ -526,6 +531,26 @@ pub const WIRE: &[Field] = &[
     ("touchdown_pitch", |s| s.touchdown.map_or(0.0, |t| t.pitch)),
     ("touchdown_roll", |s| s.touchdown.map_or(0.0, |t| t.roll)),
     ("touchdown_wheel", |s| s.touchdown.map_or(0.0, |t| t.first.code() as f64)),
+    // Schema 8: the systems (docs/systems-state.md): the engine's slow state, the fuel and the electrical system.
+    ("cht", |s| s.c172.map_or(0.0, |r| r.engine.cht)),
+    ("oil_quantity", |s| s.c172.map_or(0.0, |r| r.engine.oil_quantity)),
+    ("intake_fuel", |s| s.c172.map_or(0.0, |r| r.engine.film)),
+    ("primer_fuel", |s| s.c172.map_or(0.0, |r| r.engine.primer)),
+    ("engine_roughness", |s| s.c172.map_or(0.0, |r| r.engine.roughness)),
+    ("detonation", |s| s.c172.map_or(0.0, |r| r.engine.knock)),
+    ("engine_damage", |s| s.c172.map_or(0.0, |r| r.engine.damage)),
+    ("charge_phi", |s| s.c172.map_or(0.0, |r| r.engine.phi)),
+    ("carburettor_temperature", |s| s.c172.map_or(0.0, |r| r.engine.carburettor_temperature)),
+    ("air_moisture", |s| s.c172.map_or(0.0, |r| r.engine.moisture)),
+    ("strainer_water", |s| s.c172.map_or(0.0, |r| r.engine.strainer_water)),
+    ("water_slug", |s| s.c172.map_or(0.0, |r| r.engine.water_slug)),
+    ("tank_left_feeds", |s| s.c172.map_or(0.0, |r| r.engine.tank_open[0] as u32 as f64)),
+    ("tank_right_feeds", |s| s.c172.map_or(0.0, |r| r.engine.tank_open[1] as u32 as f64)),
+    ("avionics_bus", |s| s.c172.map_or(0.0, |r| r.electric.avionics_bus)),
+    ("alternator_current", |s| s.c172.map_or(0.0, |r| r.electric.alternator_current)),
+    ("starter_current", |s| s.c172.map_or(0.0, |r| r.electric.starter_current)),
+    ("battery_charge", |s| s.c172.map_or(0.0, |r| r.electric.battery_charge)),
+    ("over_voltage", |s| s.c172.map_or(0.0, |r| r.electric.over_voltage as u32 as f64)),
 ];
 
 const GEAR_STATES: [&str; 4] = ["down", "up", "moving up", "moving down"];
@@ -555,7 +580,7 @@ pub fn to_wire(s: &Snapshot) -> Vec<f64> {
 pub fn schema_json(tick_hz: u32, errors: &[&str]) -> String {
     let list = |items: &mut dyn Iterator<Item = &str>| items.map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"schema\":{},\"core\":\"{}\",\"tick_hz\":{},\"control_scale\":{},\"controls\":[{}],\"fields\":[{}],\"status\":[{}],\"provenance\":[{}],\"errors\":[{}],\"vehicles\":[{}],\"vehicle_controls\":{{{}}},\"inlet_states\":[{}],\"gear_states\":[{}],\"chute_states\":[{}],\"limits\":[{}],\"sr71_tanks\":[{}],\"sr71_tank_capacity_kg\":[{}],\"flap_positions\":[{}],\"magneto_positions\":[{}],\"fuel_positions\":[{}],\"legacy_controls\":[{}],\"c172_neutral\":[{}],\"c172_limits\":[{}],\"c172_categories\":[\"utility\",\"normal\",\"outside\"],\"c172_systems\":[{}],\"c172_strikes\":[{}],\"c172_wheels\":[{}],\"c172_surfaces\":[{}]}}",
+        "{{\"schema\":{},\"core\":\"{}\",\"tick_hz\":{},\"control_scale\":{},\"controls\":[{}],\"fields\":[{}],\"status\":[{}],\"provenance\":[{}],\"errors\":[{}],\"vehicles\":[{}],\"vehicle_controls\":{{{}}},\"inlet_states\":[{}],\"gear_states\":[{}],\"chute_states\":[{}],\"limits\":[{}],\"sr71_tanks\":[{}],\"sr71_tank_capacity_kg\":[{}],\"flap_positions\":[{}],\"magneto_positions\":[{}],\"fuel_positions\":[{}],\"legacy_controls\":[{}],\"c172_neutral\":[{}],\"c172_limits\":[{}],\"c172_categories\":[\"utility\",\"normal\",\"outside\"],\"c172_systems\":[{}],\"c172_strikes\":[{}],\"c172_wheels\":[{}],\"c172_surfaces\":[{}],\"panel\":[{}],\"settable\":[{}]}}",
         SCHEMA_VERSION,
         CORE_VERSION,
         tick_hz,
@@ -583,5 +608,28 @@ pub fn schema_json(tick_hz: u32, errors: &[&str]) -> String {
         list(&mut c172::systems::Strike::ALL.iter().map(|x| x.name())),
         list(&mut c172::systems::Wheel::ALL.iter().map(|x| x.name())),
         list(&mut c172::systems::Surface::ALL.iter().map(|x| x.name())),
+        c172::panel::ITEMS
+            .iter()
+            .map(|i| {
+                let extra = match i.kind {
+                    c172::panel::Kind::Breaker(a) => format!(",\"amps\":{a}"),
+                    c172::panel::Kind::Frequency(k) => format!(",\"step\":{k}"),
+                    _ => String::new(),
+                };
+                format!(
+                    "{{\"name\":\"{}\",\"kind\":\"{}\",\"min\":{},\"max\":{},\"running\":{},\"cold\":{}{},\"tip\":\"{}\"}}",
+                    i.name,
+                    i.kind.name(),
+                    i.min,
+                    i.max,
+                    i.running,
+                    i.cold,
+                    extra,
+                    i.tip.replace('"', "'")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        list(&mut (0..c172::panel::COUNT + c172::systems::System::ALL.len()).filter_map(c172::settable_name).collect::<Vec<_>>().iter().map(|s| s.as_str())),
     )
 }

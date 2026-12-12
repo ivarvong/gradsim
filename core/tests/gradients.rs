@@ -1686,7 +1686,8 @@ fn a_look_at_the_glide_that_does_not_trim() {
 // ---- (e) the f64 path --------------------------------------------------------------------------------------------
 
 /// `simrun bench` through the library: the hold pilot deciding every 12 ticks, 36,000 ticks.
-fn bench(scenario: &[&str]) -> u64 {
+/// Returns the session's fingerprint (body, stores and discrete state) and the body's alone.
+fn bench(scenario: &[&str]) -> (u64, u64) {
     let mut setup = Setup::default_for(Kind::C172);
     setup.scenario = c172::scenario::Scenario::parse(&scenario.join("\n")).unwrap().text;
     let mut session = setup.open(Provenance::Integrated).unwrap();
@@ -1697,13 +1698,19 @@ fn bench(scenario: &[&str]) -> u64 {
         let action = pilot.act(&session.snapshot());
         session.advance_wire(&action, every).unwrap();
     }
-    session.fingerprint()
+    let body = simkernel::step::fingerprint_with(&session.c172_state().unwrap().body, core::iter::empty());
+    (session.fingerprint(), body)
 }
 
 #[test]
 fn the_f64_step_is_the_recorded_one() {
-    assert_eq!(format!("{:016x}", bench(&[])), "6ce8c75ee466d9f1");
-    assert_eq!(format!("{:016x}", bench(&WIND)), "9b99bb20b128732e");
+    // The motion (body and stores) is main 806b850's to the bit (6ce8c75ee466d9f1 and 9b99bb20b128732e in full
+    // there); the full fingerprints moved when the systems' state (powerplant, panel, electrical, fuel) joined it.
+    let (calm, wind) = (bench(&[]), bench(&WIND));
+    assert_eq!(format!("{:016x}", calm.1), "0ceaaf9d195646a5");
+    assert_eq!(format!("{:016x}", wind.1), "d4b839f3dcd804da");
+    assert_eq!(format!("{:016x}", calm.0), "16e420f0100999ee");
+    assert_eq!(format!("{:016x}", wind.0), "8ac5a96da83a3335");
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------
