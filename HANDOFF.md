@@ -18,6 +18,13 @@ with the tail clear (`core/tests/ground.rs`). The idle case is unchanged in kind
 mass, the main wheels' station (58.2 in), the nose strut's travel, the tailplane's area. One test bound moved: the
 scripted keyboard pilot with auto-rudder reaches 3.21 deg to the PAPI on the last mile (bound 3.16 to 3.25); its
 glide law wants retuning. Notes: `~/code/lab_notebook/gradsim-aft-stick-2026-12-12/NOTES.md`.
+Merged with `touch-retune` (d807a4d) and the touch flare re-measured on `a21aadbe`: the hold and the go-around
+criteria hold as they were, but at idle the same stick flares more, so HAND.throw.pitch is 0.70 (was 0.75). At 0.75
+half the circle from 15 ft floated to 2.49 m/s (2.15 on `d427253a`) and 0.6 of it ballooned 4.2 m into a propeller
+strike and a collapsed gear (the flare test failed on that row). At 0.70: half the circle 1.08 and 2.12 m/s on the
+main wheels, the thumb lifted at most +0.21 m/s on that, 0.6 from 15 ft a 2.5 m balloon and 4.6 m/s, whole. Not
+flown in a browser on this core. `./check.sh` on the merged tree: ALL CHECKS PASSED, node 381/0, core and
+fingerprints as above.
 
 ## Update 2026-12-09 (supersedes the section below where they disagree)
 
