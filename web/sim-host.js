@@ -155,6 +155,25 @@ export async function loadCore(bytes) {
       inbox(blob);
       check(x.sim_state_adopt());
     },
+    /**
+     * The checkride's coach (core/src/c172/coach.rs), or null on a core without it. From the current state, fly `rows`
+     * (C172 wire rows, one a tick) with `shapes` ({ control, centre, half }) scaled by `coeffs` added, on dual numbers;
+     * the session is not moved. Returns, per tick, a Float64Array of `2 + out * (k + 1)`: the values, their derivatives
+     * by shape (output-major, `k` each), contact, crashed. Throws on a rejected input or a divergence.
+     */
+    coach(rows, shapes, coeffs) {
+      if (!x.sim_coach) return null;
+      const n = schema.c172_neutral?.length ?? 13, k = 8, out = 11;
+      const buf = new ArrayBuffer(8 * 4 * shapes.length + 4 * n * rows.length), dv = new DataView(buf);
+      shapes.forEach((s, i) => { dv.setFloat64(24 * i, s.control, true); dv.setFloat64(24 * i + 8, s.centre, true); dv.setFloat64(24 * i + 16, s.half, true); });
+      coeffs.forEach((c, i) => dv.setFloat64(24 * shapes.length + 8 * i, c, true));
+      const base = 32 * shapes.length;
+      rows.forEach((r, t) => c172Wire(schema, r).forEach((v, j) => dv.setInt32(base + 4 * (t * n + j), v, true)));
+      inbox(buf);
+      check(x.sim_coach(rows.length, shapes.length));
+      const all = view(Float64Array, x.sim_outbox_ptr(), x.sim_outbox_len() / 8).slice(), w = 2 + out * (k + 1);
+      return { out, k, ticks: rows.length, at: (t) => all.subarray(t * w, (t + 1) * w) };
+    },
     fingerprint() {
       const w = wire();
       return w[field.fingerprint_hi].toString(16).padStart(8, "0") + w[field.fingerprint_lo].toString(16).padStart(8, "0");

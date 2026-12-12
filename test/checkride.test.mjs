@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { loadCore } from "../web/sim-host.js";
+import { loadCore, parseLog } from "../web/sim-host.js";
+import { encodeLink, decodeLink, verifyLink } from "../web/checkride/link.js";
 import { loadWorld, runwayEnd } from "../web/world.js";
 import { createScorer, digest, deviations, wrap } from "../web/checkride/scorer.js";
 import { replayAndScore } from "../web/checkride/flight.js";
@@ -209,4 +210,29 @@ test("the air work pilot passes the air work; the same pilot made sloppy fails e
   const bad = flyAirwork(core, MISSIONS.airwork, { steepBank: 53, turnAltitude: 8 });
   const b = await replayAndScore(core, bad.text, MISSIONS.airwork);
   onlyFails(b.result, ["steepTurn/bank", "steepTurn/altitude", "steepTurn/bank", "steepTurn/altitude"]);
+});
+
+test("a checkride link: the flight and its claimed score; verified only when the replay and the rescore agree", async () => {
+  const flight = flyAirwork(core, MISSIONS.airwork, { steepBank: 46, turnAltitude: 8 });
+  const scored = await replayAndScore(core, flight.text, MISSIONS.airwork);
+  const text = await encodeLink(flight.text, MISSIONS.airwork, scored.result, scored.digest);
+  console.log(`air work link: ${parseLog(flight.text).rows.length} control rows, ${parseLog(flight.text).end.tick} ticks; the fragment is ${text.length} characters (the log as text: ${flight.text.length})`);
+  const decoded = await decodeLink(text);
+  assert.equal(decoded.error, undefined);
+  assert.equal(decoded.logText.split("\n").filter((l) => l.startsWith("row ")).join("\n"), flight.text.split("\n").filter((l) => l.startsWith("row ")).join("\n"), "the rows come back as flown");
+  const v = await verifyLink(core, decoded);
+  assert.equal(v.status, "verified", v.why);
+  assert.equal(v.digest, scored.digest);
+  // A claim that is not the flight's score.
+  const better = await encodeLink(flight.text, MISSIONS.airwork, { ...scored.result, pass: true }, "0".repeat(64));
+  assert.equal((await verifyLink(core, await decodeLink(better))).status, "mismatch");
+  // One control changed: the replay no longer ends on the fingerprint the link claims.
+  const rows = parseLog(flight.text).rows;
+  const k = Math.floor(rows.length / 2);
+  const altered = flight.text.replace(`row ${rows[k].tick} ${rows[k].controls.join(" ")}`, `row ${rows[k].tick} ${rows[k].controls.map((c, i) => (i === 0 ? c + 1 : c)).join(" ")}`);
+  assert.notEqual(altered, flight.text);
+  assert.equal((await verifyLink(core, await decodeLink(await encodeLink(altered, MISSIONS.airwork, scored.result, scored.digest)))).status, "diverged");
+  // The bytes cut or flipped: not read at all.
+  assert.ok((await decodeLink(text.slice(0, -9))).error);
+  assert.ok((await decodeLink(text.slice(0, 40) + (text[40] === "A" ? "B" : "A") + text.slice(41))).error);
 });

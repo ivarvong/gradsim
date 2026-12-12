@@ -32,6 +32,7 @@ import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRu
   dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls } from "./fly.js";
 import { facesClear } from "./aircraft/c172-cabin.js";
 import { createHead, stepHead, headTouchdown, headCrash, applyHead, createChase, stepChase, gradeLanding } from "./feel.js";
+import { createCheckride } from "./checkride/page.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
 const START = { airport: "HPN", runway: "16" };
@@ -773,6 +774,8 @@ function flownNow() {
 
 // ---- Flight: live, replaying, or stopped -----------------------------------
 let core = null, renderer = null, recorder = null, replay = null, world = null, deviceKind = "?";
+/** The checkride (checkride/page.js), when the link names a mission (`?mission=`) or carries a flight to verify (`#c=`). */
+let checkride = null;
 // The autopilot is a Tape program (autopilot.js). `stick` is its latest answer, in the core's wire units.
 let autopilot = null;
 let sr71 = null;             // ?vehicle=sr71: the SR-71A's hooks (sr71-page.js), or null for the C172
@@ -807,13 +810,15 @@ function reset(level = false) {
   renderer?.jumped?.();
   if (!core) return;
   PLACE = PLACES[where];
+  const mission = sr71 ? null : checkride?.start() ?? null;
+  if (mission) PLACE = mission.place;
   sr71?.start(where);
   // "On final" in the Cessna starts established (spawn-trim.js establishFinal): trimmed on the glide path at the approach
   // speed with approach flaps. Solved once per place, in the air the flight will have (the scenario's), with the core
   // itself; the flight then starts further out and flies its first seconds, recorded like any others, before a frame.
   // The solve depends on nothing but the place and the scenario, so a link to such a flight finds the same start.
   let approach = null;
-  if (!sr71 && PLACE.approach && !level) {
+  if (!sr71 && PLACE.approach && !level && !mission) {
     if (core.setScenario) core.setScenario(SCENARIOS.find((sc) => sc.id === scenarioId)?.text ?? "");
     if (PLACE.established?.scenario !== scenarioId) PLACE.established = { ...establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle), scenario: scenarioId };
     approach = PLACE.established;
@@ -825,7 +830,7 @@ function reset(level = false) {
     PLACE.trimmed = trimCruise(core, PLACE);
     PLACE.spawn = { ...PLACE.spawn, speed: PLACE.trimmed.speed };
   }
-  if (!sr71 && core.setScenario) core.setScenario(SCENARIOS.find((sc) => sc.id === scenarioId)?.text ?? "");
+  if (!sr71 && core.setScenario) core.setScenario(mission ? mission.scenario : SCENARIOS.find((sc) => sc.id === scenarioId)?.text ?? "");
   core.init(PLACE);
   useCoreAnchor(PLACE);
   epoch = sky.within(new Date());
@@ -838,7 +843,8 @@ function reset(level = false) {
   const airborne = PLACE.spawn?.kind === "airborne";
   // Cruise links hold the trim and throttle the spawn was solved with, instead of the final's nose-up trim and 25 percent.
   const cruise = PLACE.trimmed ?? null;
-  const set = approach ?? cruise ?? (airborne ? FINAL : { trim: 0, throttle: 0 });
+  // A mission's start holds what its scenario trimmed the core to.
+  const set = mission ? { trim: core.get("trim"), throttle: core.get("throttle") } : approach ?? cruise ?? (airborne ? FINAL : { trim: 0, throttle: 0 });
   Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: set.trim, throttle: set.throttle, brake: 0, brakeLeft: 0, brakeRight: 0 });
   // Hands and feet at rest, the parking brake off, nothing flown yet; the auto-rudder says so when it is on.
   yoke = createYoke(); handYoke = createHand(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
@@ -851,6 +857,7 @@ function reset(level = false) {
   if (!sr71) { paintCockpit(); syncControls(true); }
   if (!sr71 && scenarioId === "hot") showMsg(`Density altitude ${Math.round(core.get("density_altitude") / FT / 100) * 100} ft`);
   $("where").textContent = airborne ? "Runway" : "Final";
+  checkride?.started();
   $("altQnh").textContent = "QNH " + (localSetting() / 100).toFixed(2);
   showMsg("");
 }
@@ -1129,6 +1136,7 @@ function flyRun(run, wait) {
     flownControls = controls;
     try { core.step(1, controls); }
     catch (err) { mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); break; }
+    checkride?.tick();
     const status = core.get("status");
     if (status !== 0) { showMsg(core.statusLabel(status) + ".\nReset to fly again, or Replay to watch it back."); break; }
   }
@@ -1585,6 +1593,20 @@ export async function bootFlight(scene, catalog = null) {
     window.gradsimBoot?.working("imagery");
     window.gradsimBoot?.watch(() => renderer.unsettled());
     where = params.get("start") === "final" ? "final" : "runway";
+    if (!sr71 && (flightScene.tools?.mission || /[#&]c=/.test(location.hash))) checkride = createCheckride({
+      core, logText: () => sealed(), pause: (on) => setPaused(on, true), openBrief,
+      restart: () => { reset(); noteFlight(); checkride.briefing(); },
+      // The debrief's replay: the flight from its nearest saved state at or before `tick`, paused there.
+      replayAt: (text, tick, checkpoints = []) => {
+        const log = parseLog(text);
+        replay = new Replay(core, log); mode = "replay"; acc = 0; showMsg("");
+        const from = checkpoints.filter((c) => c.tick <= tick).at(-1);
+        if (from) { try { core.loadState(from.blob); } catch { replay = new Replay(core, log); } }
+        replay.advance(Math.max(0, tick - core.get("tick")));
+        panelNow = null; useCoreAnchor(log.place);
+        setPaused(true, true);
+      },
+    }, { missionId: flightScene.tools?.mission ?? null, hash: location.hash });
     reset();
     if (scene.lat != null) {
       const g = world.tile.ground(scene.lat, scene.lon);
@@ -1608,7 +1630,8 @@ export async function bootFlight(scene, catalog = null) {
     // The briefing sheet (the data's credits are in the menu, About). A state link shows its instant, or its refusal, instead.
     // The tab says what is flown and where, not the default place.
     document.title = `${sr71 ? "SR-71A" : "Cessna 172"}: ${airport.name}`;
-    if (!scene.state) {
+    if (checkride && (checkride.verifyHash() || checkride.briefing())) { /* the checkride's own sheet */ }
+    else if (!scene.state) {
       // The instructions of the device in hand and of this start (fly.js briefFor): a controller, the keys where there is
       // a keyboard and a fine pointer, touch otherwise; the runway, final, or in the air somewhere.
       const kind = where === "runway" || where === "final" ? where : "air";

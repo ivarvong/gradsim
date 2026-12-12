@@ -536,3 +536,71 @@ pub extern "C" fn sim_nav_ptr() -> *const f64 {
 pub extern "C" fn sim_nav_len() -> u32 {
     9
 }
+
+// ---- The checkride's coach (core/src/c172/coach.rs). Reads the flight's session, changes nothing in it. ----
+// The host writes into the inbox, little-endian: `shapes` triples of f64 (control index into
+// `Inputs::CONTINUOUS`, centre tick, half width in ticks), `shapes` f64 coefficients, then `ticks` rows of the C172's
+// wire controls (i32, the schema's order). The rollout starts from the session's current state. The outbox then holds,
+// for each tick, `coach::OUT` values, `coach::OUT` times `coach::K` derivatives (output-major), whether a wheel
+// touched, and whether the aircraft had crashed (1 or 0): `2 + OUT * (K + 1)` f64. Codes as `sim_step_controls`.
+
+#[no_mangle]
+pub extern "C" fn sim_coach(ticks: u32, shapes: u32) -> u32 {
+    use crate::c172::coach;
+    let (ticks, shapes) = (ticks as usize, shapes as usize);
+    let blob = INBOX.with(|b| core::mem::take(&mut *b.borrow_mut()));
+    let n = crate::controls::COUNT;
+    if shapes > coach::K || blob.len() != 8 * 4 * shapes + 4 * n * ticks {
+        return code(Code::BadControls);
+    }
+    let f = |i: usize| f64::from_le_bytes(blob[8 * i..8 * i + 8].try_into().unwrap());
+    let mut sh = Vec::with_capacity(shapes);
+    for i in 0..shapes {
+        let (control, centre, half) = (f(3 * i), f(3 * i + 1), f(3 * i + 2));
+        if !(control >= 0.0 && control < 9.0 && control.fract() == 0.0 && centre.is_finite() && half > 0.0 && half.is_finite()) {
+            return code(Code::BadControls);
+        }
+        sh.push(coach::Shape { control: control as usize, centre, half });
+    }
+    let coeffs: Vec<f64> = (0..shapes).map(|i| f(3 * shapes + i)).collect();
+    if coeffs.iter().any(|c| !c.is_finite()) {
+        return code(Code::BadControls);
+    }
+    let base = 8 * 4 * shapes;
+    let mut controls = Vec::with_capacity(ticks);
+    for k in 0..ticks {
+        let raw: [i32; crate::controls::COUNT] =
+            core::array::from_fn(|j| i32::from_le_bytes(blob[base + 4 * (k * n + j)..base + 4 * (k * n + j) + 4].try_into().unwrap()));
+        match Controls::parse(raw) {
+            Ok(u) => controls.push(u),
+            Err(_) => return code(Code::BadControls),
+        }
+    }
+    SESSION.with(|cell| {
+        let guard = cell.borrow();
+        let Some(session) = guard.as_ref() else {
+            return code(Code::NotInitialised);
+        };
+        let Some((veh, env, state, _)) = session.c172_parts() else {
+            return code(Code::BadControls);
+        };
+        match coach::rollout(veh, env, session.anchor(), state, &controls, &sh, &coeffs, session.dt()) {
+            Ok(track) => {
+                let mut out = Vec::with_capacity(ticks * (2 + coach::OUT * (coach::K + 1)) * 8);
+                for k in 0..ticks {
+                    let row = track.values[k]
+                        .iter()
+                        .copied()
+                        .chain(track.grads[k].iter().flat_map(|g| g.iter().copied()))
+                        .chain([track.contact[k] as u8 as f64, track.crashed[k] as u8 as f64]);
+                    for x in row {
+                        out.extend_from_slice(&x.to_le_bytes());
+                    }
+                }
+                OUTBOX.with(|o| *o.borrow_mut() = out);
+                code(Code::Ok)
+            }
+            Err(_) => code(Code::Diverged),
+        }
+    })
+}
