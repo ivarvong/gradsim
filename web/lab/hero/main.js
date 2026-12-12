@@ -13,6 +13,7 @@ import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
 import { buildC172, createFlight, loadC172Ao } from "./data/aircraft.js";
 import { toGeo, LAT0, LON0, M_EAST, M_NORTH } from "./data/frame.js";
+import { createFly } from "./fly.js";
 
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
@@ -60,7 +61,8 @@ async function boot() {
   status("loading objects");
   const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH) });
   status("loading flight");
-  const flight = await createFlight(new URL("../../sim.wasm", location.href).href, base, { distance: num("dist", 3219), hold: Q.get("hold") ?? "hands-off" });
+  // Flyable (fly.js): flight.fly is null with loop=0 or fly=0, and the flight is then createFlight's own, untouched.
+  const flight = createFly(await createFlight(new URL("../../sim.wasm", location.href).href, base, { distance: num("dist", 3219), hold: Q.get("hold") ?? "hands-off" }), Q);
   let acAo = null; try { acAo = await loadC172Ao(); } catch (e) { console.warn("aircraft AO:", e); }
   const model = buildC172(acAo ? { ao: acAo } : {});
 
@@ -99,6 +101,8 @@ async function boot() {
   const NEAR = 0.3;
 
   function cameraOf(name) {
+    const flown = flight.fly?.camera(name, CAMERAS, model.eye);   // flying: the smoothed chase and the mouse look (fly.js)
+    if (flown) return flown;
     const B = fs.bodyToW;   // row-major 3x3, body -> W
     const col = (k) => [B[k], B[3 + k], B[6 + k]];
     const fwd = v3.norm(col(0)), upA = v3.norm(col(1));   // body frame B: x forward, y up, z right
@@ -243,7 +247,7 @@ async function boot() {
     device.queue.submit([enc.finish()]);
     prev = { vpNJ: st.vpNJ, eye: st.eye, fs: st.fs };
     S.frame++;
-    status(`frame ${S.frame} cam ${S.cam} exp ${S.exposure.toExponential(2)} err ${gpu.errors.length}`);
+    if (!flight.fly) status(`frame ${S.frame} cam ${S.cam} exp ${S.exposure.toExponential(2)} err ${gpu.errors.length}`);
   }
 
   // ---- exposure ----
@@ -263,10 +267,11 @@ async function boot() {
   async function tick(now) {
     const dt = Math.min((now - last) / 1000, 0.1); last = now;
     frameTimes.push(now); if (frameTimes.length > 600) frameTimes.shift();
-    if (S.playing) { flight.step(dt); S.time += dt; }
+    if (flight.fly) flight.fly.frame(now); else if (S.playing) { flight.step(dt); S.time += dt; }
     render();
+    flight.fly?.after();
     meterAndAdapt();
-    prof.read().then((t) => { if (t) gpuMs = t; });
+    prof.read().then((t) => { if (t) { gpuMs = t; flight.fly?.gpu(t); } });
     if (!S.stopped) requestAnimationFrame(tick);
   }
 
@@ -311,6 +316,7 @@ async function boot() {
     gpuMs: () => gpuMs,
     info: () => ({ cam: S.cam, exposure: S.exposure, sun: [S.sunAz, S.sunEl, S.sunTime], pos: fs.posW, kias: fs.kias, agl: fs.agl, geo: toGeo(fs.posW[0], fs.posW[2]), stats: scenery.stats, adapter: gpu.info }),
   };
+  flight.fly?.attach({ S, CAMERAS, model, hero: window.hero, canvas, gpu, groundAt });
   await settle(8);
   if (Q.get("loop") !== "0") requestAnimationFrame(tick); else S.stopped = true;
 }
