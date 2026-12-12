@@ -27,7 +27,9 @@ const GLOW_TINT = [1.0, 0.72, 0.45];
  * Chromatic adaptation: von Kries gains (per channel, in linear sRGB as a stand-in for cone space) that move the
  * scene's illuminant part of the way to the reference daylight. Gains are normalised to keep luminance.
  *
- * The degree. In daylight D = 0.7, CHOSEN: incomplete adaptation, so a low Sun still looks golden. It is the most
+ * The degree. In daylight D = 0.45, CHOSEN on frames, 12 December 2026: incomplete adaptation, so a low Sun looks
+ * golden and its shade blue (at 0.7, the value before, the golden hour's frame was two thirds neutralised: putty land
+ * under a white sky; daylight film, balanced for noon, adapts not at all). It is the most
  * the eye is given here; in less light it adapts less, because the cones' gain control stops following the light as
  * the light goes (von Kries scaling is the Weber regime of the cones; under it their gain is fixed). The published
  * form of that is the luminance term of R. W. G. Hunt's model ("Revised colour-appearance model for related and
@@ -42,7 +44,7 @@ const GLOW_TINT = [1.0, 0.72, 0.45];
  * 2026 the degree ROSE in twilight, to CIECAM02's 0.82, to take out a mauve that was the atmosphere's fault: see
  * atmosphere.js on ozone. Its gains at -4 degrees, 0.75 1.12 0.58, turned every white light yellow-green.)
  */
-export const ADAPTATION = 0.7;
+export const ADAPTATION = 0.45;
 /** Hunt's degree of adaptation for an adapting luminance LA (cd/m2) and an illuminant near white. */
 export const huntD = (LA) => { const c = Math.cbrt(Math.max(LA, 0)); return c / (2 + c); };
 /** The degree of chromatic adaptation at an adapting luminance LA (cd/m2): Hunt's, never more than ADAPTATION. */

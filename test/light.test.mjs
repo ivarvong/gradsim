@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { ciePsf, haloPsf, coreFraction, psfIntegral, sprite, HALO_PEAK, SPRITE_MAX } from "../web/gfx/glare.js";
 import { BEAMS, beamFactor, stepFraction, STEPS, STEP5, fixtureFor, DAY_AT_SUNRISE } from "../web/gfx/photometry.js";
 import { groundIlluminance, relativeIntensity, LUMINAIRES } from "../web/gfx/streetlights.js";
-import { neutral, neutralToe, toeFor, MAX_EXPOSURE } from "../web/gfx/tone.js";
+import { filmic, toeFor, MAX_EXPOSURE } from "../web/gfx/tone.js";
 import { railLights } from "../web/layers/lights.js";
 
 test("glare: the CIE 135 point-spread function integrates to about 1 and falls steeply", () => {
@@ -103,13 +103,17 @@ test("street lights: about 3 lux along a residential street, nothing above the h
   assert.equal(relativeIntensity(70, "street"), 1);
 });
 
-test("tone: the night toe is the PBR Neutral curve by day and relaxes as rods take over", () => {
-  for (const x of [0.001, 0.01, 0.05, 0.1, 0.18, 1, 5]) assert.deepEqual(neutralToe([x, x, x], 1), neutral([x, x, x]));
-  assert.ok(toeFor(1e-4) > 0.999, "daylight exposure: full toe");
+// 12 December 2026: the curve is AgX with the day's look (tone.js filmic); the look, not PBR Neutral's toe, is what
+// relaxes at night.
+test("tone: the day's look (contrast, saturation) is whole by day and relaxes as rods take over", () => {
+  assert.ok(toeFor(1e-4) > 0.999, "daylight exposure: the whole look");
   assert.ok(toeFor(MAX_EXPOSURE) < 0.3, `dark-adapted: ${toeFor(MAX_EXPOSURE)}`);
-  for (const toe of [0, 0.3, 1]) { let prev = -1; for (let x = 0; x < 4; x += 0.002) { const y = neutralToe([x, x, x], toe)[0]; assert.ok(y >= prev - 1e-12); prev = y; } }
-  // Moonlit ground at the night key 0.03: black under the full toe, readable without it.
-  assert.ok(neutralToe([0.03, 0.03, 0.03], 1)[0] < 0.006 && neutralToe([0.03, 0.03, 0.03], toeFor(MAX_EXPOSURE))[0] > 0.02);
+  for (const look of [0, 0.3, 1]) { let prev = -1; for (let x = 0; x < 4; x += 0.002) { const y = filmic([x, x, x], look)[0]; assert.ok(y >= prev - 1e-9); prev = y; } }
+  // Moonlit ground at the night key 0.03: under the day's contrast it is near black; the night's curve keeps it readable.
+  assert.ok(filmic([0.03, 0.03, 0.03], 1)[0] < 0.012 && filmic([0.03, 0.03, 0.03], toeFor(MAX_EXPOSURE))[0] > 0.025);
+  // And the night has less colour: the same green is nearer grey.
+  const sat = (c) => 1 - Math.min(...c) / Math.max(...c);
+  assert.ok(sat(filmic([0.02, 0.05, 0.02], toeFor(MAX_EXPOSURE))) < sat(filmic([0.02, 0.05, 0.02], 1)));
 });
 
 test("stars: Meeus's examples for sidereal time and precession; Sirius and Polaris where they are over HPN", async () => {
@@ -168,11 +172,11 @@ test("adaptation: the daylight degree by day, Hunt's as the light goes; a white 
   for (const LA of [103, 600, 2000, 4000, 20000]) assert.equal(adaptationDegree(LA), ADAPTATION);
   assert.ok(Math.abs(huntD(1) - 1 / 3) < 1e-12 && Math.abs(huntD(8) - 0.5) < 1e-12);
   let last = 1;
-  for (const LA of [100, 20, 3.7, 0.69, 0.12, 0.017, 1e-3, 0]) { const D = adaptationDegree(LA); assert.ok(D < last && D >= 0, `D ${D} at ${LA}`); last = D; }
+  for (const LA of [100, 4.3, 3.7, 0.69, 0.12, 0.017, 1e-3, 0]) { const D = adaptationDegree(LA); assert.ok(D < last && D >= 0, `D ${D} at ${LA}`); last = D; }
   assert.ok(adaptationDegree(0.69) > 0.28 && adaptationDegree(0.69) < 0.34 && adaptationDegree(1e-3) < 0.05);
   const L = createLightModel();
   const at = (alt) => L.at({ sun: { altitude: alt, azimuth: 240 }, moon: { altitude: -30, azimuth: 0 }, moonRadius: 0.26 }, 150, 1);
-  // By day the adapting luminance is over the cap's 102 cd/m2, so the gains are those of degree 0.7 exactly.
+  // By day the adapting luminance is far over the cap's 4.4 cd/m2, so the gains are those of the daylight degree exactly.
   for (const alt of [50, 26, 10]) assert.ok(at(alt).horizontal * SCENE_REFLECTANCE / Math.PI > 103, `daylight at ${alt}`);
   const sat = (c) => 1 - Math.min(...c) / Math.max(...c);
   const day = at(40).white, white0 = COLOURS.white.map((x, i) => x * day[i]);

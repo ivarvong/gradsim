@@ -90,9 +90,8 @@ export const OBSERVER = { age: 40, pigment: 0.5 };
 /** Largest core value (display units) and halo value one pixel out, CHOSEN so a coloured core keeps its hue under the tone curve (tone.js) and the halo never clips. */
 export const CORE_PEAK = 4.0, HALO_PEAK = 0.5;
 /**
- * The same limit for a saturated colour, CHOSEN 1: the tone curve (tone.js, Khronos PBR Neutral) turns a channel
- * above about 0.8 towards white, by a third at 4, and a signal's colour is its meaning: a PAPI's red at 4 came out
- * salmon. At 1 it keeps 98 % of its saturation. A white core has no hue to lose and keeps CORE_PEAK; between, by
+ * The same limit for a saturated colour, CHOSEN 1: the tone curve (tone.js) turns a bright channel towards white (AgX, by a quarter at 4; PBR Neutral before it by a
+ * third), and a signal's colour is its meaning: a PAPI's red at 4 came out salmon. At 1 it keeps 99 % of its saturation. A white core has no hue to lose and keeps CORE_PEAK; between, by
  * the colour's saturation (1 - min / max).
  */
 export const CORE_PEAK_SATURATED = 1.0;

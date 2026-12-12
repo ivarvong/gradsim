@@ -109,7 +109,8 @@ export function drawReportPanel(ctx, x, y, w, lines, size = 10) {
 
 // The test patches, drawn into the scene target (render.js, after the scene's layers) in scene pixels. Values are
 // pre-exposed HDR luminance chosen so the display shows them as intended: srgbDecode(d) for a display value d below
-// the tone curve's linear part (PBR Neutral is the identity under 0.76), so a ramp in d is a ramp on screen.
+// the tone curve (written when the curve, PBR Neutral, was the identity under 0.76; under tone.js's filmic curve the
+// ramp is monotonic but not linear on screen, and a patch's level is the curve's of srgbDecode(d)).
 const PATCH_VS = `#version 300 es
 uniform vec4 u_rect;    // x, y, w, h in clip space
 out vec2 v_uv;

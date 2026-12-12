@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { neutral, srgb, displayKey, exposureFor, adapt, adaptationTime, KEY, MAX_EXPOSURE, MID_GREY, SCENE_REFLECTANCE } from "../web/gfx/tone.js";
+import { filmic, srgb, displayKey, exposureFor, adapt, adaptationTime, KEY, MAX_EXPOSURE, MID_GREY, SCENE_REFLECTANCE } from "../web/gfx/tone.js";
 import { skyModel, atmosphere, transmittanceUv, transmittanceRMu, RG, RT } from "../web/gfx/atmosphere.js";
 import { phaseAngle, illuminatedFraction, moonIlluminance } from "../web/gfx/moon.js";
 import { createLightModel, direction, whiteGains, luminance } from "../web/gfx/light.js";
@@ -24,21 +24,29 @@ const dir = new URL("../web/world/", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("world.json", dir), "utf8"));
 const buf = (name) => { const b = readFileSync(new URL(name, dir)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 
-test("tone curve: monotonic, mid-grey to 0.14, nothing clipped below 44 times mid-grey", () => {
+// 12 December 2026: the curve is AgX with the day's look (tone.js filmic), not Khronos PBR Neutral, whose toe put
+// mid-grey at 0.14 and a sunlit canopy (0.07) at 0.03 (the audit's dark, flat daylight). The expectations are the new
+// curve's: mid-grey at the display's middle, a toe that keeps the shadows, the same no-clip bound.
+test("tone curve: monotonic, mid-grey to the display's middle, nothing clipped below 44 times mid-grey", () => {
   let prev = -1;
   for (let x = 0; x <= 64; x += 0.01) {
-    const y = neutral([x, x, x])[0];
-    assert.ok(y >= prev - 1e-12, `not monotonic at ${x}`);
-    assert.ok(y < 1, `reaches 1 at ${x}`);
+    const y = filmic([x, x, x])[0];
+    // (The sigmoid is a polynomial fit: under the look's absence it is level to 5e-6 at its very top.)
+    assert.ok(y >= prev - 1e-5, `not monotonic at ${x}`);
+    assert.ok(y <= 1, `over 1 at ${x}`);
     prev = y;
   }
-  assert.ok(Math.abs(neutral([MID_GREY, MID_GREY, MID_GREY])[0] - 0.14) < 1e-12, "mid-grey 0.18 shows as 0.14 (sRGB 105/255)");
-  assert.equal(Math.round(srgb(0.14) * 255), 105);
-  assert.equal(neutral([0, 0, 0])[0], 0);
+  for (const look of [0, 0.3, 1]) { prev = -1; for (let x = 0; x <= 16; x += 0.002) { const y = filmic([x, x, x], look)[0]; assert.ok(y >= prev - 1e-5, `look ${look}: not monotonic at ${x}`); prev = y; } }
+  const mid = filmic([MID_GREY, MID_GREY, MID_GREY])[0];
+  assert.equal(Math.round(srgb(mid) * 255), 127, "mid-grey 0.18 shows at the display's middle");
+  assert.equal(filmic([0, 0, 0])[0], 0);
+  // A sunlit summer canopy (luminance 0.07 at the day's exposure) and a sunlit white (1.0): the tonal range of a day.
+  const code = (x) => Math.round(srgb(filmic([x, x, x])[0]) * 255);
+  assert.ok(code(0.07) > 60 && code(0.07) < 75 && code(1) > 215 && code(1) < 230, `${code(0.07)} and ${code(1)}`);
   // Scene values up to 8 (44 x mid-grey, 5.5 stops above it) stay below the last 8-bit code: no clipping.
-  assert.ok(srgb(neutral([8, 8, 8])[0]) * 255 < 254.5);
+  assert.ok(srgb(filmic([8, 8, 8])[0]) * 255 < 254.5);
   // Hue kept: a saturated red stays red-dominant at 3 times overexposure.
-  const red = neutral([3, 0.4, 0.2]);
+  const red = filmic([3, 0.4, 0.2]);
   assert.ok(red[0] > red[1] && red[1] > red[2]);
   // sRGB: the standard's breakpoint and end points.
   assert.equal(srgb(0), 0); assert.ok(Math.abs(srgb(1) - 1) < 1e-12);

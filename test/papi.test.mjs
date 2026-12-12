@@ -9,7 +9,7 @@ import { papiIntensity, PAPI_CONTOURS, PAPI_WHITE_OVER_RED, PAPI_NIGHT, stepFrac
 import { papiTowards, placePapi, COLOURS } from "../web/layers/lights.js";
 import { lhaMesh, lensArea, LHA_ALBEDO } from "../web/gfx/lha.js";
 import { sprite, spritePixelDeg, corePeakFor, pointExposure, adaptedLuminance, POOL, WHITE_OVERDRIVE, VIEWER_PIXEL_DEG, CORE_PEAK } from "../web/gfx/glare.js";
-import { neutral, MAX_EXPOSURE, exposureFor, displayKey } from "../web/gfx/tone.js";
+import { filmic, MAX_EXPOSURE, exposureFor, displayKey } from "../web/gfx/tone.js";
 
 const world = JSON.parse(readFileSync(new URL("../web/world/world.json", import.meta.url), "utf8"));
 const hpn = world.airports.find((a) => a.id === "HPN");
@@ -188,7 +188,7 @@ test("a signal keeps its colour: the red core stops where the tone curve would s
   close(corePeakFor([1, 1, 1]), CORE_PEAK, 1e-12);
   const red = COLOURS.red, peak = corePeakFor(red), m = Math.max(...red), shown = red.map((c) => c / m * peak);
   assert.ok(peak < 1.1, `red's limit ${peak}`);
-  const out = neutral(shown), outHot = neutral(red.map((c) => c / m * CORE_PEAK));
+  const out = filmic(shown), outHot = filmic(red.map((c) => c / m * CORE_PEAK));
   const sat = (c) => 1 - Math.min(...c) / Math.max(...c);
   assert.ok(sat(out) > 0.9, `saturation kept ${sat(out)}`);
   assert.ok(sat(outHot) < sat(out) - 0.05, "at the white limit the same red has begun to whiten");
