@@ -371,6 +371,20 @@ pub fn wx_session(text: &str, agl: f64, speed: f64) -> simcore::session::Session
     .unwrap()
 }
 
+/// What the weather costs per step (run with `--ignored --nocapture`; release build; not a gate: the machine's load
+/// moves it).
+#[test]
+#[ignore]
+fn cost_per_step() {
+    let full = format!("{DAY}\nwx gust 12\nwx thermals 3 3.0 1800\nwx microburst 3000 0 15 1000\nwx terrain");
+    for (name, text) in [("calm (no wx)", "load 340 0 0 0"), ("column + turbulence", DAY), ("everything", full.as_str())].repeat(3) {
+        let mut s = wx_session(text, 600.0, 50.0);
+        let start = std::time::Instant::now();
+        let n = hold(&mut s, 60.0, 0.0, 600.0, 0.75).len() * 4;
+        println!("{name}: {:.1} us per 120 Hz step", start.elapsed().as_secs_f64() * 1e6 / n as f64);
+    }
+}
+
 #[test]
 fn a_c172_flies_in_the_day_and_replays_bit_for_bit() {
     let mut a = wx_session(DAY, 600.0, 50.0);
