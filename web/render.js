@@ -3,6 +3,7 @@
 // The scene is a stack of layers (layers/*.js). Each one draws one kind of thing from one source and can be
 // switched off without affecting the others. A layer is { id, label, source, draw(f) }, where `f` is the
 // per-frame state built here: camera, matrices, light and time. Layers allocate at creation, not per frame.
+import { createGpuTimer } from "./gfx/gputime.js";
 import { localFrame } from "./world.js";
 import { drawnTile, meshWindow } from "./surroundings.js";
 import { skyLayer } from "./layers/sky.js";
@@ -251,7 +252,9 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   // object with its scene scale multiplied, made once per change so the pipeline reallocates only then.
   // `govStep` is the frame-rate governor's step (gfx/governor.js ladder): work shed and the scene's scale; null as the tier.
   let govStep = null;
-  const effective = (name) => effectiveTier(name, govStep);
+  // `renderScale` is the frame pacer's knob (setRenderScale): the scene target's linear scale on top of the tier's.
+  let renderScale = 1;
+  const effective = (name) => { const t = effectiveTier(name, govStep); return renderScale === 1 ? t : { ...t, sceneScale: t.sceneScale * renderScale }; };
   const frame = localFrame(anchor.lat, anchor.lon, anchor.elevation);
   const anchorMsl = anchor.elevation - world.tile.geoid(anchor.lat, anchor.lon);
   const emptyVao = gl.createVertexArray();
@@ -427,7 +430,23 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       colorArray.resize(f.tier.imagery.layers - GLOBE_REGION.color);
     },
     /** The scene target's size in pixels and its scale relative to the tier's (for the frame-time readout). */
-    sceneSize: () => ({ size: pipeline.describe()?.scene ?? null, factor: govStep?.scale ?? 1, step: govStep?.label ?? null }),
+    sceneSize: () => ({ size: pipeline.describe()?.scene ?? null, factor: (govStep?.scale ?? 1) * renderScale, step: govStep?.label ?? (renderScale < 1 ? `scene ${Math.round(renderScale * 100)}%` : null) }),
+    /**
+     * The frame loop's quality knob (flight-page.js, "The loop and the renderer"): draw the scene at `scale` of its
+     * linear resolution (0 < scale <= 1; the canvas keeps its size and the composite upscales). The loop's pacer
+     * moves it to hold a frame rate; what it costs to change (here: the targets are allocated again) is the renderer's.
+     */
+    setRenderScale(scale) {
+      const s = Math.min(1, Math.max(0.25, Number(scale) || 1));
+      if (s === renderScale) return;
+      renderScale = s; f.tier = effective(tierName);
+    },
+    /**
+     * A timer of what frames cost on the GPU, for the loop's pacer (gfx/gputime.js: begin() at a frame's start, end()
+     * after its last command, poll() every animation frame; `sample(ms)` gets each measurement), or null when the
+     * context cannot tell.
+     */
+    gpuTimer(sample) { const t = createGpuTimer(gl, sample); return t.supported ? t : null; },
     /** The device report's patches: drawn `top` CSS pixels from the top of the screen, or not (null). */
     setReport(top) { reportTop = top; },
     /** Adapt the exposure at once on the next frame (a capture, a reset). */

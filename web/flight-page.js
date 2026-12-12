@@ -15,7 +15,6 @@ import { createSound } from "./sound.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
 import { createPacer, createRefresh } from "./gfx/pacer.js";
-import { createGpuTimer } from "./gfx/gputime.js";
 import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
@@ -530,7 +529,12 @@ function setFps(on) { fpsOn = on; $("fpsBtn").textContent = on ? "Frame time on"
 // only when that ladder is spent. Under automation (navigator.webdriver: the checks and captures draw every frame at
 // scale 1, and headless timing means nothing) there is no pacer unless ?governor=1 (all of it) or ?pace=1 (the rate
 // only); ?pace=0 turns it off for a pilot too. sim.renderScale(1) pins the scale by hand.
-let governor = null, govStep = null, pacing = null, gpuTimer = null;
+let governor = null, govStep = null, pacing = null, paceStep = null, gpuTimer = null;
+/** The pacer's step to the renderer: its tier if that changed, and its render scale (the seam: "The loop and the renderer"). */
+function applyPace(step) {
+  paceStep = step;
+  if (step.tier !== renderer.tier()) setTier(step.tier, false); else renderer.setRenderScale?.(step.scale);
+}
 // The display's refresh interval (gfx/pacer.js createRefresh), learned from the frames before the scene is up (nothing
 // is drawn in them, so their spacing is the display's own) and kept up by the pacer afterwards.
 const refresh = createRefresh();
@@ -542,6 +546,7 @@ function setTier(name, byHand = true) {
   if (!renderer) return;
   if (byHand) { governor?.disable(); pacing?.fix(name); }
   renderer.setTier(name, byHand ? null : govStep);
+  renderer.setRenderScale?.(byHand || !paceStep ? 1 : paceStep.scale);
   for (const b of document.querySelectorAll("#tiers button")) b.classList.toggle("on", b.dataset.tier === name);
 }
 setFps(fpsOn);
@@ -1340,6 +1345,31 @@ function ensureFrame() {
 }
 let liveRun = null;                  // a frame's ticks still to fly, while the SR-71's law answers (flyRun)
 let frameTicks = 0;                  // the ticks this frame flies (for the frame log)
+// THE LOOP AND THE RENDERER. The loop below owns time; a renderer owns pixels. What passes between them, and all that
+// does (so another renderer can be mounted in place of render.js without touching the loop, the pacer or the flight):
+//
+//   the picture   paint(alpha) gives renderer.draw a camera and `seconds`. The camera is the flight's eye at the
+//                 frame's presentation time: its position and attitude between the last two ticks (poseAt; `alpha`
+//                 is 1 on the newest tick), then the pilot's view applied. `seconds` is the flight's time at that same
+//                 instant (a fraction of a tick behind the newest when alpha < 1): anything the renderer animates
+//                 (water, clouds, propeller) should move by it and not by a clock of its own. Everything else in
+//                 the scene comes from the newest tick's snapshot.
+//   the rate      the loop decides which refreshes of the display get a new picture (gfx/pacer.js vsync). A renderer
+//                 draws when draw() is called and never schedules frames itself.
+//   the quality   renderer.setRenderScale(s), 0 < s <= 1: the scene's linear resolution as a share of full. It is the
+//                 pacer's one knob for holding the rate; how a renderer honours it (a smaller target and an upscale,
+//                 here) and what a change costs are its own. Optional: without it the pacer still holds the rate.
+//                 renderer.setTier(name) is the named quality level (the menu, the phone governor, and the pacer
+//                 when its smallest scale fails); renderer.tier() reads it.
+//   the cost      renderer.gpuTimer(sample), optional: an object with begin() (a frame's drawing starts), end(giveUp)
+//                 (its last command is issued; giveUp: ms after which the measurement is dropped) and poll() (called
+//                 every animation frame), which calls sample(ms) with the time from begin() to the GPU having finished
+//                 the frame. gfx/gputime.js does it with a WebGL fence; WebGPU has queue.onSubmittedWorkDone(). Without
+//                 it the pacer goes by late frames alone.
+//   loading       renderer.settled(): the world for this view is in. The pacer judges nothing before it.
+//   optional      renderer.hold(on) and renderer.again(): finish a frame without showing it, and show it (?present=late,
+//                 for measuring). A renderer without them is always presented in the frame that drew it.
+//
 // How a frame reaches the canvas when the pacer draws on every second (or third) refresh: in the frame that drew it
 // ("now"), or on the refresh after, the composite pass alone (?present=late: render.js hold, again). The browser shows
 // a canvas frame on the first refresh after the GPU has finished it, so a frame that takes about one refresh to finish
@@ -1391,7 +1421,7 @@ function frame(now) {
   if (!head.held && view.mode === "cockpit" && (view.yaw !== FRAMING[VISUAL].rest.yaw || view.pitch !== FRAMING[VISUAL].rest.pitch) && !view.pinned) Object.assign(view, recentre(view, FRAMING[VISUAL].rest, dt));
   if (pacing) {
     const step = pacing.drawn(now);
-    if (!governor && step !== govStep && pacing.state.enabled) { govStep = step; setTier(step.tier, false); }
+    if (!governor && step !== paceStep && pacing.targetMs !== null) applyPace(step);
   }
   if (governor && ++govFrames % 30 === 0) {
     const step = governor.update(now, frameClock.stats());
@@ -1428,7 +1458,7 @@ function frame(now) {
 function endFrame(now, t0) {
   work.step = performance.now() - t0 - work.autopilot;
   // "late" only while the loop is sure to run again on the next refresh: flying, paced, more than one refresh a frame.
-  const late = present === "late" && sceneOn && !paused && (mode === "live" || mode === "replay") && (pacing?.every ?? 1) > 1;
+  const late = present === "late" && !!renderer.hold && sceneOn && !paused && (mode === "live" || mode === "replay") && (pacing?.every ?? 1) > 1;
   renderer.hold?.(late);
   paint(mode === "live" || mode === "replay" ? alpha : 1);
   renderer.hold?.(false);
@@ -1552,8 +1582,8 @@ export async function bootFlight(scene, catalog = null) {
       const auto = device === "desktop" && renderer.tier() !== "low" && !chosen && params.get("pace") !== "1";
       pacing = createPacer({ tier: renderer.tier(), pixels: sceneCanvas.clientWidth * sceneCanvas.clientHeight * density * density, refresh, quality: auto ? "auto" : "fixed",
         spend: governor ? () => { const g = governor.state; return g.enabled && g.index < governor.steps.length - 1; } : null });
-      if (auto) govStep = pacing.step();
-      gpuTimer = createGpuTimer(sceneCanvas.getContext("webgl2"), (ms) => pacing.gpu(ms));
+      if (auto) paceStep = pacing.step();
+      gpuTimer = renderer.gpuTimer?.((ms) => pacing.gpu(ms)) ?? null;
     }
     setTier(renderer.tier(), false);
     setReport(reportOn);
@@ -1665,7 +1695,7 @@ export async function bootFlight(scene, catalog = null) {
       /** The frame pacer's state (gfx/pacer.js: the display's refresh, the rate held, the scale, the last measured frame cost) and the GPU timer's; null when there is none. */
       pacing: () => pacing && { ...pacing.state, label: pacing.label(), gpu: gpuTimer?.stats() ?? null },
       /** For measuring: hold `divisor` refreshes per frame and scale step `index` and stop the pacer deciding. */
-      pace: (divisor, index) => { if (!pacing) return null; govStep = pacing.hold(divisor, index); if (!governor) renderer.setTier(govStep.tier, govStep); return { ...pacing.state }; },
+      pace: (divisor, index) => { if (!pacing) return null; const step = pacing.hold(divisor, index); if (!governor) applyPace(step); return { ...pacing.state }; },
       /**
        * The presented frames since the log was last emptied (`frameLog(true)` empties it): per frame its timestamp, the
        * ticks flown, `alpha` (where between the last two ticks it was drawn), the view's eye and forward axis in the
@@ -1684,7 +1714,7 @@ export async function bootFlight(scene, catalog = null) {
       annunciations: () => alerts.active(), annunciationsShown: () => lastShown,
       /** Hold the scene at `scale` of the tier's resolution (1: full, for captures; the pacer's nearest step) and stop pacing; returns the scale drawn. */
       renderScale: (scale) => {
-        if (scale !== undefined) { pacing ??= createPacer({ tier: renderer.tier(), enabled: false }); governor?.disable(); govStep = pacing.pin(scale); renderer.setTier(renderer.tier(), govStep); }
+        if (scale !== undefined) { pacing ??= createPacer({ tier: renderer.tier(), enabled: false }); governor?.disable(); govStep = null; paceStep = pacing.pin(scale); setTier(renderer.tier(), false); }
         return renderer.sceneSize().factor;
       },
       /** For captures (headless timing means nothing): put the governor on rung `i` of its ladder and hold it there. */
