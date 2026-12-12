@@ -7,6 +7,26 @@ use simcore::atmos::{parse_scenario, WeatherSpec};
 use simcore::env::Geodetic;
 use simcore::num::Angle;
 
+#[test]
+fn carburettor_icing_bands() {
+    use simcore::atmos::airdata::{carb_icing, CarbIcing};
+    let k = |c: f64| c + 273.15;
+    // Points read from CAA Safety Sense 14's chart, and the CAA's own sentences.
+    let cases = [
+        ((5.0, 4.0), CarbIcing::SeriousAny, "0-10 C, high humidity"),
+        ((20.0, 12.0), CarbIcing::ModerateCruise, "moderate cruise / serious descent"),
+        ((25.5, 7.5), CarbIcing::SeriousDescent, "above 25 C at 32 % RH: serious at descent power (the edge is read by eye)"),
+        ((28.0, 6.0), CarbIcing::Light, "light, cruise or descent"),
+        ((35.0, -10.0), CarbIcing::None, "hot and dry"),
+        ((-20.0, -25.0), CarbIcing::None, "cold"),
+    ];
+    for ((t, td), want, why) in cases {
+        let got = carb_icing(k(t), k(td));
+        println!("T {t} C Td {td} C: {got:?} ({why})");
+        assert_eq!(got, want, "{why}");
+    }
+}
+
 fn row(item: &str, published: f64, modelled: f64, tol: f64, unit: &str, source: &str) -> bool {
     let pass = (modelled - published).abs() <= tol;
     println!(

@@ -70,3 +70,47 @@ pub fn stall_true_airspeed(column: &Column, msl: f64, vs_cas: f64) -> f64 {
     let s = column.sample(msl);
     true_airspeed(vs_cas, s.pressure, s.virtual_temperature)
 }
+
+/// Carburettor icing risk, by the UK CAA's chart (Safety Sense 14, v3, June 2023, p. 5): air temperature against dew
+/// point. The chart gives no numbers: these bands are read from it by eye (about 2 C, UNVERIFIED), as polygons of
+/// (temperature, dew point) in degrees C. The CAA's text: "tests have produced serious icing at descent power with the
+/// outside air temperature above 25 C and with relative humidity as low as 30 %."
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CarbIcing {
+    None,
+    /// Light icing, cruise or descent power.
+    Light,
+    /// Serious icing, descent power.
+    SeriousDescent,
+    /// Moderate icing at cruise power, serious at descent power.
+    ModerateCruise,
+    /// Serious icing, any power.
+    SeriousAny,
+}
+
+const CARB_BANDS: [(CarbIcing, &[(f64, f64)]); 4] = [
+    (CarbIcing::SeriousAny, &[(0.0, 0.0), (3.0, 0.0), (12.0, 5.0), (16.0, 10.0), (17.0, 17.0)]),
+    (CarbIcing::ModerateCruise, &[(-3.0, -3.0), (11.0, 0.0), (26.0, 16.0), (26.0, 26.0)]),
+    (CarbIcing::SeriousDescent, &[(-10.0, -10.0), (7.0, -5.0), (21.0, 0.0), (32.0, 15.0), (28.0, 28.0)]),
+    (CarbIcing::Light, &[(-14.0, -14.0), (0.0, -10.0), (25.0, 0.0), (37.0, 17.0), (30.0, 30.0)]),
+];
+
+/// The worst band the air at `temperature` and `dew_point` (K) falls in.
+pub fn carb_icing(temperature: f64, dew_point: f64) -> CarbIcing {
+    let (t, td) = (temperature - 273.15, (dew_point - 273.15).min(temperature - 273.15));
+    let inside = |poly: &[(f64, f64)]| {
+        let mut odd = false;
+        let mut j = poly.len() - 1;
+        for i in 0..poly.len() {
+            let ((xi, yi), (xj, yj)) = (poly[i], poly[j]);
+            if (yi > td) != (yj > td) && t < (xj - xi) * (td - yi) / (yj - yi) + xi {
+                odd = !odd;
+            }
+            j = i;
+        }
+        // On saturation (the polygons' closing edge) counts as inside.
+        odd || poly.iter().any(|p| (p.0 - t).abs() < 1e-9 && (p.1 - td).abs() < 1e-9)
+            || (t - td).abs() < 1e-9 && t >= poly[0].0 && t <= poly[poly.len() - 1].0
+    };
+    CARB_BANDS.iter().find(|(_, poly)| inside(poly)).map_or(CarbIcing::None, |(band, _)| *band)
+}
