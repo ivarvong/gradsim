@@ -12,7 +12,8 @@ import { add, sub, mul, mad, unit, cross, len, lerp, linspace, merge, clamp, smo
 import { X, Y, Z, at, WING, N2412, wingAt, wingXY, wingSurf, skinZ } from "./lines.js";
 
 export const MATERIALS = [
-  { name: "fuelCapRed", baseColor: [0.55, 0.03, 0.02], metallic: 0, roughness: 0.4, coat: 0.5, kind: "plain" },
+  // The filler cap: cast aluminium, weathered (r03: red plastic, which no 172P carries) [E, photographs].
+  { name: "fuelCapRed", baseColor: [0.72, 0.72, 0.70], metallic: 1, roughness: 0.38, coat: 0, kind: "metal", grain: "cast" },
   { name: "wick", baseColor: [0.03, 0.03, 0.03], metallic: 0, roughness: 0.6, coat: 0, kind: "plain" },
 ];
 

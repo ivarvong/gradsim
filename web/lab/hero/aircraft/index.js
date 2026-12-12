@@ -50,7 +50,7 @@ export function buildC172(opts = {}) {
     navTail: { position: tailEnd, color: [1, 1, 1], lensRadius: 0.04, luminance: 300 },
     beacon: { position: [X(250), Y(67), 0], color: [1, 0.06, 0.02], candela: 400, period: 1.2, duration: 0.12, phase: 0.5 },
     strobes: [-1, 1].map((s) => ({ position: [tip[0] - 0.25, tip[1], s * Z(215.5)], color: [1, 1, 1], candela: 400, period: 1.2, duration: 0.03, phase: 0 })),
-    panelFlood: LAMPS.flood.map((p) => ({ position: fromPage(p), candela: LAMPS.floodCd })),
+    panelFlood: LAMPS.flood.map((p) => ({ position: fromPage(p), candela: LAMPS.floodCd })),   // replaced by panel.js lights()
     dome: { position: fromPage(LAMPS.dome), candela: LAMPS.domeCd },
     ...b.lights,
   };

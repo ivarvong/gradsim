@@ -95,10 +95,11 @@ export function panelInputs(state = {}) {
 }
 
 export function lights() {
-  const down = dirB([0, -1, 0]);
+  // Both are hooded: a cone each (render.js reads beamDeg; without one a lamp is omnidirectional, which lit the
+  // headliner and the doorposts as brightly as the faces at night, r03..r07).
   return {
-    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, 0, -1]), candela: 0.04 })),
-    panelFlood: LAMPS.flood.map((p) => ({ position: fromPage(p), direction: down, candela: LAMPS.floodCd })),
+    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, -0.5, -0.866]), candela: 0.02, beamDeg: 110 })),
+    panelFlood: LAMPS.flood.map((p) => ({ position: fromPage(p), direction: dirB([0, -0.6, -0.8]), candela: LAMPS.floodCd, beamDeg: 140 })),   // down and into the panel: the top row too (r08)
   };
 }
 

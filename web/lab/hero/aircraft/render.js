@@ -710,8 +710,18 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
  * { landing, taxi, beacon, strobe, nav, dome (0..1), panel (0..1) }; absent: beacon and strobes flashing, landing lamp
  * on below 300 m above the ground, cabin lamps by `state.night` (0..1).
  */
+export function lightsFromPanel(P, bus) {
+  if (!P || typeof P !== "object") return null;
+  const on = (k) => (bus === undefined || bus > 18) && (P[k] ?? 0) > 0;
+  return { landing: on("landing_light"), taxi: on("taxi_light"), beacon: on("beacon"), strobe: on("strobe"), nav: on("nav_lights"),
+    dome: on("dome_light") ? 1 : 0, panel: on("master_battery") ? Math.min(1, (P.panel_lights ?? 0) / 10) : 0 };
+}
 export function defaultLamps(model, s, time) {
-  const L = model.lights, sw = s.lights ?? {}, out = [], night = s.night ?? 0;
+  const L = model.lights, out = [], night = s.night ?? 0;
+  // The systems' panel items (docs/systems-state.md, schema 8: core.panel() by name, as s.panelItems or
+  // s.systems.panel) and the main bus (s.snapshot.bus_voltage) decide the lamps when the page passes them; a page's own
+  // s.lights wins; with neither, the defaults below.
+  const sw = s.lights ?? lightsFromPanel(s.panelItems ?? s.systems?.panel, s.snapshot?.bus_voltage ?? s.systems?.bus_voltage) ?? {};
   const flash = (l) => { const ph = ((time / l.period + l.phase + 0.31) % 1 + 1) % 1; return ph * l.period < Math.max(l.duration, 1 / 30); };
   if ((sw.landing ?? ((s.agl ?? 1e9) < 300)) && L.landing) out.push({ ...L.landing, color: [1, 0.93, 0.82], range: 400 });
   if ((sw.taxi ?? false) && L.taxi) out.push({ ...L.taxi, color: [1, 0.93, 0.82], range: 150 });
