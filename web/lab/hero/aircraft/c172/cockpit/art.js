@@ -127,7 +127,7 @@ const DRAW = {
       for (let v = 100; v <= 2000; v += v < 1000 ? 100 : 500) d.tick(vsiAngle(s * v), v % 500 ? 0.86 : 0.78, 0.96, v % 500 ? 0.012 : 0.022);
       for (const v of [500, 1000, 1500]) d.at(String(v / 100), vsiAngle(s * v), 0.62, 0.19);
     }
-    d.tick(270, 0.74, 0.96, 0.03); d.at("0", 270, 0.60, 0.19); d.at("20", vsiAngle(2000) + 9, 0.62, 0.19);
+    d.tick(270, 0.74, 0.96, 0.03); d.at("0", 270, 0.60, 0.19); d.at("20", 90, 0.62, 0.19);
     d.text("VERTICAL SPEED", 0.12, 0.20, 0.068, 600); d.text("100 FEET PER MIN", 0.12, -0.20, 0.058, 500);
     d.text("UP", -0.34, 0.26, 0.085, 700); d.text("DN", -0.34, -0.26, 0.085, 700);
   },
@@ -139,14 +139,14 @@ const DRAW = {
     for (let v = 0; v <= 3500; v += 500) d.at(String(v / 100), tachAngle(v), 0.58, 0.18);
     d.text("RPM", 0, 0.36, 0.11, 700); d.text("X 100", 0, 0.24, 0.07, 600);
     // The recording hour meter's window: five white-on-black wheels and a black-on-white tenths wheel.
-    const hrs = String(T.hours).replace(".", ""), n = hrs.length, cw = 0.105, x0 = -n * cw / 2, y0 = -0.40;
+    const hrs = String(T.hours).replace(".", ""), n = hrs.length, cw = 0.095, x0 = -n * cw / 2, y0 = -0.63;
     for (let k = 0; k < n; k++) {
       const last = k === n - 1;
       c.fillStyle = last ? "#d6d2c4" : "#050505"; c.fillRect((x0 + k * cw + 0.006) * d.R, (-y0 - 0.075) * d.R, (cw - 0.012) * d.R, 0.15 * d.R);
       d.text(hrs[k], x0 + (k + 0.5) * cw, y0, 0.115, 700, last ? "#0a0a0a" : INK);
     }
     c.strokeStyle = "#3a3a3a"; c.lineWidth = 0.012 * d.R; c.strokeRect((x0 - 0.01) * d.R, (-y0 - 0.085) * d.R, (n * cw + 0.02) * d.R, 0.17 * d.R);
-    d.text("HOURS", 0, -0.56, 0.06, 500);
+    d.text("HOURS", 0, -0.79, 0.055, 500);
   },
   /** A dual indicator's printed face: two scales, each swept by a pointer pivoted below (DUAL). */
   dual(c, w, title, left, right, marksL, marksR, arcsL = [], arcsR = []) {
