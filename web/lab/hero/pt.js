@@ -162,6 +162,12 @@ fn boxT(o: vec3f, inv: vec3f, mn: vec3f, mx: vec3f, tmax: f32) -> f32 {
   let t0 = max(max(lo.x, lo.y), max(lo.z, 0.0)); let t1 = min(min(hi.x, hi.y), min(hi.z, tmax));
   return select(1e30, t0, t0 <= t1);
 }
+/** Finite (no inf, no NaN), tested on the bits: a NaN ray passes every box test (Metal's min and max drop NaN) and would
+ *  walk every node of every BLAS; fast-math compilers may fold float NaN tests away, integer ones they may not. */
+fn finite3(v: vec3f) -> bool { return all((bitcast<vec3u>(v) & vec3u(0x7f800000u)) != vec3u(0x7f800000u)); }
+// Node visits left to the current tree query (TLAS and BLAS together): a backstop so no ray can hang the GPU. A ray that
+// runs out counts as a miss; 32768 is ~50 x what a ray grazing 1 km of closed canopy needs (node test, inferred).
+var<private> budget: i32 = 32768;
 fn invDir(d: vec3f) -> vec3f { return vec3f(1.0) / select(d, vec3f(1e-20), abs(d) < vec3f(1e-20)); }
 
 /** A leaf card's texel, bilinear at the finest level (as the rasteriser's linear filter magnifies it; clamped at the edge). */
@@ -191,6 +197,7 @@ fn traceTris(root: u32, ob: vec3f, db: vec3f, tmax: f32, any: bool, alpha: bool,
   if (boxT(ob, inv, nodes[root * 2u].xyz, nodes[root * 2u + 1u].xyz, h.t) >= 1e30) { return h; }
   var stack: array<u32, 40>; var sp = 0; var ni = root;
   for (var guard = 0; guard < 4096; guard++) {
+    budget--; if (budget < 0) { break; }
     let n0 = nodes[ni * 2u]; let n1 = nodes[ni * 2u + 1u];
     let cnt = u32(n1.w);
     if (cnt > 0u) {
@@ -230,6 +237,7 @@ fn traceAircraft(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
   var h: Hit; h.t = tmax; h.kind = 0;
   if (U.cfg.w < 0.5) { return h; }
   let ob = (U.cToBody * vec4f(o, 1.0)).xyz; let db = (U.cToBody * vec4f(d, 0.0)).xyz;
+  budget = 32768;
   let r = traceTris(0u, ob, db, tmax, any, false, select(NONE, selfTri, selfInst == 0xfffffffdu));
   if (r.ok) { h.t = r.t; h.kind = 1; h.tri = r.tri; h.uv = r.uv; }
   return h;
@@ -237,6 +245,7 @@ fn traceAircraft(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
 fn traceBuildings(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
   var h: Hit; h.t = tmax; h.kind = 0;
   if (U.scene.w < 0.5 || U.roots.x < 0.0) { return h; }
+  budget = 32768;
   let r = traceTris(u32(U.roots.x), o + U.scene.xyz, d, tmax, any, false, select(NONE, selfTri, selfInst == NONE));
   if (r.ok) { h.t = r.t; h.kind = 4; h.tri = r.tri; h.uv = r.uv; }
   return h;
@@ -253,7 +262,9 @@ fn traceTrees(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
   let root = u32(U.roots.y);
   if (boxT(os, inv, nodes[root * 2u].xyz, nodes[root * 2u + 1u].xyz, h.t) >= 1e30) { return h; }
   var stack: array<u32, 40>; var sp = 0; var ni = root;
-  for (var guard = 0; guard < 4096; guard++) {
+  budget = 32768;
+  for (var guard = 0; guard < 8192; guard++) {
+    budget--; if (budget < 0) { break; }
     let n0 = nodes[ni * 2u]; let n1 = nodes[ni * 2u + 1u];
     let cnt = u32(n1.w);
     if (cnt > 0u) {
@@ -365,6 +376,7 @@ fn traceFar(o: vec3f, d: vec3f, tmax: f32) -> f32 {
   return t;
 }
 fn occluded(o: vec3f, d: vec3f) -> bool {
+  if (!finite3(o) || !finite3(d)) { return true; }
   if (traceAircraft(o, d, 1e5, true).kind != 0) { return true; }
   if (traceBuildings(o, d, 1e5, true).kind != 0) { return true; }
   if (traceHf(h0T, m0T, U.hf0, U.hf0b, o, d, 0.0, 1e5) >= 0.0) { return true; }
@@ -372,6 +384,7 @@ fn occluded(o: vec3f, d: vec3f) -> bool {
   return traceFar(o, d, 1e5) >= 0.0;
 }
 fn closest(o: vec3f, d: vec3f) -> Hit {
+  if (!finite3(o) || !finite3(d)) { var none: Hit; none.kind = -1; return none; }
   var h = traceAircraft(o, d, 1e5, false);
   let hb = traceBuildings(o, d, h.t, false); if (hb.kind != 0) { h = hb; }
   let ht = traceTrees(o, d, h.t, false); if (ht.kind != 0) { h = ht; }
@@ -447,6 +460,7 @@ fn treeSurf(h: Hit, V: vec3f) -> Surf {
   var n = normalize(vec3f(turn(nb.xz * toW.x, c, sn), nb.y * toW.y).xzy);
   let gb = cross(t1.xyz, t2.xyz);
   s.ng = normalize(vec3f(turn(gb.xz * toW.x, c, sn), gb.y * toW.y).xzy);
+  if (!finite3(n)) { n = s.ng; }   // interpolated vertex normals can cancel
   let ch = max(1.0 - D.x, 0.2);
   let rn = vec3f(turn(p.xz / A.w, c, sn), (p.y - D.x) / ch).xzy;
   let rscale = 1.0 / vec3f(S * A.w, H * ch, S * A.w);
@@ -470,6 +484,7 @@ fn treeSurf(h: Hit, V: vec3f) -> Surf {
   let tb = normalize(cross(n, vec3f(0.31, 0.86, 0.4)));
   n = normalize(n + (tb * bump.x + cross(n, tb) * bump.y) * 2.2);
   s.N = normalize(mix(n, cn, 0.72));
+  if (!finite3(s.N)) { s.N = s.ng; }
   let ao = crownAo(rn);
   s.albedo = mix(vec3f(0.05, 0.043, 0.036), color * (0.36 + 0.66 * tx.r), sat(tx.g * 1.5)) * mix(0.65, 1.0, ao);
   s.rough = 0.94; s.mat = ${MAT.foliage};
@@ -669,6 +684,7 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
       }
       let o = P + s.ng * (eps * select(-1.0, 1.0, dot(s.ng, wi) > 0.0));
       let h = closest(o, wi);
+      if (h.kind < 0) { break; }   // a ray that is not finite (see finite3): the path ends
       if (h.kind == 0) { Lo += thr * skyRadiance(wi, altKm); break; }
       P = o + wi * h.t; V = -wi;
       // From here on the path leaves from a surface it hit: skip that triangle, and push off by eps along the geometric
