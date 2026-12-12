@@ -29,20 +29,21 @@
 //
 // Every change of scale costs a long frame (the renderer allocates its targets again: 33 to 108 ms measured), so the
 // gates are set for few changes, not for the last 10 % of resolution: `room` leaves a step up untried unless the
-// measurement says it has room, and a step down takes two bad windows running.
+// measurement says it has room, and a step down takes `runs` bad windows running. (With two, and 85 % for `room`, a
+// machine busy with other work walked high down to medium at 60 % in a minute and stayed there: measured.)
 
 /**
  * CHOSEN: the scale steps (75 % is 56 % of the fragments); `holdHz` the slowest rate resolution is spent to keep, and
  * `minHz` the slowest it will lock; a decision every `window` ms of frames (`tryWindow` after a step up); a frame is
  * late when its interval is over the target by `late` of a refresh; `bad` and `clean` the shares of late frames that
- * are too many and few enough; `over`, `room` and `fast` are the gates on the measured time above (refreshes past the
+ * are too many and few enough, and `runs` the bad windows running that it takes to step down; `over`, `room` and `fast` are the gates on the measured time above (refreshes past the
  * interval; shares of the interval); `warmup` after the first frame and `settle` after a change are not counted. A
  * canvas over `big` pixels starts at `start`. `floor`: how many times running the smallest scale must fail before the
  * tier changes. `probe`: the refreshes it lets pass, at most once in `probeEvery` ms, to look at the display itself
  * when over `slow` of the frames come late and the GPU is not behind (the window may be on a slower display).
  */
 export const PACER = { scales: [1, 0.85, 0.75, 0.67, 0.6], holdHz: 50, minHz: 29, window: 1000, tryWindow: 500, late: 0.5, bad: 0.12, clean: 0.03,
-  over: 1, room: 0.85, fast: 0.75, floor: 3, slow: 0.8, probe: 6, probeEvery: 60000, warmup: 3000, settle: 600, calm: 6000, calmMax: 120000, proven: 30000, big: 4e6, start: 0.75 };
+  over: 1, room: 0.92, fast: 0.75, runs: 4, floor: 3, slow: 0.8, probe: 6, probeEvery: 60000, warmup: 3000, settle: 600, calm: 6000, calmMax: 120000, proven: 30000, big: 4e6, start: 0.75 };
 const RATES = [360, 240, 165, 144, 120, 100, 90, 75, 72, 60, 50, 48, 30];
 
 /** The refresh interval (ms) of the common display rate within 3 % of `ms`, or null. */
@@ -82,6 +83,9 @@ export const divisors = (period) => { const out = []; for (let d = 1; d === 1 ||
  * intervals in a row that agree within 5 % are believed at once (the start of the page, and the pacer's probe).
  */
 export function createRefresh(period = null) {
+  // A display at a common rate does not become one a few percent off it: that is a busy machine's frames, not a display
+  // (measured: 120 Hz read as 114.5). A different common rate, or one far from this, is a display.
+  const odd = (p) => period !== null && snapPeriod(period) !== null && snapPeriod(p) === null && Math.abs(p - period) < 0.12 * period;
   const all = [], light = [], run = [];
   let last = null, since = 0, want = null;
   const push = (a, v) => { a.push(v); if (a.length > 120) a.shift(); };
@@ -97,13 +101,13 @@ export function createRefresh(period = null) {
         let m = 0; for (const v of run) m += v; m /= run.length;
         const agree = run.every((v) => Math.abs(v - m) < 0.05 * m), q = agree ? snapPeriod(m) ?? m : null;
         run.shift();
-        if (q !== null && (period === null || Math.abs(q - period) > 0.02 * period)) { period = q; want = null; all.length = 0; light.length = 0; since = 0; return period; }
+        if (q !== null && !odd(q) && (period === null || Math.abs(q - period) > 0.02 * period)) { period = q; want = null; all.length = 0; light.length = 0; since = 0; return period; }
       }
       if (++since < 30) return period;
       since = 0;
       const sure = light.length >= 20, p = estimatePeriod(sure ? light : all);
       if (sure) light.splice(0, light.length - 60);
-      if (p === null) return period;
+      if (p === null || odd(p)) return period;
       if (period === null) return (period = p);
       if (Math.abs(p - period) < 0.02 * period) { want = null; return period; }
       if (p > period && !sure) return period;
@@ -194,8 +198,9 @@ export function createPacer({ tier, pixels = 0, period = null, refresh = createR
         if (late > PACER.slow && (st.probedAt === null || now - st.probedAt > PACER.probeEvery)) { st.probedAt = now; st.probe = PACER.probe; }
         st.badRun = 0; return;
       }
-      // It must repeat (a hitch is not a trend), except straight after a step up, which is undone at once.
-      if (++st.badRun >= (st.trying ? 1 : 2)) down(now, g);
+      // `runs` windows running (a hitch, or a few seconds of something else using the GPU, is not a trend), except
+      // straight after a step up, which is undone at once.
+      if (++st.badRun >= (st.trying ? 1 : PACER.runs)) down(now, g);
       return;
     }
     st.badRun = 0; st.floorBad = 0;

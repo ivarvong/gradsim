@@ -741,10 +741,10 @@ finishes a frame well inside the shorter interval; a rate below it (40, 30) only
 `sim.tier`: then the tier and scale are kept and only the rate is paced) or `?governor=0`, it scales the scene target
 (the canvas, HUD and page keep their size; the composite's Catmull-Rom upscales, MSAA resolves at the scene's size)
 through 100, 85, 75, 67 and 60 %. It goes by late frames and by the time from the start of a frame to the GPU having
-finished it (`gfx/gputime.js`: a fence after one frame in three, polled from timers): one step down after two one-second
-windows in which that time is a refresh past the interval, or over 12 % of frames are late and the GPU is the reason
+finished it (`gfx/gputime.js`: a fence after one frame in three, polled from timers): one step down after four one-second
+windows running in which that time is a refresh past the interval, or over 12 % of frames are late and the GPU is the reason
 (when the GPU finishes inside the interval and frames are late anyway, nothing is given up: a smaller picture would not
-bring them back); one step up after 6 s of clean frames if that time is under 85 % of the interval. A step up that
+bring them back); one step up after 6 s of clean frames if that time is under 92 % of the interval. A step up that
 fails is undone within half a second and the wait doubles (to 2 minutes). When 60 % fails three times running, high
 becomes medium (never low, never back). Every change of scale reallocates the renderer's targets, a frame of 33 to
 108 ms, so the gates are set for few changes. A scene target over 4 million pixels starts at 75 %. Nothing is judged

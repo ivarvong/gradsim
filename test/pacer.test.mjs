@@ -61,6 +61,11 @@ test("pacer: the estimator believes the display, not a page that cannot keep up"
   // A faster display is believed from any frames, the second time it is seen.
   for (let i = 0; i < 61; i++) r.sample((t += P120), false);
   assert.equal(r.period, P120);
+  // A busy machine's frames (a few percent long, no common rate) do not move a known display.
+  const busy = createRefresh(P120);
+  t = 0;
+  for (let i = 0; i < 300; i++) busy.sample((t += 8.73 + (rnd() - 0.5)), i % 2 === 0);
+  assert.equal(busy.period, P120);
   // From nothing: the page's first frames.
   const fresh = createRefresh();
   t = 0;
@@ -122,12 +127,11 @@ test("pacer: no hunting on noisy input", () => {
   const p = createPacer({ tier: "high", period: P120 });
   const noise = () => (rnd() * 3 - 1.5) + (rnd() < 1 / 30 ? 12 : 0);
   assert.equal(changes(run(p, { period: P120, cost: () => 12, seconds: 120, noise })), 0);
-  // Over the edge at full scale: one step down, then tries that back off.
+  // Over the edge at full scale and no room to spare below it: one step down, and it stays (each try is a long frame).
   const e = createPacer({ tier: "high", period: P120 });
-  const log = run(e, { period: P120, cost: (s) => 7.5 + 10 * s * s, seconds: 300, noise: () => rnd() * 3 - 1.5 });
+  const log = run(e, { period: P120, cost: (s) => 8.5 + 10 * s * s, seconds: 300, noise: () => rnd() * 3 - 1.5 });
   assert.equal(e.state.scale, 0.85);
-  assert.ok(changes(log) <= 13, `changes ${changes(log)} in 5 minutes`);
-  assert.ok(changes(log.filter((f) => f.t > 120000)) <= 4, "at most a try every two minutes once backed off");
+  assert.equal(changes(log), 1);
 });
 
 test("pacer: a big canvas starts at 75 %, climbs when frames are cheap, and recovers when they get cheap", () => {
