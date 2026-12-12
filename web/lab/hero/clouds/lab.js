@@ -63,9 +63,11 @@ fn voxel(p: vec3f) -> vec4f {
   let box = U.p1.y;
   let e = vec3f(abs(p.x) - 1.0, max(-p.y, p.y - box), abs(p.z) - 1.0);
   let outside = length(max(e, vec3f(0.0)));
-  if (outside > 0.0) { return vec4f(outside + 0.08, 1.0, 1.0, 0.0); }
-  let uvw = vec3f(p.x * 0.5 + 0.5, p.y / box, (clamp(p.z * 0.5 + 0.5, 0.5 / ${VOX}.0, 1.0 - 0.5 / ${VOX}.0) + U.p1.x) / U.p1.z);
-  return textureSampleLevel(atlasT, linC, uvw, 0.0);
+  let lim = vec3f(0.5 / ${VOX}.0);
+  let u = clamp(vec3f(p.x * 0.5 + 0.5, p.y / box, p.z * 0.5 + 0.5), lim, 1.0 - lim);
+  let v = textureSampleLevel(atlasT, linC, vec3f(u.xy, (u.z + U.p1.x) / U.p1.z), 0.0);
+  if (outside > 0.0) { return vec4f(max(v.r, 0.0) + outside, 1.0, 1.0, 0.0); }
+  return v;
 }
 fn gate(s: f32, lim: f32, spacing: f32) -> f32 { return (1.0 - smoothstep(0.8, 1.1, s / lim)) * (1.0 - smoothstep(0.22, 0.45, spacing / s)); }
 /** Distance outside the surface in metres, with the octaves the voxels are too coarse for (from stage 4 on). */

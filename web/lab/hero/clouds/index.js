@@ -97,9 +97,11 @@ fn specAt(q: vec2f, hr: f32, I: vec4f) -> vec3f {
   let k = R * min(vs, 1.0);
   let e = vec3f(abs(p.x) - 1.0, max(-p.y, p.y - box), abs(p.z) - 1.0);
   let outside = length(max(e, vec3f(0.0)));
-  if (outside > 0.0) { return vec3f((outside + 0.05) * k, 1.0, 1.0); }
-  let uvw = vec3f(p.x * 0.5 + 0.5, p.y / box, (clamp(p.z * 0.5 + 0.5, 0.5 / ${VOX}.0, 1.0 - 0.5 / ${VOX}.0) + slot) / ${SPECIMENS.length}.0);
-  let v = textureSampleLevel(atlasT, linC, uvw, 0.0);
+  // (Outside the volume: the distance at its nearest face plus the distance to that face.)
+  let lim = vec3f(0.5 / ${VOX}.0); 
+  let u = clamp(vec3f(p.x * 0.5 + 0.5, p.y / box, p.z * 0.5 + 0.5), lim, 1.0 - lim);
+  let v = textureSampleLevel(atlasT, linC, vec3f(u.xy, (u.z + slot) / ${SPECIMENS.length}.0), 0.0);
+  if (outside > 0.0) { return vec3f((max(v.r, 0.0) + outside) * k, 1.0, 1.0); }
   return vec3f(v.r * k, v.g, v.b);
 }
 /** The baked sky visibility (up, down) at the last point cloudDensity was asked about; 1, 1 where no modelled cloud is. */
@@ -127,7 +129,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   // The smooth body: a distance outside it, in metres.
   var D = 1e4; var thick = 1.0; var baseH = CU.layer.z; var dens = CU.dens.z;
   let tower = smoothstep(1200.0, 3000.0, top);
-  var body = 1.0; var Rm = 1e5;
+  var body = 1.0; var Rm = 1e5; var cap = 1e5;
   if (inCu) {
     // The modelled clouds here (Nubis-style: each a baked distance volume grown from a plume skeleton), the two
     // whose columns this point is deepest in, joined.
@@ -135,6 +137,8 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     body = I.body;
     if (body < 1.0) {
       let sa = specAt(q, hr, I.a); let sb = specAt(q, hr, I.b);
+      // A texel knows its own two clouds only: the clear distance it reports must not reach past the next texel's.
+      if (I.b.z <= 0.0) { cap = w.a * SDF_M + 0.75 * CU.wx[0].w; }
       D = smin(sa.x, sb.x, 60.0);
       gVis = select(sb.yz, sa.yz, sa.x < sb.x);
       Rm = select(max(I.a.z, I.b.z), I.a.z, sa.x < sb.x);
@@ -188,7 +192,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   }
   // The base: flat (the condensation level), gently undulating; puffs do not hang under it.
   D = smax(D, baseH - h + (nb.b - 0.5) * 70.0, 35.0);
-  if (D >= 0.0) { return -D; }
+  if (D >= 0.0) { return -min(D, cap); }
   // Liquid water grows with height above the base (adiabatic): bases are thin, cores dense. The edge is crisp on
   // the growing crown and soft low on the flanks and under the base, where the cloud is evaporating.
   let up = (h - baseH) / max(thick, 1.0);
