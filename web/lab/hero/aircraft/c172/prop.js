@@ -92,7 +92,10 @@ export function generate(model) {
     screw(spinner, [SPIN.base + 0.003 + t * (L - 0.003), SPIN.y + r * Math.cos(a), r * Math.sin(a)], n, 0.0048, M("steel"), M("steelDark"));
   }
   model.meta.propDisc = {
-    centre: [SPIN.plane, SPIN.y, 0], axis: [1, 0, 0], radius: R, hubRadius: rs(tp), bladeCount: 2, bladeChordFraction: bladeChord(0.75) / R,
+    centre: [SPIN.plane, SPIN.y, 0], axis: [1, 0, 0], radius: R,
+    // The blur starts inside the spinner (it is depth-tested against it), so the blade roots in the spinner's cutouts
+    // blur too (r04: the cutouts showed empty while the blades were hidden behind the disc).
+    hubRadius: 0.5 * rs(tp), bladeCount: 2, bladeChordFraction: bladeChord(0.75) / R,
     chord: { root: bladeChord(0.2), at75: bladeChord(0.75), tip: bladeChord(0.97) }, pitch: PITCH, rotation: "clockwise seen from the cockpit: positive about +x",
     tipBands: [[0.86, 0.905, "white"], [0.905, 0.955, "red"], [0.955, 1, "white"]],
   };
