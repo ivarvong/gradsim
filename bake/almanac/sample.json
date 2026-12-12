@@ -1,0 +1,16 @@
+{
+  "about": "TDB Julian dates whose DE440 blocks (with the blocks either side) are committed under test/fixtures/almanac/de440-sample/ so the almanac tests run without the 102 MB file. Each entry: [jd, why].",
+  "jd": [
+    [2287204.5, "Horizons span row, 1550"],
+    [2305460.5, "Horizons span row, 1600 (planets start here in Horizons)"],
+    [2341972.5, "Horizons span row, 1700"],
+    [2396758.5, "Horizons span row, 1850"],
+    [2422108.5, "Horizons span row, 1919"],
+    [2451545.0, "Horizons span row, J2000"],
+    [2524593.5, "Horizons span row, 2200"],
+    [2597641.5, "Horizons span row, 2400"],
+    [2670600.5, "Horizons span row, 2600 (planets end here in Horizons)"],
+    [2670690.5, "Horizons span row, 2600"],
+    [2688960.5, "Horizons span row, 2650"]
+  ]
+}
