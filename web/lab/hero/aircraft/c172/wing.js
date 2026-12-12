@@ -88,7 +88,7 @@ export function generate(model) {
     for (const [bl, x] of [[52, 0.42], [92, 0.42], [127, 0.40], [163, 0.40], [199, 0.40], [108, 0.60]]) ch.feature({ kind: "disc", at: [sOf(x, false), side * Z(bl)], half: [0.055, 0.055], line: "screws", pitch: 0.043 });
   }
   ch.feature({ kind: "rect", at: [sOf(0.016, false), -Z(88)], half: [0.028, 0.045], r: 0.006, line: "screws", pitch: 0.03 });   // the stall-warning plate
-  ch.bays({ depth: 0.008 });
+  ch.bays({ depth: 0.012 });
   for (const [c, S] of [[chF, FLAP], [chA, AIL]]) { void S; c.bays({ depth: 0 }); }
 
   const lamps = {};

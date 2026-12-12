@@ -137,7 +137,7 @@ export function generate(model) {
     ch.t(s * 0.46, { lo: X(27), hi: X(0), kind: "rivets", pitch: 0.025 });
   }
   ch.t(0, { lo: X(TAIL_FS), hi: X(112), kind: "lap", pitch: 0.025, off: 0.009 });
-  ch.bays({ depth: 0.012 });
+  ch.bays({ depth: 0.02 });   // r09: 0.012 (0.7 deg) vanished in white paint; photographs show reflections breaking at each frame
 
   cowl(model, { xs, gs, ch });
   void gLo; void clamp; void NOSE_LIP; void SCREEN; void IN; void FS;
