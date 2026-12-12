@@ -64,8 +64,16 @@ export function generate(model) {
       if (onSide(g)) m = Math.min(m, sideSd(OPENINGS.door, p) - 0.007, sideSd(OPENINGS.rearWindow, p));
       return m;
     };
-    const r = cab.surface((x, t) => liner(x, gOf(x, t)), xs, qs, { mat: shellMat, clip });
-    rims(cab, r.loops, (pt) => { const p = skin(pt.p[0], gAtY(pt.p[0], pt.p[1], pt.p[2] < 0 ? -1 : 1)); return Math.abs(sideSd(OPENINGS.door, p) - 0.007) < 0.012 && Math.abs(pt.p[2]) > 0.3 ? "door" : "window"; });
+    const kindOf = (pt) => {
+      const p = skin(pt.u, gOf(pt.u, pt.v)), e = 0.003;
+      if (onSide(gOf(pt.u, pt.v)) && Math.abs(sideSd(OPENINGS.door, p) - 0.007) < e) return "door";
+      return Math.min(Math.abs(OPENINGS.windscreen.sd(p)), Math.abs(OPENINGS.backWindow.sd(p)), Math.abs(sideSd(OPENINGS.rearWindow, p))) < e ? "window" : "none";
+    };
+    // Three bands, each its own material, cut exactly at the waterlines where one gives way to the next.
+    for (const [lo, hi, mat] of [[-99, 12.6, "cabWall"], [12.6, 30.6, "cabTrim"], [30.6, 99, "cabHeadliner"]]) {
+      const r = cab.surface((x, t) => liner(x, gOf(x, t)), xs, qs, { mat: M(mat), clip: (x, t) => { const y = liner(x, gOf(x, t))[1]; return Math.min(clip(x, t), y - Y(lo), Y(hi) - y); } });
+      rims(cab, r.loops, kindOf);
+    }
     // Baggage area 2 (FS 108..142) on its raised floor.
     const xb = linspace(X(142), X(108), Math.round((X(108) - X(142)) / (fine * 1.6)));
     const gB = (x, t) => t * gAtWL(x, 4);
@@ -106,10 +114,12 @@ export function generate(model) {
     const gs = [X(27), X(46), X(66)].flatMap((x) => [gAtY(x, Y(FLOOR_WL - 1.5), s), gAtY(x, Y(31), s)]), g0 = Math.min(...gs), g1 = Math.max(...gs);
     const us = linspace(X(66), X(26.5), Math.round((X(26.5) - X(66)) / fine)), vs = linspace(g0, g1, Math.round(Math.abs(g1 - g0) * 1.7 / fine));
     const clip = (x, g) => { const p = skin(x, g); return Math.min(-sideSd(OPENINGS.door, p) - 0.003, sideSd(OPENINGS.doorWindow, p), (p[1] - Y(FLOOR_WL - 0.8)) * 1); };
-    const r = trim.surface((x, g) => liner(x, g), us, vs, { mat: (x, g, p) => (p[1] > Y(12.4) ? M("cabTrim") : M("cabWall")), clip });
-    for (const loop of r.loops) {
-      const pt = loop.pts[Math.floor(loop.pts.length / 2)], p = skin(pt.p[0], gAtY(pt.p[0], pt.p[1], s));
-      if (Math.abs(sideSd(OPENINGS.doorWindow, p)) < 0.012) trim.rim(loop, REVEAL, { mat: M("cabTrim") }); else trim.rim(loop, JAMB, { mat: M("cabTrim") });
+    for (const [lo, hi, mat] of [[-99, 12.4, "cabWall"], [12.4, 99, "cabTrim"]]) {
+      const r = trim.surface((x, g) => liner(x, g), us, vs, { mat: M(mat), clip: (x, g) => { const y = liner(x, g)[1]; return Math.min(clip(x, g), y - Y(lo), Y(hi) - y); } });
+      for (const loop of r.loops) {
+        const pt = loop.pts[Math.floor(loop.pts.length / 2)], p = skin(pt.u, pt.v);
+        if (Math.abs(sideSd(OPENINGS.doorWindow, p)) < 0.003) trim.rim(loop, REVEAL, { mat: M("cabTrim") }); else if (Math.abs(sideSd(OPENINGS.door, p) + 0.003) < 0.003) trim.rim(loop, JAMB, { mat: M("cabTrim") });
+      }
     }
     const W = (fs, wl) => wallFrame(fs, wl, s), L = (f, a) => toFrame(f, [a[0] * IN, a[1] * IN, a[2] * IN]);
     // Armrest: a padded rail with the pull moulded over it.
@@ -172,22 +182,19 @@ export function generate(model) {
   }
 
   // ---- Seats -----------------------------------------------------------------------------------------------------------
-  const pleat = (pitch, hx, hy, along) => (x, y) => {
-    const c = along ? x : y, win = smooth(0.66 * hx, 0.56 * hx, Math.abs(x)) * smooth(0.84 * hy, 0.74 * hy, Math.abs(y));
-    return win * 0.0055 * (1 - Math.pow(Math.abs(Math.sin(Math.PI * (c / pitch + 0.5))), 0.45));
-  };
-  const upholstery = (hx, hy) => (rho, tt, l) => (l[2] > -0.004 && Math.abs(l[0]) < 0.64 * hx && Math.abs(l[1]) < 0.82 * hy ? M("cabFabric") : M("cabVinyl"));
+  const ROLLS = { pitch: 2.3 * IN, depth: 0.0055, along: "y" };
+  const SEATING = { mat: M("cabVinyl"), inner: M("cabFabric"), pleat: ROLLS, piping: M("cabVinyl") };
   const backFrame = (o, recl) => { const z = [Math.cos(recl), Math.sin(recl), 0], x = [0, 0, -1]; return { o, x, y: cross(z, x), z }; };
   const frontSeat = (name, bl) => {
     const seat = model.part(name, I), sg = bl < 0 ? -1 : 1;
     // Cushion (FS 30..48), its front a little high.
     const tilt = 4 * DEG, cz = [-Math.sin(tilt), Math.cos(tilt), 0], cx = [0, 0, 1], cf = { o: P(39, bl, -3.2), x: cx, y: cross(cz, cx), z: cz };
     const hx = 8.75 * IN, hy = 9.0 * IN;
-    pad(seat, cf, hx, hy, { r: 0.04, depth: 4.4 * IN, corner: 0.07, crown: 0.016, relief: pleat(2.3 * IN, hx, hy, false), mat: upholstery(hx, hy), piping: M("cabVinyl"), seg: [96, 22] });
+    pad(seat, cf, hx, hy, { r: 0.04, depth: 4.4 * IN, corner: 0.07, crown: 0.016, ...SEATING, seg: [96, 22] });
     // Back (reclined 14 degrees), with its pocket behind.
     const recl = 14 * DEG, bf0 = backFrame([0, 0, 0], recl), bo = mad(mad(P(48.2, bl, -3.0), bf0.y, 12.6 * IN), bf0.z, 3.3 * IN), bf = { ...bf0, o: bo };
     const bx = 8.5 * IN, by = 12.8 * IN;
-    pad(seat, bf, bx, by, { r: 0.035, depth: 3.4 * IN, corner: 0.075, crown: 0.02, relief: pleat(2.3 * IN, bx, by, false), mat: upholstery(bx, by), piping: M("cabVinyl"), seg: [96, 22] });
+    pad(seat, bf, bx, by, { r: 0.035, depth: 3.4 * IN, corner: 0.075, crown: 0.02, ...SEATING, seg: [96, 22] });
     const rf = { o: mad(mad(bo, bf.z, -3.4 * IN), bf.y, -4.5 * IN), x: mul(bf.x, -1), y: bf.y, z: mul(bf.z, -1) };
     pad(seat, { ...rf, o: mad(rf.o, rf.z, 0.016) }, 6.6 * IN, 4.6 * IN, { r: 0.01, depth: 0.016, corner: 0.03, crown: 0.008, mat: M("cabVinyl"), seg: [48, 8], back: false });
     smoothTube(seat, [[-6.4, 4.6, 0.3], [-3, 4.4, 0.75], [3, 4.4, 0.75], [6.4, 4.6, 0.3]].map((a) => toFrame(rf, a.map((v) => v * IN))), 0.0035, M("cabVinyl"), { segs: 8 });
@@ -214,14 +221,13 @@ export function generate(model) {
   void seatR;
   // Rear bench: one cushion, a split back.
   {
-    const seat = model.part("seatRear", I), hx = 18.2 * IN, hy = 8.6 * IN;
+    const seat = model.part("seatRear", I), hx = 9.15 * IN, hy = 8.6 * IN;
     const cz = [-Math.sin(5 * DEG), Math.cos(5 * DEG), 0], cx = [0, 0, 1];
-    pad(seat, { o: P(70.5, 0, -4.2), x: cx, y: cross(cz, cx), z: cz }, hx, hy, { r: 0.04, depth: 4.6 * IN, corner: 0.07, crown: 0.014,
-      relief: (x, y) => pleat(2.3 * IN, hx / 2, hy, false)(Math.abs(x) - hx / 2, y), mat: (rho, tt, l) => (l[2] > -0.004 && Math.abs(Math.abs(l[0]) - hx / 2) < 0.32 * hx && Math.abs(l[1]) < 0.82 * hy ? M("cabFabric") : M("cabVinyl")), piping: M("cabVinyl"), seg: [120, 22] });
+    for (const sd of [-1, 1]) pad(seat, { o: P(70.5, sd * 9.2, -4.2), x: cx, y: cross(cz, cx), z: cz }, hx, hy, { r: 0.04, depth: 4.6 * IN, corner: 0.07, crown: 0.014, ...SEATING, seg: [96, 22] });
     seat.rbox(P(70.5, 0, -9.6), [8.4 * IN, 1.3 * IN, 18.0 * IN], 0.01, { mat: M("cabVinyl") });
     for (const s of [-1, 1]) {
       const recl = 20 * DEG, f0 = backFrame([0, 0, 0], recl), bx = 9.0 * IN, by = 11.6 * IN, o = mad(mad(P(78.6, s * 9.2, -4.2), f0.y, 11.4 * IN), f0.z, 3.2 * IN);
-      pad(seat, { ...f0, o }, bx, by, { r: 0.035, depth: 3.3 * IN, corner: 0.075, crown: 0.02, relief: pleat(2.3 * IN, bx, by, false), mat: upholstery(bx, by), piping: M("cabVinyl"), seg: [96, 22] });
+      pad(seat, { ...f0, o }, bx, by, { r: 0.035, depth: 3.3 * IN, corner: 0.075, crown: 0.02, ...SEATING, seg: [96, 22] });
     }
   }
 

@@ -41,8 +41,8 @@ export { IN, DEG };
  */
 export const SECTIONS = [
   // FS     top    bot   half  breadth  eUp  eLow
-  [-37.0,   9.5, -12.5, 14.0,  -1.0,   2.6, 2.8],
-  [-31.0,  11.0, -15.5, 17.6,  -2.0,   3.0, 3.0],
+  [-37.0,  11.2, -12.5, 14.0,  -1.0,   2.6, 2.8],
+  [-31.0,  11.9, -15.5, 17.6,  -2.0,   3.0, 3.0],
   [-21.0,  12.8, -18.0, 19.6,  -2.5,   3.4, 3.4],
   [-9.0,   14.6, -19.5, 20.4,  -2.5,   3.8, 3.8],
   [0.0,    15.8, -20.0, 20.7,  -2.5,   4.0, 4.0],
@@ -68,7 +68,7 @@ export const FRAMES = [0, 8.1, 17, 27.6, 44, 65.3, 90, 108, 124, 142, 156, 172, 
 export const NOSE_FS = -37, TAIL_FS = 274.6, FIREWALL_FS = 0;
 /** The nose bowl's lip: ahead of FS -37 the section turns in through a quarter ellipse `depth` long to a front face
  *  inset `inset` from the body's outline. */
-export const NOSE_LIP = { depth: 2.4, inset: 2.6 };
+export const NOSE_LIP = { depth: 1.7, inset: 1.5 };
 export const NOSE_FACE_FS = NOSE_FS - NOSE_LIP.depth;
 
 const cols = [1, 2, 3, 4, 5, 6].map((j) => spline1(SECTIONS.map((r) => r[0]), SECTIONS.map((r) => r[j]), "mono"));
@@ -188,8 +188,8 @@ export const OPENINGS = {
 const sdBox2 = (z, y, c, h, r) => { const qz = Math.abs(z - c[0]) - h[0] + r, qy = Math.abs(y - c[1]) - h[1] + r; return Math.min(Math.max(qz, qy), 0) + Math.hypot(Math.max(qz, 0), Math.max(qy, 0)) - r; };
 export const COWL = {
   faceX: X(NOSE_FACE_FS),
-  shaftHole: { c: [0, Y(THRUST_WL)], r: 6.35 * IN },
-  inlets: [-1, 1].map((s) => ({ c: [s * 8.9 * IN, Y(THRUST_WL + 0.6)], half: [1.9 * IN, 2.7 * IN], r: 1.3 * IN })),
+  shaftHole: { c: [0, Y(THRUST_WL)], r: 5.25 * IN },
+  inlets: [-1, 1].map((s) => ({ c: [s * 8.9 * IN, Y(THRUST_WL + 0.9)], half: [2.5 * IN, 2.9 * IN], r: 1.25 * IN })),
   filter: { c: [0, Y(-4.4)], half: [3.7 * IN, 1.25 * IN], r: 0.7 * IN },
   lamps: [-1, 1].map((s) => ({ c: [s * 2.55 * IN, Y(-7.9)], r: 1.85 * IN })),
   /** Signed distance to the nearest opening at (z, y) of the face; `which` gets its name. */
@@ -246,7 +246,7 @@ export const TAIL = {
 };
 
 // ---- Propeller, gear, cabin references -----------------------------------------------------------------------------
-export const PROP = { hub: at(PROP_FS, 0, THRUST_WL), radius: PROP_DIAMETER_IN * IN / 2, spinnerTip: at(SPINNER_TIP_FS, 0, THRUST_WL), spinnerRadius: 5.9 * IN, thrustY: Y(THRUST_WL) };
+export const PROP = { hub: at(PROP_FS, 0, THRUST_WL), radius: PROP_DIAMETER_IN * IN / 2, spinnerTip: at(SPINNER_TIP_FS, 0, THRUST_WL), spinnerRadius: 4.9 * IN, thrustY: Y(THRUST_WL) };
 /** Wheels: the physics model's contact geometry [GEOM GEAR_BODY: page axes], as B points of the axle centres. */
 export const GEAR = {
   mainR: GEAR_BODY.mainR, noseR: GEAR_BODY.noseR,

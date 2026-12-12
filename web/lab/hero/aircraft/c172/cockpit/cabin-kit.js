@@ -66,38 +66,48 @@ export function rrect(hx, hy, r, s) {
 /**
  * An upholstered pad: a cushion with a crowned top, a rolled edge of radius `r`, sides `depth` deep and a flat back,
  * in frame f (z out of the top), half extents hx, hy, plan corner radius `corner`.
- * o: { crown (m at the centre), mat: (rho 0..1 across the top, tt perimeter fraction, local [x, y, z]) -> material,
- *      relief: (x, y) -> m subtracted from the top (pleats, tufting), backMat, piping: material of a welt along the
- *      top's edge (radius 2.5 mm), seg: [round, radial] counts, back: false to leave it open }.
+ * o: { crown (m at the centre), mat (bolsters, sides), inner: material of the sewn-in centre panel (a rectangle
+ *      `inset` = [fx, fy] of the half extents, default [0.66, 0.8]), pleat: { pitch, depth, along: "x" | "y" } rolls
+ *      across the centre panel, backMat, piping: material of a welt along the top's edge, seg: [round, radial],
+ *      back: false to leave it open }.
  */
 export function pad(part, f, hx, hy, o = {}) {
-  const r = o.r ?? 0.025, depth = o.depth ?? 0.06, corner = Math.max(o.corner ?? 0.05, r + 0.002), crown = o.crown ?? 0.012, v0 = 0.62;
+  const r = o.r ?? 0.025, depth = o.depth ?? 0.06, corner = Math.max(o.corner ?? 0.05, r + 0.002), crown = o.crown ?? 0.012, v0 = 0.45;
   const d = part.model.detail, NR = Math.round((o.seg?.[0] ?? 72) * Math.sqrt(d)), NV = Math.round((o.seg?.[1] ?? 14) * Math.sqrt(d));
-  const relief = o.relief ?? (() => 0), arcL = Math.PI / 2 * r, sideL = Math.max(1e-4, depth - r);
+  const arcL = Math.PI / 2 * r, sideL = Math.max(1e-4, depth - r);
+  const ins = o.inset ?? [0.66, 0.8], ax = hx * ins[0], ay = hy * ins[1], mat = o.mat ?? 0, inner = o.inner ?? mat;
+  const pl = o.pleat, sm = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  const h = (x, y) => {
+    let z = crown * (1 - (x / (hx - r)) ** 2) * (1 - (y / (hy - r)) ** 2);
+    // A shallow stitched groove round the centre panel, and the rolls across it.
+    const e = Math.max(Math.abs(x) / ax, Math.abs(y) / ay);
+    if (o.inner !== undefined) z -= 0.0022 * Math.exp(-(((e - 1) / 0.035) ** 2));
+    if (pl && e < 1) { const c = pl.along === "x" ? x : y, win = sm(1, 0.9, Math.abs(x) / ax) * sm(1, 0.9, Math.abs(y) / ay); z -= win * pl.depth * Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * c / pl.pitch), 4); }
+    return z;
+  };
+  const toB = (q) => [f.o[0] + f.x[0] * q[0] + f.y[0] * q[1] + f.z[0] * q[2], f.o[1] + f.x[1] * q[0] + f.y[1] * q[1] + f.z[1] * q[2], f.o[2] + f.x[2] * q[0] + f.y[2] * q[1] + f.z[2] * q[2]];
   const local = (tt, v) => {
     const e = rrect(hx, hy, corner, tt);
     if (v <= v0) {
-      const k = v / v0, x = (e.p[0] - e.n[0] * r) * k, y = (e.p[1] - e.n[1] * r) * k;
-      const edge = 1 - k * k;   // the crown falls to the rolled edge
-      return [x, y, crown * edge - relief(x, y) * Math.min(1, (1 - k) * 6)];
+      const i = rrect(ax, ay, 0.0001, tt), k = v / v0, x = i.p[0] + (e.p[0] - e.n[0] * r - i.p[0]) * k, y = i.p[1] + (e.p[1] - e.n[1] * r - i.p[1]) * k;
+      return [x, y, h(x, y)];
     }
     const s = (v - v0) / (1 - v0) * (arcL + sideL);
     if (s < arcL) { const a = s / r; return [e.p[0] - e.n[0] * r * (1 - Math.sin(a)), e.p[1] - e.n[1] * r * (1 - Math.sin(a)), -r * (1 - Math.cos(a))]; }
     return [e.p[0], e.p[1], -r - (s - arcL)];
   };
-  const toB = (q) => [f.o[0] + f.x[0] * q[0] + f.y[0] * q[1] + f.z[0] * q[2], f.o[1] + f.x[1] * q[0] + f.y[1] * q[1] + f.z[1] * q[2], f.o[2] + f.x[2] * q[0] + f.y[2] * q[1] + f.z[2] * q[2]];
-  const us = linspace(0, 1, NR), vs = [...linspace(0.03, v0, NV), ...linspace(v0, 1, Math.max(6, Math.round(NV * 0.8))).slice(1)];
-  const matf = typeof o.mat === "function" ? (u, v) => o.mat(Math.min(1, v / v0), u, local(u, v)) : () => o.mat ?? 0;
-  S(part, (u, v) => toB(local(u, v)), us, vs, { mat: matf, probe: [0.13, 0.3] }, f.z);
-  // The top's middle (inside the first ring) and the back.
-  const ring = (v, z) => Array.from({ length: 24 }, (_, k) => { const q = local(k / 24, v); return toB([q[0], q[1], z ?? q[2]]); });
-  part.polygon(ring(0.03), f.z, typeof o.mat === "function" ? o.mat(0, 0, [0, 0, crown]) : o.mat ?? 0);
-  if (o.back !== false) part.polygon(Array.from({ length: 48 }, (_, k) => toB(local(1 - k / 48, 1))), mul(f.z, -1), o.backMat ?? (typeof o.mat === "function" ? o.mat(1, 0, [0, 0, -depth]) : o.mat ?? 0));
+  // The centre panel: a rectangular grid (fine across the rolls).
+  const nAcross = (len, fineDir) => Math.max(6, Math.round((fineDir && pl ? 2 * len / pl.pitch * 14 : 2 * len / 0.02) * Math.sqrt(d)));
+  S(part, (x, y) => toB([x, y, h(x, y)]), linspace(-ax, ax, nAcross(ax, pl?.along === "x")), linspace(-ay, ay, nAcross(ay, pl && pl.along !== "x")), { mat: inner }, f.z);
+  // The bolster ring, the rolled edge and the sides.
+  const us = linspace(0, 1, NR), vs = [...linspace(0, v0, Math.max(4, Math.round(NV * 0.6))), ...linspace(v0, 1, Math.max(6, NV)).slice(1)];
+  S(part, (u, v) => toB(local(u, v)), us, vs, { mat, probe: [0.13, 0.2] }, f.z);
+  if (o.back !== false) part.polygon(Array.from({ length: 48 }, (_, k) => toB(local(1 - k / 48, 1))), mul(f.z, -1), o.backMat ?? mat);
   if (o.piping !== undefined) {
-    const path = Array.from({ length: NR + 1 }, (_, k) => { const q = local(k / NR, v0 + 0.02); return toB([q[0], q[1], q[2] + 0.0012]); });
+    const path = Array.from({ length: NR + 1 }, (_, k) => { const q = local(k / NR, v0 + 0.03); return toB([q[0], q[1], q[2] + 0.0012]); });
     part.tube(path, 0.0026, { segs: 6, mat: o.piping, caps: "none", lod: false });
   }
-  return { local, toB };
+  return { local, toB, h };
 }
 
 /**

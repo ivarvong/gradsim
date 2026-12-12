@@ -23,7 +23,7 @@ const ARC = arcParam((w) => N2412.loop(w), -1, 1, 1024);
 export const sOf = (x, upper) => ARC.frac((upper ? 1 : -1) * Math.sqrt(x));
 export const FLAP = { z0: Z(WING.flap.fromBL), z1: Z(99.7), x0: 0.70, xa: 0.77, xb: 0.735, cu: 0.745, cl: 0.69, xs: 0.665, nose: 0.36 };
 export const AIL = { z0: Z(100.3), z1: Z(206.5), x0: 0.75, xa: 0.80, xb: 0.79, cu: 0.765, cl: 0.745, xs: 0.72, nose: 0.24 };
-const BEAD = { pitch: 0.070, width: 0.028, height: 0.0045 };
+export const BEAD = { pitch: 0.070, width: 0.028, height: 0.0045 };
 /** Rib stations, BL inches [E]. */
 const RIBS = [23.6, 31.5, 39.4, 47.2, 56.1, 65.1, 74.6, 85.6, 100, 118, 136, 154, 172, 190, 208];
 
@@ -37,14 +37,14 @@ function ctrlSection(S) {
   };
 }
 /** Raised beads across the span: 0..1 at az, for a surface from z0 to z1 (flat for 25 mm at each end). */
-function beadAt(az, z0, z1) {
+export function beadAt(az, z0, z1) {
   const n = Math.max(1, Math.round((z1 - z0 - 0.05) / BEAD.pitch)), p = (z1 - z0 - 0.05) / n, u = az - z0 - 0.025;
   if (u < 0 || u > n * p) return 0;
   const d = Math.abs((u % p) - p / 2);
   return d < BEAD.width / 2 ? 0.5 * (1 + Math.cos(2 * Math.PI * d / BEAD.width)) : 0;
 }
 /** Span stations that resolve the beads (k steps across each bead, the flats between left to two quads). */
-function beadGrid(z0, z1, k) {
+export function beadGrid(z0, z1, k) {
   const n = Math.max(1, Math.round((z1 - z0 - 0.05) / BEAD.pitch)), p = (z1 - z0 - 0.05) / n, out = [z0, z1];
   for (let i = 0; i < n; i++) { const c = z0 + 0.025 + (i + 0.5) * p; for (let j = 0; j <= k; j++) out.push(c - BEAD.width / 2 + BEAD.width * j / k); out.push(c - p / 2); }
   return merge([out], 1e-5);
@@ -70,7 +70,7 @@ export function generate(model) {
   const ch = model.chart("wing", { kind: "wing" });
   const chF = model.chart("flap", { kind: "control" }), chA = model.chart("aileron", { kind: "control" });
   const struts = model.part("struts");
-  const zRoot = Z(18), zTip = Z(WING.tipBL), zCap = Z(WING.capBL);
+  const zRoot = 0, zTip = Z(WING.tipBL), zCap = Z(WING.capBL);
 
   // ---- The chart: ribs (constant span), spars and stringers (constant arc fraction). Both wings share it (t = z).
   for (const side of [-1, 1]) {
@@ -198,8 +198,8 @@ export function generate(model) {
     wing.surface((s, z) => mad(wingSurf(z, ARC.at(s)), wingNormal(z, ARC.at(s) ** 2, true), 0.0011), linspace(sOf(0.012, true), sOf(0.985, true), Math.round(50 * D)), asc([Z(19.4), Z(20.2), Z(21.4), Z(22.0)].map(zz)), { mat: M("paint"), chart: chR.id, double: false });
     if (side > 0) { chR.t(Z(21.2), { kind: "screws", pitch: 0.06 }); chR.t(-Z(21.2), { kind: "screws", pitch: 0.06 }); chR.bays({ depth: 0 }); }
     {
-      const path = linspace(0.03, 0.97, 28).map((x) => { const p = wingXY(zz(Z(21.6)), x, YL(x)), hz = skinZ(p[0], p[1] - 0.006); return [p[0], p[1] - 0.004, side * (hz + 0.004)]; });
-      wing.tube(path, 0.011, { segs: 10, mat: M("seal"), caps: "round" });
+      const path = linspace(0.22, 0.97, 24).map((x) => { const p = wingXY(zz(Z(21.6)), x, YL(x)), hz = skinZ(p[0], p[1] - 0.006); return [p[0], p[1] - 0.004, side * (hz + 0.004)]; });
+      wing.tube(path, 0.011, { segs: 10, mat: M("plasticWhite"), caps: "round" });
     }
 
     // ---- Fuel filler: a flush ring with a tabbed cap, on top at BL 47.

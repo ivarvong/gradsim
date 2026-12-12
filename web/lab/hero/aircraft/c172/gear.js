@@ -87,24 +87,29 @@ function wheel(model, wheel, fixed, R, W, o = {}) {
  * A speed fairing about a wheel (axle centre A, tyre radius R, width W; B axes): a closed teardrop shell with the
  * tyre standing out of a cut-out underneath, its inside, the cut-out's edge. `len` overall length.
  */
-function fairing(model, part, A, R, W, len) {
+function fairing(model, part, A, R, W, len, o = {}) {
   const M = (n) => model.mat(n), d = Math.sqrt(model.detail);
-  const tm = 0.40, xn = A[0] + 0.455 * len, top = A[1] + R + 0.032, yb = A[1] - 0.50 * R, hh = (top - yb) / 2, hw = W / 2 + 0.036;
-  const th = (t) => (t < tm ? Math.sqrt(Math.max(0, 1 - ((tm - t) / tm) ** 2)) : Math.pow(Math.max(0, 1 - ((t - tm) / (1 - tm)) ** 2.2), 1.15));
-  const yc = (t) => (top + yb) / 2 + 0.16 * R * Math.max(0, t - tm) ** 1.5 - 0.05 * R * Math.max(0, tm - t) ** 2 / tm;
+  const tm = o.tm ?? 0.37, xn = A[0] + (o.ahead ?? 0.43) * len, top = A[1] + R + (o.over ?? 0.03), yb = A[1] - 0.60 * R, hh = (top - yb) / 2, hw = W / 2 + (o.side ?? 0.034);
+  // Thickness along the length: a bullet nose, the greatest section at tm, a long taper to a small blunt tail.
+  const th = (t) => (t < tm ? Math.pow(Math.max(0, 1 - Math.pow((tm - t) / tm, 2.3)), 0.52) : 0.06 + 0.94 * Math.pow(Math.max(0, 1 - Math.pow((t - tm) / (1 - tm), 1.75)), 1.2));
+  // The bottom line stays nearly level (it rises a little to the nose and to the tail); the top line carries the taper.
+  const lift = (t) => (t < tm ? 0.22 * R * ((tm - t) / tm) ** 2.4 : 0.30 * R * ((t - tm) / (1 - tm)) ** 2);
+  const yc = (t) => yb + lift(t) + hh * th(t);
   const shell = (inset) => (t, a) => {
-    const s = th(t), c = Math.cos(a), sn = Math.sin(a), up = c >= 0, e = up ? 2.3 : 3.4;
-    const b = Math.max(1e-5, (hh - inset) * s * (up ? 1 : 1 - 0.25 * clamp((t - tm) / (1 - tm)))), hz = Math.max(1e-5, (hw - inset) * s);
+    const s = th(t), c = Math.cos(a), sn = Math.sin(a), up = c >= 0, e = up ? 2.25 : 3.2;
+    const b = Math.max(1e-5, (hh - inset) * s), hz = Math.max(1e-5, (hw - inset) * (0.25 * s + 0.75 * Math.pow(s, 0.8)));
     const rho = Math.pow(Math.pow(Math.abs(sn) / hz, e) + Math.pow(Math.abs(c) / b, e), -1 / e);
     return [xn - t * len, yc(t) + rho * c, A[2] + rho * sn];
   };
   const us = merge([cosspace(0, tm, Math.round(22 * d)), linspace(tm, 1, Math.round(34 * d))]), vs = linspace(0, 2 * Math.PI, Math.round(72 * d));
   const hx = 0.87 * R + 0.016, hz = W / 2 + 0.013;
-  const cut = (fn) => (t, a) => { if (Math.cos(a) > -0.2) return 1; const p = fn(t, a); return sdRoundRect(p[0] - A[0], p[2] - A[2], hx, hz, 0.028); };
+  const cut = (fn) => (t, a) => { if (Math.cos(a) > -0.72) return 1; const p = fn(t, a); return sdRoundRect(p[0] - A[0], p[2] - A[2], hx, hz, 0.028); };
   const axisPt = (t) => [xn - t * len, yc(t), A[2]];
   const r = surf(part, shell(0), us, vs, { mat: M("fibreglass"), clip: cut(shell(0)) }, axisPt);
   for (const loop of r.loops) part.rim(loop, [[0, 0], [0.0004, -0.0006], [0.0004, -0.0035]], { mat: M("fibreglass") });
   surf(part, shell(0.0035), us, vs, { mat: M("fairingInside"), clip: cut(shell(0.0035)), inward: true }, axisPt);
+  // The tail's blunt end, closed.
+  { const pe = axisPt(1), re = shell(0)(1, 0)[1] - pe[1]; part.lathe([[re, 0], [re * 0.6, 0.004], [0, 0.005]], { origin: pe, axis: [-1, 0, 0], segs: 16, mat: M("fibreglass") }); }
   return { top, yb, hw };
 }
 
@@ -124,19 +129,19 @@ export function generate(model) {
 
     // The leg: a tapered spring-steel tube from the fuselage's gear box (inside the belly) out and down to the axle.
     const zEnd = A[2] - s * (W / 2 + 0.082);
-    const leg = curve([[A[0] + 0.02, -0.655, s * 0.24], [A[0] + 0.018, -0.705, s * 0.40], [A[0] + 0.012, -0.80, s * 0.68], [A[0] + 0.004, -0.905, s * 0.96], [A[0], A[1] - 0.004, zEnd + s * 0.012], [A[0], A[1], zEnd + s * 0.04]]);
+    const leg = curve([[A[0] + 0.03, -0.625, s * 0.20], [A[0] + 0.024, -0.700, s * 0.40], [A[0] + 0.016, -0.795, s * 0.65], [A[0] + 0.008, -0.890, s * 0.90], [A[0] + 0.002, -0.972, zEnd - s * 0.045], [A[0], A[1] - 0.003, zEnd + s * 0.005], [A[0], A[1], zEnd + s * 0.04]]);
     const N = Math.round(36 * d), path = linspace(0, 1, N).map((t) => leg(t));
     gear.tube(path, (t) => 0.027 - 0.008 * t, { segs: 20, mat: M("paintGrey"), caps: "flat" });
     // The axle fitting on the leg's end: a collar and four bolts.
     gear.lathe([[0.030, -0.012], [0.030, 0.012], [0.022, 0.016]], { origin: [A[0], A[1], zEnd + s * 0.035], axis: [0, 0, s], segs: 20, mat: M("steelDark") });
     gear.lathe([[0.022, -0.016], [0.030, -0.012]], { origin: [A[0], A[1], zEnd + s * 0.035], axis: [0, 0, s], segs: 20, mat: M("steelDark") });
     // The leg's fairing: a streamline sleeve from the fuselage (flared into a cuff there) to just short of the wheel.
-    const t0 = 0.10, t1 = 0.90, flare = (t) => Math.max(0, 1 - (t - t0) / 0.13) ** 2, tip = (t) => Math.max(0, (t - (t1 - 0.08)) / 0.08) ** 2;
-    sleeve(gear, leg, (t) => 0.150 - 0.045 * t + 0.11 * flare(t), (t) => 0.066 - 0.016 * t + 0.07 * flare(t) + 0.0 * tip(t),
+    const t0 = 0.13, t1 = 0.915, flare = (t) => Math.max(0, 1 - (t - t0) / 0.13) ** 2, tip = (t) => Math.max(0, (t - (t1 - 0.08)) / 0.08) ** 2;
+    sleeve(gear, leg, (t) => 0.158 - 0.050 * t + 0.10 * flare(t), (t) => 0.060 - 0.016 * t + 0.045 * flare(t) + 0.0 * tip(t),
       { us: merge([linspace(t0, t0 + 0.14, Math.round(10 * d)), linspace(t0 + 0.14, t1, Math.round(22 * d))]), ws: cosspace(-1, 1, Math.round(40 * d)), mat: M("fibreglass"), pivot: 0.33 });
     // Its lower end cap (the sleeve is open-ended: close it with a streamline plug).
     {
-      const p = leg(t1), T = unit(leg.d(t1)), ec = unit(sub([-1, 0, 0], mul(T, -T[0]))), ch = 0.150 - 0.045 * t1, thk = 0.066 - 0.016 * t1;
+      const p = leg(t1), T = unit(leg.d(t1)), ec = unit(sub([-1, 0, 0], mul(T, -T[0]))), ch = 0.158 - 0.050 * t1, thk = 0.060 - 0.016 * t1;
       const f = { o: p, x: ec, y: cross(T, ec), z: T };
       const outl = []; for (let k = 0; k < 28; k++) { const w = -1 + 2 * k / 28, x = w * w; outl.push([(x - 0.33) * ch, Math.sign(w) * (5 * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1036 * x ** 4)) * thk]); }
       gear.prism(outl, { frame: f, z0: -0.002, z1: 0.004, bevel: 0.003, mat: M("fibreglass"), smoothOutline: true, bottom: false });
@@ -159,10 +164,10 @@ export function generate(model) {
       disc(gear, hose(1), [0, 1, 0], 0.005, 0.006, M("brass"), { segs: 8 });
     }
     // The speed fairing with its mounting plate on the inboard side, and the scraper behind the tyre.
-    const fr = fairing(model, gear, A, R, W, 0.74);
+    const fr = fairing(model, gear, A, R, W, 0.80);
     disc(gear, [A[0], A[1] + 0.01, A[2] - s * (fr.hw - 0.002)], [0, 0, -s], 0.062, 0.004, M("fibreglass"), { segs: 28, bevel: 0.002 });
     if (!sm) for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.6; disc(gear, [A[0] + 0.048 * Math.cos(a), A[1] + 0.01 + 0.048 * Math.sin(a), A[2] - s * (fr.hw + 0.002)], [0, 0, -s], 0.005, 0.002, M("steel"), { segs: 10 }); }
-    gear.rbox([A[0] - R - 0.012, A[1] - 0.30 * R, A[2]], [0.003, 0.03, W / 2 - 0.01], 0.001, { mat: M("steelDark"), segs: 1 });
+    gear.rbox([A[0] - R - 0.010, A[1] - 0.12 * R, A[2]], [0.002, 0.03, W / 2 - 0.012], 0.001, { mat: M("steelDark"), segs: 1 });
   }
 
   // ---- Nose gear.
@@ -175,9 +180,9 @@ export function generate(model) {
   const pc = onAxis(yCrown);
   fork.rbox([pc[0], yCrown + 0.004, 0], [0.030, 0.016, 0.052], 0.008, { mat: M("paintWhite") });
   for (const s of [-1, 1]) {
-    const zo = Wn / 2 + 0.024;
+    const zo = Wn / 2 + 0.017;
     const arm = curve([[pc[0], yCrown + 0.004, s * 0.040], [pc[0] - 0.002, yCrown - 0.006, s * (zo - 0.012)], [pc[0] - 0.004, yCrown - 0.035, s * zo], [A[0] + 0.004, A[1] + 0.06, s * zo], [A[0], A[1] - 0.012, s * zo]]);
-    fork.tube(linspace(0, 1, Math.round(18 * d)).map((t) => arm(t)), (t) => [0.021 - 0.004 * t, 0.010], { segs: 16, mat: M("paintWhite"), caps: "round", up: [0, 0, s] });
+    fork.tube(linspace(0, 1, Math.round(18 * d)).map((t) => arm(t)), (t) => [0.019 - 0.004 * t, 0.008], { segs: 16, mat: M("paintWhite"), caps: "round", up: [0, 0, s] });
     fork.lathe([[0.020, -0.004], [0.020, 0.004], [0.016, 0.007], [0, 0.007]], { origin: [A[0], A[1], s * (zo + 0.008)], axis: [0, 0, s], segs: 20, mat: M("paintWhite") });
     bolt(fork, [A[0], A[1], s * (zo + 0.015)], [0, 0, s], 0.0095, 0.007, M("steelDark"));
   }
@@ -219,9 +224,9 @@ export function generate(model) {
     }
   }
   // The nose wheel's fairing (steers with the fork), bolted through to the fork's arms.
-  const fr = fairing(model, fork, A, Rn, Wn, 0.60);
+  const fr = fairing(model, fork, A, Rn, Wn, 0.66, { over: 0.085, tm: 0.40, ahead: 0.45, side: 0.046 });
   if (!sm) for (const s of [-1, 1]) for (const q of [[0.0, 0.045], [-0.03, 0.02], [0.03, 0.02]]) disc(fork, [A[0] + q[0], A[1] + q[1], s * (fr.hw - 0.001)], [0, 0, s], 0.005, 0.0022, M("steel"), { segs: 10 });
-  fork.rbox([A[0] - Rn - 0.012, A[1] - 0.30 * Rn, 0], [0.003, 0.026, Wn / 2 - 0.008], 0.001, { mat: M("steelDark"), segs: 1 });
+  fork.rbox([A[0] - Rn - 0.010, A[1] - 0.12 * Rn, 0], [0.002, 0.026, Wn / 2 - 0.010], 0.001, { mat: M("steelDark"), segs: 1 });
   // Where the piston comes out of the fairing's top: a rubber boot ring.
   fork.lathe([[0.0215, 0], [0.036, 0.001], [0.038, 0.006], [0.030, 0.012], [0.0215, 0.013]], { origin: onAxis(fr.top - 0.004), axis: ax, segs: 24, mat: M("rubber") });
   void circle; void roundRect; void frame; void seg;

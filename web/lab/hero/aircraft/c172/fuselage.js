@@ -4,9 +4,9 @@
 // The cowl's nose bowl and its openings are in cowl.js.
 import { add, sub, mul, mad, unit, linspace, cosspace, merge, clamp } from "../geom/kernel.js";
 import { X, Y, FS, IN, skin, skinNormal, gAtY, gAtZ, OPENINGS, FRAMES, NOSE_FS, NOSE_FACE_FS, TAIL_FS, NOSE_LIP, SCREEN } from "./lines.js";
-import { cowl } from "./cowl.js";
+import { cowl, COWL_MATERIALS } from "./cowl.js";
 
-export const MATERIALS = [];
+export const MATERIALS = [...COWL_MATERIALS];
 const GAP = 0.003;          // door gaps (m)
 const GLASS_IN = 0.003;     // the acrylic's outer face below the skin's
 const GLASS_T = 0.0032;     // 1/8 in acrylic
