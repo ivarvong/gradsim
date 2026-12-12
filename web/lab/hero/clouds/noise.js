@@ -1,10 +1,11 @@
 // Cloud noise volumes, generated on the GPU at load (no third-party textures). All tile in x, y and z.
-//   base   128^3 rgba8: r, g, a = Worley fBm with 4, 8 and 16 cells per tile in the first octave (three sizes of
-//          billow; each has mean 0.65), b = Perlin fBm from 4 cells per tile (mean 0.5; masses, wisps, warps).
-//   detail 32^3 rgba8:  r = Worley fBm (2, 4, 8 cells per tile) for erosion, g = the same one octave up, b = Perlin.
+//   base   128^3 rgba8: r, g, a = distance to the nearest point of a jittered lattice with 4, 8 and 16 cells per tile
+//          (in cells / 1.2: the spheres of three octaves of cauliflower), b = Perlin fBm from 4 cells per tile
+//          (mean 0.5; undulation, warps, cirrus).
+//   detail 64^3 rgba8:  r, g, b = the same with 2, 4 and 8 cells per tile; a = Perlin fBm.
 // Both carry full mip chains (box filter) so a long march step samples a matching level.
-// The technique is the published one (Schneider, "The real-time volumetric cloudscapes of Horizon Zero Dawn", 2015);
-// the code and the integer hash are written here.
+// Lattice-point (Worley) and gradient noise are the published techniques; the code and the integer hash are written
+// here.
 import { shader } from "../gpu.js";
 
 const NOISE_LIB = /* wgsl */`
@@ -40,6 +41,17 @@ fn worley(p: vec3f, period: i32, seed: u32) -> f32 {
   // 1 - d^2: a round cap over each point with a crease where cells meet (the cauliflower's bulges).
   return 1.0 - clamp(d * 1.15, 0.0, 1.0);
 }
+/** Periodic distance to the nearest point of a jittered lattice, in cells / 1.2 (0..1). */
+fn lattice(p: vec3f, period: i32, seed: u32) -> f32 {
+  let i = vec3i(floor(p)); let f = fract(p);
+  var d = 1e9;
+  for (var z = -1; z <= 1; z++) { for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let o = vec3i(x, y, z);
+    let q = vec3f(o) + 0.15 + 0.7 * hash3(i + o, period, seed) - f;
+    d = min(d, dot(q, q));
+  } } }
+  return clamp(sqrt(d) / 1.2, 0.0, 1.0);
+}
 fn perlinFbm(p: vec3f, freq: i32, octaves: i32, seed: u32) -> f32 {
   var s = 0.0; var a = 0.5; var fr = freq; var norm = 0.0;
   for (var k = 0; k < octaves; k++) { s += a * perlin(p * f32(fr), fr, seed + u32(k)); norm += a; a *= 0.5; fr *= 2; }
@@ -58,8 +70,7 @@ const BASE_CS = NOISE_LIB + /* wgsl */`
   if (any(id >= size)) { return; }
   let p = (vec3f(id) + 0.5) / vec3f(size);
   let pf = clamp(perlinFbm(p, 4, 5, 11u) * 0.5 + 0.5, 0.0, 1.0);
-  let w4 = worleyFbm(p, 4, 31u); let w8 = worleyFbm(p, 8, 47u); let w16 = worleyFbm(p, 16, 59u);
-  textureStore(outT, id, vec4f(w4, w8, pf, w16));
+  textureStore(outT, id, vec4f(lattice(p * 4.0, 4, 31u), lattice(p * 8.0, 8, 47u), pf, lattice(p * 16.0, 16, 59u)));
 }`;
 
 const DETAIL_CS = NOISE_LIB + /* wgsl */`
@@ -68,9 +79,8 @@ const DETAIL_CS = NOISE_LIB + /* wgsl */`
   let size = textureDimensions(outT);
   if (any(id >= size)) { return; }
   let p = (vec3f(id) + 0.5) / vec3f(size);
-  let a = worleyFbm(p, 2, 101u); let b = worleyFbm(p, 4, 113u);
   let pf = clamp(perlinFbm(p, 4, 3, 127u) * 0.5 + 0.5, 0.0, 1.0);
-  textureStore(outT, id, vec4f(a, b, pf, 1.0));
+  textureStore(outT, id, vec4f(lattice(p * 2.0, 2, 101u), lattice(p * 4.0, 4, 113u), lattice(p * 8.0, 8, 131u), pf));
 }`;
 
 const MIP_CS = /* wgsl */`
@@ -86,7 +96,7 @@ const MIP_CS = /* wgsl */`
 
 export const WGSL = { "base.compute": BASE_CS, "detail.compute": DETAIL_CS, "mip.compute": MIP_CS };
 
-export const BASE_N = 128, DETAIL_N = 32;
+export const BASE_N = 128, DETAIL_N = 64;
 
 /** Build both volumes and their mips. Returns { base, detail } (GPUTexture, rgba8unorm, 3D). */
 export async function createCloudNoise(gpu) {

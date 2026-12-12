@@ -8,6 +8,7 @@ import { createFlight } from "./data/aircraft.js";
 import { toGeo } from "./data/frame.js";
 import { createFly } from "./fly.js";
 import { createPhoto } from "./photo.js";
+import { weatherFromMetar } from "./clouds/index.js";
 
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
@@ -48,6 +49,8 @@ async function boot() {
     },
   });
   const { S, gpu, world, objects, model, scenery, prof, groundAt } = R, { device } = gpu;
+  // metar= a report's text: the sky it describes (clouds/met.js), at the field's elevation.
+  if (Q.has("metar")) R.clouds.setWeather(weatherFromMetar(Q.get("metar"), { elevation: 134 }));
   if (Q.has("cw")) R.clouds.setWeather(JSON.parse(Q.get("cw")));
   status("loading flight");
   // Flyable (fly.js): flight.fly is null with loop=0 or fly=0, and the flight is then createFlight's own, untouched.
@@ -73,6 +76,7 @@ async function boot() {
     return o;
   }
 
+  const FREE = { east: num("fe", 0), up: num("fu", 0), north: num("fn", 0), yaw: num("fy", 0), pitch: num("fp", 0), fov: num("fov", 50) };
   function cameraOf(name) {
     const flown = flight.fly?.camera(name, CAMERAS, model.eye);   // flying: the smoothed chase and the mouse look (fly.js)
     if (flown) return flown;
@@ -91,10 +95,11 @@ async function boot() {
       return { eye, dir: d, up: upA, fov: c.fov * RAD, near: 0.08 };
     }
     if (name === "free") {
-      // A free camera for cloud look-dev: fe, fu, fn metres east, up, north of the aircraft; fy yaw (degrees true), fp pitch.
-      const y = num("fy", 0) * RAD, pt = num("fp", 0) * RAD;
-      const eye = [P[0] + num("fe", 0), P[1] + num("fu", 0), P[2] - num("fn", 0)];
-      return { eye, dir: [Math.sin(y) * Math.cos(pt), Math.sin(pt), -Math.cos(y) * Math.cos(pt)], up: [0, 1, 0], fov: num("fov", 50) * RAD, near: NEAR };
+      // A free camera for cloud look-dev (hero.free, from fe, fu, fn metres east, up, north of the aircraft; fy yaw
+      // in degrees true, fp pitch): a script may turn it between frames.
+      const y = FREE.yaw * RAD, pt = FREE.pitch * RAD;
+      const eye = [P[0] + FREE.east, P[1] + FREE.up, P[2] - FREE.north];
+      return { eye, dir: [Math.sin(y) * Math.cos(pt), Math.sin(pt), -Math.cos(y) * Math.cos(pt)], up: [0, 1, 0], fov: FREE.fov * RAD, near: NEAR };
     }
     if (name === "orbit") {
       const c = CAMERAS.orbit;
@@ -132,7 +137,7 @@ async function boot() {
   // Converge exposure and the TAA history on a still frame.
   const settle = (frames = 24) => R.settle(frames, render);
   window.hero = {
-    S, gpu, world, objects, flight, model, scenery, PASSES, renderer: R, photo: photo.api, clouds: R.clouds,
+    S, gpu, world, objects, flight, model, scenery, PASSES, renderer: R, photo: photo.api, clouds: R.clouds, free: FREE,
     ready: (async () => { await R.imageryReady; status(`ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`); return true; })(),
     errors: () => gpu.errors.slice(),
     stop() { S.stopped = true; },

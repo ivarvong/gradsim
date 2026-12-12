@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gradsim cloud lab</title>
+<style>
+  :root { --ink: #e9edf2; --dim: #8d97a6; --line: rgba(255,255,255,.09); --panel: rgba(13,16,22,.78); --accent: #ffb86b; }
+  html, body { margin: 0; height: 100%; background: #07090d; color: var(--ink); font: 12px/1.45 ui-sans-serif, -apple-system, "Helvetica Neue", sans-serif; overflow: hidden; }
+  canvas#c { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: grab; }
+  aside { position: fixed; top: 14px; left: 14px; width: 252px; padding: 14px 14px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(14px); }
+  h1 { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; margin: 0 0 2px; font-weight: 600; }
+  .sub { color: var(--dim); margin-bottom: 12px; }
+  h2 { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); margin: 12px 0 6px; font-weight: 600; }
+  .stages button { display: flex; width: 100%; gap: 9px; align-items: baseline; padding: 4px 7px; margin: 1px 0; background: none; border: 0; border-radius: 5px; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .stages button i { font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; width: 15px; }
+  .stages button:hover { background: rgba(255,255,255,.05); }
+  .stages button.on { background: rgba(255,184,107,.14); color: var(--accent); }
+  .stages button.on i { color: var(--accent); }
+  .row { display: grid; grid-template-columns: 74px 1fr 38px; gap: 8px; align-items: center; margin: 4px 0; }
+  .row label { color: var(--dim); } .row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
+  input[type=range] { width: 100%; accent-color: var(--accent); height: 14px; }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; background: rgba(255,255,255,.05); border-radius: 6px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--dim); font: inherit; padding: 4px 0; border-radius: 4px; cursor: pointer; }
+  .seg button.on { background: rgba(255,255,255,.12); color: var(--ink); }
+  #plot { position: fixed; right: 14px; bottom: 14px; width: 380px; height: 170px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(14px); }
+  #status { position: fixed; left: 16px; bottom: 12px; color: var(--dim); font: 11px ui-monospace, monospace; white-space: pre; pointer-events: none; }
+  #split { position: fixed; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.55); pointer-events: none; display: none; }
+  #split::before, #split::after { position: absolute; top: 12px; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink); white-space: nowrap; }
+  #split::before { content: "real time"; right: 10px; } #split::after { content: "path traced"; left: 10px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="split"></div>
+<aside>
+  <h1>Cloud Lab</h1>
+  <div class="sub">one modelled cumulus, stage by stage</div>
+  <div class="seg" id="kinds"></div>
+  <h2>Pipeline</h2>
+  <div class="stages" id="stages"></div>
+  <h2>Inspect</h2>
+  <div class="row"><label>section</label><input id="section" type="range" min="-1" max="1" step="0.005" value="1"><output></output></div>
+  <div class="row"><label>erosion</label><input id="reach" type="range" min="0" max="0.5" step="0.005" value="0.28"><output></output></div>
+  <div class="row"><label>compare</label><input id="split-in" type="range" min="0" max="1" step="0.005" value="0"><output></output></div>
+  <div class="row"><label>sun height</label><input id="sunEl" type="range" min="-2" max="80" step="0.5" value="24"><output></output></div>
+  <div class="row"><label>sun bearing</label><input id="sunAz" type="range" min="0" max="360" step="1" value="130"><output></output></div>
+  <div class="row"><label>size</label><input id="size" type="range" min="300" max="3500" step="50" value="1200"><output></output></div>
+  <h2>Drag</h2>
+  <div class="seg" id="modes"><button data-m="orbit" class="on">Orbit</button><button data-m="sun">Sun</button><button data-m="fly">Fly</button></div>
+</aside>
+<canvas id="plot" width="760" height="340"></canvas>
+<div id="status">starting</div>
+<script type="module" src="./lab.js"></script>
+</body>
+</html>
