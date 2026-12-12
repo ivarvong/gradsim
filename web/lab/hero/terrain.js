@@ -458,12 +458,13 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const farShadowT = tex(gpu, "far shadow", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rs");
   const pFar = await fullscreenPipeline(gpu, "far shadow", FARSHADOW_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1F] }) });
   const g1F = device.createBindGroup({ layout: bgl1F, entries: hEntries });
-  let sunKey = "";
+  let sunKey = "", farTile = 0;
+  const farBurst = true, farView = farShadowT.createView();
 
   const groundAt = makeGroundAt(world);
 
   return {
-    bounds, groundAt, loadImagery, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, heightGroup: g1,
+    bounds, groundAt, loadImagery, farShadowT, farShadowDone: () => farTile >= 64, uniformBuffer: tbuf, heightLayout: bgl1, heightGroup: g1,
     farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],
     /** Per frame: clip centres about the camera; the far shadow when the sun has moved. */
     update(cam, sunDir) {
@@ -473,12 +474,16 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       }
       set(9, [sunDir[0], sunDir[1], sunDir[2], 0]);
       device.queue.writeBuffer(tbuf, 0, TU);
+      // The far shadow is a heavy march: one of 64 tiles a frame, restarted when the sun moves.
       const key = sunDir.map((v) => v.toFixed(4)).join();
-      if (key !== sunKey) {
-        sunKey = key;
+      if (key !== sunKey) { sunKey = key; farTile = 0; }
+      const TILES = 8, per = FAR_SHADOW / TILES;
+      for (let n = 0; n < (farBurst ? 4 : 1) && farTile < TILES * TILES; n++, farTile++) {
         const enc = device.createCommandEncoder();
-        const pass = enc.beginRenderPass({ colorAttachments: [{ view: farShadowT.createView(), loadOp: "clear", storeOp: "store" }] });
-        pass.setPipeline(pFar); pass.setBindGroup(0, g1F); pass.draw(3); pass.end();
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view: farView, loadOp: farTile === 0 ? "clear" : "load", clearValue: [1, 1, 1, 1], storeOp: "store" }] });
+        pass.setPipeline(pFar); pass.setBindGroup(0, g1F);
+        pass.setScissorRect((farTile % TILES) * per, Math.floor(farTile / TILES) * per, per, per);
+        pass.draw(3); pass.end();
         device.queue.submit([enc.finish()]);
       }
     },

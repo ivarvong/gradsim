@@ -17,6 +17,7 @@ import { toGeo, LAT0, LON0, M_EAST, M_NORTH } from "./data/frame.js";
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
 const RAD = Math.PI / 180;
+const SKIP = new Set((Q.get("skip") ?? "").split(","));
 // Sun positions from JPL DE440 (the ephem service, 2026-12-12) at HPN: azimuth and apparent altitude in degrees.
 const SUNS = {
   morning: { t: "2026-10-18T11:50:00Z", az: 108.91, el: 6.59 },
@@ -204,24 +205,26 @@ async function boot() {
     scenery.stats.shadowTris = 0;
     for (let k = 0; k < 4; k++) {
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
-      terrain.drawShadow(pass, k);
-      scenery.drawShadow(pass, k, cascades[k].centre, cascades[k].r, st.sun);
-      aircraft.drawShadow(pass, k);
+      if (!SKIP.has("shadow")) {
+        if (!SKIP.has("terrain")) terrain.drawShadow(pass, k);
+        if (!SKIP.has("scenery")) scenery.drawShadow(pass, k, cascades[k].centre, cascades[k].r, st.sun);
+        if (!SKIP.has("aircraft")) aircraft.drawShadow(pass, k);
+      }
       pass.end();
     }
     {
       const pass = enc.beginRenderPass({ ...gbufAttach(), timestampWrites: prof.writes("gbuffer") });
       // Planes are camera-relative: hand the scenery a camera at the origin's equivalent by shifting the test.
-      terrain.draw(pass);
-      scenery.draw(pass, st.eye, st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]));
-      aircraft.draw(pass, S.cam);
+      if (!SKIP.has("terrain")) terrain.draw(pass);
+      if (!SKIP.has("scenery")) scenery.draw(pass, st.eye, st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]));
+      if (!SKIP.has("aircraft")) aircraft.draw(pass, S.cam);
       pass.end();
     }
     lighting.encode(enc, prof);
     {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
-      lights.draw(pass);
-      aircraft.drawForward(pass, S.cam);
+      if (!SKIP.has("lights")) lights.draw(pass);
+      if (!SKIP.has("aircraft")) aircraft.drawForward(pass, S.cam);
       pass.end();
     }
     post.encode(enc, gpu.context.getCurrentTexture().createView(), prof);
@@ -229,6 +232,7 @@ async function boot() {
     device.queue.submit([enc.finish()]);
     prev = { vpNJ: st.vpNJ, eye: st.eye, fs: st.fs };
     S.frame++;
+    status(`frame ${S.frame} cam ${S.cam} exp ${S.exposure.toExponential(2)} err ${gpu.errors.length}`);
   }
 
   // ---- exposure ----
@@ -257,7 +261,7 @@ async function boot() {
 
   const settle = async (frames = 24) => {
     // Converge exposure and the TAA history on a still frame.
-    for (let i = 0; i < frames; i++) { render(); await device.queue.onSubmittedWorkDone(); await meterAndAdapt(i < 6); }
+    for (let i = 0; i < frames || !terrain.farShadowDone(); i++) { render(); await device.queue.onSubmittedWorkDone(); await meterAndAdapt(i < 6); }
   };
   window.hero = {
     S, gpu, world, objects, flight, model, scenery, PASSES,
