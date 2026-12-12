@@ -161,6 +161,14 @@ clouds, glass, the propeller disc. `?ptv=4` is the irradiance view with the firs
 it shows the traced geometry standing where the rasterised one does. Cost at 1280 x 800, 4 bounces, Apple GPU: about
 160 ms a sample (noisy, not under the lock); building the box: about 0.2 to 1 s and 6 to 10 MB, again each time the
 aircraft moves an eighth of the half side.
+**Measuring the distance to the reference: FLIP.** `tools/flip.py ref.png test.png [map.jpg] [--crop x0,y0,x1,y1]`
+(LDR-FLIP, Andersson et al. 2020, implemented here from the paper; numpy + pillow) prints the mean, median, weighted
+median and 99th percentile error and writes the error map. Take both frames lossless at the same size, the reference
+converged (`?pt=1&spp=256` or more), the same URL otherwise, `wx=off` while clouds are not traced. Each module reports
+its FLIP over a crop that holds its subject (and the whole frame) in its notes and on its lab page. First measurement
+(rounds/P01, 1280 x 800, chase, 6.6 deg sun, scenery.js trees, generated aircraft, 263 samples): whole frame mean 0.127,
+p99 0.434; the largest errors are the water's sun-side reflection, the aircraft's underside and the sunlit tops of crowns
+(the rasteriser lights them brighter than the reference).
 A module's G-buffer draw feeds the reference automatically (its `draw` is called a second time with a top-down frame
 buffer when the fields are recaptured: do not assume a perspective camera in a G-buffer shader, and take the frame
 buffer you are given; `st.terrainOnly` is true for the near field, where trees and buildings are traced as triangles:
