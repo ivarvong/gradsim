@@ -83,7 +83,9 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
 //   - It follows the finger on a short time constant (`follow`): a hand moves a real stick against force, not
 //     instantly; a tap or a jerk of the thumb is rounded off, and a slow frame cannot turn a drag into a step.
 //   - Lifted, it returns to the trimmed position: in roll on the yoke's own centring time constant, in pitch over
-//     a second (`centre.pitch`), as a yoke let go in the flare relaxes and does not jump. Trim is its own control.
+//     a second (`centre.pitch`), as a yoke let go relaxes and does not jump. Trim is its own control.
+//   - In the flare (low, at idle, airborne: `hold`) a pull let go stays where it was until the wheels are down, power
+//     is added or the aircraft has climbed away: a thumb that leaves the glass there does not let the nose fall.
 
 /**
  * `follow`: the time constant (s) with which the stick follows the finger, CHOSEN: 0.06 s, under a tenth of the
@@ -111,25 +113,52 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
  * 2.7, 2.1, 1.3). From 15 ft it does NOT save the landing: there is time for the stick to come back, the aircraft at
  * idle noses down to -4 degrees and arrives at 3.1 to 3.4 m/s, nose or main wheel first (0.16 s: 3.6 to 3.7; 2.5 s:
  * 2.9 to 3.0; 8 s: 2.5 to 2.6; no flare at all: 3.8). All intact. That is the trim at idle and no relax time mends it;
- * one second is kept because it leaves a released pull in ordinary flight gone in three.
+ * one second is kept because it leaves a released pull in ordinary flight gone in three. The flare has `hold`.
+ * `hold`: in the flare a pull let go is held where it was (handHolds), and relaxes over `centre.pitch` from there once
+ * the flare is left. The flare is: airborne, below `agl` (m, the height the screen shows; the wheels are 1.3 m lower),
+ * the lever at or under `throttle`. MEASURED 2026-12-12 on core d427253a, half the circle let go 1, 2 and 3 s in, on
+ * the runway: 1.18, 1.12, 1.12 m/s from 10 ft and 2.28, 2.33, 2.25 from 15 ft, main wheels first at +1.6 to +1.9 and
+ * -0.4 to -0.2 degrees, no balloon (the same flare held to the ground: 1.10 and 2.15).
+ *   `centre` (s): how the held pull relaxes inside the flare, CHOSEN Infinity (it stays). Holding and then relaxing
+ *   slowly was worse at every lift: 8 s gives 1.47, 1.28, 1.08 and 2.50, 2.63, 2.60 m/s; 4 s 1.63, 1.33, 1.09 and
+ *   2.70, 2.62, 2.71 with the nose at -2 degrees.
+ *   `agl` 10 m, CHOSEN: a flare begun at 15 ft is at 6.0 m, at 25 ft at 8.9 m, and a balloon climbs out of it into
+ *   the ordinary relaxing. From 20 and 25 ft the hold lands as the held thumb does to 0.3 and 0.4 m/s (3.2 against
+ *   2.9, 3.8 against 3.5: too high to flare either way).
+ *   `throttle` 0.1, from the same flare with the lever left open: at 0.05 and 0.10 a pull let go at 1 s lands at 2.4
+ *   and 2.7 m/s (held to the ground: 2.3 and 2.5). Held with more power it climbs: with the gate at 0.35, lever at
+ *   0.15 3.2 to 3.6 m/s, at 0.2 a 4 to 5 m balloon, then out of the gate, the nose down to -8 degrees and a propeller
+ *   strike at 1200 fpm. So with power on the pull relaxes, as it does everywhere else.
+ * Only a pull is held, never a push. Full power after a lifted thumb: the stick is 0.135, a second later 0.05, three
+ * seconds later 0.007, then zero; the climb is the same as with no pull before the power (test: a go-around).
  */
-export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.75, roll: 1 }, centre: { pitch: 1.0 } };
+export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.75, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
 
 /** The circle's curve: travel u (0..1 past the dead centre) to the share of the throw, u (soft + (1 - soft) u^2). */
 export const handCurve = (x, soft = HAND.soft) => { const u = Math.min(1, Math.abs(x)); return Math.sign(x) * u * (soft + (1 - soft) * u * u); };
+
+/**
+ * Whether a pitch stick let go is held: `near` is { agl, throttle, onGround } (the height the screen shows, m; the
+ * lever, 0..1), or null where the law has no flare (the SR-71, the unit tests of the plain law). Only a pull is held.
+ */
+export const handHolds = (h, near) => !!near && !near.onGround && h.pitch > 0 && near.agl < HAND.hold.agl && near.throttle <= HAND.hold.throttle;
 
 /** A hand off the stick. */
 export const createHand = () => ({ pitch: 0, roll: 0 });
 
 /**
  * One step of the finger's stick. `finger`: { pitch, roll } in -1..1 (fly.js travelToHand: the travel past the dead centre), or
- * null when no finger is down. `q`, `qRef` and `law` as stepYoke's. Returns the same object, moved.
+ * null when no finger is down. `q`, `qRef` and `law` as stepYoke's. `near`: where the aircraft is, for the hold in the
+ * flare (handHolds). Returns the same object, moved.
  */
-export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE) {
+export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE, near = null) {
   for (const axis of ["pitch", "roll"]) {
     const p = law[axis];
     if (!finger) {
-      h[axis] *= Math.exp(-dt / (HAND.centre[axis] ?? p.centre));
+      // In the flare (handHolds) a pull let go stays where it was; anywhere else it relaxes. Leaving the flare (the
+      // wheels down, power added, a climb away) the relaxing starts from the held position: nothing jumps.
+      const centre = axis === "pitch" && handHolds(h, near) ? HAND.hold.centre : HAND.centre[axis] ?? p.centre;
+      h[axis] *= Math.exp(-dt / centre);
       if (Math.abs(h[axis]) < 1e-4) h[axis] = 0;
       continue;
     }

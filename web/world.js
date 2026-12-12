@@ -80,6 +80,21 @@ export function finalApproach(runwayEnd, otherEnd, distance, tch, angle, speed, 
   return { lat, lon, heading: bearing, spawn: { kind: "airborne", height: wanted - ground(lat, lon), speed } };
 }
 
+/**
+ * A point given along and across the heading of `place` ({ lat, lon, heading in degrees }: where a flight began, which
+ * is the core's anchor), as metres past `threshold` ({ lat, lon }) along the runway's `bearing` (degrees) and right of
+ * its centreline. The core records a touchdown against its anchor; a flight that began on final has its anchor a mile
+ * and more before the runway, and one begun elsewhere has another heading.
+ */
+export function runwayTerms(place, threshold, bearing) {
+  const [n0, e0] = localFrame(place.lat, place.lon, 0).toNed(threshold.lat, threshold.lon, 0);
+  const h = place.heading * RAD, b = bearing * RAD;
+  return (along, across) => {
+    const n = along * Math.cos(h) - across * Math.sin(h) - n0, e = along * Math.sin(h) + across * Math.cos(h) - e0;
+    return [n * Math.cos(b) + e * Math.sin(b), -n * Math.sin(b) + e * Math.cos(b)];
+  };
+}
+
 /** Parse a .simtile file. Throws on anything that is not one. */
 export function parseTile(buffer) {
   const dv = new DataView(buffer), bytes = new Uint8Array(buffer);

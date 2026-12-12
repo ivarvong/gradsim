@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { uaClass, reportLines, precisionBits } from "../web/gfx/report.js";
-import { annunciator, engineRows, systemAlerts, statusText, ANNUNCIATE_MS } from "../web/hud-status.js";
+import { annunciator, engineRows, systemAlerts, statusText, drawAnnunciationLine, ANNUNCIATE_MS } from "../web/hud-status.js";
 import { layoutPanel, overlaps } from "../web/panel.js";
 
 test("device report: the user agent says device, OS and browser, and whether it is an app's web view", () => {
@@ -50,3 +50,27 @@ test("status: warnings are annunciations with a time, they clear, and come back 
   assert.equal(st.text, "1222 ft AGL  14:05Z"); assert.deepEqual(st.flags, ["AP HDG 154 P+6"]);
 });
 
+
+test("the touchdown line fits a phone: whole where there is room, its short form at 390 px, never cut off", () => {
+  const y = { touchdown: { sinkFpm: 216.3, acrossFt: -3.9, alongFt: 1590.2, first: "right" } };
+  const [td] = systemAlerts(y, true);
+  assert.equal(td.text, "TOUCHDOWN 216 fpm, 4 ft L, 1590 ft in, right first");
+  assert.equal(td.short, "216 fpm, 4 ft L, 1590 ft in, right first");
+  // A canvas that measures as the phone's did: 700 13 px text about 7.2 px a character, in proportion to the size.
+  const drawn = (maxW, item) => {
+    const said = [], ctx = { font: "", save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, arcTo() {}, quadraticCurveTo() {}, arc() {}, closePath() {}, fill() {}, stroke() {}, roundRect() {},
+      measureText(t) { return { width: String(t).length * 7.2 * Number(/(\d+)px/.exec(this.font)[1]) / 13 }; }, fillText(t) { said.push([t, this.font]); } };
+    const [r] = drawAnnunciationLine(ctx, { x: 195, y: 60 }, [{ ...item, age: 1000 }], maxW);
+    return { text: said[0][0], px: Number(/(\d+)px/.exec(said[0][1])[1]), w: r.w };
+  };
+  assert.deepEqual(drawn(400, td).text, td.text, "with room, the whole line");
+  // At 390 px wide the slot is 340 (fly.js annunciationSlot): the line was drawn as "... 9004 ft in, right f...".
+  const phone = drawn(340, td);
+  assert.equal(phone.text, td.short); assert.ok(phone.w <= 340 && phone.px === 13, JSON.stringify(phone));
+  // The longest it gets (four-figure sink, three-figure offset, five figures in): a size smaller before anything is cut.
+  const [long] = systemAlerts({ touchdown: { sinkFpm: 1432, acrossFt: -151, alongFt: 10377, first: "right" } }, true);
+  const tight = drawn(340, long);
+  assert.equal(tight.text, long.short, "not cut"); assert.ok(tight.w <= 340 && tight.px >= 11, JSON.stringify(tight));
+  // A line with no short form is cut with an ellipsis, as before.
+  assert.match(drawn(120, { key: "x", text: "PROPELLER STRIKE AND MORE", level: "warning" }).text, /…$/);
+});
