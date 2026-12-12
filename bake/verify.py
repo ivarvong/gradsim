@@ -274,14 +274,25 @@ if "canopy" in world:
     e = world["canopy"]
     good, h, body = wide_product(e, b"SIMCAN1\0")
     n = h["rows"] * h["cols"]
-    check("canopy", good and len(body) == 2 * n, f"{e['file']}: {h['rows']} x {h['cols']} cells of {h['cell_m']} m")
+    # Two u8 planes; from format 2 (bake/treemask.py) a third, u16: the sub-cells closed to trees.
+    check("canopy", good and len(body) == (4 * n if h["format"] >= 2 else 2 * n), f"{e['file']}: {h['rows']} x {h['cols']} cells of {h['cell_m']} m")
+    if "treemask" in world:
+        # bake/treemask.py: the products are the ones it wrote, and no tree it counted afterwards stood in water, on pavement,
+        # in a footprint or on a road (test/treemask.test.mjs recomputes the counts from the files).
+        t = world["treemask"]
+        closed = np.frombuffer(body, "<u2", n, 2 * n); has = (np.frombuffer(body, np.uint8, n) > 0) & (((np.frombuffer(body, np.uint8, n, n) >> 2) & 7) > 0)
+        after = {**{"measured " + k: t["lidar"]["inside_after"][k] for k in ("water", "pavement", "footprint", "road")}, **{"derived " + k: v for k, v in t["derived"]["inside_after"].items()},
+                 **{"sub-cells " + k: v for k, v in t["canopy"]["inside_after"].items()}}
+        check("treemask", all(t["output"][k]["sha256"] == world[k]["sha256"] for k in ("objects", "canopy")) and not any(after.values()) and world["objects"]["trees"] == t["lidar"]["trees_after"]
+              and not bool(closed[~has].any()) and not bool((closed[has] == 0xFFFF).any()),
+              f"{t['lidar']['removed']} of {t['lidar']['trees_before']} measured trees dropped, {t['derived']['trees_before'] - t['derived']['trees_after']} of {t['derived']['trees_before']} derived; none left in water, on pavement, in a footprint or on a road")
     chm = np.frombuffer(body[:n], np.uint8).reshape(h["rows"], h["cols"]) * 1.0
     b = h["bounds"]
     cell = lambda lat, lon: (int((lat - b["south"]) / h["dlat"]), int((lon - b["west"]) / h["dlon"]))
     if "objects" in world:
         wb = world["objects"]["bounds"]
         (i0, j0), (i1, j1) = cell(wb["south"], wb["west"]), cell(wb["north"], wb["east"])
-        cover = ((np.frombuffer(body[n:], np.uint8).reshape(h["rows"], h["cols"]) >> 2) & 7) / 7
+        cover = ((np.frombuffer(body[n:2 * n], np.uint8).reshape(h["rows"], h["cols"]) >> 2) & 7) / 7
         part = cover[i0:i1, j0:j1]
         # The calibrated crown cover (bake/wide.py) against the 1 m analysis's share of ground under canopy over 3 m.
         check("canopy", abs(float(part.mean()) - world["objects"]["canopy_cover"]) < 0.1, f"mean crown cover {part.mean():.2f} over the lidar window; the 1 m canopy height model has {world['objects']['canopy_cover']} of it over 3 m")

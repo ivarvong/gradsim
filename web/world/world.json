@@ -827,20 +827,20 @@
   }
  },
  "objects": {
-  "file": "objects-e05d116937e1.simobj.bin",
-  "sha256": "e05d116937e1c92dffd749389f32732718bffca4fbf0c945768b7895599158de",
-  "bytes": 3040126,
+  "file": "objects-c1e3c928c3ce.simobj.bin",
+  "sha256": "c1e3c928c3ce29b7d26c8ccca7d90536891076de3fbcdd11c99a3d2a06eb2f7c",
+  "bytes": 2946426,
   "bounds": {
    "south": 41.036,
    "north": 41.103,
    "west": -73.7521,
    "east": -73.6631
   },
-  "trees": 273231,
-  "evergreen": 17769,
+  "trees": 263861,
+  "evergreen": 15187,
   "tree_height_m": {
-   "median": 21.7,
-   "p95": 31.4
+   "median": 22.0,
+   "p95": 31.5
   },
   "buildings": 4352,
   "gable": 51,
@@ -961,9 +961,9 @@
   }
  },
  "canopy": {
-  "file": "canopy-3284f9e5c320.simgrid.bin",
-  "sha256": "3284f9e5c32057ddad4c61405444e5dae949c9d558162c0cf1078db9586de247",
-  "bytes": 2501031,
+  "file": "canopy-b073e3050a46.simgrid.bin",
+  "sha256": "b073e3050a46662e32aa612f9542aacaf6af7c90f2322ba27a3a326b63804da2",
+  "bytes": 3541250,
   "bounds": {
    "south": 40.95,
    "west": -73.85,
@@ -973,7 +973,144 @@
   "rows": 1850,
   "cols": 1399,
   "cell_m": 15.0,
-  "canopy_over_3m": 0.765,
-  "mean_cover": 0.498
+  "canopy_over_3m": 0.729,
+  "mean_cover": 0.452,
+  "format": 2,
+  "submask": 4
+ },
+ "treemask": {
+  "bytes": {
+   "canopy_bytes": 3541250,
+   "objects_bytes": 2946426,
+   "submask_bytes": 1074376
+  },
+  "canopy": {
+   "canopy_subcells_after": 25962801,
+   "canopy_subcells_before": 31695808,
+   "cells_emptied": 32008,
+   "cells_partly_closed": 586255,
+   "cells_with_canopy": 1894009,
+   "inside_after": {
+    "footprint": 0,
+    "pavement": 0,
+    "road": 0,
+    "street": 0,
+    "water": 0
+   },
+   "inside_before": {
+    "footprint": 1520181,
+    "pavement": 1400,
+    "road": 227620,
+    "street": 1134397,
+    "water": 232234
+   },
+   "subcell_m": 3.75
+  },
+  "clearance_m": {
+   "footprint": 1.0,
+   "pavement": 1.0,
+   "road": 1.0,
+   "street": 0.0,
+   "water": 1.0
+  },
+  "derived": {
+   "inside_after": {
+    "footprint": 0,
+    "pavement": 0,
+    "road": 0,
+    "street": 0,
+    "water": 0
+   },
+   "inside_before": {
+    "footprint": 201299,
+    "pavement": 0,
+    "road": 18780,
+    "street": 97491,
+    "water": 25263
+   },
+   "trees_after": 2144505,
+   "trees_before": 2782330
+  },
+  "lidar": {
+   "inside_after": {
+    "footprint": 0,
+    "pavement": 0,
+    "road": 0,
+    "street": 3248,
+    "water": 0
+   },
+   "inside_before": {
+    "footprint": 4109,
+    "pavement": 120,
+    "road": 699,
+    "street": 3288,
+    "water": 2655
+   },
+   "removed": 9370,
+   "trees_after": 263861,
+   "trees_before": 273231,
+   "water_depth_from_shore_m": {
+    "max": 245.1,
+    "median": 4.3,
+    "over_10m": 527,
+    "over_30m": 102,
+    "p90": 15.6
+   },
+   "within_clearance_before": {
+    "footprint": 5481,
+    "pavement": 130,
+    "road": 847,
+    "water": 2982
+   }
+  },
+  "output": {
+   "canopy": {
+    "bytes": 3541250,
+    "file": "canopy-b073e3050a46.simgrid.bin",
+    "sha256": "b073e3050a46662e32aa612f9542aacaf6af7c90f2322ba27a3a326b63804da2"
+   },
+   "objects": {
+    "bytes": 2946426,
+    "file": "objects-c1e3c928c3ce.simobj.bin",
+    "sha256": "c1e3c928c3ce29b7d26c8ccca7d90536891076de3fbcdd11c99a3d2a06eb2f7c"
+   }
+  },
+  "polygons": {
+   "footprint": 144197,
+   "pavement": 109,
+   "road": 351,
+   "street": 8279,
+   "water": 84
+  },
+  "road_width_m": {
+   "S1100": 14.0,
+   "S1200": 8.5
+  },
+  "roof_correction": {
+   "cells": 412401,
+   "heights_capped": 108408,
+   "mean_cover_after": 0.397,
+   "mean_cover_before": 0.519,
+   "mean_height_after_m": 14.28,
+   "mean_height_before_m": 15.32,
+   "tile_median_canopy_m": 24.0
+  },
+  "script": "bake/treemask.py",
+  "source": {
+   "canopy": {
+    "bytes": 2501031,
+    "file": "canopy-3284f9e5c320.simgrid.bin",
+    "sha256": "3284f9e5c32057ddad4c61405444e5dae949c9d558162c0cf1078db9586de247"
+   },
+   "objects": {
+    "bytes": 3040126,
+    "file": "objects-e05d116937e1.simobj.bin",
+    "sha256": "e05d116937e1c92dffd749389f32732718bffca4fbf0c945768b7895599158de",
+    "trees": 273231
+   }
+  },
+  "street_half_width_m": 3.5,
+  "subcell_m": 3.75,
+  "vegetation": null
  }
 }

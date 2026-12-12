@@ -177,7 +177,7 @@ dates, terms and bounds, and checked by `bake/verify.py` against facts independe
 | Product | Source, vintage, terms | Contents | Size |
 |---|---|---|---|
 | `imagery-<sha12>.json` + `imagery-<sha12>/<k>-<x>-<y>.webp` | USDA NAIP orthoimagery (natural colour, bands 1-3), from USGS The National Map's `USGSNAIPImagery` ImageServer (`exportImage`, resampled by the server into the tile's latitude-longitude grid). New York NAIP 2019 (0.6 m, flown 9 and 11 August 2019), Connecticut NAIP 2023 (0.3 m, flown 5-6 July and 1 September 2023). Public domain (USDA FPAC-BC). **Summer, leaf-on**: the sim's date (November) is not the photo's | 1,391 tiles of 256 x 256 (240 cover the tile, an 8-pixel gutter of the neighbours' ground): levels 0-4 over the whole tile (116 m to 7.2 m north-south a pixel), level 5 within 8 km of the airport (3.6 m), 6 within 3 km and along the runway 16 final to 5 km (1.8 m), 7 within 1 km of a runway or along the final to 3.5 km (0.90 x 0.68 m). WebP quality 80, method 6 (libwebp 1.6.0, deterministic for fixed settings) | 20.9 MB of tiles (levels 0-2: 0.34 MB; 3-4: 6.0 MB; 5: 7.4 MB; 6: 3.9 MB; 7: 3.3 MB) + 48 KB index |
-| `objects-<sha12>.simobj.bin` | USGS 3DEP Lidar Point Cloud, Entwine Point Tiles on AWS Open Data (`usgs-lidar-public`): `NY_FEMAR2_Central_B1_2018` (project NY_FEMAR2_Central_2018_D19; GPS times put the flight 4 January to 25 April 2019, leaf-off) and `CT_Statewide_B1_2016` (project CT_Statewide_C16, 11 March to 5 April 2016), used where New York has no points. Public domain | Over N41.036-41.103, W73.752-73.663 (7.4 x 7.5 km around the airport): 273,231 trees (position, measured height, crown radius, evergreen flag, colour from the photo) and 4,352 buildings (footprint, height, eave, flat or gable roof, roof colour from the photo); 370 million points read (12 EPT levels in NY, 10 in CT: about 0.9 and 0.7 m point spacing) | 3.04 MB (4.1 MB as base64 JSON) |
+| `objects-<sha12>.simobj.bin` | USGS 3DEP Lidar Point Cloud, Entwine Point Tiles on AWS Open Data (`usgs-lidar-public`): `NY_FEMAR2_Central_B1_2018` (project NY_FEMAR2_Central_2018_D19; GPS times put the flight 4 January to 25 April 2019, leaf-off) and `CT_Statewide_B1_2016` (project CT_Statewide_C16, 11 March to 5 April 2016), used where New York has no points. Public domain | Over N41.036-41.103, W73.752-73.663 (7.4 x 7.5 km around the airport): 263,861 trees (position, measured height, crown radius, evergreen flag, colour from the photo; 273,231 measured, 9,370 dropped by `bake/treemask.py`, see slice 8) and 4,352 buildings (footprint, height, eave, flat or gable roof, roof colour from the photo); 370 million points read (12 EPT levels in NY, 10 in CT: about 0.9 and 0.7 m point spacing) | 2.95 MB (3.9 MB as base64 JSON) |
 
 Both are baked from cached inputs by `python3 -I bake/imagery.py web/world` and `python3 -I bake/lidar.py web/world`
 (the cache, under `bake/inputs/`, is 2.3 GB of LAZ and 0.3 GB of TIFF; not in git). Downloads go through the session's
@@ -208,7 +208,7 @@ outline simplified to 1 m; heights the 90th percentile; a gable where the middle
 above the long edges (51 of them). Trees: local maxima of the smoothed canopy height in a window that widens with
 height (Popescu and Wynne 2004), each canopy cell given to its nearest top (a Voronoi stand-in for watershed
 segmentation), crown radius from its area, height from the canopy at the top, evergreen where under 12 % of the crown's
-leaf-off returns reached the ground. Median tree 21.7 m (95th percentile 31.4 m), median building 8.2 m, canopy over
+leaf-off returns reached the ground. Median tree 22.0 m (95th percentile 31.5 m; 21.7 and 31.4 m before `bake/treemask.py` dropped what stood in water, on pavement and in footprints), median building 8.2 m, canopy over
 3 m on 48 % of the area. Nothing within 60 m of runway pavement is kept. **Not collidable**: physics knows only the
 bare-earth tile. Buildings under dense trees are often missed (their roofs return too few single returns): 4,352 is
 fewer than the area has.
@@ -377,7 +377,7 @@ Two more products, made by `python3 -I bake/wide.py web/world --ro-cache <anothe
 | Product | Source, vintage, terms | Contents | Size |
 |---|---|---|---|
 | `buildings-<sha12>.simbld.bin` | FEMA / Oak Ridge National Laboratory USA Structures (FEMA's `USA_Structures_View` feature service, update of 13 September 2026; licence U.S. Government Works, per data.gov), with heights and roofs from the same 3DEP lidar | 113,028 footprints over the whole tile (112,265 USA Structures, 763 more found only by the lidar window's analysis), regularised into 137,172 oriented rectangles and 2,631 flat-roofed polygons. Roofs: 101,314 gable, 32,649 flat, 2,337 shed, 872 hip parts. Of the parts: 25,596 have height and roof form fitted to lidar points, 38,102 a measured height under a DERIVED form, 76,105 a DERIVED height (too few points, or a roof under trees); each part carries the flag. Roof colour from the NAIP tiles | 1.91 MB (2.55 MB as base64 JSON) |
-| `canopy-<sha12>.simgrid.bin` | USGS 3DEP lidar (the two projects above), EPT depth 9 (NY) and 7 (CT) over the tile, one level more in the window: 84.0 million points, 773 MB of LAZ read | 1,850 x 1,399 cells of 15 m: canopy height (MEASURED: highest first return above the ground returns; its median ratio to the tallest crown the 1 m analysis found in the same cells is 1.01, correlation 0.87), crown cover (DERIVED: the share of first returns off the ground, calibrated per 0.05 to the measured crowns' cover in the window) and the leaf-off ground share (the window's evergreen test calibrated the same way) | 2.50 MB (3.34 MB) |
+| `canopy-<sha12>.simgrid.bin` | USGS 3DEP lidar (the two projects above), EPT depth 9 (NY) and 7 (CT) over the tile, one level more in the window: 84.0 million points, 773 MB of LAZ read | 1,850 x 1,399 cells of 15 m: canopy height (MEASURED: highest first return above the ground returns; its median ratio to the tallest crown the 1 m analysis found in the same cells is 1.01, correlation 0.87), crown cover (DERIVED: the share of first returns off the ground, calibrated per 0.05 to the measured crowns' cover in the window) and the leaf-off ground share (the window's evergreen test calibrated the same way); from `bake/treemask.py` a third plane, the quarters of each cell closed to trees (u16 per cell) | 3.54 MB (4.72 MB), of which the third plane 1.07 MB |
 
 The USA Structures HEIGHT attribute is empty here, so every height is the lidar's or derived. The lidar points used outside
 the window are about 3.8 m apart: a typical house gets 5 to 15 points, enough for its height but not its roof's form.
@@ -401,6 +401,23 @@ Mesh-to-impostor and impostor-to-shell hand-overs use complementary thresholds o
 density, no gap; checked frame to frame in `shots_things.py` SEQUENCE=1). Beyond the impostors the canopy is a surface
 (`gfx/canopy.js`): a 75 m height field raised by the measured canopy height where the cover is over 25 %, lit by its own
 slopes, coloured by the photo moved to the season. A light breeze sways near trees (illustrative).
+
+**No tree in water, on pavement or in a building** (`python -I bake/treemask.py web/world`, after `bake/lidar.py` and
+`bake/wide.py`; its header gives each rule). The lidar bake masks only the runways, and the canopy grid counts every
+first return off the ground, roofs included, in 15 m cells that straddle shores and walls. So the products are tested
+against the polygons the scene draws: NHD water, the FAA's runway, taxiway and apron polygons, the building footprints
+(USA Structures as drawn, the FAA's airport buildings, the lidar's own roofs) and the roads at their drawn width. A
+measured tree whose stem is within 1 m of one is dropped (9,370 of 273,231: 2,655 stood in water, 120 on airport
+pavement, 4,109 in footprints, 699 on drawn roads). The canopy grid gets a third plane, a u16 per cell with one bit per
+3.75 m quarter-of-a-side sub-cell that touches a polygon (or a local street, 3.5 m each side of TIGER's centreline):
+`deriveTrees` places nothing there, so derived trees reach within 3.75 m of a shore, and the far canopy weights each cell by
+its open share and ends where under half of the 75 m about a point is open canopy (at a straight shore, the shore). In
+cells a footprint touches, the roof's share is taken out of the cover and the height is capped by the footprint-free
+cells around (DERIVED). Derived trees over the whole tile: 2,782,330 before, of which 25,263 in water, 201,299 in
+footprints, 18,780 on drawn roads and 97,491 on streets; 2,144,505 after, none in any. The counts are in `world.json`
+(`treemask`), and `test/treemask.test.mjs` recomputes the zeros from the shipped files with the page's own placement.
+`--veg <npz>` adds a vegetation raster (NDVI from NAIP's near-infrared band): derived trees only where most of the
+sub-cell is vegetation, measured trees dropped where nothing under the crown is. Not yet baked with it.
 
 **Buildings** (`layers/buildings.js`). Footprints regularised to right angles after Sampath and Shan (2007): the minimum-area
 rectangle's orientation, then a cover by up to four largest rectangles of the outline rasterised at 0.5 m in that frame, or
@@ -444,16 +461,16 @@ headless measurement on this machine, not a device):
 | Buildings drawn (within, draw calls) | 886 (2.5 km, 14) | 3,552 / 2,035 (4.5 km, 30 / 21) | 8,900 (7 km, 55) |
 | Objects' draw calls, scene / shadow pass | 14 / 5 | 48 / 48 (phone 37 / 48) | 83 / 94 |
 | Shadow maps | 1 x 1024, to 400 m | 2 x 1536, to 1.2 km | 3 x 2048, to 2 km |
-| Canopy shell | not drawn | 185,280 triangles beyond 1.7 km | the same beyond 2.8 km |
+| Canopy shell | not drawn | 169,620 triangles beyond 1.7 km | the same beyond 2.8 km |
 | Aircraft | 6,488 triangles, 2 draw calls | same | same |
 
 Slice 7's medium tier drew 1.70 million crown vertices plus 0.30 million contact-shadow vertices and high 3.16 + 0.55
 million; now medium draws 0.45 million tree vertices and high 1.29 million, with real branches near the eye.
 
 **GPU memory added** (exact from the formats): impostor atlas (two RGBA8 textures with mips) 22.3 MB high, 12.6 MB medium;
-the forms' meshes 0.85 MB; measured tree instances 9.84 MB (36 bytes each, replacing slice 7's 12.0 MB); derived tree
+the forms' meshes 0.85 MB; measured tree instances 9.50 MB (36 bytes each, replacing slice 7's 12.0 MB); derived tree
 instances 36 bytes each, generated as needed (3.4 MB for 94,201 trees on medium, up to 11.6 MB for 321,896 on high, around the airport);
-buildings 6.58 MB of instances and 7.95 MB of polygon mesh (replacing slice 7's 15.5 MB); canopy shell 4.30 MB; shadow
+buildings 6.58 MB of instances and 7.95 MB of polygon mesh (replacing slice 7's 15.5 MB); canopy shell 4.52 MB; shadow
 atlas 2.1 MB low, 9.4 MB medium, 25.2 MB high. On the phone's medium tier: about 56 MB against slice 7's 27.5 MB for trees
 and buildings.
 
@@ -687,7 +704,7 @@ to about half.
 `world.json` 20 KB, `sim.wasm` 105 KB. The imagery index (48 KB) and the first three levels (21 tiles, 0.34 MB) follow the
 first frame; nothing waits for them (the procedural ground shows until a tile is resident, then the photo fades in per
 tile). A view on final wants about 250 tiles at high tier (**5.2 MB** fetched in `browser_check.py`'s flight) and 92 at medium (1.4 MB); the whole
-set is 20.9 MB, the lidar objects 3.04 MB (loaded after the first frame), so **24.0 MB added in all** (about 32 MB as
+set is 20.9 MB, the lidar objects 2.95 MB (loaded after the first frame), so **23.9 MB added in all** (about 32 MB as
 published: WebP tiles are served as files, the objects as base64 JSON).
 
 **Static hosting.** `bake/pack_text.py` copies everything but `*.bin` and wraps the binaries in base64 JSON (the host
