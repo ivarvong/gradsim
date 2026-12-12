@@ -2,7 +2,13 @@
 
 ## Update 2026-12-09 (supersedes the section below where they disagree)
 
-Live: version `6e598a9f-1a22-4074-9240-8356fce04b27` at 100 %, main `8cd3c70`, core `d427253a`. `./check.sh` on that
+Live: version `5e0aeaca-f8c2-4c2e-8c13-a4e14d8929f3` at 100 % since 2026-12-12 18:11Z (deployment `70c5da07`), main
+`d807a4d` (touch-retune), core `d427253a`. Full gate on that tree: `./check.sh` ALL CHECKS PASSED, node 381/0, the four
+fingerprints below unchanged; ship_smoke, browser_check, sr71_browser_check, cockpit_check, budget_check and
+observer_check PASS (observer phone heap 525 of 537 MB). Canary pinned verify 37/37 and smoke 6/6; after the promote
+verify_live passed and production smoke 6/6. Rollback: `6e598a9f-1a22-4074-9240-8356fce04b27`. Ship 10 in the SHIPLOG.
+
+Before that: version `6e598a9f-1a22-4074-9240-8356fce04b27`, main `8cd3c70`, core `d427253a`. `./check.sh` on that
 tree: ALL CHECKS PASSED, node 377/0; fingerprints smoke `8677dd9d37bdcc7a`, C172 circuit `72676dcebd48d69f`, SR-71
 take-off `d550661ce3648150`, SR-71 cruise `ff2f3169d137f88e`. After deploy: verify_live passed, production smoke 6/6.
 Playwright on this tree: sr71_browser_check, browser_check, budget_check PASS. cockpit_check PASS after two test fixes in f515bd0 and the commit after it: a rounding fault in the candela
