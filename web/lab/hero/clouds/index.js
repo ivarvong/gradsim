@@ -543,7 +543,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       tPrev = t;
       t += dt;
     }
-    if (CU.misc.y > 6.5) { dbgC = vec3f(nSkip, nNear, nLit) / f32(N); } else if (CU.misc.y > 5.5) { let u = f32(used) / f32(N); dbgC = vec3f(select(0.0, 0.06, used >= N && T >= 0.004 && t < tEnd), select(0.0, 0.02, u > 0.25) + select(0.0, 0.03, u > 0.5), select(0.0, 0.06, u > 0.75)); }
+    if (CU.misc.y > 6.5) { dbgC = vec3f(nSkip, nNear, nLit) / f32(N); } else if (CU.misc.y > 5.5) { let u = f32(used) / f32(N); dbgC = vec3f(select(0.0, 1.0, used >= N && T >= 0.004 && t < tEnd), u, 0.0); }
     usedN = used;
     if (T < 0.004) { T = 0.0; }
   }
@@ -606,6 +606,20 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
   var curAux = textureSampleLevel(curAuxT, linC, uvq, 0.0);
   let bi = vec2i(block); let qmax = vec2i(qres) - 1;
   if (fresh) { cur = textureLoad(curT, bi, 0); curAux = textureLoad(curAuxT, bi, 0); }
+  // Views 6 and 7 (the step budget) are counts, not light: shown as false colour, opaque, with no history, marked
+  // for the composite by a negative alpha. (They used to go through as radiance with the budget share as
+  // transmittance: the auto exposure ran to its ceiling on the dark frame and the picture went black but for the
+  // horizon showing through; dividing by the exposure instead underflows f16 at that ceiling.)
+  if (CU.misc.y > 5.5) {
+    let s = textureLoad(curT, bi, 0);
+    // 7: how the steps the ray took split between skipping, searching and lighting (r, g, b), bright by the share used
+    var rgb = select(s.rgb / max(s.r + s.g + s.b, 1e-5) * (0.15 + 0.85 * sqrt(sat(s.a))), vec3f(0.04), s.a <= 0.0);   // grey: the ray never meets the shell
+    if (CU.misc.y < 6.5) {                                       // 6: share of the budget used, magenta where it ran out
+      rgb = select(mix(vec3f(0.02, 0.05, 0.25), vec3f(0.1, 0.9, 0.3), sat(s.a * 2.0)), mix(vec3f(0.1, 0.9, 0.3), vec3f(1.0, 0.85, 0.1), sat(s.a * 2.0 - 1.0)), s.a > 0.5);
+      if (s.r > 0.5) { rgb = vec3f(1.0, 0.0, 1.0); }
+    }
+    o.color = vec4f(rgb, -1.0); o.aux = vec4f(0.0); return o;   // a < 0: display-referred, the composite writes it as is
+  }
   // Neighbourhood bounds of this frame's samples (3 x 3 quarter-res texels).
   var lo = vec4f(1e9); var hi = vec4f(-1e9);
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
@@ -652,6 +666,7 @@ const COMPOSITE_FS = FRAME_WGSL + ATMOS_WGSL + /* wgsl */`
   let uv = i.pos.xy * F.res.zw;
   let c = textureSampleLevel(cloudT, linC, uv, 0.0);
   let aux = textureSampleLevel(auxT, linC, uv, 0.0);
+  if (c.a < -0.5) { return vec4f(c.rgb, 0.0); }   // a debug view (resolve): display-referred, opaque
   let A = 1.0 - c.a;
   if (A < 1e-4 && luma(c.rgb) < 1e-7 && aux.w < 1e-3) { discard; }
   var frac = 1.0;
