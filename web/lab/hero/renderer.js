@@ -85,7 +85,7 @@ import { createLights } from "./lights.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
 import { buildC172, loadC172Ao, surfaceAngles } from "./data/aircraft.js";
-import { toW, LAT0, LON0, M_EAST, M_NORTH } from "./data/frame.js";
+import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
 
@@ -230,7 +230,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
   const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
   // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
-  const moduleCtx = { gpu, frameBuffer, shadowFrames, GB, atmo, world, objects, model, groundAt, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  const moduleCtx = { gpu, frameBuffer, shadowFrames, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
 

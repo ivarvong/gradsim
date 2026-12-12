@@ -107,6 +107,51 @@ Samplers: `atmo.lin` (clamp), `atmo.linWrapU` (wrap in u, for sky/env). Mie scal
 The thin procedural cirrus in `CLOUD_WGSL` (`skyWithCloud`, `F.dbg.z`) is a placeholder and goes away when the
 volumetric pass lands.
 
+## The bar
+
+The owner's standing instruction for every decision in this renderer: "always think: what is the most ambitious
+version? that's what we're doing." Between a hack and the real technique, build the real technique, then make it fast
+without removing anything visible (temporal upscaling, culling, GPU-driven draws, caching). The reference is a
+photograph or a film plate of the same subject, judged in 1:1 crops, and, once it lands, the photo camera's
+progressive path tracer over the same scene data: every module should be able to say how far its real-time frame is
+from that ground truth. Ultra is the tier that is judged; `?q=high` exists to hold 60 fps and is derived from ultra,
+never the other way round. Licence rule, absolute: own code or public-domain / permissively open data with
+provenance. No GPL, no CC-BY-SA, no stock assets.
+
+## World interface: nothing may assume the HPN box
+
+The ground is moving to the whole planet on open data with showcase regions (mountains, canyons, islands, a city
+bridge). The renderer and every module are written against this contract, not against Westchester:
+
+- **Frame.** W is a local frame about an origin that belongs to the loaded world: `ctx.frame` =
+  `{ lat0, lon0, mNorth, mEast, earthR, toW(lat, lon, h), toGeo(x, z) }` (`data/frame.js` `makeFrame`). Do not import
+  `LAT0` / `LON0` / `M_EAST` / `M_NORTH`; they are the HPN frame and will go. The affine map is exact at the origin
+  and wrong by tens of metres 15 km out, so a world re-origins as the aircraft travels (planned: every ~8 km, to the
+  nearest point of a fixed lattice so tiles agree). A module holding W-space buffers gets `rebase(frame, delta)` with
+  the W offset to subtract, and may instead keep data per tile in tile-local coordinates plus a per-tile origin
+  uniform, which never needs rebasing. Shaders already work camera-relative in float32; keep it that way.
+- **No extent.** No constant for the region size, its corners, or its centre. Everything is "what is loaded near
+  the camera": ask `groundAt(x, z)` (returns `NaN`-free height everywhere; coarse relief where no fine data is
+  loaded), iterate tiles the world hands over, and stream by distance. A fixed-size array sized to the 28 km box is
+  a bug.
+- **Relief is unbounded.** Elevation ranges from below sea level to 6 km in one view, with cliffs steeper than the
+  heightfield sampling: no hard-coded height ranges for fog, shadow depth bounds, cascade near/far, far-shadow
+  horizon tiles, canopy shells, or tree lines. Derive bounds from the loaded tiles' min/max.
+- **Sea level, latitude and biome vary.** Water is not only inland reservoirs (open ocean, surf, rivers in canyons);
+  sun paths, snow line, vegetation species and ground albedo come from data (landcover, climate, latitude), not from
+  what looks right for New York in October. Sun and moon come from the page's date and the frame's lat/lon.
+- **Curvature and atmosphere.** `curve()` is the parabolic approximation about the camera (drop error d^4 / 8R^3:
+  under 1 m to ~200 km); the atmosphere LUTs already assume a sphere of `RG` = 6371 km and need the camera's
+  altitude only. Views past ~200 km (high altitude, mountain ranges on the horizon) need true spherical
+  placement of far geometry: the lead's problem in `shaders/common.js`, flagged here so nobody bakes the parabola in.
+- **Data volume.** Per-region bakes stay under ~50 MB each and are streamed; say what a bake weighs.
+
+Where the code still breaks this contract today (to be removed, do not copy): `renderer.js` converts object
+positions with the imported HPN constants; `data/world.js` and `data/objects.js` load one fixed region and use the
+constants throughout; `terrain.js` clipmaps are camera-centred but their source grids are the fixed region plus one
+far relief; `photo.js` / `main.js` carry sun positions precomputed for HPN; the shot presets and `fly-sim.js`
+autopilot are written for HPN runway 16.
+
 ## G-buffer encodings and the material model (what a geometry module writes)
 
 `GBUF_WGSL` (`terrain.js`) declares `GOut` and `motionOf`; include it and write all four targets.
@@ -140,11 +185,12 @@ ask with the BRDF and the bits you need; ids 5..15 are free.
 
 A module is a factory `async (ctx) => module` listed in `createHeroRenderer(canvas, { modules: [...] })` (the lab
 page passes them from `main.js`; the flight page from its `?r=2` block). `ctx` = `{ gpu, frameBuffer, shadowFrames,
-GB, atmo, world, objects, model, groundAt, Q }`:
+GB, atmo, world, objects, model, groundAt, frame, Q }`:
 `gpu` (`gpu.js`: device, `shader()`, `tex()`), `frameBuffer` (the Frame uniform, bind at group 0 binding 0),
 `shadowFrames[k]` (a Frame-shaped uniform per cascade whose `viewProj` is the cascade's light matrix: bind it instead
 of `frameBuffer` in the shadow pipeline and reuse the same vertex shader), `GB` (the four colour formats),
-`atmo`, the loaded `world` / `objects` / aircraft `model`, `groundAt(x, z)` (bare-earth height in W), `Q` (URL params).
+`atmo`, the loaded `world` / `objects` / aircraft `model`, `groundAt(x, z)` (bare-earth height in W), `frame` (the
+world frame, see "World interface"), `Q` (URL params).
 
 The module returns any of:
 
