@@ -425,7 +425,58 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   let L = (albedo / PI + spec) * E;
   return vec4f(min(L * F.sunE.w, vec3f(300.0)) * cover, cover);
 }`;
-export const WGSL = { aircraft: AC_WGSL, glass: GLASS_WGSL };
+// The aircraft's own lamps lighting what is near them (the landing and taxi beams on the ground and the cowl, the
+// beacon's and the strobes' flashes on the airframe, the dome lamp and the panel's post and flood lamps in the cabin):
+// a full-screen additive pass over the G-buffer in the forward slot. Photometric: a lamp of I candela puts I / d^2 lux
+// on a surface square to it at d metres. Unshadowed (README request: a shadowed local-light path in the core); cabin
+// lamps are confined to the cabin's box so they do not light the wing through the roof.
+const MAX_LIGHTS = 16;
+const LIGHT_WGSL = FRAME_WGSL + BRDF_WGSL + /* wgsl */`
+struct Lamp { pos: vec4f, col: vec4f, dir: vec4f, cone: vec4f }   // pos.w range (m); col rgb candela, a: 1 = cabin lamp; dir.w unused; cone: cos outer, cos inner, 0, 0
+struct Lamps { toBody: mat4x4f, boxMin: vec4f, boxMax: vec4f, count: vec4f, l: array<Lamp, ${MAX_LIGHTS}> }
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(0) @binding(1) var<uniform> L: Lamps;
+@group(0) @binding(2) var depthT: texture_depth_2d;
+@group(0) @binding(3) var albedoT: texture_2d<f32>;
+@group(0) @binding(4) var normalT: texture_2d<f32>;
+@group(0) @binding(5) var matT: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * 2.0 - 1.0, 0.0, 1.0); }
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let px = vec2i(pos.xy);
+  let depth = textureLoad(depthT, px, 0);
+  if (depth <= 0.0) { discard; }
+  let uv = pos.xy * F.res.zw;
+  let q = F.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+  let rel = q.xyz / q.w;
+  let world = F.camPos.xyz + vec3f(rel.x, uncurveY(rel), rel.z);
+  let g0 = textureLoad(albedoT, px, 0); let g1 = textureLoad(normalT, px, 0); let g2 = textureLoad(matT, px, 0);
+  let N = normalize(g1.xyz); let V = normalize(-rel);
+  let albedo = g0.rgb; let rough = max(g0.a, 0.05); let metal = g2.r;
+  let f0 = mix(vec3f(0.04) * (1.0 - g2.a), albedo, metal);
+  let diff = albedo * (1.0 - metal) / PI;
+  let nv = max(dot(N, V), 1e-3); let a = rough * rough;
+  let pb = (L.toBody * vec4f(world, 1.0)).xyz;
+  let inCabin = all(pb > L.boxMin.xyz) && all(pb < L.boxMax.xyz);
+  var Lo = vec3f(0.0);
+  let n = i32(L.count.x);
+  for (var k = 0; k < n; k++) {
+    let lamp = L.l[k];
+    if ((lamp.col.a > 0.5) != inCabin) { continue; }   // cabin lamps light the cabin only; outside lamps are not let through its walls
+    let d = lamp.pos.xyz - world; let d2 = dot(d, d);
+    if (d2 > lamp.pos.w * lamp.pos.w) { continue; }
+    let l = d / sqrt(max(d2, 1e-8));
+    let nl = dot(N, l);
+    if (nl <= 0.0) { continue; }
+    let spot = smoothstep(lamp.cone.x, lamp.cone.y, dot(-l, lamp.dir.xyz));
+    let fade = 1.0 - smoothstep(0.7, 1.0, sqrt(d2) / lamp.pos.w);
+    let E = lamp.col.rgb / max(d2, 0.0025) * spot * fade;
+    let H = normalize(V + l); let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
+    let Fs = f0 + (max(vec3f((1.0 - rough) * (1.0 - rough)), f0) - f0) * pow(1.0 - vh, 5.0);
+    Lo += (diff * mix(1.0, g2.g, 0.5) + Fs * dGGX(nh, a) * vSmith(nv, nl, a)) * E * nl;
+  }
+  return vec4f(min(Lo * F.sunE.w, vec3f(300.0)), 0.0);
+}`;
+export const WGSL = { aircraft: AC_WGSL, glass: GLASS_WGSL, lamps: LIGHT_WGSL };
 
 const PART_BYTES = 256, VERT = 44;
 
@@ -473,6 +524,17 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" },
   });
   const glassPipe = fwd("fsGlass"), propPipe = fwd("fsProp");
+  // The lamps' pass.
+  const lmod = await shader(gpu, "aircraft lamps", LIGHT_WGSL);
+  const lbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FR, buffer: {} }, { binding: 1, visibility: FR, buffer: {} },
+    { binding: 2, visibility: FR, texture: { sampleType: "depth" } }, { binding: 3, visibility: FR, texture: {} }, { binding: 4, visibility: FR, texture: { sampleType: "unfilterable-float" } }, { binding: 5, visibility: FR, texture: {} }] });
+  const lampPipe = device.createRenderPipeline({
+    label: "aircraft lamps", layout: device.createPipelineLayout({ bindGroupLayouts: [lbgl] }), vertex: { module: lmod, entryPoint: "vs" },
+    fragment: { module: lmod, entryPoint: "fs", targets: [{ format: "rgba16float", blend: { color: { srcFactor: "one", dstFactor: "one" }, alpha: { srcFactor: "zero", dstFactor: "one" } } }] },
+    primitive: { topology: "triangle-list" }, depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "always" },
+  });
+  const LU = new Float32Array(16 + 12 + MAX_LIGHTS * 16), lampBuf = device.createBuffer({ size: LU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  let lampGroup = null, lampCount = 0;
 
   // ---- Geometry: one interleaved buffer per part.
   const mk = (data, usage) => { const b = device.createBuffer({ size: Math.max(4, Math.ceil(data.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data.buffer, data.byteOffset, data.byteLength); return b; };
@@ -579,9 +641,16 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     parts,
     /** The cockpit's art atlas (a canvas), or null. */
     setArt(canvas) { artT = canvasTex(canvas, "art"); bind(); },
+    /** The G-buffer's views (renderer.js buildTargets): what the lamps' pass reads. */
+    setTargets(g) { lampGroup = device.createBindGroup({ layout: lbgl, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: { buffer: lampBuf } }, { binding: 2, resource: g.depthView }, { binding: 3, resource: g.albedoView }, { binding: 4, resource: g.normalView }, { binding: 5, resource: g.matView }] }); },
+    /**
+     * The lamps that light this frame: [{ position (B), color, candela, direction? (B), beamDeg?, range?, cabin? }].
+     * Called by update() with lampsOf(state); a page may replace `lampsOf`.
+     */
+    lampsOf: (s, time) => defaultLamps(model, s, time),
     /** Re-read the materials table (after a change to emissive levels). */
     refreshMaterials: writeMaterials,
-    update(s, sPrev) {
+    update(s, sPrev, time = 0) {
       spinning = !!pd && (s.rpm ?? 0) > 400;
       const poseNow = model.pose(s), posePrev = sPrev === s ? poseNow : model.pose(sPrev);
       parts.forEach((p, k) => set(k, s, sPrev, poseNow, posePrev, p));
@@ -591,6 +660,19 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
         PU.set([pd.bladeCount ?? 2, (pd.hubRadius ?? 0.1) / pd.radius, pd.bladeChordFraction ?? 0.16, s.propAngle ?? 0], k * 64 + 32);
       }
       device.queue.writeBuffer(pbuf, 0, PU);
+      // Lamps: body positions to W; the cabin's box for the cabin lamps.
+      const B = s.bodyToW, P = s.posW, list = this.lampsOf(s, time).slice(0, MAX_LIGHTS);
+      const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
+      const dW = (b) => [B[0] * b[0] + B[1] * b[1] + B[2] * b[2], B[3] * b[0] + B[4] * b[1] + B[5] * b[2], B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
+      // W -> B: the transpose of the rotation, and the translation carried through it.
+      LU.set([B[0], B[1], B[2], 0, B[3], B[4], B[5], 0, B[6], B[7], B[8], 0, -(B[0] * P[0] + B[3] * P[1] + B[6] * P[2]), -(B[1] * P[0] + B[4] * P[1] + B[7] * P[2]), -(B[2] * P[0] + B[5] * P[1] + B[8] * P[2]), 1], 0);
+      LU.set([-2.9, -0.95, -0.58, 0, 1.25, 1.0, 0.58, 0, list.length, 0, 0, 0], 16);
+      list.forEach((l, k) => {
+        const o = 28 + k * 16, c = l.color ?? [1, 1, 1], d = l.direction ? dW(l.direction) : [0, 0, 0], half = (l.beamDeg ?? 360) * Math.PI / 360;
+        LU.set([...w(l.position), l.range ?? 30, c[0] * l.candela, c[1] * l.candela, c[2] * l.candela, l.cabin ? 1 : 0, ...d, 0, l.direction ? Math.cos(Math.min(Math.PI, half * 1.25)) : -2, l.direction ? Math.cos(half * 0.6) : -1.5, 0, 0], o);
+      });
+      lampCount = list.length;
+      device.queue.writeBuffer(lampBuf, 0, LU);
     },
     draw(pass, mode) {
       pass.setPipeline(pipeline); pass.setBindGroup(0, g0);
@@ -601,6 +683,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
       parts.forEach((p, k) => { if (isGlass(p) || hidden(p) || p.shadow === false) return; pass.setBindGroup(1, g1s, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
     },
     drawForward(pass, mode) {
+      if (lampGroup && lampCount) { pass.setPipeline(lampPipe); pass.setBindGroup(0, lampGroup); pass.draw(3); }
       pass.setBindGroup(0, fg0);
       if (spinning) { pass.setPipeline(propPipe); pass.setBindGroup(1, fg1, [parts.length * PART_BYTES]); pass.setVertexBuffer(0, disc.vb); pass.setIndexBuffer(disc.ib, "uint32"); pass.drawIndexed(disc.count); }
       pass.setPipeline(glassPipe);
@@ -608,4 +691,25 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
       parts.forEach((p, k) => { if (!isGlass(p) || hidden(p, mode)) return; pass.setBindGroup(1, fg1, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
     },
   };
+}
+
+/**
+ * Which lamps light, from the model's lamp table and the flight state. state.lights (if the page provides it):
+ * { landing, taxi, beacon, strobe, nav, dome (0..1), panel (0..1) }; absent: beacon and strobes flashing, landing lamp
+ * on below 300 m above the ground, cabin lamps by `state.night` (0..1).
+ */
+export function defaultLamps(model, s, time) {
+  const L = model.lights, sw = s.lights ?? {}, out = [], night = s.night ?? 0;
+  const flash = (l) => { const ph = ((time / l.period + l.phase + 0.31) % 1 + 1) % 1; return ph * l.period < Math.max(l.duration, 1 / 30); };
+  if ((sw.landing ?? ((s.agl ?? 1e9) < 300)) && L.landing) out.push({ ...L.landing, color: [1, 0.93, 0.82], range: 400 });
+  if ((sw.taxi ?? false) && L.taxi) out.push({ ...L.taxi, color: [1, 0.93, 0.82], range: 150 });
+  if ((sw.beacon ?? true) && L.beacon && flash(L.beacon)) out.push({ ...L.beacon, range: 14 });
+  if (sw.strobe ?? true) for (const st of L.strobes ?? []) if (flash(st)) out.push({ ...st, candela: st.candela * 4, range: 25 });
+  const dome = sw.dome ?? 0, panel = sw.panel ?? night;
+  if (dome > 0 && L.dome) out.push({ ...L.dome, candela: L.dome.candela * dome, color: [1, 0.9, 0.75], range: 3, cabin: true });
+  if (panel > 0) {
+    for (const l of L.panelFlood ?? []) out.push({ ...l, candela: l.candela * panel, color: [1, 0.25, 0.12], range: 1.2, cabin: true });
+    for (const l of (L.panelPosts ?? []).slice(0, 8)) out.push({ ...l, candela: l.candela * panel, color: [1, 0.85, 0.7], range: 0.5, cabin: true });
+  }
+  return out;
 }

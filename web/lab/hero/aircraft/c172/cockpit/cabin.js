@@ -152,7 +152,7 @@ export function generate(model) {
 
   // ---- Glareshield ----------------------------------------------------------------------------------------------------
   {
-    const gl = model.part("glareshield", I), HB = 19.3, rho = 0.55;   // half breadth, lip roll radius (in)
+    const gl = model.part("glareshield", I), HB = 20.25, rho = 0.55;   // half breadth, lip roll radius (in)
     const base = (bl) => Math.min(screenBaseFS(bl) + 0.35, GLARE.lipFS - rho - 0.8);
     const under = PANEL.fs - 0.2;
     const fn = (a, b) => {
@@ -267,11 +267,11 @@ export function generate(model) {
     t.lathe([[0, 0.0015], [2.3 * IN, 0.0015], [2.3 * IN, 0.004], [2.7 * IN, 0.004], [2.8 * IN, 0.001], [2.8 * IN, -0.002]], { origin: P(41, 0, 36.95), axis: [0, -1, 0], segs: 40, mat: (r) => (r.a < 2.31 * IN && r.b < 0.002 ? M("cabGrille") : M("cabTrim")) });
     // Sun visors, folded up, on their rods.
     for (const s of [-1, 1]) {
-      const c = P(36.2, s * 9.2, 36.35);
-      pad(t, { o: c, x: [0, 0, 1], y: [-1, 0, 0], z: [0, -1, 0] }, 5.6 * IN, 2.6 * IN, { r: 0.006, depth: 0.011, corner: 0.022, crown: 0.003, mat: M("cabHeadliner"), piping: M("cabHeadliner"), seg: [56, 6] });
-      t.tube([P(33.45, s * 2.6, 36.45), P(33.45, s * 15.2, 36.45)], 0.0035, { segs: 8, mat: M("chrome"), caps: "round" });
-      t.lathe([[0.004, 0], [0.011, 0], [0.011, 0.006], [0.004, 0.01]], { origin: P(33.45, s * 2.6, 36.95), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
-      for (const b of [5, 13]) t.rbox(P(33.6, s * b, 36.45), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
+      const c = P(36.2, s * 7.9, 35.55);
+      pad(t, { o: c, x: [0, 0, 1], y: [-1, 0, 0], z: [0, -1, 0] }, 4.7 * IN, 2.6 * IN, { r: 0.006, depth: 0.011, corner: 0.022, crown: 0.003, mat: M("cabHeadliner"), piping: M("cabHeadliner"), seg: [56, 6] });
+      t.tube([P(33.45, s * 2.6, 35.65), P(33.45, s * 12.9, 35.65)], 0.0035, { segs: 8, mat: M("chrome"), caps: "round" });
+      t.lathe([[0.004, 0], [0.011, 0], [0.011, 0.012], [0.004, 0.03]], { origin: P(33.45, s * 2.6, 36.75), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
+      for (const b of [4.6, 11.2]) t.rbox(P(33.6, s * b, 35.65), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
     }
     // Wing-root ventilators: the pull-out tubes in the upper corners.
     for (const s of [-1, 1]) {

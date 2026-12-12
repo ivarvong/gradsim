@@ -1,4 +1,542 @@
-// Generator stub (see ../README section in web/lab/hero/README.md and build.js): filled by its owner.
-export const MATERIALS = [];
-/** Add this module's parts to the model (kernel.js Model). */
-export function generate(model) { void model; }
+// The Cessna 172P's instrument panel, modelled: the sheet with its cut-outs, the shock-mounted flight group, every
+// instrument as a unit (bezel, recessed printed face, cover glass, and its pointers, cards and drums as separate moving
+// parts at their own depth), the radio stack, switches, breakers, controls on the panel's face, placards, post lights,
+// and the magnetic compass. Artwork (what is printed) is art.js; positions are panel-layout.js (the existing panel's).
+//
+// MOVING PARTS and their inputs (geom/pose.js paths into the flight state; `instruments` is web/instruments.js
+// readPanel().readings as data/aircraft.js createFlight().state() carries it; `panel` is panelInputs(state) below, which
+// the renderer must assign to state.panel each frame: the values that need logic rather than a table):
+//   needleAsi            instruments.airspeed (kt)        table of web/panel.js asiAngle
+//   needleVsi            instruments.vsi (ft/min)         table of vsiAngle
+//   needleTach           instruments.rpm                  tachAngle (linear)
+//   altHand100/1000/10k  instruments.altitude (ft)        one turn per 1,000 / 10,000 / 100,000 ft
+//   altKollsman          instruments.setting (in. Hg)     KOLLSMAN_DIAL.degPerIn per inch about 29.92
+//   aiBall               instruments.pitch (deg), then instruments.bank (deg);  aiRing: instruments.bank
+//   tcPlane              instruments.turnRate (deg/s)     tcTilt;   tcBall: instruments.ball (deg) c172-faces.js ballTravel
+//   dgCard               instruments.heading (deg)
+//   cdiObs, cdiNeedle, cdiGs, cdiFlag    instruments.nav.obs (deg), .needle, .glideslope (fractions of full scale),
+//                        .glideslopeValid (0 parks the glideslope bar out of sight), panel.navFlag (0 OFF, 1 TO, 2 FROM)
+//   compassCard          instruments.compass (deg)
+//   needleFuelL/R, needleOilT/P   panel.fuelL, fuelR, oilT, oilP (fractions of scale: c172-faces.js fuelFraction, ...)
+//   needleAmm, needleSuction      panel.amm, panel.suction (radians clockwise from 12)
+//   clockH/M/S           panel.clockH, clockM, clockS (radians)
+//   flapLever            controls.flaps (0..1);   flapPointer: panel.flapPointer (0..1 of 30 degrees)
+//   ignitionKey          panel.ignition (radians clockwise; BOTH by default)
+//   swMasterAlt, swMasterBat, swPitot, swNav, swStrobe, swBeacon, swTaxi, swLanding, swAvionics   panel.sw.<name> (0 | 1)
+import { IN, DEG, clamp, linspace, roundRect, circle, sdRoundRect, toFrame, dirFrame } from "../../geom/kernel.js";
+import { fromPage } from "../lines.js";
+import { onPanel, panelTopWL } from "../../../../../aircraft/c172-cabin.js";
+import { PANEL, GLARE, COMPASS, LAMPS, at as atPage } from "../../../../../aircraft/c172-geometry.js";
+import { asiAngle, vsiAngle, tachAngle, tcTilt } from "../../../../../panel.js";
+import { DUAL, AI_PITCH, CDI_FULL, fuelFraction, oilTFraction, oilPFraction, ammAngle, suctionAngle, suctionEstimate } from "../../../../../aircraft/c172-faces.js";
+import { ALL_INSTRUMENTS, instrument, R3, FLIGHT_PLATE, RADIO_BL, RADIO_HALF, RADIOS, SWITCH, SWITCHES, BREAKER, BREAKERS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC,
+  JACKS, SOCKET, MAP_DOOR, HOUR_METER, ANNUNCIATOR, ELT, PARK_BRAKE, POST_LIGHTS, PLATES, ATLAS, cellUV, FACE_MARGIN, KOLLSMAN_DIAL, AI, CDI_FLAG, YOKE, KNOBS } from "./panel-layout.js";
+import { radioWindows, radioFurniture } from "./art.js";
+
+export const MATERIALS = [
+  { name: "panelPaint", baseColor: [0.060, 0.061, 0.065], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
+  { name: "panelPlate", baseColor: [0.050, 0.051, 0.055], metallic: 0, roughness: 0.55, coat: 0, kind: "plain", grain: "wrinkle" },
+  { name: "bezelBlack", baseColor: [0.018, 0.018, 0.020], metallic: 0, roughness: 0.42, coat: 0, kind: "plain", f0cut: 0.2 },
+  { name: "radioBlack", baseColor: [0.020, 0.020, 0.023], metallic: 0, roughness: 0.5, coat: 0, kind: "plain", grain: "pebble" },
+  { name: "knobBlack", baseColor: [0.016, 0.016, 0.018], metallic: 0, roughness: 0.36, coat: 0, kind: "plain" },
+  { name: "knobGrey", baseColor: [0.16, 0.16, 0.165], metallic: 0, roughness: 0.45, coat: 0, kind: "plain" },
+  { name: "buttonGrey", baseColor: [0.085, 0.085, 0.09], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
+  { name: "needleWhite", baseColor: [0.84, 0.83, 0.76], metallic: 0, roughness: 0.55, coat: 0, kind: "plain" },
+  { name: "needleOrange", baseColor: [0.85, 0.30, 0.03], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
+  { name: "needleRed", baseColor: [0.62, 0.03, 0.02], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
+  { name: "needleYellow", baseColor: [0.80, 0.62, 0.05], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
+  { name: "rockerWhite", baseColor: [0.70, 0.69, 0.64], metallic: 0, roughness: 0.42, coat: 0, kind: "plain" },
+  { name: "rockerRed", baseColor: [0.55, 0.03, 0.025], metallic: 0, roughness: 0.42, coat: 0, kind: "plain" },
+  { name: "fluidCream", baseColor: [0.74, 0.72, 0.56], metallic: 0, roughness: 0.12, coat: 0, kind: "plain" },
+  { name: "annunciatorRed", baseColor: [0.30, 0.02, 0.015], metallic: 0, roughness: 0.2, coat: 0, kind: "plain" },
+  // Art (cockpit atlas by vertex uv; art.js). baseColor is only what a renderer without the atlas shows.
+  { name: "artFace", baseColor: [0.035, 0.035, 0.038], metallic: 0, roughness: 0.6, coat: 0, kind: "art" },         // matt printed dials and cards
+  { name: "artPlate", baseColor: [0.03, 0.03, 0.032], metallic: 0, roughness: 0.46, coat: 0, kind: "art" },          // satin plastic overlays, radio faces
+  { name: "artCard", baseColor: [0.55, 0.53, 0.45], metallic: 0, roughness: 0.7, coat: 0, kind: "art" },             // paper
+  { name: "artHorizon", baseColor: [0.2, 0.3, 0.5], metallic: 0, roughness: 0.5, coat: 0, kind: "art" },
+  { name: "artLit", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 180 },   // the radios' gas-discharge displays (cd/m^2 at full)
+  { name: "postLamp", baseColor: [0.9, 0.85, 0.7], metallic: 0, roughness: 0.3, coat: 0, kind: "emissive", emissive: 60 },
+  { name: "floodLens", baseColor: [0.9, 0.86, 0.74], metallic: 0, roughness: 0.25, coat: 0, kind: "emissive", emissive: 80 },
+];
+
+// ---- The panel's frame: local x right, y up the face, z towards the pilot (metres) ---------------------------------
+const L = PANEL.lean, cL = Math.cos(L), sL = Math.sin(L);
+/** The panel's frame in B. A point (BL, WL in inches; z metres proud of the sheet) is lp(BL, WL, z) in it. */
+export const PANEL_FRAME = { o: fromPage(onPanel(0, 0)), x: [0, 0, 1], y: [sL, cL, 0], z: [-cL, sL, 0] };
+const F = PANEL_FRAME, MM = 0.001;
+const lp = (b, w, z = 0) => [b * IN, w * IN / cL, z];
+const toB = (p) => toFrame(F, p), dirB = (d) => dirFrame(F, d);
+const ZF = (c) => ({ o: c, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] });   // a local frame at c, axes the panel's
+const ccw = (pts) => { let a = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p[0] * q[1] - q[0] * p[1]; } return a < 0 ? pts.slice().reverse() : pts; };
+const table = (fn, xs, k = DEG) => xs.map((x) => [x, fn(x) * k]);
+
+/**
+ * What the panel's parts read that is not a plain reading: assign the result to `state.panel` before posing.
+ * state: createFlight().state() (instruments, systems, flapL, flapR; optional `switches` { name: 0 | 1 } and `date`).
+ */
+export function panelInputs(state = {}) {
+  const sys = state.systems ?? null, rd = state.instruments ?? {}, powered = sys ? sys.volts >= 18 : true;
+  const t = state.date instanceof Date && Number.isFinite(state.date.getTime()) ? state.date : new Date(Date.UTC(2026, 0, 1, 10, 9, 36));
+  const sec = t.getUTCSeconds(), min = t.getUTCMinutes() + sec / 60, hr = t.getUTCHours() % 12 + min / 60;
+  const nav = rd.nav ?? null, sw = state.switches ?? {};
+  return {
+    fuelL: powered && sys ? fuelFraction(sys.fuelGal[0]) : sys ? -0.04 : 0.6, fuelR: powered && sys ? fuelFraction(sys.fuelGal[1]) : sys ? -0.04 : 0.6,
+    oilT: powered && sys ? oilTFraction(sys.oilF) : sys ? -0.04 : 0.5, oilP: sys ? oilPFraction(sys.oilPsi) : 0.6,
+    amm: ammAngle(sys ? sys.amps : 4), suction: suctionAngle(suctionEstimate(rd.rpm ?? 2300, sys ? (sys.failed ?? []).includes("vacuum") : false)),
+    clockH: hr / 12 * 2 * Math.PI, clockM: min / 60 * 2 * Math.PI, clockS: sec / 60 * 2 * Math.PI,
+    navFlag: nav && nav.valid ? (nav.flag === 0 ? 1 : nav.flag === 1 ? 2 : 0) : 0,
+    flapPointer: clamp(((state.flapL ?? 0) + (state.flapR ?? 0)) / 2 / (30 * DEG)),
+    ignition: (sys && sys.running === false ? -70 : 35) * DEG,
+    sw: { master: 1, pitot: 0, nav: 1, strobe: 1, beacon: 1, taxi: 0, landing: 0, avionics: 1, ...sw, masterAlt: sw.masterAlt ?? sw.master ?? 1, masterBat: sw.masterBat ?? sw.master ?? 1 },
+  };
+}
+
+export function lights() {
+  const down = dirB([0, -1, 0]);
+  return {
+    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, 0, -1]), candela: 0.04 })),
+    panelFlood: LAMPS.flood.map((p) => ({ position: fromPage(p), direction: down, candela: LAMPS.floodCd })),
+  };
+}
+
+export function generate(model) {
+  const M = (n) => model.mat(n), d = model.detail, sq = Math.sqrt(d);
+  const seg = (n, min = 6) => Math.max(min, Math.round(n));   // lathes and tubes scale themselves by the kernel
+  const fixed = model.part("panel", { group: "interior" });
+  const glass = model.part("instrumentGlass", { group: "interior", transparent: true });
+  const mover = (name, anim) => model.part(name, { group: "interior", anim });
+  const hingeZ = (c, input, o = {}, cwise = true) => ({ hinge: { point: toB(c), axis: dirB([0, 0, cwise ? -1 : 1]) }, input, ...o });
+  const inF = (part, fn) => part.within(F, fn);
+
+  // ---- small builders (local coordinates) ----------------------------------------------------------------------------
+  /** A flat disc or annulus facing +z with art uv: the geometry radius artR is the art's unit radius. */
+  const artDisc = (part, c, r, mat, cell, o = {}) => {
+    const r0 = o.r0 ?? 0, n = seg((o.segs ?? 64) * sq, 12), artR = o.artR ?? r, rings = r0 > 0 ? [r0, r] : [0, r * 0.5, r];
+    const uv = (x, y) => { const q = cellUV(cell, 0.5 + x / artR * FACE_MARGIN / 2, 0.5 - y / artR * FACE_MARGIN / 2); return [q[0], q[1], 1, 1]; };
+    const rows = rings.map((rr) => (rr === 0 ? [part.v(c, [0, 0, 1], mat, uv(0, 0))] : Array.from({ length: n + 1 }, (_, k) => { const a = 2 * Math.PI * k / n, x = rr * Math.cos(a), y = rr * Math.sin(a); return part.v([c[0] + x, c[1] + y, c[2]], [0, 0, 1], mat, uv(x, y)); })));
+    for (let j = 0; j + 1 < rows.length; j++) for (let k = 0; k < n; k++) {
+      if (rows[j].length === 1) part.tri(rows[j][0], rows[j + 1][k], rows[j + 1][k + 1]); else part.quad(rows[j][k], rows[j + 1][k], rows[j + 1][k + 1], rows[j][k + 1]);
+    }
+  };
+  /** A flat rectangle facing +z, art uv from a cell's fractional rectangle (fx0, fy0)-(fx1, fy1); fy down. */
+  const artRect = (part, x0, y0, x1, y1, z, mat, cell, f = [0, 0, 1, 1]) => {
+    const u = (fx, fy) => { const q = cellUV(cell, fx, fy); return [q[0], q[1], 1, 1]; };
+    const a = part.v([x0, y0, z], [0, 0, 1], mat, u(f[0], f[3])), b = part.v([x1, y0, z], [0, 0, 1], mat, u(f[2], f[3])), c = part.v([x1, y1, z], [0, 0, 1], mat, u(f[2], f[1])), e = part.v([x0, y1, z], [0, 0, 1], mat, u(f[0], f[1]));
+    part.quad(a, b, c, e);
+  };
+  /** A flat plain disc facing +z. */
+  const disc = (part, c, r, mat, n = 32) => part.lathe([[r, 0], [0.00001, 0]], { origin: c, axis: [0, 0, 1], ref: [1, 0, 0], segs: n, mat });
+  const lathe = (part, c, profile, mat, n = 32, o = {}) => part.lathe(profile, { origin: c, axis: [0, 0, 1], ref: [1, 0, 0], segs: n, mat, ...o });
+  /** A pan-head screw with a cross recess, standing on z = c[2]. */
+  const screw = (part, c, r = 0.085 * IN, mat = "anodisedBlack", turn = 0.5) => {
+    lathe(part, c, [[r, 0], [r, 0.28 * r], [0.86 * r, 0.50 * r], [0.52 * r, 0.64 * r], [0.00001, 0.68 * r]], M(mat), 14);
+    if (d >= 0.5) for (const a of [turn, turn + Math.PI / 2]) part.rbox([0, 0, 0], [0.60 * r, 0.11 * r, 0.05 * r], 0.02 * r, { mat: M("cavity"), segs: 1, frame: { o: [c[0], c[1], c[2] + 0.66 * r], x: [Math.cos(a), Math.sin(a), 0], y: [-Math.sin(a), Math.cos(a), 0], z: [0, 0, 1] } });
+  };
+  /** A knurl-less control knob on the panel: skirt, grip, cap; height h. */
+  const knob = (part, c, r, h, mat = "knobBlack", n = 28) => lathe(part, c, [[r * 0.72, 0], [r * 0.72, h * 0.18], [r, h * 0.22], [r, h * 0.82], [r * 0.93, h * 0.95], [r * 0.7, h], [0.00001, h]], M(mat), n);
+  /** A pointer: outline pointing +y from the pivot, a hub on top. */
+  const pointer = (part, c, len, o = {}) => {
+    const wb = (o.width ?? 0.055) * len / 0.9, wt = wb * (o.tip ?? 0.22), tail = o.tail ?? 0.24, t = o.thick ?? 0.6 * MM, start = o.start ?? null;
+    let pts;
+    if (start !== null) pts = [[0, len], [-wt, len * 0.86], [-wb, start * len], [wb, start * len], [wt, len * 0.86]];
+    else if (o.weight === false) pts = [[0, len], [-wt, len * 0.84], [-wb, 0], [-wb, -tail * len], [wb, -tail * len], [wb, 0], [wt, len * 0.84]];
+    else pts = [[0, len], [-wt, len * 0.84], [-wb, 0], [-wb, -tail * len], [-2.3 * wb, -(tail + 0.03) * len], [-2.3 * wb, -(tail + 0.15) * len], [2.3 * wb, -(tail + 0.15) * len], [2.3 * wb, -(tail + 0.03) * len], [wb, -tail * len], [wb, 0], [wt, len * 0.84]];
+    part.prism(ccw(pts), { frame: ZF(c), z0: 0, z1: t, bevel: 0.15 * MM, bevelSegs: 1, mat: M(o.mat ?? "needleWhite") });
+    if (o.hub !== false && start === null) lathe(part, [c[0], c[1], c[2] + t], [[(o.hubR ?? 0.11) * len, 0], [(o.hubR ?? 0.11) * len, 0.5 * MM], [(o.hubR ?? 0.11) * len * 0.8, 1.0 * MM], [0.00001, 1.1 * MM]], M(o.hubMat ?? "bezelBlack"), 20);
+  };
+  /** A needle part hinged clockwise about the instrument's axis. */
+  const needle = (name, c, len, anim, o = {}) => { const p = mover(name, hingeZ(c, anim.input, anim)); inF(p, () => pointer(p, c, len, o)); return p; };
+
+  // ---- Instruments ---------------------------------------------------------------------------------------------------
+  const DEPTH = 13 * MM, GLASS_Z = -2.6 * MM;
+  /** The unit every instrument shares: mounting screws, the bezel ring down to the glass, the barrel behind it, the
+   *  cover glass. Returns { c: the centre on the mounting surface (local), rf: the visible face's radius, zFace }. */
+  const unit = (name, z0 = 0, o = {}) => {
+    const I = instrument(name), r = I.r * IN, c = lp(I.bl, I.wl, z0), rf = 0.90 * r, depth = o.depth ?? (I.r > 1.2 ? DEPTH : 9 * MM);
+    inF(fixed, () => {
+      lathe(fixed, c, [[1.0 * r, -3 * MM], [1.0 * r, 0.7 * MM], [0.985 * r, 1.2 * MM], [0.955 * r, 1.3 * MM], [0.92 * r, 0.6 * MM], [rf, GLASS_Z], [rf, GLASS_Z - 0.6 * MM], [rf, -depth - 0.5 * MM]], M("bezelBlack"), 72);
+      const bc = (I.r > 1.2 ? 1.75 : 1.3125) * IN * 0.7071;
+      if (o.screws !== false) for (const [sx, sy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) screw(fixed, [c[0] + sx * bc, c[1] + sy * bc, z0], 0.105 * IN, "anodisedBlack", 0.4 + sx + 2 * sy);
+    });
+    inF(glass, () => disc(glass, [c[0], c[1], z0 + GLASS_Z], rf, M("glass"), 48));
+    return { c, r, rf, z0, zFace: z0 - depth, face: [c[0], c[1], z0 - depth], at: (zz) => [c[0], c[1], z0 - depth + zz] };
+  };
+  const face = (U, cell, mat = "artFace", o = {}) => inF(fixed, () => artDisc(fixed, U.face, U.rf, M(mat), cell, o));
+  const PLATE_Z = 3 * MM;
+  const inPlate = (name) => { const I = instrument(name); return I.bl - I.r > FLIGHT_PLATE.b0 && I.bl + I.r < FLIGHT_PLATE.b1 && I.wl > FLIGHT_PLATE.w0 && I.wl < FLIGHT_PLATE.w1; };
+  const U = Object.fromEntries(ALL_INSTRUMENTS.map(([name]) => [name, unit(name, inPlate(name) ? PLATE_Z : 0)]));
+
+  // Airspeed.
+  face(U.asi, "asi");
+  needle("needleAsi", U.asi.at(4 * MM), 0.86 * U.asi.rf, { input: "instruments.airspeed", map: table(asiAngle, [0, 40, 205]) });
+  // Vertical speed.
+  face(U.vsi, "vsi");
+  needle("needleVsi", U.vsi.at(4 * MM), 0.86 * U.vsi.rf, { input: "instruments.vsi", map: table(vsiAngle, [-2000, -1000, -0.001, 0.001, 1000, 2000]) });
+  // Tachometer.
+  face(U.tach, "tach");
+  needle("needleTach", U.tach.at(4 * MM), 0.84 * U.tach.rf, { input: "instruments.rpm", map: table(tachAngle, [0, 3500]) });
+
+  // Altimeter: the face with the Kollsman window cut in it, the barometric dial behind, three hands.
+  {
+    const A = U.alt, K = KOLLSMAN_DIAL, W = K.window;
+    inF(fixed, () => {
+      const uvOf = (rr, a) => cellUV("alt", 0.5 + rr * Math.cos(a) * FACE_MARGIN / 2, 0.5 - rr * Math.sin(a) * FACE_MARGIN / 2);
+      const res = fixed.surface((rr, a) => [A.face[0] + rr * A.rf * Math.cos(a), A.face[1] + rr * A.rf * Math.sin(a), A.face[2]], linspace(0.02, 1, Math.round(14 * sq)), linspace(-Math.PI, Math.PI, Math.round(96 * sq)),
+        { mat: M("artFace"), uv: uvOf, clip: (rr, a) => sdRoundRect(rr * Math.cos(a) - W.x, rr * Math.sin(a) - W.y, W.hw, W.hh, 0.02) * A.rf });
+      for (const loop of res.loops) fixed.rim(loop, [[0, 0], [0, -1.5 * MM]], { mat: M("bezelBlack") });
+    });
+    const dial = mover("altKollsman", hingeZ(A.at(-2.5 * MM), "instruments.setting", { gain: -K.degPerIn * DEG, offset: K.ref * K.degPerIn * DEG }));
+    inF(dial, () => artDisc(dial, A.at(-2.5 * MM), K.r1 * A.rf * 1.04, M("artFace"), "kollsman", { r0: K.r0 * A.rf, artR: A.rf }));
+    const turn = 2 * Math.PI;
+    needle("altHand10k", A.at(3 * MM), 0.90 * A.rf, { input: "instruments.altitude", gain: turn / 100000 }, { width: 0.02, tip: 1, tail: 0.0, weight: false, hub: false });
+    { const p = model.part("altHand10k"); inF(p, () => p.prism(ccw([[0, 0.80 * A.rf], [-0.07 * A.rf, 0.95 * A.rf], [0.07 * A.rf, 0.95 * A.rf]]), { frame: ZF(A.at(3 * MM)), z0: 0, z1: 0.6 * MM, mat: M("needleWhite") })); }
+    needle("altHand1000", A.at(4.2 * MM), 0.52 * A.rf, { input: "instruments.altitude", gain: turn / 10000 }, { width: 0.16, tip: 0.05, tail: 0.18, weight: false, hub: false });
+    needle("altHand100", A.at(5.4 * MM), 0.88 * A.rf, { input: "instruments.altitude", gain: turn / 1000 }, { width: 0.05, tail: 0.26, hubR: 0.10 });
+  }
+
+  // Attitude indicator: the horizon card (a cylinder about the pitch axis) behind the bank dial, the fixed symbol.
+  {
+    const A = U.attitude, rf = A.rf, Rc = AI.cardR * rf, zc = A.zFace + 1 * MM - Rc + 3 * MM, span = AI.span * DEG, cz = [A.c[0], A.c[1], zc];
+    const pitchMap = linspace(-30, 30, 12).map((p) => [p, Math.asin(clamp(p * AI_PITCH / AI.cardR, -1, 1))]);
+    const bank = { hinge: { point: toB(A.face), axis: dirB([0, 0, 1]) }, input: "instruments.bank", gain: DEG };
+    const ball = mover("aiBall", [{ hinge: { point: toB(cz), axis: dirB([1, 0, 0]) }, input: "instruments.pitch", map: pitchMap }, bank]);
+    inF(ball, () => ball.surface((x, th) => [cz[0] + x * 0.86 * rf, cz[1] + Rc * Math.sin(th), cz[2] + Rc * Math.cos(th)], linspace(-1, 1, 2), linspace(-span, span, Math.round(40 * sq)),
+      { mat: M("artHorizon"), uv: (x, th) => cellUV("aiBall", 0.5 + x * 0.5, 0.5 - th / (2 * span)) }));
+    const ring = mover("aiRing", bank);
+    inF(ring, () => {
+      artDisc(ring, A.at(6 * MM), rf, M("artHorizon"), "aiRing", { r0: AI.open * rf });
+      lathe(ring, A.at(6 * MM), [[AI.open * rf, 0], [AI.open * rf, -5 * MM]], M("bezelBlack"), 64);   // the opening's wall
+    });
+    inF(fixed, () => {
+      // The fixed bank index (top) and the miniature aircraft, orange, in front of the card.
+      const z = A.at(8.5 * MM), o = M("needleOrange");
+      fixed.prism(ccw([[0, 0.80 * rf], [-0.07 * rf, 0.66 * rf], [0.07 * rf, 0.66 * rf]]), { frame: ZF(z), z0: 0, z1: 0.6 * MM, mat: o });
+      for (const s of [-1, 1]) fixed.prism(ccw([[s * 0.16 * rf, 0.018 * rf], [s * 0.56 * rf, 0.018 * rf], [s * 0.56 * rf, -0.018 * rf], [s * 0.20 * rf, -0.018 * rf], [s * 0.20 * rf, -0.10 * rf], [s * 0.16 * rf, -0.10 * rf]]), { frame: ZF(z), z0: 0, z1: 0.8 * MM, bevel: 0.15 * MM, bevelSegs: 1, mat: o });
+      lathe(fixed, z, [[0.035 * rf, 0], [0.035 * rf, 0.6 * MM], [0.00001, 0.9 * MM]], o, 16);
+      // The symbol's post, up from the bottom of the case.
+      fixed.rbox([z[0], z[1] - 0.45 * rf, z[2] - 0.3 * MM], [0.012 * rf, 0.42 * rf, 0.3 * MM], 0.1 * MM, { mat: M("bezelBlack"), segs: 1 });
+      knob(fixed, lp(-9.5, 11.3 - R3 * 1.13, A.z0), 0.17 * IN, 0.36 * IN);
+    });
+  }
+
+  // Turn coordinator: the miniature aircraft, the inclinometer's tube and ball.
+  {
+    const T = U.tc, rf = T.rf, sr = 60 / tcTilt(3);
+    face(T, "tc");
+    const pl = mover("tcPlane", hingeZ(T.at(4 * MM), "instruments.turnRate", { map: [[-2 * sr, -2 * 20 * DEG], [2 * sr, 2 * 20 * DEG]] }));
+    inF(pl, () => {
+      const c = T.at(4 * MM), w = M("needleWhite");
+      pl.prism(ccw([[-0.74 * rf, 0.02 * rf], [-0.12 * rf, 0.045 * rf], [-0.12 * rf, -0.045 * rf], [-0.74 * rf, -0.02 * rf]]), { frame: ZF(c), z0: 0, z1: 0.7 * MM, mat: w });
+      pl.prism(ccw([[0.74 * rf, 0.02 * rf], [0.12 * rf, 0.045 * rf], [0.12 * rf, -0.045 * rf], [0.74 * rf, -0.02 * rf]]), { frame: ZF(c), z0: 0, z1: 0.7 * MM, mat: w });
+      pl.prism(circle(0.13 * rf, 20), { frame: ZF(c), z0: 0, z1: 0.9 * MM, bevel: 0.2 * MM, bevelSegs: 1, mat: w });
+      pl.prism(ccw([[-0.02 * rf, 0.10 * rf], [-0.02 * rf, 0.30 * rf], [0.02 * rf, 0.30 * rf], [0.02 * rf, 0.10 * rf]]), { frame: ZF(c), z0: 0, z1: 0.7 * MM, mat: w });
+      pl.prism(ccw([[-0.22 * rf, 0.19 * rf], [-0.22 * rf, 0.23 * rf], [0.22 * rf, 0.23 * rf], [0.22 * rf, 0.19 * rf]]), { frame: ZF(c), z0: 0, z1: 0.7 * MM, mat: w });
+    });
+    const C = [T.c[0], T.c[1] + 0.72 * rf, T.zFace + 5 * MM], rho = 1.14 * rf, tr = 0.082 * rf, sw = 24 * DEG;
+    inF(fixed, () => {
+      const path = linspace(-sw, sw, 20).map((a) => [C[0] + rho * Math.sin(a), C[1] - rho * Math.cos(a), C[2]]);
+      fixed.tube(path, tr, { segs: 14, mat: M("fluidCream"), caps: "round" });
+      for (const s of [-1, 1]) { const a = s * 4.6 * DEG; fixed.tube([[C[0] + rho * Math.sin(a), C[1] - (rho - tr * 1.05) * Math.cos(a), C[2] + tr * 0.95], [C[0] + rho * Math.sin(a), C[1] - (rho + tr * 1.05) * Math.cos(a), C[2] + tr * 0.95]], 0.012 * rf, { segs: 6, mat: M("bezelBlack") }); }
+    });
+    const ball = mover("tcBall", { hinge: { point: toB(C), axis: dirB([0, 0, 1]) }, input: "instruments.ball", map: [[-12, -13.5 * DEG], [12, 13.5 * DEG]] });
+    inF(ball, () => ball.ellipsoid([C[0], C[1] - rho, C[2] + tr * 0.55], [tr * 0.98, tr * 0.98, tr * 0.7], { mat: M("knobBlack"), segs: 20 }));
+  }
+
+  // Directional gyro: the card turns; the lubber line, the aircraft symbol and the 45-degree marks are fixed.
+  {
+    const D = U.dg, rf = D.rf;
+    const card = mover("dgCard", hingeZ(D.at(2 * MM), "instruments.heading", { gain: DEG }, false));
+    inF(card, () => artDisc(card, D.at(2 * MM), 0.93 * rf, M("artFace"), "card", { artR: 0.93 * rf }));
+    inF(fixed, () => {
+      disc(fixed, D.face, rf, M("bezelBlack"), 48);
+      const z = D.at(4.5 * MM), o = M("needleOrange"), w = M("needleWhite");
+      // The mask ring with its marks every 45 degrees, the lubber triangle at the top.
+      lathe(fixed, D.at(3.2 * MM), [[rf, 0], [0.935 * rf, 0.3 * MM], [0.935 * rf, -1.0 * MM]], M("bezelBlack"), 64);
+      for (let k = 1; k < 8; k++) { const a = k * 45 * DEG; fixed.rbox([0, 0, 0], [0.012 * rf, 0.03 * rf, 0.15 * MM], 0.05 * MM, { mat: w, segs: 1, frame: { o: [z[0] + 0.965 * rf * Math.sin(a), z[1] + 0.965 * rf * Math.cos(a), z[2] - 0.9 * MM], x: [Math.cos(a), -Math.sin(a), 0], y: [Math.sin(a), Math.cos(a), 0], z: [0, 0, 1] } }); }
+      fixed.prism(ccw([[0, 0.86 * rf], [-0.06 * rf, 0.995 * rf], [0.06 * rf, 0.995 * rf]]), { frame: ZF(z), z0: -1.0 * MM, z1: -0.4 * MM, mat: o });
+      // The aircraft symbol: an outline in orange (fuselage, wings, tailplane).
+      const bar = (x0, y0, x1, y1) => fixed.prism(ccw([[x0 * rf, y0 * rf], [x1 * rf, y0 * rf], [x1 * rf, y1 * rf], [x0 * rf, y1 * rf]]), { frame: ZF(z), z0: 0, z1: 0.6 * MM, mat: o });
+      bar(-0.022, -0.36, 0.022, 0.40); bar(-0.34, -0.02, 0.34, 0.035); bar(-0.14, -0.33, 0.14, -0.285);
+      knob(fixed, lp(-9.5 - R3 * 0.86, 7.35 - R3 * 0.86, D.z0), 0.17 * IN, 0.38 * IN);
+      knob(fixed, lp(-9.5 + R3 * 0.86, 7.35 - R3 * 0.86, D.z0), 0.17 * IN, 0.38 * IN, "knobGrey");
+    });
+  }
+
+  // VOR heads: the bearing card (a ring), the face with the flag's window, the deviation and glideslope bars.
+  const vorHead = (name, live) => {
+    const V = U[name], rf = V.rf, FW = CDI_FLAG, I = instrument(name);
+    inF(fixed, () => {
+      const uvOf = (rr, a) => cellUV("cdi", 0.5 + rr * Math.cos(a) * FACE_MARGIN / 2, 0.5 - rr * Math.sin(a) * FACE_MARGIN / 2);
+      const res = fixed.surface((rr, a) => [V.face[0] + rr * rf * Math.cos(a), V.face[1] + rr * rf * Math.sin(a), V.face[2]], linspace(0.02, 0.74, Math.round(10 * sq)), linspace(-Math.PI, Math.PI, Math.round(96 * sq)),
+        { mat: M("artFace"), uv: uvOf, clip: (rr, a) => sdRoundRect(rr * Math.cos(a) - FW.x, rr * Math.sin(a) - FW.y, FW.hw, FW.hh, 0.015) * rf });
+      for (const loop of res.loops) fixed.rim(loop, [[0, 0], [0, -1.2 * MM]], { mat: M("bezelBlack") });
+      knob(fixed, lp(I.bl - R3 * 0.86, I.wl - R3 * 0.86, V.z0), 0.17 * IN, 0.38 * IN);
+      // The lubber index at the top of the card.
+      fixed.prism(ccw([[0, 0.88 * rf], [-0.05 * rf, 0.995 * rf], [0.05 * rf, 0.995 * rf]]), { frame: ZF(V.at(5.2 * MM)), z0: 0, z1: 0.5 * MM, mat: M("needleWhite") });
+    });
+    const obsAt = V.at(4.4 * MM), ringGeo = (p) => inF(p, () => { artDisc(p, obsAt, rf, M("artFace"), "obs", { r0: 0.66 * rf }); lathe(p, obsAt, [[0.66 * rf, 0], [0.66 * rf, -3.5 * MM]], M("bezelBlack"), 64); });
+    const th = 2 * FW.hh * rf, fc = [V.face[0] + FW.x * rf, V.face[1] + FW.y * rf, V.face[2] - 1.4 * MM];
+    const flagGeo = (p) => inF(p, () => artRect(p, fc[0] - FW.hw * rf * 1.15, fc[1] - th / 2, fc[0] + FW.hw * rf * 1.15, fc[1] + 2.5 * th, fc[2], M("artFace"), "flags"));
+    const bar = (p, vertical) => inF(p, () => { const c = V.at(2.2 * MM), h = vertical ? [0.014 * rf, 0.62 * rf, 0.3 * MM] : [0.62 * rf, 0.014 * rf, 0.3 * MM]; p.rbox(vertical ? [c[0], c[1] + 0.02 * rf, c[2]] : [c[0], c[1], c[2] + 0.7 * MM], h, 0.1 * MM, { mat: M("needleWhite"), segs: 1 }); });
+    if (live) {
+      ringGeo(mover(name + "Obs", hingeZ(obsAt, "instruments.nav.obs", { gain: DEG }, false)));
+      flagGeo(mover(name + "Flag", { slide: { axis: dirB([0, 1, 0]) }, input: "panel.navFlag", map: [[0, 0], [1, -2 * th], [2, -th]] }));
+      const piv = [V.c[0], V.c[1] + 0.9 * rf, V.zFace + 2.2 * MM];
+      bar(mover(name + "Needle", { hinge: { point: toB(piv), axis: dirB([0, 0, 1]) }, input: "instruments.nav.needle", map: linspace(-1.2, 1.2, 12).map((x) => [x, Math.atan(x * CDI_FULL / 0.9)]) }), true);
+      bar(mover(name + "Gs", [{ slide: { axis: dirB([0, 1, 0]) }, input: "instruments.nav.glideslope", gain: CDI_FULL * rf, clamp: [-0.62 * rf, 0.62 * rf] }, { slide: { axis: dirB([0, 1, 0]) }, input: "instruments.nav.glideslopeValid", map: [[0, 0.84 * rf], [1, 0]] }]), false);
+    } else { ringGeo(fixed); flagGeo(fixed); bar(fixed, true); }
+  };
+  vorHead("cdi", true); vorHead("cdi2", false);
+
+  // ADF bearing indicator: a fixed card and a double-ended needle (nothing in the sim drives it).
+  {
+    const A = U.adf, rf = A.rf;
+    inF(fixed, () => {
+      artDisc(fixed, A.face, rf, M("artFace"), "card", { r0: 0.50 * rf, artR: rf }); artDisc(fixed, A.face, 0.5 * rf, M("artFace"), "adf", { artR: rf });
+      knob(fixed, lp(-2.2 - R3 * 0.86, 3.35 - R3 * 0.86, A.z0), 0.17 * IN, 0.38 * IN);
+      const a = 38 * DEG, fr = { o: A.at(3 * MM), x: [Math.cos(a), -Math.sin(a), 0], y: [Math.sin(a), Math.cos(a), 0], z: [0, 0, 1] };
+      fixed.prism(ccw([[0, 0.86 * rf], [-0.07 * rf, 0.66 * rf], [-0.02 * rf, 0.68 * rf], [-0.02 * rf, -0.80 * rf], [0.02 * rf, -0.80 * rf], [0.02 * rf, 0.68 * rf], [0.07 * rf, 0.66 * rf]]), { frame: fr, z0: 0, z1: 0.6 * MM, mat: M("needleYellow") });
+      lathe(fixed, A.at(3.6 * MM), [[0.08 * rf, 0], [0.08 * rf, 0.6 * MM], [0.00001, 1 * MM]], M("bezelBlack"), 16);
+    });
+  }
+
+  // The small gauges.
+  {
+    const dual = (name, left, right) => {
+      const G = U[name], rf = G.rf; face(G, name);
+      for (const [sx, nm, input] of [[-1, left[0], left[1]], [1, right[0], right[1]]]) {
+        const piv = [G.c[0] + sx * DUAL.pivotX * rf, G.c[1] + DUAL.pivotY * rf, G.zFace + 2.2 * MM];
+        needle(nm, piv, DUAL.length * rf, { input, map: [[-0.04, (-0.04 * 2 - 1) * DUAL.swing], [1.04, (1.04 * 2 - 1) * DUAL.swing]] }, { start: 0.46, width: 0.03, tip: 0.3, thick: 0.5 * MM });
+      }
+    };
+    dual("fuel", ["needleFuelL", "panel.fuelL"], ["needleFuelR", "panel.fuelR"]);
+    dual("oil", ["needleOilT", "panel.oilT"], ["needleOilP", "panel.oilP"]);
+    face(U.amm, "amm"); needle("needleAmm", U.amm.at(2.5 * MM), 0.88 * U.amm.rf, { input: "panel.amm" }, { width: 0.045, thick: 0.5 * MM });
+    face(U.suction, "suction"); needle("needleSuction", U.suction.at(2.5 * MM), 0.88 * U.suction.rf, { input: "panel.suction" }, { width: 0.045, thick: 0.5 * MM });
+    const C = U.clock; face(C, "clock");
+    needle("clockH", C.at(2.0 * MM), 0.50 * C.rf, { input: "panel.clockH" }, { width: 0.09, tail: 0.12, weight: false, hub: false, thick: 0.4 * MM });
+    needle("clockM", C.at(2.7 * MM), 0.80 * C.rf, { input: "panel.clockM" }, { width: 0.06, tail: 0.12, weight: false, hub: false, thick: 0.4 * MM });
+    needle("clockS", C.at(3.4 * MM), 0.84 * C.rf, { input: "panel.clockS" }, { width: 0.02, tip: 1, tail: 0.25, weight: false, thick: 0.3 * MM, hubR: 0.07, mat: "needleRed" });
+    inF(fixed, () => knob(fixed, lp(-17.0 - 0.82, 10.5 - 0.82, 0), 0.11 * IN, 0.3 * IN));
+  }
+
+  // ---- The sheets ----------------------------------------------------------------------------------------------------
+  const P = FLIGHT_PLATE, holeSd = (x, y, names) => { let m = 1e9; for (const n of names) { const I = instrument(n); m = Math.min(m, Math.hypot(x - I.bl * IN, y - I.wl * IN / cL) - I.r * IN * 1.0); } return m; };
+  const plated = ALL_INSTRUMENTS.map((i) => i[0]).filter(inPlate), unplated = ALL_INSTRUMENTS.map((i) => i[0]).filter((n) => !inPlate(n));
+  const EDGE = [[0, 0], [0.0005, -0.0003], [0.0009, -0.0011], [0.0009, -0.0026]];
+  const step = 0.005 / sq;
+  const radioTop = RADIOS[0][1] + RADIOS[0][2] / 2 + 0.08, radioBot = RADIOS.at(-1)[1] - RADIOS.at(-1)[2] / 2 - 0.08;
+  inF(fixed, () => {
+    // The main sheet: everything inside the panel's outline, less the opening behind the flight group, the other
+    // instruments' holes, the radio rack's opening and the control wheels' shaft holes.
+    const HW = PANEL.halfWidth, x0 = -HW * IN - 0.01, x1 = HW * IN + 0.01, y0 = PANEL.bottomWL * IN / cL - 0.01, y1 = (PANEL.topWL + 0.3) * IN / cL;
+    const clip = (x, y) => {
+      const b = x / IN, w = y * cL / IN;
+      let m = Math.min(HW - Math.abs(b), w - PANEL.bottomWL, panelTopWL(b) - w) * IN;
+      m = Math.min(m, sdRoundRect(x - (P.b0 + P.b1) / 2 * IN, y - (P.w0 + P.w1) / 2 * IN / cL, (P.b1 - P.b0) / 2 * IN - 4 * MM, (P.w1 - P.w0) / 2 * IN / cL - 4 * MM, P.r * IN));
+      m = Math.min(m, holeSd(x, y, unplated));
+      m = Math.min(m, sdRoundRect(x - RADIO_BL * IN, y - (radioTop + radioBot) / 2 * IN / cL, (RADIO_HALF + 0.12) * IN, (radioTop - radioBot) / 2 * IN / cL, 0.1 * IN));
+      for (const s of [-1, 1]) m = Math.min(m, Math.hypot(x - s * YOKE.bl * IN, y - YOKE.wl * IN / cL) - 0.62 * IN);
+      return m;
+    };
+    const res = fixed.surface((x, y) => [x, y, 0], linspace(x0, x1, Math.round((x1 - x0) / step)), linspace(y0, y1, Math.round((y1 - y0) / step)), { mat: M("panelPaint"), clip });
+    for (const loop of res.loops) fixed.rim(loop, loop.pts.length > 700 ? [[0, 0], [0.0006, -0.0004], [0.0012, -0.0016], [0.0012, -0.018]] : EDGE, { mat: M("panelPaint") });
+    // The flight group's plate, proud of the sheet on its shock mounts.
+    const clipP = (x, y) => Math.min(-sdRoundRect(x - (P.b0 + P.b1) / 2 * IN, y - (P.w0 + P.w1) / 2 * IN / cL, (P.b1 - P.b0) / 2 * IN, (P.w1 - P.w0) / 2 * IN / cL, P.r * IN), holeSd(x, y, plated));
+    const px0 = P.b0 * IN - 0.004, px1 = P.b1 * IN + 0.004, py0 = P.w0 * IN / cL - 0.004, py1 = P.w1 * IN / cL + 0.004;
+    const rp = fixed.surface((x, y) => [x, y, PLATE_Z], linspace(px0, px1, Math.round((px1 - px0) / step)), linspace(py0, py1, Math.round((py1 - py0) / step)), { mat: M("panelPlate"), clip: clipP });
+    for (const loop of rp.loops) fixed.rim(loop, EDGE, { mat: M("panelPlate") });
+    // Shock mounts: a rubber bush and a screw at each corner and mid-span.
+    for (const [b, w] of [[-14.7, 5.78], [-0.72, 5.78], [-14.7, 12.92], [-0.72, 12.92], [-7.7, 5.72], [-7.7, 13.0]]) {
+      lathe(fixed, lp(b, w, PLATE_Z), [[0.19 * IN, 0], [0.19 * IN, 0.5 * MM], [0.15 * IN, 0.9 * MM], [0.00001, 0.9 * MM]], M("rubber"), 18);
+      screw(fixed, lp(b, w, PLATE_Z + 0.9 * MM), 0.10 * IN, "steelDark", b + w);
+    }
+    // The sheet's own screws along its lower edge and under the glareshield.
+    for (const b of [-19.2, -14.5, -9.5, -4.5, 0.2, 7.2, 12, 16.5, 19.2]) { screw(fixed, lp(b, PANEL.bottomWL + 0.45, 0), 0.10 * IN, "anodisedBlack", b); if (Math.abs(b) < 13) screw(fixed, lp(b, 14.25, 0), 0.10 * IN, "anodisedBlack", b + 1); }
+    // The control wheels' bushings (the shafts are the controls module's).
+    for (const s of [-1, 1]) lathe(fixed, lp(s * YOKE.bl, YOKE.wl, 0), [[0.95 * IN, 0], [0.95 * IN, 1.2 * MM], [0.88 * IN, 2.2 * MM], [0.64 * IN, 2.6 * MM], [0.62 * IN, -3 * MM]], M("bezelBlack"), 48);
+    // The engine controls' panel nuts.
+    for (const k of [KNOBS.carbHeat, KNOBS.throttle, KNOBS.mixture]) lathe(fixed, lp(k[0], k[1], 1 * MM), [[0.40 * IN, 0], [0.40 * IN, 1.6 * MM], [0.34 * IN, 2.2 * MM], [0.22 * IN, 2.2 * MM], [0.22 * IN, 0.4 * MM]], M("steel"), 6, { lod: false });
+  });
+
+  // ---- Printed plates and placards ----------------------------------------------------------------------------------------
+  const plateZ = {};
+  inF(fixed, () => {
+    for (const [name, b0, w0, b1, w1, kind] of PLATES) {
+      const onDoor = name === "placardLimits" || name === "plateMap" || name === "placardSpeeds";
+      const zb = onDoor ? 1.6 * MM : 0, t = kind === "overlay" ? 1.0 * MM : 0.6 * MM, c = lp((b0 + b1) / 2, (w0 + w1) / 2, zb), hx = (b1 - b0) / 2 * IN, hy = (w1 - w0) / 2 * IN / cL;
+      fixed.prism(roundRect(hx, hy, kind === "overlay" ? 2.5 * MM : 1 * MM, 4), { frame: ZF(c), z0: 0, z1: t, top: false, bottom: false, mat: M(kind === "card" ? "artCard" : "bezelBlack") });
+      artRect(fixed, c[0] - hx, c[1] - hy, c[0] + hx, c[1] + hy, zb + t, M(kind === "card" ? "artCard" : "artPlate"), name);
+      plateZ[name] = zb + t;
+      if (kind === "placard" && hx > 0.02 && !onDoor) for (const s of [-1, 1]) screw(fixed, [c[0] + s * (hx - 2.2 * MM), c[1], zb + t], 1.3 * MM, "steelDark", s);
+    }
+  });
+
+  // ---- Radio stack ----------------------------------------------------------------------------------------------------
+  for (const [name, wl, h] of RADIOS) {
+    const c = lp(RADIO_BL, wl, 0), hx = RADIO_HALF * IN, hy = h * 0.92 / 2 * IN / cL, zf = 4.5 * MM, q = IN, wins = radioWindows(name, h), Fn = radioFurniture(name, h);
+    const X = (x) => c[0] + x * q, Y = (y) => c[1] + y * q;
+    inF(fixed, () => {
+      fixed.prism(roundRect(hx + 1.2 * MM, hy + 1.2 * MM, 2 * MM, 4), { frame: ZF(c), z0: -4 * MM, z1: zf, bevel: 0.8 * MM, top: false, mat: M("radioBlack") });
+      const uv = (x, y) => cellUV(name, 0.5 + (x - c[0]) / (2 * hx), 0.5 - (y - c[1]) / (2 * hy));
+      const clip = (x, y) => { let m = 1; for (const [a0, b0, a1, b1] of wins) m = Math.min(m, sdRoundRect(x - X((a0 + a1) / 2), y - Y((b0 + b1) / 2), (a1 - a0) / 2 * q, (b1 - b0) / 2 * q, 1.2 * MM)); return m; };
+      const st = 0.004 / sq;
+      const res = fixed.surface((x, y) => [x, y, zf], linspace(c[0] - hx, c[0] + hx, Math.round(2 * hx / st)), linspace(c[1] - hy, c[1] + hy, Math.max(4, Math.round(2 * hy / st))), { mat: M("artPlate"), uv, clip: wins.length ? clip : undefined });
+      for (const loop of res.loops) fixed.rim(loop, [[0, 0], [0, -2.2 * MM]], { mat: M("bezelBlack") });
+      for (const [a0, b0, a1, b1] of wins) {
+        const f = [0.5 + a0 * q / (2 * hx), 0.5 - b1 * q / (2 * hy), 0.5 + a1 * q / (2 * hx), 0.5 - b0 * q / (2 * hy)];
+        artRect(fixed, X(a0) - 1 * MM, Y(b0) - 1 * MM, X(a1) + 1 * MM, Y(b1) + 1 * MM, zf - 2.2 * MM, M("artLit"), name, [f[0] - 1 * MM / (2 * hx), f[1] - 1 * MM / (2 * hy), f[2] + 1 * MM / (2 * hx), f[3] + 1 * MM / (2 * hy)]);
+      }
+      for (const [x, y, r, conc] of Fn.knobs) {
+        knob(fixed, [X(x), Y(y), zf], r * q, 9 * MM, "knobBlack", 32);
+        if (conc) { knob(fixed, [X(x), Y(y), zf + 9 * MM], r * q * 0.58, 7 * MM, "knobGrey", 24); fixed.rbox([X(x), Y(y) + r * q * 0.3, zf + 16 * MM], [0.35 * MM, r * q * 0.22, 0.15 * MM], 0.05 * MM, { mat: M("needleWhite"), segs: 1 }); }
+        else fixed.rbox([X(x), Y(y) + r * q * 0.55, zf + 9 * MM], [0.4 * MM, r * q * 0.35, 0.15 * MM], 0.05 * MM, { mat: M("needleWhite"), segs: 1 });
+      }
+      for (const [x, y, w, hh, s] of Fn.buttons) {
+        fixed.rbox([X(x), Y(y), zf + 0.9 * MM], [w / 2 * q, hh / 2 * q, 1.1 * MM], 0.6 * MM, { mat: M("buttonGrey"), segs: 2 });
+        if (name === "audio" && (s === "COM 1" || s === "SPKR")) lathe(fixed, [X(x), Y(y), zf + 2 * MM], [[0.05 * q, 0], [0.04 * q, 0.3 * MM], [0.00001, 0.4 * MM]], M("postLamp"), 10);
+      }
+      // The tray's securing screw.
+      screw(fixed, [c[0] + hx - 0.16 * q, c[1] - hy + 0.14 * q, zf], 0.055 * q, "steelDark", wl);
+    });
+    inF(glass, () => { for (const [a0, b0, a1, b1] of wins) glass.polygon([[X(a0), Y(b0), zf - 0.5 * MM], [X(a1), Y(b0), zf - 0.5 * MM], [X(a1), Y(b1), zf - 0.5 * MM], [X(a0), Y(b1), zf - 0.5 * MM]], [0, 0, 1], M("glass")); });
+  }
+
+  // ---- Switches, breakers, ignition, primer -------------------------------------------------------------------------------
+  {
+    const zs = plateZ.plateSwitch, hy = 0.44 * IN, hw = 0.27 * IN;
+    const rocker = (name, b, halfW, mat) => {
+      const c = lp(b, SWITCH.wl, zs + 1.5 * MM);
+      const p = mover(name, { hinge: { point: toB(c), axis: dirB([1, 0, 0]) }, input: "panel.sw." + name.replace(/^sw/, "").replace(/^./, (s) => s.toLowerCase()), map: [[0, 9 * DEG], [1, -9 * DEG]] });
+      // The rocker's side profile (y up the face, z out), extruded across its width: a shallow V.
+      const prof = ccw([[-hy, -1.5 * MM], [hy, -1.5 * MM], [hy, 3.2 * MM], [hy * 0.9, 3.8 * MM], [0, 1.9 * MM], [-hy * 0.9, 3.8 * MM], [-hy, 3.2 * MM]]);
+      inF(p, () => p.prism(prof, { frame: { o: [c[0] - halfW, c[1], c[2]], x: [0, 1, 0], y: [0, 0, 1], z: [1, 0, 0] }, z0: 0, z1: 2 * halfW, bevel: 0.35 * MM, bevelSegs: 2, mat: M(mat) }));
+    };
+    inF(fixed, () => {
+      SWITCHES.forEach((_, k) => { const c = lp(SWITCH.b0 + k * SWITCH.pitch, SWITCH.wl, zs); fixed.prism(roundRect(hw + 1.4 * MM, hy + 1.6 * MM, 1.2 * MM, 3), { frame: ZF(c), z0: 0, z1: 1.3 * MM, bevel: 0.4 * MM, bevelSegs: 1, mat: M("bezelBlack") }); });
+    });
+    rocker("swMasterAlt", SWITCH.b0 - 0.137, hw / 2 - 0.15 * MM, "rockerRed"); rocker("swMasterBat", SWITCH.b0 + 0.137, hw / 2 - 0.15 * MM, "rockerRed");
+    SWITCHES.forEach(([name], k) => { if (k) rocker("sw" + name[0].toUpperCase() + name.slice(1), SWITCH.b0 + k * SWITCH.pitch, hw, "rockerWhite"); });
+    inF(fixed, () => {
+      BREAKERS.forEach(([, amps], k) => {
+        const c = lp(BREAKER.b0 + k * BREAKER.pitch, BREAKER.wl, zs), r = 0.165 * IN;
+        lathe(fixed, c, [[0.27 * IN, 0], [0.27 * IN, 1.6 * MM], [0.2 * IN, 2.0 * MM], [0.2 * IN, 0.2 * MM]], M("steelDark"), 6, { lod: false });
+        lathe(fixed, c, [[r, 1 * MM], [r, 4.2 * MM], [r * 1.0, 4.2 * MM], [r, 5.6 * MM], [r * 0.9, 6.2 * MM]], M("knobBlack"), 20);
+        lathe(fixed, [c[0], c[1], c[2] + 4.25 * MM], [[r * 1.012, 0], [r * 1.012, 0.9 * MM]], M("needleWhite"), 20);   // the white band that shows when it has tripped
+        const i = [5, 10, 15].indexOf(amps), q0 = cellUV("amps", (i + 0.5) / 3, 0.5), ex = (ATLAS.cells.amps.u1 - ATLAS.cells.amps.u0) / 6 * 0.9, ey = (ATLAS.cells.amps.v1 - ATLAS.cells.amps.v0) / 2 * 0.9;
+        const n = 16, cv = fixed.v([c[0], c[1], c[2] + 6.2 * MM], [0, 0, 1], M("artPlate"), [q0[0], q0[1], 1, 1]), ring = Array.from({ length: n + 1 }, (_, j) => { const a = 2 * Math.PI * j / n; return fixed.v([c[0] + r * 0.9 * Math.cos(a), c[1] + r * 0.9 * Math.sin(a), c[2] + 6.2 * MM], [0, 0, 1], M("artPlate"), [q0[0] + ex * Math.cos(a), q0[1] - ey * Math.sin(a), 1, 1]); });
+        for (let j = 0; j < n; j++) fixed.tri(cv, ring[j], ring[j + 1]);
+      });
+      // Ignition: the switch's bezel and lock cylinder; the key is its own part.
+      const ci = lp(IGNITION.bl, IGNITION.wl, plateZ.plateIgnition);
+      lathe(fixed, ci, [[0.56 * IN, 0], [0.56 * IN, 1.5 * MM], [0.50 * IN, 2.6 * MM], [0.30 * IN, 3.0 * MM], [0.30 * IN, 2.2 * MM]], M("steel"), 40);
+      // Primer: a locking plunger.
+      const cp = lp(PRIMER.bl, PRIMER.wl, zs);
+      lathe(fixed, cp, [[0.30 * IN, 0], [0.30 * IN, 2 * MM], [0.17 * IN, 2.6 * MM], [0.17 * IN, 22 * MM]], M("steel"), 6, { lod: false });
+      knob(fixed, [cp[0], cp[1], cp[2] + 20 * MM], 0.31 * IN, 0.55 * IN);
+      // Panel and radio light dimmers: concentric.
+      const cd = lp(DIMMER.bl, DIMMER.wl, plateZ.plateDimmer);
+      knob(fixed, cd, 0.36 * IN, 9 * MM); knob(fixed, [cd[0], cd[1], cd[2] + 9 * MM], 0.21 * IN, 8 * MM, "knobGrey");
+      fixed.rbox([cd[0], cd[1] + 0.2 * IN, cd[2] + 9 * MM], [0.4 * MM, 0.12 * IN, 0.15 * MM], 0.05 * MM, { mat: M("needleWhite"), segs: 1 });
+    });
+    const ci = lp(IGNITION.bl, IGNITION.wl, plateZ.plateIgnition + 2.2 * MM);
+    const key = mover("ignitionKey", hingeZ(ci, "panel.ignition"));
+    inF(key, () => {
+      lathe(key, ci, [[0.29 * IN, 0], [0.29 * IN, 1.6 * MM], [0.25 * IN, 2.2 * MM], [0.00001, 2.2 * MM]], M("chrome"), 28);
+      // The key's bow, standing out of the lock, in the plane of the pointer's direction (+y at "L").
+      key.prism(roundRect(0.42 * IN, 0.36 * IN, 0.14 * IN, 5, [0, 0.55 * IN]), { frame: { o: [ci[0] - 1 * MM, ci[1], ci[2]], x: [0, 0, 1], y: [0, 1, 0], z: [1, 0, 0] }, z0: 0, z1: 2 * MM, bevel: 0.5 * MM, bevelSegs: 2, mat: M("steel") });
+      key.rbox([ci[0], ci[1], ci[2] + 0.12 * IN], [0.9 * MM, 0.13 * IN, 0.12 * IN], 0.3 * MM, { mat: M("steel"), segs: 1 });
+    });
+  }
+
+  // ---- Flap selector and indicator, on the engine controls' overlay ------------------------------------------------------------
+  {
+    const z = plateZ.plateEngine, yU = FLAP.upWL * IN / cL, yF = FLAP.fullWL * IN / cL, travel = yF - yU;
+    inF(fixed, () => {
+      const slot = (b, hw) => fixed.rbox([b * IN, (yU + yF) / 2, z + 0.05 * MM], [hw, Math.abs(travel) / 2 + 4 * MM, 0.1 * MM], 0.05 * MM, { mat: M("cavity"), segs: 1 });
+      slot(FLAP.leverBL, 2.2 * MM); slot(FLAP.pointerBL, 1.3 * MM);
+      // The gate: a raised guard with a notch at each detent.
+      for (const [, wl] of FLAP.detents) fixed.rbox([FLAP.leverBL * IN + 4.2 * MM, wl * IN / cL, z + 0.05 * MM], [2.2 * MM, 1.6 * MM, 0.1 * MM], 0.05 * MM, { mat: M("cavity"), segs: 1 });
+      fixed.prism(ccw([[FLAP.leverBL * IN + 7 * MM, yU + 7 * MM], [FLAP.leverBL * IN + 9 * MM, yU + 7 * MM], [FLAP.leverBL * IN + 9 * MM, yF - 7 * MM], [FLAP.leverBL * IN + 7 * MM, yF - 7 * MM]]), { frame: ZF([0, 0, z]), z0: 0, z1: 5 * MM, bevel: 0.6 * MM, mat: M("bezelBlack") });
+    });
+    const lever = mover("flapLever", { slide: { axis: dirB([0, 1, 0]) }, input: "controls.flaps", gain: travel, clamp: [Math.min(0, travel), Math.max(0, travel)] });
+    inF(lever, () => {
+      const c = [FLAP.leverBL * IN, yU, z];
+      lever.rbox([c[0], c[1], c[2] + 13 * MM], [1.1 * MM, 2.2 * MM, 13 * MM], 0.4 * MM, { mat: M("steel"), segs: 1 });
+      // The knob: a slab shaped like a flap's section, as the type's is.
+      lever.prism(ccw([[-0.62 * IN, 0], [-0.5 * IN, 0.14 * IN], [-0.1 * IN, 0.19 * IN], [0.62 * IN, 0.03 * IN], [0.62 * IN, -0.03 * IN], [-0.1 * IN, -0.19 * IN], [-0.5 * IN, -0.14 * IN]]), { frame: { o: [c[0] - 0.22 * IN, c[1], c[2] + 34 * MM], x: [0, 0, -1], y: [0, 1, 0], z: [1, 0, 0] }, z0: 0, z1: 0.44 * IN, bevel: 1.2 * MM, bevelSegs: 3, mat: M("rockerWhite") });
+    });
+    const ptr = mover("flapPointer", { slide: { axis: dirB([0, 1, 0]) }, input: "panel.flapPointer", gain: travel, clamp: [Math.min(0, travel), Math.max(0, travel)] });
+    inF(ptr, () => ptr.rbox([FLAP.pointerBL * IN, yU, z + 0.6 * MM], [2.6 * MM, 0.9 * MM, 0.5 * MM], 0.2 * MM, { mat: M("needleWhite"), segs: 1 }));
+  }
+
+  // ---- The right side: map compartment, hour meter, cabin controls, jacks, socket, ELT, annunciator, parking brake ---------------
+  inF(fixed, () => {
+    const D = MAP_DOOR, cd = lp((D.b0 + D.b1) / 2, (D.w0 + D.w1) / 2, 0), hx = (D.b1 - D.b0) / 2 * IN, hy = (D.w1 - D.w0) / 2 * IN / cL;
+    fixed.rbox([cd[0], cd[1], 0.02 * MM], [hx + 1.5 * MM, hy + 1.5 * MM, 0.1 * MM], 0.05 * MM, { mat: M("cavity"), segs: 1 });   // the gap round the door
+    fixed.prism(roundRect(hx, hy, D.r * IN, 6), { frame: ZF(cd), z0: 0, z1: 1.6 * MM, bevel: 0.6 * MM, bevelSegs: 2, mat: M("panelPaint") });
+    fixed.tube([[cd[0] - hx + 6 * MM, cd[1] - hy - 0.5 * MM, 1.2 * MM], [cd[0] + hx - 6 * MM, cd[1] - hy - 0.5 * MM, 1.2 * MM]], 1.6 * MM, { segs: 10, mat: M("steelDark") });   // piano hinge
+    const cl = lp(D.latch[0], D.latch[1], 1.6 * MM);
+    lathe(fixed, cl, [[0.34 * IN, 0], [0.34 * IN, 1 * MM], [0.30 * IN, 1.8 * MM], [0.16 * IN, 2.2 * MM], [0.16 * IN, 6 * MM], [0.27 * IN, 7 * MM], [0.27 * IN, 9.5 * MM], [0.2 * IN, 10.5 * MM], [0.00001, 10.5 * MM]], M("chrome"), 28);
+    // Hour meter: a small case with a window.
+    const H = HOUR_METER, ch = lp((H.b0 + H.b1) / 2, (H.w0 + H.w1) / 2, 0), hhx = (H.b1 - H.b0) / 2 * IN, hhy = (H.w1 - H.w0) / 2 * IN / cL;
+    fixed.prism(roundRect(hhx, hhy, 2.5 * MM, 4), { frame: ZF(ch), z0: 0, z1: 2.4 * MM, bevel: 0.7 * MM, bevelSegs: 2, top: false, mat: M("bezelBlack") });
+    artRect(fixed, ch[0] - hhx + 0.7 * MM, ch[1] - hhy + 0.7 * MM, ch[0] + hhx - 0.7 * MM, ch[1] + hhy - 0.7 * MM, 2.4 * MM, M("artPlate"), "hourMeter");
+    for (const s of [-1, 1]) screw(fixed, [ch[0] + s * (hhx - 3 * MM), ch[1] - hhy + 3 * MM, 2.4 * MM], 1.3 * MM, "steelDark", s);
+    // Cabin heat and cabin air: push-pull knobs.
+    for (const [, b, w] of CABIN_KNOBS) { const c = lp(b, w, plateZ.plateCabin); lathe(fixed, c, [[0.36 * IN, 0], [0.36 * IN, 1.6 * MM], [0.16 * IN, 2.2 * MM], [0.16 * IN, 14 * MM]], M("steel"), 6, { lod: false }); knob(fixed, [c[0], c[1], c[2] + 12 * MM], 0.42 * IN, 0.6 * IN); }
+    // Alternate static source: a small pull knob.
+    { const c = lp(ALT_STATIC.bl, ALT_STATIC.wl, 0); lathe(fixed, c, [[0.28 * IN, 0], [0.28 * IN, 1.5 * MM], [0.12 * IN, 2 * MM], [0.12 * IN, 9 * MM]], M("steel"), 6, { lod: false }); knob(fixed, [c[0], c[1], c[2] + 8 * MM], 0.26 * IN, 0.42 * IN, "rockerRed"); }
+    // Microphone and headphone jacks.
+    for (const [, b, w] of JACKS) { const c = lp(b, w, plateZ.plateJacks); lathe(fixed, c, [[0.27 * IN, 0], [0.27 * IN, 1.4 * MM], [0.2 * IN, 2.0 * MM], [0.15 * IN, 2.0 * MM], [0.15 * IN, -6 * MM]], M("steel"), 6, { lod: false }); disc(fixed, [c[0], c[1], c[2] - 5 * MM], 0.15 * IN, M("cavity"), 12); }
+    // The 12 V socket with its cap.
+    { const c = lp(SOCKET.bl, SOCKET.wl, plateZ.plateSocket); lathe(fixed, c, [[0.52 * IN, 0], [0.52 * IN, 1.5 * MM], [0.46 * IN, 2.4 * MM], [0.40 * IN, 2.4 * MM], [0.40 * IN, 1 * MM]], M("chrome"), 32); knob(fixed, [c[0], c[1], c[2] + 1 * MM], 0.39 * IN, 9 * MM); }
+    // ELT remote: a toggle and a lamp on its placard.
+    { const z = plateZ.plateElt, c = lp(ELT.b1 - 0.95, (ELT.w0 + ELT.w1) / 2, z); lathe(fixed, c, [[0.16 * IN, 0], [0.16 * IN, 1.5 * MM], [0.1 * IN, 2 * MM], [0.1 * IN, 3 * MM]], M("steel"), 6, { lod: false }); fixed.tube([[c[0], c[1], c[2] + 2 * MM], [c[0], c[1] - 2.5 * MM, c[2] + 11 * MM]], (t) => 1.1 * MM + t * 0.5 * MM, { segs: 10, mat: M("chrome"), caps: "round" });
+      lathe(fixed, lp(ELT.b0 + 0.95, (ELT.w0 + ELT.w1) / 2 + 0.12, z), [[0.09 * IN, 0], [0.09 * IN, 1 * MM], [0.06 * IN, 2 * MM], [0.00001, 2.3 * MM]], M("annunciatorRed"), 14); }
+    // Low-voltage warning lamp.
+    { const c = lp(ANNUNCIATOR.bl - 0.75, ANNUNCIATOR.wl, plateZ.plateLowVolt); lathe(fixed, c, [[0.2 * IN, 0], [0.2 * IN, 1.2 * MM], [0.16 * IN, 1.8 * MM], [0.15 * IN, 1.8 * MM]], M("bezelBlack"), 20); lathe(fixed, c, [[0.15 * IN, 1.2 * MM], [0.13 * IN, 2.6 * MM], [0.07 * IN, 3.3 * MM], [0.00001, 3.5 * MM]], M("annunciatorRed"), 20); }
+    // Parking brake: a T handle on a shaft from under the panel's lower edge.
+    { const c = lp(PARK_BRAKE.bl, PARK_BRAKE.wl, -6 * MM); fixed.tube([[c[0], c[1], c[2] - 30 * MM], [c[0], c[1], c[2] + 38 * MM]], 3 * MM, { segs: 12, mat: M("steel") }); fixed.tube([[c[0] - 0.9 * IN, c[1], c[2] + 42 * MM], [c[0] + 0.9 * IN, c[1], c[2] + 42 * MM]], 6 * MM, { segs: 16, mat: M("knobBlack"), caps: "round" }); }
+    // Post lights: a hooded lamp on a stem; the slit faces down the panel.
+    for (const [b, w] of POST_LIGHTS) {
+      const c = lp(b, w, inPlateAt(b, w) ? PLATE_Z : 0);
+      lathe(fixed, c, [[0.17 * IN, 0], [0.17 * IN, 1.2 * MM], [0.13 * IN, 1.8 * MM], [0.13 * IN, 13 * MM]], M("bezelBlack"), 16);
+      lathe(fixed, [c[0], c[1], c[2] + 13 * MM], [[0.11 * IN, 0], [0.11 * IN, 1.4 * MM]], M("postLamp"), 16);
+      lathe(fixed, [c[0], c[1], c[2] + 14.4 * MM], [[0.15 * IN, 0], [0.15 * IN, 3 * MM], [0.12 * IN, 4 * MM], [0.00001, 4.2 * MM]], M("bezelBlack"), 16);
+    }
+  });
+  function inPlateAt(b, w) { return b > FLIGHT_PLATE.b0 && b < FLIGHT_PLATE.b1 && w > FLIGHT_PLATE.w0 && w < FLIGHT_PLATE.w1; }
+
+  // The flood lamps under the glareshield's lip (B directly).
+  for (const p of LAMPS.flood) { const q = fromPage(p); fixed.rbox([q[0], q[1] - 0.002, q[2]], [0.004, 0.002, 0.013], 0.001, { mat: M("floodLens"), segs: 1 }); }
+
+  // ---- The magnetic compass on the glareshield's crown ---------------------------------------------------------------------
+  {
+    const cc = fromPage(atPage(COMPASS.fs, COMPASS.bl, COMPASS.wl)), FC = { o: cc, x: [0, 0, 1], y: [0, 1, 0], z: [-1, 0, 0] };
+    const hx = COMPASS.half[1] * IN, hy = COMPASS.half[2] * IN, hz = COMPASS.half[0] * IN, wx = 0.98 * IN, wy = 0.50 * IN, rd = 1.12 * IN;
+    fixed.within(FC, () => {
+      fixed.prism(roundRect(hx, hy, 9 * MM, 6), { frame: ZF([0, 0, 0]), z0: -hz, z1: hz, bevel: 3 * MM, bevelSegs: 3, top: false, mat: M("bezelBlack") });
+      const uv = (x, y) => cellUV("compassFace", 0.5 + x / (2 * hx), 0.5 - y / (2 * hy));
+      const res = fixed.surface((x, y) => [x, y, hz], linspace(-hx, hx, Math.round(28 * sq)), linspace(-hy, hy, Math.round(22 * sq)), { mat: M("artPlate"), uv, clip: (x, y) => Math.min(sdRoundRect(x, y - 1 * MM, wx, wy, 4 * MM), -sdRoundRect(x, y, hx, hy, 9 * MM)) });
+      for (const loop of res.loops) fixed.rim(loop, [[0, 0], [0, -3 * MM]], { mat: M("bezelBlack") });
+      // Inside: a dark bowl behind the card.
+      fixed.surface((a, y) => [1.2 * IN * Math.sin(a), y, hz - 4 * MM - 1.25 * IN * Math.cos(a) * 0.9], linspace(-1.5, 1.5, 12), linspace(-hy, hy, 2), { mat: M("cavity"), flip: true });
+      // The lubber line and the two compensator screws.
+      fixed.rbox([0, 1 * MM, hz - 2.2 * MM], [0.25 * MM, wy, 0.2 * MM], 0.05 * MM, { mat: M("needleWhite"), segs: 1 });
+      for (const s of [-1, 1]) screw(fixed, [s * 0.5 * IN, -hy + 4.5 * MM, hz], 2.2 * MM, "brass", s);
+      // The mount: a stalk down to the glareshield, and its foot.
+      fixed.tube([[0, -hy + 2 * MM, -2 * MM], [0, (GLARE.baseWL - COMPASS.wl) * IN - 2 * MM, -2 * MM]], 0.42 * IN, { segs: 16, mat: M("bezelBlack"), caps: "none" });
+      fixed.lathe([[0.9 * IN, 0], [0.9 * IN, 2 * MM], [0.5 * IN, 5 * MM], [0.42 * IN, 5 * MM]], { origin: [0, (GLARE.baseWL - COMPASS.wl) * IN - 1 * MM, -2 * MM], axis: [0, 1, 0], segs: 24, mat: M("bezelBlack") });
+    });
+    glass.within(FC, () => glass.polygon([[-wx, 1 * MM - wy, hz - 0.8 * MM], [wx, 1 * MM - wy, hz - 0.8 * MM], [wx, 1 * MM + wy, hz - 0.8 * MM], [-wx, 1 * MM + wy, hz - 0.8 * MM]], [0, 0, 1], M("glass")));
+    // The card: a drum about the vertical axis; the heading that faces aft is the one read. A point of the drum at
+    // angle a from aft (towards the right) carries heading -a, so headings fall to the right, as art.js draws the strip.
+    const card = mover("compassCard", { hinge: { point: cc, axis: [0, 1, 0] }, input: "instruments.compass", gain: DEG });
+    const zc = hz - 4 * MM - rd;   // the drum's axis: its front just behind the window
+    card.within(FC, () => card.surface((a, y) => [rd * Math.sin(a), y, zc + rd * Math.cos(a)], linspace(-Math.PI, Math.PI, Math.round(64 * sq)), linspace(1 * MM - 0.46 * IN, 1 * MM + 0.46 * IN, 2),
+      { mat: M("artFace"), uv: (a, y) => cellUV("compassStrip", 0.5 + a / (2 * Math.PI), 0.5 - (y - 1 * MM) / (0.92 * IN)) }));
+    // The card's hinge is the drum's own axis (in B).
+    card.opts.anim.hinge.point = toFrame(FC, [0, 0, zc]);
+  }
+}

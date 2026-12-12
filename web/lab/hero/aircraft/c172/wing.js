@@ -21,7 +21,7 @@ const YU = (x) => N2412.yc(x) + N2412.yt(x), YL = (x) => N2412.yc(x) - N2412.yt(
 const ARC = arcParam((w) => N2412.loop(w), -1, 1, 1024);
 /** Arc fraction round the wing section (0 lower trailing edge .. 1 upper trailing edge) of chord fraction x. */
 export const sOf = (x, upper) => ARC.frac((upper ? 1 : -1) * Math.sqrt(x));
-export const FLAP = { z0: Z(WING.flap.fromBL), z1: Z(99.7), x0: 0.70, xa: 0.77, xb: 0.735, cu: 0.745, cl: 0.69, xs: 0.665, nose: 0.36 };
+export const FLAP = { z0: Z(WING.flap.fromBL), z1: Z(99.7), x0: 0.70, xa: 0.77, xb: 0.718, cu: 0.745, cl: 0.694, xs: 0.665, nose: 0.36 };
 export const AIL = { z0: Z(100.3), z1: Z(206.5), x0: 0.75, xa: 0.80, xb: 0.79, cu: 0.765, cl: 0.745, xs: 0.72, nose: 0.24 };
 export const BEAD = { pitch: 0.070, width: 0.028, height: 0.0045 };
 /** Rib stations, BL inches [E]. */
@@ -130,8 +130,8 @@ export function generate(model) {
       const part = model.part(name + L, { anim }), sec = ctrlSection(S), arc = arcParam(sec, -1, 1, 512);
       const fn = (s, z) => {
         const q = arc.at(s), [cx, cy] = sec(q), x = cx, az = Math.abs(z), c = wingAt(z).chord;
-        const fade = smooth(S.xa + 0.012, S.xa + 0.05, x) * (1 - smooth(0.945, 0.972, x));
-        return wingXY(z, cx, cy + (q >= 0 ? 1 : -1) * BEAD.height / c * fade * (fade > 0 ? beadAt(az, S.z0, S.z1) : 0));
+        const fade = smooth(S.xa + 0.012, S.xa + 0.045, x) * (1 - smooth(0.93, 0.965, x));
+        return wingXY(z, cx, cy + (q >= 0 ? 1 : -1) * BEAD.height / c * fade * (fade > 0 && small ? beadAt(az, S.z0, S.z1) : 0));
       };
       const qs = linspace(-1, 1, 2 * Math.round(20 * D)), sg = merge([qs.map((q) => arc.frac(q)), [arc.frac(Math.sqrt((0.972 - S.x0) / (1 - S.x0))), arc.frac(-Math.sqrt((0.972 - S.x0) / (1 - S.x0)))]], 1e-5);
       const zg = model.detail >= 0.3 ? beadGrid(S.z0, S.z1, Math.max(4, Math.round(8 * D))) : linspace(S.z0, S.z1, 24);

@@ -135,7 +135,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const t0 = Date.now();
   const buildPath = path.resolve(arg("build", path.join(path.dirname(new URL(import.meta.url).pathname), "../c172/build.js")));
   const mod = await import(pathToFileURL(buildPath).href);
-  const pose = Object.fromEntries(String(arg("pose", "")).split(",").filter(Boolean).map((kv) => { const [k, v] = kv.split("="); return [k, Number(v)]; }));
+  const pose = {}; for (const kv of String(arg("pose", "")).split(",").filter(Boolean)) { const [k, v] = kv.split("="), path = k.split("."); let o = pose; for (const q of path.slice(0, -1)) o = o[q] ??= {}; o[path.at(-1)] = Number(v); }   // dotted keys nest: controls.pitch=0.5
   const built = mod.build({ detail: Number(arg("detail", 1)), only: arg("only", null) });
   const t1 = Date.now();
   let parts = built.parts;

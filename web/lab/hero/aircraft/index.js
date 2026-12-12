@@ -16,7 +16,16 @@ const QS = typeof location !== "undefined" ? new URLSearchParams(location.search
 const OLD = QS.get("ac") === "old", DETAIL = Number(QS.get("acd") ?? 1), ONLY = QS.get("aconly") ?? null;
 const old = OLD ? { data: await import("../data/aircraft.js"), draw: await import("../aircraft.js") } : null;
 
-export async function loadC172Ao() { return OLD ? old.data.loadC172Ao() : null; }
+/** The baked occlusion (bake/ao.mjs), if one is published for this tessellation: { meta, bytes } or null. */
+export async function loadC172Ao() {
+  if (OLD) return old.data.loadC172Ao();
+  if (QS.get("acao") === "0" || ONLY) return null;
+  try {
+    const r = await fetch(new URL(`./data/c172p-ao-d${DETAIL}.bin`, import.meta.url)); if (!r.ok) return null;
+    const buf = await r.arrayBuffer(), n = new DataView(buf).getUint32(0, true);
+    return { meta: JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), bytes: new Uint8Array(buf, 4 + n) };
+  } catch { return null; }
+}
 
 const ZONES = [[/^(wing|flap|aileron|strut|lens[LR])/, 1], [/^(tail|elevator|rudder|trimTab)/, 2], [/^(gear|wheel|nose(Wheel|Fork|Gear))/, 3]];
 export function buildC172(opts = {}) {
@@ -24,6 +33,13 @@ export function buildC172(opts = {}) {
   const t0 = performance.now();
   const b = build({ detail: opts.detail ?? DETAIL, only: ONLY });
   for (const p of b.parts) p.liveryZone = ZONES.find(([re]) => re.test(p.name))?.[1] ?? 0;
+  // The baked occlusion, if it is this geometry's (same parts, same vertex counts: the generators are deterministic).
+  let baked = null;
+  const ao = opts.ao?.meta ? opts.ao : null;
+  if (ao && ao.meta.parts.length === b.parts.length && ao.meta.parts.every((q, k) => q.name === b.parts[k].name && q.count === b.parts[k].positions.length / 3)) {
+    let o = 0; for (const p of b.parts) { const n = p.positions.length / 3; for (let k = 0; k < n; k++) p.ids[k * 4 + 1] = ao.bytes[o + k]; o += n; }
+    baked = { ao: true };
+  } else if (ao) console.warn("[aircraft] the baked occlusion is not this geometry's (re-run bake/ao.mjs); drawing without it");
   const tip = wingAt(Z(212)).le, tailEnd = skin(X(TAIL_FS), 0);
   // Lamps: the modules' own where they model them, else placed from the lines (the shape of data/aircraft.js lights()).
   const lights = {
@@ -39,7 +55,7 @@ export function buildC172(opts = {}) {
     ...b.lights,
   };
   const model = {
-    generation: 2, frame: "B: x forward, y up, z right; metres from the centre of gravity",
+    generation: 2, baked, frame: "B: x forward, y up, z right; metres from the centre of gravity",
     parts: b.parts, materials: b.materials, charts: b.charts, lights, meta: b.meta, pose: b.pose,
     propDisc: b.meta.propDisc ?? { centre: PROP.hub, axis: [1, 0, 0], radius: PROP.radius, hubRadius: PROP.spinnerRadius, bladeCount: 2, bladeChordFraction: 0.16 },
     eye: EYE_B, coreEye: fromPage(CORE_EYE), stats: b.stats, triangles: b.stats.triangles, vertices: b.stats.vertices,

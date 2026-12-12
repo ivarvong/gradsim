@@ -240,6 +240,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const gAlbedo = tex(gpu, "g albedo", GB[0], rw, rh, "rs"), gNormal = tex(gpu, "g normal", GB[1], rw, rh, "rs"), gMat = tex(gpu, "g mat", GB[2], rw, rh, "rs"), gMotion = tex(gpu, "g motion", GB[3], rw, rh, "rs");
     const depth = tex(gpu, "depth", "depth32float", rw, rh, "rs");
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
+    aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
     const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView());
     const post = await createPost(gpu, frameBuffer, { ow, oh });
@@ -342,6 +343,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     terrain.update(cam.eye, sun);
     const dyn = [];
     if (fs) {
+      if (fs.night === undefined) fs.night = S.sunEl < -4 ? 1 : S.sunEl < 2 ? (2 - S.sunEl) / 6 : 0;   // for the aircraft's cabin lamps
       aircraft.update(fs, prev?.fs ?? fs, S.time);
       // The aircraft's own lamps, from the model's positions (body frame) through the flight's attitude.
       const B = fs.bodyToW, P = fs.posW, L = model.lights;
