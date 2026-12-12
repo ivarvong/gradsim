@@ -28,8 +28,11 @@
 //! No `wx` directive: `AirModel::Msl` as before, bit for bit. Every sealed flight and fingerprint is unchanged.
 pub mod airdata;
 pub mod column;
+pub mod microburst;
 pub mod moist;
 pub mod scenario;
+pub mod surface;
+pub mod thermals;
 pub mod turbulence;
 
 use crate::env::{Env, Geodetic};
@@ -44,6 +47,8 @@ pub use scenario::{parse_scenario, Weather as WeatherSpec};
 pub struct Weather {
     pub column: Column,
     pub turbulence: Option<turbulence::Field>,
+    pub thermals: Option<thermals::Thermals>,
+    pub microbursts: Vec<microburst::Microburst>,
     /// Latitude and longitude of the origin of the local north-east coordinates (radians), and metres per radian
     /// north and east there.
     origin: [f64; 4],
@@ -53,7 +58,7 @@ pub struct Weather {
 
 impl Weather {
     pub fn new(column: Column) -> Weather {
-        Weather { column, turbulence: None, origin: [0.0, 0.0, 0.0, 0.0], utc: None }
+        Weather { column, turbulence: None, thermals: None, microbursts: Vec::new(), origin: [0.0, 0.0, 0.0, 0.0], utc: None }
     }
 
     /// The same weather with its local coordinates centred at `at` (the flight's anchor).
@@ -67,6 +72,11 @@ impl Weather {
         let n = a / w * num::cos(lat);
         self.origin = [lat, lon, m, n];
         self
+    }
+
+    /// Latitude and longitude of the origin, radians.
+    pub fn origin(&self) -> (f64, f64) {
+        (self.origin[0], self.origin[1])
     }
 
     /// Local north and east (m) of a latitude and longitude (radians, in the scalar).
@@ -84,6 +94,15 @@ impl Weather {
             for i in 0..3 {
                 out[i] += g[i];
             }
+        }
+        if let Some(th) = &self.thermals {
+            out[2] -= th.at(t, north, east, agl);
+        }
+        for m in &self.microbursts {
+            let w = m.at(t, north, east, agl);
+            out[0] += w[0];
+            out[1] += w[1];
+            out[2] -= w[2];
         }
         out
     }

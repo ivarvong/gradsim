@@ -123,8 +123,8 @@ impl Session {
         let vehicle = C172::build().map_err(SessionError::C172Data)?;
         let env = Earth::over(terrain).on_day(scenario.day).with_wind(scenario.wind.clone());
         // The day's real air when the scenario gives it (`wx` directives), centred on the flight's start.
-        let env = match crate::atmos::scenario::weather_of(scenario).and_then(|w| w.build().ok()) {
-            Some(weather) => env.with_weather(weather.anchored(at)),
+        let env = match crate::atmos::scenario::weather_of(scenario).and_then(|w| w.build(at).ok()) {
+            Some(weather) => env.with_weather(weather),
             None => env,
         };
         let anchor = Anchor::on_ground(&env, at, heading);
