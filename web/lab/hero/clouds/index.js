@@ -239,7 +239,7 @@ const SHADOW_FS = DENSITY_WGSL + /* wgsl */`
   // Heights are taken densely low in the shell and sparsely high (h = h0 + H u^2): fair-weather cumulus and decks
   // sit in its lowest few hundred metres, and only towers fill the rest. No jitter: the map is filtered on lookup
   // and must neither boil nor dimple what it shades.
-  let n = 48;
+  let n = 128;
   let H = h1 - h0;
   var sum = 0.0; var lo = 0.0; var hi = 0.0; var wsum = 0.0;
   for (var s = 0; s < n; s++) {
@@ -738,7 +738,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     ultra: { div: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 5, billow: 0.28, soft: 40, ms: 1.0, ambient: 1.3, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.8, on: true,
+  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 5, billow: 0.28, soft: 40, ms: 1.0, ambient: 1.3, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   function setWeather(w) {
