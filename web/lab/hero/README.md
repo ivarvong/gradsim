@@ -118,6 +118,25 @@ from that ground truth. Ultra is the tier that is judged; `?q=high` exists to ho
 never the other way round. Licence rule, absolute: own code or public-domain / permissively open data with
 provenance. No GPL, no CC-BY-SA, no stock assets.
 
+## Team rules: grounded in the literature, and a lab page per module
+
+1. **Implement from the papers.** Each technique starts from its published source (the paper, the course notes, the
+   measured data set), not from memory of how such effects usually look. Cite the source where the code implements
+   it (authors, year, title, the equation or section number next to the line that implements it) and list the
+   sources in the module's notes.
+2. **Say what you approximated.** Wherever the code departs from the reference solution (a fitted lobe instead of
+   the integral, a truncated scattering order, a lower resolution, a temporal reuse), a comment states what the
+   reference would give and how large the difference is, measured where it can be and marked as inferred where not.
+3. **Validate against the path-traced reference.** The lead's reference mode in the photo camera (a progressive path
+   tracer over the same scene data) is the ground truth. A module is done when its real-time frame has been
+   compared with the reference for the same camera and sun, and the remaining differences are named.
+4. **Ship a lab page.** Every module has `web/lab/hero/<dir>/lab.html`: an interactive inspector for its technique,
+   with stage-by-stage views of the pipeline (each intermediate buffer or term on its own), sliders for the
+   parameters that matter, a way to cut the data open where it is volumetric or layered, and a real-time versus
+   reference compare. It is the module's debugging tool and the page the owner judges the work on. It must run on
+   its own (no flight page, no wasm core) and load in a few seconds. `clouds/lab.html` is the first; follow its
+   conventions for layout and URL state once it lands.
+
 ## World interface: nothing may assume the HPN box
 
 The ground is moving to the whole planet on open data with showcase regions (mountains, canyons, islands, a city
