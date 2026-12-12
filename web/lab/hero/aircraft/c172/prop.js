@@ -70,7 +70,7 @@ export function generate(model) {
   for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + 0.26; bolt(prop, [SPIN.plane + 0.058, SPIN.y + 0.036 * Math.cos(a), 0.036 * Math.sin(a)], [1, 0, 0], 0.0085, 0.007, M("steelDark")); }
 
   // ---- The spinner: an ogive shell slotted from its base for each blade, its inside, the bulkhead it screws to.
-  const L = SPIN.tip - SPIN.base, rs = (t) => SPIN.r * Math.pow(Math.max(0, 1 - Math.pow(t, 1.7)), 0.68);
+  const L = SPIN.tip - SPIN.base, rs = (t) => SPIN.r * Math.pow(Math.max(0, 1 - Math.pow(t, 2.2)), 0.55);   // r06: (1 - t^1.7)^0.68 read as a pointed cone; fuller, a rounded tip [E, photographs]
   const shell = (inset) => (t, a) => { const r = Math.max(0, rs(t) - inset); return [SPIN.base + 0.003 + t * (L - 0.003), SPIN.y + r * Math.cos(a), r * Math.sin(a)]; };
   const tp = (SPIN.plane - SPIN.base - 0.003) / (L - 0.003), slotW = 0.112;
   const slot = (fn) => (t, a) => {
