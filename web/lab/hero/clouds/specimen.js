@@ -78,7 +78,8 @@ export const SLOTS_OF = { humilis: [0, 1], mediocris: [2, 3], congestus: [4, 5],
 export function growSkeleton(kind, seed) {
   const K = KINDS[kind], rnd = rng(seed * 7919 + 13), R = (a, b) => a + (b - a) * rnd();
   const spheres = [], lean = [R(-0.06, 0.06), R(-0.06, 0.06)], LIM = 0.74;
-  const scale = Math.min(1, 0.45 + 0.35 * K.H);   // low clouds: smaller plumes (a humilis is a heap of small mounds)
+  const scale = Math.min(1, 0.45 + 0.35 * K.H);
+  const CEIL = K.H * 1.3 + 0.2 - 0.12;   // the volume's top, less room for the march's billows: nothing may be cut flat by it   // low clouds: smaller plumes (a humilis is a heap of small mounds)
   for (let i = 0; i < K.plumes; i++) {
     const main = i === 0, shoulder = i > 0 && i < 3;
     const d = main ? R(0, 0.12) : shoulder ? R(0.2, 0.36) : R(0.3, 0.52);
@@ -86,7 +87,7 @@ export function growSkeleton(kind, seed) {
     const top = K.H * (main ? R(0.9, 0.97) : shoulder ? R(0.55, 0.85) : R(0.25, 0.55));
     const r0 = R(...K.r0) * scale * (main ? 1.12 : shoulder ? 1.0 : 0.85);
     let x = d * Math.cos(a), z = d * Math.sin(a), y = r0 * 0.6;
-    const yHead = Math.max(top - r0 * 1.2, y);
+    const yHead = Math.max(Math.min(top - r0 * 1.2, CEIL - r0 * 1.2 - 0.25), y);
     while (spheres.length < MAX_SPHERES * 0.12) {
       const f = Math.min(1, y / Math.max(top, 1e-3));
       const head = y >= yHead;
@@ -117,6 +118,7 @@ export function growSkeleton(kind, seed) {
         const rc = pr * R(ka, kb) * (dy < 0 ? 0.8 : 1);
         const c = [px + dx * pr * 0.78, py + dy * pr * 0.78, pz + dz * pr * 0.78];
         if (c[1] - rc * 0.3 < 0.03) continue;                                // not under the base
+        if (c[1] + rc > CEIL) continue;                                       // nor through the volume's top
         const ch = Math.hypot(c[0], c[2]);
         if (ch + rc > 0.97) continue;                                         // inside the specimen's box
         if (dist([c[0] + dx * rc, c[1] + dy * rc, c[2] + dz * rc], spheres.length) < rc * 0.2) continue;   // buried: its crown must stand out

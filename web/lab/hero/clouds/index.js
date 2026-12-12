@@ -195,9 +195,9 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     if (spacing < 11.0) {
       let d2 = textureSampleLevel(detailT, linR, pd * 4.3 + 0.37, 0.0);
       D = puff(D, d2.g, 23.3, reach, body * octave(23.3, thick, spacing));
-      D = billow(D, d2.g, 23.3, 0.35, (1.0 - body) * octave(23.3, thick, spacing));
+      D = billow(D, d2.g, 23.3, 0.2, (1.0 - body) * octave(23.3, thick, spacing));
       D = puff(D, d2.b, 11.6, reach, body * octave(11.6, thick, spacing));
-      D = billow(D, d2.b, 11.6, 0.35, (1.0 - body) * octave(11.6, thick, spacing));
+      D = billow(D, d2.b, 11.6, 0.2, (1.0 - body) * octave(11.6, thick, spacing));
     }
   }
   // The base: flat (the condensation level), gently undulating; puffs do not hang under it.
@@ -206,7 +206,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   // Liquid water grows with height above the base (adiabatic): bases are thin, cores dense. The edge is crisp on
   // the growing crown and soft low on the flanks and under the base, where the cloud is evaporating.
   let up = (h - baseH) / max(thick, 1.0);
-  let ramp = max(CU.misc.z + CU.shape.w * (1.0 - smoothstep(0.08, 0.5, up)) * (0.4 + 1.2 * nb.b), spacing * 0.5);
+  let ramp = max(CU.misc.z + CU.shape.w * (1.0 - smoothstep(0.02, 0.2, up)) * (0.4 + 1.2 * nb.b), spacing * 0.5);
   return sat(-D / ramp) * mix(0.4, 1.0, smoothstep(0.0, 450.0, h - baseH)) * dens;
 }
 `;
@@ -767,7 +767,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     ultra: { div: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 5, billow: 0.28, soft: 40, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 5, billow: 0.28, soft: 30, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   function setWeather(w) {

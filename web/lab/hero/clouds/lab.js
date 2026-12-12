@@ -85,8 +85,8 @@ fn surface(Dr: f32, p: vec3f, spacing: f32) -> f32 {
   D = billow(D, dn.b, 50.0, 0.35, gate(50.0, lim, spacing));
   if (spacing < 11.0) {
     let d2 = textureSampleLevel(detailT, linR, pd * 4.3 + 0.37, 0.0);
-    D = billow(D, d2.g, 23.3, 0.35, gate(23.3, lim, spacing));
-    D = billow(D, d2.b, 11.6, 0.35, gate(11.6, lim, spacing));
+    D = billow(D, d2.g, 23.3, 0.2, gate(23.3, lim, spacing));
+    D = billow(D, d2.b, 11.6, 0.2, gate(11.6, lim, spacing));
   }
   return max(D, (0.03 - p.y) * R);
 }
@@ -97,7 +97,7 @@ fn dens(p: vec3f, spacing: f32) -> vec2f {
   let D = surface(v.x, p, spacing);
   if (D >= 0.0) { return vec2f(0.0, D); }
   let up = p.y / U.p2.y;
-  let ramp = max(5.0 + 40.0 * (1.0 - smoothstep(0.08, 0.5, up)), spacing * 0.5);
+  let ramp = max(5.0 + 30.0 * (1.0 - smoothstep(0.02, 0.2, up)), spacing * 0.5);
   return vec2f(sat(-D / ramp) * mix(0.4, 1.0, smoothstep(0.0, 450.0, p.y * U.p2.x)), D);
 }
 fn hgP(c: f32, g: f32) -> f32 { return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
