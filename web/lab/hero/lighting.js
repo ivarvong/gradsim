@@ -152,6 +152,30 @@ fn sunShadow(rel: vec3f, xz: vec2f, dist: f32, N: vec3f, nl: f32, px: vec2f) -> 
   return min(s, mix(1.0, far, sat(dist / 1500.0)));
 }
 
+/** Veiling glare of the sun in the lens (CIE disability-glare form, L = 10 E / theta^2, scaled down for a clean lens):
+ *  bloom cannot carry it because the disc is far above the HDR target's useful range. Occluded by scene depth. */
+fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
+  let c = dot(dir, sun);
+  if (c < 0.3) { return vec3f(0.0); }
+  let sc = F.viewProj * vec4f(sun, 0.0);
+  var vis = 1.0;
+  if (sc.w > 0.0) {
+    let suv = vec2f(sc.x / sc.w * 0.5 + 0.5, 0.5 - sc.y / sc.w * 0.5);
+    let edge = min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y));
+    if (edge > 0.0) {
+      var open = 0.0;
+      for (var k = 0; k < 12; k++) {
+        let a = f32(k) * 2.399963; let r = sqrt((f32(k) + 0.5) / 12.0) * 10.0;
+        let q = clamp(vec2i(suv * F.res.xy + vec2f(cos(a), sin(a)) * r), vec2i(0), vec2i(F.res.xy) - 1);
+        open += select(0.0, 1.0, textureLoad(depthT, q, 0) <= 0.0);
+      }
+      vis = mix(1.0, open / 12.0, smoothstep(0.0, 0.03, edge));
+    }
+  }
+  let th = acos(min(c, 1.0)) * 57.29578;
+  return Ecam * (10.0 * 0.22 / (th * th + 0.35)) * (1.0 - smoothstep(20.0, 55.0, th)) * vis;
+}
+
 struct Out { @location(0) color: vec4f }
 @fragment fn fs(i: FsOut) -> Out {
   var o: Out;
@@ -180,6 +204,7 @@ struct Out { @location(0) color: vec4f }
         L += E0 * transLut(transT, lin, altKm, dir.y) * limb / omega * smoothstep(cr, cr + (1.0 - cr) * 0.06, cs);
       }
     }
+    L += sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y));
     o.color = vec4f(min(L * ex, vec3f(400.0)), 1.0);
     return o;
   }
@@ -249,13 +274,63 @@ struct Out { @location(0) color: vec4f }
     Lo = Lo * (1.0 - Fc * param) + (coatSun + coatEnv) * param;
   } else if (matId == ${MAT.emissive}) {
     Lo += albedo * param * 4000.0;
+  } else if (matId == ${MAT.water}) {
+    // Water: wind waves as an analytic normal (resolved near, folded into roughness far), Fresnel reflection of the
+    // sky-view LUT, a short screen-space march for what stands on the shore, the sun's glitter, a tinted body.
+    let tm = F.misc.x;
+    // Each wave train fades out as its wavelength nears the pixel's footprint on the water (stretched at grazing
+    // angles); what fades from the normal goes into the lobe's width, so far water glitters broadly, not in moire.
+    let foot = dist * F.proj.y * 2.0 / F.res.y / max(nv, 0.04);
+    let k0 = 1.0 - smoothstep(0.08, 0.30, foot * 0.55 / 6.283); let k1 = 1.0 - smoothstep(0.08, 0.30, foot * 1.30 / 6.283);
+    let k2 = 1.0 - smoothstep(0.08, 0.30, foot * 2.90 / 6.283); let k3 = 1.0 - smoothstep(0.08, 0.30, foot * 6.10 / 6.283);
+    var g = vec2f(0.0);
+    g += vec2f(0.80, 0.60) * cos(dot(xz, vec2f(0.80, 0.60)) * 0.55 + tm * 1.3) * 0.030 * k0;
+    g += vec2f(-0.35, 0.94) * cos(dot(xz, vec2f(-0.35, 0.94)) * 1.30 + tm * 2.1) * 0.035 * k1;
+    g += vec2f(0.95, -0.30) * cos(dot(xz, vec2f(0.95, -0.30)) * 2.90 + tm * 3.2) * 0.040 * k2;
+    g += vec2f(0.20, 0.98) * cos(dot(xz, vec2f(0.20, 0.98)) * 6.10 + tm * 4.6) * 0.040 * k3;
+    g += (vec2f(vnoise(xz * 0.9 + tm * 0.4), vnoise(xz * 0.9 + 17.0 - tm * 0.3)) - 0.5) * 0.06 * k1;
+    let Nw = normalize(vec3f(-g.x, 1.0, -g.y));
+    let lost = 0.030 * 0.030 * (1.0 - k0 * k0) + 0.035 * 0.035 * (1.0 - k1 * k1) * 1.7 + 0.040 * 0.040 * (2.0 - k2 * k2 - k3 * k3);
+    let aw = sqrt(0.035 * 0.035 + lost * 0.5 * 4.0);   // roughness from the slope variance no longer resolved
+    let nvw = max(dot(Nw, V), 1e-3);
+    let Fw = 0.02 + 0.98 * pow(1.0 - nvw, 5.0);
+    var Rw = reflect(-V, Nw); Rw.y = abs(Rw.y) + 0.002; Rw = normalize(Rw);
+    var refl = skyLut(skyT, linWrap, Rw, hKm) * E0;
+    // What stands on the far shore, found in the depth buffer along the mirrored ray and shaded roughly.
+    var t = 3.0 * (0.75 + 0.5 * ign(i.pos.xy, F.misc.y));
+    for (var k = 0; k < 14; k++) {
+      let q = rel + Rw * t;
+      let c4 = F.viewProj * vec4f(q, 1.0);
+      if (c4.w <= 0.0) { break; }
+      let quv = vec2f(c4.x / c4.w * 0.5 + 0.5, 0.5 - c4.y / c4.w * 0.5);
+      if (quv.x < 0.0 || quv.x > 1.0 || quv.y < 0.0 || quv.y > 1.0) { break; }
+      let qp = vec2i(quv * F.res.xy);
+      let dq = textureLoad(depthT, qp, 0);
+      let zq = c4.z / c4.w;
+      if (dq > zq && F.misc.z / dq > F.misc.z / zq - max(t * 0.6, 6.0)) {
+        let ha = textureLoad(albedoT, qp, 0).rgb;
+        let hid = i32(textureLoad(normalT, qp, 0).w + 0.5);
+        if (hid != ${MAT.water}) { refl = ha / PI * (Esky * 0.8 + Esun * 0.30) * mix(1.0, 0.6, sat(t / 300.0)); }
+        break;
+      }
+      t *= 1.55;
+    }
+    let Hw = normalize(V + sun);
+    let nlw = sat(dot(Nw, sun));
+    let glit = dGGX(sat(dot(Nw, Hw)), aw * aw) * vSmith(nvw, nlw, aw * aw) * fSchlick(vec3f(0.02), sat(dot(V, Hw))) * Esun * shadow * nlw;
+    let body = albedo / PI * (Esun * shadow * max(sun.y, 0.0) + Esky) * mix(1.0, 2.2, param);
+    Lo = body * (1.0 - Fw) + refl * Fw * mix(1.0, 0.75, param) + glit;
   }
   let ap = apLut(apT, lin, uv, dist);
   // Beyond the froxels' useful range the ground dissolves into the sky-view LUT's own radiance along the ray
   // (the two integrals agree in the limit; the froxel one is coarse there), so there is no hard horizon line.
-  let far = smoothstep(7000.0, 42000.0, dist);
+  // Far in-scatter from the sky-view LUT itself: along a long, near-horizontal path the light scattered in before
+  // distance d is the whole ray's radiance times (1 - T(d)). The froxels hold T well but their in-scatter is coarse
+  // past ~10 km, so the two are cross-faded; ground and sky then meet at the horizon by construction, not by a blend.
+  let far = smoothstep(6000.0, 20000.0, dist);
   let skyL = skyLut(skyT, linWrap, normalize(vec3f(dir.x, max(dir.y, 0.004), dir.z)), altKm) * E0;
-  let c = mix(Lo * ap.a + ap.rgb * E0, skyL, far) * ex;
+  let inscat = mix(ap.rgb * E0, skyL * (1.0 - ap.a), far);
+  let c = (Lo * ap.a + inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
   o.color = vec4f(min(c, vec3f(400.0)), 1.0);
   return o;
 }`;

@@ -193,6 +193,9 @@ fn paintAt(t: texture_2d<f32>, k: i32, xz: vec2f, gx: vec2f, gy: vec2f) -> f32 {
   var water = textureSampleLevel(waterT, linC, wuv, 0.0).r * wR + (1.0 - wR) * smoothstep(0.35, 0.65, far.a);
   water = smoothstep(0.35, 0.65, water);
 
+  // The photo's own (midday) shadows are baked into its albedo and fight a low sun: lift its darkest values toward
+  // the local mid-tone so the real-time shadows are the ones that read. A compensation, not a de-shadowing.
+  { let l0 = luma(albedo); albedo *= 1.0 + 1.1 * (1.0 - smoothstep(0.012, 0.07, l0)); }
   var rough = 0.92;
   var matId = ${MAT.default}.0;
   var param = 0.0;
@@ -230,9 +233,11 @@ fn paintAt(t: texture_2d<f32>, k: i32, xz: vec2f, gx: vec2f, gy: vec2f) -> f32 {
     let n0 = fbm(p); let nx = fbm(p + vec2f(e, 0.0)); let nz = fbm(p + vec2f(0.0, e));
     let wb = vec2f(nx - n0, nz - n0) / e * 0.05 * wfade;
     slope = mix(slope, wb, water); bump = mix(bump, vec2f(0.0), water);
-    albedo = mix(albedo, vec3f(0.012, 0.022, 0.026), water);
+    // param carries the shore: 1 at the water's edge, 0 a mask texel or two out (shallows are tinted in lighting).
+    let shore = sat((1.0 - water) * 2.2);
+    albedo = mix(albedo, mix(vec3f(0.010, 0.020, 0.024), vec3f(0.060, 0.070, 0.045), shore), water);
     rough = mix(rough, 0.10 + 0.12 * (1.0 - wfade), water);
-    if (water > 0.5) { matId = ${MAT.water}.0; param = 0.0; }
+    if (water > 0.5) { matId = ${MAT.water}.0; param = shore; }
   }
   let N = normalize(vec3f(-(slope.x + bump.x), 1.0, -(slope.y + bump.y)));
   var o: GOut;
