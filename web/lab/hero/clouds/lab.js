@@ -34,6 +34,7 @@ struct Lab {
 @group(0) @binding(2) var detailT: texture_3d<f32>;
 @group(0) @binding(3) var linC: sampler;
 @group(0) @binding(4) var linR: sampler;
+@group(0) @binding(7) var baseT: texture_3d<f32>;
 const PI: f32 = 3.14159265;
 const TILT = mat3x3f(vec3f(0.6667, 0.6667, 0.3333), vec3f(-0.6667, 0.3333, 0.6667), vec3f(0.3333, -0.6667, 0.6667));
 fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
@@ -71,9 +72,12 @@ fn gate(s: f32, lim: f32, spacing: f32) -> f32 { return (1.0 - smoothstep(0.8, 1
 fn surface(Dr: f32, p: vec3f, spacing: f32) -> f32 {
   let R = U.p2.x;
   var D = Dr * R;
-  if (U.p0.x < 3.5 || D > 260.0) { return D; }
-  let reach = U.p0.z; let lim = 0.11 * R;
-  let pd = TILT * (p * R) / 400.0;
+  if (U.p0.x < 3.5 || D > 700.0) { return D; }
+  let reach = U.p0.z; let lim = 0.22 * R;
+  let nb = textureSampleLevel(baseT, linR, TILT * (p * R) / 6000.0, 0.0);
+  D = puff(D, nb.g, 750.0, reach, gate(750.0, lim, spacing));
+  D = puff(D, nb.a, 375.0, reach, gate(375.0, lim, spacing));
+  let pd = TILT * (p * R) / 400.0 + (vec3f(nb.b, nb.g, nb.a) - vec3f(0.5, 0.42, 0.42)) * 0.18;
   let dn = textureSampleLevel(detailT, linR, pd, 0.0);
   D = puff(D, dn.r, 200.0, reach, gate(200.0, lim, spacing));
   D = puff(D, dn.g, 100.0, reach, gate(100.0, lim, spacing));
@@ -165,7 +169,7 @@ fn turn(d: vec3f, c: f32, phi: f32) -> vec3f {
   var L = vec3f(0.0); var thr = vec3f(1.0); var scattered = false; var alive = h.y > h.x;
   if (alive) { pos += d * (h.x + 1e-4); }
   let sig = U.sun.w; let gH = 0.99045; let gD = 0.5669; let wD = 0.4874;
-  let margin = U.p0.z * 230.0 / U.p2.x + 0.02;
+  let margin = U.p0.z * 800.0 / U.p2.x + 0.02;
   let E = sunE();
   for (var k = 0; k < i32(U.up.w) && alive; k++) {
     if (!inBox(pos)) { break; }
@@ -324,13 +328,13 @@ async function boot() {
   const ubuf = device.createBuffer({ size: UF.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const shared = (vis) => [
     { binding: 0, visibility: vis, buffer: {} }, { binding: 1, visibility: vis, texture: { viewDimension: "3d" } }, { binding: 2, visibility: vis, texture: { viewDimension: "3d" } },
-    { binding: 3, visibility: vis, sampler: {} }, { binding: 4, visibility: vis, sampler: {} }];
+    { binding: 3, visibility: vis, sampler: {} }, { binding: 4, visibility: vis, sampler: {} }, { binding: 7, visibility: vis, texture: { viewDimension: "3d" } }];
   const lCompute = device.createBindGroupLayout({ entries: [...shared(SS.COMPUTE), { binding: 5, visibility: SS.COMPUTE, storageTexture: { format: "rgba16float", viewDimension: "3d" } }] });
   const lDraw = device.createBindGroupLayout({ entries: [...shared(SS.FRAGMENT), { binding: 5, visibility: SS.FRAGMENT, texture: { viewDimension: "3d" } }, { binding: 6, visibility: SS.FRAGMENT, texture: {} }] });
   const pShadow = device.createComputePipeline({ label: "lab shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [lCompute] }), compute: { module: await shader(gpu, "lab shadow", SHADOW_CS), entryPoint: "cs" } });
   const draw = async (label, code, format) => { const module = await shader(gpu, label, FULLSCREEN_VS + code); return device.createRenderPipeline({ label, layout: device.createPipelineLayout({ bindGroupLayouts: [lDraw] }), vertex: { module, entryPoint: "vsFull" }, fragment: { module, entryPoint: "fs", targets: [{ format }] } }); };
   const pPT = await draw("lab path tracer", PT_FS, "rgba16float"), pView = await draw("lab view", VIEW_FS, gpu.format);
-  const base = [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: spec.view }, { binding: 2, resource: noise.detail.createView() }, { binding: 3, resource: linC }, { binding: 4, resource: linR }];
+  const base = [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: spec.view }, { binding: 2, resource: noise.detail.createView() }, { binding: 3, resource: linC }, { binding: 4, resource: linR }, { binding: 7, resource: noise.base.createView() }];
   const gShadow = device.createBindGroup({ layout: lCompute, entries: [...base, { binding: 5, resource: shadowT.createView() }] });
   let acc = [], gPT = [], gView = [], ptW = 0, ptH = 0;
   function targets() {

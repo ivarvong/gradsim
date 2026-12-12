@@ -165,10 +165,10 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     let nl = textureSampleLevel(baseT, linR, pn * 0.37 + vec3f(0.31, 0.57, 0.13), max(ls - 8.0, 0.0));
     D = puff(D, nl.r, 4050.0, reach * 0.6, tower * body * octave(4050.0, thick, spacing));
   }
-  // (A modelled cloud carries its own lumps down to an eighth of its radius: the world's octaves begin below that.)
-  let lim = 0.11 * Rm;
+  // (A modelled cloud carries its own lumps down to a quarter of its radius: the world's octaves begin below that.)
+  let lim = 0.22 * Rm;
   D = puff(D, nb.r, 1500.0, reach * 0.8, body * octave(1500.0, thick, spacing));
-  D = puff(D, nb.g, 750.0, reach, body * octave(750.0, thick, spacing));
+  D = puff(D, nb.g, 750.0, reach, mix(under(750.0, lim), 1.0, body) * octave(750.0, thick, spacing));
   D = puff(D, nb.a, 375.0, reach, mix(under(375.0, lim), 1.0, body) * octave(375.0, thick, spacing));
   if (fine) {
     // 200, 100 and 50 m from the detail volume, which drifts up through the cloud slowly (edges evolve without the

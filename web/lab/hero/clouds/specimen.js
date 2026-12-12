@@ -1,6 +1,6 @@
 // Modelled clouds. Each cumulus is grown, not extruded: a convective-plume model stacks rising bubbles into a
 // skeleton of spheres (specimen skeletons, below); the GPU turns the skeleton into a signed distance field, adds
-// three octaves of cauliflower to it, and stores it as a voxel volume with a baked sky-visibility term beside it.
+// two octaves of cauliflower to it, and stores it as a voxel volume with a baked sky-visibility term beside it.
 // The march instances these volumes across the sky (weather.js places them) and adds the octaves the voxels are
 // too coarse for. This is the direction of Schneider's voxel clouds ("Nubis, Evolved", SIGGRAPH Advances 2022;
 // "Nubis Cubed", 2023): model the cloud as a distance field, erode and billow at the boundary. Written from the
@@ -16,7 +16,7 @@
 import { shader } from "../gpu.js";
 
 export const VOX = 96;
-export const MAX_SPHERES = 96;
+export const MAX_SPHERES = 160;
 
 /** Shared with the march and the lab: smooth unions and one octave of cauliflower on a distance field. */
 export const PUFF_WGSL = /* wgsl */`
@@ -39,10 +39,10 @@ function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>>
 
 /** The kinds of cumulus, by vertical development. H: height in column radii; roots: thermals feeding the base. */
 export const KINDS = {
-  humilis:   { H: 0.55, roots: 5, r0: [0.2, 0.3], branch: 0.0 },
-  mediocris: { H: 1.0, roots: 6, r0: [0.2, 0.32], branch: 0.1 },
-  congestus: { H: 1.9, roots: 7, r0: [0.2, 0.34], branch: 0.22 },
-  tower:     { H: 2.9, roots: 8, r0: [0.22, 0.36], branch: 0.3 },
+  humilis:   { H: 0.55, roots: 7, r0: [0.18, 0.28], branch: 0.0 },
+  mediocris: { H: 1.0, roots: 8, r0: [0.17, 0.3], branch: 0.12 },
+  congestus: { H: 1.9, roots: 11, r0: [0.16, 0.3], branch: 0.25 },
+  tower:     { H: 2.9, roots: 13, r0: [0.16, 0.32], branch: 0.3 },
 };
 /** The atlas: which kind each slot holds (weather.js picks slots by population). */
 export const SPECIMENS = ["humilis", "humilis", "mediocris", "mediocris", "congestus", "congestus", "tower", "tower"];
@@ -57,8 +57,9 @@ export function growSkeleton(kind, seed) {
   const spheres = [], lean = [R(-0.07, 0.07), R(-0.07, 0.07)], LIM = 0.72;
   const queue = [];
   for (let i = 0; i < K.roots; i++) {
-    const d = i === 0 ? 0.05 : 0.5 * Math.sqrt(rnd()), a = rnd() * 6.2832;
-    const hmax = K.H * (i === 0 ? 0.93 : (1 - 0.72 * (d / 0.5) ** 1.4) * R(0.55, 1.0));
+    // The tallest thermal stands off-centre (a cloud is not a cone); the rest ring it, lower the further out.
+    const d = i === 0 ? 0.12 : 0.52 * Math.sqrt((i - 0.5 + rnd() * 0.8) / K.roots), a = i === 0 ? rnd() * 6.2832 : i * 2.39996 + R(-0.5, 0.5);
+    const hmax = K.H * (i === 0 ? 0.93 : (1 - 0.66 * (d / 0.52) ** 1.2) * R(0.5, 1.0));
     queue.push({ x: d * Math.cos(a), z: d * Math.sin(a), y: 0.05, r0: R(...K.r0) * (i === 0 ? 1.1 : 1), hmax: Math.max(hmax, 0.3), gen: 0 });
   }
   while (queue.length && spheres.length < MAX_SPHERES) {
@@ -68,7 +69,7 @@ export function growSkeleton(kind, seed) {
     while (y < t.hmax && spheres.length < MAX_SPHERES) {
       const f = (y - y0) / Math.max(t.hmax - y0, 1e-3);
       // Entrainment widens the rising bubble; near its top it has mixed with dry air and shrinks to a dome.
-      r = t.r0 * (1 + 0.3 * Math.sin(f * Math.PI)) * (f > 0.72 ? 1 - 0.5 * (f - 0.72) / 0.28 : 1) * R(0.86, 1.14);
+      r = t.r0 * (1 + 0.3 * Math.sin(f * Math.PI)) * (f > 0.72 ? 1 - 0.5 * (f - 0.72) / 0.28 : 1) * R(0.72, 1.25);
       const dist = Math.hypot(x, z);
       if (dist + r > LIM) { const k = Math.max(0, LIM - r) / Math.max(dist, 1e-6); x *= k; z *= k; }
       spheres.push([x, Math.max(y, r * 0.55), z, r]);
@@ -76,7 +77,7 @@ export function growSkeleton(kind, seed) {
         const a = rnd() * 6.2832;
         queue.push({ x: x + Math.cos(a) * r * 0.9, z: z + Math.sin(a) * r * 0.9, y: y + r * 0.2, r0: r * R(0.5, 0.75), hmax: Math.min(K.H * 0.95, y + R(0.18, 0.45) * K.H), gen: t.gen + 1 });
       }
-      const step = 0.55 * r;
+      const step = 0.8 * r;
       y += step; x += R(-1, 1) * 0.2 * r + lean[0] * step * 3; z += R(-1, 1) * 0.2 * r + lean[1] * step * 3;
     }
   }
@@ -98,13 +99,12 @@ struct Spec { n: vec4f, s: array<vec4f, ${MAX_SPHERES}> }   // n: sphere count, 
   var D = 1e3;
   let n = i32(S.n.x);
   for (var i = 0; i < n; i++) { let b = S.s[i]; D = smin(D, length(p - b.xyz) - b.w, 0.1); }
-  // Three octaves of cauliflower the voxels can hold (cells of 0.5, 0.25 and 0.125 column radii); the march adds
-  // the finer ones in metres.
+  // Two octaves of cauliflower the voxels hold well (cells of 0.5 and 0.25 column radii: billows that stand out
+  // of the body as near hemispheres); the march adds the finer ones in metres, at the picture's resolution.
   let nb = textureSampleLevel(noiseT, linR, p * 0.5 + vec3f(0.137, 0.291, 0.713) * (S.n.z + 1.0), 0.0);
   let big = smoothstep(1.2, 2.2, S.n.y);
-  D = puff(D, nb.r, 0.5, S.n.w * 0.8, big);
-  D = puff(D, nb.g, 0.25, S.n.w, 1.0);
-  D = puff(D, nb.a, 0.125, S.n.w, 1.0);
+  D = puff(D, nb.r, 0.5, S.n.w * 1.5, big);
+  D = puff(D, nb.g, 0.25, S.n.w * 1.4, 1.0);
   // The condensation level: a flat base.
   D = smax(D, 0.03 - p.y, 0.06);
   textureStore(outT, vec3u(id.xy, id.z + u32(S.n.z) * ${VOX}u), vec4f(D, 1.0, 1.0, 1.0));
@@ -178,5 +178,6 @@ export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kind
     cp.dispatchWorkgroups(g, g, g); cp.end();
   });
   device.queue.submit([enc.finish()]);
+  device.queue.onSubmittedWorkDone().then(() => raw.destroy());
   return { atlas, view: atlas.createView(), count: n, specimens };
 }
