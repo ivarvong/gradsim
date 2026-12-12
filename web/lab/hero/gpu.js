@@ -13,6 +13,9 @@ export async function initGPU(canvas = null) {
       maxTextureDimension2D: Math.min(8192, adapter.limits.maxTextureDimension2D),
       maxBufferSize: Math.min(1 << 30, adapter.limits.maxBufferSize),
       maxSampledTexturesPerShaderStage: 16,
+      // world/ground-tiles.js pages its photo tiles into a texture array of more than the default 256 layers. Devices
+      // that offer only 256 (some phones) must get a smaller page table from that module: read gpu.device.limits.
+      maxTextureArrayLayers: Math.min(2048, adapter.limits.maxTextureArrayLayers),
     },
   });
   const errors = [];
