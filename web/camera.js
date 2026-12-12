@@ -82,15 +82,25 @@ export function viewCamera(body, view, out) {
     let h = [body.fwd[0], body.fwd[1], 0];
     if (Math.hypot(h[0], h[1]) < 1e-3) h = [-body.down[0], -body.down[1], 0];
     h = unit(h);
+    // A camera in trail (feel.js stepChase, `view.chase`): it stands behind where the heading was a moment ago, banks
+    // part of the way with the aircraft, and is left a little behind and below by an acceleration and a climb.
+    const trail = view?.chase ?? null;
+    if (trail) h = [Math.cos(trail.heading), Math.sin(trail.heading), 0];
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const dir = [h[0] * c - h[1] * s, h[0] * s + h[1] * c, 0];        // turned clockwise seen from above (NED)
-    const d = view?.distance ?? 16, up = view?.height ?? 3.5;
+    const d = (view?.distance ?? 16) + (trail?.back ?? 0), up = (view?.height ?? 3.5) + (trail?.up ?? 0);
     const eye = [cg[0] - dir[0] * d, cg[1] - dir[1] * d, cg[2] - up];
     const target = [cg[0], cg[1], cg[2] - (view?.target ?? 0.6)];
     const fwd = unit([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
     // North-east-down is right-handed: right = down x forward (forward north gives east), down = forward x right.
-    const r = unit(cross([0, 0, 1], fwd));
-    const down = cross(fwd, r);
+    let r = unit(cross([0, 0, 1], fwd));
+    let down = cross(fwd, r);
+    if (trail?.bank) {
+      // Rolled about its own axis, right wing down positive, as the aircraft's bank is.
+      const cb = Math.cos(trail.bank), sb = Math.sin(trail.bank);
+      const r2 = [0, 1, 2].map((i) => r[i] * cb + down[i] * sb), d2 = [0, 1, 2].map((i) => down[i] * cb - r[i] * sb);
+      r = r2; down = d2;
+    }
     out.eye.set(eye); out.fwd.set(fwd); out.right.set(r); out.down.set(down);
     return out;
   }

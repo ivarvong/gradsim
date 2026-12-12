@@ -28,7 +28,7 @@ export const KEYS = Object.freeze([
     codes: { BracketLeft: [["trim", -1]], BracketRight: [["trim", 1]] } },
   { group: "Fly", keys: "G  Y", does: "Flaps down and up a notch (0, 10, 20, 30 degrees)", act: "flaps", codes: { KeyG: 1, KeyY: -1 }, only: "c172" },
   { group: "Fly", keys: "Shift+\\", does: "Attitude hold on or off. On: the arrows set the pitch and the bank, and they stay when you let go (near level the wings level themselves). Off: the yoke centres when you let go", act: "keyHold", shift: true, codes: { Backslash: null }, only: "c172" },
-  { group: "Fly", keys: "\\", does: "Auto-rudder on or off: it holds the centreline on the ground and the ball in the air", act: "assist", codes: { Backslash: null } },
+  { group: "Fly", keys: "\\", does: "Auto-rudder on or off: it holds the centreline on the ground and the ball in the air", act: "assist", shift: false, codes: { Backslash: null } },
   { group: "Fly", keys: "Backspace", does: "Mouse yoke on or off: the mouse moves the yoke, a click centres it, Escape lets the mouse go", act: "mouseYoke", codes: { Backspace: null } },
   { group: "Fly", keys: "Q", does: "Autopilot on or off (holds heading and pitch; the yoke moves its targets)", act: "autopilot", codes: { KeyQ: null } },
 

@@ -31,6 +31,7 @@ import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.j
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
   dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls } from "./fly.js";
 import { facesClear } from "./aircraft/c172-cabin.js";
+import { createHead, stepHead, headTouchdown, headCrash, applyHead, createChase, stepChase, gradeLanding } from "./feel.js";
 
 // Where to start: an airport and runway end from the baked FAA data, parked on it or on final to it.
 const START = { airport: "HPN", runway: "16" };
@@ -88,6 +89,77 @@ function sawInput(kind) {
 addEventListener("pointerdown", (e) => sawInput(e.pointerType === "touch" || e.pointerType === "pen" ? "touch" : "mouse"), true);
 // Settings kept on this device and never in a link (fly.js SETTING_KEYS, gamepad.js STORAGE_KEY). A browser may refuse storage.
 const store = (() => { try { return window.localStorage; } catch { return null; } })();
+// ---- What the pilot feels (feel.js, sound.js): the head's motion, the chase camera's, the sound's events and the
+// landing's verdict. All of it reads the flight and none of it is read by it. The settings are kept on this device:
+// the volume (0..1), mute, and the camera's motion (1 full, 0.5 reduced, 0 off; reduced when the system asks for less).
+const readNumber = (key, fallback) => { try { const v = store?.getItem?.(key); const n = v === null || v === undefined ? NaN : Number(v); return Number.isFinite(n) ? n : fallback; } catch { return fallback; } };
+const keep = (key, value) => { try { store?.setItem?.(key, String(value)); } catch { /* a browser may refuse storage */ } };
+const feel = { head: createHead(), chase: createChase(), motion: readNumber(SETTING_KEYS.motion, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0.5 : 1),
+  wall: 0, tick: -1, air: 0, wasGround: null, status: 0, vs: 0, lastTouch: -1e9, bounces: 0, crashAt: 0, cardUntil: 0, card: null, paved: true };
+sound.volume(readNumber(SETTING_KEYS.volume, 0.7)); sound.mute(loadChoice(store, SETTING_KEYS.mute) === true);
+function paintFeel() {
+  $("muteBtn").textContent = sound.mute() ? "Sound off" : "Sound on"; $("muteBtn").classList.toggle("on", !sound.mute());
+  $("volume").value = String(Math.round(sound.volume() * 100));
+  $("motionBtn").textContent = "Camera motion: " + (feel.motion >= 1 ? "full" : feel.motion > 0 ? "reduced" : "off"); $("motionBtn").classList.toggle("on", feel.motion > 0);
+}
+function setMotion(m) { feel.motion = m; keep(SETTING_KEYS.motion, m); paintFeel(); ensureFrame(); }
+/** The result card (index.html #result): a landing's verdict or the end of the flight, large enough to read at a glance. */
+function showCard(card, seconds) {
+  const el = $("result");
+  feel.card = card; feel.cardUntil = seconds ? performance.now() + seconds * 1000 : Infinity;
+  if (!card) { el.classList.remove("open"); return; }
+  const line = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; return d; };
+  el.replaceChildren(line("title", card.title), line("big", card.big), ...card.lines.map((t) => line("line", t)));
+  el.dataset.level = card.level; el.classList.add("open");
+}
+/**
+ * Once per frame drawn, before the view is taken: the events (a touchdown, the end of the flight) as sound, head
+ * motion and the card, and the head's and the chase camera's own motion on the page's clock (still while paused).
+ */
+function feelFrame(s) {
+  const now = performance.now(), dt = paused ? 0 : Math.min(0.1, Math.max(0, (now - feel.wall) / 1000));
+  feel.wall = now;
+  const onGround = s.contacts > 0, hz = core.schema.tick_hz;
+  // A new flight (a reset, a restored state, a replay begun): nothing carries over, and no event is made of the start.
+  if (s.tick < feel.tick || feel.wasGround === null) {
+    Object.assign(feel, { head: createHead(), chase: createChase(), air: 0, wasGround: onGround, status: s.status, bounces: 0, lastTouch: -1e9, crashAt: 0 });
+    sound.reset(); showCard(null); $("impact").classList.remove("on");
+  }
+  const ticks = s.tick - feel.tick; feel.tick = s.tick;
+  if (!onGround) feel.air += ticks / hz;
+  if (onGround && !feel.wasGround && feel.air > 0.4 && s.status === 0) {
+    const ys = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null, td = ys?.touchdown ?? null;
+    const sink = td ? td.sinkFpm * FT / 60 : Math.max(0, -feel.vs), groundKt = (td ? td.groundKt : s.ground_speed / KT);
+    sound.touchdown(sink / FT * 60, groundKt, td?.first === "left" || td?.first === "right" ? td.first : "both");
+    headTouchdown(feel.head, sink);
+    feel.bounces = s.tick - feel.lastTouch < 10 * hz ? feel.bounces + 1 : 0; feel.lastTouch = s.tick;
+    if (td) {
+      const v = gradeLanding(td, landing?.lengthFt ? { lengthFt: landing.lengthFt, widthFt: landing.widthFt } : null, feel.bounces);
+      showCard({ title: v.title, level: v.level, big: `${v.sink}  ·  ${v.speed}`, lines: [v.where, ...v.notes] }, 9);
+    }
+    feel.touchdowns = (feel.touchdowns ?? 0) + 1;
+  }
+  if (onGround !== feel.wasGround) { feel.wasGround = onGround; if (onGround) feel.air = 0; }
+  if (!onGround) feel.vs = s.vertical_speed;
+  // The end of the flight is an event: the impact is heard and felt, and then the report, not a box at once.
+  if (s.status !== 0 && feel.status === 0) {
+    sound.crash(s.ground_speed / KT);
+    if (feel.motion > 0) { headCrash(feel.head); $("impact").classList.add("on"); }
+    if (mode === "live") {
+      $("msg").style.display = "none"; feel.crashAt = now + 1100;
+      feel.crash = { title: core.statusLabel(s.status), level: "poor", big: `${Math.round(s.ground_speed / KT)} kt  ·  ${Math.round(Math.abs(feel.vs) / FT * 60)} ft/min down`,
+        lines: [hands === "touch" ? "Reset in the menu flies again; Replay watches it back" : "R: fly again     P: watch it back"] };
+    }
+  }
+  feel.status = s.status;
+  if (feel.crashAt && now >= feel.crashAt) { feel.crashAt = 0; showCard(feel.crash); }
+  if (feel.card && now > feel.cardUntil) showCard(null);
+  // The surface under the wheels, for the rumble: a runway of the world, or not.
+  if (onGround && s.ground_speed > 0.5 && (feel.frames = (feel.frames ?? 0) + 1) % 8 === 0) feel.paved = groundLine(localRunways(runways, s.lat, s.lon), [0, 0], s.heading) !== null;
+  stepHead(feel.head, { ax: s.specific_force_x, ay: s.specific_force_y, az: s.specific_force_z, pitchRate: s.pitch_rate, rollRate: s.roll_rate, buffet: s.buffet ?? 0, onGround, groundSpeed: s.ground_speed, paved: feel.paved }, dt, feel.motion);
+  if (view.mode === "chase") view.chase = stepChase(feel.chase, { heading: s.heading, roll: s.roll, ax: (s.specific_force_x ?? 0) - 9.80665 * Math.sin(s.pitch), fpa: Math.atan2(s.vertical_speed, Math.max(5, s.ground_speed)) }, dt, feel.motion);
+  else { view.chase = null; feel.chase.heading = null; }
+}
 // Controllers (gamepad.js): every connected device is read each frame through its bindings, which are loaded when a
 // device is plugged in or pulled out and changed on the binding screen in the menu.
 const getPads = () => { try { return navigator.getGamepads?.() ?? []; } catch { return []; } };
@@ -395,6 +467,9 @@ tap("helpBtn", () => openHelp(true));
 tap("helpClose", () => openHelp(false));
 tap("assistBtn", () => toggleAssist());
 tap("holdBtn", () => toggleKeyHold());
+tap("muteBtn", () => { sound.resume(); sound.mute(!sound.mute()); saveChoice(store, SETTING_KEYS.mute, sound.mute()); paintFeel(); });
+tap("motionBtn", () => setMotion(feel.motion >= 1 ? 0.5 : feel.motion > 0 ? 0 : 1));
+$("volume").addEventListener("input", () => { sound.resume(); sound.volume(Number($("volume").value) / 100); keep(SETTING_KEYS.volume, sound.volume()); if (sound.mute() && sound.volume() > 0) { sound.mute(false); saveChoice(store, SETTING_KEYS.mute, false); } paintFeel(); });
 tap("rwyLightsBtn", () => setRunwayLights(!runwayLights, true));
 tap("parkBtn", () => setParking(!parking));
 tap("mouseBtn", () => { openMenu(false); toggleMouseYoke(); });
@@ -585,7 +660,7 @@ function openMenu(open) {
   if (open) {
     if (helpOpen()) openHelp(false);
     bindScreen ??= createBindingScreen($("padScreen"), { getPads, storage: store, onChange: (all) => { padBindings = { ...padBindings, ...all }; } });
-    bindScreen.refresh(); paintControls();
+    bindScreen.refresh(); paintControls(); paintFeel();
     if (!bindTimer) bindTimer = setInterval(() => bindScreen.tick(), 50);
   } else if (bindTimer) { clearInterval(bindTimer); bindTimer = 0; }
 }
@@ -1187,7 +1262,11 @@ function hud(s) {
       if (ap.on && ap.stick) cap(`Tape AP ${ap.micros.toFixed(0)} µs`);
     }
   }
-  sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn);
+  sound.step(s.engine_rpm ?? 0, (s.indicated_airspeed ?? 0) / KT, s.mach ?? 0, (s.afterburner_left > 0.5) || (s.afterburner_right > 0.5), horn, {
+    // How hard the engine works: manifold pressure over the ambient (0.3 at idle to 1 wide open), or the lever.
+    load: s.manifold_pressure > 0 && s.static_pressure > 0 ? (s.manifold_pressure / s.static_pressure - 0.3) / 0.65 : input.throttle,
+    onGround: s.contacts > 0, groundKt: s.ground_speed / KT, paved: feel.paved, betaDeg: (s.beta ?? 0) / DEG, buffet: s.contacts > 0 ? 0 : s.buffet ?? 0,
+    flapDeg: sr71 ? NaN : (s.flap_left + s.flap_right) / 2, paused, ended: s.status !== 0 });
 
   if (hands === "touch") { const r = drawLever(ctx, leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
   // The trim rocker and its scale are a finger's too: with the keys the trim's mark is on the control indicator.
@@ -1251,6 +1330,7 @@ function posed(cam) {
 }
 function paint() {
   const s = core.snapshot(), seen = skyAt(s);
+  feelFrame(s);
   if (sceneOn) {
     // The aircraft as drawn (layers/aircraft.js): its pose is the pilot's eye and the body axes; controls by schema name.
     let body = cameraFromSnapshot(s, toScene, camera);
@@ -1266,7 +1346,10 @@ function paint() {
       throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
       type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds: s.tick / core.schema.tick_hz,
       readings, systems: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
-    renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, F, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
+    const cam = viewCamera(body, view, viewCam);
+    // The pilot's head rides in the airframe (feel.js stepHead): in the seat and at the bare eye, not outside.
+    if (!pose && (view.mode === "cockpit" || view.mode === "eye")) applyHead(cam, body, feel.head.out);
+    renderer.draw(posed(cam), W, H, F, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
   }
   // The instruments: the model's readings, then only what changed is redrawn.
   const t0 = performance.now();
@@ -1423,6 +1506,9 @@ export async function bootFlight(scene, catalog = null) {
     const { airport, end, other } = runwayEnd(world.manifest, START.airport, START.runway);
     startName = end.id;
     landing = { threshold: end.displaced_threshold ?? end, bearing: bearingAndDistance(end.lat, end.lon, other.lat, other.lon).bearing };
+    // The landing distance available and the width, for the landing's verdict (feel.js gradeLanding).
+    { const rw = airport.runways.find((r) => r.ends.includes(end)), thr = landing.threshold; landing.widthFt = rw?.width_ft ?? 0;
+      landing.lengthFt = rw ? bearingAndDistance(thr.lat, thr.lon, other.lat, other.lon).distance / FT : 0; }
     const ground = (lat, lon) => world.tile.ground(lat, lon).height;
     // The published visual glide path; 50 ft and 3 degrees where NASR gives none.
     const tch = (end.threshold_crossing_height_ft ?? 50) * FT, gpa = end.glide_path_angle?.degrees ?? 3;
@@ -1548,6 +1634,10 @@ export async function bootFlight(scene, catalog = null) {
         if (typeof on === "boolean") { assistSet.session = on; assistSay = ++assistSeq; paintControls(); ensureFrame(); }
         return { on: assistIsOn(), rudder: pilot.assistRudder, line: pilot.line };
       },
+      /** What the pilot feels (feel.js, sound.js), for checks: the head's offsets, the chase camera's, the result card, the sound's levels and events, the settings. */
+      feel: () => ({ head: { ...feel.head.out }, chase: view.chase ? { ...view.chase } : null, card: feel.card, touchdowns: feel.touchdowns ?? 0, bounces: feel.bounces, motion: feel.motion, paved: feel.paved,
+        sound: sound.levels(), events: sound.events(), volume: sound.volume(), muted: sound.mute() }),
+      motion: (m) => { if (m !== undefined) setMotion(m); return feel.motion; }, sound,
       /** The keys' attitude hold (pilot.js stepKeyHold): switch it for this page load only (nothing is stored); returns its state. */
       keyHold: (on) => {
         if (typeof on === "boolean") { holdSet.session = on; paintControls(); ensureFrame(); }
