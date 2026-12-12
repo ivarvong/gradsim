@@ -1,7 +1,9 @@
-// After lighting: temporal anti-aliasing with upsampling (render resolution -> output resolution), bloom,
-// metering for auto-exposure, and the display transform (AgX or ACES, vignette, sRGB, dither).
+// After lighting: temporal anti-aliasing with upsampling (render resolution -> output resolution), depth of field
+// when a lens is set (dof.js; skipped otherwise), bloom, metering for auto-exposure, and the display transform (AgX or
+// ACES, vignette, sRGB, dither).
 import { fullscreenPipeline, tex } from "./gpu.js";
 import { FRAME_WGSL } from "./shaders/common.js";
+import { createDof, lensCoc } from "./dof.js";
 
 const TAA_FS = FRAME_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -223,9 +225,22 @@ export async function createPost(gpu, frameBuffer, sizes) {
   let meterBusy = false, meterPending = false;
   const half = (h) => { const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 31, f = h & 1023; return s * (e === 0 ? f * 2 ** -24 : e === 31 ? (f ? NaN : Infinity) : (1 + f / 1024) * 2 ** (e - 15)); };
   let flip = 0;
+  // Depth of field: off (null) unless setDof gave a lens. Its output replaces TAA's as bloom's and the final pass's input.
+  const dof = await createDof(gpu, frameBuffer, { ow, oh, histViews: views.hist });
+  let lens = null, dofGroups = null;
   return {
-    hist, levels,
+    hist, levels, dof,
+    /**
+     * The lens for depth of field, or null for none (the passes are then skipped: no cost). p: { focalMm, N, focus (m,
+     * Infinity allowed), sensorH (mm), near (m, the frame's near plane), hex, rotation, debug, maxFrac }: see dof.js.
+     */
+    setDof(p) {
+      lens = p;
+      if (p) dof.setLens(lensCoc(p, oh, p.near ?? 0.3), p);
+    },
+    dofOn: () => !!lens,
     setInputs(hdrView, motionView, depthView) {
+      dof.setDepth(depthView); dofGroups = null;
       taaGroups = [0, 1].map((h) => device.createBindGroup({ layout: pTaa.getBindGroupLayout(0), entries: [U, { binding: 1, resource: hdrView }, { binding: 2, resource: views.hist[1 - h] }, { binding: 3, resource: motionView }, { binding: 4, resource: depthView }, { binding: 5, resource: lin }] }));
     },
     /** TAA into the next history, bloom from it, then the display transform into `target`. */
@@ -238,12 +253,18 @@ export async function createPost(gpu, frameBuffer, sizes) {
         pass.draw(3); pass.end();
       };
       run(pTaa, taaGroups[flip], views.hist[flip], "taa");
-      run(pDown0, gDown[flip], views.down[0], "bloom");
+      let src = flip;
+      if (lens) {
+        dof.encode(enc, flip, prof);
+        dofGroups ??= { down: two(pDown0, dof.outView), final: device.createBindGroup({ layout: pFinal.getBindGroupLayout(0), entries: [U, { binding: 1, resource: dof.outView }, { binding: 2, resource: views.up[0] }, { binding: 3, resource: lin }] }) };
+        src = 2;
+      }
+      run(pDown0, src === 2 ? dofGroups.down : gDown[flip], views.down[0], "bloom");
       for (let k = 1; k < levels; k++) run(pDown, gDownK[k], views.down[k]);
       // Upsample: each level starts as its own downsample, then the blurred coarser level is blended over it.
       run(pCopy, gUpFromDown, views.up[levels - 1]);
       for (let k = levels - 2; k >= 0; k--) { run(pCopy, gCopyDown[k], views.up[k]); run(pUp, gUpK[k], views.up[k], null, "load", 0.62); }
-      run(pFinal, gFinal[flip], target, "final");
+      run(pFinal, src === 2 ? dofGroups.final : gFinal[flip], target, "final");
       if (!meterBusy) { enc.copyTextureToBuffer({ texture: down[levels - 1] }, { buffer: meterBuf, bytesPerRow: rowBytes }, [mw, mh]); meterPending = true; }
     },
     /** Log-average and centre-weighted luminance of the pre-exposed frame, or null while a read is in flight. */

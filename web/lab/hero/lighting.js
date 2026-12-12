@@ -25,7 +25,8 @@ fn viewPos(px: vec2i, size: vec2f) -> vec3f {
   let d = textureLoad(depthT, px, 0);
   let z = F.misc.z / max(d, 1e-9);
   let uv = (vec2f(px) + 0.5) / size;
-  return vec3f((uv.x * 2.0 - 1.0) * F.proj.x * z, (1.0 - uv.y * 2.0) * F.proj.y * z, -z);
+  // F.jitter.zw: the boresight in NDC (0 unless the projection is off-centre: renderer.js, the flight page's cockpit view).
+  return vec3f((uv.x * 2.0 - 1.0 - F.jitter.z) * F.proj.x * z, (1.0 - uv.y * 2.0 - F.jitter.w) * F.proj.y * z, -z);
 }
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let full = vec2i(F.res.xy);
@@ -247,14 +248,15 @@ struct Out { @location(0) color: vec4f }
   let Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0;
   // Multi-bounce AO (Jimenez): bright surfaces fill their own creases.
   let aoM = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
-  let f0 = mix(vec3f(0.04), albedo, metal);
+  // RT2 alpha scales the dielectric reflectance down (0 = the usual 4 %, 1 = none) for matte blacks.
+  let f0 = mix(vec3f(0.04) * (1.0 - g2.a), albedo, metal);
   let diffC = albedo * (1.0 - metal);
   let H = normalize(V + sun);
   let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
   let a = rough * rough;
   var Lo = diffC / PI * (sunL * nl + Esky * aoM);
   // Rough surfaces do not reach a mirror's grazing reflectance (their microfacets shadow each other): cap F90.
-  let Fs = f0 + (max(vec3f(1.0 - rough * 0.85), f0) - f0) * pow(1.0 - vh, 5.0);
+  let Fs = f0 + (max(vec3f((1.0 - rough) * (1.0 - rough)), f0) - f0) * pow(1.0 - vh, 5.0);
   Lo += Fs * (dGGX(nh, a) * vSmith(nv, nl, a)) * sunL * nl;
   let R = reflect(-V, N);
   let maxMip = f32(textureNumLevels(envT)) - 1.0;
@@ -289,12 +291,21 @@ struct Out { @location(0) color: vec4f }
     let foot = dist * F.proj.y * 2.0 / F.res.y / max(nv, 0.04);
     let k0 = 1.0 - smoothstep(0.08, 0.30, foot * 0.55 / 6.283); let k1 = 1.0 - smoothstep(0.08, 0.30, foot * 1.30 / 6.283);
     let k2 = 1.0 - smoothstep(0.08, 0.30, foot * 2.90 / 6.283); let k3 = 1.0 - smoothstep(0.08, 0.30, foot * 6.10 / 6.283);
+    // Wind waves: six trains with irregular headings; a slow noise bends every crest (phase warp) and gusts
+    // modulate the amplitude in patches, so the surface never lines up into corduroy.
+    let warp = vec2f(vnoise(xz * 0.035 + 3.0), vnoise(xz * 0.035 + 41.0)) * 9.0 + vec2f(vnoise(xz * 0.17 + 7.0), vnoise(xz * 0.17 + 23.0)) * 2.4;
+    let gust = 0.55 + 0.9 * vnoise(xz * 0.012 + vec2f(tm * 0.02, 5.0));
+    let wp = xz + warp;
     var g = vec2f(0.0);
-    g += vec2f(0.80, 0.60) * cos(dot(xz, vec2f(0.80, 0.60)) * 0.55 + tm * 1.3) * 0.030 * k0;
-    g += vec2f(-0.35, 0.94) * cos(dot(xz, vec2f(-0.35, 0.94)) * 1.30 + tm * 2.1) * 0.035 * k1;
-    g += vec2f(0.95, -0.30) * cos(dot(xz, vec2f(0.95, -0.30)) * 2.90 + tm * 3.2) * 0.040 * k2;
-    g += vec2f(0.20, 0.98) * cos(dot(xz, vec2f(0.20, 0.98)) * 6.10 + tm * 4.6) * 0.040 * k3;
-    g += (vec2f(vnoise(xz * 0.9 + tm * 0.4), vnoise(xz * 0.9 + 17.0 - tm * 0.3)) - 0.5) * 0.06 * k1;
+    g += vec2f(0.80, 0.60) * cos(dot(wp, vec2f(0.80, 0.60)) * 0.55 + tm * 1.3) * 0.026 * k0;
+    g += vec2f(0.31, 0.95) * cos(dot(wp, vec2f(0.31, 0.95)) * 0.83 + tm * 1.7 + 1.3) * 0.024 * k0;
+    g += vec2f(-0.35, 0.94) * cos(dot(wp, vec2f(-0.35, 0.94)) * 1.30 + tm * 2.1) * 0.030 * k1;
+    g += vec2f(0.98, 0.17) * cos(dot(wp, vec2f(0.98, 0.17)) * 1.93 + tm * 2.6 + 4.1) * 0.030 * k1;
+    g += vec2f(0.95, -0.30) * cos(dot(wp, vec2f(0.95, -0.30)) * 2.90 + tm * 3.2) * 0.034 * k2;
+    g += vec2f(0.20, 0.98) * cos(dot(wp, vec2f(0.20, 0.98)) * 6.10 + tm * 4.6) * 0.034 * k3;
+    g += (vec2f(vnoise(xz * 0.9 + tm * 0.4), vnoise(xz * 0.9 + 17.0 - tm * 0.3)) - 0.5) * 0.07 * k1;
+    g += (vec2f(vnoise(xz * 3.1 - tm * 0.7), vnoise(xz * 3.1 + 29.0 + tm * 0.6)) - 0.5) * 0.06 * k2;
+    g *= gust;
     let Nw = normalize(vec3f(-g.x, 1.0, -g.y));
     let lost = 0.030 * 0.030 * (1.0 - k0 * k0) + 0.035 * 0.035 * (1.0 - k1 * k1) * 1.7 + 0.040 * 0.040 * (2.0 - k2 * k2 - k3 * k3);
     let aw = sqrt(0.035 * 0.035 + lost * 0.5 * 4.0);   // roughness from the slope variance no longer resolved

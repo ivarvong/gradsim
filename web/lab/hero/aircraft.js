@@ -18,7 +18,7 @@ struct Materials { m: array<Material, ${MAX_MATERIALS}> }
 const SKIN = { none: 0, fuselage: 1, wing: 2, flap: 3, tail: 4, elevator: 5, rudder: 6 };
 const SKIN_OF = { fuselage: SKIN.fuselage, wingL: SKIN.wing, wingR: SKIN.wing, flapL: SKIN.flap, flapR: SKIN.flap, aileronL: SKIN.flap, aileronR: SKIN.flap, tail: SKIN.tail, elevator: SKIN.elevator, rudder: SKIN.rudder };
 /** A material's `detail`: [grain frequency (1/m), normal amplitude, albedo amplitude]. */
-const GRAIN = { leather: [900, 0.24, 0.10], fabric: [1300, 0.20, 0.12], pebble: [1400, 0.20, 0.08], wrinkle: [1200, 0.28, 0.10] };
+const GRAIN = { leather: [900, 0.24, 0.10], fabric: [1300, 0.20, 0.12], pebble: [1400, 0.20, 0.08], wrinkle: [1200, 0.28, 0.10], tyre: [300, 0.12, 0.06] };
 const REG = decals().registration, STRIPE = MATERIALS.find((m) => m.name === "paintStripe").baseColor;
 const f = (v) => Number(v).toFixed(5);
 
@@ -63,7 +63,7 @@ struct Skin { g: vec3f, dark: f32, soot: f32, text: f32 }
 // The painted skin's detail at body point p (frame B: x forward, y up, z right) with body normal n: g is added to the
 // normal (body space), dark is dirt in seams and streaks, soot the exhaust's trail, text the registration's mask.
 // ILLUSTRATIVE: frames, ribs and spars are spaced as a 172's look in photographs, not from its drawings.
-fn skin(kind: i32, p: vec3f, n: vec3f, fw: f32) -> Skin {
+fn skin(kind: i32, p: vec3f, n: vec3f, fw: f32, fv: vec3f) -> Skin {
   var s: Skin;
   s.g = vec3f(0.0); s.dark = 0.0; s.soot = 0.0; s.text = 0.0;
   let ex = vec3f(1.0, 0.0, 0.0); let ey = vec3f(0.0, 1.0, 0.0); let ez = vec3f(0.0, 0.0, 1.0);
@@ -144,11 +144,14 @@ fn skin(kind: i32, p: vec3f, n: vec3f, fw: f32) -> Skin {
     let c = select(p.z, p.y, kind == ${SKIN.rudder});
     let facing = select(abs(n.y), abs(n.z), kind == ${SKIN.rudder});
     if (facing > 0.3) {
-      let ph = c / 0.078 * 6.2832;
-      let bead = 0.5 + 0.5 * cos(ph);
-      let fade = sat(1.4 - fw / 0.02);
-      s.g += select(ez, ey, kind == ${SKIN.rudder}) * (bead * sin(ph) * 0.22 * fade);
-      s.dark += 0.05 * (1.0 - bead) * fade;
+      // Raised beads 70 mm apart (ILLUSTRATIVE pitch) on a flat skin. Filtered along the one direction that matters:
+      // the footprint ACROSS the beads (a view along them, as from behind, keeps them however oblique the surface is).
+      let fc = select(fv.z, fv.y, kind == ${SKIN.rudder});
+      let ph = c / 0.070 * 6.2832;
+      let cs = 0.5 + 0.5 * cos(ph);
+      let fade = sat(1.5 - fc / 0.024);
+      s.g += select(ez, ey, kind == ${SKIN.rudder}) * (cs * cs * sin(ph) * 0.55 * fade);
+      s.dark += (0.07 * (1.0 - cs) * (1.0 - cs)) * fade + 0.03 * (1.0 - fade);
     }
   } else if (kind == ${SKIN.tail}) {
     if (abs(n.y) > 0.6) {
@@ -180,7 +183,8 @@ fn skin(kind: i32, p: vec3f, n: vec3f, fw: f32) -> Skin {
   let du = dpdx(i.uv) * 0.25; let dv = dpdy(i.uv) * 0.25;
   let face = (textureSampleLevel(atlasT, atlasS, i.uv + du + dv * 0.5, 0.0).rgb + textureSampleLevel(atlasT, atlasS, i.uv - du - dv * 0.5, 0.0).rgb
     + textureSampleLevel(atlasT, atlasS, i.uv + dv - du * 0.5, 0.0).rgb + textureSampleLevel(atlasT, atlasS, i.uv - dv + du * 0.5, 0.0).rgb) * 0.25;
-  let fw = length(fwidth(i.local));
+  let fv = fwidth(i.local);
+  let fw = length(fv);
   let fg = sqrt(length(dpdx(i.local)) * length(dpdy(i.local)));
   let m = M.m[min(i.mat, ${MAX_MATERIALS - 1}u)];
   var N = normalize(i.normal);
@@ -193,11 +197,13 @@ fn skin(kind: i32, p: vec3f, n: vec3f, fw: f32) -> Skin {
   if (m.surf.z > 0.5) { albedo = face; }
   if (m.surf.y > 0.0) {
     id = ${MAT.clearcoat}.0;
-    let s = skin(i32(P.flags.x + 0.5), i.local, nb, fw);
+    let s = skin(i32(P.flags.x + 0.5), i.local, nb, fw, fv);
     // Paint is not optically flat: a faint orange peel keeps reflections from looking like a mirror ball. On top of
     // it the skin's own relief (seams, rivets, beads, dished bays), turned from the body's frame to the world's.
     let q = i.local * 90.0;
-    let peel = (vec3f(vnoise(q.xy), vnoise(q.yz + 7.0), vnoise(q.zx + 3.0)) - 0.5) * 0.012;
+    let q2 = i.local * 420.0;
+    let peel = (vec3f(vnoise(q.xy), vnoise(q.yz + 7.0), vnoise(q.zx + 3.0)) - 0.5) * 0.012
+      + (vec3f(vnoise(q2.xy), vnoise(q2.yz + 5.0), vnoise(q2.zx + 9.0)) - 0.5) * (0.014 * sat(1.5 - fw * 420.0));
     let g = s.g - nb * dot(s.g, nb);
     N = normalize(N + (P.model * vec4f(g, 0.0)).xyz + peel);
     // Wear: the coat is duller in patches, in the seams' dirt and where the exhaust has sooted it.
@@ -215,14 +221,19 @@ fn skin(kind: i32, p: vec3f, n: vec3f, fw: f32) -> Skin {
     let g3 = vec3f(vnoise(q.xz + q.y * vec2f(0.61, 0.27)), vnoise(q.zy * 1.03 + q.x * vec2f(0.41, 0.77) + 11.0), vnoise(q.yx * 0.97 + q.z * vec2f(0.53, 0.31) + 5.0)) - 0.5;
     N = normalize(N + (P.model * vec4f(g3, 0.0)).xyz * (m.fx.y * fade));
     albedo *= 1.0 + g3.x * m.fx.z * fade * 2.0;
-    rough = sat(rough + g3.y * 0.25 * fade);
+    rough = sat(rough + g3.y * 0.25 * fade * (1.0 - smoothstep(0.9, 1.0, rough)));
   }
+  // Occlusion the vertices do not carry: a matt, rough finish's own cavities (flat black paint, vinyl, cloth: their
+  // sheen at grazing angles is far below a smooth dielectric's), and the cabin's enclosure (Part.flags.y: the share of
+  // the sky an interior surface sees past the roof and walls; ILLUSTRATIVE, the sun itself is shadow-mapped).
+  var occ = i.ao * P.flags.y;
+  if (m.surf.y <= 0.0 && m.base.a < 0.9) { occ *= mix(1.0, 0.5 * mix(0.3, 1.0, smoothstep(0.008, 0.06, dot(m.base.rgb, vec3f(0.2126, 0.7152, 0.0722)))), smoothstep(0.7, 0.95, m.surf.x)); }
   if (m.surf.w > 0.0) { id = ${MAT.emissive}.0; param = m.surf.w; }
   // A display's lit segments (drawn in one saturated orange) glow a little; the rest of its face is only lit.
   if (m.fx.w > 0.0) { id = ${MAT.emissive}.0; param = m.fx.w * sat((face.r - 1.5 * face.g - face.b) * 3.0); }
   o.albedo = vec4f(albedo, rough);
   o.normal = vec4f(N, id);
-  o.mat = vec4f(m.base.a, i.ao, param, 0.0);
+  o.mat = vec4f(m.base.a, occ, param, 0.0);
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   return o;
 }`;
@@ -255,13 +266,18 @@ fn sunAt(world: vec3f) -> vec3f {
   let nv = max(dot(N, V), 1e-3);
   let Fr = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
   let R = reflect(-V, N);
-  var L = textureSampleLevel(envT, linWrap, envUv(R), 0.5).rgb * F.sunE.rgb * Fr;
+  // From inside, the pane mirrors the cabin (dark trim and the black glareshield), not the sky and ground outside.
+  let inside = P.flags.y < 0.99;
+  var L = textureSampleLevel(envT, linWrap, envUv(R), 0.5).rgb * F.sunE.rgb * Fr * select(1.0, 0.22, inside);
   let H = normalize(V + F.sunDir.xyz);
   let nl = sat(dot(N, F.sunDir.xyz));
   let a = 0.05 * 0.05;
   L += (0.04 + 0.96 * pow(1.0 - sat(dot(V, H)), 5.0)) * dGGX(sat(dot(N, H)), a) * vSmith(nv, nl, a) * sunAt(i.world) * nl;
   // A little surface haze and dust catching the light, more at grazing angles.
   let haze = 0.012 + 0.03 * pow(1.0 - nv, 2.0);
+  // The acrylic's own faint grey-green body colour: more of it through the longer path of an oblique look.
+  let body = 0.035 + 0.16 * pow(1.0 - nv, 3.0);
+  L += textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * F.sunE.rgb / PI * vec3f(0.55, 0.75, 0.62) * body * 0.35;
   L += (sunAt(i.world) * nl + textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * F.sunE.rgb) / PI * haze * vec3f(0.8, 0.85, 0.9);
   // Looking towards the sun through the pane: its film of dust scatters forward (a veil that brightens towards the
   // sun, blotchy with the film) and its fine scratches catch the light as short bright hairlines near the sun.
@@ -278,7 +294,7 @@ fn sunAt(world: vec3f) -> vec3f {
     L += sunAt(i.world) * lit * veil / max(nv, 0.25) * vec3f(1.0, 0.97, 0.92);
   }
   // Premultiplied over: the scene behind is dimmed by the tint and by what was reflected.
-  let alpha = sat(0.07 + Fr + haze);
+  let alpha = sat(0.05 + body + Fr + haze);
   return vec4f(min(L * F.sunE.w, vec3f(300.0)), alpha);
 }
 // The propeller at speed: the blades' time-average over the exposure is a translucent disc.
@@ -294,8 +310,10 @@ fn sunAt(world: vec3f) -> vec3f {
   let N = normalize(i.normal);
   let V = normalize(F.camPos.xyz - i.world);
   let E = sunAt(i.world) * abs(dot(N, F.sunDir.xyz)) * 0.6 + textureSampleLevel(irrT, linWrap, envUv(N * sign(dot(N, V))), 0.0).rgb * F.sunE.rgb;
-  // Black blades.
-  let albedo = vec3f(0.035);
+  // Blades: matt black behind (seen from the cockpit), painted grey in front; white and red bands at the tips.
+  var albedo = select(vec3f(0.03), vec3f(0.09, 0.09, 0.095), dot(N, V) > 0.0);
+  albedo = mix(albedo, vec3f(0.75), smoothstep(0.895, 0.905, r));
+  albedo = mix(albedo, vec3f(0.5, 0.03, 0.03), smoothstep(0.945, 0.955, r));
   let H = normalize(V + F.sunDir.xyz);
   let spec = pow(sat(abs(dot(N, H))), 60.0) * 0.25;
   let L = (albedo / PI + spec) * E;
@@ -414,7 +432,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     update(s, sPrev, time = 0) {
       spinning = (s.rpm ?? 0) > 400;
       if (atlas && Math.abs(time - atlasAt) > 0.5) { atlasAt = time; try { uploadAtlas(s); } catch (e) { atlas = null; console.warn("panel atlas:", e); } }
-      parts.forEach((p, k) => { PU.set(partMatrix(p, s), k * 64); PU.set(partMatrix(p, sPrev), k * 64 + 16); PU[k * 64 + 32] = SKIN_OF[p.name] ?? SKIN.none; });
+      parts.forEach((p, k) => { PU.set(partMatrix(p, s), k * 64); PU.set(partMatrix(p, sPrev), k * 64 + 16); PU[k * 64 + 32] = SKIN_OF[p.name] ?? SKIN.none; PU[k * 64 + 33] = p.group === "interior" ? 0.55 : 1; });
       const k = parts.length;
       PU.set(discMatrix(s), k * 64); PU.set(discMatrix(sPrev), k * 64 + 16);
       PU.set([pd.bladeCount ?? 2, (pd.hubRadius ?? 0.1) / pd.radius, pd.bladeChordFraction ?? 0.16, s.propAngle ?? 0], k * 64 + 32);

@@ -1,6 +1,7 @@
 // WebGPU plumbing for the hero renderer: device, pipelines with error surfacing, textures, mips, GPU pass timing.
 
-export async function initGPU(canvas) {
+/** `canvas` null: the device alone; the canvas is taken later with gpu.attach(canvas) (renderer.js: last, so a failed start leaves it untouched). */
+export async function initGPU(canvas = null) {
   if (!navigator.gpu) throw new Error("WebGPU is not available in this browser");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw new Error("no WebGPU adapter");
@@ -17,11 +18,18 @@ export async function initGPU(canvas) {
   const errors = [];
   device.addEventListener("uncapturederror", (e) => { errors.push(e.error.message); console.error("GPU:", e.error.message); });
   device.lost.then((i) => { errors.push("device lost: " + i.message); });
-  const context = canvas.getContext("webgpu");
   const format = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: "opaque" });
   const info = adapter.info ?? {};
-  return { adapter, device, context, format, errors, features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description } };
+  const gpu = { adapter, device, context: null, format, errors, features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
+    attach(cv) {
+      const context = cv.getContext("webgpu");
+      if (!context) throw new Error("the canvas has no WebGPU context (it already has another)");
+      context.configure({ device, format, alphaMode: "opaque" });
+      gpu.context = context;
+      return context;
+    } };
+  if (canvas) gpu.attach(canvas);
+  return gpu;
 }
 
 /** Compile a WGSL module and report every diagnostic with its line (the shared Chrome is scarce: fail loudly, once). */

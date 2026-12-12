@@ -585,13 +585,11 @@ export const PASS_NAMES = ["cloud-shadow", "cloud-march", "cloud-resolve", "clou
 export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView = null, width, height, weather = "scattered", quality = {} }) {
   const { device } = gpu;
   const F16 = "rgba16float";
-  const hw = Math.ceil(width / 2), hh = Math.ceil(height / 2), qw = Math.ceil(hw / 2), qh = Math.ceil(hh / 2);
+  let hw = 0, hh = 0, qw = 0, qh = 0;
   const U = GPUTextureUsage;
   const mk = (label, w, h, layers = 1) => device.createTexture({ label, format: F16, size: [w, h, layers], usage: U.RENDER_ATTACHMENT | U.TEXTURE_BINDING });
   const noise = await createCloudNoise(gpu);
   const wx = await createWeatherMap(gpu);
-  const marchT = mk("cloud march", qw, qh), marchAuxT = mk("cloud march aux", qw, qh);
-  const hist = [0, 1].map((k) => ({ color: mk("cloud hist" + k, hw, hh), aux: mk("cloud hist aux" + k, hw, hh) }));
   const shadowT = mk("cloud shadow", SHADOW_N, SHADOW_N, 2);
   const shadowLayers = [0, 1].map((k) => shadowT.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
   const shadowView = shadowT.createView({ dimension: "2d-array" });
@@ -617,16 +615,28 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   const gMarch = device.createBindGroup({ layout: pMarch.getBindGroupLayout(0), entries: [...dens,
     { binding: 7, resource: atmo.trans.createView() }, { binding: 8, resource: atmo.sky.createView() }, { binding: 9, resource: atmo.ap.createView() },
     { binding: 10, resource: atmo.irr.createView() }, { binding: 11, resource: shadowView }, { binding: 12, resource: atmo.linWrapU }, { binding: 13, resource: { buffer: csBuf } }] });
-  const marchView = marchT.createView(), marchAuxView = marchAuxT.createView();
-  const histViews = hist.map((h) => ({ color: h.color.createView(), aux: h.aux.createView() }));
-  const gResolve = [0, 1].map((k) => device.createBindGroup({ layout: pResolve.getBindGroupLayout(0), entries: [FB, CB,
-    { binding: 2, resource: marchView }, { binding: 3, resource: marchAuxView }, { binding: 4, resource: histViews[1 - k].color }, { binding: 5, resource: histViews[1 - k].aux }, { binding: 6, resource: linC }] }));
-  const gComposite = [0, 1].map((k) => device.createBindGroup({ layout: pComposite.getBindGroupLayout(0), entries: [FB,
-    { binding: 1, resource: histViews[k].color }, { binding: 2, resource: histViews[k].aux }, { binding: 3, resource: depthView }, { binding: 4, resource: linC }] }));
+  // What depends on the output's size: the quarter-resolution march targets, the half-resolution history, and the
+  // groups that read them and the scene's depth. resize() rebuilds them (the noise, weather and shadow maps stay).
+  let sized = [], marchView, marchAuxView, histViews, gResolve, gComposite;
+  function resize({ depthView, hdrView: hv = null, width, height }) {
+    for (const t of sized) t.destroy();
+    hw = Math.ceil(width / 2); hh = Math.ceil(height / 2); qw = Math.ceil(hw / 2); qh = Math.ceil(hh / 2);
+    const marchT = mk("cloud march", qw, qh), marchAuxT = mk("cloud march aux", qw, qh);
+    const hist = [0, 1].map((k) => ({ color: mk("cloud hist" + k, hw, hh), aux: mk("cloud hist aux" + k, hw, hh) }));
+    sized = [marchT, marchAuxT, ...hist.flatMap((h) => [h.color, h.aux])];
+    marchView = marchT.createView(); marchAuxView = marchAuxT.createView();
+    histViews = hist.map((h) => ({ color: h.color.createView(), aux: h.aux.createView() }));
+    gResolve = [0, 1].map((k) => device.createBindGroup({ layout: pResolve.getBindGroupLayout(0), entries: [FB, CB,
+      { binding: 2, resource: marchView }, { binding: 3, resource: marchAuxView }, { binding: 4, resource: histViews[1 - k].color }, { binding: 5, resource: histViews[1 - k].aux }, { binding: 6, resource: linC }] }));
+    gComposite = [0, 1].map((k) => device.createBindGroup({ layout: pComposite.getBindGroupLayout(0), entries: [FB,
+      { binding: 1, resource: histViews[k].color }, { binding: 2, resource: histViews[k].aux }, { binding: 3, resource: depthView }, { binding: 4, resource: linC }] }));
+    hdrView = hv ?? hdrView; histValid = false;
+  }
 
+  let flip = 0, histValid = false, lastAdv = [0, 0], frames = 0, shadowCleared = false;
+  if (depthView) resize({ depthView, hdrView, width, height });
   const state = { ...DEFAULT_STATE };
   const Qd = { steps: 160, lightSteps: 6, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 5, billow: 230, erosion: 190, ms: 1.0, ambient: 2.4, gCap: 0.9, farShadow: 1.0, sigma: 0.05, skin: 8, blend: 0.22, on: true, ...quality };
-  let flip = 0, histValid = false, lastAdv = [0, 0], frames = 0, shadowCleared = false;
 
   function setWeather(w) {
     if (typeof w === "string") { if (PRESETS[w]) Object.assign(state, PRESETS[w], { preset: w }); else if (w === "off") Qd.on = false; }
@@ -683,7 +693,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   }
 
   function encode(enc, prof) {
-    if (!Qd.on) return;
+    if (!Qd.on || !gResolve || !hdrView) return;
     flip = 1 - flip;
     let pass = enc.beginRenderPass({ colorAttachments: [marchView, marchAuxView].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })), timestampWrites: prof?.writes("cloud-march") });
     pass.setPipeline(pMarch); pass.setBindGroup(0, gMarch); pass.draw(3); pass.end();
@@ -695,7 +705,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   }
 
   return {
-    state, quality: Qd, setWeather, update, encodeShadow, encode,
+    state, quality: Qd, setWeather, update, encodeShadow, encode, resize,
     /** The HDR target to composite into, when it did not exist yet at creation. */
     setTarget(view) { hdrView = view; },
     resetHistory() { histValid = false; },
