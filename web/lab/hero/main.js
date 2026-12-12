@@ -8,6 +8,7 @@ import { createFlight } from "./data/aircraft.js";
 import { toGeo } from "./data/frame.js";
 import { createFly } from "./fly.js";
 import { createPhoto } from "./photo.js";
+import { weatherFromMetar } from "./clouds/index.js";
 
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
@@ -37,6 +38,8 @@ async function boot() {
   const sunPreset = SUNS[Q.get("sun") ?? "morning"] ?? SUNS.morning;
   const R = await createHeroRenderer(canvas, {
     base, width: OW, height: OH, scale: SCALE, month: 10, shadow: num("shadow", 2048), skip: SKIP, imagery: Q.get("imagery") !== "0", status,
+    // Clouds: wx= a weather preset (clouds/weather.js PRESETS, or "off"), cq= quality fields, cw= weather fields (JSON).
+    clouds: { weather: Q.get("wx") ?? "scattered", quality: JSON.parse(Q.get("cq") ?? "{}") },
     state: {
       cam: Q.get("cam") ?? "chase", sunAz: num("az", sunPreset.az), sunEl: num("el", sunPreset.el), sunTime: sunPreset.t,
       // By night (el below the horizon): the Moon's azimuth, altitude and lit fraction (?moon=az,el,fraction), or none.
@@ -47,6 +50,9 @@ async function boot() {
     },
   });
   const { S, gpu, world, objects, model, scenery, prof, groundAt } = R, { device } = gpu;
+  // metar= a report's text: the sky it describes (clouds/met.js), at the field's elevation.
+  if (Q.has("metar")) R.clouds.setWeather(weatherFromMetar(Q.get("metar"), { elevation: 134 }));
+  if (Q.has("cw")) R.clouds.setWeather(JSON.parse(Q.get("cw")));
   status("loading flight");
   // Flyable (fly.js): flight.fly is null with loop=0 or fly=0, and the flight is then createFlight's own, untouched.
   const flight = createFly(await createFlight(new URL("../../sim.wasm", location.href).href, base, { distance: num("dist", 3219), hold: Q.get("hold") ?? "hands-off" }), Q);
@@ -56,6 +62,22 @@ async function boot() {
   // Photo mode (photo.js: V, ?photo=1, ?shot=, ?pc=): its camera replaces cameraOf's, its pose (if a shot has one) the flight's state as drawn.
   const photo = createPhoto({ Q, S, CAMERAS, model, canvas, post: R.post, groundAt, flight, render: () => render(), cut: () => R.cut() });
 
+  // Look-dev pose (render only; the flight is untouched): alt= metres above sea level, hdg= degrees true, pit= degrees,
+  // px=, pz= metres east and south of where the flight has the aircraft.
+  const POSE = ["alt", "hdg", "pit", "px", "pz"].some((k) => Q.has(k));
+  function posed(st) {
+    if (!POSE) return st;
+    const o = { ...st }, P = st.posW;
+    o.posW = [P[0] + num("px", 0), Q.has("alt") ? num("alt", 0) + world.terrain.geoid : P[1], P[2] + num("pz", 0)];
+    if (Q.has("hdg") || Q.has("pit")) {
+      const h = num("hdg", 159) * RAD, t = num("pit", 0) * RAD, f0 = [Math.sin(h), 0, -Math.cos(h)], r = [Math.cos(h), 0, Math.sin(h)];
+      const f = [f0[0] * Math.cos(t), Math.sin(t), f0[2] * Math.cos(t)], u = [-f0[0] * Math.sin(t), Math.cos(t), -f0[2] * Math.sin(t)];
+      o.bodyToW = [f[0], u[0], r[0], f[1], u[1], r[1], f[2], u[2], r[2]];
+    }
+    return o;
+  }
+
+  const FREE = { east: num("fe", 0), up: num("fu", 0), north: num("fn", 0), yaw: num("fy", 0), pitch: num("fp", 0), fov: num("fov", 50) };
   function cameraOf(name) {
     const flown = flight.fly?.camera(name, CAMERAS, model.eye);   // flying: the smoothed chase and the mouse look (fly.js)
     if (flown) return flown;
@@ -73,6 +95,13 @@ async function boot() {
       d = v3.norm(v3.add(v3.scale(d, Math.cos(c.yaw * RAD)), v3.scale(right, Math.sin(c.yaw * RAD))));
       return { eye, dir: d, up: upA, fov: c.fov * RAD, near: 0.08 };
     }
+    if (name === "free") {
+      // A free camera for cloud look-dev (hero.free, from fe, fu, fn metres east, up, north of the aircraft; fy yaw
+      // in degrees true, fp pitch): a script may turn it between frames.
+      const y = FREE.yaw * RAD, pt = FREE.pitch * RAD;
+      const eye = [P[0] + FREE.east, P[1] + FREE.up, P[2] - FREE.north];
+      return { eye, dir: [Math.sin(y) * Math.cos(pt), Math.sin(pt), -Math.cos(y) * Math.cos(pt)], up: [0, 1, 0], fov: FREE.fov * RAD, near: NEAR };
+    }
     if (name === "orbit") {
       const c = CAMERAS.orbit;
       const eye = [P[0] + c.east, P[1] + c.upm, P[2] - c.north];
@@ -85,7 +114,7 @@ async function boot() {
   }
 
   function render() {
-    fs = photo.pose(flight.state());
+    fs = posed(photo.pose(flight.state()));
     R.render({ cam: photo.camera(fs) ?? cameraOf(S.cam), fs, mode: S.cam });
     if (!flight.fly) status(`frame ${S.frame} cam ${S.cam} exp ${S.exposure.toExponential(2)} err ${gpu.errors.length}`);
   }
@@ -109,13 +138,13 @@ async function boot() {
   // Converge exposure and the TAA history on a still frame.
   const settle = (frames = 24) => R.settle(frames, render);
   window.hero = {
-    S, gpu, world, objects, flight, model, scenery, PASSES, renderer: R, photo: photo.api,
+    S, gpu, world, objects, flight, model, scenery, PASSES, renderer: R, photo: photo.api, clouds: R.clouds, free: FREE,
     ready: (async () => { await R.imageryReady; status(`ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`); return true; })(),
     errors: () => gpu.errors.slice(),
     stop() { S.stopped = true; },
     start() { if (S.stopped) { S.stopped = false; requestAnimationFrame(tick); } },
     set(o) { Object.assign(S, o); },
-    camera(name, o = {}) { S.cam = name; Object.assign(CAMERAS[name], o); R.cut(); },
+    camera(name, o = {}) { S.cam = name; Object.assign(CAMERAS[name] ?? {}, o); R.cut(); },
     settle,
     /** A settled still as a PNG data URL (the canvas is read in the same task as its last render). */
     async capture(frames = 24) { await settle(frames); render(); return canvas.toDataURL("image/png"); },

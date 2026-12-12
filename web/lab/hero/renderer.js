@@ -83,6 +83,7 @@ import { createTerrain, makeGroundAt } from "./terrain.js";
 import { createScenery } from "./scenery.js";
 import { createAircraft } from "./aircraft.js";
 import { createLights } from "./lights.js";
+import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
 import { buildC172, loadC172Ao, surfaceAngles } from "./data/aircraft.js";
@@ -91,7 +92,7 @@ import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
 
 const RAD = Math.PI / 180;
-export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final"];
+export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES];
 
 /**
  * Night. The frame has ONE directional light (README: F.sunDir, F.sunE) and the atmosphere's tables are per unit of its
@@ -247,6 +248,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const moduleCtx = { gpu, frameBuffer, shadowFrames, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
+  // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none
+  // (the lighting pass still binds their shadow map, which is then clear).
+  const clouds = await createClouds(gpu, frameBuffer, atmo, { weather: opts.clouds?.weather ?? "off", quality: opts.clouds?.quality ?? {} });
 
   /** Everything whose size is the output's: the G-buffer, the lighting pass and its HDR target, the post chain. */
   async function buildTargets(ow, oh, scale) {
@@ -254,11 +258,12 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const gAlbedo = tex(gpu, "g albedo", GB[0], rw, rh, "rs"), gNormal = tex(gpu, "g normal", GB[1], rw, rh, "rs"), gMat = tex(gpu, "g mat", GB[2], rw, rh, "rs"), gMotion = tex(gpu, "g motion", GB[3], rw, rh, "rs");
     const depth = tex(gpu, "depth", "depth32float", rw, rh, "rs");
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
-    const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g);
+    const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView());
     const post = await createPost(gpu, frameBuffer, { ow, oh });
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
     pt?.setTargets(g, lighting.hdrView);
+    clouds.resize({ depthView: g.depthView, hdrView: lighting.hdrView, width: rw, height: rh });
     return { ow, oh, scale, rw, rh, g, lighting, post, textures: [gAlbedo, gNormal, gMat, gMotion, depth] };
   }
   const ow0 = opts.width ?? canvas.width, oh0 = opts.height ?? canvas.height;
@@ -356,6 +361,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     });
     SU.set(terrain.farMap, 72); SU.set([SHADOW, 1, 0, 0], 76);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
+    clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY });
     terrain.update(cam.eye, sun);
     const dyn = [];
     if (fs) {
@@ -385,6 +391,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     atmo.buildStatic(S.mie);
     const enc = device.createCommandEncoder();
     atmo.update(enc, prof);
+    clouds.encodeShadow(enc, prof);
     scenery.stats.shadowTris = 0;
     for (let k = 0; k < 4; k++) {
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
@@ -420,6 +427,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       for (const m of MODS) m.drawForward?.(pass, st);
       pass.end();
     }
+    clouds.encode(enc, prof);
     post.encode(enc, gpu.context.getCurrentTexture().createView(), prof);
     prof.resolve(enc);
     device.queue.submit([enc.finish()]);
@@ -465,7 +473,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   const core = {
-    S, gpu, world, objects, model, scenery, terrain, prof, groundAt, imageryReady, PASSES, night: N,
+    S, gpu, world, objects, model, scenery, terrain, clouds, prof, groundAt, imageryReady, PASSES, night: N,
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
     bootSeconds: (performance.now() - t0) / 1000,
@@ -474,7 +482,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     render, meterAndAdapt, settle, resize,
     /** The current post chain (rebuilt by resize): photo.js sets the depth-of-field lens on it (post.setDof) and picks focus (post.dof.pick). */
     post: () => T.post,
-    cut() { prev = null; sinceCut = 0; },
+    cut() { prev = null; sinceCut = 0; clouds.resetHistory(); },
   };
   return opts.page ? pageSide(core, canvas, opts, { SKIP, steady: () => exposureSteady, sinceCut: () => sinceCut, rebuilding: () => rebuilding, imageryDone: () => imageryDone, snap() { snapExposure = true; } }) : core;
 }
