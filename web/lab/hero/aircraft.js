@@ -5,8 +5,9 @@ import { shader } from "./gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "./shaders/common.js";
 import { GBUF_WGSL } from "./terrain.js";
 import { MAT } from "./lighting.js";
+import { hingeMatrix as hingeOf, panelAtlas } from "./data/aircraft.js";
 
-const MAX_MATERIALS = 24;
+const MAX_MATERIALS = 32;
 const PART_WGSL = /* wgsl */`
 struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f }
 struct Material { base: vec4f, surf: vec4f }   // base rgb + metallic; roughness, clearcoat, transmission, emissive
@@ -17,6 +18,8 @@ const AC_WGSL = FRAME_WGSL + GBUF_WGSL + PART_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(1) @binding(0) var<uniform> P: Part;
 @group(1) @binding(1) var<uniform> M: Materials;
+@group(1) @binding(2) var atlasT: texture_2d<f32>;
+@group(1) @binding(3) var atlasS: sampler;
 struct VOut {
   @builtin(position) pos: vec4f,
   @location(0) cur: vec4f,
@@ -25,8 +28,9 @@ struct VOut {
   @location(3) @interpolate(flat) mat: u32,
   @location(4) ao: f32,
   @location(5) local: vec3f,
+  @location(6) uv: vec2f,
 }
-@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) k: vec4u) -> VOut {
+@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) k: vec4u, @location(3) uv: vec2f) -> VOut {
   var o: VOut;
   let world = (P.model * vec4f(p, 1.0)).xyz;
   let prevWorld = (P.prevModel * vec4f(p, 1.0)).xyz;
@@ -35,10 +39,11 @@ struct VOut {
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(prevWorld - F.prevCamPos.xyz), 1.0);
   o.normal = (P.model * vec4f(n, 0.0)).xyz;
-  o.mat = k.x; o.ao = f32(k.y) / 255.0; o.local = p;
+  o.mat = k.x; o.ao = f32(k.y) / 255.0; o.local = p; o.uv = uv;
   return o;
 }
 @fragment fn fs(i: VOut, @builtin(front_facing) front: bool) -> GOut {
+  let face = textureSample(atlasT, atlasS, i.uv).rgb;
   let m = M.m[min(i.mat, ${MAX_MATERIALS - 1}u)];
   var N = normalize(i.normal);
   if (!front) { N = -N; }
@@ -46,6 +51,7 @@ struct VOut {
   var id = ${MAT.default}.0; var param = 0.0;
   var rough = m.surf.x;
   var albedo = m.base.rgb;
+  if (m.surf.z > 0.5) { albedo = face; }
   if (m.surf.y > 0.0) {
     id = ${MAT.clearcoat}.0; param = m.surf.y;
     // Paint is not optically flat: a faint orange peel keeps reflections from looking like a mirror ball.
@@ -69,7 +75,7 @@ const GLASS_WGSL = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + PART_WGSL + /* wgsl */`
 @group(0) @binding(5) var irrT: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> P: Part;
 struct VOut { @builtin(position) pos: vec4f, @location(0) world: vec3f, @location(1) normal: vec3f, @location(2) local: vec3f }
-@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) k: vec4u) -> VOut {
+@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) k: vec4u, @location(3) uv: vec2f) -> VOut {
   var o: VOut;
   let world = (P.model * vec4f(p, 1.0)).xyz;
   o.pos = F.viewProj * vec4f(curve(world - F.camPos.xyz), 1.0);
@@ -130,13 +136,14 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }] });
   const bgl1 = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { hasDynamicOffset: true, minBindingSize: 144 } },
-    { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: {} }] });
+    { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
+    { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
-  const buffers = [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "uint8x4" }] }];
+  const buffers = [{ arrayStride: 36, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "uint8x4" }, { shaderLocation: 3, offset: 28, format: "float32x2" }] }];
   const pipeline = device.createRenderPipeline({
     label: "aircraft", layout, vertex: { module: mod, entryPoint: "vs", buffers },
     fragment: { module: mod, entryPoint: "fs", targets: gbufFormats.map((format) => ({ format })) },
-    primitive: { topology: "triangle-list", cullMode: "none" },
+    primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
     depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" },
   });
   const shadowPipeline = device.createRenderPipeline({
@@ -155,7 +162,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const fwd = (entry) => device.createRenderPipeline({
     label: entry, layout: flayout, vertex: { module: fmod, entryPoint: "vs", buffers },
     fragment: { module: fmod, entryPoint: entry, targets: [{ format: "rgba16float", blend }] },
-    primitive: { topology: "triangle-list", cullMode: "none" },
+    primitive: { topology: "triangle-list", cullMode: entry === "fsGlass" ? "back" : "none", frontFace: "ccw" },
     depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" },
   });
   const glassPipe = fwd("fsGlass"), propPipe = fwd("fsProp");
@@ -164,16 +171,17 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const mk = (data, usage) => { const b = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const parts = model.parts.map((p) => {
     const n = p.positions.length / 3;
-    const raw = new ArrayBuffer(n * 28), f = new Float32Array(raw), u = new Uint8Array(raw);
+    const raw = new ArrayBuffer(n * 36), f = new Float32Array(raw), u = new Uint8Array(raw);
     for (let k = 0; k < n; k++) {
-      f.set(p.positions.subarray(k * 3, k * 3 + 3), k * 7); f.set(p.normals.subarray(k * 3, k * 3 + 3), k * 7 + 3);
-      u[k * 28 + 24] = p.material[k]; u[k * 28 + 25] = Math.round((p.ao ? p.ao[k] : 1) * 255);
+      f.set(p.positions.subarray(k * 3, k * 3 + 3), k * 9); f.set(p.normals.subarray(k * 3, k * 3 + 3), k * 9 + 3);
+      u[k * 36 + 24] = p.material[k]; u[k * 36 + 25] = Math.round((p.ao ? p.ao[k] : 1) * 255);
+      if (p.uvs) f.set(p.uvs.subarray(k * 2, k * 2 + 2), k * 9 + 7);
     }
     return { ...p, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
   // The propeller disc: a unit disc in the local yz plane, both sides.
-  const SEG = 64, dv = new ArrayBuffer((SEG + 2) * 28), df = new Float32Array(dv), di = new Uint32Array(SEG * 3);
-  for (let k = 0; k <= SEG; k++) { const a = k / SEG * 2 * Math.PI; df.set([0, Math.cos(a), Math.sin(a), 1, 0, 0], (k + 1) * 7); }
+  const SEG = 64, dv = new ArrayBuffer((SEG + 2) * 36), df = new Float32Array(dv), di = new Uint32Array(SEG * 3);
+  for (let k = 0; k <= SEG; k++) { const a = k / SEG * 2 * Math.PI; df.set([0, Math.cos(a), Math.sin(a), 1, 0, 0], (k + 1) * 9); }
   df.set([0, 0, 0, 1, 0, 0], 0);
   for (let k = 0; k < SEG; k++) di.set([0, k + 1, k + 2], k * 3);
   const disc = { vb: mk(new Uint8Array(dv), GPUBufferUsage.VERTEX), ib: mk(di, GPUBufferUsage.INDEX), count: di.length };
@@ -183,27 +191,31 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const pbuf = device.createBuffer({ size: PU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const MU = new Float32Array(MAX_MATERIALS * 8);
   model.materials.slice(0, MAX_MATERIALS).forEach((m, k) => {
-    MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.clearcoat ?? 0, m.transmission ?? 0, m.emissive ?? 0], k * 8);
+    // A well-kept aeroplane: the data's weathered coat (0.6 at roughness 0.2) is drawn as a full, smooth one.
+    const paint = (m.clearcoat ?? 0) > 0;
+    MU.set([...m.baseColor, m.metallic ?? 0, paint ? 0.38 : m.roughness ?? 0.5, paint ? 1 : 0, m.texture ? 1 : 0, Math.max(...(m.emissive ?? [0]))], k * 8);
   });
   const mbuf = device.createBuffer({ size: MU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(mbuf, 0, MU);
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
   const g0s = shadowFrameBuffers.map((b) => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: b } }] }));
-  const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }, { binding: 1, resource: { buffer: mbuf } }] });
+  // The instrument faces: the page's own dial drawing, on a canvas, as a texture.
+  let atlas = null; try { atlas = panelAtlas(null); } catch (e) { console.warn("panel atlas:", e); }
+  const aw = atlas?.width ?? 4, ah = atlas?.height ?? 4;
+  const atlasT = device.createTexture({ size: [aw, ah], format: "rgba8unorm-srgb", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+  const uploadAtlas = (state) => { const a = panelAtlas(state); if (a) device.queue.copyExternalImageToTexture({ source: a.canvas }, { texture: atlasT }, [aw, ah]); };
+  const atlasS = device.createSampler({ minFilter: "linear", magFilter: "linear" });
+  const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }, { binding: 1, resource: { buffer: mbuf } }, { binding: 2, resource: atlasT.createView() }, { binding: 3, resource: atlasS }] });
+  let atlasAt = -1e9;
   const fg0 = device.createBindGroup({ layout: fbgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: atmo.env.createView() }, { binding: 2, resource: atmo.linWrapU }, { binding: 3, resource: atmo.trans.createView() }, { binding: 4, resource: atmo.lin }, { binding: 5, resource: atmo.irr.createView() }] });
   const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }] });
 
   /** Body -> W as a column-major mat4 from the flight state, then each part's hinge about its axis. */
   const bodyMatrix = (s) => { const B = s.bodyToW, p = s.posW; return new Float32Array([B[0], B[3], B[6], 0, B[1], B[4], B[7], 0, B[2], B[5], B[8], 0, p[0], p[1], p[2], 1]); };
   const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let t = 0; for (let k = 0; k < 4; k++) t += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = t; } return o; };
-  const hingeMatrix = (point, axis, angle) => {
-    const [x, y, z] = axis, c = Math.cos(angle), s = Math.sin(angle), t = 1 - c;
-    const R = [t * x * x + c, t * x * y + s * z, t * x * z - s * y, t * x * y - s * z, t * y * y + c, t * y * z + s * x, t * x * z + s * y, t * y * z - s * x, t * z * z + c];
-    const tr = [point[0] - (R[0] * point[0] + R[3] * point[1] + R[6] * point[2]), point[1] - (R[1] * point[0] + R[4] * point[1] + R[7] * point[2]), point[2] - (R[2] * point[0] + R[5] * point[1] + R[8] * point[2])];
-    return new Float32Array([R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, tr[0], tr[1], tr[2], 1]);
-  };
-  const angleOf = (kind, s) => model.hingeAngle ? model.hingeAngle(kind, s) : 0;
-  const partMatrix = (p, s) => { const body = bodyMatrix(s); if (!p.hinge) return body; return mul(body, hingeMatrix(p.hinge.point, p.hinge.axis, angleOf(p.hinge.kind, s))); };
+  const ANGLE = { prop: "propAngle" };
+  const angleOf = (kind, st) => st[ANGLE[kind] ?? kind] ?? 0;
+  const partMatrix = (p, st) => { const body = bodyMatrix(st); if (!p.hinge) return body; return mul(body, hingeOf(p.hinge, angleOf(p.hinge.kind, st))); };
   const pd = model.propDisc;
   const discMatrix = (s) => {
     // Columns: the shaft axis (local x), and two radii in the disc plane, scaled to the blade radius.
@@ -214,12 +226,13 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
   let spinning = true;
-  const isGlass = (p) => p.name === "glass" || p.glass;
+  const isGlass = (p) => !!p.transparent;
   const isProp = (p) => p.name === "prop";
   return {
     parts,
-    update(s, sPrev) {
+    update(s, sPrev, time = 0) {
       spinning = (s.rpm ?? 0) > 400;
+      if (atlas && Math.abs(time - atlasAt) > 0.5) { atlasAt = time; try { uploadAtlas(s); } catch (e) { atlas = null; console.warn("panel atlas:", e); } }
       parts.forEach((p, k) => { PU.set(partMatrix(p, s), k * 64); PU.set(partMatrix(p, sPrev), k * 64 + 16); });
       const k = parts.length;
       PU.set(discMatrix(s), k * 64); PU.set(discMatrix(sPrev), k * 64 + 16);

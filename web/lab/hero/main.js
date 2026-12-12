@@ -11,7 +11,7 @@ import { createAircraft } from "./aircraft.js";
 import { createLights } from "./lights.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
-import { buildC172, createFlight } from "./data/aircraft.js";
+import { buildC172, createFlight, loadC172Ao } from "./data/aircraft.js";
 import { toGeo, LAT0, LON0, M_EAST, M_NORTH } from "./data/frame.js";
 
 const Q = new URLSearchParams(location.search);
@@ -59,8 +59,9 @@ async function boot() {
   status("loading objects");
   const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH) });
   status("loading flight");
-  const flight = await createFlight(new URL("../../sim.wasm", location.href).href, base, { distance: num("dist", 3219) });
-  const model = buildC172();
+  const flight = await createFlight(new URL("../../sim.wasm", location.href).href, base, { distance: num("dist", 3219), hold: Q.get("hold") ?? "hands-off" });
+  let acAo = null; try { acAo = await loadC172Ao(); } catch (e) { console.warn("aircraft AO:", e); }
+  const model = buildC172(acAo ? { ao: acAo } : {});
 
   // ---- targets ----
   const GB = ["rgba8unorm-srgb", "rgba16float", "rgba8unorm", "rg16float"];
@@ -196,8 +197,8 @@ async function boot() {
   });
 
   function render() {
-    atmo.buildStatic(S.mie);
     const st = updateUniforms();
+    atmo.buildStatic(S.mie);
     const enc = device.createCommandEncoder();
     atmo.update(enc, prof);
     scenery.stats.shadowTris = 0;
