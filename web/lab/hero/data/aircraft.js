@@ -16,8 +16,8 @@
 //     wheelL, wheelR, noseWheel: positive = rolling forward.
 import { toW } from "./frame.js";
 import { IN, fs, wl, at as stationAt, SECTIONS, sectionAt, THRUST_WL, PROP_FS, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY,
-  TAIL_WL, FIN_TIP_WL, EYE, CORE_EYE, LAMPS } from "../../../aircraft/c172-geometry.js";
-import { buildCabin, MAT as CAB, PARTS as CABPART, partTransforms, HOLES, INSTRUMENTS, PANEL_N, onPanel } from "../../../aircraft/c172-cabin.js";
+  TAIL_WL, FIN_TIP_WL, EYE, CORE_EYE, LAMPS, PANEL, SCREEN, screenPoint, topWL } from "../../../aircraft/c172-geometry.js";
+import { buildCabin, MAT as CAB, PARTS as CABPART, partTransforms, HOLES, INSTRUMENTS, PANEL_N, PANEL_R, PANEL_U, onPanel, panelTopWL } from "../../../aircraft/c172-cabin.js";
 import { INST } from "../../../aircraft/c172-faces-glsl.js";
 import { drawFaces, CELLS, GRID as INK_GRID, DUAL, fuelFraction, oilTFraction, oilPFraction, OIL_T, OIL_P, ammAngle, SUCTION, suctionAngle,
   suctionEstimate, ballTravel, AI_PITCH, CDI_FULL, altimeterAngles } from "../../../aircraft/c172-faces.js";
@@ -66,13 +66,13 @@ export const MATERIALS = [
   { name: "propTipRed", baseColor: [0.5, 0.03, 0.03], metallic: 0, roughness: 0.5, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   // The cabin.
   { name: "instrumentFace", baseColor: [1, 1, 1], texture: "panelAtlas", metallic: 0, roughness: 0.55, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "instrumentPanel", baseColor: [0.095, 0.096, 0.100], metallic: 0, roughness: 0.86, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "instrumentPanel", detail: "wrinkle", baseColor: [0.095, 0.096, 0.100], metallic: 0, roughness: 0.86, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "bezel", baseColor: [0.016, 0.016, 0.016], metallic: 0, roughness: 0.38, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "glareshield", baseColor: [0.032, 0.032, 0.031], metallic: 0, roughness: 0.9, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "interiorPlastic", baseColor: [0.42, 0.40, 0.36], metallic: 0, roughness: 0.62, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "headliner", baseColor: [0.55, 0.53, 0.48], metallic: 0, roughness: 0.95, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "seatFabric", baseColor: [0.16, 0.17, 0.20], metallic: 0, roughness: 0.9, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "carpet", baseColor: [0.07, 0.075, 0.085], metallic: 0, roughness: 1, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "glareshield", detail: "leather", baseColor: [0.034, 0.036, 0.040], metallic: 0, roughness: 0.9, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "interiorPlastic", detail: "pebble", baseColor: [0.42, 0.40, 0.36], metallic: 0, roughness: 0.62, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "headliner", detail: "fabric", baseColor: [0.55, 0.53, 0.48], metallic: 0, roughness: 0.95, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "seatFabric", detail: "fabric", baseColor: [0.16, 0.17, 0.20], metallic: 0, roughness: 0.9, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "carpet", detail: "fabric", baseColor: [0.07, 0.075, 0.085], metallic: 0, roughness: 1, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "blackPlastic", baseColor: [0.022, 0.022, 0.022], metallic: 0, roughness: 0.5, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "cabinMetal", baseColor: [0.78, 0.78, 0.76], metallic: 1, roughness: 0.22, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "redPlastic", baseColor: [0.50, 0.025, 0.02], metallic: 0, roughness: 0.4, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
@@ -82,6 +82,14 @@ export const MATERIALS = [
   { name: "lampLens", baseColor: [0.6, 0.6, 0.6], metallic: 0, roughness: 0.3, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "postVinyl", baseColor: [0.105, 0.105, 0.11], metallic: 0, roughness: 0.7, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "instrumentGlass", baseColor: [1, 1, 1], metallic: 0, roughness: 0.05, clearcoat: 0, clearcoatRoughness: 0, transmission: 1, ior: 1.5, transmittance: 0.96, emissive: [0, 0, 0] },
+  // Added for the hero's detail pass (appended: the indices above are unchanged). `detail` names a procedural grain the
+  // renderer may add ("leather", "fabric", "pebble", "wrinkle"); `glow` is the luminance scale of a textured face's lit
+  // (orange) display segments, the only emissive thing in the cabin. All ILLUSTRATIVE.
+  { name: "panelSheet", detail: "wrinkle", baseColor: [1, 1, 1], texture: "panelAtlas", metallic: 0, roughness: 0.82, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "avionicsFace", baseColor: [1, 1, 1], texture: "panelAtlas", glow: 0.03, metallic: 0, roughness: 0.42, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "postPaint", baseColor: [0.30, 0.29, 0.265], metallic: 0, roughness: 0.5, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "antennaWhite", baseColor: [0.72, 0.72, 0.70], metallic: 0, roughness: 0.4, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "exhaustSteel", baseColor: [0.30, 0.24, 0.19], metallic: 1, roughness: 0.55, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
 ];
 const M = Object.fromEntries(MATERIALS.map((m, i) => [m.name, i]));
 /** aircraft/c172-cabin.js MAT -> MATERIALS index. */
@@ -574,7 +582,8 @@ function lights() {
  *   cabinFit: { moved, of, most } (how many cabin vertices were drawn inside the skin, and by how much at most, m) }.
  *
  * A part: { name, group: "exterior" | "interior", positions Float32Array xyz (B, metres), normals Float32Array,
- *   uvs? Float32Array (only "instrumentFaces": panelAtlas coordinates, v down), ao Float32Array 0..1,
+ *   uvs? Float32Array ("instrumentFaces", and "cabin" for its textured panel sheet and radio faces: panelAtlas
+ *   coordinates, v down; zero on every other vertex), ao Float32Array 0..1,
  *   material Uint8Array (index into materials, per vertex), indices Uint32Array, hinge? { point, axis, kind },
  *   transparent? true, cabinPart? (name of its transform in cabinPose) }.
  *
@@ -585,6 +594,13 @@ function lights() {
  * The cabin's surfaces face inwards and the skin's outwards, so with back-face culling the eye in the seat sees the
  * cabin, through "glassCabin", and the cowl, wings and struts beyond; and a camera outside sees the skin, and through
  * "glass" the far side of the cabin. Without culling the two shells hide each other.
+ *
+ * Hero detail (ILLUSTRATIVE, added for the look-dev page): fittings on the exterior (two com whips, the ELT's whip, the
+ * nav "cat whiskers" and the beacon's lens on the fin, the pitot tube under the left wing, fuel caps, strut cuffs, static
+ * wicks, the exhaust stack, the nose bowl's inlets); in the cabin the windscreen's posts and retainer are flat sheet-metal
+ * sections, the panel's sheet is textured from the atlas (labels, placards, the map door) and the radios have faces.
+ * The skin's panel lines, rivets, beaded control surfaces and the registration are the renderer's (lab/hero/aircraft.js),
+ * from body-space position: see REGISTRATION and decals().
  *
  * Normals. Fuselage: analytic, from central differences of the lofted sections (smooth everywhere). Every other
  * exterior surface: angle-weighted face normals averaged across faces within 40 degrees of each other, so airfoils,
@@ -632,7 +648,13 @@ export function buildC172(opts = {}) {
     for (let i = 0; i + 1 < R; i++) for (let j = 0; j < S; j++) { const a = i * S + j, b = i * S + (j + 1) % S; T.push([a, a + S, b], [b, a + S, b + S]); }
     paint("fuselage", V, T);
     // The nose bowl's face behind the spinner (the page closes it with a dark fan: no inlets are modelled) and the tail's end.
-    part("fuselage").soup(fanTris(rows[0], [STATIONS[0][0], 0, THRUST_Z], [1, 0, 0]), M.darkTrim);
+    // HERO: the bowl's face is painted, with the two cooling inlets beside the spinner and the induction inlet under it
+    // cut into it as dark openings (ILLUSTRATIVE shapes; flat, as the face is).
+    {
+      const inlet = (v) => { const y = Math.abs(v.p[1]), z = v.p[2]; return ((y - 0.25) / 0.07) ** 2 + ((z - 0.14) / 0.05) ** 2 < 1 || (y / 0.12) ** 4 + ((z - 0.40) / 0.04) ** 4 < 1 ? 1 : 0; };
+      const { V: FV, T: FT } = creased(fanTris(rows[0], [STATIONS[0][0], 0, THRUST_Z], [1, 0, 0]));
+      part("fuselage").add(FV, splitByClass(FV, FT, inlet, 3).map((t) => [t[0], t[1], t[2], t[3] === 1 ? M.matteBlack : M.paintWhite]));
+    }
     part("fuselage").soup(fanTris(rows[R - 1], ringCentre(rows[R - 1]), [-1, 0, 0]), M.paintWhite);
   }
 
@@ -754,6 +776,60 @@ export function buildC172(opts = {}) {
     else for (const [name, p] of parts) { if (name === "prop") continue; const ao = transferAo(p.raw, legacy, opts.ao); for (let i = 0; i < ao.length; i++) p.raw.ao[i] = ao[i]; }
   }
 
+  // ---- Fittings (ILLUSTRATIVE: placed by eye from photographs of 172N/P airframes, not from drawings). Added after the
+  // occlusion transfer, so they keep ao = 1. Page axes (x forward, y right, z down), as everything above.
+  {
+    const frameOf = (d) => { const p = unit(Math.abs(d[2]) < 0.9 ? [d[1], -d[0], 0] : [0, d[2], -d[1]]); return [p, cross(d, p)]; };
+    const ringAt = (c, d, r0, r1, n) => { const [p, q] = frameOf(d); return Array.from({ length: n }, (_, k) => { const t = 2 * Math.PI * k / n; return add(c, add(mul(p, Math.cos(t) * r0), mul(q, Math.sin(t) * r1))); }); };
+    /** A round rod from a to b, radius ra to rb, capped. */
+    const rod = (a, b, ra, rb, n = 6) => { const d = unit(sub(b, a)), A = ringAt(a, d, ra, ra, n), B = ringAt(b, d, rb, rb, n); return [...gridTris([A, B], true), ...fanTris(B, b, d), ...fanTris(A, a, mul(d, -1))]; };
+    /** A spindle (an ellipsoid of half length L along d, radii r0 across and r1 through): a fairing's cuff. */
+    const cuff = (c, d, L, r0, r1) => gridTris(Array.from({ length: 9 }, (_, i) => { const s = -1 + 2 * i / 8, k = Math.sqrt(Math.max(1e-4, 1 - s * s)); return ringAt(add(c, mul(d, s * L)), d, r0 * k, r1 * k, 14); }), true);
+    const skinTop = (station, butt) => [fs(station), butt * IN, wl(topWL(station, butt))];
+    const foil = (t) => naca(t, 0.02, 0.4, 0.12);
+    // Two communication whips on the cabin roof, raked aft, and the locator transmitter's whip on the tailcone.
+    for (const [station, butt] of [[50, -6.5], [63, 6.5]]) {
+      const b = skinTop(station, butt), neck = add(b, [-0.012, 0, -0.035]);
+      part("fuselage").soup([...rod(add(b, [0, 0, 0.006]), neck, 0.021, 0.008, 10), ...rod(neck, add(b, [-0.27, 0, -0.56]), 0.0055, 0.0025, 6)], M.antennaWhite, 50);
+    }
+    { const b = skinTop(124, 0); part("fuselage").soup([...rod(add(b, [0, 0, 0.004]), add(b, [-0.006, 0, -0.02]), 0.012, 0.005, 8), ...rod(add(b, [-0.006, 0, -0.02]), add(b, [-0.12, 0, -0.42]), 0.003, 0.0015, 5)], M.matteBlack, 50); }
+    // The navigation receiver's "cat whisker" pair near the fin's tip, and the beacon's red lens on the tip (unlit).
+    {
+      const f = finAt(0.9), x0 = f.xle - 0.28 * f.chord;
+      for (const s of [-1, 1]) part("tail").soup(rod([x0, s * 0.015, f.z], [x0 - 0.36, s * 0.27, f.z], 0.005, 0.0035, 6), M.aluminiumBare, 50);
+      const t = finAt(1), c = [t.xle - 0.36 * t.chord, 0, t.z + 0.004];
+      const rows = Array.from({ length: 6 }, (_, i) => { const a = i / 5 * Math.PI / 2; return ringAt(add(c, [0, 0, -0.012 - 0.045 * Math.sin(a)]), [0, 0, -1], 0.03 * Math.cos(a) + 1e-4, 0.03 * Math.cos(a) + 1e-4, 12); });
+      part("tail").soup(gridTris([ringAt(c, [0, 0, -1], 0.03, 0.03, 12), ...rows], true), M.redPlastic, 50);
+    }
+    // The pitot tube under the left wing: a blade down from the lower surface and the head pointing forward.
+    {
+      const y = -2.95, c = wingChord(y), x = WING.le - 0.18 * c, zl = wingZ(y) - foil(0.18)[1] * c;
+      part("wingL").soup([...tube([x, y, zl - 0.012], [x + 0.02, y, zl + 0.09], 0.005, 0.024, 10), ...rod([x - 0.01, y, zl + 0.09], [x + 0.19, y, zl + 0.09], 0.009, 0.0065, 8)], M.aluminiumBare, 50);
+    }
+    const wick = (p, droop) => rod(add(p, [0.012, 0, 0]), add(p, [-0.13, 0, droop]), 0.0022, 0.0012, 3);
+    for (const side of [-1, 1]) {
+      const sfx = side < 0 ? "L" : "R";
+      // Fuel filler caps on the tanks' upper skins.
+      { const y = side * 1.22, c = wingChord(y), x = WING.le - 0.34 * c, zu = wingZ(y) - foil(0.34)[0] * c;
+        part("wing" + sfx).soup(rod([x, y, zu + 0.004], [x, y, zu - 0.007], 0.043, 0.040, 16), M.aluminiumBare, 50);
+        part("wing" + sfx).soup(rod([x, y, zu - 0.007], [x, y, zu - 0.013], 0.014, 0.011, 8), M.redPlastic, 50); }
+      // Strut fairings: a cuff where the strut meets the fuselage and another under the wing.
+      { const foot = WING_STATION.strut.foot, head = WING_STATION.strut.head, F = stationAt(foot[0], foot[1] * side, foot[2]), H = stationAt(head[0], head[1] * side, head[2]), d = unit(sub(H, F));
+        part("struts").soup(cuff(add(F, mul(d, 0.02)), d, 0.12, 0.06, 0.032), M.paintWhite, 60);
+        part("struts").soup(cuff(sub(H, mul(d, 0.0)), d, 0.11, 0.058, 0.03), M.paintWhite, 60); }
+      // Static wicks on the trailing edges.
+      for (const y of [3.3, 4.75]) part("aileron" + sfx).soup(wick([WING.le - wingChord(y), y * side, wingZ(y)], 0.012), M.rubber);
+      for (const y of [0.75, 1.55]) part("elevator").soup(wick([htLe(y) - htCh(y), y * side, TAIL_Z], 0.012), M.rubber);
+    }
+    for (const h of [0.35, 0.8]) { const f = finAt(h); part("rudder").soup(wick([f.xle - f.chord, 0, f.z], 0), M.rubber); }
+    // The exhaust stack out of the lower cowl on the right, its bore dark.
+    {
+      const a = [fs(-10), 0.16, 0.68], b = [fs(-10) - 0.055, 0.16, 0.85], d = unit(sub(b, a));
+      part("fuselage").soup(rod(a, b, 0.029, 0.029, 14), M.exhaustSteel, 50);
+      part("fuselage").soup(fanTris(ringAt(add(b, mul(d, 0.0015)), d, 0.024, 0.024, 14), add(b, mul(d, 0.0015)), d), M.matteBlack);
+    }
+  }
+
   // ---- The cabin (aircraft/c172-cabin.js buildCabin), sorted into parts; the panel's sheet cut at the instruments.
   const atlas = atlasLayout(opts.atlasCell ?? 256);
   let cabinFit = null;
@@ -778,14 +854,21 @@ export function buildC172(opts = {}) {
     const partName = Object.fromEntries(Object.entries(CABPART).filter(([k]) => k !== "count").map(([k, i]) => [i, k]));
     const panel0 = onPanel(0, 6), onSheet = (i) => Math.abs(dot(sub([v[i * 12], v[i * 12 + 1], v[i * 12 + 2]], panel0), PANEL_N)) < 1e-5 && dot(V[i].n, PANEL_N) > 0.9999;
     const sheet = [], faceUv = new Set(), lists = new Map();
+    // Where a cabin point is on the panel: [BL, WL, inches proud of the face].
+    const P0 = onPanel(0, 0), cosL = Math.cos(PANEL.lean);
+    const panelCoord = (i) => { const r = sub([v[i * 12], v[i * 12 + 1], v[i * 12 + 2]], P0); return [v[i * 12 + 1] / IN, dot(r, PANEL_U) * cosL / IN, dot(r, PANEL_N) / IN]; };
     const into = (name, tri) => { let l = lists.get(name); if (!l) lists.set(name, l = []); l.push(tri); };
     for (let t = 0; t < idx.length; t += 3) {
       const a = idx[t], b = idx[t + 1], c = idx[t + 2], m = v[a * 12 + 8], pid = v[a * 12 + 10];
       if (m === CAB.panel && onSheet(a) && onSheet(b) && onSheet(c)) { sheet.push([a, b, c]); continue; }
+      // Replaced below: the windscreen's tubular posts and retainer (thin sheet-metal ones), the radios' blank displays
+      // (faces from the atlas) and the map compartment's raised door (drawn on the sheet).
+      if (m === CAB.post || m === CAB.screen) continue;
+      if (m === CAB.bezel) { const q = panelCoord(a); if (q[0] > 8 && q[0] < 18.4 && q[1] > 4.4 && q[1] < 10 && Math.abs(q[2]) < 0.3) continue; }
       if (m === CAB.face) {
         // The face's unit-disc coordinates (x right, y up) to its cell of the atlas (v down).
         const cell = atlas.cells[v[a * 12 + 9]];
-        for (const i of [a, b, c]) if (!faceUv.has(i)) { faceUv.add(i); const q = V[i].uv; V[i] = { ...V[i], uv: [cell.cx + q[0] * cell.r, cell.cy - q[1] * cell.r] }; }
+        for (const i of [a, b, c]) if (!faceUv.has(i)) { faceUv.add(i); const q = V[i].uv; V[i] = { ...V[i], uv: [cell.cx + q[0] * cell.ru, cell.cy - q[1] * cell.rv] }; }
         into("instrumentFaces", [a, b, c, M.instrumentFace]);
       } else if (m === CAB.glass) into("glassInstruments", [a, b, c, M.instrumentGlass]);
       else if (m === CAB.window) into("glassCabin", [a, b, c, M.glass]);
@@ -800,8 +883,29 @@ export function buildC172(opts = {}) {
     const hole = (q) => { for (const [b, w, r] of HOLES) if (Math.hypot(q.uv[0] - b, q.uv[1] - w) < r) return 1; return 0; };
     const cut = splitByClass(V, sheet, hole, 1).filter((t) => t[3] === 0);
     const used = new Map(), SV = [];
-    const T = cut.map((t) => [0, 1, 2].map((k) => { let j = used.get(t[k]); if (j === undefined) { j = SV.push({ p: V[t[k]].p, n: V[t[k]].n, ao: V[t[k]].ao }) - 1; used.set(t[k], j); } return j; }).concat(M.instrumentPanel));
-    part("cabin", "interior").add(SV, T);
+    // The sheet is textured: its (BL, WL) to the atlas's drawing of the panel (labels, placards, the map door).
+    const T = cut.map((t) => [0, 1, 2].map((k) => { let j = used.get(t[k]); if (j === undefined) { j = SV.push({ p: V[t[k]].p, n: V[t[k]].n, ao: V[t[k]].ao, uv: atlas.sheetUv(V[t[k]].uv[0], V[t[k]].uv[1]) }) - 1; used.set(t[k], j); } return j; }).concat(M.panelSheet));
+    part("cabin", "interior").add(SV, T, true);
+    // The radios' faces, on the front of c172-cabin.js's trays.
+    RADIO_STACK.forEach(([w, h], k) => {
+      const reg = atlas.radios[k], Q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => ({ p: onPanel(3.6 + sx * RADIO_FACE.halfWidth, w + sy * h * RADIO_FACE.halfHeight, 0.232), n: PANEL_N, ao: 1, uv: [sx < 0 ? reg.u0 : reg.u1, sy > 0 ? reg.v0 : reg.v1] }));
+      part("cabin", "interior").add(Q, [[0, 1, 2, M.avionicsFace], [0, 2, 3, M.avionicsFace]], true);
+    });
+    // The windscreen's posts and the retainer along its top edge: flat sheet-metal sections (a real 172's post is a
+    // formed channel about an inch across from the seat), where c172-cabin.js has tubes.
+    const boxStrip = (path, widthDir, half, thick) => {
+      const m = path.length - 1, rings = path.map((c, k) => {
+        const t = unit(sub(path[Math.min(m, k + 1)], path[Math.max(0, k - 1)])), w = typeof widthDir === "function" ? widthDir(t) : widthDir;
+        const a = unit(sub(w, mul(t, dot(w, t)))), b = cross(t, a);
+        return [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([sa, sb]) => add(c, add(mul(a, sa * half), mul(b, sb * thick / 2))));
+      });
+      return [...gridTris(rings, true), ...fanTris(rings[0], path[0], sub(path[0], path[1])), ...fanTris(rings[m], path[m], sub(path[m], path[m - 1]))];
+    };
+    for (const s of [-1, 1]) {
+      const foot = [SCREEN.postFootFS + 0.6, s * (SCREEN.postBL - 0.25), SCREEN.footWL - 2.2], head = [SCREEN.postHeadFS + 0.6, s * (SCREEN.headBL - 0.25), SCREEN.headWL + 0.6];
+      part("cabin", "interior").soup(boxStrip(Array.from({ length: 7 }, (_, k) => stationAt(...mix(foot, head, k / 6))), [1, 0, 0], 0.62 * IN, 0.32 * IN), M.postPaint, 30);
+    }
+    part("cabin", "interior").soup(boxStrip(Array.from({ length: 25 }, (_, k) => { const q = screenPoint(k / 12 - 1, 1.0); return stationAt(q[0] + 0.12, q[1], q[2] + 0.08); }), (t) => cross(t, [0, 0, 1]), 0.42 * IN, 0.14 * IN), M.postPaint, 30);
   }
 
   // ---- Finish: to frame B, typed arrays, bounds.
@@ -892,11 +996,38 @@ export function cabinPose(c = {}, flapsDeg = null) {
 
 /** The atlas: a 4 x 4 grid of square cells, cell k for instrument id k (aircraft/c172-faces-glsl.js INST). A face's
  *  unit radius is 0.94 of the half cell. uv 0..1, v DOWN (the canvas's rows, a WebGPU texture's). */
+/** The radio stack's trays as aircraft/c172-cabin.js builds them: [WL of the centre, height], inches, at BL 3.6; and the
+ *  face drawn on each (half extents: inches across, and a fraction of the tray's height). Top to bottom: audio panel,
+ *  two nav/coms, ADF receiver, transponder. */
+const RADIO_STACK = [[13.0, 1.3], [11.05, 2.3], [8.5, 2.0], [6.25, 2.0], [4.25, 1.6]];
+const RADIO_FACE = { halfWidth: 3.0, halfHeight: 0.46 };
+/** The registration painted on the tailcone's sides: plainly fictional. Frame B: the forward end of the text at x0, the
+ *  aft end at x1; its centre line from yc0 to yc1 (it follows the tailcone); `height` of the letters, metres. */
+export const REGISTRATION = { text: "N172GS", x0: -1.80, x1: -3.02, yc0: 0.115, yc1: 0.045, height: 0.20 };
+
+/**
+ * The atlas: 16 x 8 cells' worth of canvas (4096 x 2048 at the default 256 px cell). uv 0..1, v DOWN.
+ *   dials: a 4 x 4 grid of square cells in the top left corner, cell k for instrument id k (c172-faces-glsl.js INST);
+ *     a face's unit radius is 0.94 of the half cell (cells[id]: cx, cy, and the radius ru along u, rv along v). The only
+ *     part that changes: `dial` is its size in pixels, for a partial upload.
+ *   sheet: the instrument panel's sheet, 77 px per inch at the default cell: sheetUv(BL, WL) (inches) -> uv.
+ *   radios[k]: the face of RADIO_STACK[k].   registration: REGISTRATION.text, white on black (a mask).
+ */
 function atlasLayout(cell) {
-  const G = 4, MARGIN = 0.94, cells = {};
-  for (const [name, id] of Object.entries(INST)) cells[id] = { name, id, cx: (id % G + 0.5) / G, cy: (Math.floor(id / G) + 0.5) / G, r: 0.5 * MARGIN / G, u0: (id % G) / G, v0: Math.floor(id / G) / G, u1: (id % G + 1) / G, v1: (Math.floor(id / G) + 1) / G };
-  return { grid: G, cell, width: G * cell, height: G * cell, margin: MARGIN, cells, colorSpace: "srgb" };
+  const G = 4, MARGIN = 0.94, cells = {}, k = cell / 256, W = 16 * cell, H = 8 * cell;
+  for (const [name, id] of Object.entries(INST)) {
+    const col = id % G, row = Math.floor(id / G);
+    cells[id] = { name, id, cx: (col + 0.5) * cell / W, cy: (row + 0.5) * cell / H, r: 0.5 * MARGIN * cell / W, ru: 0.5 * MARGIN * cell / W, rv: 0.5 * MARGIN * cell / H, u0: col * cell / W, v0: row * cell / H, u1: (col + 1) * cell / W, v1: (row + 1) * cell / H };
+  }
+  const ppi = 77 * k, sx = 1028 * k, sy = 4 * k;
+  const sheet = { x: sx, y: sy, ppi, w: 2 * PANEL.halfWidth * ppi, h: (PANEL.topWL - PANEL.bottomWL) * ppi };
+  const rect = (x, y, w, h) => ({ x, y, w, h, u0: x / W, v0: y / H, u1: (x + w) / W, v1: (y + h) / H });
+  const radios = RADIO_STACK.map(([, h], i) => ({ ...rect((1032 + i * 600) * k, 1590 * k, 2 * RADIO_FACE.halfWidth * 96 * k, 2 * RADIO_FACE.halfHeight * h * 96 * k), ppi: 96 * k, heightIn: h }));
+  return { grid: G, cell, width: W, height: H, dial: { width: G * cell, height: G * cell }, margin: MARGIN, cells, sheet,
+    sheetUv: (b, w) => [(sx + (b + PANEL.halfWidth) * ppi) / W, (sy + (PANEL.topWL - w) * ppi) / H], radios, registration: rect(8 * k, 1056 * k, 1008 * k, 240 * k), colorSpace: "srgb" };
 }
+/** What a shader needs to place the atlas's decals: the registration's place on the airframe (B) and its uv rectangle. */
+export function decals() { const a = atlasLayout(256).registration; return { registration: { ...REGISTRATION, uv: [a.u0, a.v0, a.u1, a.v1] } }; }
 const srgb = (v) => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055));
 const css = (c, a = 1) => `rgba(${srgb(c[0])},${srgb(c[1])},${srgb(c[2])},${a})`;
 const COL = { ink: [0.82, 0.81, 0.77], dial: [0.012, 0.012, 0.013], green: [0.04, 0.36, 0.07], yellow: [0.78, 0.58, 0.03], red: [0.62, 0.02, 0.015], orange: [0.85, 0.33, 0.02],
@@ -913,7 +1044,7 @@ export function drawPanelAtlas(c, ink, layout, readings = {}, sys = null, date =
   const S = layout.cell, R = S / 2 * layout.margin, rd = readings ?? {}, TAU = 2 * Math.PI;
   const powered = sys ? sys.volts >= 18 : true;
   c.save();
-  c.fillStyle = css(COL.dial); c.fillRect(0, 0, layout.width, layout.height);
+  c.fillStyle = css(COL.dial); c.fillRect(0, 0, layout.dial?.width ?? layout.width, layout.dial?.height ?? layout.height);
   const cell = (id, draw, round = true) => {
     c.save();
     c.translate((id % layout.grid + 0.5) * S, (Math.floor(id / layout.grid) + 0.5) * S);
@@ -1073,10 +1204,152 @@ export function drawPanelAtlas(c, ink, layout, readings = {}, sys = null, date =
   c.restore();
 }
 
+/**
+ * The atlas's static art, drawn once: the panel's sheet (labels, placards, the map compartment's door, screws), the
+ * radios' faces and the registration's mask. ILLUSTRATIVE: generic 1980s 172 placarding and avionics, no maker's; the
+ * frequencies and counts are made up. Lit display segments are drawn in one saturated orange, which the renderer may
+ * key its (modest) emission on. Positions agree with aircraft/c172-cabin.js's switches, breakers and controls.
+ */
+export function drawPanelStatic(c, layout) {
+  const { sheet, radios, registration } = layout, q = sheet.ppi, HW = PANEL.halfWidth, TAU = 2 * Math.PI;
+  const X = (b) => sheet.x + (b + HW) * q, Y = (w) => sheet.y + (PANEL.topWL - w) * q;
+  const INKC = css(COL.ink), FONT = "Helvetica Neue, Helvetica, Arial, sans-serif", LIT = css([0.95, 0.20, 0.02]);
+  const rr = (x, y, w, h, r) => { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); };
+  const lines = (s, x, y, px, color, align = "center", weight = 600) => {
+    c.font = `${weight} ${px}px ${FONT}`; c.textAlign = align; c.textBaseline = "middle"; c.fillStyle = color;
+    String(s).split("\n").forEach((line, i, all) => c.fillText(line, x, y + (i - (all.length - 1) / 2) * px * 1.1));
+  };
+  c.save();
+  // ---- The sheet.
+  c.fillStyle = css([0.095, 0.096, 0.100]); c.fillRect(sheet.x - 4, sheet.y - 4, sheet.w + 8, sheet.h + 8);
+  const label = (s, b, w, size = 0.15, color = INKC, align = "center") => lines(s, X(b), Y(w), size * q, color, align);
+  const plate = (b0, w0, b1, w1, fill, r = 0.15) => {
+    rr(X(b0), Y(w1), (b1 - b0) * q, (w1 - w0) * q, r * q); c.fillStyle = css(fill); c.fill();
+    c.lineWidth = 0.03 * q; c.strokeStyle = css([0.02, 0.02, 0.02]); c.stroke();
+    rr(X(b0) + 0.035 * q, Y(w1) + 0.035 * q, (b1 - b0) * q - 0.07 * q, (w1 - w0) * q - 0.07 * q, r * q); c.lineWidth = 0.012 * q; c.strokeStyle = css([0.17, 0.17, 0.175]); c.stroke();
+  };
+  const screw = (b, w, r = 0.085) => {
+    c.beginPath(); c.arc(X(b), Y(w), r * q, 0, TAU); c.fillStyle = css([0.028, 0.028, 0.03]); c.fill();
+    c.beginPath(); c.arc(X(b), Y(w), r * q * 0.8, -2.6, -0.6); c.lineWidth = 0.014 * q; c.strokeStyle = css([0.22, 0.22, 0.22]); c.stroke();
+    c.beginPath(); c.moveTo(X(b) - r * q * 0.6, Y(w) + r * q * 0.3); c.lineTo(X(b) + r * q * 0.6, Y(w) - r * q * 0.3); c.lineWidth = 0.02 * q; c.strokeStyle = css([0.008, 0.008, 0.008]); c.stroke();
+  };
+  const placard = (b0, w0, b1, w1, text, size, fill = [0.012, 0.012, 0.013], ink = INKC) => {
+    rr(X(b0), Y(w1), (b1 - b0) * q, (w1 - w0) * q, 0.04 * q); c.fillStyle = css(fill); c.fill();
+    c.lineWidth = 0.012 * q; c.strokeStyle = css([0.30, 0.30, 0.29]); c.stroke();
+    lines(text, X((b0 + b1) / 2), Y((w0 + w1) / 2), size * q, ink);
+  };
+  // The shock-mounted flight group's plate, and the perimeter's screws.
+  plate(-15.05, 5.45, -0.35, 13.25, [0.088, 0.089, 0.093], 0.5);
+  for (const b of [-19.2, -14.5, -9.5, -4.5, 0.2, 7.2, 12, 16.5, 19.2]) { screw(b, PANEL.bottomWL + 0.45); if (Math.abs(b) < 13) screw(b, 14.2); }
+  for (const [b, w] of [[-14.7, 5.75], [-0.7, 5.75], [-14.7, 12.95], [-0.7, 12.95], [-7.7, 5.75]]) screw(b, w, 0.07);
+  // Left: the annunciator, the switches and their names, the breakers, the ignition switch, the primer.
+  { c.beginPath(); c.arc(X(-11.3), Y(13.72), 0.17 * q, 0, TAU); c.fillStyle = css([0.10, 0.012, 0.008]); c.fill(); c.lineWidth = 0.03 * q; c.strokeStyle = css([0.02, 0.02, 0.02]); c.stroke(); label("LOW VOLTAGE", -10.95, 13.72, 0.12, INKC, "left"); }
+  ["MASTER", "FUEL\nPUMP", "BCN", "LAND", "NAV", "STROBE", "PITOT\nHEAT", "TAXI", "AVN\nPWR"].forEach((s, k) => label(s, -17.6 + k * 1.05, 1.52, 0.135));
+  ["ALT", "BAT"].forEach((s, k) => label(s, -17.6 + (k - 0.5) * 0.3, -0.12, 0.085));
+  label("ON", -18.45, 0.95, 0.10); label("OFF", -18.45, 0.25, 0.10);
+  { c.lineWidth = 0.014 * q; c.strokeStyle = INKC; c.strokeRect(X(-18.15), Y(-1.38), 9.65 * q, 1.75 * q); }
+  ["FLAP", "INST", "AVN", "NAV\nLTS", "COM 1", "COM 2", "XPDR", "ADF", "TURN\nCOORD", "ALT\nFLD"].forEach((s, k) => label(s, -17.6 + k * 0.95, -1.68, 0.095));
+  ["10", "5", "15", "10", "10", "10", "5", "5", "5", "5"].forEach((s, k) => label(s, -17.6 + k * 0.95, -2.78, 0.10));
+  label("CIRCUIT BREAKERS  ·  PUSH TO RESET", -13.3, -3.42, 0.11);
+  for (const [s, a] of [["OFF", -70], ["R", -35], ["L", 0], ["BOTH", 35], ["START", 70]]) label(s, -17.8 + Math.sin(a * D) * 1.02, 3.0 + Math.cos(a * D) * 0.92, 0.12);
+  label("PRIMER", -19.0, -3.6, 0.10);
+  // The control wheels' escutcheons, the engine controls' and the flaps' placards.
+  for (const b of [-9.5, 9.5]) { c.beginPath(); c.arc(X(b), Y(3.4), 0.95 * q, 0, TAU); c.fillStyle = css([0.03, 0.03, 0.032]); c.fill(); c.lineWidth = 0.02 * q; c.strokeStyle = css([0.15, 0.15, 0.15]); c.stroke(); }
+  label("CARB HEAT", -3.4, -1.72, 0.125); label("PULL ON", -3.4, -3.5, 0.10);
+  label("THROTTLE", 0, -1.62, 0.135); label("PUSH OPEN", 0, -4.25, 0.10);
+  label("MIXTURE", 3.2, -1.80, 0.135); label("PULL LEAN", 3.2, -4.1, 0.10);
+  label("WING FLAPS", 7.05, -0.82, 0.125);
+  for (const [s, w] of [["UP", -1.45], ["10°", -2.15], ["20°", -2.85], ["FULL", -3.55]]) { label(s, 5.75, w, 0.105, INKC, "right"); c.fillStyle = INKC; c.fillRect(X(5.85), Y(w) - 0.012 * q, 0.22 * q, 0.024 * q); }
+  label("CABIN HT", 11.2, -1.95, 0.115); label("CABIN AIR", 13.6, -1.95, 0.115); label("PULL ON", 12.4, -4.05, 0.095);
+  // Right: the hour meter, the call sign and limitation placards, the compass card, the map compartment's door.
+  {
+    plate(7.9, 11.45, 10.5, 12.95, [0.02, 0.02, 0.022], 0.12);
+    c.fillStyle = css([0.006, 0.006, 0.006]); c.fillRect(X(8.15), Y(12.55), 2.1 * q, 0.5 * q);
+    "02417".split("").forEach((d, k) => { c.fillStyle = css([0.008, 0.008, 0.008]); c.fillRect(X(8.2 + k * 0.34), Y(12.52), 0.31 * q, 0.44 * q); lines(d, X(8.355 + k * 0.34), Y(12.3), 0.33 * q, INKC); });
+    c.fillStyle = css([0.72, 0.71, 0.66]); c.fillRect(X(8.2 + 5 * 0.34), Y(12.52), 0.31 * q, 0.44 * q); lines("3", X(8.355 + 5 * 0.34), Y(12.3), 0.33 * q, css([0.01, 0.01, 0.01]));
+    label("HOURS", 9.2, 11.75, 0.11); label("1/10", 10.07, 11.75, 0.085);
+  }
+  placard(11.2, 12.05, 14.0, 12.85, REGISTRATION.text, 0.42);
+  placard(11.2, 10.75, 14.0, 11.85, "MANEUVERS: NORMAL CATEGORY\nNO ACROBATIC MANEUVERS\nINCLUDING SPINS APPROVED", 0.105);
+  {
+    placard(14.6, 10.7, 18.2, 12.9, "", 0.1, [0.62, 0.60, 0.52]);
+    const dk = css([0.03, 0.03, 0.03]);
+    lines("COMPASS DEVIATION", X(16.4), Y(12.62), 0.12 * q, dk);
+    ["FOR", "N", "30", "60", "E", "120", "150"].forEach((s, k) => lines(s, X(14.95 + k * 0.48), Y(12.25), 0.105 * q, dk));
+    ["STEER", "001", "029", "061", "092", "121", "149"].forEach((s, k) => lines(s, X(14.95 + k * 0.48), Y(11.95), 0.10 * q, dk, "center", 400));
+    ["FOR", "S", "210", "240", "W", "300", "330"].forEach((s, k) => lines(s, X(14.95 + k * 0.48), Y(11.5), 0.105 * q, dk));
+    ["STEER", "179", "209", "241", "272", "301", "329"].forEach((s, k) => lines(s, X(14.95 + k * 0.48), Y(11.2), 0.10 * q, dk, "center", 400));
+    c.fillStyle = dk; for (const w of [12.42, 11.72, 11.02]) c.fillRect(X(14.7), Y(w), 3.4 * q, 0.012 * q);
+  }
+  plate(8.2, 4.6, 18.2, 9.8, [0.105, 0.106, 0.110], 0.35);
+  placard(9.9, 5.25, 16.5, 7.55, "THIS AIRPLANE MUST BE OPERATED AS A NORMAL OR UTILITY CATEGORY\nAIRPLANE IN COMPLIANCE WITH THE OPERATING LIMITATIONS STATED IN\nTHE FORM OF PLACARDS, MARKINGS AND MANUALS.\n\nNO ACROBATIC MANEUVERS APPROVED IN THE NORMAL CATEGORY.\nALTITUDE LOSS IN A STALL RECOVERY 180 FT.\nFLIGHT INTO KNOWN ICING CONDITIONS PROHIBITED.\nTHIS AIRPLANE IS CERTIFIED FOR DAY - NIGHT - VFR - IFR FLIGHT.", 0.118);
+  label("MAP", 13.2, 8.25, 0.12);
+  // The jacks and the cabin's small things on the far right.
+  for (const [b, s] of [[16.6, "MIC"], [18.2, "PHONE"]]) {
+    c.beginPath(); c.arc(X(b), Y(2.3), 0.27 * q, 0, TAU); c.fillStyle = css([0.35, 0.35, 0.34]); c.fill();
+    c.beginPath(); c.arc(X(b), Y(2.3), 0.15 * q, 0, TAU); c.fillStyle = css([0.004, 0.004, 0.004]); c.fill(); label(s, b, 2.85, 0.11);
+  }
+  { c.beginPath(); c.arc(X(17.4), Y(-2.6), 0.42 * q, 0, TAU); c.fillStyle = css([0.012, 0.012, 0.012]); c.fill(); c.lineWidth = 0.05 * q; c.strokeStyle = css([0.25, 0.25, 0.24]); c.stroke(); label("12V  10A MAX", 17.4, -3.3, 0.095); }
+  placard(15.3, 0.25, 19.3, 1.05, "ALT STATIC AIR  ·  PULL ON", 0.11);
+
+  // ---- The radios. Each face in its own inches: x right, y up from the face's centre.
+  radios.forEach((R, i) => {
+    const p = R.ppi, h = R.heightIn, cx = R.x + R.w / 2, cy = R.y + R.h / 2, px = (x) => cx + x * p, py = (y) => cy - y * p;
+    c.save(); c.beginPath(); c.rect(R.x - 2, R.y - 2, R.w + 4, R.h + 4); c.clip();
+    c.fillStyle = css([0.016, 0.016, 0.018]); c.fillRect(R.x - 2, R.y - 2, R.w + 4, R.h + 4);
+    rr(R.x + 0.04 * p, R.y + 0.04 * p, R.w - 0.08 * p, R.h - 0.08 * p, 0.08 * p); c.lineWidth = 0.015 * p; c.strokeStyle = css([0.10, 0.10, 0.105]); c.stroke();
+    const txt = (s, x, y, size, color = INKC, align = "center", weight = 600) => lines(s, px(x), py(y), size * p, color, align, weight);
+    const win = (x0, y0, x1, y1) => { rr(px(x0), py(y1), (x1 - x0) * p, (y1 - y0) * p, 0.05 * p); c.fillStyle = css([0.010, 0.0035, 0.003]); c.fill(); c.lineWidth = 0.02 * p; c.strokeStyle = css([0.05, 0.05, 0.052]); c.stroke(); };
+    const lit = (s, x, y, size, align = "center") => { c.font = `italic 700 ${size * p}px ${FONT}`; c.textAlign = align; c.textBaseline = "middle"; c.fillStyle = LIT; c.fillText(s, px(x), py(y)); };
+    const button = (x, y, w, hh, s = "", size = 0.1) => { rr(px(x - w / 2), py(y + hh / 2), w * p, hh * p, 0.04 * p); c.fillStyle = css([0.085, 0.085, 0.09]); c.fill(); c.lineWidth = 0.012 * p; c.strokeStyle = css([0.2, 0.2, 0.2]); c.stroke(); if (s) txt(s, x, y, size); };
+    const knobRing = (x, y, s, side) => { c.beginPath(); c.arc(px(x), py(y), 0.36 * p, 0, TAU); c.lineWidth = 0.02 * p; c.strokeStyle = css([0.09, 0.09, 0.09]); c.stroke(); txt(s, x + side * 0.5, y, 0.085, INKC, side > 0 ? "left" : "right"); };
+    if (i === 0) {
+      txt("AUDIO", -2.72, 0.40, 0.09, INKC, "left");
+      ["COM 1", "COM 2", "BOTH", "NAV 1", "NAV 2", "MKR", "ADF", "SPKR"].forEach((s, k) => {
+        const x = -2.45 + k * 0.7; button(x, -0.16, 0.5, 0.36); txt(s, x, 0.20, 0.10);
+        if (k === 0 || k === 7) { c.beginPath(); c.arc(px(x), py(-0.16), 0.05 * p, 0, TAU); c.fillStyle = LIT; c.fill(); }
+      });
+    } else if (i === 1 || i === 2) {
+      const f = i === 1 ? ["118.30", "121.70", "110.50", "114.10"] : ["124.85", "121.50", "112.30", "108.90"], y0 = 0.02 * h, y1 = 0.40 * h, ym = (y0 + y1) / 2;
+      win(-2.78, y0, -0.12, y1); win(0.12, y0, 2.78, y1);
+      lit(f[0], -2.12, ym - 0.02, 0.30); lit(f[1], -0.78, ym - 0.02, 0.30); lit(f[2], 0.78, ym - 0.02, 0.30); lit(f[3], 2.12, ym - 0.02, 0.30);
+      txt("COMM", -2.12, y0 - 0.12, 0.085); txt("STBY", -0.78, y0 - 0.12, 0.085); txt("NAV", 0.78, y0 - 0.12, 0.085); txt("STBY", 2.12, y0 - 0.12, 0.085);
+      knobRing(-2.4, -0.24 * h, "OFF · VOL\nPULL TEST", 1); knobRing(2.3, -0.24 * h, "VOL\nPULL IDENT", -1);
+      for (const x of [-0.42, 0.42]) { button(x, -0.27 * h, 0.5, 0.26); c.fillStyle = INKC; c.beginPath(); c.moveTo(px(x - 0.15), py(-0.27 * h)); c.lineTo(px(x - 0.04), py(-0.27 * h + 0.06)); c.lineTo(px(x - 0.04), py(-0.27 * h - 0.06)); c.closePath(); c.fill(); c.beginPath(); c.moveTo(px(x + 0.15), py(-0.27 * h)); c.lineTo(px(x + 0.04), py(-0.27 * h + 0.06)); c.lineTo(px(x + 0.04), py(-0.27 * h - 0.06)); c.closePath(); c.fill(); }
+      txt(i === 1 ? "NAV / COMM 1" : "NAV / COMM 2", 0, -0.42 * h + 0.02, 0.075);
+    } else if (i === 3) {
+      const y0 = 0.02 * h, y1 = 0.40 * h, ym = (y0 + y1) / 2;
+      win(-2.78, y0, 0.9, y1); lit("350", -2.0, ym - 0.02, 0.34); lit("ADF", -0.95, ym + 0.14, 0.13); lit("FLT  0:12", 0.05, ym - 0.1, 0.17);
+      txt("ADF", 1.9, ym, 0.16);
+      ["ADF", "BFO", "FRQ", "FLT/ET", "SET/RST"].forEach((s, k) => button(-1.3 + k * 0.65, -0.27 * h, 0.56, 0.28, s, 0.085));
+      knobRing(-2.4, -0.24 * h, "", 1); knobRing(2.3, -0.24 * h, "", -1); txt("OFF · VOL", -2.4, -0.24 * h + 0.47, 0.075);
+    } else {
+      const y0 = 0.0 * h, y1 = 0.40 * h, ym = (y0 + y1) / 2;
+      win(-1.5, y0, 1.5, y1); lit("1200", 0.25, ym - 0.02, 0.36); lit("ALT", -1.05, ym + 0.12, 0.12); lit("FL 025", -0.98, ym - 0.14, 0.12);
+      button(-2.3, ym, 0.7, 0.34, "IDENT", 0.10); button(2.3, ym, 0.7, 0.34, "VFR", 0.10);
+      for (let k = 0; k < 8; k++) button(-1.33 + k * 0.38, -0.27 * h, 0.32, 0.27, String(k), 0.12);
+      txt("OFF  SBY  ON  ALT", -2.4, -0.24 * h + 0.45, 0.06, INKC, "left");
+    }
+    c.restore();
+  });
+
+  // ---- The registration: white on black, fitted to its rectangle.
+  {
+    const R = registration, pad = 0.03 * R.w;
+    c.fillStyle = "#000"; c.fillRect(R.x - 8, R.y - 8, R.w + 16, R.h + 16);
+    c.font = `700 ${R.h}px ${FONT}`; c.textAlign = "left"; c.textBaseline = "alphabetic";
+    const m = c.measureText(REGISTRATION.text), wide = m.width || R.w, up = m.actualBoundingBoxAscent || R.h * 0.72, sx = (R.w - 2 * pad) / wide, sy = (R.h - 2 * pad) / up;
+    c.save(); c.translate(R.x + pad, R.y + R.h - pad); c.scale(sx, sy); c.fillStyle = "#fff"; c.fillText(REGISTRATION.text, 0, 0); c.restore();
+  }
+  c.restore();
+}
+
 let atlasCache = null;
 /**
  * The instruments' faces as a texture, in a browser: draws them for `state` and returns
- *   { canvas (an OffscreenCanvas, or a <canvas> where there is none; 4 x 4 cells), width, height, cells, colorSpace: "srgb" }.
+ *   { canvas (an OffscreenCanvas, or a <canvas> where there is none), width, height, dial, cells, colorSpace: "srgb" }.
+ * Only the dials (the top left `dial.width` x `dial.height` pixels) are redrawn by a later call; the rest (the panel's
+ * sheet, the radios, the registration: atlasLayout, drawPanelStatic) is drawn once, so upload it whole the first time.
  * cells[id] = { name, cx, cy, r, u0, v0, u1, v1 } (uv 0..1, v down): the same numbers the "instrumentFaces" part's uvs
  * were made with (a face's unit disc is centre (cx, cy), radius r). Upload with copyExternalImageToTexture to an
  * rgba8unorm-srgb texture; the colours are the page's linear reflectances encoded as sRGB. The canvas is reused: call
@@ -1094,10 +1367,12 @@ export function panelAtlas(state = null, opts = {}) {
     if (!canvas || !ink) return null;
     drawFaces(ink.getContext("2d"), cell);
     atlasCache = { layout, canvas, ink, ctx: canvas.getContext("2d") };
+    atlasCache.ctx.fillStyle = "#000"; atlasCache.ctx.fillRect(0, 0, layout.width, layout.height);
+    try { drawPanelStatic(atlasCache.ctx, layout); } catch (e) { console.warn("panel atlas (static art):", e); }
   }
   const { layout, canvas, ink, ctx } = atlasCache;
   drawPanelAtlas(ctx, ink, layout, state?.instruments ?? state?.readings ?? null, state?.systems ?? null, state?.date ?? null);
-  return { canvas, width: layout.width, height: layout.height, cells: layout.cells, colorSpace: "srgb" };
+  return { canvas, width: layout.width, height: layout.height, dial: layout.dial, cells: layout.cells, colorSpace: "srgb" };
 }
 
 // =====================================================================================================================

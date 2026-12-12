@@ -5,14 +5,22 @@ import { shader } from "./gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "./shaders/common.js";
 import { GBUF_WGSL } from "./terrain.js";
 import { MAT } from "./lighting.js";
-import { hingeMatrix as hingeOf, panelAtlas } from "./data/aircraft.js";
+import { hingeMatrix as hingeOf, panelAtlas, decals, MATERIALS } from "./data/aircraft.js";
 
-const MAX_MATERIALS = 32;
+const MAX_MATERIALS = 48;
 const PART_WGSL = /* wgsl */`
-struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f }
-struct Material { base: vec4f, surf: vec4f }   // base rgb + metallic; roughness, clearcoat, transmission, emissive
+struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f }   // flags.x of an airframe part: its skin (SKIN)
+// base rgb + metallic; roughness, clearcoat, textured, emissive; grain: frequency (1/m), normal and albedo amplitude, display glow
+struct Material { base: vec4f, surf: vec4f, fx: vec4f }
 struct Materials { m: array<Material, ${MAX_MATERIALS}> }
 `;
+/** How a part's painted skin is detailed (Part.flags.x): where its seams, rivet rows and corrugations run. */
+const SKIN = { none: 0, fuselage: 1, wing: 2, flap: 3, tail: 4, elevator: 5, rudder: 6 };
+const SKIN_OF = { fuselage: SKIN.fuselage, wingL: SKIN.wing, wingR: SKIN.wing, flapL: SKIN.flap, flapR: SKIN.flap, aileronL: SKIN.flap, aileronR: SKIN.flap, tail: SKIN.tail, elevator: SKIN.elevator, rudder: SKIN.rudder };
+/** A material's `detail`: [grain frequency (1/m), normal amplitude, albedo amplitude]. */
+const GRAIN = { leather: [900, 0.24, 0.10], fabric: [1300, 0.20, 0.12], pebble: [1400, 0.20, 0.08], wrinkle: [1200, 0.28, 0.10] };
+const REG = decals().registration, STRIPE = MATERIALS.find((m) => m.name === "paintStripe").baseColor;
+const f = (v) => Number(v).toFixed(5);
 
 const AC_WGSL = FRAME_WGSL + GBUF_WGSL + PART_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -29,6 +37,131 @@ struct VOut {
   @location(4) ao: f32,
   @location(5) local: vec3f,
   @location(6) uv: vec2f,
+  @location(7) nb: vec3f,
+}
+fn wrapd(c: f32, sp: f32) -> f32 { return (fract(c / sp + 0.5) - 0.5) * sp; }
+// A lap seam at signed distance d (m) across it, running along t: a narrow groove and, 12 mm to its +d side, a row of
+// rivet heads "pitch" apart (none if pitch <= 0). fw: the pixel's footprint (m), so a seam thinner than a pixel fades
+// instead of aliasing and a rivet row becomes a faint line. Returns the normal's tilt across and along, and a darkening.
+fn seam(d: f32, t: f32, fw: f32, pitch: f32, line: f32) -> vec3f {
+  let w = max(0.0011, fw * 0.75);
+  let g = exp(-d * d / (w * w)) * min(1.0, 0.0018 / w) * line;
+  var o = vec3f(-d / w * g * 1.1, 0.0, g * 0.6);
+  if (pitch > 0.0) {
+    let e = d - 0.012;
+    let rv = sat(1.5 - fw / 0.003);
+    if (rv > 0.0) {
+      let q = vec2f(e, wrapd(t, pitch)) / 0.003;
+      let dome = exp(-dot(q, q));
+      o += vec3f(q * dome * 0.5, dome * 0.12) * rv;
+    }
+    o.z += exp(-e * e / (w * w * 4.0)) * 0.05 * (1.0 - rv) * min(1.0, 0.004 / w);
+  }
+  return o;
+}
+struct Skin { g: vec3f, dark: f32, soot: f32, text: f32 }
+// The painted skin's detail at body point p (frame B: x forward, y up, z right) with body normal n: g is added to the
+// normal (body space), dark is dirt in seams and streaks, soot the exhaust's trail, text the registration's mask.
+// ILLUSTRATIVE: frames, ribs and spars are spaced as a 172's look in photographs, not from its drawings.
+fn skin(kind: i32, p: vec3f, n: vec3f, fw: f32) -> Skin {
+  var s: Skin;
+  s.g = vec3f(0.0); s.dark = 0.0; s.soot = 0.0; s.text = 0.0;
+  let ex = vec3f(1.0, 0.0, 0.0); let ey = vec3f(0.0, 1.0, 0.0); let ez = vec3f(0.0, 0.0, 1.0);
+  let sz = select(-1.0, 1.0, p.z > 0.0);
+  let az = abs(p.z);
+  if (kind == ${SKIN.fuselage}) {
+    let side = abs(n.z) > 0.45;
+    let level = abs(n.y) > 0.7;
+    let around = select(p.y, p.z, level);
+    let eAround = select(ey, ez, level);
+    if (p.x < -1.72) {
+      // Tailcone: frames every 0.44 m, a lap and a stringer's rivets along each side, the top's centre lap.
+      let d = wrapd(p.x + 1.72, 0.44);
+      let a = seam(d, around, fw, 0.028, 1.0);
+      s.g += ex * a.x + eAround * a.y; s.dark += a.z;
+      let bay = floor((p.x + 1.72) / 0.44 + 0.5);
+      s.g += ex * (-sin(d / 0.44 * 6.2832) * 0.010 * (0.5 + hash21(vec2f(bay, sz * 3.0 + 7.0))));
+      if (side) {
+        let t = sat((-1.59 - p.x) / 3.81);
+        let yc = mix(-0.086, 0.073, t); let hh = mix(0.476, 0.03, t);
+        let b1 = seam(p.y - (yc + 0.42 * hh), p.x, fw, 0.03, 1.0);
+        let b2 = seam(p.y - (yc - 0.5 * hh), p.x, fw, 0.03, 0.0);
+        s.g += ey * (b1.x + b2.x) + ex * (b1.y + b2.y); s.dark += b1.z + b2.z;
+      }
+      if (n.y > 0.75) { let c = seam(p.z, p.x, fw, 0.03, 1.0); s.g += ez * c.x + ex * c.y; s.dark += c.z; }
+    } else if (p.x < 1.176) {
+      // Cabin: the frame behind the rear seats, the doors' sills, the baggage door on the left.
+      let a = seam(p.x + 1.07, around, fw, 0.028, 1.0);
+      s.g += ex * a.x + eAround * a.y; s.dark += a.z;
+      if (side && p.x > -0.483 && p.x < 0.47) { let c = seam(-(p.y + 0.60), p.x, fw, 0.0, 1.3); s.g -= ey * c.x; s.dark += c.z; }
+      if (side && p.z < 0.0) {
+        let q = abs(p.xy - vec2f(-0.80, -0.30)) - vec2f(0.19, 0.24);
+        if (max(q.x, q.y) > -0.03) {
+          let c = seam(max(q.x, q.y), 0.0, fw, 0.0, 1.3);
+          s.g += select(ey * sign(p.y + 0.30), ex * sign(p.x + 0.80), q.x > q.y) * c.x; s.dark += c.z;
+        }
+      }
+    } else {
+      // Cowl: the firewall's joint and the nose bowl's with their fasteners, the split line along each side.
+      let a = seam(p.x - 1.176, around, fw, 0.075, 1.4);
+      let b = seam(1.93 - p.x, around, fw, 0.06, 1.0);
+      s.g += ex * (a.x - b.x) + eAround * (a.y + b.y); s.dark += a.z + b.z;
+      if (side && p.x < 1.93) { let c = seam(p.y + 0.075, p.x, fw, 0.11, 1.4); s.g += ey * c.x + ex * c.y; s.dark += c.z; }
+    }
+    // The registration, read from outside on either side.
+    if (side && p.x < ${f(REG.x0)} && p.x > ${f(REG.x1)}) {
+      let t = (${f(REG.x0)} - p.x) / ${f(REG.x0 - REG.x1)};
+      let v = (mix(${f(REG.yc0)}, ${f(REG.yc1)}, t) + ${f(REG.height / 2)} - p.y) / ${f(REG.height)};
+      if (v > 0.0 && v < 1.0) {
+        let uv = mix(vec2f(${f(REG.uv[0])}, ${f(REG.uv[1])}), vec2f(${f(REG.uv[2])}, ${f(REG.uv[3])}), vec2f(select(1.0 - t, t, p.z < 0.0), v));
+        s.text = textureSampleLevel(atlasT, atlasS, uv, 0.0).r;
+      }
+    }
+    // The exhaust's soot aft of the stack along the belly, and the belly's general grime.
+    if (n.y < 0.2) {
+      let dx = 1.37 - p.x;
+      let wd = 0.05 + 0.09 * max(dx, 0.0);
+      let u = (p.z - 0.16) / wd;
+      s.soot = exp(-u * u) * exp(-max(dx, 0.0) / 1.4) * smoothstep(-0.02, 0.12, dx) * sat(0.4 - n.y * 2.0) * (0.5 + 0.5 * vnoise(vec2f(p.z * 40.0, p.x * 4.0))) * 0.75;
+      s.dark += 0.16 * fbm(vec2f(p.x * 1.5, p.z * 18.0)) * sat(-n.y * 2.0 - 0.6);
+    }
+    // Rain streaks down the sides.
+    if (side) { s.dark += 0.07 * vnoise(vec2f(p.x * 34.0, p.y * 2.2)) * vnoise(vec2f(p.x * 3.0, 4.0)); }
+  } else if (kind == ${SKIN.wing}) {
+    if (abs(n.y) > 0.3) {
+      // Ribs every 0.46 m with the skin dished a little between them; the spars' rivet lines; streaks running aft.
+      let d = wrapd(az - 0.52, 0.46);
+      let a = seam(d, p.x, fw, 0.03, 1.0);
+      let bay = floor((az - 0.52) / 0.46 + 0.5);
+      s.g += ez * sz * (a.x - sin(d / 0.46 * 6.2832) * 0.009 * (0.4 + hash21(vec2f(bay, sz + 2.0)))) + ex * a.y;
+      let b = seam(p.x - 0.16, p.z, fw, 0.03, 1.0);
+      let c = seam(p.x + 0.40, p.z, fw, 0.03, 0.6);
+      s.g += ex * (b.x + c.x) + ez * (b.y + c.y);
+      s.dark += a.z + b.z + c.z + 0.07 * vnoise(vec2f(p.z * 55.0, p.x * 1.6));
+    }
+  } else if (kind == ${SKIN.flap} || kind == ${SKIN.elevator} || kind == ${SKIN.rudder}) {
+    // Control surfaces and flaps: the 172's beaded (corrugated) skins, the beads running chordwise.
+    let c = select(p.z, p.y, kind == ${SKIN.rudder});
+    let facing = select(abs(n.y), abs(n.z), kind == ${SKIN.rudder});
+    if (facing > 0.3) {
+      let ph = c / 0.078 * 6.2832;
+      let bead = 0.5 + 0.5 * cos(ph);
+      let fade = sat(1.4 - fw / 0.02);
+      s.g += select(ez, ey, kind == ${SKIN.rudder}) * (bead * sin(ph) * 0.22 * fade);
+      s.dark += 0.05 * (1.0 - bead) * fade;
+    }
+  } else if (kind == ${SKIN.tail}) {
+    if (abs(n.y) > 0.6) {
+      let a = seam(wrapd(az - 0.10, 0.36), p.x, fw, 0.03, 1.0);
+      let b = seam(p.x + 4.76 + 0.10 * az, p.z, fw, 0.03, 1.0);
+      s.g += ez * sz * a.x + ex * (a.y + b.x) + ez * b.y; s.dark += a.z + b.z;
+    } else if (abs(n.z) > 0.6 && p.y > 0.2) {
+      let a = seam(wrapd(p.y - 0.20, 0.31), p.x, fw, 0.03, 1.0);
+      let b = seam((p.x + 4.415 + 0.925 * (p.y - 0.149) / 1.295) * 0.8, p.y, fw, 0.03, 1.0);
+      s.g += ey * a.x + ex * (a.y + b.x) + ey * b.y; s.dark += a.z + b.z;
+    }
+  }
+  return s;
 }
 @vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) k: vec4u, @location(3) uv: vec2f) -> VOut {
   var o: VOut;
@@ -39,26 +172,54 @@ struct VOut {
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(prevWorld - F.prevCamPos.xyz), 1.0);
   o.normal = (P.model * vec4f(n, 0.0)).xyz;
-  o.mat = k.x; o.ao = f32(k.y) / 255.0; o.local = p; o.uv = uv;
+  o.mat = k.x; o.ao = f32(k.y) / 255.0; o.local = p; o.uv = uv; o.nb = n;
   return o;
 }
 @fragment fn fs(i: VOut, @builtin(front_facing) front: bool) -> GOut {
-  let face = textureSample(atlasT, atlasS, i.uv).rgb;
+  // The atlas has no mips: four taps over the pixel's footprint stand in for them (its art is at most ~2x minified).
+  let du = dpdx(i.uv) * 0.25; let dv = dpdy(i.uv) * 0.25;
+  let face = (textureSampleLevel(atlasT, atlasS, i.uv + du + dv * 0.5, 0.0).rgb + textureSampleLevel(atlasT, atlasS, i.uv - du - dv * 0.5, 0.0).rgb
+    + textureSampleLevel(atlasT, atlasS, i.uv + dv - du * 0.5, 0.0).rgb + textureSampleLevel(atlasT, atlasS, i.uv - dv + du * 0.5, 0.0).rgb) * 0.25;
+  let fw = length(fwidth(i.local));
+  let fg = sqrt(length(dpdx(i.local)) * length(dpdy(i.local)));
   let m = M.m[min(i.mat, ${MAX_MATERIALS - 1}u)];
   var N = normalize(i.normal);
-  if (!front) { N = -N; }
+  var nb = normalize(i.nb);
+  if (!front) { N = -N; nb = -nb; }
   var o: GOut;
   var id = ${MAT.default}.0; var param = 0.0;
   var rough = m.surf.x;
   var albedo = m.base.rgb;
   if (m.surf.z > 0.5) { albedo = face; }
   if (m.surf.y > 0.0) {
-    id = ${MAT.clearcoat}.0; param = m.surf.y;
-    // Paint is not optically flat: a faint orange peel keeps reflections from looking like a mirror ball.
+    id = ${MAT.clearcoat}.0;
+    let s = skin(i32(P.flags.x + 0.5), i.local, nb, fw);
+    // Paint is not optically flat: a faint orange peel keeps reflections from looking like a mirror ball. On top of
+    // it the skin's own relief (seams, rivets, beads, dished bays), turned from the body's frame to the world's.
     let q = i.local * 90.0;
-    N = normalize(N + (vec3f(vnoise(q.xy), vnoise(q.yz + 7.0), vnoise(q.zx + 3.0)) - 0.5) * 0.012);
+    let peel = (vec3f(vnoise(q.xy), vnoise(q.yz + 7.0), vnoise(q.zx + 3.0)) - 0.5) * 0.012;
+    let g = s.g - nb * dot(s.g, nb);
+    N = normalize(N + (P.model * vec4f(g, 0.0)).xyz + peel);
+    // Wear: the coat is duller in patches, in the seams' dirt and where the exhaust has sooted it.
+    let wear = fbm(i.local.xz * 2.3 + i.local.y * 1.7);
+    let dirt = sat(s.dark);
+    albedo = mix(albedo, vec3f(${STRIPE.map(f).join(", ")}), s.text);
+    albedo = mix(albedo * (1.0 - 0.75 * dirt), vec3f(0.07, 0.06, 0.05), s.soot);
+    rough = sat(rough + (wear - 0.5) * 0.22 + s.soot * 0.35 + dirt * 0.3);
+    param = m.surf.y * (0.78 + 0.22 * smoothstep(0.3, 0.7, wear)) * (1.0 - 0.85 * s.soot) * (1.0 - 0.6 * dirt);
+  }
+  if (m.fx.x > 0.0) {
+    // Upholstery, vinyl and textured paint: a grain in the normal, the albedo and the roughness, faded before it aliases.
+    let q = i.local * m.fx.x;
+    let fade = sat(1.6 - fg * m.fx.x * 1.3);
+    let g3 = vec3f(vnoise(q.xz + q.y * vec2f(0.61, 0.27)), vnoise(q.zy * 1.03 + q.x * vec2f(0.41, 0.77) + 11.0), vnoise(q.yx * 0.97 + q.z * vec2f(0.53, 0.31) + 5.0)) - 0.5;
+    N = normalize(N + (P.model * vec4f(g3, 0.0)).xyz * (m.fx.y * fade));
+    albedo *= 1.0 + g3.x * m.fx.z * fade * 2.0;
+    rough = sat(rough + g3.y * 0.25 * fade);
   }
   if (m.surf.w > 0.0) { id = ${MAT.emissive}.0; param = m.surf.w; }
+  // A display's lit segments (drawn in one saturated orange) glow a little; the rest of its face is only lit.
+  if (m.fx.w > 0.0) { id = ${MAT.emissive}.0; param = m.fx.w * sat((face.r - 1.5 * face.g - face.b) * 3.0); }
   o.albedo = vec4f(albedo, rough);
   o.normal = vec4f(N, id);
   o.mat = vec4f(m.base.a, i.ao, param, 0.0);
@@ -102,6 +263,20 @@ fn sunAt(world: vec3f) -> vec3f {
   // A little surface haze and dust catching the light, more at grazing angles.
   let haze = 0.012 + 0.03 * pow(1.0 - nv, 2.0);
   L += (sunAt(i.world) * nl + textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * F.sunE.rgb) / PI * haze * vec3f(0.8, 0.85, 0.9);
+  // Looking towards the sun through the pane: its film of dust scatters forward (a veil that brightens towards the
+  // sun, blotchy with the film) and its fine scratches catch the light as short bright hairlines near the sun.
+  // Restrained: an optical depth of about half a percent. The sun lights the film from either side of the pane.
+  let vs = dot(-V, F.sunDir.xyz);
+  if (vs > 0.0) {
+    let pl = i.local;
+    let film = 0.55 + 0.9 * fbm(pl.zy * 7.0 + pl.x * 3.0);
+    let a1 = dot(pl, vec3f(0.31, 0.83, 0.46)); let b1 = dot(pl, vec3f(0.62, -0.52, 0.59));
+    let a2 = dot(pl, vec3f(-0.44, 0.35, 0.83)); let b2 = dot(pl, vec3f(0.55, 0.80, -0.24));
+    let hair = pow(vnoise(vec2f(a1 * 1400.0, b1 * 18.0)), 9.0) + pow(vnoise(vec2f(a2 * 1100.0, b2 * 14.0 + 3.0)), 9.0);
+    let lit = sat(abs(dot(N, F.sunDir.xyz)) * 5.0);
+    let veil = 0.0045 * film * (phaseHG(vs, 0.82) + 0.25 * phaseHG(vs, 0.45)) + 0.9 * hair * pow(vs, 28.0) * 0.02;
+    L += sunAt(i.world) * lit * veil / max(nv, 0.25) * vec3f(1.0, 0.97, 0.92);
+  }
   // Premultiplied over: the scene behind is dimmed by the tint and by what was reflected.
   let alpha = sat(0.07 + Fr + haze);
   return vec4f(min(L * F.sunE.w, vec3f(300.0)), alpha);
@@ -189,11 +364,11 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const slots = parts.length + 1;
   const PU = new Float32Array(slots * PART_BYTES / 4);
   const pbuf = device.createBuffer({ size: PU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const MU = new Float32Array(MAX_MATERIALS * 8);
+  const MU = new Float32Array(MAX_MATERIALS * 12);
   model.materials.slice(0, MAX_MATERIALS).forEach((m, k) => {
     // A well-kept aeroplane: the data's weathered coat (0.6 at roughness 0.2) is drawn as a full, smooth one.
     const paint = (m.clearcoat ?? 0) > 0;
-    MU.set([...m.baseColor, m.metallic ?? 0, paint ? 0.38 : m.roughness ?? 0.5, paint ? 1 : 0, m.texture ? 1 : 0, Math.max(...(m.emissive ?? [0]))], k * 8);
+    MU.set([...m.baseColor, m.metallic ?? 0, paint ? 0.38 : m.roughness ?? 0.5, paint ? 1 : 0, m.texture ? 1 : 0, Math.max(...(m.emissive ?? [0])), ...(GRAIN[m.detail] ?? [0, 0, 0]), m.glow ?? 0], k * 12);
   });
   const mbuf = device.createBuffer({ size: MU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(mbuf, 0, MU);
@@ -203,7 +378,13 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   let atlas = null; try { atlas = panelAtlas(null); } catch (e) { console.warn("panel atlas:", e); }
   const aw = atlas?.width ?? 4, ah = atlas?.height ?? 4;
   const atlasT = device.createTexture({ size: [aw, ah], format: "rgba8unorm-srgb", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-  const uploadAtlas = (state) => { const a = panelAtlas(state); if (a) device.queue.copyExternalImageToTexture({ source: a.canvas }, { texture: atlasT }, [aw, ah]); };
+  // The whole atlas once (its static art: the panel's sheet, the radios, the registration); then only the dials.
+  let atlasWhole = false;
+  const uploadAtlas = (state) => {
+    const a = panelAtlas(state); if (!a) return;
+    device.queue.copyExternalImageToTexture({ source: a.canvas }, { texture: atlasT }, atlasWhole && a.dial ? [a.dial.width, a.dial.height] : [aw, ah]);
+    atlasWhole = true;
+  };
   const atlasS = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }, { binding: 1, resource: { buffer: mbuf } }, { binding: 2, resource: atlasT.createView() }, { binding: 3, resource: atlasS }] });
   let atlasAt = -1e9;
@@ -233,7 +414,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     update(s, sPrev, time = 0) {
       spinning = (s.rpm ?? 0) > 400;
       if (atlas && Math.abs(time - atlasAt) > 0.5) { atlasAt = time; try { uploadAtlas(s); } catch (e) { atlas = null; console.warn("panel atlas:", e); } }
-      parts.forEach((p, k) => { PU.set(partMatrix(p, s), k * 64); PU.set(partMatrix(p, sPrev), k * 64 + 16); });
+      parts.forEach((p, k) => { PU.set(partMatrix(p, s), k * 64); PU.set(partMatrix(p, sPrev), k * 64 + 16); PU[k * 64 + 32] = SKIN_OF[p.name] ?? SKIN.none; });
       const k = parts.length;
       PU.set(discMatrix(s), k * 64); PU.set(discMatrix(sPrev), k * 64 + 16);
       PU.set([pd.bladeCount ?? 2, (pd.hubRadius ?? 0.1) / pd.radius, pd.bladeChordFraction ?? 0.16, s.propAngle ?? 0], k * 64 + 32);

@@ -251,7 +251,8 @@ struct Out { @location(0) color: vec4f }
   let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
   let a = rough * rough;
   var Lo = diffC / PI * (sunL * nl + Esky * aoM);
-  let Fs = fSchlick(f0, vh);
+  // Rough surfaces do not reach a mirror's grazing reflectance (their microfacets shadow each other): cap F90.
+  let Fs = f0 + (max(vec3f(1.0 - rough * 0.85), f0) - f0) * pow(1.0 - vh, 5.0);
   Lo += Fs * (dGGX(nh, a) * vSmith(nv, nl, a)) * sunL * nl;
   let R = reflect(-V, N);
   let maxMip = f32(textureNumLevels(envT)) - 1.0;
