@@ -137,6 +137,27 @@ provenance. No GPL, no CC-BY-SA, no stock assets.
    its own (no flight page, no wasm core) and load in a few seconds. `clouds/lab.html` is the first; follow its
    conventions for layout and URL state once it lands.
 
+## Reference mode: the path tracer (`pt.js`, `?pt=1`, `S.pt`)
+
+The ground truth of team rule 3. `?pt=1` (or `hero.set({ pt: true })`) replaces the lighting pass with a progressive
+path tracer; the picture converges while the camera, the light and the aircraft hold still, and restarts when any of
+them changes. `?spp=` samples to accumulate (default 512), `?bounces=` (default 4), `?ptv=` view: 0 everything, 1 the
+sun's direct light only, 2 everything but the sun's direct light at the first hit (sky and bounce light), 3 irradiance
+(white first hit, grey beyond). `hero.renderer.ptStats()` gives its state, the sample count and scene sizes. It is built the first time it is asked
+for, and a failure to build only turns it off (a warning in the console). Compare the same URL
+with and without `pt=1`: the cameras, the air along the view ray, the forward pass and the post chain are identical,
+so what differs is surface light transport (shadows, sky occlusion, bounce light, reflections).
+
+What it traces, and what it approximates, is stated at the top of `pt.js` and must be repeated wherever a reference
+frame is shown: the first hit is the rasteriser's G-buffer; the aircraft is traced exactly (BVH over its triangles);
+terrain, trees and buildings are traced as two top-down height fields captured from the modules' own G-buffer draws
+(0.5 m texels over 1 km about the aircraft, 8 m over 16 km), so they have no overhangs yet: a tree is a solid column
+under its crown. Clouds, glass and the propeller disc are not traced. A module's G-buffer draw therefore feeds the
+reference automatically (its `draw` is called a second time with a top-down frame buffer when the fields are
+recaptured: do not assume a perspective camera in a G-buffer shader, and take the frame buffer you are given).
+Wanted from the owners, in order: tree and building triangles as instanced BVHs (veg, world), the cloud volume as a
+traced medium (clouds), glass as a traced dielectric (aircraft).
+
 ## World interface: nothing may assume the HPN box
 
 The ground is moving to the whole planet on open data with showcase regions (mountains, canyons, islands, a city
@@ -219,7 +240,10 @@ The module returns any of:
 - `drawShadow(pass, k, cascade, st)`: into cascade k (`depth32float`, reversed, `depthCompare: "greater"`,
   `unclippedDepth`); `cascade` = `{ centre, r, ... }` (a sphere in W: cull against it), texel size = `2 r / 2048`.
   Choose the caster detail from the texel size, not from k. Alpha-test in the shadow shader if the surface does.
-- `drawGBuffer(pass, st)`: into the g-buffer pass (four targets + depth, `depthCompare: "greater"`, write on).
+- `drawGBuffer(pass, st, alt)`: into the g-buffer pass (four targets + depth, `depthCompare: "greater"`, write on).
+  `alt` undefined: the camera's view, bind `frameBuffer`. `alt` a number: bind `shadowFrames[alt]` instead (a
+  top-down orthographic frame for the reference mode's height fields; `st.planes` are then that box's four sides and
+  `st.topDown` is true). Skip the aircraft-like things that the path tracer traces as triangles.
 - `drawForward(pass, st)`: into the HDR target after lighting, depth read-only: transparent and emissive-sprite
   work only; output pre-exposed luminance (x `F.sunE.w`) and apply aerial perspective yourself (`apLut`).
 
@@ -237,6 +261,13 @@ today `aircraft.js`, `data/aircraft.js`), `veg/` (trees, forest, grass; today `t
 owns `renderer.js`, `lighting.js`, `post.js`, `dof.js`, `photo.js`, `atmosphere.js`, `shaders/common.js`, `gpu.js`
 and this file. Moving the existing files into the owner's directory is the owner's first commit; keep the exported
 names so `renderer.js` needs only an import-path change.
+
+## Capturing frames (rule for every visual agent)
+
+Stills do not wait for the shared Chrome lock. Capture in your own headless Chrome: one browser at a time per agent,
+short bursts, closed when the burst is done, nothing left running in the background. Never use or stop the shared
+Chrome. Only frame-time measurements and ship gates take the lock (`lock.sh`, 20 s retry); timing numbers taken in this
+phase are understood to be noisy and are re-taken later on a quiet machine, so mark them as such.
 
 ## Running
 
