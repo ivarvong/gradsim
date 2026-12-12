@@ -72,6 +72,112 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
   return y;
 }
 
+// ---- The keys with a hand that holds what it set (the Cessna's default) ---------------------------------------------
+//
+// The virtual yoke above is a stick that springs back: every key-up lets the nose and the wings go, the aircraft runs
+// on while the stick centres (measured 12 December 2026 at 65 kt: 1 degree of roll took 378 ms from key-down, the bank
+// grew from 5.7 to 9.1 degrees after key-up, and 25 s after one 1.1 s tap the aircraft was at 71 degrees of bank), and
+// no attitude can be held without drumming on a key. A pilot's hand does three things a sprung stick does not: it
+// moves at once, it checks the motion it started, and it stays where the aircraft needs it. `stepKeyHold` is that hand
+// for the arrow keys. It is a handling aid in the page: it reads the attitude and rates the instruments show, and what
+// it commands is a yoke position like any other, flown and recorded as one. The aircraft's own dynamics are the core's.
+//
+//   Roll key down: the aileron goes to `bite` of its throw at once and to all of it over `ramp` seconds; a reversal is
+//     a new press and starts as fast. The throw falls as V_ref / V (the roll rate a given aileron gives grows with
+//     speed), so a held key is about the same roll rate at any speed.
+//   Roll key up: the hand stops the roll (opposite aileron against the roll rate) and holds the bank it has then;
+//     within `level` of wings level it levels the wings, and beyond `limit` it comes back to `limit`.
+//   Pitch key down: the nose moves at a rate that grows from `rate[0]` to `rate[1]` over `ramp` seconds (a tap is a
+//     fraction of a degree); the elevator is whatever that takes, so the same key is the same pitch rate at 55 kt and
+//     at 120. On the ground a held pull rotates to `rotate` and no further; in the air to `limit` up or down.
+//   Pitch key up: the hand stops the pitch rate and holds the attitude, with a slow integral for the steady elevator
+//     that takes (which is what trimming would give). With the stall warning sounding, above `stallAgl`, it lets the
+//     nose down, and a pull is not followed (below that height the warning is the flare's). On the ground with the
+//     power back it lowers the nose wheel.
+// Gains are CHOSEN on the core (scripts/feel/keys.mjs measures them; test/keyhold.test.mjs seals the response).
+const RAD = Math.PI / 180;
+export const KEYHOLD = {
+  roll: { slew: 120, bite: 0.6, ramp: 0.25, kAngle: 0.4 / RAD, kRate: 0.1 / RAD, stop: 0, level: 1.5 * RAD, limit: 45 * RAD },
+  pitch: { slew: 10, rate: [4 * RAD, 9 * RAD], ramp: 0.4, lead: 3 * RAD, kAngle: 0.08 / RAD, kRate: 0.03 / RAD, kIntegral: 0.1 / RAD, integralLimit: 0.7,
+    stop: 0.04, rotate: 9 * RAD, limit: 20 * RAD, stallRate: 3 * RAD, stallAgl: 10, lower: 2 * RAD, groundPower: 0.5 },
+};
+
+/** A hand that has not flown yet: no attitude held. */
+export const createKeyHold = () => ({ pitch: 0, roll: 0, p: { dir: 0, held: 0, target: null, integral: 0 }, r: { dir: 0, held: 0, target: null, from: null } });
+
+/**
+ * One step of the keys' hand. `keys`: { pitch, roll } each -1, 0 or 1. `s`: { pitch, roll (rad), pitchRate, rollRate,
+ * yawRate (body rates, rad/s), onGround, stall (the warning sounding), agl (m, as the screen shows), throttle (0..1) }. `q`, `qRef` as stepYoke's.
+ * Returns the same object; `pitch` and `roll` are the yoke to fly.
+ */
+export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
+  const K = KEYHOLD, ratio = q > 0 ? qRef / q : 4;
+  // ---- Roll ----
+  {
+    const R = K.roll, st = h.r, dir = Math.sign(keys.roll ?? 0), sr = clamp(Math.sqrt(ratio), 0.35, 1.5);
+    let want = 0;
+    if (dir !== 0) {
+      if (dir !== st.dir) { st.held = 0; if (st.dir === 0) st.from = s.roll; }
+      st.held += dt; st.target = null;
+      // Against a roll already under way (a reversal) the whole throw at once: the hand checks the roll and goes on.
+      want = dir * Math.min(1, sr) * (s.rollRate * dir < -0.05 ? 1 : R.bite + (1 - R.bite) * Math.min(1, st.held / R.ramp));
+    } else {
+      if (st.target === null || s.onGround) {
+        const t = s.onGround ? 0 : s.roll + s.rollRate * R.stop;
+        // Level is a detent for a hand rolling out of a bank: let go within a degree and a half of level and the wings
+        // are levelled. A tap from level is not swallowed by it: the small bank asked for is the bank held.
+        st.target = Math.abs(t) < R.level && !(Math.abs(st.from ?? 9) < R.level) ? 0 : clamp(t, -R.limit, R.limit);
+      }
+      if (!s.onGround) want = clamp(sr * (R.kAngle * (st.target - s.roll) - R.kRate * s.rollRate), -1, 1);
+    }
+    st.dir = dir;
+    h.roll = clamp(h.roll + clamp(want - h.roll, -R.slew * dt, R.slew * dt), -1, 1);
+  }
+  // ---- Pitch ----
+  {
+    const P = K.pitch, st = h.p, dir = Math.sign(keys.pitch ?? 0), sp = clamp(ratio, 0.2, 1.3), level = Math.max(0, Math.cos(s.roll));
+    const rate = s.pitchRate * Math.cos(s.roll) - s.yawRate * Math.sin(s.roll);       // the attitude's own rate
+    // Near the ground the warning is the flare's, and the nose is the pilot's.
+    const stalling = s.stall && !s.onGround && (s.agl ?? Infinity) > P.stallAgl;
+    let command = 0, want = 0;
+    if (dir !== 0) {
+      if (dir !== st.dir || st.target === null) { st.held = 0; st.target = s.pitch; }
+      st.held += dt;
+      command = dir * (P.rate[0] + (P.rate[1] - P.rate[0]) * Math.min(1, st.held / P.ramp));
+      // The warning sounding, clear of the ground: a pull is not followed; the nose comes down as it does hands off.
+      if (dir > 0 && stalling) command = -P.stallRate;
+      st.target = clamp(st.target + command * dt, s.pitch - P.lead, s.pitch + P.lead);
+      const was = st.target;
+      if (s.onGround) st.target = Math.min(st.target, Math.max(P.rotate, s.pitch));
+      else st.target = clamp(st.target, -P.limit, P.limit);
+      // The rate asked of the elevator is the rate the target really moves at: none once it stands at a limit.
+      if (st.target !== was) command = 0;
+    } else {
+      if (st.dir !== 0) st.target = s.pitch + rate * P.stop;
+      if (s.onGround) {
+        // Nothing asked for on the ground: the yoke is left alone. A nose the pilot raised is held while the power
+        // is on (the take-off), and lowered gently when it is back (the landing).
+        if (st.target !== null && s.throttle < P.groundPower) { st.target -= P.lower * dt; if (st.target < s.pitch - P.lead || s.pitch < 1.5 * RAD) st.target = null; }
+      } else {
+        st.target ??= s.pitch;
+        if (stalling) st.target = Math.max(st.target - P.stallRate * dt, s.pitch - P.lead);
+        st.target = clamp(st.target, -P.limit, P.limit);
+      }
+    }
+    st.dir = dir;
+    if (st.target === null) { st.integral *= Math.exp(-dt / 0.3); want = 0; }
+    else {
+      const err = (st.target - s.pitch) * level;
+      // The steady elevator is learnt while the attitude is held, not while a key moves it (a long pull would wind it
+      // up); on the ground it is what lifts the nose wheel, and it is learnt only once there is the speed to rotate.
+      if (s.onGround ? ratio < 1.6 : dir === 0) st.integral = clamp(st.integral + P.kIntegral * err * dt, -P.integralLimit, P.integralLimit);
+      want = clamp(st.integral + sp * (P.kAngle * err + P.kRate * (command - rate)), -1, 1);
+    }
+    h.pitch = clamp(h.pitch + clamp(want - h.pitch, -P.slew * dt, P.slew * dt), -1, 1);
+  }
+  return h;
+}
+
 // ---- A finger on the glass ------------------------------------------------------------------------------------------
 //
 // The on-screen stick (and a mouse drag) is a position control: the finger's offset from where it went down is the

@@ -58,6 +58,28 @@ Left, with numbers:
   75 %. Medium costs 10.2 ms, low 4.8 ms.
 - Not tested: a real 60 Hz or 144 Hz panel, a real phone, Safari, Firefox.
 
+## Branch `feel`, 12 December 2026 (on origin; not on main, not live)
+
+How it feels to fly: the Cessna's arrow keys, sound, camera motion, the landing and the crash as events. Notes,
+measurements and stills: `~/code/lab_notebook/gradsim-feel-2026-12-12/NOTES.md`. No person has flown it by hand and
+no person has heard the sound.
+- The audit's bad keyboard take-off is not core `a21aadbe`: it is the same on `d427253a` (first lift-off 58.6 and
+  58.4 KIAS at 952 and 947 ft, then a porpoise to 90 KIAS, or a wingtip). The sprung key yoke cannot hold an attitude.
+- `web/pilot.js` `stepKeyHold`: the Cessna's arrow keys command a roll rate and a pitch rate and hold the attitude
+  when let go (on unless switched off: Shift+\ or the menu; `gradsim.keyhold.v1`). 1 degree of bank in 150 ms (was
+  375), under a degree of run-on (was 6 to 8), no spiral hands off, take-off at 59.8 KIAS in 982 ft. The sprung yoke
+  (`stepYoke`) is unchanged and is what the switch turns back on; `test/keypilot.mjs` still flies it directly.
+- `web/sound.js` rewritten (all synthesised in code, no samples), `web/feel.js` new (head motion, chase camera in
+  trail, the landing's verdict), `#result` and `#impact` in `web/index.html`, glue in `web/flight-page.js`
+  (`feelFrame`, and `readInput` for the hold). Settings: volume, mute, camera motion full / reduced / off. Render
+  side only: logs and replays are unaffected.
+- Measuring scripts: `scripts/feel/` (`takeoff.mjs`, `keys.mjs`, `browser.py`, `audio.py`).
+- Gate on this branch (main had not moved from `bf0dfe7`): `./check.sh` ALL CHECKS PASSED, node 400/0, fingerprints
+  unchanged (smoke `57e5b99b304dedb4`, circuit `e7b5571229347870`, SR-71 `d550661ce3648150`, `ff2f3169d137f88e`).
+  Under the lock: browser_check exit 0 (21 minutes, load 31 to 62), budget_check exit 0, sr71_browser_check exit 0.
+  cockpit_check TIMED OUT once at its first wait (line 210: 240 ticks in 60 s, load 56 to 62), then passed on a rerun
+  at load 17; the step alone showed no page error and the flight ticking at 33 to 50 ticks a second in software.
+
 ## Branch `aft-stick-roll`, 12 December 2026 (merged and deployed as above; defect 1 of the list below)
 
 Core `a21aadbe` (was `d427253a`). `./check.sh` on this branch: ALL CHECKS PASSED, node 377/0; fingerprints smoke
