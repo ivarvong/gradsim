@@ -31,7 +31,7 @@ under `clouds/`). If code and this file disagree, the code is right and this fil
 `sunE` (w = exposure), `res` (internal width, height, 1/w, 1/h), `jitter` (xy this frame's jitter in uv; zw the
 boresight in NDC, 0 unless the projection is off-centre: the flight page's cockpit view), `misc` (time s, frame index, near plane
 m, mie scale), `proj` (tan half-fov x, tan half-fov y, render scale, TAA blend), `outRes`, `look` (tonemap, EV,
-bloom, vignette), `dbg` (sharpen, debug, cloud amount, 0).
+bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft` (aircraft x, z, canopy-shell clearing radius, spare).
 
 ## Depth and reprojection conventions
 
@@ -106,6 +106,72 @@ Samplers: `atmo.lin` (clamp), `atmo.linWrapU` (wrap in u, for sky/env). Mie scal
 
 The thin procedural cirrus in `CLOUD_WGSL` (`skyWithCloud`, `F.dbg.z`) is a placeholder and goes away when the
 volumetric pass lands.
+
+## G-buffer encodings and the material model (what a geometry module writes)
+
+`GBUF_WGSL` (`terrain.js`) declares `GOut` and `motionOf`; include it and write all four targets.
+
+| Target | Channels |
+|---|---|
+| RT0 `rgba8unorm-srgb` | rgb base colour (linear in the shader; albedo, or specular colour for metals), a = perceptual roughness (alpha = roughness^2; floor 0.03) |
+| RT1 `rgba16float` | xyz world-space shading normal (unit, not encoded), w = material id as a float |
+| RT2 `rgba8unorm` | r metallic; g baked occlusion (1 = open; multiplied with GTAO, multi-bounce by albedo); b `param` (per material, below); a dielectric-reflectance cut (0 = the usual 4 %, 1 = none; for matte blacks) |
+| RT3 `rg16float` | motion (see conventions above); moving parts must pass their own previous transform |
+| depth | reversed-Z; alpha-tested geometry discards, no alpha-to-coverage |
+
+Material ids (`MAT` in `lighting.js`) and what `param` means:
+
+| id | Material | param |
+|---|---|---|
+| 0 | default: GGX + Lambert, F90 capped by roughness `(1 - r)^2` | unused |
+| 1 | foliage: two-sided, transmission toward the sun (yellow-green tinted), not cut by the crown's own leaves | transmission amount 0..1 (write ~0.75 x how much sun reaches this leaf through the crown) |
+| 2 | clearcoat: base layer + a smooth dielectric coat (roughness 0.06) | coat strength 0..1 |
+| 3 | water: shaded entirely in the lighting pass (analytic waves, Fresnel sky-view reflection, shore march, glitter); write the body colour as albedo | shore factor 0..1 (1 at the edge) |
+| 4 | emissive: base colour x luminance | sqrt(luminance / 4000 cd/m^2); all emissives dim with eye adaptation (`F.dbg.w`) |
+
+Units: albedo is physical (grass ~0.08-0.12, asphalt ~0.06-0.10, white paint ~0.8). The NAIP imagery is normalised
+to a mean luminance of 0.10. Lights that are sources (lamps, beacons) are not g-buffer: use the photometric sprite
+path (`lights.js`, candela in, `setDynamic` for moving ones).
+
+A new material model (anisotropy, sheen, a second specular lobe, subsurface) is the lead's to add in `lighting.js`:
+ask with the BRDF and the bits you need; ids 5..15 are free.
+
+## Modules: how a directory registers draws (`renderer.js`, `opts.modules`)
+
+A module is a factory `async (ctx) => module` listed in `createHeroRenderer(canvas, { modules: [...] })` (the lab
+page passes them from `main.js`; the flight page from its `?r=2` block). `ctx` = `{ gpu, frameBuffer, shadowFrames,
+GB, atmo, world, objects, model, groundAt, Q }`:
+`gpu` (`gpu.js`: device, `shader()`, `tex()`), `frameBuffer` (the Frame uniform, bind at group 0 binding 0),
+`shadowFrames[k]` (a Frame-shaped uniform per cascade whose `viewProj` is the cascade's light matrix: bind it instead
+of `frameBuffer` in the shadow pipeline and reuse the same vertex shader), `GB` (the four colour formats),
+`atmo`, the loaded `world` / `objects` / aircraft `model`, `groundAt(x, z)` (bare-earth height in W), `Q` (URL params).
+
+The module returns any of:
+
+- `update(st)`: once per frame before any pass. `st` = `{ cam, eye, sun, vpNJ, planes, fs }`: camera (`cam.eye`,
+  basis, fov), sun direction, unjittered view-projection, six frustum planes in world space (`a x + b y + c z + d >= 0`
+  inside; see `planesOf`), and the aircraft state `fs` (posW, bodyToW, surfaces, lights...).
+- `drawShadow(pass, k, cascade, st)`: into cascade k (`depth32float`, reversed, `depthCompare: "greater"`,
+  `unclippedDepth`); `cascade` = `{ centre, r, ... }` (a sphere in W: cull against it), texel size = `2 r / 2048`.
+  Choose the caster detail from the texel size, not from k. Alpha-test in the shadow shader if the surface does.
+- `drawGBuffer(pass, st)`: into the g-buffer pass (four targets + depth, `depthCompare: "greater"`, write on).
+- `drawForward(pass, st)`: into the HDR target after lighting, depth read-only: transparent and emissive-sprite
+  work only; output pre-exposed luminance (x `F.sunE.w`) and apply aerial perspective yourself (`apLut`).
+
+Culling is the module's own (per chunk against `st.planes`, per instance in the vertex shader, or GPU-driven); the
+renderer does none for it. Every vertex shader applies `curve()` to camera-relative positions and writes motion.
+Each JS file exports `WGSL = { name: code }` for `validate.mjs` (naga). Quality tiers: `Q.get("q")` is `"high"` for
+the 60 fps tier; anything else is ultra, where nothing visible may be removed. A module that needs a new full-screen
+input (a height map for far occlusion, a wetness mask, a cloud shadow map) hands the lead `{ view, origin, size }`
+and the lighting pass samples it.
+
+Ownership (branches cut from `lookdev-hero`, merged back by the lead): `aircraft/` (C172 exterior, cabin, panel;
+today `aircraft.js`, `data/aircraft.js`), `veg/` (trees, forest, grass; today `trees.js` and the tree half of
+`scenery.js`), `world/` (water body data, terrain materials and displacement, buildings, roads, airport; today
+`terrain.js`, the building half of `scenery.js`, `lights.js`, `data/world.js`, `data/objects.js`), `clouds/`. The lead
+owns `renderer.js`, `lighting.js`, `post.js`, `dof.js`, `photo.js`, `atmosphere.js`, `shaders/common.js`, `gpu.js`
+and this file. Moving the existing files into the owner's directory is the owner's first commit; keep the exported
+names so `renderer.js` needs only an import-path change.
 
 ## Running
 

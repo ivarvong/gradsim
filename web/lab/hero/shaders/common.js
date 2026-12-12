@@ -23,7 +23,8 @@ struct Frame {
   outRes: vec4f,          // output w, h, 1/w, 1/h
   look: vec4f,            // tonemap id, exposure compensation (stops), bloom strength, vignette
   dbg: vec4f,
-  pad0: vec4f, pad1: vec4f, pad2: vec4f, pad3: vec4f,
+  craft: vec4f,   // the aircraft: world x, z; radius (m) inside which the canopy shell is pressed flat (0 = none); spare
+  pad1: vec4f, pad2: vec4f, pad3: vec4f,
 }
 const PI: f32 = 3.14159265358979;
 const EARTH_R: f32 = 6371000.0;

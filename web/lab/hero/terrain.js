@@ -53,7 +53,10 @@ fn shellH(xz: vec2f) -> f32 {
   if (w <= 0.0) { return 0.0; }
   let uv = ((xz - T.canopy.xy) * T.canopy.zw + 0.5) / T.sizes2.yz;
   let c = textureSampleLevel(canopyT, linC, uv, 0.0);
-  return c.r * 63.0 * smoothstep(0.25, 0.7, c.g) * w;
+  // A low aircraft presses the shell flat around itself: the shell is a stand-in for trees that are not there as
+  // objects, bilinear over 15 m cells, and it would otherwise swallow an aircraft on a field beside a wood.
+  let clear = shellClear(xz);
+  return c.r * 63.0 * smoothstep(0.25, 0.7, c.g) * w * clear;
 }
 fn bareH(xz: vec2f) -> f32 {
   let hFar = bil32(farT, (xz - T.far.xy) * T.far.zw, vec2f(T.sizes2.x));
@@ -81,6 +84,7 @@ const HEIGHT_BINDINGS = /* wgsl */`
 
 const TERRAIN_WGSL = FRAME_WGSL + GBUF_WGSL + TERRAIN_UNIFORM_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
+fn shellClear(xz: vec2f) -> f32 { return select(1.0, smoothstep(F.craft.z * 0.45, F.craft.z, distance(xz, F.craft.xy)), F.craft.z > 0.0); }
 ` + HEIGHT_BINDINGS + HEIGHT_WGSL + /* wgsl */`
 @group(2) @binding(0) var derRegionT: texture_2d<f32>;
 @group(2) @binding(1) var derFineT: texture_2d<f32>;
@@ -261,6 +265,7 @@ fn paintAt(t: texture_2d<f32>, k: i32, xz: vec2f, gx: vec2f, gy: vec2f) -> f32 {
 }`;
 
 const FARSHADOW_FS = FRAME_WGSL + TERRAIN_UNIFORM_WGSL + /* wgsl */`
+fn shellClear(xz: vec2f) -> f32 { return 1.0; }
 @group(0) @binding(0) var<uniform> T: Terrain;
 @group(0) @binding(1) var regionT: texture_2d<f32>;
 @group(0) @binding(2) var fineT: texture_2d<f32>;

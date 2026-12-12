@@ -120,7 +120,7 @@ export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow
  *   lightStep  the airport lights' intensity step by night (by day: S.lightStep, 0.3): a runway's lights are turned
  *              down at night (FAA high intensity steps: 100, 20, 4, 0.8, 0.16 per cent).
  */
-const Q_SHADOW_ALL = typeof location !== "undefined" && new URLSearchParams(location.search).get("shadowAll") === "1";
+const Q_SHADOW_ALL = typeof location !== "undefined" && new URLSearchParams(location.search).get("q") !== "high";   // ultra: scenery casts into every cascade
 export const NIGHT = {
   twilight: [[0, 2.6], [-6, 0.53], [-12, -2.1], [-18, -3.2]], moonLux: 0.32, glowLux: 0.02, glowEl: 70, glowAz: 205, sunFloor: -7,
   keyHi: 10, keyAt: 0.01, keyLo: 0.22, minScene: 2e-4, panel: 1 / 255, panelCap: 0.1, lightStep: 0.02,
@@ -229,6 +229,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale);
   const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
   const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
+  // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
+  const moduleCtx = { gpu, frameBuffer, shadowFrames, GB, atmo, world, objects, model, groundAt, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  const MODS = [];
+  for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
 
   /** Everything whose size is the output's: the G-buffer, the lighting pass and its HDR target, the post chain. */
   async function buildTargets(ow, oh, scale) {
@@ -317,6 +321,12 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // dbg.w dims every emissive surface with the eye's adaptation (panel post lights on a rheostat): full by day,
     // down to where a lit face sits near 0.3 after exposure by night, so the world outside stays visible.
     FU.set([S.sharpen, S.debug, S.cloud, Math.min(1, 0.3 / (15.7 * S.exposure))], 120);
+    {
+      // The canopy shell's clearing about a low aircraft (terrain.js shellH): 250 m below 30 m, none above 80 m.
+      const p = fs?.posW, h = p ? p[1] - groundAt(p[0], p[2]) : 1e9;
+      const r = p ? 250 * (1 - Math.min(1, Math.max(0, (h - 30) / 50))) : 0;
+      FU.set([p ? p[0] : 0, p ? p[2] : 0, r, 0], 124);
+    }
     device.queue.writeBuffer(frameBuffer, 0, FU);
     // Cascades.
     const splits = v.mode === "cockpit" ? [14, 220, 1800, 9000] : [70, 520, 2300, 9000];
@@ -354,6 +364,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
   function render(v) {
     const st = updateUniforms(v), { g, lighting, post } = T, ac = !!st.fs && !SKIP.has("aircraft");
+    for (const m of MODS) m.update?.(st);
     atmo.buildStatic(S.mie);
     const enc = device.createCommandEncoder();
     atmo.update(enc, prof);
@@ -366,6 +377,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
         // drawing 200,000 hulls into it cost more than every other shadow together.
         if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(pass, k, cascades[k].centre, cascades[k].r, st.sun);
         if (ac) aircraft.drawShadow(pass, k);
+        for (const m of MODS) m.drawShadow?.(pass, k, cascades[k], st);
       }
       pass.end();
     }
@@ -375,6 +387,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       if (!SKIP.has("terrain")) terrain.draw(pass);
       if (!SKIP.has("scenery")) scenery.draw(pass, st.eye, st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]));
       if (ac) aircraft.draw(pass, v.mode);
+      for (const m of MODS) m.drawGBuffer?.(pass, st);
       pass.end();
     }
     lighting.encode(enc, prof);
@@ -382,6 +395,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
       if (!SKIP.has("lights")) lights.draw(pass);
       if (ac) aircraft.drawForward(pass, v.mode);
+      for (const m of MODS) m.drawForward?.(pass, st);
       pass.end();
     }
     post.encode(enc, gpu.context.getCurrentTexture().createView(), prof);

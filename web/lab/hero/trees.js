@@ -21,7 +21,9 @@ import { SPECIES, generateTree, assignForm, cardAtlas, CARD, rng } from "../../g
 
 const Q = new URLSearchParams(globalThis.location?.search ?? "");
 /** Switch distances (m): L0 | L1 | L2 | ellipsoid. `?treeR=a,b,c` overrides (look-dev). */
-const RANGES = (Q.get("treeR") ?? "170,420,1000").split(",").map(Number);
+// Quality tier: ultra (default) removes nothing visible; `?q=high` is the 60 fps tier (measured in NOTES.md).
+const HIGH = Q.get("q") === "high";
+const RANGES = (Q.get("treeR") ?? (HIGH ? "170,420,1000" : "260,700,1500")).split(",").map(Number);
 const SHADOW_CARD_FULL = 360;     // m from the eye: within it card cascades draw L1, beyond it L2
 const SUB = 64;                   // m: the cell the near levels are culled by
 const FAR_EVERY = 7, FAR_SCALE = 2.5;
@@ -597,7 +599,7 @@ export async function createTrees(gpu, frameBuffer, shadowFrameBuffers, T, gbufF
       pass.setBindGroup(0, g0s[cascade]);
       const texel = 2 * radius / 2048;
       const add = (r, count) => { stats.shadowTris += count * r.count / 3; };
-      if (texel > 0.15) {   // only the nearest cascade casts leaf cards; beyond it a crown casts as its hull
+      if (texel > (HIGH ? 0.15 : 0.8)) {   // only the nearest cascade casts leaf cards; beyond it a crown casts as its hull
         pass.setPipeline(P.blobShadow); setBlob(pass); pass.setBindGroup(1, gShadow.all);
         const r = blobRange[texel < 3 ? 1 : 2];
         for (const c of chunks) if (reach(c.centre, c.r)) { pass.drawIndexed(r.count, c.count, r.first, r.base, c.first); add(r, c.count); }
