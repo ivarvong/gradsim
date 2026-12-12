@@ -298,7 +298,7 @@ function specify(s) {
 function slowFlight(p) {
   const t = { kind: "slowFlight", acs: "PA.VII.A", title: "Maneuvering during slow flight", status: "waiting", start: -1, end: -1, phase: "slow down" };
   const v = p.airspeedKias ?? 55, hold = (p.holdSeconds ?? 30) * HZ;
-  let spec = null, inBand = 0, from = -1, minAgl = Infinity, horn = { ticks: 0, first: -1 };
+  let spec = null, inBand = 0, from = -1, minAgl = Infinity, minAglTick = -1, horn = { ticks: 0, first: -1 };
   let alt, hdg, ias, bank;
   t.update = (s, ctx, first) => {
     if (t.status === "done") return;
@@ -309,7 +309,7 @@ function slowFlight(p) {
       ias = new Band("slowFlight/airspeed", "PA.VII.A.S5", "acs", `Airspeed ${v} kt +10/-0 (the evaluator's: just above the stall warning)`, "kt", v, v + 10, v);
       bank = new Band("slowFlight/bank", "PA.VII.A.S5", "acs", "Specified bank 0° ±10°", "deg", -10, 10, 0);
     }
-    minAgl = Math.min(minAgl, s.agl);
+    if (s.agl < minAgl) { minAgl = s.agl; minAglTick = s.tick; }
     const k = kt(s.indicated_airspeed);
     if (from < 0) {
       inBand = k >= v && k <= v + 10 ? inBand + 1 : 0;
@@ -326,7 +326,7 @@ function slowFlight(p) {
   ] : [];
   t.spec = () => spec;
   t.criteria = () => [
-    single("slowFlight/agl", "PA.VII.A.S2", "acs", "Completed no lower than 1,500 ft above the ground", "ft", Number.isFinite(minAgl) ? ft(minAgl) : null, -1, 1500, null),
+    single("slowFlight/agl", "PA.VII.A.S2", "acs", "Completed no lower than 1,500 ft above the ground", "ft", Number.isFinite(minAgl) ? ft(minAgl) : null, minAglTick, 1500, null),
     alt ? alt.out() : single("slowFlight/altitude", "PA.VII.A.S5", "acs", "Specified altitude ±100 ft", "ft", null, -1, -100, 100),
     hdg ? hdg.out() : single("slowFlight/heading", "PA.VII.A.S5", "acs", "Specified heading ±10°", "deg", null, -1, -10, 10),
     ias ? ias.out(from < 0 ? `Never held ${v} to ${v + 10} kt for ${READING.established.s} s.` : null) : single("slowFlight/airspeed", "PA.VII.A.S5", "acs", "Airspeed +10/-0 kt", "kt", null, -1, v, v + 10),
@@ -339,14 +339,14 @@ function slowFlight(p) {
 function stall(p, powerOn) {
   const acs = powerOn ? "PA.VII.C" : "PA.VII.B";
   const t = { kind: powerOn ? "powerOnStall" : "powerOffStall", acs, title: powerOn ? "Power-on stall" : "Power-off stall", status: "waiting", start: -1, end: -1, phase: "configure" };
-  let spec = null, minAgl = Infinity, warned = -1, full = null, unstalled = null, maxAfter = 0, done = null, lowest = Infinity, hdg = null;
+  let spec = null, minAgl = Infinity, minAglTick = -1, warned = -1, full = null, unstalled = null, maxAfter = -Infinity, done = null, lowest = Infinity, hdg = null;
   t.update = (s) => {
     if (t.status === "done") return;
     if (t.status === "waiting") {
       t.status = "active"; t.start = s.tick; spec = specify(s);
       hdg = new Band(`${t.kind}/heading`, `${acs}.S6`, "acs", `Specified heading ${String(spec.hdgDeg).padStart(3, "0")}° ±10° while inducing the stall`, "deg", -10, 10, 0);
     }
-    minAgl = Math.min(minAgl, s.agl);
+    if (s.agl < minAgl) { minAgl = s.agl; minAglTick = s.tick; }
     if (!full) {
       if (warned < 0 && s.stall_warning > 0) { warned = s.tick; t.phase = "inducing"; }
       if (warned >= 0) hdg.add(s.tick, deg(wrap(s.heading - spec.hdg)));
@@ -376,12 +376,12 @@ function stall(p, powerOn) {
       single(`${t.kind}/power`, `${acs}.S3`, "acs", "Power off: throttle closed (5 % or less)", "%", full ? full.throttle * 100 : null, full?.tick ?? -1, null, 5),
     ];
   t.criteria = () => [
-    single(`${t.kind}/agl`, `${acs}.S2`, "acs", "Completed no lower than 1,500 ft above the ground", "ft", Number.isFinite(minAgl) ? ft(minAgl) : null, -1, 1500, null),
+    single(`${t.kind}/agl`, `${acs}.S2`, "acs", "Completed no lower than 1,500 ft above the ground", "ft", Number.isFinite(minAgl) ? ft(minAgl) : null, minAglTick, 1500, null),
     ...config(),
     hdg ? hdg.out(warned < 0 ? "The stall warning never sounded." : null) : single(`${t.kind}/heading`, `${acs}.S6`, "acs", "Specified heading ±10°", "deg", null, -1, -10, 10),
     check(`${t.kind}/fullstall`, `${acs}.S7`, "reading", "A full stall occurred", !!full, full?.tick ?? -1),
     single(`${t.kind}/promptly`, `${acs}.S7`, "reading", "Recovered promptly: seconds from the full stall to the wing unstalled", "s", full && unstalled ? (unstalled - full.tick) / HZ : null, unstalled ?? -1, null, READING.promptly.s),
-    check(`${t.kind}/accelerate`, `${acs}.S9`, "acs", "Accelerated to VY (within 5 kt) after the recovery", !!done, done ?? -1, unstalled ? `Best airspeed after the recovery: VY ${maxAfter >= 0 ? "+" : ""}${maxAfter.toFixed(0)} kt.` : null),
+    check(`${t.kind}/accelerate`, `${acs}.S9`, "acs", "Accelerated to VY (within 5 kt) after the recovery", !!done, done ?? -1, unstalled && Number.isFinite(maxAfter) ? `Best airspeed after the recovery: VY ${maxAfter >= 0 ? "+" : ""}${maxAfter.toFixed(0)} kt.` : null),
     report(`${t.kind}/altitudeLost`, `${acs}.S8`, "Altitude lost from the full stall", "ft", full && Number.isFinite(lowest) ? ft(full.alt - lowest) : null),
   ];
   return t;
