@@ -66,6 +66,8 @@ test("value kinds: a yes/no check is a CHOSEN threshold; a definition is DERIVED
   const docs = documentsOf("POH fig. 5-7, p. 5-17 (NTSB docket item 40478291)", "", {});
   assert.equal(kindOf(row("700 ft/min", "15 %", "POH fig. 5-7, p. 5-17 (NTSB docket item 40478291)"), docs).kind, "MEASURED");
   assert.equal(kindOf(row("0.00 ft/min", "400 ft/min", "a normal arrival: CHOSEN criterion"), []).kind, "CHOSEN");
+  const im = documentsOf("1981 Model 172P Information Manual p. 4-20 (NTSB docket item 40175286)", "", {});
+  assert.equal(kindOf(row("0.00 deg", "3 deg", "1981 Model 172P Information Manual p. 4-20 (NTSB docket item 40175286)"), im).kind, "CHOSEN", "zero crab is an ideal, its 3 deg ours");
 });
 
 test("the enclosing test and the record above a world check", () => {

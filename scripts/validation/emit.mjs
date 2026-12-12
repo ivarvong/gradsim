@@ -96,6 +96,11 @@ export function kindOf(row, docs) {
     return { kind: "CHOSEN", basis: "a qualitative statement in the source, checked as yes (1) or no (0); the test's threshold is CHOSEN" };
   }
   for (const r of KIND_RULES) if (r.match.test(row.source)) return { kind: r.kind, basis: r.basis };
+  // A zero reference with a tolerance around it is an ideal (no error, no drift, on the centreline): the documents say
+  // what should happen or hold the data the error is taken against, and the pass mark is this project's.
+  if (ref.value === 0 && !/^0\s*$/.test(tol)) {
+    return { kind: "CHOSEN", basis: "the reference is the ideal (zero) and the tolerance around it is a criterion this project chose; the source says what should happen, or holds the data the error is measured against" };
+  }
   const doc = DOCUMENTS.find((d) => docs.some((x) => x.id === d.id));
   if (doc) return { kind: doc.kind, basis: `as the document gives it (${doc.id})` };
   return { kind: "MEASURED", basis: "a published figure (no document recognised: see the source text)" };

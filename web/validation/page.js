@@ -222,10 +222,10 @@ function onToggle(e) {
 
 function detailHtml(r) {
   const docs = r.source.documents.map((d) => `<li>${d.url ? `<a href="${esc(d.url)}" rel="noopener">${esc(d.title)}</a>` : esc(d.title)}${d.recalled ? ` <span class="tag recalled">recalled</span>` : ""}
-      <span class="meta">${d.file ? `Kept in the repository: <a href="https://github.com/${esc(table.generated.repo)}/blob/${esc(table.generated.commit)}/${esc(d.file)}">${esc(d.file)}</a>` : "Not kept in the repository."}${d.sha256 ? ` SHA-256 <span class="mono">${esc(d.sha256)}</span>` : ""}${d.note ? ` ${esc(d.note)}.` : ""}</span></li>`).join("");
+      <span class="meta">${d.file ? `Kept in the repository: <a href="https://github.com/${esc(table.generated.repo)}/blob/${esc(table.generated.commit)}/${esc(d.file)}">${esc(d.file)}</a>` : "Not kept in the repository."}${d.sha256 ? `, SHA-256 <span class="mono">${esc(d.sha256)}</span>.` : ""}${d.note ? ` ${esc(d.note[0].toUpperCase() + d.note.slice(1))}.` : ""}</span></li>`).join("");
   const hist = historyOf(history, r.id);
   const values = hist.map((x) => (typeof x.value === "number" ? x.value : null));
-  const spark = values.some((v) => v !== null) ? `<svg class="spark" width="220" height="40" viewBox="0 0 220 40" role="img" aria-label="Measured value across ${hist.length} builds"><path d="${sparkPath(values, 220, 40)}"/></svg>` : "";
+  const spark = values.filter((v) => v !== null).length > 1 ? `<svg class="spark" width="220" height="40" viewBox="0 0 220 40" role="img" aria-label="Measured value across ${hist.length} builds"><path d="${sparkPath(values, 220, 40)}"/></svg>` : "";
   const histList = hist.slice(-6).reverse().map((x) => `<div><span class="mono">${esc(x.build)}</span> ${esc(x.date.slice(0, 10))}: ${esc(fmt(x.value))} <span class="badge ${esc(x.outcome)}" style="padding:2px 4px;font-size:9.5px">${esc(OUTCOME_LABEL[x.outcome] ?? x.outcome)}</span></div>`).join("");
   const t = r.test;
   const u = toleranceUsed(r);
@@ -233,7 +233,7 @@ function detailHtml(r) {
       <h4>Source</h4><p>${esc(r.source.text)}</p>
       ${r.source.locators.length ? `<p class="cap" style="text-transform:none;letter-spacing:0">Where in it: ${esc(r.source.locators.join("; "))}</p>` : ""}
       <ul class="docs">${docs || "<li>No document recognised in the source text.</li>"}</ul>
-      <h4>Value kind</h4><p><b>${esc(r.kind)}</b>: ${esc(KIND_NOTE[r.kind] ?? "")}. ${esc(r.kind_basis)}.</p>
+      <h4>Value kind</h4><p><b>${esc(r.kind)}</b>: ${esc(KIND_NOTE[r.kind] ?? "")}.</p><p class="cap" style="text-transform:none;letter-spacing:0">Why this kind: ${esc(r.kind_basis)}.</p>
     </section>
     <section>
       <h4>Comparison</h4>
@@ -282,7 +282,7 @@ async function fly(r, box) {
     const same = res.same ? `<span class="ok">The same flight, bit for bit.</span>` : `<span class="bad">A different flight.</span>`;
     out.innerHTML = `<p class="verdict">${same} ${flew} s of flight (${(res.tick - tape.start.tick).toLocaleString()} ticks) in ${secs} s on core ${esc(res.build)}.
         Final fingerprint here <span class="mono">${esc(res.fingerprint)}</span>, recorded by the test <span class="mono">${esc(res.expected)}</span>.</p>
-      ${mine ? `<p class="verdict">Measured here: <b>${esc(fmt(mine.value, 8))}</b>${r.measured.unit ? " " + esc(r.measured.unit) : ""}; the test: <b>${esc(fmt(mine.recorded, 8))}</b>; difference ${esc(fmt(mine.diff, 3))}
+      ${mine ? `<p class="verdict">Measured here: <b>${esc(fmt(mine.value, 8))}</b>${r.measured.unit ? " " + esc(r.measured.unit) : ""}; the test: <b>${esc(fmt(mine.recorded, 8))}</b>${r.measured.unit ? " " + esc(r.measured.unit) : ""}; difference ${esc(fmt(mine.diff, 3))}
         ${Math.abs(mine.diff) <= 1e-9 * Math.max(1, Math.abs(mine.recorded)) ? `<span class="ok">(the same number)</span>` : `<span class="bad">(not the same)</span>`}. Reference ${val(r.reference)}, tolerance ${esc(r.tolerance.text)}.</p>` : ""}
       ${plot(res, tape, mine ? tape.readings.find((x) => x.item === r.item) : null)}`;
     if (res.build !== table.generated.core_build) out.insertAdjacentHTML("beforeend", `<p class="warn-note">The page loaded core ${esc(res.build)}; the table is for ${esc(table.generated.core_build)}.</p>`);
@@ -299,7 +299,7 @@ async function fly(r, box) {
 function plot(res, tape, reading) {
   const S = res.trace.samples;
   if (S.length < 2) return "";
-  const W = 640, H = 200, L = 44, R = 44, T = 12, B = 24;
+  const W = 640, H = 214, L = 52, R = 52, T = 12, B = 38;
   const t0 = tape.start.tick, hz = tape.hz;
   const xs = S.map((s) => (s[0] - t0) / hz), alt = S.map((s) => s[1] / 0.3048), kt = S.map((s) => s[2] / 0.514444);
   const x = (v) => L + ((v - xs[0]) / (xs[xs.length - 1] - xs[0] || 1)) * (W - L - R);
@@ -311,9 +311,9 @@ function plot(res, tape, reading) {
     <line class="ax" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
     <path class="l1" d="${line(alt, ya)}"/><path class="l2" d="${line(kt, yk)}"/>${marks}
     <text x="4" y="${T + 8}">${fmt(ahi, 4)} ft</text><text x="4" y="${H - B}">${fmt(alo, 4)} ft</text>
-    <text x="${W - R + 4}" y="${T + 8}" fill="var(--magenta)">${fmt(khi, 3)} kt</text><text x="${W - R + 4}" y="${H - B}">${fmt(klo, 3)} kt</text>
-    <text x="${L}" y="${H - 6}">0 s</text><text x="${W - R - 30}" y="${H - 6}">${fmt(xs[xs.length - 1] - xs[0], 3)} s</text>
-    <text x="${L + 8}" y="${T + 8}" fill="var(--cyan)">height above ground</text><text x="${L + 150}" y="${T + 8}" fill="var(--magenta)">calibrated airspeed</text>
+    <text x="${W - R + 4}" y="${T + 8}">${fmt(khi, 3)} kt</text><text x="${W - R + 4}" y="${H - B}">${fmt(klo, 3)} kt</text>
+    <text x="${L}" y="${H - B + 14}">0 s</text><text x="${W - R}" y="${H - B + 14}" text-anchor="end">${fmt(xs[xs.length - 1] - xs[0], 3)} s</text>
+    <text x="${L}" y="${H - 4}" style="fill:var(--cyan)">height above ground (ft, left)</text><text x="${L + 210}" y="${H - 4}" style="fill:var(--magenta)">calibrated airspeed (kt, right)</text>${marks ? `<text x="${L + 440}" y="${H - 4}">dashed: where the test read it</text>` : ""}
   </svg>`;
 }
 
