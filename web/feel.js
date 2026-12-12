@@ -23,7 +23,7 @@ export const HEAD = Object.freeze({
   hz: 2.6, zeta: 0.55,
   sink: { x: 0.0030, y: 0.0025, z: 0.0022 }, limit: 0.035,
   lag: { pitch: 0.022, roll: 0.030 }, lagLimit: 1.2 * DEG, lagTau: 0.09,
-  touch: { drop: 0.012, nod: 0.45 * DEG, maxDrop: 0.05, maxNod: 2.5 * DEG },
+  touch: { drop: 0.012, nod: 0.8 * DEG, maxDrop: 0.05, maxNod: 2.5 * DEG },
   buffet: { z: 0.004, y: 0.0015, pitch: 0.12 * DEG },
   ground: { z: 0.0016, pitch: 0.035 * DEG, rough: 2.5 },
   crash: { x: 0.10, nod: 7 * DEG, shake: 0.02, seconds: 0.9 },
