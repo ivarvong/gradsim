@@ -597,7 +597,7 @@ export async function createTrees(gpu, frameBuffer, shadowFrameBuffers, T, gbufF
       pass.setBindGroup(0, g0s[cascade]);
       const texel = 2 * radius / 2048;
       const add = (r, count) => { stats.shadowTris += count * r.count / 3; };
-      if (texel > 0.8) {
+      if (texel > 0.15) {   // only the nearest cascade casts leaf cards; beyond it a crown casts as its hull
         pass.setPipeline(P.blobShadow); setBlob(pass); pass.setBindGroup(1, gShadow.all);
         const r = blobRange[texel < 3 ? 1 : 2];
         for (const c of chunks) if (reach(c.centre, c.r)) { pass.drawIndexed(r.count, c.count, r.first, r.base, c.first); add(r, c.count); }
