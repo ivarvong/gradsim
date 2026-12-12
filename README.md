@@ -2048,6 +2048,8 @@ this table from that file after a run that changes a figure.
 | Tailplane effectiveness with power over without, T_c 0.4 | 1.391 | 1.393 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
 | Tailplane effectiveness with power over without, T_c 0.7 | 1.684 | 1.664 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
 | Tailplane effectiveness with power over without, T_c 1.0 | 1.977 | 1.924 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
+| Cruise at 66 % power (105.6 bhp), 8,000 ft standard (KTAS; fuselage drag fitted) | 112.00 kt | 112.05 kt | 1.5 % | CALIBRATION | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `c172_power.rs:275` |
+| The same cruise: rpm | 2500.00 rpm | 2484.71 rpm | 2 % | PASS | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `c172_power.rs:277` |
 | Pro-spin controls give a developed spin (mean alpha above 25 deg over the last turn) | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled); `c172_validation.rs:1096` |
 | Turn rate in the last held turn | 170.00 deg/s | 63.16 deg/s | 40 deg/s | **MISS** | NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382); `c172_validation.rs:1106` |
 | PARE recovery stops the rotation within one turn | 1.00 | 1.00 | 0 | PASS | AFH ch. 5; POH sec. 4 spin recovery (recalled); `c172_validation.rs:1116` |
