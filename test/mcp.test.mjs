@@ -49,6 +49,17 @@ test("initialize, tools, and a refused GET", async () => {
   assert.equal(note.status, 202);
 });
 
+test("build_url carries the Cessna's weather (wx), and refuses it for the SR-71", async () => {
+  const built = JSON.parse((await call("build_url", { kind: "flight", wx: "KHPN@2024-07-24T00:00Z" })).body.result.content[0].text);
+  assert.equal(built.ok, true);
+  assert.match(built.url, /wx=KHPN@2024-07-24T00:00Z&t=2024-07-24T00:00:00Z/);
+  const sr = await call("build_url", { kind: "flight", vehicle: "sr71", wx: "cavu" });
+  assert.equal(sr.body.result.isError, true);
+  assert.equal(JSON.parse(sr.body.result.content[0].text).error.code, "illegal-combination");
+  const places = JSON.parse((await call("list_places", {})).body.result.content[0].text);
+  assert.deepEqual(places.coverage.weather.map((p) => p.id), ["cavu", "summer-thermals", "marine-layer", "cold-front-gusty", "inversion-haze", "microburst"]);
+});
+
 test("build_url and describe_url round-trip, and an illegal flight is the error", async () => {
   const ohio = await call("build_url", {
     kind: "observe", place: "conus", lat: 41.4993, lon: -81.6944, h: 200,
