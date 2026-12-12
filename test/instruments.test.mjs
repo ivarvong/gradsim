@@ -9,6 +9,7 @@ import {
   compassDeviation, compassStep, compassAt, COMPASS_TAU, rateGyroStep, TC_TAU, dgStep, dgDrift, dgHeading, EARTH_RATE_DPS, attitudeStep, AI_ERECTION_TAU, apparentAttitude,
 } from "../web/instruments.js";
 import { loadCore, quantise } from "../web/sim-host.js";
+import { localFrame, runwayTerms } from "../web/world.js";
 
 const DEG = Math.PI / 180, G = 9.80665;
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} is not within ${tol} of ${b}`);
@@ -151,6 +152,17 @@ test("the engine and systems readings: units, named bits from the schema, and th
   assert.deepEqual([y.stall, y.lowVoltage, y.running, y.category], [true, true, true, "normal"]);
   assert.deepEqual(y.limits, ["vne", "flaps"]); assert.deepEqual(y.failed, ["flap_left"]); assert.deepEqual(y.strikes, ["propeller"]);
   near(y.touchdown.sinkFpm, 240, 1e-9, "sink"); near(y.touchdown.acrossFt, -5, 1e-9, "left of the centreline"); assert.equal(y.touchdown.first, "left");
+  near(y.touchdown.alongFt, 1000, 1e-9, "with the anchor at the threshold, along it is past the threshold");
+  // A flight that began on final has its anchor before the runway (world.js runwayTerms makes it runway terms): one
+  // begun 2259 m out on the centreline of runway 16 (bearing 150), touching down 2700 m on and 2 m right, is 441 m in.
+  const out = localFrame(41.06, -73.70, 0).toGeodetic(-2259 * Math.cos(150 * DEG), -2259 * Math.sin(150 * DEG));
+  const final = readSystems({ ...s, touchdown_along: 2700, touchdown_across: 2 }, schema, runwayTerms({ lat: out[0], lon: out[1], heading: 150 }, { lat: 41.06, lon: -73.70 }, 150)).touchdown;
+  near(final.alongFt, 441 / FT, 0.5, "past the threshold, not from where the flight began"); near(final.acrossFt, 2 / FT, 1.5, "right of the centreline (to the 0.4 m by which north turns between the two places)");
+  // And one begun abeam the threshold, 300 m to its right, heading at it across the runway (bearing 60): 100 m along
+  // that heading is 200 m right of the centreline and 0 m in.
+  const abeam = localFrame(41.06, -73.70, 0).toGeodetic(300 * Math.cos(240 * DEG), 300 * Math.sin(240 * DEG));
+  const [in0, right0] = runwayTerms({ lat: abeam[0], lon: abeam[1], heading: 60 }, { lat: 41.06, lon: -73.70 }, 150)(100, 0);
+  near(in0, 0, 0.05, "abeam the threshold"); near(right0, 200, 0.05, "200 m right of the centreline");
   assert.equal(readSystems({ ...s, touchdown: 0 }, schema).touchdown, null);
   assert.deepEqual(y.strike, { time: 12.5, parts: ["propeller"] }, "the last strike as an event");
   assert.equal(readSystems({ ...s, strike_time: -1 }, schema).strike, null);

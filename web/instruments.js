@@ -286,13 +286,16 @@ const fahrenheit = (k) => (k - 273.15) * 9 / 5 + 32;
  * The Cessna's engine and systems indications and annunciations from a snapshot `s`, by the schema's names
  * (schema 7): engine speed, manifold pressure, flaps, the fuel gauges (electric: zero with a dead bus), EGT, oil,
  * the electrical system, the stall warning horn, the core's limit, failure and strike bits named from the schema's
- * lists, and the last touchdown in runway terms. Units: RPM, in. Hg, degrees, US gallons, deg F, psi, V, A, ft, kt.
+ * lists, and the last touchdown in runway terms (alongFt: past the threshold; acrossFt: right of the centreline). Units: RPM, in. Hg, degrees, US gallons, deg F, psi, V, A, ft, kt.
  */
-export function readSystems(s, schema) {
+export function readSystems(s, schema, toRunway = null) {
   const named = (value, list) => (schema[list] ?? []).filter((_, i) => (value >>> i) & 1);
+  // The core's touchdown is along and across its anchor (where the flight began); `toRunway` (world.js runwayTerms)
+  // makes it past the threshold and right of the centreline. Without it the anchor is taken to be the threshold.
+  const [tdAlong, tdAcross] = toRunway ? toRunway(s.touchdown_along, s.touchdown_across) : [s.touchdown_along, s.touchdown_across];
   const td = s.touchdown > 0.5 ? {
     sinkFpm: s.touchdown_sink_rate / FT * 60, groundKt: s.touchdown_ground_speed / KT, driftKt: s.touchdown_drift / KT,
-    crabDeg: s.touchdown_crab / DEG, alongFt: s.touchdown_along / FT, acrossFt: s.touchdown_across / FT,
+    crabDeg: s.touchdown_crab / DEG, alongFt: tdAlong / FT, acrossFt: tdAcross / FT,
     pitchDeg: s.touchdown_pitch / DEG, bankDeg: s.touchdown_roll / DEG, first: (schema.c172_wheels ?? [])[s.touchdown_wheel] ?? "?",
   } : null;
   return {

@@ -1,5 +1,5 @@
 import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire } from "./sim-host.js";
-import { loadWorld, runwayEnd, localFrame, relate, finalApproach } from "./world.js";
+import { loadWorld, runwayEnd, localFrame, relate, finalApproach, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
 import { createAutopilot } from "./autopilot.js";
 import { createSr71Page } from "./sr71-page.js";
@@ -45,6 +45,8 @@ let where = "runway";      // which of PLACES the next reset uses
 let PLACE = null;          // the place the current flight started from
 let flownFrom = 0;         // the tick at which the pilot's own flying began (after an established start's settle)
 let toScene = null;        // relates the core's anchor frame to the scene frame
+let landing = null;        // the start runway's landing threshold and bearing: { threshold: { lat, lon }, bearing }
+let toRunway = null;       // a touchdown along and across the core's anchor, as past that threshold and right of the centreline
 const camera = newCamera();
 // The view: from the pilot's eye or outside (camera.js); the aircraft's controls as last flown, for its control surfaces.
 const view = { mode: "cockpit", yaw: 0, pitch: 0, distance: 16, height: 3.5, towerEye: null };
@@ -448,7 +450,7 @@ function syncControls(force = false) {
   const now = performance.now();
   if (sysOn() && core?.schema?.c172_systems && (force || now - syncedAt > 500)) {
     syncedAt = now;
-    const y = readSystems(core.snapshot(), core.schema), row = (k, v, warn) => `<span class="cap" style="align-self:center">${k}</span><span class="val"${warn ? ' style="color:var(--amber)"' : ""}>${v}</span>`;
+    const y = readSystems(core.snapshot(), core.schema, toRunway), row = (k, v, warn) => `<span class="cap" style="align-self:center">${k}</span><span class="val"${warn ? ' style="color:var(--amber)"' : ""}>${v}</span>`;
     $("sysRead").innerHTML = [row("RPM", Math.round(y.rpm / 10) * 10), row("Manifold", y.manifold.toFixed(1) + " in"), row("Fuel flow", y.fuelFlowGph.toFixed(1) + " gph"),
       row("Fuel L / R", `${y.fuelGal[0].toFixed(1)} / ${y.fuelGal[1].toFixed(1)} gal`), row("EGT", Math.round(y.egtF) + " °F"), row("Oil", `${Math.round(y.oilF)} °F  ${Math.round(y.oilPsi)} psi`),
       row("Bus", y.volts.toFixed(1) + " V", y.lowVoltage), row("Ammeter", (y.amps >= 0 ? "+" : "") + y.amps.toFixed(1) + " A"), row("Engine", y.running ? "running" : "stopped", !y.running),
@@ -616,7 +618,8 @@ function readInput(dt, onGround) {
   Object.assign(pilot.yoke, { pitch: yoke.pitch, roll: yoke.roll, rudder: yoke.rudder });
   // A finger (or a dragging mouse) is the stick through the hand's law (pilot.js stepHand: the keys' authority with
   // airspeed, a short follow, the yoke's own centring when it lifts). The locked mouse is the yoke itself, as before.
-  stepHand(handYoke, stick.id !== null ? travelToHand(stick) : null, dt, q, qRef, YOKES[vehicle]);
+  // Low, at idle and airborne, a pull let go is held (pilot.js handHolds): the Cessna's flare.
+  stepHand(handYoke, stick.id !== null ? travelToHand(stick) : null, dt, q, qRef, YOKES[vehicle], sr71 ? null : { agl: core.get("agl"), throttle: input.throttle, onGround });
   const hand = mouse.locked ? travelToYoke(mouse.pos) : handYoke;
   input.pitch = lim(pad.axes.pitch + hand.pitch + yoke.pitch);
   input.roll = lim(pad.axes.roll + hand.roll + yoke.roll);
@@ -693,6 +696,7 @@ let markedFrame = false, markedWorld = false, telFrames = 0;
 function useCoreAnchor(place) {
   const g = world.tile.ground(place.lat, place.lon).height;
   toScene = relate(localFrame(place.lat, place.lon, g), renderer.frame);
+  toRunway = landing ? runwayTerms(place, landing.threshold, landing.bearing) : null;
 }
 /** Start the flight again from PLACES[where]. `level`: a start on final as it was before it was established (old links). */
 function reset(level = false) {
@@ -1111,7 +1115,7 @@ function hud(s) {
   // The readout (hud-status.js, in the design system of pfd.js): the mode line (autopilot, pause, replay), one
   // annunciation line that clears, a quiet caption with the height above the ground and the time. The engine strip and
   // the flight display are the panel's (panel.js). The device report (gfx/report.js) takes the caption's place.
-  const ys = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema) : null;
+  const ys = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null;
   let pills = null;
   for (const r of drawModes(ctx, layout.fma, { ap: { on: ap.on, headingDeg: ap.heading / DEG - (panelCfg.variationEast ?? 0), pitchDeg: ap.pitch / DEG }, paused, replay: mode === "replay" ? `REPLAY ${s.tick}/${replay.log.end.tick}` : null })) { mark(r.x, r.y, r.w, r.h, 1); pills = Math.max(pills ?? 0, r.x + r.w); }
   // The pilot's own controls, announced when they change: the auto-rudder's state (at the start of a flight when it is
@@ -1237,7 +1241,7 @@ function paint() {
     const vehicle = { body, view: view.mode, pitch: control("pitch"), roll: control("roll"), yaw: control("yaw"), brake: sr71 ? control("brake") : Math.max(control("brake_left"), control("brake_right")),
       throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
       type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds: s.tick / core.schema.tick_hz,
-      readings, systems: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema) : null, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
+      readings, systems: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
     renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, F, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
   }
   // The instruments: the model's readings, then only what changed is redrawn.
@@ -1255,7 +1259,7 @@ function paint() {
   if (hudClear) { hudRects = [{ x: 0, y: 0, w: W, h: H }]; hudClear = false; panel.invalidate(); }
   for (const r of hudRects) ctx.clearRect(r.x, r.y, r.w, r.h);
   panel.invalidateRects(hudRects);
-  panel.draw(readings, paletteFor(seen.sun.altitude), { sys: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema) : null, apHeading: ap.on ? ap.heading / DEG - (panelCfg.variationEast ?? 0) : null });
+  panel.draw(readings, paletteFor(seen.sun.altitude), { sys: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null, apHeading: ap.on ? ap.heading / DEG - (panelCfg.variationEast ?? 0) : null });
   ctx.setTransform(pr, 0, 0, pr, 0, 0);
   work.panel = performance.now() - t0;
   cost.panelMs += work.panel; cost.frames++;
@@ -1394,6 +1398,7 @@ export async function bootFlight(scene, catalog = null) {
     refreshPads();
     const { airport, end, other } = runwayEnd(world.manifest, START.airport, START.runway);
     startName = end.id;
+    landing = { threshold: end.displaced_threshold ?? end, bearing: bearingAndDistance(end.lat, end.lon, other.lat, other.lon).bearing };
     const ground = (lat, lon) => world.tile.ground(lat, lon).height;
     // The published visual glide path; 50 ft and 3 degrees where NASR gives none.
     const tch = (end.threshold_crossing_height_ft ?? 50) * FT, gpa = end.glide_path_angle?.degrees ?? 3;

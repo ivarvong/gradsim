@@ -64,7 +64,8 @@ export function systemAlerts(y, onGround) {
   if (y.flapSplit > 2) out.push({ key: "flapsplit", text: "FLAP SPLIT", level: "warning" });
   if (y.touchdown && onGround) {
     const t = y.touchdown, side = Math.abs(t.acrossFt).toFixed(0) + (t.acrossFt >= 0 ? " ft R" : " ft L");
-    out.push({ key: `td:${t.sinkFpm.toFixed(0)}:${t.alongFt.toFixed(0)}`, text: `TOUCHDOWN ${Math.round(t.sinkFpm)} fpm, ${side}, ${Math.round(t.alongFt)} ft in, ${t.first} first`, level: "info" });
+    out.push({ key: `td:${t.sinkFpm.toFixed(0)}:${t.alongFt.toFixed(0)}`, text: `TOUCHDOWN ${Math.round(t.sinkFpm)} fpm, ${side}, ${Math.round(t.alongFt)} ft in, ${t.first} first`,
+      short: `${Math.round(t.sinkFpm)} fpm, ${side}, ${Math.round(t.alongFt)} ft in, ${t.first} first`, level: "info" });
   }
   return out;
 }
@@ -144,8 +145,8 @@ export function drawAnnunciations(ctx, cx, y, items, hold = ANNUNCIATE_MS, maxW 
 }
 
 // ---- The flight display's own HUD parts, in the design system of pfd.js --------------------------------------------
-const pill = (ctx, x, y, text, fg, bg, h = 24, align = "left") => {
-  ctx.font = "700 13px " + UI.font; ctx.textBaseline = "middle";
+const pill = (ctx, x, y, text, fg, bg, h = 24, align = "left", font = "700 13px " + UI.font) => {
+  ctx.font = font; ctx.textBaseline = "middle";
   const w = ctx.measureText(text).width + 20, x0 = align === "center" ? x - w / 2 : x;
   ctx.fillStyle = bg; rr(ctx, x0, y, w, h, UI.small); ctx.fill();
   ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.fillText(text, x0 + w / 2, y + h / 2 + 0.5);
@@ -167,10 +168,17 @@ export function drawAnnunciationLine(ctx, at, items, maxW, hold = ANNUNCIATE_MS)
   if (!items.length) return [];
   const a = items[0], [bg, fg] = LEVEL[a.level] ?? LEVEL.info;
   ctx.save(); ctx.globalAlpha = Math.min(1, (hold - a.age) / 1000, a.age / 150 + 0.2);
+  // What fits the slot, in this order: the text, its short form (`short`), the short form a size smaller (12, 11 px),
+  // and only then the text cut with an ellipsis. (At 390 px wide the touchdown line lost its end: "... right f...".)
+  const more = items.length > 1 ? `   +${items.length - 1}` : "", fits = (t) => ctx.measureText(t).width + 20 <= maxW;
   ctx.font = "700 13px " + UI.font;
-  let s = a.text + (items.length > 1 ? `   +${items.length - 1}` : "");
-  while (ctx.measureText(s).width + 20 > maxW && s.length > 4) s = s.slice(0, -2) + "…";
-  const r = pill(ctx, at.x, at.y, s, fg, bg, 26, "center");
+  let s = a.text + more;
+  if (!fits(s) && a.short) {
+    s = a.short + more;
+    for (const px of [12, 11]) { if (fits(s)) break; ctx.font = `700 ${px}px ` + UI.font; }
+  }
+  while (!fits(s) && s.length > 4) s = s.slice(0, -2) + "…";
+  const r = pill(ctx, at.x, at.y, s, fg, bg, 26, "center", ctx.font);
   ctx.restore();
   return [r];
 }
