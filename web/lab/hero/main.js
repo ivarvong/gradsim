@@ -9,6 +9,7 @@ import { toGeo } from "./data/frame.js";
 import { createFly } from "./fly.js";
 import { createPhoto } from "./photo.js";
 import { weatherFromMetar } from "./clouds/index.js";
+import { createVegetation } from "./veg/index.js";
 
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
@@ -36,7 +37,11 @@ async function boot() {
   const t0 = performance.now();
   const base = new URL("../../world/", location.href).href;
   const sunPreset = SUNS[Q.get("sun") ?? "morning"] ?? SUNS.morning;
+  // Vegetation (veg/): the module replaces scenery.js's trees unless ?veg=0.
+  let veg = null;
+  const modules = Q.get("veg") === "0" ? [] : [async (ctx) => (veg = await createVegetation(ctx))];
   const R = await createHeroRenderer(canvas, {
+    modules, vegetationModule: modules.length > 0,
     base, width: OW, height: OH, scale: SCALE, month: 10, shadow: num("shadow", 2048), skip: SKIP, imagery: Q.get("imagery") !== "0", status,
     // Clouds: wx= a weather preset (clouds/weather.js PRESETS, or "off"), cq= quality fields, cw= weather fields (JSON).
     clouds: { weather: Q.get("wx") ?? "scattered", quality: JSON.parse(Q.get("cq") ?? "{}") },
@@ -53,6 +58,7 @@ async function boot() {
   // metar= a report's text: the sky it describes (clouds/met.js), at the field's elevation.
   if (Q.has("metar")) R.clouds.setWeather(weatherFromMetar(Q.get("metar"), { elevation: 134 }));
   if (Q.has("cw")) R.clouds.setWeather(JSON.parse(Q.get("cw")));
+  if (veg) { veg.host = S; R.veg = veg; }
   status("loading flight");
   // Flyable (fly.js): flight.fly is null with loop=0 or fly=0, and the flight is then createFlight's own, untouched.
   const flight = createFly(await createFlight(new URL("../../sim.wasm", location.href).href, base, { distance: num("dist", 3219), hold: Q.get("hold") ?? "hands-off" }), Q);

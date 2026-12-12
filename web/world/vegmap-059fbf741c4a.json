@@ -1,0 +1,821 @@
+{
+ "bounds": {
+  "east": -73.6,
+  "north": 41.2,
+  "south": 40.95,
+  "west": -73.85
+ },
+ "bytes": 21340058,
+ "channels": {
+  "b": {
+   "constant": null,
+   "decode": "P = byte / 255",
+   "has_skill": true,
+   "held_out_auc": 0.68,
+   "meaning": "probability that a crown pixel is evergreen; meaningless where G is low",
+   "name": "evergreen_likelihood_given_tree",
+   "step": 16
+  },
+  "g": {
+   "decode": "P = byte / 255",
+   "meaning": "modelled share of the pixel under tree crown (photo model fused with the 15 m canopy grid); 'tree' at P >= 0.5",
+   "name": "tree_crown_likelihood",
+   "step": 8
+  },
+  "r": {
+   "decode": "ndvi = byte / 255 * 1.2 - 0.2",
+   "encode": "byte = round(255 * (clamp(ndvi, -0.2, 1) + 0.2) / 1.2), then rounded to a multiple of 2",
+   "formula": "(NIR - Red) / (NIR + Red) on raw NAIP digital numbers (2 x 2 mean of the 2.5 m fetch)",
+   "name": "ndvi",
+   "no_data_byte": null,
+   "offset": -0.2,
+   "scale": 0.004705882352941176
+  }
+ },
+ "encoding": {
+  "channels": "RGB, no alpha",
+  "libwebp": "1.6.0",
+  "lossless": true,
+  "quantisation_steps": [
+   2,
+   8,
+   16
+  ],
+  "type": "webp"
+ },
+ "evergreen_model": {
+  "evergreen_share_of_crown_pixels": 0.064,
+  "min_auc_to_store": 0.65,
+  "models": {
+   "CT": {
+    "bias": -3.43548,
+    "features": [
+     "ndvi",
+     "vis",
+     "nir",
+     "tex",
+     "tex5",
+     "gr",
+     "ndvi^2",
+     "vis^2",
+     "ndvi*vis",
+     "nir3",
+     "vis3"
+    ],
+    "formula": "P = 1 / (1 + exp(-(bias + sum_k w_k (x_k - mean_k) / std_k)))",
+    "mean": [
+     0.230249,
+     0.41916,
+     0.632324,
+     2.647127,
+     2.877964,
+     0.0445,
+     0.059546,
+     0.183176,
+     0.090552,
+     0.629545,
+     0.419718
+    ],
+    "std": [
+     0.08082,
+     0.086491,
+     0.074819,
+     0.381347,
+     0.330188,
+     0.024184,
+     0.03774,
+     0.073174,
+     0.022215,
+     0.058103,
+     0.063888
+    ],
+    "weights_on_standardised": [
+     -1.93593,
+     -5.55868,
+     1.26109,
+     0.22247,
+     0.05677,
+     -0.2672,
+     0.25164,
+     3.32011,
+     0.36641,
+     -0.28743,
+     0.09268
+    ]
+   },
+   "NY": {
+    "bias": -2.39712,
+    "features": [
+     "ndvi",
+     "vis",
+     "nir",
+     "tex",
+     "tex5",
+     "gr",
+     "ndvi^2",
+     "vis^2",
+     "ndvi*vis",
+     "nir3",
+     "vis3"
+    ],
+    "formula": "P = 1 / (1 + exp(-(bias + sum_k w_k (x_k - mean_k) / std_k)))",
+    "mean": [
+     0.37091,
+     0.328142,
+     0.652552,
+     2.250595,
+     2.474548,
+     0.080892,
+     0.140312,
+     0.110266,
+     0.119561,
+     0.647908,
+     0.328784
+    ],
+    "std": [
+     0.05232,
+     0.050877,
+     0.048442,
+     0.35216,
+     0.38596,
+     0.023632,
+     0.032121,
+     0.03692,
+     0.014947,
+     0.037371,
+     0.040952
+    ],
+    "weights_on_standardised": [
+     -2.58387,
+     -3.87641,
+     0.22378,
+     0.03602,
+     0.05715,
+     0.31085,
+     0.7175,
+     2.21247,
+     1.04558,
+     -0.24491,
+     0.0795
+    ]
+   }
+  },
+  "validation": {
+   "against_canopy_grid": {
+    "auc_inside_window": 0.7028,
+    "auc_outside_window": 0.5859,
+    "definition": "cells with cover of 4/7 or more and photo tree likelihood of 0.5 or more: does the cell's mean evergreen likelihood (over its tree pixels) pick out leaf-off ground share level 0 (the canopy grid's evergreen proxy: 42 % of such crowns are evergreen)?",
+    "share_level_0_outside": 0.1403
+   },
+   "definition": "pixels at least 60 % under crown; evergreen when at least half of that crown area belongs to trees flagged evergreen (leaf-off ground share under 12 %, bake/lidar.py), deciduous when at most 10 %",
+   "fit_squares": {
+    "at_P_ge_0.5": {
+     "accuracy": 0.9401,
+     "f1": 0.0047,
+     "iou": 0.0024,
+     "n": 335584,
+     "precision": 0.6316,
+     "recall": 0.0024,
+     "truth_share": 0.06
+    },
+    "at_prevalence_matched_threshold": {
+     "accuracy": 0.8979,
+     "f1": 0.1492,
+     "iou": 0.0806,
+     "n": 335584,
+     "precision": 0.1492,
+     "recall": 0.1492,
+     "threshold": 0.117,
+     "truth_share": 0.06
+    },
+    "auc": 0.6704,
+    "evergreen_share": 0.06,
+    "n": 335584
+   },
+   "held_out": {
+    "at_P_ge_0.5": {
+     "accuracy": 0.9318,
+     "f1": 0.0016,
+     "iou": 0.0008,
+     "n": 326243,
+     "precision": 0.4865,
+     "recall": 0.0008,
+     "truth_share": 0.0682
+    },
+    "at_prevalence_matched_threshold": {
+     "accuracy": 0.8855,
+     "f1": 0.16,
+     "iou": 0.087,
+     "n": 326243,
+     "precision": 0.16,
+     "recall": 0.16,
+     "threshold": 0.114,
+     "truth_share": 0.0682
+    },
+    "auc": 0.68,
+    "evergreen_share": 0.0682,
+    "n": 326243
+   },
+   "held_out_CT_flight": {
+    "at_P_ge_0.5": {
+     "accuracy": 0.9649,
+     "f1": 0.0053,
+     "iou": 0.0027,
+     "n": 170681,
+     "precision": 0.5926,
+     "recall": 0.0027,
+     "truth_share": 0.0351
+    },
+    "at_prevalence_matched_threshold": {
+     "accuracy": 0.9344,
+     "f1": 0.0661,
+     "iou": 0.0342,
+     "n": 170681,
+     "precision": 0.0661,
+     "recall": 0.0661,
+     "threshold": 0.066,
+     "truth_share": 0.0351
+    },
+    "auc": 0.6022,
+    "evergreen_share": 0.0351,
+    "n": 170681
+   },
+   "held_out_NY_flight": {
+    "at_P_ge_0.5": {
+     "accuracy": 0.8955,
+     "f1": 0.0002,
+     "iou": 0.0001,
+     "n": 155562,
+     "precision": 0.2,
+     "recall": 0.0001,
+     "truth_share": 0.1044
+    },
+    "at_prevalence_matched_threshold": {
+     "accuracy": 0.827,
+     "f1": 0.1714,
+     "iou": 0.0937,
+     "n": 155562,
+     "precision": 0.1714,
+     "recall": 0.1714,
+     "threshold": 0.121,
+     "truth_share": 0.1044
+    },
+    "auc": 0.5907,
+    "evergreen_share": 0.1044,
+    "n": 155562
+   }
+  }
+ },
+ "features": {
+  "gr": "(G - R) / (G + R + 1)",
+  "ndvi": "(NIR - R) / (NIR + R)",
+  "nir": "NIR / 255",
+  "nir3": "3 x 3 mean of nir",
+  "tex": "ln(1 + mean over the pixel of the 3 x 3 standard deviation of (R + G) / 2 at 2.5 m)",
+  "tex5": "ln(1 + standard deviation of (R + G) / 2 over 5 x 5 pixels at 5 m)",
+  "vis": "(R + G) / 2 / 255",
+  "vis3": "3 x 3 mean of vis"
+ },
+ "file": "vegmap-059fbf741c4a.webp",
+ "format": 1,
+ "grid": {
+  "cols": 4096,
+  "layout": "image row 0 is NORTH, column 0 west; pixel (r, c) is centred at lat = north - (r + 0.5) * pixel_deg[1], lon = west + (c + 0.5) * pixel_deg[0]; the same grid as the 4096 water mask",
+  "pixel_deg": [
+   6.103515625e-05,
+   6.103515625e-05
+  ],
+  "pixel_m": [
+   5.13,
+   6.778
+  ],
+  "rows": 4096
+ },
+ "method": "bake/vegmap.py",
+ "mosaic": {
+  "ct_exists_but_ny_shown_share": 0.7623,
+  "ct_share_of_pixels": 0.2377,
+  "mean_abs_dn_where_called_CT": {
+   "CT": 5.15,
+   "NY": 134.9
+  },
+  "mean_abs_dn_where_called_NY": {
+   "CT": 140.32,
+   "NY": 6.2
+  },
+  "no_data_share": 0.0
+ },
+ "seam": {
+  "boundary": "the edge of the Connecticut 2023 mosaic (quarter-quad edges overhanging the state line), not the state line itself",
+  "note": "channel R holds each flight's raw NDVI; the two are not matched. Channels G and B are calibrated per flight against the same lidar.",
+  "same_ground_seen_by_both_flights": {
+   "dense_canopy_pixels": 2003558,
+   "mean_dn_NIR_R_G_over_dense_canopy": {
+    "CT": [
+     234.35,
+     221.81,
+     223.78
+    ],
+    "NY": [
+     178.08,
+     113.7,
+     123.24
+    ]
+   },
+   "mean_ndvi_over_dense_canopy": {
+    "CT": 0.0484,
+    "NY": 0.2725
+   },
+   "ndvi_NY_from_CT_least_squares": {
+    "gain": -1.2699,
+    "offset": 0.3339
+   },
+   "pixels_10m": 4194304
+  },
+  "within_about_175_m_of_the_boundary": {
+   "ndvi_over_dense_canopy": {
+    "CT": 0.2265,
+    "NY": 0.336,
+    "n_CT": 71538,
+    "n_NY": 62861
+   },
+   "ndvi_over_vegetated_open_ground": {
+    "CT": 0.3482,
+    "NY": 0.3412,
+    "n_CT": 931,
+    "n_NY": 3432
+   },
+   "nir_dn_over_dense_canopy": {
+    "CT": 162.8147,
+    "NY": 157.6504,
+    "n_CT": 71538,
+    "n_NY": 62861
+   },
+   "red_dn_over_dense_canopy": {
+    "CT": 104.1772,
+    "NY": 78.8688,
+    "n_CT": 71538,
+    "n_NY": 62861
+   },
+   "tree_likelihood_fused_over_dense_canopy": {
+    "CT": 0.7135,
+    "NY": 0.6561,
+    "n_CT": 71538,
+    "n_NY": 62861
+   },
+   "tree_likelihood_photo_only_over_dense_canopy": {
+    "CT": 0.6277,
+    "NY": 0.5501,
+    "n_CT": 71538,
+    "n_NY": 62861
+   },
+   "tree_likelihood_photo_only_over_vegetated_open_ground": {
+    "CT": 0.5426,
+    "NY": 0.4182,
+    "n_CT": 931,
+    "n_NY": 3432
+   }
+  }
+ },
+ "sha256": "059fbf741c4a2ce2401169b648972ee27c97965b97af6bb063d04f744aabe81c",
+ "sources": {
+  "bytes": 152356052,
+  "inputs_sha256": "4d1bac9762dcb34fd568ee162b29333376419a43b313038e9ff51740b7e85846",
+  "licence": "Public domain (U.S. Government work, USDA FPAC-BC)",
+  "product": "USDA NAIP (National Agriculture Imagery Program) orthoimagery, bands 4 (near infrared), 1 (red), 2 (green), raw 8-bit",
+  "request": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage?bbox=-73.8500000000%2C41.1687500000%2C-73.8187500000%2C41.2000000000&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=png&pixelType=U8&bandIds=3%2C0%2C1&interpolation=RSP_BilinearInterpolation&noData=&f=image",
+  "requests": 72,
+  "service": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
+  "single_flight_rule": {
+   "CT": {
+    "mosaicMethod": "esriMosaicAttribute",
+    "where": "Year=2023 AND State='CT'"
+   },
+   "NY": {
+    "mosaicMethod": "esriMosaicAttribute",
+    "where": "Year=2019 AND State='NY'"
+   }
+  },
+  "truth": "USGS 3DEP lidar through web/world objects (bake/lidar.py) and canopy (bake/wide.py); public domain",
+  "vintage": [
+   {
+    "agency": "USDA",
+    "dates": [
+     "2023-07-05",
+     "2023-07-06",
+     "2023-09-01"
+    ],
+    "images": 10,
+    "resolution_m": 0.3,
+    "state": "CT",
+    "year": 2023
+   },
+   {
+    "agency": "USDA",
+    "dates": [
+     "2019-08-09",
+     "2019-08-11"
+    ],
+    "images": 22,
+    "resolution_m": 0.6,
+    "state": "NY",
+    "year": 2019
+   }
+  ]
+ },
+ "tree_model": {
+  "against_canopy_grid": {
+   "definition": "photo-only tree likelihood averaged into the 15 m canopy cells, against the lidar canopy grid (top height over 0; cover in sevenths, at most 5/7); the grid's zero cells include the 5 % with no lidar",
+   "inside_lidar_window": {
+    "auc_meanP_vs_height_gt_0": 0.9295,
+    "cell_meanP_ge_half_vs_cover_ge_4_sevenths": {
+     "accuracy": 0.8375,
+     "f1": 0.8496,
+     "iou": 0.7386,
+     "n": 247008,
+     "precision": 0.88,
+     "recall": 0.8213,
+     "truth_share": 0.5591
+    },
+    "cells": 247008,
+    "mean_P": 0.4481,
+    "mean_P_by_cover_sevenths": [
+     0.14,
+     0.316,
+     0.375,
+     0.442,
+     0.53,
+     0.632
+    ],
+    "mean_cover15": 0.4374,
+    "pearson_r_meanP_vs_cover": 0.7767,
+    "share_of_cover_5_sevenths_cells_with_meanP_lt_half": 0.1523,
+    "share_of_zero_height_cells_with_meanP_ge_half": 0.0424,
+    "share_with_canopy": 0.7267
+   },
+   "outside_CT_flight": {
+    "auc_meanP_vs_height_gt_0": 0.9424,
+    "cell_meanP_ge_half_vs_cover_ge_4_sevenths": {
+     "accuracy": 0.8068,
+     "f1": 0.7941,
+     "iou": 0.6584,
+     "n": 507019,
+     "precision": 0.7852,
+     "recall": 0.8031,
+     "truth_share": 0.4637
+    },
+    "cells": 507019,
+    "mean_P": 0.4009,
+    "mean_P_by_cover_sevenths": [
+     0.102,
+     0.384,
+     0.429,
+     0.502,
+     0.578,
+     0.618
+    ],
+    "mean_cover15": 0.3748,
+    "pearson_r_meanP_vs_cover": 0.7725,
+    "share_of_cover_5_sevenths_cells_with_meanP_lt_half": 0.1815,
+    "share_of_zero_height_cells_with_meanP_ge_half": 0.0625,
+    "share_with_canopy": 0.6475
+   },
+   "outside_NY_flight": {
+    "auc_meanP_vs_height_gt_0": 0.8909,
+    "cell_meanP_ge_half_vs_cover_ge_4_sevenths": {
+     "accuracy": 0.7233,
+     "f1": 0.72,
+     "iou": 0.5625,
+     "n": 1832724,
+     "precision": 0.8984,
+     "recall": 0.6008,
+     "truth_share": 0.5923
+    },
+    "cells": 1832724,
+    "mean_P": 0.394,
+    "mean_P_by_cover_sevenths": [
+     0.099,
+     0.202,
+     0.261,
+     0.364,
+     0.445,
+     0.543
+    ],
+    "mean_cover15": 0.4766,
+    "pearson_r_meanP_vs_cover": 0.6413,
+    "share_of_cover_5_sevenths_cells_with_meanP_lt_half": 0.3787,
+    "share_of_zero_height_cells_with_meanP_ge_half": 0.017,
+    "share_with_canopy": 0.8031
+   },
+   "outside_lidar_window": {
+    "auc_meanP_vs_height_gt_0": 0.9032,
+    "cell_meanP_ge_half_vs_cover_ge_4_sevenths": {
+     "accuracy": 0.7414,
+     "f1": 0.7354,
+     "iou": 0.5816,
+     "n": 2339743,
+     "precision": 0.8702,
+     "recall": 0.6368,
+     "truth_share": 0.5645
+    },
+    "cells": 2339743,
+    "mean_P": 0.3955,
+    "mean_P_by_cover_sevenths": [
+     0.1,
+     0.238,
+     0.292,
+     0.391,
+     0.478,
+     0.555
+    ],
+    "mean_cover15": 0.4545,
+    "pearson_r_meanP_vs_cover": 0.6642,
+    "share_of_cover_5_sevenths_cells_with_meanP_lt_half": 0.3456,
+    "share_of_zero_height_cells_with_meanP_ge_half": 0.0321,
+    "share_with_canopy": 0.7694
+   }
+  },
+  "fusion": {
+   "bias": -0.77864,
+   "caveat": "canopy cells with no lidar (5.2 % of cells) read zero like bare ground; trees there are suppressed",
+   "features": [
+    "logit(P_photo) clamped to +-12",
+    "cover15 (bilinear, 0..5/7)",
+    "top height of the nearest 15 m cell is 0"
+   ],
+   "formula": "P = 1 / (1 + exp(-(bias + sum_k w_k (x_k - mean_k) / std_k)))",
+   "mean": [
+    -0.628034,
+    0.441908,
+    0.272075
+   ],
+   "pixels_photo_says_tree_grid_says_zero_share": 0.0136,
+   "std": [
+    2.053726,
+    0.287635,
+    0.445028
+   ],
+   "weights_on_standardised": [
+    1.05426,
+    1.0265,
+    -0.46526
+   ]
+  },
+  "photo": {
+   "CT": {
+    "bias": -0.03206,
+    "features": [
+     "ndvi",
+     "vis",
+     "nir",
+     "tex",
+     "tex5",
+     "gr",
+     "ndvi^2",
+     "vis^2",
+     "ndvi*vis"
+    ],
+    "formula": "P = 1 / (1 + exp(-(bias + sum_k w_k (x_k - mean_k) / std_k)))",
+    "mean": [
+     0.185864,
+     0.447796,
+     0.617182,
+     2.616739,
+     2.934545,
+     0.038426,
+     0.048327,
+     0.213829,
+     0.072371
+    ],
+    "std": [
+     0.117396,
+     0.115358,
+     0.097282,
+     0.511917,
+     0.397037,
+     0.029567,
+     0.039313,
+     0.108592,
+     0.045398
+    ],
+    "weights_on_standardised": [
+     4.55357,
+     8.80885,
+     -0.41814,
+     0.12744,
+     -0.22773,
+     -0.10791,
+     -0.60781,
+     -7.46005,
+     -2.05426
+    ]
+   },
+   "NY": {
+    "bias": -1.10205,
+    "features": [
+     "ndvi",
+     "vis",
+     "nir",
+     "tex",
+     "tex5",
+     "gr",
+     "ndvi^2",
+     "vis^2",
+     "ndvi*vis"
+    ],
+    "formula": "P = 1 / (1 + exp(-(bias + sum_k w_k (x_k - mean_k) / std_k)))",
+    "mean": [
+     0.289123,
+     0.364812,
+     0.60391,
+     2.108477,
+     2.398071,
+     0.062123,
+     0.102318,
+     0.148498,
+     0.09109
+    ],
+    "std": [
+     0.136841,
+     0.12414,
+     0.0996,
+     0.691139,
+     0.78234,
+     0.037916,
+     0.055283,
+     0.111927,
+     0.048315
+    ],
+    "weights_on_standardised": [
+     11.76761,
+     12.05279,
+     5.48532,
+     0.13443,
+     0.10176,
+     0.92814,
+     -4.12457,
+     -16.00335,
+     -12.55529
+    ]
+   }
+  },
+  "validation": {
+   "canopy_grid_alone": {
+    "auc": 0.8728,
+    "held_out_cover15_ge_half": {
+     "accuracy": 0.8083,
+     "f1": 0.8076,
+     "iou": 0.6773,
+     "n": 794424,
+     "precision": 0.7588,
+     "recall": 0.8632,
+     "truth_share": 0.4662
+    }
+   },
+   "definition": "a pixel is tree when at least half of it lies under measured crown discs; predicted tree when P >= 0.5; fit on the even squares of a 1 km checkerboard over the lidar window, figures below on the odd squares (held out)",
+   "fused_with_canopy_grid": {
+    "held_out": {
+     "accuracy": 0.8303,
+     "auc": 0.8927,
+     "f1": 0.8275,
+     "iou": 0.7057,
+     "mean_abs_error_vs_crown_fraction": 0.1976,
+     "mean_crown_fraction": 0.4406,
+     "mean_predicted": 0.4408,
+     "n": 794424,
+     "precision": 0.7866,
+     "recall": 0.8728,
+     "truth_share": 0.4662
+    },
+    "held_out_CT_flight": {
+     "accuracy": 0.7986,
+     "auc": 0.8519,
+     "f1": 0.8266,
+     "iou": 0.7045,
+     "mean_abs_error_vs_crown_fraction": 0.2297,
+     "mean_crown_fraction": 0.5205,
+     "mean_predicted": 0.5069,
+     "n": 347916,
+     "precision": 0.7902,
+     "recall": 0.8665,
+     "truth_share": 0.5539
+    },
+    "held_out_NY_flight": {
+     "accuracy": 0.855,
+     "auc": 0.9165,
+     "f1": 0.8284,
+     "iou": 0.7071,
+     "mean_abs_error_vs_crown_fraction": 0.1726,
+     "mean_crown_fraction": 0.3783,
+     "mean_predicted": 0.3892,
+     "n": 446508,
+     "precision": 0.7829,
+     "recall": 0.8796,
+     "truth_share": 0.3979
+    },
+    "note": "the canopy grid comes from the same lidar flights as the truth (coarser levels of the same point clouds): these figures are not an independent test of the grid"
+   },
+   "ndvi_threshold_baseline": {
+    "auc": 0.7037,
+    "held_out": {
+     "accuracy": 0.6073,
+     "f1": 0.692,
+     "iou": 0.5291,
+     "n": 794424,
+     "precision": 0.5454,
+     "recall": 0.9464,
+     "truth_share": 0.4662
+    },
+    "threshold": 0.13
+   },
+   "photo_only": {
+    "fit_squares": {
+     "accuracy": 0.7923,
+     "auc": 0.8584,
+     "f1": 0.7955,
+     "iou": 0.6604,
+     "mean_abs_error_vs_crown_fraction": 0.2362,
+     "mean_crown_fraction": 0.4517,
+     "mean_predicted": 0.4517,
+     "n": 793344,
+     "precision": 0.7519,
+     "recall": 0.8445,
+     "truth_share": 0.4784
+    },
+    "held_out": {
+     "accuracy": 0.7905,
+     "auc": 0.8598,
+     "f1": 0.7883,
+     "iou": 0.6506,
+     "mean_abs_error_vs_crown_fraction": 0.2353,
+     "mean_crown_fraction": 0.4406,
+     "mean_predicted": 0.4435,
+     "n": 794424,
+     "precision": 0.7451,
+     "recall": 0.8369,
+     "truth_share": 0.4662
+    },
+    "held_out_CT_flight": {
+     "accuracy": 0.7337,
+     "auc": 0.7856,
+     "f1": 0.7763,
+     "iou": 0.6344,
+     "mean_abs_error_vs_crown_fraction": 0.2848,
+     "mean_crown_fraction": 0.5205,
+     "mean_predicted": 0.5163,
+     "n": 347916,
+     "precision": 0.7261,
+     "recall": 0.8339,
+     "truth_share": 0.5539
+    },
+    "held_out_NY_flight": {
+     "accuracy": 0.8347,
+     "auc": 0.9016,
+     "f1": 0.8017,
+     "iou": 0.669,
+     "mean_abs_error_vs_crown_fraction": 0.1968,
+     "mean_crown_fraction": 0.3783,
+     "mean_predicted": 0.3868,
+     "n": 446508,
+     "precision": 0.7667,
+     "recall": 0.84,
+     "truth_share": 0.3979
+    }
+   },
+   "vegetated_non_tree": {
+    "called_tree_fused": 0.1661,
+    "called_tree_photo_only": 0.2249,
+    "definition": "held-out pixels with NDVI over 0.3 and under 5 % crown (lawn, fairway, field, shrub)",
+    "mean_P_fused": 0.1796,
+    "mean_P_photo_only": 0.2231,
+    "n": 75063
+   }
+  }
+ },
+ "truth": {
+  "canopy": {
+   "covered_share": 0.9477,
+   "file": "canopy-3284f9e5c320.simgrid.bin"
+  },
+  "trees": {
+   "count": 273231,
+   "crown_cover_of_window": 0.4461,
+   "ct_flight_share_of_window": 0.4377,
+   "evergreen": 17769,
+   "file": "objects-e05d116937e1.simobj.bin",
+   "lidar": "NY_FEMAR2_Central_2018 (New York), CT_Statewide_C16 2016 (Connecticut): 0 to 7 years before the photographs",
+   "window": {
+    "east": -73.6631,
+    "north": 41.103,
+    "south": 41.036,
+    "west": -73.7521
+   },
+   "window_pixels": [
+    1589,
+    2687,
+    1603,
+    3063
+   ]
+  }
+ }
+}
