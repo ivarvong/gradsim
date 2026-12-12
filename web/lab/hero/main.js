@@ -8,6 +8,7 @@ import { createFlight } from "./data/aircraft.js";
 import { toGeo } from "./data/frame.js";
 import { createFly } from "./fly.js";
 import { createPhoto } from "./photo.js";
+import { worldModule } from "./world/index.js";
 
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
@@ -36,6 +37,7 @@ async function boot() {
   const base = new URL("../../world/", location.href).href;
   const sunPreset = SUNS[Q.get("sun") ?? "morning"] ?? SUNS.morning;
   const R = await createHeroRenderer(canvas, {
+    modules: [worldModule],
     base, width: OW, height: OH, scale: SCALE, month: 10, shadow: num("shadow", 2048), skip: SKIP, imagery: Q.get("imagery") !== "0", status,
     state: {
       cam: Q.get("cam") ?? "chase", sunAz: num("az", sunPreset.az), sunEl: num("el", sunPreset.el), sunTime: sunPreset.t,

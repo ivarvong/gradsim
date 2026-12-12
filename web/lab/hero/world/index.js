@@ -1,0 +1,65 @@
+// The world surface as ONE renderer module (README.md "Modules"): water, ground materials, buildings, roads and
+// infrastructure, the airport, and the lamps that light the ground. Each part is its own file with the same shape as
+// a renderer module; this file starts them, isolates their failures and fans the renderer's calls out to them.
+//
+//   createHeroRenderer(canvas, { modules: [worldModule] })
+//
+// A part is `async (ctx, shared) => part | null`, where ctx is the renderer's module context (README) and `shared`
+// is what the parts give each other:
+//   shared.env      the scenario the surface reacts to, one object every part reads each frame (env.js):
+//                   wind { dir (degrees true, FROM), speed m/s, gust 0..1 }, wet 0..1 (rain-wet ground), puddles 0..1,
+//                   date (Date | null), night 0..1 (0 day, 1 full night: lamps, windows and traffic lights follow it),
+//                   season 0..1 of the year.
+//   shared.fields   CPU fields in frame W other parts sample (water-data.js: depth and level of every water body).
+//   shared.lamps    the lamp system (lamps.js) once the airport part has made it: add(list) for any part's fixtures.
+//   shared.parts    the started parts by name.
+// A part returns any of the module methods (update, drawShadow, drawGBuffer, encodeAfterLighting, drawForward,
+// setTargets) plus `stats` and `WGSL`. URL: ?world=water,buildings (only these), ?noworld=roads (all but these),
+// ?world=0 (none: the renderer as it was).
+import { createEnv } from "./env.js";
+
+const PARTS = [
+  ["water", () => import("./water.js")],
+  ["ground", () => import("./ground.js")],
+  ["lamps", () => import("./lamps.js")],
+  ["airport", () => import("./airport.js")],
+  ["buildings", () => import("./buildings.js")],
+  ["roads", () => import("./roads.js")],
+  ["life", () => import("./life.js")],
+];
+
+export async function worldModule(ctx) {
+  const Q = ctx.Q, only = Q.get("world"), no = new Set((Q.get("noworld") ?? "").split(","));
+  if (only === "0") return null;
+  const want = only ? new Set(only.split(",")) : null;
+  const shared = { env: createEnv(ctx), fields: {}, lamps: null, parts: {} };
+  const parts = [];
+  for (const [name, load] of PARTS) {
+    if ((want && !want.has(name)) || no.has(name)) continue;
+    const errorsBefore = ctx.gpu.errors.length;
+    try {
+      const mod = await load();
+      const part = await mod.default(ctx, shared);
+      if (!part) continue;
+      if (ctx.gpu.errors.length > errorsBefore) console.warn(`world/${name}: started with GPU errors`, ctx.gpu.errors.slice(errorsBefore, errorsBefore + 3));
+      part.name = name; shared.parts[name] = part; parts.push(part);
+    } catch (e) {
+      // A part that is missing or broken must not take the others down (they are developed side by side).
+      if (!/Failed to fetch dynamically imported module|404|error loading dynamically imported/i.test(String(e))) console.warn(`world/${name} failed to start:`, e);
+    }
+  }
+  const dead = new Set();
+  const each = (method) => (...args) => {
+    for (const p of parts) {
+      if (!p[method] || dead.has(p)) continue;
+      try { p[method](...args); } catch (e) { dead.add(p); console.error(`world/${p.name}.${method} threw; the part is off:`, e); }
+    }
+  };
+  return {
+    shared, parts,
+    update(st) { shared.env.update(st); each("update")(st); },
+    drawShadow: each("drawShadow"), drawGBuffer: each("drawGBuffer"), encodeAfterLighting: each("encodeAfterLighting"), drawForward: each("drawForward"),
+    async setTargets(t) { shared.targets = t; for (const p of parts) await p.setTargets?.(t); },
+    stats: () => Object.fromEntries(parts.map((p) => [p.name, p.stats ?? null])),
+  };
+}

@@ -230,7 +230,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
   const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
   // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
-  const moduleCtx = { gpu, frameBuffer, shadowFrames, GB, atmo, world, objects, model, groundAt, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  const moduleCtx = { gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
 
@@ -244,6 +244,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView());
     const post = await createPost(gpu, frameBuffer, { ow, oh });
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
+    // Modules that read the frame's own targets (README "Modules": setTargets) get them whenever they are rebuilt.
+    for (const m of MODS) { try { await m.setTargets?.({ g, hdr: lighting.hdr, hdrView: lighting.hdrView, w: rw, h: rh }); } catch (e) { console.warn("module setTargets failed:", e); } }
     return { ow, oh, scale, rw, rh, g, lighting, post, textures: [gAlbedo, gNormal, gMat, gMotion, depth] };
   }
   const ow0 = opts.width ?? canvas.width, oh0 = opts.height ?? canvas.height;
@@ -364,6 +366,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
   function render(v) {
     const st = updateUniforms(v), { g, lighting, post } = T, ac = !!st.fs && !SKIP.has("aircraft");
+    st.S = S; st.light = light; st.mode = v.mode; st.cascades = cascades;
     for (const m of MODS) m.update?.(st);
     atmo.buildStatic(S.mie);
     const enc = device.createCommandEncoder();
@@ -391,6 +394,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
       pass.end();
     }
     lighting.encode(enc, prof);
+    // After the lighting pass, before the forward pass: a module's own passes over the lit HDR (water, local lights).
+    for (const m of MODS) m.encodeAfterLighting?.(enc, st);
     {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
       if (!SKIP.has("lights")) lights.draw(pass);
@@ -443,7 +448,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   const core = {
-    S, gpu, world, objects, model, scenery, terrain, prof, groundAt, imageryReady, PASSES, night: N,
+    S, gpu, world, objects, model, scenery, terrain, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS,
     bootSeconds: (performance.now() - t0) / 1000,
     size: () => ({ out: [T.ow, T.oh], render: [T.rw, T.rh], scale: T.scale }),
     light: () => light,
