@@ -6,6 +6,9 @@
 //!
 //! Sources marked "(recalled)" are figures of the Cessna 172P Pilot's Operating Handbook that this project could not
 //! obtain from an official public host; they are from memory, unverified (README, "The Cessna 172P", Sources).
+//! Handbook pages that are cited directly come from NTSB accident dockets (public records) and are kept in
+//! docs/sources with their SHA-256: items 40478291 (POH pp. 1-4, 5-17 to 5-19), 40175286 (1981 Model 172P
+//! Information Manual pp. ii, 4-20, 4-21), 7890077 (POH pp. 3-4, 4-13) and 40423206 (POH pp. 3-16, 3-17).
 //! "TCDS 3A12 Rev. 89" is the FAA type certificate data sheet, revision 89 of 15 September 2026, from the FAA's
 //! Dynamic Regulatory System (docs/sources/faa-tcds-3a12-rev89.pdf, its SHA-256 in README's Sources).
 #![allow(clippy::disallowed_methods)] // tests compare, they do not need bit-portability
@@ -30,6 +33,7 @@ enum Expect {
 
 /// Print the line and check the outcome is the one declared.
 #[allow(clippy::too_many_arguments)] // one row of the table, every column named
+#[track_caller] // the row names the line that declared it (scripts/validation.mjs links it)
 fn check(item: &str, published: f64, modelled: f64, tolerance: f64, relative: bool, expect: Expect, unit: &str, source: &str) {
     let error = if relative { (modelled - published).abs() / published.abs() } else { (modelled - published).abs() };
     let pass = error <= tolerance;
@@ -40,7 +44,12 @@ fn check(item: &str, published: f64, modelled: f64, tolerance: f64, relative: bo
         (_, true) => "PASS",
         (_, false) => "MISS",
     };
-    println!("VALIDATION | {item} | {published:.2} {unit} | {modelled:.2} {unit} | {tol} | {word} | {source}");
+    let at = std::panic::Location::caller();
+    println!(
+        "VALIDATION | {item} | {published:.2} {unit} | {modelled:.2} {unit} | {tol} | {word} | {source} | @ {}:{}",
+        at.file(),
+        at.line()
+    );
     match expect {
         Expect::Pass | Expect::Calibration => assert!(pass, "{item}: modelled {modelled} against {published} beyond {tol}"),
         Expect::Miss => assert!(!pass, "{item} now passes: update the README table and declare it a pass"),
@@ -48,6 +57,8 @@ fn check(item: &str, published: f64, modelled: f64, tolerance: f64, relative: bo
 }
 
 const INHG: f64 = air::PA_PER_INHG;
+/// The stall speeds the 172P's Information Manual prints (docs/sources, its SHA-256 in SHA256SUMS).
+const IM_STALL: &str = "1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286)";
 /// Runway 16 threshold at Westchester County (FAA NASR, as baked into web/world/world.json): 439.0 ft.
 const HPN16: (f64, f64, f64) = (41.075_553_11, -73.713_305_58, 439.0);
 
@@ -392,7 +403,7 @@ fn stall_speeds_with_and_without_flaps() {
             false,
             ecas,
             "kt",
-            "POH fig. 5-3 (recalled)",
+            if flaps == 10.0 { "POH fig. 5-3 (recalled)" } else { IM_STALL },
         );
         check(
             &format!("Stall, flaps {flaps:.0}: indicated, through the airspeed calibration"),
@@ -713,7 +724,7 @@ fn propeller_and_engine_together() {
         false,
         Expect::Calibration,
         "rpm",
-        "POH sec. 4 (recalled: under 125 rpm)",
+        "POH p. 4-13, Magneto Check: drop not to exceed 125 RPM (NTSB docket item 7890077); 75 rpm is a CHOSEN target inside it",
     );
     let heat = run_up(simcore::controls::Magnetos::Both, 1.0);
     println!("carburettor heat at the run-up: {heat:.0} rpm drop");
@@ -742,13 +753,20 @@ struct Stall {
     nose_drop: f64,
     /// Height lost from the break to level flight again by the textbook recovery, ft.
     height_lost: f64,
+    /// The flight on tape, and the ticks of the lowest speed, the warning, the break and the recovery.
+    tape: Tape,
+    ticks: [u64; 4],
 }
 
 /// The handbook's stall speeds are for the most forward centre of gravity at maximum weight: 600 lb in front, nothing
 /// behind, full tanks (2,332 lb, c.g. 39.5 in, near the forward limit).
 fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
     let forward = Scenario::parse("load 600 0 0 0").unwrap();
-    let mut session = kffa_session(&forward, 1500.0, if flaps == 0 { 70.0 * KT } else { 60.0 * KT });
+    let entry = if flaps == 0 { 70.0 * KT } else { 60.0 * KT };
+    let mut session = kffa_session(&forward, 1500.0, entry);
+    let name = format!("c172-stall-flaps{flaps}-rudder{rudder}-throttle{throttle}-bank{bank}");
+    let mut tape = Tape::c172_level(&name, 3.54, KFFA, 0.0, Some((1500.0, entry)), &forward);
+    let mut ticks = [0u64; 4];
     let kt = KT;
     let mut u = analog(0.0, 0.0, 0.0, throttle);
     u.flaps = simcore::controls::FlapLever::ALL[flaps];
@@ -778,6 +796,7 @@ fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
         let yaw = if rudder != 0.0 { rudder } else { (ball + pick_up).clamp(-1.0, 1.0) };
         if r.stall_warning && warning.is_none() && break_at.is_none() {
             warning = Some(cas);
+            ticks[1] = Tape::tick(&session);
         }
         let pitch;
         match break_at {
@@ -787,6 +806,9 @@ fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
                 integral += (cas - target) * dt * 0.02;
                 let trend = (cas - last_cas) / dt;
                 pitch = ((cas - target) * 0.08 + integral + trend * 0.6 - s.body_rate[1] * 0.5 + 0.2).clamp(-1.0, 1.0);
+                if cas < min_cas {
+                    ticks[0] = Tape::tick(&session);
+                }
                 min_cas = min_cas.min(cas);
                 // The break: the nose falls or a wing drops with the stick well back; or, if it only mushes, 5 s with the
                 // stick on its stop.
@@ -798,6 +820,7 @@ fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
                     break_at = Some(t);
                     break_pitch = s.pitch.degrees();
                     break_height = s.agl;
+                    ticks[2] = Tape::tick(&session);
                 }
             }
             Some(b) => {
@@ -813,6 +836,7 @@ fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
                     pitch = if s.alpha.degrees() > 8.0 { -0.3 } else { (0.4 - s.vertical_speed * 0.02).clamp(-0.3, 0.8) };
                     if recovered_at.is_none() && s.vertical_speed > 0.0 && t - b > 4.0 {
                         recovered_at = Some(break_height - s.agl);
+                        ticks[3] = Tape::tick(&session);
                     }
                 }
             }
@@ -821,12 +845,13 @@ fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
         u.pitch = analog(pitch, 0.0, 0.0, 0.0).pitch;
         u.roll = analog(0.0, roll, 0.0, 0.0).roll;
         u.yaw = analog(0.0, 0.0, yaw, 0.0).yaw;
-        session.advance(&u, 4).unwrap();
+        tape.advance(&mut session, &u, 4);
         t += dt;
         if recovered_at.is_some() {
             break;
         }
     }
+    tape.finish(&session);
     let stall_kcas = min_cas / kt;
     let flap = [0.0, 10.0, 20.0, 30.0][flaps];
     Stall {
@@ -836,13 +861,26 @@ fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
         wing_drop,
         nose_drop,
         height_lost: recovered_at.unwrap_or(f64::NAN) / FT,
+        tape,
+        ticks,
     }
 }
 
 #[test]
 fn the_stall_a_student_practises() {
-    let clean = flown_stall(0, 0.0, 0.0, 0.0);
-    let full = flown_stall(3, 0.0, 0.0, 0.0);
+    let mut clean = flown_stall(0, 0.0, 0.0, 0.0);
+    let mut full = flown_stall(3, 0.0, 0.0, 0.0);
+    // The rows a visitor can fly again on the validation page: how each measured value is read from the flight.
+    for (name, st) in [("flaps up", &mut clean), ("flaps 30", &mut full)] {
+        let [low, warn, brk, rec] = st.ticks;
+        let cas = |tick, mul| Term { field: "calibrated_airspeed", tick, mul, div: KT };
+        let agl = |tick, mul| Term { field: "agl", tick, mul, div: FT };
+        let (kcas, margin, lost) = (st.stall_kcas, st.warning_kcas - st.stall_kcas, st.height_lost);
+        st.tape.reading(&format!("Stall {name}, power off, forward c.g.: KCAS"), kcas, "sum", &[cas(low, 1.0)]);
+        st.tape.reading(&format!("Stall warning margin, {name}"), margin, "sum", &[cas(warn, 1.0), cas(low, -1.0)]);
+        st.tape.reading(&format!("Height lost in the textbook recovery, {name}"), lost, "sum", &[agl(brk, 1.0), agl(rec, -1.0)]);
+        st.tape.save();
+    }
     let skid = flown_stall(0, 0.3, 0.0, 0.0);
     let power = flown_stall(0, 0.0, 0.7, 0.0);
     for (n, st) in [("clean", &clean), ("full", &full), ("skid", &skid), ("power", &power)] {
@@ -856,16 +894,7 @@ fn the_stall_a_student_practises() {
         ("flaps 30", &full, 33.0, 46.0, [Expect::Pass, Expect::Miss, Expect::Pass, Expect::Pass, Expect::Pass]),
     ];
     for (name, st, kias, kcas, e) in rows {
-        check(
-            &format!("Stall {name}, power off, forward c.g.: KCAS"),
-            kcas,
-            st.stall_kcas,
-            3.0,
-            false,
-            e[0],
-            "kt",
-            "POH fig. 5-3 (recalled)",
-        );
+        check(&format!("Stall {name}, power off, forward c.g.: KCAS"), kcas, st.stall_kcas, 3.0, false, e[0], "kt", IM_STALL);
         check(&format!("Stall {name}: KIAS"), kias, st.stall_kias, 4.0, false, e[1], "kt", "POH fig. 5-3 (recalled)");
         check(
             &format!("Stall warning margin, {name}"),
@@ -945,6 +974,10 @@ struct Spin {
     recovery_turns: f64,
     /// Height lost from the entry to level flight again, ft; NaN if not recovered.
     height_lost: f64,
+    /// The flight on tape, the tick of the entry and the tick of level flight again.
+    tape: Tape,
+    start_tick: u64,
+    level_at: u64,
 }
 
 /// A left spin from a power-off stall: at the break, full aft stick and full left rudder, held for `held` seconds;
@@ -954,12 +987,15 @@ struct Spin {
 fn flown_spin(held: f64) -> Spin {
     let utility = Scenario::parse("load 170 0 0 0\nfuel 15 15").unwrap();
     let mut session = kffa_session(&utility, 4000.0 * FT, 65.0 * KT);
+    let mut tape = Tape::c172_level(&format!("c172-spin-held{held}"), 3.54, KFFA, 0.0, Some((4000.0 * FT, 65.0 * KT)), &utility);
+    let mut level_at = 0;
     let v0 = session.snapshot().c172.unwrap().calibrated_airspeed;
     let (mut integral, mut last_cas) = (0.0, v0);
     let deg = 1.0_f64.to_degrees();
     let dt = 4.0 / 120.0;
     let mut u = analog(0.0, 0.0, 0.0, 0.0);
     let start_height = session.snapshot().agl;
+    let start_tick = Tape::tick(&session);
     let (mut t, mut entry, mut recovery): (f64, Option<f64>, Option<f64>) = (0.0, None, None);
     let mut yaw_angle = 0.0;
     let mut last: Vec<(f64, f64, f64, f64)> = Vec::new(); // (t, yaw angle, height, alpha)
@@ -1024,6 +1060,7 @@ fn flown_spin(held: f64) -> Spin {
                         let _ = aileron;
                         if s.vertical_speed > 0.0 && t - st > 2.0 {
                             height_lost = (start_height - s.agl) / FT;
+                            level_at = Tape::tick(&session);
                             break;
                         }
                     }
@@ -1034,16 +1071,21 @@ fn flown_spin(held: f64) -> Spin {
         u.pitch = analog(pitch, 0.0, 0.0, 0.0).pitch;
         u.roll = analog(0.0, roll, 0.0, 0.0).roll;
         u.yaw = analog(0.0, 0.0, yaw, 0.0).yaw;
-        session.advance(&u, 4).unwrap();
+        tape.advance(&mut session, &u, 4);
         t += dt;
     }
+    tape.finish(&session);
     let (rate, descent, alpha) = held_turn.unwrap_or((f64::NAN, f64::NAN, f64::NAN));
-    Spin { turns, rate, descent, alpha, recovery_turns, height_lost }
+    Spin { turns, rate, descent, alpha, recovery_turns, height_lost, tape, start_tick, level_at }
 }
 
 #[test]
 fn a_spin_and_its_recovery() {
-    let spin = flown_spin(20.0);
+    let mut spin = flown_spin(20.0);
+    let agl = |tick, mul| Term { field: "agl", tick, mul, div: FT };
+    let terms = [agl(spin.start_tick, 1.0), agl(spin.level_at, -1.0)];
+    spin.tape.reading("Height lost from the entry, through a 20 s hold, to level flight", spin.height_lost, "sum", &terms);
+    spin.tape.save();
     println!(
         "RESULT spin: turns {:.2} rate {:.0} deg/s descent {:.0} fpm alpha {:.1} recovery {:.2} turns lost {:.0} ft",
         spin.turns, spin.rate, spin.descent, spin.alpha, spin.recovery_turns, spin.height_lost
@@ -1104,14 +1146,18 @@ struct Landing {
     /// Largest bank angle below 50 ft, deg.
     bank: f64,
     strikes: u32,
+    /// The flight on tape (finished: its last tick is where the touchdown terms and the roll are read).
+    tape: Tape,
+    end_tick: u64,
 }
 
 /// An approach and landing on a north runway (the anchor, heading 0) from 200 ft, flaps `flaps`, at 65 KIAS, by the
 /// wing-low method in a crosswind: the rudder holds the nose on the runway heading, the ailerons bank into the wind to
 /// hold the centreline; flare at 15 ft, power off, hold the nose off; then brakes. `brake` 0..1.
-fn flown_landing(scenario: &Scenario, flaps: usize, brake: f64, into_wind: f64) -> Landing {
+fn flown_landing(name: &str, scenario: &Scenario, flaps: usize, brake: f64, into_wind: f64) -> Landing {
     // Start 200 ft up over the anchor; the touchdown is measured from it.
     let mut session = kffa_session(scenario, 61.0, 65.0 * KT);
+    let mut tape = Tape::c172_level(name, 3.54, KFFA, 0.0, Some((61.0, 65.0 * KT)), scenario);
     let start = session.snapshot();
     let mut u = analog(0.0, 0.0, 0.0, 0.25);
     u.flaps = simcore::controls::FlapLever::ALL[flaps];
@@ -1182,12 +1228,14 @@ fn flown_landing(scenario: &Scenario, flaps: usize, brake: f64, into_wind: f64) 
         u.throttle = analog(0.0, 0.0, 0.0, throttle).throttle;
         let b = simcore::controls::Controls::from_analog([0.0, 0.0, 0.0, 0.0, 0.0, braking]).unwrap();
         (u.brake_left, u.brake_right) = (b.brake_left, b.brake_right);
-        session.advance(&u, 4).unwrap();
+        tape.advance(&mut session, &u, 4);
         t += dt;
         if (ground && s.ground_speed < 0.5) || !matches!(s.status, simcore::sim::Status::Flying) {
             break;
         }
     }
+    tape.finish(&session);
+    let end_tick = Tape::tick(&session);
     let end = session.snapshot();
     let touchdown = end.touchdown;
     Landing {
@@ -1196,6 +1244,8 @@ fn flown_landing(scenario: &Scenario, flaps: usize, brake: f64, into_wind: f64) 
         status: end.status,
         bank,
         strikes: end.c172.unwrap().strikes,
+        tape,
+        end_tick,
     }
 }
 
@@ -1203,7 +1253,26 @@ fn flown_landing(scenario: &Scenario, flaps: usize, brake: f64, into_wind: f64) 
 fn landings_calm_and_in_a_15_kt_crosswind() {
     for (name, text) in [("calm", ""), ("15 kt crosswind from the right", "wind surface 90 15\nwind 1000 90 18")] {
         let sc = Scenario::parse(text).unwrap();
-        let l = flown_landing(&sc, 3, 0.8, if text.is_empty() { 0.0 } else { 1.0 });
+        let tape = if text.is_empty() { "c172-landing-calm" } else { "c172-landing-crosswind-15kt" };
+        let mut l = flown_landing(tape, &sc, 3, 0.8, if text.is_empty() { 0.0 } else { 1.0 });
+        if let Some(td) = l.touchdown {
+            let at = |field, mul| Term { field, tick: l.end_tick, mul, div: 1.0 };
+            let sink = [Term { field: "touchdown_sink_rate", tick: l.end_tick, mul: 60.0, div: FT }];
+            let readings = [
+                (format!("Landing, {name}: sink rate at touchdown under 400 ft/min"), td.sink_rate / FT * 60.0, sink),
+                (format!("Landing, {name}: on the centreline within 3 m"), td.across, [at("touchdown_across", 1.0)]),
+                (
+                    format!("Landing, {name}: crab at touchdown within 3 deg"),
+                    td.crab.to_degrees(),
+                    [at("touchdown_crab", 180.0 / core::f64::consts::PI)],
+                ),
+                (format!("Landing, {name}: drift at touchdown within 1 m/s"), td.drift, [at("touchdown_drift", 1.0)]),
+            ];
+            for (item, value, terms) in readings {
+                l.tape.reading(&item, value, "sum", &terms);
+            }
+            l.tape.save();
+        }
         let td = l.touchdown;
         println!(
             "RESULT {name}: status {:?} strikes {} bank {:.1} roll {:.0} m; touchdown {:?}",
@@ -1214,7 +1283,7 @@ fn landings_calm_and_in_a_15_kt_crosswind() {
             td.map(|t| (t.sink_rate, t.drift, t.crab.to_degrees(), t.along, t.across, t.first, t.ground_speed / KT))
         );
         let td = td.expect("no touchdown");
-        let src = "AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled)";
+        let src = "AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286)";
         let flying = matches!(l.status, simcore::sim::Status::Flying) as i32 as f64;
         check(&format!("Landing, {name}: the flight continues (no crash)"), 1.0, flying, 0.0, false, Expect::Pass, "", src);
         check(&format!("Landing, {name}: no strike"), 0.0, l.strikes as f64, 0.0, false, Expect::Pass, "", src);
@@ -1241,8 +1310,14 @@ fn landings_calm_and_in_a_15_kt_crosswind() {
 
 #[test]
 fn landing_roll_dry_and_wet() {
-    let dry = flown_landing(&Scenario::default(), 3, 1.0, 0.0);
-    let wet = flown_landing(&Scenario::parse("runway wet").unwrap(), 3, 1.0, 0.0);
+    let mut dry = flown_landing("c172-landing-roll-dry", &Scenario::default(), 3, 1.0, 0.0);
+    let wet = flown_landing("c172-landing-roll-wet", &Scenario::parse("runway wet").unwrap(), 3, 1.0, 0.0);
+    let roll = [
+        Term { field: "runway_along", tick: dry.end_tick, mul: 1.0, div: FT },
+        Term { field: "touchdown_along", tick: dry.end_tick, mul: -1.0, div: FT },
+    ];
+    dry.tape.reading("Landing ground roll, flaps 30, maximum braking, S.L. 15 C", dry.roll / FT, "sum", &roll);
+    dry.tape.save();
     println!("RESULT landing roll: dry {:.0} ft wet {:.0} ft", dry.roll / FT, wet.roll / FT);
     check(
         "Landing ground roll, flaps 30, maximum braking, S.L. 15 C",
@@ -1252,7 +1327,7 @@ fn landing_roll_dry_and_wet() {
         true,
         Expect::Pass,
         "ft",
-        "POH fig. 5-10 (recalled)",
+        "POH fig. 5-10 (recalled); the Information Manual p. ii prints 540 ft, sea level, standard day (NTSB docket item 40175286)",
     );
     check(
         "Wet runway lengthens the landing roll (ratio above 1.2)",
@@ -1269,8 +1344,9 @@ fn landing_roll_dry_and_wet() {
 /// A short-field take-off as the PHAK's figure 11-24 states it: flaps 10, full throttle before brake release (the
 /// mixture leaned for maximum rpm in the static run-up above 3,000 ft), lift-off at 51 KIAS, 56 KIAS at 50 ft, at
 /// 2,400 lb. The field at pressure altitude `pa_ft` on a day of `oat_c`; `scenario` adds wind and surface.
-/// Returns ground roll and distance to 50 ft, ft.
-fn flown_takeoff(pa_ft: f64, oat_c: f64, extra: &str) -> (f64, f64) {
+/// Returns ground roll and distance to 50 ft, ft. With `tape` (a name, and the items of the two rows), the flight is
+/// written for the validation page.
+fn flown_takeoff(pa_ft: f64, oat_c: f64, extra: &str, tape: Option<(&str, [&str; 2])>) -> (f64, f64) {
     let standard = Standard::new();
     let offset = oat_c - (standard.temperature_at(pa_ft * FT) - 273.15);
     // 2,400 lb: 340 lb in front and 328 lb behind, full tanks.
@@ -1301,6 +1377,7 @@ fn flown_takeoff(pa_ft: f64, oat_c: f64, extra: &str) -> (f64, f64) {
     }
     let field = 0.5 * (lo + hi);
     let mut session = session_at(field);
+    let mut recorder = Tape::c172_level(tape.map_or("", |t| t.0), field, KFFA, 0.0, None, &scenario);
     let mass = session.snapshot().c172.unwrap().mass / simcore::c172::mass::LB;
     assert!((mass - 2400.0).abs() < 5.0, "{mass} lb");
     let mut u = analog(0.0, 0.0, 0.0, 1.0);
@@ -1308,7 +1385,7 @@ fn flown_takeoff(pa_ft: f64, oat_c: f64, extra: &str) -> (f64, f64) {
     let full = simcore::controls::Controls::from_analog([0.0, 0.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
     (u.brake_left, u.brake_right) = (full.brake_left, full.brake_right);
     // Run-up: flaps out, full throttle on the brakes; above 3,000 ft lean for the highest rpm.
-    session.advance(&u, 6 * HZ as u64).unwrap();
+    recorder.advance(&mut session, &u, 6 * HZ as u64);
     if pa_ft > 3000.0 {
         let mut best = (session.snapshot().c172.unwrap().rpm, u.mixture);
         for step in 1..=12 {
@@ -1316,18 +1393,20 @@ fn flown_takeoff(pa_ft: f64, oat_c: f64, extra: &str) -> (f64, f64) {
             let at = simcore::controls::NAMES.iter().position(|n| *n == "mixture").unwrap();
             wire[at] = 1000 - step * 40;
             let lean = simcore::controls::Controls::parse(wire).unwrap();
-            session.advance(&lean, HZ as u64).unwrap();
+            recorder.advance(&mut session, &lean, HZ as u64);
             let rpm = session.snapshot().c172.unwrap().rpm;
             if rpm > best.0 {
                 best = (rpm, lean.mixture);
             }
         }
         u.mixture = best.1;
-        session.advance(&u, 2 * HZ as u64).unwrap();
+        recorder.advance(&mut session, &u, 2 * HZ as u64);
     }
     let none = simcore::controls::Controls::from_analog([0.0; 6]).unwrap();
     (u.brake_left, u.brake_right) = (none.brake_left, none.brake_right);
     let start = session.snapshot();
+    let start_tick = Tape::tick(&session);
+    let (mut lift_tick, mut fifty_tick) = (0, 0);
     let (mut lift, mut fifty) = (None, None);
     let mut rotated = false;
     let dt = 4.0 / 120.0;
@@ -1338,9 +1417,11 @@ fn flown_takeoff(pa_ft: f64, oat_c: f64, extra: &str) -> (f64, f64) {
         let run = s.runway_along - start.runway_along;
         if s.contacts == 0 && lift.is_none() {
             lift = Some(run);
+            lift_tick = Tape::tick(&session);
         }
         if s.height_above_runway - start.height_above_runway >= 50.0 * FT && fifty.is_none() {
             fifty = Some(run);
+            fifty_tick = Tape::tick(&session);
             break;
         }
         rotated |= ias >= 49.0 * KT;
@@ -1368,17 +1449,29 @@ fn flown_takeoff(pa_ft: f64, oat_c: f64, extra: &str) -> (f64, f64) {
         u.pitch = analog(pitch, 0.0, 0.0, 0.0).pitch;
         u.roll = analog(0.0, roll, 0.0, 0.0).roll;
         u.yaw = analog(0.0, 0.0, yaw, 0.0).yaw;
-        session.advance(&u, 4).unwrap();
+        recorder.advance(&mut session, &u, 4);
     }
-    (lift.unwrap_or(f64::NAN) / FT, fifty.unwrap_or(f64::NAN) / FT)
+    let result = (lift.unwrap_or(f64::NAN) / FT, fifty.unwrap_or(f64::NAN) / FT);
+    if let Some((_, [roll_item, fifty_item])) = tape {
+        recorder.finish(&session);
+        let run = |tick| {
+            [Term { field: "runway_along", tick, mul: 1.0, div: FT }, Term { field: "runway_along", tick: start_tick, mul: -1.0, div: FT }]
+        };
+        recorder.reading(roll_item, result.0, "sum", &run(lift_tick));
+        recorder.reading(fifty_item, result.1, "sum", &run(fifty_tick));
+        recorder.save();
+    }
+    result
 }
 
 #[test]
 fn short_field_takeoff_against_the_phak_chart() {
-    let sl = flown_takeoff(0.0, 15.0, "");
-    let high = flown_takeoff(5000.0, 30.0, "");
-    let grass = flown_takeoff(0.0, 15.0, "runway grass");
-    let wind = flown_takeoff(0.0, 15.0, "wind surface 0 9\nwind 1000 0 9");
+    let sl_items = ["Short-field take-off ground roll, S.L. 15 C", "Short-field take-off over 50 ft, S.L. 15 C"];
+    let high_items = ["Short-field take-off ground roll, 5,000 ft 30 C", "Short-field take-off over 50 ft, 5,000 ft 30 C"];
+    let sl = flown_takeoff(0.0, 15.0, "", Some(("c172-short-field-takeoff-sl-15c", sl_items)));
+    let high = flown_takeoff(5000.0, 30.0, "", Some(("c172-short-field-takeoff-5000ft-30c", high_items)));
+    let grass = flown_takeoff(0.0, 15.0, "runway grass", None);
+    let wind = flown_takeoff(0.0, 15.0, "wind surface 0 9\nwind 1000 0 9", None);
     println!("RESULT takeoff: SL {sl:?} 5000/30 {high:?} grass {grass:?} headwind {wind:?}");
     let src = "PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb)";
     // Sea level, 15 C: between the 10 C and 20 C columns.
@@ -1549,7 +1642,7 @@ fn scheduled_failures_do_what_the_handbooks_describe() {
         false,
         Expect::Pass,
         "",
-        "POH sec. 3 (recalled: low-voltage light, ammeter discharge)",
+        "POH pp. 3-16, 3-17, Electrical Power Supply System Malfunctions: low-voltage light and ammeter discharge (NTSB docket item 40423206)",
     );
 
     // Asymmetric flaps: the left drive jammed up, 30 selected: the right wing lifts more and the aircraft rolls left.
@@ -1653,7 +1746,7 @@ fn weight_and_balance_categories_and_trends() {
             false,
             Expect::Pass,
             "",
-            "TCDS 3A12 Rev. 89 p. 15 envelope; POH sec. 6 (recalled)",
+            "TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories",
         );
     }
     let heavy = read("load 400 400 120 50");
@@ -1851,7 +1944,7 @@ fn the_engine_and_propeller_in_flight() {
         false,
         Expect::Pass,
         "",
-        "POH sec. 3 (recalled): restart in flight",
+        "POH p. 3-4, Engine Failure During Flight: fuel selector BOTH, mixture RICH, ignition BOTH (NTSB docket item 7890077)",
     );
     // Engine out at the best-glide speed: a stopped propeller descends less steeply than a windmilling one.
     let glide = |text: &str| {
@@ -1871,7 +1964,7 @@ fn the_engine_and_propeller_in_flight() {
         false,
         Expect::Pass,
         ":1",
-        "POH sec. 3: best glide 65 KIAS (recalled), AFH ch. 17",
+        "POH p. 3-4: 65 KIAS (NTSB docket item 7890077); the ratio about 9:1 from POH fig. 3-1 (recalled); AFH ch. 17",
     );
     check(
         "A stopped propeller glides farther than a windmilling one",

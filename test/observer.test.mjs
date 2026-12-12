@@ -11,6 +11,7 @@ import { createSky } from "../web/sky.js";
 import { direction } from "../web/gfx/light.js";
 import { localFrame } from "../web/world.js";
 import { bendDrop, presetsOf, regionOf } from "../web/regions.js";
+import { validationRow } from "./support/validation-row.mjs";
 
 const dir = new URL("../web/world/", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("world.json", dir), "utf8"));
@@ -25,6 +26,7 @@ const FLOOR = Math.sqrt(7.31) - 4.4;
 test("refraction: Bennett normalised to 34' at the horizon, the fixed point inverts it", () => {
   assert.ok(Math.abs(refraction(0) - 34 / 60) < 1e-12);
   assert.ok(Math.abs(refraction(45) - 0.97 / 60) < 0.05 / 60, `45 degrees: ${refraction(45) * 60}'`);   // Bennett: 0.97' at 45 degrees
+  validationRow({ item: "Sky: refraction at 45 degrees apparent altitude", reference: 0.97, measured: refraction(45) * 60, tolerance: 0.05, unit: "arcmin", digits: 4, source: "Bennett 1982 (Journal of Navigation 35): 0.97' at 45 degrees" });
   for (const h of [-1.2, -0.5, 0, 0.3, 2, 10, 45]) {
     const a = apparentAltitude(h);
     assert.ok(Math.abs(trueAltitude(a) - h) < 1e-9, `round trip at ${h}`);
@@ -35,6 +37,7 @@ test("refraction: Bennett normalised to 34' at the horizon, the fixed point inve
 
 test("the sea horizon from the 88th floor: 0.562 degrees down, about 72 km away; the bent scene puts it there", () => {
   assert.ok(Math.abs(seaDip(WTC.msl) - 0.5624132863410828) < 1e-4, `dip ${seaDip(WTC.msl)}`);
+  validationRow({ item: "Sky: dip of the sea horizon from 352.8 m, k = 0.13", reference: 0.5624132863410828, measured: seaDip(WTC.msl), tolerance: 1e-4, unit: "deg", source: "ephem API (GET /v1/day, recorded 2026-11-27); Young 2006, sqrt(2h(1-k)/R)" });
   const D = seaHorizonDistance(WTC.msl);
   assert.ok(D > 67000 && D < 73000, `horizon at ${D} m`);
   // The scene draws the sea on the true sphere and bends every vertex up by k d^2 / 2R (regions.js bendDrop,
@@ -87,6 +90,8 @@ test("first limb over the sea horizon within 20 s of the ephem API's moonrise (2
   assert.ok(limb(a) < 0 && limb(b) > 0);
   while (b - a > 50) { const m = (a + b) / 2; if (limb(m) < 0) a = m; else b = m; }
   assert.ok(Math.abs(a - API) < 20000, `first limb ${new Date(a).toISOString()} against ${new Date(API).toISOString()}`);
+  const t0 = Date.parse("2026-11-24T21:11:00Z");
+  validationRow({ item: "Sky: moonrise over the sea horizon from One World Trade Center, 2026-11-24 (first limb), seconds after 21:11:00Z", reference: (API - t0) / 1000, measured: (a - t0) / 1000, tolerance: 20, unit: "s", digits: 2, source: "ephem API (GET /v1/day, 2026-11-24, height 320 m; recorded 2026-11-27): 21:11:03.703Z" });
 });
 
 test("the Moon's orientation: Meeus example 53.a, and the IAU 2009 frame agrees with Meeus's librations", () => {
@@ -94,6 +99,10 @@ test("the Moon's orientation: Meeus example 53.a, and the IAU 2009 frame agrees 
   const m = meeusLibration(2448724.5, 133.167265, -3.229126, 0.004610, 23.440636, 134.688470);
   assert.ok(Math.abs(m.l + 1.206) < 0.005 && Math.abs(m.b - 4.194) < 0.005, `l ${m.l} b ${m.b}`);
   assert.ok(Math.abs(m.P - 15.08) < 0.05, `P ${m.P}`);
+  const meeus = "Meeus, Astronomical Algorithms, 2nd ed. (1998), example 53.a";
+  validationRow({ item: "Moon: optical libration in longitude, 1992 April 12 0h TD", reference: -1.206, measured: m.l, tolerance: 0.005, unit: "deg", digits: 4, source: meeus });
+  validationRow({ item: "Moon: optical libration in latitude, 1992 April 12 0h TD", reference: 4.194, measured: m.b, tolerance: 0.005, unit: "deg", digits: 4, source: meeus });
+  validationRow({ item: "Moon: position angle of the axis, 1992 April 12 0h TD", reference: 15.08, measured: m.P, tolerance: 0.05, unit: "deg", digits: 4, source: meeus });
   // The IAU frame for the same date, seen from the Earth's centre along the Moon's direction (J2000 from the example's
   // apparent coordinates precessed back, aberration and nutation left in: a few arcseconds).
   const jde = 2448724.5, eps = 23.440636 * RAD, lam = 133.167265 * RAD, bet = -3.229126 * RAD;
@@ -116,6 +125,10 @@ test("the Moon's orientation: Meeus example 53.a, and the IAU 2009 frame agrees 
   const pole = ax.z.map((v, i) => v - j2000[i] * dot(ax.z, j2000));
   const pa = Math.atan2(dot(pole, east) / Math.hypot(...east), dot(pole, north) / Math.hypot(...north)) / RAD;
   assert.ok(Math.abs(pa - 15.08) < 0.15, `IAU position angle ${pa.toFixed(3)} against 15.08`);
+  const iau = "Archinal et al. 2011 (IAU WGCCRE 2009 rotation model) against " + meeus + " (totals)";
+  validationRow({ item: "Moon: IAU 2009 frame, libration in longitude, 1992 April 12", reference: -1.23, measured: l, tolerance: 0.15, unit: "deg", digits: 4, source: iau });
+  validationRow({ item: "Moon: IAU 2009 frame, libration in latitude, 1992 April 12", reference: 4.20, measured: b, tolerance: 0.15, unit: "deg", digits: 4, source: iau });
+  validationRow({ item: "Moon: IAU 2009 frame, position angle of the axis, 1992 April 12", reference: 15.08, measured: pa, tolerance: 0.15, unit: "deg", digits: 4, source: iau });
 });
 
 test("the Moon at moonrise over New York: the orientation the sky shader gets", () => {
