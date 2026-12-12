@@ -1,4 +1,299 @@
-// Generator stub (see ../README section in web/lab/hero/README.md and build.js): filled by its owner.
-export const MATERIALS = [];
-/** Add this module's parts to the model (kernel.js Model). */
-export function generate(model) { void model; }
+// The 172P's cabin: the inner shell (the fuselage's mould line set in by the wall's thickness and trimmed at the same
+// openings, so every window reveal and door jamb has real depth), headliner on its bows over the spar carry-throughs,
+// floor and toe board, firewall, baggage compartment, the doors' inner panels (riding with the doors), glareshield
+// with a stitched lip, seats on rails with pleated cushions and welts, belts, visors, dome lamp, vents, small props.
+// The instrument panel and everything on it is cockpit/panel.js; the moving controls are cockpit/controls.js.
+//
+// SOURCES: [POH] 172P handbook section 6 (cabin dimensions Figure 6-4: 48 in high and 39.5 in wide at the front
+// seats, door opening 37 x 40.5 in; loading stations: front seats FS 34..46, rear seat FS 73, baggage area 1
+// FS 82..108, area 2 FS 108..142) and section 7 (airframe and cabin features: seats, belts and the single diagonal
+// shoulder harness stowed above the door, openable windows hinged at the top, wing-root ventilators, dome lamp);
+// [GEOM] web/aircraft/c172-geometry.js (floor WL -11, headliner WL 37, glareshield, eye); [E] everything else, from
+// photographs of 1980s 172 cabins as visual reference. The upholstery scheme is original to this repository.
+import { add, sub, mul, mad, unit, cross, linspace, mix, clamp, smooth, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
+import { X, Y, FS, skin, skinZ, gAtY, OPENINGS } from "../lines.js";
+import { GLARE, glareWL, screenBaseFS, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
+import { P, S, WALL, FLOOR_WL, liner, gAtWL, wallFrame, pad, ribbon, loopTube, smoothTube } from "./cabin-kit.js";
+
+/** The scheme ("slate", original): blue-grey vinyl bolsters and tweed centres, pale grey walls, off-white headliner,
+ *  charcoal carpet, warm grey painted trim, black glareshield. Linear albedos. */
+export const MATERIALS = [
+  { name: "cabVinyl", baseColor: [0.085, 0.105, 0.14], metallic: 0, roughness: 0.58, coat: 0, kind: "plain", grain: "vinyl" },
+  { name: "cabFabric", baseColor: [0.16, 0.19, 0.24], metallic: 0, roughness: 0.93, coat: 0, kind: "plain", grain: "fabric" },
+  { name: "cabWall", baseColor: [0.36, 0.37, 0.38], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "vinyl" },
+  { name: "cabHeadliner", baseColor: [0.60, 0.59, 0.55], metallic: 0, roughness: 0.7, coat: 0, kind: "plain", grain: "vinyl" },
+  { name: "cabCarpet", baseColor: [0.032, 0.036, 0.045], metallic: 0, roughness: 0.97, coat: 0, kind: "plain", grain: "carpet", f0cut: 0.6 },
+  { name: "cabTrim", baseColor: [0.40, 0.40, 0.385], metallic: 0, roughness: 0.48, coat: 0, kind: "plain", grain: "pebble" },   // painted posts, window frames, jambs
+  { name: "cabPlastic", baseColor: [0.27, 0.27, 0.265], metallic: 0, roughness: 0.55, coat: 0, kind: "plain", grain: "pebble" },   // moulded panels (baggage, kick)
+  { name: "cabGlare", baseColor: [0.018, 0.018, 0.019], metallic: 0, roughness: 0.78, coat: 0, kind: "plain", grain: "vinyl", f0cut: 0.4 },
+  { name: "cabThread", baseColor: [0.45, 0.44, 0.40], metallic: 0, roughness: 0.9, coat: 0, kind: "plain" },
+  { name: "cabWebbing", baseColor: [0.045, 0.047, 0.052], metallic: 0, roughness: 0.85, coat: 0, kind: "plain", grain: "fabric" },
+  { name: "cabBlanket", baseColor: [0.10, 0.10, 0.105], metallic: 0, roughness: 0.9, coat: 0, kind: "plain", grain: "fabric" },   // firewall insulation
+  { name: "cabLens", baseColor: [0.78, 0.76, 0.68], metallic: 0, roughness: 0.35, coat: 0, kind: "plain", emissive: 0 },          // dome lamp's lens (the renderer lights it)
+  { name: "cabGrille", baseColor: [0.03, 0.03, 0.032], metallic: 0, roughness: 0.7, coat: 0, kind: "plain", grain: "pebble" },
+  { name: "cabRed", baseColor: [0.55, 0.03, 0.025], metallic: 0, roughness: 0.4, coat: 0.5, kind: "plain" },
+  { name: "cabPaper", baseColor: [0.70, 0.69, 0.64], metallic: 0, roughness: 0.8, coat: 0, kind: "plain" },
+];
+
+const sideSd = (o, p) => o.sd([p[0], p[1], Math.abs(p[2])]);
+const GLASS_FACE = 0.0065;    // the acrylic's inner face below the skin (fuselage.js GLASS_IN + GLASS_T)
+// Profiles for rim(): [a into the opening, b into the cabin].
+const REVEAL = [[-0.013, 0], [-0.011, 0.0022], [-0.0015, 0.0027], [0, 0.0012], [0, -(WALL - GLASS_FACE)]];   // a moulded frame, then the reveal out to the glass
+const JAMB = [[0, 0], [0.0006, -0.001], [0.0006, -(WALL - 0.002)]];
+
+export function generate(model) {
+  const d = model.detail, M = (n) => model.mat(n), q = Math.sqrt(d);
+  const I = { group: "interior" };
+  const cab = model.part("cabin", I), fine = 0.013 / q;
+  const floorWL = (fs) => FLOOR_WL + 0.72 * 0.9 * Math.log(1 + Math.exp((11 - fs) / 0.9));   // the toe board rises to the firewall
+  const floorZ = (fs, wl) => Math.max(0.02, skinZ(X(fs), Y(wl)) - WALL + 0.003);
+
+  // ---- The inner shell -------------------------------------------------------------------------------------------
+  const onSide = (g) => Math.abs(g) > 0.12 && Math.abs(g) < 0.95;
+  const shellMat = (x, g, p) => (p[0] < X(108) ? M("cabPlastic") : p[1] > Y(30.6) ? M("cabHeadliner") : p[1] > Y(12.6) ? M("cabTrim") : M("cabWall"));
+  const rims = (part, loops, test) => {
+    for (const loop of loops) { const kind = test(loop.pts[Math.floor(loop.pts.length / 2)]); if (kind === "window") part.rim(loop, REVEAL, { mat: M("cabTrim") }); else if (kind === "door") part.rim(loop, JAMB, { mat: M("cabTrim") }); }
+  };
+  {
+    // Main shell, the panel's face back to the baggage bulkhead: floor to floor over the roof.
+    const xs = linspace(X(108), X(16.2), Math.round((X(16.2) - X(108)) / fine)), qs = linspace(-1, 1, Math.round(190 * q));
+    const gOf = (x, t) => t * gAtWL(x, floorWL(FS(x)) - 0.4);
+    const clip = (x, t) => {
+      const g = gOf(x, t), p = skin(x, g);
+      let m = Math.min(OPENINGS.windscreen.sd(p), OPENINGS.backWindow.sd(p));
+      if (onSide(g)) m = Math.min(m, sideSd(OPENINGS.door, p) - 0.007, sideSd(OPENINGS.rearWindow, p));
+      return m;
+    };
+    const r = cab.surface((x, t) => liner(x, gOf(x, t)), xs, qs, { mat: shellMat, clip });
+    rims(cab, r.loops, (pt) => { const p = skin(pt.p[0], gAtY(pt.p[0], pt.p[1], pt.p[2] < 0 ? -1 : 1)); return Math.abs(sideSd(OPENINGS.door, p) - 0.007) < 0.012 && Math.abs(pt.p[2]) > 0.3 ? "door" : "window"; });
+    // Baggage area 2 (FS 108..142) on its raised floor.
+    const xb = linspace(X(142), X(108), Math.round((X(108) - X(142)) / (fine * 1.6)));
+    const gB = (x, t) => t * gAtWL(x, 4);
+    const rb = cab.surface((x, t) => liner(x, gB(x, t)), xb, linspace(-1, 1, Math.round(120 * q)), { mat: M("cabPlastic"), clip: (x, t) => OPENINGS.backWindow.sd(skin(x, gB(x, t))) });
+    rims(cab, rb.loops, () => "window");
+    // Under the glareshield, ahead of the panel: the side walls down to the toe board.
+    for (const s of [-1, 1]) {
+      const xk = linspace(X(16.2), X(1.5), Math.round(22 * q));
+      cab.surface((x, t) => liner(x, s * mix(gAtWL(x, 16.2), gAtWL(x, floorWL(FS(x)) - 0.4), t)), xk, linspace(0, 1, Math.round(30 * q)), { mat: M("cabPlastic"), flip: s < 0 });
+    }
+  }
+
+  // ---- Floor, toe board, firewall, baggage ----------------------------------------------------------------------------
+  S(cab, (fs, t) => [X(fs), Y(floorWL(fs)), t * floorZ(fs, floorWL(fs))], linspace(1.5, 108, Math.round(140 * q)), linspace(-1, 1, Math.round(28 * q)), { mat: M("cabCarpet") }, [0, 1, 0]);
+  S(cab, (t, wl) => [X(1.5), Y(wl), t * floorZ(1.5, wl)], linspace(-1, 1, 20), linspace(floorWL(1.5), 17, 20), { mat: M("cabBlanket") }, [-1, 0, 0]);
+  S(cab, (t, wl) => [X(108), Y(wl), t * floorZ(108, wl)], linspace(-1, 1, 20), linspace(FLOOR_WL, 4, 10), { mat: M("cabPlastic") }, [1, 0, 0]);
+  S(cab, (fs, t) => [X(fs), Y(4), t * floorZ(fs, 4)], linspace(108, 142, 24), linspace(-1, 1, 20), { mat: M("cabCarpet") }, [0, 1, 0]);
+  { const x = X(142), g0 = gAtWL(x, 4), c = [x, Y(4), 0]; S(cab, (t, r) => { const p = liner(x, t * g0); return [x, c[1] + (p[1] - c[1]) * r, p[2] * r]; }, linspace(-1, 1, 40), linspace(0.02, 1, 6), { mat: M("cabPlastic") }, [1, 0, 0]); }
+  // Baggage floor panel (area 1), a little proud of the carpet, with its tie-down rings; the net's anchors on the wall.
+  cab.rbox(P(95, 0, FLOOR_WL + 0.2), [12.6 * IN, 0.2 * IN, 15.5 * IN], 0.004, { mat: M("cabPlastic") });
+  for (const [fs, bl] of [[84, -14.5], [84, 14.5], [106, -13], [106, 13]]) {
+    const c = P(fs, bl, FLOOR_WL + 0.45);
+    cab.lathe([[0.004, 0], [0.011, 0], [0.011, 0.003], [0.004, 0.004]], { origin: c, axis: [0, 1, 0], segs: 12, mat: M("steelDark") });
+    loopTube(cab, Array.from({ length: 8 }, (_, k) => { const a = Math.PI * 2 * k / 8; return add(c, [0.011 * Math.cos(a), 0.012 + 0.011 * Math.sin(a), 0]); }), 0.0022, M("steel"), 6);
+  }
+  // Door sills: an aluminium tread plate along each opening's foot.
+  for (const s of [-1, 1]) for (let k = 0; k < 1; k++) {
+    const z = s * (floorZ(47, FLOOR_WL) - 0.022);
+    cab.rbox([X(46.5), Y(FLOOR_WL) + 0.003, z], [17.2 * IN, 0.003, 0.02], 0.002, { mat: M("aluminium") });
+    for (let i = 0; i < 9; i++) cab.rbox([X(46.5), Y(FLOOR_WL) + 0.0065, z + (i - 4) * 0.0042], [16.9 * IN, 0.0008, 0.0011], 0.0007, { mat: M("aluminium"), segs: 1 });
+  }
+  // The fuel selector's plinth between the front seats' feet (the selector is controls').
+  cab.rbox(P(29, 0, FLOOR_WL + 0.55), [3.4 * IN, 0.55 * IN, 3.0 * IN], 0.008, { mat: M("cabPlastic") });
+
+  // ---- The doors' inner panels (they ride with the doors) ---------------------------------------------------------
+  for (const s of [-1, 1]) {
+    const name = s < 0 ? "doorL" : "doorR", trim = model.part(name + "Trim", { ...I, anim: { parent: name } });
+    const gs = [X(27), X(46), X(66)].flatMap((x) => [gAtY(x, Y(FLOOR_WL - 1.5), s), gAtY(x, Y(31), s)]), g0 = Math.min(...gs), g1 = Math.max(...gs);
+    const us = linspace(X(66), X(26.5), Math.round((X(26.5) - X(66)) / fine)), vs = linspace(g0, g1, Math.round(Math.abs(g1 - g0) * 1.7 / fine));
+    const clip = (x, g) => { const p = skin(x, g); return Math.min(-sideSd(OPENINGS.door, p) - 0.003, sideSd(OPENINGS.doorWindow, p), (p[1] - Y(FLOOR_WL - 0.8)) * 1); };
+    const r = trim.surface((x, g) => liner(x, g), us, vs, { mat: (x, g, p) => (p[1] > Y(12.4) ? M("cabTrim") : M("cabWall")), clip });
+    for (const loop of r.loops) {
+      const pt = loop.pts[Math.floor(loop.pts.length / 2)], p = skin(pt.p[0], gAtY(pt.p[0], pt.p[1], s));
+      if (Math.abs(sideSd(OPENINGS.doorWindow, p)) < 0.012) trim.rim(loop, REVEAL, { mat: M("cabTrim") }); else trim.rim(loop, JAMB, { mat: M("cabTrim") });
+    }
+    const W = (fs, wl) => wallFrame(fs, wl, s), L = (f, a) => toFrame(f, [a[0] * IN, a[1] * IN, a[2] * IN]);
+    // Armrest: a padded rail with the pull moulded over it.
+    let f = W(47.5, 2.2);
+    pad(trim, { o: L(f, [0, 0.9, 1.25]), x: f.x, y: mul(f.z, -1), z: f.y }, 7.6 * IN, 1.25 * IN, { r: 0.012, depth: 1.7 * IN, corner: 0.028, crown: 0.004, mat: M("cabVinyl"), seg: [56, 8] });
+    smoothTube(trim, [[-3.4, 3.0, 0.1], [-2.6, 3.6, 1.2], [0, 3.8, 1.45], [2.6, 3.6, 1.2], [3.4, 3.0, 0.1]].map((a) => L(f, a)), 0.0085, M("cabVinyl"), { segs: 10 });
+    // Inner handle in its escutcheon, and the lock.
+    f = W(36.5, 4.6);
+    trim.prism(roundRect(2.4 * IN, 1.0 * IN, 0.5 * IN, 6), { frame: f, z0: -0.001, z1: 0.005, bevel: 0.002, mat: M("plasticBlack") });
+    trim.lathe([[0, 0.004], [0.009, 0.004], [0.009, 0.013], [0.006, 0.016], [0, 0.016]], { origin: L(f, [1.5, 0, 0]), axis: f.z, segs: 14, mat: M("chrome") });
+    trim.rbox([-0.4 * IN, 0, 0.014], [1.5 * IN, 0.3 * IN, 0.004], 0.003, { frame: { ...f, o: L(f, [1.5, 0, 0]) }, mat: M("chrome") });
+    trim.lathe([[0, 0], [0.006, 0], [0.005, 0.012], [0, 0.013]], { origin: L(f, [-3.6, 0.2, 0]), axis: f.z, segs: 10, mat: M("plasticBlack") });
+    // Map pocket low and forward: a pouch with an elastic lip.
+    f = W(41, -5.2);
+    pad(trim, { o: L(f, [0, 0, 0.75]), x: f.x, y: f.y, z: f.z }, 7.2 * IN, 3.0 * IN, { r: 0.012, depth: 0.75 * IN, corner: 0.03, crown: 0.006, mat: M("cabWall"), seg: [56, 8], back: false });
+    smoothTube(trim, [[-6.9, 3.0, 0.5], [-3, 2.75, 1.0], [3, 2.75, 1.0], [6.9, 3.0, 0.5]].map((a) => L(f, a)), 0.004, M("cabVinyl"), { segs: 8 });
+    // The window: its latch on the sill rail and the hinge along its head (the 172's windows open outward from the bottom).
+    f = W(47, 12.55);
+    trim.rbox([0, 0, 0.004], [0.9 * IN, 0.3 * IN, 0.004], 0.002, { frame: f, mat: M("plasticBlack") });
+    trim.rbox([0.5 * IN, 0.25 * IN, 0.011], [1.1 * IN, 0.16 * IN, 0.0035], 0.002, { frame: f, mat: M("plasticBlack") });
+    trim.tube(linspace(35.5, 60.5, 12).map((fs) => { const w = W(fs, 28.75); return mad(w.o, w.z, 0.0035); }), 0.003, { segs: 8, mat: M("aluminium") });
+  }
+
+  // ---- Rear side walls: armrests with ash trays (1980s) ------------------------------------------------------------------
+  for (const s of [-1, 1]) {
+    const f = wallFrame(75.5, 2.0, s), L = (a) => toFrame(f, [a[0] * IN, a[1] * IN, a[2] * IN]);
+    pad(cab, { o: L([0, 0.9, 1.2]), x: f.x, y: mul(f.z, -1), z: f.y }, 6.2 * IN, 1.2 * IN, { r: 0.012, depth: 1.6 * IN, corner: 0.026, crown: 0.004, mat: M("cabVinyl"), seg: [48, 8] });
+    cab.prism(roundRect(1.4 * IN, 0.6 * IN, 0.2 * IN, 4), { frame: { ...f, o: L([0, -2.2, 0]) }, z0: -0.001, z1: 0.004, bevel: 0.0015, mat: M("chrome") });
+  }
+
+  // ---- Glareshield ----------------------------------------------------------------------------------------------------
+  {
+    const gl = model.part("glareshield", I), HB = 19.3, rho = 0.55;   // half breadth, lip roll radius (in)
+    const base = (bl) => Math.min(screenBaseFS(bl) + 0.35, GLARE.lipFS - rho - 0.8);
+    const under = PANEL.fs - 0.2;
+    const fn = (a, b) => {
+      const bl = a * HB, f0 = base(bl), f1 = GLARE.lipFS - rho;
+      if (b <= 1) { const fs = mix(f0, f1, b); return P(fs, bl, glareWL(fs, bl)); }
+      const top = glareWL(f1, bl);
+      if (b <= 2) { const an = (b - 1) * Math.PI; return P(f1 + rho * Math.sin(an), bl, top - rho + rho * Math.cos(an)); }
+      return P(mix(f1, under, b - 2), bl, top - 2 * rho - 0.35 * (b - 2));
+    };
+    S(gl, fn, linspace(-1, 1, Math.round(96 * q)), [...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 10).slice(1), ...linspace(2, 3, 5).slice(1)], { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
+    // Its ends, closed against the side walls.
+    for (const s of [-1, 1]) { const pts = [...linspace(0, 1, 6).map((b) => fn(s, b)), ...linspace(1.1, 2, 6).map((b) => fn(s, b)), fn(s, 3)]; if (s > 0) pts.reverse(); gl.polygon(pts.reverse(), [0, 0, s], M("cabGlare")); }
+    // The stitched edge: 6 mm stitches 9 mm apart, 16 mm ahead of the roll, pulled a little into the vinyl.
+    const n = Math.round(2 * HB * IN / 0.009 * Math.min(1, d));
+    for (let k = 0; k < n; k++) {
+      const bl = -HB + 0.4 + (2 * HB - 0.8) * (k + 0.5) / n, fs = GLARE.lipFS - rho - 0.63;
+      if (fs < base(bl) + 0.3) continue;
+      const c = P(fs, bl, glareWL(fs, bl)), c2 = P(fs, bl + 0.2, glareWL(fs, bl + 0.2)), t = unit(sub(c2, c));
+      gl.rbox([0, 0, 0.0002], [0.003, 0.0006, 0.0006], 0.0005, { frame: { o: c, x: t, y: cross([0, 1, 0], t), z: [0, 1, 0] }, mat: M("cabThread"), segs: 1 });
+    }
+    // Defroster outlets at the windscreen's base.
+    for (const s of [-1, 1]) {
+      const bl = s * 7.5, fs = base(bl) + 1.3, o = P(fs, bl, glareWL(fs, bl)), f = { o, x: [0, 0, 1], y: [1, 0, 0], z: [0, 1, 0] };
+      gl.prism(roundRect(2.6 * IN, 0.42 * IN, 0.3 * IN, 5), { frame: f, z0: -0.002, z1: 0.0035, bevel: 0.0015, mat: M("plasticBlack"), capMat: M("cavity") });
+      for (let k = -3; k <= 3; k++) gl.rbox([k * 0.7 * IN, 0, 0.0035], [0.0012, 0.36 * IN, 0.001], 0.0008, { frame: f, mat: M("plasticBlack"), segs: 1 });
+    }
+  }
+
+  // ---- Seats -----------------------------------------------------------------------------------------------------------
+  const pleat = (pitch, hx, hy, along) => (x, y) => {
+    const c = along ? x : y, win = smooth(0.66 * hx, 0.56 * hx, Math.abs(x)) * smooth(0.84 * hy, 0.74 * hy, Math.abs(y));
+    return win * 0.0055 * (1 - Math.pow(Math.abs(Math.sin(Math.PI * (c / pitch + 0.5))), 0.45));
+  };
+  const upholstery = (hx, hy) => (rho, tt, l) => (l[2] > -0.004 && Math.abs(l[0]) < 0.64 * hx && Math.abs(l[1]) < 0.82 * hy ? M("cabFabric") : M("cabVinyl"));
+  const backFrame = (o, recl) => { const z = [Math.cos(recl), Math.sin(recl), 0], x = [0, 0, -1]; return { o, x, y: cross(z, x), z }; };
+  const frontSeat = (name, bl) => {
+    const seat = model.part(name, I), sg = bl < 0 ? -1 : 1;
+    // Cushion (FS 30..48), its front a little high.
+    const tilt = 4 * DEG, cz = [-Math.sin(tilt), Math.cos(tilt), 0], cx = [0, 0, 1], cf = { o: P(39, bl, -3.2), x: cx, y: cross(cz, cx), z: cz };
+    const hx = 8.75 * IN, hy = 9.0 * IN;
+    pad(seat, cf, hx, hy, { r: 0.04, depth: 4.4 * IN, corner: 0.07, crown: 0.016, relief: pleat(2.3 * IN, hx, hy, false), mat: upholstery(hx, hy), piping: M("cabVinyl"), seg: [96, 22] });
+    // Back (reclined 14 degrees), with its pocket behind.
+    const recl = 14 * DEG, bf0 = backFrame([0, 0, 0], recl), bo = mad(mad(P(48.2, bl, -3.0), bf0.y, 12.6 * IN), bf0.z, 3.3 * IN), bf = { ...bf0, o: bo };
+    const bx = 8.5 * IN, by = 12.8 * IN;
+    pad(seat, bf, bx, by, { r: 0.035, depth: 3.4 * IN, corner: 0.075, crown: 0.02, relief: pleat(2.3 * IN, bx, by, false), mat: upholstery(bx, by), piping: M("cabVinyl"), seg: [96, 22] });
+    const rf = { o: mad(mad(bo, bf.z, -3.4 * IN), bf.y, -4.5 * IN), x: mul(bf.x, -1), y: bf.y, z: mul(bf.z, -1) };
+    pad(seat, { ...rf, o: mad(rf.o, rf.z, 0.016) }, 6.6 * IN, 4.6 * IN, { r: 0.01, depth: 0.016, corner: 0.03, crown: 0.008, mat: M("cabVinyl"), seg: [48, 8], back: false });
+    smoothTube(seat, [[-6.4, 4.6, 0.3], [-3, 4.4, 0.75], [3, 4.4, 0.75], [6.4, 4.6, 0.3]].map((a) => toFrame(rf, a.map((v) => v * IN))), 0.0035, M("cabVinyl"), { segs: 8 });
+    // Headrest on two chromed posts.
+    const ho = mad(mad(bo, bf.y, by + 3.3 * IN), bf.z, -0.2 * IN);
+    pad(seat, { ...bf, o: ho }, 4.6 * IN, 2.6 * IN, { r: 0.03, depth: 2.9 * IN, corner: 0.05, crown: 0.012, mat: M("cabVinyl"), seg: [56, 12] });
+    for (const k of [-1, 1]) seat.tube([mad(mad(bo, bf.y, by - 1.5 * IN), bf.x, k * 2.2 * IN), mad(mad(ho, bf.y, -1.5 * IN), bf.x, k * 2.2 * IN)].map((p) => mad(p, bf.z, -1.6 * IN)), 0.005, { segs: 10, mat: M("chrome"), caps: "none" });
+    // Frame: the pan, four legs with their rollers' housings on two rails, the fore-aft adjustment bar under the front.
+    seat.rbox(P(39, bl, -8.3), [8.6 * IN, 0.55 * IN, 8.3 * IN], 0.008, { mat: M("paintGrey") });
+    for (const k of [-1, 1]) {
+      const rb = bl + k * 6.6;
+      cab.rbox(P(45, rb, FLOOR_WL + 0.28), [17 * IN, 0.28 * IN, 0.42 * IN], 0.0025, { mat: M("aluminium") });
+      cab.rbox(P(45, rb, FLOOR_WL + 0.62), [17 * IN, 0.07 * IN, 0.62 * IN], 0.0012, { mat: M("aluminium"), segs: 1 });
+      for (const fs of [32, 46.5]) { seat.tube([P(fs, rb, -8.6), P(fs + (fs < 40 ? -0.6 : 0.6), rb, FLOOR_WL + 1.25)], 0.0095, { segs: 10, mat: M("paintGrey"), caps: "none" }); seat.rbox(P(fs + (fs < 40 ? -0.6 : 0.6), rb, FLOOR_WL + 1.0), [0.9 * IN, 0.33 * IN, 0.5 * IN], 0.003, { mat: M("steelDark") }); }
+    }
+    smoothTube(seat, [P(30.6, bl - 5.5, -8.4), P(29.6, bl - 5.2, -7.6), P(29.5, bl, -7.5), P(29.6, bl + 5.2, -7.6), P(30.6, bl + 5.5, -8.4)], 0.0065, M("chrome"), { segs: 10 });
+    // Recline lever on the outboard side.
+    seat.rbox(P(47, bl + sg * 9.2, -7.2), [2.2 * IN, 0.3 * IN, 0.12 * IN], 0.002, { mat: M("plasticBlack") });
+    return { bf, bo, by };
+  };
+  const seatL = frontSeat("seatL", -9.75), seatR = frontSeat("seatR", 9.75);
+  // The POH in the left seat's pocket.
+  { const { bf, bo } = seatL; model.part("seatL").rbox([0, -0.2 * IN, -(3.4 * IN + 0.012)], [4.2 * IN, 3.3 * IN, 0.006], 0.002, { frame: { ...bf, o: bo }, mat: M("cabPaper") }); }
+  void seatR;
+  // Rear bench: one cushion, a split back.
+  {
+    const seat = model.part("seatRear", I), hx = 18.2 * IN, hy = 8.6 * IN;
+    const cz = [-Math.sin(5 * DEG), Math.cos(5 * DEG), 0], cx = [0, 0, 1];
+    pad(seat, { o: P(70.5, 0, -4.2), x: cx, y: cross(cz, cx), z: cz }, hx, hy, { r: 0.04, depth: 4.6 * IN, corner: 0.07, crown: 0.014,
+      relief: (x, y) => pleat(2.3 * IN, hx / 2, hy, false)(Math.abs(x) - hx / 2, y), mat: (rho, tt, l) => (l[2] > -0.004 && Math.abs(Math.abs(l[0]) - hx / 2) < 0.32 * hx && Math.abs(l[1]) < 0.82 * hy ? M("cabFabric") : M("cabVinyl")), piping: M("cabVinyl"), seg: [120, 22] });
+    seat.rbox(P(70.5, 0, -9.6), [8.4 * IN, 1.3 * IN, 18.0 * IN], 0.01, { mat: M("cabVinyl") });
+    for (const s of [-1, 1]) {
+      const recl = 20 * DEG, f0 = backFrame([0, 0, 0], recl), bx = 9.0 * IN, by = 11.6 * IN, o = mad(mad(P(78.6, s * 9.2, -4.2), f0.y, 11.4 * IN), f0.z, 3.2 * IN);
+      pad(seat, { ...f0, o }, bx, by, { r: 0.035, depth: 3.3 * IN, corner: 0.075, crown: 0.02, relief: pleat(2.3 * IN, bx, by, false), mat: upholstery(bx, by), piping: M("cabVinyl"), seg: [96, 22] });
+    }
+  }
+
+  // ---- Belts -----------------------------------------------------------------------------------------------------------
+  {
+    const belts = model.part("belts", I), web = M("cabWebbing"), up = [0, 1, 0];
+    const buckle = (c, ax) => { const f = { o: c, x: ax, y: cross([0, 1, 0], ax), z: [0, 1, 0] }; belts.rbox([0, 0, 0.004], [0.03, 0.024, 0.0045], 0.003, { frame: f, mat: M("steel") }); belts.rbox([0.006, 0, 0.0095], [0.016, 0.018, 0.0015], 0.0012, { frame: f, mat: M("chrome") }); belts.rbox([-0.04, 0, 0.002], [0.016, 0.02, 0.0012], 0.001, { frame: f, mat: M("chrome") }); };
+    for (const bl of [-9.75, 9.75]) {
+      const sg = bl < 0 ? -1 : 1, o = (dd) => bl + sg * dd;
+      const hang = (t) => (t < 0.35 ? [0, 0.25, sg] : up);
+      ribbon(belts, [P(49.5, o(9.6), -9.8), P(48.8, o(9.75), -6.2), P(47.8, o(9.3), -3.3), P(47, o(7.6), -2.55), P(46.4, o(4.5), -2.25), P(46.2, o(1.8), -2.15)], 0.048, web, hang);
+      ribbon(belts, [P(49.5, o(-9.6), -9.8), P(48.8, o(-9.75), -6.2), P(47.8, o(-9.3), -3.3), P(47, o(-7.6), -2.55), P(46.5, o(-5.2), -2.3), P(46.3, o(-3.4), -2.2)], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
+      buckle(P(46.25, o(-1.6), -2.2), [0, 0, -sg]);
+      for (const k of [-1, 1]) belts.rbox(P(49.5, o(k * 9.6), -10.2), [0.016, 0.012, 0.004], 0.003, { mat: M("steelDark") });
+      // The shoulder harness, stowed: from its anchor over the door's rear corner down the rear door post to a clip.
+      const post = (wl, out = 0.004) => { const w = wallFrame(66.4, wl, sg); return mad(w.o, w.z, out); }, wz = wallFrame(66.4, 18, sg).z;
+      ribbon(belts, [post(29.5), post(25), post(18), post(11), post(5.5, 0.007)], 0.048, web, wz);
+      { const w = wallFrame(66.4, 29.9, sg); belts.rbox([0, 0, 0.006], [0.02, 0.018, 0.005], 0.003, { frame: w, mat: M("plasticBlack") }); }
+      { const w = wallFrame(66.4, 4.2, sg); belts.rbox([0, 0, 0.007], [0.019, 0.03, 0.0013], 0.001, { frame: w, mat: M("chrome") }); belts.rbox([0, 0.2 * IN, 0.0035], [0.012, 0.008, 0.0035], 0.002, { frame: w, mat: M("plasticBlack") }); }
+    }
+    for (const s of [-1, 1]) {
+      ribbon(belts, [P(78.2, s * 15.5, -4.6), P(76.5, s * 15, -3.35), P(73.5, s * 12.5, -3.05), P(72, s * 10.2, -3.0)], 0.048, web, up);
+      ribbon(belts, [P(78.2, s * 3.2, -4.6), P(76.5, s * 3.6, -3.35), P(73.8, s * 5.8, -3.05), P(72.5, s * 7.4, -3.0)], 0.048, web, up);
+      buckle(P(72.2, s * 8.8, -3.1), unit([0.25, 0, s]));
+    }
+  }
+
+  // ---- Overhead and small things ---------------------------------------------------------------------------------------
+  {
+    const t = model.part("cabinTrim", I);
+    // Dome lamp.
+    const dome = P(52, 0, 36.75);
+    t.rbox(dome, [1.9 * IN, 0.14 * IN, 1.25 * IN], 0.003, { mat: M("cabTrim") });
+    t.rbox(add(dome, [0, -0.006, 0]), [1.6 * IN, 0.16 * IN, 0.98 * IN], 0.004, { mat: M("cabLens") });
+    t.rbox(add(dome, [-2.3 * IN, -0.002, 0]), [0.22 * IN, 0.12 * IN, 0.36 * IN], 0.002, { mat: M("plasticBlack") });
+    // Overhead speaker.
+    t.lathe([[0, 0.0015], [2.3 * IN, 0.0015], [2.3 * IN, 0.004], [2.7 * IN, 0.004], [2.8 * IN, 0.001], [2.8 * IN, -0.002]], { origin: P(41, 0, 36.95), axis: [0, -1, 0], segs: 40, mat: (r) => (r.a < 2.31 * IN && r.b < 0.002 ? M("cabGrille") : M("cabTrim")) });
+    // Sun visors, folded up, on their rods.
+    for (const s of [-1, 1]) {
+      const c = P(36.2, s * 9.2, 36.35);
+      pad(t, { o: c, x: [0, 0, 1], y: [-1, 0, 0], z: [0, -1, 0] }, 5.6 * IN, 2.6 * IN, { r: 0.006, depth: 0.011, corner: 0.022, crown: 0.003, mat: M("cabHeadliner"), piping: M("cabHeadliner"), seg: [56, 6] });
+      t.tube([P(33.45, s * 2.6, 36.45), P(33.45, s * 15.2, 36.45)], 0.0035, { segs: 8, mat: M("chrome"), caps: "round" });
+      t.lathe([[0.004, 0], [0.011, 0], [0.011, 0.006], [0.004, 0.01]], { origin: P(33.45, s * 2.6, 36.95), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
+      for (const b of [5, 13]) t.rbox(P(33.6, s * b, 36.45), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
+    }
+    // Wing-root ventilators: the pull-out tubes in the upper corners.
+    for (const s of [-1, 1]) {
+      const w = wallFrame(30.8, 32.3, s), ax = unit([-0.72, -0.22, -s * 0.66]), o = mad(w.o, ax, -0.012);
+      t.lathe([[0.022, 0], [0.026, 0.004], [0.026, 0.05], [0.0285, 0.052], [0.0285, 0.066], [0.0265, 0.068], [0.022, 0.068], [0.022, 0.012], [0, 0.012]], { origin: o, axis: ax, segs: 28, mat: (r) => (r.b < 0.013 && r.a < 0.0221 ? M("cavity") : M("plasticBlack")) });
+    }
+    // Fire extinguisher on the floor between the front seats.
+    {
+      const o = P(52.5, 0, FLOOR_WL + 1.85), ax = [1, 0, 0];
+      t.lathe([[0, 0], [0.034, 0.002], [0.04, 0.012], [0.04, 0.2], [0.033, 0.222], [0.014, 0.232], [0.014, 0.25]], { origin: o, axis: ax, segs: 28, mat: M("cabRed") });
+      t.lathe([[0.016, 0.25], [0.02, 0.252], [0.02, 0.275], [0.012, 0.28], [0, 0.28]], { origin: o, axis: ax, segs: 16, mat: M("plasticBlack") });
+      t.rbox(add(o, [0.285, 0.024, 0]), [0.03, 0.004, 0.008], 0.002, { mat: M("plasticBlack") });
+      t.rbox(add(o, [0.262, -0.02, 0]), [0.006, 0.014, 0.004], 0.002, { mat: M("brass") });
+      for (const dx of [0.05, 0.17]) t.lathe([[0.0408, 0], [0.0418, 0.001], [0.0418, 0.017], [0.0408, 0.018]], { origin: add(o, [dx, 0, 0]), axis: ax, segs: 28, mat: M("steel") });
+      t.rbox(add(o, [0.11, -0.043, 0]), [0.09, 0.003, 0.03], 0.002, { mat: M("steelDark") });
+    }
+    // Tow bar in the baggage area.
+    {
+      const y = FLOOR_WL + 0.95;
+      smoothTube(t, [P(87, -9, y), P(96, -5.5, y), P(105.5, -1.8, y)], 0.0095, M("paintWhite"), { segs: 10 });
+      t.tube([P(86.2, -12, y), P(87.8, -6, y)], 0.0095, { segs: 10, mat: M("rubber"), caps: "round" });
+      for (const k of [-1, 1]) smoothTube(t, [P(105.5, -1.8, y), P(107.0, -1.4 + k * 1.2, y), P(107.6, -1.3 + k * 3.2, y)], 0.006, M("steel"), { segs: 8 });
+    }
+  }
+  void clamp; void GLARE;
+}
+
+/** The cabin's lamps: the dome lamp on the headliner (position B, candela: [GEOM] LAMPS, an estimate there). */
+export function lights() {
+  return { dome: { position: [LAMPS.dome[0], -LAMPS.dome[2], LAMPS.dome[1]], candela: LAMPS.domeCd } };
+}

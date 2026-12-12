@@ -107,7 +107,7 @@ export function curve(points, closed = false) {
   const t0 = closed ? ts[2] : 0, t1 = closed ? ts[P.length - 3] : ts[ts.length - 1];
   const c = (t) => fs.map((f) => f(t0 + (t1 - t0) * (closed ? ((t % 1) + 1) % 1 : clamp(t))));
   c.d = (t) => fs.map((f) => f.d(t0 + (t1 - t0) * (closed ? ((t % 1) + 1) % 1 : clamp(t, 1e-6, 1 - 1e-6))) * (t1 - t0));
-  c.length = t1 - t0;
+  Object.defineProperty(c, "length", { value: t1 - t0 });   // (a function's own `length` is read-only to assignment)
   return c;
 }
 /** Resample a polyline (array of points) to n + 1 points evenly by arc length (n points if closed). */
@@ -299,7 +299,9 @@ export class Part {
     const rows = pts.map((q) => profileRows(profile).map((r) => ({ p: add(q.p, add(mul(q.out, r.a * so), mul(q.n, r.b))), n: unit(add(mul(q.out, r.na * so), mul(q.n, r.nb))), k: r.k })));
     const m = rows[0].length, mat = o.mat ?? 0;
     const ix = rows.map((row) => row.map((r) => this.v(r.p, o.flip ? mul(r.n, -1) : r.n, mat)));
-    const flip = (so < 0) !== !!o.flip;
+    // Which way the loop runs round its opening decides the winding: `out` is either t x n or its opposite, the same all round.
+    const hand = dot(cross(pts[0].t, pts[0].n), pts[0].out) > 0 ? 1 : -1;
+    const flip = (hand * so > 0) !== !!o.flip;
     for (let i = 0; i < (closed ? n : n - 1); i++) {
       const i2 = (i + 1) % n;
       for (let j = 0; j + 1 < m; j++) {
@@ -322,7 +324,7 @@ export class Part {
     const cols = [];
     for (let i = 0; i <= segs; i++) {
       const a = a0 + arc * i / segs, c = Math.cos(a), s = Math.sin(a);
-      cols.push(R.map((r) => this.v(toFrame(f, [r.a * c, r.a * s, r.b]), mul(dirFrame(f, [r.nb * c, r.nb * s, -r.na]), sg), typeof mat === "function" ? mat(r, a) : mat, [a, r.s, Math.max(r.a, 1e-4), 1], o.chart ?? 0)));
+      cols.push(R.map((r) => this.v(toFrame(f, [r.a * c, r.a * s, r.b]), mul(dirFrame(f, [-r.na * c, -r.na * s, -r.nb]), sg), typeof mat === "function" ? mat(r, a) : mat, [a, r.s, Math.max(r.a, 1e-4), 1], o.chart ?? 0)));
     }
     for (let i = 0; i < segs; i++) for (let j = 0; j + 1 < R.length; j++) {
       if (R[j].k !== R[j + 1].k) continue;
@@ -551,11 +553,14 @@ function chain(segs, sgn) {
       const t = unit(sub(b.p, a.p));
       // Kept side is on the left of travel seen from outside: out = t x n (right of travel), for an unflipped surface.
       // out: in the tangent plane, across the boundary, away from the kept side (decided by a kept vertex nearby).
-      let out = unit(cross(t, pt.n)); const kp = ref.get(pt);
-      if (kp && dot(out, sub(kp.p, pt.p)) > 0) out = mul(out, -1);
-      return { p: pt.p, n: pt.n, u: pt.u, v: pt.v, t, out };
+      const out = unit(cross(t, pt.n)), kp = ref.get(pt);
+      return { p: pt.p, n: pt.n, u: pt.u, v: pt.v, t, out, vote: kp ? dot(out, sub(kp.p, pt.p)) : 0 };
     });
     void sgn;
+    // One decision for the whole loop (a point's own kept neighbour can lie almost along the boundary): t x n points
+    // into the kept side if the votes say so, and is then turned round everywhere.
+    let vote = 0; for (const q of out) vote += q.vote;
+    if (vote > 0) for (const q of out) q.out = mul(q.out, -1);
     loops.push({ pts: out, closed });
   }
   return loops;

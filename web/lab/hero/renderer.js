@@ -80,11 +80,11 @@ import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
 import { createScenery } from "./scenery.js";
-import { createAircraft } from "./aircraft.js";
+import { createAircraft, buildC172, loadC172Ao } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
 import { createLights } from "./lights.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
-import { buildC172, loadC172Ao, surfaceAngles } from "./data/aircraft.js";
+import { surfaceAngles } from "./data/aircraft.js";
 import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
