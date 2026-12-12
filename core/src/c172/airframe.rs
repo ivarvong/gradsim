@@ -19,6 +19,8 @@ pub const WING_SPAN: f64 = 10.91;
 const TAIL_SPAN: f64 = 3.45;
 const WING_AT: (f64, f64) = (-0.056, -0.58);
 const TAIL_ARM: f64 = 4.79;
+/// The wake's path from the wing's quarter chord to the tailplane's, m (the downwash lag's distance).
+pub const WAKE_TRAVEL: f64 = TAIL_ARM + WING_AT.0;
 /// Rigging: the rudder's ground-adjustable trim tab and the ailerons' rigging, as fixed angle-of-attack changes on the
 /// fin's and the ailerons' strips, rad. CALIBRATED: zero rudder and aileron in level cruise at 2450 rpm (106 KIAS, sea
 /// level), as a mechanic rigs the aircraft; without them the model needed 10 % right rudder and 2 % right aileron there.

@@ -271,3 +271,141 @@ fn identify_against_the_flight_estimated_modes_of_nasa_tm_80163() {
     }
     assert!(fit.cost.1 <= fit.cost.0);
 }
+
+/// The KU flight-research 172M (NASA CR-168912, 1982; N12800, a 1974 172M): stability derivatives estimated by
+/// maximum likelihood from 2-3-1 inputs, tables 6.3 and 6.4 (pp. 97-98; the per-run values are transcribed in the lab
+/// notebook). They are compared as the report would have estimated them from this model's motion: the model's
+/// dimensional derivative (an entry of its state matrix) made non-dimensional with the report's own mass, inertias
+/// and reference geometry (table 6.2: 2,098 lb, Ixx 1029, Iyy 1092, Izz 1891 slug ft^2, Ixz 0; 174 ft^2, 35.8 ft,
+/// 4.9 ft). The comparison is then of what the flight measures (force or moment over mass or inertia) and does not
+/// rest on either side's inertia. Runs are grouped by trim lift coefficient (0.30-0.38, 0.60-0.69, 0.86-1.11); a
+/// reference is the group's mean, its sigma the larger of the runs' spread and 10 %. The report gives no speed or
+/// height per run: the model is trimmed level at the group's lift coefficient at 1,050 m (at a given lift
+/// coefficient the damping derivatives scale with q / V: a height error of 1,000 m is 5 % in them).
+type Row = (usize, &'static str, Quantity, f64, f64);
+fn cr_168912() -> (Vec<f64>, Vec<Row>) {
+    use simcore::c172::linear::{P, Q, R, V_, W};
+    const SLUG_FT2: f64 = 1.355_818;
+    let (s, b, c) = (174.0 * 0.092_903, 35.8 * 0.3048, 4.9 * 0.3048);
+    let m = 65.21 * 14.593_9;
+    let (ixx, iyy, izz) = (1029.0 * SLUG_FT2, 1092.0 * SLUG_FT2, 1891.0 * SLUG_FT2);
+    let rho = 1.225 * SIGMA_RHO;
+    let weight = 2098.0 * 0.453_592_37 * 9.806_65;
+    // Per group: Cm_alpha, Cm_q, CZ_alpha, Cl_p, Cl_beta, Cn_r, Cn_beta, CY_beta (means of the group's runs).
+    let groups: [(f64, [f64; 8]); 3] = [
+        (0.35, [-0.510, -18.50, -4.48, -0.612, -0.0772, -0.137, 0.0442, -0.456]),
+        (0.63, [-0.682, -16.54, -4.33, -0.584, -0.0752, -0.140, 0.0395, -0.502]),
+        (0.97, [-0.958, -16.63, -4.80, -0.660, -0.0815, -0.187, 0.0295, -0.582]),
+    ];
+    // The runs' spread (one standard deviation) by group, same order.
+    let spread: [[f64; 8]; 3] = [
+        [0.025, 1.8, 0.45, 0.07, 0.006, 0.015, 0.004, 0.024],
+        [0.06, 1.3, 0.80, 0.055, 0.011, 0.030, 0.011, 0.055],
+        [0.14, 1.2, 0.60, 0.065, 0.017, 0.030, 0.003, 0.080],
+    ];
+    let names = ["Cm_alpha", "Cm_q", "CZ_alpha", "Cl_p", "Cl_beta", "Cn_r", "Cn_beta", "CY_beta"];
+    let mut speeds = Vec::new();
+    let mut rows = Vec::new();
+    for (g, (cl, refs)) in groups.iter().enumerate() {
+        let q = weight / (s * cl);
+        let v = (2.0 * q / rho).sqrt();
+        speeds.push(v);
+        let rate = |i: f64, l: f64| i / (q * s * l * l / (2.0 * v));
+        let entries = [
+            (Q, W, iyy * v / (q * s * c), true),
+            (Q, Q, rate(iyy, c), false),
+            (W, W, m * v / (q * s), true),
+            (P, P, rate(ixx, b), false),
+            (P, V_, ixx * v / (q * s * b), false),
+            (R, R, rate(izz, b), false),
+            (R, V_, izz * v / (q * s * b), false),
+            (V_, V_, m * v / (q * s), false),
+        ];
+        for (k, (row, col, scale, per_alpha)) in entries.into_iter().enumerate() {
+            let sigma = spread[g][k].max(0.1 * refs[k].abs());
+            rows.push((g, names[k], Quantity::Entry { row, col, scale, per_alpha }, refs[k], sigma));
+        }
+    }
+    (speeds, rows)
+}
+
+#[test]
+fn identify_against_the_flight_estimated_derivatives_of_nasa_cr_168912() {
+    use simcore::c172::mass::balance;
+    use simcore::c172::{FUEL_LEFT, FUEL_RIGHT};
+    let source = "NASA CR-168912 (KU-FRL 1982), 1974 172M N12800, MMLE, tables 6.3-6.4";
+    // 2,098 lb at station 40.0 in (table 6.2): 1,474 lb empty at 39 in, 20 gal at 48 in, 448 lb in front at 37 in,
+    // 56 lb aft at 73 in (the rear seat was out, the recorder behind the front seats).
+    let loaded = ["load 448 56 0 0", "fuel 10 10"];
+    let (speeds, rows) = cr_168912();
+    let mut cases = Vec::new();
+    for (i, v) in speeds.iter().enumerate() {
+        let c = Condition::level(*v);
+        let s = session(HEIGHT, *v, &loaded);
+        let (veh, env, state, controls) = s.c172_parts().unwrap();
+        let t = trim(veh, env, state, controls, &c, s.dt()).unwrap_or_else(|e| panic!("{v} m/s: {e:?}"));
+        if i == 0 {
+            let st = &t.state.body.stores;
+            let (mass, cg, _) = balance(&t.state.discrete.loading, [st[FUEL_LEFT], st[FUEL_RIGHT]]);
+            println!("IDENT | CR-168912 loading | {:.1} lb at station {cg:.2} in", mass / 0.453_592_37);
+        }
+        cases.push(Case { frame: Frame::new(env, state, controls, c, s.dt()), guess: ident::unknowns(&t) });
+    }
+    let s = session(HEIGHT, speeds[0], &loaded);
+    let (veh, env, _, _) = s.c172_parts().unwrap();
+    let cls = [0.35, 0.63, 0.97];
+    let targets: Vec<Target> = rows
+        .iter()
+        .map(|(g, name, q, r, sigma)| Target {
+            label: format!("{name}, CL {} ({:.1} m/s)", cls[*g], speeds[*g]),
+            condition: *g,
+            quantity: *q,
+            reference: *r,
+            sigma: *sigma,
+            held_out: *g == 1,
+            source: source.to_string(),
+        })
+        .collect();
+    let free = free();
+    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 12).expect("the fit ran");
+    report("CR-168912", &free, &targets, &fit);
+    assert!(fit.cost.1 <= fit.cost.0);
+}
+
+fn report(tag: &str, free: &[Free], targets: &[Target], fit: &ident::Fit) {
+    println!(
+        "IDENT | {tag} fit | cost (sum of squared whitened residuals, data and priors) {:.2} -> {:.2} in {} iterations",
+        fit.cost.0, fit.cost.1, fit.iterations
+    );
+    let a = fit.params.to_array();
+    for (k, f) in free.iter().enumerate() {
+        let moved = (a[f.index] - f.prior) / f.sigma;
+        println!(
+            "IDENT | {tag} parameter | {} | prior {:.3} +- {:.3} | fitted {:.3} +- {:.3} | {:+.1} prior sigma | {}",
+            Params::NAMES[f.index],
+            f.prior,
+            f.sigma,
+            a[f.index],
+            fit.sigma[k],
+            moved,
+            if moved.abs() > 2.0 { "FLAGGED: moved more than two prior sigma" } else { "within its prior" }
+        );
+    }
+    for (i, t) in targets.iter().enumerate() {
+        println!(
+            "IDENT | {tag} {} | {} | reference {:.4} | before {:.4} ({:+.1} sigma) | after {:.4} ({:+.1} sigma)",
+            if t.held_out { "held out" } else { "fitted" },
+            t.label,
+            t.reference,
+            fit.before[i],
+            (fit.before[i] - t.reference) / t.sigma,
+            fit.after[i],
+            (fit.after[i] - t.reference) / t.sigma
+        );
+    }
+    let names: Vec<&str> = free.iter().map(|f| Params::NAMES[f.index]).collect();
+    for (s, dir) in &fit.singular {
+        let parts: Vec<String> = dir.iter().zip(&names).filter(|(x, _)| x.abs() > 0.2).map(|(x, n)| format!("{x:+.2} {n}")).collect();
+        println!("IDENT | {tag} identifiability | singular value {s:.3} (data alone, per prior sigma) | {}", parts.join(", "));
+    }
+}

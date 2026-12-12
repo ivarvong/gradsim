@@ -386,6 +386,11 @@ pub enum Quantity {
     Root(ModeName),
     /// A trim unknown (index into the unknowns).
     Unknown(usize),
+    /// An entry of the state matrix A (row, column in `linear::NAMES`) times `scale`, divided by the cosine of the
+    /// trimmed angle of attack if `per_alpha` (a derivative with respect to w turned into one with respect to alpha:
+    /// dw/dalpha = V / cos alpha at constant speed; `scale` carries the V). A dimensional derivative made
+    /// non-dimensional with a reference's own mass and inertia, as an estimate from flight records it.
+    Entry { row: usize, col: usize, scale: f64, per_alpha: bool },
 }
 
 impl Quantity {
@@ -395,13 +400,13 @@ impl Quantity {
             Quantity::Period(_) => (2.0 * core::f64::consts::PI / lambda.1, -2.0 * core::f64::consts::PI / (lambda.1 * lambda.1) * d.1),
             Quantity::ToHalf(_) => (core::f64::consts::LN_2 / -lambda.0, core::f64::consts::LN_2 / (lambda.0 * lambda.0) * d.0),
             Quantity::Root(_) => (lambda.0, d.0),
-            Quantity::Unknown(_) => (0.0, 0.0),
+            Quantity::Unknown(_) | Quantity::Entry { .. } => (0.0, 0.0),
         }
     }
     fn mode(self) -> Option<ModeName> {
         match self {
             Quantity::Period(m) | Quantity::ToHalf(m) | Quantity::Root(m) => Some(m),
-            Quantity::Unknown(_) => None,
+            Quantity::Unknown(_) | Quantity::Entry { .. } => None,
         }
     }
 }
@@ -453,11 +458,17 @@ pub fn evaluate<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
         let mine: Vec<usize> = (0..targets.len()).filter(|&i| targets[i].condition == c).collect();
         let (a, _) = state_matrix(veh, env, &case.frame, p, &t, None);
         let mut eig: Vec<(usize, C, &'static [usize])> = Vec::new();
+        let mut entries: Vec<usize> = Vec::new();
+        let secant = 1.0 / num::cos(t.x[0]);
         for &i in &mine {
             match targets[i].quantity {
                 Quantity::Unknown(j) => {
                     values[i] = t.x[j];
                     grads[i] = t.dxdp[j];
+                }
+                Quantity::Entry { row, col, scale, per_alpha } => {
+                    values[i] = a[row * NZ + col] * scale * if per_alpha { secant } else { 1.0 };
+                    entries.push(i);
                 }
                 q => {
                     let (lambda, keep) = mode_eigenvalue(&a, q.mode()?)?;
@@ -466,9 +477,20 @@ pub fn evaluate<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
                 }
             }
         }
-        if derivatives && !eig.is_empty() {
+        if derivatives && !(eig.is_empty() && entries.is_empty()) {
             for k in 0..NP {
                 let (_, da) = state_matrix(veh, env, &case.frame, p, &t, Some(k));
+                for &i in &entries {
+                    if let Quantity::Entry { row, col, scale, per_alpha } = targets[i].quantity {
+                        let (e, de) = (a[row * NZ + col], da[row * NZ + col]);
+                        grads[i][k] = if per_alpha {
+                            // d(e sec alpha) = de sec alpha + e sec alpha tan alpha dalpha.
+                            scale * secant * (de + e * (num::sin(t.x[0]) * secant) * t.dxdp[0][k])
+                        } else {
+                            scale * de
+                        };
+                    }
+                }
                 for &(i, lambda, keep) in &eig {
                     let (b, db) = (linear::block(&a, keep), linear::block(&da, keep));
                     let d = eigen_derivative(&b, &db, keep.len(), lambda)?;

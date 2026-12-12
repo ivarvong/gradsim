@@ -161,6 +161,11 @@ fn treads(state: &State, by: f64) -> State {
     let mut out = *state;
     for leg in 0..3 {
         out.body.stores[c172::DEFLECTION + 2 * leg] *= by;
+        // Inside the limit means both ways: held by static friction the tread across can sit at its limit too
+        // (the right main does at full throttle on the brakes since the downwash lag).
+        if by < 1.0 {
+            out.body.stores[c172::DEFLECTION + 2 * leg + 1] *= by;
+        }
     }
     out
 }
@@ -169,7 +174,7 @@ fn treads(state: &State, by: f64) -> State {
 /// side of their limit.
 fn ground_cases() -> Vec<(&'static str, Session, f64)> {
     vec![
-        ("held on the brakes, full throttle (every tread stuck)", held_on_the_brakes(), 1.0),
+        ("held on the brakes, full throttle, treads 5 % inside their limits (every tread stuck)", held_on_the_brakes(), 0.95),
         ("ground roll, full throttle, treads 5 % past their limits (sliding)", rolling(), 1.05),
         ("ground roll, full throttle, treads 5 % inside their limits", rolling(), 0.95),
         ("braking at 60 %, treads 5 % past their limits (sliding)", braking(), 1.05),
@@ -288,7 +293,15 @@ fn compare_at(label: &str, jac: &[[f64; N]], z: &[f64; N], h: &[f64; N], f: &dyn
                 let size = exact.abs().max(one[i].abs());
                 report.misses.push((error / size, resolution < 1e-3 * size));
                 let matches = |side: f64| (exact - side).abs() <= 0.05 * jump + tolerance;
-                if jump > 10.0 * tolerance && (matches(up[i]) || matches(down[i])) {
+                // A corner: the one-sided differences disagree and the dual is one of them. Either clearly (a jump
+                // of ten tolerances, the dual within 5 % of it), or exactly (a jump of two tolerances, the dual equal
+                // to one side to 1e-3 of its size: the tyre's force limits, `vehicle::follow`, met by a state that
+                // sits on one, as the held-on-the-brakes case does in d right_tyre_across / d vel_z since the
+                // downwash lag, dual = above to 1e-4).
+                let exactly = |side: f64| (exact - side).abs() <= 1e-3 * size;
+                if (jump > 10.0 * tolerance && (matches(up[i]) || matches(down[i])))
+                    || (jump > 2.0 * tolerance && (exactly(up[i]) || exactly(down[i])))
+                {
                     report.kinks.push(line);
                 } else {
                     report.failures.push(line);
@@ -313,10 +326,22 @@ fn compare_at(label: &str, jac: &[[f64; N]], z: &[f64; N], h: &[f64; N], f: &dyn
     report
 }
 
-/// What each output can move by when the position inside a tick rounds: four stages, the output's sensitivity to
-/// each position component, one unit of rounding of that component.
+/// The shortest arm from the centre of mass to a point the step asks the surface about (a wheel's contact point), m.
+/// The C172's gear stands 1.2 m below and 1.27 m beside or 1 m and more ahead of it.
+const CONTACT_ARM: f64 = 1.0;
+
+/// What each output can move by when a point inside a tick rounds: four stages, one unit of rounding of the position
+/// (the centre of mass, and every contact point `pos + att.apply(at)` with it, 6.4e6 m from the Earth's centre where
+/// a unit is 1.4e-9 m). The contact points round each on its own, so a wheel can sink or rise against the others:
+/// a rotation by the unit over the arm, a quaternion change of half that, bounded through the output's sensitivity
+/// to the attitude. Without it, differences below h = 1e-3 lose a wheel's motion against the other (the dual keeps
+/// it: 0.15 % of d omega_x / d roll on the ground, measured 2026-12-12, lab notebook gradsim-fd-frontier).
 fn quantum(jac: &[[f64; N]], z: &[f64; N]) -> [f64; NX] {
-    core::array::from_fn(|i| 4.0 * (0..3).map(|k| jac[i][k].abs() * f64::EPSILON * z[k].abs()).sum::<f64>())
+    let unit = f64::EPSILON * (z[0] * z[0] + z[1] * z[1] + z[2] * z[2]).sqrt();
+    core::array::from_fn(|i| {
+        4.0 * ((0..3).map(|k| jac[i][k].abs() * f64::EPSILON * z[k].abs()).sum::<f64>()
+            + (6..10).map(|k| jac[i][k].abs()).sum::<f64>() * unit / (2.0 * CONTACT_ARM))
+    })
 }
 
 fn print(kind: &str, label: &str, r: &Report) {
@@ -1702,8 +1727,8 @@ fn bench(scenario: &[&str]) -> u64 {
 
 #[test]
 fn the_f64_step_is_the_recorded_one() {
-    assert_eq!(format!("{:016x}", bench(&[])), "99a4787b7cec084a");
-    assert_eq!(format!("{:016x}", bench(&WIND)), "d1f9ecb5d45f7be3");
+    assert_eq!(format!("{:016x}", bench(&[])), "fbcdc6443b8dc1b2");
+    assert_eq!(format!("{:016x}", bench(&WIND)), "7be9595122427a27");
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------
