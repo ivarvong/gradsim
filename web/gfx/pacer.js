@@ -5,24 +5,25 @@
 //
 // Why a limiter. A display shows a new picture only on its refresh. A page that draws whenever it can, on frames that
 // cost between one and two refreshes, is shown for one refresh, then two, then one: 8.3, 16.7, 8.3 ms on a 120 Hz
-// display (measured on the high tier, 12 December 2026: 49 % and 51 %, alternating), and the world moves in a limp
-// however high the average. The eye reads the limp, not the average. So the pacer picks ONE interval, a whole number of
+// display (measured on the medium tier, 12 December 2026: 40 % of intervals one refresh and 56 % two), and the world
+// moves in a limp however high the average. The eye reads the limp, not the average. So the pacer picks ONE interval, a whole number of
 // refreshes (120 Hz: 8.3, 16.7, 25 or 33.3 ms), draws on exactly those refreshes and skips the others, and moves the
 // scene's resolution to keep the cost of a frame inside that interval. A page that draws faster than its frames can be
-// shown also queues them: the measured time from a frame's start to the glass fell from 69 ms to its interval plus one
-// refresh with the limiter, which is most of what "laggy" was.
+// shown also queues them: the measured time from a frame's start to the glass fell from 61 to 94 ms (median, six runs)
+// to 28 ms with the limiter, which is most of what "laggy" was.
 //
 // What it prefers, best first: a rate above the base rate at full resolution (it never blurs the picture to reach 120);
 // the base rate (the display's refresh divided by the largest whole number that leaves `holdHz`: 120 Hz gives 60, 144
-// gives 72, 60 gives 60) at the largest scale that fits; at the floor of the scales, high becomes medium (never low:
-// that is another picture); and only then a slower rate (40, 30), again at the largest scale that fits.
+// gives 72, 60 gives 60) at the largest scale that holds; at the floor of the scales, high becomes medium (never low:
+// that is another picture); and only then a slower rate (40, 30), again from the largest scale.
 //
 // How it knows. Late frames, and the time from the start of a frame's drawing to the GPU having finished it (`gpu`,
 // from gfx/gputime.js). That time is not the cost of a frame: measured on an M3 Max at 2960 x 1746 it sits 2 to 4 ms
 // over it while the GPU keeps up (never under about 8 ms) and jumps to 40 to 90 ms, a queue of frames, the moment it
 // does not (12 December 2026: high at 60 Hz, 15 ms at 75 % and 85 % of the scene, 91 ms at 100 %). So it is used as a
-// gate and never to predict: one step down when it is more than `over` of a refresh past the interval or frames come
-// late, one step up after `calm` ms of clean frames if it is within `room` of the interval (`fast` of it for a rate
+// gate and never to predict: one step down when it is more than `over` of a refresh past the interval, or frames come
+// late and it is over the interval (late frames with a GPU inside its interval are not the picture's doing, and
+// nothing is given up for them); one step up after `calm` ms of clean frames if it is within `room` of the interval (`fast` of it for a rate
 // above the base rate). A step up that fails is undone within `tryWindow` and doubles `calm` (to `calmMax`); one that
 // holds `proven` ms resets it. Without the measurement it goes by late frames alone and never tries above the base rate.
 //
@@ -36,13 +37,12 @@
  * late when its interval is over the target by `late` of a refresh; `bad` and `clean` the shares of late frames that
  * are too many and few enough; `over`, `room` and `fast` are the gates on the measured time above (refreshes past the
  * interval; shares of the interval); `warmup` after the first frame and `settle` after a change are not counted. A
- * canvas over `big` pixels starts at `start`. `floor`: how many times running the smallest scale
- * must fail before the tier changes. `probe`: the refreshes it lets pass, at most once in `probeEvery` ms, to
- * look at the display itself when over `slow` of the frames come late and the GPU is not behind (the window may be on a
- * slower display).
+ * canvas over `big` pixels starts at `start`. `floor`: how many times running the smallest scale must fail before the
+ * tier changes. `probe`: the refreshes it lets pass, at most once in `probeEvery` ms, to look at the display itself
+ * when over `slow` of the frames come late and the GPU is not behind (the window may be on a slower display).
  */
 export const PACER = { scales: [1, 0.85, 0.75, 0.67, 0.6], holdHz: 50, minHz: 29, window: 1000, tryWindow: 500, late: 0.5, bad: 0.12, clean: 0.03,
-  over: 1, room: 0.85, fast: 0.9, floor: 3, slow: 0.8, probe: 6, probeEvery: 60000, warmup: 3000, settle: 600, calm: 6000, calmMax: 120000, proven: 30000, big: 4e6, start: 0.75 };
+  over: 1, room: 0.85, fast: 0.75, floor: 3, slow: 0.8, probe: 6, probeEvery: 60000, warmup: 3000, settle: 600, calm: 6000, calmMax: 120000, proven: 30000, big: 4e6, start: 0.75 };
 const RATES = [360, 240, 165, 144, 120, 100, 90, 75, 72, 60, 50, 48, 30];
 
 /** The refresh interval (ms) of the common display rate within 3 % of `ms`, or null. */
@@ -173,9 +173,9 @@ export function createPacer({ tier, pixels = 0, period = null, refresh = createR
     if (at <= 0) return;
     // One step: the next larger scale, or the next faster rate. Above the base rate only on a measurement that says
     // the frame is done well inside the shorter interval.
-    const next = list[at - 1], faster = next[0] < d();
+    const next = list[at - 1];
     if (next[0] < divisor(P()) && g === null) return;
-    if (g !== null && g > P() * (faster ? next[0] * PACER.fast : d() * PACER.room)) return;
+    if (g !== null && g > P() * next[0] * (next[0] < divisor(P()) ? PACER.fast : PACER.room)) return;
     st.ups++; st.trying = true; change(now, next[0], next[1]);
   }
   function decide(now) {

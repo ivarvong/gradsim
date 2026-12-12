@@ -697,7 +697,7 @@ let acc = 0, last = 0, govFrames = 0;
 // The picture at the frame's own time. The flight advances in ticks of 1/120 s and a frame is shown at a time of its
 // own: when the two do not divide (a 144 Hz display, a 90 Hz one, a frame that came late) the newest tick is up to a
 // tick ahead of the frame, by a different amount every frame, and a picture drawn from it moves unevenly however even
-// the frames are (measured before this: displacement per frame anywhere from 0 to 4 times its neighbours'). So the
+// the frames are (measured before this: displacement per frame anywhere from 0 to 7 times its neighbours'). So the
 // flight is stepped until it has reached the frame's time, and the eye is drawn between the last two ticks at exactly
 // that time (`alpha`: 1 at the newest tick, towards 0 at the one before). Interpolated, not extrapolated: it shows
 // only states the flight was in (no overshoot at a touchdown or a bounce), and costs under one tick of age, none at
