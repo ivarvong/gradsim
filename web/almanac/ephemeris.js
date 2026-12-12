@@ -398,11 +398,16 @@ export function moonGeometry(eph, ti, geo = null) {
   const moonPos = eph.state("moon", jdM).pos;
   const toObs = mxv(toMe, sub(obs.pos, moonPos));
   const sunPos = eph.state("sun", jdM - norm(sub(eph.state("sun", jdM).pos, moonPos)) / C_KM_DAY).pos;
-  const toSun = mxv(toMe, sub(sunPos, moonPos));
   const ll = (v) => ({ lon: wrap180(Math.atan2(v[1], v[0]) / DEG), lat: Math.asin(v[2] / norm(v)) / DEG });
-  const subObs = ll(toObs), subSun = ll(toSun);
-  // Phase angle at the Moon between the Sun and the observer.
-  const i = Math.acos(Math.max(-1, Math.min(1, dot(unit(toObs), unit(toSun))))) / DEG;
+  // Phase angle at the Moon between the apparent directions to the Sun (as seen from the Moon at reflection time,
+  // aberrated by the Moon's velocity) and to the observer (the reverse of the observer's apparent line of sight):
+  // Horizons' S-T-O definition. The geometric angle differs from it by up to 40".
+  const moonVel = eph.state("moon", jdM).vel;
+  const sunApp = aberrate(unit(sub(sunPos, moonPos)), moonVel, norm(sub(sunPos, moonPos)) / DE440.au);
+  const obsApp = scale(apparentDirection(eph, obs, "moon").u, -1);
+  const i = Math.acos(Math.max(-1, Math.min(1, dot(obsApp, sunApp)))) / DEG;
+  // Sub-observer point: geometric (light-time) line; sub-solar point: the Sun's apparent direction from the Moon.
+  const subObs = ll(toObs), subSun = ll(mxv(toMe, sunApp));
   // Position angles on the apparent sky (true equator of date): the bright limb (Meeus 48.5) and the axis.
   const m = place(eph, ti, "moon", geo, { obs }), s = place(eph, ti, "sun", geo, { obs });
   const a0 = s.apparent.ra * DEG, d0 = s.apparent.dec * DEG, a1 = m.apparent.ra * DEG, d1 = m.apparent.dec * DEG;

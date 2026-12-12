@@ -87,5 +87,5 @@ for (const [body, id0] of Object.entries(BODIES)) {
   await sleep(300);
 }
 mkdirSync(new URL("../../test/fixtures/almanac/", import.meta.url), { recursive: true });
-writeFileSync(new URL("../../test/fixtures/almanac/horizons.json", import.meta.url), JSON.stringify(out, null, 1));
+writeFileSync(new URL("../../test/fixtures/almanac/horizons.json", import.meta.url), JSON.stringify(out));
 console.log(`\n${out.queries.length} Horizons queries saved`);
