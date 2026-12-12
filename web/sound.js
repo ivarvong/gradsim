@@ -215,6 +215,8 @@ export function createSound(opts = {}) {
       n.wobbleLevel.gain.value = e.gain * 5; n.wobblePitch.gain.value = propOn ? 600 : 0;
       set(n.propGain.gain, e.prop, 0.08); n.propDepth.gain.value = e.prop * 0.8;
       set(n.propBand.frequency, 220 + 3 * e.hz, 0.1);
+      // The flight over, the wreck is still: its last speed is not wind or rolling wheels, and nothing warns or shakes.
+      if (x.ended) { iasKt = 0; stall = false; x = { ...x, onGround: false, groundKt: 0, betaDeg: 0, buffet: 0 }; }
       const wind = windGain(iasKt);
       set(n.windGain.gain, wind * TRIM.wind, 0.15); set(n.windBand.frequency, 320 + 6 * Math.min(200, Math.max(0, iasKt)), 0.2);
       set(n.slipGain.gain, slipGain(x.betaDeg, iasKt) * TRIM.slip, 0.12);

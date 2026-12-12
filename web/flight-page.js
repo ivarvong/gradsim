@@ -80,6 +80,7 @@ function say(text, level = "info", tag = null) {
 // a keyboard or a controller has none of them over the panel, and is told what changed instead. The last input decides,
 // and before any, the device's pointer.
 let hands = handsDefault(matchMedia("(pointer: coarse)").matches);
+let stickHands = hands === "touch" ? "hand" : "keys";
 function sawInput(kind) {
   const next = handsAfter(hands, kind);
   if (next === hands) return;
@@ -143,12 +144,12 @@ function feelFrame(s) {
   if (!onGround) feel.vs = s.vertical_speed;
   // The end of the flight is an event: the impact is heard and felt, and then the report, not a box at once.
   if (s.status !== 0 && feel.status === 0) {
-    sound.crash(s.ground_speed / KT);
+    sound.crash(s.ground_speed / KT); showCard(null);
     if (feel.motion > 0) { headCrash(feel.head); $("impact").classList.add("on"); }
     if (mode === "live") {
       $("msg").style.display = "none"; feel.crashAt = now + 1100;
       feel.crash = { title: core.statusLabel(s.status), level: "poor", big: `${Math.round(s.ground_speed / KT)} kt  ·  ${Math.round(Math.abs(feel.vs) / FT * 60)} ft/min down`,
-        lines: [hands === "touch" ? "Reset in the menu flies again; Replay watches it back" : "R: fly again     P: watch it back"] };
+        lines: [hands === "touch" ? "Reset in the menu flies again; Replay watches it back" : "R: fly again  ·  P: watch it back"] };
     }
   }
   feel.status = s.status;
@@ -156,7 +157,8 @@ function feelFrame(s) {
   if (feel.card && now > feel.cardUntil) showCard(null);
   // The surface under the wheels, for the rumble: a runway of the world, or not.
   if (onGround && s.ground_speed > 0.5 && (feel.frames = (feel.frames ?? 0) + 1) % 8 === 0) feel.paved = groundLine(localRunways(runways, s.lat, s.lon), [0, 0], s.heading) !== null;
-  stepHead(feel.head, { ax: s.specific_force_x, ay: s.specific_force_y, az: s.specific_force_z, pitchRate: s.pitch_rate, rollRate: s.roll_rate, buffet: s.buffet ?? 0, onGround, groundSpeed: s.ground_speed, paved: feel.paved }, dt, feel.motion);
+  // Over, the core's last tick stands frozen: its forces and speeds are not the wreck's, which lies still.
+  stepHead(feel.head, s.status !== 0 ? { onGround: true, groundSpeed: 0 } : { ax: s.specific_force_x, ay: s.specific_force_y, az: s.specific_force_z, pitchRate: s.pitch_rate, rollRate: s.roll_rate, buffet: s.buffet ?? 0, onGround, groundSpeed: s.ground_speed, paved: feel.paved }, dt, feel.motion);
   if (view.mode === "chase") view.chase = stepChase(feel.chase, { heading: s.heading, roll: s.roll, ax: (s.specific_force_x ?? 0) - 9.80665 * Math.sin(s.pitch), fpa: Math.atan2(s.vertical_speed, Math.max(5, s.ground_speed)) }, dt, feel.motion);
   else { view.chase = null; feel.chase.heading = null; }
 }
@@ -705,7 +707,11 @@ function readInput(dt, onGround) {
   stepYoke(yoke, { pitch: held.pitch, roll: held.roll, rudder: lim(held.rudder + pad.rates.rudder) }, dt, q, qRef, YOKES[vehicle]);
   // The Cessna's arrow keys hold the attitude they set (pilot.js stepKeyHold) while the keys alone are flying: no
   // finger or mouse on the stick, no controller's stick, no autopilot. Otherwise the sprung yoke above is the keys'.
-  const holding = !sr71 && hands === "keys" && keyHoldIsOn() && !ap.on && stick.id === null && !mouse.locked && !pad.has.stick && handYoke.pitch === 0 && handYoke.roll === 0;
+  // Whose stick it is: the last of the arrow keys, a hand (finger, dragging or locked mouse) or a controller's stick
+  // to have moved it. A controller lying idle, or a finger that once touched a button, does not take it from the keys.
+  const handOn = stick.id !== null || mouse.locked || handYoke.pitch !== 0 || handYoke.roll !== 0, padOn = pad.axes.pitch !== 0 || pad.axes.roll !== 0;
+  if (handOn) stickHands = "hand"; else if (padOn) stickHands = "pad"; else if (held.pitch || held.roll) stickHands = "keys";
+  const holding = !sr71 && stickHands === "keys" && keyHoldIsOn() && !ap.on && !handOn && !padOn;
   if (holding && flying) {
     stepKeyHold(keyHold, held, { pitch: core.get("pitch"), roll: core.get("roll"), pitchRate: core.get("pitch_rate"), rollRate: core.get("roll_rate"), yawRate: core.get("yaw_rate"),
       onGround, stall: core.get("stall_warning") > 0.5, agl: core.get("agl"), throttle: input.throttle }, dt, q, qRef);

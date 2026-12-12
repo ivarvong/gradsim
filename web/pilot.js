@@ -103,7 +103,7 @@ export const KEYHOLD = {
 };
 
 /** A hand that has not flown yet: no attitude held. */
-export const createKeyHold = () => ({ pitch: 0, roll: 0, p: { dir: 0, held: 0, target: null, integral: 0 }, r: { dir: 0, held: 0, target: null } });
+export const createKeyHold = () => ({ pitch: 0, roll: 0, p: { dir: 0, held: 0, target: null, integral: 0 }, r: { dir: 0, held: 0, target: null, from: null } });
 
 /**
  * One step of the keys' hand. `keys`: { pitch, roll } each -1, 0 or 1. `s`: { pitch, roll (rad), pitchRate, rollRate,
@@ -117,14 +117,16 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
     const R = K.roll, st = h.r, dir = Math.sign(keys.roll ?? 0), sr = clamp(Math.sqrt(ratio), 0.35, 1.5);
     let want = 0;
     if (dir !== 0) {
-      if (dir !== st.dir) st.held = 0;
+      if (dir !== st.dir) { st.held = 0; if (st.dir === 0) st.from = s.roll; }
       st.held += dt; st.target = null;
       // Against a roll already under way (a reversal) the whole throw at once: the hand checks the roll and goes on.
       want = dir * Math.min(1, sr) * (s.rollRate * dir < -0.05 ? 1 : R.bite + (1 - R.bite) * Math.min(1, st.held / R.ramp));
     } else {
       if (st.target === null || s.onGround) {
         const t = s.onGround ? 0 : s.roll + s.rollRate * R.stop;
-        st.target = Math.abs(t) < R.level ? 0 : clamp(t, -R.limit, R.limit);
+        // Level is a detent for a hand rolling out of a bank: let go within a degree and a half of level and the wings
+        // are levelled. A tap from level is not swallowed by it: the small bank asked for is the bank held.
+        st.target = Math.abs(t) < R.level && !(Math.abs(st.from ?? 9) < R.level) ? 0 : clamp(t, -R.limit, R.limit);
       }
       if (!s.onGround) want = clamp(sr * (R.kAngle * (st.target - s.roll) - R.kRate * s.rollRate), -1, 1);
     }

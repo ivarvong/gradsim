@@ -19,7 +19,7 @@
 const digits = Object.fromEntries(Array.from({ length: 10 }, (_, d) => [`Digit${d}`, (d + 9) % 10]));
 
 export const KEYS = Object.freeze([
-  { group: "Fly", keys: "Arrows", does: "Yoke: down pulls, up pushes, left and right roll. A tap is a small input; let go and it centres", hold: true,
+  { group: "Fly", keys: "Arrows", does: "Yoke: down pulls, up pushes, left and right roll. A tap is a small input. Let go and the Cessna stays as you put it (attitude hold); the SR-71's yoke centres", hold: true,
     codes: { ArrowDown: [["pitch", 1]], ArrowUp: [["pitch", -1]], ArrowRight: [["roll", 1]], ArrowLeft: [["roll", -1]] } },
   { group: "Fly", keys: "A  D", does: "Rudder left and right (they take the pedals from the auto-rudder while held)", hold: true,
     codes: { KeyA: [["rudder", -1]], KeyD: [["rudder", 1]] } },
