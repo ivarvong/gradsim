@@ -25,7 +25,7 @@ import { trimCruise, establishFinal, flySettle, APPROACH } from "./spawn-trim.js
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
-import { createYoke, stepYoke, YOKES, createHand, stepHand, createAssist, stepAssist, groundLine, ballOf, ASSIST } from "./pilot.js";
+import { createYoke, stepYoke, YOKES, createHand, stepHand, createAssist, stepAssist, groundLine, ballOf, ASSIST, createKeyHold, stepKeyHold } from "./pilot.js";
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
@@ -128,6 +128,16 @@ const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 // The pilot's hands and feet (pilot.js, fly.js): the keyboard's virtual yoke, the auto-rudder, the trim keys and the
 // rocker, the mouse in pointer-lock flying, the parking brake, and what the last frame did (the indicator, sim.controls).
 let yoke = createYoke(), handYoke = createHand(), assist = createAssist(), trimKey = createTrimKey();
+// The keys' hand (pilot.js stepKeyHold): the arrow keys hold the attitude they set. The Cessna's, with the keys in hand,
+// unless the pilot turned it off (kept on this device); sim.keyHold is for this page load only.
+let keyHold = createKeyHold();
+const holdSet = { session: null, stored: loadChoice(store, SETTING_KEYS.keyHold) };
+const keyHoldIsOn = () => holdSet.session ?? holdSet.stored ?? true;
+function toggleKeyHold() {
+  const on = !keyHoldIsOn();
+  holdSet.session = null; holdSet.stored = on; saveChoice(store, SETTING_KEYS.keyHold, on);
+  say(on ? "ATTITUDE HOLD ON: LET GO AND IT STAYS" : "ATTITUDE HOLD OFF: THE YOKE CENTRES", "info", "keyhold"); paintControls(); ensureFrame();
+}
 let trimBtn = 0;                     // the touch rocker held: -1 nose down, 1 nose up
 let parking = false;
 let runways = [];                    // fly.js runwayList: built once per world, for the auto-rudder's centreline
@@ -161,6 +171,7 @@ function paintControls() {
   const on = assistIsOn();
   $("assistBtn").textContent = on ? "Auto-rudder on" : "Auto-rudder off"; $("assistBtn").classList.toggle("on", on);
   $("parkBtn").textContent = parking ? "Parking brake on" : "Parking brake off"; $("parkBtn").classList.toggle("on", parking);
+  $("holdBtn").textContent = keyHoldIsOn() ? "Attitude hold (keys) on" : "Attitude hold (keys) off"; $("holdBtn").classList.toggle("on", keyHoldIsOn());
   $("mouseBtn").textContent = mouse.locked ? "Mouse yoke on" : mouse.want ? "Mouse yoke on: click the view" : "Mouse yoke off"; $("mouseBtn").classList.toggle("on", mouse.want);
   $("brake").textContent = parking ? "PARK" : "BRAKE"; $("brake").classList.toggle("on", brakeHeld || parking);
 }
@@ -240,6 +251,7 @@ const KEY_ACTIONS = {
   lean(d) { seatView("lean", d, (v) => `LEAN ${Math.round(v * 100)} CM`); },
   zoom(d) { seatView("zoom", d, (v) => `ZOOM ${v.toFixed(1)}`); },
   assist() { toggleAssist(); },
+  keyHold() { if (!sr71) toggleKeyHold(); },
   mouseYoke() { toggleMouseYoke(); },
   parkingBrake() { setParking(!parking); },
   flaps(d) { if (!sr71) flapStep(d); },
@@ -382,6 +394,7 @@ tap("pauseBtn", () => { openMenu(false); KEY_ACTIONS.pause(); });
 tap("helpBtn", () => openHelp(true));
 tap("helpClose", () => openHelp(false));
 tap("assistBtn", () => toggleAssist());
+tap("holdBtn", () => toggleKeyHold());
 tap("rwyLightsBtn", () => setRunwayLights(!runwayLights, true));
 tap("parkBtn", () => setParking(!parking));
 tap("mouseBtn", () => { openMenu(false); toggleMouseYoke(); });
@@ -615,6 +628,15 @@ function readInput(dt, onGround) {
   const lim = (v) => Math.max(-1, Math.min(1, v)), flying = !paused && core.get("status") === 0;
   const q = core.get("impact_pressure"), qRef = qRefFor(vehicle);
   stepYoke(yoke, { pitch: held.pitch, roll: held.roll, rudder: lim(held.rudder + pad.rates.rudder) }, dt, q, qRef, YOKES[vehicle]);
+  // The Cessna's arrow keys hold the attitude they set (pilot.js stepKeyHold) while the keys alone are flying: no
+  // finger or mouse on the stick, no controller's stick, no autopilot. Otherwise the sprung yoke above is the keys'.
+  const holding = !sr71 && hands === "keys" && keyHoldIsOn() && !ap.on && stick.id === null && !mouse.locked && !pad.has.stick && handYoke.pitch === 0 && handYoke.roll === 0;
+  if (holding && flying) {
+    stepKeyHold(keyHold, held, { pitch: core.get("pitch"), roll: core.get("roll"), pitchRate: core.get("pitch_rate"), rollRate: core.get("roll_rate"), yawRate: core.get("yaw_rate"),
+      onGround, stall: core.get("stall_warning") > 0.5, agl: core.get("agl"), throttle: input.throttle }, dt, q, qRef);
+    yoke.pitch = keyHold.pitch; yoke.roll = keyHold.roll;
+  } else if (!holding) { keyHold = createKeyHold(); keyHold.pitch = yoke.pitch; keyHold.roll = yoke.roll; }
+  pilot.hold = holding;
   Object.assign(pilot.yoke, { pitch: yoke.pitch, roll: yoke.roll, rudder: yoke.rudder });
   // A finger (or a dragging mouse) is the stick through the hand's law (pilot.js stepHand: the keys' authority with
   // airspeed, a short follow, the yoke's own centring when it lifts). The locked mouse is the yoke itself, as before.
@@ -739,6 +761,7 @@ function reset(level = false) {
   Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: set.trim, throttle: set.throttle, brake: 0, brakeLeft: 0, brakeRight: 0 });
   // Hands and feet at rest, the parking brake off, nothing flown yet; the auto-rudder says so when it is on.
   yoke = createYoke(); handYoke = createHand(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
+  keyHold = createKeyHold();
   assistSay = assistIsOn() ? ++assistSeq : 0;
   paintControls();
   sr71?.reset(input, airborne);
@@ -854,6 +877,7 @@ function restoreState(saved) {
   Object.assign(input, { pitch: w[0] / scale, roll: w[1] / scale, rudder: 0, trim: w[3] / scale, throttle: w[4] / scale });
   // The keyboard's yoke starts where the stick was held and centres from there, as a hand letting go would.
   yoke = createYoke(); yoke.pitch = w[0] / scale; yoke.roll = w[1] / scale; handYoke = createHand();
+  keyHold = createKeyHold(); keyHold.pitch = yoke.pitch; keyHold.roll = yoke.roll;
   // The last three of the vehicle's numbers are the autopilot (links before that have none: it stays off).
   const own = page.vehicle.length % 6 === 3 ? page.vehicle.slice(0, -3) : page.vehicle, auto = page.vehicle.length % 6 === 3 ? page.vehicle.slice(-3) : null;
   if (sr71) sr71.restore({ gear: w[7], chute: w[8], restart: w[10], sas: w[11] }, own);
@@ -1523,6 +1547,11 @@ export async function bootFlight(scene, catalog = null) {
       assist: (on) => {
         if (typeof on === "boolean") { assistSet.session = on; assistSay = ++assistSeq; paintControls(); ensureFrame(); }
         return { on: assistIsOn(), rudder: pilot.assistRudder, line: pilot.line };
+      },
+      /** The keys' attitude hold (pilot.js stepKeyHold): switch it for this page load only (nothing is stored); returns its state. */
+      keyHold: (on) => {
+        if (typeof on === "boolean") { holdSet.session = on; paintControls(); ensureFrame(); }
+        return { on: keyHoldIsOn(), flying: !!pilot.hold, pitch: keyHold.p.target, roll: keyHold.r.target };
       },
       /** The key help: its content (keys.js helpGroups for this aircraft), and open or close the sheet. */
       /** The hold keys the flight has down as of its last tick, and those heard but not yet flown: for a script that presses keys. */
