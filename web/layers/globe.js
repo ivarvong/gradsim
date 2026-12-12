@@ -213,10 +213,15 @@ void main() {
     // and by the footprint once a texel covers tens of metres (the distant lake stops shimmering).
     float sSun = s2 + dot(vec2(dFdx(ts), dFdy(ts)), vec2(dFdx(ts), dFdy(ts))) / max(ts * ts, 1e-3);
     float sMoon = s2 + dot(vec2(dFdx(tm), dFdy(tm)), vec2(dFdx(tm), dFdy(tm))) / max(tm * tm, 1e-3);
-    float lod = smoothstep(40.0, 300.0, foot);
-    sSun = mix(sSun, max(sSun, 0.12), lod); sMoon = mix(sMoon, max(sMoon, 0.12), lod);
-    float gs = beckmann((1.0 - ts * ts) / (ts * ts), sSun) / (4.0 * ts * ts * ts * ts * max(c, 0.02)) * Fr;
-    float gm = beckmann((1.0 - tm * tm) / (tm * tm), sMoon) / (4.0 * tm * tm * tm * tm * max(c, 0.02)) * Fr;
+    // The widening is bounded at a fresh breeze's slopes (Cox and Munk: 0.003 + 0.00512 U at U = 9 m/s), and the 1 / cos
+    // of the view by the waves' own masking at grazing angles (Smith 1967: G1 / cos tends to 3.5 / sqrt(2 s2); rounded to
+    // 0.4 sqrt(s2) as the least cosine). Before, far water (a pixel over 300 m) was given a slope variance of 0.12, a sea
+    // no wind raises, and a floor of 0.02 on the cosine: under a Sun 69 degrees up the water at the horizon, 34 degrees
+    // of tilt from the mirror direction, showed 1.4 times the Sun's illuminance as luminance: the clipped white stripe
+    // on the horizon in every daytime frame (12 December).
+    sSun = min(sSun, 0.05); sMoon = min(sMoon, 0.05);
+    float gs = beckmann((1.0 - ts * ts) / (ts * ts), sSun) / (4.0 * ts * ts * ts * ts * max(c, 0.4 * sqrt(sSun))) * Fr;
+    float gm = beckmann((1.0 - tm * tm) / (tm * tm), sMoon) / (4.0 * tm * tm * tm * tm * max(c, 0.4 * sqrt(sMoon))) * Fr;
     vec3 glint = sunG * gs * step(0.0, dot(sunDir.xyz, up) + 0.01) * shadow * cs + moonE.rgb * gm * step(0.0, dot(moonDir.xyz, up) + 0.01);
     vec3 body = vec3(0.004, 0.010, 0.012) * E / M_PI;
     L = mix(L, sky * Fr + glint + body * (1.0 - Fr), water);

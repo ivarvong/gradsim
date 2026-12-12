@@ -54,8 +54,11 @@ void main() {
     // The far sea's glint is narrower than a pixel; widen it by the half-vector's derivative (Toksvig).
     float sSun = s2 + dot(vec2(dFdx(ts), dFdy(ts)), vec2(dFdx(ts), dFdy(ts))) / max(ts * ts, 1e-3);
     float sMoon = s2 + dot(vec2(dFdx(tm), dFdy(tm)), vec2(dFdx(tm), dFdy(tm))) / max(tm * tm, 1e-3);
-    float gs = beckmann((1.0 - ts * ts) / (ts * ts), max(sSun, 0.04)) / (4.0 * ts * ts * ts * ts * max(c, 0.02)) * F;
-    float gm = beckmann((1.0 - tm * tm) / (tm * tm), max(sMoon, 0.04)) / (4.0 * tm * tm * tm * tm * max(c, 0.02)) * F;
+    // Bounded as the continental layer's (layers/globe.js): a fresh breeze's slopes at most, and the waves' own masking
+    // in place of a floor of 0.02 on the view's cosine.
+    sSun = min(sSun, 0.05); sMoon = min(sMoon, 0.05);
+    float gs = beckmann((1.0 - ts * ts) / (ts * ts), sSun) / (4.0 * ts * ts * ts * ts * max(c, 0.4 * sqrt(sSun))) * F;
+    float gm = beckmann((1.0 - tm * tm) / (tm * tm), sMoon) / (4.0 * tm * tm * tm * tm * max(c, 0.4 * sqrt(sMoon))) * F;
     vec3 glint = (sunH * gs * step(0.0, sunDir.y + 0.01) + moonE.rgb * gm * step(0.0, moonDir.y + 0.01)) * exposure();
     vec3 body = vec3(0.004, 0.010, 0.012) * skyH / M_PI * exposure();
     L = sky * F + glint + body * (1.0 - F);

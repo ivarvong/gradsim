@@ -661,7 +661,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       const cls = classIds?.on ? pipeline.classes() : null;
       const classNames = cls ? [...layers.map((l) => l.id), "aircraft", "trees", "far"] : null;
       const mark = (name) => { if (cls) { cls.mark(1 + classNames.indexOf(name)); bindShared(); } };
-      if (f.farPass && globe?.on) { globe.draw(f, f.vpRelFar); clouds_.drawFar?.(f, f.vpRelFar); mark("far"); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); cls?.cleared(); }
+      if (f.farPass && globe?.on) { globe.draw(f, f.vpRelFar); mark("far"); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); cls?.cleared(); }
       // Opaque layers, then the sky where nothing was drawn, then lights and clouds over them.
       // The trees (objects.js drawTrees) are blended over what is behind them: after the sky, and when the eye is below the
       // clouds' base after the clouds too (they stand in front of them); above the base, before (the clouds are in front).

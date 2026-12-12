@@ -15,7 +15,7 @@
 //     ambient from the sky illuminance (darker towards the base) and from the ground below; each step's scattering
 //     integrated analytically [H16] so thick steps neither gain nor lose energy; aerial perspective applied at the
 //     transmittance-weighted depth.
-//   Sampling: `steps` steps over at most 30 km of ray, offset per pixel and per frame by interleaved gradient noise
+//   Sampling: `steps` steps over the ray's whole path in the layer (to the horizon), growing geometrically, offset per pixel and per frame by interleaved gradient noise
 //     (Jimenez 2014) and a Halton (2, 3) sub-pixel jitter of the low-resolution grid; stops when transmittance < 1 %.
 //   Temporal resolve: last frame's clouds reprojected through their depth (previous view-projection), clamped to
 //     the current 3 x 3 neighbourhood's range (against ghosting), blended 85 % history. Reset on a jump (snap).
@@ -32,6 +32,7 @@ import { shapeNoiseSlices, CLOUD_PHASE_GLSL } from "../gfx/cloudnoise.js";
 import { SOLAR_ILLUMINANCE } from "../gfx/atmosphere.js";
 import { MOON_TINT } from "../gfx/light.js";
 
+const FAR = 250000, STEP0 = 200, DEPTH_UNIT = 32;                    // the march's longest path in the layer (m); the step law's scale (m)
 export const SHAPE_SIZE = 48, SHAPE_TILE = 3100;      // voxels per side; metres per tile (CHOSEN: towers about 800 m across)
 /**
  * Light from the lit towns below onto the clouds' bases at night: the upward illuminance of a wide plane of luminance
@@ -45,9 +46,11 @@ const CITY_UP = `(atmo.w * ${(Math.PI * CITY_LUMINANCE).toFixed(5)} * vec3(1.18,
 // The volume's density at a point: shared by the march and the shadow map.
 const DENSITY_GLSL = `
 uniform sampler3D u_shape;
-float profile(float hf, float cov) {
-  // A cumulus: a flat, rounded base and a top that rises with the column's coverage (tall where it is thick).
-  float topH = 0.35 + 0.65 * cov;
+float profile(float hf, float cov, float lift) {
+  // A cumulus: a flat, rounded base and a top that rises with the column's coverage (tall where it is thick) and with
+  // its neighbourhood's lift (0 to 1, a field 1.6 km across: CHOSEN 0.7 to 1 of the layer; lower and the thin ones
+  // show the shape noise as ripples from below), so the tops of a field of them stand at different heights.
+  float topH = (0.35 + 0.65 * cov) * (0.7 + 0.3 * lift);
   return smoothstep(0.0, 0.08, hf) * (1.0 - smoothstep(0.55 * topH, topH, hf));
 }
 // fp: the sample's footprint (m): a march pixel's width at its distance, or the light step's length. Every noise read
@@ -55,12 +58,14 @@ float profile(float hf, float cov) {
 // meaningless there (neighbouring pixels sample other distances) and picked levels at random; and each erosion octave
 // fades out once its voxels (14 m, 5 m) are smaller than the footprint, instead of aliasing into specks on distant
 // clouds (the "small detached specks" seen on a real GPU, 29 November).
-float density(vec3 p, bool erode, bool fine, float fp) {
+float density(vec3 p, bool erode, bool fine, float fp, float far) {
   float hf = (altitudeOf(p) - cloud.x) / (cloud.y - cloud.x);
   if (hf < 0.0 || hf > 1.0) return 0.0;
   vec3 q = (p + vec3(cloudWind.x, 0.0, cloudWind.y)) / ${SHAPE_TILE}.0;
   const float VOX = ${(SHAPE_TILE / SHAPE_SIZE).toFixed(3)};
-  vec4 sn = textureLod(u_shape, q, log2(max(fp / VOX, 1.0)));
+  // Beyond 40 km the shape noise goes to its mean (by 120 km: CHOSEN), and the plan alone places the clouds: the noise
+  // is one 3.1 km tile, and a field of it seen whole from high up showed the tile as rows to the horizon.
+  vec4 sn = textureLod(u_shape, q, log2(max(fp / VOX, 1.0)) + 6.0 * smoothstep(40000.0, 120000.0, far));
   // The plan is read through a warp that grows with height (the shape noise's own octaves, up to 350 m, CHOSEN), so a
   // column's sides lean and bulge instead of rising as a straight extrusion of its outline.
   vec2 warp = (sn.gb - 0.5) * 700.0 * (0.3 + 0.7 * hf);
@@ -69,8 +74,10 @@ float density(vec3 p, bool erode, bool fine, float fp) {
   float cov = cloudCoverageAt(p.xz + warp, clamp(log2(max(fp / 700.0, 1.0)), 0.0, 5.0)) * mix(0.55, 1.0, smoothstep(0.0, 0.25, hf));
   if (cov < 0.01) return 0.0;
   float w = sn.g * 0.625 + sn.b * 0.25 + sn.a * 0.125;
-  float shape = remap(sn.r, w - 1.0, 1.0, 0.0, 1.0);
-  float d = clamp(remap(shape * profile(hf, cov), 1.0 - cov, 1.0, 0.0, 1.0), 0.0, 1.0);
+  // (and stands at 0.8, CHOSEN: the mean alone is under most columns' threshold and the far field was bare)
+  float shape = mix(remap(sn.r, w - 1.0, 1.0, 0.0, 1.0), 0.8, smoothstep(40000.0, 120000.0, far));
+  float lift = smoothstep(0.25, 0.75, textureLod(u_detail, (p.xz + cloudWind.xy) / 13000.0 + 0.21, 0.0).b);
+  float d = clamp(remap(shape * profile(hf, cov, lift), 1.0 - cov, 1.0, 0.0, 1.0), 0.0, 1.0);
   float we = 1.0 - smoothstep(1.0, 3.0, fp / (VOX / 4.7));
   if (erode && d > 0.0 && we > 0.0) {
     vec4 dn = textureLod(u_shape, q * 4.7 + 0.37, log2(max(fp / (VOX / 4.7), 1.0)));
@@ -109,7 +116,7 @@ void main() {
   float tau = 0.0;
   for (int i = 0; i < 48; i++) {
     if (float(i) >= u_steps) break;
-    float d = density(p0 + u_lightDir * (s0 + (float(i) + 0.5) * ds), false, false, u_texel);
+    float d = density(p0 + u_lightDir * (s0 + (float(i) + 0.5) * ds), false, false, u_texel, 0.0);
     // The erosion's mean effect (density(), its far-field form): the map's texels are wider than the erosion's voxels.
     tau += clamp(remap(d, 0.175, 1.0, 0.0, 1.0), 0.0, 1.0);
   }
@@ -135,6 +142,17 @@ vec2 sphere(vec3 o, vec3 d, float R) {
 }
 ${DENSITY_GLSL}
 float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
+// The air between the eye and a cloud d metres along dir. Within the aerial table, the table. Beyond it (a cloud near
+// the horizon seen from below is up to 170 km off; the table reaches 90 km there) the rest of the path is taken as more
+// of the same air: the transmittance falls on at the table's mean rate, and the in-scattered light closes on the sky's
+// own in that direction (the limit of the same integral), so a cloud at the horizon goes into the haze it stands in.
+vec4 aerialTo(vec3 dir, float d) {
+  float reach = atmo.z * 0.999;
+  vec4 a = aerialRel(dir * min(d, reach));
+  if (d <= reach) return a;
+  float k = pow(max(a.a, 1e-4), d / reach - 1.0);
+  return vec4(mix(skyLookup(dir), a.rgb, k), a.a * k);
+}
 void main() {
   vec2 uv = v_uv + u_jitter;
   vec3 dir = normalize(camFwd.xyz + mix(camRight.w, camUp.w, uv.x) * camRight.xyz + mix(camFwd.w, misc.x, uv.y) * camUp.xyz);
@@ -143,30 +161,42 @@ void main() {
   vec2 tb = sphere(o, dir, Rb), tt = sphere(o, dir, Rt);
   float t0, t1;
   vec2 tg = sphere(o, dir, EARTH_R);
-  bool ground = tg.x > 0.0;                                 // the ray meets the sea-level sphere: it ends there
+  // The ray meets the sea-level sphere: it ends there. (A miss returns 1e9: tg.x > 0.0 alone called every ray within
+  // the horizon's dip of level a ground ray, so from below no cloud was drawn in a band twice the dip tall above the
+  // horizon, 1 degree at 400 ft and 2 at 3,000 ft: the flat slab, 12 December.)
+  bool ground = tg.x > 0.0 && tg.x < 1e8;
   if (r < Rb) { t0 = ground ? 1.0 : tb.y; t1 = ground ? 0.0 : tt.y; }           // below the base: up through it
   else if (r < Rt) { t0 = 0.0; t1 = tb.x > 0.0 ? tb.x : tt.y; }               // inside: to the base or the top
   else if (tt.x > 0.0) { t0 = tt.x; t1 = tb.x > 0.0 ? tb.x : tt.y; }          // above: in through the top
   else { t0 = 1.0; t1 = 0.0; }
   if (t0 < 0.0) t0 = 0.0;
-  t1 = min(t1, t0 + 30000.0);
-  // The clouds' extent: 60 km around the eye, as the sky's tables reach.
+  // The layer is marched wherever the ray is in it, out to the horizon: it has no edge. (It stopped 60 km from the eye
+  // and after 30 km of path, which from below left the last 1.75 degrees above the horizon bare under a ruler-straight
+  // cut, and from just above the tops ended the layer in a straight line: 12 December.) What hides the far clouds is
+  // the air (aerialTo, below), as it does in the sky. FAR: longer than any path through the layer from below it
+  // (28 km at the horizon), and from above cut only where the air has long since taken the cloud.
+  t1 = min(t1, t0 + ${FAR}.0);
   vec3 L = vec3(0.0); float T = 1.0, depthW = 0.0, wsum = 0.0;
-  if (cloudWind.w > 0.5 && t1 > t0 && t0 < 60000.0) {
-    // Steps grow with distance along the ray: sample k (of n) at t0 + len ((k + jitter) / n)^2, so the march is fine
-    // where the layer is near (and large on screen) and coarse far away, where the aerial perspective and the pixel's
-    // own footprint hide it. Uniform steps over a grazing path through the layer (up to 30 km from just below the base)
-    // were 1 km long: wider than a cumulus tower, seen as vertical streaks on the clouds' sides.
+  if (cloudWind.w > 0.5 && t1 > t0) {
+    // Steps grow with distance along the ray, geometrically: sample u (0 to 1) at t0 + S (exp(K u) - 1), K = ln(1 +
+    // len / S), S = STEP0 or 2 % of the distance to the layer: so a short path (looking up through the layer) is stepped
+    // almost evenly, and a long grazing one is fine where the layer is near (and large on screen) and coarse far away,
+    // where the aerial perspective and the pixel's own footprint hide it. From inside the layer, 185 km to its far side:
+    // the first step is 29 m and 22 of the 48 fall in the nearest 5 km. (Before: quadratic over at most 30 km, 19 there.)
     float n = u_steps, len = t1 - t0;
+    float S = max(${STEP0}.0, 0.02 * t0), K = log(1.0 + len / S);
     float jit = fract(ign(gl_FragCoord.xy + 5.588238 * u_frame) );
     float c = dot(dir, u_lightDir);
     float ext = cloud.w;
     for (int i = 0; i < 128; i++) {
       if (float(i) >= n || T < 0.01) break;
       float u0 = (float(i) + jit) / n, u1 = (float(i) + 1.0 + jit) / n;
-      float t = t0 + len * u0 * u0, dt = len * (u1 * u1 - u0 * u0);
+      float a0 = S * (exp(K * u0) - 1.0), a1 = S * (exp(K * u1) - 1.0);
+      float t = t0 + a0, dt = a1 - a0;
       vec3 p = eyeT.xyz + dir * t;
-      float d = density(p, t < 15000.0, t < 5000.0, max(t * u_pixel, 1.0));
+      // The footprint: the pixel's width there, and no less than a third of the step (a step longer than a cumulus is
+      // wide would hit or miss it by the jitter: far fields read the plan's mean instead and hold still).
+      float d = density(p, t < 15000.0, t < 5000.0, max(max(t * u_pixel, dt * 0.33), 1.0), t);
       if (d <= 0.0) continue;
       float sigma = ext * d;
       // Optical depth towards the light: a cone of growing steps.
@@ -174,7 +204,7 @@ void main() {
       for (int k = 0; k < 6; k++) {
         if (float(k) >= u_lightSteps) break;
         along += s;
-        tauL += ext * density(p + u_lightDir * along, false, false, s) * s;
+        tauL += ext * density(p + u_lightDir * along, false, false, s, t) * s;
         s *= 2.0;
       }
       float hf = clamp((altitudeOf(p) - cloud.x) / (cloud.y - cloud.x), 0.0, 1.0);
@@ -219,10 +249,12 @@ void main() {
     }
   }
   float depth = wsum > 1e-4 ? depthW / wsum : 30000.0;
-  vec4 air = aerial(eyeT.xyz + dir * min(depth, atmo.z * 0.999));
+  vec4 air = aerialTo(dir, depth);
   vec3 col = (L * exposure()) * air.a + air.rgb * (1.0 - T);
   o_col = vec4(min(col, vec3(60000.0)), T);
-  o_depth = vec4(depth, wsum > 1e-4 ? 1.0 : 0.0, 0.0, 1.0);
+  // In units of DEPTH_UNIT metres: a half float ends at 65.5 km, and a cloud at the horizon is further than that (the
+  // resolve then reprojected through an infinite depth and clamped a NaN: the neighbourhood's minimum, a flat band).
+  o_depth = vec4(depth / ${DEPTH_UNIT}.0, wsum > 1e-4 ? 1.0 : 0.0, 0.0, 1.0);
 }`;
 
 // Temporal upsampling (after Schneider and Vos 2015's quarter-resolution clouds and Karis 2014's TAA): the march runs at
@@ -250,7 +282,7 @@ void main() {
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     vec4 s = texelFetch(u_cur, clamp(mp + ivec2(x, y), ivec2(0), ivec2(msize) - 1), 0); lo = min(lo, s); hi = max(hi, s);
   }
-  float depth = texelFetch(u_curDepth, mp, 0).r;
+  float depth = texelFetch(u_curDepth, mp, 0).r * ${DEPTH_UNIT}.0;
   vec3 dir = normalize(camFwd.xyz + mix(camRight.w, camUp.w, v_uv.x) * camRight.xyz + mix(camFwd.w, misc.x, v_uv.y) * camUp.xyz);
   vec4 pc = u_prevViewProj * vec4(eyeT.xyz + dir * depth, 1.0);
   vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
@@ -301,7 +333,7 @@ void main() {
   // the cloud's depth), so a hill or a building nearer than the cloud stays in front of it.
   vec2 ts = 1.0 / vec2(textureSize(u_depth, 0));
   float dmin = 1e9;
-  for (int k = 0; k < 4; k++) { vec2 dd = texture(u_depth, v_uv + (vec2(k & 1, k >> 1) - 0.5) * ts).rg; if (dd.y > 0.5) dmin = min(dmin, dd.x); }
+  for (int k = 0; k < 4; k++) { vec2 dd = texture(u_depth, v_uv + (vec2(k & 1, k >> 1) - 0.5) * ts).rg; if (dd.y > 0.5) dmin = min(dmin, dd.x * ${DEPTH_UNIT}.0); }
   vec3 dir = normalize(camFwd.xyz + mix(camRight.w, camUp.w, v_uv.x) * camRight.xyz + mix(camFwd.w, misc.x, v_uv.y) * camUp.xyz);
   vec4 cp = viewProj * vec4(eyeT.xyz + dir * min(dmin, atmo.z * 0.999), 1.0);
   gl_FragDepth = clamp(cp.z / cp.w * 0.5 + 0.5, 0.0, 1.0);
@@ -365,69 +397,6 @@ void main() {
   vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
 #ifdef LDR
   // Premultiplied for the blend (ONE, ONE_MINUS_SRC_ALPHA): the display transform of the cloud's own radiance, times alpha.
-  o = finish(c / max(alpha, 1e-3), alpha); o.rgb *= alpha;
-#else
-  o = finish(c, alpha);
-#endif
-}`;
-
-// The far deck (the continental world): the same clouds beyond the volume's 60 km, out to the horizon, seen from above
-// as a lit, shadow-casting layer (the ground's cloud shadows, shading.js cloudShadow, read the same plan). A polar mesh
-// round the eye at the layer's middle on the curved Earth, positions relative to the eye (drawn in the far pass too);
-// shading as the low tier's sheet (two-stream slab, Bohren 1987), faded in from 40 to 55 km where the volume fades out.
-// Driven by the same parameters as the volume (CLOUD_DEFAULTS: coverage, base, top); no weather data. How NOAA GOES
-// imagery could drive it later: README, "Clouds from above".
-const DECK = { az: 160, rings: 56, from: 38000 };
-const DECK_VS = `#version 300 es
-in vec2 a_polar;                         // azimuth (rad), distance (m)
-${FRAME_GLSL}
-uniform mat4 u_vp; uniform float u_reach;
-out vec3 v_rel; out float v_d;
-void main() {
-  float d = a_polar.y * u_reach;
-  vec2 xz = vec2(sin(a_polar.x), -cos(a_polar.x)) * d;
-  float mid = 0.5 * (cloud.x + cloud.y);
-  float y = mid - atmo.x - d * d / (2.0 * 6371000.0);
-  v_rel = vec3(xz.x, y, xz.y); v_d = d;
-  gl_Position = u_vp * vec4(v_rel, 1.0);
-}`;
-const DECK_FS = `#version 300 es
-precision highp float;
-in vec3 v_rel; in float v_d;
-${COMMON_GLSL}
-out vec4 o;
-float hgd(float c, float g) { return (1.0 - g * g) / (4.0 * M_PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
-float eclipseBeam(float o) { return 1.0 - smoothstep(0.003, 0.02, length(vec2(dFdx(o), dFdy(o)))); }
-void main() {
-  vec2 xz = eyeT.xz + v_rel.xz;
-  float fade = smoothstep(40000.0, 55000.0, v_d);
-  float cov = cloudCoverageAt(xz, clamp(log2(max(length(fwidth(xz)) / 700.0, 1.0)), 0.0, 5.0)) * fade;
-  if (cov < 0.004) discard;
-  float d = length(v_rel); vec3 V = -v_rel / d;
-  vec3 up = normalize(vec3(v_rel.x, v_rel.y + 6371000.0 + atmo.x, v_rel.z));
-  float tau = cloud.w * (cloud.y - cloud.x) * 0.45 * cov * cov * (0.4 + 0.6 * cov);
-  float cosV = abs(dot(V, up));
-  float alpha = (1.0 - exp(-tau / max(cosV, 0.06))) * smoothstep(0.0, 0.5, cov);
-  bool above = atmo.x > 0.5 * (cloud.x + cloud.y);
-  float sunUp = dot(sunDir.xyz, up), muS = max(abs(sunUp), 0.05);
-  float tp = 0.15 * tau, R = tp / (2.0 + tp);
-  float Ts = max(0.0, 1.0 - R - exp(-tau / muS));
-  bool sunSide = (sunUp > 0.0) == above;
-  vec3 deckP = eyeT.xyz + v_rel;
-  vec3 sunP = sunHere(deckP), skyP = skyHere(deckP);
-  vec3 Esun = sunP * max(sunUp, 0.0);
-  vec3 Eground = (sunP * max(sunUp, 0.0) + skyP) * skyE.w + ${CITY_UP};
-  vec3 diffuse = Esun * (sunSide ? R : Ts) / M_PI + moonE.rgb * max(dot(moonDir.xyz, up), 0.0) * R / M_PI;
-  // As the sheet: the far side's light by the slab's diffuse transmission only (it vanishes with tau).
-  float Td = max(0.0, 1.0 - R - exp(-tau / max(cosV, 0.06)));
-  vec3 ambient = (skyP * (above ? R : Td) + Eground * (above ? Td : R)) / M_PI;
-  float sunFace = dot(-V, sunDir.xyz);
-  vec3 single = sunP * hgd(sunFace, 0.6) * alpha * exp(-tau * 0.6);
-  single *= 1.0 + 1.1 * smoothstep(0.45, 0.92, sunFace) * smoothstep(0.22, -0.02, sunDir.y);
-  if (eclGeom.w > 0.5) single *= eclipseBeam(eclipseOpen(deckP));
-  vec4 a = aerialRel(v_rel);
-  vec3 c = ((diffuse + ambient) * smoothstep(0.0, 0.5, cov) + single) * exposure() * a.a + a.rgb * alpha;
-#ifdef LDR
   o = finish(c / max(alpha, 1e-3), alpha); o.rgb *= alpha;
 #else
   o = finish(c, alpha);
@@ -517,30 +486,6 @@ export function cloudLayer({ gl, caps, emptyVao }) {
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
   gl.bindVertexArray(null);
 
-  // The far deck's mesh: rings from DECK.from growing geometrically to the reach (a_polar.y in units of it).
-  const deckProg = program(gl, DECK_VS, DECK_FS);
-  const dv = [], di = [];
-  for (let r = 0; r < DECK.rings; r++) for (let a = 0; a <= DECK.az; a++) dv.push(a / DECK.az * 2 * Math.PI, Math.pow(r / (DECK.rings - 1), 1.6));
-  for (let r = 0; r + 1 < DECK.rings; r++) for (let a = 0; a < DECK.az; a++) { const k = r * (DECK.az + 1) + a; di.push(k, k + DECK.az + 1, k + 1, k + 1, k + DECK.az + 1, k + DECK.az + 2); }
-  const deckVao = gl.createVertexArray();
-  gl.bindVertexArray(deckVao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(dv), gl.STATIC_DRAW);
-  const dl = gl.getAttribLocation(deckProg.p, "a_polar"); gl.enableVertexAttribArray(dl); gl.vertexAttribPointer(dl, 2, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(di), gl.STATIC_DRAW);
-  gl.bindVertexArray(null);
-  /** The far deck, with a camera-relative view-projection (the far pass's or the near pass's): only above the layer. */
-  const drawDeck = (f, vp) => {
-    if (!f.light || !vp || f.eyeMsl < f.cloudTop) return;
-    const reach = Math.min(1.2e6, Math.sqrt(2 * 6371000 * Math.max(f.eyeMsl, 0)) + 300000);
-    gl.useProgram(deckProg.p);
-    gl.uniformMatrix4fv(deckProg.uniforms.u_vp, false, vp); gl.uniform1f(deckProg.uniforms.u_reach, reach);
-    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
-    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.disable(gl.CULL_FACE);
-    gl.bindVertexArray(deckVao); gl.drawElements(gl.TRIANGLES, di.length, gl.UNSIGNED_SHORT, 0);
-    gl.bindVertexArray(null);
-    gl.disable(gl.BLEND); gl.depthMask(true);
-  };
   let mode = "sheet", lastWork = null;
   const volumetric = (f) => march && shapeReady && f.tier.clouds?.scale > 0;
   // The shadow map (SHADOW_FS). `map.drawn` is what the texture holds; `map.want` what this frame asks for.
@@ -682,10 +627,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       prevViewProj.set(f.viewProj);
       lastWork = { pixels: w * h, steps, lightSteps: T.light, densityReadsPerPixelMax: steps * (1 + T.light), resolvePixels: histSize[0] * histSize[1] };
     },
-    /** The far pass (render.js): the deck beyond the near pass's far plane. */
-    drawFar(f, vp) { if (this.on) drawDeck(f, vp); },
     draw(f) {
-      drawDeck(f, f.vpRelNear);
       if (mode === "volume") {
         const below = f.light && f.eyeMsl < f.cloudBase;
         const composite = composites[below ? 0 : 1];
