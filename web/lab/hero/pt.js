@@ -810,11 +810,15 @@ export function buildBvh(P, n, leafMax = 6) {
 export function aircraftTriangles(model, fs) {
   const spinning = (fs.rpm ?? 0) > 400;
   const parts = model.parts.filter((p) => !p.transparent && !(spinning && p.name === "prop"));
+  // Generation 2 (aircraft/: generated C172): moving parts are posed by model.pose(state) -> { partName: mat4 } (column-
+  // major, body frame), and the material index is the first of the four per-vertex ids. Generation 1 (data/aircraft.js):
+  // hinges and a per-vertex material array.
+  const G2 = model.generation === 2, pose = G2 ? model.pose(fs) : null;
   let n = 0; for (const p of parts) n += p.indices.length / 3;
   const P = new Float32Array(n * 9), Nn = new Float32Array(n * 9), M = new Uint8Array(n);
   let t = 0;
   for (const p of parts) {
-    const H = p.hinge ? hingeMatrix(p.hinge, fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0) : null;
+    const H = G2 ? pose[p.name] ?? null : p.hinge ? hingeMatrix(p.hinge, fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0) : null;
     const pos = p.positions, nor = p.normals;
     const put = (dst, src, i, o, w) => {
       const x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
@@ -823,7 +827,7 @@ export function aircraftTriangles(model, fs) {
     };
     for (let k = 0; k < p.indices.length; k += 3, t++) {
       for (let c = 0; c < 3; c++) { const i = p.indices[k + c]; put(P, pos, i, t * 9 + c * 3, 1); put(Nn, nor, i, t * 9 + c * 3, 0); }
-      M[t] = p.material[p.indices[k]];
+      M[t] = G2 ? p.ids[p.indices[k] * 4] : p.material[p.indices[k]];
     }
   }
   return { P, N: Nn, M, n };
@@ -1077,8 +1081,11 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
   // ---- the aircraft ----
   const materials = new Float32Array(model.materials.length * 8);
   model.materials.forEach((m, k) => {
-    const paint = (m.clearcoat ?? 0) > 0;
-    materials.set([...m.baseColor, m.metallic ?? 0, paint ? 0.38 : m.roughness ?? 0.5, paint ? 1 : 0, Math.max(...(m.emissive ?? [0])) * 4000, 0], k * 8);
+    // Generation 1: clearcoat and an emissive colour (x 4000 cd/m^2). Generation 2 (aircraft/c172/materials.js): coat
+    // strength and roughness as given; its emissive levels are "when lit" (the lamps' switches), not traced here.
+    const coat = m.coat ?? m.clearcoat ?? 0, paint = coat > 0;
+    const emissive = Array.isArray(m.emissive) ? Math.max(...m.emissive) * 4000 : 0;
+    materials.set([...m.baseColor, m.metallic ?? 0, model.generation === 2 ? m.roughness ?? 0.5 : paint ? 0.38 : m.roughness ?? 0.5, paint ? 1 : 0, emissive, 0], k * 8);
   });
   const buf = (data, usage) => { const b = device.createBuffer({ size: Math.max(32, data.byteLength), usage: usage | U.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const matBuf = buf(materials, U.STORAGE);
@@ -1121,7 +1128,9 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
     } catch (e) { sc = null; scError = String(e); console.warn("reference mode: trees and buildings stay in the height fields:", e); }
     upload();
   }
-  const poseKey = (fs) => model.parts.filter((p) => p.hinge).map((p) => (fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0).toFixed(3)).join() + ((fs.rpm ?? 0) > 400);
+  const poseKey = (fs) => model.generation === 2
+    ? Object.values(model.pose(fs)).map((m) => Array.from(m, (x) => x.toFixed(3)).join()).join() + ((fs.rpm ?? 0) > 400)
+    : model.parts.filter((p) => p.hinge).map((p) => (fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0).toFixed(3)).join() + ((fs.rpm ?? 0) > 400);
   function poseAircraft(fs) {
     const key = poseKey(fs), now = performance.now();
     if (key === bvh.key || now - bvh.at < 1000) return false;   // at most one build a second while something moves
