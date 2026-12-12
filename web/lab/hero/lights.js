@@ -41,9 +41,11 @@ export const WGSL = { lights: LIGHT_WGSL };
 
 export async function createLights(gpu, frameBuffer, data, atmo) {
   const { device } = gpu;
-  const n = data.count;
-  const buf = new Float32Array(n * 16);
+  const n = data.count, EXTRA = 8;
+  const buf = new Float32Array((n + EXTRA) * 16);
+  let extra = 0;
   for (let k = 0; k < n; k++) { buf.set(data.lights.subarray(k * 8, k * 8 + 8), k * 16); buf.set(data.aim.subarray(k * 8, k * 8 + 8), k * 16 + 8); buf[k * 16 + 1] += 0.4; }
+  const baseY = Float32Array.from({ length: n }, (_, k) => buf[k * 16 + 1]);
   const vb = device.createBuffer({ size: buf.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(vb, 0, buf);
   const module = await shader(gpu, "lights", LIGHT_WGSL);
@@ -77,6 +79,11 @@ export async function createLights(gpu, frameBuffer, data, atmo) {
       }
       device.queue.writeBuffer(vb, 0, buf);
     },
-    draw(pass) { pass.setPipeline(pipeline); pass.setBindGroup(0, group); pass.setVertexBuffer(0, vb); pass.draw(4, n); },
+    /** Lights that move (the aircraft's): [{ pos, color, cd, dir?, period?, phase? }], up to 8, set before update(). */
+    setDynamic(list) {
+      extra = Math.min(list.length, EXTRA);
+      list.slice(0, EXTRA).forEach((l, k) => buf.set([...l.pos, ...l.color, l.cd, 20, ...(l.dir ?? [0, 0, 0]), 0, 0, 0, l.period ?? 0, l.phase ?? 0], (n + k) * 16));
+    },
+    draw(pass) { pass.setPipeline(pipeline); pass.setBindGroup(0, group); pass.setVertexBuffer(0, vb); pass.draw(4, n + extra); },
   };
 }

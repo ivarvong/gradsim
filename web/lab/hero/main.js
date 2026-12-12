@@ -106,7 +106,8 @@ async function boot() {
     const P = fs.posW;
     if (name === "cockpit") {
       const c = CAMERAS.cockpit;
-      const eye = fs.eyeW;
+      // The left seat's design eye, which the cabin is built around.
+      const e = model.eye, eye = [P[0] + B[0] * e[0] + B[1] * e[1] + B[2] * e[2], P[1] + B[3] * e[0] + B[4] * e[1] + B[5] * e[2], P[2] + B[6] * e[0] + B[7] * e[1] + B[8] * e[2]];
       const right = v3.norm(v3.cross(fwd, upA));
       let d = v3.add(v3.scale(fwd, Math.cos(c.pitch * RAD)), v3.scale(upA, Math.sin(c.pitch * RAD)));
       d = v3.norm(v3.add(v3.scale(d, Math.cos(c.yaw * RAD)), v3.scale(right, Math.sin(c.yaw * RAD))));
@@ -187,6 +188,18 @@ async function boot() {
     device.queue.writeBuffer(shadowBuffer, 0, SU);
     terrain.update(cam.eye, sun);
     aircraft.update(fs, prev?.fs ?? fs, S.time);
+    {
+      // The aircraft's own lamps, from the model's positions (body frame) through the flight's attitude.
+      const B = fs.bodyToW, P = fs.posW, L = model.lights;
+      const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
+      const d = (b) => [B[0] * b[0] + B[1] * b[1] + B[2] * b[2], B[3] * b[0] + B[4] * b[1] + B[5] * b[2], B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
+      lights.setDynamic([
+        { pos: w(L.navLeft.position), color: [1, 0.05, 0.02], cd: 40 }, { pos: w(L.navRight.position), color: [0.05, 1, 0.35], cd: 40 },
+        { pos: w(L.navTail.position), color: [1, 1, 1], cd: 20 },
+        { pos: w(L.landing.position), color: [1, 0.93, 0.8], cd: L.landing.candela, dir: d(L.landing.direction) },
+        { pos: w([L.navTail.position[0] + 0.25, model.bounds.max[1] + 0.05, 0]), color: [1, 0.06, 0.03], cd: 400, period: 1.3, phase: 0.2 },
+      ]);
+    }
     lights.update(cam.eye, S.lightStep ?? 0.3);
     const state = { cam, sun, vpNJ, eye: cam.eye, planes: planesOf(vpNJ), fs };
     return state;
