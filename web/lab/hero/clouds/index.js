@@ -169,11 +169,13 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     let nl = textureSampleLevel(baseT, linR, pn * 0.37 + vec3f(0.31, 0.57, 0.13), max(ls - 8.0, 0.0));
     D = puff(D, nl.r, 4050.0, reach * 0.6, tower * body * octave(4050.0, thick, spacing));
   }
-  // (A modelled cloud carries its own lumps down to a quarter of its radius: the world's octaves begin below that.)
+  // (A modelled cloud carries its own turrets, lobes and sub-lobes, down to a tenth of its radius: of the world's
+  // octaves it takes only the fine ones, and those as texture on its lobes, at part weight. At full weight they
+  // grew a uniform foam of 50 m puffs over every surface and hid the hierarchy: r17 and the lab, L06.)
   let lim = 0.22 * Rm;
   D = puff(D, nb.r, 1500.0, reach * 0.8, body * octave(1500.0, thick, spacing));
-  D = puff(D, nb.g, 750.0, reach, mix(under(750.0, lim), 1.0, body) * octave(750.0, thick, spacing));
-  D = puff(D, nb.a, 375.0, reach, mix(under(375.0, lim), 1.0, body) * octave(375.0, thick, spacing));
+  D = puff(D, nb.g, 750.0, reach, body * octave(750.0, thick, spacing));
+  D = puff(D, nb.a, 375.0, reach, body * octave(375.0, thick, spacing));
   if (fine) {
     // 200, 100 and 50 m from the detail volume, which drifts up through the cloud slowly (edges evolve without the
     // mass moving) and is carried sideways by the coarse field (edges curl); then 23 and 12 m from a finer copy
@@ -181,13 +183,18 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     let pd = TILT * vec3f(q.x - drift.x * 1.3, h - CU.wind.w * 1.2, q.y - drift.y * 1.3) / CU.shape.y
            + (vec3f(nb.b, nb.g, nb.a) - vec3f(0.5, 0.42, 0.42)) * 0.18;
     let dn = textureSampleLevel(detailT, linR, pd, max(ls - 3.6, 0.0));  // detail voxel 6.25 m (2^2.64): a level sharp
-    D = puff(D, dn.r, 200.0, reach, mix(under(200.0, lim), 1.0, body) * octave(200.0, thick, spacing));
-    D = puff(D, dn.g, 100.0, reach, mix(under(100.0, lim), 1.0, body) * octave(100.0, thick, spacing));
-    D = puff(D, dn.b, 50.0, reach, mix(under(50.0, lim), 1.0, body) * octave(50.0, thick, spacing));
+    D = puff(D, dn.r, 200.0, reach, body * octave(200.0, thick, spacing));
+    D = billow(D, dn.r, 200.0, 0.35, (1.0 - body) * under(200.0, lim) * octave(200.0, thick, spacing));
+    D = puff(D, dn.g, 100.0, reach, body * octave(100.0, thick, spacing));
+    D = billow(D, dn.g, 100.0, 0.35, (1.0 - body) * under(100.0, lim) * octave(100.0, thick, spacing));
+    D = puff(D, dn.b, 50.0, reach, body * octave(50.0, thick, spacing));
+    D = billow(D, dn.b, 50.0, 0.35, (1.0 - body) * under(50.0, lim) * octave(50.0, thick, spacing));
     if (spacing < 11.0) {
       let d2 = textureSampleLevel(detailT, linR, pd * 4.3 + 0.37, 0.0);
-      D = puff(D, d2.g, 23.3, reach, octave(23.3, thick, spacing));
-      D = puff(D, d2.b, 11.6, reach, octave(11.6, thick, spacing));
+      D = puff(D, d2.g, 23.3, reach, body * octave(23.3, thick, spacing));
+      D = billow(D, d2.g, 23.3, 0.35, (1.0 - body) * octave(23.3, thick, spacing));
+      D = puff(D, d2.b, 11.6, reach, body * octave(11.6, thick, spacing));
+      D = billow(D, d2.b, 11.6, 0.35, (1.0 - body) * octave(11.6, thick, spacing));
     }
   }
   // The base: flat (the condensation level), gently undulating; puffs do not hang under it.
