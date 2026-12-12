@@ -238,7 +238,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
     if (ptState !== "off") return;
     ptState = "building";
     device.pushErrorScope("validation");
-    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4), atmo, model, GB)
+    // Trees and buildings near the aircraft are traced as triangles (scenery.traceData); skipped scenery stays out.
+    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4), atmo, model, GB, SKIP.has("scenery") ? null : scenery.traceData?.() ?? null)
       .then(async (p) => { const err = await device.popErrorScope(); if (err) throw new Error(err.message); p.setTargets(T.g, T.lighting.hdrView); pt = p; ptState = "on"; })
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
@@ -409,7 +410,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
     if (S.pt) ensurePt();
     if (S.pt && pt) {
       pt.encode(enc, { FU, eye: st.eye, fs: ac ? st.fs : null, S, groundAt, worldKey: String(imageryDone),
-        world(pass, k, planes) { if (!SKIP.has("terrain")) terrain.draw(pass, 4 + k); if (!SKIP.has("scenery")) scenery.draw(pass, st.eye, planes, 4 + k); for (const m of MODS) m.drawGBuffer?.(pass, { ...st, planes, topDown: true }, 4 + k); } });
+        // terrainOnly: the near field, whose trees and buildings pt.js traces as triangles (modules are told by st.terrainOnly).
+        world(pass, k, planes, terrainOnly) { if (!SKIP.has("terrain")) terrain.draw(pass, 4 + k); if (!SKIP.has("scenery") && !terrainOnly) scenery.draw(pass, st.eye, planes, 4 + k); for (const m of MODS) m.drawGBuffer?.(pass, { ...st, planes, topDown: true, terrainOnly: !!terrainOnly }, 4 + k); } });
     } else lighting.encode(enc, prof);
     {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });

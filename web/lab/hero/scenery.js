@@ -93,7 +93,7 @@ fn emit(world: vec3f, color: vec4f, info: vec4f) -> VOut {
 export const WGSL = { building: BLD_WGSL, ...Object.fromEntries(Object.entries(TREE_WGSLS).map(([k, v]) => ["tree-" + k, v])) };
 
 // ---- meshes ----
-function rectMesh() {
+export function rectMesh() {
   // 4 ground, 4 eave (walls); 4 eave again + 2 ridge (roof, gable ends). p = along, across, tier, is-roof.
   const P = [], I = [];
   const C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];

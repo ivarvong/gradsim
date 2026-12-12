@@ -34,9 +34,14 @@ import { tex, m4, FULLSCREEN_VS, shader } from "./gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL, CLOUD_WGSL } from "./shaders/common.js";
 import { hingeMatrix } from "./data/aircraft.js";
 import { MAT } from "./lighting.js";
+import { TREE_MATERIAL_WGSL, treeForms } from "./trees.js";
+import { BLD_MATERIAL_WGSL, rectMesh } from "./scenery.js";
 
 export const HF_N = 2048;
-const HF_LEVELS = [{ cell: 0.5, snap: 32 }, { cell: 8, snap: 512 }];
+// The near field is the box whose trees and buildings are traced as triangles (half its side: `?ptR=`, metres, default
+// 2048, so 2 m texels: the finest DEM's spacing); the far field is 8 m over 16 km.
+const PT_R = Math.min(6000, Math.max(256, Number(new URLSearchParams(globalThis.location?.search ?? "").get("ptR")) || 2048));
+const HF_LEVELS = [{ cell: 2 * PT_R / HF_N, snap: PT_R / 8 }, { cell: 8, snap: 512 }];
 const TOP = Math.log2(HF_N);   // the 1x1 level of the maximum pyramid
 
 const BAKE_FS = /* wgsl */`
@@ -98,6 +103,9 @@ struct PTU {
   hf1: vec4f, hf1b: vec4f,
   cfg: vec4f,         // samples in the mean so far, bounces, seed, aircraft present
   cfg2: vec4f,        // view: 0 all, 1 sun direct only, 2 without sun direct, 3 irradiance (white surfaces)
+  scene: vec4f,       // the camera in the scene arrays' frame (eye - O); w = 1 when they are loaded
+  roots: vec4f,       // root node of the buildings' BVH, of the trees' TLAS (-1: none)
+  formRoot: array<vec4f, 4>,   // root node of each tree form's BLAS
 }
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> U: PTU;
@@ -111,9 +119,10 @@ struct PTU {
 @group(0) @binding(9) var linWrap: sampler;
 @group(0) @binding(10) var accT: texture_2d<f32>;
 @group(0) @binding(11) var apT: texture_3d<f32>;
-@group(1) @binding(0) var<storage, read> nodes: array<vec4f>;   // two per node: min + (left child | first triangle), max + triangle count
-@group(1) @binding(1) var<storage, read> tris: array<vec4f>;    // three per triangle: p0 + material, e1, e2 (body frame)
-@group(1) @binding(2) var<storage, read> nrms: array<vec4f>;    // three per triangle: vertex normals
+// The aircraft's part of nodes / tris / nrms comes first (root node 0, body frame), then the scene's (buildScene).
+@group(1) @binding(0) var<storage, read> nodes: array<vec4f>;   // two per node: min + (left child | first primitive), max + primitive count
+@group(1) @binding(1) var<storage, read> tris: array<vec4f>;    // three per triangle: p0, e1, e2; w slots per geometry (buildScene)
+@group(1) @binding(2) var<storage, read> nrms: array<vec4f>;    // three per triangle: vertex normals; w = card uv (trees)
 @group(1) @binding(3) var<storage, read> mats: array<vec4f>;    // two per material: base + metallic; roughness, coat, emitted cd/m^2, reflectance cut
 @group(1) @binding(4) var h0T: texture_2d<f32>;
 @group(1) @binding(5) var m0T: texture_2d<f32>;
@@ -123,6 +132,12 @@ struct PTU {
 @group(1) @binding(9) var m1T: texture_2d<f32>;
 @group(1) @binding(10) var a1T: texture_2d<f32>;
 @group(1) @binding(11) var n1T: texture_2d<f32>;
+@group(1) @binding(12) var<storage, read> inst: array<vec4f>;  // three per tree instance (buildScene)
+// The leaf cards' finest level, rgba8 a texel (trees.js cardLayers: r luminance x 0.5, g leaf, a coverage), 256 x 256 a
+// layer. A storage buffer and not a texture: the stage's 16 sampled textures are all in use.
+@group(1) @binding(13) var<storage, read> cards: array<u32>;
+${TREE_MATERIAL_WGSL}
+${BLD_MATERIAL_WGSL}
 
 const HF_TOP: i32 = ${TOP};
 const LEAF: vec3f = vec3f(1.25, 1.2, 0.45);   // a leaf's transmittance tint over its reflectance (lighting.js)
@@ -131,30 +146,60 @@ const LEAF: vec3f = vec3f(1.25, 1.2, 0.45);   // a leaf's transmittance tint ove
 var<private> rng: u32;
 fn rnd() -> f32 { rng = rng * 747796405u + 2891336453u; let w = ((rng >> ((rng >> 28u) + 4u)) ^ rng) * 277803737u; return f32((w >> 22u) ^ w) / 4294967296.0; }
 
-// ---- the aircraft: BVH ----
-struct Hit { t: f32, kind: i32, tri: u32, uv: vec2f }
+// ---- triangles: the aircraft, the buildings, the trees (BVHs, binned SAH: Wald 2007) ----
+// kind: 0 nothing, 1 aircraft, 2 near height field, 3 far height field, 4 building, 5 tree.
+struct Hit { t: f32, kind: i32, tri: u32, uv: vec2f, inst: u32 }
+const NONE: u32 = 0xffffffffu;
+// The triangle a path leaves from (its instance, or NONE for geometry that is not instanced) is skipped by the next ray,
+// and no hit nearer than tMinG counts: together they keep a ray off the surface it starts on without pushing it off a
+// leaf card along a shading normal that is not the card's (pushing would put it on the card's wrong side).
+var<private> selfInst: u32 = 0xfffffffeu;
+var<private> selfTri: u32 = 0xfffffffeu;
+var<private> tMinG: f32 = 2e-4;
 fn boxT(o: vec3f, inv: vec3f, mn: vec3f, mx: vec3f, tmax: f32) -> f32 {
   let a = (mn - o) * inv; let b = (mx - o) * inv;
   let lo = min(a, b); let hi = max(a, b);
   let t0 = max(max(lo.x, lo.y), max(lo.z, 0.0)); let t1 = min(min(hi.x, hi.y), min(hi.z, tmax));
   return select(1e30, t0, t0 <= t1);
 }
-fn traceBvh(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
-  var h: Hit; h.t = tmax; h.kind = 0;
-  if (U.cfg.w < 0.5) { return h; }
-  let ob = (U.cToBody * vec4f(o, 1.0)).xyz; let db = (U.cToBody * vec4f(d, 0.0)).xyz;
-  let inv = vec3f(1.0) / select(db, vec3f(1e-20), abs(db) < vec3f(1e-20));
-  if (boxT(ob, inv, nodes[0].xyz, nodes[1].xyz, h.t) >= 1e30) { return h; }
-  var stack: array<u32, 48>; var sp = 0; var ni = 0u;
+fn invDir(d: vec3f) -> vec3f { return vec3f(1.0) / select(d, vec3f(1e-20), abs(d) < vec3f(1e-20)); }
+
+/** A leaf card's texel, bilinear at the finest level (as the rasteriser's linear filter magnifies it; clamped at the edge). */
+fn cardTex(uv: vec2f, layer: u32) -> vec4f {
+  let x = uv * 256.0 - 0.5;
+  let i = vec2i(floor(x)); let f = x - floor(x);
+  let i0 = clamp(i, vec2i(0), vec2i(255)); let i1 = clamp(i + 1, vec2i(0), vec2i(255));
+  let b = layer * 65536u;
+  let a = unpack4x8unorm(cards[b + u32(i0.y * 256 + i0.x)]); let c = unpack4x8unorm(cards[b + u32(i0.y * 256 + i1.x)]);
+  let d = unpack4x8unorm(cards[b + u32(i1.y * 256 + i0.x)]); let e = unpack4x8unorm(cards[b + u32(i1.y * 256 + i1.x)]);
+  return mix(mix(a, c, f.x), mix(d, e, f.x), f.y);
+}
+fn unpackUv(w: f32) -> vec2f { let q = u32(w); return vec2f(f32(q & 4095u), f32(q >> 12u)) / 4095.0; }
+fn triUv(ti: u32, b: vec2f) -> vec2f { return unpackUv(nrms[ti].w) * (1.0 - b.x - b.y) + unpackUv(nrms[ti + 1u].w) * b.x + unpackUv(nrms[ti + 2u].w) * b.y; }
+/** The any-hit test of a tree triangle: bark is opaque; a card is where its texel's coverage passes trees.js's test (0.5). */
+fn cardOpaque(tri: u32, b: vec2f) -> bool {
+  let code = u32(tris[tri * 3u].w);
+  if ((code & 1u) == 0u) { return true; }
+  return cardTex(triUv(tri * 3u, b), code >> 1u).a >= 0.5;
+}
+
+struct TriHit { t: f32, tri: u32, uv: vec2f, ok: bool }
+/** Closest (or any) hit in one triangle BVH from node \`root\`; \`alpha\`: the triangles are tree triangles (cut-out cards). */
+fn traceTris(root: u32, ob: vec3f, db: vec3f, tmax: f32, any: bool, alpha: bool, skip: u32) -> TriHit {
+  var h: TriHit; h.t = tmax; h.ok = false;
+  let inv = invDir(db);
+  if (boxT(ob, inv, nodes[root * 2u].xyz, nodes[root * 2u + 1u].xyz, h.t) >= 1e30) { return h; }
+  var stack: array<u32, 40>; var sp = 0; var ni = root;
   for (var guard = 0; guard < 4096; guard++) {
     let n0 = nodes[ni * 2u]; let n1 = nodes[ni * 2u + 1u];
     let cnt = u32(n1.w);
     if (cnt > 0u) {
       let first = u32(n0.w);
       for (var k = 0u; k < cnt; k++) {
+        if (first + k == skip) { continue; }
         let ti = (first + k) * 3u;
         let p0 = tris[ti].xyz; let e1 = tris[ti + 1u].xyz; let e2 = tris[ti + 2u].xyz;
-        // Moller and Trumbore 1997.
+        // Moller and Trumbore 1997, "Fast, Minimum Storage Ray/Triangle Intersection".
         let pv = cross(db, e2); let det = dot(e1, pv);
         if (abs(det) < 1e-14) { continue; }
         let idet = 1.0 / det; let tv = ob - p0;
@@ -162,7 +207,10 @@ fn traceBvh(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
         let qv = cross(tv, e1);
         let v = dot(db, qv) * idet; if (v < 0.0 || u + v > 1.0) { continue; }
         let t = dot(e2, qv) * idet;
-        if (t > 2e-4 && t < h.t) { h.t = t; h.kind = 1; h.tri = first + k; h.uv = vec2f(u, v); if (any) { return h; } }
+        if (t > tMinG && t < h.t) {
+          if (alpha && !cardOpaque(first + k, vec2f(u, v))) { continue; }
+          h.t = t; h.ok = true; h.tri = first + k; h.uv = vec2f(u, v); if (any) { return h; }
+        }
       }
       if (sp == 0) { break; } sp--; ni = stack[sp];
     } else {
@@ -171,7 +219,64 @@ fn traceBvh(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
       let tr = boxT(ob, inv, nodes[r * 2u].xyz, nodes[r * 2u + 1u].xyz, h.t);
       if (tl >= 1e30 && tr >= 1e30) { if (sp == 0) { break; } sp--; ni = stack[sp]; }
       else if (tl < 1e30 && tr < 1e30) {
-        if (sp < 47) { stack[sp] = select(l, r, tl <= tr); sp++; }
+        if (sp < 39) { stack[sp] = select(l, r, tl <= tr); sp++; }
+        ni = select(r, l, tl <= tr);
+      } else { ni = select(r, l, tl < 1e30); }
+    }
+  }
+  return h;
+}
+fn traceAircraft(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
+  var h: Hit; h.t = tmax; h.kind = 0;
+  if (U.cfg.w < 0.5) { return h; }
+  let ob = (U.cToBody * vec4f(o, 1.0)).xyz; let db = (U.cToBody * vec4f(d, 0.0)).xyz;
+  let r = traceTris(0u, ob, db, tmax, any, false, select(NONE, selfTri, selfInst == 0xfffffffdu));
+  if (r.ok) { h.t = r.t; h.kind = 1; h.tri = r.tri; h.uv = r.uv; }
+  return h;
+}
+fn traceBuildings(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
+  var h: Hit; h.t = tmax; h.kind = 0;
+  if (U.scene.w < 0.5 || U.roots.x < 0.0) { return h; }
+  let r = traceTris(u32(U.roots.x), o + U.scene.xyz, d, tmax, any, false, select(NONE, selfTri, selfInst == NONE));
+  if (r.ok) { h.t = r.t; h.kind = 4; h.tri = r.tri; h.uv = r.uv; }
+  return h;
+}
+/** Rotation of a tree instance about +y (trees.js treeOf: mat2x2f(c, s, -s, c) on xz). */
+fn turn(v: vec2f, c: f32, s: f32) -> vec2f { return vec2f(c * v.x - s * v.y, s * v.x + c * v.y); }
+fn formRootOf(f: u32) -> u32 { return u32(U.formRoot[f / 4u][f % 4u]); }
+/** The trees: the TLAS over instances, and at each instance its form's BLAS with the ray in the form's unit frame. */
+fn traceTrees(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
+  var h: Hit; h.t = tmax; h.kind = 0;
+  if (U.scene.w < 0.5 || U.roots.y < 0.0) { return h; }
+  let os = o + U.scene.xyz;
+  let inv = invDir(d);
+  let root = u32(U.roots.y);
+  if (boxT(os, inv, nodes[root * 2u].xyz, nodes[root * 2u + 1u].xyz, h.t) >= 1e30) { return h; }
+  var stack: array<u32, 40>; var sp = 0; var ni = root;
+  for (var guard = 0; guard < 4096; guard++) {
+    let n0 = nodes[ni * 2u]; let n1 = nodes[ni * 2u + 1u];
+    let cnt = u32(n1.w);
+    if (cnt > 0u) {
+      let first = u32(n0.w);
+      for (var k = first; k < first + cnt; k++) {
+        let I0 = inst[k * 3u]; let I1 = inst[k * 3u + 1u];
+        // Into the form's frame: p.xz = turn^-1(w.xz - a.xz) / S, p.y = (w.y - a.y) / H. Affine, and the direction is
+        // not renormalised, so t is the same in both frames.
+        let rel = os - I0.xyz;
+        let c = I1.y; let s = I1.z;
+        let ob = vec3f((c * rel.x + s * rel.z) / I1.x, rel.y / I0.w, (-s * rel.x + c * rel.z) / I1.x);
+        let db = vec3f((c * d.x + s * d.z) / I1.x, d.y / I0.w, (-s * d.x + c * d.z) / I1.x);
+        let r = traceTris(formRootOf(u32(I1.w)), ob, db, h.t, any, true, select(NONE, selfTri, selfInst == k));
+        if (r.ok) { h.t = r.t; h.kind = 5; h.tri = r.tri; h.uv = r.uv; h.inst = k; if (any) { return h; } }
+      }
+      if (sp == 0) { break; } sp--; ni = stack[sp];
+    } else {
+      let l = u32(n0.w); let r = l + 1u;
+      let tl = boxT(os, inv, nodes[l * 2u].xyz, nodes[l * 2u + 1u].xyz, h.t);
+      let tr = boxT(os, inv, nodes[r * 2u].xyz, nodes[r * 2u + 1u].xyz, h.t);
+      if (tl >= 1e30 && tr >= 1e30) { if (sp == 0) { break; } sp--; ni = stack[sp]; }
+      else if (tl < 1e30 && tr < 1e30) {
+        if (sp < 39) { stack[sp] = select(l, r, tl <= tr); sp++; }
         ni = select(r, l, tl <= tr);
       } else { ni = select(r, l, tl < 1e30); }
     }
@@ -187,14 +292,14 @@ fn hfBil(hT: texture_2d<f32>, g: vec2f, n: f32) -> f32 {
   let c = textureLoad(hT, i + vec2i(0, 1), 0).r; let d = textureLoad(hT, i + vec2i(1, 1), 0).r;
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
-/** Where the ray leaves the field's footprint (0 when it starts outside). */
-fn hfExit(P: vec4f, o: vec3f, d: vec3f) -> f32 {
+/** The ray's interval over the field's footprint, (enter, exit); enter > exit when it misses it or the field is not valid. */
+fn hfSpan(P: vec4f, Pb: vec4f, o: vec3f, d: vec3f) -> vec2f {
+  if (Pb.y < 0.5) { return vec2f(1.0, 0.0); }
   let g0 = (o.xz - P.xy) / P.z - 0.5; let gd = d.xz / P.z; let n = P.w - 1.0;
-  if (g0.x < 0.0 || g0.y < 0.0 || g0.x > n || g0.y > n) { return 0.0; }
   let inv = vec2f(1.0) / select(gd, vec2f(1e-20), abs(gd) < vec2f(1e-20));
   let a = (vec2f(0.0) - g0) * inv; let b = (vec2f(n) - g0) * inv;
-  let hi = max(a, b);
-  return min(hi.x, hi.y);
+  let lo = min(a, b); let hi = max(a, b);
+  return vec2f(max(max(lo.x, lo.y), 0.0), min(hi.x, hi.y));
 }
 /** Distance to the height field along the ray within (tMin, tMax), or -1. */
 fn traceHf(hT: texture_2d<f32>, mT: texture_2d<f32>, P: vec4f, Pb: vec4f, o: vec3f, d: vec3f, tMin: f32, tMax: f32) -> f32 {
@@ -246,24 +351,39 @@ fn traceHf(hT: texture_2d<f32>, mT: texture_2d<f32>, P: vec4f, Pb: vec4f, o: vec
   return -1.0;
 }
 
+/**
+ * The far field outside the near field's footprint only. When the scene's triangles are loaded the near field holds the
+ * terrain alone and its footprint is the box whose trees and buildings are triangles; the far field (everything, as
+ * height) stands for them beyond it. Without them the near field holds everything and the far field is only its sequel.
+ */
+fn traceFar(o: vec3f, d: vec3f, tmax: f32) -> f32 {
+  let sp = hfSpan(U.hf0, U.hf0b, o, d);
+  if (sp.x > sp.y) { return traceHf(h1T, m1T, U.hf1, U.hf1b, o, d, 0.0, tmax); }
+  var t = -1.0;
+  if (sp.x > 0.0) { t = traceHf(h1T, m1T, U.hf1, U.hf1b, o, d, 0.0, min(sp.x, tmax)); }
+  if (t < 0.0) { t = traceHf(h1T, m1T, U.hf1, U.hf1b, o, d, sp.y, tmax); }
+  return t;
+}
 fn occluded(o: vec3f, d: vec3f) -> bool {
-  if (traceBvh(o, d, 1e5, true).kind != 0) { return true; }
+  if (traceAircraft(o, d, 1e5, true).kind != 0) { return true; }
+  if (traceBuildings(o, d, 1e5, true).kind != 0) { return true; }
   if (traceHf(h0T, m0T, U.hf0, U.hf0b, o, d, 0.0, 1e5) >= 0.0) { return true; }
-  let t0 = select(0.0, hfExit(U.hf0, o, d), U.hf0b.y > 0.5);
-  return traceHf(h1T, m1T, U.hf1, U.hf1b, o, d, t0, 1e5) >= 0.0;
+  if (traceTrees(o, d, 1e5, true).kind != 0) { return true; }
+  return traceFar(o, d, 1e5) >= 0.0;
 }
 fn closest(o: vec3f, d: vec3f) -> Hit {
-  var h = traceBvh(o, d, 1e5, false);
+  var h = traceAircraft(o, d, 1e5, false);
+  let hb = traceBuildings(o, d, h.t, false); if (hb.kind != 0) { h = hb; }
+  let ht = traceTrees(o, d, h.t, false); if (ht.kind != 0) { h = ht; }
   let ta = traceHf(h0T, m0T, U.hf0, U.hf0b, o, d, 0.0, h.t);
   if (ta >= 0.0) { h.t = ta; h.kind = 2; return h; }
-  let t0 = select(0.0, hfExit(U.hf0, o, d), U.hf0b.y > 0.5);
-  let tb = traceHf(h1T, m1T, U.hf1, U.hf1b, o, d, t0, h.t);
+  let tb = traceFar(o, d, h.t);
   if (tb >= 0.0) { h.t = tb; h.kind = 3; }
   return h;
 }
 
 // ---- surfaces ----
-struct Surf { N: vec3f, albedo: vec3f, rough: f32, metal: f32, f0cut: f32, mat: i32, param: f32, coat: f32, emis: vec3f }
+struct Surf { N: vec3f, albedo: vec3f, rough: f32, metal: f32, f0cut: f32, mat: i32, param: f32, coat: f32, emis: vec3f, ng: vec3f }
 fn hfSurf(hT: texture_2d<f32>, aT: texture_2d<f32>, nT: texture_2d<f32>, P: vec4f, p: vec3f) -> Surf {
   var s: Surf;
   let g = (p.xz - P.xy) / P.z - 0.5; let n = P.w;
@@ -280,6 +400,7 @@ fn hfSurf(hT: texture_2d<f32>, aT: texture_2d<f32>, nT: texture_2d<f32>, P: vec4
   s.mat = i32(nm.a * 15.0 + 0.5); s.param = 0.6; s.coat = 0.0; s.emis = vec3f(0.0);
   if (s.mat == ${MAT.water}) { s.f0cut = 0.5; s.rough = 0.12; s.N = vec3f(0.0, 1.0, 0.0); }
   if (s.mat == ${MAT.emissive} || s.mat == ${MAT.clearcoat}) { s.mat = 0; }
+  s.ng = s.N;
   return s;
 }
 fn triSurf(h: Hit) -> Surf {
@@ -291,6 +412,68 @@ fn triSurf(h: Hit) -> Surf {
   let m0 = mats[mi]; let m1 = mats[mi + 1u];
   s.albedo = m0.rgb; s.metal = m0.a; s.rough = max(m1.x, 0.03); s.coat = m1.y; s.emis = m0.rgb * m1.z * F.dbg.w; s.f0cut = m1.w;
   s.mat = select(0, ${MAT.clearcoat}, s.coat > 0.0); s.param = 0.0;
+  s.ng = s.N;
+  return s;
+}
+/** A building hit: scenery.js's material (bldSurface) on the face normal, toward the ray's origin. */
+fn bldSurf(h: Hit, P: vec3f, V: vec3f) -> Surf {
+  var s: Surf;
+  let ti = h.tri * 3u;
+  let t0 = tris[ti]; let t1 = tris[ti + 1u]; let t2 = tris[ti + 2u];
+  var N = normalize(cross(t1.xyz, t2.xyz));
+  if (dot(N, V) < 0.0) { N = -N; }
+  let world = P + F.camPos.xyz;
+  let rgb = u32(t0.w); let c2 = u32(t2.w);
+  let col = vec4f(pow(vec3f(f32(rgb & 255u), f32((rgb >> 8u) & 255u), f32(rgb >> 16u)) / 255.0, vec3f(2.2)), f32(c2 >> 1u) / 65535.0);
+  let ground = select(t1.w, world.y - 6.0, t1.w < -1e5);
+  let a = bldSurface(world, N, col, vec4f(ground, 0.0, f32(c2 & 1u), 0.0));
+  s.N = N; s.ng = N; s.albedo = a.rgb; s.rough = max(a.a, 0.03);
+  s.metal = 0.0; s.f0cut = 0.0; s.mat = 0; s.param = 0.0; s.coat = 0.0; s.emis = vec3f(0.0);
+  return s;
+}
+/** A tree hit: trees.js MESH_WGSL's fragment shader, term for term, at the hit (the leaf spray's bump at full detail). */
+fn treeSurf(h: Hit, V: vec3f) -> Surf {
+  var s: Surf;
+  let I0 = inst[h.inst * 3u]; let I1 = inst[h.inst * 3u + 1u]; let I2 = inst[h.inst * 3u + 2u];
+  let ti = h.tri * 3u;
+  let t0 = tris[ti]; let t1 = tris[ti + 1u]; let t2 = tris[ti + 2u];
+  let b = h.uv; let w = 1.0 - b.x - b.y;
+  let form = u32(I1.w); let rnd = fract(I1.w) / 0.999;
+  let S = I1.x; let H = I0.w; let c = I1.y; let sn = I1.z;
+  let A = fa(form); let D = fd(form);
+  let p = t0.xyz + t1.xyz * b.x + t2.xyz * b.y;   // in the form's frame
+  let nb = nrms[ti].xyz * w + nrms[ti + 1u].xyz * b.x + nrms[ti + 2u].xyz * b.y;
+  let toW = vec3f(1.0 / S, 1.0 / H, 1.0 / S);     // normals: the inverse transpose of the instance's scale
+  var n = normalize(vec3f(turn(nb.xz * toW.x, c, sn), nb.y * toW.y).xzy);
+  let gb = cross(t1.xyz, t2.xyz);
+  s.ng = normalize(vec3f(turn(gb.xz * toW.x, c, sn), gb.y * toW.y).xzy);
+  let ch = max(1.0 - D.x, 0.2);
+  let rn = vec3f(turn(p.xz / A.w, c, sn), (p.y - D.x) / ch).xzy;
+  let rscale = 1.0 / vec3f(S * A.w, H * ch, S * A.w);
+  let tex = triUv(ti, b);
+  let code = u32(t0.w);
+  s.metal = 0.0; s.f0cut = 0.0; s.coat = 0.0; s.emis = vec3f(0.0);
+  if ((code & 1u) == 0u) {
+    // Bark.
+    let g = 0.8 + 0.4 * vnoise(vec2f(tex.x * 9.0, tex.y * 40.0));
+    s.albedo = fc(form).rgb * g * 1.6; s.rough = 0.9; s.N = n; s.mat = ${MAT.default}; s.param = 0.0;
+    return s;
+  }
+  let hc = t1.w;
+  let a = vec4f(I0.xyz + F.camPos.xyz - U.scene.xyz, H);   // the tree's base in W (its colour's stand noise)
+  let color = leafCol(treeCol(I2, a, rnd, form), hc, rn.y) * (0.9 + 0.2 * fract(hc * 3.7));
+  let tx = cardTex(tex, code >> 1u);
+  let bq = tex * 6.0 + hc * 37.0;
+  let bump = vec2f(vnoise(bq), vnoise(bq + 19.3)) - 0.5;
+  if (dot(n, V) < 0.0) { n = -n; }
+  let cn = normalize(rn * rscale + vec3f(0.0, 0.25, 0.0) * rscale.x);
+  let tb = normalize(cross(n, vec3f(0.31, 0.86, 0.4)));
+  n = normalize(n + (tb * bump.x + cross(n, tb) * bump.y) * 2.2);
+  s.N = normalize(mix(n, cn, 0.72));
+  let ao = crownAo(rn);
+  s.albedo = mix(vec3f(0.05, 0.043, 0.036), color * (0.36 + 0.66 * tx.r), sat(tx.g * 1.5)) * mix(0.65, 1.0, ao);
+  s.rough = 0.94; s.mat = ${MAT.foliage};
+  s.param = 0.75 * sqrt(crownBeam(rn, F.sunDir.xyz));
   return s;
 }
 fn f0Of(s: Surf) -> vec3f { return mix(vec3f(0.04 * (1.0 - s.f0cut)), s.albedo, s.metal); }
@@ -442,8 +625,12 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
     if (s.mat == ${MAT.emissive}) { s.emis = s.albedo * s.param * s.param * 4000.0 * F.dbg.w; }
     if (s.mat == ${MAT.water}) { s.f0cut = 0.5; s.rough = 0.12; s.metal = 0.0; }
     if (U.cfg2.x > 2.5) { s.albedo = vec3f(1.0); s.metal = 0.0; s.rough = 1.0; s.f0cut = 1.0; s.coat = 0.0; s.emis = vec3f(0.0); if (s.mat != ${MAT.foliage}) { s.mat = 0; } }
+    s.ng = s.N;
     var thr = vec3f(1.0); var Lo = vec3f(0.0);
     var eps = 1e-3 + 3e-4 * dist;
+    // A leaf seen first: its card's own plane is not known (the G-buffer holds the shading normal, mostly the crown's),
+    // so the ray starts on the point itself and ignores hits nearer than the depth buffer's error could put it.
+    if (s.mat == ${MAT.foliage}) { eps = 0.0; tMinG = 1e-3 + 1e-4 * dist; }
     let bounces = i32(U.cfg.y);
     for (var b = 0; b <= bounces; b++) {
       if (dot(s.N, V) < 0.0) { s.N = -s.N; }
@@ -457,8 +644,8 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
         let f = evalBsdf(s, V, ld);
         let skip = (U.cfg2.x > 1.5 && U.cfg2.x < 2.5 && b == 0);
         if (max(f.x, max(f.y, f.z)) > 0.0 && !skip) {
-          let side = select(-1.0, 1.0, dot(s.N, ld) > 0.0);
-          if (!occluded(P + s.N * (eps * side), ld)) { Lo += thr * f * E0 * sunTrans(transT, lin, hKm, sun.y); }
+          let side = select(-1.0, 1.0, dot(s.ng, ld) > 0.0);
+          if (!occluded(P + s.ng * (eps * side), ld)) { Lo += thr * f * E0 * sunTrans(transT, lin, hKm, sun.y); }
         }
       }
       if (b == bounces || (U.cfg2.x > 0.5 && U.cfg2.x < 1.5)) { break; }
@@ -480,11 +667,16 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
         if (rnd() > q) { break; }
         thr /= q;
       }
-      let o = P + s.N * (eps * select(-1.0, 1.0, nl > 0.0));
+      let o = P + s.ng * (eps * select(-1.0, 1.0, dot(s.ng, wi) > 0.0));
       let h = closest(o, wi);
       if (h.kind == 0) { Lo += thr * skyRadiance(wi, altKm); break; }
       P = o + wi * h.t; V = -wi;
-      if (h.kind == 1) { s = triSurf(h); eps = 1e-3; }
+      // From here on the path leaves from a surface it hit: skip that triangle, and push off by eps along the geometric
+      // normal where the surface is a solid (trees: not pushed; the skipped triangle is enough for a card).
+      tMinG = 2e-4; selfInst = 0xfffffffeu; selfTri = 0xfffffffeu;
+      if (h.kind == 1) { s = triSurf(h); eps = 1e-3; selfInst = 0xfffffffdu; selfTri = h.tri; }
+      else if (h.kind == 4) { s = bldSurf(h, P, V); eps = 0.01; selfInst = NONE; selfTri = h.tri; }
+      else if (h.kind == 5) { s = treeSurf(h, V); eps = 0.0; selfInst = h.inst; selfTri = h.tri; }
       else if (h.kind == 2) { s = hfSurf(h0T, a0T, n0T, U.hf0, P); eps = 0.05; }
       else { s = hfSurf(h1T, a1T, n1T, U.hf1, P); eps = 0.8; }
       if (U.cfg2.x > 2.5) { s.albedo = vec3f(0.18); s.metal = 0.0; s.coat = 0.0; }
@@ -506,8 +698,9 @@ export const WGSL = { bake: FULLSCREEN_VS + BAKE_FS, max: FULLSCREEN_VS + MAX_FS
  * A BVH over triangles by binned surface-area heuristic (Wald 2007, "On fast Construction of SAH-based Bounding Volume
  * Hierarchies", 16 bins). `P`: 9 floats a triangle. Returns { nodes: Float32Array (8 a node: min xyz, left child or
  * first triangle; max xyz, triangle count or 0), order: Uint32Array (triangles in leaf order), count }.
+ * `leafMax`: the most primitives a leaf may hold (6 for triangles; 2 for a TLAS, where a primitive is a whole BLAS).
  */
-export function buildBvh(P, n) {
+export function buildBvh(P, n, leafMax = 6) {
   const cen = new Float32Array(n * 3), lo = new Float32Array(n * 3), hi = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) {
     const a = P[i * 9 + k], b = P[i * 9 + 3 + k], c = P[i * 9 + 6 + k];
@@ -543,7 +736,7 @@ export function buildBvh(P, n) {
       }
     }
     // Leaf when splitting costs more than testing every triangle (traversal step = one triangle test), up to 6.
-    if (bAxis >= 0 && cnt <= 6 && best + area(mn, mx) >= cnt * area(mn, mx)) { leaf(); continue; }
+    if (bAxis >= 0 && cnt <= leafMax && best + area(mn, mx) >= cnt * area(mn, mx)) { leaf(); continue; }
     let mid;
     if (bAxis < 0) mid = (s + e) >> 1;
     else {
@@ -582,7 +775,173 @@ export function aircraftTriangles(model, fs) {
   return { P, N: Nn, M, n };
 }
 
-export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model, GB) {
+const fr = Math.fround, fract = (x) => x - Math.floor(x);
+/** Turn a BVH's local child and first-primitive indices into indices of the shared arrays. */
+function rebase(nodes, nodeBase, primBase) {
+  for (let i = 0; i < nodes.length; i += 8) nodes[i + 3] += nodes[i + 7] > 0 ? primBase : nodeBase;
+}
+/** Triangles a node array, each as p0, e1, e2 with the three free w slots; for the GPU arrays. */
+function triArrays(P, order, n, w) {
+  const T = new Float32Array(n * 12);
+  for (let i = 0; i < n; i++) {
+    const s = order[i] * 9, d = i * 12;
+    for (let a = 0; a < 3; a++) { T[d + a] = P[s + a]; T[d + 4 + a] = P[s + 3 + a] - P[s + a]; T[d + 8 + a] = P[s + 6 + a] - P[s + a]; }
+    T[d + 3] = w[order[i] * 3]; T[d + 7] = w[order[i] * 3 + 1]; T[d + 11] = w[order[i] * 3 + 2];
+  }
+  return T;
+}
+
+/**
+ * The world near the aircraft as triangles for the path tracer: a two-level structure over the trees (a BLAS per tree
+ * form over its finest mesh, in the form's own unit frame; a TLAS over the tree instances, leaves of at most two) and
+ * one BVH over every building's triangles in W (rectangles expanded as scenery.js vsRect does, the polygon mesh as it
+ * is). All are binned-SAH BVHs (buildBvh); a two-level structure in the sense of Wald, Benthin, Slusallek 2003,
+ * "Distributed Interactive Ray Tracing of Dynamic Scenes" (instances transform the ray, not the geometry).
+ *
+ * `td` = scenery.traceData(); `forms` = trees.js treeForms(); `rect` = scenery.js rectMesh(); `box` = { O: [x, 0, z]
+ * (the frame the arrays are in: W minus O), x0, z0, x1, z1 } in W; `base` = { nodes, tris }: where in the shared
+ * arrays these start (the aircraft's part comes first). Trees whose base and buildings whose centre lie in the box
+ * (plus a margin: crowns and walls that cross its edge) are taken.
+ * Per triangle (12 floats): p0, e1, e2 and in the w slots: trees: kind + 2 x card layer, the card's random number, 0;
+ * buildings: roof sRGB as r + 256 g + 65536 b, ground y (or -1e6: "6 m below the point", scenery.js vsPoly), is-roof + 2 x
+ * random x 65535. Per triangle 3 normals (w: card u, v as round(u 4095) + 4096 round(v 4095), u already mirrored).
+ * Per tree instance (12 floats): base - O, height; xz scale, cos, sin of its turn, form + 0.999 x random; photo colour
+ * sRGB r, g, b and albedo scale (0..1).
+ */
+export function buildScene(td, forms, rect, box, base = { nodes: 0, tris: 0 }) {
+  const t0 = performance.now();
+  const nodeParts = [], triParts = [], nrmParts = [];
+  let nodeAt = base.nodes, triAt = base.tris;
+  const [ox, , oz] = box.O;
+  const add = (B, T, N) => { const root = nodeAt; rebase(B.nodes, nodeAt, triAt); nodeParts.push(B.nodes); triParts.push(T); nrmParts.push(N); nodeAt += B.count; triAt += T.length / 12; return root; };
+  const out = { roots: { bld: -1, tlas: -1, forms: [] }, counts: { trees: 0, formTris: 0, buildings: 0, buildingTris: 0, tlasNodes: 0 } };
+
+  // ---- tree forms: one BLAS each, in the form's unit frame (x, z across, y up, height 1) ----
+  const formBox = [];
+  if (td?.trees) for (const f of forms) {
+    const v = f.mesh.vertices, I = f.mesh.indices, n = I.length / 3;
+    const P = new Float32Array(n * 9), w = new Float32Array(n * 3), Nv = new Float32Array(n * 9), UV = new Float32Array(n * 3);
+    for (let t = 0; t < n; t++) {
+      const k0 = I[t * 3] * 10, h = v[k0 + 9], card = v[k0 + 8] > 0.5;
+      // The card's layer and mirroring, as trees.js MESH_WGSL vs computes them from the card's random number (f32).
+      const layer = f.evergreen ? f.rows.D[2] : Math.floor(fract(fr(h * fr(5.3))) * 3.999);
+      const flip = fract(fr(h * fr(7.3))) > 0.5;
+      w[t * 3] = (card ? 1 : 0) + 2 * layer; w[t * 3 + 1] = h; w[t * 3 + 2] = 0;
+      for (let c = 0; c < 3; c++) {
+        const k = I[t * 3 + c] * 10;
+        for (let a = 0; a < 3; a++) { P[t * 9 + c * 3 + a] = v[k + a]; Nv[t * 9 + c * 3 + a] = v[k + 3 + a]; }
+        const u = flip ? 1 - v[k + 6] : v[k + 6];
+        UV[t * 3 + c] = Math.round(Math.min(1, Math.max(0, u)) * 4095) + 4096 * Math.round(Math.min(1, Math.max(0, v[k + 7])) * 4095);
+      }
+    }
+    const B = buildBvh(P, n), T = triArrays(P, B.order, n, w), N = new Float32Array(n * 12);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { const s = B.order[i]; N.set([Nv[s * 9 + c * 3], Nv[s * 9 + c * 3 + 1], Nv[s * 9 + c * 3 + 2], UV[s * 3 + c]], i * 12 + c * 4); }
+    formBox.push([B.nodes[0], B.nodes[1], B.nodes[2], B.nodes[4], B.nodes[5], B.nodes[6]]);
+    out.roots.forms.push(add(B, T, N));
+    out.counts.formTris += n;
+  }
+
+  // ---- buildings: one BVH over their triangles, in W - O ----
+  const BP = [], BW = [];
+  const inBox = (x, z, m) => x >= box.x0 - m && x <= box.x1 + m && z >= box.z0 - m && z <= box.z1 + m;
+  const tri = (p, q, r, w0, w1, w2) => {
+    const e1 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], e2 = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+    const cx = e1[1] * e2[2] - e1[2] * e2[1], cy = e1[2] * e2[0] - e1[0] * e2[2], cz = e1[0] * e2[1] - e1[1] * e2[0];
+    if (Math.hypot(cx, cy, cz) < 1e-4) return;   // degenerate (a flat roof's gable ends)
+    BP.push(p[0] - ox, p[1], p[2] - oz, q[0] - ox, q[1], q[2] - oz, r[0] - ox, r[1], r[2] - oz); BW.push(w0, w1, w2);
+  };
+  const R = td?.buildings?.rects;
+  if (R?.instances) {
+    const RI = R.instances, RC = R.colours, rp = rect.positions, ri = rect.indices;
+    for (let s = 0; s < R.count; s++) {
+      const o = s * 12;
+      if (!inBox(RI[o], RI[o + 2], 30)) continue;
+      const [x, gy, z, hl, hw, eave, ridge, yaw, kind, rnd, , skirt] = RI.subarray(o, o + 12);
+      // scenery.js vsRect, line for line.
+      const u = [Math.cos(yaw), 0, -Math.sin(yaw)], vv = [-Math.sin(yaw), 0, -Math.cos(yaw)];
+      const at = (k) => {
+        const px = rp[k * 4], py = rp[k * 4 + 1], tier = rp[k * 4 + 2];
+        let along = px * hl, across = py * hw, y = gy - skirt;
+        if (tier > 0.5) y = gy + eave;
+        if (tier > 1.5) {
+          y = gy + ridge;
+          if (kind > 2.5) across = hw; else if (kind > 1.5) along = px * Math.max(hl - hw, 0); else if (kind < 0.5) { y = gy + eave; across = py * hw; }
+        }
+        return [x + u[0] * along + vv[0] * across, y, z + u[2] * along + vv[2] * across];
+      };
+      const rgb = RC[s * 4] + 256 * RC[s * 4 + 1] + 65536 * RC[s * 4 + 2], q = Math.round(rnd * 65535);
+      for (let t = 0; t < ri.length; t += 3) tri(at(ri[t]), at(ri[t + 1]), at(ri[t + 2]), rgb, gy, (rp[ri[t] * 4 + 3] > 0.5 ? 1 : 0) + 2 * q);
+      out.counts.buildings++;
+    }
+  }
+  const Pm = td?.buildings?.polygons;
+  if (Pm?.positions) {
+    const pp = Pm.positions, pc = Pm.colours, pf = Pm.flags, pi = Pm.indices;
+    for (const c of Pm.chunks) {
+      const b = c.bounds;
+      if (b[3] < box.x0 - 30 || b[0] > box.x1 + 30 || b[5] < box.z0 - 30 || b[2] > box.z1 + 30) continue;
+      for (let t = c.firstIndex; t < c.firstIndex + c.indexCount; t += 3) {
+        const [a, bb, cc] = [pi[t], pi[t + 1], pi[t + 2]];
+        if (!inBox((pp[a * 3] + pp[bb * 3] + pp[cc * 3]) / 3, (pp[a * 3 + 2] + pp[bb * 3 + 2] + pp[cc * 3 + 2]) / 3, 30)) continue;
+        const r = pc[a * 4] / 255, g = pc[a * 4 + 1] / 255;   // scenery.js vsPoly: the random number from the colour
+        tri([pp[a * 3], pp[a * 3 + 1], pp[a * 3 + 2]], [pp[bb * 3], pp[bb * 3 + 1], pp[bb * 3 + 2]], [pp[cc * 3], pp[cc * 3 + 1], pp[cc * 3 + 2]],
+          pc[a * 4] + 256 * pc[a * 4 + 1] + 65536 * pc[a * 4 + 2], -1e6, (pf[a] ? 1 : 0) + 2 * Math.round(fract(r * 7 + g * 3) * 65535));
+      }
+    }
+  }
+  if (BW.length) {
+    const n = BW.length / 3, P = Float32Array.from(BP), w = Float32Array.from(BW);
+    const B = buildBvh(P, n), T = triArrays(P, B.order, n, w), N = new Float32Array(n * 12);
+    for (let i = 0; i < n; i++) {   // the face normal (scenery.js shades buildings flat)
+      const d = i * 12, e1 = T.subarray(d + 4, d + 7), e2 = T.subarray(d + 8, d + 11);
+      const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0], l = Math.hypot(nx, ny, nz);
+      for (let c = 0; c < 3; c++) N.set([nx / l, ny / l, nz / l, 0], d + c * 4);
+    }
+    out.roots.bld = add(B, T, N);
+    out.counts.buildingTris = n;
+  }
+
+  // ---- the trees' TLAS: each instance's box is its form's BLAS box through its transform ----
+  const TI = td?.trees;
+  let inst = new Float32Array(12);
+  if (TI?.count && formBox.length) {
+    const I = TI.inst, C = TI.tcol, sel = [];
+    for (let k = 0; k < TI.count; k++) if (inBox(I[k * 8], I[k * 8 + 2], 12)) sel.push(k);
+    const n = sel.length, P = new Float32Array(n * 9), X = new Float32Array(n * 12);
+    sel.forEach((k, j) => {
+      const ax = I[k * 8], ay = I[k * 8 + 1], az = I[k * 8 + 2], H = I[k * 8 + 3], Rr = I[k * 8 + 4], rnd = I[k * 8 + 6], f = I[k * 8 + 7];
+      // trees.js treeOf: as tall as measured, as wide as measured within 0.7 to 1.45 of the form.
+      const S = H * Math.min(1.45, Math.max(0.7, Rr / (forms[f].rows.A[3] * H))), ang = rnd * 2 * Math.PI, c = Math.cos(ang), s = Math.sin(ang);
+      const fb = formBox[f], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let q = 0; q < 8; q++) {
+        const x = fb[q & 1 ? 3 : 0], y = fb[q & 2 ? 4 : 1], z = fb[q & 4 ? 5 : 2];
+        const W = [ax - ox + S * (c * x - s * z), ay + H * y, az - oz + S * (s * x + c * z)];
+        for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], W[a]); hi[a] = Math.max(hi[a], W[a]); }
+      }
+      P.set([...lo, ...hi, ...hi], j * 9);
+      X.set([ax - ox, ay, az - oz, H, S, c, s, f + 0.999 * rnd, C[k * 4] / 255, C[k * 4 + 1] / 255, C[k * 4 + 2] / 255, C[k * 4 + 3] / 255], j * 12);
+    });
+    if (n) {
+      const B = buildBvh(P, n, 2);
+      inst = new Float32Array(n * 12);
+      for (let i = 0; i < n; i++) inst.set(X.subarray(B.order[i] * 12, B.order[i] * 12 + 12), i * 12);
+      const root = nodeAt; rebase(B.nodes, nodeAt, 0); nodeParts.push(B.nodes); nodeAt += B.count;
+      out.roots.tlas = root; out.counts.trees = n; out.counts.tlasNodes = B.count;
+    }
+  }
+  const cat = (parts) => { const L = parts.reduce((s, p) => s + p.length, 0), A = new Float32Array(Math.max(L, 8)); let o = 0; for (const p of parts) { A.set(p, o); o += p.length; } return A; };
+  out.nodes = cat(nodeParts); out.tris = cat(triParts); out.nrms = cat(nrmParts); out.inst = inst;
+  out.nodeCount = nodeAt - base.nodes; out.triCount = triAt - base.tris;
+  out.bytes = out.nodes.byteLength + out.tris.byteLength + out.nrms.byteLength + inst.byteLength;
+  out.ms = performance.now() - t0;
+  return out;
+}
+
+/**
+ * `scene`: scenery.js traceData() (trees as drawn, buildings), or null: then trees and buildings stay in both height
+ * fields, as before triangles were traced.
+ */
+export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model, GB, scene = null) {
   const { device } = gpu;
   const U = GPUBufferUsage, VIS = GPUShaderStage.FRAGMENT;
   const texE = (binding, sampleType = "float", viewDimension = "2d") => ({ binding, visibility: VIS, texture: { sampleType, viewDimension } });
@@ -593,7 +952,7 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
     texE(10, "unfilterable-float"), texE(11, "float", "3d")] });
   const stor = (binding) => ({ binding, visibility: VIS, buffer: { type: "read-only-storage" } });
   const bgl1 = device.createBindGroupLayout({ entries: [stor(0), stor(1), stor(2), stor(3),
-    texE(4, "unfilterable-float"), texE(5, "unfilterable-float"), texE(6), texE(7), texE(8, "unfilterable-float"), texE(9, "unfilterable-float"), texE(10), texE(11)] });
+    texE(4, "unfilterable-float"), texE(5, "unfilterable-float"), texE(6), texE(7), texE(8, "unfilterable-float"), texE(9, "unfilterable-float"), texE(10), texE(11), stor(12), stor(13)] });
   const fsPipe = async (label, code, targets, layout, entry = "fs") => {
     const module = await shader(gpu, label, FULLSCREEN_VS + code);
     return device.createRenderPipeline({ label, layout: device.createPipelineLayout({ bindGroupLayouts: layout }),
@@ -624,12 +983,15 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
   for (const f of fields) f.maxGroups = f.mips.map((_, m) => device.createBindGroup({ layout: bglMax, entries: [{ binding: 0, resource: m === 0 ? f.hView : f.mips[m - 1] }] }));
 
   /**
-   * Draw one field: `world(pass, alt, planes)` draws terrain and scenery into a G-buffer pass with frame buffer `alt`
-   * (renderer.js). `FU` is the frame uniform's contents this frame; `eye` the camera; `centre` what the field is about.
+   * Draw one field: `world(pass, alt, planes, terrainOnly)` draws terrain and scenery (or the terrain alone) into a
+   * G-buffer pass with frame buffer `alt` (renderer.js). `FU` is the frame uniform's contents this frame; `eye` the
+   * camera; `centre` what the field is about. The near field's box is the box whose trees and buildings are traced as
+   * triangles: they are built here when it moves, and left out of its capture.
    */
   function capture(enc, f, FU, eye, centre, groundAt, world) {
     const r = f.cell * HF_N / 2;
     const cx = Math.round(centre[0] / f.snap) * f.snap, cz = Math.round(centre[2] / f.snap) * f.snap;
+    if (f.k === 0) placeScene(cx, cz, r);
     // Height bounds from the ground under the box (nothing about the relief is assumed), with room for trees and roofs.
     let gLo = Infinity, gHi = -Infinity;
     for (let j = 0; j <= 24; j++) for (let i = 0; i <= 24; i++) { const g = groundAt(cx - r + 2 * r * i / 24, cz - r + 2 * r * j / 24); if (g < gLo) gLo = g; if (g > gHi) gHi = g; }
@@ -646,7 +1008,7 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
     const pass = enc.beginRenderPass({
       colorAttachments: scratchViews.color.map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] })),
       depthStencilAttachment: { view: scratchViews.depth, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 } });
-    world(pass, f.k, [[1, 0, 0, -(cx - r)], [-1, 0, 0, cx + r], [0, 0, 1, -(cz - r)], [0, 0, -1, cz + r]]);
+    world(pass, f.k, [[1, 0, 0, -(cx - r)], [-1, 0, 0, cx + r], [0, 0, 1, -(cz - r)], [0, 0, -1, cz + r]], f.k === 0 && !!sc);
     pass.end();
     const run = (pipe, group, views) => {
       const p = enc.beginRenderPass({ colorAttachments: views.map((view) => ({ view, loadOp: "clear", storeOp: "store" })) });
@@ -666,13 +1028,45 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
   });
   const buf = (data, usage) => { const b = device.createBuffer({ size: Math.max(32, data.byteLength), usage: usage | U.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const matBuf = buf(materials, U.STORAGE);
-  let bvh = { nodes: buf(new Float32Array(16), U.STORAGE), tris: buf(new Float32Array(12), U.STORAGE), nrms: buf(new Float32Array(12), U.STORAGE), key: "", at: -1e9, n: 0 };
-  let group1 = null;
-  const bind1 = () => {
-    group1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: bvh.nodes } }, { binding: 1, resource: { buffer: bvh.tris } }, { binding: 2, resource: { buffer: bvh.nrms } }, { binding: 3, resource: { buffer: matBuf } },
-      ...fields.flatMap((f, k) => [{ binding: 4 + k * 4, resource: f.hView }, { binding: 5 + k * 4, resource: f.mxView }, { binding: 6 + k * 4, resource: f.aView }, { binding: 7 + k * 4, resource: f.nmView }])] });
-  };
-  bind1();
+  // The shared triangle arrays: the aircraft's part first, sized for every opaque triangle (the propeller included), then
+  // the scene's. A new pose rewrites the aircraft's part in place; a new box rebuilds the whole arrays.
+  const AC_TRIS = aircraftTriangles(model, { rpm: 0 }).n, AC_NODES = Math.max(2, 2 * AC_TRIS);
+  let bvh = { nodes: new Float32Array(16), tris: new Float32Array(12), nrms: new Float32Array(12), key: "", at: -1e9, n: 0 };
+  let sc = null, scKey = "", scError = null;
+  const forms = scene?.trees ? treeForms() : [];
+  // The cards' finest level, all layers, one u32 (rgba8) a texel.
+  const cardsBuf = (() => {
+    const L = scene?.trees?.cards?.levels?.[0];
+    if (!L) return buf(new Uint32Array(8), U.STORAGE);
+    const d = new Uint8Array(L.reduce((s, x) => s + x.length, 0)); let o = 0;
+    for (const x of L) { d.set(x, o); o += x.length; }
+    return buf(d, U.STORAGE);
+  })();
+  let G = null, group1 = null;
+  const writeAircraft = () => { device.queue.writeBuffer(G.nodes, 0, bvh.nodes); device.queue.writeBuffer(G.tris, 0, bvh.tris); device.queue.writeBuffer(G.nrms, 0, bvh.nrms); };
+  function upload() {
+    if (G) for (const b of [G.nodes, G.tris, G.nrms, G.inst]) b.destroy();
+    const mk = (bytes) => device.createBuffer({ size: Math.max(32, bytes), usage: U.STORAGE | U.COPY_DST });
+    G = { nodes: mk((AC_NODES + (sc?.nodeCount ?? 0)) * 32), tris: mk((AC_TRIS + (sc?.triCount ?? 0)) * 48), nrms: mk((AC_TRIS + (sc?.triCount ?? 0)) * 48), inst: sc ? buf(sc.inst, U.STORAGE) : mk(48) };
+    writeAircraft();
+    if (sc) { device.queue.writeBuffer(G.nodes, AC_NODES * 32, sc.nodes, 0, sc.nodeCount * 8); device.queue.writeBuffer(G.tris, AC_TRIS * 48, sc.tris, 0, sc.triCount * 12); device.queue.writeBuffer(G.nrms, AC_TRIS * 48, sc.nrms, 0, sc.triCount * 12); }
+    group1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: G.nodes } }, { binding: 1, resource: { buffer: G.tris } }, { binding: 2, resource: { buffer: G.nrms } }, { binding: 3, resource: { buffer: matBuf } },
+      ...fields.flatMap((f, k) => [{ binding: 4 + k * 4, resource: f.hView }, { binding: 5 + k * 4, resource: f.mxView }, { binding: 6 + k * 4, resource: f.aView }, { binding: 7 + k * 4, resource: f.nmView }]),
+      { binding: 12, resource: { buffer: G.inst } }, { binding: 13, resource: { buffer: cardsBuf } }] });
+  }
+  upload();
+  /** The scene's triangles for the near field's box (centre cx, cz; half side r), when the box moved. A failure leaves the trees and buildings in the height fields. */
+  function placeScene(cx, cz, r) {
+    if (!scene || scError) return;
+    const key = cx + "," + cz + "," + r;
+    if (key === scKey) return;
+    scKey = key;
+    try {
+      sc = buildScene(scene, forms, rectMesh(), { O: [cx, 0, cz], x0: cx - r, z0: cz - r, x1: cx + r, z1: cz + r }, { nodes: AC_NODES, tris: AC_TRIS });
+      if (sc.nodeCount + AC_NODES >= 1 << 24 || sc.triCount + AC_TRIS >= 1 << 24) throw new Error("the scene's indices pass 2^24 (f32 storage)");
+    } catch (e) { sc = null; scError = String(e); console.warn("reference mode: trees and buildings stay in the height fields:", e); }
+    upload();
+  }
   const poseKey = (fs) => model.parts.filter((p) => p.hinge).map((p) => (fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0).toFixed(3)).join() + ((fs.rpm ?? 0) > 400);
   function poseAircraft(fs) {
     const key = poseKey(fs), now = performance.now();
@@ -686,14 +1080,13 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
       for (let k = 0; k < 3; k++) { tris[d + 4 + k] = T.P[s + 3 + k] - T.P[s + k]; tris[d + 8 + k] = T.P[s + 6 + k] - T.P[s + k]; }
       for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) nrms[d + c * 4 + k] = T.N[s + c * 3 + k];
     }
-    for (const b of [bvh.nodes, bvh.tris, bvh.nrms]) b.destroy();
-    bvh = { nodes: buf(B.nodes, U.STORAGE), tris: buf(tris, U.STORAGE), nrms: buf(nrms, U.STORAGE), key, at: now, n: T.n, nodeCount: B.count, buildMs: performance.now() - t0 };
-    bind1();
+    bvh = { nodes: B.nodes, tris, nrms, key, at: now, n: T.n, nodeCount: B.count, buildMs: performance.now() - t0 };
+    writeAircraft();
     return true;
   }
 
   // ---- per-output state ----
-  const PU = new Float32Array(56), ptBuf = device.createBuffer({ size: PU.byteLength, usage: U.UNIFORM | U.COPY_DST });
+  const PU = new Float32Array(80), ptBuf = device.createBuffer({ size: PU.byteLength, usage: U.UNIFORM | U.COPY_DST });
   let T = null, n = 0, flip = 0, resetKey = "", fieldKey = "";
   function setTargets(g, hdrView) {
     T?.acc.forEach((t) => t.destroy());
@@ -708,7 +1101,8 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
 
   return {
     setTargets, fields,
-    stats: () => ({ samples: n, triangles: bvh.n, nodes: bvh.nodeCount ?? 0, bvhMs: bvh.buildMs ?? 0, fields: fields.map((f) => ({ cell: f.cell, origin: f.origin, valid: f.valid })) }),
+    stats: () => ({ samples: n, triangles: bvh.n, nodes: bvh.nodeCount ?? 0, bvhMs: bvh.buildMs ?? 0, fields: fields.map((f) => ({ cell: f.cell, origin: f.origin, valid: f.valid })),
+      scene: sc ? { box: scKey, ...sc.counts, nodes: sc.nodeCount, tris: sc.triCount, MB: +(sc.bytes / 1048576).toFixed(1), buildMs: +sc.ms.toFixed(0), roots: sc.roots } : { error: scError, data: !!scene } }),
     reset() { n = 0; },
     /** Recapture the height fields at the next frame (the world changed: imagery arrived, a module streamed something in). */
     invalidate() { fieldKey = ""; },
@@ -739,6 +1133,11 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
           PU.set([f.yRef - eye[1], f.valid ? 1 : 0, 0, 0], 36 + k * 8);
         });
         PU.set([n, S.ptBounces ?? 4, (n * 7919 + 13) % 1000003, fs && bvh.n ? 1 : 0], 48); PU.set([S.ptView ?? 0, 0, 0, 0], 52);
+        // The scene's arrays are in W minus O (O = the box's centre at y 0): the camera there, in double precision first.
+        const O = sc ? scKey.split(",").map(Number) : [0, 0];
+        PU.set([eye[0] - O[0], eye[1], eye[2] - O[1], sc ? 1 : 0], 56);
+        PU.set([sc?.roots.bld ?? -1, sc?.roots.tlas ?? -1, 0, 0], 60);
+        PU.fill(0, 64, 80); if (sc) PU.set(sc.roots.forms.slice(0, 16), 64);
         device.queue.writeBuffer(ptBuf, 0, PU);
         const pass = enc.beginRenderPass({ colorAttachments: [{ view: T.views[1 - flip], loadOp: "clear", storeOp: "store" }] });
         pass.setPipeline(pTrace); pass.setBindGroup(0, T.g0[flip]); pass.setBindGroup(1, group1); pass.draw(3); pass.end();
