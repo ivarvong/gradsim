@@ -1,0 +1,189 @@
+{
+ "schema": "gradsim.metric-plan/1",
+ "about": "Metrics the scoreboard is waiting for. A track that measures one writes metrics/<dimension>/<id>.json (gradsim.metric/1, docs/validation.md) and the page shows it in place of the placeholder. Nothing here is a measurement.",
+ "planned": [
+  {
+   "id": "flight-dynamics.c172-pid-match",
+   "dimension": "flight-dynamics",
+   "title": "C172 time histories against flight-test records (proof-of-match style, FAA AC 120-40B fidelity)",
+   "unit": "%",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "flight-test time histories of a 172 (to be obtained); FAA AC 120-40B test tolerances"
+    }
+   }
+  },
+  {
+   "id": "flight-dynamics.sr71-mode-match",
+   "dimension": "flight-dynamics",
+   "title": "SR-71 modes against NASA/TP-2002-210718 at every published condition",
+   "unit": "%",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "NASA/TP-2002-210718",
+     "url": "https://ntrs.nasa.gov/citations/20020057965"
+    }
+   }
+  },
+  {
+   "id": "systems.engine-chart-rms",
+   "dimension": "systems",
+   "title": "Engine power against the handbook's cruise table, rms over all points",
+   "unit": "%",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "C172P POH fig. 5-8 (NTSB docket item 40478291)"
+    }
+   }
+  },
+  {
+   "id": "weather.metar-replay",
+   "dimension": "weather",
+   "title": "Surface wind and altimeter against recorded METARs for a replayed day",
+   "unit": "kt",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "NOAA Aviation Weather Center METAR archive"
+    }
+   }
+  },
+  {
+   "id": "rendering.image-error-path-traced",
+   "dimension": "rendering",
+   "title": "Image error against a path-traced reference of the same scene (FLIP or relative L1 in linear radiance)",
+   "unit": "",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "a path-traced reference rendered from the same baked world and light"
+    }
+   }
+  },
+  {
+   "id": "rendering.frame-time-p99",
+   "dimension": "rendering",
+   "title": "Frame time, 99th percentile, on the reference devices at each quality tier",
+   "unit": "ms",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "budgets.json targets"
+    }
+   }
+  },
+  {
+   "id": "world.dem-vs-survey-marks",
+   "dimension": "world",
+   "title": "Terrain height against NGS survey marks in the baked tiles, rms",
+   "unit": "m",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "NOAA NGS datasheets (survey control marks)"
+    }
+   }
+  },
+  {
+   "id": "sound.flyover-noise-ac36-1h",
+   "dimension": "sound",
+   "title": "Flyover noise level of the C172 against FAA AC 36-1H",
+   "unit": "dBA",
+   "better": "target",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "FAA AC 36-1H, Noise Levels for U.S. Certificated and Foreign Aircraft"
+    }
+   }
+  },
+  {
+   "id": "sky.eclipse-contact-time-error",
+   "dimension": "sky",
+   "title": "Eclipse contact times (C1 to C4) against published circumstances, worst error",
+   "unit": "s",
+   "better": "lower",
+   "kind": "DERIVED",
+   "reference": {
+    "source": {
+     "text": "NASA eclipse circumstances (Espenak), 2024 April 8, Cleveland"
+    }
+   }
+  },
+  {
+   "id": "interface.input-latency-p95",
+   "dimension": "interface",
+   "title": "Input to photon latency, 95th percentile",
+   "unit": "ms",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "a high-speed camera measurement (to be made)"
+    }
+   }
+  },
+  {
+   "id": "operations.cifp-procedures",
+   "dimension": "operations",
+   "title": "Instrument procedures flown against FAA CIFP legs, worst cross-track error",
+   "unit": "m",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "FAA Coded Instrument Flight Procedures (CIFP)"
+    }
+   }
+  },
+  {
+   "id": "platform.replay-bit-equality",
+   "dimension": "platform",
+   "title": "Flights replayed bit for bit across WebAssembly and native (share of sealed fingerprints equal)",
+   "unit": "%",
+   "better": "higher",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "check.sh sealed fingerprints"
+    }
+   }
+  },
+  {
+   "id": "platform.load-time-p75",
+   "dimension": "platform",
+   "title": "Time to first flyable frame, 75th percentile, from the page's own telemetry",
+   "unit": "s",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "telemetry load events (worker/index.js)"
+    }
+   }
+  },
+  {
+   "id": "aircraft.c172-geometry",
+   "dimension": "aircraft",
+   "title": "C172 airframe geometry against TCDS 3A12 and the handbook's three-view, worst dimension error",
+   "unit": "%",
+   "better": "lower",
+   "kind": "MEASURED",
+   "reference": {
+    "source": {
+     "text": "FAA TCDS 3A12 Rev. 89; C172P POH fig. 1-1"
+    }
+   }
+  }
+ ]
+}
