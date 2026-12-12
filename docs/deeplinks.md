@@ -19,6 +19,8 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 | `vehicle` | `c172` (default), `sr71`. Flight only. |
 | `start` | `runway` (default), `final`. Flight only. |
 | `scenario` | `calm` (default), `xwind`, `gusty`, `hot`, `efato`. The Cessna's weather and failures. Flight, C172 only. |
+| `wx` | The Cessna's weather: `live` (the latest report at the flight's field), a station (`KHPN`), a station at an hour (`KHPN@2024-07-24T00:00Z`), or a preset: `cavu`, `summer-thermals`, `marine-layer`, `cold-front-gusty`, `inversion-haze`, `microburst`. Flight, C172 only. See "Real weather" below. |
+| `wxs` | The weather itself, a fetched record in about 200 characters (`web/wx/blob.js`): the link flies the same air with no fetch. With `wx`, it must be that station's and hour's. |
 | `wet` | Runway wetness, 0 to 1. Flight only. |
 | `view` | `cockpit`, `chase`, `tower`, `eye`. Flight only. Absent: the layout's own default. |
 | `hide`, `show` | Scene layers switched against the mode's defaults, by id, comma-separated (`hide=clouds,objects`). Ids: `LAYERS` in `web/scene.js`. Flight and observe. A layer the place does not have is named in a message and the rest of the link opens. |
@@ -104,6 +106,31 @@ When it fits, the link also carries the action log since the spawn, after the st
 So a link replays a short or a quiet flight, and a long hand-flown one is an instant without its history. The SR-71 has more room (its state is 420 characters shorter).
 
 Not in a state link: the graphics tier, and the autopilot's own timing (it is asked again on the first frame).
+
+## Real weather
+
+```
+?mode=flight&wx=KHPN@2024-07-24T00:00Z
+?mode=flight&wx=KHPN@2024-07-24T00:00Z&wxs=AQ...      the same flight, its weather in the link
+?mode=flight&wx=summer-thermals&scenario=efato
+?mode=flight&wx=live
+```
+
+`wx` names the weather; `wxs` is the weather. A station or `live` is resolved by the Worker's `GET /wx?station=KHPN&time=2024-07-24T00:00Z` (or `time=live`), which answers the record (`blob`, which the page writes into the URL as `wxs`), the scenario lines, the cloud state, the haze, the windsock wind and the briefing, with the raw METAR and TAF and every source's URL and licence. A preset is synthetic (`web/wx/presets.js`): a textbook sounding at the flight's field, not an observation, and needs no fetch.
+
+Without `t`, the light is the weather's own hour (a preset's hour for a preset); with `t`, `t` is the light and `wx` the air. `live` keeps the page's clock.
+
+The record becomes the core's scenario through one mapping (`web/wx/map.js`, whose header is the table of what drives what): `wx station`, `wx level` lines from the profile, `wx gust`, `wx turbulence`, `wx thermals`, `wx land`, `wx sky`, `wx microburst`, `wx time`, with fixed decimals, so the same record is the same scenario text byte for byte, and a saved state's scenario hash checks it. A scenario preset beside `wx` keeps its other lines (load, fuel, engine, runway, fail, carb icing) and drops its weather lines (`day`, `wind`, `gusts`, `turbulence`): `efato` keeps its failure. A preset that is only weather (`xwind`, `gusty`, `hot`) with `wx` is `illegal-combination`.
+
+| Code | When |
+|---|---|
+| `bad-parameter` | `wx` is none of the forms, or its hour is not a real one. |
+| `illegal-combination` | `wx`/`wxs` with the SR-71, outside flight mode, beside a weather-only scenario, `wx=live` or a preset beside `wxs`. |
+| `wx-mismatch` | `wx` names another station, or an hour more than 90 minutes from the record's. |
+| `bad-wx`, `wx-version` | `wxs` is cut, altered (an 8-bit checksum), or a later format. |
+| `outside-ephemeris` | No `t`, and the weather's hour is outside the ephemeris window. |
+
+Where `/wx` gets the air (worker/wx.js): METAR and TAF from the NOAA Aviation Weather Center for the last 29 days and the Iowa Environmental Mesonet archive before that; levels aloft from the GFS 0.25° (NOMADS grib filter, 1000 to 500 hPa) while NOMADS keeps the run (about 10 days), otherwise the nearest radiosonde's 00Z or 12Z launch (IEM). Three upstream requests per cache miss, four when GFS fails over to the radiosonde. Cached per station and hour: live for 10 minutes, an hour 3 h or more past for 30 days. All of it is US Government or IEM public-domain data.
 
 ## The bake, not the parser
 

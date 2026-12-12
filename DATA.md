@@ -54,6 +54,21 @@ public domain or published for unrestricted use; credits are given as the publis
 - `oracle/ref.json` holds reference outputs computed by running JSBSim (`oracle/jsbsim_ref.py`) for comparison
   in tests; no JSBSim files are included.
 
+## Real weather (`GET /wx`, `worker/wx.js`; `web/wx/`)
+
+Fetched on demand and cached per station and hour; nothing is baked. Requests carry the User-Agent `wx-client/1.0`
+and nothing else about the site or the reader.
+
+- **METAR and TAF, last 29 days**: NOAA Aviation Weather Center Data API (aviationweather.gov/data/api), a US
+  Government work.
+- **METAR and TAF archive**: Iowa Environmental Mesonet, Iowa State University (mesonet.agron.iastate.edu). Its
+  disclaimer: "in the public domain and may be used freely by anyone for any lawful purpose"; attribution appreciated.
+- **Profiles**: NOAA NCEP GFS 0.25° through the NOMADS grib filter (US Government work), or radiosonde soundings from
+  the IEM RAOB archive; the list of US radiosonde sites in `worker/wx.js` is from IEM's RAOB network list.
+- **Methods cited in `web/wx/map.js`**: Lawrence (2005), BAMS 86, eq. 22 (LCL); FAA-H-8083-28B and AC 00-45H (METAR
+  and TAF codes, test examples); UK CAA Safety Sense 14 (carburettor icing chart, digitised by eye).
+- `test/fixtures/wx/` are small responses recorded once from those services for the tests.
+
 ## Vendored code (`web/vendor/`)
 
 - `ephem-core.js`: `@ephem/core` (github.com/ivarvong/ephem), MIT, `web/vendor/ephem-LICENSE.txt`.
