@@ -12,7 +12,11 @@ What changed since the section below: the flap is on its real span (approach pit
 KCAS against POH 46, four stall rows declared MISS; span figure unverified); the final-approach start was
 re-measured (web/spawn-trim.js guess; its sensitivity matrix is still the old core's); three test bounds changed
 with reasons in commits 1a1b55e and 8cd3c70. README validation rows for the flap were not carried over from
-`ground-pitch-2`. The touch flare throw (HAND.throw.pitch) has not been retuned for the new flap: do that first.
+`ground-pitch-2`. The touch flare throw (HAND.throw.pitch) was re-measured on core d427253a on 2026-12-12 (branch
+`touch-retune`, lab notebook gradsim-touch-retune-2026-12-12): 0.75 and the 1.0 s relax are kept; the flare test now
+lands on the runway (it used to touch down 800 ft left of it); a thumb lifted in a flare from 15 ft still lets the
+nose down to -4 degrees at any relax time (open, a change of law); one touch flare was flown in headless Chrome with
+touch emulation (216 fpm, main wheels first), still nothing on a phone.
 Defect 2 in the list below is fixed; the "four failing node tests" are resolved.
 
 ## State at 2026-12-07 04:55Z (read this first)

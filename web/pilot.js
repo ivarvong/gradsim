@@ -90,17 +90,28 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
  * Cessna's short-period period, so it is not felt as lag, and four ticks of a 60 Hz frame.
  * `soft`: the circle's curve (handCurve), the touch stick's since the first version.
  * `throw.pitch`: the share of the keys' pitch throw the whole circle commands, CHOSEN 0.75 from the flare a new pilot
- * makes (test/flight-page-touch.test.mjs flies it on the core): a pull to a fixed place on the circle, held. On short
- * final at 65 KIAS, flaps 30, power off at the flare, this aircraft lands softly with 0.14 to 0.20 of the stick held,
- * arrives at the approach's own sink (2.2 to 2.7 m/s) with under 0.10, and with 0.24 or more held it balloons,
- * stalls and drops. That window is the aircraft's. At 1.0 half the circle was 0.26 of the stick (a 1.2 m balloon from
- * 15 ft); at 0.75 a third to a half of the circle is 0.08 to 0.19: no balloon from 10 or 15 ft, and half the circle
- * lands at 1.3 to 1.6 m/s. The whole circle is still 0.75 of the elevator at rotation speed.
+ * makes (test/flight-page-touch.test.mjs flies it on the core): power off at 10 or 15 ft and a pull to a fixed place
+ * on the circle, held. The criterion: a third to half of the circle must not balloon.
+ * RE-MEASURED 2026-12-12 on core d427253a (the flap on its real span) and, for the first time, on the runway: the
+ * flares the value was chosen from touched down 800 ft left of it, on rising ground (see the test). From the page's
+ * start on final (65 KIAS, flaps 20), by the stick held at the end of the flare: under 0.09 it arrives nose wheel
+ * first at 2.1 to 3.0 m/s (no flare: 3.3 to 3.8); 0.12 to 0.17 lands on the main wheels at 1.1 to 1.6 m/s from 10 ft
+ * and 1.9 to 2.2 from 15 ft; from 0.19 it floats, slows and drops (2.5 m/s at 0.19 from 15 ft, 3.1 at 0.23), and from
+ * 0.26 it balloons 1 to 3 m and comes down at 3.0 to 4.8 m/s, whole. That window is the aircraft's. At 0.75 a third
+ * of the circle is 0.07 of the stick, 0.4 is 0.10 and half is 0.15 to 0.17: no balloon in any of them; 0.55 of the
+ * circle from 15 ft is 3.1 m/s and 0.6 balloons, so half is within a tenth of the circle of too much. Half the circle
+ * from 15 ft lands at 1.9 to 2.2 m/s at every throw from 0.55 to 0.75, 2.5 at 0.8, 3.4 at 0.9, and balloons 2.2 m at
+ * 1.0; from 10 ft 1.9 at 0.55, 1.3 at 0.7, 1.1 at 0.75 and 0.8, 1.9 at 0.9. With flaps 30 selected on the way down
+ * (59 KIAS, a steeper path) the same thumb under-flares instead: half the circle 2.0 to 2.4 m/s, 0.6 of it 0.8 to
+ * 1.7, no balloon. 0.75 is kept: less gives away the flare at flaps 30 and from 10 ft, more floats from 15 ft.
+ * The whole circle is still 0.75 of the elevator at rotation speed.
  * `centre.pitch`: the time constant (s) of the pitch stick's return when the finger lifts, CHOSEN 1.0 from the same
- * flare with the thumb lifted 1, 2 and 3 s into it (a phone pilot does). The worst case is half the circle from 15 ft
- * let go after a second: at the yoke's 0.16 s the nose falls to -8 degrees and it lands at 3.65 m/s; at 0.6 s 3.3,
- * at 1.0 s 3.0, at 1.5 s 2.9, at 2.5 s 2.6 (with no flare at all: 2.3 to 2.7). All intact. One second keeps most of
- * that and leaves a released pull in ordinary flight gone in three.
+ * flare with the thumb lifted 1, 2 and 3 s into it (a phone pilot does), so that the stick relaxes and does not jump.
+ * RE-MEASURED with the above: from 10 ft, half the circle let go lands at 2.1, 1.7 and 1.2 m/s (at the yoke's 0.16 s:
+ * 2.7, 2.1, 1.3). From 15 ft it does NOT save the landing: there is time for the stick to come back, the aircraft at
+ * idle noses down to -4 degrees and arrives at 3.1 to 3.4 m/s, nose or main wheel first (0.16 s: 3.6 to 3.7; 2.5 s:
+ * 2.9 to 3.0; 8 s: 2.5 to 2.6; no flare at all: 3.8). All intact. That is the trim at idle and no relax time mends it;
+ * one second is kept because it leaves a released pull in ordinary flight gone in three.
  */
 export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.75, roll: 1 }, centre: { pitch: 1.0 } };
 
