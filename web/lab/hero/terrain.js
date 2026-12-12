@@ -509,8 +509,9 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
         device.queue.submit([enc.finish()]);
       }
     },
-    draw(pass) {
-      pass.setPipeline(pipeline); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(2, g2);
+    /** `alt`: draw with frame buffer `alt` of the list given at creation instead of the camera's (pt.js top-down captures). */
+    draw(pass, alt) {
+      pass.setPipeline(pipeline); pass.setBindGroup(0, alt === undefined ? g0 : g0s[alt]); pass.setBindGroup(1, g1); pass.setBindGroup(2, g2);
       pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32"); pass.drawIndexed(idx.length, CLIP_LEVELS);
     },
     drawShadow(pass, cascade) {

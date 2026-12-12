@@ -60,35 +60,18 @@ const formRows = FORMS.map(({ species: s, mesh: m }) => {
 const NF = FORMS.length;
 const table = (name, key) => `const ${name} = array<vec4f, ${NF}>(${formRows.map((r) => v4(r[key])).join(", ")});\nfn ${name.toLowerCase()}(i: u32) -> vec4f { var t = ${name}; return t[min(i, ${NF - 1}u)]; }`;
 
-const TREE_COMMON = FRAME_WGSL + GBUF_WGSL + /* wgsl */`
-@group(0) @binding(0) var<uniform> F: Frame;
-// This level draws trees whose (jittered) distance to the eye is in [x, y); z, w: the hull's scale and albedo gain.
-struct TreeU { range: vec4f }
-@group(1) @binding(0) var<uniform> U: TreeU;
-@group(1) @binding(1) var cardT: texture_2d_array<f32>;
-@group(1) @binding(2) var cardS: sampler;
+/**
+ * The trees' material functions without bindings (needs FRAME_WGSL's vnoise, luma, sat): the per-form tables and the
+ * colour, crown occlusion and crown transmission of a point in a crown. The G-buffer shaders below and the path
+ * tracer's tree hits (pt.js) both use exactly this code.
+ */
+export const TREE_MATERIAL_WGSL = /* wgsl */`
 // Per species form. FA: leaf tint rgb, the form's crown radius per unit height. FB: autumn hue (luminance 1) rgb, how
 // far turned. FC: bark albedo rgb, crown base for the ellipsoid. FD: crown centre height, evergreen, card layer.
 ${table("FA", "A")}
 ${table("FB", "B")}
 ${table("FC", "C")}
 ${table("FD", "D")}
-
-struct Tree { form: u32, H: f32, S: f32, rot: mat2x2f, live: bool, rnd: f32 }
-fn treeOf(a: vec4f, b: vec4f) -> Tree {
-  var t: Tree;
-  t.form = u32(b.w + 0.5);
-  t.H = a.w;
-  // As wide as measured, within what the form can be stretched to.
-  t.S = t.H * clamp(b.x / (fa(t.form).w * t.H), 0.7, 1.45);
-  t.rnd = b.z;
-  let ang = b.z * 6.2831853;
-  t.rot = mat2x2f(cos(ang), sin(ang), -sin(ang), cos(ang));
-  let d = distance(a.xyz, F.camPos.xyz) * (${JIT_LO} + ${(JIT_HI - JIT_LO).toFixed(2)} * fract(b.z * 13.7));
-  t.live = d >= U.range.x && d < U.range.y;
-  return t;
-}
-
 // Colour. The photo's colour under the crown (a summer photograph) gives each tree its green; the date gives the turn.
 struct TCol { green: vec3f, fall: vec3f, turn: f32 }
 fn treeCol(col: vec4f, a: vec4f, rnd: f32, form: u32) -> TCol {
@@ -121,6 +104,30 @@ fn crownAo(r: vec3f) -> f32 { return mix(0.4, 1.0, smoothstep(0.25, 1.0, length(
 fn crownBeam(r: vec3f, L: vec3f) -> f32 {
   let b = dot(r, L); let t = -b + sqrt(max(b * b - dot(r, r) + 1.0, 0.0));
   return exp(-1.1 * max(t, 0.0));
+}
+`;
+
+const TREE_COMMON = FRAME_WGSL + GBUF_WGSL + TREE_MATERIAL_WGSL + /* wgsl */`
+@group(0) @binding(0) var<uniform> F: Frame;
+// This level draws trees whose (jittered) distance to the eye is in [x, y); z, w: the hull's scale and albedo gain.
+struct TreeU { range: vec4f }
+@group(1) @binding(0) var<uniform> U: TreeU;
+@group(1) @binding(1) var cardT: texture_2d_array<f32>;
+@group(1) @binding(2) var cardS: sampler;
+
+struct Tree { form: u32, H: f32, S: f32, rot: mat2x2f, live: bool, rnd: f32 }
+fn treeOf(a: vec4f, b: vec4f) -> Tree {
+  var t: Tree;
+  t.form = u32(b.w + 0.5);
+  t.H = a.w;
+  // As wide as measured, within what the form can be stretched to.
+  t.S = t.H * clamp(b.x / (fa(t.form).w * t.H), 0.7, 1.45);
+  t.rnd = b.z;
+  let ang = b.z * 6.2831853;
+  t.rot = mat2x2f(cos(ang), sin(ang), -sin(ang), cos(ang));
+  let d = distance(a.xyz, F.camPos.xyz) * (${JIT_LO} + ${(JIT_HI - JIT_LO).toFixed(2)} * fract(b.z * 13.7));
+  t.live = d >= U.range.x && d < U.range.y;
+  return t;
 }
 fn emitPos(world: vec3f) -> vec4f { return F.viewProj * vec4f(curve(world - F.camPos.xyz), 1.0); }
 `;
@@ -362,6 +369,14 @@ export function formLevels(mesh) {
   return levels.map((L) => ({ vertices: new Float32Array(L.v), indices: new Uint32Array(L.i) }));
 }
 
+/**
+ * Read-only, for the path tracer (pt.js): per form its species id, whether evergreen, the four table rows of
+ * TREE_MATERIAL_WGSL (A..D) and its finest level (L0: trunk, limbs and every card) as formLevels gives it.
+ */
+export function treeForms() {
+  return FORMS.map((f, k) => ({ id: f.species.id, evergreen: !!f.species.evergreen, rows: formRows[k], mesh: formLevels(f.mesh)[0] }));
+}
+
 // ---- card texture -------------------------------------------------------------------------------------------
 /**
  * Four card layers: two broadleaf sprays painted here (the old page's leaf cluster covers an eighth of its card and
@@ -565,8 +580,10 @@ export async function createTrees(gpu, frameBuffer, shadowFrameBuffers, T, gbufF
   return {
     levels: FORMS.map((f, k) => ({ id: f.species.id, tris: meshRange[k].map((r) => r.count / 3) })),
     cardCoverage: CL.coverage,
+    /** Read-only, for the path tracer (pt.js): the instance data as drawn (8 floats a tree: x, y, z, H, crown radius, evergreen, random, form), the photo colour bytes (4 a tree: sRGB r, g, b, albedo scale), the card layers (cardLayers). */
+    traceData: { count: n, inst, tcol, cards: CL },
     /** Draw into the G-buffer. `stats` gets trees, treeTris and per-level counts. */
-    draw(pass, cam, planes, stats) {
+    draw(pass, cam, planes, stats, alt) {
       const L = lists();
       for (const c of chunks) {
         if (planes && outside(c.centre, c.r, planes)) continue;
@@ -584,7 +601,7 @@ export async function createTrees(gpu, frameBuffer, shadowFrameBuffers, T, gbufF
           }
         }
       }
-      pass.setBindGroup(0, g0);
+      pass.setBindGroup(0, alt === undefined ? g0 : g0s[alt]);
       const run = (list, group, key) => { pass.setBindGroup(1, group); for (const [r, count, first] of list) { pass.drawIndexed(r.count, count, r.first, r.base, first); stats.treeTris += count * r.count / 3; stats[key] += count * r.count / 3; } };
       stats.l0 = 0; stats.l1 = 0; stats.l2 = 0; stats.hull = 0; stats.treeDraws = L.l0.length + L.l1.length + L.l2.length + L.blob.length;
       // Everything opaque first (cores and far hulls), then the cards near to far: a card behind depth already laid is not shaded.
