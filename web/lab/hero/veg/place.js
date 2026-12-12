@@ -88,8 +88,83 @@ export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
     const o = k * INST_FLOATS;
     out[o] = x; out[o + 1] = y - 0.15; out[o + 2] = z; out[o + 3] = H;
     out[o + 4] = R; out[o + 5] = rnd * 6.2831853; out[o + 6] = rnd; out[o + 7] = form;
-    out[o + 8] = vigour; out[o + 9] = Math.pow(r2, 0.8); out[o + 10] = late; out[o + 11] = Math.min(1, R / Math.max(H, 1) / 0.5);
+    out[o + 8] = vigour; out[o + 9] = Math.pow(r2, 1.7); out[o + 10] = late; out[o + 11] = Math.min(1, R / Math.max(H, 1) / 0.5);
     census[SPECIES[species].id] = (census[SPECIES[species].id] ?? 0) + 1;
   }
   return { count: n, census };
+}
+
+/** Crown radius (m) of a canopy tree of height h where it is not measured (CHOSEN allometry: 20 m -> 5 m). */
+export const crownRadiusOf = (h) => 1.2 + 0.19 * h;
+export const TILE_CELLS = 16, TILE_CAP = 1024;
+
+/**
+ * Trees where no tree was measured one by one: derived from the lidar canopy grid (15 m cells: top height, crown
+ * cover, evergreen evidence) and, when present, the NAIP vegetation map (5 m: which part of the cell is crown).
+ * Deterministic per cell, so a tile regenerates identically. `tile(ti, tj, out, offset)` writes up to TILE_CAP
+ * instances for the tile of TILE_CELLS x TILE_CELLS canopy cells and returns how many.
+ */
+export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, vegmap = null }) {
+  const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
+  if (!C) return null;
+  const everP = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
+  const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
+  const waterAt = (x, z) => {
+    if (!W?.mask) return 0;
+    const j = Math.round((x - W.x0) / W.dx), i = Math.round((z - W.z0) / W.dz);
+    return i < 0 || j < 0 || i >= W.size || j >= W.size ? 0 : W.mask[i * W.size + j];
+  };
+  const likely = (x, z) => {
+    if (!vegmap) return 0.5;
+    const j = Math.round((x - vegmap.x0) / vegmap.dx), i = Math.round((z - vegmap.z0) / vegmap.dz);
+    return i < 0 || j < 0 || i >= vegmap.rows || j >= vegmap.cols ? 0.5 : vegmap.data[(i * vegmap.cols + j) * vegmap.channels + 1] / 255;
+  };
+  return {
+    size: TILE_CELLS * Math.abs(C.dx), cols: Math.ceil(C.cols / TILE_CELLS), rows: Math.ceil(C.rows / TILE_CELLS),
+    /** Tile indices [row, column] of a W point. */
+    tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TILE_CELLS), Math.floor(((x - C.x0) / C.dx + 0.5) / TILE_CELLS)],
+    centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TILE_CELLS - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TILE_CELLS - 0.5) * C.dz],
+    tile(ti, tj, out, offset) {
+      let n = 0;
+      for (let i = ti * TILE_CELLS; i < (ti + 1) * TILE_CELLS && i < C.rows; i++) for (let j = tj * TILE_CELLS; j < (tj + 1) * TILE_CELLS && j < C.cols; j++) {
+        if (i < 0 || j < 0) continue;
+        const k = i * C.cols + j, top = C.height[k], cover = C.cover[k];
+        if (top < 3 || cover < 0.1) continue;
+        const cx = C.x0 + j * C.dx, cz = C.z0 + i * C.dz;
+        if (skipBox && cx > skipBox[0] && cx < skipBox[2] && cz > skipBox[1] && cz < skipBox[3]) continue;
+        const r0 = crownRadiusOf(top * 0.85), want = cover * Math.abs(C.dx * C.dz) / (Math.PI * r0 * r0 * 0.78);
+        const count = Math.floor(want + hash(k, 3));
+        for (let t = 0; t < count && n < TILE_CAP; t++) {
+          // The best of a few candidate spots by the photo's crown likelihood: trees stand where the photo shows crowns.
+          let x = 0, z = 0, best = -1;
+          for (let c = 0; c < (vegmap ? 4 : 1); c++) {
+            const px = cx + (hash(k, 100 + t * 8 + c * 2) - 0.5) * C.dx, pz = cz + (hash(k, 101 + t * 8 + c * 2) - 0.5) * C.dz, l = likely(px, pz);
+            if (l > best) { best = l; x = px; z = pz; }
+          }
+          if (vegmap && best < 0.25) continue;
+          if (waterAt(x, z) > 100) continue;
+          const r1 = hash(k, 7 + t * 5), r2 = hash(k, 8 + t * 5), r3 = hash(k, 9 + t * 5), r4 = hash(k, 10 + t * 5), r5 = hash(k, 11 + t * 5);
+          // The cell's height is its tallest return: the first tree takes it, its neighbours stand somewhat lower.
+          const H = top * (t === 0 ? 0.97 : 0.62 + 0.36 * Math.sqrt(r1));
+          const ever = r2 < everP[C.groundShare[k]];
+          const klass = ever ? "conifer" : site.classOf(x, z);
+          let species = site.speciesAt(x, z, klass, r3);
+          if (!ever && H < 4.2) species = shrub; else if (!ever && H < 8.5 && r4 < 0.55) species = small;
+          // Open-grown where the cell is not closed canopy (yards, field edges): wider and lower-crowned.
+          const open = cover < 0.6;
+          const R = crownRadiusOf(H) * (open ? 1.25 : 1) * (0.85 + 0.3 * r5);
+          let form = formOf(forms, species, H, open ? H : 0, r3);
+          if (form < 0) form = 0;
+          const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (r5 - 0.5) * 12 + (klass === "wet" ? -5 : 0);
+          const o = (offset + n) * INST_FLOATS;
+          out[o] = x; out[o + 1] = groundAt(x, z) - 0.15; out[o + 2] = z; out[o + 3] = H;
+          out[o + 4] = R; out[o + 5] = r1 * 6.2831853; out[o + 6] = r2; out[o + 7] = form;
+          out[o + 8] = 0.9 + 0.3 * noise2(x / 60, z / 60, 5) + (ever ? 0.1 : 0); out[o + 9] = Math.pow(r4, 1.7); out[o + 10] = late; out[o + 11] = open ? 0.8 : 0.3;
+          n++;
+        }
+      }
+      for (let q = n; q < TILE_CAP; q++) out[(offset + q) * INST_FLOATS + 3] = 0;   // empty slots are skipped by the cull
+      return n;
+    },
+  };
 }

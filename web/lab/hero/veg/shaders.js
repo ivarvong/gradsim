@@ -27,7 +27,8 @@ struct Placed { sxz: f32, sy: f32, cs: vec2f }   // scales of the form and the h
 fn place(I: Inst, Fm: Form) -> Placed {
   var p: Placed;
   p.sy = I.a.w / Fm.a.x;
-  p.sxz = p.sy * clamp(I.b.x / (Fm.a.z * p.sy), 0.72, 1.4);
+  // The measured radius is the crown's mean (sqrt(area / pi)); the form's is its widest reach: about 1.25 x its mean.
+  p.sxz = p.sy * clamp(I.b.x * 1.25 / (Fm.a.z * p.sy), 0.72, 1.6);
   p.cs = vec2f(cos(I.b.y), sin(I.b.y));
   return p;
 }

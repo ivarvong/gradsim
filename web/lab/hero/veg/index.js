@@ -9,7 +9,7 @@ import { growTree, VERTEX_BYTES, DENSITY_GRID } from "./grow.js";
 import { paintAtlas } from "./atlas.js";
 import { cullWGSL, meshWGSL } from "./shaders.js";
 import { createImpostors } from "./impostor.js";
-import { placeLidarTrees } from "./place.js";
+import { placeLidarTrees, makeTileSource, TILE_CAP, INST_FLOATS } from "./place.js";
 
 const TILES = 2;
 export const WGSL = {};   // filled at start (the shaders are specialised by species and form counts)
@@ -73,10 +73,15 @@ export async function createVegetation(ctx) {
   const atlasA = mkAtlas("veg leaf atlas A", atlas.A), atlasN = mkAtlas("veg leaf atlas N", atlas.N);
 
   // ---- instances ----
-  const CAP = (objects.trees?.count ?? 0) + Number(Q.get("vegCap") ?? 0);
-  const instData = new Float32Array(Math.max(1, CAP) * 12);
+  // Measured trees first (static); then a pool of tile blocks for the trees derived from the canopy grid around the camera.
+  const R = (Q.get("treeR") ?? (high ? "45,190,2200" : "70,300,3000")).split(",").map(Number);
+  const nLidar = objects.trees?.count ?? 0, tb = objects.trees?.bounds;
+  const src = Q.get("vegTiles") === "0" ? null : makeTileSource(forms, { world, biome, groundAt, skipBox: tb ? [tb[0], tb[2], tb[3], tb[5]] : null, vegmap: ctx.vegmap ?? null });
+  const TILES_MAX = src ? Math.ceil(Math.PI * (R[2] + 2.5 * src.size) ** 2 / (src.size * src.size)) : 0;
+  const CAP = nLidar + TILES_MAX * TILE_CAP;
+  const instData = new Float32Array(Math.max(1, CAP) * INST_FLOATS);
   const placed = placeLidarTrees(objects.trees, forms, { world, biome, groundAt, out: instData });
-  let count = placed.count;
+  const count = CAP;
   const instB = device.createBuffer({ label: "veg instances", size: instData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(instB, 0, instData);
 
@@ -103,7 +108,6 @@ export async function createVegetation(ctx) {
   const VU = new Float32Array(16), vegB = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const spB = mk(speciesTable(site.lat, site.elevation), GPUBufferUsage.UNIFORM), fmB = mk(formData, GPUBufferUsage.UNIFORM);
   const CU = new Float32Array(4 + 24 + 16 + 4 + 4), cullB = device.createBuffer({ size: CU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const R = (Q.get("treeR") ?? (high ? "45,190,2400" : "70,300,3600")).split(",").map(Number);
   const state = {
     day: Q.has("day") ? Number(Q.get("day")) : seasonDay(Q.get("date") ?? (Q.get("sun") === "evening" ? "2026-07-15" : "2026-10-18"), site.lat),
     wind: (Q.get("wind") ?? "250,4,0.6").split(",").map(Number),   // from (deg true), speed m/s, gustiness
@@ -156,7 +160,37 @@ export async function createVegetation(ctx) {
   // ---- impostors (baked here from the same meshes) ----
   const impostors = Q.get("vegImp") === "0" ? null : await createImpostors(ctx, { forms, cfg, shared: { bgl0, bgl1, bgl2, g1, meshV, meshI, buffers, vegB, spB, fmB, atlasA, atlasN, atlasS }, high, WGSL });
 
-  const stats = { instances: count, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow,
+  // ---- streaming of the derived trees: tiles within impostor range of the eye, nearest first ----
+  const tiles = new Map(), freeSlots = Array.from({ length: TILES_MAX }, (_, k) => TILES_MAX - 1 - k);
+  let derived = 0;
+  function stream(eye, budgetMs) {
+    if (!src) return;
+    const t0 = performance.now(), reach = R[2] + 1.2 * src.size;
+    for (const [key, t] of tiles) {
+      const c = src.centre(t.ti, t.tj);
+      if (Math.hypot(c[0] - eye[0], c[1] - eye[2]) <= reach + src.size) continue;
+      const o = nLidar + t.slot * TILE_CAP;
+      for (let q = 0; q < TILE_CAP; q++) instData[(o + q) * INST_FLOATS + 3] = 0;
+      device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, TILE_CAP * INST_FLOATS);
+      derived -= t.n; tiles.delete(key); freeSlots.push(t.slot);
+    }
+    const [ti0, tj0] = src.tileOf(eye[0], eye[2]), rT = Math.ceil(reach / src.size), want = [];
+    for (let ti = Math.max(0, ti0 - rT); ti <= Math.min(src.rows - 1, ti0 + rT); ti++) for (let tj = Math.max(0, tj0 - rT); tj <= Math.min(src.cols - 1, tj0 + rT); tj++) {
+      if (tiles.has(ti * 4096 + tj)) continue;
+      const c = src.centre(ti, tj), d = Math.hypot(c[0] - eye[0], c[1] - eye[2]);
+      if (d <= reach) want.push([d, ti, tj]);
+    }
+    want.sort((a, b) => a[0] - b[0]);
+    for (const [, ti, tj] of want) {
+      if (!freeSlots.length || performance.now() - t0 > budgetMs) break;
+      const slot = freeSlots.pop(), o = nLidar + slot * TILE_CAP, n = src.tile(ti, tj, instData, o);
+      device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, TILE_CAP * INST_FLOATS);
+      tiles.set(ti * 4096 + tj, { ti, tj, slot, n }); derived += n;
+    }
+    stats.derived = derived; stats.tiles = tiles.size; stats.tilesPending = Math.max(0, want.length - (tiles.size ? 0 : 0));
+  }
+
+  const stats = { instances: count, measured: nLidar, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow,
     bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0 } };
   let cascades = [null, null, null, null], reading = false, frameNo = 0, host = null;
   const writeVeg = () => {
@@ -198,6 +232,8 @@ export async function createVegetation(ctx) {
       state.prevTime = state.time; state.time = host?.time ?? state.time;
       writeVeg();
       impostors?.update(state);
+      // Stills (the page stopped) take what they need at once; a running page spends a few milliseconds a frame.
+      stream(st.eye, host?.stopped || host?.playing === false ? 400 : 3);
       device.queue.writeBuffer(indB, 0, template);
       cascades = [null, null, null, null];
     },
