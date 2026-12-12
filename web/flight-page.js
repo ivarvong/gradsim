@@ -118,7 +118,9 @@ function showCard(card, seconds) {
  * motion and the card, and the head's and the chase camera's own motion on the page's clock (still while paused).
  */
 function feelFrame(s) {
-  const now = performance.now(), dt = paused ? 0 : Math.min(0.1, Math.max(0, (now - feel.wall) / 1000));
+  // The head and the chase camera move by the frame's own span (the whole refreshes it is shown for, from the loop),
+  // not by the wall clock at the time this runs, which wanders a millisecond or two a frame and made them beat.
+  const now = performance.now(), dt = paused ? 0 : Math.min(0.1, Math.max(0, paintSpan ?? (now - feel.wall) / 1000));
   feel.wall = now;
   const onGround = s.contacts > 0, hz = core.schema.tick_hz;
   // A new flight (a reset, a restored state, a replay begun): nothing carries over, and no event is made of the start.
@@ -1458,6 +1460,7 @@ function ensureFrame() {
 }
 let liveRun = null;                  // a frame's ticks still to fly, while the SR-71's law answers (flyRun)
 let frameTicks = 0;                  // the ticks this frame flies (for the frame log)
+let paintSpan = null;                // the span (s) the frame being painted stands for, from the loop; null outside it
 // THE LOOP AND THE RENDERER. The loop below owns time; a renderer owns pixels. What passes between them, and all that
 // does (so another renderer can be mounted in place of render.js without touching the loop, the pacer or the flight):
 //
@@ -1522,6 +1525,7 @@ function frame(now) {
     if (n >= 1 && Math.abs(span - n * period) < 0.4 * period && n * period <= 100) { span = n * period; const k = span * core.schema.tick_hz / 1000; whole = Math.abs(k - Math.round(k)) < 1e-6; }
   }
   const dt = span / 1000;
+  paintSpan = dt;
   frameClock.tick(now);
   const turned = gyro.turn();
   if (turned) {
@@ -1574,6 +1578,7 @@ function endFrame(now, t0) {
   const late = present === "late" && !!renderer.hold && sceneOn && !paused && (mode === "live" || mode === "replay") && (pacing?.every ?? 1) > 1;
   renderer.hold?.(late);
   paint(mode === "live" || mode === "replay" ? alpha : 1);
+  paintSpan = null;
   renderer.hold?.(false);
   owed = late; if (!late) shown++;
   // One frame in a few is timed on the GPU for the pacer (gfx/gputime.js): the fence goes after the frame's last command.
@@ -1691,6 +1696,8 @@ export async function bootFlight(scene, catalog = null) {
       touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
     deviceKind = device;
     renderer = createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
+    // The renderer's programs compile in the driver while the page waits here, not in its first frames (gfx/gl.js).
+    performance.mark("sim:warm0"); await renderer.warm?.(); performance.mark("sim:warm1");
     const chosen = !!params.get("quality") || params.get("governor") === "0";
     if (device !== "desktop" && !chosen) { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
     if (params.get("pace") !== "0" && (!navigator.webdriver || params.get("governor") === "1" || params.get("pace") === "1")) {

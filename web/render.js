@@ -18,7 +18,7 @@ import { objectLayer } from "./layers/objects.js";
 import { imageryLayer } from "./layers/imagery.js";
 import { cityLights, NLCD } from "./surroundings.js";
 import { glowByAzimuth } from "./gfx/skyglow.js";
-import { program, capabilities, UNITS, FRAME_BINDING, SAMPLER_LIMIT } from "./gfx/gl.js";
+import { program, capabilities, UNITS, FRAME_BINDING, SAMPLER_LIMIT, finishPrograms, warmPrograms } from "./gfx/gl.js";
 import { FRAME, FRAME_GLSL, COMMON_GLSL } from "./gfx/shading.js";
 import { createPipeline } from "./gfx/pipeline.js";
 import { createSkyLuts } from "./gfx/sky-luts.js";
@@ -384,6 +384,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
     debug: (id, what) => {
       if (id !== "pipeline") return layers.find((l) => l.id === id)?.debug?.(what) ?? null;
       if (what === "samplers") {
+        finishPrograms(gl);
         const all = gl.simSamplers ?? [], most = all.reduce((a, s) => (s.length > a.length ? s : a), []);
         return { limit: SAMPLER_LIMIT, units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), programs: all.length, most: most.length, names: most, over: all.filter((s) => s.length > SAMPLER_LIMIT).map((s) => s.length + ": " + s.join(" ")) };
       }
@@ -429,12 +430,18 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       tierName = name; govStep = step && step.tier === name ? step : null; f.tier = effective(name);
       colorArray.resize(f.tier.imagery.layers - GLOBE_REGION.color);
     },
+    /**
+     * Wait, without holding the main thread, for the driver to compile the programs made so far (gfx/gl.js
+     * warmPrograms): the page awaits it before its first frame. Resolves with the ms it took.
+     */
+    warm: () => warmPrograms(gl),
     /** The scene target's size in pixels and its scale relative to the tier's (for the frame-time readout). */
     sceneSize: () => ({ size: pipeline.describe()?.scene ?? null, factor: (govStep?.scale ?? 1) * renderScale, step: govStep?.label ?? (renderScale < 1 ? `scene ${Math.round(renderScale * 100)}%` : null) }),
     /**
      * The frame loop's quality knob (flight-page.js, "The loop and the renderer"): draw the scene at `scale` of its
      * linear resolution (0 < scale <= 1; the canvas keeps its size and the composite upscales). The loop's pacer
-     * moves it to hold a frame rate; what it costs to change (here: the targets are allocated again) is the renderer's.
+     * moves it to hold a frame rate; what it costs to change is the renderer's (here: the multisampled scene buffers stay
+     * at full size and the scene is drawn into their corner; the single-sample targets after them are allocated again).
      */
     setRenderScale(scale) {
       const s = Math.min(1, Math.max(0.25, Number(scale) || 1));
@@ -586,7 +593,9 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       // The target's size and the frame block.
       const density = Math.min(canvas.width / width, SCENE_DENSITY);
       const sceneW = width * density * T.sceneScale, sceneH = height * density * T.sceneScale;
-      const scene = pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH);
+      // The size at the full render scale: the pipeline keeps its multisampled buffers at it (setRenderScale is free).
+      const sceneFull = globalThis.__keepms === false ? null : [sceneW / renderScale, sceneH / renderScale];
+      const scene = pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH, sceneFull);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       f.target = [scene.w, scene.h]; f.dpr = scene.w / width; f.pixel = (r - l) / scene.w;
       frameData.set(f.viewProj, FRAME.viewProj);
@@ -671,7 +680,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       shadows.render(f, [objects.on && pick.region ? objects : null, housings(), airframe()], pick.region ? eyeAboveGround(frame, world.tile, anchor.elevation, E) : 1e6, airframe().lamp(f));
       timing.shadows = clock() - t0; t0 = clock();
 
-      pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH);
+      pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH, sceneFull);
       // Alpha 0 marks "nothing drawn yet": the sky (layers/sky.js) fills only those pixels.
       gl.clearColor(0, 0, 0, 0); gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

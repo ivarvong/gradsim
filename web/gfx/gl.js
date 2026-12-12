@@ -53,13 +53,19 @@ export function declaredSamplers(source) {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
   return [...new Set([...code.matchAll(/\buniform\s+(?:(?:highp|mediump|lowp)\s+)?[iu]?sampler\w+\s+(\w+)/g)].map((m) => m[1]))];
 }
+/**
+ * A program from vertex and fragment GLSL: { p, uniforms } (uniforms by name; samplers named in UNITS bound to their
+ * units). Nothing here waits for the driver: both stages are compiled and the program linked, and the first read of
+ * `p` or `uniforms` checks the result and looks up the uniforms (which waits, if the driver is not done). Programs made
+ * at start-up are finished by warmPrograms before the first frame, off the main thread with KHR_parallel_shader_compile:
+ * asking a fresh program for its status blocks until it is compiled, and 55 programs asked one after the other in a
+ * row were most of the 1.6 s the page's boot held the main thread (gradsim-pacing-2026-12-12).
+ */
 export function program(gl, vs, fs) {
   const defines = (gl.simDefines ?? "") + PRECISION + HASH;
+  if (gl.simParallel === undefined) gl.simParallel = gl.getExtension("KHR_parallel_shader_compile") ?? null;
   // SIM_FRAGMENT marks the fragment stage for the shared GLSL (derivatives and gl_FragCoord exist only there).
   const withDefines = (src, frag = false) => src.replace(/^#version 300 es\n/, (m) => m + (frag ? "#define SIM_FRAGMENT 1\n" : "") + defines);
-  // Compile both stages before asking either for its status. getShaderParameter(COMPILE_STATUS) waits, so checking
-  // the vertex shader before compiling the fragment one runs them one after the other. KHR_parallel_shader_compile
-  // (and drivers that pipeline compiles without it) overlap the two while this returns.
   const compile = (type, src) => {
     const s = gl.createShader(type);
     gl.shaderSource(s, withDefines(src, type === gl.FRAGMENT_SHADER)); gl.compileShader(s);
@@ -75,28 +81,61 @@ export function program(gl, vs, fs) {
   };
   const p = gl.createProgram();
   const vert = compile(gl.VERTEX_SHADER, vs), frag = compile(gl.FRAGMENT_SHADER, fs);
-  gl.attachShader(p, check(vert)); gl.attachShader(p, check(frag));
+  gl.attachShader(p, vert.s); gl.attachShader(p, frag.s);
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  const block = gl.getUniformBlockIndex(p, "Frame");
-  if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, block, FRAME_BINDING);
-  // The object shadows' block (gfx/shadow.js), binding 1, in every program that includes the common GLSL.
-  const shadowBlock = gl.getUniformBlockIndex(p, "Shadow");
-  if (shadowBlock !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, shadowBlock, 1);
-  const uniforms = {}, active = [];
-  gl.useProgram(p);
-  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
-    const info = gl.getActiveUniform(p, i), name = info.name, loc = gl.getUniformLocation(p, name);
-    if (!loc) continue;
-    uniforms[name] = loc;
-    if (UNITS[name] !== undefined) gl.uniform1i(loc, UNITS[name]);
-    active.push(info);
+  let uniforms = null;
+  const entry = {
+    p,
+    /** The driver has finished compiling and linking (true without the extension: asking would wait). */
+    ready: () => uniforms !== null || !gl.simParallel || gl.getProgramParameter(p, gl.simParallel.COMPLETION_STATUS_KHR),
+    finish() {
+      if (uniforms) return;
+      pending.delete(entry);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { check(vert); check(frag); throw new Error(gl.getProgramInfoLog(p)); }
+      const block = gl.getUniformBlockIndex(p, "Frame");
+      if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, block, FRAME_BINDING);
+      // The object shadows' block (gfx/shadow.js), binding 1, in every program that includes the common GLSL.
+      const shadowBlock = gl.getUniformBlockIndex(p, "Shadow");
+      if (shadowBlock !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, shadowBlock, 1);
+      const found = {}, active = [], was = gl.getParameter(gl.CURRENT_PROGRAM);
+      gl.useProgram(p);
+      for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+        const info = gl.getActiveUniform(p, i), name = info.name, loc = gl.getUniformLocation(p, name);
+        if (!loc) continue;
+        found[name] = loc;
+        if (UNITS[name] !== undefined) gl.uniform1i(loc, UNITS[name]);
+        active.push(info);
+      }
+      gl.useProgram(was);
+      // Every program's samplers, for the count against MAX_TEXTURE_IMAGE_UNITS (16 on most phones, and the least WebGL 2
+      // allows): render.js debug("pipeline", "samplers"). A shared sampler added to COMMON_GLSL lands in every program
+      // that reaches it.
+      (gl.simSamplers ??= []).push(samplersOf(active));
+      uniforms = found;
+    },
+  };
+  const pending = (gl.simPending ??= new Set());
+  pending.add(entry);
+  return {
+    get p() { entry.finish(); return p; },
+    get uniforms() { entry.finish(); return uniforms; },
+  };
+}
+/** Finish every program made so far (render.js debug: the sampler count needs all of them). */
+export function finishPrograms(gl) { for (const e of [...(gl.simPending ?? [])]) e.finish(); }
+/**
+ * Finish the programs made so far without holding the main thread while the driver compiles them: each is finished
+ * once KHR_parallel_shader_compile says it is done, polled every few ms; without the extension one is finished per
+ * turn of the event loop. Resolves with the time taken, ms. `limit`: give up waiting (the rest finish on first use).
+ */
+export async function warmPrograms(gl, limit = 20000) {
+  const t0 = performance.now(), pending = gl.simPending ?? new Set();
+  while (pending.size && performance.now() - t0 < limit) {
+    let any = false;
+    for (const e of [...pending]) if (e.ready()) { e.finish(); any = true; if (!gl.simParallel) break; }
+    if (pending.size) await new Promise((r) => setTimeout(r, any ? 0 : 4));
   }
-  // Every program's samplers, for the count against MAX_TEXTURE_IMAGE_UNITS (16 on most phones, and the least WebGL 2
-  // allows): render.js debug("pipeline", "samplers"). A shared sampler added to COMMON_GLSL lands in every program
-  // that reaches it.
-  (gl.simSamplers ??= []).push(samplersOf(active));
-  return { p, uniforms };
+  return performance.now() - t0;
 }
 
 /** A 2D texture with storage of `internal` format, sampled with `filter` and clamped. */

@@ -167,20 +167,28 @@ export function createPipeline(gl, caps, vao) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.bindTexture(gl.TEXTURE_2D, null);
   let classProg = null, classT = null;
   let depth = null, depthValid = false, wantDepth = false, debugView = null, lastView = null, aoOff = false;
-  const free = () => {
-    if (!scene) return;
+  // The multisampled scene target (colour and depth renderbuffers) is kept at the largest size the tier is drawn at
+  // (`cap`), and a smaller scene is drawn into its corner through the viewport: a change of the render scale then
+  // reallocates only the single-sample targets after it (resolve, depth, occlusion, bloom), and not the 4x buffers,
+  // which were most of the 33 to 108 ms frame a change cost (gradsim-pacing-2026-12-12). Without MSAA the scene's
+  // colour is itself a texture read at its own size, so it is allocated at the scene's size as before.
+  let ms = null;          // { fb, colour, depth, samples, obtained, w, h, key }: the multisampled target and its size
+  const freeSized = () => {
     if (depth) { gl.deleteFramebuffer(depth.fb); gl.deleteTexture(depth.t); depth = null; depthValid = false; }
     occlusion.allocate(0, 0, null);
-    for (const rb of [scene.colour, scene.depth]) if (rb) gl.deleteRenderbuffer(rb);
-    if (scene.tex) gl.deleteTexture(scene.tex);
-    gl.deleteFramebuffer(scene.fb);
+    if (scene?.tex) { gl.deleteTexture(scene.tex); gl.deleteFramebuffer(scene.fb); }
     if (resolve) { gl.deleteFramebuffer(resolve.fb); gl.deleteTexture(resolve.t); }
     for (const c of chain) { gl.deleteFramebuffer(c.fb); gl.deleteTexture(c.t); }
     scene = resolve = null; chain = []; last.on = false; last.src = null;
   };
-  function allocate(w, h, t) {
-    free();
-    const samples = Math.min(t.msaa, caps.msaa);
+  const freeMs = () => {
+    if (!ms) return;
+    for (const rb of [ms.colour, ms.depth]) if (rb) gl.deleteRenderbuffer(rb);
+    gl.deleteFramebuffer(ms.fb); ms = null;
+  };
+  const free = () => { freeSized(); freeMs(); };
+  /** The scene's framebuffer: colour (multisampled renderbuffer, or a texture without MSAA) and depth, `w` x `h`. */
+  function sceneTarget(w, h, samples) {
     const fb = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     const depthRb = gl.createRenderbuffer();
@@ -204,7 +212,21 @@ export function createPipeline(gl, caps, vao) {
     // The samples the driver actually gave (it may round the request up, or down to what the format supports).
     let obtained = 0;
     if (colour) { gl.bindRenderbuffer(gl.RENDERBUFFER, colour); obtained = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES); gl.bindRenderbuffer(gl.RENDERBUFFER, null); }
-    scene = { fb, colour, depth: depthRb, tex, samples, w, h, asked: t.msaa, obtained };
+    return { fb, colour, depth: depthRb, tex, samples, obtained, w, h };
+  }
+  /** The targets for a scene of `w` x `h` at tier `t`, the multisampled ones at least `cap` ([w, h]) in size. */
+  function allocate(w, h, t, cap) {
+    const samples = Math.min(t.msaa, caps.msaa);
+    freeSized();
+    if (samples > 0) {
+      const cw = Math.max(w, cap[0]), ch = Math.max(h, cap[1]);
+      if (!ms || ms.samples !== samples || ms.w < w || ms.h < h || ms.w !== cw || ms.h !== ch) { freeMs(); ms = sceneTarget(cw, ch, samples); }
+      scene = { fb: ms.fb, colour: ms.colour, depth: ms.depth, tex: null, samples, w, h, asked: t.msaa, obtained: ms.obtained, stored: [ms.w, ms.h] };
+    } else {
+      freeMs();
+      const st = sceneTarget(w, h, 0);
+      scene = { ...st, asked: t.msaa, stored: [w, h] };
+    }
     if (samples > 0) { const t2 = texture2d(gl, w, h, fmt.internal, fmt.format, fmt.type); resolve = { t: t2, fb: target(gl, t2) }; }
     const ao = aoOff ? null : (t.ao ?? null);
     if (ao || wantDepth) {
@@ -324,10 +346,16 @@ export function createPipeline(gl, caps, vao) {
         },
       };
     },
-    /** Bind the scene target for a canvas of cw x ch at tier `t`; reallocates when either changes. */
-    begin(cw, ch, t, sw = cw * t.sceneScale, sh = ch * t.sceneScale) {
+    /**
+     * Bind the scene target for a canvas of cw x ch at tier `t`, drawn at sw x sh; `full` ([w, h]): the size the tier
+     * draws at its full render scale (the multisampled buffers are kept at that, so a smaller scale costs no
+     * reallocation of them). Reallocates when the size or the tier's targets change.
+     */
+    begin(cw, ch, t, sw = cw * t.sceneScale, sh = ch * t.sceneScale, full = null) {
       const w = Math.max(1, Math.round(sw)), h = Math.max(1, Math.round(sh));
-      if (!size || size[0] !== w || size[1] !== h || tier !== t) { allocate(w, h, t); size = [w, h]; tier = t; }
+      const cap = full ? [Math.max(1, Math.round(full[0])), Math.max(1, Math.round(full[1]))] : [w, h];
+      const key = `${t.msaa} ${t.bloom} ${aoOff ? null : JSON.stringify(t.ao ?? null)} ${cap[0]}x${cap[1]}`;
+      if (!size || size[0] !== w || size[1] !== h || tier !== key) { allocate(w, h, t, cap); size = [w, h]; tier = key; }
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fb);
       gl.viewport(0, 0, w, h);
       return scene;
