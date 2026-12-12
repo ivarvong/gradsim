@@ -108,3 +108,53 @@ fn ailerons_still_work_at_the_stall() {
     println!("Aileron power at the stall: {:.0}% of cruise", stalled / cruise * 100.0);
     assert!(stalled > 0.5 * cruise);
 }
+
+/// The tailplane's effectiveness with power over its effectiveness without (R_t of NACA Report 941): the pitching
+/// moment a small elevator movement makes with the propeller's jet over the tail, over the same without it, at
+/// thrust coefficient `tc` = T / (rho V^2 D^2). The report takes the elevator's ratio as the stabilizer's for
+/// full-span elevators (p. 409). Out of ground effect, 30 m/s, zero angle of attack.
+fn tail_effectiveness_with_power(veh: &simcore::c172::C172, tc: f64) -> f64 {
+    use simcore::c172::aero::{Flow, Slipstream};
+    use simcore::c172::propeller;
+    use simcore::frames::v;
+    let speed = 30.0;
+    let d = 2.0 * propeller::RADIUS;
+    let thrust = tc * RHO * speed * speed * d * d;
+    let still = Flow {
+        density: RHO,
+        velocity: v(speed, 0.0, 0.0),
+        omega: V::ZERO,
+        up: v(0.0, 0.0, -1.0),
+        shear: V::ZERO,
+        gust_gradient: [0.0; 3],
+        height: 1.0e6,
+        slipstream: None,
+    };
+    let jet = Slipstream::behind(veh.propeller.hub, propeller::slipstream(thrust, 0.0, RHO, speed), speed);
+    let powered = Flow { slipstream: Some(jet), ..still };
+    let moment = |flow: &Flow, pitch: f64| veh.airframe_wrench(flow, &analog(pitch, 0.0, 0.0, 0.0), [0.0; 2]).0.moment.y;
+    let power = |flow: &Flow| moment(flow, 0.1) - moment(flow, -0.1);
+    power(&powered) / power(&still)
+}
+
+#[test]
+fn the_slipstream_on_the_tailplane_is_naca_report_941s() {
+    // NACA Report 941 (Weil and Sleeman, 1949), eq. 5, p. 409: R_t = 1 + 2.1 T_c (D / b_t) (1 - |d_t| / D), a line
+    // through wind-tunnel measurements on 27 powered models of single-engine tractor monoplanes; the dashed lines of
+    // its fig. 10 (p. 410), which hold nearly all the points, are 0.1 either side. The tailplane's share of the jet's
+    // dynamic pressure (`aero::TAIL_JET_RECOVERY`) is fitted to it, so these rows are a calibration.
+    let veh = vehicle();
+    let d = 2.0 * simcore::c172::propeller::RADIUS;
+    let (span, above) = (3.45, 0.30);
+    println!("Tailplane effectiveness with power (NACA Report 941 eq. 5):");
+    for tc in [0.1, 0.2, 0.4, 0.7, 1.0] {
+        let published = 1.0 + 2.1 * tc * (d / span) * (1.0 - above / d);
+        let modelled = tail_effectiveness_with_power(&veh, tc);
+        let pass = (modelled - published).abs() <= 0.1;
+        println!(
+            "VALIDATION | Tailplane effectiveness with power over without, T_c {tc:.1} | {published:.3} | {modelled:.3} | 0.1 | {} | NACA Report 941 eq. 5, fig. 10",
+            if pass { "CALIBRATION" } else { "CALIBRATION (off)" }
+        );
+        assert!(pass, "R_t at T_c {tc}: {modelled} against {published}");
+    }
+}

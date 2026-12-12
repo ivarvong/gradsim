@@ -17,7 +17,7 @@ are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. 
 
 **Controls.** Touch: drag anywhere to fly; the throttle is on the right edge, flaps and trim at the bottom. The finger's
 stick is a hand on a yoke (`web/pilot.js stepHand`): the circle's edge is the throw the airspeed leaves (the keys'
-own authority, all of it at rotation speed and less as dynamic pressure grows; in pitch 0.75 of it, chosen from a new pilot's flare), the stick follows the finger on a
+own authority, all of it at rotation speed and less as dynamic pressure grows; in pitch 0.70 of it, chosen from a new pilot's flare), the stick follows the finger on a
 0.06 s time constant and returns to the trimmed position when the finger lifts (in pitch over a second; in the flare, low and at idle, a pull let go is held until the wheels are down or power is added, so a thumb lifted there does not drop the nose); the auto-rudder is on, and no finger,
 brake or trim rocker stays held when the page is hidden or loses the window. Keyboard:
 arrows stick, W/S throttle, A/D rudder, B brake, `[` `]` trim, G/Y flaps, Space pause, C view, F runway or final,
@@ -1805,7 +1805,8 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   from a seed, with the angular gradients across the span; each strip sees its own local air. Ground effect by
   Wieselsberger as an effective aspect ratio.
 - **Airframe** (`airframe.rs`, `aero.rs`): blade-element strips (wing 6 a side, tailplane, fin) with Helmbold slopes,
-  downwash from the wing's lift, the slipstream (axial speed on the strips it covers, swirl on the fin), Viterna
+  downwash from the wing's lift, the slipstream (momentum theory's jet with a mixing layer at its edge: axial speed on
+  the strips it covers, swirl on the fin; the tailplane's share by NACA Report 941), Viterna
   post-stall; flaps 0-30 at 3 deg/s on the inner 60 % of the span with NACA 664 increments, each side its own drive.
 - **Engine and propeller** (`engine.rs`, `propeller.rs`): the O-320 as a derived model (manifold pressure by throttle
   orifice flow, volumetric efficiency, indicated work in proportion to the trapped charge with one constant set by the
@@ -2002,9 +2003,19 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 8. **Tail strikes on a held pull at rotation** (found from the owner's flight): the tail touches past 12.9 deg
    pitch on the mains (15.5 deg just after lift-off). A normal rotation to 8-9 deg never reaches it; half stick or
    more held from 50 KIAS through lift-off does, within 0.7 s (peak pitch rate 40-54 deg/s at full aft stick, a
-   10.2 kN m nose-up moment of which half is the propeller slipstream on the tailplane at full power). The slipstream
-   is applied at its full far-wake speed where the tube covers the tailplane, with no mixing over the 4.8 m from the
-   disc; carrying the tube down with the wing's downwash (a trial) moved the strike attitude by under 1 deg. The
+   10.2 kN m nose-up moment of which half is the propeller slipstream on the tailplane at full power). Those
+   figures are from before 12 December 2026, when the slipstream was applied at its full far-wake speed where the
+   tube covered the tailplane. Since then the jet's edge is a mixing layer (Brown and Roshko 1974, eq. 5.3) and the
+   tailplane keeps 0.68 of the jet's rise in dynamic pressure, fitted to NACA Report 941's eq. 5 (the unfitted model
+   gave 1.4 to 1.6 times the report's gain in tail effectiveness with power). With full throttle and the stick held
+   full aft from rest the nose wheel now leaves the runway at 7.0 kt over the ground at 2,400 lb and 44.6 in (was
+   3.5), 14.9 kt with two aboard (was 8.0) and 2.3 kt at the aft limit (was 1.6); held there, the tail still drags
+   from about 11 kt and the aircraft leaves the ground stalled near 48 kt and drops a wing. No handbook gives the
+   speed at which a 172's nose wheel comes up; what is left in the model's favour of an early one is unverified: the
+   thrust line 0.09 m below the centre of mass, the main wheels' station, and 4.6 deg of pitch from the nose strut's
+   extension. Eased off as the nose wheel lifts (the handbook's soft-field take-off) it flies away at 44 to 48 KIAS
+   with the tail clear (`tests/ground.rs`). Carrying the tube down with the wing's downwash (a trial) moved the
+   strike attitude by under 1 deg. The
    page's touch stick reaches full elevator with a 70 pt drag, so an ordinary-looking pull is a large input. Strikes
    are now events with a time (`strike_time`, `strike_parts`) and the page shows one for 10 s.
 9. **Calibrations that stand in for predictions**: the propeller's section lift ceiling and its one degree of pitch

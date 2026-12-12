@@ -234,17 +234,23 @@ function goAround(frac = 0.5) {
 //   2.4 and 2.7, still nose wheel first; 0.4 at 1.9 and 2.2; half at 1.1 and 2.2, on the main wheels. No balloon.
 //   The thumb lifted 1, 2, 3 s into half the circle: 1.2, 1.1, 1.1 m/s from 10 ft and 2.3, 2.3, 2.3 from 15 ft, main
 //   wheels first (without the hold: 2.1, 1.7, 1.2 and 3.2, 3.4, 3.3 with the nose at -4 degrees).
+// MEASURED AGAIN 2026-12-12 on core a21aadbe (the propeller's jet on the tailplane by NACA Report 941). At throw 0.75
+// the 15 ft flare had moved: half the circle 2.49 m/s at 54 kt, and 0.6 of it a 4.16 m balloon, 5.20 m/s, propeller
+// strike, gear collapsed (the last assertion of the first test failed). HAND.throw.pitch is 0.70 for that, and the
+// figures beside the bounds are that core's at 0.70 (lab notebook gradsim-aft-stick-2026-12-12, "Touch flare"):
+//   no flare 3.14 and 3.71 m/s; a third of the circle 2.31 and 2.59; 0.4 at 1.84 and 2.12; half at 1.08 and 2.12 on
+//   the main wheels. Lifted at 1, 2, 3 s: 1.19, 1.13, 1.08 and 2.23, 2.33, 2.30. No bound was changed.
 // TO MEASURE AGAIN (a new core): SHOW=1 node --test test/flight-page-touch.test.mjs prints every row below; the
 // bounds are the numbers in BOUND. The sweeps the values were chosen from are the notebook's flare.mjs.
 const BOUND = {
   balloon: 0.15,                       // m above the height the flare began at
   across: 15,                          // m from the centreline (the runway is 150 ft wide: 22.9 m a side)
-  softer: 0.4,                         // m/s: a third and more of the circle lands this much softer than no flare (least measured: 0.9)
-  half: { 3.2: 1.8, 4.7: 2.6 },        // m/s, half the circle held (measured 1.10 and 2.15; from 15 ft no throw does better than 1.9)
-  halfPitch: -1,                       // degrees at touchdown, half the circle (measured +1.9 and +0.4)
-  lifted: 0.3,                         // m/s harder than the same flare held, at most (measured +0.09 from 10 ft, +0.22 from 15 ft)
-  liftedPitch: -1,                     // degrees (measured +1.6 to +1.9 from 10 ft, -0.4 to -0.2 from 15 ft)
-  inFt: [500, 3000],                   // the touchdown line's "ft in": past the threshold, from the 900 m start (measured 1280 to 1620)
+  softer: 0.4,                         // m/s: a third and more of the circle lands this much softer than no flare (least measured: 0.83)
+  half: { 3.2: 1.8, 4.7: 2.6 },        // m/s, half the circle held (measured 1.08 and 2.12; from 15 ft no throw does better than 1.8)
+  halfPitch: -1,                       // degrees at touchdown, half the circle (measured +2.0 and +0.3)
+  lifted: 0.3,                         // m/s harder than the same flare held, at most (measured +0.11 from 10 ft, +0.21 from 15 ft)
+  liftedPitch: -1,                     // degrees (measured +1.7 to +2.0 from 10 ft, -0.4 to -0.2 from 15 ft)
+  inFt: [500, 3000],                   // the touchdown line's "ft in": past the threshold, from the 900 m start (measured 1220 to 1640)
 };
 
 test("a new pilot's flare: a third to half of the circle held from 10 or 15 ft lands on the runway without a balloon", { skip }, () => {
@@ -263,7 +269,7 @@ test("a new pilot's flare: a third to half of the circle held from 10 or 15 ft l
       if (frac === 0.5) assert.ok(r.sink < BOUND.half[wheels] && r.pitch > BOUND.halfPitch && mains(r), `half the circle is a flare, on the main wheels: ${what}`);
     }
   }
-  // Past that the aircraft, not the law, has the say: 0.6 held from 15 ft balloons 2.9 m and comes down at 4.7 m/s, whole.
+  // Past that the aircraft, not the law, has the say: 0.6 held from 15 ft balloons 2.5 m and comes down at 4.6 m/s, whole.
   const far = fly1(0.6, 4.7);
   show(`0.6 of the circle from 15 ft: ${row(far)}`);
   assert.equal(far.status, "Flying", row(far));
@@ -291,9 +297,10 @@ test("a go-around after the thumb was lifted in the flare: with the power the he
   assert.ok(r.stickAfter[1] < 0.5 * r.stickAtPower && r.stickAfter[3] < 0.06 * r.stickAtPower, `a second later under half of it, three seconds later a twentieth: ${r.stickAfter}`);
   assert.equal(r.stickAfter[8], 0, "and then none");
   assert.equal(r.status, "Flying");
-  // MEASURED: it does not touch (lowest 2.7 m), climbs to 37 m with nobody flying, nose at most 15.7 degrees, least
-  // 51 KIAS. That nose and that speed are the aircraft's at full power on the approach trim: with no pull at all
-  // before the power (it lands, and goes) 17.1 degrees and 51 KIAS. The pull that was held adds nothing to them.
+  // MEASURED (core a21aadbe, throw 0.70): it does not touch (lowest 2.6 m), climbs to 34 m with nobody flying, nose at
+  // most 13.9 degrees, least 55 KIAS. That nose and that speed are the aircraft's at full power on the approach trim:
+  // with no pull at all before the power (it lands, and goes) 15.4 degrees and 54 KIAS. The pull that was held adds
+  // nothing to them. (On d427253a at 0.75: 2.7 m, 37 m, 15.7 degrees and 51 KIAS; without the pull 17.1 and 51.)
   assert.ok(r.high > 15, `it climbs away: ${r.high.toFixed(0)} m within ten seconds`);
   assert.ok(r.pitchMax < plain.pitchMax + 2 && r.kiasMin > plain.kiasMin - 3, `no pull is left to stall it: nose at most ${r.pitchMax.toFixed(1)} degrees and least ${r.kiasMin.toFixed(0)} KIAS; with no pull before the power ${plain.pitchMax.toFixed(1)} and ${plain.kiasMin.toFixed(0)}`);
 });

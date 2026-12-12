@@ -106,7 +106,16 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
  * 1.0; from 10 ft 1.9 at 0.55, 1.3 at 0.7, 1.1 at 0.75 and 0.8, 1.9 at 0.9. With flaps 30 selected on the way down
  * (59 KIAS, a steeper path) the same thumb under-flares instead: half the circle 2.0 to 2.4 m/s, 0.6 of it 0.8 to
  * 1.7, no balloon. 0.75 is kept: less gives away the flare at flaps 30 and from 10 ft, more floats from 15 ft.
- * The whole circle is still 0.75 of the elevator at rotation speed.
+ * RE-MEASURED 2026-12-12 on core a21aadbe (the propeller's jet on the tailplane by NACA Report 941), NOW 0.70. On
+ * that core the same stick flares more at idle, and the window above sits about 0.02 of the stick lower: at 0.75 half
+ * the circle from 15 ft is 0.176 of the stick and floats to 54 kt and 2.49 m/s (it was 2.15), 0.55 of it balloons
+ * 0.6 m (3.65 m/s) and 0.6 balloons 4.2 m and comes down at 5.2 m/s on the nose wheel: propeller strike, gear
+ * collapsed (on d427253a 2.9 m and 4.75 m/s, whole). At 0.70 the table is the old core's again: half the circle is
+ * 0.138 and 0.156 of the stick and lands at 1.05 (10 ft) and 2.08 m/s (15 ft) on the main wheels, 0.4 at 1.90 and
+ * 1.98, 0.55 from 15 ft at 3.1 with no balloon, 0.6 balloons 2.5 m and arrives at 4.6 m/s, whole. 0.65: 1.29 and 1.94,
+ * 0.6: 1.46 and 1.82, with a third of the circle 0.05 to 0.1 m/s harder each step. Flaps 30 gives up 0.1 m/s to 0.75
+ * (half the circle 2.3 and 1.7 against 2.2 and 1.75).
+ * The whole circle is 0.70 of the elevator at rotation speed.
  * `centre.pitch`: the time constant (s) of the pitch stick's return when the finger lifts, CHOSEN 1.0 from the same
  * flare with the thumb lifted 1, 2 and 3 s into it (a phone pilot does), so that the stick relaxes and does not jump.
  * RE-MEASURED with the above: from 10 ft, half the circle let go lands at 2.1, 1.7 and 1.2 m/s (at the yoke's 0.16 s:
@@ -118,7 +127,9 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
  * the flare is left. The flare is: airborne, below `agl` (m, the height the screen shows; the wheels are 1.3 m lower),
  * the lever at or under `throttle`. MEASURED 2026-12-12 on core d427253a, half the circle let go 1, 2 and 3 s in, on
  * the runway: 1.18, 1.12, 1.12 m/s from 10 ft and 2.28, 2.33, 2.25 from 15 ft, main wheels first at +1.6 to +1.9 and
- * -0.4 to -0.2 degrees, no balloon (the same flare held to the ground: 1.10 and 2.15).
+ * -0.4 to -0.2 degrees, no balloon (the same flare held to the ground: 1.10 and 2.15). On core a21aadbe at throw
+ * 0.70: 1.19, 1.13, 1.08 and 2.23, 2.33, 2.30, at +1.7 to +2.0 and -0.4 to -0.2 degrees (held: 1.08 and 2.12). The
+ * figures below this line are d427253a's at 0.75 and were not all flown again.
  *   `centre` (s): how the held pull relaxes inside the flare, CHOSEN Infinity (it stays). Holding and then relaxing
  *   slowly was worse at every lift: 8 s gives 1.47, 1.28, 1.08 and 2.50, 2.63, 2.60 m/s; 4 s 1.63, 1.33, 1.09 and
  *   2.70, 2.62, 2.71 with the nose at -2 degrees.
@@ -130,9 +141,10 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
  *   0.15 3.2 to 3.6 m/s, at 0.2 a 4 to 5 m balloon, then out of the gate, the nose down to -8 degrees and a propeller
  *   strike at 1200 fpm. So with power on the pull relaxes, as it does everywhere else.
  * Only a pull is held, never a push. Full power after a lifted thumb: the stick is 0.135, a second later 0.05, three
- * seconds later 0.007, then zero; the climb is the same as with no pull before the power (test: a go-around).
+ * seconds later 0.007, then zero; the climb is the same as with no pull before the power (test: a go-around). At
+ * throw 0.70 on a21aadbe: 0.126, 0.046, 0.006, zero.
  */
-export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.75, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
+export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.70, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
 
 /** The circle's curve: travel u (0..1 past the dead centre) to the share of the throw, u (soft + (1 - soft) u^2). */
 export const handCurve = (x, soft = HAND.soft) => { const u = Math.min(1, Math.abs(x)); return Math.sign(x) * u * (soft + (1 - soft) * u * u); };
