@@ -575,10 +575,9 @@ impl C172 {
             None => (Wrench::ZERO, Vec::new(), still, Propulsion::none(s[ENGINE])),
             Some(f) => {
                 let p = self.propulsion(t, m, s, u, d, &f, env, feeds);
-                let (increase, radius, swirl) = propeller::slipstream(p.propeller.thrust, p.propeller.torque, f.density, f.velocity.x);
+                let jet = propeller::slipstream(p.propeller.thrust, p.propeller.torque, f.density, f.velocity.x);
                 let turning = p.propeller.thrust > 0.0;
-                let wash =
-                    Flow { slipstream: turning.then_some(Slipstream { hub: self.propeller.hub.lift(), increase, radius, swirl }), ..f };
+                let wash = Flow { slipstream: turning.then_some(Slipstream::behind(self.propeller.hub.lift(), jet, f.velocity.x)), ..f };
                 let (a, strips, wing) = self.airframe_wrench_with(&wash, u, d.flaps, cg, params);
                 (a, strips, wing, p)
             }

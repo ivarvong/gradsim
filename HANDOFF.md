@@ -1,5 +1,24 @@
 # Handoff: final state, 30 November 2026
 
+## Branch `aft-stick-roll`, 12 December 2026 (NOT merged, NOT deployed; defect 1 of the list below)
+
+Core `a21aadbe` (was `d427253a`). `./check.sh` on this branch: ALL CHECKS PASSED, node 377/0; fingerprints smoke
+`57e5b99b304dedb4` (was `8677dd9d37bdcc7a`), C172 circuit `e7b5571229347870` (was `72676dcebd48d69f`), SR-71 take-off
+`d550661ce3648150` and cruise `ff2f3169d137f88e` unchanged. No Playwright check was run on it. Saved-state format
+unchanged.
+What changed: the propeller's jet has a mixing layer at its edge (Brown and Roshko 1974, eq. 5.3), a strip takes the
+jet's mean dynamic pressure, and the tailplane keeps 0.68 of the jet's rise in dynamic pressure, fitted to NACA
+Report 941 eq. 5 (the model gave 1.4 to 1.6 times the report's gain in tail effectiveness with power). Full throttle
+with the stick held full aft from rest: nose wheel off at 7.0 kt over the ground at the reference loading (was 3.5),
+14.9 kt with two aboard (was 8.0), 2.3 kt at the aft limit (was 1.6). Held full aft it still drags its tail and
+crashes near 48 kt; eased off as the nose wheel lifts (the handbook's soft-field take-off) it leaves at 44-48 KIAS
+with the tail clear (`core/tests/ground.rs`). The idle case is unchanged in kind: nose wheel back down at 19.2 KIAS
+(27 kt through the air), and the numbers say why. No source gives the speed at which a 172's nose wheel comes up;
+"40-50 KIAS" was not supported by anything found. Unverified and left: thrust-line height against the centre of
+mass, the main wheels' station (58.2 in), the nose strut's travel, the tailplane's area. One test bound moved: the
+scripted keyboard pilot with auto-rudder reaches 3.21 deg to the PAPI on the last mile (bound 3.16 to 3.25); its
+glide law wants retuning. Notes: `~/code/lab_notebook/gradsim-aft-stick-2026-12-12/NOTES.md`.
+
 ## Update 2026-12-09 (supersedes the section below where they disagree)
 
 Live: version `6e598a9f-1a22-4074-9240-8356fce04b27` at 100 %, main `8cd3c70`, core `d427253a`. `./check.sh` on that

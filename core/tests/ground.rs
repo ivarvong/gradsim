@@ -411,3 +411,157 @@ fn at_idle_the_elevator_raises_the_nose_wheel_only_with_speed() {
     row("Full aft stick at idle, flaps 30, at 20 KIAS: the nose wheel stays down", 1.0, (slow < 3.0) as i32 as f64, 0.0, "", src);
     row("Full aft stick at idle, flaps 30, at 40 KIAS: the nose wheel comes up", 1.0, (fast > 5.0) as i32 as f64, 0.0, "", src);
 }
+
+/// The load on the tail skid, N.
+fn skid_load(s: &Session) -> f64 {
+    use simcore::c172::{mass, FUEL_LEFT, FUEL_RIGHT};
+    use simcore::time::Time;
+    use simcore::vehicle::GearLeg;
+    let (veh, env, state, _) = s.c172_parts().unwrap();
+    let cg = mass::mass_props(&state.discrete.loading, [state.body.stores[FUEL_LEFT], state.body.stores[FUEL_RIGHT]]).1;
+    let leg = GearLeg { at: veh.gear[3].at - cg, ..veh.gear[3] };
+    leg.stiffness * leg.compression(env, Time::at(state.body.tick, s.dt(), 0.0), &state.body.motion)
+}
+
+/// A take-off from rest with the stick full aft as the throttle is opened fully.
+struct AftStick {
+    /// Ground speed and indicated airspeed, kt, when the nose wheel left the runway.
+    nose_off: (f64, f64),
+    /// Whether the tail skid touched, and the highest pitch attitude, deg.
+    skid: bool,
+    peak_pitch: f64,
+    /// Indicated airspeed, kt, when the main wheels left the runway (NaN if they did not).
+    lift_off: f64,
+    /// It climbed through 50 ft, still flying.
+    climbed: bool,
+    status: simcore::sim::Status,
+}
+
+/// Eight seconds at idle, then full throttle with the stick full aft, on level ground in calm air. `ease`: once the
+/// nose wheel is off the pilot holds 9 deg of pitch with the elevator (the soft-field take-off's "nose wheel just
+/// clear", well short of the 12.3 deg at which the tail touches) and after lift-off 7 deg; otherwise the stick stays
+/// full aft whatever happens. A minute, or until it has climbed 50 ft or the flight has ended.
+fn aft_stick_takeoff(load: &str, flaps: simcore::controls::FlapLever, ease: bool) -> AftStick {
+    let mut s = parked(Terrain::Level { elevation: 3.54 }, 0.0, load);
+    let with = |pitch: f64, roll: f64, yaw: f64, throttle: f64| Controls { flaps, ..analog(pitch, roll, yaw, throttle) };
+    s.advance(&with(0.0, 0.0, 0.0, 0.0), 8 * HZ as u64).unwrap();
+    let start = s.snapshot().agl;
+    let mut out = AftStick {
+        nose_off: (f64::NAN, f64::NAN),
+        skid: false,
+        peak_pitch: f64::MIN,
+        lift_off: f64::NAN,
+        climbed: false,
+        status: simcore::sim::Status::Flying,
+    };
+    for _ in 0..(60 * HZ) {
+        let x = s.snapshot();
+        let loads = leg_loads(&s);
+        let kias = x.indicated_airspeed / KT;
+        if out.nose_off.0.is_nan() && loads[0] <= 0.0 {
+            out.nose_off = (x.ground_speed / KT, kias);
+        }
+        if out.lift_off.is_nan() && !out.nose_off.0.is_nan() && loads[1] + loads[2] <= 0.0 {
+            out.lift_off = kias;
+        }
+        out.skid |= skid_load(&s) > 0.0;
+        out.peak_pitch = out.peak_pitch.max(x.pitch.degrees());
+        out.status = x.status;
+        out.climbed = x.agl > start + 50.0 * FT;
+        if out.climbed || x.status != simcore::sim::Status::Flying {
+            break;
+        }
+        let (roll, yaw) = level(&x);
+        let pitch = if ease && !out.nose_off.0.is_nan() {
+            let target: f64 = if out.lift_off.is_nan() { 9.0 } else { 7.0 };
+            ((target.to_radians() - x.pitch.radians()) * 12.0 - x.body_rate[1] * 2.0).clamp(-1.0, 1.0)
+        } else {
+            1.0
+        };
+        s.advance(&with(pitch, roll, yaw, 1.0), 1).unwrap();
+    }
+    out
+}
+
+#[test]
+fn full_throttle_with_the_stick_full_aft_does_not_lift_the_nose_wheel_at_a_walk() {
+    // The tailplane's share of the propeller's jet is NACA Report 941's (eq. 5; `aero::TAIL_JET_RECOVERY`, the fit in
+    // `tests/aero.rs`), and the jet's edge mixes with the air around it on the way to the tail (Brown and Roshko
+    // 1974, eq. 5.3). With momentum theory's whole jet the nose wheel came off at 3.5 kt over the ground at the
+    // reference loading and at 8.0 kt with two aboard; no handbook gives a speed for it (the 172P's, p. 4-14, and
+    // FAA-H-8083-3C p. 6-13 say only that back pressure takes the weight off the nose wheel as the aircraft
+    // accelerates), so the rows hold what statics with the report's jet gives, and that the nose wheel leaves first.
+    use simcore::controls::FlapLever;
+    let src = "statics about the main wheels with the tailplane's share of the jet from NACA Report 941 eq. 5";
+    let cases = [
+        ("2,400 lb at 44.6 in", "load 340 300 28 0", Some(5.0)),
+        ("two aboard, 2,070 lb", "load 340 0 0 0", Some(10.0)),
+        ("aft limit, 2,382 lb at 47.25 in", "load 200 340 110 0", None),
+    ];
+    for (name, load, floor) in cases {
+        let run = aft_stick_takeoff(load, FlapLever::Up, false);
+        println!(
+            "RESULT full throttle, stick held full aft from rest, flaps up, {name}: nose wheel off at {:.1} kt over the ground ({:.1} KIAS), tail skid {}, main wheels off at {:.1} KIAS, peak pitch {:.1} deg, {:?}",
+            run.nose_off.0,
+            run.nose_off.1,
+            if run.skid { "on the runway" } else { "clear" },
+            run.lift_off,
+            run.peak_pitch,
+            run.status
+        );
+        if let Some(floor) = floor {
+            row(
+                &format!("Full throttle, stick full aft from rest, {name}: nose wheel still down at {floor:.0} kt"),
+                1.0,
+                (run.nose_off.0 > floor) as i32 as f64,
+                0.0,
+                "",
+                src,
+            );
+        }
+        row(
+            &format!("Full throttle, stick full aft from rest, {name}: the nose wheel leaves before the main wheels, below 40 KIAS"),
+            1.0,
+            (run.nose_off.1 < 40.0 && (run.lift_off.is_nan() || run.lift_off >= run.nose_off.1)) as i32 as f64,
+            0.0,
+            "",
+            "FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll)",
+        );
+    }
+}
+
+#[test]
+fn a_soft_field_takeoff_lifts_off_and_climbs() {
+    // The handbook's soft-field take-off (172P p. 4-14: flaps 10, lifted off "as soon as practical in a slightly tail
+    // low attitude"; FAA-H-8083-3C p. 6-13): full aft stick as the power comes in, and the back pressure eased as the
+    // nose wheel comes off. It leaves the runway below the normal take-off's 55 KIAS rotation, the tail clear.
+    use simcore::controls::FlapLever;
+    for (name, load) in [("2,400 lb at 44.6 in", "load 340 300 28 0"), ("two aboard, 2,070 lb", "load 340 0 0 0")] {
+        let run = aft_stick_takeoff(load, FlapLever::Ten, true);
+        println!(
+            "RESULT soft-field take-off, flaps 10, {name}: nose wheel off at {:.1} KIAS, main wheels off at {:.1} KIAS, peak pitch {:.1} deg, tail skid {}, {:?}",
+            run.nose_off.1,
+            run.lift_off,
+            run.peak_pitch,
+            if run.skid { "touched" } else { "clear" },
+            run.status
+        );
+        let src = "172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13";
+        row(
+            &format!("Soft-field take-off, flaps 10, {name}: off the runway below 55 KIAS"),
+            1.0,
+            (run.lift_off < 55.0) as i32 as f64,
+            0.0,
+            "",
+            src,
+        );
+        row(
+            &format!("Soft-field take-off, flaps 10, {name}: the tail stays clear and it climbs through 50 ft"),
+            1.0,
+            (!run.skid && run.climbed && run.status == simcore::sim::Status::Flying) as i32 as f64,
+            0.0,
+            "",
+            src,
+        );
+    }
+}

@@ -319,8 +319,11 @@ pub struct Flow<T = f64> {
     pub slipstream: Option<Slipstream<T>>,
 }
 
-/// The propeller's slipstream as a tube behind the disc (momentum theory, `propeller::slipstream`): axial speed-up
-/// and a solid-body swirl in the propeller's sense of rotation (CHOSEN profile), both full inside the tube's radius.
+/// The propeller's slipstream as a jet behind the disc (momentum theory, `propeller::slipstream`): the far wake's
+/// axial speed-up and a solid-body swirl in the propeller's sense of rotation (CHOSEN profile), inside the
+/// contracted radius. The jet's edge is a turbulent mixing layer that thickens with the distance behind the disc
+/// (`spread`), so a surface far behind a hard-working propeller at low speed meets a wider, slower jet than the
+/// far wake of the disc; with the air coming fast past the jet the edge stays thin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slipstream<T = f64> {
     /// Hub position from the centre of mass, body axes.
@@ -331,33 +334,112 @@ pub struct Slipstream<T = f64> {
     pub radius: T,
     /// Swirl speed at the tube's edge, m/s (the air turns with the propeller: +x body).
     pub swirl: T,
+    /// The mixing layer's vorticity thickness per metre behind the disc: `SHEAR_GROWTH` times
+    /// (U_jet - U_outside) / (U_jet + U_outside).
+    pub spread: T,
+    /// The jet's own share of its speed, increase / (outside + increase): 1 standing still. It places the layer so
+    /// that the jet's momentum is kept (`Slipstream::on`).
+    pub share: T,
 }
 
+/// Growth of a turbulent mixing layer between two streams of the same density: its vorticity thickness (the
+/// velocity difference over the profile's greatest slope) is 0.181 x (U1 - U2) / (U1 + U2). Brown and Roshko, "On
+/// density effects and large structure in turbulent mixing layers", J. Fluid Mech. 64 (1974), eq. 5.3, p. 787 (the
+/// best line through the measurements they collect; their own preference at U2 = 0 is nearer 0.16).
+pub const SHEAR_GROWTH: f64 = 0.181;
+
+/// The part of the jet's rise in dynamic pressure that the tailplane keeps. CALIBRATED to the power-on stabilizer
+/// effectiveness of single-engine tractor monoplanes, NACA Report 941 (Weil and Sleeman, 1949), eq. 5 and fig. 10,
+/// p. 409-410: R_t = 1 + 2.1 T_c (D / b_t) (1 - |d_t| / D), T_c = T / (rho V^2 D^2), which for this tailplane
+/// (D 1.905 m, span 3.45 m, 0.30 m above the thrust line) is 1 + 0.977 T_c. Momentum theory's jet on the strips,
+/// with nothing lost, gives 1 + 1.55 T_c at T_c 0.05 falling to 1 + 1.36 T_c at T_c 1; the report (p. 408) puts the
+/// difference down to the slipstream's distortion at the tail, behind the fuselage. `tests/aero.rs` holds the fit.
+/// The fin keeps the whole jet: the report measured the horizontal tail only.
+pub const TAIL_JET_RECOVERY: f64 = 0.68;
+
 impl<T: Scalar> Slipstream<T> {
+    /// The jet behind a disc at `hub` from momentum theory's far wake (`propeller::slipstream`), with the air
+    /// outside it passing at `outside` m/s. Standing still is not a corner of these expressions: a little air from
+    /// behind (down to a tenth of the speed-up against the jet) is taken as it comes, and thickens the layer.
+    pub fn behind(hub: V<Body, T>, (increase, radius, swirl): (T, T, T), outside: T) -> Slipstream<T> {
+        let outside = outside.max(increase * -0.1);
+        let spread = increase / (outside * 2.0 + increase).max(1.0e-6) * SHEAR_GROWTH;
+        let share = increase / (outside + increase).max(1.0e-6);
+        Slipstream { hub, increase, radius, swirl, spread, share }
+    }
+
     /// The slipstream's effect on a strip at `at` (width `width` across its span, horizontal or vertical): the
-    /// fraction of the strip inside the tube, and the air velocity there (body axes, aft is -x).
-    pub fn on(&self, at: V<Body, T>, width: T, vertical: bool) -> (T, V<Body, T>) {
+    /// means over the strip's width of the jet's share g of its full speed-up and of g squared, and the air
+    /// velocity of the full jet there (body axes, aft is -x).
+    ///
+    /// The profile across the jet's edge is a straight ramp of the mixing layer's vorticity thickness b, from the
+    /// full speed-up at r_c - b/2 to none at r_c + b/2. Its middle r_c is where the jet keeps the momentum it left
+    /// the disc with: with g the ramp, V the speed outside and D the speed-up, the excess momentum flux
+    /// rho D (V + D g) g over the section stays rho D (V + D) pi R^2, which with the ramp's integrals
+    /// (g: r_c^2 + b^2/12; g^2: r_c^2 - b r_c / 3 + b^2/12, both times pi) is
+    /// r_c^2 - (share) b r_c / 3 + b^2/12 = R^2. With no layer (b = 0) this is the tube with a sharp edge. Once the
+    /// layer has eaten through to the axis (b > 2 r_c: more than about 11 radii behind a disc standing still) the
+    /// ramp is kept and the speed on the axis falls below the full speed-up; the placing is then no longer exact.
+    pub fn on(&self, at: V<Body, T>, width: T, vertical: bool) -> (T, T, V<Body, T>) {
         if at.x > self.hub.x || width <= 0.0 {
-            return (T::ZERO, V::ZERO);
+            return (T::ZERO, T::ZERO, V::ZERO);
         }
         let d = v(T::ZERO, at.y - self.hub.y, at.z - self.hub.z);
         let r = self.radius;
-        let overlap = |c: T, half: T| ((c + width * 0.5).min(half) - (c - width * 0.5).max(-half)).max(0.0) / width;
-        let fraction = if vertical {
-            let half = num::sqrt((r * r - d.y * d.y).max(0.0));
-            overlap(d.z, half)
+        let (along, off) = if vertical { (d.z, d.y) } else { (d.y, d.z) };
+        let b = (self.hub.x - at.x) * self.spread;
+        let (mean, square) = if b < 1.0e-6 {
+            let half = num::sqrt((r * r - off * off).max(0.0));
+            let inside = ((along + width * 0.5).min(half) - (along - width * 0.5).max(-half)).max(0.0) / width;
+            (inside, inside)
         } else {
-            let half = num::sqrt((r * r - d.z * d.z).max(0.0));
-            overlap(d.y, half)
+            let k = self.share / 6.0;
+            let middle = b * k + num::sqrt((r * r + b * b * (k * k - 1.0 / 12.0)).max(1.0e-6));
+            let (inner, outer) = ((middle - b * 0.5).max(0.0), middle + b * 0.5);
+            let off2 = off * off;
+            let (s_in, s_out) = (num::sqrt((inner * inner - off2).max(0.0)), num::sqrt((outer * outer - off2).max(0.0)));
+            // The ramp g = (outer - rho) / b, rho = sqrt(s^2 + off^2), and its square, integrated along the strip
+            // from the point nearest the axis: (g, g^2).
+            let ramp = |s: T| {
+                let rho = num::sqrt(s * s + off2);
+                let log = if off2 > 1.0e-18 { off2 * num::ln((s + rho) / num::sqrt(off2)) } else { T::ZERO };
+                let first = s * rho + log;
+                ((outer * s - first * 0.5) / b, (outer * outer * s - outer * first + s * s * s / 3.0 + off2 * s) / (b * b))
+            };
+            // The profile and its square integrated from the nearest point out to `a` along the strip (odd in `a`).
+            let to = |a: T| {
+                let m = a.abs();
+                let (far, near) = (ramp(m.min(s_out)), ramp(m.min(s_in)));
+                let part = (m.min(s_in) + far.0 - near.0, m.min(s_in) + far.1 - near.1);
+                if a < 0.0 {
+                    (-part.0, -part.1)
+                } else {
+                    part
+                }
+            };
+            let (hi, lo) = (to(along + width * 0.5), to(along - width * 0.5));
+            (((hi.0 - lo.0) / width).max(0.0), ((hi.1 - lo.1) / width).max(0.0))
         };
-        if fraction <= 0.0 {
-            return (T::ZERO, V::ZERO);
+        if mean <= 0.0 {
+            return (T::ZERO, T::ZERO, V::ZERO);
         }
         let reach = d.norm().min(r);
         let unit = d.unit().unwrap_or(V::ZERO);
         // Solid-body swirl: speed swirl * reach / r, in the direction x cross d.
         let swirl = v(T::ONE, T::ZERO, T::ZERO).cross(unit) * (self.swirl * reach / r);
-        (fraction, v(-self.increase, T::ZERO, T::ZERO) + swirl)
+        (mean, square, v(-self.increase, T::ZERO, T::ZERO) + swirl)
+    }
+
+    /// The share of the full speed-up that gives a strip the jet's mean dynamic pressure over its width: with V
+    /// the strip's own speed through the air along x, D the speed-up and g the profile, (V + D f)^2 is the mean
+    /// of (V + D g)^2 less V^2, times `recovery`, plus V^2.
+    pub fn share_of(&self, axial: T, mean: T, square: T, recovery: f64) -> T {
+        let d = self.increase;
+        if d < 1.0e-9 {
+            return mean;
+        }
+        let axial = axial.max(0.0);
+        (num::sqrt((axial * axial + (axial * d * mean * 2.0 + d * d * square) * recovery).max(1.0e-9)) - axial) / d
     }
 }
 
@@ -451,7 +533,7 @@ impl<T: Scalar> WingWake<T> {
         let eta = self.eta(strip.at);
         let Some(ss) = flow.slipstream else { return eta };
         let fin = matches!(strip.plane, Plane::Fin);
-        let (frac, _) = ss.on(strip.at, strip.area / strip.chord, fin);
+        let (frac, _, _) = ss.on(strip.at, strip.area / strip.chord, fin);
         // The jet is only partly the wing's wake: half the deficit remains where the slipstream
         // washes the surface (the two flows mix over the fuselage). ESTIMATE.
         eta + (T::ONE - eta) * frac.clamp(0.0, 1.0) * 0.5
@@ -477,8 +559,10 @@ impl<T: Scalar> Strip<T> {
         let mut u = flow.at(self.at, self.roll_relief);
         if let Some(ss) = flow.slipstream {
             let fin = matches!(self.plane, Plane::Fin);
-            let (fraction, air) = ss.on(self.at, self.area / self.chord, fin);
-            if fraction > 0.0 {
+            let (mean, square, air) = ss.on(self.at, self.area / self.chord, fin);
+            if mean > 0.0 {
+                let recovery = if matches!(self.plane, Plane::Tailplane { .. }) { TAIL_JET_RECOVERY } else { 1.0 };
+                let fraction = ss.share_of(u.x, mean, square, recovery);
                 // The swirl acts on the fin (the spiralling slipstream); at the wing root and tailplane the cowling,
                 // cabin and fuselage shield the strips from it (CHOSEN), so they see only the axial speed-up.
                 let air = if fin { air } else { v(air.x, T::ZERO, T::ZERO) };
