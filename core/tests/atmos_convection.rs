@@ -8,6 +8,43 @@ use simcore::env::Geodetic;
 use simcore::num::Angle;
 
 #[test]
+fn cloud_base_from_the_dew_point_spread() {
+    use simcore::atmos::moist::{dew_point, lcl_height, saturation_pressure};
+    // Lawrence 2005 (BAMS 86, 225) Table 3, t = 15 C: the LCL by iteration, and by eq. 22 (125 m per K of spread).
+    // Ours: eq. 22 from our dew point, and an iterated parcel (dry adiabat, mixing ratio kept, hydrostatic pressure).
+    let t0 = 288.15;
+    for (rh, iterative) in [(0.9, 204.8), (0.7, 678.6), (0.5, 1282.9)] {
+        let td = dew_point(t0, rh);
+        let rule = lcl_height(t0, td);
+        let (mut z, mut p, mut t) = (0.0f64, 100_000.0f64, t0);
+        let e0 = saturation_pressure(td);
+        let r = 0.622 * e0 / (p - e0);
+        while saturation_pressure(t) > r * p / (0.622 + r) {
+            let dz = 0.5;
+            t -= 9.806_65 / 1005.7 * dz;
+            p *= (-9.806_65 * dz / (287.05 * t)).exp();
+            z += dz;
+        }
+        assert!(row(
+            &format!("Cloud base at 15 C, RH {:.0} %, rule 125 m/K", rh * 100.0),
+            iterative,
+            rule,
+            0.02 * iterative + 5.0,
+            "m",
+            "Lawrence 2005 Table 3 (iterative)"
+        ));
+        assert!(row(
+            &format!("Cloud base at 15 C, RH {:.0} %, lifted parcel", rh * 100.0),
+            iterative,
+            z,
+            0.01 * iterative + 2.0,
+            "m",
+            "Lawrence 2005 Table 3 (iterative)"
+        ));
+    }
+}
+
+#[test]
 fn carburettor_icing_bands() {
     use simcore::atmos::airdata::{carb_icing, CarbIcing};
     let k = |c: f64| c + 273.15;
@@ -30,7 +67,7 @@ fn carburettor_icing_bands() {
 fn row(item: &str, published: f64, modelled: f64, tol: f64, unit: &str, source: &str) -> bool {
     let pass = (modelled - published).abs() <= tol;
     println!(
-        "| {item} | {published:.3} {unit} | {modelled:.3} {unit} | {tol} {unit} | {} | {source} |",
+        "| {item} | {published:.3} {unit} | {modelled:.3} {unit} | {tol:.3} {unit} | {} | {source} |",
         if pass { "PASS" } else { "**MISS**" }
     );
     pass
