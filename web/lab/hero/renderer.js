@@ -76,6 +76,7 @@
 import { initGPU, tex, makeMipper, makeProfiler, m4, v3 } from "./gpu.js";
 import { FRAME_FLOATS } from "./shaders/common.js";
 import { createAtmosphere } from "./atmosphere.js";
+import { createPathTracer } from "./pt.js";
 import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
@@ -86,7 +87,7 @@ import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
 import { buildC172, loadC172Ao, surfaceAngles } from "./data/aircraft.js";
-import { toW, LAT0, LON0, M_EAST, M_NORTH } from "./data/frame.js";
+import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
 
@@ -121,6 +122,7 @@ export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow
  *   lightStep  the airport lights' intensity step by night (by day: S.lightStep, 0.3): a runway's lights are turned
  *              down at night (FAA high intensity steps: 100, 20, 4, 0.8, 0.16 per cent).
  */
+const Q_SHADOW_ALL = typeof location !== "undefined" && new URLSearchParams(location.search).get("q") !== "high";   // ultra: scenery casts into every cascade
 export const NIGHT = {
   twilight: [[0, 2.6], [-6, 0.53], [-12, -2.1], [-18, -3.2]], moonLux: 0.32, glowLux: 0.02, glowEl: 70, glowAz: 205, sunFloor: -7,
   keyHi: 10, keyAt: 0.01, keyLo: 0.22, minScene: 2e-4, panel: 1 / 255, panelCap: 0.1, lightStep: 0.02,
@@ -200,7 +202,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- uniforms ----
   const FU = new Float32Array(FRAME_FLOATS);
   const frameBuffer = device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const shadowFrames = [0, 1, 2, 3].map(() => device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  // Four cascades, then two top-down frames for the reference mode's height-field captures (pt.js).
+  const shadowFrames = [0, 1, 2, 3, 4, 5].map(() => device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
   const SU = new Float32Array(80);
   const shadowBuffer = device.createBuffer({ size: SU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
@@ -232,6 +235,22 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none
   // (the lighting pass still binds their shadow map, which is then clear).
   const clouds = await createClouds(gpu, frameBuffer, atmo, { weather: opts.clouds?.weather ?? "off", quality: opts.clouds?.quality ?? {} });
+  // The reference mode (pt.js) is built the first time S.pt is set, and a failure only turns it off: it can never
+  // stop the renderer from starting.
+  let pt = null, ptState = "off";   // off | building | on | failed
+  function ensurePt() {
+    if (ptState !== "off") return;
+    ptState = "building";
+    device.pushErrorScope("validation");
+    // Trees and buildings near the aircraft are traced as triangles (scenery.traceData); skipped scenery stays out.
+    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4), atmo, model, GB, SKIP.has("scenery") ? null : scenery.traceData?.() ?? null)
+      .then(async (p) => { const err = await device.popErrorScope(); if (err) throw new Error(err.message); p.setTargets(T.g, T.lighting.hdrView); pt = p; ptState = "on"; })
+      .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
+  }
+  // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
+  const moduleCtx = { gpu, frameBuffer, shadowFrames, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  const MODS = [];
+  for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
 
   /** Everything whose size is the output's: the G-buffer, the lighting pass and its HDR target, the post chain. */
   async function buildTargets(ow, oh, scale) {
@@ -244,6 +263,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const post = await createPost(gpu, frameBuffer, { ow, oh });
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
     clouds.resize({ depthView: g.depthView, hdrView: lighting.hdrView, width: rw, height: rh });
+    pt?.setTargets(g, lighting.hdrView);
     return { ow, oh, scale, rw, rh, g, lighting, post, textures: [gAlbedo, gNormal, gMat, gMotion, depth] };
   }
   const ow0 = opts.width ?? canvas.width, oh0 = opts.height ?? canvas.height;
@@ -262,6 +282,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     cam: "chase", sunAz: 108.91, sunEl: 6.59, sunTime: null, moon: null,
     mie: 5, ev: 0, tonemap: 0, bloom: 0.05, vignette: 0.35, sharpen: 1, cloud: 0,
     exposure: 1e-4, autoExposure: true, taa: true, time: 0, frame: 0, playing: false, debug: 0, landingLight: false,
+    pt: false, ptSpp: 512, ptBounces: 4, ptView: 0,   // the reference mode (pt.js): on, samples to accumulate, bounces, view (0 all, 1 sun only, 2 no sun, 3 irradiance)
     ...(opts.state ?? {}),
   };
   let drawnKey = "", drawnMode = null;   // the view of the last frame when the aircraft was drawn in it ("cockpit": the panel is in view)
@@ -295,7 +316,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   function updateUniforms(v) {
     const { cam, fs } = v, { ow: OW, oh: OH, rw: RW, rh: RH, scale: SCALE } = T;
     const aspect = OW / OH;
-    const jit = S.taa ? HALTON[S.frame % 8] : [0, 0];
+    // Reference mode: a new sub-pixel offset every sample (the R2 sequence), accumulated by pt.js, no temporal filter.
+    const jit = S.pt ? [(S.frame * 0.7548776662466927) % 1 - 0.5, (S.frame * 0.5698402909980532) % 1 - 0.5] : S.taa ? HALTON[S.frame % 8] : [0, 0];
     const jx = jit[0] * 2 / RW, jy = jit[1] * 2 / RH;
     // The projection: symmetric from a field of view, or the page's (its own tangents, the boresight off the centre).
     const tanY = cam.tanY ?? Math.tan(cam.fov / 2), tanX = cam.tanX ?? tanY * aspect, cx = cam.centre?.[0] ?? 0, cy = cam.centre?.[1] ?? 0;
@@ -315,10 +337,18 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // z, w: the boresight in NDC (0 for a centred projection), for passes that rebuild view rays from F.proj.
     FU.set([jx * 0.5, -jy * 0.5, cx, cy], 100);
     FU.set([S.time, S.frame, cam.near, S.mie], 104);
-    FU.set([tanX, tanY, SCALE, S.taa ? 0.1 : 1], 108);
+    FU.set([tanX, tanY, SCALE, S.taa ? 0.1 : 1], 108);   // (the temporal filter stays on in reference mode: it antialiases the forward pass's glass and sprites, which are drawn over the mean one sample a frame)
     FU.set([OW, OH, 1 / OW, 1 / OH], 112);
     FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116);
-    FU.set([S.sharpen, S.debug, S.cloud, 0], 120);
+    // dbg.w dims every emissive surface with the eye's adaptation (panel post lights on a rheostat): full by day,
+    // down to where a lit face sits near 0.3 after exposure by night, so the world outside stays visible.
+    FU.set([S.sharpen, S.debug, S.cloud, Math.min(1, 0.3 / (15.7 * S.exposure))], 120);
+    {
+      // The canopy shell's clearing about a low aircraft (terrain.js shellH): 250 m below 30 m, none above 80 m.
+      const p = fs?.posW, h = p ? p[1] - groundAt(p[0], p[2]) : 1e9;
+      const r = p ? 250 * (1 - Math.min(1, Math.max(0, (h - 30) / 50))) : 0;
+      FU.set([p ? p[0] : 0, p ? p[2] : 0, r, 0], 124);
+    }
     device.queue.writeBuffer(frameBuffer, 0, FU);
     // Cascades.
     const splits = v.mode === "cockpit" ? [14, 220, 1800, 9000] : [70, 520, 2300, 9000];
@@ -357,6 +387,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
   function render(v) {
     const st = updateUniforms(v), { g, lighting, post } = T, ac = !!st.fs && !SKIP.has("aircraft");
+    for (const m of MODS) m.update?.(st);
     atmo.buildStatic(S.mie);
     const enc = device.createCommandEncoder();
     atmo.update(enc, prof);
@@ -366,8 +397,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
       if (!SKIP.has("shadow")) {
         if (!SKIP.has("terrain")) terrain.drawShadow(pass, k);
-        if (!SKIP.has("scenery")) scenery.drawShadow(pass, k, cascades[k].centre, cascades[k].r, st.sun);
+        // The last cascade (to 9 km) holds terrain only: a tree's or a house's shadow is under a texel there, and
+        // drawing 200,000 hulls into it cost more than every other shadow together.
+        if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(pass, k, cascades[k].centre, cascades[k].r, st.sun);
         if (ac) aircraft.drawShadow(pass, k);
+        for (const m of MODS) m.drawShadow?.(pass, k, cascades[k], st);
       }
       pass.end();
     }
@@ -377,13 +411,20 @@ export async function createHeroRenderer(canvas, opts = {}) {
       if (!SKIP.has("terrain")) terrain.draw(pass);
       if (!SKIP.has("scenery")) scenery.draw(pass, st.eye, st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]));
       if (ac) aircraft.draw(pass, v.mode);
+      for (const m of MODS) m.drawGBuffer?.(pass, st);
       pass.end();
     }
-    lighting.encode(enc, prof);
+    if (S.pt) ensurePt();
+    if (S.pt && pt) {
+      pt.encode(enc, { FU, eye: st.eye, fs: ac ? st.fs : null, S, groundAt, worldKey: String(imageryDone),
+        // terrainOnly: the near field, whose trees and buildings pt.js traces as triangles (modules are told by st.terrainOnly).
+        world(pass, k, planes, terrainOnly) { if (!SKIP.has("terrain")) terrain.draw(pass, 4 + k); if (!SKIP.has("scenery") && !terrainOnly) scenery.draw(pass, st.eye, planes, 4 + k); for (const m of MODS) m.drawGBuffer?.(pass, { ...st, planes, topDown: true, terrainOnly: !!terrainOnly }, 4 + k); } });
+    } else lighting.encode(enc, prof);
     {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
       if (!SKIP.has("lights")) lights.draw(pass);
       if (ac) aircraft.drawForward(pass, v.mode);
+      for (const m of MODS) m.drawForward?.(pass, st);
       pass.end();
     }
     clouds.encode(enc, prof);
@@ -406,7 +447,6 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
     let target = exposureFor(scene, S.ev, N);
-    if (N.panel > 0 && drawnMode === "cockpit") target = Math.min(target, N.panelCap * 2 ** S.ev);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
     if (snapExposure) { instant = true; snapExposure = false; }
     S.exposure = instant ? target : S.exposure * (target / S.exposure) ** 0.25;
@@ -415,7 +455,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
 
   /** Converge exposure and the TAA history on a still frame drawn by `renderOne`. */
   async function settle(frames, renderOne) {
-    for (let i = 0; i < frames || !terrain.farShadowDone(); i++) { renderOne(); await device.queue.onSubmittedWorkDone(); await meterAndAdapt(i < 6); }
+    for (let i = 0; i < frames || !terrain.farShadowDone() || (S.pt && ptState === "building"); i++) { renderOne(); await device.queue.onSubmittedWorkDone(); await meterAndAdapt(i < 6); }
   }
 
   let rebuilding = false;
@@ -434,6 +474,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
 
   const core = {
     S, gpu, world, objects, model, scenery, terrain, clouds, prof, groundAt, imageryReady, PASSES, night: N,
+    /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
+    ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
     bootSeconds: (performance.now() - t0) / 1000,
     size: () => ({ out: [T.ow, T.oh], render: [T.rw, T.rh], scale: T.scale }),
     light: () => light,

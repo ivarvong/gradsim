@@ -228,9 +228,9 @@ fn skin(kind: i32, p: vec3f, n: vec3f, fw: f32, fv: vec3f) -> Skin {
   // the sky an interior surface sees past the roof and walls; ILLUSTRATIVE, the sun itself is shadow-mapped).
   var occ = i.ao * P.flags.y;
   if (m.surf.y <= 0.0 && m.base.a < 0.9) { occ *= mix(1.0, 0.5 * mix(0.3, 1.0, smoothstep(0.008, 0.06, dot(m.base.rgb, vec3f(0.2126, 0.7152, 0.0722)))), smoothstep(0.7, 0.95, m.surf.x)); }
-  if (m.surf.w > 0.0) { id = ${MAT.emissive}.0; param = m.surf.w; }
+  if (m.surf.w > 0.0) { id = ${MAT.emissive}.0; param = sqrt(m.surf.w); }
   // A display's lit segments (drawn in one saturated orange) glow a little; the rest of its face is only lit.
-  if (m.fx.w > 0.0) { id = ${MAT.emissive}.0; param = m.fx.w * sat((face.r - 1.5 * face.g - face.b) * 3.0); }
+  if (m.fx.w > 0.0) { id = ${MAT.emissive}.0; param = sqrt(m.fx.w * sat((face.r - 1.5 * face.g - face.b) * 3.0)); }
   o.albedo = vec4f(albedo, rough);
   o.normal = vec4f(N, id);
   o.mat = vec4f(m.base.a, occ, param, 0.0);

@@ -31,7 +31,7 @@ under `clouds/`). If code and this file disagree, the code is right and this fil
 `sunE` (w = exposure), `res` (internal width, height, 1/w, 1/h), `jitter` (xy this frame's jitter in uv; zw the
 boresight in NDC, 0 unless the projection is off-centre: the flight page's cockpit view), `misc` (time s, frame index, near plane
 m, mie scale), `proj` (tan half-fov x, tan half-fov y, render scale, TAA blend), `outRes`, `look` (tonemap, EV,
-bloom, vignette), `dbg` (sharpen, debug, cloud amount, 0).
+bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft` (aircraft x, z, canopy-shell clearing radius, spare).
 
 ## Depth and reprojection conventions
 
@@ -106,6 +106,179 @@ Samplers: `atmo.lin` (clamp), `atmo.linWrapU` (wrap in u, for sky/env). Mie scal
 
 The thin procedural cirrus in `CLOUD_WGSL` (`skyWithCloud`, `F.dbg.z`) is a placeholder and goes away when the
 volumetric pass lands.
+
+## The bar
+
+The owner's standing instruction for every decision in this renderer: "always think: what is the most ambitious
+version? that's what we're doing." Between a hack and the real technique, build the real technique, then make it fast
+without removing anything visible (temporal upscaling, culling, GPU-driven draws, caching). The reference is a
+photograph or a film plate of the same subject, judged in 1:1 crops, and, once it lands, the photo camera's
+progressive path tracer over the same scene data: every module should be able to say how far its real-time frame is
+from that ground truth. Ultra is the tier that is judged; `?q=high` exists to hold 60 fps and is derived from ultra,
+never the other way round. Licence rule, absolute: own code or public-domain / permissively open data with
+provenance. No GPL, no CC-BY-SA, no stock assets.
+
+## Team rules: grounded in the literature, and a lab page per module
+
+1. **Implement from the papers.** Each technique starts from its published source (the paper, the course notes, the
+   measured data set), not from memory of how such effects usually look. Cite the source where the code implements
+   it (authors, year, title, the equation or section number next to the line that implements it) and list the
+   sources in the module's notes.
+2. **Say what you approximated.** Wherever the code departs from the reference solution (a fitted lobe instead of
+   the integral, a truncated scattering order, a lower resolution, a temporal reuse), a comment states what the
+   reference would give and how large the difference is, measured where it can be and marked as inferred where not.
+3. **Validate against the path-traced reference.** The lead's reference mode in the photo camera (a progressive path
+   tracer over the same scene data) is the ground truth. A module is done when its real-time frame has been
+   compared with the reference for the same camera and sun, and the remaining differences are named.
+4. **Ship a lab page.** Every module has `web/lab/hero/<dir>/lab.html`: an interactive inspector for its technique,
+   with stage-by-stage views of the pipeline (each intermediate buffer or term on its own), sliders for the
+   parameters that matter, a way to cut the data open where it is volumetric or layered, and a real-time versus
+   reference compare. It is the module's debugging tool and the page the owner judges the work on. It must run on
+   its own (no flight page, no wasm core) and load in a few seconds. `clouds/lab.html` is the first; follow its
+   conventions for layout and URL state once it lands.
+
+## Reference mode: the path tracer (`pt.js`, `?pt=1`, `S.pt`)
+
+The ground truth of team rule 3. `?pt=1` (or `hero.set({ pt: true })`) replaces the lighting pass with a progressive
+path tracer; the picture converges while the camera, the light and the aircraft hold still, and restarts when any of
+them changes. `?spp=` samples to accumulate (default 512), `?bounces=` (default 4), `?ptv=` view: 0 everything, 1 the
+sun's direct light only, 2 everything but the sun's direct light at the first hit (sky and bounce light), 3 irradiance
+(white first hit, grey beyond), 4 irradiance with the first hit traced too. `hero.renderer.ptStats()` gives its state, the sample count and scene sizes. It is built the first time it is asked
+for, and a failure to build only turns it off (a warning in the console). Compare the same URL
+with and without `pt=1`: the cameras, the air along the view ray, the forward pass and the post chain are identical,
+so what differs is surface light transport (shadows, sky occlusion, bounce light, reflections).
+
+What it traces, and what it approximates, is stated at the top of `pt.js` and must be repeated wherever a reference
+frame is shown: the first hit is the rasteriser's G-buffer; the aircraft is traced exactly (BVH over its triangles);
+trees and buildings in a 4 km box about the aircraft (`?ptR=` half side, m) are traced as triangles: a TLAS over the
+tree instances, one BLAS per tree form over its finest mesh (trunk, limbs, every card) with the cards alpha-tested by
+the rasteriser's own cut-out, one BVH over the buildings' triangles, each hit shaded by the G-buffer shaders' own
+material code (`TREE_MATERIAL_WGSL`, `BLD_MATERIAL_WGSL`: change the look there and the reference follows). The
+terrain is two top-down height fields captured from the G-buffer draws: the box itself with the terrain alone (2 m
+texels), and 8 m over 16 km with trees and buildings as height, used only outside the box (there a tree is still a
+solid column under its crown). Not traced: the crown cores and hulls the rasteriser draws (stand-ins for the cards),
+clouds, glass, the propeller disc. `?ptv=4` is the irradiance view with the first hit traced as well: beside `ptv=3`
+it shows the traced geometry standing where the rasterised one does. Cost at 1280 x 800, 4 bounces, Apple GPU: about
+160 ms a sample (noisy, not under the lock); building the box: about 0.2 to 1 s and 6 to 10 MB, again each time the
+aircraft moves an eighth of the half side.
+A module's G-buffer draw feeds the reference automatically (its `draw` is called a second time with a top-down frame
+buffer when the fields are recaptured: do not assume a perspective camera in a G-buffer shader, and take the frame
+buffer you are given; `st.terrainOnly` is true for the near field, where trees and buildings are traced as triangles:
+a module drawing objects that the tracer does not have should still draw them there). Wanted from the owners, in
+order: the cloud volume as a traced medium (clouds), glass as a traced dielectric (aircraft), the leaf material
+without its baked crown terms (veg: `crownAo` in the albedo and `crownBeam` in the transmission are counted twice in
+the reference, where the crown itself shades its leaves).
+
+## World interface: nothing may assume the HPN box
+
+The ground is moving to the whole planet on open data with showcase regions (mountains, canyons, islands, a city
+bridge). The renderer and every module are written against this contract, not against Westchester:
+
+- **Frame.** W is a local frame about an origin that belongs to the loaded world: `ctx.frame` =
+  `{ lat0, lon0, mNorth, mEast, earthR, toW(lat, lon, h), toGeo(x, z) }` (`data/frame.js` `makeFrame`). Do not import
+  `LAT0` / `LON0` / `M_EAST` / `M_NORTH`; they are the HPN frame and will go. The affine map is exact at the origin
+  and wrong by tens of metres 15 km out, so a world re-origins as the aircraft travels (planned: every ~8 km, to the
+  nearest point of a fixed lattice so tiles agree). A module holding W-space buffers gets `rebase(frame, delta)` with
+  the W offset to subtract, and may instead keep data per tile in tile-local coordinates plus a per-tile origin
+  uniform, which never needs rebasing. Shaders already work camera-relative in float32; keep it that way.
+- **No extent.** No constant for the region size, its corners, or its centre. Everything is "what is loaded near
+  the camera": ask `groundAt(x, z)` (returns `NaN`-free height everywhere; coarse relief where no fine data is
+  loaded), iterate tiles the world hands over, and stream by distance. A fixed-size array sized to the 28 km box is
+  a bug.
+- **Relief is unbounded.** Elevation ranges from below sea level to 6 km in one view, with cliffs steeper than the
+  heightfield sampling: no hard-coded height ranges for fog, shadow depth bounds, cascade near/far, far-shadow
+  horizon tiles, canopy shells, or tree lines. Derive bounds from the loaded tiles' min/max.
+- **Sea level, latitude and biome vary.** Water is not only inland reservoirs (open ocean, surf, rivers in canyons);
+  sun paths, snow line, vegetation species and ground albedo come from data (landcover, climate, latitude), not from
+  what looks right for New York in October. Sun and moon come from the page's date and the frame's lat/lon.
+- **Curvature and atmosphere.** `curve()` is the parabolic approximation about the camera (drop error d^4 / 8R^3:
+  under 1 m to ~200 km); the atmosphere LUTs already assume a sphere of `RG` = 6371 km and need the camera's
+  altitude only. Views past ~200 km (high altitude, mountain ranges on the horizon) need true spherical
+  placement of far geometry: the lead's problem in `shaders/common.js`, flagged here so nobody bakes the parabola in.
+- **Data volume.** Per-region bakes stay under ~50 MB each and are streamed; say what a bake weighs.
+
+Where the code still breaks this contract today (to be removed, do not copy): `renderer.js` converts object
+positions with the imported HPN constants; `data/world.js` and `data/objects.js` load one fixed region and use the
+constants throughout; `terrain.js` clipmaps are camera-centred but their source grids are the fixed region plus one
+far relief; `photo.js` / `main.js` carry sun positions precomputed for HPN; the shot presets and `fly-sim.js`
+autopilot are written for HPN runway 16.
+
+## G-buffer encodings and the material model (what a geometry module writes)
+
+`GBUF_WGSL` (`terrain.js`) declares `GOut` and `motionOf`; include it and write all four targets.
+
+| Target | Channels |
+|---|---|
+| RT0 `rgba8unorm-srgb` | rgb base colour (linear in the shader; albedo, or specular colour for metals), a = perceptual roughness (alpha = roughness^2; floor 0.03) |
+| RT1 `rgba16float` | xyz world-space shading normal (unit, not encoded), w = material id as a float |
+| RT2 `rgba8unorm` | r metallic; g baked occlusion (1 = open; multiplied with GTAO, multi-bounce by albedo); b `param` (per material, below); a dielectric-reflectance cut (0 = the usual 4 %, 1 = none; for matte blacks) |
+| RT3 `rg16float` | motion (see conventions above); moving parts must pass their own previous transform |
+| depth | reversed-Z; alpha-tested geometry discards, no alpha-to-coverage |
+
+Material ids (`MAT` in `lighting.js`) and what `param` means:
+
+| id | Material | param |
+|---|---|---|
+| 0 | default: GGX + Lambert, F90 capped by roughness `(1 - r)^2` | unused |
+| 1 | foliage: two-sided, transmission toward the sun (yellow-green tinted), not cut by the crown's own leaves | transmission amount 0..1 (write ~0.75 x how much sun reaches this leaf through the crown) |
+| 2 | clearcoat: base layer + a smooth dielectric coat (roughness 0.06) | coat strength 0..1 |
+| 3 | water: shaded entirely in the lighting pass (analytic waves, Fresnel sky-view reflection, shore march, glitter); write the body colour as albedo | shore factor 0..1 (1 at the edge) |
+| 4 | emissive: base colour x luminance | sqrt(luminance / 4000 cd/m^2); all emissives dim with eye adaptation (`F.dbg.w`) |
+
+Units: albedo is physical (grass ~0.08-0.12, asphalt ~0.06-0.10, white paint ~0.8). The NAIP imagery is normalised
+to a mean luminance of 0.10. Lights that are sources (lamps, beacons) are not g-buffer: use the photometric sprite
+path (`lights.js`, candela in, `setDynamic` for moving ones).
+
+A new material model (anisotropy, sheen, a second specular lobe, subsurface) is the lead's to add in `lighting.js`:
+ask with the BRDF and the bits you need; ids 5..15 are free.
+
+## Modules: how a directory registers draws (`renderer.js`, `opts.modules`)
+
+A module is a factory `async (ctx) => module` listed in `createHeroRenderer(canvas, { modules: [...] })` (the lab
+page passes them from `main.js`; the flight page from its `?r=2` block). `ctx` = `{ gpu, frameBuffer, shadowFrames,
+GB, atmo, world, objects, model, groundAt, frame, Q }`:
+`gpu` (`gpu.js`: device, `shader()`, `tex()`), `frameBuffer` (the Frame uniform, bind at group 0 binding 0),
+`shadowFrames[k]` (a Frame-shaped uniform per cascade whose `viewProj` is the cascade's light matrix: bind it instead
+of `frameBuffer` in the shadow pipeline and reuse the same vertex shader), `GB` (the four colour formats),
+`atmo`, the loaded `world` / `objects` / aircraft `model`, `groundAt(x, z)` (bare-earth height in W), `frame` (the
+world frame, see "World interface"), `Q` (URL params).
+
+The module returns any of:
+
+- `update(st)`: once per frame before any pass. `st` = `{ cam, eye, sun, vpNJ, planes, fs }`: camera (`cam.eye`,
+  basis, fov), sun direction, unjittered view-projection, six frustum planes in world space (`a x + b y + c z + d >= 0`
+  inside; see `planesOf`), and the aircraft state `fs` (posW, bodyToW, surfaces, lights...).
+- `drawShadow(pass, k, cascade, st)`: into cascade k (`depth32float`, reversed, `depthCompare: "greater"`,
+  `unclippedDepth`); `cascade` = `{ centre, r, ... }` (a sphere in W: cull against it), texel size = `2 r / 2048`.
+  Choose the caster detail from the texel size, not from k. Alpha-test in the shadow shader if the surface does.
+- `drawGBuffer(pass, st, alt)`: into the g-buffer pass (four targets + depth, `depthCompare: "greater"`, write on).
+  `alt` undefined: the camera's view, bind `frameBuffer`. `alt` a number: bind `shadowFrames[alt]` instead (a
+  top-down orthographic frame for the reference mode's height fields; `st.planes` are then that box's four sides and
+  `st.topDown` is true). Skip the aircraft-like things that the path tracer traces as triangles.
+- `drawForward(pass, st)`: into the HDR target after lighting, depth read-only: transparent and emissive-sprite
+  work only; output pre-exposed luminance (x `F.sunE.w`) and apply aerial perspective yourself (`apLut`).
+
+Culling is the module's own (per chunk against `st.planes`, per instance in the vertex shader, or GPU-driven); the
+renderer does none for it. Every vertex shader applies `curve()` to camera-relative positions and writes motion.
+Each JS file exports `WGSL = { name: code }` for `validate.mjs` (naga). Quality tiers: `Q.get("q")` is `"high"` for
+the 60 fps tier; anything else is ultra, where nothing visible may be removed. A module that needs a new full-screen
+input (a height map for far occlusion, a wetness mask, a cloud shadow map) hands the lead `{ view, origin, size }`
+and the lighting pass samples it.
+
+Ownership (branches cut from `lookdev-hero`, merged back by the lead): `aircraft/` (C172 exterior, cabin, panel;
+today `aircraft.js`, `data/aircraft.js`), `veg/` (trees, forest, grass; today `trees.js` and the tree half of
+`scenery.js`), `world/` (water body data, terrain materials and displacement, buildings, roads, airport; today
+`terrain.js`, the building half of `scenery.js`, `lights.js`, `data/world.js`, `data/objects.js`), `clouds/`. The lead
+owns `renderer.js`, `lighting.js`, `post.js`, `dof.js`, `photo.js`, `atmosphere.js`, `shaders/common.js`, `gpu.js`
+and this file. Moving the existing files into the owner's directory is the owner's first commit; keep the exported
+names so `renderer.js` needs only an import-path change.
+
+## Capturing frames (rule for every visual agent)
+
+Stills do not wait for the shared Chrome lock. Capture in your own headless Chrome: one browser at a time per agent,
+short bursts, closed when the burst is done, nothing left running in the background. Never use or stop the shared
+Chrome. Only frame-time measurements and ship gates take the lock (`lock.sh`, 20 s retry); timing numbers taken in this
+phase are understood to be noisy and are re-taken later on a quiet machine, so mark them as such.
 
 ## Running
 
