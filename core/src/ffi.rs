@@ -213,7 +213,7 @@ pub extern "C" fn sim_sr71_start(t1a: f64, t1: f64, t2: f64, t3: f64, t4: f64, t
 /// for every later C172 `sim_init`. On error the previous scenario stays.
 #[no_mangle]
 pub extern "C" fn sim_scenario() -> u32 {
-    let parsed = INBOX.with(|b| core::str::from_utf8(&b.borrow()).ok().map(Scenario::parse));
+    let parsed = INBOX.with(|b| core::str::from_utf8(&b.borrow()).ok().map(crate::atmos::parse_scenario));
     INBOX.with(|b| *b.borrow_mut() = Vec::new());
     match parsed {
         Some(Ok(scenario)) => {
