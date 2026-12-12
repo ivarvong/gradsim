@@ -9,13 +9,30 @@
 //     hit has exactly the real-time frame's geometry and materials. Everything after the first hit is traced.
 //   - The aircraft is traced exactly: every opaque triangle of the posed model in a BVH (binned SAH, Wald 2007).
 //     Glass and the spinning propeller are not in it (the forward pass draws them over the result, as in real time).
-//   - The world (terrain, trees, buildings) is traced as two nested height fields captured top-down from the
-//     rasteriser's own draws (height, albedo, roughness, normal, material): 0.5 m texels over 1 km about the aircraft
-//     and 8 m texels over 16 km, each walked with a maximum mip pyramid (Tevs, Ihrke, Seidel 2008, "Maximum Mipmaps
-//     for Fast, Accurate, and Scalable Dynamic Height Field Rendering") and intersected as bilinear patches.
-//     APPROXIMATION: a height field has no overhangs, so a tree is a solid column under its crown outline and a
-//     wall takes its roof's albedo. The reference would trace the tree and building triangles themselves (planned:
-//     instanced BVHs). Beyond 8 km nothing occludes.
+//   - Trees and buildings in a box about the aircraft (4 km a side, `?ptR=` half side in m; it moves in steps of an
+//     eighth of the half side) are traced as triangles (buildScene): a two-level structure (Wald, Benthin, Slusallek
+//     2003) with a TLAS over the tree instances and one BLAS per tree form over its finest mesh (trees.js L0: trunk,
+//     limbs, every leaf card), the ray taken into the form's frame per instance; the cards are alpha-tested in the
+//     hit test with the rasteriser's own cut-out (trees.js cardLayers, finest level, bilinear, coverage >= 0.5).
+//     Buildings are one BVH over their triangles (scenery.js rectangles expanded as vsRect does, and the polygon mesh).
+//     A hit is shaded with the G-buffer shaders' own material code (trees.js TREE_MATERIAL_WGSL: leaf colour, crown
+//     normal, foliage id with transmission; scenery.js BLD_MATERIAL_WGSL: wall vs roof, windows).
+//     APPROXIMATIONS, named: the opaque crown core and the hulls the rasteriser draws are not traced (they stand in for
+//     the cards; the first hit can still land on one, see below); the cards' alpha is the finest level's, where the
+//     rasteriser filters it by mip; the leaf material keeps the G-buffer's baked crown terms (albedo x
+//     mix(0.65, 1, crownAo) and transmission 0.75 sqrt(crownBeam)), which the traced crown also accounts for, so a
+//     secondary hit inside a crown is darkened twice (the reference with those terms removed is the target; not yet
+//     measured). Trees whose base is within 12 m of the box and buildings whose centre is within 30 m are taken: in a
+//     band about that wide at the box's edge a crown is both traced and in the far field.
+//   - The terrain is traced as two nested height fields captured top-down from the rasteriser's own draws (height,
+//     albedo, roughness, normal, material), each walked with a maximum mip pyramid (Tevs, Ihrke, Seidel 2008, "Maximum
+//     Mipmaps for Fast, Accurate, and Scalable Dynamic Height Field Rendering") and intersected as bilinear patches:
+//     the near field is the box above with the terrain alone (2 m texels, the finest DEM's spacing). The terrain's
+//     canopy shell stays in it: it stands for trees outside the lidar window, where there are no instances to trace,
+//     and is zero inside it but for a 160 m fade at the window's edge (there both are traced: a stated overlap);
+//     the far field (8 m over 16 km) has trees and buildings too and is used only outside the near field's footprint.
+//     APPROXIMATION: beyond the box a tree is a solid column under its crown and a wall takes its roof's albedo (only
+//     rays that reach the box's edge see that); beyond 8 km nothing occludes.
 //   - Light: the sun as a disc of its true angular size by next-event estimation (illuminance from the transmittance
 //     LUT at the surface's height); the sky as the sky-view LUT's radiance for every ray that escapes (Hillaire 2020).
 //     APPROXIMATION: no participating medium along secondary segments (they are short against the 8 km scale height);
@@ -27,6 +44,13 @@
 //     listing 1), combined as a one-sample mixture (Veach 1997, eq. 9.15). Russian roulette from the third bounce.
 //     APPROXIMATION kept on purpose so the comparison isolates transport: diffuse and specular are summed without an
 //     energy-conserving coupling, exactly as lighting.js does; water is a smooth dielectric over a diffuse body.
+//
+//   - First hits on leaves: the G-buffer holds the crown's shading normal, not the card's plane, so rays leave a leaf
+//     seen first from the point itself and ignore hits nearer than 1 mm + 1e-4 x distance; rays leaving a traced hit
+//     skip the triangle they leave (a card is not pushed off along a normal that is not its own). Every tree or
+//     triangle query has a budget of 32768 node visits (a miss past it) and a ray that is not finite ends the path:
+//     no ray can hang the GPU. `?ptv=4` traces the first hit too (irradiance view): beside `?ptv=3` it shows that the
+//     traced geometry stands where the rasterised one does.
 //
 // Samples accumulate as a running mean in rgba32float, un-exposed (cd/m^2); the mean is exposed into the HDR target
 // each frame and goes through the same post chain. Anything that changes the picture restarts the mean.
@@ -639,13 +663,27 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
     if (s.mat == ${MAT.clearcoat}) { s.coat = s.param; }
     if (s.mat == ${MAT.emissive}) { s.emis = s.albedo * s.param * s.param * 4000.0 * F.dbg.w; }
     if (s.mat == ${MAT.water}) { s.f0cut = 0.5; s.rough = 0.12; s.metal = 0.0; }
-    if (U.cfg2.x > 2.5) { s.albedo = vec3f(1.0); s.metal = 0.0; s.rough = 1.0; s.f0cut = 1.0; s.coat = 0.0; s.emis = vec3f(0.0); if (s.mat != ${MAT.foliage}) { s.mat = 0; } }
     s.ng = s.N;
+    var eps0 = 1e-3 + 3e-4 * dist;
+    if (U.cfg2.x > 3.5) {
+      // View 4: the first hit traced too (straight rays in the flat frame), not read from the G-buffer: put it beside view
+      // 3 to see that the traced trees and buildings stand where the rasterised ones do.
+      let h0 = closest(vec3f(0.0), dir);
+      if (h0.kind > 0) {
+        P = dir * h0.t; V = -dir;
+        if (h0.kind == 1) { s = triSurf(h0); eps0 = 1e-3; selfInst = 0xfffffffdu; selfTri = h0.tri; }
+        else if (h0.kind == 4) { s = bldSurf(h0, P, V); eps0 = 0.01; selfInst = NONE; selfTri = h0.tri; }
+        else if (h0.kind == 5) { s = treeSurf(h0, V); eps0 = 0.0; selfInst = h0.inst; selfTri = h0.tri; }
+        else if (h0.kind == 2) { s = hfSurf(h0T, a0T, n0T, U.hf0, P); eps0 = 0.05; }
+        else { s = hfSurf(h1T, a1T, n1T, U.hf1, P); eps0 = 0.8; }
+      }
+    }
+    if (U.cfg2.x > 2.5) { s.albedo = vec3f(1.0); s.metal = 0.0; s.rough = 1.0; s.f0cut = 1.0; s.coat = 0.0; s.emis = vec3f(0.0); if (s.mat != ${MAT.foliage}) { s.mat = 0; } }
     var thr = vec3f(1.0); var Lo = vec3f(0.0);
-    var eps = 1e-3 + 3e-4 * dist;
+    var eps = eps0;
     // A leaf seen first: its card's own plane is not known (the G-buffer holds the shading normal, mostly the crown's),
     // so the ray starts on the point itself and ignores hits nearer than the depth buffer's error could put it.
-    if (s.mat == ${MAT.foliage}) { eps = 0.0; tMinG = 1e-3 + 1e-4 * dist; }
+    if (s.mat == ${MAT.foliage} && U.cfg2.x < 3.5) { eps = 0.0; tMinG = 1e-3 + 1e-4 * dist; }
     let bounces = i32(U.cfg.y);
     for (var b = 0; b <= bounces; b++) {
       if (dot(s.N, V) < 0.0) { s.N = -s.N; }
