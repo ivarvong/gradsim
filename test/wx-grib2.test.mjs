@@ -2,8 +2,8 @@
 //   gfs_tmp850.grb2: TMP 850 mb, f000 of the 2026-12-12 06Z GFS 0.25 run, a 1 deg box at 39-40 N, 95-94 W (204 bytes).
 //     Its section 5 was read independently (a Python parser, scratchpad g2sec.py) as
 //     000000150500000019000046dc6571000000020800: 25 points, template 5.0, R = 0x46dc6571, E = 0, D = 2, 8 bits.
-//   gfs_khpn_2026121212_f000.grb2: HGT, TMP, RH, UGRD, VGRD at 11 isobaric levels (1000..500 mb), f000 of the
-//     2026-12-12 12Z run, the 2x2 grid around KHPN (41.00-41.25 N, 73.75-73.50 W): the request worker/wx.js makes.
+//   gfs_khpn_2026121218_f005.grb2: HGT, TMP, RH, UGRD, VGRD at 11 isobaric levels (1000..500 mb), f005 of the
+//     2026-12-12 18Z run, the 2x2 grid around KHPN (41.00-41.25 N, 73.75-73.50 W): the request worker/wx.js makes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -32,7 +32,7 @@ test("one message, simple packing: the header fields and Y = (R + X 2^E) / 10^D"
 });
 
 test("many messages in one file; the profile at KHPN is hydrostatic", () => {
-  const fields = decodeGrib2(fixture("gfs_khpn_2026121212_f000.grb2"));
+  const fields = decodeGrib2(fixture("gfs_khpn_2026121218_f005.grb2"));
   assert.equal(fields.length, 55, "5 variables x 11 levels");
   const at = (name, pa) => sampleField(fields.find((f) => f.name === name && f.level === pa), 41.0624, -73.7045);
   // Hypsometric equation between each pair of levels: dz = (Rd Tv / g) ln(p1/p2). Using the mean temperature (no
