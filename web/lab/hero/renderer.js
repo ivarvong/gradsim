@@ -120,6 +120,7 @@ export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow
  *   lightStep  the airport lights' intensity step by night (by day: S.lightStep, 0.3): a runway's lights are turned
  *              down at night (FAA high intensity steps: 100, 20, 4, 0.8, 0.16 per cent).
  */
+const Q_SHADOW_ALL = typeof location !== "undefined" && new URLSearchParams(location.search).get("shadowAll") === "1";
 export const NIGHT = {
   twilight: [[0, 2.6], [-6, 0.53], [-12, -2.1], [-18, -3.2]], moonLux: 0.32, glowLux: 0.02, glowEl: 70, glowAz: 205, sunFloor: -7,
   keyHi: 10, keyAt: 0.01, keyLo: 0.22, minScene: 2e-4, panel: 1 / 255, panelCap: 0.1, lightStep: 0.02,
@@ -313,7 +314,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     FU.set([tanX, tanY, SCALE, S.taa ? 0.1 : 1], 108);
     FU.set([OW, OH, 1 / OW, 1 / OH], 112);
     FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116);
-    FU.set([S.sharpen, S.debug, S.cloud, 0], 120);
+    // dbg.w dims every emissive surface with the eye's adaptation (panel post lights on a rheostat): full by day,
+    // down to where a lit face sits near 0.3 after exposure by night, so the world outside stays visible.
+    FU.set([S.sharpen, S.debug, S.cloud, Math.min(1, 0.3 / (15.7 * S.exposure))], 120);
     device.queue.writeBuffer(frameBuffer, 0, FU);
     // Cascades.
     const splits = v.mode === "cockpit" ? [14, 220, 1800, 9000] : [70, 520, 2300, 9000];
@@ -359,7 +362,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
       if (!SKIP.has("shadow")) {
         if (!SKIP.has("terrain")) terrain.drawShadow(pass, k);
-        if (!SKIP.has("scenery")) scenery.drawShadow(pass, k, cascades[k].centre, cascades[k].r, st.sun);
+        // The last cascade (to 9 km) holds terrain only: a tree's or a house's shadow is under a texel there, and
+        // drawing 200,000 hulls into it cost more than every other shadow together.
+        if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(pass, k, cascades[k].centre, cascades[k].r, st.sun);
         if (ac) aircraft.drawShadow(pass, k);
       }
       pass.end();
@@ -398,7 +403,6 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
     let target = exposureFor(scene, S.ev, N);
-    if (N.panel > 0 && drawnMode === "cockpit") target = Math.min(target, N.panelCap * 2 ** S.ev);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
     if (snapExposure) { instant = true; snapExposure = false; }
     S.exposure = instant ? target : S.exposure * (target / S.exposure) ** 0.25;

@@ -21,7 +21,7 @@ import { SPECIES, generateTree, assignForm, cardAtlas, CARD, rng } from "../../g
 
 const Q = new URLSearchParams(globalThis.location?.search ?? "");
 /** Switch distances (m): L0 | L1 | L2 | ellipsoid. `?treeR=a,b,c` overrides (look-dev). */
-const RANGES = (Q.get("treeR") ?? "260,700,1500").split(",").map(Number);
+const RANGES = (Q.get("treeR") ?? "170,420,1000").split(",").map(Number);
 const SHADOW_CARD_FULL = 360;     // m from the eye: within it card cascades draw L1, beyond it L2
 const SUB = 64;                   // m: the cell the near levels are culled by
 const FAR_EVERY = 7, FAR_SCALE = 2.5;

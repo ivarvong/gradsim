@@ -279,7 +279,7 @@ struct Out { @location(0) color: vec4f }
     let coatEnv = textureSampleLevel(envT, linWrap, envUv(R), cr * maxMip).rgb * E0 * Fc * specAo;
     Lo = Lo * (1.0 - Fc * param) + (coatSun + coatEnv) * param;
   } else if (matId == ${MAT.emissive}) {
-    Lo += albedo * param * 4000.0;
+    Lo += albedo * param * param * 4000.0 * F.dbg.w;   // param holds the square root (8 bits reach down to 0.06 cd/m^2)
   } else if (matId == ${MAT.water}) {
     // Water: wind waves as an analytic normal (resolved near, folded into roughness far), Fresnel reflection of the
     // sky-view LUT, a short screen-space march for what stands on the shore, the sun's glitter, a tinted body.
