@@ -14,6 +14,7 @@
 //! - gyroscopic precession: minus the body rate crossed with the rotor's angular momentum.
 pub mod aero;
 pub mod airframe;
+pub mod coach;
 pub mod data;
 pub mod engine;
 pub mod grad;

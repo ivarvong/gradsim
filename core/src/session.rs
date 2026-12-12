@@ -258,6 +258,11 @@ impl Session {
         self.dt
     }
 
+    /// Where the flight was spawned and on what heading: the frame the snapshot's runway terms are in.
+    pub fn anchor(&self) -> &Anchor {
+        &self.anchor
+    }
+
     /// The controls the session holds, on the wire, in this vehicle's order.
     pub fn held(&self) -> Vec<i32> {
         match &self.craft {
