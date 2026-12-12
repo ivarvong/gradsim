@@ -99,7 +99,7 @@ def main():
         json.dump(manifest, f, separators=(",", ":"))
         f.write("\n")
     # The committed sample: every block the tests need, from bake/almanac/sample.json (TDB Julian dates, each with
-    # the block before and after it so light-time and searches near an edge stay inside the sample).
+    # a neighbouring block when the date is within 2 days of its edge, so light-time and searches stay inside it).
     want = json.load(open(os.path.join(HERE, "almanac", "sample.json")))
     sdir = os.path.join(ROOT, "test", "fixtures", "almanac", "de440-sample")
     os.makedirs(sdir, exist_ok=True)
@@ -110,7 +110,11 @@ def main():
     for item in want["jd"]:
         jd = item[0] if isinstance(item, list) else item
         b = math.floor((jd - JD_START) / BLOCK_DAYS)
+        frac = (jd - JD_START) / BLOCK_DAYS - b
         for k in (b - 1, b, b + 1):
+            # The neighbour only when the date is within 2 days of that edge (searches reach about a day either way).
+            if k == b - 1 and frac * BLOCK_DAYS > 2 or k == b + 1 and (1 - frac) * BLOCK_DAYS > 2:
+                continue
             if 0 <= k < NBLOCKS:
                 idx.add(k)
     blocks = []

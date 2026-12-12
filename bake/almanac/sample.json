@@ -1,16 +1,177 @@
 {
-  "about": "TDB Julian dates whose DE440 blocks (with the blocks either side) are committed under test/fixtures/almanac/de440-sample/ so the almanac tests run without the 102 MB file. Each entry: [jd, why].",
-  "jd": [
-    [2287204.5, "Horizons span row, 1550"],
-    [2305460.5, "Horizons span row, 1600 (planets start here in Horizons)"],
-    [2341972.5, "Horizons span row, 1700"],
-    [2396758.5, "Horizons span row, 1850"],
-    [2422108.5, "Horizons span row, 1919"],
-    [2451545.0, "Horizons span row, J2000"],
-    [2524593.5, "Horizons span row, 2200"],
-    [2597641.5, "Horizons span row, 2400"],
-    [2670600.5, "Horizons span row, 2600 (planets end here in Horizons)"],
-    [2670690.5, "Horizons span row, 2600"],
-    [2688960.5, "Horizons span row, 2650"]
+ "about": "TDB Julian dates whose DE440 blocks (with the blocks either side) are committed under test/fixtures/almanac/de440-sample/ so the almanac tests run without the 102 MB file. Each entry: [jd, why].",
+ "jd": [
+  [
+   2287204.5,
+   "Horizons span row, 1550"
+  ],
+  [
+   2305460.5,
+   "Horizons span row, 1600 (planets start here in Horizons)"
+  ],
+  [
+   2341972.5,
+   "Horizons span row, 1700"
+  ],
+  [
+   2396758.5,
+   "Horizons span row, 1850"
+  ],
+  [
+   2422108.5,
+   "Horizons span row, 1919"
+  ],
+  [
+   2451545,
+   "Horizons span row, J2000"
+  ],
+  [
+   2524593.5,
+   "Horizons span row, 2200"
+  ],
+  [
+   2597641.5,
+   "Horizons span row, 2400"
+  ],
+  [
+   2670600.5,
+   "Horizons span row, 2600 (planets end here in Horizons)"
+  ],
+  [
+   2670690.5,
+   "Horizons span row, 2600"
+  ],
+  [
+   2688960.5,
+   "Horizons span row, 2650"
+  ],
+  [
+   2452082.003311,
+   "GSFC detailed eclipse SE2001Jun21T"
+  ],
+  [
+   2452612.814067,
+   "GSFC detailed eclipse SE2002Dec04T"
+  ],
+  [
+   2453646.939431,
+   "GSFC detailed eclipse SE2005Oct03A"
+  ],
+  [
+   2454503.66401,
+   "GSFC detailed eclipse SE2008Feb07A"
+  ],
+  [
+   2455034.608611,
+   "GSFC detailed eclipse SE2009Jul22T"
+  ],
+  [
+   2456068.49576,
+   "GSFC detailed eclipse SE2012May20A"
+  ],
+  [
+   2456600.033057,
+   "GSFC detailed eclipse SE2013Nov03H"
+  ],
+  [
+   2457632.880579,
+   "GSFC detailed eclipse SE2016Sep01A"
+  ],
+  [
+   2458667.30842,
+   "GSFC detailed eclipse SE2019Jul02T"
+  ],
+  [
+   2459198.176845,
+   "GSFC detailed eclipse SE2020Dec14T"
+  ],
+  [
+   2460054.67911,
+   "GSFC detailed eclipse SE2023Apr20H"
+  ],
+  [
+   2460586.282092,
+   "GSFC detailed eclipse SE2024Oct02A"
+  ],
+  [
+   2461443.167214,
+   "GSFC detailed eclipse SE2027Feb06A"
+  ],
+  [
+   2461974.622673,
+   "GSFC detailed eclipse SE2028Jul22T"
+  ],
+  [
+   2463007.802825,
+   "GSFC detailed eclipse SE2031May21A"
+  ],
+  [
+   2463687.251797,
+   "GSFC detailed eclipse SE2033Mar30T"
+  ],
+  [
+   2464396.462418,
+   "GSFC detailed eclipse SE2035Mar09A"
+  ],
+  [
+   2465429.074424,
+   "GSFC detailed eclipse SE2038Jan05A"
+  ],
+  [
+   2465961.21728,
+   "GSFC detailed eclipse SE2039Jun21A"
+  ],
+  [
+   2466817.566911,
+   "GSFC detailed eclipse SE2041Oct25A"
+  ],
+  [
+   2467850.553485,
+   "GSFC detailed eclipse SE2044Aug23T"
+  ],
+  [
+   2468382.462799,
+   "GSFC detailed eclipse SE2046Feb05A"
+  ],
+  [
+   2469416.149615,
+   "GSFC detailed eclipse SE2048Dec05T"
+  ],
+  [
+   2469947.363074,
+   "GSFC detailed eclipse SE2050May20H"
+  ],
+  [
+   2422108.047854,
+   "GSFC detailed eclipse SE1919May29T"
+  ],
+  [
+   2457987.268521,
+   "GSFC detailed eclipse SE2017Aug21T"
+  ],
+  [
+   2460409.262835,
+   "GSFC detailed eclipse SE2024Apr08T"
+  ],
+  [
+   2461265.241032,
+   "GSFC detailed eclipse SE2026Aug12T"
+  ],
+  [
+   2460409,
+   "USNO local circumstances 2024-04-08 cleveland"
+  ],
+  [
+   2457987,
+   "USNO local circumstances 2017-08-21 nashville"
+  ],
+  [
+   2461265,
+   "USNO local circumstances 2026-08-12 reykjavik"
+  ],
+  [
+   2460232,
+   "USNO local circumstances 2023-10-14 albuquerque"
   ]
+ ]
 }

@@ -66,7 +66,7 @@ function beselm(t) {
   const ec = g(/Ecliptic Conjunction:\s+(\d\d):(\d\d):(\d\d\.\d)\s+TDT\s+J\.D\. =\s+([\d.]+)/);
   const gamma = g(/Gamma =\s+(-?[\d.]+)/), mag = g(/Eclipse Magnitude =\s+([\d.]+)/), dt = g(/DT =\s+(-?[\d.]+) s/);
   const eph = g(/Ephemerides = (\S+)/);
-  const t0 = g(/t0 = ([\d.]+) TDT/);
+  const t0 = g(/t0 =\s*([\d.]+) TDT/);
   const pos = g(/Greatest Eclipse:\s+Time =\s+(\d\d):(\d\d):(\d\d\.\d) UT\s+Lat =\s*(\d+)°\s*([\d.]+)'([NS])\s+Long =\s*(\d+)°\s*([\d.]+)'([EW])/);
   const width = g(/Greatest Eclipse:[\s\S]*?Path Width =\s+([\d.]+) km/), dur = g(/Greatest Eclipse:[\s\S]*?Central Duration =\s+(\d+)m([\d.]+)s/);
   const alt = g(/Greatest Eclipse:[\s\S]*?Sun Altitude =\s+([\d.]+)/), az = g(/Greatest Eclipse:[\s\S]*?Sun Azimuth =\s+([\d.]+)/);
