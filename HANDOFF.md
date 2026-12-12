@@ -13,6 +13,51 @@ C172 flown on production in real Chrome (replay bit-for-bit, link round trip exa
 `d427253a` reopen on the archived core. The cdp task `gradsim-shared` Chrome has no window and needs a stop + start
 by whoever owns that rule. Ships 10 and 11 in the SHIPLOG.
 
+## Branch `frame-pacing`, 12 December 2026 (not merged, not deployed)
+
+"It feels laggy", in the frame loop. Web only: core `a21aadbe` and every fingerprint unchanged. Notes, tables and the
+measurement scripts: `~/code/lab_notebook/gradsim-pacing-2026-12-12/`.
+
+What it was (measured on a 120 Hz display, M3 Max, canvas 2960 x 1746): the loop drew whenever it could, so frames of
+9 to 16 ms were shown one refresh, then two, by turns (51 to 74 % of intervals at the commonest one); frames queued
+(frame start to glass 61 to 94 ms); the flight advanced 0, 1, 2 or 3 ticks a frame, so the view moved 0 to 7 times its
+neighbours' distance per frame; and the old pacer read a jittered 120 Hz as 144.
+
+What changed:
+- `gfx/pacer.js` rewritten. It is a limiter first: `vsync(now)` every animation frame says draw or let pass, so new
+  pictures are a whole number of refreshes apart (120 Hz: 60 by default; 120 only when the GPU finishes well inside
+  8.3 ms at full scale; 40 or 30 as a last resort). `createRefresh` measures the display from animation frames (the
+  boot's own, then every frame) and follows the window to another display. The scale steps are as before, moved one
+  step at a time on late frames and on the GPU's measured time (`gfx/gputime.js`, new: a fence polled from timers).
+  It is on for every pilot (phones too: the governor keeps the tier, the pacer the rate); off under automation unless
+  `?governor=1` or `?pace=1`; `?pace=0` turns it off.
+- `flight-page.js`: the flight is stepped to the frame's time (ceil, was floor) and the eye is drawn between the last
+  two ticks (`poseAt`, `sim-host.js pose`); a frame spanning whole refreshes advances exactly that, so at 120, 60, 40
+  and 30 Hz every frame flies the same whole number of ticks and is drawn on the newest. Replay playback does the
+  same. Input is still applied at ticks and logged as before.
+- The seam to the renderer is written down at the loop ("THE LOOP AND THE RENDERER" in `flight-page.js`): the loop
+  gives `draw` a camera and a time, both at the frame's presentation instant; `setRenderScale(s)` is the pacer's one
+  knob; `gpuTimer(sample)` is how a renderer reports what frames cost; `settled()` says the world is in. The WebGPU
+  renderer needs those four and nothing of the pacer's.
+- Deleted: the old pacer's `frame()` and its predict-by-pixels model, the page's `refreshProbe`, `governor.frame`.
+  Added for measuring: `sim.pacing()`, `sim.pace(refreshes, scaleStep)`, `sim.frameLog()`, `sim.shown()`,
+  `sim.present("late")`, `?present=late` (draw on one refresh, composite on the next: built, measured, not the default).
+
+Measured after, same machine, by turns with before: 84 to 92 % of new pictures exactly 16.7 ms apart (before 51 to
+74 % at the commonest interval), frame start to glass 28 ms (before 61 to 94), motion beat 0.01 to 0.15 rms (before
+0.49 to 0.92), 98 to 99 % of frames flying exactly 2 ticks when the machine let them, keys, mouse and touch all in the
+next drawn frame. The machine's load average was 11 to 82 from other jobs for the whole session, so the 99 % target
+was not demonstrated; see the notebook for what each run saw.
+
+Left, with numbers:
+- Every change of scale reallocates the render targets (`gfx/pipeline.js allocate`): one frame of 33 to 108 ms. The
+  pacer is tuned to change rarely; a renderer that draws into a fixed target through a viewport would make it free.
+- High to medium is a frame of 0.1 to 1.3 s and is never undone.
+- Cold start: 12 shaders are first compiled in the first second of flight (frames of 342, 358, 109, 108 ms).
+- The high tier costs 17.5 ms at 2960 x 1746 on an M3 Max: it cannot hold 60 at full scale there, and holds it at
+  75 %. Medium costs 10.2 ms, low 4.8 ms.
+- Not tested: a real 60 Hz or 144 Hz panel, a real phone, Safari, Firefox.
+
 ## Branch `aft-stick-roll`, 12 December 2026 (merged and deployed as above; defect 1 of the list below)
 
 Core `a21aadbe` (was `d427253a`). `./check.sh` on this branch: ALL CHECKS PASSED, node 377/0; fingerprints smoke
