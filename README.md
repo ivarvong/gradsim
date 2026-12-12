@@ -1907,6 +1907,38 @@ Mix, Mags, Fuel); the menu repeats them with idle cut-off and a two-second start
 the core's engine speed (the old JavaScript estimate is gone); the status lines show RPM, manifold pressure, flaps,
 fuel gauges, EGT, oil, volts and amps, limits, strikes and the touchdown; STALL is the core's stall-warning horn.
 
+### Systems (branch `systems`, in progress)
+
+The aircraft's systems are modules beside the flight model, each advanced once a tick after the integration from
+the tick's result, and each a few words of the discrete state (saved state format 4). What a host reads and sets is
+in [docs/systems-state.md](docs/systems-state.md).
+
+* `c172/powerplant.rs`: the engine's slow state. A lumped cylinder-head heat balance and the oil's, cooled by
+  (rho V)^0.6 where V includes the propeller's slipstream; oil quantity, a leak and pressure; liquid fuel on the
+  intake's walls (the primer's strokes, a cold engine's unvaporised fuel, a flooded engine), vaporised as the walls
+  warm; plug fouling from rich idling; detonation and damage; the carburettor's coldest surface from the fuel's
+  evaporation and the expansion past the plate, and ice grown from the air's moisture above saturation there.
+* `c172/electrical.rs`: the 28 V system as a circuit solved each tick. The battery (open-circuit voltage by charge,
+  internal resistance rising in the cold, polarisation), the alternator a current source limited by its speed and
+  regulated to 28.5 V, the over-voltage relay, the main and avionics buses, every load behind its breaker and switch,
+  the starter a DC motor on the battery, breakers that trip on heat.
+* `c172/fuel.rs`: each tank's outlet uncovered by sideways force (a slip) or closed by a blocked vent; water settled
+  in the sumps drawn into the strainer and past it as a slug that stops the engine; the drains; gauges that lag.
+* `c172/panel.rs`: 59 cockpit items with their ranges and tooltips, set between ticks and logged.
+
+ESTIMATES (no 172P figure in hand): the battery's 12.75 A h, its resistance (0.025 ohm) and polarisation (0.1 ohm,
+20 s); the alternator's 60 A, pulley 3.2, cut-in and full-output speeds; every load's current; the breakers'
+ratings; the primer's 1.8 g stroke; the head and oil cooling coefficients; the knock threshold; the sump and strainer
+capacities.
+
+**What moved the motion.** `core/tests/systems_baseline.rs` hashes the rigid body and stores (not the discrete
+state) through six flights against main 806b850. A take-off, scheduled failures in cruise, a weather flight in dry
+air and the 300-second bench flights (`core/tests/gradients.rs`) are main's to the bit. Three move, by design: the
+weather flight with `carb_icing` (the ice now grows from the moisture, not at a fixed rate), the engine start (the
+starter is fed by the battery, whose voltage sags under the starter's current, and a cold engine's fuel wets its intake), and idling
+with the flaps running (at idle the alternator gives less than the loads; the bus falls to the battery's voltage and
+the flap motor runs slower).
+
 ### Calibrations
 
 | Value | Fitted to |
