@@ -24,6 +24,12 @@ with the largest difference left). The offset is haze: path radiance added to ev
 (the tile's southern row is visibly hazier than the rows north of it in the 2 July flight, and 13 September differs
 again). That is what removes the steps between quads, flight lines and dates.
 A second vintage (Connecticut) is used only where the first leaves a hole, cross-faded at the first's edge.
+HAZE. The quads are themselves cut from a mosaic of flight strips, and a strip's seam can cross a quad: one does here,
+at 41.016 N, south of which the darkest pixels are 10 to 13 codes brighter (haze towards the Sound). No number per
+quad removes that. The bake therefore measures the photograph's dark level against a Sentinel-2 cloud-free composite
+(surface reflectance from one sensor: bake/ground_ref.py) on a grid of about 250 m and subtracts the difference from
+its own median, per band, in linear light (haze_field). Only that offset comes from Sentinel-2: every colour and all
+detail are the photograph's. Without the reference file the step is skipped and said so in the record.
 One further gain per band is applied to the whole mosaic so that its mean linear colour equals the old imagery's
 (bake/imagery.py's level 4 over the same tile): everything calibrated against the old photograph (the albedo scale,
 the shader's lawn and shadow thresholds, the continental seam match) then holds for the new one.
@@ -192,7 +198,49 @@ class Quad:
         qy = (np.arange(r1 - r0, dtype=np.float32) / S)[:, None].repeat(c1 - c0, 1)
         return cv2.remap(u, qx, qy, cv2.INTER_LINEAR), cv2.remap(v, qx, qy, cv2.INTER_LINEAR)
 
-def render(quads, gains, bounds, k, r0, r1, c0, c1, dec, pairs=None):
+HAZE_MAX = 0.04                  # the largest offset taken out, linear light (CHOSEN: twice the largest step seen)
+HAZE_CELL = 30                   # Sentinel-2 pixels a cell of the haze field (about 280 x 210 m here)
+
+def haze_field(m5, bounds, ref_path, log):
+    """The photograph's path radiance against the Sentinel-2 composite, as an offset per colour band (linear light)
+    on a grid of HAZE_CELL composite pixels: (field (gh, gw, 3) float32 relative to its land median, record).
+    In each cell, over the 3 x 3 cells about it and land only (composite NIR above 0.12): the 5th percentile of the
+    photograph (averaged to the composite's 10 m pixels) less a0 times the 5th percentile of the composite, a0 the
+    ratio of the two medians over the tile's land. The darkest tenth of a neighbourhood is shadow and dark canopy in
+    both; what the photograph has above the composite there is haze (and the strip's exposure offset)."""
+    import cv2
+    ref = np.load(ref_path)
+    S = ref["rgbn"]; rs, rw, rn, re = [float(v) for v in ref["bounds"]]; res = (rn - rs) / S.shape[0]
+    r0 = round((rn - bounds["north"]) / res); r1 = round((rn - bounds["south"]) / res); c0 = round((bounds["west"] - rw) / res); c1 = round((bounds["east"] - rw) / res)
+    S = S[r0:r1, c0:c1].astype(np.float32) / 10000.0
+    h, w = S.shape[:2]
+    N = np.dstack([cv2.resize(LUT[m5[..., c]], (w, h), interpolation=cv2.INTER_AREA) for c in range(3)])
+    land = S[..., 3] > 0.12
+    a0 = [float(np.median(N[..., c][land]) / np.median(S[..., c][land])) for c in range(3)]
+    gh, gw = h // HAZE_CELL, w // HAZE_CELL
+    b = np.full((gh, gw, 3), np.nan, np.float32)
+    for i in range(gh):
+        for j in range(gw):
+            sl = (slice(max(0, (i - 1) * HAZE_CELL), (i + 2) * HAZE_CELL), slice(max(0, (j - 1) * HAZE_CELL), (j + 2) * HAZE_CELL))
+            m = land[sl]
+            if m.sum() < 400: continue
+            for c in range(3): b[i, j, c] = np.percentile(N[sl][..., c][m], 5) - a0[c] * np.percentile(S[sl][..., c][m], 5)
+    known = ~np.isnan(b[..., 0])
+    med = [float(np.median(b[..., c][known])) for c in range(3)]
+    from scipy.ndimage import distance_transform_edt
+    idx = distance_transform_edt(~known, return_distances=False, return_indices=True)       # open water: the nearest land's
+    b = b[idx[0], idx[1]]
+    # Held to HAZE_MAX either way: haze and exposure offsets here are 0.02 (the seam at 41.016 N is 0.02 in blue); a cell
+    # that asks for more is a place the two pictures differ (a quarry opened since 2021, glint, a beach), not haze.
+    raw = [[round(float(np.percentile(b[..., c] - med[c], q)), 4) for q in (1, 50, 99)] for c in range(3)]
+    for c in range(3): b[..., c] = np.clip(cv2.medianBlur(np.ascontiguousarray(b[..., c]), 3) - med[c], -HAZE_MAX, HAZE_MAX)
+    rec = {"reference": json.load(open(os.path.join(os.path.dirname(ref_path), "ref.json"))) if os.path.exists(os.path.join(os.path.dirname(ref_path), "ref.json")) else None,
+           "cell_px": HAZE_CELL, "max_offset": HAZE_MAX, "offset_percentiles_1_50_99_before_clamp": raw, "clamped_fraction": round(float((np.abs(b) >= HAZE_MAX).mean()), 4), "grid": [gh, gw], "gain_to_reflectance": [round(v, 3) for v in a0],
+           "offset_linear_min": [round(float(b[..., c].min()), 4) for c in range(3)], "offset_linear_max": [round(float(b[..., c].max()), 4) for c in range(3)]}
+    log(f"haze field {gw} x {gh} cells against Sentinel-2: percentiles 1/50/99 per band before the clamp {raw}, clamped {rec['clamped_fraction']}")
+    return {"field": b, "cells": (h / HAZE_CELL, w / HAZE_CELL)}, rec
+
+def render(quads, gains, bounds, k, r0, r1, c0, c1, dec, pairs=None, haze=None):
     """Destination rows r0..r1-1, columns c0..c1-1 of level k from the quads: (linear RGB + NIR/255 float32 (h, w, 4),
     coverage 0..1 float32 (h, w)). `pairs`: a dict collecting, per pair of overlapping quads, sums over shared land."""
     import cv2
@@ -244,6 +292,11 @@ def render(quads, gains, bounds, k, r0, r1, c0, c1, dec, pairs=None):
     has1 = wsum[1] > 1e-4
     out = np.where(has1[..., None], c0_ * w0[..., None] + c1_ * (1 - w0[..., None]), c0_)
     cover = np.where(has1, 1.0, (wsum[0] > 1e-4).astype(np.float32))
+    if haze is not None:
+        ny, nx = haze["cells"]; rows, cols = CH * 2 ** k, CW * 2 ** k
+        fy = ((np.arange(r0, r1, dtype=np.float32) + 0.5) / rows * ny - 0.5)[:, None].repeat(w, 1)
+        fx = ((np.arange(c0, c1, dtype=np.float32) + 0.5) / cols * nx - 0.5)[None, :].repeat(h, 0)
+        out[..., :3] -= cv2.remap(haze["field"], fx, fy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     return out, cover.astype(np.float32)
 
 def moments(e):
@@ -303,13 +356,22 @@ def halve(img, linear):
     """uint8 (h, w) or (h, w, c) -> half size, Lanczos-3 half-band; `linear`: the bytes are sRGB, filter in linear light."""
     import cv2
     k = lanczos_half()
-    chans = [img] if img.ndim == 2 else [img[..., i] for i in range(img.shape[2])]
-    outs = []
-    for ch in chans:
-        f = LUT[ch] if linear else ch.astype(np.float32) * (1 / 255.0)
-        g = cv2.sepFilter2D(f, cv2.CV_32F, k, k, anchor=(5, 5), borderType=cv2.BORDER_REPLICATE)[0::2, 0::2]
-        outs.append(to_srgb8(g) if linear else np.round(np.clip(g, 0, 1) * 255).astype(np.uint8))
-    return outs[0] if img.ndim == 2 else np.dstack(outs)
+    # In strips of 2048 output rows (a level-7 mosaic is over a gigapixel: whole, its float copies were 10 GB a band).
+    # A strip reads 5 input rows beyond each end, repeated at the image's own edge, so the result is the whole image's.
+    H, W = img.shape[:2]; h = H // 2
+    out = np.empty((h, W // 2) + img.shape[2:], np.uint8)
+    for r0 in range(0, h, 2048):
+        r1 = min(h, r0 + 2048)
+        rows = np.clip(np.arange(2 * r0 - 5, 2 * r1 + 6), 0, H - 1)
+        strip = img[rows[0]:rows[-1] + 1] if rows[0] == 2 * r0 - 5 and rows[-1] == 2 * r1 + 5 else img[rows]
+        for c in range(1 if img.ndim == 2 else img.shape[2]):
+            ch = strip if img.ndim == 2 else strip[..., c]
+            f = LUT[ch] if linear else ch.astype(np.float32) * (1 / 255.0)
+            g = cv2.sepFilter2D(f, cv2.CV_32F, k, k, anchor=(5, 5), borderType=cv2.BORDER_REPLICATE)[5:5 + 2 * (r1 - r0):2, 0:2 * (W // 2):2]
+            o = to_srgb8(g) if linear else np.round(np.clip(g, 0, 1) * 255).astype(np.uint8)
+            if img.ndim == 2: out[r0:r1] = o
+            else: out[r0:r1, :, c] = o
+    return out
 
 class Level:
     """A level's pixels over a window of it: `a` (h, w, 3) uint8 sRGB whose pixel (0, 0) is the level's (r0, c0)."""
@@ -475,14 +537,19 @@ def stage_mosaic(world_dir, data, world, log, save=True):
     log(f"gains and offsets from {len(first)} overlapping pairs of the first vintage: largest step in a pair's mean before {before:.3f}, after {worst:.3f}; "
         f"against the second vintage after its own {cross:.3f}")
 
-    # 2. Level 5 over the whole tile.
-    m5 = np.zeros((rows, cols, 4), np.uint8); cov5 = np.zeros((rows, cols), np.float32)
-    for r0 in range(0, rows, CHUNK):
-        for c0 in range(0, cols, CHUNK):
-            r1, c1 = min(rows, r0 + CHUNK), min(cols, c0 + CHUNK)
-            lin, cov = render(quads, gains, bounds, k, r0, r1, c0, c1, 4)
-            m5[r0:r1, c0:c1, :3] = to_srgb8(lin[..., :3]); m5[r0:r1, c0:c1, 3] = np.round(np.clip(lin[..., 3], 0, 1) * 255)
-            cov5[r0:r1, c0:c1] = cov
+    # 2. Level 5 over the whole tile: once to measure the haze against the Sentinel-2 composite (bake/ground_ref.py's
+    # file, if it is there), then with the haze taken out.
+    ref_path = os.path.join(data, "s2", "ref.npz")
+    haze, haze_rec = None, None
+    for final in ([False, True] if os.path.exists(ref_path) else [True]):
+        m5 = np.zeros((rows, cols, 4), np.uint8); cov5 = np.zeros((rows, cols), np.float32)
+        for r0 in range(0, rows, CHUNK):
+            for c0 in range(0, cols, CHUNK):
+                r1, c1 = min(rows, r0 + CHUNK), min(cols, c0 + CHUNK)
+                lin, cov = render(quads, gains, bounds, k, r0, r1, c0, c1, 4, haze=haze)
+                m5[r0:r1, c0:c1, :3] = to_srgb8(lin[..., :3]); m5[r0:r1, c0:c1, 3] = np.round(np.clip(lin[..., 3], 0, 1) * 255)
+                cov5[r0:r1, c0:c1] = cov
+        if not final: haze, haze_rec = haze_field(m5, bounds, ref_path, log)
     log(f"level {k}: {cols} x {rows}, covered {float((cov5 > 0.5).mean()):.4f}")
     if (cov5 < 0.5).any():
         # A hole in every vintage (none expected): the nearest covered pixel, so no tile is black.
@@ -512,11 +579,12 @@ def stage_mosaic(world_dir, data, world, log, save=True):
         for r0 in range(r0w, r1w, CHUNK):
             for c0 in range(c0w, c1w, CHUNK):
                 r1, c1 = min(r1w, r0 + CHUNK), min(c1w, c0 + CHUNK)
-                lin, cov = render(local, gains, bounds, k, r0, r1, c0, c1, 1)
+                lin, cov = render(local, gains, bounds, k, r0, r1, c0, c1, 1, haze=haze)
                 m7[r0 - r0w:r1 - r0w, c0 - c0w:c1 - c0w, :3] = to_srgb8(lin[..., :3]); m7[r0 - r0w:r1 - r0w, c0 - c0w:c1 - c0w, 3] = np.round(np.clip(lin[..., 3], 0, 1) * 255)
                 v7[r0 - r0w:r1 - r0w, c0 - c0w:c1 - c0w] = cov > 0.999
         log(f"level {k} window rows {r0w}..{r1w} cols {c0w}..{c1w}: covered {float(v7.mean()):.4f}, {time.time() - t0:.0f} s")
         del full
+        for q in local: q._arr = {}; q.array = Quad.array.__get__(q)
         # The airport's pavement (parked aircraft, vehicles, taxiway lines), on a window around its surfaces.
         cleaned = None
         if world.get("airport_surfaces"):
@@ -533,11 +601,12 @@ def stage_mosaic(world_dir, data, world, log, save=True):
         r0w = r1w = c0w = c1w = 0; v7 = np.zeros((0, 0), bool); cleaned = None; m7 = None
     if save: np.save(os.path.join(work, "m5.npy"), m5); np.save(os.path.join(work, "v7.npy"), v7)
     meta = {"bounds": bounds, "window7": [r0w, r1w, c0w, c1w], "gains": gains, "gain_reference": ref, "pair_step_before": before, "pair_step_after": worst, "second_vintage_step_after": cross,
-            "pairs": len(pairs), "pavement_cleaned": cleaned,
+            "pairs": len(pairs), "pavement_cleaned": cleaned, "haze": haze_rec,
             "quads": [{"id": q.id, "state": q.item["state"], "year": q.item["year"], "date": q.item["date"], "gsd": q.item["gsd"], "href": q.item["href"], "rank": q.rank,
                        "full_resolution": q.local, "sha256": q.item.get("sha256"), "bytes": q.item.get("bytes")} for q in quads]}
     json.dump(meta, open(os.path.join(work, "mosaic.json"), "w"), indent=1)
-    return m5, m7, v7
+    for q in quads: q._arr = {}
+    return [m5, m7, v7]
 
 def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, mem=None):
     import cv2
@@ -553,11 +622,12 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
     if have7:
         if not mem: m7 = np.load(os.path.join(work, "m7.npy"), mmap_mode="r")
         p7 = np.ascontiguousarray(m7[..., :3]); n7 = np.ascontiguousarray(m7[..., 3])
-        del m7; mem = None
-        veg7 = (ndvi_parts(p7[..., 0], n7) > NDVI_VEG)
-        veg7 &= v7
-        vf = cv2.resize(veg7.astype(np.float32), (veg7.shape[1] // 4, veg7.shape[0] // 4), interpolation=cv2.INTER_AREA)
-        v5w = cv2.resize(v7.astype(np.float32), (v7.shape[1] // 4, v7.shape[0] // 4), interpolation=cv2.INTER_AREA) > 0.999
+        del m7
+        if mem: mem.clear()
+        veg7 = np.zeros(v7.shape, bool)
+        for r in range(0, v7.shape[0], 4096): veg7[r:r + 4096] = (ndvi_parts(p7[r:r + 4096, :, 0], n7[r:r + 4096]) > NDVI_VEG) & v7[r:r + 4096]
+        area = lambda m: m.reshape(m.shape[0] // 4, 4, m.shape[1] // 4, 4).mean(axis=(1, 3), dtype=np.float32)      # the fraction of each 4 x 4
+        vf = area(veg7); v5w = area(v7) > 0.999
         sl = (slice(r0w // 4, r1w // 4), slice(c0w // 4, c1w // 4))
         veg5[sl] = np.where(v5w, vf, veg5[sl])
         del n7, veg7
@@ -577,16 +647,34 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
     new_mean = LUT[p5[::4, ::4]].reshape(-1, 3).mean(axis=0, dtype=np.float64)
     match = (old_mean(world_dir, world) / new_mean) if world.get("imagery") else np.ones(3)
     log(f"match to the old imagery's mean: gain {np.round(match, 4).tolist()}")
+    tables = [to_srgb8(LUT * np.float32(match[c])) for c in range(3)]          # the gain in linear light, as a table of the 256 codes
     def matched(a):
-        out_ = np.empty_like(a)
-        for c in range(3): out_[..., c] = to_srgb8(LUT[a[..., c]] * np.float32(match[c]))
-        return out_
-    levels[5] = Level(matched(p5))
+        for c in range(3): a[..., c] = tables[c][a[..., c]]
+        return a
+    levels[5] = Level(matched(np.ascontiguousarray(p5)))
     for k in (6, 7):
         if k in levels: levels[k].a = matched(levels[k].a)
     for k in range(4, -4, -1): levels[k] = Level(halve(levels[k + 1].a, True))
     for k in (2, 4): cv2.imwrite(os.path.join(out, f"preview-{k}.jpg"), levels[k].a[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 88])
     lum = float((LUT[levels[4].a].reshape(-1, 3) @ np.array([0.2126, 0.7152, 0.0722])).mean())
+
+    # Registration against the runway the scene draws (bake/registration.py's measurement, on this mosaic's level 7).
+    registration = None
+    if 7 in levels and world.get("airports"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import registration as reg
+        L7 = levels[7]; dlat7, dlon7 = grid(bounds, 7); wl = np.array([0.2126, 0.7152, 0.0722], np.float32)
+        def lum(lat, lon):
+            py = (bounds["north"] - lat) / dlat7 - 0.5 - L7.r0; px = (lon - bounds["west"]) / dlon7 - 0.5 - L7.c0
+            i0, j0 = int(math.floor(py)), int(math.floor(px))
+            if i0 < 0 or j0 < 0 or i0 + 1 >= L7.a.shape[0] or j0 + 1 >= L7.a.shape[1]: return float("nan")
+            q = LUT[L7.a[i0:i0 + 2, j0:j0 + 2]] @ wl; ti, tj = py - i0, px - j0
+            return float((q[0, 0] * (1 - tj) + q[0, 1] * tj) * (1 - ti) + (q[1, 0] * (1 - tj) + q[1, 1] * tj) * ti)
+        keep = reg.sampler; reg.sampler = lambda out_, world_: (lum, 7)
+        try: registration = reg.measure(world_dir, world)
+        except Exception as err: registration = {"error": str(err)[:200]}
+        finally: reg.sampler = keep
+        log(f"registration at the runway: {json.dumps(registration)}")
 
     def covered(k, x, y):
         if k <= WIDE: return True
@@ -663,7 +751,7 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
     # The bake's record beside the tiles: what it was made from and how (not read by the page).
     record = {"index": name + ".json", "index_sha256": sha, "match_to_old_imagery": [round(float(g), 5) for g in match],
               "mosaic": {"feather_m": FEATHER_M, "gains": {q: [round(g, 5) for g in v] for q, v in meta["gains"].items()}, "gain_reference": meta["gain_reference"],
-                         "pair_step_before": round(meta["pair_step_before"], 4), "pair_step_after": round(meta["pair_step_after"], 4), "pairs": meta["pairs"], "pavement_cleaned": meta["pavement_cleaned"]},
+                         "pair_step_before": round(meta["pair_step_before"], 4), "pair_step_after": round(meta["pair_step_after"], 4), "pairs": meta["pairs"], "pavement_cleaned": meta["pavement_cleaned"], "haze": meta.get("haze")},
               "ndvi_vegetation_threshold": NDVI_VEG, "quads": meta["quads"]}
     open(os.path.join(d, "bake.json"), "w").write(json.dumps(record, indent=1))
     per = {}
@@ -677,6 +765,7 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
     entry = {"file": name + ".json", "dir": name, "sha256": sha, "bytes": len(text), "tiles": len(index), "tile_bytes": sum(t[4] for t in index), "levels": per, "bounds": bounds,
              "base": world.get("ground", {}).get("base"), "sums_sha256": body["sums_sha256"], "format": 2, "tile": [TW, TH], "content": [CW, CH], "gutter": GUTTER, "level_count": LEVELS, "mean_linear_luminance": round(lum, 5),
              "pixel_m": {str(k): [round(v, 3) for v in pixel_m(bounds, k)] for k in range(LEVELS)},
+             "registration": registration,
              "source": {"product": "USDA NAIP orthoimagery, 4 bands, 0.6 m", "access": "Microsoft Planetary Computer STAC, collection naip", "licence": "Public domain (USDA FPAC-BC); credit: NAIP imagery provided by USDA Farm Service Agency",
                         "vintage": [{**e, "dates": sorted(e["dates"])} for _, e in sorted(vint.items())]}}
     return entry
@@ -691,6 +780,8 @@ def main():
     world_dir, data = sys.argv[1], sys.argv[2]
     arg = lambda name, default=None: sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
     world = json.load(open(os.path.join(world_dir, "world.json")))
+    import cv2
+    cv2.setNumThreads(int(arg("--threads", "4")))          # OpenCV's own pool, beside --jobs encoders
     t0 = time.time()
     log = lambda s: print(f"[{time.time() - t0:6.0f} s] {s}", file=sys.stderr, flush=True)
     stage = arg("--stage", "all")
