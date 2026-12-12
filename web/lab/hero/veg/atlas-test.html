@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>veg atlas check</title>
+<body style="margin:0;background:#667">
+<script type="module">
+// Look-dev check of atlas.js: every species' first tile, coloured roughly as the shader would (?n=1: the normal layer).
+import { paintAtlas } from "./atlas.js";
+import { SPECIES } from "./species.js";
+const Q = new URLSearchParams(location.search), size = Number(Q.get("size") ?? 256), only = Q.get("sp");
+const list = SPECIES.filter((s) => !only || s.id === only);
+const t0 = performance.now(), at = paintAtlas(list, size, 2);
+document.title = `painted ${at.layers} tiles in ${(performance.now() - t0).toFixed(0)} ms`;
+at.A.forEach((m, k) => {
+  const c = document.createElement("canvas"); c.width = c.height = size; c.style.margin = "2px";
+  const ctx = c.getContext("2d"), img = ctx.createImageData(size, size), A = m[0], N = at.N[k][0];
+  for (let i = 0; i < size * size; i++) {
+    const sh = A[4 * i] / 128, id = A[4 * i + 1] / 255, leaf = A[4 * i + 2] / 255, a = A[4 * i + 3] / 255;
+    let col = [70 + 60 * id, 150 - 30 * id, 40].map((x) => x * sh * leaf + 70 * (1 - leaf) * sh);
+    if (Q.get("n") === "1") col = [N[4 * i], N[4 * i + 1], N[4 * i + 2]];
+    const on = a >= 0.5 ? 1 : 0;
+    for (let q = 0; q < 3; q++) img.data[4 * i + q] = col[q] * on + 100 * (1 - on) + (q === 2 ? 10 : 0);
+    img.data[4 * i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0); document.body.appendChild(c);
+});
+window.done = true;
+</script>
