@@ -15,8 +15,8 @@
 // continuously: the last measured value is carried to the Espenak-Meeus 2050 value (93 s) linearly, then their
 // 2050-2150 and post-2150 expressions. Uncertainty (deltaTSigma): GSFC's "Uncertainty in Delta T" page
 // (https://eclipse.gsfc.nasa.gov/SEhelp/uncertainty2004.html): about 20 s for 1300-1600, 5 s at 1700, 1 s at 1800,
-// 0.1 s at 1900, sub-millisecond for the measured era; for the future, the Morrison-Stephenson parabola's
-// sigma = 0.8 t^2 s (t in centuries from 1820) is used as the stated growth, measured from the end of the table.
+// 0.1 s at 1900, 0.01 s at 1972, 1 ms in the measured era; for the future, 0.5 s per year past the table plus the
+// Morrison-Stephenson parabola sigma = 0.8 u^2 s (u in centuries from 1820): a stated envelope (see deltaTSigma).
 import { EOP } from "./data/eop.js";
 
 export const DAY_MS = 86400000;
