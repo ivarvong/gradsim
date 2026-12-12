@@ -1,0 +1,133 @@
+{
+ "format": "gradsim-eclipses/1",
+ "generated": "2026-12-12T23:47:28.478Z",
+ "ephemeris": "JPL DE440 (linux_p1550p2650.440)",
+ "span": [
+  "1550-01-02",
+  "2650-01-23"
+ ],
+ "conventions": "Times TT Julian dates; date is the UT civil date (proleptic Gregorian) of greatest eclipse; deltaT seconds from the almanac's model. Solar: magnitude at greatest eclipse, width km, duration s of the central phase at greatest eclipse, contacts [P1 P2 U1 C1 C2 U4 P3 P4] (U = umbra or antumbra, C = the axis). Lunar: magnitude is penumbral, umbMag umbral, Danjon's shadow enlargement (1/85), duration is totality in s, lat/lon the sub-Moon point at greatest eclipse, contacts [P1 U1 U2 U3 U4 P4]. Types: T total, A annular, H hybrid, P partial (n: the umbra touches the Earth but the axis misses it), N penumbral.",
+ "credit": "Computed by gradsim from JPL DE440 (public domain, NASA/JPL); checked against Espenak & Meeus, Five Millennium Canons (NASA GSFC).",
+ "rows": [
+  {
+   "kind": "solar",
+   "item": "solar eclipses 1550-01-02 to 2650-01-23: canon rows found / extra (full catalogue)",
+   "published": "2611",
+   "modelled": "2611 found, 0 extra",
+   "err": 0,
+   "tol": 0.5
+  },
+  {
+   "kind": "solar",
+   "item": "solar: Saros series and lunation number agree",
+   "published": "2611",
+   "modelled": "2611, 2611",
+   "err": 0,
+   "tol": 0.5
+  },
+  {
+   "kind": "solar",
+   "item": "solar: type agrees",
+   "published": "2611",
+   "modelled": "2611",
+   "err": 0,
+   "tol": 0.5,
+   "unit": ""
+  },
+  {
+   "kind": "solar",
+   "item": "solar: instant of greatest eclipse to 2300, largest difference",
+   "published": "TD, 1 s",
+   "modelled": "1.35 s",
+   "err": 1.3536036014556885,
+   "tol": 2,
+   "unit": "s"
+  },
+  {
+   "kind": "solar",
+   "item": "solar: instant of greatest eclipse 2300-2650 (canon's ELP-2000/82 drifts from DE440), largest difference",
+   "published": "TD, 1 s",
+   "modelled": "5.41 s",
+   "err": 5.414414405822754,
+   "tol": 8,
+   "unit": "s",
+   "expect": "CALIBRATION"
+  },
+  {
+   "kind": "solar",
+   "item": "solar: gamma, largest difference",
+   "published": "4 decimals",
+   "modelled": "0.00010",
+   "err": 0.00010000000000021103,
+   "tol": 0.0003
+  },
+  {
+   "kind": "solar",
+   "item": "solar: magnitude, largest difference",
+   "published": "4 decimals",
+   "modelled": "0.00020",
+   "err": 0.00019999999999997797,
+   "tol": 0.0005
+  },
+  {
+   "kind": "lunar",
+   "item": "lunar eclipses 1550-01-02 to 2650-01-23: canon rows found / extra (full catalogue)",
+   "published": "2650",
+   "modelled": "2650 found, 0 extra",
+   "err": 0,
+   "tol": 0.5
+  },
+  {
+   "kind": "lunar",
+   "item": "lunar: Saros series and lunation number agree",
+   "published": "2650",
+   "modelled": "2650, 2650",
+   "err": 0,
+   "tol": 0.5
+  },
+  {
+   "kind": "lunar",
+   "item": "lunar: type agrees",
+   "published": "2650",
+   "modelled": "2650",
+   "err": 0,
+   "tol": 0.5,
+   "unit": ""
+  },
+  {
+   "kind": "lunar",
+   "item": "lunar: instant of greatest eclipse to 2300, largest difference",
+   "published": "TD, 1 s",
+   "modelled": "3.58 s",
+   "err": 3.5776108503341675,
+   "tol": 4,
+   "unit": "s"
+  },
+  {
+   "kind": "lunar",
+   "item": "lunar: instant of greatest eclipse 2300-2650 (canon's ELP-2000/82 drifts from DE440), largest difference",
+   "published": "TD, 1 s",
+   "modelled": "6.02 s",
+   "err": 6.023986637592316,
+   "tol": 8,
+   "unit": "s",
+   "expect": "CALIBRATION"
+  },
+  {
+   "kind": "lunar",
+   "item": "lunar: gamma, largest difference",
+   "published": "4 decimals",
+   "modelled": "0.00020",
+   "err": 0.00019999999999997797,
+   "tol": 0.0003
+  },
+  {
+   "kind": "lunar",
+   "item": "lunar: penumbral and umbral magnitudes, largest difference",
+   "published": "4 decimals",
+   "modelled": "0.00030",
+   "err": 0.000300000000000189,
+   "tol": 0.0005
+  }
+ ]
+}
