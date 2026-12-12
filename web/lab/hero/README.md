@@ -55,7 +55,8 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, 0).
    elsewhere.
 5. Forward pass into `lighting.hdr` with the depth read-only: airport/aircraft light sprites, glass, prop disc.
 6. **[slot for volumetrics]** composite into `lighting.hdr` here: after the forward pass, before TAA.
-7. `post.encode`: TAA, bloom, tonemap (AgX default), sharpen, vignette, sRGB, dither, to the canvas.
+7. `post.encode`: TAA, depth of field when a lens is set (`dof.js`, photo mode; skipped otherwise), bloom, tonemap
+   (AgX default), sharpen, vignette, sRGB, dither, to the canvas.
 
 ## Atmosphere textures (`createAtmosphere` returns them; helpers in `ATMOS_WGSL`)
 
@@ -105,3 +106,8 @@ volumetric pass lands.
 Serve `web/` (`python3 -m http.server 18417 --directory web`), open `/lab/hero/index.html`. `?cam=chase|cockpit`,
 `?fly=1` to fly (flight page key bindings; C camera, P pause, H HUD, Q approach autopilot, R reset), `?loop=0` for
 captures through `window.hero` (`capture`, `bench`, `stepCapture`, `autofly`, `pacing`).
+
+Photo mode (`photo.js`, its head has the camera state and the keys): `V` or `?photo=1`; `?shot=approach|cockpit|
+reservoir|above` (placement, time and camera; `reservoir` and `above` are kinematic photo poses, not flown);
+`?pc=<state>` a framed camera, `?pp=<pose>` a moved pose, `?mm= &fn= &focus= &dof= &hex= &pev=` single fields.
+`hero.photo`: `get()`, `set(o)`, `shot(name)`, `pose(o)`, `encode()`, `query()`, `url()`, `focusAt(u, v)`, `save()`.
