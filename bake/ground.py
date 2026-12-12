@@ -664,13 +664,13 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import registration as reg
         L7 = levels[7]; dlat7, dlon7 = grid(bounds, 7); wl = np.array([0.2126, 0.7152, 0.0722], np.float32)
-        def lum(lat, lon):
+        def lum_at(lat, lon):
             py = (bounds["north"] - lat) / dlat7 - 0.5 - L7.r0; px = (lon - bounds["west"]) / dlon7 - 0.5 - L7.c0
             i0, j0 = int(math.floor(py)), int(math.floor(px))
             if i0 < 0 or j0 < 0 or i0 + 1 >= L7.a.shape[0] or j0 + 1 >= L7.a.shape[1]: return float("nan")
             q = LUT[L7.a[i0:i0 + 2, j0:j0 + 2]] @ wl; ti, tj = py - i0, px - j0
             return float((q[0, 0] * (1 - tj) + q[0, 1] * tj) * (1 - ti) + (q[1, 0] * (1 - tj) + q[1, 1] * tj) * ti)
-        keep = reg.sampler; reg.sampler = lambda out_, world_: (lum, 7)
+        keep = reg.sampler; reg.sampler = lambda out_, world_: (lum_at, 7)
         try: registration = reg.measure(world_dir, world)
         except Exception as err: registration = {"error": str(err)[:200]}
         finally: reg.sampler = keep

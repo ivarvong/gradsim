@@ -100,6 +100,104 @@ day the archive adds about 1 MB a day to git, for good. **Move the archive to R2
 where it now copies. The page, the links and the tests do not change. Until then a build that never shipped (a
 branch's intermediate core) is archived too; that is harmless and is the reason for the threshold.
 
+## The ground pyramid (`ground-<sha12>/`, not in the repository)
+
+The 0.6 m ground photograph (`bake/ground.py`) is 16,405 KTX2 files, 821 MB (821,379,196 bytes). It is not in git and not in the
+Worker's static assets: the page reads it from the URL in `web/world/world.json` `ground.base`, and uses the WebP
+imagery in the repository when `base` is null or the index there cannot be fetched or does not hash to
+`ground.sha256`. **`base` is null on main until the bucket below exists**, so main deploys as it always has.
+
+Where it is now: `/Users/ivar/code/gradsim-data/ground/` on the bake machine.
+
+    ground-<sha12>.json              the index the page reads (4 KB), named by its own SHA-256
+    ground-<sha12>/<k>/<x>-<y>.ktx2  the tiles
+    ground-<sha12>/SHA256SUMS        every tile (cd ground-<sha12> && shasum -a 256 -c SHA256SUMS); the index pins its hash
+    ground-<sha12>/bake.json         the record: source quads with SHA-256, gains, haze reference, encoder
+
+Rebuild (deterministic for the same quads, reference and basisu build; about 45 minutes with four encoders):
+
+    python -I bake/ground_fetch.py web/world <data> --bbox 40.951,-73.811,41.199,-73.627    # 15 quads, 6.8 GB
+    python -I bake/ground_ref.py web/world <data>                                         # the haze reference, 32 MB
+    python -I bake/ground.py web/world <data> --basisu <path/to/basisu> --jobs 4
+
+### Why R2 and not static assets
+
+Workers static assets would take it (100,000 files a version on the paid plan, 20,000 on the free one, 25 MiB a
+file; the largest tile is 140 kB), but every deploy would upload a manifest of 16,405 more files, the upload token
+lasts an hour, and the pyramid changes once a year while the site deploys several times a day. R2 holds it once.
+
+Serve it from a **public bucket on a custom domain** (`ground.gradsim.com`), not through the Worker: a request to the
+custom domain goes through Cloudflare's cache and is not a Worker request ($0.30 a million beyond the plan's 10 M).
+Every name is content-addressed, so everything is `immutable`.
+
+### Steps (nothing here has been run; `cf` is the CLI, never wrangler)
+
+1. Bucket.
+
+       npx cf r2 buckets create --name gradsim-ground --location-hint enam
+
+2. CORS (the page on gradsim.com fetches from another origin, in workers, without credentials). `cors.json`:
+
+       [{"allowed": {"origins": ["https://gradsim.com", "https://gradsim.ivar.workers.dev"], "methods": ["GET", "HEAD"]}, "maxAgeSeconds": 86400}]
+
+       npx cf r2 buckets cors update gradsim-ground --rules @cors.json
+
+   (The inner key names are the R2 API's; `cf r2 buckets cors update --help` did not print the schema. Check with
+   `npx cf r2 buckets cors list gradsim-ground` and a `curl -H "Origin: https://gradsim.com" -I` on a tile.)
+
+3. Custom domain.
+
+       npx cf r2 buckets domains custom create gradsim-ground --domain ground.gradsim.com --zone-id <ZONE_ID> --min-tls 1.2
+
+4. A Cache Rule on the zone: hostname `ground.gradsim.com` -> eligible for cache, edge TTL one year (respect origin).
+   Without it `.ktx2` is not cached at the edge (it is not on the default extension list) and every tile is a Class B
+   read. Dashboard: Caching > Cache Rules; or the rulesets API through `cf`.
+
+5. Upload. `cf r2 objects put` takes one object and has no Cache-Control option, so use the S3 API (an R2 API token
+   with Object Read & Write on this bucket; `aws` is any S3 client). Tiles first, the index last: the page asks for
+   the index, and an index that is there means its tiles are.
+
+       cd /Users/ivar/code/gradsim-data/ground
+       aws s3 sync ground-<sha12> s3://gradsim-ground/ground-<sha12> --endpoint-url https://<ACCOUNT_ID>.r2.cloudflarestorage.com \
+         --exclude "*" --include "*.ktx2" --content-type image/ktx2 --cache-control "public, max-age=31536000, immutable"
+       aws s3 cp ground-<sha12>/SHA256SUMS s3://gradsim-ground/ground-<sha12>/SHA256SUMS --endpoint-url ... --content-type text/plain --cache-control "public, max-age=31536000, immutable"
+       aws s3 cp ground-<sha12>/bake.json s3://gradsim-ground/ground-<sha12>/bake.json --endpoint-url ... --content-type application/json --cache-control "public, max-age=31536000, immutable"
+       aws s3 cp ground-<sha12>.json s3://gradsim-ground/ground-<sha12>.json --endpoint-url ... --content-type application/json --cache-control "public, max-age=31536000, immutable"
+
+   Check: `npx cf r2 objects list --bucket-name gradsim-ground` counts 16,408 objects;
+   `curl -sI https://ground.gradsim.com/ground-<sha12>/7/72-56.ktx2` shows `cache-control: public, max-age=31536000,
+   immutable`, `access-control-allow-origin`, and `cf-cache-status: HIT` on the second request.
+
+6. Switch the page over: set `"base": "https://ground.gradsim.com/"` in `web/world/world.json` `ground`, run the
+   gates, deploy as usual. To go back, set it to null. (`bake/ground.py` keeps whatever `base` the manifest has.)
+
+No Durable Object, no alarm, no cron: a bucket, a DNS name and a cache rule.
+
+### The other way: through the Worker
+
+Only if a custom domain is unwanted: add `'/ground/*'` to `runWorkerFirst` and `GROUND: bindings.r2({ name:
+'gradsim-ground' })` in `cloudflare.config.ts`, have `worker/index.js` answer `/ground/<key>` with
+`env.GROUND.get(key)` and the immutable header, and set `base` to `"ground/"`. Same-origin, so no CORS; but every tile
+is a Worker request and a Class B read unless the Worker also uses the Cache API.
+
+### Cost a month (R2 pricing as of 2026-12-12, developers.cloudflare.com/r2/pricing)
+
+Storage $0.015 per GB-month ($0.0185 from 1 January 2027 for new subscriptions, 15 March 2027 for existing); Class A
+(writes) $4.50 a million; Class B (reads) $0.36 a million; egress free; free each month: 10 GB, 1 M Class A, 10 M
+Class B.
+
+| | this pyramid (0.82 GB, 16,405 objects) | the whole tile at 0.6 m (about 1.1 GB, 21,845 objects) |
+|---|---|---|
+| Storage | $0 inside the free 10 GB; $0.012 (0.015 at the 2027 price) if the free tier is used elsewhere | $0; $0.017-0.020 |
+| Upload, once | 16,405 Class A: $0 inside the free million; $0.07 otherwise | $0; $0.10 |
+| Reads | cache hits are not billed. A flight of 3 minutes reads about 2,000 (an estimate until the flight measurement in the notebook replaces it) tiles; with nothing cached, 1,000 flights a day is 60 M Class B a month: $18 (50 M beyond the free 10 M) | the same |
+
+### The local server, for checks
+
+`python3 -I tools/ground_serve.py <data>/ground 8041` serves the directory with the CORS and cache headers above;
+`?ground=8041` on the page reads the pyramid from `http://127.0.0.1:8041/` (a port only: a link cannot name another
+host), `?ground=0` switches the pyramid off.
+
 ## Caching: `web/_headers`
 
 `_headers` is written for the built layout, not for `web/` served as is. It is not itself served, holds at most 100
