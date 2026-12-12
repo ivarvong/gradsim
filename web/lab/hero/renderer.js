@@ -76,7 +76,7 @@
 import { initGPU, tex, makeMipper, makeProfiler, m4, v3 } from "./gpu.js";
 import { FRAME_FLOATS } from "./shaders/common.js";
 import { createAtmosphere } from "./atmosphere.js";
-import { createPathTracer } from "./pt.js";
+import { createPathTracer, treesAsModuleTrace } from "./pt.js";
 import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
@@ -240,7 +240,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
     ptState = "building";
     device.pushErrorScope("validation");
     // Trees and buildings near the aircraft are traced as triangles (scenery.traceData); skipped scenery stays out.
-    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4), atmo, model, GB, SKIP.has("scenery") ? null : scenery.traceData?.() ?? null)
+    // A module that offers trace() (README "Reference mode") has its geometry traced as instanced triangles; ?ptmod=trees
+    // routes the scenery trees through that interface instead of the native tree path (a test of the interface).
+    const sceneTd = SKIP.has("scenery") ? null : scenery.traceData?.() ?? null;
+    const viaModule = moduleCtx.Q.get("ptmod") === "trees" && sceneTd?.trees;
+    let modTrace = null;
+    try { modTrace = viaModule ? treesAsModuleTrace(sceneTd) : MODS.find((m) => m.trace)?.trace() ?? null; } catch (e) { console.warn("reference mode: the module's trace() failed; it is not traced:", e); }
+    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4), atmo, model, GB, viaModule ? { ...sceneTd, trees: null } : sceneTd, modTrace)
       .then(async (p) => { const err = await device.popErrorScope(); if (err) throw new Error(err.message); p.setTargets(T.g, T.lighting.hdrView); pt = p; ptState = "on"; })
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
