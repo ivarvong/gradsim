@@ -148,12 +148,13 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
   return {
     stats,
     /** `planes`: frustum planes (world, inward normals) or null; `cam`: camera position in W. */
-    draw(pass, cam, planes) {
+    draw(pass, cam, planes, alt) {
       stats.trees = 0; stats.treeTris = 0; stats.rects = 0;
       F_CAM.eye = cam;
-      pass.setBindGroup(0, g0);
-      trees.draw(pass, cam, planes, stats);
-      pass.setBindGroup(0, g0);
+      const gf = alt === undefined ? g0 : g0s[alt];   // `alt`: another frame buffer of the list given at creation (pt.js)
+      pass.setBindGroup(0, gf);
+      trees.draw(pass, cam, planes, stats, alt);
+      pass.setBindGroup(0, gf);
       pass.setPipeline(rectPipes.main);
       pass.setVertexBuffer(0, rv); pass.setVertexBuffer(1, rinst); pass.setVertexBuffer(2, rcol); pass.setIndexBuffer(ri, "uint32");
       for (const c of B.rects.chunks) {

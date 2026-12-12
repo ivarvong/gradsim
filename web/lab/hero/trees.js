@@ -566,7 +566,7 @@ export async function createTrees(gpu, frameBuffer, shadowFrameBuffers, T, gbufF
     levels: FORMS.map((f, k) => ({ id: f.species.id, tris: meshRange[k].map((r) => r.count / 3) })),
     cardCoverage: CL.coverage,
     /** Draw into the G-buffer. `stats` gets trees, treeTris and per-level counts. */
-    draw(pass, cam, planes, stats) {
+    draw(pass, cam, planes, stats, alt) {
       const L = lists();
       for (const c of chunks) {
         if (planes && outside(c.centre, c.r, planes)) continue;
@@ -584,7 +584,7 @@ export async function createTrees(gpu, frameBuffer, shadowFrameBuffers, T, gbufF
           }
         }
       }
-      pass.setBindGroup(0, g0);
+      pass.setBindGroup(0, alt === undefined ? g0 : g0s[alt]);
       const run = (list, group, key) => { pass.setBindGroup(1, group); for (const [r, count, first] of list) { pass.drawIndexed(r.count, count, r.first, r.base, first); stats.treeTris += count * r.count / 3; stats[key] += count * r.count / 3; } };
       stats.l0 = 0; stats.l1 = 0; stats.l2 = 0; stats.hull = 0; stats.treeDraws = L.l0.length + L.l1.length + L.l2.length + L.blob.length;
       // Everything opaque first (cores and far hulls), then the cards near to far: a card behind depth already laid is not shaded.
