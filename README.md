@@ -725,17 +725,40 @@ change, it steps down one rung: medium at full scene resolution, 85 %, 72 % (72 
 low. It never steps up (under vsync a frame with headroom still takes 16.7 ms, so headroom cannot be seen without trying,
 and trying is what oscillates), so it settles in at most three steps. The readout shows the step.
 
-**Frame pacer** (`gfx/pacer.js`, tested in `test/pacer.test.mjs`): on a desktop, unless a tier was asked for (`?quality=`,
-the menu, `sim.tier`), `?governor=0`, or the page is driven by automation (`navigator.webdriver`: the checks and
-captures draw at scale 1; `?governor=1` turns it on there). It scales the scene target only (the canvas, HUD and page
-keep their size; the composite's Catmull-Rom upscales, MSAA resolves at the scene's size) through 100, 85, 75, 67 and
-60 % to hold the display's refresh divided by the largest whole number that leaves 50 Hz (120 Hz: 60; 60: 60; 144: 72):
-it never blurs the picture to reach 120, only to stop missing 60. Late is an interval over 1.25 of that budget; two
-windows of 60 frames with over 15 % late step down, and at 60 % high becomes medium (never low). Headroom cannot be seen
-under vsync, so after 6 s with under 5 % late it tries one step up; a try that fails within a window of 30 frames is
-undone and the wait doubles (to 2 minutes); one that holds 30 s resets it. A scene target over 4 million pixels starts at
-75 % and climbs. `sim.renderScale(1)` pins a scale by hand; `sim.governor()` and the frame-time readout show the scale
-and the rate held.
+**Frame pacer** (`gfx/pacer.js`, tested in `test/pacer.test.mjs`): everywhere, unless `?pace=0` or the page is driven
+by automation (`navigator.webdriver`: the checks and captures draw every frame at scale 1; `?governor=1` or `?pace=1`
+turns it on there). It has two jobs.
+
+*One even rate.* A display shows a new picture only on its refresh, so a page that draws whenever it can, on frames
+that cost between one and two refreshes, is shown for one refresh, then two, by turns. The pacer measures the display's
+refresh from the animation frames (`createRefresh`: from the page's first frames, and again whenever the window moves
+to another display), picks one interval that is a whole number of refreshes (120 Hz: 8.3, 16.7, 25 or 33.3 ms), draws
+on exactly those refreshes and lets the others pass. The base rate is the refresh divided by the largest whole number
+that leaves 50 Hz (120 Hz: 60; 60: 60; 144: 72). A rate above it is taken only at full scale and only when the GPU
+finishes a frame well inside the shorter interval; a rate below it (40, 30) only when nothing else holds the base rate.
+
+*The scale that holds it.* On a desktop on the high or medium tier, unless a tier was asked for (`?quality=`, the menu,
+`sim.tier`: then the tier and scale are kept and only the rate is paced) or `?governor=0`, it scales the scene target
+(the canvas, HUD and page keep their size; the composite's Catmull-Rom upscales, MSAA resolves at the scene's size)
+through 100, 85, 75, 67 and 60 %. It goes by late frames and by the time from the start of a frame to the GPU having
+finished it (`gfx/gputime.js`: a fence after one frame in three, polled from timers): one step down after two one-second
+windows in which that time is a refresh past the interval, or over 12 % of frames are late and the GPU is the reason
+(when the GPU finishes inside the interval and frames are late anyway, nothing is given up: a smaller picture would not
+bring them back); one step up after 6 s of clean frames if that time is under 85 % of the interval. A step up that
+fails is undone within half a second and the wait doubles (to 2 minutes). When 60 % fails three times running, high
+becomes medium (never low, never back). Every change of scale reallocates the renderer's targets, a frame of 33 to
+108 ms, so the gates are set for few changes. A scene target over 4 million pixels starts at 75 %. Nothing is judged
+until the world has loaded. On phones the governor above still chooses the tier and the pacer holds the rate, lowering
+it only when the governor's ladder is spent.
+
+*The flight between frames.* The flight is stepped until it has reached the frame's time and the picture is drawn
+between the last two ticks (`flight-page.js` `poseAt`: eye position and view attitude only; the flight, the replay and
+its fingerprints are untouched). A frame that spans a whole number of refreshes is advanced by exactly that, which at
+120, 60, 40 and 30 Hz is a whole number of 120 Hz ticks: the same number every frame, drawn on the newest tick.
+
+`sim.renderScale(1)` pins a scale by hand; `sim.pacing()` and the frame-time readout show the scale and the rate held;
+`sim.pace(refreshes, scaleStep)` holds a configuration for measuring, and `sim.frameLog()` gives what each drawn frame
+showed.
 
 **Clouds on medium.** The march stays at a quarter of the scene in each axis (on a 440 x 835 phone 220 x 418 =
 92 K rays) but now 24 steps instead of 32, with a finer second erosion octave within 5 km (texture inside the outline,

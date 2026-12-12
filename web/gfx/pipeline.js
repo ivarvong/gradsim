@@ -156,6 +156,9 @@ export function createPipeline(gl, caps, vao) {
   const fmt = caps.colour;
   const down = program(gl, FULLSCREEN_VS, DOWN_FS), up = program(gl, FULLSCREEN_VS, UP_FS), comp = program(gl, FULLSCREEN_VS, COMPOSITE_FS);
   let size = null, scene = null, resolve = null, chain = [], tier = null, lastCanvas = null;
+  // What the last composite was (or is to be) made from, for again(); `held`: end() leaves the composite to again().
+  const last = { on: false, cw: 0, ch: 0, exposure: 0, white: [0, 0, 0], glare: null, src: null };
+  let held = false;
   // The scene's depth resolved to a texture after each frame (for the occlusion passes, and for the next frame's readers:
   // gfx/occlusion.js), when the tier has ambient occlusion or a debug or capture view asked for it.
   const occlusion = createOcclusion(gl, caps, vao);
@@ -173,7 +176,7 @@ export function createPipeline(gl, caps, vao) {
     gl.deleteFramebuffer(scene.fb);
     if (resolve) { gl.deleteFramebuffer(resolve.fb); gl.deleteTexture(resolve.t); }
     for (const c of chain) { gl.deleteFramebuffer(c.fb); gl.deleteTexture(c.t); }
-    scene = resolve = null; chain = [];
+    scene = resolve = null; chain = []; last.on = false; last.src = null;
   };
   function allocate(w, h, t) {
     free();
@@ -357,6 +360,34 @@ export function createPipeline(gl, caps, vao) {
         for (let k = chain.length - 1; k > 0; k--) pass(up, chain[k].t, chain[k].w, chain[k].h, chain[k - 1]);
         gl.disable(gl.BLEND);
       }
+      last.on = true; last.cw = cw; last.ch = ch; last.exposure = exposure; last.glare = glare; last.src = src;
+      last.white[0] = white[0]; last.white[1] = white[1]; last.white[2] = white[2];
+      // Held: nothing reaches the canvas in this frame, so nothing would send the frame's commands to the GPU before
+      // the next one; flushed here, the GPU has the whole refresh for them.
+      if (!held) composite(last); else gl.flush();
+    },
+    /**
+     * Leave the composite out of end(): the frame is finished in its targets and reaches the canvas when again() is
+     * called. The page does that one refresh later (flight-page.js, "late"), so that what the browser is given for a
+     * refresh is one cheap pass over a scene the GPU has had a whole refresh to finish, whatever the scene cost.
+     */
+    hold(on) { held = !!on; },
+    /**
+     * The last frame's picture to the canvas once more, from the targets it left: the composite pass alone, nothing
+     * else touched. For a refresh of the display the page does not draw a new frame on (gfx/pacer.js): the canvas
+     * then has a picture for every refresh, the same one twice, and the browser shows them in order. False before the
+     * first frame.
+     */
+    again() {
+      if (!last.on || !scene) return false;
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+      composite(last);
+      gl.bindVertexArray(null);
+      return true;
+    },
+  };
+  function composite({ cw, ch, exposure, white, glare, src }) {
+    {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.useProgram(comp.p);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src); gl.uniform1i(comp.uniforms.u_scene, 0);
@@ -377,6 +408,6 @@ export function createPipeline(gl, caps, vao) {
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
-    },
-  };
+    }
+  }
 }

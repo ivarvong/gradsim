@@ -45,7 +45,8 @@ test("a rudder key held for 0.2 s flies the same pedal at 120, 60, 30, 15 and 10
     fresh();
     play(1000 / fps, 1500, [[310, "down", "KeyD"], [510, "up", "KeyD"]]);
     const r = flown[fps] = rudderByTick();
-    assert.ok(r.length >= 168 && r.length <= 180, `${fps} fps: about 1.5 s of ticks, whole frames (${r.length})`);
+    // The flight is stepped until it has reached each frame's time, never short of it: 1.5 s is 180 ticks, or one more.
+    assert.ok(r.length >= 168 && r.length <= 181, `${fps} fps: about 1.5 s of ticks, whole frames (${r.length})`);
     assert.ok(Math.max(...r) > 150, `${fps} fps: the pedal moved (${Math.max(...r)})`);
   }
   const ref = flown[120], first = (r) => r.findIndex((v) => v !== 0);

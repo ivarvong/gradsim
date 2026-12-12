@@ -14,7 +14,8 @@ import { VIEWS, viewCamera, defaultView, SILL_TAN, look, recentre, looksAround, 
 import { createSound } from "./sound.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
-import { createPacer, estimatePeriod } from "./gfx/pacer.js";
+import { createPacer, createRefresh } from "./gfx/pacer.js";
+import { createGpuTimer } from "./gfx/gputime.js";
 import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
@@ -521,22 +522,25 @@ const work = { step: 0, autopilot: 0, panel: 0, hud: 0 };
 let countsBefore = { tiles: 0, cells: 0 };
 let fpsOn = params.get("fps") === "1";
 function setFps(on) { fpsOn = on; $("fpsBtn").textContent = on ? "Frame time on" : "Frame time off"; $("fpsBtn").classList.toggle("on", on); }
-// The frame-rate governor (gfx/governor.js) on phones and tablets unless a tier was asked for (?quality=, the menu,
-// sim.tier) or ?governor=0; it steps the scene's resolution, then the tier, down when frames are sustainedly late.
-// On a desktop the frame pacer (gfx/pacer.js) instead: the scene's resolution down and up to hold a steady rate. It is
-// off under the same conditions and under automation (navigator.webdriver: the checks and captures draw at scale 1,
-// and headless timing means nothing) unless ?governor=1; sim.renderScale(1) pins it by hand.
-let governor = null, govStep = null;
-// The display's refresh interval, from the frames before the scene is up (the pacer's first guess).
-const refreshProbe = [];
+// The frame pacer (gfx/pacer.js) on every device: it draws on every nth refresh of the display, n held, so frames are
+// evenly spaced, and on a desktop it moves the scene's resolution to keep a frame inside that interval. The picture is
+// the pacer's to change unless a tier was asked for (?quality=, the menu, sim.tier) or ?governor=0: then the tier
+// stays at full scale and only the rate is paced. On phones and tablets the picture is the frame-rate governor's
+// (gfx/governor.js: it sheds work down its ladder when frames are sustainedly late), and the pacer lowers the rate
+// only when that ladder is spent. Under automation (navigator.webdriver: the checks and captures draw every frame at
+// scale 1, and headless timing means nothing) there is no pacer unless ?governor=1 (all of it) or ?pace=1 (the rate
+// only); ?pace=0 turns it off for a pilot too. sim.renderScale(1) pins the scale by hand.
+let governor = null, govStep = null, pacing = null, gpuTimer = null;
+// The display's refresh interval (gfx/pacer.js createRefresh), learned from the frames before the scene is up (nothing
+// is drawn in them, so their spacing is the display's own) and kept up by the pacer afterwards.
+const refresh = createRefresh();
 if (typeof requestAnimationFrame === "function") {
-  let last = null;
-  const probe = (t) => { if (last !== null) refreshProbe.push(t - last); last = t; if (refreshProbe.length < 90 && !renderer) requestAnimationFrame(probe); };
+  const probe = (t) => { if (renderer) return; refresh.sample(t, true); requestAnimationFrame(probe); };
   requestAnimationFrame(probe);
 }
 function setTier(name, byHand = true) {
   if (!renderer) return;
-  if (byHand) governor?.disable();
+  if (byHand) { governor?.disable(); pacing?.fix(name); }
   renderer.setTier(name, byHand ? null : govStep);
   for (const b of document.querySelectorAll("#tiers button")) b.classList.toggle("on", b.dataset.tier === name);
 }
@@ -547,7 +551,7 @@ function setReport(on) { reportOn = on; $("reportBtn").textContent = on ? "Devic
 function drawDeviceReport(now) {
   if (!reportAt || now - reportAt > 500) {
     reportAt = now;
-    const g = governor ? { ...governor.state, steps: governor.steps.length, label: governor.step().label ?? "" } : null;
+    const gov = governor ?? pacing, g = gov ? { ...gov.state, steps: gov.steps.length, label: gov.step().label ?? "" } : null;
     reportFacts = gatherFacts(sceneCanvas.getContext("webgl2"), renderer, sceneCanvas, { device: deviceKind, governor: g, frame: frameClock.stats(), counts: glCounts });
   }
   const lines = reportLines(reportFacts), x = (layout.status?.x ?? 8) - 4, w = Math.min(W - 2 * x, 300);
@@ -583,6 +587,7 @@ function setPaused(on, quiet = false) {
   $("pauseBtn").textContent = on ? "Resume" : "Pause";
   if (on) armPausePoll(); else if (pausePoll) { clearInterval(pausePoll); pausePoll = 0; }
   if (on && !quiet) noteFlight();
+  if (on) { acc = 0; alpha = 1; }
   ensureFrame();
 }
 let instrumentsOn = true;
@@ -689,6 +694,45 @@ let linkLog = false;
 let sceneOn = true;
 let mode = "live";          // "live" | "replay" | "stopped"
 let acc = 0, last = 0, govFrames = 0;
+// The picture at the frame's own time. The flight advances in ticks of 1/120 s and a frame is shown at a time of its
+// own: when the two do not divide (a 144 Hz display, a 90 Hz one, a frame that came late) the newest tick is up to a
+// tick ahead of the frame, by a different amount every frame, and a picture drawn from it moves unevenly however even
+// the frames are (measured before this: displacement per frame anywhere from 0 to 4 times its neighbours'). So the
+// flight is stepped until it has reached the frame's time, and the eye is drawn between the last two ticks at exactly
+// that time (`alpha`: 1 at the newest tick, towards 0 at the one before). Interpolated, not extrapolated: it shows
+// only states the flight was in (no overshoot at a touchdown or a bounce), and costs under one tick of age, none at
+// all when the frame falls on a tick (every frame, at 120, 60, 40 and 30 Hz). Only the drawing reads these; the
+// flight, its log and its fingerprint are the ticks alone.
+let alpha = 1;
+const posePrev = new Float64Array(8), poseNow = new Float64Array(8);
+const poseDrawn = { eye_north: 0, eye_east: 0, eye_down: 0, view_w: 1, view_x: 0, view_y: 0, view_z: 0 };
+/** The eye's pose `a` of the way from the tick before to the newest one, or null when the newest is to be drawn as it is. */
+function poseAt(a) {
+  core.pose(poseNow);
+  const p = posePrev, n = poseNow;
+  // Only between two successive ticks of one flight: not across a reset, a restored state or a replay's start.
+  if (!(a < 1) || p[7] !== n[7] - 1 || Math.abs(n[0] - p[0]) + Math.abs(n[1] - p[1]) + Math.abs(n[2] - p[2]) > 60) return null;
+  const o = poseDrawn;
+  o.eye_north = p[0] + (n[0] - p[0]) * a; o.eye_east = p[1] + (n[1] - p[1]) * a; o.eye_down = p[2] + (n[2] - p[2]) * a;
+  // The attitude along the shorter arc; a tick turns it by well under a degree, so the chord, made a unit again, is the arc.
+  const sign = p[3] * n[3] + p[4] * n[4] + p[5] * n[5] + p[6] * n[6] < 0 ? -1 : 1;
+  const w = p[3] + (sign * n[3] - p[3]) * a, x = p[4] + (sign * n[4] - p[4]) * a, y = p[5] + (sign * n[5] - p[5]) * a, z = p[6] + (sign * n[6] - p[6]) * a;
+  const k = 1 / Math.hypot(w, x, y, z);
+  o.view_w = w * k; o.view_x = x * k; o.view_y = y * k; o.view_z = z * k;
+  return o;
+}
+// What each presented frame was, for measuring the loop (sim.frameLog): its time, the ticks it flew, where between
+// ticks it was drawn, the view's eye and axis, the stick as flown and the frame's main-thread time. A ring, no garbage.
+const FLOG = 1 << 15, FLOG_FIELDS = ["t", "ticks", "alpha", "ex", "ey", "ez", "fx", "fy", "fz", "pitch", "roll", "cpu"];
+const flog = Object.fromEntries(FLOG_FIELDS.map((k) => [k, new Float64Array(FLOG)]));
+let frameCount = 0, flogFrom = 0;
+function logFrame(now, ticks, cpu) {
+  const i = frameCount++ & (FLOG - 1), scale = core.schema.control_scale;
+  flog.t[i] = now; flog.ticks[i] = ticks; flog.alpha[i] = alpha; flog.cpu[i] = cpu;
+  flog.ex[i] = viewCam.eye[0]; flog.ey[i] = viewCam.eye[1]; flog.ez[i] = viewCam.eye[2];
+  flog.fx[i] = viewCam.fwd[0]; flog.fy[i] = viewCam.fwd[1]; flog.fz[i] = viewCam.fwd[2];
+  flog.pitch[i] = flownControls ? flownControls[0] / scale : 0; flog.roll[i] = flownControls ? flownControls[1] / scale : 0;
+}
 // Telemetry marks (web/telemetry.js reads them): the first frame drawn, and the world settled (checked every 32nd frame).
 let markedFrame = false, markedWorld = false, telFrames = 0;
 
@@ -1022,6 +1066,7 @@ function flyRun(run, wait) {
     run.analog = run.controls = null; run.k++;
     recorder.note(core.get("tick"), controls);
     flownControls = controls;
+    core.pose(posePrev);
     try { core.step(1, controls); }
     catch (err) { mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); break; }
     const status = core.get("status");
@@ -1030,7 +1075,9 @@ function flyRun(run, wait) {
   return true;
 }
 function stepReplay(ticks) {
-  const verdict = replay.advance(ticks);
+  // All but the last tick, the eye before it (the frame is drawn between the two), then the last.
+  let verdict = replay.advance(Math.max(0, ticks - 1));
+  if (ticks > 0) { core.pose(posePrev); verdict = replay.advance(1); }
   flownControls = sr71 ? replay.controls : c172Wire(core.schema, replay.controls);
   input.throttle = replay.controls[4] / core.schema.control_scale;
   if (verdict === null) return;
@@ -1105,7 +1152,7 @@ addEventListener("orientationchange", () => { resize(); setTimeout(resize, 350);
 visualViewport?.addEventListener("resize", resize);
 screen.orientation?.addEventListener?.("change", resize);
 
-function hud(s) {
+function hud(s, ys) {
   // Nothing is drawn over the middle of the view (fly.js keepOut; test/fly.test.mjs): no boresight mark, no bank scale,
   // no warning text, no message. In a cockpit view the panel has the attitude; outside, the horizon itself is the pitch
   // reference and the bank scale is at the bottom edge. A boresight mark on the glareshield told nothing they do not.
@@ -1115,7 +1162,6 @@ function hud(s) {
   // The readout (hud-status.js, in the design system of pfd.js): the mode line (autopilot, pause, replay), one
   // annunciation line that clears, a quiet caption with the height above the ground and the time. The engine strip and
   // the flight display are the panel's (panel.js). The device report (gfx/report.js) takes the caption's place.
-  const ys = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null;
   let pills = null;
   for (const r of drawModes(ctx, layout.fma, { ap: { on: ap.on, headingDeg: ap.heading / DEG - (panelCfg.variationEast ?? 0), pitchDeg: ap.pitch / DEG }, paused, replay: mode === "replay" ? `REPLAY ${s.tick}/${replay.log.end.tick}` : null })) { mark(r.x, r.y, r.w, r.h, 1); pills = Math.max(pills ?? 0, r.x + r.w); }
   // The pilot's own controls, announced when they change: the auto-rudder's state (at the start of a flight when it is
@@ -1156,7 +1202,7 @@ function hud(s) {
     if (fpsOn) {
       const t = frameClock.stats(), sc = renderer.sceneSize();
       cap(`${renderer.tier()} ${t.median.toFixed(1)} ms p95 ${t.p95.toFixed(1)} p99 ${t.p99.toFixed(1)} (${t.n})`);
-      cap(`scene ${sc.size ? sc.size.join("x") : "-"} ${governor ? governor.label() + " " + (sc.step ?? "") : "governor off"}`);
+      cap(`scene ${sc.size ? sc.size.join("x") : "-"} ${governor ? governor.label() + " " + (sc.step ?? "") + " " : ""}${pacing ? pacing.label() : "pacer off"}`);
       const w = profile.worst();
       if (w) cap(`worst ${w.interval.toFixed(0)} ms: ` + w.parts.slice(0, 3).map(([k, ms]) => `${k} ${ms.toFixed(1)}`).join(" ") + (w.counts.tiles ? ` +${w.counts.tiles} tiles` : "") + (w.counts.cells ? ` +${w.counts.cells} cells` : ""));
       cap(streamLine(renderer));
@@ -1225,11 +1271,15 @@ function posed(cam) {
   cam.down.set([cam.fwd[1] * cam.right[2] - cam.fwd[2] * cam.right[1], cam.fwd[2] * cam.right[0] - cam.fwd[0] * cam.right[2], cam.fwd[0] * cam.right[1] - cam.fwd[1] * cam.right[0]]);
   return cam;
 }
-function paint() {
+/** Draw the flight as it is. `a`: where between the last two ticks the frame's time falls (1: the newest tick as it is). */
+function paint(a = 1) {
   const s = core.snapshot(), seen = skyAt(s);
+  // The Cessna's systems as read from this snapshot: once a frame, for the scene's cockpit, the panel and the HUD.
+  const systems = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null;
   if (sceneOn) {
     // The aircraft as drawn (layers/aircraft.js): its pose is the pilot's eye and the body axes; controls by schema name.
-    let body = cameraFromSnapshot(s, toScene, camera);
+    const between = poseAt(a), seconds = (s.tick - (between ? 1 - a : 0)) / core.schema.tick_hz;
+    let body = cameraFromSnapshot(between ?? s, toScene, camera);
     if (SCAFFOLD) body = scaffoldBody(body, scaffoldCam);
     if (view.mode === "tower" && !view.towerEye) view.towerEye = placeTower(body, view.eyeBody);
     const names = core.controls ?? core.schema.controls, scale = core.schema.control_scale;
@@ -1240,9 +1290,9 @@ function paint() {
       trim: control("trim"), flaps: raw("flaps") / 3, fuel: raw("fuel_selector"), yaw: control("yaw") };
     const vehicle = { body, view: view.mode, pitch: control("pitch"), roll: control("roll"), yaw: control("yaw"), brake: sr71 ? control("brake") : Math.max(control("brake_left"), control("brake_right")),
       throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
-      type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds: s.tick / core.schema.tick_hz,
-      readings, systems: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
-    renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, F, layout.cy, seen, s.tick / core.schema.tick_hz, simDate(s), vehicle);
+      type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds,
+      readings, systems, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
+    renderer.draw(posed(viewCamera(body, view, viewCam)), W, H, F, layout.cy, seen, seconds, simDate(s), vehicle);
   }
   // The instruments: the model's readings, then only what changed is redrawn.
   const t0 = performance.now();
@@ -1259,12 +1309,12 @@ function paint() {
   if (hudClear) { hudRects = [{ x: 0, y: 0, w: W, h: H }]; hudClear = false; panel.invalidate(); }
   for (const r of hudRects) ctx.clearRect(r.x, r.y, r.w, r.h);
   panel.invalidateRects(hudRects);
-  panel.draw(readings, paletteFor(seen.sun.altitude), { sys: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null, apHeading: ap.on ? ap.heading / DEG - (panelCfg.variationEast ?? 0) : null });
+  panel.draw(readings, paletteFor(seen.sun.altitude), { sys: systems, apHeading: ap.on ? ap.heading / DEG - (panelCfg.variationEast ?? 0) : null });
   ctx.setTransform(pr, 0, 0, pr, 0, 0);
   work.panel = performance.now() - t0;
   cost.panelMs += work.panel; cost.frames++;
   const t1 = performance.now();
-  hud(s);
+  hud(s, systems);
   if (sr71) sr71.draw(ctx, s, mark, ap.on);
   hudRects = drawn.splice(0);
   syncControls();
@@ -1289,13 +1339,46 @@ function ensureFrame() {
   requestAnimationFrame((t) => { frameQueued = false; frame(t); });
 }
 let liveRun = null;                  // a frame's ticks still to fly, while the SR-71's law answers (flyRun)
+let frameTicks = 0;                  // the ticks this frame flies (for the frame log)
+// How a frame reaches the canvas when the pacer draws on every second (or third) refresh: in the frame that drew it
+// ("now"), or on the refresh after, the composite pass alone (?present=late: render.js hold, again). The browser shows
+// a canvas frame on the first refresh after the GPU has finished it, so a frame that takes about one refresh to finish
+// is shown early one time and late the next; "late" was built to take that out. Measured three times over on a busy
+// machine it was no steadier than "now" (lab notebook, gradsim-pacing-2026-12-12), so "now" is what ships and "late"
+// stays for measuring on a quiet one.
+const PRESENT = ["now", "late"];
+let present = PRESENT.includes(params.get("present")) ? params.get("present") : "now";
+let owed = false;                    // a frame is finished in the renderer's targets and not yet on the canvas
+let shown = 0;                       // new pictures put on the canvas (for measuring: window.sim.shown)
 function frame(now) {
   if (benchActive) return;
+  gpuTimer?.poll();
+  // The pacer (gfx/pacer.js): this refresh of the display is one to draw on, or one to let pass.
+  // A refresh the pacer lets pass: a frame drawn on the refresh before and not yet on the canvas is put there now.
+  if (pacing && !pacing.vsync(now)) {
+    if (owed) { owed = false; shown++; renderer.again(); }
+    ensureFrame(); return;
+  }
+  if (owed) { owed = false; shown++; renderer.again(); }
+  const began = performance.now();
+  gpuTimer?.begin();
   // A frame that was still waiting for the law when the next one came (a script stepping frames with no pause
   // between them; a browser runs the answer first): fly what is left of it with the law's last answer.
   if (liveRun) { const run = liveRun; liveRun = null; flyRun(run, false); }
-  // The frame timestamp can predate `last` on the first frame, so clamp both ways.
-  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
+  // The frame timestamp can predate `last` on the first frame, so clamp both ways. A frame's timestamp wanders a
+  // millisecond or two about the refresh it belongs to; the time the picture is shown for does not. So the flight is
+  // advanced by the whole number of refreshes the frame spans when it is within 0.4 of a refresh of one: at 120, 60, 40
+  // and 30 Hz that is a whole number of ticks, every frame the same, and such a frame is drawn on its newest tick
+  // (`whole`: what was left over from frames before it is dropped, so no part of a tick stays between the flight and
+  // the picture for the rest of the session).
+  let span = Math.min(100, Math.max(0, now - last)); last = now;
+  const period = pacing?.targetMs ? pacing.periodMs : null;
+  let whole = false;
+  if (period) {
+    const n = Math.round(span / period);
+    if (n >= 1 && Math.abs(span - n * period) < 0.4 * period && n * period <= 100) { span = n * period; const k = span * core.schema.tick_hz / 1000; whole = Math.abs(k - Math.round(k)) < 1e-6; }
+  }
+  const dt = span / 1000;
   frameClock.tick(now);
   const turned = gyro.turn();
   if (turned) {
@@ -1306,15 +1389,23 @@ function frame(now) {
     if (view.mode === "cockpit") relayout();
   }
   if (!head.held && view.mode === "cockpit" && (view.yaw !== FRAMING[VISUAL].rest.yaw || view.pitch !== FRAMING[VISUAL].rest.pitch) && !view.pinned) Object.assign(view, recentre(view, FRAMING[VISUAL].rest, dt));
-  if (governor && (governor.frame || ++govFrames % 30 === 0)) {
-    const step = governor.frame ? governor.frame(now) : governor.update(now, frameClock.stats());
+  if (pacing) {
+    const step = pacing.drawn(now);
+    if (!governor && step !== govStep && pacing.state.enabled) { govStep = step; setTier(step.tier, false); }
+  }
+  if (governor && ++govFrames % 30 === 0) {
+    const step = governor.update(now, frameClock.stats());
     if (step !== govStep) { govStep = step; setTier(step.tier, false); }
   }
-  acc = paused ? 0 : acc + dt;
-  const hz = core.schema.tick_hz, ticks = Math.floor(acc * hz);
+  // The flight is stepped until it has reached the frame's time (never short of it), and drawn `alpha` of the way from
+  // the tick before to the newest: 1 when the frame falls on a tick.
+  acc = paused ? 0 : (whole ? 0 : acc) + dt;
+  const hz = core.schema.tick_hz, ticks = Math.max(0, Math.ceil(acc * hz - 1e-6));
   acc -= ticks / hz;
+  alpha = Math.min(1, Math.max(0, 1 + acc * hz));
+  frameTicks = ticks;
   profile.tick(now);
-  const t0 = performance.now();
+  const t0 = began;
   work.autopilot = 0;
   pollPads();
   const keysFrom = keyWall; keyWall = performance.now();
@@ -1336,9 +1427,19 @@ function frame(now) {
 }
 function endFrame(now, t0) {
   work.step = performance.now() - t0 - work.autopilot;
-  paint();
+  // "late" only while the loop is sure to run again on the next refresh: flying, paced, more than one refresh a frame.
+  const late = present === "late" && sceneOn && !paused && (mode === "live" || mode === "replay") && (pacing?.every ?? 1) > 1;
+  renderer.hold?.(late);
+  paint(mode === "live" || mode === "replay" ? alpha : 1);
+  renderer.hold?.(false);
+  owed = late; if (!late) shown++;
+  // One frame in a few is timed on the GPU for the pacer (gfx/gputime.js): the fence goes after the frame's last command.
+  if (gpuTimer && sceneOn) gpuTimer.end(2.5 * (pacing?.targetMs ?? 16.7));
+  logFrame(now, frameTicks, performance.now() - t0);
   if (!markedFrame) { markedFrame = true; performance.mark("sim:frame1"); window.gradsimBoot?.frame(); }
   if (!markedWorld && (++telFrames & 31) === 0 && renderer.settled()) { markedWorld = true; performance.mark("sim:world"); }
+  // The pacer judges nothing until the world is in (or 30 s have gone): loading frames are not flying frames.
+  if (pacing && !markedWorld && telFrames < 3600 && sceneOn) pacing.rest(now);
   if (fpsOn && renderer) {
     const c = renderer.counters();
     profile.record({ ...work, ...(sceneOn ? renderer.timing() : {}) }, { tiles: c.tiles - countsBefore.tiles, cells: c.cells - countsBefore.cells });
@@ -1356,7 +1457,7 @@ async function startBench() {
   const n = Number(params.get("benchFrames")) || 0;
   const opts = { tiers: params.get("benchTiers")?.split(",") ?? undefined, scenarios: n ? SCENARIOS.map((sc) => ({ ...sc, frames: n, warmup: Math.min(sc.warmup, n) })) : undefined };
   const host = { core, renderer, canvas: sceneCanvas, paint, work, vehicle: VISUAL, counts: glCounts,
-    setTier: (n) => setTier(n), governorOff: () => governor?.disable(),
+    setTier: (n) => setTier(n), governorOff: () => { governor?.disable(); pacing?.disable(); },
     startAt: (st) => { if (st === "runway") window.sim.start("runway"); else if (st.final) window.sim.start("final", st.final); else window.sim.view(st.view); },
     setView: (m) => setView(m), setTime: (iso) => window.sim.setTime(iso), pause: (on) => setPaused(on) };
   const doc = await runBench(host, { ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v)), onProgress: (t) => showMsg("Benchmark: " + t + "\nThe same frames on every device.") });
@@ -1444,11 +1545,15 @@ export async function bootFlight(scene, catalog = null) {
       touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
     deviceKind = device;
     renderer = createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
-    if (device !== "desktop" && !params.get("quality") && params.get("governor") !== "0") { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
-    else if (device === "desktop" && renderer.tier() !== "low" && !params.get("quality") && params.get("governor") !== "0" && (!navigator.webdriver || params.get("governor") === "1")) {
+    const chosen = !!params.get("quality") || params.get("governor") === "0";
+    if (device !== "desktop" && !chosen) { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
+    if (params.get("pace") !== "0" && (!navigator.webdriver || params.get("governor") === "1" || params.get("pace") === "1")) {
       const density = Math.min(devicePixelRatio || 1, 2);   // render.js SCENE_DENSITY
-      governor = createPacer({ tier: renderer.tier(), pixels: sceneCanvas.clientWidth * sceneCanvas.clientHeight * density * density, period: estimatePeriod(refreshProbe) });
-      govStep = governor.step();
+      const auto = device === "desktop" && renderer.tier() !== "low" && !chosen && params.get("pace") !== "1";
+      pacing = createPacer({ tier: renderer.tier(), pixels: sceneCanvas.clientWidth * sceneCanvas.clientHeight * density * density, refresh, quality: auto ? "auto" : "fixed",
+        spend: governor ? () => { const g = governor.state; return g.enabled && g.index < governor.steps.length - 1; } : null });
+      if (auto) govStep = pacing.step();
+      gpuTimer = createGpuTimer(sceneCanvas.getContext("webgl2"), (ms) => pacing.gpu(ms));
     }
     setTier(renderer.tier(), false);
     setReport(reportOn);
@@ -1556,14 +1661,30 @@ export async function bootFlight(scene, catalog = null) {
       /** Graphics quality tier ("low", "medium", "high"), and the frame-time statistics shown by the readout. */
       tier: (name) => { if (name) setTier(name); return renderer.tier(); }, frameTimes: () => frameClock.stats(), fps: (on) => setFps(on),
       /** The device class the page detected and the frame-rate governor's state (null when it is off). */
-      device: () => device, governor: () => governor && { ...governor.state, steps: governor.steps.length },
+      device: () => device, governor: () => { const g = governor ?? pacing; return g && { ...g.state, steps: g.steps.length }; },
+      /** The frame pacer's state (gfx/pacer.js: the display's refresh, the rate held, the scale, the last measured frame cost) and the GPU timer's; null when there is none. */
+      pacing: () => pacing && { ...pacing.state, label: pacing.label(), gpu: gpuTimer?.stats() ?? null },
+      /** For measuring: hold `divisor` refreshes per frame and scale step `index` and stop the pacer deciding. */
+      pace: (divisor, index) => { if (!pacing) return null; govStep = pacing.hold(divisor, index); if (!governor) renderer.setTier(govStep.tier, govStep); return { ...pacing.state }; },
+      /**
+       * The presented frames since the log was last emptied (`frameLog(true)` empties it): per frame its timestamp, the
+       * ticks flown, `alpha` (where between the last two ticks it was drawn), the view's eye and forward axis in the
+       * scene's frame, the stick flown and the frame's main-thread ms. `first`: the count of the first frame in it.
+       */
+      frameLog: (empty) => {
+        if (empty) { flogFrom = frameCount; return null; }
+        const from = Math.max(flogFrom, frameCount - FLOG), out = { first: from };
+        for (const k of FLOG_FIELDS) { out[k] = []; for (let n = from; n < frameCount; n++) out[k].push(flog[k][n & (FLOG - 1)]); }
+        return out;
+      },
+      frameCount: () => frameCount, shown: () => shown, present: (how) => { if (PRESENT.includes(how)) present = how; return present; },
       /** The runway's lights by day: set them on or off for this page load (nothing is stored); returns the setting. */
       runwayLights: (on) => (on === undefined ? runwayLights : setRunwayLights(on, false)),
       /** The annunciator's active keys (hud-status.js), for checks. */
       annunciations: () => alerts.active(), annunciationsShown: () => lastShown,
       /** Hold the scene at `scale` of the tier's resolution (1: full, for captures; the pacer's nearest step) and stop pacing; returns the scale drawn. */
       renderScale: (scale) => {
-        if (scale !== undefined) { if (!governor?.pin) governor = createPacer({ tier: renderer.tier() }); govStep = governor.pin(scale); renderer.setTier(renderer.tier(), govStep); }
+        if (scale !== undefined) { pacing ??= createPacer({ tier: renderer.tier(), enabled: false }); governor?.disable(); govStep = pacing.pin(scale); renderer.setTier(renderer.tier(), govStep); }
         return renderer.sceneSize().factor;
       },
       /** For captures (headless timing means nothing): put the governor on rung `i` of its ladder and hold it there. */

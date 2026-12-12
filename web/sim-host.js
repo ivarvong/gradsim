@@ -32,8 +32,16 @@ export async function loadCore(bytes) {
   const schema = JSON.parse(new TextDecoder().decode(view(Uint8Array, x.sim_schema_ptr(), x.sim_schema_len())));
   const field = Object.fromEntries(schema.fields.map((name, i) => [name, i]));
   const provenance = Object.fromEntries(schema.provenance.map((name, i) => [name, i]));
+  const POSE = ["eye_north", "eye_east", "eye_down", "view_w", "view_x", "view_y", "view_z", "tick"].map((name) => field[name]);
   const check = (code) => { if (code !== 0) throw new Error(schema.errors[code] ?? "core error " + code); };
-  const wire = () => view(Float64Array, x.sim_snapshot_ptr(), x.sim_snapshot_len());
+  // The snapshot's view is kept between calls (one per `get`, many per tick: a new typed array each time was the page's
+  // steadiest source of garbage) and made again when the memory grew (the old buffer is detached) or the snapshot moved.
+  let wired = null;
+  const wire = () => {
+    const ptr = x.sim_snapshot_ptr(), len = x.sim_snapshot_len(), buffer = x.memory.buffer;
+    if (wired === null || wired.buffer !== buffer || wired.byteOffset !== ptr || wired.length !== len) wired = new Float64Array(buffer, ptr, len);
+    return wired;
+  };
   let terrain = "level 0", mainTile = null, coarse = [], outside = null;
   let vehicle = "c172", start = null, scenario = "";
   const tileName = (src) => [...src.slice(-8)].reverse().map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -115,7 +123,13 @@ export async function loadCore(bytes) {
     /** One named value from the current snapshot. Angles are radians, the rest SI. */
     get(name) { return wire()[field[name]]; },
     /** The whole snapshot as an object. */
-    snapshot() { const w = wire(); return Object.fromEntries(schema.fields.map((name, i) => [name, w[i]])); },
+    snapshot() { const w = wire(), names = schema.fields, out = {}; for (let i = 0; i < names.length; i++) out[names[i]] = w[i]; return out; },
+    /**
+     * Where the eye is and how it is turned, without making anything: writes eye_north, eye_east, eye_down, view_w,
+     * view_x, view_y, view_z and the tick into `out` (eight numbers) and returns it. The page reads it before and after
+     * a tick and draws between the two (flight-page.js: the picture at the frame's own time).
+     */
+    pose(out) { const w = wire(); for (let i = 0; i < 8; i++) out[i] = w[POSE[i]]; return out; },
     /**
      * The nav radio at the aircraft's current position (core/src/nav.rs). `mode`: 0 VOR, 1 ILS, 2 GPS. `freq` in MHz,
      * `obs` the selected course in degrees magnetic. `from` and `wp` are { lat, lon } in degrees for a GPS direct-to.

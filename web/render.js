@@ -432,6 +432,10 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
     setReport(top) { reportTop = top; },
     /** Adapt the exposure at once on the next frame (a capture, a reset). */
     snap() { exposure = null; },
+    /** The last frame's picture to the canvas again, nothing else drawn (gfx/pipeline.js again): false before the first frame. */
+    again() { return pipeline.again(); },
+    /** Frames from here on stop short of the canvas, and again() puts them there (gfx/pipeline.js hold). */
+    hold(on) { pipeline.hold(on); },
     /** Runway lights by day: on request (true) or by the rule (false, the default). Returns the setting. */
     runwayLightsByDay(on) { return lights_.byDay(on); },
     /** Forget temporal history (the clouds'): the view jumped (a start, a reset). */
