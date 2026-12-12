@@ -1443,7 +1443,14 @@ export async function bootFlight(scene, catalog = null) {
     const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
       touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
     deviceKind = device;
-    renderer = createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
+    // >>> ?r=2: the WebGPU renderer (lab/hero/renderer.js: the same interface as render.js's) where the browser has WebGPU.
+    // It takes the scene canvas only once everything else of it has started; on any failure the line after is as before.
+    if (params.get("r") === "2" && navigator.gpu) {
+      try { renderer = await (await import("./lab/hero/renderer.js")).createHeroRenderer(sceneCanvas, { base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor } }); }
+      catch (err) { renderer = null; console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }
+    }
+    // <<< ?r=2
+    renderer ??= createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
     if (device !== "desktop" && !params.get("quality") && params.get("governor") !== "0") { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
     else if (device === "desktop" && renderer.tier() !== "low" && !params.get("quality") && params.get("governor") !== "0" && (!navigator.webdriver || params.get("governor") === "1")) {
       const density = Math.min(devicePixelRatio || 1, 2);   // render.js SCENE_DENSITY

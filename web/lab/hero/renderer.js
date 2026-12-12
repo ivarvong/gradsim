@@ -259,7 +259,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     exposure: 1e-4, autoExposure: true, taa: true, time: 0, frame: 0, playing: false, debug: 0, landingLight: false,
     ...(opts.state ?? {}),
   };
-  let drawnMode = null;   // the view of the last frame when the aircraft was drawn in it ("cockpit": the panel is in view)
+  let drawnKey = "", drawnMode = null;   // the view of the last frame when the aircraft was drawn in it ("cockpit": the panel is in view)
   let prev = null, cascades = [], light = lightOf(S, N), exposureSteady = false, snapExposure = false, sinceCut = 0;
   const HALTON = Array.from({ length: 16 }, (_, i) => { const h = (b) => { let f = 1, r = 0, k = i + 1; while (k > 0) { f /= b; r += f * (k % b); k = Math.floor(k / b); } return r; }; return [h(2) - 0.5, h(3) - 0.5]; });
 
@@ -383,6 +383,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
     prof.resolve(enc);
     device.queue.submit([enc.finish()]);
     prev = { vpNJ: st.vpNJ, eye: st.eye, fs: st.fs };
+    // The exposure is not known to be right for this picture until a reading of it is in: after a change of view,
+    // of light or a cut (settled() waits for it).
+    const key = (ac ? v.mode : "") + "|" + light.source + "|" + st.sun.map((x) => x.toFixed(3)).join();
+    if (key !== drawnKey || sinceCut === 0) { drawnKey = key; exposureSteady = false; }
     drawnMode = ac ? v.mode : null;
     S.frame++; sinceCut++;
   }

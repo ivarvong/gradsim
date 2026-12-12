@@ -17,13 +17,19 @@ under `clouds/`). If code and this file disagree, the code is right and this fil
   of the atmosphere (128 klx, white); scene luminance in cd/m^2 is `lut * E0`. The HDR target stores **pre-exposed**
   luminance: multiply by `F.sunE.w` (`ex`) before writing; values are clamped to 400 after exposure.
   Sun illuminance at a point: `E0 * sunTrans(transT, lin, altKm, F.sunDir.y)`.
-- **Sun**: `F.sunDir.xyz` unit vector toward the sun in W; `F.sunDir.w` = cos(angular radius).
+- **Sun**: `F.sunDir.xyz` unit vector toward the sun in W; `F.sunDir.w` = cos(angular radius). It is the frame's ONE
+  light: by night `renderer.js` `lightOf` puts the Moon in it (its direction and illuminance; the disc drawn is then
+  the Moon's), or the sky's glow (a light from high up with no disc: `F.sunDir.w` = 2). Nothing may assume it is the Sun.
+- **Projection**: `F.proj.xy` are the tangents of the half field of view, but the boresight need not be the centre of
+  the frame (`F.jitter.zw`, NDC). Rebuild positions with `F.invViewProj`; a pass that builds view rays from `F.proj`
+  must subtract `F.jitter.zw` from its NDC first (`lighting.js` `viewPos`).
 
 ## The Frame uniform (`FRAME_WGSL` in `shaders/common.js`, 140 floats, group 0 binding 0 everywhere)
 
 `viewProj` (jittered, camera-relative), `invViewProj`, `prevViewProj` (previous frame, unjittered, relative to
 `prevCamPos`), `viewProjNJ` (this frame, unjittered), `view`, `camPos` (w = sea-level y), `prevCamPos`, `sunDir`,
-`sunE` (w = exposure), `res` (internal width, height, 1/w, 1/h), `jitter`, `misc` (time s, frame index, near plane
+`sunE` (w = exposure), `res` (internal width, height, 1/w, 1/h), `jitter` (xy this frame's jitter in uv; zw the
+boresight in NDC, 0 unless the projection is off-centre: the flight page's cockpit view), `misc` (time s, frame index, near plane
 m, mie scale), `proj` (tan half-fov x, tan half-fov y, render scale, TAA blend), `outRes`, `look` (tonemap, EV,
 bloom, vignette), `dbg` (sharpen, debug, cloud amount, 0).
 
@@ -43,7 +49,7 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, 0).
   YCoCg variance clip, Catmull-Rom history. A pass that composites *before* TAA must be temporally stable to
   within what the clip tolerates, or must do its own reprojection and write a smooth result.
 
-## Pass order per frame (`main.js` `render()`)
+## Pass order per frame (`renderer.js` `render()`)
 
 1. `atmo.update`: sky-view LUT, aerial-perspective froxels (compute), environment equirect + mips, irradiance.
 2. Shadow: 4 cascades, 2048^2 `depth32float` array (terrain, trees, buildings, aircraft). Far heightfield shadow
@@ -102,6 +108,11 @@ The thin procedural cirrus in `CLOUD_WGSL` (`skyWithCloud`, `F.dbg.z`) is a plac
 volumetric pass lands.
 
 ## Running
+
+The render core is `renderer.js` (`createHeroRenderer`; the interface is written at its top). Two pages use it: this
+lab page (`main.js`: URL parameters, cameras, `window.hero`) and the flight page behind `?r=2`
+(`/?mode=flight&r=2`: `flight-page.js` asks for it where it would create `render.js`'s renderer, and falls back to
+that one without WebGPU or if the start fails). Night: `renderer.js` `NIGHT`; `?el=-30&moon=140,40,1` on this page.
 
 Serve `web/` (`python3 -m http.server 18417 --directory web`), open `/lab/hero/index.html`. `?cam=chase|cockpit`,
 `?fly=1` to fly (flight page key bindings; C camera, P pause, H HUD, Q approach autopilot, R reset), `?loop=0` for
