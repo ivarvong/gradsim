@@ -145,6 +145,7 @@ export function encodeWx(state) {
   check(s.microbursts.length <= MAX_MICROBURSTS, `at most ${MAX_MICROBURSTS} microbursts`);
   for (const m of s.microbursts) {
     check(Math.abs(m.north) <= 32767 && Math.abs(m.east) <= 32767 && m.peak > 0 && m.peak <= 6553 && m.radius > 0 && m.radius <= 65535, "microburst within 32 km, peak 0..6553 m/s, radius 0..65535 m");
+    check(!(m.height === null && m.start !== null), "a microburst with a start time needs its height (the scenario line is positional)");
     w.u8(EXT.microburst); w.u8(12);
     w.i16(Math.round(m.north)); w.i16(Math.round(m.east)); w.u16(Math.round(m.peak * 10)); w.u16(Math.round(m.radius));
     w.u16(m.height === null ? 0xffff : Math.round(m.height)); w.u16(m.start === null ? 0xffff : Math.round(m.start));
@@ -211,6 +212,7 @@ export function decodeWx(text) {
       else if (tag === EXT.thermals) state.thermals = { w: fix(u16() / 100, 2), zi: u16() };
       else if (tag === EXT.microburst) {
         const north = i16(), east = i16(), peak = fix(u16() / 10, 1), radius = u16(), hh = u16(), st = u16();
+        if (hh === 0xffff && st !== 0xffff) throw new Error("microburst start without height");
         state.microbursts.push({ north, east, peak, radius, height: hh === 0xffff ? null : hh, start: st === 0xffff ? null : st });
       } else if (tag === EXT.roughness) state.roughness = fix(u16() / 1000, 3);
       else if (tag === EXT.sky) state.sky = fix(u8() / 100, 2);
