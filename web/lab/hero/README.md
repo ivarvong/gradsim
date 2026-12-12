@@ -143,20 +143,31 @@ The ground truth of team rule 3. `?pt=1` (or `hero.set({ pt: true })`) replaces 
 path tracer; the picture converges while the camera, the light and the aircraft hold still, and restarts when any of
 them changes. `?spp=` samples to accumulate (default 512), `?bounces=` (default 4), `?ptv=` view: 0 everything, 1 the
 sun's direct light only, 2 everything but the sun's direct light at the first hit (sky and bounce light), 3 irradiance
-(white first hit, grey beyond). `hero.renderer.ptStats()` gives its state, the sample count and scene sizes. It is built the first time it is asked
+(white first hit, grey beyond), 4 irradiance with the first hit traced too. `hero.renderer.ptStats()` gives its state, the sample count and scene sizes. It is built the first time it is asked
 for, and a failure to build only turns it off (a warning in the console). Compare the same URL
 with and without `pt=1`: the cameras, the air along the view ray, the forward pass and the post chain are identical,
 so what differs is surface light transport (shadows, sky occlusion, bounce light, reflections).
 
 What it traces, and what it approximates, is stated at the top of `pt.js` and must be repeated wherever a reference
 frame is shown: the first hit is the rasteriser's G-buffer; the aircraft is traced exactly (BVH over its triangles);
-terrain, trees and buildings are traced as two top-down height fields captured from the modules' own G-buffer draws
-(0.5 m texels over 1 km about the aircraft, 8 m over 16 km), so they have no overhangs yet: a tree is a solid column
-under its crown. Clouds, glass and the propeller disc are not traced. A module's G-buffer draw therefore feeds the
-reference automatically (its `draw` is called a second time with a top-down frame buffer when the fields are
-recaptured: do not assume a perspective camera in a G-buffer shader, and take the frame buffer you are given).
-Wanted from the owners, in order: tree and building triangles as instanced BVHs (veg, world), the cloud volume as a
-traced medium (clouds), glass as a traced dielectric (aircraft).
+trees and buildings in a 4 km box about the aircraft (`?ptR=` half side, m) are traced as triangles: a TLAS over the
+tree instances, one BLAS per tree form over its finest mesh (trunk, limbs, every card) with the cards alpha-tested by
+the rasteriser's own cut-out, one BVH over the buildings' triangles, each hit shaded by the G-buffer shaders' own
+material code (`TREE_MATERIAL_WGSL`, `BLD_MATERIAL_WGSL`: change the look there and the reference follows). The
+terrain is two top-down height fields captured from the G-buffer draws: the box itself with the terrain alone (2 m
+texels), and 8 m over 16 km with trees and buildings as height, used only outside the box (there a tree is still a
+solid column under its crown). Not traced: the crown cores and hulls the rasteriser draws (stand-ins for the cards),
+clouds, glass, the propeller disc. `?ptv=4` is the irradiance view with the first hit traced as well: beside `ptv=3`
+it shows the traced geometry standing where the rasterised one does. Cost at 1280 x 800, 4 bounces, Apple GPU: about
+160 ms a sample (noisy, not under the lock); building the box: about 0.2 to 1 s and 6 to 10 MB, again each time the
+aircraft moves an eighth of the half side.
+A module's G-buffer draw feeds the reference automatically (its `draw` is called a second time with a top-down frame
+buffer when the fields are recaptured: do not assume a perspective camera in a G-buffer shader, and take the frame
+buffer you are given; `st.terrainOnly` is true for the near field, where trees and buildings are traced as triangles:
+a module drawing objects that the tracer does not have should still draw them there). Wanted from the owners, in
+order: the cloud volume as a traced medium (clouds), glass as a traced dielectric (aircraft), the leaf material
+without its baked crown terms (veg: `crownAo` in the albedo and `crownBeam` in the transmission are counted twice in
+the reference, where the crown itself shades its leaves).
 
 ## World interface: nothing may assume the HPN box
 
