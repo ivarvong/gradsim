@@ -1,6 +1,19 @@
 # Handoff: final state, 30 November 2026
 
-## Branch `aft-stick-roll`, 12 December 2026 (NOT merged, NOT deployed; defect 1 of the list below)
+## Update 2026-12-12 (read this first)
+
+Live: version `f7f8f241-9e73-4f8b-8852-fd4fa8cd00c0` at 100 % since 2026-12-12 18:58Z (deployment `5eddc806`), main
+`9ce78cd` (aft-stick-roll merged), core `a21aadbe`. Rollback: `5e0aeaca-f8c2-4c2e-8c13-a4e14d8929f3` (main `d31676a`,
+core `d427253a`). Gate on `9ce78cd`: `./check.sh` ALL CHECKS PASSED, node 381/0, core and fingerprints as in the
+section below; ship_smoke, sr71_browser_check, cockpit_check, budget_check, observer_check PASS (observer phone heap
+530 of 537 MB). browser_check TIMED OUT once on the take-off roll (line 276, 60 s for 29 m/s), then passed on a rerun
+and the step alone passed 5 of 5 (18-25 s); machine load was 13-21. Shipped as a load flake; the cause was not
+established: if it recurs on a quiet machine, look at it. After deploy: verify_live 37/37, production smoke 6/6, a
+C172 flown on production in real Chrome (replay bit-for-bit, link round trip exact, 0 errors), links saved on
+`d427253a` reopen on the archived core. The cdp task `gradsim-shared` Chrome has no window and needs a stop + start
+by whoever owns that rule. Ships 10 and 11 in the SHIPLOG.
+
+## Branch `aft-stick-roll`, 12 December 2026 (merged and deployed as above; defect 1 of the list below)
 
 Core `a21aadbe` (was `d427253a`). `./check.sh` on this branch: ALL CHECKS PASSED, node 377/0; fingerprints smoke
 `57e5b99b304dedb4` (was `8677dd9d37bdcc7a`), C172 circuit `e7b5571229347870` (was `72676dcebd48d69f`), SR-71 take-off
@@ -28,7 +41,7 @@ fingerprints as above.
 
 ## Update 2026-12-09 (supersedes the section below where they disagree)
 
-Live: version `5e0aeaca-f8c2-4c2e-8c13-a4e14d8929f3` at 100 % since 2026-12-12 18:11Z (deployment `70c5da07`), main
+Was live from 2026-12-12 18:11Z to 18:58Z: version `5e0aeaca-f8c2-4c2e-8c13-a4e14d8929f3` (deployment `70c5da07`), main
 `d807a4d` (touch-retune), core `d427253a`. Full gate on that tree: `./check.sh` ALL CHECKS PASSED, node 381/0, the four
 fingerprints below unchanged; ship_smoke, browser_check, sr71_browser_check, cockpit_check, budget_check and
 observer_check PASS (observer phone heap 525 of 537 MB). Canary pinned verify 37/37 and smoke 6/6; after the promote
