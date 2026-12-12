@@ -123,8 +123,8 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1)
   let pxA = 2.0 * F.proj.y / F.res.y;                              // radians a pixel
   let E = I / max(d * d, 1.0);                                     // lux at the lens
   // The lamp's own size (CHOSEN from its intensity): close to, the sprite is its luminous face, not a pixel.
-  let src = clamp(0.0015 * sqrt(max(b.w, 0.0)), 0.03, 0.3);
-  let sigma = clamp(src / d / pxA, 0.85, 24.0);
+  let src = clamp(0.0005 * sqrt(max(b.w, 0.0)), 0.02, 0.2);
+  let sigma = clamp(0.5 * src / d / pxA, 0.85, 24.0);
   let Lc = E / (pxA * pxA * 2.0 * PI * sigma * sigma);             // cd/m^2 at the footprint's centre
   // Halo: single scattering by the haze about the line of sight, L(theta) = beta I G(theta) / (d theta), with the
   // haze's forward lobe folded into G ~ 0.9 / (1 + theta / 0.25). Drawn as far out as the exposure shows it.

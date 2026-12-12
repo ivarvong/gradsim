@@ -172,32 +172,39 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
 
   if (!concrete) {
     // ---- asphalt: stones in binder ----
-    let binder = mix(0.030, 0.082, age) * vec3f(1.0, 0.99, 0.97);
-    let expose = mix(0.12, 0.92, age);
-    let meanStone = vec3f(0.205, 0.20, 0.19);
+    let binder = mix(0.032, 0.105, age) * vec3f(1.0, 0.99, 0.97);
+    let expose = mix(0.12, 0.95, age);
+    let meanStone = vec3f(0.262, 0.257, 0.245);
     albedo = mix(binder, meanStone, 0.60 * expose);
-    rough = mix(0.74, 0.93, age);
+    rough = mix(0.62, 0.80, age);
     if (kMicro > 0.0) {
       let c = cellP(m * 85.0, 680.0);
-      let stone = smoothstep(0.05, 0.24, c.f2 - c.f1);
+      let stone = smoothstep(0.04, 0.30, c.f2 - c.f1) * 0.8;
       let dome = stone * sat(1.0 - 1.5 * c.f1 * c.f1);
-      var sc = vec3f(0.10 + 0.20 * c.id * c.id + 0.05 * c.id) * mix(vec3f(1.0), vec3f(1.10, 1.0, 0.84), sat(fract(c.id * 7.31) * 2.0 - 1.0));
-      if (fract(c.id * 13.7) > 0.93) { sc = vec3f(0.42, 0.41, 0.38); }                    // a quartz chip
+      var sc = vec3f(0.13 + 0.26 * c.id * c.id + 0.07 * c.id) * mix(vec3f(1.0), vec3f(1.10, 1.0, 0.84), sat(fract(c.id * 7.31) * 2.0 - 1.0));
+      sc = mix(meanStone, sc, 0.5);                                                       // mostly still coated in binder
+      if (fract(c.id * 13.7) > 0.93) { sc = vec3f(0.50, 0.49, 0.45); }                    // a quartz chip
       if (fract(c.id * 5.3) < 0.10) { sc = vec3f(0.055, 0.055, 0.06); }                   // trap rock
       let grit = vnP(m * 410.0, 3280.0);
       let am = mix(binder * (0.75 + 0.5 * grit), sc * (0.9 + 0.2 * grit), stone * mix(expose * 0.55, expose, sat(dome * 1.6)));
       albedo = mix(albedo, am, kMicro);
-      slope += 0.62 * stone * c.dv * kMicro * mix(0.6, 1.0, age);
+      slope += 0.5 * stone * c.dv * kMicro * mix(0.6, 1.0, age);
       h = mix(0.5, dome, kMicro);
       ao = mix(1.0, 0.72 + 0.28 * sat(dome * 1.5), kMicro);
     }
-    albedo *= 0.80 + 0.40 * mott;
+    albedo *= 0.72 + 0.56 * mott;
+    rough += (mott - 0.5) * 0.16;
 
     // Paving lanes (longitudinal joints) on runways: a tone step per lane and the joint itself.
     if (onRwy >= 0) {
       let lane = rc / ${(25 * FT).toFixed(3)} + 0.5;
       let lt = hash21(vec2f(floor(lane), f32(onRwy) * 13.0 + 3.0));
-      albedo *= 0.94 + 0.12 * lt;
+      albedo *= 0.92 + 0.16 * lt;
+      // The paver's own streaks along the lane, and the darker, tighter centre where every aircraft rolls.
+      let streakP = vnoise(vec2f(rs / 70.0, rc / 0.9)) * 0.6 + vnoise(vec2f(rs / 17.0, rc / 0.33 + 5.0)) * 0.4;
+      albedo *= 0.86 + 0.28 * streakP;
+      let centre = exp(-rc * rc / 30.0);
+      albedo *= 1.0 - 0.14 * centre; rough -= 0.08 * centre;
       let ej = abs(fract(lane) - 0.5) * 2.0 * ${(12.5 * FT).toFixed(3)};
       let jw = 0.5 * ${(25 * FT).toFixed(3)} - ej;                // metres to the joint
       let j = lineCov(jw, 0.014 + 0.01 * vnoise(vec2f(rs * 0.7, floor(lane))), fp) * smoothstep(0.25, 0.6, distress + 0.5 * vnoise(vec2f(rs * 0.02, floor(lane) * 3.7)));
@@ -559,6 +566,33 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   for (let j = 0; j + 1 < mh; j++) for (let i = 0; i + 1 < mw; i++) if (near[j * mw + i] || near[j * mw + i + 1] || near[(j + 1) * mw + i] || near[(j + 1) * mw + i + 1]) { need[j * mw + i] = need[j * mw + i + 1] = need[(j + 1) * mw + i] = need[(j + 1) * mw + i + 1] = 1; }
   for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) H[j * mw + i] = smooth(G.x0 + i * CELL, G.z0 + j * CELL);
   const hAt = (i, j) => { i = Math.min(mw - 1, Math.max(0, i)); j = Math.min(mh - 1, Math.max(0, j)); return need[j * mw + i] ? H[j * mw + i] : NaN; };
+  // The terrain under it is drawn unsmoothed, and wherever it is higher than the smoothed plane it shows through. So
+  // the mesh rides on the upper envelope of the terrain's residual about that plane: D = the highest residual within
+  // one cell of a vertex (2 m samples), M = its 3 x 3 maximum, E = M's 3 x 3 mean. Every M that E averages covers the
+  // cells around the vertex, so the interpolated surface is nowhere under the sampled ground, and it stays smooth
+  // (a grey-scale dilation followed by a mean no wider than it: Serra, Image Analysis and Mathematical Morphology, 1982).
+  {
+    const baseAt = (x, z) => {
+      const fx = (x - G.x0) / CELL, fz = (z - G.z0) / CELL, i = Math.floor(fx), j = Math.floor(fz);
+      const ha = hAt(i, j), hb = hAt(i + 1, j), hc = hAt(i, j + 1), hd = hAt(i + 1, j + 1);
+      if (Number.isNaN(ha) || Number.isNaN(hb) || Number.isNaN(hc) || Number.isNaN(hd)) return NaN;
+      const u = fx - i, v = fz - j;
+      return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
+    };
+    const D = new Float32Array(mw * mh), M = new Float32Array(mw * mh);
+    for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) {
+      const x = G.x0 + i * CELL, z = G.z0 + j * CELL; let d = 0;
+      for (let b = -4; b <= 4; b += 2) for (let a = -4; a <= 4; a += 2) { const base = baseAt(x + a, z + b); if (!Number.isNaN(base)) d = Math.max(d, groundAt(x + a, z + b) - base); }
+      D[j * mw + i] = d;
+    }
+    const pass = (src, dst, f) => { for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) {
+      let acc = f === "max" ? 0 : 0, n = 0;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii >= mw || jj >= mh || !need[jj * mw + ii]) continue; const v = src[jj * mw + ii]; if (f === "max") acc = Math.max(acc, v); else { acc += v; n++; } }
+      dst[j * mw + i] = f === "max" ? acc : acc / n;
+    } };
+    pass(D, M, "max"); pass(M, D, "mean");
+    for (let k = 0; k < H.length; k++) if (need[k]) H[k] += D[k];
+  }
   const remap = new Int32Array(mw * mh).fill(-1), V = [], I = [];
   const vert = (i, j) => {
     const k = j * mw + i;
@@ -592,7 +626,7 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   const UB = new Float32Array(20 + 20 * MAX_RUNWAYS);
   UB.set([G.x0, G.z0, 1 / G.texel, band, G.w, G.h, RW.length, 0], 0);
   const num = (k, d) => (Q.has(k) && Q.get(k) !== "" ? Number(Q.get(k)) : d);
-  UB.set([spec.along, spec.across, spec.band, 0.45], 16);
+  UB.set([spec.along, spec.across, spec.band, num("pavage", 0.62)], 16);
   const cat = (e) => (e.category === "precision" ? 1 : e.category === "nonprecision" ? 0.6 : 0.3);
   const wearOf = (raw) => Math.max(...raw.ends.map((e) => ({ GOOD: 0.12, FAIR: 0.35, POOR: 0.6 }[e.marking_condition?.code] ?? 0.2)));
   RW.forEach((r, k) => {

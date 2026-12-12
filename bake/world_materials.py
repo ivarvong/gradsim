@@ -309,7 +309,7 @@ def sun_shadow(height, px, az, el, reach=60.0):
     for i in range(1, n + 1):
         d = i * step
         M = np.float32([[1, 0, -dx * d / px], [0, 1, -dy * d / px]])
-        sh |= cv2.warpAffine(height, M, height.shape[::-1], flags=cv2.INTER_NEAREST, borderValue=0) > d * t + 0.5
+        sh |= cv2.warpAffine(height, M, height.shape[::-1], flags=cv2.INTER_NEAREST, borderValue=0) > height + d * t + 0.5   # above the receiver's own top
     return sh
 
 def classify(world, lin, have, k, r0, r1, c0, c1, sun=None, want_debug=False):

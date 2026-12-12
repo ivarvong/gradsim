@@ -39,7 +39,7 @@ export function jonswap(U, F) {
   return {
     wp, alpha,
     S(w) { const r = Math.exp(-((w - wp) ** 2) / (2 * (w <= wp ? 0.07 : 0.09) ** 2 * wp * wp)); return alpha * G * G / w ** 5 * Math.exp(-1.25 * (wp / w) ** 4) * gamma ** r; },
-    s(w) { return Math.min(40, Math.max(0.4, sp * (w <= wp ? (w / wp) ** 5 : (w / wp) ** -2.5))); },
+    s(w) { return Math.min(9, Math.max(0.4, sp * (w <= wp ? (w / wp) ** 5 : (w / wp) ** -2.5))); },
   };
 }
 const omegaOf = (k) => Math.sqrt(G * k + SIGMA * k * k * k);

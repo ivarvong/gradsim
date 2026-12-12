@@ -103,7 +103,7 @@ export function webpSource(I) {
 export function createTileCache(gpu, source, { layers = 256, label = "tiles", concurrent = 8 } = {}) {
   const { device } = gpu, g = source.grid;
   const texture = device.createTexture({ label, format: source.format, size: [g.tileW, g.tileH, layers], mipLevelCount: g.mips,
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (source.block ? 0 : GPUTextureUsage.RENDER_ATTACHMENT) });
   const layerOf = new Map(), keyOf = new Int32Array(layers).fill(-1), stamp = new Float64Array(layers), pending = new Map(), failed = new Set();
   let clock = 0, wanted = [], dirty = true, loaded = 0, bytes = 0;
   const upload = (layer, t) => {
