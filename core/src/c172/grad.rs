@@ -3,7 +3,7 @@
 //!
 //! What is differentiated. One tick is the kernel's fourth-order Runge-Kutta step of the force model
 //! (`c172::Stepped`), then the discrete update (`C172::update_with`) and the judge. The derivative is of the first:
-//! the 24 integrated numbers after the tick with respect to the 24 before it, the 9 continuous controls and the 9
+//! the 24 integrated numbers after the tick with respect to the 24 before it, the 9 continuous controls and the 18
 //! model parameters (`c172::Params`). The discrete state (flap deflection, gusts and turbulence, carburettor ice,
 //! oil and EGT, failures, strikes) is advanced on the values and is a constant of the differentiation: nothing
 //! flows through it, in one step or across the steps of a rollout. So a rollout's derivative leaves out, for

@@ -1702,8 +1702,8 @@ fn bench(scenario: &[&str]) -> u64 {
 
 #[test]
 fn the_f64_step_is_the_recorded_one() {
-    assert_eq!(format!("{:016x}", bench(&[])), "6ce8c75ee466d9f1");
-    assert_eq!(format!("{:016x}", bench(&WIND)), "9b99bb20b128732e");
+    assert_eq!(format!("{:016x}", bench(&[])), "99a4787b7cec084a");
+    assert_eq!(format!("{:016x}", bench(&WIND)), "d1f9ecb5d45f7be3");
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------

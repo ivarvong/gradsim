@@ -12,6 +12,7 @@ pub mod controls;
 pub mod earth;
 pub mod ffi;
 pub mod fork;
+pub mod hyper;
 pub mod log;
 pub mod nav;
 pub mod orbit;

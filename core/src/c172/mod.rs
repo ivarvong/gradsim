@@ -17,6 +17,7 @@ pub mod airframe;
 pub mod data;
 pub mod engine;
 pub mod grad;
+pub mod ident;
 pub mod linear;
 pub mod mass;
 pub mod observe;
@@ -161,13 +162,49 @@ pub struct Params<T = f64> {
     pub wing_cl_max: T,
     /// Factor on the elevator's effectiveness (angle of attack per radian of deflection).
     pub elevator_effect: T,
+    /// The centre of mass moved along body z, m (down positive): its height against the gear and the thrust line.
+    pub cg_z: T,
+    /// Added to the tailplane's incidence, rad (nose-up positive on the tail's normal: more tail lift).
+    pub tail_incidence: T,
+    /// Factor on the tailplane's lift-curve slope (with its area, the tail's lift per radian).
+    pub tail_lift_slope: T,
+    /// Factor on the wing's downwash at the tail.
+    pub downwash: T,
+    /// Factor on the fin's lift-curve slope.
+    pub fin_lift_slope: T,
+    /// Factor on the wing strips' lifting-line relief of antisymmetric loading (the roll damping).
+    pub wing_roll_relief: T,
+    /// Factor on the fuselage's drag area along x.
+    pub fuselage_drag: T,
+    /// Added to the wing section's pitching moment about the quarter chord.
+    pub wing_moment: T,
+    /// Factor on the wing's induced-drag factor (1 / pi e A).
+    pub wing_induced: T,
 }
 
 impl Params {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 18;
     /// The parameters' names, in the order of `to_array`.
-    pub const NAMES: [&'static str; Params::COUNT] =
-        ["mass", "cg_x", "ixx", "iyy", "izz", "wing_lift_slope", "wing_drag_min", "wing_cl_max", "elevator_effect"];
+    pub const NAMES: [&'static str; Params::COUNT] = [
+        "mass",
+        "cg_x",
+        "ixx",
+        "iyy",
+        "izz",
+        "wing_lift_slope",
+        "wing_drag_min",
+        "wing_cl_max",
+        "elevator_effect",
+        "cg_z",
+        "tail_incidence",
+        "tail_lift_slope",
+        "downwash",
+        "fin_lift_slope",
+        "wing_roll_relief",
+        "fuselage_drag",
+        "wing_moment",
+        "wing_induced",
+    ];
     /// The vehicle as built.
     pub const NOMINAL: Params = Params {
         mass: 1.0,
@@ -179,6 +216,15 @@ impl Params {
         wing_drag_min: 1.0,
         wing_cl_max: 0.0,
         elevator_effect: 1.0,
+        cg_z: 0.0,
+        tail_incidence: 0.0,
+        tail_lift_slope: 1.0,
+        downwash: 1.0,
+        fin_lift_slope: 1.0,
+        wing_roll_relief: 1.0,
+        fuselage_drag: 1.0,
+        wing_moment: 0.0,
+        wing_induced: 1.0,
     };
 }
 
@@ -194,11 +240,40 @@ impl<T: Scalar> Params<T> {
             self.wing_drag_min,
             self.wing_cl_max,
             self.elevator_effect,
+            self.cg_z,
+            self.tail_incidence,
+            self.tail_lift_slope,
+            self.downwash,
+            self.fin_lift_slope,
+            self.wing_roll_relief,
+            self.fuselage_drag,
+            self.wing_moment,
+            self.wing_induced,
         ]
     }
     pub fn from_array(p: [T; Params::COUNT]) -> Params<T> {
-        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect] = p;
-        Params { mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect }
+        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect, cg_z, tail_incidence, tail_lift_slope, downwash, fin_lift_slope, wing_roll_relief, fuselage_drag, wing_moment, wing_induced] =
+            p;
+        Params {
+            mass,
+            cg_x,
+            ixx,
+            iyy,
+            izz,
+            wing_lift_slope,
+            wing_drag_min,
+            wing_cl_max,
+            elevator_effect,
+            cg_z,
+            tail_incidence,
+            tail_lift_slope,
+            downwash,
+            fin_lift_slope,
+            wing_roll_relief,
+            fuselage_drag,
+            wing_moment,
+            wing_induced,
+        }
     }
     /// A strip with the aerodynamic parameters applied.
     fn strip(&self, s: Strip<T>) -> Strip<T> {
@@ -212,11 +287,27 @@ impl<T: Scalar> Params<T> {
                 slope_factor: s.section.slope_factor * self.wing_lift_slope,
                 drag_min: s.section.drag_min * self.wing_drag_min,
                 cl_max: s.section.cl_max + self.wing_cl_max,
+                moment: s.section.moment + self.wing_moment,
+                induced: s.section.induced * self.wing_induced,
                 ..s.section
             },
-            Plane::Tailplane { .. } | Plane::Fin => s.section,
+            Plane::Tailplane { .. } => Section {
+                lift_slope: s.section.lift_slope * self.tail_lift_slope,
+                slope_factor: s.section.slope_factor * self.tail_lift_slope,
+                ..s.section
+            },
+            Plane::Fin => Section {
+                lift_slope: s.section.lift_slope * self.fin_lift_slope,
+                slope_factor: s.section.slope_factor * self.fin_lift_slope,
+                ..s.section
+            },
         };
-        Strip { hinge, section, ..s }
+        let (rig, roll_relief) = match s.plane {
+            Plane::Wing { .. } => (s.rig, s.roll_relief * self.wing_roll_relief),
+            Plane::Tailplane { .. } => (s.rig + self.tail_incidence, s.roll_relief),
+            Plane::Fin => (s.rig, s.roll_relief),
+        };
+        Strip { hinge, section, rig, roll_relief, ..s }
     }
 }
 
@@ -431,9 +522,9 @@ impl C172 {
                 let qs = flow.qbar() * airframe::WING_AREA;
                 let cl = if qs > 1.0 { lift / qs } else { T::ZERO };
                 let sep = if wing_area > 0.0 { sep_area / wing_area } else { T::ZERO };
-                // Below this the logistic tail of the stall gate is numerical noise. Gating it keeps an unstalled
-                // flight bit-for-bit (no wake, downwash from the real lift).
-                let sep_eff = if sep < 1.0e-3 { T::ZERO } else { sep };
+                // Below `SEPARATION_ONSET` the logistic tail of the stall gate is numerical noise: an unstalled wing
+                // has no wake and the downwash follows its real lift. The gate rises from zero with a continuous slope.
+                let sep_eff = aero::onset(sep, aero::SEPARATION_ONSET);
                 wing.lift_coefficient = cl;
                 // The stalled wake keeps turning the flow at the tail, so the downwash does not follow the
                 // collapsed lift all the way. A deflected flap's extra downwash is bound to the flap and does
@@ -448,6 +539,9 @@ impl C172 {
                 });
                 let cap = per_cl.map_or(held, |p| if p > 0.0 { T::from_f64(aero::DOWNWASH_CAP / p) } else { held });
                 wing.downwash_cl = if sep_eff == 0.0 { cl } else { held.min(cap) };
+                if let Some(p) = params {
+                    wing.downwash_cl = wing.downwash_cl * p.downwash;
+                }
                 wake = WingWake {
                     te: if te_area > 0.0 { te_sum * te_area.recip() } else { V::ZERO },
                     velocity: flow.velocity,
@@ -472,7 +566,10 @@ impl C172 {
             w = w.plus(Wrench { force, moment });
             states.push(state);
         }
-        let (force, moment) = self.fuselage.wrench(flow);
+        let (force, moment) = match params {
+            None => self.fuselage.wrench(flow),
+            Some(p) => self.fuselage.wrench_with(flow, p.fuselage_drag),
+        };
         let forebody = self.fuselage.forebody(flow, wake.separated);
         // Opposes roll rate only. A spin's yaw rate is untouched, so pro-spin yaw can still drive the roll
         // through the strips; this stops the notch from snapping the airplane over before the yaw couples.

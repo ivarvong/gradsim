@@ -81,15 +81,64 @@ pub fn helmbold<T: Scalar>(aspect: T) -> T {
     aspect * (2.0 * PI) / (num::sqrt(aspect * aspect + 4.0) + 2.0)
 }
 
-/// Wieselsberger's ground-effect factor: the fraction by which induced drag is reduced at height h over span b.
-pub fn ground_effect<T: Scalar>(h_over_b: T) -> T {
-    let x = h_over_b.max(0.0);
-    if x >= 0.758 {
-        T::ZERO
+/// The larger of `a` and `b`, rounded over a band of half-width `w` so that it has a continuous first derivative:
+/// exactly `a` when `a - b >= w`, exactly `b` when `a - b <= -w`, and the quadratic `b + (a - b + w)^2 / 4w` between
+/// (value and slope match at both ends). At `a == b` it is `b + w/4`.
+pub fn smooth_max<T: Scalar>(a: T, b: T, w: f64) -> T {
+    let x = a - b;
+    if x >= w {
+        a
+    } else if x <= -w {
+        b
     } else {
-        ((T::ONE - x * 1.32) / (x * 7.4 + 1.05)).max(0.0)
+        b + (x + w) * (x + w) * (0.25 / w)
     }
 }
+
+/// The smaller of `a` and `b`, rounded as `smooth_max` is.
+pub fn smooth_min<T: Scalar>(a: T, b: T, w: f64) -> T {
+    -smooth_max(-a, -b, w)
+}
+
+/// A quantity that is exactly zero until it passes `from` and then rises with a continuous slope: 0 below `from`,
+/// `(x - from)^2 / (2 from)` up to `2 from`, `x - 1.5 from` above. It gates a term that should vanish (exactly, so a
+/// differentiation carries nothing) while the quantity is numerical noise, without a jump where it switches on.
+pub fn onset<T: Scalar>(x: T, from: f64) -> T {
+    if x <= from {
+        T::ZERO
+    } else if x < from * 2.0 {
+        (x - from) * (x - from) * (0.5 / from)
+    } else {
+        x - from * 1.5
+    }
+}
+
+/// Half-width of the rounding of Wieselsberger's factor where it reaches zero, in the factor itself.
+const GROUND_EFFECT_ROUNDING: f64 = 0.005;
+
+/// Wieselsberger's ground-effect factor: the fraction by which induced drag is reduced at height h over span b.
+/// His fit reaches zero at h/b = 1/1.32 (0.758) with a finite slope; the factor is rounded to zero over
+/// `GROUND_EFFECT_ROUNDING` there (a change of at most 0.00125) so it has a continuous derivative with height.
+pub fn ground_effect<T: Scalar>(h_over_b: T) -> T {
+    let x = h_over_b.max(0.0);
+    if x >= 0.9 {
+        return T::ZERO;
+    }
+    let fit = (T::ONE - x * 1.32) / (x * 7.4 + 1.05);
+    if fit <= -GROUND_EFFECT_ROUNDING {
+        T::ZERO
+    } else {
+        smooth_max(fit, T::ZERO, GROUND_EFFECT_ROUNDING)
+    }
+}
+
+/// Half-width of the rounding of the separation angle where the lift-limited and the angle-limited stall meet, rad.
+pub const STALL_ROUNDING: f64 = 0.01;
+/// Half-width of the rounding at which the separated branch is held at its value at the stall below the stall, rad.
+pub const POST_STALL_ROUNDING: f64 = 0.02;
+/// The separated fraction below which the wake, the post-stall centre of pressure and the forebody's crossflow are
+/// exactly zero (`onset`): below it the logistic tail of the stall gate is numerical noise.
+pub const SEPARATION_ONSET: f64 = 1.0e-3;
 
 /// Aerofoil behaviour of one strip, corrected for the finite span of its surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,7 +188,43 @@ impl<T: Scalar> Section<T> {
     /// `hinge` is the control surface's equivalent angle of attack (rad); `stall` is measured from zero lift without
     /// it, for the separation test `rel - HINGE_STALL_SHARE * hinge` against `+/- stall`.
     pub fn stall(&self, loading: T, flap: &FlapIncrement) -> T {
-        ((self.cl_max + flap.cl_max) / (self.lift_slope * loading)).min(self.max_alpha - flap.alpha0)
+        Self::stall_angle(self.cl_max + flap.cl_max, self.lift_slope * loading, self.max_alpha - flap.alpha0)
+    }
+
+    /// The separation angle from zero lift: the lift-limited angle `cl_max / slope`, or the angle limit if that is
+    /// smaller, rounded over `STALL_ROUNDING` where the two meet (so the stall moves smoothly with the lift slope).
+    fn stall_angle(cl_max: T, slope: T, limit: T) -> T {
+        smooth_min(cl_max / slope, limit, STALL_ROUNDING)
+    }
+
+    /// The separated (post-stall) lift and drag coefficients at angle `a` from the chord line on the side whose
+    /// stall is at `a_stall`, for an attached lift and drag at the stall of `cl_s` and `cd_s`. Viterna and
+    /// Corrigan (NASA CP-2230, NTRS 19830010962, eqs. 8 to 18) to 90 degrees, a flat plate of `cd_max` beyond for the
+    /// lift, Viterna's drag throughout. Below the stall the branch is held at its value there (rounded over
+    /// `POST_STALL_ROUNDING`): it is only weighed in by the separation gate, and Viterna's 1/sin(a) is not a model of
+    /// anything at small angles. Viterna's A2 and B2 are fitted at the point the stall angle is evaluated at, so the
+    /// branch meets the attached values at the stall exactly. Smooth (C1) in `a` and in every coefficient.
+    fn post_stall(a: T, a_stall: T, cl_s: T, cd_s: T, cd0: T, cd_max: T) -> (T, T) {
+        let at = |x: T| smooth_max(x, a_stall, POST_STALL_ROUNDING);
+        let fit = at(a_stall);
+        let (ss, cs) = (num::sin(fit), num::cos(fit).max(1e-3));
+        // The separated branch starts below the attached maximum: a cambered section loses about half its lift
+        // within a few degrees of the stall (NACA 24xx sections; ESTIMATE, Abbott and von Doenhoff's 2412 polars drop
+        // by about that). Viterna's A2 is fitted to that, so the stall breaks rather than mushes.
+        let a2 = (cl_s * POST_STALL_LIFT - cd_max * ss * cs) * ss / (cs * cs);
+        let b2 = (cd_s - cd_max * ss * ss) / cs;
+        let a = at(a);
+        let (sa, ca) = (num::sin(a), num::cos(a));
+        // Above 90 degrees the flat plate's lift; A2 cos^2 / sin and its slope vanish at 90, so the join is C1.
+        let cl = if a <= core::f64::consts::FRAC_PI_2 {
+            cd_max * 0.5 * num::sin(a * 2.0) + a2 * ca * ca / sa
+        } else {
+            cd_max * 0.5 * num::sin(a * 2.0)
+        };
+        // Viterna's drag is smooth through 90 degrees; held at the profile drag in reversed flow (a corner, but only
+        // there).
+        let cd = (cd_max * sa * sa + b2 * ca).max(cd0);
+        (cl, cd)
     }
 
     /// Lift and drag coefficients, and the separated fraction, at chord-line angle of attack `alpha`. `loading`
@@ -156,41 +241,27 @@ impl<T: Scalar> Section<T> {
         let slope = slope_free * loading;
         let alpha0 = self.zero_lift_alpha + flap.alpha0;
         let rel = alpha - alpha0;
-        let stall = ((self.cl_max + flap.cl_max) / slope).min(self.max_alpha - flap.alpha0);
+        let stall = Self::stall_angle(self.cl_max + flap.cl_max, slope, self.max_alpha - flap.alpha0);
         let gate = |x: T| (num::exp(-self.stall_sharpness * x) + 1.0).recip();
         let rel_separation = rel - hinge * HINGE_STALL_SHARE;
-        let separated = (gate(rel_separation - stall) + gate(-rel_separation - stall)).min(1.0);
+        // Each side of zero lift has its own gate (their sum is below one: the arguments add to minus twice the stall).
+        let (above, below) = (gate(rel_separation - stall), gate(-rel_separation - stall));
+        let separated = above + below;
         let attached = slope * rel;
         let cd0 = self.drag_min + flap.cd0;
-        // Separated flow: Viterna and Corrigan's post-stall extrapolation (NASA CP-2230, NTRS 19830010962, eqs. 8 to
-        // 18), matched to the attached values at the stall, with CD,max = 1.11 + 0.018 A for the surface's aspect
-        // ratio; to 90 degrees past the stall on either side, then a flat plate of that CD,max to 180.
+        // Separated flow (`post_stall`), matched to the attached values at the stall, with CD,max = 1.11 + 0.018 A for
+        // the surface's aspect ratio. The negative side is the positive one mirrored about zero lift (a symmetric
+        // post-stall, the stall taken from zero lift). Separated flow is taken to ignore the control's share of the
+        // angle. Each side is weighed by its own gate, so nothing switches where the angle crosses zero lift.
         let cd_max = self.aspect.min(50.0) * 0.018 + 1.11;
-        let positive = rel_separation >= 0.0;
-        // Mirror negative angles onto the positive branch (a symmetric post-stall, the stall taken from zero lift).
-        // Separated flow is taken to ignore the control's share of the angle.
         let alpha_separated = alpha - hinge * HINGE_STALL_SHARE;
-        let a = if positive { alpha_separated } else { alpha0 * 2.0 - alpha_separated };
         let a_stall = alpha0 + stall;
-        let (cl_post, cd_post) = {
-            let (ss, cs) = (num::sin(a_stall), num::cos(a_stall).max(1e-3));
-            let cl_s = slope * stall;
-            let cd_s = cd0 + induced * cl_s * cl_s;
-            // The separated branch starts below the attached maximum: a cambered section loses about half its
-            // lift within a few degrees of the stall (NACA 24xx sections; ESTIMATE, Abbott and von Doenhoff's
-            // 2412 polars drop by about that). Viterna's A2 is fitted to that, so the stall breaks rather than mushes.
-            let a2 = (cl_s * POST_STALL_LIFT - cd_max * ss * cs) * ss / (cs * cs);
-            let b2 = (cd_s - cd_max * ss * ss) / cs;
-            let (sa, ca) = (num::sin(a), num::cos(a));
-            if a <= core::f64::consts::FRAC_PI_2 && sa > 1e-3 {
-                (cd_max * 0.5 * num::sin(a * 2.0) + a2 * ca * ca / sa, cd_max * sa * sa + b2 * ca)
-            } else {
-                (cd_max * 0.5 * num::sin(a * 2.0), cd_max * sa * sa + cd0)
-            }
-        };
-        let cl_post = if positive { cl_post } else { -cl_post };
-        let cl = (one - separated) * attached + separated * cl_post;
-        let cd = (one - separated) * (cd0 + induced * attached * attached) + separated * cd_post.max(cd0);
+        let cl_s = slope * stall;
+        let cd_s = cd0 + induced * cl_s * cl_s;
+        let (cl_up, cd_up) = Self::post_stall(alpha_separated, a_stall, cl_s, cd_s, cd0, cd_max);
+        let (cl_down, cd_down) = Self::post_stall(alpha0 * 2.0 - alpha_separated, a_stall, cl_s, cd_s, cd0, cd_max);
+        let cl = (one - separated) * attached + above * cl_up - below * cl_down;
+        let cd = (one - separated) * (cd0 + induced * attached * attached) + above * cd_up + below * cd_down;
         (cl, cd, separated)
     }
 }
@@ -498,7 +569,7 @@ pub struct WingWake<T = f64> {
     pub te: V<Body, T>,
     /// Velocity of the centre of mass relative to the air: the wake lies along it.
     pub velocity: V<Body, T>,
-    /// Area-weighted separated fraction of the wing, 0..1. Below 1e-3 it is stored as 0.
+    /// Area-weighted separated fraction of the wing, 0..1, through `onset` (exactly 0 below `SEPARATION_ONSET`).
     pub separated: T,
     /// Area-weighted wing chord, m.
     pub chord: T,
@@ -510,7 +581,7 @@ impl<T: Scalar> WingWake<T> {
     /// Dynamic-pressure ratio at `at`. The sheet leaves the trailing edge along the relative wind and spreads
     /// vertically; a point on the centreline of a fully separated wake keeps `1 - WAKE_DEFICIT` of the free stream.
     pub fn eta(self, at: V<Body, T>) -> T {
-        if self.separated < 1.0e-3 || self.velocity.x.abs() < 1.0 {
+        if self.separated == 0.0 || self.velocity.x.abs() < 1.0 {
             return T::ONE;
         }
         let dx = at.x - self.te.x;
@@ -620,8 +691,11 @@ impl<T: Scalar> Strip<T> {
         let nose_up = self.chord_dir.cross(self.normal);
         // A stalled 2412's centre of pressure moves aft of the quarter chord. The force is applied at the quarter
         // chord, so the shift is a nose-down couple on the wing. Attached flow adds nothing.
-        let shift =
-            if matches!(self.plane, Plane::Wing { .. }) && separated > 1.0e-3 { separated * POST_STALL_CP * cl.max(0.0) } else { T::ZERO };
+        let shift = if matches!(self.plane, Plane::Wing { .. }) {
+            onset(separated, SEPARATION_ONSET) * POST_STALL_CP * cl.max(0.0)
+        } else {
+            T::ZERO
+        };
         // The attached-flow couple belongs to the attached fraction. A separated section keeps only the
         // post-stall centre-of-pressure shift, so the nose-down break does not keep growing once the
         // wing is fully stalled (that is what full aft has to hold in a spin).
@@ -651,9 +725,21 @@ impl Fuselage {
         (v(k * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z), v(T::ZERO, m * u.x * u.z, -m * u.x * u.y))
     }
 
-    /// Nose-up moment from separated crossflow on the forebody. Exactly zero while `separated` is ~0.
+    /// `wrench` with the drag area along x multiplied by `drag` (a model parameter, `c172::Params`).
+    pub fn wrench_with<T: Scalar>(&self, flow: &Flow<T>, drag: T) -> (V<Body, T>, V<Body, T>) {
+        let u = flow.velocity;
+        let k = flow.density * -0.5 * flow.speed();
+        let m = flow.density * self.munk_volume;
+        (
+            v(k * drag * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z),
+            v(T::ZERO, m * u.x * u.z, -m * u.x * u.y),
+        )
+    }
+
+    /// Nose-up moment from separated crossflow on the forebody. Exactly zero while `separated` (the wake's, already
+    /// gated by `onset`) is zero.
     pub fn forebody<T: Scalar>(&self, flow: &Flow<T>, separated: T) -> V<Body, T> {
-        if separated < 1.0e-3 {
+        if separated == 0.0 {
             return V::ZERO;
         }
         let speed = flow.speed();

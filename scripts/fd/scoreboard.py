@@ -126,6 +126,12 @@ def table(rs):
             f"| {sum(r['calibration'] for r in g)} | {m:.3f} |"
         )
     passes, n, mean = summary(rs)
+    scored = [r for r in c172 if not r["calibration"]]
+    within = sum(capped(r) <= 1.0 for r in scored)
+    twice = sum(capped(r) <= 2.0 for r in scored)
+    recalled = [r for r in c172 if "recalled" in r["source"].lower() or "from memory" in r["source"].lower()]
+    print(f"\nC172 within tolerance: {within} of {len(scored)}; within twice the tolerance: {twice} of {len(scored)}; "
+          f"rows resting on a recalled source: {len(recalled)} of {len(c172)}.")
     sr = [r for r in rs if r["vehicle"] == "sr71"]
     print(f"\nC172: {passes} PASS of {n} scored rows (calibrations apart: {sum(r['calibration'] for r in c172)}); "
           f"mean capped score {mean:.3f}. SR-71 rows: {len(sr)} ({sum(r['outcome'] == 'PASS' for r in sr)} PASS).")
