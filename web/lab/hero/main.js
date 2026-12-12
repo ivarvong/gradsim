@@ -48,6 +48,7 @@ async function boot() {
       moon: Q.has("moon") ? (([az, el, illuminated = 1]) => ({ az, el, illuminated }))(Q.get("moon").split(",").map(Number)) : null,
       mie: num("mie", 5), ev: num("ev", 0), tonemap: num("tm", 0), bloom: num("bloom", 0.05), vignette: num("vig", 0.35), sharpen: num("sharp", 1), cloud: num("cloud", 0),
       exposure: 1e-4, autoExposure: Q.get("ae") !== "0", taa: Q.get("taa") !== "0", time: 0, frame: 0, playing: false, debug: num("dbg", 0),
+      pt: Q.get("pt") === "1", ptSpp: num("spp", 512), ptBounces: num("bounces", 4), ptView: num("ptv", 0),
     },
   });
   const { S, gpu, world, objects, model, scenery, prof, groundAt } = R, { device } = gpu;

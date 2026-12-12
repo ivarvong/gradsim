@@ -7,7 +7,39 @@ import { GBUF_WGSL } from "./terrain.js";
 import { MAT } from "./lighting.js";
 import { createTrees, WGSL as TREE_WGSLS } from "./trees.js";
 
-const BLD_WGSL = FRAME_WGSL + GBUF_WGSL + /* wgsl */`
+/**
+ * A building surface's albedo (rgb) and roughness (a), without bindings (needs FRAME_WGSL's vnoise, luma, sat). `world`
+ * the point in W, `N` the face normal toward the viewer, `color` the roof colour (linear) and a random number, `info`
+ * ground y, eave y, is-roof, class. The G-buffer shader below and the path tracer's building hits (pt.js) both use it.
+ */
+export const BLD_MATERIAL_WGSL = /* wgsl */`
+fn bldSurface(world: vec3f, N: vec3f, color: vec4f, info: vec4f) -> vec4f {
+  let roof = N.y > 0.25 || info.z > 0.5;
+  var albedo: vec3f; var rough = 0.85;
+  if (roof) {
+    // The photo's roof colour, with a little weathering.
+    let w = vnoise(world.xz * 0.8) * 0.5 + vnoise(world.xz * 4.0) * 0.5;
+    albedo = color.rgb * 0.85 * (0.85 + 0.3 * w);
+    rough = 0.7 + 0.25 * w;
+  } else {
+    // Walls: a plausible pale siding or masonry related to the roof's tone; windows as darker, glossier bays.
+    let tone = luma(color.rgb);
+    let base = mix(vec3f(0.42, 0.39, 0.34), vec3f(0.62, 0.60, 0.56), color.a);
+    albedo = mix(base, base * (0.5 + tone * 2.0), 0.35);
+    let t = vec2f(-N.z, N.x);
+    let along = dot(world.xz, t); let up = world.y - info.x;
+    let bay = fract(along / 3.2); let floorV = fract(up / 3.1);
+    let win = step(0.28, bay) * step(bay, 0.72) * step(0.35, floorV) * step(floorV, 0.8) * step(0.4, up);
+    albedo = mix(albedo, vec3f(0.035, 0.04, 0.045), win * 0.85);
+    rough = mix(0.85, 0.12, win);
+    // Grounding: walls darken toward the soil line.
+    albedo *= 0.8 + 0.2 * sat(up / 2.5);
+  }
+  return vec4f(albedo, rough);
+}
+`;
+
+const BLD_WGSL = FRAME_WGSL + GBUF_WGSL + BLD_MATERIAL_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 struct VOut {
   @builtin(position) pos: vec4f,
@@ -51,30 +83,9 @@ fn emit(world: vec3f, color: vec4f, info: vec4f) -> VOut {
   var N = normalize(cross(dpdy(i.world), dpdx(i.world)));
   let V = normalize(F.camPos.xyz - i.world);
   if (dot(N, V) < 0.0) { N = -N; }
-  let roof = N.y > 0.25 || i.info.z > 0.5;
-  var albedo: vec3f; var rough = 0.85; var metal = 0.0;
-  if (roof) {
-    // The photo's roof colour, with a little weathering.
-    let w = vnoise(i.world.xz * 0.8) * 0.5 + vnoise(i.world.xz * 4.0) * 0.5;
-    albedo = i.color.rgb * 0.85 * (0.85 + 0.3 * w);
-    rough = 0.7 + 0.25 * w;
-  } else {
-    // Walls: a plausible pale siding or masonry related to the roof's tone; windows as darker, glossier bays.
-    let tone = luma(i.color.rgb);
-    let base = mix(vec3f(0.42, 0.39, 0.34), vec3f(0.62, 0.60, 0.56), i.color.a);
-    albedo = mix(base, base * (0.5 + tone * 2.0), 0.35);
-    let t = vec2f(-N.z, N.x);
-    let along = dot(i.world.xz, t); let up = i.world.y - i.info.x;
-    let bay = fract(along / 3.2); let floorV = fract(up / 3.1);
-    let win = step(0.28, bay) * step(bay, 0.72) * step(0.35, floorV) * step(floorV, 0.8) * step(0.4, up);
-    albedo = mix(albedo, vec3f(0.035, 0.04, 0.045), win * 0.85);
-    rough = mix(0.85, 0.12, win);
-    // Grounding: walls darken toward the soil line.
-    albedo *= 0.8 + 0.2 * sat(up / 2.5);
-  }
-  o.albedo = vec4f(albedo, rough);
+  o.albedo = bldSurface(i.world, N, i.color, i.info);
   o.normal = vec4f(N, ${MAT.default}.0);
-  o.mat = vec4f(metal, 1.0, 0.0, 0.0);
+  o.mat = vec4f(0.0, 1.0, 0.0, 0.0);
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   return o;
 }`;
@@ -82,7 +93,7 @@ fn emit(world: vec3f, color: vec4f, info: vec4f) -> VOut {
 export const WGSL = { building: BLD_WGSL, ...Object.fromEntries(Object.entries(TREE_WGSLS).map(([k, v]) => ["tree-" + k, v])) };
 
 // ---- meshes ----
-function rectMesh() {
+export function rectMesh() {
   // 4 ground, 4 eave (walls); 4 eave again + 2 ridge (roof, gable ends). p = along, across, tier, is-roof.
   const P = [], I = [];
   const C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
@@ -148,13 +159,16 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
   const centreDist = (b, cam) => Math.hypot((b[0] + b[3]) / 2 - cam[0], (b[1] + b[4]) / 2 - cam[1], (b[2] + b[5]) / 2 - cam[2]);
   return {
     stats,
+    /** Read-only, for the path tracer (pt.js): the trees' instance data as drawn (trees.js traceData) and the buildings (data/objects.js buildBuildings). */
+    traceData: () => ({ trees: trees.traceData, buildings: B }),
     /** `planes`: frustum planes (world, inward normals) or null; `cam`: camera position in W. */
-    draw(pass, cam, planes) {
+    draw(pass, cam, planes, alt) {
       stats.trees = 0; stats.treeTris = 0; stats.rects = 0;
       F_CAM.eye = cam;
-      pass.setBindGroup(0, g0);
-      trees.draw(pass, cam, planes, stats);
-      pass.setBindGroup(0, g0);
+      const gf = alt === undefined ? g0 : g0s[alt];   // `alt`: another frame buffer of the list given at creation (pt.js)
+      pass.setBindGroup(0, gf);
+      trees.draw(pass, cam, planes, stats, alt);
+      pass.setBindGroup(0, gf);
       pass.setPipeline(rectPipes.main);
       pass.setVertexBuffer(0, rv); pass.setVertexBuffer(1, rinst); pass.setVertexBuffer(2, rcol); pass.setIndexBuffer(ri, "uint32");
       for (const c of B.rects.chunks) {
