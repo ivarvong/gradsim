@@ -25,7 +25,7 @@ export const MATERIALS = [
 
 const R = PROP.radius, PITCH = 57 * IN;
 /** Where things are along the thrust line (B x): the spinner's base just clear of the nose bowl, the blades' plane, the tip. */
-export const SPIN = (() => { const base = Math.max(COWL.faceX + 0.016, PROP.hub[0] - 0.050), plane = base + 0.050; return { base, plane, tip: Math.max(PROP.spinnerTip[0], base + 0.27), r: PROP.spinnerRadius, y: PROP.hub[1] }; })();
+export const SPIN = (() => { const base = Math.max(COWL.faceX + COWL.dome(0.3) + 0.012, PROP.hub[0] - 0.050), plane = base + 0.050; return { base, plane, tip: Math.max(PROP.spinnerTip[0], base + 0.27), r: PROP.spinnerRadius, y: PROP.hub[1] }; })();
 
 const chordOf = spline1([0.058, 0.10, 0.16, 0.25, 0.35, 0.45, 0.60, 0.75, 0.88, 0.94], [0.086, 0.086, 0.094, 0.122, 0.144, 0.152, 0.146, 0.129, 0.103, 0.086], "mono");
 const thickOf = spline1([0.058, 0.10, 0.16, 0.25, 0.35, 0.45, 0.60, 0.75, 0.90, 1.0], [1.0, 1.0, 0.70, 0.33, 0.18, 0.125, 0.09, 0.072, 0.058, 0.05], "mono");

@@ -14,6 +14,7 @@
 import { build } from "./c172/build.js";
 import { GEAR, EYE_B } from "./c172/lines.js";
 import { WGSL, VIEWS, LINE, MAX_MATERIALS, MAX_CHARTS } from "./lab-shaders.js";
+import { bakeOcclusion } from "./gpu-ao.js";
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -166,9 +167,15 @@ async function boot() {
     totalTris += I.length / 3; totalVerts += n;
     const mats = new Set(); for (let k = 0; k < n; k++) mats.add(p.ids[k * 4]);
     return { name: p.name, group: p.group ?? "exterior", transparent: !!p.transparent, anim: p.anim, index, tris: I.length / 3, verts: n, centre, bounds: b, color: hue(index + 1), visible: true,
-      materials: [...mats].map((k) => model.materials[k]?.name ?? "?"), indices: I, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX), ib: mk(I, GPUBufferUsage.INDEX), count: I.length, lineIb: null };
+      materials: [...mats].map((k) => model.materials[k]?.name ?? "?"), indices: I, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(I, GPUBufferUsage.INDEX), count: I.length, lineIb: null };
   });
   const centreAll = [0, 1, 2].map((k) => (all.min[k] + all.max[k]) / 2);
+  // No file bake for this geometry: the GPU bake (gpu-ao.js), as the hero renderer does. &acao=0 skips it.
+  if (aoNote !== "baked" && Q.get("acao") !== "0") {
+    status("baking occlusion on the GPU...");
+    try { const r = await bakeOcclusion(device, parts.map((p) => ({ ...p, opaque: !p.transparent })), { stride: 12, word: 10, directions: Number(Q.get("acaodirs") ?? 160), size: Number(Q.get("acaosize") ?? 3072) }); aoNote = `GPU, ${r.directions} directions, ${r.texelMm.toFixed(1)} mm, ${r.ms.toFixed(0)} ms`; }
+    catch (e) { fail("occlusion bake: " + (e?.stack ?? e)); }
+  }
   const lineBuffer = (p) => {
     if (p.lineIb) return p.lineIb;
     const I = p.indices, L = new Uint32Array(I.length * 2);

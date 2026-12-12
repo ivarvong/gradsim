@@ -14,6 +14,7 @@ import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { MAT } from "../lighting.js";
 import { LIVERY_WGSL, drawRegistration } from "./c172/livery.js";
+import { bakeOcclusion } from "./gpu-ao.js";
 
 const MAX_MATERIALS = 160, MAX_CHARTS = 64;
 export const KIND = { plain: 0, paint: 1, metal: 2, glass: 3, emissive: 4, art: 5, cavity: 6 };
@@ -285,7 +286,8 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
     let lv = livery(i.local, nb, P.flags.z, max(fw, 1e-4));
     albedo = mix(albedo, lv.rgb, min(lv.a, 1.0));
     let matte = sat(lv.a - 1.0);   // the anti-glare panel: flat black, no coat
-    coat *= 1.0 - matte; rough = mix(rough, 0.86, matte); f0cut = mix(f0cut, 0.5, matte);
+    // Satin, not chalk: weathered anti-glare enamel still shows the sky in a broad sheen at grazing angles.
+    coat *= 1.0 - matte; rough = mix(rough, 0.62, matte); f0cut = mix(f0cut, 0.8, matte);
     let w = wear(i.local, nb, P.flags.z);
     albedo = mix(albedo * (1.0 - 0.7 * sat(dirt + w.dirt)), vec3f(0.035, 0.03, 0.026), w.soot);
     albedo = mix(albedo, vec3f(0.32, 0.31, 0.29), w.chip);
@@ -547,7 +549,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
       f[o + 6] = p.uvs[k * 4]; f[o + 7] = p.uvs[k * 4 + 1]; f[o + 8] = p.uvs[k * 4 + 2]; f[o + 9] = p.uvs[k * 4 + 3];
       u[k * VERT + 40] = p.ids[k * 4]; u[k * VERT + 41] = p.ids[k * 4 + 1]; u[k * VERT + 42] = p.ids[k * 4 + 2]; u[k * VERT + 43] = p.ids[k * 4 + 3];
     }
-    return { ...p, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
+    return { ...p, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
   // The propeller disc: a unit disc in the local yz plane.
   const SEG = 64, dv = new ArrayBuffer((SEG + 2) * VERT), df = new Float32Array(dv), di = new Uint32Array(SEG * 3);
@@ -629,6 +631,16 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     return mul(bodyMatrix(s), new Float32Array([ax[0], ax[1], ax[2], 0, e1[0] * r, e1[1] * r, e1[2] * r, 0, e2[0] * r, e2[1] * r, e2[2] * r, 0, c[0], c[1], c[2], 1]));
   };
   let spinning = true, hasBake = !!model.baked?.ao;
+  // No file bake for this geometry: bake the occlusion on the GPU now, into the vertex buffers (gpu-ao.js).
+  // ?acao=0 skips it (to compare); ?acaodirs= and ?acaosize= set its quality.
+  const AQ = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
+  if (!hasBake && AQ.get("acao") !== "0") {
+    try {
+      const r = await bakeOcclusion(device, parts.map((p) => ({ ...p, opaque: !p.transparent })), { directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? 3072) });
+      hasBake = true; model.aoBake = r;
+      console.log(`[aircraft] occlusion baked on the GPU: ${r.directions} directions, ${r.size}^2 (${r.texelMm.toFixed(1)} mm texels), ${r.ms.toFixed(0)} ms`);
+    } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }
+  }
   const isGlass = (p) => !!p.transparent;
   const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot");
   const set = (k, s, sPrev, poseNow, posePrev, p) => {

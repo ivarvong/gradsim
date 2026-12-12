@@ -31,7 +31,7 @@ import { asiAngle, vsiAngle, tachAngle, tcTilt } from "../../../../../panel.js";
 import { AI_PITCH, CDI_FULL, fuelFraction, oilTFraction, oilPFraction, ammAngle, suctionAngle, suctionEstimate } from "../../../../../aircraft/c172-faces.js";
 import { ALL_INSTRUMENTS, instrument, R3, FLIGHT_PLATE, RADIO_BL, RADIO_HALF, RADIOS, SWITCH, SWITCHES, BREAKER, BREAKERS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC,
   JACKS, SOCKET, MAP_DOOR, HOUR_METER, ANNUNCIATOR, ELT, PARK_BRAKE, POST_LIGHTS, PLATES, ATLAS, cellUV, FACE_MARGIN, KOLLSMAN_DIAL, DUAL_GEO, AI, CDI_FLAG, YOKE, KNOBS } from "./panel-layout.js";
-import { radioWindows, radioFurniture } from "./art.js";
+import { radioWindows, radioFurniture, drawArt } from "./art.js";
 
 export const MATERIALS = [
   { name: "panelPaint", baseColor: [0.060, 0.061, 0.065], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
@@ -101,6 +101,9 @@ export function lights() {
 
 export function generate(model) {
   const M = (n) => model.mat(n), d = model.detail, sq = Math.sqrt(d);
+  // The printed artwork the art materials sample by uv (index.js and lab.js call it once a canvas exists; r03: it was
+  // never published, so every face rendered blank).
+  model.meta.art = (opts) => drawArt(null, opts);
   const seg = (n, min = 6) => Math.max(min, Math.round(n));   // lathes and tubes scale themselves by the kernel
   const fixed = model.part("panel", { group: "interior" });
   const glass = model.part("instrumentGlass", { group: "interior", transparent: true });
