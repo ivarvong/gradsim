@@ -376,7 +376,8 @@ export function briefing(w, col = column(w), air = null) {
   const lclAgl = Math.max(0, LCL_PER_K * (w.t - w.td));
   const parcelResult = air ?? (col.length > 1 ? parcel(col, p) : null);
   const ceiling = ceilingOf(w.clouds);
-  const vSm = w.visibility / SM;
+  // The record holds whole metres: 3 SM is 4,828 m, 2.99998 SM. Hundredths of a mile undo that rounding.
+  const vSm = Math.round(w.visibility / SM * 100) / 100;
   // Freezing levels: each height where the temperature falls through 0 C going up (the column, or with no profile the
   // standard lapse of 6.5 K/km from the surface, said as estimated).
   const freezing = [];
