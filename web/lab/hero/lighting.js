@@ -264,7 +264,10 @@ struct Out { @location(0) color: vec4f }
   if (matId == ${MAT.foliage}) {
     // Leaves: light through the crown when the sun is behind it, and a soft wrap so crowns do not go black.
     let back = sat(-nlRaw * 0.6 + 0.4) * sat(dot(-V, sun) * 0.5 + 0.5);
-    Lo += albedo * vec3f(1.25, 1.2, 0.45) / PI * Esun * shadow * back * param * 0.55;
+    // Transmitted light is not cut by the crown's own leaves (the g-buffer's occlusion term carries that), only by
+    // what stands between the tree and the sun: test the shadow a few metres toward the sun.
+    let shT = sunShadow(rel + sun * 5.0, xz + sun.xz * 5.0, dist, N, 1.0, i.pos.xy);
+    Lo += albedo * vec3f(1.25, 1.2, 0.45) / PI * Esun * mix(shadow, shT, 0.8) * back * param * 0.9;
   } else if (matId == ${MAT.clearcoat}) {
     // Clearcoat: a smooth dielectric layer over the paint.
     let cr = 0.06; let ca = cr * cr;
