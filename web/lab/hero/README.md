@@ -1,0 +1,107 @@
+# hero renderer: frame layout and the interface a pass builds against
+
+WebGPU, deferred, linear HDR. This file is the contract for passes added from outside (first: volumetric clouds
+under `clouds/`). If code and this file disagree, the code is right and this file has a bug: say so.
+
+## Frames and units
+
+- **World frame W** (`data/frame.js`): x east, y metres above the WGS-84 ellipsoid, z = -north; a local tangent
+  frame about HPN. Sea level (geoid) is `F.camPos.w` in W's y (about -30.7 m here).
+- **Camera-relative, curved**: every vertex shader computes `rel = curve(world - F.camPos.xyz)` where `curve`
+  drops y by d^2 / (2 R) (earth curvature, `shaders/common.js`). Positions reconstructed from depth are in this
+  curved, camera-relative space; `uncurveY(rel)` gives back the true height difference. Use
+  `worldY = F.camPos.y + uncurveY(rel)`, `xz = F.camPos.xz + rel.xz`.
+- **Atmosphere units**: kilometres, planet radius `RG` 6371, top `RT` 6471 (`ATMOS_WGSL`). Altitude for LUT
+  lookups: `altKm = max((y - F.camPos.w) * 0.001, 0.0005)`.
+- **Radiometry**: LUTs hold values per unit sun illuminance. `F.sunE.rgb` (`E0`) is the sun's illuminance at the top
+  of the atmosphere (128 klx, white); scene luminance in cd/m^2 is `lut * E0`. The HDR target stores **pre-exposed**
+  luminance: multiply by `F.sunE.w` (`ex`) before writing; values are clamped to 400 after exposure.
+  Sun illuminance at a point: `E0 * sunTrans(transT, lin, altKm, F.sunDir.y)`.
+- **Sun**: `F.sunDir.xyz` unit vector toward the sun in W; `F.sunDir.w` = cos(angular radius).
+
+## The Frame uniform (`FRAME_WGSL` in `shaders/common.js`, 140 floats, group 0 binding 0 everywhere)
+
+`viewProj` (jittered, camera-relative), `invViewProj`, `prevViewProj` (previous frame, unjittered, relative to
+`prevCamPos`), `viewProjNJ` (this frame, unjittered), `view`, `camPos` (w = sea-level y), `prevCamPos`, `sunDir`,
+`sunE` (w = exposure), `res` (internal width, height, 1/w, 1/h), `jitter`, `misc` (time s, frame index, near plane
+m, mie scale), `proj` (tan half-fov x, tan half-fov y, render scale, TAA blend), `outRes`, `look` (tonemap, EV,
+bloom, vignette), `dbg` (sharpen, debug, cloud amount, 0).
+
+## Depth and reprojection conventions
+
+- **Depth**: `depth32float`, reversed-Z, infinite far plane: `depth = near / viewZ`, cleared to 0 = sky, compare
+  `greater`. `viewZ = F.misc.z / depth`. Reconstruct: `p = F.invViewProj * vec4(ndc, depth, 1); rel = p.xyz / p.w`
+  with `ndc = (uv.x * 2 - 1, 1 - uv.y * 2)`. For a sky ray use depth 0.5: `dir = normalize(rel)`.
+- **Jitter**: Halton(2,3), 8-frame cycle, `jit` in pixels within +-0.5, applied to the projection as
+  `(jit.x * 2 / W, jit.y * 2 / H)` in NDC; `F.jitter` carries it. The G-buffer, depth and HDR are jittered; TAA
+  removes it.
+- **Motion vectors** (G-buffer RT3, `rg16float`): `(cur.xy / cur.w - prev.xy / prev.w) * (0.5, -0.5)` with
+  `cur = viewProjNJ * rel`, `prev = prevViewProj * curve(world - prevCamPos)`: UV-space displacement from the
+  previous frame to this one, unjittered. History UV = `uv - motion`. Sky pixels have no motion written; TAA derives
+  theirs from the camera rotation (`post.js`).
+- **TAA** (`post.js`): resolves the internal-resolution HDR to output resolution (upsampling when render scale < 1),
+  YCoCg variance clip, Catmull-Rom history. A pass that composites *before* TAA must be temporally stable to
+  within what the clip tolerates, or must do its own reprojection and write a smooth result.
+
+## Pass order per frame (`main.js` `render()`)
+
+1. `atmo.update`: sky-view LUT, aerial-perspective froxels (compute), environment equirect + mips, irradiance.
+2. Shadow: 4 cascades, 2048^2 `depth32float` array (terrain, trees, buildings, aircraft). Far heightfield shadow
+   texture (`terrain.farShadowT`, r8, top-down over the region) is refreshed in tiles.
+3. G-buffer at internal resolution: RT0 `rgba8unorm-srgb` albedo + roughness; RT1 `rgba16float` normal + material
+   id; RT2 `rgba8unorm` metallic, AO, param; RT3 `rg16float` motion; depth.
+4. `lighting.encode`: GTAO (half res) + blur, then one full-screen pass writing `lighting.hdr` (`rgba16float`,
+   pre-exposed): sky (sky-view LUT + sun disc + glare) where depth = 0, lit surfaces with aerial perspective
+   elsewhere.
+5. Forward pass into `lighting.hdr` with the depth read-only: airport/aircraft light sprites, glass, prop disc.
+6. **[slot for volumetrics]** composite into `lighting.hdr` here: after the forward pass, before TAA.
+7. `post.encode`: TAA, bloom, tonemap (AgX default), sharpen, vignette, sRGB, dither, to the canvas.
+
+## Atmosphere textures (`createAtmosphere` returns them; helpers in `ATMOS_WGSL`)
+
+| Name | Format, size | Content | Lookup |
+|---|---|---|---|
+| `atmo.trans` | rgba16float 256x64 | transmittance to the top of the atmosphere | `transLut(t, s, altKm, cosZenith)`, `sunTrans(...)` (with the planet's shadow) |
+| `atmo.ms` | rgba16float 32x32 | multiple-scattering factor | `msLut` |
+| `atmo.sky` | rgba16float 256x128 | sky radiance per unit illuminance from the camera's altitude, no sun disc | `skyLut(t, linWrapU sampler, dir, altKm)` |
+| `atmo.ap` | rgba16float 3D 64x36x48 | rgb in-scatter per unit illuminance, a = mean transmittance, camera to slice; slices distributed as sqrt(distance / 120 km) | `apLut(t, s, uv, distMetres)` -> rgb in-scatter (x E0), a transmittance |
+| `atmo.env` | rgba16float 256x128 + mips | equirect environment (sky above, lit ground estimate below), per unit illuminance | `envUv(dir)` |
+| `atmo.irr` | rgba16float 32x16 | diffuse irradiance per unit illuminance | `envUv(n)` |
+
+Samplers: `atmo.lin` (clamp), `atmo.linWrapU` (wrap in u, for sky/env). Mie scale (haze) is `F.misc.w`.
+
+## What a volumetric cloud pass should do
+
+- **Inputs**: Frame uniform; `g.depthView` (scene depth, internal resolution); `atmo.trans`, `atmo.sky`, `atmo.ap`
+  and samplers; its own history. March from the camera to `min(scene distance, cloud exit)`; for depth = 0 march to
+  the cloud layer's exit.
+- **Resolution and reprojection**: render at half or quarter of `F.res` into its own `rgba16float` target holding
+  pre-multiplied in-scattered luminance (pre-exposed, x `ex`) in rgb and transmittance in a. Reproject its own
+  history with the camera matrices (`prevViewProj`, `prevCamPos`; clouds have no per-pixel motion in RT3) plus wind.
+  Output must be TAA-stable (no per-frame noise left in it).
+- **Composite** (step 6): depth-aware upsample to internal resolution, then
+  `hdr = hdr * T + L` with a blend state or a full-screen pass over `lighting.hdr`. Apply aerial perspective to the
+  cloud itself inside the march (`apLut` at the sample distance), not afterwards.
+- **Lighting the cloud**: sun = `E0 * sunTrans(transT, lin, sampleAltKm, sunDir.y)` times its own shadow march;
+  ambient from `skyLut` / `atmo.irr`. Keep energy in the same units so exposure and tonemap need no special case.
+- **Cloud shadows for the scene**: output a top-down sun-transmittance map: `r16float` or `r8unorm`, world-aligned
+  (north up, like `terrain.farShadowT`), covering a square centred on the camera snapped to its texel grid, value =
+  transmittance of sunlight through the whole cloud layer along the sun direction *arriving at the ground plane
+  y = sea level* (so a lookup is `uv = ((xz - sunDir.xz / sunDir.y * (worldY - seaY)) - origin) / size`). Give the
+  lead `{ view, origin: [x0, z0], size: metres }`; `lighting.js` multiplies sun light by it (terrain, trees,
+  aircraft) and the atmosphere can use it later for shafts.
+- **Sky lighting change under cloud**: also expose a scalar mean cover (0..1) so ambient can be reduced under an
+  overcast; optional.
+- **API shape**: `createClouds(gpu, frameBuffer, atmo, { depthView, hdrView, width, height })` ->
+  `{ update(state), encode(enc, prof), shadow: { view, origin, size }, cover }`, with `encode` running at step 6 and
+  a `WGSL = { name: code }` export per module so `validate.mjs` (naga) can check the shaders offline.
+- **Budget**: the whole frame must hold 60 fps at 2560x1600 on an Apple laptop GPU; plan on 2.5 ms or less.
+
+The thin procedural cirrus in `CLOUD_WGSL` (`skyWithCloud`, `F.dbg.z`) is a placeholder and goes away when the
+volumetric pass lands.
+
+## Running
+
+Serve `web/` (`python3 -m http.server 18417 --directory web`), open `/lab/hero/index.html`. `?cam=chase|cockpit`,
+`?fly=1` to fly (flight page key bindings; C camera, P pause, H HUD, Q approach autopilot, R reset), `?loop=0` for
+captures through `window.hero` (`capture`, `bench`, `stepCapture`, `autofly`, `pacing`).
