@@ -267,7 +267,7 @@ export function astrometricVector(eph, obs, name) {
 }
 
 /** Deflection of light by the Sun [ESAA] 7.65 (SOFA iauLd with the Sun's mass, dlim 1e-6 as in iauLdsun). */
-function deflect(p, q, e, em) {
+export function deflect(p, q, e, em) {
   const qpe = add(q, e), qdqpe = dot(q, qpe);
   const w = SRS / em / Math.max(qdqpe, 1e-6);
   const eq = cross(e, q), peq = cross(p, eq);
@@ -275,7 +275,7 @@ function deflect(p, q, e, em) {
 }
 
 /** Relativistic aberration [ESAA] 7.40 (SOFA iauAb): p unit, vel km/day, sunDist AU. */
-function aberrate(p, vel, sunDist) {
+export function aberrate(p, vel, sunDist) {
   const v = scale(vel, 1 / C_KM_DAY), v2 = dot(v, v), bm1 = Math.sqrt(1 - v2);
   const pdv = dot(p, v), w1 = 1 + pdv / (1 + bm1), w2 = SRS / sunDist;
   const out = [0, 0, 0];

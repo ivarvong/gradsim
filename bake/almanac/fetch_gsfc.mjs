@@ -30,12 +30,12 @@ function seRows(t) {
   // 09326  1919 May 29  13:08:55     21   -997  136   T   n-  -0.2955  1.0719   4N  17W  73  244  06m51s
   const out = [];
   for (const l of t.split("\n")) {
-    const m = /^(\d{5})\s+(-?\d+)\s+(\w{3})\s+(\d+)\s+(\d\d):(\d\d):(\d\d)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(-?\d+\.\d+)\s+(\d+\.\d+)\s+(\d+)([NS])\s+(\d+)([EW])\s+(\d+)\s+(\S+)\s+(\S+)/.exec(l.trim());
+    const m = /^(\d{5})\s+(-?\d+)\s+(\w{3})\s+(\d+)\s+(\d\d):(\d\d):(\d\d)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(-?\d+\.\d+)\s+(\d+\.\d+)\s+(\d+)([NS])\s+(\d+)([EW])\s+(\d+)(?:\s+(\S+)\s+(\S+))?/.exec(l.trim());
     if (!m) continue;
     out.push({
       cat: +m[1], y: +m[2], mo: MONTHS[m[3]], d: +m[4], td: `${m[5]}:${m[6]}:${m[7]}`, dt: +m[8], luna: +m[9], saros: +m[10],
       type: m[11], qle: m[12], gamma: +m[13], mag: +m[14], lat: (m[16] === "S" ? -1 : 1) * +m[15], lon: (m[18] === "W" ? -1 : 1) * +m[17],
-      alt: +m[19], width: m[20] === "-" ? null : +m[20], dur: m[21] === "-" ? null : m[21],
+      alt: +m[19], width: !m[20] || m[20] === "-" ? null : +m[20], dur: !m[21] || m[21] === "-" ? null : m[21],
     });
   }
   return out;

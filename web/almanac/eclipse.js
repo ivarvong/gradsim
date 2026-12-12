@@ -100,8 +100,10 @@ export function limbDistance(x, y, d) {
     const c = Math.cos(t), s = Math.sin(t);
     const ex = x - c, ey = y - rho * s;
     const f = ex * -s + ey * rho * c;
-    const fp = (s * s + rho * rho * c * c) - (ex * c + ey * rho * s);
-    t -= f / fp;
+    const fp = -(s * s + rho * rho * c * c) - (ex * c + ey * rho * s);   // d/dt of f: -|E'|^2 + (P - E) . E''
+    // Clamped: the start is within a few thousandths of a radian of the answer (rho > 0.9966); a clamp keeps a step
+    // from ever jumping to the far stationary point.
+    t -= Math.max(-0.01, Math.min(0.01, f / fp));
   }
   const dist = Math.hypot(x - Math.cos(t), y - rho * Math.sin(t));
   return (x * x + (y / rho) ** 2) < 1 ? -dist : dist;
@@ -171,9 +173,9 @@ export function sarosOf(n, kind = "solar") {
   // Anchors: lunation 300 (2024 Apr 8) is solar Saros 139; lunation 12 (2001 Jan 9) is lunar Saros 134. Eclipses
   // 223 lunations apart share a series; 358 apart (an inex) are in consecutive series.
   const [n0, s0] = kind === "solar" ? [300, 139] : [12, 134];
-  const inv = 154;   // 358^-1 mod 223 (358 * 154 = 55132 = 247 * 223 + 1)
+  const inv = 38;   // 358^-1 mod 223 (358 * 38 = 13604 = 61 * 223 + 1): an inex is +1 series, 6 lunations +5
   let b = (((n - n0) * inv) % 223 + 223) % 223;
-  if (s0 + b > 190) b -= 223;
+  if (b > 111) b -= 223;   // checked against every canon row 1501-2700 (5,722 eclipses)
   return s0 + b;
 }
 
@@ -231,9 +233,9 @@ export function solarEclipse(eph, jdNew, opts = {}) {
   if (central) {
     // Hybrid: the umbral vertex reaches the ground on part of the central line only.
     let tot = 0, ann = 0;
-    const n = 40;
+    const n = 120;   // the annular ends of a hybrid can be a few minutes long, right at C1 or C2: the ends are sampled too
     for (let k = 0; k <= n; k++) {
-      const t = contacts.C1 + (contacts.C2 - contacts.C1) * k / n, e = el(t), sp = surfacePoint(e, e.x, e.y);
+      const t = contacts.C1 + (contacts.C2 - contacts.C1) * k / n, e = el(t), sp = surfacePoint(e, e.x, e.y) ?? surfacePoint(e, e.x * 0.9999999, e.y * 0.9999999);
       if (!sp) continue;
       if (e.l2 - sp.zeta * e.tanf2 < 0) tot++; else ann++;
     }
@@ -416,4 +418,32 @@ export function lunarEclipse(eph, jdFull, opts = {}) {
     durations: { penumbral: P1 && P4 ? (P4 - P1) * 1440 : null, partial: U1 && U4 ? (U4 - U1) * 1440 : null, total: U2 && U3 ? (U3 - U2) * 1440 : null },
     zenith: { lat: dec / DEG, lon: wrap180((ra - g.eo.gast) / DEG) },
   };
+}
+
+// ---------------------------------------------------------------------------------------------- the catalogue scan
+/** Moon's apparent ecliptic latitude (deg) at TT `jd`: the screen for eclipse seasons. */
+function moonLatitude(eph, jd) {
+  const ti = ttInstant(jd);
+  return place(eph, ti, "moon", null, { obs: observer(eph, ti, null) }).eclipticLat;
+}
+
+/**
+ * Every solar and lunar eclipse whose syzygy falls in [jdStart, jdEnd) (TT), in time order. Each lunation's new and
+ * full Moon are found from the ephemeris; a syzygy is examined only when the Moon is within 1.8 deg of the ecliptic
+ * (the extreme eclipses reach about 1.6 deg: a grazing penumbral lunar eclipse at gamma 1.58).
+ * Yields { kind: "solar" | "lunar", lunation, saros, eclipse } with eclipse from solarEclipse / lunarEclipse.
+ */
+export function* eclipsesBetween(eph, jdStart, jdEnd, opts = {}) {
+  const n0 = Math.floor((jdStart - LUNATION0) / SYNODIC) - 1, n1 = Math.ceil((jdEnd - LUNATION0) / SYNODIC) + 1;
+  for (let n = n0; n <= n1; n++) {
+    for (const [kind, phase, limit] of [["solar", 0, 1.8], ["lunar", 180, 1.8]]) {
+      const guess = LUNATION0 + n * SYNODIC + (phase ? SYNODIC / 2 : 0);
+      if (guess < jdStart - 1 || guess > jdEnd + 1) continue;   // true syzygies are within 0.6 d of the mean ones
+      const jd = syzygy(eph, guess, phase);
+      if (jd < jdStart || jd >= jdEnd) continue;
+      if (Math.abs(moonLatitude(eph, jd)) > limit) continue;
+      const eclipse = kind === "solar" ? solarEclipse(eph, jd, opts) : lunarEclipse(eph, jd, opts);
+      if (eclipse) yield { kind, lunation: n, saros: sarosOf(n, kind), eclipse };
+    }
+  }
 }
