@@ -1,0 +1,160 @@
+// WGSL shared by every pass: the per-frame uniform, curvature, noise, and the atmosphere model.
+// Units: world metres in frame W (x east, y up, z south); the atmosphere works in kilometres.
+// Light: the sun's illuminance at the top of the atmosphere is F.sunE.rgb (lux); every LUT is stored per unit sun
+// illuminance, so luminance (cd/m^2) = lut * F.sunE.rgb. F.sunE.w is the pre-exposure every HDR write is scaled by.
+
+export const FRAME_FLOATS = 140;
+
+export const FRAME_WGSL = /* wgsl */`
+struct Frame {
+  viewProj: mat4x4f,      // camera-relative curved world -> clip, jittered
+  invViewProj: mat4x4f,
+  prevViewProj: mat4x4f,  // previous frame, unjittered, relative to the previous camera
+  viewProjNJ: mat4x4f,    // this frame, unjittered
+  view: mat4x4f,          // rotation only
+  camPos: vec4f,          // xyz in W; w = sea level (geoid) y
+  prevCamPos: vec4f,
+  sunDir: vec4f,          // toward the sun; w = cos(angular radius)
+  sunE: vec4f,            // rgb lux at the top of the atmosphere; w = exposure
+  res: vec4f,             // render w, h, 1/w, 1/h
+  jitter: vec4f,          // xy this frame's jitter in uv, zw last frame's
+  misc: vec4f,            // time s, frame index, near m, mie scale
+  proj: vec4f,            // tan(half fov x), tan(half fov y), render scale, taa blend
+  outRes: vec4f,          // output w, h, 1/w, 1/h
+  look: vec4f,            // tonemap id, exposure compensation (stops), bloom strength, vignette
+  dbg: vec4f,
+  pad0: vec4f, pad1: vec4f, pad2: vec4f, pad3: vec4f,
+}
+const PI: f32 = 3.14159265358979;
+const EARTH_R: f32 = 6371000.0;
+
+/** Earth curvature about the camera: a point at horizontal distance d sits d^2/2R lower. rel is camera-relative. */
+fn curve(rel: vec3f) -> vec3f { return vec3f(rel.x, rel.y - dot(rel.xz, rel.xz) / (2.0 * EARTH_R), rel.z); }
+fn uncurveY(rel: vec3f) -> f32 { return rel.y + dot(rel.xz, rel.xz) / (2.0 * EARTH_R); }
+
+fn hash21(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+fn hash22(p: vec2f) -> vec2f { var q = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+fn ign(px: vec2f, frame: f32) -> f32 { let p = px + 5.588238 * (frame % 64.0); return fract(52.9829189 * fract(0.06711056 * p.x + 0.00583715 * p.y)); }
+fn vnoise(p: vec2f) -> f32 {
+  let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2f(1, 0)), u.x), mix(hash21(i + vec2f(0, 1)), hash21(i + vec2f(1, 1)), u.x), u.y);
+}
+fn fbm(p: vec2f) -> f32 { var s = 0.0; var a = 0.5; var q = p; for (var i = 0; i < 4; i++) { s += a * vnoise(q); q = q * 2.03 + vec2f(17.1, 3.7); a *= 0.5; } return s; }
+fn luma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
+`;
+
+export const ATMOS_WGSL = /* wgsl */`
+const RG: f32 = 6371.0;
+const RT: f32 = 6471.0;
+const AP_MAX_KM: f32 = 120.0;
+const AP_SLICES: f32 = 48.0;
+
+struct Medium { sR: vec3f, sM: f32, ext: vec3f }
+fn medium(h: f32, mie: f32) -> Medium {
+  let dR = exp(-max(h, 0.0) / 8.0);
+  let dM = exp(-max(h, 0.0) / 1.2) * mie;
+  let dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
+  var m: Medium;
+  m.sR = vec3f(5.802e-3, 13.558e-3, 33.1e-3) * dR;
+  m.sM = 3.996e-3 * dM;
+  m.ext = m.sR + vec3f(m.sM + 4.4e-4 * dM * 1.0) + vec3f(0.650e-3, 1.881e-3, 0.085e-3) * dO;
+  return m;
+}
+fn phaseR(c: f32) -> f32 { return 3.0 / (16.0 * PI) * (1.0 + c * c); }
+fn phaseHG(c: f32, g: f32) -> f32 { let k = 3.0 / (8.0 * PI) * (1.0 - g * g) / (2.0 + g * g); return k * (1.0 + c * c) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
+/** Haze phase: a forward lobe and a broad one, so the aureole is tight and the far sky still warms. */
+fn phaseM(c: f32) -> f32 { return mix(phaseHG(c, 0.80), phaseHG(c, 0.35), 0.35); }
+
+/** Distance to a sphere of radius rad centred on the planet, from height r along zenith cosine mu; -1 if missed. */
+fn hitSphere(r: f32, mu: f32, rad: f32, nearest: bool) -> f32 {
+  let disc = r * r * (mu * mu - 1.0) + rad * rad;
+  if (disc < 0.0) { return -1.0; }
+  let s = sqrt(disc);
+  if (nearest) { return -r * mu - s; }
+  return -r * mu + s;
+}
+fn transUv(r: f32, mu: f32) -> vec2f {
+  let H = sqrt(RT * RT - RG * RG);
+  let rho = sqrt(max(0.0, r * r - RG * RG));
+  let disc = r * r * (mu * mu - 1.0) + RT * RT;
+  let d = max(0.0, -r * mu + sqrt(max(disc, 0.0)));
+  let dmin = RT - r; let dmax = rho + H;
+  return vec2f((d - dmin) / (dmax - dmin), rho / H);
+}
+fn transLut(t: texture_2d<f32>, s: sampler, h: f32, mu: f32) -> vec3f {
+  let r = RG + clamp(h, 0.0005, RT - RG - 0.001);
+  return textureSampleLevel(t, s, transUv(r, mu), 0.0).rgb;
+}
+/** Sun transmittance to a point at height h (km) with the planet's own shadow, softened over the sun's disc. */
+fn sunTrans(t: texture_2d<f32>, s: sampler, h: f32, mu: f32) -> vec3f {
+  let r = RG + max(h, 0.0005);
+  let horizon = -sqrt(max(0.0, 1.0 - (RG / r) * (RG / r)));
+  return transLut(t, s, h, mu) * smoothstep(-0.0046, 0.0046, mu - horizon);
+}
+fn msLut(t: texture_2d<f32>, s: sampler, h: f32, muS: f32) -> vec3f {
+  return textureSampleLevel(t, s, vec2f(muS * 0.5 + 0.5, sat(h / (RT - RG))), 0.0).rgb;
+}
+/** Sky-view LUT lookup. dir is a unit world direction, alt the camera height in km. */
+fn skyUv(dir: vec3f, alt: f32) -> vec2f {
+  let r = RG + max(alt, 0.0005);
+  let dip = acos(clamp(RG / r, 0.0, 1.0));
+  let l = clamp(asin(clamp(dir.y, -1.0, 1.0)) + dip, -PI / 2.0, PI / 2.0);
+  let v = 0.5 - 0.5 * sign(l) * sqrt(abs(l) / (PI / 2.0));
+  let u = atan2(dir.x, -dir.z) / (2.0 * PI) + 0.5;
+  return vec2f(u, v);
+}
+fn skyLut(t: texture_2d<f32>, s: sampler, dir: vec3f, alt: f32) -> vec3f {
+  var uv = skyUv(dir, alt);
+  uv.y = clamp(uv.y, 0.5 / 128.0, 1.0 - 0.5 / 128.0);
+  return textureSampleLevel(t, s, uv, 0.0).rgb;
+}
+/** Aerial perspective for a surface dist metres away at screen uv: rgb in-scatter per unit sun, a = transmittance. */
+fn apLut(t: texture_3d<f32>, s: sampler, uv: vec2f, dist: f32) -> vec4f {
+  let w = sqrt(sat(dist * 0.001 / AP_MAX_KM));
+  let a = textureSampleLevel(t, s, vec3f(uv, w - 0.5 / AP_SLICES), 0.0);
+  let k = sat(w * AP_SLICES);
+  return vec4f(a.rgb * k, mix(1.0, a.a, k));
+}
+/** In-scattered luminance per unit sun illuminance and transmittance along a ray, marched. */
+struct Scatter { L: vec3f, T: vec3f }
+fn marchSky(tt: texture_2d<f32>, ms: texture_2d<f32>, s: sampler, alt: f32, dir: vec3f, sun: vec3f, tMax: f32, n: i32, mie: f32) -> Scatter {
+  let r0 = RG + alt;
+  let cosVS = dot(dir, sun);
+  let pR = phaseR(cosVS); let pM = phaseM(cosVS);
+  var L = vec3f(0.0); var T = vec3f(1.0);
+  var t0 = 0.0;
+  for (var i = 0; i < n; i++) {
+    let f1 = f32(i + 1) / f32(n);
+    let t1 = tMax * f1 * f1;
+    let tm = mix(t0, t1, 0.4);
+    let dt = t1 - t0;
+    let p = vec3f(0.0, r0, 0.0) + dir * tm;
+    let r = length(p);
+    let h = r - RG;
+    let muS = dot(p, sun) / r;
+    let m = medium(h, mie);
+    let Ts = sunTrans(tt, s, h, muS);
+    let psi = msLut(ms, s, h, muS);
+    let S = (m.sR * pR + vec3f(m.sM * pM)) * Ts + psi * (m.sR + vec3f(m.sM));
+    let Tstep = exp(-m.ext * dt);
+    L += T * (S - S * Tstep) / max(m.ext, vec3f(1e-7));
+    T *= Tstep;
+    t0 = t1;
+  }
+  var o: Scatter; o.L = L; o.T = T; return o;
+}
+`;
+
+/** GGX, Fresnel, env BRDF: the surface model shared by the deferred lighting pass and the forward (glass) pass. */
+export const BRDF_WGSL = /* wgsl */`
+fn dGGX(nh: f32, a: f32) -> f32 { let a2 = a * a; let d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d + 1e-7); }
+fn vSmith(nv: f32, nl: f32, a: f32) -> f32 { let a2 = a * a; let gv = nl * sqrt(nv * nv * (1.0 - a2) + a2); let gl = nv * sqrt(nl * nl * (1.0 - a2) + a2); return 0.5 / (gv + gl + 1e-5); }
+fn fSchlick(f0: vec3f, vh: f32) -> vec3f { let f = pow(1.0 - vh, 5.0); return f0 + (vec3f(1.0) - f0) * f; }
+fn envBRDF(f0: vec3f, rough: f32, nv: f32) -> vec3f {
+  let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022); let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
+  let r = rough * c0 + c1; let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+  let ab = vec2f(-1.04, 1.04) * a004 + r.zw; return f0 * ab.x + vec3f(ab.y);
+}
+fn envUv(d: vec3f) -> vec2f { return vec2f(atan2(d.x, -d.z) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI); }
+`;

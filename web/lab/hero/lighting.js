@@ -1,0 +1,294 @@
+// Deferred lighting: G-buffer -> HDR. One sun through the atmosphere's transmittance, cascaded shadows with a
+// heightfield-traced far shadow beyond them, sky irradiance and reflections from the atmosphere's own environment,
+// ground-truth-style ambient occlusion, then aerial perspective from the froxel volume. The sky is the same pass.
+import { fullscreenPipeline, tex } from "./gpu.js";
+import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "./shaders/common.js";
+
+export const SHADOW_WGSL = /* wgsl */`
+struct Shadow {
+  mats: array<mat4x4f, 4>,    // camera-relative curved world -> cascade clip
+  splits: vec4f,              // far distance of each cascade (m from the camera)
+  texel: vec4f,               // world metres per shadow texel, per cascade
+  farMap: vec4f,              // far shadow: x0, z0, 1/width, 1/height in W (uv = (xz - x0z0) * inv)
+  params: vec4f,              // shadow map size, far-shadow on, canopy shell start (m), 0
+}`;
+
+export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4 };
+
+const AO_FS = FRAME_WGSL + /* wgsl */`
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(0) @binding(1) var depthT: texture_depth_2d;
+@group(0) @binding(2) var normalT: texture_2d<f32>;
+
+fn viewPos(px: vec2i, size: vec2f) -> vec3f {
+  let d = textureLoad(depthT, px, 0);
+  let z = F.misc.z / max(d, 1e-9);
+  let uv = (vec2f(px) + 0.5) / size;
+  return vec3f((uv.x * 2.0 - 1.0) * F.proj.x * z, (1.0 - uv.y * 2.0) * F.proj.y * z, -z);
+}
+@fragment fn fs(i: FsOut) -> @location(0) vec4f {
+  let full = vec2i(F.res.xy);
+  let px = min(vec2i(i.pos.xy) * 2, full - 1);
+  let size = F.res.xy;
+  let d = textureLoad(depthT, px, 0);
+  if (d <= 0.0) { return vec4f(1.0, 0.0, 0.0, 1.0); }
+  let P = viewPos(px, size);
+  let nW = textureLoad(normalT, px, 0).xyz;
+  let N = normalize((F.view * vec4f(nW, 0.0)).xyz);
+  let V = normalize(-P);
+  // World radius grows gently with distance so far trees and buildings still ground themselves.
+  let radius = clamp(0.9 + 0.035 * -P.z, 0.9, 60.0);
+  let pxPerM = size.y / (2.0 * F.proj.y * -P.z);
+  let rpx = min(radius * pxPerM, 96.0);
+  if (rpx < 1.5) { return vec4f(1.0, -P.z, 0.0, 1.0); }
+  let noise = ign(vec2f(i.pos.xy), F.misc.y);
+  let noise2 = ign(vec2f(i.pos.yx) + 31.0, F.misc.y);
+  var vis = 0.0;
+  let SL = 2; let ST = 5;
+  for (var s = 0; s < SL; s++) {
+    let phi = (f32(s) + noise) / f32(SL) * PI;
+    let dir = vec2f(cos(phi), sin(phi));
+    let dv = vec3f(dir, 0.0);
+    let ortho = dv - dot(dv, V) * V;
+    let axis = normalize(cross(dv, V));
+    let pn = N - axis * dot(N, axis);
+    let pl = length(pn);
+    let sgn = sign(dot(ortho, pn));
+    let cosN = sat(dot(pn, V) / max(pl, 1e-4));
+    let n = sgn * acos(cosN);
+    var hc = vec2f(-1.0, -1.0);
+    for (var side = 0; side < 2; side++) {
+      let sd = f32(side) * 2.0 - 1.0;
+      for (var k = 0; k < ST; k++) {
+        let t = (f32(k) + noise2) / f32(ST);
+        let off = dir * sd * (1.5 + t * t * rpx);
+        let q = vec2i(vec2f(px) + 0.5 + vec2f(off.x, -off.y));
+        if (q.x < 0 || q.y < 0 || q.x >= full.x || q.y >= full.y) { continue; }
+        let S = viewPos(q, size);
+        let dl = S - P; let len = length(dl);
+        let c = dot(dl / max(len, 1e-5), V);
+        let fall = sat(len / radius); let wgt = 1.0 - fall * fall;
+        hc[side] = max(hc[side], mix(-1.0, c, wgt));
+      }
+    }
+    let h0 = n + max(-acos(hc.x) - n, -PI / 2.0);
+    let h1 = n + min(acos(hc.y) - n, PI / 2.0);
+    let a = 0.25 * ((cosN + 2.0 * h0 * sin(n) - cos(2.0 * h0 - n)) + (cosN + 2.0 * h1 * sin(n) - cos(2.0 * h1 - n)));
+    vis += pl * a;
+  }
+  return vec4f(sat(vis / f32(SL)), -P.z, 0.0, 1.0);
+}`;
+
+const AO_BLUR_FS = /* wgsl */`
+@group(0) @binding(0) var aoT: texture_2d<f32>;
+@fragment fn fs(i: FsOut) -> @location(0) vec4f {
+  let px = vec2i(i.pos.xy); let size = vec2i(textureDimensions(aoT));
+  let c = textureLoad(aoT, px, 0);
+  var s = 0.0; var w = 0.0;
+  for (var y = -2; y <= 1; y++) { for (var x = -2; x <= 1; x++) {
+    let q = clamp(px + vec2i(x, y), vec2i(0), size - 1);
+    let t = textureLoad(aoT, q, 0);
+    let k = 1.0 / (1e-3 + abs(t.g - c.g) / max(c.g, 1e-3) * 30.0 + 0.05);
+    s += t.r * k; w += k;
+  } }
+  return vec4f(s / w, c.g, 0.0, 1.0);
+}`;
+
+const LIGHT_FS = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + SHADOW_WGSL + /* wgsl */`
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(0) @binding(1) var<uniform> S: Shadow;
+@group(0) @binding(2) var depthT: texture_depth_2d;
+@group(0) @binding(3) var albedoT: texture_2d<f32>;
+@group(0) @binding(4) var normalT: texture_2d<f32>;
+@group(0) @binding(5) var matT: texture_2d<f32>;
+@group(0) @binding(6) var aoT: texture_2d<f32>;
+@group(0) @binding(7) var shadowT: texture_depth_2d_array;
+@group(0) @binding(8) var shadowS: sampler_comparison;
+@group(0) @binding(9) var farShadowT: texture_2d<f32>;
+@group(0) @binding(10) var transT: texture_2d<f32>;
+@group(0) @binding(11) var skyT: texture_2d<f32>;
+@group(0) @binding(12) var apT: texture_3d<f32>;
+@group(0) @binding(13) var envT: texture_2d<f32>;
+@group(0) @binding(14) var irrT: texture_2d<f32>;
+@group(0) @binding(15) var lin: sampler;
+@group(0) @binding(16) var linWrap: sampler;
+
+fn cascadeShadow(c: i32, rel: vec3f, N: vec3f, nl: f32, rot: f32) -> f32 {
+  let tx = S.texel[c];
+  // Normal offset, larger at grazing light, then a rotated disc of comparison taps.
+  let p = rel + N * tx * (1.0 + 2.5 * (1.0 - nl)) + F.sunDir.xyz * tx * 1.0;
+  let q = S.mats[c] * vec4f(p, 1.0);
+  let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+  if (any(uv < vec2f(0.002)) || any(uv > vec2f(0.998))) { return 1.0; }
+  let inv = 1.0 / S.params.x;
+  // Penumbra: about 0.5 m of blur near the camera, never under 1.3 texels.
+  let rad = max(1.3, 0.45 / tx) * inv;
+  var s = 0.0;
+  let n = 12;
+  for (var k = 0; k < n; k++) {
+    let r = sqrt((f32(k) + 0.5) / f32(n)); let a = f32(k) * 2.39996323 + rot * 6.2831853;
+    s += textureSampleCompareLevel(shadowT, shadowS, uv + vec2f(cos(a), sin(a)) * r * rad, c, q.z + 0.00004);
+  }
+  return s / f32(n);
+}
+fn farShadow(xz: vec2f) -> f32 {
+  let uv = (xz - S.farMap.xy) * S.farMap.zw;
+  if (S.params.y < 0.5 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
+  return textureSampleLevel(farShadowT, lin, uv, 0.0).r;
+}
+fn sunShadow(rel: vec3f, xz: vec2f, dist: f32, N: vec3f, nl: f32, px: vec2f) -> f32 {
+  let rot = ign(px, F.misc.y);
+  let far = farShadow(xz);
+  var c = 3;
+  if (dist < S.splits.x) { c = 0; } else if (dist < S.splits.y) { c = 1; } else if (dist < S.splits.z) { c = 2; }
+  if (dist >= S.splits.w) { return far; }
+  var s = cascadeShadow(c, rel, N, nl, rot);
+  // Dithered hand-off to the next cascade over the last 12 % of each range; to the far shadow at the end.
+  let edge = S.splits[c];
+  let t = sat((dist - edge * 0.88) / (edge * 0.12));
+  if (c < 3) { if (t > rot) { s = cascadeShadow(c + 1, rel, N, nl, rot); } }
+  else { s = mix(s, far, t); }
+  // The far map also carries hills outside every cascade's reach toward the sun.
+  return min(s, mix(1.0, far, sat(dist / 1500.0)));
+}
+
+struct Out { @location(0) color: vec4f }
+@fragment fn fs(i: FsOut) -> Out {
+  var o: Out;
+  let px = vec2i(i.pos.xy);
+  let uv = i.pos.xy * F.res.zw;
+  let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let depth = textureLoad(depthT, px, 0);
+  let fp = F.invViewProj * vec4f(ndc, 0.5, 1.0);
+  let dir = normalize(fp.xyz / fp.w);
+  let altKm = max((F.camPos.y - F.camPos.w) * 0.001, 0.0005);
+  let sun = F.sunDir.xyz;
+  let E0 = F.sunE.rgb; let ex = F.sunE.w;
+  if (depth <= 0.0) {
+    var L = skyLut(skyT, linWrap, dir, altKm) * E0;
+    // The sun's disc: its illuminance over its solid angle, dimmed by the air in the way, limb-darkened.
+    let cs = dot(dir, sun);
+    let cr = F.sunDir.w;
+    if (cs > cr) {
+      let r0 = RG + altKm;
+      let horizon = -sqrt(max(0.0, 1.0 - (RG / r0) * (RG / r0)));
+      if (dir.y > horizon) {
+        let omega = 2.0 * PI * (1.0 - cr);
+        let rr = sqrt(sat((1.0 - cs) / (1.0 - cr)));
+        let mu = sqrt(max(1.0 - rr * rr, 0.0));
+        let limb = vec3f(1.0) - vec3f(0.55, 0.65, 0.8) * (1.0 - mu);
+        L += E0 * transLut(transT, lin, altKm, dir.y) * limb / omega * smoothstep(cr, cr + (1.0 - cr) * 0.06, cs);
+      }
+    }
+    o.color = vec4f(min(L * ex, vec3f(400.0)), 1.0);
+    return o;
+  }
+  let p4 = F.invViewProj * vec4f(ndc, depth, 1.0);
+  let rel = p4.xyz / p4.w;
+  let dist = length(rel);
+  let V = -rel / dist;
+  let worldY = F.camPos.y + uncurveY(rel);
+  let xz = F.camPos.xz + rel.xz;
+  let g0 = textureLoad(albedoT, px, 0);
+  let g1 = textureLoad(normalT, px, 0);
+  let g2 = textureLoad(matT, px, 0);
+  let albedo = g0.rgb; let rough = max(g0.a, 0.03);
+  let N = normalize(g1.xyz); let matId = i32(g1.w + 0.5);
+  let metal = g2.r; let bakedAo = g2.g; let param = g2.b;
+
+  // Ambient occlusion: depth-aware 4-tap upsample of the half-resolution result.
+  let viewZ = F.misc.z / depth;
+  let hp = i.pos.xy * 0.5 - 0.5; let hb = floor(hp); let hf = hp - hb;
+  let hsize = vec2i(textureDimensions(aoT));
+  var ao = 0.0; var aw = 0.0;
+  for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) {
+    let t = textureLoad(aoT, clamp(vec2i(hb) + vec2i(x, y), vec2i(0), hsize - 1), 0);
+    let wb = mix(1.0 - hf.x, hf.x, f32(x)) * mix(1.0 - hf.y, hf.y, f32(y));
+    let w = wb / (1e-3 + abs(t.g - viewZ) / viewZ * 40.0 + 0.02);
+    ao += t.r * w; aw += w;
+  } }
+  ao = min(ao / max(aw, 1e-6), 1.0) * bakedAo;
+
+  let nlRaw = dot(N, sun);
+  let nl = sat(nlRaw);
+  let nv = max(dot(N, V), 1e-3);
+  var shadow = 1.0;
+  if (nl > 0.0 || matId == ${MAT.foliage}) { shadow = sunShadow(rel, xz, dist, N, max(nl, 0.15), i.pos.xy); }
+  let hKm = max((worldY - F.camPos.w) * 0.001, 0.0005);
+  let Esun = E0 * sunTrans(transT, lin, hKm, sun.y);
+  let sunL = Esun * shadow;
+  let Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0;
+  // Multi-bounce AO (Jimenez): bright surfaces fill their own creases.
+  let aoM = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
+  let f0 = mix(vec3f(0.04), albedo, metal);
+  let diffC = albedo * (1.0 - metal);
+  let H = normalize(V + sun);
+  let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
+  let a = rough * rough;
+  var Lo = diffC / PI * (sunL * nl + Esky * aoM);
+  let Fs = fSchlick(f0, vh);
+  Lo += Fs * (dGGX(nh, a) * vSmith(nv, nl, a)) * sunL * nl;
+  let R = reflect(-V, N);
+  let maxMip = f32(textureNumLevels(envT)) - 1.0;
+  let specAo = sat(pow(nv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao);
+  // Reflections below the horizon see the scene, which the environment only estimates: fade them by occlusion.
+  let envL = textureSampleLevel(envT, linWrap, envUv(R), rough * maxMip).rgb * E0;
+  Lo += envL * envBRDF(f0, rough, nv) * specAo;
+
+  if (matId == ${MAT.foliage}) {
+    // Leaves: light through the crown when the sun is behind it, and a soft wrap so crowns do not go black.
+    let back = sat(-nlRaw * 0.6 + 0.4) * sat(dot(-V, sun) * 0.5 + 0.5);
+    Lo += albedo * vec3f(1.25, 1.2, 0.45) / PI * Esun * shadow * back * param * 0.55;
+  } else if (matId == ${MAT.clearcoat}) {
+    // Clearcoat: a smooth dielectric layer over the paint.
+    let cr = 0.06; let ca = cr * cr;
+    let Fc = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
+    let FcH = 0.04 + 0.96 * pow(1.0 - vh, 5.0);
+    let coatSun = FcH * dGGX(nh, ca) * vSmith(nv, nl, ca) * sunL * nl;
+    let coatEnv = textureSampleLevel(envT, linWrap, envUv(R), cr * maxMip).rgb * E0 * Fc * specAo;
+    Lo = Lo * (1.0 - Fc * param) + (coatSun + coatEnv) * param;
+  } else if (matId == ${MAT.emissive}) {
+    Lo += albedo * param * 4000.0;
+  }
+  let ap = apLut(apT, lin, uv, dist);
+  let c = (Lo * ap.a + ap.rgb * E0) * ex;
+  o.color = vec4f(min(c, vec3f(400.0)), 1.0);
+  return o;
+}`;
+
+export const WGSL = { ao: AO_FS, aoBlur: AO_BLUR_FS, light: LIGHT_FS };
+
+export async function createLighting(gpu, frameBuffer, shadowBuffer, atmo, g) {
+  const { device } = gpu;
+  const hw = Math.ceil(g.w / 2), hh = Math.ceil(g.h / 2);
+  const aoRaw = tex(gpu, "ao raw", "rg16float", hw, hh, "rs"), ao = tex(gpu, "ao", "rg16float", hw, hh, "rs");
+  const hdr = tex(gpu, "hdr", "rgba16float", g.w, g.h, "rs");
+  const pAo = await fullscreenPipeline(gpu, "gtao", AO_FS, ["rg16float"]);
+  const pBlur = await fullscreenPipeline(gpu, "ao blur", AO_BLUR_FS, ["rg16float"]);
+  const pLight = await fullscreenPipeline(gpu, "lighting", LIGHT_FS, ["rgba16float"]);
+  const shadowS = device.createSampler({ compare: "greater-equal", minFilter: "linear", magFilter: "linear" });
+  const U = { binding: 0, resource: { buffer: frameBuffer } };
+  const gAo = device.createBindGroup({ layout: pAo.getBindGroupLayout(0), entries: [U, { binding: 1, resource: g.depthView }, { binding: 2, resource: g.normalView }] });
+  const gBlur = device.createBindGroup({ layout: pBlur.getBindGroupLayout(0), entries: [{ binding: 0, resource: aoRaw.createView() }] });
+  const hdrView = hdr.createView(), aoRawView = aoRaw.createView(), aoView = ao.createView();
+  let gLight = null;
+  return {
+    hdr, hdrView,
+    bind(shadowArrayView, farShadowView) {
+      gLight = device.createBindGroup({ layout: pLight.getBindGroupLayout(0), entries: [U, { binding: 1, resource: { buffer: shadowBuffer } },
+        { binding: 2, resource: g.depthView }, { binding: 3, resource: g.albedoView }, { binding: 4, resource: g.normalView }, { binding: 5, resource: g.matView },
+        { binding: 6, resource: aoView }, { binding: 7, resource: shadowArrayView }, { binding: 8, resource: shadowS }, { binding: 9, resource: farShadowView },
+        { binding: 10, resource: atmo.trans.createView() }, { binding: 11, resource: atmo.sky.createView() }, { binding: 12, resource: atmo.ap.createView() },
+        { binding: 13, resource: atmo.env.createView() }, { binding: 14, resource: atmo.irr.createView() }, { binding: 15, resource: atmo.lin }, { binding: 16, resource: atmo.linWrapU }] });
+    },
+    encode(enc, prof) {
+      const run = (pipe, group, view, name) => {
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", storeOp: "store" }], timestampWrites: prof?.writes(name) });
+        pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.draw(3); pass.end();
+      };
+      run(pAo, gAo, aoRawView, "ao");
+      run(pBlur, gBlur, aoView, "ao-blur");
+      run(pLight, gLight, hdrView, "lighting");
+    },
+  };
+}
