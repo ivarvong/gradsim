@@ -11,6 +11,7 @@ import { cullWGSL, meshWGSL } from "./shaders.js";
 import { createImpostors } from "./impostor.js";
 import { createCanopy } from "./canopy.js";
 import { placeLidarTrees, makeTileSource, TILE_CAP, INST_FLOATS } from "./place.js";
+import { loadVegMap } from "./vegmap.js";
 
 const TILES = 2;
 export const WGSL = {};   // filled at start (the shaders are specialised by species and form counts)
@@ -77,7 +78,13 @@ export async function createVegetation(ctx) {
   // Measured trees first (static); then a pool of tile blocks for the trees derived from the canopy grid around the camera.
   const R = (Q.get("treeR") ?? (high ? "45,190,2200" : "70,300,3000")).split(",").map(Number);
   const nLidar = objects.trees?.count ?? 0, tb = objects.trees?.bounds;
-  const src = Q.get("vegTiles") === "0" ? null : makeTileSource(forms, { world, biome, groundAt, skipBox: tb ? [tb[0], tb[2], tb[3], tb[5]] : null, vegmap: ctx.vegmap ?? null });
+  // The NAIP crown-likelihood raster (bake/vegmap.py): trees stand where the photograph shows crowns. Optional.
+  let vegmap = ctx.vegmap ?? null;
+  if (!vegmap && Q.get("vegmap") !== "0" && typeof location !== "undefined") {
+    try { vegmap = await loadVegMap(ctx.worldBase ?? new URL("/world/", location.href).href, { frame }); } catch (e) { console.warn("veg: no vegmap:", e.message); }
+  }
+  const tVegmap = performance.now();
+  const src = Q.get("vegTiles") === "0" ? null : makeTileSource(forms, { world, biome, groundAt, skipBox: tb ? [tb[0], tb[2], tb[3], tb[5]] : null, vegmap });
   const TILES_MAX = src ? Math.ceil(Math.PI * (R[2] + 2.5 * src.size) ** 2 / (src.size * src.size)) : 0;
   const CAP = nLidar + TILES_MAX * TILE_CAP;
   const instData = new Float32Array(Math.max(1, CAP) * INST_FLOATS);
@@ -192,7 +199,7 @@ export async function createVegetation(ctx) {
   }
 
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
-  const stats = { instances: count, measured: nLidar, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow,
+  const stats = { instances: count, measured: nLidar, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null,
     bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0 } };
   let cascades = [null, null, null, null], reading = false, frameNo = 0, host = null;
   const writeVeg = () => {

@@ -117,7 +117,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
   const likely = (x, z) => {
     if (!vegmap) return 0.5;
     const j = Math.round((x - vegmap.x0) / vegmap.dx), i = Math.round((z - vegmap.z0) / vegmap.dz);
-    return i < 0 || j < 0 || i >= vegmap.rows || j >= vegmap.cols ? 0.5 : vegmap.data[(i * vegmap.cols + j) * vegmap.channels + 1] / 255;
+    return i < 0 || j < 0 || i >= vegmap.rows || j >= vegmap.cols ? 0.5 : vegmap.data[(i * vegmap.cols + j) * vegmap.channels + vegmap.crown] / 255;
   };
   return {
     size: TILE_CELLS * Math.abs(C.dx), cols: Math.ceil(C.cols / TILE_CELLS), rows: Math.ceil(C.rows / TILE_CELLS),
@@ -164,6 +164,78 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
         }
       }
       for (let q = n; q < TILE_CAP; q++) out[(offset + q) * INST_FLOATS + 3] = 0;   // empty slots are skipped by the cull
+      return n;
+    },
+  };
+}
+
+/**
+ * The understory and the forest edge: what lidar cannot see under a closed canopy (it measures the top) and what
+ * makes an edge a wall rather than a row of clean trunks. Per canopy cell (15 m), deterministic:
+ *   - under canopy (cover >= 0.3, top >= 8 m): shade-tolerant small trees and shrubs, about one per 120 m^2 of
+ *     crown cover (CHOSEN from FIA understory stem counts of 1,000-3,000 stems/ha over 1 inch, most of them < 4 m);
+ *   - at an edge (a canopy cell beside an open, dry cell): a band of shrubs and saplings pushed out toward the light,
+ *     three to five per 15 m of edge (the "mantle" of a forest edge: Harper et al. 2005, Edge influence on forest
+ *     structure and composition in fragmented landscapes, Conservation Biology 19).
+ * Only near the camera (small plants end sooner in the cull), so it is its own source with a short reach.
+ */
+export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }) {
+  const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
+  if (!C) return null;
+  const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
+  const formFor = (sp, wide) => { const f = formOf(forms, sp, 4, wide ? 4 : 0, 0); return f < 0 ? 0 : f; };
+  const waterAt = (x, z) => {
+    if (!W?.mask) return 0;
+    const j = Math.round((x - W.x0) / W.dx), i = Math.round((z - W.z0) / W.dz);
+    return i < 0 || j < 0 || i >= W.size || j >= W.size ? 0 : W.mask[i * W.size + j];
+  };
+  const open = (i, j) => {
+    if (i < 0 || j < 0 || i >= C.rows || j >= C.cols) return false;
+    const k = i * C.cols + j; return C.height[k] < 2 && C.cover[k] < 0.1 && waterAt(C.x0 + j * C.dx, C.z0 + i * C.dz) <= 100;
+  };
+  const lc = (x, z) => site.lcAt(x, z);
+  return {
+    size: TILE_CELLS * Math.abs(C.dx), cols: Math.ceil(C.cols / TILE_CELLS), rows: Math.ceil(C.rows / TILE_CELLS),
+    tileOf: (x, z) => [Math.floor(((z - C.z0) / C.dz + 0.5) / TILE_CELLS), Math.floor(((x - C.x0) / C.dx + 0.5) / TILE_CELLS)],
+    centre: (ti, tj) => [C.x0 + ((tj + 0.5) * TILE_CELLS - 0.5) * C.dx, C.z0 + ((ti + 0.5) * TILE_CELLS - 0.5) * C.dz],
+    tile(ti, tj, out, offset) {
+      let n = 0;
+      const put = (x, z, sp, H, R, wide, k, t) => {
+        if (n >= TILE_CAP || waterAt(x, z) > 100) return;
+        const l = lc(x, z); if (l === 11 || l === 23 || l === 24) return;   // open water, developed medium/high (pavement, roofs)
+        const r1 = hash(k, 300 + t), r2 = hash(k, 301 + t), o = (offset + n) * INST_FLOATS;
+        out[o] = x; out[o + 1] = groundAt(x, z) - 0.1; out[o + 2] = z; out[o + 3] = H;
+        out[o + 4] = R; out[o + 5] = r1 * 6.2831853; out[o + 6] = r2; out[o + 7] = formFor(sp, wide);
+        out[o + 8] = 0.85 + 0.25 * noise2(x / 40, z / 40, 9); out[o + 9] = Math.pow(hash(k, 302 + t), 1.5);
+        out[o + 10] = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (hash(k, 303 + t) - 0.5) * 14; out[o + 11] = wide ? 0.8 : 0.3;
+        n++;
+      };
+      for (let i = ti * TILE_CELLS; i < (ti + 1) * TILE_CELLS && i < C.rows; i++) for (let j = tj * TILE_CELLS; j < (tj + 1) * TILE_CELLS && j < C.cols; j++) {
+        if (i < 0 || j < 0) continue;
+        const k = i * C.cols + j, top = C.height[k], cover = C.cover[k];
+        if (top < 5 || cover < 0.3) continue;
+        const cx = C.x0 + j * C.dx, cz = C.z0 + i * C.dz;
+        // Under the canopy.
+        const m = Math.floor(cover * Math.abs(C.dx * C.dz) / 120 + hash(k, 200));
+        for (let t = 0; t < m; t++) {
+          const x = cx + (hash(k, 210 + 4 * t) - 0.5) * C.dx, z = cz + (hash(k, 211 + 4 * t) - 0.5) * C.dz, r = hash(k, 212 + 4 * t);
+          const tree = r < 0.35, H = tree ? 3 + 5 * hash(k, 213 + 4 * t) : 1.2 + 2.2 * hash(k, 213 + 4 * t);
+          put(x, z, tree ? small : shrub, H, tree ? 0.3 * H + 0.6 : 0.45 * H + 0.4, false, k, 4 * t);
+        }
+        // The edge mantle, toward each open neighbour.
+        for (const [di, dj, s] of [[1, 0, 0], [-1, 0, 1], [0, 1, 2], [0, -1, 3]]) {
+          if (!open(i + di, j + dj)) continue;
+          const e = 3 + Math.floor(hash(k, 240 + s) * 3);
+          for (let t = 0; t < e; t++) {
+            const a = (t + 0.5) / e - 0.5 + (hash(k, 250 + 8 * s + t) - 0.5) * 0.25, b = 0.35 + 0.3 * hash(k, 260 + 8 * s + t);
+            // along the shared side (a) and out toward the open cell (b, fraction of a cell from this cell's centre)
+            const x = cx + (dj ? b * dj : a) * C.dx, z = cz + (di ? b * di : a) * C.dz;
+            const tree = hash(k, 270 + 8 * s + t) < 0.45, H = tree ? 4 + 6 * hash(k, 280 + 8 * s + t) : 1.8 + 2.5 * hash(k, 280 + 8 * s + t);
+            put(x, z, tree ? small : shrub, H, tree ? 0.42 * H + 0.5 : 0.55 * H + 0.5, true, k, 40 + 8 * s + t);
+          }
+        }
+      }
+      for (let q = n; q < TILE_CAP; q++) out[(offset + q) * INST_FLOATS + 3] = 0;
       return n;
     },
   };
