@@ -18,8 +18,8 @@ const tapeCache = new Map();
 
 async function main() {
   const [t, h] = await Promise.all([
-    fetch("validation/validation.json").then((r) => { if (!r.ok) throw new Error("validation.json: HTTP " + r.status); return r.json(); }),
-    fetch("validation/history.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    fetch("/validation/validation.json").then((r) => { if (!r.ok) throw new Error("validation.json: HTTP " + r.status); return r.json(); }),
+    fetch("/validation/history.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
   ]);
   table = t;
   history = h;
@@ -253,7 +253,7 @@ function detailHtml(r) {
 }
 
 function loadWasm() {
-  wasmPromise ??= fetch("sim.wasm").then((r) => { if (!r.ok) throw new Error("sim.wasm: HTTP " + r.status); return r.arrayBuffer(); });
+  wasmPromise ??= fetch(new URL("sim.wasm", location.origin + "/")).then((r) => { if (!r.ok) throw new Error("sim.wasm: HTTP " + r.status); return r.arrayBuffer(); });
   return wasmPromise;
 }
 
@@ -266,7 +266,7 @@ async function fly(r, box) {
   try {
     let tape = tapeCache.get(r.fly.tape);
     if (!tape) {
-      tape = await fetch("validation/" + r.fly.tape).then((x) => { if (!x.ok) throw new Error(r.fly.tape + ": HTTP " + x.status); return x.json(); });
+      tape = await fetch("/validation/" + r.fly.tape).then((x) => { if (!x.ok) throw new Error(r.fly.tape + ": HTTP " + x.status); return x.json(); });
       tapeCache.set(r.fly.tape, tape);
     }
     const wasm = await loadWasm();
@@ -335,10 +335,10 @@ function drawNotes() {
       row that is not a flight (atmosphere, engine and propeller tables, derivatives, the sky, the world). The tests fly at
       First Flight Airport over level ground, which no page region holds, so a row opens here, not in the flight page.</p></div>
     <div><h3>Where the numbers come from</h3><p>check.sh runs the tests, collects every <code>VALIDATION</code> line with the file and
-      line that declared it, and writes <a href="validation/validation.json">validation.json</a> and
-      <a href="validation/history.json">history.json</a> (one entry per core build). No server computes anything: these are
-      static files committed with the core they describe. Formats: <a href="validation/validation.schema.json">validation</a>,
-      <a href="validation/metric.schema.json">metric</a>.</p></div>`;
+      line that declared it, and writes <a href="/validation/validation.json">validation.json</a> and
+      <a href="/validation/history.json">history.json</a> (one entry per core build). No server computes anything: these are
+      static files committed with the core they describe. Formats: <a href="/validation/validation.schema.json">validation</a>,
+      <a href="/validation/metric.schema.json">metric</a>.</p></div>`;
 }
 
 main().catch((e) => { $("#main").innerHTML = `<p class="empty">Could not load the table: ${esc(e.message)}</p>`; });

@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gradsim.com/validation/validation.schema.json",
+  "title": "gradsim.validation/1",
+  "description": "The validation table /validation serves (web/validation/validation.json), written by scripts/validation.mjs from the VALIDATION lines of one gate run (check.sh). docs/validation.md.",
+  "type": "object",
+  "required": ["schema", "generated", "suites", "dimensions", "counts", "scoreboard", "rows"],
+  "properties": {
+    "schema": { "const": "gradsim.validation/1" },
+    "generated": {
+      "type": "object",
+      "required": ["generator", "repo", "commit", "date", "core_build", "dirty"],
+      "properties": {
+        "generator": { "type": "string" },
+        "repo": { "type": "string", "description": "owner/name on GitHub." },
+        "commit": { "type": "string", "description": "HEAD when the gate ran; test links point at it." },
+        "date": { "type": "string", "description": "That commit's date." },
+        "core_build": { "type": "string", "pattern": "^[0-9a-f]{8}$", "description": "Build id of web/sim.wasm (FNV-1a of its bytes)." },
+        "dirty": { "type": "array", "items": { "type": "string" }, "description": "Files changed since the commit: their links go to main." }
+      }
+    },
+    "suites": { "type": "array", "items": { "type": "object", "required": ["id", "title", "kind"] } },
+    "dimensions": { "type": "array", "items": { "type": "object", "required": ["id", "title", "what"] } },
+    "counts": { "type": "object", "required": ["total", "PASS", "MISS", "CALIBRATION", "CALIBRATION_OFF", "recalled", "flyable", "suites"] },
+    "scoreboard": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["dimension", "title", "rows", "metrics"],
+        "properties": { "metrics": { "type": "array", "items": { "$ref": "metric.schema.json" } } }
+      }
+    },
+    "rows": { "type": "array", "items": { "$ref": "#/$defs/row" } }
+  },
+  "$defs": {
+    "quantity": {
+      "type": "object",
+      "required": ["text", "value", "unit"],
+      "properties": {
+        "text": { "type": "string", "description": "As the test printed it." },
+        "value": { "type": ["number", "null"], "description": "null when the text is not a number (a word, true/false)." },
+        "unit": { "type": "string" },
+        "bool": { "type": "boolean" }
+      }
+    },
+    "row": {
+      "type": "object",
+      "required": ["id", "suite", "subsystem", "dimension", "item", "reference", "measured", "tolerance", "outcome", "kind", "kind_basis", "recalled", "source", "test"],
+      "properties": {
+        "id": { "type": "string", "description": "<suite>/<slug of the item, decimals dropped>: stable across builds; the history keys on it." },
+        "suite": { "enum": ["c172", "sr71", "kernel", "sky", "world"] },
+        "subsystem": { "type": "string" },
+        "dimension": { "type": "string" },
+        "item": { "type": "string", "description": "What is tested." },
+        "reference": { "$ref": "#/$defs/quantity" },
+        "measured": { "$ref": "#/$defs/quantity" },
+        "tolerance": { "type": "object", "required": ["text", "relative"], "properties": { "text": { "type": "string" }, "relative": { "type": "boolean" } } },
+        "outcome": { "enum": ["PASS", "MISS", "CALIBRATION", "CALIBRATION_OFF"] },
+        "kind": { "enum": ["MEASURED", "DERIVED", "CHOSEN", "ILLUSTRATIVE"], "description": "Of the reference value (README, 'Value kinds')." },
+        "kind_basis": { "type": "string", "description": "Why the emitter gave that kind." },
+        "recalled": { "type": "boolean", "description": "The reference is from memory or unverified, not read in a document the project holds." },
+        "source": {
+          "type": "object",
+          "required": ["text", "locators", "documents"],
+          "properties": {
+            "text": { "type": "string" },
+            "locators": { "type": "array", "items": { "type": "string" }, "description": "Pages, figures, tables, equations named in the text." },
+            "documents": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "title"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "title": { "type": "string" },
+                  "url": { "type": "string" },
+                  "file": { "type": "string", "description": "docs/sources/<file>" },
+                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "note": { "type": "string" },
+                  "recalled": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "test": {
+          "type": ["object", "null"],
+          "required": ["file", "line", "fn", "url"],
+          "properties": { "file": { "type": "string" }, "line": { "type": "integer" }, "fn": { "type": ["string", "null"] }, "url": { "type": "string" } }
+        },
+        "fly": {
+          "type": "object",
+          "required": ["tape", "reading", "value"],
+          "description": "The flight that measured it (flights/<name>.json, gradsim.tape/1) and which of its readings gives the value.",
+          "properties": { "tape": { "type": "string" }, "reading": { "type": "integer" }, "value": { "type": "number" } }
+        }
+      }
+    }
+  }
+}

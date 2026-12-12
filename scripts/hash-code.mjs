@@ -15,8 +15,11 @@ export async function hashCode(dir) {
   const archive = await checkArchive(dir, files.filter(isArchive));
   if (files.some((p) => p.startsWith("code/"))) throw new Error("web/code/ is reserved for the hashed output");
   const hashed = (p, bytes) => "code/" + p.replace(/\.(js|wasm)$/, (_, ext) => "." + createHash("sha256").update(bytes).digest("hex").slice(0, 12) + "." + ext);
-  const text = new Map(); // path -> source text (js + index.html), rewritten in place
-  for (const p of [...files.filter(isJs), "index.html"]) text.set(p, await readFile(join(dir, p), "utf8"));
+  // Other pages (validation.html): plain documents whose one module script imports by absolute path through the
+  // same import map; no telemetry, no preload.
+  const pages = files.filter((p) => p.endsWith(".html") && p !== "index.html");
+  const text = new Map(); // path -> source text (js + the pages), rewritten in place
+  for (const p of [...files.filter(isJs), "index.html", ...pages]) text.set(p, await readFile(join(dir, p), "utf8"));
   const out = new Map(); // original path -> hashed path
 
   for (const p of files.filter(isWasm)) {
@@ -58,6 +61,18 @@ export async function hashCode(dir) {
   html = html.replace(head, (m) => map + preload + m);
   if (!html.includes('<script type="importmap">')) throw new Error("index.html: import map not inserted");
   text.set("index.html", html);
+  for (const p of pages) {
+    let s = text.get(p);
+    if (/<script\b[^>]*\bsrc=/.test(s)) throw new Error(`${p}: a classic <script src> the build does not rewrite`);
+    for (const m of s.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)) {
+      for (const [, , a] of m[1].matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+)(["'])([^"']+)\1/gm)) {
+        if (!imports[a]) throw new Error(`${p} imports ${a}: a page imports by absolute path to a JS file in web/`);
+      }
+    }
+    if (!s.includes("</head>")) throw new Error(`${p}: no </head> to put the import map before`);
+    s = s.replace("</head>", map + "</head>");
+    text.set(p, s);
+  }
 
   for (const [p, h] of out) {
     await mkdir(join(dir, dirname(h)), { recursive: true });
@@ -69,10 +84,11 @@ export async function hashCode(dir) {
     await rm(join(dir, p));
   }
   await writeFile(join(dir, "index.html"), html);
+  for (const p of pages) await writeFile(join(dir, p), text.get(p));
   const left = (await readdir(dir, { recursive: true })).map((p) => p.split("\\").join("/")).filter((p) => (isJs(p) || isWasm(p)) && !p.startsWith("code/"));
   if (archive.cores) console.log(`core archive: ${archive.cores} builds, ${archive.bytes} bytes, current ${archive.current}`);
   if (left.length) throw new Error("unhashed code left in the assets: " + left.join(", "));
-  console.log(`hashed ${out.size} files (${files.filter(isWasm).length} wasm), import map ${Object.keys(imports).length} keys, preload ${mode} (${preload.split("\n").length - 1} links)`);
+  console.log(`hashed ${out.size} files (${files.filter(isWasm).length} wasm), import map ${Object.keys(imports).length} keys${pages.length ? ` (also in ${pages.join(", ")})` : ""}, preload ${mode} (${preload.split("\n").length - 1} links)`);
 }
 
 /**

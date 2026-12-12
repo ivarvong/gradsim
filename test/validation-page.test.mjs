@@ -3,12 +3,15 @@
 // natively, and reads each row's value as the test read it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   filterRows, countsOf, subsystemsOf, parseTolerance, toleranceUsed, historyOf, changedSince, sparkPath, readState, writeState, fmt,
 } from "../web/validation/data.js";
 import { flyTape, evaluate, neededReadings, tapeTicks } from "../web/validation/fly.js";
 import { loadCore } from "../web/sim-host.js";
+import { hashCode } from "../scripts/hash-code.mjs";
 
 const row = (o) => ({
   id: "c172/x", suite: "c172", subsystem: "Stalls and spins", dimension: "flight-dynamics", item: "Stall flaps up: KCAS", outcome: "PASS",
@@ -104,4 +107,21 @@ test("a tape refuses what it cannot fly: another vehicle, a tile, another contro
   await assert.rejects(flyTape({ ...tape, schema: "x" }, wasm), /not a gradsim tape/);
   await assert.rejects(flyTape({ ...tape, vehicle: "sr71" }, wasm), /only C172/);
   await assert.rejects(flyTape(tape, wasm), /controls are not the tape's/);
+});
+
+test("the build hashes the page's code too: validation.html gets the import map, its modules and the core move under /code/", async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "gradsim-validation-")), "web");
+  cpSync(new URL("../web/", import.meta.url).pathname, dir, { recursive: true, filter: (p) => !/\/web\/world\/.+\/|\/web\/world\/[^/]+\.(?!js$)[^/]+$/.test(p) });
+  try {
+    await hashCode(dir);
+    const html = readFileSync(join(dir, "validation.html"), "utf8");
+    const map = JSON.parse(/<script type="importmap">\n(.*)\n<\/script>/.exec(html)[1]).imports;
+    assert.match(map["/validation/page.js"], /^\/code\/validation\/page\.[0-9a-f]{12}\.js$/);
+    assert.ok(html.indexOf('type="importmap"') < html.indexOf('<script type="module">'), "the map comes before the module");
+    const page = readFileSync(join(dir, map["/validation/page.js"].slice(1)), "utf8");
+    assert.match(page, /new URL\("code\/sim\.[0-9a-f]{12}\.wasm", location\.origin \+ "\/"\)/, "the page flies the hashed core");
+    assert.ok(existsSync(join(dir, "validation/validation.json")), "the table stays where the page fetches it");
+  } finally {
+    rmSync(join(dir, ".."), { recursive: true, force: true });
+  }
 });
