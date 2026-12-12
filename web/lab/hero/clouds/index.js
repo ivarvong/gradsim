@@ -106,6 +106,8 @@ fn specAt(q: vec2f, hr: f32, I: vec4f) -> vec3f {
 }
 /** The baked sky visibility (up, down) at the last point cloudDensity was asked about; 1, 1 where no modelled cloud is. */
 var<private> gVis: vec2f;
+/** The far-field share (0: a modelled cloud, 1: the smooth-field body) at that point: debug view 8. */
+var<private> gBody: f32;
 /** An octave's weight: the cloud is thick enough to carry it, and the samples are close enough to resolve it. */
 fn under(s: f32, lim: f32) -> f32 { return 1.0 - smoothstep(0.8, 1.1, s / lim); }
 fn octave(s: f32, thick: f32, spacing: f32) -> f32 { return smoothstep(0.35, 0.75, thick / s) * (1.0 - smoothstep(0.22, 0.45, spacing / s)); }
@@ -114,7 +116,7 @@ fn octave(s: f32, thick: f32, spacing: f32) -> f32 { return smoothstep(0.35, 0.7
  *  Outside cloud the value is negative: minus the distance (m) to the nearest cloud surface, which the view march
  *  strides over clear air by (callers that integrate take max(d, 0)). */
 fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
-  gVis = vec2f(1.0);
+  gVis = vec2f(1.0); gBody = 1.0;
   let hr = h - CU.layer.x;
   let top = w.g * CU.layer.y;
   let inCu = top > 1.0 && hr > -70.0 && hr < cuReach(top);
@@ -135,6 +137,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     // whose columns this point is deepest in, joined.
     let I = instAt(q);
     body = I.body;
+    gBody = body;
     if (body < 1.0) {
       let sa = specAt(q, hr, I.a); let sb = specAt(q, hr, I.b);
       // A texel knows its own two clouds only: the clear distance it reports must not reach past the next texel's.
@@ -366,7 +369,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
   let Eup = textureSampleLevel(irrT, linW, vec2f(0.5, 0.03), 0.0).rgb;
   let Edn = textureSampleLevel(irrT, linW, vec2f(0.5, 0.97), 0.0).rgb;
   let pSun = phaseCloud(cosVS);
-  let p1 = hgP(cosVS, 0.55); let p2 = hgP(cosVS, 0.25); let p3 = 1.0 / (4.0 * PI);
+  let p1 = hgP(cosVS, 0.5);
   let msK = CU.light.x;
 
   // ---- cirrus: one thin sheet on its own sphere, in front of the shell or behind it ----
@@ -504,8 +507,9 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         d = max(cloudDensity(q, h, w, sp, fine), 0.01);
       }
       prevEmpty = false; nLit += 1.0;
+      if (CU.misc.y > 7.5 && front < 0.0) { dbgC = vec3f(gBody, 1.0 - gBody, 0.2); }
       let vis = gVis;
-      if (CU.misc.y > 1.5 && front < 0.0) { dbgC = textureSampleLevel(baseT, linR, vec3f(q.x, h, q.y) / CU.shape.x, 0.0).rgb * 0.05; }
+      if (CU.misc.y > 1.5 && CU.misc.y < 2.5 && front < 0.0) { dbgC = textureSampleLevel(baseT, linR, vec3f(q.x, h, q.y) / CU.shape.x, 0.0).rgb * 0.05; }
       if (CU.misc.y > 0.5 && CU.misc.y < 1.5) { dbgC += vec3f(0.002); }
       // Extinction: physical near the eye; where a step is longer than a few free paths the cloud is opaque within
       // it either way, so the optical depth per step is capped (keeps far clouds from being lit at a dead depth).
@@ -522,7 +526,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         // isotropic source with the same attenuation (which is what makes a face turned from the sun darker than one
         // turned to it: Lommel-Seeliger); then two slower, broader octaves and a deep one for the glow inside
         // (Wrenninge's octaves; the weights sum to the fluence a conservative medium holds near its lit surface).
-        S += Esun * (pSun * exp(-tau) + msK * msOrders(tau, p1, p2, p3) * (0.4 + 0.6 * vis.x));
+        S += Esun * (pSun * exp(-tau) + msK * msFit(tau, p1, 0.4 + 0.6 * vis.x));
         if (CU.misc.y > 2.5 && CU.misc.y < 3.5) { dbgC += T * (1.0 - Tstep) * vec3f(tau / 40.0); }
       }
       if (CU.misc.y > 4.5) { S = vec3f(0.0); }
@@ -532,7 +536,9 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       let tauUp = sig0 * d * max(topH - hr, 0.0) * 0.5;
       let tauDn = sig0 * d * max(hr, 0.0) * 0.5;
       // (In a modelled cloud the baked visibility says how much of each reaches the point through the cloud itself.)
-      S += (Eup * (0.75 * exp(-0.09 * tauUp) + 0.25 * exp(-0.6 * tauUp)) * mix(0.25, 1.0, vis.x) + Edn * exp(-0.12 * tauDn) * mix(0.3, 1.0, vis.y)) * (CU.light.y / (4.0 * PI));
+      // (Mean radiance = irradiance / pi; the fitted weights are the lab's terms 5 and 6. Where no modelled cloud is,
+      // vis is 1 and the column above and below the point stands in for it.)
+      S += (Eup * MS_FIT[4] * (0.75 * exp(-0.09 * tauUp) + 0.25 * exp(-0.6 * tauUp)) * vis.x + Edn * MS_FIT[5] * exp(-0.12 * tauDn) * vis.y) * (CU.light.y / PI);
       // Energy-conserving integration of the step; the air between the eye and the step dims it and adds its own light
       // in proportion to the opacity gained here (integration by parts of the air's in-scatter behind the cloud).
       if (CU.misc.y > 3.5 && CU.misc.y < 4.5) { S = S - S; }
@@ -550,7 +556,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       tPrev = t;
       t += dt;
     }
-    if (CU.misc.y > 6.5) { dbgC = vec3f(nSkip, nNear, nLit) / f32(N); } else if (CU.misc.y > 5.5) { let u = f32(used) / f32(N); dbgC = vec3f(select(0.0, 1.0, used >= N && T >= 0.004 && t < tEnd), u, 0.0); }
+    if (CU.misc.y > 7.5) { } else if (CU.misc.y > 6.5) { dbgC = vec3f(nSkip, nNear, nLit) / f32(N); } else if (CU.misc.y > 5.5) { let u = f32(used) / f32(N); dbgC = vec3f(select(0.0, 1.0, used >= N && T >= 0.004 && t < tEnd), u, 0.0); }
     usedN = used;
     if (T < 0.004) { T = 0.0; }
   }
@@ -619,6 +625,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
   // horizon showing through; dividing by the exposure instead underflows f16 at that ceiling.)
   if (CU.misc.y > 5.5) {
     let s = textureLoad(curT, bi, 0);
+    if (CU.misc.y > 7.5) { o.color = vec4f(s.rgb * 0.8, -1.0); o.aux = vec4f(0.0); return o; }   // 8: far-field body (red) or modelled (green) at the first hit
     // 7: how the steps the ray took split between skipping, searching and lighting (r, g, b), bright by the share used
     var rgb = select(s.rgb / max(s.r + s.g + s.b, 1e-5) * (0.15 + 0.85 * sqrt(sat(s.a))), vec3f(0.04), s.a <= 0.0);   // grey: the ray never meets the shell
     if (CU.misc.y < 6.5) {                                       // 6: share of the budget used, magenta where it ran out
@@ -760,7 +767,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     ultra: { div: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 5, billow: 0.28, soft: 40, ms: 1.0, ambient: 1.3, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 5, billow: 0.28, soft: 40, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   function setWeather(w) {

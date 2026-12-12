@@ -38,12 +38,16 @@ fn puff(D: f32, dc: f32, s: f32, reach: f32, wgt: f32) -> f32 {
  *  cells. Continuous, unlike puff(): a part-grown puff is a sphere cap on a smooth face, which lights as a dot
  *  (polka dots on the lab's tower, F02). */
 fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt * amp * s * (dc - 0.65); }
-/** The orders of scattering after the first, per unit of sun illuminance, at optical depth tau toward the sun:
- *  octaves, each slower through the cloud and broader in angle (Wrenninge et al. 2013). p1, p2: HG at g 0.55 and
- *  0.25 for this view; p3: isotropic. The weights are fitted to the lab's path tracer (lab.js), not to taste. */
-const MS_FIT = array<f32, 8>(0.0, 0.0, 0.0, 0.126, 0.593, 0.923, 0.554, 0.0);   // lab.js term() 1..8, fitted by labfit2.py
-fn msOrders(tau: f32, p1: f32, p2: f32, p3: f32) -> f32 {
-  return 0.7 * p3 * exp(-tau) + 0.8 * p2 * exp(-0.45 * tau) + 0.45 * p3 * exp(-0.14 * tau) + 0.15 * p3 * exp(-0.04 * tau);
+/** The orders of scattering after the first, per unit of sun illuminance, at optical depth tau toward the sun, for
+ *  a view at cosine c to the sun; o: the baked openness (0.4 + 0.6 sky visibility). Terms 1-4 and 7-8 of the lab's
+ *  source (lab.js term(): octaves after Wrenninge et al. 2013, each slower through the cloud and broader in angle),
+ *  weighted by MS_FIT: a least-squares fit to the lab's path tracer over four suns (labfit2.py), not to taste.
+ *  Terms 5 and 6 are the sky's and the ground's mean radiance through the baked visibility. hg: HG at g 0.5 for c. */
+const MS_FIT = array<f32, 8>(0.0, 0.0, 0.0, 0.126, 0.593, 0.923, 0.554, 0.0);
+fn msFit(tau: f32, hg: f32, o: f32) -> f32 {
+  let iso = 1.0 / (4.0 * 3.14159265);
+  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + MS_FIT[3] * iso * exp(-0.03 * tau))
+       + MS_FIT[6] * iso * exp(-tau) + MS_FIT[7] * hg * exp(-0.3 * tau);
 }
 `;
 
