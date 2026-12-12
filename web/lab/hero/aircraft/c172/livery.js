@@ -91,12 +91,14 @@ fn livery(p: vec3f, n: vec3f, zone: f32, aa: f32) -> vec4f {
       }
     }
     // Anti-glare panel on the cowl's deck ahead of the windscreen.
-    // A strip tapering forward from the windscreen to a rounded point short of the oil door (r03: the whole deck
-    // in matt black read as a hole in the cowl).
-    if (n.y > 0.80 && p.x > 1.02 && p.x < 1.62) {
-      let u = sat((p.x - 1.02) / 0.60);
-      let hw = 0.20 * sqrt(max(1.0 - u * u * u, 0.0));   // full width at the screen, rounding to a point forward
-      let d = max(abs(p.z) - hw, 1.02 - p.x);
+    // A straight-sided strip from the windscreen's base forward, narrowing a little, its forward end rounded (r04: an
+    // oval floating mid-deck; r03: the whole deck, which read as a hole).
+    if (n.y > 0.75 && p.x > 0.70 && p.x < 1.62) {
+      let hw = 0.21 - 0.04 * sat((p.x - 0.85) / 0.65);
+      let rc = 0.05;
+      let corner = vec2f(p.x - (1.58 - rc), abs(p.z) - (hw - rc));
+      let dEnd = select(p.x - 1.58, length(corner) - rc, corner.x > 0.0 && corner.y > 0.0);
+      let d = max(max(abs(p.z) - hw, 0.70 - p.x), dEnd);
       c = mix(c, vec4f(${v3(COLOURS.black)}, 2.0), smoothstep(aa, -aa, d));
     }
   } else if (zone < 1.5) {

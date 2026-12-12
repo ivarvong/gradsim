@@ -36,7 +36,10 @@ import { radioWindows, radioFurniture, drawArt } from "./art.js";
 export const MATERIALS = [
   { name: "panelPaint", baseColor: [0.060, 0.061, 0.065], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
   { name: "panelPlate", baseColor: [0.050, 0.051, 0.055], metallic: 0, roughness: 0.55, coat: 0, kind: "plain", grain: "wrinkle" },
-  { name: "bezelBlack", baseColor: [0.018, 0.018, 0.020], metallic: 0, roughness: 0.42, coat: 0, kind: "plain", f0cut: 0.2 },
+  { name: "bezelBlack", baseColor: [0.018, 0.018, 0.020], metallic: 0, roughness: 0.58, coat: 0, kind: "plain", f0cut: 0.2 },   // satin moulded plastic (r05: 0.42 glinted gold in every bezel)
+  // The barrel's wall between the glass and the face: flat black paint (r04: at 0.42 it caught the low sun at grazing
+  // incidence as a gold ring in every instrument).
+  { name: "barrelMatte", baseColor: [0.012, 0.012, 0.013], metallic: 0, roughness: 0.9, coat: 0, kind: "plain", f0cut: 0.15 },
   { name: "radioBlack", baseColor: [0.020, 0.020, 0.023], metallic: 0, roughness: 0.5, coat: 0, kind: "plain", grain: "pebble" },
   { name: "knobBlack", baseColor: [0.016, 0.016, 0.018], metallic: 0, roughness: 0.36, coat: 0, kind: "plain" },
   { name: "knobGrey", baseColor: [0.16, 0.16, 0.165], metallic: 0, roughness: 0.45, coat: 0, kind: "plain" },
@@ -157,7 +160,7 @@ export function generate(model) {
   const unit = (name, z0 = 0, o = {}) => {
     const I = instrument(name), r = I.r * IN, c = lp(I.bl, I.wl, z0), rf = 0.90 * r, depth = o.depth ?? (I.r > 1.2 ? DEPTH : 9 * MM);
     inF(fixed, () => {
-      lathe(fixed, c, [[1.0 * r, -3 * MM], [1.0 * r, 0.7 * MM], [0.985 * r, 1.2 * MM], [0.955 * r, 1.3 * MM], [0.92 * r, 0.6 * MM], [rf, GLASS_Z], [rf, GLASS_Z - 0.6 * MM], [rf, -depth - 0.5 * MM]], M("bezelBlack"), 72);
+      lathe(fixed, c, [[1.0 * r, -3 * MM], [1.0 * r, 0.7 * MM], [0.985 * r, 1.2 * MM], [0.955 * r, 1.3 * MM], [0.92 * r, 0.6 * MM], [rf, GLASS_Z], [rf, GLASS_Z - 0.6 * MM], [rf, GLASS_Z - 0.8 * MM], [rf, -depth - 0.5 * MM]], (q) => (q.b < GLASS_Z - 0.7 * MM ? M("barrelMatte") : M("bezelBlack")), 72);
       const bc = (I.r > 1.2 ? 1.75 : 1.3125) * IN * 0.7071;
       if (o.screws !== false) for (const [sx, sy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) screw(fixed, [c[0] + sx * bc, c[1] + sy * bc, z0], 0.105 * IN, "anodisedBlack", 0.4 + sx + 2 * sy);
     });
