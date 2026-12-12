@@ -217,12 +217,24 @@ fn paintAt(t: texture_2d<f32>, k: i32, xz: vec2f, gx: vec2f, gy: vec2f) -> f32 {
   if (near > 0.0) {
     let g = vnoise(xz * 2.7) * 0.6 + vnoise(xz * 11.0) * 0.4;
     albedo *= 1.0 + (g - 0.5) * 0.35 * near * (1.0 - water);
+    // Within ~120 m (the flare, the rollout): blade- and aggregate-scale grain with a matching bump, where the
+    // photo's 0.3-0.7 m texels have turned to blur. Stronger on vegetation-coloured ground than on pavement.
+    let close = sat(1.0 - dist / 120.0) * (1.0 - water) * (1.0 - fol);
+    if (close > 0.0) {
+      let q = xz * 23.0; let e = 0.5;
+      let f0 = vnoise(q) * 0.55 + vnoise(q * 3.7 + 9.0) * 0.45;
+      let fx = vnoise(q + vec2f(e, 0.0)) * 0.55 + vnoise((q + vec2f(e, 0.0)) * 3.7 + 9.0) * 0.45;
+      let fz = vnoise(q + vec2f(0.0, e)) * 0.55 + vnoise((q + vec2f(0.0, e)) * 3.7 + 9.0) * 0.45;
+      let green = sat((albedo.g - max(albedo.r, albedo.b)) * 14.0 + 0.35);
+      albedo *= 1.0 + (f0 - 0.5) * mix(0.25, 0.7, green) * close;
+      bump += vec2f(fx - f0, fz - f0) / e * mix(0.15, 0.6, green) * close;
+    }
   }
   // Runway paint, sharper than the photo's.
   let pk = max(paintAt(paint0, 0, xz, gx, gy), paintAt(paint1, 1, xz, gx, gy));
   if (pk > 0.0) {
     let wear = 0.75 + 0.25 * vnoise(xz * 0.7);
-    albedo = mix(albedo, vec3f(0.62, 0.62, 0.60) * wear, pk * 0.85);
+    albedo = mix(albedo, vec3f(0.74, 0.74, 0.71) * wear, pk * 0.93);
     rough = mix(rough, 0.75, pk);
   }
   if (water > 0.0) {
