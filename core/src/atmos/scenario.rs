@@ -14,6 +14,7 @@
 //! wx sky 0.3                               cloud fraction 0..1 (shades the sun)
 //! wx microburst 2500 -400 20 1000 60 30    centre north and east of the start (m), peak outflow (m/s), radius of the
 //!                                          peak outflow (m); optional height of the peak outflow (m, 60) and start (s, 0)
+//! wx terrain                               the flow over the terrain around the start (linear mountain waves)
 //! wx time 1765558800                       UTC at tick zero, seconds since 1970 (the sun's heating)
 //! ```
 //! Levels must rise. The station line is required when any `wx` line is given; at most one each of station, gust,
@@ -45,6 +46,8 @@ pub struct Weather {
     pub land: Option<Land>,
     pub sky: Option<f64>,
     pub microbursts: Vec<Microburst>,
+    /// The flow over the terrain (`wx terrain`).
+    pub terrain: bool,
     pub utc: Option<f64>,
 }
 
@@ -102,6 +105,7 @@ impl Weather {
             land: None,
             sky: None,
             microbursts: Vec::new(),
+            terrain: false,
             utc: None,
         };
         let mut any = false;
@@ -216,6 +220,12 @@ impl Weather {
                     }
                     out.microbursts.push(Microburst { centre: [north, east], peak, radius, height, start, ramp: 60.0 });
                 }
+                Some("terrain") => {
+                    if out.terrain {
+                        return Err(ScenarioError { line, expected: "one wx terrain line" });
+                    }
+                    out.terrain = true;
+                }
                 Some("time") => {
                     once(&out.utc, line, "one wx time line")?;
                     out.utc = Some(num(w.next(), line, "UTC seconds since 1970")?);
@@ -223,7 +233,7 @@ impl Weather {
                 _ => {
                     return Err(ScenarioError {
                         line,
-                        expected: "wx station, level, gust, turbulence, thermals, land, sky, microburst or time",
+                        expected: "wx station, level, gust, turbulence, thermals, land, sky, microburst, terrain or time",
                     })
                 }
             }

@@ -32,6 +32,7 @@ pub mod microburst;
 pub mod moist;
 pub mod scenario;
 pub mod surface;
+pub mod terrain_flow;
 pub mod thermals;
 pub mod turbulence;
 
@@ -49,6 +50,8 @@ pub struct Weather {
     pub turbulence: Option<turbulence::Field>,
     pub thermals: Option<thermals::Thermals>,
     pub microbursts: Vec<microburst::Microburst>,
+    /// The flow over the terrain around the start, if asked for (`wx terrain`).
+    pub terrain: Option<terrain_flow::TerrainFlow>,
     /// Latitude and longitude of the origin of the local north-east coordinates (radians), and metres per radian
     /// north and east there.
     origin: [f64; 4],
@@ -58,7 +61,15 @@ pub struct Weather {
 
 impl Weather {
     pub fn new(column: Column) -> Weather {
-        Weather { column, turbulence: None, thermals: None, microbursts: Vec::new(), origin: [0.0, 0.0, 0.0, 0.0], utc: None }
+        Weather {
+            column,
+            turbulence: None,
+            thermals: None,
+            microbursts: Vec::new(),
+            terrain: None,
+            origin: [0.0, 0.0, 0.0, 0.0],
+            utc: None,
+        }
     }
 
     /// The same weather with its local coordinates centred at `at` (the flight's anchor).
@@ -79,6 +90,43 @@ impl Weather {
         (self.origin[0], self.origin[1])
     }
 
+    /// The same weather with the flow over `terrain` around the origin: linear mountain-wave theory for the mean wind
+    /// and the stability of the lowest 3 km above the station (`terrain_flow`).
+    pub fn with_terrain(mut self, terrain: &crate::terrain::Terrain) -> Weather {
+        let (wind, nbv) = self.layer_wind_and_stability(3000.0);
+        let (lat0, lon0, m, n) = (self.origin[0], self.origin[1], self.origin[2], self.origin[3]);
+        let height = |north: f64, east: f64| {
+            let deg = 180.0 / core::f64::consts::PI;
+            let (lat, lon) = ((lat0 + north / m) * deg, (lon0 + east / n) * deg);
+            let g = terrain.ground(lat, lon);
+            g.height - g.geoid
+        };
+        self.terrain = Some(terrain_flow::TerrainFlow::solve(height, wind, nbv));
+        self
+    }
+
+    /// The mean wind (north, east, m/s) and the buoyancy frequency (1/s, 0 when not stable) of the layer `depth` m deep
+    /// above the station: N^2 = g / theta_v d theta_v / dz from the virtual potential temperature at its top and bottom.
+    pub fn layer_wind_and_stability(&self, depth: f64) -> ([f64; 2], f64) {
+        let c = &self.column;
+        let z0 = c.elevation;
+        let mut wind = [0.0, 0.0];
+        let steps = 12;
+        for i in 0..steps {
+            let agl = (i as f64 + 0.5) * depth / steps as f64;
+            let w = c.wind(z0 + agl, agl);
+            wind[0] += w[0] / steps as f64;
+            wind[1] += w[1] / steps as f64;
+        }
+        let theta = |z: f64| {
+            let s = c.sample(z);
+            s.virtual_temperature * num::pow(100_000.0 / s.pressure, 0.2857)
+        };
+        let (a, b) = (theta(z0 + 50.0), theta(z0 + depth));
+        let n2 = 9.806_65 / (0.5 * (a + b)) * (b - a) / (depth - 50.0);
+        (wind, if n2 > 0.0 { num::sqrt(n2) } else { 0.0 })
+    }
+
     /// Local north and east (m) of a latitude and longitude (radians, in the scalar).
     pub fn local<T: Scalar>(&self, lat: T, lon: T) -> [T; 2] {
         [(lat - self.origin[0]) * self.origin[2], (lon - self.origin[1]) * self.origin[3]]
@@ -97,6 +145,12 @@ impl Weather {
         }
         if let Some(th) = &self.thermals {
             out[2] -= th.at(t, north, east, agl);
+        }
+        if let Some(tf) = &self.terrain {
+            let w = tf.at(north, east, msl);
+            out[0] += w[0];
+            out[1] += w[1];
+            out[2] -= w[2];
         }
         for m in &self.microbursts {
             let w = m.at(t, north, east, agl);
