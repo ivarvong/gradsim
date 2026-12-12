@@ -1,0 +1,697 @@
+// Airport pavement and paint as their own surface: a mesh over the paved outline (FAA airport-mapping polygons), a
+// few centimetres above the terrain, shaded by a procedural material evaluated in world space (nothing tiles: the
+// aggregate is the only periodic thing, every 8 m, under tone, cracks and stains that are not).
+//
+// DATA (drives the look, whatever the airport): the paved outline and its polygons' kinds and names (runway, taxiway,
+// apron, stopway), NASR surface (ASPH/CONC) and condition (GOOD/FAIR/...: crack and sealant density, binder age),
+// runway frames, thresholds, marking category (rubber where aircraft touch down), FAA marking layout (aids.js,
+// AC 150/5340-1M) as a signed distance field per runway, taxiway centrelines (wheel tracks) and holding positions.
+// MODELLED from specifications: saw-cut grooves 1/4 in at 1-1/2 in centres, not within 10 ft of the edge (FAA P-621);
+// 25 ft paving lanes; 20 ft concrete slabs with sealed joints.
+// ILLUSTRATIVE (procedural, placed by rule): individual stones, cracks, sealant, patches, stains, rubber streaks, the
+// ravelled edge, puddles. RULE where the data is silent: aprons are concrete unless named for general-aviation
+// parking or tie-downs (asphalt); taxiways and shoulders take the asphalt of the longest runway.
+//
+// Wet (shared.env.wet, puddles): darker, a smooth film (roughness down, F0 of water), water standing in the grooves
+// and in the low spots of a slow height field. Paint: glass beads are written to the g-buffer's `param` on
+// MAT.default (lamps.js adds the retroreflected lobe for every lamp); for the frame's one light the lobe is folded
+// into the albedo towards the antisolar direction (FAKED: capped at albedo 1).
+import { shader, tex, mipCount } from "../gpu.js";
+import { FRAME_WGSL } from "../shaders/common.js";
+import { GBUF_WGSL } from "../terrain.js";
+import { unionDistance, signedDistance, encodeField, runwayPaint } from "../../../airport.js";
+import { rnd } from "./airport-data.js";
+
+const FT = 0.3048;
+export const MAX_RUNWAYS = 4;
+/** Paint colours by id (linear albedo, weathered): white, yellow (FED-STD-595 33538), black, red, green, blue. */
+export const PAINT = { white: 0, yellow: 1, black: 2, red: 3, green: 4, blue: 5 };
+
+const PAVE_WGSL = FRAME_WGSL + GBUF_WGSL + /* wgsl */`
+struct Rwy {
+  a: vec4f,   // origin x, z; axis x, z
+  b: vec4f,   // length m, half width m, W metres per runway metre, paint layer
+  c: vec4f,   // displaced threshold of the first end m, of the second, distress 0..1, concrete 0/1
+  d: vec4f,   // paint: 1 / (ds w), 1 / (dc h), u offset, v offset
+  e: vec4f,   // rubber at the first end 0..1, at the second, grooved 0/1, paint wear 0..1
+}
+struct Pav {
+  field: vec4f,   // x0, z0, 1 / texel, band m
+  size: vec4f,    // w, h, runway count, time s
+  env: vec4f,     // wet, puddles, retro on, debug
+  cam: vec4f,     // camera position modulo 8 m (x, z), lift m, lift per metre of distance
+  paint: vec4f,   // paint texel along m, across m, sdf band m, base age 0..1
+  rwy: array<Rwy, ${MAX_RUNWAYS}>,
+}
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(1) @binding(0) var<uniform> P: Pav;
+@group(1) @binding(1) var mapA: texture_2d<f32>;   // r outline sdf, g apron sdf, b wheel tracks, a oil
+@group(1) @binding(2) var mapB: texture_2d<f32>;   // r tone, g slab angle / 90 deg, b surface (0 asphalt, 0.5 apron asphalt, 1 concrete), a distress
+@group(1) @binding(3) var paintT: texture_2d_array<f32>;   // r sdf, g coverage
+@group(1) @binding(4) var linS: sampler;
+@group(1) @binding(5) var anisoS: sampler;
+
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) cur: vec4f,
+  @location(1) prev: vec4f,
+  @location(2) world: vec3f,
+  @location(3) slope: vec2f,
+  @location(4) line: vec4f,                        // ribbons: across m, along m, half width m, kind
+  @location(5) @interpolate(flat) style: vec4f,    // ribbons: dash on m, dash period m, colour id, outline m
+}
+fn emit(p: vec3f, slope: vec2f, extra: f32) -> VOut {
+  var o: VOut;
+  var world = p;
+  let dc = length(world.xz - F.camPos.xz);
+  world.y += P.cam.z + P.cam.w * dc + extra;
+  let rel = curve(world - F.camPos.xyz);
+  o.pos = F.viewProj * vec4f(rel, 1.0);
+  o.cur = F.viewProjNJ * vec4f(rel, 1.0);
+  o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
+  o.world = world; o.slope = slope;
+  return o;
+}
+@vertex fn vs(@location(0) p: vec3f, @location(1) slope: vec2f) -> VOut {
+  var o = emit(p, slope, 0.0);
+  o.line = vec4f(0.0); o.style = vec4f(0.0);
+  return o;
+}
+@vertex fn vsLine(@location(0) p: vec3f, @location(1) slope: vec2f, @location(2) line: vec4f, @location(3) style: vec4f) -> VOut {
+  var o = emit(p, slope, 0.004);
+  o.line = line; o.style = style;
+  return o;
+}
+
+// ---- noise that repeats every 'per' lattice cells (the aggregate rides the camera: see P.cam) ----
+fn wrapP(q: vec2f, per: f32) -> vec2f { return q - floor(q / per) * per; }
+fn vnP(p: vec2f, per: f32) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(wrapP(i, per)), hash21(wrapP(i + vec2f(1.0, 0.0), per)), u.x), mix(hash21(wrapP(i + vec2f(0.0, 1.0), per)), hash21(wrapP(i + vec2f(1.0, 1.0), per)), u.x), u.y);
+}
+struct Cell { f1: f32, f2: f32, id: f32, dv: vec2f }
+fn cellP(p: vec2f, per: f32) -> Cell {
+  let i = floor(p); let f = p - i;
+  var c: Cell; c.f1 = 8.0; c.f2 = 8.0; c.id = 0.0; c.dv = vec2f(0.0);
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let g = vec2f(f32(x), f32(y));
+    let w = wrapP(i + g, per);
+    let r = g + hash22(w + 0.5) - f; let d = dot(r, r);
+    if (d < c.f1) { c.f2 = c.f1; c.f1 = d; c.dv = r; c.id = hash21(w + 17.3); } else if (d < c.f2) { c.f2 = d; }
+  } }
+  c.f1 = sqrt(c.f1); c.f2 = sqrt(c.f2);
+  return c;
+}
+/** Coverage of a pixel of footprint fp by a line of width w whose centre is e away (all metres). */
+fn lineCov(e: f32, w: f32, fp: f32) -> f32 { return sat((w * 0.5 + fp * 0.5 - e) / max(fp, 1e-5)) * min(1.0, w / max(fp, 1e-5) + 0.0) ; }
+/** Box-filtered pulse train: fraction of [x - f/2, x + f/2] inside pulses of 'width' every 'period'. */
+fn pulseInt(t: f32, period: f32, width: f32) -> f32 { let k = floor(t / period); return k * width + clamp(t - k * period, 0.0, width); }
+fn pulseCover(x: f32, f: f32, period: f32, width: f32) -> f32 {
+  let ff = max(f, 1e-5);
+  return (pulseInt(x + ff * 0.5, period, width) - pulseInt(x - ff * 0.5, period, width)) / ff;
+}
+
+struct Surf {
+  albedo: vec3f, rough: f32,
+  slope: vec2f,        // detail slope added to the mesh's (dh/dx, dh/dz)
+  h: f32,              // micro height 0..1 (stone tops 1)
+  ao: f32,
+  film: f32,           // water film 0..1
+  bead: f32,           // retroreflective beads 0..1
+  wearP: f32,          // how worn paint is here 0..1
+  rubber: f32,
+  edge: f32,           // signed metres to the ravelled edge (negative on pavement)
+  micro: f32,          // how much of the micro detail is resolved 0..1
+  concrete: f32,
+}
+
+fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
+  var s: Surf;
+  let xz = world.xz;
+  let fpMax = max(length(gx), length(gy)); let fpMin = min(length(gx), length(gy));
+  let fp = sqrt(fpMax * max(fpMin, 1e-6)) * 1.4;
+  let muv = ((xz - P.field.xy) * P.field.z + 0.5) / P.size.xy;
+  let A = textureSampleLevel(mapA, linS, muv, 0.0);
+  let B = textureSampleLevel(mapB, linS, muv, 0.0);
+  let Bn = textureLoad(mapB, clamp(vec2i((xz - P.field.xy) * P.field.z + 0.5), vec2i(0), vec2i(P.size.xy) - 1), 0);
+  let m = (xz - F.camPos.xz) + P.cam.xy;            // aggregate coordinates: precise near the eye, period 8 m
+
+  // ---- the ravelled edge ----
+  let dOut = (A.r - 0.5) * 2.0 * P.field.w;
+  let en = (vnoise(xz * 0.55) - 0.5) * 0.55 + (vnoise(xz * 3.1) - 0.5) * 0.20 + (vnoise(xz * 17.0) - 0.5) * 0.05;
+  s.edge = dOut + 0.30 + en;
+  let ravel = smoothstep(-0.45, 0.0, s.edge);         // 0 sound pavement, 1 the broken rim
+
+  // ---- which pavement ----
+  var onRwy = -1; var rs = 0.0; var rc = 0.0;
+  let nR = i32(P.size.z);
+  for (var k = 0; k < nR; k++) {
+    let R = P.rwy[k];
+    let d = xz - R.a.xy;
+    let sk = dot(d, R.a.zw) / R.b.z; let ck = dot(d, vec2f(-R.a.w, R.a.z));
+    if (onRwy < 0 && sk >= 0.0 && sk <= R.b.x && abs(ck) <= R.b.y) { onRwy = k; rs = sk; rc = ck; }
+  }
+  let dApron = (A.g - 0.5) * 2.0 * P.field.w;
+  let apron = onRwy < 0 && dApron < 0.0;
+  var concrete = apron && Bn.b > 0.75;
+  var distress = B.a;
+  var grooved = false;
+  var R0: Rwy;
+  if (onRwy >= 0) { R0 = P.rwy[onRwy]; concrete = R0.c.w > 0.5; distress = R0.c.z; grooved = R0.e.z > 0.5 && abs(rc) < R0.b.y - 3.05; }
+  s.concrete = select(0.0, 1.0, concrete);
+
+  // Age: the polygon's own (tone), drifting over tens of metres.
+  let big = vnoise(xz / 31.0) * 0.6 + vnoise(xz / 7.3) * 0.4;
+  var age = sat(P.paint.w + (B.r - 0.5) * 0.5 + (big - 0.5) * 0.35 + distress * 0.25);
+  let mott = vnoise(xz * 6.1) * 0.45 + vnoise(xz * 1.3) * 0.33 + vnoise(xz * 0.23) * 0.22;
+  let wheel = A.b;
+
+  var albedo: vec3f; var rough: f32; var slope = vec2f(0.0); var h = 0.5; var ao = 1.0;
+  let kMicro = 1.0 - smoothstep(0.35, 1.6, fp * 85.0);
+  s.micro = kMicro;
+
+  if (!concrete) {
+    // ---- asphalt: stones in binder ----
+    let binder = mix(0.030, 0.082, age) * vec3f(1.0, 0.99, 0.97);
+    let expose = mix(0.12, 0.92, age);
+    let meanStone = vec3f(0.205, 0.20, 0.19);
+    albedo = mix(binder, meanStone, 0.60 * expose);
+    rough = mix(0.74, 0.93, age);
+    if (kMicro > 0.0) {
+      let c = cellP(m * 85.0, 680.0);
+      let stone = smoothstep(0.05, 0.24, c.f2 - c.f1);
+      let dome = stone * sat(1.0 - 1.5 * c.f1 * c.f1);
+      var sc = vec3f(0.10 + 0.20 * c.id * c.id + 0.05 * c.id) * mix(vec3f(1.0), vec3f(1.10, 1.0, 0.84), sat(fract(c.id * 7.31) * 2.0 - 1.0));
+      if (fract(c.id * 13.7) > 0.93) { sc = vec3f(0.42, 0.41, 0.38); }                    // a quartz chip
+      if (fract(c.id * 5.3) < 0.10) { sc = vec3f(0.055, 0.055, 0.06); }                   // trap rock
+      let grit = vnP(m * 410.0, 3280.0);
+      let am = mix(binder * (0.75 + 0.5 * grit), sc * (0.9 + 0.2 * grit), stone * mix(expose * 0.55, expose, sat(dome * 1.6)));
+      albedo = mix(albedo, am, kMicro);
+      slope += 0.62 * stone * c.dv * kMicro * mix(0.6, 1.0, age);
+      h = mix(0.5, dome, kMicro);
+      ao = mix(1.0, 0.72 + 0.28 * sat(dome * 1.5), kMicro);
+    }
+    albedo *= 0.80 + 0.40 * mott;
+
+    // Paving lanes (longitudinal joints) on runways: a tone step per lane and the joint itself.
+    if (onRwy >= 0) {
+      let lane = rc / ${(25 * FT).toFixed(3)} + 0.5;
+      let lt = hash21(vec2f(floor(lane), f32(onRwy) * 13.0 + 3.0));
+      albedo *= 0.94 + 0.12 * lt;
+      let ej = abs(fract(lane) - 0.5) * 2.0 * ${(12.5 * FT).toFixed(3)};
+      let jw = 0.5 * ${(25 * FT).toFixed(3)} - ej;                // metres to the joint
+      let j = lineCov(jw, 0.014 + 0.01 * vnoise(vec2f(rs * 0.7, floor(lane))), fp) * smoothstep(0.25, 0.6, distress + 0.5 * vnoise(vec2f(rs * 0.02, floor(lane) * 3.7)));
+      albedo = mix(albedo, vec3f(0.022), j * 0.9); h = mix(h, 0.0, j);
+    }
+
+    // Cracks (block cracking follows large cells; the old ones are sealed with rubberised bitumen: tar snakes).
+    if (fp < 0.25) {
+      let wq = xz + (vec2f(vnoise(xz * 0.9), vnoise(xz * 0.9 + 31.0)) - 0.5) * 0.9;
+      let cc = cellP(wq / 4.6, 4096.0);
+      let ec = (cc.f2 - cc.f1) * 0.5 * 4.6;
+      let there = smoothstep(1.02 - distress * 0.95, 1.12 - distress * 0.95, vnoise(xz / 19.0) * 0.55 + cc.id * 0.45 + ravel * 0.3);
+      let cr = lineCov(ec, 0.005 + 0.007 * vnoise(xz * 2.3), fp) * there;
+      albedo = mix(albedo, vec3f(0.018), cr * 0.92); h = mix(h, 0.0, cr); ao *= 1.0 - 0.5 * cr;
+      let wq2 = xz + (vec2f(vnoise(xz * 0.45 + 5.0), vnoise(xz * 0.45 + 77.0)) - 0.5) * 2.2;
+      let sc2 = cellP(wq2 / 12.5, 4096.0);
+      let es = (sc2.f2 - sc2.f1) * 0.5 * 12.5;
+      let sealed = smoothstep(0.95 - distress * 0.8, 1.05 - distress * 0.8, vnoise(xz / 47.0 + 9.0) * 0.5 + sc2.id * 0.5);
+      let sw = 0.055 + 0.035 * vnoise(xz * 1.7 + 3.0);
+      let sl = lineCov(es, sw, fp) * sealed;
+      albedo = mix(albedo, vec3f(0.024, 0.024, 0.026), sl);
+      rough = mix(rough, 0.42, sl); slope *= 1.0 - 0.85 * sl; h = mix(h, 0.75, sl); ao = mix(ao, 1.0, sl);
+    } else {
+      albedo *= 1.0 - 0.04 * distress;
+    }
+    // Patch repairs: rectangles of newer mix along the paving direction.
+    {
+      var pu = xz;
+      if (onRwy >= 0) { pu = vec2f(rs, rc); }
+      let cell = floor(pu / vec2f(46.0, 9.0));
+      let hsh = hash22(cell + 91.0);
+      if (hsh.x < distress * 0.5) {
+        let q = pu / vec2f(46.0, 9.0) - cell;
+        let half = vec2f(0.05 + 0.20 * hsh.y, 0.18 + 0.25 * fract(hsh.y * 9.1));
+        let ctr = vec2f(0.3 + 0.4 * fract(hsh.x * 31.0), 0.5);
+        let dq = (abs(q - ctr) - half) * vec2f(46.0, 9.0);
+        let dR = max(dq.x, dq.y);
+        let inP = sat(0.5 - dR / max(fp, 1e-4));
+        albedo = mix(albedo, albedo * mix(0.55, 0.8, hsh.y), inP);
+        let seam = lineCov(abs(dR), 0.03, fp);
+        albedo = mix(albedo, vec3f(0.022), seam * 0.8); rough = mix(rough, 0.5, seam * 0.7);
+      }
+    }
+    // Tyre-polished wheel paths on taxiways: stones worn smooth and a little darker.
+    albedo *= 1.0 - 0.10 * wheel; rough -= 0.10 * wheel;
+  } else {
+    // ---- concrete: slabs with sealed joints, a broom finish, sand in paste ----
+    let ang = Bn.g * 1.5707963;
+    let ca = cos(ang); let sa = sin(ang);
+    var uv = vec2f(ca * xz.x - sa * xz.y, sa * xz.x + ca * xz.y);
+    var mu = vec2f(ca * m.x - sa * m.y, sa * m.x + ca * m.y);
+    if (onRwy >= 0) { uv = vec2f(rs, rc); mu = vec2f(dot(m, R0.a.zw), dot(m, vec2f(-R0.a.w, R0.a.z))); }
+    let SL = ${(20 * FT).toFixed(3)};
+    let sl = uv / SL; let slab = floor(sl); let q = (abs(fract(sl) - 0.5) - 0.5) * -SL;   // metres to the nearest joint, per axis
+    let ej = min(q.x, q.y);
+    let hs = hash22(slab + 3.0);
+    let paste = mix(vec3f(0.36, 0.345, 0.32), vec3f(0.26, 0.255, 0.245), age) * (0.90 + 0.20 * hs.x);
+    albedo = paste * (0.86 + 0.28 * mott);
+    if (hs.y > 0.93) { albedo *= 1.18; }                                                    // a replaced slab
+    rough = 0.82;
+    if (kMicro > 0.0) {
+      let broom = vnP(vec2f(mu.x * 14.0, mu.y * 520.0), 112.0);
+      let sand = vnP(m * 330.0, 2640.0);
+      let c = cellP(m * 60.0, 480.0);
+      let chip = smoothstep(0.30, 0.38, c.f2 - c.f1) * step(0.72, c.id) * age;
+      albedo = mix(albedo, albedo * (0.82 + 0.36 * sand) * (0.92 + 0.16 * broom), kMicro);
+      albedo = mix(albedo, vec3f(0.15 + 0.25 * fract(c.id * 9.7)) * vec3f(1.05, 1.0, 0.9), chip * kMicro * 0.8);
+      slope += (vec2f(-sa, ca) * (broom - 0.5) * 0.5 + (vec2f(sand, vnP(m * 330.0 + 19.0, 2640.0)) - 0.5) * 0.25) * kMicro;
+      h = mix(0.5, 0.5 + 0.3 * (broom - 0.5) + 0.4 * chip, kMicro);
+    }
+    // Joints: a saw cut filled with dark sealant, the arris a little worn.
+    let jw = 0.016;
+    let j = lineCov(ej, jw, fp);
+    albedo = mix(albedo, vec3f(0.028), j * 0.95); rough = mix(rough, 0.5, j); h = mix(h, 0.1, j);
+    let arr = lineCov(abs(ej - 0.02), 0.03, fp) * (1.0 - j);
+    albedo *= 1.0 + 0.10 * arr;
+    // Dirt creeping from the joints; a corner crack on some slabs.
+    albedo *= 1.0 - 0.22 * exp(-ej / 0.25) * (0.4 + 0.6 * vnoise(xz * 0.8));
+    if (hs.x < distress * 0.6 && fp < 0.2) {
+      let f = fract(sl);
+      let corner = abs(f.x + f.y * mix(0.6, 1.4, hs.y) - mix(0.35, 0.6, hs.y)) * SL * 0.7 + (vnoise(xz * 3.0) - 0.5) * 0.12;
+      let cr = lineCov(abs(corner), 0.006, fp);
+      albedo = mix(albedo, vec3f(0.03), cr * 0.9);
+    }
+    albedo *= 1.0 - 0.06 * wheel;
+  }
+
+  // ---- stains: oil where aircraft stand and hold (the map), drips and scuffs everywhere a little ----
+  {
+    let blot = vnoise(xz * 1.9) * 0.5 + vnoise(xz * 6.3) * 0.3 + vnoise(xz * 0.47) * 0.2;
+    let oil = smoothstep(0.42, 0.75, A.a * (0.45 + 0.9 * blot)) + select(0.0, smoothstep(0.78, 0.9, blot) * 0.35, apron);
+    let o = sat(oil);
+    albedo = mix(albedo, albedo * vec3f(0.30, 0.29, 0.27), o * 0.85);
+    rough = mix(rough, 0.50, o * 0.8);
+    slope *= 1.0 - 0.4 * o;
+  }
+
+  // ---- runway: grooves, rubber ----
+  var rubber = 0.0;
+  var groove = 0.0;
+  if (onRwy >= 0) {
+    let L = R0.b.x;
+    // Rubber: densest about the aiming point of each end that jets land on, streaked along the wheel tracks.
+    for (var e = 0; e < 2; e++) {
+      let wgt = select(R0.e.x, R0.e.y, e == 1);
+      if (wgt <= 0.0) { continue; }
+      let x = select(rs - R0.c.x, (L - rs) - R0.c.y, e == 1);
+      let along = smoothstep(40.0, 290.0, x) * (1.0 - smoothstep(380.0, 980.0, x));
+      if (along <= 0.0) { continue; }
+      let ac = abs(rc);
+      let lat = 0.50 * exp(-rc * rc / 60.0) + 0.50 * (exp(-(ac - 2.7) * (ac - 2.7) / 2.2) + 0.7 * exp(-(ac - 5.0) * (ac - 5.0) / 4.0));
+      let streak = vnoise(vec2f(rs / 38.0, rc / 0.21)) * 0.6 + vnoise(vec2f(rs / 9.0, rc / 0.55 + 7.0)) * 0.4;
+      // Single skid marks: one per cell of 30 m x 0.5 m, with its own start and length.
+      let cell = floor(vec2f(x / 30.0, rc / 0.5));
+      let hh = hash22(cell + f32(e) * 57.0 + 11.0);
+      let fx = fract(x / 30.0); let fc = fract(rc / 0.5);
+      let mark = step(hh.x, 0.55 * along * lat + 0.05) * smoothstep(0.0, 0.03, fx - hh.y * 0.5) * (1.0 - smoothstep(0.15, 0.5 + 0.4 * hh.x, fx - hh.y * 0.5)) * smoothstep(0.5, 0.3, abs(fc - 0.5) + 0.12 * hh.y);
+      rubber = max(rubber, sat(wgt * along * lat * (0.25 + 1.5 * streak * streak) + 0.55 * mark * wgt));
+    }
+    if (grooved) {
+      let fs = abs(dot(gx, R0.a.zw)) + abs(dot(gy, R0.a.zw));
+      groove = pulseCover(rs, fs, 0.0381, 0.00635) * (1.0 - 0.75 * rubber);
+      albedo *= 1.0 - 0.55 * groove;
+      h = mix(h, 0.0, sat(groove));
+      // The slot's walls where they are resolved.
+      if (fs < 0.012) {
+        let ph = fract(rs / 0.0381) * 0.0381;
+        let wall = (smoothstep(0.0, 0.0015, ph) - smoothstep(0.00635 - 0.0015, 0.00635, ph)) ;
+        let dwall = (step(ph, 0.0015) - step(0.00635 - 0.0015, ph) * step(ph, 0.00635)) * 1.1;
+        slope += R0.a.zw * dwall * (1.0 - smoothstep(0.004, 0.012, fs)) * (1.0 - rubber) + 0.0 * wall;
+      }
+    }
+    albedo = mix(albedo, vec3f(0.028, 0.028, 0.03) * (0.8 + 0.4 * mott), rubber * 0.93);
+    rough = mix(rough, 0.58, rubber);
+    slope *= 1.0 - 0.6 * rubber; h = mix(h, 0.6, rubber * 0.7); ao = mix(ao, 1.0, rubber * 0.6);
+  }
+  s.rubber = rubber;
+
+  // ---- the rim: loose stones and dirt, the binder gone ----
+  if (ravel > 0.0) {
+    let dirt = vec3f(0.115, 0.095, 0.07) * (0.7 + 0.6 * vnoise(xz * 9.0));
+    let loose = step(0.55, vnP(m * 55.0, 440.0)) ;
+    albedo = mix(albedo, mix(dirt, albedo * 1.15, loose * 0.6), ravel * 0.8);
+    rough = mix(rough, 0.95, ravel);
+  }
+
+  // ---- runway paint (white), from the distance field near and its coverage far ----
+  var paintCov = 0.0;
+  s.wearP = sat(0.08 + 0.5 * wheel + 0.9 * rubber + 0.25 * distress);
+  if (onRwy >= 0) {
+    let uvp = vec2f((rs - (-2.0)) * 1.0, rc);   // placeholder to keep the expression tree simple
+    let u = rs * R0.d.x + R0.d.z; let v = rc * R0.d.y + R0.d.w;
+    let layer = i32(R0.b.w);
+    let ax = R0.a.zw; let rt = vec2f(-R0.a.w, R0.a.z);
+    let ux = vec2f(dot(gx, ax) / R0.b.z * R0.d.x, dot(gx, rt) * R0.d.y); let uy = vec2f(dot(gy, ax) / R0.b.z * R0.d.x, dot(gy, rt) * R0.d.y);
+    let far = textureSampleGrad(paintT, anisoS, vec2f(u, v), layer, ux, uy).g;
+    let dn = (textureSampleLevel(paintT, linS, vec2f(u, v), layer, 0.0).r - 0.5) * 2.0 * P.paint.z;
+    let near = sat(0.5 - dn / max(fpMax, 1e-4));
+    paintCov = mix(near, far, smoothstep(0.03, 0.12, fpMax)) + 0.0 * uvp.x;
+    s.wearP = sat(R0.e.w + 0.9 * rubber + 0.25 * distress);
+  }
+  s.albedo = albedo; s.rough = rough; s.slope = slope; s.h = h; s.ao = ao; s.bead = 0.0; s.film = 0.0;
+  if (paintCov > 0.001) { s = painted(s, paintCov, 0.0, xz, m, fp); }
+  return s;
+}
+
+fn paintColour(id: f32) -> vec3f {
+  let k = i32(id + 0.5);
+  if (k == 1) { return vec3f(0.50, 0.36, 0.045); }
+  if (k == 2) { return vec3f(0.022, 0.022, 0.024); }
+  if (k == 3) { return vec3f(0.42, 0.035, 0.03); }
+  if (k == 4) { return vec3f(0.05, 0.30, 0.10); }
+  if (k == 5) { return vec3f(0.04, 0.10, 0.40); }
+  return vec3f(0.72, 0.72, 0.69);
+}
+/** Lay paint of colour 'id' with coverage cov on a surface: it wears off the stone tops first, where wheels and rubber are. */
+fn painted(s0: Surf, cov: f32, id: f32, xz: vec2f, m: vec2f, fp: f32) -> Surf {
+  var s = s0;
+  let chip = vnoise(xz * 7.0) * 0.45 + vnoise(xz * 31.0) * 0.25 + (1.0 - s.h) * 0.30 * s.micro + 0.15 * (1.0 - s.micro);
+  let kept = smoothstep(s.wearP * 0.95 - 0.12, s.wearP * 0.95 + 0.10, chip);
+  let dirty = 0.80 + 0.20 * vnoise(xz * 2.2) - 0.25 * s.wearP;
+  var col = paintColour(id) * dirty;
+  col = mix(col, col * 0.12, s.rubber * 0.9);
+  let k = cov * kept;
+  s.albedo = mix(s.albedo, col, k);
+  s.rough = mix(s.rough, 0.62, k);
+  s.slope = s.slope * (1.0 - 0.55 * k);
+  s.ao = mix(s.ao, 1.0, k * 0.6);
+  let black = i32(id + 0.5) == 2;
+  s.bead = max(s.bead, select(k * (1.0 - s.rubber) * (1.0 - 0.6 * s.wearP), 0.0, black));
+  return s;
+}
+
+fn finish(s0: Surf, world: vec3f, baseSlope: vec2f, cur: vec4f, prev: vec4f) -> GOut {
+  var s = s0;
+  let xz = world.xz;
+  // ---- wet: a film that darkens and smooths, water standing in the low spots ----
+  let wet = P.env.x;
+  var f0cut = 0.0;
+  var slope = baseSlope + s.slope;
+  if (wet > 0.0 || P.env.y > 0.0) {
+    let low = vnoise(xz / 3.3) * 0.45 + vnoise(xz / 11.0) * 0.35 + vnoise(xz / 0.9) * 0.20;
+    let th = 1.0 - 0.62 * P.env.y;
+    let puddle = smoothstep(th - 0.03, th + 0.03, low + (0.5 - s.h) * 0.06 * s.micro) * step(0.001, P.env.y);
+    let film = sat(wet * (1.15 - 0.35 * s.h * s.micro));
+    let porous = mix(0.55, 0.72, s.concrete);
+    s.albedo *= mix(1.0, porous, max(film, puddle));
+    s.rough = mix(s.rough, mix(0.30, 0.16, film), film * 0.9);
+    slope = baseSlope + s.slope * (1.0 - 0.6 * film);
+    if (puddle > 0.0) {
+      let t = F.misc.x;
+      let rip = (vec2f(vnoise(xz * 9.0 + vec2f(t * 0.9, 0.0)), vnoise(xz * 9.0 + vec2f(31.0, t * 0.8))) - 0.5) * 0.012;
+      slope = mix(slope, rip, puddle);
+      s.rough = mix(s.rough, 0.04, puddle);
+      s.albedo *= mix(1.0, 0.75, puddle);
+      s.ao = mix(s.ao, 1.0, puddle);
+      s.bead *= 1.0 - puddle;
+    }
+    f0cut = 0.5 * max(film, puddle);
+    s.bead *= 1.0 - 0.7 * film;      // beads under water do not return the light
+  }
+  // Beads towards the frame's light: retroreflected luminance about 0.3 cd/m^2 per lux on the bead (white
+  // airfield paint with Type I beads, new: several hundred mcd/m^2/lx), folded into the albedo (FAKED).
+  let N = normalize(vec3f(-slope.x, 1.0, -slope.y));
+  if (s.bead > 0.0 && P.env.z > 0.5) {
+    let V = normalize(F.camPos.xyz - world);
+    let lobe = exp(-(1.0 - dot(V, F.sunDir.xyz)) / 0.0012);
+    s.albedo = min(s.albedo + vec3f(s.bead * 0.3 * 3.14159 / max(dot(N, F.sunDir.xyz), 0.06) * lobe), vec3f(1.0));
+  }
+  var o: GOut;
+  o.albedo = vec4f(s.albedo, clamp(s.rough, 0.03, 1.0));
+  o.normal = vec4f(N, 0.0);
+  o.mat = vec4f(0.0, s.ao, s.bead, f0cut);
+  o.motion = vec4f(motionOf(cur, prev), 0.0, 0.0);
+  return o;
+}
+
+@fragment fn fs(i: VOut) -> GOut {
+  let gx = dpdx(i.world.xz); let gy = dpdy(i.world.xz);
+  let s = pavement(i.world, gx, gy);
+  if (s.edge > 0.0) { discard; }
+  return finish(s, i.world, i.slope, i.cur, i.prev);
+}
+@fragment fn fsLine(i: VOut) -> GOut {
+  let gx = dpdx(i.world.xz); let gy = dpdy(i.world.xz);
+  let fa = abs(dpdx(i.line.x)) + abs(dpdy(i.line.x));
+  let fl = abs(dpdx(i.line.y)) + abs(dpdy(i.line.y));
+  var s = pavement(i.world, gx, gy);
+  if (s.edge > 0.0) { discard; }
+  let m = (i.world.xz - F.camPos.xz) + P.cam.xy;
+  let fp = max(length(gx), length(gy));
+  var dash = 1.0;
+  if (i.style.y > 0.0) { dash = pulseCover(i.line.y, fl, i.style.y, i.style.x); }
+  let e = abs(i.line.x);
+  // A black surround on light pavement (AC 150/5340-1M 1.4: markings on concrete are outlined in black).
+  if (i.style.w > 0.0 && s.concrete > 0.5) {
+    let ob = sat((i.line.z + i.style.w - e) / max(fa, 1e-4) + 0.5) * select(1.0, sat(dash * 1.2), i.style.y > 0.0);
+    if (ob > 0.001) { s = painted(s, ob, 2.0, i.world.xz, m, fp); }
+  }
+  let cov = sat((i.line.z - e) / max(fa, 1e-4) + 0.5) * dash;
+  if (cov <= 0.002 && !(i.style.w > 0.0 && s.concrete > 0.5)) { discard; }
+  // Wheels cross hold lines and ride the centreline: the map's wheel track already raises wearP there.
+  s = painted(s, cov, i.style.z, i.world.xz, m, fp);
+  return finish(s, i.world, i.slope, i.cur, i.prev);
+}`;
+
+export const WGSL = { pavement: PAVE_WGSL };
+
+/**
+ * opts.stains: [{ x, z, r, k }] oil where aircraft stand (airport.js derives the stands), added to the holds'.
+ * Returns the piece plus: surfaceY(x, z) (the mesh's own height there, without the camera lift), field (the paved
+ * outline's signed distance, for other parts), addLines(list) for paint laid as ribbons.
+ */
+export async function createPavement(ctx, shared, data, opts = {}) {
+  const { gpu, frameBuffer, GB, groundAt, mipper, Q } = ctx, { device } = gpu;
+  const PV = ctx.objects.airport.pavements;
+  if (!PV) return null;
+  const G = { x0: PV.x0, z0: PV.z0, texel: PV.texel, w: PV.w, h: PV.h }, band = PV.band, n = G.w * G.h;
+  const sdfAt = (x, z) => {
+    const fx = Math.min(G.w - 1.001, Math.max(0, (x - G.x0) / G.texel)), fz = Math.min(G.h - 1.001, Math.max(0, (z - G.z0) / G.texel));
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, a = j * G.w + i, f = PV.field;
+    return (((f[a] * (1 - u) + f[a + 1] * u) * (1 - v) + (f[a + G.w] * (1 - u) + f[a + G.w + 1] * u) * v) / 255 - 0.5) * 2 * band;
+  };
+
+  // ---- maps ----
+  const mapA = new Uint8Array(n * 4), mapB = new Uint8Array(n * 4);
+  const aprons = data.pavements.filter((p) => p.kind === "apron");
+  const apronD = aprons.length ? encodeField(unionDistance(aprons.map((p) => p.rings), G, band), band) : new Uint8Array(n).fill(255);
+  for (let k = 0; k < n; k++) { mapA[k * 4] = PV.field[k]; mapA[k * 4 + 1] = apronD[k]; mapB[k * 4] = 128; mapB[k * 4 + 3] = 90; }
+  const longest = [...data.runways].sort((a, b) => b.length - a.length)[0];
+  const baseDistress = longest?.distress ?? 0.35;
+  const asphaltApron = (name) => /GENERAL AVIATION|TIE ?DOWN|PARKING/i.test(name);
+  data.pavements.forEach((p, pi) => {
+    // Per polygon: a tone of its own (the day it was laid), the slab direction (its longest edge), the surface.
+    let best = 0, ang = 0;
+    for (const r of p.rings) for (let a = 0; a < r.length; a++) { const b = r[(a + 1) % r.length], L = Math.hypot(b[0] - r[a][0], b[1] - r[a][1]); if (L > best) { best = L; ang = Math.atan2(b[1] - r[a][1], b[0] - r[a][0]); } }
+    const a90 = ((-ang % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
+    const tone = Math.round(60 + 135 * rnd(pi, 7)), surf = p.kind === "apron" ? (asphaltApron(p.name) ? 128 : 255) : 0;
+    const dist = Math.round(255 * Math.min(1, Math.max(0, baseDistress + (rnd(pi, 3) - 0.4) * 0.4 + (p.kind === "apron" ? 0.1 : 0))));
+    let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
+    for (const r of p.rings) for (const [x, z] of r) { ax = Math.min(ax, x); az = Math.min(az, z); bx = Math.max(bx, x); bz = Math.max(bz, z); }
+    const c0 = Math.max(0, Math.floor((ax - G.x0) / G.texel) - 1), c1 = Math.min(G.w - 1, Math.ceil((bx - G.x0) / G.texel) + 1);
+    const r0 = Math.max(0, Math.floor((az - G.z0) / G.texel) - 1), r1 = Math.min(G.h - 1, Math.ceil((bz - G.z0) / G.texel) + 1);
+    if (c1 < c0 || r1 < r0) return;
+    const sub = { x0: G.x0 + c0 * G.texel, z0: G.z0 + r0 * G.texel, texel: G.texel, w: c1 - c0 + 1, h: r1 - r0 + 1 };
+    const d = signedDistance(p.rings, sub, 1.5);
+    for (let r = 0; r < sub.h; r++) for (let c = 0; c < sub.w; c++) if (d[r * sub.w + c] < 0.7) {
+      const k = ((r0 + r) * G.w + c0 + c) * 4;
+      mapB[k] = tone; mapB[k + 1] = Math.round(a90 / (Math.PI / 2) * 255); mapB[k + 2] = surf; mapB[k + 3] = dist;
+    }
+  });
+  const splat = (x, z, r, amount, ch, map, sx = 1, dir = null) => {
+    const R = r * Math.max(1, sx) + 1, c0 = Math.max(0, Math.floor((x - R - G.x0) / G.texel)), c1 = Math.min(G.w - 1, Math.ceil((x + R - G.x0) / G.texel));
+    const r0 = Math.max(0, Math.floor((z - R - G.z0) / G.texel)), r1 = Math.min(G.h - 1, Math.ceil((z + R - G.z0) / G.texel));
+    for (let j = r0; j <= r1; j++) for (let i = c0; i <= c1; i++) {
+      let dx = G.x0 + i * G.texel - x, dz = G.z0 + j * G.texel - z;
+      if (dir) { const a = dx * dir[0] + dz * dir[1], b = -dx * dir[1] + dz * dir[0]; dx = a / sx; dz = b; }
+      const v = amount * Math.exp(-(dx * dx + dz * dz) / (r * r)), k = (j * G.w + i) * 4 + ch;
+      map[k] = Math.max(map[k], Math.min(255, Math.round(255 * v)));
+    }
+  };
+  // Wheel tracks: along every taxiway centreline (nose wheel on the line, mains either side).
+  for (const c of data.centrelines) for (let k = 0; k + 1 < c.points.length; k++) {
+    const a = c.points[k], b = c.points[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.max(1, Math.ceil(L / 1.5));
+    for (let t = 0; t <= steps; t++) splat(a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps, 2.4, 0.85, 2, mapA);
+  }
+  // Oil: where aircraft wait at the holds with engines running, and where they park.
+  for (const h of data.holds) for (let t = 0; t < 3; t++) splat(h.at[0] - h.dir[0] * (7 + 9 * t), h.at[1] - h.dir[1] * (7 + 9 * t), 2.6, 0.9 - 0.2 * t, 3, mapA, 2.2, h.dir);
+  for (const s of opts.stains ?? []) splat(s.x, s.z, s.r, s.k ?? 0.9, 3, mapA);
+  const up = (label, data8, format = "rgba8unorm") => { const t = tex(gpu, label, format, G.w, G.h, "sc"); device.queue.writeTexture({ texture: t }, data8, { bytesPerRow: G.w * 4 }, [G.w, G.h]); return t; };
+  const mapAT = up("pavement map a", mapA), mapBT = up("pavement map b", mapB);
+
+  // ---- runway paint: signed distance and coverage, one array layer per runway ----
+  const RW = data.runways.slice().sort((a, b) => b.length - a.length).slice(0, MAX_RUNWAYS);
+  const spec = { along: 0.25, across: 0.125, band: 1.0, margin: 2 };
+  const maxT = Math.min(8192, device.limits.maxTextureDimension2D);
+  let paints = RW.map((r) => runwayPaint(r.polygons, r.length, r.width, spec, maxT));
+  const pw = Math.max(1, ...paints.map((p) => p.w)), ph = Math.max(1, ...paints.map((p) => p.h));
+  const paintT = tex(gpu, "runway paint", "rg8unorm", pw, ph, "scr", { layers: Math.max(2, RW.length), mips: mipCount(pw, ph) });
+  paints.forEach((p, k) => {
+    const full = new Uint8Array(pw * ph * 2);
+    for (let i = 0; i < pw * ph; i++) full[i * 2] = 255;
+    for (let r = 0; r < p.h; r++) full.set(p.bytes.subarray(r * p.w * 2, (r + 1) * p.w * 2), r * pw * 2);
+    device.queue.writeTexture({ texture: paintT, origin: [0, 0, k] }, full, { bytesPerRow: pw * 2 }, [pw, ph, 1]);
+  });
+  await mipper.prepare("rg8unorm");
+  for (let k = 0; k < RW.length; k++) await mipper.generate(paintT, k);
+
+  // ---- the mesh: 4 m cells wherever the outline is within reach, on smoothed ground ----
+  const CELL = 4, mw = Math.floor((G.w - 1) * G.texel / CELL) + 1, mh = Math.floor((G.h - 1) * G.texel / CELL) + 1;
+  // The 1 m lidar heights are stored in 0.1 m steps: averaged over the cell's neighbourhood the pavement is a plane again.
+  const smooth = (x, z) => (groundAt(x, z) * 2 + groundAt(x + 4, z) + groundAt(x - 4, z) + groundAt(x, z + 4) + groundAt(x, z - 4) + groundAt(x + 3, z + 3) + groundAt(x - 3, z - 3) + groundAt(x + 3, z - 3) + groundAt(x - 3, z + 3)) / 10;
+  const H = new Float32Array(mw * mh), near = new Uint8Array(mw * mh);
+  for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) {
+    const x = G.x0 + i * CELL, z = G.z0 + j * CELL;
+    if (sdfAt(x, z) < CELL * 1.5 + 2) { near[j * mw + i] = 1; }
+  }
+  const need = new Uint8Array(mw * mh);
+  for (let j = 0; j + 1 < mh; j++) for (let i = 0; i + 1 < mw; i++) if (near[j * mw + i] || near[j * mw + i + 1] || near[(j + 1) * mw + i] || near[(j + 1) * mw + i + 1]) { need[j * mw + i] = need[j * mw + i + 1] = need[(j + 1) * mw + i] = need[(j + 1) * mw + i + 1] = 1; }
+  for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) H[j * mw + i] = smooth(G.x0 + i * CELL, G.z0 + j * CELL);
+  const hAt = (i, j) => { i = Math.min(mw - 1, Math.max(0, i)); j = Math.min(mh - 1, Math.max(0, j)); return need[j * mw + i] ? H[j * mw + i] : NaN; };
+  const remap = new Int32Array(mw * mh).fill(-1), V = [], I = [];
+  const vert = (i, j) => {
+    const k = j * mw + i;
+    if (remap[k] < 0) {
+      const h = H[k], hx0 = hAt(i - 1, j), hx1 = hAt(i + 1, j), hz0 = hAt(i, j - 1), hz1 = hAt(i, j + 1);
+      const sx = ((Number.isNaN(hx1) ? h : hx1) - (Number.isNaN(hx0) ? h : hx0)) / ((Number.isNaN(hx1) ? 0 : CELL) + (Number.isNaN(hx0) ? 0 : CELL) || 1);
+      const sz = ((Number.isNaN(hz1) ? h : hz1) - (Number.isNaN(hz0) ? h : hz0)) / ((Number.isNaN(hz1) ? 0 : CELL) + (Number.isNaN(hz0) ? 0 : CELL) || 1);
+      remap[k] = V.length / 5; V.push(G.x0 + i * CELL, h, G.z0 + j * CELL, sx, sz);
+    }
+    return remap[k];
+  };
+  for (let j = 0; j + 1 < mh; j++) for (let i = 0; i + 1 < mw; i++) {
+    if (!(near[j * mw + i] || near[j * mw + i + 1] || near[(j + 1) * mw + i] || near[(j + 1) * mw + i + 1])) continue;
+    const a = vert(i, j), b = vert(i + 1, j), c = vert(i, j + 1), d = vert(i + 1, j + 1);
+    I.push(a, c, b, b, c, d);
+  }
+  /** The mesh's height at (x, z): the same two triangles per cell the GPU interpolates. Falls back to the ground. */
+  const surfaceY = (x, z) => {
+    const fx = (x - G.x0) / CELL, fz = (z - G.z0) / CELL, i = Math.floor(fx), j = Math.floor(fz);
+    if (i < 0 || j < 0 || i + 1 >= mw || j + 1 >= mh) return groundAt(x, z);
+    const ha = hAt(i, j), hb = hAt(i + 1, j), hc = hAt(i, j + 1), hd = hAt(i + 1, j + 1);
+    if (Number.isNaN(ha) || Number.isNaN(hb) || Number.isNaN(hc) || Number.isNaN(hd)) return groundAt(x, z);
+    const u = fx - i, v = fz - j;
+    return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
+  };
+  const slopeAt = (x, z) => { const e = 2; return [(surfaceY(x + e, z) - surfaceY(x - e, z)) / (2 * e), (surfaceY(x, z + e) - surfaceY(x, z - e)) / (2 * e)]; };
+  const mk = (arr, usage) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(arr.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, arr); return b; };
+  const vbuf = mk(new Float32Array(V), GPUBufferUsage.VERTEX), ibuf = mk(new Uint32Array(I), GPUBufferUsage.INDEX);
+
+  // ---- uniform ----
+  const UB = new Float32Array(20 + 20 * MAX_RUNWAYS);
+  UB.set([G.x0, G.z0, 1 / G.texel, band, G.w, G.h, RW.length, 0], 0);
+  const num = (k, d) => (Q.has(k) && Q.get(k) !== "" ? Number(Q.get(k)) : d);
+  UB.set([spec.along, spec.across, spec.band, 0.45], 16);
+  const cat = (e) => (e.category === "precision" ? 1 : e.category === "nonprecision" ? 0.6 : 0.3);
+  const wearOf = (raw) => Math.max(...raw.ends.map((e) => ({ GOOD: 0.12, FAIR: 0.35, POOR: 0.6 }[e.marking_condition?.code] ?? 0.2)));
+  RW.forEach((r, k) => {
+    const p = paints[k], o = 20 + k * 20;
+    // Rubber follows who lands there: scaled by the end's approach category and the runway's length (jets need it).
+    const jets = Math.min(1, Math.max(0.15, (r.length - 900) / 1100));
+    UB.set([r.origin[0], r.origin[1], r.axis[0], r.axis[1], r.length, r.width / 2, r.scale, k,
+      r.rw.ends[0].threshold, r.rw.ends[1].threshold, r.distress, r.surface === "concrete" ? 1 : 0,
+      1 / (p.ds * pw), 1 / (p.dc * ph), (0.5 - p.s0 / p.ds) / pw, (0.5 - p.c0 / p.dc) / ph,
+      cat(r.rw.ends[0]) * jets, cat(r.rw.ends[1]) * jets, /GRVD|GROOVE/i.test(r.raw.treatment ?? "GRVD") && r.length > 1000 ? 1 : 0, wearOf(r.raw)], o);
+  });
+  const ubuf = device.createBuffer({ size: UB.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+  // ---- pipelines ----
+  const module = await shader(gpu, "airport pavement", PAVE_WGSL);
+  const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
+  const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] });
+  const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: FR, texture: {} }, { binding: 2, visibility: FR, texture: {} },
+    { binding: 3, visibility: FR, texture: { viewDimension: "2d-array" } }, { binding: 4, visibility: FR, sampler: {} }, { binding: 5, visibility: FR, sampler: {} }] });
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
+  const linS = device.createSampler({ minFilter: "linear", magFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+  const anisoS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+  const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
+  const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: mapAT.createView() }, { binding: 2, resource: mapBT.createView() },
+    { binding: 3, resource: paintT.createView({ dimension: "2d-array" }) }, { binding: 4, resource: linS }, { binding: 5, resource: anisoS }] });
+  const targets = GB.map((format) => ({ format }));
+  const pipeline = device.createRenderPipeline({
+    label: "airport pavement", layout,
+    vertex: { module, entryPoint: "vs", buffers: [{ arrayStride: 20, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x2" }] }] },
+    fragment: { module, entryPoint: "fs", targets },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" },
+  });
+  const linePipeline = device.createRenderPipeline({
+    label: "airport paint lines", layout,
+    vertex: { module, entryPoint: "vsLine", buffers: [{ arrayStride: 52, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x2" }, { shaderLocation: 2, offset: 20, format: "float32x4" }, { shaderLocation: 3, offset: 36, format: "float32x4" }] }] },
+    fragment: { module, entryPoint: "fsLine", targets },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    // Over the pavement it lies on: the same surface a few millimetres up, and a bias toward the eye (reversed depth).
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater-equal", depthBias: 8, depthBiasSlopeScale: 1.0 },
+  });
+
+  // ---- paint laid as ribbons (taxiway lines, holds, apron markings, chevrons) ----
+  let lineV = null, lineI = null, lineCount = 0;
+  /**
+   * lines: [{ points: [[x, z], ...], width m, colour (PAINT id), dash: null | [on, period], outline m (black surround
+   * on concrete), offset m (to the right) }]. Each is cut to 3 m pieces and laid on the mesh.
+   */
+  function setLines(lines) {
+    const LV = [], LI = [];
+    const MARGIN = 0.12;
+    for (const l of lines) {
+      let pts = l.points;
+      if (l.offset) {
+        pts = pts.map((p, k) => { const a = pts[Math.max(k - 1, 0)], b = pts[Math.min(k + 1, pts.length - 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [p[0] - (b[1] - a[1]) / L * l.offset, p[1] + (b[0] - a[0]) / L * l.offset]; });
+      }
+      const Qp = [];
+      let along = l.start ?? 0;
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const a = pts[k], b = pts[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), nn = Math.max(1, Math.ceil(L / 3));
+        for (let t = 0; t < nn; t++) Qp.push([a[0] + (b[0] - a[0]) * t / nn, a[1] + (b[1] - a[1]) * t / nn, along + L * t / nn]);
+        along += L;
+      }
+      Qp.push([pts.at(-1)[0], pts.at(-1)[1], along]);
+      const half = l.width / 2, ext = half + (l.outline ?? 0) + MARGIN, base = LV.length / 13;
+      Qp.forEach((q, k) => {
+        const a = Qp[Math.max(k - 1, 0)], b = Qp[Math.min(k + 1, Qp.length - 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
+        // Square ends: push the end vertices out by the margin so the cap is antialiased by the dash logic.
+        for (const side of [-1, 1]) {
+          const x = q[0] + nx * side * ext, z = q[1] + nz * side * ext, sl = slopeAt(x, z);
+          LV.push(x, surfaceY(x, z), z, sl[0], sl[1], side * ext, q[2], half, 0, l.dash?.[0] ?? 0, l.dash?.[1] ?? 0, l.colour ?? PAINT.yellow, l.outline ?? 0);
+        }
+        if (k > 0) { const v = base + k * 2; LI.push(v - 2, v - 1, v, v, v - 1, v + 1); }
+      });
+    }
+    lineV?.destroy(); lineI?.destroy();
+    lineCount = LI.length;
+    if (!lineCount) { lineV = lineI = null; return; }
+    lineV = mk(new Float32Array(LV), GPUBufferUsage.VERTEX); lineI = mk(new Uint32Array(LI), GPUBufferUsage.INDEX);
+  }
+
+  const field = { field: PV.field, ...G, band, sample: sdfAt, view: mapAT.createView(), encoding: "r: signed distance to the paved outline, value = 0.5 + 0.5 d / band (d < 0 on pavement); g: the same for aprons; b: wheel tracks; a: oil" };
+  shared.fields.pavement = field;
+  return {
+    name: "pavement", surfaceY, slopeAt, field, setLines, sdfAt, runways: RW,
+    stats: { tris: I.length / 3, verts: V.length / 5, paint: [pw, ph, RW.length] },
+    update(st) {
+      const e = st.eye, env = shared.env;
+      const mod = (v) => v - Math.floor(v / 8) * 8;
+      UB[7] = env.time;
+      UB.set([env.wet, env.puddles, Q.get("retro") === "0" ? 0 : 1, num("pavdbg", 0)], 8);
+      UB.set([mod(e[0]), mod(e[2]), num("pavlift", 0.03), num("pavliftk", 0.0006)], 12);
+      device.queue.writeBuffer(ubuf, 0, UB);
+    },
+    drawGBuffer(pass) {
+      pass.setPipeline(pipeline); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1);
+      pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32"); pass.drawIndexed(I.length);
+      if (lineCount) { pass.setPipeline(linePipeline); pass.setVertexBuffer(0, lineV); pass.setIndexBuffer(lineI, "uint32"); pass.drawIndexed(lineCount); }
+    },
+  };
+}
