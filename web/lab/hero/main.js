@@ -196,8 +196,6 @@ async function boot() {
       lights.setDynamic([
         { pos: w(L.navLeft.position), color: [1, 0.05, 0.02], cd: 40 }, { pos: w(L.navRight.position), color: [0.05, 1, 0.35], cd: 40 },
         { pos: w(L.navTail.position), color: [1, 1, 1], cd: 20 },
-        { pos: w(L.landing.position), color: [1, 0.93, 0.8], cd: L.landing.candela, dir: d(L.landing.direction) },
-        { pos: w([L.navTail.position[0] + 0.25, model.bounds.max[1] + 0.05, 0]), color: [1, 0.06, 0.03], cd: 400, period: 1.3, phase: 0.2 },
       ]);
     }
     lights.update(cam.eye, S.lightStep ?? 0.3);
