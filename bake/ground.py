@@ -18,9 +18,11 @@ between: the projection is linear to 1e-4 pixel over 20 m) and the quad is sampl
 magnification, no minification.
 
 MOSAIC. Where quads overlap (their collars, about 300 m) they are cross-faded over 120 m by distance to each quad's
-edge. Before that each quad is multiplied by one gain per band (linear light), solved by least squares so that every
-pair of overlapping quads has the same mean over the land they share (the gains are recorded; so is the largest
-difference left). That is what removes the steps between flight lines and dates (2 July and 13 September here).
+edge. Before that each quad's colour bands get a gain and an offset (linear light), solved by least squares so that
+every pair of overlapping quads has the same standard deviation and the same mean over the land they share (recorded,
+with the largest difference left). The offset is haze: path radiance added to every pixel, which no gain removes
+(the tile's southern row is visibly hazier than the rows north of it in the 2 July flight, and 13 September differs
+again). That is what removes the steps between quads, flight lines and dates.
 A second vintage (Connecticut) is used only where the first leaves a hole, cross-faded at the first's edge.
 One further gain per band is applied to the whole mosaic so that its mean linear colour equals the old imagery's
 (bake/imagery.py's level 4 over the same tile): everything calibrated against the old photograph (the albedo scale,
@@ -37,9 +39,16 @@ from the one above. Every stored mip of a tile is cut from that same chain (mip 
 pixels over the same ground with a gutter of 8 / 2^m), so a tile's mip 1 and its parent tile are the same pixels and
 level-of-detail transitions cannot show a difference in filtering.
 
-ENCODING. Each tile is written as a KTX 2.0 file holding Basis Universal UASTC LDR 4x4 (RDO, Zstandard
-supercompression) with its 4 mip levels, sRGB transfer function; the page transcodes to BC7, ASTC 4x4 or ETC2 in a
-worker (web/gfx/ktx2-worker.js). `basisu` (Binomial LLC, Apache-2.0) is the encoder: its path and version are recorded.
+ENCODING. Each tile is a KTX 2.0 file of Basis Universal texture data with its 4 mip levels, sRGB transfer
+function; the page transcodes it to ASTC 4x4, BC7 or ETC2 in a worker (web/gfx/ktx2-worker.js). `basisu` (Binomial
+LLC, Apache-2.0) is the encoder: its path and version are recorded. Two codecs, by measurement on 16 tiles of this
+mosaic (NOTES.md: bytes, PSNR of the transcoded tile against the source, transcode time):
+  ETC1S (-q 255)            49.9 kB a tile, 29.7 dB, 1.5 ms to ASTC      everywhere else
+  UASTC LDR 4x4 (RDO 2.0)   135.3 kB a tile, 35.2 dB, 1.7 ms to ASTC     levels 6 and 7 within SHARP_M of the airport's pavement
+Tree canopy at 0.6 m is close to noise, which no block codec stores cheaply; ETC1S softens the finest lines (lane
+paint, roof ridges) a little at three times magnification and nothing at 1:1 from the air, at 37 % of the bytes.
+The apron, the runway's surroundings and the approach lights' ground are where the eye is closest: those get UASTC.
+A tile's file says which it is; the page does not need to know.
 
 VEGETATION. NAIP's fourth band is near-infrared. NDVI = (NIR - red) / (NIR + red) on the mosaic's digital numbers
 separates green vegetation from water, pavement and roofs; the bake writes the fraction of each level-5 pixel
@@ -58,7 +67,7 @@ and, in the repository, world.json's "ground" entry (index name, SHA-256, sizes,
 
 Usage:
   python -I bake/ground_fetch.py web/world <data> [--bbox s,w,n,e]      # the quads at full resolution
-  python -I bake/ground.py web/world <data> --basisu <path/to/basisu> [--jobs 14] [--codec uastc|etc1s] [--stage mosaic|encode]
+  python -I bake/ground.py web/world <data> --basisu <path/to/basisu> [--jobs 14] [--codec etc1s|uastc] [--stage mosaic|encode]
 <data>/naip holds the quads; <data>/work the mosaic between stages (deleted by hand); <data>/ground the output.
 Deterministic for given quads, world.json and basisu build (single-threaded encoder per tile, no timestamps).
 """
@@ -74,7 +83,7 @@ WIDE = 5                         # the finest level baked over the whole tile (2
 FEATHER_M = 120.0                # cross-fade between overlapping quads, metres from a quad's edge (CHOSEN: under half the collar)
 NDVI_VEG = 0.12                  # NDVI above this is vegetation (CHOSEN from the mosaic's histogram: see NOTES)
 CHUNK = 2048                     # destination pixels a side rendered at once
-# UASTC: level 2 (the encoder's default effort), RDO lambda CHOSEN by measurement (NOTES: size against PSNR on 64 tiles).
+SHARP_M = 600.0                  # UASTC within this distance of the airport's surfaces' bounds (CHOSEN: the field and its fence line)
 CODECS = {
     "uastc": ["-uastc", "-uastc_level", "2", "-uastc_rdo_l", "2.0", "-uastc_rdo_d", "8192"],
     "etc1s": ["-etc1s", "-q", "255", "-comp_level", "2"],
@@ -209,7 +218,8 @@ def render(quads, gains, bounds, k, r0, r1, c0, c1, dec, pairs=None):
         src = a[y0:y1, x0:x1]
         lin = np.empty(src.shape, np.float32)
         lin[..., :3] = LUT[src[..., :3]]; lin[..., 3] = src[..., 3] * (1 / 255.0)
-        lin *= np.asarray(gains.get(q.id, [1, 1, 1, 1]), np.float32)
+        g = np.asarray(gains.get(q.id, [1, 1, 1, 1, 0, 0, 0, 0]), np.float32)
+        lin *= g[:4]; lin += g[4:]
         mx = u / dec - x0 - 0.5; my = v / dec - y0 - 0.5
         out = cv2.remap(lin, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         valid = cv2.remap((src.max(axis=2) > 0).astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
@@ -225,8 +235,9 @@ def render(quads, gains, bounds, k, r0, r1, c0, c1, dec, pairs=None):
                 (ia, oa, wa), (ib, ob, wb) = seen[i], seen[j]
                 m = (wa > 0.02) & (wb > 0.02) & (oa[..., 3] > 0.15) & (ob[..., 3] > 0.15)      # land both see (water is dark in NIR)
                 if m.sum() < 500: continue
-                e = pairs.setdefault((ia, ib), [np.zeros(4), np.zeros(4), 0])
-                e[0] += oa[m].sum(axis=0, dtype=np.float64); e[1] += ob[m].sum(axis=0, dtype=np.float64); e[2] += int(m.sum())
+                e = pairs.setdefault((ia, ib), [np.zeros(4), np.zeros(4), 0, np.zeros(4), np.zeros(4)])
+                A, B = oa[m].astype(np.float64), ob[m].astype(np.float64)
+                e[0] += A.sum(axis=0); e[1] += B.sum(axis=0); e[2] += int(m.sum()); e[3] += (A * A).sum(axis=0); e[4] += (B * B).sum(axis=0)
     c0_ = acc[0] / np.maximum(wsum[0], 1e-6)[..., None]
     w0 = np.clip(wsum[0], 0, 1)
     c1_ = acc[1] / np.maximum(wsum[1], 1e-6)[..., None]
@@ -235,28 +246,49 @@ def render(quads, gains, bounds, k, r0, r1, c0, c1, dec, pairs=None):
     cover = np.where(has1, 1.0, (wsum[0] > 1e-4).astype(np.float32))
     return out, cover.astype(np.float32)
 
+def moments(e):
+    """A pair's (mean a, mean b, std a, std b) per band over the land both quads see."""
+    sa, sb, n, qa, qb = e
+    ma, mb = sa / n, sb / n
+    return ma, mb, np.sqrt(np.maximum(qa / n - ma * ma, 1e-12)), np.sqrt(np.maximum(qb / n - mb * mb, 1e-12))
+
 def solve_gains(pairs, ids, reference):
-    """One gain per quad and band: least squares on log means over each pair's shared land, weighted by sqrt(pixels),
-    with the quads in `reference` (the home flight line) held to a mean gain of 1."""
+    """A gain and an offset per quad and colour band (linear light; [g r, g g, g b, 1, o r, o g, o b, 0]): the gains by
+    least squares on the log of the standard deviation over each pair's shared land, the offsets then by least squares
+    on the means, both weighted by sqrt(pixels), with the quads in `reference` held to a mean gain of 1 and a mean offset
+    of 0. An offset because haze is path radiance, added to every pixel: one gain cannot remove it."""
     idx = {q: i for i, q in enumerate(ids)}
-    gains = {q: [1.0] * 4 for q in ids}
-    if not pairs: return gains, 0.0
+    gains = {q: [1.0] * 4 + [0.0] * 4 for q in ids}
+    if not pairs: return gains
+    for band in range(3):
+        for what in ("gain", "offset"):
+            rows, rhs = [], []
+            for (a, b), e in pairs.items():
+                ma, mb, da, db = moments(e); w = math.sqrt(e[2])
+                r = np.zeros(len(ids)); r[idx[a]] = w; r[idx[b]] = -w
+                rows.append(r)
+                rhs.append(-w * math.log(da[band] / db[band]) if what == "gain" else -w * (gains[a][band] * ma[band] - gains[b][band] * mb[band]))
+            r = np.zeros(len(ids))
+            for q in reference: r[idx[q]] = 1e4
+            rows.append(r); rhs.append(0.0)
+            rows.extend(1e-3 * np.eye(len(ids))); rhs.extend([0.0] * len(ids))
+            x = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)[0]
+            for q in ids:
+                if what == "gain": gains[q][band] = float(math.exp(x[idx[q]]))
+                else: gains[q][4 + band] = float(x[idx[q]])
+    return gains
+
+def pair_steps(pairs, gains, keep=lambda a, b: True):
+    """The largest difference left between two quads' means over shared land, as a fraction of the mean (colour bands)."""
     worst = 0.0
-    for band in range(4):
-        rows, rhs = [], []
-        for (a, b), (sa, sb, n) in pairs.items():
-            w = math.sqrt(n)
-            r = np.zeros(len(ids)); r[idx[a]] = w; r[idx[b]] = -w
-            rows.append(r); rhs.append(-w * math.log(sa[band] / sb[band]))
-        r = np.zeros(len(ids))
-        for q in reference: r[idx[q]] = 1e4
-        rows.append(r); rhs.append(0.0)
-        rows.extend(1e-3 * np.eye(len(ids))); rhs.extend([0.0] * len(ids))
-        x = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)[0]
-        for q in ids: gains[q][band] = float(math.exp(x[idx[q]]))
-        for (a, b), (sa, sb, n) in pairs.items():
-            if band < 3: worst = max(worst, abs(math.log(sa[band] * gains[a][band] / (sb[band] * gains[b][band]))))
-    return gains, worst
+    for (a, b), e in pairs.items():
+        if not keep(a, b): continue
+        ma, mb, _, _ = moments(e)
+        ga, gb = gains.get(a, [1] * 4 + [0] * 4), gains.get(b, [1] * 4 + [0] * 4)
+        for band in range(3):
+            xa, xb = ga[band] * ma[band] + ga[4 + band], gb[band] * mb[band] + gb[4 + band]
+            worst = max(worst, abs(xa - xb) / max(1e-6, 0.5 * (xa + xb)))
+    return worst
 
 # ---------------------------------------------------------------------------------------------------------- pyramid
 
@@ -424,20 +456,24 @@ def stage_mosaic(world_dir, data, world, log, save=True):
     # a year and a season apart and so not one gain, bent the first's gains: 21 % left in a pair.)
     rank = {q.id: q.rank for q in quads}
     first = {kv: v for kv, v in pairs.items() if rank[kv[0]] == 0 and rank[kv[1]] == 0}
-    gains, worst = solve_gains(first, [q.id for q in quads if q.rank == 0], ref)
+    gains = solve_gains(first, [q.id for q in quads if q.rank == 0], ref)
     for q in quads:
         if q.rank == 0: continue
-        num, den = np.zeros(4), 0.0
-        for (a, b), (sa, sb, n) in pairs.items():
+        lg, off, den = np.zeros(3), np.zeros(3), 0.0
+        mine = []
+        for (a, b), e in pairs.items():
             if q.id not in (a, b) or rank[a] == rank[b]: continue
-            other, so, sq = (b, sb, sa) if a == q.id else (a, sa, sb)
-            num += math.sqrt(n) * np.log(so * np.array(gains[other]) / sq); den += math.sqrt(n)
-        gains[q.id] = [float(g) for g in np.exp(num / den)] if den else [1.0] * 4
-        gains[q.id][3] = 1.0
-    before = max((abs(math.log(sa[b] / sb[b])) for (sa, sb, n) in first.values() for b in range(3)), default=0.0)
-    cross = max((abs(math.log(sa[b] * gains[a][b] / (sb[b] * gains[c][b]))) for (a, c), (sa, sb, n) in pairs.items() if rank[a] != rank[c] for b in range(3)), default=0.0)
-    log(f"gains from {len(first)} overlapping pairs of the first vintage: largest step in a pair's mean before {math.exp(before) - 1:.3f}, after {math.exp(worst) - 1:.3f}; "
-        f"against the second vintage after its gains {math.exp(cross) - 1:.3f}")
+            ma, mb, da, db = moments(e)
+            other, mo, do, mq, dq = (b, mb, db, ma, da) if a == q.id else (a, ma, da, mb, db)
+            go = np.array(gains[other]); w = math.sqrt(e[2])
+            lg += w * np.log(go[:3] * do[:3] / dq[:3]); den += w; mine.append((w, go[:3] * mo[:3] + go[4:7], mq[:3]))
+        g = np.exp(lg / den) if den else np.ones(3)
+        for w, target, mq in mine: off += w * (target - g * mq)
+        gains[q.id] = [*map(float, g), 1.0, *map(float, off / den if den else off), 0.0]
+    same = lambda a, b: rank[a] == 0 and rank[b] == 0
+    before, worst, cross = pair_steps(pairs, {}, same), pair_steps(pairs, gains, same), pair_steps(pairs, gains, lambda a, b: rank[a] != rank[b])
+    log(f"gains and offsets from {len(first)} overlapping pairs of the first vintage: largest step in a pair's mean before {before:.3f}, after {worst:.3f}; "
+        f"against the second vintage after its own {cross:.3f}")
 
     # 2. Level 5 over the whole tile.
     m5 = np.zeros((rows, cols, 4), np.uint8); cov5 = np.zeros((rows, cols), np.float32)
@@ -496,7 +532,7 @@ def stage_mosaic(world_dir, data, world, log, save=True):
     else:
         r0w = r1w = c0w = c1w = 0; v7 = np.zeros((0, 0), bool); cleaned = None; m7 = None
     if save: np.save(os.path.join(work, "m5.npy"), m5); np.save(os.path.join(work, "v7.npy"), v7)
-    meta = {"bounds": bounds, "window7": [r0w, r1w, c0w, c1w], "gains": gains, "gain_reference": ref, "pair_step_before": math.exp(before) - 1, "pair_step_after": math.exp(worst) - 1, "second_vintage_step_after": math.exp(cross) - 1,
+    meta = {"bounds": bounds, "window7": [r0w, r1w, c0w, c1w], "gains": gains, "gain_reference": ref, "pair_step_before": before, "pair_step_after": worst, "second_vintage_step_after": cross,
             "pairs": len(pairs), "pavement_cleaned": cleaned,
             "quads": [{"id": q.id, "state": q.item["state"], "year": q.item["year"], "date": q.item["date"], "gsd": q.item["gsd"], "href": q.item["href"], "rank": q.rank,
                        "full_resolution": q.local, "sha256": q.item.get("sha256"), "bytes": q.item.get("bytes")} for q in quads]}
@@ -572,13 +608,23 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
     if limit: want = want[:: max(1, len(want) // limit)]
     log(f"tiles to encode: {len(want)} ({sum(1 for t in want if t[0] == 6)} at level 6, {sum(1 for t in want if t[0] == 7)} at level 7)")
     tmp = tempfile.mkdtemp(prefix="ground-", dir=work)
-    stage = os.path.join(work, "tiles-" + codec); os.makedirs(stage, exist_ok=True)
+    sharp = set()
+    if world.get("airport_surfaces") and codec != "uastc":
+        b = world["airport_surfaces"]["bounds"]; dla = SHARP_M / 110950.0; dlo = SHARP_M / (111320.0 * math.cos(math.radians(b["north"])))
+        for k in (6, 7):
+            n = 2 ** k; th, tw = (bounds["north"] - bounds["south"]) / n, (bounds["east"] - bounds["west"]) / n
+            for (kk, x, y) in want:
+                if kk == k and bounds["west"] + x * tw < b["east"] + dlo and bounds["west"] + (x + 1) * tw > b["west"] - dlo and bounds["south"] + y * th < b["north"] + dla and bounds["south"] + (y + 1) * th > b["south"] - dla: sharp.add((kk, x, y))
+    which = lambda t: "uastc" if t in sharp else codec
+    staged = lambda t: os.path.join(work, "tiles-" + which(t), f"{t[0]}-{t[1]}-{t[2]}.ktx2")
+    for c in {codec, "uastc"}: os.makedirs(os.path.join(work, "tiles-" + c), exist_ok=True)
+    log(f"codec {codec}; UASTC for {len(sharp)} tiles about the airport")
     t0 = time.time()
     def one(t):
         k, x, y = t
-        p = os.path.join(stage, f"{k}-{x}-{y}.ktx2")
+        p = staged(t)
         if not os.path.exists(p):
-            data_ = encode(basisu, codec, tile_mips(levels, k, x, y), tmp, f"{k}-{x}-{y}")
+            data_ = encode(basisu, which(t), tile_mips(levels, k, x, y), tmp, f"{k}-{x}-{y}")
             open(p + ".part", "wb").write(data_); os.replace(p + ".part", p)
         b = open(p, "rb").read()
         return [k, x, y, hashlib.sha256(b).hexdigest()[:16], len(b)]
@@ -588,7 +634,7 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
     ver = (subprocess.run([basisu], capture_output=True, text=True).stdout.strip().splitlines() or ["basisu"])[0]
     index = sorted(index)
     # Every tile's SHA-256 (sha256sum format, paths inside the pyramid's directory); the index binds it by its hash.
-    full = {(k, x, y): hashlib.sha256(open(os.path.join(stage, f"{k}-{x}-{y}.ktx2"), "rb").read()).hexdigest() for k, x, y, _, _ in index}
+    full = {(k, x, y): hashlib.sha256(open(staged((k, x, y)), "rb").read()).hexdigest() for k, x, y, _, _ in index}
     sums = "".join(f"{full[(k, x, y)]}  {k}/{x}-{y}.ktx2\n" for k, x, y, _, _ in index).encode()
     # Which tiles exist above the level baked everywhere: one bit per tile, row y from the south, bit x (base64).
     import base64
@@ -599,7 +645,8 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
             if kk == k: bits[y * n + x] = 1
         if bits.any(): coverage[str(k)] = base64.b64encode(np.packbits(bits, bitorder="little").tobytes()).decode()
     body = {"format": 2, "tile": [TW, TH], "content": [CW, CH], "gutter": GUTTER, "mips": MIPS, "levels": LEVELS, "bounds": bounds, "full": WIDE, "coverage": coverage,
-            "encoding": {"type": "ktx2", "codec": codec, "basisu": ver, "args": CODECS[codec], "transfer": "sRGB"},
+            "encoding": {"type": "ktx2", "codec": codec, "basisu": ver, "args": CODECS[codec], "transfer": "sRGB",
+                         "sharp": {"codec": "uastc", "args": CODECS["uastc"], "tiles": len(sharp), "within_m_of_airport_surfaces": SHARP_M} if sharp else None},
             "addressing": "level k: 2^k x 2^k tiles over bounds, x east and y north from the south-west corner; <dir>/<k>/<x>-<y>.ktx2; 272 x 360 px cover a tile, 8 px gutter",
             "mean_linear_luminance": round(lum, 5), "tiles": len(index), "tile_bytes": sum(t[4] for t in index), "sums_sha256": hashlib.sha256(sums).hexdigest()}
     text = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
@@ -607,7 +654,7 @@ def stage_encode(world_dir, data, world, basisu, codec, jobs, log, limit=None, m
     d = os.path.join(out, name)
     for k in range(LEVELS): os.makedirs(os.path.join(d, str(k)), exist_ok=True)
     for k, x, y, h, n in index:
-        src = os.path.join(stage, f"{k}-{x}-{y}.ktx2"); dst = os.path.join(d, str(k), f"{x}-{y}.ktx2")
+        src = staged((k, x, y)); dst = os.path.join(d, str(k), f"{x}-{y}.ktx2")
         if os.path.exists(dst): os.remove(dst)
         try: os.link(src, dst)                    # the staged file itself (hundreds of megabytes are not copied)
         except OSError: open(dst, "wb").write(open(src, "rb").read())
@@ -650,7 +697,7 @@ def main():
     mem = None
     if stage in ("all", "mosaic"): mem = stage_mosaic(world_dir, data, world, log, save=stage == "mosaic")
     if stage in ("all", "encode"):
-        entry = stage_encode(world_dir, data, world, arg("--basisu", "basisu"), arg("--codec", "uastc"), int(arg("--jobs", "8")), log, int(arg("--limit", "0")) or None, mem)
+        entry = stage_encode(world_dir, data, world, arg("--basisu", "basisu"), arg("--codec", "etc1s"), int(arg("--jobs", "8")), log, int(arg("--limit", "0")) or None, mem)
         if "--limit" not in sys.argv:
             world["ground"] = entry
             json.dump(world, open(os.path.join(world_dir, "world.json"), "w"), indent=1)
