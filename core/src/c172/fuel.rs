@@ -127,6 +127,7 @@ pub struct Sampling {
 /// One tick: the outlets and vents, the BOTH split, water drawn toward the engine, the gauges. `fuel` is the tanks'
 /// fuel at the end of the tick, `drawn` what each gave during it (kg), `lateral` the sideways specific force over g,
 /// `gauge_power` the gauges' supply over the regulated voltage (0 when unpowered).
+#[allow(clippy::too_many_arguments)] // the fuel system's inputs from four other systems, each named
 pub fn advance(
     sys: &FuelSystem,
     fuel: [f64; 2],
@@ -148,10 +149,10 @@ pub fn advance(
     // Water: a tank feeding draws its settled water first, into the strainer; past the bowl it goes on as a slug.
     let mut water = sys.water;
     let mut strainer = sys.strainer;
-    for i in 0..2 {
-        if drawn[i] > 0.0 && water[i] > SUMP_HOLD {
-            let take = drawn[i].min(water[i] - SUMP_HOLD);
-            water[i] -= take;
+    for (w, d) in water.iter_mut().zip(drawn) {
+        if d > 0.0 && *w > SUMP_HOLD {
+            let take = d.min(*w - SUMP_HOLD);
+            *w -= take;
             strainer += take;
         }
     }
@@ -160,9 +161,9 @@ pub fn advance(
     strainer -= over;
     let slug = (sys.slug + over - flow * dt).max(0.0);
     // Sampling drains a cupful from where it is taken.
-    for i in 0..2 {
-        if sampling.sumps[i] {
-            water[i] = (water[i] - SAMPLE).max(0.0);
+    for (w, sampled) in water.iter_mut().zip(sampling.sumps) {
+        if sampled {
+            *w = (*w - SAMPLE).max(0.0);
         }
     }
     if sampling.strainer {

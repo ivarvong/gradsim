@@ -15,6 +15,7 @@
 //! source of the behaviour checked: a failed alternator shows a discharge; a failed regulator a full charge; the
 //! over-voltage relay removes the field and lights LOW VOLTAGE, and cycling MASTER, ALT resets it.
 use super::panel::{id, Panel, ITEMS};
+use crate::num;
 
 /// Cells of the battery, and the open-circuit voltage per cell flat and full (lead-acid, about 1.95 and 2.12 V).
 pub const CELLS: f64 = 12.0;
@@ -256,7 +257,7 @@ pub fn solve(e: &Electrical, panel: &mut Panel, demand: &Demand, faults: &Faults
     let battery_in = panel.on(id::MASTER_BATTERY) && !faults.battery;
     let alt_switch = panel.on(id::MASTER_ALTERNATOR);
     // The over-voltage relay resets when MASTER, ALT is cycled (off, then on).
-    let over_tripped = e.over_tripped && !(alt_switch && !e.alternator_switch);
+    let over_tripped = e.over_tripped && (e.alternator_switch || !alt_switch);
     let field = alt_switch && panel.on(id::CB_ALTERNATOR_FIELD) && !over_tripped && (e.bus > 0.0 || battery_in);
     let output = panel.on(id::CB_ALTERNATOR);
     let alt_rpm = demand.engine * super::engine::RPM * PULLEY;
@@ -389,7 +390,7 @@ pub fn solve(e: &Electrical, panel: &mut Panel, demand: &Demand, faults: &Faults
     let over_time = if bus > OVER_VOLTAGE { e.over_time + dt } else { 0.0 };
     let over_tripped = over_tripped || over_time >= OVER_TIME;
     let polarisation = if dt > 0.0 {
-        e.polarisation + (-battery_current * POLARISATION_R - e.polarisation) * (1.0 - (-dt / POLARISATION_TAU).exp())
+        e.polarisation + (-battery_current * POLARISATION_R - e.polarisation) * (1.0 - num::exp(-dt / POLARISATION_TAU))
     } else {
         e.polarisation
     };

@@ -46,7 +46,7 @@ fn take_off() -> State {
     let s = fly(&veh, &env, &anchor, s, 6.0, |_| with(analog(0.0, 0.0, 0.0, 0.5), |u| u.magnetos = Magnetos::Left));
     let s = fly(&veh, &env, &anchor, s, 4.0, |_| with(analog(0.0, 0.0, 0.0, 0.5), |u| u.carb_heat = Lever::FULL));
     fly(&veh, &env, &anchor, s, 50.0, |snap| {
-        let (roll, yaw) = level(&snap);
+        let (roll, yaw) = level(snap);
         let kias = snap.indicated_airspeed / KT;
         let pitch = if kias < 55.0 { 0.0 } else { (0.14 - snap.pitch.radians()) * 2.0 - snap.body_rate[1] * 0.5 };
         analog(pitch.clamp(-1.0, 1.0), roll, yaw, 1.0)
@@ -62,7 +62,7 @@ fn weather(icing: bool) -> State {
     let (veh, env, anchor, s) = session(text, Spawn::airborne(900.0, 50.0).unwrap());
     fly(&veh, &env, &anchor, s, 90.0, |snap| {
         let t = snap.tick as f64 / HZ as f64;
-        let (roll, yaw) = level(&snap);
+        let (roll, yaw) = level(snap);
         let pitch = (0.03 - snap.pitch.radians()) * 2.0 - snap.body_rate[1] * 0.5;
         let mut u = analog(pitch.clamp(-1.0, 1.0), roll, yaw, 0.7);
         u.flaps = if (20.0..50.0).contains(&t) { FlapLever::Twenty } else { FlapLever::Up };
@@ -96,7 +96,7 @@ fn failures() -> State {
     let text = "fail alternator at 5\nfail vacuum at 0\nfail static at 20\nfail engine at 40";
     let (veh, env, anchor, s) = session(text, Spawn::airborne(900.0, 50.0).unwrap());
     fly(&veh, &env, &anchor, s, 70.0, |snap| {
-        let (roll, yaw) = level(&snap);
+        let (roll, yaw) = level(snap);
         let pitch = (0.02 - snap.pitch.radians()) * 2.0 - snap.body_rate[1] * 0.5;
         analog(pitch.clamp(-1.0, 1.0), roll, yaw, 0.7)
     })

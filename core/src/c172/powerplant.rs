@@ -288,11 +288,13 @@ pub fn advance(
         if air_flow > 0.0 { air_flow } else { 0.85 * DISPLACEMENT * map / (R_AIR * air.temperature) * w / (4.0 * core::f64::consts::PI) };
     // Released energy: the fuel that burns, limited by the air on the rich side.
     let burnt = if running { air_flow * STOICHIOMETRIC * phi.min(1.0) * HEATING_VALUE } else { 0.0 };
-    let cooling_speed = num::sqrt(air.airspeed * air.airspeed + (JET_SPEED * (rpm / engine::RATED_RPM)).powi(2));
+    let jet = JET_SPEED * (rpm / engine::RATED_RPM);
+    let cooling_speed = num::sqrt(air.airspeed * air.airspeed + jet * jet);
     let flux = num::pow((air.density * cooling_speed).max(0.0), 0.6);
     // Detonation: knock index from manifold pressure, the charge's and the heads' temperature, and the mixture.
     let charge_t = air.temperature + u.carb_heat * engine::CARB_HEAT_RISE;
-    let lean_peak = num::exp(-((phi - 1.0) / 0.25).powi(2));
+    let off_peak = (phi - 1.0) / 0.25;
+    let lean_peak = num::exp(-(off_peak * off_peak));
     let index = if running {
         (map / KNOCK_MAP)
             * (charge_t / 288.15)

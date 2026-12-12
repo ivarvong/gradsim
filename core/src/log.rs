@@ -107,6 +107,7 @@ pub enum TerrainRef {
 
 /// The vehicle and how it started, with its control rows.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // one per log read
 pub enum Flight {
     C172 { scenario: Scenario, rows: Vec<(u64, Controls)>, sets: Vec<(u64, usize, i32)> },
     Sr71 { start: Sr71Start, rows: Vec<(u64, sr71::controls::Controls)> },
