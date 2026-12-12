@@ -207,7 +207,7 @@ fn backdrop(d: vec3f, stage: f32) -> vec3f {
 /** Optical depth toward the sun as the production march takes it: eight samples, each step longer than the last. */
 fn sunTau(p: vec3f) -> f32 {
   var tau = 0.0; var t = 0.0; var ds = 30.0 / U.p2.x;
-  for (var k = 0; k < 8; k++) { tau += dens(p + U.sun.xyz * (t + 0.5 * ds), ds * U.p2.x).x * ds; t += ds; ds *= 1.75; }
+  for (var k = 0; k < 8; k++) { tau += dens(p + U.sun.xyz * (t + 0.5 * ds), max(ds * U.p2.x, 120.0)).x * ds; t += ds; ds *= 1.75; }
   return tau * U.sun.w + shadowTau(p + U.sun.xyz * t);
 }
 /** The source function at p for a ray along d: what stage shows which terms. */
@@ -221,9 +221,10 @@ fn source(p: vec3f, d: vec3f, stage: f32) -> vec3f {
     // The orders after the first, as the production march has them (Wrenninge's octaves: each slower through the
     // cloud and broader in angle), and the sky and ground through the cloud's own baked visibility.
     let p1 = hgP(c, 0.55); let p2 = hgP(c, 0.25); let p3 = 1.0 / (4.0 * PI);
-    S += E * (2.0 * p3 * exp(-tau) + 0.9 * p1 * exp(-0.35 * tau) + 0.7 * p2 * exp(-0.12 * tau) + 0.35 * p3 * exp(-0.04 * tau));
     let v = voxel(p);
-    S += 0.5 * (skyL(vec3f(0.0, 1.0, 0.0)) * 1.4 * v.g + skyL(vec3f(0.0, -1.0, 0.0)) * v.b);
+    // (Creases see less of the cloud's own glow: the baked openness scales the diffuse orders.)
+    S += E * msOrders(tau, p1, p2, p3) * (0.4 + 0.6 * v.g);
+    S += 0.25 * (skyL(vec3f(0.0, 1.0, 0.0)) * 1.4 * v.g + skyL(vec3f(0.0, -1.0, 0.0)) * v.b);
   }
   return S;
 }

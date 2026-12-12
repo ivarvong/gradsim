@@ -316,7 +316,8 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
     d += ds;
     if (he > CU.ext.y || he < CU.ext.x) { break; }
     let w = wxAt(qe);
-    sum += max(cloudDensity(qe, he, w, ds, k < 2), 0.0) * ds;
+    // (Light diffuses over a transport mean free path, some 150 m: the sun sees the cloud without its finest puffs.)
+    sum += max(cloudDensity(qe, he, w, max(ds, 120.0), false), 0.0) * ds;
     ds *= 1.75;
   }
   var tau = sum * CU.dens.x;
@@ -510,7 +511,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         // isotropic source with the same attenuation (which is what makes a face turned from the sun darker than one
         // turned to it: Lommel-Seeliger); then two slower, broader octaves and a deep one for the glow inside
         // (Wrenninge's octaves; the weights sum to the fluence a conservative medium holds near its lit surface).
-        S += Esun * (pSun * exp(-tau) + msK * (2.0 * p3 * exp(-tau) + 0.9 * p1 * exp(-0.35 * tau) + 0.7 * p2 * exp(-0.12 * tau) + 0.35 * p3 * exp(-0.04 * tau)));
+        S += Esun * (pSun * exp(-tau) + msK * msOrders(tau, p1, p2, p3) * (0.4 + 0.6 * vis.x));
         if (CU.misc.y > 2.5 && CU.misc.y < 3.5) { dbgC += T * (1.0 - Tstep) * vec3f(tau / 40.0); }
       }
       if (CU.misc.y > 4.5) { S = vec3f(0.0); }
