@@ -16,7 +16,7 @@
 //     wheelL, wheelR, noseWheel: positive = rolling forward.
 import { toW } from "./frame.js";
 import { IN, fs, wl, at as stationAt, SECTIONS, sectionAt, THRUST_WL, PROP_FS, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY,
-  TAIL_WL, FIN_TIP_WL, EYE, CORE_EYE, LAMPS, PANEL, SCREEN, screenPoint, topWL } from "../../../aircraft/c172-geometry.js";
+  TAIL_WL, FIN_TIP_WL, EYE, CORE_EYE, LAMPS, PANEL, SCREEN, screenPoint, topWL, GLARE, glareWL } from "../../../aircraft/c172-geometry.js";
 import { buildCabin, MAT as CAB, PARTS as CABPART, partTransforms, HOLES, INSTRUMENTS, PANEL_N, PANEL_R, PANEL_U, onPanel, panelTopWL } from "../../../aircraft/c172-cabin.js";
 import { INST } from "../../../aircraft/c172-faces-glsl.js";
 import { drawFaces, CELLS, GRID as INK_GRID, DUAL, fuelFraction, oilTFraction, oilPFraction, OIL_T, OIL_P, ammAngle, SUCTION, suctionAngle,
@@ -53,13 +53,13 @@ const toB = (v) => [v[0], -v[2], v[1]];
  */
 export const MATERIALS = [
   { name: "paintWhite", baseColor: [0.78, 0.78, 0.76], metallic: 0, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.2, transmission: 0, emissive: [0, 0, 0] },
-  { name: "paintStripe", baseColor: [0.03, 0.06, 0.16], metallic: 0, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.2, transmission: 0, emissive: [0, 0, 0] },
-  { name: "paintPinstripe", baseColor: [0.50, 0.34, 0.08], metallic: 0, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.2, transmission: 0, emissive: [0, 0, 0] },
+  { name: "paintStripe", baseColor: [0.012, 0.05, 0.135], metallic: 0, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.2, transmission: 0, emissive: [0, 0, 0] },
+  { name: "paintPinstripe", baseColor: [0.58, 0.12, 0.015], metallic: 0, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.2, transmission: 0, emissive: [0, 0, 0] },
   { name: "doorSeam", baseColor: [0.27, 0.27, 0.265], metallic: 0, roughness: 0.6, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "aluminiumPolished", baseColor: [0.913, 0.922, 0.924], metallic: 1, roughness: 0.12, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "aluminiumBare", baseColor: [0.776, 0.784, 0.785], metallic: 1, roughness: 0.38, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "rubber", baseColor: [0.03, 0.03, 0.03], metallic: 0, roughness: 0.85, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "matteBlack", baseColor: [0.02, 0.02, 0.02], metallic: 0, roughness: 0.9, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "matteBlack", baseColor: [0.016, 0.016, 0.017], metallic: 0, roughness: 1.0, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "darkTrim", baseColor: [0.12, 0.12, 0.12], metallic: 0, roughness: 0.85, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "glass", baseColor: [1, 1, 1], metallic: 0, roughness: 0.03, clearcoat: 0, clearcoatRoughness: 0, transmission: 1, ior: 1.5, transmittance: 0.92, emissive: [0, 0, 0] },
   { name: "propTipWhite", baseColor: [0.75, 0.75, 0.75], metallic: 0, roughness: 0.5, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
@@ -68,7 +68,7 @@ export const MATERIALS = [
   { name: "instrumentFace", baseColor: [1, 1, 1], texture: "panelAtlas", metallic: 0, roughness: 0.55, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "instrumentPanel", detail: "wrinkle", baseColor: [0.095, 0.096, 0.100], metallic: 0, roughness: 0.86, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "bezel", baseColor: [0.016, 0.016, 0.016], metallic: 0, roughness: 0.38, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "glareshield", detail: "leather", baseColor: [0.034, 0.036, 0.040], metallic: 0, roughness: 0.9, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "glareshield", detail: "leather", baseColor: [0.008, 0.010, 0.014], metallic: 0.85, roughness: 1.0, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "interiorPlastic", detail: "pebble", baseColor: [0.42, 0.40, 0.36], metallic: 0, roughness: 0.62, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "headliner", detail: "fabric", baseColor: [0.55, 0.53, 0.48], metallic: 0, roughness: 0.95, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "seatFabric", detail: "fabric", baseColor: [0.16, 0.17, 0.20], metallic: 0, roughness: 0.9, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
@@ -87,9 +87,22 @@ export const MATERIALS = [
   // (orange) display segments, the only emissive thing in the cabin. All ILLUSTRATIVE.
   { name: "panelSheet", detail: "wrinkle", baseColor: [1, 1, 1], texture: "panelAtlas", metallic: 0, roughness: 0.82, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "avionicsFace", baseColor: [1, 1, 1], texture: "panelAtlas", glow: 0.03, metallic: 0, roughness: 0.42, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
-  { name: "postPaint", baseColor: [0.30, 0.29, 0.265], metallic: 0, roughness: 0.5, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "postPaint", baseColor: [0.13, 0.13, 0.125], metallic: 0, roughness: 0.5, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "antennaWhite", baseColor: [0.72, 0.72, 0.70], metallic: 0, roughness: 0.4, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
   { name: "exhaustSteel", baseColor: [0.30, 0.24, 0.19], metallic: 1, roughness: 0.55, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  // Task C (hero): the cowl deck's anti-glare panel (flat black paint, a little chalked), lamp lenses, tyre sidewalls,
+  // the chromed oleo, the stitched edge of the glareshield. All ILLUSTRATIVE values.
+  { name: "antiGlare", detail: "pebble", baseColor: [0.010, 0.012, 0.016], metallic: 0.6, roughness: 1.0, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "lensRed", baseColor: [0.45, 0.012, 0.008], metallic: 0, roughness: 0.12, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "lensGreen", baseColor: [0.01, 0.30, 0.10], metallic: 0, roughness: 0.12, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "lensClear", baseColor: [0.62, 0.64, 0.66], metallic: 0, roughness: 0.10, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "reflector", baseColor: [0.90, 0.90, 0.88], metallic: 1, roughness: 0.16, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "chrome", baseColor: [0.93, 0.93, 0.93], metallic: 1, roughness: 0.07, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "tyre", detail: "tyre", baseColor: [0.022, 0.022, 0.024], metallic: 0, roughness: 0.82, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  // A cavity's darkness (the cowl's inlets: light that goes in does not come out). `metallic` on the matt blacks is
+  // not metal: it lowers the lighting pass's fixed 4 % dielectric reflectance towards the albedo (see the report).
+  { name: "void", baseColor: [0.004, 0.004, 0.004], metallic: 0.8, roughness: 1.0, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
+  { name: "stitch", baseColor: [0.16, 0.15, 0.13], metallic: 0, roughness: 0.9, clearcoat: 0, clearcoatRoughness: 0, transmission: 0, emissive: [0, 0, 0] },
 ];
 const M = Object.fromEntries(MATERIALS.map((m, i) => [m.name, i]));
 /** aircraft/c172-cabin.js MAT -> MATERIALS index. */
@@ -108,7 +121,9 @@ const PART = { body: 0, leftAileron: 1, rightAileron: 2, elevator: 3, rudder: 4 
 /** Control travel (radians), TCDS 3A12; flaps 0, 10, 20, 30 degrees. */
 export const TRAVEL = { elevatorUp: 28 * D, elevatorDown: 23 * D, aileronUp: 20 * D, aileronDown: 15 * D, rudder: 16.17 * D, flap: 30 * D };
 /** Where the pieces are cut: flap and aileron spans (m from the centreline), and the chord fractions of their noses. */
-const CUT = { flapTo: 2.9, aileronTo: 5.1, tipFrom: 5.4, flapT: 0.70, aileronT: 0.75, gap: 0.005, elevatorT: 0.59, rudderT: 0.59, tailFixedT: 0.58, spinnerR: 0.18 };
+/** The landing and taxi lamps' bay in the left wing's leading edge: span (m from the centreline) and chord fraction. */
+const LAMP_BAY = { y0: 2.17, y1: 2.43, t: 0.07 };
+const CUT = { flapTo: 2.9, aileronTo: 5.1, tipFrom: 5.4, flapT: 0.70, aileronT: 0.75, gap: 0.005, elevatorT: 0.59, rudderT: 0.59, tailFixedT: 0.58, spinnerR: 0.15 };
 
 /** NACA 4-digit thickness and camber at chord fraction t: [upper, lower] offsets (up positive, of chord). */
 function naca(t, camber, pos, thick) {
@@ -121,30 +136,47 @@ const wingZ = (y) => WING.z - Math.abs(y) * Math.tan(WING.dihedral);
 const htLe = (y) => -4.40 - Math.abs(y) * 0.12, htCh = (y) => 1.2 - Math.abs(y) / 1.725 * 0.3;
 const finAt = (h) => ({ z: FIN_Z + h * (FIN_TIP_Z - FIN_Z), xle: -3.95 - h * 1.15, chord: 1.55 - h * 0.75 });
 
+// Paint classes: 0 paint, 1 glass, 2 the band, 3 door seam, 4 the pinstripe, 5 the anti-glare panel on the cowl's deck
+// (from the nose bowl to the windscreen's base, 0.24 m either side; ILLUSTRATIVE), 6 window seal.
+/** The glazing of the fuselage skin (the page's own windows): windscreen, door windows, rear side windows, rear window. */
+function glazed(b, n) {
+  const [x, y, z] = b, ay = Math.abs(y);
+  if (x < fs(7.5) && x > fs(33) && z < wl(16.4) + ay * 0.16 && n[0] > 0.06) return true;
+  const side = Math.abs(n[1]) > 0.5;
+  if (side && z < wl(13) && z > wl(28.5) && x < fs(30.5) + (z - wl(13)) * 0.29 && x > fs(62.5)) return true;
+  if (side && z < wl(13.5) && z > wl(28) + Math.max(0, fs(88) - x) * 0.25 && x < fs(68.5) && x > fs(98) + (z - wl(13.5)) * 0.6) return true;
+  return n[2] < -0.45 && x < fs(92) && x > fs(112) && ay < 0.34 && z < wl(22.5);
+}
 /**
- * The page's paint scheme and glazing as a function of the body position and normal (page axes): a port of
- * layers/aircraft.js AC_FS `region`, which the page evaluates per fragment. 0 paint, 1 glass, 2 stripe, 3 door seam,
- * 4 pinstripe; 5 the anti-glare panel on the cowl's deck, which is NOT in the page's scheme (added here because the
- * hero wants one: from the nose bowl to the windscreen's base, 0.24 m either side; ILLUSTRATIVE).
+ * The livery (ORIGINAL to this repo, designed here; no operator's or maker's scheme): white, with a deep blue band low on
+ * the fuselage that starts as a point at the nose bowl, runs under the doors and sweeps up over the tailcone through the
+ * fin and rudder, and an orange pinstripe riding above it; the fin's cap blue over an orange line.
+ * sweep(x) -> [centre z, width] of the band in the side view (page axes, z down).
  */
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function sweep(x) {
+  const u = Math.max(0, -0.8 - x);
+  return [0.30 - 0.025 * Math.max(0, x) ** 2 - 0.012 * u ** 2.6, 0.20 * (1 - 0.85 * smooth(0.3, 2.05, x)) * (1 - 0.35 * smooth(1.0, 2.6, u)) * (1 + 0.5 * smooth(3.4, 4.6, u))];
+}
 function paintRegion(b, n, antiGlare) {
   const [x, y, z] = b, ay = Math.abs(y);
-  if (x < fs(7.5) && x > fs(33) && z < wl(16.4) + ay * 0.16 && n[0] > 0.06) return 1;
+  if (glazed(b, n)) return 1;
+  // The windows' rubber seals: 16 mm of black round every pane.
+  for (let k = 0; k < 3; k++) for (const s of [-0.016, 0.016]) { const q = [x, y, z]; q[k] += s; if (glazed(q, n)) return 6; }
   const side = Math.abs(n[1]) > 0.5;
-  if (side && z < wl(13) && z > wl(28.5) && x < fs(30.5) + (z - wl(13)) * 0.29 && x > fs(62.5)) return 1;
-  if (side && z < wl(13.5) && z > wl(28) + Math.max(0, fs(88) - x) * 0.25 && x < fs(68.5) && x > fs(98) + (z - wl(13.5)) * 0.6) return 1;
-  if (n[2] < -0.45 && x < fs(92) && x > fs(112) && ay < 0.34 && z < wl(22.5)) return 1;
-  if (side && Math.abs(x - fs(28) - (z - wl(13)) * 0.29) < 0.012 && z > wl(40) && z < wl(-19)) return 3;
-  if (side && Math.abs(x - fs(65.3)) < 0.010 && z > wl(40) && z < wl(-19)) return 3;
-  const sweep = Math.max(0, -3.9 - x) * 0.22;
-  if (side && z > 0.10 - sweep && z < 0.21 - sweep && x > -5.3 && x < 1.95) return 2;
-  if (side && z > 0.235 - sweep && z < 0.265 - sweep && x > -5.0 && x < 1.9) return 4;
-  if (x < -4.6 && Math.abs(n[1]) > 0.6 && z < -0.90 && z > -1.05) return 2;
-  if (x < -4.6 && Math.abs(n[1]) > 0.6 && z < -1.08 && z > -1.12) return 4;
+  if (side && Math.abs(x - fs(28) - (z - wl(13)) * 0.29) < 0.006 && z > wl(40) && z < wl(-19)) return 3;
+  if (side && Math.abs(x - fs(65.3)) < 0.005 && z > wl(40) && z < wl(-19)) return 3;
+  if (Math.abs(n[1]) > 0.3 && x < 2.08) {
+    const [zc, w] = sweep(x), d = z - zc, t = Math.min(0.045, Math.max(0.018, 0.25 * w));
+    if (Math.abs(d) < w / 2) return 2;
+    if (d < -w / 2 - 0.028 && d > -w / 2 - 0.028 - t) return 4;
+  }
+  if (x < -4.6 && Math.abs(n[1]) > 0.6 && z < FIN_TIP_Z + 0.15) return 2;
+  if (x < -4.6 && Math.abs(n[1]) > 0.6 && z > FIN_TIP_Z + 0.175 && z < FIN_TIP_Z + 0.205) return 4;
   if (antiGlare && n[2] < -0.7 && ay < 0.24 && x >= fs(7.5) && x < fs(-30)) return 5;
   return 0;
 }
-const REGION_MAT = [M.paintWhite, M.glass, M.paintStripe, M.doorSeam, M.paintPinstripe, M.matteBlack];
+const REGION_MAT = [M.paintWhite, M.glass, M.paintStripe, M.doorSeam, M.paintPinstripe, M.antiGlare, M.rubber];
 
 // ---- Mesh tools --------------------------------------------------------------------------------------------------------
 
@@ -305,7 +337,7 @@ function partBuilder(name, group) {
       }
     },
     /** Loose triangles of one material (or [p0, p1, p2, material] each), with creased normals. */
-    soup(tris, material, crease = 40) { const { V, T } = creased(tris, crease); this.add(V, T.map((t) => [t[0], t[1], t[2], t[3] ?? material])); },
+    soup(tris, material, crease = 40, ao = 1) { const { V, T } = creased(tris, crease); if (ao !== 1) for (const v of V) v.ao = ao; this.add(V, T.map((t) => [t[0], t[1], t[2], t[3] ?? material])); },
     get vertexCount() { return mat.length; },
     raw: { pos, nrm, ao },
     finish(extra = {}) {
@@ -557,16 +589,30 @@ function transferAo(raw, legacy, bytes) {
   return out;
 }
 
-/** Lights the page has, in B. The page has NO strobes and NO beacon; there is no taxi light. */
+/**
+ * Lamps, in B. landing, navLeft, navRight, navTail, panelFlood, dome: the page's (unchanged). HERO adds, for a renderer
+ * to draw as sprites: `beacon` (the red flashing beacon on the fin's tip) and `strobes` (white, one on each wing tip
+ * behind the position lamp): { position, color (linear), candela (effective intensity of the flash), period (s between
+ * flashes), duration (s the flash lasts), phase (0..1 of the period at which it fires) }. 400 cd is the minimum
+ * effective intensity of an anticollision light in the horizontal plane (14 CFR 23.1401(f)), and its flash rate must be
+ * 40 to 100 per minute (23.1401(c)): 50 per minute here; the strobes fire together, the beacon half a period later.
+ * Durations ILLUSTRATIVE (a xenon tube's flash is under a millisecond; 30 ms survives a frame). `taxi` is the second
+ * lamp in the landing lamp's bay (ILLUSTRATIVE: 12 degrees down, a wider beam).
+ */
 function lights() {
   const tip = [WING.le - 0.12, -5.44, wingZ(5.44)], tail = [STATIONS.at(-1)[0], 0, (STATIONS.at(-1)[1] + STATIONS.at(-1)[2]) / 2];
+  const ft = finAt(1), beacon = [ft.xle - 0.36 * ft.chord, 0, ft.z - 0.035], strobe = (side) => [tip[0] - 0.12, side * 5.452, tip[2]];
+  const bayY = (f) => -(LAMP_BAY.y0 + (LAMP_BAY.y1 - LAMP_BAY.y0) * f);
   return {
     // PAR-36 landing lamp in the left wing's leading edge, aimed 4 degrees below the body axis; 100,000 cd, 14 degree beam (CHOSEN by the page).
-    landing: { position: toB([WING.le, -2.3, wingZ(2.3)]), direction: toB([Math.cos(4 * D), 0, Math.sin(4 * D)]), candela: 100000, beamDeg: 14, lensRadius: 0.09 },
+    landing: { position: toB([WING.le, -2.3, wingZ(2.3)]), direction: toB([Math.cos(4 * D), 0, Math.sin(4 * D)]), candela: 100000, beamDeg: 14, lensRadius: 0.09,
+      lamp: toB([WING.le - 0.05, bayY(0.25), wingZ(2.3)]) },
+    taxi: { position: toB([WING.le - 0.05, bayY(0.75), wingZ(2.3)]), direction: toB([Math.cos(12 * D), 0, Math.sin(12 * D)]), candela: 20000, beamDeg: 40, lensRadius: 0.05 },
     navLeft: { position: toB(tip), color: [1, 0.05, 0.02], lensRadius: 0.09, luminance: 300 },
     navRight: { position: toB([tip[0], -tip[1], tip[2]]), color: [0.05, 1, 0.35], lensRadius: 0.09, luminance: 300 },
     navTail: { position: toB(tail), color: [1, 1, 1], lensRadius: 0.07, luminance: 300 },
-    strobes: null, beacon: null,
+    beacon: { position: toB(beacon), color: [1, 0.06, 0.02], candela: 400, period: 1.2, duration: 0.12, phase: 0.5 },
+    strobes: [-1, 1].map((side) => ({ position: toB(strobe(side)), color: [1, 1, 1], candela: 400, period: 1.2, duration: 0.03, phase: 0 })),
     // The cabin's lamps: four panel floods under the glareshield's lip (0.12 cd each) and the dome lamp (8 cd). ESTIMATES of the page.
     panelFlood: LAMPS.flood.map((p) => ({ position: toB(p), candela: LAMPS.floodCd })),
     dome: { position: toB(LAMPS.dome), candela: LAMPS.domeCd },
@@ -601,6 +647,15 @@ function lights() {
  * sections, the panel's sheet is textured from the atlas (labels, placards, the map door) and the radios have faces.
  * The skin's panel lines, rivets, beaded control surfaces and the registration are the renderer's (lab/hero/aircraft.js),
  * from body-space position: see REGISTRATION and decals().
+ *
+ * Task C (hero, all code-built here from the dimensions cited in aircraft/c172-geometry.js: TCDS 3A12 and the POH's
+ * three-view; shapes ILLUSTRATIVE where so marked at each block): the nose bowl's rolled rim and recessed cooling inlets
+ * and filter intake; a 0.30 m spinner; full wheel fairings with the tyres below; tubular main legs with steps and
+ * brakes; the nose oleo with torque links and fork; the landing/taxi lamp bay in the left wing's leading edge (the
+ * wing-mounted variant, as lights().landing has always said) under a clear cover in "glass"; rounded wing tips with
+ * position and strobe lenses; flap-track fairings and aileron hinge brackets; the long dorsal fillet; door handles;
+ * window seals (paintRegion class 6); the livery (sweep()); in the cabin the glareshield's stitching and the walls'
+ * furniture. lights() gains `beacon`, `strobes`, `taxi`.
  *
  * Normals. Fuselage: analytic, from central differences of the lofted sections (smooth everywhere). Every other
  * exterior surface: angle-weighted face normals averaged across faces within 40 degrees of each other, so airfoils,
@@ -637,6 +692,11 @@ export function buildC172(opts = {}) {
       for (let i = 0; i < n; i++) { const [station, top, bottom, half, e] = sectionAt(a[0] + (b[0] - a[0]) * i / n); rows.push(section(fs(station), wl(top), wl(bottom), half * IN, e)); }
     }
     rows.push(section(...STATIONS.at(-1)));
+    // HERO: the nose bowl. The page's loft ends in a flat face at FS -37; here its rim is rolled over a 35 mm radius
+    // (four rings), so the cowl's front has a lip that catches the light. ILLUSTRATIVE radius.
+    const BOWL_R = 0.035, [bx, btop, bbot, bhw, be] = STATIONS[0];
+    rows[0] = section(bx - BOWL_R, btop, bbot, bhw, be);
+    rows.unshift(...[80, 60, 40, 20].map((deg) => { const c = BOWL_R * (1 - Math.cos(deg * D)); return section(bx - BOWL_R + BOWL_R * Math.sin(deg * D), btop + c, bbot - c, bhw - c, be); }));
     const R = rows.length, V = [], T = [];
     for (let i = 0; i < R; i++) for (let j = 0; j < S; j++) {
       const im = Math.max(0, i - 1), ip = Math.min(R - 1, i + 1), a = sub(rows[ip][j], rows[im][j]), b = sub(rows[i][(j + 1) % S], rows[i][(j + S - 1) % S]);
@@ -647,13 +707,23 @@ export function buildC172(opts = {}) {
     }
     for (let i = 0; i + 1 < R; i++) for (let j = 0; j < S; j++) { const a = i * S + j, b = i * S + (j + 1) % S; T.push([a, a + S, b], [b, a + S, b + S]); }
     paint("fuselage", V, T);
-    // The nose bowl's face behind the spinner (the page closes it with a dark fan: no inlets are modelled) and the tail's end.
-    // HERO: the bowl's face is painted, with the two cooling inlets beside the spinner and the induction inlet under it
-    // cut into it as dark openings (ILLUSTRATIVE shapes; flat, as the face is).
+    // HERO: the nose bowl's face, from the rolled rim in to the spinner's backplate, with real depth: the two cooling
+    // inlets beside the spinner (0.12 x 0.12 m, 75 mm deep, their lips rounded by the same displacement) and the
+    // induction air filter's intake under it (0.22 x 0.07 m), as a 172N/P's nose bowl has them. ILLUSTRATIVE sizes
+    // (by eye from the type; the bowl is 0.71 m across at FS -37 by the page's section).
     {
-      const inlet = (v) => { const y = Math.abs(v.p[1]), z = v.p[2]; return ((y - 0.25) / 0.07) ** 2 + ((z - 0.14) / 0.05) ** 2 < 1 || (y / 0.12) ** 4 + ((z - 0.40) / 0.04) ** 4 < 1 ? 1 : 0; };
-      const { V: FV, T: FT } = creased(fanTris(rows[0], [STATIONS[0][0], 0, THRUST_Z], [1, 0, 0]));
-      part("fuselage").add(FV, splitByClass(FV, FT, inlet, 3).map((t) => [t[0], t[1], t[2], t[3] === 1 ? M.matteBlack : M.paintWhite]));
+      const ring = rows[0].flatMap((q, j) => [q, mix(q, rows[0][(j + 1) % S], 1 / 3), mix(q, rows[0][(j + 1) % S], 2 / 3)]), N2 = ring.length, NR = 36, RB = CUT.spinnerR + 0.012;
+      const f1 = (y, z) => Math.abs((Math.abs(y) - 0.219) / 0.057) ** 3 + Math.abs((z - THRUST_Z + 0.015) / 0.088) ** 3;
+      const f2 = (y, z) => Math.abs(y / 0.13) ** 4 + Math.abs((z - THRUST_Z - 0.262) / 0.036) ** 4;
+      const face = Array.from({ length: NR + 1 }, (_, k) => ring.map((q, j) => {
+        const a = 2 * Math.PI * j / N2, g = mix(q, [q[0], RB * Math.cos(a), THRUST_Z + RB * Math.sin(a)], k / NR);
+        return [g[0] - 0.08 * smooth(1, 0.12, f1(g[1], g[2])) - 0.05 * smooth(1, 0.12, f2(g[1], g[2])), g[1], g[2]];
+      }));
+      const { V: FV, T: FT } = creased(gridTris(face, true, [1, 0, 0]), 88);
+      for (const v of FV) v.ao = 1 - 0.9 * Math.max(smooth(1, 0.12, f1(v.p[1], v.p[2])), smooth(1, 0.12, f2(v.p[1], v.p[2])));
+      const cls = (v) => (f1(v.p[1], v.p[2]) < 0.3 ? 1 : f2(v.p[1], v.p[2]) < 0.3 ? 2 : 0);
+      part("fuselage").add(FV, splitByClass(FV, FT, cls, 1).map((t) => [t[0], t[1], t[2], [M.paintWhite, M.void, M.void][t[3]]]));
+      part("fuselage").soup(fanTris(face[NR], [bx - 0.004, 0, THRUST_Z], [1, 0, 0]), M.matteBlack);
     }
     part("fuselage").soup(fanTris(rows[R - 1], ringCentre(rows[R - 1]), [-1, 0, 0]), M.paintWhite);
   }
@@ -672,11 +742,31 @@ export function buildC172(opts = {}) {
   const wingLoop = loopOf((y, t, lower) => { const c = wingChord(y); return [WING.le - t * c, y, wingZ(y) - naca(t, 0.02, 0.4, 0.12)[lower] * c]; });
   for (const side of [-1, 1]) {
     const sfx = side < 0 ? "L" : "R", wing = part("wing" + sfx), inb = [0, -side, 0], outb = [0, side, 0];
-    wing.soup(piece([WING.root, WING.taperFrom, CUT.flapTo].map((y) => wingLoop(y * side, 0, CUT.flapT - CUT.gap)), inb, outb), M.paintWhite);
+    if (side < 0) {
+      // HERO: the landing and taxi lamps' bay in the left wing's leading edge (as the 172's wing-mounted pair: two PAR-36
+      // lamps, 4.5 in across, behind one clear cover). The bay is the leading 7 % of the chord between 2.17 and 2.43 m
+      // out; the cover follows the airfoil and goes to "glass". ILLUSTRATIVE placement (the page's LIGHTS.landing).
+      const y0 = LAMP_BAY.y0, y1 = LAMP_BAY.y1, tb = LAMP_BAY.t, aft = CUT.flapT - CUT.gap;
+      wing.soup(piece([WING.root, y0].map((y) => wingLoop(y * side, 0, aft)), inb, outb), M.paintWhite);
+      wing.soup(piece([y0, y1].map((y) => wingLoop(y * side, tb, aft)), inb, outb), M.reflector);
+      wing.soup(piece([y1, WING.taperFrom, CUT.flapTo].map((y) => wingLoop(y * side, 0, aft)), inb, outb), M.paintWhite);
+      const nose = (y) => { const ts = span(0, tb), c = wingChord(y), pt = (t, lower) => [WING.le - t * c, y * side, wingZ(y) - naca(t, 0.02, 0.4, 0.12)[lower] * c]; return [...[...ts].reverse().map((t) => pt(t, 0)), ...ts.slice(1).map((t) => pt(t, 1))]; };
+      part("glass").soup(gridTris([y0, (y0 + y1) / 2, y1].map(nose), false, [1, 0, 0]), M.glass, 60);
+      for (const y of [(3 * y0 + y1) / 4, (y0 + 3 * y1) / 4]) {
+        const c = wingChord(y), xb = WING.le - tb * c, zc = wingZ(y) - (naca(tb, 0.02, 0.4, 0.12)[0] + naca(tb, 0.02, 0.4, 0.12)[1]) / 2 * c, cen = [xb, y * side, zc];
+        const rg = (x, r) => Array.from({ length: 20 }, (_, k) => [x, y * side + r * Math.cos(2 * Math.PI * k / 20), zc + r * Math.sin(2 * Math.PI * k / 20)]);
+        wing.soup(gridTris([rg(xb, 0.057), rg(xb + 0.012, 0.057), rg(xb + 0.012, 0.05)], true, [1, 0, 0]), M.aluminiumBare, 40);
+        wing.soup([...gridTris([rg(xb + 0.012, 0.05), rg(xb + 0.018, 0.03)], true, [1, 0, 0]), ...fanTris(rg(xb + 0.018, 0.03), add(cen, [0.02, 0, 0]), [1, 0, 0])], M.lensClear, 60);
+      }
+    } else wing.soup(piece([WING.root, WING.taperFrom, CUT.flapTo].map((y) => wingLoop(y * side, 0, CUT.flapT - CUT.gap)), inb, outb), M.paintWhite);
     wing.soup(piece([CUT.flapTo, CUT.aileronTo].map((y) => wingLoop(y * side, 0, CUT.aileronT - CUT.gap)), inb, outb), M.paintWhite);
     const tipLoop = wingLoop(CUT.tipFrom * side, 0, 1), tc = ringCentre(tipLoop);
-    wing.soup([...gridTris([wingLoop(CUT.aileronTo * side, 0, 1), tipLoop], true), ...fanTris(wingLoop(CUT.aileronTo * side, 0, 1), ringCentre(wingLoop(CUT.aileronTo * side, 0, 1)), inb),
-      ...fanTris(tipLoop, [tc[0], WING.tip * side, tc[2]], outb)], M.paintWhite);
+    wing.soup([...gridTris([wingLoop(CUT.aileronTo * side, 0, 1), tipLoop], true), ...fanTris(wingLoop(CUT.aileronTo * side, 0, 1), ringCentre(wingLoop(CUT.aileronTo * side, 0, 1)), inb)], M.paintWhite);
+    // HERO: the tip's cap, rounded over (the 172's moulded tip), in the band's blue.
+    {
+      const caps = [0, 20, 40, 60, 78].map((deg) => tipLoop.map((q) => [tc[0] + (q[0] - tc[0]) * (1 - 0.05 * (1 - Math.cos(deg * D))), q[1] + side * (WING.tip - CUT.tipFrom) * Math.sin(deg * D), tc[2] + (q[2] - tc[2]) * Math.cos(deg * D)]));
+      wing.soup([...gridTris(caps, true), ...fanTris(caps.at(-1), [tc[0], WING.tip * side, tc[2]], outb)], M.paintStripe, 60);
+    }
     part("flap" + sfx).soup(piece([WING.root + 0.01, WING.taperFrom, CUT.flapTo - 0.01].map((y) => wingLoop(y * side, CUT.flapT, 1)), inb, outb), M.paintWhite);
     part("aileron" + sfx).soup(piece([CUT.flapTo + 0.01, CUT.aileronTo - 0.01].map((y) => wingLoop(y * side, CUT.aileronT, 1)), inb, outb), M.paintWhite);
     // Hinges. Aileron: the page's line, along the 75 % chord. Flap: the 172's flap runs aft on tracks as it lowers; here it
@@ -689,10 +779,24 @@ export function buildC172(opts = {}) {
     extras["flap" + sfx] = { hinge: hinge("flap" + sfx, ...line(CUT.flapT, WING.root, CUT.flapTo, 0.10)) };
     // Struts: streamlined tubes from the fuselage's lower side to the wing.
     const foot = WING_STATION.strut.foot, head = WING_STATION.strut.head;
-    part("struts").soup(tube(stationAt(foot[0], foot[1] * side, foot[2]), stationAt(head[0], head[1] * side, head[2]), 0.045, 0.02, 16), M.aluminiumBare);
+    part("struts").soup(tube(stationAt(foot[0], foot[1] * side, foot[2]), stationAt(head[0], head[1] * side, head[2]), 0.045, 0.02, 16), M.paintWhite);
     // Main gear: a leg out and down to the wheel, the wheel, and its fairing.
     const wheel = [GEAR.main[0], GEAR.main[1] * side, GEAR.main[2] - GEAR.mainR];
-    part("gear").soup(tube([GEAR.main[0], 0.45 * side, wl(-19)], [wheel[0], wheel[1] - 0.08 * side, wheel[2]], 0.045, 0.02, 12), M.aluminiumBare);
+    // HERO: the main leg: the 172's tapered tubular spring-steel leg (1971 on) under its sheet fairing, so an elliptic
+    // section 110 x 44 mm at the fuselage tapering to 64 x 30 mm at the axle (ILLUSTRATIVE sizes), a cuff where it leaves
+    // the belly, the cabin step on it, and the brake's disc and calliper inboard of the wheel.
+    {
+      const a = [GEAR.main[0], 0.42 * side, wl(-19.5)], b = [wheel[0], wheel[1] - 0.085 * side, wheel[2] - 0.02], d = unit(sub(b, a));
+      part("gear").soup(taperTube(a, b, [0.055, 0.022], [0.032, 0.015], 16, 6), M.paintWhite, 60);
+      part("gear").soup(spindle(add(a, mul(d, 0.05)), d, 0.13, 0.085, 0.04), M.paintWhite, 60);
+      const st = mix(a, b, 0.36);
+      part("gear").soup(slab(add(st, [0.07, 0, -0.012]), [0.075, 0.045, 0.006]), M.matteBlack, 30);
+      part("gear").soup(taperTube(add(st, [0.07, 0, -0.008]), add(st, [0.0, 0, 0.0]), [0.012, 0.006], [0.012, 0.006], 6, 1), M.aluminiumBare, 60);
+      const ax = [wheel[0], wheel[1] - 0.075 * side, wheel[2]];
+      part("gear").soup(disc(ax, [0, side, 0], 0.085, 0.006), M.exhaustSteel, 40);
+      part("gear").soup(slab(add(ax, [-0.07, 0, -0.03]), [0.022, 0.018, 0.03]), M.aluminiumBare, 30);
+      part("gear").soup(taperTube(b, [wheel[0], wheel[1] - 0.05 * side, wheel[2]], [0.016, 0.016], [0.016, 0.016], 8, 1), M.aluminiumBare, 60);
+    }
     wheelInto(part("wheel" + sfx), wheel, GEAR.mainR, 0.13);
     extras["wheel" + sfx] = { hinge: hinge("wheel" + sfx, wheel, [0, -1, 0]) };
     fairingInto(part("gear"), wheel, GEAR.mainR, 0.13);
@@ -700,10 +804,22 @@ export function buildC172(opts = {}) {
   // Nose gear: strut, wheel, fairing.
   {
     const nw = [GEAR.nose[0], 0, GEAR.nose[2] - GEAR.noseR];
-    part("gear").soup(tube([GEAR.nose[0] + 0.05, 0, wl(-17)], [nw[0], 0, nw[2]], 0.035, 0.035, 12), M.aluminiumBare);
+    // HERO: the nose leg: the oleo's cylinder out of the cowl, its chromed piston, the torque links behind, the fork's
+    // crown going into the fairing. ILLUSTRATIVE sizes.
+    {
+      const top = [GEAR.nose[0] + 0.06, 0, wl(-17) - 0.03], crown = [nw[0] + 0.012, 0, nw[2] - GEAR.noseR - 0.035], mid = mix(top, crown, 0.52), d = unit(sub(crown, top));
+      part("gear").soup(taperTube(top, mid, [0.031, 0.031], [0.031, 0.031], 16, 1), M.paintWhite, 60);
+      part("gear").soup(disc(mid, d, 0.035, 0.012), M.aluminiumBare, 40);
+      part("gear").soup(taperTube(mid, crown, [0.019, 0.019], [0.019, 0.019], 14, 1), M.chrome, 60);
+      part("gear").soup(disc(add(crown, mul(d, -0.03)), d, 0.03, 0.03), M.aluminiumBare, 40);
+      const k0 = add(mix(top, mid, 0.85), [-0.03, 0, 0]), k1 = add(crown, [-0.03, 0, -0.03]), knee = add(mix(k0, k1, 0.5), [-0.085, 0, 0]);
+      for (const y of [-0.014, 0.014]) for (const [p0, p1] of [[k0, knee], [knee, k1]]) part("gear").soup(taperTube(add(p0, [0, y, 0]), add(p1, [0, y, 0]), [0.008, 0.008], [0.008, 0.008], 6, 1), M.aluminiumBare, 60);
+    }
     wheelInto(part("noseWheel"), nw, GEAR.noseR, 0.11);
     extras.noseWheel = { hinge: hinge("noseWheel", nw, [0, -1, 0]) };
     fairingInto(part("gear"), nw, GEAR.noseR, 0.11);
+    // The fork's arms from the crown down either side of the tyre to the axle (inside the fairing but for their tops).
+    for (const y of [-0.075, 0.075]) part("gear").soup(taperTube([nw[0] + 0.012, y * 0.6, nw[2] - GEAR.noseR - 0.035], [nw[0], y, nw[2]], [0.014, 0.010], [0.014, 0.010], 8, 1), M.aluminiumBare, 60);
   }
 
   // ---- Tail: NACA 0010 surfaces. Horizontal: root chord 1.2 m, tip 0.9 m, span 3.45 m, the aft 41 % elevator.
@@ -726,8 +842,15 @@ export function buildC172(opts = {}) {
     const p = (h) => { const f = finAt(h); return [f.xle - 0.585 * f.chord, 0, f.z]; };
     extras.rudder = { hinge: hinge("rudder", p(0), sub(p(1), p(0))) };
   }
-  // Dorsal fin: a low wedge ahead of the fin, along the tailcone's top.
-  for (const side of [-1, 1]) part("tail").soup(faceOut([[[-2.6, 0, FIN_Z - 0.09], [-3.95, 0.035 * side, FIN_Z], [-3.97, 0, FIN_Z - 0.30]]], [0, side, 0]), M.paintWhite);
+  // Dorsal fin (HERO: the 172's long dorsal fillet): its ridge leaves the tailcone's top 1.65 m ahead of where it meets
+  // the fin's leading edge 0.34 m up, in a curve; a thin wedge section sunk a little into the skin. ILLUSTRATIVE shape.
+  {
+    const N = 14, top = (x) => wl(topWL((fs(0) - x) / IN, 0)), xr = (s) => -2.6 - s * 1.652;
+    for (const side of [-1, 1]) {
+      const rows = Array.from({ length: N + 1 }, (_, k) => { const s = k / N, x = xr(s), zt = top(x); return [[x, side * (0.012 + 0.03 * Math.sqrt(s)), zt + 0.012], [x, 0, zt - 0.34 * s ** 1.7 - 0.002]]; });
+      part("tail").soup(gridTris(rows, false, [0, side, 0]), M.paintWhite, 60);
+    }
+  }
 
   // ---- Spinner and propeller. The page draws the propeller as a flat disc with two analytic blades (PROP_FS); here are
   // two real blades with the same plan (chord 0.10 + 0.08 sin(pi r/R) m), twisted to a 57 in pitch (the 172P's McCauley
@@ -773,7 +896,7 @@ export function buildC172(opts = {}) {
   if (opts.ao) {
     const legacy = legacyC172Mesh();
     if (opts.ao.length !== legacy.vertices.length / 11) console.warn("172 occlusion does not fit the page's mesh: not used");
-    else for (const [name, p] of parts) { if (name === "prop") continue; const ao = transferAo(p.raw, legacy, opts.ao); for (let i = 0; i < ao.length; i++) p.raw.ao[i] = ao[i]; }
+    else for (const [name, p] of parts) { if (name === "prop") continue; const ao = transferAo(p.raw, legacy, opts.ao); for (let i = 0; i < ao.length; i++) p.raw.ao[i] *= ao[i]; }
   }
 
   // ---- Fittings (ILLUSTRATIVE: placed by eye from photographs of 172N/P airframes, not from drawings). Added after the
@@ -799,13 +922,32 @@ export function buildC172(opts = {}) {
       for (const s of [-1, 1]) part("tail").soup(rod([x0, s * 0.015, f.z], [x0 - 0.36, s * 0.27, f.z], 0.005, 0.0035, 6), M.aluminiumBare, 50);
       const t = finAt(1), c = [t.xle - 0.36 * t.chord, 0, t.z + 0.004];
       const rows = Array.from({ length: 6 }, (_, i) => { const a = i / 5 * Math.PI / 2; return ringAt(add(c, [0, 0, -0.012 - 0.045 * Math.sin(a)]), [0, 0, -1], 0.03 * Math.cos(a) + 1e-4, 0.03 * Math.cos(a) + 1e-4, 12); });
-      part("tail").soup(gridTris([ringAt(c, [0, 0, -1], 0.03, 0.03, 12), ...rows], true), M.redPlastic, 50);
+      part("tail").soup(gridTris([ringAt(c, [0, 0, -1], 0.03, 0.03, 12), ...rows], true), M.lensRed, 50);
     }
     // The pitot tube under the left wing: a blade down from the lower surface and the head pointing forward.
     {
       const y = -2.95, c = wingChord(y), x = WING.le - 0.18 * c, zl = wingZ(y) - foil(0.18)[1] * c;
       part("wingL").soup([...tube([x, y, zl - 0.012], [x + 0.02, y, zl + 0.09], 0.005, 0.024, 10), ...rod([x - 0.01, y, zl + 0.09], [x + 0.19, y, zl + 0.09], 0.009, 0.0065, 8)], M.aluminiumBare, 50);
     }
+    // HERO: the lamps' lenses: red (left) and green (right) position lamps on the tips' leading corners with the strobes'
+    // clear lenses behind them, and the white tail lamp on the tailcone's end. Where lights() says they are.
+    for (const side of [-1, 1]) {
+      const c = [WING.le - 0.12, side * (WING.tip - 0.012), wingZ(WING.tip)];
+      part(side < 0 ? "wingL" : "wingR").soup(spindle(c, [1, 0, 0], 0.07, 0.022, 0.026, 12), side < 0 ? M.lensRed : M.lensGreen, 60);
+      part(side < 0 ? "wingL" : "wingR").soup(spindle(add(c, [-0.12, side * 0.004, 0]), [1, 0, 0], 0.04, 0.018, 0.02, 12), M.lensClear, 60);
+    }
+    // HERO: under each wing the flap tracks' fairings (two a side) and the aileron's hinge brackets (two a side): thin
+    // blades at the cut lines; and the doors' outside handles (a chromed flush lever on each door's aft edge). ILLUSTRATIVE.
+    for (const side of [-1, 1]) {
+      for (const [y, t, L] of [[1.05, CUT.flapT, 0.15], [2.45, CUT.flapT, 0.15], [3.25, CUT.aileronT, 0.09], [4.75, CUT.aileronT, 0.09]]) {
+        const c = wingChord(y), x = WING.le - (t - 0.02) * c, zl = wingZ(y) - naca(t - 0.02, 0.02, 0.4, 0.12)[1] * c;
+        part(side < 0 ? "wingL" : "wingR").soup(spindle([x, y * side, zl + 0.012], [1, 0, 0], L, 0.007, 0.032, 10), M.paintWhite, 60);
+      }
+      const hs = 60, hw = sectionAt(hs)[3] * IN;
+      part("fuselage").soup(slab([fs(hs), side * (hw + 0.002), wl(7)], [0.055, 0.005, 0.011]), M.chrome, 30);
+      part("fuselage").soup(slab([fs(hs) - 0.02, side * (hw + 0.0005), wl(7)], [0.085, 0.004, 0.02]), M.matteBlack, 30);
+    }
+    { const e = STATIONS.at(-1); part("fuselage").soup(spindle([e[0] - 0.004, 0, (e[1] + e[2]) / 2], [1, 0, 0], 0.03, 0.014, 0.014, 10), M.lensClear, 60); }
     const wick = (p, droop) => rod(add(p, [0.012, 0, 0]), add(p, [-0.13, 0, droop]), 0.0022, 0.0012, 3);
     for (const side of [-1, 1]) {
       const sfx = side < 0 ? "L" : "R";
@@ -864,6 +1006,9 @@ export function buildC172(opts = {}) {
       // Replaced below: the windscreen's tubular posts and retainer (thin sheet-metal ones), the radios' blank displays
       // (faces from the atlas) and the map compartment's raised door (drawn on the sheet).
       if (m === CAB.post || m === CAB.screen) continue;
+      // HERO: the round tube along the side windows' heads (25 mm across, a hand's width from the pilot's temple) is
+      // replaced below by a flat trim strip.
+      if (m === CAB.black && [a, b, c].every((i) => v[i * 12] < fs(33.5) && v[i * 12] > fs(93.5) && Math.abs(v[i * 12 + 1]) > 19.1 * IN && v[i * 12 + 2] > wl(29.3) && v[i * 12 + 2] < wl(24.3))) continue;
       if (m === CAB.bezel) { const q = panelCoord(a); if (q[0] > 8 && q[0] < 18.4 && q[1] > 4.4 && q[1] < 10 && Math.abs(q[2]) < 0.3) continue; }
       if (m === CAB.face) {
         // The face's unit-disc coordinates (x right, y up) to its cell of the atlas (v down).
@@ -903,9 +1048,38 @@ export function buildC172(opts = {}) {
     };
     for (const s of [-1, 1]) {
       const foot = [SCREEN.postFootFS + 0.6, s * (SCREEN.postBL - 0.25), SCREEN.footWL - 2.2], head = [SCREEN.postHeadFS + 0.6, s * (SCREEN.headBL - 0.25), SCREEN.headWL + 0.6];
-      part("cabin", "interior").soup(boxStrip(Array.from({ length: 7 }, (_, k) => stationAt(...mix(foot, head, k / 6))), [1, 0, 0], 0.62 * IN, 0.32 * IN), M.postPaint, 30);
+      part("cabin", "interior").soup(boxStrip(Array.from({ length: 7 }, (_, k) => stationAt(...mix(foot, head, k / 6))), [1, 0, 0], 0.62 * IN, 0.32 * IN), M.postPaint, 30, 0.45);
     }
-    part("cabin", "interior").soup(boxStrip(Array.from({ length: 25 }, (_, k) => { const q = screenPoint(k / 12 - 1, 1.0); return stationAt(q[0] + 0.12, q[1], q[2] + 0.08); }), (t) => cross(t, [0, 0, 1]), 0.42 * IN, 0.14 * IN), M.postPaint, 30);
+    for (const s of [-1, 1]) part("cabin", "interior").soup(boxStrip(Array.from({ length: 13 }, (_, k) => { const t = k / 12; return stationAt(34 + 58 * t, s * 19.6, 28.5 - Math.max(0, t - 0.55) * 3); }), [0, 0, 1], 0.32 * IN, 0.18 * IN), M.postPaint, 30, 0.45);
+    part("cabin", "interior").soup(boxStrip(Array.from({ length: 25 }, (_, k) => { const q = screenPoint(k / 12 - 1, 1.0); return stationAt(q[0] + 0.12, q[1], q[2] + 0.08); }), (t) => cross(t, [0, 0, 1]), 0.42 * IN, 0.14 * IN), M.postPaint, 30, 0.45);
+  }
+
+  // HERO: the glareshield's stitched edge: a row of 6 mm stitches 9 mm apart along the top, 15 mm ahead of the lip
+  // (pale thread on the black vinyl). ILLUSTRATIVE.
+  {
+    const tris = [];
+    for (let b = -GLARE.halfWidth + 1.2; b < GLARE.halfWidth - 1.2; b += 0.36) {
+      const q = stationAt(GLARE.lipFS - GLARE.roll - 0.6, b, glareWL(GLARE.lipFS - GLARE.roll - 0.6, b) + 0.035);
+      tris.push(...slab(q, [0.0009, 0.003, 0.0009]));
+    }
+    part("cabin", "interior").soup(tris, M.stitch, 30);
+    // HERO: the side walls' furniture, so they are not bare sheets from the seats: the door's forward edge (a dark
+    // gasket strip down the wall at the hinge post), a carpeted kick strip along the floor, a map pocket on each door
+    // and a trim strip under the sill. The wall leans (c172-cabin.js wallBL); pieces are set on it by eye. ILLUSTRATIVE.
+    const wallBL = (w) => 17 + (19.75 + 0.45 - 17) * Math.min(1, Math.max(0, (w + 11) / 24)) ** 0.6;
+    for (const side of [-1, 1]) {
+      const strip = (f0, f1, w0, w1, proud, mat) => {
+        const N = 6, rows = Array.from({ length: N + 1 }, (_, k) => { const w = w0 + (w1 - w0) * k / N, b = wallBL(w); return [f0, f1].map((f) => [stationAt(f, side * (b - 0.05), w), stationAt(f, side * (b - proud), w)]); });
+        const inner = rows.map((r) => [r[0][1], r[1][1]]), fwd = rows.map((r) => [r[0][0], r[0][1]]), aft = rows.map((r) => [r[1][1], r[1][0]]);
+        const top = [[rows[N][0][0], rows[N][1][0]], [rows[N][0][1], rows[N][1][1]]], bot = [[rows[0][0][0], rows[0][1][0]], [rows[0][0][1], rows[0][1][1]]];
+        part("cabin", "interior").soup([...gridTris(inner, false, [0, -side, 0]), ...gridTris(fwd, false, [1, 0, 0]), ...gridTris(aft, false, [-1, 0, 0]), ...gridTris(top, false, [0, 0, -1]), ...gridTris(bot, false, [0, 0, 1])], mat, 30, 0.8);
+      };
+      strip(28.2, 29.3, -10.5, 12.4, 0.45, M.rubber);
+      strip(64.2, 65.3, -10.5, 12.4, 0.45, M.rubber);
+      strip(6, 100, -10.9, -7.6, 0.3, M.carpet);
+      strip(36, 57, -6.5, 0.5, 1.1, M.seatFabric);
+      strip(30.5, 63, 10.6, 11.5, 0.35, M.cabinMetal);
+    }
   }
 
   // ---- Finish: to frame B, typed arrays, bounds.
@@ -946,25 +1120,63 @@ export function buildC172(opts = {}) {
   }
   /** A tyre (a rounded tread between two shoulders) and its hubs: turns about the axle through c along y. */
   function wheelInto(target, c, r, w) {
-    const prof = [[-0.5, 0.56], [-0.47, 0.74], [-0.38, 0.90], [-0.22, 0.985], [0, 1], [0.22, 0.985], [0.38, 0.90], [0.47, 0.74], [0.5, 0.56]], N = 28;
+    const prof = [[-0.5, 0.56], [-0.49, 0.66], [-0.47, 0.76], [-0.43, 0.85], [-0.36, 0.925], [-0.22, 0.985], [0, 1], [0.22, 0.985], [0.36, 0.925], [0.43, 0.85], [0.47, 0.76], [0.49, 0.66], [0.5, 0.56]], N = 48;
     const rows = prof.map(([y, f]) => Array.from({ length: N }, (_, k) => { const t = 2 * Math.PI * k / N; return [c[0] + r * f * Math.cos(t), c[1] + y * w, c[2] + r * f * Math.sin(t)]; }));
-    target.soup(gridTris(rows, true), M.rubber, 50);
+    target.soup(gridTris(rows, true), M.tyre, 50);
     for (const s of [-1, 1]) {
       const rim = rows[s < 0 ? 0 : rows.length - 1], dish = rim.map((p) => [c[0] + (p[0] - c[0]) * 0.35, c[1] + s * w * 0.36, c[2] + (p[2] - c[2]) * 0.35]);
       target.soup([...gridTris([rim, dish], true, [0, s, 0]), ...fanTris(dish, [c[0], c[1] + s * w * 0.40, c[2]], [0, s, 0])], M.aluminiumBare, 30);
     }
   }
-  /** A wheel fairing: the page's elongated shell over the upper wheel, with an inner face so it is closed from below. */
-  function fairingInto(target, c, r, w) {
-    const L = r * 3.4, rowsF = [];
-    for (let i = 0; i <= 16; i++) {
-      const t = i / 16, x = c[0] + L * (0.42 - t), s = Math.sin(Math.PI * Math.min(1, t * 1.15)) ** 0.6;
-      const hw = (w / 2 + 0.05) * Math.max(0.05, s), hz = (r + 0.06) * Math.max(0.05, s);
-      rowsF.push(Array.from({ length: 17 }, (_, k) => { const a = Math.PI + Math.PI * k / 16; return [x, c[1] + hw * Math.cos(a), c[2] + 0.05 + hz * Math.sin(a)]; }));
+  /** A tube from a to b whose elliptic section goes from radii ra [across, through] to rb, in `rows` steps (open ends). */
+  function taperTube(a, b, ra, rb, n, rows = 1) {
+    const d = unit(sub(b, a)), p = unit(Math.abs(d[2]) < 0.9 ? [d[1], -d[0], 0] : [0, d[2], -d[1]]), q = cross(d, p);
+    const ring = (f) => Array.from({ length: n }, (_, k) => { const t = 2 * Math.PI * k / n; return add(mix(a, b, f), add(mul(p, Math.cos(t) * (ra[0] + (rb[0] - ra[0]) * f)), mul(q, Math.sin(t) * (ra[1] + (rb[1] - ra[1]) * f)))); });
+    return gridTris(Array.from({ length: rows + 1 }, (_, k) => ring(k / rows)), true);
+  }
+  /** A spindle: an ellipsoid of half length L along d, radii r0 across and r1 through. */
+  function spindle(c, d, L, r0, r1, n = 16) {
+    const p = unit(Math.abs(d[2]) < 0.9 ? [d[1], -d[0], 0] : [0, d[2], -d[1]]), q = cross(d, p);
+    return gridTris(Array.from({ length: 11 }, (_, i) => { const s = -Math.cos(Math.PI * i / 10), k = Math.sqrt(Math.max(1e-6, 1 - s * s)); return Array.from({ length: n }, (_, j) => { const t = 2 * Math.PI * j / n; return add(add(c, mul(d, s * L)), add(mul(p, Math.cos(t) * r0 * k), mul(q, Math.sin(t) * r1 * k))); }); }), true);
+  }
+  /** An axis-aligned box about c with half extents h. */
+  function slab(c, h) {
+    const P = (i, j, k) => [c[0] + i * h[0], c[1] + j * h[1], c[2] + k * h[2]], out = [];
+    for (let ax = 0; ax < 3; ax++) for (const s of [-1, 1]) {
+      const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => { const e = [0, 0, 0]; e[ax] = s; e[(ax + 1) % 3] = u; e[(ax + 2) % 3] = v; return P(...e); }), n = [0, 0, 0]; n[ax] = s;
+      out.push(...faceOut([[q[0], q[1], q[2]], [q[0], q[2], q[3]]], n, c));
     }
-    const outer = gridTris(rowsF, false, [0, 0, -1]);
-    target.soup(outer, M.paintWhite, 50);
-    target.soup(outer.map(([a, b, d]) => [a, d, b]), M.darkTrim, 50);
+    return out;
+  }
+  /** A capped disc (a short cylinder) about c, axis d, radius r, thickness h. */
+  function disc(c, d, r, h, n = 20) {
+    const p = unit(Math.abs(d[2]) < 0.9 ? [d[1], -d[0], 0] : [0, d[2], -d[1]]), q = cross(d, p);
+    const ring = (o) => Array.from({ length: n }, (_, k) => { const t = 2 * Math.PI * k / n; return add(add(c, mul(d, o)), add(mul(p, Math.cos(t) * r), mul(q, Math.sin(t) * r))); });
+    const A = ring(-h / 2), B = ring(h / 2);
+    return [...gridTris([A, B], true), ...fanTris(B, add(c, mul(d, h / 2)), d), ...fanTris(A, add(c, mul(d, -h / 2)), mul(d, -1))];
+  }
+  /**
+   * A wheel fairing (HERO: a full "speed fairing", where the page has a half shell): a closed teardrop 4.6 wheel radii
+   * long with its greatest section a little ahead of the axle, the tyre standing 0.3 of its radius out of the opening
+   * underneath (drawn dark round the tyre). Blue below a rising line with the orange pinstripe over it, as the fuselage.
+   * ILLUSTRATIVE shape, from the type's look; sized on the model's wheel radii.
+   */
+  function fairingInto(target, c, r, w) {
+    const ahead = 1.75 * r, behind = 2.85 * r, NX = 28, NS = 24, e = 2.5, rowsF = [];
+    const thick = (t) => (0.2969 * Math.sqrt(t) - 0.126 * t - 0.3516 * t * t + 0.2843 * t ** 3 - 0.1036 * t ** 4) / 0.10003;
+    for (let i = 0; i <= NX; i++) {
+      const t = (1 - Math.cos(Math.PI * i / NX)) / 2, s = Math.max(1e-4, thick(t)), x = c[0] + ahead - t * (ahead + behind);
+      const hw = (w / 2 + 0.04) * s, hz = (0.86 * r + 0.028) * s, zc = c[2] - 0.20 * r - 0.03 - 0.10 * r * Math.max(0, t - 0.4);
+      rowsF.push(Array.from({ length: NS }, (_, k) => { const a = 2 * Math.PI * k / NS, cs = Math.cos(a), sn = Math.sin(a), rho = (Math.abs(cs) ** e + Math.abs(sn) ** e) ** (-1 / e); return [x, c[1] + hw * rho * cs, zc + hz * rho * sn]; }));
+    }
+    const { V, T } = creased(gridTris(rowsF, true), 60);
+    const cls = (v) => {
+      const dx = v.p[0] - c[0], dy = v.p[1] - c[1], dz = v.p[2] - c[2];
+      if (v.n[2] > 0.55 && Math.abs(dx) < r * 0.93 && Math.abs(dy) < w / 2 + 0.018) return 1;
+      const d = dz + 0.34 * r + 0.16 * dx;
+      return d > 0 ? 2 : d > -0.030 && d < -0.014 ? 3 : 0;
+    };
+    target.add(V, splitByClass(V, T, cls, 2).map((t) => [t[0], t[1], t[2], [M.paintWhite, M.matteBlack, M.paintStripe, M.paintPinstripe][t[3]]]));
   }
 }
 

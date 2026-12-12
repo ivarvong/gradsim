@@ -24,7 +24,8 @@ fn viewPos(px: vec2i, size: vec2f) -> vec3f {
   let d = textureLoad(depthT, px, 0);
   let z = F.misc.z / max(d, 1e-9);
   let uv = (vec2f(px) + 0.5) / size;
-  return vec3f((uv.x * 2.0 - 1.0) * F.proj.x * z, (1.0 - uv.y * 2.0) * F.proj.y * z, -z);
+  // F.jitter.zw: the boresight in NDC (0 unless the projection is off-centre: renderer.js, the flight page's cockpit view).
+  return vec3f((uv.x * 2.0 - 1.0 - F.jitter.z) * F.proj.x * z, (1.0 - uv.y * 2.0 - F.jitter.w) * F.proj.y * z, -z);
 }
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let full = vec2i(F.res.xy);
@@ -245,14 +246,15 @@ struct Out { @location(0) color: vec4f }
   let Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0;
   // Multi-bounce AO (Jimenez): bright surfaces fill their own creases.
   let aoM = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
-  let f0 = mix(vec3f(0.04), albedo, metal);
+  // RT2 alpha scales the dielectric reflectance down (0 = the usual 4 %, 1 = none) for matte blacks.
+  let f0 = mix(vec3f(0.04) * (1.0 - g2.a), albedo, metal);
   let diffC = albedo * (1.0 - metal);
   let H = normalize(V + sun);
   let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
   let a = rough * rough;
   var Lo = diffC / PI * (sunL * nl + Esky * aoM);
   // Rough surfaces do not reach a mirror's grazing reflectance (their microfacets shadow each other): cap F90.
-  let Fs = f0 + (max(vec3f(1.0 - rough * 0.85), f0) - f0) * pow(1.0 - vh, 5.0);
+  let Fs = f0 + (max(vec3f((1.0 - rough) * (1.0 - rough)), f0) - f0) * pow(1.0 - vh, 5.0);
   Lo += Fs * (dGGX(nh, a) * vSmith(nv, nl, a)) * sunL * nl;
   let R = reflect(-V, N);
   let maxMip = f32(textureNumLevels(envT)) - 1.0;
