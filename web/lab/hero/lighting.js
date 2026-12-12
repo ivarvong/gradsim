@@ -3,6 +3,7 @@
 // ground-truth-style ambient occlusion, then aerial perspective from the froxel volume. The sky is the same pass.
 import { fullscreenPipeline, tex } from "./gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL, CLOUD_WGSL } from "./shaders/common.js";
+import { cloudShadowWGSL } from "./clouds/index.js";
 
 export const SHADOW_WGSL = /* wgsl */`
 struct Shadow {
@@ -112,6 +113,7 @@ const LIGHT_FS = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL 
 @group(0) @binding(14) var irrT: texture_2d<f32>;
 @group(0) @binding(15) var lin: sampler;
 @group(0) @binding(16) var linWrap: sampler;
+` + cloudShadowWGSL({ uniform: 17, texture: 18, sampler: "lin" }) + /* wgsl */`
 
 fn cascadeShadow(c: i32, rel: vec3f, N: vec3f, nl: f32, rot: f32) -> f32 {
   let tx = S.texel[c];
@@ -240,7 +242,7 @@ struct Out { @location(0) color: vec4f }
   var shadow = 1.0;
   if (nl > 0.0 || matId == ${MAT.foliage}) { shadow = sunShadow(rel, xz, dist, N, max(nl, 0.15), i.pos.xy); }
   let hKm = max((worldY - F.camPos.w) * 0.001, 0.0005);
-  let Esun = E0 * sunTrans(transT, lin, hKm, sun.y);
+  let Esun = E0 * sunTrans(transT, lin, hKm, sun.y) * cloudShadow(xz, worldY - F.camPos.w);
   let sunL = Esun * shadow;
   let Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0;
   // Multi-bounce AO (Jimenez): bright surfaces fill their own creases.
@@ -341,7 +343,7 @@ struct Out { @location(0) color: vec4f }
 
 export const WGSL = { ao: AO_FS, aoBlur: AO_BLUR_FS, light: LIGHT_FS };
 
-export async function createLighting(gpu, frameBuffer, shadowBuffer, atmo, g) {
+export async function createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds) {
   const { device } = gpu;
   const hw = Math.ceil(g.w / 2), hh = Math.ceil(g.h / 2);
   const aoRaw = tex(gpu, "ao raw", "rg16float", hw, hh, "rs"), ao = tex(gpu, "ao", "rg16float", hw, hh, "rs");
@@ -362,7 +364,8 @@ export async function createLighting(gpu, frameBuffer, shadowBuffer, atmo, g) {
         { binding: 2, resource: g.depthView }, { binding: 3, resource: g.albedoView }, { binding: 4, resource: g.normalView }, { binding: 5, resource: g.matView },
         { binding: 6, resource: aoView }, { binding: 7, resource: shadowArrayView }, { binding: 8, resource: shadowS }, { binding: 9, resource: farShadowView },
         { binding: 10, resource: atmo.trans.createView() }, { binding: 11, resource: atmo.sky.createView() }, { binding: 12, resource: atmo.ap.createView() },
-        { binding: 13, resource: atmo.env.createView() }, { binding: 14, resource: atmo.irr.createView() }, { binding: 15, resource: atmo.lin }, { binding: 16, resource: atmo.linWrapU }] });
+        { binding: 13, resource: atmo.env.createView() }, { binding: 14, resource: atmo.irr.createView() }, { binding: 15, resource: atmo.lin }, { binding: 16, resource: atmo.linWrapU },
+        { binding: 17, resource: { buffer: clouds.shadow.buffer } }, { binding: 18, resource: clouds.shadow.view }] });
     },
     encode(enc, prof) {
       const run = (pipe, group, view, name) => {

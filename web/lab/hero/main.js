@@ -14,6 +14,7 @@ import { loadHeroObjects } from "./data/objects.js";
 import { buildC172, createFlight, loadC172Ao } from "./data/aircraft.js";
 import { toGeo, LAT0, LON0, M_EAST, M_NORTH } from "./data/frame.js";
 import { createFly } from "./fly.js";
+import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
@@ -43,7 +44,7 @@ async function boot() {
   const { device } = gpu;
   const t0 = performance.now();
   const mipper = await makeMipper(gpu);
-  const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "ao", "ao-blur", "lighting", "forward", "taa", "bloom", "final"];
+  const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "ao", "ao-blur", "lighting", "forward", "taa", "bloom", "final", ...CLOUD_PASSES];
   const prof = makeProfiler(gpu, PASSES);
 
   // ---- uniforms ----
@@ -81,7 +82,10 @@ async function boot() {
   const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status);
   const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale);
   const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
-  const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g);
+  const clouds = await createClouds(gpu, frameBuffer, atmo, { depthView: g.depthView, width: RW, height: RH, weather: Q.get("wx") ?? "scattered", quality: JSON.parse(Q.get("cq") ?? "{}") });
+  if (Q.has("cw")) clouds.setWeather(JSON.parse(Q.get("cw")));   // wx= a preset, cw= weather fields, cq= quality fields (JSON)
+  const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
+  clouds.setTarget(lighting.hdrView);
   lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView());
   const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
   const post = await createPost(gpu, frameBuffer, { ow: OW, oh: OH });
@@ -100,6 +104,21 @@ async function boot() {
   const HALTON = Array.from({ length: 16 }, (_, i) => { const h = (b) => { let f = 1, r = 0, k = i + 1; while (k > 0) { f /= b; r += f * (k % b); k = Math.floor(k / b); } return r; }; return [h(2) - 0.5, h(3) - 0.5]; });
   const NEAR = 0.3;
 
+  // Look-dev pose (render only; the flight is untouched): alt= metres above sea level, hdg= degrees true, pit= degrees,
+  // px=, pz= metres east and south of where the flight has the aircraft.
+  const POSE = ["alt", "hdg", "pit", "px", "pz"].some((k) => Q.has(k));
+  function posed(st) {
+    if (!POSE) return st;
+    const o = { ...st }, P = st.posW;
+    o.posW = [P[0] + num("px", 0), Q.has("alt") ? num("alt", 0) + world.terrain.geoid : P[1], P[2] + num("pz", 0)];
+    if (Q.has("hdg") || Q.has("pit")) {
+      const h = num("hdg", 159) * RAD, t = num("pit", 0) * RAD, f0 = [Math.sin(h), 0, -Math.cos(h)], r = [Math.cos(h), 0, Math.sin(h)];
+      const f = [f0[0] * Math.cos(t), Math.sin(t), f0[2] * Math.cos(t)], u = [-f0[0] * Math.sin(t), Math.cos(t), -f0[2] * Math.sin(t)];
+      o.bodyToW = [f[0], u[0], r[0], f[1], u[1], r[1], f[2], u[2], r[2]];
+    }
+    return o;
+  }
+
   function cameraOf(name) {
     const flown = flight.fly?.camera(name, CAMERAS, model.eye);   // flying: the smoothed chase and the mouse look (fly.js)
     if (flown) return flown;
@@ -116,6 +135,12 @@ async function boot() {
       let d = v3.add(v3.scale(fwd, Math.cos(c.pitch * RAD)), v3.scale(upA, Math.sin(c.pitch * RAD)));
       d = v3.norm(v3.add(v3.scale(d, Math.cos(c.yaw * RAD)), v3.scale(right, Math.sin(c.yaw * RAD))));
       return { eye, dir: d, up: upA, fov: c.fov * RAD, near: 0.08 };
+    }
+    if (name === "free") {
+      // A free camera for cloud look-dev: fe, fu, fn metres east, up, north of the aircraft; fy yaw (degrees true), fp pitch.
+      const y = num("fy", 0) * RAD, pt = num("fp", 0) * RAD;
+      const eye = [P[0] + num("fe", 0), P[1] + num("fu", 0), P[2] - num("fn", 0)];
+      return { eye, dir: [Math.sin(y) * Math.cos(pt), Math.sin(pt), -Math.cos(y) * Math.cos(pt)], up: [0, 1, 0], fov: num("fov", 50) * RAD, near: NEAR };
     }
     if (name === "orbit") {
       const c = CAMERAS.orbit;
@@ -154,7 +179,7 @@ async function boot() {
 
   let cascades = [];
   function updateUniforms() {
-    fs = flight.state();
+    fs = posed(flight.state());
     const cam = cameraOf(S.cam);
     const aspect = OW / OH;
     const jit = S.taa ? HALTON[S.frame % 8] : [0, 0];
@@ -190,6 +215,7 @@ async function boot() {
     });
     SU.set(terrain.farMap, 72); SU.set([SHADOW, 1, 0, 0], 76);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
+    clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun });
     terrain.update(cam.eye, sun);
     aircraft.update(fs, prev?.fs ?? fs, S.time);
     {
@@ -217,6 +243,7 @@ async function boot() {
     atmo.buildStatic(S.mie);
     const enc = device.createCommandEncoder();
     atmo.update(enc, prof);
+    clouds.encodeShadow(enc, prof);
     scenery.stats.shadowTris = 0;
     for (let k = 0; k < 4; k++) {
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
@@ -242,6 +269,7 @@ async function boot() {
       if (!SKIP.has("aircraft")) aircraft.drawForward(pass, S.cam);
       pass.end();
     }
+    clouds.encode(enc, prof);
     post.encode(enc, gpu.context.getCurrentTexture().createView(), prof);
     prof.resolve(enc);
     device.queue.submit([enc.finish()]);
@@ -280,13 +308,13 @@ async function boot() {
     for (let i = 0; i < frames || !terrain.farShadowDone(); i++) { render(); await device.queue.onSubmittedWorkDone(); await meterAndAdapt(i < 6); }
   };
   window.hero = {
-    S, gpu, world, objects, flight, model, scenery, PASSES,
+    S, gpu, world, objects, flight, model, scenery, PASSES, clouds,
     ready: (async () => { await imageryReady; status(`ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`); return true; })(),
     errors: () => gpu.errors.slice(),
     stop() { S.stopped = true; },
     start() { if (S.stopped) { S.stopped = false; requestAnimationFrame(tick); } },
     set(o) { Object.assign(S, o); },
-    camera(name, o = {}) { S.cam = name; Object.assign(CAMERAS[name], o); prev = null; },
+    camera(name, o = {}) { S.cam = name; Object.assign(CAMERAS[name] ?? {}, o); prev = null; clouds.resetHistory(); },
     settle,
     /** A settled still as a PNG data URL (the canvas is read in the same task as its last render). */
     async capture(frames = 24) { await settle(frames); render(); return canvas.toDataURL("image/png"); },
