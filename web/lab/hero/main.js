@@ -215,7 +215,7 @@ async function boot() {
     });
     SU.set(terrain.farMap, 72); SU.set([SHADOW, 1, 0, 0], 76);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
-    clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun });
+    clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY });
     terrain.update(cam.eye, sun);
     aircraft.update(fs, prev?.fs ?? fs, S.time);
     {

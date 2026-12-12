@@ -2,8 +2,8 @@
 // per sample. The map is a camera-centred clipmap (three square levels, each 8x coarser than the last, snapped to
 // their texel grids in the wind-advected frame, so they are redrawn only when the camera has moved 16 texels).
 // Nothing tiles: every cloud is placed by integer hashes of its world cell, so a field seen from 75,000 ft has no
-// repeat. Texel (rgba16float): r = cumulus core (0 rim .. 1 centre), g = height of the cumulus top above the cloud
-// base as a fraction of the shell's thickness, b = stratocumulus deck amount, a = horizontal distance to the nearest
+// repeat. Texel (rgba16float): r = cumulus core (0 rim .. 1 centre), g = thickness of the cumulus here (its dome's
+// height at the centre) as a fraction of the shell's thickness, b = stratocumulus deck amount, a = horizontal distance to the nearest
 // cumulus column in units of SDF_M metres (for empty-space skipping).
 import { fullscreenPipeline } from "../gpu.js";
 
@@ -27,7 +27,7 @@ export const PRESETS = {
 export const DEFAULT_STATE = {
   ...PRESETS.scattered, preset: "scattered",
   base: 1500, deckBase: 1700, deckThick: 450, cirrusAlt: 9800, seed: 7, variability: 0.6,
-  wind: [250, 9], shear: 0.9,           // shear: extra metres of downwind drift per metre of height (dimensionless)
+  wind: [250, 9], shear: 0.25,           // shear: extra metres of downwind drift per metre of height (dimensionless)
   density: 1.0,                         // multiplies the extinction (0.05 /m in a core)
   offset: [0, 0],                       // slides the whole field (m east, m south): pick the sky over a shot
 };
@@ -72,7 +72,7 @@ fn field(q0: vec2f) -> vec4f {
   let warp = (vec2f(fbm2(q0 / 1900.0, seed + 40u), fbm2(q0 / 1900.0 + 31.7, seed + 41u)) - 0.5) * 620.0
            + (vec2f(vn(q0 / 430.0, seed + 42u), vn(q0 / 430.0 + 7.7, seed + 43u)) - 0.5) * 170.0;
   let q = q0 + warp;
-  var top = 0.0; var core = 0.0; var sdf = SDF_M;
+  var free = 1.0; var tsum = 0.0; var wsum = 0.0; var sdf = SDF_M;
   for (var s = 0; s < 3; s++) {
     let cell = select(select(7600.0, 760.0, s == 1), 1650.0, s == 0);
     let amount = select(cover, towers, s == 2);
@@ -90,20 +90,25 @@ fn field(q0: vec2f) -> vec4f {
       let d = length(q - c);
       sdf = min(sdf, d - R);
       if (d < R) {
-        let xr = d / R;
         // Humilis and mediocris are as thick as they are wide times the growth; towers take most of the shell.
         var thick = R * (0.7 + 0.9 * r2.x) * growth;
         if (s == 2) { thick = shell * (0.42 + 0.55 * r2.x) * min(0.8 + 0.25 * growth, 1.0); }
         thick = min(thick, shell * 0.97);
-        top = max(top, thick * sqrt(1.0 - xr * xr));
-        core = max(core, 1.0 - xr);
+        // Smooth fields only (the march builds the dome from them): the core falls linearly to the rim and
+        // overlapping clouds merge as a product; the thickness is each cloud's own, blended where they overlap.
+        let k = 1.0 - d / R;
+        free *= 1.0 - k;
+        tsum += k * k * thick; wsum += k * k;
       }
     } }
     // Columns outside the 5 x 5 neighbourhood are at least this far away.
     sdf = min(sdf, cell * select(1.36, 1.8, s == 2));
   }
+  let core = 1.0 - free;
+  var top = tsum / max(wsum, 1e-6);
   // Turrets: neighbouring parts of one cloud stop at different heights.
-  top *= 0.78 + 0.22 * wor2(q0 / 900.0, seed + 60u);
+  let tw = wor2(q0 / 900.0, seed + 60u);
+  top *= 0.76 + 0.24 * tw * (2.0 - tw);
   // Stratocumulus: a sheet broken along closed cells, thick in the cells and thin or open between them.
   var deck = 0.0;
   if (G.a.w > 0.001) {
@@ -112,8 +117,9 @@ fn field(q0: vec2f) -> vec4f {
     let a = G.a.w;
     deck = smoothstep(1.02 - a * 1.05, 1.22 - a * 0.9, f + 0.42) * (0.45 + 0.55 * smoothstep(0.05, 0.5, cells));
   }
-  // The warp moves an outline by up to ~400 m: keep the distance conservative.
-  return vec4f(core, top / shell, deck, clamp((sdf - 420.0) / SDF_M, 0.0, 1.0));
+  // The distance was measured in the warped plane, whose metric differs from the world's by the warp's slope (up
+  // to ~1.2): scale it to stay conservative, and leave a texel and a half for the filtering of the map.
+  return vec4f(core, top / shell, deck, clamp((sdf * 0.45 - 1.5 * G.rect.z) / SDF_M, 0.0, 1.0));
 }
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let n = i32(G.rect.w);
@@ -169,7 +175,7 @@ export async function createWeatherMap(gpu) {
       const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0].join();
       let enc = null;
       for (let k = 0; k < 3; k++) {
-        const texel = 64 * 2 ** k0 * 8 ** k * (N / WX_N[k]), n = WX_N[k], snap = texel * 16;
+        const texel = 32 * 2 ** k0 * 8 ** k * (N / WX_N[k]), n = WX_N[k], snap = texel * 16;
         const cx = Math.round(cam[0] / snap) * snap, cz = Math.round(cam[1] / snap) * snap;
         const kk = stateKey + "," + cx + "," + cz;
         rect[k] = [cx - n * texel / 2, cz - n * texel / 2, 1 / (N * texel), texel];

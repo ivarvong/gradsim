@@ -127,5 +127,23 @@ export async function createCloudNoise(gpu) {
     }
     return out;
   };
-  return { base, detail, means };
+  /** Per-channel minimum, mean and maximum of mip 0 (a debugging read-back; not used by the renderer). */
+  const stats = async () => {
+    const out = {};
+    for (const [name, t, n] of [["base", base, BASE_N], ["detail", detail, DETAIL_N]]) {
+      const row = Math.max(256, n * 4);
+      const buf = device.createBuffer({ size: row * n * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const e = device.createCommandEncoder();
+      e.copyTextureToBuffer({ texture: t }, { buffer: buf, bytesPerRow: row, rowsPerImage: n }, [n, n, n]);
+      device.queue.submit([e.finish()]);
+      await buf.mapAsync(GPUMapMode.READ);
+      const d = new Uint8Array(buf.getMappedRange());
+      const mn = [255, 255, 255, 255], mx = [0, 0, 0, 0], sum = [0, 0, 0, 0];
+      for (let r = 0; r < n * n; r++) for (let x = 0; x < n; x++) for (let c = 0; c < 4; c++) { const v = d[r * row + x * 4 + c]; if (v < mn[c]) mn[c] = v; if (v > mx[c]) mx[c] = v; sum[c] += v; }
+      out[name] = { min: mn.map((v) => v / 255), mean: sum.map((v) => v / (n * n * n) / 255), max: mx.map((v) => v / 255) };
+      buf.unmap(); buf.destroy();
+    }
+    return out;
+  };
+  return { base, detail, means, stats };
 }
