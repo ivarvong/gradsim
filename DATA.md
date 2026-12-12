@@ -37,8 +37,11 @@ public domain or published for unrestricted use; credits are given as the publis
 
 - **Cessna 172P.** The FAA Type Certificate Data Sheet 3A12 (`docs/sources/faa-tcds-3a12-rev89.pdf`) is a US-government
   work, kept in the repository with its SHA-256 (`docs/sources/SHA256SUMS`, checked by `check.sh`). Figures from the
-  172P Pilot's Operating Handbook are not copied from it: the handbook has no official public host, so the few
-  handbook values the validation compares against are labelled "(recalled)", from memory and unverified. The
+  172P Pilot's Operating Handbook are not copied from it: the handbook has no official public host. Pages of 172P
+  handbooks filed as exhibits in NTSB accident dockets (public records, kept in `docs/sources/` with their SHA-256)
+  give the performance tables, the 1981 Information Manual's specifications page and the emergency and run-up
+  procedures the validation cites by page. Handbook values not found in a docket are labelled "(recalled)", from
+  memory and unverified; gradsim.com/validation lists them ("Recalled only"). The
   airframe geometry is built in code (`bake/aircraft.py`), not taken from a commercial model.
 - **Lycoming O-320 engine.** The engine's power is a derived model (README, "The Cessna 172P", and
   `core/src/c172/engine.rs`): the 160 hp at 2700 rpm rating from the TCDS, NACA Reports 108 and 189 (NASA NTRS), the

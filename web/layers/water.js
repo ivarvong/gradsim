@@ -1,7 +1,7 @@
 // Water layer: lakes, reservoirs, rivers and the Sound from the USGS National Hydrography Dataset, each a flat
 // surface at its own level on the curved Earth, shaded as a rough mirror:
 //   Waves: eight wave trains from a fetch-limited JONSWAP spectrum (Hasselmann et al. 1973) for a CHOSEN 2 m/s wind
-//     over a 2 km fetch (a calm night or day on the reservoirs; the sim has no wind yet), with a cos^2 directional
+//     over a 2 km fetch (a calm night or day on the reservoirs; the scenario's wind, which the flight model flies in, is not read here), with a cos^2 directional
 //     spread (CHOSEN), as slopes; each train fades as the pixel's footprint stops resolving it, and the slope variance
 //     it carries is handed to the Cox-Munk distribution instead (LEAN mapping's principle, Olano and Baker 2010), so
 //     the surface is the same statistically at every distance: sharp waves near, a glossy mirror far.

@@ -6,6 +6,7 @@ import { loadCore, quantise, Recorder, Replay, parseLog } from "./web/sim-host.j
 import { loadWorld, runwayEnd } from "./web/world.js";
 import { createSky } from "./web/sky.js";
 import { loadOrbit, circularSpeed, hohmannThrust } from "./web/orbit-host.js";
+import { validationRow } from "./test/support/validation-row.mjs";
 
 const [wasmPath, worldDir, logPath] = process.argv.slice(2);
 const KT = 0.514444, FT = 0.3048;
@@ -46,6 +47,7 @@ const golden = { sunAz: 184.79112676920724, sunAlt: 27.940077323090588, moonAz: 
 const sky = createSky(world.ephemerisBytes, world.manifest.ephemeris).at(new Date("2026-11-25T17:00:00Z"), 41.075, -73.713, golden.height);
 const worst = Math.max(Math.abs(sky.sun.azimuth - golden.sunAz), Math.abs(sky.sun.trueAltitude - golden.sunAlt), Math.abs(sky.moon.azimuth - golden.moonAz), Math.abs(sky.moon.trueAltitude - golden.moonAlt));
 console.log(`sky: Sun azimuth ${sky.sun.azimuth.toFixed(4)} altitude ${sky.sun.trueAltitude.toFixed(4)}, Moon ${sky.phase} ${(sky.illuminated * 100).toFixed(0)}% lit; worst difference from the live ephem API ${worst.toExponential(1)} degrees`);
+validationRow({ item: "Ephemeris: vendored @ephem/core (DE440) against the live ephem API, Sun and Moon azimuth and altitude at HPN, 2026-11-25T17:00Z, worst of four", reference: 0, measured: worst, tolerance: 1e-9, unit: "deg", digits: 12, source: "ephem API GET /v1/position (JPL DE440), recorded; smoke.mjs golden values" });
 if (worst > 1e-9) { console.error("vendored ephemeris disagrees with the ephem API"); process.exit(1); }
 
 // The Cessna's gate flight: a crosswind with gusts and turbulence, a short-field take-off with flaps 10, flaps up in
