@@ -25,7 +25,9 @@ fn h3(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(12.9898, 78.233, 37.719))
   let rot = mat2x2f(cos(ang), sin(ang), -sin(ang), cos(ang));
   var q = p;
   q = vec3f(rot * q.xz, q.y).xzy;
-  let lump = 0.78 + 0.44 * h3(floor(q * 2.2 + 0.5) + vec3f(rnd * 91.0));
+  // Smooth lobes (a few per crown), so low-poly crowns read as masses of foliage and not as faceted rocks.
+  let lq = q * 2.1 + vec3f(rnd * 91.0);
+  let lump = 0.86 + 0.14 * (sin(lq.x * 2.3 + lq.y * 1.7) + sin(lq.z * 2.9 - lq.y * 1.3 + 1.7));
   let t = q.y * 0.5 + 0.5;
   var prof = 1.0;
   var bottom = 0.30;
@@ -44,21 +46,34 @@ fn h3(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(12.9898, 78.233, 37.719))
   o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
   o.normal = n;
   // The photo's colour under the crown holds the photo's own shading; lift it and vary it tree to tree.
-  let c = pow(col.rgb, vec3f(2.2));
-  o.color = c * (0.95 + 0.5 * (rnd - 0.5)) * col.a * 4.0;
+  var c = pow(col.rgb, vec3f(2.2)) * col.a * 4.0;
+  let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  c = mix(vec3f(l), c, 0.72) * 0.62;
+  // Mid-October in Westchester: most deciduous crowns still green-olive, some turned (yellow, orange, a few russet).
+  let turn = fract(rnd * 7.31 + sin(a.x * 0.004) * 0.3 + cos(a.z * 0.0037) * 0.3);
+  if (ever < 0.5) {
+    let fall = mix(vec3f(0.95, 0.62, 0.12), vec3f(0.80, 0.25, 0.07), smoothstep(0.86, 0.97, turn)) * l * 2.2;
+    c = mix(c, fall, smoothstep(0.62, 0.8, turn) * 0.8);
+  } else { c *= vec3f(0.62, 0.74, 0.62); }
+  o.color = c * (0.95 + 0.4 * (rnd - 0.5));
   o.local = vec4f(lp, mix(0.30, 1.0, sat(t * 1.15)));
   return o;
 }
 @fragment fn fs(i: VOut) -> GOut {
   var o: GOut;
   // Leaf clumps: break the smooth crown in colour and in normal.
-  let p = i.local.xyz * 1.1;
-  let n0 = vnoise(p.xz + p.y * 1.7); let n1 = vnoise(p.xz * 2.3 - p.y * 0.9 + 13.0);
-  let clump = n0 * 0.65 + n1 * 0.35;
-  let N = normalize(i.normal + (vec3f(n0, clump, n1) - 0.5) * 0.9);
-  o.albedo = vec4f(i.color * (0.7 + 0.6 * clump), 0.82);
+  // Three scales (2 m boughs, 0.7 m clumps, 0.25 m leaves), faded with pixel footprint so far crowns do not sparkle.
+  let p = i.local.xyz;
+  let px = length(i.cur.w) * F.proj.y * 2.0 / F.res.y;   // metres per pixel
+  let n0 = vnoise(p.xz * 0.9 + p.y * 1.3); let n1 = vnoise(p.xz * 2.6 - p.y * 1.9 + 13.0);
+  let n2 = vnoise(p.xz * 7.0 + p.y * 5.1 + 31.0);
+  let f1 = 1.0 - smoothstep(0.15, 0.6, px); let f2 = 1.0 - smoothstep(0.05, 0.2, px);
+  let clump = mix(0.5, n0 * 0.5 + mix(0.25, n1 * 0.5, f1) + mix(0.0, (n2 - 0.5) * 0.22, f2), 1.0 - smoothstep(0.6, 2.0, px));
+  let N = normalize(i.normal + (vec3f(n0, clump, n1) - 0.5) * 0.7 * f1);
+  let gap = smoothstep(0.18, 0.5, clump);   // the dark between boughs
+  o.albedo = vec4f(i.color * (0.45 + 0.75 * clump) * mix(0.62, 1.0, gap), 0.82);
   o.normal = vec4f(N, ${MAT.foliage}.0);
-  o.mat = vec4f(0.0, i.local.w * (0.75 + 0.25 * clump), 0.75, 0.0);
+  o.mat = vec4f(0.0, i.local.w * mix(0.5, 1.0, gap), 0.75, 0.0);
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   return o;
 }`;
@@ -193,7 +208,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
   // ---- trees ----
   const T = objects.trees;
   const treeMod = await shader(gpu, "trees", TREE_WGSL);
-  const lods = [icosphere(1), icosphere(0), OCTA];
+  const lods = [icosphere(2), icosphere(1), icosphere(0), OCTA];
   const tv = buf(new Float32Array(lods.flatMap((l) => [...l.positions])), VB);
   const ti = buf(new Uint32Array(lods.flatMap((l) => [...l.indices])), IB);
   const lodRange = []; { let fi = 0, bv = 0; for (const l of lods) { lodRange.push({ first: fi, count: l.indices.length, base: bv }); fi += l.indices.length; bv += l.positions.length / 3; } }
@@ -240,7 +255,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
       for (const c of T.chunks) {
         if (planes && sphereOutside(c.bounds, planes)) continue;
         const d = centreDist(c.bounds, cam);
-        const L = lodRange[d < 900 ? 0 : d < 2800 ? 1 : 2];
+        const L = lodRange[d < 450 ? 0 : d < 1400 ? 1 : d < 3500 ? 2 : 3];
         pass.drawIndexed(L.count, c.count, L.first, L.base, c.first);
         stats.trees += c.count; stats.treeTris += c.count * L.count / 3;
       }
@@ -266,7 +281,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
         const perp = Math.hypot(c[0] - sunDir[0] * along, c[1] - sunDir[1] * along, c[2] - sunDir[2] * along);
         return perp < radius + 400 && along > -radius - 400 && along < radius + 1200;
       };
-      const lod = cascade === 0 ? 0 : cascade < 3 ? 1 : 2;
+      const lod = cascade === 0 ? 1 : cascade < 3 ? 2 : 3;
       const L = lodRange[lod];
       pass.setPipeline(treePipes.shadow);
       pass.setVertexBuffer(0, tv); pass.setVertexBuffer(1, tinst); pass.setVertexBuffer(2, tcolB); pass.setIndexBuffer(ti, "uint32");

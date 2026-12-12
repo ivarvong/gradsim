@@ -251,7 +251,11 @@ struct Out { @location(0) color: vec4f }
     Lo += albedo * param * 4000.0;
   }
   let ap = apLut(apT, lin, uv, dist);
-  let c = (Lo * ap.a + ap.rgb * E0) * ex;
+  // Beyond the froxels' useful range the ground dissolves into the sky-view LUT's own radiance along the ray
+  // (the two integrals agree in the limit; the froxel one is coarse there), so there is no hard horizon line.
+  let far = smoothstep(7000.0, 42000.0, dist);
+  let skyL = skyLut(skyT, linWrap, normalize(vec3f(dir.x, max(dir.y, 0.004), dir.z)), altKm) * E0;
+  let c = mix(Lo * ap.a + ap.rgb * E0, skyL, far) * ex;
   o.color = vec4f(min(c, vec3f(400.0)), 1.0);
   return o;
 }`;
