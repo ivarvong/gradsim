@@ -15,6 +15,7 @@ struct VOut {
   @location(2) normal: vec3f,
   @location(3) color: vec3f,
   @location(4) local: vec4f,   // crown-space position, w = ao
+  @location(5) view: vec3f,
 }
 fn h3(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(12.9898, 78.233, 37.719))) * 43758.5453); }
 @vertex fn vs(@location(0) p: vec3f, @location(1) a: vec4f, @location(2) b: vec4f, @location(3) col: vec4f) -> VOut {
@@ -27,7 +28,7 @@ fn h3(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(12.9898, 78.233, 37.719))
   q = vec3f(rot * q.xz, q.y).xzy;
   // Smooth lobes (a few per crown), so low-poly crowns read as masses of foliage and not as faceted rocks.
   let lq = q * 2.1 + vec3f(rnd * 91.0);
-  let lump = 0.86 + 0.14 * (sin(lq.x * 2.3 + lq.y * 1.7) + sin(lq.z * 2.9 - lq.y * 1.3 + 1.7));
+  let lump = 0.84 + 0.13 * (sin(lq.x * 2.3 + lq.y * 1.7) + sin(lq.z * 2.9 - lq.y * 1.3 + 1.7)) + 0.07 * sin(lq.x * 5.3 + lq.z * 4.7 + lq.y * 6.1);
   let t = q.y * 0.5 + 0.5;
   var prof = 1.0;
   var bottom = 0.30;
@@ -45,6 +46,7 @@ fn h3(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(12.9898, 78.233, 37.719))
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
   o.normal = n;
+  o.view = rel;
   // The photo's colour under the crown holds the photo's own shading; lift it and vary it tree to tree.
   var c = pow(col.rgb, vec3f(2.2)) * col.a * 4.0;
   let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
@@ -71,6 +73,10 @@ fn h3(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(12.9898, 78.233, 37.719))
   let clump = mix(0.5, n0 * 0.5 + mix(0.25, n1 * 0.5, f1) + mix(0.0, (n2 - 0.5) * 0.22, f2), 1.0 - smoothstep(0.6, 2.0, px));
   let N = normalize(i.normal + (vec3f(n0, clump, n1) - 0.5) * 0.7 * f1);
   let gap = smoothstep(0.18, 0.5, clump);   // the dark between boughs
+  // Ragged silhouette: near the crown's edge the leaf noise cuts holes, so crowns end in foliage and not in a hull.
+  let rim = 1.0 - abs(dot(normalize(i.normal), normalize(-i.view)));
+  let leaf = vnoise(p.xz * 3.1 + p.y * 2.3 + 7.0) * 0.6 + n2 * 0.4;
+  if (px < 0.5 && leaf < smoothstep(0.45, 0.95, rim) * 0.62 * (1.0 - smoothstep(0.25, 0.5, px))) { discard; }
   o.albedo = vec4f(i.color * (0.45 + 0.75 * clump) * mix(0.62, 1.0, gap), 0.82);
   o.normal = vec4f(N, ${MAT.foliage}.0);
   o.mat = vec4f(0.0, i.local.w * mix(0.5, 1.0, gap), 0.75, 0.0);
