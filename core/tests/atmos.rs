@@ -408,3 +408,30 @@ fn a_c172_flies_in_the_day_and_replays_bit_for_bit() {
     // Turbulence moves it: the body rates are not those of still air.
     assert!(rms(&|s| s.body_rate[0].to_degrees()) > 0.3);
 }
+
+/// The wx lines the page writes for every preset at every field (test/fixtures/wx/scenarios.txt, kept current by
+/// test/wx-core-contract.test.mjs) parse, build where they were made for, and fly 5 s without a non-finite number.
+#[test]
+fn the_pages_weather_parses_and_builds() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/wx/scenarios.txt");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        eprintln!("no {path}: the core is built without the page (another directory); nothing to check");
+        return;
+    };
+    let mut n = 0;
+    for block in text.split("\n\n").filter(|b| !b.trim().is_empty()) {
+        let (head, body) = block.split_once('\n').unwrap();
+        let f: Vec<&str> = head.split_whitespace().collect();
+        let (lat, lon): (f64, f64) = (f[f.len() - 2].parse().unwrap(), f[f.len() - 1].parse().unwrap());
+        let at = simcore::env::Geodetic::parse(lat, lon).unwrap();
+        let spec = simcore::atmos::WeatherSpec::parse(body).unwrap_or_else(|e| panic!("{head}: {e:?}")).expect("wx lines");
+        spec.build(at).unwrap_or_else(|e| panic!("{head}: {e:?}"));
+        let mut s = wx_session(&format!("load 340 0 0 0\n{body}"), 600.0, 50.0);
+        let run = hold(&mut s, 5.0, 0.0, 600.0, 0.75);
+        let last = run.last().unwrap();
+        assert!(last.indicated_airspeed.is_finite() && last.agl.is_finite() && last.outside_air_temperature.is_finite(), "{head}");
+        n += 1;
+    }
+    println!("{n} page scenarios parse, build and fly");
+    assert!(n >= 6);
+}
