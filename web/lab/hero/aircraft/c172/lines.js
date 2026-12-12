@@ -50,22 +50,25 @@ export const SECTIONS = [
   [17.0,   26.2, -21.0, 21.3,   6.0,   2.6, 4.4],
   [27.0,   34.0, -21.5, 21.3,   4.0,   2.9, 4.6],
   [34.5,   39.0, -21.5, 21.3,   0.0,   3.6, 4.6],
-  [44.0,   41.5, -21.5, 21.3,  -2.0,   4.0, 4.6],
-  [70.0,   40.0, -21.0, 21.0,  -2.0,   4.0, 4.4],
-  [90.0,   35.0, -18.5, 20.0,   0.0,   3.4, 4.0],
+  [44.0,   40.2, -21.5, 21.3,  -2.0,   4.0, 4.6],
+  [56.0,   39.5, -21.3, 21.2,  -2.0,   4.0, 4.5],
+  [70.0,   37.7, -21.0, 21.0,  -2.0,   4.0, 4.4],
+  [90.0,   34.2, -18.5, 20.0,   0.0,   3.4, 4.0],
   [109.0,  24.0, -13.5, 17.5,   4.0,   2.8, 3.4],
   [133.0,  19.5,  -8.5, 13.5,   5.0,   2.6, 3.0],
   [172.0,  16.0,  -1.0,  9.0,   7.0,   2.5, 2.8],
-  [219.5,  13.8,   6.0,  5.0,  10.0,   2.4, 2.6],
-  [259.0,  12.6,  10.4,  2.2,  11.5,   2.2, 2.2],
-  [274.6,  12.0,  11.5,  0.6,  11.75,  2.0, 2.0],
+  [209.0,  14.2,   3.2,  5.2,   9.0,   2.4, 2.6],
+  // The tailcone ends at the rudder post (FS 230); aft of it the stinger (a moulded cap) under the rudder.
+  [230.0,  13.5,   5.2,  3.3,   9.6,   2.3, 2.4],
+  [242.0,  12.2,   7.4,  1.9,   9.9,   2.1, 2.2],
+  [252.0,  10.8,   9.4,  0.45, 10.1,   2.0, 2.0],
 ];
 void GEOM_SECTIONS;
 /** Fuselage frames (bulkheads), FS: where the skins are riveted round the section. [E] from the type's structure as
  *  seen in photographs of bare airframes: firewall 0, door posts 17 and 65.3 [POH], baggage bulkheads 90 and 108, the
  *  tailcone's frames to the aft bulkhead at 230. */
 export const FRAMES = [0, 8.1, 17, 27.6, 44, 65.3, 90, 108, 124, 142, 156, 172, 185.5, 209, 230.2];
-export const NOSE_FS = -37, TAIL_FS = 274.6, FIREWALL_FS = 0;
+export const NOSE_FS = -37, TAIL_FS = 252, FIREWALL_FS = 0;
 /** The nose bowl's lip: ahead of FS -37 the section turns in through a quarter ellipse `depth` long to a front face
  *  inset `inset` from the body's outline. */
 export const NOSE_LIP = { depth: 1.7, inset: 1.5 };

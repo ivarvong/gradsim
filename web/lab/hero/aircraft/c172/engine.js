@@ -12,7 +12,7 @@
 //
 // Part: "engine" (fixed). The tailpipe leaves the lower cowl on the right: EXHAUST gives the hole the cowl's skin needs.
 import { add, sub, mul, mad, unit, curve, linspace, frame } from "../geom/kernel.js";
-import { X, skin, skinNormal, COWL, PROP } from "./lines.js";
+import { X, skin, skinNormal, skinY, skinZ, COWL, PROP } from "./lines.js";
 import { surf, bolt, disc, linkOutline } from "./gear-util.js";
 import { SPIN } from "./prop.js";
 
@@ -27,7 +27,7 @@ export const MATERIALS = [
 
 const YC = PROP.thrustY;                      // the crankshaft's height
 /** Cylinder centres (B x): No. 1 right front, 2 left front, 3 right rear, 4 left rear. */
-const CYL = [[1.955, 1], [1.925, -1], [1.790, 1], [1.760, -1]];
+const CYL = [[1.900, 1], [1.870, -1], [1.735, 1], [1.705, -1]];
 /** The tailpipe: where its axis crosses the lower cowl's skin, its direction (down and aft), outer radius; the hole to cut. */
 export const EXHAUST = { exit: [1.385, -0.722, 0.16], dir: unit([-0.50, -0.86, 0]), radius: 0.027, hole: { centre: [1.385, -0.722, 0.16], across: 0.066, along: 0.082 } };
 
@@ -86,9 +86,9 @@ export function generate(model) {
     e.lathe([[0.070, 0.100], ...fins(0.118, 13, 0.0082, 0.069, 0.0825).slice(1)], { origin: o, axis: ax, segs: front ? 56 : 36, mat: M("engineGrey") });
     e.lathe([...fins(0.232, 12, 0.0096, 0.074, 0.092), [0.060, 0.352]], { origin: o, axis: ax, segs: front ? 56 : 36, mat: M("aluminiumCast") });
     // Rocker box and its cover, with the cover's screws.
-    e.rbox([xc, YC, s * 0.366], [0.062, 0.080, 0.016], 0.010, { mat: M("aluminiumCast"), segs: 3 });
-    e.rbox([xc, YC, s * 0.392], [0.058, 0.076, 0.016], 0.014, { mat: M("engineGrey"), segs: 4 });
-    if (!sm) for (const [dx, dy] of [[-0.045, -0.062], [0.045, -0.062], [-0.045, 0.062], [0.045, 0.062]]) bolt(e, [xc + dx, YC + dy, s * 0.405], [0, 0, s], 0.005, 0.004, M("steelDark"));
+    e.rbox([xc, YC, s * 0.358], [0.056, 0.070, 0.012], 0.008, { mat: M("aluminiumCast"), segs: 3 });
+    e.rbox([xc, YC, s * 0.378], [0.052, 0.066, 0.014], 0.012, { mat: M("engineGrey"), segs: 4 });
+    if (!sm) for (const [dx, dy] of [[-0.040, -0.054], [0.040, -0.054], [-0.040, 0.054], [0.040, 0.054]]) bolt(e, [xc + dx, YC + dy, s * 0.3915], [0, 0, s], 0.005, 0.004, M("steelDark"));
     // Pushrod shroud tubes under the barrel, from the case to the head.
     for (const dx of [-0.028, 0.028]) e.tube([[xc + dx, YC - 0.080, s * 0.100], [xc + dx * 1.15, YC - 0.090, s * 0.245]], 0.0095, { segs: 12, mat: M("aluminium"), caps: "flat" });
     // Spark plug (top) with its lead back to the harness; the lower plug's lead is out of sight.
@@ -109,23 +109,23 @@ export function generate(model) {
 
   // ---- Baffles: sheet aluminium round the cylinders up to the cowl, with rubber seal strips along their free edges.
   {
-    const top = (x, z) => skin(x, 0)[1] - 0.030 - 0.9 * z * z;   // a little under the cowl's inside
+    const top = (x, z) => (skinY(x, z, true) ?? skin(x, 0)[1] - 0.2) - 0.030;   // a little under the cowl's inside
     const sheet = (pts, n) => e.polygon(pts, n, M("aluminium"), { double: true });
     const strip = (a, b, lean) => { const up = [0, 0.028, 0], q = add(up, lean); e.polygon([a, b, add(b, q), add(a, q)], unit([lean[2] !== 0 ? -Math.sign(lean[2]) : 0, 0.3, lean[0] !== 0 ? -Math.sign(lean[0]) : 0]), M("baffleSeal"), { double: true }); };
-    const zs = 0.428, xr = 1.655, xf = xFace - 0.118, yb = YC - 0.105;
+    const zr = 0.428, xr = 1.60, xf = xFace - 0.118, yb = YC - 0.105, zf = Math.min(zr, skinZ(xf + 0.03, YC + 0.03) - 0.032);
     for (const s of [-1, 1]) {
       // The side wall outboard of the rocker covers, the seal leaning inboard along its top.
-      const a = [xf + 0.03, top(xf + 0.03, zs), s * zs], b = [xr, top(xr, zs), s * zs];
-      sheet([[xf + 0.03, yb, s * zs], [xr, yb, s * zs], b, a], [0, 0, -s]);
+      const a = [xf + 0.03, top(xf + 0.03, zf), s * zf], b = [xr, top(xr, zr), s * zr];
+      sheet([[xf + 0.03, yb, s * zf], [xr, yb, s * zr], b, a], unit([zr - zf, 0, -s * (xf + 0.03 - xr)]));
       strip(a, b, [0, 0, -s * 0.016]);
       // The floor ramp from under the inlet's duct back to the front cylinder's underside.
       sheet([[xf, YC - 0.062, s * 0.13], [xf, YC - 0.062, s * 0.33], [CYL[0][0] + 0.02, YC - 0.088, s * 0.33], [CYL[0][0] + 0.02, YC - 0.088, s * 0.13]], [0, s, 0]);
       // The front wall outboard of the inlet's duct.
-      sheet([[xf + 0.03, yb, s * 0.305], [xf + 0.03, yb, s * zs], [xf + 0.03, top(xf + 0.03, zs), s * zs], [xf + 0.03, top(xf + 0.03, 0.305), s * 0.305]], [s, 0, 0]);
+      sheet([[xf + 0.03, yb, s * 0.305], [xf + 0.03, yb, s * zf], [xf + 0.03, top(xf + 0.03, zf), s * zf], [xf + 0.03, top(xf + 0.03, 0.305), s * 0.305]], [s, 0, 0]);
     }
     // The rear wall across the engine behind the aft cylinders, its seal leaning forward.
-    const ra = [xr, top(xr, zs), -zs], rm = [xr, top(xr, 0), 0], rb = [xr, top(xr, zs), zs];
-    sheet([[xr, yb, -zs], [xr, yb, zs], rb, rm, ra], [1, 0, 0]);
+    const ra = [xr, top(xr, zr), -zr], rm = [xr, top(xr, 0), 0], rb = [xr, top(xr, zr), zr];
+    sheet([[xr, yb, -zr], [xr, yb, zr], rb, rm, ra], [1, 0, 0]);
     strip(ra, rm, [0.016, 0, 0]); strip(rm, rb, [0.016, 0, 0]);
     // The front wall between the inlets, over the crankcase's nose.
     sheet([[xf + 0.03, YC + 0.10, -0.15], [xf + 0.03, YC + 0.10, 0.15], [xf + 0.03, top(xf + 0.03, 0.15), 0.15], [xf + 0.03, top(xf + 0.03, 0), 0], [xf + 0.03, top(xf + 0.03, 0.15), -0.15]], [-1, 0, 0]);

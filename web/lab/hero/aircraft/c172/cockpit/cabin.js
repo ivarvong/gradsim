@@ -238,10 +238,12 @@ export function generate(model) {
     for (const bl of [-9.75, 9.75]) {
       const sg = bl < 0 ? -1 : 1, o = (dd) => bl + sg * dd;
       const hang = (t) => (t < 0.35 ? [0, 0.25, sg] : up);
-      ribbon(belts, [P(49.5, o(9.6), -9.8), P(48.8, o(9.75), -6.2), P(47.8, o(9.3), -3.3), P(47, o(7.6), -2.55), P(46.4, o(4.5), -2.25), P(46.2, o(1.8), -2.15)], 0.048, web, hang);
-      ribbon(belts, [P(49.5, o(-9.6), -9.8), P(48.8, o(-9.75), -6.2), P(47.8, o(-9.3), -3.3), P(47, o(-7.6), -2.55), P(46.5, o(-5.2), -2.3), P(46.3, o(-3.4), -2.2)], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
-      buckle(P(46.25, o(-1.6), -2.2), [0, 0, -sg]);
-      for (const k of [-1, 1]) belts.rbox(P(49.5, o(k * 9.6), -10.2), [0.016, 0.012, 0.004], 0.003, { mat: M("steelDark") });
+      // Lap belt: each half comes up from its anchor on the seat's frame, over the cushion's side, and lies across it.
+      const top = (fs, dd) => -3.2 + 0.63 * (1 - (dd / 8.1) ** 2) * (1 - ((fs - 39) / 8.3) ** 2) + 0.14 + (39 - fs) * 0.07;   // the cushion's crowned, tilted top (WL) plus half the webbing
+      ribbon(belts, [P(46.6, o(9.25), -8.2), P(45.6, o(9.35), -5.6), P(44.6, o(8.9), -3.45), P(44.0, o(7.6), top(44, 7.6) - 0.1), P(43.2, o(4.5), top(43.2, 4.5)), P(42.8, o(1.4), top(42.8, 1.4))], 0.048, web, hang);
+      ribbon(belts, [P(46.6, o(-9.25), -8.2), P(45.6, o(-9.35), -5.6), P(44.6, o(-8.9), -3.45), P(44.0, o(-7.6), top(44, 7.6) - 0.1), P(43.4, o(-5.4), top(43.4, 5.4)), P(43.1, o(-3.6), top(43.1, 3.6))], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
+      buckle(P(42.95, o(-1.7), top(42.95, 1.7) - 0.05), [0, 0, -sg]);
+      for (const k of [-1, 1]) belts.rbox(P(46.6, o(k * 9.25), -8.5), [0.016, 0.012, 0.004], 0.003, { mat: M("steelDark") });
       // The shoulder harness, stowed: from its anchor over the door's rear corner down the rear door post to a clip.
       const post = (wl, out = 0.004) => { const w = wallFrame(66.4, wl, sg); return mad(w.o, w.z, out); }, wz = wallFrame(66.4, 18, sg).z;
       ribbon(belts, [post(29.5), post(25), post(18), post(11), post(5.5, 0.007)], 0.048, web, wz);
@@ -275,7 +277,8 @@ export function generate(model) {
     }
     // Wing-root ventilators: the pull-out tubes in the upper corners.
     for (const s of [-1, 1]) {
-      const w = wallFrame(30.8, 32.3, s), ax = unit([-0.72, -0.22, -s * 0.66]), o = mad(w.o, ax, -0.012);
+      const w = wallFrame(30.8, 32.3, s), ax = unit([-0.72, -0.22, -s * 0.66]), o = mad(w.o, w.z, 0.02);
+      t.ellipsoid([0, 0, 0.012], [0.042, 0.04, 0.022], { frame: w, mat: M("cabTrim"), segs: 24 });
       t.lathe([[0.022, 0], [0.026, 0.004], [0.026, 0.05], [0.0285, 0.052], [0.0285, 0.066], [0.0265, 0.068], [0.022, 0.068], [0.022, 0.012], [0, 0.012]], { origin: o, axis: ax, segs: 28, mat: (r) => (r.b < 0.013 && r.a < 0.0221 ? M("cavity") : M("plasticBlack")) });
     }
     // Fire extinguisher on the floor between the front seats.

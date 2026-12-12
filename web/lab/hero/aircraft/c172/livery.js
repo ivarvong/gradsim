@@ -15,10 +15,10 @@ export const EXHAUST = [1.02, -0.70, 0.17];
 const f = (v) => Number(v).toFixed(5);
 const v3 = (a) => `vec3f(${a.map(f).join(", ")})`;
 
-/** The registration as a canvas: white on black, the whole string fitted to a 2048 x 512 rectangle. Typeset in code
+/** The registration as a canvas: white on black, the whole string fitted to a 4096 x 1024 rectangle (0.3 mm a texel on the airframe). Typeset in code
  *  from strokes (a plain block capital alphabet drawn here, so no font file or system font decides the look). */
 export function drawRegistration() {
-  const W = 2048, H = 512, c = new OffscreenCanvas(W, H), x = c.getContext("2d");
+  const W = 4096, H = 1024, c = new OffscreenCanvas(W, H), x = c.getContext("2d");
   x.fillStyle = "#000"; x.fillRect(0, 0, W, H);
   x.strokeStyle = "#fff"; x.lineCap = "butt"; x.lineJoin = "miter"; x.miterLimit = 4;
   // 14 CFR 45.29: characters two-thirds as wide as high (except 1: one sixth; M, W: as wide as high), strokes one
@@ -86,7 +86,7 @@ fn livery(p: vec3f, n: vec3f, zone: f32, aa: f32) -> vec4f {
           var uv = vec2f(select(1.0 - t, t, p.z < 0.0), v);
           uv.x = (uv.x - 0.5) * asp / texAsp / 0.92 + 0.5; uv.y = (uv.y - 0.5) / 0.86 * 0.86 + 0.5;
           let k = textureSampleLevel(regT, linS, uv, log2(max(aa * dims.y / ${f(REGISTRATION.height)}, 1.0))).r;
-          c = mix(c, vec4f(blue, 1.0), smoothstep(0.35, 0.65, k));
+          c = mix(c, vec4f(blue, 1.0), smoothstep(0.15, 0.85, k));
         }
       }
     }

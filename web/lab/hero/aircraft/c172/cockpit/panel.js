@@ -28,9 +28,9 @@ import { fromPage } from "../lines.js";
 import { onPanel, panelTopWL } from "../../../../../aircraft/c172-cabin.js";
 import { PANEL, GLARE, COMPASS, LAMPS, at as atPage } from "../../../../../aircraft/c172-geometry.js";
 import { asiAngle, vsiAngle, tachAngle, tcTilt } from "../../../../../panel.js";
-import { DUAL, AI_PITCH, CDI_FULL, fuelFraction, oilTFraction, oilPFraction, ammAngle, suctionAngle, suctionEstimate } from "../../../../../aircraft/c172-faces.js";
+import { AI_PITCH, CDI_FULL, fuelFraction, oilTFraction, oilPFraction, ammAngle, suctionAngle, suctionEstimate } from "../../../../../aircraft/c172-faces.js";
 import { ALL_INSTRUMENTS, instrument, R3, FLIGHT_PLATE, RADIO_BL, RADIO_HALF, RADIOS, SWITCH, SWITCHES, BREAKER, BREAKERS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC,
-  JACKS, SOCKET, MAP_DOOR, HOUR_METER, ANNUNCIATOR, ELT, PARK_BRAKE, POST_LIGHTS, PLATES, ATLAS, cellUV, FACE_MARGIN, KOLLSMAN_DIAL, AI, CDI_FLAG, YOKE, KNOBS } from "./panel-layout.js";
+  JACKS, SOCKET, MAP_DOOR, HOUR_METER, ANNUNCIATOR, ELT, PARK_BRAKE, POST_LIGHTS, PLATES, ATLAS, cellUV, FACE_MARGIN, KOLLSMAN_DIAL, DUAL_GEO, AI, CDI_FLAG, YOKE, KNOBS } from "./panel-layout.js";
 import { radioWindows, radioFurniture } from "./art.js";
 
 export const MATERIALS = [
@@ -303,11 +303,18 @@ export function generate(model) {
   // The small gauges.
   {
     const dual = (name, left, right) => {
-      const G = U[name], rf = G.rf; face(G, name);
+      const G = U[name], rf = G.rf, D = DUAL_GEO; face(G, name);
       for (const [sx, nm, input] of [[-1, left[0], left[1]], [1, right[0], right[1]]]) {
-        const piv = [G.c[0] + sx * DUAL.pivotX * rf, G.c[1] + DUAL.pivotY * rf, G.zFace + 2.2 * MM];
-        needle(nm, piv, DUAL.length * rf, { input, map: [[-0.04, (-0.04 * 2 - 1) * DUAL.swing], [1.04, (1.04 * 2 - 1) * DUAL.swing]] }, { start: 0.46, width: 0.03, tip: 0.3, thick: 0.5 * MM });
+        const piv = [G.c[0] + sx * D.pivotX * rf, G.c[1] + D.pivotY * rf, G.zFace + 2.2 * MM];
+        needle(nm, piv, D.length * rf, { input, map: [[-0.04, (-0.04 * 2 - 1) * D.swing], [1.04, (1.04 * 2 - 1) * D.swing]] }, { start: 0.25, width: 0.028, tip: 0.3, thick: 0.5 * MM });
       }
+      // The mask over the pointers' pivots: the face's lower part again, proud of the pointers, with the same print.
+      inF(fixed, () => {
+        const zc = G.at(4 * MM), uvOf = (rr, a) => cellUV(name, 0.5 + rr * Math.cos(a) * FACE_MARGIN / 2, 0.5 - rr * Math.sin(a) * FACE_MARGIN / 2);
+        const res = fixed.surface((rr, a) => [zc[0] + rr * rf * Math.cos(a), zc[1] + rr * rf * Math.sin(a), zc[2]], linspace(0.02, 1, Math.round(10 * sq)), linspace(-Math.PI, Math.PI, Math.round(72 * sq)),
+          { mat: M("artFace"), uv: uvOf, clip: (rr, a) => (D.maskY - rr * Math.sin(a)) * rf });
+        for (const loop of res.loops) fixed.rim(loop, [[0, 0], [0, -4 * MM]], { mat: M("bezelBlack") });
+      });
     };
     dual("fuel", ["needleFuelL", "panel.fuelL"], ["needleFuelR", "panel.fuelR"]);
     dual("oil", ["needleOilT", "panel.oilT"], ["needleOilP", "panel.oilP"]);

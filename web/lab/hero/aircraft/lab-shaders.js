@@ -152,7 +152,7 @@ fn surface(i: VOut, front: bool) -> vec4f {
   let lam = 0.35 + 0.65 * (0.5 + 0.5 * dot(N, normalize(L + vec3f(0.0, 0.6, 0.0))));
   let kind = i32(m.surf.z + 0.5);
   let glass = kind == 3;
-  var c = vec3f(0.0); var a = 0.4;
+  var c = vec3f(0.0); var a = 1.0;
   if (view == 0) {
     var albedo = m.base.rgb; let metal = m.base.a; let rough = max(m.surf.x, 0.04);
     if (F.q.w > 0.5 && i.ids.z > 0u) { let l = chartLines(i.ids.z, i.uv, fw); albedo *= 1.0 - 0.6 * max(l.x, l.y * 0.8); }
@@ -210,8 +210,7 @@ fn surface(i: VOut, front: bool) -> vec4f {
 }
 @fragment fn fs(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   var s = surface(i, front);
-  var c = s.rgb;
-  if (i32(F.p.x + 0.5) != 0) { c = c / max(s.a, 1e-3); }
+  var c = s.rgb / max(s.a, 1e-3);
   c = mix(c, vec3f(1.0, 0.55, 0.1), P.color.a * 0.38);
   return vec4f(c, 1.0);
 }
@@ -240,7 +239,8 @@ struct BOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 }
 struct GOut { @builtin(position) pos: vec4f, @location(0) world: vec3f }
 @vertex fn vsGround(@builtin(vertex_index) i: u32) -> GOut {
-  let q = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0))[i];
+  var corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(1.0, -1.0), vec2f(-1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
+  let q = corners[i];
   let w = vec3f(q.x * 80.0, F.q.x, q.y * 80.0);
   var o: GOut; o.pos = F.viewProj * vec4f(w, 1.0); o.world = w; return o;
 }

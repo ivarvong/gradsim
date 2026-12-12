@@ -105,7 +105,12 @@ export const cellUV = (name, fx, fy) => { const c = ATLAS.cells[name]; if (!c) t
 
 // ---- Scales the faces and the pointers share (those the validated drawing does not already export) ------------------
 /** Kollsman dial: an annulus concentric with the altimeter, read at 3 o'clock; degrees of dial per inch of mercury. */
-export const KOLLSMAN_DIAL = { ref: 29.92, degPerIn: 60, lo: 28.1, hi: 31.0, r0: 0.40, r1: 0.80, window: { x: 0.60, y: 0, hw: 0.17, hh: 0.085 } };
+export const KOLLSMAN_DIAL = { ref: 29.92, degPerIn: 100, lo: 28.1, hi: 31.0, r0: 0.40, r1: 0.80, window: { x: 0.60, y: 0, hw: 0.17, hh: 0.085 } };
+/** The dual indicators (fuel, oil) on a round face: each pointer is pivoted below the face's centre and sweeps
+ *  +-swing about the vertical; its scale is an arc of radius `scale` about the pivot (face radii). The pointer's
+ *  FRACTION of scale is c172-faces.js's (fuelFraction, oilTFraction, oilPFraction); only this geometry is the panel's,
+ *  because the validated drawing's own (DUAL there) overruns a round 2.25 in face. A mask covers the face below maskY. */
+export const DUAL_GEO = { swing: 22 * Math.PI / 180, pivotX: 0.42, pivotY: -0.62, scale: 1.0, length: 1.03, maskY: -0.14 };
 /** Attitude: the horizon card is a cylinder of this radius (in face radii) about the pitch axis; the art covers
  *  +-AI_SPAN degrees of card angle. */
 export const AI = { cardR: 1.25, span: 62, open: 0.78 };

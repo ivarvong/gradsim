@@ -14,9 +14,9 @@
 // The registration is fictitious (N172GS); no maker's marks are drawn.
 import { asiAngle, vsiAngle, tachAngle, tcTilt } from "../../../../../panel.js";
 import { C172P, ENGINE } from "../../../../../instruments.js";
-import { DUAL, oilTFraction, oilPFraction, OIL_T, OIL_P, SUCTION, CDI_FULL } from "../../../../../aircraft/c172-faces.js";
+import { oilTFraction, oilPFraction, OIL_T, OIL_P, SUCTION, CDI_FULL } from "../../../../../aircraft/c172-faces.js";
 import { ATLAS, PPI, FACE_MARGIN, RADIOS, RADIO_HALF, PLATES, SWITCH, SWITCHES, BREAKER, BREAKERS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC, JACKS, SOCKET,
-  KOLLSMAN_DIAL, AI, CDI_FLAG, KNOBS } from "./panel-layout.js";
+  KOLLSMAN_DIAL, DUAL_GEO, AI, CDI_FLAG, KNOBS } from "./panel-layout.js";
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
 const FONT = "'Helvetica Neue', Helvetica, Arial, sans-serif";
@@ -83,10 +83,10 @@ const DRAW = {
   alt(c, w) {
     const d = dial(c, w), K = KOLLSMAN_DIAL.window; d.bg();
     for (let k = 0; k < 50; k++) d.tick(k * 7.2, k % 5 ? 0.86 : 0.78, 0.96, k % 5 ? 0.012 : 0.024);
-    for (let k = 0; k < 10; k++) d.at(String(k), k * 36, 0.62, 0.23);
-    d.text("ALT", -0.30, 0.04, 0.10, 600); d.text("100 FEET", 0, 0.36, 0.062, 600);
-    d.text("CALIBRATED\nTO\n20,000 FEET", -0.30, -0.30, 0.045, 500);
-    d.text("1000 FT", 0, -0.34, 0.05, 500); d.text("IN. HG", K.x - 0.02, K.y + K.hh + 0.07, 0.045, 500);
+    for (let k = 0; k < 10; k++) d.at(String(k), k * 36, 0.635, 0.20);
+    d.text("ALT", -0.26, 0.10, 0.10, 600); d.text("100 FEET", 0, 0.36, 0.062, 600);
+    d.text("CALIBRATED\nTO\n20,000 FEET", -0.24, -0.26, 0.045, 500);
+    d.text("IN.\nHG", K.x - K.hw - 0.11, 0, 0.045, 500);
     // The Kollsman window's frame (the window itself is cut in the face's geometry) and its index.
     c.strokeStyle = INK; c.lineWidth = 0.012 * d.R; c.strokeRect((K.x - K.hw - 0.012) * d.R, (-K.y - K.hh - 0.012) * d.R, (2 * K.hw + 0.024) * d.R, (2 * K.hh + 0.024) * d.R);
     c.fillStyle = INK; c.beginPath(); c.moveTo((K.x + K.hw + 0.03) * d.R, 0); c.lineTo((K.x + K.hw + 0.09) * d.R, -0.035 * d.R); c.lineTo((K.x + K.hw + 0.09) * d.R, 0.035 * d.R); c.closePath(); c.fill();
@@ -97,7 +97,7 @@ const DRAW = {
     for (let h = Math.round(K.lo * 50); h <= Math.round(K.hi * 50); h++) {
       const v = h / 50, a = 90 + (v - K.ref) * K.degPerIn, tenth = h % 5 === 0;
       d.tick(a, tenth ? 0.705 : 0.74, 0.79, tenth ? 0.012 : 0.007);
-      if (tenth) { c.save(); c.rotate((a - 90) * RAD); lines(c, v.toFixed(1), 0.585 * d.R, 0, 0.088 * d.R, INK, "center", 700); c.restore(); }
+      if (tenth) { c.save(); c.rotate((a - 90) * RAD); lines(c, v.toFixed(1), 0.585 * d.R, 0, 0.072 * d.R, INK, "center", 700); c.restore(); }
     }
   },
   tc(c, w) {
@@ -150,23 +150,23 @@ const DRAW = {
   },
   /** A dual indicator's printed face: two scales, each swept by a pointer pivoted below (DUAL). */
   dual(c, w, title, left, right, marksL, marksR, arcsL = [], arcsR = []) {
-    const d = dial(c, w); d.bg();
+    const d = dial(c, w), G = DUAL_GEO, s = G.scale; d.bg();
     for (const [sx, marks, name, arcs] of [[-1, marksL, left, arcsL], [1, marksR, right, arcsR]]) {
-      const px = sx * DUAL.pivotX, py = DUAL.pivotY;
+      const px = sx * G.pivotX, py = G.pivotY;
       for (const [f0, f1, color] of arcs) {
-        const a0 = (f0 * 2 - 1) * DUAL.swing, a1 = (f1 * 2 - 1) * DUAL.swing;
-        c.strokeStyle = color; c.lineWidth = 0.07 * d.R; c.beginPath(); c.arc(px * d.R, -py * d.R, 1.165 * d.R, a0 - Math.PI / 2, a1 - Math.PI / 2 + 1e-4); c.stroke();
+        const a0 = (f0 * 2 - 1) * G.swing, a1 = (f1 * 2 - 1) * G.swing;
+        c.strokeStyle = color; c.lineWidth = 0.05 * d.R; c.beginPath(); c.arc(px * d.R, -py * d.R, (s + 0.075) * d.R, a0 - Math.PI / 2, a1 - Math.PI / 2 + 1e-4); c.stroke();
       }
       for (const [frac, label, long, color] of marks) {
-        const a = (frac * 2 - 1) * DUAL.swing, dx = Math.sin(a), dy = Math.cos(a);
+        const a = (frac * 2 - 1) * G.swing, dx = Math.sin(a), dy = Math.cos(a);
         c.strokeStyle = color ?? INK; c.lineWidth = (long ? 0.03 : 0.016) * d.R; c.beginPath();
-        c.moveTo((px + dx * (long ? 1.02 : 1.08)) * d.R, -(py + dy * (long ? 1.02 : 1.08)) * d.R); c.lineTo((px + dx * 1.20) * d.R, -(py + dy * 1.20) * d.R); c.stroke();
-        if (label) d.text(label, px + dx * 1.36, py + dy * 1.36, 0.12, 700);
+        c.moveTo((px + dx * (long ? s - 0.08 : s - 0.03)) * d.R, -(py + dy * (long ? s - 0.08 : s - 0.03)) * d.R); c.lineTo((px + dx * (s + 0.05)) * d.R, -(py + dy * (s + 0.05)) * d.R); c.stroke();
+        if (label) d.text(label, px + dx * (s - 0.20), py + dy * (s - 0.20), 0.12, 700);
       }
-      d.text(name, sx * 0.50, -0.80, 0.105, 700);
+      d.text(name, sx * 0.40, -0.34, 0.095, 700);
     }
-    d.text(title, 0, -0.50, 0.085, 600);
-    c.strokeStyle = INK; c.lineWidth = 0.012 * d.R; c.beginPath(); c.moveTo(0, -0.86 * d.R); c.lineTo(0, 0.70 * d.R); c.stroke();
+    d.text(title, 0, -0.60, 0.085, 600);
+    c.strokeStyle = INK; c.lineWidth = 0.012 * d.R; c.beginPath(); c.moveTo(0, -0.48 * d.R); c.lineTo(0, 0.62 * d.R); c.stroke();
   },
   fuel(c, w) {
     const m = [[0, "E", true, RED], [0.25, "", false], [0.5, "½", true], [0.75, "", false], [1, "F", true]];
@@ -360,7 +360,7 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
     case "plateDimmer": label("PANEL LT", DIMMER.bl, -1.78, 0.10); label("RADIO LT", DIMMER.bl, -3.68, 0.10); label("INCR", DIMMER.bl + 0.95, DIMMER.wl, 0.07); break;
     case "plateAltStatic": label("ALT STATIC AIR  ·  PULL ON", mid[0], mid[1], 0.11); break;
     case "plateJacks": for (const [s, b] of JACKS) label(s, b, 2.9, 0.11); break;
-    case "plateSocket": label("12V  10A MAX", SOCKET.bl, -3.5, 0.095); label("ALT STATIC", ALT_STATIC.bl, -1.75, 0.0001); break;
+    case "plateSocket": label("12V  10A MAX", SOCKET.bl, -3.5, 0.095); break;
     case "plateElt": label("ELT", b0 + 0.35, mid[1] + 0.25, 0.12); label("ON\n\nARM", b1 - 0.4, mid[1], 0.085); label("TEST / RESET", b0 + 0.75, w0 + 0.15, 0.065); break;
     case "plateLowVolt": label("LOW VOLTAGE", b0 + 0.55, mid[1], 0.12, ink, "left"); break;
     case "plateParkBrake": label("PARKING BRAKE  ·  PULL ON", mid[0], mid[1], 0.095); break;
