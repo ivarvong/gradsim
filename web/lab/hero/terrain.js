@@ -96,7 +96,6 @@ const TERRAIN_WGSL = FRAME_WGSL + GBUF_WGSL + TERRAIN_UNIFORM_WGSL + /* wgsl */`
 @group(2) @binding(11) var aniso: sampler;
 @group(2) @binding(12) var paint0: texture_2d<f32>;
 @group(2) @binding(13) var paint1: texture_2d<f32>;
-@group(2) @binding(14) var coverT: texture_2d<f32>;
 
 struct VOut {
   @builtin(position) pos: vec4f,
@@ -344,7 +343,6 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const derShellT = up("der shell", "rg16float", C.cols, C.rows, f16(derivatives(shell, C.cols, C.rows, C.dx, C.dz)), 4);
   const waterT = up("water", "r8unorm", W.size, W.size, W.mask, 1);
   const farColorT = up("far colour", "rgba8unorm-srgb", Fa.size, Fa.size, Fa.color, 4);
-  const coverT = canopyT;
 
   // Imagery: one texture per level over the bounding box of its tiles; alpha marks what exists.
   await mipper.prepare("rgba8unorm-srgb");
@@ -428,10 +426,13 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const aniso = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }] });
-  const texEntry = (binding, sampleType = "float") => ({ binding, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, texture: { sampleType } });
-  const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, texEntry(1, "unfilterable-float"), texEntry(2), texEntry(3, "unfilterable-float"), texEntry(4), { binding: 5, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, sampler: {} }] });
+  // The height textures are read by the vertex stage (and by the far-shadow pass's fragment stage, with its own layout):
+  // the terrain's fragment stage must stay within 16 sampled textures.
+  const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+  const heightLayout = (vis) => device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: vis, texture: { sampleType: "unfilterable-float" } }, { binding: 2, visibility: vis, texture: {} }, { binding: 3, visibility: vis, texture: { sampleType: "unfilterable-float" } }, { binding: 4, visibility: VF, texture: {} }, { binding: 5, visibility: VF, sampler: {} }] });
+  const bgl1 = heightLayout(GPUShaderStage.VERTEX), bgl1F = heightLayout(GPUShaderStage.FRAGMENT);
   const fEntry = (binding) => ({ binding, visibility: GPUShaderStage.FRAGMENT, texture: {} });
-  const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(fEntry), { binding: 11, visibility: GPUShaderStage.FRAGMENT, sampler: {} }, fEntry(12), fEntry(13), fEntry(14)] });
+  const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(fEntry), { binding: 11, visibility: GPUShaderStage.FRAGMENT, sampler: {} }, fEntry(12), fEntry(13)] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] });
   const layoutShadow = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
   const vertex = { module, entryPoint: "vs", buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }] };
@@ -451,11 +452,12 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: regionT.createView() }, { binding: 2, resource: fineT.createView() }, { binding: 3, resource: farT.createView() }, { binding: 4, resource: canopyT.createView() }, { binding: 5, resource: linC }];
   const g1 = device.createBindGroup({ layout: bgl1, entries: hEntries });
   const views = [derRegionT, derFineT, derFarT, derShellT, waterT, farColorT, ...img.map((m) => m.t)].map((t) => t.createView());
-  const g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })), { binding: 11, resource: aniso }, { binding: 12, resource: paints[0].createView() }, { binding: 13, resource: paints[1].createView() }, { binding: 14, resource: coverT.createView() }] });
+  const g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })), { binding: 11, resource: aniso }, { binding: 12, resource: paints[0].createView() }, { binding: 13, resource: paints[1].createView() }] });
 
   // Far shadow.
   const farShadowT = tex(gpu, "far shadow", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rs");
-  const pFar = await fullscreenPipeline(gpu, "far shadow", FARSHADOW_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1] }) });
+  const pFar = await fullscreenPipeline(gpu, "far shadow", FARSHADOW_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1F] }) });
+  const g1F = device.createBindGroup({ layout: bgl1F, entries: hEntries });
   let sunKey = "";
 
   const groundAt = makeGroundAt(world);
@@ -476,7 +478,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
         sunKey = key;
         const enc = device.createCommandEncoder();
         const pass = enc.beginRenderPass({ colorAttachments: [{ view: farShadowT.createView(), loadOp: "clear", storeOp: "store" }] });
-        pass.setPipeline(pFar); pass.setBindGroup(0, g1); pass.draw(3); pass.end();
+        pass.setPipeline(pFar); pass.setBindGroup(0, g1F); pass.draw(3); pass.end();
         device.queue.submit([enc.finish()]);
       }
     },

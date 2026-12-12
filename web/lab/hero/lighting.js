@@ -2,7 +2,7 @@
 // heightfield-traced far shadow beyond them, sky irradiance and reflections from the atmosphere's own environment,
 // ground-truth-style ambient occlusion, then aerial perspective from the froxel volume. The sky is the same pass.
 import { fullscreenPipeline, tex } from "./gpu.js";
-import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "./shaders/common.js";
+import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL, CLOUD_WGSL } from "./shaders/common.js";
 
 export const SHADOW_WGSL = /* wgsl */`
 struct Shadow {
@@ -94,7 +94,7 @@ const AO_BLUR_FS = /* wgsl */`
   return vec4f(s / w, c.g, 0.0, 1.0);
 }`;
 
-const LIGHT_FS = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + SHADOW_WGSL + /* wgsl */`
+const LIGHT_FS = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> S: Shadow;
 @group(0) @binding(2) var depthT: texture_depth_2d;
@@ -165,7 +165,7 @@ struct Out { @location(0) color: vec4f }
   let sun = F.sunDir.xyz;
   let E0 = F.sunE.rgb; let ex = F.sunE.w;
   if (depth <= 0.0) {
-    var L = skyLut(skyT, linWrap, dir, altKm) * E0;
+    var L = skyWithCloud(skyLut(skyT, linWrap, dir, altKm), dir, altKm, F.camPos.xz, sun, F.dbg.z, transT, lin) * E0;
     // The sun's disc: its illuminance over its solid angle, dimmed by the air in the way, limb-darkened.
     let cs = dot(dir, sun);
     let cr = F.sunDir.w;

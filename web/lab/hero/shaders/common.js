@@ -158,3 +158,41 @@ fn envBRDF(f0: vec3f, rough: f32, nv: f32) -> vec3f {
 }
 fn envUv(d: vec3f) -> vec2f { return vec2f(atan2(d.x, -d.z) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI); }
 `;
+
+/** A thin high cloud deck (cirrus and cirrostratus at 9 km) for sky pixels: lit by the sun through the air below it,
+ *  veiled by the air between it and the eye. Needs FRAME_WGSL and ATMOS_WGSL. amount 0 = clear sky. */
+export const CLOUD_WGSL = /* wgsl */`
+const CLOUD_KM: f32 = 9.0;
+fn cirrus(p: vec2f, amount: f32) -> f32 {
+  // p in km. Long streaks along the upper wind, in patches tens of kilometres across.
+  let w = vec2f(fbm(p * 0.035 + vec2f(3.1, 9.2)), fbm(p * 0.035 + vec2f(-7.7, 1.3))) - 0.5;
+  let q = p + w * 26.0;
+  let streak = fbm(vec2f(q.x * 0.045 + q.y * 0.02, q.y * 0.30 - q.x * 0.11));
+  let fine = fbm(q * vec2f(0.5, 1.6) + 11.0);
+  let field = fbm(p * 0.012 + vec2f(20.0, 5.0));
+  let cov = smoothstep(1.0 - amount, 1.15 - amount * 0.6, field * 0.75 + streak * 0.45);
+  return cov * (0.25 + 0.75 * streak) * (0.55 + 0.45 * fine);
+}
+/** The sky with the deck composited: L is the clear-sky luminance per unit sun illuminance; so is the result. */
+fn skyWithCloud(L: vec3f, dir: vec3f, altKm: f32, camXZ: vec2f, sun: vec3f, amount: f32, tt: texture_2d<f32>, s: sampler) -> vec3f {
+  if (amount <= 0.0 || altKm >= CLOUD_KM - 0.1) { return L; }
+  let r0 = RG + altKm;
+  let t = hitSphere(r0, dir.y, RG + CLOUD_KM, false);
+  if (t <= 0.0 || dir.y < -0.02) { return L; }
+  let P = vec3f(0.0, r0, 0.0) + dir * t;
+  let up = P / length(P);
+  let mu = max(dot(up, dir), 0.03);
+  let d = cirrus(camXZ * 0.001 + P.xz, amount);
+  if (d <= 0.001) { return L; }
+  let tau = d * 0.55 / mu;
+  let alpha = 1.0 - exp(-tau);
+  let Ts = sunTrans(tt, s, CLOUD_KM, dot(up, sun));
+  let c = dot(dir, sun);
+  // Ice crystals: a strong forward lobe, a broad one, and what many scatterings even out.
+  let ph = mix(phaseHG(c, 0.82), phaseHG(c, 0.25), 0.45) + 0.045;
+  let lit = Ts * ph * (1.0 - exp(-tau * 1.6)) * 2.2;
+  // The air between the eye and the deck dims it; the light that air adds is already in the clear sky L.
+  let Tpath = transLut(tt, s, altKm, dir.y) / max(transLut(tt, s, CLOUD_KM, dot(up, dir)), vec3f(1e-4));
+  return L * (1.0 - alpha * 0.85 * luma(Tpath)) + lit * Tpath;
+}
+`;

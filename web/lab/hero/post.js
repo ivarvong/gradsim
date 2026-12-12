@@ -59,7 +59,14 @@ fn histCR(uv: vec2f) -> vec3f {
   } }
   cur /= max(wsum, 1e-4);
   let mean = m1 / 9.0; let sd = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0)));
-  let mv = textureLoad(motionT, bestPx, 0).xy;
+  var mv = textureLoad(motionT, bestPx, 0).xy;
+  if (best <= 0.0) {
+    // Sky: nothing wrote a motion vector. It is infinitely far, so only the camera's rotation moves it.
+    let ndc = vec2f(uvJ.x * 2.0 - 1.0, 1.0 - uvJ.y * 2.0);
+    let fp = F.invViewProj * vec4f(ndc, 0.5, 1.0);
+    let pc = F.prevViewProj * vec4f(normalize(fp.xyz / fp.w), 0.0);
+    mv = i.uv - (pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5);
+  }
   let huv = i.uv - mv;
   var blend = F.proj.w;
   if (any(huv < vec2f(0.0)) || any(huv > vec2f(1.0)) || F.misc.y < 1.0) { blend = 1.0; }

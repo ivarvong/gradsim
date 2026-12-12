@@ -89,7 +89,7 @@ async function boot() {
   const sunPreset = SUNS[Q.get("sun") ?? "morning"] ?? SUNS.morning;
   const S = {
     cam: Q.get("cam") ?? "chase", sunAz: num("az", sunPreset.az), sunEl: num("el", sunPreset.el), sunTime: sunPreset.t,
-    mie: num("mie", 2.2), ev: num("ev", 0), tonemap: num("tm", 0), bloom: num("bloom", 0.05), vignette: num("vig", 0.35), sharpen: num("sharp", 1),
+    mie: num("mie", 2.2), ev: num("ev", 0), tonemap: num("tm", 0), bloom: num("bloom", 0.05), vignette: num("vig", 0.35), sharpen: num("sharp", 1), cloud: num("cloud", 0),
     exposure: 1e-4, autoExposure: Q.get("ae") !== "0", taa: Q.get("taa") !== "0", time: 0, frame: 0, playing: false, debug: num("dbg", 0),
   };
   let fs = flight.state();
@@ -171,7 +171,7 @@ async function boot() {
     FU.set([tanY * aspect, tanY, SCALE, S.taa ? 0.1 : 1], 108);
     FU.set([OW, OH, 1 / OW, 1 / OH], 112);
     FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116);
-    FU.set([S.sharpen, S.debug, 0, 0], 120);
+    FU.set([S.sharpen, S.debug, S.cloud, 0], 120);
     device.queue.writeBuffer(frameBuffer, 0, FU);
     // Cascades.
     const splits = S.cam === "cockpit" ? [14, 220, 1800, 9000] : [70, 520, 2300, 9000];
