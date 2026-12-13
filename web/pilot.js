@@ -221,7 +221,16 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
  * 1.98, 0.55 from 15 ft at 3.1 with no balloon, 0.6 balloons 2.5 m and arrives at 4.6 m/s, whole. 0.65: 1.29 and 1.94,
  * 0.6: 1.46 and 1.82, with a third of the circle 0.05 to 0.1 m/s harder each step. Flaps 30 gives up 0.1 m/s to 0.75
  * (half the circle 2.3 and 1.7 against 2.2 and 1.75).
- * The whole circle is 0.70 of the elevator at rotation speed.
+ * RE-MEASURED 2026-12-13 on core b9b5e862 (fd-highalpha ecbc82c: the sourced tail with CR-168912's elevator power, and
+ * the convected slipstream), NOW 0.62. Same criterion; test/flight-page-touch.test.mjs flown at each throw:
+ *   - 0.70: a third to half of the circle balloons 6.5 m and collapses the gear.
+ *   - 0.65: still balloons.
+ *   - 0.60 and 0.62: no balloon, main wheels first, on the runway; the thumb lifted in the flare lands as the held
+ *     flare does.
+ *   - 0.50 under-flares: half the circle from 10 ft arrives at 2.1 m/s, and a full pull at 65 kt is only 0.355 of the
+ *     stick.
+ * `centre.pitch` stays 1.0: at 0.7 s and below, "it relaxes over a second" fails.
+ * The whole circle is 0.62 of the elevator at rotation speed.
  * `centre.pitch`: the time constant (s) of the pitch stick's return when the finger lifts, CHOSEN 1.0 from the same
  * flare with the thumb lifted 1, 2 and 3 s into it (a phone pilot does), so that the stick relaxes and does not jump.
  * RE-MEASURED with the above: from 10 ft, half the circle let go lands at 2.1, 1.7 and 1.2 m/s (at the yoke's 0.16 s:
@@ -250,7 +259,7 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
  * seconds later 0.007, then zero; the climb is the same as with no pull before the power (test: a go-around). At
  * throw 0.70 on a21aadbe: 0.126, 0.046, 0.006, zero.
  */
-export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.70, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
+export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.62, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
 
 /** The circle's curve: travel u (0..1 past the dead centre) to the share of the throw, u (soft + (1 - soft) u^2). */
 export const handCurve = (x, soft = HAND.soft) => { const u = Math.min(1, Math.abs(x)); return Math.sign(x) * u * (soft + (1 - soft) * u * u); };
