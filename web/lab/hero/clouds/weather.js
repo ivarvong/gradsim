@@ -47,7 +47,7 @@ export function shellThickness(s) {
 
 const GEN_FS = /* wgsl */`
 struct Gen { rect: vec4f, a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f }   // rect: x0, z0 (advected m), texel m, supersamples
-@group(0) @binding(0) var<uniform> G: Gen;                // a: cover, growth, towers, deck; b: shell thickness m, seed, variability, sdf scale; c: unit downwind direction (xz)
+@group(0) @binding(0) var<uniform> G: Gen;                // a: cover, growth, towers, deck; b: shell thickness m, seed, variability, sdf scale; c: unit downwind direction (xz), cluster the core's thermals (1, WIP), 0
 // d, e: the core's thermals (web/wx/thermals.js) when the air has them: d = (1 on, cell m, i0, j0: the first cell of
 // thT, north and east indices), e = (x, z of the core's frame origin in the advected frame, thT size, cloud depth m).
 // thT texel (j - j0, i - i0): the updraft's centre in the advected frame (x, z), its strength (0: no cloud), and 0.
@@ -93,6 +93,11 @@ fn thermals(c: vec2f, seed: u32) -> f32 {
     } }
     return th;
   }
+  return ownThermals(c, seed);
+}
+/** The clouds' own thermal field (used alone when the air has no core thermals; with them, it decides which of the
+ *  core's updrafts carry a cloud: see scan). */
+fn ownThermals(c: vec2f, seed: u32) -> f32 {
   let w = vec2f(dot(c, G.c.xy), dot(c, vec2f(-G.c.y, G.c.x)));          // along, across the wind
   let t = wor2(w / vec2f(7800.0, 3100.0) + 0.37, seed + 1200u) * 0.65 + wor2(w / vec2f(3600.0, 1700.0) + 5.1, seed + 1210u) * 0.35;
   let act = fbm2(c / 6500.0 + 2.9, seed + 1220u);
@@ -169,7 +174,12 @@ fn scan(q: vec2f) -> Scan {
         let rh = h2(id, seed + 4321u);
         // (Judgement: the cloud's column radius a quarter to a third of the cell, as the strength; Allen's updraft
         // radius at 0.9 z_i, which thermals.js gives, is the lift's core, narrower than the cloud on it.)
-        cd = select(vec3f(0.0), vec3f(u.xy, G.d.y * mix(0.2, 0.33, sat(u.z / 1.4))), u.z > 0.05 && rh.x < sat(cover * 2.5));
+        // Which updrafts carry a cloud (r47's field, one cloud on every updraft, was even as a lattice; a real field
+        // clusters into streets and patches with clear gaps): a deterministic rule, the clouds' own street and
+        // thermal fields (regional(), ownThermals()) at the updraft, scaling the chance a living updraft makes a
+        // cloud from cover x 2.5 (mean about that) between none in a gap and all in a cluster.
+        let cl = select(1.0, mix(1.0, regional(u.xy, seed), G.b.z) * (0.15 + 2.2 * ownThermals(u.xy, seed)), G.c.z > 0.5);   // state.cluster (WIP, default off)
+        cd = select(vec3f(0.0), vec3f(u.xy, G.d.y * mix(0.2, 0.33, sat(u.z / 1.4))), u.z > 0.05 && rh.x < sat(cover * 2.5 * cl));
       }
       var R = cd.z;
       if (R <= 0.0) { continue; }
@@ -315,7 +325,7 @@ export async function createWeatherMap(gpu) {
     update(cam, alt, s, shell) {
       const k0 = alt < 6000 ? 0 : alt < 14000 ? 1 : 2;
       const to = (s.wind[0] + 180) * Math.PI / 180, wd = [Math.sin(to), -Math.cos(to)];
-      const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0, s.wind[0], th.key].join();
+      const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0, s.wind[0], th.key, s.cluster ?? 0].join();
       let enc = null;
       for (let k = 0; k < 3; k++) {
         const texel = 32 * 2 ** k0 * 8 ** k * (N / WX_N[k]), n = WX_N[k], snap = texel * 16;
@@ -325,7 +335,7 @@ export async function createWeatherMap(gpu) {
         if (key[k] === kk) continue;
         key[k] = kk; redraws++;
         device.queue.writeBuffer(bufs[k], 0, new Float32Array([rect[k][0], rect[k][1], texel, k === 0 ? 1 : k === 1 ? 2 : 3,
-          s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], 0, 0, ...th.d, ...th.e]));
+          s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], s.cluster ?? 0, 0, ...th.d, ...th.e]));
         enc ??= device.createCommandEncoder();
         const pass = enc.beginRenderPass({ colorAttachments: [layerViews[k], instViews[0][k], instViews[1][k]].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] })) });
         pass.setViewport(0, 0, n, n, 0, 1); pass.setScissorRect(0, 0, n, n);

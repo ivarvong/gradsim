@@ -316,6 +316,12 @@ fn term(k: i32, p: vec3f, d: vec3f, tau: f32) -> vec3f {
     // out of its sides (humilis over-lit 1.6x, N02).
     case 17: { let tR = U.sun.w; return E * o * exp(-0.03 * tau) / (4.0 * PI) * tR / (tR + 30.0); }
     case 18: { let tR = U.sun.w; return E * o * hgP(c, 0.5) * exp(-0.3 * tau) * tR / (tR + 30.0); }
+    // 19-20 (R03): the rim's lobe, broader and narrower than 15's, for views 5-10 degrees off the sun; 21-22: slower
+    // diffuse light, for the backlit tower whose body the fit left at half the reference (R01 hb).
+    case 19: { return E * hgP(c, 0.6) * exp(-tauAlong(p, d)); }
+    case 20: { return E * hgP(c, 0.9) * exp(-tauAlong(p, d)); }
+    case 21: { return E * o * exp(-0.01 * tau) / (4.0 * PI); }
+    case 22: { return E * exp(-0.03 * tau) / (4.0 * PI); }
     case 5: { return skyMean(vec3f(0.0, 1.0, 0.0)) * v.g; }
     case 6: { return skyMean(vec3f(0.0, -1.0, 0.0)) * v.b; }
     default: { return vec3f(0.0); }

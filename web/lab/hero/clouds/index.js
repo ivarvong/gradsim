@@ -59,7 +59,8 @@ struct CloudU {
   ext: vec4f,            // shell bottom m, shell top m, wind drift (xy, m) of the shadow maps being drawn
   pad: vec4f,            // skin samples after entering a cloud, share of a fresh sample in the resolve, skin step / distance, crepuscular ray strength
   prof: vec4f,           // liquid water with height above the base: density (z / x)^y, clamped to [z, w]; x 0: the old 0.75..1 ramp
-  far: vec4f,            // x: scale of the distances at which the small clouds thin out (0: off)
+  far: vec4f,            // x: scale of the distances at which the small clouds thin out (0: off); y: history pixels per march texel each way (2 quarter, 4 sixteenth); z: transmittance at which the march stops; w: lit steps per surface normal
+  opt: vec4f,            // WIP levers, 0 = off: x rim look-ahead from the pixel footprint through the fine field (r46 sticker rims)
 }`;
 
 /** The density field, shared by the view march and the shadow march. Bindings 0..6 of group 0. */
@@ -412,12 +413,18 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
 
 struct MarchOut { @location(0) color: vec4f, @location(1) aux: vec4f }
 fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)); }
+// The march takes one of the K x K output pixels a march texel covers each frame (K = CU.far.y: 2, a quarter of
+// the pixels a frame; 4, a sixteenth, Nubis-style), in an ordered-dither sequence so each frame's are spread out.
+fn subOff(f: u32) -> vec2f {
+  var b16 = array<u32, 16>(0u, 10u, 2u, 8u, 5u, 15u, 7u, 13u, 1u, 11u, 3u, 9u, 4u, 14u, 6u, 12u);
+  if (CU.far.y > 2.5) { let b = b16[f % 16u]; return vec2f(f32(b % 4u), f32(b / 4u)); }
+  return bayer(f % 4u);
+}
 
 @fragment fn fs(i: FsOut) -> MarchOut {
   var o: MarchOut;
   // This frame's ray goes through one of the four half-resolution pixels this quarter-resolution pixel covers.
-  let fi = u32(F.misc.y) % 4u;
-  let hp = floor(i.pos.xy) * 2.0 + bayer(fi) + 0.5;
+  let hp = floor(i.pos.xy) * CU.far.y + subOff(u32(F.misc.y)) + 0.5;
   let uv = hp / CU.res.xy;
   let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
   let dv = vec3f(ndc.x * F.proj.x, ndc.y * F.proj.y, -1.0);
@@ -508,9 +515,11 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
     var dt = max(min(5.0 + 0.045 * t, dMin), t * k0);
     t += dt * jit;
     var prevEmpty = true; var tPrev = tStart; var skin = 0; var used = 0; var nSkip = 0.0; var nNear = 0.0; var nLit = 0.0;
-    var chord = 0.0; var tauIn = 0.0;   // optical depth of the cloud ahead from where the ray entered it; taken since
+    var chord = 0.0; var tauIn = 0.0;
+    var nrmC = vec3f(0.0, 1.0, 0.0); var nrmAge = 1000.0;   // the surface normal, kept for CU.far.w lit steps (it costs eight atlas looks)
+    // chord, tauIn: optical depth of the cloud ahead from where the ray entered it; taken since
     for (var s = 0; s < N; s++) {
-      if (t >= tEnd || T < 0.004) { break; }
+      if (t >= tEnd || T < CU.far.z) { break; }
       used = s + 1;
       if (t > gapA && t < gapB) { t = gapB + dt * jit; prevEmpty = true; tPrev = gapB; if (t >= tEnd) { break; } }
       var kNow = k0;
@@ -575,13 +584,17 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         p = dir * t; h = heightOf(p, alt); q = camAdv + p.xz; w = wxAt(q);
         // The forward rim (R01): how much cloud lies ahead along the ray from here, eight coarse looks over a
         // kilometre. Where the ray only grazes the cloud, the sun's light carried forward through it reaches the eye.
-        var cs = 0.0; var dc = 8.0; var tc = 0.0;
-        for (var c = 0; c < 8; c++) {
+        // (r46: from 8 m with the coarse field, every rim came out the same width, a sticker's stroke. CU.opt.x, WIP: from the
+        // pixel's footprint, through the fine field while the looks are short: the rim is as wide as the edge is
+        // thin, wisps glow and solid edges do not.)
+        let rimFine = CU.opt.x > 0.5;
+        var cs = 0.0; var dc = select(8.0, max(t * CU.pad.z * 0.7, 1.0), rimFine); var tc = 0.0;
+        for (var c = 0; c < select(8, 10, rimFine); c++) {
           let pc = dir * (t + tc + 0.5 * dc); let hc = heightOf(pc, alt); let qc = camAdv + pc.xz;
-          cs += max(cloudDensity(qc, hc, wxAt(qc), max(dc, 20.0), false), 0.0) * dc;
+          cs += max(cloudDensity(qc, hc, wxAt(qc), select(max(dc, 20.0), dc, rimFine), rimFine && dc < 90.0), 0.0) * dc;
           tc += dc; dc *= 1.8;
         }
-        chord = cs * CU.dens.x; tauIn = 0.0;
+        chord = cs * CU.dens.x; tauIn = 0.0; nrmAge = 1000.0;
         d = max(cloudDensity(q, h, w, sp, fine), 0.01);
       }
       prevEmpty = false; nLit += 1.0;
@@ -617,7 +630,9 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         // The face's own orientation to the sun (the lab's term 9, fitted): lit faces squarely to the sun are brighter
         // than the optical depth alone says (side light: lit tercile 0.72 -> 0.92 of the path tracer, F03). The far
         // field has no normal: its mean, 0.3.
-        let nrm = specNormal(q, h - CU.layer.x, instV);
+        if (nrmAge >= CU.far.w) { nrmC = specNormal(q, h - CU.layer.x, instV); nrmAge = 0.0; }
+        nrmAge += 1.0;
+        let nrm = nrmC;
         let ns = select(sat(dot(nrm, sun)), 0.3, bodyV > 0.5);
         S += Esun * msK * (MS_FIT[8] + MS_FIT[12] * gS) * ns * exp(-0.1 * tau) / PI;
         // Lommel-Seeliger on the same normal (the lab's term 10, F05): a face lit squarely and seen obliquely glows.
@@ -656,7 +671,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
     }
     if (CU.misc.y > 7.5) { } else if (CU.misc.y > 6.5) { dbgC = vec3f(nSkip, nNear, nLit) / f32(N); } else if (CU.misc.y > 5.5) { let u = f32(used) / f32(N); dbgC = vec3f(select(0.0, 1.0, used >= N && T >= 0.004 && t < tEnd), u, 0.0); }
     usedN = used;
-    if (T < 0.004) { T = 0.0; }
+    if (T < CU.far.z) { T = 0.0; }
   }
   if (cirT > 0.0 && !cirFirst) {
     L += T * cirL; wd += T * cirA * cirT; ws += T * cirA; if (front < 0.0) { front = cirT; }
@@ -704,15 +719,23 @@ const RESOLVE_FS = FRAME_WGSL + CLOUD_U_WGSL + /* wgsl */`
 @group(0) @binding(6) var linC: sampler;
 struct ResOut { @location(0) color: vec4f, @location(1) aux: vec4f }
 fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)); }
+// The march takes one of the K x K output pixels a march texel covers each frame (K = CU.far.y: 2, a quarter of
+// the pixels a frame; 4, a sixteenth, Nubis-style), in an ordered-dither sequence so each frame's are spread out.
+fn subOff(f: u32) -> vec2f {
+  var b16 = array<u32, 16>(0u, 10u, 2u, 8u, 5u, 15u, 7u, 13u, 1u, 11u, 3u, 9u, 4u, 14u, 6u, 12u);
+  if (CU.far.y > 2.5) { let b = b16[f % 16u]; return vec2f(f32(b % 4u), f32(b / 4u)); }
+  return bayer(f % 4u);
+}
 @fragment fn fs(i: FsOut) -> ResOut {
   var o: ResOut;
   let px = floor(i.pos.xy);
-  let off = bayer(u32(F.misc.y) % 4u);
-  let block = floor(px * 0.5);
-  let fresh = all(px - block * 2.0 == off);
+  let K = CU.far.y;
+  let off = subOff(u32(F.misc.y));
+  let block = floor(px / K);
+  let fresh = all(px - block * K == off);
   let qres = CU.res.zw;
-  // This frame's samples sit at half-res positions 2 b + off + 0.5: interpolate them at this pixel.
-  let uvq = ((px - off) * 0.5 + 0.5) / qres;
+  // This frame's samples sit at positions K b + off + 0.5: interpolate them at this pixel.
+  let uvq = ((px - off) / K + 0.5) / qres;
   var cur = textureSampleLevel(curT, linC, uvq, 0.0);
   var curAux = textureSampleLevel(curAuxT, linC, uvq, 0.0);
   let bi = vec2i(block); let qmax = vec2i(qres) - 1;
@@ -843,7 +866,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   function resize({ depthView, hdrView: hv = null, width, height }) {
     for (const t of sized) t.destroy();
     // The march is 1 / div of the render size each way; the history (and so the picture) twice that.
-    qw = Math.ceil(width / Qd.div); qh = Math.ceil(height / Qd.div); hw = qw * 2; hh = qh * 2;
+    qw = Math.ceil(width / Qd.div); qh = Math.ceil(height / Qd.div); hw = qw * Qd.hf; hh = qh * Qd.hf;
     const marchT = mk("cloud march", qw, qh), marchAuxT = mk("cloud march aux", qw, qh);
     const hist = [0, 1].map((k) => ({ color: mk("cloud hist" + k, hw, hh), aux: mk("cloud hist aux" + k, hw, hh) }));
     sized = [marchT, marchAuxT, ...hist.flatMap((h) => [h.color, h.aux])]; marchTex = marchT;
@@ -862,10 +885,10 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   // Quality. tier "ultra" (the look-dev default: quality first) marches at half resolution and resolves at full;
   // "high" marches at quarter resolution with a third of the steps (the frame-budget tier, to be earned back).
   const TIERS = {
-    ultra: { div: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
-    high: { div: 4, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
+    ultra: { div: 2, hf: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
+    high: { div: 4, hf: 2, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   // The core's thermals (web/wx/thermals.js), when the air has them: the humilis sit on its living updrafts, the
@@ -942,7 +965,8 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     CUf.set([hBot, hTop, shBack.adv[0], shBack.adv[1]], 60);
     CUf.set([Qd.skin, Qd.blend, 1.5 * 2 * tanY / qh, Qd.rays], 64);
     CUf.set(Qd.lwc, 68);
-    CUf.set([Qd.thin, 0, 0, 0], 72);
+    CUf.set([Qd.thin, Qd.hf, Qd.tEnd, Qd.nrmEvery], 72);
+    CUf.set([Qd.rimFine, 0, 0, 0], 76);
     device.queue.writeBuffer(cuBuf, 0, CUf);
     if (!shFront) writeShadowU(null);
     lastAdv = adv;
