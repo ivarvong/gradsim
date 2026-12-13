@@ -13,6 +13,7 @@ struct Shadow {
   farMap: vec4f,              // far shadow: x0, z0, 1/width, 1/height in W (uv = (xz - x0z0) * inv)
   params: vec4f,              // shadow map size, far-shadow on, canopy shell start (m), sky visibility ready (skyvis.js)
   ac: vec4f,                  // the aircraft's layer: half side and depth half range (m), metres a texel, on; w: contact shadows on
+  farMap2: vec4f,             // the outer far shadow (terrain.js, the far field casting on itself): x0, z0, 1/width, 1/height; x0 > 1e8: none
 }`;
 
 export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4, leaf: 5 };
@@ -117,6 +118,7 @@ const LIGHT_FS = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL 
 @group(0) @binding(16) var linWrap: sampler;
 ` + cloudShadowWGSL({ uniform: 17, texture: 18, sampler: "lin" }) + /* wgsl */`
 @group(0) @binding(19) var skyVisT: texture_2d<f32>;
+@group(0) @binding(20) var farShadow2T: texture_2d<f32>;
 
 /** skyvis.js at a pixel: (V, sunlit fraction of the occluders), V between the ground's and the canopy's receiver by height. */
 fn skyVis(xz: vec2f, worldY: f32) -> vec2f {
@@ -147,9 +149,17 @@ fn cascadeShadow(c: i32, rel: vec3f, N: vec3f, nl: f32, rot: f32) -> f32 {
   return s / f32(n);
 }
 fn farShadow(xz: vec2f) -> f32 {
+  if (S.params.y < 0.5) { return 1.0; }
   let uv = (xz - S.farMap.xy) * S.farMap.zw;
-  if (S.params.y < 0.5 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
-  return textureSampleLevel(farShadowT, lin, uv, 0.0).r;
+  // Inside the region: the inner map; a 3 % margin cross-fades to the outer one so the hand-off is not a line.
+  let inner = textureSampleLevel(farShadowT, lin, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+  let wIn = smoothstep(0.0, 0.03, e);
+  if (wIn >= 1.0) { return inner; }
+  let uv2 = (xz - S.farMap2.xy) * S.farMap2.zw;
+  var outer = 1.0;
+  if (S.farMap2.x < 1e8 && all(uv2 > vec2f(0.0)) && all(uv2 < vec2f(1.0))) { outer = textureSampleLevel(farShadow2T, lin, uv2, 0.0).r; }
+  return mix(outer, inner, wIn);
 }
 /**
  * The aircraft's shadow from its own layer (array layer 4: an orthographic map along the light over its bounding
@@ -505,13 +515,13 @@ export async function createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, cl
   let gLight = null;
   return {
     hdr, hdrView,
-    bind(shadowArrayView, farShadowView, skyVisView) {
+    bind(shadowArrayView, farShadowView, skyVisView, farShadow2View) {
       gLight = device.createBindGroup({ layout: pLight.getBindGroupLayout(0), entries: [U, { binding: 1, resource: { buffer: shadowBuffer } },
         { binding: 2, resource: g.depthView }, { binding: 3, resource: g.albedoView }, { binding: 4, resource: g.normalView }, { binding: 5, resource: g.matView },
         { binding: 6, resource: aoView }, { binding: 7, resource: shadowArrayView }, { binding: 8, resource: shadowS }, { binding: 9, resource: farShadowView },
         { binding: 10, resource: atmo.trans.createView() }, { binding: 11, resource: atmo.sky.createView() }, { binding: 12, resource: atmo.ap.createView() },
         { binding: 13, resource: atmo.env.createView() }, { binding: 14, resource: atmo.irr.createView() }, { binding: 15, resource: atmo.lin }, { binding: 16, resource: atmo.linWrapU },
-        { binding: 17, resource: { buffer: clouds.shadow.buffer } }, { binding: 18, resource: clouds.shadow.view }, { binding: 19, resource: skyVisView }] });
+        { binding: 17, resource: { buffer: clouds.shadow.buffer } }, { binding: 18, resource: clouds.shadow.view }, { binding: 19, resource: skyVisView }, { binding: 20, resource: farShadow2View }] });
     },
     encode(enc, prof) {
       const run = (pipe, group, view, name) => {
