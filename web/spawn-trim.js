@@ -46,6 +46,10 @@ const DEG = Math.PI / 180;
  * The gains are CHOSEN by trial on this core: pitch error and rate to the elevator; the elevator's standing
  * deflection run into the trim (an autopilot's trim servo); bank and roll rate to the ailerons, toward the bank (at
  * most `bank`, rad) that turns back to the heading it started on; sideslip to the rudder.
+ * `slip` was re-chosen on core b9b5e862 (fd-highalpha ecbc82c, 2026-12-13), with scripts/fd/lateral-gains.mjs. At 2, the
+ * gain chosen on the first core, the pedal integrator drove the flight-matched Dutch roll unstable: a +-6 deg heading
+ * limit cycle. At 0.5 the loop's damping is 0.23 light and still 0.17 heavy with the gain doubled, and the settle ends
+ * 0.36 deg off heading with 0.08 deg of bank.
  * `guess`: where the solve starts (the answer at 400 ft at the Cessna's default weight), so it usually takes one or
  * two trials: the spawn speed (the aircraft gains about 10 kt falling into its glide), pitch and throttle.
  * `correct`: how to change those three for an error at the settle's end, one row each, by the error in speed (m/s),
@@ -55,7 +59,7 @@ const DEG = Math.PI / 180;
  */
 export const APPROACH = {
   kias: 65, flaps: 2, settle: 12, every: 12,
-  gains: { pitch: 4, pitchRate: 1.5, trim: 2, roll: 2, rollRate: 0.5, slip: 2, heading: 1.5, bank: 0.15 },
+  gains: { pitch: 4, pitchRate: 1.5, trim: 2, roll: 2, rollRate: 0.5, slip: 0.5, heading: 1.5, bank: 0.15 },
   guess: { speed: 60.67 * KT, pitch: 0.434 * DEG, throttle: 0.293, trim: 0.03 },
   correct: [[0.9931, -2.487, 22.47], [-0.009159, 0.8461, 0.007833], [0.004745, 2.458, -0.2406]],
   // The solve stops when the settle ends within these of the approach speed (m/s), the glide path's angle (rad) and

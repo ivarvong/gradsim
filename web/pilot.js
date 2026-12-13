@@ -301,14 +301,20 @@ export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE, near = null
 //   Air: the ball. Lateral specific force is what the inclinometer shows; the rudder goes to the side the ball is on
 //     ("step on the ball"), with an integrator for the steady part (climb power, a turn's adverse yaw).
 
-/** Gains, CHOSEN on the core (test/pilot.test.mjs): take-off from HPN 16 within 2 m of the centreline, ball within a quarter. */
+/**
+ * Gains, CHOSEN on the core (test/pilot.test.mjs): take-off from HPN 16 within 2 m of the centreline, ball within a quarter.
+ * The air gains were re-chosen on core b9b5e862 (fd-highalpha ecbc82c, 2026-12-13) with scripts/fd/lateral-gains.mjs, on
+ * the same criterion. At 6 and 9, chosen on the first core, the ball loop left the flight-matched Dutch roll at about
+ * 0.01-0.04 damping, and 0.094 g in the climb. At 3 and 2: 0.020 g, and the damping after a pedal pulse is at least
+ * 0.10 at Vref, cruise, Vy and a glide, light and heavy, and at least 0.054 with both gains doubled.
+ */
 export const ASSIST = {
   // Ground. Look-ahead in seconds and metres: the heading asked for is the line's, turned towards the line by the
   // angle that would reach it `lead` seconds (at least `leadMin` metres) ahead, at most `capture` radians.
   lead: 2.5, leadMin: 25, capture: 0.26,
   kHeading: 3.2, kRate: 0.9, kIntegral: 1.6, integralLimit: 0.8,
   // Air. Rudder per g of the ball's displacement and its integral per second; never more than `airLimit` of the pedal.
-  kBall: 6.0, kBallIntegral: 9.0, airLimit: 0.6,
+  kBall: 3.0, kBallIntegral: 2.0, airLimit: 0.6,
   // The pilot's own rudder beyond this takes the pedals.
   takeover: 0.03,
 };
