@@ -7,6 +7,45 @@ use simcore::atmos::{parse_scenario, WeatherSpec};
 use simcore::env::Geodetic;
 use simcore::num::Angle;
 
+/// The renderer's copy of the updrafts (web/wx/thermals.js) is checked against these numbers
+/// (test/fixtures/wx/thermals.json, test/wx-thermals.test.mjs). ATMOS_WRITE=1 rewrites the file after a deliberate change.
+#[test]
+fn the_renderers_thermals_fixture() {
+    let th = Thermals { seed: 12_345_678_901_234_567_890, wstar: 3.1, zi: 1650.0, drift: [2.5, -1.5] };
+    let mut cells = Vec::new();
+    for (i, j, t) in [(0i64, 0i64, 0.0), (-3, 7, 700.0), (5, -2, 2500.0), (-1, -1, 123_456.0)] {
+        let u = th.updraft(i, j, t);
+        cells.push(format!("[{i},{j},{t:?},{:?},{:?},{:?}]", u.centre[0], u.centre[1], u.strength));
+    }
+    let mut points = Vec::new();
+    for t in [0.0, 700.0, 2500.0] {
+        for k in 0..40 {
+            let (n, e, z) = (-1500.0 + 77.7 * k as f64, 900.0 - 53.1 * k as f64, 20.0 + 41.0 * k as f64);
+            points.push(format!("[{t:?},{n:?},{e:?},{z:?},{:?}]", th.at(t, n, e, z)));
+        }
+    }
+    let text = format!(
+        "{{\"seed\":\"{}\",\"wstar\":{:?},\"zi\":{:?},\"drift\":[{:?},{:?}],\"hash\":[\"{}\",\"{}\"],\"cells\":[{}],\"points\":[{}]}}\n",
+        th.seed,
+        th.wstar,
+        th.zi,
+        th.drift[0],
+        th.drift[1],
+        simcore::atmos::thermals::cell_hash(th.seed, -5, 9, 3),
+        simcore::atmos::thermals::cell_hash(th.seed, 2, -7, i64::MIN),
+        cells.join(","),
+        points.join(",")
+    );
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/wx/thermals.json");
+    if std::env::var("ATMOS_WRITE").is_ok() {
+        std::fs::write(path, &text).unwrap();
+    }
+    match std::fs::read_to_string(path) {
+        Ok(kept) => assert_eq!(kept, text, "the renderer's fixture is stale: ATMOS_WRITE=1 and rerun the JS test"),
+        Err(_) => eprintln!("no {path}: built without the page; nothing to check"),
+    }
+}
+
 #[test]
 fn cloud_base_from_the_dew_point_spread() {
     use simcore::atmos::moist::{dew_point, lcl_height, saturation_pressure};
