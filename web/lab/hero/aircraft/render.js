@@ -260,6 +260,12 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   let dp1 = dpdx(i.local); let dp2 = dpdy(i.local); let du1 = dpdx(i.uv.xy); let du2 = dpdy(i.uv.xy);
   let fw = length(abs(dp1) + abs(dp2)) * 0.7;
   let fg = sqrt(length(dp1) * length(dp2));
+  // Geometric specular antialiasing (Kaplanyan et al. 2016; Tokuyoshi & Kaplanyan 2019): the normal's variance over the
+  // pixel footprint widens the lobe, so beads and rivet heads 1-2 px across stop flickering into hard lines (r18: the
+  // lead's B01/B02 ruled out shadows; it is specular aliasing of the bead normals).
+  let dn1 = dpdx(i.normal); let dn2 = dpdy(i.normal);
+  let nVar = 0.25 * (dot(dn1, dn1) + dot(dn2, dn2));
+  let kernA2 = min(2.0 * nVar, 0.18);
   var N = normalize(i.normal);
   var nb = normalize(i.nb);
   if (!front) { N = -N; nb = -nb; }
@@ -331,6 +337,9 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
     param = sqrt(m.surf.w / 4000.0 * lit);
   }
   var o: GOut;
+  // Widen in alpha^2 (alpha = rough^2); the clear coat has a fixed lobe in the lighting pass, so fade it instead.
+  rough = pow(pow(rough, 4.0) + kernA2, 0.25);
+  if (coat > 0.0) { param = param * (1.0 - 0.85 * smoothstep(0.0, 0.12, kernA2)); }
   o.albedo = vec4f(albedo, max(rough, 0.03));
   o.normal = vec4f(N, id);
   o.mat = vec4f(metal, occ, param, f0cut);
