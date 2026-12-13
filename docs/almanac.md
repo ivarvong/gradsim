@@ -72,20 +72,19 @@ CALIBRATION.
 `bake/de440_stream.py` cuts JPL's `linux_p1550p2650.440` (102,272,352 bytes) into **785 shards of 16 blocks**
 (16 x 32 days = 512 days each): **130,304 bytes** each, the last 97,728; **102,256,064 bytes** in all, plus a
 16,288-byte header file. Names are content-addressed (`b05424-n16-a6bb4778fdb2.bin`). The committed manifest
-(`web/world/de440/manifest.json`, 61 KB) lists every shard's first block, count and SHA-256; its `base` is `null`,
-so nothing is fetched until a host is chosen. `test/almanac-stream.test.mjs` rebuilds the two shards that fall wholly
-inside the page's baked window from the bytes the repository already ships and checks them against the manifest.
+(`web/world/de440/manifest.json`, 61 KB) lists every shard's first block, count and SHA-256. Its `base` is
+`/blobs/de440/` (trailing slash, so a shard URL stays in that directory). `test/almanac-stream.test.mjs` rebuilds the
+two shards that fall wholly inside the page's baked window from the bytes the repository already ships and checks
+them against the manifest.
 
-**Hosting (proposed, not done: no deploy from this branch).** An R2 bucket, e.g. `gradsim-de440`, uploaded once with
-the `cf` CLI, served from a custom domain or through the Worker with `cache-control: public, max-age=31536000,
-immutable` (the names change when the bytes do); then `base` is set in the manifest. Alternatively the 785 files fit
-Workers static assets (each under 25 MiB, 786 files of the 20,000 allowed), which costs nothing per request, at the
-price of 102 MB in every asset upload's comparison set.
-
-**R2 cost** (Cloudflare R2 list prices): storage $0.015 per GB-month, so 0.102 GB is $0.0015 a month, inside the
-10 GB-month free allowance: **$0**. Reads are Class B operations, $0.36 per million after 10 million free a month;
-a visit to a new date reads 1 to 3 shards, so 10 million free reads are 3 to 10 million date changes a month, and
-behind a cache most reads never reach R2. Egress is free. No Durable Object, alarm or cron is involved.
+**Hosting.** The 786 files (785 shards plus the header) are immutable blobs in one SQLite Durable Object
+(`BlobStore`, `worker/blobs.js`). Each shard fits in one chunk (at most 4 MiB; a SQLite row is at most 8 MB)
+and the object itself holds 10 GB. `GET` and `HEAD /blobs/<key>` are public.
+`caches.default` is checked first and filled with `cache-control: public, max-age=31536000, immutable` and an ETag
+of the SHA-256. `PUT` and `DELETE` require the Worker secret `BLOB_ADMIN_TOKEN` and do nothing if it is unset.
+`scripts/upload-de440.mjs` uploads `bake/de440_stream.py`'s output directory, skipping a key whose `HEAD` already
+matches size and ETag. The page does not fetch the stream yet (`scene.js` still rejects instants outside the baked
+window). Deploy notes: `docs/deploy.md`.
 
 ## The eclipse catalogue
 
@@ -104,5 +103,5 @@ reason (outside every baked region, or outside the page's ephemeris window until
 - Zodiacal light over the sky (Leinert et al. 1998 Table 16): the journal's and HAL's servers refused automated
   fetches, and the grid is not entered from memory. Airglow, the S10 unit and the dark-sky total are in.
 - Mars's L(lambda_e) and L(Ls) magnitude terms; the opposition surge is a stated parametrisation, not fitted.
-- The page does not use the stream yet: `scene.js` still rejects instants outside the baked window, by design until
-  a host exists.
+- The page does not use the stream yet: `scene.js` still rejects instants outside the baked window. The bytes are
+  served at the manifest `base` once uploaded; switching the page over is separate.

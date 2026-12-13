@@ -10,6 +10,7 @@ Output:
                             immutable and can be cached forever. Not in git: hosted (see docs/almanac.md).
   web/world/de440/manifest.json   committed: the source, the layout, and for each shard its first block, count,
                             byte length and full SHA-256. The page checks every shard it fetches against it.
+                            base is /blobs/de440/ (the Worker's blob store). The trailing slash is required.
   test/fixtures/almanac/de440-sample/   committed: single blocks the tests need outside the page's baked window, each with its
                             SHA-256 and the shard it came from (sample/index.json). Chosen by bake/almanac/sample.json.
 
@@ -87,9 +88,10 @@ def main():
         "layout": {"recordBytes": REC, "headerRecords": HEADER, "blocks": NBLOCKS, "jdStartTDB": JD_START,
                    "blockDays": BLOCK_DAYS, "blocksPerShard": a.shard},
         "header": {"file": hname, "bytes": len(header), "sha256": sha256(header)},
-        # Where the shards are served from: decided by the owner (docs/almanac.md). Null: not hosted yet, and the
-        # page then never fetches (the baked window web/world/de440-b5412-*.bin is all it reads).
-        "base": None,
+        # Root-relative, trailing slash so shard URLs stay under the directory (web/almanac/stream.js shardURL).
+        # GET /blobs/de440/<file> is the Worker's immutable blob store (worker/blobs.js). The page does not fetch
+        # until something calls the stream; the baked window remains web/world/de440-b5412-*.bin.
+        "base": "/blobs/de440/",
         "totalBytes": total,
         "shards": [[s["first"], s["count"], s["sha256"]] for s in shards],
     }

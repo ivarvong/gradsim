@@ -1,8 +1,11 @@
 // The gradsim Worker (https://gradsim.com). web/ is served as Workers static assets. worker/index.js is the telemetry
-// sink (POST /t), the scene MCP endpoint (POST /mcp), and the /code/ fallback. Those run before the asset lookup
-// (runWorkerFirst). Any other request that matches no asset is a bare 404.
+// sink (POST /t), the scene MCP endpoint (POST /mcp), the weather route (GET /wx), immutable blobs (GET /blobs/<key>),
+// and the /code/ fallback. Those run before the asset lookup (runWorkerFirst). Any other request that matches no
+// asset is a bare 404.
 // Caching rules: web/_headers. Build, deploy and the telemetry row layout: docs/deploy.md.
-import { bindings, defineConfig } from 'cf/config';
+// BlobStore is a SQLite Durable Object (worker/blobs.js). `exports` is how this cf version declares the class; it
+// replaces a wrangler `new_sqlite_classes` migration. BLOB_ADMIN_TOKEN is a Worker secret (cf workers secrets update).
+import { bindings, defineConfig, exports } from 'cf/config';
 
 export default defineConfig({
   worker: {
@@ -22,13 +25,20 @@ export default defineConfig({
       // content hash the selected version does not have can be answered from the unhashed copy (worker/index.js)
       // instead of 404ing while a deploy is still spreading. The * matches nested paths.
       // /wx is the weather route (worker/wx.js): public upstream data, cached per hour in the Cache API, no binding.
-      runWorkerFirst: ['/t', '/mcp', '/wx', '/code/*'],
+      // /blobs/* is the immutable blob store (worker/blobs.js), including the DE440 span at /blobs/de440/.
+      runWorkerFirst: ['/t', '/mcp', '/wx', '/blobs/*', '/code/*'],
     },
     env: {
       TELEMETRY: bindings.analyticsEngineDataset({ name: 'gradsim_telemetry' }),
       VERSION: bindings.versionMetadata(),
       // /mcp reads the baked ephemeris and manifests through this binding
       ASSETS: bindings.assets(),
+      // One SQLite Durable Object holds every blob (10 GB per object; chunks stay under the 8 MB row limit).
+      BLOBS: bindings.durableObject({ worker: 'gradsim', exportName: 'BlobStore' }),
+      BLOB_ADMIN_TOKEN: bindings.secret(),
+    },
+    exports: {
+      BlobStore: exports.durableObject({ storage: 'sqlite' }),
     },
     observability: {
       enabled: true,

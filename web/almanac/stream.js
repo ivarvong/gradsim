@@ -2,12 +2,12 @@
 // fetched on demand by date from the location the manifest names (web/world/de440/manifest.json, written by
 // bake/de440_stream.py), each checked against its SHA-256 before use, kept in a small LRU cache.
 //
-//   const s = createStreamSource(manifest, { base: "https://.../de440/", fetch });
+//   const s = createStreamSource(manifest, { base: "/blobs/de440/", fetch });
 //   await s.ensure(jdFrom, jdTo);           // fetch and verify the shards covering [jdFrom, jdTo] (TDB)
 //   const eph = createEphemeris(s.source);  // synchronous from here; a block outside what was ensured throws
 //
-// The page and the Worker keep their baked window (2024-02-29 to 2028-01-05) and do not use this unless a manifest
-// base is set (it is null in the repository: nothing is hosted yet, so nothing changes on the network).
+// The committed manifest base is /blobs/de440/ (the Worker's blob store, worker/blobs.js). The page still does not
+// call this: scene.js keeps the baked window until it is switched over. A null base, or none passed in, fetches nothing.
 import { DE440 } from "./ephemeris.js";
 
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -17,6 +17,16 @@ async function sha256(bytes) {
 
 export function shardFileName([first, count, sha]) {
   return `b${String(first).padStart(5, "0")}-n${count}-${sha.slice(0, 12)}.bin`;
+}
+
+/** Where one shard is fetched from. `base` is an http(s) URL or a root-relative path; a missing trailing slash is added. */
+export function shardURL(base, file) {
+  if (typeof base !== "string" || base.length === 0) throw new Error("the DE440 stream has no base URL (manifest.base is null and none was given)");
+  const dir = base.endsWith("/") ? base : base + "/";
+  if (dir.startsWith("/") && !dir.startsWith("//")) return dir + file;
+  const url = new URL(file, dir);
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("base must be an http(s) URL or a root-relative path");
+  return url.href;
 }
 
 export function createStreamSource(manifest, opts = {}) {
@@ -36,7 +46,7 @@ export function createStreamSource(manifest, opts = {}) {
     if (!entry) throw new RangeError(`no shard ${k} in the manifest`);
     if (!base) throw new Error("the DE440 stream has no base URL (manifest.base is null and none was given)");
     const p = (async () => {
-      const res = await doFetch(new URL(shardFileName(entry), base).href);
+      const res = await doFetch(shardURL(base, shardFileName(entry)));
       if (!res.ok) throw new Error(`DE440 shard ${k}: HTTP ${res.status}`);
       const buf = await res.arrayBuffer();
       if (buf.byteLength !== entry[1] * rec) throw new Error(`DE440 shard ${k}: ${buf.byteLength} bytes, expected ${entry[1] * rec}`);

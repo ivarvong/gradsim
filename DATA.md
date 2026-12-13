@@ -40,7 +40,7 @@ against (`docs/almanac.md` has the design and the results):
 
 | Data | Source | Terms | Where |
 |---|---|---|---|
-| Planetary and lunar ephemeris 1550-2650 | NASA JPL DE440, `linux_p1550p2650.440` (102,272,352 bytes, SHA-256 `29915576...ad062`), ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/ | US-government work, public domain | manifest `web/world/de440/manifest.json`; 188 sample blocks (1.5 MB) in `test/fixtures/almanac/de440-sample/`; the 785 shards are not in git |
+| Planetary and lunar ephemeris 1550-2650 | NASA JPL DE440, `linux_p1550p2650.440` (102,272,352 bytes, SHA-256 `29915576...ad062`), ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/ | US-government work, public domain | manifest `web/world/de440/manifest.json` (`base` `/blobs/de440/`); 188 sample blocks (1.5 MB) in `test/fixtures/almanac/de440-sample/`; the 785 shards are not in git (uploaded with `scripts/upload-de440.mjs`) |
 | Earth orientation (UT1-UTC, polar motion) 1973-2027 | USNO/IERS Rapid Service `finals2000A.all` (maia.usno.navy.mil) | US-government work, public domain | `web/almanac/data/eop.js` (SHA-256 and Last-Modified in its header) |
 | Leap seconds | IERS Bulletin C | public facts | `web/almanac/time.js` |
 | Delta T outside the EOP era | Espenak & Meeus polynomials, NASA GSFC (eclipse.gsfc.nasa.gov/SEcat5/deltatpoly.html) | published formulas, cited | `web/almanac/time.js` |

@@ -1,18 +1,20 @@
 # Deploying gradsim
 
 gradsim is served as a Cloudflare Worker: the files under `web/` as Workers static assets, plus `worker/index.js`.
-That module is the telemetry sink at `POST /t` and a stateless MCP endpoint at `POST /mcp` (`docs/deeplinks.md`).
-Nothing is stored. `web/` itself is a complete static site (`python3 -m http.server -d web 8000`); everything below
-is about the hosted build. For a generic static host, `docs/serving.md` has the caching contract and
-`bake/pack_text.py` the text-only packaging. A static host has no `/mcp`; the page's URLs still work.
+That module is the telemetry sink at `POST /t`, a stateless MCP endpoint at `POST /mcp` (`docs/deeplinks.md`),
+the weather route at `GET /wx`, and the immutable blob store at `/blobs/<key>`. Telemetry and MCP keep no durable
+state. Blob bytes live in the SQLite Durable Object below. `web/` itself is a complete static site
+(`python3 -m http.server -d web 8000`); everything below is about the hosted build. For a generic static host,
+`docs/serving.md` has the caching contract and `bake/pack_text.py` the text-only packaging. A static host has no
+`/mcp` and no `/blobs`; the page's URLs still work.
 
 ## What is deployed
 
 `cloudflare.config.ts` owns the Worker's configuration:
 
-- `entrypoint: './worker/index.js'`. The build copies it with `worker/mcp.js`, `web/scene.js`, `web/sky.js` and
-  `web/vendor/ephem-core.js`, and rewrites those imports so the bundle is five modules and no bundler.
-- `assets.runWorkerFirst: ['/t', '/mcp', '/code/*']`: the Worker runs before the asset lookup for those paths. The
+- `entrypoint: './worker/index.js'`. `scripts/build.mjs` walks its relative imports with no bundler, flattens each
+  module name, and rewrites those specifiers. The built entry re-exports `BlobStore`.
+- `assets.runWorkerFirst: ['/t', '/mcp', '/wx', '/blobs/*', '/code/*']`: the Worker runs before the asset lookup for those paths. The
   `*` matches nested paths. Every other asset request is answered by the assets layer without running Worker code.
   A `/code/<name>.<12 hex>.js` request the selected version does not have is answered from the unhashed
   copy of that file, `cache-control: no-store`. A `.wasm` miss is not: it is a bare 404, like any other request that
@@ -20,7 +22,8 @@ is about the hosted build. For a generic static host, `docs/serving.md` has the 
 - `assets.notFoundHandling: 'none'`: a missing file is a real 404, never `index.html`. The tile loader treats a 404 as
   "absent" and draws the parent tile instead (`docs/serving.md`), so a fallback page would break it.
 - `assets.htmlHandling: 'auto-trailing-slash'` (`/index.html` redirects to `/`).
-- Bindings: `TELEMETRY` (an Analytics Engine dataset) and `VERSION` (version metadata, used to tag rows).
+- Bindings: `TELEMETRY` (an Analytics Engine dataset), `VERSION` (version metadata, used to tag rows), `ASSETS`,
+  `BLOBS` (the `BlobStore` SQLite Durable Object) and `BLOB_ADMIN_TOKEN` (a Worker secret).
 - A custom domain, workers.dev on, preview URLs off, observability on.
 
 ## Tooling
@@ -39,6 +42,35 @@ cf workers versions create --prebuilt --message "<what changed>"
 `cf workers versions create` uploads a version without sending it traffic. Roll it out with a deployment (a gradual
 percentage split if you want a canary), smoke-test it, then promote it to 100 %. Roll back by deploying the previous
 version id at 100 %.
+
+## The blob store
+
+`GET` and `HEAD /blobs/<key>` read an immutable object. `PUT` and `DELETE` require `Authorization: Bearer` of the
+`BLOB_ADMIN_TOKEN` secret. Reads work without it. If the secret is unset, writes answer 503 and nothing is stored.
+
+```
+cf workers secrets update BLOB_ADMIN_TOKEN
+```
+
+`cloudflare.config.ts` declares the class as `exports.BlobStore = exports.durableObject({ storage: 'sqlite' })` and
+binds it as `BLOBS`. This `cf` version has no Wrangler `migrations` array: that `exports` entry is the SQLite class
+(what `new_sqlite_classes` would have created). The first version that contains it provisions the namespace. Do not
+also add a `migrations` list. The class has to be a named export of `worker/index.js` (`BlobStore`); `scripts/build.mjs`
+checks the written bundle and `worker.config.json` for both.
+
+One Durable Object, named `gradsim-blobs`, holds every key (10 GB). Chunks are at most 4 MiB because a SQLite row is
+at most 8 MB. `caches.default` stores successful `GET`s for a year. A `DELETE` drops that colo's cache entry only;
+other colos keep an immutable hit until it expires, which is why a content-addressed name is not reused for new bytes.
+
+The DE440 span is not in git. After `python3 -I bake/de440_stream.py` has written `out/de440-stream/` (header plus
+785 shards) and this version is receiving traffic:
+
+```
+BLOB_ADMIN_TOKEN=... node scripts/upload-de440.mjs --origin https://gradsim.com
+```
+
+The script `HEAD`s each key and skips one whose size and ETag already match. It uploads the rest with
+`x-content-sha256`, four at a time, and checks the count is 786.
 
 ## The build and content hashing (`scripts/build.mjs`)
 
@@ -112,7 +144,7 @@ narrower rule first detaches the header (`! Cache-Control`) and then sets its ow
 | `/code/*` | `public, max-age=31536000, immutable` | all JS and wasm, hashed by the build |
 | `/cores/*` | `public, max-age=31536000, immutable` | the core archive, named by build id |
 | `/aircraft/*.bin` | `public, max-age=31536000, immutable` | hashed names |
-| `/`, `/index.html`, `/aircraft/aircraft.json`, `/world/world.json`, `/world/:region/world.json`, `/world/regions.json`, `/world/conus/manifest.json` | `no-cache` | mutable names, revalidated by ETag |
+| `/`, `/index.html`, `/aircraft/aircraft.json`, `/world/world.json`, `/world/:region/world.json`, `/world/regions.json`, `/world/conus/manifest.json`, `/world/de440/manifest.json` | `no-cache` | mutable names, revalidated by ETag |
 
 Gotchas, each found by measurement:
 
