@@ -95,7 +95,9 @@ The payload (format 1), before compression:
 
 then deflate-raw (`CompressionStream`), then base64url. The log's place, spawn and scenario are not in it: they are
 the mission's, so a link cannot claim a mission's score for a flight that started elsewhere. The page's other links
-(`#s=`, `&l=`) stay under 2,000 characters; this one does not try to. Measured: LINK_SIZES.
+(`#s=`, `&l=`) stay under 2,000 characters; this one does not try to. Measured: the air work (23,650 ticks, 7,203 control rows; 359 KB as log text) is a 10,527-character
+fragment; a full circuit (46,800 ticks) about 35,300. Verifying the air work took 34.5 s in Chrome on a loaded
+laptop (a replay at roughly 700 ticks a second while the page also draws).
 
 ## What would have fixed it
 
@@ -122,4 +124,21 @@ replayed and rescored, with its trace dashed on the timeline and "Watch the corr
   advances on values, as `grad` does. Against central differences of the whole flight the derivatives agree to
   3.9 % at worst (`core/tests/coach.rs`).
 
-Results: COACH_RESULTS.
+Results (2026-12-12, an M-series laptop shared with other heavy jobs; the times are upper bounds):
+
+| Flight | Criterion | Before | After (replayed, rescored) | Change (rms of travel) | Iterations | Time |
+|---|---|---|---|---|---|---|
+| air work pilot, altitude sinking 5 ft/s in the turns | steep turn left, altitude | -114 ft | -98.8 ft: pass, nothing else in the task broken | pitch 0.9 %, throttle 5.7 % over 36 s | 2 | Node 66 s; Chrome main thread 52.9 s; Chrome worker beside the drawing page 200.7 s |
+| keyboard pilot, flare from 2 m | landing, point | 488 ft past | 63 ft past: pass | pitch 0.23 %, throttle 0.19 % over 15 s | 1 | Node 77 s |
+| keyboard pilot (auto-rudder) | landing, centreline | 8.9 ft right | 1.95 ft right: pass | roll 0.15 %, yaw 0.08 % over 15 s | 1 | Chrome main thread 64.1 s |
+
+Most of each time is the two plain replays of the whole flight (to the stretch's start, and the corrected flight's
+verification), not the search: one dual rollout of the 36 s steep turn takes about 2 s. Chrome and Node give the same
+corrected flights bit for bit.
+
+What it does not do yet: a steep turn sagging 179 ft (the air work pilot at 8 ft/s) comes back to -108 ft after eight
+iterations and stops, not fixed (the altitude responds to the stick through the phugoid and the throttle saturates;
+the penalty search with a trust region is slow there). The landing's float is very sensitive: a fraction of a percent
+of stick moves the touchdown hundreds of feet, so its "fix" is a real answer about this model but not advice a
+student could fly. The corrected flight is shown on the timeline beside the pilot's and replayed in the same view in
+turn ("Watch the corrected flight", "Watch mine"); there is no split-screen view.
