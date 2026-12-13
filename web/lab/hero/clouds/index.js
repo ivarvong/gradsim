@@ -35,6 +35,7 @@ fn specBox(slot: f32) -> f32 { return 1.3 * select(select(select(${KINDS.tower.H
 ` + SPEC_DECODE_WGSL + /* wgsl */`
 `;
 import { createWeatherMap, WX_SAMPLE_WGSL, PRESETS, DEFAULT_STATE, shellThickness, WGSL as WX_WGSL } from "./weather.js";
+import { createThermals } from "../../../wx/thermals.js";
 
 export { PRESETS };
 export { parseMetar, weatherFromMetar, weatherFromAir, lcl } from "./met.js";
@@ -867,6 +868,36 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
+  // The core's thermals (web/wx/thermals.js), when the air has them: the humilis sit on its living updrafts, the
+  // bigger clouds cluster where they are strong, the base is its condensation level and the depth its mixed layer's.
+  // The core frame (north, east m from the start) is the world's (x east, z south) shifted by conv.world (m: where
+  // the core's origin is in world x, z; default 0, 0). The wind that carries the field is the thermals' drift, so a
+  // cloud stays over its updraft. The field is redrawn as updrafts are born and die (every 30 s of sim time).
+  let conv = null, thField = null, thKey = "";
+  function setConvection(c, { world = [0, 0], t0 = 0 } = {}) {
+    conv = c ? { ...c, world, t0 } : null; thField = c ? createThermals(c) : null; thKey = "";
+    if (!conv) { wx.setThermals(null); histValid = false; return; }
+    const [dn, de] = c.drift, spd = Math.hypot(dn, de);
+    state.wind = [((Math.atan2(de, dn) * 180 / Math.PI) + 180 + 360) % 360, spd];
+    state.base = c.cloudBase;
+    histValid = false;
+  }
+  function thermalsFor(camQ, time) {
+    const t = time + conv.t0, N = wx.TH_N, cell = thField.cell;
+    const ox = conv.world[0] - state.offset[0], oz = conv.world[1] - state.offset[1];
+    const camN = oz - camQ[1], camE = camQ[0] - ox;
+    const i0 = Math.floor(camN / cell) - N / 2, j0 = Math.floor(camE / cell) - N / 2;
+    const key = [i0, j0, Math.floor(t / 30)].join();
+    if (key === thKey) return;
+    thKey = key;
+    const data = new Float32Array(N * N * 4), dn = conv.drift[0] * t, de = conv.drift[1] * t;
+    for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
+      const u = thField.updraft(i0 + a, j0 + b, t), o = (a * N + b) * 4;
+      data[o] = u.centre[1] - de + ox; data[o + 1] = -(u.centre[0] - dn) + oz; data[o + 2] = u.strength > 0.05 ? u.strength : 0;
+    }
+    const depth = Math.max(conv.elevation + conv.zi * 1.15 - conv.cloudBase, 50);
+    wx.setThermals({ data, cell, i0, j0, origin: [ox, oz], depth, key });
+  }
   function setWeather(w) {
     if (typeof w === "string") { if (PRESETS[w]) Object.assign(state, PRESETS[w], { preset: w }); else if (w === "off") Qd.on = false; }
     else if (w) Object.assign(state, w);
@@ -882,6 +913,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     const to = (state.wind[0] + 180) * RAD, wdir = [Math.sin(to), -Math.cos(to)];
     const adv = [wdir[0] * state.wind[1] * time + state.offset[0], wdir[1] * state.wind[1] * time + state.offset[1]];
     const shell = shellThickness(state);
+    if (conv) thermalsFor([eye[0] - adv[0], eye[2] - adv[1]], time);
     wx.update([eye[0] - adv[0], eye[2] - adv[1]], alt, state, shell);
     const r = wx.rects();
     for (let k = 0; k < 3; k++) CUf.set(r[k], k * 4);
@@ -950,7 +982,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   }
 
   return {
-    state, quality: Qd, setWeather, update, encodeShadow, encode, resize,
+    state, quality: Qd, setWeather, setConvection, update, encodeShadow, encode, resize,
     /** The HDR target to composite into, when it did not exist yet at creation. */
     setTarget(view) { hdrView = view; },
     resetHistory() { histValid = false; shFront = null; shStrip = 0; },

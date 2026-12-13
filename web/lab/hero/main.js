@@ -59,6 +59,12 @@ async function boot() {
   // metar= a report's text: the sky it describes (clouds/met.js), at the field's elevation.
   if (Q.has("metar")) R.clouds.setWeather(weatherFromMetar(Q.get("metar"), { elevation: 134 }));
   if (Q.has("cw")) R.clouds.setWeather(JSON.parse(Q.get("cw")));
+  // The core's thermals (web/wx/thermals.js): the page's (window.gradsimWx.convection, published after a session
+  // starts) or conv= {seed, wstar, zi, drift: [n, e], elevation, cloudBase} for look-dev. None: the clouds' own field.
+  {
+    const c = Q.has("conv") ? JSON.parse(Q.get("conv")) : globalThis.gradsimWx?.convection;
+    if (c) R.clouds.setConvection({ ...c, seed: BigInt(c.seed ?? 1) }, { world: c.world ?? [0, 0] });
+  }
   if (veg) { veg.host = S; R.veg = veg; }
   status("loading flight");
   // Flyable (fly.js): flight.fly is null with loop=0 or fly=0, and the flight is then createFlight's own, untouched.

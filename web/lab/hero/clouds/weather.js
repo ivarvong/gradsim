@@ -46,8 +46,12 @@ export function shellThickness(s) {
 }
 
 const GEN_FS = /* wgsl */`
-struct Gen { rect: vec4f, a: vec4f, b: vec4f, c: vec4f }   // rect: x0, z0 (advected m), texel m, supersamples
+struct Gen { rect: vec4f, a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f }   // rect: x0, z0 (advected m), texel m, supersamples
 @group(0) @binding(0) var<uniform> G: Gen;                // a: cover, growth, towers, deck; b: shell thickness m, seed, variability, sdf scale; c: unit downwind direction (xz)
+// d, e: the core's thermals (web/wx/thermals.js) when the air has them: d = (1 on, cell m, i0, j0: the first cell of
+// thT, north and east indices), e = (x, z of the core's frame origin in the advected frame, thT size, cloud depth m).
+// thT texel (j - j0, i - i0): the updraft's centre in the advected frame (x, z), its strength (0: no cloud), and 0.
+@group(0) @binding(1) var thT: texture_2d<f32>;
 const SDF_M: f32 = ${SDF_M}.0;
 fn hashU(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
 fn h2(c: vec2i, seed: u32) -> vec4f {
@@ -79,12 +83,28 @@ fn regional(c: vec2f, seed: u32) -> f32 {
  *  small populations are placed by thinning a jittered lattice by this field (a Matern-like clustered process),
  *  so the field has clusters, wide Poisson-ish gaps and rows downwind, not a grid (r28 sideL). */
 fn thermals(c: vec2f, seed: u32) -> f32 {
+  if (G.d.x > 0.5) {
+    // The core's updrafts: near a strong one (within 1.5 cells), 0..1.
+    var th = 0.0;
+    let ce = vec2i(floor(vec2f(c.x - G.e.x, G.e.y - c.y) / G.d.y));       // east, north cell of c
+    for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+      let u = thermalCell(ce.y + y, ce.x + x);
+      if (u.z > 0.0) { th = max(th, sat(u.z / 1.4) * (1.0 - smoothstep(0.3, 1.5, length(c - u.xy) / G.d.y))); }
+    } }
+    return th;
+  }
   let w = vec2f(dot(c, G.c.xy), dot(c, vec2f(-G.c.y, G.c.x)));          // along, across the wind
   let t = wor2(w / vec2f(7800.0, 3100.0) + 0.37, seed + 1200u) * 0.65 + wor2(w / vec2f(3600.0, 1700.0) + 5.1, seed + 1210u) * 0.35;
   let act = fbm2(c / 6500.0 + 2.9, seed + 1220u);
   return sat((t - 0.36) * 2.4) * smoothstep(0.3, 0.6, act);
 }
 fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
+/** The core's updraft in thermal cell (north i, east j): centre (advected x, z), strength; strength 0 outside thT. */
+fn thermalCell(i: i32, j: i32) -> vec4f {
+  let n = i32(G.e.z); let k = vec2i(j - i32(G.d.w), i - i32(G.d.z));
+  if (any(k < vec2i(0)) || any(k >= vec2i(n))) { return vec4f(0.0); }
+  return textureLoad(thT, k, 0);
+}
 struct Scan { fld: vec4f, a: vec4f, b: vec4f }
 /** One cloud as the instance maps hold it: offset of its centre from the texel's (m), column radius (m, 0: none),
  *  and slot * 256 + rotation (sixteenths of a turn) * 16 + vertical scale index (scale = 0.55 + 0.05 * index). */
@@ -136,9 +156,21 @@ fn scan(q: vec2f) -> Scan {
     let amount = select(cover, towers, s == 3);
     if (amount <= 0.001) { continue; }
     let gi = vec2i(floor(q / cell));
+    // With the core's thermals the humilis are its cumulus (one over each living updraft, thermals.js cumulus()),
+    // thinned by the cover asked for, on its cells; their own hashes otherwise.
+    let thm = s == 0 && G.d.x > 0.5;
+    let ce = vec2i(floor(vec2f(q.x - G.e.x, G.e.y - q.y) / G.d.y));
     for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
-      let id = gi + vec2i(x, y);
-      let cd = cand(s, id);
+      var id = gi + vec2i(x, y);
+      var cd = cand(s, id);
+      if (thm) {
+        id = vec2i(ce.x + x, ce.y + y);
+        let u = thermalCell(id.y, id.x);
+        let rh = h2(id, seed + 4321u);
+        // (Judgement: the cloud's column radius a quarter to a third of the cell, as the strength; Allen's updraft
+        // radius at 0.9 z_i, which thermals.js gives, is the lift's core, narrower than the cloud on it.)
+        cd = select(vec3f(0.0), vec3f(u.xy, G.d.y * mix(0.2, 0.33, sat(u.z / 1.4))), u.z > 0.05 && rh.x < sat(cover * 2.5));
+      }
       var R = cd.z;
       if (R <= 0.0) { continue; }
       let c = cd.xy;
@@ -156,6 +188,7 @@ fn scan(q: vec2f) -> Scan {
       // Vertical development: the specimen's own proportions, stretched by the day's growth, kept inside the shell.
       // (Kept near 1: a modelled cloud stretched or squashed much further draws its lobes as ellipsoids, r20.)
       var vs = (0.9 + 0.2 * r2.x) * select(clamp(growth, 0.85, 1.1), 1.0, s == 3);
+      if (thm) { vs = G.e.w / (Hs * R); }             // the core's cloud depth: LCL to the mixed layer's top
       vs = min(vs, shell * 0.97 / (Hs * 1.15 * R));
       let vi = clamp(round((vs - 0.55) / 0.05), 0.0, 15.0);
       vs = 0.55 + 0.05 * vi;
@@ -176,7 +209,7 @@ fn scan(q: vec2f) -> Scan {
       }
     } }
     // Columns outside the 5 x 5 neighbourhood are at least this far away.
-    sdf = min(sdf, cell * 1.4);
+    sdf = min(sdf, select(cell, G.d.y, s == 0 && G.d.x > 0.5) * 1.4);
   }
   let core = 1.0 - free;
   // Stratocumulus: a sheet broken along closed cells, thick in the cells and thin or open between them.
@@ -267,8 +300,12 @@ export async function createWeatherMap(gpu) {
   const instA = mkInst("cloud instances (nearest)"), instB = mkInst("cloud instances (second)");
   const instViews = [instA, instB].map((t) => [0, 1, 2].map((k) => t.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 })));
   const pipe = await fullscreenPipeline(gpu, "cloud weather", GEN_FS, ["rgba16float", "rgba16float", "rgba16float"]);
-  const bufs = [0, 1, 2].map(() => device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
-  const groups = bufs.map((b) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }] }));
+  const bufs = [0, 1, 2].map(() => device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  // The core's thermals around the camera (setThermals), TH_N x TH_N cells.
+  const TH_N = 128;
+  const thTex = device.createTexture({ label: "cloud thermals", format: "rgba32float", size: [TH_N, TH_N], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const groups = bufs.map((b) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: thTex.createView() }] }));
+  let th = { d: [0, 1, 0, 0], e: [0, 0, TH_N, 0], key: "" };
   const rect = [null, null, null], key = [null, null, null];
   let redraws = 0;
   return {
@@ -278,7 +315,7 @@ export async function createWeatherMap(gpu) {
     update(cam, alt, s, shell) {
       const k0 = alt < 6000 ? 0 : alt < 14000 ? 1 : 2;
       const to = (s.wind[0] + 180) * Math.PI / 180, wd = [Math.sin(to), -Math.cos(to)];
-      const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0, s.wind[0]].join();
+      const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0, s.wind[0], th.key].join();
       let enc = null;
       for (let k = 0; k < 3; k++) {
         const texel = 32 * 2 ** k0 * 8 ** k * (N / WX_N[k]), n = WX_N[k], snap = texel * 16;
@@ -288,7 +325,7 @@ export async function createWeatherMap(gpu) {
         if (key[k] === kk) continue;
         key[k] = kk; redraws++;
         device.queue.writeBuffer(bufs[k], 0, new Float32Array([rect[k][0], rect[k][1], texel, k === 0 ? 1 : k === 1 ? 2 : 3,
-          s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], 0, 0]));
+          s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], 0, 0, ...th.d, ...th.e]));
         enc ??= device.createCommandEncoder();
         const pass = enc.beginRenderPass({ colorAttachments: [layerViews[k], instViews[0][k], instViews[1][k]].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] })) });
         pass.setViewport(0, 0, n, n, 0, 1); pass.setScissorRect(0, 0, n, n);
@@ -296,6 +333,14 @@ export async function createWeatherMap(gpu) {
       }
       if (enc) device.queue.submit([enc.finish()]);
     },
-    rects: () => rect, redraws: () => redraws,
+    rects: () => rect, redraws: () => redraws, TH_N,
+    /** The core's updrafts (index.js from web/wx/thermals.js): cells i0.., j0.. (north, east), TH_N x TH_N texels of
+     *  (advected x, z, strength, 0); cell m; origin: the core frame's origin in the advected frame; depth: cloud
+     *  depth m; key: changes when the data does (the maps are redrawn). null: back to the clouds' own field. */
+    setThermals(t) {
+      if (!t) { if (th.d[0]) th = { d: [0, 1, 0, 0], e: [0, 0, TH_N, 0], key: "" }; return; }
+      device.queue.writeTexture({ texture: thTex }, t.data, { bytesPerRow: TH_N * 16 }, [TH_N, TH_N]);
+      th = { d: [1, t.cell, t.i0, t.j0], e: [t.origin[0], t.origin[1], TH_N, t.depth], key: t.key };
+    },
   };
 }
