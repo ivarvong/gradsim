@@ -75,6 +75,7 @@ const DENSITY_WGSL = FRAME_WGSL + ATMOS_WGSL + CLOUD_U_WGSL + /* wgsl */`
 @group(0) @binding(14) var instAT: texture_2d_array<f32>;
 @group(0) @binding(15) var instBT: texture_2d_array<f32>;
 @group(0) @binding(16) var atlasT: texture_3d<f32>;
+@group(0) @binding(17) var instCT: texture_2d_array<f32>;
 ` + SPECIMEN_WGSL + WX_SAMPLE_WGSL + /* wgsl */`
 /** Whether (h, weather w) is where cloud can be: inside a cumulus column between its base and the highest its
  *  billows reach, or inside the deck's slab where the deck is present. The march steps finely only here. */
@@ -144,6 +145,8 @@ var<private> gBody: f32;
 var<private> gInst: Inst;
 /** The bake's own reading (VOL_FIELD_CS): no cap on the clear distance (it builds occupancy, not a stride). */
 var<private> gNoCap: bool;
+/** The march's choice (VU.e.w): cap the clear distance by the nearest unlisted cloud, not by the texel. */
+var<private> gOtherCap: bool;
 /** The outward normal of the modelled clouds' surface at advected q, hr above the base: a tetrahedral gradient of
  *  the baked distance (four looks at the atlas per instance), a step of 3% of the radius (about a voxel). */
 fn specNormal(q: vec2f, hr: f32, I: Inst) -> vec3f {
@@ -196,7 +199,8 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     if (body < 1.0) {
       let sa = specAt(q, hr, I.a); let sb = specAt(q, hr, I.b);
       // A texel knows its own two clouds only: the clear distance it reports must not reach past the next texel's.
-      if (I.b.z <= 0.0 && !gNoCap) { cap = w.a * SDF_M + 0.75 * CU.wx[0].w; }
+      // (CU... VU.e.w, perf: no closer than the nearest cloud the maps do not list, from anywhere in the texel.)
+      if (I.b.z <= 0.0 && !gNoCap) { cap = w.a * SDF_M + 0.75 * CU.wx[0].w; if (gOtherCap) { cap = max(cap, I.o - 0.75 * CU.wx[0].w); } }
       D = smin(sa.x, sb.x, 60.0);
       gVis = select(sb.yz, sa.yz, sa.x < sb.x);
       Rm = select(max(I.a.z, I.b.z), I.a.z, sa.x < sb.x);
@@ -311,7 +315,7 @@ struct VolU {
   b: vec4f,   // bottom, top of the volume (m above sea level), the baked window's first world texel column (i, k)
   c: vec4f,   // on, band (m: texel diagonal + fine margin), light on, coarse light steps before the volume's
   d: vec4f,   // unit vector toward the sun; w: the rim's look-ahead from the volume
-  e: vec4f,   // occupancy threshold (m of coarse distance), half the texel's diagonal (m), light LOD (m of step; 0 off), 0
+  e: vec4f,   // occupancy threshold (m of coarse distance), half the texel's diagonal (m), light LOD (m of step; 0 off), cap by the nearest unlisted cloud
 }
 fn volUvw(q: vec2f, h: f32) -> vec3f { return vec3f(q.x / (VU.g.x * VU.g.z), (h - VU.b.x) / (VU.g.y * VU.g.w), q.y / (VU.g.x * VU.g.z)); }
 /** Whether advected q, height h is inside the baked window, a texel in from its sides (trilinear never wraps). */
@@ -603,6 +607,7 @@ fn subOff(f: u32) -> vec2f {
   let cosVS = dot(dir, sun);
   let jit = ign(floor(i.pos.xy), F.misc.y);
   let camAdv = F.camPos.xz - CU.adv.xy;
+  gOtherCap = VU.e.w > 0.5;
 
   var T = 1.0; var L = vec3f(0.0);
   var front = -1.0; var wd = 0.0; var ws = 0.0; var dbgC = vec3f(0.0); var usedN = 0;
@@ -689,6 +694,7 @@ fn subOff(f: u32) -> vec2f {
     for (var s = 0; s < N; s++) {
       if (t >= tEnd || T < CU.far.z) { break; }
       used = s + 1;
+      if (CU.misc.y > 12.5 && CU.misc.y < 13.5) { dbgC += select(select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), t < 50000.0), vec3f(1.0, 0.0, 0.0), t < 12000.0) / f32(N); }   // 13: steps by distance: < 12 km, 12-50, beyond
       if (t > gapA && t < gapB) { t = gapB + dt * jit; prevEmpty = true; tPrev = gapB; if (t >= tEnd) { break; } }
       var kNow = k0;
       if (s >= N / 2) { kNow = max(k0, log(tEnd / t) / f32(N - s)); }
@@ -789,7 +795,7 @@ fn subOff(f: u32) -> vec2f {
       }
       prevEmpty = false; nLit += 1.0;
       if (CU.misc.y > 7.5 && CU.misc.y < 8.5 && front < 0.0) { dbgC = vec3f(gBody, 1.0 - gBody, 0.2); }
-      if (CU.misc.y > 10.5 && front < 0.0) { dbgC = vec3f(min(t / 5000.0, 1.0), fract(t / 500.0), 0.0); }   // 11: distance to the first cloud, r = t / 5 km, g = t mod 500 m
+      if (CU.misc.y > 10.5 && CU.misc.y < 11.5 && front < 0.0) { dbgC = vec3f(min(t / 5000.0, 1.0), fract(t / 500.0), 0.0); }   // 11: distance to the first cloud, r = t / 5 km, g = t mod 500 m
       let vis = gVis; let instV = gInst; let bodyV = gBody;   // (the light march below overwrites these)
       if (CU.misc.y > 1.5 && CU.misc.y < 2.5 && front < 0.0) { dbgC = textureSampleLevel(baseT, linR, vec3f(q.x, h, q.y) / CU.shape.x, 0.0).rgb * 0.05; }
       if (CU.misc.y > 0.5 && CU.misc.y < 1.5) { dbgC += vec3f(0.002); }
@@ -1060,7 +1066,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   const axBufs = [0, 1, 2].map((a) => { const b = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, new Float32Array([a, 0, 0, 0])); return b; });
   const FB = { binding: 0, resource: { buffer: frameBuffer } }, CB = { binding: 1, resource: { buffer: cuBuf } };
   const dens = [FB, CB, { binding: 2, resource: wx.view }, { binding: 3, resource: noise.base.createView() }, { binding: 4, resource: noise.detail.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: linR },
-    { binding: 14, resource: wx.instViews[0] }, { binding: 15, resource: wx.instViews[1] }, { binding: 16, resource: spec.view }];;
+    { binding: 14, resource: wx.instViews[0] }, { binding: 15, resource: wx.instViews[1] }, { binding: 16, resource: spec.view }, { binding: 17, resource: wx.instViews[2] }];
   const gShadow = device.createBindGroup({ layout: pShadow.getBindGroupLayout(0), entries: dens });
   const VB = { binding: 19, resource: { buffer: vuBuf } };
   const gVolF = brBufs.map((b) => device.createBindGroup({ layout: pVolF.getBindGroupLayout(0), entries: [...dens, VB, { binding: 20, resource: { buffer: b } }, { binding: 21, resource: volFT.createView() }] }));
@@ -1102,7 +1108,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     ultra: { div: 4, hf: 4, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, hf: 2, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, vol: 0, volLight: 0, volFrom: 0, volRim: 0, lightLod: 0, volTexel: 96, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, vol: 0, volLight: 0, volFrom: 0, volRim: 0, lightLod: 0, otherCap: 0, volTexel: 96, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   // The core's thermals (web/wx/thermals.js), when the air has them: the humilis sit on its living updrafts, the
@@ -1211,7 +1217,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     if (on) { vol.key = key; vol.i0 = i0; vol.k0 = k0; }
     vol.jobs.forEach((j, n) => device.queue.writeBuffer(brBufs[n], 0, new Float32Array(j.r)));
     const diag = Math.hypot(tx, tx, ty);
-    VUf.set([1.4 * (diag / 2 + Qd.fineMargin), diag / 2, Qd.lightLod, 0], 16);
+    VUf.set([1.4 * (diag / 2 + Qd.fineMargin), diag / 2, Qd.lightLod, Qd.otherCap ? 1 : 0], 16);
     VUf.set([tx, ty, N, VOL_NY, hBot, hTop, i0, k0, Qd.vol ? 1 : 0, diag + Qd.fineMargin, Qd.volLight ? 1 : 0, Qd.volFrom, sun[0], sun[1], sun[2], Qd.volRim ? 1 : 0]);
     device.queue.writeBuffer(vuBuf, 0, VUf);
   }

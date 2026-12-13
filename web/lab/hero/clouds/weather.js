@@ -110,7 +110,7 @@ fn thermalCell(i: i32, j: i32) -> vec4f {
   if (any(k < vec2i(0)) || any(k >= vec2i(n))) { return vec4f(0.0); }
   return textureLoad(thT, k, 0);
 }
-struct Scan { fld: vec4f, a: vec4f, b: vec4f }
+struct Scan { fld: vec4f, a: vec4f, b: vec4f, o: f32 }
 /** One cloud as the instance maps hold it: offset of its centre from the texel's (m), column radius (m, 0: none),
  *  and slot * 256 + rotation (sixteenths of a turn) * 16 + vertical scale index (scale = 0.55 + 0.05 * index). */
 fn cellOf(s: i32) -> f32 { return select(select(select(9500.0, 5600.0, s == 2), 2700.0, s == 1), 800.0, s == 0); }
@@ -151,6 +151,9 @@ fn scan(q: vec2f) -> Scan {
   let texel = G.rect.z;
   var free = 1.0; var top = 0.0; var sdf = SDF_M;
   var ma = 1e9; var mb = 1e9; var ia = vec4f(0.0); var ib = vec4f(0.0);
+  // The three nearest bounding columns of all (listed or not): the nearest cloud the instance maps do not list is how
+  // far the clear distance from the listed ones can be trusted (index.js cloudDensity's cap).
+  var n1 = 1e9; var n2 = 1e9; var n3 = 1e9;
   // Four populations, placed by hashes of their own cells: humilis (many, small, shallow), mediocris, congestus
   // (few, wide, grown tall where the region is active) and towers (rare, most of the shell). The sky's hierarchy is
   // this and the regional field: a few big clouds among many small ones, with clear lanes between the streets.
@@ -209,6 +212,7 @@ fn scan(q: vec2f) -> Scan {
       if (d < 1.2 * R + 1.5 * texel) { top = max(top, Hs * R * vs); }
       if (d < R) { free *= d / R; }
       let m = d - 1.2 * R;
+      if (m < n1) { n3 = n2; n2 = n1; n1 = m; } else if (m < n2) { n3 = n2; n2 = m; } else if (m < n3) { n3 = m; }
       if (m < texel) {
         // Slot: one of its population's shapes (specimen.js SLOT_BASE / SLOT_COUNT). Packed in two f16 channels:
         // w = (slot & 7) * 256 + rotation * 16 + scale index (< 2048), z = R / 8 * 4 + slot >> 3 (decoded by instLevel).
@@ -220,7 +224,12 @@ fn scan(q: vec2f) -> Scan {
     } }
     // Columns outside the 5 x 5 neighbourhood are at least this far away.
     sdf = min(sdf, select(cell, G.d.y, s == 0 && G.d.x > 0.5) * 1.4);
+    n3 = min(n3, select(cell, G.d.y, s == 0 && G.d.x > 0.5) * 1.4);
+    n2 = min(n2, select(cell, G.d.y, s == 0 && G.d.x > 0.5) * 1.4);
   }
+  // Listed: the (up to) two nearest within a texel. The nearest not listed is the next one.
+  let listed = select(select(0, 1, ma < texel), 2, mb < texel);
+  let other = select(select(n1, n2, listed == 1), n3, listed == 2);
   let core = 1.0 - free;
   // Stratocumulus: a sheet broken along closed cells, thick in the cells and thin or open between them.
   var deck = 0.0;
@@ -232,9 +241,9 @@ fn scan(q: vec2f) -> Scan {
     deck = smoothstep(1.02 - a * 1.05, 1.22 - a * 0.9, f + 0.42) * (0.45 + 0.55 * smoothstep(0.05, 0.5, cells));
   }
   // The distance leaves two texels for the filtering of the map and the instance maps' nearest texel.
-  return Scan(vec4f(core, top / shell, deck, clamp((sdf * 0.9 - 2.0 * texel) / SDF_M, 0.0, 1.0)), ia, ib);
+  return Scan(vec4f(core, top / shell, deck, clamp((sdf * 0.9 - 2.0 * texel) / SDF_M, 0.0, 1.0)), ia, ib, min(other, 60000.0));
 }
-struct GenOut { @location(0) fld: vec4f, @location(1) a: vec4f, @location(2) b: vec4f }
+struct GenOut { @location(0) fld: vec4f, @location(1) a: vec4f, @location(2) b: vec4f, @location(3) o: vec4f }
 @fragment fn fs(i: FsOut) -> GenOut {
   let n = i32(G.rect.w);
   // The instances are the texel centre's; the smooth fields (the far field's bodies) are averaged over the texel.
@@ -250,7 +259,7 @@ struct GenOut { @location(0) fld: vec4f, @location(1) a: vec4f, @location(2) b: 
     s /= f32(n * n);
     sm = vec4f(s.r, tp, s.b, sd);
   }
-  return GenOut(sm, c.a, c.b);
+  return GenOut(sm, c.a, c.b, vec4f(c.o, 0.0, 0.0, 0.0));
 }`;
 
 /** Sampling side, shared by the march and the shadow pass. Needs CloudU (index.js) as CU, wxT, linC. q is in the
@@ -259,7 +268,7 @@ export const WX_SAMPLE_WGSL = /* wgsl */`
 const SDF_M: f32 = ${SDF_M}.0;
 /** The clouds at q, from the instance maps: a and b = centre xz (advected m), column radius (0: none), code;
  *  body = how much of the far field's plain body stands in for them (1 beyond where the maps resolve a cloud). */
-struct Inst { a: vec4f, b: vec4f, body: f32 }
+struct Inst { a: vec4f, b: vec4f, body: f32, o: f32 }
 fn instLevel(q: vec2f, k: i32) -> Inst {
   let r = CU.wx[k];
   let tc = clamp(vec2i(floor((q - r.xy) * r.z * ${Math.max(...WX_N)}.0)), vec2i(0), vec2i(${Math.max(...WX_N) - 1}));
@@ -268,7 +277,7 @@ fn instLevel(q: vec2f, k: i32) -> Inst {
   // Unpack (weather.js scan): R = floor(z / 4) * 8, the slot's high bits z mod 4 back into the code.
   let za = floor(a.z / 4.0 + 0.01); let zb = floor(b.z / 4.0 + 0.01);
   a = vec4f(a.xy + c, za * 8.0, a.w + round(a.z - za * 4.0) * 2048.0); b = vec4f(b.xy + c, zb * 8.0, b.w + round(b.z - zb * 4.0) * 2048.0);
-  return Inst(a, b, 0.0);
+  return Inst(a, b, 0.0, textureLoad(instCT, tc, k, 0).r);
 }
 fn instAt(q: vec2f) -> Inst {
   let c0 = CU.wx[0]; let c1 = CU.wx[1];
@@ -276,7 +285,7 @@ fn instAt(q: vec2f) -> Inst {
   let m1 = max(abs((q.x - c1.x) * c1.z - 0.5), abs((q.y - c1.y) * c1.z - 0.5)) * 2.0;
   // The second level carries clouds only while its texels are finer than the smallest of them.
   let two = c1.w <= 300.0;
-  var I = Inst(vec4f(0.0), vec4f(0.0), 1.0);
+  var I = Inst(vec4f(0.0), vec4f(0.0), 1.0, 0.0);
   if (m0 < 0.94) { I = instLevel(q, 0); I.body = select(smoothstep(0.8, 0.94, m0), 0.0, two); }
   else if (two && m1 < 0.94) { I = instLevel(q, 1); I.body = smoothstep(0.8, 0.94, m1); }
   return I;
@@ -308,8 +317,9 @@ export async function createWeatherMap(gpu) {
   const layerViews = [0, 1, 2].map((k) => texture.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
   const mkInst = (label) => device.createTexture({ label, format: "rgba16float", size: [N, N, 3], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
   const instA = mkInst("cloud instances (nearest)"), instB = mkInst("cloud instances (second)");
-  const instViews = [instA, instB].map((t) => [0, 1, 2].map((k) => t.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 })));
-  const pipe = await fullscreenPipeline(gpu, "cloud weather", GEN_FS, ["rgba16float", "rgba16float", "rgba16float"]);
+  const instC = device.createTexture({ label: "cloud instances (nearest unlisted, m)", format: "r16float", size: [N, N, 3], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const instViews = [instA, instB, instC].map((t) => [0, 1, 2].map((k) => t.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 })));
+  const pipe = await fullscreenPipeline(gpu, "cloud weather", GEN_FS, ["rgba16float", "rgba16float", "rgba16float", "r16float"]);
   const bufs = [0, 1, 2].map(() => device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
   // The core's thermals around the camera (setThermals), TH_N x TH_N cells.
   const TH_N = 128;
@@ -320,7 +330,7 @@ export async function createWeatherMap(gpu) {
   let redraws = 0;
   return {
     texture, view: texture.createView({ dimension: "2d-array" }),
-    instViews: [instA.createView({ dimension: "2d-array" }), instB.createView({ dimension: "2d-array" })],
+    instViews: [instA.createView({ dimension: "2d-array" }), instB.createView({ dimension: "2d-array" }), instC.createView({ dimension: "2d-array" })],
     /** Every level covers N texels of the full texture; a level with fewer texels of its own uses a larger texel. */
     update(cam, alt, s, shell) {
       const k0 = alt < 6000 ? 0 : alt < 14000 ? 1 : 2;
@@ -337,7 +347,7 @@ export async function createWeatherMap(gpu) {
         device.queue.writeBuffer(bufs[k], 0, new Float32Array([rect[k][0], rect[k][1], texel, k === 0 ? 1 : k === 1 ? 2 : 3,
           s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], s.cluster ?? 0, 0, ...th.d, ...th.e]));
         enc ??= device.createCommandEncoder();
-        const pass = enc.beginRenderPass({ colorAttachments: [layerViews[k], instViews[0][k], instViews[1][k]].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] })) });
+        const pass = enc.beginRenderPass({ colorAttachments: [layerViews[k], instViews[0][k], instViews[1][k], instViews[2][k]].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] })) });
         pass.setViewport(0, 0, n, n, 0, 1); pass.setScissorRect(0, 0, n, n);
         pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]); pass.draw(3); pass.end();
       }
