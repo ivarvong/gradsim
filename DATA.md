@@ -50,6 +50,7 @@ All come from the sources in the table above; nothing from OpenStreetMap (ODbL) 
 `world/ground.json` and `world/materials.json` name the live product; a rebake writes a new hashed directory and
 moves the pointer.
 
+| `baked/apron-naip-*.png` (in git, 0.7 MB) + `apron-naip.json`: the airport pavement as the photograph shows it (concrete or asphalt per 1 m, tone, slab-joint grids per FAA polygon, stands where aircraft stood, yellow apron lines) | 0.7 MB | NAIP 2024 0.6 m 4-band (ny_m_4107359_nw/sw, 2024-07-02), FAA Airport Mapping polygons (bake/airport.py) | `nice python -I bake/world_apron.py <gradsim-data> web/world web/lab/hero/world/baked` |
 | `baked/water-naip-*.png` (in git, 1.3 MB) + `water-naip.json`: land evidence inside the NHD water mask | 1.3 MB | NAIP 2024 4-band (dec4 2.4 m), NHD bounds | `python -I bake/world_water_naip.py <gradsim-data> web/world web/lab/hero/world/baked` |
 
 **Where the page finds the out-of-git products.** The world module reads them from one base URL: `opts.worldData`
