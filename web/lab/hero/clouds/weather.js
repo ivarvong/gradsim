@@ -88,6 +88,38 @@ fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
 struct Scan { fld: vec4f, a: vec4f, b: vec4f }
 /** One cloud as the instance maps hold it: offset of its centre from the texel's (m), column radius (m, 0: none),
  *  and slot * 256 + rotation (sixteenths of a turn) * 16 + vertical scale index (scale = 0.55 + 0.05 * index). */
+fn cellOf(s: i32) -> f32 { return select(select(select(9500.0, 5600.0, s == 2), 2700.0, s == 1), 800.0, s == 0); }
+/** Population s's cloud in cell id, if there is one: centre xz (advected m), column radius (0: none). Its column
+ *  stays inside its cell (the radius is capped by the jitter), so two clouds of one population never overlap. */
+fn cand(s: i32, id: vec2i) -> vec3f {
+  let seed = u32(G.b.y);
+  let cover = G.a.x; let growth = G.a.y; let towers = G.a.z;
+  let cell = cellOf(s);
+  let amount = select(cover, towers, s == 3);
+  if (amount <= 0.001) { return vec3f(0.0); }
+  let r = h2(id, seed + u32(s) * 977u);
+  // Wide jitter for the small clouds, so no lattice shows; the big ones stay nearer their cell centres.
+  let off = (r.xy - 0.5) * select(0.6, 0.85, s <= 1);
+  let c = (vec2f(id) + 0.5 + off) * cell;
+  let reg = mix(1.0, regional(c, seed), G.b.z);
+  let local = amount * reg;
+  var th = 0.0;
+  if (s <= 1) { th = thermals(c, seed); }
+  var p = local * (0.2 + 7.0 * th) + 0.006;                                     // humilis: on the thermals
+  if (s == 1) { p = local * (0.12 + 3.0 * th); }                                // mediocris: fewer (r27: a wall), at the strongest
+  if (s == 2) { p = (local - 0.12) * 0.75 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
+  if (s == 3) { p = local * 0.75; }
+  if (r.z >= p) { return vec3f(0.0); }
+  // Sizes skewed small within each population (many small, few large: r.w cubed), and the populations kept apart
+  // in size so the sky has a hierarchy, not one scale of cloud (r27).
+  var R = cell * mix(0.26, 0.62, r.w * r.w * r.w) * (0.8 + 0.4 * min(local, 1.0));
+  if (s == 1) { R = cell * mix(0.17, 0.4, r.w * r.w); }
+  if (s <= 1) { R *= 0.7 + 0.5 * th; }                // bigger at a thermal's core, smaller at its fringe
+  if (s == 2) { R = cell * mix(0.16, 0.3, r.w); }
+  if (s == 3) { R = cell * mix(0.15, 0.3, r.w); }
+  R = min(R, cell * (0.62 - max(abs(off.x), abs(off.y))));
+  return vec3f(c, R);
+}
 fn scan(q: vec2f) -> Scan {
   let seed = u32(G.b.y);
   let cover = G.a.x; let growth = G.a.y; let towers = G.a.z; let shell = G.b.x;
@@ -99,33 +131,27 @@ fn scan(q: vec2f) -> Scan {
   // this and the regional field: a few big clouds among many small ones, with clear lanes between the streets.
   // Each cloud is an instance of a modelled specimen (specimen.js): a slot, a rotation, a size.
   for (var s = 0; s < 4; s++) {
-    let cell = select(select(select(9500.0, 5600.0, s == 2), 2700.0, s == 1), 950.0, s == 0);
+    let cell = cellOf(s);
     let Hs = select(select(select(${KINDS.tower.H}, ${KINDS.congestus.H}, s == 2), ${KINDS.mediocris.H}, s == 1), ${KINDS.humilis.H}, s == 0);
     let amount = select(cover, towers, s == 3);
     if (amount <= 0.001) { continue; }
     let gi = vec2i(floor(q / cell));
     for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
       let id = gi + vec2i(x, y);
-      let r = h2(id, seed + u32(s) * 977u); let r2 = h2(id, seed + u32(s) * 977u + 331u);
-      // Full-cell jitter for the small clouds (any point of the cell), so no lattice shows; the big ones stay nearer
-      // their cell centres to keep their spacing.
-      let c = (vec2f(id) + 0.5 + (r.xy - 0.5) * select(0.6, 0.85, s <= 1)) * cell;
-      let th = thermals(c, seed);
-      let reg = mix(1.0, regional(c, seed), G.b.z);
-      let local = amount * reg;
-      var p = local * (0.15 + 5.0 * th) + 0.004;                                     // humilis: on the thermals
-      if (s == 1) { p = local * (0.1 + 2.2 * th); }                                // mediocris: fewer (r27: a wall), at the strongest
-      if (s == 2) { p = (local - 0.12) * 0.75 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
-      if (s == 3) { p = local * 0.75; }
-      if (r.z >= p) { continue; }
-      // Sizes skewed small within each population (many small, few large: r.w cubed), and the populations kept apart
-      // in size so the sky has a hierarchy, not one scale of cloud (r27).
-      var R = cell * mix(0.26, 0.62, r.w * r.w * r.w) * (0.8 + 0.4 * min(local, 1.0));   // the column; the body is 0.72 of it
-      if (s == 1) { R = cell * mix(0.17, 0.4, r.w * r.w); }
-      // Bigger at a thermal's core, smaller at its fringe.
-      if (s <= 1) { R *= 0.7 + 0.5 * th; }
-      if (s == 2) { R = cell * mix(0.16, 0.3, r.w); }
-      if (s == 3) { R = cell * mix(0.15, 0.3, r.w); }
+      let cd = cand(s, id);
+      var R = cd.z;
+      if (R <= 0.0) { continue; }
+      let c = cd.xy;
+      // No overlaps, so a texel never needs more than the two instances its maps hold (r33's curtains were the third
+      // cloud dropped there): a smaller cloud whose column meets a bigger population's cloud is not placed. The bigger
+      // one's column lies inside its own cell (cand), so only the cell c falls in can hold it.
+      var hit = false;
+      for (var s2 = s + 1; s2 < 4; s2++) {
+        let o = cand(s2, vec2i(floor(c / cellOf(s2))));
+        if (o.z > 0.0 && length(c - o.xy) < R + o.z) { hit = true; }
+      }
+      if (hit) { continue; }
+      let r2 = h2(id, seed + u32(s) * 977u + 331u);
       R = max(floor(R / 8.0), 1.0) * 8.0;             // 8 m steps: R / 8 * 4 + the slot's high bits fits f16's exact integers
       // Vertical development: the specimen's own proportions, stretched by the day's growth, kept inside the shell.
       // (Kept near 1: a modelled cloud stretched or squashed much further draws its lobes as ellipsoids, r20.)

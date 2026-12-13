@@ -10,7 +10,7 @@
 // window.lab = { ready, set(o), frames(n), capture(n) }.
 import { initGPU, shader, FULLSCREEN_VS } from "../gpu.js";
 import { createCloudNoise } from "./noise.js";
-import { createSpecimens, PUFF_WGSL, SPECIMENS, VOX, TILE_X, MAX_SPHERES, D_MIN, D_SPAN, SPEC_DECODE_WGSL } from "./specimen.js";
+import { createSpecimens, PUFF_WGSL, SPECIMENS, VOX, TILE_X, MAX_SPHERES, decodeD, SPEC_DECODE_WGSL } from "./specimen.js";
 
 const Q = new URLSearchParams(globalThis.location?.search ?? ""), num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
 const STAGES = ["Skeleton", "Distance", "Voxels", "Erosion", "Shadows", "Single scattering", "Multiple scattering", "Composite"];
@@ -485,7 +485,7 @@ async function boot() {
     device.queue.submit([e.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
     const d = new Uint8Array(buf.getMappedRange()), out = new Float32Array(VOX * VOX * VOX);
-    for (let i = 0; i < out.length; i++) out[i] = d[Math.floor(i / VOX) * row + (i % VOX) * 4] / 255 * D_SPAN + D_MIN;
+    for (let i = 0; i < out.length; i++) out[i] = decodeD(d[Math.floor(i / VOX) * row + (i % VOX) * 4] / 255);
     buf.unmap(); buf.destroy();
     voxels = out; voxKind = want;
   }

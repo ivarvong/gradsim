@@ -21,11 +21,15 @@ export const VOX = 96;
 /** The atlas tiles slots TILE_X across and stacks rows along z (a 3D texture is at most 2048 deep). */
 export const TILE_X = 4;
 export const ATLAS_FMT = "rgba8unorm";
-/** The stored distance's range (column radii): 8 bits over it is 0.003 radii, a metre or two on any cloud. */
-export const D_MIN = -0.3, D_SPAN = 0.8;
+/** The stored distance (column radii), square-root encoded: v = 0.5 + 0.5 sign(D) sqrt(|D| / range), the range 0.3
+ *  inside and 0.5 outside. Linear 8 bits was 0.003 radii a step, 8 m on a 2.5 km tower against a 4-16 m density ramp:
+ *  bands (r37). Near the surface, where it matters, a step is now ~0.0007 radii (2 m on that tower). */
+export const D_IN = 0.3, D_OUT = 0.5;
+export const decodeD = (v) => { const s = v * 2 - 1; return s > 0 ? s * s * D_OUT : -s * s * D_IN; };
 /** Decode an atlas texel: distance (radii), sky visibility up, down. */
 export const SPEC_DECODE_WGSL = /* wgsl */`
-fn specDecode(v: vec4f) -> vec4f { return vec4f(v.r * ${D_SPAN} + (${D_MIN}), v.g, v.b, v.a); }
+fn specDecode(v: vec4f) -> vec4f { let s = v.r * 2.0 - 1.0; return vec4f(select(-s * s * ${D_IN}, s * s * ${D_OUT}, s > 0.0), v.g, v.b, v.a); }
+fn specEncode(D: f32) -> f32 { return 0.5 + 0.5 * select(-sqrt(min(-D, ${D_IN}) / ${D_IN}), sqrt(min(D, ${D_OUT}) / ${D_OUT}), D > 0.0); }
 /** Atlas coordinates of u (0..1 within one slot, already clamped half a voxel in) in slot. */
 fn specUvw(u: vec3f, slot: f32, slots: f32) -> vec3f {
   let col = slot - ${TILE_X}.0 * floor(slot / ${TILE_X}.0 + 0.001); let row = floor(slot / ${TILE_X}.0 + 0.001);
@@ -211,7 +215,7 @@ fn vis(p: vec3f, sgn: f32) -> f32 {
   let sl = u32(P.x);
   let at = vec3i(vec3u(id.x + (sl % ${TILE_X}u) * ${VOX}u, id.y, id.z + (sl / ${TILE_X}u) * ${VOX}u));
   let D = textureLoad(srcT, vec3i(id), 0).r;
-  textureStore(outT, at, vec4f(clamp((D - (${D_MIN})) / ${D_SPAN}, 0.0, 1.0), vis(p, 1.0), vis(p, -1.0), 1.0));
+  textureStore(outT, at, vec4f(specEncode(D), vis(p, 1.0), vis(p, -1.0), 1.0));
 }`;
 
 export const WGSL = { "bake.compute": BAKE_CS, "vis.compute": VIS_CS };

@@ -241,9 +241,11 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
 
 /** Scene-side lookup of the cloud shadow maps: what lighting.js includes. The host supplies the binding slots.
  *  Each texel is a sun ray named by where it meets sea level: r = optical depth of all cloud along it (capped at 8),
- *  g and b = r times the lowest and highest height (m above sea level) at which that ray is in cloud. A receiver at
- *  height h takes the part of the cloud above it, taken as evenly spread between those heights: an aircraft on top
- *  of a deck is in the sun, one under it is not, one inside is in between. */
+ *  g and b = r times the first and second moments of the height its optical depth sits at (u = (h - base) / span of
+ *  the shell, base and span in on.zw). A receiver at height h takes the part of the cloud above it, the cloud taken
+ *  as evenly spread over mean +- sqrt(3) sd: an aircraft on top of a deck is in the sun, one under it is not, one
+ *  inside is in between. (Moments, not the first and last heights in cloud: those jumped between the map's 128
+ *  sample heights from texel to texel and striped a tower in another's shadow, r38.) */
 export function cloudShadowWGSL({ group = 0, uniform, texture, sampler }) {
   return /* wgsl */`
 struct CloudShadowU { sh: array<vec4f, 2>, sun: vec4f, on: vec4f }
@@ -258,8 +260,10 @@ fn cloudShadowTau(xz: vec2f, h: f32) -> f32 {
   if (ea < 1.0) { v = textureSampleLevel(cloudShadowT, ${sampler}, a, L, 0.0); }
   if (ea > 0.85) { v = mix(v, textureSampleLevel(cloudShadowT, ${sampler}, b, L + 1, 0.0), clamp((ea - 0.85) / 0.15, 0.0, 1.0)); }
   if (v.r < 1e-4) { return 0.0; }
-  let lo = v.g / v.r; let hi = v.b / v.r;
-  return v.r * clamp((hi - h) / max(hi - lo, 30.0), 0.0, 1.0);
+  let m = v.g / v.r; let sd = sqrt(max(v.b / v.r - m * m, 0.0));
+  let w = max(1.732 * sd, 15.0 / CSU.on.w);
+  let u = (h - CSU.on.z) / CSU.on.w;
+  return v.r * clamp((m + w - u) / (2.0 * w), 0.0, 1.0);
 }
 /** Fraction of direct sunlight reaching world xz at height h (m above sea level) through the clouds. */
 fn cloudShadow(xz: vec2f, h: f32) -> f32 { if (CSU.on.x < 0.5) { return 1.0; } return exp(-cloudShadowTau(xz, h)); }
@@ -279,7 +283,7 @@ const SHADOW_FS = DENSITY_WGSL + /* wgsl */`
   // and must neither boil nor dimple what it shades.
   let n = 128;
   let H = h1 - h0;
-  var sum = 0.0; var lo = 0.0; var hi = 0.0; var wsum = 0.0;
+  var sum = 0.0; var m1 = 0.0; var m2 = 0.0;
   for (var s = 0; s < n; s++) {
     let ua = f32(s) / f32(n); let ub = f32(s + 1) / f32(n); let um = 0.5 * (ua + ub);
     let h = h0 + H * um * um;
@@ -287,10 +291,11 @@ const SHADOW_FS = DENSITY_WGSL + /* wgsl */`
     let q = g + slope * h - CU.ext.zw;
     let w = wxAt(q);
     let d = cloudDensity(q, h, w, max(dh / sy, 20.0), false);
-    if (d > 0.0) { if (wsum == 0.0) { lo = h - 0.5 * dh; } hi = h + 0.5 * dh; sum += d * dh / sy; wsum += 1.0; }
+    if (d > 0.0) { let t = d * dh / sy; sum += t; m1 += t * um * um; m2 += t * um * um * um * um; }
   }
   let tau = min(sum * CU.dens.x, 8.0);
-  return vec4f(tau, tau * lo, tau * hi, 1.0);
+  if (sum <= 0.0) { return vec4f(0.0); }
+  return vec4f(tau, tau * m1 / sum, tau * m2 / sum, 1.0);
 }`;
 
 const MARCH_FS = DENSITY_WGSL + cloudShadowWGSL({ uniform: 13, texture: 11, sampler: "linC" }) + /* wgsl */`
@@ -849,7 +854,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
         const snap = ext / SHADOW_N * 4, cx = Math.round(eye[0] / snap) * snap, cz = Math.round(eye[2] / snap) * snap;
         return [cx - ext / 2, cz - ext / 2, 1 / ext, ext];
       });
-      shBack = { rects, sun: [sun[0] / sy, sun[2] / sy, sy], adv: [adv[0], adv[1]] };
+      shBack = { rects, sun: [sun[0] / sy, sun[2] / sy, sy], adv: [adv[0], adv[1]], ext: [hBot, hTop] };
     }
     CUf.set(shBack.rects[0], 40); CUf.set(shBack.rects[1], 44);
     CUf.set([shBack.sun[0], shBack.sun[1], shBack.sun[2], state.cirrusAlt], 48);
@@ -865,7 +870,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   /** The lookup's uniform: the finished maps `m` in the pair of layers `shLayer`, or none yet. */
   function writeShadowU(m) {
     if (m) { CSf.set(m.rects[0], 0); CSf.set(m.rects[1], 4); CSf.set([m.sun[0], m.sun[1], m.sun[2], 0], 8); }
-    CSf.set([m && Qd.on ? 1 : 0, shLayer, 0, 0], 12);
+    CSf.set([m && Qd.on ? 1 : 0, shLayer, m ? m.ext[0] : 0, m ? m.ext[1] - m.ext[0] : 1], 12);
     device.queue.writeBuffer(csBuf, 0, CSf);
   }
   function encodeShadow(enc, prof) {
