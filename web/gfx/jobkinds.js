@@ -9,6 +9,10 @@ export const KINDS = {
   airport: async (args) => (await import("../airport.js")).airportGeometryFrom(args),
   /** The runways' photographed tone into the paint atlas (airport.js `runwayTone`). */
   tone: async (args) => (await import("../airport.js")).runwayToneFrom(args),
+  /** The lidar window's trees and buildings (objectgeom.js `lidarGeometry`). */
+  lidar: async (args) => (await import("../objectgeom.js")).lidarGeometryFrom(args),
+  /** The tile-wide buildings (objectgeom.js `wideBuildingsGeometry`). */
+  buildings: async (args) => (await import("../objectgeom.js")).wideBuildingsGeometryFrom(args),
 };
 
 /** The ArrayBuffers under every typed array in `value` (to move them between threads, not copy them). */

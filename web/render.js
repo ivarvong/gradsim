@@ -6,6 +6,7 @@
 import { createGpuTimer } from "./gfx/gputime.js";
 import { localFrame, gl3 } from "./world.js";
 import { airportGeometry } from "./airport.js";
+import { groundArgs } from "./objectgeom.js";
 import { drawnTile, meshWindow } from "./surroundings.js";
 import { skyLayer } from "./layers/sky.js";
 import { terrainLayer, coverLayer } from "./layers/terrain.js";
@@ -343,7 +344,9 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   let objects = null;
   const clouds_ = cloudLayer(ctx);
   yield "clouds";
-  objects = objectLayer({ ...ground, later: world.later, imageryScale: imagery.scale, imagery: () => imagery });
+  // The objects are parsed and placed in the page's workers, which get the drawn ground as `groundArgs` describes it.
+  objects = objectLayer({ ...ground, later: world.later, imageryScale: imagery.scale, imagery: () => imagery,
+    groundJob: () => (ground.tile.heights || world.tileBytes ? groundArgs(ground.tile, world, anchor, detail) : null) });
   yield "objects";
   // Object shadows (gfx/shadow.js): the objects layer casts; drawn into a depth atlas before the scene.
   const shadows = createShadows(gl);
