@@ -14,6 +14,7 @@ import { CORE_EYE, LAMPS } from "../../../aircraft/c172-geometry.js";
 
 const QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
 const OLD = QS.get("ac") === "old", DETAIL = Number(QS.get("acd") ?? 1), ONLY = QS.get("aconly") ?? null;
+const INTERIOR = QS.get("acint") ?? "full";   // "shell" | "none": the far / phone LODs (build.js)
 const old = OLD ? { data: await import("../data/aircraft.js"), draw: await import("../aircraft.js") } : null;
 
 /** The baked occlusion (bake/ao.mjs), if one is published for this tessellation: { meta, bytes } or null. */
@@ -31,7 +32,7 @@ const ZONES = [[/^(wing|flap|aileron|strut|lens[LR])/, 1], [/^(tail|elevator|rud
 export function buildC172(opts = {}) {
   if (OLD) return old.data.buildC172(opts);
   const t0 = performance.now();
-  const b = build({ detail: opts.detail ?? DETAIL, only: ONLY });
+  const b = build({ detail: opts.detail ?? DETAIL, only: ONLY, interior: opts.interior ?? INTERIOR });
   for (const p of b.parts) p.liveryZone = ZONES.find(([re]) => re.test(p.name))?.[1] ?? 0;
   // The baked occlusion, if it is this geometry's (same parts, same vertex counts: the generators are deterministic).
   let baked = null;
