@@ -1397,7 +1397,10 @@ function capture() {
 // One frame queued at a time. A paused flight draws the frame that shows the pause, then stops, so a screenshot is
 // not waiting on a software renderer that never goes idle. Looking around, or the gyro, keeps the frames coming.
 let frameQueued = false;
-function ensureFrame() {
+function ensureFrame(converge = true) {
+  // ?r=2: the hero renderer's picture converges over frames (temporal AA, auto exposure). A frame asked for while paused
+  // (a new time, view or layer) keeps frames coming until the renderer is settled, for at most 10 s, as a link does.
+  if (converge && renderer?.hero) settleUntil = Math.max(settleUntil, performance.now() + 10000);
   if (frameQueued) return;
   frameQueued = true;
   requestAnimationFrame((t) => { frameQueued = false; frame(t); });
@@ -1459,7 +1462,7 @@ function endFrame(now, t0) {
     countsBefore = c;
   }
   // A flight opened paused from a link keeps drawing until the world it shows has streamed in.
-  if (!paused || gyro.on || head.held || (now < settleUntil && !renderer.settled())) ensureFrame();
+  if (!paused || gyro.on || head.held || (now < settleUntil && !renderer.settled())) ensureFrame(false);
 }
 
 /** Benchmark mode (bench.js): runs every scenario at every tier, then shows the report; Close resumes flying. */
