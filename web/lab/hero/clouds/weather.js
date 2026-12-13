@@ -74,6 +74,17 @@ fn regional(c: vec2f, seed: u32) -> f32 {
   let street = 0.5 + 0.5 * cos(across / 5100.0 * 6.2832);
   return clamp(((r - 0.5) * 4.6 + 1.0) * mix(1.0, 0.35 + 1.3 * street * street, 0.7), 0.0, 2.4);
 }
+/** Thermals: where the small cumulus cluster, 0..1. Updrafts are a cellular field a few km across (Worley), drawn
+ *  out along the wind so they line up into streets, with a mesoscale fbm deciding which of them are active. The
+ *  small populations are placed by thinning a jittered lattice by this field (a Matern-like clustered process),
+ *  so the field has clusters, wide Poisson-ish gaps and rows downwind, not a grid (r28 sideL). */
+fn thermals(c: vec2f, seed: u32) -> f32 {
+  let w = vec2f(dot(c, G.c.xy), dot(c, vec2f(-G.c.y, G.c.x)));          // along, across the wind
+  let t = wor2(w / vec2f(7800.0, 3100.0) + 0.37, seed + 1200u) * 0.65 + wor2(w / vec2f(3600.0, 1700.0) + 5.1, seed + 1210u) * 0.35;
+  let act = fbm2(c / 6500.0 + 2.9, seed + 1220u);
+  return sat((t - 0.36) * 2.4) * smoothstep(0.3, 0.6, act);
+}
+fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
 struct Scan { fld: vec4f, a: vec4f, b: vec4f }
 /** One cloud as the instance maps hold it: offset of its centre from the texel's (m), column radius (m, 0: none),
  *  and slot * 256 + rotation (sixteenths of a turn) * 16 + vertical scale index (scale = 0.55 + 0.05 * index). */
@@ -96,11 +107,14 @@ fn scan(q: vec2f) -> Scan {
     for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
       let id = gi + vec2i(x, y);
       let r = h2(id, seed + u32(s) * 977u); let r2 = h2(id, seed + u32(s) * 977u + 331u);
-      let c = (vec2f(id) + 0.5 + (r.xy - 0.5) * 0.6) * cell;
+      // Full-cell jitter for the small clouds (any point of the cell), so no lattice shows; the big ones stay nearer
+      // their cell centres to keep their spacing.
+      let c = (vec2f(id) + 0.5 + (r.xy - 0.5) * select(0.6, 0.98, s <= 1)) * cell;
+      let th = thermals(c, seed);
       let reg = mix(1.0, regional(c, seed), G.b.z);
       let local = amount * reg;
-      var p = local * 1.5 + 0.01;                                                   // humilis
-      if (s == 1) { p = local * 0.6; }                                              // mediocris: fewer (r27: a wall)
+      var p = local * (0.15 + 5.0 * th) + 0.004;                                     // humilis: on the thermals
+      if (s == 1) { p = local * (0.1 + 2.2 * th); }                                // mediocris: fewer (r27: a wall), at the strongest
       if (s == 2) { p = (local - 0.12) * 0.75 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
       if (s == 3) { p = local * 0.75; }
       if (r.z >= p) { continue; }
@@ -108,6 +122,8 @@ fn scan(q: vec2f) -> Scan {
       // in size so the sky has a hierarchy, not one scale of cloud (r27).
       var R = cell * mix(0.26, 0.62, r.w * r.w * r.w) * (0.8 + 0.4 * min(local, 1.0));   // the column; the body is 0.72 of it
       if (s == 1) { R = cell * mix(0.17, 0.4, r.w * r.w); }
+      // Bigger at a thermal's core, smaller at its fringe.
+      if (s <= 1) { R *= 0.7 + 0.5 * th; }
       if (s == 2) { R = cell * mix(0.16, 0.3, r.w); }
       if (s == 3) { R = cell * mix(0.15, 0.3, r.w); }
       R = floor(R / 4.0) * 4.0;
