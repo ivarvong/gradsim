@@ -104,7 +104,7 @@ export function lights() {
   // Both are hooded: a cone each (render.js reads beamDeg; without one a lamp is omnidirectional, which lit the
   // headliner and the doorposts as brightly as the faces at night, r03..r07).
   return {
-    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, -0.5, -0.866]), candela: 0.008, beamDeg: 110 })),
+    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, -0.5, -0.866]), candela: 0.003, beamDeg: 80 })),
     // The 172P's flood: "a single red flood light is mounted on the forward edge of the overhead console" (172P POH,
     // 30 May 1980, sec. 7 Lighting Systems, p. 7-28). Aimed at the panel's middle; 1.7 cd puts the same 3 lux on the
     // faces from 0.75 m as LAMPS.floodCd did from the glareshield's lip (0.12 cd at 0.2 m). (r15: the four glareshield

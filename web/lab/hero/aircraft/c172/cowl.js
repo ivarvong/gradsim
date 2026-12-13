@@ -19,14 +19,15 @@ export function cowl(model, ctx) {
     const lamp = COWL.lamps.find((l) => Math.abs(near(l) - l.r) < 0.004);
     if (lamp) {
       // A lamp: the lip, the reflector's bowl behind it, the lens a little inside the lip.
-      fus.rim(loop, [[0, 0], [0.0018, -0.0006], [0.0034, -0.0030], [0.0036, -0.010]], { mat: M("fibreglass") });
-      const o = [loop.pts.reduce((a, q) => a + q.p[0], 0) / loop.pts.length, lamp.c[1], lamp.c[0]], R = lamp.r - 0.0036;
+      // r20: lenses sunk 8 mm behind a rolled lip read as a pair of eyes; the cover sits nearly flush, in a thin bezel.
+      fus.rim(loop, [[0, 0], [0.0010, -0.0004], [0.0018, -0.0016], [0.0020, -0.004]], { mat: M("fibreglass") });
+      const o = [loop.pts.reduce((a, q) => a + q.p[0], 0) / loop.pts.length, lamp.c[1], lamp.c[0]], R = lamp.r - 0.0020;
       const bowl = Array.from({ length: 13 }, (_, k) => { const r = 0.010 + (R - 0.010) * Math.sqrt(k / 12); return [r, -0.052 + 0.042 * (r * r) / (R * R)]; });
       fus.lathe(bowl, { origin: o, axis: [1, 0, 0], segs: 40, flip: true, mat: M("reflector") });
       fus.lathe([[0.0001, -0.052], [0.010, -0.052]], { origin: o, axis: [1, 0, 0], segs: 16, flip: true, mat: M("reflector") });
       fus.ellipsoid([o[0] - 0.036, o[1], o[2]], [0.010, 0.006, 0.006], { mat: M("lampBulb"), segs: 12 });
       // The lens: a shallow dome, both faces (seen from in front only, but the back face keeps it closed for a path tracer).
-      const dome = Array.from({ length: 7 }, (_, k) => { const r = R * k / 6; return [Math.max(r, 1e-4), -0.008 + 0.004 * (1 - (r * r) / (R * R))]; });
+      const dome = Array.from({ length: 7 }, (_, k) => { const r = R * k / 6; return [Math.max(r, 1e-4), -0.0025 + 0.0035 * (1 - (r * r) / (R * R))]; });
       lens.lathe(dome, { origin: o, axis: [1, 0, 0], segs: 40, flip: true, mat: M("lens") });
       continue;
     }
