@@ -80,6 +80,7 @@ import { createPathTracer, treesAsModuleTrace } from "./pt.js";
 import { createSkyVis } from "./skyvis.js";
 import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
+import { incidentExposure } from "./camera.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
 import { createScenery } from "./scenery.js";
 import { createAircraft, buildC172, loadC172Ao } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
@@ -329,6 +330,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ?sv=0: no large-scale sky visibility or bounce (skyvis.js), for A/B against the reference.
   const SKYVIS_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("sv") : null) !== "0";
   const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
+  // ?cs=0: no screen-space contact shadows (lighting.js contactShadow).
+  const CONTACT = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("cs") : null) !== "0";
   const SH_CACHE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shcache") : null) !== "0";
   const EARTH_R = 6371000;
   const cached = [null, null, null, null];
@@ -427,9 +430,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     });
     if (fs) {
       const am = aircraftLayerMatrix(fs, cam.eye, sun);
-      SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") ? 0 : 1, 0], 96);
+      SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") ? 0 : 1, CONTACT ? 1 : 0], 96);
       const sf = new Float32Array(FU); sf.set(am, 0); device.queue.writeBuffer(shadowFrames[AC_FRAME], 0, sf);
-    } else SU.set([AC_R, 1, 0, 0], 96);
+    } else SU.set([AC_R, 1, 0, CONTACT ? 1 : 0], 96);
     SU.set(terrain.farMap, 88); SU.set([SHADOW, 1, 0, !SKYVIS_ON || !skyVis.done() ? 0 : SKYVIS_BOUNCE ? 2 : 1], 92);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
     clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY });
@@ -526,6 +529,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
     let target = exposureFor(scene, S.ev, N);
+    // Incident-light metering (camera.js incidentExposure, ISO 2720 C = 250): keyed to the illuminance at the camera,
+    // the reflected target above only corrects it (+-1 EV at most), so bright cumulus stays white. ?meter=hist: reflected only.
+    if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev, N);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
     if (snapExposure) { instant = true; snapExposure = false; }
     S.exposure = instant ? target : post.adapt ? post.adapt(S.exposure, target) : S.exposure * (target / S.exposure) ** 0.25;   // camera.js adapt: light and dark rates differ
