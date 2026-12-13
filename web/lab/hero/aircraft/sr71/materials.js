@@ -2,23 +2,24 @@
 // the hero renderer can draw this table unchanged; the lab shades the SR-71-specific finishes (the iron-ball paint's
 // panel-to-panel variation, the corrugated wing skin, heat tint on the ejectors) in sr71/lab-entry.js by material name.
 //
-// The paint [SRC: Merlin & Moes / NASA TP-2000-209023 via research notes in lines.js SOURCES]: a high-emissivity black
-// over the titanium skin (its job is to radiate heat at Mach 3; it carries ferrite, "iron ball", in its radar-absorbing
-// areas: the chines' and the wing edges' wedges). It is not a gloss: a satin black, a little warm in grazing light,
-// panels from different batches and touch-ups a shade apart. Values [E] from public-domain NASA photographs
-// (Dryden EC94-42883-*, EC97-44165-*: the airframe in sun on the ramp): albedo 0.028-0.036, a broad satin lobe.
+// The paint: "high-emissivity black paint for improved heat radiation", fleet-wide from late 1963 [SRC: Merlin p. 16].
+// (Its popular name "iron ball", for ferrite in the radar-absorbing areas, is not in the public-domain sources found;
+// the material keeps the name only as a label.) Not a gloss: a satin black, a little warm in grazing light, panels a
+// shade apart; the radar-absorbing saw-tooth edge panels [SRC: Merlin p. 16, 19] flatter and browner. Values [E] from
+// public-domain NASA Dryden photographs of NASA 844 and 61-7967 on the ramp in sun: albedo 0.028-0.036, a broad lobe.
 export const MATERIALS = [
   // The airframe's black: the default for every skin. `kind: "paint"` so the hero renderer lays its markings on it.
   { name: "ironBall", baseColor: [0.030, 0.029, 0.031], metallic: 0, roughness: 0.48, coat: 0.18, kind: "paint", grain: "orangepeel" },
-  // The radar-absorbing wedges along the chines and the wing's leading edges (a plastic honeycomb under the paint;
-  // flatter, a touch browner) [E, photographs: the chine edges read as a separate, duller band].
+  // The radar-absorbing edge panels (saw-tooth plastic panels on the leading and trailing edges, chines, spike cone
+  // and rudders [SRC: Merlin p. 16, 19]): flatter, a touch browner [E: PHOTO, the chine edges read as a duller band].
   { name: "ramEdge", baseColor: [0.026, 0.024, 0.024], metallic: 0, roughness: 0.62, coat: 0.05, kind: "paint", grain: "orangepeel" },
   // Corrugated wing skin: the same paint; the lab lays the corrugations' normals on it by name.
   { name: "ironBallCorr", baseColor: [0.030, 0.029, 0.031], metallic: 0, roughness: 0.48, coat: 0.18, kind: "paint", grain: "orangepeel" },
-  // Bare titanium (B-120VCA, Ti-13V-11Cr-3Al) where it is not painted: the inside of the inlet lip, the spike's
-  // bleed band, the ejector's outer ring. Grey, a little warm, brushed [E].
+  // Bare titanium (B-120VCA, about 13 V / 11 Cr / 3 Al [SRC: Merlin p. 16-17]) where it is not painted: inside the
+  // inlet's lip. Grey, a little warm, brushed [E].
   { name: "titanium", baseColor: [0.54, 0.50, 0.46], metallic: 1, roughness: 0.36, coat: 0, kind: "metal", grain: "brushed" },
-  // The ejectors and the afterburner nozzle: metal that has been at red heat. Straw, bronze, blue bands, sooted [E].
+  // The ejectors (flaps with Hastelloy-X inner faces [SRC: Merlin p. 20]) and the afterburner nozzle: metal that has
+  // been at red heat. Straw, bronze, blue bands, sooted [E: PHOTO].
   { name: "ejector", baseColor: [0.36, 0.30, 0.26], metallic: 1, roughness: 0.52, coat: 0, kind: "metal", grain: "heat" },
   { name: "nozzle", baseColor: [0.20, 0.17, 0.15], metallic: 1, roughness: 0.6, coat: 0, kind: "metal", grain: "heat" },
   { name: "soot", baseColor: [0.012, 0.011, 0.011], metallic: 0, roughness: 0.9, coat: 0, kind: "plain" },

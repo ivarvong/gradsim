@@ -157,10 +157,15 @@ const canF = [1, 2].map((j) => spline1(CANOPY.map((r) => S(r[0])), CANOPY.map((r
 const canCache = new Map();
 export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; if (canCache.size > 4096) canCache.clear(); const v = canopyAt0(s); canCache.set(s, v); return v; };
 const canopyAt0 = (s) => (s < S(CANOPY[0][0]) || s > S(CANOPY[CANOPY.length - 1][0]) ? { cw: 0, ch: 0 } : { cw: canF[0](s), ch: canF[1](s) });
-/** The glazed openings (F.S. ranges) and the canopies' hinges [SRC: Merlin p. 9: aft-hinged; E: PHOTO for stations]. */
+/** The cockpits [SRC: Merlin p. 9, 18: a V windscreen, aft-hinged clamshell canopies for the pilot and the RSO; E: PHOTO
+ *  for every station and size]. The windscreen is two flat panes either side of a centre post: the canopy's hump is
+ *  cut down to the plane h = h0 + rise (s - s0) - fall |z| above the body's centre there. Openings are given in plan,
+ *  (s, |z|) on the upper skin. */
 export const COCKPITS = {
-  pilot: { windscreen: [288, 312], canopy: [314, 364], hingeFS: 366 },
-  rso: { canopy: [394, 450], hingeFS: 452 },
+  vee: { s0: S(286), s1: S(314), rise: 0.60, fall: 0.40, h0: 0.47 },
+  windscreen: [[S(289.5), 0.030], [S(312.0), 0.030], [S(312.0), 0.300], [S(291.5), 0.135]],
+  pilot: { canopy: { s0: S(314.5), s1: S(366), half: 0.405 }, window: { s0: S(318.5), s1: S(361), z0: 0.115, z1: 0.385, r: 0.05 } },
+  rso: { canopy: { s0: S(393), s1: S(452), half: 0.415 }, window: { s0: S(404), s1: S(431), z0: 0.235, z1: 0.392, r: 0.04 } },
 };
 
 // ---- Nacelles -------------------------------------------------------------------------------------------------------

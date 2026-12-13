@@ -5,6 +5,7 @@
 import { linspace, cosspace, merge, unit, sub } from "../geom/kernel.js";
 import { B, S, LENGTH, HALF_SPAN, NAC, TIP, ELEVONS, bodyAt, edgeZ, hingeS, teS, leS } from "./lines.js";
 import { skinAt, nacDist } from "./shape.js";
+import { skinClip, sdWindscreen, FINE } from "./canopy.js";
 
 const GAP = 0.010;   // the elevons' gaps (m) [E]
 /** Half-breadth of grid line v (-1..1) at station s: half the lines on the body (where the cross-section turns), half
@@ -36,16 +37,24 @@ export function generate(model) {
   const ch = model.chart("skin", { kind: "sr71skin" });
   const ds = 0.05 / D;
   const feats = [NAC.lip, TIP.le, TIP.te, LENGTH, ...ELEVONS.flatMap((e) => [hingeS(e, e.z0), hingeS(e, e.z1), teS(e.z0), teS(e.z1)])];
-  const us = merge([cosspace(0, 1.0, Math.round(24 * D)), linspace(1.0, LENGTH, Math.round((LENGTH - 1.0) / ds)), feats], 2e-3);
+  const us = merge([cosspace(0, 1.0, Math.round(24 * D)), linspace(1.0, LENGTH, Math.round((LENGTH - 1.0) / ds)), linspace(FINE[0], FINE[1], Math.round((FINE[1] - FINE[0]) / (0.02 / D))), feats], 2e-3);
   const vs = linspace(-1, 1, 2 * Math.round(150 * D));
   const surfAt = (upper) => (s, v) => { const z = zOf(s, v), k = skinAt(s, z); return B(s, upper ? k.top : k.bot, z); };
   const top = surfAt(true), bot = surfAt(false);
   const elevonCut = (s, az) => { let m = 1; for (const e of ELEVONS) m = Math.min(m, -elevonSd(e, s, az, -GAP / 2)); return m; };
-  const clipOf = (fn) => (s, v) => { const z = zOf(s, v), p = fn(s, v); return Math.min(skinAt(s, z).d, nacDist(s, p[1], z), elevonCut(s, Math.abs(z))); };
+  const clipOf = (fn, upper) => (s, v) => { const z = zOf(s, v), p = fn(s, v); return Math.min(skinAt(s, z).d, nacDist(s, p[1], z), elevonCut(s, Math.abs(z)), upper && s > FINE[0] && s < FINE[1] ? skinClip(s, Math.abs(z)) : 1); };
   const matOf = (s, v) => M(isCorrugated(s, Math.abs(zOf(s, v))) ? "ironBallCorr" : "ironBall");
   const uv = (s, v) => [s, v];
-  skin.surface(top, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(top) });
-  skin.surface(bot, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(bot), flip: true });
+  const rTop = skin.surface(top, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(top, true) });
+  skin.surface(bot, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(bot, false), flip: true });
+  // The cockpits' openings: the windscreen's frame gets a seal at each pane, the canopies' gaps the skin's edge turned
+  // down and a dark floor.
+  for (const lp of rTop.loops) {
+    const q = lp.pts[Math.floor(lp.pts.length / 2)], s = B(0, 0, 0)[0] - q.p[0];
+    if (s < FINE[0] || s > FINE[1]) continue;
+    if (Math.abs(sdWindscreen(s, Math.abs(q.p[2]))) < 0.004) skin.rim(lp, [[-0.004, 0.0003], [-0.002, 0.0012], [0.002, 0.0012], [0.006, -0.002], [0.007, -0.006]], { mat: M("seal") });
+    else { skin.rim(lp, [[0, 0], [0.0005, -0.0008], [0.0008, -0.03]], { mat: M("ironBall") }); skin.rim(lp, [[0.0008, -0.03], [0.006, -0.03]], { mat: M("cavity") }); }
+  }
 
   // ---- The elevons: the loft inside their outlines, each hinged on its leading edge's line at mid-thickness.
   for (const e of ELEVONS) for (const side of [-1, 1]) {

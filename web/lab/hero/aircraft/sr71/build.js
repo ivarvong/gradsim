@@ -12,6 +12,7 @@ import * as nacelle from "./nacelle.js";
 import * as tail from "./tail.js";
 import * as gear from "./gear.js";
 import * as canopy from "./canopy.js";
+import { drawMarkings } from "./livery.js";
 
 export const MODULES = { body, nacelle, tail, gear, canopy };
 export const ZONE = { body: 0, wing: 1, nacelle: 2, fin: 3, gear: 4, canopy: 5, spike: 6 };
@@ -31,6 +32,10 @@ export function build(o = {}) {
     if (m.lights) Object.assign(lights, m.lights(model));
     timing[name] = Date.now() - t0;
   }
+  // The markings' atlas (livery.js), drawn on first use: the lab binds it as its art texture, the hero renderer's
+  // index.js hands meta.art() to setArt().
+  let atlas = null;
+  model.meta.art = () => ({ canvas: atlas ??= drawMarkings() });
   const parts = finish(model);
   for (const p of parts) { const z = zoneOf(p.name); p.liveryZone = z; for (let k = 3; k < p.ids.length; k += 4) p.ids[k] = z; }
   return { parts, materials, charts: model.charts, lights, meta: model.meta, pose: (state) => poseMatrices(parts, state), stats: { ...model.stats(), parts: parts.length, triangles: parts.reduce((n, p) => n + p.indices.length / 3, 0), timing } };

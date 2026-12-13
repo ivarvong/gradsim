@@ -15,7 +15,7 @@
 //     round body runs out into the flat chine are the blend's, not separate surfaces.
 //   - The canopies' hump rides on the body the same way, with a tighter blend.
 import { clamp, smooth } from "../geom/kernel.js";
-import { LENGTH, HALF_SPAN, DELTA, leS, teS, bodyAt, canopyAt, hRef, planformOutline, nacCentre, nacR, S } from "./lines.js";
+import { LENGTH, HALF_SPAN, DELTA, leS, teS, bodyAt, canopyAt, hRef, planformOutline, nacCentre, nacR, S, COCKPITS } from "./lines.js";
 
 const H = 0.04;                                   // the table's cell (m)
 const S0 = -0.12, S1 = LENGTH + 0.12, Z1 = HALF_SPAN + 0.16;
@@ -108,7 +108,14 @@ export function skinAt(s, z) {
   const bTop = cy + (ry * e - fl) * close + (1 - close) * (yc - cy), bBot = cy - (ry * e - fl) * close - (1 - close) * (cy - yc);
   let top = smax(yc + hw, bTop, 0.06 + 0.30 * r);
   const cn = canopyAt(s);
-  if (cn.cw > 0) { const qc = Math.min(1, az / cn.cw), hcn = cy + cn.ch * Math.pow(Math.max(0, 1 - Math.pow(qc, 2.6)), 0.5) - (az > cn.cw ? (az - cn.cw) * 3 : 0); top = smax(top, hcn, 0.08); }
+  if (cn.cw > 0) {
+    const qc = Math.min(1, az / cn.cw);
+    let hcn = cy + cn.ch * Math.pow(Math.max(0, 1 - Math.pow(qc, 2.6)), 0.5) - (az > cn.cw ? (az - cn.cw) * 3 : 0);
+    // The V windscreen's flat panes (lines.js COCKPITS.vee).
+    const V = COCKPITS.vee;
+    if (s < V.s1 + 0.3) hcn = Math.min(hcn, cy + V.h0 + V.rise * (s - V.s0) - V.fall * az);
+    top = smax(top, hcn, 0.08);
+  }
   const bot = smin(yc - hw, bBot, 0.05 + 0.25 * r);
   return { d, top, bot };
 }
