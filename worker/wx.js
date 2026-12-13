@@ -1,4 +1,5 @@
-// GET /wx?station=KHPN[&time=<ISO 8601 UTC>|live]: the weather at a station and hour, reduced to the `wxs` record
+// GET /wx?station=KHPN[&time=<ISO 8601 UTC>|live], or /wx?lat=<deg>&lon=<deg>[&time=...] for the nearest station that
+// reports (worker/stations.js, NOAA AWC's list; the next nearest, up to three, when one has no report): the weather at a station and hour, reduced to the `wxs` record
 // (web/wx/blob.js) and everything the page makes of it (web/wx/map.js), with the raw reports and where each came from.
 //
 // Sources (all public domain; no key; User-Agent "wx-client/1.0", nothing that names this site or its users):
@@ -19,12 +20,17 @@
 //   an hour less than 3 h ago  s-maxage 600 (later reports and the TAF may still arrive)
 //   an hour 3 h or more ago    s-maxage and max-age 30 days, immutable
 // Errors are JSON { error, message } with a 4xx or 5xx status, never cached.
+//
+// Land cover (`wx land`, the sun's heating) at the station from NLCD (web/wx/land.js, 0.1 deg majority class); grass
+// outside the conterminous US. A lat/lon request resolves to a station first, so it shares that station's cache entry.
 
 import { decodeMetar, decodeTaf } from "../web/wx/metar.js";
 import { encodeWx, completeWx, quantiseWx } from "../web/wx/blob.js";
 import { mapWeather, dewPoint } from "../web/wx/map.js";
 import { surfaceFromMetar, levelsFrom, windFromUV, seedFor, hourIso } from "../web/wx/reduce.js";
 import { decodeGrib2, sampleField } from "./grib2.js";
+import { nearestStation } from "./stations.js";
+import { landAt } from "../web/wx/land.js";
 
 const UA = "wx-client/1.0";
 const AWC = "https://aviationweather.gov/api/data";
@@ -272,10 +278,25 @@ async function fetchProfile(ctx, lat, lon, T) {
 }
 
 function canonical(url, now) {
-  const allowed = new Set(["station", "time"]);
-  for (const k of url.searchParams.keys()) if (!allowed.has(k)) throw new WxError(400, "unknown-parameter", `Unknown parameter “${k}”. /wx takes station and time.`);
-  const station = (url.searchParams.get("station") ?? "").toUpperCase();
+  const allowed = new Set(["station", "time", "lat", "lon"]);
+  for (const k of url.searchParams.keys()) if (!allowed.has(k)) throw new WxError(400, "unknown-parameter", `Unknown parameter “${k}”. /wx takes station or lat and lon, and time.`);
+  const q = url.searchParams;
+  if (q.has("lat") || q.has("lon")) {
+    if (q.has("station")) throw new WxError(400, "bad-station", "Give station, or lat and lon: not both.");
+    const lat = Number(q.get("lat")), lon = Number(q.get("lon"));
+    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) || !q.has("lat") || !q.has("lon")) throw new WxError(400, "bad-position", "lat and lon are degrees, -90..90 and -180..180.");
+    const near = [];
+    const skip = new Set();
+    for (let i = 0; i < 3; i++) { const s = nearestStation(lat, lon, skip); if (!s) break; near.push(s); skip.add(s.icao); }
+    if (!near.length || near[0].km > 300) throw new WxError(404, "no-station", `No station that reports within 300 km of ${lat}, ${lon}.`);
+    return { ...canonicalAt(near[0].icao, q, now), near: near.filter((s) => s.km <= 300).map((s) => ({ icao: s.icao, km: Math.round(s.km * 10) / 10 })), at: { lat, lon } };
+  }
+  return canonicalAt((q.get("station") ?? "").toUpperCase(), q, now);
+}
+
+function canonicalAt(station, q, now) {
   if (!/^[A-Z][A-Z0-9]{3}$/.test(station)) throw new WxError(400, "bad-station", "station is a four-character ICAO identifier, such as KHPN.");
+  const url = { searchParams: q };
   const raw = url.searchParams.get("time") ?? "live";
   if (raw === "live") return { station, live: true, T: Math.floor(now / HOUR) * HOUR, key: `${station}/live/${hourIso(now)}` };
   const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?Z$/.exec(raw);
@@ -304,8 +325,18 @@ export async function handleWx(request, opts = {}) {
     const hit = await cache.match(cacheKey);
     if (hit) { const h = new Headers(hit.headers); h.set("x-wx-cache", "hit"); return new Response(hit.body, { status: hit.status, headers: h }); }
   }
-  let body;
-  try { body = await build(ctx, req); } catch (e) {
+  let body, fellBack = false;
+  try {
+    // A position's nearest station may have no report for the hour: the next nearest, up to three.
+    for (let i = 0; ; i++) {
+      try { body = await build(ctx, req); break; } catch (e) {
+        if (!(e instanceof WxError && e.code === "no-report" && req.near?.[i + 1])) throw e;
+        const next = canonicalAt(req.near[i + 1].icao, url.searchParams, ctx.now);
+        req = { ...next, near: req.near, at: req.at };
+        fellBack = true;
+      }
+    }
+  } catch (e) {
     if (e instanceof WxError) return errorResponse(e);
     return errorResponse(new WxError(500, "internal", String(e?.message ?? e)));
   }
@@ -314,7 +345,8 @@ export async function handleWx(request, opts = {}) {
   body.cache = { key: req.key, cacheControl: cc };
   const res = json(body, 200, cc);
   res.headers.set("x-wx-cache", "miss");
-  if (cache) {
+  // A fallback's answer is another station's: not stored under the nearest one's key (that station had no report).
+  if (cache && !fellBack) {
     const put = cache.put(cacheKey, res.clone());
     if (opts.waitUntil) opts.waitUntil(put); else await put;
   }
@@ -336,7 +368,7 @@ async function build(ctx, req) {
   const { levels, error } = levelsFrom(profile.points, elevation);
   const record = quantiseWx(completeWx({
     ...surface, station, time, lat, lon, elevation, levels,
-    land: "grass", turbulence: "auto", seed: seedFor(station, hourIso(T)),
+    land: landAt(lat, lon) ?? "grass", turbulence: "auto", seed: seedFor(station, hourIso(T)),
     sources: { obs: metar.source, profile: profile.source },
   }));
   const blob = encodeWx(record);

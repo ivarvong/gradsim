@@ -201,3 +201,24 @@ test("the Worker routes /wx", async () => {
     assert.equal((await res.json()).error, "bad-station");
   } finally { globalThis.fetch = realFetch; }
 });
+
+test("a position finds the nearest station that reports; land cover from NLCD; bad positions are refused", async () => {
+  const s = stub(), cache = memoryCache();
+  // HPN's runway 16 threshold is about 1.6 km from KHPN's reference point: the nearest station.
+  const res = await handleWx(get("lat=41.0613&lon=-73.7027"), { fetch: s.fetch, cache, now: NOW_LIVE });
+  assert.equal(res.status, 200);
+  const b = await res.json();
+  assert.equal(b.station, "KHPN");
+  assert.match(s.calls[0], /ids=KHPN/);
+  // White Plains' 0.1 degree cell is mostly developed (NLCD 22-24): urban.
+  assert.equal(decodeWx(b.blob).state.land, "urban");
+  assert.ok(b.scenario.includes("wx land urban"));
+  // The station's own request is now a hit: a position shares its station's entry.
+  const again = await handleWx(get("station=KHPN"), { fetch: s.fetch, cache, now: NOW_LIVE });
+  assert.equal(again.headers.get("x-wx-cache"), "hit");
+  for (const q of ["lat=41&lon=-500", "lat=41", "lat=41&lon=-73&station=KHPN", "lat=0&lon=-150"]) {
+    const r = await handleWx(get(q), { fetch: s.fetch, cache, now: NOW_LIVE });
+    assert.ok(r.status === 400 || r.status === 404, `${q}: ${r.status}`);
+    assert.ok((await r.json()).error);
+  }
+});
