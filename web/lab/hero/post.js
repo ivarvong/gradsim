@@ -743,11 +743,25 @@ export async function createPost(gpu, frameBuffer, sizes) {
   function writeCamera() {
     const S = state(), cam = camera();
     // The lens in photo mode carries its own f-number; otherwise the camera's.
-    const N = lens?.N ?? cam.N;
+    let N = lens?.N ?? cam.N, t = cam.t;
+    // Program line (auto exposure only, no lens set): when the ISO this exposure needs at the camera's N and t passes
+    // isoAuto (6400), the camera first opens the aperture to Nmin (2) and then slows the shutter to tMax (1/30 s), the
+    // order of a camera's program mode in low light; the ISO is what is left. Night frames therefore get a wider
+    // aperture (more diffraction-free, fewer spikes), a longer shutter (more motion blur) and less grain than a fixed
+    // f/5.6 1/120 would. CHOSEN limits.
+    if (S && cam.iso == null && !lens) {
+      const need = isoFor(S.exposure, N, t), isoAuto = cam.isoAuto ?? 6400;
+      if (need > isoAuto) {
+        const Nmin = Math.min(N, cam.Nmin ?? 2), stopsN = 2 * Math.log2(N / Nmin), stopsHave = Math.log2(need / isoAuto);
+        N = N / 2 ** (Math.min(stopsN, stopsHave) / 2);
+        const left = stopsHave - Math.min(stopsN, stopsHave), tMax = Math.max(t, cam.tMax ?? 1 / 30);
+        t = Math.min(tMax, t * 2 ** left);
+      }
+    }
     const aspect = ow / oh, sensorH = aspect >= 1.5 ? 36 / aspect : 24, sensorW = sensorH * aspect;
     // Manual exposure: ISO, aperture and shutter set it (the meter is not used).
     if (S && cam.iso != null) { S.autoExposure = false; S.exposure = exposureOf(N, cam.t, cam.iso) * 2 ** (S.ev ?? 0); }
-    readout = cameraReadout({ ...cam, N }, S?.exposure ?? 1e-4);
+    readout = cameraReadout({ ...cam, N, t }, S?.exposure ?? 1e-4);
     // Frame interval: from the page's clock when it runs (stepCapture advances S.time), else the camera's frame rate.
     if (S) { if (lastTime !== null && S.time > lastTime) frameDt = Math.min(0.25, S.time - lastTime); lastTime = S.time; }
     const key = `${N}|${ow}|${sensorW.toFixed(3)}|${cam.veil}|${levels}`;
@@ -760,7 +774,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
     // well at base ISO, typical of the class; read noise 3 e- per photosite), binned to the output width. CHOSEN class.
     const bin = (6000 / ow) ** 2, fw = 50000 * bin, rn = 3 * Math.sqrt(bin);
     const blades = lens?.blades ?? cam.blades;
-    CU.set([N, cam.t, iso, cam.motionBlur ? cam.t / frameDt : 0,
+    CU.set([N, t, iso, cam.motionBlur ? t / frameDt : 0,
       cam.grain ? 1 : 0, cam.ca, cam.anamorphic, cam.huePreserve,
       lutName !== "neutral" ? 1 : 0, cam.flare ? 1 : 0, cam.sunPsf ? 1 : 0, cam.psf ? 1 : 0,
       sensorH, psf.total, psf.flat, blades,
