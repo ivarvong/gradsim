@@ -24,7 +24,11 @@
  *   (0 held out flat/up, 1 hanging), leaf = the atlas painter's description (atlas.js), tuft: cross-cards (needles).
  * Pigments (leaf optics, WGSL below): chl, car = summer chlorophyll and carotenoid loads; anth = autumn anthocyanin
  *   (0 none: yellows only; 1 scarlet), brown = how brown the dead leaf is (tannins: oak, beech), wax = cuticle gloss.
- * Phenology at the reference: out = [bud burst, full leaf], fall = [onset of colour, peak, last leaf down],
+ * Phenology at the reference: out = [bud burst, full leaf], fall = [onset of colour, peak, last leaf down]. Autumn
+ *   dates are for the lower Hudson valley (Westchester, 41 N, ~100 m): colour peaks in the last week of October
+ *   (maples, birch, tulip tree about Oct 24-27, oaks and beech in the first half of November) and the maples are bare
+ *   by mid-November (CHOSEN to agree with the usual timing in New York State's weekly foliage reports and USA-NPN
+ *   leaf-colour observations, not fitted to them; real years vary by +-10 days),
  *   marc = marcescence (share of dead leaves held through winter: beech, young oak), evergreen.
  */
 export const SPECIES = [
@@ -36,19 +40,19 @@ export const SPECIES = [
     pig: { chl: 0.95, car: 0.8, anth: 0.55, brown: 1.0, wax: 0.4 }, out: [126, 150], fall: [298, 315, 337], marc: 0.2, evergreen: 0 },
   { id: "red-maple", name: "Red maple (Acer rubrum)", H: 20, crown: [0.42, 0.27, "oval"], excurrent: 0, fork: 0.55, n1: 10, n2: 7, n3: 2.6, angle: [52, 30], up: 0.16, opposite: 1, planar: 0.25, wobble: 0.10, trunk: 0.014,
     spray: [0.95, 0.95], density: 1.7, hang: 0.3, leaf: { kind: "maple", len: 0.10, lobes: 3, serrate: 1 }, bark: { kind: "plate", albedo: [0.085, 0.080, 0.075], scale: 0.04 },
-    pig: { chl: 1.0, car: 0.9, anth: 1.0, brown: 0.5, wax: 0.35 }, out: [112, 134], fall: [277, 295, 311], marc: 0, evergreen: 0 },
+    pig: { chl: 1.0, car: 0.9, anth: 1.0, brown: 0.5, wax: 0.35 }, out: [112, 134], fall: [280, 297, 318], marc: 0, evergreen: 0 },
   { id: "sugar-maple", name: "Sugar maple (Acer saccharum)", H: 23, crown: [0.40, 0.29, "oval"], excurrent: 0, fork: 0.5, n1: 10, n2: 8, n3: 2.6, angle: [48, 28], up: 0.18, opposite: 1, planar: 0.3, wobble: 0.09, trunk: 0.015,
     spray: [1.0, 1.0], density: 1.8, hang: 0.3, leaf: { kind: "maple", len: 0.13, lobes: 5, serrate: 0 }, bark: { kind: "furrow", albedo: [0.080, 0.074, 0.066], scale: 0.045 },
-    pig: { chl: 1.1, car: 1.0, anth: 0.6, brown: 0.5, wax: 0.3 }, out: [118, 138], fall: [282, 300, 315], marc: 0, evergreen: 0 },
+    pig: { chl: 1.1, car: 1.0, anth: 0.6, brown: 0.5, wax: 0.3 }, out: [118, 138], fall: [283, 300, 318], marc: 0, evergreen: 0 },
   { id: "beech", name: "American beech (Fagus grandifolia)", H: 22, crown: [0.34, 0.31, "oval"], excurrent: 0, fork: 0.62, n1: 12, n2: 8, n3: 3.0, angle: [80, 45], up: 0.05, opposite: 0, planar: 0.75, wobble: 0.08, trunk: 0.015,
     spray: [1.0, 0.95], density: 1.9, hang: 0.15, leaf: { kind: "ovate", len: 0.11, aspect: 0.48, serrate: 1, veins: 11 }, bark: { kind: "smooth", albedo: [0.20, 0.20, 0.19], scale: 0.2 },
-    pig: { chl: 1.1, car: 1.05, anth: 0.05, brown: 0.8, wax: 0.45 }, out: [120, 140], fall: [291, 307, 339], marc: 0.45, evergreen: 0 },
+    pig: { chl: 1.1, car: 1.05, anth: 0.05, brown: 0.8, wax: 0.45 }, out: [120, 140], fall: [292, 308, 335], marc: 0.45, evergreen: 0 },
   { id: "black-birch", name: "Black birch (Betula lenta)", H: 18, crown: [0.45, 0.22, "weep"], excurrent: 0, fork: 0.7, n1: 12, n2: 7, n3: 3.2, angle: [44, 26], up: 0.12, opposite: 0, planar: 0.1, wobble: 0.12, trunk: 0.011,
     spray: [0.9, 0.7], density: 1.8, hang: 0.7, leaf: { kind: "ovate", len: 0.085, aspect: 0.55, serrate: 2, veins: 9 }, bark: { kind: "lenticel", albedo: [0.050, 0.044, 0.040], scale: 0.03 },
-    pig: { chl: 0.9, car: 1.15, anth: 0.0, brown: 0.45, wax: 0.3 }, out: [110, 130], fall: [279, 296, 311], marc: 0, evergreen: 0 },
+    pig: { chl: 0.9, car: 1.15, anth: 0.0, brown: 0.45, wax: 0.3 }, out: [110, 130], fall: [281, 297, 316], marc: 0, evergreen: 0 },
   { id: "tulip", name: "Tulip tree (Liriodendron tulipifera)", H: 30, crown: [0.58, 0.19, "column"], excurrent: 1, n1: 16, n2: 6, n3: 2.0, angle: [58, 32], up: 0.14, opposite: 0, planar: 0.1, wobble: 0.06, trunk: 0.016,
     spray: [1.1, 0.9], density: 1.4, hang: 0.35, leaf: { kind: "tulip", len: 0.13 }, bark: { kind: "furrow", albedo: [0.105, 0.098, 0.085], scale: 0.035 },
-    pig: { chl: 0.9, car: 1.2, anth: 0.0, brown: 0.5, wax: 0.4 }, out: [115, 138], fall: [275, 293, 309], marc: 0, evergreen: 0 },
+    pig: { chl: 0.9, car: 1.2, anth: 0.0, brown: 0.5, wax: 0.4 }, out: [115, 138], fall: [282, 298, 318], marc: 0, evergreen: 0 },
   { id: "white-pine", name: "Eastern white pine (Pinus strobus)", H: 28, crown: [0.45, 0.20, "plume"], excurrent: 1, n1: 9, whorl: 5, n2: 6, n3: 2.4, angle: [88, 62], up: 0.10, opposite: 0, planar: 0.6, wobble: 0.07, trunk: 0.016,
     spray: [0.62, 0.9], density: 2.6, hang: 0.05, tuft: 1, leaf: { kind: "pine", len: 0.11 }, bark: { kind: "plate", albedo: [0.070, 0.058, 0.050], scale: 0.07 },
     pig: { chl: 1.25, car: 0.7, anth: 0, brown: 0.3, wax: 0.8 }, out: [130, 170], fall: [400, 400, 400], marc: 0, evergreen: 1 },
@@ -60,7 +64,7 @@ export const SPECIES = [
     pig: { chl: 1.7, car: 0.65, anth: 0, brown: 0.3, wax: 0.75 }, out: [132, 168], fall: [400, 400, 400], marc: 0, evergreen: 1 },
   { id: "dogwood", name: "Understory (flowering dogwood, saplings)", H: 6, crown: [0.3, 0.42, "vase"], excurrent: 0, fork: 0.35, n1: 6, n2: 6, n3: 3.4, angle: [60, 40], up: 0.08, opposite: 1, planar: 0.8, wobble: 0.14, trunk: 0.012,
     spray: [0.75, 0.95], density: 2.2, hang: 0.2, leaf: { kind: "ovate", len: 0.09, aspect: 0.6, serrate: 0, veins: 6 }, bark: { kind: "plate", albedo: [0.07, 0.062, 0.056], scale: 0.02 },
-    pig: { chl: 0.95, car: 0.9, anth: 0.85, brown: 0.5, wax: 0.3 }, out: [116, 136], fall: [273, 291, 307], marc: 0, evergreen: 0 },
+    pig: { chl: 0.95, car: 0.9, anth: 0.85, brown: 0.5, wax: 0.3 }, out: [116, 136], fall: [277, 293, 314], marc: 0, evergreen: 0 },
   { id: "shrub", name: "Shrub / hedge (privet, viburnum, spicebush)", H: 2.6, crown: [0.06, 0.52, "shrub"], excurrent: 0, fork: 0.1, n1: 9, n2: 6, n3: 5, angle: [40, 25], up: 0.2, opposite: 1, planar: 0.2, wobble: 0.2, trunk: 0.01,
     spray: [0.5, 0.9], density: 3.4, hang: 0.15, leaf: { kind: "ovate", len: 0.05, aspect: 0.5, serrate: 0, veins: 5 }, bark: { kind: "smooth", albedo: [0.08, 0.07, 0.06], scale: 0.02 },
     pig: { chl: 1.0, car: 0.95, anth: 0.2, brown: 0.5, wax: 0.4 }, out: [106, 126], fall: [287, 307, 325], marc: 0.05, evergreen: 0 },
@@ -182,7 +186,8 @@ fn leafPigments(sp: Species, day: f32, treeOff: f32, sunny: f32, lr: f32, gene: 
   let anth = sp.pig.z * (gene * sen * mix(0.3, 1.0, sunny) * (1.0 - 0.6 * dead) + (1.0 - spring) * 0.35 * step(0.01, spring));
   o.load = vec4f(chl, car, anth, dead * sp.pig.w);
   // Leaf fall: a leaf's own day in the fall window; marcescent species hold a share of their dead leaves.
-  let fallen = smoothstep(sp.fall.y - 6.0, sp.fall.z, d + (fract(lr * 7.31) - 0.5) * 12.0);
+  // Leaves begin to drop at peak colour (a few early ones before it: the per-leaf jitter).
+  let fallen = smoothstep(sp.fall.y, sp.fall.z, d + (fract(lr * 7.31) - 0.5) * 12.0);
   let held = step(fract(lr * 13.7), sp.spring.z * (1.0 - 0.5 * sunny));
   let live = step(0.02, spring) * step(fallen, fract(lr * 3.17 + 0.37));
   // Held dead leaves: from leaf fall through winter until the buds push them off.

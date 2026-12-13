@@ -552,6 +552,7 @@ def bake(out, check=None, register=False):
 
 
 RUNTIME_STEP = 16         # CHOSEN: crown likelihood in 17 levels is all placement uses (it picks the best of 4 spots)
+RUNTIME_NDVI_STEP = 8     # CHOSEN: NDVI in 32 levels (0.038 NDVI a step): grass density and vigour near the camera
 
 
 def runtime(out, manifest_name):
@@ -575,6 +576,16 @@ def runtime(out, manifest_name):
     manifest["runtime"] = {"file": name, "sha256": sha, "bytes": len(webp), "from": manifest["file"], "channel": "g (tree_crown_likelihood)",
                            "step": RUNTIME_STEP, "encoding": "greyscale lossless WebP (decodes as R = G = B), image row 0 NORTH, same grid",
                            "command": f"python3 -I bake/vegmap.py --runtime {manifest_name}"}
+    # NDVI (channel R) the same way: where the ground is green and not crown, grass grows (veg/grass.js).
+    r = np.asarray(Image.open(full).convert("RGB"))[:, :, 0]
+    qn = (np.round(r / RUNTIME_NDVI_STEP) * RUNTIME_NDVI_STEP).clip(0, 255).astype(np.uint8)
+    buf = io.BytesIO(); Image.fromarray(qn, "L").save(buf, "WEBP", lossless=True, quality=100, method=6, exact=True)
+    wn = buf.getvalue(); shn = hashlib.sha256(wn).hexdigest(); nn = f"vegndvi-{shn[:12]}.webp"
+    for old in os.listdir(out):
+        if old.startswith("vegndvi-") and old.endswith(".webp"): os.remove(os.path.join(out, old))
+    open(os.path.join(out, nn), "wb").write(wn)
+    manifest["runtime_ndvi"] = {"file": nn, "sha256": shn, "bytes": len(wn), "from": manifest["file"], "channel": "r (ndvi)", "step": RUNTIME_NDVI_STEP,
+                                "decode": "ndvi = byte / 255 * 1.2 - 0.2", "encoding": "greyscale lossless WebP, image row 0 NORTH, same grid"}
     open(mpath, "wb").write(json.dumps(manifest, indent=1, sort_keys=True).encode())
     print(json.dumps(manifest["runtime"]))
 
