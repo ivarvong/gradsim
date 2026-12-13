@@ -336,7 +336,7 @@ def main():
         "format": "farfield-1", "version": VERSION, "dir": f"farfield-{tag}", "files": files,
         "tiers": {k: {"box": B[k], "heights": f"h-{k}.webp", "colour": f"c-{k}.webp"} for k in B},
         "heights": {"size": HSIZE, "rows": "row 0 north in the file (the loader flips)", "encoding": "rgb v = R * 65536 + G * 256 + B; h = v / 4 - 1000 (m above WGS-84)", **HEIGHT_CODE},
-        "colour": {"size": list(CSIZE), "rgb": "Blue Marble sRGB, October 2004", "a": "MOD44W water fraction x 255"},
+        "colour": {"size": list(CSIZE), "month": 10, "rgb": "Blue Marble sRGB, October 2004", "a": "MOD44W water fraction x 255"},
         "detail": {"file": "detail.webp", **det},
         "albedo": {"basis": "NAIP shader albedo (linear x albedoScale) / Blue Marble October linear, mean over land in the region's outer 6 km band",
                    "naip_rgb": [round(float(v), 5) for v in naip[land].mean(axis=0)], "bmng_rgb": [round(float(v), 5) for v in bm[land].mean(axis=0)],

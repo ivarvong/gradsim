@@ -219,9 +219,12 @@ fn paintAt(t: texture_2d<f32>, k: i32, xz: vec2f, gx: vec2f, gy: vec2f) -> f32 {
   // Slopes from the derivative maps: the fine DEM in its box, the 1" tile in the region, the far field beyond.
   let wR = smoothstep(0.0, 1200.0, insideBox(xz, T.bounds));
   let wF = smoothstep(0.0, 60.0, insideBox(xz, fineBox()));
-  // The far field (globe.js): Blue Marble x the albedo gain x the photo's detail, MODIS water, 3DEP slopes.
+  // The far field (globe.js): Blue Marble x the albedo gain x the photo's detail, MODIS water, 3DEP slopes. The
+  // colour's hand-off to the photo is not the region's straight edge: a 2.5 km band whose inner line wanders by
+  // +-900 m (a 4 km noise), so no rectangle shows from altitude. wA <= wR: the far field is wanted wherever wA < 1.
+  let wA = smoothstep(0.0, 2500.0, insideBox(xz, T.bounds) - 400.0 + (fbm(xz / 4000.0) - 0.5) * 1800.0) * wR;
   var farS: FarS;
-  if (wR < 1.0) { farS = farSurface(xz, gx, gy); }
+  if (wA < 1.0) { farS = farSurface(xz, gx, gy); }
   var slope = farS.slope;
   if (wR > 0.0) {
     var sr = textureSampleLevel(derRegionT, linC, ((xz - T.region.xy) * T.region.zw + 0.5) / T.sizes.xy, 0.0).rg;
@@ -234,11 +237,9 @@ fn paintAt(t: texture_2d<f32>, k: i32, xz: vec2f, gx: vec2f, gy: vec2f) -> f32 {
   let sw = shellW(xz);
   if (sw > 0.0) { slope += textureSampleLevel(derShellT, linC, cuv, 0.0).rg * sw * SHELL_DRAWN; }
 
-  // Colour: the photo where there is one, the far field beyond. The hand-off is not the region's straight edge: a
-  // 2.5 km band whose inner line wanders by +-900 m (a 4 km noise), so no rectangle shows from altitude.
+  // Colour: the photo where there is one, the far field beyond (wA above).
   let im = imagery(xz, gx, gy);
   var albedo = im.rgb * T.sizes2.w;
-  let wA = smoothstep(0.0, 2500.0, insideBox(xz, T.bounds) - 400.0 + (fbm(xz / 4000.0) - 0.5) * 1800.0) * wR;
   if (wA < 1.0) { albedo = mix(farS.albedo, albedo, sat(im.a) * wA); }
 
   // Water: NHD polygons in the region, the MODIS mask outside.
@@ -392,7 +393,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const { device } = gpu;
   const { terrain: R, fine: Fi, canopy: C, water: W, imagery: I } = world;
   if (!world.farfield) throw new Error("terrain: the far field (web/world/farfield.json, bake/hero_far.py) did not load");
-  const far = await createFarField(gpu, mipper, world.farfield);
+  const far = await createFarField(gpu, mipper, world.farfield, world.frame);
   const up = (label, format, w, h, data, bpp, mips = 1) => {
     const t = tex(gpu, label, format, w, h, mips > 1 ? "scr" : "sc", { mips });
     device.queue.writeTexture({ texture: t }, data, { bytesPerRow: w * bpp }, [w, h]);

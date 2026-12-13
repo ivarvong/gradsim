@@ -208,7 +208,7 @@ export async function loadHeroWorld(base, opts = {}) {
   const cover = await parseGrid(coverB), vectors = parseVectors(waterB);
   const [fine, canopy, far] = await Promise.all([
     fineOf(manifest.fine_terrain, fineB, decode), canopyOf(canopyB),
-    opts.far === false ? null : loadFarField(base, { fetchBytes, decode }),
+    opts.far === false ? null : loadFarField(base, { fetchBytes, decode, month: opts.month ?? 10 }),
   ]);
   return {
     manifest, terrain, fine,
