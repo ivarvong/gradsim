@@ -51,8 +51,13 @@ All come from the sources in the table above; nothing from OpenStreetMap (ODbL) 
 `world/ground.json` and `world/materials.json` name the live product; a rebake writes a new hashed directory and
 moves the pointer.
 
+| `baked/parking-*.png` + `parking-*.json` (in git; pointer `parking.json`): 3,106 parking lots (frame, stall pitch) and their 308,102 stalls (painted, accessible, access aisle, wear, oil) | 3.5 MB | derived: the material map above, TIGER roads/streets, USA Structures, FAA airport pavement, NAIP 0.6 m (lot direction), USGS 3DEP lidar (AWS `usgs-lidar-public`, NY_FEMAR2_Central_B1_2018 and CT_Statewide_B1_2016: roofs the footprints miss); stall geometry from US practice (90-degree stalls, 2.74 m pitch, 5.5 m depth, 7 m aisle) and the ADA 2010 Standards (208, 502: accessible stall counts, access aisles; public domain, US DOJ) | `nice python -I bake/world_parking.py web/world <gradsim-data> --lib <laspy dir> --lib <lazrs dir>` |
 | `baked/apron-naip-*.png` (in git, 0.7 MB) + `apron-naip.json`: the airport pavement as the photograph shows it (concrete or asphalt per 1 m, tone, slab-joint grids per FAA polygon, stands where aircraft stood, yellow apron lines) | 0.7 MB | NAIP 2024 0.6 m 4-band (ny_m_4107359_nw/sw, 2024-07-02), FAA Airport Mapping polygons (bake/airport.py) | `nice python -I bake/world_apron.py <gradsim-data> web/world web/lab/hero/world/baked` |
 | `baked/water-naip-*.png` (in git, 1.3 MB) + `water-naip.json`: land evidence inside the NHD water mask | 1.3 MB | NAIP 2024 4-band (dec4 2.4 m), NHD bounds | `python -I bake/world_water_naip.py <gradsim-data> web/world web/lab/hero/world/baked` |
+
+No stall- or lot-level dataset with a usable licence covers the region: Westchester County's planimetric parking-lot
+layer (2023) publishes no licence (a credit line only), OpenStreetMap is ODbL, and no federal product maps stalls, so
+the lots and stalls are inferred (bake/world_parking.py says how).
 
 **Where the page finds the out-of-git products.** The world module reads them from one base URL: `opts.worldData`
 given to `createHeroRenderer` (passed to the parts as `shared.data`), else `web/lab/hero/world/data/` beside the module.

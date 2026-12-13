@@ -16,25 +16,27 @@ SOURCES (all already in the project, public domain; DATA.md):
   pavement polygons; the NAIP 0.6 m quarter-quads (for each lot's stall direction, pitch and phase).
 
 METHOD (thresholds CHOSEN by looking at the debug sheets this script writes; the measurements are said as such).
-  1. Paved share per 2.4 m pixel: asphalt (fresh, aged) from the map's two classes and their shares. Minus TIGER road
-     corridors (the material bake's half widths + 2.5 m: the roads part draws kerbs and sidewalks there), FAA airport
-     pavement + 8 m, building footprints + 1 m. A closing (3 px) fills parked cars the classifier called something
-     else; an opening (radius 5 m) removes strips too narrow to hold a stall row and its aisle (driveways, shoulders).
+  1. Paved share per 2.4 m pixel: aged asphalt from the map's class and share; fresh asphalt only where the relight
+     gain is low and no tree is mapped (the map's 'fresh' class is mostly shadow). Minus TIGER road corridors (the
+     material bake's half widths + 2.5 m: the roads part draws kerbs and sidewalks there), FAA airport pavement + 8 m,
+     USA Structures footprints + 1 m, the map's building bit, and roofs the footprints miss: 3DEP lidar single returns
+     more than 2.8 m above the ground (USGS EPT on AWS, NY_FEMAR2_Central_B1_2018 depth 10, CT_Statewide_B1_2016
+     depth 8). A closing (3 px) fills parked cars the classifier called something else; an opening (radius 5 m)
+     removes strips too narrow to hold a stall row and its aisle (driveways, shoulders). Worked in 500 px tiles with
+     a 100 px margin; a lot belongs to the tile holding its centroid.
   2. Lots: connected parts of 600 m2 and more. A lot whose nearest buildings are all houses (footprint < 260 m2) and
      that is under 1,500 m2 is a driveway or a motor court: dropped.
-  3. Direction: a lot's rows run along one of two perpendicular axes. The axis pair is the mode of 4 x the gradient
-     angle of the 0.6 m photograph inside the lot (parked cars, stall lines and the lot's own edges all run along the
-     two axes), weighted by gradient magnitude, with the lot boundary's own edges and the nearest building's yaw
-     added; with no photograph (Connecticut: no NAIP quads on disk) the boundary and buildings alone.
-  4. Which axis the rows run along, and the pitch: along the row direction a parked row repeats every stall (8.5-9 ft,
-     2.59-2.74 m); across it, nothing repeats at that scale. The photograph's 'car-ness' |L - lot median| is resampled
-     into the lot frame and its power spectrum taken along each axis; the axis with the stronger peak between 2.4 and
-     3.0 m is the row direction and the peak (parabola-refined) the pitch, MEASURED per lot where the peak stands
-     clear (peak / median power over 2-5 m > 3); else 2.74 m (9 ft) along the lot's longer side.
-  5. Phase: along the rows, the coherent Fourier phase of car-ness at 1 / pitch puts the car centres; the lines lie
-     half a pitch from them. Across, the module (5.5 m stall, 7.0 m aisle, 5.5 m stall: double-loaded rows, US
-     practice for 90-degree parking, e.g. ITE / ULI parking design guides) is placed by correlating the car-ness
-     profile with the module's stall bands, and by the count of stalls that fit; the better of the two.
+  3. Direction: projection-profile banding. The photograph's 'car-ness' |L - blur(L, 2 px)| (blurred 1 px) inside
+     the lot is rotated over 0-90 degrees (1.5 degree steps, then +-1.25 at 0.25) and summed along each axis; parked
+     rows and aisles make the profile across the rows banded (variance of the profile / mean). The angle with the
+     strongest banding sets the frame; the axis with the higher banding is across the rows.
+  4. Pitch: a parked row repeats every stall (8.5-9 ft), but NAIP's 0.6 m pixels barely resolve that period: the
+     spectral peak between 2.4 and 3.0 m of car-ness along the rows (64-sample windows, parabola-refined) is MEASURED
+     only where it stands 3 x clear of the median over 2-5 m and lands inside 2.5-2.9 m: 16 of 3,106 lots in the
+     2026-12-13 bake (2.62-2.87 m, median 2.77). On most lots it stands 1.0-1.7 x, so they get 2.74 m (9 ft). The peak is kept in the JSON for the record.
+  5. Phase: across the rows, the module (5.5 m stall, 7.0 m aisle, 5.5 m stall: double-loaded rows, US practice for
+     90-degree parking, e.g. ITE / ULI parking design guides) is placed by correlating the car-ness profile with the
+     module's stall bands; along the rows, the phase that fits the most valid stalls.
   6. A stall is painted if its 2.6 x 5.5 m rectangle lies in the lot (97 % of its 0.6 m pixels) and the 7 m aisle in
      front of it is paved (85 %); runs shorter than 3 stalls are dropped.
   7. Accessible stalls (ADA 2010 Standards 208, 502): one per 25 stalls up to 100 (then the table), at least one, in
@@ -323,10 +325,11 @@ def main():
             M, mr = rot(th0, m6.astype(np.uint8), cv2.INTER_NEAREST); mr = mr > 0
             cr = rot(th0, tex, cv2.INTER_LINEAR)[1] if tex is not None else None
             sp = spectrum_peak(cr, mr, px) if cr is not None else None
-            if os.environ.get("PK_DUMP") == str(li): np.savez(os.environ.get("PK_DUMP_TO", "/tmp/pk.npz"), cr=cr, mr=mr, px=px, Lr=rot(th0, L.astype(np.float32), cv2.INTER_LINEAR)[1])
             s0 = sp[1] if sp else 0.0; s1 = 0.0
-            measured = s0 > 2.0
-            pitch = float(np.clip(sp[0], 2.5, 2.9)) if measured else WIDTH_DEFAULT
+            # A peak that stands 3x clear and lands inside 2.5-2.9 m (not on the band's edge bins: a clamp is not a
+            # measurement). The first full bake took peak > 2 and clamped: half its 76 'measured' lots sat at 2.9.
+            measured = bool(sp) and s0 > 3.0 and 2.5 <= sp[0] <= 2.9
+            pitch = float(sp[0]) if measured else WIDTH_DEFAULT
             # Integral image of the lot mask in the lot frame (0.6 m pixels; u = image x, v = image y DOWN = toward -north-ish).
             I = cv2.integral(mr.astype(np.uint8)).astype(np.float64)
             def frac(u0, u1, v0, v1):
