@@ -117,7 +117,8 @@ Second session (same day, after a usage-limit stop; main merged up to d7f0cde, `
   fingerprints 57e5b99b304dedb4, e7b5571229347870, d550661ce3648150, ff2f3169d137f88e MATCH. Under the lock:
   sr71_browser_check exit 0 (load 15-36), budget_check exit 0 (load 18-23), browser_check exit 0 (load 24-37),
   cockpit_check exit 1 at line 210 (its first 60 s wait, load 22-30; it passed at 0dbf5e2 at load 19-28 half an
-  hour earlier). Rerun: see the notebook.
+  hour earlier). Rerun alone under the lock: cockpit_check exit 0 (load 26-33 -> 17), last line "cockpit: local
+  altimeter setting 29.92 in. Hg; with it the altimeter reads 782 ft at 782 ft MSL; screenshots in shots/".
 
 ## Branch `feel`, 12 December 2026 (on main 806b850, live as 55e0f5e5)
 
