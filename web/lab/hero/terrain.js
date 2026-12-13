@@ -81,7 +81,7 @@ fn shellH(xz: vec2f) -> f32 {
   // A low aircraft presses the shell flat around itself: the shell is a stand-in for trees that are not there as
   // objects, bilinear over 15 m cells, and it would otherwise swallow an aircraft on a field beside a wood.
   let clear = shellClear(xz);
-  return c.r * 63.0 * smoothstep(0.25, 0.7, c.g) * w * clear;
+  return c.r * 63.0 * w * clear;   // r: the shell already filtered and weighted by cover (terrain.js upload)
 }
 /** The water field at a point: r depth (m), g level, b signed metres to the shore (+ in water), a shelter. Zero where there is none. */
 fn waterField(xz: vec2f) -> vec4f {
@@ -602,9 +602,18 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const can = new Uint8Array(C.cols * C.rows * 4);
   const shell = new Float32Array(C.cols * C.rows);
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let k = 0; k < C.cols * C.rows; k++) shell[k] = Math.min(63, C.height[k]) * sm(0.25, 0.7, C.cover[k]);
+  // The shell as a canopy, not as hills: a morphological opening (3x3 minimum, then maximum) takes out what is under
+  // three cells (45 m) across: the lone yard trees and the roofs the lidar canopy kept, which stood as tents; then a
+  // 3x3 mean turns the 15 m steps at a wood's edge into a crown-like flank instead of a cliff with the photograph
+  // smeared down it (rounds w08 town, house, shore).
+  { const nc = C.cols, nr = C.rows, tmp = new Float32Array(nc * nr), pass = (src, dst, f) => {
+      for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) { let v = f === 2 ? 0 : src[i * nc + j], n = 0;
+        for (let a = Math.max(0, i - 1); a <= Math.min(nr - 1, i + 1); a++) for (let b = Math.max(0, j - 1); b <= Math.min(nc - 1, j + 1); b++) { const x = src[a * nc + b]; if (f === 0) v = Math.min(v, x); else if (f === 1) v = Math.max(v, x); else { v += x; n++; } }
+        dst[i * nc + j] = f === 2 ? v / n : v; } };
+    pass(shell, tmp, 0); pass(tmp, shell, 1); pass(shell, tmp, 2); shell.set(tmp); }
   for (let k = 0; k < C.cols * C.rows; k++) {
-    can[k * 4] = Math.round(Math.min(63, C.height[k]) / 63 * 255); can[k * 4 + 1] = Math.round(C.cover[k] * 255); can[k * 4 + 2] = C.groundShare[k] * 85; can[k * 4 + 3] = 255;
-    shell[k] = Math.min(63, C.height[k]) * sm(0.25, 0.7, C.cover[k]);
+    can[k * 4] = Math.round(shell[k] / 63 * 255); can[k * 4 + 1] = Math.round(C.cover[k] * 255); can[k * 4 + 2] = C.groundShare[k] * 85; can[k * 4 + 3] = 255;
   }
   const canopyT = up("canopy", "rgba8unorm", C.cols, C.rows, can, 4);
   // Derivative maps (m/m). In the fine box the true surface is bilinear(tile) + residual: differentiate that.
