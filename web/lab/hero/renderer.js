@@ -20,6 +20,7 @@
 //   shadow      cascade resolution (2048).  skip: a Set of "terrain" | "scenery" | "aircraft" | "lights" | "shadow".
 //   imagery     false: do not load the airport's fine imagery.  state: initial values for r.S (below).
 //   status(s)   progress text.   strict: see above.   night: overrides for NIGHT (below).
+//   worldData   URL of the world module's out-of-git products (DATA.md; default world/data/ beside world/index.js).
 //   page        { world, anchor } for the flight page's side (draw and the rest of B below): `world` is web/world.js
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
 //               origin (the page's cameras arrive in north-east-down about it).
@@ -258,7 +259,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
   // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
-  const moduleCtx = { gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  const moduleCtx = { worldData: opts.worldData ?? null, gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
   // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none

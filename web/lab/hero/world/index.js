@@ -32,7 +32,11 @@ export async function worldModule(ctx) {
   const Q = ctx.Q, only = Q.get("world"), no = new Set((Q.get("noworld") ?? "").split(","));
   if (only === "0") return null;
   const want = only ? new Set(only.split(",")) : null;
-  const shared = { env: createEnv(ctx), fields: {}, lamps: null, parts: {} };
+  // The products out of git (DATA.md "The hero renderer's world": the 0.6 m photograph, the material map, the roof refit):
+  // `opts.worldData` from the page (createHeroRenderer opts, passed in ctx), else world/data/ beside this file (a symlink
+  // to gradsim-data in a working copy). Every part fetches them from shared.data; with none there the parts fall back.
+  const data = new URL(ctx.worldData ?? "./data/", import.meta.url).href;
+  const shared = { env: createEnv(ctx), fields: {}, lamps: null, parts: {}, data };
   const parts = [];
   for (const [name, load] of PARTS) {
     if ((want && !want.has(name)) || no.has(name)) continue;
