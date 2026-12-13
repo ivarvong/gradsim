@@ -484,8 +484,11 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let far = smoothstep(6000.0, 20000.0, dist);
   let dir = -V;
   let skyL = skyLut(skyT, linWrap, normalize(vec3f(dir.x, max(dir.y, 0.004), dir.z)), altKm) * E0;
-  let inscat = mix(ap.rgb * E0, skyL * (1.0 - ap.a), far);
-  var c = Lo * ap.a + (inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
+  // Past 90 km the transmittance along the actual ray, as the lighting pass does (shaders/common.js apTransmit): with
+  // the froxels' 120 km haze alone the sea under 85,000 ft stood out as a clear slab against the terrain's (lead H06).
+  let Tap = apTransmit(transT, lin, ap.a, dist, dir, altKm);
+  let inscat = mix(ap.rgb * E0, skyL * (vec3f(1.0) - Tap), far);
+  var c = Lo * Tap + (inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
   c = min(c, vec3f(400.0));
   if (W.q.w > 0.5) {
     if (W.q.w < 1.5) { c = vec3f(depthW / 20.0, wf.shelter, sat(wf.shore / 200.0)) * 0.2; }

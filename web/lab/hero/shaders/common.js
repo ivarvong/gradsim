@@ -94,6 +94,20 @@ fn transLut(t: texture_2d<f32>, s: sampler, h: f32, mu: f32) -> vec3f {
   let r = RG + clamp(h, 0.0005, RT - RG - 0.001);
   return textureSampleLevel(t, s, transUv(r, mu), 0.0).rgb;
 }
+/** Aerial perspective's transmittance from the camera (altKm) along dir to a surface dist metres away: the froxel
+ *  value apA near; past the froxels' 120 km the transmittance LUT along the actual ray, T(point, -v) / T(camera, -v)
+ *  (Bruneton & Neyret 2008, eq. 3 with the ray reversed), per channel, cross-faded in from 90 km. Every pass that
+ *  draws a surface applies it (lighting.js, world/water.js) so distant surfaces fade alike. */
+fn apTransmit(t: texture_2d<f32>, s: sampler, apA: f32, dist: f32, dir: vec3f, altKm: f32) -> vec3f {
+  var T = vec3f(apA);
+  if (dist > 90000.0) {
+    let pk = vec3f(0.0, RG + altKm, 0.0) + dir * (dist * 0.001);
+    let r1 = length(pk);
+    let Tl = transLut(t, s, r1 - RG, -dot(pk, dir) / r1) / max(transLut(t, s, altKm, -dir.y), vec3f(1e-6));
+    T = mix(T, clamp(Tl, vec3f(0.0), vec3f(1.0)), smoothstep(90000.0, 120000.0, dist));
+  }
+  return T;
+}
 /** Sun transmittance to a point at height h (km) with the planet's own shadow, softened over the sun's disc. */
 fn sunTrans(t: texture_2d<f32>, s: sampler, h: f32, mu: f32) -> vec3f {
   let r = RG + max(h, 0.0005);
