@@ -8,11 +8,15 @@ use crate::time::Time;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Atmosphere<T = f64> {
     Vacuum,
-    /// `velocity` is the motion of the air mass itself, including co-rotation with the planet.
+    /// `velocity` is the motion of the air mass itself, including co-rotation with the planet. `temperature` is the
+    /// static (dry-bulb) air temperature, K: what a thermometer reads. In moist air it is below the virtual temperature
+    /// the speed of sound and the gas law carry (p = rho a^2 / gamma holds either way), so read it here, never from
+    /// a^2 / (gamma R).
     Gas {
         density: T,
         speed_of_sound: T,
         velocity: V<Inertial, T>,
+        temperature: T,
     },
 }
 

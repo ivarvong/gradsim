@@ -224,7 +224,7 @@ pub fn observe<E: Env>(
     let mut snap =
         frame(env, anchor, dt, s.tick().0, m, eye, force, contacts, s.status, held, c172::fingerprint(s), provenance, Kind::C172);
     let outside = match env.atmosphere(t, m.pos) {
-        Atmosphere::Gas { speed_of_sound, .. } => speed_of_sound * speed_of_sound / (GAMMA * air::R),
+        Atmosphere::Gas { temperature, .. } => temperature,
         Atmosphere::Vacuum => 216.65,
     };
     let inlet = outside + controls.carb_heat.get() * c172::engine::CARB_HEAT_RISE;
@@ -232,7 +232,8 @@ pub fn observe<E: Env>(
     let sensed = veh.sensed(&d.systems, &s.body.stores, &d.panel, &d.electrical, d.engine.plant.moisture, env, t, m, m, 0.0);
     let gauges = c172::instruments::readout(&d.systems.instruments, &sensed, &veh.magnetic);
     let truth = c172::instruments::true_attitude(&sensed);
-    let r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m), controls.magnetos, inlet, &gauges, truth);
+    let mut r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m), controls.magnetos, inlet, &gauges, truth);
+    r.nav = veh.receivers(&d.systems, &d.panel, &d.electrical, env, t, m, gauges.variation);
     snap.indicated_airspeed = r.indicated_airspeed;
     snap.c172 = Some(r);
     snap.touchdown = s.discrete.systems.touchdown.and_then(|td| touchdown_terms(env, anchor, dt, &td));
@@ -294,20 +295,20 @@ fn frame<E: Env>(
 
     let air = match env.atmosphere(t, m.pos) {
         Atmosphere::Vacuum => None,
-        Atmosphere::Gas { density, speed_of_sound, velocity } => {
-            Some((Air { density, velocity: m.att.inverse().apply(m.vel - velocity) }, speed_of_sound))
+        Atmosphere::Gas { density, speed_of_sound, velocity, temperature } => {
+            Some((Air { density, velocity: m.att.inverse().apply(m.vel - velocity) }, speed_of_sound, temperature))
         }
     };
     let (tas, ias, alpha, beta) = match air {
         None => (0.0, 0.0, 0.0, 0.0),
-        Some((a, _)) => (a.speed(), a.speed() * num::sqrt(a.density / SEA_LEVEL_DENSITY), a.alpha(), a.beta()),
+        Some((a, _, _)) => (a.speed(), a.speed() * num::sqrt(a.density / SEA_LEVEL_DENSITY), a.alpha(), a.beta()),
     };
     // Ideal gas: p = rho R T and a^2 = gamma R T, so p = rho a^2 / gamma, with the atmosphere's own gamma.
     // Impact pressure from the isentropic (Saint-Venant) relation, subsonic; behind a normal shock
     // (Rayleigh's pitot formula) when supersonic.
     let (static_pressure, impact_pressure, mach) = match air {
         None => (0.0, 0.0, 0.0),
-        Some((a, sound)) => {
+        Some((a, sound, _)) => {
             let p = a.density * sound * sound / GAMMA;
             let mach = a.speed() / sound;
             let ratio = if mach > 1.0 {
@@ -318,15 +319,16 @@ fn frame<E: Env>(
             (p, p * (ratio - 1.0), mach)
         }
     };
+    // What a thermometer reads (the dry-bulb temperature, not the virtual one the speed of sound carries).
     let static_temperature = match air {
         None => 0.0,
-        Some((_, sound)) => sound * sound / (GAMMA * crate::air::R),
+        Some((_, _, temperature)) => temperature,
     };
     let total_temperature = static_temperature * crate::air::total_temperature_ratio(mach);
     let standard = air::Standard::new();
     let (pressure_altitude, density_altitude) = match air {
         None => (0.0, 0.0),
-        Some((a, _)) => (standard.pressure_altitude(static_pressure), standard.density_altitude(a.density)),
+        Some((a, _, _)) => (standard.pressure_altitude(static_pressure), standard.density_altitude(a.density)),
     };
 
     let anchor_pos = env.place(t, anchor.at, anchor.elevation);
@@ -565,6 +567,20 @@ pub const WIRE: &[Field] = &[
     ("magnetic_variation", |s| s.c172.map_or(0.0, |r| r.gauges.variation)),
     ("magnetic_dip", |s| s.c172.map_or(0.0, |r| r.gauges.dip)),
     ("pitot_ice", |s| s.c172.map_or(0.0, |r| r.pitot_ice)),
+    // The nav receivers and the autopilot (c172::avionics).
+    ("nav1_needle", |s| s.c172.map_or(0.0, |r| r.nav[0].needle)),
+    ("nav1_flag", |s| s.c172.map_or(2.0, |r| r.nav[0].flag as f64)),
+    ("nav1_glideslope", |s| s.c172.map_or(0.0, |r| r.nav[0].glideslope)),
+    ("nav1_glideslope_valid", |s| s.c172.map_or(0.0, |r| r.nav[0].glideslope_valid as u32 as f64)),
+    ("nav2_needle", |s| s.c172.map_or(0.0, |r| r.nav[1].needle)),
+    ("nav2_flag", |s| s.c172.map_or(2.0, |r| r.nav[1].flag as f64)),
+    ("nav2_glideslope", |s| s.c172.map_or(0.0, |r| r.nav[1].glideslope)),
+    ("nav2_glideslope_valid", |s| s.c172.map_or(0.0, |r| r.nav[1].glideslope_valid as u32 as f64)),
+    ("autopilot_engaged", |s| s.c172.map_or(0.0, |r| r.autopilot.engaged)),
+    ("autopilot_trim", |s| s.c172.map_or(0.0, |r| r.autopilot.trim)),
+    ("autopilot_glideslope", |s| s.c172.map_or(0.0, |r| r.autopilot.glideslope)),
+    ("autopilot_roll_servo", |s| s.c172.map_or(0.0, |r| r.autopilot.servo[0])),
+    ("autopilot_pitch_servo", |s| s.c172.map_or(0.0, |r| r.autopilot.servo[1])),
 ];
 
 const GEAR_STATES: [&str; 4] = ["down", "up", "moving up", "moving down"];

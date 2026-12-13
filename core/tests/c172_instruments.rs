@@ -58,6 +58,7 @@ fn flight(heading: f64, bank: f64, speed: f64, accel: f64, turn: f64) -> Sensed 
         moisture: 0.0,
         airspeed: speed,
         attitude_knob: 0.0,
+        failed: [false; 3],
     }
 }
 
@@ -376,18 +377,18 @@ fn in_steady_flight_the_instruments_read_true_and_the_compass_reads_magnetic() {
     let compass_error = ins::wrap(r.gauges.compass - magnetic) / DEG;
     let pass = r.ai_error[0].abs() < 1.5 * DEG
         && r.ai_error[1].abs() < 1.5 * DEG
-        && r.dg_error.abs() < 0.1 * DEG
+        && ins::wrap(r.dg_error + r.gauges.variation).abs() < 0.1 * DEG
         && compass_error.abs() < 3.0
         && (4.5..=5.5).contains(&r.gauges.suction);
     row(
         "instruments in 30 s of straight cruise",
         "PHAK ch. 8",
-        "attitude within 1.5 deg (erection toward a phugoid's apparent vertical), heading true; compass magnetic within 3 deg",
+        "attitude within 1.5 deg (erection toward a phugoid's apparent vertical), heading indicator magnetic (set to the compass at the start); compass magnetic within 3 deg",
         format!(
-            "AI {:.2}/{:.2} deg, DG {:.3} deg, compass {:+.1} deg, variation {:.1} deg",
+            "AI {:.2}/{:.2} deg, DG less magnetic {:.3} deg, compass {:+.1} deg, variation {:.1} deg",
             r.ai_error[0] / DEG,
             r.ai_error[1] / DEG,
-            r.dg_error / DEG,
+            ins::wrap(r.dg_error + r.gauges.variation) / DEG,
             compass_error,
             r.gauges.variation / DEG
         ) + &format!(", ball {:.1} deg", r.gauges.ball / DEG),

@@ -43,6 +43,7 @@ The items, in index order (new items are appended, never reordered):
 | Breakers (amps) | `cb_alternator` 60, `cb_alternator_field` 5, `cb_flap` 15, `cb_instruments` 5, `cb_turn_coordinator` 5, `cb_beacon` 5, `cb_landing_light` 15, `cb_taxi_light` 10, `cb_nav_lights` 5, `cb_strobe` 5, `cb_pitot_heat` 10, `cb_panel_lights` 5, `cb_avionics` 30, `cb_nav_com_1` 5, `cb_nav_com_2` 5, `cb_adf` 3, `cb_transponder` 3, `cb_audio` 3 |
 | Radios | `com1_active`, `com1_standby`, `com1_transfer` (button), `nav1_active`, `nav1_standby`, `nav1_transfer`, `com2_*`, `nav2_*` likewise, `obs1`, `obs2` (degrees), `adf_frequency`, `adf_mode` (0 off, 1 ADF, 2 ANT, 3 BFO), `adf_card` (degrees), `transponder_code`, `transponder_mode` (0 OFF, 1 SBY, 2 ON, 3 ALT, 4 TST), `transponder_ident` (button), `audio` (bits: 1 COM1, 2 COM2, 4 NAV1, 8 NAV2, 16 ADF, 32 DME, 64 MKR, 128 speaker), `mic` (1, 2), `marker` (0 LO, 1 HI, 2 TEST) |
 | Preflight | `sump_left`, `sump_right`, `sump_strainer` (buttons: each press drains a sample cup of 0.06 kg from that point, water first) |
+| Autopilot | `heading_bug` (degrees on the heading indicator's card), `autopilot` (switch: engage), `ap_lateral` (0 ROL, 1 HDG, 2 NAV, 3 APR), `ap_vertical` (0 VS, 1 ALT: holds the altitude it had when selected), `ap_vs` (ft/min, -1500..1500), `cb_autopilot` 5 |
 
 The breaker amperages and the loads behind them are estimates for the 172P (README, "Systems"), not the type
 certificate's wiring diagram.
@@ -55,7 +56,20 @@ instructor's action, logged like any set). The same names are used by the scenar
 
 `engine`, `flap_left`, `flap_right`, `pitot`, `pitot_and_drain`, `static`, `alternator`, `vacuum`, `magneto_left`,
 `magneto_right`, `oil_leak`, `stuck_valve`, `induction`, `regulator`, `battery`, `vent_left`, `vent_right`,
-`short_landing_light`, `short_pitot_heat`, `flap_motor`.
+`short_landing_light`, `short_pitot_heat`, `flap_motor`, `attitude_indicator`, `heading_indicator`,
+`turn_coordinator` (its motor: the rotor runs down, the flag shows, the autopilot disconnects), `nav1`, `nav2`,
+`trim_runaway` (the electric trim drives nose down while `cb_autopilot` is in), `brake_left`, `brake_right` (no fluid).
+
+A failure set by an instructor traps the static or pitot pressure on its first tick, as a scheduled one does.
+
+`random_failures <count> within <minutes> seed <n> [from <name> ...]` (scenario) draws `count` distinct failures at
+times uniform between one minute and `minutes`, from a splitmix64 stream on the seed: the draw is a function of the
+scenario's text, so a flight with random failures replays. The default pool is the in-flight failures a pilot is
+trained for (`c172::scenario::RANDOM_POOL`).
+
+Checklists (`core/src/c172/checklist.rs`): `over_voltage`, `alternator_failure`, `pitot_icing`, `static_blocked`,
+`vacuum_failure`, `trim_runaway`, `electrical_fire`, `carburettor_ice`; each step an action and, where it is one, the
+panel item and value, so a host can tick the steps the panel shows (`checklist::done`).
 
 ## Snapshot fields the systems add (schema 8)
 
@@ -87,6 +101,14 @@ Units are SI unless given; `describe()` in `core/src/trajectory.rs` holds each f
 | `compass` | rad | the magnetic compass card, 0..2 pi (with its turning and acceleration errors, swing and deviation) |
 | `magnetic_variation`, `magnetic_dip` | rad | the field here from WMM2025 (east and down positive) |
 | `pitot_ice` | fraction | the pitot's opening iced over (1 blocks it: the airspeed falls to zero) |
+| `nav1_needle`, `nav2_needle` | -1..1 | the CDI, positive: fly right (0 when flagged) |
+| `nav1_flag`, `nav2_flag` | code | 0 TO, 1 FROM (or a localizer received), 2 OFF: no power, not tuned, or outside the service volume |
+| `nav1_glideslope`, `nav2_glideslope` | -1..1 | positive: above the path |
+| `nav1_glideslope_valid`, `nav2_glideslope_valid` | bool | |
+| `autopilot_engaged` | bool | |
+| `autopilot_trim` | fraction | the trim the autopilot's auto-trim has run in, added to the pilot's (it stays after a disconnect) |
+| `autopilot_glideslope` | bool | APR has captured the glideslope |
+| `autopilot_roll_servo`, `autopilot_pitch_servo` | fraction | the servos' travel added to the pilot's roll and pitch |
 
 The attitude and heading indicators (`attitude_pitch`, `attitude_roll`, `heading_indicator`, schema 7) are now free
 gyros (`core/src/c172/instruments.rs`): the attitude gyro erects toward the apparent vertical at 8 deg/min, so it
@@ -94,6 +116,17 @@ shows the acceleration and turn errors and takes minutes to erect after a start;
 the Earth's rate (about 10 deg/h at 41 N) and its own precession, until the `heading_knob` resets it. Both tumble
 past their gimbal stops and wander after the vacuum fails. `alternate_static` (panel) now feeds the cabin's pressure,
 a little below the outside static, to the altimeter, airspeed and VSI.
+
+The heading indicator starts set to the magnetic heading (WMM2025 variation), as a pilot sets it to the compass.
+
+The nav receivers (`core/src/c172/avionics.rs`) are powered from the avionics bus through `cb_nav_com_1` and
+`cb_nav_com_2`; a VOR is received within radio line of sight, a localizer and glideslope within their AIM 1-1-9
+service volumes. The autopilot is rate-based: it reads the turn coordinator (it disconnects when that flags), the
+heading indicator for HDG, NAV 1 for NAV and APR, and the static pressure for VS and ALT. Its servos add to the
+pilot's stick, so a host that shows the yoke should show stick plus servo.
+
+The brakes heat as they stop the aircraft and fade above about 250 K over the air (state words `brakes`, zero when
+cold): three hard stops back to back from 55 KIAS take 159, 237 and 278 m.
 
 Already present before schema 8 and now driven by the new systems: `bus_voltage` (main bus), `ammeter` (battery
 current, charging positive), `low_voltage` (the light: bus under 24.5 V, with power to light it), `fuel_gauge_left`

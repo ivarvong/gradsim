@@ -1727,10 +1727,11 @@ fn the_f64_step_is_the_recorded_one() {
     // state (powerplant, panel, electrical, fuel) joined them (bodies 0ceaaf9d195646a5 / d4b839f3dcd804da, main's to
     // the bit). The bodies moved when the engine was re-anchored to Lycoming's full-rich rating (60297-30 fig. 3-5),
     // its air flow given the sqrt(T) volumetric term and its full-rich mixture fitted to the 172P cruise table. The
-    // full ones moved again (bodies unchanged) when the flight instruments' state joined them (c172::instruments).
+    // full ones moved again (bodies unchanged) when the flight instruments', the brakes' and the autopilot's state
+    // joined them, and the heading indicator started set to magnetic.
     let (calm, wind) = (bench(&[]), bench(&WIND));
     let got = [calm.1, wind.1, calm.0, wind.0].map(|h| format!("{h:016x}"));
-    assert_eq!(got, ["030224c5fa112d10", "8e034ed8ab7dc0d7", "0a46a8394650e9c1", "f0f8dad85dad034a"]);
+    assert_eq!(got, ["030224c5fa112d10", "8e034ed8ab7dc0d7", "f003499fd9f08744", "a5c185d52c1c9164"]);
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------

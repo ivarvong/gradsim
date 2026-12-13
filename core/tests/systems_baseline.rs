@@ -136,13 +136,19 @@ fn the_motion_through_the_systems_flights() {
     //   (60297-30 fig. 3-5), the air flow has the sqrt(T) volumetric term, and the full-rich mixture (1.36, was 1.45)
     //   is fitted to the 172P cruise table's fuel flows. Before that, take_off, failures and weather_dry were main's
     //   to the bit, weather 437bb4e3ed1490c6, start 4505a3be99313b8b, idle_flaps f8251c6e094f5b20.
+    // - weather, start, idle_flaps, since the environment hands the aircraft the air's temperature (Atmosphere::Gas
+    //   `temperature`) instead of a^2 / (gamma R) from the speed of sound: in this dry air the two differ in the last
+    //   bits only (the square root's rounding), and these flights' engine slow states (a cold engine's heads, the
+    //   intake's moisture at saturation, the idle EGT) start from it. Shown by putting the old expression back in
+    //   `ambient_temperature` alone: all six return to the hashes before (2c90e526288f1e72, e648acfdcb7a0bda,
+    //   181c9e428e8fcfd9). In humid air the two differ by the virtual-temperature excess (2.7 K at Td 20.6 C).
     let now = [
         0xd623_fc29_78ff_ef43_u64,
-        0x2c90_e526_288f_1e72,
-        0xe648_acfd_cb7a_0bda,
+        0xb100_c387_9bd7_6ae5,
+        0x96e3_b0f8_c4f4_a993,
         0x17ae_ad5f_30b3_ee56,
         0x1bbe_9907_c64f_aaa8,
-        0x181c_9e42_8e8f_cfd9,
+        0x0624_343d_db58_613c,
     ];
     assert_eq!(got.map(|g| g.1), now);
 }

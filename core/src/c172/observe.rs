@@ -93,7 +93,7 @@ pub fn category(weight_lb: f64, cg_in: f64) -> Category {
 pub fn pressures<E: Env>(env: &E, t: Time, m: &Motion) -> (f64, f64) {
     match env.atmosphere(t, m.pos) {
         Atmosphere::Vacuum => (0.0, 0.0),
-        Atmosphere::Gas { density, speed_of_sound, velocity } => {
+        Atmosphere::Gas { density, speed_of_sound, velocity, .. } => {
             let p = density * speed_of_sound * speed_of_sound / air::GAMMA;
             let rel = m.vel - velocity;
             let mach = num::sqrt(rel.dot(rel)) / speed_of_sound;
@@ -169,6 +169,9 @@ pub struct Readout {
     pub gauges: super::instruments::Readout,
     /// Share of the pitot's opening iced over.
     pub pitot_ice: f64,
+    /// NAV 1 and NAV 2 as tuned and powered (`c172::avionics`), and the autopilot.
+    pub nav: [super::avionics::Receiver; 2],
+    pub autopilot: super::avionics::Autopilot,
     /// Electrical: bus voltage (V), battery current (A, + charging), the low-voltage light.
     pub bus_voltage: f64,
     pub ammeter: f64,
@@ -321,6 +324,8 @@ pub fn readout(
         gyro_spin: i.spin,
         gauges: *gauges,
         pitot_ice: i.pitot_ice,
+        nav: [super::avionics::Receiver::OFF; 2],
+        autopilot: sys.autopilot,
         bus_voltage: bus,
         ammeter: el.battery_current,
         // The light needs the bus to light it, and its breaker.

@@ -96,11 +96,25 @@ pub enum System {
     ShortPitotHeat,
     /// The flap motor fails: both flaps stay where they are.
     FlapMotor,
+    /// The attitude indicator's gyro fails (a bearing seizes): it stops erecting and wanders, whatever the suction.
+    AttitudeIndicator,
+    /// The heading indicator's gyro fails likewise: the card wanders.
+    HeadingIndicator,
+    /// The turn coordinator's motor fails: its rotor runs down, its flag shows (and the autopilot disconnects).
+    TurnCoordinator,
+    /// A nav receiver fails: its flag shows.
+    Nav1,
+    Nav2,
+    /// The electric trim runs away nose down while it has power (the autopilot's breaker stops it).
+    TrimRunaway,
+    /// A brake loses its fluid: no braking on that side.
+    BrakeLeft,
+    BrakeRight,
 }
 
 impl System {
     /// In the order of their bits; new failures go at the end.
-    pub const ALL: [System; 20] = [
+    pub const ALL: [System; 28] = [
         System::Engine,
         System::FlapLeft,
         System::FlapRight,
@@ -121,6 +135,14 @@ impl System {
         System::ShortLandingLight,
         System::ShortPitotHeat,
         System::FlapMotor,
+        System::AttitudeIndicator,
+        System::HeadingIndicator,
+        System::TurnCoordinator,
+        System::Nav1,
+        System::Nav2,
+        System::TrimRunaway,
+        System::BrakeLeft,
+        System::BrakeRight,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -144,6 +166,14 @@ impl System {
             System::ShortLandingLight => "short_landing_light",
             System::ShortPitotHeat => "short_pitot_heat",
             System::FlapMotor => "flap_motor",
+            System::AttitudeIndicator => "attitude_indicator",
+            System::HeadingIndicator => "heading_indicator",
+            System::TurnCoordinator => "turn_coordinator",
+            System::Nav1 => "nav1",
+            System::Nav2 => "nav2",
+            System::TrimRunaway => "trim_runaway",
+            System::BrakeLeft => "brake_left",
+            System::BrakeRight => "brake_right",
         }
     }
     pub fn parse(word: &str) -> Option<System> {
@@ -239,6 +269,24 @@ pub struct Touchdown {
     pub first: Wheel,
 }
 
+/// The brakes (Cleveland single-disc, one a main wheel): the heat the disc and its linings hold, J/K (a steel disc of
+/// about 1.4 kg at 460 J/kg K plus the linings and caliper's share). ESTIMATE: no 172P figure is public.
+pub const BRAKE_HEAT_CAPACITY: f64 = 800.0;
+/// The disc's cooling time constant parked, s, shortened by the air past it: tau / (1 + v / BRAKE_COOLING_SPEED).
+/// ESTIMATES (a hot brake takes some ten minutes to cool on the ramp).
+pub const BRAKE_COOLING: f64 = 600.0;
+pub const BRAKE_COOLING_SPEED: f64 = 15.0;
+/// Fade: organic linings hold their friction to about 250 K above the air (about 265 C) and lose half by 450 K
+/// above. ESTIMATES typical of organic linings.
+pub const BRAKE_FADE_ONSET: f64 = 250.0;
+pub const BRAKE_FADE_FULL: f64 = 450.0;
+pub const BRAKE_FADE_LOSS: f64 = 0.5;
+
+/// The share of its friction a brake keeps at `rise` K above the air.
+pub fn brake_fade(rise: f64) -> f64 {
+    1.0 - BRAKE_FADE_LOSS * ((rise - BRAKE_FADE_ONSET) / (BRAKE_FADE_FULL - BRAKE_FADE_ONSET)).clamp(0.0, 1.0)
+}
+
 /// Seconds in the air before a contact counts as a touchdown. CHOSEN (a bounce of less is the same landing).
 pub const MIN_AIR_TIME: f64 = 1.0;
 
@@ -291,6 +339,9 @@ pub struct Systems {
     pub touchdown: Option<Touchdown>,
     /// Seconds since a wheel last touched.
     pub air_time: f64,
+    /// Each main wheel's brake disc above the outside air, K (left, right): zero when cold.
+    pub brakes: [f64; 2],
+    pub autopilot: super::avionics::Autopilot,
 }
 
 impl Systems {
@@ -341,5 +392,7 @@ impl Systems {
         )
         .chain([self.air_time.to_bits()])
         .chain(touchdown)
+        .chain(self.brakes.map(f64::to_bits))
+        .chain(self.autopilot.words())
     }
 }

@@ -321,7 +321,7 @@ impl AirData {
     pub fn of<E: Env>(env: &E, t: Time, m: &Motion) -> Option<AirData> {
         match env.atmosphere(t, m.pos) {
             Atmosphere::Vacuum => None,
-            Atmosphere::Gas { density, speed_of_sound, velocity } => {
+            Atmosphere::Gas { density, speed_of_sound, velocity, .. } => {
                 let temperature = speed_of_sound * speed_of_sound / (air::GAMMA * air::R);
                 Some(AirData {
                     density,

@@ -109,6 +109,47 @@ fn seed(word: Option<&str>, line: usize) -> Result<u64, ScenarioError> {
     word.and_then(|w| w.parse::<u64>().ok()).ok_or(ScenarioError { line, expected: "a seed (unsigned integer)" })
 }
 
+/// The failures `random_failures` draws from by default: the in-flight failures a pilot is trained for (no
+/// structural, no shorts that only trip a breaker).
+pub const RANDOM_POOL: [System; 14] = [
+    System::Engine,
+    System::Pitot,
+    System::Static,
+    System::Alternator,
+    System::Vacuum,
+    System::MagnetoLeft,
+    System::MagnetoRight,
+    System::OilLeak,
+    System::Regulator,
+    System::FlapMotor,
+    System::AttitudeIndicator,
+    System::HeadingIndicator,
+    System::TurnCoordinator,
+    System::Nav1,
+];
+
+/// `count` distinct failures from `pool`, each at a time uniform between one minute and `within` seconds, from a
+/// splitmix64 stream on `seed`: a function of the scenario's text alone, so the flight replays.
+pub fn random_failures(count: usize, within: f64, seed: u64, pool: &[System]) -> Vec<Scheduled> {
+    let mut state = seed;
+    let mut next = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    let mut left: Vec<System> = pool.to_vec();
+    let mut out = Vec::new();
+    while out.len() < count && !left.is_empty() {
+        let k = (next() % left.len() as u64) as usize;
+        let system = left.remove(k);
+        let u = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        out.push(Scheduled { system, trigger: Trigger::At(60.0 + u * (within - 60.0).max(0.0)) });
+    }
+    out
+}
+
 impl Scenario {
     /// Parse directives, one per line. Line numbers in errors count from 1.
     pub fn parse(text: &str) -> Result<Scenario, ScenarioError> {
@@ -247,6 +288,30 @@ impl Scenario {
                     }
                     out.failures.push(Scheduled { system, trigger });
                 }
+                Some("random_failures") => {
+                    // random_failures <count> within <minutes> seed <n> [from <name> <name> ...]
+                    let count = num(w.next(), line, "how many failures")?;
+                    let within = match (w.next(), num(w.next(), line, "minutes")) {
+                        (Some("within"), Ok(m)) if m > 1.0 => m * 60.0,
+                        _ => return Err(ScenarioError { line, expected: "within <minutes, more than 1>" }),
+                    };
+                    let seed = match (w.next(), w.next().and_then(|s| s.parse::<u64>().ok())) {
+                        (Some("seed"), Some(n)) => n,
+                        _ => return Err(ScenarioError { line, expected: "seed <integer>" }),
+                    };
+                    let pool: Vec<System> = match w.next() {
+                        None => RANDOM_POOL.to_vec(),
+                        Some("from") => w.map(System::parse).collect::<Option<Vec<_>>>().filter(|p| !p.is_empty()).ok_or(
+                            ScenarioError { line, expected: "from <failure names in the schema's c172_systems>" },
+                        )?,
+                        Some(_) => return Err(ScenarioError { line, expected: "from <failure names>" }),
+                    };
+                    let count = count as usize;
+                    if count == 0 || out.failures.len() + count > MAX_FAILURES {
+                        return Err(ScenarioError { line, expected: "at least 1 and at most 8 failures in all" });
+                    }
+                    out.failures.extend(random_failures(count, within, seed, &pool));
+                }
                 Some("trim") => {
                     let words: Vec<&str> = w.collect();
                     if super::trim::Condition::parse(&words, 50.0).is_none() {
@@ -308,6 +373,8 @@ impl Scenario {
             strike_parts: 0,
             touchdown: None,
             air_time: 0.0,
+            brakes: [0.0; 2],
+            autopilot: Default::default(),
         }
     }
 

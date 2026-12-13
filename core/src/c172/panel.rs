@@ -82,7 +82,7 @@ const fn dial(name: &'static str, min: i32, max: i32, at: i32, tip: &'static str
 
 /// Every item, in the order of their wire index. New items go at the end: the index is what a log's `set` line and
 /// a host's `sim_set` name by position, and a saved state stores the values in this order.
-pub const ITEMS: [Item; 59] = [
+pub const ITEMS: [Item; 65] = [
     // Electrical switches (the rocker row below the panel's left side).
     switch("master_battery", 1, "MASTER, battery half (BAT): connects the battery to the bus through the battery contactor"),
     switch("master_alternator", 1, "MASTER, alternator half (ALT): energises the alternator's field through the regulator"),
@@ -177,6 +177,19 @@ pub const ITEMS: [Item; 59] = [
     button("sump_left", "Left tank sump drain: draws a sample from the bottom of the left tank (water settles there)"),
     button("sump_right", "Right tank sump drain"),
     button("sump_strainer", "Fuel strainer drain: draws a sample from the strainer's bowl, the system's lowest point"),
+    // The autopilot (c172::avionics) and the heading indicator's bug.
+    dial("heading_bug", 0, 359, 0, "Heading bug on the heading indicator, degrees on its card (the autopilot's HDG mode)"),
+    switch("autopilot", 0, "Autopilot engage (AP): on engages it in the modes selected; it disconnects without power or turn gyro"),
+    dial(
+        "ap_lateral",
+        0,
+        3,
+        0,
+        "Autopilot lateral mode: 0 ROL (wings level), 1 HDG (the bug), 2 NAV (NAV 1), 3 APR (NAV 1 with glideslope)",
+    ),
+    dial("ap_vertical", 0, 1, 0, "Autopilot vertical mode: 0 VS (the selected vertical speed), 1 ALT (holds the altitude when selected)"),
+    dial("ap_vs", -1500, 1500, 0, "Autopilot selected vertical speed, ft/min"),
+    breaker("cb_autopilot", 5, "AUTOPILOT: the autopilot's computer and servos"),
 ];
 
 /// Number of items.
@@ -340,4 +353,10 @@ pub mod id {
     pub const SUMP_LEFT: usize = at("sump_left");
     pub const SUMP_RIGHT: usize = at("sump_right");
     pub const SUMP_STRAINER: usize = at("sump_strainer");
+    pub const CB_AUTOPILOT: usize = at("cb_autopilot");
+    pub const HEADING_BUG: usize = at("heading_bug");
+    pub const AUTOPILOT: usize = at("autopilot");
+    pub const AP_LATERAL: usize = at("ap_lateral");
+    pub const AP_VERTICAL: usize = at("ap_vertical");
+    pub const AP_VS: usize = at("ap_vs");
 }

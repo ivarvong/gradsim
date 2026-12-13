@@ -131,6 +131,8 @@ pub struct Sensed {
     pub airspeed: f64,
     /// The attitude indicator's knob (miniature aeroplane), knob units.
     pub attitude_knob: f64,
+    /// Gyro failures of their own: the attitude indicator, the heading indicator, the turn coordinator's motor.
+    pub failed: [bool; 3],
 }
 
 /// What the instruments show.
@@ -291,9 +293,13 @@ pub fn advance(i: &Instruments, x: &Sensed, model: &crate::wmm::Model, dt: f64) 
         tilt[1] += ee * k;
     }
     // A rotor running down loses its rigidity and wanders (in the heading's frame: pitch, then bank); one spinning up
-    // is held by its erection.
-    let slack = 1.0 - spin;
-    if slack > 0.0 && target < spin {
+    // is held by its erection. A failed gyro wanders as if stopped and no longer erects (the erection above is undone
+    // by the wander's rate being the larger).
+    let slack = if x.failed[0] { 1.0 } else { 1.0 - spin };
+    if x.failed[0] {
+        tilt = i.ai_error;
+    }
+    if slack > 0.0 && (target < spin || x.failed[0]) {
         let (sh, ch) = (num::sin(heading), num::cos(heading));
         let (fwd, right) = (-AI_DRIFT[0] * slack * dt, AI_DRIFT[1] * slack * dt);
         tilt[0] += fwd * ch - right * sh;
@@ -307,14 +313,20 @@ pub fn advance(i: &Instruments, x: &Sensed, model: &crate::wmm::Model, dt: f64) 
     }
     // Heading gyro: the local north turns about the vertical at -w[2] (down positive), and the gyro does not, so the
     // card's level reading falls at that rate; plus its own precession and a run-down's wander.
-    let wander = if target < spin { DG_DRIFT * slack } else { 0.0 };
+    let wander = if x.failed[1] {
+        DG_DRIFT
+    } else if target < spin {
+        DG_DRIFT * slack
+    } else {
+        0.0
+    };
     let mut dg = i.dg_error + (w[2] + DG_PRECESSION + wander) * dt;
     if spin > 0.2 && (pitch.abs() > DG_STOP || roll.abs() > DG_STOP) {
         dg += DG_TUMBLE * dt;
     }
     let dg = wrap(dg);
     // Turn coordinator: an electric rotor, a canted rate gyro, a damped needle.
-    let powered = x.tc_breaker && x.bus >= TC_DROPOUT;
+    let powered = x.tc_breaker && x.bus >= TC_DROPOUT && !x.failed[2];
     let tc_target = if powered { 1.0 } else { 0.0 };
     let tc_tau = if tc_target > i.tc_spin { TC_SPIN_UP } else { TC_RUN_DOWN };
     let tc_spin = i.tc_spin + (tc_target - i.tc_spin) * (dt / tc_tau).min(1.0);
@@ -387,8 +399,9 @@ pub fn pitot_open(ice: f64) -> f64 {
     ((1.0 - ice) / 0.2).clamp(0.0, 1.0)
 }
 
-/// The instruments as they stand at a start: the compass card settled on its reading, the turn coordinator spinning
-/// if it has power; with the engine stopped the vacuum gyros are at rest, the attitude gyro leaning on its stops.
+/// The instruments as they stand at a start: the compass card settled on its reading, the heading indicator set to
+/// the magnetic heading (as a pilot sets it to the compass), the turn coordinator spinning if it has power; with the
+/// engine stopped the vacuum gyros are at rest, the attitude gyro leaning on its stops.
 pub fn at_start(i: &Instruments, x: &Sensed, model: &crate::wmm::Model, engine_running: bool) -> Instruments {
     let f = field(model, x);
     let eq = card_heading(x, [f.north, f.east, f.down]);
@@ -401,5 +414,6 @@ pub fn at_start(i: &Instruments, x: &Sensed, model: &crate::wmm::Model, engine_r
         let (sh, ch) = (num::sin(heading), num::cos(heading));
         (0.0, [AI_TUMBLE[0] * ch - AI_TUMBLE[1] * sh, AI_TUMBLE[0] * sh + AI_TUMBLE[1] * ch])
     };
-    Instruments { compass: [card, 0.0], tc_spin: if powered { 1.0 } else { 0.0 }, spin, ai_error, ..*i }
+    let dg_error = wrap(-f.declination_deg * core::f64::consts::PI / 180.0);
+    Instruments { compass: [card, 0.0], tc_spin: if powered { 1.0 } else { 0.0 }, spin, ai_error, dg_error, ..*i }
 }

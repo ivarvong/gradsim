@@ -78,7 +78,7 @@ pub struct Load {
 
 /// Loads with fixed draw. The flap motor, the panel lights' dimmer, the turn coordinator's spin-up, the pitot heater
 /// and the starter are added in `solve` by what they are doing. Currents are ESTIMATES at 28 V.
-pub const LOADS: [Load; 12] = [
+pub const LOADS: [Load; 13] = [
     Load { name: "instruments", breaker: id::CB_INSTRUMENTS, switch: None, avionics: false, amps: 0.6 },
     Load { name: "beacon", breaker: id::CB_BEACON, switch: Some(id::BEACON), avionics: false, amps: 2.0 },
     Load { name: "landing_light", breaker: id::CB_LANDING_LIGHT, switch: Some(id::LANDING_LIGHT), avionics: false, amps: 8.0 },
@@ -91,6 +91,8 @@ pub const LOADS: [Load; 12] = [
     Load { name: "adf", breaker: id::CB_ADF, switch: None, avionics: true, amps: 0.6 },
     Load { name: "transponder", breaker: id::CB_TRANSPONDER, switch: None, avionics: true, amps: 1.2 },
     Load { name: "audio", breaker: id::CB_AUDIO, switch: None, avionics: true, amps: 0.5 },
+    // The autopilot's computer and servos, engaged. ESTIMATE.
+    Load { name: "autopilot", breaker: id::CB_AUTOPILOT, switch: Some(id::AUTOPILOT), avionics: true, amps: 2.0 },
 ];
 /// The variable loads' currents at 28 V: pitot heat, the flap motor running, panel lights at full, the turn
 /// coordinator's gyro running and spinning up. ESTIMATES.

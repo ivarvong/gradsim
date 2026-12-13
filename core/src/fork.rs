@@ -175,6 +175,8 @@ pub fn save_c172(cx: &Context, s: &c172::State, u: &Controls) -> Vec<u64> {
         }
     }
     w.push(bits(y.air_time));
+    w.extend(y.brakes.map(bits));
+    w.extend(y.autopilot.words());
     w.extend(d.panel.words());
     w.extend(d.electrical.words());
     w.extend(d.fuel.words());
@@ -417,7 +419,26 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
         None
     };
     let air_time = r.f()?;
-    let systems = Systems { surface, schedule, failed, instruments, strikes, touching, strike_time, strike_parts, touchdown, air_time };
+    let brakes = r.fs::<2>()?;
+    let mut aw = [0u64; crate::c172::avionics::Autopilot::WORDS];
+    for x in &mut aw {
+        *x = r.u()?;
+    }
+    let autopilot = crate::c172::avionics::Autopilot::from_words(&aw);
+    let systems = Systems {
+        surface,
+        schedule,
+        failed,
+        instruments,
+        strikes,
+        touching,
+        strike_time,
+        strike_parts,
+        touchdown,
+        air_time,
+        brakes,
+        autopilot,
+    };
     let mut pw = [0u64; Panel::WORDS];
     for x in &mut pw {
         *x = r.u()?;

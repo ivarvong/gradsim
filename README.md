@@ -1865,6 +1865,44 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   | Turn coordinator breaker out | PHAK p. 8-21 | OFF flag | flag shows |
   | Pitot in cloud at -5 C, 3 min | PHAK p. 8-6 | unheated blocked; heated clear | ice 1.00 / 0.00 |
   | Alternate static pulled in cruise | IFH pp. 5-2, 5-3 | altimeter higher, airspeed greater, VSI momentary climb | +26 ft, +2.7 kt, VSI +406 to +1028 fpm |
+- **Brakes** (`mod.rs`, `systems.rs`): each disc heats by the power its friction takes from the wheel's travel and
+  cools toward the air (faster in moving air); organic linings fade from about 250 K above the air (ESTIMATES; no
+  172P brake-energy figure is public). `cargo test --release --test c172_brakes -- --nocapture`:
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | Maximum braking from 55 KIAS: discs' heat over kinetic energy | energy conservation | 0.6 to 1.0 | 0.96 (476 of 493 kJ), discs +288/+294 K, 159 m |
+  | Three stops back to back | fade | third longer than the first by > 15 % | 159, 237, 278 m; discs +752 K, friction 50 % |
+  | Cooling after a stop, 5 min | Newton, 600 s still air | 0.542 of the rise | 0.542 |
+- **Avionics and autopilot** (`avionics.rs`): NAV 1 and 2 from the panel's frequencies and OBS, powered through their
+  breakers, received within line of sight (VOR) and the AIM 1-1-9 service volumes (localizer, glideslope). A
+  two-axis rate-based autopilot (original design): ROL, HDG, NAV, APR with glideslope capture; VS and ALT; servos of
+  limited authority and rate, auto-trim, disconnect on power, breaker or turn coordinator.
+  `cargo test --release --test c172_avionics -- --nocapture`:
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | CMK VOR at 1,000 ft AGL | AIM 1-1-8 | received inside 43.9 nm, OFF beyond | 40.9 nm TO, 46.9 nm OFF |
+  | I-HPN service volume, 8 points | AIM 1-1-9 | LOC 18 nm/10 deg, 10 nm/35 deg; GS 10 nm/8 deg | all 8 as published |
+  | 90 deg turn to the bug in ALT | FAA-S-ACS-6C (+-10 deg, +-100 ft) | within 5 deg, 100 ft, standard rate | 0.0 deg, 3 ft, 1.08 standard rates (19 deg bank) |
+  | VS +500 ft/min, full throttle | selected | 500 +- 50 | 496 |
+  | I-HPN 16 coupled, 15 deg intercept below the glideslope | FAA-S-ACS-8C (3/4 scale) | LOC and GS within 3/4 scale, 6 to 1 nm | captured at 86 s; LOC 0.02, GS 0.13 |
+  | Breaker pulled | design | disengaged, servos free, trim stays | as designed |
+- **Failures and checklists** (`systems.rs`, `scenario.rs`, `checklist.rs`): 28 failures (instructor `fail.<name>`,
+  scheduled, or `random_failures` drawn from the scenario's seed) and the section 3 style checklists that cure or
+  contain them. `cargo test --release --test c172_failures -- --nocapture`:
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | Trim runaway, then the checklist | POH sec. 3 | nose down; stops with the breaker | trim -0.30 in 6 s, -13 deg/s pitch; stops |
+  | Static blocked in a descent, then ALT STATIC | PHAK ch. 8; POH sec. 3 | frozen; then a few tens of ft | 266 ft frozen high; +26 ft at 95 KIAS |
+  | Unheated pitot in cloud at -13 C, then PITOT HT | PHAK p. 8-6; POH sec. 3 | to zero; back | 0 kt; 87 kt after 1 min |
+  | Turn coordinator motor fails under the autopilot | design | disconnect at half rotor speed (83 s) | 83 s, flag shows |
+  | Left brake lost, both pedals from 30 kt | design | turns right | -1.5 deg both; +79.9 deg left lost |
+  | random_failures 3 within 30 seed 7 | design | replayable, distinct, in the window | flap_motor 89 s, attitude_indicator 1074 s, turn_coordinator 494 s |
+- **The outside air temperature** is the environment's static (dry-bulb) temperature (`Atmosphere::Gas::temperature`),
+  no longer a^2/(gamma R) from the speed of sound, which is the virtual temperature in moist air (2.7 K warm at a dew
+  point of 20.6 C). The gas law and the engine's charge density keep the speed of sound's.
 
 ### Scenario, observation and forks (the platform hooks)
 

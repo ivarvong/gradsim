@@ -14,6 +14,8 @@
 //! - gyroscopic precession: minus the body rate crossed with the rotor's angular momentum.
 pub mod aero;
 pub mod airframe;
+pub mod avionics;
+pub mod checklist;
 pub mod data;
 pub mod electrical;
 pub mod engine;
@@ -357,7 +359,7 @@ pub fn fuel_draw<T: Scalar>(selector: FuelSelector, fuel: [T; 2], demand: T, sys
 
 fn ambient_temperature<E: Env>(env: &E, t: Time, pos: V<Inertial>) -> f64 {
     match env.atmosphere(t, pos) {
-        Atmosphere::Gas { speed_of_sound, .. } => speed_of_sound * speed_of_sound / (crate::air::GAMMA * crate::air::R),
+        Atmosphere::Gas { temperature, .. } => temperature,
         Atmosphere::Vacuum => 216.65,
     }
 }
@@ -648,6 +650,11 @@ impl C172 {
                 Braking::Toe { side: Side::Right, .. } => u.brake_right,
                 Braking::Brakes(_) => (u.brake_left + u.brake_right) * 0.5,
             };
+            // A hot brake fades (`systems::brake_fade`); under its onset nothing is computed.
+            let brake = match brake_side(leg.braking).map(|k| self.brake_share(d, k)) {
+                Some(f) if f < 1.0 => brake * T::from_f64(f),
+                _ => brake,
+            };
             let at = leg.at.lift::<T>() - cg;
             let k = DEFLECTION + 2 * leg_index;
             let (wrench, rates) = tyre(leg, at, &friction, env, t, m, u.yaw, brake, [s[k], s[k + 1]]);
@@ -804,6 +811,9 @@ impl C172 {
         );
         let sensed = self.sensed(&d.systems, s, &panel, &electrical, d.engine.plant.moisture, env, t, before, m, dt);
         let systems = self.update_systems(d, s, env, t, m, dt, &sensed);
+        let systems = Systems { brakes: self.brake_heat(d, s, u, env, t, m, speed, ambient, dt), ..systems };
+        let autopilot = self.autopilot(&systems, &d.systems, &panel, &electrical, &sensed, env, t, m, dt);
+        let systems = Systems { autopilot, ..systems };
         Discrete { turbulence, gusts: d.gusts.map(|g| g.advance(dt)), flaps, engine, systems, panel, electrical, fuel, ..*d }
     }
 
@@ -829,7 +839,133 @@ impl C172 {
         fuel::Faults { vent: [d.systems.has(System::VentLeft), d.systems.has(System::VentRight)] }
     }
 
-    /// Failures that fall due, the instruments, the battery, strikes and the touchdown record.
+    /// Each brake disc's temperature rise after a tick: heated by the power its friction takes out of the wheel's
+    /// travel (the braked tyre's along-track force less the unbraked one's, times the wheel's ground speed), cooled
+    /// toward the air faster the faster the air moves past it.
+    #[allow(clippy::too_many_arguments)]
+    fn brake_heat<E: Env>(
+        &self,
+        d: &Discrete,
+        s: &Stores,
+        u: &Inputs,
+        env: &E,
+        t: Time,
+        m: &Motion,
+        airspeed: f64,
+        _ambient: f64,
+        dt: f64,
+    ) -> [f64; 2] {
+        let old = d.systems.brakes;
+        let pressed = u.brake_left > 0.0 || u.brake_right > 0.0;
+        if !pressed && old == [0.0; 2] {
+            return old;
+        }
+        let cg = mass::mass_props(&d.loading, [s[FUEL_LEFT], s[FUEL_RIGHT]]).1;
+        let friction = d.systems.surface.friction();
+        let mut power = [0.0; 2];
+        for (leg_index, leg) in self.gear.iter().enumerate() {
+            let Some(side) = brake_side(leg.braking) else { continue };
+            let brake = if side == 0 { u.brake_left } else { u.brake_right } * self.brake_share(d, side);
+            if brake <= 0.0 {
+                continue;
+            }
+            let at = leg.at - cg;
+            let k = DEFLECTION + 2 * leg_index;
+            let z = [s[k], s[k + 1]];
+            let (braked, _) = tyre(leg, at, &friction, env, t, m, u.yaw, brake, z);
+            let (free, _) = tyre(leg, at, &friction, env, t, m, u.yaw, 0.0, z);
+            let ground = env.surface(t, m.pos + m.att.apply(at)).velocity;
+            let along = m.att.inverse().apply(m.vel + m.att.apply(m.omega.cross(at)) - ground).x;
+            power[side] += ((braked.force.x - free.force.x) * along).abs();
+        }
+        let tau = systems::BRAKE_COOLING / (1.0 + airspeed / systems::BRAKE_COOLING_SPEED);
+        core::array::from_fn(|k| {
+            let rise = old[k] + (power[k] / systems::BRAKE_HEAT_CAPACITY - old[k] / tau) * dt;
+            // Cooled to within a hundredth of a kelvin it is cold (the state's words return to zero).
+            if rise < 0.01 && power[k] == 0.0 {
+                0.0
+            } else {
+                rise.max(0.0)
+            }
+        })
+    }
+
+    /// The share of its friction brake `k` (0 left, 1 right) gives: its fade, or none with its fluid lost.
+    fn brake_share(&self, d: &Discrete, k: usize) -> f64 {
+        let lost = if k == 0 { System::BrakeLeft } else { System::BrakeRight };
+        if d.systems.has(lost) {
+            0.0
+        } else {
+            systems::brake_fade(d.systems.brakes[k])
+        }
+    }
+
+    /// Where the receivers are, for `c172::avionics`.
+    pub fn position<E: Env>(&self, env: &E, t: Time, m: &Motion, variation: f64) -> avionics::Position {
+        let local = env.locate(t, m.pos);
+        avionics::Position {
+            lat: local.at.lat().degrees(),
+            lon: local.at.lon().degrees(),
+            altitude: local.altitude - local.geoid,
+            height: -env.surface(t, m.pos).depth,
+            variation: variation / core::f64::consts::PI * 180.0,
+        }
+    }
+
+    /// The nav receivers as the panel tunes them, powered from the avionics bus through their breakers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn receivers<E: Env>(
+        &self,
+        systems: &Systems,
+        panel: &panel::Panel,
+        electrical: &Electrical,
+        env: &E,
+        t: Time,
+        m: &Motion,
+        variation: f64,
+    ) -> [avionics::Receiver; 2] {
+        let at = self.position(env, t, m, variation);
+        let bus = electrical.avionics >= electrical::DROPOUT;
+        [(0, id::CB_NAV_COM_1, System::Nav1), (1, id::CB_NAV_COM_2, System::Nav2)]
+            .map(|(k, cb, fault)| avionics::receiver(panel, k, bus && panel.on(cb) && !systems.has(fault), &at))
+    }
+
+    /// The autopilot after a tick, from the instruments it reads (`new` the systems after it, `old` before).
+    #[allow(clippy::too_many_arguments)]
+    fn autopilot<E: Env>(
+        &self,
+        new: &Systems,
+        old: &Systems,
+        panel: &panel::Panel,
+        electrical: &Electrical,
+        x: &instruments::Sensed,
+        env: &E,
+        t: Time,
+        m: &Motion,
+        dt: f64,
+    ) -> avionics::Autopilot {
+        let a = &old.autopilot;
+        // A runaway trim motor drives nose down while its breaker is in and the avionics bus is live.
+        let runaway = new.has(System::TrimRunaway) && panel.on(id::CB_AUTOPILOT) && electrical.avionics >= electrical::DROPOUT;
+        if !panel.on(id::AUTOPILOT) && a.engaged == 0.0 && a.servo == [0.0; 2] && !runaway {
+            return *a;
+        }
+        let a = &if runaway { avionics::Autopilot { trim: (a.trim - avionics::RUNAWAY_RATE * dt).max(-1.0), ..*a } } else { *a };
+        let gauges = instruments::readout(&new.instruments, x, &self.magnetic);
+        let [nav1, _] = self.receivers(new, panel, electrical, env, t, m, gauges.variation);
+        let sensed = avionics::Sensed {
+            powered: electrical.avionics >= electrical::DROPOUT,
+            turn_gyro: !gauges.turn_flag,
+            turn_rate: gauges.turn * instruments::STANDARD_RATE,
+            heading: gauges.heading / core::f64::consts::PI * 180.0,
+            altitude: new.instruments.last_altitude,
+            last_altitude: old.instruments.last_altitude,
+            ground_speed: num::sqrt(x.velocity[0] * x.velocity[0] + x.velocity[1] * x.velocity[1]),
+            nav1,
+        };
+        avionics::advance(a, panel, &sensed, dt)
+    }
+
     /// What the instruments sense over a tick from `before` to `m`, with the panel and circuit as they now are.
     #[allow(clippy::too_many_arguments)]
     pub fn sensed<E: Env>(
@@ -854,9 +990,8 @@ impl C172 {
         let force = if dt > 0.0 { (m.vel - before.vel) * (1.0 / dt) - env.gravity(t, m.pos) } else { -env.gravity(t, m.pos) };
         let axis = |b: V<Body>| ned(m.att.apply(b));
         let (pressure, temperature, airspeed) = match env.atmosphere(t, m.pos) {
-            Atmosphere::Gas { density, speed_of_sound, velocity } => {
-                let temp = speed_of_sound * speed_of_sound / (crate::air::GAMMA * crate::air::R);
-                (density * crate::air::R * temp, temp, (m.vel - velocity).norm())
+            Atmosphere::Gas { density, speed_of_sound, velocity, temperature } => {
+                (density * speed_of_sound * speed_of_sound / crate::air::GAMMA, temperature, (m.vel - velocity).norm())
             }
             Atmosphere::Vacuum => (0.0, 216.65, 0.0),
         };
@@ -878,9 +1013,11 @@ impl C172 {
             moisture,
             airspeed,
             attitude_knob: panel.get(id::ATTITUDE_KNOB) as f64,
+            failed: [systems.has(System::AttitudeIndicator), systems.has(System::HeadingIndicator), systems.has(System::TurnCoordinator)],
         }
     }
 
+    /// Failures that fall due, the instruments, the battery, strikes and the touchdown record.
     #[allow(clippy::too_many_arguments)]
     fn update_systems<E: Env>(&self, d: &Discrete, s: &Stores, env: &E, t: Time, m: &Motion, dt: f64, x: &instruments::Sensed) -> Systems {
         let old = &d.systems;
@@ -897,8 +1034,15 @@ impl C172 {
         let newly = |sys: System| failed & sys.bit() != 0 && !old.has(sys);
         let i = &old.instruments;
         // Pressures trapped at the moment of the blockage (PHAK ch. 8).
-        let static_trapped = if newly(System::Static) { static_true } else { i.static_trapped };
-        let pitot_trapped = if newly(System::PitotAndDrain) { total_true } else { i.pitot_trapped };
+        // A failure set by an instructor (`fail.<name>`) arrives already in `old`: it traps on the first tick it has
+        // nothing trapped (no line holds zero pressure). Repaired, the line holds nothing again.
+        let trap = |sys: System, held: f64, now: f64| match (failed & sys.bit() != 0, newly(sys) || held == 0.0) {
+            (true, true) => now,
+            (true, false) => held,
+            (false, _) => 0.0,
+        };
+        let static_trapped = trap(System::Static, i.static_trapped, static_true);
+        let pitot_trapped = trap(System::PitotAndDrain, i.pitot_trapped, total_true);
         let gyros = instruments::advance(i, x, &self.magnetic, dt);
         let next = Systems { failed, instruments: Instruments { static_trapped, pitot_trapped, ..gyros }, ..*old };
         let (static_seen, _) = observe::indicated_pressures(&next, &d.panel, static_true, total_true);
@@ -1166,6 +1310,8 @@ pub fn step_with<E: Env>(
         Status::Crashed(_) => return Ok(State { body: RigidBody { tick: s.body.tick.next(), ..s.body }, ..*s }),
         Status::Flying => {}
     }
+    // The autopilot's servos and trim join the pilot's controls (nothing changes while it has never moved them).
+    let u = &s.discrete.systems.autopilot.apply(u);
     let cmd = Command { inputs: *u, discrete: s.discrete };
     let next = simkernel::step::step(&Stepped { vehicle: veh, loading: s.discrete.loading, params }, env, &s.body, &cmd, dt)
         .map_err(|StepError::Diverged { tick }| SimError::Diverged { tick })?;
@@ -1173,6 +1319,15 @@ pub fn step_with<E: Env>(
     let discrete = veh.update_with(&s.discrete, &next.stores, u, lever, env, t, &s.body.motion, &next.motion, dt.seconds());
     let cg = mass::mass_props_with(&discrete.loading, [next.stores[FUEL_LEFT], next.stores[FUEL_RIGHT]], params).1;
     Ok(State { body: next, discrete, status: judge(veh, env, t, &next.motion, cg) })
+}
+
+/// Which brake a leg has: 0 left, 1 right; `None` without one (the one-control `Brakes` heat the left's disc).
+fn brake_side(b: Braking) -> Option<usize> {
+    match b {
+        Braking::None => None,
+        Braking::Toe { side: Side::Left, .. } | Braking::Brakes(_) => Some(0),
+        Braking::Toe { side: Side::Right, .. } => Some(1),
+    }
 }
 
 /// One tyre on the ground: the strut's spring and damper; rolling resistance and toe-brake friction from the runway

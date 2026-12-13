@@ -232,7 +232,12 @@ impl<T: Scalar> Env<T> for Earth {
                         let wind = self.wind(t, pos);
                         let still = Self::spin().cross(pos);
                         let velocity = if wind == V::ZERO { still } else { still + wind };
-                        Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity }
+                        Atmosphere::Gas {
+                            density: air.density,
+                            speed_of_sound: air.speed_of_sound(),
+                            velocity,
+                            temperature: air.temperature,
+                        }
                     }
                 }
             }
@@ -242,7 +247,7 @@ impl<T: Scalar> Env<T> for Earth {
                     let wind = self.wind(t, pos);
                     let still = Self::spin().cross(pos);
                     let velocity = if wind == V::ZERO { still } else { still + wind };
-                    Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity }
+                    Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity, temperature: air.temperature }
                 }
             },
         }

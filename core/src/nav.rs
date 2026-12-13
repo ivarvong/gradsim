@@ -172,6 +172,11 @@ fn offset(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> (f64, f64) 
     ((to_lat - from_lat) * north_m, (to_lon - from_lon) * east_m)
 }
 
+/// North and east offset, in metres, from one point to another, in the tangent plane at the first.
+pub fn offset_from(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> (f64, f64) {
+    offset(from_lat, from_lon, to_lat, to_lon)
+}
+
 /// The true bearing from one point to another, degrees, and the horizontal distance, metres.
 fn bearing_distance(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> (f64, f64) {
     let (n, e) = offset(from_lat, from_lon, to_lat, to_lon);

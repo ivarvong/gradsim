@@ -351,11 +351,16 @@ impl Env for OffStandard {
     fn atmosphere(&self, t: Time, pos: V<Inertial>) -> simcore::env::Atmosphere {
         match self.earth.atmosphere(t, pos) {
             simcore::env::Atmosphere::Vacuum => simcore::env::Atmosphere::Vacuum,
-            simcore::env::Atmosphere::Gas { density, speed_of_sound, velocity } => {
+            simcore::env::Atmosphere::Gas { density, speed_of_sound, velocity, .. } => {
                 let temp = speed_of_sound * speed_of_sound / (air::GAMMA * air::R);
                 let p = density * air::R * temp;
                 let hot = temp + self.delta_t;
-                simcore::env::Atmosphere::Gas { density: p / (air::R * hot), speed_of_sound: (air::GAMMA * air::R * hot).sqrt(), velocity }
+                simcore::env::Atmosphere::Gas {
+                    density: p / (air::R * hot),
+                    speed_of_sound: (air::GAMMA * air::R * hot).sqrt(),
+                    velocity,
+                    temperature: hot,
+                }
             }
         }
     }
