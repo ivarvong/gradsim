@@ -63,6 +63,7 @@ async def main():
     ap.add_argument("--only", default=",".join(ABLATE))
     ap.add_argument("--n", type=int, default=40)
     ap.add_argument("--size", default="2560x1600")
+    ap.add_argument("--extra", default="", help="appended to every page query (e.g. &vehicle=sr71: the aircraft module with the SR-71)")
     ap.add_argument("--split", action="store_true", help="per-drawer GPU timestamps (?split=1), no ablations")
     ap.add_argument("--check", action="store_true", help="the pre-merge gate: --split, exit 1 on a module over budget by >10 %% that is also >10 %% over the baseline")
     ap.add_argument("--baseline", default=str(__import__("pathlib").Path(__file__).with_name("budget-baseline.json")))
@@ -83,6 +84,7 @@ async def main():
                     if a.split: configs = ["split"]
                     for c in configs:
                         q = VIEWS[view].replace("wx=scattered", "wx=off") + TIERS[tier] if c == "clouds" else VIEWS[view] + TIERS[tier] + ("&split=1" if c == "split" else ABLATE[c])
+                        q += a.extra
                         ctx = await browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1)
                         page = await ctx.new_page()
                         for attempt in range(3):   # a contended run (charges not adding up to 0.9-1.1) is re-taken

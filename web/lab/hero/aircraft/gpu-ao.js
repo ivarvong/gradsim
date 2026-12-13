@@ -19,7 +19,8 @@
 //
 //   bakeOcclusion(device, parts, { stride, word, write, size, directions, floor }) -> Promise<{ ms, directions, size }>
 //     parts: [{ vb (GPUBuffer with STORAGE usage), ib, count (indices), verts, opaque, bounds: { min, max } }]
-//     stride: vertex stride in 4-byte words; position at word 0, normal at word 3.
+//     stride: vertex stride in 4-byte words; position at word 0, normal at word 3 (three f32, or with normal: "oct16"
+//             one u32 holding an octahedral snorm16x2 normal: Cigolle et al. 2014).
 //     write: "byte1" (the u32 at `word` holds 4 bytes; byte 1 is the occlusion, 0..255) or "float" (an f32 at `word`).
 //     floor: stored = floor + (1 - floor) * V: V is the physical factor on sky light; the floor stands in for light
 //     bounced inside the cabin until the renderer carries interior bounce (ao.mjs used V^0.6 over a 0.22 floor, which lit a
@@ -31,7 +32,7 @@ struct D { vp: mat4x4f, dir: vec4f }
 @vertex fn vs(@location(0) p: vec3f) -> @builtin(position) vec4f { return U.vp * vec4f(p, 1.0); }
 `;
 
-const wgslAccum = (stride) => /* wgsl */`
+const wgslAccum = (stride, oct) => /* wgsl */`
 struct D { vp: mat4x4f, dir: vec4f }            // dir.xyz toward the light (out of the surface), dir.w normal offset (m)
 struct C { count: u32, base: u32, depthBias: f32, pad: u32 }
 @group(0) @binding(0) var<uniform> U: D;
@@ -44,7 +45,9 @@ struct C { count: u32, base: u32, depthBias: f32, pad: u32 }
   let i = g.x; if (i >= K.count) { return; }
   let o = i * ${stride}u;
   let p = vec3f(V[o], V[o + 1u], V[o + 2u]);
-  let n = normalize(vec3f(V[o + 3u], V[o + 4u], V[o + 5u]));
+  ${oct ? `let e = unpack2x16snorm(bitcast<u32>(V[o + 3u])); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)), n.z); }
+  n = normalize(n);` : `let n = normalize(vec3f(V[o + 3u], V[o + 4u], V[o + 5u]));`}
   let w = dot(n, U.dir.xyz);
   if (w <= 0.0) { return; }
   // Normal offset, more of it at grazing incidence (the depth map's slope error grows as 1 / cos).
@@ -107,7 +110,7 @@ export async function bakeOcclusion(device, parts, o = {}) {
 
   const depth = device.createTexture({ size: [S, S], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
   const dview = depth.createView();
-  const dmod = device.createShaderModule({ code: WGSL_DEPTH }), amod = device.createShaderModule({ code: wgslAccum(stride) }), wmod = device.createShaderModule({ code: wgslWrite(stride, word, mode) });
+  const dmod = device.createShaderModule({ code: WGSL_DEPTH }), amod = device.createShaderModule({ code: wgslAccum(stride, o.normal === "oct16") }), wmod = device.createShaderModule({ code: wgslWrite(stride, word, mode) });
   const dbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.COMPUTE, buffer: { hasDynamicOffset: true, minBindingSize: 80 } }] });
   const dpipe = device.createRenderPipeline({
     layout: device.createPipelineLayout({ bindGroupLayouts: [dbgl] }),
