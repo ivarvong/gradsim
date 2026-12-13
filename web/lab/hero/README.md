@@ -52,7 +52,10 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft`
 ## Pass order per frame (`renderer.js` `render()`)
 
 1. `atmo.update`: sky-view LUT, aerial-perspective froxels (compute), environment equirect + mips, irradiance.
-2. Shadow: 4 cascades, 2048^2 `depth32float` array (terrain, trees, buildings, aircraft). Far heightfield shadow
+2. Shadow: 4 cascades + the aircraft's layer, 2048^2 `depth32float` array. Cascades 1-3 hold static casters and are
+   cached (re-rendered when the view leaves them, the light or the skip flags change, or by age; `?shcache=0` renders
+   every frame); cascade 0 every frame; the aircraft only in layer 4 (frame buffer 6), every frame. A module's
+   `drawShadow` is therefore called only for cascades being refreshed: do not animate casters there. Far heightfield shadow
    texture (`terrain.farShadowT`, r8, top-down over the region) is refreshed in tiles.
 3. G-buffer at internal resolution: RT0 `rgba8unorm-srgb` albedo + roughness; RT1 `rgba16float` normal + material
    id; RT2 `rgba8unorm` metallic, AO, param; RT3 `rg16float` motion; depth.
@@ -161,6 +164,37 @@ clouds, glass, the propeller disc. `?ptv=4` is the irradiance view with the firs
 it shows the traced geometry standing where the rasterised one does. Cost at 1280 x 800, 4 bounces, Apple GPU: about
 160 ms a sample (noisy, not under the lock); building the box: about 0.2 to 1 s and 6 to 10 MB, again each time the
 aircraft moves an eighth of the half side.
+**A module's geometry in the reference: `trace()`.** A module whose objects the tracer must see (veg's trees, world's
+buildings, anything that stands up) returns `trace()` from its factory. It is called once when the reference mode is
+built and returns:
+
+- `forms`: `[{ positions (Float32Array, xyz per vertex), normals? (xyz per vertex; face normals if absent), uvs? (uv
+  per vertex, 0..1), indices (Uint32Array), triAttr? (Float32Array, one per triangle: the module's own code, e.g. bark
+  vs card + atlas layer) }]`, each in its own frame; one BLAS is built per form.
+- `instances` (Float32Array, 16 per instance: a 3x4 row-major affine map form -> W, then four attributes of the
+  module's choosing, e.g. tint and albedo scale) and `instanceForm` (Uint32Array, one per instance); or, for a module
+  that streams, `instancesIn(box)` -> `{ instances, instanceForm }` for `box` = `{ x0, z0, x1, z1 }` in W. Instances
+  whose origin lies in the traced box (plus `margin` m, default 30) are taken; a TLAS is built over them.
+- `data` (Uint32Array, optional): the module's read-only data on the GPU as `modData` (a cut-out atlas, tables).
+- `wgsl`: two functions, compiled into the tracer: `fn mod_opaque(attr: f32, uv: vec2f) -> bool` (the any-hit
+  test: cut-out cards) and `fn mod_surface(m: ModHit) -> Surf` (the material at a hit: return the same albedo,
+  roughness, material id and parameter as your G-buffer shader writes; `ModHit` and `Surf` are declared in `pt.js`:
+  form, triangle, attribute, uv, barycentrics, form-frame point and normal, W shading and geometric normals, the
+  instance's attributes, W position, V). Leaves: set `mat` to `MAT.foliage` (two-sided, transmission `param`).
+
+When a module traces its objects, its `drawGBuffer` must leave them out of the near field's top-down capture
+(`st.terrainOnly` true), as scenery.js does for its trees. Tested: `?ptmod=trees` routes the scenery trees through this
+interface instead of the native tree path; irradiance views (`ptv=3`, 100 samples) agree to FLIP 0.029, the noise
+floor at that sample count (rounds/P02).
+
+**Measuring the distance to the reference: FLIP.** `tools/flip.py ref.png test.png [map.jpg] [--crop x0,y0,x1,y1]`
+(LDR-FLIP, Andersson et al. 2020, implemented here from the paper; numpy + pillow) prints the mean, median, weighted
+median and 99th percentile error and writes the error map. Take both frames lossless at the same size, the reference
+converged (`?pt=1&spp=256` or more), the same URL otherwise, `wx=off` while clouds are not traced. Each module reports
+its FLIP over a crop that holds its subject (and the whole frame) in its notes and on its lab page. First measurement
+(rounds/P01, 1280 x 800, chase, 6.6 deg sun, scenery.js trees, generated aircraft, 263 samples): whole frame mean 0.127,
+p99 0.434; the largest errors are the water's sun-side reflection, the aircraft's underside and the sunlit tops of crowns
+(the rasteriser lights them brighter than the reference).
 A module's G-buffer draw feeds the reference automatically (its `draw` is called a second time with a top-down frame
 buffer when the fields are recaptured: do not assume a perspective camera in a G-buffer shader, and take the frame
 buffer you are given; `st.terrainOnly` is true for the near field, where trees and buildings are traced as triangles:
@@ -168,6 +202,22 @@ a module drawing objects that the tracer does not have should still draw them th
 order: the cloud volume as a traced medium (clouds), glass as a traced dielectric (aircraft), the leaf material
 without its baked crown terms (veg: `crownAo` in the albedo and `crownBeam` in the transmission are counted twice in
 the reference, where the crown itself shades its leaves).
+
+## Open findings for the module owners (lead, 2026-12-12 night; evidence in the lead's notebook, NOTES.md)
+
+- **clouds**: `wx=scattered` costs ~90 ms a frame at 2560 x 1600 (locked bench, rounds/T02: 110 ms vs 18 ms without);
+  the budget is 2.5 ms. Toward the sun the cumulus show dark heart-shaped cores with glowing rims, and the old
+  procedural cirrus (`CLOUD_WGSL`) still streaks over them (rounds/U01/sheet-default.jpg). Water reflections should
+  see the clouds: offer the world owner the reflected-ray lookup.
+- **veg**: crowns lit almost fully and saturated where the reference leaves most of the canopy in crown-to-crown
+  shadow at a 6.6 deg sun (rounds/L03-veg/cmp.jpg); ~7 ms over scenery.js's trees. Implement `trace()` (above) and
+  measure against `?pt=1`. Not yet registered on the flight page.
+- **world**: lookdev-world @91dc366 is not merged: reservoirs draw flat grey, `world/data/ground.json`,
+  `world/baked/roofs.bin`, `world/life.js` are missing (404), and on `?r=2` the solar field and shorelines degrade.
+  The texture-array limit is raised on the lead's side (gpu.js). Water: reservoirs mirror the bright horizon as a
+  flat white slab with no wave roughness at range and no clouds in the reflection (rounds/H01/after.jpg).
+- **aircraft**: `aircraft/data/c172p-ao-d1.bin` is fetched but not in the tree (404 on every load). The aircraft no
+  longer draws into the cascades: `drawShadow(pass, 6)` renders its own layer every frame (renderer.js AC_FRAME).
 
 ## World interface: nothing may assume the HPN box
 
