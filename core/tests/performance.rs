@@ -71,7 +71,8 @@ fn maximum_level_speed() {
 
 #[test]
 fn calibrated_glide_ratio() {
-    // Calibrated, and the reference itself (about 9:1) is recalled rather than sourced.
+    // The reference is the handbook's maximum-glide chart (fig. 3-1, p. 3-11 of the 30 May 1980 POH): 1.5 nm per
+    // 1,000 ft, about 9.1:1, at 65 KIAS with the propeller windmilling.
     let veh = vehicle();
     let (env, anchor) = kffa();
     let glide = |kt: f64| {
@@ -85,12 +86,12 @@ fn calibrated_glide_ratio() {
         ((b.north - a.north).hypot(b.east - a.east) / (a.altitude - b.altitude), b.indicated_airspeed / KT)
     };
     let (best, at) = [60.0, 65.0, 70.0, 75.0].iter().map(|&k| glide(k)).fold((0.0, 0.0), |b, x| if x.0 > b.0 { x } else { b });
-    // The honest band is the handbook's about 9:1 (recalled; engine dead, propeller windmilling), within 1. This
+    // The honest band is the handbook's about 9:1 (engine dead, propeller windmilling), within 1. This
     // glide is flown with the engine idling, whose residual thrust flattens it, so it is a declared MISS here; the
     // engine-out glide is the validation table's row (`c172_validation.rs`, "Glide ratio at 65 KIAS").
     let miss = (best - 9.0).abs() > 1.0;
     println!(
-        "VALIDATION | Best glide, throttle closed and engine idling | 9.00 :1 | {best:.2} :1 | 1 :1 | {} | POH sec. 3 (recalled); at {at:.0} kt",
+        "VALIDATION | Best glide, throttle closed and engine idling | 9.00 :1 | {best:.2} :1 | 1 :1 | {} | C172P POH (30 May 1980) fig. 3-1, p. 3-11: 1.5 nm per 1,000 ft, windmilling (ManualsLib 2382555 page images); at {at:.0} kt",
         if miss { "MISS" } else { "PASS" }
     );
     assert!(miss, "the idle glide now passes the 9:1 band: declare it a pass");
