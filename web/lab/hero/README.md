@@ -385,6 +385,88 @@ owns `renderer.js`, `lighting.js`, `post.js`, `dof.js`, `photo.js`, `atmosphere.
 and this file. Moving the existing files into the owner's directory is the owner's first commit; keep the exported
 names so `renderer.js` needs only an import-path change.
 
+## Frame budget (lead owns it; `tools/budget.py`, `hero.budget(n)` in `main.js`)
+
+Targets on the reference Mac at 2560x1600: the default tier (`?q=high`) 60 fps = 16.7 ms of GPU frame, ultra 30 fps
+= 33.3 ms. Per-module budgets (ms, high / ultra): core (sky, lighting, AO, TAA, post, the aircraft's shadow layer)
+6.0 / 11.0; terrain and far field 2.0 / 3.5; veg 3.5 / 7.0; world 2.0 / 4.0; scenery 0.7 / 1.3; aircraft 1.0 / 2.0;
+clouds 2.5 / 5.0. A module over its line owns the overrun.
+
+Measuring without a quiet machine: `hero.budget(n)` settles a frozen frame (`loop=0`, nothing moves), then renders it n
+times with a 40 ms gap, each alone on the GPU, and keeps the MINIMUM of every pass's GPU timestamps. Other clients'
+work only ever adds time, and each pass needs only one of its n repeats to land between their bursts, so the sum of
+per-pass minima is the frame's own cost. The span (first pass start to last pass end) minimum is its upper bound: when
+sum/span is 0.9-1.1 the table adds up; under a client that renders continuously the span still holds others' work
+(the script says CONTENDED) and the per-pass sum is the number. Passes that run only in some frames (cached cascades)
+are amortised. Module costs are ablations on the same view and tier: cost = sum(full) - sum(without it), with
+`?veg=0`, `?world=0`, `?skip=terrain|scenery|aircraft`, `?wx=off` for clouds. The aircraft ablation is meaningless in
+the cockpit (it uncovers the world). Run it yourself:
+
+    python3 -m http.server 8000 --directory web &
+    nice uv run -q --with playwright python web/lab/hero/tools/budget.py --base http://127.0.0.1:8000 \
+        --split --views chase,cockpit,alt3k,clouds --tiers ultra,high --out budget.json
+
+`--split` (`?split=1`) is the per-module mode and the one to use: each drawer (terrain, scenery, aircraft, every
+module) gets its own G-buffer pass and its own pass per shadow cascade, each with GPU timestamps (the
+`timestamp-query` feature is on in Chrome on Metal without flags), and every cascade is redrawn every frame (the
+moving-camera cost). Apple's tiler starts a pass's vertex work early and runs the independent cascades side by side, so
+raw pass intervals overlap (their sum ran to 1.6x the frame). A pass is therefore charged how far it moves the frame's
+end (`end - max(begin, previous end)`), and the charges are the median over the quietest quarter of the n frames. They
+partition the frame's GPU busy time by construction: the script prints sum/busy and flags anything outside 0.9-1.1
+(two contended runs did, and their re-runs read 0.99). Without `--split`, the script ablates (`?veg=0` and so on);
+under load that resolves only modules above about 3 ms.
+
+Measured at lead d20037b, 2560x1600, every cascade redrawn (ms; budget in brackets; under load averages of 20-27,
+every run adding up to within 0.9-1.1):
+
+| view | tier | frame | veg | terrain | world | aircraft | scenery | clouds | core |
+|---|---|---|---|---|---|---|---|---|---|
+| chase | ultra | 26.4 (33.3) | **16.3** (7) | 2.9 | 0.7 | 1.0 | 0.0 | - | 5.4 |
+| chase | high | 25.5 (16.7) | **15.4** (3.5) | **2.7** (2) | ~1 | 1.1 | 0.1 | - | 5.5 |
+| cockpit | ultra | 26.6 | **17.9**: G-buffer 7.5 behind the panel, cascade 1 7.3 | 1.5 | 0.8 | 0.7 | 0.0 | - | 5.7 |
+| cockpit | high | 23.4 | **15.2** | 1.5 | 0.7 | 0.6 | 0.0 | - | 5.4 |
+| 3,000 ft | ultra | 19.1 | **8.8** | 3.0 | 1.0 | - | 0.1 | - | 6.2 |
+| 3,000 ft | high | 16.4 | **6.6** | **2.5** | ~1.6 | 0.9 | 0.2 | - | 5.5 |
+| clouds (chase) | ultra | 76.3 | **18.8** | 4.2 | 0.4 | - | 0.0 | **46.5** (5) | 6.4 |
+| clouds (chase) | high | 91.1 (contended) | **20.3** | 2.8 | 0.5 | 1.0 | 0.4 | **58.0** (2.5) | 8.1 |
+
+**Before merging into lookdev-hero (every module owner):** `tools/budget.py --check` (it implies `--split`, all views
+and tiers). It exits 1 when a module is more than 10 % over its budget AND more than 10 % over its line in
+`tools/budget-baseline.json` (known overruns are grandfathered but may not grow), and 2 when a run stayed contended
+through three tries (re-run later; don't merge on a 2). The lead refreshes the baseline (`--write-baseline`) after a
+module brings an overrun down, so the line ratchets toward the budget. Since 08a54fa veg/ is drawn before the terrain
+(G-buffer front to back, `occluder`): terrain's G-buffer at the default tier went 2.23 -> 1.03 ms in chase.
+
+## Path to the hero renderer as the flight page's default (lead's estimate, 2026-12-12)
+
+What `?r=2` lacks before it can replace `render.js` (WebGL2 stays the fallback without WebGPU). Times are one agent's
+focused work.
+1. **The default tier at 60 fps** (blocker): chase is 22.9 ms against 16.7. Veg 14.3 ms against 3.5 (G-buffer 11,
+   cascade 1 2-7 ms) and clouds 58 ms against 2.5 with weather on. Veg 2-3 days, clouds 3-5 days (both owners have it
+   as top priority). Everything else fits.
+2. **Fallback water retired**: world/'s water everywhere, the terrain's own water removed. Waits on world/'s reservoir
+   flooding fix; then 0.5 day (lead merges, A/B stills, removes the terrain path).
+3. **SR-71**: the hero renderer draws no aircraft unless `vehicle.type` is c172 (`renderer.js` `flightState`).
+   This means porting `web/aircraft/sr71.js` (668 lines, WebGL) to the G-buffer material model, plus its forward
+   effects (afterburner, shock diamonds, heat shimmer), and holding the frame at 85,000 ft (far field, AP and depth
+   at 26 km altitude, untested). 2 days (aircraft owner), plus 0.5 day of high-altitude lookdev (lead).
+4. **Frame pacing integration**: frame-pacing owns the page's loop and governor (19 commits not on lookdev-hero).
+   The hero renderer exposes one tier (`tiers()` = ["high"]) and ignores the governor's steps. It needs real tiers
+   (ultra / high / a low with a resolution scale, temporal upscaling) wired to `setTier` and the governor. 1-1.5 days
+   once item 1 lands (pacing measures against it).
+5. **The browser gates on r=2**: `browser_check.py`, `cockpit_check.py`, `sr71_browser_check.py`,
+   `observer_check.py`, `ship_smoke.py` and `budget_check.py` all drive `render.js`. Each needs a pass with `&r=2`
+   and the page hooks they call (`inspect()`, `?count=1`'s GL counters: budget_check needs a WebGPU equivalent,
+   with draw calls, vertices and GPU memory from our own accounting). `tools/budget.py --check` joins them as the
+   GPU-time gate. 2 days.
+6. **Hosting the out-of-git world data** (DATA.md: 1.12 GB in 18,603 files, beyond a static-assets version). An
+   R2-style bucket or packed bundles is a new Cloudflare resource, so it needs Ivar's approval. 0.5 day after
+   that. Without it the page runs on the in-git imagery and wide roof forms.
+7. **Phones and tablets with WebGPU** (Safari 26, Chrome Android): memory and a low tier are unmeasured. 1-2 days
+   with item 4.
+Critical path: veg + clouds (1), then pacing (4) and gates (5) in parallel; SR-71 (3), water (2) and hosting (6) run
+alongside. About 6-8 working days of the slowest owner (clouds) if nothing else slips.
+
 ## Capturing frames (rule for every visual agent)
 
 Stills do not wait for the shared Chrome lock. Capture in your own headless Chrome: one browser at a time per agent,

@@ -40,7 +40,7 @@ struct Terrain {
   fine: vec4f,
   far: vec4f,
   canopy: vec4f,
-  water: vec4f,
+  water: vec4f,       // unused (the retired water mask's grid; kept so the slots after it keep their offsets)
   sizes: vec4f,       // region cols, rows, fine cols, rows
   sizes2: vec4f,      // far size, canopy cols, canopy rows, imagery albedo scale
   treeBox: vec4f,     // min x, min z, max x, max z of the instanced-tree box (no canopy shell inside)
@@ -313,7 +313,6 @@ fn shellClear(xz: vec2f) -> f32 { return select(1.0, smoothstep(F.craft.z * 0.45
 @group(2) @binding(1) var derFineT: texture_2d<f32>;
 @group(2) @binding(2) var derFarT: texture_2d_array<f32>;
 @group(2) @binding(3) var derShellT: texture_2d<f32>;
-@group(2) @binding(4) var waterT: texture_2d<f32>;
 @group(2) @binding(5) var farColorT: texture_2d_array<f32>;
 @group(2) @binding(6) var pageT: texture_2d<u32>;
 @group(2) @binding(7) var imgA: texture_2d_array<f32>;
@@ -422,11 +421,8 @@ struct VOut {
   let havePhoto = sat(ph.a) * wC;
   albedo = mix(farC, albedo, havePhoto);
 
-  // Water (old path, when the water part is off): NHD polygons in the region, Blue Marble's mask outside.
-  let wuv = ((xz - T.water.xy) * T.water.zw + 0.5) / 4096.0;
-  var water = textureSampleLevel(waterT, linC, wuv, 0.0).r * wR + (1.0 - wR) * farS.water;
-  water = smoothstep(0.35, 0.65, water);
-  if (partWater) { water = 0.0; }
+  // Open water is world/water.js's (its own pass over the lit HDR, the bed carved here from its field); the terrain's
+  // own flat water (NHD mask, MAT.water) was retired 2026-12-12. Without world/ (?world=0) lakes show their bed.
 
   var rough = 0.92;
   var matId = ${MAT.default}.0;
@@ -459,7 +455,7 @@ struct VOut {
   }
 
   // ---- the materials
-  let ground = (1.0 - fol) * (1.0 - water);
+  let ground = 1.0 - fol;
   if (ground > 0.0) {
     var a = cov.a; var b = cov.b; var wb = cov.wb;
     if (cov.has < 0.5) {
@@ -617,19 +613,6 @@ struct VOut {
     bump += ds * ground;
     if (puddle > 0.5) { slope *= 1.0 - puddle; }
   }
-  if (water > 0.0) {
-    // Open water (the water part is off): dark body colour, a smooth surface with wind ripples; the sky does the rest in the lighting pass.
-    let wfade = sat(1.0 - dist / 6000.0);
-    let p = xz / 3.5 + vec2f(F.misc.x * 0.6, F.misc.x * 0.25);
-    let e = 0.3;
-    let n0 = fbm(p); let nx = fbm(p + vec2f(e, 0.0)); let nz = fbm(p + vec2f(0.0, e));
-    let wb2 = vec2f(nx - n0, nz - n0) / e * 0.05 * wfade;
-    slope = mix(slope, wb2, water); bump = mix(bump, vec2f(0.0), water);
-    let shore = sat((1.0 - water) * 2.2);
-    albedo = mix(albedo, mix(vec3f(0.010, 0.020, 0.024), vec3f(0.060, 0.070, 0.045), shore), water);
-    rough = mix(rough, 0.10 + 0.12 * (1.0 - wfade), water);
-    if (water > 0.5) { matId = ${MAT.water}.0; param = shore; }
-  }
   let Nl = normalize(vec3f(-(slope.x + bump.x), 1.0, -(slope.y + bump.y)));
   // Turned from the local vertical at xz to the camera's axes (identity within 20 km; 2.7 degrees at 300 km).
   let N = normalize(Nl.x * i.gE + Nl.y * i.gU + Nl.z * cross(i.gE, i.gU));
@@ -753,7 +736,6 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
         fineH[i * Fi.cols + j] = b + Fi.residual[i * Fi.cols + j]; } } }
   const derFineT = up("der fine", "rg16float", Fi.cols, Fi.rows, f16(derivatives(fineH, Fi.cols, Fi.rows, Fi.dx, Fi.dz)), 4);
   const derShellT = up("der shell", "rg16float", C.cols, C.rows, f16(derivatives(shell, C.cols, C.rows, C.dx, C.dz)), 4);
-  const waterT = up("water", "r8unorm", W.size, W.size, W.mask, 1);
 
   // Uniform.
   const TU = new Float32Array(4 * (U.clip + 12 + far.uniforms.length));
@@ -816,7 +798,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const bgl1 = heightLayout(GPUShaderStage.VERTEX), bgl1F = heightLayout(FR);
   const fEntry = (binding) => ({ binding, visibility: FR, texture: {} });
   const arr = (binding) => ({ binding, visibility: FR, texture: { viewDimension: "2d-array" } });
-  const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 3, 4].map(fEntry), arr(2), arr(5), { binding: 6, visibility: FR, texture: { sampleType: "uint" } }, arr(7), arr(8), arr(9),
+  const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 3].map(fEntry), arr(2), arr(5), { binding: 6, visibility: FR, texture: { sampleType: "uint" } }, arr(7), arr(8), arr(9),
     { binding: 10, visibility: FR, sampler: {} }, { binding: 11, visibility: FR, sampler: {} }, { binding: 12, visibility: FR, buffer: {} }, fEntry(13), { binding: 14, visibility: FR, sampler: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] });
   const layoutShadow = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
@@ -843,8 +825,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const rebind = () => {
     hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: regionT.createView() }, { binding: 2, resource: fineT.createView() }, { binding: 3, resource: far.heights.createView({ dimension: "2d-array" }) }, { binding: 4, resource: canopyT.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
     g1 = device.createBindGroup({ layout: bgl1, entries: hEntries }); g1F = device.createBindGroup({ layout: bgl1F, entries: hEntries });
-    const views = [derRegionT, derFineT, far.slopes, derShellT, waterT, far.colour].map((t) => t.createView(t.depthOrArrayLayers > 1 || t === far.slopes || t === far.colour ? { dimension: "2d-array" } : undefined));
-    g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })),
+    const views = [derRegionT, derFineT, far.slopes, derShellT, null, far.colour].map((t) => t?.createView(t.depthOrArrayLayers > 1 || t === far.slopes || t === far.colour ? { dimension: "2d-array" } : undefined));
+    g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })).filter((e) => e.resource),
       { binding: 6, resource: S.pages ? S.pages.view : dummy("r32uint") }, { binding: 7, resource: S.photo ? S.photo.view : dummy("rgba8unorm-srgb", "2d-array") },
       { binding: 8, resource: S.mats ? S.mats.view : dummy("rgba8unorm", "2d-array") }, { binding: 9, resource: S.detailView },
       { binding: 10, resource: aniso }, { binding: 11, resource: rep }, { binding: 12, resource: { buffer: mbuf } }, { binding: 13, resource: far.detail.createView() }, { binding: 14, resource: far.wrapS }] });
@@ -916,7 +898,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     setEnv({ wet = 0, puddles = 0, season = [0, 0, 0, 0], time = 0 } = {}) {
       TU[U.env * 4] = wet; TU[U.env * 4 + 1] = puddles; set(U.seas, season); TU[U.wfield2 * 4 + 3] = time;
     },
-    /** The water part's field (world/water-data.js): the terrain is lowered by its depth and the bed shaded; null gives the old flat water back. */
+    /** The water part's field (world/water-data.js): the terrain is lowered by its depth and the bed shaded; null: no bed (and no water: the terrain's own was retired). */
     setWaterField(f) {
       if (!f?.view) { TU[U.wfield2 * 4 + 1] = 0; TU[U.env * 4 + 3] = 0; return; }
       S.wfieldView = f.view; set(U.wfield, [f.x0, f.z0, 1 / f.dx, 1 / f.dz]); TU[U.wfield2 * 4] = f.size; TU[U.wfield2 * 4 + 1] = 1; TU[U.env * 4 + 3] = 1;
