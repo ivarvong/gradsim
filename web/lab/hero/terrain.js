@@ -493,6 +493,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
 
   return {
     bounds, groundAt, loadImagery, farShadowT, farShadowDone: () => farTile >= 64, uniformBuffer: tbuf, heightLayout: bgl1, heightGroup: g1,
+    /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
+    heightEntries: hEntries,
     farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],
     /** Per frame: clip centres about the camera; the far shadow when the sun has moved. */
     update(cam, sunDir) {

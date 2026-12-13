@@ -11,7 +11,7 @@ struct Shadow {
   splits: vec4f,              // far distance of each cascade (m from the camera)
   texel: vec4f,               // world metres per shadow texel, per cascade
   farMap: vec4f,              // far shadow: x0, z0, 1/width, 1/height in W (uv = (xz - x0z0) * inv)
-  params: vec4f,              // shadow map size, far-shadow on, canopy shell start (m), 0
+  params: vec4f,              // shadow map size, far-shadow on, canopy shell start (m), sky visibility ready (skyvis.js)
   ac: vec4f,                  // the aircraft's layer: half side and depth half range (m), metres a texel, on, 0
 }`;
 
@@ -116,6 +116,17 @@ const LIGHT_FS = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL 
 @group(0) @binding(15) var lin: sampler;
 @group(0) @binding(16) var linWrap: sampler;
 ` + cloudShadowWGSL({ uniform: 17, texture: 18, sampler: "lin" }) + /* wgsl */`
+@group(0) @binding(19) var skyVisT: texture_2d<f32>;
+
+/** skyvis.js at a pixel: (V, sunlit fraction of the occluders), V between the ground's and the canopy's receiver by height. */
+fn skyVis(xz: vec2f, worldY: f32) -> vec2f {
+  let uv = (xz - S.farMap.xy) * S.farMap.zw;
+  if (S.params.w < 0.5 || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec2f(1.0); }
+  let t = textureSampleLevel(skyVisT, lin, uv, 0.0);
+  // The canopy receiver stands at the shell's height; a pixel between the ground and 25 m above it is interpolated.
+  let k = sat((worldY - t.a - 1.5) / 25.0);
+  return vec2f(mix(t.r, t.g, k), t.b);
+}
 
 fn cascadeShadow(c: i32, rel: vec3f, N: vec3f, nl: f32, rot: f32) -> f32 {
   let tx = S.texel[c];
@@ -302,6 +313,12 @@ struct Out { @location(0) color: vec4f }
   let Esun = E0 * sunTrans(transT, lin, hKm, sun.y) * cloudShadow(xz, worldY - F.camPos.w);
   let sunL = Esun * shadow;
   let Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0;
+  // Large-scale sky visibility (skyvis.js: the terrain and canopy height field from 12 m out) with the screen-space AO:
+  // disjoint ranges near the camera (GTAO's radius is ~1 m there) multiply; far away GTAO's radius grows to tens of
+  // metres and sees the same occluders, so the two combine by min there instead of counting them twice.
+  let sv = skyVis(xz, worldY);
+  let gtaoR = clamp(0.9 + 0.035 * viewZ, 0.9, 60.0);
+  ao = mix(ao * sv.x, min(ao, sv.x), sat(gtaoR / 12.0));
   // Multi-bounce AO (Jimenez): bright surfaces fill their own creases.
   let aoM = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
   // RT2 alpha scales the dielectric reflectance down (0 = the usual 4 %, 1 = none) for matte blacks.
@@ -311,6 +328,12 @@ struct Out { @location(0) color: vec4f }
   let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
   let a = rough * rough;
   var Lo = diffC / PI * (sunL * nl + Esky * aoM);
+  // One bounce from what hides the sky (skyvis.js): the occluded cosine-weighted fraction (1 - V) sees walls of
+  // albedo 0.15 lit by the sun at its elevation where the far shadow says they are lit, and by half the sky.
+  if (S.params.w > 1.5) {   // ?svb=1 only: the crowns come out brighter than the reference with it (rounds/P03); to be validated against ptv=2
+    let Eocc = Esun * sv.y * sqrt(max(1.0 - sun.y * sun.y, 0.0)) * 0.5 + textureSampleLevel(irrT, linWrap, envUv(vec3f(0.0, 1.0, 0.0)), 0.0).rgb * E0 * 0.5;
+    Lo += diffC / PI * 0.15 * Eocc * (1.0 - sv.x);
+  }
   // Rough surfaces do not reach a mirror's grazing reflectance (their microfacets shadow each other): cap F90.
   let Fs = f0 + (max(vec3f((1.0 - rough) * (1.0 - rough)), f0) - f0) * pow(1.0 - vh, 5.0);
   Lo += Fs * (dGGX(nh, a) * vSmith(nv, nl, a)) * sunL * nl;
@@ -437,13 +460,13 @@ export async function createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, cl
   let gLight = null;
   return {
     hdr, hdrView,
-    bind(shadowArrayView, farShadowView) {
+    bind(shadowArrayView, farShadowView, skyVisView) {
       gLight = device.createBindGroup({ layout: pLight.getBindGroupLayout(0), entries: [U, { binding: 1, resource: { buffer: shadowBuffer } },
         { binding: 2, resource: g.depthView }, { binding: 3, resource: g.albedoView }, { binding: 4, resource: g.normalView }, { binding: 5, resource: g.matView },
         { binding: 6, resource: aoView }, { binding: 7, resource: shadowArrayView }, { binding: 8, resource: shadowS }, { binding: 9, resource: farShadowView },
         { binding: 10, resource: atmo.trans.createView() }, { binding: 11, resource: atmo.sky.createView() }, { binding: 12, resource: atmo.ap.createView() },
         { binding: 13, resource: atmo.env.createView() }, { binding: 14, resource: atmo.irr.createView() }, { binding: 15, resource: atmo.lin }, { binding: 16, resource: atmo.linWrapU },
-        { binding: 17, resource: { buffer: clouds.shadow.buffer } }, { binding: 18, resource: clouds.shadow.view }] });
+        { binding: 17, resource: { buffer: clouds.shadow.buffer } }, { binding: 18, resource: clouds.shadow.view }, { binding: 19, resource: skyVisView }] });
     },
     encode(enc, prof) {
       const run = (pipe, group, view, name) => {
