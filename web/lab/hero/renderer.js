@@ -331,6 +331,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const SKYVIS_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("sv") : null) !== "0";
   const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
   // ?cs=0: no screen-space contact shadows (lighting.js contactShadow).
+  // ?acl=0: the aircraft casts no shadow from its own layer (it then casts none at all: it is not in the cascades).
+  const AC_LAYER_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("acl") : null) !== "0";
   const CONTACT = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("cs") : null) !== "0";
   const SH_CACHE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shcache") : null) !== "0";
   const EARTH_R = 6371000;
@@ -430,7 +432,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     });
     if (fs) {
       const am = aircraftLayerMatrix(fs, cam.eye, sun);
-      SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") ? 0 : 1, CONTACT ? 1 : 0], 96);
+      SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") || !AC_LAYER_ON ? 0 : 1, CONTACT ? 1 : 0], 96);
       const sf = new Float32Array(FU); sf.set(am, 0); device.queue.writeBuffer(shadowFrames[AC_FRAME], 0, sf);
     } else SU.set([AC_R, 1, 0, CONTACT ? 1 : 0], 96);
     SU.set(terrain.farMap, 88); SU.set([SHADOW, 1, 0, !SKYVIS_ON || !skyVis.done() ? 0 : SKYVIS_BOUNCE ? 2 : 1], 92);
