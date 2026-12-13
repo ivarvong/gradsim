@@ -20,6 +20,7 @@
 //   shadow      cascade resolution (2048).  skip: a Set of "terrain" | "scenery" | "aircraft" | "lights" | "shadow".
 //   imagery     false: do not load the airport's fine imagery.  state: initial values for r.S (below).
 //   status(s)   progress text.   strict: see above.   night: overrides for NIGHT (below).
+//   worldData   URL of the world module's out-of-git products (DATA.md; default world/data/ beside world/index.js).
 //   page        { world, anchor } for the flight page's side (draw and the rest of B below): `world` is web/world.js
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
 //               origin (the page's cameras arrive in north-east-down about it).
@@ -225,7 +226,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const world = await loadHeroWorld(base, { month: opts.month ?? 10 });
   const groundAt = makeGroundAt(world);
   status("loading objects");
-  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH) });
+  // A building whose centre the water mask (NHD, shrunk where the 0.6 m photograph shows land) calls open water is not drawn.
+  const WM = world.water, isWater = WM ? (x, z) => { const c = Math.round((x - WM.x0) / WM.dx), r = Math.round((z - WM.z0) / WM.dz); return c >= 0 && r >= 0 && c < WM.size && r < WM.size && WM.mask[r * WM.size + c] >= 160; } : null;
+  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH), isWater });
   let acAo = null; try { acAo = await loadC172Ao(); } catch (e) { console.warn("aircraft AO:", e); }
   const model = buildC172(acAo ? { ao: acAo } : {});
   // The instrument faces' own light (NIGHT.panel): set on the model's material before the aircraft pass reads it.
@@ -264,7 +267,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
   // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
-  const moduleCtx = { gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  const moduleCtx = { worldData: opts.worldData ?? null, gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
   // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none

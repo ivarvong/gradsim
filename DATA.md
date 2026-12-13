@@ -50,6 +50,19 @@ All come from the sources in the table above; nothing from OpenStreetMap (ODbL) 
 `world/ground.json` and `world/materials.json` name the live product; a rebake writes a new hashed directory and
 moves the pointer.
 
+| `baked/water-naip-*.png` (in git, 1.3 MB) + `water-naip.json`: land evidence inside the NHD water mask | 1.3 MB | NAIP 2024 4-band (dec4 2.4 m), NHD bounds | `python -I bake/world_water_naip.py <gradsim-data> web/world web/lab/hero/world/baked` |
+
+**Where the page finds the out-of-git products.** The world module reads them from one base URL: `opts.worldData`
+given to `createHeroRenderer` (passed to the parts as `shared.data`), else `web/lab/hero/world/data/` beside the module.
+In a working copy that path is a symlink, `ln -s <gradsim-data>/world web/lab/hero/world/data` (and
+`<gradsim-data>/world/ground -> ../ground`). Without it the page still runs: the ground falls back to the in-git WebP
+imagery with no material map, roofs keep the wide product's forms; nothing 404s except `ground.json`/`roofs.json`.
+**Hosting for a deploy (not set up; no Cloudflare resource was created):** 1.12 GB in 18,603 files (16,405 KTX2 photo
+tiles, 2,194 material PNGs, 2 roof files, 4 pointer JSONs; the largest file is under 1 MB). That is over the 20,000-file
+budget of one Workers static-assets version once the site's own files are counted, so it needs either (a) an R2
+bucket (or any static host with CORS) mapped to one URL and given to the page as `worldData`, or (b) the pyramids
+packed into a few hundred <= 25 MiB bundles with a byte-range index and a bundle reader in `world/ground-tiles.js`.
+
 ## Aircraft and physics sources
 
 - **Cessna 172P.** The FAA Type Certificate Data Sheet 3A12 (`docs/sources/faa-tcds-3a12-rev89.pdf`) is a US-government

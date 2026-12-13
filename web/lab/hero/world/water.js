@@ -103,6 +103,7 @@ struct VOut {
   @location(2) cur: vec4f,
   @location(3) prev: vec4f,
   @location(4) hw: vec2f,      // wave height at the vertex, surface level
+  @location(5) @interpolate(flat) lvl: f32,   // the clip level that drew it (the fragment drops the folded cells inside the finer level)
 }
 @vertex fn vs(@location(0) grid: vec2f, @builtin(instance_index) inst: u32) -> VOut {
   let L = W.clip[inst]; let s = L.z; let CN = W.q.z;
@@ -137,7 +138,7 @@ struct VOut {
   if (wf.shore < -(3.0 * sEff + 40.0)) { o.pos.z = -o.pos.w; }
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
-  o.rxz = rxz; o.rel = rel; o.hw = vec2f(d.y, level);
+  o.rxz = rxz; o.rel = rel; o.hw = vec2f(d.y, level); o.lvl = f32(inst);
   return o;
 }`;
 
@@ -309,6 +310,15 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let px = vec2i(i.pos.xy);
   let uv = i.pos.xy * F.res.zw;
   let gx = dpdx(i.rxz); let gy = dpdy(i.rxz);
+  // A level's vertices inside the next finer level's square are pulled onto its nearest edge, to fold those cells
+  // away; but a cell whose corners went to two different edges (along the square's diagonals) unfolds into a sliver
+  // across the hole, kilometres long, whose straight chord sagged metres under the curved surface and won the depth
+  // test over the finer level: the bed depth behind the surface (and the tone) stepped along a straight line across
+  // the water wherever one did (world notebook rounds t15-t19: wdbg=48, one level over the whole near screen).
+  if (i.lvl > 0.5) {
+    let f = W.clip[u32(i.lvl) - 1u]; let half = W.q.z * f.z - 0.01 * f.z; let q = F.camPos.xz + i.rxz - f.xy;
+    if (max(abs(q.x), abs(q.y)) < half) { discard; }
+  }
   let rel = i.rel; let dist = length(rel); let V = -rel / dist;
   let xz = F.camPos.xz + rel.xz;
   let wf = fieldAt(xz, gx, gy);
@@ -330,7 +340,12 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let coplanar = sm == 3 || (abs(sceneY - i.hw.y) < amp && abs(sceneDist - dist) < amp / max(V.y, 0.02) * 1.5);
   if (alpha <= 0.004 || (dist > sceneDist * 1.0002 + 0.02 && !coplanar)) { discard; }
   let under = sceneDist - dist;
-  let carved = sm != 3 && sd > 0.0 && under > 0.3 && !coplanar;
+  // How carved the bed is, 0..1: the tests above, softened. As a hard switch the two bed models met along a straight
+  // line across far water where the coplanar test flipped (round t02: a 4% step in the body radiance, wdbg=22).
+  let cpA = smoothstep(1.0, 2.0, abs(sceneY - i.hw.y) / amp);
+  let cpB = smoothstep(1.0, 2.0, abs(sceneDist - dist) / (amp / max(V.y, 0.02) * 1.5));
+  let cw = select(0.0, smoothstep(0.3, 1.2, under) * max(cpA, cpB), sm != 3 && sd > 0.0);
+  let carved = cw > 0.0;
 
   // ---- waves: mean slope and its unresolved variance, in the wave frame (x downwind) ------------------------------
   let ww = weightsAt(xz, wf, depthW);
@@ -418,13 +433,17 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
     if (rd <= 0.0 || F.misc.z / rd < F.misc.z / i.pos.z) { ruv = uv; }
     bedPre = textureSampleLevel(sceneT, lin, ruv, 0.0).rgb * exp(-Kd * dv * 1.15 - cb * path) * 0.8;
   }
-  let vol = Rinf * Ed / PI * (vec3f(1.0) - exp(-Kd * dv * (1.0 / muS + 1.0 / muV)));
+  let volC = Rinf * Ed / PI * (vec3f(1.0) - exp(-Kd * dv * (1.0 / muS + 1.0 / muV)));
+  bedPre *= cw;
+  let dvU = depthW; let pathU = depthW / muV;
+  let volU = Rinf * Ed / PI * (vec3f(1.0) - exp(-Kd * dvU * (1.0 / muS + 1.0 / muV)));
   var bed = vec3f(0.0);
-  if (!carved) {
+  if (cw < 1.0) {
     // No carved bed: one of the type's own, lit through the water above it, with ripple-scale mottling.
     let mot = 0.8 + 0.4 * vnoise(xz * 0.35) * vnoise(xz * 1.3 + 9.0);
-    bed = T.bed.rgb * mot / PI * (EdSun * exp(-Kd * dv / muS) + Esky * 0.93 * exp(-Kd * dv * 1.2)) * exp(-cb * path);
+    bed = T.bed.rgb * mot / PI * (EdSun * exp(-Kd * dvU / muS) + Esky * 0.93 * exp(-Kd * dvU * 1.2)) * exp(-cb * pathU);
   }
+  let vol = mix(volU, volC, cw); bed *= 1.0 - cw;
   // 0.54: what of the upwelling light crosses the interface into a given solid angle (the n^2 law and internal reflection).
   var Lw = (vol + bed) * 0.54 * (1.0 - Fm);
   // Light through the crests toward a low sun (FAKED in shape; the colour is the water's own single-scattering albedo).
@@ -464,7 +483,27 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
     else if (W.q.w < 3.5) { c = vec3f(Nw.x, Nw.z, sig) * 0.5 + vec3f(0.25, 0.25, 0.0); }
     else if (W.q.w < 4.5) { c = vec3f(f32(ti) / 8.0, ww.U / 10.0, wf.fetch / 16.0) * 0.2; }
     else if (W.q.w < 5.5) { c = dbgG * 0.2; }
-    else { c = vec3f(luma(Esun) * 1e-5, luma(glit * ex) * 0.01, sqrt(vr.x + vr.y)) * 0.2; }
+    else if (W.q.w < 8.5) { c = vec3f(luma(Esun) * 1e-5, luma(glit * ex) * 0.01, sqrt(vr.x + vr.y)) * 0.2; }
+    else if (W.q.w < 9.5) { c = vec3f(shadow, sat(dist / 4000.0), 0.0) * 0.2; }   // 9: the sun shadow term, and distance
+    else if (W.q.w < 10.5) { c = refl / (1.0 + refl) * 0.2; }                 // 10..12: the reflection, the body, the bed
+    else if (W.q.w < 11.5) { c = Lw / (1.0 + Lw) * 0.2; }
+    else if (W.q.w < 12.5) { c = vec3f(Fm, ex, 0.0) * 0.2; }
+    else { c = vec3f(ap.a, luma(ap.rgb) / (1.0 + luma(ap.rgb)), luma(bedPre) / (1.0 + luma(bedPre))) * 0.2; }
+  }
+  if (W.q.w > 19.5) {   // 20..: one term as a sawtooth of log2 luminance (8 teeth per stop: a 4% step shows as a 0.45 jump)
+    var t = Lo;
+    let k = i32(W.q.w - 19.5);
+    if (k == 1) { t = refl; } else if (k == 2) { t = Lw; } else if (k == 3) { t = bedPre; } else if (k == 4) { t = ap.rgb; }
+    else if (k == 5) { t = vec3f(Fm); } else if (k == 6) { t = vec3f(ap.a); } else if (k == 7) { t = Esky; } else if (k == 8) { t = glit + 1e-6; } else if (k == 9) { t = vec3f(cw + 0.01); } else if (k == 10) { t = vec3f(depthW + 0.01); } else if (k == 11) { t = vec3f(max(under, 0.01)); } else if (k == 12) { t = Ed; } else if (k == 13) { t = vec3f(muV); } else if (k == 14) { t = vec3f(min(sceneDist, 1e6)); } else if (k == 15) { t = vec3f(dist); } else if (k == 16) { t = vec3f(sd * 1e6); } else if (k == 17) { t = vec3f(max(i.hw.y - sceneY, 0.01)); }
+    c = vec3f(fract(log2(max(luma(t), 1e-8)) * 8.0)) * 0.3;
+    // 38: where the depth buffer puts the scene point behind this pixel, as a 100 m checker of its x and z (W).
+    // 39: the scene's height (1 m and 10 m sawtooth); 40: the surface's level from the vertex (0.1 m and 1 m).
+    if (k == 19) { c = vec3f(fract(sceneY), fract(sceneY * 0.1), 0.0) * 0.3; }
+    if (k == 20) { c = vec3f(fract(i.hw.y * 10.0), fract(i.hw.y), 0.0) * 0.3; }
+    // 48: the clip level that drew the pixel (R its index / 12, G odd levels), B the surface's departure from the
+    // curved level at the pixel (+-10 m; a long chord sags under it).
+    if (k == 28) { let e = i.rel.y - (i.hw.y + i.hw.x - F.camPos.y - dot(i.rel.xz, i.rel.xz) / (2.0 * EARTH_R)); c = vec3f(i.lvl / 12.0, f32(i32(i.lvl) % 2), saturate(0.5 + e / 20.0)) * 0.3; }
+    if (k == 18) { let sp = F.camPos.xz - V.xz * min(sceneDist, 1e5); c = vec3f(fract(sp.x / 100.0), fract(sp.y / 100.0), 0.0) * 0.3; }
   }
   var o: FOut;
   o.color = vec4f(mix(textureLoad(sceneT, px, 0).rgb, c, alpha), 1.0);
