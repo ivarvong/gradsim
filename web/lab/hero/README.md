@@ -404,7 +404,31 @@ the cockpit (it uncovers the world). Run it yourself:
 
     python3 -m http.server 8000 --directory web &
     nice uv run -q --with playwright python web/lab/hero/tools/budget.py --base http://127.0.0.1:8000 \
-        --views chase,cockpit,alt3k,clouds --tiers ultra,high [--only full,veg] --out budget.json
+        --split --views chase,cockpit,alt3k,clouds --tiers ultra,high --out budget.json
+
+`--split` (`?split=1`) is the per-module mode and the one to use: each drawer (terrain, scenery, aircraft, every
+module) gets its own G-buffer pass and its own pass per shadow cascade, each with GPU timestamps (the
+`timestamp-query` feature is on in Chrome on Metal without flags), and every cascade is redrawn every frame (the
+moving-camera cost). Apple's tiler starts a pass's vertex work early and runs the independent cascades side by side, so
+raw pass intervals overlap (their sum ran to 1.6x the frame). A pass is therefore charged how far it moves the frame's
+end (`end - max(begin, previous end)`), and the charges are the median over the quietest quarter of the n frames. They
+partition the frame's GPU busy time by construction: the script prints sum/busy and flags anything outside 0.9-1.1
+(two contended runs did, and their re-runs read 0.99). Without `--split`, the script ablates (`?veg=0` and so on);
+under load that resolves only modules above about 3 ms.
+
+Measured at lead d20037b, 2560x1600, every cascade redrawn (ms; budget in brackets; under load averages of 20-27,
+every run adding up to within 0.9-1.1):
+
+| view | tier | frame | veg | terrain | world | aircraft | scenery | clouds | core |
+|---|---|---|---|---|---|---|---|---|---|
+| chase | ultra | 26.4 (33.3) | **16.3** (7) | 2.9 | 0.7 | 1.0 | 0.0 | - | 5.4 |
+| chase | high | 25.5 (16.7) | **15.4** (3.5) | **2.7** (2) | ~1 | 1.1 | 0.1 | - | 5.5 |
+| cockpit | ultra | 26.6 | **17.9**: G-buffer 7.5 behind the panel, cascade 1 7.3 | 1.5 | 0.8 | 0.7 | 0.0 | - | 5.7 |
+| cockpit | high | 23.4 | **15.2** | 1.5 | 0.7 | 0.6 | 0.0 | - | 5.4 |
+| 3,000 ft | ultra | 19.1 | **8.8** | 3.0 | 1.0 | - | 0.1 | - | 6.2 |
+| 3,000 ft | high | 16.4 | **6.6** | **2.5** | ~1.6 | 0.9 | 0.2 | - | 5.5 |
+| clouds (chase) | ultra | 76.3 | **18.8** | 4.2 | 0.4 | - | 0.0 | **46.5** (5) | 6.4 |
+| clouds (chase) | high | 91.1 (contended) | **20.3** | 2.8 | 0.5 | 1.0 | 0.4 | **58.0** (2.5) | 8.1 |
 
 ## Capturing frames (rule for every visual agent)
 
