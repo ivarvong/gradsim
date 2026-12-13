@@ -28,7 +28,7 @@ export default async function ground(ctx, shared) {
   const att = { detail, cracksLayer: DETAIL.indexOf("cracks"), tier: Q.get("q") === "high" ? 1 : 0 };
   const info = { photo: "webp (old imagery)", materials: "none" };
   let index = null, reader = null;
-  const gp = Q.get("photo06") === "0" ? null : await json(data + "ground.json");
+  const gp = Q.get("photo06") === "0" || !data ? null : await json(data + "ground.json");
   if (gp) { try { att.photo = await ktx2Source(gpu, data + gp.index, data + gp.dir); info.photo = gp.dir + " " + att.photo.format; } catch (e) { console.warn("world/ground: no 0.6 m pyramid:", e); } }
   // The material map describes the photograph it was baked from: without that photograph it would relight the wrong shadows.
   const mp = att.photo && Q.get("mats") !== "0" ? await json(data + "materials.json") : null;

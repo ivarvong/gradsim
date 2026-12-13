@@ -133,18 +133,21 @@ class Lidar:
         for d in lib or []: sys.path.append(d)
         self.work = work; self.cache = OrderedDict(); self.fetched = 0; self.bytes = 0
     def stats(self): return {"nodes": self.fetched, "MB": round(self.bytes / 1e6)}
-    def node(self, name, key):
+    def fetch(self, name, key):
         import laspy
         from world_buildings import get, EPT
-        k = (name, key)
-        if k in self.cache: self.cache.move_to_end(k); return self.cache[k]
         data = get(f"{EPT}{name}/ept-data/{key}.laz"); self.fetched += 1; self.bytes += len(data)
         las = laspy.read(io.BytesIO(data))
         x, y = np.asarray(las.x), np.asarray(las.y)
         lon = np.degrees(x / 6378137.0); lat = np.degrees(2 * np.arctan(np.exp(y / 6378137.0)) - np.pi / 2)
-        v = (lat, lon, np.asarray(las.z, np.float32), np.asarray(las.classification, np.uint8), np.asarray(las.return_number, np.uint8), np.asarray(las.number_of_returns, np.uint8))
+        return (lat, lon, np.asarray(las.z, np.float32), np.asarray(las.classification, np.uint8), np.asarray(las.return_number, np.uint8), np.asarray(las.number_of_returns, np.uint8))
+    def put(self, k, v):
         self.cache[k] = v
         if len(self.cache) > 400: self.cache.popitem(last=False)
+    def node(self, name, key):
+        k = (name, key)
+        if k in self.cache: self.cache.move_to_end(k); return self.cache[k]
+        v = self.fetch(name, key); self.put(k, v)
         return v
     def solid(self, world, k, r0, r1, c0, c1):
         from world_buildings import nodes
@@ -155,8 +158,14 @@ class Lidar:
         shape = (r1 - r0, c1 - c0)
         gs = np.zeros(shape); gc = np.zeros(shape); above = np.zeros(shape); single = np.zeros(shape)
         pts = []
-        for name, depth in self.SETS:
-            for key, _ in nodes(name, depth, (south, west, north, east), os.path.join(self.work, "ept-" + name)):
+        want = [(name, key) for name, depth in self.SETS for key, _ in nodes(name, depth, (south, west, north, east), os.path.join(self.work, "ept-" + name))]
+        # Fetch the missing nodes eight at a time (the bake waits on the network, not the CPU).
+        import concurrent.futures as cf
+        miss = [w for w in want if w not in self.cache]
+        if miss:
+            with cf.ThreadPoolExecutor(8) as pool: got = list(pool.map(lambda w: self.fetch(*w), miss))
+            for w, v in zip(miss, got): self.put(w, v)
+        for name, key in want:
                 lat, lon, z, cls, rn, nr = self.node(name, key)
                 m = (lat > south) & (lat < north) & (lon > west) & (lon < east) & (cls != 7) & (cls != 18)
                 if m.any(): pts.append((lat[m], lon[m], z[m], cls[m], rn[m], nr[m]))

@@ -386,9 +386,9 @@ fn parking(xz: vec2f, gx: vec2f, gy: vec2f, fp: f32) -> Paint {
     }
     // Paint breaks up where aggregate tops wear through it: fine noise near, its mean far.
     let near = sat(1.6 - max(hu, hv) / 0.04);
-    let grain = mix(0.72, smoothstep(0.25, 0.75, vnoise(xz * 23.0) * 0.6 + vnoise(xz * 61.0) * 0.4 + 0.15), near);
+    let grain = mix(0.82, smoothstep(0.2, 0.7, vnoise(xz * 23.0) * 0.6 + vnoise(xz * 61.0) * 0.4 + 0.15), near);
     let patchy = 0.75 + 0.5 * vnoise(xz * 0.9 + 3.0);
-    let keep = sat((1.0 - wear * 0.9) * patchy) * grain;
+    let keep = sat((1.0 - wear * 0.65) * patchy) * grain;
     o.cov = max(o.cov, cov * keep);
     o.rgb = rgb;
     if (blue > 0.0) { o.cov = max(o.cov, blue * keep); o.rgb = mix(rgb, vec3f(0.02, 0.08, 0.30), blue); }
@@ -396,7 +396,9 @@ fn parking(xz: vec2f, gx: vec2f, gy: vec2f, fp: f32) -> Paint {
     if (tH == 1u || tH == 2u) {
       let q = vec2f((u - (i + 0.5) * P) / 0.55, (s - 1.7) / 0.8);
       let rad = length(q) + 0.35 * (vnoise(xz * 3.1) - 0.5);
-      o.oil = max(o.oil, here.b * (1.0 - smoothstep(0.35, 1.0, rad)) * (0.6 + 0.4 * vnoise(xz * 7.0)));
+      // Not every stall has a leaker: B over a third; and at range a stain is a faint tone, not a dot pattern.
+      let amt = sat((here.b - 0.35) * 1.6) * mix(0.35, 1.0, sat(1.5 - max(hu, hv) / 0.08));
+      o.oil = max(o.oil, amt * (1.0 - smoothstep(0.3, 1.0, rad)) * (0.5 + 0.5 * vnoise(xz * 7.0)));
     }
   }
   return o;
@@ -675,7 +677,7 @@ struct VOut {
       if (pav > 0.2) {
         let pt = parking(xz, gx, gy, fpMax);
         let g = smoothstep(0.2, 0.6, pav) * (1.0 - smoothstep(1.5, 3.0, fpMax));
-        base = mix(base, base * 0.5, pt.oil * g); r2 = mix(r2, 0.5, pt.oil * g);
+        base = mix(base, base * 0.62, pt.oil * g); r2 = mix(r2, 0.55, pt.oil * g);
         base = mix(base, pt.rgb * 0.85, pt.cov * g);   // traffic paint, a little dirty
         r2 = mix(r2, 0.7, pt.cov * g); h += 0.0008 * pt.cov;
       }

@@ -69,7 +69,7 @@ export default async function buildings(ctx, shared) {
   const [roofs, streets] = await Promise.all([
     // The refit lives out of git (gradsim-data, DATA.md): data/roofs.json names the live bake. Without it the roofs are
     // the wide product's own (no request for a file that is not there).
-    Q.get("broofs") === "0" ? null : fetch(new URL("roofs.json", shared.data)).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    Q.get("broofs") === "0" || !shared.data ? null : fetch(new URL("roofs.json", shared.data)).then((r) => (r.ok ? r.json() : null)).catch(() => null)
       .then((m) => (m ? loadRoofs(new URL(`${m.dir}/${m.file}`, shared.data)) : null)),
     Q.get("bstreets") === "0" ? null : loadStreets(ctx.base)]);
 

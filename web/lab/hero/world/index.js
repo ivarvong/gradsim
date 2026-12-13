@@ -33,9 +33,13 @@ export async function worldModule(ctx) {
   if (only === "0") return null;
   const want = only ? new Set(only.split(",")) : null;
   // The products out of git (DATA.md "The hero renderer's world": the 0.6 m photograph, the material map, the roof refit):
-  // `opts.worldData` from the page (createHeroRenderer opts, passed in ctx), else world/data/ beside this file (a symlink
-  // to gradsim-data in a working copy). Every part fetches them from shared.data; with none there the parts fall back.
-  const data = new URL(ctx.worldData ?? "./data/", import.meta.url).href;
+  // `opts.worldData` from the page (createHeroRenderer opts, passed in ctx), else ?worlddata=<url>, else world/data/
+  // beside this file (a symlink to gradsim-data) ONLY when served from this machine (a working copy). A deployed page
+  // without the data (its hosting is not approved yet) asks for none of it: shared.data is null and every part keeps
+  // its fallback (the wide imagery, the product's roofs), with no 404 in the console.
+  const local = /^(localhost|127\.0\.0\.1|\[::1\]|::1)$/.test(globalThis.location?.hostname ?? "");
+  const where = ctx.worldData ?? Q.get("worlddata") ?? (local ? "./data/" : null);
+  const data = where ? new URL(where, import.meta.url).href : null;
   const shared = { env: createEnv(ctx), fields: {}, lamps: null, parts: {}, data };
   const parts = [];
   for (const [name, load] of PARTS) {
