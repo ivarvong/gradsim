@@ -17,7 +17,7 @@ const upstream = async (url) => {
   throw new Error("unexpected " + url);
 };
 const asked = [];
-const pageFetch = async (path) => { asked.push(path); return handleWx(new Request("https://gradsim.test" + path), { fetch: upstream, cache: null, now: NOW }); };
+const pageFetch = async (path) => { asked.push(path); return handleWx(new Request("https://gradsim.test" + path), { fetch: upstream, now: NOW }); };
 
 test("a preset: the scenario is the preset's other lines and the wx lines; no fetch", async () => {
   const scene = { kind: "flight", vehicle: "c172", place: "hpn", wx: "summer-thermals" };

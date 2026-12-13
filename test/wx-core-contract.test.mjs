@@ -41,7 +41,7 @@ test("an archived hour's wx lines and its METAR, for the core", async () => {
     if (u.pathname === "/json/raob.py") return new Response(fx("iem_raob_okx.json"));
     throw new Error("unexpected " + url);
   };
-  const res = await handleWx(new Request("https://gradsim.test/wx?station=KHPN&time=2024-07-24T00:00Z"), { fetch: upstream, cache: null, now: Date.parse("2026-12-12T23:05:00Z") });
+  const res = await handleWx(new Request("https://gradsim.test/wx?station=KHPN&time=2024-07-24T00:00Z"), { fetch: upstream, now: Date.parse("2026-12-12T23:05:00Z") });
   const b = await res.json();
   const m = decodeMetar(b.metar.raw);
   const w = m.wind;

@@ -49,7 +49,7 @@ test("a /wx response's briefing: raw and decoded reports, sources with https lin
     if (u.pathname === "/json/raob.py") return new Response(fx("iem_raob_okx.json"));
     throw new Error(url);
   };
-  const res = await handleWx(new Request("https://x.test/wx?station=KHPN&time=2024-07-24T00:00Z"), { fetch, cache: null, now: Date.parse("2026-12-12T23:05:00Z") });
+  const res = await handleWx(new Request("https://x.test/wx?station=KHPN&time=2024-07-24T00:00Z"), { fetch, now: Date.parse("2026-12-12T23:05:00Z") });
   const data = await res.json();
   const m = briefingModel(data);
   assert.equal(m.synthetic, false);

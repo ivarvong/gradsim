@@ -64,7 +64,7 @@ function osOf(ua) {
 }
 
 async function sink(request, env) {
-  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST", "cache-control": "no-store" } });
   const origin = request.headers.get("origin");
   if (origin && !ORIGINS.has(origin)) return empty(403);
   const declared = Number(request.headers.get("content-length") ?? "0");
@@ -189,8 +189,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/t") return sink(request, env);
-    // Real weather (worker/wx.js): METAR, TAF and a profile, reduced to the page's weather record. Cached per hour.
-    if (url.pathname === "/wx") return handleWx(request, { waitUntil: ctx?.waitUntil?.bind(ctx) });
+    // Real weather (worker/wx.js): METAR, TAF and a profile, reduced to the page's weather record. Cache-Control picks the TTL.
+    if (url.pathname === "/wx") return handleWx(request);
     // Immutable blobs (worker/blobs.js). DE440 shards are /blobs/de440/<file>. Reads are public; writes need the admin token.
     if (url.pathname.startsWith("/blobs/")) return handleBlobs(request, env, ctx);
     if (url.pathname === "/mcp") {
@@ -201,6 +201,6 @@ export default {
       const asset = await codeAsset(request, env);
       if (asset) return asset;
     }
-    return new Response(null, { status: 404 });
+    return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   },
 };

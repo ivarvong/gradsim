@@ -14,11 +14,16 @@ state. Blob bytes live in the SQLite Durable Object below. `web/` itself is a co
 
 - `entrypoint: './worker/index.js'`. `scripts/build.mjs` walks its relative imports with no bundler, flattens each
   module name, and rewrites those specifiers. The built entry re-exports `BlobStore`.
+- `cache: { enabled: true, crossVersionCache: true }`: [Workers Cache](https://developers.cloudflare.com/workers/cache/)
+  sits in front of every Worker `fetch()`. A fresh cached `GET`/`HEAD` is answered at the edge without running
+  Worker code. `Cache-Control` on the response is the only control. `crossVersionCache` keeps immutable blobs
+  (and short-TTL weather) across deploys. Static assets not in `runWorkerFirst` stay on the assets layer
+  (`web/_headers`); enabling Workers Cache bills those requests at the Worker request rate.
 - `assets.runWorkerFirst: ['/t', '/mcp', '/wx', '/blobs/*', '/code/*']`: the Worker runs before the asset lookup for those paths. The
   `*` matches nested paths. Every other asset request is answered by the assets layer without running Worker code.
   A `/code/<name>.<12 hex>.js` request the selected version does not have is answered from the unhashed
-  copy of that file, `cache-control: no-store`. A `.wasm` miss is not: it is a bare 404, like any other request that
-  matches no asset (see "The core archive").
+  copy of that file, `cache-control: no-store`. A `.wasm` miss is not: it is a bare 404 with `no-store`, like any
+  other Worker 404 (see "The core archive").
 - `assets.notFoundHandling: 'none'`: a missing file is a real 404, never `index.html`. The tile loader treats a 404 as
   "absent" and draws the parent tile instead (`docs/serving.md`), so a fallback page would break it.
 - `assets.htmlHandling: 'auto-trailing-slash'` (`/index.html` redirects to `/`).
@@ -59,8 +64,9 @@ also add a `migrations` list. The class has to be a named export of `worker/inde
 checks the written bundle and `worker.config.json` for both.
 
 One Durable Object, named `gradsim-blobs`, holds every key (10 GB). Chunks are at most 4 MiB because a SQLite row is
-at most 8 MB. `caches.default` stores successful `GET`s for a year. A `DELETE` drops that colo's cache entry only;
-other colos keep an immutable hit until it expires, which is why a content-addressed name is not reused for new bytes.
+at most 8 MB. Workers Cache stores successful `GET`s for a year (`Cache-Control: public, max-age=31536000, immutable`,
+plus `Content-Type`, `Content-Length` and an ETag). A `DELETE` calls `ctx.cache.purge({ pathPrefixes })` when that
+API is present (global Instant Purge). A content-addressed name is not reused for new bytes. Details: `docs/blobs.md`.
 
 The DE440 span is not in git. After `python3 -I bake/de440_stream.py` has written `out/de440-stream/` (header plus
 785 shards) and this version is receiving traffic:
@@ -69,8 +75,9 @@ The DE440 span is not in git. After `python3 -I bake/de440_stream.py` has writte
 BLOB_ADMIN_TOKEN=... node scripts/upload-de440.mjs --origin https://gradsim.com
 ```
 
-The script `HEAD`s each key and skips one whose size and ETag already match. It uploads the rest with
-`x-content-sha256`, four at a time, and checks the count is 786.
+The script `HEAD`s each key and skips one whose size and strong ETag already match (a matching ETag with no
+`Content-Length` is still a skip). It uploads the rest with `x-content-sha256`, four at a time, and checks the
+count is 786.
 
 ## The build and content hashing (`scripts/build.mjs`)
 
@@ -132,11 +139,27 @@ day the archive adds about 1 MB a day to git, for good. **Move the archive to R2
 where it now copies. The page, the links and the tests do not change. Until then a build that never shipped (a
 branch's intermediate core) is archived too; that is harmless and is the reason for the threshold.
 
-## Caching: `web/_headers`
+## Caching: Workers Cache and `web/_headers`
+
+Worker routes (`runWorkerFirst`) go through [Workers Cache](https://developers.cloudflare.com/workers/cache/).
+A cacheable `GET`/`HEAD` is stored from the response's `Cache-Control`. Dynamic and error responses set
+`no-store` so they are never stored: `POST /t`, `POST /mcp`, `PUT`/`DELETE /blobs/<key>`, 4xx/5xx, a hashed
+`/code/` stand-in, and a Worker 404.
+
+| Worker path | Cache-Control | Why |
+|---|---|---|
+| `GET`/`HEAD /blobs/<key>` | `public, max-age=31536000, immutable` | content-addressed bytes, ETag of the SHA-256 |
+| `GET`/`HEAD /wx` live or < 3 h old | `public, max-age=60, s-maxage=600` | later METARs and the TAF may still arrive |
+| `GET`/`HEAD /wx` an hour ≥ 3 h old | `public, max-age=2592000, s-maxage=2592000, immutable` | archived observations |
+| hashed `/code/<name>.<12 hex>.js` hit | `public, max-age=31536000, immutable` | the assets layer's header, passed through |
+| unhashed `/code/<name>.js` | `no-cache` | the twin changes every deploy |
+| hashed `/code/` JS miss served from the twin | `no-store` | must not pin the stand-in under the hashed URL |
+| `/t`, `/mcp`, writes, errors, Worker 404 | `no-store` | never cache a dynamic or empty miss |
 
 `_headers` is written for the built layout, not for `web/` served as is. It is not itself served, holds at most 100
 rules, and its rules apply in file order. When two rules match a path their values are joined with a comma, so a
-narrower rule first detaches the header (`! Cache-Control`) and then sets its own.
+narrower rule first detaches the header (`! Cache-Control`) and then sets its own. These rules apply to the assets
+layer (paths that are not `runWorkerFirst`).
 
 | Path | Cache-Control | Why |
 |---|---|---|

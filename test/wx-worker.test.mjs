@@ -1,5 +1,5 @@
 // GET /wx (worker/wx.js) with the network stubbed by the recorded fixtures (test/fixtures/wx/): the reduction, the
-// sources, the subrequest count, the cache and every error. No test touches the network.
+// sources, the subrequest count, Cache-Control, and every error. No test touches the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -32,15 +32,11 @@ function stub(over = {}) {
   };
   return { fetch, calls };
 }
-function memoryCache() {
-  const m = new Map();
-  return { m, match: async (req) => m.get(req.url)?.clone() ?? undefined, put: async (req, res) => { m.set(req.url, res.clone()); } };
-}
 const get = (q) => new Request(`https://gradsim.test/wx?${q}`);
 
 test("live at KHPN: AWC METAR and TAF, GFS 18Z f005; 3 subrequests; a record that meets the contract", async () => {
-  const s = stub(), cache = memoryCache();
-  const res = await handleWx(get("station=KHPN"), { fetch: s.fetch, cache, now: NOW_LIVE });
+  const s = stub();
+  const res = await handleWx(get("station=KHPN"), { fetch: s.fetch, now: NOW_LIVE });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=600");
   const b = await res.json();
@@ -69,16 +65,17 @@ test("live at KHPN: AWC METAR and TAF, GFS 18Z f005; 3 subrequests; a record tha
   for (const l of d.state.levels) assert.ok(l.h > 113 + 50);
   assert.equal(b.briefing.category, "VFR");
   assert.equal(b.clouds.cover, 0, "CLR: no cumulus");
-  // Second request: from the cache, no upstream call.
-  const again = await handleWx(get("station=khpn&time=live"), { fetch: s.fetch, cache, now: NOW_LIVE + 20 * 60000 });
-  assert.equal(again.headers.get("x-wx-cache"), "hit");
-  assert.equal(s.calls.length, 3);
+  // Workers Cache sits in front of the Worker. A unit test always runs the handler, so a second request fetches again.
+  const again = await handleWx(get("station=khpn&time=live"), { fetch: s.fetch, now: NOW_LIVE + 20 * 60000 });
+  assert.equal(again.status, 200);
+  assert.equal(again.headers.get("cache-control"), "public, max-age=60, s-maxage=600");
+  assert.equal(s.calls.length, 6);
   assert.equal((await again.json()).blob, b.blob);
 });
 
 test("a past hour beyond AWC's 30 days: IEM METAR and TAF archives, the nearest radiosonde (KOKX), immutable", async () => {
-  const s = stub(), cache = memoryCache();
-  const res = await handleWx(get("station=KHPN&time=2024-07-24T00:00Z"), { fetch: s.fetch, cache, now: NOW_LIVE });
+  const s = stub();
+  const res = await handleWx(get("station=KHPN&time=2024-07-24T00:00Z"), { fetch: s.fetch, now: NOW_LIVE });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "public, max-age=2592000, s-maxage=2592000, immutable");
   const b = await res.json();
@@ -109,26 +106,26 @@ test("a past hour beyond AWC's 30 days: IEM METAR and TAF archives, the nearest 
 
 test("a GFS failure falls back to the radiosonde (4 subrequests); a missing profile leaves a surface-only record", async () => {
   const s = stub({ "nomads.ncep.noaa.gov": () => new Response("<html>busy</html>", { status: 200 }) });
-  const b = await (await handleWx(get("station=KHPN"), { fetch: s.fetch, cache: null, now: NOW_LIVE })).json();
+  const b = await (await handleWx(get("station=KHPN"), { fetch: s.fetch, now: NOW_LIVE })).json();
   assert.equal(b.subrequests, 4);
   assert.equal(b.profile.source, "raob");
   assert.match(b.warnings[0], /no "GRIB".*radiosonde was used instead/);
   const t = stub({ "nomads.ncep.noaa.gov": () => new Response("", { status: 503 }), "raob.py": () => new Response('{"profiles":[]}') });
-  const c = await (await handleWx(get("station=KHPN"), { fetch: t.fetch, cache: null, now: NOW_LIVE })).json();
+  const c = await (await handleWx(get("station=KHPN"), { fetch: t.fetch, now: NOW_LIVE })).json();
   assert.equal(c.profile.source, "none");
   assert.equal(decodeWx(c.blob).state.levels.length, 0);
   assert.equal(c.warnings.length, 2);
   checkContract(c.scenario);
   // A GRIB from another run than the one asked for is refused, not used.
   const u = stub();
-  const later = await (await handleWx(get("station=KHPN"), { fetch: u.fetch, cache: null, now: NOW_LIVE + 6 * 3600000 })).json();
+  const later = await (await handleWx(get("station=KHPN"), { fetch: u.fetch, now: NOW_LIVE + 6 * 3600000 })).json();
   assert.equal(later.profile.source, "raob");
   assert.match(later.warnings[0], /the file is 2026-12-12T18:00:00Z f5, 2026-12-13T00:00:00Z f5 was asked for/);
 });
 
 test("errors are JSON with a code, never a hang, never cached", async () => {
-  const s = stub(), cache = memoryCache();
-  const call = async (q, o = {}) => { const r = await handleWx(get(q), { fetch: s.fetch, cache, now: NOW_LIVE, ...o }); return [r.status, await r.json(), r.headers.get("cache-control")]; };
+  const s = stub();
+  const call = async (q, o = {}) => { const r = await handleWx(get(q), { fetch: s.fetch, now: NOW_LIVE, ...o }); return [r.status, await r.json(), r.headers.get("cache-control")]; };
   for (const [q, status, code] of [
     ["", 400, "bad-station"], ["station=HPN", 400, "bad-station"], ["station=KHPN&time=yesterday", 400, "bad-time"],
     ["station=KHPN&time=2027-01-01T00:00Z", 400, "time-in-future"], ["station=KHPN&time=1975-01-01T00:00Z", 400, "time-too-early"],
@@ -147,7 +144,12 @@ test("errors are JSON with a code, never a hang, never cached", async () => {
   [st, body] = await call("station=KHPN", { fetch: down.fetch });
   assert.equal(st, 502); assert.equal(body.error, "upstream-error");
   // An upstream that never answers: the AbortSignal ends it.
-  const hang = stub({ "api/data/metar": (u, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason))) });
+  const hang = stub({ "api/data/metar": (u, init) => new Promise((_, reject) => {
+    const fail = (err) => reject(err);
+    init.signal.addEventListener("abort", () => fail(init.signal.reason));
+    // AbortSignal.timeout is unref'd in some Node versions; a ref'd timer keeps the test alive until abort.
+    setTimeout(() => fail(Object.assign(new Error("timeout"), { name: "TimeoutError" })), 50);
+  }) });
   const t0 = Date.now();
   [st, body] = await call("station=KHPN", { fetch: hang.fetch, timeoutMs: 50 });
   assert.equal(st, 504); assert.equal(body.error, "upstream-timeout");
@@ -155,13 +157,14 @@ test("errors are JSON with a code, never a hang, never cached", async () => {
   const nodew = stub({ "api/data/metar": () => new Response(JSON.stringify([{ rawOb: "KHPN 122256Z 00000KT 10SM CLR A3027", obsTime: 1797116160, lat: 41, lon: -73, elev: 100 }])) });
   [st, body] = await call("station=KHPN", { fetch: nodew.fetch });
   assert.equal(st, 422); assert.equal(body.error, "incomplete-report");
-  assert.equal(cache.m.size, 0, "no error was cached");
-  assert.equal((await handleWx(new Request("https://gradsim.test/wx?station=KHPN", { method: "POST" }), { fetch: s.fetch, cache })).status, 405);
+  const post = await handleWx(new Request("https://gradsim.test/wx?station=KHPN", { method: "POST" }), { fetch: s.fetch });
+  assert.equal(post.status, 405);
+  assert.equal(post.headers.get("cache-control"), "no-store");
 });
 
 test("a TAF failure does not fail the weather; a recent hour is cached for 10 minutes only", async () => {
   const s = stub({ "api/data/taf": () => new Response("", { status: 500 }) });
-  const res = await handleWx(get("station=KHPN&time=2026-12-12T22:00Z"), { fetch: s.fetch, cache: null, now: NOW_LIVE });
+  const res = await handleWx(get("station=KHPN&time=2026-12-12T22:00Z"), { fetch: s.fetch, now: NOW_LIVE });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=600");
   const b = await res.json();
@@ -203,9 +206,9 @@ test("the Worker routes /wx", async () => {
 });
 
 test("a position finds the nearest station that reports; land cover from NLCD; bad positions are refused", async () => {
-  const s = stub(), cache = memoryCache();
+  const s = stub();
   // HPN's runway 16 threshold is about 1.6 km from KHPN's reference point: the nearest station.
-  const res = await handleWx(get("lat=41.0613&lon=-73.7027"), { fetch: s.fetch, cache, now: NOW_LIVE });
+  const res = await handleWx(get("lat=41.0613&lon=-73.7027"), { fetch: s.fetch, now: NOW_LIVE });
   assert.equal(res.status, 200);
   const b = await res.json();
   assert.equal(b.station, "KHPN");
@@ -213,11 +216,11 @@ test("a position finds the nearest station that reports; land cover from NLCD; b
   // White Plains' 0.1 degree cell is mostly developed (NLCD 22-24): urban.
   assert.equal(decodeWx(b.blob).state.land, "urban");
   assert.ok(b.scenario.includes("wx land urban"));
-  // The station's own request is now a hit: a position shares its station's entry.
-  const again = await handleWx(get("station=KHPN"), { fetch: s.fetch, cache, now: NOW_LIVE });
-  assert.equal(again.headers.get("x-wx-cache"), "hit");
+  const again = await handleWx(get("station=KHPN"), { fetch: s.fetch, now: NOW_LIVE });
+  assert.equal(again.status, 200);
+  assert.equal((await again.json()).station, "KHPN");
   for (const q of ["lat=41&lon=-500", "lat=41", "lat=41&lon=-73&station=KHPN", "lat=0&lon=-150"]) {
-    const r = await handleWx(get(q), { fetch: s.fetch, cache, now: NOW_LIVE });
+    const r = await handleWx(get(q), { fetch: s.fetch, now: NOW_LIVE });
     assert.ok(r.status === 400 || r.status === 404, `${q}: ${r.status}`);
     assert.ok((await r.json()).error);
   }

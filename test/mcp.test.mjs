@@ -42,6 +42,7 @@ test("initialize, tools, and a refused GET", async () => {
   assert.deepEqual(list.body.result.tools.map((t) => t.name), ["build_url", "describe_url", "list_places", "find_event"]);
   const get = await handleMcp(new Request("https://gradsim.com/mcp", { method: "GET" }), ctx);
   assert.equal(get.status, 405);
+  assert.equal(get.headers.get("cache-control"), "no-store");
   const note = await handleMcp(new Request("https://gradsim.com/mcp", {
     method: "POST", headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),

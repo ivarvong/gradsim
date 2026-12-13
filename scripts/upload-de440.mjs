@@ -31,8 +31,14 @@ export function de440Objects(manifest) {
 export function decideHead(status, headers, file) {
   if (status === 404) return "upload";
   if (status !== 200) return "error";
-  const size = Number(headers.get("content-length"));
-  if (size === file.bytes && etagMatches(headers.get("etag"), file.sha256)) return "skip";
+  const etagOk = etagMatches(headers.get("etag"), file.sha256);
+  const raw = headers.get("content-length");
+  // A streamed HEAD can omit Content-Length. Number(null) is 0, which is not the file's size, and must not
+  // turn a matching strong ETag into a conflict.
+  if (raw == null || raw === "") return etagOk ? "skip" : "conflict";
+  if (!/^\d+$/.test(raw)) return "conflict";
+  const size = Number(raw);
+  if (size === file.bytes && etagOk) return "skip";
   return "conflict";
 }
 

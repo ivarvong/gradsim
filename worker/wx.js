@@ -12,17 +12,19 @@
 //           (RAOB_SITES, from IEM's RAOB network list) at the nearest 00Z or 12Z launch, from IEM's RAOB JSON.
 //           A GFS failure falls back to the radiosonde; a missing profile leaves the record surface-only, said so.
 //
-// Upstream subrequests per cache miss: METAR 1, then TAF 1 and profile 1 in parallel: 3; 4 when GFS fails and the
-// radiosonde is tried. A cache hit makes none. Each has an 8 s timeout (AbortSignal.timeout); nothing hangs.
+// Upstream subrequests on a Worker miss: METAR 1, then TAF 1 and profile 1 in parallel: 3; 4 when GFS fails and the
+// radiosonde is tried. A Workers Cache hit never runs this handler. Each has an 8 s timeout (AbortSignal.timeout);
+// nothing hangs.
 //
-// Cache (caches.default, keyed by the canonical request: station and the hour, `live` resolved to the current hour):
+// Cache-Control (Workers Cache, keyed by the request URL; `live` is resolved to the current hour in the body):
 //   live                       s-maxage 600 (10 min), max-age 60
 //   an hour less than 3 h ago  s-maxage 600 (later reports and the TAF may still arrive)
 //   an hour 3 h or more ago    s-maxage and max-age 30 days, immutable
-// Errors are JSON { error, message } with a 4xx or 5xx status, never cached.
+// Errors are JSON { error, message } with a 4xx or 5xx status, Cache-Control: no-store.
 //
 // Land cover (`wx land`, the sun's heating) at the station from NLCD (web/wx/land.js, 0.1 deg majority class); grass
-// outside the conterminous US. A lat/lon request resolves to a station first, so it shares that station's cache entry.
+// outside the conterminous US. A lat/lon request resolves to a station first; Workers Cache keys the URL, so the
+// position and the station are separate entries.
 
 import { decodeMetar, decodeTaf } from "../web/wx/metar.js";
 import { encodeWx, completeWx, quantiseWx } from "../web/wx/blob.js";
@@ -42,7 +44,6 @@ const GFS_DAYS = 9.5;         // NOMADS keeps 10
 const GFS_LAG = 5 * HOUR;     // a cycle's 0.25 deg files are complete about 4 h after it (judgement, with margin)
 const GFS_LEVELS = [1000, 975, 950, 925, 900, 850, 800, 750, 700, 600, 500];
 const TIMEOUT_MS = 8000;
-const CACHE_VERSION = 1;
 
 /** US radiosonde sites launching today (IEM RAOB network list, US, online, no archive end; ranges and Lamont left out). */
 export const RAOB_SITES = [
@@ -309,23 +310,17 @@ function canonicalAt(station, q, now) {
 }
 
 /**
- * The handler. `opts`: fetch (upstream, default the global), cache (default caches.default when present), now (UTC
- * ms), waitUntil (to store in the cache after answering), timeoutMs.
+ * The handler. `opts`: fetch (upstream, default the global), now (UTC ms), timeoutMs.
+ * Caching is Workers Cache, from the Cache-Control on the response; this handler always runs on a miss.
  */
 export async function handleWx(request, opts = {}) {
-  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET, HEAD", "cache-control": "no-store" } });
   const url = new URL(request.url);
   const nowMs = opts.now ?? Date.now();
   const ctx = { fetch: opts.fetch ?? globalThis.fetch.bind(globalThis), now: Math.floor(nowMs / 1000), timeoutMs: opts.timeoutMs ?? TIMEOUT_MS, subrequests: [] };
-  const cache = opts.cache !== undefined ? opts.cache : globalThis.caches?.default ?? null;
   let req;
   try { req = canonical(url, ctx.now); } catch (e) { return errorResponse(e); }
-  const cacheKey = new Request(`${url.origin}/wx/v${CACHE_VERSION}/${req.key}`);
-  if (cache) {
-    const hit = await cache.match(cacheKey);
-    if (hit) { const h = new Headers(hit.headers); h.set("x-wx-cache", "hit"); return new Response(hit.body, { status: hit.status, headers: h }); }
-  }
-  let body, fellBack = false;
+  let body;
   try {
     // A position's nearest station may have no report for the hour: the next nearest, up to three.
     for (let i = 0; ; i++) {
@@ -333,7 +328,6 @@ export async function handleWx(request, opts = {}) {
         if (!(e instanceof WxError && e.code === "no-report" && req.near?.[i + 1])) throw e;
         const next = canonicalAt(req.near[i + 1].icao, url.searchParams, ctx.now);
         req = { ...next, near: req.near, at: req.at };
-        fellBack = true;
       }
     }
   } catch (e) {
@@ -343,14 +337,7 @@ export async function handleWx(request, opts = {}) {
   const old = !req.live && ctx.now - req.T >= 3 * HOUR;
   const cc = req.live ? "public, max-age=60, s-maxage=600" : old ? "public, max-age=2592000, s-maxage=2592000, immutable" : "public, max-age=60, s-maxage=600";
   body.cache = { key: req.key, cacheControl: cc };
-  const res = json(body, 200, cc);
-  res.headers.set("x-wx-cache", "miss");
-  // A fallback's answer is another station's: not stored under the nearest one's key (that station had no report).
-  if (cache && !fellBack) {
-    const put = cache.put(cacheKey, res.clone());
-    if (opts.waitUntil) opts.waitUntil(put); else await put;
-  }
-  return res;
+  return json(body, 200, cc);
 }
 
 async function build(ctx, req) {
