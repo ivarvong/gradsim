@@ -93,6 +93,7 @@ import { surfaceAngles } from "./data/aircraft.js";
 import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
+import { createHiZ } from "./hiz.js";
 
 const RAD = Math.PI / 180;
 // ?split=1 (the frame budget's per-module mode, tools/budget.py): the G-buffer and every shadow cascade are split into
@@ -102,7 +103,7 @@ const RAD = Math.PI / 180;
 // is what it is for.
 const SPLIT = typeof location !== "undefined" && new URLSearchParams(location.search).get("split") === "1";
 const DRAWERS = ["terrain", "scenery", "aircraft", "m0", "m1", "m2", "m3"];
-export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES,
+export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "hiz", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES,
   ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`))];
 
 /**
@@ -267,7 +268,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
   // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
-  const moduleCtx = { worldData: opts.worldData ?? null, gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  // Shared Hi-Z (hiz.js): this frame's depth as a max-distance pyramid, built after the G-buffer, for the next frame's
+  // occlusion culling. Modules: ctx.hiz.view (every mip), ctx.hiz.ubuf (its matrix), HIZ_WGSL's hizVisible().
+  const hiz = createHiZ(gpu);
+  const moduleCtx = { hiz, worldData: opts.worldData ?? null, gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
   // A module drawn before the terrain in the G-buffer (front to back): m.occluder, or veg/ (it covers the ground).
   const occluder = (m) => m.occluder ?? m.name === "veg";
@@ -282,6 +286,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const gAlbedo = tex(gpu, "g albedo", GB[0], rw, rh, "rs"), gNormal = tex(gpu, "g normal", GB[1], rw, rh, "rs"), gMat = tex(gpu, "g mat", GB[2], rw, rh, "rs"), gMotion = tex(gpu, "g motion", GB[3], rw, rh, "rs");
     const depth = tex(gpu, "depth", "depth32float", rw, rh, "rs");
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
+    hiz.resize(rw, rh, g.depthView);   // before setTargets: a module rebinds ctx.hiz.view there
     aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
     const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView(), skyVis.view, terrain.farShadow2T.createView());
@@ -535,6 +540,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       for (const m of MODS) if (!occluder(m)) m.drawGBuffer?.(pass, st);
       pass.end();
     }
+    if (!SKIP.has("hiz")) hiz.encode(enc, st.vpNJ, st.eye, st.cam.near, prof);
     if (S.pt) ensurePt();
     if (S.pt && pt) {
       pt.encode(enc, { FU, eye: st.eye, fs: ac ? st.fs : null, S, groundAt, worldKey: String(imageryDone),
@@ -601,7 +607,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   const core = {
-    S, gpu, world, objects, model, scenery, terrain, clouds, skyVis, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
+    S, gpu, world, objects, model, scenery, terrain, clouds, skyVis, hiz, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
     bootSeconds: (performance.now() - t0) / 1000,

@@ -437,6 +437,21 @@ through three tries (re-run later; don't merge on a 2). The lead refreshes the b
 module brings an overrun down, so the line ratchets toward the budget. Since 08a54fa veg/ is drawn before the terrain
 (G-buffer front to back, `occluder`): terrain's G-buffer at the default tier went 2.23 -> 1.03 ms in chase.
 
+### Shared Hi-Z for occlusion culling (`hiz.js`, `ctx.hiz`)
+
+After the G-buffer the renderer reduces the frame's depth into a max-distance pyramid (r32float, level 0 = half the
+render size, the minimum of reversed-Z per texel: Greene et al. 1993; the sphere test of Hill and Collin 2011). It
+costs 0.03 ms of frame (0.32 raw, overlapped). A module's cull for the NEXT frame binds `ctx.hiz.view` (every mip,
+`texture_2d<f32>`, textureLoad only) and `ctx.hiz.ubuf` (uniform: the pyramid's own unjittered matrix, eye, near, size),
+pastes `HIZ_WGSL(group, tBinding, uBinding)` and calls `hizVisible(centreW, radius)`. That returns false only when the
+sphere lies wholly behind what last frame saw. Rebind on `setTargets`: the view changes with the render size. Built
+after `drawGBuffer`, so a cull submitted from `drawGBuffer` (veg/'s) reads the previous frame's pyramid with that
+frame's matrix. Anything outside last frame's view, at the near plane, or past 20 km is visible. Test (lab, 1280x800,
+96 ground spots): spheres 150 m above the ground all visible unless the aircraft covers them; spheres 40 m under the
+ground hidden in 72-84 of 96 (the rest straddle the horizon, conservatively visible). For veg/: test each instance's
+bounding sphere in the cull, and for the shadow cascades only the camera's frustum applies (the pyramid is the
+camera's). For clouds/: `hizT` at a coarse level bounds the scene depth of a march tile.
+
 ## Path to the hero renderer as the flight page's default (lead's estimate, 2026-12-12)
 
 What `?r=2` lacks before it can replace `render.js` (WebGL2 stays the fallback without WebGPU). Times are one agent's
