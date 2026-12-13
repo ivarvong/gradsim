@@ -239,7 +239,7 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
           el("div", { className: f.fixed ? "pass" : "fail" }, f.fixed ? "Fixed: " : "Closer, not fixed: ", `${was} → ${now}`),
           el("ul", { className: "advice" }, ...f.advice.lines.map((l) => el("li", {}, l.text + "."))),
           el("div", { className: "note" }, `Flown, on average over the ${((f.stretch[1] - f.stretch[0]) / 120).toFixed(0)} s corrected: ${measured || "a change too small to name"}. Controls moved ${change} of travel (rms). ` +
-            `${f.iterations} iterations (${tm.dual} with derivatives, ${tm.values} trials), ${secs.toFixed(1)} s, started from the saved state at ${seconds(tm.startedFrom)}. Replayed and rescored: ${f.verdict}.${f.newlyFailed.length ? " Now failing: " + f.newlyFailed.join(", ") : ""}`),
+            `${f.iterations} iterations (${tm.dual} with derivatives, ${tm.values} trials), ${secs.toFixed(1)} s, started from the saved state at ${seconds(tm.startedFrom)}. Replayed and rescored: ${f.verdict}.${f.newlyFailed.length ? " Now failing: " + f.newlyFailed.join(", ") + "." : ""}${f.unjudged?.length ? " Not judged (settled after the corrected stretch ends): " + f.unjudged.join(", ") + "." : ""}`),
           el("div", { className: "row" }, el("button", { textContent: "Watch it with the corrected flight as a ghost", onclick: watch }))));
         draw();
       } catch (err) { button.textContent = "Coach failed: " + err.message; }

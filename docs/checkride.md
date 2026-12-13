@@ -101,44 +101,100 @@ laptop (a replay at roughly 700 ticks a second while the page also draws).
 
 ## What would have fixed it
 
-For a failed criterion the coach supports (steep-turn altitude; landing sink rate, touchdown point and centreline),
-"What would have fixed it?" searches for the smallest change to the pilot's own controls that passes it, and shows it
-replayed and rescored, with its trace dashed on the timeline and "Watch the corrected flight" / "Watch mine".
+For a failed criterion the coach supports, "What would have fixed it?" searches for the nearest flight that passes it
+and says the correction the way an instructor would: "1.5° more nose-up by 3 s into the slow flight, then …", "add
+200 rpm by 33 s into the turn", "begin the flare 0.4 s earlier". Then "Watch it with the corrected flight as a ghost"
+replays the pilot's flight with the corrected one as a translucent second aircraft beside it, in step, over a split
+timeline (yours above, the corrected flight below, one playhead; click it to move both).
 
-- The change is a few hats in time (eight: four on each of two controls) over the stretch that matters: the steep
-  turn from its roll-in to its roll-out on the stick and the throttle; the last twelve seconds before touchdown on the
-  stick and the throttle (sink, point) or the ailerons and rudder (centreline).
-- `core/src/c172/coach.rs` flies the stretch on `Dual<8>` from the recorded state, through the same step as the
+Supported criteria (`COACHED` in `web/checkride/coach.js`): steep turn altitude, airspeed and roll-out; landing and
+short-field sink, touchdown point and centreline; pattern altitude and airspeed; slow-flight altitude, airspeed and
+heading; power-off and power-on stall recovery ("promptly").
+
+### The correction, in a pilot's terms
+
+A correction is up to eight numbers, each a hat in time on one thing a pilot holds (`core/src/c172/coach.rs`, `Kind`):
+
+- **Hold** (pitch attitude in degrees, bank in degrees, power in rpm): a change of the target the pilot holds, from
+  what the pilot's own flight had at that instant. The control is the pilot's recorded one plus a steady hand's
+  proportional-derivative law on the difference (`HOLD`: the stick 3.5 per radian of attitude and 0.6 per rad/s; the
+  ailerons 2.2 and 0.5; the throttle a hundredth per rad/s of crankshaft speed). With every number zero the law adds
+  nothing and the flight is the recorded one (to 1e-9; `core/tests/coach.rs`).
+- **Lead** (seconds): the same target moved earlier, the flare begun sooner (to first order: the pilot's own rate of
+  change of attitude there, times the lead).
+- **Hat** (per cent of travel, open loop): the rudder in a centreline correction.
+
+Every manoeuvre's basis holds pitch, power and bank together. This was measured, not assumed: on the 179 ft
+steep-turn sag, more back pressure with the bank left open loop made things worse (+2° of pitch: −194 ft, +4°: −236 ft:
+the added pull steepened the bank), and with the bank held it fixed them (+2°: −103 ft, +4°: −43 ft). Where the bank
+is held only for its feedback (the downwind, slow flight, stalls), moving it costs ten times as much.
+
+The advice is what the corrected flight actually did, not what was commanded: for each hat, the mean change in pitch
+attitude, bank or rpm over the middle half of the hat against the pilot's own flight (a power target the airplane
+could not reach, full throttle already, is not advice). It is listed in order of time; changes under a quarter of
+the largest in a group are left out.
+
+### The search
+
+- `core.coach(rows, shapes, coeffs)` flies the stretch on `Dual<8>` from a saved state, through the same step as the
   simulator, and returns after every tick the quantities graded (height above the runway, along and across, vertical
-  speed, attitude, true airspeed, altitude) with their exact derivatives by each hat's height (`sim_coach`). The
-  touchdown moves with the controls: its time's derivative is minus the height's derivative over the sink rate.
-- Each iteration: one dual rollout, then the minimum of the change's size (its squared change summed over the ticks)
-  plus a heavy penalty on every sample the linearisation puts outside its band (or near its edge), solved as a small
-  normal-equation system; a step is kept only if the flight it gives is less out of band (halved up to five times;
-  no control moves more than 0.15 of its travel per iteration). Every quantity the task grades is constrained, not
-  only the failed one.
-- The result is rounded to the wire's thousandths, written as a log that ends at the stretch's end (the pilot's later
-  controls flown open loop from another state would be another flight), replayed by the core, and scored by the
-  scorer. "Fixed" is that verdict.
+  speed, attitude, heading, true airspeed, altitude, angle of attack, crankshaft speed), their exact derivatives by
+  each number, contact, and the controls as applied. `{ derivatives: false }` flies the same flight on `Dual<0>`
+  (values bit-identical, `core/tests/coach.rs`).
+- Every quantity the task grades is a constraint over its window, with a quarter of the tolerance kept as margin (the
+  linearisation and the wire's rounding use some of it); a window that opens on reaching its band (the downwind's
+  level-off, slow flight once established, the steep turn's bank) holds its first second to the band itself. Events
+  move with the controls: the touchdown (height), the roll-out (wings within 5°) and the stall recovery (the angle of
+  attack falling back through its value at the recorded recovery), each time's derivative minus the quantity's
+  derivative over its rate.
+- Each iteration: one rollout with derivatives; the smallest, smoothest change (the mean squared change of each target
+  in units of its per-iteration cap, plus the squared differences of neighbouring hats) under a heavy penalty on every
+  sample the linearisation puts outside its band, a few small normal-equation solves; then trials flown without
+  derivatives, kept only if less out of band. A trust region caps each number per iteration (3° of attitude or bank,
+  300 rpm, 0.5 s of lead).
+- Continuation for large failures: the targets of samples out of band are moved a fraction `tau` of the way to the
+  band; a failed step quarters `tau` (the targets come back to where the linearisation holds), a kept one doubles it.
+  The search stops in band, or within the band less a smaller margin; the replay decides.
+- Speed: the search starts at the stretch, not at tick 0. A live flight keeps a saved state every two seconds and the
+  scorer's sample of every tick; the worker loads the nearest state at or before the stretch, and the corrected
+  flight is scored by the same scorer resumed from the pilot's own samples up to the stretch. A verified link's
+  replay keeps both in the worker. The worker runs one job at a time, beside the page.
+- The corrected log is the controls the last rollout applied, rounded to the wire's thousandths, to the stretch's end;
+  it is flown from the saved state, sealed with the fingerprint it ends on, and scored. The tests replay every
+  corrected log from tick 0: the same fingerprint and the same result digest as the checkpointed scoring. A criterion
+  the pilot's flight settled after the corrected log ends (the pattern's legs) is reported as not judged, not as broken.
 - What the derivatives leave out: the discrete state (flaps, engine and systems updates, the touchdown record)
-  advances on values, as `grad` does. Against central differences of the whole flight the derivatives agree to
-  3.9 % at worst (`core/tests/coach.rs`).
+  advances on values. Against central differences of the whole flight they agree to 3.9 % of an entry open loop and
+  15 % with holds (the held engine update fed back through the rpm law); the search only steers by them.
 
-Results (2026-12-12, an M-series laptop shared with other heavy jobs; the times are upper bounds):
+Results (2026-12-12; an M-series laptop with a load average of 30 to 35 from other agents' jobs, so every time is an
+upper bound; Node, one core):
 
-| Flight | Criterion | Before | After (replayed, rescored) | Change (rms of travel) | Iterations | Time |
+| Flight | Criterion | Before | After (replayed from tick 0, rescored) | Advice (abridged) | Iterations | Time |
 |---|---|---|---|---|---|---|
-| air work pilot, altitude sinking 5 ft/s in the turns | steep turn left, altitude | -114 ft | -98.8 ft: pass, nothing else in the task broken | pitch 0.9 %, throttle 5.7 % over 36 s | 2 | Node 66 s; Chrome main thread 52.9 s; Chrome worker beside the drawing page 200.7 s |
-| keyboard pilot, flare from 2 m | landing, point | 488 ft past | 63 ft past: pass | pitch 0.23 %, throttle 0.19 % over 15 s | 1 | Node 77 s |
-| keyboard pilot (auto-rudder) | landing, centreline | 8.9 ft right | 1.95 ft right: pass | roll 0.15 %, yaw 0.08 % over 15 s | 1 | Chrome main thread 64.1 s |
+| air work pilot, altitude target sinking 5 ft/s | steep turn left, altitude | −114 ft | −82 ft: pass | add 108 rpm by 33 s; +0.4° nose-up by 22 s | 1 (2 dual, 2 trials) | 10.8 s search, 2.4 s scoring |
+| the same at 8 ft/s | steep turn left, altitude | −179 ft | −67 ft: pass | +1.1° nose-up by 22 s; add 177 to 201 rpm through the turn; 1° more left bank | 2 (3 dual, 2 trials) | 13.0 s search |
+| keyboard pilot, flare from 2 m | landing, point | 488 ft past | 259 ft past: pass | 0.4° more nose-down 5 s before touchdown | 1 (1 dual, 2 trials) | 6.0 s in all |
+| air work pilot, stick held back 3.6 s after the break | power-off stall, recovery | 4.03 s | 0.52 s: pass | 11° more nose-down by 3 s after the break, then 15° more nose-up by 6 s | 8 | 15.7 s search |
+| air work pilot, 25 % less power in slow flight | slow flight, altitude | lowest 3,455 ft, below its band | 3,538 ft: pass | 1.5° nose-up and 344 rpm more by 3 s in | 2 | 15.9 s in all |
+| keyboard pilot | pattern, downwind altitude | −124 ft | −99.9 ft: pass | +1.6° nose-up by 8 s; add 77 then 163 rpm | 6 (7 dual, 12 trials) | 132.6 s search (a 95 s stretch) |
 
-Most of each time is the two plain replays of the whole flight (to the stretch's start, and the corrected flight's
-verification), not the search: one dual rollout of the 36 s steep turn takes about 2 s. Chrome and Node give the same
-corrected flights bit for bit.
+Before this, the coach replayed the whole flight from tick 0 twice per request (to the stretch, and to verify) and
+searched open-loop stick and throttle hats: the 114 ft sag took 66 to 100 s in Node and 200 s in a Chrome worker; the
+179 ft sag was not fixed (best −108 ft); the landing took 77 to 93 s. The replay to the stretch is now at most 239
+ticks from a saved state (0.1 s); a flight's saved states and samples cost one replay when the worker has neither
+(7 to 24 s here for a 3 to 6 minute flight; a live flight has them already).
 
-What it does not do yet: a steep turn sagging 179 ft (the air work pilot at 8 ft/s) comes back to -108 ft after eight
-iterations and stops, not fixed (the altitude responds to the stick through the phugoid and the throttle saturates;
-the penalty search with a trust region is slow there). The landing's float is very sensitive: a fraction of a percent
-of stick moves the touchdown hundreds of feet, so its "fix" is a real answer about this model but not advice a
-student could fly. The corrected flight is shown on the timeline beside the pilot's and replayed in the same view in
-turn ("Watch the corrected flight", "Watch mine"); there is no split-screen view.
+The ghost, checked in headless Chromium (SwiftShader) on the 179 ft sag's corrected flight: drawn on every frame
+(`sim.inspect("aircraft").ghost`), no page errors, the pilot's aircraft sinking below it and the split timeline under
+both.
+
+The ghost's interface to a renderer is one field, `vehicle.ghost`: a vehicle-shaped pose `{ body, pitch, roll, yaw,
+snapshot, alpha, tick }` (`web/checkride/ghost.js`); the WebGL renderer draws it translucent at constant alpha
+(`web/layers/aircraft.js drawGhost`), and any renderer that draws the vehicle from `vehicle.body` (the WebGPU one
+reads `vehicle.body` and `vehicle.snapshot` the same way) can draw it from `vehicle.ghost.body`.
+
+What it does not do yet: the pattern's stretch is the whole downwind (95 s), so each rollout costs several seconds and
+the search there takes minutes; the coach works on one criterion at a time; its advice is a target profile at three
+or four instants, not a continuous instruction; and the landing's float is very sensitive (a fraction of a degree
+moves the touchdown hundreds of feet), so its advice is true of this model but finer than a student can fly.

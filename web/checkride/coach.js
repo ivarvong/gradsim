@@ -414,8 +414,14 @@ export async function nearestPass(core, logText, mission, result, id, { maxItera
   timing.verify = (now() - t1) / 1000;
   const was = result.tasks[p.taskIndex].criteria.find((x) => x.id === id), task = scored.result.tasks[p.taskIndex];
   const after = task.criteria.find((x) => x.id === id);
-  // In the same task, what passed before and fails now.
-  const newlyFailed = task.criteria.filter((x) => x.pass === false && result.tasks[p.taskIndex].criteria.some((y) => y.id === x.id && y.pass === true)).map((x) => x.id);
+  // In the same task, what passed before and fails now. A criterion the pilot's flight settled after the corrected
+  // log ends (the pattern's legs, judged at the turn to final) cannot be judged on the corrected flight: it is listed
+  // apart, not counted as broken.
+  const settledAt = (y) => y.worst?.tick ?? (y.window ? y.window[1] : -1);
+  const was_ = result.tasks[p.taskIndex].criteria;
+  const broken = task.criteria.filter((x) => x.pass === false && was_.some((y) => y.id === x.id && y.pass === true));
+  const newlyFailed = broken.filter((x) => !(settledAt(was_.find((y) => y.id === x.id)) >= b)).map((x) => x.id);
+  const unjudged = broken.filter((x) => settledAt(was_.find((y) => y.id === x.id)) >= b).map((x) => x.id);
   const size = {};
   for (const [name, j] of Object.entries(CONTROL)) {
     if (!p.shapes.some((s) => s.control === j)) continue;
@@ -428,7 +434,7 @@ export async function nearestPass(core, logText, mission, result, id, { maxItera
     coefficients: c, shapes: p.shapes, advice: advise(p, c, first, track, rows.length), startState: start.state,
     before: { value: was.value, min: was.min, max: was.max, worst: was.worst }, after: after ? { value: after.value, min: after.min, max: after.max, worst: after.worst, pass: after.pass } : null,
     linear: { before, after: { violation: violation(samples_), worst: worstOf(samples_) } },
-    newlyFailed, taskStatus: task.status,
+    newlyFailed, unjudged, taskStatus: task.status,
     size, history, log: text, trace: scored.trace, result: scored.result, digest: scored.digest, verdict: scored.verdict,
   };
 }

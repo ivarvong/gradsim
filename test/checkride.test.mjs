@@ -276,3 +276,35 @@ test("what would have fixed it: the keyboard pilot's late flare floats 488 ft pa
   assert.ok(fix.before.value > 400 && fix.after.value >= 0 && fix.after.value <= 400);
   assert.equal(fix.fixed, true);
 });
+
+test("what would have fixed it: a steep turn that sagged 179 ft (the pitch held with the bank held)", async () => {
+  const flight = flyAirwork(core, MISSIONS.airwork, { steepBank: 46, turnAltitude: 8 });
+  const fix = await coached(flight.text, MISSIONS.airwork, "steepTurn/altitude");
+  assert.ok(fix.before.min < -170 && fix.after.min >= -100);
+  assert.equal(fix.fixed, true);
+  assert.ok(fix.advice.lines.find((l) => l.name === "pitch attitude").points.some((q) => q.value > 0.5), "more nose-up, measured");
+});
+
+test("what would have fixed it: a stall recovered in 4 s, said as the nose lowered first", async () => {
+  const flight = flyAirwork(core, MISSIONS.airwork, { recoverStick: 0.45, recoverHold: 3.6 });
+  const fix = await coached(flight.text, MISSIONS.airwork, "powerOffStall/promptly");
+  assert.ok(fix.before.value > 3 && fix.after.value <= 3);
+  assert.equal(fix.fixed, true);
+  const pitch = fix.advice.lines.find((l) => l.name === "pitch attitude");
+  assert.ok(pitch.points[0].value < -1, "the first change is the nose lowered");
+});
+
+test("what would have fixed it: slow flight sinking below its altitude, in attitude and power", async () => {
+  const flight = flyAirwork(core, MISSIONS.airwork, { slowPower: -0.25 });
+  const fix = await coached(flight.text, MISSIONS.airwork, "slowFlight/altitude");
+  assert.equal(fix.fixed, true);
+  assert.deepEqual(fix.newlyFailed, []);
+});
+
+test("what would have fixed it: the keyboard pilot's downwind 124 ft low", async () => {
+  const flight = flyKeyCircuit(core, world, { assistOn: true });
+  const fix = await coached(flight.text, MISSIONS["first-solo"], "pattern/altitude");
+  assert.ok(fix.before.min < -100 && fix.after.min >= -100);
+  assert.equal(fix.after.pass, true);
+  assert.deepEqual(fix.newlyFailed, [], "nothing judged on the corrected stretch broke");
+});
