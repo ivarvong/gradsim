@@ -452,7 +452,7 @@ fn airTauSeg(h0: f32, h1: f32, len: f32, mie: f32) -> vec3f {
     iM = 1.2 * (exp(-max(h0, 0.0) / 1.2) - exp(-max(h1, 0.0) / 1.2)) / dh;
   }
   let o = 0.5 * (max(0.0, 1.0 - abs(h0 - 25.0) / 15.0) + max(0.0, 1.0 - abs(h1 - 25.0) / 15.0));
-  return (vec3f(5.802e-3, 13.558e-3, 33.1e-3) * iR + vec3f(4.436e-3 * mie * iM) + vec3f(0.650e-3, 1.881e-3, 0.085e-3) * o) * len;
+  return (vec3f(7.004e-3, 14.578e-3, 32.976e-3) * iR + vec3f(4.436e-3 * mie * iM) + vec3f(2.483e-3, 1.851e-3, 0.0) * o) * len;
 }
 /** Air transmittance from the camera to distance t (m) along dir: the same medium as ATMOS_WGSL's, integrated in
  *  four pieces whose heights follow the sphere (ratios of the transmittance LUT are not smooth near the horizon). */

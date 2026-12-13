@@ -470,6 +470,47 @@ slices cost 3.4, 3.0, 1.1, 1.8, 1.1, 0.5 ms (by form count; the heavy forms come
 in the last slice) 1.4-2.4 ms in cascades 2-3. Getting under 1.5 ms needs balanced slices (for example the cull
 hashing instances into n buckets, impostors included) and n of about 8. That is veg/'s change.
 
+## High-altitude far field: the plan for the SR-71's view (lead, 2026-12-12; for the owner's call)
+
+At 85,000 ft (25.9 km) the horizon is 575 km out and the ground fills the lower half of every view. Measured on the
+flight page (`?r=2&vehicle=sr71`, lead notebook rounds/H03-H07): a pixel of a 1600 px, 70-degree view covers about
+30 m at nadir (25 km), 120 m at 100 km and 600 m at 400 km. Today the far field has Blue Marble at 500 m (one texel is
+18 pixels at nadir: the soft look in fl850) in two tiers centred on the region, 4 x 3 and 16 x 12 degrees, and a 5 km
+continental base past them. At Mach 3.2 (about 1 km/s) the outer tier is left in about 10 minutes. There are no
+clouds above the volumetric range. Fixed today: the water stripes (658d07e), the water's haze past 90 km (7a7e804),
+the magenta twilight (f8faed9).
+
+1. **Imagery: a streamed geodetic clipmap (Landsat/Sentinel-2 at 30 m, CONUS) replacing Blue Marble wherever there is
+   data.** Source: NASA HLS v2.0 (Harmonized Landsat 8/9 + Sentinel-2, 30 m surface reflectance; NASA lists it as
+   open, U.S. government work; Copernicus Sentinel data are free with attribution). We make our own cloud-free
+   seasonal median composite in `bake/`, about 8 M km^2, with the same de-lighting the region's NAIP gets. The
+   alternative, EOX Sentinel-2 cloudless (10 m, ready-made), is CC BY 4.0 only for the 2016 mosaic; 2018 onwards
+   is CC BY-NC-SA, which is excluded. So 2016-only if at all. Format: KTX2/BC7 tiles in a quadtree, 1 byte per
+   texel. CONUS at 30 m is about 9 GB, plus 120 m and 480 m pyramids (+33 %), so it must be hosted (R2-style; a
+   new Cloudflare resource, so Ivar's approval). Streaming at 1 km/s: the 30 m ring (100 km wide) needs about
+   0.1 MB/s, trivial. GPU: one more 2D-array page table in `farSurface`, about +0.3 ms at 2560x1600. Work: bake 2-3
+   days (compute bound: about 2 TB of HLS granules read from AWS Open Data for one season; or start with the
+   flight-plan corridor), streaming and page table 1.5 days (the region's `ground-tiles.js` page table already does
+   this for NAIP; it would be generalised to geodetic tiles), lookdev 1 day.
+2. **Relief at that scale.** Copernicus GLO-30 or SRTM 1" (30 m; public domain) heights in the same tiles (r16
+   float). Normals from them in the fragment shader, and the outer far-shadow map (400 km, 195 m texels) extended to
+   follow the aircraft. Sky visibility from the same heights (skyvis.js's horizon method at 4 km texels). At 30 m, 3DEP
+   already covers CONUS in the inner tier. +0.2 ms. 1.5 days.
+3. **Clouds from above.** The clouds module's volumetric range ends tens of km out. From 85,000 ft the deck is the
+   main subject: a far-field cloud layer (the clouds agent's far layer) as a 2.5D slab (coverage, base, top,
+   optical depth per 2 km texel) ray-marched in a few steps per pixel beyond the volumetric range. It is lit with the
+   same atmosphere and casts shadows on the ground (the outer far-shadow map takes its optical depth). Weather from
+   our own synthetic fields. A real day's cloud is possible from GOES-16/18 ABI (NOAA, public domain), 2 km
+   cloud-top height and optical depth: a bake, later. GPU target about 1.5 ms at the high tier. Owner: clouds; 3-4
+   days.
+4. **Atmosphere at 26 km.** Already physical (the camera's altitude is in the LUTs; the transmittance-LUT AP past
+   90 km and the per-channel spectral fit hold at any height). The sky's limb and the stars (sky-almanac) by night
+   are separate. 0.5 day of lookdev with references (U-2 and SR-71 photographs of known date and place, for
+   comparison only, not shipped).
+
+Total: about 9-11 agent-days, of which hosting (1) needs approval. Without hosting, a corridor bake (a 200 km-wide
+strip along a fixed SR-71 route, about 1 GB in git-lfs or the static assets' limits) is the fallback.
+
 ## Path to the hero renderer as the flight page's default (lead's estimate, 2026-12-12)
 
 What `?r=2` lacks before it can replace `render.js` (WebGL2 stays the fallback without WebGPU). Times are one agent's
