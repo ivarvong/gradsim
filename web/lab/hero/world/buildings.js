@@ -67,7 +67,9 @@ export default async function buildings(ctx, shared) {
   const { gpu, Q } = ctx, { device } = gpu;
   const style = styleFor(ctx), high = Q.get("q") === "high";
   const [roofs, streets] = await Promise.all([
-    Q.get("broofs") === "0" ? null : loadRoofs(new URL("./baked/roofs.bin", import.meta.url)),
+    // The refit lives out of git (gradsim-data, DATA.md): data/roofs.json names the live bake; baked/roofs.bin is the old place.
+    Q.get("broofs") === "0" ? null : fetch(new URL("./data/roofs.json", import.meta.url)).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((m) => loadRoofs(new URL(m ? `./data/${m.dir}/${m.file}` : "./baked/roofs.bin", import.meta.url))),
     Q.get("bstreets") === "0" ? null : loadStreets(ctx.base)]);
 
   // ---- the buildings: parts, groups, style ----
@@ -118,6 +120,9 @@ export default async function buildings(ctx, shared) {
   const polyBoxBuf = polyBoxes.length ? { v: buf(new Float32Array(polyBoxes), VB), n: polyBoxes.length / BOX_FLOATS } : null;
   const UD = new Float32Array(8 + 8 * 16); UD.set(facadeRows(style), 8);
   const uBuf = device.createBuffer({ size: UD.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  // The facade table once (the per-frame write below covers only the first 8 floats: occupancy and north). Without this
+  // every archetype had zero-width windows and the whole town was blank walls (2026-12-12, round b03 ?bdbg=1).
+  device.queue.writeBuffer(uBuf, 0, UD);
 
   const SS = GPUShaderStage;
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: SS.VERTEX | SS.FRAGMENT, buffer: {} }] });
@@ -176,7 +181,7 @@ export default async function buildings(ctx, shared) {
       const e = shared.env;
       let late = Math.min(1, Math.max(0, (-20 - e.sunEl) / 20));
       if (e.date && st.S?.sunTime) { let h = (e.date.getUTCHours() + e.date.getUTCMinutes() / 60 + lon0 / 15 + 24) % 24; if (h < 12) h += 24; late = Math.min(1, Math.max(0, (h - 22.5) / 2.5)); }
-      UD.set([e.night, late, e.time, 0, 0, -1, 0, 0], 0);
+      UD.set([e.night, late, e.time, Number(Q.get("bdbg") ?? 0), 0, -1, 0, 0], 0);
       device.queue.writeBuffer(uBuf, 0, UD.subarray(0, 8));
       // Props for the chunks in range, nearest first; a cut (a still, a new place) may take longer than a frame in flight.
       if (wantProps) {

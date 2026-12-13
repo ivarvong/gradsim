@@ -434,6 +434,7 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   far.alb = mix(w0.alb, vec3f(0.03), cov); far.rough = mix(w0.rough, 0.15, cov * 0.8);
   far.emis = mix(vec3f(1.0, 0.64, 0.33), vec3f(0.92, 0.96, 1.0), A.d.z) * (36.0 * mix(1.0, 2.2, A.d.z) * 0.5 * cov * share);
   let wd = 1.0 - smoothstep(0.25, 0.7, px / min(ww, 1.2));
+  if (U.occ.w > 0.5) { o.alb = vec3f(0.0); o.emis = vec3f(wd, select(0.0, 1.0, isWin), sat(px / 2.0)) * 8.0; return o; }   // ?bdbg=1: window fade, window, footprint
   if (wd <= 0.0) { return far; }
   if (!isWin) { return mixSurf(far, o, wd); }
   let wx0 = (bw - ww) * 0.5;
