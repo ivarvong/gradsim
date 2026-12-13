@@ -552,7 +552,7 @@ struct VOut {
       let thatch = vec3f(0.13, 0.105, 0.06) * (0.75 + 0.5 * m3);
       let soil = vec3f(0.085, 0.065, 0.045) * (0.85 + 0.3 * m2);
       let floorC = mix(soil, thatch, smoothstep(0.2, 0.7, green + 0.3 * (m2 - 0.5)));
-      let lower = base * vec3f(0.85, 0.88, 0.7) * (0.7 + 0.6 * m3);
+      let lower = base * vec3f(0.92, 0.94, 0.8) * (0.7 + 0.6 * m3);
       let cosV = sat((F.camPos.y - i.h) / max(dist, 0.1));
       let gap = exp(-2.0 / max(cosV, 0.03)) * mix(1.6, 1.0, green);
       // (m1, two octaves of value noise, is far from uniform: under 0.25 it covers a few per cent of the ground.)
@@ -612,8 +612,6 @@ struct VOut {
     r2 = sqrt(sqrt(min(al * al + 2.0 * lost * (1.0 - puddle), 1.0)));
     // Small-scale occlusion: the low parts of a rough surface see less sky.
     occ = mix(1.0, 0.55 + 0.45 * sat(h / max(mix(ra.c1.w, rb.c1.w, w) * 1.5, 1e-4)), sat(1.0 - fpMax * 40.0) * 0.8 * (1.0 - puddle));
-    // Under the sward the sky is mostly blades (a closed 6-9 cm turf leaves the floor a narrow view up).
-    occ *= 1.0 - 0.15 * under;
     albedo = mix(albedo, base, ground);
     rough = mix(rough, r2, ground);
     bump += ds * ground;
