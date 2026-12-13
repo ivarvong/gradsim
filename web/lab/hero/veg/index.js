@@ -45,7 +45,8 @@ export async function createVegetation(ctx) {
   // ---- forms: grown meshes, their leaf-area density grids ----
   const forms = formsFor(biome);
   const NF = forms.length, NS = SPECIES.length;
-  for (const f of forms) f.mesh = growTree(SPECIES[f.species], f.seed, { open: f.open });
+  const clump = Number(Q.get("vegClump") ?? 1);   // grow.js clumping (0: the old evenly filled crowns)
+  for (const f of forms) f.mesh = growTree(SPECIES[f.species], f.seed, { open: f.open, clump });
   const tGrow = performance.now();
   let nv = 0, ni = 0;
   for (const f of forms) { f.base = nv; f.first0 = ni; f.first1 = ni + f.mesh.indices0.length; nv += f.mesh.count; ni += f.mesh.indices0.length + f.mesh.indices1.length; }

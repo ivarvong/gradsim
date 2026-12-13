@@ -205,6 +205,14 @@ fn leafPigments(sp: Species, day: f32, treeOff: f32, sunny: f32, lr: f32, gene: 
   if (marc > 0.5 && live < 0.5) { o.load = vec4f(0.0, sp.pig.y * 0.25, 0.0, sp.pig.w); }
   return o;
 }
+/**
+ * A leaf's own random number from its card's (spray's) and its own (the atlas texel's). The card's number is its
+ * cluster's (grow.js: every spray of a branch-level cluster carries nearly the same one), and the texel moves it only a
+ * little, so a cluster turns together and clusters turn at different times. It used to be hashed with the texel
+ * (fract(card 0.63 + texel 0.37 + card texel 3)): every leaf independent, which averaged to one colour per crown in the
+ * impostor's mips (veg notebook r25).
+ */
+fn leafRand(card: f32, texel: f32) -> f32 { return clamp(card + (texel - 0.5) * 0.12, 0.0, 1.0); }
 fn leafAbsorb(p: vec4f) -> vec3f { return K_CHL * p.x + K_CAR * p.y + K_ANTH * p.z + K_BROWN * p.w; }
 fn leafRefl(p: vec4f) -> vec3f { return LEAF_RS + LEAF_R0 * exp(-leafAbsorb(p)); }
 fn leafTrans(p: vec4f) -> vec3f { return LEAF_T0 * exp(-0.85 * leafAbsorb(p)) * (1.0 - 0.8 * sat(p.w)); }

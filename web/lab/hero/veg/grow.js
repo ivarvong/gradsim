@@ -59,7 +59,7 @@ export function envelope(shape, h) {
  * multiplier for branch counts (1) }.
  */
 export function growTree(sp, seed, opts = {}) {
-  const R = rng(seed * 7919 + 13), open = opts.open ?? 0, detail = opts.scale ?? 1;
+  const R = rng(seed * 7919 + 13), open = opts.open ?? 0, detail = opts.scale ?? 1, clump = opts.clump ?? 1;
   const H = sp.H * (opts.height ?? 1) * (1 - 0.18 * open);
   const base = sp.crown[0] * (1 - 0.55 * open) * H;
   const crownR = sp.crown[1] * sp.H * (1 + 0.55 * open), shape = sp.crown[2];
@@ -161,35 +161,43 @@ export function growTree(sp, seed, opts = {}) {
     const L = sL * (0.8 + 0.4 * R());
     spray(o, axis, n, L, L * sAsp, rnd, phase, flex, sp.hang);
   }
-  function twig(o, dir, L, r, phase, flex, withTube) {
+  // cr: the cluster's own random number (its branch's): every leaf of a cluster carries it, nearly unchanged, as its
+  // card random, so the timing of autumn colour (species.js leafRand / leafPigments) is shared by a cluster and
+  // differs between clusters, and survives the impostor's mips (a crown turns cluster by cluster, not as one colour).
+  function twig(o, dir, L, r, phase, flex, withTube, cr) {
     const p2 = prune(o, add(o, mul(dir, L)));
     const c = add(mix(o, p2, 0.5), [0, sp.up * L * 0.5 - sp.hang * L * 0.15, 0]);
     const pts = path(o, c, p2, 3, sp.wobble * 0.6), rnd = R();
     if (withTube) tube(pts, r, r * 0.35, 3, 3, phase, flex, Math.min(1, flex + 0.08), rnd, [I0]);
     const n = Math.max(1, Math.round(sp.density + R() - 0.5));
-    for (let k = 0; k < n; k++) { const t = n === 1 ? 1 : 0.35 + 0.65 * k / (n - 1); leafOn(at(pts, t), tangentAt(pts, Math.round(t * 3)), R(), phase, Math.min(1, flex + 0.08 * t)); }
+    for (let k = 0; k < n; k++) { const t = n === 1 ? 1 : 0.35 + 0.65 * k / (n - 1), lr = R(); leafOn(at(pts, t), tangentAt(pts, Math.round(t * 3)), clump > 0 ? clamp(cr + (lr - 0.5) * 0.08, 0, 1) : lr, phase, Math.min(1, flex + 0.08 * t)); }
   }
   // ---- level 2 ----
-  function branch2(o, dir, L, r, phase, flex) {
+  function branch2(o, dir, L, r, phase, flex, br) {
     const p2 = prune(o, add(add(o, mul(dir, L)), [0, sp.up * L * 0.8, 0]));
-    const Lr = len(sub(p2, o)); if (Lr < 0.25) { leafOn(o, dir, R(), phase, flex); return; }
+    const cr = clamp(br + (R() - 0.5) * 0.5, 0, 1);
+    const Lr = len(sub(p2, o)); if (Lr < 0.25) { leafOn(o, dir, clump > 0 ? cr : R(), phase, flex); return; }
     const c = add(o, mul(dir, Lr * 0.5)), nseg = 4;
     const pts = path(o, c, p2, nseg, sp.wobble * 0.8), rnd = R();
     tube(pts, r, Math.max(0.004, r * 0.3), 5, 2, phase, flex, Math.min(1, flex + 0.15), rnd, [I0]);
     tube(pts.filter((_, k) => k % 2 === 0), r, Math.max(0.004, r * 0.3), 3, 2, phase, flex, Math.min(1, flex + 0.15), rnd, [I1]);
-    const n = Math.max(2, Math.round(sp.n3 * Lr * detail)), off = R() * 6.28;
+    // Clumping: leaves gather toward the branch's end (twigs on its outer part only) and branches differ in vigour
+    // (some full, some sparse), so a crown is a set of leaf clusters with gaps between them (sky, the inner limbs and
+    // the crown's own shade showing through), not a uniformly filled envelope. clump 0: the old even fill.
+    const vig = 1 + clump * (R() * 1.3 - 0.65), t0 = 0.2 + 0.3 * clump;
+    const n = Math.max(2, Math.round(sp.n3 * Lr * detail * vig)), off = R() * 6.28;
     for (let j = 0; j < n; j++) {
-      const t = 0.2 + 0.8 * (j + 0.5) / n, T = tangentAt(pts, Math.round(t * nseg)), [u, v] = perp(T);
+      const t = t0 + (1 - t0) * (j + 0.5) / n, T = tangentAt(pts, Math.round(t * nseg)), [u, v] = perp(T);
       const phi = sp.opposite ? off + Math.floor(j / 2) * Math.PI / 2 + (j % 2) * Math.PI : off + j * GOLDEN;
       const side = norm(add(mul(u, Math.cos(phi)), mul(v, Math.sin(phi) * (1 - sp.planar))));
       const d = norm(add(mul(T, 0.75), mul(side, 0.66)));
-      twig(at(pts, t), d, sL * (0.35 + 0.5 * R()) * (1.15 - 0.4 * t), Math.max(0.003, r * 0.35), phase, Math.min(1, flex + 0.15 * t), true);
+      twig(at(pts, t), d, sL * (0.35 + 0.5 * R()) * (1.15 - 0.4 * t), Math.max(0.003, r * 0.35), phase, Math.min(1, flex + 0.15 * t), true, cr);
     }
-    twig(p2, tangentAt(pts, nseg), sL * 0.4, Math.max(0.003, r * 0.3), phase, Math.min(1, flex + 0.15), false);
+    twig(p2, tangentAt(pts, nseg), sL * 0.4, Math.max(0.003, r * 0.3), phase, Math.min(1, flex + 0.15), false, cr);
   }
   // ---- level 1 ----
   function branch1(o, target, r, k) {
-    const span = sub(target, o), L = len(span), phase = R();
+    const span = sub(target, o), L = len(span), phase = R(), br = R();
     // The habit: a rising limb leaves the trunk flatter and turns up; a drooping one leaves high and falls.
     const flat = norm([span[0], 0, span[2]]);
     const c = add(add(o, mul(flat, L * 0.42)), [0, span[1] * (0.5 - sp.up * 2.2) , 0]);
@@ -204,9 +212,9 @@ export function growTree(sp, seed, opts = {}) {
       const ang = (50 + 20 * R()) * Math.PI / 180;
       const d = norm(add(mul(T, Math.cos(ang)), mul(side, Math.sin(ang))));
       const rr = r + (Math.max(0.006, r * 0.22) - r) * Math.pow(t, 0.75);
-      branch2(at(pts, t), d, L * (0.62 - 0.36 * t) * (0.75 + 0.5 * R()), Math.min(rr * 0.6, 0.012 + rr * 0.45), phase, 0.7 * t);
+      branch2(at(pts, t), d, L * (0.62 - 0.36 * t) * (0.75 + 0.5 * R()), Math.min(rr * 0.6, 0.012 + rr * 0.45), phase, 0.7 * t, br);
     }
-    branch2(target, tangentAt(pts, nseg), L * 0.22, Math.max(0.006, r * 0.22), phase, 0.7);
+    branch2(target, tangentAt(pts, nseg), L * 0.22, Math.max(0.006, r * 0.22), phase, 0.7, br);
   }
   // ---- trunk ----
   const rBase = sp.trunk * H * (1 + 0.5 * open);
@@ -224,7 +232,8 @@ export function growTree(sp, seed, opts = {}) {
     if (!sp.excurrent) h = Math.pow(h, 0.8);
     const az = sp.whorl ? az0 + whorl * 0.9 + (k % sp.whorl) / sp.whorl * 6.283 + (R() - 0.5) * 0.4 : az0 + k * GOLDEN + (R() - 0.5) * 0.5;
     const yT = base + h * (H - base) * (sp.excurrent ? 0.97 : 1);
-    const rad = env(yT, az) * (0.82 + 0.28 * R()) * (sp.whorl ? 0.7 + 0.3 * ((whorl * 7 + 3) % 5) / 4 : 1);
+    // A lumpy crown: limbs end at different depths under the envelope (more spread with clumping).
+    const rad = env(yT, az) * (0.82 - 0.12 * clump + (0.28 + 0.24 * clump) * R()) * (sp.whorl ? 0.7 + 0.3 * ((whorl * 7 + 3) % 5) / 4 : 1);
     const ang = (sp.angle[0] + (sp.angle[1] - sp.angle[0]) * h) * Math.PI / 180;
     let yO = yT - rad / Math.tan(ang);
     yO = sp.excurrent ? clamp(yO, base * 0.9, top * 0.995) : clamp(yO, Math.min(base * 0.85, top * 0.7), top) ;
@@ -234,7 +243,7 @@ export function growTree(sp, seed, opts = {}) {
     const r = Math.min(trunkR(yO) * (sp.excurrent ? 0.42 : 0.62), 0.01 + L * (sp.excurrent ? 0.011 : 0.017));
     if (L > 0.3) branch1(o, target, r, k);
   }
-  if (sp.excurrent) twig(tp[tp.length - 1], UP, sL * 0.5, 0.01, 0, 0, false);
+  if (sp.excurrent) twig(tp[tp.length - 1], UP, sL * 0.5, 0.01, 0, 0, false, R());
 
   // ---- the crown's leaf-area density and each vertex's sky occlusion ----
   let ext = 0.5; for (let k = 0; k < nv; k++) ext = Math.max(ext, Math.abs(f32[k * 8]), Math.abs(f32[k * 8 + 2]));

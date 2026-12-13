@@ -115,7 +115,6 @@ fn veg_texel(k: VegCode, uv: vec2f) -> vec4u {
   let w = modData[modData[3] + k.layer * n * n + u32(x.y) * n + u32(x.x)];
   return vec4u(w & 255u, (w >> 8u) & 255u, (w >> 16u) & 255u, w >> 24u);
 }
-fn veg_leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0.37 + card * texel * 3.0); }
 fn mod_opaque(attr: f32, uv: vec2f) -> bool {
   let k = veg_code(attr);
   if (!k.leaf) { return true; }
@@ -123,7 +122,7 @@ fn mod_opaque(attr: f32, uv: vec2f) -> bool {
   if ((t.w & 1u) == 0u) { return false; }
   if ((t.w & 2u) == 0u) { return true; }
   // Leaf fall, as the G-buffer discards a blade whose leaf is down (the tree's lateness taken as 0: see trace.js).
-  let pg = leafPigments(veg_species(k.layer), veg_f(0u), 0.0, k.sunny, veg_leafRand(k.card, f32(t.y) / 255.0), 0.5, 1.0);
+  let pg = leafPigments(veg_species(k.layer), veg_f(0u), 0.0, k.sunny, leafRand(k.card, f32(t.y) / 255.0), 0.5, 1.0);
   return pg.present >= 0.5;
 }
 fn mod_surface(m: ModHit) -> Surf {
@@ -134,7 +133,7 @@ fn mod_surface(m: ModHit) -> Surf {
   let t = veg_texel(k, m.uv);
   let blade = (t.w & 2u) != 0u;
   // shaders.js fs: the pigments of this leaf on this tree (inst: vigour, tendency to red, lateness, openness).
-  let pg = leafPigments(sp, veg_f(0u), m.inst.z, k.sunny, veg_leafRand(k.card, f32(t.y) / 255.0), m.inst.y, m.inst.x);
+  let pg = leafPigments(sp, veg_f(0u), m.inst.z, k.sunny, leafRand(k.card, f32(t.y) / 255.0), m.inst.y, m.inst.x);
   var alb = sp.bark.rgb * 1.3;
   if (blade) { alb = leafRefl(pg.load) * (f32(t.x) / 255.0 * 1.9921875); }
   if (dot(s.N, m.V) < 0.0) { s.N = -s.N; }
