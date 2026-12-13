@@ -106,7 +106,12 @@ fn the_derivatives_of_held_targets_are_the_slopes_of_the_values() {
     let (veh, env, state, _) = start.c172_parts().unwrap();
     let track = coach::rollout(veh, env, start.anchor(), state, &controls, &shapes, &[0.0; 4], start.dt()).unwrap();
     for (k, s) in snaps.iter().enumerate() {
-        assert!((track.values[k][7] - s.pitch.radians()).abs() < 1e-9, "tick {k}: pitch {} against {}", track.values[k][7], s.pitch.radians());
+        assert!(
+            (track.values[k][7] - s.pitch.radians()).abs() < 1e-9,
+            "tick {k}: pitch {} against {}",
+            track.values[k][7],
+            s.pitch.radians()
+        );
     }
 }
 
@@ -164,4 +169,3 @@ fn the_values_alone_are_the_same_flight() {
     assert_eq!(a.values, b.values);
     assert_eq!(a.applied, b.applied);
 }
-

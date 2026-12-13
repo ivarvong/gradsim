@@ -266,7 +266,10 @@ fn rollout_n<const N: usize, E: Env + Env<Dual<N>>>(
     dt: Dt,
 ) -> Result<Track, SimError> {
     assert!(shapes.len() <= K && coeffs.len() == shapes.len() && shapes.iter().all(|s| s.control < 9 && s.half > 0.0));
-    assert!(shapes.iter().all(|s| s.kind == Kind::Hat || HOLD.iter().any(|h| h.0 == s.control)), "a hold or lead on a control with no target");
+    assert!(
+        shapes.iter().all(|s| s.kind == Kind::Hat || HOLD.iter().any(|h| h.0 == s.control)),
+        "a hold or lead on a control with no target"
+    );
     // The controls held to a target, and the uncorrected flight's target and its rate before each tick.
     let holds: Vec<usize> = HOLD.iter().map(|h| h.0).filter(|j| shapes.iter().any(|s| s.kind != Kind::Hat && s.control == *j)).collect();
     let mut reference: Vec<Vec<(f64, f64)>> = vec![Vec::with_capacity(controls.len()); holds.len()];
