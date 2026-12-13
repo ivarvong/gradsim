@@ -41,6 +41,10 @@ export const SHOTS = {
   cabinback: { eye: [0.55, 0.45, 0.0], at: [-1.0, 0.1, 0], fov: 80 },
 };
 const SHOT_KEYS = ["nose34", "tail34", "side", "top", "front", "wingroot", "gear", "cockpit", "panel"];
+// ?model=sr71: another generated aircraft on this stage. Its entry (sr71/lab-entry.js) supplies build(), its cameras,
+// its ground height and the lab's WGSL with its own surface shading; everything else here is shared.
+const ALT = Q.get("model") === "sr71" ? await import("./sr71/lab-entry.js") : null;
+if (ALT) { for (const k of Object.keys(SHOTS)) delete SHOTS[k]; Object.assign(SHOTS, ALT.SHOTS); SHOT_KEYS.splice(0, SHOT_KEYS.length, ...Object.keys(ALT.SHOTS).slice(0, 9)); document.title = ALT.title ?? document.title; }
 
 // ---- small maths (column-major 4x4) ------------------------------------------------------------------------------------
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
@@ -97,11 +101,11 @@ async function boot() {
   await new Promise((r) => setTimeout(r, 30));
   const t0 = performance.now();
   let model;
-  try { model = build({ detail, only }); } catch (e) { fail("build failed: " + (e?.stack ?? e)); status("build failed"); return; }
+  try { model = (ALT?.build ?? build)({ detail, only }); } catch (e) { fail("build failed: " + (e?.stack ?? e)); status("build failed"); return; }
   const buildMs = performance.now() - t0;
   // The baked occlusion, if one is published for this tessellation and is this geometry's (aircraft/index.js's rule).
   let aoNote = "no bake";
-  if (!only) try {
+  if (!only && !ALT) try {
     const r = await fetch(new URL(`./data/c172p-ao-d${detail}.bin`, import.meta.url));
     if (r.ok) {
       const buf = await r.arrayBuffer(), n = new DataView(buf).getUint32(0, true), meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), bytes = new Uint8Array(buf, 4 + n);
@@ -117,7 +121,7 @@ async function boot() {
     for (const msg of info.messages) if (msg.type === "error") fail(`WGSL ${label}:${msg.lineNum}:${msg.linePos} ${msg.message}\n   ${(code.split("\n")[msg.lineNum - 1] ?? "").trim()}`);
     return m;
   };
-  const scene = await shader("labScene", WGSL.labScene), stage = await shader("labStage", WGSL.labStage);
+  const LW = ALT?.WGSL ?? WGSL, scene = await shader("labScene", LW.labScene), stage = await shader("labStage", LW.labStage);
 
   // ---- layouts and pipelines ----
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
@@ -273,7 +277,7 @@ async function boot() {
     const R = Math.max(8, Math.hypot(...sub(all.max, all.min)) * 0.5 * (1 + S.explode * 1.2) + 1);
     const lf = mul(L, -1), lightVP = mul4(ortho(R, 1, 2 * R + 60), lookAt(add(centreAll, mul(L, R + 30)), lf, Math.abs(L[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0]));
     FU.set(vp, 0); FU.set(lightVP, 16); FU.set([...cam.eye, NEAR], 32); FU.set([...L, 3.0], 36);
-    FU.set([S.view, S.wire ? 1 : 0, performance.now() / 1000, S.selected], 40); FU.set([GEAR.groundY, S.exposure, S.shadow ? 1 : 0, S.lines ? 1 : 0], 44); FU.set([T.w, T.h, 1 / T.w, 1 / T.h], 48);
+    FU.set([S.view, S.wire ? 1 : 0, performance.now() / 1000, S.selected], 40); FU.set([ALT?.groundY ?? GEAR.groundY, S.exposure, S.shadow ? 1 : 0, S.lines ? 1 : 0], 44); FU.set([T.w, T.h, 1 / T.w, 1 / T.h], 48);
     device.queue.writeBuffer(fbuf, 0, FU);
     if (poseDirty) { try { pose = model.pose(animState); } catch (e) { fail("pose: " + e); pose = {}; } poseDirty = false; }
     parts.forEach((p, k) => {

@@ -39,6 +39,10 @@ BUDGET = {
     "high":  {"frame": 16.7, "core": 6.0, "terrain": 2.0, "veg": 3.5, "world": 2.0, "scenery": 0.7, "aircraft": 1.0, "clouds": 2.5},
     "ultra": {"frame": 33.3, "core": 11.0, "terrain": 3.5, "veg": 7.0, "world": 4.0, "scenery": 1.3, "aircraft": 2.0, "clouds": 5.0},
 }
+# Per-vehicle aircraft lines (README "Frame budget"): the SR-71 covers about 3x the C172's screen area at the same chase
+# and is fragment-bound (its plain materials alone cost 1.24 ms), so its high-tier line is 1.6 ms (coordinator,
+# 2026-12-12); ultra stays 2.0. Applied when --extra selects the vehicle.
+VEHICLE_AIRCRAFT = {"sr71": {"high": 1.6}}
 
 
 async def measure(page, base, q, w, h, n):
@@ -63,11 +67,15 @@ async def main():
     ap.add_argument("--only", default=",".join(ABLATE))
     ap.add_argument("--n", type=int, default=40)
     ap.add_argument("--size", default="2560x1600")
+    ap.add_argument("--extra", default="", help="appended to every page query (e.g. &vehicle=sr71: the aircraft module with the SR-71)")
     ap.add_argument("--split", action="store_true", help="per-drawer GPU timestamps (?split=1), no ablations")
     ap.add_argument("--check", action="store_true", help="the pre-merge gate: --split, exit 1 on a module over budget by >10 %% that is also >10 %% over the baseline")
     ap.add_argument("--baseline", default=str(__import__("pathlib").Path(__file__).with_name("budget-baseline.json")))
     ap.add_argument("--write-baseline", action="store_true", help="store this run's per-module numbers as the baseline (lead only)")
     a = ap.parse_args()
+    for v, lines in VEHICLE_AIRCRAFT.items():
+        if f"vehicle={v}" in a.extra:
+            for t, ms in lines.items(): BUDGET[t]["aircraft"] = ms
     w, h = map(int, a.size.split("x"))
     if a.check: a.split = True
     res = {}
@@ -83,6 +91,7 @@ async def main():
                     if a.split: configs = ["split"]
                     for c in configs:
                         q = VIEWS[view].replace("wx=scattered", "wx=off") + TIERS[tier] if c == "clouds" else VIEWS[view] + TIERS[tier] + ("&split=1" if c == "split" else ABLATE[c])
+                        q += a.extra
                         ctx = await browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1)
                         page = await ctx.new_page()
                         for attempt in range(3):   # a contended run (charges not adding up to 0.9-1.1) is re-taken
