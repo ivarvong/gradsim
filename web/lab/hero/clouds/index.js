@@ -60,7 +60,7 @@ struct CloudU {
   pad: vec4f,            // skin samples after entering a cloud, share of a fresh sample in the resolve, skin step / distance, crepuscular ray strength
   prof: vec4f,           // liquid water with height above the base: density (z / x)^y, clamped to [z, w]; x 0: the old 0.75..1 ramp
   far: vec4f,            // x: scale of the distances at which the small clouds thin out (0: off); y: history pixels per march texel each way (2 quarter, 4 sixteenth); z: transmittance at which the march stops; w: lit steps per surface normal
-  opt: vec4f,            // WIP levers, 0 = off: x rim look-ahead from the pixel footprint through the fine field (r46 sticker rims)
+  opt: vec4f,            // WIP levers, 0 = off: x rim look-ahead from the pixel footprint through the fine field (r46 sticker rims); y coarse-first clear-air search, z its margin m; w fine light steps (4)
 }`;
 
 /** The density field, shared by the view march and the shadow march. Bindings 0..6 of group 0. */
@@ -384,7 +384,7 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
   // Billow scale first: four steps of 5, 10, 20 and 40 m through the full detail (every octave the eye sees), so a
   // billow shadows the one behind it and its lit side is crisp; the march below sees only the coarse cloud.
   var dsf = 5.0;
-  for (var k = 0; k < 4; k++) {
+  for (var k = 0; k < i32(CU.opt.w); k++) {
     let dm = d + dsf * jit;
     qe = q + sun.xz * dm; he = h + sun.y * dm;
     if (he > CU.ext.y || he < CU.ext.x) { break; }
@@ -564,6 +564,14 @@ fn subOff(f: u32) -> vec2f {
       var sp = dtFull;
       if (skin > 0) { dt = dtSkin; sp = dtSkin; skin -= 1; } else if (prevEmpty) { sp = dtSkin; }
       var fine = sp < 90.0;
+      // (CU.opt.y, perf: the coarse field first while searching clear air. The fine octaves move the surface out by
+      // at most CU.opt.z metres (puffs reach 0.28 of their cell: 108 m over 200..12 m; billows 0.35 of amp x cell:
+      // 70 m), so while the coarse distance is more than that, the fine field cannot be positive here and the ray
+      // strides by what is left.)
+      if (CU.opt.y > 0.5 && fine && skin == 0) {
+        let dc0 = cloudDensity(q, h, w, sp, false);
+        if (dc0 < -CU.opt.z) { tPrev = t; prevEmpty = true; nNear += 1.0; t += max(dtSkin * 2.0, (-dc0 - CU.opt.z) / 1.4); continue; }
+      }
       var d = cloudDensity(q, h, w, sp, fine);
       if (d <= 0.0) {
         // Clear air inside a column: the field is a distance (its slope is about 1; 1.4 for the squashed domes).
@@ -888,7 +896,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     ultra: { div: 2, hf: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, hf: 2, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   // The core's thermals (web/wx/thermals.js), when the air has them: the humilis sit on its living updrafts, the
@@ -963,10 +971,10 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     CUf.set([histValid ? 1 : 0, Qd.debug ?? 0, Qd.ramp, Qd.tauCap], 52);
     CUf.set([Qd.ms, Qd.ambient, Qd.gCap, Qd.farShadow], 56);
     CUf.set([hBot, hTop, shBack.adv[0], shBack.adv[1]], 60);
-    CUf.set([Qd.skin, Qd.blend, 1.5 * 2 * tanY / qh, Qd.rays], 64);
+    CUf.set([Qd.skin, Qd.blend, 1.5 * 2 * tanY / (hh / 2), Qd.rays], 64);
     CUf.set(Qd.lwc, 68);
     CUf.set([Qd.thin, Qd.hf, Qd.tEnd, Qd.nrmEvery], 72);
-    CUf.set([Qd.rimFine, 0, 0, 0], 76);
+    CUf.set([Qd.rimFine, Qd.coarseFirst, Qd.fineMargin, Qd.lightFine], 76);
     device.queue.writeBuffer(cuBuf, 0, CUf);
     if (!shFront) writeShadowU(null);
     lastAdv = adv;
