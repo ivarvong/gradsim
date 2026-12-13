@@ -423,9 +423,9 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   let V = normalize(F.camPos.xyz - i.world);
   let E = sunAt(i.world) * abs(dot(N, F.sunDir.xyz)) * 0.6 + textureSampleLevel(irrT, linWrap, envUv(N * sign(dot(N, V))), 0.0).rgb * F.sunE.rgb;
   var albedo = select(vec3f(0.03), vec3f(0.09, 0.09, 0.095), dot(N, V) > 0.0);
-  // Painted tips smear into soft annuli, weaker than the blade they sit on (the tip carries little coverage).
-  albedo = mix(albedo, vec3f(0.35), 0.5 * smoothstep(0.86, 0.91, r));
-  albedo = mix(albedo, vec3f(0.25, 0.04, 0.03), 0.5 * smoothstep(0.92, 0.97, r));
+  // Painted tips: smeared over the whole turn they are a faint tint, not a band (r19: a lighter annulus drew the disc's
+  // outline against the sky).
+  albedo = mix(albedo, vec3f(0.12, 0.07, 0.06), 0.4 * smoothstep(0.82, 0.97, r));
   let H = normalize(V + F.sunDir.xyz);
   let spec = pow(sat(abs(dot(N, H))), 60.0) * 0.25;
   let L = (albedo / PI + spec) * E;
@@ -670,7 +670,10 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     /** Re-read the materials table (after a change to emissive levels). */
     refreshMaterials: writeMaterials,
     update(s, sPrev, time = 0) {
-      spinning = !!pd && (s.rpm ?? 0) > 400;
+      // At speed by rpm, or by the blades' turn between frames when a state carries no rpm (r20: the photo shots'
+      // state had none; the blades drawn turning were averaged by the TAA into a disc with a bright rim at the tips).
+      const dA = Math.abs(((s.propAngle ?? 0) - (sPrev?.propAngle ?? 0) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+      spinning = !!pd && ((s.rpm ?? 0) > 400 || dA > 0.35);
       { const sw = s.lights ?? lightsFromPanel(s.panelItems ?? s.systems?.panel, s.snapshot?.bus_voltage ?? s.systems?.bus_voltage) ?? {}, lv = sw.panel ?? s.night ?? 0;
         if (lv !== lampLevels.panel) { lampLevels = { ...lampLevels, panel: lv }; writeMaterials(); } }
       const poseNow = model.pose(s), posePrev = sPrev === s ? poseNow : model.pose(sPrev);
