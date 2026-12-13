@@ -7,6 +7,7 @@
 //! `earth`, `terrain` and `c172` are data behind the `Env` and `Vehicle` seams.
 #![deny(unsafe_code)]
 pub mod air;
+pub mod atmos;
 pub mod c172;
 pub mod controls;
 pub mod earth;

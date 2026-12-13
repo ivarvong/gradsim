@@ -2187,6 +2187,68 @@ down. PARE stops the rotation within a turn. The turn is slower than the 145-208
 low-wing single (NTRS 19870007382). A 20 s hold descends about 2,500 ft before the pull-out. Why the rate is
 short: "Known defects", 3.
 
+## The air and the weather (`core/src/atmos/`)
+
+The weather is opt-in through `wx` lines in the scenario text. That text is hashed and logged, so a flight replays with its weather. With no `wx` line the air is the calm standard atmosphere it always was, and the sealed fingerprints do not move. The weather reaches the aircraft only through `Env`. `atmosphere()` returns density and the speed of sound from the day's column. `wind()` is the sum of five parts:
+
+- the column's mean wind (a log layer from the 10 m wind, blended into the sounding);
+- a von Kármán turbulence field;
+- Allen thermals;
+- flow over the terrain;
+- Vicroy microbursts.
+
+Each part is a pure function of time and position, so the result is bit-identical in WebAssembly and natively. `atmos::span_gradient` gives dw/dy, dw/dx and dv/dx across the span from `Env::wind`. It is the hook for wingspan-scale gusts and is not yet wired into the C172.
+
+Directives:
+
+| Directive | What it sets |
+|---|---|
+| `wx station <elev m> <QNH hPa> <T C> <Td C> <from> <kt> [z0 m]` | the surface |
+| `wx level <h m MSL> <T> <Td> <from> <kt>` | a sounding level |
+| `wx gust <kt>` | gusts |
+| `wx turbulence <seed> auto\|light\|moderate\|severe` | turbulence |
+| `wx thermals <seed> auto \| <w*> <zi>` | thermals |
+| `wx land grass\|crop\|forest\|urban\|water\|desert\|snow` | land cover |
+| `wx sky <cover 0..1>` | cloud cover |
+| `wx microburst <n m> <e m> <peak m/s> <radius m> [height m] [start s]` | a microburst |
+| `wx terrain` | flow over the terrain |
+| `wx time <unix s>` | the time (for the sun) |
+
+What is modelled:
+
+- **The column:** virtual temperature piecewise linear in geopotential height, with hydrostatic pressure in closed form. The surface is anchored by QNH through the altimeter-setting relation. Air data gives pressure and density altitude, altimeter error, CAS/TAS, stall TAS and carburettor icing (the CAA Safety Sense 14 chart, its edges read by eye).
+- **Turbulence:** MIL-F-8785C von Kármán spectra and intensities as a frozen spatial random-Fourier-mode field, advected by the wind. Convective layers add the Lenschow profiles.
+- **Thermals:** Allen 2006 updrafts, with strength from the sun (NOAA solar position), Holtslag-van Ulden radiation, Priestley-Taylor sensible heat, land cover, and Deardorff w*. The mixed-layer depth comes from the sounding.
+- **Terrain flow:** linear 3-D mountain-wave theory (Smith 1979/1980) by FFT of the baked elevation over 32 km around the start. It gives ridge lift, lee sink and lee waves. Blocking, rotors and wave breaking are not modelled.
+
+Validation (tests in `core/tests/atmos*.rs` print these rows; MEASURED 2026-12-12):
+
+| Item | Published | Modelled | Tolerance | Outcome | Source |
+|---|---|---|---|---|---|
+| Standard column against the existing ISA | identical | 4.5e-15 relative | 1e-9 | PASS | `air.rs` |
+| Altimeter error at the field, QNH 30.30 inHg | 0 ft | 0.0000 ft | 1 ft | PASS | altimeter-setting relation |
+| ICAO cold correction, 1000 m above the field, -30 C | 185.0 m | 187.7 m | 3 % | PASS | ICAO Doc 8168 |
+| Density altitude, ISA+20 at sea level | 2400 ft | 2275 ft | 6 % | PASS | 120 ft/K rule |
+| TAS for 100 KCAS at 8000 ft ISA | 113 kt | 112.4 kt | 1 kt | PASS | E6B |
+| Von Kármán RMS and Phi_u, Phi_w at 3000/600/100/20 m, and at 300 ft with W20 25 kt | MIL-F-8785C | within tolerance (Phi_u at 3000 m -29 %) | per test | PASS | MIL-F-8785C |
+| Allen check case: r2 at z 280 m, zi 1401 m | 79.4 m | 79.375 m | 0.1 m | PASS | Allen 2006 |
+| Allen check case: updrafts per km^2 | 5 | 4.52 | 0.6 | PASS | Allen 2006 |
+| Allen core updraft per unit strength, 280 m | 2.739 m/s | 2.739 m/s | 0.01 | PASS | Allen 2006 eqs. 11, 13, 15 |
+| w* over desert at noon, zi 1401 m | 2.56 m/s | 2.55 m/s | 0.8 | PASS | Allen 2006 Table 1 |
+| Noon sun at 41.07 N, 2024-06-21 | 72.37 deg | 72.39 deg | 0.3 | PASS | geometry |
+| Microburst peak outflow, its radius and height | 20 m/s, 1000 m, 60 m | 20.000, 1000, 60 | 0.05, 10, 2.5 | PASS | Vicroy 1991 |
+| C172 circling an updraft at idle: change in vertical speed over the air's rise on the path | 1.0 | 1.02 | 0.25 | PASS | energy |
+| Ridge: w = U dh/dx at the windward slope | 0.200 m/s | 0.200 m/s | 0.03 | PASS | boundary condition |
+| Queney's hydrostatic wave above an Agnesi ridge, 300/654/1000 m | -0.264/-0.400/-0.270 m/s | -0.230/-0.362/-0.296 | 25 % | PASS | Queney 1948; Smith 1979 eq. 4.8 |
+| Neutral ridge crest speed U (1 + h0/a) | 8.80 m/s | 8.79 m/s | 0.25 | PASS | potential flow |
+
+Not yet:
+
+- No published light-aircraft RMS response comparison. NASA TP-2913 is the candidate.
+- No crosswind/gust landing cases, and no cloud base against soundings.
+- No wake turbulence.
+- The span hook is not in the C172.
+
 ## Rules the code enforces
 
 - **Frames are types.** `V<Body>` and `V<Inertial>` cannot be mixed; `Rot<A, B>` only applies to `V<A>`.
