@@ -204,6 +204,11 @@ fn row(what: &str, published: f64, model: f64, tolerance: f64, unit: &str, sourc
     );
 }
 
+/// A figure printed for comparison and not scored: recalled, approximate or from another airplane.
+fn reference(what: &str, published: f64, model: f64, unit: &str, source: &str) {
+    println!("REFERENCE | {what} | {published:.4} {unit} | {model:.4} {unit} | not scored | {source}");
+}
+
 #[test]
 fn the_classical_modes_against_the_published_cessna_172() {
     // Roskam's Cessna 172 in cruise: 5,000 ft, 219 ft/s true (130 kt), 2,645 lb, and the inertias this model also
@@ -218,6 +223,8 @@ fn the_classical_modes_against_the_published_cessna_172() {
     // rows are that table's linear model, at second hand. This model does not use those derivatives (it sums forces
     // over wing strips and a blade-element propeller); it shares only the inertias. The rows print and do not
     // assert. `the_modes_against_flight_estimates_nasa_tm_80163` below rests on a report kept in docs/sources.
+    // Since 12 December 2026 they are REFERENCE lines, not scored rows: the flight rows (TM-80163's modes, CR-2337's
+    // phugoid) replace them on the scoreboard, and the model is not tuned toward a recalled table.
     let source = "Roskam's Cessna 172 cruise table (RECALLED, UNVERIFIED: the book was not obtained; reproduced from its derivatives as quoted by Lednicer, sci.aeronautics, 2000)";
     let (s, t) = trimmed(5000.0 * FT, &Condition::climb(219.0 * FT, 1.0));
     let (veh, env, _, _) = s.c172_parts().unwrap();
@@ -236,24 +243,23 @@ fn the_classical_modes_against_the_published_cessna_172() {
     );
     let (sp, ph, dr) = (m.short_period.unwrap(), m.phugoid.unwrap(), m.dutch_roll.unwrap());
     let (roll, spiral, engine) = (m.roll.unwrap(), m.spiral.unwrap(), m.engine.unwrap());
-    row("Short period: natural frequency", 6.03, sp.frequency(), 0.25, "rad/s", source);
-    row("Short period: damping ratio", 0.685, sp.damping(), 0.25, "", source);
-    row("Phugoid: natural frequency", 0.181, ph.frequency(), 0.25, "rad/s", source);
-    row("Phugoid: damping ratio", 0.115, ph.damping(), 0.50, "", source);
-    row("Dutch roll: natural frequency", 3.38, dr.frequency(), 0.25, "rad/s", source);
-    row("Dutch roll: damping ratio", 0.203, dr.damping(), 0.25, "", source);
-    row("Roll subsidence: time constant", 1.0 / 12.43, roll.time_constant(), 0.25, "s", source);
-    row("Spiral: root (negative is stable)", -0.0109, spiral.real, 1.0, "1/s", source);
+    reference("Short period: natural frequency", 6.03, sp.frequency(), "rad/s", source);
+    reference("Short period: damping ratio", 0.685, sp.damping(), "", source);
+    reference("Phugoid: natural frequency", 0.181, ph.frequency(), "rad/s", source);
+    reference("Phugoid: damping ratio", 0.115, ph.damping(), "", source);
+    reference("Dutch roll: natural frequency", 3.38, dr.frequency(), "rad/s", source);
+    reference("Dutch roll: damping ratio", 0.203, dr.damping(), "", source);
+    reference("Roll subsidence: time constant", 1.0 / 12.43, roll.time_constant(), "s", source);
+    reference("Spiral: root (negative is stable)", -0.0109, spiral.real, "1/s", source);
     // Lanchester's phugoid for any aircraft: frequency sqrt(2) g / V, damping 1 / (sqrt(2) L/D) (Etkin and Reid,
     // Dynamics of Flight, 3rd ed., section 6.3). A check that does not rest on a recalled table.
     let v = 219.0 * FT;
-    row(
+    reference(
         "Phugoid: natural frequency, Lanchester's sqrt(2) g / V",
         2.0_f64.sqrt() * 9.80665 / v,
         ph.frequency(),
-        0.30,
         "rad/s",
-        "Etkin and Reid, Dynamics of Flight, 3rd ed., sec. 6.3",
+        "Etkin and Reid, Dynamics of Flight, 3rd ed., sec. 6.3 (an approximation, not data)",
     );
     println!("MODES | engine speed against the propeller: time constant {:.3} s (no published figure)", engine.time_constant());
     // What must hold whatever the published numbers are: the classical pattern.
@@ -289,6 +295,26 @@ fn the_phugoid_against_flight_nasa_cr_2337() {
     println!("MODES | phugoid at 80 mph, 5,000 ft, forward c.g.: period {period:.2} s (Lanchester {lanchester:.2} s), damping {:.3}", ph.damping());
     row("Phugoid, 80 mph, flaps up, forward c.g.: period (CR-2337 table V: 19.0 and 17.6 s)", 18.3, period, 0.10, "s", source);
     let zeta = ph.damping();
+    // Dutch roll, the same report (p. 26): "highly damped ... the frequency appears to be approximately 1.60 rad/sec
+    // and the damping ratio in excess of 0.5 at 80 mph CAS. At 120 mph CAS, the frequency is approximately 2.1
+    // rad/sec and the damping ratio in excess of 0.4." Approximate, and the Cardinal's (cantilever wing, all-moving
+    // tail): a cross-check, not scored. TM-80163's table IX is the 172's flight Dutch roll.
+    for (mph, freq, zeta_above) in [(80.0, 1.60, 0.5), (120.0, 2.1, 0.4)] {
+        let c = Condition::level(mph * 0.447_04 / sigma.sqrt());
+        let s = session(height, c.speed, &["load 600 0 0 0", "fuel 20 20"]);
+        let (veh, env, state, controls) = s.c172_parts().unwrap();
+        let t = trim(veh, env, state, controls, &c, s.dt()).unwrap();
+        let dr = modes(&linearize(veh, env, &t.state, &t.inputs, s.dt(), 1.0).a).unwrap().dutch_roll.unwrap();
+        let what = format!("Dutch roll, {mph:.0} mph CAS, forward c.g.");
+        reference(&format!("{what}: natural frequency"), freq, dr.frequency(), "rad/s", "NASA CR-2337 p. 26 (Cessna 177B, approximate)");
+        reference(
+            &format!("{what}: damping ratio (the report: above {zeta_above})"),
+            zeta_above,
+            dr.damping(),
+            "",
+            "NASA CR-2337 p. 26 (Cessna 177B, a bound)",
+        );
+    }
     println!(
         "VALIDATION | Phugoid, 80 mph, flaps up, forward c.g.: damping ratio (CR-2337 table V: 0.061 and 0.047) | 0.0540  | {zeta:.4}  | 0.02  | {} | {source}",
         if (zeta - 0.054).abs() <= 0.02 { "PASS" } else { "MISS" }
