@@ -8,7 +8,11 @@
 //!   reads pressure altitude, and on a standard day field elevation. The Cessna 172 flies in this one.
 //! - `Us1976`: the standard day referenced to the ellipsoid, as the SR-71's recorded flights were flown (at Mach 3
 //!   the 32 m of geoid at Westchester are immaterial); kept bit for bit for them.
+//! - `Weather`: the day's real air (`atmos`): a column of levels referenced to mean sea level and anchored at the
+//!   station by its QNH, with the wind field (mean, turbulence, thermals, microbursts) a function of place and time.
+//!   Only a scenario with `wx` directives selects it.
 use crate::air::{Day, Standard};
+use crate::atmos::Weather;
 use crate::env::{Atmosphere, Env, Geodetic, Local, SurfaceProbe};
 use crate::frames::{v, Frame, Inertial, Ned, Rot, V};
 use crate::num::{self, Angle, Scalar};
@@ -27,6 +31,7 @@ impl Frame for Fixed {}
 pub enum AirModel {
     Msl { standard: Box<Standard>, day: Day },
     Us1976(Box<Standard>),
+    Weather { standard: Box<Standard>, weather: Box<Weather> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,9 +122,22 @@ impl Earth {
     /// The same planet on another day (the atmosphere referenced to mean sea level).
     pub fn on_day(self, day: Day) -> Earth {
         let standard = match self.air {
-            AirModel::Msl { standard, .. } | AirModel::Us1976(standard) => standard,
+            AirModel::Msl { standard, .. } | AirModel::Us1976(standard) | AirModel::Weather { standard, .. } => standard,
         };
         Earth { air: AirModel::Msl { standard, day }, ..self }
+    }
+
+    /// The same planet in the day's real air (`atmos`): its column and its wind field. The steady `wind` is not used.
+    pub fn with_weather(self, weather: Weather) -> Earth {
+        Earth { air: AirModel::Weather { standard: Box::default(), weather: Box::new(weather) }, wind: Wind::Calm, ..self }
+    }
+
+    /// The day's weather, if the world has one.
+    pub fn weather(&self) -> Option<&Weather> {
+        match &self.air {
+            AirModel::Weather { weather, .. } => Some(weather),
+            _ => None,
+        }
     }
 
     /// The same planet with a steady wind field.
@@ -132,13 +150,15 @@ impl Earth {
         match self.air {
             AirModel::Msl { day, .. } => day,
             AirModel::Us1976(_) => Day::STANDARD,
+            // The nearest "ISA + dT" day: the QNH and the station's deviation. Only for callers that want one number.
+            AirModel::Weather { ref weather, .. } => Day::parse(weather.column.qnh, 0.0).unwrap_or(Day::STANDARD),
         }
     }
 
     /// The standard atmosphere's layer table, for air-data computations.
     pub fn standard(&self) -> &Standard {
         match &self.air {
-            AirModel::Msl { standard, .. } | AirModel::Us1976(standard) => standard,
+            AirModel::Msl { standard, .. } | AirModel::Us1976(standard) | AirModel::Weather { standard, .. } => standard,
         }
     }
 
@@ -236,6 +256,16 @@ impl<T: Scalar> Env<T> for Earth {
                     }
                 }
             }
+            AirModel::Weather { ref weather, .. } => {
+                let geoid = self.terrain.ground(degrees(lat), degrees(lon)).geoid;
+                match weather.column.air(h - geoid) {
+                    None => Atmosphere::Vacuum,
+                    Some(air) => {
+                        let velocity = Self::spin().cross(pos) + self.wind(t, pos);
+                        Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity }
+                    }
+                }
+            }
             AirModel::Us1976(ref standard) => match standard.at(h) {
                 None => Atmosphere::Vacuum,
                 Some(air) => {
@@ -279,6 +309,13 @@ impl<T: Scalar> Env<T> for Earth {
 
     /// The steady wind at a point: the field's wind at the point's height above the ground under it.
     fn wind(&self, t: Time, pos: V<Inertial, T>) -> V<Inertial, T> {
+        if let AirModel::Weather { ref weather, .. } = self.air {
+            let Fix { lat, lon, altitude, ned } = self.fix(t, pos);
+            let ground = self.terrain.ground(degrees(lat), degrees(lon));
+            let [north, east] = weather.local(lat, lon);
+            let w = weather.wind(t.seconds(), north, east, altitude - ground.geoid, altitude - ground.height);
+            return ned.apply(v(w[0], w[1], w[2]));
+        }
         match self.wind {
             Wind::Calm => V::ZERO,
             Wind::Field { .. } => {

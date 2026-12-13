@@ -8,9 +8,18 @@ use common::*;
 use simcore::snapshot::Snapshot;
 use simcore::world::Spawn;
 
-fn within(name: &str, got: f64, handbook: f64, tolerance: f64, unit: &str) {
+#[track_caller] // the row names the line that declared it (scripts/validation.mjs links it)
+fn within(name: &str, got: f64, handbook: f64, tolerance: f64, unit: &str, item: &str, source: &str) {
     let off = (got - handbook) / handbook;
     println!("{name}: {got:.0} {unit}, handbook {handbook:.0} {unit} ({:+.0}%)", off * 100.0);
+    let at = std::panic::Location::caller();
+    println!(
+        "VALIDATION | {item} | {handbook:.2} {unit} | {got:.2} {unit} | {:.0} % | {} | {source} | @ {}:{}",
+        tolerance * 100.0,
+        if off.abs() <= tolerance { "PASS" } else { "MISS" },
+        at.file(),
+        at.line()
+    );
     assert!(off.abs() <= tolerance, "{name}: {got} is not within {:.0}% of {handbook}", tolerance * 100.0);
 }
 
@@ -52,8 +61,24 @@ fn takeoff_roll_and_climb() {
     }
     let a = look(&veh, &env, &anchor, &s);
     let b = look(&veh, &env, &anchor, &fly(&veh, &env, &anchor, s, 30.0, law));
-    within("Takeoff ground roll", liftoff.expect("never left the ground") / FT, 890.0, 0.20, "ft");
-    within("Rate of climb", (b.altitude - a.altitude) / 30.0 / FT * 60.0, 700.0, 0.15, "ft/min");
+    within(
+        "Takeoff ground roll",
+        liftoff.expect("never left the ground") / FT,
+        890.0,
+        0.20,
+        "ft",
+        "Take-off ground roll, flaps up, rotate at 55 KIAS, sea level, 2,400 lb",
+        "1981 Model 172P Information Manual p. ii, Performance - Specifications: take-off ground roll 890 ft (NTSB docket item 40175286)",
+    );
+    within(
+        "Rate of climb",
+        (b.altitude - a.altitude) / 30.0 / FT * 60.0,
+        700.0,
+        0.15,
+        "ft/min",
+        "Rate of climb at Vy, sea level, flaps up, 2,400 lb",
+        "POH fig. 5-7, p. 5-17: 700 FPM at S.L., 15 C, 2,400 lb, 76 KIAS (NTSB docket item 40478291); 1981 Model 172P Information Manual p. ii, Performance - Specifications: 700 FPM (item 40175286)",
+    );
 }
 
 #[test]
@@ -66,7 +91,15 @@ fn maximum_level_speed() {
     };
     let s = fly(&veh, &env, &anchor, spawn(&veh, &env, &anchor, Spawn::Airborne { height: 60.0, speed: 55.0 }), 240.0, hold);
     // True airspeed at sea level standard. The measured blade's thrust at high advance ratio brings it inside 5 %.
-    within("Maximum level speed", look(&veh, &env, &anchor, &s).true_airspeed / KT, 123.0, 0.05, "kt");
+    within(
+        "Maximum level speed",
+        look(&veh, &env, &anchor, &s).true_airspeed / KT,
+        123.0,
+        0.05,
+        "kt",
+        "Maximum level speed, sea level, full throttle (KTAS)",
+        "1981 Model 172P Information Manual p. ii, Performance - Specifications: maximum at sea level 123 knots (NTSB docket item 40175286)",
+    );
 }
 
 #[test]
@@ -90,8 +123,10 @@ fn calibrated_glide_ratio() {
     // engine-out glide is the validation table's row (`c172_validation.rs`, "Glide ratio at 65 KIAS").
     let miss = (best - 9.0).abs() > 1.0;
     println!(
-        "VALIDATION | Best glide, throttle closed and engine idling | 9.00 :1 | {best:.2} :1 | 1 :1 | {} | POH sec. 3 (recalled); at {at:.0} kt",
-        if miss { "MISS" } else { "PASS" }
+        "VALIDATION | Best glide, throttle closed and engine idling | 9.00 :1 | {best:.2} :1 | 1 :1 | {} | POH sec. 3 fig. 3-1 (recalled); at {at:.0} kt | @ {}:{}",
+        if miss { "MISS" } else { "PASS" },
+        file!(),
+        line!()
     );
     assert!(miss, "the idle glide now passes the 9:1 band: declare it a pass");
 }

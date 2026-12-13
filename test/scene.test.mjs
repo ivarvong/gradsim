@@ -5,8 +5,12 @@ import { readFileSync } from "node:fs";
 import { createSky } from "../web/sky.js";
 import {
   catalogFromWorld, parseScene, buildUrl, describeScene, usableWindow, ohioEclipse, solarDiscCovered, eclipseKind,
-  angularSeparation, findSolarEclipse,
+  angularSeparation, findSolarEclipse, weatherOf, SCENARIOS,
 } from "../web/scene.js";
+import { encodeWx } from "../web/wx/blob.js";
+import { wxScenarioText } from "../web/wx/map.js";
+import { presetWeather } from "../web/wx/presets.js";
+import { checkContract } from "./support/wxcontract.mjs";
 import { direction } from "../web/gfx/light.js";
 import { elongation } from "../web/gfx/moon.js";
 
@@ -207,6 +211,61 @@ test("the start of a flight is whole: scenario, wet runway and layers are scene,
     assert.equal(r.error.code, code, bad);
   }
   assert.deepEqual(catalog.scenarios.map((sc) => sc.id), ["calm", "xwind", "gusty", "hot", "efato"]);
+});
+
+test("weather: wx (live, a station, a station at an hour, a preset) and wxs (a record), C172 flights only", () => {
+  const live = roundTrip("?mode=flight&wx=live");
+  assert.equal(live.wx, "live");
+  assert.equal(live.time, null, "live keeps the page's clock");
+  assert.deepEqual(weatherOf(live), { fetch: "/wx?station=KHPN&time=live", live: true });
+  assert.equal(weatherOf(roundTrip("?mode=flight&place=kbab&wx=live")).fetch, "/wx?station=KBAB&time=live");
+  const hour = roundTrip("?wx=KHPN@2024-07-24T00:00Z");
+  assert.equal(hour.kind, "flight", "weather is something only an aircraft flies in");
+  assert.equal(hour.time, "2024-07-24T00:00:00Z", "without t the light is the weather's hour");
+  assert.equal(weatherOf(hour).fetch, "/wx?station=KHPN&time=2024-07-24T00:00:00Z");
+  assert.equal(buildUrl(hour, catalog), "?mode=flight&wx=KHPN@2024-07-24T00:00Z&t=2024-07-24T00:00:00Z&v=1");
+  assert.equal(roundTrip("?mode=flight&wx=KHPN@2024-07-24T00:00Z&t=2024-07-24T12:00:00Z").time, "2024-07-24T12:00:00Z", "t is the light, and may differ");
+  // A preset is its own record, at the flight's field, with its own hour.
+  const cavu = roundTrip("?mode=flight&wx=cavu&scenario=efato");
+  assert.equal(cavu.time, "2026-10-10T16:00:00Z");
+  const rec = weatherOf(cavu).record;
+  assert.equal(rec.elevation, 134);
+  assert.equal(rec.sources.obs, "synthetic");
+  assert.match(describeScene(cavu, catalog), /weather cavu/);
+  assert.deepEqual(catalog.weather.map((p) => p.id), ["cavu", "summer-thermals", "marine-layer", "cold-front-gusty", "inversion-haze", "microburst"]);
+  // A fetched record in the link: the same air with no fetch.
+  const wxs = encodeWx(presetWeather("summer-thermals"));
+  const linked = roundTrip(`?mode=flight&wxs=${wxs}`);
+  assert.equal(linked.wxs, wxs);
+  assert.equal(linked.time, "2026-07-15T18:00:00Z");
+  assert.deepEqual(weatherOf(linked).record, presetWeather("summer-thermals"));
+  const named = encodeWx({ ...presetWeather("cavu"), station: "KHPN", time: Date.parse("2024-07-24T00:00:00Z") / 1000 });
+  assert.equal(roundTrip(`?mode=flight&wx=KHPN@2024-07-24T00:00Z&wxs=${named}`).wxs, named);
+  for (const [bad, code] of [
+    ["?mode=flight&wx=typhoon", "bad-parameter"], ["?mode=flight&wx=khpn", "bad-parameter"], ["?mode=flight&wx=KHPN@2024-02-30T00:00Z", "bad-parameter"],
+    ["?mode=flight&wx=KHPN@2024-07-24T00:00", "bad-parameter"], ["?mode=flight&vehicle=sr71&wx=live", "illegal-combination"],
+    ["?mode=flight&wx=live&scenario=gusty", "illegal-combination"], ["?mode=flight&wx=cavu&scenario=hot", "illegal-combination"], ["?mode=flight&wx=cavu&scenario=xwind", "illegal-combination"],
+    ["?mode=observe&place=nyc&wx=live", "illegal-combination"], ["?mode=orbit&wx=live", "illegal-combination"],
+    [`?mode=flight&wx=cavu&wxs=${wxs}`, "illegal-combination"], [`?mode=flight&wx=live&wxs=${wxs}`, "illegal-combination"],
+    [`?mode=flight&wx=KBAB@2024-07-24T00:00Z&wxs=${named}`, "wx-mismatch"], [`?mode=flight&wx=KHPN@2024-07-25T00:00Z&wxs=${named}`, "wx-mismatch"],
+    [`?mode=flight&wxs=${wxs.slice(0, -3)}AAA`, "bad-wx"], ["?mode=flight&wx=KHPN@2021-07-24T00:00Z", "outside-ephemeris"],
+  ]) {
+    const r = parseScene(bad, catalog);
+    assert.equal(r.ok, false, bad);
+    assert.equal(r.error.code, code, `${bad}: ${r.error.message}`);
+  }
+});
+
+test("a wx scenario keeps the preset's failure and loading lines and drops its weather; the lines meet the contract", () => {
+  for (const p of catalog.weather) {
+    const text = wxScenarioText(SCENARIOS.find((s) => s.id === "efato").text, presetWeather(p.id));
+    const lines = text.split("\n");
+    assert.equal(lines[0], "fail engine above 400");
+    checkContract(lines.slice(1));
+  }
+  // A state saved under a preset's weather is checked against that scenario text's hash.
+  const scene = parseScene("?mode=flight&wx=marine-layer", catalog).scene;
+  assert.ok(weatherOf(scene).record);
 });
 
 test("a sky link can be the held instant, with its layers", () => {

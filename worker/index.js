@@ -1,10 +1,12 @@
 // The gradsim Worker: the telemetry sink at POST /t (web/telemetry.js), a stateless MCP endpoint at POST /mcp
-// (worker/mcp.js), and the /code/ assets (cloudflare.config.ts: assets.runWorkerFirst). A hashed /code/ name the
+// (worker/mcp.js), real weather at GET /wx (worker/wx.js), and the /code/ assets (cloudflare.config.ts: assets.runWorkerFirst). A hashed /code/ name the
 // selected version does not have is answered from the unhashed copy of that file, no-store. Anything else that
 // matches no asset is the same bare 404 the assets layer gives.
 import { handleMcp } from "./mcp.js";
+import { handleWx } from "./wx.js";
 import { createSky } from "../web/sky.js";
 import { catalogFromWorld, angularSeparation } from "../web/scene.js";
+import { eclipseRows } from "../web/almanac/catalogue.js";
 //
 // Privacy: no IP, no User-Agent string, no cookies, no request headers are stored. The server adds country, colo and
 // HTTP protocol from request.cf and a coarse browser and OS family parsed here. Row layout: docs/deploy.md, "Telemetry".
@@ -120,7 +122,17 @@ async function loadBake(env, request) {
   const world = await (await get("/world/world.json")).json();
   const bytes = await (await get("/world/" + world.ephemeris.file)).arrayBuffer();
   const sky = createSky(bytes, world.ephemeris);
+  // The eclipse catalogue (web/world/eclipses/): read on the first catalogue question, the paths a century at a time.
+  let rows = null;
+  const paths = new Map();
   return {
+    eclipses: {
+      rows: () => (rows ??= get("/world/eclipses/index.json").then((r) => r.json()).then(eclipseRows)),
+      paths: (century) => {
+        if (!paths.has(century)) paths.set(century, get(`/world/eclipses/paths/${century}.json`).then((r) => r.json()).catch(() => null));
+        return paths.get(century);
+      },
+    },
     catalog: catalogFromWorld(regions, world.ephemeris),
     at(lat, lon, h) {
       return (ms) => {
@@ -170,9 +182,11 @@ async function codeAsset(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/t") return sink(request, env);
+    // Real weather (worker/wx.js): METAR, TAF and a profile, reduced to the page's weather record. Cached per hour.
+    if (url.pathname === "/wx") return handleWx(request, { waitUntil: ctx?.waitUntil?.bind(ctx) });
     if (url.pathname === "/mcp") {
       try { return await handleMcp(request, await bake(env, request)); }
       catch (err) { return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: String(err?.message ?? err) } }), { status: 500, headers: { "content-type": "application/json", "cache-control": "no-store" } }); }

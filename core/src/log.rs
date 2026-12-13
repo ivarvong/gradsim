@@ -297,7 +297,7 @@ impl Log {
                     return Err(LogError::NotForThisVehicle { line, keyword: "power" });
                 }
                 let text = scenario_lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n");
-                let scenario = Scenario::parse(&text).map_err(|e| LogError::Scenario {
+                let scenario = crate::atmos::parse_scenario(&text).map_err(|e| LogError::Scenario {
                     line: scenario_lines.get(e.line.saturating_sub(1)).map_or(0, |(l, _)| *l),
                     expected: e.expected,
                 })?;

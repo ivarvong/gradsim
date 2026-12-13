@@ -12,6 +12,9 @@
 
 import { decodeState, stateText, logText, summary, scenarioHash } from "./state-url.js";
 import { orbitText, decodeOrbit, orbitSummary } from "./orbit-link.js";
+import { decodeWx } from "./wx/blob.js";
+import { wxScenarioText, WEATHER_DIRECTIVES } from "./wx/map.js";
+import { PRESETS as WX_PRESETS, FIELDS as WX_FIELDS, presetWeather } from "./wx/presets.js";
 
 /** The contract a built URL was written under (`v`). An absent `v` is 1; a later one is refused, not guessed at. */
 export const URL_VERSION = 1;
@@ -35,7 +38,7 @@ const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr"];
 /** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids of web/render.js's registry. */
 export const LAYERS = ["sky", "globe", "horizon", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects", "skyline"];
-const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "start", "scenario", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
+const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
 const ENUM_TOOLS = { quality: ["low", "medium", "high"], tier: ["low", "medium", "high"] };
 
 const OHIO = { lat: 41.4993, lon: -81.6944, t: "2024-04-08T19:12:00Z", bearing: 222, el: 48.5, fov: 2, h: 200, rate: 20 };
@@ -76,6 +79,7 @@ export function catalogFromWorld(regions, ephemeris) {
     },
     vehicles: [{ id: "c172", name: "Cessna 172P" }, { id: "sr71", name: "SR-71A" }],
     scenarios: SCENARIOS.map((sc) => ({ id: sc.id, name: sc.label, text: sc.text })),
+    weather: WX_PRESETS.map((p) => ({ id: p.id, name: p.label, time: p.time, synthetic: true })),
     modes: ["flight", "observe", "orbit"],
     orbit: { mu: 3.986004418e14, radius: 6378137, dt: 1, dryKg: 600, exhaust: 3000, defaultAlt: 400000, defaultProp: 400, setups: ["leo", "hohmann"] },
     notedEvents: [
@@ -236,7 +240,10 @@ function stateFor(scene, text, catalog) {
   if (head.vehicle !== scene.vehicle) return refuse("state-vehicle", `The flight state in this link is a ${head.vehicle}'s, and the link opens a ${scene.vehicle}. It was not restored.`);
   if (head.vehicle === "c172") {
     const sc = catalog.scenarios.find((x) => x.id === scene.scenario);
-    if (sc && scenarioHash(sc.text) !== head.scenario) return refuse("state-scenario", `The flight state in this link was not flown in the “${sc.id}” scenario the link names. It was not restored.`);
+    // With weather the scenario is the preset's other lines and the wx lines; a station still to be fetched is checked by the page.
+    const w = weatherOf(scene);
+    const text = w?.record ? wxScenarioText(sc?.text, w.record) : sc?.text;
+    if (sc && !w?.fetch && scenarioHash(text) !== head.scenario) return refuse("state-scenario", `The flight state in this link was not flown in the “${sc.id}” scenario${w ? " and weather" : ""} the link names. It was not restored.`);
   }
   return summary(text, decoded.state);
 }
@@ -269,7 +276,7 @@ function parseQuery(search, catalog) {
   }
   if (mode === null) {
     // What only an aircraft has chooses flight, also with a place: `?vehicle=sr71&place=kbab` is the SR-71 at Beale.
-    if (q.has("vehicle") || q.has("start") || q.has("view") || q.has("scenario") || q.has("wet")) mode = "flight";
+    if (q.has("vehicle") || q.has("start") || q.has("view") || q.has("scenario") || q.has("wet") || q.has("wx") || q.has("wxs")) mode = "flight";
     else if (q.has("place") || q.has("preset")) mode = "observe";
     else if (q.has("setup") || q.has("alt") || q.has("spd") || q.has("fpa") || q.has("prop") || q.has("warp")) mode = "orbit";
     else return fail("needs-mode", "A position, a time or a rate needs a mode: flight, observe or orbit.");
@@ -291,7 +298,7 @@ function parseQuery(search, catalog) {
 }
 
 function parseOrbit(q, tools, catalog) {
-  for (const k of ["place", "preset", "vehicle", "start", "scenario", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live"]) {
+  for (const k of ["place", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live"]) {
     if (q.has(k)) return fail("illegal-combination", `orbit mode has no ${k}. The sandbox is one craft and a point-mass planet, not a place on the baked Earth.`);
   }
   const setup = q.get("setup") ?? "leo";
@@ -335,24 +342,89 @@ function parseFlight(q, tools, catalog) {
     if (typeof wet === "object") return wet;
     if (!(wet >= 0 && wet <= 1)) return fail("bad-parameter", "wet is the runway's wetness, from 0 (dry) to 1 (soaked).");
   }
-  let time = null;
-  if (q.has("t")) {
-    time = instant(q.get("t"), catalog);
-    if (typeof time === "object") return time;
-  }
   const placed = placeFor(q, catalog, "flight");
   if (!placed.ok) return placed;
+  const weather = parseWeather(q, vehicle, scenario);
+  if (!weather.ok) return weather;
+  let time = null;
+  if (q.has("t") || weather.time) {
+    // Without t, the light is the weather's own hour.
+    time = instant(q.get("t") ?? weather.time, catalog);
+    if (typeof time === "object") return time;
+  }
   if (q.has("ref") && !["ellipsoid", "ground", "msl"].includes(q.get("ref"))) return fail("bad-parameter", "ref must be ellipsoid, ground or msl.");
   if (q.has("h")) {
     const h = decimal(q.get("h"), "bad-parameter", "h");
     if (typeof h === "object") return h;
     if (!(h >= -500 && h <= 100000)) return fail("bad-parameter", "h is metres, from -500 to 100000.");
   }
-  return { ok: true, scene: { kind: "flight", vehicle, place: placed.place.id, start, scenario, wet, view, time, lat: placed.lat, lon: placed.lon, h: placed.h, ref: placed.ref, tools } };
+  const scene = { kind: "flight", vehicle, place: placed.place.id, start, scenario, wet, view, time, lat: placed.lat, lon: placed.lon, h: placed.h, ref: placed.ref, tools };
+  if (weather.wx) scene.wx = weather.wx;
+  if (weather.wxs) scene.wxs = weather.wxs;
+  return { ok: true, scene };
+}
+
+const WX_STATION = /^([A-Z][A-Z0-9]{3})(?:@(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z)?$/;
+
+/**
+ * The Cessna's weather (docs/deeplinks.md, "Real weather"): `wx` is live, a station (KHPN, the latest report), a
+ * station at an hour (KHPN@2024-07-24T00:00Z) or a named preset (web/wx/presets.js); `wxs` is a fetched record
+ * (web/wx/blob.js) that makes the link fly the same air with no fetch. A wx scenario keeps the scenario preset's
+ * other lines (load, fuel, engine, runway, fail) and drops its weather (day, wind, gusts, turbulence); a preset that is
+ * only weather cannot be combined with it.
+ */
+function parseWeather(q, vehicle, scenario) {
+  if (!q.has("wx") && !q.has("wxs")) return { ok: true, wx: null, wxs: null, time: null };
+  if (vehicle !== "c172") return fail("illegal-combination", `The ${vehicle} flies the standard atmosphere: wx and wxs are the Cessna's weather.`);
+  const sc = SCENARIOS.find((x) => x.id === scenario);
+  const lines = sc.text.split("\n").filter((l) => l.trim());
+  if (lines.length && lines.every((l) => WEATHER_DIRECTIVES.includes(l.trim().split(/\s+/)[0]))) {
+    return fail("illegal-combination", `scenario=${scenario} is only weather, and wx is the weather. Leave scenario out (calm), or use one with a failure (efato).`);
+  }
+  const raw = q.get("wx");
+  let kind = null, station = null, at = null, m;
+  if (raw === null) kind = "record";
+  else if (raw === "live") kind = "live";
+  else if (WX_PRESETS.some((p) => p.id === raw)) kind = "preset";
+  else if ((m = WX_STATION.exec(raw))) {
+    kind = "station"; station = m[1];
+    if (m[2]) {
+      at = m[2] + ":00Z";
+      if (!Number.isFinite(Date.parse(at)) || new Date(at).toISOString().slice(0, 16) !== m[2]) return fail("bad-parameter", `wx: ${m[2]}Z is not a real UTC hour.`);
+    }
+  } else {
+    return fail("bad-parameter", `wx must be live, a station (KHPN), a station at an hour (KHPN@2024-07-24T00:00Z) or a preset: ${WX_PRESETS.map((p) => p.id).join(", ")}.`);
+  }
+  let wxs = null, time = at;
+  if (q.has("wxs")) {
+    const d = decodeWx(q.get("wxs"));
+    if (!d.ok) return fail(d.error.code, d.error.message);
+    if (kind === "preset") return fail("illegal-combination", `wx=${raw} is a preset, its own weather; wxs is a fetched one. Not both.`);
+    if (kind === "live") return fail("illegal-combination", "wx=live follows the current hour, and wxs is one hour's weather. A link to fetched weather names its station and hour (wx=KHPN@2024-07-24T00:00Z).");
+    if (station && station !== d.state.station) return fail("wx-mismatch", `wx names ${station}, and the weather in wxs is ${d.state.station}'s.`);
+    if (at && Math.abs(Date.parse(at) / 1000 - d.state.time) > 5400) return fail("wx-mismatch", `wx names ${raw.slice(5)}Z, and the weather in wxs is from ${new Date(d.state.time * 1000).toISOString().slice(0, 16)}Z.`);
+    wxs = q.get("wxs");
+    time ??= new Date(d.state.time * 1000).toISOString().replace(".000Z", "Z");
+  }
+  if (kind === "preset") time = WX_PRESETS.find((p) => p.id === raw).time;
+  return { ok: true, wx: raw, wxs, time };
+}
+
+/**
+ * The weather a flight scene flies: `{ record }` (a decoded wxs, or a preset at the scene's field), `{ fetch }` (the
+ * Worker URL that resolves a station or live), or null for the scenario preset's own air.
+ */
+export function weatherOf(scene) {
+  if (scene.kind !== "flight" || (!scene.wx && !scene.wxs)) return null;
+  if (scene.wxs) { const d = decodeWx(scene.wxs); return d.ok ? { record: d.state } : null; }
+  if (WX_PRESETS.some((p) => p.id === scene.wx)) return { record: presetWeather(scene.wx, scene.place, scene.time ? Date.parse(scene.time) / 1000 : null) };
+  // live: the latest report at the flight's own field.
+  const [station, hour] = scene.wx === "live" ? [WX_FIELDS[scene.place]?.station ?? "KHPN", null] : scene.wx.split("@");
+  return { fetch: `/wx?station=${station}&time=${hour ? hour.replace(/Z$/, "") + ":00Z" : "live"}`, live: !hour };
 }
 
 function parseObserve(q, tools, catalog) {
-  for (const k of ["vehicle", "start", "scenario", "wet", "view", "alt", "spd", "fpa", "prop", "warp", "setup"]) {
+  for (const k of ["vehicle", "start", "scenario", "wx", "wxs", "wet", "view", "alt", "spd", "fpa", "prop", "warp", "setup"]) {
     if (q.has(k)) return fail("illegal-combination", `observe mode has no ${k}.`);
   }
   const preset = q.has("preset") ? catalog.presets.find((p) => p.id === q.get("preset")) ?? null : null;
@@ -447,7 +519,7 @@ function placeFor(q, catalog, mode, preset = null) {
   return { ok: true, place, lat, lon, h, ref };
 }
 
-const ORDER = ["mode", "place", "preset", "vehicle", "start", "scenario", "wet", "view", "setup", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "hide", "show", "t", "rate", "live", "paused", "alt", "spd", "fpa", "prop", "warp", "v", ...TOOL_KEYS];
+const ORDER = ["mode", "place", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "view", "setup", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "hide", "show", "t", "rate", "live", "paused", "alt", "spd", "fpa", "prop", "warp", "v", ...TOOL_KEYS];
 
 /**
  * Canonical query, including the leading `?`, and the state fragment (`#s=...`) when the scene carries a good one.
@@ -464,6 +536,7 @@ export function buildUrl(scene, catalog = null) {
     if (scene.vehicle && scene.vehicle !== "c172") put("vehicle", scene.vehicle);
     if (scene.start && scene.start !== "runway") put("start", scene.start);
     if (scene.scenario && scene.scenario !== "calm") put("scenario", scene.scenario);
+    put("wx", scene.wx); put("wxs", scene.wxs);
     put("wet", scene.wet);
     put("view", scene.view);
     put("lat", scene.lat); put("lon", scene.lon);
@@ -502,7 +575,7 @@ export function buildUrl(scene, catalog = null) {
   const out = new URLSearchParams();
   for (const k of keys) out.set(k, p.get(k));
   // URLSearchParams encodes ":" as %3A. A time is easier to read, and to copy, with the colon left as itself.
-  const s = out.toString().replace(/%3A/g, ":").replace(/%2C/g, ",");
+  const s = out.toString().replace(/%3A/g, ":").replace(/%2C/g, ",").replace(/%40/g, "@");
   const state = scene.kind === "flight" && scene.state?.ok && scene.state.text ? "#s=" + scene.state.text + (scene.state.log ? "&l=" + scene.state.log : "")
     : scene.kind === "orbit" && scene.orbit?.ok && scene.orbit.text ? "#o=" + scene.orbit.text : "";
   return (s ? "?" + s : "?") + state;
@@ -521,7 +594,7 @@ export function describeScene(scene, catalog) {
   }
   if (scene.kind === "flight") {
     const place = regionById(catalog, scene.place);
-    const air = scene.scenario && scene.scenario !== "calm" ? `, scenario ${scene.scenario}` : "";
+    const air = (scene.scenario && scene.scenario !== "calm" ? `, scenario ${scene.scenario}` : "") + (scene.wx ? `, weather ${scene.wx}` : scene.wxs ? ", weather from the link" : "");
     const start = `Airplane mode: ${scene.vehicle} at ${place?.name ?? scene.place}, starting ${scene.start}${air}${scene.time ? " with the light of " + scene.time : ""}.`;
     const st = scene.state;
     if (!st) return start;

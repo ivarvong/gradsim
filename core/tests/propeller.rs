@@ -17,7 +17,9 @@ use simcore::c172::propeller::{Propeller, PITCH_DATUM_DEG};
 use simcore::frames::v;
 use simcore::sr71::table::Table;
 
+#[track_caller] // the row names the line that declared it (scripts/validation.mjs links it)
 fn row(item: &str, published: f64, modelled: f64, tolerance: f64, fitted: bool, source: &str) {
+    let at = std::panic::Location::caller();
     let pass = (modelled - published).abs() <= tolerance;
     let word = match (fitted, pass) {
         (true, true) => "CALIBRATION",
@@ -25,7 +27,7 @@ fn row(item: &str, published: f64, modelled: f64, tolerance: f64, fitted: bool, 
         (false, true) => "PASS",
         (false, false) => "MISS",
     };
-    println!("VALIDATION | {item} | {published:.4}  | {modelled:.4}  | {tolerance}  | {word} | {source}");
+    println!("VALIDATION | {item} | {published:.4}  | {modelled:.4}  | {tolerance}  | {word} | {source} | @ {}:{}", at.file(), at.line());
     assert!(pass, "{item}: modelled {modelled} against {published} beyond {tolerance}");
 }
 

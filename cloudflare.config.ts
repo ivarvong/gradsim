@@ -21,7 +21,8 @@ export default defineConfig({
       // Telemetry, MCP, and every /code/ file run Worker code before the asset lookup. /code/* is there so a
       // content hash the selected version does not have can be answered from the unhashed copy (worker/index.js)
       // instead of 404ing while a deploy is still spreading. The * matches nested paths.
-      runWorkerFirst: ['/t', '/mcp', '/code/*'],
+      // /wx is the weather route (worker/wx.js): public upstream data, cached per hour in the Cache API, no binding.
+      runWorkerFirst: ['/t', '/mcp', '/wx', '/code/*'],
     },
     env: {
       TELEMETRY: bindings.analyticsEngineDataset({ name: 'gradsim_telemetry' }),

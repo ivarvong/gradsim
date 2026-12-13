@@ -195,12 +195,16 @@ fn the_step_and_the_derivative_linearise_to_the_same_dynamics() {
     }
 }
 
+#[track_caller] // the row names the line that declared it (scripts/validation.mjs links it)
 fn row(what: &str, published: f64, model: f64, tolerance: f64, unit: &str, source: &str) {
+    let at = std::panic::Location::caller();
     let ok = (model - published).abs() <= tolerance * published.abs();
     println!(
-        "VALIDATION | {what} | {published:.4} {unit} | {model:.4} {unit} | {:.0} % | {} | {source}",
+        "VALIDATION | {what} | {published:.4} {unit} | {model:.4} {unit} | {:.0} % | {} | {source} | @ {}:{}",
         tolerance * 100.0,
-        if ok { "PASS" } else { "MISS" }
+        if ok { "PASS" } else { "MISS" },
+        at.file(),
+        at.line()
     );
 }
 
@@ -325,8 +329,10 @@ fn the_modes_against_flight_estimates_nasa_tm_80163() {
             // A condition the trim does not solve is a miss of the trim, said here and not hidden.
             Err(e) => {
                 println!(
-                    "VALIDATION | Short period, {ias} m/s {power} | {:.4} s | the model did not trim: {e:?} | 25 % | MISS | {source}",
-                    mean(period)
+                    "VALIDATION | Short period, {ias} m/s {power} | {:.4} s | the model did not trim: {e:?} | 25 % | MISS | {source} | @ {}:{}",
+                    mean(period),
+                    file!(),
+                    line!()
                 );
                 continue;
             }
@@ -352,8 +358,10 @@ fn the_modes_against_flight_estimates_nasa_tm_80163() {
                 assert!(sp.real < 0.0);
             }
             None => println!(
-                "VALIDATION | Short period, {ias} m/s {power} | {:.4} s | not an oscillation in the model | 25 % | MISS | {source}",
-                mean(period)
+                "VALIDATION | Short period, {ias} m/s {power} | {:.4} s | not an oscillation in the model | 25 % | MISS | {source} | @ {}:{}",
+                mean(period),
+                file!(),
+                line!()
             ),
         }
     }

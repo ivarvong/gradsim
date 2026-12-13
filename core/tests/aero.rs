@@ -152,8 +152,10 @@ fn the_slipstream_on_the_tailplane_is_naca_report_941s() {
         let modelled = tail_effectiveness_with_power(&veh, tc);
         let pass = (modelled - published).abs() <= 0.1;
         println!(
-            "VALIDATION | Tailplane effectiveness with power over without, T_c {tc:.1} | {published:.3} | {modelled:.3} | 0.1 | {} | NACA Report 941 eq. 5, fig. 10",
-            if pass { "CALIBRATION" } else { "CALIBRATION (off)" }
+            "VALIDATION | Tailplane effectiveness with power over without, T_c {tc:.1} | {published:.3} | {modelled:.3} | 0.1 | {} | NACA Report 941 eq. 5, fig. 10 | @ {}:{}",
+            if pass { "CALIBRATION" } else { "CALIBRATION (off)" },
+            file!(),
+            line!()
         );
         assert!(pass, "R_t at T_c {tc}: {modelled} against {published}");
     }

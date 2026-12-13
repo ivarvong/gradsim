@@ -1,6 +1,27 @@
 # Handoff: final state, 30 November 2026
 
-## Update 2026-12-12, ship 12 (read this first)
+## Update 2026-12-13, ship 14 (read this first)
+
+Live: version `c0de1f03-a758-4763-a48a-393387dfc12c` at 100 % since 2026-12-13 03:19:36Z (deployment `b4fbaa39`), main
+`97f974d` (branch `sky-almanac`: DE440 almanac, eclipse catalogue 1550-2650 in web/world/eclipses/, find_event's
+catalogue search; its 340 validation rows now in /validation), core `a21aadbe`. The DE440 manifest's `base` is null:
+the 102 MB span is not hosted (owner decision pending). Rollback: `5800628f-313f-42b8-ad96-33a82487210c` (main
+`590ff51`, same core). Gate: `./check.sh` ALL CHECKS PASSED, node 443/0, fingerprints unchanged, validation 671 rows;
+browser_check, cockpit_check, observer_check (phone heap 524 of 537 MB), ship_smoke PASS. After deploy: verify_live
+37/37, smoke 6/6, /validation 671 of 671 rows; find_event gives SE1919-05-29 (by id and by a point on Principe),
+SE2026-08-12 over Spain after 2025-01-01 (SE2027-08-02 counting from now); the 2024 eclipse scenes load with 0 errors.
+
+## Update 2026-12-13, ship 13
+
+Live: version `5800628f-313f-42b8-ad96-33a82487210c` at 100 % since 2026-12-13 02:26:36Z (deployment `d727c68c`), main
+`9c0d687` (branch `validation-page`: the public table at /validation, its JSON emitter `scripts/validation.mjs`, run by
+`check.sh`), core `a21aadbe`. Rollback: `55e0f5e5-796a-4110-855f-41160c83616c` (main `d7f0cde`, same core). Gate on
+`fe9fd89`: `./check.sh` ALL CHECKS PASSED, node 419/0, fingerprints unchanged, validation 331 rows (267 pass, 32 miss,
+32 calibration); browser_check, cockpit_check, ship_smoke PASS at load 25-45. After deploy: verify_live 37/37,
+production smoke 6/6, /validation in real Chrome renders 331 of 331 rows, the outcome filters give 267/32/32, the spin
+row's "Fly it here" replays bit for bit (b5c2529a939b44f8), 0 console errors. Ship 13 in the SHIPLOG.
+
+## Update 2026-12-12, ship 12
 
 Live: version `55e0f5e5-796a-4110-855f-41160c83616c` at 100 % since 2026-12-12 23:36Z (deployment `44345a5b`), main
 `806b850` (branch `feel`: key attitude hold, sound, camera motion, landing and crash cards), core `a21aadbe`.

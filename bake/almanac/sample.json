@@ -1,0 +1,453 @@
+{
+ "about": "TDB Julian dates whose DE440 blocks (with the blocks either side) are committed under test/fixtures/almanac/de440-sample/ so the almanac tests run without the 102 MB file. Each entry: [jd, why].",
+ "jd": [
+  [
+   2287204.5,
+   "Horizons span row, 1550"
+  ],
+  [
+   2305460.5,
+   "Horizons span row, 1600 (planets start here in Horizons)"
+  ],
+  [
+   2341972.5,
+   "Horizons span row, 1700"
+  ],
+  [
+   2396758.5,
+   "Horizons span row, 1850"
+  ],
+  [
+   2422108.5,
+   "Horizons span row, 1919"
+  ],
+  [
+   2451545,
+   "Horizons span row, J2000"
+  ],
+  [
+   2524593.5,
+   "Horizons span row, 2200"
+  ],
+  [
+   2597641.5,
+   "Horizons span row, 2400"
+  ],
+  [
+   2670600.5,
+   "Horizons span row, 2600 (planets end here in Horizons)"
+  ],
+  [
+   2670690.5,
+   "Horizons span row, 2600"
+  ],
+  [
+   2688960.5,
+   "Horizons span row, 2650"
+  ],
+  [
+   2452082.003311,
+   "GSFC detailed eclipse SE2001Jun21T"
+  ],
+  [
+   2452612.814067,
+   "GSFC detailed eclipse SE2002Dec04T"
+  ],
+  [
+   2453646.939431,
+   "GSFC detailed eclipse SE2005Oct03A"
+  ],
+  [
+   2454503.66401,
+   "GSFC detailed eclipse SE2008Feb07A"
+  ],
+  [
+   2455034.608611,
+   "GSFC detailed eclipse SE2009Jul22T"
+  ],
+  [
+   2456068.49576,
+   "GSFC detailed eclipse SE2012May20A"
+  ],
+  [
+   2456600.033057,
+   "GSFC detailed eclipse SE2013Nov03H"
+  ],
+  [
+   2457632.880579,
+   "GSFC detailed eclipse SE2016Sep01A"
+  ],
+  [
+   2458667.30842,
+   "GSFC detailed eclipse SE2019Jul02T"
+  ],
+  [
+   2459198.176845,
+   "GSFC detailed eclipse SE2020Dec14T"
+  ],
+  [
+   2460054.67911,
+   "GSFC detailed eclipse SE2023Apr20H"
+  ],
+  [
+   2460586.282092,
+   "GSFC detailed eclipse SE2024Oct02A"
+  ],
+  [
+   2461443.167214,
+   "GSFC detailed eclipse SE2027Feb06A"
+  ],
+  [
+   2461974.622673,
+   "GSFC detailed eclipse SE2028Jul22T"
+  ],
+  [
+   2463007.802825,
+   "GSFC detailed eclipse SE2031May21A"
+  ],
+  [
+   2463687.251797,
+   "GSFC detailed eclipse SE2033Mar30T"
+  ],
+  [
+   2464396.462418,
+   "GSFC detailed eclipse SE2035Mar09A"
+  ],
+  [
+   2465429.074424,
+   "GSFC detailed eclipse SE2038Jan05A"
+  ],
+  [
+   2465961.21728,
+   "GSFC detailed eclipse SE2039Jun21A"
+  ],
+  [
+   2466817.566911,
+   "GSFC detailed eclipse SE2041Oct25A"
+  ],
+  [
+   2467850.553485,
+   "GSFC detailed eclipse SE2044Aug23T"
+  ],
+  [
+   2468382.462799,
+   "GSFC detailed eclipse SE2046Feb05A"
+  ],
+  [
+   2469416.149615,
+   "GSFC detailed eclipse SE2048Dec05T"
+  ],
+  [
+   2469947.363074,
+   "GSFC detailed eclipse SE2050May20H"
+  ],
+  [
+   2422108.047854,
+   "GSFC detailed eclipse SE1919May29T"
+  ],
+  [
+   2457987.268521,
+   "GSFC detailed eclipse SE2017Aug21T"
+  ],
+  [
+   2460409.262835,
+   "GSFC detailed eclipse SE2024Apr08T"
+  ],
+  [
+   2461265.241032,
+   "GSFC detailed eclipse SE2026Aug12T"
+  ],
+  [
+   2460409,
+   "USNO local circumstances 2024-04-08 cleveland"
+  ],
+  [
+   2457987,
+   "USNO local circumstances 2017-08-21 nashville"
+  ],
+  [
+   2461265,
+   "USNO local circumstances 2026-08-12 reykjavik"
+  ],
+  [
+   2460232,
+   "USNO local circumstances 2023-10-14 albuquerque"
+  ],
+  [
+   2300264.398206,
+   "GSFC canon solar 1585-10-22"
+  ],
+  [
+   2315531.678634,
+   "GSFC canon solar 1627-8-11"
+  ],
+  [
+   2329736.821181,
+   "GSFC canon solar 1666-7-2"
+  ],
+  [
+   2343763.731863,
+   "GSFC canon solar 1704-11-27"
+  ],
+  [
+   2357820.242303,
+   "GSFC canon solar 1743-5-23"
+  ],
+  [
+   2371846.872211,
+   "GSFC canon solar 1781-10-17"
+  ],
+  [
+   2385874.067535,
+   "GSFC canon solar 1820-3-14"
+  ],
+  [
+   2400432.519109,
+   "GSFC canon solar 1860-1-23"
+  ],
+  [
+   2415699.811354,
+   "GSFC canon solar 1901-11-11"
+  ],
+  [
+   2430613.152454,
+   "GSFC canon solar 1942-9-10"
+  ],
+  [
+   2446529.764838,
+   "GSFC canon solar 1986-4-9"
+  ],
+  [
+   2462653.770289,
+   "GSFC canon solar 2030-6-1"
+  ],
+  [
+   2478423.219016,
+   "GSFC canon solar 2073-8-3"
+  ],
+  [
+   2494015.650637,
+   "GSFC canon solar 2116-4-13"
+  ],
+  [
+   2509459.159225,
+   "GSFC canon solar 2158-7-25"
+  ],
+  [
+   2524195.300532,
+   "GSFC canon solar 2198-11-28"
+  ],
+  [
+   2538577.126215,
+   "GSFC canon solar 2238-4-15"
+  ],
+  [
+   2552780.841609,
+   "GSFC canon solar 2277-3-5"
+  ],
+  [
+   2566807.815648,
+   "GSFC canon solar 2315-8-1"
+  ],
+  [
+   2580864.835648,
+   "GSFC canon solar 2354-1-25"
+  ],
+  [
+   2595423.149016,
+   "GSFC canon solar 2393-12-4"
+  ],
+  [
+   2610159.469028,
+   "GSFC canon solar 2434-4-9"
+  ],
+  [
+   2624894.613843,
+   "GSFC canon solar 2474-8-13"
+  ],
+  [
+   2640309.575532,
+   "GSFC canon solar 2516-10-27"
+  ],
+  [
+   2656078.512025,
+   "GSFC canon solar 2559-12-30"
+  ],
+  [
+   2672025.430856,
+   "GSFC canon solar 2603-8-28"
+  ],
+  [
+   2687618.112338,
+   "GSFC canon solar 2646-5-7"
+  ],
+  [
+   2299925.50309,
+   "GSFC canon lunar 1584-11-18"
+  ],
+  [
+   2314483.3225,
+   "GSFC canon lunar 1624-9-26"
+  ],
+  [
+   2328865.113368,
+   "GSFC canon lunar 1664-2-11"
+  ],
+  [
+   2342745.098206,
+   "GSFC canon lunar 1702-2-12"
+  ],
+  [
+   2356417.173056,
+   "GSFC canon lunar 1739-7-20"
+  ],
+  [
+   2370297.033866,
+   "GSFC canon lunar 1777-7-20"
+  ],
+  [
+   2384500.551678,
+   "GSFC canon lunar 1816-6-10"
+  ],
+  [
+   2398351.157049,
+   "GSFC canon lunar 1854-5-12"
+  ],
+  [
+   2412909.097535,
+   "GSFC canon lunar 1894-3-21"
+  ],
+  [
+   2427999.708391,
+   "GSFC canon lunar 1935-7-16"
+  ],
+  [
+   2443592.182766,
+   "GSFC canon lunar 1978-3-24"
+  ],
+  [
+   2459035.688333,
+   "GSFC canon lunar 2020-7-5"
+  ],
+  [
+   2474805.361944,
+   "GSFC canon lunar 2063-9-7"
+  ],
+  [
+   2490220.3625,
+   "GSFC canon lunar 2105-11-21"
+  ],
+  [
+   2505281.248079,
+   "GSFC canon lunar 2147-2-15"
+  ],
+  [
+   2519869.232859,
+   "GSFC canon lunar 2187-1-24"
+  ],
+  [
+   2534427.215521,
+   "GSFC canon lunar 2226-12-4"
+  ],
+  [
+   2548632.103461,
+   "GSFC canon lunar 2265-10-25"
+  ],
+  [
+   2562304.680324,
+   "GSFC canon lunar 2303-4-3"
+  ],
+  [
+   2576360.645324,
+   "GSFC canon lunar 2341-9-26"
+  ],
+  [
+   2590387.883137,
+   "GSFC canon lunar 2380-2-21"
+  ],
+  [
+   2604592.787072,
+   "GSFC canon lunar 2419-1-12"
+  ],
+  [
+   2619328.298067,
+   "GSFC canon lunar 2459-5-17"
+  ],
+  [
+   2634743.212917,
+   "GSFC canon lunar 2501-7-31"
+  ],
+  [
+   2650365.210648,
+   "GSFC canon lunar 2544-5-8"
+  ],
+  [
+   2665957.354942,
+   "GSFC canon lunar 2587-1-15"
+  ],
+  [
+   2681903.206458,
+   "GSFC canon lunar 2630-9-13"
+  ],
+  [
+   2462088.69,
+   "Meeus examples 21.b/23.a, theta Persei 2028 Nov 13.19 TD"
+  ]
+ ],
+ "canon": [
+  "solar:8508",
+  "solar:8605",
+  "solar:8702",
+  "solar:8799",
+  "solar:8896",
+  "solar:8993",
+  "solar:9090",
+  "solar:9187",
+  "solar:9284",
+  "solar:9381",
+  "solar:9478",
+  "solar:9575",
+  "solar:9672",
+  "solar:9769",
+  "solar:9866",
+  "solar:9963",
+  "solar:10060",
+  "solar:10157",
+  "solar:10254",
+  "solar:10351",
+  "solar:10448",
+  "solar:10545",
+  "solar:10642",
+  "solar:10739",
+  "solar:10836",
+  "solar:10933",
+  "solar:11030",
+  "lunar:8629",
+  "lunar:8726",
+  "lunar:8823",
+  "lunar:8920",
+  "lunar:9017",
+  "lunar:9114",
+  "lunar:9211",
+  "lunar:9308",
+  "lunar:9405",
+  "lunar:9502",
+  "lunar:9599",
+  "lunar:9696",
+  "lunar:9793",
+  "lunar:9890",
+  "lunar:9987",
+  "lunar:10084",
+  "lunar:10181",
+  "lunar:10278",
+  "lunar:10375",
+  "lunar:10472",
+  "lunar:10569",
+  "lunar:10666",
+  "lunar:10763",
+  "lunar:10860",
+  "lunar:10957",
+  "lunar:11054",
+  "lunar:11151"
+ ]
+}
