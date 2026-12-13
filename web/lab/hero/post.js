@@ -561,9 +561,10 @@ fn blade(a: f32, n: f32, rot: f32, r: f32) -> f32 {
         let asp = F.proj.x / F.proj.y;
         let sp = vec2f(toSun.x / toSun.w, toSun.y / toSun.w) * vec2f(asp, 1.0);
         let pp = ndc * vec2f(asp, 1.0);
-        // The hood: ghosts fade as the sun leaves the frame by more than half a frame height (CHOSEN).
+        // Only with the sun itself in the frame: an off-frame sun's ghosts are cut by the hood and the lens barrel (and a
+        // cockpit's or chase camera's ghosts at these angles are rarely seen at all). Fades over the last 5 % inside.
         let outside = max(abs(sp.x) - asp, abs(sp.y) - 1.0);
-        let fade = 1.0 - smoothstep(0.0, 0.5, outside);
+        let fade = 1.0 - smoothstep(-0.05, 0.0, outside);
         let sa = F.proj.y * F.proj.y;   // solid angle per unit area of the y-normalised image plane (near the axis)
         let nb = max(C.d.w, 5.0);
         let area1 = 0.5 * nb * sin(2.0 * PI / nb);   // the unit-circumradius polygon's area
@@ -576,12 +577,12 @@ fn blade(a: f32, n: f32, rot: f32, r: f32) -> f32 {
           if (r > rho * 1.2) { continue; }
           // A ghost on the far side of the axis is the aperture seen inverted.
           let flip = select(0.0, PI, A.x < 0.0);
-          let edge = rho * blade(atan2(d.y, d.x), nb, C.e.x + flip, A.z);
-          let soft = rho * 0.15 + 0.004;   // ghosts are out of focus: soft edges (CHOSEN 15 % of the radius)
-          let inside = 1.0 - smoothstep(edge - soft, edge + soft, r);
-          // A faint rim (the caustic at a ghost's edge, Hullin fig. 1), 25 % brighter in the outer tenth. CHOSEN.
-          let rim = 1.0 + 0.25 * smoothstep(edge * 0.8, edge, r);
-          c += sunL.rgb * B.rgb * C.e.w * fade * inside * rim / (area1 * rho * rho * sa);
+          // Ghosts are well out of focus (soft edges, 35 % of the radius) and dispersive: the glass's dispersion gives
+          // each channel its own ghost size (+-3 %), so a ghost's edge is colour-fringed rather than a hard polygon. CHOSEN.
+          let edge = rho * blade(atan2(d.y, d.x), nb, C.e.x + flip, max(A.z, 0.6));
+          let soft = rho * 0.35 + 0.004;
+          let ins = vec3f(1.0) - smoothstep(edge * vec3f(1.03, 1.0, 0.97) - soft, edge * vec3f(1.03, 1.0, 0.97) + soft, vec3f(r));
+          c += sunL.rgb * B.rgb * C.e.w * fade * ins / (area1 * rho * rho * sa);
         }
       }
     }
@@ -650,7 +651,9 @@ export function lensGhosts() {
   // A modern lens is multi-coated: about 0.3 % reflected per surface across the visible, against 1.3 % for the single
   // quarter-wave layer (its mean over 465-610 nm). The single layer's spectral shape (the ghosts' tints) is kept and
   // scaled to that level: MULTICOAT^2 per pair. CHOSEN (a typical multicoat figure, not a measured lens).
-  const MULTICOAT = 0.3 / 1.3;
+  // Restrained further to 0.15 % (current premium broadband coatings; the CG tell is ghosts brighter than real glass
+  // makes them, world notebook g01): 0.15 / 1.3. CHOSEN.
+  const MULTICOAT = 0.15 / 1.3;
   return T.map(([pos, rad, round, la, lb, ga, gb]) => ({ pos, rad, round, rgb: [0.61, 0.55, 0.465].map((l) => coatingR(l, la, ga) * coatingR(l, lb, gb) * MULTICOAT * MULTICOAT) }));
 }
 

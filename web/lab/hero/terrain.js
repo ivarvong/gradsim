@@ -810,10 +810,21 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   setPyramids();
 
   // Far shadow.
-  const farShadowT = tex(gpu, "far shadow", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rs");
+  const farShadowT = tex(gpu, "far shadow", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rso");
   const pFar = await fullscreenPipeline(gpu, "far shadow", FARSHADOW_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1F] }) });
   let sunKey = "", farTile = 0, waited = 0, updates = 0;
   const farBurst = true, farView = farShadowT.createView();
+  // The outer far shadow: the far field's own relief (globe.js, to 524 km) casting on itself, over a 400 km square about
+  // the region (195 m texels), marched the same way with steps of 150 m and more. Built after the inner one.
+  const OUTER_HALF = 200000, oc = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
+  const outerBox = [oc[0] - OUTER_HALF, oc[1] - OUTER_HALF, oc[0] + OUTER_HALF, oc[1] + OUTER_HALF];
+  const farShadow2T = tex(gpu, "far shadow outer", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rso"), farView2 = farShadow2T.createView();
+  const OUTER_FS = FARSHADOW_FS
+    .replace("let xz = mix(T.bounds.xy, T.bounds.zw, i.uv);", `let xz = mix(vec2f(${outerBox[0].toFixed(1)}, ${outerBox[1].toFixed(1)}), vec2f(${outerBox[2].toFixed(1)}, ${outerBox[3].toFixed(1)}), i.uv);`)
+    .replace("var t = 12.0;", "var t = 150.0;").replace("t += max(10.0, t * 0.055);", "t += max(150.0, t * 0.055);");
+  if (OUTER_FS === FARSHADOW_FS) throw new Error("terrain: the outer far-shadow shader did not specialise");
+  const pFar2 = await fullscreenPipeline(gpu, "far shadow outer", OUTER_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1F] }) });
+  let farTile2 = 0;
 
   const groundAt = makeGroundAt(world);
   const settled = () => (!S.photo || S.photo.settled()) && (!S.mats || S.mats.settled());
@@ -823,6 +834,9 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
     get heightEntries() { return hEntries.filter((e) => e.binding <= 5); },
     farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],
+    /** The outer far shadow (the far field casting on itself), its map like farMap. Ready when farShadow2Done(). */
+    farShadow2T, farMap2: [outerBox[0], outerBox[1], 1 / (outerBox[2] - outerBox[0]), 1 / (outerBox[3] - outerBox[1])],
+    farShadow2Done: () => farTile2 >= 64,
     /** The far shadow is marched and the tiles the view asked for are in (a still waits for both; a stuck tile cannot hold it for ever). */
     farShadowDone: () => farTile >= 64 && (settled() || ++waited > 1500),
     /** The photograph's pyramid: the 0.6 m KTX2 pyramid when a source was attached (world/ground.js), else the old WebP imagery. Resolves when the first view's tiles are in. */
@@ -881,13 +895,22 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       }
       // The far shadow is a heavy march: one of 64 tiles a frame, restarted when the sun moves.
       const key = sunDir.map((v) => v.toFixed(4)).join();
-      if (key !== sunKey) { sunKey = key; farTile = 0; }
+      if (key !== sunKey) { sunKey = key; farTile = 0; farTile2 = 0; }
       const TILES = 8, per = FAR_SHADOW / TILES;
       for (let n = 0; n < (farBurst ? 4 : 1) && farTile < TILES * TILES; n++, farTile++) {
         const enc = device.createCommandEncoder();
         const pass = enc.beginRenderPass({ colorAttachments: [{ view: farView, loadOp: farTile === 0 ? "clear" : "load", clearValue: [1, 1, 1, 1], storeOp: "store" }] });
         pass.setPipeline(pFar); pass.setBindGroup(0, g1F);
         pass.setScissorRect((farTile % TILES) * per, Math.floor(farTile / TILES) * per, per, per);
+        pass.draw(3); pass.end();
+        device.queue.submit([enc.finish()]);
+      }
+      // Then the outer map, two tiles a frame (it is a still's wait only through farShadowDone, which does not include it).
+      for (let n = 0; n < 2 && farTile >= TILES * TILES && farTile2 < TILES * TILES; n++, farTile2++) {
+        const enc = device.createCommandEncoder();
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view: farView2, loadOp: farTile2 === 0 ? "clear" : "load", clearValue: [1, 1, 1, 1], storeOp: "store" }] });
+        pass.setPipeline(pFar2); pass.setBindGroup(0, g1F);
+        pass.setScissorRect((farTile2 % TILES) * per, Math.floor(farTile2 / TILES) * per, per, per);
         pass.draw(3); pass.end();
         device.queue.submit([enc.finish()]);
       }
