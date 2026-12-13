@@ -1,6 +1,6 @@
 //! The world as the core sees it. Every query takes the time and an inertial position,
 //! so a rotating planet, weather that changes, or a second gravitating body need no new seams.
-use crate::frames::{Inertial, Ned, Rot, V};
+use crate::frames::{Body, Inertial, Ned, Rot, V};
 use crate::num::{Angle, Scalar};
 use crate::time::Time;
 
@@ -8,11 +8,15 @@ use crate::time::Time;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Atmosphere<T = f64> {
     Vacuum,
-    /// `velocity` is the motion of the air mass itself, including co-rotation with the planet.
+    /// `velocity` is the motion of the air mass itself, including co-rotation with the planet. `temperature` is the
+    /// static (dry-bulb) air temperature, K: what a thermometer reads. In moist air it is below the virtual temperature
+    /// the speed of sound and the gas law carry (p = rho a^2 / gamma holds either way), so read it here, never from
+    /// a^2 / (gamma R).
     Gas {
         density: T,
         speed_of_sound: T,
         velocity: V<Inertial, T>,
+        temperature: T,
     },
 }
 
@@ -96,6 +100,18 @@ pub trait Env<T: Scalar = f64> {
     /// the default is still air.
     fn wind(&self, _t: Time, _pos: V<Inertial, T>) -> V<Inertial, T> {
         V::ZERO
+    }
+    /// The wind's gradients over an airframe at `pos` with attitude `att`, `span` across and `length` along: dw/dy,
+    /// dw/dx, dv/dx (1/s) in body axes levelled to the horizon. `None` (the default) where the world has no wind
+    /// field that varies over an airframe; then a vehicle takes its gradients from elsewhere and nothing changes.
+    /// Plain numbers: a constant of any differentiation, as a turbulence filter's gradients are.
+    fn span_gradient(&self, _t: Time, _pos: V<Inertial>, _att: Rot<Body, Inertial>, _span: f64, _length: f64) -> Option<[f64; 3]> {
+        None
+    }
+    /// The air's water vapour at `pos`: its mixing ratio, kg of water per kg of dry air. `None` (the default) where the
+    /// world carries no humidity; then a vehicle takes it from its own scenario. Plain numbers, like the gradients.
+    fn moisture(&self, _t: Time, _pos: V<Inertial>) -> Option<f64> {
+        None
     }
 }
 

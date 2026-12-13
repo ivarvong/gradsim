@@ -110,7 +110,12 @@ impl<T: Scalar> Env<T> for Planet {
     }
     fn atmosphere(&self, _: Time, pos: V<Inertial, T>) -> Atmosphere<T> {
         let h = pos.norm() - RADIUS;
-        Atmosphere::Gas { density: num::exp(-h / 8000.0) * 1.2, speed_of_sound: T::from_f64(340.0), velocity: V::ZERO }
+        Atmosphere::Gas {
+            density: num::exp(-h / 8000.0) * 1.2,
+            speed_of_sound: T::from_f64(340.0),
+            velocity: V::ZERO,
+            temperature: T::from_f64(287.7),
+        }
     }
     fn surface(&self, _: Time, pos: V<Inertial, T>) -> SurfaceProbe<T> {
         SurfaceProbe { depth: -(pos.norm() - RADIUS), normal: pos.unit().unwrap_or(v(T::ZERO, T::ZERO, T::ONE)), velocity: V::ZERO }

@@ -1769,10 +1769,15 @@ Obtained (official hosts; kept outside git, read as untrusted data, except the t
   `https://www.faa.gov/sites/faa.gov/files/03_amtp_ch1.pdf`, `https://www.faa.gov/sites/faa.gov/files/04_amtp_ch2.pdf`.
   Gagg and Farrar's altitude relation, P/P0 = (sigma - 0.117)/0.883 (SAE paper 340096, 1934), is the check on the
   lapse with height; the paper was not obtained, the relation is as commonly quoted.
-- Lycoming O-320 Operator's Manual 60297-30 (publicly downloadable from lycoming.com): used only for three fuel-flow
-  figures read as reference values (fig. 3-10: 13.7 gal/h at rated power, best-power mixture; 8.8 and 7.0 gal/h
-  minimum at 75 % and 60 % power, 2500 rpm) and the engine's specification (319.8 cu in, compression 8.5). No chart
-  or table from it is reproduced or fitted.
+- Lycoming O-320 Operator's Manual 60297-30, 3rd ed. (publicly downloadable from lycoming.com; copyrighted, so
+  numbers only): fig. 3-5 p. 3-13 (the sea-level power curve is drawn full rich: 160 hp at 2700 rpm, specific
+  consumption 0.52 lb/(hp h) at full throttle, so 13.7 gal/h; the rating and the breathing are calibrated there),
+  fig. 3-9 p. 3-17 (full-throttle power against altitude at 2500-2700 rpm, a validation), fig. 3-10 p. 3-18 (the
+  minimum-fuel-flow line, the peak-EGT limit at and below 75 %: 8.7 gal/h at 75 %, 7.0 at 60 %), p. 3-5 (best
+  economy at peak EGT), p. 3-7 (oil pressure 115 psi maximum at start), sec. 3 run-up (magneto drop not over 175
+  rpm, 50 rpm between). The 8.8 gal/h earlier quoted here is the p. 3-8 operating-conditions table's economy cruise,
+  65 % at 2350 rpm, not the minimum-fuel line. Specification: 319.8 cu in, compression 8.5. No chart or table is
+  reproduced.
 - FAA-H-8083-25C, Pilot's Handbook of Aeronautical Knowledge: manifold pressure, carburettor heat (a power loss "up to
   15 percent") and icing (ch. 7), density altitude examples, ground effect, pitot-static blockages and gyro instruments (ch. 8), VSI lag, and fig. 11-24, the 172P's short-field take-off chart (2,400 lb,
   flaps 10, lift-off 51 KIAS, grass +15 %, -10 % per 9 kt headwind).
@@ -1838,6 +1843,89 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   Utility categories and the limits (Vne, Vno, flap speed, load factor, weight, c.g., overspeed) are statuses.
 - **Systems and failures** (`systems.rs`): engine, either flap drive (asymmetric flaps), pitot (drain open or blocked),
   static port, alternator (battery and bus), vacuum (gyros run down and drift); a touchdown record.
+- **Flight instruments** (`instruments.rs`): the attitude and heading indicators are free gyros held in inertial
+  space, so the Earth's rotation and the aircraft's travel move them; the attitude gyro erects toward the apparent
+  vertical at 8 deg/min (acceleration and turn errors, minutes to erect after a start), both tumble past their gimbal
+  stops. A canted electric turn coordinator with an OFF flag, an inclinometer ball, the regulated vacuum, a
+  pendulous magnetic compass reading the WMM2025 field (`wmm.rs`; northerly turning and acceleration errors come from
+  the geometry), pitot icing in cloud and the pitot heat that clears it, the alternate static source.
+  Validation (`cargo test --release --test c172_instruments -- --nocapture`):
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | Suction at 2,300 rpm | PHAK p. 8-16 | 4.5 to 5.5 in. Hg | 5.00 (idle 3.18) |
+  | Vacuum failed, 5 min | PHAK p. 8-16 | rotor < 25 %, attitude off > 10 deg | 19 %, 58 deg off |
+  | Attitude indicator erects after a cold start | IFH p. 5-19 | within 5 min (2 to 3 typical) | 2.6 min from 14 deg |
+  | Attitude after 60 s at 0.15 g forward | IFH p. 5-19 | nose-up, toward 8.5 deg | 7.9 deg nose-up |
+  | Heading indicator drift in an hour, parked at HPN | IFH p. 5-20 (up to 15 deg/h); 15.04 sin(lat) | -6.88 deg/h (Earth -9.88, own +3.0) | -6.88 deg/h |
+  | Heading indicator at 70 deg bank | PHAK p. 8-22 (tumbles past ~55 deg) | card spins | 149 deg off in 2 s |
+  | Compass turning through N and S, standard rate, HPN | IFH pp. 5-13, 5-14 | lag N, lead S by atan(tan dip sin bank) = 30 deg (rule of thumb: the latitude, 41) | N -24, S +38; half difference 30.9 |
+  | Compass heading east, 0.15 g | IFH p. 5-14 (ANDS) | accelerate north, decelerate south | 105 steady, 85 faster, 121 slower |
+  | Turn coordinator, standard rate at 100 KTAS | IFH p. 5-21 | 1.00, ball centred | 1.00, ball 0.000 |
+  | Turn coordinator breaker out | PHAK p. 8-21 | OFF flag | flag shows |
+  | Pitot in cloud at -5 C, 3 min | PHAK p. 8-6 | unheated blocked; heated clear | ice 1.00 / 0.00 |
+  | Alternate static pulled in cruise | IFH pp. 5-2, 5-3 | altimeter higher, airspeed greater, VSI momentary climb | +26 ft, +2.7 kt, VSI +406 to +1028 fpm |
+- **Brakes** (`mod.rs`, `systems.rs`): each disc heats by the power its friction takes from the wheel's travel and
+  cools toward the air (faster in moving air); organic linings fade from about 250 K above the air (ESTIMATES; no
+  172P brake-energy figure is public). `cargo test --release --test c172_brakes -- --nocapture`:
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | Maximum braking from 55 KIAS: discs' heat over kinetic energy | energy conservation | 0.6 to 1.0 | 0.96 (476 of 493 kJ), discs +288/+294 K, 159 m |
+  | Three stops back to back | fade | third longer than the first by > 15 % | 159, 237, 278 m; discs +752 K, friction 50 % |
+  | Cooling after a stop, 5 min | Newton, 600 s still air | 0.542 of the rise | 0.542 |
+- **Avionics and autopilot** (`avionics.rs`): NAV 1 and 2 from the panel's frequencies and OBS, powered through their
+  breakers, received within line of sight (VOR) and the AIM 1-1-9 service volumes (localizer, glideslope). A
+  two-axis rate-based autopilot (original design): ROL, HDG, NAV, APR with glideslope capture; VS and ALT; servos of
+  limited authority and rate, auto-trim, disconnect on power, breaker or turn coordinator.
+  `cargo test --release --test c172_avionics -- --nocapture`:
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | CMK VOR at 1,000 ft AGL | AIM 1-1-8 | received inside 43.9 nm, OFF beyond | 40.9 nm TO, 46.9 nm OFF |
+  | I-HPN service volume, 8 points | AIM 1-1-9 | LOC 18 nm/10 deg, 10 nm/35 deg; GS 10 nm/8 deg | all 8 as published |
+  | 90 deg turn to the bug in ALT | FAA-S-ACS-6C (+-10 deg, +-100 ft) | within 5 deg, 100 ft, standard rate | 0.0 deg, 3 ft, 1.08 standard rates (19 deg bank) |
+  | VS +500 ft/min, full throttle | selected | 500 +- 50 | 496 |
+  | I-HPN 16 coupled, 15 deg intercept below the glideslope | FAA-S-ACS-8C (3/4 scale) | LOC and GS within 3/4 scale, 6 to 1 nm | captured at 86 s; LOC 0.02, GS 0.13 |
+  | Breaker pulled | design | disengaged, servos free, trim stays | as designed |
+- **DME, ADF, marker lamps, transponder** (`radios.rs`; stations from FAA NASR, 28-day cycle of 26 November 2026, in
+  `nav.rs`): the DME ranges on the DME paired with NAV 1 or NAV 2, or holds its channel; slant range, the closure rate
+  as ground speed, time to station; it locks in 1.5 s (ESTIMATE). DMEs: CMK 113X, DPK 124X (its antenna 159.3 ft),
+  MYV 45X, and Westchester's ILS/DME on 109.70 (34X); Beale's localizers have none. The ADF points at FR 407, IS 366
+  (compass locators, 15 nm), SKU 261 or SW 335 kHz (MH, 25 nm; AIM TBL 1-1-8), parks at 90 deg on ANT, and holds
+  without a signal; its errors (night effect, terrain, quadrantal) are not modelled. NASR lists no marker beacons at
+  either field: the lamps light on TEST. Mode C reports the static source's pressure altitude in 100 ft steps centred
+  on each hundred (ICAO Annex 10 vol. IV 3.1.1.7.12.2.3 and its code table); IDENT 18 s (3.1.1.7.13: 15 to 30 s;
+  Mode S's timer 18 s). Failures `dme`, `transponder`, `encoder`, `adf`. NASR also corrected three localizer
+  antennas (HPN 34 by 3 m, BAB 15 by 130 m, BAB 33 by 600 m, whose derived course width is now 2.66 deg), and the
+  autopilot's glide path follows the tuned approach's angle (Beale 15's 2.75 deg; it flew 3 deg on every approach).
+  `cargo test --release --test c172_radios -- --nocapture`:
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | DME over CMK 1 nm up; 20 nm out at 6,000 ft; 45 nm at 1,000 ft; Beale's ILS | AIM 1-1-7 (slant range; 199 nm at line of sight); NASR | 1.000; 20.024; none; none | 1.000; 20.035 (tangent planes 0.01 nm apart); none; none |
+  | DME flown straight at CMK from 25 nm | AIM 1-1-7; design | searching at 1 s; 103.4 kt over the ground | 102.5 kt, 13.6 min at 23.29 nm; not valid at 1 s |
+  | DME abeam CMK at 5 nm | AIM 1-1-7 | well under 100 kt | -2.7 kt |
+  | ADF on FRIKK from 10 nm north, heading east | NASR; AIM TBL 1-1-8 | 91.7 deg relative | 91.7 deg |
+  | Mode C 949, 950, 1,049, 1,050, -49, -51 ft | ICAO Annex 10 vol. IV code table | 900, 1,000, 1,000, 1,100, 0, -100 | as the table |
+  | Mode C on a 30.30 day, 2,000 ft above HPN | AIM 4-1-20; 14 CFR 91.217 | 2,100 ft (pressure altitude 2,091; altimeter at QNH 2,439) | 2,100; frozen after the static port blocks in a 300 ft descent |
+  | IDENT | ICAO Annex 10 vol. IV 3.1.1.7.13 | on at 17 s, off at 18.5 s | as expected |
+- **Failures and checklists** (`systems.rs`, `scenario.rs`, `checklist.rs`): 32 failures (instructor `fail.<name>`,
+  scheduled, or `random_failures` drawn from the scenario's seed) and the section 3 style checklists that cure or
+  contain them. `cargo test --release --test c172_failures -- --nocapture`:
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | Trim runaway, then the checklist | POH sec. 3 | nose down; stops with the breaker | trim -0.30 in 6 s, -13 deg/s pitch; stops |
+  | Static blocked in a descent, then ALT STATIC | PHAK ch. 8; POH sec. 3 | frozen; then a few tens of ft | 266 ft frozen high; +26 ft at 95 KIAS |
+  | Unheated pitot in cloud at -13 C, then PITOT HT | PHAK p. 8-6; POH sec. 3 | to zero; back | 0 kt; 87 kt after 1 min |
+  | Turn coordinator motor fails under the autopilot | design | disconnect at half rotor speed (83 s) | 83 s, flag shows |
+  | Left brake lost, both pedals from 30 kt | design | turns right | -1.5 deg both; +79.9 deg left lost |
+  | random_failures 3 within 30 seed 7 | design | replayable, distinct, in the window | flap_motor 89 s, attitude_indicator 1074 s, turn_coordinator 494 s |
+- **The outside air temperature** is the environment's static (dry-bulb) temperature (`Atmosphere::Gas::temperature`),
+  no longer a^2/(gamma R) from the speed of sound, which is the virtual temperature in moist air (2.7 K warm at a dew
+  point of 20.6 C). The gas law and the engine's charge density keep the speed of sound's. With weather, the intake
+  air's water is the column's at the aircraft's height, every tick (`Env::moisture`).
 
 ### Scenario, observation and forks (the platform hooks)
 
@@ -1907,18 +1995,58 @@ Mix, Mags, Fuel); the menu repeats them with idle cut-off and a two-second start
 the core's engine speed (the old JavaScript estimate is gone); the status lines show RPM, manifold pressure, flaps,
 fuel gauges, EGT, oil, volts and amps, limits, strikes and the touchdown; STALL is the core's stall-warning horn.
 
+### Systems (branch `systems`, in progress)
+
+The aircraft's systems are modules beside the flight model, each advanced once a tick after the integration from
+the tick's result, and each a few words of the discrete state (saved state format 4). What a host reads and sets is
+in [docs/systems-state.md](docs/systems-state.md).
+
+* `c172/powerplant.rs`: the engine's slow state. A lumped cylinder-head heat balance and the oil's, cooled by
+  (rho V)^0.6 where V includes the propeller's slipstream; oil quantity, a leak and pressure; liquid fuel on the
+  intake's walls (the primer's strokes, a cold engine's unvaporised fuel, a flooded engine), vaporised as the walls
+  warm; plug fouling from rich idling; detonation and damage; the carburettor's coldest surface from the fuel's
+  evaporation and the expansion past the plate, and ice grown from the air's moisture above saturation there.
+* `c172/electrical.rs`: the 28 V system as a circuit solved each tick. The battery (open-circuit voltage by charge,
+  internal resistance rising in the cold, polarisation), the alternator a current source limited by its speed and
+  regulated to 28.5 V, the over-voltage relay, the main and avionics buses, every load behind its breaker and switch,
+  the starter a DC motor on the battery, breakers that trip on heat.
+* `c172/fuel.rs`: each tank's outlet uncovered by sideways force (a slip) or closed by a blocked vent; water settled
+  in the sumps drawn into the strainer and past it as a slug that stops the engine; the drains; gauges that lag.
+* `c172/panel.rs`: 59 cockpit items with their ranges and tooltips, set between ticks and logged.
+
+ESTIMATES (no 172P figure in hand): the battery's 12.75 A h, its resistance (0.025 ohm) and polarisation (0.1 ohm,
+20 s); the alternator's 60 A, pulley 3.2, cut-in and full-output speeds; every load's current; the breakers'
+ratings; the primer's 1.8 g stroke; the head and oil cooling coefficients; the knock threshold; the sump and strainer
+capacities.
+
+**What moved the motion.** `core/tests/systems_baseline.rs` hashes the rigid body and stores (not the discrete
+state) through six flights against main 806b850. A take-off, scheduled failures in cruise, a weather flight in dry
+air and the 300-second bench flights (`core/tests/gradients.rs`) are main's to the bit. Three move, by design: the
+weather flight with `carb_icing` (the ice now grows from the moisture, not at a fixed rate), the engine start (the
+starter is fed by the battery, whose voltage sags under the starter's current, and a cold engine's fuel wets its intake), and idling
+with the flaps running (at idle the alternator gives less than the loads; the bus falls to the battery's voltage and
+the flap motor runs slower). Then every flight moved, by decision (a new core is released with fd-frontier's
+aerodynamics): the engine was re-anchored to Lycoming's full-rich rating (60297-30 fig. 3-5 p. 3-13: 160 hp and
+13.7 gal/h are full-rich figures, not best power), its air flow took the sqrt(T) volumetric term so the fuel per
+horsepower does not depend on the temperature (as the handbook's cruise table has it), and the full-rich mixture
+(1.36, was a CHOSEN 1.45) was fitted to that table. Bench bodies 030224c5fa112d10 / 8e034ed8ab7dc0d7 (full
+fingerprints fcd9e427a0e6e894 / 60ff16a9b36eb28f).
+
 ### Calibrations
 
 | Value | Fitted to |
 |---|---|
-| Breathing efficiency 0.942 | 13.7 gal/h at 100 % power (Lycoming fig. 3-10, a reference value) |
+| Breathing efficiency 0.8198 | 13.7 gal/h at 160 hp, 2700 rpm, full throttle, full rich, sea level (Lycoming 60297-30 fig. 3-5 p. 3-13: 0.52 lb/(hp h)) |
+| Full-rich equivalence ratio 1.36 (was 1.45, CHOSEN) | the mean of the 172P handbook's cruise fuel flows (fig. 5-8 p. 5-18, the 83 of 92 cells the engine can make), leaned 50 F rich of peak EGT |
+| Carburettor: evaporative drop 46 K at phi 1.3, warmth onset 255.4 K over 55 K, plate 12 K below the bulk air, 30 % of the condensate's latent heat kept, 0.3 g/kg condensate threshold | FAA SAIB CE-09-35 icing chart, glide line: 3.0 F rms over 14 dew points |
+| Head cooling 23.6, oil cooling 12.5 (W/K per (kg/(m^2 s))^0.6) | CHT 380 F and oil 190 F at 75 % cruise, 8,000 ft, phi 1.10 (ESTIMATES of O-320 practice) |
 | Wing section cl_max 1.86 | clean power-off stall 51 KCAS (1981 Information Manual p. ii, NTSB docket item 40175286) / 44 KIAS (recalled) |
 | Stall-warning ratio 0.75 of the stall angle | 5-10 kt warning, flaps up (recalled) |
 | Rudder tab and aileron rig | zero controls at 2450 rpm, 106 KIAS, sea level |
 | Engine power constant a0 = 11.64 (gross IMEP over manifold pressure) | 160 hp at 2700 rpm, full throttle, sea level (TCDS 3A12) |
 | Friction scale 0.6206 | mechanical efficiency 0.90 at rated power (FAA-H-8083-32B ch. 1) |
 | Throttle bore 1.29e-3 m^2 (ESTIMATE: a 40.5 mm effective bore), idle leak 0.24e-4 m^2 | idle 623 rpm |
-| Single-magneto factor 0.91 | a magneto drop inside the 125 rpm limit (POH p. 4-13, NTSB docket item 7890077; the 75 rpm target inside it is CHOSEN) |
+| Single-magneto factor 0.91 | a magneto drop inside the 125 rpm limit (POH p. 4-13, NTSB docket item 7890077) and Lycoming's 175 rpm, 50 rpm between magnetos (60297-30 sec. 3); the 75 rpm target inside them is CHOSEN |
 | Propeller pitch datum -3.0 deg on Ho's chord line | the power the propeller absorbs at the thirty points of the 172P handbook's cruise table (fig. 5-8, NTSB docket item 40478291): +0.2 % mean, 2.9 % rms; each half degree moves it 8 %. The chord and twist are Ho's measurements, not fitted |
 | Stalled blade section: c_l max 1.3 at Mach 0.35, held 0.40 rad past the stall | thrust of NACA TR 640's two-blade Clark Y propeller where its blades are stalled (15, 20, 25 deg), within 0.008 in C_T. Its fall with Mach number (1.6 per unit Mach) is NACA TN 1044 fig. 4, not fitted |
 | Stalled blade's lost leading-edge suction 0.6 | static 2,336 rpm (TCDS 3A12: 2300-2420). TR 640's stalled power alone would put it near 1.0; at 0.6 the model is 9 % under TR 640's power in the stalled range |
@@ -1996,13 +2124,16 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 6. **Carburettor heat drop 21 rpm** at the run-up (criterion: more than 20, CHOSEN; it was 19 before the engine was
    derived): heat enters the power law only through the sqrt(T0/T) temperature correction, so the row passes by
    1 rpm. PHAK ch. 7 gives "up to 15 percent" of power for carburettor heat; not asserted.
-7. **Climb at 12,000 ft 90 against 145 ft/min.** The climb rows now cite the handbook itself (fig. 5-7, p. 5-17, in
-   NTSB docket item 40478291) at a 15 % tolerance (it was 25 % against recalled figures): 654, 510 and 294 ft/min against 677.5, 515 and 330 at 500, 4,000
-   and 8,000 ft pass. The propeller is no longer the cause: its pitch datum is set by the handbook's cruise table
-   and the rpm at Vy is right. What is left is the engine: at full throttle the model makes 115.7 bhp at 8,000 ft
-   where the handbook's table has 77 % (123 bhp) at 2,650 rpm, and about 6 % less than its 64 % at 12,000 ft. The
-   model's lapse is 2.8 % steeper than Gagg and Farrar's and the handbook's is gentler than theirs. Lycoming's
-   altitude performance chart for the O-320-D would settle which term (friction, charge temperature) is off.
+7. **Climb at 12,000 ft 113 against 145 ft/min.** The climb rows cite the handbook itself (fig. 5-7, p. 5-17, in
+   NTSB docket item 40478291) at a 15 % tolerance: 691, 530 and 314 ft/min against 677.5, 515 and 330 at 500, 4,000
+   and 8,000 ft pass. The propeller is not the cause: its pitch datum is set by the handbook's cruise table and the
+   rpm at Vy is right. Nor, now, is the engine's lapse: against Lycoming's own altitude chart (60297-30 fig. 3-9
+   p. 3-17, 24 points at 2500-2700 rpm, sea level to 14,000 ft) the full-throttle power is 0.25 % high on average
+   and 1.8 % off at worst. The same engine cannot make 9 of the 92 power settings of the handbook's cruise table
+   (8,000 ft 2650 rpm, 10,000 ft 2600, 12,000 ft 2550, each the altitude's highest rpm, and 12,000 ft 2500 at
+   ISA+20; `CRUISE ... not reachable` lines of `core/tests/c172_engine.rs`): the handbook asks more of the engine at height
+   than Lycoming's chart gives. What remains is between the two published sources (or
+   the handbook's airframe at those weights and speeds), not a term of the model.
 8. **Tail strikes on a held pull at rotation** (found from the owner's flight): the tail touches past 12.9 deg
    pitch on the mains (15.5 deg just after lift-off). A normal rotation to 8-9 deg never reaches it; half stick or
    more held from 50 KIAS through lift-off does, within 0.7 s (peak pitch rate 40-54 deg/s at full aft stick, a
@@ -2310,7 +2441,16 @@ Validation (tests in `core/tests/atmos*.rs` print these rows; MEASURED 2026-12-1
 | C172 RMS vertical acceleration, moderate turbulence, 3500 ft, 100 KIAS | 0.305 g (TP-2913's twin 0.216 g, scaled by the plunge gust-load model) | 0.256 g | 30 % | PASS | NASA TP-2913 Fig. 15; Hoblit 1988 |
 | Archived hour KHPN 2024-07-24 00Z through `/wx`: T, Td, QNH, 10 m wind at the field | 22.2 C, 20.6 C, 1019.30 hPa, 090/3 | 22.20, 20.59, 1019.30, 090/3.0 | 0.06, 0.06, 0.06, 0.05 kt | PASS | the METAR (IEM archive) |
 
-KNOWN MISS: the C172's OAT gauge reads the virtual temperature, 2.7 K warm at a 20.6 C dew point. `Env` hands the aircraft the gas's speed of sound and the gauge derives T from it. The test asserts the miss so that the fix shows.
+| Archived hour: the C172's OAT 10 m over the field (the report less 0.08 K of dry adiabat) | 22.12 C | 22.21 C | 0.1 C | PASS | the METAR; `atmos.rs` |
+| Archived hour: the C172's intake air, water mixing ratio from the report's dew point | 15.386 g/kg | 15.386 g/kg | 0.05 g/kg | PASS | the METAR; `atmos.rs` |
+
+The OAT gauge used to read the virtual temperature (2.7 K warm at a 20.6 C dew point): a KNOWN MISS until the systems
+integration, where `Atmosphere::Gas` gained the dry-bulb `temperature` and `Env` gained `moisture` (the mixing ratio at a
+point; Earth with weather derives it from the column's dew point). The C172's intake breathes it every tick, at the
+aircraft's height: a climb from 400 to 1,086 m MSL through a column drying aloft takes the intake from 2.624 to
+1.976 g/kg, equal to the column's mixing ratio at every snapshot (`atmos.rs`). With weather, the weather's water wins
+over a scenario's `dew_point` or `humidity` line; `carb_icing` (saturated air, a training condition) keeps its own.
+Without weather the scenario's value holds, fixed at spawn.
 
 In the page (`web/wx/flight.js`, three hooks in `flight-page.js`):
 
@@ -2444,7 +2584,9 @@ a real setting would. No pitot-static position error, no turn-coordinator roll-r
 VSI reversal. The wet compass has the handbook's northerly turning error (lead or lag about equal to the latitude)
 and the acceleration error, on a lagged card; the degrees per g of the acceleration error are an estimate. The
 directional gyro drifts at earth rate and is set to the compass with K. The attitude indicator follows the aircraft
-and erects toward the apparent vertical. A vacuum failure is still the kernel's: the gyros run down and drift there.
+and erects toward the apparent vertical. The core now computes all of these itself (`c172::instruments`, snapshot
+fields `compass`, `turn_needle`, `ball`, `suction`, `attitude_*`, `heading_indicator`); the cockpit's own versions
+should read those fields instead.
 The tachometer is an estimate. The 172P tachometer's green arc (2100-2700 RPM) is from the 172N figure and STC
 supplements; the 172P POH figure itself was not checked. The PAPI's intensity beyond Figure 3-1's last contour (10 degrees of azimuth) is extrapolated to zero, not measured.
 

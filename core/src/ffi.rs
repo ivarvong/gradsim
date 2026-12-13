@@ -29,9 +29,10 @@ enum Code {
     BadFuel,
     BadScenario,
     BadState,
+    BadSet,
 }
 
-const CODES: [(Code, &str); 13] = [
+const CODES: [(Code, &str); 14] = [
     (Code::Ok, "ok"),
     (Code::NotInitialised, "sim_init has not been called"),
     (Code::BadPlace, "spawn coordinates rejected"),
@@ -45,6 +46,7 @@ const CODES: [(Code, &str); 13] = [
     (Code::BadFuel, "fuel load or power rejected"),
     (Code::BadScenario, "scenario rejected"),
     (Code::BadState, "saved state rejected (another vehicle, core build, terrain, scenario, anchor or tick rate, or not a saved state)"),
+    (Code::BadSet, "panel item or failure unknown, its value out of range, or the vehicle has no such panel"),
 ];
 
 fn code(c: Code) -> u32 {
@@ -76,6 +78,47 @@ fn publish(session: &Session) {
         buf.clear();
         buf.extend_from_slice(&wire);
     });
+    PANEL.with(|p| {
+        let mut buf = p.borrow_mut();
+        buf.clear();
+        if let Some(panel) = session.panel() {
+            buf.extend_from_slice(&panel.values);
+        }
+    });
+}
+
+thread_local! {
+    /// The C172's panel items' positions after the last call that changed the session (schema `panel` order).
+    static PANEL: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Set a panel item or failure (index in the schema's `settable` list) to `value`, now, between ticks. The host
+/// records it in its log as `set <tick> <name> <value>`.
+#[no_mangle]
+pub extern "C" fn sim_set(index: u32, value: i32) -> u32 {
+    SESSION.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(session) = guard.as_mut() else {
+            return code(Code::NotInitialised);
+        };
+        let outcome = session.set(index as usize, value);
+        publish(session);
+        match outcome {
+            Ok(()) => code(Code::Ok),
+            Err(_) => code(Code::BadSet),
+        }
+    })
+}
+
+/// The panel's positions (i32 each, the schema's `panel` order; empty for a vehicle without one).
+#[no_mangle]
+pub extern "C" fn sim_panel_ptr() -> *const i32 {
+    PANEL.with(|p| p.borrow().as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn sim_panel_len() -> u32 {
+    PANEL.with(|p| p.borrow().len() as u32)
 }
 
 /// Reserve `len` bytes for the host to write a file into, and return where to write them.

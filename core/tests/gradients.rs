@@ -74,6 +74,25 @@ fn steps() -> [f64; N] {
 
 /// The half steps on the ground: small enough that a tread set 5 % from its limit stays on its side (a position
 /// step of 0.1 mm changes a main wheel's load by 5 N in 4,000 and its limit's deflection by a thousandth).
+///
+/// The controls' half step is 1e-2 of travel, not the 1e-5 used in the air. On the ground a control reaches the
+/// tyres through the contact points' positions, which are inertial coordinates about 6.4e6 m from the Earth's centre
+/// and round to about 1e-9 m. Within a tick the step is then a sawtooth in a control: traced on the ground roll
+/// with the treads 5 % inside their limits, att_y less its dual-number tangent rises at 2e-9 per unit of aileron and
+/// drops by about 1.8e-13 every 7e-5 to 9e-5 of travel, where a contact point's coordinate rounds to the next
+/// representable value. The dual number has the slope of the unrounded function. A difference narrower than a tooth
+/// has the slope of one tooth, 0.08 % off. One spanning a hundred teeth averages them: 1.6e-6 off at 1e-2, against
+/// 4e-5 at 1e-3. There is no corner: every tread's branch, the bungee's limit, the relaxation's length and the
+/// force's clamp stay on their sides through the step's four stages (lab notebook gradsim-systems-2026-12-12).
+/// (For one step. Over a rollout the treads cross stick and slide within a second, and 1e-2 of brake is past a
+/// corner, so `ground_steps` keeps the air's 1e-5 there.)
+fn ground_step_steps() -> [f64; N] {
+    let mut h = ground_steps();
+    h[NX..NX + grad::NU].fill(1e-2);
+    h
+}
+
+/// The half steps on the ground over a rollout.
 fn ground_steps() -> [f64; N] {
     let mut h = steps();
     h[0..3].fill(1e-4);
@@ -161,6 +180,11 @@ fn treads(state: &State, by: f64) -> State {
     let mut out = *state;
     for leg in 0..3 {
         out.body.stores[c172::DEFLECTION + 2 * leg] *= by;
+        // Inside the limit means both ways: held by static friction the tread across can sit at its limit too
+        // (the right main does at full throttle on the brakes since the downwash lag).
+        if by < 1.0 {
+            out.body.stores[c172::DEFLECTION + 2 * leg + 1] *= by;
+        }
     }
     out
 }
@@ -169,7 +193,7 @@ fn treads(state: &State, by: f64) -> State {
 /// side of their limit.
 fn ground_cases() -> Vec<(&'static str, Session, f64)> {
     vec![
-        ("held on the brakes, full throttle (every tread stuck)", held_on_the_brakes(), 1.0),
+        ("held on the brakes, full throttle, treads 5 % inside their limits (every tread stuck)", held_on_the_brakes(), 0.95),
         ("ground roll, full throttle, treads 5 % past their limits (sliding)", rolling(), 1.05),
         ("ground roll, full throttle, treads 5 % inside their limits", rolling(), 0.95),
         ("braking at 60 %, treads 5 % past their limits (sliding)", braking(), 1.05),
@@ -288,7 +312,15 @@ fn compare_at(label: &str, jac: &[[f64; N]], z: &[f64; N], h: &[f64; N], f: &dyn
                 let size = exact.abs().max(one[i].abs());
                 report.misses.push((error / size, resolution < 1e-3 * size));
                 let matches = |side: f64| (exact - side).abs() <= 0.05 * jump + tolerance;
-                if jump > 10.0 * tolerance && (matches(up[i]) || matches(down[i])) {
+                // A corner: the one-sided differences disagree and the dual is one of them. Either clearly (a jump
+                // of ten tolerances, the dual within 5 % of it), or exactly (a jump of two tolerances, the dual equal
+                // to one side to 1e-3 of its size: the tyre's force limits, `vehicle::follow`, met by a state that
+                // sits on one, as the held-on-the-brakes case does in d right_tyre_across / d vel_z since the
+                // downwash lag, dual = above to 1e-4).
+                let exactly = |side: f64| (exact - side).abs() <= 1e-3 * size;
+                if (jump > 10.0 * tolerance && (matches(up[i]) || matches(down[i])))
+                    || (jump > 2.0 * tolerance && (exactly(up[i]) || exactly(down[i])))
+                {
                     report.kinks.push(line);
                 } else {
                     report.failures.push(line);
@@ -313,10 +345,22 @@ fn compare_at(label: &str, jac: &[[f64; N]], z: &[f64; N], h: &[f64; N], f: &dyn
     report
 }
 
-/// What each output can move by when the position inside a tick rounds: four stages, the output's sensitivity to
-/// each position component, one unit of rounding of that component.
+/// The shortest arm from the centre of mass to a point the step asks the surface about (a wheel's contact point), m.
+/// The C172's gear stands 1.2 m below and 1.27 m beside or 1 m and more ahead of it.
+const CONTACT_ARM: f64 = 1.0;
+
+/// What each output can move by when a point inside a tick rounds: four stages, one unit of rounding of the position
+/// (the centre of mass, and every contact point `pos + att.apply(at)` with it, 6.4e6 m from the Earth's centre where
+/// a unit is 1.4e-9 m). The contact points round each on its own, so a wheel can sink or rise against the others:
+/// a rotation by the unit over the arm, a quaternion change of half that, bounded through the output's sensitivity
+/// to the attitude. Without it, differences below h = 1e-3 lose a wheel's motion against the other (the dual keeps
+/// it: 0.15 % of d omega_x / d roll on the ground, measured 2026-12-12, lab notebook gradsim-fd-frontier).
 fn quantum(jac: &[[f64; N]], z: &[f64; N]) -> [f64; NX] {
-    core::array::from_fn(|i| 4.0 * (0..3).map(|k| jac[i][k].abs() * f64::EPSILON * z[k].abs()).sum::<f64>())
+    let unit = f64::EPSILON * (z[0] * z[0] + z[1] * z[1] + z[2] * z[2]).sqrt();
+    core::array::from_fn(|i| {
+        4.0 * ((0..3).map(|k| jac[i][k].abs() * f64::EPSILON * z[k].abs()).sum::<f64>()
+            + (6..10).map(|k| jac[i][k].abs()).sum::<f64>() * unit / (2.0 * CONTACT_ARM))
+    })
 }
 
 fn print(kind: &str, label: &str, r: &Report) {
@@ -399,7 +443,7 @@ fn on_the_ground_the_step_jacobian_matches_central_differences() {
     let mut bad = 0;
     for (label, s, by) in ground_cases() {
         let (veh, env, state, u, lever) = parts(&s);
-        bad += check_step(label, veh, env, treads(&state, by), u, lever, s.dt(), &ground_steps());
+        bad += check_step(label, veh, env, treads(&state, by), u, lever, s.dt(), &ground_step_steps());
     }
     assert_eq!(bad, 0, "entries outside the differences' error that are not corners (FAIL lines above)");
 }
@@ -1686,7 +1730,8 @@ fn a_look_at_the_glide_that_does_not_trim() {
 // ---- (e) the f64 path --------------------------------------------------------------------------------------------
 
 /// `simrun bench` through the library: the hold pilot deciding every 12 ticks, 36,000 ticks.
-fn bench(scenario: &[&str]) -> u64 {
+/// Returns the session's fingerprint (body, stores and discrete state) and the body's alone.
+fn bench(scenario: &[&str]) -> (u64, u64) {
     let mut setup = Setup::default_for(Kind::C172);
     setup.scenario = c172::scenario::Scenario::parse(&scenario.join("\n")).unwrap().text;
     let mut session = setup.open(Provenance::Integrated).unwrap();
@@ -1697,13 +1742,25 @@ fn bench(scenario: &[&str]) -> u64 {
         let action = pilot.act(&session.snapshot());
         session.advance_wire(&action, every).unwrap();
     }
-    session.fingerprint()
+    let body = simkernel::step::fingerprint_with(&session.c172_state().unwrap().body, core::iter::empty());
+    (session.fingerprint(), body)
 }
 
 #[test]
 fn the_f64_step_is_the_recorded_one() {
-    assert_eq!(format!("{:016x}", bench(&[])), "6ce8c75ee466d9f1");
-    assert_eq!(format!("{:016x}", bench(&WIND)), "9b99bb20b128732e");
+    // Main 806b850: 6ce8c75ee466d9f1 and 9b99bb20b128732e in full. The full fingerprints moved when the systems'
+    // state (powerplant, panel, electrical, fuel) joined them (bodies 0ceaaf9d195646a5 / d4b839f3dcd804da, main's to
+    // the bit). The bodies moved when the engine was re-anchored to Lycoming's full-rich rating (60297-30 fig. 3-5),
+    // its air flow given the sqrt(T) volumetric term and its full-rich mixture fitted to the 172P cruise table. The
+    // full ones moved again (bodies unchanged) when the flight instruments', the brakes' and the autopilot's state
+    // joined them, and the heading indicator started set to magnetic. Both moved at the integration merge of
+    // fd-frontier (96d029f: its aerodynamics, bodies fbcdc6443b8dc1b2 / 7be9595122427a27 on its own engine) with this
+    // branch's engine refit: neither side's bodies survive the other's model, as expected. The full ones moved again
+    // (bodies unchanged) when the radios' state (the DME, the ADF needle, IDENT), the DME's panel items and a heat for
+    // every breaker joined them.
+    let (calm, wind) = (bench(&[]), bench(&WIND));
+    let got = [calm.1, wind.1, calm.0, wind.0].map(|h| format!("{h:016x}"));
+    assert_eq!(got, ["5e2cc8cbe98d2a05", "050cd1455cef762d", "9e256399c3693edb", "fad82ada6c53e4c0"]);
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------

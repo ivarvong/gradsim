@@ -95,7 +95,7 @@ test("an archived build this page cannot drive, or bytes that are not the build 
   assert.match(kinematicNote(old.why, old.wanted, old.build), /can no longer drive/);
   // An export set that is right with a schema outside the range is the same.
   const was = CORE_ABI.schema;
-  CORE_ABI.schema = [8, 9];
+  CORE_ABI.schema = [CORE_ABI.schema[1] + 1, CORE_ABI.schema[1] + 2];
   try { assert.equal((await chooseCore(state, B, archiveOf({ [corePath(buildId(A))]: A }))).why, "abi"); } finally { CORE_ABI.schema = was; }
   // The archive answers with other bytes under the name: not that build, so not flown.
   const lied = await chooseCore(state, B, archiveOf({ [corePath(buildId(A))]: B }));

@@ -14,7 +14,7 @@
 use crate::air::{Day, Standard};
 use crate::atmos::Weather;
 use crate::env::{Atmosphere, Env, Geodetic, Local, SurfaceProbe};
-use crate::frames::{v, Frame, Inertial, Ned, Rot, V};
+use crate::frames::{v, Body, Frame, Inertial, Ned, Rot, V};
 use crate::num::{self, Angle, Scalar};
 use crate::terrain::Terrain;
 use crate::time::Time;
@@ -231,6 +231,19 @@ impl Earth {
 }
 
 impl<T: Scalar> Env<T> for Earth {
+    fn span_gradient(&self, t: Time, pos: V<Inertial>, att: Rot<Body, Inertial>, span: f64, length: f64) -> Option<[f64; 3]> {
+        self.weather()?;
+        Some(crate::atmos::span_gradient::<Earth>(self, t, pos, &att, span, length))
+    }
+    fn moisture(&self, t: Time, pos: V<Inertial>) -> Option<f64> {
+        // The column's dew point at this height, as a mixing ratio at its pressure.
+        let weather = self.weather()?;
+        let Fix { lat, lon, altitude: h, .. } = self.fix(t, pos);
+        let geoid = self.terrain.ground(degrees(lat), degrees(lon)).geoid;
+        let s = weather.column.sample(h - geoid);
+        let e = crate::atmos::moist::saturation_pressure(s.dew_point.min(s.temperature));
+        Some(crate::atmos::moist::EPSILON * e / (s.pressure - e).max(1.0))
+    }
     fn gravity(&self, _t: Time, pos: V<Inertial, T>) -> V<Inertial, T> {
         let r2 = pos.dot(pos);
         let r = num::sqrt(r2);
@@ -252,7 +265,12 @@ impl<T: Scalar> Env<T> for Earth {
                         let wind = self.wind(t, pos);
                         let still = Self::spin().cross(pos);
                         let velocity = if wind == V::ZERO { still } else { still + wind };
-                        Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity }
+                        Atmosphere::Gas {
+                            density: air.density,
+                            speed_of_sound: air.speed_of_sound(),
+                            velocity,
+                            temperature: air.temperature,
+                        }
                     }
                 }
             }
@@ -262,7 +280,11 @@ impl<T: Scalar> Env<T> for Earth {
                     None => Atmosphere::Vacuum,
                     Some(air) => {
                         let velocity = Self::spin().cross(pos) + self.wind(t, pos);
-                        Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity }
+                        // The column's `air` carries the virtual temperature (right for the gas law and the speed of
+                        // sound); a thermometer reads the dry-bulb one, below it by the moisture's share.
+                        let sample = weather.column.sample((h - geoid).value());
+                        let temperature = air.temperature * (sample.temperature / sample.virtual_temperature);
+                        Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity, temperature }
                     }
                 }
             }
@@ -272,7 +294,7 @@ impl<T: Scalar> Env<T> for Earth {
                     let wind = self.wind(t, pos);
                     let still = Self::spin().cross(pos);
                     let velocity = if wind == V::ZERO { still } else { still + wind };
-                    Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity }
+                    Atmosphere::Gas { density: air.density, speed_of_sound: air.speed_of_sound(), velocity, temperature: air.temperature }
                 }
             },
         }

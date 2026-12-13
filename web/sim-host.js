@@ -1,11 +1,14 @@
 // Host side of the physics core. Works in a browser and in Node; knows nothing about rendering.
 // Everything about the core's layout comes from the schema it exports, never from constants here.
 
-export const LOG_FORMAT = 4;
+export const LOG_FORMAT = 5;
 /** The coach's shape kinds (core/src/c172/coach.rs Kind), by their number on the wire. */
 const KINDS = ["hat", "hold", "lead"];
-/** Log formats this host still reads (2: C172 only; 2 and 3: the C172 with six legacy controls). */
-export const LOG_READS = [2, 3, 4];
+/**
+ * Log formats this host still reads (2: C172 only; 2 and 3: the C172 with six legacy controls; 5 adds `set` lines,
+ * a panel item or failure set between ticks). A flight with no `set` is written as format 4, which older hosts read.
+ */
+export const LOG_READS = [2, 3, 4, 5];
 
 /**
  * A C172's wire controls from the six legacy ones (pitch, roll, yaw, trim, throttle, one brake for both wheels):
@@ -114,6 +117,29 @@ export async function loadCore(bytes) {
       view(Int32Array, x.sim_controls_ptr(), n).set(controls);
       check(x.sim_step_controls(ticks));
     },
+    /**
+     * The C172's cockpit items (schema 8: `schema.panel`, each { name, kind, min, max, running, cold, tip, amps|step })
+     * and what `set` can name (`schema.settable`: the items, then `fail.<system>`). Empty on an older core.
+     */
+    panelItems: schema.panel ?? [],
+    settable: schema.settable ?? [],
+    /**
+     * Set a cockpit item or failure by name to an integer, now, between ticks (a switch 0/1, a breaker 0 pulled or 1
+     * in, a frequency in kHz, a button 1 to press). Record it (Recorder.noteSet) so a replay sets it at the same tick.
+     * Throws on an unknown name, a value out of range, or a core without a panel.
+     */
+    set(name, value) {
+      const i = (schema.settable ?? []).indexOf(name);
+      if (!x.sim_set || i < 0) throw new Error("this core has no settable " + name);
+      if (!Number.isInteger(value)) throw new Error(`${name} takes an integer, got ${value}`);
+      check(x.sim_set(i, value));
+    },
+    /** The panel's positions after the last step or set, by item name ({} on a core or vehicle without a panel). */
+    panel() {
+      if (!x.sim_panel_ptr) return {};
+      const v = view(Int32Array, x.sim_panel_ptr(), x.sim_panel_len());
+      return Object.fromEntries([...v].map((value, i) => [schema.panel[i].name, value]));
+    },
     /** One named value from the current snapshot. Angles are radians, the rest SI. */
     get(name) { return wire()[field[name]]; },
     /** The whole snapshot as an object. */
@@ -209,7 +235,7 @@ export function quantise(core, analog) {
 export class Recorder {
   /** `epoch` is the UTC Date of tick zero, or null when the flight has no place in real time. */
   constructor(core, place, epoch = null) {
-    this.core = core; this.place = place; this.rows = []; this.end = null; this.scenario = core.scenario ?? "";
+    this.core = core; this.place = place; this.rows = []; this.sets = []; this.end = null; this.scenario = core.scenario ?? "";
     this.epoch = epoch ? epoch.toISOString().slice(0, 19) + "Z" : null;
   }
   /** Call before stepping from `tick` with `controls`; stores a row only when the controls changed. */
@@ -218,12 +244,14 @@ export class Recorder {
     const last = this.rows[this.rows.length - 1];
     if (!last || last.controls.some((v, i) => v !== controls[i])) this.rows.push({ tick, controls: [...controls] });
   }
+  /** Call when a panel item or failure is set (core.set) before stepping from `tick`. */
+  noteSet(tick, name, value) { this.sets.push({ tick, name, value }); }
   /** Mark where the flight currently ends. */
   seal(tick, fingerprint) { this.end = { tick, fingerprint }; }
   text() {
     const p = this.place, s = this.core.schema;
     return [
-      `simlog ${LOG_FORMAT}`,
+      `simlog ${this.sets.length ? LOG_FORMAT : 4}`,
       `core ${s.core} ${this.core.build}`,
       `hz ${s.tick_hz}`,
       `vehicle ${this.core.vehicle ?? "c172"}`,
@@ -233,6 +261,7 @@ export class Recorder {
       ...((this.core.vehicle ?? "c172") === "c172" && this.scenario ? this.scenario.split("\n").map((l) => `scenario ${l}`) : []),
       ...(this.epoch ? [`epoch ${this.epoch}`] : []),
       ...this.rows.map((r) => `row ${r.tick} ${r.controls.join(" ")}`),
+      ...this.sets.map((s) => `set ${s.tick} ${s.name} ${s.value}`),
       `end ${this.end.tick} ${this.end.fingerprint}`,
     ].join("\n") + "\n";
   }
@@ -246,7 +275,7 @@ function spawnLine(p) {
 
 /** Parse log text into what a host needs to replay it. Throws with a line number on bad input. */
 export function parseLog(text) {
-  const log = { rows: [], scenario: [] };
+  const log = { rows: [], scenario: [], sets: [] };
   const lines = text.split("\n").map((l) => l.trim());
   lines.forEach((line, i) => {
     if (!line) return;
@@ -273,6 +302,13 @@ export function parseLog(text) {
       if (n.length < 2 || n.some((v) => !Number.isInteger(v))) bad("a row is a tick and the vehicle's integer controls");
       log.rows.push({ tick: n[0], controls: n.slice(1) });
     }
+    else if (key === "set") {
+      if (log.format < 5) bad("set lines need format 5");
+      const [tick, value] = [Number(w[0]), Number(w[2])];
+      if (!Number.isInteger(tick) || !w[1] || !Number.isInteger(value)) bad("a set is a tick, an item and an integer value");
+      if (log.sets.length && tick < log.sets[log.sets.length - 1].tick) bad("set lines must not go back in time");
+      log.sets.push({ tick, name: w[1], value });
+    }
     else if (key === "end") log.end = { tick: Number(w[0]), fingerprint: w[1] };
     else bad("unknown keyword " + key);
   });
@@ -291,7 +327,7 @@ export function parseLog(text) {
  */
 export class Replay {
   constructor(core, log) {
-    this.core = core; this.log = log; this.row = 0; this.verdict = null;
+    this.core = core; this.log = log; this.row = 0; this.set = 0; this.verdict = null;
     this.sameBuild = log.build === core.build;
     if (log.terrain !== core.terrain) throw new Error(`log was flown over terrain "${log.terrain}", but "${core.terrain}" is loaded`);
     if (core.setVehicle) core.setVehicle(log.vehicle);
@@ -303,13 +339,18 @@ export class Replay {
   advance(ticks) {
     const { rows, end } = this.log;
     let tick = this.core.get("tick");
+    const sets = this.log.sets ?? [];
+    const apply = () => { while (this.set < sets.length && sets[this.set].tick <= tick) { const s = sets[this.set++]; this.core.set(s.name, s.value); } };
     while (ticks > 0 && tick < end.tick) {
+      apply();
       while (this.row + 1 < rows.length && rows[this.row + 1].tick <= tick) this.row++;
-      const until = this.row + 1 < rows.length ? rows[this.row + 1].tick : end.tick;
+      const nextSet = this.set < sets.length ? sets[this.set].tick : Infinity;
+      const until = Math.min(this.row + 1 < rows.length ? rows[this.row + 1].tick : end.tick, nextSet);
       const n = Math.min(ticks, until - tick);
       this.core.step(n, rows[this.row].controls);
       tick += n; ticks -= n;
     }
+    if (tick >= end.tick) apply();
     if (tick >= end.tick && this.verdict === null) this.verdict = this.core.fingerprint() === end.fingerprint ? "match" : "diverged";
     return this.verdict;
   }

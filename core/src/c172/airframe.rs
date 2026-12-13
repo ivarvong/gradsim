@@ -19,6 +19,8 @@ pub const WING_SPAN: f64 = 10.91;
 const TAIL_SPAN: f64 = 3.45;
 const WING_AT: (f64, f64) = (-0.056, -0.58);
 const TAIL_ARM: f64 = 4.79;
+/// The wake's path from the wing's quarter chord to the tailplane's, m (the downwash lag's distance).
+pub const WAKE_TRAVEL: f64 = TAIL_ARM + WING_AT.0;
 /// Rigging: the rudder's ground-adjustable trim tab and the ailerons' rigging, as fixed angle-of-attack changes on the
 /// fin's and the ailerons' strips, rad. CALIBRATED: zero rudder and aileron in level cruise at 2450 rpm (106 KIAS, sea
 /// level), as a mechanic rigs the aircraft; without them the model needed 10 % right rudder and 2 % right aileron there.
@@ -290,7 +292,17 @@ pub fn airframe() -> Airframe {
         strips: wing().into_iter().chain(tailplane()).chain(fin()).collect(),
         // Drag area along x: CALIBRATED to the handbook's cruise speed at 66 % power, 8,000 ft (112 KTAS at 2,500 rpm,
         // C172P POH fig. 5-8 in NTSB docket item 40478291; `tests/c172_power.rs`). It was 0.31, set to a recalled glide.
-        fuselage: Fuselage { drag_area: v(0.37, 1.0, 1.0), munk_volume: 2.3 },
+        // The fuselage's side force and split Munk volumes are in the model (`aero::Fuselage`) and identified in
+        // `tests/ident.rs`; with this tail they are held at slender-body theory and zero side force (lab notebook,
+        // section 6: the identified set with the sourced tail settles a flat spin).
+        fuselage: Fuselage {
+            drag_area: v(0.37, 1.0, 1.0),
+            munk_volume: 2.3,
+            munk_upwash: 0.0,
+            munk_yaw: 2.3,
+            side_area: 0.0,
+            side_at: v(0.0, 0.0, 0.0),
+        },
         gear: gear(),
         structure: vec![
             (Part::Nose, v(2.0, 0.0, 0.55)),
