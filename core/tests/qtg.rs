@@ -270,8 +270,8 @@ fn stall_speeds_figure_5_3() {
 
 /// `c172_validation.rs`'s short-field take-off (flaps 10, full throttle on the brakes, leaned for maximum rpm above
 /// 3,000 ft, rotate 2 kt before the lift-off speed, then the 50 ft speed), at a loading and the figure's speeds.
-/// Returns ground roll and distance to 50 ft, ft.
-fn flown_takeoff(pa_ft: f64, oat_c: f64, load: &str, weight: f64, liftoff: f64, at_50: f64) -> (f64, f64) {
+/// Returns ground roll and distance to 50 ft, ft, and the indicated airspeed at lift-off, kt.
+fn flown_takeoff(pa_ft: f64, oat_c: f64, load: &str, weight: f64, liftoff: f64, at_50: f64) -> (f64, f64, f64) {
     let scenario = day(pa_ft, oat_c, load);
     let field = field_for(pa_ft, &scenario);
     let mut session = session(&scenario, field, Spawn::Parked);
@@ -308,7 +308,7 @@ fn flown_takeoff(pa_ft: f64, oat_c: f64, load: &str, weight: f64, liftoff: f64, 
         let ias = s.c172.unwrap().indicated_airspeed;
         let run = s.runway_along - start.runway_along;
         if s.contacts == 0 && lift.is_none() {
-            lift = Some(run);
+            lift = Some((run, ias));
         }
         if s.height_above_runway - start.height_above_runway >= 50.0 * FT {
             fifty = Some(run);
@@ -336,7 +336,7 @@ fn flown_takeoff(pa_ft: f64, oat_c: f64, load: &str, weight: f64, liftoff: f64, 
         u.yaw = analog(0.0, 0.0, yaw, 0.0).yaw;
         session.advance(&u, 4).unwrap();
     }
-    (lift.map_or(f64::NAN, |l| l / FT), fifty.map_or(f64::NAN, |f| f / FT))
+    (lift.map_or(f64::NAN, |l| l.0 / FT), fifty.map_or(f64::NAN, |f| f / FT), lift.map_or(f64::NAN, |l| l.1 / KT))
 }
 
 /// Part 60 1.b.1: +-61 m (200 ft) or +-5 % of distance, the less restrictive (table A2A's preamble).
@@ -388,8 +388,10 @@ fn short_field_takeoff_figure_5_4() {
         for (pa, temps) in cells {
             for (oat, cell) in [0.0, 20.0, 40.0].into_iter().zip(temps) {
                 let Some((roll, total)) = cell else { continue };
-                let (g, t) = flown_takeoff(pa, oat, load, weight, liftoff, at_50);
-                println!("RESULT take-off {weight:.0} lb {pa:.0} ft {oat:.0} C: ground roll {g:.0} ft, over 50 ft {t:.0} ft");
+                let (g, t, v) = flown_takeoff(pa, oat, load, weight, liftoff, at_50);
+                println!(
+                    "RESULT take-off {weight:.0} lb {pa:.0} ft {oat:.0} C: ground roll {g:.0} ft, over 50 ft {t:.0} ft, lift-off at {v:.1} KIAS (handbook {liftoff:.0})"
+                );
                 let at = format!("{} {oat:.0} C, {weight:.0} lb", if pa == 0.0 { "S.L.".to_string() } else { format!("{pa:.0} ft") });
                 row(&format!("Short-field take-off ground roll, {at}"), roll, g, takeoff_tolerance(roll), "ft", &src("ground roll"));
                 row(

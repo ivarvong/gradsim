@@ -38,7 +38,7 @@ fn cruise(speed: f64) -> (Spawn, f64) {
 }
 
 #[test]
-fn phugoid_period_matches_lanchester() {
+fn phugoid_is_a_damped_oscillation_near_lanchesters_period() {
     // Lanchester (1908): the long-period pitch oscillation has period pi * sqrt(2) * V / g,
     // whatever the aircraft. Controls fixed, power off, started 6 m/s fast.
     let v0 = 70.0 * KT;
@@ -57,11 +57,8 @@ fn phugoid_period_matches_lanchester() {
     let swing = |part: &[f64]| part.iter().fold(0.0_f64, |m, x| m.max((x - mean).abs()));
     let (early, late) = (swing(&speeds[..speeds.len() / 3]), swing(&speeds[2 * speeds.len() / 3..]));
     println!("Phugoid at {:.0} kt: period {period:.1} s, Lanchester {theory:.1} s; amplitude {early:.1} -> {late:.1} m/s", mean / KT);
-    // Lanchester's period assumes a pitch-stiff airplane. With the pitch stiffness identified from flight (NASA
-    // CR-168912 and TM-80163, `tests/ident.rs`; Cm_alpha -0.74 at the reference centre of mass where the recalled set
-    // had -1.35) the phugoid couples to the pitch and lengthens: 21.4 s against 18.0 (+19 %; +14 % before). Bound
-    // widened from 15 % to 20 % for that reason (2026-12-12).
-    assert!(((period - theory) / theory).abs() < 0.20);
+    // Lanchester's period assumes a pitch-stiff airplane: informational. The period is checked against flight
+    // (NASA CR-2337's Cardinal, `tests/linear.rs::the_phugoid_against_flight_nasa_cr_2337`, Part 60's 10 %).
     assert!(late < early, "phugoid should be damped");
 }
 

@@ -265,6 +265,36 @@ fn the_classical_modes_against_the_published_cessna_172() {
     assert!((ph.frequency() * v / (2.0_f64.sqrt() * 9.80665) - 1.0).abs() < 0.30);
 }
 
+/// The phugoid in flight: NASA CR-2337 (Kohlman, 1974), the Cessna 177B Cardinal N1910F, table V: elevator pulses
+/// from level flight at 80 mph, flaps up, centre of gravity 18.99 % MAC, 2,464 lb: periods 19.0 and 17.6 s, damping
+/// ratios 0.061 and 0.047 (runs 17, 18). A light high-wing single of the 172's class, not a 172; the report gives no
+/// altitude for these runs (its performance points were at 2,500 and 7,500 ft): 5,000 ft is taken, and 80 mph as
+/// calibrated, so the true airspeed is uncertain by about 4 %. The 172 is loaded at its forward limit (600 lb in front,
+/// 2,332 lb at 39.5 in, 23.1 % MAC), the nearest it comes to the Cardinal's 19 %. Part 60 table A2A 2.c.2: the period
+/// within 10 %, the damping ratio within 0.02.
+#[test]
+fn the_phugoid_against_flight_nasa_cr_2337() {
+    let source = "NASA CR-2337 (Kohlman 1974), Cessna 177B, table V runs 17-18, flaps up, 80 mph";
+    let height = 5000.0 * FT;
+    let cas = 80.0 * 0.447_04;
+    let sigma = 0.8617_f64;
+    let cond = Condition::level(cas / sigma.sqrt());
+    let s = session(height, cond.speed, &["load 600 0 0 0", "fuel 20 20"]);
+    let (veh, env, state, controls) = s.c172_parts().unwrap();
+    let t = trim(veh, env, state, controls, &cond, s.dt()).unwrap();
+    let lin = linearize(veh, env, &t.state, &t.inputs, s.dt(), 1.0);
+    let ph = modes(&lin.a).unwrap().phugoid.unwrap();
+    let period = 2.0 * core::f64::consts::PI / ph.imag.abs();
+    let lanchester = core::f64::consts::PI * 2.0_f64.sqrt() * cond.speed / 9.80665;
+    println!("MODES | phugoid at 80 mph, 5,000 ft, forward c.g.: period {period:.2} s (Lanchester {lanchester:.2} s), damping {:.3}", ph.damping());
+    row("Phugoid, 80 mph, flaps up, forward c.g.: period (CR-2337 table V: 19.0 and 17.6 s)", 18.3, period, 0.10, "s", source);
+    let zeta = ph.damping();
+    println!(
+        "VALIDATION | Phugoid, 80 mph, flaps up, forward c.g.: damping ratio (CR-2337 table V: 0.061 and 0.047) | 0.0540  | {zeta:.4}  | 0.02  | {} | {source}",
+        if (zeta - 0.054).abs() <= 0.02 { "PASS" } else { "MISS" }
+    );
+}
+
 /// Flight-estimated modes of a light high-wing single: Suit and Cannaday, NASA TM-80163 (1979), kept in
 /// docs/sources. The report does not name the airplane ("a four-place, externally braced high-wing, fixed tricycle
 /// landing gear, single-engine airplane", p. 5); its table I geometry (16.2 m^2, 11.0 m span, 1.49 m chord) is the
@@ -276,15 +306,21 @@ fn the_classical_modes_against_the_published_cessna_172() {
 /// (maximum likelihood, regression); a row here compares against their mean and names both.
 ///
 /// The weight: table I says 837.93 kg, but its lift coefficients at its three airspeeds (with its 16.2 m^2) all
-/// need 1,010 to 1,040 kg. The model is loaded to 1,025 kg (2,260 lb) at 28.8 % MAC and trimmed at the report's
-/// airspeeds at 1,050 m, taking indicated for equivalent airspeed. The report has no phugoid.
+/// need 1,010 to 1,040 kg. The model is loaded to 1,025 kg (2,260 lb), at the centre of mass identified for this
+/// airplane (below), and trimmed at the report's airspeeds at 1,050 m, taking indicated for equivalent airspeed. The
+/// report has no phugoid (NASA CR-2337's Cardinal gives one: `the_phugoid_against_flight_nasa_cr_2337`).
 #[test]
 fn the_modes_against_flight_estimates_nasa_tm_80163() {
     let source =
         "NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf";
     // 1,474 lb empty at 39 in, 606 lb in the seats, 30 gal: 2,260 lb at station 42.83 in = 25.90 + 0.288 x 58.80
     // (the mean aerodynamic chord and its leading edge: FAA TCDS 3A12).
-    let loaded = ["load 377 229 0 0", "fuel 15 15"];
+    // The centre of mass as identified (tests/ident.rs, joint fit, loadings alone: this airplane's own nuisance
+    // parameter), 0.048 +- 0.018 m (1.9 in) ahead of the report's 28.8 % MAC: 118 lb moved from the rear seats (73 in)
+    // to the front (37 in), the weight unchanged (25.6 % MAC). The
+    // 40.7 m/s condition was held out of the fit. The same fit puts this airplane's roll inertia at 1.45 +- 0.10
+    // times the model's, which no loading of the cabin reaches: the roll-mode rows below miss by that.
+    let loaded = ["load 495 111 0 0", "fuel 15 15"];
     let height = 1050.0;
     // The 1976 standard atmosphere's density ratio at 1,050 m.
     let sigma = 0.9029_f64;
@@ -306,7 +342,7 @@ fn the_modes_against_flight_estimates_nasa_tm_80163() {
         t.alpha.to_degrees(),
         t.inputs.throttle
     );
-    assert!((mass - 1025.0).abs() < 2.0 && ((cg - 25.90) / 58.80 - 0.288).abs() < 0.003, "{mass} kg at {cg} in");
+    assert!((mass - 1025.0).abs() < 2.0 && ((cg - 25.90) / 58.80 - 0.256).abs() < 0.003, "{mass} kg at {cg} in");
     // Table VI: the short period. (indicated m/s, power, period ML and regression, time to half ML and regression)
     let full: fn(f64) -> Condition = |v| Condition::climb(v, 1.0);
     type Row = (f64, &'static str, fn(f64) -> Condition, [f64; 2], [f64; 2]);
