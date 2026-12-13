@@ -66,14 +66,26 @@ export function formOf(forms, species, H, R, r) {
   return best >= 0 ? best : alt;
 }
 
-/** Fill `out` with one instance per lidar tree. Returns { count }. */
+/**
+ * A lidar "tree" that is not one (measured on the 2018/2016 point clouds, objects product): heights saturated at the
+ * product's 8-bit maximum (63.75 m: 116 of them, birds, pylons and noise, many over open water) and needle-thin giants
+ * (over 30 m with a crown radius under 3 m: light masts, antennas and towers about the airport, e.g. 58 m / 1.7 m at
+ * W (182, -375); over 50 m under 5 m). The tallest real trees here are tulip-tree groves of 45-48 m with 8-11 m crowns.
+ */
+export const bogusTree = (H, R) => H >= 63.5 || (H > 30 && R < 3) || (H > 50 && R < 5);
+
+/** Fill `out` with one instance per lidar tree (defects and trees standing in water get height 0: skipped). Returns { count }. */
 export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
   if (!T?.count) return { count: 0 };
   const site = makeSite({ world, biome, groundAt }), I = T.instances, C = T.colour, n = T.count;
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
-  const census = {};
+  const census = {}, W = world.water;
+  const waterAt = (x, z) => { if (!W?.mask) return 0; const j = Math.round((x - W.x0) / W.dx), i = Math.round((z - W.z0) / W.dz); return i < 0 || j < 0 || i >= W.size || j >= W.size ? 0 : W.mask[i * W.size + j]; };
+  let dropped = 0;
   for (let k = 0; k < n; k++) {
     const x = I[8 * k], y = I[8 * k + 1], z = I[8 * k + 2], H = I[8 * k + 3], R = I[8 * k + 4], ever = I[8 * k + 5] > 0.5, rnd = I[8 * k + 6];
+    // In the water: the mask is feathered at the shore (0..255); a crown standing well inside it is a lidar artefact.
+    if (bogusTree(H, R) || waterAt(x, z) > 200) { out[k * INST_FLOATS + 3] = 0; dropped++; continue; }
     const r1 = hash(k, 11), r2 = hash(k, 23), r3 = hash(k, 37), r4 = hash(k, 51);
     const klass = ever ? "conifer" : site.classOf(x, z);
     let species = site.speciesAt(x, z, klass, r1);
@@ -91,7 +103,7 @@ export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
     out[o + 8] = vigour; out[o + 9] = Math.pow(r2, 1.7); out[o + 10] = late; out[o + 11] = Math.min(1, R / Math.max(H, 1) / 0.5);
     census[SPECIES[species].id] = (census[SPECIES[species].id] ?? 0) + 1;
   }
-  return { count: n, census };
+  return { count: n, census, dropped };
 }
 
 /** Crown radius (m) of a canopy tree of height h where it is not measured (CHOSEN allometry: 20 m -> 5 m). */
