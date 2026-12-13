@@ -217,7 +217,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const world = await loadHeroWorld(base, { month: opts.month ?? 10 });
   const groundAt = makeGroundAt(world);
   status("loading objects");
-  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH) });
+  // A building whose centre the water mask (NHD, shrunk where the 0.6 m photograph shows land) calls open water is not drawn.
+  const WM = world.water, isWater = WM ? (x, z) => { const c = Math.round((x - WM.x0) / WM.dx), r = Math.round((z - WM.z0) / WM.dz); return c >= 0 && r >= 0 && c < WM.size && r < WM.size && WM.mask[r * WM.size + c] >= 160; } : null;
+  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH), isWater });
   let acAo = null; try { acAo = await loadC172Ao(); } catch (e) { console.warn("aircraft AO:", e); }
   const model = buildC172(acAo ? { ao: acAo } : {});
   // The instrument faces' own light (NIGHT.panel): set on the model's material before the aircraft pass reads it.
