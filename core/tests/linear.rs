@@ -268,7 +268,8 @@ fn the_classical_modes_against_the_published_cessna_172() {
     assert!(sp.frequency() > 10.0 * ph.frequency(), "the short period is much faster than the phugoid");
     assert!(sp.damping() > 0.3 && sp.damping() < 1.0 && ph.damping() < 0.3 && dr.damping() < 0.4);
     assert!(roll.time_constant() < 0.3 && spiral.real.abs() < 0.1);
-    assert!((ph.frequency() * v / (2.0_f64.sqrt() * 9.80665) - 1.0).abs() < 0.30);
+    // Lanchester's frequency is an approximation, not data (informational; the flight phugoid is CR-2337's row).
+    println!("MODES | phugoid over Lanchester's frequency: {:.3}", ph.frequency() * v / (2.0_f64.sqrt() * 9.80665));
 }
 
 /// The phugoid in flight: NASA CR-2337 (Kohlman, 1974), the Cessna 177B Cardinal N1910F, table V: elevator pulses

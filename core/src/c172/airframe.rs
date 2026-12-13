@@ -29,13 +29,17 @@ const FT2: f64 = 0.3048 * 0.3048;
 // value within its prior; one condition of each set held out. The two sets disagree on static stiffness: alone,
 // CR-168912's Cm_alpha (-0.51 at CL 0.35) puts the neutral point near 35 % MAC, ahead of the certified aft limit
 // (47.3 in, 36.6 % MAC), and TM-80163's short periods need a stiffer airplane; the joint fit leaves both 2-5 sigma off
-// (lab notebook, section 6). Fitted with the fuselage's crossflow slices in place (`aero::Slice`).
-/// The tailplane's lift relative to its strips' (dynamic-pressure ratio and carry-over at the tail): 0.745 +- 0.05.
-const TAIL_EFFICIENCY: f64 = 0.745;
+// (lab notebook, section 6). Fitted with the fuselage's crossflow slices in place (`aero::Slice`). On the sourced tail
+// arm and fin planform the joint fit asks TAIL_EFFICIENCY x 1.08 (adopted: 0.745 -> 0.806, which also keeps Cm_q,
+// arm squared, from falling with the 10 % shorter arm) and DOWNWASH x 1.13 (inside its prior, not adopted: with it the
+// nose wheel lifts at a walk under full power and stick aft) (lab notebook, section 10).
+/// The tailplane's lift relative to its strips' (dynamic-pressure ratio and carry-over at the tail): 0.81 +- 0.09.
+const TAIL_EFFICIENCY: f64 = 0.806;
 /// The elevator's lift per radian over the tailplane's per radian of angle of attack. IDENTIFIED from NASA
-/// CR-168912's Cm_delta_e, -0.98 in flight (the tailplane's power at TAIL_EFFICIENCY scaled to it: 0.512 at 0.875,
-/// so 0.601 at 0.745; thin-aerofoil theory gives 0.75 for the 40 % elevator chord, 14.53 of 36.09 ft^2).
-const ELEVATOR_EFFECT: f64 = 0.512 * 0.875 / TAIL_EFFICIENCY;
+/// CR-168912's Cm_delta_e, -0.98 in flight: 0.512 at a tail efficiency of 0.875 and an arm of 4.79 m, scaled so the
+/// elevator's moment (efficiency x effect x arm) stays that one; 0.617 at 0.806 and 4.316 m. Thin-aerofoil theory gives
+/// 0.75 for the 40 % elevator chord, 14.53 of 36.09 ft^2.
+const ELEVATOR_EFFECT: f64 = 0.512 * 0.875 * 4.79 / (TAIL_EFFICIENCY * TAIL_ARM);
 /// The wing's roll damping relative to lifting-line theory's relief: 0.92 +- 0.06, from NASA CR-168912's Cl_p alone
 /// (-0.58 to -0.66, measured directly). TM-80163's roll-mode times to half ask 0.70-0.76, but they rest on that
 /// airplane's roll inertia, which was not measured; the joint fit holds this value (`tests/ident.rs`).
@@ -49,7 +53,25 @@ const DOWNWASH: f64 = 1.17;
 /// IDENTIFIED (NASA CR-168912's Cl_beta, with the joint fit above): 1.14 +- 0.25 deg; DATCOM's estimate was 2.4.
 const INTERFERENCE_DIHEDRAL: f64 = 1.14;
 const WING_AT: (f64, f64) = (-0.056, -0.58);
-const TAIL_ARM: f64 = 4.79;
+/// The tailplane's mean-aerodynamic-chord quarter point behind the reference centre of mass (station 44.59 in), m.
+/// NASA TM-80163 table I: tail length 4.36 m from its centre of mass at 28.8 % MAC (station 42.83 in), so station
+/// 214.5 in; the 1976 service manual's fig. 1-2 and the 172P handbook's fig. 1-1, scaled, put it at 210.4 to 214.3
+/// (lab notebook, section 10). It was 4.79 m (unsourced), 11 % long.
+const TAIL_ARM: f64 = (214.5 - 44.59) * 0.0254;
+/// The fin's planform from the same drawings, taken to the fuselage centre line as DATCOM takes a fin (section
+/// 5.3.1.1): at the tailcone's top (7.5 in above the centre line) the chord is 56 in, at the tip rib 48.25 in above it
+/// 31 in, leading edge swept 38 deg and trailing edge 15 deg, so 60 in at the centre line; the quarter-chord line runs
+/// from station 202.75 at the centre line to 241.5 at the tip (35 deg). 17.6 ft^2 to the centre line (Jane's 18.67
+/// with the tip cap).
+const FIN_ROOT_CHORD: f64 = 60.0 * 0.0254;
+const FIN_TIP_CHORD: f64 = 31.0 * 0.0254;
+const FIN_HEIGHT: f64 = 55.75 * 0.0254;
+const FIN_ROOT_Z: f64 = -0.25 + 7.5 * 0.0254;
+const FIN_QUARTER_CHORD: (f64, f64) = (202.75, 241.5);
+/// The fin's effective aspect ratio over its geometric one (span from the centre line): the end-plating of the
+/// fuselage and the tailplane at its root. ESTIMATE, DATCOM 5.3.1.1 (body effect about 1.5 for a fin span of 2.8
+/// body radii at the tail; the low tailplane adds little). FIN_EFFICIENCY is identified with it in place.
+const FIN_END_PLATE: f64 = 1.5;
 /// The fuselage drag area inside the slipstream (`aero::Fuselage::scrub_area`), m^2. ESTIMATE: the cowling,
 /// windshield, cabin and nose gear, about half the airframe's non-lifting drag area (the main gear legs, wheels and
 /// the wing struts' outer parts lie outside the jet's 0.67 m contracted radius).
@@ -211,10 +233,10 @@ fn tailplane() -> Vec<Strip> {
 }
 
 fn fin() -> Vec<Strip> {
-    const STRIPS: usize = 2;
-    // Fin and rudder, 11.24 + 7.43 ft^2 (Jane's).
-    let (area, height) = ((11.24 + 7.43) * FT2, 1.6);
-    let aspect = height * height / area;
+    const STRIPS: usize = 4;
+    let height = FIN_HEIGHT;
+    let area = 0.5 * (FIN_ROOT_CHORD + FIN_TIP_CHORD) * height;
+    let aspect = FIN_END_PLATE * height * height / area;
     let section = Section {
         lift_slope: 0.9 * FIN_EFFICIENCY * helmbold(aspect),
         aspect,
@@ -227,14 +249,15 @@ fn fin() -> Vec<Strip> {
         induced: 1.0 / (PI * 0.8 * aspect),
         moment: 0.0,
     };
-    let chord = area / height;
     let strips = (0..STRIPS)
         .map(|i| {
             let width = height / STRIPS as f64;
             let up = (i as f64 + 0.5) * width;
             let eta = up / height;
+            let chord = FIN_ROOT_CHORD + (FIN_TIP_CHORD - FIN_ROOT_CHORD) * eta;
+            let station = FIN_QUARTER_CHORD.0 + (FIN_QUARTER_CHORD.1 - FIN_QUARTER_CHORD.0) * eta;
             Strip {
-                at: v(-TAIL_ARM, 0.0, -0.25 - up),
+                at: v(station_x(station), 0.0, FIN_ROOT_Z - up),
                 chord_dir: v(1.0, 0.0, 0.0),
                 normal: v(0.0, 1.0, 0.0),
                 area: width * chord,
