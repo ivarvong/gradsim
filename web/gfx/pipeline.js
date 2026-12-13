@@ -176,7 +176,8 @@ export function createPipeline(gl, caps, vao) {
   const freeSized = () => {
     if (depth) { gl.deleteFramebuffer(depth.fb); gl.deleteTexture(depth.t); depth = null; depthValid = false; }
     occlusion.allocate(0, 0, null);
-    if (scene?.tex) { gl.deleteTexture(scene.tex); gl.deleteFramebuffer(scene.fb); }
+    // Without MSAA the scene's own target (colour texture and depth renderbuffer) is sized with the scene.
+    if (scene?.tex) { gl.deleteTexture(scene.tex); gl.deleteRenderbuffer(scene.depth); gl.deleteFramebuffer(scene.fb); }
     if (resolve) { gl.deleteFramebuffer(resolve.fb); gl.deleteTexture(resolve.t); }
     for (const c of chain) { gl.deleteFramebuffer(c.fb); gl.deleteTexture(c.t); }
     scene = resolve = null; chain = []; last.on = false; last.src = null;
