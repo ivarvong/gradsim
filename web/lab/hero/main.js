@@ -56,7 +56,23 @@ async function boot() {
       pt: Q.get("pt") === "1", ptSpp: num("spp", 512), ptBounces: num("bounces", 4), ptView: num("ptv", 0),
     },
   });
-  const { S, gpu, world, objects, model, scenery, prof, groundAt } = R, { device } = gpu;
+  const { S, gpu, world, objects, scenery, prof, groundAt } = R, { device } = gpu;
+  // ?vehicle=sr71: the SR-71A (aircraft/index.js buildSR71) where the flight has the Cessna, its CG raised so its wheels
+  // stand on the Cessna's contact plane (1.9 m against 1.2 m); ?ab= afterburner 0..1, ?gear=0|1 (else down below
+  // 150 m above the ground), the chase pulled back to its size.
+  const SR71 = Q.get("vehicle") === "sr71" && await R.loadAircraft("sr71");
+  if (SR71) for (const [k, f] of [["back", 2.6], ["right", 2.2], ["up", 2.2], ["lright", 2.0], ["lup", 1.5]]) if (!Q.has({ back: "cb", right: "cr", up: "cu", lright: "lr", lup: "lu" }[k])) CAMERAS.chase[k] *= f;
+  const model = R.model;
+  function vehicleState(st) {
+    if (!SR71) return st;
+    const fns = R.sr71(), ab = num("ab", 0), h = st.h ?? (st.posW[1] - world.terrain.geoid);
+    const sr = fns.readSr71({ altitude: h, throttle: ab > 0 ? 0.85 + 0.15 * ab : 0.6, true_airspeed: num("tas", 0), agl: st.agl ?? 0, contacts: st.onGround ? 1 : 0 }, { afterburner: ab });
+    const jet = (e) => ({ ...fns.plume(e.npr, e.afterburner, 1.1, sr.sigma), afterburner: e.afterburner });
+    const up = st.bodyToW, lift = 0.7;
+    return { ...st, posW: [st.posW[0] + up[1] * lift, st.posW[1] + up[4] * lift, st.posW[2] + up[7] * lift], rpm: 0, propAngle: 0,
+      elevonL: 0, elevonR: 0, rudder: 0, inlet: { spikeL: sr.left.spike / 26, spikeR: sr.right.spike / 26 }, canopy: { pilot: 0, rso: 0 },
+      gear: Q.has("gear") ? num("gear", 1) : sr.gear, jets: [jet(sr.left), jet(sr.right)] };
+  }
   // metar= a report's text: the sky it describes (clouds/met.js), at the field's elevation.
   if (Q.has("metar")) R.clouds.setWeather(weatherFromMetar(Q.get("metar"), { elevation: 134 }));
   if (Q.has("cw")) R.clouds.setWeather(JSON.parse(Q.get("cw")));
@@ -122,7 +138,7 @@ async function boot() {
   }
 
   function render() {
-    fs = posed(photo.pose(flight.state()));
+    fs = vehicleState(posed(photo.pose(flight.state())));
     R.render({ cam: photo.camera(fs) ?? cameraOf(S.cam), fs, mode: S.cam });
     if (!flight.fly) status(`frame ${S.frame} cam ${S.cam} exp ${S.exposure.toExponential(2)} err ${gpu.errors.length}`);
   }
@@ -176,9 +192,9 @@ async function boot() {
       // ?split=1: module passes "gb:m1" are named after their module ("gb:veg"; world/ has no name: "world").
       const names = R.moduleNames?.() ?? [];
       const nm = (k) => k.replace(/:m(\d)$/, (_, i) => ":" + (names[+i] === "m" + i && +i === 0 && Q.get("world") !== "0" ? "world" : names[+i] ?? "m" + i));
-      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [nm(k), v]).map(([k, v]) => [k, { median: q(v, 0.5), p95: q(v, 0.95), n: v.length }]));
+      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [nm(k), v]).map(([k, v]) => [k, { median: q(v, 0.5), p95: q(v, 0.95), p99: q(v, 0.99), max: Math.max(...v), n: v.length }]));
       const gpuSum = Object.values(passes).reduce((s, p) => s + p.median, 0);
-      return { n, res: [OW, OH], render: R.size().render, total: { median: q(total, 0.5), p95: q(total, 0.95) }, cpu: { median: q(cpu, 0.5), p95: q(cpu, 0.95) }, gpuPassSumMedian: gpuSum, passes, stats: { ...scenery.stats }, adapter: gpu.info, features: [...gpu.features] };
+      return { n, res: [OW, OH], render: R.size().render, total: { median: q(total, 0.5), p95: q(total, 0.95), p99: q(total, 0.99), max: Math.max(...total) }, cpu: { median: q(cpu, 0.5), p95: q(cpu, 0.95) }, gpuPassSumMedian: gpuSum, passes, stats: { ...scenery.stats }, adapter: gpu.info, features: [...gpu.features] };
     },
     /**
      * The frame budget's measurement (tools/budget.py, README "Frame budget"): a frozen frame (nothing moves, TAA and

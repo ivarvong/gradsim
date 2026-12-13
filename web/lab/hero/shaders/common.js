@@ -57,7 +57,13 @@ fn medium(h: f32, mie: f32) -> Medium {
   let dM = exp(-max(h, 0.0) / 1.2) * mie;
   let dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
   var m: Medium;
-  m.sR = vec3f(5.802e-3, 13.558e-3, 33.1e-3) * dR;
+  // Rayleigh and ozone per CHANNEL, not at three wavelengths. Sampling 680/550/440 nm (Bruneton 2017's RGB shortcut)
+  // put red outside the ozone's Chappuis band (peak ~600 nm), so twilight skies came out magenta (zenith at sun -6.7:
+  // r/b 0.91 against the spectrum's 0.38). These are fitted so this 3-channel medium reproduces a spectral one
+  // (360-830 nm / 10: ASTM G-173 sun, Serdyuchenko 233 K ozone, lambda^-4 Rayleigh, via the CIE 1931 observer to linear
+  // sRGB, white = the sun above the air) over 13 sun elevations (-8 to 80 deg), 5 views and the sun's own colour:
+  // chromaticity error rms 0.084 -> 0.0066 (lead notebook, spec/fit2.py; tables from Bruneton's demo, BSD-3).
+  m.sR = vec3f(7.004e-3, 14.578e-3, 32.976e-3) * dR;
   // Aerosol: Bruneton's 3.996e-3 / km at 550 nm (x the mie scale; scale height 1.2 km), now wavelength-dependent by
   // Angstrom's law (Angstrom 1929, "On the atmospheric transmission of sun radiation and on dust in the air"):
   // beta(lambda) = beta(550) (lambda / 550 nm)^-alpha, alpha = 1.3 (continental aerosol), at the channels' 680, 550,
@@ -66,7 +72,7 @@ fn medium(h: f32, mie: f32) -> Medium {
   // Vertical optical depth at 550 nm = 4.44e-3 x 1.2 x mie: mie 5 -> AOD 0.027 (very clear; ~115 km visibility).
   let ang = vec3f(0.7589, 1.0, 1.3365);   // (680/550)^-1.3, 1, (440/550)^-1.3
   m.sM = 3.996e-3 * dM * ang;
-  m.ext = m.sR + m.sM + vec3f(4.4e-4 * dM) * ang + vec3f(0.650e-3, 1.881e-3, 0.085e-3) * dO;
+  m.ext = m.sR + m.sM + vec3f(4.4e-4 * dM) * ang + vec3f(2.483e-3, 1.851e-3, 0.0) * dO;
   return m;
 }
 fn phaseR(c: f32) -> f32 { return 3.0 / (16.0 * PI) * (1.0 + c * c); }
@@ -93,6 +99,20 @@ fn transUv(r: f32, mu: f32) -> vec2f {
 fn transLut(t: texture_2d<f32>, s: sampler, h: f32, mu: f32) -> vec3f {
   let r = RG + clamp(h, 0.0005, RT - RG - 0.001);
   return textureSampleLevel(t, s, transUv(r, mu), 0.0).rgb;
+}
+/** Aerial perspective's transmittance from the camera (altKm) along dir to a surface dist metres away: the froxel
+ *  value apA near; past the froxels' 120 km the transmittance LUT along the actual ray, T(point, -v) / T(camera, -v)
+ *  (Bruneton & Neyret 2008, eq. 3 with the ray reversed), per channel, cross-faded in from 90 km. Every pass that
+ *  draws a surface applies it (lighting.js, world/water.js) so distant surfaces fade alike. */
+fn apTransmit(t: texture_2d<f32>, s: sampler, apA: f32, dist: f32, dir: vec3f, altKm: f32) -> vec3f {
+  var T = vec3f(apA);
+  if (dist > 90000.0) {
+    let pk = vec3f(0.0, RG + altKm, 0.0) + dir * (dist * 0.001);
+    let r1 = length(pk);
+    let Tl = transLut(t, s, r1 - RG, -dot(pk, dir) / r1) / max(transLut(t, s, altKm, -dir.y), vec3f(1e-6));
+    T = mix(T, clamp(Tl, vec3f(0.0), vec3f(1.0)), smoothstep(90000.0, 120000.0, dist));
+  }
+  return T;
 }
 /** Sun transmittance to a point at height h (km) with the planet's own shadow, softened over the sun's disc. */
 fn sunTrans(t: texture_2d<f32>, s: sampler, h: f32, mu: f32) -> vec3f {

@@ -27,6 +27,10 @@ export const AIL = { z0: Z(100.3), z1: Z(206.5), x0: 0.75, xa: 0.80, xb: 0.79, c
 // The control surfaces' swaged stiffening beads: a low, wide swell (r17 beside ?pt=1: at 4.5 mm on 28 mm the flank
 // tilted 27 deg and every bead drew a shadow line like a louvre slot, in the reference as in the raster).
 export const BEAD = { pitch: 0.070, width: 0.036, height: 0.0028 };
+/** Where the lower skin is cut away over the cabin: inboard of the cabin's wall at the wing (0.36 m: the fuselage's
+ *  inner half-width there is 0.41..0.44 m) and forward of the rear cabin (x > -0.8 m, where the fuselage still rises
+ *  above the wing's underside). */
+const CABIN_CUT = { bl: 0.36, aftX: -0.8 };
 /** Rib stations, BL inches [E]. */
 const RIBS = [23.6, 31.5, 39.4, 47.2, 56.1, 65.1, 74.6, 85.6, 100, 118, 136, 154, 172, 190, 208];
 
@@ -106,6 +110,9 @@ export function generate(model) {
     const clip = (s, z) => {
       const az = Math.abs(z), w = ARC.at(s), x = w * w, c = wingAt(z).chord; let d = 1e9;
       for (const b of boxes) { const dz = Math.max(b.z0 - az, az - b.z1), dx = ((w > 0 ? b.cu : b.cl) - x) * c; d = Math.min(d, dz < 0 && dx < 0 ? Math.max(dz, dx) : Math.hypot(Math.max(dz, 0), Math.max(dx, 0))); }
+      // Over the cabin the lower skin is inside the fuselage: the carry-through's underside is hidden by the headliner,
+      // which is the ceiling (the skin ran on across the centreline 7 cm under it, and shadowed the overhead flood).
+      if (w < -0.1) { const px = wingSurf(z, w)[0]; d = Math.min(d, Math.max(az - CABIN_CUT.bl, CABIN_CUT.aftX - px)); }
       return d;
     };
     const skinFn = (s, z) => wingSurf(z, ARC.at(s));
