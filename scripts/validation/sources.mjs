@@ -82,7 +82,12 @@ export const DOCUMENTS = [
   { id: "kernel-analytic", match: /Kepler|vis-viva|Hohmann|Tsiolkovsky|Newton's second law|Euler's equations/, title: "Classical mechanics: an analytic result the integrator must reproduce", kind: "DERIVED" },
   { id: "ephem-api", match: /ephem API/, title: "The ephem API (JPL DE440), values recorded from it", url: "https://ephem.ivar.workers.dev/docs", kind: "DERIVED" },
   { id: "bennett-1982", match: /Bennett/, title: "Bennett (1982), The calculation of astronomical refraction in marine navigation, Journal of Navigation 35", kind: "DERIVED" },
-  { id: "meeus-1998", match: /Meeus/, title: "Meeus, Astronomical Algorithms, 2nd ed. (1998)", kind: "DERIVED" },
+  { id: "jpl-horizons", match: /JPL Horizons/, title: "JPL Horizons (DE441), the queries and replies kept in test/fixtures/almanac/horizons.json", url: "https://ssd.jpl.nasa.gov/horizons/", kind: "DERIVED" },
+  { id: "gsfc-canon", match: /Five Millennium Canon/, title: "Espenak and Meeus, Five Millennium Canon of Solar and Lunar Eclipses (NASA GSFC), rows 1501-2700 kept in test/fixtures/almanac/gsfc.json", url: "https://eclipse.gsfc.nasa.gov/eclipse.html", kind: "DERIVED" },
+  { id: "gsfc-eclipse", match: /NASA GSFC \(Espenak\)/, title: "NASA GSFC eclipse pages (Espenak): Besselian elements and path tables of 28 central eclipses, kept in test/fixtures/almanac/gsfc.json", url: "https://eclipse.gsfc.nasa.gov/eclipse.html", kind: "DERIVED" },
+  { id: "usno-aa", match: /USNO Astronomical Applications/, title: "USNO Astronomical Applications API (rise, set, twilight, Moon phases, sidereal time), replies kept in test/fixtures/almanac/usno.json", url: "https://aa.usno.navy.mil/data/api", kind: "DERIVED" },
+  { id: "schaefer-1990", match: /Schaefer 1990/, title: "Schaefer (1990), Telescopic limiting magnitudes, PASP 102, 212 (magnitude zero point)", kind: "DERIVED" },
+  { id: "meeus-1998", match: /Meeus,|Meeus \(1998\)|Astronomical Algorithms/, title: "Meeus, Astronomical Algorithms, 2nd ed. (1998)", kind: "DERIVED" },
   { id: "archinal-2011", match: /Archinal/, title: "Archinal et al. (2011), Report of the IAU Working Group on Cartographic Coordinates and Rotational Elements: 2009", kind: "DERIVED" },
   { id: "bake-verify", match: /^bake\/verify\.py$/, title: "bake/verify.py: the baked world against independent records (the comment above each check names its record)", kind: "MEASURED" },
 ];

@@ -1,8 +1,10 @@
 // Validation rows in the repository's form (core/tests/c172_validation.rs):
-//   VALIDATION | <item> | published | modelled | tolerance | PASS, MISS or CALIBRATION | source
+//   VALIDATION | <item> | published | modelled | tolerance | PASS, MISS or CALIBRATION | source | @ file:line
+// The `@ file:line` is the call that declared the row; scripts/validation.mjs puts these rows in /validation from it.
 // A row is printed whatever its outcome; `expect` says what the test asserts it to be, so a MISS is declared, not hidden,
 // and a PASS that starts failing fails the test.
 import assert from "node:assert/strict";
+import { callerAt } from "./validation-row.mjs";
 
 export const rows = [];
 
@@ -15,7 +17,7 @@ export function validation({ item, published, modelled, err, tol, unit = "", sou
   const word = expect === "CALIBRATION" ? "CALIBRATION" : pass ? "PASS" : "MISS";
   const line = `VALIDATION | ${item} | ${published} | ${modelled} | ${tol} ${unit} | ${word} | ${source}`;
   rows.push(line);
-  console.log(line);
+  console.log(`${line} | @ ${callerAt(3)}`);
   if (expect === "PASS" && !process.env.VALIDATION_NO_ASSERT) assert.ok(pass, line);
   if (expect === "MISS") assert.ok(!pass, "now passes, declare it a PASS: " + line);
   return pass;

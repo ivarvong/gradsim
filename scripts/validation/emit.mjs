@@ -134,10 +134,15 @@ export function commentAbove(lines, line) {
   return out.join(" ").trim();
 }
 
-function subsystemOf(suite, fn, row) {
+function subsystemOf(suite, fn, row, file) {
   const key = `${fn ?? ""} ${row.item}`.toLowerCase().replace(/ /g, "_");
   if (suite === "kernel") return { subsystem: "Integrator", dimension: "platform" };
-  if (suite === "sky") return { subsystem: /moon/.test(key) ? "Moon" : /ephemeris/.test(key) ? "Ephemeris" : "Sky geometry", dimension: "sky" };
+  if (suite === "sky") {
+    // The almanac's rows by test file; the older sky rows by test name.
+    const f = /^test\/almanac-([a-z]+)\.test\.mjs$/.exec(file ?? "")?.[1];
+    const almanac = { horizons: "Ephemeris", eclipse: "Eclipses", canon: "Eclipses", usno: "Rise, set and phases", stars: "Star places", nightsky: "Night-sky brightness" }[f];
+    return { subsystem: almanac ?? (/moon/.test(key) ? "Moon" : /ephemeris/.test(key) ? "Ephemeris" : "Sky geometry"), dimension: "sky" };
+  }
   if (suite === "world") {
     const m = /^World \(([a-z_]+)\)/.exec(row.item);
     return { subsystem: m ? m[1][0].toUpperCase() + m[1].slice(1) : "World", dimension: "world" };
@@ -177,7 +182,7 @@ export function buildTable({ inputs, files = {}, sums = {}, tapes = [], meta, me
     const docs = documentsOf(sourceText, file, sums);
     const kind = kindOf({ ...r, source: sourceText }, docs);
     const ref = parseQuantity(r.reference), mea = parseQuantity(r.measured);
-    const { subsystem, dimension } = subsystemOf(suite, fn, r);
+    const { subsystem, dimension } = subsystemOf(suite, fn, r, file);
     const out = {
       id: slug(suite, r.item),
       suite,
