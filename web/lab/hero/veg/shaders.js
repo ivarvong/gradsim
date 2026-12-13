@@ -128,7 +128,9 @@ fn push(view: u32, b: u32, i: u32) {
       let along = dot(rel, C.sun.xyz);
       if (length(rel - C.sun.xyz * along) < c.w + rad && along > -c.w - rad) {
         // The caster's detail follows the cascade's texel: leaves where a texel resolves a spray, the impostor beyond.
-        if (C.texel[k] < 0.35 || (d < V.range.y && C.texel[k] < 1.2)) { push(k + 1u, form * 2u + 1u, i); } else { push(k + 1u, 2u * NF, i); }
+        // Small plants (understory, shrubs: tens of thousands near the eye) cast their leaves only close to it.
+        let leafy = C.texel[k] < 0.35 || (d < V.range.y && C.texel[k] < 1.2);
+        if (leafy && (I.a.w >= 8.0 || d < V.range.x * 1.5)) { push(k + 1u, form * 2u + 1u, i); } else { push(k + 1u, 2u * NF, i); }
       }
     }
   }

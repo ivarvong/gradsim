@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>camera lab: exposure, lens PSF, display transform, grades, flare</title>
+<style>
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; background: #141414; color: #ddd; }
+  header { padding: 10px 16px; border-bottom: 1px solid #333; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 16px; padding: 16px; }
+  section { background: #1c1c1c; border: 1px solid #2c2c2c; border-radius: 6px; padding: 12px; }
+  h2 { font-size: 14px; margin: 0 0 8px; }
+  label { display: inline-flex; gap: 6px; align-items: center; margin-right: 14px; }
+  canvas { display: block; margin-top: 8px; background: #000; max-width: 100%; }
+  .num { font-variant-numeric: tabular-nums; color: #9cf; }
+  p.note { color: #888; margin: 6px 0 0; }
+  a { color: #9cf; }
+</style>
+</head>
+<body>
+<header>
+  <b>camera lab</b> (web/lab/hero/camera.js, post.js): the physical camera's pieces on their own. Every number here is
+  computed by the same functions the renderer uses (imported from camera.js and post.js), except the display transform
+  panel, which is a line-for-line JavaScript port of post.js agx / agxHue (stated where it is drawn).
+  In the renderer: <a href="../index.html?cam=chase&az=165&el=8&wx=off">sun in frame</a>,
+  <a href="../index.html?cam=chase&az=165&el=8&wx=off&psf=0&flare=0&sunpsf=0&hue=0&meter=legacy&grain=0&mb=0">the same, old chain</a>.
+</header>
+<main>
+  <section>
+    <h2>Exposure (Lagarde &amp; de Rousiers 2014, s.5.1)</h2>
+    <label>f/ <input id="N" type="range" min="0" max="7" step="1" value="4"><span id="Nv" class="num"></span></label>
+    <label>shutter <input id="t" type="range" min="0" max="10" step="1" value="5"><span id="tv" class="num"></span></label>
+    <label>ISO <input id="S" type="range" min="0" max="10" step="1" value="0"><span id="Sv" class="num"></span></label>
+    <div id="exp" class="num" style="margin-top:8px"></div>
+    <label style="margin-top:8px">scene average cd/m^2 <input id="L" type="range" min="-3" max="4.5" step="0.1" value="3.3"><span id="Lv" class="num"></span></label>
+    <div id="auto" class="num"></div>
+    <p class="note">Auto mode: the renderer's target (renderer.js exposureFor: 0.16 / L by day) fixes the exposure; at the
+    camera's N and t the ISO follows (isoFor). Grain uses that ISO (clamped to 100..isoMax; under 100 an ND filter is assumed).</p>
+  </section>
+  <section>
+    <h2>Lens PSF as pyramid weights (camera.js psfWeights)</h2>
+    <label>f/ <input id="pN" type="range" min="1.4" max="22" step="0.1" value="5.6"><span id="pNv" class="num"></span></label>
+    <label>veil <input id="veil" type="range" min="0" max="0.06" step="0.002" value="0.02"><span id="veilv" class="num"></span></label>
+    <label>output width <select id="ow"><option>1280</option><option selected>2560</option><option>3840</option></select></label>
+    <canvas id="psf" width="540" height="260"></canvas>
+    <div id="psfw" class="num"></div>
+    <p class="note">Encircled energy OUTSIDE radius r (log-log): target (Airy diffraction asymptote 2 / (pi v) plus a 1/theta^2
+    veiling glare of share `veil`) in white, the fitted sum of the pyramid's measured Gaussians plus a flat veil in orange.</p>
+  </section>
+  <section>
+    <h2>Display transform: AgX per channel vs hue-preserving (port of post.js)</h2>
+    <label>hue preservation <input id="hk" type="range" min="0" max="1" step="0.05" value="1"><span id="hkv" class="num"></span></label>
+    <canvas id="tm" width="540" height="300"></canvas>
+    <p class="note">Rows: hues around the circle (saturated sRGB primaries mixed with 10 % white). Columns: exposure from -4 to
+    +8 EV over mid grey. Top half per channel (hue = 0), bottom half the slider's value. The per-channel transform turns
+    oranges yellow and blues cyan-white on the way to white; the hue-preserving one keeps the hue and lets chroma fall.</p>
+  </section>
+  <section>
+    <h2>Grades (camera.js GRADES: Bradford white balance + ASC CDL, as 32^3 LUTs)</h2>
+    <canvas id="gr" width="540" height="200"></canvas>
+    <p class="note">A grey ramp and a hue ramp through neutral, golden and overcast (URL ?grade=).</p>
+  </section>
+  <section>
+    <h2>Flare ghosts (post.js lensGhosts: quarter-wave MgF2 coating, Hullin et al. 2011 s.4.3)</h2>
+    <canvas id="gh" width="540" height="220"></canvas>
+    <div id="ghv" class="num"></div>
+    <p class="note">Single-layer coating reflectance R(lambda) for the design wavelengths used, and each ghost's per-pair energy
+    share at 610 / 550 / 465 nm (multicoat-scaled) as its swatch.</p>
+  </section>
+</main>
+<script type="module">
+import * as C from "../camera.js";
+import { coatingR, lensGhosts } from "../post.js";
+const $ = (id) => document.getElementById(id);
+const STOPS = [1.4, 2, 2.8, 4, 5.6, 8, 11, 16], SH = [1 / 4000, 1 / 2000, 1 / 1000, 1 / 500, 1 / 250, 1 / 120, 1 / 60, 1 / 30, 1 / 15, 1 / 8, 1 / 4], ISO = [100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 51200, 102400];
+const fmtT = (t) => (t < 1 ? "1/" + Math.round(1 / t) : t + " s");
+function exposure() {
+  const N = STOPS[+$("N").value], t = SH[+$("t").value], S = ISO[+$("S").value];
+  $("Nv").textContent = N; $("tv").textContent = fmtT(t); $("Sv").textContent = S;
+  const ev = C.ev100Of(N, t, S), x = C.exposureOf(N, t, S);
+  $("exp").textContent = `EV100 ${ev.toFixed(2)}   pre-exposure 1/Lmax = ${x.toExponential(3)}   saturates at ${(1 / x).toFixed(0)} cd/m^2`;
+  const L = 10 ** +$("L").value; $("Lv").textContent = L.toPrecision(3);
+  const target = 0.16 / L;   // exposureFor by day
+  $("auto").textContent = `auto: exposure ${target.toExponential(3)}, EV100 ${C.ev100OfExposure(target).toFixed(2)}, meter (K 12.5) EV100 ${C.ev100OfAverage(L).toFixed(2)}, ISO at f/${N} ${fmtT(t)}: ${C.isoFor(target, N, t).toFixed(0)}`;
+}
+function psf() {
+  const N = +$("pN").value, veil = +$("veil").value, ow = +$("ow").value, levels = Math.max(3, Math.min(7, Math.floor(Math.log2(ow * 10 / 16)) - 3));
+  $("pNv").textContent = N.toFixed(1); $("veilv").textContent = veil.toFixed(3);
+  const r = C.psfWeights({ N, outW: ow, veil, levels });
+  const cv = $("psf"), g = cv.getContext("2d"), W = cv.width, H = cv.height;
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  const lx = (x) => 30 + (Math.log10(x) - Math.log10(1.5)) / (Math.log10(ow) - Math.log10(1.5)) * (W - 40);
+  const ly = (y) => H - 20 - (Math.log10(Math.max(y, 1e-5)) + 5) / 5 * (H - 30);
+  g.strokeStyle = "#333"; for (let e = -5; e <= 0; e++) { g.beginPath(); g.moveTo(30, ly(10 ** e)); g.lineTo(W, ly(10 ** e)); g.stroke(); g.fillStyle = "#666"; g.fillText("1e" + e, 2, ly(10 ** e) + 4); }
+  const line = (ys, col) => { g.strokeStyle = col; g.beginPath(); r.radii.forEach((x, i) => (i ? g.lineTo(lx(x), ly(ys[i])) : g.moveTo(lx(x), ly(ys[i])))); g.stroke(); };
+  line(r.target, "#fff"); line(r.fit, "#f93");
+  $("psfw").textContent = `levels ${levels}: w = [${r.w.map((x) => x.toExponential(2)).join(", ")}], flat ${r.flat.toExponential(2)}, scattered total ${(r.total * 100).toFixed(2)} %, max EE error ${r.err.toExponential(2)}`;
+}
+// ---- port of post.js agx / toOklab / fromOklab / agxHue ----
+const mv = (m, v) => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
+const luma = (v) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+function agx(c) {
+  const inM = [0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104];
+  const outM = [1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116];
+  const minEv = -12.47393, maxEv = 4.026069;
+  let v = mv(inM, c.map((x) => Math.max(x, 0)));
+  v = v.map((x) => (Math.min(maxEv, Math.max(minEv, Math.log2(Math.max(x, 1e-10)))) - minEv) / (maxEv - minEv));
+  v = v.map((x) => { const x2 = x * x, x4 = x2 * x2; return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232; });
+  const l = luma(v); v = v.map((x) => Math.max(x, 0) ** 1.12); v = v.map((x) => l + (x - l) * 1.22);
+  return mv(outM, v).map((x) => Math.max(x, 0) ** 2.2);
+}
+function toOk(c) {
+  const l = 0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2], m = 0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2], s = 0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2];
+  const [a, b, d] = [l, m, s].map((x) => Math.cbrt(Math.max(x, 0)));
+  return [0.2104542553 * a + 0.7936177850 * b - 0.0040720468 * d, 1.9779984951 * a - 2.4285922050 * b + 0.4505937099 * d, 0.0259040371 * a + 0.7827717662 * b - 0.8086757660 * d];
+}
+function fromOk(L) {
+  const l = (L[0] + 0.3963377774 * L[1] + 0.2158037573 * L[2]) ** 3, m = (L[0] - 0.1055613458 * L[1] - 0.0638541728 * L[2]) ** 3, s = (L[0] - 0.0894841775 * L[1] - 1.2914855480 * L[2]) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+}
+function agxHue(c, k) {
+  const pc = agx(c); if (k <= 0) return pc;
+  const mx = Math.max(...c); if (mx <= 1e-8) return pc;
+  const li = toOk(c.map((x) => x / mx)), lo = toOk(pc), ci = Math.hypot(li[1], li[2]), co = Math.hypot(lo[1], lo[2]);
+  const w = k * Math.min(1, Math.max(0, ci / 0.02)) ** 2 * (3 - 2 * Math.min(1, Math.max(0, ci / 0.02)));
+  if (w <= 0 || co <= 1e-6) return pc;
+  let a = [lo[1] / co * (1 - w) + li[1] / ci * w, lo[2] / co * (1 - w) + li[2] / ci * w]; const n = Math.hypot(...a); a = a.map((x) => x / n * co);
+  let rgb = fromOk([lo[0], ...a]);
+  if (rgb.some((x) => x < -1e-4 || x > 1.0001)) { let A = 0, B = 1; for (let s = 0; s < 5; s++) { const m = (A + B) / 2, t = fromOk([lo[0], a[0] * m, a[1] * m]); if (t.some((x) => x < 0 || x > 1)) B = m; else A = m; } rgb = fromOk([lo[0], a[0] * A, a[1] * A]); }
+  return rgb.map((x) => Math.min(1, Math.max(0, x)));
+}
+const enc = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+const hueRgb = (h) => { const f = (n) => { const k = (n + h * 6) % 6; return Math.max(0, Math.min(1, Math.min(k, 4 - k))); }; return [f(5), f(3), f(1)].map((x) => x * 0.9 + 0.1); };
+function tm() {
+  const k = +$("hk").value; $("hkv").textContent = k.toFixed(2);
+  const cv = $("tm"), g = cv.getContext("2d"), W = cv.width, H = cv.height, img = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const half = y < H / 2, h = (y % (H / 2)) / (H / 2), ev = -4 + 12 * x / W;
+    const c = hueRgb(h).map((v) => v * 0.18 / luma(hueRgb(h)) * 2 ** ev);
+    const o = half ? agx(c) : agxHue(c, k);
+    const p = (y * W + x) * 4; o.forEach((v, i) => { img.data[p + i] = enc(Math.min(1, Math.max(0, v))) * 255; }); img.data[p + 3] = 255;
+  }
+  g.putImageData(img, 0, 0); g.fillStyle = "#000"; g.fillRect(0, H / 2 - 1, W, 2);
+}
+function grades() {
+  const cv = $("gr"), g = cv.getContext("2d"), W = cv.width, img = g.createImageData(W, 200);
+  const names = ["neutral", "golden", "overcast"], N = C.LUT_N;
+  const luts = names.map((n) => C.gradeLut(n));
+  const look = (lut, c) => { if (!lut) return c; const i = c.map((v) => Math.min(N - 1, Math.round(v * (N - 1)))); const o = ((i[2] * N + i[1]) * N + i[0]) * 4; return [lut[o], lut[o + 1], lut[o + 2]]; };
+  names.forEach((n, r) => {
+    for (let y = 0; y < 60; y++) for (let x = 0; x < W; x++) {
+      const t = x / W, c = y < 30 ? [t, t, t] : hueRgb(t).map((v) => enc(v * 0.6));
+      const o = look(luts[r], c), p = ((r * 66 + y) * W + x) * 4;
+      o.forEach((v, i) => { img.data[p + i] = v * 255; }); img.data[p + 3] = 255;
+    }
+  });
+  g.putImageData(img, 0, 0); g.fillStyle = "#fff"; names.forEach((n, r) => g.fillText(n, 4, r * 66 + 12));
+}
+function ghosts() {
+  const cv = $("gh"), g = cv.getContext("2d"), W = cv.width, H = cv.height;
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  [[0.52, "#f88"], [0.55, "#8f8"], [0.6, "#88f"]].forEach(([l0, col]) => {
+    g.strokeStyle = col; g.beginPath();
+    for (let x = 0; x < W; x++) { const l = 0.4 + 0.3 * x / W, R = coatingR(l, l0); const y = 140 - R / 0.05 * 130; x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+  });
+  g.fillStyle = "#888"; g.fillText("R(lambda) 400-700 nm, full scale 5 %; design 520 / 550 / 600 nm", 4, 154);
+  const G = lensGhosts(), mx = Math.max(...G.flatMap((q) => q.rgb));
+  G.forEach((q, i) => { g.fillStyle = `rgb(${q.rgb.map((v) => Math.round(enc(v / mx) * 255)).join(",")})`; g.fillRect(8 + i * 66, 164, 58, 46); });
+  $("ghv").textContent = G.map((q) => `[${q.pos}] ${q.rgb.map((v) => v.toExponential(1)).join("/")}`).join("  ");
+}
+for (const id of ["N", "t", "S", "L"]) $(id).oninput = exposure;
+for (const id of ["pN", "veil", "ow"]) $(id).oninput = psf;
+$("hk").oninput = tm;
+exposure(); psf(); tm(); grades(); ghosts();
+</script>
+</body>
+</html>
