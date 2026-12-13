@@ -8,8 +8,8 @@ import { groundWGSL } from "./ground.js";
 /** Material id of a leaf in the G-buffer (lighting.js LEAF block): see README "G-buffer encodings". */
 export const MAT_LEAF = 5;
 
-export const vegCommon = ({ NS, NF, TILES }) => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + PIGMENT_WGSL + /* wgsl */`
-const NS = ${NS}u; const NF = ${NF}u; const TILES = ${TILES}.0;
+export const vegCommon = ({ NS, NF, TILES, LEAN = 0 }) => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + PIGMENT_WGSL + /* wgsl */`
+const NS = ${NS}u; const NF = ${NF}u; const TILES = ${TILES}.0; const LEAN: f32 = ${Number(LEAN).toFixed(3)};
 struct VegU {
   season: vec4f,   // day of year, time (s), the previous frame's time, impostor views per side
   wind: vec4f,     // the direction the air moves toward (x, z), speed (m/s), gustiness 0..1
@@ -321,8 +321,10 @@ fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0
   let tn = (tx.N.rg * 2.0 - 1.0) * (1.0 - smoothstep(0.02, 0.12, px / 0.1) * 0.6);
   var nl = normalize(n + T * tn.x - B * tn.y);
   if (dot(nl, Vv) < 0.0) { nl = normalize(nl - 2.0 * dot(nl, Vv) * Vv); }
-  // A crown is lit as a mass as well as leaf by leaf: lean the leaf's normal toward the crown's.
-  let N = normalize(mix(nl, normalize(i.crown), 0.38));
+  // Optionally lean the leaf's normal toward the crown's (lit as a mass). Default 0 (?vegLean=): with 0.38 the far
+  // crowns were smooth domes; leaf by leaf, the impostor canopy at chase matched the reference's texture (veg notebook
+  // r18: luma SD 0.033 -> 0.045, ref 0.046; whole-frame FLIP 0.125 -> 0.123). Shared with the impostor bake.
+  let N = normalize(mix(nl, normalize(i.crown), LEAN));
   // Gloss: the cuticle's sheen where single leaves are resolved; the lobes of unresolved leaves add up to a rough surface.
   let wax = sp.spring.w;
   let rough = mix(mix(0.62, 0.36, wax), 0.82, smoothstep(0.01, 0.12, px));

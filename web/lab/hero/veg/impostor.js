@@ -83,7 +83,7 @@ struct BFrag { @location(0) A: vec4f, @location(1) N: vec4f }
   let pg = leafPigments(SP[u32(Fm.b.x + 0.5)], B.p.x, B.p.z, i.misc.y, lr, 0.5, 1.0);
   if (A.b > 0.5 && pg.present < 0.5) { discard; }
   // As the mesh shades it: the leaf's normal leaning toward the crown's.
-  let N = normalize(mix(n, normalize(i.crown), 0.38));
+  let N = normalize(mix(n, normalize(i.crown), LEAN));
   o.A = vec4f(A.r, lr, step(0.5, A.b), 1.0);
   o.N = vec4f(octEncode(N), i.misc.z, i.misc.y);
   return o;
@@ -112,7 +112,14 @@ struct O { @location(0) A: vec4f, @location(1) N: vec4f }
   return o;
 }`;
 
-const drawWGSL = (c, V, CELL) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + VEG_BINDINGS + CROWN_WGSL + OCT_WGSL + /* wgsl */`
+const drawWGSL = (c, V, CELL, SPECK) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + VEG_BINDINGS + CROWN_WGSL + OCT_WGSL + /* wgsl */`
+const SPECK = vec2f(${SPECK[0].toFixed(3)}, ${SPECK[1].toFixed(3)});   // sunfleck strength, cluster size (m)
+fn h31(p: vec3f) -> f32 { var q = fract(p * 0.1031); q += dot(q, q.zyx + 31.32); return fract((q.x + q.y) * q.z); }
+fn vn3(p: vec3f) -> f32 {
+  let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h31(i), h31(i + vec3f(1, 0, 0)), u.x), mix(h31(i + vec3f(0, 1, 0)), h31(i + vec3f(1, 1, 0)), u.x), u.y),
+             mix(mix(h31(i + vec3f(0, 0, 1)), h31(i + vec3f(1, 0, 1)), u.x), mix(h31(i + vec3f(0, 1, 1)), h31(i + vec3f(1, 1, 1)), u.x), u.y), u.z);
+}
 @group(3) @binding(0) var impA: texture_2d_array<f32>;
 @group(3) @binding(1) var impN: texture_2d_array<f32>;
 @group(3) @binding(2) var impS: sampler;
@@ -234,7 +241,15 @@ fn surface(i: IOut) -> Surf {
   // The stand (stand.js) at this height in the crown: the sky the neighbours leave open; and beyond the reach of the
   // finer shadow cascades (whose texels there are wider than a crown), the sun the crowns toward it leave.
   let st = standAt(i.slot, (pl.y - Fm.a.w) / max(Fm.a.x - Fm.a.w, 0.5));
-  let sunVis = crownSun(pl + Ll * 0.35, Ll, Fm, form) * mix(1.0, st.y, smoothstep(1800.0, 2600.0, length(i.rel)));
+  // The beam through the crown is a mean over the leaf-density grid's cells (a fifth of the crown); a leaf cluster
+  // inside one is either in a sunfleck or not, lit with that probability. Threshold a noise of the cluster scale
+  // against it (in the form's own space, so it holds still on the tree): sunlit clusters and dark pockets instead of
+  // a smooth dome. Veg notebook r16, canopy crop at chase against pt.js: luma SD 0.033 -> 0.036 (ref 0.046), 2 px
+  // high-pass 0.39 -> 0.44 (ref 0.435), saturation 0.513 -> 0.500 (ref 0.485); FLIP 0.263 -> 0.267 (the flecks
+  // cannot fall on the reference's own). Value noise is not uniform: the mean drifts a little toward the middle.
+  let T0 = crownSun(pl + Ll * 0.35, Ll, Fm, form);
+  let nz = vn3(pl * sc / SPECK.y + vec3f(f32(i.slot % 997u) * 7.31, 0.0, 0.0));
+  let sunVis = mix(T0, smoothstep(nz - 0.12, nz + 0.12, T0), SPECK.x) * mix(1.0, st.y, smoothstep(1800.0, 2600.0, length(i.rel)));
   let leafA = leafRefl(pg.load) * (shade * 1.9921875);
   let barkA = sp.bark.rgb * (shade * 2.0);
   o.albedo = vec4f(mix(barkA, leafA, blade), 0.82);
@@ -258,7 +273,7 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
   const tA = device.createTexture({ format: "rgba8unorm", size: [2 * S, 2 * S], usage: U.TEXTURE_BINDING | U.RENDER_ATTACHMENT });
   const tN = device.createTexture({ format: "rgba8unorm", size: [2 * S, 2 * S], usage: U.TEXTURE_BINDING | U.RENDER_ATTACHMENT });
   const tD = device.createTexture({ format: "depth32float", size: [2 * S, 2 * S], usage: U.RENDER_ATTACHMENT });
-  WGSL.impostorBake = bakeWGSL(cfg); WGSL.impostorDown = downWGSL; WGSL.impostor = drawWGSL(cfg, V, CELL);
+  WGSL.impostorBake = bakeWGSL(cfg); WGSL.impostorDown = downWGSL; WGSL.impostor = drawWGSL(cfg, V, CELL, (Q.get("impSpeck") ?? "1,1.2").split(",").map(Number));
   const bakeMod = await shader(gpu, "veg impostor bake", WGSL.impostorBake), downMod = await shader(gpu, "veg impostor down", downWGSL), drawMod = await shader(gpu, "veg impostor", WGSL.impostor);
 
   // ---- bake ----

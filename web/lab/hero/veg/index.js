@@ -134,7 +134,7 @@ export async function createVegetation(ctx) {
   };
 
   // ---- pipelines ----
-  const cfg = { NS, NF, TILES };
+  const cfg = { NS, NF, TILES, LEAN: Number(Q.get("vegLean") ?? 0) };
   WGSL.cull = cullWGSL(cfg); WGSL.mesh = meshWGSL(cfg);
   const cullMod = await shader(gpu, "veg cull", WGSL.cull), meshMod = await shader(gpu, "veg mesh", WGSL.mesh);
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
