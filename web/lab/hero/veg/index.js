@@ -13,6 +13,7 @@ import { createCanopy } from "./canopy.js";
 import { placeLidarTrees, makeTileSource, makeUnderSource, TILE_CAP, INST_FLOATS } from "./place.js";
 import { loadVegMap } from "./vegmap.js";
 import { createGrass } from "./grass.js";
+import { traceVeg } from "./trace.js";
 
 const TILES = 2;
 export const WGSL = {};   // filled at start (the shaders are specialised by species and form counts)
@@ -218,6 +219,7 @@ export async function createVegetation(ctx) {
   const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null,
     bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0 } };
   let cascades = [null, null, null, null], reading = false, frameNo = 0, host = null;
+  let traced = false;   // the reference (pt.js) traces the trees: the near field's top-down capture leaves them out
   const writeVeg = () => {
     const [from, speed, gust] = state.wind, a = (from + 180) * Math.PI / 180;
     VU.set([state.day, state.time, state.prevTime, impostors?.views ?? 0, Math.sin(a), -Math.cos(a), speed, gust ?? 0.6, R[0], R[1], 0.14, R[2], 500, 0, 0, 0]);
@@ -251,6 +253,12 @@ export async function createVegetation(ctx) {
     name: "veg", stats, state, forms, impostors, grass,
     set host(h) { host = h; },
     setDate(iso) { state.day = seasonDay(iso, site.lat); },
+    /** The trees for the reference path tracer (README "Reference mode", trace(); veg/trace.js). ?vegPtLod=0 traces L0. */
+    trace() {
+      const t = traceVeg({ forms, atlas, layerOfSpecies, TILES, instData, count, day: state.day, site, lod: Q.get("vegPtLod") === "0" ? 0 : 1 });
+      traced = true; stats.trace = t.info;
+      return t;
+    },
     setWind(fromDeg, speed, gust = 0.6) { state.wind = [fromDeg, speed, gust]; },
     update(st) {
       frameNo++;
@@ -272,6 +280,9 @@ export async function createVegetation(ctx) {
       impostors?.drawShadow(pass, k, g0s[k], (p) => drawBucket(p, k + 1, 2 * NF, false));
     },
     drawGBuffer(pass, st) {
+      // The near field's top-down capture for the reference: the trees are traced as triangles there (trace()); the far
+      // canopy sheet is not traced and stays.
+      if (st.terrainOnly && traced) { canopy?.draw(pass, g0); return; }
       pass.setBindGroup(0, g0); pass.setBindGroup(1, g1);
       pass.setPipeline(P.mesh); pass.setVertexBuffer(0, meshV); pass.setIndexBuffer(meshI, "uint32");
       for (let f = 0; f < NF; f++) { drawBucket(pass, 0, 2 * f); drawBucket(pass, 0, 2 * f + 1); }
