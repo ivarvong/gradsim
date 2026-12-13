@@ -194,7 +194,7 @@ function imageryOf(base, entry, index, fetchBytes) {
 // ---- 7. Far ground: ETOPO relief and Blue Marble colour from the continental quadtree ----------------------------
 async function farOf(base, opts, fetchBytes, decode, seaHeight) {
   const cb = base + "conus/", man = JSON.parse(text(await fetchBytes(cb + "manifest.json")));
-  const half = opts.farHalf ?? 160000, size = opts.farSize ?? 257, d = 2 * half / (size - 1);
+  const half = opts.farHalf ?? 262000, size = opts.farSize ?? 1025, d = 2 * half / (size - 1);
   const month = String(opts.month ?? 10).padStart(2, "0");
   const [north, west] = toGeo(-half, -half), [south, east] = toGeo(half, half);
   const packs = new Map();
@@ -220,10 +220,13 @@ async function farOf(base, opts, fetchBytes, decode, seaHeight) {
     return { out, w, h, at: (lat, lon) => [(90 - ty0 * s - lat) / s * cells, (lon + 180 - tx0 * s) / s * cells], degPerSample: s / cells };
   }
   const tl = man.layers.terrain, cl = man.layers.color.months[month], enc = man.encodings.terrain, P = man.scheme.terrain_posts - 1, img = man.scheme.image;
+  const nl = man.layers.night, aux = man.scheme.aux;
   if (!cl) throw new Error("no Blue Marble month " + month);
-  const [T, Cm] = await Promise.all([
+  const [T, Cm, Nm] = await Promise.all([
     mosaic(tl, tl.depth, P, 1, 0, 1, [seaHeight], (o, k, d8, q) => { o[k] = decodeHeight(d8[q], d8[q + 1], d8[q + 2], enc); }),
     mosaic(cl, cl.depth, img.size - 2 * img.gutter, 0, img.gutter, 4, [0, 0, 0, 255], (o, k, d8, q) => { o[4 * k] = d8[q]; o[4 * k + 1] = d8[q + 1]; o[4 * k + 2] = d8[q + 2]; o[4 * k + 3] = d8[q + 3]; }),
+    // VIIRS night radiance code (bake/conus.py NIGHT_CODE, 2.6 km at its depth): where the far ground is built up.
+    nl ? mosaic(nl, nl.depth, aux.size - 2 * aux.gutter, 0, aux.gutter, 1, [0], (o, k, d8, q) => { o[k] = d8[q]; }).catch(() => null) : null,
   ]);
   const heights = new Float32Array(size * size), color = new Uint8ClampedArray(size * size * 4);
   const lerp = (M, ch, fy, fx, q) => {
@@ -235,6 +238,9 @@ async function farOf(base, opts, fetchBytes, decode, seaHeight) {
     const [ty, tx] = T.at(lat, lon), [cy, cx] = Cm.at(lat, lon);
     heights[k] = lerp(T, 1, ty, tx, 0);
     for (let q = 0; q < 4; q++) color[4 * k + q] = lerp(Cm, 4, cy - 0.5, cx - 0.5, q);     // pixel centres are half a pixel in
+    // Alpha is Blue Marble's water share (the shader's water is smoothstep(0.35, 0.65, a)). Below a quarter, where
+    // that reads as land anyway, it carries the night-light code instead: a = 0.24 * code / 255, the built-up share.
+    if (Nm && color[4 * k + 3] < 64) { const [ny, nx] = Nm.at(lat, lon); color[4 * k + 3] = Math.round(0.24 * lerp(Nm, 1, ny - 0.5, nx - 0.5, 0)); }
   }
   return { size, heights, color, x0: -half, z0: half, dx: d, dz: -d, month,
     nativeMetres: { heightX: T.degPerSample * M_EAST, heightZ: T.degPerSample * M_NORTH, colorX: Cm.degPerSample * M_EAST, colorZ: Cm.degPerSample * M_NORTH },
@@ -243,8 +249,8 @@ async function farOf(base, opts, fetchBytes, decode, seaHeight) {
 
 /**
  * Everything the hero renderer draws the ground from. `base`: URL of web/world/ (with its trailing slash).
- * opts: month (1-12, Blue Marble month, default 10), waterSize (4096), nlcdWater (true), far (true), farHalf (160000 m),
- * farSize (257), fetchBytes(url) -> ArrayBuffer and decodeRGBA(bytes) -> { width, height, data } (tests replace these).
+ * opts: month (1-12, Blue Marble month, default 10), waterSize (4096), nlcdWater (true), far (true), farHalf (262000 m: the clipmap's reach),
+ * farSize (1025), fetchBytes(url) -> ArrayBuffer and decodeRGBA(bytes) -> { width, height, data } (tests replace these).
  */
 export async function loadHeroWorld(base, opts = {}) {
   const fetchBytes = opts.fetchBytes ?? (async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); });

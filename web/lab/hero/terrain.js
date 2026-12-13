@@ -54,7 +54,7 @@ struct Terrain {
   seas: vec4f,        // lush (re-greened), dormant, autumn, snow: 0..1 each (world/ground-data.js seasonOf)
   farGain: vec4f,     // far colour gain rgb; a = albedo scale of the material table's measured colours
   rinv: vec4f,        // 1 / region width, 1 / region depth, detail tile size (texels), cracks layer
-  clip: array<vec4f, 12>,   // level centre x, z, spacing, 0
+  clip: array<vec4f, 12>,   // level centre x, z, spacing, 0 (11 levels; clip[11].x: mean sea level, ellipsoidal m)
 }`;
 
 // The height function, shared by the clipmap vertex shader and the far-shadow march.
@@ -83,8 +83,18 @@ fn shellH(xz: vec2f) -> f32 {
   let clear = shellClear(xz);
   return c.r * 63.0 * w * clear;   // r: the shell already filtered and weighted by cover (terrain.js upload)
 }
+/** FAKED (by rule): the relief under ETOPO's 2.4 km posts, which hold only the hills' mean shape. Two octaves of
+ *  noise whose amplitude follows the posts' own local slope (flat country stays flat, the Highlands get ridges). */
+fn farRelief(xz: vec2f) -> f32 {
+  let p = (xz - T.far.xy) * T.far.zw; let n = vec2f(T.sizes2.x);
+  let g = vec2f(bil32(farT, p + vec2f(1.0, 0.0), n) - bil32(farT, p - vec2f(1.0, 0.0), n), bil32(farT, p + vec2f(0.0, 1.0), n) - bil32(farT, p - vec2f(0.0, 1.0), n)) * 0.5 * abs(T.far.zw);
+  let amp = clamp(length(g) * 900.0, 3.0, 60.0);
+  return ((fbm(xz / 1900.0 + 1.3) - 0.47) * 1.7 + (fbm(xz / 520.0 + 6.1) - 0.47) * 0.55) * amp;
+}
 fn bareH(xz: vec2f) -> f32 {
-  let hFar = bil32(farT, (xz - T.far.xy) * T.far.zw, vec2f(T.sizes2.x));
+  let wR0 = smoothstep(0.0, 1200.0, insideBox(xz, T.bounds));
+  var hFar = bil32(farT, (xz - T.far.xy) * T.far.zw, vec2f(T.sizes2.x));
+  if (wR0 < 1.0) { hFar += farRelief(xz) * (1.0 - wR0) * smoothstep(T.clip[11].x + 1.0, T.clip[11].x + 12.0, hFar); }   // none on the sea and its shore
   let wR = smoothstep(0.0, 1200.0, insideBox(xz, T.bounds));
   if (wR <= 0.0) { return hFar; }
   var h = bil32(regionT, (xz - T.region.xy) * T.region.zw, T.sizes.xy);
@@ -213,6 +223,47 @@ fn detailHex(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
 }
 struct Surf { h: f32, slope: vec2f, amod: f32, lost: f32 }
 /** A material's relief at a point: height (m), true slope, albedo modulation, and the slope variance its mips have filtered away. */
+/** The ground beyond the region, at the scale an aircraft sees it (FAKED in layout, by rule; the shares are data):
+ *  woods, fields and built-up land in the shares Blue Marble's colour (woods) and VIIRS night lights (built-up)
+ *  give each 2-5 km pixel, laid out as patches (woods 150 m-2 km), a rotated field patchwork with hedgerows, and a
+ *  street grid; the canopy turns with the season as veg/'s trees do. Each pattern fades into its mean under a pixel.
+ *  bm: Blue Marble albedo after the seam gain; a: its alpha (water share, or below 0.245 the night-light code). */
+fn farGround(xz: vec2f, fp: f32, bm: vec3f, a: f32) -> vec3f {
+  let night = select(0.0, a / 0.24, a < 0.245);
+  let built = smoothstep(0.30, 0.75, night);
+  let l = max(luma(bm), 1e-4);
+  let green = sat((bm.g - 0.5 * (bm.r + bm.b)) / l);
+  let wood = sat(0.25 + green * 0.9 - built * 0.7);
+  let pn = fbm(xz / 1500.0 + 5.0) * 0.55 + fbm(xz / 280.0 + 9.0) * 0.45;
+  let f = smoothstep(0.43, 0.51, pn + (wood - 0.5) * 0.45);
+  // Canopy: crowns (14 m), clumps of turned trees (40-70 m), with the shade between crowns.
+  // (Measured against veg/'s instanced crowns across the region's edge, round f04: the far canopy was greener and had
+  // half their spread; the crowns' own speckle is gone under a pixel, so the 25-70 m clumps carry the contrast.)
+  let fdC = sat(1.0 - fp / 25.0); let fdK = sat(1.0 - fp / 120.0);
+  let c1 = fbm(xz / 55.0 + 2.0); let c2 = vnoise(xz / 14.0 + 3.0); let c3 = vnoise(xz / 26.0 + 8.0);
+  let aut = max(T.seas.z, 0.0);
+  var can = vec3f(0.036, 0.052, 0.020);
+  can = mix(can, vec3f(0.13, 0.105, 0.022), aut * smoothstep(0.38, 0.6, c1));
+  can = mix(can, vec3f(0.13, 0.045, 0.014), aut * smoothstep(0.55, 0.75, fbm(xz / 33.0 + 7.0)) * 0.85);
+  can *= mix(1.0, 0.55 + 0.9 * c3, fdK) * mix(1.0, 0.6 + 0.8 * c2, fdC);
+  // Fields: a patchwork turned per 3 km, each field its own crop or grass, hedgerows between them.
+  let ang = (vnoise(xz / 3000.0) - 0.5) * 1.6; let cs = vec2f(cos(ang), sin(ang));
+  let r = vec2f(cs.x * xz.x - cs.y * xz.y, cs.y * xz.x + cs.x * xz.y) / vec2f(330.0, 205.0);
+  let id = floor(r); let fr = fract(r); let hsh = hash21(id);
+  var fld = mix(vec3f(0.055, 0.072, 0.030), vec3f(0.118, 0.104, 0.068), hsh * hsh);
+  fld = mix(fld, vec3f(0.085, 0.07, 0.04), step(0.8, hash21(id + 7.0)));
+  let he = min(min(fr.x, 1.0 - fr.x) * 330.0, min(fr.y, 1.0 - fr.y) * 205.0);
+  fld = mix(fld, vec3f(0.03, 0.04, 0.016), (1.0 - smoothstep(4.0, 9.0 + fp, he)) * sat(1.0 - fp / 60.0) * 0.8);
+  // Built-up: roofs and paving with yard trees, streets every ~110 m.
+  let sg = abs(fract(xz / 110.0) - 0.5) * 110.0; let street = 1.0 - smoothstep(3.0, 5.0 + fp, min(sg.x, sg.y));
+  var urb = vec3f(0.092, 0.088, 0.082) * (0.7 + 0.6 * vnoise(xz / 28.0));
+  urb = mix(urb, can, 0.4 * smoothstep(0.4, 0.6, fbm(xz / 60.0 + 4.0)));
+  urb = mix(urb, vec3f(0.05, 0.05, 0.052), street * sat(1.0 - fp / 50.0) * 0.6);
+  var c = mix(fld, can, f);
+  c = mix(c, urb, built);
+  // Blue Marble's own large-scale brightness, softened: the synthesis keeps the region's palette, the data its swing.
+  return c * clamp(pow(l / 0.075, 0.5), 0.7, 1.4);
+}
 fn surfOf(id: u32, xz: vec2f, gx: vec2f, gy: vec2f, hex: bool) -> Surf {
   let m = M.rows[id]; let layer = i32(m.c1.x);
   let it = m.c1.y; let amp = m.c1.w;
@@ -310,6 +361,10 @@ struct VOut {
     if (wF > 0.0) { sr = mix(sr, textureSampleLevel(derFineT, linC, ((xz - T.fine.xy) * T.fine.zw + 0.5) / T.sizes.zw, 0.0).rg, wF); }
     slope = mix(slope, sr, wR);
   }
+  if (wR < 1.0) {   // the far relief (farRelief, in the heights) in the normal too
+    let e = max(40.0, fpMax);
+    slope += vec2f(farRelief(xz + vec2f(e, 0.0)) - farRelief(xz - vec2f(e, 0.0)), farRelief(xz + vec2f(0.0, e)) - farRelief(xz - vec2f(0.0, e))) / (2.0 * e) * (1.0 - wR);
+  }
   let cuv = ((xz - T.canopy.xy) * T.canopy.zw + 0.5) / T.sizes2.yz;
   let can = textureSampleLevel(canopyT, linC, cuv, 0.0);
   let sw = shellW(xz);
@@ -327,12 +382,7 @@ struct VOut {
 
   // ---- the photograph, de-lit
   let far = textureSampleLevel(farColorT, linC, ((xz - T.far.xy) * T.far.zw + 0.5) / T.sizes2.x, 0.0);
-  var farC = far.rgb * T.farGain.rgb;
-  { // Beyond the photograph: Blue Marble's 4 km pixels carry the colour; land-cover-scale mottling keeps it from reading as a blur.
-    let n1 = fbm(xz / 2300.0 + 3.0); let n2 = fbm(xz / 310.0 + 11.0);
-    farC *= (0.72 + 0.56 * n1) * (0.86 + 0.28 * n2);
-    farC = mix(farC, vec3f(luma(farC)) * vec3f(0.85, 1.0, 0.6), 0.25 * smoothstep(0.45, 0.7, n1));
-  }
+  let farC = farGround(xz, fpMax, far.rgb * T.farGain.rgb, far.a);
   var ph = vec4f(0.0);
   var vegA = 0.0; var trustA = 1.0;
   if (cov.has > 0.5) { vegA = mix(M.rows[cov.a].c2.y, M.rows[cov.b].c2.y, cov.wb); }
@@ -355,7 +405,9 @@ struct VOut {
     // No material map: the old compensation (lift the darkest values toward the mid-tone).
     let l0 = luma(albedo); albedo *= 1.0 + 1.1 * (1.0 - smoothstep(0.012, 0.07, l0));
   }
-  let havePhoto = sat(ph.a) * wR;
+  // The photograph gives way to the far ground over a few kilometres along a ragged line, not at the region's straight edge.
+  let wC = smoothstep(0.0, 2600.0, insideBox(xz, T.bounds) + (fbm(xz / 1700.0 + 2.2) - 0.47) * 2600.0);
+  let havePhoto = sat(ph.a) * wC;
   albedo = mix(farC, albedo, havePhoto);
 
   // Water (old path, when the water part is off): NHD polygons in the region, Blue Marble's mask outside.
@@ -431,6 +483,9 @@ struct VOut {
     let own = mix(meanA, meanB, w);
     let hidden = max(cov.tree * (1.0 - sw), max(inWater, cov.bld * 0.0));
     var trust = row2.x * havePhoto * (1.0 - hidden);
+    // Beyond the photograph the far ground (farGround) is the colour: the no-map material only adds its detail. (It
+    // replaced it with the meadow's own colour, an even flat plain to the horizon: rounds f01-f03.)
+    if (cov.has < 0.5) { trust = mix(1.0, trust, havePhoto); }
     var base = mix(own * (0.8 + 0.4 * fbm(xz / 4.1)), albedo, trust);
     // Season: the photograph is high summer. Living cover re-greens (spring, autumn rain), goes dormant (winter).
     let live = row2.y * (1.0 - inWater);
@@ -567,7 +622,7 @@ fn shellClear(xz: vec2f) -> f32 { return 1.0; }
   return vec4f(smoothstep(-0.006, 0.012, m) + 0.0 * textureSampleLevel(wfieldT, linC, vec2f(0.0), 0.0).r, 0.0, 0.0, 1.0);
 }`;
 
-export const WGSL = { terrain: TERRAIN_WGSL, farShadow: FARSHADOW_FS };
+export const WGSL = { terrain: "const SHELL_DRAWN: f32 = 1.0;\n" + TERRAIN_WGSL, farShadow: FARSHADOW_FS };
 
 const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
 
@@ -666,6 +721,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // The far colour's gain to the photograph's level: the region's own seam record where it has one (data/world.js far.seam).
   const mg = Fa.seam?.match_rgb ?? [2.63, 2.27, 4.13];
   set(U.farGain, [mg[0] * 0.55, mg[1] * 0.55, mg[2] * 0.55, I.albedoScale]);
+  set(U.clip + 11, [R.geoid ?? 0, 0, 0, 0]);
   set(U.seas, [0, 0, 0, 0]); set(U.env, [0, 0, 0, 0]); set(U.wfield2, [1, 0, 0, 0]);
   const tbuf = device.createBuffer({ size: TU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const MU = new Float32Array(MAX_MATERIALS * 24);
@@ -705,7 +761,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }] });
   // The height textures are read by the vertex stage (and by the far-shadow pass's fragment stage, with its own layout).
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
-  const heightLayout = (vis) => device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: vis, texture: { sampleType: "unfilterable-float" } }, { binding: 2, visibility: vis, texture: {} }, { binding: 3, visibility: vis, texture: { sampleType: "unfilterable-float" } }, { binding: 4, visibility: VF, texture: {} }, { binding: 5, visibility: VF, sampler: {} }, { binding: 6, visibility: VF, texture: {} }] });
+  const heightLayout = (vis) => device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: vis, texture: { sampleType: "unfilterable-float" } }, { binding: 2, visibility: vis, texture: {} }, { binding: 3, visibility: vis | GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } }, { binding: 4, visibility: VF, texture: {} }, { binding: 5, visibility: VF, sampler: {} }, { binding: 6, visibility: VF, texture: {} }] });
   const bgl1 = heightLayout(GPUShaderStage.VERTEX), bgl1F = heightLayout(FR);
   const fEntry = (binding) => ({ binding, visibility: FR, texture: {} });
   const arr = (binding) => ({ binding, visibility: FR, texture: { viewDimension: "2d-array" } });
