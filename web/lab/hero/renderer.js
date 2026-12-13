@@ -76,7 +76,7 @@
 import { initGPU, tex, makeMipper, makeProfiler, m4, v3 } from "./gpu.js";
 import { FRAME_FLOATS } from "./shaders/common.js";
 import { createAtmosphere } from "./atmosphere.js";
-import { createPathTracer } from "./pt.js";
+import { createPathTracer, treesAsModuleTrace } from "./pt.js";
 import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
@@ -202,9 +202,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- uniforms ----
   const FU = new Float32Array(FRAME_FLOATS);
   const frameBuffer = device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  // Four cascades, then two top-down frames for the reference mode's height-field captures (pt.js).
-  const shadowFrames = [0, 1, 2, 3, 4, 5].map(() => device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
-  const SU = new Float32Array(80);
+  // Four cascades, two top-down frames for the reference mode's height-field captures (pt.js), then the aircraft's own
+  // shadow layer (index 6; shadow array layer 4).
+  const shadowFrames = [0, 1, 2, 3, 4, 5, 6].map(() => device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  const AC_FRAME = 6, AC_LAYER = 4;
+  const SU = new Float32Array(100);
   const shadowBuffer = device.createBuffer({ size: SU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
   // ---- data ----
@@ -222,8 +224,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- targets that do not depend on the output's size ----
   const GB = ["rgba8unorm-srgb", "rgba16float", "rgba8unorm", "rg16float"];
   const SHADOW = opts.shadow ?? 2048;
-  const shadowT = tex(gpu, "shadow", "depth32float", SHADOW, SHADOW, "rs", { layers: 4 });
-  const shadowViews = [0, 1, 2, 3].map((k) => shadowT.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
+  const shadowT = tex(gpu, "shadow", "depth32float", SHADOW, SHADOW, "rs", { layers: 5 });
+  const shadowViews = [0, 1, 2, 3, 4].map((k) => shadowT.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
 
   // ---- systems ----
   status("building renderer");
@@ -240,7 +242,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
     ptState = "building";
     device.pushErrorScope("validation");
     // Trees and buildings near the aircraft are traced as triangles (scenery.traceData); skipped scenery stays out.
-    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4), atmo, model, GB, SKIP.has("scenery") ? null : scenery.traceData?.() ?? null)
+    // A module that offers trace() (README "Reference mode") has its geometry traced as instanced triangles; ?ptmod=trees
+    // routes the scenery trees through that interface instead of the native tree path (a test of the interface).
+    const sceneTd = SKIP.has("scenery") ? null : scenery.traceData?.() ?? null;
+    const viaModule = moduleCtx.Q.get("ptmod") === "trees" && sceneTd?.trees;
+    let modTrace = null;
+    try { modTrace = viaModule ? treesAsModuleTrace(sceneTd) : MODS.find((m) => m.trace)?.trace() ?? null; } catch (e) { console.warn("reference mode: the module's trace() failed; it is not traced:", e); }
+    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4, 6), atmo, model, GB, viaModule ? { ...sceneTd, trees: null } : sceneTd, modTrace)
       .then(async (p) => { const err = await device.popErrorScope(); if (err) throw new Error(err.message); p.setTargets(T.g, T.lighting.hdrView); pt = p; ptState = "on"; })
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
@@ -261,7 +269,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
     const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView());
-    const post = await createPost(gpu, frameBuffer, { ow, oh });
+    const post = await createPost(gpu, frameBuffer, { ow, oh, atmo, state: () => S });   // S: the look and S.camera (camera.js); read per frame
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
     pt?.setTargets(g, lighting.hdrView);
     clouds.resize({ depthView: g.depthView, hdrView: lighting.hdrView, width: rw, height: rh });
@@ -290,9 +298,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   let prev = null, cascades = [], light = lightOf(S, N), exposureSteady = false, snapExposure = false, sinceCut = 0;
   const HALTON = Array.from({ length: 16 }, (_, i) => { const h = (b) => { let f = 1, r = 0, k = i + 1; while (k > 0) { f /= b; r += f * (k % b); k = Math.floor(k / b); } return r; }; return [h(2) - 0.5, h(3) - 0.5]; });
 
-  function cascadeMatrix(cam, n, f, tanD, sun, k, res) {
+  function cascadeMatrix(cam, n, f, tanD, sun, k, res, slack = 1.02) {
     let c = Math.min((f + n) * (1 + tanD * tanD) / 2, f);
-    const r = Math.ceil(Math.sqrt((f - c) ** 2 + (f * tanD) ** 2) * 1.02);
+    const rFit = Math.sqrt((f - c) ** 2 + (f * tanD) ** 2), r = Math.ceil(rFit * slack);
     const centre = v3.add(cam.eye, v3.scale(cam.dir, c));
     const right = v3.norm(v3.cross([0, 1, 0], sun)), up = v3.cross(sun, right);
     const texel = 2 * r / res;
@@ -304,7 +312,56 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const tr = m4.identity(); tr[12] = -off[0]; tr[13] = -off[1]; tr[14] = -off[2];
     const back = gpu.features.has("depth-clip-control") ? 2500 : 7000;
     const proj = m4.ortho(-r, r, -r, r, -(r + back), r);
-    return { m: m4.mul(proj, m4.mul(view, tr)), r, texel, centre: snapped };
+    return { m: m4.mul(proj, m4.mul(view, tr)), r, rFit, texel, centre: snapped, right, up };
+  }
+
+  // ---- cached shadow cascades ----
+  // Cascades 1..3 hold only static casters (terrain, trees, buildings, modules' objects): each is re-rendered only when
+  // the slice of the view it must cover leaves the square it was rendered for (6 % slack), when the light or what is
+  // drawn changes, or when it is 90 frames old (streamed data), and at most one by age per frame. Between refreshes
+  // the lighting pass looks it up through the matrix it was rendered with times the camera's motion since: positions
+  // are camera-relative and curved (shaders/common.js curve), and moving the camera by D changes a point's curved
+  // coordinates by an affine map (x + Dx, y + Dy - (x Dx + z Dz) / R - |Dxz|^2 / 2R, z + Dz), so the lookup is exact.
+  // The aircraft is in none of them: it has its own layer, re-rendered every frame (below). Cascade 0 (the nearest,
+  // tens of metres) is rendered every frame. ?shcache=0 renders every cascade every frame (the A/B reference).
+  const SH_CACHE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shcache") : null) !== "0";
+  const EARTH_R = 6371000;
+  const cached = [null, null, null, null];
+  let shadowRefresh = [true, true, true, true];
+  function motionMatrix(dEye) {
+    const [dx, dy, dz] = dEye;
+    return new Float32Array([1, -dx / EARTH_R, 0, 0, 0, 1, 0, 0, 0, -dz / EARTH_R, 1, 0, dx, dy - (dx * dx + dz * dz) / (2 * EARTH_R), dz, 1]);
+  }
+  function planCascades(want, eye, sun, key) {
+    const refresh = [true, false, false, false];
+    let byAge = false;
+    for (let k = 1; k < 4; k++) {
+      const c = cached[k], w = want[k];
+      let ok = SH_CACHE && c && c.key === key && c.r === w.r;
+      if (ok) {
+        const d = v3.sub(w.centre, c.centre);
+        ok = Math.abs(v3.dot(d, c.right)) + w.rFit <= c.r && Math.abs(v3.dot(d, c.up)) + w.rFit <= c.r;
+      }
+      if (!ok) refresh[k] = true;
+    }
+    for (let k = 1; k < 4; k++) if (!refresh[k] && !byAge && S.frame - cached[k].frame > 90) { refresh[k] = true; byAge = true; }
+    for (let k = 0; k < 4; k++) if (refresh[k]) cached[k] = { ...want[k], eye: eye.slice(), key, frame: S.frame };
+    return refresh;
+  }
+  /** The aircraft's shadow layer: an orthographic map along the light over the aircraft's bounding sphere. */
+  const AC_R = (() => {
+    let r = 0;
+    for (const p of model.parts ?? []) { const P = p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); }
+    return Math.max(4, r + 0.3);
+  })();
+  function aircraftLayerMatrix(fs, eye, sun) {
+    const right = v3.norm(v3.cross(Math.abs(sun[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0], sun)), up = v3.cross(sun, right);
+    const off = v3.sub(fs.posW, eye);
+    // The aircraft's centre in camera-relative curved coordinates (as its vertex shader puts it).
+    off[1] -= (off[0] * off[0] + off[2] * off[2]) / (2 * EARTH_R);
+    const view = m4.viewFromBasis(right, up, sun);
+    const tr = m4.identity(); tr[12] = -off[0]; tr[13] = -off[1]; tr[14] = -off[2];
+    return m4.mul(m4.ortho(-AC_R, AC_R, -AC_R, AC_R, -AC_R, AC_R), m4.mul(view, tr));
   }
 
   function planesOf(vp) {
@@ -354,13 +411,21 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // Cascades.
     const splits = v.mode === "cockpit" ? [14, 220, 1800, 9000] : [70, 520, 2300, 9000];
     const tanD = Math.hypot(tanY * (1 + Math.abs(cy)), tanX * (1 + Math.abs(cx)));
-    cascades = splits.map((f, k) => cascadeMatrix(cam, k === 0 ? cam.near : splits[k - 1] * 0.85, f, tanD, sun, k, SHADOW));
+    const want = splits.map((f, k) => cascadeMatrix(cam, k === 0 ? cam.near : splits[k - 1] * 0.85, f, tanD, sun, k, SHADOW, k === 0 ? 1.02 : 1.06));
+    const shKey = [sun.map((x) => x.toFixed(6)).join(), v.mode, [...SKIP].sort().join(), imageryDone, Q_SHADOW_ALL].join(";");
+    shadowRefresh = planCascades(want, cam.eye, sun, shKey);
+    cascades = cached;
     cascades.forEach((c, k) => {
-      SU.set(c.m, k * 16); SU[64 + k] = splits[k]; SU[68 + k] = c.texel;
-      const sf = new Float32Array(FU); sf.set(c.m, 0);
-      device.queue.writeBuffer(shadowFrames[k], 0, sf);
+      // A cascade not re-rendered this frame is looked up through its own matrix after the camera's motion since.
+      SU.set(shadowRefresh[k] ? c.m : m4.mul(c.m, motionMatrix(v3.sub(cam.eye, c.eye))), k * 16); SU[80 + k] = splits[k]; SU[84 + k] = c.texel;
+      if (shadowRefresh[k]) { const sf = new Float32Array(FU); sf.set(c.m, 0); device.queue.writeBuffer(shadowFrames[k], 0, sf); }
     });
-    SU.set(terrain.farMap, 72); SU.set([SHADOW, 1, 0, 0], 76);
+    if (fs) {
+      const am = aircraftLayerMatrix(fs, cam.eye, sun);
+      SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") ? 0 : 1, 0], 96);
+      const sf = new Float32Array(FU); sf.set(am, 0); device.queue.writeBuffer(shadowFrames[AC_FRAME], 0, sf);
+    } else SU.set([AC_R, 1, 0, 0], 96);
+    SU.set(terrain.farMap, 88); SU.set([SHADOW, 1, 0, 0], 92);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
     clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY });
     terrain.update(cam.eye, sun);
@@ -396,15 +461,21 @@ export async function createHeroRenderer(canvas, opts = {}) {
     clouds.encodeShadow(enc, prof);
     scenery.stats.shadowTris = 0;
     for (let k = 0; k < 4; k++) {
+      if (!shadowRefresh[k]) continue;
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
       if (!SKIP.has("shadow")) {
         if (!SKIP.has("terrain")) terrain.drawShadow(pass, k);
         // The last cascade (to 9 km) holds terrain only: a tree's or a house's shadow is under a texel there, and
         // drawing 200,000 hulls into it cost more than every other shadow together.
         if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(pass, k, cascades[k].centre, cascades[k].r, st.sun);
-        if (ac) aircraft.drawShadow(pass, k);
         for (const m of MODS) m.drawShadow?.(pass, k, cascades[k], st);
       }
+      pass.end();
+    }
+    {
+      // The aircraft's own layer, every frame (lighting.js aircraftShadow: contact-hardening from the sun's disc).
+      const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[AC_LAYER], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 } });
+      if (ac && !SKIP.has("shadow")) aircraft.drawShadow(pass, AC_FRAME);
       pass.end();
     }
     {
@@ -451,7 +522,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     let target = exposureFor(scene, S.ev, N);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
     if (snapExposure) { instant = true; snapExposure = false; }
-    S.exposure = instant ? target : S.exposure * (target / S.exposure) ** 0.25;
+    S.exposure = instant ? target : post.adapt(S.exposure, target);   // camera.js adapt: light and dark rates differ
     return m;
   }
 
