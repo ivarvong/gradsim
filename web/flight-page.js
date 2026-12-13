@@ -4,7 +4,7 @@ import { createSky } from "./sky.js";
 import { createAutopilot } from "./autopilot.js";
 import { createSr71Page } from "./sr71-page.js";
 import { loadCoarsePhysics } from "./world/conus.js";
-import { createRenderer, cameraFromSnapshot, newCamera } from "./render.js";
+import { createRendererAsync, prestartRenderer, cameraFromSnapshot, newCamera } from "./render.js";
 import { readPanel, readSystems, panelConfig, panelState, parseSetting, settingFor, SETTING } from "./instruments.js";
 import { createRadio } from "./nav.js";
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
@@ -1615,6 +1615,7 @@ async function startBench() {
 
 export async function bootFlight(scene, catalog = null) {
   flightScene = scene; flightCatalog = catalog; scenarioId = scene.scenario ?? "calm";
+  prestartRenderer();
   resize();
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
@@ -1695,7 +1696,7 @@ export async function bootFlight(scene, catalog = null) {
     const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
       touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
     deviceKind = device;
-    renderer = createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
+    renderer = await createRendererAsync(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
     // The renderer's programs compile in the driver while the page waits here, not in its first frames (gfx/gl.js).
     performance.mark("sim:warm0"); await renderer.warm?.(); performance.mark("sim:warm1");
     const chosen = !!params.get("quality") || params.get("governor") === "0";

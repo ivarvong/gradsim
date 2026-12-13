@@ -6,6 +6,10 @@ export { cameraFromSnapshot, newCamera } from "../../web/render.js";
 /** What the page asked the renderer to draw: the number of frames, and the last frame's vehicle. */
 export const seen = { draws: 0, vehicle: null, runwayLightsByDay: false };
 
+/** The page makes its renderer in pieces (render.js createRendererAsync) after starting its textures. */
+export const createRendererAsync = async (...a) => createRenderer(...a);
+export function prestartRenderer() {}
+
 export function createRenderer(canvas, world, anchor) {
   const layers = [{ id: "markings", label: "Markings", on: true, source: "stub" }];
   return {
