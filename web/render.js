@@ -9,7 +9,7 @@ import { airportGeometry } from "./airport.js";
 import { groundArgs } from "./objectgeom.js";
 import { drawnTile, meshWindow } from "./surroundings.js";
 import { skyLayer } from "./layers/sky.js";
-import { terrainLayer, coverLayer } from "./layers/terrain.js";
+import { terrainLayerSteps, coverLayer } from "./layers/terrain.js";
 import { waterLayer } from "./layers/water.js";
 import { roadLayer } from "./layers/roads.js";
 import { nightLayer } from "./layers/night.js";
@@ -379,7 +379,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   const airport = airportJob ? airportLayers({ ...ctx, product: world.airportSurfaces ?? null, base: options.base ?? "world/", geometry: airportGeo })
     : { ground: null, runways: noAirport("runways", "Runways"), markings: noAirport("markings", "Markings") };
   yield "airport";
-  const terrain = terrainLayer({ ...ground, cover, objects: () => objects, imagery: () => imagery, airport: airport.ground, base: options.base ?? "world/", seamInside: () => globe?.seamInside?.() ?? null });
+  const terrain = yield* terrainLayerSteps({ ...ground, cover, objects: () => objects, imagery: () => imagery, airport: airport.ground, base: options.base ?? "world/", seamInside: () => globe?.seamInside?.() ?? null });
   roads.fine = () => terrain.fineTerrain;
   yield "terrain";
   const layers = [sky_, terrain, imagery, cover, water, roads, airport.runways, airport.markings, lights_, night, clouds_, objects];

@@ -379,7 +379,12 @@ const groundArray = (gl, w, h, normal, cover) => {
 /** Bands of rows a terrain-shadow redo is spread over, one a frame (see prepare). */
 export const SHADOW_BANDS = 4;
 
-export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emptyVao, objects, imagery, airport = null, manifest = null, caps = null, base = "world/", seamInside = null }) {
+/**
+ * The terrain layer, built in pieces: a generator whose yields are where the renderer's async build lets the page run
+ * (render.js; the whole was a 0.18 s task). `terrainLayer` runs it at once.
+ */
+export const terrainLayer = (args) => { const g = terrainLayerSteps(args); for (;;) { const r = g.next(); if (r.done) return r.value; } };
+export function* terrainLayerSteps({ gl, frame, tile, detail, surroundings, cover, emptyVao, objects, imagery, airport = null, manifest = null, caps = null, base = "world/", seamInside = null }) {
   // A base-only place (web/world/regions.json "conus": an eye anywhere, the continental base draws the ground): the tile is
   // the coarse CONUS physics tile, used for the eye's ground and geoid only, and nothing is drawn from it here.
   if (manifest?.base_only) {
@@ -390,11 +395,13 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
   const { coarse: COARSE, i0, i1, j0, j1 } = meshWindow(tile, detail);
   const prog = program(gl, TERRAIN_VS, TERRAIN_FS), U = prog.uniforms;
   const coarse = mesh(gl, prog, ...terrainMesh(tile, frame, 0, tile.rows - 1, 0, tile.cols - 1, COARSE, 0));
+  yield "terrain coarse";
   const wheel = airport?.cells, C1 = tile.cols - 1;
   const fineRegion = manifest?.fine_terrain?.region_nodes ?? null;
   const inRegion = fineRegion ? (i, j) => i >= fineRegion.i0 && i < fineRegion.i1 && j >= fineRegion.j0 && j < fineRegion.j1 : null;
   const [fv, fi, fineSplit] = terrainMesh(tile, frame, i0, i1, j0, j1, 1, 12, wheel ? (i, j) => wheel[i * C1 + j] > 0 : null, inRegion);
   const fine = mesh(gl, prog, fv, fi);
+  yield "terrain fine mesh";
   const grid = surroundings?.cover;
   const usable = grid && grid.rows === tile.rows && grid.cols === tile.cols;
   const groundTex = groundArray(gl, tile.cols, tile.rows, normalTexels(tile), usable ? coverComposition(grid) : null);
@@ -402,8 +409,10 @@ export function terrainLayer({ gl, frame, tile, detail, surroundings, cover, emp
   const heights = new Float32Array(tile.rows * tile.cols);
   for (let i = 0, k = 0; i < tile.rows; i++) for (let j = 0; j < tile.cols; j++, k++) heights[k] = tile.height(i, j);
   const heightTex = texture2d(gl, tile.cols, tile.rows, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST, heights);
+  yield "terrain maps";
   // The fine terrain (USGS 3DEP 1 m, bake/terrain_fine.py) in a CDLOD quadtree over its region, once it has arrived.
   const fineTerrain = fineRegion ? createFineTerrain({ gl, frame, tile, manifest, base, caps, heightTex, wheel, groundGlsl: GROUND_GLSL, fs: { COMMON_GLSL, SURFACE_LIGHT_GLSL } }) : null;
+  yield "fine terrain";
   // Blades of grass near the eye (layers/grass.js), on the ground these passes draw.
   const grass = createGrass({ gl, frame, tile, win: meshWindow(tile, detail), wheel, fineTerrain, field: airport?.field ?? null });
   const shadowFb = gl.createFramebuffer();
