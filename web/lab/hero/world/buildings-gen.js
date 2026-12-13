@@ -276,7 +276,7 @@ function car(out, pos, yaw, colour, rec, groundAt, r) {
 
 /** Rooftop plant on a flat deck: `pt(a, b)` maps the unit square to deck positions that are clear of the edge. */
 function rooftop(out, pt, yaw, area, name, deckH, rec, hs, wall) {
-  const n = name === "apartment" ? Math.min(3, Math.floor(area / 400)) : Math.min(12, Math.floor(area / 220));
+  const n = name === "apartment" ? Math.min(6, Math.floor(area / 250)) : Math.min(14, Math.floor(area / 180));
   for (let k = 0; k < n; k++) {
     const big = hs(60 + k) < 0.4;
     box(out, pt(hs(61 + k * 3), hs(62 + k * 3)), yaw + (hs(63 + k * 3) < 0.5 ? 0 : Math.PI / 2), big ? 1.6 : 0.8, big ? 1.5 : 1.0, big ? 1.0 : 0.7, KIND.hvac, rec, big ? 2.5 : 1.6);
@@ -285,6 +285,16 @@ function rooftop(out, pt, yaw, area, name, deckH, rec, hs, wall) {
     const m = Math.min(10, Math.floor(Math.sqrt(area) / 9));
     for (let k = 0; k < m; k++) box(out, pt((k + 0.5) / m, 0.3 + 0.4 * (k % 2)), yaw, 0.7, 0.28, 1.3, KIND.skylight, rec, 1.5);
   }
+  // Exhaust: mushroom fans and vent stacks (kitchens and bathrooms below; apartments have one per riser), a roof
+  // hatch, and on bigger decks a dish or two. INVENTED positions, seeded; counts follow the deck area.
+  const nv = Math.min(28, Math.floor(area / (name === "apartment" ? 45 : 90)));
+  for (let k = 0; k < nv; k++) {
+    const fan = hs(120 + k) < 0.45, q = pt(hs(121 + k * 2), hs(122 + k * 2));
+    if (fan) box(out, q, yaw, 0.32, 0.45, 0.32, KIND.hvac, rec, 1.0);
+    else box(out, q, yaw, 0.07, 0.35 + 0.5 * hs(123 + k), 0.07, KIND.plain, rec, 0.6, [0.1, 0.1, 0.1]);
+  }
+  if (area > 120) box(out, pt(0.15 + 0.2 * hs(200), 0.2 + 0.6 * hs(201)), yaw, 0.5, 0.35, 0.45, KIND.plain, rec, 1.2, [0.32, 0.3, 0.28]);
+  if (area > 600 && hs(202) < 0.6) box(out, pt(0.8, 0.15 + 0.7 * hs(203)), yaw + 0.6, 0.45, 0.55, 0.06, KIND.plain, rec, 1.2, [0.62, 0.62, 0.6], 1, 1, 0.5);
   if ((name === "office" || name === "apartment") && deckH > 8 && area > 250) box(out, pt(0.5 + (hs(58) - 0.5) * 0.5, 0.5 + (hs(59) - 0.5) * 0.5), yaw, 1.8, 2.7, 1.4, KIND.plain, rec, 3, wall.map((v) => v * 0.8));
 }
 

@@ -98,7 +98,7 @@ const VS = /* wgsl */`
     n = normalize(select(Y + sp * Vx, Y - sm * Vx, face == 6));
     let sl = sqrt(1.0 + sS * sS);
     let run = select(hw + o - v0, hw + o + v0, face == 6);
-    if (flat) { uv = vec2f(L.x + hl, L.z + hw); fp = vec4f(2.0 * hl, 1e6, 0.0, 0.0); }
+    if (flat) { uv = vec2f(L.x + hl, L.z + hw); fp = vec4f(2.0 * hl, 1e6, 2.0 * hw, 0.0); }
     else { uv = vec2f(L.x + eaveU, abs(L.z - sv * (hw + o)) * sl); fp = vec4f(2.0 * eaveU, run * sl, 0.0, 0.0); }
     if (shed && face == 7) { uv = vec2f(0.0); }
   } else if (face <= 9) {
@@ -227,7 +227,7 @@ fn wallSurf(mat: i32, s: f32, h: f32, base: vec3f, seed: f32, px: f32, T: vec3f,
   return o;
 }
 
-fn roofSurf(mat: i32, uv: vec2f, slopeLen: f32, base: vec3f, seed: f32, px: f32, N: vec3f) -> Surf {
+fn roofSurf(mat: i32, uv: vec2f, slopeLen: f32, base: vec3f, seed: f32, px: f32, N: vec3f, deck: vec2f) -> Surf {
   var o = surf0(base, 0.88, N);
   let s = uv.x; let t = uv.y;
   let T = tangentOf(N); let upS = normalize(cross(N, T));
@@ -267,6 +267,28 @@ fn roofSurf(mat: i32, uv: vec2f, slopeLen: f32, base: vec3f, seed: f32, px: f32,
     let pond = smoothstep(0.5, 0.75, fbm(uv * 0.07 + seed * 19.0));
     o.alb = base * (0.8 + 0.3 * fbm(uv * 0.35 + seed * 3.0)) * (1.0 - 0.3 * pond) * (1.0 - 0.22 * seams);
     o.rough = mix(0.72, 0.45, pond);
+    // A deck is not one clean sheet (round h01 blk232: a pale slab with one cabinet). What a roof seen from the air
+    // shows, MODELLED: soot and grime banked against the parapets and round the drains (the deck falls to them),
+    // re-roofed bays of a different age, walkway pads in lines from the hatch to the plant, and the year's soiling.
+    let age = hash21(vec2f(seed * 31.0, 2.0));
+    o.alb *= 0.78 + 0.3 * age;
+    if (deck.y > 0.0) {
+      let e = min(min(uv.x, deck.x - uv.x), min(uv.y, deck.y - uv.y));
+      o.alb *= 1.0 - 0.32 * (1.0 - smoothstep(0.0, 1.6 + 1.5 * vnoise(uv * 0.6 + seed), e));
+      // Drains on a ~12 m grid: dark rings of silt where the water stands last.
+      let dg = uv / 12.0 + seed * 3.0; let dc = (fract(dg) - 0.5) * 12.0;
+      let dr = length(dc + (vec2f(vnoise(dg * 3.0), vnoise(dg * 3.0 + 7.0)) - 0.5) * 3.0);
+      let silt = (1.0 - smoothstep(0.4, 3.2, dr)) * (0.5 + 0.5 * age);
+      o.alb *= 1.0 - 0.38 * silt * fadeAt(1.5, px); o.rough = mix(o.rough, 0.35, silt * 0.6);
+    }
+    // Re-roofed bays: strips across the deck, brighter (new white TPO) or darker (older black EPDM), sharp-edged.
+    let bay = floor(uv.x / (9.0 + 8.0 * hash21(vec2f(seed, 4.0))));
+    let bh = hash21(vec2f(bay, seed * 17.0));
+    o.alb *= select(1.0, select(0.72, 1.28, bh > 0.88), bh > 0.72);
+    // Walkway pads: 0.75 m squares with 0.1 m gaps in a line along the deck.
+    let wl = abs(uv.y - (0.3 + 0.4 * hash21(vec2f(seed, 9.0))) * max(deck.y, 6.0));
+    let pad = (1.0 - step(0.4, wl)) * step(0.1, fract(uv.x / 0.85)) * fadeAt(0.2, px) * step(0.5, hash21(vec2f(seed, 11.0)));
+    o.alb = mix(o.alb, vec3f(0.24, 0.23, 0.22), pad * 0.8); o.rough = mix(o.rough, 0.9, pad);
   } else if (mat == 3) {
     // Gravel ballast.
     o.alb = base * (0.75 + 0.5 * hash21(floor(uv * 45.0)) * fadeAt(0.045, px) + 0.25 * (1.0 - fadeAt(0.045, px))) * (0.88 + 0.24 * fbm(uv * 0.2 + seed * 3.0));
@@ -523,7 +545,7 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
     }
   } else if (kind == 1 || kind == 6 || kind == 17) {
     if (back) { o.alb = rec.trim.rgb * 0.9; o.rough = 0.6; o.ao = 0.6; }       // the soffit
-    else { o = roofSurf(select(i32(rec.trim.w + 0.5), 1, kind == 17), i.uv, select(i.fp.y, 1e6, kind != 1), select(rec.roof.rgb, vec3f(0.16, 0.2, 0.19), kind == 17), seed, px, N); }
+    else { o = roofSurf(select(i32(rec.trim.w + 0.5), 1, kind == 17), i.uv, select(i.fp.y, 1e6, kind != 1), select(rec.roof.rgb, vec3f(0.16, 0.2, 0.19), kind == 17), seed, px, N, i.fp.xz); }
   } else if (kind == 2 || kind == 5) {
     o.alb = rec.trim.rgb; o.rough = 0.5;
     if (kind == 2 && N.y > -0.5) { o.alb *= 0.82 + 0.18 * smoothstep(0.02, 0.06, fract(h * 4.0)); }
