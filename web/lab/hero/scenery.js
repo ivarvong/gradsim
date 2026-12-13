@@ -159,6 +159,8 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
   const centreDist = (b, cam) => Math.hypot((b[0] + b[3]) / 2 - cam[0], (b[1] + b[4]) / 2 - cam[1], (b[2] + b[5]) / 2 - cam[2]);
   return {
     stats,
+    /** Set by world/buildings.js once it draws the buildings itself: the box buildings below are then skipped (the trees are not). */
+    buildingsOff: false,
     /** Read-only, for the path tracer (pt.js): the trees' instance data as drawn (trees.js traceData) and the buildings (data/objects.js buildBuildings). */
     traceData: () => ({ trees: trees.traceData, buildings: B }),
     /** `planes`: frustum planes (world, inward normals) or null; `cam`: camera position in W. */
@@ -168,6 +170,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
       const gf = alt === undefined ? g0 : g0s[alt];   // `alt`: another frame buffer of the list given at creation (pt.js)
       pass.setBindGroup(0, gf);
       trees.draw(pass, cam, planes, stats, alt);
+      if (this.buildingsOff) return;          // world/buildings.js draws them
       pass.setBindGroup(0, gf);
       pass.setPipeline(rectPipes.main);
       pass.setVertexBuffer(0, rv); pass.setVertexBuffer(1, rinst); pass.setVertexBuffer(2, rcol); pass.setIndexBuffer(ri, "uint32");
@@ -193,6 +196,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
       };
       const reach = (b) => reachSphere([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2], 400);
       trees.drawShadow(pass, cascade, radius, F_CAM.eye, reachSphere, stats);
+      if (this.buildingsOff) return;
       pass.setBindGroup(0, g0s[cascade]);
       pass.setPipeline(rectPipes.shadow);
       pass.setVertexBuffer(0, rv); pass.setVertexBuffer(1, rinst); pass.setVertexBuffer(2, rcol); pass.setIndexBuffer(ri, "uint32");
