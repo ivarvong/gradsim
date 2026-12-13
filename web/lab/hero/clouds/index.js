@@ -574,8 +574,12 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         // The face's own orientation to the sun (the lab's term 9, fitted): lit faces squarely to the sun are brighter
         // than the optical depth alone says (side light: lit tercile 0.72 -> 0.92 of the path tracer, F03). The far
         // field has no normal: its mean, 0.3.
-        let ns = select(sat(dot(specNormal(q, h - CU.layer.x, instV), sun)), 0.3, bodyV > 0.5);
+        let nrm = specNormal(q, h - CU.layer.x, instV);
+        let ns = select(sat(dot(nrm, sun)), 0.3, bodyV > 0.5);
         S += Esun * msK * MS_FIT[8] * ns * exp(-0.1 * tau) / PI;
+        // Lommel-Seeliger on the same normal (the lab's term 10, F05): a face lit squarely and seen obliquely glows.
+        let mv = select(sat(-dot(nrm, dir)), 0.5, bodyV > 0.5);
+        S += Esun * msK * MS_FIT[9] * ns / (ns + mv + 0.05) * exp(-0.1 * tau) / PI;
         if (CU.misc.y > 8.5 && front < 0.0) { dbgC = select(specNormal(q, h - CU.layer.x, instV) * 0.5 + 0.5, vec3f(ns), CU.misc.y > 9.5); }
         if (CU.misc.y > 2.5 && CU.misc.y < 3.5) { dbgC += T * (1.0 - Tstep) * vec3f(tau / 40.0); }
       }

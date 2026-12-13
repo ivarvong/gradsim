@@ -27,6 +27,10 @@ struct Lab {
   p1: vec4f,      // slot, box height (radii), slots, frame
   p2: vec4f,      // column radius m, body height (radii), path-traced frames so far, spheres
   res: vec4f,     // canvas w, h; path tracer w, h
+  test: vec4f,    // checks against an independent Monte Carlo (notebook L16-L17, sphere_mc.py / sphere_bw.py): x 1 = an
+                  // analytic sphere (radius 0.7, centre 0.75 up); y 1 = ratio-tracked sun all the way; z 1 = two HG lobes
+                  // only; w 1 = exact sphere density and transmittance, no sky
+  view: vec4f,    // x: exposure the view applies before its tone curve (xs=; the fit measures at a tenth so nothing clips)
   spheres: array<vec4f, ${MAX_SPHERES}>,
 }
 @group(0) @binding(0) var<uniform> U: Lab;
@@ -63,6 +67,7 @@ var<private> gCut: f32 = 1.0;
 fn inBox(p: vec3f) -> bool { return abs(p.x) < 1.0 && abs(p.z) < 1.0 && p.y > 0.0 && p.y < U.p1.y && (p.x < U.p0.y || gCut < 0.5); }
 /** The baked volume at p (column radii): distance outside the surface, sky visibility up, down. */
 fn voxel(p: vec3f) -> vec4f {
+  if (U.test.x > 0.5) { return vec4f(length(p - vec3f(0.0, 0.75, 0.0)) - 0.7, 1.0, 1.0, 0.0); }
   let box = U.p1.y;
   let e = vec3f(abs(p.x) - 1.0, max(-p.y, p.y - box), abs(p.z) - 1.0);
   let outside = length(max(e, vec3f(0.0)));
@@ -96,6 +101,7 @@ fn surface(Dr: f32, p: vec3f, spacing: f32) -> f32 {
 /** Density 0..1 (x) and the distance in metres (y) at p; spacing: the sample spacing in metres. */
 fn dens(p: vec3f, spacing: f32) -> vec2f {
   if (!inBox(p)) { return vec2f(0.0, 100.0); }
+  if (U.test.w > 0.5) { let D0 = (length(p - vec3f(0.0, 0.75, 0.0)) - 0.7) * U.p2.x; return vec2f(select(0.0, 1.0, D0 < 0.0), D0); }
   let v = voxel(p);
   let D = surface(v.x, p, spacing);
   if (D >= 0.0) { return vec2f(0.0, D); }
@@ -157,7 +163,14 @@ fn shadowTau(p: vec3f) -> f32 {
 const PT_FS = COMMON + SHADOW_LOOKUP + /* wgsl */`
 @group(0) @binding(6) var prevT: texture_2d<f32>;
 var<private> seed: u32;
-fn rnd() -> f32 { seed = pcg(seed); return f32(seed >> 8u) / 16777216.0; }
+// A PCG stream: the state advances by the LCG and the output is its permutation. (It was the hash iterated on its
+// own output, which falls into short cycles and correlated the random walks: half the light in a thick cloud
+// went missing, L16.)
+fn rnd() -> f32 {
+  seed = seed * 747796405u + 2891336453u;
+  let w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+  return f32(((w >> 22u) ^ w) >> 8u) / 16777216.0;
+}
 fn sampleHG(g: f32, u: f32) -> f32 { let s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u); return clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0); }
 fn turn(d: vec3f, c: f32, phi: f32) -> vec3f {
   let s = sqrt(max(1.0 - c * c, 0.0));
@@ -169,8 +182,9 @@ fn turn(d: vec3f, c: f32, phi: f32) -> vec3f {
  *  the first tenth of a column radius (where the light that reaches a lit face is decided, and where a voxel volume
  *  would blur it), then the shadow volume from there on. */
 fn nee(p0: vec3f) -> f32 {
-  let sig = U.sun.w; var T = 1.0; var t = 0.0; let tmax = 0.1;
-  for (var k = 0; k < 64; k++) {
+  if (U.test.w > 0.5) { let c = p0 - vec3f(0.0, 0.75, 0.0); let pd = dot(c, U.sun.xyz); let ex = -pd + sqrt(max(pd * pd - dot(c, c) + 0.49, 0.0)); return exp(-U.sun.w * ex); }
+  let sig = U.sun.w; var T = 1.0; var t = 0.0; let tmax = select(0.1, 10.0, U.test.y > 0.5);
+  for (var k = 0; k < select(64, 4096, U.test.y > 0.5); k++) {
     t += -log(1.0 - rnd()) / sig;
     if (t >= tmax) { break; }
     let q = p0 + U.sun.xyz * t;
@@ -201,23 +215,27 @@ fn nee(p0: vec3f) -> f32 {
     if (!inBox(pos)) { break; }
     if (rnd() >= dens(pos, 2.0).x) { continue; }
     scattered = true;
-    L += thr * E * phaseCloud(dot(d, U.sun.xyz), gH) * nee(pos);
+    let cs0 = dot(d, U.sun.xyz);
+    L += thr * E * select(phaseCloud(cs0, gH), mix(hgP(cs0, gH), hgP(cs0, gD), wD), U.test.z > 0.5) * nee(pos);
     // A direction from one of two HG lobes; the weight is the true phase over the mixture it was drawn from.
     let lobe = select(gH, gD, rnd() < wD);
     let c = sampleHG(lobe, rnd());
-    thr *= phaseCloud(c, gH) / mix(hgP(c, gH), hgP(c, gD), wD);
+    if (U.test.z < 0.5) { thr *= phaseCloud(c, gH) / mix(hgP(c, gH), hgP(c, gD), wD); }
     d = turn(d, c, rnd() * 2.0 * PI);
   }
-  if (!inBox(pos) || !alive) { L += thr * select(vec3f(0.0), skyL(d), scattered); }
+  if (!inBox(pos) || !alive) { L += thr * select(vec3f(0.0), skyL(d), scattered && U.test.w < 0.5); }
   let a = select(0.0, 1.0, scattered);
   let n = U.p2.z;
   let prev = textureLoad(prevT, vec2i(px), 0);
-  return mix(prev, vec4f(min(L, vec3f(60.0)), a), 1.0 / (n + 1.0));
+  // (No clamp. It was 60: with a forward lobe of g 0.99 the sun's estimate at a vertex whose path heads sunward is
+  // ~15000, rare and a third of a thick cloud's light; clamped, a front-lit cloud came out 0.30 of the sun where the
+  // Monte Carlo says 0.44, L17. The fireflies average out; references need their frames.)
+  return mix(prev, vec4f(min(L, vec3f(1e7)), a), 1.0 / (n + 1.0));
 }`;
 
 const VIEW_FS = COMMON + SHADOW_LOOKUP + /* wgsl */`
 @group(0) @binding(6) var ptT: texture_2d<f32>;
-fn tone(c: vec3f) -> vec3f { let x = c * 0.55; let y = x * (1.0 + x / 16.0) / (1.0 + x); return pow(y, vec3f(1.0 / 2.2)); }
+fn tone(c: vec3f) -> vec3f { let x = c * 0.55 * U.view.x; let y = x * (1.0 + x / 16.0) / (1.0 + x); return pow(y, vec3f(1.0 / 2.2)); }
 fn ramp3(t: f32) -> vec3f {   // dark blue through amber to white: the section's scalar fields
   let a = vec3f(0.03, 0.05, 0.12); let b = vec3f(0.85, 0.42, 0.12); let c = vec3f(1.0, 0.97, 0.9);
   return mix(mix(a, b, smoothstep(0.0, 0.55, t)), c, smoothstep(0.5, 1.0, t));
@@ -264,6 +282,10 @@ fn term(k: i32, p: vec3f, d: vec3f, tau: f32) -> vec3f {
     // is brighter the more squarely the face meets the sun (Lommel-Seeliger, Bouthors et al. 2008's low orders).
     case 9: { return E * sat(dot(nrmAt(p), U.sun.xyz)) * exp(-0.1 * tau) / PI; }
     case 10: { let n = nrmAt(p); let m0 = sat(dot(n, U.sun.xyz)); let m = sat(-dot(n, d)); return E * m0 / (m0 + m + 0.05) * exp(-0.1 * tau) / PI; }
+    // 11, 12 (F05): a sun-facing face's diffuse light, slower through the cloud (the droplets' forward lobe lets the
+    // sun's light in far deeper than its optical depth says), and an isotropic octave between 1 and 2.
+    case 11: { return E * sat(dot(nrmAt(p), U.sun.xyz)) * exp(-0.03 * tau) / PI; }
+    case 12: { return E * o * exp(-0.3 * tau) / (4.0 * PI); }
     case 5: { return skyMean(vec3f(0.0, 1.0, 0.0)) * v.g; }
     case 6: { return skyMean(vec3f(0.0, -1.0, 0.0)) * v.b; }
     default: { return vec3f(0.0); }
@@ -303,7 +325,7 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
   if (px.x > U.res.x * (1.0 - U.p0.w)) {
     // The path-traced side: the running mean, over the same backdrop.
     let uv = px / U.res.xy;
-    let pt = textureSampleLevel(ptT, linC, uv, 0.0);
+    let pd = vec2f(textureDimensions(ptT)); let pt = textureLoad(ptT, vec2i(min(uv * pd, pd - 1.0)), 0);   // (f32: a running mean over a thousand frames loses its small increments in f16)
     let d0 = rayOf(px, U.res.xy);
     return vec4f(tone(pt.rgb + backdrop(d0, 8.0) * (1.0 - pt.a)), 1.0);
   }
@@ -392,23 +414,23 @@ async function boot() {
   const shadowT = device.createTexture({ label: "lab shadow volume", format: "rgba16float", dimension: "3d", size: [VOX, VOX, VOX], usage: U32.TEXTURE_BINDING | U32.STORAGE_BINDING });
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   const linR = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
-  const UF = new Float32Array(9 * 4 + MAX_SPHERES * 4);
+  const UF = new Float32Array(11 * 4 + MAX_SPHERES * 4);
   const ubuf = device.createBuffer({ size: UF.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const shared = (vis) => [
     { binding: 0, visibility: vis, buffer: {} }, { binding: 1, visibility: vis, texture: { viewDimension: "3d" } }, { binding: 2, visibility: vis, texture: { viewDimension: "3d" } },
     { binding: 3, visibility: vis, sampler: {} }, { binding: 4, visibility: vis, sampler: {} }, { binding: 7, visibility: vis, texture: { viewDimension: "3d" } }];
   const lCompute = device.createBindGroupLayout({ entries: [...shared(SS.COMPUTE), { binding: 5, visibility: SS.COMPUTE, storageTexture: { format: "rgba16float", viewDimension: "3d" } }] });
-  const lDraw = device.createBindGroupLayout({ entries: [...shared(SS.FRAGMENT), { binding: 5, visibility: SS.FRAGMENT, texture: { viewDimension: "3d" } }, { binding: 6, visibility: SS.FRAGMENT, texture: {} }] });
+  const lDraw = device.createBindGroupLayout({ entries: [...shared(SS.FRAGMENT), { binding: 5, visibility: SS.FRAGMENT, texture: { viewDimension: "3d" } }, { binding: 6, visibility: SS.FRAGMENT, texture: { sampleType: "unfilterable-float" } }] });
   const pShadow = device.createComputePipeline({ label: "lab shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [lCompute] }), compute: { module: await shader(gpu, "lab shadow", SHADOW_CS), entryPoint: "cs" } });
   const draw = async (label, code, format) => { const module = await shader(gpu, label, FULLSCREEN_VS + code); return device.createRenderPipeline({ label, layout: device.createPipelineLayout({ bindGroupLayouts: [lDraw] }), vertex: { module, entryPoint: "vsFull" }, fragment: { module, entryPoint: "fs", targets: [{ format }] } }); };
-  const pPT = await draw("lab path tracer", PT_FS, "rgba16float"), pView = await draw("lab view", VIEW_FS, gpu.format);
+  const pPT = await draw("lab path tracer", PT_FS, "rgba32float"), pView = await draw("lab view", VIEW_FS, gpu.format);
   const base = [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: spec.view }, { binding: 2, resource: noise.detail.createView() }, { binding: 3, resource: linC }, { binding: 4, resource: linR }, { binding: 7, resource: noise.base.createView() }];
   const gShadow = device.createBindGroup({ layout: lCompute, entries: [...base, { binding: 5, resource: shadowT.createView() }] });
   let acc = [], gPT = [], gView = [], ptW = 0, ptH = 0;
   function targets() {
     for (const t of acc) t.destroy();
     ptW = Math.ceil(canvas.width / 2); ptH = Math.ceil(canvas.height / 2);
-    acc = [0, 1].map((k) => device.createTexture({ label: "lab accumulation " + k, format: "rgba16float", size: [ptW, ptH], usage: U32.RENDER_ATTACHMENT | U32.TEXTURE_BINDING }));
+    acc = [0, 1].map((k) => device.createTexture({ label: "lab accumulation " + k, format: "rgba32float", size: [ptW, ptH], usage: U32.RENDER_ATTACHMENT | U32.TEXTURE_BINDING }));
     const g = (k) => device.createBindGroup({ layout: lDraw, entries: [...base, { binding: 5, resource: shadowT.createView() }, { binding: 6, resource: acc[k].createView() }] });
     gPT = [g(1), g(0)]; gView = [g(0), g(1)];   // gPT[k] reads the other texture while writing acc[k]
   }
@@ -417,7 +439,7 @@ async function boot() {
   // ---- state ----
   const S = {
     kind: num("kind", 6), stage: num("stage", 8), section: num("section", 1), reach: num("reach", 0.28), split: num("split", 0), el: num("el", 24), az: num("az", 130), size: num("size", 0),
-    term: num("term", 0), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), events: num("events", 600), mode: "orbit", fly: null,
+    term: num("term", 0), sphere: num("sphere", 0), fullnee: num("fullnee", 0), hgonly: num("hgonly", 0), exact: num("exact", 0), xs: num("xs", 1), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), events: num("events", 600), mode: "orbit", fly: null,
   };
   const DEFAULT_SIZE = { humilis: 450, mediocris: 800, congestus: 1500, tower: 2300 };
   let key = "", shadowKey = "", ptFrames = 0, flip = 0, frame = 0;
@@ -444,7 +466,9 @@ async function boot() {
     UF.set([S.kind, s.box, spec.count, frame], 24);
     UF.set([R, s.H, ptFrames, s.spheres.length], 28);
     UF.set([canvas.width, canvas.height, ptW, ptH], 32);
-    s.spheres.forEach((b, k) => UF.set(b, 36 + k * 4));
+    UF.set([S.sphere, S.fullnee, S.hgonly, S.exact], 36);
+    UF.set([S.xs, 0, 0, 0], 40);
+    s.spheres.forEach((b, k) => UF.set(b, 44 + k * 4));
     device.queue.writeBuffer(ubuf, 0, UF);
     return { eye, fwd, sun };
   }
