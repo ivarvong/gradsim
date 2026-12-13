@@ -92,9 +92,22 @@ fn specAt(q: vec2f, hr: f32, I: vec4f) -> vec3f {
   let code = u32(I.w + 0.5);
   let slot = f32(code >> 8u); let ang = f32((code >> 4u) & 15u) * 0.392699; let vs = 0.55 + 0.05 * f32(code & 15u);
   let R = I.z; let rel = (q - I.xy) / R; let cs = cos(ang); let sn = sin(ang);
-  let p = vec3f(cs * rel.x - sn * rel.y, hr / (R * vs), sn * rel.x + cs * rel.y);
+  var p = vec3f(cs * rel.x - sn * rel.y, hr / (R * vs), sn * rel.x + cs * rel.y);
   let box = specBox(slot);
-  let k = R * min(vs, 1.0);
+  // Every cloud its own shape from the 8 baked ones (r31): a squash along a seeded axis, a lean with height, and a
+  // bend of the column, all seeded by smooth functions of the cloud's centre. Smooth, not hashed: the centre comes
+  // back from an f16 map with a metre or two of error that differs between texels, and a hash of it would seam a
+  // cloud; a sine at ~7 rad/km changes by 0.01 over that error and is as good as random between clouds a km apart.
+  let ph = I.xy * 0.001;
+  let sv = 0.5 + 0.25 * (sin(vec4f(7.31 * ph.x + 5.17 * ph.y, -4.9 * ph.x + 8.3 * ph.y + 1.7, 9.1 * ph.x - 2.3 * ph.y + 4.1, 3.3 * ph.x + 6.7 * ph.y + 2.9))
+                       + sin(vec4f(-6.1 * ph.x + 3.9 * ph.y + 0.5, 5.6 * ph.x + 6.2 * ph.y + 3.3, 2.7 * ph.x + 8.8 * ph.y + 5.9, -8.4 * ph.x + 1.9 * ph.y + 0.8)));
+  let squash = 1.0 + 0.45 * sv.x;
+  let lean = (sv.yz - 0.5) * 0.32;
+  let grow = 1.0 + 0.5 * (abs(lean.x) + abs(lean.y));                 // shrink so a lean stays inside the column
+  let yr = sat(p.y / box);
+  p.x *= squash;
+  p = vec3f(p.x * grow - lean.x * yr * 1.0 + 0.07 * sin(p.y * 3.1 + sv.w * 6.28), p.y, p.z * grow - lean.y * yr + 0.07 * cos(p.y * 2.7 + sv.w * 9.0));
+  let k = R * min(vs, 1.0) / (squash * grow * 1.12);
   let e = vec3f(abs(p.x) - 1.0, max(-p.y, p.y - box), abs(p.z) - 1.0);
   let outside = length(max(e, vec3f(0.0)));
   // (Outside the volume: the distance at its nearest face plus the distance to that face.)
