@@ -249,6 +249,11 @@ fn heat(x: f32) -> vec3f { return mix(vec3f(0.03, 0.04, 0.12), mix(vec3f(0.75, 0
   var c = alb / PI * (Es * max(ndl, 0.0) + skyIrr(n) * occ);
   // Light through the blade: the sun behind the leaf (leafTrans), and the sky seen through it.
   c += trans / PI * (Es * max(-ndl, 0.0) + skyIrr(-n) * occ * 0.6);
+  // Light carried through the crown by transmission from leaf to leaf: the occluders treat a leaf as opaque, but a
+  // blade passes ~a third of the light (leafTrans), so a shadowed leaf with the sun behind still glows. CHOSEN
+  // second-order term: one more transmission, through the share of the beam the occluder took, in the leaf's own
+  // colour; the path-traced reference (several orders, measured leaf optics) would give more in dense crowns.
+  if (leafy) { c += trans / PI * sunE() * smoothstep(-0.02, 0.03, U.sun.y) * (1.0 - vis) * max(-ndl, 0.0) * (trans * 2.2) * i.misc.y; }
   c += Es * ggx(n, Vv, L, rough) * select(0.3, 1.0, leafy);
   return vec4f(tonemap(c), alpha);
 }

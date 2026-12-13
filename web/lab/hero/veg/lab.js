@@ -17,7 +17,7 @@ import { labWGSL, LAB_FLOATS } from "./lab-wgsl.js";
 
 const Q = new URLSearchParams(location.search), num = (k, d) => (Q.has(k) && Q.get(k) !== "" ? Number(Q.get(k)) : d);
 const STAGES = ["Final", "Albedo", "Normals", "Sky occlusion", "Sun through the crown", "Leaf atlas", "LOD  L0 | L1", "Cards"];
-const RAD = Math.PI / 180, TILES = 2, ATLAS = Number(Q.get("atlas") ?? 256), SHADOW = 4096, G = DENSITY_GRID;
+const PANEL = 290, RAD = Math.PI / 180, TILES = 2, ATLAS = Number(Q.get("atlas") ?? 256), SHADOW = 4096, G = DENSITY_GRID;
 const TREE_DEF = { seed: 7, open: 0.3, lx: 0, lz: 0, det: 1, late: 0, gene: 0.7, vig: 1 };
 const SHAPES = ["round", "oval", "column", "cone", "plume", "vase", "weep", "shrub"];
 // The growth record's fields, as sliders: key, label, min, max, step, path into the species record.
@@ -195,7 +195,7 @@ function regrow(t) { grow(t); upload(t); layout(); }
 const cam = { az: 0, el: 0, dist: 0, tx: 0, ty: 0 };
 function fitCamera(focus = null) {
   // Frame the row (or one tree) in the part of the canvas the panel leaves free.
-  const aspect = innerWidth / innerHeight, tanX = Math.tan(19 * RAD) * aspect, free = 1 - 290 / innerWidth;
+  const aspect = innerWidth / innerHeight, tanX = Math.tan(19 * RAD) * aspect, free = 1 - PANEL / innerWidth;
   if (focus) { cam.dist = Math.max(8, focus.mesh.top * 2.3); cam.tx = focus.x; cam.ty = focus.mesh.top * 0.45; }
   else { cam.dist = world.rowHalf / (tanX * free) * 1.04 + 6; cam.tx = 0; cam.ty = world.maxTop * 0.4; }
   cam.tx -= (1 - free) * cam.dist * tanX * Math.cos(cam.az * RAD);
@@ -259,20 +259,21 @@ function render() {
   frameMs = frameMs * 0.9 + dt * 1000 * 0.1;
   const [w, h] = ensureTargets();
   const L = sunDir(), sh = shadowMatrix(L);
-  const split = S.stage === 7;
-  const vw = split ? Math.floor(w / 2) : w;
+  // LOD stage: the canvas right of the panel split in two, L0 left and L1 right, the same camera in both.
+  const split = S.stage === 7, x0 = split && innerWidth > 900 ? Math.round(PANEL * w / innerWidth) : 0;
+  const vw = split ? Math.floor((w - x0) / 2) : w;
   const B = cameraBasis(vw / h);
-  writeU(uBuf, B, [vw, h, 0, 0], 0, sh.m, L);
-  if (split) writeU(uBuf2, B, [w - vw, h, vw, 0], 1, sh.m, L);
+  writeU(uBuf, B, [vw, h, x0, 0], 0, sh.m, L);
+  if (split) writeU(uBuf2, B, [w - x0 - vw, h, x0 + vw, 0], 1, sh.m, L);
   const enc = device.createCommandEncoder();
-  if (S.occ === 0 || S.stage === 5) {
+  if (S.occ !== 2 || S.stage === 5) {
     const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "store" } });
     sp.setPipeline(pipes.shadow); sp.setBindGroup(0, world.bgShadow); drawTrees(sp, 1); sp.end();
   }
   const pass = enc.beginRenderPass({
     colorAttachments: [{ view: msaa.cv, resolveTarget: gpu.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "discard", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
     depthStencilAttachment: { view: msaa.dv, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "discard" } });
-  const halves = split ? [[world.bg, 0, vw, 0], [world.bg2, vw, w - vw, 1]] : [[world.bg, 0, w, 0]];
+  const halves = split ? [[world.bg, x0, vw, 0], [world.bg2, x0 + vw, w - x0 - vw, 1]] : [[world.bg, 0, w, 0]];
   for (const [bg, x, ww, lod] of halves) {
     pass.setViewport(x, 0, ww, h, 0, 1);
     pass.setBindGroup(0, bg);
@@ -283,7 +284,7 @@ function render() {
   if (S.stage === 6) { pass.setViewport(0, 0, w, h, 0, 1); pass.setBindGroup(0, world.bg); pass.setPipeline(pipes.atlas); pass.draw(3); }
   pass.end();
   device.queue.submit([enc.finish()]);
-  placeLabels(B, vw, h, w);
+  placeLabels(B, vw, h, x0);
   lab.frame++;
   if (lab.frame % 15 === 1) writeStatus();
   for (const f of waiters.splice(0)) f();
@@ -301,7 +302,7 @@ function buildLabels() {
     labelsEl.appendChild(d); t.label = d;
   }
 }
-function placeLabels(B, vw, h, w) {
+function placeLabels(B, vw, h, x0) {
   const hide = S.stage === 6 || S.stage === 7, dpr = canvas.width / innerWidth || 1;
   for (const t of world.trees) {
     const p = [t.x, t.mesh.top + 0.6, 0];
@@ -404,6 +405,8 @@ function syncStages() {
   [...$("stages").children].forEach((b, i) => b.classList.toggle("on", i + 1 === S.stage));
   [...$("occ").children].forEach((b) => b.classList.toggle("on", Number(b.dataset.v) === S.occ));
   $("lodtag").style.display = S.stage === 7 ? "block" : "none";
+  const x0 = innerWidth > 900 ? PANEL : 0, hw = (innerWidth - x0) / 2, tags = $("lodtag").children;
+  tags[0].style.left = `${x0 + 14}px`; tags[1].style.left = `${x0 + hw + 14}px`;
 }
 function writeURL() {
   const enc = (o) => Object.entries(o).flatMap(([id, kv]) => Object.entries(kv).map(([k, v]) => `${id}:${k}:${typeof v === "number" ? +v.toFixed(4) : v}`)).join(",");
