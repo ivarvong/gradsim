@@ -742,7 +742,10 @@ struct VOut {
       base = mix(base, mix(vec3f(0.028), base * 0.6, 0.5 * sAge), seal * 0.8); r2 = mix(r2, mix(0.6, 0.78, sAge), seal);
       base *= 1.0 - 0.22 * ck.b * row4.x;
       // Tone: block to block, and saw-cut patches of newer, darker binder.
-      base *= (0.84 + 0.32 * ck.a) * mix(1.0, 0.62 + 0.1 * ph.y, inP);
+      // The block tone fades from +-12 % underfoot to +-4 % past a 20 cm pixel: from 150 m the blocks drew a checker
+      // (pk05 e150n). A patch is 25-30 % darker (it was 38 %, and read as black tiles from the air).
+      let bt = mix(0.24, 0.08, smoothstep(0.05, 0.2, fpMax));
+      base *= (1.0 - 0.5 * bt + bt * ck.a) * mix(1.0, 0.70 + 0.06 * ph.y, inP);
       r2 = mix(r2, r2 * 0.88, inP);
       h -= 0.006 * crack; h += 0.002 * seal;
     }
