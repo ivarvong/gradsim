@@ -13,10 +13,11 @@ import { GBUF_WGSL } from "../terrain.js";
 import { SPECIES_INDEX, BIOMES } from "./species.js";
 import { vegCommon, FRAME_BINDING, MAT_LEAF } from "./shaders.js";
 import { regionBounds, REGION_EDGE_WGSL } from "./edge.js";
+import { groundWGSL, groundGroup } from "./ground.js";
 
 const N = 384;   // cells per side of a level
 
-const canopyWGSL = (c, mixes) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + REGION_EDGE_WGSL + /* wgsl */`
+const canopyWGSL = (c, mixes) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + REGION_EDGE_WGSL + groundWGSL(3) + /* wgsl */`
 struct CanU {
   canopy: vec4f,   // x0, z0 of cell (0, 0), 1/dx, 1/dz
   ground: vec4f,   // the height grid: x0, z0, 1/dx, 1/dz
@@ -85,7 +86,9 @@ struct COut {
   let g = vec2f(f32(vi % n1), f32(vi / n1)) - ${N / 2}.0;
   let xz = L.centre + g * L.spacing;
   let c = canopyAt(xz);
-  let world = vec3f(xz.x, groundAt(xz) + 1.0 + sheetLift(c), xz.y);
+  // On the ground as the terrain draws it (ground.js): 3-8 km out its cells are 32-64 m and bridge the valleys the
+  // full-resolution grid follows; the sheet on that grid showed the bare ground between it and the crowns' fringe.
+  let world = vec3f(xz.x, drawnGroundH(xz, 0.0) + 1.0 + sheetLift(c), xz.y);
   let rel = curve(world - F.camPos.xyz);
   o.pos = F.viewProj * vec4f(rel, 1.0);
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
@@ -220,7 +223,8 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   const lin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: shared.vegB } }, { binding: 1, resource: { buffer: shared.spB } }, { binding: 2, resource: { buffer: cuB } }, { binding: 3, resource: canT.createView() }, { binding: 4, resource: lin }, { binding: 5, resource: groundT.createView() }] });
   const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: lvlB, size: 16 } }] });
-  const pipe = device.createRenderPipeline({ label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, bgl2] }),
+  const ground = groundGroup(device, ctx.terrain, GPUShaderStage.VERTEX);
+  const pipe = device.createRenderPipeline({ label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, bgl2, ground.layout] }),
     vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   return {
@@ -234,7 +238,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
       device.queue.writeBuffer(lvlB, 0, lvlU);
     },
     draw(pass, g0) {
-      pass.setPipeline(pipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setIndexBuffer(ib, "uint32");
+      pass.setPipeline(pipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(3, ground.group); pass.setIndexBuffer(ib, "uint32");
       for (let k = 0; k < LEVELS.length; k++) { pass.setBindGroup(2, g2, [k * 256]); pass.drawIndexed(idx.length); }
     },
   };
