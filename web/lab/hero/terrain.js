@@ -446,6 +446,16 @@ struct VOut {
         base *= 1.0 + 0.045 * smoothstep(-0.3, 0.3, stripe / max(fpMax * 1.2, 0.3)) * (1.0 - w) * smoothstep(0.0, 0.08, edge) * sat(2.0 - fpMax * 0.5);
       }
     }
+    // Living cover between the photograph's 0.6 m and the detail tile's metre: clumps (2 m) and the wetter and drier
+    // patches of a field (10-30 m), darker and greener or paler and yellower together, as a sward is from 100 ft. Faded
+    // in as the pixel shrinks below a metre (beyond, the photograph carries it). (Round m01 final: an even green felt.)
+    if (live > 0.0) {
+      let fadeM = sat(1.6 - fpMax / 0.7) * live;
+      let n1 = fbm(xz / 2.1 + 3.1) - 0.47; let n2 = fbm(xz / 13.0 + 7.7) - 0.47; let n3 = fbm(xz / 37.0 + 1.9) - 0.47;
+      let dry = n2 * 0.6 + n3 * 0.8;
+      base *= 1.0 + fadeM * (0.30 * n1 + 0.35 * dry);
+      base = mix(base, base * vec3f(1.22, 1.04, 0.62), fadeM * smoothstep(0.05, 0.3, dry) * 0.6);
+    }
     base = mix(base, vec3f(0.86, 0.87, 0.90), T.seas.w * (1.0 - inWater) * smoothstep(0.35, 0.6, fbm(xz / 7.0) + T.seas.w - 0.5));
     // Detail takes over from the photograph: a modulation about the local colour, so the two agree in the mean.
     let contrast = mix(1.5, 1.0, row2.x);
@@ -461,9 +471,12 @@ struct VOut {
         let e2 = abs(fract(cuvk * 0.61) - 0.5); let fadeE = smoothstep(0.5, 0.42, max(e2.x, e2.y));
         ck = textureSampleGrad(detA, rep, cuvk + o, i32(T.rinv.w), gx / 7.3, gy / 7.3) * vec4f(fadeE, fadeE, 1.0, 1.0);
       }
-      let crack = ck.r * row4.x; let seal = ck.g * row4.x;
-      base = mix(base, base * 0.35, crack);
-      base = mix(base, vec3f(0.028), seal * 0.9); r2 = mix(r2, 0.45, seal);
+      // Distress is patchy: a lot has a few cracked bays and long stretches of sound surface, not one network
+      // everywhere (round m01 house: an even alligator net across every yard).
+      let distress = row4.x * smoothstep(0.42, 0.72, fbm(xz / 29.0 + 4.0) + 0.25 * (row4.x - 0.5));
+      let crack = ck.r * distress; let seal = ck.g * distress;
+      base = mix(base, base * 0.55, crack);
+      base = mix(base, vec3f(0.035), seal * 0.7); r2 = mix(r2, 0.45, seal);
       base *= 1.0 - 0.22 * ck.b * row4.x; base *= 0.92 + 0.16 * ck.a;
       h -= 0.006 * crack; h += 0.002 * seal;
     }
