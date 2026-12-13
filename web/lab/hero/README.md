@@ -326,6 +326,7 @@ Material ids (`MAT` in `lighting.js`) and what `param` means:
 | 2 | clearcoat: base layer + a smooth dielectric coat (roughness 0.06) | coat strength 0..1 |
 | 3 | water: shaded entirely in the lighting pass (analytic waves, Fresnel sky-view reflection, shore march, glitter); write the body colour as albedo | shore factor 0..1 (1 at the edge) |
 | 4 | emissive: base colour x luminance | sqrt(luminance / 4000 cd/m^2); all emissives dim with eye adaptation (`F.dbg.w`) |
+| 5 | leaf (veg/): a thin two-sided scatterer, the normal toward the eye; RT2 r = the sun's beam share through the tree's own crown (`crownBeam`, not metalness), g = sky share (own crown x the stand about it, veg/stand.js), a = 1 - the sky share reaching the leaf's back through the crown behind it (not the reflectance cut) | thinness 0..1 (light through the blade) |
 
 Units: albedo is physical (grass ~0.08-0.12, asphalt ~0.06-0.10, white paint ~0.8). The NAIP imagery is normalised
 to a mean luminance of 0.10. Lights that are sources (lamps, beacons) are not g-buffer: use the photometric sprite
