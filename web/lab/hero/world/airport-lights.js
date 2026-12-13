@@ -1,0 +1,69 @@
+// The airport's lights as lamps (lamps.js): every fixture of the airport product (objects.js buildLights: runway edge,
+// threshold and end, centreline, touchdown zone, the MALSR's bars and sequenced flashers, REIL, PAPI, the beacon)
+// handed to the lamp system with its FAA beam table, plus what `extra` adds (taxiway lights, floods, obstruction
+// lights: airport.js builds those).
+//
+// Intensities are the product's (web/gfx/photometry.js, AC 150/5345-46F tables 3-1 to 3-3) times the circuit's step
+// (renderer.js: S.lightStep by day, NIGHT.lightStep by night; one step for every circuit: a SIMPLIFICATION, the
+// tower sets each circuit separately). The PAPI is decided per unit per frame for the eye (AC 150/5345-28H: aids.js
+// papiWhiteness, photometry.js papiIntensity).
+import { LAMP_FLOATS, KIND, faaKind } from "./lamps.js";
+import { papiWhiteness } from "../../../aids.js";
+import { papiIntensity, PAPI_WHITE_OVER_RED } from "../../../gfx/photometry.js";
+
+/** How far each kind's light on the ground is drawn (m). CHOSEN: where a pool of that fixture stops reading. */
+const POOL = { edge: 9, threshold: 9, "runway end": 9, centreline: 14, "touchdown zone": 12, approach: 12, "approach threshold": 9, "approach flasher": 30, REIL: 30, RAIL: 30, PAPI: 0, beacon: 0 };
+
+export function createAirportLights(ctx, shared) {
+  const lamps = shared.lamps, A = ctx.objects.airport?.lights;
+  if (!lamps || !A) return null;
+  const n = A.count, kinds = A.kinds, beams = A.beams.map((b) => b.name);
+  const fixed = [], papi = [], beaconPos = [];
+  for (let k = 0; k < n; k++) {
+    const kind = kinds[A.lights[k * 8 + 7]];
+    if (kind === "PAPI") papi.push(k); else if (kind === "beacon") { if (!beaconPos.some((p) => p[0] === A.lights[k * 8] && p[2] === A.lights[k * 8 + 2])) beaconPos.push([A.lights[k * 8], A.lights[k * 8 + 1], A.lights[k * 8 + 2]]); }
+    else fixed.push(k);
+  }
+  const base = new Float32Array(fixed.length * LAMP_FLOATS);
+  fixed.forEach((k, i) => {
+    const L = A.lights.subarray(k * 8, k * 8 + 8), M = A.aim.subarray(k * 8, k * 8 + 8), kind = kinds[L[7]];
+    base.set([L[0], L[1], L[2], POOL[kind] ?? 8, L[3], L[4], L[5], L[6], M[0], M[1], M[2], M[4] || 1, faaKind(beams[M[3]]), M[6], M[7], 0], i * LAMP_FLOATS);
+  });
+  const live = new Float32Array(base);
+  let step = -1;
+  const gFixed = lamps.add("airport", live);
+  // The beacon: a lens turning at 12 rpm that shows white and green alternately, 24 to 30 flashes a minute (AC
+  // 150/5345-12F L-802A). Two beams half a turn apart, 5 degrees up; 75,000 cd white (CHOSEN inside the L-802A
+  // class; the green filter passes about 15 %).
+  const up = Math.sin(5 * Math.PI / 180), ho = Math.cos(5 * Math.PI / 180), cosB = Math.cos(7 * Math.PI / 180);
+  const W = A.colours.white, G = A.colours.green;
+  const bd = new Float32Array(beaconPos.length * 2 * LAMP_FLOATS);
+  beaconPos.forEach((p, i) => {
+    bd.set([p[0], p[1], p[2], 0, W[0], W[1], W[2], 75000, ho, up, 0, cosB, KIND.rotating, 5, 0, 0], i * 32);
+    bd.set([p[0], p[1], p[2], 0, G[0], G[1], G[2], 11000, -ho, up, 0, cosB, KIND.rotating, 5, 0, 0], i * 32 + 16);
+  });
+  if (bd.length) lamps.add("airport-beacon", bd);
+  const units = A.papi.flatMap((p) => p.units), pd = new Float32Array(units.length * LAMP_FLOATS);
+  const gPapi = units.length ? lamps.add("airport-papi", pd) : null;
+  const R = A.colours.red, DEG = 180 / Math.PI;
+  return {
+    beacons: beaconPos, papiUnits: units,
+    update(st) {
+      const s = lamps.step;
+      if (s !== step) { step = s; for (let i = 0; i < fixed.length; i++) live[i * 16 + 7] = base[i * 16 + 7] * s; gFixed.update(live); }
+      if (!gPapi) return;
+      const eye = st.eye;
+      units.forEach((u, i) => {
+        const d = [eye[0] - u.pos[0], eye[1] - u.pos[1], eye[2] - u.pos[2]];
+        const f = d[0] * u.out[0] + d[2] * u.out[2], side = d[0] * u.out[2] - d[2] * u.out[0];
+        const az = Math.atan2(Math.abs(side), f) * DEG, el = Math.atan2(d[1], Math.hypot(f, side)) * DEG;
+        const w = papiWhiteness(u.aim, el, az), red = papiIntensity(az, el - u.aim);
+        const cr = red * (1 - w), cw = red * PAPI_WHITE_OVER_RED * w, cd = cr + cw;
+        const c = cd > 0 ? [0, 1, 2].map((j) => (R[j] * cr + W[j] * cw) / cd) : R;
+        // By day the photocell holds full intensity; by night about 5 % (photometry.js PAPI_NIGHT).
+        pd.set([u.pos[0], u.pos[1], u.pos[2], 0, c[0], c[1], c[2], cd * (shared.env.night > 0.5 ? 0.05 : 1), 0, 0, 0, -1, KIND.sprite, 0, 0, 0], i * 16);
+      });
+      gPapi.update(pd);
+    },
+  };
+}

@@ -426,11 +426,17 @@ struct Out { @location(0) color: vec4f }
     g *= gust;
     let Nw = normalize(vec3f(-g.x, 1.0, -g.y));
     let lost = 0.030 * 0.030 * (1.0 - k0 * k0) + 0.035 * 0.035 * (1.0 - k1 * k1) * 1.7 + 0.040 * 0.040 * (2.0 - k2 * k2 - k3 * k3);
-    let aw = sqrt(0.035 * 0.035 + lost * 0.5 * 4.0);   // roughness from the slope variance no longer resolved
+    // Roughness from the slope variance no longer resolved, and never under the open-water slope variance of a light
+    // breeze (Cox and Munk 1954: mss = 0.003 + 0.00512 U, U = 3 m/s) once the waves are below the pixel: without it
+    // a reservoir at range mirrored the bright horizon as a flat white slab (clouds team, round d23 slab).
+    let farMss = (0.003 + 0.00512 * 3.0) * (1.0 - k1);
+    let aw = sqrt(max(0.035 * 0.035 + lost * 0.5 * 4.0, farMss));
     let nvw = max(dot(Nw, V), 1e-3);
     let Fw = 0.02 + 0.98 * pow(1.0 - nvw, 5.0);
     var Rw = reflect(-V, Nw); Rw.y = abs(Rw.y) + 0.002; Rw = normalize(Rw);
-    var refl = skyLut(skyT, linWrap, Rw, hKm) * E0;
+    // The sky with the cloud deck (as the sky pixels have it), not the clear sky. (The world/ module's water, when it
+    // is loaded, draws water itself with the full clouds: world/water.js.)
+    var refl = skyWithCloud(skyLut(skyT, linWrap, Rw, hKm), Rw, hKm, F.camPos.xz, sun, F.dbg.z, transT, lin) * E0;
     // What stands on the far shore, found in the depth buffer along the mirrored ray and shaded roughly.
     var t = 3.0 * (0.75 + 0.5 * ign(i.pos.xy, F.misc.y));
     for (var k = 0; k < 14; k++) {
