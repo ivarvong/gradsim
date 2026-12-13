@@ -105,8 +105,19 @@ Second session (same day, after a usage-limit stop; main merged up to d7f0cde, `
   before), adjacent intervals differing 7.5 to 11 % (14 to 42 %), start to glass 28 ms median (37 to 61), motion beat
   0.24 to 0.44 (0.53 to 0.75), keys in the next drawn frame 92 of 94 (94 of 98). The 99 % target was not reachable
   under that load; most long frames had 0 to 4 ms of page work. Tables: the notebook's "Second session".
-- Gate on 9d2c4a2: `./check.sh` ALL CHECKS PASSED, node 407/0, fingerprints unchanged; browser checks: see the
-  notebook and the report.
+- Two gate fixes found by budget_check: the non-MSAA scene's depth renderbuffer freed on reallocation, and a tier
+  without volumetric clouds gives back their march targets (7.2 MB at 1280 x 800: the shape noise is now ready at
+  boot, so the starting tier made them).
+- Time to first flyable frame on the real GPU (Metal, three runs each, load 16-25): branch 2.0-2.4 s against main
+  2.5-4.4 s (C172 and SR-71); first input response from navigation 2.4-3.5 s against 3.0-5.2 s. In SwiftShader the
+  sr71_browser_check's 20 s wait for W to reach full throttle fails on main too (1 of 2 by turns at load 17-26): a
+  CPU profile puts 24-28 s in one GL call in layers/objects.js build (the lidar objects arriving), the same with and
+  without this branch's boot changes; the limit was not raised.
+- Gate on c30a639 (origin/main 45b85ea merged, core 2433abc8 in main): `./check.sh` ALL CHECKS PASSED, node 506/0,
+  fingerprints 57e5b99b304dedb4, e7b5571229347870, d550661ce3648150, ff2f3169d137f88e MATCH. Under the lock:
+  sr71_browser_check exit 0 (load 15-36), budget_check exit 0 (load 18-23), browser_check exit 0 (load 24-37),
+  cockpit_check exit 1 at line 210 (its first 60 s wait, load 22-30; it passed at 0dbf5e2 at load 19-28 half an
+  hour earlier). Rerun: see the notebook.
 
 ## Branch `feel`, 12 December 2026 (on main 806b850, live as 55e0f5e5)
 
