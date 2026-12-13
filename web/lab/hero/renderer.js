@@ -269,6 +269,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
   const moduleCtx = { worldData: opts.worldData ?? null, gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
+  // A module drawn before the terrain in the G-buffer (front to back): m.occluder, or veg/ (it covers the ground).
+  const occluder = (m) => m.occluder ?? m.name === "veg";
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
   // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none
   // (the lighting pass still binds their shadow map, which is then clear).
@@ -515,18 +517,22 @@ export async function createHeroRenderer(canvas, opts = {}) {
       // Same order as below, one pass per drawer; later passes load what the earlier ones wrote.
       const load = (a) => ({ colorAttachments: a.colorAttachments.map((c) => ({ ...c, loadOp: "load" })), depthStencilAttachment: { ...a.depthStencilAttachment, depthLoadOp: "load" } });
       const planes = st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]);
-      const subs = [["aircraft", (p) => { if (ac) aircraft.draw(p, v.mode); }], ["terrain", (p) => { if (!SKIP.has("terrain")) terrain.draw(p); }],
-        ["scenery", (p) => { if (!SKIP.has("scenery")) scenery.draw(p, st.eye, planes); }], ...MODS.map((m, i) => ["m" + i, (p) => m.drawGBuffer?.(p, st)])];
+      const mods = MODS.map((m, i) => ["m" + i, (p) => m.drawGBuffer?.(p, st), occluder(m)]);
+      const subs = [["aircraft", (p) => { if (ac) aircraft.draw(p, v.mode); }], ...mods.filter((x) => x[2]), ["terrain", (p) => { if (!SKIP.has("terrain")) terrain.draw(p); }],
+        ["scenery", (p) => { if (!SKIP.has("scenery")) scenery.draw(p, st.eye, planes); }], ...mods.filter((x) => !x[2])];
       subs.forEach(([name, draw], i) => { const a = gbufAttach(g); const p = enc.beginRenderPass({ ...(i ? load(a) : a), timestampWrites: prof.writes("gb:" + name) }); draw(p); p.end(); });
     } else {
       const pass = enc.beginRenderPass({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
       // Planes are camera-relative: hand the scenery a camera at the origin's equivalent by shifting the test.
       // Front to back: the aircraft first, so the depth test rejects the world behind it before its fragment shaders run
       // (in the cockpit the panel and cabin cover most of the screen; tools/budget.py measured the order).
+      // Then the occluding modules (veg/'s crowns and grass cover most of the ground in a chase view), so the terrain
+      // under them is rejected before its fragment shader; then terrain, scenery, the rest (world/ draws on the ground).
       if (ac) aircraft.draw(pass, v.mode);
+      for (const m of MODS) if (occluder(m)) m.drawGBuffer?.(pass, st);
       if (!SKIP.has("terrain")) terrain.draw(pass);
       if (!SKIP.has("scenery")) scenery.draw(pass, st.eye, st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]));
-      for (const m of MODS) m.drawGBuffer?.(pass, st);
+      for (const m of MODS) if (!occluder(m)) m.drawGBuffer?.(pass, st);
       pass.end();
     }
     if (S.pt) ensurePt();
