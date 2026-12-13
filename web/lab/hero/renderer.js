@@ -495,9 +495,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
     {
       const pass = enc.beginRenderPass({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
       // Planes are camera-relative: hand the scenery a camera at the origin's equivalent by shifting the test.
+      // Front to back: the aircraft first, so the depth test rejects the world behind it before its fragment shaders run
+      // (in the cockpit the panel and cabin cover most of the screen; tools/budget.py measured the order).
+      if (ac) aircraft.draw(pass, v.mode);
       if (!SKIP.has("terrain")) terrain.draw(pass);
       if (!SKIP.has("scenery")) scenery.draw(pass, st.eye, st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]));
-      if (ac) aircraft.draw(pass, v.mode);
       for (const m of MODS) m.drawGBuffer?.(pass, st);
       pass.end();
     }

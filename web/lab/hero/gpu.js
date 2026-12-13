@@ -122,11 +122,13 @@ export function makeProfiler(gpu, names) {
   const resolveBuf = gpu.device.createBuffer({ size: n * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
   const readBuf = gpu.device.createBuffer({ size: n * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   let busy = false;
-  const used = new Set();
+  // The passes written this frame (reset at resolve): a pass not encoded this frame (a cached shadow cascade) must not
+  // read the query set's stale values from an earlier frame.
+  let used = new Set(), resolved = new Set();
   return {
     on, names,
     writes(name) { const k = names.indexOf(name); if (k < 0) return undefined; used.add(k); return { querySet: set, beginningOfPassWriteIndex: k * 2, endOfPassWriteIndex: k * 2 + 1 }; },
-    resolve(enc) { if (busy) return; enc.resolveQuerySet(set, 0, n * 2, resolveBuf, 0); enc.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, n * 16); this.pending = true; },
+    resolve(enc) { if (busy) { used = new Set(); return; } enc.resolveQuerySet(set, 0, n * 2, resolveBuf, 0); enc.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, n * 16); this.pending = true; resolved = used; used = new Set(); },
     /** After submit: milliseconds per pass name, or null when a read is still in flight. */
     async read() {
       if (busy || !this.pending) return null;
@@ -135,7 +137,13 @@ export function makeProfiler(gpu, names) {
       const t = new BigInt64Array(readBuf.getMappedRange().slice(0));
       readBuf.unmap(); busy = false;
       const out = {};
-      for (const k of used) { const d = Number(t[k * 2 + 1] - t[k * 2]) / 1e6; if (d >= 0 && d < 1000) out[names[k]] = d; }
+      let t0 = null, t1 = null;
+      for (const k of resolved) {
+        const d = Number(t[k * 2 + 1] - t[k * 2]) / 1e6;
+        if (d >= 0 && d < 1000) { out[names[k]] = d; if (t0 === null || t[k * 2] < t0) t0 = t[k * 2]; if (t1 === null || t[k * 2 + 1] > t1) t1 = t[k * 2 + 1]; }
+      }
+      // The GPU's span of the frame: first timed pass's start to the last one's end (not enumerable: '$span').
+      if (t0 !== null) Object.defineProperty(out, "$span", { value: Number(t1 - t0) / 1e6, enumerable: false });
       return out;
     },
   };
