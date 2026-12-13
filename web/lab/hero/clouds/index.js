@@ -38,7 +38,7 @@ import { createWeatherMap, WX_SAMPLE_WGSL, PRESETS, DEFAULT_STATE, shellThicknes
 
 export { PRESETS };
 export { parseMetar, weatherFromMetar, weatherFromAir, lcl } from "./met.js";
-const CU_FLOATS = 72;
+const CU_FLOATS = 80;
 export const SHADOW_N = 1024, SHADOW_EXTENT = [24000, 200000], SHADOW_SLICES = 8;
 
 const CLOUD_U_WGSL = /* wgsl */`
@@ -57,6 +57,8 @@ struct CloudU {
   light: vec4f,          // multiple-scattering scale, ambient scale, forward lobe g cap, far-shadow strength
   ext: vec4f,            // shell bottom m, shell top m, wind drift (xy, m) of the shadow maps being drawn
   pad: vec4f,            // skin samples after entering a cloud, share of a fresh sample in the resolve, skin step / distance, crepuscular ray strength
+  prof: vec4f,           // liquid water with height above the base: density (z / x)^y, clamped to [z, w]; x 0: the old 0.75..1 ramp
+  far: vec4f,            // x: scale of the distances at which the small clouds thin out (0: off)
 }`;
 
 /** The density field, shared by the view march and the shadow march. Bindings 0..6 of group 0. */
@@ -92,7 +94,21 @@ fn specAt(q: vec2f, hr: f32, I: vec4f) -> vec3f {
   if (I.z <= 0.0) { return vec3f(2000.0, 1.0, 1.0); }
   let code = u32(I.w + 0.5);
   let slot = f32(code >> 8u); let ang = f32((code >> 4u) & 15u) * 0.392699; let vs = 0.55 + 0.05 * f32(code & 15u);
-  let R = I.z; let rel = (q - I.xy) / R; let cs = cos(ang); let sn = sin(ang);
+  // Toward the horizon the small clouds thin out (coordinator on r41: the far field was a dense band of same-size
+  // humilis ending in a cliff where the first instance map does). Each humilis and mediocris has its own distance
+  // from the eye, drawn from its code, beyond which it shrinks away over 2.5 km: humilis between 4 and 12 km,
+  // mediocris between 14 and 40, so neither population ends at a map's edge and what is left far off is the
+  // bigger clouds. Continuous in the camera's position (no pop when a map is redrawn).
+  var R = I.z;
+  if (slot < ${SLOT_BASE[2]}.0 - 0.5 && CU.far.x > 0.0) {
+    let u = fract(f32(code) * 0.6180339 + fract(I.z * 0.0123));
+    let small = slot < ${SLOT_BASE[1]}.0 - 0.5;
+    let d0 = select(mix(14000.0, 40000.0, u), mix(4000.0, 12000.0, u), small) * CU.far.x;
+    let sc = 1.0 - smoothstep(d0, d0 + 2500.0, length(I.xy - (F.camPos.xz - CU.adv.xy)));
+    if (sc <= 0.01) { return vec3f(2000.0, 1.0, 1.0); }
+    R *= sc;
+  }
+  let rel = (q - I.xy) / R; let cs = cos(ang); let sn = sin(ang);
   var p = vec3f(cs * rel.x - sn * rel.y, hr / (R * vs), sn * rel.x + cs * rel.y);
   let box = specBox(slot);
   // Every cloud its own shape from the 8 baked ones (r31): a squash along a seeded axis, a lean with height, and a
@@ -134,6 +150,13 @@ fn specNormal(q: vec2f, hr: f32, I: Inst) -> vec3f {
   let f3 = min(specAt(q + k3.xz * e, hr + k3.y * e, I.a).x, specAt(q + k3.xz * e, hr + k3.y * e, I.b).x);
   let f4 = min(specAt(q + k4.xz * e, hr + k4.y * e, I.a).x, specAt(q + k4.xz * e, hr + k4.y * e, I.b).x);
   return normalize(k1 * f1 + k2 * f2 + k3 * f3 + k4 * f4 + vec3f(0.0, 1e-4, 0.0));
+}
+/** Extinction with height z above the cloud base, relative to the core value (CU.dens.x). Liquid water grows about
+ *  linearly with height in a rising parcel (adiabatic, ~2 g/m^3 per km; real cumulus some half of that) at a near
+ *  constant droplet count, so the extinction ~ LWC^(2/3): thin at the base, dense in the crowns. */
+fn lwc(z: f32) -> f32 {
+  if (CU.prof.x <= 0.0) { return mix(0.75, 1.0, smoothstep(0.0, 250.0, z)); }
+  return clamp(pow(max(z, 0.0) / CU.prof.x, CU.prof.y), CU.prof.z, CU.prof.w);
 }
 /** An octave's weight: the cloud is thick enough to carry it, and the samples are close enough to resolve it. */
 fn under(s: f32, lim: f32) -> f32 { return 1.0 - smoothstep(0.8, 1.1, s / lim); }
@@ -235,7 +258,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   // the growing crown and soft low on the flanks and under the base, where the cloud is evaporating.
   let up = (h - baseH) / max(thick, 1.0);
   let ramp = max(CU.misc.z + CU.shape.w * (1.0 - smoothstep(0.02, 0.2, up)) * (0.4 + 1.2 * nb.b), spacing * 0.5);
-  return sat(-D / ramp) * mix(0.75, 1.0, smoothstep(0.0, 250.0, h - baseH)) * dens;
+  return sat(-D / ramp) * lwc(h - baseH) * dens;
 }
 `;
 
@@ -552,6 +575,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       }
       prevEmpty = false; nLit += 1.0;
       if (CU.misc.y > 7.5 && CU.misc.y < 8.5 && front < 0.0) { dbgC = vec3f(gBody, 1.0 - gBody, 0.2); }
+      if (CU.misc.y > 10.5 && front < 0.0) { dbgC = vec3f(min(t / 5000.0, 1.0), fract(t / 500.0), 0.0); }   // 11: distance to the first cloud, r = t / 5 km, g = t mod 500 m
       let vis = gVis; let instV = gInst; let bodyV = gBody;   // (the light march below overwrites these)
       if (CU.misc.y > 1.5 && CU.misc.y < 2.5 && front < 0.0) { dbgC = textureSampleLevel(baseT, linR, vec3f(q.x, h, q.y) / CU.shape.x, 0.0).rgb * 0.05; }
       if (CU.misc.y > 0.5 && CU.misc.y < 1.5) { dbgC += vec3f(0.002); }
@@ -580,7 +604,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         // Lommel-Seeliger on the same normal (the lab's term 10, F05): a face lit squarely and seen obliquely glows.
         let mv = select(sat(-dot(nrm, dir)), 0.5, bodyV > 0.5);
         S += Esun * msK * MS_FIT[9] * ns / (ns + mv + 0.05) * exp(-0.1 * tau) / PI;
-        if (CU.misc.y > 8.5 && front < 0.0) { dbgC = select(specNormal(q, h - CU.layer.x, instV) * 0.5 + 0.5, vec3f(ns), CU.misc.y > 9.5); }
+        if (CU.misc.y > 8.5 && CU.misc.y < 10.5 && front < 0.0) { dbgC = select(specNormal(q, h - CU.layer.x, instV) * 0.5 + 0.5, vec3f(ns), CU.misc.y > 9.5); }
         if (CU.misc.y > 2.5 && CU.misc.y < 3.5) { dbgC += T * (1.0 - Tstep) * vec3f(tau / 40.0); }
       }
       if (CU.misc.y > 4.5) { S = vec3f(0.0); }
@@ -821,7 +845,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     ultra: { div: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   function setWeather(w) {
@@ -866,6 +890,8 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     CUf.set([Qd.ms, Qd.ambient, Qd.gCap, Qd.farShadow], 56);
     CUf.set([hBot, hTop, shBack.adv[0], shBack.adv[1]], 60);
     CUf.set([Qd.skin, Qd.blend, 1.5 * 2 * tanY / qh, Qd.rays], 64);
+    CUf.set(Qd.lwc, 68);
+    CUf.set([Qd.thin, 0, 0, 0], 72);
     device.queue.writeBuffer(cuBuf, 0, CUf);
     if (!shFront) writeShadowU(null);
     lastAdv = adv;
