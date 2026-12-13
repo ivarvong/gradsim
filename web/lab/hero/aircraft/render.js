@@ -226,9 +226,10 @@ fn skin(chart: u32, uv: vec4f, fw: f32, p: vec3f) -> Skin {
 fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   var o = vec4f(0.0);
   if (kind == ${GRAIN.orangepeel}) {
+    // Only where the pixel resolves it: past the fades the six noises (72 hashes) are not evaluated (budget: r budget-sr71).
     let f1 = sat(1.6 - fg * 150.0); let f2 = sat(1.6 - fg * 700.0);
-    o = vec4f((vec3f(noise3(p * 110.0), noise3(p * 110.0 + 19.0), noise3(p * 110.0 + 41.0)) - 0.5) * 0.010 * f1
-      + (vec3f(noise3(p * 520.0), noise3(p * 520.0 + 23.0), noise3(p * 520.0 + 47.0)) - 0.5) * 0.012 * f2, 0.0);
+    if (f1 > 0.0) { o = vec4f((vec3f(noise3(p * 110.0), noise3(p * 110.0 + 19.0), noise3(p * 110.0 + 41.0)) - 0.5) * 0.010 * f1, 0.0); }
+    if (f2 > 0.0) { o += vec4f((vec3f(noise3(p * 520.0), noise3(p * 520.0 + 23.0), noise3(p * 520.0 + 47.0)) - 0.5) * 0.012 * f2, 0.0); }
   } else if (kind == ${GRAIN.brushed} || kind == ${GRAIN.anodised}) {
     // Brushing runs along the part's longest direction, taken as body x for skins and tubes alike: fine streaks.
     let u = dot(p, vec3f(0.12, 0.83, 0.54)); let v = dot(p, vec3f(0.31, -0.52, 0.80));
@@ -270,6 +271,9 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   }
   return o;
 }
+// The cross-fade's discard only in the pipeline that draws a fading tier (a shader that may discard loses the tiler's
+// hidden-surface removal: every layer of the airframe was shaded, r budget-sr71).
+override LOD_FADE: bool = false;
 @fragment fn fs(i: VOut, @builtin(front_facing) front: bool) -> GOut {
   let m = M.m[min(i.ids.x, ${MAX_MATERIALS - 1}u)];
   let kind = i32(m.surf.z + 0.5);
@@ -284,7 +288,7 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   let nVar = 0.25 * (dot(dn1, dn1) + dot(dn2, dn2));
   let kernA2 = min(2.0 * nVar, 0.18);
   // LOD cross-fade (P.extra.y: > 0 keep the pixels under it, < 0 those above it; P.extra.z the frame's seed).
-  if (P.extra.y != 0.0) {
+  if (LOD_FADE && P.extra.y != 0.0) {
     let h = fract(sin(dot(floor(i.pos.xy), vec2f(12.9898, 78.233)) + P.extra.z * 91.7) * 43758.5453);
     if ((P.extra.y > 0.0 && h >= P.extra.y) || (P.extra.y < 0.0 && h < -P.extra.y)) { discard; }
   }
@@ -629,12 +633,13 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     { binding: 5, visibility: FR, texture: {} }, { binding: 6, visibility: FR, texture: {} }, { binding: 7, visibility: FR, sampler: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
   const buffers = [{ arrayStride: VERT, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "snorm16x2" }, { shaderLocation: 2, offset: 16, format: "float32x2" }, { shaderLocation: 4, offset: 24, format: "float16x2" }, { shaderLocation: 3, offset: 28, format: "uint8x4" }] }];
-  const pipeline = device.createRenderPipeline({
-    label: "aircraft2", layout, vertex: { module: mod, entryPoint: "vs", buffers },
-    fragment: { module: mod, entryPoint: "fs", targets: gbufFormats.map((format) => ({ format })) },
+  const gpipe = (fade) => device.createRenderPipeline({
+    label: fade ? "aircraft2 fade" : "aircraft2", layout, vertex: { module: mod, entryPoint: "vs", buffers },
+    fragment: { module: mod, entryPoint: "fs", targets: gbufFormats.map((format) => ({ format })), constants: { LOD_FADE: fade ? 1 : 0 } },
     primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
     depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" },
   });
+  const pipeline = gpipe(false), pipelineFade = gpipe(true);
   const sbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 160 } }] });
   const shadowPipeline = device.createRenderPipeline({
     label: "aircraft2 shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, sbgl1] }), vertex: { module: mod, entryPoint: "vsShadow", buffers: [{ arrayStride: VERT, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }] },
@@ -806,10 +811,15 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }
   }
   const isGlass = (p) => !!p.transparent;
+  const order = parts.map((p, k) => k).sort((a, b) => ((parts[a].group === "interior") - (parts[b].group === "interior")) || parts[b].count - parts[a].count);
   // ---- LOD: the tier by the aircraft's projected radius (px), with hysteresis; a change cross-fades over FADE seconds
   // by a screen-door dither, the new tier taking a growing share of pixels, re-seeded every frame so the TAA resolves it
   // into a blend instead of a pop. ?actier=N pins a tier.
-  const LOD_PX = [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier"), PIN_SPOT = AQ.get("acspot") === "0";
+  // Thresholds on the projected radius (px) by quality tier: the default (ultra) keeps the top tier from 260 px; ?q=high
+  // (60 fps, the aircraft's 1.0 ms) from 900 px, so a chase at 1600 px tall draws the 0.36 M tier (FLIP 0.021 at chase).
+  const LOD_PX = AQ.get("q") === "high" ? [900, 200] : [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier"), PIN_SPOT = AQ.get("acspot") === "0";
+  // The model's own size (the SR-71 is three times the Cessna's): its bounding radius about the CG.
+  const R_MODEL = (() => { let r = 0; for (const p of model.parts) { const P = p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); } return r > 0 ? r * 0.93 : 5.5; })();   // 0.93: the Cessna keeps the 5.5 m its thresholds were set with
   let tierCur = 0, tierFrom = 0, fadeT = 1, lastTime = null, seed = 0;
   const pickTier = (px) => {
     let t = 0; while (t < tiers.length - 1 && px < LOD_PX[t] * (t >= tierCur ? 1 : HYST)) t++;
@@ -844,15 +854,17 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     /** Re-read the materials table (after a change to emissive levels). */
     refreshMaterials: writeMaterials,
     update(s, sPrev, time = 0, view = null) {
-      const dt = lastTime === null ? 0 : Math.max(0, Math.min(0.1, time - lastTime)); lastTime = time;
+      // The fade runs on the wall clock (a paused or frozen flight still finishes it: with the sim's time stopped it
+      // stayed half way and drew both tiers through the discarding pipeline, r budget).
+      const now = performance.now() / 1000, dt = lastTime === null ? 0 : Math.max(0, Math.min(0.1, now - lastTime)); lastTime = now;
       if (tiers.length > 1) {
         let want = 0;
         if (PIN !== null) want = Math.min(tiers.length - 1, Number(PIN));
         else if (view?.eye && s.posW) {
           const d = Math.hypot(view.eye[0] - s.posW[0], view.eye[1] - s.posW[1], view.eye[2] - s.posW[2]);
-          want = pickTier(5.5 / Math.max(d * view.tanY, 1e-6) * view.height / 2);
+          want = pickTier(R_MODEL / Math.max(d * view.tanY, 1e-6) * view.height / 2);
         }
-        if (want !== tierCur && fadeT >= 1) { tierFrom = tierCur; tierCur = want; fadeT = dt === 0 ? 1 : 0; console.log(`[aircraft] LOD tier ${tierFrom} -> ${tierCur}`); }
+        if (want !== tierCur && fadeT >= 1) { tierFrom = tierCur; tierCur = want; fadeT = dt === 0 || PIN !== null ? 1 : 0; console.log(`[aircraft] LOD tier ${tierFrom} -> ${tierCur}`); }
         else if (fadeT < 1) fadeT = Math.min(1, fadeT + dt / FADE);
         seed = (seed + 0.618034) % 1;
       }
@@ -913,8 +925,9 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       device.queue.writeBuffer(lampBuf, 0, LU);
     },
     draw(pass, mode) {
-      pass.setPipeline(pipeline); pass.setBindGroup(0, g0);
-      parts.forEach((p, k) => { if (isGlass(p) || hidden(p, mode) || !drawnTier(p)) return; pass.setBindGroup(1, g1, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
+      pass.setPipeline(fadeT < 1 ? pipelineFade : pipeline); pass.setBindGroup(0, g0);
+      // Largest first: the skins go down before what they hide (the tiler culls the rest before shading).
+      order.forEach((k) => { const p = parts[k]; if (isGlass(p) || hidden(p, mode) || !drawnTier(p)) return; pass.setBindGroup(1, g1, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
     },
     drawShadow(pass, cascade) {
       pass.setPipeline(shadowPipeline); pass.setBindGroup(0, g0s[cascade]);

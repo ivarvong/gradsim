@@ -55,15 +55,19 @@ fn srNoise(p: vec2f) -> f32 {
   let i = floor(p); let u = fract(p); let w = u * u * (3.0 - 2.0 * u);
   return mix(mix(srHash(i), srHash(i + vec2f(1.0, 0.0)), w.x), mix(srHash(i + vec2f(0.0, 1.0)), srHash(i + vec2f(1.0, 1.0)), w.x), w.y);
 }
-fn srFbm(p: vec2f) -> f32 { var a = 0.5; var q = p; var s = 0.0; for (var k = 0; k < 4; k++) { s += a * srNoise(q); q = q * 2.03 + vec2f(1.7, 9.2); a *= 0.5; } return s; }
+fn srFbm(p: vec2f) -> f32 { var a = 0.5; var q = p; var s = 0.0; for (var k = 0; k < 3; k++) { s += a * srNoise(q); q = q * 2.03 + vec2f(1.7, 9.2); a *= 0.5; } return s; }
 fn srEdge(s: f32) -> f32 { if (s >= SR_TIPLE) { return SR_HS; } let x = clamp(s / SR_EDS, 0.0, ${NE - 1}.999); let k = u32(x); return mix(SR_EDGE[k], SR_EDGE[k + 1u], fract(x)); }
 fn srTeS(az: f32) -> f32 { return SR_TER - az / SR_TES; }
 // Distance (m) to the nearest seam of a sorted list, and the interval's index.
 fn srSeams(which: i32, x: f32) -> vec2f {
-  var d = 1e3; var idx = 0.0;
-  if (which == 0) { for (var k = 0; k < ${st.length}; k++) { let e = x - SR_ST[k]; d = min(d, abs(e)); if (e > 0.0) { idx = f32(k + 1); } } }
-  else { for (var k = 0; k < ${rb.length}; k++) { let e = x - SR_RB[k]; d = min(d, abs(e)); if (e > 0.0) { idx = f32(k + 1); } } }
-  return vec2f(d, idx);
+  // Binary search (the lists are sorted): idx = how many seams lie below x; the nearest is idx - 1 or idx.
+  let n = select(${rb.length}, ${st.length}, which == 0);
+  var lo = 0; var hi = n;
+  for (var it = 0; it < 7; it++) { if (lo < hi) { let mid = (lo + hi) / 2; let v = select(SR_RB[min(mid, ${rb.length - 1})], SR_ST[mid], which == 0); if (v < x) { lo = mid + 1; } else { hi = mid; } } }
+  var d = 1e3;
+  if (lo > 0) { d = min(d, abs(x - select(SR_RB[min(lo - 1, ${rb.length - 1})], SR_ST[lo - 1], which == 0))); }
+  if (lo < n) { d = min(d, abs(x - select(SR_RB[min(lo, ${rb.length - 1})], SR_ST[lo], which == 0))); }
+  return vec2f(d, f32(lo));
 }
 // A seam's darkness at distance d (m): a 1.2 mm line, its strength fading as the pixel outgrows it.
 fn srLine(d: f32, fw: f32, w: f32) -> f32 { let ww = max(w, fw * 0.75); return smoothstep(ww, ww * 0.3, d) * min(1.0, w / ww * 1.6); }

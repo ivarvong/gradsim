@@ -98,7 +98,7 @@ export function buildSR71(opts = {}) {
   const tipX = SR71_SCG - SR71_TIP.le;
   const model = {
     generation: 2, type: "sr71", baked: null, frame: "B: x forward, y up, z right; metres from the centre of gravity",
-    parts: b.parts, materials: b.materials, charts: b.charts, meta: b.meta, shading: SR71_SHADING,
+    parts: b.parts, materials: b.materials, charts: b.charts, meta: b.meta, shading: QS.get("acms") === "0" ? null : SR71_SHADING,   // ?acms=0: the plain materials (cost)
     pose: (state) => { const m = b.pose(state); for (const k of Object.keys(m)) m[k] = up(m[k]); return m; },
     // Nav lights at the tips and on the tail cone [E: PHOTO]; no landing lamp drawn as a beam (the SR-71's are in the
     // gear doors: not modelled).
