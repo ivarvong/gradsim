@@ -569,9 +569,12 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   if (model.materials.length > MAX_MATERIALS) console.warn("aircraft: materials over the table's size", model.materials.length);
   const MU = new Float32Array(MAX_MATERIALS * 12);
   const mbuf = device.createBuffer({ size: MU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  // Lamp-lit materials (`lamp: "panel"`: the post lamps, the flood's lens) glow by their circuit's level, not always:
+  // r15, unlit by day they read as white placeholders.
+  let lampLevels = { panel: 0 };
   const writeMaterials = () => {
     model.materials.slice(0, MAX_MATERIALS).forEach((m, k) => {
-      const em = Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0);
+      const em = (Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0)) * (m.lamp ? (lampLevels[m.lamp] ?? 0) : 1);
       MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, 0, 0], k * 12);
     });
     device.queue.writeBuffer(mbuf, 0, MU);
@@ -668,6 +671,8 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     refreshMaterials: writeMaterials,
     update(s, sPrev, time = 0) {
       spinning = !!pd && (s.rpm ?? 0) > 400;
+      { const sw = s.lights ?? lightsFromPanel(s.panelItems ?? s.systems?.panel, s.snapshot?.bus_voltage ?? s.systems?.bus_voltage) ?? {}, lv = sw.panel ?? s.night ?? 0;
+        if (lv !== lampLevels.panel) { lampLevels = { ...lampLevels, panel: lv }; writeMaterials(); } }
       const poseNow = model.pose(s), posePrev = sPrev === s ? poseNow : model.pose(sPrev);
       parts.forEach((p, k) => set(k, s, sPrev, poseNow, posePrev, p));
       if (pd) {
@@ -734,7 +739,7 @@ export function defaultLamps(model, s, time) {
   const dome = sw.dome ?? 0, panel = sw.panel ?? night;
   if (dome > 0 && L.dome) out.push({ ...L.dome, candela: L.dome.candela * dome, color: [1, 0.9, 0.75], range: 3, cabin: true });
   if (panel > 0) {
-    for (const l of L.panelFlood ?? []) out.push({ ...l, candela: l.candela * panel, color: [1, 0.25, 0.12], range: 1.2, cabin: true });
+    for (const l of L.panelFlood ?? []) out.push({ ...l, candela: l.candela * panel, color: [1, 0.25, 0.12], range: 1.6, cabin: true });
     for (const l of (L.panelPosts ?? []).slice(0, 8)) out.push({ ...l, candela: l.candela * panel, color: [1, 0.85, 0.7], range: 0.5, cabin: true });
   }
   return out;

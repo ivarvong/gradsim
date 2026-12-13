@@ -58,8 +58,8 @@ export const MATERIALS = [
   { name: "artCard", baseColor: [0.55, 0.53, 0.45], metallic: 0, roughness: 0.7, coat: 0, kind: "art" },             // paper
   { name: "artHorizon", baseColor: [0.2, 0.3, 0.5], metallic: 0, roughness: 0.5, coat: 0, kind: "art" },
   { name: "artLit", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 180 },   // the radios' gas-discharge displays (cd/m^2 at full)
-  { name: "postLamp", baseColor: [0.9, 0.85, 0.7], metallic: 0, roughness: 0.3, coat: 0, kind: "emissive", emissive: 60 },
-  { name: "floodLens", baseColor: [0.9, 0.86, 0.74], metallic: 0, roughness: 0.25, coat: 0, kind: "emissive", emissive: 80 },
+  { name: "postLamp", baseColor: [0.9, 0.85, 0.7], metallic: 0, roughness: 0.3, coat: 0, kind: "emissive", emissive: 60, lamp: "panel" },
+  { name: "floodLens", baseColor: [0.32, 0.03, 0.02], metallic: 0, roughness: 0.2, coat: 0, kind: "emissive", emissive: 80, lamp: "panel" },   // red
 ];
 
 // ---- The panel's frame: local x right, y up the face, z towards the pilot (metres) ---------------------------------
@@ -94,12 +94,22 @@ export function panelInputs(state = {}) {
   };
 }
 
+/** The overhead console's flood lamp: page FS/WL (inches), its position and aim in B. */
+const FLOOD = {
+  fs: 38.5, wl: 35.9,
+  pos() { return fromPage(atPage(this.fs, 0, this.wl)); },
+  dir() { const a = this.pos(), b = fromPage(atPage(PANEL.fs, -6, PANEL.midWL + 3)), v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], n = Math.hypot(...v); return v.map((x) => x / n); },
+};
 export function lights() {
   // Both are hooded: a cone each (render.js reads beamDeg; without one a lamp is omnidirectional, which lit the
   // headliner and the doorposts as brightly as the faces at night, r03..r07).
   return {
-    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, -0.5, -0.866]), candela: 0.02, beamDeg: 110 })),
-    panelFlood: LAMPS.flood.map((p) => ({ position: fromPage(p), direction: dirB([0, -0.6, -0.8]), candela: LAMPS.floodCd, beamDeg: 140 })),   // down and into the panel: the top row too (r08)
+    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, -0.5, -0.866]), candela: 0.008, beamDeg: 110 })),
+    // The 172P's flood: "a single red flood light is mounted on the forward edge of the overhead console" (172P POH,
+    // 30 May 1980, sec. 7 Lighting Systems, p. 7-28). Aimed at the panel's middle; 1.7 cd puts the same 3 lux on the
+    // faces from 0.75 m as LAMPS.floodCd did from the glareshield's lip (0.12 cd at 0.2 m). (r15: the four glareshield
+    // flood lenses it replaces read as unlit white placeholders by day, and the 172P has none.)
+    panelFlood: [{ position: FLOOD.pos(), direction: FLOOD.dir(), candela: 1.0, beamDeg: 55 }],
   };
 }
 
@@ -523,7 +533,13 @@ export function generate(model) {
   function inPlateAt(b, w) { return b > FLIGHT_PLATE.b0 && b < FLIGHT_PLATE.b1 && w > FLIGHT_PLATE.w0 && w < FLIGHT_PLATE.w1; }
 
   // The flood lamps under the glareshield's lip (B directly).
-  for (const p of LAMPS.flood) { const q = fromPage(p); fixed.rbox([q[0], q[1] - 0.002, q[2]], [0.004, 0.002, 0.013], 0.001, { mat: M("floodLens"), segs: 1 }); }
+  // The overhead console (between the visors, ahead of the dome lamp) with the red flood lamp in its forward edge.
+  {
+    const c = fromPage(atPage(FLOOD.fs + 3.2, 0, FLOOD.wl + 0.35));
+    fixed.rbox(c, [3.4 * IN, 0.38 * IN, 2.1 * IN], 0.006, { mat: M("bezelBlack") });
+    const q = FLOOD.pos(), d = FLOOD.dir();
+    fixed.lathe([[0.55 * IN, 0], [0.55 * IN, 1.5 * MM], [0.42 * IN, 2.5 * MM], [0.00001, 2.8 * MM]], { origin: q, axis: d, segs: 20, mat: M("floodLens") });
+  }
 
   // ---- The magnetic compass on the glareshield's crown ---------------------------------------------------------------------
   {
