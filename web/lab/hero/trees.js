@@ -13,6 +13,7 @@
 //   L2  one card in seven, 2.5 x the size (same leaf area) far
 //   L3  the crown as a lumpy ellipsoid or cone             beyond (20 triangles, then 8)
 // All four take colour, occlusion and normals from the same functions of the tree and of the position in its crown.
+import { bogusTree } from "./veg/place.js";
 import { shader } from "./gpu.js";
 import { FRAME_WGSL } from "./shaders/common.js";
 import { GBUF_WGSL } from "./terrain.js";
@@ -474,6 +475,10 @@ export async function createTrees(gpu, frameBuffer, shadowFrameBuffers, T, gbufF
   const VB = GPUBufferUsage.VERTEX, IB = GPUBufferUsage.INDEX;
   const buf = (data, usage) => { const b = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
 
+  // Lidar defects out (veg/place.js bogusTree: heights saturated at the product's 63.75 m, needle-thin giants): drawn at
+  // zero size, so the chunks keep their layout.
+  T = { ...T, instances: T.instances.slice() };
+  for (let k = 0; k < T.count; k++) if (bogusTree(T.instances[8 * k + 3], T.instances[8 * k + 4])) { T.instances[8 * k + 3] = 0; T.instances[8 * k + 4] = 0; }
   // Instances: form per tree, then each chunk's trees ordered by form and, within a form, by 64 m cell.
   const n = T.count, form = new Uint8Array(n), order = new Uint32Array(n);
   for (let k = 0; k < n; k++) form[k] = assignForm(T.instances[8 * k + 3], T.instances[8 * k + 4], T.instances[8 * k + 5] > 0.5, 0, T.instances[8 * k + 6], FORMS);
@@ -589,7 +594,9 @@ export async function createTrees(gpu, frameBuffer, shadowFrameBuffers, T, gbufF
         if (planes && outside(c.centre, c.r, planes)) continue;
         const d = dist(c.centre, cam);
         stats.trees += c.count;
-        if (holds(d, c.r, R2, INF)) L.blob.push([blobRange[d < 3200 ? 1 : 2], c.count, c.first, d]);
+        // Never the octahedron in view: beyond 3.2 km it drew every crown as a diamond (deciduous "kites" and, with the
+        // conifer profile, black spindles: a tall pine on a Kensico island). The 20-face icosphere costs 12 triangles more a tree.
+        if (holds(d, c.r, R2, INF)) L.blob.push([blobRange[1], c.count, c.first, d]);
         if (holds(d, c.r, R1, R2)) { L.core1.push([blobRange[1], c.count, c.first, d]); for (const g of c.groups) L.l2.push([meshRange[g.form][2], g.count, g.first, d]); }
         if (holds(d, c.r, 0, R1)) {
           L.core0.push([blobRange[0], c.count, c.first, d]);

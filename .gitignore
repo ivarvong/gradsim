@@ -14,3 +14,6 @@ venv/
 .env*
 .dev.vars*
 dist/
+
+# full vegmap product (20 MB, rebuilt by bake/vegmap.py; the runtime vegcrown-*.webp is committed)
+web/world/vegmap-*.webp

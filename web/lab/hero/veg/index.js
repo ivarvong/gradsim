@@ -10,7 +10,9 @@ import { paintAtlas } from "./atlas.js";
 import { cullWGSL, meshWGSL } from "./shaders.js";
 import { createImpostors } from "./impostor.js";
 import { createCanopy } from "./canopy.js";
-import { placeLidarTrees, makeTileSource, TILE_CAP, INST_FLOATS } from "./place.js";
+import { placeLidarTrees, makeTileSource, makeUnderSource, TILE_CAP, INST_FLOATS } from "./place.js";
+import { loadVegMap } from "./vegmap.js";
+import { createGrass } from "./grass.js";
 
 const TILES = 2;
 export const WGSL = {};   // filled at start (the shaders are specialised by species and form counts)
@@ -25,6 +27,7 @@ export function formsFor(biome) {
     const sp = SPECIES[SPECIES_INDEX[id]], small = sp.H < 8;
     forms.push({ species: SPECIES_INDEX[id], id, open: small ? 0.3 : 0, seed: forms.length + 1 });
     if (!small && !["tulip", "black-birch", "hemlock"].includes(id)) forms.push({ species: SPECIES_INDEX[id], id, open: 0.8, seed: forms.length + 1 });
+    if (id === "shrub" || id === "dogwood") forms.push({ species: SPECIES_INDEX[id], id, open: 0.7, seed: forms.length + 101 });   // a second shape: no two shrubs alike
   }
   return forms;
 }
@@ -77,9 +80,19 @@ export async function createVegetation(ctx) {
   // Measured trees first (static); then a pool of tile blocks for the trees derived from the canopy grid around the camera.
   const R = (Q.get("treeR") ?? (high ? "45,190,2200" : "70,300,3000")).split(",").map(Number);
   const nLidar = objects.trees?.count ?? 0, tb = objects.trees?.bounds;
-  const src = Q.get("vegTiles") === "0" ? null : makeTileSource(forms, { world, biome, groundAt, skipBox: tb ? [tb[0], tb[2], tb[3], tb[5]] : null, vegmap: ctx.vegmap ?? null });
+  // The NAIP crown-likelihood raster (bake/vegmap.py): trees stand where the photograph shows crowns. Optional.
+  let vegmap = ctx.vegmap ?? null;
+  if (!vegmap && Q.get("vegmap") !== "0" && typeof location !== "undefined") {
+    try { vegmap = await loadVegMap(ctx.worldBase ?? new URL("/world/", location.href).href, { frame }); } catch (e) { console.warn("veg: no vegmap:", e.message); }
+  }
+  const tVegmap = performance.now();
+  const src = Q.get("vegTiles") === "0" ? null : makeTileSource(forms, { world, biome, groundAt, skipBox: tb ? [tb[0], tb[2], tb[3], tb[5]] : null, vegmap });
+  // Understory and edge mantle: its own source and slots, streamed only as far as small plants are drawn.
+  const under = Q.get("vegUnder") === "0" ? null : makeUnderSource(forms, { world, biome, groundAt, vegmap });
+  const UNDER_REACH = Number(Q.get("underR") ?? 900);
   const TILES_MAX = src ? Math.ceil(Math.PI * (R[2] + 2.5 * src.size) ** 2 / (src.size * src.size)) : 0;
-  const CAP = nLidar + TILES_MAX * TILE_CAP;
+  const UNDER_MAX = under ? Math.ceil(Math.PI * (UNDER_REACH + 2.5 * under.size) ** 2 / (under.size * under.size)) : 0;
+  const CAP = nLidar + (TILES_MAX + UNDER_MAX) * TILE_CAP;
   const instData = new Float32Array(Math.max(1, CAP) * INST_FLOATS);
   const placed = placeLidarTrees(objects.trees, forms, { world, biome, groundAt, out: instData });
   const count = CAP;
@@ -161,38 +174,48 @@ export async function createVegetation(ctx) {
   // ---- impostors (baked here from the same meshes) ----
   const impostors = Q.get("vegImp") === "0" ? null : await createImpostors(ctx, { forms, cfg, shared: { bgl0, bgl1, bgl2, g1, meshV, meshI, buffers, vegB, spB, fmB, atlasA, atlasN, atlasS }, high, WGSL });
 
-  // ---- streaming of the derived trees: tiles within impostor range of the eye, nearest first ----
-  const tiles = new Map(), freeSlots = Array.from({ length: TILES_MAX }, (_, k) => TILES_MAX - 1 - k);
-  let derived = 0;
-  function stream(eye, budgetMs) {
-    if (!src) return;
-    const t0 = performance.now(), reach = R[2] + 1.2 * src.size;
+  // ---- streaming of the derived trees and the understory: tiles within reach of the eye, nearest first ----
+  const pools = [];
+  if (src) pools.push({ src, reach: R[2] + 1.2 * src.size, first: 0, tiles: new Map(), free: Array.from({ length: TILES_MAX }, (_, k) => TILES_MAX - 1 - k), n: 0 });
+  if (under) pools.push({ src: under, reach: UNDER_REACH, first: TILES_MAX, tiles: new Map(), free: Array.from({ length: UNDER_MAX }, (_, k) => UNDER_MAX - 1 - k), n: 0 });
+  function streamPool(P, eye, t0, budgetMs) {
+    const { src: S, reach, tiles } = P;
     for (const [key, t] of tiles) {
-      const c = src.centre(t.ti, t.tj);
-      if (Math.hypot(c[0] - eye[0], c[1] - eye[2]) <= reach + src.size) continue;
-      const o = nLidar + t.slot * TILE_CAP;
+      const c = S.centre(t.ti, t.tj);
+      if (Math.hypot(c[0] - eye[0], c[1] - eye[2]) <= reach + S.size) continue;
+      const o = nLidar + (P.first + t.slot) * TILE_CAP;
       for (let q = 0; q < TILE_CAP; q++) instData[(o + q) * INST_FLOATS + 3] = 0;
       device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, TILE_CAP * INST_FLOATS);
-      derived -= t.n; tiles.delete(key); freeSlots.push(t.slot);
+      P.n -= t.n; tiles.delete(key); P.free.push(t.slot);
     }
-    const [ti0, tj0] = src.tileOf(eye[0], eye[2]), rT = Math.ceil(reach / src.size), want = [];
-    for (let ti = Math.max(0, ti0 - rT); ti <= Math.min(src.rows - 1, ti0 + rT); ti++) for (let tj = Math.max(0, tj0 - rT); tj <= Math.min(src.cols - 1, tj0 + rT); tj++) {
+    const [ti0, tj0] = S.tileOf(eye[0], eye[2]), rT = Math.ceil(reach / S.size), want = [];
+    for (let ti = Math.max(0, ti0 - rT); ti <= Math.min(S.rows - 1, ti0 + rT); ti++) for (let tj = Math.max(0, tj0 - rT); tj <= Math.min(S.cols - 1, tj0 + rT); tj++) {
       if (tiles.has(ti * 4096 + tj)) continue;
-      const c = src.centre(ti, tj), d = Math.hypot(c[0] - eye[0], c[1] - eye[2]);
+      const c = S.centre(ti, tj), d = Math.hypot(c[0] - eye[0], c[1] - eye[2]);
       if (d <= reach) want.push([d, ti, tj]);
     }
     want.sort((a, b) => a[0] - b[0]);
+    let done = 0;
     for (const [, ti, tj] of want) {
-      if (!freeSlots.length || performance.now() - t0 > budgetMs) break;
-      const slot = freeSlots.pop(), o = nLidar + slot * TILE_CAP, n = src.tile(ti, tj, instData, o);
+      if (!P.free.length || performance.now() - t0 > budgetMs) break;
+      const slot = P.free.pop(), o = nLidar + (P.first + slot) * TILE_CAP, n = S.tile(ti, tj, instData, o);
       device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, TILE_CAP * INST_FLOATS);
-      tiles.set(ti * 4096 + tj, { ti, tj, slot, n }); derived += n;
+      tiles.set(ti * 4096 + tj, { ti, tj, slot, n }); P.n += n; done++;
     }
-    stats.derived = derived; stats.tiles = tiles.size; stats.tilesPending = Math.max(0, want.length - (tiles.size ? 0 : 0));
+    return want.length - done;
+  }
+  function stream(eye, budgetMs) {
+    const t0 = performance.now();
+    let pending = 0;
+    // The understory first: it is near the eye and cheap.
+    for (const P of [...pools].reverse()) pending += streamPool(P, eye, t0, budgetMs);
+    stats.derived = pools[0]?.src === src ? pools[0].n : 0; stats.under = under ? pools[pools.length - 1].n : 0;
+    stats.tiles = pools.reduce((a, P) => a + P.tiles.size, 0); stats.tilesPending = pending;
   }
 
+  const grass = await createGrass(ctx, { vegB, vegmap }).catch((e) => { console.warn("veg: grass failed:", e); return null; });
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
-  const stats = { instances: count, measured: nLidar, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow,
+  const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null,
     bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0 } };
   let cascades = [null, null, null, null], reading = false, frameNo = 0, host = null;
   const writeVeg = () => {
@@ -225,7 +248,7 @@ export async function createVegetation(ctx) {
   stats.startMs = performance.now() - t0;
 
   return {
-    name: "veg", stats, state, forms, impostors,
+    name: "veg", stats, state, forms, impostors, grass,
     set host(h) { host = h; },
     setDate(iso) { state.day = seasonDay(iso, site.lat); },
     setWind(fromDeg, speed, gust = 0.6) { state.wind = [fromDeg, speed, gust]; },
@@ -235,6 +258,7 @@ export async function createVegetation(ctx) {
       writeVeg();
       impostors?.update(state);
       canopy?.update(st.eye);
+      grass?.update(st.eye);
       // Stills (the page stopped) take what they need at once; a running page spends a few milliseconds a frame.
       stream(st.eye, host?.stopped || host?.playing === false ? 400 : 3);
       device.queue.writeBuffer(indB, 0, template);
@@ -253,6 +277,7 @@ export async function createVegetation(ctx) {
       for (let f = 0; f < NF; f++) { drawBucket(pass, 0, 2 * f); drawBucket(pass, 0, 2 * f + 1); }
       impostors?.draw(pass, g0, (p) => drawBucket(p, 0, 2 * NF, false));
       canopy?.draw(pass, g0);
+      if (!st.topDown) grass?.draw(pass);
       // The cull runs in its own submission, queued before the frame's (this encoder is still open): the draws above
       // read the indirect and visible buffers when they execute.
       CU.set([...st.eye, count], 0);

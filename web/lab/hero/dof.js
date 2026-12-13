@@ -36,26 +36,23 @@ import { FRAME_WGSL } from "./shaders/common.js";
 const RINGS = 4, TAPS = 1 + 4 * RINGS * (RINGS + 1);   // 81: rings of 8 k taps at radius k / RINGS, uniform in area
 const TILE = 8;
 
-/** The kernel, on the unit disc and on the unit hexagon (circumradius 1, a flat side up), as WGSL constant arrays. */
+/** The kernel on the unit disc, as a WGSL constant array; the aperture's polygon is applied per tap in the shader. */
 function kernels() {
-  const c = ["vec2f(0.0, 0.0)"], h = ["vec2f(0.0, 0.0)"];
+  const c = ["vec2f(0.0, 0.0)"];
   for (let k = 1; k <= RINGS; k++) {
     const n = 8 * k, r = k / RINGS;
     for (let j = 0; j < n; j++) {
       const a = (j + (k % 2) * 0.5) / n * 2 * Math.PI;
-      // The hexagon's edge in direction a, relative to its circumradius.
-      const s = Math.PI / 3, e = Math.cos(s / 2) / Math.cos((((a % s) + s) % s) - s / 2);
       c.push(`vec2f(${(Math.cos(a) * r).toFixed(5)}, ${(Math.sin(a) * r).toFixed(5)})`);
-      h.push(`vec2f(${(Math.cos(a) * r * e).toFixed(5)}, ${(Math.sin(a) * r * e).toFixed(5)})`);
     }
   }
-  return `const TAPS: i32 = ${TAPS};\nconst KC = array<vec2f, ${TAPS}>(${c.join(", ")});\nconst KH = array<vec2f, ${TAPS}>(${h.join(", ")});\n`;
+  return `const TAPS: i32 = ${TAPS};\nconst KC = array<vec2f, ${TAPS}>(${c.join(", ")});\n`;
 }
 
 const DOF_WGSL = /* wgsl */`
 struct Dof {
-  a: vec4f,   // cocInf, cocSlope (output pixels of radius), largest radius (output pixels), 1 = hexagonal aperture
-  b: vec4f,   // cos and sin of the aperture's rotation, debug view (1 = the CoC, 2 = the far field, 3 = the near field), 0
+  a: vec4f,   // cocInf, cocSlope (output pixels of radius), largest radius (output pixels), aperture blades (0 round)
+  b: vec4f,   // cos and sin of the aperture's rotation, debug view (1 = the CoC, 2 = the far field, 3 = the near field), blade roundness
 }
 /** Signed CoC radius in output pixels at a depth-buffer value: positive behind focus, negative in front. */
 fn cocOf(D: Dof, depth: f32) -> f32 { return clamp(D.a.x - D.a.y * depth, -D.a.z, D.a.z); }
@@ -114,8 +111,20 @@ const GATHER_FS = FRAME_WGSL + DOF_WGSL + kernels() + /* wgsl */`
 @group(0) @binding(2) var tileT: texture_2d<f32>;
 @group(0) @binding(3) var lin: sampler;
 struct Fields { @location(0) far: vec4f, @location(1) near: vec4f }
+// The aperture: an n-bladed polygon (n = D.a.w, circumradius 1, a flat side down before rotation), its sides bowed
+// toward the circle by the blades' curvature (D.b.w: 1 a circle). A bokeh disc is the aperture's image, so its shape
+// is this polygon at every CoC. Its area is less than the circle's (a pentagon 0.76): the taps move in, and each tap's
+// weight (1 / its own disc's area, below) is the circle's, a 5-24 % brightening of polygonal bokeh, as before with
+// the hexagon. APPROXIMATION.
 fn tap(k: i32) -> vec2f {
-  let o = select(KC[k], KH[k], D.a.w > 0.5);
+  var o = KC[k];
+  let n = D.a.w;
+  if (n >= 3.0 && k > 0) {
+    let s = 2.0 * PI / n;
+    let a = atan2(o.y, o.x) + PI * 0.5;
+    let e = cos(PI / n) / cos(a - s * floor(a / s) - PI / n);
+    o *= mix(e, 1.0, D.b.w);
+  }
   return vec2f(o.x * D.b.x - o.y * D.b.y, o.x * D.b.y + o.y * D.b.x);
 }
 @fragment fn fs(i: FsOut) -> Fields {
@@ -294,10 +303,15 @@ export async function createDof(gpu, frameBuffer, { ow, oh, histViews }) {
     setDepth(view) { depthView = view; if (R) build(); pick = null; },
     /** The output view (output resolution HDR), allocated on first use. */
     get outView() { if (!R) build(); return R.v.out; },
-    /** `lens`: lensCoc's answer; `o`: { hex (bool), rotation (rad), debug (0..3) }. */
+    /**
+     * `lens`: lensCoc's answer; `o`: { blades (0 round; else the count; hex: true = 6), N, rotation (rad), debug (0..3),
+     * roundness (0..1; default from N: rounded blades open to a circle near full aperture and close to the polygon by
+     * f/8, 1 at f/1.4-f/2, 0.4 at f/4, 0 from f/8: CHOSEN after the look of a modern rounded-blade lens) }.
+     */
     setLens(lens, o = {}) {
-      const rot = o.rotation ?? 0;
-      DU.set([lens.cocInf, lens.cocSlope, lens.maxR, o.hex ? 1 : 0, Math.cos(rot), Math.sin(rot), o.debug ?? 0, 0]);
+      const rot = o.rotation ?? 0, blades = o.blades ?? (o.hex ? 6 : 0);
+      const round = o.roundness ?? (o.N ? Math.min(1, Math.max(0, (3 - Math.log2(o.N)) / 2.5)) : 0);
+      DU.set([lens.cocInf, lens.cocSlope, lens.maxR, blades, Math.cos(rot), Math.sin(rot), o.debug ?? 0, round]);
       device.queue.writeBuffer(dbuf, 0, DU);
     },
     /** Reads history `flip` (TAA's output this frame) and the depth; writes outView. */

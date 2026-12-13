@@ -14,6 +14,7 @@ import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { MAT } from "../lighting.js";
 import { LIVERY_WGSL, drawRegistration } from "./c172/livery.js";
+import { bakeOcclusion } from "./gpu-ao.js";
 
 const MAX_MATERIALS = 160, MAX_CHARTS = 64;
 export const KIND = { plain: 0, paint: 1, metal: 2, glass: 3, emissive: 4, art: 5, cavity: 6 };
@@ -21,7 +22,7 @@ export const GRAIN = { none: 0, orangepeel: 1, brushed: 2, cast: 3, leather: 4, 
 export const LINE = { none: 0, butt: 1, lap: 2, rivets: 3, double: 4, screws: 5, hinge: 6 };
 
 const PART_WGSL = /* wgsl */`
-struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f }   // flags: x 1 = interior, y ambient share (enclosure), z spare, w spare
+struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f, extra: vec4f }   // flags: x 1 = interior, y ambient share (enclosure), z spare, w spare; extra: the prop disc's sweep (rad per exposure)
 // base: rgb + metallic; surf: roughness, coat, kind, emissive (cd/m^2); fx: grain, f0cut, spare, spare
 struct Material { base: vec4f, surf: vec4f, fx: vec4f }
 struct Materials { m: array<Material, ${MAX_MATERIALS}> }
@@ -285,7 +286,8 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
     let lv = livery(i.local, nb, P.flags.z, max(fw, 1e-4));
     albedo = mix(albedo, lv.rgb, min(lv.a, 1.0));
     let matte = sat(lv.a - 1.0);   // the anti-glare panel: flat black, no coat
-    coat *= 1.0 - matte; rough = mix(rough, 0.86, matte); f0cut = mix(f0cut, 0.5, matte);
+    // Satin, not chalk: weathered anti-glare enamel still shows the sky in a broad sheen at grazing angles.
+    coat *= 1.0 - matte; rough = mix(rough, 0.62, matte); f0cut = mix(f0cut, 0.8, matte);
     let w = wear(i.local, nb, P.flags.z);
     albedo = mix(albedo * (1.0 - 0.7 * sat(dirt + w.dirt)), vec3f(0.035, 0.03, 0.026), w.soot);
     albedo = mix(albedo, vec3f(0.32, 0.31, 0.29), w.chip);
@@ -410,16 +412,34 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
 @fragment fn fsProp(i: VOut) -> @location(0) vec4f {
   let r = length(i.local.yz);          // local: x along the shaft, disc in yz, radius 1 at the tip
   if (r > 1.0 || r < P.flags.y) { discard; }
-  let chord = P.flags.z * (1.0 - 0.55 * smoothstep(0.55, 1.0, r)) * smoothstep(1.0, 0.94, r);
-  var cover = sat(P.flags.x * chord / (2.0 * PI * max(r, 0.05)));
-  let ang = atan2(i.local.z, i.local.y) + P.flags.w;
-  cover *= 0.8 + 0.2 * cos(ang * P.flags.x);
+  // What the camera records: over the exposure t each blade sweeps an angle S = omega t (P.extra.x). A point the blade
+  // passes is covered for w / omega of it (w = chord / r, its angular width), so it records the fraction w / S, and only
+  // inside the sector the blade swept. At 2400 rpm and 1/120 s, S = 120 deg: two soft smeared blades, darker towards
+  // the roots (wider chord at a smaller radius), fading to nothing at the rounded tips; at 1/1000 s nearly sharp blades.
+  let n = P.flags.x;
+  let w = P.flags.z * (1.25 - 0.85 * smoothstep(0.25, 1.0, r)) * sqrt(sat((1.0 - r) / 0.12)) / max(r, 0.05);
+  let S = max(P.extra.x, 1e-3);
+  let a = atan2(i.local.z, i.local.y);
+  var cover = 0.0;
+  if (S * n >= 2.0 * PI) {
+    cover = sat(n * w / (2.0 * PI));
+  } else {
+    for (var k = 0.0; k < n; k += 1.0) {
+      let th = P.flags.w + k * 2.0 * PI / n;
+      let rel = fract((th - a) / (2.0 * PI)) * 2.0 * PI;   // 0..2pi: how far the blade has gone past a
+      let e = max(w, 0.02);
+      let inSweep = smoothstep(-e, e * 0.5, rel) * smoothstep(S + e, S - e * 0.5, rel) + smoothstep(2.0 * PI - e, 2.0 * PI, rel);
+      cover += sat(inSweep) * sat(w / max(S, w));
+    }
+  }
+  cover = sat(cover);
   let N = normalize(i.normal);
   let V = normalize(F.camPos.xyz - i.world);
   let E = sunAt(i.world) * abs(dot(N, F.sunDir.xyz)) * 0.6 + textureSampleLevel(irrT, linWrap, envUv(N * sign(dot(N, V))), 0.0).rgb * F.sunE.rgb;
   var albedo = select(vec3f(0.03), vec3f(0.09, 0.09, 0.095), dot(N, V) > 0.0);
-  albedo = mix(albedo, vec3f(0.75), smoothstep(0.895, 0.905, r));
-  albedo = mix(albedo, vec3f(0.5, 0.03, 0.03), smoothstep(0.945, 0.955, r));
+  // Painted tips: smeared over the whole turn they are a faint tint, not a band (r19: a lighter annulus drew the disc's
+  // outline against the sky).
+  albedo = mix(albedo, vec3f(0.12, 0.07, 0.06), 0.4 * smoothstep(0.82, 0.97, r));
   let H = normalize(V + F.sunDir.xyz);
   let spec = pow(sat(abs(dot(N, H))), 60.0) * 0.25;
   let L = (albedo / PI + spec) * E;
@@ -491,7 +511,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] });
   const bgl1 = device.createBindGroupLayout({ entries: [
-    { binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 144 } },
+    { binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 160 } },
     { binding: 1, visibility: FR, buffer: {} }, { binding: 2, visibility: FR, buffer: {} },
     { binding: 3, visibility: FR, buffer: { type: "read-only-storage" } }, { binding: 4, visibility: FR, buffer: { type: "read-only-storage" } },
     { binding: 5, visibility: FR, texture: {} }, { binding: 6, visibility: FR, texture: {} }, { binding: 7, visibility: FR, sampler: {} }] });
@@ -503,7 +523,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
     depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" },
   });
-  const sbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 144 } }] });
+  const sbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 160 } }] });
   const shadowPipeline = device.createRenderPipeline({
     label: "aircraft2 shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, sbgl1] }), vertex: { module: mod, entryPoint: "vsShadow", buffers: [{ arrayStride: VERT, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }] },
     primitive: { topology: "triangle-list", cullMode: "none", ...(gpu.features.has("depth-clip-control") ? { unclippedDepth: true } : {}) },
@@ -514,7 +534,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     { binding: 1, visibility: FR, texture: {} }, { binding: 2, visibility: FR, sampler: {} },
     { binding: 3, visibility: FR, texture: {} }, { binding: 4, visibility: FR, sampler: {} },
     { binding: 5, visibility: FR, texture: {} }] });
-  const fbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 144 } }, { binding: 1, visibility: FR, buffer: {} }] });
+  const fbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 160 } }, { binding: 1, visibility: FR, buffer: {} }] });
   const flayout = device.createPipelineLayout({ bindGroupLayouts: [fbgl0, fbgl1] });
   const blend = { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "zero", dstFactor: "one" } };
   const fwd = (entry) => device.createRenderPipeline({
@@ -547,7 +567,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
       f[o + 6] = p.uvs[k * 4]; f[o + 7] = p.uvs[k * 4 + 1]; f[o + 8] = p.uvs[k * 4 + 2]; f[o + 9] = p.uvs[k * 4 + 3];
       u[k * VERT + 40] = p.ids[k * 4]; u[k * VERT + 41] = p.ids[k * 4 + 1]; u[k * VERT + 42] = p.ids[k * 4 + 2]; u[k * VERT + 43] = p.ids[k * 4 + 3];
     }
-    return { ...p, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
+    return { ...p, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
   // The propeller disc: a unit disc in the local yz plane.
   const SEG = 64, dv = new ArrayBuffer((SEG + 2) * VERT), df = new Float32Array(dv), di = new Uint32Array(SEG * 3);
@@ -563,9 +583,12 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   if (model.materials.length > MAX_MATERIALS) console.warn("aircraft: materials over the table's size", model.materials.length);
   const MU = new Float32Array(MAX_MATERIALS * 12);
   const mbuf = device.createBuffer({ size: MU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  // Lamp-lit materials (`lamp: "panel"`: the post lamps, the flood's lens) glow by their circuit's level, not always:
+  // r15, unlit by day they read as white placeholders.
+  let lampLevels = { panel: 0 };
   const writeMaterials = () => {
     model.materials.slice(0, MAX_MATERIALS).forEach((m, k) => {
-      const em = Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0);
+      const em = (Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0)) * (m.lamp ? (lampLevels[m.lamp] ?? 0) : 1);
       MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, 0, 0], k * 12);
     });
     device.queue.writeBuffer(mbuf, 0, MU);
@@ -611,11 +634,11 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
   const g0s = shadowFrameBuffers.map((b) => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: b } }] }));
   let g1 = null;
-  const bind = () => { g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }, { binding: 1, resource: { buffer: mbuf } }, { binding: 2, resource: { buffer: cbuf } }, { binding: 3, resource: { buffer: lbuf } }, { binding: 4, resource: { buffer: fbuf } }, { binding: 5, resource: artT.createView() }, { binding: 6, resource: regT.createView() }, { binding: 7, resource: linS }] }); };
+  const bind = () => { g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }, { binding: 2, resource: { buffer: cbuf } }, { binding: 3, resource: { buffer: lbuf } }, { binding: 4, resource: { buffer: fbuf } }, { binding: 5, resource: artT.createView() }, { binding: 6, resource: regT.createView() }, { binding: 7, resource: linS }] }); };
   bind();
-  const g1s = device.createBindGroup({ layout: sbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }] });
+  const g1s = device.createBindGroup({ layout: sbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }] });
   const fg0 = device.createBindGroup({ layout: fbgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: atmo.env.createView() }, { binding: 2, resource: atmo.linWrapU }, { binding: 3, resource: atmo.trans.createView() }, { binding: 4, resource: atmo.lin }, { binding: 5, resource: atmo.irr.createView() }] });
-  const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }, { binding: 1, resource: { buffer: mbuf } }] });
+  const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }] });
 
   /** Body -> W as a column-major mat4 from the flight state. */
   const bodyMatrix = (s) => { const B = s.bodyToW, p = s.posW; return new Float32Array([B[0], B[3], B[6], 0, B[1], B[4], B[7], 0, B[2], B[5], B[8], 0, p[0], p[1], p[2], 1]); };
@@ -629,6 +652,16 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     return mul(bodyMatrix(s), new Float32Array([ax[0], ax[1], ax[2], 0, e1[0] * r, e1[1] * r, e1[2] * r, 0, e2[0] * r, e2[1] * r, e2[2] * r, 0, c[0], c[1], c[2], 1]));
   };
   let spinning = true, hasBake = !!model.baked?.ao;
+  // No file bake for this geometry: bake the occlusion on the GPU now, into the vertex buffers (gpu-ao.js).
+  // ?acao=0 skips it (to compare); ?acaodirs= and ?acaosize= set its quality.
+  const AQ = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
+  if (!hasBake && AQ.get("acao") !== "0") {
+    try {
+      const r = await bakeOcclusion(device, parts.map((p) => ({ ...p, opaque: !p.transparent })), { directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? 3072) });
+      hasBake = true; model.aoBake = r;
+      console.log(`[aircraft] occlusion baked on the GPU: ${r.directions} directions, ${r.size}^2 (${r.texelMm.toFixed(1)} mm texels), ${r.ms.toFixed(0)} ms`);
+    } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }
+  }
   const isGlass = (p) => !!p.transparent;
   const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot");
   const set = (k, s, sPrev, poseNow, posePrev, p) => {
@@ -651,13 +684,21 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     /** Re-read the materials table (after a change to emissive levels). */
     refreshMaterials: writeMaterials,
     update(s, sPrev, time = 0) {
-      spinning = !!pd && (s.rpm ?? 0) > 400;
+      // At speed by rpm, or by the blades' turn between frames when a state carries no rpm (r20: the photo shots'
+      // state had none; the blades drawn turning were averaged by the TAA into a disc with a bright rim at the tips).
+      const dA = Math.abs(((s.propAngle ?? 0) - (sPrev?.propAngle ?? 0) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+      spinning = !!pd && ((s.rpm ?? 0) > 400 || dA > 0.35);
+      { const sw = s.lights ?? lightsFromPanel(s.panelItems ?? s.systems?.panel, s.snapshot?.bus_voltage ?? s.systems?.bus_voltage) ?? {}, lv = sw.panel ?? s.night ?? 0;
+        if (lv !== lampLevels.panel) { lampLevels = { ...lampLevels, panel: lv }; writeMaterials(); } }
       const poseNow = model.pose(s), posePrev = sPrev === s ? poseNow : model.pose(sPrev);
       parts.forEach((p, k) => set(k, s, sPrev, poseNow, posePrev, p));
       if (pd) {
         const k = parts.length;
         PU.set(discMatrix(s), k * 64); PU.set(discMatrix(sPrev), k * 64 + 16);
         PU.set([pd.bladeCount ?? 2, (pd.hubRadius ?? 0.1) / pd.radius, pd.bladeChordFraction ?? 0.16, s.propAngle ?? 0], k * 64 + 32);
+        // The exposure: the state's shutter (s), else the hero camera's (camera.js S.camera.t), else 1/120 s (180 deg at 60 fps).
+        const tExp = s.shutter ?? globalThis.hero?.S?.camera?.t ?? 1 / 120;
+        PU.set([(s.rpm ?? 2400) / 60 * 2 * Math.PI * tExp, tExp, 0, 0], k * 64 + 36);
       }
       device.queue.writeBuffer(pbuf, 0, PU);
       // Lamps: body positions to W; the cabin's box for the cabin lamps.
@@ -698,8 +739,18 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
  * { landing, taxi, beacon, strobe, nav, dome (0..1), panel (0..1) }; absent: beacon and strobes flashing, landing lamp
  * on below 300 m above the ground, cabin lamps by `state.night` (0..1).
  */
+export function lightsFromPanel(P, bus) {
+  if (!P || typeof P !== "object") return null;
+  const on = (k) => (bus === undefined || bus > 18) && (P[k] ?? 0) > 0;
+  return { landing: on("landing_light"), taxi: on("taxi_light"), beacon: on("beacon"), strobe: on("strobe"), nav: on("nav_lights"),
+    dome: on("dome_light") ? 1 : 0, panel: on("master_battery") ? Math.min(1, (P.panel_lights ?? 0) / 10) : 0 };
+}
 export function defaultLamps(model, s, time) {
-  const L = model.lights, sw = s.lights ?? {}, out = [], night = s.night ?? 0;
+  const L = model.lights, out = [], night = s.night ?? 0;
+  // The systems' panel items (docs/systems-state.md, schema 8: core.panel() by name, as s.panelItems or
+  // s.systems.panel) and the main bus (s.snapshot.bus_voltage) decide the lamps when the page passes them; a page's own
+  // s.lights wins; with neither, the defaults below.
+  const sw = s.lights ?? lightsFromPanel(s.panelItems ?? s.systems?.panel, s.snapshot?.bus_voltage ?? s.systems?.bus_voltage) ?? {};
   const flash = (l) => { const ph = ((time / l.period + l.phase + 0.31) % 1 + 1) % 1; return ph * l.period < Math.max(l.duration, 1 / 30); };
   if ((sw.landing ?? ((s.agl ?? 1e9) < 300)) && L.landing) out.push({ ...L.landing, color: [1, 0.93, 0.82], range: 400 });
   if ((sw.taxi ?? false) && L.taxi) out.push({ ...L.taxi, color: [1, 0.93, 0.82], range: 150 });
@@ -708,7 +759,7 @@ export function defaultLamps(model, s, time) {
   const dome = sw.dome ?? 0, panel = sw.panel ?? night;
   if (dome > 0 && L.dome) out.push({ ...L.dome, candela: L.dome.candela * dome, color: [1, 0.9, 0.75], range: 3, cabin: true });
   if (panel > 0) {
-    for (const l of L.panelFlood ?? []) out.push({ ...l, candela: l.candela * panel, color: [1, 0.25, 0.12], range: 1.2, cabin: true });
+    for (const l of L.panelFlood ?? []) out.push({ ...l, candela: l.candela * panel, color: [1, 0.25, 0.12], range: 1.6, cabin: true });
     for (const l of (L.panelPosts ?? []).slice(0, 8)) out.push({ ...l, candela: l.candela * panel, color: [1, 0.85, 0.7], range: 0.5, cabin: true });
   }
   return out;

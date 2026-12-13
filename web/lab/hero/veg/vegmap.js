@@ -2,6 +2,8 @@
 // 4-band imagery at about 5 m, for placing trees and drawing far forest where no tree was measured by lidar.
 //
 //   const veg = await loadVegMap("/world/");          // the directory that holds world.json
+// By default only the crown likelihood is loaded (the runtime copy: channels = 1, data[row * cols + col] = G);
+// with { full: true } the RGB product (channels = 4):
 //   veg.data[4 * (row * veg.cols + col) + 0]            R: NDVI byte            ndvi = veg.ndviOf(byte)
 //   veg.data[... + 1]                                   G: tree-crown likelihood, 0..255 (tree at >= 128)
 //   veg.data[... + 2]                                   B: evergreen likelihood GIVEN tree, 0..255 (see manifest.channels.b:
@@ -20,7 +22,7 @@
 import { LAT0, LON0, M_NORTH, M_EAST } from "../data/frame.js";
 
 /** The manifest of the last bake (bake/vegmap.py prints it). Used when world.json has no `vegmap` entry. */
-export const VEGMAP_MANIFEST = "vegmap-000000000000.json";
+export const VEGMAP_MANIFEST = "vegmap-059fbf741c4a.json";
 
 const BITMAP = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
 
@@ -48,19 +50,33 @@ export async function loadVegMap(base, opts = {}) {
     g.drawImage(bmp, 0, 0); bmp.close?.();
     return g.getImageData(0, 0, g.canvas.width, g.canvas.height);
   });
-  const img = await decode(await fetchBytes(base + manifest.file));
+  // The renderer reads the runtime copy (`manifest.runtime`: channel G alone, greyscale, in git) unless asked for the
+  // full RGB product (`opts.full`; 20 MB, rebuilt by bake/vegmap.py, not in git). channels = 1 or 4.
+  const full = opts.full || !manifest.runtime;
+  const img = await decode(await fetchBytes(base + (full ? manifest.file : manifest.runtime.file)));
   const { cols, rows } = manifest.grid;
   if (img.width !== cols || img.height !== rows) throw new Error(`vegmap: image is ${img.width} x ${img.height}, manifest says ${cols} x ${rows}`);
   // The image's row 0 is north; ours is south.
-  const src = img.data, data = new Uint8Array(cols * rows * 4), line = cols * 4;
-  for (let r = 0; r < rows; r++) data.set(src.subarray((rows - 1 - r) * line, (rows - r) * line), r * line);
+  const channels = full ? 4 : 1, src = img.data, data = new Uint8Array(cols * rows * channels), line = cols * 4;
+  if (full) for (let r = 0; r < rows; r++) data.set(src.subarray((rows - 1 - r) * line, (rows - r) * line), r * line);
+  else for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) data[d0 + c] = src[s0 + 4 * c]; }
+  const G = full ? 1 : 0;
+  // The NDVI runtime copy (grass): one byte a pixel, row 0 south, ndvi = byte / 255 * 1.2 - 0.2.
+  let ndvi = null;
+  if (manifest.runtime_ndvi && opts.ndvi !== false) {
+    const im = await decode(await fetchBytes(base + manifest.runtime_ndvi.file)), s2 = im.data;
+    ndvi = new Uint8Array(cols * rows);
+    for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) ndvi[d0 + c] = s2[s0 + 4 * c]; }
+  } else if (full) { ndvi = new Uint8Array(cols * rows); for (let k = 0; k < cols * rows; k++) ndvi[k] = data[4 * k]; }
   const b = manifest.bounds, dLon = (b.east - b.west) / cols, dLat = (b.north - b.south) / rows;
-  const x0 = (b.west + dLon / 2 - LON0) * M_EAST, z0 = -(b.south + dLat / 2 - LAT0) * M_NORTH, dx = dLon * M_EAST, dz = -dLat * M_NORTH;
+  // The world frame (README "World interface": ctx.frame) when given; the HPN constants only as a fallback.
+  const fr = opts.frame ?? { lat0: LAT0, lon0: LON0, mNorth: M_NORTH, mEast: M_EAST };
+  const x0 = (b.west + dLon / 2 - fr.lon0) * fr.mEast, z0 = -(b.south + dLat / 2 - fr.lat0) * fr.mNorth, dx = dLon * fr.mEast, dz = -dLat * fr.mNorth;
   /** Nearest pixel's [ndvi, tree 0..1, evergreen 0..1] at a W position (clamped to the region). */
   const sample = (x, z) => {
     const j = Math.min(cols - 1, Math.max(0, Math.round((x - x0) / dx))), i = Math.min(rows - 1, Math.max(0, Math.round((z - z0) / dz)));
-    const k = 4 * (i * cols + j);
-    return [ndviOf(data[k]), data[k + 1] / 255, data[k + 2] / 255];
+    const k = channels * (i * cols + j);
+    return full ? [ndviOf(data[k]), data[k + 1] / 255, data[k + 2] / 255] : [NaN, data[k] / 255, NaN];
   };
-  return { cols, rows, x0, z0, dx, dz, data, channels: 4, row0: "south", ndviOf, sample, treeAt: (x, z) => sample(x, z)[1], manifest };
+  return { cols, rows, x0, z0, dx, dz, data, channels, crown: G, ndvi, row0: "south", ndviOf, sample, treeAt: (x, z) => sample(x, z)[1], manifest };
 }

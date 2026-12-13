@@ -14,6 +14,7 @@
 import { build } from "./c172/build.js";
 import { GEAR, EYE_B } from "./c172/lines.js";
 import { WGSL, VIEWS, LINE, MAX_MATERIALS, MAX_CHARTS } from "./lab-shaders.js";
+import { bakeOcclusion } from "./gpu-ao.js";
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -123,7 +124,7 @@ async function boot() {
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: FR, texture: { sampleType: "depth" } }, { binding: 2, visibility: FR, sampler: { type: "comparison" } }] });
   const bgl0s = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] });
   const bglP = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 96 } }] });
-  const bglT = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FR, buffer: {} }, { binding: 1, visibility: FR, buffer: {} }, { binding: 2, visibility: FR, buffer: { type: "read-only-storage" } }, { binding: 3, visibility: FR, buffer: { type: "read-only-storage" } }] });
+  const bglT = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FR, buffer: {} }, { binding: 1, visibility: FR, buffer: {} }, { binding: 2, visibility: FR, buffer: { type: "read-only-storage" } }, { binding: 3, visibility: FR, buffer: { type: "read-only-storage" } }, { binding: 4, visibility: FR, texture: {} }, { binding: 5, visibility: FR, sampler: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bglP, bglT] });
   const VERT = 48, SAMPLES = 4;
   const buffers = [{ arrayStride: VERT, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x4" }, { shaderLocation: 3, offset: 40, format: "uint8x4" }, { shaderLocation: 4, offset: 44, format: "float32" }] }];
@@ -166,9 +167,15 @@ async function boot() {
     totalTris += I.length / 3; totalVerts += n;
     const mats = new Set(); for (let k = 0; k < n; k++) mats.add(p.ids[k * 4]);
     return { name: p.name, group: p.group ?? "exterior", transparent: !!p.transparent, anim: p.anim, index, tris: I.length / 3, verts: n, centre, bounds: b, color: hue(index + 1), visible: true,
-      materials: [...mats].map((k) => model.materials[k]?.name ?? "?"), indices: I, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX), ib: mk(I, GPUBufferUsage.INDEX), count: I.length, lineIb: null };
+      materials: [...mats].map((k) => model.materials[k]?.name ?? "?"), indices: I, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(I, GPUBufferUsage.INDEX), count: I.length, lineIb: null };
   });
   const centreAll = [0, 1, 2].map((k) => (all.min[k] + all.max[k]) / 2);
+  // No file bake for this geometry: the GPU bake (gpu-ao.js), as the hero renderer does. &acao=0 skips it.
+  if (aoNote !== "baked" && Q.get("acao") !== "0") {
+    status("baking occlusion on the GPU...");
+    try { const r = await bakeOcclusion(device, parts.map((p) => ({ ...p, opaque: !p.transparent })), { stride: 12, word: 10, directions: Number(Q.get("acaodirs") ?? 160), size: Number(Q.get("acaosize") ?? 3072) }); aoNote = `GPU, ${r.directions} directions, ${r.texelMm.toFixed(1)} mm, ${r.ms.toFixed(0)} ms`; }
+    catch (e) { fail("occlusion bake: " + (e?.stack ?? e)); }
+  }
   const lineBuffer = (p) => {
     if (p.lineIb) return p.lineIb;
     const I = p.indices, L = new Uint32Array(I.length * 2);
@@ -193,7 +200,18 @@ async function boot() {
   });
   const ubuf = (data) => { const b = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const sbuf = (arr) => { const d = new Float32Array(arr.length ? arr : new Array(8).fill(0)); const b = device.createBuffer({ size: d.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, d); return b; };
-  const gT = device.createBindGroup({ layout: bglT, entries: [{ binding: 0, resource: { buffer: ubuf(MU) } }, { binding: 1, resource: { buffer: ubuf(new Uint8Array(CU)) } }, { binding: 2, resource: { buffer: sbuf(lines) } }, { binding: 3, resource: { buffer: sbuf(feats) } }] });
+  // The cockpit's artwork (the panel generator publishes meta.art; render.js's canvasTex: mips drawn down in 2D).
+  function artTexture() {
+    let canvas = null; try { canvas = model.meta.art?.()?.canvas ?? null; } catch (e) { fail("art: " + e); }
+    const w = canvas?.width ?? 4, h = canvas?.height ?? 4, mips = canvas ? 1 + Math.floor(Math.log2(Math.max(w, h))) : 1;
+    const t = device.createTexture({ size: [w, h], format: "rgba8unorm-srgb", mipLevelCount: mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    if (!canvas) return t;
+    device.queue.copyExternalImageToTexture({ source: canvas }, { texture: t }, [w, h]);
+    let cw = w, ch = h, src = canvas;
+    for (let l = 1; l < mips; l++) { cw = Math.max(1, cw >> 1); ch = Math.max(1, ch >> 1); const c2 = new OffscreenCanvas(cw, ch), x = c2.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(src, 0, 0, cw, ch); device.queue.copyExternalImageToTexture({ source: c2 }, { texture: t, mipLevel: l }, [cw, ch]); src = c2; }
+    return t;
+  }
+  const gT = device.createBindGroup({ layout: bglT, entries: [{ binding: 0, resource: { buffer: ubuf(MU) } }, { binding: 1, resource: { buffer: ubuf(new Uint8Array(CU)) } }, { binding: 2, resource: { buffer: sbuf(lines) } }, { binding: 3, resource: { buffer: sbuf(feats) } }, { binding: 4, resource: artTexture().createView() }, { binding: 5, resource: device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 }) }] });
 
   const FU = new Float32Array(52);
   const fbuf = device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
