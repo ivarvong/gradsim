@@ -9,7 +9,7 @@
 // and the next one, each an instance of a modelled specimen (specimen.js). The march evaluates those; the smooth
 // fields are the far field's stand-in bodies and the bounds everything is skipped by.
 import { fullscreenPipeline } from "../gpu.js";
-import { KINDS } from "./specimen.js";
+import { KINDS, SLOT_BASE, SLOT_COUNT } from "./specimen.js";
 
 export const SDF_M = 8192;
 export const WX_N = [1024, 1024, 512];
@@ -109,7 +109,7 @@ fn scan(q: vec2f) -> Scan {
       let r = h2(id, seed + u32(s) * 977u); let r2 = h2(id, seed + u32(s) * 977u + 331u);
       // Full-cell jitter for the small clouds (any point of the cell), so no lattice shows; the big ones stay nearer
       // their cell centres to keep their spacing.
-      let c = (vec2f(id) + 0.5 + (r.xy - 0.5) * select(0.6, 0.98, s <= 1)) * cell;
+      let c = (vec2f(id) + 0.5 + (r.xy - 0.5) * select(0.6, 0.85, s <= 1)) * cell;
       let th = thermals(c, seed);
       let reg = mix(1.0, regional(c, seed), G.b.z);
       let local = amount * reg;
@@ -126,7 +126,7 @@ fn scan(q: vec2f) -> Scan {
       if (s <= 1) { R *= 0.7 + 0.5 * th; }
       if (s == 2) { R = cell * mix(0.16, 0.3, r.w); }
       if (s == 3) { R = cell * mix(0.15, 0.3, r.w); }
-      R = floor(R / 4.0) * 4.0;
+      R = max(floor(R / 8.0), 1.0) * 8.0;             // 8 m steps: R / 8 * 4 + the slot's high bits fits f16's exact integers
       // Vertical development: the specimen's own proportions, stretched by the day's growth, kept inside the shell.
       // (Kept near 1: a modelled cloud stretched or squashed much further draws its lobes as ellipsoids, r20.)
       var vs = (0.9 + 0.2 * r2.x) * select(clamp(growth, 0.85, 1.1), 1.0, s == 3);
@@ -134,12 +134,18 @@ fn scan(q: vec2f) -> Scan {
       let vi = clamp(round((vs - 0.55) / 0.05), 0.0, 15.0);
       vs = 0.55 + 0.05 * vi;
       let d = length(q - c);
-      sdf = min(sdf, d - R);
-      if (d < R + 1.5 * texel) { top = max(top, Hs * R * vs); }
+      // A cloud reaches out to 1.2 column radii (index.js specAt: per-cloud squash and lean), so it is listed and
+      // skipped to that far; the core and coverage stay on the column.
+      sdf = min(sdf, d - 1.2 * R);
+      if (d < 1.2 * R + 1.5 * texel) { top = max(top, Hs * R * vs); }
       if (d < R) { free *= d / R; }
-      let m = d - R;
+      let m = d - 1.2 * R;
       if (m < texel) {
-        let inst = vec4f(c - q, R, f32(s * 2 + i32(r2.y > 0.5)) * 256.0 + floor(r2.z * 15.999) * 16.0 + vi);
+        // Slot: one of its population's shapes (specimen.js SLOT_BASE / SLOT_COUNT). Packed in two f16 channels:
+        // w = (slot & 7) * 256 + rotation * 16 + scale index (< 2048), z = R / 8 * 4 + slot >> 3 (decoded by instLevel).
+        let slot = u32(select(select(select(${SLOT_BASE[3]}.0, ${SLOT_BASE[2]}.0, s == 2), ${SLOT_BASE[1]}.0, s == 1), 0.0, s == 0)
+                     + floor(r2.y * select(select(select(${SLOT_COUNT[3]}.0, ${SLOT_COUNT[2]}.0, s == 2), ${SLOT_COUNT[1]}.0, s == 1), ${SLOT_COUNT[0]}.0, s == 0) * 0.9999));
+        let inst = vec4f(c - q, R / 8.0 * 4.0 + f32(slot >> 3u), f32(slot & 7u) * 256.0 + floor(r2.z * 15.999) * 16.0 + vi);
         if (m < ma) { mb = ma; ib = ia; ma = m; ia = inst; } else if (m < mb) { mb = m; ib = inst; }
       }
     } }
@@ -190,7 +196,9 @@ fn instLevel(q: vec2f, k: i32) -> Inst {
   let tc = clamp(vec2i(floor((q - r.xy) * r.z * ${Math.max(...WX_N)}.0)), vec2i(0), vec2i(${Math.max(...WX_N) - 1}));
   let c = r.xy + (vec2f(tc) + 0.5) * r.w;
   var a = textureLoad(instAT, tc, k, 0); var b = textureLoad(instBT, tc, k, 0);
-  a = vec4f(a.xy + c, a.zw); b = vec4f(b.xy + c, b.zw);
+  // Unpack (weather.js scan): R = floor(z / 4) * 8, the slot's high bits z mod 4 back into the code.
+  let za = floor(a.z / 4.0 + 0.01); let zb = floor(b.z / 4.0 + 0.01);
+  a = vec4f(a.xy + c, za * 8.0, a.w + round(a.z - za * 4.0) * 2048.0); b = vec4f(b.xy + c, zb * 8.0, b.w + round(b.z - zb * 4.0) * 2048.0);
   return Inst(a, b, 0.0);
 }
 fn instAt(q: vec2f) -> Inst {

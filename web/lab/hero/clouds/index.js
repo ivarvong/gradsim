@@ -29,9 +29,10 @@
 import { fullscreenPipeline } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL } from "../shaders/common.js";
 import { createCloudNoise, WGSL as NOISE_WGSL } from "./noise.js";
-import { createSpecimens, PUFF_WGSL, KINDS, SPECIMENS, VOX } from "./specimen.js";
+import { createSpecimens, PUFF_WGSL, KINDS, SPECIMENS, VOX, SLOT_BASE, SPEC_DECODE_WGSL } from "./specimen.js";
 const SPECIMEN_WGSL = PUFF_WGSL + `
-fn specBox(slot: f32) -> f32 { return 1.3 * select(select(select(${KINDS.tower.H}, ${KINDS.congestus.H}, slot < 5.5), ${KINDS.mediocris.H}, slot < 3.5), ${KINDS.humilis.H}, slot < 1.5) + 0.2; }
+fn specBox(slot: f32) -> f32 { return 1.3 * select(select(select(${KINDS.tower.H}, ${KINDS.congestus.H}, slot < ${SLOT_BASE[3]}.0 - 0.5), ${KINDS.mediocris.H}, slot < ${SLOT_BASE[2]}.0 - 0.5), ${KINDS.humilis.H}, slot < ${SLOT_BASE[1]}.0 - 0.5) + 0.2; }
+` + SPEC_DECODE_WGSL + /* wgsl */`
 `;
 import { createWeatherMap, WX_SAMPLE_WGSL, PRESETS, DEFAULT_STATE, shellThickness, WGSL as WX_WGSL } from "./weather.js";
 
@@ -101,19 +102,19 @@ fn specAt(q: vec2f, hr: f32, I: vec4f) -> vec3f {
   let ph = I.xy * 0.001;
   let sv = 0.5 + 0.25 * (sin(vec4f(7.31 * ph.x + 5.17 * ph.y, -4.9 * ph.x + 8.3 * ph.y + 1.7, 9.1 * ph.x - 2.3 * ph.y + 4.1, 3.3 * ph.x + 6.7 * ph.y + 2.9))
                        + sin(vec4f(-6.1 * ph.x + 3.9 * ph.y + 0.5, 5.6 * ph.x + 6.2 * ph.y + 3.3, 2.7 * ph.x + 8.8 * ph.y + 5.9, -8.4 * ph.x + 1.9 * ph.y + 0.8)));
-  let squash = 1.0 + 0.45 * sv.x;
-  let lean = (sv.yz - 0.5) * 0.32;
-  let grow = 1.0 + 0.5 * (abs(lean.x) + abs(lean.y));                 // shrink so a lean stays inside the column
+  // (r32: the squash is area-keeping, narrower one way and wider the other, and nothing shrinks for the lean: the
+  // instance maps list a cloud out to 1.2 column radii, weather.js, so a leaned or widened cloud is not cut.)
+  let squash = 1.0 + 0.4 * sv.x;
+  let lean = (sv.yz - 0.5) * 0.18;
   let yr = sat(p.y / box);
-  p.x *= squash;
-  p = vec3f(p.x * grow - lean.x * yr * 1.0 + 0.07 * sin(p.y * 3.1 + sv.w * 6.28), p.y, p.z * grow - lean.y * yr + 0.07 * cos(p.y * 2.7 + sv.w * 9.0));
-  let k = R * min(vs, 1.0) / (squash * grow * 1.12);
+  p = vec3f(p.x * squash - lean.x * yr + 0.05 * sin(p.y * 3.1 + sv.w * 6.28), p.y, p.z / sqrt(squash) - lean.y * yr + 0.05 * cos(p.y * 2.7 + sv.w * 9.0));
+  let k = R * min(vs, 1.0) / (squash * 1.1);
   let e = vec3f(abs(p.x) - 1.0, max(-p.y, p.y - box), abs(p.z) - 1.0);
   let outside = length(max(e, vec3f(0.0)));
   // (Outside the volume: the distance at its nearest face plus the distance to that face.)
   let lim = vec3f(0.5 / ${VOX}.0); 
   let u = clamp(vec3f(p.x * 0.5 + 0.5, p.y / box, p.z * 0.5 + 0.5), lim, 1.0 - lim);
-  let v = textureSampleLevel(atlasT, linC, vec3f(u.xy, (u.z + slot) / ${SPECIMENS.length}.0), 0.0);
+  let v = specDecode(textureSampleLevel(atlasT, linC, specUvw(u, slot, ${SPECIMENS.length}.0), 0.0));
   if (outside > 0.0) { return vec3f((max(v.r, 0.0) + outside) * k, 1.0, 1.0); }
   return vec3f(v.r * k, v.g, v.b);
 }

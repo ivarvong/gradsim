@@ -10,13 +10,13 @@
 // window.lab = { ready, set(o), frames(n), capture(n) }.
 import { initGPU, shader, FULLSCREEN_VS } from "../gpu.js";
 import { createCloudNoise } from "./noise.js";
-import { createSpecimens, PUFF_WGSL, SPECIMENS, VOX, MAX_SPHERES } from "./specimen.js";
+import { createSpecimens, PUFF_WGSL, SPECIMENS, VOX, TILE_X, MAX_SPHERES, D_MIN, D_SPAN, SPEC_DECODE_WGSL } from "./specimen.js";
 
 const Q = new URLSearchParams(globalThis.location?.search ?? ""), num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
 const STAGES = ["Skeleton", "Distance", "Voxels", "Erosion", "Shadows", "Single scattering", "Multiple scattering", "Composite"];
 const RAD = Math.PI / 180;
 
-const COMMON = PUFF_WGSL + /* wgsl */`
+const COMMON = PUFF_WGSL + SPEC_DECODE_WGSL + /* wgsl */`
 struct Lab {
   eye: vec4f,     // xyz, tan(half fov)
   right: vec4f,   // xyz, aspect
@@ -68,7 +68,7 @@ fn voxel(p: vec3f) -> vec4f {
   let outside = length(max(e, vec3f(0.0)));
   let lim = vec3f(0.5 / ${VOX}.0);
   let u = clamp(vec3f(p.x * 0.5 + 0.5, p.y / box, p.z * 0.5 + 0.5), lim, 1.0 - lim);
-  let v = textureSampleLevel(atlasT, linC, vec3f(u.xy, (u.z + U.p1.x) / U.p1.z), 0.0);
+  let v = specDecode(textureSampleLevel(atlasT, linC, specUvw(u, U.p1.x, U.p1.z), 0.0));
   if (outside > 0.0) { return vec4f(max(v.r, 0.0) + outside, 1.0, 1.0, 0.0); }
   return v;
 }
@@ -479,13 +479,13 @@ async function boot() {
   const half = (v) => { const ex = (v >> 10) & 31, m = v & 1023; return (v & 0x8000 ? -1 : 1) * (ex === 0 ? m * 2 ** -24 : ex === 31 ? Infinity : (1 + m / 1024) * 2 ** (ex - 15)); };
   async function readVoxels() {
     if (voxKind === S.kind) return;
-    const want = S.kind, row = VOX * 8, buf = device.createBuffer({ size: row * VOX * VOX, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const want = S.kind, row = Math.ceil(VOX * 4 / 256) * 256, buf = device.createBuffer({ size: row * VOX * VOX, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const e = device.createCommandEncoder();
-    e.copyTextureToBuffer({ texture: spec.atlas, origin: [0, 0, want * VOX] }, { buffer: buf, bytesPerRow: row, rowsPerImage: VOX }, [VOX, VOX, VOX]);
+    e.copyTextureToBuffer({ texture: spec.atlas, origin: [(want % TILE_X) * VOX, 0, Math.floor(want / TILE_X) * VOX] }, { buffer: buf, bytesPerRow: row, rowsPerImage: VOX }, [VOX, VOX, VOX]);
     device.queue.submit([e.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
-    const d = new Uint16Array(buf.getMappedRange()), out = new Float32Array(VOX * VOX * VOX);
-    for (let i = 0; i < out.length; i++) out[i] = half(d[i * 4]);
+    const d = new Uint8Array(buf.getMappedRange()), out = new Float32Array(VOX * VOX * VOX);
+    for (let i = 0; i < out.length; i++) out[i] = d[Math.floor(i / VOX) * row + (i % VOX) * 4] / 255 * D_SPAN + D_MIN;
     buf.unmap(); buf.destroy();
     voxels = out; voxKind = want;
   }
@@ -513,7 +513,7 @@ async function boot() {
 
   // ---- controls ----
   const kinds = document.getElementById("kinds"), stages = document.getElementById("stages");
-  SPECIMENS.forEach((k, i) => { const b = document.createElement("button"); b.textContent = k.slice(0, 3) + " " + (i % 2 + 1); b.title = k; b.onclick = () => { S.kind = i; S.fly = null; sync(); }; kinds.appendChild(b); });
+  SPECIMENS.forEach((k, i) => { const b = document.createElement("button"); b.textContent = k.slice(0, 3) + " " + (i - SPECIMENS.indexOf(k) + 1); b.title = k; b.onclick = () => { S.kind = i; S.fly = null; sync(); }; kinds.appendChild(b); });
   STAGES.forEach((n, i) => { const b = document.createElement("button"); b.innerHTML = `<i>0${i + 1}</i>${n}`; b.onclick = () => { S.stage = i + 1; sync(); }; stages.appendChild(b); });
   const bind = (id, k, fmt) => { const el = document.getElementById(id), out = el.nextElementSibling; el.oninput = () => { S[k] = Number(el.value); out.textContent = fmt(S[k]); if (k === "size") drawPlot(); }; return () => { el.value = k === "size" ? radius() : S[k]; out.textContent = fmt(k === "size" ? radius() : S[k]); }; };
   const syncs = [bind("section", "section", (v) => (v >= 0.999 ? "off" : v.toFixed(2))), bind("reach", "reach", (v) => v.toFixed(2)), bind("split-in", "split", (v) => Math.round(v * 100) + "%"), bind("sunEl", "el", (v) => v.toFixed(0) + "°"), bind("sunAz", "az", (v) => v.toFixed(0) + "°"), bind("size", "size", (v) => v + " m")];
