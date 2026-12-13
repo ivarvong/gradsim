@@ -43,6 +43,7 @@ const SR_HS: f32 = ${f(TIP.z)};
 const SR_TER: f32 = ${f(DELTA.teRoot)};
 const SR_TES: f32 = ${f(DELTA.teSlope)};
 const SR_NACZ: f32 = ${f(NAC.z)};
+const SR_NACH: f32 = ${f(NAC.h)};
 const SR_EXIT: f32 = ${f(NAC.exit)};
 struct SR { n: vec3f, albedo: vec3f, metal: f32, rough: f32, coat: f32, sheen: f32, occ: f32, on: f32 }
 fn srHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
@@ -74,27 +75,36 @@ fn sr71(i: VOut, N0: vec3f, fw: f32) -> SR {
     r.on = 1.0; r.metal = 0.0; r.coat = m.surf.y; r.sheen = 0.10;
     // ---- Panels: stations along the airframe; ribs across the wing (outboard of the body's sides); upper and lower
     // skins are different panels; each a shade apart.
-    let sq = srSeams(0, s);
+    // Rows first (wing ribs outboard; on the body, longitudinal seams at the crown, the shoulders and the chine's
+    // root), then the station seams staggered row by row so they never ring the airframe like hoops [E: PHOTO].
     var rq = vec2f(1e3, 0.0);
     let onWing = (zone == 0u || zone == 1u) && az > 1.05;
     if (onWing) { rq = srSeams(1, az); }
+    else if (zone == 0u) {
+      let bands = array<f32, 3>(0.0, 0.34, 0.72);
+      var d = 1e3; var k2 = 0.0;
+      for (var k = 0; k < 3; k++) { let e = az - bands[k]; d = min(d, abs(e)); if (e > 0.0) { k2 = f32(k + 1); } }
+      rq = vec2f(d, k2 + 10.0);
+    }
+    let rowKey = rq.y + select(0.0, 37.0, p.z < 0.0) + f32(zone) * 7.0;
+    let sq = srSeams(0, s + 0.42 * (srHash(vec2f(rowKey, 3.3)) - 0.5));
     let under = select(0.0, 1.0, N0.y < -0.2);
-    let cell = vec2f(sq.y + f32(zone) * 61.0 + under * 131.0, rq.y + select(0.0, 37.0, p.z < 0.0));
+    let cell = vec2f(sq.y + f32(zone) * 61.0 + under * 131.0, rowKey);
     let h1 = srHash(cell); let h2 = srHash(cell + 17.3); let h3 = srHash(cell + 41.9);
     let mott = srFbm(vec2f(p.x, p.z) * 0.45 + under * 7.0) - 0.5;
-    var tone = 1.0 + 0.30 * (h1 - 0.5) + 0.22 * mott;
+    var tone = 1.0 + 0.13 * (h1 - 0.5) + 0.10 * mott;
     // A few panels replaced or touched up: a fresher, slightly bluer black, glossier [E: PHOTO, patchwork on the
     // chines and the wing].
-    let fresh = step(0.86, h2);
-    r.albedo = m.base.rgb * tone * mix(vec3f(1.0), vec3f(0.92, 0.96, 1.08), fresh);
-    r.rough = clamp(m.surf.x + 0.12 * (h3 - 0.5) + 0.08 * mott - 0.10 * fresh, 0.25, 0.85);
-    r.coat = m.surf.y * (0.55 + 0.9 * h2) * (1.0 + fresh);
+    let fresh = step(0.90, h2);
+    r.albedo = m.base.rgb * tone * mix(vec3f(1.0), vec3f(0.95, 0.98, 1.05), fresh);
+    r.rough = clamp(m.surf.x + 0.07 * (h3 - 0.5) + 0.05 * mott - 0.06 * fresh, 0.25, 0.85);
+    r.coat = m.surf.y * (0.75 + 0.5 * h2) * (1.0 + 0.5 * fresh);
     r.sheen = 0.07 + 0.08 * h3;
     // Each panel's skin is not flat: a slow waviness breaks the reflections (thermal; [E: PHOTO]).
     let wv = vec2f(srNoise(vec2f(p.x, p.z) * 1.7 + cell * 3.1), srNoise(vec2f(p.z, p.x) * 1.7 + cell * 5.7)) - 0.5;
     r.n = normalize(r.n + (vec3f(wv.x, 0.0, wv.y) - N0 * dot(vec3f(wv.x, 0.0, wv.y), N0)) * 0.035);
     // ---- Seams.
-    let seam = max(srLine(sq.x, fw, 0.0012), select(0.0, srLine(rq.x, fw, 0.0012), onWing));
+    let seam = max(srLine(sq.x, fw, 0.0012), srLine(rq.x, fw, 0.0012));
     // ---- The radar-absorbing edge panels: a band along the chines and the leading edges (0.30 m deep, saw-toothed
     // 0.10 m on a 0.32 m pitch), and the trailing edges (0.14 m) [SRC: Merlin p. 16, 19; E: widths].
     var ram = 0.0; var rseam = 0.0;
@@ -111,7 +121,7 @@ fn sr71(i: VOut, N0: vec3f, fw: f32) -> SR {
     if (mi == ${MI("ramEdge")}) { ram = 1.0; }
     // The plastic panels: browner, flatter, without the clear sheen [E: PHOTO].
     r.albedo = mix(r.albedo, vec3f(0.031, 0.027, 0.025) * (0.9 + 0.2 * h3), ram);
-    r.rough = mix(r.rough, 0.66, ram); r.coat = r.coat * (1.0 - 0.85 * ram); r.sheen = mix(r.sheen, 0.05, ram);
+    r.rough = mix(r.rough, 0.58, ram); r.coat = r.coat * (1.0 - 0.6 * ram); r.sheen = mix(r.sheen, 0.06, ram);
     let lines = max(seam, rseam);
     r.albedo = r.albedo * (1.0 - 0.6 * lines); r.occ = r.occ * (1.0 - 0.5 * lines); r.rough = mix(r.rough, 0.8, lines); r.coat = r.coat * (1.0 - lines);
     // ---- The beads: chordwise ridges on a 75 mm pitch, 40 mm wide, 1.6 mm high [E: PHOTO; SRC: Merlin p. 17], fading
@@ -140,12 +150,20 @@ fn sr71(i: VOut, N0: vec3f, fw: f32) -> SR {
     let ang = atan2(p.y, az - SR_NACZ);
     let t = clamp((s - (SR_EXIT - 1.0)) / 1.0, 0.0, 1.0);
     let h = t * 1.4 + 0.35 * srFbm(vec2f(ang * 3.0, s * 2.0)) + 0.15 * srNoise(vec2f(ang * 24.0 / 6.283, s * 6.0));
-    var c = mix(vec3f(0.30, 0.30, 0.31), vec3f(0.56, 0.44, 0.27), smoothstep(0.1, 0.45, h));
-    c = mix(c, vec3f(0.40, 0.25, 0.16), smoothstep(0.45, 0.8, h));
-    c = mix(c, vec3f(0.20, 0.19, 0.31), smoothstep(0.8, 1.15, h));
+    var c = mix(vec3f(0.30, 0.30, 0.31), vec3f(0.48, 0.40, 0.29), smoothstep(0.1, 0.45, h));
+    c = mix(c, vec3f(0.36, 0.26, 0.19), smoothstep(0.45, 0.8, h));
+    c = mix(c, vec3f(0.22, 0.21, 0.29), smoothstep(0.8, 1.15, h));
     c = mix(c, vec3f(0.10, 0.09, 0.09), smoothstep(1.2, 1.6, h));
     if (mi == ${MI("nozzle")}) { c = c * 0.55; }
     r.albedo = c; r.rough = 0.42 + 0.2 * srNoise(vec2f(ang * 9.0, s * 9.0));
+    // The flaps' inner faces (normal towards the axis): soot over the heat colours, darker and duller with depth,
+    // so the exit reads as a deep sooted throat, not a polished funnel [E: PHOTO, NASA Dryden ramp photographs].
+    let rad = normalize(vec2f(p.y - SR_NACH, az - SR_NACZ));
+    let inward = smoothstep(0.1, -0.3, dot(vec2f(N0.y, N0.z * sign(p.z)), rad));
+    let depth = clamp((SR_EXIT - s) / 1.2, 0.0, 1.0);
+    let soot = inward * (0.55 + 0.45 * smoothstep(0.02, 0.25, SR_EXIT - s)) * (0.8 + 0.2 * srFbm(vec2f(ang * 5.0, s * 3.0)));
+    r.albedo = mix(r.albedo, vec3f(0.035, 0.030, 0.027) * (1.0 - 0.6 * depth), soot);
+    r.rough = mix(r.rough, 0.78, soot); r.metal = mix(1.0, 0.3, soot); r.occ = 1.0 - 0.7 * inward * depth;
   } else if (mi == ${MI("titanium")}) {
     r.on = 1.0; r.metal = 1.0; r.albedo = m.base.rgb * (0.9 + 0.2 * srNoise(vec2f(p.x * 30.0, atan2(p.y, az - SR_NACZ) * 40.0))); r.rough = 0.34;
   } else if (mi == ${MI("spikeBleed")}) {

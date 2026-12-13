@@ -203,7 +203,7 @@ export const NAC_PROFILE = [
   [NAC.exit, NAC.rExit],
 ];
 const nacF = spline1(NAC_PROFILE.map((r) => r[0]), NAC_PROFILE.map((r) => r[1]), "mono");
-export const nacR = (s) => (s < NAC.lip || s > NAC.exit ? 0 : nacF(s));
+export const nacR = (s) => (s < NAC.lip - 1e-6 || s > NAC.exit + 1e-6 ? 0 : nacF(Math.min(Math.max(s, NAC.lip), NAC.exit)));
 
 // ---- Elevons ----------------------------------------------------------------------------------------------------------
 // Inboard (body to nacelle) and outboard (nacelle to near the tip) on each side; hinge lines [D: chords set so their

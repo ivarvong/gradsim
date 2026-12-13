@@ -43,7 +43,7 @@ export function generate(model) {
     nac.surface((t, th) => { const k = Math.min(ej.length - 1.0001, t * (ej.length - 1)), i = Math.floor(k), f = k - i, s = ej[i][0] + (ej[i + 1][0] - ej[i][0]) * f, r = ej[i][1] + (ej[i + 1][1] - ej[i][1]) * f; return P(s, r + (t < 0.15 ? scal(NAC.exit - 0.2, th) : 0), th); },
       linspace(0, 1, 5 * (ej.length - 1)), ths, { mat: (t) => M(t < 0.55 ? "ejector" : t < 0.75 ? "nozzle" : "soot"), flip: side > 0 });
     // The exit's rim (the flaps' trailing edges, a thickness between outside and inside).
-    nac.surface((t, th) => P(NAC.exit, NAC.rExit + scal(NAC.exit, th) - 0.004 * t, th), linspace(0, 1, 1), ths, { mat: M("ejector"), flip: side > 0 });
+    nac.surface((t, th) => P(NAC.exit, NAC.rExit + scal(NAC.exit, th) - 0.004 * t, th), [0, 1], ths, { mat: M("ejector"), flip: side > 0 });
     nac.surface((t, th) => P(NAC.exit - 2.6, 0.48 * (1 - t), th), linspace(0, 1, 2), ths, { mat: M("cavity"), flip: side > 0 });
 
     // ---- The spike, on its slide.
