@@ -59,8 +59,12 @@ struct WF { depth: f32, level: f32, shore: f32, shelter: f32, reg: f32, fetch: f
 /** The fields at a world point: the region's grid inside it, the far mask and sea level beyond. gx, gy: the footprint (m). */
 fn fieldAt(xz: vec2f, gx: vec2f, gy: vec2f) -> WF {
   var o: WF;
-  let f = textureSampleLevel(farT, linC, ((xz - W.far.xy) * W.far.zw + 0.5) / W.sizes.z, 0.0);
-  o.level = f.r; o.shore = (f.g - 0.5) * 2500.0; o.depth = clamp(o.shore * 0.02, 0.0, 60.0); o.shelter = 0.0; o.fetch = 15.9;
+  let fuv = ((xz - W.far.xy) * W.far.zw + 0.5) / W.sizes.z;
+  let f = textureSampleLevel(farT, linC, fuv, 0.0);
+  o.level = f.r; o.shore = (f.g - 0.5) * 2500.0;
+  // Past the far grid the clamped sampler would repeat its edge texels to infinity (stripes of water hundreds of km
+  // long from 85,000 ft: lead H03): there it is land for the water pass; the terrain's far ground carries the colour.
+  if (any(fuv < vec2f(0.0)) || any(fuv > vec2f(1.0))) { o.shore = -1e5; } o.depth = clamp(o.shore * 0.02, 0.0, 60.0); o.shelter = 0.0; o.fetch = 15.9;
   o.reg = smoothstep(0.0, 300.0, insideBox(xz, W.bounds));
   if (o.reg > 0.0) {
     let uv = ((xz - W.field.xy) * W.field.zw + 0.5) / W.sizes.x;
@@ -108,8 +112,13 @@ struct VOut {
 @vertex fn vs(@location(0) grid: vec2f, @builtin(instance_index) inst: u32) -> VOut {
   let L = W.clip[inst]; let s = L.z; let CN = W.q.z;
   var xz = L.xy + grid * s;
+  // A vertex strictly inside the finer level's square (snapped to its edge below): every triangle with one lies inside
+  // that square, where the finer level draws, so it goes behind the far plane and clipping removes the triangle. The
+  // fragment test alone left slivers lying along the square's edges (lead, 85,000 ft: long dark streaks, H03).
+  var folded = false;
   if (inst > 0u) {
     let f = W.clip[inst - 1u]; let half = CN * f.z; let lo = f.xy - half; let hi = f.xy + half;
+    folded = max(abs(xz.x - f.x), abs(xz.y - f.y)) < half - 0.01 * f.z;
     if (xz.x > lo.x && xz.x < hi.x && xz.y > lo.y && xz.y < hi.y) {
       let dl = xz - lo; let dh = hi - xz; let m = min(min(dl.x, dh.x), min(dl.y, dh.y));
       if (m == dl.x) { xz.x = lo.x; } else if (m == dh.x) { xz.x = hi.x; } else if (m == dl.y) { xz.y = lo.y; } else { xz.y = hi.y; }
@@ -136,6 +145,7 @@ struct VOut {
   o.pos = F.viewProj * vec4f(rel, 1.0);
   // Well inland: behind the far plane, so triangles wholly on land are clipped before they are rasterised.
   if (wf.shore < -(3.0 * sEff + 40.0)) { o.pos.z = -o.pos.w; }
+  if (folded) { o.pos.z = -1e4 * abs(o.pos.w); }
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
   o.rxz = rxz; o.rel = rel; o.hw = vec2f(d.y, level); o.lvl = f32(inst);
