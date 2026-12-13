@@ -155,7 +155,7 @@ const FS = /* wgsl */`
 @group(2) @binding(10) var irrT: texture_2d<f32>;
 @group(2) @binding(11) var lin: sampler;
 @group(2) @binding(12) var linWrap: sampler;
-@group(2) @binding(13) var skyPrevT: texture_2d<f32>;
+@group(2) @binding(13) var skyPrevT: texture_2d<f32>;   // the sky copy (top left) and, below it, the sky probe (skyAtlas)
 
 const N_WATER: f32 = 1.34;
 const R0: f32 = 0.0211;   // ((n - 1) / (n + 1))^2
@@ -253,14 +253,17 @@ fn skyScene(d: vec3f, sun: vec3f) -> vec4f {
   let uv = vec2f(c4.x / c4.w * 0.5 + 0.5, 0.5 - c4.y / c4.w * 0.5);
   let e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
   if (e <= 0.0) { return vec4f(0.0); }
-  let s = textureSampleLevel(skyPrevT, lin, uv, 0.0);
+  let s = textureSampleLevel(skyPrevT, lin, skyCopyUv(uv, F.res.xy, vec2f(textureDimensions(skyPrevT))), 0.0);
   let k = s.a * smoothstep(0.0, 0.05, e) * (1.0 - smoothstep(0.9990, 0.9999, dot(d, sun)));
   return vec4f(s.rgb / max(s.a, 1e-4), k);
 }
 fn skyTap(d: vec3f, hKm: f32, xz: vec2f, sun: vec3f) -> vec3f {
   let a = skyWithCloud(skyLut(skyT, linWrap, d, hKm), d, hKm, xz, sun, F.dbg.z, transT, lin) * F.sunE.rgb * F.sunE.w;
+  // Off screen: the probe, which holds the finished sky (clouds included) for every direction seen in recent frames.
+  let pr = textureSampleLevel(skyPrevT, lin, probeUv(octEnc(normalize(vec3f(d.x, max(d.y, 0.0), d.z))), F.res.xy, vec2f(textureDimensions(skyPrevT))), 0.0);
+  let b = mix(a, pr.rgb, pr.a * (1.0 - smoothstep(0.9990, 0.9999, dot(d, sun))));
   let s = skyScene(d, sun);
-  return mix(a, s.rgb, s.w);
+  return mix(b, s.rgb, s.w);
 }
 /** Rain: rings spreading from drops on a jittered grid (two sizes). Returns the slope they add. */
 fn rainSlope(p: vec2f, t: f32) -> vec2f {
@@ -475,6 +478,55 @@ const COPY_FS = /* wgsl */`
 struct O { @location(0) c: vec4f, @location(1) d: vec4f }
 @fragment fn fs(i: FsOut) -> O { let px = vec2i(i.pos.xy); var o: O; o.c = textureLoad(hdrT, px, 0); o.d = vec4f(textureLoad(depthT, px, 0), 0.0, 0.0, 1.0); return o; }`;
 
+const PROBE_N = 128;
+const OCT_WGSL = /* wgsl */`
+/** Octahedral map of the unit sphere to [0,1]^2 (Cigolle et al. 2014, JCGT 3(2)). */
+fn octEnc(d: vec3f) -> vec2f {
+  var p = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
+  if (d.y < 0.0) { p = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0)); }
+  return p * 0.5 + 0.5;
+}
+/** The sky atlas: the half-res copy of the finished sky at (0,0), ceil(res/2) texels; the probe 2 rows below it. */
+fn skyCopyUv(uv: vec2f, res: vec2f, dims: vec2f) -> vec2f { let sz = ceil(res * 0.5); return clamp(uv * sz, vec2f(0.5), sz - 0.5) / dims; }
+fn probeUv(uv: vec2f, res: vec2f, dims: vec2f) -> vec2f { let o = vec2f(0.0, ceil(res.y * 0.5) + 2.0); return (o + clamp(uv * ${PROBE_N}.0, vec2f(0.5), vec2f(${PROBE_N}.0 - 0.5))) / dims; }
+fn octDec(uv: vec2f) -> vec3f {
+  let f = uv * 2.0 - 1.0;
+  var n = vec3f(f.x, 1.0 - abs(f.x) - abs(f.y), f.y);
+  let t = max(-n.y, 0.0);
+  n.x += select(t, -t, n.x >= 0.0); n.z += select(t, -t, n.z >= 0.0);
+  return normalize(n);
+}`;
+
+// The cloud-inclusive sky probe: an octahedral map (PROBE_N^2) of the finished sky, clouds composited. Each frame
+// every texel whose direction lands on a sky pixel of this frame takes a share of it; the rest keep what they had and
+// lose confidence (a) slowly, so a direction not seen for ~10 s falls back to the analytic sky. A reflection whose
+// screen-space lookup misses reads this, not the cloud-free sky (clouds team evidence, round d23 slab).
+const PROBE_FS = FRAME_WGSL + OCT_WGSL + /* wgsl */`
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(1) @binding(0) var skyNowT: texture_2d<f32>;   // the sky atlas
+@group(1) @binding(2) var lin: sampler;
+@fragment fn fs(i: FsOut) -> @location(0) vec4f {
+  let px = vec2i(i.pos.xy);
+  let old = textureLoad(skyNowT, px + vec2i(0, i32(ceil(F.res.y * 0.5)) + 2), 0);
+  let d = octDec((vec2f(px) + 0.5) / ${PROBE_N}.0);
+  let c4 = F.viewProj * vec4f(d, 0.0);
+  var o = vec4f(old.rgb, old.a * 0.996);
+  if (c4.w > 1e-5) {
+    let uv = vec2f(c4.x / c4.w * 0.5 + 0.5, 0.5 - c4.y / c4.w * 0.5);
+    let e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    if (e > 0.0) {
+      let s = textureSampleLevel(skyNowT, lin, skyCopyUv(uv, F.res.xy, vec2f(textureDimensions(skyNowT))), 0.0);
+      let w = s.a * smoothstep(0.0, 0.03, e);
+      if (w > 0.0) {
+        let c = s.rgb / max(s.a, 1e-4);
+        let k = w * select(0.25, 1.0, old.a < 0.05);
+        o = vec4f(mix(old.rgb, c, k), max(o.a, w));
+      }
+    }
+  }
+  return o;
+}`;
+
 // The sky pixels of the finished frame at half resolution: rgb their mean (weighted), a the share that is sky.
 const SKY_FS = /* wgsl */`
 @group(0) @binding(0) var hdrT: texture_2d<f32>;
@@ -488,8 +540,8 @@ const SKY_FS = /* wgsl */`
   return vec4f(c * 0.25, n * 0.25);
 }`;
 
-const SURFACE = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL + WATER_U + VS + FS;
-export const WGSL = { "surface.vf": SURFACE, copy: COPY_FS, sky: SKY_FS };
+const SURFACE = OCT_WGSL + FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL + WATER_U + VS + FS;
+export const WGSL = { "surface.vf": SURFACE, copy: COPY_FS, sky: SKY_FS, probe: PROBE_FS };
 
 export default async function water(ctx, shared) {
   const { gpu, frameBuffer, world, atmo, Q, mipper } = ctx, { device } = gpu;
@@ -543,6 +595,10 @@ export default async function water(ctx, shared) {
   });
   const pCopy = await fullscreenPipeline(gpu, "water scene copy", COPY_FS, ["rgba16float", "r32float"]);
   const pSky = await fullscreenPipeline(gpu, "water sky copy", SKY_FS, ["rgba16float"]);
+  const pProbe = await fullscreenPipeline(gpu, "water sky probe", PROBE_FS, ["rgba16float"]);
+  // Two probes: this frame's is written from the last one's, then copied back (a 128^2 copy).
+  // The probe is written here, then copied into the sky atlas under the copy (16 sampled textures is the stage limit).
+  const probeT = tex(gpu, "water sky probe", "rgba16float", PROBE_N, PROBE_N, "ro"), probeOut = probeT.createView();
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 16 });
   const shadowS = device.createSampler({ compare: "greater-equal", minFilter: "linear", magFilter: "linear" });
@@ -561,15 +617,18 @@ export default async function water(ctx, shared) {
       const old = Tg;
       const scene = tex(gpu, "water scene", "rgba16float", w, h, "rs"), depth = tex(gpu, "water scene depth", "r32float", w, h, "rs"), own = tex(gpu, "water depth", "depth32float", w, h, "r");
       const sceneView = scene.createView(), depthView = depth.createView();
-      const skyPrev = tex(gpu, "water sky (previous frame)", "rgba16float", Math.ceil(w / 2), Math.ceil(h / 2), "rs"), skyPrevView = skyPrev.createView();
+      const sw = Math.ceil(w / 2), sh = Math.ceil(h / 2);
+      const skyPrev = tex(gpu, "water sky atlas (copy + probe)", "rgba16float", Math.max(sw, PROBE_N), sh + 2 + PROBE_N, "rsc"), skyPrevView = skyPrev.createView();
       Tg = {
-        textures: [scene, depth, own, skyPrev], skyPrevView,
+        textures: [scene, depth, own, skyPrev], skyPrevView, skyPrev, sw, sh,
         gSky: device.createBindGroup({ layout: pSky.getBindGroupLayout(0), entries: [{ binding: 0, resource: hdrView }, { binding: 1, resource: g.depthView }] }), hdrView, motionView: g.motionView, sceneView, depthView, ownView: own.createView(),
         gCopy: device.createBindGroup({ layout: pCopy.getBindGroupLayout(0), entries: [{ binding: 0, resource: hdrView }, { binding: 1, resource: g.depthView }] }),
         g2: device.createBindGroup({ layout: pipeline.getBindGroupLayout(2), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: depthView }, { binding: 2, resource: g.normalView },
           { binding: 3, resource: { buffer: ctx.shadowBuffer } }, { binding: 4, resource: ctx.shadowT.createView({ dimension: "2d-array" }) }, { binding: 5, resource: shadowS }, { binding: 6, resource: ctx.terrain.farShadowT.createView() },
           { binding: 7, resource: atmo.trans.createView() }, { binding: 8, resource: atmo.sky.createView() }, { binding: 9, resource: atmo.ap.createView() }, { binding: 10, resource: atmo.irr.createView() },
           { binding: 11, resource: atmo.lin }, { binding: 12, resource: atmo.linWrapU }, { binding: 13, resource: skyPrevView }] }),
+        gProbe0: device.createBindGroup({ layout: pProbe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: frameBuffer } }] }),
+        gProbe1: device.createBindGroup({ layout: pProbe.getBindGroupLayout(1), entries: [{ binding: 0, resource: skyPrevView }, { binding: 2, resource: atmo.lin }] }),
       };
       if (old) device.queue.onSubmittedWorkDone().then(() => old.textures.forEach((t) => t.destroy()));
     },
@@ -594,8 +653,12 @@ export default async function water(ctx, shared) {
     },
     encodeAfterClouds(enc) {
       if (!Tg) return;
-      const pass = enc.beginRenderPass({ colorAttachments: [{ view: Tg.skyPrevView, loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" }] });
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: Tg.skyPrevView, loadOp: "load", storeOp: "store" }] });
+      pass.setViewport(0, 0, Tg.sw, Tg.sh, 0, 1); pass.setScissorRect(0, 0, Tg.sw, Tg.sh);
       pass.setPipeline(pSky); pass.setBindGroup(0, Tg.gSky); pass.draw(3); pass.end();
+      const pp = enc.beginRenderPass({ colorAttachments: [{ view: probeOut, loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" }] });
+      pp.setPipeline(pProbe); pp.setBindGroup(0, Tg.gProbe0); pp.setBindGroup(1, Tg.gProbe1); pp.draw(3); pp.end();
+      enc.copyTextureToTexture({ texture: probeT }, { texture: Tg.skyPrev, origin: [0, Tg.sh + 2] }, [PROBE_N, PROBE_N]);
     },
     encodeAfterLighting(enc) {
       if (!Tg) return;
