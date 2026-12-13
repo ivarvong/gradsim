@@ -890,10 +890,11 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   let flip = 0, histValid = false, lastAdv = [0, 0], frames = 0;
   let shStrip = 0, shLayer = 0, shBack = null, shFront = null;
   const state = { ...DEFAULT_STATE };
-  // Quality. tier "ultra" (the look-dev default: quality first) marches at half resolution and resolves at full;
+  // Quality. tier "ultra" (the look-dev default) marches at quarter resolution, one of each 4 x 4 pixels a frame
+  // (Nubis-style, hf 4), and resolves at full (2.6x cheaper than half resolution, FLIP 0.03 against it; p03, v03);
   // "high" marches at quarter resolution with a third of the steps (the frame-budget tier, to be earned back).
   const TIERS = {
-    ultra: { div: 2, hf: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
+    ultra: { div: 4, hf: 4, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, hf: 2, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
   const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
