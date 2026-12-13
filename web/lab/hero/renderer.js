@@ -269,7 +269,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
     const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView());
-    const post = await createPost(gpu, frameBuffer, { ow, oh, atmo, state: () => S });   // S: the look and S.camera (camera.js); read per frame
+    const post = await createPost(gpu, frameBuffer, { ow, oh, atmo, clouds, state: () => S });   // S: the look and S.camera (camera.js); read per frame
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
     pt?.setTargets(g, lighting.hdrView);
     clouds.resize({ depthView: g.depthView, hdrView: lighting.hdrView, width: rw, height: rh });
@@ -522,7 +522,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     let target = exposureFor(scene, S.ev, N);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
     if (snapExposure) { instant = true; snapExposure = false; }
-    S.exposure = instant ? target : post.adapt(S.exposure, target);   // camera.js adapt: light and dark rates differ
+    S.exposure = instant ? target : post.adapt ? post.adapt(S.exposure, target) : S.exposure * (target / S.exposure) ** 0.25;   // camera.js adapt: light and dark rates differ
     return m;
   }
 
