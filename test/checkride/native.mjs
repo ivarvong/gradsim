@@ -2,7 +2,7 @@
 // WebAssembly core, replay each log natively (simrun export, every tick's snapshot), score both snapshot streams with
 // the same scorer, and compare the digests. Run by check.sh after the native build:
 //   node test/checkride/native.mjs <simrun> <out dir> <tile>...
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { loadCore } from "../../web/sim-host.js";
 import { loadWorld } from "../../web/world.js";
@@ -54,4 +54,5 @@ for (const [name, mission, fly] of [
   if (!same) bad++;
   console.log(`checkride ${name}: ${samples.length} native snapshots scored; digest native ${nat.slice(0, 16)}, WebAssembly ${wasm.digest.slice(0, 16)}: ${same ? "same score" : "DIFFERENT"}`);
 }
+rmSync(outDir, { recursive: true, force: true }); // the snapshots are large; the logs and digests are what matter
 process.exit(bad ? 1 : 0);

@@ -2,6 +2,8 @@
 // Everything about the core's layout comes from the schema it exports, never from constants here.
 
 export const LOG_FORMAT = 4;
+/** The coach's shape kinds (core/src/c172/coach.rs Kind), by their number on the wire. */
+const KINDS = ["hat", "hold", "lead"];
 /** Log formats this host still reads (2: C172 only; 2 and 3: the C172 with six legacy controls). */
 export const LOG_READS = [2, 3, 4];
 
@@ -157,21 +159,23 @@ export async function loadCore(bytes) {
     },
     /**
      * The checkride's coach (core/src/c172/coach.rs), or null on a core without it. From the current state, fly `rows`
-     * (C172 wire rows, one a tick) with `shapes` ({ control, centre, half }) scaled by `coeffs` added, on dual numbers;
-     * the session is not moved. Returns, per tick, a Float64Array of `2 + out * (k + 1)`: the values, their derivatives
-     * by shape (output-major, `k` each), contact, crashed. Throws on a rejected input or a divergence.
+     * (C172 wire rows, one a tick) with `shapes` ({ control, centre, half, kind: "hat" | "hold" | "lead" }) scaled by
+     * `coeffs`, on dual numbers; the session is not moved. Returns, per tick, a Float64Array of `11 + out * (k + 1)`:
+     * the values, their derivatives by shape (output-major, `k` each), contact, crashed, and the nine continuous
+     * controls as applied. `derivatives: false` flies the same flight without them (reported as zero), at about the
+     * plain step's cost. Throws on a rejected input or a divergence.
      */
-    coach(rows, shapes, coeffs) {
+    coach(rows, shapes, coeffs, { derivatives = true } = {}) {
       if (!x.sim_coach) return null;
-      const n = schema.c172_neutral?.length ?? 13, k = 8, out = 11;
-      const buf = new ArrayBuffer(8 * 4 * shapes.length + 4 * n * rows.length), dv = new DataView(buf);
-      shapes.forEach((s, i) => { dv.setFloat64(24 * i, s.control, true); dv.setFloat64(24 * i + 8, s.centre, true); dv.setFloat64(24 * i + 16, s.half, true); });
-      coeffs.forEach((c, i) => dv.setFloat64(24 * shapes.length + 8 * i, c, true));
-      const base = 32 * shapes.length;
+      const n = schema.c172_neutral?.length ?? 13, k = 8, out = 13;
+      const buf = new ArrayBuffer(8 * 5 * shapes.length + 4 * n * rows.length), dv = new DataView(buf);
+      shapes.forEach((s, i) => { dv.setFloat64(32 * i, s.control, true); dv.setFloat64(32 * i + 8, s.centre, true); dv.setFloat64(32 * i + 16, s.half, true); dv.setFloat64(32 * i + 24, KINDS.indexOf(s.kind ?? "hat"), true); });
+      coeffs.forEach((c, i) => dv.setFloat64(32 * shapes.length + 8 * i, c, true));
+      const base = 40 * shapes.length;
       rows.forEach((r, t) => c172Wire(schema, r).forEach((v, j) => dv.setInt32(base + 4 * (t * n + j), v, true)));
       inbox(buf);
-      check(x.sim_coach(rows.length, shapes.length));
-      const all = view(Float64Array, x.sim_outbox_ptr(), x.sim_outbox_len() / 8).slice(), w = 2 + out * (k + 1);
+      check(x.sim_coach(rows.length, shapes.length, derivatives ? 1 : 0));
+      const all = view(Float64Array, x.sim_outbox_ptr(), x.sim_outbox_len() / 8).slice(), w = 11 + out * (k + 1);
       return { out, k, ticks: rows.length, at: (t) => all.subarray(t * w, (t + 1) * w) };
     },
     fingerprint() {
