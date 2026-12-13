@@ -22,7 +22,8 @@ export const SOLAR_ILLUMINANCE = 133800;                    // lux at 1 AU [DKG]
 export const DEFAULT_VISIBILITY = 60;
 
 /**
- * The atmosphere's optical constants for a given surface visibility. Rayleigh and ozone are [H20]'s. The aerosol
+ * The atmosphere's optical constants for a given surface visibility. Rayleigh and ozone are per channel, FITTED
+ * (below) rather than [H20]'s 680/550/440 nm samples. The aerosol
  * extinction at sea level is what makes the visibility [KOS] after Rayleigh's share at 550 nm; it is split into
  * scattering and absorption by a single-scattering albedo of 0.9 [OPAC], and falls off with [H20]'s 1.2 km scale
  * height. The ground albedo of 0.12 is CHOSEN inside [OKE]'s range for dormant grass and leafless woods.
@@ -43,14 +44,26 @@ export const AEROSOL_G = 0.7;
 export const ANGSTROM = 1.3;
 /** Wavelengths (nm) the three channels stand for, as [H20]'s Rayleigh coefficients do. */
 export const WAVELENGTHS = [680, 550, 440];
+/**
+ * Rayleigh scattering and ozone absorption per sRGB channel (km^-1 at sea level and at the ozone peak), FITTED to a
+ * spectral single-scattering model of the same atmosphere: ASTM G-173 sunlight and Serdyuchenko et al. (2014) ozone
+ * cross sections at 233 K (both binned as in Bruneton's precomputed_atmospheric_scattering demo, BSD-3), integrated
+ * against the CIE 1931 observer into linear sRGB, white-balanced to the Sun above the atmosphere; fitted over 13 Sun
+ * altitudes (-8 to +80 degrees) by 5 view directions plus the Sun's own colour (the fit: lead's lab notebook
+ * gradsim-lookdev-2026-12-12/spec/fit2.py). [H20]'s samples at 680/550/440 nm (Rayleigh (5.802, 13.558, 33.1)e-3,
+ * ozone (0.650, 1.881, 0.085)e-3) leave the red channel outside ozone's Chappuis band, so the twilight sky, lit
+ * through ozone, came out magenta: zenith red/blue 0.91 at -6.7 degrees against the spectrum's 0.38. The fit's
+ * chromaticity rms error over those cases is 0.0066 (the samples': 0.084). Ozone's red coefficient fits to 0.
+ */
+const RAYLEIGH = [7.004e-3, 14.578e-3, 32.976e-3], OZONE = [2.483e-3, 1.851e-3, 0.0];
 export function atmosphere(visibilityKm = DEFAULT_VISIBILITY) {
-  const rayleigh = [5.802e-3, 13.558e-3, 33.1e-3];
+  const rayleigh = RAYLEIGH.slice();
   const mieExt = Math.max(3.912 / visibilityKm - rayleigh[1], 1e-3);
   const spectral = WAVELENGTHS.map((l) => Math.pow(l / 550, -ANGSTROM));
   return {
     visibility: visibilityKm, rayleigh, rayleighH: 8,
     mieScat: spectral.map((s) => 0.9 * mieExt * s), mieAbs: spectral.map((s) => 0.1 * mieExt * s), mieH: 1.2, g: AEROSOL_G,
-    ozone: [0.650e-3, 1.881e-3, 0.085e-3], ozoneCentre: 25, ozoneHalf: 15, albedo: 0.12,
+    ozone: OZONE.slice(), ozoneCentre: 25, ozoneHalf: 15, albedo: 0.12,
   };
 }
 

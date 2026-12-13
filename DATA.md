@@ -16,6 +16,7 @@ public domain or published for unrestricted use; credits are given as the publis
 
 | Data | Source | Terms |
 |---|---|---|
+| Sky per-channel coefficients (`web/gfx/atmosphere.js`: Rayleigh and ozone per sRGB channel) | fitted offline to a spectral model built from the tables in E. Bruneton, precomputed_atmospheric_scattering `atmosphere/demo/demo.cc` (ASTM G-173 solar spectrum binned; Serdyuchenko et al. 2014 ozone cross sections at 233 K, binned) and the CIE 1931 2 degree observer (via the colour-science package); only the six fitted numbers are in the repository | BSD-3-Clause (Bruneton demo); ASTM G-173 and the ozone data are published reference spectra; CIE 1931 CMFs freely usable |
 | Terrain (regions) | USGS 3D Elevation Program (3DEP): 1/3", 1" and 1 m DEMs; NOAA NGS GEOID18 | public domain |
 | Trees and canopy | USGS 3DEP lidar point clouds (Entwine Point Tiles, AWS Open Data `usgs-lidar-public`) | public domain |
 | Aerial imagery | USDA National Agriculture Imagery Program (NAIP), through USGS The National Map | public domain |
