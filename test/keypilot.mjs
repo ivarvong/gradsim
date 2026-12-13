@@ -96,7 +96,7 @@ export function createKeyPilot(cfg) {
 
     // ---- Pitch: the yoke position wanted, then the key towards it ----
     let uPitch = 0;
-    if (fpaWant !== null) uPitch = 2.2 * (fpaWant - fpa) - 0.5 * s.pitchRate;
+    if (fpaWant !== null) uPitch = 3 * (fpaWant - fpa) - 0.5 * s.pitchRate;
     else if (pitchWant !== null) uPitch = (st.phase === "flare" ? 8.0 : 2.0) * (pitchWant - s.pitch) - 0.5 * s.pitchRate;
     uPitch = st.phase === "flare" ? clamp(uPitch, -0.3, 1) : clamp(uPitch, -0.6, 0.6);
     key(keys, uPitch, s.yoke.pitch, "ArrowDown", "ArrowUp");
@@ -134,8 +134,15 @@ export function createKeyPilot(cfg) {
     st.angle = angle;
     // Proportional alone settles low (measured: 2.5 degrees, four reds); what is left is worked off slowly, as a
     // pilot who sees three reds holds a little less descent until the fourth light turns.
-    if (d > 300) st.glideI = clamp((st.glideI ?? 0) + 0.05 * (angle - 3 * DEG) * s.dt, -2 * DEG, 2 * DEG);
-    return clamp(-3 * DEG - 5 * (angle - 3 * DEG) - (st.glideI ?? 0), -6.5 * DEG, 0.5 * DEG);
+    // RE-MEASURED 2026-12-13 on core b9b5e862 (fd-highalpha ecbc82c) against the lights' real requirement, 2 deg 50' to
+    // 3 deg 10' (scripts/fd/keypilot-glide.sh). Gains (path P, integral I, pitch loop k), with the last mile flown
+    // with the auto-rudder on and off:
+    //   - P 5, I 0.05, k 2.2 (the first core's gains): 3.20-3.32 and 2.97-3.34.
+    //   - P 8, I 0.05, k 2.2: 3.10-3.14 and 3.13-3.19.
+    //   - P 10, I 0.1, k 3: 3.00-3.06 and 3.07-3.13.
+    //   - P 12, I 0.1, k 3: 3.00-3.02 and 3.01-3.03 (kept).
+    if (d > 300) st.glideI = clamp((st.glideI ?? 0) + 0.1 * (angle - 3 * DEG) * s.dt, -2 * DEG, 2 * DEG);
+    return clamp(-3 * DEG - 12 * (angle - 3 * DEG) - (st.glideI ?? 0), -6.5 * DEG, 0.5 * DEG);
   }
 
   /** The key that takes the yoke from where it is (`have`) towards `want`: the key on that side, or none when
