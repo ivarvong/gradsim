@@ -195,7 +195,7 @@ export const COWL = {
   faceX: X(NOSE_FACE_FS),
   /** The face's crown: forward of faceX by dome(u) at the fraction u of the way from the thrust line to the lip
    *  (zero slope at the lip, so it meets the lip's quarter ellipse smoothly). */
-  domeDepth: 0.045, dome(u) { return this.domeDepth * Math.pow(Math.max(0, 1 - u * u), 1.5); },
+  domeDepth: 0.055, dome(u) { return this.domeDepth * Math.pow(Math.max(0, 1 - u * u), 1.15); },   // r20: at ^1.5 the outer face went flat and read as a moulded pad under the spinner
   shaftHole: { c: [0, Y(THRUST_WL)], r: 5.25 * IN },
   // r04: rounded rectangles read as windows; the type's inlets are rounded and their inboard edges follow the spinner
   // (an arc concentric with the shaft, `hug` from its axis) [E, photographs].

@@ -11,7 +11,7 @@
 export const REGISTRATION = { text: "N172GS", x0: -1.92, x1: -3.20, height: 0.3048, above: 0.275 };
 export const COLOURS = { blue: [0.012, 0.040, 0.150], amber: [0.72, 0.29, 0.025], black: [0.02, 0.02, 0.022] };
 /** Where the exhaust leaves the cowl (B), for the soot trail: set from the engine module's stack. */
-export const EXHAUST = [1.02, -0.70, 0.17];
+export const EXHAUST = [1.30, -0.76, 0.16];   // just aft of the tailpipe's mouth (engine.js EXHAUST: exit + 85 mm down and aft)
 const f = (v) => Number(v).toFixed(5);
 const v3 = (a) => `vec3f(${a.map(f).join(", ")})`;
 
@@ -136,13 +136,22 @@ fn wear(p: vec3f, n: vec3f, zone: f32) -> Wear {
       let dx = ex.x - p.x;
       let wd = 0.045 + 0.085 * max(dx, 0.0);
       let u = (p.z - ex.z) / wd;
-      w.soot = exp(-u * u) * exp(-max(dx, 0.0) / 1.5) * smoothstep(-0.01, 0.10, dx) * sat(0.5 - n.y * 2.0) * (0.45 + 0.55 * vnoise(vec2f(p.z * 40.0, p.x * 4.0))) * 0.55;
+      w.soot = exp(-u * u) * exp(-max(dx, 0.0) / 2.6) * smoothstep(-0.01, 0.10, dx) * sat(0.5 - n.y * 2.0) * (0.45 + 0.55 * vnoise(vec2f(p.z * 40.0, p.x * 4.0))) * 0.72;
       // Oil and grime streaked aft along the belly from the cowl's lower joints and the breather.
       let st = vnoise(vec2f(p.z * 26.0, p.x * 1.3)) * vnoise(vec2f(p.z * 7.0 + 3.0, p.x * 0.6));
       w.dirt += (0.10 + 0.5 * st) * sat(-n.y * 1.6 - 0.25) * smoothstep(1.25, 0.6, p.x) * smoothstep(-4.6, -2.0, p.x);
     }
     // Scuffs at the door sills and the step-in.
-    w.dull += 0.6 * smoothstep(0.10, 0.0, abs(p.y + 0.63)) * smoothstep(0.55, 0.3, abs(p.x - 0.05)) * step(0.5, abs(n.z));
+    // Scuffs at the door sills and below them, where a shoe comes off the step (the step is on the main leg, below
+    // and a little aft of the door's leading edge): rubbed duller, greyed, a few chips to the primer.
+    let sill = smoothstep(0.10, 0.0, abs(p.y + 0.63)) * smoothstep(0.55, 0.3, abs(p.x - 0.05)) * step(0.5, abs(n.z));
+    let kick = smoothstep(0.16, 0.0, abs(p.y + 0.74)) * smoothstep(0.28, 0.12, abs(p.x + 0.05)) * step(0.4, abs(n.z));
+    let rub = sat(sill + kick) * (0.4 + 0.6 * vnoise(vec2f(p.x * 30.0, p.y * 60.0)));
+    w.dull += 0.6 * rub;
+    w.dirt += 0.22 * rub;
+    // A few chips, not a spray (r19: one in fourteen cells read as speckle): rare, a few mm, where the shoe lands.
+    let cc = vec2f(p.x, p.y) * 160.0; let ch = hash21(floor(cc));
+    w.chip = max(w.chip, step(0.988, ch) * smoothstep(0.42, 0.25, length(fract(cc) - 0.5)) * kick * step(0.5, kick));
   }
   // What the air throws at forward faces: bug strikes (small dark flecks) and chips to the primer (fewer).
   let fwd = smoothstep(0.78, 0.97, n.x);
@@ -150,8 +159,12 @@ fn wear(p: vec3f, n: vec3f, zone: f32) -> Wear {
     let q = p * vec3f(140.0, 300.0, 300.0);
     let cell = floor(q.yz); let h = hash22(cell + floor(q.x * 0.1));
     let d = length(fract(q.yz) - 0.5 - (h - 0.5) * 0.6);
-    let pick = step(0.955, hash21(cell * 1.7 + 3.1));
-    w.dirt += fwd * pick * smoothstep(0.22, 0.05, d) * 0.5 * step(zone, 2.5);
+    // Denser towards the stagnation line, where the air brings them square on.
+    let pick = step(0.97 - 0.07 * smoothstep(0.9, 0.99, n.x), hash21(cell * 1.7 + 3.1));
+    w.dirt += fwd * pick * smoothstep(0.22, 0.05, d) * 0.6 * step(zone, 2.5);
+    // The residue they leave: a faint dull film along the leading edges.
+    w.dull += 0.35 * fwd * step(zone, 1.5);
+    w.dirt += 0.05 * fwd * step(zone, 1.5) * vnoise(vec2f(p.z * 6.0, p.y * 40.0));
     let pick2 = step(0.992, hash21(cell * 2.3 + 9.4));
     w.chip = fwd * pick2 * smoothstep(0.20, 0.10, d) * step(zone, 2.5);
   }

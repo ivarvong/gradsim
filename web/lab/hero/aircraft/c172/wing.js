@@ -24,7 +24,9 @@ const ARC = arcParam((w) => N2412.loop(w), -1, 1, 1024);
 export const sOf = (x, upper) => ARC.frac((upper ? 1 : -1) * Math.sqrt(x));
 export const FLAP = { z0: Z(WING.flap.fromBL), z1: Z(99.7), x0: 0.70, xa: 0.77, xb: 0.718, cu: 0.745, cl: 0.694, xs: 0.665, nose: 0.36 };
 export const AIL = { z0: Z(100.3), z1: Z(206.5), x0: 0.75, xa: 0.80, xb: 0.79, cu: 0.765, cl: 0.745, xs: 0.72, nose: 0.24 };
-export const BEAD = { pitch: 0.070, width: 0.028, height: 0.0045 };
+// The control surfaces' swaged stiffening beads: a low, wide swell (r17 beside ?pt=1: at 4.5 mm on 28 mm the flank
+// tilted 27 deg and every bead drew a shadow line like a louvre slot, in the reference as in the raster).
+export const BEAD = { pitch: 0.070, width: 0.036, height: 0.0028 };
 /** Rib stations, BL inches [E]. */
 const RIBS = [23.6, 31.5, 39.4, 47.2, 56.1, 65.1, 74.6, 85.6, 100, 118, 136, 154, 172, 190, 208];
 
