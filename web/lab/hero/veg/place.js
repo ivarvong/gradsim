@@ -6,6 +6,7 @@
 // An instance is 12 floats (shaders.js `Inst`): x, y, z, height | crown radius, heading, random, form | vigour,
 // tendency to red, lateness (days), openness.
 import { SPECIES, SPECIES_INDEX, BIOMES } from "./species.js";
+import { regionBounds, regionEdgeW } from "./edge.js";
 
 export const INST_FLOATS = 12;
 const hash = (a, b = 0) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -125,6 +126,7 @@ export const TILE_CELLS = 16, TILE_CAP = 1024;
 export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, vegmap = null }) {
   const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
   if (!C) return null;
+  const RB = world.terrain ? regionBounds(world) : null;   // edge.js: the forest thins out where the ground turns to the far field
   const everP = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
   const waterAt = (x, z) => {
@@ -161,6 +163,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
           }
           if (vegmap && best < 0.25) continue;
           if (waterAt(x, z) > 100) continue;
+          if (RB && regionEdgeW(x, z, RB) < hash(k, 190 + t)) continue;
           const r1 = hash(k, 7 + t * 5), r2 = hash(k, 8 + t * 5), r3 = hash(k, 9 + t * 5), r4 = hash(k, 10 + t * 5), r5 = hash(k, 11 + t * 5);
           // The cell's height is its tallest return: the first tree takes it, its neighbours stand somewhat lower.
           const H = top * (t === 0 ? 0.97 : 0.62 + 0.36 * Math.sqrt(r1));
@@ -200,6 +203,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
 export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }) {
   const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
   if (!C) return null;
+  const RB = world.terrain ? regionBounds(world) : null;
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
   const formFor = (sp, wide) => { const f = formOf(forms, sp, 4, wide ? 4 : 0, 0); return f < 0 ? 0 : f; };
   const waterAt = (x, z) => {
@@ -220,6 +224,7 @@ export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }
       let n = 0;
       const put = (x, z, sp, H, R, wide, k, t) => {
         if (n >= TILE_CAP || waterAt(x, z) > 100) return;
+        if (RB && regionEdgeW(x, z, RB) < hash(k, 390 + t)) return;
         const l = lc(x, z); if (l === 11 || l === 23 || l === 24) return;   // open water, developed medium/high (pavement, roofs)
         const r1 = hash(k, 300 + t), r2 = hash(k, 301 + t), o = (offset + n) * INST_FLOATS;
         out[o] = x; out[o + 1] = groundAt(x, z) - 0.1; out[o + 2] = z; out[o + 3] = H;

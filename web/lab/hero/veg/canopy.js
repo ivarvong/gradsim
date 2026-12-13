@@ -12,15 +12,16 @@ import { shader } from "../gpu.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { SPECIES_INDEX, BIOMES } from "./species.js";
 import { vegCommon, FRAME_BINDING, MAT_LEAF } from "./shaders.js";
+import { regionBounds, REGION_EDGE_WGSL } from "./edge.js";
 
 const N = 384;   // cells per side of a level
 
-const canopyWGSL = (c, mixes) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + /* wgsl */`
+const canopyWGSL = (c, mixes) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + REGION_EDGE_WGSL + /* wgsl */`
 struct CanU {
   canopy: vec4f,   // x0, z0 of cell (0, 0), 1/dx, 1/dz
   ground: vec4f,   // the height grid: x0, z0, 1/dx, 1/dz
   sizes: vec4f,    // canopy cols, rows, ground cols, rows
-  misc: vec4f,     // spare
+  misc: vec4f,     // the region's bounds (min x, z, max x, z): edge.js
 }
 struct Level { centre: vec2f, spacing: f32, inner: f32 }
 @group(1) @binding(0) var<uniform> V: VegU;
@@ -119,7 +120,8 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let dn = ign(i.pos.xy, F.misc.y);
   let dxz = distance(i.xz, F.camPos.xz);
   // The sheet takes over from the impostors across the last band of their range (complementary dither).
-  let t = smoothstep(V.range.w - V.range2.x, V.range.w, dxz);
+  // Toward the edge of the data it thins out as the ground turns to the far field (edge.js, terrain.js wC).
+  let t = smoothstep(V.range.w - V.range2.x, V.range.w, dxz) * regionEdgeW(i.xz, CU.misc);
   if (dn > t || t <= 0.0) { discard; }
   // A coarser level is not drawn where the finer one is.
   let q = abs(i.xz - L.centre);
@@ -201,7 +203,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   device.queue.writeTexture({ texture: canT }, can, { bytesPerRow: C.cols * 4 }, [C.cols, C.rows]);
   const groundT = device.createTexture({ label: "veg ground", format: "r32float", size: [T.cols, T.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: groundT }, T.heights, { bytesPerRow: T.cols * 4 }, [T.cols, T.rows]);
-  const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, 0, 0, 0, 0]);
+  const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, ...regionBounds(world)]);
   const cuB = device.createBuffer({ size: cu.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(cuB, 0, cu);
   const LEVELS = [30, 60, 120], lvlU = new Float32Array(LEVELS.length * 64), lvlB = device.createBuffer({ size: lvlU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });

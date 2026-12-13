@@ -426,7 +426,8 @@ struct VOut {
     // veg/ owns what grows, this file the ground (README): under the crowns, leaf litter in deep shade.
     fol = smoothstep(0.35, 0.75, cover) * (1.0 - inWater);
     let lit = vec3f(0.085, 0.060, 0.038) * (0.7 + 0.6 * vnoise(xz * 0.9)) * (0.8 + 0.4 * vnoise(xz * 0.13));
-    albedo = mix(albedo, lit, fol * 0.9);
+    // (veg/edge.js: the forest thins out across the photograph's hand-off to the far field, wC; so does its floor.)
+    albedo = mix(albedo, lit, fol * 0.9 * wC);
   } else if (fol > 0.0) {
     let fade = sat(1.0 - dist / 9000.0);
     let p = xz / 9.0;
