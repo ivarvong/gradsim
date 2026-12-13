@@ -620,7 +620,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}) {
       const density = Math.min(canvas.width / width, SCENE_DENSITY);
       const sceneW = width * density * T.sceneScale, sceneH = height * density * T.sceneScale;
       // The size at the full render scale: the pipeline keeps its multisampled buffers at it (setRenderScale is free).
-      const sceneFull = globalThis.__keepms === false ? null : [sceneW / renderScale, sceneH / renderScale];
+      const sceneFull = [sceneW / renderScale, sceneH / renderScale];
       const scene = pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH, sceneFull);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       f.target = [scene.w, scene.h]; f.dpr = scene.w / width; f.pixel = (r - l) / scene.w;
