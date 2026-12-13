@@ -68,6 +68,25 @@ Left, with numbers:
   75 %. Medium costs 10.2 ms, low 4.8 ms.
 - Not tested: a real 60 Hz or 144 Hz panel, a real phone, Safari, Firefox.
 
+Second session (same day, after a usage-limit stop; main merged up to d7f0cde, `feel` included):
+- A change of render scale no longer reallocates the 4x MSAA scene buffers (`gfx/pipeline.js`: kept at the tier's
+  full size, a smaller scene drawn into their corner; only the single-sample targets after them are made again).
+  Scale stepped 10 times at a held 60 Hz: the longest frame after a change 10 to 26 ms (baseline max 26.6), against
+  52, 58, 59 and 350 ms with the old path, load 23 to 33. A 75 % capture checked by eye.
+- Boot: the renderer is built in pieces (`render.js createRendererAsync`, a generator with the event loop let run
+  between layers); the pavement micro-texture and the clouds' shape noise are made in a worker
+  (`gfx/texgen.js`, started first thing at boot); programs are checked on first use and the page awaits
+  `renderer.warm()` (programs and textures) before its first frame. Longest main-thread task of a load 404 ms (was
+  1838 and 2553 ms, same machine, load 35 to 50). The airport, object and building geometry is still built on the
+  main thread (pieces up to ~400 ms): moving it to a worker means each layer taking its mesh as data.
+- The head motion and chase camera step by the frame's span from the loop (was the wall clock).
+- Measured at load 35 to 80 (noisy upper bounds): turn, three by turns: frames on target 66 to 72 % after (52 to 67 %
+  before), adjacent intervals differing 7.5 to 11 % (14 to 42 %), start to glass 28 ms median (37 to 61), motion beat
+  0.24 to 0.44 (0.53 to 0.75), keys in the next drawn frame 92 of 94 (94 of 98). The 99 % target was not reachable
+  under that load; most long frames had 0 to 4 ms of page work. Tables: the notebook's "Second session".
+- Gate on 9d2c4a2: `./check.sh` ALL CHECKS PASSED, node 407/0, fingerprints unchanged; browser checks: see the
+  notebook and the report.
+
 ## Branch `feel`, 12 December 2026 (on main 806b850, live as 55e0f5e5)
 
 How it feels to fly: the Cessna's arrow keys, sound, camera motion, the landing and the crash as events. Notes,
