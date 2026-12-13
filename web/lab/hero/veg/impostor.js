@@ -147,7 +147,7 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   var o: IOut;
   let slot = vis[D.base + ii];
   o.slot = slot;
-  let I = inst[slot]; let form = u32(I.b.w + 0.5); let Fm = FM[form]; let pl = place(I, Fm);
+  let I = instAt(slot); let form = u32(I.b.w + 0.5); let Fm = FM[form]; let pl = place(I, Fm);
   let sc = vec3f(pl.sxz, pl.sy, pl.sxz);
   let centre = I.a.xyz + vec3f(0.0, Fm.a.x * 0.5 * pl.sy, 0.0);
   var to = toEye; var dist = 1.0;

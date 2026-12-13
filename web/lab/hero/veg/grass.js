@@ -1,7 +1,7 @@
 // Ground cover near the camera: instanced grass blades where the photograph says the ground is green and open.
 //
 // Where. A camera-centred window (WIN x WIN texels of TEXEL m, rebuilt on the CPU when the eye moves a quarter of it)
-// holds the ground height (the same `groundAt` the trees stand on) and the cover: grass density from the NAIP
+// holds the ground height (the drawn ground, see Rooting below) and the cover: grass density from the NAIP
 // near-infrared (NDVI, bake/vegmap.py `runtime_ndvi`: bare pavement, roofs and water read near 0, turf 0.4-0.7) less
 // the tree-crown likelihood (under closed canopy the floor is litter, terrain.js draws it), and the sward's kind from
 // NLCD land cover: developed-open and airport ground (21-24) are MOWN turf (5-9 cm), pasture and grassland (71, 81)
@@ -17,14 +17,15 @@
 // clump's blades widen with its spacing), so a level boundary can be seen to shimmer as the eye moves; the window is
 // rebuilt on the main thread (~20 ms every 128 m of travel); there is no grass under 2 m crowns or on roads
 // narrower than the 5 m NDVI pixel (they read as a thin green-grey line).
-// KNOWN BLOCKER (2026-12-12): the terrain the renderer draws stands 1.5-5 m above `groundAt` on open ground (and ~30 m
-// in a ravine at W (1510, -780)), so blades rooted on `groundAt`, where the trees stand, are under it. `?grassLift=`
-// (m) lifts them for look development; `?grassAll=1` ignores the cover. Lab notebook gradsim-veg-2026-12-12, x09-x11.
+// Rooting: each blade stands on the ground as the terrain draws it this frame (ground.js drawnGroundH), written per
+// frame into the window's height texture by a compute pass (one texel a metre; the clipmap's finest cells are 2 m, so
+// the bilinear lookup reproduces the drawn triangles to within their creases). `?grassAll=1` ignores the cover.
 import { shader } from "../gpu.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { FRAME_WGSL } from "../shaders/common.js";
 import { PIGMENT_WGSL } from "./species.js";
 import { WIND_WGSL, MAT_LEAF } from "./shaders.js";
+import { groundWGSL, groundGroup } from "./ground.js";
 
 const WIN = 512, TEXEL = 1.0, LEVELS = 4, SIDE = 192, S0 = 0.25, BLADES = 8, SEG = 3;
 const VERTS = BLADES * SEG * 6;
@@ -127,15 +128,26 @@ struct GOutV {
   return o;
 }`;
 
+// The window's heights: the drawn ground at each texel centre (+ ?grassLift m, a debug aid).
+const heightWGSL = () => groundWGSL(1) + /* wgsl */`
+struct GrassU { win: vec4f, misc: vec4f }
+@group(0) @binding(0) var<uniform> GU: GrassU;
+@group(0) @binding(1) var hOut: texture_storage_2d<r32float, write>;
+@compute @workgroup_size(8, 8) fn heights(@builtin(global_invocation_id) id: vec3u) {
+  if (f32(id.x) >= GU.win.w || f32(id.y) >= GU.win.w) { return; }
+  let xz = GU.win.xy + vec2f(id.xy) / GU.win.z;
+  textureStore(hOut, vec2i(id.xy), vec4f(drawnGroundH(xz, 0.0) + GU.misc.z, 0.0, 0.0, 1.0));
+}`;
+
 export const WGSL = {};
 
 /** opts: { vegB (VegU buffer), vegmap (loadVegMap result with ndvi), world, groundAt } */
 export async function createGrass(ctx, { vegB, vegmap }) {
-  const { gpu, frameBuffer, GB, world, groundAt, Q } = ctx, { device } = gpu;
+  const { gpu, frameBuffer, GB, world, groundAt, terrain, Q } = ctx, { device } = gpu;
   if (Q.get("grass") === "0" || !vegmap?.ndvi) return null;
   WGSL.grass = grassWGSL();
   const mod = await shader(gpu, "veg grass", WGSL.grass);
-  const hT = device.createTexture({ label: "grass height", format: "r32float", size: [WIN, WIN], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const hT = device.createTexture({ label: "grass height", format: "r32float", size: [WIN, WIN], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
   const dT = device.createTexture({ label: "grass cover", format: "rgba8unorm", size: [WIN, WIN], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const GUd = new Float32Array(8), guB = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const lvB = device.createBuffer({ size: 256 * LEVELS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -152,6 +164,13 @@ export async function createGrass(ctx, { vegB, vegmap }) {
   const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: vegB } }, { binding: 1, resource: { buffer: guB } },
     { binding: 2, resource: hT.createView() }, { binding: 3, resource: dT.createView() }, { binding: 4, resource: lin }] });
   const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: lvB, size: 16 } }] });
+  WGSL.grassHeight = heightWGSL();
+  const ground = groundGroup(device, terrain);
+  const hbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: {} },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } }] });
+  const hPipe = device.createComputePipeline({ label: "veg grass heights", layout: device.createPipelineLayout({ bindGroupLayouts: [hbgl, ground.layout] }),
+    compute: { module: await shader(gpu, "veg grass heights", WGSL.grassHeight), entryPoint: "heights" } });
+  const hg = device.createBindGroup({ layout: hbgl, entries: [{ binding: 0, resource: { buffer: guB } }, { binding: 1, resource: hT.createView() }] });
 
   // ---- the window: height and cover from the CPU data ----
   const LC = world.landcover, T = world.terrain, W = world.water, C = world.canopy;
@@ -166,7 +185,7 @@ export async function createGrass(ctx, { vegB, vegmap }) {
     const at = (a, b) => arr[((i + a) * vegmap.cols + j + b) * nch + ch];
     return ((at(0, 0) * (1 - u) + at(0, 1) * u) * (1 - v) + (at(1, 0) * (1 - u) + at(1, 1) * u) * v) / 255;
   };
-  const H = new Float32Array(WIN * WIN), D = new Uint8Array(WIN * WIN * 4), ALL = Q.get("grassAll") === "1", LIFT = Number(Q.get("grassLift") ?? 0);
+  const D = new Uint8Array(WIN * WIN * 4), ALL = Q.get("grassAll") === "1", LIFT = Number(Q.get("grassLift") ?? 0);
   let densSum = 0;
   let centre = null;
   const stats = { rebuilds: 0, rebuildMs: 0, drawn: false };
@@ -174,7 +193,6 @@ export async function createGrass(ctx, { vegB, vegmap }) {
     const t0 = performance.now(), x0 = cx - (WIN / 2) * TEXEL, z0 = cz - (WIN / 2) * TEXEL;
     for (let i = 0; i < WIN; i++) for (let j = 0; j < WIN; j++) {
       const x = x0 + j * TEXEL, z = z0 + i * TEXEL, k = i * WIN + j;
-      H[k] = groundAt(x, z) + LIFT;
       const ndvi = bil(vegmap.ndvi, 0, 1, x, z) * 1.2 - 0.2, crown = bil(vegmap.data, vegmap.crown, vegmap.channels, x, z);
       const lc = lcAt(x, z), wet = waterAt(x, z) > 60;
       // Turf from about NDVI 0.2 (thin, dormant) to 0.55 (dense); none under crowns (the litter floor) or in water.
@@ -186,7 +204,6 @@ export async function createGrass(ctx, { vegB, vegmap }) {
       const dry = Math.min(1, Math.max(0, (0.55 - ndvi) / 0.4)) * 0.7 + meadow * 0.35;
       densSum += dens; D[4 * k] = Math.round(dens * 255); D[4 * k + 1] = Math.round(Math.min(1, dry) * 255); D[4 * k + 2] = Math.round(meadow * 255); D[4 * k + 3] = 255;
     }
-    device.queue.writeTexture({ texture: hT }, H, { bytesPerRow: WIN * 4 }, [WIN, WIN]);
     device.queue.writeTexture({ texture: dT }, D, { bytesPerRow: WIN * 4 }, [WIN, WIN]);
     GUd.set([x0, z0, 1 / TEXEL, WIN], 0);
     stats.meanDensity = densSum / (WIN * WIN); densSum = 0;
@@ -203,8 +220,12 @@ export async function createGrass(ctx, { vegB, vegmap }) {
       stats.drawn = draw;
       if (!draw) return;
       if (!centre || Math.max(Math.abs(eye[0] - centre[0]), Math.abs(eye[2] - centre[1])) > WIN * TEXEL / 4) rebuild(Math.round(eye[0] / 8) * 8, Math.round(eye[2] / 8) * 8);
-      GUd.set([1, MAXD, 0, 0], 4);
+      GUd.set([1, MAXD, LIFT, 0], 4);
       device.queue.writeBuffer(guB, 0, GUd);
+      // The drawn ground moves with the clipmap's levels (terrain.update ran before this): re-derive every frame.
+      const enc = device.createCommandEncoder({ label: "veg grass heights" }), cp = enc.beginComputePass();
+      cp.setPipeline(hPipe); cp.setBindGroup(0, hg); cp.setBindGroup(1, ground.group); cp.dispatchWorkgroups(WIN / 8, WIN / 8); cp.end();
+      device.queue.submit([enc.finish()]);
       for (let l = 0; l < LEVELS; l++) {
         const s = S0 * 2 ** l, snap = 2 * s, inner = l === 0 ? 0 : S0 * 2 ** (l - 1) * SIDE / 2 - S0 * 2 ** (l - 1);
         LVd.set([Math.round(eye[0] / snap) * snap, Math.round(eye[2] / snap) * snap, s, inner], 64 * l);

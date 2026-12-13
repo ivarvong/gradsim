@@ -13,6 +13,7 @@ import { createCanopy } from "./canopy.js";
 import { placeLidarTrees, makeTileSource, makeUnderSource, TILE_CAP, INST_FLOATS } from "./place.js";
 import { loadVegMap } from "./vegmap.js";
 import { createGrass } from "./grass.js";
+import { groundGroup } from "./ground.js";
 import { traceVeg } from "./trace.js";
 import { createStand } from "./stand.js";
 
@@ -99,6 +100,8 @@ export async function createVegetation(ctx) {
   const placed = placeLidarTrees(objects.trees, forms, { world, biome, groundAt, out: instData });
   const count = CAP;
   const instB = device.createBuffer({ label: "veg instances", size: instData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  // Per instance, the cull's offset of the root to the ground as drawn (ground.js); the draws add it to the root's y.
+  const dyB = device.createBuffer({ label: "veg root offsets", size: Math.max(1, CAP) * 4, usage: GPUBufferUsage.STORAGE });
   device.queue.writeBuffer(instB, 0, instData);
 
   // ---- buckets: per view (camera, four cascades) x (form x {full, mesh}, impostor) ----
@@ -141,7 +144,7 @@ export async function createVegetation(ctx) {
     { binding: 3, visibility: VF, buffer: { type: "read-only-storage" } }, { binding: 4, visibility: VF, buffer: { type: "read-only-storage" } },
     { binding: 5, visibility: VF, texture: { viewDimension: "2d-array" } }, { binding: 6, visibility: VF, texture: { viewDimension: "2d-array" } }, { binding: 7, visibility: VF, sampler: {} },
     { binding: 8, visibility: VF, texture: { viewDimension: "3d" } }, { binding: 9, visibility: VF, sampler: {} },
-    { binding: 10, visibility: VF, buffer: { type: "read-only-storage" } }] });
+    { binding: 10, visibility: VF, buffer: { type: "read-only-storage" } }, { binding: 11, visibility: VF, buffer: { type: "read-only-storage" } }] });
   const bgl2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] });
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
@@ -156,7 +159,7 @@ export async function createVegetation(ctx) {
     { binding: 0, resource: { buffer: vegB } }, { binding: 1, resource: { buffer: spB } }, { binding: 2, resource: { buffer: fmB } },
     { binding: 3, resource: { buffer: instB } }, { binding: 4, resource: { buffer: visB } },
     { binding: 5, resource: atlasA.createView({ dimension: "2d-array" }) }, { binding: 6, resource: atlasN.createView({ dimension: "2d-array" }) }, { binding: 7, resource: atlasS },
-    { binding: 8, resource: densT.createView({ dimension: "3d" }) }, { binding: 9, resource: densS }, { binding: 10, resource: { buffer: stand.per } }];
+    { binding: 8, resource: densT.createView({ dimension: "3d" }) }, { binding: 9, resource: densS }, { binding: 10, resource: { buffer: stand.per } }, { binding: 11, resource: { buffer: dyB } }];
   const g1 = device.createBindGroup({ layout: bgl1, entries: shared });
   const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: drawB, size: 16 } }] });
   const buffers = [{ arrayStride: VERTEX_BYTES, attributes: [
@@ -172,11 +175,13 @@ export async function createVegetation(ctx) {
   const cbgl = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: {} }, { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: {} },
     { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } }, { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } }, { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } }] });
-  const clayout = device.createPipelineLayout({ bindGroupLayouts: [cbgl] });
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } }, { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } }] });
+  const ground = groundGroup(device, ctx.terrain);
+  const clayout = device.createPipelineLayout({ bindGroupLayouts: [cbgl, ground.layout] });
   const cullP = device.createComputePipeline({ label: "veg cull", layout: clayout, compute: { module: cullMod, entryPoint: "cull" } });
   const finishP = device.createComputePipeline({ label: "veg cull finish", layout: clayout, compute: { module: cullMod, entryPoint: "finish" } });
-  const cg = device.createBindGroup({ layout: cbgl, entries: [{ binding: 0, resource: { buffer: cullB } }, { binding: 1, resource: { buffer: vegB } }, { binding: 2, resource: { buffer: instB } }, { binding: 3, resource: { buffer: visB } }, { binding: 4, resource: { buffer: indB } }, { binding: 5, resource: { buffer: bucketB } }] });
+  const cg = device.createBindGroup({ layout: cbgl, entries: [{ binding: 0, resource: { buffer: cullB } }, { binding: 1, resource: { buffer: vegB } }, { binding: 2, resource: { buffer: instB } }, { binding: 3, resource: { buffer: visB } }, { binding: 4, resource: { buffer: indB } }, { binding: 5, resource: { buffer: bucketB } }, { binding: 6, resource: { buffer: dyB } }] });
 
   // ---- impostors (baked here from the same meshes) ----
   const impostors = Q.get("vegImp") === "0" ? null : await createImpostors(ctx, { forms, cfg, shared: { bgl0, bgl1, bgl2, g1, meshV, meshI, buffers, vegB, spB, fmB, atlasA, atlasN, atlasS }, high, WGSL });
@@ -308,7 +313,7 @@ export async function createVegetation(ctx) {
       device.queue.writeBuffer(cullB, 0, CU);
       const enc = device.createCommandEncoder({ label: "veg cull" });
       const cp = enc.beginComputePass();
-      cp.setBindGroup(0, cg);
+      cp.setBindGroup(0, cg); cp.setBindGroup(1, ground.group);
       cp.setPipeline(cullP); cp.dispatchWorkgroups(Math.ceil(Math.max(1, count) / 64));
       cp.setPipeline(finishP); cp.dispatchWorkgroups(Math.ceil(NB / 64));
       cp.end();

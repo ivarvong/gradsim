@@ -3,6 +3,7 @@ import { FRAME_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { PIGMENT_WGSL } from "./species.js";
 import { LAD_MAX } from "./grow.js";
+import { groundWGSL } from "./ground.js";
 
 /** Material id of a leaf in the G-buffer (lighting.js LEAF block): see README "G-buffer encodings". */
 export const MAT_LEAF = 5;
@@ -84,7 +85,7 @@ fn crownSun(pl: vec3f, Ll: vec3f, Fm: Form, form: u32) -> f32 {
   return exp(-tau * step * 0.5);
 }`;
 
-export const cullWGSL = (c) => vegCommon(c) + /* wgsl */`
+export const cullWGSL = (c) => vegCommon(c) + groundWGSL(1) + /* wgsl */`
 struct CullU {
   eye: vec4f,                  // w: instance count
   planes: array<vec4f, 6>,
@@ -98,6 +99,7 @@ struct CullU {
 @group(0) @binding(3) var<storage, read_write> vis: array<u32>;
 @group(0) @binding(4) var<storage, read_write> ind: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> bucket: array<vec2u>;   // base, capacity
+@group(0) @binding(6) var<storage, read_write> dyO: array<f32>;  // per instance: the drawn ground less the instance's root y
 const PER_VIEW = 2u * NF + 1u;
 fn push(view: u32, b: u32, i: u32) {
   let k = view * PER_VIEW + b;
@@ -107,14 +109,18 @@ fn push(view: u32, b: u32, i: u32) {
 @compute @workgroup_size(64) fn cull(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= u32(C.eye.w)) { return; }
-  let I = inst[i];
+  var I = inst[i];
   if (I.a.w <= 0.0) { return; }
   let form = u32(I.b.w + 0.5);
   let rad = max(I.a.w * 0.62, I.b.x * 1.5) + 1.0;
-  let centre = I.a.xyz + vec3f(0.0, I.a.w * 0.5, 0.0);
-  let d = lodDist(I, C.eye.xyz);
   // The far limit is on the plain horizontal distance (the canopy sheet fades in by the same measure); small plants end sooner.
   if (distance(I.a.xz, C.eye.xz) / clamp(I.a.w / 14.0, 0.3, 1.0) < V.range.w) {
+    // Root the tree on the ground as drawn this frame (ground.js): the clipmap's coarse cells 1-3 km out bridge
+    // hollows and cut across ravines that the instance's full-resolution root height follows.
+    let dy = drawnGroundH(I.a.xz, 0.0) - I.a.y;
+    dyO[i] = dy; I.a.y += dy;
+    let centre = I.a.xyz + vec3f(0.0, I.a.w * 0.5, 0.0);
+    let d = lodDist(I, C.eye.xyz);
     var seen = true;
     for (var p = 0; p < 6; p++) { if (dot(C.planes[p].xyz, centre) + C.planes[p].w < -rad) { seen = false; } }
     if (seen) {
@@ -154,7 +160,10 @@ export const VEG_BINDINGS = /* wgsl */`
 @group(1) @binding(8) var densT: texture_3d<f32>;
 @group(1) @binding(9) var densS: sampler;
 @group(1) @binding(10) var<storage, read> standI: array<vec4f>;   // stand.js: per instance, sky and sun share at 4 heights
+@group(1) @binding(11) var<storage, read> dyI: array<f32>;        // the cull's root offset to the drawn ground (ground.js)
 @group(2) @binding(0) var<uniform> D: Draw;
+/** Instance i as drawn: its root moved onto the ground the terrain draws this frame. */
+fn instAt(i: u32) -> Inst { var I = inst[i]; I.a.y += dyI[i]; return I; }
 /** The stand (stand.js) at instance ii, a height f through its crown (0 base, 1 top): (sky share, sun share). */
 fn standAt(ii: u32, f: f32) -> vec2f {
   let x = clamp(f * 4.0 - 0.5, 0.0, 2.999); let k = u32(x); let t = x - f32(k);
@@ -213,7 +222,7 @@ struct Posed { world: vec3f, prevWorld: vec3f, n: vec3f, I: Inst, Fm: Form, form
 fn pose(i: VIn) -> Posed {
   var o: Posed;
   o.idx = vis[D.base + i.ii];
-  o.I = inst[o.idx];
+  o.I = instAt(o.idx);
   o.form = u32(o.I.b.w + 0.5);
   o.Fm = FM[o.form];
   o.pl = place(o.I, o.Fm);
