@@ -649,13 +649,21 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const N = CLIP_N, side = 2 * N + 1;
   const verts = new Float32Array(side * side * 2);
   for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) { verts[(j * side + i) * 2] = i - N; verts[(j * side + i) * 2 + 1] = j - N; }
-  const idx = new Uint32Array(4 * N * N * 6);
-  let q = 0;
+  // Two index sets in one buffer: the full grid (level 0), then the ring the coarser levels draw. A coarser level's
+  // cells under the finer level are left out, not only collapsed onto its edges: collapsed corner cells became
+  // triangles spanning the finer level's corner, harmless while both levels follow the same ground, but over a carved
+  // lake they stood at the banks' height and hid the water (2026-12-12, rounds w01-w06). The finer level's footprint
+  // sits within one cell of this level's centre (its centre snaps to this level's spacing, this one to twice it), so
+  // cells -63..62 from the centre are always under it; the 1-cell margin is still collapsed by the vertex shader.
+  const cell = (i, j) => { const a = j * side + i, b = a + 1, c = a + side, d = c + 1; return [a, c, b, b, c, d]; };
+  const full = [], ring = [], HOLE = N / 2 - 1;
   for (let j = 0; j < 2 * N; j++) for (let i = 0; i < 2 * N; i++) {
-    const a = j * side + i, b = a + 1, c = a + side, d = c + 1;
     // +z is south: (i, j) -> (i, j+1) -> (i+1, j) is counter-clockwise seen from above.
-    idx[q++] = a; idx[q++] = c; idx[q++] = b; idx[q++] = b; idx[q++] = c; idx[q++] = d;
+    const t = cell(i, j); full.push(...t);
+    const ci = i - N, cj = j - N;
+    if (!(ci >= -HOLE && ci < HOLE && cj >= -HOLE && cj < HOLE)) ring.push(...t);
   }
+  const idx = Uint32Array.from(full.concat(ring)), FULL_N = full.length, RING_N = ring.length;
   const vbuf = device.createBuffer({ size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(vbuf, 0, verts);
   const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
@@ -799,13 +807,14 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     },
     draw(pass) {
       pass.setPipeline(pipeline); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(2, g2);
-      pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32"); pass.drawIndexed(idx.length, CLIP_LEVELS);
+      pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32");
+      pass.drawIndexed(FULL_N, 1); pass.drawIndexed(RING_N, CLIP_LEVELS - 1, FULL_N, 0, 1);
     },
     drawShadow(pass, cascade) {
       pass.setPipeline(shadowPipeline); pass.setBindGroup(0, g0s[cascade]); pass.setBindGroup(1, g1);
       pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32");
       // Fine cascades do not reach the outer rings. (Every cascade keeps the inner ones: they hold the casters.)
-      pass.drawIndexed(idx.length, [5, 7, 9, 10][cascade]);
+      pass.drawIndexed(FULL_N, 1); pass.drawIndexed(RING_N, [5, 7, 9, 10][cascade] - 1, FULL_N, 0, 1);
     },
   };
 }

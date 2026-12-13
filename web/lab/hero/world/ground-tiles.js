@@ -102,6 +102,9 @@ export function webpSource(I) {
 
 export function createTileCache(gpu, source, { layers = 256, label = "tiles", concurrent = 8 } = {}) {
   const { device } = gpu, g = source.grid;
+  // The device's array-layer limit (256 unless gpu.js asks for more): a cache larger than it is an invalid texture
+  // and takes the whole terrain bind group (and so the frame) down with it.
+  layers = Math.min(layers, device.limits.maxTextureArrayLayers ?? 256);
   const texture = device.createTexture({ label, format: source.format, size: [g.tileW, g.tileH, layers], mipLevelCount: g.mips,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (source.block ? 0 : GPUTextureUsage.RENDER_ATTACHMENT) });
   const layerOf = new Map(), keyOf = new Int32Array(layers).fill(-1), stamp = new Float64Array(layers), pending = new Map(), failed = new Set();
