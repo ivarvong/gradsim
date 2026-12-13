@@ -75,13 +75,13 @@ export function createKeyPilot(cfg) {
         if (Math.abs(s.cross) < 60) st.shade = clamp((st.shade ?? 0) + 0.05 * s.cross * dt, -15, 15);
         headingWant = track(hdg, s.cross + (st.shade ?? 0), 0.1 * DEG, 30 * DEG);
         fpaWant = glide(s);
-        if (s.agl - cfg.gear < 6) { st.phase = "flare"; st.flareFrom = s.pitch; }
+        if (s.agl - cfg.gear < (cfg.flareAt ?? 6)) { st.phase = "flare"; st.flareFrom = s.pitch; }
         break;
       case "flare": {
         const h = Math.max(0, s.agl - cfg.gear);
         // Power off and the nose brought up steadily to the landing attitude as the ground comes up.
         thrWant = 0; headingWant = track(hdg, s.cross + (st.shade ?? 0), 0.1 * DEG, 10 * DEG);
-        pitchWant = st.flareFrom + (6 * DEG - st.flareFrom) * clamp(1.15 - h / 6, 0, 1);
+        pitchWant = st.flareFrom + (6 * DEG - st.flareFrom) * clamp(1.15 - h / (cfg.flareAt ?? 6), 0, 1);
 
         if (s.onGround) { st.phase = "rollout"; st.touchdown = { along: s.along, cross: s.cross, sink: -s.vs, ias: s.ias, pitch: s.pitch }; }
         break;

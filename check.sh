@@ -63,6 +63,9 @@ echo "native x86-64 replay of the Cessna circuit (crosswind, gusts, turbulence, 
 echo "native x86-64 replay of the SR-71 take-off: $(core/target/release/replay out/sr71-takeoff.simlog web/world/*.simtile.bin)"
 echo "native x86-64 replay of the SR-71 cruise and unstart: $(core/target/release/replay out/sr71-cruise.simlog web/world/*.simtile.bin)"
 
+echo "== the checkride's score, native against WebAssembly (docs/checkride.md)"
+(cd core && cargo build --release --bin simrun --quiet)
+node test/checkride/native.mjs core/target/release/simrun out/checkride web/world/*.simtile.bin
 echo "== the validation table (web/validation/validation.json, history.json, flights/)"
 node scripts/validation.mjs
 
