@@ -471,6 +471,17 @@ pub fn fuel_draw<T: Scalar>(selector: FuelSelector, fuel: [T; 2], demand: T, sys
     fuel::draw(selector, fuel, demand, sys)
 }
 
+/// The engine's slow state with the air's water as the world has it here. A world with weather sets it; a world
+/// without keeps the scenario's (its `dew_point` or `humidity`, fixed at spawn), and so does the `carb_icing` training
+/// condition (saturated air, wherever the aircraft flies). In a world with weather the weather's water wins over a
+/// scenario's `dew_point` or `humidity` line: the column is the fuller description of the same air.
+pub fn breathing(plant: &Powerplant, icing: bool, world: Option<f64>) -> Powerplant {
+    match world {
+        Some(moisture) if !icing => Powerplant { moisture, ..*plant },
+        _ => *plant,
+    }
+}
+
 fn ambient_temperature<E: Env>(env: &E, t: Time, pos: V<Inertial>) -> f64 {
     match env.atmosphere(t, pos) {
         Atmosphere::Gas { temperature, .. } => temperature,
@@ -926,8 +937,11 @@ impl C172 {
         };
         let air = powerplant::Ambient { pressure, temperature: ambient, density, airspeed: speed };
         let w = s[ENGINE];
+        // The intake breathes the air it flies through: with weather, the column's water at this height, every tick
+        // (`breathing`). A plain f64 of the position, like the wind's gradients: the same on every replay.
+        let plant_in = breathing(&e.plant, e.icing, env.moisture(t, m.pos));
         let (plant, oil, ice) = powerplant::advance(
-            &e.plant,
+            &plant_in,
             p.as_ref(),
             u,
             (false, false),
@@ -1297,10 +1311,9 @@ pub fn spawn<E: Env>(veh: &C172, env: &E, anchor: &Anchor, how: Spawn, scenario:
     };
     let fuel = scenario.fuel;
     let (static_p, _) = observe::pressures(env, Time::EPOCH, &motion);
-    // The scenario's own humidity lines (an instructor's setting) win; otherwise the weather's air, if it has any.
-    let own = scenario.dew_point.is_some() || scenario.humidity.is_some() || scenario.carb_icing;
+    // The weather's water where the world has weather (`breathing`, the same rule every tick after), else the scenario's.
     let moisture = match env.moisture(Time::EPOCH, motion.pos) {
-        Some(r) if !own => r,
+        Some(r) if !scenario.carb_icing => r,
         _ => scenario.moisture(ambient, static_p),
     };
     let (oil, plant) = match scenario.engine {

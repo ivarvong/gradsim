@@ -517,3 +517,37 @@ fn the_air_at_the_field_is_the_metars() {
     );
     assert!(ok);
 }
+
+/// The intake breathes the column at the aircraft's height every tick, not the air it was spawned in: a climb from
+/// 300 m to 1,200 m above the field through the DAY column (dew point -2 C at the station, -12 C at 1,500 m) dries it.
+#[test]
+fn the_intake_breathes_the_column_as_it_climbs() {
+    let wx: String = DAY.lines().filter(|l| l.starts_with("wx")).collect::<Vec<_>>().join("\n");
+    let at = simcore::env::Geodetic::parse(41.067, -73.707).unwrap();
+    let column = simcore::atmos::WeatherSpec::parse(&wx).unwrap().unwrap().build(at).unwrap().column;
+    let ratio = |msl: f64| {
+        let s = column.sample(msl);
+        let e = simcore::atmos::moist::saturation_pressure(s.dew_point.min(s.temperature));
+        simcore::atmos::moist::EPSILON * e / (s.pressure - e)
+    };
+    let mut session = wx_session(DAY, 300.0, 50.0);
+    let run = hold(&mut session, 150.0, 0.0, 1200.0, 1.0);
+    let (first, last) = (&run[0], run.last().unwrap());
+    let mut worst: f64 = 0.0;
+    for x in &run {
+        // The snapshot's moisture was breathed at the start of the tick before: 1/120 s of climb, under 0.05 m.
+        worst = worst.max((x.c172.unwrap().engine.moisture / ratio(x.altitude_msl) - 1.0).abs());
+    }
+    let (wet, dry) = (first.c172.unwrap().engine.moisture, last.c172.unwrap().engine.moisture);
+    println!(
+        "climb {:.0} -> {:.0} m MSL: intake water {:.3} -> {:.3} g/kg; worst against the column {:.2e}",
+        first.altitude_msl,
+        last.altitude_msl,
+        1000.0 * wet,
+        1000.0 * dry,
+        worst
+    );
+    assert!(last.altitude_msl - first.altitude_msl > 600.0, "it climbed");
+    assert!(dry < 0.8 * wet, "the drier air aloft reaches the intake");
+    assert!(worst < 1e-3, "the intake follows the column at the aircraft's height");
+}

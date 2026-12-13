@@ -1903,7 +1903,7 @@ measured C172 spin data. JSBSim's c172p was not used as data.
 - **The outside air temperature** is the environment's static (dry-bulb) temperature (`Atmosphere::Gas::temperature`),
   no longer a^2/(gamma R) from the speed of sound, which is the virtual temperature in moist air (2.7 K warm at a dew
   point of 20.6 C). The gas law and the engine's charge density keep the speed of sound's. With weather, the intake
-  air's water is the column's (`Env::moisture`).
+  air's water is the column's at the aircraft's height, every tick (`Env::moisture`).
 
 ### Scenario, observation and forks (the platform hooks)
 
@@ -2424,8 +2424,11 @@ Validation (tests in `core/tests/atmos*.rs` print these rows; MEASURED 2026-12-1
 
 The OAT gauge used to read the virtual temperature (2.7 K warm at a 20.6 C dew point): a KNOWN MISS until the systems
 integration, where `Atmosphere::Gas` gained the dry-bulb `temperature` and `Env` gained `moisture` (the mixing ratio at a
-point; Earth with weather derives it from the column's dew point). The C172 starts its intake air with it unless the
-scenario has its own humidity lines (`dew_point`, `humidity`, `carb_icing`), which win.
+point; Earth with weather derives it from the column's dew point). The C172's intake breathes it every tick, at the
+aircraft's height: a climb from 400 to 1,086 m MSL through a column drying aloft takes the intake from 2.624 to
+1.976 g/kg, equal to the column's mixing ratio at every snapshot (`atmos.rs`). With weather, the weather's water wins
+over a scenario's `dew_point` or `humidity` line; `carb_icing` (saturated air, a training condition) keeps its own.
+Without weather the scenario's value holds, fixed at spawn.
 
 In the page (`web/wx/flight.js`, three hooks in `flight-page.js`):
 

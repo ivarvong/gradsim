@@ -139,8 +139,10 @@ and `fuel_gauge_right` (the gauges' readings, which lag and fall to zero without
 `humidity <percent>` (the air's moisture; `carb_icing` alone means saturated air), `water <left kg> <right kg>` (in
 the tank sumps), `battery <percent>`, `oil <quarts>`.
 
-The moisture is held as a mixing ratio through the flight. When the atmosphere model carries humidity it should be
-read from there instead (`c172::powerplant`, `Powerplant::moisture`).
+The moisture is a mixing ratio (`Powerplant::moisture`, part of the engine's saved state). In a world with weather
+(`wx` lines) the intake breathes the column's water at the aircraft's height every tick (`Env::moisture`,
+`c172::breathing`), and a `dewpoint` or `humidity` line is overridden by it; `carb_icing` keeps its saturated air
+everywhere. Without weather the scenario's value is fixed at spawn.
 
 ## Compatibility
 
