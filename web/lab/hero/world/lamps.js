@@ -250,12 +250,16 @@ struct VOut {
   let dist = length(rel);
   let V = -rel / dist;
   var nl = dot(N, L);
-  if (matId == 1) { nl = abs(nl) * 0.7 + 0.15; }                   // leaves: two-sided, lit through
+  // Leaves (scenery foliage, MAT 1; veg/ leaf cards, MAT 5, whose normal faces the eye): two-sided thin scatterers,
+  // so a lamp under a crown lights the leaves' undersides whichever way the card faces (reflection on the lit side,
+  // transmission through it seen from the other: the same two-sided wrap the sun's foliage term uses).
+  if (matId == 1 || matId == 5) { nl = abs(nl) * 0.7 + 0.15; }
   nl = sat(nl);
   if (nl <= 0.0) { discard; }
   var f0 = mix(vec3f(0.04) * (1.0 - g2.a), albedo, g2.r);
   var diffC = albedo * (1.0 - g2.r) * g2.g;
   if (matId == 3) { f0 = vec3f(0.02); diffC = albedo * 0.3; rough = max(rough, 0.1); }
+  if (matId == 5) { f0 = vec3f(0.03); diffC = albedo; }             // veg/ leaves: RT2 r, g are crown shares, not metal and AO
   // Smooth window to the volume's edge; the lamp is not a point (its face is centimetres across).
   let x = d2 / (R * R); let win = (1.0 - x * x) * (1.0 - x * x);
   let E = share / max(d2, 0.05) * win;                             // lux per candela
