@@ -140,8 +140,8 @@ fn mod_surface(m: ModHit) -> Surf {
   s.albedo = alb;
   s.rough = mix(0.62, 0.36, sp.spring.w);
   s.mat = ${MAT.foliage};
-  // lighting.js leaf transmission T0 (albedo / R0)^0.85 x thinness x 0.9, carried as the tracer's albedo x LEAF x param.
-  let T = vec3f(0.50, 0.50, 0.40) * pow(max(alb, vec3f(1e-4)) / vec3f(0.46, 0.46, 0.40), vec3f(0.85)) * select(0.0, f32(t.z) / 255.0 * 0.9, blade);
+  // lighting.js leaf transmission (species.js leafTransOf) x thinness x 0.9, carried as the tracer's albedo x LEAF x param.
+  let T = leafTransOf(alb) * select(0.0, f32(t.z) / 255.0 * 0.9, blade);
   s.param = luma(T) / max(luma(alb * LEAF), 1e-5);
   return s;
 }`;

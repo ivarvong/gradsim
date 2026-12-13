@@ -24,7 +24,10 @@
  *   (0 held out flat/up, 1 hanging), leaf = the atlas painter's description (atlas.js), tuft: cross-cards (needles).
  * Pigments (leaf optics, WGSL below): chl, car = summer chlorophyll and carotenoid loads; anth = autumn anthocyanin
  *   (0 none: yellows only; 1 scarlet), brown = how brown the dead leaf is (tannins: oak, beech), wax = cuticle gloss.
- * Phenology at the reference: out = [bud burst, full leaf], fall = [onset of colour, peak, last leaf down]. Autumn
+ * Phenology at the reference: out = [bud burst, full leaf], fall = [onset of colour, chlorophyll gone, last leaf down].
+ * MEASURED for red and sugar maple, red and white oak, beech and black birch: Harvard Forest HF003 (O'Keefe & VanScoy,
+ * 2010-2024 means, CC0), shifted to 41 N / 150 m by hopkinsDays and fitted through leafPigments (veg notebook
+ * spectra/timing.py: rms 8.4 -> 2.7 days); the rest (tulip, dogwood, shrub) CHOSEN as below. Autumn
  *   dates are for the lower Hudson valley (Westchester, 41 N, ~100 m): colour peaks in the last week of October
  *   (maples, birch, tulip tree about Oct 24-27, oaks and beech in the first half of November) and the maples are bare
  *   by mid-November (CHOSEN to agree with the usual timing in New York State's weekly foliage reports and USA-NPN
@@ -34,25 +37,25 @@
 export const SPECIES = [
   { id: "red-oak", name: "Northern red oak (Quercus rubra)", H: 24, crown: [0.46, 0.30, "round"], excurrent: 0, fork: 0.5, n1: 9, n2: 7, n3: 2.2, angle: [62, 38], up: 0.10, opposite: 0, planar: 0.15, wobble: 0.22, trunk: 0.016,
     spray: [1.15, 0.85], density: 1.5, hang: 0.25, leaf: { kind: "oak", len: 0.17, lobes: 4, pointed: 1 }, bark: { kind: "furrow", albedo: [0.060, 0.052, 0.045], scale: 0.055 },
-    pig: { chl: 1.05, car: 0.85, anth: 0.45, brown: 1.0, wax: 0.55 }, out: [124, 148], fall: [296, 313, 333], marc: 0.12, evergreen: 0 },
+    pig: { chl: 1.42, car: 0.85, anth: 0.53, brown: 0.86, wax: 0.55 }, out: [124, 148], fall: [288, 327, 330], marc: 0.12, evergreen: 0 },
   { id: "white-oak", name: "White oak (Quercus alba)", H: 22, crown: [0.38, 0.38, "round"], excurrent: 0, fork: 0.42, n1: 9, n2: 7, n3: 2.2, angle: [78, 42], up: 0.06, opposite: 0, planar: 0.2, wobble: 0.28, trunk: 0.018,
     spray: [1.05, 0.9], density: 1.5, hang: 0.2, leaf: { kind: "oak", len: 0.15, lobes: 4, pointed: 0 }, bark: { kind: "plate", albedo: [0.105, 0.098, 0.088], scale: 0.05 },
-    pig: { chl: 0.95, car: 0.8, anth: 0.55, brown: 1.0, wax: 0.4 }, out: [126, 150], fall: [298, 315, 337], marc: 0.2, evergreen: 0 },
+    pig: { chl: 1.32, car: 0.8, anth: 0.55, brown: 0.76, wax: 0.4 }, out: [126, 150], fall: [278, 318, 321], marc: 0.2, evergreen: 0 },
   { id: "red-maple", name: "Red maple (Acer rubrum)", H: 20, crown: [0.42, 0.27, "oval"], excurrent: 0, fork: 0.55, n1: 10, n2: 7, n3: 2.6, angle: [52, 30], up: 0.16, opposite: 1, planar: 0.25, wobble: 0.10, trunk: 0.014,
     spray: [0.95, 0.95], density: 1.7, hang: 0.3, leaf: { kind: "maple", len: 0.10, lobes: 3, serrate: 1 }, bark: { kind: "plate", albedo: [0.085, 0.080, 0.075], scale: 0.04 },
-    pig: { chl: 1.0, car: 0.9, anth: 1.0, brown: 0.5, wax: 0.35 }, out: [112, 134], fall: [280, 297, 318], marc: 0, evergreen: 0 },
+    pig: { chl: 0.93, car: 0.9, anth: 1.0, brown: 0.81, wax: 0.35 }, out: [112, 134], fall: [267, 306, 309], marc: 0, evergreen: 0 },
   { id: "sugar-maple", name: "Sugar maple (Acer saccharum)", H: 23, crown: [0.40, 0.29, "oval"], excurrent: 0, fork: 0.5, n1: 10, n2: 8, n3: 2.6, angle: [48, 28], up: 0.18, opposite: 1, planar: 0.3, wobble: 0.09, trunk: 0.015,
     spray: [1.0, 1.0], density: 1.8, hang: 0.3, leaf: { kind: "maple", len: 0.13, lobes: 5, serrate: 0 }, bark: { kind: "furrow", albedo: [0.080, 0.074, 0.066], scale: 0.045 },
-    pig: { chl: 1.1, car: 1.0, anth: 0.6, brown: 0.5, wax: 0.3 }, out: [118, 138], fall: [283, 300, 318], marc: 0, evergreen: 0 },
+    pig: { chl: 0.96, car: 1.0, anth: 0.35, brown: 0.5, wax: 0.3 }, out: [118, 138], fall: [273, 312, 315], marc: 0, evergreen: 0 },
   { id: "beech", name: "American beech (Fagus grandifolia)", H: 22, crown: [0.34, 0.31, "oval"], excurrent: 0, fork: 0.62, n1: 12, n2: 8, n3: 3.0, angle: [80, 45], up: 0.05, opposite: 0, planar: 0.75, wobble: 0.08, trunk: 0.015,
     spray: [1.0, 0.95], density: 1.9, hang: 0.15, leaf: { kind: "ovate", len: 0.11, aspect: 0.48, serrate: 1, veins: 11 }, bark: { kind: "smooth", albedo: [0.20, 0.20, 0.19], scale: 0.2 },
-    pig: { chl: 1.1, car: 1.05, anth: 0.05, brown: 0.8, wax: 0.45 }, out: [120, 140], fall: [292, 308, 335], marc: 0.45, evergreen: 0 },
+    pig: { chl: 0.96, car: 1.05, anth: 0.05, brown: 0.8, wax: 0.45 }, out: [120, 140], fall: [289, 328, 332], marc: 0.45, evergreen: 0 },
   { id: "black-birch", name: "Black birch (Betula lenta)", H: 18, crown: [0.45, 0.22, "weep"], excurrent: 0, fork: 0.7, n1: 12, n2: 7, n3: 3.2, angle: [44, 26], up: 0.12, opposite: 0, planar: 0.1, wobble: 0.12, trunk: 0.011,
     spray: [0.9, 0.7], density: 1.8, hang: 0.7, leaf: { kind: "ovate", len: 0.085, aspect: 0.55, serrate: 2, veins: 9 }, bark: { kind: "lenticel", albedo: [0.050, 0.044, 0.040], scale: 0.03 },
-    pig: { chl: 0.9, car: 1.15, anth: 0.0, brown: 0.45, wax: 0.3 }, out: [110, 130], fall: [281, 297, 316], marc: 0, evergreen: 0 },
+    pig: { chl: 0.81, car: 1.15, anth: 0.0, brown: 0.95, wax: 0.3 }, out: [110, 130], fall: [273, 312, 315], marc: 0, evergreen: 0 },
   { id: "tulip", name: "Tulip tree (Liriodendron tulipifera)", H: 30, crown: [0.58, 0.19, "column"], excurrent: 1, n1: 16, n2: 6, n3: 2.0, angle: [58, 32], up: 0.14, opposite: 0, planar: 0.1, wobble: 0.06, trunk: 0.016,
     spray: [1.1, 0.9], density: 1.4, hang: 0.35, leaf: { kind: "tulip", len: 0.13 }, bark: { kind: "furrow", albedo: [0.105, 0.098, 0.085], scale: 0.035 },
-    pig: { chl: 0.9, car: 1.2, anth: 0.0, brown: 0.5, wax: 0.4 }, out: [115, 138], fall: [282, 298, 318], marc: 0, evergreen: 0 },
+    pig: { chl: 0.73, car: 1.2, anth: 0.0, brown: 0.5, wax: 0.4 }, out: [115, 138], fall: [282, 298, 318], marc: 0, evergreen: 0 },
   { id: "white-pine", name: "Eastern white pine (Pinus strobus)", H: 28, crown: [0.45, 0.20, "plume"], excurrent: 1, n1: 9, whorl: 5, n2: 6, n3: 2.4, angle: [88, 62], up: 0.10, opposite: 0, planar: 0.6, wobble: 0.07, trunk: 0.016,
     spray: [0.62, 0.9], density: 2.6, hang: 0.05, tuft: 1, leaf: { kind: "pine", len: 0.11 }, bark: { kind: "plate", albedo: [0.070, 0.058, 0.050], scale: 0.07 },
     pig: { chl: 1.25, car: 0.7, anth: 0, brown: 0.3, wax: 0.8 }, out: [130, 170], fall: [400, 400, 400], marc: 0, evergreen: 1 },
@@ -153,23 +156,29 @@ export function speciesTable(lat = 41, elevation = 150) {
 
 // Leaf optics. A leaf is a scattering slab with absorbers: reflectance and transmittance both fall exponentially
 // with pigment load (Beer-Lambert through the mesophyll; the PROSPECT model's structure, reduced to three bands).
-// Absorption per unit load in linear sRGB (CHOSEN so a summer leaf reflects about (0.055, 0.11, 0.02) and transmits a
-// little more and yellower; a carotenoid leaf is (0.45, 0.35, 0.055); an anthocyanin leaf (0.35, 0.03, 0.02); a
-// dead oak leaf (0.19, 0.085, 0.023): values read off published leaf spectra, Gates 1965 and Merzlyak 2003).
+// MEASURED (veg notebook spectra/, DATA.md "Leaf optics"): leaf-clip and integrating-sphere spectra of temperate
+// broadleaf leaves (EcoSIS: NASA FFT, Blackhawk Island seasonal, scarlet oak seasonal; Kothari et al. 2024 litter)
+// integrated to linear sRGB albedo under D65 with the CIE 1931 2-degree observer (Wyman, Sloan & Shirley 2013 fit),
+// and the constants least-squares fitted to them. Medians, linear sRGB:
+//   summer reflectance (2181 leaves)  (0.046, 0.072, 0.031)   model (0.046, 0.072, 0.031)   [was (0.069, 0.116, 0.040)]
+//   summer transmittance (278)        (0.069, 0.099, 0.004)   model (0.069, 0.099, 0.004)   [was (0.083, 0.152, 0.029)]
+//   full yellow, no chlorophyll (38)  (0.452, 0.304, 0.027)   model (0.450, 0.301, 0.033)
+//   red maple, red (33)               (0.193, 0.035, 0.033)   model (0.193, 0.035, 0.033)
+//   dead litter, intact (489)         (0.343, 0.205, 0.100)   model (0.353, 0.217, 0.113)   [was (0.199, 0.117, 0.057)]
+// Blue sits at a floor of ~0.03 in every pigmented leaf (the first surface): K_CHL.b and K_ANTH.b are not
+// identifiable from these data (CHOSEN). Not fitted: living oak leaves' russet (tannins before death).
 export const PIGMENT_WGSL = /* wgsl */`
 struct Species { pig: vec4f, fall: vec4f, spring: vec4f, bark: vec4f }
-const K_CHL = vec3f(2.10, 1.10, 0.90);
-const K_CAR = vec3f(0.02, 0.30, 2.20);
-const K_ANTH = vec3f(0.25, 2.60, 1.60);
-const K_BROWN = vec3f(0.90, 1.60, 2.20);
+const K_CHL = vec3f(3.60, 1.21, 1.50);    // r, g: summer leaves; b CHOSEN (at the floor)
+const K_CAR = vec3f(0.02, 1.40, 12.5);    // g, b: full-yellow autumn leaves (red-edge index < 0.1); r: carotenoids pass red
+const K_ANTH = vec3f(0.97, 4.38, 0.0);    // red-maple red leaves (ARI >= 9); b at the floor
+const K_BROWN = vec3f(0.64, 1.23, 1.66);  // intact litter, each species with its own brown load
 // The leaf's first surface (cuticle, wax, epidermis) reflects a few per cent diffusely BEFORE light meets a pigment
-// (PROSPECT's first interface): grey, so a leaf is never as saturated as its pigments alone. Without it a summer leaf
-// was (0.055, 0.11, 0.02), blue/green 0.18, where measured adaxial spectra give ~0.4 (Gates 1965; LOPEX93), and the
-// canopy read 45% more saturated and yellower than the NAIP photograph of the same stands (notebook n01: median
-// saturation 0.26 against 0.18, blue/green 0.79 against 0.86). Summer leaf now (0.065, 0.114, 0.047).
-const LEAF_RS = vec3f(0.025);
-const LEAF_R0 = vec3f(0.37, 0.37, 0.32);
-const LEAF_T0 = vec3f(0.50, 0.50, 0.40);
+// (PROSPECT's first interface): grey, the floor of blue in every pigmented leaf (median of summer, yellow and red).
+const LEAF_RS = vec3f(0.031);
+const LEAF_R0 = vec3f(0.552);             // red of full-yellow leaves less their residual chlorophyll; grey
+const LEAF_T0 = vec3f(0.367);             // 0.95 - RS - R0 (about 5 % absorbed by dry matter: ASSUMED)
+const LEAF_KT = vec3f(0.46, 0.50, 0.33);  // transmittance's share of the absorbance (integrating-sphere spectra)
 struct Pig { load: vec4f, present: f32 }   // chlorophyll, carotenoid, anthocyanin, brown
 /**
  * The pigment state of one leaf. day: day of year; treeOff: this tree's lateness in days (genetics, site);
@@ -186,23 +195,31 @@ fn leafPigments(sp: Species, day: f32, treeOff: f32, sunny: f32, lr: f32, gene: 
     o.present = 1.0;
     return o;
   }
-  let d = day + treeOff + (lr - 0.5) * 11.0 + sunny * 5.0;
+  // Within a tree, leaves (clusters: leafRand) turn over ~24 days from 10 to 90 % colour (Harvard Forest HF003), and
+  // the sunlit upper crown up to two weeks before the shaded (Zahnd et al. 2023).
+  let d = day + treeOff + (lr - 0.5) * 20.0 + sunny * 10.0;
   let spring = smoothstep(sp.spring.x, sp.spring.y, day - treeOff * 0.6 - (lr - 0.5) * 5.0);
   let sen = smoothstep(sp.fall.x, sp.fall.y, d);
   let dead = smoothstep(sp.fall.y - 1.0, sp.fall.y + 15.0, d);
-  let chl = sp.pig.x * vigor * spring * sqrt(spring) * (1.0 - sen) * (1.0 - dead);
-  let car = sp.pig.y * mix(0.55, 1.0, spring) * (1.0 - 0.75 * dead);
-  let anth = sp.pig.z * (gene * sen * mix(0.3, 1.0, sunny) * (1.0 - 0.6 * dead) + (1.0 - spring) * 0.35 * step(0.01, spring));
+  // 7 % of the chlorophyll is left at full colour (Lee, O'Keefe, Holbrook & Feild 2003, Ecol. Res. 18:677, Table 1:
+  // 4-8 % at leaf fall; Blackhawk Island 2018: 4-15 %). Carotenoids fall as chlorophyll^0.27 (Lee 2003 Fig. 2: 43-46 %
+  // left at leaf fall; they were kept whole until death). Anthocyanin is made only once chlorophyll is below ~70 % and
+  // mostly in the sun (Lee 2003 Table 4: 1-2 on a 5-point scale in shade against 5 in sun).
+  let keep = (1.0 - 0.93 * sen) * (1.0 - dead);
+  let chl = sp.pig.x * vigor * spring * sqrt(spring) * keep;
+  let car = sp.pig.y * mix(0.55, 1.0, spring) * pow(max(keep, 0.05), 0.27) * (1.0 - 0.9 * dead);
+  let anth = sp.pig.z * (gene * smoothstep(0.3, 0.9, sen) * mix(0.15, 1.0, sunny) * (1.0 - 0.6 * dead) + (1.0 - spring) * 0.35 * step(0.01, spring));
   o.load = vec4f(chl, car, anth, dead * sp.pig.w);
   // Leaf fall: a leaf's own day in the fall window; marcescent species hold a share of their dead leaves.
-  // Leaves begin to drop at peak colour (a few early ones before it: the per-leaf jitter).
-  let fallen = smoothstep(sp.fall.y, sp.fall.z, d + (fract(lr * 7.31) - 0.5) * 12.0);
+  // Leaf fall begins ~12 days before the chlorophyll is gone (HF003: fall starts ~7 d before 90 % colour; 50 % fallen
+  // at about 90 % coloured), a few early ones before that (the per-leaf jitter).
+  let fallen = smoothstep(sp.fall.y - 12.0, sp.fall.z, d + (fract(lr * 7.31) - 0.5) * 12.0);
   let held = step(fract(lr * 13.7), sp.spring.z * (1.0 - 0.5 * sunny));
   let live = step(0.02, spring) * step(fallen, fract(lr * 3.17 + 0.37));
   // Held dead leaves: from leaf fall through winter until the buds push them off.
   let marc = held * max(step(0.5, fallen), step(day, sp.spring.x - 6.0));
   o.present = max(live, marc);
-  if (marc > 0.5 && live < 0.5) { o.load = vec4f(0.0, sp.pig.y * 0.25, 0.0, sp.pig.w); }
+  if (marc > 0.5 && live < 0.5) { o.load = vec4f(0.0, sp.pig.y * 0.05, 0.0, sp.pig.w); }   // litter's blue (0.10) wants almost no carotenoid
   return o;
 }
 /**
@@ -222,5 +239,7 @@ const SUN_SIDE: f32 = 0.25;
 fn leafExposure(sky: f32, outW: vec3f) -> f32 { let d = normalize(outW + vec3f(0.0, 1e-4, 0.0)); return clamp(sky + SUN_SIDE * d.z, 0.0, 1.0); }
 fn leafAbsorb(p: vec4f) -> vec3f { return K_CHL * p.x + K_CAR * p.y + K_ANTH * p.z + K_BROWN * p.w; }
 fn leafRefl(p: vec4f) -> vec3f { return LEAF_RS + LEAF_R0 * exp(-leafAbsorb(p)); }
-fn leafTrans(p: vec4f) -> vec3f { return LEAF_T0 * exp(-0.85 * leafAbsorb(p)) * (1.0 - 0.8 * sat(p.w)); }
+fn leafTrans(p: vec4f) -> vec3f { return LEAF_T0 * exp(-LEAF_KT * leafAbsorb(p)) * (1.0 - 0.8 * sat(p.w)); }
+/** The transmittance a leaf of albedo alb has (the Beer-Lambert pair of leafRefl): what lighting.js and pt.js derive. */
+fn leafTransOf(alb: vec3f) -> vec3f { return LEAF_T0 * pow(max(alb - LEAF_RS, vec3f(1e-4)) / LEAF_R0, LEAF_KT); }
 `;
