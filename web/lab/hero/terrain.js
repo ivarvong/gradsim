@@ -126,6 +126,18 @@ fn clipVertex(k: u32, grid: vec2f) -> vec2f {
   let odd = fract(xz / (2.0 * s)) * 2.0 * s;   // 0 or s
   return xz - odd * kk;
 }
+/** Whether level k's grid vertex g lies strictly inside the finer level's footprint (clipVertex folded it onto an
+ *  edge). The fold cannot flatten every cell: along the footprint's diagonals a cell's corners go to two different
+ *  edges and it unfolds into a sliver across the hole, whose straight chord stands above a valley's floor (the same
+ *  fold on the water drew metres-long slivers over the finer level: world notebook t15-t21). Every triangle with
+ *  such a vertex lies inside the footprint, so the vertex shader puts these vertices far behind the far plane and
+ *  clipping removes the triangles. */
+fn clipFolded(k: u32, grid: vec2f) -> bool {
+  if (k == 0u) { return false; }
+  let L = T.clip[k]; let f = T.clip[k - 1u];
+  let q = abs(L.xy + grid * L.z - f.xy);
+  return max(q.x, q.y) < f32(${CLIP_N}) * f.z - 0.01 * f.z;
+}
 /**
  * The height of the ground as drawn this frame at xz (m): the clipmap triangle over xz, from the same vertices the
  * terrain pass displaces. Anything that stands on the ground (grass, trees, stands, litter) must sit on this, not on
@@ -335,6 +347,9 @@ struct VOut {
   // W's curvature parabola near, the WGS-84 ellipsoid beyond 20-80 km (globe.js geoRel).
   let rel = geoRel(world, F.camPos.xyz);
   o.pos = F.viewProj * vec4f(rel, 1.0);
+  // (The shadow pass draws unclipped depth: there the depth clamps to the far end instead, and the slivers lose to
+  // every real surface.)
+  if (clipFolded(inst, grid)) { o.pos.z = -1e4 * abs(o.pos.w); }
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(geoRel(world, F.prevCamPos.xyz), 1.0);
   let fr = geoFrame(world, F.camPos.xyz);
