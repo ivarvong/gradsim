@@ -2086,6 +2086,18 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Fuel flow at 100 % power, best-power mixture | 13.70 gal/h | 13.73 gal/h | 0.2 gal/h | CALIBRATION | Lycoming 60297-30 fig. 3-10 |
 | Minimum fuel flow at 75 % power, 2500 rpm | 8.80 gal/h | 8.54 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10 |
 | Minimum fuel flow at 60 % power, 2500 rpm | 7.00 gal/h | 7.24 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10 |
+| Cruise table cells whose power the engine makes at full throttle, of 92 | 92.00 | 80.00 | 0 | **MISS** | POH 172P fig. 5-8 p. 5-18 (docs/sources) |
+| Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, 20 C below standard: mean over 24 cells | 0.00 % | 23.57 % | 8 % | **MISS** | POH 172P fig. 5-8; recommended lean 50 F rich of peak (POH sec. 4, recalled) |
+| The same, standard temperature: mean over 28 cells | 0.00 % | 19.70 % | 8 % | **MISS** | POH 172P fig. 5-8 |
+| The same, 20 C above standard: mean over 28 cells | 0.00 % | 14.92 % | 8 % | **MISS** | POH 172P fig. 5-8 |
+| Cylinder-head temperature, 75 % cruise at 8,000 ft, leaned | 380.00 F | 380.60 F | 15 F | CALIBRATION | ESTIMATE of O-320 practice; Lycoming 60297-30: below 400 F in economy cruise, 500 F limit |
+| Oil temperature, 75 % cruise at 8,000 ft, leaned | 190.00 F | 186.62 F | 15 F | CALIBRATION | ESTIMATE; Lycoming 60297-30: 180 F desired, 245 F limit |
+| Oil pressure in cruise: inside the normal 60-90 psi | 75.00 psi | 80.00 psi | 15 psi | PASS | Lycoming 60297-30 |
+| Full rich cools the heads: CHT lower than leaned, by more than 30 F | 1.00 | 1.00 | 0 | PASS | FAA-H-8083-25C ch. 7 |
+| Carburettor icing at glide: upper temperature against the chart's line, rms over 14 dew points | 0.00 F | 12.04 F | 8 F | **MISS** | FAA SAIB CE-09-35 icing chart (digitised) |
+| Icing reaches warmer air at glide power than at cruise (dew point 60 F) | 1.00 | 1.00 | 0 | PASS | FAA SAIB CE-09-35 |
+| Alternator failed: the ammeter shows a discharge and the low-voltage light lights within a minute | 1.00 | 1.00 | 0 | PASS | PHAK ch. 7 p. 7-31; POH sec. 3 (24.5 V, recalled) |
+| Cold start through the panel (master, two primer strokes, key at START 4 s): idles at 25 s | 1.00 | 1.00 (741 rpm) | 0 | PASS | POH sec. 4 starting procedure (recalled); `core/tests/c172_panel.rs` |
 | Lift increase on lowering 10 deg of flap (the balloon), CL | 0.25 | 0.35 | 0.25 | PASS | AFH ch. 9: initial flap balloons (sign; magnitude not published) |
 | Pitch attitude rises when 30 deg of flap runs out, controls held | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (balloon, pitch up) |
 | The aircraft climbs (balloons) as the flaps run out | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 |

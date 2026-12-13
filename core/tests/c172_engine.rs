@@ -15,6 +15,7 @@ enum Expect {
     Miss,
 }
 
+#[allow(clippy::too_many_arguments)] // one validation row: the repository's row format
 fn check(item: &str, published: f64, modelled: f64, tolerance: f64, relative: bool, expect: Expect, unit: &str, source: &str) {
     let error = if relative { (modelled - published).abs() / published.abs() } else { (modelled - published).abs() };
     let pass = error <= tolerance;
@@ -116,6 +117,183 @@ fn recommended_lean(intake: &Intake, rpm: f64, hp: f64, rich_of_peak: f64) -> Op
     let flow = rich[0].1.fuel_flow + f * (rich[1].1.fuel_flow - rich[0].1.fuel_flow);
     let phi = rich[0].1.phi + f * (rich[1].1.phi - rich[0].1.phi);
     Some((flow * GPH, phi, peak.1.fuel_flow * GPH))
+}
+
+/// Level at `height` (m above the ground) holding `throttle` and the mixture lever `mixture` for `seconds`; returns the
+/// last snapshot.
+fn cruise(scenario: &str, height: f64, kias: f64, throttle: f64, mixture: f64, seconds: f64) -> simcore::snapshot::Snapshot {
+    use simcore::c172::scenario::Scenario;
+    use simcore::session::Session;
+    use simcore::snapshot::Provenance;
+    use simcore::terrain::Terrain;
+    use simcore::world::Spawn;
+    let (_, anchor) = kffa();
+    let mut s = Session::c172(
+        Terrain::Level { elevation: 3.54 },
+        anchor.at,
+        anchor.heading,
+        Spawn::airborne(height, kias * KT).unwrap(),
+        &Scenario::parse(scenario).unwrap(),
+        HZ,
+        Provenance::Integrated,
+    )
+    .unwrap();
+    let mut integral = 0.0;
+    for _ in 0..(seconds * 30.0) as usize {
+        let x = s.snapshot();
+        let err = height - x.agl;
+        integral = (integral + err * 0.0004 / 30.0).clamp(-0.5, 0.5);
+        let pitch = (err * 0.004 - x.vertical_speed * 0.05 + integral - x.body_rate[1] * 0.5).clamp(-1.0, 1.0);
+        let (roll, yaw) = level(&x);
+        let mut u = analog(pitch, roll, yaw, throttle);
+        u.mixture = Controls::from_analog([0.0, 0.0, 0.0, 0.0, mixture, 0.0]).unwrap().throttle;
+        s.advance(&u, 4).unwrap();
+    }
+    s.snapshot()
+}
+
+#[test]
+fn temperatures_and_pressures_in_cruise() {
+    let f = |k: f64| (k - 273.15) * 1.8 + 32.0;
+    let show = |name: &str, x: &simcore::snapshot::Snapshot| {
+        let r = x.c172.unwrap();
+        println!(
+            "TEMPS {name}: {:.0} rpm, {:.0} KTAS, CHT {:.0} F, oil {:.0} F {:.0} psi, EGT {:.0} F, phi {:.2}, {:.1} gal/h",
+            r.rpm,
+            x.true_airspeed / KT,
+            f(r.engine.cht),
+            f(r.oil_temperature),
+            r.oil_pressure / 6894.757,
+            f(r.egt),
+            r.engine.phi,
+            r.fuel_flow * GPH
+        );
+        r
+    };
+    // About 75 % at 8,000 ft (the throttle at 0.75 makes 2,470 rpm), leaned to phi 1.10 (about 50 F rich of peak),
+    // thirty minutes: the oil's time constant is about six.
+    let lean = show("cruise 8,000 ft, leaned", &cruise("", 8000.0 * FT, 100.0, 0.75, 0.45, 1800.0));
+    let rich = show("cruise 8,000 ft, full rich", &cruise("", 8000.0 * FT, 100.0, 0.75, 1.0, 600.0));
+    let source = "ESTIMATE of O-320 practice; Lycoming 60297-30: below 400 F in economy cruise, 500 F limit";
+    check(
+        "Cylinder-head temperature, 75 % cruise at 8,000 ft, leaned",
+        380.0,
+        f(lean.engine.cht),
+        15.0,
+        false,
+        Expect::Calibration,
+        "F",
+        source,
+    );
+    check(
+        "Oil temperature, 75 % cruise at 8,000 ft, leaned",
+        190.0,
+        f(lean.oil_temperature),
+        15.0,
+        false,
+        Expect::Calibration,
+        "F",
+        "ESTIMATE; Lycoming 60297-30: 180 F desired, 245 F limit",
+    );
+    check(
+        "Oil pressure in cruise: inside the normal 60-90 psi",
+        75.0,
+        lean.oil_pressure / 6894.757,
+        15.0,
+        false,
+        Expect::Pass,
+        "psi",
+        "Lycoming 60297-30 (normal operating range 60-90 psi)",
+    );
+    check(
+        "Full rich cools the heads: CHT lower than leaned, by more than 30 F",
+        1.0,
+        (f(lean.engine.cht) - f(rich.engine.cht) > 30.0) as i32 as f64,
+        0.0,
+        false,
+        Expect::Pass,
+        "",
+        "FAA-H-8083-25C ch. 7 (enrichment cools; excessive leaning raises CHT)",
+    );
+}
+
+/// FAA SAIB CE-09-35 (30 June 2009), the carburettor icing chart, digitised to about 2 F (lab notebook
+/// gradsim-systems-2026-12-12): dew point (F), then the highest outside temperature (F) of "icing, glide and cruise
+/// power" and of "serious icing, glide power" (`None` where the region does not reach that dew point).
+const SAIB: [(f64, f64, Option<f64>); 14] = [
+    (15.0, 30.0, None),
+    (20.0, 45.0, None),
+    (25.0, 57.0, Some(34.0)),
+    (30.0, 68.0, Some(55.0)),
+    (35.0, 78.0, Some(66.0)),
+    (40.0, 86.0, Some(74.0)),
+    (45.0, 94.0, Some(79.0)),
+    (50.0, 98.0, Some(83.0)),
+    (55.0, 103.0, Some(86.0)),
+    (60.0, 105.0, Some(87.0)),
+    (65.0, 106.0, Some(90.0)),
+    (70.0, 103.0, Some(89.0)),
+    (75.0, 93.0, Some(81.0)),
+    (80.0, 84.0, None),
+];
+
+/// The highest outside temperature (F) at which ice grows on the carburettor's coldest surface, sea level, at dew point
+/// `td` (F), manifold pressure `map` (in. Hg) and equivalence ratio `phi`, and the bore fraction that grows in ten
+/// minutes at `t` (F).
+fn icing_limit(td: f64, map: f64, phi: f64) -> f64 {
+    use simcore::c172::powerplant::{carburettor_surface, ratio_at_dew_point, saturation_ratio};
+    let k = |f: f64| (f - 32.0) / 1.8 + 273.15;
+    let p0 = air::P0;
+    let w = ratio_at_dew_point(k(td), p0);
+    let ices = |t: f64| {
+        let surface = carburettor_surface(k(t), phi, map * air::PA_PER_INHG, p0);
+        surface < 273.15 && w > saturation_ratio(surface, map * air::PA_PER_INHG)
+    };
+    let mut t = td;
+    while t < 140.0 && ices(t + 0.5) {
+        t += 0.5;
+    }
+    t
+}
+
+#[test]
+fn carburettor_ice_against_the_faa_icing_chart() {
+    // Glide: throttle closed, about 12 in. Hg at sea level, full rich (phi 1.3). Cruise: about 22 in. Hg, leaned (1.1).
+    let mut glide_off: Vec<f64> = Vec::new();
+    for (td, any, serious) in SAIB {
+        let (glide, cruise) = (icing_limit(td, 12.0, 1.3), icing_limit(td, 22.0, 1.1));
+        println!("ICING dew point {td:.0} F: chart any-icing to {any:.0} F, serious at glide to {serious:?} F | model ices to {glide:.1} F at glide, {cruise:.1} F at cruise");
+        glide_off.push(glide - any);
+    }
+    let mean = glide_off.iter().sum::<f64>() / glide_off.len() as f64;
+    let worst = glide_off.iter().fold(0.0_f64, |a, b| if b.abs() > a.abs() { *b } else { a });
+    println!("ICING glide limit against the chart's any-icing line: mean {mean:+.1} F, worst {worst:+.1} F");
+    let rms = (glide_off.iter().map(|x| x * x).sum::<f64>() / glide_off.len() as f64).sqrt();
+    let source = "FAA SAIB CE-09-35 icing chart (digitised, lab notebook gradsim-systems-2026-12-12)";
+    // The model ices wherever the coldest surface is below freezing and the air is supersaturated there: too warm at
+    // low dew points (no bulk-air saturation condition, a temperature-independent evaporated fraction) and capped
+    // near 92 F at high ones (a 60 F surface drop where the chart needs about 74).
+    check(
+        "Carburettor icing at glide: upper temperature against the chart's line, rms over 14 dew points",
+        0.0,
+        rms,
+        8.0,
+        false,
+        Expect::Miss,
+        "F",
+        source,
+    );
+    let (glide, cruise) = (icing_limit(60.0, 12.0, 1.3), icing_limit(60.0, 22.0, 1.1));
+    check(
+        "Icing reaches warmer air at glide power than at cruise (dew point 60 F)",
+        1.0,
+        (glide > cruise + 5.0) as i32 as f64,
+        0.0,
+        false,
+        Expect::Pass,
+        "",
+        source,
+    );
 }
 
 #[test]

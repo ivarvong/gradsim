@@ -39,10 +39,16 @@ const R_AIR: f64 = crate::air::R;
 pub const HEATING_VALUE: f64 = 43.5e6;
 /// Share of the fuel's released energy that goes into the cylinder heads and barrels. ESTIMATE (Heywood ch. 12).
 pub const HEAD_SHARE: f64 = 0.25;
+/// Rich of the peak the excess fuel's evaporation and the cooler flame take heat from the heads: their share falls
+/// as 1 / (1 + `RICH_COOLING` (phi - `HOTTEST_PHI`)). ESTIMATE: about 80 F off a 350 F rise at full rich in cruise
+/// (phi 1.45), the reason the handbooks' climbs are flown rich (FAA-H-8083-25C ch. 7: an excessively lean mixture
+/// raises the cylinder-head temperature; enrichment cools).
+pub const RICH_COOLING: f64 = 0.8;
+pub const HOTTEST_PHI: f64 = 1.05;
 /// Heat capacity of the heads and barrels, J/K: four cylinders of about 9 kg at 700 J/(kg K). ESTIMATE.
 pub const HEAD_CAPACITY: f64 = 25_000.0;
 /// Cooling conductance of the heads, W/K per (kg/(m^2 s))^0.6 of cooling-air mass flux. CALIBRATED (module doc).
-pub const HEAD_COOLING: f64 = 23.0;
+pub const HEAD_COOLING: f64 = 27.0;
 /// Speed of the propeller's jet over the cowl at full power, static, m/s (the airframe model's slipstream).
 pub const JET_SPEED: f64 = 32.6;
 /// Heat capacity of the oil and the crankcase it warms, J/K, per quart of oil and fixed. ESTIMATES (oil 0.83 kg a
@@ -53,7 +59,7 @@ pub const CASE_CAPACITY: f64 = 40_000.0;
 pub const OIL_FRICTION_SHARE: f64 = 0.7;
 pub const OIL_FUEL_SHARE: f64 = 0.02;
 /// The oil cooler's conductance, W/K per (kg/(m^2 s))^0.6. CALIBRATED (module doc).
-pub const OIL_COOLING: f64 = 9.0;
+pub const OIL_COOLING: f64 = 13.5;
 /// Oil quantity, US quarts: the sump's capacity (POH p. 1-4: sump 7 quarts) and the level below which the pump's
 /// pickup draws air (ESTIMATE).
 pub const OIL_FULL: f64 = 7.0;
@@ -306,7 +312,8 @@ pub fn advance(
     };
     let knock = (index - 1.0).max(0.0);
     // Cylinder heads.
-    let head_in = HEAD_SHARE * burnt * (1.0 + 0.5 * knock);
+    let rich = 1.0 / (1.0 + RICH_COOLING * (phi - HOTTEST_PHI).max(0.0));
+    let head_in = HEAD_SHARE * burnt * rich * (1.0 + 0.5 * knock);
     let head_out = HEAD_COOLING * flux * (p.cht - air.temperature);
     let cht = p.cht + (head_in - head_out) * dt / HEAD_CAPACITY;
     // Oil: friction heat and a little of the fuel's; the cooler; the heads warm the case.

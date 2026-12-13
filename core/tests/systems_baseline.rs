@@ -103,7 +103,7 @@ fn failures() -> State {
 }
 
 const WEATHER: u64 = 0x437b_b4e3_ed14_90c6;
-const START: u64 = 0x9500_2b47_1877_4080;
+const START: u64 = 0x4505_a3be_9931_3b8b;
 const IDLE_FLAPS: u64 = 0xf825_1c6e_094f_5b20;
 
 #[test]
