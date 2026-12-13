@@ -88,7 +88,7 @@ fn scan(q: vec2f) -> Scan {
   // this and the regional field: a few big clouds among many small ones, with clear lanes between the streets.
   // Each cloud is an instance of a modelled specimen (specimen.js): a slot, a rotation, a size.
   for (var s = 0; s < 4; s++) {
-    let cell = select(select(select(9500.0, 5600.0, s == 2), 2700.0, s == 1), 1150.0, s == 0);
+    let cell = select(select(select(9500.0, 5600.0, s == 2), 2700.0, s == 1), 950.0, s == 0);
     let Hs = select(select(select(${KINDS.tower.H}, ${KINDS.congestus.H}, s == 2), ${KINDS.mediocris.H}, s == 1), ${KINDS.humilis.H}, s == 0);
     let amount = select(cover, towers, s == 3);
     if (amount <= 0.001) { continue; }
@@ -100,13 +100,16 @@ fn scan(q: vec2f) -> Scan {
       let reg = mix(1.0, regional(c, seed), G.b.z);
       let local = amount * reg;
       var p = local * 1.5 + 0.01;                                                   // humilis
-      if (s == 1) { p = local * 1.15; }                                             // mediocris
+      if (s == 1) { p = local * 0.6; }                                              // mediocris: fewer (r27: a wall)
       if (s == 2) { p = (local - 0.12) * 0.75 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
       if (s == 3) { p = local * 0.75; }
       if (r.z >= p) { continue; }
-      var R = cell * mix(0.34, 0.66, r.w) * (0.8 + 0.4 * min(local, 1.0));   // the column; the body is 0.72 of it
-      if (s == 2) { R = cell * mix(0.2, 0.36, r.w); }
-      if (s == 3) { R = cell * mix(0.19, 0.36, r.w); }
+      // Sizes skewed small within each population (many small, few large: r.w cubed), and the populations kept apart
+      // in size so the sky has a hierarchy, not one scale of cloud (r27).
+      var R = cell * mix(0.26, 0.62, r.w * r.w * r.w) * (0.8 + 0.4 * min(local, 1.0));   // the column; the body is 0.72 of it
+      if (s == 1) { R = cell * mix(0.17, 0.4, r.w * r.w); }
+      if (s == 2) { R = cell * mix(0.16, 0.3, r.w); }
+      if (s == 3) { R = cell * mix(0.15, 0.3, r.w); }
       R = floor(R / 4.0) * 4.0;
       // Vertical development: the specimen's own proportions, stretched by the day's growth, kept inside the shell.
       // (Kept near 1: a modelled cloud stretched or squashed much further draws its lobes as ellipsoids, r20.)

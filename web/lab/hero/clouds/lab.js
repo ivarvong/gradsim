@@ -83,13 +83,13 @@ fn surface(Dr: f32, p: vec3f, spacing: f32) -> f32 {
   // (As the march takes them on a modelled cloud: only the fine octaves, as billows on the baked lobes.)
   let pd = TILT * (p * R) / 400.0 + (vec3f(nb.b, nb.g, nb.a) - vec3f(0.5, 0.42, 0.42)) * 0.18;
   let dn = textureSampleLevel(detailT, linR, pd, 0.0);
-  D = billow(D, dn.r, 200.0, reach * 1.25, gate(200.0, lim, spacing));
-  D = billow(D, dn.g, 100.0, reach * 1.25, gate(100.0, lim, spacing));
-  D = billow(D, dn.b, 50.0, reach * 1.25, gate(50.0, lim, spacing));
+  D = billow(D, dn.r, 200.0, reach * 1.8, gate(200.0, lim, spacing));
+  D = billow(D, dn.g, 100.0, reach * 2.0, gate(100.0, lim, spacing));
+  D = billow(D, dn.b, 50.0, reach * 2.0, gate(50.0, lim, spacing));
   if (spacing < 11.0) {
     let d2 = textureSampleLevel(detailT, linR, pd * 4.3 + 0.37, 0.0);
-    D = billow(D, d2.g, 23.3, reach * 0.7, gate(23.3, lim, spacing));
-    D = billow(D, d2.b, 11.6, reach * 0.7, gate(11.6, lim, spacing));
+    D = billow(D, d2.g, 23.3, reach * 1.6, gate(23.3, lim, spacing));
+    D = billow(D, d2.b, 11.6, reach * 1.45, gate(11.6, lim, spacing));
   }
   return max(D, (0.03 - p.y) * R);
 }
@@ -100,8 +100,8 @@ fn dens(p: vec3f, spacing: f32) -> vec2f {
   let D = surface(v.x, p, spacing);
   if (D >= 0.0) { return vec2f(0.0, D); }
   let up = p.y / U.p2.y;
-  let ramp = max(5.0 + 30.0 * (1.0 - smoothstep(0.02, 0.2, up)), spacing * 0.5);
-  return vec2f(sat(-D / ramp) * mix(0.4, 1.0, smoothstep(0.0, 450.0, p.y * U.p2.x)), D);
+  let ramp = max(4.0 + 12.0 * (1.0 - smoothstep(0.02, 0.2, up)), spacing * 0.5);
+  return vec2f(sat(-D / ramp) * mix(0.75, 1.0, smoothstep(0.0, 250.0, p.y * U.p2.x)), D);
 }
 fn hgP(c: f32, g: f32) -> f32 { return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
 /** Water droplets, 12 um: the HG + Draine fit of Jendersie and d'Eon (2023). gH: the forward lobe's g. */
@@ -228,7 +228,11 @@ fn backdrop(d: vec3f, stage: f32) -> vec3f {
 }
 /** Optical depth toward the sun as the production march takes it: eight samples, each step longer than the last. */
 fn sunTau(p: vec3f) -> f32 {
-  var tau = 0.0; var t = 0.0; var ds = 30.0 / U.p2.x;
+  var tau = 0.0; var t = 0.0;
+  // Billow scale first, as the production march: 5, 10, 20, 40 m through the full detail.
+  var dsf = 5.0 / U.p2.x;
+  for (var k = 0; k < 4; k++) { tau += dens(p + U.sun.xyz * (t + 0.5 * dsf), dsf * U.p2.x).x * dsf; t += dsf; dsf *= 2.0; }
+  var ds = 40.0 / U.p2.x;
   for (var k = 0; k < 8; k++) { tau += dens(p + U.sun.xyz * (t + 0.5 * ds), max(ds * U.p2.x, 120.0)).x * ds; t += ds; ds *= 1.75; }
   return tau * U.sun.w + shadowTau(p + U.sun.xyz * t);
 }
@@ -236,6 +240,11 @@ fn sunTau(p: vec3f) -> f32 {
 fn skyMean(n: vec3f) -> vec3f {
   let t = normalize(cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(n.x) > 0.9))); let b = cross(n, t);
   return (skyL(n) + skyL(normalize(n + t)) + skyL(normalize(n - t)) + skyL(normalize(n + b)) + skyL(normalize(n - b))) * 0.2;
+}
+/** The outward normal of the baked surface near p (central differences on the distance volume, a voxel apart). */
+fn nrmAt(p: vec3f) -> vec3f {
+  let e = 1.5 / ${VOX}.0 * 2.0;
+  return normalize(vec3f(voxel(p + vec3f(e, 0.0, 0.0)).x - voxel(p - vec3f(e, 0.0, 0.0)).x, voxel(p + vec3f(0.0, e, 0.0)).x - voxel(p - vec3f(0.0, e, 0.0)).x, voxel(p + vec3f(0.0, 0.0, e)).x - voxel(p - vec3f(0.0, 0.0, e)).x) + vec3f(0.0, 1e-5, 0.0));
 }
 /** One term of the source function, unweighted (the fit to the path tracer, labfit.py, sets the weights):
  *  0 first scattering; 1-4 the later orders as octaves (Wrenninge et al. 2013), each slower through the cloud and
@@ -251,6 +260,10 @@ fn term(k: i32, p: vec3f, d: vec3f, tau: f32) -> vec3f {
     case 4: { return E * o * exp(-0.03 * tau) / (4.0 * PI); }
     case 7: { return E * exp(-tau) / (4.0 * PI); }
     case 8: { return E * hgP(c, 0.5) * exp(-0.3 * tau); }
+    // 9, 10: the surface's own orientation to the sun (the baked field's gradient): light diffusing out of a lit face
+    // is brighter the more squarely the face meets the sun (Lommel-Seeliger, Bouthors et al. 2008's low orders).
+    case 9: { return E * sat(dot(nrmAt(p), U.sun.xyz)) * exp(-0.1 * tau) / PI; }
+    case 10: { let n = nrmAt(p); let m0 = sat(dot(n, U.sun.xyz)); let m = sat(-dot(n, d)); return E * m0 / (m0 + m + 0.05) * exp(-0.1 * tau) / PI; }
     case 5: { return skyMean(vec3f(0.0, 1.0, 0.0)) * v.g; }
     case 6: { return skyMean(vec3f(0.0, -1.0, 0.0)) * v.b; }
     default: { return vec3f(0.0); }
@@ -266,7 +279,7 @@ fn source(p: vec3f, d: vec3f, stage: f32) -> vec3f {
   var S = term(0, p, d, tau);
   if (stage > 6.5 || stage < 4.5) {
     // The orders after the first and the sky and ground, with the weights fitted to the path tracer (MS_FIT).
-    for (var k = 1; k < 9; k++) { S += MS_FIT[k - 1] * term(k, p, d, tau); }
+    for (var k = 1; k < 11; k++) { S += MS_FIT[k - 1] * term(k, p, d, tau); }
   }
   return S;
 }
