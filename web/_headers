@@ -57,3 +57,8 @@
 /world/conus/manifest.json
   ! Cache-Control
   Cache-Control: no-cache
+# The DE440 stream manifest is a stable name (base, shard list). The shard files are content-addressed and live
+# under /blobs/de440/, not here. Without this detach, /world/* would pin a stale base for a year.
+/world/de440/manifest.json
+  ! Cache-Control
+  Cache-Control: no-cache

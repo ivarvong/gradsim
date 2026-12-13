@@ -1,9 +1,13 @@
 // The gradsim Worker: the telemetry sink at POST /t (web/telemetry.js), a stateless MCP endpoint at POST /mcp
-// (worker/mcp.js), real weather at GET /wx (worker/wx.js), and the /code/ assets (cloudflare.config.ts: assets.runWorkerFirst). A hashed /code/ name the
+// (worker/mcp.js), real weather at GET /wx (worker/wx.js), immutable blobs at /blobs/<key> (worker/blobs.js), and the
+// /code/ assets (cloudflare.config.ts: assets.runWorkerFirst). A hashed /code/ name the
 // selected version does not have is answered from the unhashed copy of that file, no-store. Anything else that
 // matches no asset is the same bare 404 the assets layer gives.
 import { handleMcp } from "./mcp.js";
 import { handleWx } from "./wx.js";
+import { handleBlobs, BlobStore } from "./blobs.js";
+
+export { BlobStore };
 import { createSky } from "../web/sky.js";
 import { catalogFromWorld, angularSeparation } from "../web/scene.js";
 import { eclipseRows } from "../web/almanac/catalogue.js";
@@ -187,6 +191,8 @@ export default {
     if (url.pathname === "/t") return sink(request, env);
     // Real weather (worker/wx.js): METAR, TAF and a profile, reduced to the page's weather record. Cached per hour.
     if (url.pathname === "/wx") return handleWx(request, { waitUntil: ctx?.waitUntil?.bind(ctx) });
+    // Immutable blobs (worker/blobs.js). DE440 shards are /blobs/de440/<file>. Reads are public; writes need the admin token.
+    if (url.pathname.startsWith("/blobs/")) return handleBlobs(request, env, ctx);
     if (url.pathname === "/mcp") {
       try { return await handleMcp(request, await bake(env, request)); }
       catch (err) { return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: String(err?.message ?? err) } }), { status: 500, headers: { "content-type": "application/json", "cache-control": "no-store" } }); }

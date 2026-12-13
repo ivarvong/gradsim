@@ -22,7 +22,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { hashCode } from "./hash-code.mjs";
 import { join, posix, resolve } from "node:path";
 import { loadAndParseConfig } from "@cloudflare/config";
-import { cleanBuildOutputDir, getWorkerAssetsDir, getWorkerBundleDir, writeAssets, writeRootConfig, writeWorkerConfig } from "@cloudflare/build-output-utils";
+import { cleanBuildOutputDir, getWorkerAssetsDir, getWorkerBundleDir, getWorkerConfigPath, writeAssets, writeRootConfig, writeWorkerConfig } from "@cloudflare/build-output-utils";
 
 const root = resolve(import.meta.dirname, "..");
 const ctx = { isPreview: false, mode: undefined };
@@ -59,4 +59,19 @@ for (const [rel, text] of Object.entries(sources)) {
 for (const [name, text] of Object.entries(workerFiles)) await writeFile(join(bundle, name), text);
 const modules = Object.fromEntries(Object.keys(workerFiles).map((name) => [name, { type: "esm" }]));
 await writeWorkerConfig({ root, config, manifest: { type: "complete", mainModule: "index.js", modules } });
+const written = JSON.parse(await readFile(getWorkerConfigPath(root), "utf8"));
+const blobExport = written.exports?.BlobStore;
+if (blobExport?.type !== "durable-object" || blobExport.storage !== "sqlite") {
+  throw new Error("build output does not declare BlobStore as a sqlite durable object");
+}
+const blobBinding = written.env?.BLOBS;
+if (blobBinding?.type !== "durable-object" || blobBinding.exportName !== "BlobStore") {
+  throw new Error("build output does not bind BLOBS to BlobStore");
+}
+if (written.env?.BLOB_ADMIN_TOKEN?.type !== "secret") throw new Error("build output does not declare BLOB_ADMIN_TOKEN");
+if (!written.assets?.runWorkerFirst?.includes("/blobs/*")) throw new Error("build output does not run the worker for /blobs/*");
+const entry = await readFile(join(bundle, "index.js"), "utf8");
+if (!/export\s*\{[^}]*\bBlobStore\b/.test(entry)) throw new Error("worker bundle entry does not export BlobStore");
+const blobModule = await readFile(join(bundle, "worker__blobs.js"), "utf8");
+if (!blobModule.includes("class BlobStore")) throw new Error("worker bundle is missing the BlobStore class");
 console.log("build output written: .cloudflare/output/v1 (worker modules + web/, js/wasm content-hashed under /code/)");

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { createStreamSource, shardFileName } from "../web/almanac/stream.js";
+import { createStreamSource, shardFileName, shardURL } from "../web/almanac/stream.js";
 import { createEphemeris } from "../web/almanac/ephemeris.js";
 import { repoSource } from "../bake/almanac/de440-node.mjs";
 
@@ -18,7 +18,9 @@ const shardBytes = (k) => { const [first, count] = M.shards[k]; return baked.sub
 
 test("manifest: layout, every block covered once, sizes and the hosting cost stated in docs", () => {
   assert.equal(M.format, "gradsim-de440-stream/1");
-  assert.equal(M.base, null, "nothing hosted yet: the page and the Worker make no new requests");
+  assert.equal(M.base, "/blobs/de440/", "shards are served by the blob store; the trailing slash keeps the file in that directory");
+  assert.equal(shardURL(M.base, shardFileName(M.shards[0])), "/blobs/de440/b00000-n16-aa5f46c1c408.bin");
+  assert.equal(shardURL("/blobs/de440", shardFileName(M.shards[0])), "/blobs/de440/b00000-n16-aa5f46c1c408.bin");
   let next = 0, bytes = 0;
   for (const [first, count, sha] of M.shards) {
     assert.equal(first, next); assert.match(sha, /^[0-9a-f]{64}$/);
@@ -58,5 +60,16 @@ test("stream source: ensure, verify, evaluate identically to the baked window; r
   const k = shardFileName(M.shards[339]), copy = Buffer.from(served.get(k)); copy[100] ^= 1; bad.set(k, copy);
   const s2 = createStreamSource(M, { base: "https://example.invalid/de440/", fetch: async (url) => ({ ok: true, status: 200, arrayBuffer: async () => { const x = bad.get(url.split("/").pop()); return x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength); } }) });
   await assert.rejects(s2.ensure(2461000.5), /SHA-256/);
-  await assert.rejects(createStreamSource(M, { fetch }).ensure(jd), /no base URL/);
+  await assert.rejects(createStreamSource({ ...M, base: null }, { fetch }).ensure(jd), /no base URL/);
+
+  const urls = [];
+  const hosted = createStreamSource(M, {
+    fetch: async (url) => {
+      urls.push(url);
+      const b = served.get(url.split("/").pop());
+      return b ? { ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) } : { ok: false, status: 404 };
+    },
+  });
+  await hosted.ensure(jd);
+  assert.equal(urls[0], `/blobs/de440/${shardFileName(M.shards[339])}`);
 });
