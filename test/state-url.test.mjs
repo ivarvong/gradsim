@@ -240,10 +240,11 @@ test("the longest state link stays under the limit", async () => {
   // A gusty Cessna state at its least compressible: every word the flight uses made incompressible (the words it
   // leaves zero, such as a panel at its running positions, no faults and no water, stay zero), the largest page state,
   // and a query with every key. Since saved-state format 4 (the systems, 205 words) a state with every word non-zero
-  // no longer fits 2,000 characters: docs/deeplinks.md.
+  // no longer fits 2,000 characters: docs/deeplinks.md. The instruments, brakes and autopilot (226 words) add words
+  // that are zero in a normal flight but the gyros' and compass's few.
   const core = await coreFor({ vehicle: "c172", scenario: "gusty", start: "final" });
   const real = core.saveState(), words = real.length / 8;
-  assert.ok(words <= 205, `a gusty state is ${real.length} bytes`);
+  assert.ok(words <= 226, `a gusty state is ${real.length} bytes`);
   const full = new Uint8Array(real.length);
   const at = new DataView(real.buffer, real.byteOffset, real.byteLength);
   for (let i = 0; i < words; i++) if (at.getBigUint64(i * 8, true) !== 0n) full.fill(0xa5, i * 8, i * 8 + 8);

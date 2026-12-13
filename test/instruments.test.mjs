@@ -291,7 +291,11 @@ test("in a turn flown by the core, the turn needle agrees with the heading's own
   const { readings } = readPanel(mid, state, config, hz);
   const measured = (((b.heading - a.heading) / DEG + 540) % 360 - 180) / 1;
   assert.ok(Math.abs(readings.bank) > 5, `banked: ${readings.bank}`);
-  near(readings.turnRate, measured, 0.15, "turn rate against the heading's change over the second around it");
+  // The core's turn coordinator (schema 8) is a canted rate gyro calibrated at a standard-rate turn's bank: in this
+  // steep, slow turn it senses roll and yaw rate, not the heading's rate, so the dial shows the core's needle and the
+  // heading's rate is only near it (within a fifth).
+  near(readings.turnRate, (mid.turn_needle ?? 0) * 3, 1e-9, "the dial shows the core's turn needle");
+  near(readings.turnRate, measured, 0.2 * Math.abs(measured), "turn rate against the heading's change over the second around it");
   // Low and slow, calibrated airspeed is within a tenth of a knot of the core's equivalent airspeed.
   near(readings.airspeed, mid.indicated_airspeed / KT, 0.1, "airspeed");
 });
