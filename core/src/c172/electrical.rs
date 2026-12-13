@@ -14,6 +14,13 @@
 //! its breaker ratings and the loads (README "Systems" lists them). The PHAK (FAA-H-8083-25C ch. 7, p. 7-31) is the
 //! source of the behaviour checked: a failed alternator shows a discharge; a failed regulator a full charge; the
 //! over-voltage relay removes the field and lights LOW VOLTAGE, and cycling MASTER, ALT resets it.
+//!
+//! Sources searched for public-domain numbers (12 December 2026; lab notebook gradsim-systems-2026-12-12): FAA TCDS
+//! 3A12 gives only the 28-volt system (p. 24, note 5, serials 17269310-17276654); the 172P handbook (copyrighted
+//! copies only; p. 7-24 28 V, p. 7-27 the combined high-low voltage control and a LOW VOLTAGE light with no
+//! threshold, p. 3-9 the light at low rpm) gives behaviour, not values. No public-domain battery capacity,
+//! alternator rating, breaker list, load currents or light threshold was found (the 60 A is a 172RG handbook's; the
+//! 24.5 V a 172R-era figure; 31.5 V from secondary 172N sources). The values stay ESTIMATE / FROM MEMORY.
 use super::panel::{id, Panel, ITEMS};
 use crate::num;
 
