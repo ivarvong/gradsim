@@ -66,6 +66,13 @@ function hats(kind, control, a, b, n) {
   return Array.from({ length: n }, (_, i) => ({ kind, control, centre: a + half * (i + 1), half }));
 }
 
+/**
+ * Shapes the search should hardly move: a hold kept for its feedback (the bank as the pilot flew it, while the
+ * attitude and power are corrected), its change costing ten times as much. In the downwind an unconstrained bank
+ * turned the corrected flight onto base early.
+ */
+const stiff = (shapes) => shapes.map((s) => ({ ...s, stiff: 10 }));
+
 /** ISA density ratio at `feet` (troposphere). */
 const isaDensityRatio = (feet) => Math.pow(1 - 6.8756e-6 * feet, 4.2559);
 const wrapAngle = (x) => Math.atan2(Math.sin(x), Math.cos(x));
@@ -141,7 +148,7 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
     const a = Math.max(0, w0 - 10 * HZ), b = w1 + 1, n = b - a;
     const shapes = id.endsWith("heading")
       ? [...hats("hold", CONTROL.pitch, 0, n, 3), ...hats("hold", CONTROL.throttle, 0, n, 2), ...hats("hold", CONTROL.roll, 0, n, 3)]
-      : [...hats("hold", CONTROL.pitch, 0, n, 3), ...hats("hold", CONTROL.throttle, 0, n, 3), ...hats("hold", CONTROL.roll, 0, n, 2)];
+      : [...hats("hold", CONTROL.pitch, 0, n, 3), ...hats("hold", CONTROL.throttle, 0, n, 3), ...stiff(hats("hold", CONTROL.roll, 0, n, 2))];
     return done({ a, b, from: w0, said: task.kind === "pattern" ? "into the downwind" : "into the slow flight", shapes, constraints: cons, every: 12 });
   }
   if (task.kind === "powerOnStall" || task.kind === "powerOffStall") {
@@ -154,7 +161,7 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
     const cons = [{ id: c.id, out: O.alpha, ticks: "unstalled", time: true, from: full, level: (track, at) => track.at(at(unstalled))[O.alpha], ref: 0, lo: 0, hi: (c.hi ?? 3) * (1 - margin) }];
     cons.push(...bands(["heading"]).filter((k) => k.ticks[1] > a));
     const n = b - a;
-    return done({ a, b, from: full, said: "after the break", shapes: [...hats("hold", CONTROL.pitch, 0, n, 4), ...hats("hold", CONTROL.throttle, 0, n, 2), ...hats("hold", CONTROL.roll, 0, n, 2)], constraints: cons });
+    return done({ a, b, from: full, said: "after the break", shapes: [...hats("hold", CONTROL.pitch, 0, n, 4), ...hats("hold", CONTROL.throttle, 0, n, 2), ...stiff(hats("hold", CONTROL.roll, 0, n, 2))], constraints: cons });
   }
   // A landing: the last twelve seconds to the touchdown and three after it (so the touchdown may come later).
   const td = c.worst?.tick ?? -1;
@@ -220,7 +227,7 @@ function solve(A, y) {
 function regulariser(shapes, ticks, smooth = 1) {
   const n = shapes.length, M = Array.from({ length: n }, () => new Array(n).fill(0));
   const w = (s, t) => Math.max(0, 1 - Math.abs(t - s.centre) / s.half);
-  const unit = shapes.map((s) => 1 / termOf(s).cap);
+  const unit = shapes.map((s) => (s.stiff ?? 1) / termOf(s).cap);
   for (let t = 0; t < ticks; t++) for (let i = 0; i < n; i++) {
     const wi = w(shapes[i], t); if (!wi) continue;
     for (let j = 0; j < n; j++) if (shapes[j].control === shapes[i].control && shapes[j].kind === shapes[i].kind) M[i][j] += wi * w(shapes[j], t) * unit[i] * unit[j] / ticks;

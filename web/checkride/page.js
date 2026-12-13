@@ -110,12 +110,13 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
      * Replay the pilot's flight (`d`: { logText, trace, checkpoints }) with the corrected one (`f`: the coach's { log,
      * startState (null: flown to the stretch here), stretch, trace }) as the ghost, from three seconds into the stretch.
      */
-    async showGhost(d, f) {
+    async showGhost(d, f, at = f.stretch[0] + 360) {
+      debriefed = true; guide.style.display = "none";
       await ghost.load(f.log, f.startState ?? null, f.stretch[0]);
       stripData = { mine: d.trace.filter((x) => x[0] >= f.stretch[0] - 360 && x[0] <= f.stretch[1]), fixed: f.trace, span: [Math.max(0, f.stretch[0] - 360), f.stretch[1]], logText: d.logText, checkpoints: d.checkpoints ?? [] };
       strip.style.display = "block";
-      host.replayAt(d.logText, f.stretch[0] + 360, d.checkpoints ?? []);
-      drawStrip(stripCanvas, stripData, f.stretch[0] + 360);
+      host.replayAt(d.logText, at, d.checkpoints ?? []);
+      drawStrip(stripCanvas, stripData, at);
     },
     /** A verifiable link in the address: verify it (in the background) and show its debrief. True when there is one. */
     verifyHash() {
