@@ -56,7 +56,23 @@ async function boot() {
       pt: Q.get("pt") === "1", ptSpp: num("spp", 512), ptBounces: num("bounces", 4), ptView: num("ptv", 0),
     },
   });
-  const { S, gpu, world, objects, model, scenery, prof, groundAt } = R, { device } = gpu;
+  const { S, gpu, world, objects, scenery, prof, groundAt } = R, { device } = gpu;
+  // ?vehicle=sr71: the SR-71A (aircraft/index.js buildSR71) where the flight has the Cessna, its CG raised so its wheels
+  // stand on the Cessna's contact plane (1.9 m against 1.2 m); ?ab= afterburner 0..1, ?gear=0|1 (else down below
+  // 150 m above the ground), the chase pulled back to its size.
+  const SR71 = Q.get("vehicle") === "sr71" && await R.loadAircraft("sr71");
+  if (SR71) for (const [k, f] of [["back", 2.6], ["right", 2.2], ["up", 2.2], ["lright", 2.0], ["lup", 1.5]]) if (!Q.has({ back: "cb", right: "cr", up: "cu", lright: "lr", lup: "lu" }[k])) CAMERAS.chase[k] *= f;
+  const model = R.model;
+  function vehicleState(st) {
+    if (!SR71) return st;
+    const fns = R.sr71(), ab = num("ab", 0), h = st.h ?? (st.posW[1] - world.terrain.geoid);
+    const sr = fns.readSr71({ altitude: h, throttle: ab > 0 ? 0.85 + 0.15 * ab : 0.6, true_airspeed: num("tas", 0), agl: st.agl ?? 0, contacts: st.onGround ? 1 : 0 }, { afterburner: ab });
+    const jet = (e) => ({ ...fns.plume(e.npr, e.afterburner, 1.1, sr.sigma), afterburner: e.afterburner });
+    const up = st.bodyToW, lift = 0.7;
+    return { ...st, posW: [st.posW[0] + up[1] * lift, st.posW[1] + up[4] * lift, st.posW[2] + up[7] * lift], rpm: 0, propAngle: 0,
+      elevonL: 0, elevonR: 0, rudder: 0, inlet: { spikeL: sr.left.spike / 26, spikeR: sr.right.spike / 26 }, canopy: { pilot: 0, rso: 0 },
+      gear: Q.has("gear") ? num("gear", 1) : sr.gear, jets: [jet(sr.left), jet(sr.right)] };
+  }
   // metar= a report's text: the sky it describes (clouds/met.js), at the field's elevation.
   if (Q.has("metar")) R.clouds.setWeather(weatherFromMetar(Q.get("metar"), { elevation: 134 }));
   if (Q.has("cw")) R.clouds.setWeather(JSON.parse(Q.get("cw")));
@@ -128,7 +144,7 @@ async function boot() {
   }
 
   function render() {
-    fs = posed(photo.pose(flight.state()));
+    fs = vehicleState(posed(photo.pose(flight.state())));
     R.render({ cam: photo.camera(fs) ?? cameraOf(S.cam), fs, mode: S.cam });
     if (!flight.fly) status(`frame ${S.frame} cam ${S.cam} exp ${S.exposure.toExponential(2)} err ${gpu.errors.length}`);
   }
@@ -179,9 +195,12 @@ async function boot() {
         meterAndAdapt();
       }
       const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; };
-      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [k, { median: q(v, 0.5), p95: q(v, 0.95), n: v.length }]));
+      // ?split=1: module passes "gb:m1" are named after their module ("gb:veg"; world/ has no name: "world").
+      const names = R.moduleNames?.() ?? [];
+      const nm = (k) => k.replace(/:m(\d)$/, (_, i) => ":" + (names[+i] === "m" + i && +i === 0 && Q.get("world") !== "0" ? "world" : names[+i] ?? "m" + i));
+      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [nm(k), v]).map(([k, v]) => [k, { median: q(v, 0.5), p95: q(v, 0.95), p99: q(v, 0.99), max: Math.max(...v), n: v.length }]));
       const gpuSum = Object.values(passes).reduce((s, p) => s + p.median, 0);
-      return { n, res: [OW, OH], render: R.size().render, total: { median: q(total, 0.5), p95: q(total, 0.95) }, cpu: { median: q(cpu, 0.5), p95: q(cpu, 0.95) }, gpuPassSumMedian: gpuSum, passes, stats: { ...scenery.stats }, adapter: gpu.info, features: [...gpu.features] };
+      return { n, res: [OW, OH], render: R.size().render, total: { median: q(total, 0.5), p95: q(total, 0.95), p99: q(total, 0.99), max: Math.max(...total) }, cpu: { median: q(cpu, 0.5), p95: q(cpu, 0.95) }, gpuPassSumMedian: gpuSum, passes, stats: { ...scenery.stats }, adapter: gpu.info, features: [...gpu.features] };
     },
     /**
      * The frame budget's measurement (tools/budget.py, README "Frame budget"): a frozen frame (nothing moves, TAA and
@@ -193,7 +212,7 @@ async function boot() {
      */
     async budget(n = 60, settleFrames = 40, gapMs = 40) {
       await settle(settleFrames);
-      const wall = [], span = [], ratio = [], pass = {};
+      const wall = [], span = [], ratio = [], union = [], charges = [], pass = {}, ivs = [];
       for (let i = 0; i < n; i++) {
         // Spaced repeats: another GPU client's work comes in bursts; a gap lets some frames land between them.
         await new Promise((r) => setTimeout(r, gapMs));
@@ -206,16 +225,43 @@ async function boot() {
         if (t) {
           for (const [k, v] of Object.entries(t)) (pass[k] ??= []).push(v);
           if (t.$span) { span.push(t.$span); ratio.push(Object.values(t).reduce((x, y) => x + y, 0) / t.$span); }
+          if (t.$iv) {
+            ivs.push(t.$iv);
+            // Exclusive time, by END: on Apple's tiler a pass's vertex work starts early (its interval spans earlier
+            // passes) while fragment work is serialised through the shared targets, so the passes end in order and a
+            // pass's own cost is how far it moves the frame's end: end - max(begin, previous end). The charges add up
+            // to the busy time (the union of the intervals) when the frame is gapless.
+            let reach = 0, busy = 0, lo = Infinity, hi = 0;
+            const ch = {};
+            for (const [k, b, e] of [...t.$iv].sort((x, y) => x[2] - y[2])) {
+              const x = Math.max(0, e - Math.max(b, reach)); reach = Math.max(reach, e); busy += x; ch[k] = x;
+            }
+            union.push(busy); charges.push({ busy, ch });
+          }
         }
       }
       const min = (a) => Math.min(...a), med = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
       // A pass that runs only in some frames (a cached shadow cascade's refresh) is amortised: min x its share of frames.
       const frames = Math.max(1, span.length || wall.length);
-      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [k, { min: min(v), median: med(v), n: v.length, share: v.length / frames, amortised: min(v) * v.length / frames }]));
+      // ?split=1: module passes "gb:m1" are named after their module ("gb:veg"; world/ has no name: "world").
+      const names = R.moduleNames?.() ?? [];
+      const nm = (k) => k.replace(/:m(\d)$/, (_, i) => ":" + (names[+i] === "m" + i && +i === 0 && Q.get("world") !== "0" ? "world" : names[+i] ?? "m" + i));
+      // Which pass a stretch of time is charged to flips with the order passes land in (independent cascades run
+      // side by side), so per-pass minima across frames under-count. Instead: the quietest quarter of frames (least
+      // busy time), each pass's median charge over them; those add up to their busy time by construction.
+      const quiet = [...charges].sort((x, y) => x.busy - y.busy).slice(0, Math.max(1, charges.length >> 2));
+      const excl = {};
+      for (const f of quiet) for (const k of Object.keys(pass)) (excl[k] ??= []).push(f.ch[k] ?? 0);
+      const quietBusy = quiet.length ? med(quiet.map((f) => f.busy)) : null;
+      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [k, { min: min(v), median: med(v), n: v.length, share: v.length / frames, amortised: min(v) * v.length / frames,
+        exclusive: excl[k] ? med(excl[k]) : null }]).map(([k, v]) => [nm(k), v]));
+      const exclSum = Object.values(passes).reduce((s, p) => s + (p.exclusive ?? 0), 0);
       // The frame: the GPU's span (first pass start to last pass end) at its minimum; the wall time (submit to done,
       // with the CPU's encoding) beside it.
       const sum = Object.values(passes).reduce((s, p) => s + p.amortised, 0), frame = span.length ? min(span) : min(wall);
-      return { n, res: [OW, OH], render: R.size().render, frame: { min: frame, median: span.length ? med(span) : med(wall) }, wall: { min: min(wall), median: med(wall) }, passSumMin: sum, sumOverFrame: ratio.length ? med(ratio) : sum / frame,
+      return { n, res: [OW, OH], render: R.size().render, frame: { min: frame, median: span.length ? med(span) : med(wall) }, wall: { min: min(wall), median: med(wall) }, passSumMin: sum, intervals: quiet.length ? ivs[charges.indexOf(quiet[0])] : null, union: union.length ? { min: min(union), median: med(union) } : null, exclusiveSum: exclSum,
+        // The 10 % check: the per-pass exclusive minima must add up to the minimum busy time.
+        exclusiveOverUnion: quietBusy ? exclSum / quietBusy : null, quietBusy, sumOverFrame: ratio.length ? med(ratio) : sum / frame,
         passes, stats: { ...scenery.stats }, veg: R.veg?.stats ?? null, adapter: gpu.info, timestamps: prof.on };
     },
     /** rAF intervals over the last frames (vsync-limited). */

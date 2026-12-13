@@ -144,6 +144,8 @@ export function makeProfiler(gpu, names) {
       }
       // The GPU's span of the frame: first timed pass's start to the last one's end (not enumerable: '$span').
       if (t0 !== null) Object.defineProperty(out, "$span", { value: Number(t1 - t0) / 1e6, enumerable: false });
+      // Every pass's [begin, end] in ms from the frame's first begin, for the budget's overlap-free split ('$iv').
+      if (t0 !== null) Object.defineProperty(out, "$iv", { value: [...resolved].filter((k) => names[k] in out).map((k) => [names[k], Number(t[k * 2] - t0) / 1e6, Number(t[k * 2 + 1] - t0) / 1e6]), enumerable: false });
       return out;
     },
   };

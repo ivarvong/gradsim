@@ -156,6 +156,36 @@ function waterOf(water, tile, cover, size, nlcdUnion) {
     nodeFeature, features, nlcdNodes };
 }
 
+/**
+ * Where the 0.6 m photograph says the NHD water is land (bake/world_water_naip.py: NAIP NDVI and NIR, a land fraction
+ * per mask cell). NHD's generalised polygons put a wooded spit, a channel bank and a dam road of Rye Lake under water;
+ * the refinement only shrinks the mask (mask *= 1 - smoothstep(0.5, 0.8, land)), so shadow on land never makes water.
+ * `url`: the pointer JSON (default world/baked/water-naip.json beside this directory); null when it is not there.
+ */
+async function loadWaterRefine(url) {
+  try {
+    const ptr = new URL(url ?? "../world/baked/water-naip.json", import.meta.url);
+    const r = await fetch(ptr); if (!r.ok) return null;
+    const m = await r.json(), b = await fetch(new URL(m.file, ptr)); if (!b.ok) return null;
+    const { decodePng } = await import("../world/ground-data.js");
+    const png = await decodePng(await b.arrayBuffer());
+    return { size: m.size, land: png.data ?? png.pixels ?? png, file: m.file, png };
+  } catch (e) { console.warn("water refinement not loaded:", e); return null; }
+}
+
+function refineWater(water, ref) {
+  if (!ref || ref.size !== water.size) return water;
+  const { mask } = water, land = ref.land, ch = land.length / mask.length;
+  let cleared = 0;
+  for (let k = 0; k < mask.length; k++) {
+    if (!mask[k]) continue;
+    const l = land[Math.floor(k * ch)] / 255, t = Math.min(1, Math.max(0, (l - 0.5) / 0.3)), keep = 1 - t * t * (3 - 2 * t);
+    if (keep < 1) { const v = Math.round(mask[k] * keep); if (mask[k] >= 128 && v < 128) cleared++; mask[k] = v; }
+  }
+  water.refined = { file: ref.file, cleared, m2: Math.round(cleared * Math.abs(water.dx * water.dz)) };
+  return water;
+}
+
 // ---- 6. Imagery: a description of the NAIP pyramid ---------------------------------------------------------------
 function imageryOf(base, entry, index, fetchBytes) {
   const b = index.bounds, T = index.tile, G = index.gutter, C = T - 2 * G, dir = base + entry.dir + "/";
@@ -214,7 +244,7 @@ export async function loadHeroWorld(base, opts = {}) {
     manifest, terrain, fine,
     landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover.classes },
     canopy,
-    water: waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false),
+    water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false), opts.waterRefine === false ? null : await loadWaterRefine(opts.waterRefine)),
     imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes),
     farfield: far,
   };

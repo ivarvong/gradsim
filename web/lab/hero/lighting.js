@@ -415,67 +415,6 @@ struct Out { @location(0) color: vec4f }
     Lo = Lo * (1.0 - Fc * param) + (coatSun + coatEnv) * param;
   } else if (matId == ${MAT.emissive}) {
     Lo += albedo * param * param * 4000.0 * F.dbg.w;   // param holds the square root (8 bits reach down to 0.06 cd/m^2)
-  } else if (matId == ${MAT.water}) {
-    // Water: wind waves as an analytic normal (resolved near, folded into roughness far), Fresnel reflection of the
-    // sky-view LUT, a short screen-space march for what stands on the shore, the sun's glitter, a tinted body.
-    let tm = F.misc.x;
-    // Each wave train fades out as its wavelength nears the pixel's footprint on the water (stretched at grazing
-    // angles); what fades from the normal goes into the lobe's width, so far water glitters broadly, not in moire.
-    let foot = dist * F.proj.y * 2.0 / F.res.y / max(nv, 0.04);
-    let k0 = 1.0 - smoothstep(0.08, 0.30, foot * 0.55 / 6.283); let k1 = 1.0 - smoothstep(0.08, 0.30, foot * 1.30 / 6.283);
-    let k2 = 1.0 - smoothstep(0.08, 0.30, foot * 2.90 / 6.283); let k3 = 1.0 - smoothstep(0.08, 0.30, foot * 6.10 / 6.283);
-    // Wind waves: six trains with irregular headings; a slow noise bends every crest (phase warp) and gusts
-    // modulate the amplitude in patches, so the surface never lines up into corduroy.
-    let warp = vec2f(vnoise(xz * 0.035 + 3.0), vnoise(xz * 0.035 + 41.0)) * 9.0 + vec2f(vnoise(xz * 0.17 + 7.0), vnoise(xz * 0.17 + 23.0)) * 2.4;
-    let gust = 0.55 + 0.9 * vnoise(xz * 0.012 + vec2f(tm * 0.02, 5.0));
-    let wp = xz + warp;
-    var g = vec2f(0.0);
-    g += vec2f(0.80, 0.60) * cos(dot(wp, vec2f(0.80, 0.60)) * 0.55 + tm * 1.3) * 0.026 * k0;
-    g += vec2f(0.31, 0.95) * cos(dot(wp, vec2f(0.31, 0.95)) * 0.83 + tm * 1.7 + 1.3) * 0.024 * k0;
-    g += vec2f(-0.35, 0.94) * cos(dot(wp, vec2f(-0.35, 0.94)) * 1.30 + tm * 2.1) * 0.030 * k1;
-    g += vec2f(0.98, 0.17) * cos(dot(wp, vec2f(0.98, 0.17)) * 1.93 + tm * 2.6 + 4.1) * 0.030 * k1;
-    g += vec2f(0.95, -0.30) * cos(dot(wp, vec2f(0.95, -0.30)) * 2.90 + tm * 3.2) * 0.034 * k2;
-    g += vec2f(0.20, 0.98) * cos(dot(wp, vec2f(0.20, 0.98)) * 6.10 + tm * 4.6) * 0.034 * k3;
-    g += (vec2f(vnoise(xz * 0.9 + tm * 0.4), vnoise(xz * 0.9 + 17.0 - tm * 0.3)) - 0.5) * 0.07 * k1;
-    g += (vec2f(vnoise(xz * 3.1 - tm * 0.7), vnoise(xz * 3.1 + 29.0 + tm * 0.6)) - 0.5) * 0.06 * k2;
-    g *= gust;
-    let Nw = normalize(vec3f(-g.x, 1.0, -g.y));
-    let lost = 0.030 * 0.030 * (1.0 - k0 * k0) + 0.035 * 0.035 * (1.0 - k1 * k1) * 1.7 + 0.040 * 0.040 * (2.0 - k2 * k2 - k3 * k3);
-    // Roughness from the slope variance no longer resolved, and never under the open-water slope variance of a light
-    // breeze (Cox and Munk 1954: mss = 0.003 + 0.00512 U, U = 3 m/s) once the waves are below the pixel: without it
-    // a reservoir at range mirrored the bright horizon as a flat white slab (clouds team, round d23 slab).
-    let farMss = (0.003 + 0.00512 * 3.0) * (1.0 - k1);
-    let aw = sqrt(max(0.035 * 0.035 + lost * 0.5 * 4.0, farMss));
-    let nvw = max(dot(Nw, V), 1e-3);
-    let Fw = 0.02 + 0.98 * pow(1.0 - nvw, 5.0);
-    var Rw = reflect(-V, Nw); Rw.y = abs(Rw.y) + 0.002; Rw = normalize(Rw);
-    // The sky with the cloud deck (as the sky pixels have it), not the clear sky. (The world/ module's water, when it
-    // is loaded, draws water itself with the full clouds: world/water.js.)
-    var refl = skyWithCloud(skyLut(skyT, linWrap, Rw, hKm), Rw, hKm, F.camPos.xz, sun, F.dbg.z, transT, lin) * E0;
-    // What stands on the far shore, found in the depth buffer along the mirrored ray and shaded roughly.
-    var t = 3.0 * (0.75 + 0.5 * ign(i.pos.xy, F.misc.y));
-    for (var k = 0; k < 14; k++) {
-      let q = rel + Rw * t;
-      let c4 = F.viewProj * vec4f(q, 1.0);
-      if (c4.w <= 0.0) { break; }
-      let quv = vec2f(c4.x / c4.w * 0.5 + 0.5, 0.5 - c4.y / c4.w * 0.5);
-      if (quv.x < 0.0 || quv.x > 1.0 || quv.y < 0.0 || quv.y > 1.0) { break; }
-      let qp = vec2i(quv * F.res.xy);
-      let dq = textureLoad(depthT, qp, 0);
-      let zq = c4.z / c4.w;
-      if (dq > zq && F.misc.z / dq > F.misc.z / zq - max(t * 0.6, 6.0)) {
-        let ha = textureLoad(albedoT, qp, 0).rgb;
-        let hid = i32(textureLoad(normalT, qp, 0).w + 0.5);
-        if (hid != ${MAT.water}) { refl = ha / PI * (Esky * 0.8 + Esun * 0.30) * mix(1.0, 0.6, sat(t / 300.0)); }
-        break;
-      }
-      t *= 1.55;
-    }
-    let Hw = normalize(V + sun);
-    let nlw = sat(dot(Nw, sun));
-    let glit = dGGX(sat(dot(Nw, Hw)), aw * aw) * vSmith(nvw, nlw, aw * aw) * fSchlick(vec3f(0.02), sat(dot(V, Hw))) * Esun * shadow * nlw;
-    let body = albedo / PI * (Esun * shadow * max(sun.y, 0.0) + Esky) * mix(1.0, 2.2, param);
-    Lo = body * (1.0 - Fw) + refl * Fw * mix(1.0, 0.75, param) + glit;
   }
   let ap = apLut(apT, lin, uv, dist);
   // Beyond the froxels' useful range the ground dissolves into the sky-view LUT's own radiance along the ray
@@ -489,13 +428,7 @@ struct Out { @location(0) color: vec4f }
   // LUT along the actual ray: for a ray that meets the ground, T(camera -> point) = T(point, -v) / T(camera, -v)
   // (Bruneton & Neyret 2008, eq. 3 with the reversed ray), per channel, so distant ground reddens and fades as far as
   // it is drawn instead of keeping the 120 km haze. Cross-faded in from 90 km.
-  var Tap = vec3f(ap.a);
-  if (dist > 90000.0) {
-    let pk = vec3f(0.0, RG + altKm, 0.0) + dir * (dist * 0.001);
-    let r1 = length(pk);
-    let Tl = transLut(transT, lin, r1 - RG, -dot(pk, dir) / r1) / max(transLut(transT, lin, altKm, -dir.y), vec3f(1e-6));
-    Tap = mix(Tap, clamp(Tl, vec3f(0.0), vec3f(1.0)), smoothstep(90000.0, 120000.0, dist));
-  }
+  let Tap = apTransmit(transT, lin, ap.a, dist, dir, altKm);   // (shaders/common.js)
   let inscat = mix(ap.rgb * E0, skyL * (vec3f(1.0) - Tap), far);
   let c = (Lo * Tap + inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
   o.color = vec4f(min(c, vec3f(400.0)), 1.0);

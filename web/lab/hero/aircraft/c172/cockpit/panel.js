@@ -109,7 +109,7 @@ export function lights() {
     // 30 May 1980, sec. 7 Lighting Systems, p. 7-28). Aimed at the panel's middle; 1.7 cd puts the same 3 lux on the
     // faces from 0.75 m as LAMPS.floodCd did from the glareshield's lip (0.12 cd at 0.2 m). (r15: the four glareshield
     // flood lenses it replaces read as unlit white placeholders by day, and the 172P has none.)
-    panelFlood: [{ position: FLOOD.pos(), direction: FLOOD.dir(), candela: 1.0, beamDeg: 55 }],
+    panelFlood: [{ position: FLOOD.pos(), direction: FLOOD.dir(), candela: 1.0, beamDeg: 55, shadow: true }],   // shadowed: the yoke, the pilot and the glareshield's lip cast (render.js spot shadow)
   };
 }
 

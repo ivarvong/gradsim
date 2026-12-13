@@ -517,7 +517,15 @@ export async function loadHeroObjects(base, opts = {}) {
     out.trees.window = manifest.objects.bounds;
   }
   if (want("buildings")) {
-    if (bldBytes) out.buildings = buildBuildings(await parseBuildings(bldBytes), groundAt, opts.buildingChunk ?? 512);
+    if (bldBytes) {
+      const parsed = await parseBuildings(bldBytes);
+      // opts.isWater(x, z) (W): parts whose centre is in open water are dropped. The wide product has some in Rye
+      // Lake's channel where the 0.6 m photograph shows only water (world notebook rounds W08 cluster2.jpg).
+      let dropped = 0;
+      if (opts.isWater) { const n = parsed.rects.length; parsed.rects = parsed.rects.filter((r) => { const p = toW(r.lat, r.lon); return !opts.isWater(p[0], p[2]); }); dropped = n - parsed.rects.length; }
+      out.buildings = buildBuildings(parsed, groundAt, opts.buildingChunk ?? 512);
+      out.buildings.droppedInWater = dropped;
+    }
     else if (objects) out.buildings = { source: "objects (bake/lidar.py): the manifest has no wide product", rects: null, polygons: null };
     if (out.buildings && objects && (opts.lidarBuildings || !bldBytes)) out.buildings.lidar = buildLidarBuildings(objects.buildings, groundAt);
   }

@@ -5,6 +5,8 @@
 //     detail: tessellation multiplier (1 = ultra; LODs are the same generators re-run at < 1, where each may also
 //             leave out its small parts: check `model.detail`).
 //     only:   a regular expression over module names, to build a subset while working on one.
+//     interior: "full" (default) | "shell" (the far and phone LODs: only what reads through the windows from outside,
+//             the cabin's shell, seats, glareshield and the pilot) | "none".
 //
 // A generator module exports `generate(model)` and may export `MATERIALS` (more materials, unique names) and
 // `lights(model)` (lamps: see fuselage.js). Parts are named draw nodes; the ones that move carry `anim` (geom/pose.js).
@@ -38,6 +40,11 @@ export function build(o = {}) {
     if (m.lights) Object.assign(lights, m.lights(model));
     timing[name] = Date.now() - t0;
   }
-  const parts = finish(model);
-  return { parts, materials, charts: model.charts, lights, meta: model.meta, pose: (state) => poseMatrices(parts, state), stats: { ...model.stats(), timing } };
+  let parts = finish(model);
+  const interior = o.interior ?? "full";
+  if (interior !== "full") {
+    const SHELL = /^(cabin|seat|glareshield|pilot)/;
+    parts = parts.filter((p) => p.group !== "interior" || (interior === "shell" && SHELL.test(p.name)));
+  }
+  return { parts, materials, charts: model.charts, lights, meta: model.meta, pose: (state) => poseMatrices(parts, state), stats: { ...model.stats(), parts: parts.length, triangles: parts.reduce((n, p) => n + p.indices.length / 3, 0), interior, timing } };
 }

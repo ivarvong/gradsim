@@ -19,7 +19,7 @@ export const WGSL = { ...DETAIL_WGSL };
 export default async function ground(ctx, shared) {
   const { terrain, gpu, mipper, Q } = ctx;
   if (!terrain?.attach) return null;
-  const data = new URL("./data/", import.meta.url).href;
+  const data = shared.data;
   const json = async (u) => { try { const r = await fetch(u); return r.ok ? await r.json() : null; } catch { return null; } };
   const classes = await loadClasses();
   const detail = await createDetail(gpu, mipper);

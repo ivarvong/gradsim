@@ -20,6 +20,7 @@
 //   shadow      cascade resolution (2048).  skip: a Set of "terrain" | "scenery" | "aircraft" | "lights" | "shadow".
 //   imagery     false: do not load the airport's fine imagery.  state: initial values for r.S (below).
 //   status(s)   progress text.   strict: see above.   night: overrides for NIGHT (below).
+//   worldData   URL of the world module's out-of-git products (DATA.md; default world/data/ beside world/index.js).
 //   page        { world, anchor } for the flight page's side (draw and the rest of B below): `world` is web/world.js
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
 //               origin (the page's cameras arrive in north-east-down about it).
@@ -40,8 +41,8 @@
 //       vehicle  the aircraft as the page has it, or null for none:
 //                body { eye, fwd, right, down } (render.js cameraFromSnapshot: the CORE's eye and the body axes, in
 //                  r.frame, as interpolated by the page; the centre of gravity is derived from it, camera.js centreOfGravity),
-//                view "cockpit" | "chase" | "tower" (near plane and shadow cascades), type ("c172"; any other type is
-//                  not drawn: this renderer has the Cessna only),
+//                view "cockpit" | "chase" | "tower" (near plane and shadow cascades), type ("c172" | "sr71"; any other type is
+//                  not drawn; the SR-71 is built on its first frame),
 //                pitch, roll, yaw (control positions -1..1: the surfaces, by the type's travel), controls { pitch, roll,
 //                  yaw, trim, throttle, mixture, flaps 0..1, fuel } (the cabin's levers), rpm, onGround,
 //                snapshot (the core's: flap_left, flap_right in degrees, engine_rpm, agl; lat, lon are NOT used),
@@ -83,7 +84,7 @@ import { createPost } from "./post.js";
 import { incidentExposure } from "./camera.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
 import { createScenery } from "./scenery.js";
-import { createAircraft, buildC172, loadC172Ao } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
+import { createAircraft, buildC172, buildSR71, loadC172Ao } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
 import { createLights } from "./lights.js";
 import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
@@ -92,9 +93,19 @@ import { surfaceAngles } from "./data/aircraft.js";
 import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
+import { createHiZ } from "./hiz.js";
+import { SR71_EYE_BODY as SR71_EYE } from "../../camera.js";   // the SR-71's pilot eye from its centre of gravity (fwd, right, down)
 
 const RAD = Math.PI / 180;
-export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES];
+// ?split=1 (the frame budget's per-module mode, tools/budget.py): the G-buffer and every shadow cascade are split into
+// one render pass per drawer, each with its own GPU timestamps ("gb:terrain", "sh2:m0" = module 0 into cascade 2), and
+// every cascade is redrawn every frame (the cost of a moving camera's refresh). The extra load/store of the targets
+// between sub-passes costs a little, so the split frame is a bit slower than the real one; each drawer's own number
+// is what it is for.
+const SPLIT = typeof location !== "undefined" && new URLSearchParams(location.search).get("split") === "1";
+const DRAWERS = ["terrain", "scenery", "aircraft", "m0", "m1", "m2", "m3"];
+export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "hiz", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES,
+  "shB:base", "shB:m0", "shB:m1", "shB:m2", "shB:m3", ...[0, 1, 2, 3].flatMap((k) => Array.from({ length: 16 }, (_, i) => `shB${k}:s${i}`)), ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`))];
 
 /**
  * Night. The frame has ONE directional light (README: F.sunDir, F.sunE) and the atmosphere's tables are per unit of its
@@ -207,7 +218,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // Four cascades, two top-down frames for the reference mode's height-field captures (pt.js), then the aircraft's own
   // shadow layer (index 6; shadow array layer 4).
   const shadowFrames = [0, 1, 2, 3, 4, 5, 6].map(() => device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
-  const AC_FRAME = 6, AC_LAYER = 4;
+  const AC_FRAME = 6, AC_LAYER = 4, BACK_LAYER = 5;
   const SU = new Float32Array(104);
   const shadowBuffer = device.createBuffer({ size: SU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
@@ -217,17 +228,20 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const world = await loadHeroWorld(base, { month: opts.month ?? 10 });
   const groundAt = makeGroundAt(world);
   status("loading objects");
-  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH) });
+  // A building whose centre the water mask (NHD, shrunk where the 0.6 m photograph shows land) calls open water is not drawn.
+  const WM = world.water, isWater = WM ? (x, z) => { const c = Math.round((x - WM.x0) / WM.dx), r = Math.round((z - WM.z0) / WM.dz); return c >= 0 && r >= 0 && c < WM.size && r < WM.size && WM.mask[r * WM.size + c] >= 160; } : null;
+  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH), isWater });
   let acAo = null; try { acAo = await loadC172Ao(); } catch (e) { console.warn("aircraft AO:", e); }
-  const model = buildC172(acAo ? { ao: acAo } : {});
+  let model = buildC172(acAo ? { ao: acAo } : {});   // let: the vehicle's type picks the model (useAircraft)
   // The instrument faces' own light (NIGHT.panel): set on the model's material before the aircraft pass reads it.
   if (N.panel > 0) for (const m of model.materials) if (m.name === "instrumentFace") m.emissive = [N.panel, N.panel, N.panel];
 
   // ---- targets that do not depend on the output's size ----
   const GB = ["rgba8unorm-srgb", "rgba16float", "rgba8unorm", "rg16float"];
   const SHADOW = opts.shadow ?? 2048;
-  const shadowT = tex(gpu, "shadow", "depth32float", SHADOW, SHADOW, "rs", { layers: 5 });
-  const shadowViews = [0, 1, 2, 3, 4].map((k) => shadowT.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
+  // Layers: cascades 0-3, the aircraft's (AC_LAYER), the back cascade a time-sliced refresh is built in (BACK_LAYER).
+  const shadowT = tex(gpu, "shadow", "depth32float", SHADOW, SHADOW, "rsco", { layers: 6 });
+  const shadowViews = [0, 1, 2, 3, 4, 5].map((k) => shadowT.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
 
   // ---- systems ----
   status("building renderer");
@@ -235,7 +249,23 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule });
   const skyVis = await createSkyVis(gpu, terrain);
   const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
-  const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
+  let aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
+  // The fleet: the vehicle's type (the page's vehicle.type) picks the aircraft drawn. The C172 is built at start; the
+  // SR-71 (aircraft/index.js buildSR71) the first time a frame asks for it, in the background: until it is ready no
+  // aircraft is drawn. web/aircraft/sr71.js gives its engines' state (readSr71) and the flames' shock cells (plume).
+  const fleet = { c172: { model, aircraft } };
+  let acType = "c172", acLoading = null, acTargets = null, sr71Fns = null;
+  function useAircraft(type) {
+    if (type === acType) return true;
+    const f = fleet[type];
+    if (f) { ({ model, aircraft } = f); acType = type; AC_R = radiusOf(model); if (acTargets) aircraft.setTargets?.(acTargets); prev = null; return true; }
+    if (type === "sr71" && !acLoading) acLoading = (async () => {
+      sr71Fns = await import("../../aircraft/sr71.js");
+      const m = buildSR71();
+      fleet.sr71 = { model: m, aircraft: await createAircraft(gpu, frameBuffer, shadowFrames, m, GB, atmo) };
+    })().catch((e) => { console.error("hero renderer: the SR-71 could not be built:", e); fleet.sr71 = null; });
+    return false;
+  }
   const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
   // The reference mode (pt.js) is built the first time S.pt is set, and a failure only turns it off: it can never
   // stop the renderer from starting.
@@ -256,8 +286,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
   // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
-  const moduleCtx = { gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  // Shared Hi-Z (hiz.js): this frame's depth as a max-distance pyramid, built after the G-buffer, for the next frame's
+  // occlusion culling. Modules: ctx.hiz.view (every mip), ctx.hiz.ubuf (its matrix), HIZ_WGSL's hizVisible().
+  const hiz = createHiZ(gpu);
+  const moduleCtx = { hiz, worldData: opts.worldData ?? null, gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
+  // A module drawn before the terrain in the G-buffer (front to back): m.occluder, or veg/ (it covers the ground).
+  const occluder = (m) => m.occluder ?? m.name === "veg";
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
   // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none
   // (the lighting pass still binds their shadow map, which is then clear).
@@ -269,7 +304,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const gAlbedo = tex(gpu, "g albedo", GB[0], rw, rh, "rs"), gNormal = tex(gpu, "g normal", GB[1], rw, rh, "rs"), gMat = tex(gpu, "g mat", GB[2], rw, rh, "rs"), gMotion = tex(gpu, "g motion", GB[3], rw, rh, "rs");
     const depth = tex(gpu, "depth", "depth32float", rw, rh, "rs");
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
-    aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
+    hiz.resize(rw, rh, g.depthView);   // before setTargets: a module rebinds ctx.hiz.view there
+    acTargets = g; aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
     const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView(), skyVis.view, terrain.farShadow2T.createView());
     const post = await createPost(gpu, frameBuffer, { ow, oh, atmo, clouds, state: () => S });   // S: the look and S.camera (camera.js); read per frame
@@ -306,7 +342,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
   function cascadeMatrix(cam, n, f, tanD, sun, k, res, slack = 1.02) {
     let c = Math.min((f + n) * (1 + tanD * tanD) / 2, f);
     const rFit = Math.sqrt((f - c) ** 2 + (f * tanD) ** 2), r = Math.ceil(rFit * slack);
-    const centre = v3.add(cam.eye, v3.scale(cam.dir, c));
+    return cascadeAt(v3.add(cam.eye, v3.scale(cam.dir, c)), r, rFit, cam.eye, sun, res);
+  }
+  /** A cascade of radius r about a (raw) centre, snapped to its texels, its matrix relative to eye. */
+  function cascadeAt(centre, r, rFit, eye, sun, res) {
+    const cam = { eye };
     const right = v3.norm(v3.cross([0, 1, 0], sun)), up = v3.cross(sun, right);
     const texel = 2 * r / res;
     // Snap the centre to whole texels in light space, in absolute world coordinates, so the map does not swim.
@@ -344,28 +384,55 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const [dx, dy, dz] = dEye;
     return new Float32Array([1, -dx / EARTH_R, 0, 0, 0, 1, 0, 0, 0, -dz / EARTH_R, 1, 0, dx, dy - (dx * dx + dz * dz) / (2 * EARTH_R), dz, 1]);
   }
+  // Time-sliced refresh (?shslice=0: off). A cascade whose view has used SLICE_AT of its slack is rebuilt ahead of need
+  // in BACK_LAYER, one step a frame (terrain + scenery, then each module's slices: m.shadowSlices, drawShadow's 5th
+  // argument { i, n }), centred where the view will be when it is done; the last step copies it into place. Only when
+  // the view outruns a cascade before its rebuild is done is it redrawn whole in one frame (the old path).
+  const SLICED = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shslice") : null) !== "0";
+  const SLICE_AT = 0.3;
+  const SHDBG = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shdbg") : null) === "1";
+  let build = null, lastCentres = null;
+  const used = (c, w) => { const d = v3.sub(w.centre, c.centre), sl = Math.max(1e-3, c.r - w.rFit); return Math.max(Math.abs(v3.dot(d, c.right)), Math.abs(v3.dot(d, c.up))) / sl; };
+  function buildSteps() {
+    const steps = [{ base: true }];
+    for (const m of MODS) { if (!m.drawShadow) continue; const n = Math.max(1, m.shadowSlices ?? 1); for (let i = 0; i < n; i++) steps.push({ m, i, n }); }
+    return steps;
+  }
   function planCascades(want, eye, sun, key) {
     const refresh = [true, false, false, false];
     let byAge = false;
+    const vC = lastCentres ? want.map((w, k) => v3.sub(w.centre, lastCentres[k])) : want.map(() => [0, 0, 0]);
+    lastCentres = want.map((w) => w.centre);
     for (let k = 1; k < 4; k++) {
       const c = cached[k], w = want[k];
       let ok = SH_CACHE && c && c.key === key && c.r === w.r;
-      if (ok) {
-        const d = v3.sub(w.centre, c.centre);
-        ok = Math.abs(v3.dot(d, c.right)) + w.rFit <= c.r && Math.abs(v3.dot(d, c.up)) + w.rFit <= c.r;
-      }
-      if (!ok) refresh[k] = true;
+      if (ok) ok = used(c, w) <= 1;
+      if (!ok) { refresh[k] = true; if (build?.k === k) build = null; }
     }
-    for (let k = 1; k < 4; k++) if (!refresh[k] && !byAge && S.frame - cached[k].frame > 90) { refresh[k] = true; byAge = true; }
+    if (build && (build.key !== key || build.want.r !== want[build.k].r)) build = null;
+    // Start a build for the cascade nearest its edge (or the oldest past 90 frames), one at a time.
+    if (SLICED && SH_CACHE && !SPLIT && !build) {
+      let best = -1, bu = SLICE_AT;
+      for (let k = 1; k < 4; k++) if (!refresh[k]) { const u = used(cached[k], want[k]) + (S.frame - cached[k].frame > 90 ? 1 : 0); if (u > bu) { bu = u; best = k; } }
+      if (best > 0) {
+        const steps = buildSteps(), w = want[best];
+        // Where the view's slice of this cascade will be when the build is done (its centre's motion per frame).
+        const ahead = v3.add(w.centre, v3.scale(vC[best], steps.length + 2));
+        const nb = { ...cascadeAt(ahead, w.r, w.rFit, eye, sun, SHADOW), eye: eye.slice(), key, frame: S.frame };
+        build = { k: best, want: nb, steps, i: 0, key };
+      }
+    }
+    if (!SLICED) for (let k = 1; k < 4; k++) if (!refresh[k] && !byAge && S.frame - cached[k].frame > 90) { refresh[k] = true; byAge = true; }
     for (let k = 0; k < 4; k++) if (refresh[k]) cached[k] = { ...want[k], eye: eye.slice(), key, frame: S.frame };
     return refresh;
   }
   /** The aircraft's shadow layer: an orthographic map along the light over the aircraft's bounding sphere. */
-  const AC_R = (() => {
+  function radiusOf(m) {
     let r = 0;
-    for (const p of model.parts ?? []) { const P = p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); }
+    for (const p of m.parts ?? []) { const P = p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); }
     return Math.max(4, r + 0.3);
-  })();
+  }
+  let AC_R = radiusOf(model);
   function aircraftLayerMatrix(fs, eye, sun) {
     const right = v3.norm(v3.cross(Math.abs(sun[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0], sun)), up = v3.cross(sun, right);
     const off = v3.sub(fs.posW, eye);
@@ -426,12 +493,14 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const want = splits.map((f, k) => cascadeMatrix(cam, k === 0 ? cam.near : splits[k - 1] * 0.85, f, tanD, sun, k, SHADOW, k === 0 ? 1.02 : 1.06));
     const shKey = [sun.map((x) => x.toFixed(6)).join(), v.mode, [...SKIP].sort().join(), imageryDone, Q_SHADOW_ALL].join(";");
     shadowRefresh = planCascades(want, cam.eye, sun, shKey);
+    if (SPLIT) shadowRefresh = [true, true, true, true];
     cascades = cached;
     cascades.forEach((c, k) => {
       // A cascade not re-rendered this frame is looked up through its own matrix after the camera's motion since.
       SU.set(shadowRefresh[k] ? c.m : m4.mul(c.m, motionMatrix(v3.sub(cam.eye, c.eye))), k * 16); SU[80 + k] = splits[k]; SU[84 + k] = c.texel;
       if (shadowRefresh[k]) { const sf = new Float32Array(FU); sf.set(c.m, 0); device.queue.writeBuffer(shadowFrames[k], 0, sf); }
     });
+    if (build && build.i === 0 && !build.written) { const sf = new Float32Array(FU); sf.set(build.want.m, 0); sf.set([...build.want.eye, FU[83]], 80); device.queue.writeBuffer(shadowFrames[build.k], 0, sf); build.written = true; }
     if (fs) {
       const am = aircraftLayerMatrix(fs, cam.eye, sun);
       SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") || !AC_LAYER_ON ? 0 : 1, CONTACT ? 1 : 0], 96);
@@ -445,12 +514,12 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const dyn = [];
     if (fs) {
       if (fs.night === undefined) fs.night = S.sunEl < -4 ? 1 : S.sunEl < 2 ? (2 - S.sunEl) / 6 : 0;   // for the aircraft's cabin lamps
-      aircraft.update(fs, prev?.fs ?? fs, S.time);
+      aircraft.update(fs, prev?.fs ?? fs, S.time, { eye: cam.eye, tanY, height: OH });   // view: the aircraft's LOD tier by projected size
       // The aircraft's own lamps, from the model's positions (body frame) through the flight's attitude.
       const B = fs.bodyToW, P = fs.posW, L = model.lights;
       const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       const d = (b) => [B[0] * b[0] + B[1] * b[1] + B[2] * b[2], B[3] * b[0] + B[4] * b[1] + B[5] * b[2], B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
-      dyn.push({ pos: w(L.navLeft.position), color: [1, 0.05, 0.02], cd: 40 }, { pos: w(L.navRight.position), color: [0.05, 1, 0.35], cd: 40 }, { pos: w(L.navTail.position), color: [1, 1, 1], cd: 20 });
+      if (L.navLeft) dyn.push({ pos: w(L.navLeft.position), color: [1, 0.05, 0.02], cd: 40 }, { pos: w(L.navRight.position), color: [0.05, 1, 0.35], cd: 40 }, { pos: w(L.navTail.position), color: [1, 1, 1], cd: 20 });
       // The landing lamp as a lens seen from ahead (a sprite: it does not light the ground).
       if (S.landingLight && L.landing) dyn.push({ pos: w(L.landing.position), color: [1, 0.93, 0.8], cd: L.landing.candela, dir: v3.norm(d(L.landing.direction)) });
     }
@@ -476,6 +545,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
     scenery.stats.shadowTris = 0;
     for (let k = 0; k < 4; k++) {
       if (!shadowRefresh[k]) continue;
+      if (SPLIT) {
+        const sub = (name, first, draw) => { const p = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: first ? "clear" : "load", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes(`sh${k}:${name}`) }); draw(p); p.end(); };
+        sub("terrain", true, (p) => { if (!SKIP.has("terrain")) terrain.drawShadow(p, k); });
+        sub("scenery", false, (p) => { if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(p, k, cascades[k].centre, cascades[k].r, st.sun); });
+        MODS.forEach((m, i) => sub("m" + i, false, (p) => m.drawShadow?.(p, k, cascades[k], st)));
+        continue;
+      }
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
       if (!SKIP.has("shadow")) {
         if (!SKIP.has("terrain")) terrain.drawShadow(pass, k);
@@ -486,23 +562,53 @@ export async function createHeroRenderer(canvas, opts = {}) {
       }
       pass.end();
     }
+    if (build && !SKIP.has("shadow")) {
+      const b = build, k = b.k, stp = b.steps[b.i], c = b.want;
+      const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[BACK_LAYER], depthLoadOp: b.i === 0 ? "clear" : "load", depthStoreOp: "store", depthClearValue: 0 },
+        // ?shdbg=1: time each slice on its own ("shB1:s3" = cascade 1, slice 3; the base step is s0 there).
+        timestampWrites: prof.writes(SHDBG ? `shB${k}:s${b.i}` : stp.base ? "shB:base" : "shB:m" + MODS.indexOf(stp.m)) });
+      if (stp.base) {
+        if (!SKIP.has("terrain")) terrain.drawShadow(pass, k);
+        if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(pass, k, c.centre, c.r, st.sun);
+      } else stp.m.drawShadow(pass, k, c, st, { i: stp.i, n: stp.n });
+      pass.end();
+      if (++b.i >= b.steps.length) {
+        // Done: into the cascade's layer; from here the lighting pass looks it up through its own matrix (and eye).
+        enc.copyTextureToTexture({ texture: shadowT, origin: [0, 0, BACK_LAYER] }, { texture: shadowT, origin: [0, 0, k] }, [SHADOW, SHADOW, 1]);
+        cached[k] = c; build = null;
+        SU.set(m4.mul(c.m, motionMatrix(v3.sub(st.eye, c.eye))), k * 16); SU[84 + k] = c.texel;
+        device.queue.writeBuffer(shadowBuffer, 0, SU);
+      }
+    }
     {
       // The aircraft's own layer, every frame (lighting.js aircraftShadow: contact-hardening from the sun's disc).
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[AC_LAYER], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 } });
       if (ac && !SKIP.has("shadow")) aircraft.drawShadow(pass, AC_FRAME);
       pass.end();
     }
-    {
+    if (SPLIT) {
+      // Same order as below, one pass per drawer; later passes load what the earlier ones wrote.
+      const load = (a) => ({ colorAttachments: a.colorAttachments.map((c) => ({ ...c, loadOp: "load" })), depthStencilAttachment: { ...a.depthStencilAttachment, depthLoadOp: "load" } });
+      const planes = st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]);
+      const mods = MODS.map((m, i) => ["m" + i, (p) => m.drawGBuffer?.(p, st), occluder(m)]);
+      const subs = [["aircraft", (p) => { if (ac) aircraft.draw(p, v.mode); }], ...mods.filter((x) => x[2]), ["terrain", (p) => { if (!SKIP.has("terrain")) terrain.draw(p); }],
+        ["scenery", (p) => { if (!SKIP.has("scenery")) scenery.draw(p, st.eye, planes); }], ...mods.filter((x) => !x[2])];
+      subs.forEach(([name, draw], i) => { const a = gbufAttach(g); const p = enc.beginRenderPass({ ...(i ? load(a) : a), timestampWrites: prof.writes("gb:" + name) }); draw(p); p.end(); });
+    } else {
       const pass = enc.beginRenderPass({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
       // Planes are camera-relative: hand the scenery a camera at the origin's equivalent by shifting the test.
       // Front to back: the aircraft first, so the depth test rejects the world behind it before its fragment shaders run
       // (in the cockpit the panel and cabin cover most of the screen; tools/budget.py measured the order).
+      // Then the occluding modules (veg/'s crowns and grass cover most of the ground in a chase view), so the terrain
+      // under them is rejected before its fragment shader; then terrain, scenery, the rest (world/ draws on the ground).
       if (ac) aircraft.draw(pass, v.mode);
+      for (const m of MODS) if (occluder(m)) m.drawGBuffer?.(pass, st);
       if (!SKIP.has("terrain")) terrain.draw(pass);
       if (!SKIP.has("scenery")) scenery.draw(pass, st.eye, st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]));
-      for (const m of MODS) m.drawGBuffer?.(pass, st);
+      for (const m of MODS) if (!occluder(m)) m.drawGBuffer?.(pass, st);
       pass.end();
     }
+    if (!SKIP.has("hiz")) hiz.encode(enc, st.vpNJ, st.eye, st.cam.near, prof);
     if (S.pt) ensurePt();
     if (S.pt && pt) {
       pt.encode(enc, { FU, eye: st.eye, fs: ac ? st.fs : null, S, groundAt, worldKey: String(imageryDone),
@@ -569,7 +675,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   const core = {
-    S, gpu, world, objects, model, scenery, terrain, clouds, skyVis, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS,
+    S, gpu, world, objects, get model() { return model; }, scenery, terrain, clouds, skyVis, hiz, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
     bootSeconds: (performance.now() - t0) / 1000,
@@ -579,6 +685,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     /** The current post chain (rebuilt by resize): photo.js sets the depth-of-field lens on it (post.setDof) and picks focus (post.dof.pick). */
     post: () => T.post,
     cut() { prev = null; sinceCut = 0; clouds.resetHistory(); },
+    /** The fleet (above): useAircraft(type) -> ready; the type drawn; web/aircraft/sr71.js once loaded. */
+    useAircraft, aircraftType: () => acType, sr71: () => sr71Fns,
+    async loadAircraft(type) { if (useAircraft(type)) return true; await acLoading; return useAircraft(type); },
   };
   return opts.page ? pageSide(core, canvas, opts, { SKIP, steady: () => exposureSteady, sinceCut: () => sinceCut, rebuilding: () => rebuilding, imageryDone: () => imageryDone, snap() { snapExposure = true; } }) : core;
 }
@@ -605,8 +714,8 @@ function pageSide(core, canvas, opts, inner) {
   let last = null, prop = { angle: 0, seconds: null }, tierName = "high", govStep = null, warned = new Set(), failed = false, byDay = true;
 
   function flightState(vehicle, seconds, date) {
-    const b = vehicle.body, s = vehicle.snapshot ?? {};
-    const cg = toHero([0, 1, 2].map((i) => b.eye[i] - (b.fwd[i] * CORE_EYE[0] + b.right[i] * CORE_EYE[1] + b.down[i] * CORE_EYE[2])));
+    const b = vehicle.body, s = vehicle.snapshot ?? {}, E = core.aircraftType() === "sr71" ? SR71_EYE : CORE_EYE;
+    const cg = toHero([0, 1, 2].map((i) => b.eye[i] - (b.fwd[i] * E[0] + b.right[i] * E[1] + b.down[i] * E[2])));
     const fwd = cg.vec(b.fwd), right = cg.vec(b.right), up = neg(cg.vec(b.down));
     const rpm = s.engine_rpm ?? vehicle.rpm ?? 0;
     const dt = prop.seconds === null ? 0 : Math.min(0.1, Math.max(0, seconds - prop.seconds));
@@ -625,11 +734,25 @@ function pageSide(core, canvas, opts, inner) {
       aileron: surf.aileronR, aileronL: surf.aileronL, aileronR: surf.aileronR, elevator: surf.elevator, rudder: surf.rudder,
       controls: { pitch: vehicle.pitch ?? 0, roll: vehicle.roll ?? 0, yaw: vehicle.yaw ?? 0, trim: c.trim ?? 0, throttle: c.throttle ?? 0, flaps: c.flaps ?? 0, mixture: c.mixture ?? 1, carbHeat: 0, fuel: c.fuel ?? 2 },
       gearCompression: null, instruments: vehicle.readings ?? null, systems: vehicle.systems ?? null, date: vehicle.date ?? date ?? null, snapshot: s,
+      ...(core.aircraftType() === "sr71" ? sr71State(vehicle, s) : {}),
+    };
+  }
+  /** The SR-71's moving parts and engines (aircraft/sr71 anim inputs; render.js jets) from the page's vehicle. Travel
+   *  [SRC: Moes TP-2002-210718 Table 1]: elevons and rudders 20 deg; stick back raises both elevons' trailing edges,
+   *  stick right the right one. */
+  function sr71State(vehicle, s) {
+    const D = Math.PI / 180, cl = (x) => Math.max(-1, Math.min(1, x ?? 0)), pitch = cl(vehicle.pitch), roll = cl(vehicle.roll), yaw = cl(vehicle.yaw);
+    const F = core.sr71(), sr = F.readSr71(s, vehicle.stub ?? {}), jet = (e) => ({ ...F.plume(e.npr, e.afterburner, 2 * 0.55, sr.sigma), afterburner: e.afterburner });
+    return {
+      elevonL: cl(-pitch + roll) * 20 * D, elevonR: cl(-pitch - roll) * 20 * D, rudder: yaw * 20 * D,
+      inlet: { spikeL: sr.left.spike / 26, spikeR: sr.right.spike / 26 }, canopy: { pilot: 0, rso: 0 },
+      gear: sr.gear, jets: [jet(sr.left), jet(sr.right)], sr71: sr,
     };
   }
 
   function viewOf(camera, width, height, focal, cy, sky, seconds, date, vehicle) {
-    const fs = vehicle && (vehicle.type ?? "c172") === "c172" && vehicle.body ? flightState(vehicle, seconds, date) : null;
+    const type = vehicle?.type ?? "c172";
+    const fs = vehicle && (type === "c172" || type === "sr71") && vehicle.body && core.useAircraft(type) ? flightState(vehicle, seconds, date) : null;
     const e = toHero(camera.eye), eye = e.w.slice(), mode = vehicle?.view ?? "chase";
     // The eye rides with the aircraft's lift when it is the aircraft's (the seat, the chase); never under the ground drawn.
     if (fs && Math.hypot(eye[0] - fs.posW[0], eye[2] - fs.posW[2]) < 60) eye[1] += fs.lift;

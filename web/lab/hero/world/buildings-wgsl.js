@@ -381,13 +381,22 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   if (h >= H || h < 0.0 || len < 1.7 || fh < 1.0) { return o; }
   let fl = min(floor(h / fh), floors - 1.0); let cy = h - fl * fh;
   let margin = min(0.55, len * 0.12);
-  let nb = select(max(1.0, floor((len - 2.0 * margin) / A.a.y + 0.4)), 1.0, forceWin);
+  // Era (INVENTED per building, seeded; the data has no year): the archetype's grid is a mean, real blocks differ.
+  // Pre-war blocks: narrow bays, tall windows; post-war: wide bays, squat windows; some pair windows in a bay.
+  let era = h2(seed * 37.0, 5.0);
+  let bayK = mix(0.8, 1.3, era) * (0.92 + 0.16 * h2(seed * 3.1, 8.0));
+  let nb = select(max(1.0, floor((len - 2.0 * margin) / (A.a.y * bayK) + 0.4)), 1.0, forceWin);
   let bw = (len - 2.0 * margin) / nb;
   let bi = clamp(floor((s - margin) / bw), 0.0, nb - 1.0);
   let cx = s - margin - bi * bw;
   let ground = i32(A.c.x + 0.5); let front = face == i32(rec.misc.z + 0.5);
   let flags = i32(rec.more.z + 0.5);
-  var ww = min(A.a.z, bw - 0.12); var wh = A.a.w * fh; var sill = A.b.x * fh;
+  var ww = min(A.a.z * mix(0.8, 1.35, h2(seed * 5.3, 2.0)), bw - 0.12);
+  var wh = A.a.w * fh * mix(1.15, 0.82, era); var sill = A.b.x * fh + (A.a.w * fh - wh) * 0.6;
+  // Paired windows (two in a bay with a pier between) on a third of the multi-bay buildings.
+  let paired = !forceWin && A.a.z < 3.0 && bw > 2.4 && h2(seed * 9.7, 4.0) < 0.33;
+  var cxW = s - margin - floor(clamp((s - margin) / bw, 0.0, nb - 1.0)) * bw;
+  if (paired && !(fl < 0.5 && ground != 0)) { let hb = bw * 0.5; cxW = cxW - floor(cxW / hb) * hb; ww = min(ww, hb - 0.35); }
   let mull = i32(A.c.z + 0.5);
   let rs = h2(seed * 517.0 + f32(face) * 13.0 + bi * 3.7, fl * 7.3 + seed * 91.0);
   var isWin = h2(rs * 91.7, 3.3) >= A.c.y;
@@ -459,8 +468,9 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   if (U.occ.w > 0.5) { o.alb = vec3f(0.0); o.emis = vec3f(wd, select(0.0, 1.0, isWin), sat(px / 2.0)) * 8.0; return o; }   // ?bdbg=1: window fade, window, footprint
   if (wd <= 0.0) { return far; }
   if (!isWin) { return mixSurf(far, o, wd); }
-  let wx0 = (bw - ww) * 0.5;
-  let P = vec2f(cx, cy);
+  let pr = paired && !forceWin && !(fl < 0.5 && ground != 0);
+  let wx0 = (select(bw, bw * 0.5, pr) - ww) * 0.5;
+  let P = vec2f(select(cx, cxW, pr), cy);
   let arched = mull == 4;
   let ac = vec2f(wx0 + ww * 0.5, sill + wh - ww * 0.5);
   var inP = P.x > wx0 && P.x < wx0 + ww && P.y > sill && P.y < sill + wh;

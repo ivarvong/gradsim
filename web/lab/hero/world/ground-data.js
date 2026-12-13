@@ -40,7 +40,10 @@ export function materialTable(classes, stats = null, max = 24) {
   for (const c of classes.classes) {
     if (c.id >= max) continue;
     const layer = Math.max(0, DETAIL.indexOf(c.detail)), sig = (DETAIL_SLOPE[c.detail] ?? 6) * c.height / c.tile;
-    const s = byName[c.name], has = s && s.share > 0.002 && c.photo > 0 && k > 0;
+    // A measured mean bluer than it is red is skylight in shadow, not the material (the bake's 'asphalt fresh': 0.05, 0.08,
+    // 0.18): such a class keeps its physical albedo. Water is exempt.
+    const s = byName[c.name], sky = s && c.name !== "water" && s.delit_linear_rgb[2] > 1.25 * s.delit_linear_rgb[0];
+    const has = s && !sky && s.share > 0.002 && c.photo > 0 && k > 0;
     out.set([...c.albedo, c.rough, layer, 1 / c.tile, 1 / c.macro, c.height, c.photo, c.veg, c.porosity, c.wetRough, ...c.dormant, c.puddle,
       c.cracks ?? 0, c.joints ?? 0, c.gid ?? 0, Math.min(0.6, sig * sig), ...(has ? s.delit_linear_rgb.map((v) => v * k) : [0, 0, 0]), has ? 1 : 0], c.id * 24);
   }
