@@ -32,7 +32,7 @@ const VERTS = BLADES * SEG * 6;
 
 const grassWGSL = () => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + GBUF_WGSL + PIGMENT_WGSL + /* wgsl */`
 struct VegU { season: vec4f, wind: vec4f, range: vec4f, range2: vec4f }
-struct GrassU { win: vec4f, misc: vec4f }   // window origin x, z (texel 0 centre), 1 / texel, texels; misc: draw (0/1), max distance, mown blade normal's lean to up, mown blade width (x spacing)
+struct GrassU { win: vec4f, misc: vec4f, win2: vec4f }   // win2: mown turf's reach (m), spare; window origin x, z (texel 0 centre), 1 / texel, texels; misc: draw (0/1), max distance, mown blade normal's lean to up, mown blade width (x spacing)
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(1) @binding(0) var<uniform> V: VegU;
 @group(1) @binding(1) var<uniform> GU: GrassU;
@@ -76,7 +76,11 @@ struct GOutV {
   // Thin with distance so the far rings read as texture, and to the photo's density. A mown lawn is a closed sward
   // wherever it is turf at all: thinning its clumps by the NDVI left bare ground between tufts; a meadow stays patchy.
   let dens = mix(smoothstep(0.02, 0.2, cv.r), cv.r, tall);
-  let keep = dens * (1.0 - smoothstep(GU.misc.y * 0.7, GU.misc.y, dist));
+  // Mown blades (6-10 cm) are under a pixel a few tens of metres out: the turf ends there (the ground's own texture
+  // carries the lawn beyond), which keeps the closed sward's cost near the old sparse tufts' (veg notebook r21).
+  let reach = select(GU.misc.y, GU.win2.x, tall < 0.5);
+  if (dist > reach) { return o; }
+  let keep = dens * (1.0 - smoothstep(reach * select(0.7, 0.35, tall < 0.5), reach, dist));
   if (tall >= 0.5 && hash21(cell * 1.913 + 7.7) > keep) { return o; }
   // A meadow clump: ${BLADES} blades of ${SEG} segments. Mown turf: the same vertices as ${BLADES * SEG} short straight blades
   // scattered over the whole cell, so the sward closes instead of standing in tufts.
@@ -143,7 +147,7 @@ struct GOutV {
 
 // The window's heights: the drawn ground at each texel centre.
 const heightWGSL = () => groundWGSL(1) + /* wgsl */`
-struct GrassU { win: vec4f, misc: vec4f }
+struct GrassU { win: vec4f, misc: vec4f, win2: vec4f }
 @group(0) @binding(0) var<uniform> GU: GrassU;
 @group(0) @binding(1) var hOut: texture_storage_2d<r32float, write>;
 @compute @workgroup_size(8, 8) fn heights(@builtin(global_invocation_id) id: vec3u) {
@@ -162,7 +166,7 @@ export async function createGrass(ctx, { vegB, vegmap }) {
   const mod = await shader(gpu, "veg grass", WGSL.grass);
   const hT = device.createTexture({ label: "grass height", format: "r32float", size: [WIN, WIN], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
   const dT = device.createTexture({ label: "grass cover", format: "rgba8unorm", size: [WIN, WIN], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  const GUd = new Float32Array(8), guB = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const GUd = new Float32Array(12), guB = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const lvB = device.createBuffer({ size: 256 * LEVELS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const lin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const V = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
@@ -198,7 +202,7 @@ export async function createGrass(ctx, { vegB, vegmap }) {
     const at = (a, b) => arr[((i + a) * vegmap.cols + j + b) * nch + ch];
     return ((at(0, 0) * (1 - u) + at(0, 1) * u) * (1 - v) + (at(1, 0) * (1 - u) + at(1, 1) * u) * v) / 255;
   };
-  const D = new Uint8Array(WIN * WIN * 4), ALL = Q.get("grassAll") === "1", MOWN = (Q.get("grassMown") ?? "0.7,0.035").split(",").map(Number);   // normal lean to up, blade width
+  const D = new Uint8Array(WIN * WIN * 4), ALL = Q.get("grassAll") === "1", MOWN = (Q.get("grassMown") ?? "0.7,0.035,50").split(",").map(Number);   // normal lean to up, blade width, reach (m)
   let densSum = 0;
   let centre = null;
   const stats = { rebuilds: 0, rebuildMs: 0, drawn: false };
@@ -233,7 +237,7 @@ export async function createGrass(ctx, { vegB, vegmap }) {
       stats.drawn = draw;
       if (!draw) return;
       if (!centre || Math.max(Math.abs(eye[0] - centre[0]), Math.abs(eye[2] - centre[1])) > WIN * TEXEL / 4) rebuild(Math.round(eye[0] / 8) * 8, Math.round(eye[2] / 8) * 8);
-      GUd.set([1, MAXD, MOWN[0], MOWN[1]], 4);
+      GUd.set([1, MAXD, MOWN[0], MOWN[1], MOWN[2] ?? 50, 0, 0, 0], 4);
       device.queue.writeBuffer(guB, 0, GUd);
       // The drawn ground moves with the clipmap's levels (terrain.update ran before this): re-derive every frame.
       const enc = device.createCommandEncoder({ label: "veg grass heights" }), cp = enc.beginComputePass();
