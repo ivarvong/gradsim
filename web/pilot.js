@@ -95,11 +95,19 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
 //     nose down, and a pull is not followed (below that height the warning is the flare's). On the ground with the
 //     power back it lowers the nose wheel.
 // Gains are CHOSEN on the core (scripts/feel/keys.mjs measures them; test/keyhold.test.mjs seals the response).
+// `pitch.bleed` (s), CHOSEN 2026-12-13 on core b9b5e862 (fd-highalpha ecbc82c, scripts/fd/keyhold-lead.sh):
+//   - The integral learnt on the ground (the nose wheel's lift) bleeds on this time constant after lift-off while a key
+//     is held. Without the bleed it stood in for a pull at the 20 degree limit: a held pull from 55 KIAS took the nose
+//     to 21.6 degrees with the yoke near zero.
+//   - At 1.0 s the nose stops at 20.2 degrees.
+//   - The yoke across lift-off is the same as without the bleed to 0.01 for the first 0.3 s, and 0.02 lower by 0.6 s.
+//     There is no step. One frame's dip to 0.07 at the wheels' last contact is there with or without the bleed.
+//   - The key feel (test/keyhold.test.mjs) is unchanged to the millisecond and the hundredth of a degree.
 const RAD = Math.PI / 180;
 export const KEYHOLD = {
   roll: { slew: 120, bite: 0.6, ramp: 0.25, kAngle: 0.4 / RAD, kRate: 0.1 / RAD, stop: 0, level: 1.5 * RAD, limit: 45 * RAD },
   pitch: { slew: 10, rate: [4 * RAD, 9 * RAD], ramp: 0.4, lead: 3 * RAD, kAngle: 0.08 / RAD, kRate: 0.03 / RAD, kIntegral: 0.1 / RAD, integralLimit: 0.7,
-    stop: 0.04, rotate: 9 * RAD, limit: 20 * RAD, stallRate: 3 * RAD, stallAgl: 10, lower: 2 * RAD, groundPower: 0.5 },
+    stop: 0.04, rotate: 9 * RAD, limit: 20 * RAD, stallRate: 3 * RAD, stallAgl: 10, lower: 2 * RAD, groundPower: 0.5, bleed: 1.0 },
 };
 
 /** A hand that has not flown yet: no attitude held. */
@@ -171,6 +179,12 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
       // The steady elevator is learnt while the attitude is held, not while a key moves it (a long pull would wind it
       // up); on the ground it is what lifts the nose wheel, and it is learnt only once there is the speed to rotate.
       if (s.onGround ? ratio < 1.6 : dir === 0) st.integral = clamp(st.integral + P.kIntegral * err * dt, -P.integralLimit, P.integralLimit);
+      // What was learnt on the ground is the nose wheel's lift, not the air's steady elevator. Carried into the air under
+      // a held key (where nothing is learnt) it would stand in for a pull at the limit; it bleeds away over `bleed`
+      // seconds from lift-off, smoothly, until the key is let go and the air's own value is learnt.
+      if (s.onGround) st.ground = true;
+      else if (dir === 0) st.ground = false;
+      else if (st.ground) st.integral *= Math.exp(-dt / P.bleed);
       want = clamp(st.integral + sp * (P.kAngle * err + P.kRate * (command - rate)), -1, 1);
     }
     h.pitch = clamp(h.pitch + clamp(want - h.pitch, -P.slew * dt, P.slew * dt), -1, 1);
