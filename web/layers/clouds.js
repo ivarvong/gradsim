@@ -503,6 +503,11 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     size = [w, h]; histSize = [w * k, h * k]; up = k; histValid = false;
   };
+  const release = () => {
+    for (const t of [cur, curDepth, ...hist]) if (t) gl.deleteTexture(t);
+    for (const fb of [marchFb, ...histFb]) if (fb) gl.deleteFramebuffer(fb);
+    cur = curDepth = marchFb = null; hist = []; histFb = []; size = histSize = null; histValid = false;
+  };
   // The low tier's sheet geometry.
   const grid = [];
   for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) grid.push(-1 + 2 * i / N, -1 + 2 * j / N);
@@ -632,7 +637,12 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     prepare(f) {
       mode = volumetric(f) ? "volume" : "sheet";
       if (mode === "volume" && map.want && map.want !== map.drawn) drawShadowMap();
-      if (mode !== "volume") { lastWork = null; return; }
+      if (mode !== "volume") {
+        // A tier without volumetric clouds (low) gives their targets back: 7 MB at 1280 x 800, made by the tier the
+        // page started on now that the shape noise is ready before the first frame (gfx/texgen.js).
+        if (size && !(f.tier.clouds?.scale > 0)) release();
+        lastWork = null; return;
+      }
       const T = f.tier.clouds;
       const w = Math.max(16, Math.round(f.target[0] * T.scale)), h = Math.max(16, Math.round(f.target[1] * T.scale)), k = T.up ?? 1;
       if (!size || size[0] !== w || size[1] !== h || up !== k) allocate(w, h, k);
