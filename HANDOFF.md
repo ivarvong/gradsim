@@ -1,6 +1,20 @@
 # Handoff: final state, 30 November 2026
 
-## Update 2026-12-13, ship 14 (read this first)
+## Update 2026-12-13, ship 15 (read this first)
+
+Live: version `781bc284-3090-47c3-b9ea-5570777ca17d` at 100 % since 2026-12-13 04:09:19Z (deployment `c990b27e`), main
+`45b85ea` (branch `atmos`: real weather through wx/wxs links and a cache-only `GET /wx` route, the weather model in the
+core), **core `2433abc8`** (archived in web/cores; 12 builds). No new binding, Durable Object, alarm or cron: the config
+change is `/wx` in runWorkerFirst. Rollback: `c0de1f03-a758-4763-a48a-393387dfc12c` (main `baf8b2e`, core `a21aadbe`).
+Gate: `./check.sh` ALL CHECKS PASSED, node 499/0, the four sealed fingerprints unchanged (57e5b99b304dedb4,
+e7b5571229347870, d550661ce3648150, ff2f3169d137f88e); browser_check, sr71_browser_check, cockpit_check,
+observer_check (phone heap 533 of 537 MB: 4 MB of margin), ship_smoke PASS. After deploy: verify_live 37/37 (cores/2433abc8
+is the live sim.wasm), smoke 6/6; `?mode=flight&start=final&wx=KHPN` fetched /wx and rewrote itself to
+wx=KHPN@2026-12-13T03:00Z&wxs=...; that link flew with /wx blocked, the same record, 0 errors. Links saved on cores
+a21aadbe and d427253a reopen on their archived cores with tick and fingerprint as saved. Open point: /wx answered from
+the edge cache carries `max-age=14400` (the Worker sets 60 for live weather). Ship 15 in the SHIPLOG.
+
+## Update 2026-12-13, ship 14
 
 Live: version `c0de1f03-a758-4763-a48a-393387dfc12c` at 100 % since 2026-12-13 03:19:36Z (deployment `b4fbaa39`), main
 `97f974d` (branch `sky-almanac`: DE440 almanac, eclipse catalogue 1550-2650 in web/world/eclipses/, find_event's
