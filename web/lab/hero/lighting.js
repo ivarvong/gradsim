@@ -470,8 +470,19 @@ struct Out { @location(0) color: vec4f }
   // past ~10 km, so the two are cross-faded; ground and sky then meet at the horizon by construction, not by a blend.
   let far = smoothstep(6000.0, 20000.0, dist);
   let skyL = skyLut(skyT, linWrap, normalize(vec3f(dir.x, max(dir.y, 0.004), dir.z)), altKm) * E0;
-  let inscat = mix(ap.rgb * E0, skyL * (1.0 - ap.a), far);
-  let c = (Lo * ap.a + inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
+  // Past the froxels' 120 km (the far field reaches 524 km: globe.js) the transmittance comes from the transmittance
+  // LUT along the actual ray: for a ray that meets the ground, T(camera -> point) = T(point, -v) / T(camera, -v)
+  // (Bruneton & Neyret 2008, eq. 3 with the reversed ray), per channel, so distant ground reddens and fades as far as
+  // it is drawn instead of keeping the 120 km haze. Cross-faded in from 90 km.
+  var Tap = vec3f(ap.a);
+  if (dist > 90000.0) {
+    let pk = vec3f(0.0, RG + altKm, 0.0) + dir * (dist * 0.001);
+    let r1 = length(pk);
+    let Tl = transLut(transT, lin, r1 - RG, -dot(pk, dir) / r1) / max(transLut(transT, lin, altKm, -dir.y), vec3f(1e-6));
+    Tap = mix(Tap, clamp(Tl, vec3f(0.0), vec3f(1.0)), smoothstep(90000.0, 120000.0, dist));
+  }
+  let inscat = mix(ap.rgb * E0, skyL * (vec3f(1.0) - Tap), far);
+  let c = (Lo * Tap + inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
   o.color = vec4f(min(c, vec3f(400.0)), 1.0);
   return o;
 }`;
