@@ -6,7 +6,7 @@ import { linspace, cosspace, merge, unit, sub } from "../geom/kernel.js";
 import { B, S, LENGTH, HALF_SPAN, NAC, TIP, ELEVONS, bodyAt, edgeZ, hingeS, teS, leS } from "./lines.js";
 import { skinAt, nacDist } from "./shape.js";
 import { skinClip, sdWindscreen, FINE } from "./canopy.js";
-import { wellClip } from "./gear.js";
+import { wellClip, WELLS } from "./gear.js";
 
 const GAP = 0.010;   // the elevons' gaps (m) [E]
 /** Half-breadth of grid line v (-1..1) at station s: half the lines on the body (where the cross-section turns), half
@@ -48,6 +48,12 @@ export function generate(model) {
   const uv = (s, v) => [s, v];
   const rTop = skin.surface(top, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(top, true) });
   skin.surface(bot, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(bot, false), flip: true });
+  // The wells closed (gear up): the lower skin over the openings as its own part, shown instead of the open wells and
+  // the legs while the gear is retracted (index.js showIf). The doors are flush with the skin when shut [E: PHOTO].
+  {
+    const s0 = Math.min(...Object.values(WELLS).map((w) => w.s0)) - 0.1, s1 = Math.max(...Object.values(WELLS).map((w) => w.s1)) + 0.1;
+    model.part("gearDoorsUp").surface(bot, us.filter((s) => s > s0 && s < s1), vs, { mat: M("ironBall"), chart: ch.id, uv, clip: (s, v) => -wellClip(s, Math.abs(zOf(s, v))), flip: true });
+  }
   // The cockpits' openings: the windscreen's frame gets a seal at each pane, the canopies' gaps the skin's edge turned
   // down and a dark floor.
   for (const lp of rTop.loops) {

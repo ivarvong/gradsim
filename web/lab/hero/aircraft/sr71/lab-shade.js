@@ -16,13 +16,17 @@ import { MODULES } from "./build.js";
 import { S_CG, TIP, DELTA, NAC, ELEVONS, FIN, edgeZ, hingeS, teS } from "./lines.js";
 import { ATLAS, PLACE } from "./livery.js";
 
+const MAXM = 32;   // the hosts' material tables hold at most this many (render.js MAX_MATERIALS is larger)
 const f = (v) => { const s = Number(v).toFixed(5); return s.includes(".") ? s : s + ".0"; };
 const arr = (name, a) => `var<private> ${name}: array<f32, ${a.length}> = array<f32, ${a.length}>(${a.map(f).join(", ")});`;
 const v3 = (a) => `vec3f(${a.map(f).join(", ")})`;
 // Deterministic jitter for the seam layout (no Math.random).
 const jit = (k) => { const x = Math.sin(k * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
-export function patch(code) {
+/** The SR-71's surface function as WGSL: fn sr71(ids, p (body), uv, N0 (body normal), fw) -> SR. It reads the host's
+ *  material table `M.m` and the markings' atlas `artT` through the host's sampler `sampler`. The aircraft lab
+ *  (patch below) and the hero renderer (hero-shade.js) both use it. */
+export function sr71Wgsl({ sampler = "artS" } = {}) {
   const names = [...MATERIALS, ...Object.values(MODULES).flatMap((m) => m.MATERIALS ?? [])].map((m) => m.name);
   const MI = (n) => { const k = names.indexOf(n); if (k < 0) throw new Error("sr71 lab: no material " + n); return `${k}u`; };
   // The planform's edge sampled for the shader (0 .. the tip's leading edge).
@@ -65,11 +69,10 @@ fn srSeams(which: i32, x: f32) -> vec2f {
 fn srLine(d: f32, fw: f32, w: f32) -> f32 { let ww = max(w, fw * 0.75); return smoothstep(ww, ww * 0.3, d) * min(1.0, w / ww * 1.6); }
 fn srTri(x: f32) -> f32 { return abs(fract(x) - 0.5) * 2.0; }
 // The SR-71's surfaces: what this pixel is, given the material, the zone (ids.w: build.js ZONE) and the body position.
-fn sr71(i: VOut, N0: vec3f, fw: f32) -> SR {
+fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
   var r: SR; r.n = N0; r.on = 0.0; r.occ = 1.0; r.sheen = 0.0; r.metal = 0.0; r.coat = 0.0;
-  let mi = i.ids.x; let zone = i.ids.w; let m = M.m[min(mi, ${255}u)];
-  r.albedo = m.base.rgb; r.rough = m.surf.x;
-  let p = i.world; let s = SR_SCG - p.x; let az = abs(p.z);
+  let mi = ids.x; let zone = ids.w; let m = M.m[min(mi, ${MAXM - 1}u)];
+  r.albedo = m.base.rgb; r.rough = m.surf.x; let s = SR_SCG - p.x; let az = abs(p.z);
   let paint = mi == ${MI("ironBall")} || mi == ${MI("ironBallCorr")} || mi == ${MI("ramEdge")} || mi == ${MI("frame")};
   if (paint) {
     r.on = 1.0; r.metal = 0.0; r.coat = m.surf.y; r.sheen = 0.10;
@@ -181,8 +184,8 @@ fn sr71(i: VOut, N0: vec3f, fw: f32) -> SR {
     if (zone == 3u) {
       // The serial on the rudders' outer faces: the fin surfaces' uv is (chord fraction, span along the fin).
       let ob = dot(N0, normalize(vec3f(0.0, ${f(Math.sin(FIN.cant))}, sign(p.z) * ${f(Math.cos(FIN.cant))})));
-      let t = (i.uv.x - ${f(PLACE.serial.xi[0])}) / ${f(PLACE.serial.xi[1] - PLACE.serial.xi[0])};
-      let v = (${f(PLACE.serial.eta[1])} - i.uv.y) / ${f(PLACE.serial.eta[1] - PLACE.serial.eta[0])};
+      let t = (uv.x - ${f(PLACE.serial.xi[0])}) / ${f(PLACE.serial.xi[1] - PLACE.serial.xi[0])};
+      let v = (${f(PLACE.serial.eta[1])} - uv.y) / ${f(PLACE.serial.eta[1] - PLACE.serial.eta[0])};
       if (ob > 0.3 && t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) {
         let u = select(t, 1.0 - t, p.z > 0.0);
         let a = vec4f(${ATLAS.serial.map(f).join(", ")});
@@ -205,10 +208,15 @@ fn sr71(i: VOut, N0: vec3f, fw: f32) -> SR {
   return r;
 }
 `;
+  return wgsl.replaceAll("artS", sampler);
+}
+
+export function patch(code) {
+  const wgsl = sr71Wgsl();
   let out = code;
   const rep = (a, b) => { if (!out.includes(a)) throw new Error("sr71 lab: the lab's WGSL changed; cannot find: " + a.slice(0, 80)); out = out.replace(a, b); };
   rep("// rgb, and in a the alpha a transparent part should be blended with.\nfn surface(", wgsl + "\n// rgb, and in a the alpha a transparent part should be blended with.\nfn surface(");
-  rep("  if (!front) { N = -N; }\n  let V = normalize(F.eye.xyz - i.world);", "  if (!front) { N = -N; }\n  let sr = sr71(i, N, fw);\n  N = sr.n;\n  let V = normalize(F.eye.xyz - i.world);");
+  rep("  if (!front) { N = -N; }\n  let V = normalize(F.eye.xyz - i.world);", "  if (!front) { N = -N; }\n  let sr = sr71(i.ids, i.world, i.uv.xy, N, fw);\n  N = sr.n;\n  let V = normalize(F.eye.xyz - i.world);");
   rep("var albedo = m.base.rgb; let metal = m.base.a; let rough = max(m.surf.x, 0.04);", "var albedo = m.base.rgb; var metal = m.base.a; var rough = max(m.surf.x, 0.04);\n    if (sr.on > 0.5) { albedo = sr.albedo; metal = sr.metal; rough = max(sr.rough, 0.04); }");
   rep("    let ao = i.ao;", "    let ao = i.ao * sr.occ;");
   rep("    if (m.surf.y > 0.0) { let fc = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * m.surf.y; c = c * (1.0 - fc) + env(R, 0.05) * fc; }",

@@ -33,7 +33,15 @@ struct Charts { c: array<Chart, ${MAX_CHARTS}> }
 struct Feature { a: vec4f, b: vec4f }       // a: s, t, half s (m), half t (m);  b: corner r (m), 0 rect | 1 disc, line kind, pitch
 `;
 
-const AC_WGSL = FRAME_WGSL + GBUF_WGSL + PART_WGSL + /* wgsl */`
+// A model's own surfaces (model.shading.wgsl, e.g. sr71/hero-shade.js) define modelSurface(); the 172's paint is the
+// livery path below, so its stub answers on = 0.
+const MS_WGSL = /* wgsl */`
+struct MS { n: vec3f, albedo: vec3f, metal: f32, rough: f32, coat: f32, occ: f32, on: f32 }
+`;
+const MS_STUB = /* wgsl */`
+fn modelSurface(ids: vec4u, p: vec3f, uv: vec2f, nb: vec3f, fw: f32) -> MS { var o: MS; o.on = 0.0; return o; }
+`;
+const acWgsl = (shading) => FRAME_WGSL + GBUF_WGSL + PART_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(1) @binding(0) var<uniform> P: Part;
 @group(1) @binding(1) var<uniform> M: Materials;
@@ -213,7 +221,7 @@ fn skin(chart: u32, uv: vec4f, fw: f32, p: vec3f) -> Skin {
   }
   return s;
 }
-` + LIVERY_WGSL + /* wgsl */`
+` + LIVERY_WGSL + MS_WGSL + (shading?.wgsl ?? MS_STUB) + /* wgsl */`
 // A material's micro-detail: xyz a normal offset in the body frame, w a signed albedo / roughness modulation.
 fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   var o = vec4f(0.0);
@@ -301,8 +309,12 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
       dirt = s.dark; occ *= 1.0 - 0.6 * sat(s.cav);
     }
   }
-  // ---- Paint: the livery, then wear.
-  if (kind == ${KIND.paint}) {
+  // ---- The model's own surfaces (model.shading), else the livery and wear on paint.
+  let ms = modelSurface(i.ids, i.local, i.uv.xy, nb, max(fw, 1e-4));
+  if (ms.on > 0.5) {
+    albedo = ms.albedo * (1.0 - 0.5 * sat(dirt)); metal = ms.metal; rough = sat(ms.rough + dirt * 0.3); coat = ms.coat; occ *= ms.occ;
+    gB += ms.n - nb;
+  } else if (kind == ${KIND.paint}) {
     let lv = livery(i.local, nb, P.flags.z, max(fw, 1e-4));
     albedo = mix(albedo, lv.rgb, min(lv.a, 1.0));
     let matte = sat(lv.a - 1.0);   // the anti-glare panel: flat black, no coat
@@ -329,7 +341,7 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   }
   // ---- Grain.
   let gk = i32(m.fx.x + 0.5);
-  if (gk > 0) {
+  if (gk > 0 && !(ms.on > 0.5 && gk == ${GRAIN.heat})) {
     let g = grain(gk, i.local, nb, fg);
     gB += g.xyz;
     if (gk == ${GRAIN.heat}) {
@@ -360,6 +372,7 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   return o;
 }`;
+const AC_WGSL = acWgsl(null);
 
 const GLASS_WGSL = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + PART_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -475,6 +488,44 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   let spec = pow(sat(abs(dot(N, H))), 60.0) * 0.25;
   let L = (albedo / PI + spec) * E;
   return vec4f(min(L * F.sunE.w, vec3f(300.0)) * cover, cover);
+}
+// The afterburner's flame (web/aircraft/sr71.js plume(), ported): the part's matrix maps a box (x 0..1 along the jet,
+// y z -1..1) onto the flame's bounds; each far-face fragment intersects its view ray with the flame's cylinder and
+// integrates the emission through it (12 steps): an orange core narrowing downstream and the shock diamonds, every
+// "spacing" metres from the Prandtl-Pack cell length. P.flags: x the cells' spacing (m), y the number of cells, z the
+// brightness (afterburner x the air's density), w the nozzle radius (m). P.extra.x the flame's flicker phase.
+// Luminance [E: an afterburner core is far brighter than the sky: about 2e4 cd/m^2 here, the diamonds 1e5].
+@fragment fn fsPlume(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  if (front) { discard; }   // the box's far faces only: one fragment a pixel, and the eye may be inside the box
+  let O = (P.model * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
+  let ax4 = (P.model * vec4f(1.0, 0.0, 0.0, 0.0)).xyz; let Lj = length(ax4); let ax = ax4 / Lj;
+  let R = length((P.model * vec4f(0.0, 1.0, 0.0, 0.0)).xyz); let rn = P.flags.w;
+  let E = F.camPos.xyz; let dir = normalize(i.world - E);
+  let oc = E - O;
+  let dp = dir - ax * dot(dir, ax); let op = oc - ax * dot(oc, ax);
+  let a = dot(dp, dp); let bq = 2.0 * dot(dp, op); let c = dot(op, op) - R * R; let disc = bq * bq - 4.0 * a * c;
+  if (disc <= 0.0 || a < 1e-8) { discard; }
+  let t0 = max((-bq - sqrt(disc)) / (2.0 * a), 0.0); let t1 = (-bq + sqrt(disc)) / (2.0 * a);
+  if (t1 <= t0) { discard; }
+  var sum = vec3f(0.0);
+  let n = 12.0; let dt = (t1 - t0) / n;
+  let cellsLen = P.flags.x * P.flags.y;
+  for (var k = 0.0; k < n; k += 1.0) {
+    let q = oc + dir * (t0 + (k + 0.5) * dt);
+    let x = dot(q, ax);
+    if (x < 0.0 || x > Lj) { continue; }
+    let rc = 0.85 * (1.0 - 0.55 * x / Lj);
+    let r = length(q - ax * x) / rn / rc;
+    let fl = 0.85 + 0.15 * sin(x * 3.1 - P.extra.x * 40.0) * sin(x * 1.7 + P.extra.x * 23.0);
+    let core = exp(-r * r * 3.0) * (1.0 - smoothstep(0.45 * Lj, Lj, x)) * fl;
+    var dia = 0.0;
+    if (P.flags.x > 0.0 && x < cellsLen) { let ph = fract(x / P.flags.x); dia = exp(-pow((ph - 0.6) / 0.07, 2.0)) * exp(-r * r * 7.0) * (1.0 - x / cellsLen * 0.5); }
+    // Inside the nozzle (the first 0.5 m): the flame holder's glow, hotter and yellower.
+    let hold = exp(-r * r * 1.5) * (1.0 - smoothstep(0.0, 0.6, x));
+    sum += (vec3f(1.0, 0.42, 0.16) * core * 0.45 + vec3f(1.0, 0.66, 0.76) * dia * 1.1 + vec3f(1.0, 0.62, 0.30) * hold * 0.5) * dt;
+  }
+  let L = sum / rn * P.flags.z * 1.6e4;
+  return vec4f(min(L * F.sunE.w, vec3f(3000.0)), 0.0);
 }`;
 // The aircraft's own lamps lighting what is near them (the landing and taxi beams on the ground and the cowl, the
 // beacon's and the strobes' flashes on the airframe, the dome lamp and the panel's post and flood lamps in the cabin):
@@ -567,7 +618,7 @@ function spotMatrix(pos, dir, fov) {
 }
 export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo) {
   const { device } = gpu;
-  const mod = await shader(gpu, "aircraft2", AC_WGSL), fmod = await shader(gpu, "glass2", GLASS_WGSL);
+  const mod = await shader(gpu, "aircraft2" + (model.shading ? " " + model.shading.name : ""), model.shading ? acWgsl(model.shading) : AC_WGSL), fmod = await shader(gpu, "glass2", GLASS_WGSL);
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] });
   const bgl1 = device.createBindGroupLayout({ entries: [
@@ -604,6 +655,11 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" },
   });
   const glassPipe = fwd("fsGlass"), propPipe = fwd("fsProp");
+  const plumePipe = device.createRenderPipeline({
+    label: "fsPlume", layout: flayout, vertex: { module: fmod, entryPoint: "vs", buffers },
+    fragment: { module: fmod, entryPoint: "fsPlume", targets: [{ format: "rgba16float", blend: { color: { srcFactor: "one", dstFactor: "one" }, alpha: { srcFactor: "zero", dstFactor: "one" } } }] },
+    primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" },
+  });
   // The lamps' pass.
   const lmod = await shader(gpu, "aircraft lamps", LIGHT_WGSL);
   const lbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FR, buffer: {} }, { binding: 1, visibility: FR, buffer: {} },
@@ -651,9 +707,13 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   dn.set([1, 0, 0], 0);
   for (let k = 0; k < SEG; k++) di.set([0, k + 1, k + 2], k * 3);
   const disc = { vb: mk(new Uint8Array(packVertices(dp, dn, new Float32Array((SEG + 2) * 4), new Uint8Array((SEG + 2) * 4))), GPUBufferUsage.VERTEX), ib: mk(di, GPUBufferUsage.INDEX), count: di.length };
+  // The flames' proxy: a box (x 0..1, y z -1..1); fsPlume keeps its far faces only (one fragment a pixel).
+  const bp = new Float32Array([0, -1, -1, 1, -1, -1, 1, 1, -1, 0, 1, -1, 0, -1, 1, 1, -1, 1, 1, 1, 1, 0, 1, 1]);
+  const bi = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]);
+  const box = { vb: mk(new Uint8Array(packVertices(bp, new Float32Array(24).fill(0).map((_, k) => (k % 3 === 0 ? 1 : 0)), new Float32Array(32), new Uint8Array(32))), GPUBufferUsage.VERTEX), ib: mk(bi, GPUBufferUsage.INDEX), count: bi.length };
 
   // ---- Uniforms: parts, materials, charts.
-  const slots = parts.length + 1;
+  const jets = model.jets ?? [], slots = parts.length + 1 + jets.length;   // the disc, then one slot per jet's flame
   const PU = new Float32Array(slots * PART_BYTES / 4);
   const pbuf = device.createBuffer({ size: PU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   if (model.materials.length > MAX_MATERIALS) console.warn("aircraft: materials over the table's size", model.materials.length);
@@ -756,7 +816,8 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   };
   const drawnTier = (p) => p.tier === tierCur || (fadeT < 1 && p.tier === tierFrom);
   const solidTier = () => (fadeT < 0.5 ? tierFrom : tierCur);   // shadows and glass: no dither, they switch half way
-  const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot");
+  let shown = {};   // the state the parts' showIf read (index.js: the SR-71's gear and its closed doors)
+  const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot") || (!!p.showIf && !p.showIf(shown));
   const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const set = (k, s, sPrev, poseNow, posePrev, p) => {
     const b = bodyMatrix(s), bp = bodyMatrix(sPrev), a = poseNow[p.name], ap = posePrev[p.name];
@@ -801,7 +862,17 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       { const sw = s.lights ?? lightsFromPanel(s.panelItems ?? s.systems?.panel, s.snapshot?.bus_voltage ?? s.systems?.bus_voltage) ?? {}, lv = sw.panel ?? s.night ?? 0;
         if (lv !== lampLevels.panel) { lampLevels = { ...lampLevels, panel: lv }; writeMaterials(); } }
       const poseNow = model.pose(s), posePrev = sPrev === s ? poseNow : model.pose(sPrev);
+      shown = s;
       parts.forEach((p, k) => set(k, s, sPrev, poseNow, posePrev, p));
+      // The jets' flames (state.jets[i]: { length, spacing, cells, brightness } from sr71.js plume()): a box per jet.
+      jets.forEach((j, n) => {
+        const k = parts.length + 1 + n, st = s.jets?.[n], Lf = Math.max(st?.length ?? 0, 0.01) + 0.5, R = j.radius * 1.6;
+        const ax = j.axis, up0 = Math.abs(ax[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], e1 = norm(cross(up0, ax)), e2 = cross(ax, e1), c = j.exit.map((x, i) => x - ax[i] * 0.5);
+        const local = new Float32Array([ax[0] * Lf, ax[1] * Lf, ax[2] * Lf, 0, e1[0] * R, e1[1] * R, e1[2] * R, 0, e2[0] * R, e2[1] * R, e2[2] * R, 0, c[0], c[1], c[2], 1]);
+        PU.set(mul(bodyMatrix(s), local), k * 64); PU.set(mul(bodyMatrix(sPrev), local), k * 64 + 16);
+        PU.set([st?.spacing ?? 0, st?.cells ?? 0, st?.brightness ?? 0, j.radius], k * 64 + 32);
+        PU.set([time % 100, 0, 0, 0], k * 64 + 36);
+      });
       if (pd) {
         const k = parts.length;
         PU.set(discMatrix(s), k * 64); PU.set(discMatrix(sPrev), k * 64 + 16);
@@ -812,7 +883,10 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       }
       device.queue.writeBuffer(pbuf, 0, PU);
       // Lamps: body positions to W; the cabin's box for the cabin lamps.
-      const B = s.bodyToW, P = s.posW, list = this.lampsOf(s, time).slice(0, MAX_LIGHTS);
+      const B = s.bodyToW, P = s.posW, list = this.lampsOf(s, time).slice(0, MAX_LIGHTS - jets.length);
+      // An afterburner lights what is near it (the runway, the tail's undersides): a point 3 m aft of each exit [E: about
+      // 1e5 cd at full afterburner, from the flame's luminance over its area].
+      jets.forEach((j, n) => { const ab = s.jets?.[n]?.brightness ?? 0; if (ab > 0.01) list.push({ position: j.exit.map((x, i) => x + j.axis[i] * 3), color: [1, 0.55, 0.3], candela: 1.2e5 * ab, range: 90 }); });
       const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       const dW = (b) => [B[0] * b[0] + B[1] * b[1] + B[2] * b[2], B[3] * b[0] + B[4] * b[1] + B[5] * b[2], B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       // W -> B: the transpose of the rotation, and the translation carried through it.
@@ -848,6 +922,10 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     drawForward(pass, mode) {
       if (lampGroup && lampCount) { pass.setPipeline(lampPipe); pass.setBindGroup(0, lampGroup); pass.draw(3); }
       pass.setBindGroup(0, fg0);
+      if (jets.length) {
+        pass.setPipeline(plumePipe);
+        jets.forEach((j, n) => { if (!((shown.jets?.[n]?.brightness ?? 0) > 0.005)) return; pass.setBindGroup(1, fg1, [(parts.length + 1 + n) * PART_BYTES]); pass.setVertexBuffer(0, box.vb); pass.setIndexBuffer(box.ib, "uint32"); pass.drawIndexed(box.count); });
+      }
       if (spinning) { pass.setPipeline(propPipe); pass.setBindGroup(1, fg1, [parts.length * PART_BYTES]); pass.setVertexBuffer(0, disc.vb); pass.setIndexBuffer(disc.ib, "uint32"); pass.drawIndexed(disc.count); }
       pass.setPipeline(glassPipe);
       // Inner panes first, then the outer skin's: both are thin and nearly coincident, so order within a pane does not show.

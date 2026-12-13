@@ -8,6 +8,9 @@
 // The generated aircraft: c172/build.js (generators on geom/kernel.js), drawn by render.js. `?acd=0.5` builds at a
 // lower tessellation (the LODs' own path).
 import { build } from "./c172/build.js";
+import { build as buildSr71Parts } from "./sr71/build.js";
+import { SHADING as SR71_SHADING } from "./sr71/hero-shade.js";
+import { GEAR as SR71_GEAR, NAC as SR71_NAC, S_CG as SR71_SCG, TIP as SR71_TIP, LENGTH as SR71_LENGTH } from "./sr71/lines.js";
 import { fingerprint } from "./geom/pack.js";
 import { createAircraft as createNew } from "./render.js";
 import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL_FS, COWL } from "./c172/lines.js";
@@ -70,11 +73,52 @@ export function buildC172(opts = {}) {
   return model;
 }
 
+/** The SR-71A (sr71/build.js) in the hero renderer's model shape. Its lines put the origin at F.S. 900 on the wing
+ *  plane; the core's SR-71 has its centre of gravity 1.9 m above the ground contact (web/camera.js SR71_CONTACT_Z), so
+ *  every point is raised by that difference and the gear stands where the physics' does. No propeller; two jets
+ *  (render.js plumes), the gear shown or stowed by state.gear, its own surfaces (sr71/hero-shade.js). */
+export const SR71_CONTACT_Z = 1.9;
+export function buildSR71(opts = {}) {
+  const t0 = performance.now();
+  const b = buildSr71Parts({ detail: opts.detail ?? DETAIL });
+  const dy = -SR71_CONTACT_Z - SR71_GEAR.groundH;
+  for (const p of b.parts) for (let k = 1; k < p.positions.length; k += 3) p.positions[k] += dy;
+  for (const p of b.parts) { if (p.bounds) { p.bounds.min[1] += dy; p.bounds.max[1] += dy; } }
+  // A pose M about the lines' origin, about the raised one: q' = M (q - d) + d, d = (0, dy, 0).
+  const up = (m) => { const o = new Float32Array(m); o[12] = m[12] - m[4] * dy; o[13] = m[13] - m[5] * dy + dy; o[14] = m[14] - m[6] * dy; return o; };
+  // Stowed gear: the legs and the open wells hidden, the closed doors shown (and the reverse with the gear down).
+  for (const p of b.parts) {
+    if (/^gear(Main[LR]|Nose)$|Well/.test(p.name)) p.showIf = (s) => (s.gear ?? 1) > 0.5;
+    else if (p.name === "gearDoorsUp") p.showIf = (s) => (s.gear ?? 1) <= 0.5;
+  }
+  const exitX = SR71_SCG - SR71_NAC.exit, y = SR71_NAC.h + dy;
+  const tipX = SR71_SCG - SR71_TIP.le;
+  const model = {
+    generation: 2, type: "sr71", baked: null, frame: "B: x forward, y up, z right; metres from the centre of gravity",
+    parts: b.parts, materials: b.materials, charts: b.charts, meta: b.meta, shading: SR71_SHADING,
+    pose: (state) => { const m = b.pose(state); for (const k of Object.keys(m)) m[k] = up(m[k]); return m; },
+    // Nav lights at the tips and on the tail cone [E: PHOTO]; no landing lamp drawn as a beam (the SR-71's are in the
+    // gear doors: not modelled).
+    lights: { navLeft: { position: [tipX, dy, -SR71_TIP.z], color: [1, 0.05, 0.02], lensRadius: 0.04, luminance: 300 },
+      navRight: { position: [tipX, dy, SR71_TIP.z], color: [0.05, 1, 0.35], lensRadius: 0.04, luminance: 300 },
+      navTail: { position: [SR71_SCG - SR71_LENGTH, dy + 0.2, 0], color: [1, 1, 1], lensRadius: 0.04, luminance: 300 } },
+    propDisc: null,
+    // The jets: the primary nozzle's exit inside each ejector (J58 afterburner nozzle about 1.1 m across at full
+    // afterburner [E]), pointing aft.
+    jets: [-1, 1].map((side) => ({ exit: [exitX + 0.5, y, side * SR71_NAC.z], axis: [-1, 0, 0], radius: 0.55 })),
+    eye: [13.45, 0.9, 0], coreEye: [13.45, 0.9, 0],
+    stats: b.stats, triangles: b.stats.triangles, vertices: b.stats.vertices,
+  };
+  console.log(`[aircraft] SR-71 built ${b.stats.parts} parts, ${b.stats.triangles} triangles in ${(performance.now() - t0).toFixed(0)} ms`);
+  return model;
+}
+
 export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo) {
   if (model.generation !== 2) return old.draw.createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo);
   // LOD tiers (render.js picks one per frame by the aircraft's projected size and cross-fades between them): the same
   // generators at lower tessellation, the interior reduced to what reads through the windows, then left out.
   // ?aclod=0: the top tier only. ?acphone=1: the phone chain (the top tier itself is then built at PHONE[0]).
+  if (model.type === "sr71" && !model.lods && QS.get("aclod") !== "0") model.lods = [0.25, 0.05].map((d) => buildSR71({ detail: d }));   // 0.34 M and 0.09 M triangles under the top tier's 1.24 M
   if (!model.lods && QS.get("aclod") !== "0" && QS.get("acbin") !== "0") model.lods = await loadLods(model, PHONE ? "phone" : "desktop");
   if (!model.lods && QS.get("aclod") !== "0") {
     const t0 = performance.now();
