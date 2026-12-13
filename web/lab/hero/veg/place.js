@@ -49,7 +49,7 @@ export function makeSite({ world, biome, groundAt }) {
     /** A species for a canopy tree at (x, z): the class's mix, each species' share swelling and shrinking in stands. */
     speciesAt(x, z, klass, r) {
       const mix = mixes[klass] ?? mixes.upland; let total = 0; const w = [];
-      for (const [s, base] of mix) { const n = noise2(x / 330, z / 330, s + 1) * 0.6 + noise2(x / 90, z / 90, s + 31) * 0.4; const v = base * Math.exp((n - 0.5) * 5.0); w.push(v); total += v; }
+      for (const [s, base] of mix) { const n = noise2(x / 330, z / 330, s + 1) * 0.6 + noise2(x / 90, z / 90, s + 31) * 0.4; const v = base * Math.exp((n - 0.5) * 9.0); w.push(v); total += v; }   // 9: one or two species dominate a stand (5 was salt and pepper at chase distance)
       let t = r * total;
       for (let k = 0; k < mix.length; k++) { t -= w[k]; if (t <= 0) return mix[k][0]; }
       return mix[mix.length - 1][0];
@@ -102,7 +102,7 @@ export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
     const lum = (0.2126 * C[3 * k] + 0.7152 * C[3 * k + 1] + 0.0722 * C[3 * k + 2]) / 255;
     const vigour = Math.min(1.3, Math.max(0.75, 1.25 - (lum - 0.2) * 1.6));
     // Lateness: stands on warm slopes and wet ground run days apart; each tree has its own genetics.
-    const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (r4 - 0.5) * 12 + (klass === "wet" ? -5 : 0);
+    const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (noise2(x / 60, z / 60, 78) - 0.5) * 8 + (r4 - 0.5) * 7 + (klass === "wet" ? -5 : 0);   // neighbours turn together
     const o = k * INST_FLOATS;
     out[o] = x; out[o + 1] = y - 0.15; out[o + 2] = z; out[o + 3] = H;
     out[o + 4] = R; out[o + 5] = rnd * 6.2831853; out[o + 6] = rnd; out[o + 7] = form;
@@ -173,7 +173,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
           const R = crownRadiusOf(H) * (open ? 1.25 : 1) * (0.85 + 0.3 * r5);
           let form = formOf(forms, species, H, open ? H : 0, r3);
           if (form < 0) form = 0;
-          const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (r5 - 0.5) * 12 + (klass === "wet" ? -5 : 0);
+          const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (noise2(x / 60, z / 60, 78) - 0.5) * 8 + (r5 - 0.5) * 7 + (klass === "wet" ? -5 : 0);
           const o = (offset + n) * INST_FLOATS;
           out[o] = x; out[o + 1] = groundAt(x, z) - 0.15; out[o + 2] = z; out[o + 3] = H;
           out[o + 4] = R; out[o + 5] = r1 * 6.2831853; out[o + 6] = r2; out[o + 7] = form;
