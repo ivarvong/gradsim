@@ -330,7 +330,12 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let coplanar = sm == 3 || (abs(sceneY - i.hw.y) < amp && abs(sceneDist - dist) < amp / max(V.y, 0.02) * 1.5);
   if (alpha <= 0.004 || (dist > sceneDist * 1.0002 + 0.02 && !coplanar)) { discard; }
   let under = sceneDist - dist;
-  let carved = sm != 3 && sd > 0.0 && under > 0.3 && !coplanar;
+  // How carved the bed is, 0..1: the tests above, softened. As a hard switch the two bed models met along a straight
+  // line across far water where the coplanar test flipped (round t02: a 4% step in the body radiance, wdbg=22).
+  let cpA = smoothstep(1.0, 2.0, abs(sceneY - i.hw.y) / amp);
+  let cpB = smoothstep(1.0, 2.0, abs(sceneDist - dist) / (amp / max(V.y, 0.02) * 1.5));
+  let cw = select(0.0, smoothstep(0.3, 1.2, under) * max(cpA, cpB), sm != 3 && sd > 0.0);
+  let carved = cw > 0.0;
 
   // ---- waves: mean slope and its unresolved variance, in the wave frame (x downwind) ------------------------------
   let ww = weightsAt(xz, wf, depthW);
@@ -418,13 +423,17 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
     if (rd <= 0.0 || F.misc.z / rd < F.misc.z / i.pos.z) { ruv = uv; }
     bedPre = textureSampleLevel(sceneT, lin, ruv, 0.0).rgb * exp(-Kd * dv * 1.15 - cb * path) * 0.8;
   }
-  let vol = Rinf * Ed / PI * (vec3f(1.0) - exp(-Kd * dv * (1.0 / muS + 1.0 / muV)));
+  let volC = Rinf * Ed / PI * (vec3f(1.0) - exp(-Kd * dv * (1.0 / muS + 1.0 / muV)));
+  bedPre *= cw;
+  let dvU = depthW; let pathU = depthW / muV;
+  let volU = Rinf * Ed / PI * (vec3f(1.0) - exp(-Kd * dvU * (1.0 / muS + 1.0 / muV)));
   var bed = vec3f(0.0);
-  if (!carved) {
+  if (cw < 1.0) {
     // No carved bed: one of the type's own, lit through the water above it, with ripple-scale mottling.
     let mot = 0.8 + 0.4 * vnoise(xz * 0.35) * vnoise(xz * 1.3 + 9.0);
-    bed = T.bed.rgb * mot / PI * (EdSun * exp(-Kd * dv / muS) + Esky * 0.93 * exp(-Kd * dv * 1.2)) * exp(-cb * path);
+    bed = T.bed.rgb * mot / PI * (EdSun * exp(-Kd * dvU / muS) + Esky * 0.93 * exp(-Kd * dvU * 1.2)) * exp(-cb * pathU);
   }
+  let vol = mix(volU, volC, cw); bed *= 1.0 - cw;
   // 0.54: what of the upwelling light crosses the interface into a given solid angle (the n^2 law and internal reflection).
   var Lw = (vol + bed) * 0.54 * (1.0 - Fm);
   // Light through the crests toward a low sun (FAKED in shape; the colour is the water's own single-scattering albedo).
@@ -470,6 +479,13 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
     else if (W.q.w < 11.5) { c = Lw / (1.0 + Lw) * 0.2; }
     else if (W.q.w < 12.5) { c = vec3f(Fm, ex, 0.0) * 0.2; }
     else { c = vec3f(ap.a, luma(ap.rgb) / (1.0 + luma(ap.rgb)), luma(bedPre) / (1.0 + luma(bedPre))) * 0.2; }
+  }
+  if (W.q.w > 19.5) {   // 20..: one term as a sawtooth of log2 luminance (8 teeth per stop: a 4% step shows as a 0.45 jump)
+    var t = Lo;
+    let k = i32(W.q.w - 19.5);
+    if (k == 1) { t = refl; } else if (k == 2) { t = Lw; } else if (k == 3) { t = bedPre; } else if (k == 4) { t = ap.rgb; }
+    else if (k == 5) { t = vec3f(Fm); } else if (k == 6) { t = vec3f(ap.a); } else if (k == 7) { t = Esky; } else if (k == 8) { t = glit + 1e-6; } else if (k == 9) { t = vec3f(cw + 0.01); } else if (k == 10) { t = vec3f(depthW + 0.01); } else if (k == 11) { t = vec3f(max(under, 0.01)); } else if (k == 12) { t = Ed; } else if (k == 13) { t = vec3f(muV); }
+    c = vec3f(fract(log2(max(luma(t), 1e-8)) * 8.0)) * 0.3;
   }
   var o: FOut;
   o.color = vec4f(mix(textureLoad(sceneT, px, 0).rgb, c, alpha), 1.0);
