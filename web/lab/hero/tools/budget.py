@@ -64,8 +64,12 @@ async def main():
     ap.add_argument("--n", type=int, default=40)
     ap.add_argument("--size", default="2560x1600")
     ap.add_argument("--split", action="store_true", help="per-drawer GPU timestamps (?split=1), no ablations")
+    ap.add_argument("--check", action="store_true", help="the pre-merge gate: --split, exit 1 on a module over budget by >10 %% that is also >10 %% over the baseline")
+    ap.add_argument("--baseline", default=str(__import__("pathlib").Path(__file__).with_name("budget-baseline.json")))
+    ap.add_argument("--write-baseline", action="store_true", help="store this run's per-module numbers as the baseline (lead only)")
     a = ap.parse_args()
     w, h = map(int, a.size.split("x"))
+    if a.check: a.split = True
     res = {}
     from playwright.async_api import async_playwright
     async with async_playwright() as p:
@@ -81,8 +85,11 @@ async def main():
                         q = VIEWS[view].replace("wx=scattered", "wx=off") + TIERS[tier] if c == "clouds" else VIEWS[view] + TIERS[tier] + ("&split=1" if c == "split" else ABLATE[c])
                         ctx = await browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1)
                         page = await ctx.new_page()
-                        try: r = await measure(page, a.base, q, w, h, a.n)
-                        except Exception as e: r = {"q": q, "error": str(e)[:300]}
+                        for attempt in range(3):   # a contended run (charges not adding up to 0.9-1.1) is re-taken
+                            try: r = await measure(page, a.base, q, w, h, a.n)
+                            except Exception as e: r = {"q": q, "error": str(e)[:300]}
+                            if c != "split" or 0.9 <= (r.get("exclusiveOverUnion") or 0) <= 1.1: break
+                            print(f"  contended (sum/busy {r.get('exclusiveOverUnion')}), again", file=sys.stderr, flush=True)
                         await ctx.close()   # the context holds the GPU device
                         res.setdefault(view, {}).setdefault(tier, {})[c] = r
                         f = r.get("frame", {}).get("min")
@@ -91,6 +98,14 @@ async def main():
         finally:
             await browser.close()
     print(report(res))
+    if a.split:
+        mods = modules_of(res)
+        if a.write_baseline:
+            json.dump(mods, open(a.baseline, "w"), indent=1); print(f"baseline written: {a.baseline}")
+        if a.check:
+            import os
+            base = json.load(open(a.baseline)) if os.path.exists(a.baseline) else {}
+            sys.exit(check(mods, base))
 
 
 def est(r):
@@ -127,6 +142,40 @@ def split_report(view, tier, r):
     st = r.get("stats") or {}
     if st: out.append("scenery stats: " + json.dumps(st)[:300])
     return out
+
+
+def modules_of(res):
+    """{view: {tier: {module: ms, "_ok": sum/busy}}} from split runs."""
+    out = {}
+    for view, tiers in res.items():
+        for tier, cfg in tiers.items():
+            r = cfg.get("split")
+            if not r or "passes" not in r: continue
+            per = {}
+            for p, v in r["passes"].items():
+                x = v["exclusive"] if v.get("exclusive") is not None else v.get("amortised", v["min"])
+                per[owner(p)] = round(per.get(owner(p), 0.0) + x, 3)
+            per["_ok"] = r.get("exclusiveOverUnion")
+            out.setdefault(view, {})[tier] = per
+    return out
+
+
+def check(mods, base):
+    """Exit status: 0 pass, 1 a module over budget by >10 % and >10 % over its baseline, 2 a run that never added up."""
+    fails, unsure = [], []
+    for view, tiers in mods.items():
+        for tier, per in tiers.items():
+            if not (0.9 <= (per.get("_ok") or 0) <= 1.1): unsure.append(f"{view}/{tier} (sum/busy {per.get('_ok')})"); continue
+            for m, ms in per.items():
+                b = BUDGET[tier].get(m)
+                if m.startswith("_") or b is None or ms <= 1.1 * b: continue
+                was = base.get(view, {}).get(tier, {}).get(m)
+                if was is not None and ms <= 1.1 * was: print(f"known overrun (baseline {was:.2f}): {view}/{tier} {m} {ms:.2f} ms, budget {b}"); continue
+                fails.append(f"{view}/{tier} {m} {ms:.2f} ms: budget {b}" + (f", baseline {was:.2f}" if was is not None else ", no baseline"))
+    for f in fails: print("FAIL", f)
+    for u in unsure: print("INCONCLUSIVE (contended three times; re-run on a quieter machine)", u)
+    print("budget check:", "FAIL" if fails else "INCONCLUSIVE" if unsure else "PASS")
+    return 1 if fails else 2 if unsure else 0
 
 
 def report(res):
