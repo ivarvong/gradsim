@@ -166,7 +166,6 @@ export default async function buildings(ctx, shared) {
   let eye = [0, 0, 0], planes = [], pxAngle = 4e-4, richR = 2500, propR = 5000, frames = 0, lastEye = null;
   const outside = (c) => { for (const p of planes) if (p[0] * c.centre[0] + p[1] * c.centre[1] + p[2] * c.centre[2] + p[3] < -c.radius) return true; return false; };
   const distTo = (c) => Math.max(0, Math.hypot(c.centre[0] - eye[0], c.centre[1] - eye[1], c.centre[2] - eye[2]) - c.radius);
-  const lon0 = toGeo(0, 0)[1];
 
   if (ctx.scenery) ctx.scenery.buildingsOff = true;       // the grey boxes of scenery.js go; its trees stay
   return {
@@ -180,9 +179,7 @@ export default async function buildings(ctx, shared) {
       if (!!shared.airportOwnsBuildings !== hidden) hideAirport(!!shared.airportOwnsBuildings);
       // Occupancy: night from the scenario; "late" from the clock when the scenario has a date, else from how far down the sun is.
       const e = shared.env;
-      let late = Math.min(1, Math.max(0, (-20 - e.sunEl) / 20));
-      if (e.date && st.S?.sunTime) { let h = (e.date.getUTCHours() + e.date.getUTCMinutes() / 60 + lon0 / 15 + 24) % 24; if (h < 12) h += 24; late = Math.min(1, Math.max(0, (h - 22.5) / 2.5)); }
-      UD.set([e.night, late, e.time, Number(Q.get("bdbg") ?? 0), 0, -1, 0, 0], 0);
+      UD.set([e.night, e.late ?? 0, e.time, Number(Q.get("bdbg") ?? 0), 0, -1, 0, 0], 0);
       device.queue.writeBuffer(uBuf, 0, UD.subarray(0, 8));
       // Props for the chunks in range, nearest first; a cut (a still, a new place) may take longer than a frame in flight.
       if (wantProps) {

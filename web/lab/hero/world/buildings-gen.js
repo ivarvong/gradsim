@@ -14,6 +14,7 @@
 // what a footprint, a height and a roof form can support.
 import { ARCH, WALL, ROOF, pick, archetypeOf } from "./buildings-style.js";
 import { KIND } from "./buildings-wgsl.js";
+import { CATALOGUE } from "./luminaires.js";
 
 export const INST_FLOATS = 16, REC_FLOATS = 20, BOX_FLOATS = 16;
 const hash = (a, b = 0) => { let h = Math.imul((a * 1e6) | 0, 2654435761) ^ Math.imul(((b + 1) * 7919) | 0, 1597334677); h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13; return (h >>> 0) / 4294967296; };
@@ -180,6 +181,7 @@ export function writeRecord(p, out, at) {
     p.arch, p.floors, p.front, p.doorS, p.gs, p.gw, p.flags, d[0] + d[1] * 32 + d[2] * 1024], at);
 }
 
+const PORCH = CATALOGUE.porch(), PORCH_LED = CATALOGUE.porchLED();
 // ---- props ----
 /** A point of the part's frame (u along, y above the datum, v across) in W. */
 const at = (p, u, y, v) => { const c = Math.cos(p.yaw), s = Math.sin(p.yaw); return [p.x + c * u - s * v, p.y0 + y, p.z - s * u - c * v]; };
@@ -223,7 +225,12 @@ export function propsFor(p, rec, style, groundAt, out, lamps) {
       }
       const lp = onFace(p, f, p.doorS + 0.72, 1.85, 0.06);
       box(out, lp, fy, 0.06, 0.2, 0.06, KIND.lantern, rec, 0.35);
-      if (lamps && hash(seed, 91) < 0.75) { const n = onFace(p, f, p.doorS + 0.72, 1.85, 0.4); lamps.push(n[0], n[1], n[2], 7, 1, 0.72, 0.42, 45, 0, -1, 0, -1, 0, 0, 0, 1); }
+      // The lantern's lamp (luminaires.js porch: 600 lm, 2,700 K incandescent or 3,000 K LED, nothing behind the wall);
+      // switch 2 + key: lamps.js lights the share of homes whose key is under the hour's share (evening more than late).
+      if (lamps) {
+        const n = onFace(p, f, p.doorS + 0.72, 1.85, 0.16), o = onFace(p, f, p.doorS + 0.72, 1.85, 1.16), L = hash(seed, 92) < 0.55 ? PORCH_LED : PORCH;
+        lamps.push(n[0], n[1], n[2], 9, L.rgb[0], L.rgb[1], L.rgb[2], L.cd, o[0] - n[0], 0, o[2] - n[2], 0, L.kind, 0, 0, 2 + 0.999 * hash(seed, 91));
+      }
     }
     // Dormers on the street side of a steep gable.
     if (p.roofKind === 1 && p.ridgeH - p.eaveH > 1.9 && p.off === 0 && (f === 0 || f === 2) && hash(seed, 26) < style.dormer) {

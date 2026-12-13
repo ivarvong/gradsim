@@ -17,8 +17,10 @@
 //   0   a lamp: sprite and surface light, a cone about `aim` (or all round)
 //   1   sprite only        2   surface light only (a shielded luminaire)
 //   3   rotating: the beam turns about +y once per period (an airport beacon's lens)
-//   4   roadway luminaire: aims down, intensity rising off-nadir as 1 / cos^3 (even illuminance on the road, capped
-//       at 8 x) inside the cutoff cone; 2 % uplight towards an eye above it
+//   4 + k   a luminaire of optic class k (luminaires.js OPTICS: cobra heads of IES types II / III, full cutoff or
+//       drop lens, area lights of types IV / V, wall packs, porch lanterns, apron floods). cd = I0, the scale of the
+//       class's intensity distribution that makes the sphere carry the luminaire's lumens (luminaires.js `luminaire`);
+//       aim = the horizontal unit vector to the street side (a wall's outward normal for wall-mounted kinds).
 //   16 + b   an FAA fixture with beam table b (BEAMS below, from web/gfx/photometry.js: AC 150/5345-46 main-beam and
 //       10 % contours); `aim` is the horizontal direction it faces, aim.w its toe-in sign. On surfaces it also gives
 //       SPILL (3 % of the main beam, CHOSEN: stray light of the globe and housing) all round.
@@ -27,20 +29,22 @@
 // is a cube of the radius at which its illuminance on a 30 % surface falls under what the frame's exposure can show
 // (so by day every volume collapses to nothing), capped by the pool radius; volumes under a pixel and lamps that are
 // off are dropped in the vertex shader; back faces only, depth-tested against the scene so only pixels with geometry
-// inside the volume are shaded. No shadows are cast by lamps (the g-buffer's baked occlusion is applied).
+// inside the volume are shaded. Lamps cast no shadow maps: a short screen-space march toward the lamp stops light
+// at the walls and trunks that are on screen (VOLUME fs); the g-buffer's baked occlusion is applied.
 import { shader } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "../shaders/common.js";
 import { BEAMS, BEAM_ORDER } from "../../../gfx/photometry.js";
+import { KIND0, OPTICS, opticsWGSL } from "./luminaires.js";
 
 export const LAMP_FLOATS = 16;
-export const KIND = { lamp: 0, sprite: 1, surface: 2, rotating: 3, roadway: 4, faa: 16 };
+export const KIND = { lamp: 0, sprite: 1, surface: 2, rotating: 3, optic: KIND0, faa: 16 };
 /** kind for an FAA beam by name (photometry.js BEAM_ORDER: hirl, omni, threshold, end, centreline, touchdown, approach, flasher, given). */
 export const faaKind = (beam) => KIND.faa + Math.max(0, BEAM_ORDER.indexOf(beam));
 const v4 = (a) => `vec4f(${a.map((x) => x.toFixed(2)).join(", ")})`;
 const NB = BEAM_ORDER.length;
 
 const COMMON = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + /* wgsl */`
-struct LampU { p: vec4f, q: vec4f }   // p: night 0..1, spill share, least pool radius px, surface gain; q: sprite gain, halo gain, show threshold, 0
+struct LampU { p: vec4f, q: vec4f, r: vec4f }   // p: night 0..1, spill share, least pool radius px, surface gain; q: sprite gain, halo gain, show threshold, late 0..1; r: shadow steps, occluder thickness m, -, -
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> U: LampU;
 @group(0) @binding(2) var apT: texture_3d<f32>;
@@ -48,6 +52,8 @@ struct LampU { p: vec4f, q: vec4f }   // p: night 0..1, spill share, least pool 
 const BEAM_MAIN = array<vec4f, ${NB}>(${BEAM_ORDER.map((n) => v4(BEAMS[n].main)).join(", ")});
 const BEAM_TEN = array<vec4f, ${NB}>(${BEAM_ORDER.map((n) => v4(BEAMS[n].ten)).join(", ")});
 const BEAM_OMNI = array<f32, ${NB}>(${BEAM_ORDER.map((n) => BEAMS[n].omni.toFixed(4)).join(", ")});
+${opticsWGSL()}
+fn isOptic(kind: i32) -> bool { return kind >= ${KIND0} && kind < ${KIND0 + OPTICS.length}; }
 /** photometry.js beamFactor: 1 in the main beam, a decade down at the 10 % contour and on at that rate; never under omni. */
 fn beamFactor(h: f32, v: f32, mainB: vec4f, tenB: vec4f, omni: f32) -> f32 {
   let c = 0.5 * (mainB.xz + mainB.yw); let w = 0.5 * (mainB.yw - mainB.xz);
@@ -68,7 +74,13 @@ fn lampOn(a: vec4f, fl: vec4f) -> f32 {
     if (fl.y > 0.0) { k *= step(fract((F.misc.x - fl.z) / fl.y), 0.12); }
     else if (fl.y < 0.0) { k *= step(fract((F.misc.x - fl.z) / -fl.y), 0.5); }
   }
-  if (fl.w > 0.5) {
+  if (fl.w >= 2.0) {
+    // A home's own light (a porch lantern): switched on by the household, so on for a share of homes that falls
+    // through the night (CHOSEN 60 % in the evening, 25 % after 01:00: dusk-to-dawn photocells, timers and lights
+    // left on), each home keyed by fl.w - 2; it comes on through twilight like the windows (buildings-wgsl litShare).
+    let share = mix(0.6, 0.25, U.q.w);
+    k *= step(fl.w - 2.0, share) * smoothstep(0.08, 0.35, U.p.x - (fl.w - 2.0) * 0.3);
+  } else if (fl.w > 0.5) {
     // Photocells and timers differ from circuit to circuit: one threshold per 180 m block, a little spread inside it.
     let th = 0.22 + 0.5 * hash21(floor(a.xz / 180.0) + 7.0) + 0.06 * hash21(a.xz);
     k *= smoothstep(th, th + 0.05, U.p.x);
@@ -97,12 +109,7 @@ fn lampShare(d: vec3f, aim: vec3f, w: f32, kindF: f32, surface: bool) -> f32 {
     if (surface) { s = max(s, U.p.y); }
     return s;
   }
-  if (kind == 4) {
-    let c = dot(d, aim);
-    if (c <= 0.0) { return select(0.02, 0.0, surface); }
-    let c3 = max(c * c * c, 0.125);
-    return smoothstep(w, w + 0.12, c) / c3;
-  }
+  if (isOptic(kind)) { return opticShare(kind - ${KIND0}, d, aim); }
   if (w <= -0.999) { return 1.0; }
   let t = (dot(d, aim) - w) / max(1.0 - w, 1e-4);
   return smoothstep(0.0, 0.4, t);
@@ -173,7 +180,8 @@ struct VOut {
   let d = length(rel);
   let I = b.w * lampOn(a, fl) * U.p.w;
   // Where the lamp's light on a 30 % surface (I / r^2 x 0.3 / pi, exposed) falls under the show threshold.
-  let boost = select(1.0, 8.0, kind == 4);
+  var SM = OPT_SMAX;
+  let boost = select(1.0, SM[clamp(kind - ${KIND0}, 0, OPT_N - 1)], isOptic(kind));
   let rVis = sqrt(I * boost * 0.1 * F.sunE.w / U.q.z);
   let R = min(a.w, rVis);
   let pxA = 2.0 * F.proj.y / F.res.y;
@@ -206,6 +214,33 @@ struct VOut {
   let L = Lv / max(dl, 1e-4);
   let share = lampShare(-L, i.aim.xyz, i.aim.w, i.col.w, true);
   if (share <= 0.0) { discard; }
+  // Occlusion (lamps cast no shadow maps): a screen-space ray march from the surface toward the lamp through the depth
+  // buffer (McGuire & Mara 2014, "Efficient GPU screen-space ray tracing", JCGT 3(4), here at fixed steps). A step is
+  // blocked where the depth buffer holds a surface in front of it by 0.1 m .. U.r.y (a wall, a house, a car, a trunk:
+  // anything thicker passes as "behind"). The last 0.6 m before the lamp (its own head and arm) are not marched.
+  // APPROXIMATION: only what is on screen occludes (a house off the frame's edge lets its lamp's light through), and
+  // the steps are jittered per pixel and frame for TAA to resolve; reference: a shadow map per lamp (no light leaks).
+  var vis = 1.0;
+  let nSteps = i32(U.r.x);
+  if (nSteps > 0) {
+    let j = ign(i.pos.xy, F.misc.y);
+    let start = rel + normalize(textureLoad(normalT, px, 0).xyz) * 0.03 * (1.0 + length(rel) * 0.002);
+    let span = max(dl - 0.6, 0.0);
+    for (var k = 0; k < nSteps; k++) {
+      let t = (f32(k) + j) / f32(nSteps);
+      let q = start + L * span * t * t;                              // denser near the surface (contact) than near the lamp
+      let c = F.viewProj * vec4f(q, 1.0);
+      if (c.w <= 0.0) { continue; }
+      let n = c.xyz / c.w;
+      if (abs(n.x) > 1.0 || abs(n.y) > 1.0) { continue; }
+      let sp = vec2i(vec2f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5) * F.res.xy);
+      let ds = textureLoad(depthT, sp, 0);
+      if (ds <= 0.0) { continue; }
+      let zScene = F.misc.z / ds; let zRay = F.misc.z / max(n.z, 1e-9);
+      if (zRay - zScene > 0.1 && zRay - zScene < U.r.y) { vis = 0.0; break; }
+    }
+    if (vis <= 0.0) { discard; }
+  }
   let g0 = textureLoad(albedoT, px, 0);
   let g1 = textureLoad(normalT, px, 0);
   let g2 = textureLoad(matT, px, 0);
@@ -252,9 +287,10 @@ export default async function createLamps(ctx, shared) {
   const { gpu, frameBuffer, atmo, Q } = ctx, { device } = gpu;
   const high = Q.get("q") === "high";
   const num = (k, d) => (Q.has(k) && Q.get(k) !== "" ? Number(Q.get(k)) : d);
-  // ?lamps=sprite (no surface light), ?lamps=surface (no sprites), ?lampgain=, ?lamphalo=
+  // ?lamps=sprite (no surface light), ?lamps=surface (no sprites), ?lampgain=, ?lamphalo=, ?lampshadow= steps of the
+  // occlusion march (0 off; ultra 8, high 4), ?lampthick= occluder thickness m (14)
   const mode = Q.get("lamps") ?? "";
-  const UB = new Float32Array(8);
+  const UB = new Float32Array(12);
   const ubuf = device.createBuffer({ size: UB.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: VF, buffer: {} },
@@ -327,7 +363,8 @@ export default async function createLamps(ctx, shared) {
     },
     update() {
       UB.set([shared.env.night, num("lampspill", 0.03), high ? 2.5 : 1.0, mode === "sprite" ? 0 : num("lampgain", 1),
-        mode === "surface" ? 0 : 1, num("lamphalo", 1), 0.003, 0]);
+        mode === "surface" ? 0 : 1, num("lamphalo", 1), 0.003, shared.env.late ?? 0,
+        num("lampshadow", high ? 4 : 8), num("lampthick", 14), 0, 0]);
       device.queue.writeBuffer(ubuf, 0, UB);
     },
     encodeAfterLighting(enc) {
