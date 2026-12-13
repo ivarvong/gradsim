@@ -678,19 +678,23 @@ function pageSide(core, canvas, opts, inner) {
       aileron: surf.aileronR, aileronL: surf.aileronL, aileronR: surf.aileronR, elevator: surf.elevator, rudder: surf.rudder,
       controls: { pitch: vehicle.pitch ?? 0, roll: vehicle.roll ?? 0, yaw: vehicle.yaw ?? 0, trim: c.trim ?? 0, throttle: c.throttle ?? 0, flaps: c.flaps ?? 0, mixture: c.mixture ?? 1, carbHeat: 0, fuel: c.fuel ?? 2 },
       gearCompression: null, instruments: vehicle.readings ?? null, systems: vehicle.systems ?? null, date: vehicle.date ?? date ?? null, snapshot: s,
-      ...(core.aircraftType() === "sr71" ? sr71State(vehicle, s) : {}),
+      ...(core.aircraftType() === "sr71" ? sr71State(vehicle, s, seconds) : {}),
     };
   }
   /** The SR-71's moving parts and engines (aircraft/sr71 anim inputs; render.js jets) from the page's vehicle. Travel
    *  [SRC: Moes TP-2002-210718 Table 1]: elevons and rudders 20 deg; stick back raises both elevons' trailing edges,
    *  stick right the right one. */
-  function sr71State(vehicle, s) {
+  // The gear's travel (0 up .. 1 down), run toward the commanded state over web/aircraft/sr71.js's 8 s (CHOSEN there).
+  let srGear = null, srGearT = null;
+  function sr71State(vehicle, s, seconds = 0) {
     const D = Math.PI / 180, cl = (x) => Math.max(-1, Math.min(1, x ?? 0)), pitch = cl(vehicle.pitch), roll = cl(vehicle.roll), yaw = cl(vehicle.yaw);
     const F = core.sr71(), sr = F.readSr71(s, vehicle.stub ?? {}), jet = (e) => ({ ...F.plume(e.npr, e.afterburner, 2 * 0.55, sr.sigma), afterburner: e.afterburner });
+    const want = sr.gear >= 0.5 ? 1 : 0, dt = srGearT === null ? 0 : Math.max(0, Math.min(0.5, seconds - srGearT));
+    srGearT = seconds; srGear = srGear === null ? want : F.animateTowards(srGear, want, dt, 8);
     return {
       elevonL: cl(-pitch + roll) * 20 * D, elevonR: cl(-pitch - roll) * 20 * D, rudder: yaw * 20 * D,
       inlet: { spikeL: sr.left.spike / 26, spikeR: sr.right.spike / 26 }, canopy: { pilot: 0, rso: 0 },
-      gear: sr.gear, jets: [jet(sr.left), jet(sr.right)], sr71: sr,
+      gear: srGear, jets: [jet(sr.left), jet(sr.right)], sr71: sr,
     };
   }
 

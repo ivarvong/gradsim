@@ -498,15 +498,19 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
 // integrates the emission through it (12 steps): an orange core narrowing downstream and the shock diamonds, every
 // "spacing" metres from the Prandtl-Pack cell length. P.flags: x the cells' spacing (m), y the number of cells, z the
 // brightness (afterburner x the air's density), w the nozzle radius (m). P.extra.x the flame's flicker phase.
-// Luminance [E: an afterburner core is far brighter than the sky: about 5e4 cd/m^2 here, the diamonds 2e5; it must
-// still read against a noon sky of 5e3-1e4 (r f04: at 2e4 it did not)].
+// Luminance: see the factor below. (r f04/f05: the flame missing at noon was the far-faces-only draw losing it under the
+// runway, not too little light; raising it 2.5x only clipped the dusk flame to white.)
 @fragment fn fsPlume(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  if (front) { discard; }   // the box's far faces only: one fragment a pixel, and the eye may be inside the box
   let O = (P.model * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
   let ax4 = (P.model * vec4f(1.0, 0.0, 0.0, 0.0)).xyz; let Lj = length(ax4); let ax = ax4 / Lj;
-  let R = length((P.model * vec4f(0.0, 1.0, 0.0, 0.0)).xyz); let rn = P.flags.w;
+  let ey4 = (P.model * vec4f(0.0, 1.0, 0.0, 0.0)).xyz; let R = length(ey4); let ez = normalize((P.model * vec4f(0.0, 0.0, 1.0, 0.0)).xyz);
+  let rn = P.flags.w;
   let E = F.camPos.xyz; let dir = normalize(i.world - E);
   let oc = E - O;
+  // One fragment a pixel: the near faces from outside the box, the far faces from inside it. (Far faces only lost the
+  // flame wherever the box's far side lay under the runway: the depth test culled it, r f05 at noon.)
+  let inside = abs(dot(oc, ax) / Lj - 0.5) < 0.5 && abs(dot(oc, ey4 / R)) < R && abs(dot(oc, ez)) < R;
+  if (front == inside) { discard; }
   let dp = dir - ax * dot(dir, ax); let op = oc - ax * dot(oc, ax);
   let a = dot(dp, dp); let bq = 2.0 * dot(dp, op); let c = dot(op, op) - R * R; let disc = bq * bq - 4.0 * a * c;
   if (disc <= 0.0 || a < 1e-8) { discard; }
@@ -527,9 +531,15 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
     if (P.flags.x > 0.0 && x < cellsLen) { let ph = fract(x / P.flags.x); dia = exp(-pow((ph - 0.6) / 0.07, 2.0)) * exp(-r * r * 7.0) * (1.0 - x / cellsLen * 0.5); }
     // Inside the nozzle (the first 0.5 m): the flame holder's glow, hotter and yellower.
     let hold = exp(-r * r * 1.5) * (1.0 - smoothstep(0.0, 0.6, x));
-    sum += (vec3f(1.0, 0.36, 0.11) * core * 0.45 + vec3f(1.0, 0.66, 0.76) * dia * 1.1 + vec3f(1.0, 0.62, 0.30) * hold * 0.5) * dt;
+    // Colours [E: PHOTO, J58 and other afterburners at dusk]: an orange body (hot CO2/H2O with a trace of soot), yellow-
+    // white diamonds (the shock-heated gas, hotter), a blue-violet glow at the flame holders (CH*/C2 chemiluminescence).
+    sum += (vec3f(1.0, 0.34, 0.08) * core * 0.45 + vec3f(1.0, 0.78, 0.45) * dia * 1.1 + vec3f(0.50, 0.55, 1.0) * hold * 0.5) * dt;
   }
-  let L = sum / rn * P.flags.z * 4.0e4;
+  // Luminance [E: an optically thin gas at about 1900 K (core) / 2200 K (diamonds): a blackbody there is ~1.3e5 / 8e5
+  // cd/m^2 (Planck at 555 nm, scaled from tungsten's 1e7 at 2800 K), the plume's visible emissivity a few per cent
+  // (no soot to speak of), so ~3e3 cd/m^2 through the core and ~1e4 at a diamond: faint orange against a noon runway
+  // (3e3), strong against dusk, as in photographs. This factor puts the axis line-of-sight at those values.]
+  let L = sum / rn * P.flags.z * 6.0e3;
   return vec4f(min(L * F.sunE.w, vec3f(3000.0)), 0.0);
 }`;
 // The aircraft's own lamps lighting what is near them (the landing and taxi beams on the ground and the cowl, the
@@ -817,6 +827,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   // into a blend instead of a pop. ?actier=N pins a tier.
   // Thresholds on the projected radius (px) by quality tier: the default (ultra) keeps the top tier from 260 px; ?q=high
   // (60 fps, the aircraft's 1.0 ms) from 900 px, so a chase at 1600 px tall draws the 0.36 M tier (FLIP 0.021 at chase).
+  const PLUME_K = Number(AQ.get("plk") ?? "1"), LAMP_K = Number(AQ.get("plamp") ?? "1");   // tuning: the flame's luminance, its ground light
   const LOD_PX = AQ.get("q") === "high" ? [900, 200] : [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier"), PIN_SPOT = AQ.get("acspot") === "0";
   // The model's own size (the SR-71 is three times the Cessna's): its bounding radius about the CG.
   const R_MODEL = (() => { let r = 0; for (const p of model.parts) { const P = p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); } return r > 0 ? r * 0.93 : 5.5; })();   // 0.93: the Cessna keeps the 5.5 m its thresholds were set with
@@ -883,7 +894,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
         const ax = j.axis, up0 = Math.abs(ax[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], e1 = norm(cross(up0, ax)), e2 = cross(ax, e1), c = j.exit.map((x, i) => x - ax[i] * 0.5);
         const local = new Float32Array([ax[0] * Lf, ax[1] * Lf, ax[2] * Lf, 0, e1[0] * R, e1[1] * R, e1[2] * R, 0, e2[0] * R, e2[1] * R, e2[2] * R, 0, c[0], c[1], c[2], 1]);
         PU.set(mul(bodyMatrix(s), local), k * 64); PU.set(mul(bodyMatrix(sPrev), local), k * 64 + 16);
-        PU.set([st?.spacing ?? 0, st?.cells ?? 0, st?.brightness ?? 0, j.radius], k * 64 + 32);
+        PU.set([st?.spacing ?? 0, st?.cells ?? 0, (st?.brightness ?? 0) * PLUME_K, j.radius], k * 64 + 32);
         PU.set([time % 100, 0, 0, 0], k * 64 + 36);
       });
       if (pd) {
@@ -899,7 +910,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       const B = s.bodyToW, P = s.posW, list = this.lampsOf(s, time).slice(0, MAX_LIGHTS - jets.length);
       // An afterburner lights what is near it (the runway, the tail's undersides): a point 3 m aft of each exit [E: about
       // 1e5 cd at full afterburner, from the flame's luminance over its area].
-      jets.forEach((j, n) => { const ab = s.jets?.[n]?.brightness ?? 0; if (ab > 0.01) list.push({ position: j.exit.map((x, i) => x + j.axis[i] * 3), color: [1, 0.55, 0.3], candela: 6e4 * ab, range: 90 }); });
+      jets.forEach((j, n) => { const ab = s.jets?.[n]?.brightness ?? 0; if (ab > 0.01) list.push({ position: j.exit.map((x, i) => x + j.axis[i] * 3), color: [1, 0.42, 0.14], candela: 2e4 * ab * LAMP_K, range: 90 }); });   // the lamp: ~3e3 cd/m^2 over the plume's ~7 m^2 of projected area
       const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       const dW = (b) => [B[0] * b[0] + B[1] * b[1] + B[2] * b[2], B[3] * b[0] + B[4] * b[1] + B[5] * b[2], B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       // W -> B: the transpose of the rotation, and the translation carried through it.

@@ -391,6 +391,10 @@ Targets on the reference Mac at 2560x1600: the default tier (`?q=high`) 60 fps =
 = 33.3 ms. Per-module budgets (ms, high / ultra): core (sky, lighting, AO, TAA, post, the aircraft's shadow layer)
 6.0 / 11.0; terrain and far field 2.0 / 3.5; veg 3.5 / 7.0; world 2.0 / 4.0; scenery 0.7 / 1.3; aircraft 1.0 / 2.0;
 clouds 2.5 / 5.0. A module over its line owns the overrun.
+The SR-71 (`--extra "&vehicle=sr71"`) has its own aircraft line at high: 1.6 ms (ultra stays 2.0). It covers about
+3x the C172's screen area at the same chase and is fragment-bound (pinned LOD tiers differ by 0.1 ms; its plain
+materials without the paint shader cost 1.24 ms); measured 1.55 / 1.12 ms (chase / alt3k, lookdev-aircraft d852927).
+The C172 keeps 1.0 (measured 0.77 / 0.78). Coordinator's decision, 2026-12-12; `VEHICLE_AIRCRAFT` in budget.py.
 
 Measuring without a quiet machine: `hero.budget(n)` settles a frozen frame (`loop=0`, nothing moves), then renders it n
 times with a 40 ms gap, each alone on the GPU, and keeps the MINIMUM of every pass's GPU timestamps. Other clients'
