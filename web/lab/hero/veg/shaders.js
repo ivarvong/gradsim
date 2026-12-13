@@ -308,7 +308,7 @@ fn leafTex(uv: vec4f) -> LeafTex {
   let blade = tx.A.b > 0.5;
   let lr = leafRand(i.misc.x, tx.A.g);
   let sunny = i.misc.y;
-  let pg = leafPigments(sp, V.season.x, i.tree.z, sunny, lr, i.tree.y, i.tree.x);
+  let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sunny, i.crown), lr, i.tree.y, i.tree.x);
   if (blade && pg.present < 0.5) { discard; }
   var alb = sp.bark.rgb * 1.3;
   if (blade) { alb = leafRefl(pg.load) * (tx.A.r * 1.9921875); }

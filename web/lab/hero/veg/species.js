@@ -213,6 +213,13 @@ fn leafPigments(sp: Species, day: f32, treeOff: f32, sunny: f32, lr: f32, gene: 
  * impostor's mips (veg notebook r25).
  */
 fn leafRand(card: f32, texel: f32) -> f32 { return clamp(card + (texel - 0.5) * 0.12, 0.0, 1.0); }
+/**
+ * How sun-exposed a leaf is, for its pigments (leafPigments' sunny): the sky it sees through its own crown (grow.js
+ * occlusion: the outer and upper shell) and the side of the crown it is on: W +z is south (data/frame.js), the side
+ * the sun stands on at these latitudes. outW: the leaf's direction from the crown's middle, world axes.
+ */
+const SUN_SIDE: f32 = 0.25;
+fn leafExposure(sky: f32, outW: vec3f) -> f32 { let d = normalize(outW + vec3f(0.0, 1e-4, 0.0)); return clamp(sky + SUN_SIDE * d.z, 0.0, 1.0); }
 fn leafAbsorb(p: vec4f) -> vec3f { return K_CHL * p.x + K_CAR * p.y + K_ANTH * p.z + K_BROWN * p.w; }
 fn leafRefl(p: vec4f) -> vec3f { return LEAF_RS + LEAF_R0 * exp(-leafAbsorb(p)); }
 fn leafTrans(p: vec4f) -> vec3f { return LEAF_T0 * exp(-0.85 * leafAbsorb(p)) * (1.0 - 0.8 * sat(p.w)); }

@@ -232,16 +232,17 @@ fn surface(i: IOut) -> Surf {
   let shade = s.A.r * inv; let lr = s.A.g * inv; let blade = s.A.b * inv;
   let nrm = s.N.rg * inv; let depth = s.N.b * inv; let sky = s.N.a * inv;
   let sp = SP[u32(Fm.b.x + 0.5)];
-  let pg = leafPigments(sp, V.season.x, i.tree.z, sky, lr, i.tree.y, i.tree.x);
+  // The fragment's place in the crown (form space, from the root): the quad's point pushed along the view by the baked depth.
+  let pl0 = i.x0 + normalize(i.eye.xyz) * ((depth - 0.5) * 2.0 * Fm.b.z / FIT) + vec3f(0.0, Fm.a.x * 0.5, 0.0);
+  let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sky, rotY(i.rot.xy, pl0 - vec3f(0.0, (Fm.a.w + Fm.a.x) * 0.5, 0.0))), lr, i.tree.y, i.tree.x);
   if (blade > 0.5 && pg.present < 0.5) { discard; }
   var o: GOut;
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   let sc = vec3f(i.rot.z, i.rot.w, i.rot.z);
   let nl = octDecode(nrm);
   let N = normalize(rotY(i.rot.xy, nl / sc));
-  // The fragment's place in the crown (form space, from the root): the quad's point pushed along the view by the baked depth.
   let viewL = normalize(i.eye.xyz);
-  let pl = i.x0 + viewL * ((depth - 0.5) * 2.0 * Fm.b.z / FIT) + vec3f(0.0, Fm.a.x * 0.5, 0.0);
+  let pl = pl0;
   let Ll = normalize(rotYInv(i.rot.xy, F.sunDir.xyz) / sc);
   // The stand (stand.js) at this height in the crown: the sky the neighbours leave open; and beyond the reach of the
   // finer shadow cascades (whose texels there are wider than a crown), the sun the crowns toward it leave.
