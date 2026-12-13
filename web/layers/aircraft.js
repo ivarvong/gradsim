@@ -429,6 +429,9 @@ async function loadOcclusion(mesh, base = "aircraft/") {
 }
 
 /** The renderer's aircraft: draw(f) (opaque), drawLate(f) (the propeller), drawShadow(f, cascade). Uses f.vehicle. */
+/** The cabin's detail for a tier: high on desktop, medium on a phone, low if the governor steps down. */
+const cabinLod = (tier) => ((tier?.detail ?? 0) >= 2 ? "high" : (tier?.detail ?? 0) >= 1 ? "medium" : "low");
+
 export function createAircraft(gl) {
   const mesh = c172Mesh();
   const prog = program(gl, AC_VS, AC_FS), shadowProg = program(gl, AC_VS, AC_SHADOW_FS), propProg = program(gl, PROP_VS, PROP_FS);
@@ -515,6 +518,15 @@ export function createAircraft(gl) {
   const LAMP = { body: [WING.le, -2.3, WING.z - 2.3 * Math.tan(WING.dihedral)], aim: [Math.cos(4 * D), 0, Math.sin(4 * D)], intensity: 100000, cosHalf: Math.cos(7 * D) };
   const lampOut = { position: [0, 0, 0], direction: [0, 0, 0], intensity: 0, cosHalf: LAMP.cosHalf };
   return {
+    /**
+     * The cabin made now for the tier (its program compiled with the renderer's others, its mesh and faces built): at
+     * boot, when the flight starts in the cockpit, so the first frame does not make it (0.18 to 0.4 s,
+     * gradsim-pacing-2026-12-12).
+     */
+    prepare(tier) {
+      if (!panel3d && !state.cockpitError) { try { panel3d = createC172Cockpit(gl); } catch (err) { state.cockpitError = String(err?.message ?? err); console.warn("172 cockpit: " + state.cockpitError); return; } }
+      panel3d?.prepare(cabinLod(tier));
+    },
     /** The planes of the cockpit's projection (cockpitVP), drawn in the front depth range; null from outside. */
     frontPlanes: (f) => (cockpit(f) ? [0.05, 40] : null),
     /** For checks: what was drawn, and in the cockpit the screen heights (NDC y) of the glareshield's sill on the
@@ -588,7 +600,7 @@ export function createAircraft(gl) {
       // sits in the same cabin, at the same eye; without it the cowl hung in the air under the dials.
       if (inCockpit && veh.view === "cockpit") {
         // High on desktop, medium on a phone, low if the governor steps down. The mesh is rebuilt; the program is not.
-        const lod = (f.tier?.detail ?? 0) >= 2 ? "high" : (f.tier?.detail ?? 0) >= 1 ? "medium" : "low";
+        const lod = cabinLod(f.tier);
         // A cabin that fails to build (a driver refusing its shader) is reported once and not drawn; the flight goes on.
         if (!panel3d && !state.cockpitError) { try { panel3d = createC172Cockpit(gl); } catch (err) { state.cockpitError = String(err?.message ?? err); console.warn("172 cockpit: " + state.cockpitError); } }
         if (!panel3d) return;

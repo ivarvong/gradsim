@@ -13,6 +13,8 @@ export const KINDS = {
   lidar: async (args) => (await import("../objectgeom.js")).lidarGeometryFrom(args),
   /** The tile-wide buildings (objectgeom.js `wideBuildingsGeometry`). */
   buildings: async (args) => (await import("../objectgeom.js")).wideBuildingsGeometryFrom(args),
+  /** The tile-wide canopy grid and its far shell's mesh (objectgeom.js `canopyShellGeometry`). */
+  canopy: async (args) => (await import("../objectgeom.js")).canopyFrom(args),
 };
 
 /** The ArrayBuffers under every typed array in `value` (to move them between threads, not copy them). */

@@ -13,6 +13,7 @@
 // is box-filtered by its screen footprint, so it fades to its mean instead of shimmering. Wall colours come from a small
 // palette per class chosen by a seeded hash (ILLUSTRATIVE). Drawn within the tier's distance (quality.js `buildings`).
 import { program } from "../render.js";
+import { linked } from "../gfx/gl.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { BUILDING_CELL, roofAlbedo, parseBuildings } from "../objectgeom.js";
 export { BUILDING_CELL, roofAlbedo, parseBuildings };
@@ -263,13 +264,14 @@ void main() {}`;
 
 /**
  * The layer's GPU side, created by objects.js once the product is in: `geo` from objectgeom.js wideBuildingsGeometry
- * (made in the page's workers). Returns { draw(f, range), drawShadow(cascade, centre, reach), stats }.
+ * (made in the page's workers). Resolves, once its programs are linked, to { draw(f, range), drawShadow(cascade, centre, reach), stats }.
  */
-export function createBuildings(gl, geo) {
+export async function createBuildings(gl, geo) {
   const tpl = houseTemplate();
   const houseProg = program(gl, HOUSE_VS, HOUSE_FS), houseShadow = program(gl, HOUSE_VS, SHADOW_FS);
   const polyProg = program(gl, POLY_VS, HOUSE_FS), polyShadow = program(gl, POLY_VS, SHADOW_FS);
   const skirtProg = program(gl, SKIRT_VS, SKIRT_FS);
+  await linked([houseProg, houseShadow, polyProg, polyShadow, skirtProg]);
   const INST = 48, cells = geo.cells;
   const instBuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, instBuf); gl.bufferData(gl.ARRAY_BUFFER, geo.instances, gl.STATIC_DRAW);

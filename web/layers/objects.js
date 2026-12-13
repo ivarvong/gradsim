@@ -24,10 +24,10 @@ import { assignForm, formScale } from "../gfx/trees.js";
 import { season as seasonOf } from "../gfx/season.js";
 import { coverAt } from "../surroundings.js";
 import { createBuildings } from "./buildings.js";
-import { photoAlbedo, buildingMesh, FOREST_CELL, FOREST_SUB, forestIndex, placeOn, lidarGeometry, wideBuildingsGeometry, parseBuildings } from "../objectgeom.js";
+import { photoAlbedo, buildingMesh, FOREST_CELL, FOREST_SUB, forestIndex, placeOn, lidarGeometry, wideBuildingsGeometry, parseBuildings, parseCanopy, canopyShellGeometry } from "../objectgeom.js";
 import { job } from "../gfx/jobs.js";
 // Pure, in objectgeom.js (made in the page's workers); here for the modules and tests that import them from this layer.
-export { photoAlbedo, buildingMesh, FOREST_CELL, FOREST_SUB, forestIndex };
+export { photoAlbedo, buildingMesh, FOREST_CELL, FOREST_SUB, forestIndex, parseCanopy };
 import { createCanopyShell } from "../gfx/canopy.js";
 
 export const TREE_DISTANCE = 3500;              // m at tier trees = 1, CHOSEN; dissolved over its last 20 %
@@ -98,19 +98,6 @@ void main() {}`;
 
 /** One canopy cell's values: height (m), crown cover (0..1), leaf-off ground share (0.04, 0.12, 0.2 or 0.3). */
 export const canopyCell = (canopy, k) => ({ h: canopy.height[k], cover: ((canopy.packed[k] >> 2) & 7) / 7, share: ((canopy.packed[k] & 3) + 0.5) * 0.08 });
-
-/** Parse a SIMCAN1 product (bake/wide.py): { header, height, packed } per 15 m cell, row 0 south (canopyCell decodes). */
-export async function parseCanopy(buffer) {
-  const bytes = new Uint8Array(buffer), dv = new DataView(buffer);
-  if (new TextDecoder().decode(bytes.subarray(0, 8)) !== "SIMCAN1\0") throw new Error("not a canopy product");
-  const hl = dv.getUint32(8, true), zl = dv.getUint32(12, true);
-  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(16, 16 + hl)));
-  if (16 + hl + zl !== buffer.byteLength) throw new Error("canopy product has the wrong length");
-  const body = new Uint8Array(await new Response(new Blob([bytes.subarray(16 + hl)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
-  const n = header.rows * header.cols;
-  if (body.length !== 2 * n) throw new Error("canopy product: body has the wrong length");
-  return { header, height: body.subarray(0, n), packed: body.subarray(n, 2 * n) };
-}
 
 /**
  * Crown radius against height from the measured trees (DERIVED allometry for the trees beyond the window): the
@@ -226,10 +213,14 @@ export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryS
     const ground = groundJob?.() ?? null;
     if (wide.entry) later("buildings").then(async (bytes) => {
       const args = { scale: imageryScale };
-      wide.layer = createBuildings(gl, ground ? await job("buildings", [{ ...args, bytes, ground }], { transfer: [bytes] })
+      wide.layer = await createBuildings(gl, ground ? await job("buildings", [{ ...args, bytes, ground }], { transfer: [bytes] })
         : wideBuildingsGeometry({ ...args, frame, place, parsed: await parseBuildings(bytes) }));
     }).catch((err) => { wide.error = String(err); console.error(err); });
-    if (canopy.entry) later("canopy").then(async (buf) => { canopy.grid = await parseCanopy(buf); canopy.shell = createCanopyShell(gl, canopy.grid, place); }).catch((err) => { canopy.error = String(err); console.error(err); });
+    if (canopy.entry) later("canopy").then(async (bytes) => {
+      const geo = ground ? await job("canopy", [{ bytes, ground }], { transfer: [bytes] }) : await (async () => { const grid = await parseCanopy(bytes); return { grid, shell: canopyShellGeometry(grid, place) }; })();
+      canopy.grid = geo.grid;
+      canopy.shell = await createCanopyShell(gl, geo.shell);
+    }).catch((err) => { canopy.error = String(err); console.error(err); });
     if (entry) later("objects").then(async (bytes) => {
       const args = { forms: forest.forms.map((fm) => ({ species: fm.species, mesh: { radius: fm.mesh.radius } })), INST, cover: surroundings?.cover ?? null, scale: imageryScale };
       build(ground ? await job("lidar", [{ ...args, bytes, ground }], { transfer: [bytes] }) : lidarGeometry({ ...args, parsed: parseObjects(bytes), place }));

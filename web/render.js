@@ -488,6 +488,8 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
      * Wait, without holding the main thread, for the driver to compile the programs made so far (gfx/gl.js
      * warmPrograms): the page awaits it before its first frame. Resolves with the ms it took.
      */
+    /** Before the warm-up: make what the first view will draw (`type` "c172" or "sr71", `view` the camera's mode). */
+    prepareView({ type, view }) { if (type !== "sr71" && view === "cockpit") aircraft.prepare(f.tier); },
     warm: async () => { const t0 = performance.now(); await Promise.all([warmPrograms(gl), texturesSettled()]); return performance.now() - t0; },
     /** The scene target's size in pixels and its scale relative to the tier's (for the frame-time readout). */
     sceneSize: () => ({ size: pipeline.describe()?.scene ?? null, factor: (govStep?.scale ?? 1) * renderScale, step: govStep?.label ?? (renderScale < 1 ? `scene ${Math.round(renderScale * 100)}%` : null) }),

@@ -1707,6 +1707,12 @@ export async function bootFlight(scene, catalog = null) {
     deviceKind = device;
     renderer = await createRendererAsync(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
     // The renderer's programs compile in the driver while the page waits here, not in its first frames (gfx/gl.js).
+    // Each its own task (scheduler.yield, where there is one): what the first view draws, and the audio context
+    // (sound.js prepare: a key's handler no longer makes it), while the driver compiles.
+    await globalThis.scheduler?.yield?.();
+    renderer.prepareView?.({ type: sr71 ? "sr71" : "c172", view: view.mode });
+    await globalThis.scheduler?.yield?.();
+    sound.prepare();
     performance.mark("sim:warm0"); await renderer.warm?.(); performance.mark("sim:warm1");
     const chosen = !!params.get("quality") || params.get("governor") === "0";
     if (device !== "desktop" && !chosen) { governor = createGovernor(renderer.tier()); govStep = governor.step(); }

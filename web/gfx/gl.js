@@ -119,7 +119,18 @@ export function program(gl, vs, fs) {
   return {
     get p() { entry.finish(); return p; },
     get uniforms() { entry.finish(); return uniforms; },
+    ready: () => entry.ready(),
   };
+}
+/**
+ * Wait, without holding the main thread, until the driver has compiled and linked `progs` (KHR_parallel_shader_compile),
+ * then finish them: for a layer made after the first frame (its data came later), whose first use of a fresh program
+ * otherwise waited for the driver inside one task (the tile-wide buildings' five: 185 ms, gradsim-pacing-2026-12-12).
+ */
+export async function linked(progs, limit = 10000) {
+  const t0 = performance.now();
+  while (!progs.every((q) => q.ready()) && performance.now() - t0 < limit) await new Promise((r) => setTimeout(r, 4));
+  for (const q of progs) q.p;
 }
 /** Finish every program made so far (render.js debug: the sampler count needs all of them). */
 export function finishPrograms(gl) { for (const e of [...(gl.simPending ?? [])]) e.finish(); }

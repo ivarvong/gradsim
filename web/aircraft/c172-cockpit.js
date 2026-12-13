@@ -299,14 +299,21 @@ export function adaptation(skyLux, sunLux, lampLux, exposure) {
 export function createC172Cockpit(gl) {
   const prog = program(gl, VS, FS);
   const vao = gl.createVertexArray(), vbo = gl.createBuffer(), ebo = gl.createBuffer();
-  gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-  for (const [name, size, at] of [["a_pos", 3, 0], ["a_normal", 3, 12], ["a_uv", 2, 24], ["a_misc", 4, 32]]) {
-    const loc = gl.getAttribLocation(prog.p, name);
-    if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 48, at); }
-  }
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
-  gl.bindVertexArray(null);
+  // The attributes' locations need the linked program: asked at the first draw, so a cabin made at boot (`prepare`)
+  // is linked by the renderer's warm-up (gfx/gl.js warmPrograms) and not waited for here.
+  let wired = false;
+  const wire = () => {
+    if (wired) return;
+    wired = true;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    for (const [name, size, at] of [["a_pos", 3, 0], ["a_normal", 3, 12], ["a_uv", 2, 24], ["a_misc", 4, 32]]) {
+      const loc = gl.getAttribLocation(prog.p, name);
+      if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 48, at); }
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
+    gl.bindVertexArray(null);
+  };
   const stats = { triangles: 0, vertices: 0, drawCalls: 0, uploads: 0, uploadedCells: 0, textureBytes: 0, vertexBytes: 0, lights: 0, gain: 1 };
   let opaqueN = 0, glassN = 0, lod = null, tex = null, texS = 0;
   const upload = (mesh) => {
@@ -355,9 +362,14 @@ export function createC172Cockpit(gl) {
      * `veh`: the frame's vehicle (readings, systems, controls, date, lights 0..1 or null for the pilot's own hand on
      * the dimmer). `tier`: "low" | "medium" | "high".
      */
-    draw(f, model, vp, veh, tier) {
+    /** The cabin's mesh and faces for `tier`, made now (at boot) rather than at the first draw. */
+    prepare(tier) {
       if (lod !== tier) { upload(buildCabin(tier)); lod = tier; }
       atlas(tier === "high" ? 512 : 256);
+    },
+    draw(f, model, vp, veh, tier) {
+      wire();
+      this.prepare(tier);
       instrumentState(veh.readings ?? null, veh.systems ?? null, veh.date ?? null, state);
       partTransforms(veh.controls ?? {}, veh.readings ?? {}, parts);
       const L = f.light ?? {}, exposure = f.exposure ?? 1;

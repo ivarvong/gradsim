@@ -7,11 +7,12 @@
 // evergreen one (the leaf-off ground share decides how much of each), keeping the photo's texture of crowns and gaps.
 // It appears by the same screen-space noise with which the impostors disappear (gfx/forest.js), so the hand-over has no
 // line. Measured: heights and cover. Derived: the colour's season.
-import { program } from "./gl.js";
+import { program, linked } from "./gl.js";
 import { COMMON_GLSL, FRAME_GLSL } from "./shading.js";
 import { IMAGERY_GLSL } from "./imagery.js";
 
-export const SHELL_STEP = 75;      // m between nodes (CHOSEN: the far forest seen from the pattern needs no finer)
+import { SHELL_STEP } from "../objectgeom.js";
+export { SHELL_STEP };
 
 const VS = `#version 300 es
 in vec3 a_pos; in vec2 a_attr;     // scene position (raised), cover, evergreen share
@@ -52,40 +53,13 @@ void main() {
 }`;
 
 /**
- * Build the shell from the canopy grid (objects.js parseCanopy) and the drawn ground `place(lat, lon)` -> scene [x, y, z].
- * Returns { draw(f, fade, colours, imagery), stats }.
+ * The shell on the GPU: `geo` from objectgeom.js canopyShellGeometry (made in the page's workers). Resolves, once its
+ * program is linked, to { draw(f, fade, colours, imagery), stats }.
  */
-export function createCanopyShell(gl, canopy, place) {
-  const h = canopy.header, prog = program(gl, VS, FS);
-  const { south, west, north, east } = h.bounds;
-  const mLat = h.cell_m / h.dlat, mLon = h.cell_m / h.dlon;
-  const rows = Math.floor((north - south) * mLat / SHELL_STEP) + 1, cols = Math.floor((east - west) * mLon / SHELL_STEP) + 1;
-  const pos = new Float32Array(rows * cols * 5), cover = new Float32Array(rows * cols);
-  const r = Math.round(SHELL_STEP / h.cell_m / 2);
-  const evCal = h.cover_calibration?.evergreen_by_share_level;
-  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
-    const lat = south + i * SHELL_STEP / mLat, lon = west + j * SHELL_STEP / mLon;
-    const ci = Math.round((lat - south) / h.dlat), cj = Math.round((lon - west) / h.dlon);
-    let hs = 0, cs = 0, ev = 0, n = 0;
-    for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
-      const ii = ci + a, jj = cj + b;
-      if (ii < 0 || jj < 0 || ii >= h.rows || jj >= h.cols) continue;
-      const k = ii * h.cols + jj, c = ((canopy.packed[k] >> 2) & 7) / 7, share = ((canopy.packed[k] & 3) + 0.5) * 0.08;
-      hs += canopy.height[k] * c; cs += c; ev += (evCal?.[canopy.packed[k] & 3] ?? Math.min(1, Math.max(0, (0.2 - share) / 0.15))) * c; n++;
-    }
-    const cov = n ? cs / n : 0, height = cs > 0 ? hs / cs : 0;
-    const p = place(lat, lon);
-    // Tapered where the cover thins: full height from 50 % cover.
-    p[1] += height * Math.min(1, cov / 0.5) * 0.92;
-    pos.set([p[0], p[1], p[2], cov, cs > 0 ? ev / cs : 0], (i * cols + j) * 5);
-    cover[i * cols + j] = cov;
-  }
-  const idx = [];
-  for (let i = 0; i + 1 < rows; i++) for (let j = 0; j + 1 < cols; j++) {
-    const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1;
-    if (Math.max(cover[a], cover[b], cover[c], cover[d]) < 0.25) continue;
-    idx.push(a, b, c, b, d, c);
-  }
+export async function createCanopyShell(gl, geo) {
+  const prog = program(gl, VS, FS);
+  await linked([prog]);
+  const { pos, idx } = geo;
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
@@ -93,9 +67,9 @@ export function createCanopyShell(gl, canopy, place) {
     const loc = gl.getAttribLocation(prog.p, name);
     if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 20, at); }
   }
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
   gl.bindVertexArray(null);
-  const stats = { vertices: rows * cols, triangles: idx.length / 3, bytes: pos.byteLength + idx.length * 4, step: SHELL_STEP };
+  const stats = geo.stats;
   return {
     stats,
     /** fade: [impostor distance, fade width]; colours: { leafOff, evergreen } linear albedos; img: the imagery layer or null. */
