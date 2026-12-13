@@ -1755,10 +1755,12 @@ fn the_f64_step_is_the_recorded_one() {
     // full ones moved again (bodies unchanged) when the flight instruments', the brakes' and the autopilot's state
     // joined them, and the heading indicator started set to magnetic. Both moved at the integration merge of
     // fd-frontier (96d029f: its aerodynamics, bodies fbcdc6443b8dc1b2 / 7be9595122427a27 on its own engine) with this
-    // branch's engine refit: neither side's bodies survive the other's model, as expected.
+    // branch's engine refit: neither side's bodies survive the other's model, as expected. The full ones moved again
+    // (bodies unchanged) when the radios' state (the DME, the ADF needle, IDENT), the DME's panel items and a heat for
+    // every breaker joined them.
     let (calm, wind) = (bench(&[]), bench(&WIND));
     let got = [calm.1, wind.1, calm.0, wind.0].map(|h| format!("{h:016x}"));
-    assert_eq!(got, ["5e2cc8cbe98d2a05", "050cd1455cef762d", "3973dd68c1b89b15", "ce7ccdffbf6f69a8"]);
+    assert_eq!(got, ["5e2cc8cbe98d2a05", "050cd1455cef762d", "9e256399c3693edb", "fad82ada6c53e4c0"]);
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------

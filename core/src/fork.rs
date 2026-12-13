@@ -30,7 +30,10 @@ pub const MAGIC: u64 = u64::from_le_bytes(*b"SIMSTATE");
 /// 4: the C172 carries its systems: the engine's slow state (`powerplant`), the panel's items, the electrical system
 /// and the fuel system; the failure set is 64 bits. A format 3 state opens on the core build that saved it
 /// (`web/core-archive.js`), or on this one from its motion (`motion_of`).
-pub const VERSION: u64 = 4;
+/// 5: the C172's systems end with its radios (`c172::radios`: the DME, the ADF's needle, the transponder's IDENT), its
+/// panel has the DME's two items and its electrical system a heat for every breaker (20). A format 4 state opens on
+/// the core build that saved it, or on this one from its motion.
+pub const VERSION: u64 = 5;
 /// The oldest format whose head and motion are laid out as this one's (`motion_of` reads them).
 pub const OLDEST_MOTION: u64 = 2;
 /// Words in the head, the tick last.
@@ -177,6 +180,7 @@ pub fn save_c172(cx: &Context, s: &c172::State, u: &Controls) -> Vec<u64> {
     w.push(bits(y.air_time));
     w.extend(y.brakes.map(bits));
     w.extend(y.autopilot.words());
+    w.extend(y.radios.words());
     w.extend(d.panel.words());
     w.extend(d.electrical.words());
     w.extend(d.fuel.words());
@@ -425,6 +429,11 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
         *x = r.u()?;
     }
     let autopilot = crate::c172::avionics::Autopilot::from_words(&aw);
+    let mut rw = [0u64; crate::c172::radios::Radios::WORDS];
+    for x in &mut rw {
+        *x = r.u()?;
+    }
+    let radios = crate::c172::radios::Radios::from_words(&rw);
     let systems = Systems {
         surface,
         schedule,
@@ -438,6 +447,7 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
         air_time,
         brakes,
         autopilot,
+        radios,
     };
     let mut pw = [0u64; Panel::WORDS];
     for x in &mut pw {

@@ -172,6 +172,10 @@ pub struct Readout {
     /// NAV 1 and NAV 2 as tuned and powered (`c172::avionics`), and the autopilot.
     pub nav: [super::avionics::Receiver; 2],
     pub autopilot: super::avionics::Autopilot,
+    /// The DME's display and what the transponder sends (`radios`).
+    pub dme: super::radios::Dme,
+    pub adf: super::radios::Adf,
+    pub transponder: super::radios::Transponder,
     /// Electrical: bus voltage (V), battery current (A, + charging), the low-voltage light.
     pub bus_voltage: f64,
     pub ammeter: f64,
@@ -325,6 +329,9 @@ pub fn readout(
         gauges: *gauges,
         pitot_ice: i.pitot_ice,
         nav: [super::avionics::Receiver::OFF; 2],
+        dme: Default::default(),
+        adf: Default::default(),
+        transponder: Default::default(),
         autopilot: sys.autopilot,
         bus_voltage: bus,
         ammeter: el.battery_current,

@@ -17,7 +17,7 @@ use crate::world::Anchor;
 use simkernel::body::Motion;
 use simkernel::frames::V as Vec3;
 
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Ratio of specific heats of air, as the Earth's standard atmosphere uses it for the speed of sound.
 const GAMMA: f64 = 1.4;
@@ -234,6 +234,7 @@ pub fn observe<E: Env>(
     let truth = c172::instruments::true_attitude(&sensed);
     let mut r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m), controls.magnetos, inlet, &gauges, truth);
     r.nav = veh.receivers(&d.systems, &d.panel, &d.electrical, env, t, m, gauges.variation);
+    (r.dme, r.adf, r.transponder) = veh.radios(&d.systems, &d.panel, &d.electrical, env, t, m);
     snap.indicated_airspeed = r.indicated_airspeed;
     snap.c172 = Some(r);
     snap.touchdown = s.discrete.systems.touchdown.and_then(|td| touchdown_terms(env, anchor, dt, &td));
@@ -581,6 +582,22 @@ pub const WIRE: &[Field] = &[
     ("autopilot_glideslope", |s| s.c172.map_or(0.0, |r| r.autopilot.glideslope)),
     ("autopilot_roll_servo", |s| s.c172.map_or(0.0, |r| r.autopilot.servo[0])),
     ("autopilot_pitch_servo", |s| s.c172.map_or(0.0, |r| r.autopilot.servo[1])),
+    ("dme_valid", |s| s.c172.map_or(0.0, |r| r.dme.valid as u32 as f64)),
+    ("dme_range", |s| s.c172.map_or(0.0, |r| r.dme.range_nm)),
+    ("dme_ground_speed", |s| s.c172.map_or(0.0, |r| r.dme.speed_kt)),
+    ("dme_minutes", |s| s.c172.map_or(0.0, |r| r.dme.minutes)),
+    ("adf_needle", |s| s.c172.map_or(0.0, |r| r.adf.needle)),
+    ("adf_bearing", |s| s.c172.map_or(0.0, |r| r.adf.bearing)),
+    ("adf_signal", |s| s.c172.map_or(0.0, |r| r.adf.signal as u32 as f64)),
+    ("marker_outer", |s| s.c172.map_or(0.0, |r| r.adf.markers[0] as u32 as f64)),
+    ("marker_middle", |s| s.c172.map_or(0.0, |r| r.adf.markers[1] as u32 as f64)),
+    ("marker_inner", |s| s.c172.map_or(0.0, |r| r.adf.markers[2] as u32 as f64)),
+    ("transponder_replying", |s| s.c172.map_or(0.0, |r| r.transponder.replying as u32 as f64)),
+    ("transponder_reply_code", |s| s.c172.map_or(0.0, |r| r.transponder.code as f64)),
+    ("transponder_ident_active", |s| s.c172.map_or(0.0, |r| r.transponder.ident as u32 as f64)),
+    ("transponder_lamp", |s| s.c172.map_or(0.0, |r| r.transponder.lamp as u32 as f64)),
+    ("transponder_altitude", |s| s.c172.map_or(0.0, |r| r.transponder.altitude_ft)),
+    ("transponder_altitude_valid", |s| s.c172.map_or(0.0, |r| r.transponder.altitude_valid as u32 as f64)),
 ];
 
 const GEAR_STATES: [&str; 4] = ["down", "up", "moving up", "moving down"];

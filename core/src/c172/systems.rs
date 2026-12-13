@@ -112,11 +112,19 @@ pub enum System {
     /// A brake loses its fluid: no braking on that side.
     BrakeLeft,
     BrakeRight,
+    /// The DME fails: its display blanks.
+    Dme,
+    /// The transponder fails: no replies.
+    Transponder,
+    /// The altitude encoder fails: the transponder replies without its altitude (mode C lost).
+    Encoder,
+    /// The ADF fails: its needle stops where it was.
+    Adf,
 }
 
 impl System {
     /// In the order of their bits; new failures go at the end.
-    pub const ALL: [System; 28] = [
+    pub const ALL: [System; 32] = [
         System::Engine,
         System::FlapLeft,
         System::FlapRight,
@@ -145,6 +153,10 @@ impl System {
         System::TrimRunaway,
         System::BrakeLeft,
         System::BrakeRight,
+        System::Dme,
+        System::Transponder,
+        System::Encoder,
+        System::Adf,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -176,6 +188,10 @@ impl System {
             System::TrimRunaway => "trim_runaway",
             System::BrakeLeft => "brake_left",
             System::BrakeRight => "brake_right",
+            System::Dme => "dme",
+            System::Transponder => "transponder",
+            System::Encoder => "encoder",
+            System::Adf => "adf",
         }
     }
     pub fn parse(word: &str) -> Option<System> {
@@ -344,6 +360,8 @@ pub struct Systems {
     /// Each main wheel's brake disc above the outside air, K (left, right): zero when cold.
     pub brakes: [f64; 2],
     pub autopilot: super::avionics::Autopilot,
+    /// The DME and the transponder (`radios`).
+    pub radios: super::radios::Radios,
 }
 
 impl Systems {
@@ -396,5 +414,6 @@ impl Systems {
         .chain(touchdown)
         .chain(self.brakes.map(f64::to_bits))
         .chain(self.autopilot.words())
+        .chain(self.radios.words())
     }
 }

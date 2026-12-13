@@ -82,7 +82,7 @@ const fn dial(name: &'static str, min: i32, max: i32, at: i32, tip: &'static str
 
 /// Every item, in the order of their wire index. New items go at the end: the index is what a log's `set` line and
 /// a host's `sim_set` name by position, and a saved state stores the values in this order.
-pub const ITEMS: [Item; 65] = [
+pub const ITEMS: [Item; 67] = [
     // Electrical switches (the rocker row below the panel's left side).
     switch("master_battery", 1, "MASTER, battery half (BAT): connects the battery to the bus through the battery contactor"),
     switch("master_alternator", 1, "MASTER, alternator half (ALT): energises the alternator's field through the regulator"),
@@ -190,6 +190,9 @@ pub const ITEMS: [Item; 65] = [
     dial("ap_vertical", 0, 1, 0, "Autopilot vertical mode: 0 VS (the selected vertical speed), 1 ALT (holds the altitude when selected)"),
     dial("ap_vs", -1500, 1500, 0, "Autopilot selected vertical speed, ft/min"),
     breaker("cb_autopilot", 5, "AUTOPILOT: the autopilot's computer and servos"),
+    // The DME (c172::radios).
+    dial("dme_source", 0, 2, 0, "DME channel: 0 NAV 1, 1 HOLD (keeps the channel it had), 2 NAV 2"),
+    breaker("cb_dme", 3, "DME"),
 ];
 
 /// Number of items.
@@ -359,4 +362,6 @@ pub mod id {
     pub const AP_LATERAL: usize = at("ap_lateral");
     pub const AP_VERTICAL: usize = at("ap_vertical");
     pub const AP_VS: usize = at("ap_vs");
+    pub const DME_SOURCE: usize = at("dme_source");
+    pub const CB_DME: usize = at("cb_dme");
 }

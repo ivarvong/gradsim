@@ -5,7 +5,7 @@ the cockpit renderer (lookdev-aircraft), the page's instruments, sound, and tool
 added at the end of each list as systems arrive. The authoritative lists are always the ones the core exports in its
 schema (`sim_schema_ptr`): `fields`, `panel`, `settable`. This page explains them.
 
-Snapshot schema **8**. Saved-state format **4**. Log format **5**.
+Snapshot schema **9**. Saved-state format **5**. Log format **5**.
 
 ## Two directions
 
@@ -44,6 +44,7 @@ The items, in index order (new items are appended, never reordered):
 | Radios | `com1_active`, `com1_standby`, `com1_transfer` (button), `nav1_active`, `nav1_standby`, `nav1_transfer`, `com2_*`, `nav2_*` likewise, `obs1`, `obs2` (degrees), `adf_frequency`, `adf_mode` (0 off, 1 ADF, 2 ANT, 3 BFO), `adf_card` (degrees), `transponder_code`, `transponder_mode` (0 OFF, 1 SBY, 2 ON, 3 ALT, 4 TST), `transponder_ident` (button), `audio` (bits: 1 COM1, 2 COM2, 4 NAV1, 8 NAV2, 16 ADF, 32 DME, 64 MKR, 128 speaker), `mic` (1, 2), `marker` (0 LO, 1 HI, 2 TEST) |
 | Preflight | `sump_left`, `sump_right`, `sump_strainer` (buttons: each press drains a sample cup of 0.06 kg from that point, water first) |
 | Autopilot | `heading_bug` (degrees on the heading indicator's card), `autopilot` (switch: engage), `ap_lateral` (0 ROL, 1 HDG, 2 NAV, 3 APR), `ap_vertical` (0 VS, 1 ALT: holds the altitude it had when selected), `ap_vs` (ft/min, -1500..1500), `cb_autopilot` 5 |
+| DME (schema 9) | `dme_source` (0 NAV 1, 1 HOLD: keeps the channel it had, 2 NAV 2), `cb_dme` 3 |
 
 The breaker amperages and the loads behind them are estimates for the 172P (README, "Systems"), not the type
 certificate's wiring diagram.
@@ -58,7 +59,8 @@ instructor's action, logged like any set). The same names are used by the scenar
 `magneto_right`, `oil_leak`, `stuck_valve`, `induction`, `regulator`, `battery`, `vent_left`, `vent_right`,
 `short_landing_light`, `short_pitot_heat`, `flap_motor`, `attitude_indicator`, `heading_indicator`,
 `turn_coordinator` (its motor: the rotor runs down, the flag shows, the autopilot disconnects), `nav1`, `nav2`,
-`trim_runaway` (the electric trim drives nose down while `cb_autopilot` is in), `brake_left`, `brake_right` (no fluid).
+`trim_runaway` (the electric trim drives nose down while `cb_autopilot` is in), `brake_left`, `brake_right` (no fluid),
+`dme` (blank), `transponder` (no replies), `encoder` (replies without mode C altitude), `adf` (the needle stops).
 
 A failure set by an instructor traps the static or pitot pressure on its first tick, as a scheduled one does.
 
@@ -109,6 +111,19 @@ Units are SI unless given; `describe()` in `core/src/trajectory.rs` holds each f
 | `autopilot_trim` | fraction | the trim the autopilot's auto-trim has run in, added to the pilot's (it stays after a disconnect) |
 | `autopilot_glideslope` | bool | APR has captured the glideslope |
 | `autopilot_roll_servo`, `autopilot_pitch_servo` | fraction | the servos' travel added to the pilot's roll and pitch |
+| `dme_valid` | bool | schema 9: the DME is locked on a station |
+| `dme_range` | nm | slant range to the DME's antenna |
+| `dme_ground_speed` | kt | the slant range's closure rate, smoothed (the ground speed only flying straight at the station) |
+| `dme_minutes` | min | time to the station at that speed (0 when not closing) |
+| `adf_needle` | deg | the ADF needle, relative to the nose, clockwise |
+| `adf_bearing` | deg | the bearing read on the `adf_card` under the needle |
+| `adf_signal` | bool | a beacon received (the needle is live) |
+| `marker_outer`, `marker_middle`, `marker_inner` | bool | the marker lamps (blue, amber, white) |
+| `transponder_replying` | bool | ON or ALT, powered and working |
+| `transponder_reply_code` | code | the code it sends |
+| `transponder_ident_active` | bool | IDENT's special position pulse (18 s) |
+| `transponder_lamp` | bool | the reply lamp (IDENT or TST; there is no radar to interrogate it) |
+| `transponder_altitude`, `transponder_altitude_valid` | ft, bool | mode C: the pressure altitude (29.92 datum) to the nearest 100 ft |
 
 The attitude and heading indicators (`attitude_pitch`, `attitude_roll`, `heading_indicator`, schema 7) are now free
 gyros (`core/src/c172/instruments.rs`): the attitude gyro erects toward the apparent vertical at 8 deg/min, so it
@@ -124,6 +139,13 @@ The nav receivers (`core/src/c172/avionics.rs`) are powered from the avionics bu
 service volumes. The autopilot is rate-based: it reads the turn coordinator (it disconnects when that flags), the
 heading indicator for HDG, NAV 1 for NAV and APR, and the static pressure for VS and ALT. Its servos add to the
 pilot's stick, so a host that shows the yoke should show stick plus servo.
+
+The radios (`core/src/c172/radios.rs`, schema 9) use FAA NASR's stations (`core/src/nav.rs`, cycle of 26 November
+2026): the DME ranges on the DME paired with the NAV frequency (the three VOR/DMEs, and Westchester's ILS/DME on
+109.70, channel 34X; Beale's localizers have none), the ADF on the four NDBs near Westchester (FR 407, IS 366, SKU 261,
+SW 335 kHz; none near Beale), and the marker lamps light only on TEST (NASR lists no marker beacons at either field).
+The transponder's mode C reports the static source's pressure altitude whatever the altimeter is set to, so a blocked
+static port freezes it.
 
 The brakes heat as they stop the aircraft and fade above about 250 K over the air (state words `brakes`, zero when
 cold): three hard stops back to back from 55 KIAS take 159, 237 and 278 m.
@@ -146,7 +168,8 @@ everywhere. Without weather the scenario's value is fixed at spawn.
 
 ## Compatibility
 
-A saved state of format 3 opens on the core build that saved it (`web/core-archive.js`), or on this one from its
+A saved state of format 3 or 4 opens on the core build that saved it (format 4 is core 7c717502, Ship 15) (`web/core-archive.js`), or on this one from its
 motion alone. Logs of formats 2-4 replay as before; a page writes format 4 when a flight has no `set`, so older
 hosts still read it. Archived cores lack `sim_set` and `sim_panel_ptr`: `core.set` throws and `core.panel()` is
-empty on them.
+empty on them. A log's `set` names panel items and failures by name, so a format 5 log written before schema 9
+replays on this core: the items and failures it adds come after the old ones.

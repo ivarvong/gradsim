@@ -52,10 +52,13 @@ pub struct Receiver {
     pub glideslope_valid: bool,
     /// The course the needle is against, degrees magnetic: the OBS for a VOR, the localizer's inbound course.
     pub course: f64,
+    /// The tuned approach's glide path angle, deg (0 for a VOR).
+    pub glide: f64,
 }
 
 impl Receiver {
-    pub const OFF: Receiver = Receiver { needle: 0.0, flag: 2, localizer: false, glideslope: 0.0, glideslope_valid: false, course: 0.0 };
+    pub const OFF: Receiver =
+        Receiver { needle: 0.0, flag: 2, localizer: false, glideslope: 0.0, glideslope_valid: false, course: 0.0, glide: 0.0 };
 }
 
 /// Where the receiver is: latitude, longitude (deg), altitude above mean sea level (m), height above the ground (m),
@@ -97,7 +100,7 @@ pub fn receiver(panel: &Panel, k: usize, powered: bool, at: &Position) -> Receiv
         let gs = in_volume && sight && r.glideslope_valid && off <= GS_VOLUME.1 && range <= GS_VOLUME.0;
         let course = wrap360(ap.inbound_true - at.variation);
         if !(in_volume && sight) {
-            return Receiver { localizer: true, course, ..Receiver::OFF };
+            return Receiver { localizer: true, course, glide: ap.glide_deg, ..Receiver::OFF };
         }
         return Receiver {
             needle: r.localizer,
@@ -106,6 +109,7 @@ pub fn receiver(panel: &Panel, k: usize, powered: bool, at: &Position) -> Receiv
             glideslope: if gs { r.glideslope } else { 0.0 },
             glideslope_valid: gs,
             course,
+            glide: ap.glide_deg,
         };
     }
     let Some(station) = nav::vor_on(mhz) else {
@@ -165,8 +169,6 @@ pub const ALT_RATE: f64 = 500.0 * FT / 60.0;
 /// The pitch loop on vertical speed: proportional (per m/s) and integral (per m) gains. CHOSEN.
 pub const VS_P: f64 = 0.06;
 pub const VS_I: f64 = 0.015;
-/// tan(3 deg), the glide path flown (the approaches in `nav` are 3 deg).
-const TAN_GLIDE: f64 = 0.052_407_779_283_041_2;
 /// The glideslope: vertical speed per full-scale needle, m/s. CHOSEN.
 pub const GS_GAIN: f64 = 3.0;
 /// A runaway trim's rate, share of full trim per second. CHOSEN (full nose down in about 20 s).
@@ -289,8 +291,10 @@ pub fn advance(a: &Autopilot, panel: &Panel, x: &Sensed, dt: f64) -> Autopilot {
     let gs = x.nav1.glideslope_valid && lateral == APR;
     let glideslope = gs && (a.glideslope != 0.0 || x.nav1.glideslope.abs() <= GS_CAPTURE);
     let want = if glideslope {
-        // The path's descent at this ground speed, and the needle (positive: above, so descend more).
-        -x.ground_speed * TAN_GLIDE - GS_GAIN * x.nav1.glideslope
+        // The path's descent at this ground speed (the tuned approach's angle: Beale 15's is 2.75 deg), and the needle
+        // (positive: above, so descend more).
+        let g = x.nav1.glide * DEG;
+        -x.ground_speed * num::sin(g) / num::cos(g) - GS_GAIN * x.nav1.glideslope
     } else if vertical == ALT {
         (ALT_GAIN * (held - x.altitude)).clamp(-ALT_RATE, ALT_RATE)
     } else {

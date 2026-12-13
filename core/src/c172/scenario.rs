@@ -373,6 +373,7 @@ impl Scenario {
             strike_parts: 0,
             touchdown: None,
             air_time: 0.0,
+            radios: Default::default(),
             brakes: [0.0; 2],
             autopilot: Default::default(),
         }

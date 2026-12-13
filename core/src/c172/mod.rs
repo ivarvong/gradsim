@@ -29,6 +29,7 @@ pub mod observe;
 pub mod panel;
 pub mod powerplant;
 pub mod propeller;
+pub mod radios;
 pub mod scenario;
 pub mod systems;
 pub mod trim;
@@ -986,6 +987,11 @@ impl C172 {
         let systems = Systems { brakes: self.brake_heat(d, s, u, env, t, m, speed, ambient, dt), ..systems };
         let autopilot = self.autopilot(&systems, &d.systems, &panel, &electrical, &sensed, env, t, m, dt);
         let systems = Systems { autopilot, ..systems };
+        let (power, _) = self.radio_power(&systems, &panel, &electrical);
+        let at = self.position(env, t, m, 0.0);
+        let heading = instruments::true_attitude(&sensed)[2] / core::f64::consts::PI * 180.0;
+        let radios = radios::advance(&d.systems.radios, &panel, &power, &at, heading, dt);
+        let systems = Systems { radios, ..systems };
         Discrete { turbulence, gusts: d.gusts.map(|g| g.advance(dt)), flaps, engine, systems, panel, electrical, fuel, ..*d }
     }
 
@@ -1100,6 +1106,39 @@ impl C172 {
         let bus = electrical.avionics >= electrical::DROPOUT;
         [(0, id::CB_NAV_COM_1, System::Nav1), (1, id::CB_NAV_COM_2, System::Nav2)]
             .map(|(k, cb, fault)| avionics::receiver(panel, k, bus && panel.on(cb) && !systems.has(fault), &at))
+    }
+
+    /// Which radios have power and work (the avionics bus, their breakers, their failures): the DME, the ADF and the
+    /// audio panel; and the transponder.
+    pub fn radio_power(&self, systems: &Systems, panel: &panel::Panel, electrical: &Electrical) -> (radios::Power, bool) {
+        let bus = electrical.avionics >= electrical::DROPOUT;
+        let power = radios::Power {
+            dme: bus && panel.on(id::CB_DME) && !systems.has(System::Dme),
+            adf: bus && panel.on(id::CB_ADF) && !systems.has(System::Adf),
+            audio: bus && panel.on(id::CB_AUDIO),
+        };
+        (power, bus && panel.on(id::CB_TRANSPONDER) && !systems.has(System::Transponder))
+    }
+
+    /// What the DME, the ADF and the marker lamps show, and what the transponder sends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn radios<E: Env>(
+        &self,
+        systems: &Systems,
+        panel: &panel::Panel,
+        electrical: &Electrical,
+        env: &E,
+        t: Time,
+        m: &Motion,
+    ) -> (radios::Dme, radios::Adf, radios::Transponder) {
+        let (power, xpdr) = self.radio_power(systems, panel, electrical);
+        let encoder = !systems.has(System::Encoder);
+        let at = self.position(env, t, m, 0.0);
+        (
+            radios::dme(&systems.radios),
+            radios::adf(&systems.radios, panel, &power, &at),
+            radios::transponder(&systems.radios, panel, xpdr, encoder, systems.instruments.last_altitude),
+        )
     }
 
     /// The autopilot after a tick, from the instruments it reads (`new` the systems after it, `old` before).
@@ -1438,6 +1477,7 @@ pub fn set(s: &mut State, i: usize, value: i32, fuel_on: bool) -> Result<(), pan
                     _ if i == id::SUMP_LEFT => d.fuel.water[0] = (d.fuel.water[0] - fuel::SAMPLE).max(0.0),
                     _ if i == id::SUMP_RIGHT => d.fuel.water[1] = (d.fuel.water[1] - fuel::SAMPLE).max(0.0),
                     _ if i == id::SUMP_STRAINER => d.fuel.strainer = (d.fuel.strainer - fuel::SAMPLE).max(0.0),
+                    _ if i == id::TRANSPONDER_IDENT => d.systems.radios.spi = radios::SPI_TIME,
                     _ => {}
                 }
             }

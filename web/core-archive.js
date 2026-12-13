@@ -17,7 +17,7 @@ import { buildId, loadCore } from "./sim-host.js";
  */
 export const CORE_ABI = {
   version: 1,
-  schema: [7, 8],
+  schema: [7, 9],
   exports: ["memory", "sim_schema_ptr", "sim_schema_len", "sim_inbox", "sim_build", "sim_vehicle", "sim_scenario", "sim_terrain_tile", "sim_terrain_coarse_tile",
     "sim_terrain_outside", "sim_sr71_start", "sim_init", "sim_init_airborne", "sim_controls_ptr", "sim_step_controls", "sim_snapshot_ptr", "sim_snapshot_len",
     "sim_state_save", "sim_state_load", "sim_outbox_ptr", "sim_outbox_len"],

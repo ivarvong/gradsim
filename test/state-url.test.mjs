@@ -107,7 +107,7 @@ test("a C172 instant goes through a URL into a fresh core and flies the same bit
 
 test("the head of an older saved-state format still reads, so its build can be found or its motion adopted", async () => {
   const { blob } = await roundTrip("?mode=flight&start=final&scenario=gusty&view=chase", c172Law, 20, 40, PAGE);
-  assert.equal(CORE_STATE_FORMAT, 4);
+  assert.equal(CORE_STATE_FORMAT, 5);
   const older = Uint8Array.from(blob);
   new DataView(older.buffer).setBigUint64(8, 2n, true);
   const read = readHeader(older);
@@ -241,10 +241,11 @@ test("the longest state link stays under the limit", async () => {
   // leaves zero, such as a panel at its running positions, no faults and no water, stay zero), the largest page state,
   // and a query with every key. Since saved-state format 4 (the systems, 205 words) a state with every word non-zero
   // no longer fits 2,000 characters: docs/deeplinks.md. The instruments, brakes and autopilot (226 words) add words
-  // that are zero in a normal flight but the gyros' and compass's few.
+  // that are zero in a normal flight but the gyros' and compass's few. The radios (format 5: the DME, the ADF needle,
+  // IDENT; the DME's panel items; a heat for every breaker) make 235, the DME's four non-zero when it is locked.
   const core = await coreFor({ vehicle: "c172", scenario: "gusty", start: "final" });
   const real = core.saveState(), words = real.length / 8;
-  assert.ok(words <= 226, `a gusty state is ${real.length} bytes`);
+  assert.ok(words <= 235, `a gusty state is ${real.length} bytes`);
   const full = new Uint8Array(real.length);
   const at = new DataView(real.buffer, real.byteOffset, real.byteLength);
   for (let i = 0; i < words; i++) if (at.getBigUint64(i * 8, true) !== 0n) full.fill(0xa5, i * 8, i * 8 + 8);

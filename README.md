@@ -1888,7 +1888,29 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   | VS +500 ft/min, full throttle | selected | 500 +- 50 | 496 |
   | I-HPN 16 coupled, 15 deg intercept below the glideslope | FAA-S-ACS-8C (3/4 scale) | LOC and GS within 3/4 scale, 6 to 1 nm | captured at 86 s; LOC 0.02, GS 0.13 |
   | Breaker pulled | design | disengaged, servos free, trim stays | as designed |
-- **Failures and checklists** (`systems.rs`, `scenario.rs`, `checklist.rs`): 28 failures (instructor `fail.<name>`,
+- **DME, ADF, marker lamps, transponder** (`radios.rs`; stations from FAA NASR, 28-day cycle of 26 November 2026, in
+  `nav.rs`): the DME ranges on the DME paired with NAV 1 or NAV 2, or holds its channel; slant range, the closure rate
+  as ground speed, time to station; it locks in 1.5 s (ESTIMATE). DMEs: CMK 113X, DPK 124X (its antenna 159.3 ft),
+  MYV 45X, and Westchester's ILS/DME on 109.70 (34X); Beale's localizers have none. The ADF points at FR 407, IS 366
+  (compass locators, 15 nm), SKU 261 or SW 335 kHz (MH, 25 nm; AIM TBL 1-1-8), parks at 90 deg on ANT, and holds
+  without a signal; its errors (night effect, terrain, quadrantal) are not modelled. NASR lists no marker beacons at
+  either field: the lamps light on TEST. Mode C reports the static source's pressure altitude in 100 ft steps centred
+  on each hundred (ICAO Annex 10 vol. IV 3.1.1.7.12.2.3 and its code table); IDENT 18 s (3.1.1.7.13: 15 to 30 s;
+  Mode S's timer 18 s). Failures `dme`, `transponder`, `encoder`, `adf`. NASR also corrected three localizer
+  antennas (HPN 34 by 3 m, BAB 15 by 130 m, BAB 33 by 600 m, whose derived course width is now 2.66 deg), and the
+  autopilot's glide path follows the tuned approach's angle (Beale 15's 2.75 deg; it flew 3 deg on every approach).
+  `cargo test --release --test c172_radios -- --nocapture`:
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | DME over CMK 1 nm up; 20 nm out at 6,000 ft; 45 nm at 1,000 ft; Beale's ILS | AIM 1-1-7 (slant range; 199 nm at line of sight); NASR | 1.000; 20.024; none; none | 1.000; 20.035 (tangent planes 0.01 nm apart); none; none |
+  | DME flown straight at CMK from 25 nm | AIM 1-1-7; design | searching at 1 s; 103.4 kt over the ground | 102.5 kt, 13.6 min at 23.29 nm; not valid at 1 s |
+  | DME abeam CMK at 5 nm | AIM 1-1-7 | well under 100 kt | -2.7 kt |
+  | ADF on FRIKK from 10 nm north, heading east | NASR; AIM TBL 1-1-8 | 91.7 deg relative | 91.7 deg |
+  | Mode C 949, 950, 1,049, 1,050, -49, -51 ft | ICAO Annex 10 vol. IV code table | 900, 1,000, 1,000, 1,100, 0, -100 | as the table |
+  | Mode C on a 30.30 day, 2,000 ft above HPN | AIM 4-1-20; 14 CFR 91.217 | 2,100 ft (pressure altitude 2,091; altimeter at QNH 2,439) | 2,100; frozen after the static port blocks in a 300 ft descent |
+  | IDENT | ICAO Annex 10 vol. IV 3.1.1.7.13 | on at 17 s, off at 18.5 s | as expected |
+- **Failures and checklists** (`systems.rs`, `scenario.rs`, `checklist.rs`): 32 failures (instructor `fail.<name>`,
   scheduled, or `random_failures` drawn from the scenario's seed) and the section 3 style checklists that cure or
   contain them. `cargo test --release --test c172_failures -- --nocapture`:
 

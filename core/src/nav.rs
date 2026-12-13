@@ -80,8 +80,9 @@ const HPN_16: Ils = Ils {
     localizer_lat: 41.057630,
     localizer_lon: -73.699588,
 };
-/// Westchester ILS runway 34, I-OJZ, on the same frequency as runway 16 (the two are reciprocal). The antenna and
-/// the course width are derived: 1,000 ft past the stop end, and the width that is 700 ft at the threshold.
+/// Westchester ILS runway 34, I-OJZ, on the same frequency as runway 16 (the two are reciprocal). The antenna is FAA
+/// NASR's (28-day cycle of 26 November 2026, ILS_BASE); the course width is derived, the width that is 700 ft at the
+/// threshold.
 const HPN_34: Ils = Ils {
     ident: "IOJZ",
     runway: "HPN 34",
@@ -93,11 +94,12 @@ const HPN_34: Ils = Ils {
     threshold_lon: -73.70140236,
     threshold_elev_m: 379.8 * FT,
     tch_m: 56.0 * FT,
-    localizer_lat: 41.07792998,
-    localizer_lon: -73.71511902,
+    localizer_lat: 41.07795441,
+    localizer_lon: -73.71514363,
 };
-/// Beale ILS runway 15, I-BAB. Localizer 109.50, course width 6.00°, glide path 2.75°, threshold crossing 54 ft,
-/// antenna 1,000 ft past the stop end, all published (airport-data, FAA NASR).
+/// Beale ILS runway 15, I-BAB. Localizer 109.50, course width 6.00°, glide path 2.75°, threshold crossing 54 ft
+/// (airport-data, FAA NASR). The antenna is FAA NASR's (cycle of 26 November 2026, ILS_BASE; it was placed 130 m
+/// away, 1,000 ft past the stop end).
 const BAB_15: Ils = Ils {
     ident: "IBAB",
     runway: "BAB 15",
@@ -109,26 +111,83 @@ const BAB_15: Ils = Ils {
     threshold_lon: -121.44335119,
     threshold_elev_m: 112.7 * FT,
     tch_m: 54.0 * FT,
-    localizer_lat: 39.111282,
-    localizer_lon: -121.425793,
+    localizer_lat: 39.11014216,
+    localizer_lon: -121.42534055,
 };
-/// Beale ILS runway 33, I-MIZ. The antenna and the course width are derived, as for HPN 34.
+/// Beale ILS runway 33, I-MIZ. The antenna is FAA NASR's (cycle of 26 November 2026, ILS_BASE; it was placed 1,000 ft
+/// past the stop end, 600 m from where it stands); the course width is derived, as for HPN 34.
 const BAB_33: Ils = Ils {
     ident: "IMIZ",
     runway: "BAB 33",
     frequency_mhz: 109.50,
     inbound_true: 341.0,
-    course_width: 3.08,
+    course_width: 2.66,
     glide_deg: 3.0,
     threshold_lat: 39.12049117,
     threshold_lon: -121.42982275,
     threshold_elev_m: 105.1 * FT,
     tch_m: 51.0 * FT,
-    localizer_lat: 39.15430627,
-    localizer_lon: -121.44449918,
+    localizer_lat: 39.15964963,
+    localizer_lon: -121.44679305,
 };
 
 pub const APPROACHES: &[Ils] = &[HPN_16, HPN_34, BAB_15, BAB_33];
+
+/// A DME's antenna: the frequency it is paired with (MHz), its channel, where it stands.
+pub struct DmeSite {
+    pub ident: &'static str,
+    pub frequency_mhz: f64,
+    pub channel: &'static str,
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub elevation_m: f64,
+}
+
+/// The DMEs, from FAA NASR (28-day cycle of 26 November 2026: NAV_BASE, NAV_RMK, ILS_DME). The three VOR/DMEs have
+/// their DME at the VOR (Deer Park's antenna 159.3 ft high, NAV_RMK: "DME ELEV: 159.3 3RD PARTY SURVEY 30 JUN 2011");
+/// Westchester's two localizers share one DME, channel 34X, between the runways (its two records give 444.2 and
+/// 445.8 ft; the mean). Beale's localizers have none.
+pub const DMES: &[DmeSite] = &[
+    DmeSite { ident: "CMK", frequency_mhz: 116.60, channel: "113X", lat_deg: 41.28008941, lon_deg: -73.58132641, elevation_m: 692.8 * FT },
+    DmeSite { ident: "DPK", frequency_mhz: 117.70, channel: "124X", lat_deg: 40.79176669, lon_deg: -73.30367738, elevation_m: 159.3 * FT },
+    DmeSite { ident: "MYV", frequency_mhz: 110.80, channel: "45X", lat_deg: 39.09864475, lon_deg: -121.57305752, elevation_m: 61.6 * FT },
+    DmeSite { ident: "IHPN", frequency_mhz: 109.70, channel: "34X", lat_deg: 41.07735369, lon_deg: -73.71357758, elevation_m: 445.0 * FT },
+];
+
+/// The DME paired with `frequency_mhz`, if one is tuned (within half a channel).
+pub fn dme_on(frequency_mhz: f64) -> Option<&'static DmeSite> {
+    DMES.iter().find(|d| (d.frequency_mhz - frequency_mhz).abs() < 0.02)
+}
+
+/// The true bearing (deg) and horizontal distance (m) from a point to a DME's or a beacon's antenna.
+pub fn bearing_distance_to(lat: f64, lon: f64, to_lat: f64, to_lon: f64) -> (f64, f64) {
+    bearing_distance(lat, lon, to_lat, to_lon)
+}
+
+/// A non-directional beacon: ident, frequency (kHz), where it stands, and its service volume's radius (m).
+pub struct Ndb {
+    pub ident: &'static str,
+    pub frequency_khz: i32,
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub elevation_m: f64,
+    pub range_m: f64,
+}
+
+/// The NDBs in service within 40 nm of Westchester, from FAA NASR (cycle of 26 November 2026, NAV_BASE). Their
+/// service volumes are AIM TBL 1-1-8's for their class: a compass locator (LOM) 15 nm, an MH beacon 25 nm (Neely is
+/// both; the larger). NASR lists none within 45 nm of Beale.
+pub const NDBS: &[Ndb] = &[
+    Ndb { ident: "FR", frequency_khz: 407, lat_deg: 40.77651602, lon_deg: -73.48245663, elevation_m: 141.8 * FT, range_m: 15.0 * NM },
+    Ndb { ident: "IS", frequency_khz: 366, lat_deg: 40.72902211, lon_deg: -73.19023211, elevation_m: 12.3 * FT, range_m: 15.0 * NM },
+    Ndb { ident: "SKU", frequency_khz: 261, lat_deg: 41.52801027, lon_deg: -74.04497472, elevation_m: 520.0 * FT, range_m: 25.0 * NM },
+    Ndb { ident: "SW", frequency_khz: 335, lat_deg: 41.48580136, lon_deg: -74.22802225, elevation_m: 407.7 * FT, range_m: 25.0 * NM },
+];
+
+/// The beacon on `khz`, if one is tuned.
+pub fn ndb_on(khz: i32) -> Option<&'static Ndb> {
+    NDBS.iter().find(|n| n.frequency_khz == khz)
+}
 
 /// The VOR is unusable where the station stands more than this far above the horizontal: the cone of confusion.
 const CONE_ELEVATION_DEG: f64 = 50.0;

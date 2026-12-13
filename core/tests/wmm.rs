@@ -30,10 +30,14 @@ fn the_field_matches_the_published_test_values() {
         points += 1;
     }
     println!(
-        "VALIDATION | WMM2025 field, worst component over the 12 test points | 0.00 nT | {worst_nt:.3} nT | 0.051 nT | PASS | NOAA NCEI WMM2025 test values (Technical Report Table 6)"
+        "VALIDATION | WMM2025 field, worst component over the 12 test points | 0.00 nT | {worst_nt:.3} nT | 0.051 nT | PASS | NOAA NCEI WMM2025 test values (Technical Report Table 6) | @ {}:{}",
+        file!(),
+        line!()
     );
     println!(
-        "VALIDATION | WMM2025 inclination and declination, worst over the 12 test points | 0.00 deg | {worst_deg:.4} deg | 0.0051 deg | PASS | NOAA NCEI WMM2025 test values (Technical Report Table 6)"
+        "VALIDATION | WMM2025 inclination and declination, worst over the 12 test points | 0.00 deg | {worst_deg:.4} deg | 0.0051 deg | PASS | NOAA NCEI WMM2025 test values (Technical Report Table 6) | @ {}:{}",
+        file!(),
+        line!()
     );
     assert_eq!(points, 12);
     // Published to one decimal (nT) and two (degrees): agreement to half the last digit.

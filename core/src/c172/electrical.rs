@@ -78,7 +78,7 @@ pub struct Load {
 
 /// Loads with fixed draw. The flap motor, the panel lights' dimmer, the turn coordinator's spin-up, the pitot heater
 /// and the starter are added in `solve` by what they are doing. Currents are ESTIMATES at 28 V.
-pub const LOADS: [Load; 13] = [
+pub const LOADS: [Load; 14] = [
     Load { name: "instruments", breaker: id::CB_INSTRUMENTS, switch: None, avionics: false, amps: 0.6 },
     Load { name: "beacon", breaker: id::CB_BEACON, switch: Some(id::BEACON), avionics: false, amps: 2.0 },
     Load { name: "landing_light", breaker: id::CB_LANDING_LIGHT, switch: Some(id::LANDING_LIGHT), avionics: false, amps: 8.0 },
@@ -89,10 +89,13 @@ pub const LOADS: [Load; 13] = [
     Load { name: "nav_com_1", breaker: id::CB_NAV_COM_1, switch: None, avionics: true, amps: 2.5 },
     Load { name: "nav_com_2", breaker: id::CB_NAV_COM_2, switch: None, avionics: true, amps: 2.5 },
     Load { name: "adf", breaker: id::CB_ADF, switch: None, avionics: true, amps: 0.6 },
-    Load { name: "transponder", breaker: id::CB_TRANSPONDER, switch: None, avionics: true, amps: 1.2 },
+    // Off draws nothing (`transponder_mode` 0); standby keeps it warm. ESTIMATE as the rest.
+    Load { name: "transponder", breaker: id::CB_TRANSPONDER, switch: Some(id::TRANSPONDER_MODE), avionics: true, amps: 1.2 },
     Load { name: "audio", breaker: id::CB_AUDIO, switch: None, avionics: true, amps: 0.5 },
     // The autopilot's computer and servos, engaged. ESTIMATE.
     Load { name: "autopilot", breaker: id::CB_AUTOPILOT, switch: Some(id::AUTOPILOT), avionics: true, amps: 2.0 },
+    // The DME. ESTIMATE.
+    Load { name: "dme", breaker: id::CB_DME, switch: None, avionics: true, amps: 1.0 },
 ];
 /// The variable loads' currents at 28 V: pitot heat, the flap motor running, panel lights at full, the turn
 /// coordinator's gyro running and spinning up. ESTIMATES.
@@ -140,8 +143,19 @@ pub struct Electrical {
     pub polarisation: f64,
 }
 
-/// Number of breakers on the panel.
-pub const BREAKERS: usize = 18;
+/// Number of breakers on the panel. (Counted from the panel: it was a written 18 when `cb_autopilot` made 19, so that
+/// breaker had no heat and could not trip.)
+pub const BREAKERS: usize = {
+    let mut k = 0;
+    let mut i = 0;
+    while i < ITEMS.len() {
+        if let super::panel::Kind::Breaker(_) = ITEMS[i].kind {
+            k += 1;
+        }
+        i += 1;
+    }
+    k
+};
 
 /// The panel indices of the breakers, in order.
 pub fn breakers() -> [usize; BREAKERS] {
@@ -357,16 +371,7 @@ pub fn solve(e: &Electrical, panel: &mut Panel, demand: &Demand, faults: &Faults
         if !panel.on(item) {
             return 0.0;
         }
-        let v = if item == id::CB_NAV_COM_1
-            || item == id::CB_NAV_COM_2
-            || item == id::CB_ADF
-            || item == id::CB_TRANSPONDER
-            || item == id::CB_AUDIO
-        {
-            avionics_bus
-        } else {
-            bus
-        };
+        let v = if LOADS.iter().any(|l| l.breaker == item && l.avionics) { avionics_bus } else { bus };
         let mut amps: f64 =
             LOADS.iter().filter(|l| l.breaker == item && l.switch.is_none_or(|s| panel.on(s))).map(|l| l.amps * v / 28.0).sum();
         if item == id::CB_PITOT_HEAT && panel.on(id::PITOT_HEAT) {

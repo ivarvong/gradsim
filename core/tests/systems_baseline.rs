@@ -145,13 +145,16 @@ fn the_motion_through_the_systems_flights() {
     // - every flight, at the integration merge of fd-frontier (96d029f): its identified aerodynamics (the flight
     //   dynamics agent's, not this branch's). Before it: d623fc2978ffef43, b100c3879bd76ae5, 96e3b0f8c4f4a993,
     //   17aead5f30b3ee56, 1bbe9907c64faaa8, 0624343ddb58613c. The atmos merge after it moved none.
+    // - start and idle_flaps, since the DME joined the avionics bus (1.0 A, ESTIMATE): in these two the bus is below
+    //   the regulator's voltage (cranking; the alternator short at idle), so another load moves it. Shown by setting
+    //   the DME's current to zero alone: both return to a7fc7ebb6ee875e0 and aa70d56b204fd70f.
     let now = [
         0x1fe4_22a4_0efc_29ab_u64,
         0x8e62_47e1_f461_79ce,
-        0xa7fc_7ebb_6ee8_75e0,
+        0xc63e_7637_4b60_3adb,
         0x589e_a64f_5c8c_3bd6,
         0xd3cd_6316_2153_515c,
-        0xaa70_d56b_204f_d70f,
+        0xf1de_c20e_5cfc_0824,
     ];
     assert_eq!(got.map(|g| g.1), now);
 }
