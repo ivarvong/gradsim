@@ -30,7 +30,8 @@ struct Lab {
   test: vec4f,    // checks against an independent Monte Carlo (notebook L16-L17, sphere_mc.py / sphere_bw.py): x 1 = an
                   // analytic sphere (radius 0.7, centre 0.75 up); y 1 = ratio-tracked sun all the way; z 1 = two HG lobes
                   // only; w 1 = exact sphere density and transmittance, no sky
-  view: vec4f,    // x: exposure the view applies before its tone curve (xs=; the fit measures at a tenth so nothing clips)
+  view: vec4f,    // x: exposure the view applies before its tone curve (xs=; the fit measures at a tenth so nothing clips);
+                  // y 1 = no sky light on escaped paths (nosky=; implied by exact=)
   spheres: array<vec4f, ${MAX_SPHERES}>,
 }
 @group(0) @binding(0) var<uniform> U: Lab;
@@ -223,7 +224,7 @@ fn nee(p0: vec3f) -> f32 {
     if (U.test.z < 0.5) { thr *= phaseCloud(c, gH) / mix(hgP(c, gH), hgP(c, gD), wD); }
     d = turn(d, c, rnd() * 2.0 * PI);
   }
-  if (!inBox(pos) || !alive) { L += thr * select(vec3f(0.0), skyL(d), scattered && U.test.w < 0.5); }
+  if (!inBox(pos) || !alive) { L += thr * select(vec3f(0.0), skyL(d), scattered && U.test.w < 0.5 && U.view.y < 0.5); }
   let a = select(0.0, 1.0, scattered);
   let n = U.p2.z;
   let prev = textureLoad(prevT, vec2i(px), 0);
@@ -430,7 +431,7 @@ async function boot() {
   function targets() {
     for (const t of acc) t.destroy();
     ptW = Math.ceil(canvas.width / 2); ptH = Math.ceil(canvas.height / 2);
-    acc = [0, 1].map((k) => device.createTexture({ label: "lab accumulation " + k, format: "rgba32float", size: [ptW, ptH], usage: U32.RENDER_ATTACHMENT | U32.TEXTURE_BINDING }));
+    acc = [0, 1].map((k) => device.createTexture({ label: "lab accumulation " + k, format: "rgba32float", size: [ptW, ptH], usage: U32.RENDER_ATTACHMENT | U32.TEXTURE_BINDING | U32.COPY_SRC }));
     const g = (k) => device.createBindGroup({ layout: lDraw, entries: [...base, { binding: 5, resource: shadowT.createView() }, { binding: 6, resource: acc[k].createView() }] });
     gPT = [g(1), g(0)]; gView = [g(0), g(1)];   // gPT[k] reads the other texture while writing acc[k]
   }
@@ -439,7 +440,7 @@ async function boot() {
   // ---- state ----
   const S = {
     kind: num("kind", 6), stage: num("stage", 8), section: num("section", 1), reach: num("reach", 0.28), split: num("split", 0), el: num("el", 24), az: num("az", 130), size: num("size", 0),
-    term: num("term", 0), sphere: num("sphere", 0), fullnee: num("fullnee", 0), hgonly: num("hgonly", 0), exact: num("exact", 0), xs: num("xs", 1), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), events: num("events", 600), mode: "orbit", fly: null,
+    term: num("term", 0), sphere: num("sphere", 0), fullnee: num("fullnee", 0), hgonly: num("hgonly", 0), exact: num("exact", 0), xs: num("xs", 1), nosky: num("nosky", 0), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), fov: num("fov", 21), events: num("events", 600), mode: "orbit", fly: null,
   };
   const DEFAULT_SIZE = { humilis: 450, mediocris: 800, congestus: 1500, tower: 2300 };
   let key = "", shadowKey = "", ptFrames = 0, flip = 0, frame = 0;
@@ -460,14 +461,14 @@ async function boot() {
     const up = [r[1] * fwd[2] - r[2] * fwd[1], r[2] * fwd[0] - r[0] * fwd[2], r[0] * fwd[1] - r[1] * fwd[0]];
     const el = S.el * RAD, az = S.az * RAD, sun = [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)];
     const R = radius();
-    UF.set([...eye, Math.tan(21 * RAD)], 0); UF.set([...r, canvas.width / canvas.height], 4); UF.set([...up, S.events], 8); UF.set([...fwd, S.term], 12);
+    UF.set([...eye, Math.tan(S.fov * RAD)], 0); UF.set([...r, canvas.width / canvas.height], 4); UF.set([...up, S.events], 8); UF.set([...fwd, S.term], 12);
     UF.set([...sun, 0.05 * R], 16);
     UF.set([S.stage, S.section >= 0.999 ? 2 : S.section, S.reach, S.split], 20);
     UF.set([S.kind, s.box, spec.count, frame], 24);
     UF.set([R, s.H, ptFrames, s.spheres.length], 28);
     UF.set([canvas.width, canvas.height, ptW, ptH], 32);
     UF.set([S.sphere, S.fullnee, S.hgonly, S.exact], 36);
-    UF.set([S.xs, 0, 0, 0], 40);
+    UF.set([S.xs, S.nosky, 0, 0], 40);
     s.spheres.forEach((b, k) => UF.set(b, 44 + k * 4));
     device.queue.writeBuffer(ubuf, 0, UF);
     return { eye, fwd, sun };
@@ -582,6 +583,19 @@ async function boot() {
     async frames(n) { for (let i = 0; i < n; i++) { render(); await device.queue.onSubmittedWorkDone(); } },
     /** A still as a PNG data URL after n frames (the path-traced side has n samples a pixel by then). */
     async capture(n = 4) { await this.frames(n); render(); return canvas.toDataURL("image/png"); },
+    /** The path tracer's accumulated radiance read back in f32 (no tone curve, nothing clipped): over the pixels whose
+     *  path scattered, mean luminance as pi L / E with E the sun's luminance illuminance (the sphere regression test,
+     *  notebook spheretest.py, compares it with sphere_mc.py / sphere_bw.py). */
+    async ptStats() {
+      const bpr = Math.ceil(ptW * 16 / 256) * 256, buf = device.createBuffer({ size: bpr * ptH, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const enc = device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: acc[flip] }, { buffer: buf, bytesPerRow: bpr }, [ptW, ptH]); device.queue.submit([enc.finish()]);
+      await buf.mapAsync(GPUMapMode.READ); const f = new Float32Array(buf.getMappedRange().slice(0)); buf.destroy();
+      let n = 0, sum = 0;
+      for (let y = 0; y < ptH; y++) for (let x = 0; x < ptW; x++) { const i = (y * bpr) / 4 + x * 4; if (f[i + 3] > 0.5) { n++; sum += 0.2126 * f[i] + 0.7152 * f[i + 1] + 0.0722 * f[i + 2]; } }
+      const sy = Math.sin(S.el * Math.PI / 180), m = 1 / Math.max(sy + 0.06, 0.03), sm = Math.min(1, Math.max(0, (sy + 0.06) / 0.08)), st = sm * sm * (3 - 2 * sm);
+      const E = [0.05, 0.105, 0.24].map((k) => 20 * Math.exp(-k * m) * st), EL = 0.2126 * E[0] + 0.7152 * E[1] + 0.0722 * E[2];
+      return { pixels: n, frames: ptFrames, E: EL, piLE: n ? Math.PI * sum / n / EL : 0 };
+    },
   };
   if (running) requestAnimationFrame(tick); else render();
 }
