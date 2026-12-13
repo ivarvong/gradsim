@@ -26,7 +26,7 @@
 // front of each full-resolution pixel (none before the front, 1 - exp(-(z - front) / (mean - front)) after: exact
 // for a uniform cloud about the camera). So the history never sees the aircraft, nothing ghosts when it crosses, and
 // thin geometry (struts, antennas) costs nothing. The limit of that model is stated in the lab notes.
-import { fullscreenPipeline } from "../gpu.js";
+import { fullscreenPipeline, shader } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL } from "../shaders/common.js";
 import { createCloudNoise, WGSL as NOISE_WGSL } from "./noise.js";
 import { createSpecimens, PUFF_WGSL, KINDS, SPECIMENS, VOX, SLOT_BASE, SPEC_DECODE_WGSL } from "./specimen.js";
@@ -295,6 +295,92 @@ fn cloudShadow(xz: vec2f, h: f32) -> f32 { if (CSU.on.x < 0.5) { return 1.0; } r
 `;
 }
 
+/** The cloud volume (perf, Qd.vol): the coarse field baked into a camera-centred 3D texture in the advected frame,
+ *  VOL_N x VOL_NY x VOL_N texels over the shell, addressed toroidally (texel i of world column i lives at i mod N, so
+ *  as the camera moves only the newly uncovered slabs are baked). fieldT: r = clear distance to the coarse cloud
+ *  (m, as cloudDensity reports it: slope up to 1.4), g = coarse density. lightT: r = optical depth toward the sun from
+ *  the texel's centre to the top of the shell (through the baked field inside the window, the shadow maps beyond).
+ *  The view march strides empty air by the distance (less the texel's diagonal and what the fine octaves can add)
+ *  and the light reads its optical depth in one look instead of eight coarse steps. */
+export const VOL_N = 256, VOL_NY = 64;
+const VOL_U_WGSL = /* wgsl */`
+struct VolU {
+  g: vec4f,   // texel m (xz), texel m (y), N, NY
+  b: vec4f,   // bottom, top of the volume (m above sea level), the baked window's first world texel column (i, k)
+  c: vec4f,   // on, band (m: texel diagonal + fine margin), light on, 0
+  d: vec4f,   // unit vector toward the sun
+}
+fn volUvw(q: vec2f, h: f32) -> vec3f { return vec3f(q.x / (VU.g.x * VU.g.z), (h - VU.b.x) / (VU.g.y * VU.g.w), q.y / (VU.g.x * VU.g.z)); }
+/** Whether advected q, height h is inside the baked window, a texel in from its sides (trilinear never wraps). */
+fn volIn(q: vec2f, h: f32) -> bool {
+  let c = (VU.b.zw + 0.5 * VU.g.z) * VU.g.x;
+  let e = (0.5 * VU.g.z - 1.0) * VU.g.x;
+  return all(abs(q - c) < vec2f(e)) && h > VU.b.x && h < VU.b.y;
+}
+`;
+const VOL_FIELD_CS = DENSITY_WGSL + VOL_U_WGSL + /* wgsl */`
+@group(0) @binding(19) var<uniform> VU: VolU;
+@group(0) @binding(20) var<uniform> BR: vec4f;   // the region: first world texel column (i, k), count (i, k)
+@group(0) @binding(21) var outF: texture_storage_3d<rgba16float, write>;
+@compute @workgroup_size(4, 4, 4) fn field(@builtin(global_invocation_id) id: vec3u) {
+  if (f32(id.x) >= BR.z || f32(id.z) >= BR.w || f32(id.y) >= VU.g.w) { return; }
+  let i = i32(BR.x) + i32(id.x); let k = i32(BR.y) + i32(id.z);
+  let q = (vec2f(f32(i), f32(k)) + 0.5) * VU.g.x;
+  let h = VU.b.x + (f32(id.y) + 0.5) * VU.g.y;
+  let w = wxAt(q);
+  var dist = 0.0; var dens = 0.0;
+  if (!cloudNear(h, w)) {
+    // The march's own skip, as a distance: outside every column, the weather map's distance to the nearest; inside
+    // one but above or below what it holds, the height to go, no more than 250 m (a neighbouring dome may be taller).
+    dist = w.a * SDF_M;
+    let top = w.g * CU.layer.y;
+    if (top > 1.0) {
+      let hr = h - CU.layer.x; let hiC = cuReach(top);
+      dist = min(select(-70.0 - hr, hr - hiC, hr > hiC), 250.0);
+    }
+    if (CU.dens.z > 0.0) {
+      let lo = CU.layer.z - 120.0; let hi2 = CU.layer.z + CU.layer.w + 260.0;
+      dist = min(dist, max(max(h - hi2, lo - h), 0.0));
+    }
+    dist = max(dist, 0.0);
+  } else {
+    let d = cloudDensity(q, h, w, VU.g.x, false);
+    dist = max(-d, 0.0); dens = max(d, 0.0);
+  }
+  let N = i32(VU.g.z);
+  textureStore(outF, vec3i(((i % N) + N) % N, i32(id.y), ((k % N) + N) % N), vec4f(min(dist, 30000.0), dens, 0.0, 1.0));
+}`;
+const VOL_LIGHT_CS = FRAME_WGSL + CLOUD_U_WGSL + VOL_U_WGSL + /* wgsl */`
+@group(0) @binding(1) var<uniform> CU: CloudU;
+@group(0) @binding(5) var linC: sampler;
+@group(0) @binding(19) var<uniform> VU: VolU;
+@group(0) @binding(20) var<uniform> BR: vec4f;
+@group(0) @binding(22) var fieldT: texture_3d<f32>;
+@group(0) @binding(23) var outL: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(24) var linV: sampler;
+` + cloudShadowWGSL({ uniform: 13, texture: 11, sampler: "linC" }) + /* wgsl */`
+@compute @workgroup_size(4, 4, 4) fn light(@builtin(global_invocation_id) id: vec3u) {
+  if (f32(id.x) >= BR.z || f32(id.z) >= BR.w || f32(id.y) >= VU.g.w) { return; }
+  let i = i32(BR.x) + i32(id.x); let k = i32(BR.y) + i32(id.z);
+  let q = (vec2f(f32(i), f32(k)) + 0.5) * VU.g.x;
+  let h = VU.b.x + (f32(id.y) + 0.5) * VU.g.y;
+  let dir = VU.d.xyz;
+  var sum = 0.0; var d = 0.0; var ds = 0.35 * min(VU.g.x, VU.g.y);
+  var qe = q; var he = h; var out = false;
+  for (var s = 0; s < 48; s++) {
+    let dm = d + 0.5 * ds;
+    qe = q + dir.xz * dm; he = h + dir.y * dm;
+    if (he > VU.b.y) { break; }
+    if (!volIn(qe, he)) { out = true; break; }
+    sum += textureSampleLevel(fieldT, linV, volUvw(qe, he), 0.0).g * ds;
+    d += ds; ds = min(ds * 1.2, 4.0 * VU.g.x);
+  }
+  var tau = sum * CU.dens.x;
+  if (out && CU.light.w > 0.0) { tau += cloudShadowTau(qe + CU.adv.xy, he) * CU.light.w; }
+  let N = i32(VU.g.z);
+  textureStore(outL, vec3i(((i % N) + N) % N, i32(id.y), ((k % N) + N) % N), vec4f(tau, 0.0, 0.0, 1.0));
+}`;
+
 const SHADOW_FS = DENSITY_WGSL + /* wgsl */`
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let k = i32(i.pos.z * 2.0 + 0.5);
@@ -323,12 +409,16 @@ const SHADOW_FS = DENSITY_WGSL + /* wgsl */`
   return vec4f(tau, tau * m1 / sum, tau * m2 / sum, 1.0);
 }`;
 
-const MARCH_FS = DENSITY_WGSL + cloudShadowWGSL({ uniform: 13, texture: 11, sampler: "linC" }) + /* wgsl */`
+const MARCH_FS = DENSITY_WGSL + VOL_U_WGSL + cloudShadowWGSL({ uniform: 13, texture: 11, sampler: "linC" }) + /* wgsl */`
 @group(0) @binding(7) var transT: texture_2d<f32>;
 @group(0) @binding(8) var skyT: texture_2d<f32>;
 @group(0) @binding(9) var apT: texture_3d<f32>;
 @group(0) @binding(10) var irrT: texture_2d<f32>;
 @group(0) @binding(12) var linW: sampler;
+@group(0) @binding(19) var<uniform> VU: VolU;
+@group(0) @binding(22) var volF: texture_3d<f32>;
+@group(0) @binding(24) var linV: sampler;
+@group(0) @binding(25) var volL: texture_3d<f32>;
 
 /** Height above sea level of camera-relative p, on the sphere (exact, and stable in f32). */
 fn heightOf(p: vec3f, alt: f32) -> f32 { let a = alt + p.y; let d2 = dot(p.xz, p.xz); let ra = EARTH_R + a; return a + d2 / (sqrt(ra * ra + d2) + ra); }
@@ -390,6 +480,10 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
     if (he > CU.ext.y || he < CU.ext.x) { break; }
     sum += max(cloudDensity(qe, he, wxAt(qe), dsf, true), 0.0) * dsf;
     d += dsf; dsf *= 2.0;
+  }
+  if (VU.c.z > 0.5 && volIn(qe, he)) {
+    // The rest from the baked volume: one look (from the end of the fine steps; above the shell nothing).
+    return sum * CU.dens.x + textureSampleLevel(volL, linV, volUvw(q + sun.xz * d, h + sun.y * d), 0.0).r;
   }
   var ds = max(s0, 40.0);
   let n = i32(CU.march.y);
@@ -529,6 +623,11 @@ fn subOff(f: u32) -> vec2f {
       var p = dir * t;
       var h = heightOf(p, alt);
       var q = camAdv + p.xz;
+      if (VU.c.x > 0.5 && skin == 0 && volIn(q, h)) {
+        // Clear air by the baked volume: its distance (slope 1.4) less the texel's diagonal and the fine octaves.
+        let free = textureSampleLevel(volF, linV, volUvw(q, h), 0.0).r / 1.4 - VU.c.y;
+        if (free > 0.0) { tPrev = t; prevEmpty = true; nSkip += 1.0; t += max(free, dt * 0.5); continue; }
+      }
       var w = wxAt(q);
       let mu = (dot(p.xz, dir.xz) + (EARTH_R + alt + p.y) * dir.y) / (EARTH_R + h);
       if (!cloudNear(h, w)) {
@@ -831,7 +930,7 @@ const COMPOSITE_FS = FRAME_WGSL + ATMOS_WGSL + /* wgsl */`
 }`;
 
 export const WGSL = { ...Object.fromEntries(Object.entries(NOISE_WGSL).map(([k, v]) => ["noise-" + k, v])), "weather-gen": WX_WGSL.gen, shadow: SHADOW_FS, march: MARCH_FS, resolve: RESOLVE_FS, composite: COMPOSITE_FS };
-export const PASS_NAMES = ["cloud-shadow", "cloud-march", "cloud-resolve", "cloud-composite"];
+export const PASS_NAMES = ["cloud-shadow", "cloud-volume", "cloud-march", "cloud-resolve", "cloud-composite"];
 
 export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView = null, width, height, weather = "scattered", quality = {} }) {
   const { device } = gpu;
@@ -861,13 +960,29 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   const pResolve = await fullscreenPipeline(gpu, "cloud resolve", RESOLVE_FS, [F16, F16]);
   const pComposite = await fullscreenPipeline(gpu, "cloud composite", COMPOSITE_FS, [{ format: F16, blend: blendOver }]);
 
+  // The cloud volume (VOL_FIELD_CS, VOL_LIGHT_CS): two 3D textures, the bake's pipelines, and up to VOL_JOBS regions
+  // a frame, each with its own small uniform.
+  const volTex = (label) => device.createTexture({ label, format: F16, dimension: "3d", size: [VOL_N, VOL_NY, VOL_N], usage: U.STORAGE_BINDING | U.TEXTURE_BINDING });
+  const volFT = volTex("cloud volume field"), volLT = volTex("cloud volume light");
+  const linV = device.createSampler({ minFilter: "linear", magFilter: "linear", addressModeU: "repeat", addressModeV: "clamp-to-edge", addressModeW: "repeat" });
+  const VUf = new Float32Array(16);
+  const vuBuf = device.createBuffer({ size: VUf.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const VOL_JOBS = 4;
+  const brBufs = Array.from({ length: VOL_JOBS }, () => device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  const cs = async (label, code, entryPoint) => device.createComputePipeline({ label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint } });
+  const pVolF = await cs("cloud volume field", VOL_FIELD_CS, "field"), pVolL = await cs("cloud volume light", VOL_LIGHT_CS, "light");
   const FB = { binding: 0, resource: { buffer: frameBuffer } }, CB = { binding: 1, resource: { buffer: cuBuf } };
   const dens = [FB, CB, { binding: 2, resource: wx.view }, { binding: 3, resource: noise.base.createView() }, { binding: 4, resource: noise.detail.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: linR },
     { binding: 14, resource: wx.instViews[0] }, { binding: 15, resource: wx.instViews[1] }, { binding: 16, resource: spec.view }];;
   const gShadow = device.createBindGroup({ layout: pShadow.getBindGroupLayout(0), entries: dens });
+  const VB = { binding: 19, resource: { buffer: vuBuf } };
+  const gVolF = brBufs.map((b) => device.createBindGroup({ layout: pVolF.getBindGroupLayout(0), entries: [...dens, VB, { binding: 20, resource: { buffer: b } }, { binding: 21, resource: volFT.createView() }] }));
+  const gVolL = brBufs.map((b) => device.createBindGroup({ layout: pVolL.getBindGroupLayout(0), entries: [CB, { binding: 5, resource: linC }, VB, { binding: 20, resource: { buffer: b } },
+    { binding: 22, resource: volFT.createView() }, { binding: 23, resource: volLT.createView() }, { binding: 24, resource: linV }, { binding: 11, resource: shadowView }, { binding: 13, resource: { buffer: csBuf } }] }));
   const gMarch = device.createBindGroup({ layout: pMarch.getBindGroupLayout(0), entries: [...dens,
     { binding: 7, resource: atmo.trans.createView() }, { binding: 8, resource: atmo.sky.createView() }, { binding: 9, resource: atmo.ap.createView() },
-    { binding: 10, resource: atmo.irr.createView() }, { binding: 11, resource: shadowView }, { binding: 12, resource: atmo.linWrapU }, { binding: 13, resource: { buffer: csBuf } }] });
+    { binding: 10, resource: atmo.irr.createView() }, { binding: 11, resource: shadowView }, { binding: 12, resource: atmo.linWrapU }, { binding: 13, resource: { buffer: csBuf } },
+    VB, { binding: 22, resource: volFT.createView() }, { binding: 24, resource: linV }, { binding: 25, resource: volLT.createView() }] });
   // What depends on the output's size: the quarter-resolution march targets, the half-resolution history, and the
   // groups that read them and the scene's depth. resize() rebuilds them (the noise, weather and shadow maps stay).
   let sized = [], marchTex = null, marchView, marchAuxView, histViews, gResolve, gComposite;
@@ -897,7 +1012,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     ultra: { div: 4, hf: 4, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, hf: 2, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, vol: 0, volLight: 0, volTexel: 96, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   // The core's thermals (web/wx/thermals.js), when the air has them: the humilis sit on its living updrafts, the
@@ -978,7 +1093,43 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     CUf.set([Qd.rimFine, Qd.coarseFirst, Qd.fineMargin, Qd.lightFine], 76);
     device.queue.writeBuffer(cuBuf, 0, CUf);
     if (!shFront) writeShadowU(null);
+    planVolume([eye[0] - adv[0], eye[2] - adv[1]], hBot, hTop, sun);
     lastAdv = adv;
+  }
+
+  // The volume's bake plan for this frame: everything when the window jumps or the weather or shell changes; the
+  // newly uncovered slabs when the camera moves on; and a sixteenth of the window refreshed a frame (round robin: the
+  // field follows the distance thinning about the camera and the thermals, the light the sun).
+  const vol = { key: "", i0: 0, k0: 0, row: 0, jobs: [] };
+  function planVolume(camQ, hBot, hTop, sun) {
+    vol.jobs = [];
+    if (!Qd.vol && !Qd.volLight) return;
+    const tx = Qd.volTexel, ty = (hTop - hBot) / VOL_NY, N = VOL_N;
+    const i0 = Math.floor(camQ[0] / tx) - N / 2, k0 = Math.floor(camQ[1] / tx) - N / 2;
+    const key = [hBot, hTop, tx, JSON.stringify(state), thKey, sun.map((v) => Math.round(v * 50)).join()].join();
+    const job = (i, k, ni, nk, light = true, field = true) => vol.jobs.push({ r: [i, k, ni, nk], light, field });
+    if (key !== vol.key || Math.abs(i0 - vol.i0) >= N || Math.abs(k0 - vol.k0) >= N) {
+      job(i0, k0, N, N);
+    } else {
+      const di = i0 - vol.i0, dk = k0 - vol.k0;
+      if (di > 0) job(vol.i0 + N, k0, di, N); else if (di < 0) job(i0, k0, -di, N);
+      if (dk > 0) job(i0, vol.k0 + N, N, dk); else if (dk < 0) job(i0, k0, N, -dk);
+      const n = N / 16; vol.row = (vol.row + 1) % 16;
+      if (vol.jobs.length < VOL_JOBS) job(i0, k0 + vol.row * n, N, n);
+    }
+    vol.key = key; vol.i0 = i0; vol.k0 = k0;
+    vol.jobs.forEach((j, n) => device.queue.writeBuffer(brBufs[n], 0, new Float32Array(j.r)));
+    const diag = Math.hypot(tx, tx, ty);
+    VUf.set([tx, ty, N, VOL_NY, hBot, hTop, i0, k0, Qd.vol ? 1 : 0, diag + Qd.fineMargin, Qd.volLight ? 1 : 0, 0, sun[0], sun[1], sun[2], 0]);
+    device.queue.writeBuffer(vuBuf, 0, VUf);
+  }
+  function encodeVolume(enc, prof) {
+    if (!vol.jobs.length) return;
+    const pass = enc.beginComputePass({ timestampWrites: prof?.writes("cloud-volume") });
+    const go = (j, n) => pass.dispatchWorkgroups(Math.ceil(j.r[2] / 4), VOL_NY / 4, Math.ceil(j.r[3] / 4));
+    pass.setPipeline(pVolF); vol.jobs.forEach((j, n) => { if (j.field) { pass.setBindGroup(0, gVolF[n]); go(j, n); } });
+    pass.setPipeline(pVolL); vol.jobs.forEach((j, n) => { if (j.light) { pass.setBindGroup(0, gVolL[n]); go(j, n); } });
+    pass.end();
   }
 
   /** The lookup's uniform: the finished maps `m` in the pair of layers `shLayer`, or none yet. */
@@ -1005,6 +1156,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   function encode(enc, prof) {
     if (!Qd.on || !gResolve || !hdrView) return;
     flip = 1 - flip;
+    encodeVolume(enc, prof);
     let pass = enc.beginRenderPass({ colorAttachments: [marchView, marchAuxView].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })), timestampWrites: prof?.writes("cloud-march") });
     pass.setPipeline(pMarch); pass.setBindGroup(0, gMarch); pass.draw(3); pass.end();
     pass = enc.beginRenderPass({ colorAttachments: [histViews[flip].color, histViews[flip].aux].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })), timestampWrites: prof?.writes("cloud-resolve") });
