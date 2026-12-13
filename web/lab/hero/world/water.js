@@ -103,6 +103,7 @@ struct VOut {
   @location(2) cur: vec4f,
   @location(3) prev: vec4f,
   @location(4) hw: vec2f,      // wave height at the vertex, surface level
+  @location(5) @interpolate(flat) lvl: f32,   // the clip level that drew it (the fragment drops the folded cells inside the finer level)
 }
 @vertex fn vs(@location(0) grid: vec2f, @builtin(instance_index) inst: u32) -> VOut {
   let L = W.clip[inst]; let s = L.z; let CN = W.q.z;
@@ -137,7 +138,7 @@ struct VOut {
   if (wf.shore < -(3.0 * sEff + 40.0)) { o.pos.z = -o.pos.w; }
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
-  o.rxz = rxz; o.rel = rel; o.hw = vec2f(d.y, level);
+  o.rxz = rxz; o.rel = rel; o.hw = vec2f(d.y, level); o.lvl = f32(inst);
   return o;
 }`;
 
@@ -309,6 +310,15 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let px = vec2i(i.pos.xy);
   let uv = i.pos.xy * F.res.zw;
   let gx = dpdx(i.rxz); let gy = dpdy(i.rxz);
+  // A level's vertices inside the next finer level's square are pulled onto its nearest edge, to fold those cells
+  // away; but a cell whose corners went to two different edges (along the square's diagonals) unfolds into a sliver
+  // across the hole, kilometres long, whose straight chord sagged metres under the curved surface and won the depth
+  // test over the finer level: the bed depth behind the surface (and the tone) stepped along a straight line across
+  // the water wherever one did (world notebook rounds t15-t19: wdbg=48, one level over the whole near screen).
+  if (i.lvl > 0.5) {
+    let f = W.clip[u32(i.lvl) - 1u]; let half = W.q.z * f.z - 0.01 * f.z; let q = F.camPos.xz + i.rxz - f.xy;
+    if (max(abs(q.x), abs(q.y)) < half) { discard; }
+  }
   let rel = i.rel; let dist = length(rel); let V = -rel / dist;
   let xz = F.camPos.xz + rel.xz;
   let wf = fieldAt(xz, gx, gy);
@@ -486,6 +496,14 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
     if (k == 1) { t = refl; } else if (k == 2) { t = Lw; } else if (k == 3) { t = bedPre; } else if (k == 4) { t = ap.rgb; }
     else if (k == 5) { t = vec3f(Fm); } else if (k == 6) { t = vec3f(ap.a); } else if (k == 7) { t = Esky; } else if (k == 8) { t = glit + 1e-6; } else if (k == 9) { t = vec3f(cw + 0.01); } else if (k == 10) { t = vec3f(depthW + 0.01); } else if (k == 11) { t = vec3f(max(under, 0.01)); } else if (k == 12) { t = Ed; } else if (k == 13) { t = vec3f(muV); } else if (k == 14) { t = vec3f(min(sceneDist, 1e6)); } else if (k == 15) { t = vec3f(dist); } else if (k == 16) { t = vec3f(sd * 1e6); } else if (k == 17) { t = vec3f(max(i.hw.y - sceneY, 0.01)); }
     c = vec3f(fract(log2(max(luma(t), 1e-8)) * 8.0)) * 0.3;
+    // 38: where the depth buffer puts the scene point behind this pixel, as a 100 m checker of its x and z (W).
+    // 39: the scene's height (1 m and 10 m sawtooth); 40: the surface's level from the vertex (0.1 m and 1 m).
+    if (k == 19) { c = vec3f(fract(sceneY), fract(sceneY * 0.1), 0.0) * 0.3; }
+    if (k == 20) { c = vec3f(fract(i.hw.y * 10.0), fract(i.hw.y), 0.0) * 0.3; }
+    // 48: the clip level that drew the pixel (R its index / 12, G odd levels), B the surface's departure from the
+    // curved level at the pixel (+-10 m; a long chord sags under it).
+    if (k == 28) { let e = i.rel.y - (i.hw.y + i.hw.x - F.camPos.y - dot(i.rel.xz, i.rel.xz) / (2.0 * EARTH_R)); c = vec3f(i.lvl / 12.0, f32(i32(i.lvl) % 2), saturate(0.5 + e / 20.0)) * 0.3; }
+    if (k == 18) { let sp = F.camPos.xz - V.xz * min(sceneDist, 1e5); c = vec3f(fract(sp.x / 100.0), fract(sp.y / 100.0), 0.0) * 0.3; }
   }
   var o: FOut;
   o.color = vec4f(mix(textureLoad(sceneT, px, 0).rgb, c, alpha), 1.0);
