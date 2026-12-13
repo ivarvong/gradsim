@@ -9,7 +9,7 @@
 //              hemi-octahedral layout of veg/impostor.js (Brucks 2018), every frame; the cell nearest the camera's
 //              own direction is outlined. A preview: this bakes lit colour, the module bakes material (A, N atlases).
 // Runs on its own: no flight page, no wasm core, no world data.
-// URL: biome= sp= (selected species) day= lat= elev= el= az= ev= occ= ws= wd= wg= stage= oaz= oel= dist= tx= ty= w= h=
+// URL: biome= sp= (selected species) frame=1 (start framed on it) day= lat= elev= el= az= ev= occ= ws= wd= wg= stage= oaz= oel= dist= tx= ty= w= h=
 //   t=id:key:val,... (per-tree: seed open lx lz det late gene vig)   g=id:key:val,... (growth-record overrides)
 // window.lab = { ready, set(o), frames(n), stats }.
 import { initGPU, shader, m4, v3 } from "../gpu.js";
@@ -503,7 +503,7 @@ lab.set = (o) => {
     device.queue.writeBuffer(spBuf, 0, speciesTable(S.lat, S.elev));
     buildWorld();
     cam.az = Number.isFinite(S.oaz) ? S.oaz : 0; cam.el = Number.isFinite(S.oel) ? S.oel : 6;
-    fitCamera();
+    fitCamera(Q.get("frame") === "1" ? world.trees.find((t) => t.id === S.sel) : null);
     if (Number.isFinite(S.dist)) cam.dist = S.dist; if (Number.isFinite(S.tx)) cam.tx = S.tx; if (Number.isFinite(S.ty)) cam.ty = S.ty;
     buildUI();
     syncTreePanel();
