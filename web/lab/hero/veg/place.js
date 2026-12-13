@@ -6,6 +6,7 @@
 // An instance is 12 floats (shaders.js `Inst`): x, y, z, height | crown radius, heading, random, form | vigour,
 // tendency to red, lateness (days), openness.
 import { SPECIES, SPECIES_INDEX, BIOMES } from "./species.js";
+import { regionBounds, regionEdgeW } from "./edge.js";
 
 export const INST_FLOATS = 12;
 const hash = (a, b = 0) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -49,7 +50,7 @@ export function makeSite({ world, biome, groundAt }) {
     /** A species for a canopy tree at (x, z): the class's mix, each species' share swelling and shrinking in stands. */
     speciesAt(x, z, klass, r) {
       const mix = mixes[klass] ?? mixes.upland; let total = 0; const w = [];
-      for (const [s, base] of mix) { const n = noise2(x / 330, z / 330, s + 1) * 0.6 + noise2(x / 90, z / 90, s + 31) * 0.4; const v = base * Math.exp((n - 0.5) * 5.0); w.push(v); total += v; }
+      for (const [s, base] of mix) { const n = noise2(x / 330, z / 330, s + 1) * 0.6 + noise2(x / 90, z / 90, s + 31) * 0.4; const v = base * Math.exp((n - 0.5) * 9.0); w.push(v); total += v; }   // 9: one or two species dominate a stand (5 was salt and pepper at chase distance)
       let t = r * total;
       for (let k = 0; k < mix.length; k++) { t -= w[k]; if (t <= 0) return mix[k][0]; }
       return mix[mix.length - 1][0];
@@ -102,7 +103,7 @@ export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
     const lum = (0.2126 * C[3 * k] + 0.7152 * C[3 * k + 1] + 0.0722 * C[3 * k + 2]) / 255;
     const vigour = Math.min(1.3, Math.max(0.75, 1.25 - (lum - 0.2) * 1.6));
     // Lateness: stands on warm slopes and wet ground run days apart; each tree has its own genetics.
-    const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (r4 - 0.5) * 12 + (klass === "wet" ? -5 : 0);
+    const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (noise2(x / 60, z / 60, 78) - 0.5) * 8 + (r4 - 0.5) * 7 + (klass === "wet" ? -5 : 0);   // neighbours turn together
     const o = k * INST_FLOATS;
     out[o] = x; out[o + 1] = y - 0.15; out[o + 2] = z; out[o + 3] = H;
     out[o + 4] = R; out[o + 5] = rnd * 6.2831853; out[o + 6] = rnd; out[o + 7] = form;
@@ -125,6 +126,7 @@ export const TILE_CELLS = 16, TILE_CAP = 1024;
 export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, vegmap = null }) {
   const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
   if (!C) return null;
+  const RB = world.terrain ? regionBounds(world) : null;   // edge.js: the forest thins out where the ground turns to the far field
   const everP = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
   const waterAt = (x, z) => {
@@ -161,6 +163,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
           }
           if (vegmap && best < 0.25) continue;
           if (waterAt(x, z) > 100) continue;
+          if (RB && regionEdgeW(x, z, RB) < hash(k, 190 + t)) continue;
           const r1 = hash(k, 7 + t * 5), r2 = hash(k, 8 + t * 5), r3 = hash(k, 9 + t * 5), r4 = hash(k, 10 + t * 5), r5 = hash(k, 11 + t * 5);
           // The cell's height is its tallest return: the first tree takes it, its neighbours stand somewhat lower.
           const H = top * (t === 0 ? 0.97 : 0.62 + 0.36 * Math.sqrt(r1));
@@ -173,7 +176,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
           const R = crownRadiusOf(H) * (open ? 1.25 : 1) * (0.85 + 0.3 * r5);
           let form = formOf(forms, species, H, open ? H : 0, r3);
           if (form < 0) form = 0;
-          const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (r5 - 0.5) * 12 + (klass === "wet" ? -5 : 0);
+          const late = (noise2(x / 420, z / 420, 77) - 0.5) * 14 + (noise2(x / 60, z / 60, 78) - 0.5) * 8 + (r5 - 0.5) * 7 + (klass === "wet" ? -5 : 0);
           const o = (offset + n) * INST_FLOATS;
           out[o] = x; out[o + 1] = groundAt(x, z) - 0.15; out[o + 2] = z; out[o + 3] = H;
           out[o + 4] = R; out[o + 5] = r1 * 6.2831853; out[o + 6] = r2; out[o + 7] = form;
@@ -200,6 +203,7 @@ export function makeTileSource(forms, { world, biome, groundAt, skipBox = null, 
 export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }) {
   const C = world.canopy, W = world.water, site = makeSite({ world, biome, groundAt });
   if (!C) return null;
+  const RB = world.terrain ? regionBounds(world) : null;
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
   const formFor = (sp, wide) => { const f = formOf(forms, sp, 4, wide ? 4 : 0, 0); return f < 0 ? 0 : f; };
   const waterAt = (x, z) => {
@@ -220,6 +224,7 @@ export function makeUnderSource(forms, { world, biome, groundAt, vegmap = null }
       let n = 0;
       const put = (x, z, sp, H, R, wide, k, t) => {
         if (n >= TILE_CAP || waterAt(x, z) > 100) return;
+        if (RB && regionEdgeW(x, z, RB) < hash(k, 390 + t)) return;
         const l = lc(x, z); if (l === 11 || l === 23 || l === 24) return;   // open water, developed medium/high (pavement, roofs)
         const r1 = hash(k, 300 + t), r2 = hash(k, 301 + t), o = (offset + n) * INST_FLOATS;
         out[o] = x; out[o + 1] = groundAt(x, z) - 0.1; out[o + 2] = z; out[o + 3] = H;

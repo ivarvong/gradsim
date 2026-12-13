@@ -19,6 +19,56 @@
 // near, 0]) into depth32float: depth = near / z, relative precision 2^-24 at any distance (5 cm at 500 km).
 import { tex, mipCount } from "./gpu.js";
 import { FRAME_HPN } from "./data/frame.js";
+import { SPECIES, BIOMES, SPECIES_INDEX, seasonDay } from "./veg/species.js";
+
+/** The sim's day of year as veg/ reads it (?day=, ?date=, default 2026-10-18), so the far field and the trees agree. */
+export function seasonDayOf(Q) {
+  return Q.has("day") ? Number(Q.get("day")) : seasonDay(Q.get("date") ?? (Q.get("sun") === "evening" ? "2026-07-15" : "2026-10-18"), 41);
+}
+/**
+ * The canopy's mean leaf reflectance (linear rgb) on a day: veg/species.js's pigment model (PIGMENT_WGSL leafPigments,
+ * the same constants) averaged over the upland canopy's species shares and over leaves (sun exposure and per-leaf
+ * spread), bare where the leaves are down (branches and litter seen through, CHOSEN (0.10, 0.085, 0.07)).
+ */
+export function canopyReflectance(day, biome = "ne-oak-hardwood") {
+  const K_CHL = [2.10, 1.10, 0.90], K_CAR = [0.02, 0.30, 2.20], K_ANTH = [0.25, 2.60, 1.60], K_BROWN = [0.90, 1.60, 2.20], R0 = [0.46, 0.46, 0.40];
+  const BARE = [0.10, 0.085, 0.07];
+  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const mix = BIOMES[biome]?.canopy?.upland ?? {};
+  const out = [0, 0, 0]; let wsum = 0;
+  for (const [id, w] of Object.entries(mix)) {
+    const sp = SPECIES[SPECIES_INDEX[id]]; if (!sp) continue;
+    const p = sp.pig;
+    for (let n = 0; n < 24; n++) {
+      const lr = (n + 0.5) / 24, sunny = (n % 3) / 2, gene = 0.5;
+      let load, present = 1;
+      if (sp.evergreen) load = [p.chl, p.car, 0, 0.12 * p.brown];
+      else {
+        const d = day + (lr - 0.5) * 11 + sunny * 5;
+        const spring = ss(sp.out[0], sp.out[1], day - (lr - 0.5) * 5), sen = ss(sp.fall[0], sp.fall[1], d), dead = ss(sp.fall[1] - 1, sp.fall[1] + 15, d);
+        load = [p.chl * spring * Math.sqrt(spring) * (1 - sen) * (1 - dead), p.car * (0.55 + 0.45 * spring) * (1 - 0.75 * dead), p.anth * (gene * sen * (0.3 + 0.7 * sunny) * (1 - 0.6 * dead)), dead * p.brown];
+        const fallen = ss(sp.fall[1], sp.fall[2], d + ((lr * 7.31) % 1 - 0.5) * 12);
+        present = (spring > 0.02 ? 1 : 0) * (fallen < ((lr * 3.17 + 0.37) % 1) ? 1 : 0);
+      }
+      for (let c = 0; c < 3; c++) {
+        const a = K_CHL[c] * load[0] + K_CAR[c] * load[1] + K_ANTH[c] * load[2] + K_BROWN[c] * load[3];
+        out[c] += w * (present ? R0[c] * Math.exp(-a) : BARE[c]);
+      }
+      wsum += w;
+    }
+  }
+  return out.map((v) => v / Math.max(wsum, 1e-9));
+}
+/** The far field's three season vec4s at lateness -24, 0, +24 days: the canopy's chroma on day + lateness (rgb over its luminance) and its luminance over the mean across Blue Marble's month. */
+export function farSeason(day, month) {
+  const start = [0, 1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335][month], len = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month];
+  return [-24, 0, 24].map((late, k) => {
+    const now = canopyReflectance(day + late), mean = [0, 0, 0];
+    for (let d = 0; d < len; d += 2) canopyReflectance(start + d + late).forEach((v, c) => (mean[c] += v / Math.ceil(len / 2)));
+    const lum = (v) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    return [...now.map((v) => v / lum(now)), Math.min(3, Math.max(0.33, lum(now) / lum(mean)))];
+  });
+}
 
 export const GEO_BLEND = [20000, 80000];   // true-ellipsoid blend over this horizontal distance (m), CHOSEN
 // MEASURED at the seam (README "Far field": nadir over the region's west edge from 4,500 m, ?veg=0, fixed exposure,
@@ -30,6 +80,8 @@ export const GEO_BLEND = [20000, 80000];   // true-ellipsoid blend over this hor
 export const DETAIL_STRENGTH = 1.1;        // the detail's log2 contrast multiplier
 export const SEAM_MATCH = [1.56, 0.88, 1.07];   // a factor on the bake's albedo gain
 export const DETAIL_CELL = 1800;           // hex lattice cell (m): each cell takes the detail from its own place, CHOSEN
+// The canopy's share of a land pixel of the far field (CHOSEN: the region's lidar canopy cover is ~0.6 over its land); ?fseas= overrides
+export const FAR_FOREST = typeof location !== "undefined" && new URLSearchParams(location.search).has("fseas") ? Number(new URLSearchParams(location.search).get("fseas")) : 0.6;
 
 /** Fields appended to terrain.js's Terrain uniform struct. */
 export const GLOBE_UNIFORM_FIELDS = /* wgsl */`
@@ -37,7 +89,10 @@ export const GLOBE_UNIFORM_FIELDS = /* wgsl */`
   gOut: vec4f,        // far tier outer, the same
   gGeo: vec4f,        // lat0 (rad), W metres per radian north, per radian east, true-geometry blend start (m)
   gGain: vec4f,       // Blue Marble linear -> the renderer's albedo: gain rgb; detail tile (m)
-  gMisc: vec4f,       // inner texel (m), outer texel (m), true-geometry blend end (m), detail strength`;
+  gMisc: vec4f,       // inner texel (m), outer texel (m), true-geometry blend end (m), detail strength
+  gSeasA: vec4f,      // the canopy on the sim day (farSeason), lateness -24 d: chroma rgb (colour / its luminance), luminance over the month's mean
+  gSeasB: vec4f,      // the same at lateness 0
+  gSeasC: vec4f,      // the same at lateness +24 d`;
 
 /** Height side (vertex stage and the height-field passes): tiers, their mips, and the far height at a W point. */
 export const farHeightWGSL = (clipN) => /* wgsl */`
@@ -148,7 +203,7 @@ fn farTier(xz: vec2f, g: vec4f, layer: i32, gx: vec2f, gy: vec2f, s: ptr<functio
   *s = textureSampleGrad(derFarT, aniso, uv, layer, ux, uy).rg;
   return textureSampleGrad(farColorT, aniso, uv, layer, ux, uy);
 }
-fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f) -> FarS {
+fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
   let wi = innerW(xz);
   var c = vec4f(0.0); var sl = vec2f(0.0);
   if (wi < 1.0) { c = farTier(xz, T.gOut, 1, gx, gy, &sl); }
@@ -160,7 +215,18 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f) -> FarS {
   let d0 = farDetail(xz, gx, gy);
   let dl = dot(d0, vec3f(0.2126, 0.7152, 0.0722));
   let det = (d0 + vec3f(dl * (T.gMisc.w - 1.0))) * (1.0 - o.water);
-  o.albedo = c.rgb * T.gGain.rgb * exp2(det);
+  // Season: Blue Marble is a month's mean; the region's trees are on the sim day (veg/ pigment model). The canopy's
+  // share of a land pixel is scaled by the canopy's colour on that day over its month mean, with Hopkins' bioclimatic
+  // lateness at the pixel's latitude and height (4 days a degree north, 1 a 30 m up: autumn comes earlier there).
+  let latDeg = degrees(T.gGeo.x) - xz.y / T.gGeo.y * 57.29578;
+  let late = clamp(4.0 * (latDeg - 41.0) + (hgt - 150.0) / 30.0, -24.0, 24.0) / 24.0;
+  let sea = select(mix(T.gSeasB, T.gSeasC, late), mix(T.gSeasB, T.gSeasA, -late), late < 0.0);
+  // The canopy's part of the pixel takes the canopy's chroma on the day (Blue Marble's month mean mixes green and
+  // turned leaves into a brown-grey) and its luminance scaled by the day over the month; the rest keeps its colour.
+  let a0 = c.rgb * T.gGain.rgb * exp2(det);
+  let l0 = dot(a0, vec3f(0.2126, 0.7152, 0.0722));
+  let forest = ${FAR_FOREST.toFixed(3)} * (1.0 - o.water) * smoothstep(0.004, 0.02, l0);
+  o.albedo = mix(a0, sea.rgb * l0 * sea.w, forest);
   o.slope = sl;
   return o;
 }
@@ -205,6 +271,7 @@ export async function createFarField(gpu, mipper, far, frame = FRAME_HPN) {
     [lat0 * Math.PI / 180, RADN, RADE, GEO_BLEND[0]],
     [...gain, D.mpp * D.size],
     [texel(inner), texel(outer), GEO_BLEND[1], strength],
+    ...farSeason(seasonDayOf(Q), far.month ?? 10),
   ];
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "repeat", addressModeV: "repeat" });
   return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box } };
