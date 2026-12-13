@@ -25,7 +25,7 @@ public domain or published for unrestricted use; credits are given as the publis
 | Buildings | USA Structures, FEMA with Oak Ridge National Laboratory (ORNL) | US-government data, public |
 | Airports | FAA NASR (runway ends, widths, markings, lighting codes); FAA Aeronautical Information Services Airport Mapping (runway, taxiway and apron outlines); FAA advisory circulars for marking and lighting geometry | public domain |
 | Sun, Moon and planets | NASA JPL DE440 planetary ephemeris (through `@ephem/core`) | public domain |
-| Stars | Yale Bright Star Catalogue, 5th ed., from NASA HEASARC | public |
+| Stars | Yale Bright Star Catalogue, 5th ed., from NASA HEASARC | distributed for scientific research; no licence granted (see "Stars: what may be ingested") |
 | Relief and geoid (CONUS base) | NOAA NCEI ETOPO 2022 Global Relief Model (doi 10.25921/fd45-gt74) | NOAA: not subject to copyright in the US; CC0 1.0 |
 | Colour by month (CONUS base) | NASA Blue Marble: Next Generation (Stockli et al. 2005) | NASA media guidelines; credit **"NASA Earth Observatory"** (shown in the page's About panel) |
 | Night lights (CONUS base) | NASA Black Marble, VIIRS VNP46A2, through NASA GIBS | GIBS acknowledgement (in `web/world/conus/manifest.json`) |
@@ -63,12 +63,72 @@ budget of one Workers static-assets version once the site's own files are counte
 bucket (or any static host with CORS) mapped to one URL and given to the page as `worldData`, or (b) the pyramids
 packed into a few hundred <= 25 MiB bundles with a byte-range index and a bundle reader in `world/ground-tiles.js`.
 
+## The almanac (`web/almanac/`, `web/world/de440/`, `web/world/eclipses/`, `test/fixtures/almanac/`)
+
+Code under `web/almanac/` is MIT and written for this repository. The data it uses and the references it is tested
+against (`docs/almanac.md` has the design and the results):
+
+| Data | Source | Terms | Where |
+|---|---|---|---|
+| Planetary and lunar ephemeris 1550-2650 | NASA JPL DE440, `linux_p1550p2650.440` (102,272,352 bytes, SHA-256 `29915576...ad062`), ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/ | US-government work, public domain | manifest `web/world/de440/manifest.json`; 188 sample blocks (1.5 MB) in `test/fixtures/almanac/de440-sample/`; the 785 shards are not in git |
+| Earth orientation (UT1-UTC, polar motion) 1973-2027 | USNO/IERS Rapid Service `finals2000A.all` (maia.usno.navy.mil) | US-government work, public domain | `web/almanac/data/eop.js` (SHA-256 and Last-Modified in its header) |
+| Leap seconds | IERS Bulletin C | public facts | `web/almanac/time.js` |
+| Delta T outside the EOP era | Espenak & Meeus polynomials, NASA GSFC (eclipse.gsfc.nasa.gov/SEcat5/deltatpoly.html) | published formulas, cited | `web/almanac/time.js` |
+| Reference positions (tests only) | JPL Horizons API, 72 queries, URLs kept | US-government service, public | `test/fixtures/almanac/horizons.json` |
+| Eclipse references (tests only) | NASA GSFC, Five Millennium Canons and Besselian-element and path pages, "Eclipse Predictions by Fred Espenak, NASA's GSFC" | NASA web content; credit as the site asks | `test/fixtures/almanac/gsfc.json` |
+| Rise/set, phases, sidereal time, local eclipse circumstances (tests only) | US Naval Observatory Astronomical Applications API (aa.usno.navy.mil/api) | US-government work, public domain | `test/fixtures/almanac/usno.json` |
+| Eclipse catalogue 1550-2650 | computed here from DE440 (`bake/almanac/eclipse_catalogue.mjs`) | ours, MIT | `web/world/eclipses/` (1.1 MB index, 9.7 MB paths) |
+| Photometric constants | Bessell, Castelli & Plez 1998; Schaefer 1990; Mallama & Hilton 2018; Allen 1976; Leinert et al. 1998; Benn & Ellison 1998; Ballesteros 2012; Buratti et al. 1996 | published values and formulas, cited in `web/almanac/nightsky.js` | code constants |
+| Star-place check (tests only) | Meeus, *Astronomical Algorithms* (1998), examples 21.b and 23.a: one star's published numbers | cited figures | `test/almanac-stars.test.mjs` |
+
+Stellarium and Celestia (GPL) were not used as a source of code or data, nor run as a benchmark.
+
+## Stars: what may be ingested
+
+- **Yale Bright Star Catalogue, 5th revised ed.** (Hoffleit & Warren 1991), as now used. Its distributor, NASA
+  HEASARC (heasarc.gsfc.nasa.gov/W3Browse/star-catalog/bsc5p.html), says it "provides this catalog as a resource to
+  the astronomical community solely for the purposes of scientific research", that it "does not own the copyright"
+  and so does not control licensing for commercial use, and that Yale University Observatory "and/or the authors"
+  may still retain the copyright on the 5th edition (the printed 4th edition is Yale's). CDS VizieR, the other
+  distributor, describes its catalogues as "essentially dedicated to a scientific usage" and says "the commercial
+  usage of the data is subject to rules depending of the origin". **Finding:** no open licence is granted by anyone;
+  the 9,110 positions and magnitudes are facts measured over a century and the edition is a NASA-funded compilation
+  distributed by NASA, which is why the project has used it; but "public" in the table above is the distributor's
+  scientific-use statement, not a licence. A strictly open replacement for the bright stars is the Hipparcos-free
+  route below. This is a call for the owner.
+- **Gaia, Hipparcos, Tycho-2: not to be ingested.** ESA: "Gaia data are distributed under the CC BY-NC 3.0 IGO
+  license" (cosmos.esa.int/web/gaia-users/license), and "Data hosted in the ESA Space Science Archives are distributed
+  under the CC BY-NC 3.0 IGO licence. ... Prior to any commercial use by the User of any Data or Data Product, ... a
+  detailed request for authorisation/licence shall be made" (cosmos.esa.int/web/esdc/terms-and-conditions), which
+  covers Hipparcos and Tycho in the ESA archives. Non-commercial is not open data under this project's rule.
+
+## A deeper star field and the Milky Way: the open route (proposed, not ingested)
+
+- **Stars to about V = 16: UCAC4** (Zacharias et al. 2013, US Naval Observatory): produced by a US-government
+  agency, 113 million stars with proper motions from USNO's own CCD astrometry. Two things to check before ingesting,
+  not yet checked: its reductions use Tycho-2/Hipparcos stars as the reference frame (a dependence, not a copy of
+  those rows), and its B, V, g, r, i magnitudes come from APASS (AAVSO), whose own terms need reading.
+- **Milky Way panorama: NASA SVS "Deep Star Maps 2020"** (svs.gsfc.nasa.gov/4851): plate carree up to 64K, celestial or
+  galactic, OpenEXR. SVS: "All of our content is in the public domain (unless otherwise noted)" (svs.gsfc.nasa.gov/help).
+  Credit: "NASA/Goddard Space Flight Center Scientific Visualization Studio. Gaia DR2: ESA/Gaia/DPAC". Caveat for the
+  owner: the map is built from Hipparcos-2, Tycho-2 and Gaia DR2 (CC BY-NC); SVS states the product is public domain
+  and names no exception, but a derived image of NC data is the one judgement here. The separate "Milky Way
+  background" layer of the same release is the safer piece (diffuse light, no catalogue stars).
+- **Low-resolution, unambiguous alternative: COBE/DIRBE** all-sky maps (NASA LAMBDA, lambda.gsfc.nasa.gov),
+  US-government data, open with acknowledgement; about 0.7 degree resolution in the near infrared, enough for the
+  galaxy's band at naked-eye scale.
+- Not open: the Mellinger panorama (all rights reserved); ESO's panorama is CC BY 4.0 ("ESO/S. Brunier"), open but
+  attribution-bound and not a US-government source.
+
 ## Aircraft and physics sources
 
 - **Cessna 172P.** The FAA Type Certificate Data Sheet 3A12 (`docs/sources/faa-tcds-3a12-rev89.pdf`) is a US-government
   work, kept in the repository with its SHA-256 (`docs/sources/SHA256SUMS`, checked by `check.sh`). Figures from the
-  172P Pilot's Operating Handbook are not copied from it: the handbook has no official public host, so the few
-  handbook values the validation compares against are labelled "(recalled)", from memory and unverified. The
+  172P Pilot's Operating Handbook are not copied from it: the handbook has no official public host. Pages of 172P
+  handbooks filed as exhibits in NTSB accident dockets (public records, kept in `docs/sources/` with their SHA-256)
+  give the performance tables, the 1981 Information Manual's specifications page and the emergency and run-up
+  procedures the validation cites by page. Handbook values not found in a docket are labelled "(recalled)", from
+  memory and unverified; gradsim.com/validation lists them ("Recalled only"). The
   airframe geometry is built in code (`bake/aircraft.py`), not taken from a commercial model.
 - **Lycoming O-320 engine.** The engine's power is a derived model (README, "The Cessna 172P", and
   `core/src/c172/engine.rs`): the 160 hp at 2700 rpm rating from the TCDS, NACA Reports 108 and 189 (NASA NTRS), the

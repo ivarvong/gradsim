@@ -135,7 +135,9 @@ test("keys only: full power, the auto-rudder holds the heading down the runway, 
   keyDown("ArrowDown");
   frames(6);
   const tap = controls().yoke.pitch;
-  assert.ok(tap > 0.01 && tap < 0.08, `a tenth of a second of pull is ${tap.toFixed(3)} of the throw`);
+  // With the attitude hold (pilot.js stepKeyHold, 12 December 2026) the pull is the elevator that starts the nose up at
+  // 4 deg/s, which at 55 kt is 0.09 of the throw; the sprung yoke's 0.05 was the bound here before (0.01..0.08).
+  assert.ok(tap > 0.01 && tap < 0.15, `a tenth of a second of pull is ${tap.toFixed(3)} of the throw`);
   assert.ok(until(() => get("pitch") > 7.5 * DEG && get("agl") > 1, 8, wingsLevel), "it rotates and lifts off");
   keyUp("ArrowDown");
   until(() => false, 3, () => { wingsLevel(); want("ArrowDown", get("pitch") < 6 * DEG); });
@@ -281,7 +283,9 @@ test("the auto-rudder: \\ switches it and the choice is kept on this device; sim
 });
 
 test("the mouse: a drag flies with a dead centre, and Backspace gives the mouse to the yoke until it is turned off", { skip }, () => {
-  fly(1);
+  // The mouse's own law, so with the keys' attitude hold off: on, the yoke it was holding the attitude with centres
+  // over the first moments of the drag and is added to the hand (measured in test/feel-page.test.mjs).
+  sim.keyHold(false); fly(1);
   const down = { pointerId: 7, clientX: 400, clientY: 600, button: 0, pointerType: "mouse" };
   $("c").fire("pointerdown", down);
   $("c").fire("pointermove", { ...down, clientX: 400 + MOUSE.radius, clientY: 603 });
@@ -317,6 +321,9 @@ test("the mouse: a drag flies with a dead centre, and Backspace gives the mouse 
   assert.deepEqual(controls().mouseYoke, { on: false, locked: false });
   assert.equal(stored.get(SETTING_KEYS.mouseYoke), "off");
   assert.equal(controls().device, "keyboard");
+  // The button comes up (this test left it down, a drag without end, which the sprung yoke did not notice), and the
+  // keys' hold is on again as a visitor has it.
+  $("c").fire("pointerup", down); sim.keyHold(true);
 });
 
 test("the flight replays bit for bit: the auto-rudder and the yoke are input, and a replay runs neither", { skip }, () => {
@@ -345,7 +352,9 @@ test("put me on final, put me on the runway, pause and reset: keys and the menu'
   near(get("indicated_airspeed") / KT, 65, 1, "at the approach speed");
   near(Math.asin(get("vertical_speed") / get("true_airspeed")) / DEG, -3, 0.3, "descending on the glide path");
   assert.ok(controls().flown.throttle > 0.27 && controls().flown.throttle < 0.34 && Math.abs(controls().flown.trim) < 0.2, `with the power and the trim that hold it (${controls().flown.throttle}, ${controls().flown.trim})`);
-  assert.deepEqual([controls().flown.pitch, controls().flown.roll], [0, 0], "and the yoke centred");
+  // Where the arrow keys were the last on the stick their attitude hold has the yoke from the first frame (12 December
+  // 2026; before, exactly centred): what it takes to keep the wings level and the nose where the settle left it.
+  assert.ok(Math.abs(controls().flown.pitch) < 0.05 && Math.abs(controls().flown.roll) < 0.3, `and the yoke near the centre (${controls().flown.pitch}, ${controls().flown.roll})`);
   $("toRunway").fire("click"); frames(2);
   assert.ok(get("contacts") > 0, "the menu's button: on the runway");
   assert.ok(told().includes("RWY 16: HOLD W"), told());
@@ -375,7 +384,7 @@ test("from six kilometres out the start on final stays on the glide path for a m
     seen.path = [Math.min(seen.path[0], path), Math.max(seen.path[1], path)]; seen.kias = [Math.min(seen.kias[0], kias), Math.max(seen.kias[1], kias)]; seen.pitch = [Math.min(seen.pitch[0], pitch), Math.max(seen.pitch[1], pitch)];
   }
   want("ArrowLeft", false); want("ArrowRight", false);
-  assert.ok(Math.abs(get("roll")) < 5 * DEG, "the wings were kept level");
+  assert.ok(Math.abs(get("roll")) < 5 * DEG, `the wings were kept level (${(get("roll") / DEG).toFixed(1)} deg)`);
   console.log(`page, 60 s with the wings kept level and nothing else touched: path ${seen.path.map((v) => v.toFixed(2)).join("..")} deg, ${seen.kias.map((v) => v.toFixed(1)).join("..")} KIAS, pitch ${seen.pitch.map((v) => v.toFixed(2)).join("..")} deg, bank ${(get("roll") / DEG).toFixed(1)} deg at the end`);
   assert.equal(get("status"), 0);
   assert.ok(seen.path[0] > -3.5 && seen.path[1] < -2.5, `the flight path within half a degree of the glide path (${seen.path.join("..")})`);

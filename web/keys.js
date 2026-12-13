@@ -19,7 +19,7 @@
 const digits = Object.fromEntries(Array.from({ length: 10 }, (_, d) => [`Digit${d}`, (d + 9) % 10]));
 
 export const KEYS = Object.freeze([
-  { group: "Fly", keys: "Arrows", does: "Yoke: down pulls, up pushes, left and right roll. A tap is a small input; let go and it centres", hold: true,
+  { group: "Fly", keys: "Arrows", does: "Yoke: down pulls, up pushes, left and right roll. A tap is a small input. Let go and the Cessna stays as you put it (attitude hold); the SR-71's yoke centres", hold: true,
     codes: { ArrowDown: [["pitch", 1]], ArrowUp: [["pitch", -1]], ArrowRight: [["roll", 1]], ArrowLeft: [["roll", -1]] } },
   { group: "Fly", keys: "A  D", does: "Rudder left and right (they take the pedals from the auto-rudder while held)", hold: true,
     codes: { KeyA: [["rudder", -1]], KeyD: [["rudder", 1]] } },
@@ -27,7 +27,8 @@ export const KEYS = Object.freeze([
   { group: "Fly", keys: "[  ]", does: "Trim nose down and nose up: a tap is a small step, holding runs the wheel", hold: true,
     codes: { BracketLeft: [["trim", -1]], BracketRight: [["trim", 1]] } },
   { group: "Fly", keys: "G  Y", does: "Flaps down and up a notch (0, 10, 20, 30 degrees)", act: "flaps", codes: { KeyG: 1, KeyY: -1 }, only: "c172" },
-  { group: "Fly", keys: "\\", does: "Auto-rudder on or off: it holds the centreline on the ground and the ball in the air", act: "assist", codes: { Backslash: null } },
+  { group: "Fly", keys: "Shift+\\", does: "Attitude hold on or off. On: the arrows set the pitch and the bank, and they stay when you let go (near level the wings level themselves). Off: the yoke centres when you let go", act: "keyHold", shift: true, codes: { Backslash: null }, only: "c172" },
+  { group: "Fly", keys: "\\", does: "Auto-rudder on or off: it holds the centreline on the ground and the ball in the air", act: "assist", shift: false, codes: { Backslash: null } },
   { group: "Fly", keys: "Backspace", does: "Mouse yoke on or off: the mouse moves the yoke, a click centres it, Escape lets the mouse go", act: "mouseYoke", codes: { Backspace: null } },
   { group: "Fly", keys: "Q", does: "Autopilot on or off (holds heading and pitch; the yoke moves its targets)", act: "autopilot", codes: { KeyQ: null } },
 

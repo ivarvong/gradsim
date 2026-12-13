@@ -14,11 +14,15 @@ use simcore::terrain::Terrain;
 use simcore::vehicle::{grip, Tread, Tyre};
 use simcore::world::Spawn;
 
+#[track_caller] // the row names the line that declared it (scripts/validation.mjs links it)
 fn row(item: &str, published: f64, modelled: f64, tolerance: f64, unit: &str, source: &str) {
+    let at = std::panic::Location::caller();
     let pass = (modelled - published).abs() <= tolerance;
     println!(
-        "VALIDATION | {item} | {published:.4} {unit} | {modelled:.4} {unit} | {tolerance} {unit} | {} | {source}",
-        if pass { "PASS" } else { "MISS" }
+        "VALIDATION | {item} | {published:.4} {unit} | {modelled:.4} {unit} | {tolerance} {unit} | {} | {source} | @ {}:{}",
+        if pass { "PASS" } else { "MISS" },
+        at.file(),
+        at.line()
     );
     assert!(pass, "{item}: modelled {modelled} against {published} beyond {tolerance} {unit}");
 }

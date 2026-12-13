@@ -23,6 +23,7 @@ enum Expect {
 
 /// Print the line and check the outcome is the one declared.
 #[allow(clippy::too_many_arguments)] // one row of the table, every column named
+#[track_caller] // the row names the line that declared it (scripts/validation.mjs links it)
 fn check(item: &str, published: f64, modelled: f64, tolerance: f64, relative: bool, expect: Expect, unit: &str, source: &str) {
     let error = if relative { (modelled - published).abs() / published.abs() } else { (modelled - published).abs() };
     let pass = error <= tolerance;
@@ -33,7 +34,12 @@ fn check(item: &str, published: f64, modelled: f64, tolerance: f64, relative: bo
         (_, true) => "PASS",
         (_, false) => "MISS",
     };
-    println!("VALIDATION | {item} | {published:.4} {unit} | {modelled:.4} {unit} | {tol} | {word} | {source}");
+    let at = std::panic::Location::caller();
+    println!(
+        "VALIDATION | {item} | {published:.4} {unit} | {modelled:.4} {unit} | {tol} | {word} | {source} | @ {}:{}",
+        at.file(),
+        at.line()
+    );
     match expect {
         Expect::Pass | Expect::Calibration => assert!(pass, "{item}: modelled {modelled} against {published} beyond {tol}"),
         Expect::Miss => assert!(!pass, "{item} now passes: update the README table and declare it a pass"),

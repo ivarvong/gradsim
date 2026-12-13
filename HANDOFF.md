@@ -1,8 +1,39 @@
 # Handoff: final state, 30 November 2026
 
-## Update 2026-12-12 (read this first)
+## Update 2026-12-13, ship 14 (read this first)
 
-Live: version `f7f8f241-9e73-4f8b-8852-fd4fa8cd00c0` at 100 % since 2026-12-12 18:58Z (deployment `5eddc806`), main
+Live: version `c0de1f03-a758-4763-a48a-393387dfc12c` at 100 % since 2026-12-13 03:19:36Z (deployment `b4fbaa39`), main
+`97f974d` (branch `sky-almanac`: DE440 almanac, eclipse catalogue 1550-2650 in web/world/eclipses/, find_event's
+catalogue search; its 340 validation rows now in /validation), core `a21aadbe`. The DE440 manifest's `base` is null:
+the 102 MB span is not hosted (owner decision pending). Rollback: `5800628f-313f-42b8-ad96-33a82487210c` (main
+`590ff51`, same core). Gate: `./check.sh` ALL CHECKS PASSED, node 443/0, fingerprints unchanged, validation 671 rows;
+browser_check, cockpit_check, observer_check (phone heap 524 of 537 MB), ship_smoke PASS. After deploy: verify_live
+37/37, smoke 6/6, /validation 671 of 671 rows; find_event gives SE1919-05-29 (by id and by a point on Principe),
+SE2026-08-12 over Spain after 2025-01-01 (SE2027-08-02 counting from now); the 2024 eclipse scenes load with 0 errors.
+
+## Update 2026-12-13, ship 13
+
+Live: version `5800628f-313f-42b8-ad96-33a82487210c` at 100 % since 2026-12-13 02:26:36Z (deployment `d727c68c`), main
+`9c0d687` (branch `validation-page`: the public table at /validation, its JSON emitter `scripts/validation.mjs`, run by
+`check.sh`), core `a21aadbe`. Rollback: `55e0f5e5-796a-4110-855f-41160c83616c` (main `d7f0cde`, same core). Gate on
+`fe9fd89`: `./check.sh` ALL CHECKS PASSED, node 419/0, fingerprints unchanged, validation 331 rows (267 pass, 32 miss,
+32 calibration); browser_check, cockpit_check, ship_smoke PASS at load 25-45. After deploy: verify_live 37/37,
+production smoke 6/6, /validation in real Chrome renders 331 of 331 rows, the outcome filters give 267/32/32, the spin
+row's "Fly it here" replays bit for bit (b5c2529a939b44f8), 0 console errors. Ship 13 in the SHIPLOG.
+
+## Update 2026-12-12, ship 12
+
+Live: version `55e0f5e5-796a-4110-855f-41160c83616c` at 100 % since 2026-12-12 23:36Z (deployment `44345a5b`), main
+`806b850` (branch `feel`: key attitude hold, sound, camera motion, landing and crash cards), core `a21aadbe`.
+Rollback: `f7f8f241-9e73-4f8b-8852-fd4fa8cd00c0` (main `bf0dfe7`, same core). Gate on `806b850`: `./check.sh` ALL
+CHECKS PASSED, node 400/0, fingerprints unchanged; observer_check (phone heap 519 of 537 MB), cockpit_check,
+ship_smoke PASS at load 15-45. After deploy: verify_live 37/37, production smoke 6/6, and a keyboard take-off on
+production in real Chrome with real key events (pull at 55 KIAS and hold): lift-off 59.9 KIAS, no second touch,
+AudioContext running after the first key, 0 console or page errors. Ship 12 in the SHIPLOG.
+
+## Update 2026-12-12 (superseded by the line above)
+
+Was live: version `f7f8f241-9e73-4f8b-8852-fd4fa8cd00c0` at 100 % since 2026-12-12 18:58Z (deployment `5eddc806`), main
 `9ce78cd` (aft-stick-roll merged), core `a21aadbe`. Rollback: `5e0aeaca-f8c2-4c2e-8c13-a4e14d8929f3` (main `d31676a`,
 core `d427253a`). Gate on `9ce78cd`: `./check.sh` ALL CHECKS PASSED, node 381/0, core and fingerprints as in the
 section below; ship_smoke, sr71_browser_check, cockpit_check, budget_check, observer_check PASS (observer phone heap
@@ -12,6 +43,28 @@ established: if it recurs on a quiet machine, look at it. After deploy: verify_l
 C172 flown on production in real Chrome (replay bit-for-bit, link round trip exact, 0 errors), links saved on
 `d427253a` reopen on the archived core. The cdp task `gradsim-shared` Chrome has no window and needs a stop + start
 by whoever owns that rule. Ships 10 and 11 in the SHIPLOG.
+
+## Branch `feel`, 12 December 2026 (on main 806b850, live as 55e0f5e5)
+
+How it feels to fly: the Cessna's arrow keys, sound, camera motion, the landing and the crash as events. Notes,
+measurements and stills: `~/code/lab_notebook/gradsim-feel-2026-12-12/NOTES.md`. No person has flown it by hand and
+no person has heard the sound.
+- The audit's bad keyboard take-off is not core `a21aadbe`: it is the same on `d427253a` (first lift-off 58.6 and
+  58.4 KIAS at 952 and 947 ft, then a porpoise to 90 KIAS, or a wingtip). The sprung key yoke cannot hold an attitude.
+- `web/pilot.js` `stepKeyHold`: the Cessna's arrow keys command a roll rate and a pitch rate and hold the attitude
+  when let go (on unless switched off: Shift+\ or the menu; `gradsim.keyhold.v1`). 1 degree of bank in 150 ms (was
+  375), under a degree of run-on (was 6 to 8), no spiral hands off, take-off at 59.8 KIAS in 982 ft. The sprung yoke
+  (`stepYoke`) is unchanged and is what the switch turns back on; `test/keypilot.mjs` still flies it directly.
+- `web/sound.js` rewritten (all synthesised in code, no samples), `web/feel.js` new (head motion, chase camera in
+  trail, the landing's verdict), `#result` and `#impact` in `web/index.html`, glue in `web/flight-page.js`
+  (`feelFrame`, and `readInput` for the hold). Settings: volume, mute, camera motion full / reduced / off. Render
+  side only: logs and replays are unaffected.
+- Measuring scripts: `scripts/feel/` (`takeoff.mjs`, `keys.mjs`, `browser.py`, `audio.py`).
+- Gate on this branch (main had not moved from `bf0dfe7`): `./check.sh` ALL CHECKS PASSED, node 400/0, fingerprints
+  unchanged (smoke `57e5b99b304dedb4`, circuit `e7b5571229347870`, SR-71 `d550661ce3648150`, `ff2f3169d137f88e`).
+  Under the lock: browser_check exit 0 (21 minutes, load 31 to 62), budget_check exit 0, sr71_browser_check exit 0.
+  cockpit_check TIMED OUT once at its first wait (line 210: 240 ticks in 60 s, load 56 to 62), then passed on a rerun
+  at load 17; the step alone showed no page error and the flight ticking at 33 to 50 ticks a second in software.
 
 ## Branch `aft-stick-roll`, 12 December 2026 (merged and deployed as above; defect 1 of the list below)
 
