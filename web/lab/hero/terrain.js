@@ -489,7 +489,14 @@ struct VOut {
       w = qb / max(qa + qb, 1e-5);
     }
     let row0 = mix(ra.c0, rb.c0, w); let row2 = mix(ra.c2, rb.c2, w); let row3 = mix(ra.c3, rb.c3, w); let row4 = mix(ra.c4, rb.c4, w);
-    var h = mix(sa.h, sb.h, w); var ds = mix(sa.slope, sb.slope, w); let amod = mix(sa.amod, sb.amod, w); let lost = mix(sa.lost, sb.lost, w);
+    var h = mix(sa.h, sb.h, w); var ds = mix(sa.slope, sb.slope, w); var amod = mix(sa.amod, sb.amod, w); var lost = mix(sa.lost, sb.lost, w);
+    // Under veg/'s mown blades (grass.js: the lawn class, out to GRASS_REACH, thinning from 35 % of it) the blades are
+    // the turf: the ground is what lies beneath them, thatch and soil. The turf tile's lying blades at full relief
+    // read as crumpled paper between the standing ones at noon (veg notebook r23, lawn-noon): most of their relief
+    // goes over the same distance the blades fade in, and their tone (blade against blade) grows to carry the detail.
+    let sward = select(0.0, 1.0 - w, a == 1u) + select(0.0, w, b == 1u);
+    let under = select(0.0, sward * (1.0 - smoothstep(GRASS_REACH * 0.35, GRASS_REACH, dist)) * (1.0 - inWater), GRASS_REACH > 0.0);
+    h *= 1.0 - 0.7 * under; ds *= 1.0 - 0.65 * under; amod *= 1.0 + 0.6 * under; lost *= 1.0 - 0.6 * under;
     // Colour: the photograph's local colour where it is trusted, the material's own (the class's measured sunlit colour
     // where the bake has it) where a crown hid the ground or water covers it.
     let meanA = select(ra.c0.rgb, ra.c5.rgb, ra.c5.w > 0.5 && ra.c2.x > 0.05); let meanB = select(rb.c0.rgb, rb.c5.rgb, rb.c5.w > 0.5 && rb.c2.x > 0.05);
@@ -532,6 +539,26 @@ struct VOut {
     // Detail takes over from the photograph: a modulation about the local colour, so the two agree in the mean.
     let contrast = mix(1.5, 1.0, row2.x);
     base *= max(1.0 + amod * contrast, 0.25);
+    if (under > 0.0) {
+      // Between the drawn blades (a few dozen per m^2, standing for ~20,000 shoots) the ground stands in for the rest
+      // of the sward: its lower leaves, shaded and yellower, and where the view finds a gap down through it (gap
+      // fraction exp(-G LAI / cos), G LAI ~ 2 for a closed mown turf: an eighth of the floor straight down, a twentieth at 45
+      // degrees, almost
+      // none at grazing angles) the thatch of dead leaf and stem over soil, mottled at a shoot base's scale (2-6 cm).
+      // More soil shows where the sward is thin: the photograph's greenness, which the blades' density map (grass.js,
+      // NAIP NDVI) also comes from. APPROXIMATION: greenness from the 0.6 m colour, not the NDVI itself.
+      let green = sat((albedo.g - max(albedo.r, albedo.b)) * 14.0 + 0.35);
+      let m1 = 0.6 * vnoise(xz * 90.0) + 0.4 * vnoise(xz * 23.0 + 1.3); let m2 = vnoise(xz * 9.0 + 4.0); let m3 = vnoise(xz * 83.0 + 2.0);
+      let thatch = vec3f(0.13, 0.105, 0.06) * (0.75 + 0.5 * m3);
+      let soil = vec3f(0.085, 0.065, 0.045) * (0.85 + 0.3 * m2);
+      let floorC = mix(soil, thatch, smoothstep(0.2, 0.7, green + 0.3 * (m2 - 0.5)));
+      let lower = base * vec3f(0.85, 0.88, 0.7) * (0.7 + 0.6 * m3);
+      let cosV = sat((F.camPos.y - i.h) / max(dist, 0.1));
+      let gap = exp(-2.0 / max(cosV, 0.03)) * mix(1.6, 1.0, green);
+      // (m1, two octaves of value noise, is far from uniform: under 0.25 it covers a few per cent of the ground.)
+      let bed = mix(lower, floorC, smoothstep(-0.04, 0.04, gap * 2.5 + 0.08 - m1));
+      base = mix(base, bed, under);
+    }
     var r2 = row0.a;
     // Cracks, sealant and stains on paved ground; slab joints on concrete.
     if (row4.x > 0.01) {
@@ -585,6 +612,8 @@ struct VOut {
     r2 = sqrt(sqrt(min(al * al + 2.0 * lost * (1.0 - puddle), 1.0)));
     // Small-scale occlusion: the low parts of a rough surface see less sky.
     occ = mix(1.0, 0.55 + 0.45 * sat(h / max(mix(ra.c1.w, rb.c1.w, w) * 1.5, 1e-4)), sat(1.0 - fpMax * 40.0) * 0.8 * (1.0 - puddle));
+    // Under the sward the sky is mostly blades (a closed 6-9 cm turf leaves the floor a narrow view up).
+    occ *= 1.0 - 0.15 * under;
     albedo = mix(albedo, base, ground);
     rough = mix(rough, r2, ground);
     bump += ds * ground;
@@ -645,7 +674,7 @@ fn shellClear(xz: vec2f) -> f32 { return 1.0; }
   return vec4f(smoothstep(-0.006, 0.012, m) + 0.0 * textureSampleLevel(wfieldT, linC, vec2f(0.0), 0.0).r, 0.0, 0.0, 1.0);
 }`;
 
-export const WGSL = { terrain: "const SHELL_DRAWN: f32 = 1.0;\n" + TERRAIN_WGSL, farShadow: FARSHADOW_FS };
+export const WGSL = { terrain: "const SHELL_DRAWN: f32 = 1.0;\nconst GRASS_REACH: f32 = 0.0;\n" + TERRAIN_WGSL, farShadow: FARSHADOW_FS };
 
 const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
 
@@ -776,7 +805,9 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(ibuf, 0, idx);
 
-  const module = await shader(gpu, "terrain", `const SHELL_DRAWN: f32 = ${opts.vegetation ? "0.0" : "1.0"};\n` + TERRAIN_WGSL);
+  // How far veg/ draws mown blades (veg/grass.js: ?grassMown=lean,width,reach, reach 50 m by default); 0 without veg/.
+  const grassReach = opts.vegetation ? Number((new URLSearchParams(globalThis.location?.search ?? "").get("grassMown") ?? "0.7,0.035,50").split(",")[2] ?? 50) : 0;
+  const module = await shader(gpu, "terrain", `const SHELL_DRAWN: f32 = ${opts.vegetation ? "0.0" : "1.0"};\nconst GRASS_REACH: f32 = ${(grassReach || 0).toFixed(3)};\n` + TERRAIN_WGSL);
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const aniso = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const rep = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
