@@ -1378,7 +1378,12 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
       const { FU, eye, fs, S } = o;
       // Anything that changes the picture restarts the mean: the unjittered view, the light, the air, the aircraft.
       let moved = fs ? poseAircraft(fs) : false;
-      const centre = fs ? fs.posW : eye;
+      // The fields (and the near box of traced trees and buildings) are about the camera: what is seen is what must be
+      // traced, and a free or photo camera can be kilometres from the aircraft (veg r09: a forest-edge shot whose traced
+      // trees stood about the aircraft cast nothing in front of the camera). When the aircraft is within 1 km the
+      // midpoint keeps both inside the near box (half side 2 km).
+      const near = fs && Math.hypot(fs.posW[0] - eye[0], fs.posW[2] - eye[2]) < 1000;
+      const centre = near ? [(fs.posW[0] + eye[0]) / 2, eye[1], (fs.posW[2] + eye[2]) / 2] : eye;
       const fk = fields.map((f) => Math.round(centre[0] / f.snap) + "," + Math.round(centre[2] / f.snap)).join("|") + o.worldKey;
       if (fk !== fieldKey) { fieldKey = fk; for (const f of fields) capture(enc, f, FU, eye, centre, o.groundAt, o.world); moved = true; }
       const key = [Array.from(FU.subarray(48, 64)).map((v) => v.toPrecision(7)).join(), eye.map((v) => v.toFixed(3)).join(), Array.from(FU.subarray(88, 95)).map((v) => v.toPrecision(6)).join(),

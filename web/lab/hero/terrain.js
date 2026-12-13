@@ -356,7 +356,7 @@ struct VOut {
   // +-900 m (a 4 km noise), so no rectangle shows from altitude. wA <= wR: the far field is wanted wherever wA < 1.
   let wA = smoothstep(0.0, 2500.0, insideBox(xz, T.bounds) - 400.0 + (fbm(xz / 4000.0) - 0.5) * 1800.0) * wR;
   var farS: FarS;
-  if (wA < 1.0) { farS = farSurface(xz, gx, gy); }
+  if (wA < 1.0) { farS = farSurface(xz, gx, gy, i.h); }
   var slope = farS.slope;
   if (wR > 0.0) {
     var sr = textureSampleLevel(derRegionT, linC, ((xz - T.region.xy) * T.region.zw + 0.5) / T.sizes.xy, 0.0).rg;
