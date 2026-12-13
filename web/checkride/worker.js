@@ -13,7 +13,11 @@ import { decodeLink, verifyLink } from "./link.js";
 import { nearestPass, prepare } from "./coach.js";
 import { missionById } from "./missions.js";
 
-const root = new URL("../", import.meta.url);
+// The site's root. Unbuilt this file is web/checkride/worker.js; in the hashed build (scripts/build.mjs) it is served from
+// /code/checkride/, while what it fetches (world/, cores/, and sim.wasm, rewritten to "code/sim.<hash>.wasm") stays at
+// the site's root. Resolving against /code/ asked for /code/code/sim.<hash>.wasm: 404, "Could not verify" (ship 16 canary).
+const up = new URL("../", import.meta.url);
+const root = up.pathname.endsWith("/code/") ? new URL("../", up) : up;
 const bytes = async (path) => { const r = await fetch(new URL(path, root)); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.arrayBuffer(); };
 let world = null;
 const theWorld = async () => (world ??= await loadWorld("world/", bytes, async (p) => (await fetch(new URL(p, root))).json()));
