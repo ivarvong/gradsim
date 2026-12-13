@@ -27,6 +27,7 @@ export function formsFor(biome) {
     const sp = SPECIES[SPECIES_INDEX[id]], small = sp.H < 8;
     forms.push({ species: SPECIES_INDEX[id], id, open: small ? 0.3 : 0, seed: forms.length + 1 });
     if (!small && !["tulip", "black-birch", "hemlock"].includes(id)) forms.push({ species: SPECIES_INDEX[id], id, open: 0.8, seed: forms.length + 1 });
+    if (id === "shrub" || id === "dogwood") forms.push({ species: SPECIES_INDEX[id], id, open: 0.7, seed: forms.length + 101 });   // a second shape: no two shrubs alike
   }
   return forms;
 }
