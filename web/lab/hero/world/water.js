@@ -464,7 +464,12 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
     else if (W.q.w < 3.5) { c = vec3f(Nw.x, Nw.z, sig) * 0.5 + vec3f(0.25, 0.25, 0.0); }
     else if (W.q.w < 4.5) { c = vec3f(f32(ti) / 8.0, ww.U / 10.0, wf.fetch / 16.0) * 0.2; }
     else if (W.q.w < 5.5) { c = dbgG * 0.2; }
-    else { c = vec3f(luma(Esun) * 1e-5, luma(glit * ex) * 0.01, sqrt(vr.x + vr.y)) * 0.2; }
+    else if (W.q.w < 8.5) { c = vec3f(luma(Esun) * 1e-5, luma(glit * ex) * 0.01, sqrt(vr.x + vr.y)) * 0.2; }
+    else if (W.q.w < 9.5) { c = vec3f(shadow, sat(dist / 4000.0), 0.0) * 0.2; }   // 9: the sun shadow term, and distance
+    else if (W.q.w < 10.5) { c = refl / (1.0 + refl) * 0.2; }                 // 10..12: the reflection, the body, the bed
+    else if (W.q.w < 11.5) { c = Lw / (1.0 + Lw) * 0.2; }
+    else if (W.q.w < 12.5) { c = vec3f(Fm, ex, 0.0) * 0.2; }
+    else { c = vec3f(ap.a, luma(ap.rgb) / (1.0 + luma(ap.rgb)), luma(bedPre) / (1.0 + luma(bedPre))) * 0.2; }
   }
   var o: FOut;
   o.color = vec4f(mix(textureLoad(sceneT, px, 0).rgb, c, alpha), 1.0);
