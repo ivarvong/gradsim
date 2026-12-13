@@ -292,7 +292,7 @@ export default async function createLamps(ctx, shared) {
   const high = Q.get("q") === "high";
   const num = (k, d) => (Q.has(k) && Q.get(k) !== "" ? Number(Q.get(k)) : d);
   // ?lamps=sprite (no surface light), ?lamps=surface (no sprites), ?lampgain=, ?lamphalo=, ?lampshadow= steps of the
-  // occlusion march (0 off; ultra 8, high 4), ?lampthick= occluder thickness m (14)
+  // occlusion march (0 off; ultra 5, high 3: ~0.2 ms a step at 2560x1600 by night, nl04 budget), ?lampthick= occluder thickness m (14)
   const mode = Q.get("lamps") ?? "";
   const UB = new Float32Array(12);
   const ubuf = device.createBuffer({ size: UB.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -368,12 +368,13 @@ export default async function createLamps(ctx, shared) {
     update() {
       UB.set([shared.env.night, num("lampspill", 0.03), high ? 2.5 : 1.0, mode === "sprite" ? 0 : num("lampgain", 1),
         mode === "surface" ? 0 : 1, num("lamphalo", 1), 0.003, shared.env.late ?? 0,
-        num("lampshadow", high ? 4 : 8), num("lampthick", 14), 0, 0]);
+        num("lampshadow", high ? 3 : 5), num("lampthick", 14), 0, 0]);
       device.queue.writeBuffer(ubuf, 0, UB);
     },
-    encodeAfterLighting(enc) {
-      if (!targets || !g1 || total === 0 || mode === "sprite") return;
-      const pass = enc.beginRenderPass({ label: "lamps volume", colorAttachments: [{ view: targets.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: targets.g.depthView, depthReadOnly: true } });
+    encodeAfterLighting(enc, st, prof) {
+      // By day every lamp is off (the vertex stage would cull all 36 x n vertices one by one): no pass at all.
+      if (!targets || !g1 || total === 0 || mode === "sprite" || !(shared.env.night > 0)) return;
+      const pass = enc.beginRenderPass({ label: "lamps volume", colorAttachments: [{ view: targets.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: targets.g.depthView, depthReadOnly: true }, timestampWrites: prof?.writes("lamps:world") });
       pass.setPipeline(pVolume); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1);
       for (const g of groups.values()) if (g.count) { pass.setVertexBuffer(0, g.buf); pass.draw(36, g.count); }
       pass.end();

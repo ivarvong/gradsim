@@ -105,7 +105,7 @@ const RAD = Math.PI / 180;
 const SPLIT = typeof location !== "undefined" && new URLSearchParams(location.search).get("split") === "1";
 const DRAWERS = ["terrain", "scenery", "aircraft", "m0", "m1", "m2", "m3"];
 export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "hiz", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES,
-  "shB:base", "shB:m0", "shB:m1", "shB:m2", "shB:m3", ...[0, 1, 2, 3].flatMap((k) => Array.from({ length: 16 }, (_, i) => `shB${k}:s${i}`)), ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`))];
+  "shB:base", "shB:m0", "shB:m1", "shB:m2", "shB:m3", ...[0, 1, 2, 3].flatMap((k) => Array.from({ length: 16 }, (_, i) => `shB${k}:s${i}`)), ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`)), "lamps:world"];
 
 /**
  * Night. The frame has ONE directional light (README: F.sunDir, F.sunE) and the atmosphere's tables are per unit of its
@@ -616,7 +616,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
         world(pass, k, planes, terrainOnly) { if (!SKIP.has("terrain")) terrain.draw(pass, 4 + k); if (!SKIP.has("scenery") && !terrainOnly) scenery.draw(pass, st.eye, planes, 4 + k); for (const m of MODS) m.drawGBuffer?.(pass, { ...st, planes, topDown: true, terrainOnly: !!terrainOnly }, 4 + k); } });
     } else lighting.encode(enc, prof);
     // After the lighting pass, before the forward pass: a module's own passes over the lit HDR (water, local lights).
-    for (const m of MODS) m.encodeAfterLighting?.(enc, st);
+    for (const m of MODS) m.encodeAfterLighting?.(enc, st, prof);
     {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
       if (!SKIP.has("lights")) lights.draw(pass);
