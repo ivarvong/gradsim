@@ -127,7 +127,7 @@ pub fn mass_props_with<T: Scalar>(l: &Loading, fuel: [T; 2], params: Option<&Par
         None => (MassProps { mass: m, inertia: Inertia::Principal(i) }, cg),
         Some(p) => (
             MassProps { mass: m * p.mass, inertia: Inertia::Principal(v(i.x * p.ixx, i.y * p.iyy, i.z * p.izz)) },
-            cg + v(p.cg_x, T::ZERO, T::ZERO),
+            cg + v(p.cg_x, T::ZERO, p.cg_z),
         ),
     }
 }

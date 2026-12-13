@@ -22,6 +22,7 @@ pub mod engine;
 pub mod fuel;
 pub mod grad;
 pub mod instruments;
+pub mod ident;
 pub mod linear;
 pub mod mass;
 pub mod observe;
@@ -216,13 +217,60 @@ pub struct Params<T = f64> {
     pub wing_cl_max: T,
     /// Factor on the elevator's effectiveness (angle of attack per radian of deflection).
     pub elevator_effect: T,
+    /// The centre of mass moved along body z, m (down positive): its height against the gear and the thrust line.
+    pub cg_z: T,
+    /// Added to the tailplane's incidence, rad (nose-up positive on the tail's normal: more tail lift).
+    pub tail_incidence: T,
+    /// Factor on the tailplane's lift-curve slope (with its area, the tail's lift per radian).
+    pub tail_lift_slope: T,
+    /// Factor on the wing's downwash at the tail.
+    pub downwash: T,
+    /// Factor on the fin's lift-curve slope.
+    pub fin_lift_slope: T,
+    /// Factor on the wing strips' lifting-line relief of antisymmetric loading (the roll damping).
+    pub wing_roll_relief: T,
+    /// Factor on the fuselage's drag area along x.
+    pub fuselage_drag: T,
+    /// Added to the wing section's pitching moment about the quarter chord.
+    pub wing_moment: T,
+    /// Factor on the wing's induced-drag factor (1 / pi e A).
+    pub wing_induced: T,
+    /// Factor on the fuselage's linear side-force area (`aero::Fuselage::side_area`).
+    pub fuselage_side: T,
+    /// Added to the side force's point along body x, m (forward positive).
+    pub fuselage_side_x: T,
+    /// Factors on the fuselage's Munk volume in pitch and in yaw.
+    pub munk_pitch: T,
+    pub munk_yaw: T,
 }
 
 impl Params {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 22;
     /// The parameters' names, in the order of `to_array`.
-    pub const NAMES: [&'static str; Params::COUNT] =
-        ["mass", "cg_x", "ixx", "iyy", "izz", "wing_lift_slope", "wing_drag_min", "wing_cl_max", "elevator_effect"];
+    pub const NAMES: [&'static str; Params::COUNT] = [
+        "mass",
+        "cg_x",
+        "ixx",
+        "iyy",
+        "izz",
+        "wing_lift_slope",
+        "wing_drag_min",
+        "wing_cl_max",
+        "elevator_effect",
+        "cg_z",
+        "tail_incidence",
+        "tail_lift_slope",
+        "downwash",
+        "fin_lift_slope",
+        "wing_roll_relief",
+        "fuselage_drag",
+        "wing_moment",
+        "wing_induced",
+        "fuselage_side",
+        "fuselage_side_x",
+        "munk_pitch",
+        "munk_yaw",
+    ];
     /// The vehicle as built.
     pub const NOMINAL: Params = Params {
         mass: 1.0,
@@ -234,6 +282,19 @@ impl Params {
         wing_drag_min: 1.0,
         wing_cl_max: 0.0,
         elevator_effect: 1.0,
+        cg_z: 0.0,
+        tail_incidence: 0.0,
+        tail_lift_slope: 1.0,
+        downwash: 1.0,
+        fin_lift_slope: 1.0,
+        wing_roll_relief: 1.0,
+        fuselage_drag: 1.0,
+        wing_moment: 0.0,
+        wing_induced: 1.0,
+        fuselage_side: 1.0,
+        fuselage_side_x: 0.0,
+        munk_pitch: 1.0,
+        munk_yaw: 1.0,
     };
 }
 
@@ -249,11 +310,48 @@ impl<T: Scalar> Params<T> {
             self.wing_drag_min,
             self.wing_cl_max,
             self.elevator_effect,
+            self.cg_z,
+            self.tail_incidence,
+            self.tail_lift_slope,
+            self.downwash,
+            self.fin_lift_slope,
+            self.wing_roll_relief,
+            self.fuselage_drag,
+            self.wing_moment,
+            self.wing_induced,
+            self.fuselage_side,
+            self.fuselage_side_x,
+            self.munk_pitch,
+            self.munk_yaw,
         ]
     }
     pub fn from_array(p: [T; Params::COUNT]) -> Params<T> {
-        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect] = p;
-        Params { mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect }
+        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect, cg_z, tail_incidence, tail_lift_slope, downwash, fin_lift_slope, wing_roll_relief, fuselage_drag, wing_moment, wing_induced, fuselage_side, fuselage_side_x, munk_pitch, munk_yaw] =
+            p;
+        Params {
+            mass,
+            cg_x,
+            ixx,
+            iyy,
+            izz,
+            wing_lift_slope,
+            wing_drag_min,
+            wing_cl_max,
+            elevator_effect,
+            cg_z,
+            tail_incidence,
+            tail_lift_slope,
+            downwash,
+            fin_lift_slope,
+            wing_roll_relief,
+            fuselage_drag,
+            wing_moment,
+            wing_induced,
+            fuselage_side,
+            fuselage_side_x,
+            munk_pitch,
+            munk_yaw,
+        }
     }
     /// A strip with the aerodynamic parameters applied.
     fn strip(&self, s: Strip<T>) -> Strip<T> {
@@ -267,11 +365,27 @@ impl<T: Scalar> Params<T> {
                 slope_factor: s.section.slope_factor * self.wing_lift_slope,
                 drag_min: s.section.drag_min * self.wing_drag_min,
                 cl_max: s.section.cl_max + self.wing_cl_max,
+                moment: s.section.moment + self.wing_moment,
+                induced: s.section.induced * self.wing_induced,
                 ..s.section
             },
-            Plane::Tailplane { .. } | Plane::Fin => s.section,
+            Plane::Tailplane { .. } => Section {
+                lift_slope: s.section.lift_slope * self.tail_lift_slope,
+                slope_factor: s.section.slope_factor * self.tail_lift_slope,
+                ..s.section
+            },
+            Plane::Fin => Section {
+                lift_slope: s.section.lift_slope * self.fin_lift_slope,
+                slope_factor: s.section.slope_factor * self.fin_lift_slope,
+                ..s.section
+            },
         };
-        Strip { hinge, section, ..s }
+        let (rig, roll_relief) = match s.plane {
+            Plane::Wing { .. } => (s.rig, s.roll_relief * self.wing_roll_relief),
+            Plane::Tailplane { .. } => (s.rig + self.tail_incidence, s.roll_relief),
+            Plane::Fin => (s.rig, s.roll_relief),
+        };
+        Strip { hinge, section, rig, roll_relief, ..s }
     }
 }
 
@@ -413,7 +527,10 @@ impl C172 {
             omega: m.omega,
             up: to_body.apply(up_i),
             shear,
-            gust_gradient: gust.gradient,
+            gust_gradient: match env.span_gradient(t, m.pos.value(), m.att.value(), airframe::WING_SPAN, GRADIENT_LENGTH) {
+                None => gust.gradient,
+                Some(g) => [gust.gradient[0] + g[0], gust.gradient[1] + g[1], gust.gradient[2] + g[2]],
+            },
             height: -down.depth,
             slipstream: None,
         })
@@ -429,10 +546,14 @@ impl C172 {
         flaps: [f64; 2],
         cg: V<Body, T>,
     ) -> (Wrench<T>, Vec<StripState<T>>, WingState<T>) {
-        self.airframe_wrench_with(flow, &u.into(), flaps, cg, None)
+        self.airframe_wrench_with(flow, &u.into(), flaps, cg, None, T::ZERO)
     }
 
-    /// `airframe_wrench_about` with the aerodynamic model parameters varied (`None`: the vehicle as built).
+    /// `airframe_wrench_about` with the aerodynamic model parameters varied (`None`: the vehicle as built), and the
+    /// downwash at the tail lagging the wing by `alpha_lag`, rad: the wing's angle-of-attack rate times the wake's
+    /// travel time from wing to tail (`downwash_lag`). The tail meets the downwash the wing shed that long ago:
+    /// epsilon(t) = de/dCL CL_w(t - l/V), to first order CL_w(t) - CL_w,alpha alpha_dot l / V. This is the classical
+    /// Cm_alphadot (Etkin and Reid, Dynamics of Flight, sec. 5.5; DATCOM 7.1.1.3) taken from the strips themselves.
     pub fn airframe_wrench_with<T: Scalar>(
         &self,
         flow: &Flow<T>,
@@ -440,6 +561,7 @@ impl C172 {
         flaps: [f64; 2],
         cg: V<Body, T>,
         params: Option<&Params<T>>,
+        alpha_lag: T,
     ) -> (Wrench<T>, Vec<StripState<T>>, WingState<T>) {
         let sigma_wing = self.strips.iter().find(|s| matches!(s.plane, Plane::Wing { .. })).map_or(T::ZERO, |s| s.lift::<T>().sigma(flow));
         let increments = [self.data.flaps.at(flaps[0]), self.data.flaps.at(flaps[1])];
@@ -465,6 +587,8 @@ impl C172 {
         let mut chord_sum = T::ZERO;
         let mut sep_area = T::ZERO;
         let mut wing_area = T::ZERO;
+        let mut slope_area = T::ZERO;
+        let mut plain_area = T::ZERO;
         let mut wake = WingWake::CLEAR;
         let mut wing_closed = false;
         for strip in &self.strips {
@@ -480,9 +604,9 @@ impl C172 {
                 let qs = flow.qbar() * airframe::WING_AREA;
                 let cl = if qs > 1.0 { lift / qs } else { T::ZERO };
                 let sep = if wing_area > 0.0 { sep_area / wing_area } else { T::ZERO };
-                // Below this the logistic tail of the stall gate is numerical noise. Gating it keeps an unstalled
-                // flight bit-for-bit (no wake, downwash from the real lift).
-                let sep_eff = if sep < 1.0e-3 { T::ZERO } else { sep };
+                // Below `SEPARATION_ONSET` the logistic tail of the stall gate is numerical noise: an unstalled wing
+                // has no wake and the downwash follows its real lift. The gate rises from zero with a continuous slope.
+                let sep_eff = aero::onset(sep, aero::SEPARATION_ONSET);
                 wing.lift_coefficient = cl;
                 // The stalled wake keeps turning the flow at the tail, so the downwash does not follow the
                 // collapsed lift all the way. A deflected flap's extra downwash is bound to the flap and does
@@ -496,7 +620,17 @@ impl C172 {
                     _ => None,
                 });
                 let cap = per_cl.map_or(held, |p| if p > 0.0 { T::from_f64(aero::DOWNWASH_CAP / p) } else { held });
-                wing.downwash_cl = if sep_eff == 0.0 { cl } else { held.min(cap) };
+                // The lag, in the wing's lift coefficient: its attached lift slope (the strips' area-weighted
+                // finite-wing slope) fading as the wing separates.
+                let lag = if alpha_lag == 0.0 || plain_area == 0.0 {
+                    T::ZERO
+                } else {
+                    -(slope_area / plain_area) * (T::ONE - sep_eff) * alpha_lag
+                };
+                wing.downwash_cl = if sep_eff == 0.0 { cl } else { held.min(cap) } + lag;
+                if let Some(p) = params {
+                    wing.downwash_cl = wing.downwash_cl * p.downwash;
+                }
                 wake = WingWake {
                     te: if te_area > 0.0 { te_sum * te_area.recip() } else { V::ZERO },
                     velocity: flow.velocity,
@@ -512,6 +646,8 @@ impl C172 {
                 // not the average out to the tips (the tips stall later and their wake misses the tail).
                 let influence = num::exp((here.at.y / 1.8) * -0.5 * (here.at.y / 1.8));
                 wing_area += here.area * influence;
+                slope_area += here.section.lift_slope * here.area;
+                plain_area += here.area;
                 sep_area += state.separated * here.area * influence;
                 let te = here.at - here.chord_dir * (here.chord * 0.75);
                 te_sum = te_sum + te * here.area;
@@ -521,7 +657,14 @@ impl C172 {
             w = w.plus(Wrench { force, moment });
             states.push(state);
         }
-        let (force, moment) = self.fuselage.wrench(flow);
+        let (force, moment) = match params {
+            None => self.fuselage.wrench(flow, wake.separated),
+            Some(p) => self.fuselage.wrench_with(
+                flow,
+                [p.fuselage_drag, p.fuselage_side, p.fuselage_side_x, p.munk_pitch, p.munk_yaw],
+                wake.separated,
+            ),
+        };
         let forebody = self.fuselage.forebody(flow, wake.separated);
         // Opposes roll rate only. A spin's yaw rate is untouched, so pro-spin yaw can still drive the roll
         // through the strips; this stops the notch from snapping the airplane over before the yaw couples.
@@ -622,15 +765,15 @@ impl C172 {
         let flow = self.flow(t, m, &gust, d.gusts.as_ref(), env);
         let (_, feeds) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], T::ONE, &d.fuel);
         let still = WingState { lift_coefficient: T::ZERO, downwash_cl: T::ZERO, ground_effect: T::ZERO };
-        let (aero, strips, wing, propulsion) = match flow {
-            None => (Wrench::ZERO, Vec::new(), still, Propulsion::none(s[ENGINE])),
+        let (aero, strips, wing, propulsion, washed) = match flow {
+            None => (Wrench::ZERO, Vec::new(), still, Propulsion::none(s[ENGINE]), None),
             Some(f) => {
                 let p = self.propulsion(t, m, s, u, d, &f, env, feeds);
                 let jet = propeller::slipstream(p.propeller.thrust, p.propeller.torque, f.density, f.velocity.x);
                 let turning = p.propeller.thrust > 0.0;
                 let wash = Flow { slipstream: turning.then_some(Slipstream::behind(self.propeller.hub.lift(), jet, f.velocity.x)), ..f };
-                let (a, strips, wing) = self.airframe_wrench_with(&wash, u, d.flaps, cg, params);
-                (a, strips, wing, p)
+                let (a, strips, wing) = self.airframe_wrench_with(&wash, u, d.flaps, cg, params, T::ZERO);
+                (a, strips, wing, p, Some(wash))
             }
         };
         let hub = self.propeller.hub.lift::<T>() - cg;
@@ -662,6 +805,21 @@ impl C172 {
             (rates_out[k], rates_out[k + 1]) = (rates[0], rates[1]);
             contacts += (env.surface(t, m.pos + m.att.apply(at)).depth > 0.0) as u32;
         }
+        // The downwash lag: the angle-of-attack rate this wrench gives (rigid-body kinematics of the air-relative
+        // velocity in body axes, steady air), and the tail evaluated again with the downwash the wing shed one wake
+        // travel time ago. One pass: the lag's own share of the normal force (CZ_alphadot, ~1 % of alpha_dot) is
+        // not fed back.
+        let (aero, strips, wing) = match (flow, washed) {
+            (Some(f), Some(wash)) => {
+                let alpha_lag = downwash_lag(&f, m, aero.plus(thrust).plus(gear).force * mass.mass.recip(), env.gravity(t, m.pos));
+                if alpha_lag == 0.0 {
+                    (aero, strips, wing)
+                } else {
+                    self.airframe_wrench_with(&wash, u, d.flaps, cg, params, alpha_lag)
+                }
+            }
+            _ => (aero, strips, wing),
+        };
         // Stores: the rotor's torque balance, the tanks feeding the engine.
         let accel = (propulsion.engine.shaft_torque() - propulsion.propeller.torque) / engine::ROTOR_INERTIA;
         let accel = if s[ENGINE] <= 0.0 && accel < 0.0 { T::ZERO } else { accel };
@@ -1391,3 +1549,32 @@ pub fn tyre<T: Scalar, E: Env<T>>(
 pub fn fingerprint(s: &State) -> u64 {
     fingerprint_with(&s.body, s.discrete.words())
 }
+
+/// The wing's angle-of-attack rate times the wake's travel time to the tail, rad (`airframe_wrench_with`'s
+/// `alpha_lag`). alpha = atan2(w, u) of the air-relative velocity in body axes; its rate from the body acceleration
+/// d(v_b)/dt = F/m + g_b - omega x v_b (steady air). Faded in from 12.5 to 25 m/s (C1), where the angle of attack has a
+/// meaning; exactly zero below.
+pub fn downwash_lag<T: Scalar>(f: &Flow<T>, m: &Motion<T>, specific: V<Body, T>, gravity: V<Inertial, T>) -> T {
+    let speed = f.speed();
+    if speed <= LAG_FROM {
+        return T::ZERO;
+    }
+    let x = ((speed - LAG_FROM) * (1.0 / LAG_FROM)).min(1.0);
+    let ramp = x * x * (T::from_f64(3.0) - x * 2.0);
+    let vb = f.velocity;
+    let acc = specific + m.att.inverse().apply(gravity) - m.omega.cross(vb);
+    let alpha_dot = (vb.x * acc.z - vb.z * acc.x) * (vb.x * vb.x + vb.z * vb.z).recip();
+    // Rounded off above a pitch-up rate no airframe flies (C-infinity, 3 % at 0.3 rad/s): on the ground the rate is
+    // that of the tyres' springs, stiff and fast, and the tail must not feed them.
+    let alpha_dot = num::tanh(alpha_dot * (1.0 / LAG_RATE)) * LAG_RATE;
+    alpha_dot * ramp * (T::from_f64(airframe::WAKE_TRAVEL) * speed.recip())
+}
+
+/// The length the world's wind gradients are differenced over, m: the wing's quarter chord to the tail's.
+const GRADIENT_LENGTH: f64 = airframe::WAKE_TRAVEL;
+
+/// Below this airspeed the downwash lag is zero, m/s; it is whole at twice this (below the 172's rotation speed
+/// it is a ground roll's, where the angle of attack is the gear's).
+const LAG_FROM: f64 = 12.5;
+/// The angle-of-attack rate the lag rounds off at, rad/s.
+const LAG_RATE: f64 = 1.0;

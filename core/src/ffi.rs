@@ -256,7 +256,7 @@ pub extern "C" fn sim_sr71_start(t1a: f64, t1: f64, t2: f64, t3: f64, t4: f64, t
 /// for every later C172 `sim_init`. On error the previous scenario stays.
 #[no_mangle]
 pub extern "C" fn sim_scenario() -> u32 {
-    let parsed = INBOX.with(|b| core::str::from_utf8(&b.borrow()).ok().map(Scenario::parse));
+    let parsed = INBOX.with(|b| core::str::from_utf8(&b.borrow()).ok().map(crate::atmos::parse_scenario));
     INBOX.with(|b| *b.borrow_mut() = Vec::new());
     match parsed {
         Some(Ok(scenario)) => {
@@ -265,6 +265,45 @@ pub extern "C" fn sim_scenario() -> u32 {
         }
         Some(Err(_)) | None => code(Code::BadScenario),
     }
+}
+
+/// The session's convective weather for the renderer (web/wx/thermals.js), as UTF-8 JSON in the outbox:
+/// `{"seed":"<u64>","wstar":m/s,"zi":m,"drift":[north,east m/s],"origin":[lat,lon deg],"elevation":m MSL,
+/// "cloud_base":m MSL}`, or `null` when the air has no thermals (calm standard air, no `wx thermals`, or the sun too
+/// weak). `cloud_base` is the surface parcel's lifting condensation level (Lawrence 2005 eq. 22); cumulus form where
+/// the mixed layer reaches it (`elevation + zi >= cloud_base`), else the thermals are blue.
+#[no_mangle]
+pub extern "C" fn sim_wx_convection() -> u32 {
+    SESSION.with(|cell| {
+        let guard = cell.borrow();
+        let Some(session) = guard.as_ref() else {
+            return code(Code::NotInitialised);
+        };
+        let text = session.c172_parts().and_then(|(_, earth, _, _)| earth.weather()).and_then(|w| w.thermals.map(|t| (w, t))).map_or_else(
+            || "null".to_string(),
+            |(w, t)| {
+                let c = &w.column;
+                let ground = c.sample(c.elevation);
+                let base = c.elevation + crate::atmos::moist::lcl_height(ground.temperature, ground.dew_point);
+                let (lat, lon) = w.origin();
+                let deg = 180.0 / core::f64::consts::PI;
+                format!(
+                    "{{\"seed\":\"{}\",\"wstar\":{},\"zi\":{},\"drift\":[{},{}],\"origin\":[{},{}],\"elevation\":{},\"cloud_base\":{}}}",
+                    t.seed,
+                    t.wstar,
+                    t.zi,
+                    t.drift[0],
+                    t.drift[1],
+                    lat * deg,
+                    lon * deg,
+                    c.elevation,
+                    base
+                )
+            },
+        );
+        OUTBOX.with(|o| *o.borrow_mut() = text.into_bytes());
+        code(Code::Ok)
+    })
 }
 
 /// Where the host writes a vehicle's controls (up to 16 integers in the schema's `vehicle_controls` order)

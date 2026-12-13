@@ -9,6 +9,9 @@
 //! Handbook pages that are cited directly come from NTSB accident dockets (public records) and are kept in
 //! docs/sources with their SHA-256: items 40478291 (POH pp. 1-4, 5-17 to 5-19), 40175286 (1981 Model 172P
 //! Information Manual pp. ii, 4-20, 4-21), 7890077 (POH pp. 3-4, 4-13) and 40423206 (POH pp. 3-16, 3-17).
+//! Sources citing "C172P POH (30 May 1980)" with a page are read from that handbook's page images (ManualsLib item
+//! 2382555), transcribed in the lab notebook (2026-12-12, sources/poh-172p-section5-and-part60-A2A.md); its section 5
+//! tables are flown cell by cell in `qtg.rs`.
 //! "TCDS 3A12 Rev. 89" is the FAA type certificate data sheet, revision 89 of 15 September 2026, from the FAA's
 //! Dynamic Regulatory System (docs/sources/faa-tcds-3a12-rev89.pdf, its SHA-256 in README's Sources).
 #![allow(clippy::disallowed_methods)] // tests compare, they do not need bit-portability
@@ -58,7 +61,6 @@ fn check(item: &str, published: f64, modelled: f64, tolerance: f64, relative: bo
 
 const INHG: f64 = air::PA_PER_INHG;
 /// The stall speeds the 172P's Information Manual prints (docs/sources, its SHA-256 in SHA256SUMS).
-const IM_STALL: &str = "1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286)";
 /// Runway 16 threshold at Westchester County (FAA NASR, as baked into web/world/world.json): 439.0 ft.
 const HPN16: (f64, f64, f64) = (41.075_553_11, -73.713_305_58, 439.0);
 
@@ -403,7 +405,7 @@ fn stall_speeds_with_and_without_flaps() {
             false,
             ecas,
             "kt",
-            if flaps == 10.0 { "POH fig. 5-3 (recalled)" } else { IM_STALL },
+            "C172P POH (30 May 1980) fig. 5-3, p. 5-11, most rearward c.g. (ManualsLib 2382555 page images)",
         );
         check(
             &format!("Stall, flaps {flaps:.0}: indicated, through the airspeed calibration"),
@@ -413,7 +415,7 @@ fn stall_speeds_with_and_without_flaps() {
             false,
             eias,
             "kt",
-            "POH fig. 5-3, 5-1 (recalled)",
+            "C172P POH (30 May 1980) fig. 5-3, p. 5-11, most rearward c.g. (ManualsLib 2382555 page images); the model's airspeed calibration",
         );
     }
 }
@@ -911,22 +913,22 @@ fn the_stall_a_student_practises() {
             st.warning_kcas, st.stall_kcas, st.stall_kias, st.nose_drop, st.wing_drop, st.height_lost
         );
     }
+    // The stall speeds themselves (figure 5-3, both c.g. limits, KIAS and KCAS) are rows of `qtg.rs`, against the
+    // handbook's table as transcribed; here are the stall's other qualities.
     let rows = [
-        ("flaps up", &clean, 44.0, 51.0, [Expect::Pass, Expect::Pass, Expect::Calibration, Expect::Pass, Expect::Pass]),
-        ("flaps 30", &full, 33.0, 46.0, [Expect::Pass, Expect::Miss, Expect::Pass, Expect::Pass, Expect::Pass]),
+        ("flaps up", &clean, [Expect::Calibration, Expect::Pass, Expect::Pass]),
+        ("flaps 30", &full, [Expect::Pass, Expect::Pass, Expect::Pass]),
     ];
-    for (name, st, kias, kcas, e) in rows {
-        check(&format!("Stall {name}, power off, forward c.g.: KCAS"), kcas, st.stall_kcas, 3.0, false, e[0], "kt", IM_STALL);
-        check(&format!("Stall {name}: KIAS"), kias, st.stall_kias, 4.0, false, e[1], "kt", "POH fig. 5-3 (recalled)");
+    for (name, st, e) in rows {
         check(
             &format!("Stall warning margin, {name}"),
             7.5,
             st.warning_kcas - st.stall_kcas,
             2.5,
             false,
-            e[2],
+            e[0],
             "kt",
-            "POH sec. 7: 5 to 10 kt (recalled)",
+            "C172P POH (30 May 1980) p. 4-17: the horn sounds 5 to 10 kt above the stall in all configurations (ManualsLib 2382555 page images)",
         );
         check(
             &format!("The nose drops at the break, {name}"),
@@ -934,7 +936,7 @@ fn the_stall_a_student_practises() {
             (st.nose_drop < -2.0) as i32 as f64,
             0.0,
             false,
-            e[3],
+            e[1],
             "",
             "AFH ch. 5 (stall characteristics)",
         );
@@ -944,9 +946,9 @@ fn the_stall_a_student_practises() {
             st.height_lost,
             150.0,
             false,
-            e[4],
+            e[2],
             "ft",
-            "POH fig. 5-3 note: up to 230 ft (recalled)",
+            "C172P POH (30 May 1980) fig. 5-3 note, p. 5-11: altitude loss up to 230 ft (ManualsLib 2382555 page images)",
         );
     }
     check("Coordinated stall: wing drop small", 0.0, clean.wing_drop, 10.0, false, Expect::Pass, "deg", "AFH ch. 5");
@@ -978,7 +980,7 @@ fn the_stall_a_student_practises() {
         false,
         Expect::Miss,
         "deg",
-        "POH: conventional stall characteristics (recalled)",
+        "C172P POH (30 May 1980) p. 4-17: the stall characteristics are conventional (ManualsLib 2382555 page images)",
     );
 }
 
@@ -1123,7 +1125,7 @@ fn a_spin_and_its_recovery() {
         false,
         Expect::Pass,
         "",
-        "AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled)",
+        "AFH ch. 5 (spin phases); C172P POH (30 May 1980) pp. 4-17, 4-18: intentional spins approved within certain restrictions (ManualsLib 2382555 page images)",
     );
     check(
         "Turn rate in the last held turn",
@@ -1143,7 +1145,7 @@ fn a_spin_and_its_recovery() {
         false,
         Expect::Pass,
         "",
-        "AFH ch. 5; POH sec. 4 spin recovery (recalled)",
+        "AFH ch. 5; C172P POH (30 May 1980) p. 4-19 spin recovery technique (p. 4-18: prompt recoveries, within 1/4 turn, from 1 or 2 turn spins; this row's one turn is looser) (ManualsLib 2382555 page images)",
     );
     check(
         "Height lost from the entry, through a 20 s hold, to level flight",
@@ -1313,7 +1315,7 @@ fn landings_calm_and_in_a_15_kt_crosswind() {
             td.map(|t| (t.sink_rate, t.drift, t.crab.to_degrees(), t.along, t.across, t.first, t.ground_speed / KT))
         );
         let td = td.expect("no touchdown");
-        let src = "AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286)";
+        let src = "AFH ch. 9 (crosswind landing); C172P POH (30 May 1980) p. 4-20: direct crosswinds of 15 kt demonstrated (ManualsLib 2382555 page images); 1981 Information Manual p. 4-20 (NTSB docket item 40175286)";
         let flying = matches!(l.status, simcore::sim::Status::Flying) as i32 as f64;
         check(&format!("Landing, {name}: the flight continues (no crash)"), 1.0, flying, 0.0, false, Expect::Pass, "", src);
         check(&format!("Landing, {name}: no strike"), 0.0, l.strikes as f64, 0.0, false, Expect::Pass, "", src);
@@ -1349,16 +1351,8 @@ fn landing_roll_dry_and_wet() {
     dry.tape.reading("Landing ground roll, flaps 30, maximum braking, S.L. 15 C", dry.roll / FT, "sum", &roll);
     dry.tape.save();
     println!("RESULT landing roll: dry {:.0} ft wet {:.0} ft", dry.roll / FT, wet.roll / FT);
-    check(
-        "Landing ground roll, flaps 30, maximum braking, S.L. 15 C",
-        520.0,
-        dry.roll / FT,
-        0.15,
-        true,
-        Expect::Pass,
-        "ft",
-        "POH fig. 5-10 (recalled); the Information Manual p. ii prints 540 ft, sea level, standard day (NTSB docket item 40175286)",
-    );
+    // The landing roll itself is a set of rows in `qtg.rs` (the handbook's short-field landing table, flown at 61 KIAS
+    // as the handbook states it); here, what a wet runway does to it.
     check(
         "Wet runway lengthens the landing roll (ratio above 1.2)",
         1.0,
@@ -1992,13 +1986,13 @@ fn the_engine_and_propeller_in_flight() {
     println!("RESULT glide at 65 KIAS: windmilling {windmill:.1}:1 at {wrpm:.0} rpm, stopped {stopped:.1}:1 at {srpm:.0} rpm");
     check(
         "Glide ratio at 65 KIAS, propeller windmilling",
-        9.0,
+        9.11,
         windmill,
         1.0,
         false,
         Expect::Pass,
         ":1",
-        "POH p. 3-4: 65 KIAS (NTSB docket item 7890077); the ratio about 9:1 from POH fig. 3-1 (recalled); AFH ch. 17",
+        "C172P POH (30 May 1980) fig. 3-1, p. 3-11: 65 KIAS, propeller windmilling, 1.5 nm per 1,000 ft (ManualsLib 2382555 page images); AFH ch. 17",
     );
     check(
         "A stopped propeller glides farther than a windmilling one",
