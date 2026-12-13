@@ -4,21 +4,22 @@
 // switched off without affecting the others. A layer is { id, label, source, draw(f) }, where `f` is the
 // per-frame state built here: camera, matrices, light and time. Layers allocate at creation, not per frame.
 import { createGpuTimer } from "./gfx/gputime.js";
-import { localFrame } from "./world.js";
+import { localFrame, gl3 } from "./world.js";
+import { airportGeometry } from "./airport.js";
 import { drawnTile, meshWindow } from "./surroundings.js";
 import { skyLayer } from "./layers/sky.js";
 import { terrainLayer, coverLayer } from "./layers/terrain.js";
 import { waterLayer } from "./layers/water.js";
 import { roadLayer } from "./layers/roads.js";
 import { nightLayer } from "./layers/night.js";
-import { airportLayers, pavementMicro } from "./layers/airport.js";
+import { airportLayers, airportMaxTexels, pavementMicro } from "./layers/airport.js";
 import { lightLayer } from "./layers/lights.js";
 import { cloudLayer, cloudShape, coverageThreshold } from "./layers/clouds.js";
 import { objectLayer } from "./layers/objects.js";
 import { imageryLayer } from "./layers/imagery.js";
 import { cityLights, NLCD } from "./surroundings.js";
 import { glowByAzimuth } from "./gfx/skyglow.js";
-import { texgenSettled } from "./gfx/texgen.js";
+import { texturesSettled, job } from "./gfx/jobs.js";
 import { program, capabilities, UNITS, FRAME_BINDING, SAMPLER_LIMIT, finishPrograms, warmPrograms } from "./gfx/gl.js";
 import { FRAME, FRAME_GLSL, COMMON_GLSL } from "./gfx/shading.js";
 import { createPipeline } from "./gfx/pipeline.js";
@@ -55,8 +56,7 @@ export const SCENE_DENSITY = 2;
 export const STRIDE = 11;                                  // floats per lit-surface vertex: position, colour, normal, grid cell
 
 export const normalize = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
-/** North-east-down to scene coordinates (x east, y up, z south). */
-export const gl3 = (ned) => [ned[1], -ned[2], -ned[0]];
+export { gl3 };
 
 export { program };
 
@@ -243,21 +243,35 @@ export const CLOUDS = { ...CLOUD_DEFAULTS };
  */
 /** The renderer, made at once (checks, the observer, the bench). */
 export function createRenderer(canvas, world, anchor, detail, options = {}) {
-  const g = buildRenderer(canvas, world, anchor, detail, options);
-  for (;;) { const r = g.next(); if (r.done) return r.value; }
+  const g = buildRenderer(canvas, world, anchor, detail, options, (kind, args, here) => ({ here }));
+  for (let r = g.next(); ; r = g.next(r.value?.wait?.here())) if (r.done) return r.value;
 }
 /**
  * The same renderer, made in pieces with the event loop let run between them (the flight page): building the world's
  * layers was one task of 1.6 to 2.5 s on the main thread at every boot, in which nothing else could run.
  */
 export async function createRendererAsync(canvas, world, anchor, detail, options = {}) {
-  const g = buildRenderer(canvas, world, anchor, detail, options);
-  for (;;) { const r = g.next(); if (r.done) return r.value; await new Promise((res) => setTimeout(res, 0)); }
+  // Work the build hands off (`offload`) goes to the page's worker (gfx/jobs.js) as soon as it is asked for, and the
+  // build waits for it only where it needs the result; if the worker fails, it is made here.
+  const offload = (kind, args, here) => ({ here, result: job(kind, args).catch((err) => { console.warn(kind + " in the worker: " + err); return here(); }) });
+  const g = buildRenderer(canvas, world, anchor, detail, options, offload);
+  // Each piece is a performance measure ("sim:build <piece>"), so a profile shows which one a long task was.
+  for (let t = performance.now(), sent; ;) {
+    const r = g.next(sent);
+    performance.measure("sim:build " + (r.done ? "rest" : r.value.name ?? r.value), { start: t, end: performance.now() });
+    if (r.done) return r.value;
+    sent = r.value?.wait ? await r.value.wait.result : undefined;
+    // scheduler.yield where there is one: a continuation, not a timer, so the build is not held behind timer clamping.
+    if (!r.value?.wait) await (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((res) => setTimeout(res, 0)));
+    t = performance.now();
+  }
 }
-/** The procedural textures the renderer will want, started now in their worker (gfx/texgen.js): the page calls it first thing at boot. */
+/** The procedural textures the renderer will want, started now in their worker (gfx/jobs.js): the page calls it first thing at boot. */
 export function prestartRenderer() { pavementMicro(); cloudShape(); }
-// A generator: each `yield` is a point where the async maker lets the event loop run.
-function* buildRenderer(canvas, world, anchor, detail, options = {}) {
+// A generator: each `yield` is a point where the async maker lets the event loop run. `offload(kind, args, here)` hands
+// work to the page's worker (gfx/jobkinds.js) or keeps it (`here`, a function computing the same result); `yield { wait }`
+// on its handle gives the result.
+function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (kind, args, here) => ({ here })) {
   const gl = canvas.getContext("webgl2", { antialias: false, depth: false, alpha: false, powerPreference: "high-performance" });
   if (!gl) throw new Error("this browser has no WebGL2");
   // `?ldr=1`: the path of a device without float render targets (8-bit targets, every pass tone-maps its own output, no
@@ -275,6 +289,11 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}) {
   const frame = localFrame(anchor.lat, anchor.lon, anchor.elevation);
   const anchorMsl = anchor.elevation - world.tile.geoid(anchor.lat, anchor.lon);
   const emptyVao = gl.createVertexArray();
+  // The airport's geometry (airport.js), started first: the worker makes it while the rest is built here.
+  const airportArgs = { frame, tile: world.tile, airports: world.manifest.airports, product: world.airportSurfaces ?? null, maxTex: airportMaxTexels(gl) };
+  const airportJob = !world.manifest.airports?.length ? null
+    : world.tileBytes ? offload("airport", [{ tileBytes: world.tileBytes, anchor, airports: airportArgs.airports, product: airportArgs.product, maxTex: airportArgs.maxTex }], () => airportGeometry(airportArgs))
+    : { here: () => airportGeometry(airportArgs) };
 
   // Shared resources: the frame's uniform block, the detail texture, the sky's tables.
   const ubo = gl.createBuffer(), frameData = new Float32Array(FRAME.size);
@@ -294,7 +313,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}) {
   const luts = createSkyLuts(gl, lightModel.atmosphere, caps.colour, emptyVao);
   luts.setGlow(glowByAzimuth(world.surroundings?.cover ?? null, world.tile, anchor.lat, anchor.lon, (code) => NLCD.find((c) => c.code === code)?.impervious ?? 0));
   const pipeline = createPipeline(gl, caps, emptyVao);
-  yield;
+  yield "setup";
   const fit = gridFit(world.tile, frame);
   const clouds = { ...CLOUDS, threshold: coverageThreshold(detailBytes, detailSize, CLOUDS.coverage) };
 
@@ -320,33 +339,39 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}) {
   const colorArray = createTileArray(gl, { size: 256, mips: 4, internal: gl.SRGB8_ALPHA8, layers: TIERS[tierName].imagery.layers - GLOBE_REGION.color, anisotropy: caps.anisotropy });
   const imagery = imageryLayer({ ...ctx, base: options.base ?? "world/", anchorHeight: anchor.elevation, tier: () => f.tier, shared: () => ({ array: colorArray, scheduler, reserve: GLOBE_REGION.quota }) });
   roads.photo = () => imagery.on;
-  yield;
+  yield "ground";
   let objects = null;
-  // The airport: its ground on the physics surface (drawn by the terrain pass), pavement and paint (layers/airport.js).
-  // A place without airports (the base-only "conus" place) has no airport layers to build.
-  const noAirport = (id, label) => ({ id, label, source: "no airport in this place", draw() {}, inspect: () => ({ drawCalls: 0 }) });
-  const airport = world.manifest.airports?.length ? airportLayers({ ...ctx, product: world.airportSurfaces ?? null, base: options.base ?? "world/" })
-    : { ground: null, runways: noAirport("runways", "Runways"), markings: noAirport("markings", "Markings") };
-  yield;
-  const terrain = terrainLayer({ ...ground, cover, objects: () => objects, imagery: () => imagery, airport: airport.ground, base: options.base ?? "world/", seamInside: () => globe?.seamInside?.() ?? null });
-  roads.fine = () => terrain.fineTerrain;
-  yield;
   const clouds_ = cloudLayer(ctx);
-  yield;
+  yield "clouds";
   objects = objectLayer({ ...ground, later: world.later, imageryScale: imagery.scale, imagery: () => imagery });
-  yield;
+  yield "objects";
   // Object shadows (gfx/shadow.js): the objects layer casts; drawn into a depth atlas before the scene.
   const shadows = createShadows(gl);
   // The aircraft (layers/aircraft.js): not a world layer; drawn with the opaque layers, its propeller after the clouds.
   const aircraft = createAircraft(gl);
-  yield;
+  yield "aircraft";
   // Which airframe the frame's vehicle is (f.vehicle.type, web/aircraft/): the SR-71's model is fetched on first use.
   let sr71 = null;
   const airframe = () => (f.vehicle?.type === "sr71" ? (sr71 ??= createSr71(gl, options.aircraftBase ?? "aircraft/")) : aircraft);
-  const water = waterLayer(ctx), night = nightLayer({ ...ground, roads, later: world.later, water: water.maps }), sky_ = skyLayer({ ...ctx, later: world.later });
-  yield;
+  const water = waterLayer(ctx);
+  yield "water";
+  const night = nightLayer({ ...ground, roads, later: world.later, water: water.maps });
+  yield "night";
+  const sky_ = skyLayer({ ...ctx, later: world.later });
+  yield "sky";
   const lights_ = lightLayer({ ...ctx, water: water.maps });
-  yield;
+  yield "lights";
+  // The airport and the terrain last: the airport's geometry comes from the worker, which has had the rest to make it.
+  // The airport: its ground on the physics surface (drawn by the terrain pass), pavement and paint (layers/airport.js).
+  // A place without airports (the base-only "conus" place) has no airport layers to build.
+  const noAirport = (id, label) => ({ id, label, source: "no airport in this place", draw() {}, inspect: () => ({ drawCalls: 0 }) });
+  const airportGeo = airportJob ? yield { name: "airport geometry", wait: airportJob } : null;
+  const airport = airportJob ? airportLayers({ ...ctx, product: world.airportSurfaces ?? null, base: options.base ?? "world/", geometry: airportGeo })
+    : { ground: null, runways: noAirport("runways", "Runways"), markings: noAirport("markings", "Markings") };
+  yield "airport";
+  const terrain = terrainLayer({ ...ground, cover, objects: () => objects, imagery: () => imagery, airport: airport.ground, base: options.base ?? "world/", seamInside: () => globe?.seamInside?.() ?? null });
+  roads.fine = () => terrain.fineTerrain;
+  yield "terrain";
   const layers = [sky_, terrain, imagery, cover, water, roads, airport.runways, airport.markings, lights_, night, clouds_, objects];
   // The PAPI's housings stand on the airfield whether or not its lights are on: they go with the runways.
   const housings = () => (airport.runways.on && f.regionLayers ? lights_.housings : null);
@@ -460,7 +485,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}) {
      * Wait, without holding the main thread, for the driver to compile the programs made so far (gfx/gl.js
      * warmPrograms): the page awaits it before its first frame. Resolves with the ms it took.
      */
-    warm: async () => { const t0 = performance.now(); await Promise.all([warmPrograms(gl), texgenSettled()]); return performance.now() - t0; },
+    warm: async () => { const t0 = performance.now(); await Promise.all([warmPrograms(gl), texturesSettled()]); return performance.now() - t0; },
     /** The scene target's size in pixels and its scale relative to the tier's (for the frame-time readout). */
     sceneSize: () => ({ size: pipeline.describe()?.scene ?? null, factor: (govStep?.scale ?? 1) * renderScale, step: govStep?.label ?? (renderScale < 1 ? `scene ${Math.round(renderScale * 100)}%` : null) }),
     /**

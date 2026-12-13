@@ -29,7 +29,7 @@ import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL, COVERAGE_OCTAVES } from "../gfx/shading.js";
 import { FULLSCREEN_VS, fullscreen, texture2d, target, UNITS } from "../gfx/gl.js";
 import { CLOUD_PHASE_GLSL } from "../gfx/cloudnoise.js";
-import { texgen } from "../gfx/texgen.js";
+import { texgen } from "../gfx/jobs.js";
 import { SOLAR_ILLUMINANCE } from "../gfx/atmosphere.js";
 import { MOON_TINT } from "../gfx/light.js";
 
@@ -462,7 +462,7 @@ export function halton(i, b) { let f = 1, r = 0; for (; i > 0; i = Math.floor(i 
 
 const SUBS = [[0, 0], [1, 1], [1, 0], [0, 1]];
 
-/** The clouds' shape noise bytes, made in a worker (gfx/texgen.js); the page starts it at boot. */
+/** The clouds' shape noise bytes, made in a worker (gfx/jobs.js); the page starts it at boot. */
 export const cloudShape = () => texgen("shape", SHAPE_SIZE, 4, 11);
 
 export function cloudLayer({ gl, caps, emptyVao }) {
@@ -470,7 +470,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
   const resolve = caps.hdr ? program(gl, FULLSCREEN_VS, RESOLVE_FS) : null;
   const composites = [program(gl, COMPOSITE_VS, COMPOSITE_FS(false)), program(gl, COMPOSITE_VS, COMPOSITE_FS(true))];
   const sheet = program(gl, SHEET_VS, SHEET_FS);
-  // The shape noise (gfx/cloudnoise.js), made in a worker (gfx/texgen.js: it was 12 ms slices on the main thread
+  // The shape noise (gfx/cloudnoise.js), made in a worker (gfx/jobs.js: it was 12 ms slices on the main thread
   // across the first frames of flight), then a 3D texture.
   const shapeTex = gl.createTexture();
   let shapeReady = false;
@@ -639,7 +639,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       if (mode === "volume" && map.want && map.want !== map.drawn) drawShadowMap();
       if (mode !== "volume") {
         // A tier without volumetric clouds (low) gives their targets back: 7 MB at 1280 x 800, made by the tier the
-        // page started on now that the shape noise is ready before the first frame (gfx/texgen.js).
+        // page started on now that the shape noise is ready before the first frame (gfx/jobs.js).
         if (size && !(f.tier.clouds?.scale > 0)) release();
         lastWork = null; return;
       }
