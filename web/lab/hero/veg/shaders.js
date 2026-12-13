@@ -3,12 +3,13 @@ import { FRAME_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { PIGMENT_WGSL } from "./species.js";
 import { LAD_MAX } from "./grow.js";
+import { groundWGSL } from "./ground.js";
 
 /** Material id of a leaf in the G-buffer (lighting.js LEAF block): see README "G-buffer encodings". */
 export const MAT_LEAF = 5;
 
-export const vegCommon = ({ NS, NF, TILES }) => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + PIGMENT_WGSL + /* wgsl */`
-const NS = ${NS}u; const NF = ${NF}u; const TILES = ${TILES}.0;
+export const vegCommon = ({ NS, NF, TILES, LEAN = 0 }) => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + PIGMENT_WGSL + /* wgsl */`
+const NS = ${NS}u; const NF = ${NF}u; const TILES = ${TILES}.0; const LEAN: f32 = ${Number(LEAN).toFixed(3)};
 struct VegU {
   season: vec4f,   // day of year, time (s), the previous frame's time, impostor views per side
   wind: vec4f,     // the direction the air moves toward (x, z), speed (m/s), gustiness 0..1
@@ -84,7 +85,7 @@ fn crownSun(pl: vec3f, Ll: vec3f, Fm: Form, form: u32) -> f32 {
   return exp(-tau * step * 0.5);
 }`;
 
-export const cullWGSL = (c) => vegCommon(c) + /* wgsl */`
+export const cullWGSL = (c) => vegCommon(c) + groundWGSL(1) + /* wgsl */`
 struct CullU {
   eye: vec4f,                  // w: instance count
   planes: array<vec4f, 6>,
@@ -98,6 +99,7 @@ struct CullU {
 @group(0) @binding(3) var<storage, read_write> vis: array<u32>;
 @group(0) @binding(4) var<storage, read_write> ind: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> bucket: array<vec2u>;   // base, capacity
+@group(0) @binding(6) var<storage, read_write> dyO: array<f32>;  // per instance: the drawn ground less the instance's root y
 const PER_VIEW = 2u * NF + 1u;
 fn push(view: u32, b: u32, i: u32) {
   let k = view * PER_VIEW + b;
@@ -107,14 +109,18 @@ fn push(view: u32, b: u32, i: u32) {
 @compute @workgroup_size(64) fn cull(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= u32(C.eye.w)) { return; }
-  let I = inst[i];
+  var I = inst[i];
   if (I.a.w <= 0.0) { return; }
   let form = u32(I.b.w + 0.5);
   let rad = max(I.a.w * 0.62, I.b.x * 1.5) + 1.0;
-  let centre = I.a.xyz + vec3f(0.0, I.a.w * 0.5, 0.0);
-  let d = lodDist(I, C.eye.xyz);
   // The far limit is on the plain horizontal distance (the canopy sheet fades in by the same measure); small plants end sooner.
   if (distance(I.a.xz, C.eye.xz) / clamp(I.a.w / 14.0, 0.3, 1.0) < V.range.w) {
+    // Root the tree on the ground as drawn this frame (ground.js): the clipmap's coarse cells 1-3 km out bridge
+    // hollows and cut across ravines that the instance's full-resolution root height follows.
+    let dy = drawnGroundH(I.a.xz, 0.0) - I.a.y;
+    dyO[i] = dy; I.a.y += dy;
+    let centre = I.a.xyz + vec3f(0.0, I.a.w * 0.5, 0.0);
+    let d = lodDist(I, C.eye.xyz);
     var seen = true;
     for (var p = 0; p < 6; p++) { if (dot(C.planes[p].xyz, centre) + C.planes[p].w < -rad) { seen = false; } }
     if (seen) {
@@ -153,7 +159,17 @@ export const VEG_BINDINGS = /* wgsl */`
 @group(1) @binding(7) var atlasS: sampler;
 @group(1) @binding(8) var densT: texture_3d<f32>;
 @group(1) @binding(9) var densS: sampler;
+@group(1) @binding(10) var<storage, read> standI: array<vec4f>;   // stand.js: per instance, sky and sun share at 4 heights
+@group(1) @binding(11) var<storage, read> dyI: array<f32>;        // the cull's root offset to the drawn ground (ground.js)
 @group(2) @binding(0) var<uniform> D: Draw;
+/** Instance i as drawn: its root moved onto the ground the terrain draws this frame. */
+fn instAt(i: u32) -> Inst { var I = inst[i]; I.a.y += dyI[i]; return I; }
+/** The stand (stand.js) at instance ii, a height f through its crown (0 base, 1 top): (sky share, sun share). */
+fn standAt(ii: u32, f: f32) -> vec2f {
+  let x = clamp(f * 4.0 - 0.5, 0.0, 2.999); let k = u32(x); let t = x - f32(k);
+  let a = standI[2u * ii]; let b = standI[2u * ii + 1u];
+  return vec2f(mix(a[k], a[k + 1u], t), mix(b[k], b[k + 1u], t));
+}
 `;
 
 // Bark: ridges and plates from the stem's own coordinates (around in metres, along in metres), per species kind.
@@ -200,11 +216,13 @@ struct MOut {
   @location(7) tree: vec4f,        // vigour, red gene, lateness, bark coordinate radius (m)
   @location(8) @interpolate(flat) ids: vec2u,   // species, form
   @location(9) local: vec3f,       // form-space position (m)
+  @location(10) stand: vec3f,      // stand.js: the sky share and the sun share the neighbours leave here; the crown behind (below)
 }
-struct Posed { world: vec3f, prevWorld: vec3f, n: vec3f, I: Inst, Fm: Form, form: u32, pl: Placed, d: f32 }
+struct Posed { world: vec3f, prevWorld: vec3f, n: vec3f, I: Inst, Fm: Form, form: u32, pl: Placed, d: f32, idx: u32 }
 fn pose(i: VIn) -> Posed {
   var o: Posed;
-  o.I = inst[vis[D.base + i.ii]];
+  o.idx = vis[D.base + i.ii];
+  o.I = instAt(o.idx);
   o.form = u32(o.I.b.w + 0.5);
   o.Fm = FM[o.form];
   o.pl = place(o.I, o.Fm);
@@ -241,6 +259,10 @@ fn layerOf(base: f32, tile: f32) -> f32 { return base + floor((tile * 255.0 + 0.
   o.tree = vec4f(P.I.c.xyz, floor(i.uv.x * 0.5) * 0.01);
   o.ids = vec2u(species, P.form);
   o.local = i.p;
+  // The crown behind the leaf as the eye sees it: the leaf's back faces away from the eye, into its crown, and the sky
+  // reaches it only through the foliage there (lighting.js leaf branch: the back's sky light).
+  let Lb = normalize(rotYInv(P.pl.cs, P.world - F.camPos.xyz) / vec3f(P.pl.sxz, P.pl.sy, P.pl.sxz));
+  o.stand = vec3f(standAt(P.idx, (i.p.y - P.Fm.a.w) / max(P.Fm.a.x - P.Fm.a.w, 0.5)), crownSun(i.p + Lb * 0.35, Lb, P.Fm, P.form));
   return o;
 }
 struct LeafTex { A: vec4f, N: vec4f }
@@ -281,7 +303,7 @@ fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0
     o.albedo = vec4f(alb, 0.85);
     o.normal = vec4f(n, 0.0);
     // Stems stand inside the crown: its foliage occludes the sky and the sun as it does for the leaves.
-    o.mat = vec4f(0.0, mix(0.25, 1.0, i.misc.y) * (0.55 + 0.45 * h), 0.0, 0.3);
+    o.mat = vec4f(0.0, mix(0.25, 1.0, i.misc.y) * (0.55 + 0.45 * h) * i.stand.x, 0.0, 0.3);
     return o;
   }
   if (tx.A.a < 0.5) { discard; }
@@ -299,8 +321,10 @@ fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0
   let tn = (tx.N.rg * 2.0 - 1.0) * (1.0 - smoothstep(0.02, 0.12, px / 0.1) * 0.6);
   var nl = normalize(n + T * tn.x - B * tn.y);
   if (dot(nl, Vv) < 0.0) { nl = normalize(nl - 2.0 * dot(nl, Vv) * Vv); }
-  // A crown is lit as a mass as well as leaf by leaf: lean the leaf's normal toward the crown's.
-  let N = normalize(mix(nl, normalize(i.crown), 0.38));
+  // Optionally lean the leaf's normal toward the crown's (lit as a mass). Default 0 (?vegLean=): with 0.38 the far
+  // crowns were smooth domes; leaf by leaf, the impostor canopy at chase matched the reference's texture (veg notebook
+  // r18: luma SD 0.033 -> 0.045, ref 0.046; whole-frame FLIP 0.125 -> 0.123). Shared with the impostor bake.
+  let N = normalize(mix(nl, normalize(i.crown), LEAN));
   // Gloss: the cuticle's sheen where single leaves are resolved; the lobes of unresolved leaves add up to a rough surface.
   let wax = sp.spring.w;
   let rough = mix(mix(0.62, 0.36, wax), 0.82, smoothstep(0.01, 0.12, px));
@@ -308,7 +332,10 @@ fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0
   o.normal = vec4f(N, ${MAT_LEAF}.0);
   // r: the sun's beam through this crown; g: sky visibility in the crown; b: thinness (light through the blade).
   let thin = select(0.0, tx.N.b, blade);
-  o.mat = vec4f(i.misc.z, mix(0.3, 1.0, sunny), thin * 0.9, 0.0);
+  // The stand's sky share darkens what the neighbours hide; its sun share is not used here: the shadow cascades
+  // resolve the neighbours' shadows at mesh range (it would count them twice).
+  // a: 1 - the share of the sky behind the leaf that reaches its back through the crown (MAT.leaf: README encodings).
+  o.mat = vec4f(i.misc.z, mix(0.3, 1.0, sunny) * i.stand.x, thin * 0.9, 1.0 - i.stand.z);
   return o;
 }
 struct SOut { @builtin(position) pos: vec4f, @location(0) uv: vec4f, @location(1) tree: vec4f, @location(2) @interpolate(flat) species: u32 }

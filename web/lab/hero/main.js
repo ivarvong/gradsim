@@ -42,7 +42,8 @@ async function boot() {
   let veg = null;
   const modules = Q.get("veg") === "0" ? [] : [async (ctx) => (veg = await createVegetation(ctx))];
   const R = await createHeroRenderer(canvas, {
-    modules: [worldModule, ...modules], vegetationModule: modules.length > 0,
+    // ?world=0: without world/ (water, ground materials, lamps, buildings): the frame-budget ablation (tools/budget.py).
+    modules: [...(Q.get("world") === "0" ? [] : [worldModule]), ...modules], vegetationModule: modules.length > 0,
     base, width: OW, height: OH, scale: SCALE, month: 10, shadow: num("shadow", 2048), skip: SKIP, imagery: Q.get("imagery") !== "0", status,
     // Clouds: wx= a weather preset (clouds/weather.js PRESETS, or "off"), cq= quality fields, cw= weather fields (JSON).
     clouds: { weather: Q.get("wx") ?? "scattered", quality: JSON.parse(Q.get("cq") ?? "{}") },
@@ -181,6 +182,41 @@ async function boot() {
       const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [k, { median: q(v, 0.5), p95: q(v, 0.95), n: v.length }]));
       const gpuSum = Object.values(passes).reduce((s, p) => s + p.median, 0);
       return { n, res: [OW, OH], render: R.size().render, total: { median: q(total, 0.5), p95: q(total, 0.95) }, cpu: { median: q(cpu, 0.5), p95: q(cpu, 0.95) }, gpuPassSumMedian: gpuSum, passes, stats: { ...scenery.stats }, adapter: gpu.info, features: [...gpu.features] };
+    },
+    /**
+     * The frame budget's measurement (tools/budget.py, README "Frame budget"): a frozen frame (nothing moves, TAA and
+     * every cache settled) rendered n times, each alone on the GPU (submitted, then waited to completion), and the
+     * MINIMUM taken, per pass (GPU timestamps) and for the frame (submit to completion). Contention from other GPU work
+     * on the machine only ever adds time, so the minimum over enough repeats is the frame's own cost without a quiet
+     * machine. `sumOverFrame` checks that the passes add up to the frame (within 10 %: Apple's tiler can overlap a pass's
+     * vertex work with the previous pass's fragment work, and a frame has gaps between command buffers).
+     */
+    async budget(n = 60, settleFrames = 40, gapMs = 40) {
+      await settle(settleFrames);
+      const wall = [], span = [], ratio = [], pass = {};
+      for (let i = 0; i < n; i++) {
+        // Spaced repeats: another GPU client's work comes in bursts; a gap lets some frames land between them.
+        await new Promise((r) => setTimeout(r, gapMs));
+        await device.queue.onSubmittedWorkDone();
+        const a = performance.now();
+        render();
+        await device.queue.onSubmittedWorkDone();
+        wall.push(performance.now() - a);
+        const t = await prof.read();
+        if (t) {
+          for (const [k, v] of Object.entries(t)) (pass[k] ??= []).push(v);
+          if (t.$span) { span.push(t.$span); ratio.push(Object.values(t).reduce((x, y) => x + y, 0) / t.$span); }
+        }
+      }
+      const min = (a) => Math.min(...a), med = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+      // A pass that runs only in some frames (a cached shadow cascade's refresh) is amortised: min x its share of frames.
+      const frames = Math.max(1, span.length || wall.length);
+      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [k, { min: min(v), median: med(v), n: v.length, share: v.length / frames, amortised: min(v) * v.length / frames }]));
+      // The frame: the GPU's span (first pass start to last pass end) at its minimum; the wall time (submit to done,
+      // with the CPU's encoding) beside it.
+      const sum = Object.values(passes).reduce((s, p) => s + p.amortised, 0), frame = span.length ? min(span) : min(wall);
+      return { n, res: [OW, OH], render: R.size().render, frame: { min: frame, median: span.length ? med(span) : med(wall) }, wall: { min: min(wall), median: med(wall) }, passSumMin: sum, sumOverFrame: ratio.length ? med(ratio) : sum / frame,
+        passes, stats: { ...scenery.stats }, veg: R.veg?.stats ?? null, adapter: gpu.info, timestamps: prof.on };
     },
     /** rAF intervals over the last frames (vsync-limited). */
     raf() { const d = frameTimes.slice(1).map((t, i) => t - frameTimes[i]); const s = [...d].sort((a, b) => a - b); return { n: d.length, median: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)] }; },

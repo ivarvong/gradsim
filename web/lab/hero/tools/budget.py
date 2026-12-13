@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""budget.py: the hero renderer's frame budget, per pass and per module, without needing a quiet machine.
+
+    uv run -q --with playwright python web/lab/hero/tools/budget.py [--base http://127.0.0.1:8000] [--out budget.json]
+        [--views chase,cockpit,alt3k,clouds] [--tiers ultra,high] [--n 40] [--size 2560x1600] [--only full,veg]
+
+Serve web/ (e.g. `python3 -m http.server 8000 --directory web`), then run this. It opens its own headless GPU Chrome
+(one page at a time) and, for every view x tier x configuration, loads the lab page and calls `hero.budget(n)`
+(main.js): a frozen frame rendered n times, each alone on the GPU, keeping the MINIMUM per pass (GPU timestamps) and
+for the frame (submit to completion). Other GPU work on the machine only ever adds time, so the minimum is the frame's
+own cost. The frame is the GPU's span (first timed pass's start to the last one's end) at its minimum. Each result carries
+`sumOverFrame`, the median over frames of (that frame's passes' sum / its span): within 0.9-1.1 the per-pass table
+adds up; above, passes overlapped on the GPU. A pass that runs in some frames only (a cached cascade's refresh) is
+amortised (min x share of frames). LIMIT: a client that keeps the GPU busy without gaps (another tab rendering every
+frame) inflates even the minimum: check that nothing else is rendering (the shared-Chrome lock's owner) for numbers
+that set budgets; the minimum still beats the median by 2x under bursty load.
+
+Module costs come from ablation, not from the passes (a module draws inside shared passes: veg/ in the G-buffer and
+the shadow cascades): module cost = frame(full) - frame(without the module), on the same view and tier.
+Configurations: full; veg (?veg=0); world (?world=0); clouds (?wx=off, only for the clouds view); aircraft
+(?skip=aircraft); scenery (?skip=scenery: buildings, scenery trees); terrain (?skip=terrain: the clipmap and far field).
+
+Budgets (README "Frame budget") are checked and overruns printed. Writes JSON (--out) and prints a markdown table.
+"""
+import argparse, asyncio, json, sys, time
+from playwright.async_api import async_playwright
+
+VIEWS = {
+    "chase": "cam=chase&wx=off",
+    "cockpit": "cam=cockpit&wx=off",
+    "alt3k": "cam=chase&alt=914&wx=off",
+    "clouds": "cam=chase&wx=scattered",
+}
+TIERS = {"ultra": "", "high": "&q=high"}
+ABLATE = {"full": "", "veg": "&veg=0", "world": "&world=0", "aircraft": "&skip=aircraft", "scenery": "&skip=scenery", "terrain": "&skip=terrain"}
+# Per-module budgets (ms of GPU frame at 2560x1600 on the reference Mac): high (the default tier) must hold 60 fps
+# (16.7 ms), ultra 30 fps (33.3 ms). README "Frame budget" explains the split. "core" = everything not ablated
+# (sky/atmosphere, lighting, AO, TAA, post, the aircraft's shadow layer).
+BUDGET = {
+    "high":  {"frame": 16.7, "core": 6.0, "terrain": 2.0, "veg": 3.5, "world": 2.0, "scenery": 0.7, "aircraft": 1.0, "clouds": 2.5},
+    "ultra": {"frame": 33.3, "core": 11.0, "terrain": 3.5, "veg": 7.0, "world": 4.0, "scenery": 1.3, "aircraft": 2.0, "clouds": 5.0},
+}
+
+
+async def measure(page, base, q, w, h, n):
+    t0 = time.time()
+    await page.goto(f"{base}/lab/hero/index.html?{q}&w={w}&h={h}&loop=0")
+    await page.wait_for_function("!!window.hero || !!window.heroError", timeout=180000)
+    err = await page.evaluate("window.heroError ? String(window.heroError) : null")
+    if err: return {"q": q, "bootError": err[:500]}
+    await page.evaluate("window.hero.ready")
+    r = await page.evaluate(f"window.hero.budget({n})")
+    r["q"], r["s"] = q, round(time.time() - t0, 1)
+    r["errors"] = (await page.evaluate("window.hero.errors()"))[:4]
+    return r
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default="http://127.0.0.1:18417")
+    ap.add_argument("--out", default="budget.json")
+    ap.add_argument("--views", default=",".join(VIEWS))
+    ap.add_argument("--tiers", default=",".join(TIERS))
+    ap.add_argument("--only", default=",".join(ABLATE))
+    ap.add_argument("--n", type=int, default=40)
+    ap.add_argument("--size", default="2560x1600")
+    a = ap.parse_args()
+    w, h = map(int, a.size.split("x"))
+    res = {}
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(channel="chrome", headless=True, args=[
+            "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal", "--enable-unsafe-webgpu", "--enable-features=WebGPU"])
+        try:
+            for view in a.views.split(","):
+                for tier in a.tiers.split(","):
+                    configs = [c for c in a.only.split(",") if c in ABLATE]
+                    if view == "clouds": configs.append("clouds")
+                    for c in configs:
+                        q = VIEWS[view].replace("wx=scattered", "wx=off") + TIERS[tier] if c == "clouds" else VIEWS[view] + TIERS[tier] + ABLATE[c]
+                        ctx = await browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1)
+                        page = await ctx.new_page()
+                        try: r = await measure(page, a.base, q, w, h, a.n)
+                        except Exception as e: r = {"q": q, "error": str(e)[:300]}
+                        await ctx.close()   # the context holds the GPU device
+                        res.setdefault(view, {}).setdefault(tier, {})[c] = r
+                        f = r.get("frame", {}).get("min")
+                        print(f"{view:8s} {tier:5s} {c:9s} pass-sum {round(r.get('passSumMin', 0), 2)} ms  span min {f if f is None else round(f, 2)}", file=sys.stderr, flush=True)
+                        json.dump(res, open(a.out, "w"), indent=1)
+        finally:
+            await browser.close()
+    print(report(res))
+
+
+def report(res):
+    lines = []
+    for view, tiers in res.items():
+        for tier, cfg in tiers.items():
+            # The frame's own cost: the sum of each pass's minimum (each found independently, so a repeat needs only that
+            # pass, not the whole frame, to land between other clients' bursts). The span minimum is its upper bound.
+            full = cfg.get("full", {}).get("passSumMin")
+            if full is None: continue
+            B = BUDGET[tier]
+            span = cfg["full"]["frame"]["min"]
+            ok = "adds up" if 0.9 <= full / span <= 1.1 else "CONTENDED: span has other clients' work in it"
+            lines.append(f"\n### {view}, {tier}: {full:.2f} ms (budget {B['frame']}); span min {span:.2f}, sum/span {full / span:.2f} ({ok})")
+            lines.append("| module | ms | budget | over |\n|---|---|---|---|")
+            used = 0.0
+            for c, r in cfg.items():
+                if c == "full" or "frame" not in r: continue
+                cost = full - r["passSumMin"]
+                used += max(cost, 0.0)
+                b = B.get(c)
+                lines.append(f"| {c} | {cost:.2f} | {b} | {'**' + format(cost - b, '.2f') + '**' if b is not None and cost > b else ''} |")
+            core = full - used
+            lines.append(f"| core (the rest) | {core:.2f} | {B['core']} | {'**' + format(core - B['core'], '.2f') + '**' if core > B['core'] else ''} |")
+            top = sorted(cfg["full"].get("passes", {}).items(), key=lambda kv: -kv[1].get("amortised", kv[1]["min"]))[:9]
+            lines.append("passes (min ms, amortised over the frames they ran in): " + ", ".join(f"{k} {v.get('amortised', v['min']):.2f}" + (f" ({v['min']:.1f} x {v['share']:.2f})" if v.get("share", 1) < 0.95 else "") for k, v in top))
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--report":
+        print(report(json.load(open(sys.argv[2]))))
+    else:
+        asyncio.run(main())

@@ -67,7 +67,10 @@ export const SPECIES = [
     pig: { chl: 0.95, car: 0.9, anth: 0.85, brown: 0.5, wax: 0.3 }, out: [116, 136], fall: [277, 293, 314], marc: 0, evergreen: 0 },
   { id: "shrub", name: "Shrub / hedge (privet, viburnum, spicebush)", H: 2.6, crown: [0.06, 0.52, "shrub"], excurrent: 0, fork: 0.1, n1: 9, n2: 6, n3: 5, angle: [40, 25], up: 0.2, opposite: 1, planar: 0.2, wobble: 0.2, trunk: 0.01,
     spray: [0.5, 0.9], density: 3.4, hang: 0.15, leaf: { kind: "ovate", len: 0.05, aspect: 0.5, serrate: 0, veins: 5 }, bark: { kind: "smooth", albedo: [0.08, 0.07, 0.06], scale: 0.02 },
-    pig: { chl: 1.0, car: 0.95, anth: 0.2, brown: 0.5, wax: 0.4 }, out: [106, 126], fall: [287, 307, 325], marc: 0.05, evergreen: 0 },
+    // Edge and understory shrubs of the lower Hudson in mid-October are mostly still green (privet, honeysuckle,
+    // multiflora rose hold their leaves into November), a few red (burning bush, barberry: the red gene), some yellow
+    // (spicebush). CHOSEN: senescence late and spread by each plant's lateness, anthocyanin high for the red-gene few.
+    pig: { chl: 1.0, car: 0.95, anth: 0.9, brown: 0.5, wax: 0.4 }, out: [106, 126], fall: [300, 319, 338], marc: 0.05, evergreen: 0 },
   // Species for other biomes (same model; forms are grown only when a loaded biome asks for them).
   { id: "lodgepole", name: "Lodgepole pine / subalpine fir (montane conifer)", H: 22, crown: [0.35, 0.10, "cone"], excurrent: 1, n1: 34, n2: 6, n3: 3, angle: [80, 60], up: 0.05, opposite: 0, planar: 0.4, wobble: 0.04, trunk: 0.013,
     spray: [0.6, 0.7], density: 2.6, hang: 0.3, tuft: 1, leaf: { kind: "pine", len: 0.05 }, bark: { kind: "plate", albedo: [0.075, 0.06, 0.05], scale: 0.03 },
@@ -159,7 +162,13 @@ const K_CHL = vec3f(2.10, 1.10, 0.90);
 const K_CAR = vec3f(0.02, 0.30, 2.20);
 const K_ANTH = vec3f(0.25, 2.60, 1.60);
 const K_BROWN = vec3f(0.90, 1.60, 2.20);
-const LEAF_R0 = vec3f(0.46, 0.46, 0.40);
+// The leaf's first surface (cuticle, wax, epidermis) reflects a few per cent diffusely BEFORE light meets a pigment
+// (PROSPECT's first interface): grey, so a leaf is never as saturated as its pigments alone. Without it a summer leaf
+// was (0.055, 0.11, 0.02), blue/green 0.18, where measured adaxial spectra give ~0.4 (Gates 1965; LOPEX93), and the
+// canopy read 45% more saturated and yellower than the NAIP photograph of the same stands (notebook n01: median
+// saturation 0.26 against 0.18, blue/green 0.79 against 0.86). Summer leaf now (0.065, 0.114, 0.047).
+const LEAF_RS = vec3f(0.025);
+const LEAF_R0 = vec3f(0.37, 0.37, 0.32);
 const LEAF_T0 = vec3f(0.50, 0.50, 0.40);
 struct Pig { load: vec4f, present: f32 }   // chlorophyll, carotenoid, anthocyanin, brown
 /**
@@ -197,6 +206,6 @@ fn leafPigments(sp: Species, day: f32, treeOff: f32, sunny: f32, lr: f32, gene: 
   return o;
 }
 fn leafAbsorb(p: vec4f) -> vec3f { return K_CHL * p.x + K_CAR * p.y + K_ANTH * p.z + K_BROWN * p.w; }
-fn leafRefl(p: vec4f) -> vec3f { return LEAF_R0 * exp(-leafAbsorb(p)); }
+fn leafRefl(p: vec4f) -> vec3f { return LEAF_RS + LEAF_R0 * exp(-leafAbsorb(p)); }
 fn leafTrans(p: vec4f) -> vec3f { return LEAF_T0 * exp(-0.85 * leafAbsorb(p)) * (1.0 - 0.8 * sat(p.w)); }
 `;
