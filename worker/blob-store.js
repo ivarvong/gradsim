@@ -201,12 +201,24 @@ export async function putBlob(sql, key, stream, opts = {}) {
   return { status: 201, meta: row, existed: false };
 }
 
-/** Metadata plus a stream of the chunks in order, or a not-found / invalid-key result. */
+/**
+ * Metadata plus the bytes. A blob of at most one chunk (every DE440 shard) is a Uint8Array so the Worker can
+ * emit a real Content-Length. A larger object is a stream of the chunks in order.
+ */
 export function openBlob(sql, key) {
   const checked = validateKey(key);
   if (!checked.ok) return { status: 400, error: checked.error, message: checked.message };
   const row = meta(sql, key);
   if (!row) return { status: 404, error: "not-found", message: "no such blob" };
+  if (row.chunk_count <= 1) {
+    let bytes = new Uint8Array(0);
+    if (row.chunk_count === 1) {
+      const rows = sql.exec("SELECT data FROM chunks WHERE key = ? AND idx = 0", key).toArray();
+      if (rows.length !== 1) return { status: 500, error: "store-failed", message: `missing chunk 0 of ${key}` };
+      bytes = bytesOf(rows[0].data).slice();
+    }
+    return { status: 200, meta: row, bytes };
+  }
   let idx = 0;
   const stream = new ReadableStream({
     pull(controller) {

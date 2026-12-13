@@ -130,7 +130,7 @@ The record becomes the core's scenario through one mapping (`web/wx/map.js`, who
 | `bad-wx`, `wx-version` | `wxs` is cut, altered (an 8-bit checksum), or a later format. |
 | `outside-ephemeris` | No `t`, and the weather's hour is outside the ephemeris window. |
 
-Where `/wx` gets the air (worker/wx.js): METAR and TAF from the NOAA Aviation Weather Center for the last 29 days and the Iowa Environmental Mesonet archive before that; levels aloft from the GFS 0.25° (NOMADS grib filter, 1000 to 500 hPa) while NOMADS keeps the run (about 10 days), otherwise the nearest radiosonde's 00Z or 12Z launch (IEM). Three upstream requests per cache miss, four when GFS fails over to the radiosonde. Cached per station and hour: live for 10 minutes, an hour 3 h or more past for 30 days. All of it is US Government or IEM public-domain data.
+Where `/wx` gets the air (worker/wx.js): METAR and TAF from the NOAA Aviation Weather Center for the last 29 days and the Iowa Environmental Mesonet archive before that; levels aloft from the GFS 0.25° (NOMADS grib filter, 1000 to 500 hPa) while NOMADS keeps the run (about 10 days), otherwise the nearest radiosonde's 00Z or 12Z launch (IEM). Three upstream requests per Worker miss, four when GFS fails over to the radiosonde. Workers Cache uses the response's `Cache-Control`: live (and an hour less than 3 h old) for 10 minutes at the edge (`s-maxage=600`, `max-age=60` in the browser); an hour 3 h or more past for 30 days, immutable. All of it is US Government or IEM public-domain data.
 
 ## The bake, not the parser
 

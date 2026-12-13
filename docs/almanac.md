@@ -79,12 +79,12 @@ them against the manifest.
 
 **Hosting.** The 786 files (785 shards plus the header) are immutable blobs in one SQLite Durable Object
 (`BlobStore`, `worker/blobs.js`). Each shard fits in one chunk (at most 4 MiB; a SQLite row is at most 8 MB)
-and the object itself holds 10 GB. `GET` and `HEAD /blobs/<key>` are public.
-`caches.default` is checked first and filled with `cache-control: public, max-age=31536000, immutable` and an ETag
-of the SHA-256. `PUT` and `DELETE` require the Worker secret `BLOB_ADMIN_TOKEN` and do nothing if it is unset.
+and the object itself holds 10 GB. `GET` and `HEAD /blobs/<key>` are public. Workers Cache stores them from
+`Cache-Control: public, max-age=31536000, immutable`, with `Content-Type`, `Content-Length` and an ETag of the
+SHA-256. `PUT` and `DELETE` require the Worker secret `BLOB_ADMIN_TOKEN` and do nothing if it is unset.
 `scripts/upload-de440.mjs` uploads `bake/de440_stream.py`'s output directory, skipping a key whose `HEAD` already
-matches size and ETag. The page does not fetch the stream yet (`scene.js` still rejects instants outside the baked
-window). Deploy notes: `docs/deploy.md`.
+matches ETag (and size when `Content-Length` is present). The page does not fetch the stream yet (`scene.js` still
+rejects instants outside the baked window). Deploy notes: `docs/deploy.md`. Blobs: `docs/blobs.md`.
 
 ## The eclipse catalogue
 

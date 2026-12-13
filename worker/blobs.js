@@ -1,6 +1,7 @@
 // GET and HEAD /blobs/<key> are public and immutable. PUT and DELETE require env.BLOB_ADMIN_TOKEN and fail closed
-// when that secret is unset. The bytes live in one SQLite Durable Object (BlobStore); caches.default sits in front
-// of reads. cf declares the class with exports.durableObject({ storage: "sqlite" }) in cloudflare.config.ts.
+// when that secret is unset. The bytes live in one SQLite Durable Object (BlobStore). Workers Cache sits in front
+// of GET/HEAD (Cache-Control on the response; no Cache API). A DELETE purges that path via ctx.cache.purge when
+// present. cf declares the class with exports.durableObject({ storage: "sqlite" }) in cloudflare.config.ts.
 import {
   STORE_NAME, deleteBlob, ensureSchema, etagOf, openBlob, putBlob, validateKey,
 } from "./blob-store.js";
@@ -69,7 +70,25 @@ export class BlobStore extends DurableObject {
 
 function respond(result) {
   if (result.status !== 200) return errorResponse(result.status, result.error, result.message);
-  return new Response(result.stream, { status: 200, headers: cacheHeaders(result.meta) });
+  return new Response(bodyOf(result), { status: 200, headers: cacheHeaders(result.meta) });
+}
+
+/**
+ * A known-length body so the runtime emits Content-Length instead of chunked Transfer-Encoding. A streamed
+ * Response with only a Content-Length header is still chunked: the runtime ignores that header unless the body
+ * is a fixed-length value or a FixedLengthStream.
+ */
+function bodyOf(result) {
+  if (result.bytes != null) return result.meta.size === 0 ? null : result.bytes;
+  const size = result.meta.size;
+  const stream = result.stream;
+  const Fixed = globalThis.FixedLengthStream;
+  if (typeof Fixed === "function") {
+    const { readable, writable } = new Fixed(size);
+    stream.pipeTo(writable).catch(() => {});
+    return readable;
+  }
+  return stream;
 }
 
 async function putResponse(sql, key, body, contentType, expectedSha, opts) {
@@ -171,41 +190,22 @@ function contentLengthOf(request) {
   return { ok: true, value: n };
 }
 
-function cacheRequest(request) {
-  const url = new URL(request.url);
-  url.search = "";
-  url.hash = "";
-  return new Request(url.toString(), { method: "GET" });
-}
-
 /**
  * @param {Request} request
  * @param {{ BLOBS?: object, BLOB_ADMIN_TOKEN?: string }} env
- * @param {{ waitUntil?: (p: Promise<unknown>) => void } | undefined} ctx
- * @param {{ cache?: { match: Function, put: Function, delete?: Function }, waitUntil?: (p: Promise<unknown>) => void }} [deps]
+ * @param {{ waitUntil?: (p: Promise<unknown>) => void, cache?: { purge?: Function } } | undefined} ctx
  */
-export async function handleBlobs(request, env, ctx, deps = {}) {
+export async function handleBlobs(request, env, ctx) {
   const url = new URL(request.url);
   const key = keyFromPathname(url.pathname);
   if (!key.ok) return errorResponse(400, key.error, key.message);
   const method = request.method;
-  if (method === "GET" || method === "HEAD") return readThrough(request, env, ctx, key.key, deps);
-  if (method === "PUT" || method === "DELETE") return write(request, env, ctx, key.key, deps);
+  if (method === "GET" || method === "HEAD") return readBlob(request, env, key.key);
+  if (method === "PUT" || method === "DELETE") return write(request, env, ctx, key.key, url.pathname);
   return new Response(null, { status: 405, headers: { allow: "GET, HEAD, PUT, DELETE", "cache-control": "no-store" } });
 }
 
-async function readThrough(request, env, ctx, key, deps) {
-  const cache = deps.cache ?? globalThis.caches?.default;
-  const waitUntil = deps.waitUntil ?? (ctx && typeof ctx.waitUntil === "function" ? (p) => ctx.waitUntil(p) : null);
-  const cacheReq = cacheRequest(request);
-  if (cache) {
-    const hit = await cache.match(cacheReq);
-    if (hit) {
-      if (noneMatch(request.headers.get("if-none-match"), hit.headers.get("etag"))) return notModified(hit.headers);
-      if (request.method === "HEAD") return new Response(null, { status: 200, headers: hit.headers });
-      return hit;
-    }
-  }
+async function readBlob(request, env, key) {
   const stub = stubOf(env);
   if (!stub) return errorResponse(503, "blob-store-unbound", "the blob store binding is missing");
   let stored;
@@ -221,13 +221,6 @@ async function readThrough(request, env, ctx, key, deps) {
       return new Response(null, { status: stored.status, headers: stored.headers });
     }
     return stored;
-  }
-  if (cache) {
-    const put = Promise.resolve(cache.put(cacheReq, stored.clone())).catch((err) => {
-      console.error(JSON.stringify({ message: "blob cache put failed", error: String(err?.message ?? err) }));
-    });
-    if (waitUntil) waitUntil(put);
-    else await put;
   }
   if (noneMatch(request.headers.get("if-none-match"), stored.headers.get("etag"))) {
     await stored.body?.cancel();
@@ -257,23 +250,15 @@ function notModified(headers) {
   return new Response(null, { status: 304, headers: out });
 }
 
-async function write(request, env, ctx, key, deps) {
+async function write(request, env, ctx, key, pathname) {
   const auth = await authorize(request, env);
   if (!auth.ok) return errorResponse(auth.status, auth.error, auth.message);
   const stub = stubOf(env);
   if (!stub) return errorResponse(503, "blob-store-unbound", "the blob store binding is missing");
-  const cache = deps.cache ?? globalThis.caches?.default;
-  const waitUntil = deps.waitUntil ?? (ctx && typeof ctx.waitUntil === "function" ? (p) => ctx.waitUntil(p) : null);
   try {
     if (request.method === "DELETE") {
       const res = await stub.delete(key);
-      if (res.status === 204 && cache && typeof cache.delete === "function") {
-        const gone = Promise.resolve(cache.delete(cacheRequest(request))).catch((err) => {
-          console.error(JSON.stringify({ message: "blob cache delete failed", error: String(err?.message ?? err) }));
-        });
-        if (waitUntil) waitUntil(gone);
-        else await gone;
-      }
+      if (res.status === 204) await purgeWorkersCache(ctx, pathname);
       return res;
     }
     const type = contentTypeOf(request);
@@ -286,4 +271,20 @@ async function write(request, env, ctx, key, deps) {
     console.error(JSON.stringify({ message: "blob write failed", error: String(err?.message ?? err) }));
     return errorResponse(500, "store-failed", "the blob store failed");
   }
+}
+
+/** Drop this path from Workers Cache. No-op when ctx.cache.purge is missing (tests, or a runtime without it). */
+async function purgeWorkersCache(ctx, pathname) {
+  const purge = ctx?.cache?.purge;
+  if (typeof purge !== "function") return;
+  const waitUntil = typeof ctx.waitUntil === "function" ? (p) => ctx.waitUntil(p) : null;
+  const gone = Promise.resolve(purge.call(ctx.cache, { pathPrefixes: [pathname] })).then((result) => {
+    if (result && result.success === false) {
+      console.error(JSON.stringify({ message: "blob cache purge failed", errors: result.errors }));
+    }
+  }).catch((err) => {
+    console.error(JSON.stringify({ message: "blob cache purge failed", error: String(err?.message ?? err) }));
+  });
+  if (waitUntil) waitUntil(gone);
+  else await gone;
 }

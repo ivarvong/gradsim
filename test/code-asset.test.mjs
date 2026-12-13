@@ -56,6 +56,7 @@ test("a hashed wasm miss is a 404: the twin is another build of the core, and is
     const miss = await get(path, env);
     assert.equal(miss.status, 404);
     assert.equal(await miss.text(), "");
+    assert.equal(miss.headers.get("cache-control"), "no-store");
   }
   assert.deepEqual(env.ASSETS.seen, ["/code/sim.ba9876543210.wasm", "/code/ext/autopilot.ba9876543210.wasm"], "the unhashed twin is not even fetched");
   // The twin asked for by its own name is still itself, revalidated.
@@ -69,6 +70,7 @@ test("a miss of both names is a bare 404, and the unhashed path is not fetched t
   const res = await get(`/code/missing.${HASH}.js`, env);
   assert.equal(res.status, 404);
   assert.equal(await res.text(), "");
+  assert.equal(res.headers.get("cache-control"), "no-store");
   assert.deepEqual(env.ASSETS.seen, [`/code/missing.${HASH}.js`, "/code/missing.js"]);
 
   const plainStore = assets({});
@@ -90,13 +92,17 @@ test("only GET and HEAD read /code/, and a non-asset path stays a 404", async ()
   const env = { ASSETS: assets({ [`/code/gfx/tone.${HASH}.js`]: "new" }) };
   const post = await get(`/code/gfx/tone.${HASH}.js`, env, "POST");
   assert.equal(post.status, 404);
+  assert.equal(post.headers.get("cache-control"), "no-store");
   assert.deepEqual(env.ASSETS.seen, []);
   const head = await get(`/code/nope.${HASH}.js`, env, "HEAD");
   assert.equal(head.status, 404);
   assert.equal(await head.text(), "");
+  assert.equal(head.headers.get("cache-control"), "no-store");
   const other = await get("/favicon.ico", env);
   assert.equal(other.status, 404);
+  assert.equal(other.headers.get("cache-control"), "no-store");
   assert.deepEqual(env.ASSETS.seen, [`/code/nope.${HASH}.js`, "/code/nope.js"]);
   const beacon = await get("/t", env);
   assert.equal(beacon.status, 405);
+  assert.equal(beacon.headers.get("cache-control"), "no-store");
 });

@@ -1,5 +1,5 @@
-// The SQLite blob store (worker/blob-store.js, worker/blobs.js): chunking, the cache, auth failing closed, keys,
-// and the DE440 manifest's upload list. node:sqlite stands in for the Durable Object's synchronous SQL API.
+// The SQLite blob store (worker/blob-store.js, worker/blobs.js): chunking, Workers Cache headers, auth failing
+// closed, keys, and the DE440 manifest's upload list. node:sqlite stands in for the Durable Object's synchronous SQL API.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -61,19 +61,6 @@ function openStore() {
     delete: (key) => { calls.delete += 1; return inner.delete(key); },
   };
   return { sql, store, calls, env(token) { return { BLOB_ADMIN_TOKEN: token, BLOBS: { getByName: () => store } }; } };
-}
-
-function memoryCache() {
-  const m = new Map();
-  return {
-    m,
-    async match(req) {
-      const hit = m.get(`${req.method} ${req.url}`);
-      return hit ? hit.clone() : undefined;
-    },
-    async put(req, res) { m.set(`${req.method} ${req.url}`, res.clone()); },
-    async delete(req) { m.delete(`GET ${req.url}`); },
-  };
 }
 
 function streamOf(bytes, piece) {
@@ -183,58 +170,61 @@ test("the same bytes are idempotent; different bytes are refused; a bad sha stor
   assert.equal((await store.get("missing.bin")).status, 404);
 });
 
-test("reads are cached; a miss reads the object; a delete drops this cache entry", async () => {
+test("GET and HEAD carry Content-Length, ETag and immutable Cache-Control; DELETE purges Workers Cache", async () => {
   const { env, calls } = openStore();
-  const cache = memoryCache();
   const pending = [];
-  const ctx = { waitUntil(p) { pending.push(p); } };
+  const purges = [];
+  const ctx = {
+    waitUntil(p) { pending.push(p); },
+    cache: { async purge(opts) { purges.push(opts); return { success: true }; } },
+  };
   const body = new Uint8Array([7, 8, 9, 10, 11, 12]);
   const put = await handleBlobs(req("/blobs/de440/shard.bin", {
     method: "PUT",
     headers: { authorization: `Bearer ${TOKEN}`, "x-content-sha256": sha(body), "content-type": "application/octet-stream" },
     body: streamOf(body, 2),
-  }), env(TOKEN), ctx, { cache });
+  }), env(TOKEN), ctx);
   assert.equal(put.status, 201);
+  assert.equal(put.headers.get("cache-control"), "no-store");
   assert.equal(calls.put, 1);
 
-  const head = await handleBlobs(req("/blobs/de440/shard.bin", { method: "HEAD" }), env(TOKEN), ctx, { cache });
+  const head = await handleBlobs(req("/blobs/de440/shard.bin", { method: "HEAD" }), env(TOKEN), ctx);
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
   assert.equal(head.headers.get("etag"), `"${sha(body)}"`);
   assert.equal(head.headers.get("content-length"), "6");
-  await Promise.all(pending);
-  assert.equal(calls.get, 1, "HEAD populated the GET cache");
-
-  const hit = await handleBlobs(req("/blobs/de440/shard.bin"), env(TOKEN), ctx, { cache });
-  assert.equal(calls.get, 1, "the second read is the cache");
-  assert.deepEqual(new Uint8Array(await hit.arrayBuffer()), body);
-  const cached304 = await handleBlobs(req("/blobs/de440/shard.bin", { headers: { "if-none-match": `"${sha(body)}"` } }), env(TOKEN), ctx, { cache });
-  assert.equal(cached304.status, 304);
+  assert.equal(head.headers.get("content-type"), "application/octet-stream");
+  assert.equal(head.headers.get("cache-control"), "public, max-age=31536000, immutable");
   assert.equal(calls.get, 1);
 
-  const missing = await handleBlobs(req("/blobs/nope.bin"), env(TOKEN), ctx, { cache });
-  assert.equal(missing.status, 404);
-  await Promise.all(pending);
-  const missingAgain = await handleBlobs(req("/blobs/nope.bin"), env(TOKEN), ctx, { cache });
-  assert.equal(missingAgain.status, 404);
-  assert.equal(calls.get, 3, "a 404 is not cached");
+  const got = await handleBlobs(req("/blobs/de440/shard.bin"), env(TOKEN), ctx);
+  assert.equal(calls.get, 2, "Workers Cache is in front of the Worker; a unit test always reads the store");
+  assert.equal(got.headers.get("content-length"), "6");
+  assert.deepEqual(new Uint8Array(await got.arrayBuffer()), body);
+  const cached304 = await handleBlobs(req("/blobs/de440/shard.bin", { headers: { "if-none-match": `"${sha(body)}"` } }), env(TOKEN), ctx);
+  assert.equal(cached304.status, 304);
+  assert.equal(cached304.headers.get("cache-control"), "public, max-age=31536000, immutable");
 
-  const del = await handleBlobs(req("/blobs/de440/shard.bin", { method: "DELETE", headers: { authorization: `Bearer ${TOKEN}` } }), env(TOKEN), ctx, { cache });
+  const missing = await handleBlobs(req("/blobs/nope.bin"), env(TOKEN), ctx);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("cache-control"), "no-store");
+
+  const del = await handleBlobs(req("/blobs/de440/shard.bin", { method: "DELETE", headers: { authorization: `Bearer ${TOKEN}` } }), env(TOKEN), ctx);
   assert.equal(del.status, 204);
   await Promise.all(pending);
-  const after = await handleBlobs(req("/blobs/de440/shard.bin"), env(TOKEN), ctx, { cache });
+  assert.deepEqual(purges, [{ pathPrefixes: ["/blobs/de440/shard.bin"] }]);
+  const after = await handleBlobs(req("/blobs/de440/shard.bin"), env(TOKEN), ctx);
   assert.equal(after.status, 404);
 });
 
 test("writes fail closed without a token, and a wrong token stores nothing", async () => {
   const { env, calls, store } = openStore();
-  const cache = memoryCache();
   const body = new Uint8Array([1, 2, 3]);
-  const put = (headers) => handleBlobs(req("/blobs/de440/a.bin", { method: "PUT", headers, body: streamOf(body) }), env(headers === "unset" ? undefined : TOKEN), {}, { cache });
+  const put = (headers) => handleBlobs(req("/blobs/de440/a.bin", { method: "PUT", headers, body: streamOf(body) }), env(headers === "unset" ? undefined : TOKEN), {});
   assert.equal((await put({})).status, 401);
-  assert.equal((await handleBlobs(req("/blobs/de440/a.bin", { method: "PUT", body: streamOf(body) }), {}, {}, { cache })).status, 503);
-  assert.equal((await handleBlobs(req("/blobs/de440/a.bin", { method: "PUT", headers: { authorization: "Bearer x" }, body: streamOf(body) }), { BLOB_ADMIN_TOKEN: "" }, {}, { cache })).status, 503);
-  const wrong = await handleBlobs(req("/blobs/de440/a.bin", { method: "DELETE", headers: { authorization: "Bearer nope" } }), env(TOKEN), {}, { cache });
+  assert.equal((await handleBlobs(req("/blobs/de440/a.bin", { method: "PUT", body: streamOf(body) }), {}, {})).status, 503);
+  assert.equal((await handleBlobs(req("/blobs/de440/a.bin", { method: "PUT", headers: { authorization: "Bearer x" }, body: streamOf(body) }), { BLOB_ADMIN_TOKEN: "" }, {})).status, 503);
+  const wrong = await handleBlobs(req("/blobs/de440/a.bin", { method: "DELETE", headers: { authorization: "Bearer nope" } }), env(TOKEN), {});
   assert.equal(wrong.status, 401);
   assert.equal((await wrong.json()).error, "unauthorized");
   assert.equal(calls.put, 0);
@@ -244,9 +234,9 @@ test("writes fail closed without a token, and a wrong token stores nothing", asy
     method: "PUT",
     headers: { authorization: `bearer ${TOKEN}`, "content-length": "3" },
     body: streamOf(body),
-  }), env(TOKEN), {}, { cache });
+  }), env(TOKEN), {});
   assert.equal(ok.status, 201);
-  const pub = await handleBlobs(req("/blobs/de440/a.bin"), env(TOKEN), {}, { cache });
+  const pub = await handleBlobs(req("/blobs/de440/a.bin"), env(TOKEN), {});
   assert.deepEqual(new Uint8Array(await pub.arrayBuffer()), body);
   assert.equal(await tokensEqual(TOKEN, TOKEN), true);
   assert.equal(await tokensEqual("short", TOKEN), false);
@@ -277,6 +267,7 @@ test("the worker route rejects a bad key before the store and answers GET from t
   const post = await worker.fetch(req("/blobs/de440/a.bin", { method: "POST" }), env(TOKEN), { waitUntil() {} });
   assert.equal(post.status, 405);
   assert.equal(post.headers.get("allow"), "GET, HEAD, PUT, DELETE");
+  assert.equal(post.headers.get("cache-control"), "no-store");
 });
 
 test("content-length is checked, and a declared hash that matches is stored", async () => {
@@ -351,6 +342,8 @@ test("DE440 manifest lists 786 blob keys under /blobs/de440 and the uploader ski
   );
   assert.equal(decideHead(404, new Headers(), files[0]), "upload");
   assert.equal(decideHead(200, new Headers({ "content-length": "4", etag: `"${files[0].sha256}"` }), files[0]), "skip");
+  assert.equal(decideHead(200, new Headers({ etag: `"${files[0].sha256}"` }), files[0]), "skip", "a matching ETag with no Content-Length is the same bytes");
+  assert.equal(decideHead(200, new Headers({ etag: `"${files[1].sha256}"` }), files[0]), "conflict");
   assert.equal(decideHead(200, new Headers({ "content-length": "4", etag: `W/"${files[0].sha256}"` }), files[0]), "conflict");
   await assert.rejects(uploadBlobs(files, { origin: "https://gradsim.com", token: "", fetch, read }), /BLOB_ADMIN_TOKEN/);
 });

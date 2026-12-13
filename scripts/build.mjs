@@ -70,6 +70,8 @@ if (blobBinding?.type !== "durable-object" || blobBinding.exportName !== "BlobSt
 }
 if (written.env?.BLOB_ADMIN_TOKEN?.type !== "secret") throw new Error("build output does not declare BLOB_ADMIN_TOKEN");
 if (!written.assets?.runWorkerFirst?.includes("/blobs/*")) throw new Error("build output does not run the worker for /blobs/*");
+if (written.cache?.enabled !== true) throw new Error("build output does not enable Workers Cache");
+if (written.cache?.crossVersionCache !== true) throw new Error("build output does not enable cross-version Workers Cache");
 const entry = await readFile(join(bundle, "index.js"), "utf8");
 if (!/export\s*\{[^}]*\bBlobStore\b/.test(entry)) throw new Error("worker bundle entry does not export BlobStore");
 const blobModule = await readFile(join(bundle, "worker__blobs.js"), "utf8");
