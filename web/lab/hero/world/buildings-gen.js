@@ -124,6 +124,9 @@ export function styleBuilding(g, style, env) {
   const wall = clad.colours[Math.floor(hash(seed, 3) * clad.colours.length)].map((v) => v * tint);
   const trim = style.trim[Math.floor(hash(seed, 5) * style.trim.length)], door = style.doors[Math.floor(hash(seed, 6) * style.doors.length)];
   g.arch = arch;
+  const { era, bits } = eraOf(g, arch, clad.mat, seed);
+  g.era = era;
+  const floorH = fac.floorH * [1.1, 0.95, 1.0][era];         // pre-war storeys are taller (3.3 m in a 3.0 m archetype)
   for (const p of g.parts) {
     let kind = p.kind, eave = p.eave, ridge = Math.max(p.ridge, p.eave);
     if (p.formDerived && (arch <= 1) ) { kind = style.derivedHouse.kind; if (p.heightDerived) ridge = eave + style.derivedHouse.pitch * p.hw; if (ridge - eave < 0.6) ridge = eave + style.derivedHouse.pitch * p.hw; }
@@ -138,7 +141,7 @@ export function styleBuilding(g, style, env) {
     const s = (p.ridgeH - p.eaveH) / p.hw;
     p.off = kind === 1 && s > 0 ? Math.sign(p.off || 0) * Math.min(Math.abs(p.off || 0), Math.max(0, (p.ridgeH - 2.2) / (s * p.hw) - 1), 0.6) : 0;
     const wallH = kind === 1 || kind === 2 ? p.ridgeH - s * p.hw * (1 + Math.abs(p.off)) : p.eaveH;
-    p.floors = arch === 0 ? (wallH < 4.3 ? 1 : wallH < 7.6 ? 2 : 3) : Math.max(1, Math.round(wallH / fac.floorH));
+    p.floors = arch === 0 ? (wallH < 4.3 ? 1 : wallH < 7.6 ? 2 : 3) : Math.max(1, Math.round(wallH / floorH));
     p.wall = wall; p.wallMat = WALL[clad.mat]; p.trim = trim; p.door = door;
     const mix = kind !== 0 ? (name === "industrial" ? style.roofing.industrial : style.roofing.pitched) : (name === "industrial" ? style.roofing.industrial : style.roofing.flat);
     const entry = pick(mix, hash(seed, 7));
@@ -169,7 +172,47 @@ export function styleBuilding(g, style, env) {
   } else if (arch === 1) {
     m.gw = Math.min(len - 0.8, len > 6.5 ? 4.9 : 2.7); if (m.gw >= 2.2) { m.gs = (len - m.gw) / 2; m.flags |= 4; }
   } else if (arch === 2 || arch === 6 || arch === 7) m.doorS = arch === 7 ? len / 2 : len * (0.35 + 0.3 * hash(seed, 15));
+  for (const p of g.parts) p.flags |= bits;
   return g;
+}
+
+/**
+ * The building's era and its facade habits, as record flag bits (buildings-wgsl.js facade): era << 3 (0 pre-war, 1
+ * post-war, 2 since about 1975), window group << 5 (0 single, 1 paired, 2 ganged three, 3 ribbon), 128 stone sills and
+ * lintels (brick), 256 a cornice, 512 window air conditioners.
+ * INFERRED: the data has no year built, but the lidar's roof does say something. Steep gables on small two-storey
+ * plans are the region's pre-war colonials and capes; low-pitched, long one-storey plans its 1950s-60s ranches; big
+ * two-storey plans its post-1980 houses (Virginia and Lee McAlester, A Field Guide to American Houses, 2nd ed. 2013:
+ * the pitch and plan of each style). A curtain wall is modern, a flat-roofed brick block of under seven storeys most
+ * often pre-war in the White Plains and Port Chester cores. The rest is the building's seed, weighted by these.
+ */
+export function eraOf(g, arch, mat, seed) {
+  const m = g.main, pitch = m.kind !== 0 ? Math.max(0, m.ridge - m.eave) / Math.max(1, m.kind === 3 ? 2 * m.hw : m.hw) : 0;
+  const plan = 4 * m.hl * m.hw, aspect = Math.max(m.hl, m.hw) / Math.max(0.5, Math.min(m.hl, m.hw));
+  const r = hash(seed, 70), r2 = hash(seed, 71), r3 = hash(seed, 72);
+  const choose = (w) => (r < w[0] ? 0 : r < w[0] + w[1] ? 1 : 2);
+  let era;
+  if (arch === 0 || arch === 1) {
+    if (pitch >= 0.75 || (m.eave > 5 && pitch >= 0.6 && plan < 120)) era = choose([0.65, 0.25]);
+    else if (m.kind !== 0 && pitch < 0.5 && m.eave < 4.3 && aspect > 1.5) era = choose([0.05, 0.8]);
+    else if (plan > 180 && m.eave > 5) era = choose([0.1, 0.2]);
+    else era = choose([0.25, 0.45]);
+  } else if (mat === "curtain") era = 2;
+  else if (arch === 2) era = mat === "brick" ? (g.h < 22 ? choose([0.55, 0.35]) : choose([0.15, 0.6])) : choose([0.1, 0.4]);
+  else if (mat === "panel") era = choose([0.05, 0.6]);
+  else if (mat === "brick") era = choose([0.4, 0.4]);
+  else era = choose([0.15, 0.45]);
+  const pickG = (w) => (r2 < w[0] ? 1 : r2 < w[0] + w[1] ? 2 : r2 < w[0] + w[1] + w[2] ? 3 : 0);    // paired, ganged, ribbon
+  const G = arch === 0 ? [[0.15, 0, 0], [0.2, 0.45, 0], [0.35, 0.15, 0]][era]
+    : arch === 2 ? [[0.35, 0, 0], [0.3, 0.05, 0.15], [0.3, 0.05, 0.05]][era]
+    : arch === 3 || arch === 6 ? [[0.3, 0, 0], [0.1, 0.1, 0.5], [0.1, 0, 0.3]][era]
+    : [0, 0, 0];
+  const group = pickG(G);
+  const brick = mat === "brick";
+  const dress = brick && (era === 0 || (era === 1 && r3 < 0.7));
+  const cornice = arch >= 2 && m.kind === 0 && (brick && era === 0 ? r3 < 0.85 : r3 < 0.25);
+  const ac = (arch === 2 && era < 2 && hash(seed, 73) < 0.8) || (arch === 6 && era < 2 && hash(seed, 73) < 0.3);
+  return { era, bits: (era << 3) | (group << 5) | (dress ? 128 : 0) | (cornice ? 256 : 0) | (ac ? 512 : 0) };
 }
 
 export function writeInstance(p, rec, out, at) {
@@ -181,7 +224,9 @@ export function writeRecord(p, out, at) {
     p.arch, p.floors, p.front, p.doorS, p.gs, p.gw, p.flags, d[0] + d[1] * 32 + d[2] * 1024], at);
 }
 
-const PORCH = CATALOGUE.porch(), PORCH_LED = CATALOGUE.porchLED();
+const PORCH = CATALOGUE.porch(), PORCH_LED = CATALOGUE.porchLED(), WALL_LED = CATALOGUE.wallLED(), WALL_HPS = CATALOGUE.wallHPS();
+/** Wall packs by archetype: share of faces with them, spacing along a face (m), share of buildings on LED. CHOSEN. */
+const WALLPACK = { 3: { share: 0.4, step: 28, led: 0.6 }, 4: { share: 0.75, step: 20, led: 0.5 }, 5: { share: 0.85, step: 22, led: 0.45 }, 6: { share: 0.5, step: 26, led: 0.55 }, 2: { share: 0.3, step: 30, led: 0.6 } };
 // ---- props ----
 /** A point of the part's frame (u along, y above the datum, v across) in W. */
 const at = (p, u, y, v) => { const c = Math.cos(p.yaw), s = Math.sin(p.yaw); return [p.x + c * u - s * v, p.y0 + y, p.z - s * u - c * v]; };
@@ -241,6 +286,25 @@ export function propsFor(p, rec, style, groundAt, out, lamps) {
         box(out, at(p, u, yf + hD, vf - sg * (dv / 2 - 0.1)), p.yaw, 0.9, 0.55, dv / 2 + 0.15, KIND.porchRoof, rec, 1.5, [0, 0, 0], 0, 1);
       }
     }
+    // Plumbing vent stacks (1-3, 1.5-3 in pipes through the slope away from the street, by the bathrooms) and, on
+    // roofs without a ridge vent, square box vents near the ridge: what every pitched roof in the region carries.
+    // INVENTED positions, seeded; counts CHOSEN (one stack per bathroom group).
+    if (pitched && p.roofKind !== 3 && p.hl > 3) {
+      const back = f === 0 ? 1 : f === 2 ? -1 : (hash(seed, 140) < 0.5 ? 1 : -1), sR = (p.ridgeH - p.eaveH) / p.hw;
+      const yAt = (v) => p.ridgeH - sR * Math.abs(v - p.off * p.hw);
+      const nStack = 1 + Math.floor(hash(seed, 141) * 2.4);
+      for (let k = 0; k < nStack; k++) {
+        const u = (hash(seed, 142 + k) - 0.5) * 2 * (p.hl - 1.2), v = back * p.hw * (0.25 + 0.4 * hash(seed, 145 + k));
+        box(out, at(p, u, yAt(v) - 0.1, v), p.yaw, 0.045, 0.45, 0.045, KIND.plain, rec, 0.4, [0.05, 0.05, 0.05]);
+      }
+      if (hash(seed, 150) < 0.45) {
+        const nb = 2 + Math.floor(hash(seed, 151) * 3);
+        for (let k = 0; k < nb; k++) {
+          const u = ((k + 0.5) / nb - 0.5) * 2 * (p.hl - 1.5), v = back * p.hw * 0.18;
+          box(out, at(p, u, yAt(v) - 0.12, v), p.yaw, 0.3, 0.28, 0.3, KIND.plain, rec, 0.6, [0.07, 0.07, 0.075], 0.9, 0.9, -back * Math.atan(sR));
+        }
+      }
+    }
     // Solar panels on the slope that faces most nearly south.
     if (p.roofKind === 1 && hash(seed, 28) < style.solar && p.hl > 4) {
       const vz = -Math.cos(p.yaw), sg = vz > 0 ? 1 : -1;     // +v points south when its z is positive
@@ -262,7 +326,22 @@ export function propsFor(p, rec, style, groundAt, out, lamps) {
       box(out, at(p, p.hl - th, p.eaveH, 0), p.yaw, th, ph, p.hw - 2 * th, KIND.parapet, rec, 1.5);
       box(out, at(p, -p.hl + th, p.eaveH, 0), p.yaw, th, ph, p.hw - 2 * th, KIND.parapet, rec, 1.5);
     }
-    rooftop(out, (a, b) => at(p, (a - 0.5) * 2 * Math.max(0, p.hl - 2.2), p.eaveH, (b - 0.5) * 2 * Math.max(0, p.hw - 2.2)), p.yaw, area, name, p.eaveH, rec, hs, p.wall);
+    rooftop(out, (a, b) => at(p, (a - 0.5) * 2 * Math.max(0, p.hl - 2.2), p.eaveH, (b - 0.5) * 2 * Math.max(0, p.hw - 2.2)), p.yaw, area, name, p.eaveH, rec, hs, p.wall, p.clutter);
+  }
+  // Wall packs on commercial walls (dusk to dawn): every WALLPACK[arch].step metres along a face that has them, under
+  // the eave (at most 4.5 m up), aimed out; a building's packs are all the old glass refractor (HPS) or all LED.
+  // CHOSEN shares and spacings (what such buildings carry in the region's commercial strips, not data).
+  const wp = WALLPACK[arch];
+  if (lamps && wp && main && area > 150) {
+    const L = hash(seed, 93) < wp.led ? WALL_LED : WALL_HPS, y = Math.min(4.5, Math.max(2.8, p.eaveH - 0.6));
+    for (let f = 0; f < 4; f++) {
+      if (hash(seed, 94 + f) > wp.share) continue;
+      const len = f === 0 || f === 2 ? 2 * p.hl : 2 * p.hw, n = Math.max(1, Math.floor(len / wp.step));
+      for (let k = 0; k < n; k++) {
+        const sAt = (k + 0.5) * len / n, q = onFace(p, f, sAt, y, 0.22), o = onFace(p, f, sAt, y, 1.22);
+        lamps.push(q[0], q[1], q[2], 5 * y, L.rgb[0], L.rgb[1], L.rgb[2], L.cd, o[0] - q[0], 0, o[2] - q[2], 0, L.kind, 0, 0, 1 + 0.9 * hash(seed, 99));
+      }
+    }
   }
   if (arch === 7 && main && hash(seed, 50) < style.steeple) {
     // A steeple at the gable end nearest the street (INVENTED: the data says only "a tall, steep, long hall").
@@ -282,11 +361,17 @@ function car(out, pos, yaw, colour, rec, groundAt, r) {
 }
 
 /** Rooftop plant on a flat deck: `pt(a, b)` maps the unit square to deck positions that are clear of the edge. */
-function rooftop(out, pt, yaw, area, name, deckH, rec, hs, wall) {
-  const n = name === "apartment" ? Math.min(6, Math.floor(area / 250)) : Math.min(14, Math.floor(area / 180));
+function rooftop(out, pt, yaw, area, name, deckH, rec, hs, wall, clutter = 0) {
+  // The lidar's clutter (bake/world_buildings.py: the 97th percentile of the deck's returns over its median) says how
+  // tall the plant is: under 0.4 m a deck with vents only, over 1.2 m packaged rooftop units (RTUs, 1.2-2.2 m tall).
+  // Without a measurement (0) the counts follow the area alone.
+  const measured = clutter > 0.05, tall = measured ? Math.min(2.4, Math.max(0.9, clutter)) : 0;
+  let n = name === "apartment" ? Math.min(6, Math.floor(area / 250)) : Math.min(14, Math.floor(area / 180));
+  if (measured && clutter < 0.4) n = Math.min(n, 1);
   for (let k = 0; k < n; k++) {
-    const big = hs(60 + k) < 0.4;
-    box(out, pt(hs(61 + k * 3), hs(62 + k * 3)), yaw + (hs(63 + k * 3) < 0.5 ? 0 : Math.PI / 2), big ? 1.6 : 0.8, big ? 1.5 : 1.0, big ? 1.0 : 0.7, KIND.hvac, rec, big ? 2.5 : 1.6);
+    const big = measured ? clutter > 1.2 && hs(60 + k) < 0.7 : hs(60 + k) < 0.4;
+    const hy = measured ? (big ? tall : Math.min(tall, 1.0)) * (0.8 + 0.2 * hs(64 + k)) : (big ? 1.5 : 1.0);
+    box(out, pt(hs(61 + k * 3), hs(62 + k * 3)), yaw + (hs(63 + k * 3) < 0.5 ? 0 : Math.PI / 2), big ? 1.6 : 0.8, hy, big ? 1.0 : 0.7, KIND.hvac, rec, big ? 2.5 : 1.6);
   }
   if ((name === "industrial" || name === "retail") && area > 700) {
     const m = Math.min(10, Math.floor(Math.sqrt(area) / 9));
@@ -351,5 +436,5 @@ export function polyProps(poly, rec, style, out) {
     return [0, -1e5, 0];
   };
   const e = [ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]];
-  rooftop(out, pt, Math.atan2(-e[1], e[0]), area, name, poly.top - p.y0, rec, (k) => hash(p.rand, k), p.wall);
+  rooftop(out, pt, Math.atan2(-e[1], e[0]), area, name, poly.top - p.y0, rec, (k) => hash(p.rand, k), p.wall, p.clutter);
 }

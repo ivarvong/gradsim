@@ -484,6 +484,48 @@ export default async function roadsPart(ctx, shared) {
     }
   }
 
+  // ---- parking-lot lighting: poles on the lots of the parking product (bake/world_parking.py, baked/parking.json) ----
+  // A lot is a frame (origin = stall cell (0, 0)'s back corner, eu along the rows, ev across, both east/north) of nA
+  // stalls x nR rows in modules of stall + aisle + stall (18 m). Poles stand on the module lines (where two stall rows
+  // meet back to back, and the lot's two long edges) every ~4 mounting heights along them (IES RP-20-14 practice for
+  // 8-9 m poles: 30-40 m); interior poles carry type V heads, edge poles type IV aimed into the lot. Luminaires: LED
+  // 4,000 K shoeboxes, or 400 W metal halide where the lot is old (the product's age > 0.65). The share of lots that are
+  // lit at all (CHOSEN 0.85) and the spacing are practice, not data. ?roads= without "lots" skips them.
+  const lotStats = { lots: 0, poles: 0, lm: 0 };
+  if (want.has("lots") || !Q.has("roads")) {
+    try {
+      const base = new URL("./baked/", import.meta.url), ptr = await (await fetch(new URL("parking.json", base))).json();
+      const meta = await (await fetch(new URL(ptr.file, base))).json(), MOD = meta.module ?? 18;
+      for (const [li, l] of meta.lots.entries()) {
+        if (net.hash1(li * 41 + 7) > 0.85) continue;
+        const o = toW(l.lat, l.lon), eu = [l.eu[0], -l.eu[1]], ev = [l.ev[0], -l.ev[1]], U = l.nA * l.pitch, nM = Math.ceil(l.nR / 2), V = nM * MOD;
+        if (U < 15 || V < 10) continue;
+        const old = (l.age ?? 0) > 0.65, mid = old ? CATALOGUE.lotMH() : CATALOGUE.lotLED(), edge = old ? CATALOGUE.lotMH() : CATALOGUE.lotEdge();
+        const nu = Math.max(1, Math.round(U / 34)), du = U / nu;
+        lotStats.lots++;
+        for (let m = 0; m <= nM; m++) {
+          if (m > 0 && m < nM && nM > 2 && m % 2 === 1) continue;     // interior lines every other module (~36 m apart)
+          const isEdge = m === 0 || m === nM, lum = isEdge ? edge : mid, aimS = m === 0 ? 1 : -1;
+          for (let k = 0; k < nu; k++) {
+            const u = (k + 0.5) * du, x = o[0] + eu[0] * u + ev[0] * m * MOD, z = o[2] + eu[1] * u + ev[1] * m * MOD, g = groundAt(x, z);
+            const top = [x, g + lum.mh, z];
+            beam([x, g - 0.3, z], [x, g + 0.7, z], 0.32, 0.32, [0.55, 0.54, 0.5], 0.9);        // the concrete base
+            beam([x, g + 0.7, z], top, 0.08, 0.06, [0.24, 0.25, 0.25], 2.45);
+            const heads = isEdge ? [[ev[0] * aimS, ev[1] * aimS]] : [[ev[0], ev[1]], [-ev[0], -ev[1]]];
+            for (const a of heads) {
+              const h = [x + a[0] * 0.45, g + lum.mh - 0.1, z + a[1] * 0.45];
+              beam([x, g + lum.mh - 0.1, z], [h[0] + a[0] * 0.35, h[1], h[2] + a[1] * 0.35], 0.11, 0.11, [0.2, 0.2, 0.2], 0.5);
+              // A twin-head interior pole: each head half the lumens, aimed out either side (a type V pair).
+              lamp(h, 5 * lum.mh, lum.rgb, lum.cd / heads.length, [a[0], 0, a[1]], 0, lum.kind, 0, 0, 1 + 0.9 * net.hash1(li * 3 + 1));
+              lotStats.lm += lum.lm / heads.length;
+            }
+            lotStats.poles++;
+          }
+        }
+      }
+    } catch (e) { /* no parking product: no lot lights */ }
+  }
+
   // ---- railways: catenary where the style says so, platforms at the stations ----
   if (want.has("rails")) {
     const R = style.rail, grey = [0.33, 0.34, 0.33];
@@ -622,7 +664,7 @@ export default async function roadsPart(ctx, shared) {
 
   // ---- per frame ----
   let targets = null, gD = null, st = null, decalDraws = [], hookRan = false;
-  const stats = { ...net.stats, segments: seg.count, beams: beams.count, meshVerts: M.verts, lamps: lampArr.length / 16, streetLamps: lampPosts.length, streetLumens: lampLum, rails: rails.length, obstacles: infra?.obstacles?.length ?? 0, drawnSegments: 0, drawnBeams: 0 };
+  const stats = { ...net.stats, segments: seg.count, beams: beams.count, meshVerts: M.verts, lamps: lampArr.length / 16, streetLamps: lampPosts.length, streetLumens: lampLum, lotLights: lotStats, rails: rails.length, obstacles: infra?.obstacles?.length ?? 0, drawnSegments: 0, drawnBeams: 0 };
   const visible = (c, eye, planes, r = CELL * 0.75) => {
     const dx = c.cx - eye[0], dy = c.cy - eye[1], dz = c.cz - eye[2];
     if (Math.hypot(dx, dz) > c.far + r) return false;
