@@ -83,13 +83,13 @@ fn surface(Dr: f32, p: vec3f, spacing: f32) -> f32 {
   // (As the march takes them on a modelled cloud: only the fine octaves, as billows on the baked lobes.)
   let pd = TILT * (p * R) / 400.0 + (vec3f(nb.b, nb.g, nb.a) - vec3f(0.5, 0.42, 0.42)) * 0.18;
   let dn = textureSampleLevel(detailT, linR, pd, 0.0);
-  D = billow(D, dn.r, 200.0, 0.35, gate(200.0, lim, spacing));
-  D = billow(D, dn.g, 100.0, 0.35, gate(100.0, lim, spacing));
-  D = billow(D, dn.b, 50.0, 0.35, gate(50.0, lim, spacing));
+  D = billow(D, dn.r, 200.0, reach * 1.25, gate(200.0, lim, spacing));
+  D = billow(D, dn.g, 100.0, reach * 1.25, gate(100.0, lim, spacing));
+  D = billow(D, dn.b, 50.0, reach * 1.25, gate(50.0, lim, spacing));
   if (spacing < 11.0) {
     let d2 = textureSampleLevel(detailT, linR, pd * 4.3 + 0.37, 0.0);
-    D = billow(D, d2.g, 23.3, 0.2, gate(23.3, lim, spacing));
-    D = billow(D, d2.b, 11.6, 0.2, gate(11.6, lim, spacing));
+    D = billow(D, d2.g, 23.3, reach * 0.7, gate(23.3, lim, spacing));
+    D = billow(D, d2.b, 11.6, reach * 0.7, gate(11.6, lim, spacing));
   }
   return max(D, (0.03 - p.y) * R);
 }
