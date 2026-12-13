@@ -10,6 +10,19 @@ const sl = Math.sin(LAT0 * RAD), cl = Math.cos(LAT0 * RAD), w = Math.sqrt(1 - E2
 /** Metres per degree of latitude and of longitude at the origin. */
 export const M_NORTH = A * (1 - E2) / (w * w * w) * RAD, M_EAST = A / w * cl * RAD;
 export const EARTH_R = 6371000;
+/**
+ * A world frame about any origin (README.md "World interface"): the same affine map as the constants in this file,
+ * as an object. Modules take the frame from the world they are handed (`ctx.frame`) and never import LAT0 / LON0:
+ * the origin moves when the region changes. `FRAME_HPN` is the frame the constants above describe.
+ */
+export function makeFrame(lat0, lon0) {
+  const s = Math.sin(lat0 * RAD), c = Math.cos(lat0 * RAD), q = Math.sqrt(1 - E2 * s * s);
+  const mNorth = A * (1 - E2) / (q * q * q) * RAD, mEast = A / q * c * RAD;
+  return { lat0, lon0, mNorth, mEast, earthR: EARTH_R,
+    toW: (lat, lon, h = 0) => [(lon - lon0) * mEast, h, -(lat - lat0) * mNorth],
+    toGeo: (x, z) => [lat0 - z / mNorth, lon0 + x / mEast] };
+}
+export const FRAME_HPN = makeFrame(LAT0, LON0);
 /** (lat, lon in degrees, h metres above the ellipsoid) -> [x, y, z] in W. */
 export const toW = (lat, lon, h = 0) => [(lon - LON0) * M_EAST, h, -(lat - LAT0) * M_NORTH];
 /** W x, z -> [lat, lon]. */

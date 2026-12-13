@@ -83,13 +83,6 @@ fn shellH(xz: vec2f) -> f32 {
   let clear = shellClear(xz);
   return c.r * 63.0 * w * clear;   // r: the shell already filtered and weighted by cover (terrain.js upload)
 }
-/** The water field at a point: r depth (m), g level, b signed metres to the shore (+ in water), a shelter. Zero where there is none. */
-fn waterField(xz: vec2f) -> vec4f {
-  if (T.wfield2.y < 0.5) { return vec4f(0.0, 0.0, -1e4, 0.0); }
-  let uv = ((xz - T.wfield.xy) * T.wfield.zw + 0.5) / T.wfield2.x;
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, -1e4, 0.0); }
-  return textureSampleLevel(wfieldT, linC, uv, 0.0);
-}
 fn bareH(xz: vec2f) -> f32 {
   let hFar = bil32(farT, (xz - T.far.xy) * T.far.zw, vec2f(T.sizes2.x));
   let wR = smoothstep(0.0, 1200.0, insideBox(xz, T.bounds));
@@ -113,6 +106,14 @@ const HEIGHT_BINDINGS = /* wgsl */`
 @group(1) @binding(4) var canopyT: texture_2d<f32>;
 @group(1) @binding(5) var linC: sampler;
 @group(1) @binding(6) var wfieldT: texture_2d<f32>;
+// (Here, not in HEIGHT_WGSL: other files' passes (skyvis.js) take the height bindings 0..5 only.)
+/** The water field at a point: r depth (m), g level, b signed metres to the shore (+ in water), a shelter. Zero where there is none. */
+fn waterField(xz: vec2f) -> vec4f {
+  if (T.wfield2.y < 0.5) { return vec4f(0.0, 0.0, -1e4, 0.0); }
+  let uv = ((xz - T.wfield.xy) * T.wfield.zw + 0.5) / T.wfield2.x;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, -1e4, 0.0); }
+  return textureSampleLevel(wfieldT, linC, uv, 0.0);
+}
 `;
 
 // ---- the materials (fragment) ------------------------------------------------------------------------------------
@@ -279,7 +280,7 @@ struct VOut {
   let k = clamp((d - 0.78) / 0.17, 0.0, 1.0);
   let odd = fract(xz / (2.0 * s)) * 2.0 * s;   // 0 or s
   xz -= odd * k;
-  var h = surfaceH(xz);
+  var h = bareH(xz) + shellH(xz) * SHELL_DRAWN;   // veg/ draws the forest itself (canopy.js): the shell then only casts the far shadow
   // The bed: the hydro-flattened DEM lowered by the water's depth. Dry vertices within a grid step of the shore go a
   // little under the surface too, so that at coarse levels no triangle that crosses the shoreline stands above the water.
   let wf = waterField(xz);
@@ -312,8 +313,8 @@ struct VOut {
   let cuv = ((xz - T.canopy.xy) * T.canopy.zw + 0.5) / T.sizes2.yz;
   let can = textureSampleLevel(canopyT, linC, cuv, 0.0);
   let sw = shellW(xz);
-  if (sw > 0.0) { slope += textureSampleLevel(derShellT, linC, cuv, 0.0).rg * sw; }
-  let steep = length(slope);
+  let steep = length(slope);   // the ground's own slope: rock where the ground is steep, not at a wood's edge
+  if (sw > 0.0) { slope += textureSampleLevel(derShellT, linC, cuv, 0.0).rg * sw * SHELL_DRAWN; }
 
   // ---- what the ground is
   let uvR = clamp((xz - T.bounds.xy) * T.rinv.xy, vec2f(0.0), vec2f(0.999999));
@@ -368,10 +369,16 @@ struct VOut {
   var param = 0.0;
   var bump = vec2f(0.0);
   var occ = 1.0;
-  // Tree crowns where the canopy shell stands in for trees (beyond the instanced box): leaves, with a crown-scale bump.
+  // Tree crowns: where the canopy shell stands in for trees (beyond the instanced box) leaves with a crown-scale bump;
+  // with the vegetation module the trees are objects and under them is the forest floor.
   let cover = can.g * wR;
-  let fol = smoothstep(0.35, 0.75, cover) * max(sw, 1.0 - cov.has) * (1.0 - inWater);
-  if (fol > 0.0) {
+  var fol = smoothstep(0.35, 0.75, cover) * max(sw, 1.0 - cov.has) * (1.0 - inWater);
+  if (SHELL_DRAWN < 0.5) {
+    // veg/ owns what grows, this file the ground (README): under the crowns, leaf litter in deep shade.
+    fol = smoothstep(0.35, 0.75, cover) * (1.0 - inWater);
+    let lit = vec3f(0.085, 0.060, 0.038) * (0.7 + 0.6 * vnoise(xz * 0.9)) * (0.8 + 0.4 * vnoise(xz * 0.13));
+    albedo = mix(albedo, lit, fol * 0.9);
+  } else if (fol > 0.0) {
     let fade = sat(1.0 - dist / 9000.0);
     let p = xz / 9.0;
     let e = 0.35;
@@ -587,7 +594,7 @@ export function makeGroundAt(world) {
 // Uniform slots (vec4 index).
 const U = { vt: 10, vt2: 11, vm: 12, vm2: 13, env: 14, wfield: 15, wfield2: 16, seas: 17, farGain: 18, rinv: 19, clip: 20 };
 
-export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world, objects, mipper, gbufFormats, onProgress = () => {}) {
+export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world, objects, mipper, gbufFormats, onProgress = () => {}, opts = {}) {
   const { device } = gpu;
   const { terrain: R, fine: Fi, far: Fa, canopy: C, water: W, imagery: I } = world;
   const up = (label, format, w, h, data, bpp, mips = 1) => {
@@ -678,7 +685,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(ibuf, 0, idx);
 
-  const module = await shader(gpu, "terrain", TERRAIN_WGSL);
+  const module = await shader(gpu, "terrain", `const SHELL_DRAWN: f32 = ${opts.vegetation ? "0.0" : "1.0"};\n` + TERRAIN_WGSL);
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const aniso = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const rep = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
@@ -712,8 +719,9 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const dummy = (format, viewDimension) => device.createTexture({ format, size: [1, 1, 1], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }).createView(viewDimension ? { dimension: viewDimension } : undefined);
   const S = { photo: null, mats: null, pages: null, detailView: dummy("rgba8unorm", "2d-array"), wfieldView: dummy("rgba16float"), view: null, tier: 0 };
   let g1, g1F, g2;
+  let hEntries;
   const rebind = () => {
-    const hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: regionT.createView() }, { binding: 2, resource: fineT.createView() }, { binding: 3, resource: farT.createView() }, { binding: 4, resource: canopyT.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
+    hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: regionT.createView() }, { binding: 2, resource: fineT.createView() }, { binding: 3, resource: farT.createView() }, { binding: 4, resource: canopyT.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
     g1 = device.createBindGroup({ layout: bgl1, entries: hEntries }); g1F = device.createBindGroup({ layout: bgl1F, entries: hEntries });
     const views = [derRegionT, derFineT, derFarT, derShellT, waterT, farColorT].map((t) => t.createView());
     g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })),
@@ -744,6 +752,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
 
   return {
     bounds, groundAt, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
+    /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
+    get heightEntries() { return hEntries.filter((e) => e.binding <= 5); },
     farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],
     /** The far shadow is marched and the tiles the view asked for are in (a still waits for both; a stuck tile cannot hold it for ever). */
     farShadowDone: () => farTile >= 64 && (settled() || ++waited > 1500),
@@ -814,8 +824,9 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
         device.queue.submit([enc.finish()]);
       }
     },
-    draw(pass) {
-      pass.setPipeline(pipeline); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(2, g2);
+    /** `alt`: draw with frame buffer `alt` of the list given at creation instead of the camera's (pt.js top-down captures). */
+    draw(pass, alt) {
+      pass.setPipeline(pipeline); pass.setBindGroup(0, alt === undefined ? g0 : g0s[alt]); pass.setBindGroup(1, g1); pass.setBindGroup(2, g2);
       pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32");
       pass.drawIndexed(FULL_N, 1); pass.drawIndexed(RING_N, CLIP_LEVELS - 1, FULL_N, 0, 1);
     },

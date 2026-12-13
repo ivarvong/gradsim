@@ -1,0 +1,197 @@
+// Vegetation as data: species (growth form, leaf, bark, pigments, phenology) and biomes (which species grow where).
+// Nothing here is specific to one region: a biome is chosen from land cover, latitude and elevation, and a species'
+// calendar is shifted by latitude and elevation (Hopkins' bioclimatic law: spring arrives about 4 days later per
+// degree of latitude north and per 120 m of elevation; autumn correspondingly earlier). All numbers are CHOSEN from
+// field-guide descriptions (silvics: USDA Agriculture Handbook 654, public domain) unless a comment says measured.
+//
+// Units: metres, degrees, day of year (1..365) at the reference latitude 41 N and 150 m elevation.
+
+/**
+ * Growth parameters (grow.js reads them):
+ *   H            design height of the form (m); instances are scaled to their measured height within ~0.7..1.4
+ *   crown        envelope: [base (fraction of H where the crown starts), radius / H, shape]; shape is one of
+ *                "round" (decurrent hardwood dome), "oval", "column", "cone" (excurrent conifer), "plume" (pine:
+ *                tiered whorls, flat top with age), "vase", "weep" (birch), "shrub"
+ *   excurrent    1: one leader to the top; 0: the trunk dissolves into scaffold limbs at `fork` of H
+ *   n1, n2, n3   branches per level (level 1 on the trunk, 2 on limbs, 3 twigs per metre of level 2)
+ *   angle        [down angle at the crown base, at the top] degrees from the parent axis
+ *   up           phototropic curvature (+ turns toward the sky along the branch; negative droops)
+ *   opposite     1: opposite (decussate) branching and leaves (maple, ash, dogwood); 0 alternate (golden angle)
+ *   planar       0..1: how strongly side shoots lie in horizontal planes (beech, hemlock, dogwood: layered sprays)
+ *   wobble       random walk of a stem's direction (radians per segment): gnarled oak 0.25, straight tulip 0.06
+ *   trunk        radius at breast height as a fraction of H (forest-grown: 0.012..0.02)
+ * Foliage: spray = [length m, width / length], density = sprays per metre of twig, hang = how far the spray droops
+ *   (0 held out flat/up, 1 hanging), leaf = the atlas painter's description (atlas.js), tuft: cross-cards (needles).
+ * Pigments (leaf optics, WGSL below): chl, car = summer chlorophyll and carotenoid loads; anth = autumn anthocyanin
+ *   (0 none: yellows only; 1 scarlet), brown = how brown the dead leaf is (tannins: oak, beech), wax = cuticle gloss.
+ * Phenology at the reference: out = [bud burst, full leaf], fall = [onset of colour, peak, last leaf down],
+ *   marc = marcescence (share of dead leaves held through winter: beech, young oak), evergreen.
+ */
+export const SPECIES = [
+  { id: "red-oak", name: "Northern red oak (Quercus rubra)", H: 24, crown: [0.46, 0.30, "round"], excurrent: 0, fork: 0.5, n1: 9, n2: 7, n3: 2.2, angle: [62, 38], up: 0.10, opposite: 0, planar: 0.15, wobble: 0.22, trunk: 0.016,
+    spray: [1.15, 0.85], density: 1.5, hang: 0.25, leaf: { kind: "oak", len: 0.17, lobes: 4, pointed: 1 }, bark: { kind: "furrow", albedo: [0.060, 0.052, 0.045], scale: 0.055 },
+    pig: { chl: 1.05, car: 0.85, anth: 0.45, brown: 1.0, wax: 0.55 }, out: [124, 148], fall: [296, 313, 333], marc: 0.12, evergreen: 0 },
+  { id: "white-oak", name: "White oak (Quercus alba)", H: 22, crown: [0.38, 0.38, "round"], excurrent: 0, fork: 0.42, n1: 9, n2: 7, n3: 2.2, angle: [78, 42], up: 0.06, opposite: 0, planar: 0.2, wobble: 0.28, trunk: 0.018,
+    spray: [1.05, 0.9], density: 1.5, hang: 0.2, leaf: { kind: "oak", len: 0.15, lobes: 4, pointed: 0 }, bark: { kind: "plate", albedo: [0.105, 0.098, 0.088], scale: 0.05 },
+    pig: { chl: 0.95, car: 0.8, anth: 0.55, brown: 1.0, wax: 0.4 }, out: [126, 150], fall: [298, 315, 337], marc: 0.2, evergreen: 0 },
+  { id: "red-maple", name: "Red maple (Acer rubrum)", H: 20, crown: [0.42, 0.27, "oval"], excurrent: 0, fork: 0.55, n1: 10, n2: 7, n3: 2.6, angle: [52, 30], up: 0.16, opposite: 1, planar: 0.25, wobble: 0.10, trunk: 0.014,
+    spray: [0.95, 0.95], density: 1.7, hang: 0.3, leaf: { kind: "maple", len: 0.10, lobes: 3, serrate: 1 }, bark: { kind: "plate", albedo: [0.085, 0.080, 0.075], scale: 0.04 },
+    pig: { chl: 1.0, car: 0.9, anth: 1.0, brown: 0.5, wax: 0.35 }, out: [112, 134], fall: [277, 295, 311], marc: 0, evergreen: 0 },
+  { id: "sugar-maple", name: "Sugar maple (Acer saccharum)", H: 23, crown: [0.40, 0.29, "oval"], excurrent: 0, fork: 0.5, n1: 10, n2: 8, n3: 2.6, angle: [48, 28], up: 0.18, opposite: 1, planar: 0.3, wobble: 0.09, trunk: 0.015,
+    spray: [1.0, 1.0], density: 1.8, hang: 0.3, leaf: { kind: "maple", len: 0.13, lobes: 5, serrate: 0 }, bark: { kind: "furrow", albedo: [0.080, 0.074, 0.066], scale: 0.045 },
+    pig: { chl: 1.1, car: 1.0, anth: 0.6, brown: 0.5, wax: 0.3 }, out: [118, 138], fall: [282, 300, 315], marc: 0, evergreen: 0 },
+  { id: "beech", name: "American beech (Fagus grandifolia)", H: 22, crown: [0.34, 0.31, "oval"], excurrent: 0, fork: 0.62, n1: 12, n2: 8, n3: 3.0, angle: [80, 45], up: 0.05, opposite: 0, planar: 0.75, wobble: 0.08, trunk: 0.015,
+    spray: [1.0, 0.95], density: 1.9, hang: 0.15, leaf: { kind: "ovate", len: 0.11, aspect: 0.48, serrate: 1, veins: 11 }, bark: { kind: "smooth", albedo: [0.20, 0.20, 0.19], scale: 0.2 },
+    pig: { chl: 1.1, car: 1.05, anth: 0.05, brown: 0.8, wax: 0.45 }, out: [120, 140], fall: [291, 307, 339], marc: 0.45, evergreen: 0 },
+  { id: "black-birch", name: "Black birch (Betula lenta)", H: 18, crown: [0.45, 0.22, "weep"], excurrent: 0, fork: 0.7, n1: 12, n2: 7, n3: 3.2, angle: [44, 26], up: 0.12, opposite: 0, planar: 0.1, wobble: 0.12, trunk: 0.011,
+    spray: [0.9, 0.7], density: 1.8, hang: 0.7, leaf: { kind: "ovate", len: 0.085, aspect: 0.55, serrate: 2, veins: 9 }, bark: { kind: "lenticel", albedo: [0.050, 0.044, 0.040], scale: 0.03 },
+    pig: { chl: 0.9, car: 1.15, anth: 0.0, brown: 0.45, wax: 0.3 }, out: [110, 130], fall: [279, 296, 311], marc: 0, evergreen: 0 },
+  { id: "tulip", name: "Tulip tree (Liriodendron tulipifera)", H: 30, crown: [0.58, 0.19, "column"], excurrent: 1, n1: 16, n2: 6, n3: 2.0, angle: [58, 32], up: 0.14, opposite: 0, planar: 0.1, wobble: 0.06, trunk: 0.016,
+    spray: [1.1, 0.9], density: 1.4, hang: 0.35, leaf: { kind: "tulip", len: 0.13 }, bark: { kind: "furrow", albedo: [0.105, 0.098, 0.085], scale: 0.035 },
+    pig: { chl: 0.9, car: 1.2, anth: 0.0, brown: 0.5, wax: 0.4 }, out: [115, 138], fall: [275, 293, 309], marc: 0, evergreen: 0 },
+  { id: "white-pine", name: "Eastern white pine (Pinus strobus)", H: 28, crown: [0.45, 0.20, "plume"], excurrent: 1, n1: 9, whorl: 5, n2: 6, n3: 2.4, angle: [88, 62], up: 0.10, opposite: 0, planar: 0.6, wobble: 0.07, trunk: 0.016,
+    spray: [0.62, 0.9], density: 2.6, hang: 0.05, tuft: 1, leaf: { kind: "pine", len: 0.11 }, bark: { kind: "plate", albedo: [0.070, 0.058, 0.050], scale: 0.07 },
+    pig: { chl: 1.25, car: 0.7, anth: 0, brown: 0.3, wax: 0.8 }, out: [130, 170], fall: [400, 400, 400], marc: 0, evergreen: 1 },
+  { id: "hemlock", name: "Eastern hemlock (Tsuga canadensis)", H: 22, crown: [0.22, 0.21, "cone"], excurrent: 1, n1: 30, n2: 8, n3: 3.4, angle: [84, 60], up: -0.10, opposite: 0, planar: 0.9, wobble: 0.05, trunk: 0.016,
+    spray: [0.8, 0.85], density: 2.4, hang: 0.3, leaf: { kind: "hemlock", len: 0.014 }, bark: { kind: "furrow", albedo: [0.075, 0.055, 0.045], scale: 0.05 },
+    pig: { chl: 1.6, car: 0.7, anth: 0, brown: 0.3, wax: 0.7 }, out: [130, 165], fall: [400, 400, 400], marc: 0, evergreen: 1 },
+  { id: "spruce", name: "Norway spruce (Picea abies, planted)", H: 24, crown: [0.12, 0.17, "cone"], excurrent: 1, n1: 36, n2: 8, n3: 3.0, angle: [86, 66], up: 0.08, opposite: 0, planar: 0.5, wobble: 0.04, trunk: 0.017,
+    spray: [0.85, 0.6], density: 2.4, hang: 0.85, leaf: { kind: "spruce", len: 0.02 }, bark: { kind: "plate", albedo: [0.085, 0.062, 0.050], scale: 0.04 },
+    pig: { chl: 1.7, car: 0.65, anth: 0, brown: 0.3, wax: 0.75 }, out: [132, 168], fall: [400, 400, 400], marc: 0, evergreen: 1 },
+  { id: "dogwood", name: "Understory (flowering dogwood, saplings)", H: 6, crown: [0.3, 0.42, "vase"], excurrent: 0, fork: 0.35, n1: 6, n2: 6, n3: 3.4, angle: [60, 40], up: 0.08, opposite: 1, planar: 0.8, wobble: 0.14, trunk: 0.012,
+    spray: [0.75, 0.95], density: 2.2, hang: 0.2, leaf: { kind: "ovate", len: 0.09, aspect: 0.6, serrate: 0, veins: 6 }, bark: { kind: "plate", albedo: [0.07, 0.062, 0.056], scale: 0.02 },
+    pig: { chl: 0.95, car: 0.9, anth: 0.85, brown: 0.5, wax: 0.3 }, out: [116, 136], fall: [273, 291, 307], marc: 0, evergreen: 0 },
+  { id: "shrub", name: "Shrub / hedge (privet, viburnum, spicebush)", H: 2.6, crown: [0.06, 0.52, "shrub"], excurrent: 0, fork: 0.1, n1: 9, n2: 6, n3: 5, angle: [40, 25], up: 0.2, opposite: 1, planar: 0.2, wobble: 0.2, trunk: 0.01,
+    spray: [0.5, 0.9], density: 3.4, hang: 0.15, leaf: { kind: "ovate", len: 0.05, aspect: 0.5, serrate: 0, veins: 5 }, bark: { kind: "smooth", albedo: [0.08, 0.07, 0.06], scale: 0.02 },
+    pig: { chl: 1.0, car: 0.95, anth: 0.2, brown: 0.5, wax: 0.4 }, out: [106, 126], fall: [287, 307, 325], marc: 0.05, evergreen: 0 },
+  // Species for other biomes (same model; forms are grown only when a loaded biome asks for them).
+  { id: "lodgepole", name: "Lodgepole pine / subalpine fir (montane conifer)", H: 22, crown: [0.35, 0.10, "cone"], excurrent: 1, n1: 34, n2: 6, n3: 3, angle: [80, 60], up: 0.05, opposite: 0, planar: 0.4, wobble: 0.04, trunk: 0.013,
+    spray: [0.6, 0.7], density: 2.6, hang: 0.3, tuft: 1, leaf: { kind: "pine", len: 0.05 }, bark: { kind: "plate", albedo: [0.075, 0.06, 0.05], scale: 0.03 },
+    pig: { chl: 1.5, car: 0.75, anth: 0, brown: 0.3, wax: 0.75 }, out: [150, 185], fall: [400, 400, 400], marc: 0, evergreen: 1 },
+  { id: "aspen", name: "Quaking aspen (Populus tremuloides)", H: 16, crown: [0.5, 0.16, "column"], excurrent: 1, n1: 14, n2: 6, n3: 3, angle: [50, 30], up: 0.15, opposite: 0, planar: 0.1, wobble: 0.06, trunk: 0.011,
+    spray: [0.7, 0.9], density: 1.9, hang: 0.5, leaf: { kind: "ovate", len: 0.05, aspect: 0.95, serrate: 1, veins: 5 }, bark: { kind: "smooth", albedo: [0.42, 0.42, 0.36], scale: 0.1 },
+    pig: { chl: 0.85, car: 1.3, anth: 0.05, brown: 0.4, wax: 0.4 }, out: [135, 155], fall: [269, 283, 297], marc: 0, evergreen: 0 },
+  { id: "redwood", name: "Coast redwood (Sequoia sempervirens)", H: 62, crown: [0.45, 0.09, "cone"], excurrent: 1, n1: 46, n2: 7, n3: 3, angle: [85, 65], up: -0.05, opposite: 0, planar: 0.8, wobble: 0.03, trunk: 0.022,
+    spray: [0.9, 0.8], density: 2.4, hang: 0.4, leaf: { kind: "hemlock", len: 0.02 }, bark: { kind: "furrow", albedo: [0.11, 0.055, 0.035], scale: 0.12 },
+    pig: { chl: 1.5, car: 0.7, anth: 0, brown: 0.3, wax: 0.7 }, out: [90, 150], fall: [400, 400, 400], marc: 0, evergreen: 1 },
+  { id: "sagebrush", name: "Big sagebrush (Artemisia tridentata)", H: 1.1, crown: [0.1, 0.6, "shrub"], excurrent: 0, fork: 0.12, n1: 8, n2: 5, n3: 6, angle: [45, 30], up: 0.2, opposite: 0, planar: 0.1, wobble: 0.3, trunk: 0.02,
+    spray: [0.3, 0.8], density: 4, hang: 0.1, leaf: { kind: "ovate", len: 0.025, aspect: 0.3, serrate: 0, veins: 0 }, bark: { kind: "furrow", albedo: [0.12, 0.10, 0.085], scale: 0.01 },
+    pig: { chl: 0.55, car: 0.5, anth: 0, brown: 0.2, wax: 0.2, hair: 0.5 }, out: [90, 130], fall: [400, 400, 400], marc: 0, evergreen: 1 },
+];
+export const SPECIES_INDEX = Object.fromEntries(SPECIES.map((s, k) => [s.id, k]));
+
+/**
+ * Biomes: species mixes as functions of the site. Each entry: weights per species id for canopy trees, by site class
+ * (moist lower slopes and coves, dry ridges, wet ground, yards/planted), the understory, and the ground covers.
+ * `biomeOf` picks one from latitude, elevation and land cover; a region bake may also name its biome outright.
+ * Sources for the mixes: USFS Forest Inventory and Analysis summaries (public domain) for the Northeastern
+ * oak-hickory / northern hardwood types of the lower Hudson valley; the others from the silvics manual's range notes.
+ */
+export const BIOMES = {
+  "ne-oak-hardwood": {
+    note: "Lower Hudson / southern New England: oak-dominated upland, maple-beech-birch-tulip coves, hemlock ravines, white pine stands, planted spruce.",
+    canopy: {
+      upland: { "red-oak": 0.34, "white-oak": 0.14, "red-maple": 0.18, "sugar-maple": 0.08, "beech": 0.08, "black-birch": 0.10, "tulip": 0.08 },
+      cove: { "tulip": 0.26, "sugar-maple": 0.2, "beech": 0.16, "red-maple": 0.14, "red-oak": 0.14, "black-birch": 0.10 },
+      wet: { "red-maple": 0.62, "black-birch": 0.14, "tulip": 0.10, "white-oak": 0.14 },
+      yard: { "red-maple": 0.22, "sugar-maple": 0.2, "red-oak": 0.2, "white-oak": 0.1, "tulip": 0.08, "beech": 0.05, "black-birch": 0.05, "dogwood": 0.1 },
+      conifer: { "white-pine": 0.46, "hemlock": 0.30, "spruce": 0.24 },
+    },
+    understory: ["dogwood", "shrub"],
+    ground: { forest: "litter", lawn: "lawn", meadow: "meadow", airport: "mown", crop: "crop" },
+  },
+  "montane-conifer": { note: "Rocky Mountain montane (Tetons): lodgepole, fir, aspen groves, sagebrush flats.",
+    canopy: { upland: { "lodgepole": 0.85, "aspen": 0.15 }, cove: { "lodgepole": 0.6, "aspen": 0.4 }, wet: { "aspen": 0.7, "lodgepole": 0.3 }, yard: { "aspen": 0.6, "lodgepole": 0.4 }, conifer: { "lodgepole": 1 } },
+    understory: ["sagebrush"], ground: { forest: "litter", lawn: "meadow", meadow: "steppe", airport: "mown", crop: "crop" } },
+  "sagebrush-steppe": { note: "Intermountain basins: sagebrush with scattered conifers on north slopes.",
+    canopy: { upland: { "lodgepole": 1 }, cove: { "aspen": 1 }, wet: { "aspen": 1 }, yard: { "aspen": 1 }, conifer: { "lodgepole": 1 } },
+    understory: ["sagebrush"], ground: { forest: "steppe", lawn: "steppe", meadow: "steppe", airport: "mown", crop: "crop" } },
+  "coast-redwood": { note: "California fog belt: redwood groves, oak woodland on dry slopes.",
+    canopy: { upland: { "redwood": 0.6, "white-oak": 0.4 }, cove: { "redwood": 1 }, wet: { "redwood": 1 }, yard: { "white-oak": 1 }, conifer: { "redwood": 1 } },
+    understory: ["shrub"], ground: { forest: "litter", lawn: "lawn", meadow: "meadow", airport: "mown", crop: "crop" } },
+};
+/** A biome id for a site: CHOSEN coarse rule until regions carry their own (planned: from EPA ecoregions, public domain). */
+export function biomeOf({ lat, lon, elevation = 100 }) {
+  if (lon > -85 && lat > 36 && lat < 46) return "ne-oak-hardwood";
+  if (lon < -120 && lat > 35 && lat < 42 && elevation < 800) return "coast-redwood";
+  if (lon < -100 && elevation > 1900) return "montane-conifer";
+  if (lon < -100) return "sagebrush-steppe";
+  return "ne-oak-hardwood";
+}
+
+/** Days by which the calendar is late at a site (Hopkins): positive = later spring, earlier autumn. */
+export const hopkinsDays = (lat, elevation = 150) => 4 * (Math.abs(lat) - 41) + (elevation - 150) / 30;
+/** Day of year (fractional) of an ISO date; southern-hemisphere sites are shifted by half a year. */
+export function seasonDay(iso, lat = 41) {
+  const d = iso ? new Date(iso) : new Date(Date.UTC(2026, 9, 18));
+  const start = Date.UTC(d.getUTCFullYear(), 0, 1);
+  let day = (d.getTime() - start) / 86400000 + 1;
+  if (lat < 0) day = ((day + 182.5 - 1) % 365) + 1;
+  return day;
+}
+
+export const SP_FLOATS = 16;
+/** The per-species shader table for a site (lat, elevation): four vec4 per species, see `Species` in PIGMENT_WGSL. */
+export function speciesTable(lat = 41, elevation = 150) {
+  const late = hopkinsDays(lat, elevation), out = new Float32Array(SPECIES.length * SP_FLOATS);
+  SPECIES.forEach((s, k) => {
+    const o = k * SP_FLOATS, p = s.pig;
+    out.set([p.chl, p.car, p.anth, p.brown], o);
+    out.set([s.fall[0] - late, s.fall[1] - late, s.fall[2] - late, s.evergreen], o + 4);
+    out.set([s.out[0] + late, s.out[1] + late, s.marc, p.wax], o + 8);
+    out.set([...s.bark.albedo, ["furrow", "plate", "smooth", "lenticel"].indexOf(s.bark.kind) + (p.hair ? 0.5 : 0)], o + 12);
+  });
+  return out;
+}
+
+// Leaf optics. A leaf is a scattering slab with absorbers: reflectance and transmittance both fall exponentially
+// with pigment load (Beer-Lambert through the mesophyll; the PROSPECT model's structure, reduced to three bands).
+// Absorption per unit load in linear sRGB (CHOSEN so a summer leaf reflects about (0.055, 0.11, 0.02) and transmits a
+// little more and yellower; a carotenoid leaf is (0.45, 0.35, 0.055); an anthocyanin leaf (0.35, 0.03, 0.02); a
+// dead oak leaf (0.19, 0.085, 0.023): values read off published leaf spectra, Gates 1965 and Merzlyak 2003).
+export const PIGMENT_WGSL = /* wgsl */`
+struct Species { pig: vec4f, fall: vec4f, spring: vec4f, bark: vec4f }
+const K_CHL = vec3f(2.10, 1.10, 0.90);
+const K_CAR = vec3f(0.02, 0.30, 2.20);
+const K_ANTH = vec3f(0.25, 2.60, 1.60);
+const K_BROWN = vec3f(0.90, 1.60, 2.20);
+const LEAF_R0 = vec3f(0.46, 0.46, 0.40);
+const LEAF_T0 = vec3f(0.50, 0.50, 0.40);
+struct Pig { load: vec4f, present: f32 }   // chlorophyll, carotenoid, anthocyanin, brown
+/**
+ * The pigment state of one leaf. day: day of year; treeOff: this tree's lateness in days (genetics, site);
+ * sunny 0..1: how exposed the leaf is (sun leaves turn first and make more anthocyanin); lr: the leaf's (branch's)
+ * own random number; gene: the tree's tendency to red (0..1); vigor: 0.7..1.3 chlorophyll load of the tree (from
+ * the photograph's darkness).
+ */
+fn leafPigments(sp: Species, day: f32, treeOff: f32, sunny: f32, lr: f32, gene: f32, vigor: f32) -> Pig {
+  var o: Pig;
+  if (sp.fall.w > 0.5) {
+    // Evergreen: old needles dark, the year's growth lighter until midsummer.
+    let fresh = smoothstep(sp.spring.x, sp.spring.x + 12.0, day) * (1.0 - smoothstep(sp.spring.y, sp.spring.y + 40.0, day)) * step(0.6, lr);
+    o.load = vec4f(sp.pig.x * vigor * (0.9 + 0.25 * lr) * (1.0 - 0.55 * fresh), sp.pig.y, 0.0, 0.12 * sp.pig.w);
+    o.present = 1.0;
+    return o;
+  }
+  let d = day + treeOff + (lr - 0.5) * 11.0 + sunny * 5.0;
+  let spring = smoothstep(sp.spring.x, sp.spring.y, day - treeOff * 0.6 - (lr - 0.5) * 5.0);
+  let sen = smoothstep(sp.fall.x, sp.fall.y, d);
+  let dead = smoothstep(sp.fall.y - 1.0, sp.fall.y + 15.0, d);
+  let chl = sp.pig.x * vigor * spring * sqrt(spring) * (1.0 - sen) * (1.0 - dead);
+  let car = sp.pig.y * mix(0.55, 1.0, spring) * (1.0 - 0.75 * dead);
+  let anth = sp.pig.z * (gene * sen * mix(0.3, 1.0, sunny) * (1.0 - 0.6 * dead) + (1.0 - spring) * 0.35 * step(0.01, spring));
+  o.load = vec4f(chl, car, anth, dead * sp.pig.w);
+  // Leaf fall: a leaf's own day in the fall window; marcescent species hold a share of their dead leaves.
+  let fallen = smoothstep(sp.fall.y - 6.0, sp.fall.z, d + (fract(lr * 7.31) - 0.5) * 12.0);
+  let held = step(fract(lr * 13.7), sp.spring.z * (1.0 - 0.5 * sunny));
+  let live = step(0.02, spring) * step(fallen, fract(lr * 3.17 + 0.37));
+  // Held dead leaves: from leaf fall through winter until the buds push them off.
+  let marc = held * max(step(0.5, fallen), step(day, sp.spring.x - 6.0));
+  o.present = max(live, marc);
+  if (marc > 0.5 && live < 0.5) { o.load = vec4f(0.0, sp.pig.y * 0.25, 0.0, sp.pig.w); }
+  return o;
+}
+fn leafAbsorb(p: vec4f) -> vec3f { return K_CHL * p.x + K_CAR * p.y + K_ANTH * p.z + K_BROWN * p.w; }
+fn leafRefl(p: vec4f) -> vec3f { return LEAF_R0 * exp(-leafAbsorb(p)); }
+fn leafTrans(p: vec4f) -> vec3f { return LEAF_T0 * exp(-0.85 * leafAbsorb(p)) * (1.0 - 0.8 * sat(p.w)); }
+`;
