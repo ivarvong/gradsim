@@ -70,6 +70,12 @@ def save_png(png, path):
     return jpg
 
 
+def shot(path, **kw):
+    """page.screenshot() arguments for `path`: as given under WebGL; JPEG (.jpg, quality 85) under hero."""
+    if not HERO: return {"path": path, **kw}
+    return {"path": os.path.splitext(path)[0] + ".jpg", "type": "jpeg", "quality": 85, **kw}
+
+
 def url(u):
     """The page address for this renderer: ?r=2 added under hero."""
     if not HERO: return u

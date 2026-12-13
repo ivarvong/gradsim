@@ -1,10 +1,22 @@
 """Fly the real page in headless Chromium, then hand its flight log to the native replay tool.
-Run from the repository root: python3 -I browser_check.py [web directory]"""
+Run from the repository root: python3 -I browser_check.py [web directory] [--renderer webgl|hero|both]
+
+Under --renderer hero the page draws with the WebGPU renderer (?r=2) on this machine's GPU. Everything that does not
+depend on the renderer runs unchanged (the flights, their in-page replays and the logs for the native replay, the sky, the
+Tape autopilot); the PAPI (sim.papi(), measured in the frame), the cockpit's sill and threshold, the shadows and the
+layer registry are read through the hero's own hooks (lab/hero/gate-hooks.js). What the hero cannot yet be asked
+(per-layer toggles of its world parts, render.js's pipeline facts per tier, the circuits' day/night steps) is reported
+NOT YET SUPPORTED (exit 3). Logs and frames of a hero run go to out/hero/."""
 import asyncio, base64, json, math, os, socket, statistics, subprocess, sys, time
 from playwright.async_api import async_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the script's directory off the path
+import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py): the same flights and checks under either renderer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "web")
+# The layers each renderer lists (render.js; lab/hero/renderer.js pageSide LAYERS), and the one switched off and on.
+LAYERS = (["terrain", "scenery", "aircraft", "lights", "shadow"], "scenery") if R.HERO else \
+    (["sky", "globe", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects"], "markings")
 # The instant the page's Date reads (see main): the checks' light no longer depends on the day they run.
 CLOCK = "2026-11-29T12:00:00Z"   # inside the baked ephemeris (world.json covers 2024-02-28 to 2028-01-06; usable 2024-02-29 to 2028-01-05)
 
@@ -244,7 +256,7 @@ async def main():
     server, port = serve()
     async with async_playwright() as p:
         # Software WebGL: slow, so physics runs with the scene off and frames are captured one at a time.
-        browser = await p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        browser = await R.launch(p)
         page = await browser.new_page(viewport={"width": 390, "height": 760}, device_scale_factor=1)
         page.set_default_timeout(60000)
         # The page's clock is pinned (Date only; timers and animation frames run): the sky, the clouds' drift and the
@@ -257,15 +269,16 @@ async def main():
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
-        await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight")
-        await page.wait_for_function("window.sim !== undefined", timeout=60000)
+        await page.goto(R.url(f"http://127.0.0.1:{port}/index.html?mode=flight"))
+        await page.wait_for_function("window.sim !== undefined", timeout=180000 if R.HERO else 60000)
+        await R.require(page)
         # The checks of the world's layers read pixels of the outside view: from the pilot's eye with no airframe drawn
         # (the cockpit view's glareshield and sill cover the lower part of the frame); the cockpit is checked on its own below.
         await page.evaluate("sim.camera({mode: 'eye'})")
         async def capture(name, hours=0, papi=False):
             await page.evaluate(f"sim.shiftHours({hours})")
             url = await page.evaluate("sim.capture()")
-            open(os.path.join(ROOT, "out", name), "wb").write(base64.b64decode(url.split(",")[1]))
+            R.save_png(url, R.out(name))
             seen = json.loads(await page.evaluate(PAPI_FRAME, url)) if papi else None
             await page.evaluate("sim.shiftHours(0)")
             return seen
@@ -306,16 +319,16 @@ async def main():
         await capture("dusk.png", hours=4.6)
         await capture("night.png", hours=9)
         log = await page.evaluate("sim.log()")
-        open(os.path.join(ROOT, "out", "browser.simlog"), "w").write(log)
+        open(R.out("browser.simlog"), "w").write(log)
         await page.evaluate("sim.replay()")
         await page.wait_for_function("sim.mode() === 'stopped'", timeout=120000)
         verdict = await page.evaluate("sim.message()")
 
         # Layers: the registry the page lists and toggles.
         layers = json.loads(await page.evaluate("JSON.stringify(sim.layers())"))
-        await page.evaluate("sim.layer('markings', false)")
+        await page.evaluate(f"sim.layer('{LAYERS[1]}', false)")
         off = json.loads(await page.evaluate("JSON.stringify(sim.layers())"))
-        await page.evaluate("sim.layer('markings', true)")
+        await page.evaluate(f"sim.layer('{LAYERS[1]}', true)")
 
         # On final to runway 16: a day, dusk and night frame from the spawn point, read in hours from now.
         # A desktop-sized view for these: at phone size a runway one mile out is a few pixels wide.
@@ -344,14 +357,18 @@ async def main():
         # Paused: the three frames are compared pixel by pixel, and the start on final now descends on the glide path at
         # 65 KIAS (it used to hang level), so between unpaused captures the runway moved under the comparison and
         # everything that moved counted as "paint" (20,153 pixels at a ratio of 1.38, against about 8,500 at 1.55).
-        await page.evaluate(f"sim.pause(true); sim.shiftHours({day_h}); sim.layer('clouds', false); sim.layer('objects', false)")
-        paint_on = await page.evaluate("sim.capture()")
-        await page.evaluate("sim.layer('markings', false)")
-        photo_only = await page.evaluate("sim.capture()")
-        await page.evaluate("sim.layer('imagery', false)")
-        bare = await page.evaluate("sim.capture()")
-        await page.evaluate("sim.layer('imagery', true); sim.layer('markings', true); sim.layer('clouds', true); sim.layer('objects', true); sim.shiftHours(0); sim.pause(false)")
-        paint = await page.evaluate(PAINT, [paint_on, photo_only, bare])
+        if R.HERO:
+            paint = None
+            R.not_yet("the runway markings' registration against the photograph (markings and imagery are not layers the hero renderer can switch off: world/ parts are chosen at load, ?world= / ?noworld=)")
+        else:
+            await page.evaluate(f"sim.pause(true); sim.shiftHours({day_h}); sim.layer('clouds', false); sim.layer('objects', false)")
+            paint_on = await page.evaluate("sim.capture()")
+            await page.evaluate("sim.layer('markings', false)")
+            photo_only = await page.evaluate("sim.capture()")
+            await page.evaluate("sim.layer('imagery', false)")
+            bare = await page.evaluate("sim.capture()")
+            await page.evaluate("sim.layer('imagery', true); sim.layer('markings', true); sim.layer('clouds', true); sim.layer('objects', true); sim.shiftHours(0); sim.pause(false)")
+            paint = await page.evaluate(PAINT, [paint_on, photo_only, bare])
         papi_close = json.loads(await page.evaluate("JSON.stringify(sim.inspect('lights'))"))
         await capture("final-close-night.png", hours=night_h)
         # A start on final is established (spawn-trim.js): the flight opens at tick 1440, after its settle, so every
@@ -365,13 +382,20 @@ async def main():
         await capture("final-later.png", hours=day_h)
         papi_later = json.loads(await page.evaluate("JSON.stringify(sim.inspect('lights'))"))
         approach_log = await page.evaluate("sim.log()")
-        open(os.path.join(ROOT, "out", "approach.simlog"), "w").write(approach_log)
+        open(R.out("approach.simlog"), "w").write(approach_log)
         await page.evaluate("sim.replay()")
         await page.wait_for_function("sim.mode() === 'stopped'", timeout=120000)
         approach_verdict = await page.evaluate("sim.message()")
         # The world around the airport, checked from a fixed camera (WORLD_POSE) with the flight paused, so that frames
         # with a layer on and off are taken from exactly the same place, and the place does not depend on the flight.
-        world = await surroundings(page, day_h, night_h, timing=int(os.environ.get("SIM_FRAME_COST", "0")))
+        if R.HERO:
+            world = None
+            for what in ("Rye Lake drawn and water-coloured (needs the water part switchable and sim.debug('water', 'outline'))", "roads and land cover change the frame",
+                         "night lights appear at night", "clouds' soft edges and their change", "trees and buildings from the lidar product (inspect 'objects')",
+                         "imagery streamed to the finest level (inspect 'imagery')", "render.js's pipeline facts per quality tier (MSAA, bloom levels, cloud targets)"):
+                R.not_yet(f"surroundings: {what}")
+        else:
+            world = await surroundings(page, day_h, night_h, timing=int(os.environ.get("SIM_FRAME_COST", "0")))
         # The cockpit on final, a phone held upright: the airframe is drawn and the runway threshold stands clear above
         # the glareshield's sill (layers/aircraft.js); by day the objects and the aircraft cast shadows (gfx/shadow.js).
         await page.set_viewport_size({"width": 393, "height": 852})
@@ -394,7 +418,7 @@ async def main():
         after = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
         await capture("autopilot.png")
         ap_log = await page.evaluate("sim.log()")
-        open(os.path.join(ROOT, "out", "autopilot-browser.simlog"), "w").write(ap_log)
+        open(R.out("autopilot-browser.simlog"), "w").write(ap_log)
         await page.evaluate("sim.replay()")
         await page.wait_for_function("sim.mode() === 'stopped'", timeout=120000)
         ap_verdict = await page.evaluate("sim.message()")
@@ -415,34 +439,35 @@ async def main():
     print(f"after {(approach['tick'] - approach_t0) / 120:.0f} s on final: {approach['indicated_airspeed'] / 0.514444:.0f} kt, {approach['vertical_speed'] / 0.3048 * 60:.0f} ft/min, "
           f"{approach['agl'] / 0.3048:.0f} ft above ground; PAPI 16 {papi_later['papi']['16']}")
     print("in-page replay of the approach:", approach_verdict.splitlines()[0])
-    w = world["water"]
-    print(f"water: {w['triangles']} triangles; {w['name']} from {WORLD_POSE} at {WATER_TIME}: {w['interior']} interior pixels ({w['filled']} before erosion), "
-          f"{w['drawn']:.3f} change with the layer (median {w['diff']} levels); {w['glint']:.3f} above the sky's median luminance {w['sky']} left out; "
-          f"blue minus red median {w['blueMinusRed']} (10th percentile {w['blueMinusRedP10']}); median {w['on']} with the layer, {w['off']} without")
-    print(f"roads: {world['roads']['lines']} lines, {world['roads']['vertices']} vertices, {world['roads']['changed']} pixels change; "
-          f"land cover: {world['landcover']['changed']} pixels change")
-    print(f"night: {world['night']['road']} road and {world['night']['town']} town lights, on {world['night']['on']:.2f} at night and {world['night_day']['on']:.2f} by day; "
-          f"warm lit pixels {world['night']['warm_on']} with the layer, {world['night']['warm_off']} without")
-    print(f"clouds: {world['clouds']['changed']} pixels change, steepest steps in the sky (99th, 99.9th percentile) {world['cloud_edges']['p99']:.0f}, {world['cloud_edges']['p999']:.0f} levels; "
-          f"trees and buildings: {world['objects']['changed']} pixels change ({world['objects']['trees']} measured trees, {world['objects']['buildings']} buildings, {world['objects']['treesDrawn']} drawn)")
-    im = world["imagery"]
-    print(f"imagery: {im['changed']} pixels change; {im['resident']} tiles resident (finest level {im['finestResident']}), {im['downloadedBytes']} bytes fetched, settled {world['settled']}; "
-          f"400 m out, the photo under our markings' paint {paint['paintPhoto']:.0f} against {paint['runwayPhoto']:.0f} on the rest of the runway ({paint['paintPixels']} paint pixels); the photo changes {paint['changedImagery']} pixels there")
-    for tier, d in world["pipeline"].items():
-        print(f"pipeline {tier}: {d['format']}, {d['samples']}x MSAA, scene {d['scene'][0]}x{d['scene'][1]}, bloom levels {len(d['bloom'])}, {d['passes']} full-screen passes after the scene; "
-              f"exposure {d['exposure']:.3g} per cd/m2, horizontal illuminance {d['light']['horizontal']:.0f} lux; {d['changed_vs_high']} pixels differ from high; clouds {d['clouds']['mode']} {d['clouds'].get('target')}")
-    for label, t in world["layers"].items():
-        print(f"software-rendered frame interval ({label}, SwiftShader): {t['all_ms']:.0f} ms; each layer on minus off, median (range): " + ", ".join(f"{k} {m:+.0f} ms ({lo:+.0f} to {hi:+.0f})" for k, (m, lo, hi) in t["cost_ms"].items()))
-    for k, v in world.get("counts", {}).items():
-        print(f"  {k}: " + ", ".join(f"{a} {b}" for a, b in v.items() if a != "probes"))
+    if world:
+        w = world["water"]
+        print(f"water: {w['triangles']} triangles; {w['name']} from {WORLD_POSE} at {WATER_TIME}: {w['interior']} interior pixels ({w['filled']} before erosion), "
+              f"{w['drawn']:.3f} change with the layer (median {w['diff']} levels); {w['glint']:.3f} above the sky's median luminance {w['sky']} left out; "
+              f"blue minus red median {w['blueMinusRed']} (10th percentile {w['blueMinusRedP10']}); median {w['on']} with the layer, {w['off']} without")
+        print(f"roads: {world['roads']['lines']} lines, {world['roads']['vertices']} vertices, {world['roads']['changed']} pixels change; "
+              f"land cover: {world['landcover']['changed']} pixels change")
+        print(f"night: {world['night']['road']} road and {world['night']['town']} town lights, on {world['night']['on']:.2f} at night and {world['night_day']['on']:.2f} by day; "
+              f"warm lit pixels {world['night']['warm_on']} with the layer, {world['night']['warm_off']} without")
+        print(f"clouds: {world['clouds']['changed']} pixels change, steepest steps in the sky (99th, 99.9th percentile) {world['cloud_edges']['p99']:.0f}, {world['cloud_edges']['p999']:.0f} levels; "
+              f"trees and buildings: {world['objects']['changed']} pixels change ({world['objects']['trees']} measured trees, {world['objects']['buildings']} buildings, {world['objects']['treesDrawn']} drawn)")
+        im = world["imagery"]
+        print(f"imagery: {im['changed']} pixels change; {im['resident']} tiles resident (finest level {im['finestResident']}), {im['downloadedBytes']} bytes fetched, settled {world['settled']}; "
+              f"400 m out, the photo under our markings' paint {paint['paintPhoto']:.0f} against {paint['runwayPhoto']:.0f} on the rest of the runway ({paint['paintPixels']} paint pixels); the photo changes {paint['changedImagery']} pixels there")
+        for tier, d in world["pipeline"].items():
+            print(f"pipeline {tier}: {d['format']}, {d['samples']}x MSAA, scene {d['scene'][0]}x{d['scene'][1]}, bloom levels {len(d['bloom'])}, {d['passes']} full-screen passes after the scene; "
+                  f"exposure {d['exposure']:.3g} per cd/m2, horizontal illuminance {d['light']['horizontal']:.0f} lux; {d['changed_vs_high']} pixels differ from high; clouds {d['clouds']['mode']} {d['clouds'].get('target')}")
+        for label, t in world["layers"].items():
+            print(f"software-rendered frame interval ({label}, SwiftShader): {t['all_ms']:.0f} ms; each layer on minus off, median (range): " + ", ".join(f"{k} {m:+.0f} ms ({lo:+.0f} to {hi:+.0f})" for k, (m, lo, hi) in t["cost_ms"].items()))
+        for k, v in world.get("counts", {}).items():
+            print(f"  {k}: " + ", ".join(f"{a} {b}" for a, b in v.items() if a != "probes"))
     ap_off = abs((math.degrees(after["heading"] - tape["heading"]) + 180) % 360 - 180)
     print(f"Tape autopilot in the page: loaded {tape['loaded']}, engaged {tape['on']}, {tape['calls']} calls, last {tape['micros']:.0f} microseconds; "
           f"after 12 s heading {math.degrees(after['heading']):.1f} against a target of {math.degrees(tape['heading']):.1f}, bank {math.degrees(after['roll']):+.1f} deg")
     print("in-page replay of the autopilot flight:", ap_verdict.splitlines()[0])
-    ob = world["counts"].get("objects", {})
+    ob = world["counts"].get("objects", {}) if world else {}
     print(f"cockpit on final (393 x 852): airframe drawn {cockpit['drawn']} ({cockpit['triangles']} triangles), runway threshold at NDC y {cockpit['thresholdY']:.3f}, "
           f"glareshield sill at {cockpit['sillY']:.3f}; shadows: {shadows['cascades']} cascades of {shadows['size']} from the {shadows['light']}, splits {shadows['splits']} m")
-    print(f"objects: {ob.get('nearTrees')} trees as meshes, {ob.get('impostorTrees')} as impostors, derived beyond the window {ob.get('derived')}, "
+    if world: print(f"objects: {ob.get('nearTrees')} trees as meshes, {ob.get('impostorTrees')} as impostors, derived beyond the window {ob.get('derived')}, "
           f"tile buildings {(ob.get('wideBuildings') or {}).get('rects')} parts drawn {(ob.get('wideBuildings') or {}).get('drawn')}")
     # The aircraft: drawn around the pilot, the runway clear above its sill on final on a phone held upright; shadows by day.
     assert cockpit["drawn"] and cockpit["view"] == "cockpit" and cockpit["thresholdY"] > cockpit["sillY"] + 0.02, cockpit
@@ -459,38 +484,39 @@ async def main():
     assert not errors, errors
     assert flight["status"] == 0 and flight["contacts"] == 0, "expected to be flying"
     assert verdict.startswith("Replay matched"), verdict
-    assert [l["id"] for l in layers] == ["sky", "globe", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects"] and all(l["on"] for l in layers), layers
-    assert [l["on"] for l in off] == [True, True, True, True, True, True, True, True, False, True, True, True, True], off
+    assert [l["id"] for l in layers] == LAYERS[0] and all(l["on"] for l in layers), layers
+    assert [l["on"] for l in off] == [l != LAYERS[1] for l in LAYERS[0]], off
     # The reservoir, over its interior (RESERVOIR): in view, drawn (the median pixel changes with the layer by more than 30
     # levels, the threshold the single probe pixel had, i.e. at least half the interior changes), most of it not glint,
     # and water-coloured (the median pixel bluer than red by more than 10 levels, the probe's threshold; the glint
     # alternative the probe had is gone: glint pixels are left out instead).
-    w = world["water"]
-    assert w["interior"] > 20000, ("the reservoir should be in view", w)
-    assert w["diff"] > 30 and w["drawn"] > 0.5, ("the reservoir should be drawn", w)
-    assert w["kept"] > 0.5 * w["interior"], ("the reservoir should be mostly free of glint at this instant", w)
-    assert w["blueMinusRed"] > 10, ("the reservoir should be water-coloured", w)
-    assert world["roads"]["changed"] > 500 and world["landcover"]["changed"] > 5000, world
-    assert world["clouds"]["changed"] > 1000 and world["objects"]["changed"] > 200, (world["clouds"], world["objects"])
-    # Imagery: it changes the ground, it streamed down to the finest level near the runway, and its paint is where ours is.
-    # (Level 7 on final; since slice 8 level 8 covers the runways, and tiles streamed 400 m out may still be cached.)
-    assert world["settled"] and world["imagery"]["changed"] > 5000 and world["imagery"]["finestResident"] >= 7 and world["imagery"]["failed"] == 0, world["imagery"]
-    assert paint["paintPixels"] > 500 and paint["paintPhoto"] > 1.4 * paint["runwayPhoto"], paint
-    # Clouds: soft edges (no step between neighbouring sky pixels of more than 40 levels in a thousand).
-    assert world["cloud_edges"]["p999"] < 40, world["cloud_edges"]
-    # Trees and buildings only from the lidar product: what is drawn is what was measured.
-    assert world["objects"]["measured"] and world["objects"]["loaded"] and world["objects"]["buildings"] > 1000 and world["objects"]["trees"] > 50000, world["objects"]
-    P = world["pipeline"]
-    assert P["high"]["hdr"] and P["high"]["format"] == "RGBA16F" and P["high"]["samples"] == 4 and len(P["high"]["bloom"]) == 6, P["high"]
-    # medium (phones): 2x MSAA since 29 November, its 4x samples' memory spent on the photo cache (README, "The phone's picture").
-    assert P["low"]["samples"] == 0 and not P["low"]["bloom"] and P["medium"]["samples"] == 2, P
-    sc = lambda t: P[t]["scene"]
-    assert P["high"]["clouds"]["mode"] == "volume" and P["high"]["clouds"]["target"] == [round(sc("high")[0] * 0.5), round(sc("high")[1] * 0.5)], P["high"]["clouds"]
-    assert P["medium"]["clouds"]["mode"] == "volume" and P["medium"]["clouds"]["target"] == [max(16, round(sc("medium")[0] * 0.25)), max(16, round(sc("medium")[1] * 0.25))], P["medium"]["clouds"]
-    assert P["low"]["clouds"]["mode"] == "sheet", P["low"]["clouds"]
-    assert P["high"]["gridFitError"] < 0.01 and 1e4 < P["high"]["light"]["horizontal"] < 1.2e5, P["high"]
-    assert world["night_day"]["on"] == 0 and world["night"]["on"] == 1, world
-    assert world["night"]["warm_on"] > world["night"]["warm_off"] + 100, ("lights should appear at night", world["night"])
+    if world:
+        w = world["water"]
+        assert w["interior"] > 20000, ("the reservoir should be in view", w)
+        assert w["diff"] > 30 and w["drawn"] > 0.5, ("the reservoir should be drawn", w)
+        assert w["kept"] > 0.5 * w["interior"], ("the reservoir should be mostly free of glint at this instant", w)
+        assert w["blueMinusRed"] > 10, ("the reservoir should be water-coloured", w)
+        assert world["roads"]["changed"] > 500 and world["landcover"]["changed"] > 5000, world
+        assert world["clouds"]["changed"] > 1000 and world["objects"]["changed"] > 200, (world["clouds"], world["objects"])
+        # Imagery: it changes the ground, it streamed down to the finest level near the runway, and its paint is where ours is.
+        # (Level 7 on final; since slice 8 level 8 covers the runways, and tiles streamed 400 m out may still be cached.)
+        assert world["settled"] and world["imagery"]["changed"] > 5000 and world["imagery"]["finestResident"] >= 7 and world["imagery"]["failed"] == 0, world["imagery"]
+        assert paint["paintPixels"] > 500 and paint["paintPhoto"] > 1.4 * paint["runwayPhoto"], paint
+        # Clouds: soft edges (no step between neighbouring sky pixels of more than 40 levels in a thousand).
+        assert world["cloud_edges"]["p999"] < 40, world["cloud_edges"]
+        # Trees and buildings only from the lidar product: what is drawn is what was measured.
+        assert world["objects"]["measured"] and world["objects"]["loaded"] and world["objects"]["buildings"] > 1000 and world["objects"]["trees"] > 50000, world["objects"]
+        P = world["pipeline"]
+        assert P["high"]["hdr"] and P["high"]["format"] == "RGBA16F" and P["high"]["samples"] == 4 and len(P["high"]["bloom"]) == 6, P["high"]
+        # medium (phones): 2x MSAA since 29 November, its 4x samples' memory spent on the photo cache (README, "The phone's picture").
+        assert P["low"]["samples"] == 0 and not P["low"]["bloom"] and P["medium"]["samples"] == 2, P
+        sc = lambda t: P[t]["scene"]
+        assert P["high"]["clouds"]["mode"] == "volume" and P["high"]["clouds"]["target"] == [round(sc("high")[0] * 0.5), round(sc("high")[1] * 0.5)], P["high"]["clouds"]
+        assert P["medium"]["clouds"]["mode"] == "volume" and P["medium"]["clouds"]["target"] == [max(16, round(sc("medium")[0] * 0.25)), max(16, round(sc("medium")[1] * 0.25))], P["medium"]["clouds"]
+        assert P["low"]["clouds"]["mode"] == "sheet", P["low"]["clouds"]
+        assert P["high"]["gridFitError"] < 0.01 and 1e4 < P["high"]["light"]["horizontal"] < 1.2e5, P["high"]
+        assert world["night_day"]["on"] == 0 and world["night"]["on"] == 1, world
+        assert world["night"]["warm_on"] > world["night"]["warm_off"] + 100, ("lights should appear at night", world["night"])
     assert start["contacts"] == 0 and start["status"] == 0, "expected to start in the air"
     assert papi_day["papi"]["16"] == ["red", "red", "white", "white"], papi_day
     # The PAPI is the scene's: four housings, each light where it stands (sim.papi(): the true projection, nothing
@@ -507,10 +533,15 @@ async def main():
         assert max(u["red"] for u in frame[:2]) > 25, (what, "the red units show red in the frame", frame)
         assert max(u["peak"] for u in frame[2:]) > 25 and min(u["red"] for u in frame[2:]) < min(u["red"] for u in frame[:2]), (what, "the white units show, and the outer one not red (the inner shares pixels with its red neighbour)", frame)
     # By day in clear air the runway's own lights are off (JO 7110.65 3-4-10) and the PAPI is at full intensity; at night all are lit.
-    assert papi_day["steps"]["runway"] == 0 and papi_day["steps"]["approach"] == 0 and papi_day["steps"]["papi"] == 1, papi_day["steps"]
-    assert papi_night["steps"]["runway"] > 0 and abs(papi_night["steps"]["papi"] - 0.05) < 1e-6, papi_night["steps"]
+    if R.HERO:
+        assert papi_day["steps"]["papi"] == 1 and abs(papi_night["steps"]["papi"] - 0.05) < 1e-6, (papi_day["steps"], papi_night["steps"])
+        R.not_yet("the runway and approach circuits off by day and lit at night (JO 7110.65 3-4-10): the hero's lamps carry one circuit step and a night switch per fixture, not render.js's steps by system")
+    else:
+        assert papi_day["steps"]["runway"] == 0 and papi_day["steps"]["approach"] == 0 and papi_day["steps"]["papi"] == 1, papi_day["steps"]
+        assert papi_night["steps"]["runway"] > 0 and abs(papi_night["steps"]["papi"] - 0.05) < 1e-6, papi_night["steps"]
     assert approach_log.splitlines()[5].startswith("spawn airborne"), approach_log.splitlines()[5]
     assert approach["status"] == 0, "the approach should still be flying"
     assert approach_verdict.startswith("Replay matched"), approach_verdict
+    R.finish()
 
 asyncio.run(main())

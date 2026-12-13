@@ -3,10 +3,12 @@ controls are thumb-sized and uncovered, the runway is clear in portrait, orienta
 the panel's drawing cost. Saves screenshots to shots/. Run from the repository root: python3 -I cockpit_check.py"""
 import asyncio, json, math, os, socket, subprocess, sys, time
 from playwright.async_api import async_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the script's directory off the path
+import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py): the same checks under either renderer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
-SHOTS = os.path.join(ROOT, "shots")
+SHOTS = os.path.join(ROOT, "shots", "hero") if R.HERO else os.path.join(ROOT, "shots")
 KT, FT = 1852 / 3600, 0.3048
 
 def serve():
@@ -191,7 +193,7 @@ async def main():
     server, port = serve()
     report = {}
     async with async_playwright() as p:
-        browser = await p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+        browser = await R.launch(p)
         for name, w, h, dpr in [("phone-portrait", 393, 852, 3), ("phone-landscape", 852, 393, 3), ("desktop", 1280, 800, 1)]:
             mobile = dpr > 1
             page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=dpr, has_touch=mobile, is_mobile=mobile)
@@ -199,8 +201,9 @@ async def main():
             errors = []
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
-            await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight")
-            await page.wait_for_function("window.sim !== undefined", timeout=60000)
+            await page.goto(R.url(f"http://127.0.0.1:{port}/index.html?mode=flight"))
+            await page.wait_for_function("window.sim !== undefined", timeout=180000 if R.HERO else 60000)
+            await R.require(page)
             # A phone's pointer is coarse (has_touch, is_mobile): a finger's controls. The desktop has the keys.
             hands = await page.evaluate("sim.hands()")
             assert hands == ("touch" if mobile else "keys"), (name, hands)
@@ -224,7 +227,7 @@ async def main():
             probe = json.loads(await page.evaluate(f"({DASH})()"))
             check_papi(name, sixteen, probe)
             # A software frame at 3x can take longer than the page's other timeouts before the compositor will be captured.
-            await page.screenshot(path=os.path.join(SHOTS, f"{name}-final.png"), timeout=300000, animations="disabled")
+            await page.screenshot(**R.shot(os.path.join(SHOTS, f"{name}-final.png"), timeout=300000, animations="disabled"))
             await page.evaluate("sim.scene(false)")
             # Cost: what the panel redraws in normal flight, then forced full redraws, on this machine's CPU.
             await page.evaluate("sim.pause(false); sim.resetStats()")
@@ -257,12 +260,12 @@ async def main():
                 check_geometry("portrait cockpit", g2, True)
                 await page.evaluate("sim.pause(true); sim.scene(true); sim.setTime('2026-11-27T16:42:00Z')")
                 await page.wait_for_timeout(1500)
-                await page.screenshot(path=os.path.join(SHOTS, "phone-portrait-cockpit.png"), timeout=300000, animations="disabled")
+                await page.screenshot(**R.shot(os.path.join(SHOTS, "phone-portrait-cockpit.png"), timeout=300000, animations="disabled"))
                 await page.evaluate("sim.scene(false); sim.pause(false); sim.camera({mode: 'eye'})")
                 # Night, and an orientation change without a reload.
                 await page.evaluate("sim.pause(true); sim.scene(true); sim.shiftHours(9)")
                 await page.wait_for_timeout(1500)
-                await page.screenshot(path=os.path.join(SHOTS, "phone-portrait-night.png"), timeout=300000, animations="disabled")
+                await page.screenshot(**R.shot(os.path.join(SHOTS, "phone-portrait-night.png"), timeout=300000, animations="disabled"))
                 await page.evaluate("sim.shiftHours(0); sim.scene(false)")
                 await page.set_viewport_size({"width": 852, "height": 393})
                 await page.wait_for_timeout(600)
@@ -272,7 +275,7 @@ async def main():
                 check_geometry("portrait turned to landscape", turned, False)
                 await page.evaluate("sim.menu(true)")
                 await page.wait_for_timeout(300)
-                await page.screenshot(path=os.path.join(SHOTS, "phone-landscape-menu.png"), timeout=300000, animations="disabled")
+                await page.screenshot(**R.shot(os.path.join(SHOTS, "phone-landscape-menu.png"), timeout=300000, animations="disabled"))
                 # The menu's controls reach everything the old bar had, and each is a full-size target.
                 menu = json.loads(await page.evaluate("""JSON.stringify([...document.querySelectorAll('#menu button')].map((b) => [b.id, b.getBoundingClientRect().height]))"""))
                 ids = {m[0] for m in menu}
@@ -304,5 +307,6 @@ async def main():
     qnh, ind, msl = report["qnh"]
     print(f"cockpit: local altimeter setting {qnh / 100:.2f} in. Hg; with it the altimeter reads {ind:.0f} ft at {msl:.0f} ft MSL; "
           f"screenshots in {os.path.relpath(SHOTS, ROOT)}/")
+    R.finish()
 
 asyncio.run(main())

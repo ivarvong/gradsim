@@ -244,5 +244,8 @@ export function withGateHooks(api, ctx) {
     if (id === "counts") { const c = counts(); return c ? { ...c.frame, memory: c.memory() } : null; }
     return base(id);
   };
-  return new Proxy(api, { get(t, name) { return name === "inspect" ? inspect : t[name]; } });
+  // Each frame drawn starts the counters' frame (sim.count() does the same around its own), so inspect reads the last frame.
+  const framed = (f) => (...a) => { counts()?.beginFrame(); return f(...a); };
+  const draw = framed((...a) => api.draw(...a)), pump = framed((...a) => api.pump(...a));
+  return new Proxy(api, { get(t, name) { return name === "inspect" ? inspect : name === "draw" ? draw : name === "pump" ? pump : t[name]; } });
 }
