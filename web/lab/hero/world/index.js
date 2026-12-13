@@ -25,7 +25,7 @@ const PARTS = [
   ["airport", () => import("./airport.js")],
   ["buildings", () => import("./buildings.js")],
   ["roads", () => import("./roads.js")],
-  ["life", () => import("./life.js")],
+  // "life" (boats, traffic) is not written yet: no entry, so no request for a file that is not there.
 ];
 
 export async function worldModule(ctx) {

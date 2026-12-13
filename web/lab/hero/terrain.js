@@ -477,8 +477,12 @@ struct VOut {
     // Colour: the photograph's local colour where it is trusted, the material's own (the class's measured sunlit colour
     // where the bake has it) where a crown hid the ground or water covers it.
     let meanA = select(ra.c0.rgb, ra.c5.rgb, ra.c5.w > 0.5 && ra.c2.x > 0.05); let meanB = select(rb.c0.rgb, rb.c5.rgb, rb.c5.w > 0.5 && rb.c2.x > 0.05);
-    let own = mix(meanA, meanB, w);
+    var own = mix(meanA, meanB, w);
     let hidden = max(cov.tree * (1.0 - sw), max(inWater, cov.bld * 0.0));
+    // Under a crown the map's class is the crown's or its shadow's, not the ground's (the bake's 'asphalt fresh' mean,
+    // contaminated by skylit shadow, is blue: 0.05, 0.08, 0.18): the ground there is the forest floor, leaf litter
+    // (r2 flight page rounds W01/W13, world notebook: a teal sheet over the forest floor).
+    own = mix(own, M.rows[6u].c0.rgb, cov.tree * (1.0 - sw) * (1.0 - inWater));
     var trust = row2.x * havePhoto * (1.0 - hidden);
     // Beyond the photograph the far field (globe.js farSurface) is the colour: the no-map material only adds its detail. (It
     // replaced it with the meadow's own colour, an even flat plain to the horizon: rounds f01-f03.)

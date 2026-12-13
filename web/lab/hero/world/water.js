@@ -484,7 +484,7 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
     var t = Lo;
     let k = i32(W.q.w - 19.5);
     if (k == 1) { t = refl; } else if (k == 2) { t = Lw; } else if (k == 3) { t = bedPre; } else if (k == 4) { t = ap.rgb; }
-    else if (k == 5) { t = vec3f(Fm); } else if (k == 6) { t = vec3f(ap.a); } else if (k == 7) { t = Esky; } else if (k == 8) { t = glit + 1e-6; } else if (k == 9) { t = vec3f(cw + 0.01); } else if (k == 10) { t = vec3f(depthW + 0.01); } else if (k == 11) { t = vec3f(max(under, 0.01)); } else if (k == 12) { t = Ed; } else if (k == 13) { t = vec3f(muV); }
+    else if (k == 5) { t = vec3f(Fm); } else if (k == 6) { t = vec3f(ap.a); } else if (k == 7) { t = Esky; } else if (k == 8) { t = glit + 1e-6; } else if (k == 9) { t = vec3f(cw + 0.01); } else if (k == 10) { t = vec3f(depthW + 0.01); } else if (k == 11) { t = vec3f(max(under, 0.01)); } else if (k == 12) { t = Ed; } else if (k == 13) { t = vec3f(muV); } else if (k == 14) { t = vec3f(min(sceneDist, 1e6)); } else if (k == 15) { t = vec3f(dist); } else if (k == 16) { t = vec3f(sd * 1e6); } else if (k == 17) { t = vec3f(max(i.hw.y - sceneY, 0.01)); }
     c = vec3f(fract(log2(max(luma(t), 1e-8)) * 8.0)) * 0.3;
   }
   var o: FOut;
