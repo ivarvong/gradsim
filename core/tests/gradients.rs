@@ -74,6 +74,25 @@ fn steps() -> [f64; N] {
 
 /// The half steps on the ground: small enough that a tread set 5 % from its limit stays on its side (a position
 /// step of 0.1 mm changes a main wheel's load by 5 N in 4,000 and its limit's deflection by a thousandth).
+///
+/// The controls' half step is 1e-2 of travel, not the 1e-5 used in the air. On the ground a control reaches the
+/// tyres through the contact points' positions, which are inertial coordinates about 6.4e6 m from the Earth's centre
+/// and round to about 1e-9 m. Within a tick the step is then a sawtooth in a control: traced on the ground roll
+/// with the treads 5 % inside their limits, att_y less its dual-number tangent rises at 2e-9 per unit of aileron and
+/// drops by about 1.8e-13 every 7e-5 to 9e-5 of travel, where a contact point's coordinate rounds to the next
+/// representable value. The dual number has the slope of the unrounded function. A difference narrower than a tooth
+/// has the slope of one tooth, 0.08 % off. One spanning a hundred teeth averages them: 1.6e-6 off at 1e-2, against
+/// 4e-5 at 1e-3. There is no corner: every tread's branch, the bungee's limit, the relaxation's length and the
+/// force's clamp stay on their sides through the step's four stages (lab notebook gradsim-systems-2026-12-12).
+/// (For one step. Over a rollout the treads cross stick and slide within a second, and 1e-2 of brake is past a
+/// corner, so `ground_steps` keeps the air's 1e-5 there.)
+fn ground_step_steps() -> [f64; N] {
+    let mut h = ground_steps();
+    h[NX..NX + grad::NU].fill(1e-2);
+    h
+}
+
+/// The half steps on the ground over a rollout.
 fn ground_steps() -> [f64; N] {
     let mut h = steps();
     h[0..3].fill(1e-4);
@@ -171,12 +190,7 @@ fn ground_cases() -> Vec<(&'static str, Session, f64)> {
     vec![
         ("held on the brakes, full throttle (every tread stuck)", held_on_the_brakes(), 1.0),
         ("ground roll, full throttle, treads 5 % past their limits (sliding)", rolling(), 1.05),
-        // 10 %, not 5 %: with the engine at Lycoming's full-rich rating (more thrust on the roll) a tread 5 % inside
-        // most likely reaches its limit within the step (INFERRED, not traced), a stick/slide corner the differences
-        // do not straddle (d att_y / d roll
-        // and d yaw off by 0.08 % and 0.03 %; the result flips with a 0.05 % change of power). Notebook
-        // gradsim-systems-2026-12-12.
-        ("ground roll, full throttle, treads 10 % inside their limits", rolling(), 0.90),
+        ("ground roll, full throttle, treads 5 % inside their limits", rolling(), 0.95),
         ("braking at 60 %, treads 5 % past their limits (sliding)", braking(), 1.05),
         ("braking at 60 %, treads 5 % inside their limits", braking(), 0.95),
     ]
@@ -404,7 +418,7 @@ fn on_the_ground_the_step_jacobian_matches_central_differences() {
     let mut bad = 0;
     for (label, s, by) in ground_cases() {
         let (veh, env, state, u, lever) = parts(&s);
-        bad += check_step(label, veh, env, treads(&state, by), u, lever, s.dt(), &ground_steps());
+        bad += check_step(label, veh, env, treads(&state, by), u, lever, s.dt(), &ground_step_steps());
     }
     assert_eq!(bad, 0, "entries outside the differences' error that are not corners (FAIL lines above)");
 }
