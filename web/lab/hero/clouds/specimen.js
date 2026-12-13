@@ -63,10 +63,17 @@ fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt *
  *  source (lab.js term(): octaves after Wrenninge et al. 2013, each slower through the cloud and broader in angle),
  *  weighted by MS_FIT: a least-squares fit to the lab's path tracer over four suns (labfit2.py), not to taste.
  *  Term 9 (the face's orientation to the sun) is added in the march. Terms 5 and 6 are the sky's and the ground's mean radiance through the baked visibility. hg: HG at g 0.5 for c. */
-const MS_FIT = array<f32, 10>(0.0, 0.52, 0.0, 0.32, 0.70, 0.70, 0.0, 0.0, 0.26, 0.10);   // F05 (unclamped reference, NOTES)
-fn msFit(tau: f32, hg: f32, o: f32) -> f32 {
+// R01 (labfit3.py on float images, the spatial distribution and not only the mean, ten views): 0-9 as before (4, 5:
+// sky and ground), 10 the forward rim (lab term 15: HG 0.8 through the optical depth behind the point along the view
+// ray), 11-13 the deep octave, the face's orientation and the sky and ground scaled by the cloud's optical size
+// (sizeG: a small cloud loses its diffuse light out of its sides; humilis were over-lit 1.5x). Ground kept equal to
+// sky (the lab's dark backdrop cannot constrain it).
+const MS_FIT = array<f32, 14>(0.0, 0.0, 0.022, 0.0, 0.186, 0.186, 0.0, 0.600, 0.0, 0.0, 2.009, 0.962, 0.742, 0.940);
+/** Optical size factor: tR = extinction x column radius (optical radius). */
+fn sizeG(tR: f32) -> f32 { return tR / (tR + 60.0); }
+fn msFit(tau: f32, hg: f32, o: f32, g: f32) -> f32 {
   let iso = 1.0 / (4.0 * 3.14159265);
-  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + MS_FIT[3] * iso * exp(-0.03 * tau))
+  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + (MS_FIT[3] + MS_FIT[11] * g) * iso * exp(-0.03 * tau))
        + MS_FIT[6] * iso * exp(-tau) + MS_FIT[7] * hg * exp(-0.3 * tau);
 }
 `;

@@ -31,7 +31,8 @@ struct Lab {
                   // analytic sphere (radius 0.7, centre 0.75 up); y 1 = ratio-tracked sun all the way; z 1 = two HG lobes
                   // only; w 1 = exact sphere density and transmittance, no sky
   view: vec4f,    // x: exposure the view applies before its tone curve (xs=; the fit measures at a tenth so nothing clips);
-                  // y 1 = no sky light on escaped paths (nosky=; implied by exact=)
+                  // y 1 = no sky light on escaped paths (nosky=; implied by exact=); z 1 = raw (the view writes linear
+                  // cloud radiance and opacity, no backdrop, no tone: lab.modelImage); w = liquid-water profile z0 m (lwc=, 0 off)
   spheres: array<vec4f, ${MAX_SPHERES}>,
 }
 @group(0) @binding(0) var<uniform> U: Lab;
@@ -99,6 +100,12 @@ fn surface(Dr: f32, p: vec3f, spacing: f32) -> f32 {
   }
   return max(D, (0.03 - p.y) * R);
 }
+/** Extinction with height z (m) above the base, relative to the core value: as production's lwc() (index.js): the
+ *  old 0.75..1 ramp, or with lwc= z0 the adiabatic (z / z0)^(2/3) in [0.4, 3]. */
+fn lwcK(z: f32) -> f32 {
+  if (U.view.w <= 0.0) { return mix(0.75, 1.0, smoothstep(0.0, 250.0, z)); }
+  return clamp(pow(max(z, 0.0) / U.view.w, 0.6667), 0.4, 3.0);
+}
 /** Density 0..1 (x) and the distance in metres (y) at p; spacing: the sample spacing in metres. */
 fn dens(p: vec3f, spacing: f32) -> vec2f {
   if (!inBox(p)) { return vec2f(0.0, 100.0); }
@@ -108,7 +115,7 @@ fn dens(p: vec3f, spacing: f32) -> vec2f {
   if (D >= 0.0) { return vec2f(0.0, D); }
   let up = p.y / U.p2.y;
   let ramp = max(4.0 + 12.0 * (1.0 - smoothstep(0.02, 0.2, up)), spacing * 0.5);
-  return vec2f(sat(-D / ramp) * mix(0.75, 1.0, smoothstep(0.0, 250.0, p.y * U.p2.x)), D);
+  return vec2f(sat(-D / ramp) * lwcK(p.y * U.p2.x), D);
 }
 fn hgP(c: f32, g: f32) -> f32 { return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
 /** Water droplets, 12 um: the HG + Draine fit of Jendersie and d'Eon (2023). gH: the forward lobe's g. */
@@ -265,6 +272,16 @@ fn nrmAt(p: vec3f) -> vec3f {
   let e = 1.5 / ${VOX}.0 * 2.0;
   return normalize(vec3f(voxel(p + vec3f(e, 0.0, 0.0)).x - voxel(p - vec3f(e, 0.0, 0.0)).x, voxel(p + vec3f(0.0, e, 0.0)).x - voxel(p - vec3f(0.0, e, 0.0)).x, voxel(p + vec3f(0.0, 0.0, e)).x - voxel(p - vec3f(0.0, 0.0, e)).x) + vec3f(0.0, 1e-5, 0.0));
 }
+/** Optical depth from p along d (away from the eye) to where the ray leaves the cloud (cut at 20 free paths). */
+fn tauAlong(p: vec3f, d: vec3f) -> f32 {
+  var tau = 0.0; var t = 0.0; var ds = 0.4 / U.sun.w;
+  for (var k = 0; k < 24; k++) {
+    let q = p + d * (t + 0.5 * ds);
+    if (!inBox(q) || tau > 20.0) { break; }
+    tau += dens(q, ds * U.p2.x).x * ds * U.sun.w; t += ds; ds *= 1.3;
+  }
+  return tau;
+}
 /** One term of the source function, unweighted (the fit to the path tracer, labfit.py, sets the weights):
  *  0 first scattering; 1-4 the later orders as octaves (Wrenninge et al. 2013), each slower through the cloud and
  *  broader in angle, scaled by the baked openness; 5 the sky from above, 6 the ground from below, through the baked
@@ -287,6 +304,18 @@ fn term(k: i32, p: vec3f, d: vec3f, tau: f32) -> vec3f {
     // sun's light in far deeper than its optical depth says), and an isotropic octave between 1 and 2.
     case 11: { return E * sat(dot(nrmAt(p), U.sun.xyz)) * exp(-0.03 * tau) / PI; }
     case 12: { return E * o * exp(-0.3 * tau) / (4.0 * PI); }
+    // 13-16 (R01): the forward-scattered rim of a backlit cloud. The path tracer's backlit cloud has a bright edge
+    // that terms 1-12 do not make (N03). Light the forward lobe carries through a thin part: a narrower lobe (g 0.8)
+    // through the optical depth toward the sun at two rates, and through the optical depth behind p along the view
+    // ray (to where the ray leaves the cloud: thin near the silhouette), which the sun's direction only approximates.
+    case 13: { return E * hgP(c, 0.8) * exp(-0.3 * tau); }
+    case 14: { return E * hgP(c, 0.8) * exp(-tau); }
+    case 15: { return E * hgP(c, 0.8) * exp(-tauAlong(p, d)); }
+    case 16: { return E * o * hgP(c, 0.8) * exp(-0.1 * tau); }
+    // 17, 18 (R01): the slow octaves scaled by the cloud's optical size tR = sigma R: a small cloud loses its deep light
+    // out of its sides (humilis over-lit 1.6x, N02).
+    case 17: { let tR = U.sun.w; return E * o * exp(-0.03 * tau) / (4.0 * PI) * tR / (tR + 30.0); }
+    case 18: { let tR = U.sun.w; return E * o * hgP(c, 0.5) * exp(-0.3 * tau) * tR / (tR + 30.0); }
     case 5: { return skyMean(vec3f(0.0, 1.0, 0.0)) * v.g; }
     case 6: { return skyMean(vec3f(0.0, -1.0, 0.0)) * v.b; }
     default: { return vec3f(0.0); }
@@ -303,6 +332,9 @@ fn source(p: vec3f, d: vec3f, stage: f32) -> vec3f {
   if (stage > 6.5 || stage < 4.5) {
     // The orders after the first and the sky and ground, with the weights fitted to the path tracer (MS_FIT).
     for (var k = 1; k < 11; k++) { S += MS_FIT[k - 1] * term(k, p, d, tau); }
+    // R01: the forward rim, and the terms scaled by the cloud's optical size.
+    let g = sizeG(U.sun.w);
+    S += MS_FIT[10] * term(15, p, d, tau) + g * (MS_FIT[11] * term(4, p, d, tau) + MS_FIT[12] * term(9, p, d, tau) + MS_FIT[13] * (term(5, p, d, tau) + term(6, p, d, tau)));
   }
   return S;
 }
@@ -323,7 +355,7 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let stage = U.p0.x;
   let px = i.pos.xy;
-  if (px.x > U.res.x * (1.0 - U.p0.w)) {
+  if (px.x > U.res.x * (1.0 - U.p0.w) && U.view.z < 0.5) {
     // The path-traced side: the running mean, over the same backdrop.
     let uv = px / U.res.xy;
     let pd = vec2f(textureDimensions(ptT)); let pt = textureLoad(ptT, vec2i(min(uv * pd, pd - 1.0)), 0);   // (f32: a running mean over a thousand frames loses its small increments in f16)
@@ -346,6 +378,7 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
     return vec4f(pow(col, vec3f(1.0 / 2.2)), 1.0);
   }
   let h = boxHit(o, d);
+  if (U.view.z > 0.5 && h.y <= h.x) { return vec4f(0.0); }
   if (h.y <= h.x) { return vec4f(select(pow(col, vec3f(1.0 / 2.2)), tone(col), stage > 7.5), 1.0); }
   // The section's face, where the ray comes in through the cutting plane.
   let pin = o + d * (h.x + 1e-4);
@@ -396,6 +429,7 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
     T *= Ts;
     t += dt / R;
   }
+  if (U.view.z > 0.5) { return vec4f(Lc, 1.0 - select(T, 0.0, T < 0.004)); }
   col = Lc + col * select(T, 0.0, T < 0.004);
   return vec4f(tone(col), 1.0);
 }`;
@@ -425,6 +459,8 @@ async function boot() {
   const pShadow = device.createComputePipeline({ label: "lab shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [lCompute] }), compute: { module: await shader(gpu, "lab shadow", SHADOW_CS), entryPoint: "cs" } });
   const draw = async (label, code, format) => { const module = await shader(gpu, label, FULLSCREEN_VS + code); return device.createRenderPipeline({ label, layout: device.createPipelineLayout({ bindGroupLayouts: [lDraw] }), vertex: { module, entryPoint: "vsFull" }, fragment: { module, entryPoint: "fs", targets: [{ format }] } }); };
   const pPT = await draw("lab path tracer", PT_FS, "rgba32float"), pView = await draw("lab view", VIEW_FS, gpu.format);
+  const pRaw = await draw("lab view raw", VIEW_FS, "rgba32float");
+  let rawMode = 0;
   const base = [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: spec.view }, { binding: 2, resource: noise.detail.createView() }, { binding: 3, resource: linC }, { binding: 4, resource: linR }, { binding: 7, resource: noise.base.createView() }];
   const gShadow = device.createBindGroup({ layout: lCompute, entries: [...base, { binding: 5, resource: shadowT.createView() }] });
   let acc = [], gPT = [], gView = [], ptW = 0, ptH = 0;
@@ -440,7 +476,7 @@ async function boot() {
   // ---- state ----
   const S = {
     kind: num("kind", 6), stage: num("stage", 8), section: num("section", 1), reach: num("reach", 0.28), split: num("split", 0), el: num("el", 24), az: num("az", 130), size: num("size", 0),
-    term: num("term", 0), sphere: num("sphere", 0), fullnee: num("fullnee", 0), hgonly: num("hgonly", 0), exact: num("exact", 0), xs: num("xs", 1), nosky: num("nosky", 0), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), fov: num("fov", 21), events: num("events", 600), mode: "orbit", fly: null,
+    term: num("term", 0), sphere: num("sphere", 0), fullnee: num("fullnee", 0), hgonly: num("hgonly", 0), exact: num("exact", 0), xs: num("xs", 1), nosky: num("nosky", 0), lwc: num("lwc", 0), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), fov: num("fov", 21), events: num("events", 600), mode: "orbit", fly: null,
   };
   const DEFAULT_SIZE = { humilis: 450, mediocris: 800, congestus: 1500, tower: 2300 };
   let key = "", shadowKey = "", ptFrames = 0, flip = 0, frame = 0;
@@ -468,15 +504,15 @@ async function boot() {
     UF.set([R, s.H, ptFrames, s.spheres.length], 28);
     UF.set([canvas.width, canvas.height, ptW, ptH], 32);
     UF.set([S.sphere, S.fullnee, S.hgonly, S.exact], 36);
-    UF.set([S.xs, S.nosky, 0, 0], 40);
+    UF.set([S.xs, S.nosky, rawMode, S.lwc], 40);
     s.spheres.forEach((b, k) => UF.set(b, 44 + k * 4));
     device.queue.writeBuffer(ubuf, 0, UF);
     return { eye, fwd, sun };
   }
   function render() {
     const u = uniforms();
-    const k = JSON.stringify([S.term, S.kind, S.stage, S.section, S.reach, S.el, S.az, S.size, canvas.width, canvas.height, u.eye, u.fwd]);
-    const sk = JSON.stringify([S.kind, S.section, S.reach, S.el, S.az, S.size, S.stage >= 3.5]);
+    const k = JSON.stringify([S.term, S.kind, S.stage, S.section, S.reach, S.el, S.az, S.size, S.lwc, canvas.width, canvas.height, u.eye, u.fwd]);
+    const sk = JSON.stringify([S.kind, S.section, S.reach, S.el, S.az, S.size, S.lwc, S.stage >= 3.5]);
     const enc = device.createCommandEncoder();
     if (sk !== shadowKey) {
       shadowKey = sk;
@@ -575,6 +611,15 @@ async function boot() {
   sync();
   let last = performance.now(), running = Q.get("loop") !== "0";
   const tick = (now) => { fly(Math.min(0.1, (now - last) / 1000)); last = now; render(); if (running) requestAnimationFrame(tick); };
+  async function readF32(tex, w, h) {
+    const bpr = Math.ceil(w * 16 / 256) * 256, buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: bpr }, [w, h]); device.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ); const src = new Uint8Array(buf.getMappedRange()), out = new Uint8Array(w * h * 16);
+    for (let y = 0; y < h; y++) out.set(src.subarray(y * bpr, y * bpr + w * 16), y * w * 16);
+    buf.unmap(); buf.destroy();
+    let s = ""; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
   window.lab = {
     S, gpu, spec,
     ready: device.queue.onSubmittedWorkDone().then(() => true),
@@ -586,6 +631,21 @@ async function boot() {
     /** The path tracer's accumulated radiance read back in f32 (no tone curve, nothing clipped): over the pixels whose
      *  path scattered, mean luminance as pi L / E with E the sun's luminance illuminance (the sphere regression test,
      *  notebook spheretest.py, compares it with sphere_mc.py / sphere_bw.py). */
+    /** Float images for the fit (labfit3.py), base64 of little-endian f32 rgba rows: the path tracer's accumulation
+     *  (ptW x ptH), or the real-time model's cloud alone (canvas size; term k as term= does, 0: the full model),
+     *  linear radiance and opacity with no backdrop and no tone. Neither touches the path tracer's running mean. */
+    async ptImage() { return { w: ptW, h: ptH, data: await readF32(acc[flip], ptW, ptH) }; },
+    async modelImage(term = 0) {
+      const W = canvas.width, H = canvas.height, keep = S.term;
+      const tex = device.createTexture({ format: "rgba32float", size: [W, H], usage: U32.RENDER_ATTACHMENT | U32.COPY_SRC });
+      S.term = term; rawMode = 1; uniforms(); device.queue.writeBuffer(ubuf, 0, UF);
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }] });
+      pass.setPipeline(pRaw); pass.setBindGroup(0, gView[flip]); pass.draw(3); pass.end(); device.queue.submit([enc.finish()]);
+      S.term = keep; rawMode = 0; uniforms(); device.queue.writeBuffer(ubuf, 0, UF);
+      const data = await readF32(tex, W, H); tex.destroy();
+      return { w: W, h: H, data };
+    },
     async ptStats() {
       const bpr = Math.ceil(ptW * 16 / 256) * 256, buf = device.createBuffer({ size: bpr * ptH, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       const enc = device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: acc[flip] }, { buffer: buf, bytesPerRow: bpr }, [ptW, ptH]); device.queue.submit([enc.finish()]);

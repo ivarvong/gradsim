@@ -507,6 +507,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
     var dt = max(min(5.0 + 0.045 * t, dMin), t * k0);
     t += dt * jit;
     var prevEmpty = true; var tPrev = tStart; var skin = 0; var used = 0; var nSkip = 0.0; var nNear = 0.0; var nLit = 0.0;
+    var chord = 0.0; var tauIn = 0.0;   // optical depth of the cloud ahead from where the ray entered it; taken since
     for (var s = 0; s < N; s++) {
       if (t >= tEnd || T < 0.004) { break; }
       used = s + 1;
@@ -571,6 +572,15 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         dt = dtSkin;
         t = tb + dt * 0.5 * jit;
         p = dir * t; h = heightOf(p, alt); q = camAdv + p.xz; w = wxAt(q);
+        // The forward rim (R01): how much cloud lies ahead along the ray from here, eight coarse looks over a
+        // kilometre. Where the ray only grazes the cloud, the sun's light carried forward through it reaches the eye.
+        var cs = 0.0; var dc = 8.0; var tc = 0.0;
+        for (var c = 0; c < 8; c++) {
+          let pc = dir * (t + tc + 0.5 * dc); let hc = heightOf(pc, alt); let qc = camAdv + pc.xz;
+          cs += max(cloudDensity(qc, hc, wxAt(qc), max(dc, 20.0), false), 0.0) * dc;
+          tc += dc; dc *= 1.8;
+        }
+        chord = cs * CU.dens.x; tauIn = 0.0;
         d = max(cloudDensity(q, h, w, sp, fine), 0.01);
       }
       prevEmpty = false; nLit += 1.0;
@@ -582,6 +592,10 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       // Extinction: physical near the eye; where a step is longer than a few free paths the cloud is opaque within
       // it either way, so the optical depth per step is capped (keeps far clouds from being lit at a dead depth).
       let sig0 = CU.dens.x;
+      // Optical size of the cloud here (sizeG, R01): column radius times extinction; the far field's bodies are big.
+      // (Not below the smallest cloud the fit saw, tR 25: production's humilis go down to tR 8, and extrapolated there
+      // the term took most of their light, r45.)
+      let gS = select(sizeG(max(sig0 * max(instV.a.z, instV.b.z), 25.0)), 1.0, bodyV > 0.5 || max(instV.a.z, instV.b.z) <= 0.0);
       let sig = d * min(sig0, CU.misc.w / dt);
       let Tstep = exp(-sig * dt);
       let hKm = max(h * 0.001, 0.0005);
@@ -594,13 +608,17 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         // isotropic source with the same attenuation (which is what makes a face turned from the sun darker than one
         // turned to it: Lommel-Seeliger); then two slower, broader octaves and a deep one for the glow inside
         // (Wrenninge's octaves; the weights sum to the fluence a conservative medium holds near its lit surface).
-        S += Esun * (pSun * exp(-tau) + msK * msFit(tau, p1, 0.4 + 0.6 * vis.x));
+        S += Esun * (pSun * exp(-tau) + msK * msFit(tau, p1, 0.4 + 0.6 * vis.x, gS));
+        // The forward rim (the lab's term 15): HG 0.8 through the cloud still ahead of this point along the ray.
+        // (The phase held at its value 20 degrees off the sun, the closest the fit saw: nearer the sun it drew every
+        // cloud with a neon outline, r45 among3.)
+        S += Esun * msK * MS_FIT[10] * hgP(min(cosVS, 0.94), 0.8) * exp(-max(chord - tauIn, 0.0));
         // The face's own orientation to the sun (the lab's term 9, fitted): lit faces squarely to the sun are brighter
         // than the optical depth alone says (side light: lit tercile 0.72 -> 0.92 of the path tracer, F03). The far
         // field has no normal: its mean, 0.3.
         let nrm = specNormal(q, h - CU.layer.x, instV);
         let ns = select(sat(dot(nrm, sun)), 0.3, bodyV > 0.5);
-        S += Esun * msK * MS_FIT[8] * ns * exp(-0.1 * tau) / PI;
+        S += Esun * msK * (MS_FIT[8] + MS_FIT[12] * gS) * ns * exp(-0.1 * tau) / PI;
         // Lommel-Seeliger on the same normal (the lab's term 10, F05): a face lit squarely and seen obliquely glows.
         let mv = select(sat(-dot(nrm, dir)), 0.5, bodyV > 0.5);
         S += Esun * msK * MS_FIT[9] * ns / (ns + mv + 0.05) * exp(-0.1 * tau) / PI;
@@ -616,7 +634,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       // (In a modelled cloud the baked visibility says how much of each reaches the point through the cloud itself.)
       // (Mean radiance = irradiance / pi; the fitted weights are the lab's terms 5 and 6. Where no modelled cloud is,
       // vis is 1 and the column above and below the point stands in for it.)
-      S += (Eup * MS_FIT[4] * (0.75 * exp(-0.09 * tauUp) + 0.25 * exp(-0.6 * tauUp)) * vis.x + Edn * MS_FIT[5] * exp(-0.12 * tauDn) * vis.y) * (CU.light.y / PI);
+      S += (Eup * (MS_FIT[4] + MS_FIT[13] * gS) * (0.75 * exp(-0.09 * tauUp) + 0.25 * exp(-0.6 * tauUp)) * vis.x + Edn * (MS_FIT[5] + MS_FIT[13] * gS) * exp(-0.12 * tauDn) * vis.y) * (CU.light.y / PI);
       // Energy-conserving integration of the step; the air between the eye and the step dims it and adds its own light
       // in proportion to the opacity gained here (integration by parts of the air's in-scatter behind the cloud).
       if (CU.misc.y > 3.5 && CU.misc.y < 4.5) { S = S - S; }
@@ -630,6 +648,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       L += T * Ta * Sint + gain * inS;
       if (front < 0.0) { front = t; }
       wd += gain * t; ws += gain;
+      tauIn += sig * dt;
       T *= Tstep;
       tPrev = t;
       t += dt;
