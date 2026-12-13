@@ -228,7 +228,11 @@ fn backdrop(d: vec3f, stage: f32) -> vec3f {
 }
 /** Optical depth toward the sun as the production march takes it: eight samples, each step longer than the last. */
 fn sunTau(p: vec3f) -> f32 {
-  var tau = 0.0; var t = 0.0; var ds = 30.0 / U.p2.x;
+  var tau = 0.0; var t = 0.0;
+  // Billow scale first, as the production march: 5, 10, 20, 40 m through the full detail.
+  var dsf = 5.0 / U.p2.x;
+  for (var k = 0; k < 4; k++) { tau += dens(p + U.sun.xyz * (t + 0.5 * dsf), dsf * U.p2.x).x * dsf; t += dsf; dsf *= 2.0; }
+  var ds = 40.0 / U.p2.x;
   for (var k = 0; k < 8; k++) { tau += dens(p + U.sun.xyz * (t + 0.5 * ds), max(ds * U.p2.x, 120.0)).x * ds; t += ds; ds *= 1.75; }
   return tau * U.sun.w + shadowTau(p + U.sun.xyz * t);
 }

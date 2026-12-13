@@ -335,9 +335,20 @@ fn airT(dir: vec3f, t: f32, alt: f32) -> vec3f {
 /** Optical depth toward the sun from (q advected, h): a short march, then the shadow map from where it ends. */
 fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
   let sun = F.sunDir.xyz;
-  var sum = 0.0; var d = 0.0; var ds = s0;
-  let n = i32(CU.march.y);
+  var sum = 0.0; var d = 0.0;
   var qe = q; var he = h;
+  // Billow scale first: four steps of 5, 10, 20 and 40 m through the full detail (every octave the eye sees), so a
+  // billow shadows the one behind it and its lit side is crisp; the march below sees only the coarse cloud.
+  var dsf = 5.0;
+  for (var k = 0; k < 4; k++) {
+    let dm = d + dsf * jit;
+    qe = q + sun.xz * dm; he = h + sun.y * dm;
+    if (he > CU.ext.y || he < CU.ext.x) { break; }
+    sum += max(cloudDensity(qe, he, wxAt(qe), dsf, true), 0.0) * dsf;
+    d += dsf; dsf *= 2.0;
+  }
+  var ds = max(s0, 40.0);
+  let n = i32(CU.march.y);
   for (var k = 0; k < n; k++) {
     let dm = d + ds * jit;
     qe = q + sun.xz * dm; he = h + sun.y * dm + dm * dm / (2.0 * EARTH_R);
