@@ -426,6 +426,10 @@ pub struct Slipstream<T = f64> {
     /// The jet's own share of its speed, increase / (outside + increase): 1 standing still. It places the layer so
     /// that the jet's momentum is kept (`Slipstream::on`).
     pub share: T,
+    /// The speed at which the jet is carried aft, m/s: the far wake's, outside + increase (CHOSEN: the jet reaches
+    /// most of its speed-up within a radius of the disc). A strip a distance d behind the disc meets air that left
+    /// it d / speed ago (`Slipstream::lag`).
+    pub speed: T,
 }
 
 /// Growth of a turbulent mixing layer between two streams of the same density: its vorticity thickness (the
@@ -451,7 +455,24 @@ impl<T: Scalar> Slipstream<T> {
         let outside = outside.max(increase * -0.1);
         let spread = increase / (outside * 2.0 + increase).max(1.0e-6) * SHEAR_GROWTH;
         let share = increase / (outside + increase).max(1.0e-6);
-        Slipstream { hub, increase, radius, swirl, spread, share }
+        Slipstream { hub, increase, radius, swirl, spread, share, speed: (outside + increase).max(1.0) }
+    }
+
+    /// The jet is carried by the air, not fixed to the airframe: the air reaching a strip at `at` left the disc
+    /// d / `speed` ago, along the propeller axis as it pointed then. In a body turning at `omega` that axis has since
+    /// swung by -omega x d / `speed`, so the speed-up arrives turned against the rotation. Turned against a yaw rate,
+    /// it meets the fin at a larger angle (the tail swinging one way, the jet's axis lagging the other), and under a
+    /// pitch rate the tailplane likewise: the convected slipstream damps both. Body axes; add it to the jet's air
+    /// velocity (`on`). Linear in the swung angle, which stays under 0.1 rad in flight.
+    ///
+    /// NACA TN 1080 (Cotter, 1946), fig. 23 and pp. 14-15: with power on, the tail's share of a single-engine
+    /// model's yaw damping grew about 2.5 times from T_c 0 to 0.27, more than the dynamic pressure at the tail
+    /// accounts for; NACA TN 2409 (Campbell and McKinney, 1951), pp. 43-44: measured tail yaw damping with power or
+    /// flaps 30-40 % above the quasi-steady strip value, from the lag of the flow at the tail.
+    pub fn lag(&self, at: V<Body, T>, omega: V<Body, T>) -> V<Body, T> {
+        let travel = (self.hub.x - at.x).max(0.0) / self.speed;
+        // -(omega x a) * travel, with a = (-increase, 0, 0) the axial speed-up.
+        v(T::ZERO, omega.z * self.increase * travel, -(omega.y * self.increase * travel))
     }
 
     /// The slipstream's effect on a strip at `at` (width `width` across its span, horizontal or vertical): the
@@ -652,7 +673,7 @@ impl<T: Scalar> Strip<T> {
                 // The swirl acts on the fin (the spiralling slipstream); at the wing root and tailplane the cowling,
                 // cabin and fuselage shield the strips from it (CHOSEN), so they see only the axial speed-up.
                 let air = if fin { air } else { v(air.x, T::ZERO, T::ZERO) };
-                u = u - air * fraction;
+                u = u - (air + ss.lag(self.at, flow.omega)) * fraction;
             }
         }
         match self.wash {
