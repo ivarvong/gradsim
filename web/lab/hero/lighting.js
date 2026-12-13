@@ -391,8 +391,10 @@ struct Out { @location(0) color: vec4f }
     Lo += T / PI * (sunL * sat(-nlRaw) + EskyBack * aoM * backSky);
     // Light scattered leaf to leaf inside a sunlit crown: what makes a canopy glow rather than go black in its folds.
     // One further bounce of the beam off and through neighbouring leaves, isotropic (albedo + T is the leaf's single-
-    // scattering albedo), reaching this leaf in proportion to the beam that reaches its part of the crown.
-    Lo += albedo / PI * Esun * (albedo + T) * (0.5 * crownSun * mix(shadow, 1.0, 0.35) * bakedAo);
+    // scattering albedo), reaching this leaf in proportion to the beam that reaches its part of the crown. Where another
+    // crown shades this part (the cascade's shadow), its neighbours are in that shade too: no floor (veg notebook r08:
+    // the 0.35 floor lit crowns in crown-to-crown shadow; canopy FLIP 0.278 -> 0.263 without it).
+    Lo += albedo / PI * Esun * (albedo + T) * (0.5 * crownSun * shadow * bakedAo);
   } else if (matId == ${MAT.clearcoat}) {
     // Clearcoat: a smooth dielectric layer over the paint.
     let cr = 0.06; let ca = cr * cr;
