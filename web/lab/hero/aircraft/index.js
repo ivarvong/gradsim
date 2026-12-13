@@ -21,6 +21,8 @@ const PHONE = QS.get("acphone") === "1";
 const OLD = QS.get("ac") === "old", DETAIL = Number(QS.get("acd") ?? (PHONE ? 0.1 : 1)), ONLY = QS.get("aconly") ?? null;
 const INTERIOR = QS.get("acint") ?? (PHONE ? "shell" : "full");
 /** The LOD chain below the top tier (desktop), and the phone's whole chain. */
+/** Set when the deploy runs bake/pack.mjs and serves data/c172-lods-*.bin (not committed). */
+export const LODS_SHIPPED = false;
 export const LOD_DESKTOP = [{ detail: 0.25, interior: "shell" }, { detail: 0.03, interior: "none" }];
 export const LOD_PHONE = [{ detail: 0.1, interior: "shell" }, { detail: 0.03, interior: "none" }];   // "shell" | "none": the far / phone LODs (build.js)
 const old = OLD ? { data: await import("../data/aircraft.js"), draw: await import("../aircraft.js") } : null;
@@ -28,7 +30,8 @@ const old = OLD ? { data: await import("../data/aircraft.js"), draw: await impor
 /** The baked occlusion (bake/ao.mjs), if one is published for this tessellation: { meta, bytes } or null. */
 export async function loadC172Ao() {
   if (OLD) return old.data.loadC172Ao();
-  if (QS.get("acao") === "0" || ONLY) return null;
+  // The file bake (bake/ao.mjs) is not shipped: render.js bakes on the GPU at load (gpu-ao.js). ?acaofile=1 reads a file.
+  if (QS.get("acao") === "0" || QS.get("acaofile") !== "1" || ONLY) return null;
   try {
     const r = await fetch(new URL(`./data/c172p-ao-d${DETAIL}.bin`, import.meta.url)); if (!r.ok) return null;
     const buf = await r.arrayBuffer(), n = new DataView(buf).getUint32(0, true);
@@ -119,7 +122,9 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   // generators at lower tessellation, the interior reduced to what reads through the windows, then left out.
   // ?aclod=0: the top tier only. ?acphone=1: the phone chain (the top tier itself is then built at PHONE[0]).
   if (model.type === "sr71" && !model.lods && QS.get("aclod") !== "0") model.lods = [0.25, 0.05].map((d) => buildSR71({ detail: d }));   // 0.34 M and 0.09 M triangles under the top tier's 1.24 M
-  if (!model.lods && QS.get("aclod") !== "0" && QS.get("acbin") !== "0") model.lods = await loadLods(model, PHONE ? "phone" : "desktop");
+  // The prebuilt tiers (bake/pack.mjs) only when the deploy ships them (LODS_SHIPPED) or ?acbin=1: a missing file is a
+  // 404 in the console.
+  if (!model.lods && QS.get("aclod") !== "0" && (LODS_SHIPPED || QS.get("acbin") === "1")) model.lods = await loadLods(model, PHONE ? "phone" : "desktop");
   if (!model.lods && QS.get("aclod") !== "0") {
     const t0 = performance.now();
     model.lods = (QS.get("acphone") === "1" ? LOD_PHONE.slice(1) : LOD_DESKTOP).map((t) => buildC172({ detail: t.detail, interior: t.interior }));

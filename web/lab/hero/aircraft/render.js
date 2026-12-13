@@ -494,7 +494,8 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
 // integrates the emission through it (12 steps): an orange core narrowing downstream and the shock diamonds, every
 // "spacing" metres from the Prandtl-Pack cell length. P.flags: x the cells' spacing (m), y the number of cells, z the
 // brightness (afterburner x the air's density), w the nozzle radius (m). P.extra.x the flame's flicker phase.
-// Luminance [E: an afterburner core is far brighter than the sky: about 2e4 cd/m^2 here, the diamonds 1e5].
+// Luminance [E: an afterburner core is far brighter than the sky: about 5e4 cd/m^2 here, the diamonds 2e5; it must
+// still read against a noon sky of 5e3-1e4 (r f04: at 2e4 it did not)].
 @fragment fn fsPlume(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   if (front) { discard; }   // the box's far faces only: one fragment a pixel, and the eye may be inside the box
   let O = (P.model * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -522,9 +523,9 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
     if (P.flags.x > 0.0 && x < cellsLen) { let ph = fract(x / P.flags.x); dia = exp(-pow((ph - 0.6) / 0.07, 2.0)) * exp(-r * r * 7.0) * (1.0 - x / cellsLen * 0.5); }
     // Inside the nozzle (the first 0.5 m): the flame holder's glow, hotter and yellower.
     let hold = exp(-r * r * 1.5) * (1.0 - smoothstep(0.0, 0.6, x));
-    sum += (vec3f(1.0, 0.42, 0.16) * core * 0.45 + vec3f(1.0, 0.66, 0.76) * dia * 1.1 + vec3f(1.0, 0.62, 0.30) * hold * 0.5) * dt;
+    sum += (vec3f(1.0, 0.36, 0.11) * core * 0.45 + vec3f(1.0, 0.66, 0.76) * dia * 1.1 + vec3f(1.0, 0.62, 0.30) * hold * 0.5) * dt;
   }
-  let L = sum / rn * P.flags.z * 1.6e4;
+  let L = sum / rn * P.flags.z * 4.0e4;
   return vec4f(min(L * F.sunE.w, vec3f(3000.0)), 0.0);
 }`;
 // The aircraft's own lamps lighting what is near them (the landing and taxi beams on the ground and the cowl, the
@@ -886,7 +887,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       const B = s.bodyToW, P = s.posW, list = this.lampsOf(s, time).slice(0, MAX_LIGHTS - jets.length);
       // An afterburner lights what is near it (the runway, the tail's undersides): a point 3 m aft of each exit [E: about
       // 1e5 cd at full afterburner, from the flame's luminance over its area].
-      jets.forEach((j, n) => { const ab = s.jets?.[n]?.brightness ?? 0; if (ab > 0.01) list.push({ position: j.exit.map((x, i) => x + j.axis[i] * 3), color: [1, 0.55, 0.3], candela: 1.2e5 * ab, range: 90 }); });
+      jets.forEach((j, n) => { const ab = s.jets?.[n]?.brightness ?? 0; if (ab > 0.01) list.push({ position: j.exit.map((x, i) => x + j.axis[i] * 3), color: [1, 0.55, 0.3], candela: 6e4 * ab, range: 90 }); });
       const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       const dW = (b) => [B[0] * b[0] + B[1] * b[1] + B[2] * b[2], B[3] * b[0] + B[4] * b[1] + B[5] * b[2], B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       // W -> B: the transpose of the rotation, and the translation carried through it.
