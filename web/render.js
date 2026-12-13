@@ -26,6 +26,7 @@ import { FRAME, FRAME_GLSL, COMMON_GLSL } from "./gfx/shading.js";
 import { createPipeline } from "./gfx/pipeline.js";
 import { createSkyLuts } from "./gfx/sky-luts.js";
 import { createLightModel } from "./gfx/light.js";
+import { skyTables, atmosphere } from "./gfx/atmosphere.js";
 import { UMBRA_HORIZONTAL } from "./gfx/eclipse.js";
 import { adapt, exposureFor, SCENE_REFLECTANCE } from "./gfx/tone.js";
 import { detailTexture } from "./gfx/noise.js";
@@ -301,7 +302,11 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
   gl.bufferData(gl.UNIFORM_BUFFER, frameData.byteLength, gl.DYNAMIC_DRAW);
   gl.bindBufferBase(gl.UNIFORM_BUFFER, FRAME_BINDING, ubo);
-  const detailSize = 256, detailBytes = detailTexture(detailSize);
+  // The sky's tables and the detail noise come from the page's workers (0.1-0.25 s and 80 ms here).
+  const detailSize = 256;
+  const skyJob = offload("sky", [options.visibility], () => skyTables(atmosphere(options.visibility)));
+  const detailJob = offload("detail", [detailSize], () => detailTexture(detailSize));
+  const detailBytes = yield { name: "detail", wait: detailJob };
   const detailTex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, detailTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, detailSize, detailSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, detailBytes);
@@ -310,7 +315,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
   if (caps.anisotropy) gl.texParameterf(gl.TEXTURE_2D, caps.anisotropy.ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, caps.anisotropy.max));
   gl.bindTexture(gl.TEXTURE_2D, null);
-  const lightModel = createLightModel(options.visibility);
+  const lightModel = createLightModel(options.visibility, yield { name: "sky tables", wait: skyJob });
   const luts = createSkyLuts(gl, lightModel.atmosphere, caps.colour, emptyVao);
   luts.setGlow(glowByAzimuth(world.surroundings?.cover ?? null, world.tile, anchor.lat, anchor.lon, (code) => NLCD.find((c) => c.code === code)?.impervious ?? 0));
   const pipeline = createPipeline(gl, caps, emptyVao);
@@ -329,8 +334,10 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   const ctx = { gl, frame, tile: world.tile, manifest: world.manifest, detail, later: world.later, laterEntry: world.laterEntry, hide: obs?.hide ?? null, moonAlbedo: obs?.moonAlbedo ?? null, surface: program(gl, SURFACE_VS, SURFACE_FS), surroundings: world.surroundings ?? null, caps, emptyVao, previous: () => pipeline.previous(), previousBlurred: () => pipeline.previousBlurred() };
   // The ground the layers drape on: the tile with lake and sea beds lowered under the water (surroundings.js).
   const ground = { ...ctx, tile: drawnTile(world.tile, ctx.surroundings?.water, meshWindow(world.tile, detail)) };
+  yield "drawn ground";
   // Land cover tints the terrain pass rather than drawing its own; night lights are placed along the roads.
   const cover = coverLayer(ctx), roads = roadLayer(ground);
+  yield "roads";
   // One streaming scheduler for everything streamed (world/stream.js), and one photo array (world/texpool.js) shared by
   // the region's NAIP tiles and the continental colour tiles: one bounded cache, the tier's imagery layers less
   // layers/globe.js GLOBE_REGION.color (so that the base's other arrays in a region's frame add no GPU memory: README,

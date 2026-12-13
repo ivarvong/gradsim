@@ -66,9 +66,12 @@ export function twilightTarget(alt) {
   return alt >= a1 ? lerp(alt, a0, a1, e0, e1) : lerp(alt, a1, a2, e1, e2);
 }
 
-/** `visibilityKm`: meteorological visibility (a METAR's). Building the model's tables takes a few tenths of a second. */
-export function createLightModel(visibilityKm = DEFAULT_VISIBILITY) {
-  const a = atmosphere(visibilityKm), model = skyModel(a);
+/**
+ * `visibilityKm`: meteorological visibility (a METAR's). Building the model's tables takes a few tenths of a second;
+ * `tables`: atmosphere.js skyTables for this visibility, made elsewhere (the page's workers), or null to make them here.
+ */
+export function createLightModel(visibilityKm = DEFAULT_VISIBILITY, tables = null) {
+  const a = atmosphere(visibilityKm), model = tables ? skyModel(a, tables) : skyModel(a);
   // Sky illuminance on a horizontal surface depends on the light's altitude and the eye's height only:
   // tabulated on demand every 0.25 degrees and 100 m, and interpolated.
   const cache = new Map();

@@ -5,6 +5,10 @@ export const KINDS = {
   micro: async (size) => (await import("./pavement.js")).microTexture(size),
   /** The clouds' shape noise (gfx/cloudnoise.js). */
   shape: async (n, cells, seed) => (await import("./cloudnoise.js")).shapeNoise(n, cells, seed),
+  /** The sky model's tables for a visibility (gfx/atmosphere.js `skyTables`). */
+  sky: async (visibilityKm) => { const m = await import("./atmosphere.js"); return m.skyTables(m.atmosphere(visibilityKm)); },
+  /** The shared detail noise texture (gfx/noise.js `detailTexture`). */
+  detail: async (size) => (await import("./noise.js")).detailTexture(size),
   /** The airport's ground, pavement field, paint atlas and taxiway lines (airport.js `airportGeometry`). */
   airport: async (args) => (await import("../airport.js")).airportGeometryFrom(args),
   /** The runways' photographed tone into the paint atlas (airport.js `runwayTone`). */
