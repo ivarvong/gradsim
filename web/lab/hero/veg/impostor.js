@@ -113,7 +113,7 @@ struct O { @location(0) A: vec4f, @location(1) N: vec4f }
 }`;
 
 const drawWGSL = (c, V, CELL, SPECK) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + VEG_BINDINGS + CROWN_WGSL + OCT_WGSL + /* wgsl */`
-const SPECK = vec2f(${SPECK[0].toFixed(3)}, ${SPECK[1].toFixed(3)});   // sunfleck strength, cluster size (m)
+const SPECK = vec3f(${SPECK[0].toFixed(3)}, ${SPECK[1].toFixed(3)}, ${(SPECK[2] ?? 0.82).toFixed(3)});   // sunfleck strength, cluster size (m); leaf roughness
 fn h31(p: vec3f) -> f32 { var q = fract(p * 0.1031); q += dot(q, q.zyx + 31.32); return fract((q.x + q.y) * q.z); }
 fn vn3(p: vec3f) -> f32 {
   let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
@@ -252,7 +252,7 @@ fn surface(i: IOut) -> Surf {
   let sunVis = mix(T0, smoothstep(nz - 0.12, nz + 0.12, T0), SPECK.x) * mix(1.0, st.y, smoothstep(1800.0, 2600.0, length(i.rel)));
   let leafA = leafRefl(pg.load) * (shade * 1.9921875);
   let barkA = sp.bark.rgb * (shade * 2.0);
-  o.albedo = vec4f(mix(barkA, leafA, blade), 0.82);
+  o.albedo = vec4f(mix(barkA, leafA, blade), SPECK.z);
   o.normal = vec4f(N, select(0.0, ${MAT_LEAF}.0, blade > 0.4));
   // a: 1 - the sky behind the leaf reaching its back through the crown, along the view (as the mesh writes it).
   let back = crownSun(pl - viewL * 0.35, -viewL, Fm, form);
