@@ -208,7 +208,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // shadow layer (index 6; shadow array layer 4).
   const shadowFrames = [0, 1, 2, 3, 4, 5, 6].map(() => device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
   const AC_FRAME = 6, AC_LAYER = 4;
-  const SU = new Float32Array(100);
+  const SU = new Float32Array(104);
   const shadowBuffer = device.createBuffer({ size: SU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
   // ---- data ----
@@ -256,7 +256,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
   // ---- modules (README.md "Modules"): passes owned by other directories, registered by factory ----
-  const moduleCtx = { gpu, frameBuffer, shadowFrames, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  const moduleCtx = { gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
   // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none
@@ -271,9 +271,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
     aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
     const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
-    lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView(), skyVis.view);
+    lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView(), skyVis.view, terrain.farShadow2T.createView());
     const post = await createPost(gpu, frameBuffer, { ow, oh, atmo, clouds, state: () => S });   // S: the look and S.camera (camera.js); read per frame
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
+    // Modules that read the frame's own targets (README "Modules": setTargets) get them whenever they are rebuilt.
+    for (const m of MODS) { try { await m.setTargets?.({ g, hdr: lighting.hdr, hdrView: lighting.hdrView, w: rw, h: rh }); } catch (e) { console.warn("module setTargets failed:", e); } }
     pt?.setTargets(g, lighting.hdrView);
     clouds.resize({ depthView: g.depthView, hdrView: lighting.hdrView, width: rw, height: rh });
     return { ow, oh, scale, rw, rh, g, lighting, post, textures: [gAlbedo, gNormal, gMat, gMotion, depth] };
@@ -435,7 +437,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") || !AC_LAYER_ON ? 0 : 1, CONTACT ? 1 : 0], 96);
       const sf = new Float32Array(FU); sf.set(am, 0); device.queue.writeBuffer(shadowFrames[AC_FRAME], 0, sf);
     } else SU.set([AC_R, 1, 0, CONTACT ? 1 : 0], 96);
-    SU.set(terrain.farMap, 88); SU.set([SHADOW, 1, 0, !SKYVIS_ON || !skyVis.done() ? 0 : SKYVIS_BOUNCE ? 2 : 1], 92);
+    SU.set(terrain.farMap, 88); SU.set(terrain.farShadow2Done() ? terrain.farMap2 : [1e9, 0, 0, 0], 100); SU.set([SHADOW, 1, 0, !SKYVIS_ON || !skyVis.done() ? 0 : SKYVIS_BOUNCE ? 2 : 1], 92);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
     clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY });
     terrain.update(cam.eye, sun);
@@ -465,6 +467,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
   function render(v) {
     const st = updateUniforms(v), { g, lighting, post } = T, ac = !!st.fs && !SKIP.has("aircraft");
+    st.S = S; st.light = light; st.mode = v.mode; st.cascades = cascades;
     for (const m of MODS) m.update?.(st);
     atmo.buildStatic(S.mie);
     const enc = device.createCommandEncoder();
@@ -504,6 +507,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
         // terrainOnly: the near field, whose trees and buildings pt.js traces as triangles (modules are told by st.terrainOnly).
         world(pass, k, planes, terrainOnly) { if (!SKIP.has("terrain")) terrain.draw(pass, 4 + k); if (!SKIP.has("scenery") && !terrainOnly) scenery.draw(pass, st.eye, planes, 4 + k); for (const m of MODS) m.drawGBuffer?.(pass, { ...st, planes, topDown: true, terrainOnly: !!terrainOnly }, 4 + k); } });
     } else lighting.encode(enc, prof);
+    // After the lighting pass, before the forward pass: a module's own passes over the lit HDR (water, local lights).
+    for (const m of MODS) m.encodeAfterLighting?.(enc, st);
     {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
       if (!SKIP.has("lights")) lights.draw(pass);
@@ -512,6 +517,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
       pass.end();
     }
     clouds.encode(enc, prof);
+    // After the clouds are composited: a module's reads of the finished sky (water keeps it for next frame's reflections).
+    for (const m of MODS) m.encodeAfterClouds?.(enc, st);
     post.encode(enc, gpu.context.getCurrentTexture().createView(), prof);
     prof.resolve(enc);
     device.queue.submit([enc.finish()]);
@@ -560,7 +567,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   const core = {
-    S, gpu, world, objects, model, scenery, terrain, clouds, skyVis, prof, groundAt, imageryReady, PASSES, night: N,
+    S, gpu, world, objects, model, scenery, terrain, clouds, skyVis, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS,
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
     bootSeconds: (performance.now() - t0) / 1000,

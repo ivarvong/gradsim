@@ -8,6 +8,7 @@ import { createFlight } from "./data/aircraft.js";
 import { toGeo } from "./data/frame.js";
 import { createFly } from "./fly.js";
 import { createPhoto } from "./photo.js";
+import { worldModule } from "./world/index.js";
 import { weatherFromMetar } from "./clouds/index.js";
 import { createVegetation } from "./veg/index.js";
 
@@ -41,7 +42,7 @@ async function boot() {
   let veg = null;
   const modules = Q.get("veg") === "0" ? [] : [async (ctx) => (veg = await createVegetation(ctx))];
   const R = await createHeroRenderer(canvas, {
-    modules, vegetationModule: modules.length > 0,
+    modules: [worldModule, ...modules], vegetationModule: modules.length > 0,
     base, width: OW, height: OH, scale: SCALE, month: 10, shadow: num("shadow", 2048), skip: SKIP, imagery: Q.get("imagery") !== "0", status,
     // Clouds: wx= a weather preset (clouds/weather.js PRESETS, or "off"), cq= quality fields, cw= weather fields (JSON).
     clouds: { weather: Q.get("wx") ?? "scattered", quality: JSON.parse(Q.get("cq") ?? "{}") },
