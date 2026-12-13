@@ -224,9 +224,11 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
       let es = (sc2.f2 - sc2.f1) * 0.5 * 12.5;
       let sealed = smoothstep(0.95 - distress * 0.8, 1.05 - distress * 0.8, vnoise(xz / 47.0 + 9.0) * 0.5 + sc2.id * 0.5);
       let sw = 0.055 + 0.035 * vnoise(xz * 1.7 + 3.0);
-      let sl = lineCov(es, sw, fp) * sealed;
+      // Faded in over the last fifth of the range (it popped at fp = 0.25), and only satin: at 0.42 rough and flattened,
+      // a lone sealed crack mirrored the low sun as a bright squiggle across the dark apron (round m01 rwy).
+      let sl = lineCov(es, sw, fp) * sealed * smoothstep(0.25, 0.2, fp);
       albedo = mix(albedo, vec3f(0.024, 0.024, 0.026), sl);
-      rough = mix(rough, 0.42, sl); slope *= 1.0 - 0.85 * sl; h = mix(h, 0.75, sl); ao = mix(ao, 1.0, sl);
+      rough = mix(rough, 0.62, sl); slope *= 1.0 - 0.4 * sl; h = mix(h, 0.75, sl); ao = mix(ao, 1.0, sl);
     } else {
       albedo *= 1.0 - 0.04 * distress;
     }

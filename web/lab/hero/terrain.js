@@ -531,7 +531,7 @@ struct VOut {
       let distress = row4.x * smoothstep(0.42, 0.72, fbm(xz / 29.0 + 4.0) + 0.25 * (row4.x - 0.5));
       let crack = ck.r * distress; let seal = ck.g * distress;
       base = mix(base, base * 0.55, crack);
-      base = mix(base, vec3f(0.035), seal * 0.7); r2 = mix(r2, 0.45, seal);
+      base = mix(base, vec3f(0.035), seal * 0.7); r2 = mix(r2, 0.62, seal);   // satin, not a mirror for a low sun
       base *= 1.0 - 0.22 * ck.b * row4.x; base *= 0.92 + 0.16 * ck.a;
       h -= 0.006 * crack; h += 0.002 * seal;
     }
