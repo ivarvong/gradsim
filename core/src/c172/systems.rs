@@ -252,23 +252,27 @@ pub struct Instruments {
     /// The VSI's reading, m/s (up), and the pressure altitude it saw last tick, m.
     pub vsi: f64,
     pub last_altitude: f64,
-    /// Gyro rotor speed as a fraction of normal (the vacuum system's instruments).
+    /// The vacuum gyros' rotor speed as a fraction of normal.
     pub spin: f64,
-    /// Errors of the attitude indicator (pitch, roll) and the heading indicator, rad.
+    /// The attitude gyro's vertical, tipped from the local vertical: its north and east components over its down
+    /// component (`c172::instruments`). Zero when erect.
     pub ai_error: [f64; 2],
+    /// The heading indicator's level reading less the true heading, rad (the card's error: the Earth's rate, its own
+    /// precession, the knob).
     pub dg_error: f64,
+    /// The turn coordinator's electric rotor speed as a fraction of normal, and its needle's sensed rate, rad/s.
+    pub tc_spin: f64,
+    pub tc_rate: f64,
+    /// The inclinometer ball, rad, right positive.
+    pub ball: f64,
+    /// The compass card's reading (rad) and its rate of turn (rad/s).
+    pub compass: [f64; 2],
+    /// Share of the pitot tube's opening covered by ice.
+    pub pitot_ice: f64,
 }
 
 /// VSI lag time constant, s: the PHAK's 6 to 9 s to settle is about three time constants. ESTIMATE.
 pub const VSI_LAG: f64 = 2.5;
-/// Gyro run-down time constant after a vacuum failure, s. FROM MEMORY, UNVERIFIED (air-driven gyros keep usable
-/// indications for a few minutes).
-pub const GYRO_RUNDOWN: f64 = 180.0;
-/// Drift rates of a running-down gyro at zero rotor speed, rad/s: the attitude indicator's roll and pitch, the
-/// heading indicator. CHOSEN (the direction of drift is arbitrary; these turn the indications into nonsense within
-/// a few minutes, as instructors describe).
-pub const AI_DRIFT: [f64; 2] = [0.004, 0.012];
-pub const DG_DRIFT: f64 = 0.010;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Systems {
@@ -317,7 +321,23 @@ impl Systems {
         .into_iter()
         .chain(schedule)
         .chain(
-            [i.pitot_trapped, i.static_trapped, i.vsi, i.last_altitude, i.spin, i.ai_error[0], i.ai_error[1], i.dg_error].map(f64::to_bits),
+            [
+                i.pitot_trapped,
+                i.static_trapped,
+                i.vsi,
+                i.last_altitude,
+                i.spin,
+                i.ai_error[0],
+                i.ai_error[1],
+                i.dg_error,
+                i.tc_spin,
+                i.tc_rate,
+                i.ball,
+                i.compass[0],
+                i.compass[1],
+                i.pitot_ice,
+            ]
+            .map(f64::to_bits),
         )
         .chain([self.air_time.to_bits()])
         .chain(touchdown)

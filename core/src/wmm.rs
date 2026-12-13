@@ -23,7 +23,7 @@ const WGS84_F: f64 = 1.0 / 298.257_223_563;
 const COF: &str = include_str!("../data/wmm/WMM2025.COF");
 
 /// Gauss coefficients at the epoch and their secular variation, nT and nT/yr, indexed [n][m].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub epoch: f64,
     pub g: [[f64; DEGREE + 1]; DEGREE + 1],

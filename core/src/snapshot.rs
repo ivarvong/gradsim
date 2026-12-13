@@ -228,7 +228,11 @@ pub fn observe<E: Env>(
         Atmosphere::Vacuum => 216.65,
     };
     let inlet = outside + controls.carb_heat.get() * c172::engine::CARB_HEAT_RISE;
-    let r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m), controls.magnetos, inlet);
+    let d = &s.discrete;
+    let sensed = veh.sensed(&d.systems, &s.body.stores, &d.panel, &d.electrical, d.engine.plant.moisture, env, t, m, m, 0.0);
+    let gauges = c172::instruments::readout(&d.systems.instruments, &sensed, &veh.magnetic);
+    let truth = c172::instruments::true_attitude(&sensed);
+    let r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m), controls.magnetos, inlet, &gauges, truth);
     snap.indicated_airspeed = r.indicated_airspeed;
     snap.c172 = Some(r);
     snap.touchdown = s.discrete.systems.touchdown.and_then(|td| touchdown_terms(env, anchor, dt, &td));
@@ -551,6 +555,16 @@ pub const WIRE: &[Field] = &[
     ("starter_current", |s| s.c172.map_or(0.0, |r| r.electric.starter_current)),
     ("battery_charge", |s| s.c172.map_or(0.0, |r| r.electric.battery_charge)),
     ("over_voltage", |s| s.c172.map_or(0.0, |r| r.electric.over_voltage as u32 as f64)),
+    // The flight instruments as instruments (c172::instruments): the vacuum, the turn coordinator and its ball, the
+    // magnetic compass and the field it reads, pitot ice.
+    ("suction", |s| s.c172.map_or(0.0, |r| r.gauges.suction)),
+    ("turn_needle", |s| s.c172.map_or(0.0, |r| r.gauges.turn)),
+    ("turn_flag", |s| s.c172.map_or(0.0, |r| r.gauges.turn_flag as u32 as f64)),
+    ("ball", |s| s.c172.map_or(0.0, |r| r.gauges.ball)),
+    ("compass", |s| s.c172.map_or(0.0, |r| r.gauges.compass)),
+    ("magnetic_variation", |s| s.c172.map_or(0.0, |r| r.gauges.variation)),
+    ("magnetic_dip", |s| s.c172.map_or(0.0, |r| r.gauges.dip)),
+    ("pitot_ice", |s| s.c172.map_or(0.0, |r| r.pitot_ice)),
 ];
 
 const GEAR_STATES: [&str; 4] = ["down", "up", "moving up", "moving down"];

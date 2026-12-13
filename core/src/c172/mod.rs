@@ -19,6 +19,7 @@ pub mod electrical;
 pub mod engine;
 pub mod fuel;
 pub mod grad;
+pub mod instruments;
 pub mod linear;
 pub mod mass;
 pub mod observe;
@@ -286,6 +287,8 @@ pub struct C172 {
     pub rest_height: f64,
     /// Tabulated data: flap increments, airspeed calibration, engine.
     pub data: Data,
+    /// The Earth's magnetic field (WMM2025), for the compass.
+    pub magnetic: crate::wmm::Model,
 }
 
 /// What the propulsion did at one instant.
@@ -372,6 +375,7 @@ impl C172 {
             eye: a.eye,
             rest_height: a.rest_height,
             data,
+            magnetic: crate::wmm::Model::wmm2025(),
         })
     }
 
@@ -779,7 +783,7 @@ impl C172 {
             engine: w,
             cranking: matches!(u.magnetos, crate::controls::Magnetos::Start),
             flap_motor,
-            turn_gyro: 1.0,
+            turn_gyro: d.systems.instruments.tc_spin,
             temperature: ambient,
         };
         let electrical = electrical::solve(&d.electrical, &mut panel, &demand, &self.electrical_faults(d), dt);
@@ -798,7 +802,8 @@ impl C172 {
             gauge_power,
             dt,
         );
-        let systems = self.update_systems(d, s, env, t, m, dt);
+        let sensed = self.sensed(&d.systems, s, &panel, &electrical, d.engine.plant.moisture, env, t, before, m, dt);
+        let systems = self.update_systems(d, s, env, t, m, dt, &sensed);
         Discrete { turbulence, gusts: d.gusts.map(|g| g.advance(dt)), flaps, engine, systems, panel, electrical, fuel, ..*d }
     }
 
@@ -825,7 +830,59 @@ impl C172 {
     }
 
     /// Failures that fall due, the instruments, the battery, strikes and the touchdown record.
-    fn update_systems<E: Env>(&self, d: &Discrete, s: &Stores, env: &E, t: Time, m: &Motion, dt: f64) -> Systems {
+    /// What the instruments sense over a tick from `before` to `m`, with the panel and circuit as they now are.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sensed<E: Env>(
+        &self,
+        systems: &Systems,
+        s: &Stores,
+        panel: &panel::Panel,
+        electrical: &Electrical,
+        moisture: f64,
+        env: &E,
+        t: Time,
+        before: &Motion,
+        m: &Motion,
+        dt: f64,
+    ) -> instruments::Sensed {
+        let local = env.locate(t, m.pos);
+        let to_ned = local.ned.inverse();
+        let ned = |v: V<Inertial>| {
+            let n = to_ned.apply(v);
+            [n.x, n.y, n.z]
+        };
+        let force = if dt > 0.0 { (m.vel - before.vel) * (1.0 / dt) - env.gravity(t, m.pos) } else { -env.gravity(t, m.pos) };
+        let axis = |b: V<Body>| ned(m.att.apply(b));
+        let (pressure, temperature, airspeed) = match env.atmosphere(t, m.pos) {
+            Atmosphere::Gas { density, speed_of_sound, velocity } => {
+                let temp = speed_of_sound * speed_of_sound / (crate::air::GAMMA * crate::air::R);
+                (density * crate::air::R * temp, temp, (m.vel - velocity).norm())
+            }
+            Atmosphere::Vacuum => (0.0, 216.65, 0.0),
+        };
+        instruments::Sensed {
+            lat_deg: local.at.lat().degrees(),
+            lon_deg: local.at.lon().degrees(),
+            height: local.altitude,
+            velocity: ned(m.vel - local.frame_velocity),
+            specific_force: ned(force),
+            body: [axis(v(1.0, 0.0, 0.0)), axis(v(0.0, 1.0, 0.0)), axis(v(0.0, 0.0, 1.0))],
+            rates: [m.omega.x, m.omega.y, m.omega.z],
+            rpm: s[ENGINE] * engine::RPM,
+            vacuum_failed: systems.has(System::Vacuum),
+            bus: electrical.bus,
+            tc_breaker: panel.on(id::CB_TURN_COORDINATOR),
+            pitot_heat: panel.on(id::CB_PITOT_HEAT) && panel.on(id::PITOT_HEAT) && electrical.alive(),
+            temperature,
+            pressure,
+            moisture,
+            airspeed,
+            attitude_knob: panel.get(id::ATTITUDE_KNOB) as f64,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_systems<E: Env>(&self, d: &Discrete, s: &Stores, env: &E, t: Time, m: &Motion, dt: f64, x: &instruments::Sensed) -> Systems {
         let old = &d.systems;
         let cg = mass::mass_props(&d.loading, [s[FUEL_LEFT], s[FUEL_RIGHT]]).1;
         let height = -env.surface(t, m.pos).depth;
@@ -842,22 +899,13 @@ impl C172 {
         // Pressures trapped at the moment of the blockage (PHAK ch. 8).
         let static_trapped = if newly(System::Static) { static_true } else { i.static_trapped };
         let pitot_trapped = if newly(System::PitotAndDrain) { total_true } else { i.pitot_trapped };
-        let next = Systems { failed, instruments: Instruments { static_trapped, pitot_trapped, ..*i }, ..*old };
-        let (static_seen, _) = observe::indicated_pressures(&next, static_true, total_true);
+        let gyros = instruments::advance(i, x, &self.magnetic, dt);
+        let next = Systems { failed, instruments: Instruments { static_trapped, pitot_trapped, ..gyros }, ..*old };
+        let (static_seen, _) = observe::indicated_pressures(&next, &d.panel, static_true, total_true);
         let altitude = crate::air::Standard::new().pressure_altitude(static_seen.max(1.0));
         let rate = if dt > 0.0 { (altitude - i.last_altitude) / dt } else { 0.0 };
         let vsi = i.vsi + (rate - i.vsi) * (dt / systems::VSI_LAG).min(1.0);
-        // The vacuum gyros run down after the pump fails and drift as they do.
-        let vacuum = failed & System::Vacuum.bit() != 0;
-        let spin = if vacuum { i.spin * (1.0 - dt / systems::GYRO_RUNDOWN) } else { 1.0 };
-        let slack = 1.0 - spin;
-        let ai_error = if vacuum {
-            [i.ai_error[0] + systems::AI_DRIFT[0] * slack * dt, i.ai_error[1] + systems::AI_DRIFT[1] * slack * dt]
-        } else {
-            [0.0; 2]
-        };
-        let dg_error = if vacuum { i.dg_error + systems::DG_DRIFT * slack * dt } else { 0.0 };
-        let instruments = Instruments { static_trapped, pitot_trapped, vsi, last_altitude: altitude, spin, ai_error, dg_error };
+        let instruments = Instruments { static_trapped, pitot_trapped, vsi, last_altitude: altitude, ..gyros };
         // Strikes: the propeller's tip, the wingtips, the tail skid.
         let touching = |at: V<Body>| env.surface(t, m.pos + m.att.apply(at - cg)).depth > 0.0;
         let tip = |part: Part| self.structure.iter().find(|(p, _)| *p == part).is_some_and(|(_, at)| touching(*at));
@@ -974,9 +1022,24 @@ pub fn spawn<E: Env>(veh: &C172, env: &E, anchor: &Anchor, how: Spawn, scenario:
     let discrete =
         Discrete { electrical: Electrical { alternator_switch: panel.on(id::MASTER_ALTERNATOR), ..electrical }, panel, ..discrete };
     let altitude = crate::air::Standard::new().pressure_altitude(static_p.max(1.0));
+    let mut stores_now = [0.0; STORES];
+    (stores_now[ENGINE], stores_now[FUEL_LEFT], stores_now[FUEL_RIGHT]) = (w, fuel[0], fuel[1]);
+    let sensed = veh.sensed(
+        &discrete.systems,
+        &stores_now,
+        &discrete.panel,
+        &discrete.electrical,
+        moisture,
+        env,
+        Time::EPOCH,
+        &motion,
+        &motion,
+        0.0,
+    );
+    let gauges = instruments::at_start(&discrete.systems.instruments, &sensed, &veh.magnetic, scenario.engine_running());
     let discrete = Discrete {
         systems: Systems {
-            instruments: Instruments { last_altitude: altitude, ..discrete.systems.instruments },
+            instruments: Instruments { last_altitude: altitude, ..gauges },
             air_time: match how {
                 Spawn::Parked => 0.0,
                 Spawn::Airborne { .. } => systems::MIN_AIR_TIME,

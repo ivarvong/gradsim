@@ -80,6 +80,20 @@ Units are SI unless given; `describe()` in `core/src/trajectory.rs` holds each f
 | `alternator_current`, `starter_current` | A | |
 | `battery_charge` | fraction | battery state of charge |
 | `over_voltage` | bool | the over-voltage relay has opened (reset by cycling `master_alternator`) |
+| `suction` | in. Hg | the vacuum gauge (4.5 to 5.5 in the green; 0 with the pump failed) |
+| `turn_needle` | standard rates | the turn coordinator's miniature aeroplane: 1 on the standard-rate mark, right positive |
+| `turn_flag` | bool | the turn coordinator's OFF flag (its rotor below half speed) |
+| `ball` | rad | the inclinometer ball, right positive |
+| `compass` | rad | the magnetic compass card, 0..2 pi (with its turning and acceleration errors, swing and deviation) |
+| `magnetic_variation`, `magnetic_dip` | rad | the field here from WMM2025 (east and down positive) |
+| `pitot_ice` | fraction | the pitot's opening iced over (1 blocks it: the airspeed falls to zero) |
+
+The attitude and heading indicators (`attitude_pitch`, `attitude_roll`, `heading_indicator`, schema 7) are now free
+gyros (`core/src/c172/instruments.rs`): the attitude gyro erects toward the apparent vertical at 8 deg/min, so it
+shows the acceleration and turn errors and takes minutes to erect after a start; the heading indicator drifts with
+the Earth's rate (about 10 deg/h at 41 N) and its own precession, until the `heading_knob` resets it. Both tumble
+past their gimbal stops and wander after the vacuum fails. `alternate_static` (panel) now feeds the cabin's pressure,
+a little below the outside static, to the altimeter, airspeed and VSI.
 
 Already present before schema 8 and now driven by the new systems: `bus_voltage` (main bus), `ammeter` (battery
 current, charging positive), `low_voltage` (the light: bus under 24.5 V, with power to light it), `fuel_gauge_left`

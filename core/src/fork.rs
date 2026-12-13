@@ -147,7 +147,25 @@ pub fn save_c172(cx: &Context, s: &c172::State, u: &Controls) -> Vec<u64> {
         });
     }
     let i = &y.instruments;
-    w.extend([i.pitot_trapped, i.static_trapped, i.vsi, i.last_altitude, i.spin, i.ai_error[0], i.ai_error[1], i.dg_error].map(bits));
+    w.extend(
+        [
+            i.pitot_trapped,
+            i.static_trapped,
+            i.vsi,
+            i.last_altitude,
+            i.spin,
+            i.ai_error[0],
+            i.ai_error[1],
+            i.dg_error,
+            i.tc_spin,
+            i.tc_rate,
+            i.ball,
+            i.compass[0],
+            i.compass[1],
+            i.pitot_ice,
+        ]
+        .map(bits),
+    );
     match &y.touchdown {
         None => w.push(0),
         Some(t) => {
@@ -372,8 +390,22 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
             _ => return Err(ForkError::Value("failure trigger")),
         };
     }
-    let [pitot_trapped, static_trapped, vsi, last_altitude, spin, ai0, ai1, dg_error] = r.fs::<8>()?;
-    let instruments = Instruments { pitot_trapped, static_trapped, vsi, last_altitude, spin, ai_error: [ai0, ai1], dg_error };
+    let [pitot_trapped, static_trapped, vsi, last_altitude, spin, ai0, ai1, dg_error, tc_spin, tc_rate, ball, card, card_rate, pitot_ice] =
+        r.fs::<14>()?;
+    let instruments = Instruments {
+        pitot_trapped,
+        static_trapped,
+        vsi,
+        last_altitude,
+        spin,
+        ai_error: [ai0, ai1],
+        dg_error,
+        tc_spin,
+        tc_rate,
+        ball,
+        compass: [card, card_rate],
+        pitot_ice,
+    };
     let touchdown = if r.flag("touchdown")? {
         let time = r.f()?;
         let pos = r.fs::<3>()?;

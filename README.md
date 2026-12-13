@@ -1843,6 +1843,28 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   Utility categories and the limits (Vne, Vno, flap speed, load factor, weight, c.g., overspeed) are statuses.
 - **Systems and failures** (`systems.rs`): engine, either flap drive (asymmetric flaps), pitot (drain open or blocked),
   static port, alternator (battery and bus), vacuum (gyros run down and drift); a touchdown record.
+- **Flight instruments** (`instruments.rs`): the attitude and heading indicators are free gyros held in inertial
+  space, so the Earth's rotation and the aircraft's travel move them; the attitude gyro erects toward the apparent
+  vertical at 8 deg/min (acceleration and turn errors, minutes to erect after a start), both tumble past their gimbal
+  stops. A canted electric turn coordinator with an OFF flag, an inclinometer ball, the regulated vacuum, a
+  pendulous magnetic compass reading the WMM2025 field (`wmm.rs`; northerly turning and acceleration errors come from
+  the geometry), pitot icing in cloud and the pitot heat that clears it, the alternate static source.
+  Validation (`cargo test --release --test c172_instruments -- --nocapture`):
+
+  | Check | Source | Expected | Model |
+  |---|---|---|---|
+  | Suction at 2,300 rpm | PHAK p. 8-16 | 4.5 to 5.5 in. Hg | 5.00 (idle 3.18) |
+  | Vacuum failed, 5 min | PHAK p. 8-16 | rotor < 25 %, attitude off > 10 deg | 19 %, 58 deg off |
+  | Attitude indicator erects after a cold start | IFH p. 5-19 | within 5 min (2 to 3 typical) | 2.6 min from 14 deg |
+  | Attitude after 60 s at 0.15 g forward | IFH p. 5-19 | nose-up, toward 8.5 deg | 7.9 deg nose-up |
+  | Heading indicator drift in an hour, parked at HPN | IFH p. 5-20 (up to 15 deg/h); 15.04 sin(lat) | -6.88 deg/h (Earth -9.88, own +3.0) | -6.88 deg/h |
+  | Heading indicator at 70 deg bank | PHAK p. 8-22 (tumbles past ~55 deg) | card spins | 149 deg off in 2 s |
+  | Compass turning through N and S, standard rate, HPN | IFH pp. 5-13, 5-14 | lag N, lead S by atan(tan dip sin bank) = 30 deg (rule of thumb: the latitude, 41) | N -24, S +38; half difference 30.9 |
+  | Compass heading east, 0.15 g | IFH p. 5-14 (ANDS) | accelerate north, decelerate south | 105 steady, 85 faster, 121 slower |
+  | Turn coordinator, standard rate at 100 KTAS | IFH p. 5-21 | 1.00, ball centred | 1.00, ball 0.000 |
+  | Turn coordinator breaker out | PHAK p. 8-21 | OFF flag | flag shows |
+  | Pitot in cloud at -5 C, 3 min | PHAK p. 8-6 | unheated blocked; heated clear | ice 1.00 / 0.00 |
+  | Alternate static pulled in cruise | IFH pp. 5-2, 5-3 | altimeter higher, airspeed greater, VSI momentary climb | +26 ft, +2.7 kt, VSI +406 to +1028 fpm |
 
 ### Scenario, observation and forks (the platform hooks)
 
@@ -2370,7 +2392,9 @@ a real setting would. No pitot-static position error, no turn-coordinator roll-r
 VSI reversal. The wet compass has the handbook's northerly turning error (lead or lag about equal to the latitude)
 and the acceleration error, on a lagged card; the degrees per g of the acceleration error are an estimate. The
 directional gyro drifts at earth rate and is set to the compass with K. The attitude indicator follows the aircraft
-and erects toward the apparent vertical. A vacuum failure is still the kernel's: the gyros run down and drift there.
+and erects toward the apparent vertical. The core now computes all of these itself (`c172::instruments`, snapshot
+fields `compass`, `turn_needle`, `ball`, `suction`, `attitude_*`, `heading_indicator`); the cockpit's own versions
+should read those fields instead.
 The tachometer is an estimate. The 172P tachometer's green arc (2100-2700 RPM) is from the 172N figure and STC
 supplements; the 172P POH figure itself was not checked. The PAPI's intensity beyond Figure 3-1's last contour (10 degrees of azimuth) is extrapolated to zero, not measured.
 

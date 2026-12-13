@@ -104,14 +104,23 @@ pub fn pressures<E: Env>(env: &E, t: Time, m: &Motion) -> (f64, f64) {
 
 /// What the instruments see, static and pitot, after any blockage (PHAK ch. 8): a blocked static port holds the
 /// pressure it had; a blocked pitot with its drain open bleeds to the static (zero airspeed); with the drain blocked
-/// too it holds its pressure.
-pub fn indicated_pressures(sys: &Systems, static_true: f64, total_true: f64) -> (f64, f64) {
+/// too it holds its pressure. The alternate static source, pulled, takes the cabin's pressure whatever the port's
+/// state (IFH p. 5-3); ice over the pitot's opening bleeds it toward the static as a blocked one does.
+pub fn indicated_pressures(sys: &Systems, panel: &super::panel::Panel, static_true: f64, total_true: f64) -> (f64, f64) {
     let i = &sys.instruments;
-    let static_seen = if sys.has(System::Static) { i.static_trapped } else { static_true };
+    let static_seen = if panel.on(super::panel::id::ALTERNATE_STATIC) {
+        super::instruments::cabin_static(static_true, total_true)
+    } else if sys.has(System::Static) {
+        i.static_trapped
+    } else {
+        static_true
+    };
     let total_seen = if sys.has(System::PitotAndDrain) {
         i.pitot_trapped
     } else if sys.has(System::Pitot) {
         static_seen
+    } else if i.pitot_ice > 0.0 {
+        static_seen + (total_true - static_seen) * super::instruments::pitot_open(i.pitot_ice)
     } else {
         // An open pitot with a blocked static: the true total against the trapped static.
         total_true
@@ -155,6 +164,11 @@ pub struct Readout {
     pub ai_error: [f64; 2],
     pub dg_error: f64,
     pub gyro_spin: f64,
+    /// Every flight instrument's reading (`c172::instruments`): suction, attitude, heading, turn needle and its
+    /// flag, ball, compass, and the magnetic field's variation and dip here.
+    pub gauges: super::instruments::Readout,
+    /// Share of the pitot's opening iced over.
+    pub pitot_ice: f64,
     /// Electrical: bus voltage (V), battery current (A, + charging), the low-voltage light.
     pub bus_voltage: f64,
     pub ammeter: f64,
@@ -218,6 +232,7 @@ pub fn calibrated(impact_pressure: f64) -> f64 {
 }
 
 /// `pressures` are the true static and total pressures (from `pressures`).
+#[allow(clippy::too_many_arguments)]
 pub fn readout(
     veh: &super::C172,
     e: &Evaluation,
@@ -225,11 +240,13 @@ pub fn readout(
     pressures: (f64, f64),
     magnetos: crate::controls::Magnetos,
     inlet_temperature: f64,
+    gauges: &super::instruments::Readout,
+    truth: [f64; 3],
 ) -> Readout {
     let kt = 1852.0 / 3600.0;
     let d = &s.discrete;
     let sys = &d.systems;
-    let (static_seen, total_seen) = indicated_pressures(sys, pressures.0, pressures.1);
+    let (static_seen, total_seen) = indicated_pressures(sys, &d.panel, pressures.0, pressures.1);
     let cas = calibrated(total_seen - static_seen);
     let flap_mean = 0.5 * (d.flaps[0] + d.flaps[1]);
     let ias = veh.data.airspeed.indicated(cas / kt, flap_mean) * kt;
@@ -299,9 +316,11 @@ pub fn readout(
         limits,
         static_indicated: static_seen,
         vsi: i.vsi,
-        ai_error: i.ai_error,
-        dg_error: i.dg_error,
+        ai_error: [gauges.attitude[0] - truth[0], super::instruments::wrap(gauges.attitude[1] - truth[1])],
+        dg_error: super::instruments::wrap(gauges.heading - truth[2]),
         gyro_spin: i.spin,
+        gauges: *gauges,
+        pitot_ice: i.pitot_ice,
         bus_voltage: bus,
         ammeter: el.battery_current,
         // The light needs the bus to light it, and its breaker.
