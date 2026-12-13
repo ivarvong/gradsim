@@ -176,8 +176,7 @@ struct Spec { n: vec4f, s: array<vec4f, ${MAX_SPHERES}> }   // n: sphere count, 
   }
   // The condensation level: a flat base.
   D = smax(D, 0.03 - p.y, 0.06);
-  let sl = u32(S.n.z);
-  textureStore(outT, vec3u(id.x + (sl % ${TILE_X}u) * ${VOX}u, id.y, id.z + (sl / ${TILE_X}u) * ${VOX}u), vec4f(D, 1.0, 1.0, 1.0));
+  textureStore(outT, id, vec4f(D, 1.0, 1.0, 1.0));   // one slot at a time into a VOX^3 scratch volume
 }`;
 
 // Sky visibility: for each voxel, the light of each hemisphere that gets through the cloud to it, estimated with
@@ -191,7 +190,7 @@ const VIS_CS = SPEC_DECODE_WGSL + /* wgsl */`
 fn dens(p: vec3f) -> f32 {
   if (any(abs(p.xz) > vec2f(1.0)) || p.y < 0.0 || p.y > P.y) { return 0.0; }
   let lim = 0.5 / ${VOX}.0;
-  let uvw = specUvw(clamp(vec3f(p.x * 0.5 + 0.5, p.y / P.y, p.z * 0.5 + 0.5), vec3f(lim), vec3f(1.0 - lim)), P.x, P.w);
+  let uvw = clamp(vec3f(p.x * 0.5 + 0.5, p.y / P.y, p.z * 0.5 + 0.5), vec3f(lim), vec3f(1.0 - lim));
   return clamp(-textureSampleLevel(srcT, linC, uvw, 0.0).r / 0.04, 0.0, 1.0);
 }
 fn vis(p: vec3f, sgn: f32) -> f32 {
@@ -211,7 +210,7 @@ fn vis(p: vec3f, sgn: f32) -> f32 {
   let p = vec3f(u.x * 2.0 - 1.0, u.y * P.y, u.z * 2.0 - 1.0);
   let sl = u32(P.x);
   let at = vec3i(vec3u(id.x + (sl % ${TILE_X}u) * ${VOX}u, id.y, id.z + (sl / ${TILE_X}u) * ${VOX}u));
-  let D = textureLoad(srcT, at, 0).r;
+  let D = textureLoad(srcT, vec3i(id), 0).r;
   textureStore(outT, at, vec4f(clamp((D - (${D_MIN})) / ${D_SPAN}, 0.0, 1.0), vis(p, 1.0), vis(p, -1.0), 1.0));
 }`;
 
@@ -222,7 +221,9 @@ export const WGSL = { "bake.compute": BAKE_CS, "vis.compute": VIS_CS };
 export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kinds = SPECIMENS } = {}) {
   const { device } = gpu, n = kinds.length, U = GPUTextureUsage;
   const mk = (label, format) => device.createTexture({ label, format, dimension: "3d", size: [VOX * TILE_X, VOX, VOX * Math.ceil(n / TILE_X)], usage: U.TEXTURE_BINDING | U.STORAGE_BINDING | U.COPY_SRC });
-  const raw = mk("cloud specimens (distance)", "rgba16float"), atlas = mk("cloud specimens", ATLAS_FMT);   // raw: freed once baked
+  const atlas = mk("cloud specimens", ATLAS_FMT);
+  // One slot's distance at a time (6.75 MB at 96^3), visibility-baked into the atlas before the next slot is baked.
+  const raw = device.createTexture({ label: "cloud specimen (distance)", format: "rgba16float", dimension: "3d", size: [VOX, VOX, VOX], usage: U.TEXTURE_BINDING | U.STORAGE_BINDING });
   const t0 = performance.now();
   const pipe = async (label, code) => device.createComputePipeline({ label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint: "cs" } });
   const pBake = await pipe("cloud specimen bake", BAKE_CS), pVis = await pipe("cloud specimen visibility", VIS_CS);
@@ -241,14 +242,12 @@ export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kind
     cp.setPipeline(pBake);
     cp.setBindGroup(0, device.createBindGroup({ layout: pBake.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }, { binding: 1, resource: noise.base.createView() }, { binding: 2, resource: linR }, { binding: 3, resource: raw.createView() }] }));
     cp.dispatchWorkgroups(g, g, g); cp.end();
-  });
-  specimens.forEach((sp, i) => {
-    const buf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(buf, 0, new Float32Array([i, sp.box, 25.0, n]));
-    const cp = enc.beginComputePass();
-    cp.setPipeline(pVis);
-    cp.setBindGroup(0, device.createBindGroup({ layout: pVis.getBindGroupLayout(0), entries: [{ binding: 0, resource: raw.createView() }, { binding: 1, resource: linC }, { binding: 2, resource: atlas.createView() }, { binding: 3, resource: { buffer: buf } }] }));
-    cp.dispatchWorkgroups(g, g, g); cp.end();
+    const vb = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(vb, 0, new Float32Array([i, sp.box, 25.0, n]));
+    const vp = enc.beginComputePass();
+    vp.setPipeline(pVis);
+    vp.setBindGroup(0, device.createBindGroup({ layout: pVis.getBindGroupLayout(0), entries: [{ binding: 0, resource: raw.createView() }, { binding: 1, resource: linC }, { binding: 2, resource: atlas.createView() }, { binding: 3, resource: { buffer: vb } }] }));
+    vp.dispatchWorkgroups(g, g, g); vp.end();
   });
   device.queue.submit([enc.finish()]);
   device.queue.onSubmittedWorkDone().then(() => { raw.destroy(); globalThis.__cloudSpecimens = { slots: n, vox: VOX, format: ATLAS_FMT, mb: n * VOX ** 3 * (ATLAS_FMT === "rgba8unorm" ? 4 : 8) / 2 ** 20, bakeMs: performance.now() - t0 }; console.log(`cloud specimens: ${n} x ${VOX}^3 ${ATLAS_FMT} baked in ${(performance.now() - t0).toFixed(0)} ms`); });
