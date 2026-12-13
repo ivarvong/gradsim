@@ -3,6 +3,7 @@
 // The scene is a stack of layers (layers/*.js). Each one draws one kind of thing from one source and can be
 // switched off without affecting the others. A layer is { id, label, source, draw(f) }, where `f` is the
 // per-frame state built here: camera, matrices, light and time. Layers allocate at creation, not per frame.
+import { createGpuTimer } from "./gfx/gputime.js";
 import { localFrame } from "./world.js";
 import { drawnTile, meshWindow } from "./surroundings.js";
 import { skyLayer } from "./layers/sky.js";
@@ -10,14 +11,15 @@ import { terrainLayer, coverLayer } from "./layers/terrain.js";
 import { waterLayer } from "./layers/water.js";
 import { roadLayer } from "./layers/roads.js";
 import { nightLayer } from "./layers/night.js";
-import { airportLayers } from "./layers/airport.js";
+import { airportLayers, pavementMicro } from "./layers/airport.js";
 import { lightLayer } from "./layers/lights.js";
-import { cloudLayer, coverageThreshold } from "./layers/clouds.js";
+import { cloudLayer, cloudShape, coverageThreshold } from "./layers/clouds.js";
 import { objectLayer } from "./layers/objects.js";
 import { imageryLayer } from "./layers/imagery.js";
 import { cityLights, NLCD } from "./surroundings.js";
 import { glowByAzimuth } from "./gfx/skyglow.js";
-import { program, capabilities, UNITS, FRAME_BINDING, SAMPLER_LIMIT } from "./gfx/gl.js";
+import { texgenSettled } from "./gfx/texgen.js";
+import { program, capabilities, UNITS, FRAME_BINDING, SAMPLER_LIMIT, finishPrograms, warmPrograms } from "./gfx/gl.js";
 import { FRAME, FRAME_GLSL, COMMON_GLSL } from "./gfx/shading.js";
 import { createPipeline } from "./gfx/pipeline.js";
 import { createSkyLuts } from "./gfx/sky-luts.js";
@@ -239,7 +241,23 @@ export const CLOUDS = { ...CLOUD_DEFAULTS };
  * `options.observer` (observer mode, web/observer-page.js): { k: terrestrial refraction, near, far (m), moonAlbedo: { url,
  * near_side_mean }, hide: { lat, lon } (the observer's own building) }. Without it everything is as in flight.
  */
+/** The renderer, made at once (checks, the observer, the bench). */
 export function createRenderer(canvas, world, anchor, detail, options = {}) {
+  const g = buildRenderer(canvas, world, anchor, detail, options);
+  for (;;) { const r = g.next(); if (r.done) return r.value; }
+}
+/**
+ * The same renderer, made in pieces with the event loop let run between them (the flight page): building the world's
+ * layers was one task of 1.6 to 2.5 s on the main thread at every boot, in which nothing else could run.
+ */
+export async function createRendererAsync(canvas, world, anchor, detail, options = {}) {
+  const g = buildRenderer(canvas, world, anchor, detail, options);
+  for (;;) { const r = g.next(); if (r.done) return r.value; await new Promise((res) => setTimeout(res, 0)); }
+}
+/** The procedural textures the renderer will want, started now in their worker (gfx/texgen.js): the page calls it first thing at boot. */
+export function prestartRenderer() { pavementMicro(); cloudShape(); }
+// A generator: each `yield` is a point where the async maker lets the event loop run.
+function* buildRenderer(canvas, world, anchor, detail, options = {}) {
   const gl = canvas.getContext("webgl2", { antialias: false, depth: false, alpha: false, powerPreference: "high-performance" });
   if (!gl) throw new Error("this browser has no WebGL2");
   // `?ldr=1`: the path of a device without float render targets (8-bit targets, every pass tone-maps its own output, no
@@ -251,7 +269,9 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   // object with its scene scale multiplied, made once per change so the pipeline reallocates only then.
   // `govStep` is the frame-rate governor's step (gfx/governor.js ladder): work shed and the scene's scale; null as the tier.
   let govStep = null;
-  const effective = (name) => effectiveTier(name, govStep);
+  // `renderScale` is the frame pacer's knob (setRenderScale): the scene target's linear scale on top of the tier's.
+  let renderScale = 1;
+  const effective = (name) => { const t = effectiveTier(name, govStep); return renderScale === 1 ? t : { ...t, sceneScale: t.sceneScale * renderScale }; };
   const frame = localFrame(anchor.lat, anchor.lon, anchor.elevation);
   const anchorMsl = anchor.elevation - world.tile.geoid(anchor.lat, anchor.lon);
   const emptyVao = gl.createVertexArray();
@@ -274,6 +294,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   const luts = createSkyLuts(gl, lightModel.atmosphere, caps.colour, emptyVao);
   luts.setGlow(glowByAzimuth(world.surroundings?.cover ?? null, world.tile, anchor.lat, anchor.lon, (code) => NLCD.find((c) => c.code === code)?.impervious ?? 0));
   const pipeline = createPipeline(gl, caps, emptyVao);
+  yield;
   const fit = gridFit(world.tile, frame);
   const clouds = { ...CLOUDS, threshold: coverageThreshold(detailBytes, detailSize, CLOUDS.coverage) };
 
@@ -299,25 +320,33 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
   const colorArray = createTileArray(gl, { size: 256, mips: 4, internal: gl.SRGB8_ALPHA8, layers: TIERS[tierName].imagery.layers - GLOBE_REGION.color, anisotropy: caps.anisotropy });
   const imagery = imageryLayer({ ...ctx, base: options.base ?? "world/", anchorHeight: anchor.elevation, tier: () => f.tier, shared: () => ({ array: colorArray, scheduler, reserve: GLOBE_REGION.quota }) });
   roads.photo = () => imagery.on;
+  yield;
   let objects = null;
   // The airport: its ground on the physics surface (drawn by the terrain pass), pavement and paint (layers/airport.js).
   // A place without airports (the base-only "conus" place) has no airport layers to build.
   const noAirport = (id, label) => ({ id, label, source: "no airport in this place", draw() {}, inspect: () => ({ drawCalls: 0 }) });
   const airport = world.manifest.airports?.length ? airportLayers({ ...ctx, product: world.airportSurfaces ?? null, base: options.base ?? "world/" })
     : { ground: null, runways: noAirport("runways", "Runways"), markings: noAirport("markings", "Markings") };
+  yield;
   const terrain = terrainLayer({ ...ground, cover, objects: () => objects, imagery: () => imagery, airport: airport.ground, base: options.base ?? "world/", seamInside: () => globe?.seamInside?.() ?? null });
   roads.fine = () => terrain.fineTerrain;
+  yield;
   const clouds_ = cloudLayer(ctx);
+  yield;
   objects = objectLayer({ ...ground, later: world.later, imageryScale: imagery.scale, imagery: () => imagery });
+  yield;
   // Object shadows (gfx/shadow.js): the objects layer casts; drawn into a depth atlas before the scene.
   const shadows = createShadows(gl);
   // The aircraft (layers/aircraft.js): not a world layer; drawn with the opaque layers, its propeller after the clouds.
   const aircraft = createAircraft(gl);
+  yield;
   // Which airframe the frame's vehicle is (f.vehicle.type, web/aircraft/): the SR-71's model is fetched on first use.
   let sr71 = null;
   const airframe = () => (f.vehicle?.type === "sr71" ? (sr71 ??= createSr71(gl, options.aircraftBase ?? "aircraft/")) : aircraft);
   const water = waterLayer(ctx), night = nightLayer({ ...ground, roads, later: world.later, water: water.maps }), sky_ = skyLayer({ ...ctx, later: world.later });
+  yield;
   const lights_ = lightLayer({ ...ctx, water: water.maps });
+  yield;
   const layers = [sky_, terrain, imagery, cover, water, roads, airport.runways, airport.markings, lights_, night, clouds_, objects];
   // The PAPI's housings stand on the airfield whether or not its lights are on: they go with the runways.
   const housings = () => (airport.runways.on && f.regionLayers ? lights_.housings : null);
@@ -381,6 +410,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
     debug: (id, what) => {
       if (id !== "pipeline") return layers.find((l) => l.id === id)?.debug?.(what) ?? null;
       if (what === "samplers") {
+        finishPrograms(gl);
         const all = gl.simSamplers ?? [], most = all.reduce((a, s) => (s.length > a.length ? s : a), []);
         return { limit: SAMPLER_LIMIT, units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), programs: all.length, most: most.length, names: most, over: all.filter((s) => s.length > SAMPLER_LIMIT).map((s) => s.length + ": " + s.join(" ")) };
       }
@@ -426,12 +456,38 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       tierName = name; govStep = step && step.tier === name ? step : null; f.tier = effective(name);
       colorArray.resize(f.tier.imagery.layers - GLOBE_REGION.color);
     },
+    /**
+     * Wait, without holding the main thread, for the driver to compile the programs made so far (gfx/gl.js
+     * warmPrograms): the page awaits it before its first frame. Resolves with the ms it took.
+     */
+    warm: async () => { const t0 = performance.now(); await Promise.all([warmPrograms(gl), texgenSettled()]); return performance.now() - t0; },
     /** The scene target's size in pixels and its scale relative to the tier's (for the frame-time readout). */
-    sceneSize: () => ({ size: pipeline.describe()?.scene ?? null, factor: govStep?.scale ?? 1, step: govStep?.label ?? null }),
+    sceneSize: () => ({ size: pipeline.describe()?.scene ?? null, factor: (govStep?.scale ?? 1) * renderScale, step: govStep?.label ?? (renderScale < 1 ? `scene ${Math.round(renderScale * 100)}%` : null) }),
+    /**
+     * The frame loop's quality knob (flight-page.js, "The loop and the renderer"): draw the scene at `scale` of its
+     * linear resolution (0 < scale <= 1; the canvas keeps its size and the composite upscales). The loop's pacer
+     * moves it to hold a frame rate; what it costs to change is the renderer's (here: the multisampled scene buffers stay
+     * at full size and the scene is drawn into their corner; the single-sample targets after them are allocated again).
+     */
+    setRenderScale(scale) {
+      const s = Math.min(1, Math.max(0.25, Number(scale) || 1));
+      if (s === renderScale) return;
+      renderScale = s; f.tier = effective(tierName);
+    },
+    /**
+     * A timer of what frames cost on the GPU, for the loop's pacer (gfx/gputime.js: begin() at a frame's start, end()
+     * after its last command, poll() every animation frame; `sample(ms)` gets each measurement), or null when the
+     * context cannot tell.
+     */
+    gpuTimer(sample) { const t = createGpuTimer(gl, sample); return t.supported ? t : null; },
     /** The device report's patches: drawn `top` CSS pixels from the top of the screen, or not (null). */
     setReport(top) { reportTop = top; },
     /** Adapt the exposure at once on the next frame (a capture, a reset). */
     snap() { exposure = null; },
+    /** The last frame's picture to the canvas again, nothing else drawn (gfx/pipeline.js again): false before the first frame. */
+    again() { return pipeline.again(); },
+    /** Frames from here on stop short of the canvas, and again() puts them there (gfx/pipeline.js hold). */
+    hold(on) { pipeline.hold(on); },
     /** Runway lights by day: on request (true) or by the rule (false, the default). Returns the setting. */
     runwayLightsByDay(on) { return lights_.byDay(on); },
     /** Forget temporal history (the clouds'): the view jumped (a start, a reset). */
@@ -563,7 +619,9 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       // The target's size and the frame block.
       const density = Math.min(canvas.width / width, SCENE_DENSITY);
       const sceneW = width * density * T.sceneScale, sceneH = height * density * T.sceneScale;
-      const scene = pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH);
+      // The size at the full render scale: the pipeline keeps its multisampled buffers at it (setRenderScale is free).
+      const sceneFull = [sceneW / renderScale, sceneH / renderScale];
+      const scene = pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH, sceneFull);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       f.target = [scene.w, scene.h]; f.dpr = scene.w / width; f.pixel = (r - l) / scene.w;
       frameData.set(f.viewProj, FRAME.viewProj);
@@ -648,7 +706,7 @@ export function createRenderer(canvas, world, anchor, detail, options = {}) {
       shadows.render(f, [objects.on && pick.region ? objects : null, housings(), airframe()], pick.region ? eyeAboveGround(frame, world.tile, anchor.elevation, E) : 1e6, airframe().lamp(f));
       timing.shadows = clock() - t0; t0 = clock();
 
-      pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH);
+      pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH, sceneFull);
       // Alpha 0 marks "nothing drawn yet": the sky (layers/sky.js) fills only those pixels.
       gl.clearColor(0, 0, 0, 0); gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

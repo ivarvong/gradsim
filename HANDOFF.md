@@ -71,6 +71,82 @@ C172 flown on production in real Chrome (replay bit-for-bit, link round trip exa
 `d427253a` reopen on the archived core. The cdp task `gradsim-shared` Chrome has no window and needs a stop + start
 by whoever owns that rule. Ships 10 and 11 in the SHIPLOG.
 
+## Branch `frame-pacing`, 12 December 2026 (not merged, not deployed)
+
+"It feels laggy", in the frame loop. Web only: core `a21aadbe` and every fingerprint unchanged. Notes, tables and the
+measurement scripts: `~/code/lab_notebook/gradsim-pacing-2026-12-12/`.
+
+What it was (measured on a 120 Hz display, M3 Max, canvas 2960 x 1746): the loop drew whenever it could, so frames of
+9 to 16 ms were shown one refresh, then two, by turns (51 to 74 % of intervals at the commonest one); frames queued
+(frame start to glass 61 to 94 ms); the flight advanced 0, 1, 2 or 3 ticks a frame, so the view moved 0 to 7 times its
+neighbours' distance per frame; and the old pacer read a jittered 120 Hz as 144.
+
+What changed:
+- `gfx/pacer.js` rewritten. It is a limiter first: `vsync(now)` every animation frame says draw or let pass, so new
+  pictures are a whole number of refreshes apart (120 Hz: 60 by default; 120 only when the GPU finishes well inside
+  8.3 ms at full scale; 40 or 30 as a last resort). `createRefresh` measures the display from animation frames (the
+  boot's own, then every frame) and follows the window to another display. The scale steps are as before, moved one
+  step at a time on late frames and on the GPU's measured time (`gfx/gputime.js`, new: a fence polled from timers).
+  It is on for every pilot (phones too: the governor keeps the tier, the pacer the rate); off under automation unless
+  `?governor=1` or `?pace=1`; `?pace=0` turns it off.
+- `flight-page.js`: the flight is stepped to the frame's time (ceil, was floor) and the eye is drawn between the last
+  two ticks (`poseAt`, `sim-host.js pose`); a frame spanning whole refreshes advances exactly that, so at 120, 60, 40
+  and 30 Hz every frame flies the same whole number of ticks and is drawn on the newest. Replay playback does the
+  same. Input is still applied at ticks and logged as before.
+- The seam to the renderer is written down at the loop ("THE LOOP AND THE RENDERER" in `flight-page.js`): the loop
+  gives `draw` a camera and a time, both at the frame's presentation instant; `setRenderScale(s)` is the pacer's one
+  knob; `gpuTimer(sample)` is how a renderer reports what frames cost; `settled()` says the world is in. The WebGPU
+  renderer needs those four and nothing of the pacer's.
+- Deleted: the old pacer's `frame()` and its predict-by-pixels model, the page's `refreshProbe`, `governor.frame`.
+  Added for measuring: `sim.pacing()`, `sim.pace(refreshes, scaleStep)`, `sim.frameLog()`, `sim.shown()`,
+  `sim.present("late")`, `?present=late` (draw on one refresh, composite on the next: built, measured, not the default).
+
+Measured after, same machine, by turns with before: 84 to 92 % of new pictures exactly 16.7 ms apart (before 51 to
+74 % at the commonest interval), frame start to glass 28 ms (before 61 to 94), motion beat 0.01 to 0.15 rms (before
+0.49 to 0.92), 98 to 99 % of frames flying exactly 2 ticks when the machine let them, keys, mouse and touch all in the
+next drawn frame. The machine's load average was 11 to 82 from other jobs for the whole session, so the 99 % target
+was not demonstrated; see the notebook for what each run saw.
+
+Left, with numbers:
+- Every change of scale reallocates the render targets (`gfx/pipeline.js allocate`): one frame of 33 to 108 ms. The
+  pacer is tuned to change rarely; a renderer that draws into a fixed target through a viewport would make it free.
+- High to medium is a frame of 0.1 to 1.3 s and is never undone.
+- Cold start: 12 shaders are first compiled in the first second of flight (frames of 342, 358, 109, 108 ms).
+- The high tier costs 17.5 ms at 2960 x 1746 on an M3 Max: it cannot hold 60 at full scale there, and holds it at
+  75 %. Medium costs 10.2 ms, low 4.8 ms.
+- Not tested: a real 60 Hz or 144 Hz panel, a real phone, Safari, Firefox.
+
+Second session (same day, after a usage-limit stop; main merged up to d7f0cde, `feel` included):
+- A change of render scale no longer reallocates the 4x MSAA scene buffers (`gfx/pipeline.js`: kept at the tier's
+  full size, a smaller scene drawn into their corner; only the single-sample targets after them are made again).
+  Scale stepped 10 times at a held 60 Hz: the longest frame after a change 10 to 26 ms (baseline max 26.6), against
+  52, 58, 59 and 350 ms with the old path, load 23 to 33. A 75 % capture checked by eye.
+- Boot: the renderer is built in pieces (`render.js createRendererAsync`, a generator with the event loop let run
+  between layers); the pavement micro-texture and the clouds' shape noise are made in a worker
+  (`gfx/texgen.js`, started first thing at boot); programs are checked on first use and the page awaits
+  `renderer.warm()` (programs and textures) before its first frame. Longest main-thread task of a load 404 ms (was
+  1838 and 2553 ms, same machine, load 35 to 50). The airport, object and building geometry is still built on the
+  main thread (pieces up to ~400 ms): moving it to a worker means each layer taking its mesh as data.
+- The head motion and chase camera step by the frame's span from the loop (was the wall clock).
+- Measured at load 35 to 80 (noisy upper bounds): turn, three by turns: frames on target 66 to 72 % after (52 to 67 %
+  before), adjacent intervals differing 7.5 to 11 % (14 to 42 %), start to glass 28 ms median (37 to 61), motion beat
+  0.24 to 0.44 (0.53 to 0.75), keys in the next drawn frame 92 of 94 (94 of 98). The 99 % target was not reachable
+  under that load; most long frames had 0 to 4 ms of page work. Tables: the notebook's "Second session".
+- Two gate fixes found by budget_check: the non-MSAA scene's depth renderbuffer freed on reallocation, and a tier
+  without volumetric clouds gives back their march targets (7.2 MB at 1280 x 800: the shape noise is now ready at
+  boot, so the starting tier made them).
+- Time to first flyable frame on the real GPU (Metal, three runs each, load 16-25): branch 2.0-2.4 s against main
+  2.5-4.4 s (C172 and SR-71); first input response from navigation 2.4-3.5 s against 3.0-5.2 s. In SwiftShader the
+  sr71_browser_check's 20 s wait for W to reach full throttle fails on main too (1 of 2 by turns at load 17-26): a
+  CPU profile puts 24-28 s in one GL call in layers/objects.js build (the lidar objects arriving), the same with and
+  without this branch's boot changes; the limit was not raised.
+- Gate on c30a639 (origin/main 45b85ea merged, core 2433abc8 in main): `./check.sh` ALL CHECKS PASSED, node 506/0,
+  fingerprints 57e5b99b304dedb4, e7b5571229347870, d550661ce3648150, ff2f3169d137f88e MATCH. Under the lock:
+  sr71_browser_check exit 0 (load 15-36), budget_check exit 0 (load 18-23), browser_check exit 0 (load 24-37),
+  cockpit_check exit 1 at line 210 (its first 60 s wait, load 22-30; it passed at 0dbf5e2 at load 19-28 half an
+  hour earlier). Rerun alone under the lock: cockpit_check exit 0 (load 26-33 -> 17), last line "cockpit: local
+  altimeter setting 29.92 in. Hg; with it the altimeter reads 782 ft at 782 ft MSL; screenshots in shots/".
+
 ## Branch `feel`, 12 December 2026 (on main 806b850, live as 55e0f5e5)
 
 How it feels to fly: the Cessna's arrow keys, sound, camera motion, the landing and the crash as events. Notes,

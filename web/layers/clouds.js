@@ -28,7 +28,8 @@
 import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL, COVERAGE_OCTAVES } from "../gfx/shading.js";
 import { FULLSCREEN_VS, fullscreen, texture2d, target, UNITS } from "../gfx/gl.js";
-import { shapeNoiseSlices, CLOUD_PHASE_GLSL } from "../gfx/cloudnoise.js";
+import { CLOUD_PHASE_GLSL } from "../gfx/cloudnoise.js";
+import { texgen } from "../gfx/texgen.js";
 import { SOLAR_ILLUMINANCE } from "../gfx/atmosphere.js";
 import { MOON_TINT } from "../gfx/light.js";
 
@@ -461,21 +462,21 @@ export function halton(i, b) { let f = 1, r = 0; for (; i > 0; i = Math.floor(i 
 
 const SUBS = [[0, 0], [1, 1], [1, 0], [0, 1]];
 
+/** The clouds' shape noise bytes, made in a worker (gfx/texgen.js); the page starts it at boot. */
+export const cloudShape = () => texgen("shape", SHAPE_SIZE, 4, 11);
+
 export function cloudLayer({ gl, caps, emptyVao }) {
   const march = caps.hdr ? program(gl, FULLSCREEN_VS, MARCH_FS) : null;
   const resolve = caps.hdr ? program(gl, FULLSCREEN_VS, RESOLVE_FS) : null;
   const composites = [program(gl, COMPOSITE_VS, COMPOSITE_FS(false)), program(gl, COMPOSITE_VS, COMPOSITE_FS(true))];
   const sheet = program(gl, SHEET_VS, SHEET_FS);
-  // The shape noise, built a few slices a frame after the first frame (gfx/cloudnoise.js), then a 3D texture.
+  // The shape noise (gfx/cloudnoise.js), made in a worker (gfx/texgen.js: it was 12 ms slices on the main thread
+  // across the first frames of flight), then a 3D texture.
   const shapeTex = gl.createTexture();
   let shapeReady = false;
-  const gen = shapeNoiseSlices(SHAPE_SIZE, 4, 11);
-  const step = () => {
-    const t = performance.now();
-    let r;
-    while (!(r = gen.next()).done) if (performance.now() - t > 12) return setTimeout(step, 0);
+  const step = (bytes) => {
     gl.bindTexture(gl.TEXTURE_3D, shapeTex);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, SHAPE_SIZE, SHAPE_SIZE, SHAPE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, r.value);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, SHAPE_SIZE, SHAPE_SIZE, SHAPE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
     gl.generateMipmap(gl.TEXTURE_3D);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -483,7 +484,7 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     gl.bindTexture(gl.TEXTURE_3D, null);
     shapeReady = true;
   };
-  if (march) setTimeout(step, 0);
+  if (march) cloudShape().then(step).catch((err) => console.warn("cloud shape noise: " + err));
   // Targets: the march (colour + depth, MRT), and two resolved colours (ping-pong history).
   let size = null, histSize = null, up = 1, cur = null, curDepth = null, marchFb = null, hist = [], histFb = [], ping = 0, histValid = false, frameNo = 0;
   const prevViewProj = new Float32Array(16);
@@ -501,6 +502,11 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     histFb = hist.map((t) => { const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return fb; });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     size = [w, h]; histSize = [w * k, h * k]; up = k; histValid = false;
+  };
+  const release = () => {
+    for (const t of [cur, curDepth, ...hist]) if (t) gl.deleteTexture(t);
+    for (const fb of [marchFb, ...histFb]) if (fb) gl.deleteFramebuffer(fb);
+    cur = curDepth = marchFb = null; hist = []; histFb = []; size = histSize = null; histValid = false;
   };
   // The low tier's sheet geometry.
   const grid = [];
@@ -631,7 +637,12 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     prepare(f) {
       mode = volumetric(f) ? "volume" : "sheet";
       if (mode === "volume" && map.want && map.want !== map.drawn) drawShadowMap();
-      if (mode !== "volume") { lastWork = null; return; }
+      if (mode !== "volume") {
+        // A tier without volumetric clouds (low) gives their targets back: 7 MB at 1280 x 800, made by the tier the
+        // page started on now that the shape noise is ready before the first frame (gfx/texgen.js).
+        if (size && !(f.tier.clouds?.scale > 0)) release();
+        lastWork = null; return;
+      }
       const T = f.tier.clouds;
       const w = Math.max(16, Math.round(f.target[0] * T.scale)), h = Math.max(16, Math.round(f.target[1] * T.scale)), k = T.up ?? 1;
       if (!size || size[0] !== w || size[1] !== h || up !== k) allocate(w, h, k);

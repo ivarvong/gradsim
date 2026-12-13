@@ -7,7 +7,10 @@
 import { program, gl3 } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { SURFACE_LIGHT_GLSL } from "../gfx/surface.js";
-import { PAVEMENT_GLSL, microTexture, ALBEDO } from "../gfx/pavement.js";
+import { PAVEMENT_GLSL, ALBEDO } from "../gfx/pavement.js";
+import { texgen } from "../gfx/texgen.js";
+/** The pavement micro-texture's bytes, made in a worker (gfx/texgen.js); the page starts it at boot. */
+export const pavementMicro = () => texgen("micro", 512);
 const ALB_ASPHALT = ALBEDO.asphalt;
 import { GROUND_GLSL } from "./terrain.js";
 import { parseRunway, runwayMarkings } from "../aids.js";
@@ -314,7 +317,17 @@ export function airportLayers({ gl, frame, tile, manifest, caps, product, base =
     };
   });
   const paintTex = tex(atlasW, atlasH, gl.RGBA8, gl.RGBA, atlas, true, gl.CLAMP_TO_EDGE);
-  const MICRO = 512, microTex = tex(MICRO, MICRO, gl.RGBA8, gl.RGBA, microTexture(MICRO), true, gl.REPEAT);
+  // The micro-texture is made in a worker (gfx/texgen.js) and replaces a flat stand-in when it comes; the renderer
+  // waits for it before the first frame (render.js warm), so the stand-in is not seen.
+  const MICRO = 512, microTex = tex(MICRO, MICRO, gl.RGBA8, gl.RGBA, new Uint8Array(MICRO * MICRO * 4).fill(128), true, gl.REPEAT);
+  pavementMicro().then((bytes) => {
+    gl.bindTexture(gl.TEXTURE_2D, microTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MICRO, MICRO, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }).catch((err) => console.warn("pavement micro-texture: " + err));
 
   // Taxiway lines.
   const lines = model ? taxiwayLines(model, frame) : [];
