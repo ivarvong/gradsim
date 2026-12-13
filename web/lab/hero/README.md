@@ -385,6 +385,27 @@ owns `renderer.js`, `lighting.js`, `post.js`, `dof.js`, `photo.js`, `atmosphere.
 and this file. Moving the existing files into the owner's directory is the owner's first commit; keep the exported
 names so `renderer.js` needs only an import-path change.
 
+## Frame budget (lead owns it; `tools/budget.py`, `hero.budget(n)` in `main.js`)
+
+Targets on the reference Mac at 2560x1600: the default tier (`?q=high`) 60 fps = 16.7 ms of GPU frame, ultra 30 fps
+= 33.3 ms. Per-module budgets (ms, high / ultra): core (sky, lighting, AO, TAA, post, the aircraft's shadow layer)
+6.0 / 11.0; terrain and far field 2.0 / 3.5; veg 3.5 / 7.0; world 2.0 / 4.0; scenery 0.7 / 1.3; aircraft 1.0 / 2.0;
+clouds 2.5 / 5.0. A module over its line owns the overrun.
+
+Measuring without a quiet machine: `hero.budget(n)` settles a frozen frame (`loop=0`, nothing moves), then renders it n
+times with a 40 ms gap, each alone on the GPU, and keeps the MINIMUM of every pass's GPU timestamps. Other clients'
+work only ever adds time, and each pass needs only one of its n repeats to land between their bursts, so the sum of
+per-pass minima is the frame's own cost. The span (first pass start to last pass end) minimum is its upper bound: when
+sum/span is 0.9-1.1 the table adds up; under a client that renders continuously the span still holds others' work
+(the script says CONTENDED) and the per-pass sum is the number. Passes that run only in some frames (cached cascades)
+are amortised. Module costs are ablations on the same view and tier: cost = sum(full) - sum(without it), with
+`?veg=0`, `?world=0`, `?skip=terrain|scenery|aircraft`, `?wx=off` for clouds. The aircraft ablation is meaningless in
+the cockpit (it uncovers the world). Run it yourself:
+
+    python3 -m http.server 8000 --directory web &
+    nice uv run -q --with playwright python web/lab/hero/tools/budget.py --base http://127.0.0.1:8000 \
+        --views chase,cockpit,alt3k,clouds --tiers ultra,high [--only full,veg] --out budget.json
+
 ## Capturing frames (rule for every visual agent)
 
 Stills do not wait for the shared Chrome lock. Capture in your own headless Chrome: one browser at a time per agent,
