@@ -5,6 +5,9 @@
 //            5 sun through the crown (the chosen occluder: shadow map, or the module's crownSun on the leaf-area grid)
 //            6 leaf atlas (every painted tile, coloured for the date, and its normal layer)
 //            7 LOD: L0 (indices0) left, L1 (indices1) right, same camera   8 cards (leaf cards outlined, no alpha test)
+//            9 impostor views: the selected tree rendered from 8 x 8 directions over the upper hemisphere in the
+//              hemi-octahedral layout of veg/impostor.js (Brucks 2018), every frame; the cell nearest the camera's
+//              own direction is outlined. A preview: this bakes lit colour, the module bakes material (A, N atlases).
 // Runs on its own: no flight page, no wasm core, no world data.
 // URL: biome= sp= (selected species) day= lat= elev= el= az= ev= occ= ws= wd= wg= stage= oaz= oel= dist= tx= ty= w= h=
 //   t=id:key:val,... (per-tree: seed open lx lz det late gene vig)   g=id:key:val,... (growth-record overrides)
@@ -13,10 +16,10 @@ import { initGPU, shader, m4, v3 } from "../gpu.js";
 import { growTree, VERTEX_BYTES, DENSITY_GRID } from "./grow.js";
 import { SPECIES, SPECIES_INDEX, BIOMES, speciesTable, seasonDay, hopkinsDays } from "./species.js";
 import { paintAtlas } from "./atlas.js";
-import { labWGSL, LAB_FLOATS } from "./lab-wgsl.js";
+import { labWGSL, LAB_FLOATS, IMP_WGSL } from "./lab-wgsl.js";
 
 const Q = new URLSearchParams(location.search), num = (k, d) => (Q.has(k) && Q.get(k) !== "" ? Number(Q.get(k)) : d);
-const STAGES = ["Final", "Albedo", "Normals", "Sky occlusion", "Sun through the crown", "Leaf atlas", "LOD  L0 | L1", "Cards"];
+const STAGES = ["Final", "Albedo", "Normals", "Sky occlusion", "Sun through the crown", "Leaf atlas", "LOD  L0 | L1", "Cards", "Impostor views"];
 const PANEL = 290, RAD = Math.PI / 180, TILES = 2, ATLAS = Number(Q.get("atlas") ?? 256), SHADOW = 4096, G = DENSITY_GRID;
 const TREE_DEF = { seed: 7, open: 0.3, lx: 0, lz: 0, det: 1, late: 0, gene: 0.7, vig: 1 };
 const SHAPES = ["round", "oval", "column", "cone", "plume", "vase", "weep", "shrub"];
@@ -220,20 +223,20 @@ function shadowMatrix(L) {
 
 // ---------------------------------------------------------------- frame ----
 let time = 0, last = performance.now(), frameMs = 0;
-function writeU(buf, B, vpRect, lod, shadowM, L) {
+function writeU(buf, B, vpRect, lod, shadowM, L, offset = 0, over = {}) {
   const u = new Float32Array(LAB_FLOATS);
   u.set(B.vp, 0); u.set(shadowM, 16);
   const iso = new Date(Date.UTC(2026, 0, S.day)).toISOString();
   const wd = S.wd * RAD;
   u.set([...B.eye, time], 32);
   u.set([...L, 0.16 * 2 ** S.ev], 36);
-  u.set([S.stage, S.occ, lod, 0], 40);
-  u.set([Math.sin(wd), -Math.cos(wd), S.ws, S.wg], 44);
+  u.set([over.stage ?? S.stage, S.occ, lod, 0], 40);
+  u.set([Math.sin(wd), -Math.cos(wd), over.ws ?? S.ws, S.wg], 44);
   u.set([seasonDay(iso, S.lat), TILES, world.trees.length, 1 / SHADOW], 48);
   u.set(vpRect, 52);
   u.set([...B.r, B.tan], 56); u.set([...B.u, vpRect[0] / vpRect[1]], 60); u.set([...B.f, 1], 64);
   u.set([0.16, 1, 0, 0], 68);
-  device.queue.writeBuffer(buf, 0, u);
+  device.queue.writeBuffer(buf, offset, u);
 }
 function ensureTargets() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -270,6 +273,8 @@ function render() {
     const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "store" } });
     sp.setPipeline(pipes.shadow); sp.setBindGroup(0, world.bgShadow); drawTrees(sp, 1); sp.end();
   }
+  const impTree = S.stage === 9 ? world.trees.find((x) => x.id === S.sel) : null;
+  if (impTree) bakeImpostor(enc, impTree, sh.m, L);
   const pass = enc.beginRenderPass({
     colorAttachments: [{ view: msaa.cv, resolveTarget: gpu.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "discard", clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
     depthStencilAttachment: { view: msaa.dv, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "discard" } });
@@ -282,12 +287,65 @@ function render() {
     pass.setPipeline(pipes.tree); drawTrees(pass, lod);
   }
   if (S.stage === 6) { pass.setViewport(0, 0, w, h, 0, 1); pass.setBindGroup(0, world.bg); pass.setPipeline(pipes.atlas); pass.draw(3); }
+  if (S.stage === 9) showImpostor(pass, impTree, B, w, h);
   pass.end();
   device.queue.submit([enc.finish()]);
   placeLabels(B, vw, h, x0);
   lab.frame++;
   if (lab.frame % 15 === 1) writeStatus();
   for (const f of waiters.splice(0)) f();
+}
+
+// ---------------------------------------------------------------- impostor views ----
+const IMP_V = 8, IMP_SIZE = 1536, IMP_SLOT = 512;
+let imp = null;
+/** veg/impostor.js's hemi-octahedral map (OCT_WGSL hemiDecode / hemiEncode), on the CPU. */
+const hemiDecode = (u, v) => { const px = u * 2 - 1, py = v * 2 - 1, tx = (px + py) / 2, tz = (px - py) / 2; return v3.norm([tx, 1 - Math.abs(tx) - Math.abs(tz), tz]); };
+const hemiEncode = (d) => { const s = Math.abs(d[0]) + Math.abs(d[1]) + Math.abs(d[2]); return [(d[0] + d[2]) / s / 2 + 0.5, (d[0] - d[2]) / s / 2 + 0.5]; };
+async function initImpostor() {
+  const mod = await shader(gpu, "veg lab impostor view", IMP_WGSL);
+  const pipe = await device.createRenderPipelineAsync({ label: "veg lab impostor view", layout: "auto", vertex: { module: mod, entryPoint: "vsFull" },
+    fragment: { module: mod, entryPoint: "fsImp", targets: [{ format: gpu.format }] }, multisample: { count: 4 },
+    depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "always" } });
+  const T = (sampleCount, format, usage) => device.createTexture({ size: [IMP_SIZE, IMP_SIZE], format, sampleCount, usage });
+  const RA = GPUTextureUsage.RENDER_ATTACHMENT;
+  imp = { pipe, ms: T(4, gpu.format, RA).createView(), depth: T(4, "depth32float", RA).createView(), out: T(1, gpu.format, RA | GPUTextureUsage.TEXTURE_BINDING),
+    uBuf: device.createBuffer({ size: IMP_V * IMP_V * IMP_SLOT, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+    showBuf: device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), world: null };
+  imp.showBG = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: imp.showBuf } },
+    { binding: 1, resource: imp.out.createView() }, { binding: 2, resource: samplers.dens }] });
+}
+function bakeImpostor(enc, t, shadowM, L) {
+  if (imp.world !== world) {   // bind groups follow the world's atlas and density textures
+    imp.world = world;
+    imp.bgs = [...Array(IMP_V * IMP_V)].map((_, k) => device.createBindGroup({ layout: bgl, entries: [
+      { binding: 0, resource: { buffer: imp.uBuf, offset: k * IMP_SLOT, size: LAB_FLOATS * 4 } }, { binding: 1, resource: { buffer: world.trBuf } }, { binding: 2, resource: { buffer: spBuf } },
+      { binding: 3, resource: world.atlasA.createView({ dimension: "2d-array" }) }, { binding: 4, resource: world.atlasN.createView({ dimension: "2d-array" }) },
+      { binding: 5, resource: samplers.atlas }, { binding: 6, resource: world.densT.createView() }, { binding: 7, resource: samplers.dens },
+      { binding: 8, resource: shadowView }, { binding: 9, resource: samplers.shadow }] }));
+  }
+  const m = t.mesh, R = Math.hypot(m.extent, m.top / 2) * 1.02, c = [t.x, m.top / 2, 0], cell = IMP_SIZE / IMP_V;
+  for (let cy = 0; cy < IMP_V; cy++) for (let cx = 0; cx < IMP_V; cx++) {
+    const d = hemiDecode((cx + 0.5) / IMP_V, (cy + 0.5) / IMP_V), eye = v3.add(c, v3.scale(d, 3 * R));
+    const r = Math.abs(d[1]) > 0.999 ? [1, 0, 0] : v3.norm(v3.cross([0, 1, 0], d)), u = v3.cross(d, r);
+    const Tm = m4.identity(); Tm[12] = -eye[0]; Tm[13] = -eye[1]; Tm[14] = -eye[2];
+    const vp = m4.mul(m4.ortho(-R, R, -R, R, R, 5 * R), m4.mul(m4.viewFromBasis(r, u, d), Tm));
+    writeU(imp.uBuf, { vp, eye, r, u, f: v3.scale(d, -1), tan: 1 / 3 }, [cell, cell, cx * cell, cy * cell], 0, shadowM, L, (cy * IMP_V + cx) * IMP_SLOT, { stage: 1, ws: 0 });
+  }
+  const pass = enc.beginRenderPass({ colorAttachments: [{ view: imp.ms, resolveTarget: imp.out.createView(), loadOp: "clear", storeOp: "discard", clearValue: { r: 0, g: 0, b: 0, a: 0 } }],
+    depthStencilAttachment: { view: imp.depth, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "discard" } });
+  pass.setPipeline(pipes.tree); pass.setVertexBuffer(0, t.vb); pass.setIndexBuffer(t.ib, "uint32");
+  for (let k = 0; k < IMP_V * IMP_V; k++) {
+    pass.setViewport((k % IMP_V) * cell, Math.floor(k / IMP_V) * cell, cell, cell, 0, 1);
+    pass.setBindGroup(0, imp.bgs[k]); pass.drawIndexed(t.mesh.indices0.length, 1, 0, 0, t.k);
+  }
+  pass.end();
+}
+function showImpostor(pass, t, B, w, h) {
+  const k = w / innerWidth, x0 = (innerWidth > 900 ? PANEL + 10 : 10) * k, size = Math.min(w - x0 - 20 * k, h - 40 * k);
+  const toCam = v3.norm(v3.sub(B.eye, [t.x, t.mesh.top / 2, 0])), uv = hemiEncode([toCam[0], Math.max(toCam[1], 0), toCam[2]]);
+  device.queue.writeBuffer(imp.showBuf, 0, new Float32Array([x0, 20 * k, size, IMP_V, uv[0], uv[1], k, 0]));
+  pass.setViewport(0, 0, w, h, 0, 1); pass.setPipeline(imp.pipe); pass.setBindGroup(0, imp.showBG); pass.draw(3);
 }
 
 // ---------------------------------------------------------------- labels, status ----
@@ -303,7 +361,7 @@ function buildLabels() {
   }
 }
 function placeLabels(B, vw, h, x0) {
-  const hide = S.stage === 6 || S.stage === 7, dpr = canvas.width / innerWidth || 1;
+  const hide = S.stage === 6 || S.stage === 7 || S.stage === 9, dpr = canvas.width / innerWidth || 1;
   for (const t of world.trees) {
     const p = [t.x, t.mesh.top + 0.6, 0];
     const c = [0, 1, 2, 3].map((r) => B.vp[r] * p[0] + B.vp[4 + r] * p[1] + B.vp[8 + r] * p[2] + B.vp[12 + r]);
@@ -441,6 +499,7 @@ lab.set = (o) => {
 (async () => {
   try {
     await initGpu();
+    await initImpostor();
     device.queue.writeBuffer(spBuf, 0, speciesTable(S.lat, S.elev));
     buildWorld();
     cam.az = Number.isFinite(S.oaz) ? S.oaz : 0; cam.el = Number.isFinite(S.oel) ? S.oel : 6;

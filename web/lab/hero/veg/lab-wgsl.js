@@ -359,4 +359,32 @@ struct GOut { @builtin(position) pos: vec4f, @location(0) world: vec3f }
 }
 `;
 
+/** Stage 9: the impostor bake shown as its texture grid; the cell nearest the camera's direction outlined. */
+export const IMP_WGSL = /* wgsl */`
+struct ImpU { rect: vec4f, cam: vec4f }   // rect: x, y, size (px), views per side; cam: hemi-octahedral uv of the camera, px scale
+@group(0) @binding(0) var<uniform> I: ImpU;
+@group(0) @binding(1) var impT: texture_2d<f32>;
+@group(0) @binding(2) var impS: sampler;
+struct FOut { @builtin(position) pos: vec4f }
+@vertex fn vsFull(@builtin(vertex_index) i: u32) -> FOut {
+  var o: FOut;
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+  return o;
+}
+@fragment fn fsImp(i: FOut) -> @location(0) vec4f {
+  let q = (i.pos.xy - I.rect.xy) / I.rect.z;
+  if (any(q < vec2f(0.0)) || any(q >= vec2f(1.0))) { return vec4f(0.075, 0.08, 0.09, 1.0); }
+  let V = I.rect.w;
+  let cell = q * V;
+  let c = textureSampleLevel(impT, impS, q, 0.0);   // resolved MSAA over a clear of 0: premultiplied by coverage
+  let ch = select(0.16, 0.2, (i32(floor(cell.x * 6.0)) + i32(floor(cell.y * 6.0))) % 2 == 0);
+  var col = vec3f(ch) * (1.0 - c.a) + c.rgb;
+  let f = fract(cell); let ppx = I.rect.z / V;
+  let edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * ppx;
+  if (edge < 0.75 * I.cam.z) { col = vec3f(0.32); }
+  if (all(floor(cell) == floor(I.cam.xy * V)) && edge < 3.0 * I.cam.z) { col = vec3f(1.0, 0.72, 0.42); }
+  return vec4f(col, 1.0);
+}`;
+
 export const labWGSL = () => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + PIGMENT_WGSL + WIND_WGSL + BARK_WGSL + LAB_WGSL;
