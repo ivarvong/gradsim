@@ -172,7 +172,7 @@ fn temperatures_and_pressures_in_cruise() {
     };
     // About 75 % at 8,000 ft (the throttle at 0.75 makes 2,470 rpm), leaned to phi 1.10 (about 50 F rich of peak),
     // thirty minutes: the oil's time constant is about six.
-    let lean = show("cruise 8,000 ft, leaned", &cruise("", 8000.0 * FT, 100.0, 0.75, 0.45, 1800.0));
+    let lean = show("cruise 8,000 ft, leaned", &cruise("", 8000.0 * FT, 100.0, 0.75, 0.53, 1800.0));
     let rich = show("cruise 8,000 ft, full rich", &cruise("", 8000.0 * FT, 100.0, 0.75, 1.0, 600.0));
     let source = "ESTIMATE of O-320 practice; Lycoming 60297-30: below 400 F in economy cruise, 500 F limit";
     check(
@@ -240,14 +240,14 @@ const SAIB: [(f64, f64, Option<f64>); 14] = [
 /// The highest outside temperature (F) at which ice grows on the carburettor's coldest surface, sea level, at dew point
 /// `td` (F), manifold pressure `map` (in. Hg) and equivalence ratio `phi`, and the bore fraction that grows in ten
 /// minutes at `t` (F).
-fn icing_limit(td: f64, map: f64, phi: f64) -> f64 {
-    use simcore::c172::powerplant::{carburettor_surface, ratio_at_dew_point, saturation_ratio};
+fn icing_limit(td: f64, _map: f64, phi: f64) -> f64 {
+    use simcore::c172::powerplant::{carburettor, ratio_at_dew_point, CONDENSATE_MIN};
     let k = |f: f64| (f - 32.0) / 1.8 + 273.15;
     let p0 = air::P0;
     let w = ratio_at_dew_point(k(td), p0);
     let ices = |t: f64| {
-        let surface = carburettor_surface(k(t), phi, map * air::PA_PER_INHG, p0);
-        surface < 273.15 && w > saturation_ratio(surface, map * air::PA_PER_INHG)
+        let c = carburettor(k(t), phi, p0, w);
+        c.surface < 273.15 && c.condensed > CONDENSATE_MIN
     };
     let mut t = td;
     while t < 140.0 && ices(t + 0.5) {
@@ -270,16 +270,14 @@ fn carburettor_ice_against_the_faa_icing_chart() {
     println!("ICING glide limit against the chart's any-icing line: mean {mean:+.1} F, worst {worst:+.1} F");
     let rms = (glide_off.iter().map(|x| x * x).sum::<f64>() / glide_off.len() as f64).sqrt();
     let source = "FAA SAIB CE-09-35 icing chart (digitised, lab notebook gradsim-systems-2026-12-12)";
-    // The model ices wherever the coldest surface is below freezing and the air is supersaturated there: too warm at
-    // low dew points (no bulk-air saturation condition, a temperature-independent evaporated fraction) and capped
-    // near 92 F at high ones (a 60 F surface drop where the chart needs about 74).
+    // The six carburettor constants are fitted to this line (powerplant.rs): a calibration, not a prediction.
     check(
         "Carburettor icing at glide: upper temperature against the chart's line, rms over 14 dew points",
         0.0,
         rms,
-        8.0,
+        4.0,
         false,
-        Expect::Miss,
+        Expect::Calibration,
         "F",
         source,
     );
@@ -365,15 +363,88 @@ fn the_cruise_table_fuel_flows_at_the_recommended_lean_mixture() {
             worst[col].0 * 100.0,
             worst[col].1
         );
-        check(
-            &format!("Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, {name}: mean over {} cells", e.len()),
-            0.0,
-            mean * 100.0,
-            8.0,
-            false,
-            Expect::Miss,
-            "%",
-            "POH 172P fig. 5-8 p. 5-18 (docs/sources); recommended lean 50 F rich of peak EGT (POH sec. 4, recalled)",
-        );
+        let rms = (e.iter().map(|x| x * x).sum::<f64>() / e.len() as f64).sqrt();
+        let source = "POH 172P fig. 5-8 p. 5-18 (docs/sources); recommended lean 50 F rich of peak EGT (POH p. 4-17 fig. 4-4)";
+        let item = format!("Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, {name}");
+        // The mean is the calibration (FULL_RICH, engine.rs); the spread about it is the check.
+        check(&format!("{item}: mean over {} cells", e.len()), 0.0, mean * 100.0, 4.0, false, Expect::Calibration, "%", source);
+        check(&format!("{item}: rms over {} cells", e.len()), 0.0, rms * 100.0, 7.0, false, Expect::Pass, "%", source);
     }
+}
+
+#[test]
+#[ignore] // a fitting aid: cargo test --test c172_engine fit_breathing -- --ignored --nocapture
+fn fit_breathing() {
+    let veh = vehicle();
+    let at =
+        Intake { pressure: air::P0, temperature: air::T0, qbar: 0.0, fuel: true, failed: false, ice: 0.0, condition: Condition::NORMAL };
+    let flow = |b: f64| {
+        let mut e = veh.data.engine.clone();
+        e.breathing = b;
+        let e = e.rate().unwrap();
+        let o = e.evaluate(2700.0 / RPM, &controls(1.0, 1.0), &at);
+        (o.fuel_flow * GPH, o.brake_power / 745.7)
+    };
+    let (mut lo, mut hi) = (0.3, 1.2);
+    for _ in 0..50 {
+        let mid = 0.5 * (lo + hi);
+        if flow(mid).0 < 13.7 {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    println!("FIT breathing {:.5}: {:?}", 0.5 * (lo + hi), flow(0.5 * (lo + hi)));
+}
+
+/// Lycoming 60297-30 fig. 3-9, p. 3-17 (O-320-B2E, -D2J, sea level and altitude performance, maximum-power mixture,
+/// standard temperature; curve 13381): full-throttle horsepower read from the chart (about +-1 hp) at each 2,000 ft,
+/// sea level to 14,000, at 2700, 2600 and 2500 rpm.
+const FIG_3_9: [(f64, [f64; 8]); 3] = [
+    (2700.0, [160.0, 150.0, 140.0, 129.6, 120.7, 111.1, 103.1, 95.1]),
+    (2600.0, [155.0, 145.5, 134.7, 125.4, 116.7, 107.7, 99.7, 92.1]),
+    (2500.0, [150.0, 140.0, 131.0, 121.7, 113.1, 105.0, 97.1, 89.7]),
+];
+
+#[test]
+fn full_throttle_power_against_lycomings_altitude_chart() {
+    let veh = vehicle();
+    let st = Standard::new();
+    let mut errors = Vec::new();
+    for (rpm, row) in FIG_3_9 {
+        let mut line = format!("LAPSE {rpm:.0} rpm:");
+        for (i, published) in row.iter().enumerate() {
+            let h = 2000.0 * i as f64 * FT;
+            let at = Intake {
+                pressure: st.pressure_at(h),
+                temperature: st.temperature_at(h),
+                qbar: 0.0,
+                fuel: true,
+                failed: false,
+                ice: 0.0,
+                condition: Condition::NORMAL,
+            };
+            // Maximum-power mixture: the best the lever finds.
+            let best = (0..=60)
+                .map(|k| veh.data.engine.evaluate(rpm / RPM, &controls(1.0, 0.4 + 0.01 * k as f64), &at).brake_power / 745.7)
+                .fold(0.0, f64::max);
+            line += &format!(" {best:.1}/{published:.1}");
+            errors.push((best - published) / published);
+        }
+        println!("{line}");
+    }
+    let mean = errors.iter().sum::<f64>() / errors.len() as f64;
+    let worst = errors.iter().fold(0.0_f64, |a, b| if b.abs() > a.abs() { *b } else { a });
+    let source = "Lycoming 60297-30 fig. 3-9 p. 3-17 (read from the chart, about 1 hp)";
+    check(
+        "Full-throttle power, maximum-power mixture, 24 points sea level to 14,000 ft: mean error",
+        0.0,
+        mean * 100.0,
+        3.0,
+        false,
+        Expect::Pass,
+        "%",
+        source,
+    );
+    check("The same: worst point", 0.0, worst * 100.0, 6.0, false, Expect::Pass, "%", source);
 }

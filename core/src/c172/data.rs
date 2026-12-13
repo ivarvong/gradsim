@@ -45,16 +45,17 @@ pub enum DataError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineData {
     /// Gross IMEP over manifold pressure (dimensionless): gross IMEP = a0 MAP charge(backflow, p_exhaust, MAP)
-    /// sqrt(T0 / T_inlet). DERIVED from the rating: the value that gives 160 hp at 2700 rpm, full throttle, best-power
-    /// mixture, sea level standard, static (FAA TCDS 3A12).
+    /// sqrt(T0 / T_inlet). DERIVED from the rating: the value that gives 160 hp at 2700 rpm, full throttle, full rich
+    /// (the rating curve is drawn full rich: Lycoming 60297-30 fig. 3-5 p. 3-13), sea level standard, static (FAA TCDS
+    /// 3A12).
     pub a0: f64,
     /// Factor k on the residual gas of `charge`: 1, the residual as NACA Report 108 computes it (no extra back-flow).
     pub backflow: f64,
     pub mixture_power: Table,
     pub egt_drop: Table,
-    /// Breathing efficiency in the volumetric-efficiency relation. CALIBRATED: 13.7 gal/h at 160 hp, best-power
-    /// mixture (phi 1.2), the fuel flow Lycoming publishes for the engine at rated power (60297-30 fig. 3-10, one
-    /// figure used as a reference value; README, Sources).
+    /// Breathing efficiency in the volumetric-efficiency relation. CALIBRATED: 13.7 gal/h at 160 hp, 2700 rpm, full
+    /// rich, sea level (Lycoming 60297-30 fig. 3-5 p. 3-13: specific consumption 0.52 lb/(hp h) at full throttle;
+    /// fig. 3-10 p. 3-18 extrapolated to 100 %). The `fit_breathing` test bisects it.
     pub breathing: f64,
     /// Throttle bore open areas, m^2. ESTIMATE and CALIBRATED (see `c172::engine`).
     pub throttle_max: f64,
@@ -82,7 +83,7 @@ impl EngineData {
             backflow: 1.0,
             mixture_power,
             egt_drop,
-            breathing: 0.942,
+            breathing: 0.8198,
             throttle_max: 1.29e-3,
             throttle_idle: 0.24e-4,
             ram_recovery: 0.7,
@@ -95,7 +96,7 @@ impl EngineData {
 
     /// Set `a0` from the rating: the gross IMEP that 160 hp at 2700 rpm needs (brake MEP, friction as the engine
     /// applies it, and pumping across the open throttle), over what a0 = 1 gives at the full-throttle manifold
-    /// pressure (sea level standard, static, best-power mixture).
+    /// pressure (sea level standard, static, full rich).
     pub fn rate(mut self) -> Result<EngineData, DataError> {
         use super::engine::{friction_mep, DISPLACEMENT, RATED_POWER, RATED_RPM, RPM};
         let (p0, t0) = (crate::air::P0, crate::air::T0);
@@ -104,7 +105,8 @@ impl EngineData {
         let (map, _) = self.manifold(w, 1.0, 0.0, p0, t0, p0);
         let bmep = RATED_POWER / (DISPLACEMENT * w / (4.0 * core::f64::consts::PI));
         let need = bmep + friction_mep(w) * crate::num::tanh(w / 2.0) + (p0 - map);
-        let per_unit = self.gross_imep(map, p0, t0);
+        // At full rich: Lycoming's rating curve is drawn full rich (60297-30 fig. 3-5, p. 3-13).
+        let per_unit = self.gross_imep(map, p0, t0) * linear(&self.mixture_power, super::engine::FULL_RICH);
         if !(per_unit > 0.0 && need.is_finite()) {
             return Err(DataError::EngineRating);
         }

@@ -43,8 +43,10 @@ pub const RATED_RPM: f64 = 2700.0;
 pub const RPM: f64 = 60.0 / (2.0 * PI);
 /// Stoichiometric fuel-air ratio of gasoline.
 pub const STOICHIOMETRIC: f64 = 0.0667;
-/// Full-rich equivalence ratio at sea level, standard. CHOSEN (typical carburettor full-rich setting).
-pub const FULL_RICH: f64 = 1.45;
+/// Full-rich equivalence ratio at sea level, standard. CALIBRATED: with the rating anchored full rich (Lycoming
+/// 60297-30 fig. 3-5 p. 3-13: 160 hp, 13.7 gal/h), to the mean of the POH 172P fig. 5-8 cruise fuel flows at the
+/// recommended lean mixture (tests/c172_engine.rs).
+pub const FULL_RICH: f64 = 1.36;
 /// Carburettor heat temperature rise at full heat, K (90 F). FROM MEMORY, UNVERIFIED.
 pub const CARB_HEAT_RISE: f64 = 50.0;
 /// Power with one magneto, as a fraction of both (a slower burn). CHOSEN to give a 50-100 rpm drop at run-up
@@ -261,7 +263,12 @@ impl EngineData {
     /// The engine's air mass flow (kg/s) at manifold pressure `map` and crankshaft speed `w`, and its slope with `map`.
     fn demand<T: Scalar>(&self, w: T, inlet_t: T, ambient: T, map: T) -> (T, T) {
         let (vol, slope) = volumetric(self.breathing, map, ambient);
+        // Volumetric efficiency rises as sqrt(T / T0) (the same relation as the power's temperature correction, module
+        // doc): the air taken per cycle, and so the fuel, goes as the power does, and the fuel per horsepower does not
+        // depend on the air's temperature (the 172P's cruise table: about 0.111 gal/h per percent at every
+        // temperature, fig. 5-8).
         let k = w * DISPLACEMENT / (inlet_t * (4.0 * PI * crate::air::R));
+        let k = k * num::sqrt(inlet_t / crate::air::T0);
         (vol * map * k, (vol + map * slope) * k)
     }
 

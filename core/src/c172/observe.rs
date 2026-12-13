@@ -275,8 +275,7 @@ pub fn readout(
     let bus = el.bus;
     let pl = &d.engine.plant;
     let condition = d.condition(s.body.stores[ENGINE], pressures.0.max(1.0));
-    let carburettor_temperature =
-        super::powerplant::carburettor_surface(inlet_temperature, p.engine.phi, p.engine.manifold_pressure, pressures.1.max(1.0));
+    let carburettor_temperature = super::powerplant::carburettor(inlet_temperature, p.engine.phi, pressures.0, pl.moisture).surface;
     Readout {
         calibrated_airspeed: cas,
         indicated_airspeed: ias,

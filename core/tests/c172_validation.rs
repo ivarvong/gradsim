@@ -551,12 +551,13 @@ fn throttle_for(
 fn engine_against_the_rating_and_public_relations() {
     let veh = vehicle();
     let intake = sea_level_intake();
-    let best_power = lever_for(1.2);
+    // Lycoming draws the rating full rich (60297-30 fig. 3-5 p. 3-13).
+    let full_rich = 1.0;
     let st = Standard::new();
     // The rating sets the engine's one power constant: 160 hp at 2700 rpm, full throttle, sea level static.
-    let rated = veh.data.engine.evaluate(2700.0 / RPM, &engine_controls(1.0, best_power), &intake);
+    let rated = veh.data.engine.evaluate(2700.0 / RPM, &engine_controls(1.0, full_rich), &intake);
     check(
-        "Rated power, 2700 rpm, full throttle, best-power mixture, sea level static",
+        "Rated power, 2700 rpm, full throttle, full rich, sea level static",
         160.0,
         rated.brake_power / 745.7,
         0.5,
@@ -624,35 +625,39 @@ fn engine_against_the_rating_and_public_relations() {
         "in. Hg",
         "PHAK ch. 7 (below ambient when running); a loss of about 1 in. Hg (ESTIMATE, throttle bore)",
     );
-    // Fuel: 13.7 gal/h at 100 % best power (the calibration), then the minimum-fuel-flow line at 75 % and 60 % with the
-    // mixture at best economy (peak EGT, phi 1.0).
+    // Fuel: 13.7 gal/h at 100 % full rich (the calibration: fig. 3-5's 0.52 lb/(hp h) at full throttle), then fig.
+    // 3-10's minimum-fuel-flow line at 75 % and 60 % (8.7 and 7.0 gal/h; the line steps up to full rich past about
+    // 76 %). The 8.8 gal/h sometimes quoted is the p. 3-8 operating-conditions table's economy cruise, 65 % at 2350
+    // rpm, not this line.
     let gph = |e: &simcore::c172::engine::EngineOutput| e.fuel_flow * 3600.0 / simcore::c172::mass::GALLON_KG;
-    let (_, full) = throttle_for(&veh, 2700.0, best_power, 160.0 * 0.999, &intake);
+    let (_, full) = throttle_for(&veh, 2700.0, full_rich, 160.0 * 0.999, &intake);
     check(
-        "Fuel flow at 100 % power, best-power mixture",
+        "Fuel flow at 100 % power, full rich",
         13.7,
         gph(&full),
         0.2,
         false,
         Expect::Calibration,
         "gal/h",
-        "Lycoming 60297-30 fig. 3-10",
+        "Lycoming 60297-30 fig. 3-5 p. 3-13 (0.52 lb/(hp h)), fig. 3-10 p. 3-18",
     );
-    // "Minimum fuel flow" is the leanest the engine makes that power on: search the mixture for the least fuel.
-    for (percent, published) in [(75.0, 8.8), (60.0, 7.0)] {
-        let least = (0..=30)
+    // Fig. 3-10's line is the leaning limit Lycoming allows at and below 75 %: the lever leaned to peak EGT (60297-30
+    // p. 3-5, best economy). Search the mixture for the hottest exhaust at that power and read its fuel flow.
+    for (percent, published) in [(75.0, 8.7), (60.0, 7.0)] {
+        let least = (0..=60)
             .map(|i| lever_for(0.80 + 0.01 * i as f64))
-            .map(|m| gph(&throttle_for(&veh, 2500.0, m, 160.0 * percent / 100.0, &intake).1))
-            .fold(f64::MAX, f64::min);
+            .map(|m| throttle_for(&veh, 2500.0, m, 160.0 * percent / 100.0, &intake).1)
+            .max_by(|a, b| a.egt.total_cmp(&b.egt))
+            .map_or(f64::NAN, |e| gph(&e));
         check(
-            &format!("Minimum fuel flow at {percent:.0} % power, 2500 rpm"),
+            &format!("Minimum fuel flow (peak EGT) at {percent:.0} % power, 2500 rpm"),
             published,
             least,
             0.10,
             true,
             Expect::Pass,
             "gal/h",
-            "Lycoming 60297-30 fig. 3-10",
+            "Lycoming 60297-30 fig. 3-10 p. 3-18 (minimum fuel flow line)",
         );
     }
 }
@@ -689,7 +694,8 @@ fn propeller_and_engine_together() {
         s = step(&veh, &env, &s, &idle);
     }
     check("Idle rpm, throttle closed, full rich", 650.0, rpm(&s), 50.0, false, Expect::Calibration, "rpm", "POH (recalled, about 600-700)");
-    // Magneto check at 1800 rpm: the drop on one magneto (handbook: not over 125 rpm, 50 rpm between magnetos).
+    // Magneto check at 1800 rpm: the drop on one magneto (Lycoming: not over 175 rpm, 50 rpm between magnetos; the
+    // 172P handbook's 125 rpm, recalled).
     let run_up = |mags: simcore::controls::Magnetos, heat: f64| {
         let mut s = spawn(&veh, &env, &anchor, Spawn::Parked);
         let mut u = held;
@@ -722,14 +728,14 @@ fn propeller_and_engine_together() {
     };
     let drop = run_up(simcore::controls::Magnetos::Left, 0.0);
     check(
-        "Magneto drop at an 1800 rpm run-up (within the 125 rpm limit)",
+        "Magneto drop at an 1800 rpm run-up (inside the 125 rpm POH and 175 rpm Lycoming limits)",
         75.0,
         drop,
         50.0,
         false,
         Expect::Calibration,
         "rpm",
-        "POH sec. 4 (recalled: under 125 rpm)",
+        "Lycoming 60297-30 sec. 3 ground run-up: not over 175 rpm, 50 rpm between magnetos; 172P POH sec. 4: 125 rpm (recalled)",
     );
     let heat = run_up(simcore::controls::Magnetos::Both, 1.0);
     println!("carburettor heat at the run-up: {heat:.0} rpm drop");
@@ -1135,6 +1141,7 @@ fn flown_landing(scenario: &Scenario, flaps: usize, brake: f64, into_wind: f64) 
     let (mut t, mut integral, mut stop_from, mut bank) = (0.0_f64, 0.0_f64, None::<f64>, 0.0_f64);
     let (mut yaw_integral, mut track_integral, mut held_elevator) = (0.0_f64, 0.0_f64, 0.0_f64);
     let mut flare_from: Option<f64> = None;
+    let mut roll_integral = 0.0_f64;
     let mut last_cas = start.c172.unwrap().calibrated_airspeed;
     while t < 150.0 {
         let s = session.snapshot();
@@ -1151,11 +1158,18 @@ fn flown_landing(scenario: &Scenario, flaps: usize, brake: f64, into_wind: f64) 
             track_integral += (across * 0.02 + drift * 0.1) * dt;
         }
         let bank_target = (-across * 0.03 - drift * 0.2 - track_integral * 0.3).clamp(-0.35, 0.35);
+        // In the flare the pilot adds aileron as the speed decays to keep the upwind wing down (AFH ch. 9: the upwind
+        // wheel touches first; more and more aileron as the airplane slows): an integral on the bank error.
+        // And the upwind wing stays at least 2 degrees down to the touchdown.
+        let bank_target = if flare_from.is_some() { bank_target.max(into_wind * 0.035) } else { bank_target };
+        if flare_from.is_some() && !ground {
+            roll_integral += (bank_target - s.roll.radians()) * dt;
+        }
         // On the ground: aileron held into the wind, more as the speed goes (AFH ch. 9, crosswind landing roll).
         let roll = if ground {
             (-s.roll.radians() * 2.0 - s.body_rate[0] * 0.5 + into_wind * (1.0 - ias / (60.0 * KT)).clamp(0.3, 1.0)).clamp(-1.0, 1.0)
         } else {
-            ((bank_target - s.roll.radians()) * 2.5 - s.body_rate[0] * 0.6).clamp(-1.0, 1.0)
+            ((bank_target - s.roll.radians()) * 2.5 + roll_integral * 0.5 - s.body_rate[0] * 0.6).clamp(-1.0, 1.0)
         };
         let yaw = if ground {
             // Rudder and nosewheel keep the centreline; the air-borne trim of the crab comes out.

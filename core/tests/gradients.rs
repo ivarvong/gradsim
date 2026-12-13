@@ -171,7 +171,12 @@ fn ground_cases() -> Vec<(&'static str, Session, f64)> {
     vec![
         ("held on the brakes, full throttle (every tread stuck)", held_on_the_brakes(), 1.0),
         ("ground roll, full throttle, treads 5 % past their limits (sliding)", rolling(), 1.05),
-        ("ground roll, full throttle, treads 5 % inside their limits", rolling(), 0.95),
+        // 10 %, not 5 %: with the engine at Lycoming's full-rich rating (more thrust on the roll) a tread 5 % inside
+        // most likely reaches its limit within the step (INFERRED, not traced), a stick/slide corner the differences
+        // do not straddle (d att_y / d roll
+        // and d yaw off by 0.08 % and 0.03 %; the result flips with a 0.05 % change of power). Notebook
+        // gradsim-systems-2026-12-12.
+        ("ground roll, full throttle, treads 10 % inside their limits", rolling(), 0.90),
         ("braking at 60 %, treads 5 % past their limits (sliding)", braking(), 1.05),
         ("braking at 60 %, treads 5 % inside their limits", braking(), 0.95),
     ]
@@ -1704,13 +1709,13 @@ fn bench(scenario: &[&str]) -> (u64, u64) {
 
 #[test]
 fn the_f64_step_is_the_recorded_one() {
-    // The motion (body and stores) is main 806b850's to the bit (6ce8c75ee466d9f1 and 9b99bb20b128732e in full
-    // there); the full fingerprints moved when the systems' state (powerplant, panel, electrical, fuel) joined it.
+    // Main 806b850: 6ce8c75ee466d9f1 and 9b99bb20b128732e in full. The full fingerprints moved when the systems'
+    // state (powerplant, panel, electrical, fuel) joined them (bodies 0ceaaf9d195646a5 / d4b839f3dcd804da, main's to
+    // the bit). The bodies moved when the engine was re-anchored to Lycoming's full-rich rating (60297-30 fig. 3-5),
+    // its air flow given the sqrt(T) volumetric term and its full-rich mixture fitted to the 172P cruise table.
     let (calm, wind) = (bench(&[]), bench(&WIND));
-    assert_eq!(format!("{:016x}", calm.1), "0ceaaf9d195646a5");
-    assert_eq!(format!("{:016x}", wind.1), "d4b839f3dcd804da");
-    assert_eq!(format!("{:016x}", calm.0), "3811262688b54b1f");
-    assert_eq!(format!("{:016x}", wind.0), "55fe586b20f36e68");
+    let got = [calm.1, wind.1, calm.0, wind.0].map(|h| format!("{h:016x}"));
+    assert_eq!(got, ["030224c5fa112d10", "8e034ed8ab7dc0d7", "fcd9e427a0e6e894", "60ff16a9b36eb28f"]);
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------

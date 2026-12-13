@@ -21,11 +21,13 @@
 //!   drawn back in with the air at a fraction per cycle that grows with the walls' temperature. These are CHOSEN to
 //!   reproduce the handbook's starting procedures (prime a cold engine, not a hot one; a flooded engine clears with
 //!   the mixture at idle cut-off and the throttle open), which the validation table checks as behaviour.
-//! - Carburettor ice: the air in the carburettor cools by the fuel's evaporation (latent heat of avgas about 350
-//!   kJ/kg, FROM MEMORY) and by expansion past the throttle plate; moisture above saturation at the cooled surface
-//!   deposits there, as ice when the surface is below freezing (PHAK FAA-H-8083-25C ch. 7: a temperature drop of up
-//!   to 70 F; ice with outside air from 20 F to 70 F with visible moisture or high humidity). The deposition's capture
-//!   fraction is CHOSEN; the FAA's icing-probability chart is the check (validation table).
+//! - Carburettor ice (`carburettor`): the charge cools in the venturi as the fuel evaporates, by more in warm air
+//!   (more of the fuel evaporates there) and in proportion to the fuel; where the bulk air falls below its dew point
+//!   water condenses, and the condensation's latent heat warms the stream back; ice forms where the coldest surface
+//!   (the throttle plate, colder than the bulk) is below freezing and enough water has condensed. PHAK FAA-H-8083-25C
+//!   ch. 7 gives the mechanism and a drop of up to 60-70 F. The six constants are FITTED to the FAA's icing chart (SAIB
+//!   CE-09-35, the "icing, glide and cruise power" line, digitised: lab notebook gradsim-systems-2026-12-12) by a grid
+//!   search, rms 3.0 F over 14 dew points from 15 to 80 F.
 //! - Detonation: a knock index rising with manifold pressure, charge temperature and head temperature, worst near
 //!   the stoichiometric mixture (FAA-H-8083-25C ch. 7, detonation: high power, high temperature, too lean a mixture);
 //!   its scale is CHOSEN so a normally operated engine never knocks (100LL, compression 8.5).
@@ -48,7 +50,7 @@ pub const HOTTEST_PHI: f64 = 1.05;
 /// Heat capacity of the heads and barrels, J/K: four cylinders of about 9 kg at 700 J/(kg K). ESTIMATE.
 pub const HEAD_CAPACITY: f64 = 25_000.0;
 /// Cooling conductance of the heads, W/K per (kg/(m^2 s))^0.6 of cooling-air mass flux. CALIBRATED (module doc).
-pub const HEAD_COOLING: f64 = 27.0;
+pub const HEAD_COOLING: f64 = 23.6;
 /// Speed of the propeller's jet over the cowl at full power, static, m/s (the airframe model's slipstream).
 pub const JET_SPEED: f64 = 32.6;
 /// Heat capacity of the oil and the crankcase it warms, J/K, per quart of oil and fixed. ESTIMATES (oil 0.83 kg a
@@ -59,7 +61,7 @@ pub const CASE_CAPACITY: f64 = 40_000.0;
 pub const OIL_FRICTION_SHARE: f64 = 0.7;
 pub const OIL_FUEL_SHARE: f64 = 0.02;
 /// The oil cooler's conductance, W/K per (kg/(m^2 s))^0.6. CALIBRATED (module doc).
-pub const OIL_COOLING: f64 = 13.5;
+pub const OIL_COOLING: f64 = 12.5;
 /// Oil quantity, US quarts: the sump's capacity (POH p. 1-4: sump 7 quarts) and the level below which the pump's
 /// pickup draws air (ESTIMATE).
 pub const OIL_FULL: f64 = 7.0;
@@ -100,14 +102,21 @@ pub const KNOCK_CHT_SPAN: f64 = 40.0;
 /// Damage per second of knock intensity, and the friction rise and damage rate of oil starvation. CHOSEN.
 pub const KNOCK_DAMAGE: f64 = 0.004;
 pub const STARVATION_DAMAGE: f64 = 0.02;
-/// Carburettor: evaporative cooling for the full charge's fuel, K per unit equivalence ratio (avgas latent heat
-/// 350 kJ/kg x 0.0667 / 1.005 kJ/(kg K); FROM MEMORY), and the share of the fuel that evaporates before the throttle
-/// plate. ESTIMATES.
-pub const EVAPORATIVE_DROP: f64 = 23.2;
-pub const EVAPORATED: f64 = 0.85;
-/// Of the expansion's temperature drop past the plate, the share the plate's surface sees (one minus a recovery
-/// factor of about 0.85). ESTIMATE.
-pub const PLATE_EXPANSION: f64 = 0.15;
+/// Carburettor (module doc; FITTED to the SAIB chart): the venturi's bulk cooling at equivalence ratio `CARB_PHI`, in
+/// warm air (K), the inlet temperature where it starts (K) and the scale over which it grows (K), so that the drop is
+/// `CARB_DROP` phi / `CARB_PHI` (1 - exp(-(T - `CARB_ONSET`) / `CARB_SCALE`)); the throttle plate's surface below
+/// the bulk (K); the share of the condensate's latent heat kept by the stream; the condensate (kg of water per kg of
+/// air) below which no ice forms; and the venturi's pressure over the inlet's.
+pub const CARB_DROP: f64 = 46.0;
+pub const CARB_PHI: f64 = 1.3;
+pub const CARB_ONSET: f64 = 255.372;
+pub const CARB_SCALE: f64 = 55.0;
+pub const PLATE_BELOW_BULK: f64 = 12.0;
+pub const LATENT_KEPT: f64 = 0.3;
+pub const CONDENSATE_MIN: f64 = 0.0003;
+pub const VENTURI_PRESSURE: f64 = 0.95;
+/// Latent heat of condensation over the specific heat of air, K per kg/kg of water.
+pub const LATENT_OVER_CP: f64 = 2.5e6 / 1005.0;
 /// Ice: the mass that covers the whole bore (kg), and the fraction of the moisture above saturation that deposits.
 /// CHOSEN.
 pub const ICE_FULL: f64 = 0.025;
@@ -255,13 +264,32 @@ pub fn ratio_at_dew_point(dew: f64, p: f64) -> f64 {
     saturation_ratio(dew, p)
 }
 
-/// The carburettor's coldest surface, K: the inlet air (carburettor heat included) cooled by the fuel that
-/// evaporates before the throttle plate and by the expansion past it. `phi` is the metered equivalence ratio,
-/// `map` and `p0` the manifold and inlet pressures.
-pub fn carburettor_surface(inlet: f64, phi: f64, map: f64, p0: f64) -> f64 {
-    let r = (map / p0.max(1.0)).clamp(0.528, 1.0);
-    let expansion = inlet * (1.0 - num::pow(r, 0.2857));
-    inlet - EVAPORATIVE_DROP * EVAPORATED * phi.clamp(0.0, 2.0) - PLATE_EXPANSION * expansion
+/// The carburettor's state for an inlet temperature (K, carburettor heat included), the metered equivalence ratio,
+/// the inlet pressure (Pa) and the air's water mixing ratio (kg/kg).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Carburettor {
+    /// The bulk charge's temperature after the venturi, condensation's warming included, K.
+    pub bulk: f64,
+    /// The throttle plate's surface, K.
+    pub surface: f64,
+    /// Water condensed out of the air, kg per kg of air.
+    pub condensed: f64,
+}
+
+pub fn carburettor(inlet: f64, phi: f64, p0: f64, moisture: f64) -> Carburettor {
+    let warmth = 1.0 - num::exp(-(inlet - CARB_ONSET).max(0.0) / CARB_SCALE);
+    let dry = inlet - CARB_DROP * (phi.clamp(0.0, 2.0) / CARB_PHI) * warmth;
+    let p = VENTURI_PRESSURE * p0.max(1_000.0);
+    let mut bulk = dry;
+    if moisture > saturation_ratio(dry, p) {
+        // The latent heat of what condenses warms the stream, so less condenses: the fixed point, damped.
+        for _ in 0..40 {
+            let condensing = (moisture - saturation_ratio(bulk, p)).max(0.0);
+            bulk = 0.5 * bulk + 0.5 * (dry + LATENT_KEPT * LATENT_OVER_CP * condensing);
+        }
+    }
+    let condensed = (moisture - saturation_ratio(bulk, p)).max(0.0);
+    Carburettor { bulk, surface: bulk - PLATE_BELOW_BULK, condensed }
 }
 
 /// One tick of the slow state. `out` is the engine at the end of the integrated tick (None in vacuum), `w` the
@@ -364,8 +392,9 @@ pub fn advance(
     // Carburettor ice: moisture above saturation at the coldest surface, deposited when it is below freezing.
     let inlet = air.temperature + u.carb_heat * engine::CARB_HEAT_RISE;
     let p0 = air.pressure + 0.5 * air.density * air.airspeed * air.airspeed * 0.7;
-    let surface = carburettor_surface(inlet, out.map_or(0.0, |o| if o.fuel_flow > 0.0 { o.phi } else { 0.0 }), map, p0);
-    let excess = (p.moisture - saturation_ratio(surface, map.max(1_000.0))).max(0.0);
+    let carb = carburettor(inlet, out.map_or(0.0, |o| if o.fuel_flow > 0.0 { o.phi } else { 0.0 }), p0, p.moisture);
+    let surface = carb.surface;
+    let excess = (carb.condensed - CONDENSATE_MIN).max(0.0);
     let growth = if surface < 273.15 && air_flow > 0.0 { ICE_CAPTURE * excess * air_flow / ICE_FULL } else { 0.0 };
     let melt = if surface > 273.15 { ICE_MELT * (surface - 273.15) } else { 0.0 };
     let ice = if growth > 0.0 || ice > 0.0 { (ice + (growth * (1.0 - ice) - melt) * dt).clamp(0.0, 1.0) } else { 0.0 };

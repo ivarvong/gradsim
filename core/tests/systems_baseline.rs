@@ -102,10 +102,6 @@ fn failures() -> State {
     })
 }
 
-const WEATHER: u64 = 0x437b_b4e3_ed14_90c6;
-const START: u64 = 0x4505_a3be_9931_3b8b;
-const IDLE_FLAPS: u64 = 0xf825_1c6e_094f_5b20;
-
 #[test]
 fn the_motion_through_the_systems_flights() {
     let got = [
@@ -136,6 +132,17 @@ fn the_motion_through_the_systems_flights() {
     //   fuel wets its intake (`powerplant`): the crank and the catch differ.
     // - idle_flaps: at idle the alternator gives about 13 A, less than the loads and the flap motor's 10 A; the bus
     //   falls to the battery's voltage and the motor runs slower (the handbook's low-voltage light at low rpm).
-    let now = [0x0bc1_912a_041a_639b_u64, WEATHER, START, 0x9b68_1e92_b38c_ac46, 0xfddb_14ff_1488_e7cf, IDLE_FLAPS];
+    // - every flight, since the engine was re-anchored: the rating and the 13.7 gal/h are Lycoming's full-rich figures
+    //   (60297-30 fig. 3-5), the air flow has the sqrt(T) volumetric term, and the full-rich mixture (1.36, was 1.45)
+    //   is fitted to the 172P cruise table's fuel flows. Before that, take_off, failures and weather_dry were main's
+    //   to the bit, weather 437bb4e3ed1490c6, start 4505a3be99313b8b, idle_flaps f8251c6e094f5b20.
+    let now = [
+        0xd623_fc29_78ff_ef43_u64,
+        0x2c90_e526_288f_1e72,
+        0xe648_acfd_cb7a_0bda,
+        0x17ae_ad5f_30b3_ee56,
+        0x1bbe_9907_c64f_aaa8,
+        0x181c_9e42_8e8f_cfd9,
+    ];
     assert_eq!(got.map(|g| g.1), now);
 }

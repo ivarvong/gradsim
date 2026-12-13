@@ -1769,10 +1769,15 @@ Obtained (official hosts; kept outside git, read as untrusted data, except the t
   `https://www.faa.gov/sites/faa.gov/files/03_amtp_ch1.pdf`, `https://www.faa.gov/sites/faa.gov/files/04_amtp_ch2.pdf`.
   Gagg and Farrar's altitude relation, P/P0 = (sigma - 0.117)/0.883 (SAE paper 340096, 1934), is the check on the
   lapse with height; the paper was not obtained, the relation is as commonly quoted.
-- Lycoming O-320 Operator's Manual 60297-30 (publicly downloadable from lycoming.com): used only for three fuel-flow
-  figures read as reference values (fig. 3-10: 13.7 gal/h at rated power, best-power mixture; 8.8 and 7.0 gal/h
-  minimum at 75 % and 60 % power, 2500 rpm) and the engine's specification (319.8 cu in, compression 8.5). No chart
-  or table from it is reproduced or fitted.
+- Lycoming O-320 Operator's Manual 60297-30, 3rd ed. (publicly downloadable from lycoming.com; copyrighted, so
+  numbers only): fig. 3-5 p. 3-13 (the sea-level power curve is drawn full rich: 160 hp at 2700 rpm, specific
+  consumption 0.52 lb/(hp h) at full throttle, so 13.7 gal/h; the rating and the breathing are calibrated there),
+  fig. 3-9 p. 3-17 (full-throttle power against altitude at 2500-2700 rpm, a validation), fig. 3-10 p. 3-18 (the
+  minimum-fuel-flow line, the peak-EGT limit at and below 75 %: 8.7 gal/h at 75 %, 7.0 at 60 %), p. 3-5 (best
+  economy at peak EGT), p. 3-7 (oil pressure 115 psi maximum at start), sec. 3 run-up (magneto drop not over 175
+  rpm, 50 rpm between). The 8.8 gal/h earlier quoted here is the p. 3-8 operating-conditions table's economy cruise,
+  65 % at 2350 rpm, not the minimum-fuel line. Specification: 319.8 cu in, compression 8.5. No chart or table is
+  reproduced.
 - FAA-H-8083-25C, Pilot's Handbook of Aeronautical Knowledge: manifold pressure, carburettor heat (a power loss "up to
   15 percent") and icing (ch. 7), density altitude examples, ground effect, pitot-static blockages and gyro instruments (ch. 8), VSI lag, and fig. 11-24, the 172P's short-field take-off chart (2,400 lb,
   flaps 10, lift-off 51 KIAS, grass +15 %, -10 % per 9 kt headwind).
@@ -1937,20 +1942,28 @@ air and the 300-second bench flights (`core/tests/gradients.rs`) are main's to t
 weather flight with `carb_icing` (the ice now grows from the moisture, not at a fixed rate), the engine start (the
 starter is fed by the battery, whose voltage sags under the starter's current, and a cold engine's fuel wets its intake), and idling
 with the flaps running (at idle the alternator gives less than the loads; the bus falls to the battery's voltage and
-the flap motor runs slower).
+the flap motor runs slower). Then every flight moved, by decision (a new core is released with fd-frontier's
+aerodynamics): the engine was re-anchored to Lycoming's full-rich rating (60297-30 fig. 3-5 p. 3-13: 160 hp and
+13.7 gal/h are full-rich figures, not best power), its air flow took the sqrt(T) volumetric term so the fuel per
+horsepower does not depend on the temperature (as the handbook's cruise table has it), and the full-rich mixture
+(1.36, was a CHOSEN 1.45) was fitted to that table. Bench bodies 030224c5fa112d10 / 8e034ed8ab7dc0d7 (full
+fingerprints fcd9e427a0e6e894 / 60ff16a9b36eb28f).
 
 ### Calibrations
 
 | Value | Fitted to |
 |---|---|
-| Breathing efficiency 0.942 | 13.7 gal/h at 100 % power (Lycoming fig. 3-10, a reference value) |
+| Breathing efficiency 0.8198 | 13.7 gal/h at 160 hp, 2700 rpm, full throttle, full rich, sea level (Lycoming 60297-30 fig. 3-5 p. 3-13: 0.52 lb/(hp h)) |
+| Full-rich equivalence ratio 1.36 (was 1.45, CHOSEN) | the mean of the 172P handbook's cruise fuel flows (fig. 5-8 p. 5-18, the 83 of 92 cells the engine can make), leaned 50 F rich of peak EGT |
+| Carburettor: evaporative drop 46 K at phi 1.3, warmth onset 255.4 K over 55 K, plate 12 K below the bulk air, 30 % of the condensate's latent heat kept, 0.3 g/kg condensate threshold | FAA SAIB CE-09-35 icing chart, glide line: 3.0 F rms over 14 dew points |
+| Head cooling 23.6, oil cooling 12.5 (W/K per (kg/(m^2 s))^0.6) | CHT 380 F and oil 190 F at 75 % cruise, 8,000 ft, phi 1.10 (ESTIMATES of O-320 practice) |
 | Wing section cl_max 1.86 | clean power-off stall 51 KCAS / 44 KIAS (recalled) |
 | Stall-warning ratio 0.75 of the stall angle | 5-10 kt warning, flaps up (recalled) |
 | Rudder tab and aileron rig | zero controls at 2450 rpm, 106 KIAS, sea level |
 | Engine power constant a0 = 11.64 (gross IMEP over manifold pressure) | 160 hp at 2700 rpm, full throttle, sea level (TCDS 3A12) |
 | Friction scale 0.6206 | mechanical efficiency 0.90 at rated power (FAA-H-8083-32B ch. 1) |
 | Throttle bore 1.29e-3 m^2 (ESTIMATE: a 40.5 mm effective bore), idle leak 0.24e-4 m^2 | idle 623 rpm |
-| Single-magneto factor 0.91 | a magneto drop inside the 125 rpm limit (recalled) |
+| Single-magneto factor 0.91 | a magneto drop inside the 172P handbook's 125 rpm (recalled) and Lycoming's 175 rpm, 50 rpm between magnetos (60297-30 sec. 3) |
 | Propeller pitch datum -3.0 deg on Ho's chord line | the power the propeller absorbs at the thirty points of the 172P handbook's cruise table (fig. 5-8, NTSB docket item 40478291): +0.2 % mean, 2.9 % rms; each half degree moves it 8 %. The chord and twist are Ho's measurements, not fitted |
 | Stalled blade section: c_l max 1.3 at Mach 0.35, held 0.40 rad past the stall | thrust of NACA TR 640's two-blade Clark Y propeller where its blades are stalled (15, 20, 25 deg), within 0.008 in C_T. Its fall with Mach number (1.6 per unit Mach) is NACA TN 1044 fig. 4, not fitted |
 | Stalled blade's lost leading-edge suction 0.6 | static 2,336 rpm (TCDS 3A12: 2300-2420). TR 640's stalled power alone would put it near 1.0; at 0.6 the model is 9 % under TR 640's power in the stalled range |
@@ -2025,13 +2038,16 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 6. **Carburettor heat drop 21 rpm** at the run-up (criterion: more than 20, CHOSEN; it was 19 before the engine was
    derived): heat enters the power law only through the sqrt(T0/T) temperature correction, so the row passes by
    1 rpm. PHAK ch. 7 gives "up to 15 percent" of power for carburettor heat; not asserted.
-7. **Climb at 12,000 ft 90 against 145 ft/min.** The climb rows now cite the handbook itself (fig. 5-7, p. 5-17, in
-   NTSB docket item 40478291) at a 15 % tolerance (it was 25 % against recalled figures): 654, 510 and 294 ft/min against 677.5, 515 and 330 at 500, 4,000
-   and 8,000 ft pass. The propeller is no longer the cause: its pitch datum is set by the handbook's cruise table
-   and the rpm at Vy is right. What is left is the engine: at full throttle the model makes 115.7 bhp at 8,000 ft
-   where the handbook's table has 77 % (123 bhp) at 2,650 rpm, and about 6 % less than its 64 % at 12,000 ft. The
-   model's lapse is 2.8 % steeper than Gagg and Farrar's and the handbook's is gentler than theirs. Lycoming's
-   altitude performance chart for the O-320-D would settle which term (friction, charge temperature) is off.
+7. **Climb at 12,000 ft 113 against 145 ft/min.** The climb rows cite the handbook itself (fig. 5-7, p. 5-17, in
+   NTSB docket item 40478291) at a 15 % tolerance: 691, 530 and 314 ft/min against 677.5, 515 and 330 at 500, 4,000
+   and 8,000 ft pass. The propeller is not the cause: its pitch datum is set by the handbook's cruise table and the
+   rpm at Vy is right. Nor, now, is the engine's lapse: against Lycoming's own altitude chart (60297-30 fig. 3-9
+   p. 3-17, 24 points at 2500-2700 rpm, sea level to 14,000 ft) the full-throttle power is 0.25 % high on average
+   and 1.8 % off at worst. The same engine cannot make 9 of the 92 power settings of the handbook's cruise table
+   (8,000 ft 2650 rpm, 10,000 ft 2600, 12,000 ft 2550, each the altitude's highest rpm, and 12,000 ft 2500 at
+   ISA+20; `CRUISE ... not reachable` lines of `core/tests/c172_engine.rs`): the handbook asks more of the engine at height
+   than Lycoming's chart gives. What remains is between the two published sources (or
+   the handbook's airframe at those weights and speeds), not a term of the model.
 8. **Tail strikes on a held pull at rotation** (found from the owner's flight): the tail touches past 12.9 deg
    pitch on the mains (15.5 deg just after lift-off). A normal rotation to 8-9 deg never reaches it; half stick or
    more held from 50 KIAS through lift-off does, within 0.7 s (peak pitch rate 40-54 deg/s at full aft stick, a
@@ -2069,9 +2085,9 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Item | Published | Modelled | Tolerance | Outcome | Source |
 |---|---|---|---|---|---|
 | Pro-spin controls give a developed spin (mean alpha above 25 deg over the last turn) | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled) |
-| Turn rate in the last held turn | 170.00 deg/s | 63.71 deg/s | 40 deg/s | **MISS** | NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382) |
+| Turn rate in the last held turn | 170.00 deg/s | 64.05 deg/s | 40 deg/s | **MISS** | NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382) |
 | PARE recovery stops the rotation within one turn | 1.00 | 1.00 | 0 | PASS | AFH ch. 5; POH sec. 4 spin recovery (recalled) |
-| Height lost from the entry, through a 20 s hold, to level flight | 2500.00 ft | 2571.55 ft | 1200 ft | PASS | the 20 s hold in this test; the POH does not publish a height for that long a spin |
+| Height lost from the entry, through a 20 s hold, to level flight | 2500.00 ft | 2566.62 ft | 1200 ft | PASS | the 20 s hold in this test; the POH does not publish a height for that long a spin |
 | Altimeter at 29.92, standard day, parked on HPN 16, less the c.g. height | 439.00 ft | 438.43 ft | 3 ft | PASS | FAA NASR (HPN 16 threshold elevation) |
 | Altimeter set to QNH 30.30 on a 30.30 day | 439.00 ft | 438.43 ft | 3 ft | PASS | FAA NASR; definition of QNH |
 | Same day, altimeter left at 29.92: reads low by | -347.00 ft | -349.07 ft | 10 ft | PASS | PHAK FAA-H-8083-25C ch. 8 (about 1 in. Hg per 1,000 ft); 29.92-30.30 by the standard relation |
@@ -2079,26 +2095,31 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Density altitude, 5,048 ft pressure altitude at -25 C | 1232.00 ft | 1230.79 ft | 5 % | PASS | PHAK ch. 8 |
 | Density altitude, 5,718 ft pressure altitude at 70 F (chart reading) | 7700.00 ft | 7707.55 ft | 3 % | PASS | PHAK fig. 11-22, sample problem 1 |
 | Core density altitude, HPN at ISA+25 (against the same relation) | 3222.10 ft | 3222.11 ft | 1 ft | PASS | consistency |
-| Rated power, 2700 rpm, full throttle, best-power mixture, sea level static | 160.00 hp | 159.99 hp | 0.5 hp | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: O-320-D2J, 2700 rpm (160 hp) |
+| Rated power, 2700 rpm, full throttle, full rich, sea level static | 160.00 hp | 160.00 hp | 0.5 hp | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: O-320-D2J, 2700 rpm (160 hp) |
 | Mechanical efficiency at rated power (brake over indicated) | 0.90 | 0.90 | 0.005 | CALIBRATION | FAA-H-8083-32B ch. 1: approaches 90 percent (sets the friction scale) |
-| Full-throttle power lapse, 2700 rpm, 4,000 to 12,000 ft standard, worst of 3, of sea-level power | 0.00 % | -2.76 % | 4 % | PASS | Gagg and Farrar, SAE 340096 (1934): (sigma - 0.117) / 0.883 |
-| Full-throttle manifold pressure, 2700 rpm, sea level static | 28.92 in. Hg | 28.64 in. Hg | 0.4 in. Hg | CALIBRATION | PHAK ch. 7 (below ambient when running); a loss of about 1 in. Hg (ESTIMATE, throttle bore) |
-| Fuel flow at 100 % power, best-power mixture | 13.70 gal/h | 13.73 gal/h | 0.2 gal/h | CALIBRATION | Lycoming 60297-30 fig. 3-10 |
-| Minimum fuel flow at 75 % power, 2500 rpm | 8.80 gal/h | 8.54 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10 |
-| Minimum fuel flow at 60 % power, 2500 rpm | 7.00 gal/h | 7.24 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10 |
-| Cruise table cells whose power the engine makes at full throttle, of 92 | 92.00 | 80.00 | 0 | **MISS** | POH 172P fig. 5-8 p. 5-18 (docs/sources) |
-| Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, 20 C below standard: mean over 24 cells | 0.00 % | 23.57 % | 8 % | **MISS** | POH 172P fig. 5-8; recommended lean 50 F rich of peak (POH sec. 4, recalled) |
-| The same, standard temperature: mean over 28 cells | 0.00 % | 19.70 % | 8 % | **MISS** | POH 172P fig. 5-8 |
-| The same, 20 C above standard: mean over 28 cells | 0.00 % | 14.92 % | 8 % | **MISS** | POH 172P fig. 5-8 |
-| Cylinder-head temperature, 75 % cruise at 8,000 ft, leaned | 380.00 F | 380.60 F | 15 F | CALIBRATION | ESTIMATE of O-320 practice; Lycoming 60297-30: below 400 F in economy cruise, 500 F limit |
-| Oil temperature, 75 % cruise at 8,000 ft, leaned | 190.00 F | 186.62 F | 15 F | CALIBRATION | ESTIMATE; Lycoming 60297-30: 180 F desired, 245 F limit |
-| Oil pressure in cruise: inside the normal 60-90 psi | 75.00 psi | 80.00 psi | 15 psi | PASS | Lycoming 60297-30 |
-| Full rich cools the heads: CHT lower than leaned, by more than 30 F | 1.00 | 1.00 | 0 | PASS | FAA-H-8083-25C ch. 7 |
-| Carburettor icing at glide: upper temperature against the chart's line, rms over 14 dew points | 0.00 F | 12.04 F | 8 F | **MISS** | FAA SAIB CE-09-35 icing chart (digitised) |
-| Icing reaches warmer air at glide power than at cruise (dew point 60 F) | 1.00 | 1.00 | 0 | PASS | FAA SAIB CE-09-35 |
+| Full-throttle power lapse, 2700 rpm, 4,000 to 12,000 ft standard, worst of 3, of sea-level power | 0.00 % | -2.37 % | 4 % | PASS | Gagg and Farrar, SAE 340096 (1934): (sigma - 0.117) / 0.883 |
+| Full-throttle manifold pressure, 2700 rpm, sea level static | 28.92 in. Hg | 28.94 in. Hg | 0.4 in. Hg | CALIBRATION | PHAK ch. 7 (below ambient when running); a loss of about 1 in. Hg (ESTIMATE, throttle bore) |
+| Fuel flow at 100 % power, full rich | 13.70 gal/h | 13.69 gal/h | 0.2 gal/h | CALIBRATION | Lycoming 60297-30 fig. 3-5 p. 3-13 (0.52 lb/(hp h)), fig. 3-10 p. 3-18 |
+| Minimum fuel flow (peak EGT) at 75 % power, 2500 rpm | 8.70 gal/h | 7.91 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10 p. 3-18 (minimum fuel flow line) |
+| Minimum fuel flow (peak EGT) at 60 % power, 2500 rpm | 7.00 gal/h | 6.66 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10 p. 3-18 (minimum fuel flow line) |
+| Full-throttle power, maximum-power mixture, 24 points sea level to 14,000 ft: mean error | 0.00 % | 0.25 % | 3 % | PASS | Lycoming 60297-30 fig. 3-9 p. 3-17 (read from the chart, about 1 hp) |
+| The same: worst point | 0.00 % | 1.80 % | 6 % | PASS | Lycoming 60297-30 fig. 3-9 p. 3-17 (read from the chart, about 1 hp) |
+| Cruise table cells whose power the engine makes at full throttle, of 92 | 92.00 | 83.00 | 0 | **MISS** | POH 172P fig. 5-8 p. 5-18 (docs/sources) |
+| Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, 20 C below standard: mean over 26 cells | 0.00 % | 0.94 % | 4 % | CALIBRATION | POH 172P fig. 5-8 p. 5-18 (docs/sources); recommended lean 50 F rich of peak EGT (POH p. 4-17 fig. 4-4) |
+| Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, 20 C below standard: rms over 26 cells | 0.00 % | 2.30 % | 7 % | PASS | POH 172P fig. 5-8 p. 5-18 (docs/sources); recommended lean 50 F rich of peak EGT (POH p. 4-17 fig. 4-4) |
+| Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, standard temperature: mean over 29 cells | 0.00 % | 1.27 % | 4 % | CALIBRATION | POH 172P fig. 5-8 p. 5-18 (docs/sources); recommended lean 50 F rich of peak EGT (POH p. 4-17 fig. 4-4) |
+| Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, standard temperature: rms over 29 cells | 0.00 % | 2.60 % | 7 % | PASS | POH 172P fig. 5-8 p. 5-18 (docs/sources); recommended lean 50 F rich of peak EGT (POH p. 4-17 fig. 4-4) |
+| Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, 20 C above standard: mean over 28 cells | 0.00 % | 0.57 % | 4 % | CALIBRATION | POH 172P fig. 5-8 p. 5-18 (docs/sources); recommended lean 50 F rich of peak EGT (POH p. 4-17 fig. 4-4) |
+| Cruise fuel flow at the table's power and rpm, leaned 50 F rich of peak EGT, 20 C above standard: rms over 28 cells | 0.00 % | 1.49 % | 7 % | PASS | POH 172P fig. 5-8 p. 5-18 (docs/sources); recommended lean 50 F rich of peak EGT (POH p. 4-17 fig. 4-4) |
+| Cylinder-head temperature, 75 % cruise at 8,000 ft, leaned | 380.00 F | 378.67 F | 15 F | CALIBRATION | ESTIMATE of O-320 practice; Lycoming 60297-30: below 400 F in economy cruise, 500 F limit |
+| Oil temperature, 75 % cruise at 8,000 ft, leaned | 190.00 F | 190.61 F | 15 F | CALIBRATION | ESTIMATE; Lycoming 60297-30: 180 F desired, 245 F limit |
+| Oil pressure in cruise: inside the normal 60-90 psi | 75.00 psi | 80.00 psi | 15 psi | PASS | Lycoming 60297-30 (normal operating range 60-90 psi) |
+| Full rich cools the heads: CHT lower than leaned, by more than 30 F | 1.00 | 1.00 | 0 | PASS | FAA-H-8083-25C ch. 7 (enrichment cools; excessive leaning raises CHT) |
+| Carburettor icing at glide: upper temperature against the chart's line, rms over 14 dew points | 0.00 F | 3.02 F | 4 F | CALIBRATION | FAA SAIB CE-09-35 icing chart (digitised, lab notebook gradsim-systems-2026-12-12) |
+| Icing reaches warmer air at glide power than at cruise (dew point 60 F) | 1.00 | 1.00 | 0 | PASS | FAA SAIB CE-09-35 icing chart (digitised, lab notebook gradsim-systems-2026-12-12) |
 | Alternator failed: the ammeter shows a discharge and the low-voltage light lights within a minute | 1.00 | 1.00 | 0 | PASS | PHAK ch. 7 p. 7-31; POH sec. 3 (24.5 V, recalled) |
 | Cold start through the panel (master, two primer strokes, key at START 4 s): idles at 25 s | 1.00 | 1.00 (741 rpm) | 0 | PASS | POH sec. 4 starting procedure (recalled); `core/tests/c172_panel.rs` |
-| Lift increase on lowering 10 deg of flap (the balloon), CL | 0.25 | 0.35 | 0.25 | PASS | AFH ch. 9: initial flap balloons (sign; magnitude not published) |
+| Lift increase on lowering 10 deg of flap (the balloon), CL | 0.25 | 0.19 | 0.25 | PASS | AFH ch. 9: initial flap balloons (sign; magnitude not published) |
 | Pitch attitude rises when 30 deg of flap runs out, controls held | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (balloon, pitch up) |
 | The aircraft climbs (balloons) as the flaps run out | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 |
 | Induced drag reduction, wing at h = b x 1 | 1.40 % | 0.00 % | 1.5 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect) |
@@ -2106,24 +2127,24 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Induced drag reduction, wing at h = b x 0.1 | 47.60 % | 48.49 % | 2 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect) |
 | Airframe induced-drag reduction at CL 0.8, wing at b x 0.25 | 23.50 % | 23.14 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included |
 | Airframe induced-drag reduction at CL 0.8, wing at b x 0.1 | 47.60 % | 47.91 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included |
-| Landing ground roll, flaps 30, maximum braking, S.L. 15 C | 520.00 ft | 547.13 ft | 15 % | PASS | POH fig. 5-10 (recalled) |
+| Landing ground roll, flaps 30, maximum braking, S.L. 15 C | 520.00 ft | 585.74 ft | 15 % | PASS | POH fig. 5-10 (recalled) |
 | Wet runway lengthens the landing roll (ratio above 1.2) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (wet runways, reduced braking) |
 | Landing, calm: the flight continues (no crash) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
 | Landing, calm: no strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Landing, calm: sink rate at touchdown under 400 ft/min | 0.00 ft/min | 245.54 ft/min | 400 ft/min | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Landing, calm: on the centreline within 3 m | 0.00 m | 0.23 m | 3 m | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Landing, calm: crab at touchdown within 3 deg | 0.00 deg | 0.23 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Landing, calm: drift at touchdown within 1 m/s | 0.00 m/s | 0.02 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
+| Landing, calm: sink rate at touchdown under 400 ft/min | 0.00 ft/min | 101.82 ft/min | 400 ft/min | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
+| Landing, calm: on the centreline within 3 m | 0.00 m | 2.01 m | 3 m | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
+| Landing, calm: crab at touchdown within 3 deg | 0.00 deg | -0.49 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
+| Landing, calm: drift at touchdown within 1 m/s | 0.00 m/s | 0.35 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
 | Landing, 15 kt crosswind from the right: the flight continues (no crash) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
 | Landing, 15 kt crosswind from the right: no strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Landing, 15 kt crosswind from the right: sink rate at touchdown under 400 ft/min | 0.00 ft/min | 313.33 ft/min | 400 ft/min | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Landing, 15 kt crosswind from the right: on the centreline within 3 m | 0.00 m | 0.41 m | 3 m | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Landing, 15 kt crosswind from the right: crab at touchdown within 3 deg | 0.00 deg | 0.59 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Landing, 15 kt crosswind from the right: drift at touchdown within 1 m/s | 0.00 m/s | 0.16 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
+| Landing, 15 kt crosswind from the right: sink rate at touchdown under 400 ft/min | 0.00 ft/min | 134.76 ft/min | 400 ft/min | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
+| Landing, 15 kt crosswind from the right: on the centreline within 3 m | 0.00 m | 1.42 m | 3 m | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
+| Landing, 15 kt crosswind from the right: crab at touchdown within 3 deg | 0.00 deg | -1.05 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
+| Landing, 15 kt crosswind from the right: drift at touchdown within 1 m/s | 0.00 m/s | 0.81 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
 | Wing-low crosswind landing: the upwind main touches first | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); POH sec. 4: 15 kt maximum demonstrated crosswind (recalled) |
-| Static rpm, full throttle, sea level standard | 2360.00 rpm | 2336.09 rpm | 30 rpm | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: 2300-2420 |
-| Idle rpm, throttle closed, full rich | 650.00 rpm | 604.39 rpm | 50 rpm | CALIBRATION | POH (recalled, about 600-700) |
-| Magneto drop at an 1800 rpm run-up (within the 125 rpm limit) | 75.00 rpm | 69.04 rpm | 50 rpm | CALIBRATION | POH sec. 4 (recalled: under 125 rpm) |
+| Static rpm, full throttle, sea level standard | 2360.00 rpm | 2369.25 rpm | 30 rpm | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: 2300-2420 |
+| Idle rpm, throttle closed, full rich | 650.00 rpm | 662.58 rpm | 50 rpm | CALIBRATION | POH (recalled, about 600-700) |
+| Magneto drop at an 1800 rpm run-up (inside the 125 rpm POH and 175 rpm Lycoming limits) | 75.00 rpm | 68.62 rpm | 50 rpm | CALIBRATION | Lycoming 60297-30 sec. 3 ground run-up: not over 175 rpm, 50 rpm between magnetos; 172P POH sec. 4: 125 rpm (recalled) |
 | Carburettor heat at the run-up: rpm drops | 1.00 | 1.00 | 0 | PASS | PHAK ch. 7 (carburetor heat decreases power); AFH ch. 2 |
 | Normal rotation (to 8 deg at 55 KIAS): no tail strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 5 (normal take-off) |
 | Half stick held through lift-off: the tail strikes (event recorded) | 1.00 | 1.00 | 0 | PASS | what the model does |
@@ -2136,43 +2157,43 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Static blocked: the VSI reads zero | 0.00 ft/min | 0.00 ft/min | 20 ft/min | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros) |
 | Static blocked: the airspeed reads low in a climb | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros) |
 | Vacuum failed 5 min ago: the attitude indicator's bank is off by more than 5 deg | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros) |
-| Alternator failed: the ammeter shows a discharge | 1.00 | 1.00 | 0 | PASS | POH sec. 3 (recalled: low-voltage light, ammeter discharge) |
+| Alternator failed: the ammeter shows a discharge | 1.00 | 1.00 | 0 | PASS | PHAK ch. 7 p. 7-31 (ammeter discharge); POH sec. 3 (low-voltage light below 24.5 V, recalled) |
 | Left flap jammed, 30 selected: the left stays up, the aircraft rolls left | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (asymmetric flaps) |
-| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 835.64 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1571.01 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1376.42 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2562.56 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Hot and high over sea level, ground roll ratio | 1.82 | 1.65 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Dry grass over paved, ground roll ratio | 1.15 | 1.15 | 0.02 | CALIBRATION | PHAK fig. 11-24 note 3: +15 % |
-| 9 kt headwind over calm, ground roll ratio | 0.90 | 0.81 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt |
-| Stall, flaps 0, 2400 lb, static CLmax 1.55: KCAS | 51.00 kt | 51.25 kt | 2.5 kt | CALIBRATION | POH fig. 5-3 (recalled) |
+| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 808.46 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1482.71 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1319.91 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2391.22 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Hot and high over sea level, ground roll ratio | 1.82 | 1.63 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Dry grass over paved, ground roll ratio | 1.15 | 1.14 | 0.02 | CALIBRATION | PHAK fig. 11-24 note 3: +15 % |
+| 9 kt headwind over calm, ground roll ratio | 0.90 | 0.80 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt |
+| Stall, flaps 0, 2400 lb, static CLmax 1.50: KCAS | 51.00 kt | 52.06 kt | 2.5 kt | CALIBRATION | POH fig. 5-3 (recalled) |
 | Stall, flaps 0: indicated, through the airspeed calibration | 44.00 kt | 45.59 kt | 3 kt | CALIBRATION | POH fig. 5-3, 5-1 (recalled) |
-| Stall, flaps 10, 2400 lb, static CLmax 1.66: KCAS | 48.00 kt | 49.44 kt | 2.5 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall, flaps 10: indicated, through the airspeed calibration | 35.00 kt | 41.71 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled) |
-| Stall, flaps 30, 2400 lb, static CLmax 2.03: KCAS | 46.00 kt | 44.74 kt | 2.5 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall, flaps 30: indicated, through the airspeed calibration | 33.00 kt | 32.31 kt | 3 kt | PASS | POH fig. 5-3, 5-1 (recalled) |
-| Track minus air-relative course, 20 kt direct crosswind | 9.97 deg | 9.82 deg | 0.5 deg | PASS | wind triangle (asin Vw / TAS) |
+| Stall, flaps 10, 2400 lb, static CLmax 1.56: KCAS | 48.00 kt | 51.08 kt | 2.5 kt | **MISS** | POH fig. 5-3 (recalled) |
+| Stall, flaps 10: indicated, through the airspeed calibration | 35.00 kt | 43.46 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled) |
+| Stall, flaps 30, 2400 lb, static CLmax 1.72: KCAS | 46.00 kt | 48.70 kt | 2.5 kt | **MISS** | POH fig. 5-3 (recalled) |
+| Stall, flaps 30: indicated, through the airspeed calibration | 33.00 kt | 42.43 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled) |
+| Track minus air-relative course, 20 kt direct crosswind | 9.69 deg | 9.55 deg | 0.5 deg | PASS | wind triangle (asin Vw / TAS) |
 | Altimeter reading at 5,000 ft true, ISA+20, set to QNH | 4629.63 ft | 4669.39 ft | 1 % | PASS | 4 % per 10 C rule (ICAO cold-temperature correction, used warm) |
-| Rate of climb at Vy, 500 ft standard, 2,400 lb | 677.50 ft/min | 654.10 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
-| Rate of climb at Vy, 4000 ft standard, 2,400 lb | 515.00 ft/min | 510.27 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
-| Rate of climb at Vy, 8000 ft standard, 2,400 lb | 330.00 ft/min | 294.23 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
-| Rate of climb at Vy, 12000 ft standard, 2,400 lb | 145.00 ft/min | 89.61 ft/min | 15 % | **MISS** | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
+| Rate of climb at Vy, 500 ft standard, 2,400 lb | 677.50 ft/min | 690.52 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
+| Rate of climb at Vy, 4000 ft standard, 2,400 lb | 515.00 ft/min | 530.22 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
+| Rate of climb at Vy, 8000 ft standard, 2,400 lb | 330.00 ft/min | 313.73 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
+| Rate of climb at Vy, 12000 ft standard, 2,400 lb | 145.00 ft/min | 113.31 ft/min | 15 % | **MISS** | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291) |
 | Same throttle: rpm higher at 110 KIAS than at 70 | 1.00 | 1.00 | 0 | PASS | AFH ch. 2 (fixed-pitch propeller) |
 | Full-power climb at Vy: right rudder centres the ball | 1.00 | 1.00 | 0 | PASS | AFH ch. 3 (left-turning tendencies) |
 | Torque reaction rolls left | 1.00 | 1.00 | 0 | PASS | PHAK ch. 5 (torque reaction) |
 | P-factor yaws left at climb angle of attack | 1.00 | 1.00 | 0 | PASS | PHAK ch. 5 (asymmetric loading) |
 | Left tank dry and selected: the engine stops | 0.00 | 0.00 | 0 | PASS | POH sec. 3 (recalled): fuel starvation |
 | Selector to BOTH: it restarts windmilling at 80 KIAS | 1.00 | 1.00 | 0 | PASS | POH sec. 3 (recalled): restart in flight |
-| Glide ratio at 65 KIAS, propeller windmilling | 9.00 :1 | 9.56 :1 | 1 :1 | PASS | POH sec. 3: best glide 65 KIAS (recalled), AFH ch. 17 |
+| Glide ratio at 65 KIAS, propeller windmilling | 9.00 :1 | 9.57 :1 | 1 :1 | PASS | POH sec. 3: best glide 65 KIAS (recalled), AFH ch. 17 |
 | A stopped propeller glides farther than a windmilling one | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (windmilling drag) |
 | 12 kt crosswind take-off roll, feet off: leaves the centreline by more than 5 m or 10 deg | 1.0000 | 1.0000 | 0 | PASS | AFH ch. 6 (weathervaning) |
 | 12 kt crosswind take-off roll, steered: heading within 3 deg at 50 KIAS | 1.0000 | 1.0000 | 0 | PASS | AFH ch. 6 |
 | 12 kt crosswind take-off roll, steered: stays within 2 m of the centreline | 1.0000 | 1.0000 | 0 | PASS | AFH ch. 6 (crosswind take-off) |
 | 12 kt crosswind take-off roll: the rudder is needed | 1.0000 | 1.0000 | 0 | PASS | AFH ch. 6 |
 | 6.00-6 at 28 psi: eq. 23 returns the load from the solved deflection | 4366.0000 N | 4366.0000 N | 1 N | PASS | NACA TN 4110 eq. 23 |
-| Best glide, throttle closed and engine idling | 9.00 :1 | 10.35 :1 | 1 :1 | **MISS** | POH sec. 3 (recalled); at 68 kt |
+| Best glide, throttle closed and engine idling | 9.00 :1 | 10.57 :1 | 1 :1 | **MISS** | POH sec. 3 (recalled); at 68 kt |
 | Brakes off on a 1.5 % slope: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | rolling resistance 0.02 exceeds the slope |
-| Brakes off on a 3 % slope: distance rolled in 20 s | 19.6000 m | 19.7946 m | 2 m | PASS | g (slope - rolling resistance) t^2 / 2 |
+| Brakes off on a 3 % slope: distance rolled in 20 s | 19.6000 m | 20.3921 m | 2 m | PASS | g (slope - rolling resistance) t^2 / 2 |
 | Brakes set on a 2 % slope, across the slope: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | statics: friction holds below its limit |
 | Brakes set on a 2 % slope, nose downhill: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | statics: friction holds below its limit |
 | Brakes set on a 2 % slope, nose uphill: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | statics: friction holds below its limit |
@@ -2192,20 +2213,20 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | The same: worst error in C_P, as a fraction (stalled drag fitted to the 172's static rpm) | 0.0000 | 0.0865 | 0.1 | CALIBRATION | NACA TR 640 figs 2, 6, 8 (propeller 5868-9, Clark Y, 2 blades; charts read to about 0.002) |
 | TR 640 propeller at 15, 20, 25 deg, blades attached: worst error in C_T (nothing fitted) | 0.0000 | 0.0019 | 0.005 | PASS | NACA TR 640 figs 2, 6, 8 (propeller 5868-9, Clark Y, 2 blades; charts read to about 0.002) |
 | TR 640 propeller, blades stalled: worst error in C_T (section c_l max and plateau fitted) | 0.0000 | 0.0042 | 0.008 | CALIBRATION | NACA TR 640 figs 2, 6, 8 (propeller 5868-9, Clark Y, 2 blades; charts read to about 0.002) |
-| Stall flaps up, power off, forward c.g.: KCAS | 51.00 kt | 50.60 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall flaps up: KIAS | 44.00 kt | 43.65 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall warning margin, flaps up | 7.50 kt | 8.10 kt | 2.5 kt | CALIBRATION | POH sec. 7: 5 to 10 kt (recalled) |
+| Stall flaps up, power off, forward c.g.: KCAS | 51.00 kt | 50.57 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
+| Stall flaps up: KIAS | 44.00 kt | 43.63 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
+| Stall warning margin, flaps up | 7.50 kt | 8.11 kt | 2.5 kt | CALIBRATION | POH sec. 7: 5 to 10 kt (recalled) |
 | The nose drops at the break, flaps up | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics) |
-| Height lost in the textbook recovery, flaps up | 230.00 ft | 282.08 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
-| Stall flaps 30, power off, forward c.g.: KCAS | 46.00 kt | 44.05 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall flaps 30: KIAS | 33.00 kt | 31.60 kt | 4 kt | PASS | POH fig. 5-3 (recalled) |
-| Stall warning margin, flaps 30 | 7.50 kt | 12.22 kt | 2.5 kt | **MISS** | POH sec. 7: 5 to 10 kt (recalled) |
+| Height lost in the textbook recovery, flaps up | 230.00 ft | 282.60 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
+| Stall flaps 30, power off, forward c.g.: KCAS | 46.00 kt | 47.48 kt | 3 kt | PASS | POH fig. 5-3 (recalled) |
+| Stall flaps 30: KIAS | 33.00 kt | 40.69 kt | 4 kt | **MISS** | POH fig. 5-3 (recalled) |
+| Stall warning margin, flaps 30 | 7.50 kt | 8.82 kt | 2.5 kt | PASS | POH sec. 7: 5 to 10 kt (recalled) |
 | The nose drops at the break, flaps 30 | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics) |
-| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 178.98 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
-| Coordinated stall: wing drop small | 0.00 deg | 3.08 deg | 10 deg | PASS | AFH ch. 5 |
+| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 197.04 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled) |
+| Coordinated stall: wing drop small | 0.00 deg | 2.06 deg | 10 deg | PASS | AFH ch. 5 |
 | Uncoordinated (right rudder) stall: the right wing drops past 15 deg | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (cross-control stall) |
 | Power-on stall speed below power-off | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (power-on stalls) |
-| Power-on stall, ball centred: wing drop within 30 deg | 0.00 deg | -58.29 deg | 30 deg | **MISS** | POH: conventional stall characteristics (recalled) |
+| Power-on stall, ball centred: wing drop within 30 deg | 0.00 deg | -73.92 deg | 30 deg | **MISS** | POH: conventional stall characteristics (recalled) |
 | Turbulence RMS u, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled) |
 | Turbulence RMS v, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled) |
 | Turbulence RMS w, moderate, 300 ft | 1.54 m/s | 1.56 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled) |
