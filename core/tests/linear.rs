@@ -292,7 +292,10 @@ fn the_phugoid_against_flight_nasa_cr_2337() {
     let ph = modes(&lin.a).unwrap().phugoid.unwrap();
     let period = 2.0 * core::f64::consts::PI / ph.imag.abs();
     let lanchester = core::f64::consts::PI * 2.0_f64.sqrt() * cond.speed / 9.80665;
-    println!("MODES | phugoid at 80 mph, 5,000 ft, forward c.g.: period {period:.2} s (Lanchester {lanchester:.2} s), damping {:.3}", ph.damping());
+    println!(
+        "MODES | phugoid at 80 mph, 5,000 ft, forward c.g.: period {period:.2} s (Lanchester {lanchester:.2} s), damping {:.3}",
+        ph.damping()
+    );
     row("Phugoid, 80 mph, flaps up, forward c.g.: period (CR-2337 table V: 19.0 and 17.6 s)", 18.3, period, 0.10, "s", source);
     let zeta = ph.damping();
     // Dutch roll, the same report (p. 26): "highly damped ... the frequency appears to be approximately 1.60 rad/sec

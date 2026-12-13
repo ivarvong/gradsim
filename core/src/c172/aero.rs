@@ -778,7 +778,7 @@ impl Fuselage {
             if self.scrub_area != 0.0 {
                 // (u + d)^2 - u^2 over the immersed area, along the axis.
                 let d = ss.increase * SCRUB_DEVELOPMENT;
-                force.x = force.x - flow.density * 0.5 * drag * self.scrub_area * d * (u.x * 2.0 + d);
+                force.x -= flow.density * 0.5 * drag * self.scrub_area * d * (u.x * 2.0 + d);
             }
         }
         if self.side_area != 0.0 {

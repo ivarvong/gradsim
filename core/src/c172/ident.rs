@@ -710,5 +710,15 @@ pub fn fit<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
             a[f.index] = x[k];
         }
     }
-    Some(Fit { params: Params::from_array(a), values: x, before, after: values, sigma, correlation, singular, cost: (first, cost), iterations: done })
+    Some(Fit {
+        params: Params::from_array(a),
+        values: x,
+        before,
+        after: values,
+        sigma,
+        correlation,
+        singular,
+        cost: (first, cost),
+        iterations: done,
+    })
 }
