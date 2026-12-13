@@ -110,5 +110,52 @@
   "deviceScaleFactor": 3,
   "jsHeapBytes": 536870912,
   "airportGpuBytes": 67108864
+ },
+ "hero": {
+  "about": "Limits on the hero renderer's counted work (budget_check.py --renderer hero; lab/hero/gate-hooks.js installGpuCounters), per view and tier: the worst of 12 frames recorded on 2026-12-13 plus 3 % headroom. Vertices count direct draws only (indirect draws' counts are on the GPU); gpuMemoryBytes is every live GPUBuffer and GPUTexture after a garbage collection; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. Raise a limit only with a reason in the commit.",
+  "measured": {
+   "c172-final-cockpit/high": {
+    "drawCalls": 1325,
+    "indirectDraws": 65,
+    "dispatches": 40,
+    "vertices": 52161932,
+    "gpuMemoryBytes": 1624195642,
+    "aircraftTriangles": 1390140,
+    "aircraftDrawCalls": 175,
+    "texturesPerDraw": 19
+   },
+   "sr71-final-chase/high": {
+    "drawCalls": 1384,
+    "indirectDraws": 65,
+    "dispatches": 40,
+    "vertices": 46184511,
+    "gpuMemoryBytes": 1623805818,
+    "aircraftTriangles": 0,
+    "aircraftDrawCalls": 0,
+    "texturesPerDraw": 19
+   }
+  },
+  "limits": {
+   "c172-final-cockpit/high": {
+    "drawCalls": 1365,
+    "indirectDraws": 67,
+    "dispatches": 42,
+    "vertices": 53726790,
+    "gpuMemoryBytes": 1672921512,
+    "aircraftTriangles": 1431845,
+    "aircraftDrawCalls": 181,
+    "texturesPerDraw": 20
+   },
+   "sr71-final-chase/high": {
+    "drawCalls": 1426,
+    "indirectDraws": 67,
+    "dispatches": 42,
+    "vertices": 47570047,
+    "gpuMemoryBytes": 1672519993,
+    "aircraftTriangles": 0,
+    "aircraftDrawCalls": 0,
+    "texturesPerDraw": 20
+   }
+  }
  }
 }
