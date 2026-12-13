@@ -33,6 +33,36 @@ public domain or published for unrestricted use; credits are given as the publis
 
 `bake/` rebuilds every product from these sources; `bake/verify.py` checks the result against independent facts.
 
+### The hero renderer's world (`web/lab/hero/world/`)
+
+Small bakes live in git under `web/lab/hero/world/baked/` (the ground class table, the TIGER/FAA infrastructure
+index). Products over a few MB stay out of git in `gradsim-data` (reached through the `web/lab/hero/world/data`
+symlink); each has a JSON manifest next to it (bounds, content hash, encoding) and is rebuilt by the command below.
+All come from the sources in the table above; nothing from OpenStreetMap (ODbL) or any copyleft or stock asset.
+
+| Product (gradsim-data) | Size | From | Rebuild |
+|---|---|---|---|
+| `ground/ground-42f71189f2b5` (+ `.json`): the 0.6 m ground photograph, 8-level KTX2 (ETC1S) pyramid, 16,405 tiles | 817 MB | NAIP 0.6 m 4-band quarter-quads | `python -I bake/ground_fetch.py web/world <data>`, then `python -I bake/ground.py web/world <data> --basisu <basisu>` (branch `ground-06m`) |
+| `world/materials-1cd1f3e30c04` (+ `.json`): ground material ids, wetness and de-shadowed albedo tiles | 300 MB | NAIP RGB+NIR, NLCD, 3DEP lidar canopy, USA Structures, FAA pavement, TIGER | `python -I bake/world_materials.py web/world <data>` (stages `preview`, `sun`, full) |
+| `world/roofs-22451be3359f` | 1 MB | 3DEP lidar point clouds over USA Structures footprints | `nice -n 15 python -I bake/world_buildings.py web/world <data>/world --lib <laspy dir>` |
+| `baked/infra-*.json` (in git) | small | TIGER/Line roads and rail, FAA NASR | `python bake/world_infra.py --south 40.95 --west -73.85 --north 41.20 --east -73.60 --states NY,CT` |
+
+`world/ground.json` and `world/materials.json` name the live product; a rebake writes a new hashed directory and
+moves the pointer.
+
+| `baked/water-naip-*.png` (in git, 1.3 MB) + `water-naip.json`: land evidence inside the NHD water mask | 1.3 MB | NAIP 2024 4-band (dec4 2.4 m), NHD bounds | `python -I bake/world_water_naip.py <gradsim-data> web/world web/lab/hero/world/baked` |
+
+**Where the page finds the out-of-git products.** The world module reads them from one base URL: `opts.worldData`
+given to `createHeroRenderer` (passed to the parts as `shared.data`), else `web/lab/hero/world/data/` beside the module.
+In a working copy that path is a symlink, `ln -s <gradsim-data>/world web/lab/hero/world/data` (and
+`<gradsim-data>/world/ground -> ../ground`). Without it the page still runs: the ground falls back to the in-git WebP
+imagery with no material map, roofs keep the wide product's forms; nothing 404s except `ground.json`/`roofs.json`.
+**Hosting for a deploy (not set up; no Cloudflare resource was created):** 1.12 GB in 18,603 files (16,405 KTX2 photo
+tiles, 2,194 material PNGs, 2 roof files, 4 pointer JSONs; the largest file is under 1 MB). That is over the 20,000-file
+budget of one Workers static-assets version once the site's own files are counted, so it needs either (a) an R2
+bucket (or any static host with CORS) mapped to one URL and given to the page as `worldData`, or (b) the pyramids
+packed into a few hundred <= 25 MiB bundles with a byte-range index and a bundle reader in `world/ground-tiles.js`.
+
 ## Aircraft and physics sources
 
 - **Cessna 172P.** The FAA Type Certificate Data Sheet 3A12 (`docs/sources/faa-tcds-3a12-rev89.pdf`) is a US-government

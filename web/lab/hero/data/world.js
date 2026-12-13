@@ -7,7 +7,7 @@
 import { LAT0, LON0, M_NORTH, M_EAST, toGeo } from "./frame.js";
 import { parseTile } from "../../../world.js";
 import { parseVectors, parseGrid, waterMask, NLCD } from "../../../surroundings.js";
-import { decodeHeight } from "../../../world/conus.js";
+import { loadFarField } from "./farfield.js";
 
 const text = (buf) => new TextDecoder().decode(buf);
 const X = (lon) => (lon - LON0) * M_EAST, Z = (lat) => -(lat - LAT0) * M_NORTH;
@@ -156,6 +156,36 @@ function waterOf(water, tile, cover, size, nlcdUnion) {
     nodeFeature, features, nlcdNodes };
 }
 
+/**
+ * Where the 0.6 m photograph says the NHD water is land (bake/world_water_naip.py: NAIP NDVI and NIR, a land fraction
+ * per mask cell). NHD's generalised polygons put a wooded spit, a channel bank and a dam road of Rye Lake under water;
+ * the refinement only shrinks the mask (mask *= 1 - smoothstep(0.5, 0.8, land)), so shadow on land never makes water.
+ * `url`: the pointer JSON (default world/baked/water-naip.json beside this directory); null when it is not there.
+ */
+async function loadWaterRefine(url) {
+  try {
+    const ptr = new URL(url ?? "../world/baked/water-naip.json", import.meta.url);
+    const r = await fetch(ptr); if (!r.ok) return null;
+    const m = await r.json(), b = await fetch(new URL(m.file, ptr)); if (!b.ok) return null;
+    const { decodePng } = await import("../world/ground-data.js");
+    const png = await decodePng(await b.arrayBuffer());
+    return { size: m.size, land: png.data ?? png.pixels ?? png, file: m.file, png };
+  } catch (e) { console.warn("water refinement not loaded:", e); return null; }
+}
+
+function refineWater(water, ref) {
+  if (!ref || ref.size !== water.size) return water;
+  const { mask } = water, land = ref.land, ch = land.length / mask.length;
+  let cleared = 0;
+  for (let k = 0; k < mask.length; k++) {
+    if (!mask[k]) continue;
+    const l = land[Math.floor(k * ch)] / 255, t = Math.min(1, Math.max(0, (l - 0.5) / 0.3)), keep = 1 - t * t * (3 - 2 * t);
+    if (keep < 1) { const v = Math.round(mask[k] * keep); if (mask[k] >= 128 && v < 128) cleared++; mask[k] = v; }
+  }
+  water.refined = { file: ref.file, cleared, m2: Math.round(cleared * Math.abs(water.dx * water.dz)) };
+  return water;
+}
+
 // ---- 6. Imagery: a description of the NAIP pyramid ---------------------------------------------------------------
 function imageryOf(base, entry, index, fetchBytes) {
   const b = index.bounds, T = index.tile, G = index.gutter, C = T - 2 * G, dir = base + entry.dir + "/";
@@ -191,60 +221,12 @@ function imageryOf(base, entry, index, fetchBytes) {
   };
 }
 
-// ---- 7. Far ground: ETOPO relief and Blue Marble colour from the continental quadtree ----------------------------
-async function farOf(base, opts, fetchBytes, decode, seaHeight) {
-  const cb = base + "conus/", man = JSON.parse(text(await fetchBytes(cb + "manifest.json")));
-  const half = opts.farHalf ?? 160000, size = opts.farSize ?? 257, d = 2 * half / (size - 1);
-  const month = String(opts.month ?? 10).padStart(2, "0");
-  const [north, west] = toGeo(-half, -half), [south, east] = toGeo(half, half);
-  const packs = new Map();
-  /** A mosaic of one level of one layer over the square: `cells` per tile side, `edge` extra shared samples (posts). */
-  async function mosaic(layer, z, cells, edge, gutter, channels, fill, put) {
-    const ix = JSON.parse(text(await fetchBytes(cb + layer.index.file))), s = 180 / 2 ** z;
-    const tx0 = Math.floor((west + 180) / s), tx1 = Math.floor((east + 180) / s), ty0 = Math.floor((90 - north) / s), ty1 = Math.floor((90 - south) / s);
-    const w = (tx1 - tx0 + 1) * cells + edge, h = (ty1 - ty0 + 1) * cells + edge, out = new (channels === 1 ? Float32Array : Uint8ClampedArray)(w * h * channels);
-    for (let k = 0; k < out.length; k++) out[k] = fill[k % channels];
-    const jobs = [];
-    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-      const e = ix.levels[z]?.[tx + "/" + ty];
-      if (!e) continue;
-      const name = ix.packs[e[3]];
-      if (!packs.has(name)) packs.set(name, fetchBytes(cb + name));
-      jobs.push(packs.get(name).then((p) => decode(p.slice(e[4], e[4] + e[5]))).then((img) => {
-        const n = cells + edge;
-        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) put(out, ((ty - ty0) * cells + r) * w + (tx - tx0) * cells + c, img.data, 4 * ((r + gutter) * img.width + c + gutter));
-      }));
-    }
-    await Promise.all(jobs);
-    // Fractional mosaic sample (row from the north, column from the west) of a latitude and longitude.
-    return { out, w, h, at: (lat, lon) => [(90 - ty0 * s - lat) / s * cells, (lon + 180 - tx0 * s) / s * cells], degPerSample: s / cells };
-  }
-  const tl = man.layers.terrain, cl = man.layers.color.months[month], enc = man.encodings.terrain, P = man.scheme.terrain_posts - 1, img = man.scheme.image;
-  if (!cl) throw new Error("no Blue Marble month " + month);
-  const [T, Cm] = await Promise.all([
-    mosaic(tl, tl.depth, P, 1, 0, 1, [seaHeight], (o, k, d8, q) => { o[k] = decodeHeight(d8[q], d8[q + 1], d8[q + 2], enc); }),
-    mosaic(cl, cl.depth, img.size - 2 * img.gutter, 0, img.gutter, 4, [0, 0, 0, 255], (o, k, d8, q) => { o[4 * k] = d8[q]; o[4 * k + 1] = d8[q + 1]; o[4 * k + 2] = d8[q + 2]; o[4 * k + 3] = d8[q + 3]; }),
-  ]);
-  const heights = new Float32Array(size * size), color = new Uint8ClampedArray(size * size * 4);
-  const lerp = (M, ch, fy, fx, q) => {
-    const y = Math.min(M.h - 1.001, Math.max(0, fy)), x = Math.min(M.w - 1.001, Math.max(0, fx)), i = Math.floor(y), j = Math.floor(x), ty = y - i, tx = x - j, k = (i * M.w + j) * ch + q;
-    return (M.out[k] * (1 - tx) + M.out[k + ch] * tx) * (1 - ty) + (M.out[k + M.w * ch] * (1 - tx) + M.out[k + M.w * ch + ch] * tx) * ty;
-  };
-  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
-    const [lat, lon] = toGeo(-half + c * d, half - r * d), k = r * size + c;
-    const [ty, tx] = T.at(lat, lon), [cy, cx] = Cm.at(lat, lon);
-    heights[k] = lerp(T, 1, ty, tx, 0);
-    for (let q = 0; q < 4; q++) color[4 * k + q] = lerp(Cm, 4, cy - 0.5, cx - 0.5, q);     // pixel centres are half a pixel in
-  }
-  return { size, heights, color, x0: -half, z0: half, dx: d, dz: -d, month,
-    nativeMetres: { heightX: T.degPerSample * M_EAST, heightZ: T.degPerSample * M_NORTH, colorX: Cm.degPerSample * M_EAST, colorZ: Cm.degPerSample * M_NORTH },
-    seam: man.seams?.hpn ?? null };
-}
+// ---- 7. Far ground: data/farfield.js (bake/hero_far.py: 3DEP, Blue Marble 500 m, MODIS water, two tiers to the horizon)
 
 /**
  * Everything the hero renderer draws the ground from. `base`: URL of web/world/ (with its trailing slash).
- * opts: month (1-12, Blue Marble month, default 10), waterSize (4096), nlcdWater (true), far (true), farHalf (160000 m),
- * farSize (257), fetchBytes(url) -> ArrayBuffer and decodeRGBA(bytes) -> { width, height, data } (tests replace these).
+ * opts: month (1-12, Blue Marble month, default 10), waterSize (4096), nlcdWater (true), far (true: data/farfield.js),
+ * fetchBytes(url) -> ArrayBuffer and decodeRGBA(bytes) -> { width, height, data } (tests replace these).
  */
 export async function loadHeroWorld(base, opts = {}) {
   const fetchBytes = opts.fetchBytes ?? (async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); });
@@ -256,14 +238,14 @@ export async function loadHeroWorld(base, opts = {}) {
   const cover = await parseGrid(coverB), vectors = parseVectors(waterB);
   const [fine, canopy, far] = await Promise.all([
     fineOf(manifest.fine_terrain, fineB, decode), canopyOf(canopyB),
-    opts.far === false ? null : farOf(base, opts, fetchBytes, decode, terrain.geoid),
+    opts.far === false ? null : loadFarField(base, { fetchBytes, decode, month: opts.month ?? 10 }),
   ]);
   return {
     manifest, terrain, fine,
     landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover.classes },
     canopy,
-    water: waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false),
+    water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false), opts.waterRefine === false ? null : await loadWaterRefine(opts.waterRefine)),
     imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes),
-    far,
+    farfield: far,
   };
 }

@@ -30,7 +30,7 @@ fn shellClear(xz: vec2f) -> f32 { return 1.0; }
 @group(0) @binding(0) var<uniform> T: Terrain;
 @group(0) @binding(1) var regionT: texture_2d<f32>;
 @group(0) @binding(2) var fineT: texture_2d<f32>;
-@group(0) @binding(3) var farT: texture_2d<f32>;
+@group(0) @binding(3) var farT: texture_2d_array<f32>;
 @group(0) @binding(4) var canopyT: texture_2d<f32>;
 @group(0) @binding(5) var linC: sampler;
 @group(0) @binding(6) var farShadowT: texture_2d<f32>;
@@ -84,7 +84,7 @@ export async function createSkyVis(gpu, terrain) {
     { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
     { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
     { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-    { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
+    { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } },
     { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: {} },
     { binding: 5, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: {} }] });

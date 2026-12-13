@@ -1,0 +1,338 @@
+{
+ "format": "farfield-1",
+ "version": 1,
+ "dir": "farfield-89495b854fc1",
+ "files": {
+  "h-inner.webp": {
+   "bytes": 2550286,
+   "sha256": "fce2e8ce77de31170ee7496f037bb83d76f8e8e2bde76f281544e4e17f0fc83b"
+  },
+  "h-outer.webp": {
+   "bytes": 2503944,
+   "sha256": "6f495366932b32a51fa8d42a64f05485a2c5efc1a40cca1a3b6e988ee95f856f"
+  },
+  "c-inner.webp": {
+   "bytes": 263320,
+   "sha256": "5a49429be2561f519e663b6fe1545b774eb2fe771d11fed652cabfb7102f2dfe"
+  },
+  "c-outer.webp": {
+   "bytes": 635480,
+   "sha256": "2550f907e01a3560e90541836d8595b5f0cc478e6392e74ada6aaab68298726d"
+  },
+  "detail.webp": {
+   "bytes": 676418,
+   "sha256": "5edf7a2eba00ffdcfac80f211dbb7dfd1bfc61d0fa2ca14638cef999e805c4e6"
+  }
+ },
+ "tiers": {
+  "inner": {
+   "box": {
+    "south": 39.5,
+    "north": 42.5,
+    "west": -75.75,
+    "east": -71.75
+   },
+   "heights": "h-inner.webp",
+   "colour": "c-inner.webp"
+  },
+  "outer": {
+   "box": {
+    "south": 35.0,
+    "north": 47.0,
+    "west": -81.75,
+    "east": -65.75
+   },
+   "heights": "h-outer.webp",
+   "colour": "c-outer.webp"
+  }
+ },
+ "heights": {
+  "size": 2048,
+  "rows": "row 0 north in the file (the loader flips)",
+  "encoding": "rgb v = R * 65536 + G * 256 + B; h = v / 4 - 1000 (m above WGS-84)",
+  "scale": 4.0,
+  "offset": -1000.0
+ },
+ "colour": {
+  "size": [
+   1920,
+   1440
+  ],
+  "month": 10,
+  "rgb": "Blue Marble sRGB, October 2004",
+  "a": "MOD44W water fraction x 255"
+ },
+ "detail": {
+  "file": "detail.webp",
+  "metres_per_pixel": 7.227,
+  "size": 1024,
+  "origin_px": [
+   0,
+   0
+  ],
+  "water_fraction": 0.0,
+  "sigma_m": 360,
+  "encoding": "rgb = (log2(photo / gaussian mean) + 2) / 4"
+ },
+ "albedo": {
+  "basis": "NAIP shader albedo (linear x albedoScale) / Blue Marble October linear, mean over land in the region's outer 6 km band",
+  "naip_rgb": [
+   0.08831,
+   0.10865,
+   0.07613
+  ],
+  "bmng_rgb": [
+   0.0216,
+   0.02373,
+   0.00425
+  ],
+  "ratio_rgb": [
+   4.0884,
+   4.5778,
+   17.9304
+  ],
+  "ratio_luminance": 4.6622,
+  "albedo_scale": 0.7655209369976269
+ },
+ "sources": {
+  "3dep": {
+   "product": "USGS 3D Elevation Program (3DEP), 3DEPElevation ImageServer (bilinear), NAVD88",
+   "publisher": "U.S. Geological Survey, The National Map",
+   "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage",
+   "terms": "U.S. Government work, public domain (USGS: 'USGS-authored or produced data and information are in the public domain')"
+  },
+  "etopo2022": "web/world/conus manifest: sources.etopo2022 (public domain, NOAA NCEI)",
+  "geoid": "EGM2008 from web/world/conus manifest geoid grid",
+  "bmng": {
+   "product": "Blue Marble: Next Generation, October 2004, 500 m, tile B1",
+   "url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/october/world.200410.3x21600x21600.B1.jpg",
+   "sha256": "7515176ed467c160",
+   "terms": "NASA content, see web/world/conus manifest sources.bmng"
+  },
+  "water": {
+   "product": "MODIS/SRTM water mask MOD44W 250 m via NASA GIBS",
+   "url": "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/MODIS_Water_Mask/default/250m/8/{row}/{col}.png",
+   "tiles_sha16": [
+    "0053f3bb485e1c5f",
+    "00b002510d3fb601",
+    "00f937c416446dc5",
+    "01cc0b73381e14c5",
+    "035de0b0eb0a0f10",
+    "0e91278ab0986bda",
+    "111fe1f876a030ae",
+    "12c4661af8fa3304",
+    "1521f04a8128cab0",
+    "1586a0cc222b18ac",
+    "19e360405c99144c",
+    "19f8ca26de6873ec",
+    "1d926682b92105aa",
+    "1e7fd7cd8073983f",
+    "1ef34fb46e7fbf11",
+    "1fb73d450ca1f1da",
+    "2003ec3cae7e6593",
+    "21c3ca6ef6e1b169",
+    "2201170eaea3fb24",
+    "222af296f74c9a54",
+    "262208765180962a",
+    "29e72e195115c389",
+    "2adfefd68b732236",
+    "2fd829da8341a8f6",
+    "3115f73d95e95748",
+    "3135686a5d21bb0c",
+    "315e21863e77f937",
+    "31de64bb1cede94b",
+    "32c199f96d0b288b",
+    "353198c0549d79ee",
+    "3b43f12d91ccf040",
+    "3b44ae547f63e0b6",
+    "3d9fa93ba0b69c01",
+    "3efb86d96c777f4b",
+    "43143376ecf8001b",
+    "44a07b7b5e4bfc24",
+    "4646321545ac6b96",
+    "470bcb8413d7b2d8",
+    "493dcf0a0de2921d",
+    "4a001b9d8e2859b5",
+    "56815129f45f5a9b",
+    "59942cd8ccd8441a",
+    "5a47a4edf3dd791a",
+    "5acd02acdde4992d",
+    "5cb52326db1e7423",
+    "5de24ec52f26d516",
+    "5e39b6f73943ad37",
+    "5edd559fbb04c67b",
+    "60738eb75c718b2a",
+    "644cf379a690e198",
+    "6d902b72fec57552",
+    "6dc0b5ce18bf8ef2",
+    "6f6d3a834f998203",
+    "705d7c816e03e74f",
+    "7089dd21f2cc3ff7",
+    "70ca6f78274ec371",
+    "7248944902dd1570",
+    "769c25f72c8af5a7",
+    "7978837363cb13bc",
+    "7d7417af67306def",
+    "7eebb7cfb8c704f6",
+    "7f9df57bb2002430",
+    "7fe7abb68e43eeeb",
+    "8469a3e9cd761ae9",
+    "84a8385e590d7ad0",
+    "85a84d79cf013cba",
+    "87d7922a8f294c28",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8a12e4c1ea3b98fa",
+    "8e28b1279bb8e96a",
+    "8e9c25fa217817bd",
+    "8fbb23c12a61adee",
+    "939a3139b8212936",
+    "9498fd774274cc75",
+    "97d6e98e92c780fa",
+    "9a91281faf1288f1",
+    "9d5d866bddee6bc5",
+    "9f263ce7f3656dcb",
+    "a29e10fb5c946e73",
+    "a74d3ce5b67da271",
+    "abdd5f1e7e3059e7",
+    "ae06a7f77eda5ab6",
+    "ae8dd0ce5c593db6",
+    "aef01c50258b5053",
+    "b1c8468f78301c77",
+    "b3d8ad5491e2574a",
+    "b54e4e18cb26cbdc",
+    "bb77c48f6cb8a015",
+    "bf6b3a0623722e5f",
+    "c03163be7c346a0e",
+    "c0fca77d16696dde",
+    "c153a19caa5b68d9",
+    "c1effeebdc1d3d2b",
+    "c215f177c5af3996",
+    "cb2d310d19a59fe4",
+    "cbb82aacfec424d1",
+    "cdcc67eb96e0fbeb",
+    "ce36caa9bca895fd",
+    "ce55100b49515667",
+    "d1a3303792412bb8",
+    "d4fa78abf0cfed66",
+    "d6d5b94c148671b7",
+    "d7a4c0e7316cb8dd",
+    "e2f5dc67fadfe93e",
+    "e429307dc30dbb2d",
+    "e4cb9e49549e4577",
+    "e6686d991442496c",
+    "e79473fd0f20ee97",
+    "e96a4ef73920208e",
+    "f12f4cc312c06606",
+    "f2964e0e4442e8fb",
+    "f91e24d8cf894a4f",
+    "f9d77889da4419e9",
+    "fa4d4a14e9ae4d7f",
+    "faafc3d22afda00e",
+    "fb5180170d597475",
+    "ffab7d2a8a59072f"
+   ]
+  },
+  "detail": "the region's NAIP imagery (web/world/imagery-f24a8046f5f1, public domain)"
+ },
+ "provenance": {
+  "h-inner": {
+   "3dep_requests": [
+    {
+     "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-75.75%2C39.5%2C-73.75%2C41.0&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image",
+     "sha256": "73af8973eb9c17e0",
+     "fetched": "2026-12-13T00:59:43Z"
+    },
+    {
+     "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-73.75%2C39.5%2C-71.75%2C41.0&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image",
+     "sha256": "34311dd4811b53b5",
+     "fetched": "2026-12-13T00:59:49Z"
+    },
+    {
+     "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-75.75%2C41.0%2C-73.75%2C42.5&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image",
+     "sha256": "7c575a454367c020",
+     "fetched": "2026-12-13T00:59:57Z"
+    },
+    {
+     "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-73.75%2C41.0%2C-71.75%2C42.5&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image",
+     "sha256": "d01f46a2ef579be6",
+     "fetched": "2026-12-13T01:00:04Z"
+    }
+   ],
+   "etopo_fill_fraction": 0.1537
+  },
+  "h-outer": {
+   "3dep_requests": [
+    {
+     "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-81.75%2C35.0%2C-73.75%2C41.0&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image",
+     "sha256": "3384f4325250cf39",
+     "fetched": "2026-12-13T01:00:40Z"
+    },
+    {
+     "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-73.75%2C35.0%2C-65.75%2C41.0&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image",
+     "sha256": "7ad8d981cd4870dc",
+     "fetched": "2026-12-13T01:00:49Z"
+    },
+    {
+     "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-81.75%2C41.0%2C-73.75%2C47.0&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image",
+     "sha256": "78432a2548b42754",
+     "fetched": "2026-12-13T01:01:04Z"
+    },
+    {
+     "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=-73.75%2C41.0%2C-65.75%2C47.0&bboxSR=4326&imageSR=4326&size=1024%2C1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&adjustAspectRatio=false&f=image",
+     "sha256": "b4d300892593144b",
+     "fetched": "2026-12-13T01:01:22Z"
+    }
+   ],
+   "etopo_fill_fraction": 0.1943
+  }
+ },
+ "bake": "bake/hero_far.py"
+}

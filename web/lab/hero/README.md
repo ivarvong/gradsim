@@ -8,7 +8,8 @@ under `clouds/`). If code and this file disagree, the code is right and this fil
 - **World frame W** (`data/frame.js`): x east, y metres above the WGS-84 ellipsoid, z = -north; a local tangent
   frame about HPN. Sea level (geoid) is `F.camPos.w` in W's y (about -30.7 m here).
 - **Camera-relative, curved**: every vertex shader computes `rel = curve(world - F.camPos.xyz)` where `curve`
-  drops y by d^2 / (2 R) (earth curvature, `shaders/common.js`). Positions reconstructed from depth are in this
+  drops y by d^2 / (2 R) (earth curvature, `shaders/common.js`). The terrain alone goes further: beyond 20 km it
+  blends to the true WGS-84 ellipsoid (`globe.js` `geoRel`, "Far field" below); within 20 km the two agree. Positions reconstructed from depth are in this
   curved, camera-relative space; `uncurveY(rel)` gives back the true height difference. Use
   `worldY = F.camPos.y + uncurveY(rel)`, `xz = F.camPos.xz + rel.xz`.
 - **Atmosphere units**: kilometres, planet radius `RG` 6371, top `RT` 6471 (`ATMOS_WGSL`). Altitude for LUT
@@ -42,7 +43,7 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft`
   `(jit.x * 2 / W, jit.y * 2 / H)` in NDC; `F.jitter` carries it. The G-buffer, depth and HDR are jittered; TAA
   removes it.
 - **Motion vectors** (G-buffer RT3, `rg16float`): `(cur.xy / cur.w - prev.xy / prev.w) * (0.5, -0.5)` with
-  `cur = viewProjNJ * rel`, `prev = prevViewProj * curve(world - prevCamPos)`: UV-space displacement from the
+  `cur = viewProjNJ * rel`, `prev = prevViewProj * curve(world - prevCamPos)` (the terrain: `geoRel(world, prevCamPos)`): UV-space displacement from the
   previous frame to this one, unjittered. History UV = `uv - motion`. Sky pixels have no motion written; TAA derives
   theirs from the camera rotation (`post.js`).
 - **TAA** (`post.js`): resolves the internal-resolution HDR to output resolution (upsampling when render scale < 1),
@@ -66,6 +67,56 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft`
 6. **[slot for volumetrics]** composite into `lighting.hdr` here: after the forward pass, before TAA.
 7. `post.encode`: TAA, depth of field when a lens is set (`dof.js`, photo mode; skipped otherwise), bloom, tonemap
    (AgX default), sharpen, vignette, sRGB, dither, to the canvas.
+
+## Far field: the Earth to the horizon (`globe.js`, `data/farfield.js`, `bake/hero_far.py`)
+
+The ground beyond the baked region is the same clipmap as the region, continued: 12 levels (`terrain.js`
+`CLIP_LEVELS`), the last with 4,096 m posts reaching 524 km, past the horizon from 45,000 ft. One mesh and one height
+function, so there is no seam between two systems to hide (no gap, no overlap, no double draw), and the levels meet
+without cracks as before. A separate globe mesh outside the clipmap's footprint (layers/globe.js's CDLOD) was the
+alternative; it would add a second boundary that moves with the camera, a blend band in two shaders, and double-drawn
+pixels in it, for nothing the clipmap cannot already reach. What the clipmap lacked was data and geometry:
+
+- **Data** (`web/world/farfield.json`, 6.3 MB): two latitude-longitude tiers about the region, inner 4 x 3 degrees
+  and outer 16 x 12, each 3DEP heights (164 m / 655 m posts; ETOPO 2022 where 3DEP has none), Blue Marble October
+  500 m colour with the MODIS 250 m water fraction in alpha, plus a detail texture cut from the region's own NAIP
+  photograph (log2 of the photo over its 360 m mean). Sources, terms and hashes in the manifest; `data/WORLD.md`.
+  Another month is October x (month / October) of the continental base's 5 km Blue Marble.
+- **Heights per vertex at the right mip**: r16float arrays with mips; a vertex samples the mip of its clipmap
+  spacing, taken from its distance to the clip centre (`farLog2Spacing`), not from its level, so two levels sharing
+  an edge read the same height there. The region's 1" tile and fine DEM take over within 1.2 km of the region's edge.
+- **Geometry**: `geoRel(p, cam)` is W's parabola (`curve`) within 20 km and the true place on the WGS-84 ellipsoid
+  beyond 80 km, blended between. `ellRel` works in differences (N - Nc, cos phi - cos phi_c, 1 - cos dlambda by
+  half-angle forms): no 6,378 km numbers reach f32, centimetres at 1,000 km. W is affine in latitude and longitude,
+  so geodetic coordinates come from W exactly. Normals turn by the local vertical (`geoFrame`: 2.7 degrees at 300 km)
+  and the slopes are in true metres (W's east scale is 4 % off 300 km north). Motion vectors use `geoRel` with the
+  previous camera. The near scene (trees, buildings, the cascades' 9 km) is untouched.
+- **Depth**: reversed-Z with an infinite far plane into depth32float (`depth = near / viewZ`): relative precision
+  2^-24 at every distance, 5 cm at 500 km. Nothing to change.
+- **Colour** (`farSurface`): Blue Marble linear x the albedo gain x 2^(detail); the detail is hex-tiled (each
+  lattice vertex of a 1.8 km simplex lattice takes the photo's high-pass at its own random offset and rotation,
+  blended variance-preserving), contrast x2 in luminance only. Water (fraction > 0.5) is `MAT.water`. The hand-off to
+  the photo is a 2.5 km band inside the region whose inner line wanders +-900 m (4 km noise): no rectangle from
+  altitude.
+- **Seam, MEASURED** (`seam_measure.py` windows either side of the hand-off; nadir over the region's west edge from
+  4,500 m, `?veg=0&ae=0`): the world materials (merged after E07) also run over the far field, adding their season
+  re-tint and their detail (x1.5 where there is no photo). Measured through them (rounds E12-E15): photo / far in
+  display-linear colour went from (1.21, 1.05, 1.01) to (1.010, 1.015, 1.014) with `SEAM_MATCH` (1.56, 0.88, 1.07) on
+  the bake's gain (NAIP band mean / Blue Marble October: 4.09, 4.58, 17.9). The log2-luma spread went from 0.54 to
+  0.353, against the photo's 0.349, with `DETAIL_STRENGTH` 1.1. 1:1 crops: rounds/E16/crop1to1-seamV.jpg (veg off) and
+  crop1to1-seam.jpg (veg on). Look-dev knobs on the lab page: `?fds=` detail strength, `?fg=r,g,b` replaces
+  `SEAM_MATCH`. Re-measure if the materials' season or detail changes.
+- **Cost, MEASURED** (hero.bench 200 frames, 2560 x 1600, under the lock; rounds E10before/E10after, the same tree
+  but for the far field): G-buffer median 5.76 -> 6.58 ms (10,000 ft toward the sun), 7.52 -> 8.32 (3,000 ft away),
+  18.82 -> 18.91 (chase). That is +0.8 ms where the far field fills half the screen, +0.1 at the chase camera. Shadow
+  passes are unchanged (5.34 / 8.04 / 9.19 -> 5.25 / 8.07 / 9.02).
+
+Not done: the far field casts no shadows (the far shadow map covers the region only; lighting.js would need a second
+map); aerial perspective is clamped at the froxels' 120 km (lighting.js), so ground at 300 km keeps the 120 km
+transmittance; the tiers end 6-8 degrees out (a flight beyond sees their edge texels stretched); veg/'s trees stop at
+the region's canopy data, a straight line from altitude where the autumn crowns end (rounds/E16/seam.jpg; veg owns
+that boundary: fading its density with terrain.js's `wA` band would hide it). The far field has no autumn crowns of its
+own either: the same view with `?veg=0` shows red-speckled photo against an even green-and-tan far side.
 
 ## Atmosphere textures (`createAtmosphere` returns them; helpers in `ATMOS_WGSL`)
 
@@ -244,7 +295,8 @@ bridge). The renderer and every module are written against this contract, not ag
 - **Curvature and atmosphere.** `curve()` is the parabolic approximation about the camera (drop error d^4 / 8R^3:
   under 1 m to ~200 km); the atmosphere LUTs already assume a sphere of `RG` = 6371 km and need the camera's
   altitude only. Views past ~200 km (high altitude, mountain ranges on the horizon) need true spherical
-  placement of far geometry: the lead's problem in `shaders/common.js`, flagged here so nobody bakes the parabola in.
+  placement of far geometry: done for the terrain (`globe.js` `geoRel`, "Far field"); flagged here so nobody bakes
+  the parabola in.
 - **Data volume.** Per-region bakes stay under ~50 MB each and are streamed; say what a bake weighs.
 
 Where the code still breaks this contract today (to be removed, do not copy): `renderer.js` converts object
@@ -274,6 +326,7 @@ Material ids (`MAT` in `lighting.js`) and what `param` means:
 | 2 | clearcoat: base layer + a smooth dielectric coat (roughness 0.06) | coat strength 0..1 |
 | 3 | water: shaded entirely in the lighting pass (analytic waves, Fresnel sky-view reflection, shore march, glitter); write the body colour as albedo | shore factor 0..1 (1 at the edge) |
 | 4 | emissive: base colour x luminance | sqrt(luminance / 4000 cd/m^2); all emissives dim with eye adaptation (`F.dbg.w`) |
+| 5 | leaf (veg/): a thin two-sided scatterer, the normal toward the eye; RT2 r = the sun's beam share through the tree's own crown (`crownBeam`, not metalness), g = sky share (own crown x the stand about it, veg/stand.js), a = 1 - the sky share reaching the leaf's back through the crown behind it (not the reflectance cut) | thinness 0..1 (light through the blade) |
 
 Units: albedo is physical (grass ~0.08-0.12, asphalt ~0.06-0.10, white paint ~0.8). The NAIP imagery is normalised
 to a mean luminance of 0.10. Lights that are sources (lamps, beacons) are not g-buffer: use the photometric sprite
@@ -305,6 +358,9 @@ The module returns any of:
   `alt` undefined: the camera's view, bind `frameBuffer`. `alt` a number: bind `shadowFrames[alt]` instead (a
   top-down orthographic frame for the reference mode's height fields; `st.planes` are then that box's four sides and
   `st.topDown` is true). Skip the aircraft-like things that the path tracer traces as triangles.
+- `encodeAfterClouds(enc, st)`: after the clouds are composited into the HDR target, before post: reading the finished
+  sky (world/water.js keeps a half-resolution copy of the sky pixels for the next frame's reflections, so the water
+  mirrors the volumetric clouds). Drawing here is drawing over the clouds: read, do not draw.
 - `drawForward(pass, st)`: into the HDR target after lighting, depth read-only: transparent and emissive-sprite
   work only; output pre-exposed luminance (x `F.sunE.w`) and apply aerial perspective yourself (`apLut`).
 
@@ -315,6 +371,12 @@ the 60 fps tier; anything else is ultra, where nothing visible may be removed. A
 input (a height map for far occlusion, a wetness mask, a cloud shadow map) hands the lead `{ view, origin, size }`
 and the lighting pass samples it.
 
+Device limits a module depends on (the lead's `gpu.js` requests them; a module must not assume more than is granted):
+`maxTextureArrayLayers` up to 2048 (`world/ground-tiles.js` pages photo, material and detail tiles into arrays of
+320-448 layers; at the WebGPU default of 256 the texture is invalid and every frame is black; dbc5a5e requests it, and
+the cache shrinks with a console warning on a device that grants fewer). Ask here, by editing this list, before
+depending on any other raised limit.
+
 Ownership (branches cut from `lookdev-hero`, merged back by the lead): `aircraft/` (C172 exterior, cabin, panel;
 today `aircraft.js`, `data/aircraft.js`), `veg/` (trees, forest, grass; today `trees.js` and the tree half of
 `scenery.js`), `world/` (water body data, terrain materials and displacement, buildings, roads, airport; today
@@ -322,6 +384,88 @@ today `aircraft.js`, `data/aircraft.js`), `veg/` (trees, forest, grass; today `t
 owns `renderer.js`, `lighting.js`, `post.js`, `dof.js`, `photo.js`, `atmosphere.js`, `shaders/common.js`, `gpu.js`
 and this file. Moving the existing files into the owner's directory is the owner's first commit; keep the exported
 names so `renderer.js` needs only an import-path change.
+
+## Frame budget (lead owns it; `tools/budget.py`, `hero.budget(n)` in `main.js`)
+
+Targets on the reference Mac at 2560x1600: the default tier (`?q=high`) 60 fps = 16.7 ms of GPU frame, ultra 30 fps
+= 33.3 ms. Per-module budgets (ms, high / ultra): core (sky, lighting, AO, TAA, post, the aircraft's shadow layer)
+6.0 / 11.0; terrain and far field 2.0 / 3.5; veg 3.5 / 7.0; world 2.0 / 4.0; scenery 0.7 / 1.3; aircraft 1.0 / 2.0;
+clouds 2.5 / 5.0. A module over its line owns the overrun.
+
+Measuring without a quiet machine: `hero.budget(n)` settles a frozen frame (`loop=0`, nothing moves), then renders it n
+times with a 40 ms gap, each alone on the GPU, and keeps the MINIMUM of every pass's GPU timestamps. Other clients'
+work only ever adds time, and each pass needs only one of its n repeats to land between their bursts, so the sum of
+per-pass minima is the frame's own cost. The span (first pass start to last pass end) minimum is its upper bound: when
+sum/span is 0.9-1.1 the table adds up; under a client that renders continuously the span still holds others' work
+(the script says CONTENDED) and the per-pass sum is the number. Passes that run only in some frames (cached cascades)
+are amortised. Module costs are ablations on the same view and tier: cost = sum(full) - sum(without it), with
+`?veg=0`, `?world=0`, `?skip=terrain|scenery|aircraft`, `?wx=off` for clouds. The aircraft ablation is meaningless in
+the cockpit (it uncovers the world). Run it yourself:
+
+    python3 -m http.server 8000 --directory web &
+    nice uv run -q --with playwright python web/lab/hero/tools/budget.py --base http://127.0.0.1:8000 \
+        --split --views chase,cockpit,alt3k,clouds --tiers ultra,high --out budget.json
+
+`--split` (`?split=1`) is the per-module mode and the one to use: each drawer (terrain, scenery, aircraft, every
+module) gets its own G-buffer pass and its own pass per shadow cascade, each with GPU timestamps (the
+`timestamp-query` feature is on in Chrome on Metal without flags), and every cascade is redrawn every frame (the
+moving-camera cost). Apple's tiler starts a pass's vertex work early and runs the independent cascades side by side, so
+raw pass intervals overlap (their sum ran to 1.6x the frame). A pass is therefore charged how far it moves the frame's
+end (`end - max(begin, previous end)`), and the charges are the median over the quietest quarter of the n frames. They
+partition the frame's GPU busy time by construction: the script prints sum/busy and flags anything outside 0.9-1.1
+(two contended runs did, and their re-runs read 0.99). Without `--split`, the script ablates (`?veg=0` and so on);
+under load that resolves only modules above about 3 ms.
+
+Measured at lead d20037b, 2560x1600, every cascade redrawn (ms; budget in brackets; under load averages of 20-27,
+every run adding up to within 0.9-1.1):
+
+| view | tier | frame | veg | terrain | world | aircraft | scenery | clouds | core |
+|---|---|---|---|---|---|---|---|---|---|
+| chase | ultra | 26.4 (33.3) | **16.3** (7) | 2.9 | 0.7 | 1.0 | 0.0 | - | 5.4 |
+| chase | high | 25.5 (16.7) | **15.4** (3.5) | **2.7** (2) | ~1 | 1.1 | 0.1 | - | 5.5 |
+| cockpit | ultra | 26.6 | **17.9**: G-buffer 7.5 behind the panel, cascade 1 7.3 | 1.5 | 0.8 | 0.7 | 0.0 | - | 5.7 |
+| cockpit | high | 23.4 | **15.2** | 1.5 | 0.7 | 0.6 | 0.0 | - | 5.4 |
+| 3,000 ft | ultra | 19.1 | **8.8** | 3.0 | 1.0 | - | 0.1 | - | 6.2 |
+| 3,000 ft | high | 16.4 | **6.6** | **2.5** | ~1.6 | 0.9 | 0.2 | - | 5.5 |
+| clouds (chase) | ultra | 76.3 | **18.8** | 4.2 | 0.4 | - | 0.0 | **46.5** (5) | 6.4 |
+| clouds (chase) | high | 91.1 (contended) | **20.3** | 2.8 | 0.5 | 1.0 | 0.4 | **58.0** (2.5) | 8.1 |
+
+**Before merging into lookdev-hero (every module owner):** `tools/budget.py --check` (it implies `--split`, all views
+and tiers). It exits 1 when a module is more than 10 % over its budget AND more than 10 % over its line in
+`tools/budget-baseline.json` (known overruns are grandfathered but may not grow), and 2 when a run stayed contended
+through three tries (re-run later; don't merge on a 2). The lead refreshes the baseline (`--write-baseline`) after a
+module brings an overrun down, so the line ratchets toward the budget. Since 08a54fa veg/ is drawn before the terrain
+(G-buffer front to back, `occluder`): terrain's G-buffer at the default tier went 2.23 -> 1.03 ms in chase.
+
+## Path to the hero renderer as the flight page's default (lead's estimate, 2026-12-12)
+
+What `?r=2` lacks before it can replace `render.js` (WebGL2 stays the fallback without WebGPU). Times are one agent's
+focused work.
+1. **The default tier at 60 fps** (blocker): chase is 22.9 ms against 16.7. Veg 14.3 ms against 3.5 (G-buffer 11,
+   cascade 1 2-7 ms) and clouds 58 ms against 2.5 with weather on. Veg 2-3 days, clouds 3-5 days (both owners have it
+   as top priority). Everything else fits.
+2. **Fallback water retired**: world/'s water everywhere, the terrain's own water removed. Waits on world/'s reservoir
+   flooding fix; then 0.5 day (lead merges, A/B stills, removes the terrain path).
+3. **SR-71**: the hero renderer draws no aircraft unless `vehicle.type` is c172 (`renderer.js` `flightState`).
+   This means porting `web/aircraft/sr71.js` (668 lines, WebGL) to the G-buffer material model, plus its forward
+   effects (afterburner, shock diamonds, heat shimmer), and holding the frame at 85,000 ft (far field, AP and depth
+   at 26 km altitude, untested). 2 days (aircraft owner), plus 0.5 day of high-altitude lookdev (lead).
+4. **Frame pacing integration**: frame-pacing owns the page's loop and governor (19 commits not on lookdev-hero).
+   The hero renderer exposes one tier (`tiers()` = ["high"]) and ignores the governor's steps. It needs real tiers
+   (ultra / high / a low with a resolution scale, temporal upscaling) wired to `setTier` and the governor. 1-1.5 days
+   once item 1 lands (pacing measures against it).
+5. **The browser gates on r=2**: `browser_check.py`, `cockpit_check.py`, `sr71_browser_check.py`,
+   `observer_check.py`, `ship_smoke.py` and `budget_check.py` all drive `render.js`. Each needs a pass with `&r=2`
+   and the page hooks they call (`inspect()`, `?count=1`'s GL counters: budget_check needs a WebGPU equivalent,
+   with draw calls, vertices and GPU memory from our own accounting). `tools/budget.py --check` joins them as the
+   GPU-time gate. 2 days.
+6. **Hosting the out-of-git world data** (DATA.md: 1.12 GB in 18,603 files, beyond a static-assets version). An
+   R2-style bucket or packed bundles is a new Cloudflare resource, so it needs Ivar's approval. 0.5 day after
+   that. Without it the page runs on the in-git imagery and wide roof forms.
+7. **Phones and tablets with WebGPU** (Safari 26, Chrome Android): memory and a low tier are unmeasured. 1-2 days
+   with item 4.
+Critical path: veg + clouds (1), then pacing (4) and gates (5) in parallel; SR-71 (3), water (2) and hosting (6) run
+alongside. About 6-8 working days of the slowest owner (clouds) if nothing else slips.
 
 ## Capturing frames (rule for every visual agent)
 

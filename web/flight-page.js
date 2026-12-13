@@ -1449,6 +1449,9 @@ export async function bootFlight(scene, catalog = null) {
       try {
         // The vegetation module (lab/hero/veg/) replaces scenery.js's trees, as on the lab page; ?veg=0 keeps the old ones.
         const modules = params.get("veg") === "0" ? [] : [async (ctx) => (await import("./lab/hero/veg/index.js")).createVegetation(ctx)];
+        // The world surface (lab/hero/world/: water, ground materials, airport, buildings, roads, lamps), as on the lab
+        // page; ?world=0 draws the renderer's fallbacks (MAT.water and the rest), ?world=water,ground only those parts.
+        modules.unshift(async (ctx) => (await import("./lab/hero/world/index.js")).worldModule(ctx));
         renderer = await (await import("./lab/hero/renderer.js")).createHeroRenderer(sceneCanvas, { base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor }, modules, vegetationModule: modules.length > 0 });
       }
       catch (err) { renderer = null; console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }

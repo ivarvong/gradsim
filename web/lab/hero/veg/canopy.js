@@ -12,15 +12,17 @@ import { shader } from "../gpu.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { SPECIES_INDEX, BIOMES } from "./species.js";
 import { vegCommon, FRAME_BINDING, MAT_LEAF } from "./shaders.js";
+import { regionBounds, REGION_EDGE_WGSL } from "./edge.js";
+import { groundWGSL, groundGroup } from "./ground.js";
 
 const N = 384;   // cells per side of a level
 
-const canopyWGSL = (c, mixes) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + /* wgsl */`
+const canopyWGSL = (c, mixes) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + REGION_EDGE_WGSL + groundWGSL(3) + /* wgsl */`
 struct CanU {
   canopy: vec4f,   // x0, z0 of cell (0, 0), 1/dx, 1/dz
   ground: vec4f,   // the height grid: x0, z0, 1/dx, 1/dz
   sizes: vec4f,    // canopy cols, rows, ground cols, rows
-  misc: vec4f,     // spare
+  misc: vec4f,     // the region's bounds (min x, z, max x, z): edge.js
 }
 struct Level { centre: vec2f, spacing: f32, inner: f32 }
 @group(1) @binding(0) var<uniform> V: VegU;
@@ -84,7 +86,9 @@ struct COut {
   let g = vec2f(f32(vi % n1), f32(vi / n1)) - ${N / 2}.0;
   let xz = L.centre + g * L.spacing;
   let c = canopyAt(xz);
-  let world = vec3f(xz.x, groundAt(xz) + 1.0 + sheetLift(c), xz.y);
+  // On the ground as the terrain draws it (ground.js): 3-8 km out its cells are 32-64 m and bridge the valleys the
+  // full-resolution grid follows; the sheet on that grid showed the bare ground between it and the crowns' fringe.
+  let world = vec3f(xz.x, drawnGroundH(xz, 0.0) + 1.0 + sheetLift(c), xz.y);
   let rel = curve(world - F.camPos.xyz);
   o.pos = F.viewProj * vec4f(rel, 1.0);
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
@@ -119,7 +123,8 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let dn = ign(i.pos.xy, F.misc.y);
   let dxz = distance(i.xz, F.camPos.xz);
   // The sheet takes over from the impostors across the last band of their range (complementary dither).
-  let t = smoothstep(V.range.w - V.range2.x, V.range.w, dxz);
+  // Toward the edge of the data it thins out as the ground turns to the far field (edge.js, terrain.js wC).
+  let t = smoothstep(V.range.w - V.range2.x, V.range.w, dxz) * regionEdgeW(i.xz, CU.misc);
   if (dn > t || t <= 0.0) { discard; }
   // A coarser level is not drawn where the finer one is.
   let q = abs(i.xz - L.centre);
@@ -180,7 +185,8 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let alb = leafRefl(pg.load) * (0.62 + 0.5 * clump * fine + 0.25 * (1.0 - fine));
   o.albedo = vec4f(alb, 0.82);
   o.normal = vec4f(N, ${MAT_LEAF}.0);
-  o.mat = vec4f(beam, mix(0.32, 1.0, cr.dome * cr.dome), 0.8, 0.0);
+  // a: 1 - the sky reaching a leaf's back through the dome behind it along the view (lighting.js leaf branch).
+  o.mat = vec4f(beam, mix(0.32, 1.0, cr.dome * cr.dome), 0.8, 1.0 - exp(-0.55 * cr.r * (0.3 + 1.4 * cr.dome)));
   return o;
 }`;
 
@@ -200,7 +206,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   device.queue.writeTexture({ texture: canT }, can, { bytesPerRow: C.cols * 4 }, [C.cols, C.rows]);
   const groundT = device.createTexture({ label: "veg ground", format: "r32float", size: [T.cols, T.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: groundT }, T.heights, { bytesPerRow: T.cols * 4 }, [T.cols, T.rows]);
-  const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, 0, 0, 0, 0]);
+  const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, ...regionBounds(world)]);
   const cuB = device.createBuffer({ size: cu.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(cuB, 0, cu);
   const LEVELS = [30, 60, 120], lvlU = new Float32Array(LEVELS.length * 64), lvlB = device.createBuffer({ size: lvlU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -217,7 +223,8 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   const lin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: shared.vegB } }, { binding: 1, resource: { buffer: shared.spB } }, { binding: 2, resource: { buffer: cuB } }, { binding: 3, resource: canT.createView() }, { binding: 4, resource: lin }, { binding: 5, resource: groundT.createView() }] });
   const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: lvlB, size: 16 } }] });
-  const pipe = device.createRenderPipeline({ label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, bgl2] }),
+  const ground = groundGroup(device, ctx.terrain, GPUShaderStage.VERTEX);
+  const pipe = device.createRenderPipeline({ label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, bgl2, ground.layout] }),
     vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   return {
@@ -231,7 +238,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
       device.queue.writeBuffer(lvlB, 0, lvlU);
     },
     draw(pass, g0) {
-      pass.setPipeline(pipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setIndexBuffer(ib, "uint32");
+      pass.setPipeline(pipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(3, ground.group); pass.setIndexBuffer(ib, "uint32");
       for (let k = 0; k < LEVELS.length; k++) { pass.setBindGroup(2, g2, [k * 256]); pass.drawIndexed(idx.length); }
     },
   };
