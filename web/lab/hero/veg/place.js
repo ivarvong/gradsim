@@ -82,6 +82,9 @@ export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
   const census = {}, W = world.water;
   const waterAt = (x, z) => { if (!W?.mask) return 0; const j = Math.round((x - W.x0) / W.dx), i = Math.round((z - W.z0) / W.dz); return i < 0 || j < 0 || i >= W.size || j >= W.size ? 0 : W.mask[i * W.size + j]; };
   let dropped = 0;
+  const CG = world.canopy;
+  const openCell = (x, z) => { if (!CG) return false; const j = Math.round((x - CG.x0) / CG.dx), i = Math.round((z - CG.z0) / CG.dz); if (i < 0 || j < 0 || i >= CG.rows || j >= CG.cols) return false; const q = i * CG.cols + j; return CG.height[q] < 2 && CG.cover[q] < 0.1 && waterAt(x, z) <= 100; };
+  const edgeAt = (x, z) => openCell(x + 16, z) || openCell(x - 16, z) || openCell(x, z + 16) || openCell(x, z - 16);
   for (let k = 0; k < n; k++) {
     const x = I[8 * k], y = I[8 * k + 1], z = I[8 * k + 2], H = I[8 * k + 3], R = I[8 * k + 4], ever = I[8 * k + 5] > 0.5, rnd = I[8 * k + 6];
     // In the water: the mask is feathered at the shore (0..255); a crown standing well inside it is a lidar artefact.
@@ -90,7 +93,10 @@ export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
     const klass = ever ? "conifer" : site.classOf(x, z);
     let species = site.speciesAt(x, z, klass, r1);
     if (!ever && H < 4.2) species = shrub; else if (!ever && H < 8.5 && r2 < 0.55) species = small;
-    let form = formOf(forms, species, H, R, r3);
+    // A tree on a forest edge (an open, dry 15 m cell beside it) grows its crown down toward the light: the open-grown
+    // form, so an edge reads as a wall of foliage to the ground rather than a row of clean trunks.
+    const edge = edgeAt(x, z);
+    let form = formOf(forms, species, H, edge ? H : R, r3);
     if (form < 0) form = 0;
     // Vigour from the summer photograph: a darker crown carries more chlorophyll (and conifers are darkest).
     const lum = (0.2126 * C[3 * k] + 0.7152 * C[3 * k + 1] + 0.0722 * C[3 * k + 2]) / 255;

@@ -1,0 +1,220 @@
+// Ground cover near the camera: instanced grass blades where the photograph says the ground is green and open.
+//
+// Where. A camera-centred window (WIN x WIN texels of TEXEL m, rebuilt on the CPU when the eye moves a quarter of it)
+// holds the ground height (the same `groundAt` the trees stand on) and the cover: grass density from the NAIP
+// near-infrared (NDVI, bake/vegmap.py `runtime_ndvi`: bare pavement, roofs and water read near 0, turf 0.4-0.7) less
+// the tree-crown likelihood (under closed canopy the floor is litter, terrain.js draws it), and the sward's kind from
+// NLCD land cover: developed-open and airport ground (21-24) are MOWN turf (5-9 cm), pasture and grassland (71, 81)
+// meadow (30-70 cm, tan seed heads in autumn), crops stubble.
+//
+// How. Four nested square grids of clumps about the eye (spacing 0.25, 0.5, 1, 2 m: 192 x 192 clumps each, the inner
+// square of a coarser grid collapsed), each clump a few curved blades built in the vertex shader from a hash of its
+// WORLD cell, so a blade stays where it is as the eye moves. Blades bend under their own weight and in the wind
+// (veg/shaders.js gust field), and are written to the G-buffer as the leaf material (thin, two-sided, transmitting),
+// with their colour from the same pigment model as the leaves: a blade's green fades to straw as the sward dries.
+//
+// Approximations (stated per README team rule 2): blade density is matched across levels only on average (a
+// clump's blades widen with its spacing), so a level boundary can be seen to shimmer as the eye moves; the window is
+// rebuilt on the main thread (~20 ms every 128 m of travel); there is no grass under 2 m crowns or on roads
+// narrower than the 5 m NDVI pixel (they read as a thin green-grey line).
+// KNOWN BLOCKER (2026-12-12): the terrain the renderer draws stands 1.5-5 m above `groundAt` on open ground (and ~30 m
+// in a ravine at W (1510, -780)), so blades rooted on `groundAt`, where the trees stand, are under it. `?grassLift=`
+// (m) lifts them for look development; `?grassAll=1` ignores the cover. Lab notebook gradsim-veg-2026-12-12, x09-x11.
+import { shader } from "../gpu.js";
+import { GBUF_WGSL } from "../terrain.js";
+import { FRAME_WGSL } from "../shaders/common.js";
+import { PIGMENT_WGSL } from "./species.js";
+import { WIND_WGSL, MAT_LEAF } from "./shaders.js";
+
+const WIN = 512, TEXEL = 1.0, LEVELS = 4, SIDE = 192, S0 = 0.25, BLADES = 8, SEG = 3;
+const VERTS = BLADES * SEG * 6;
+
+const grassWGSL = () => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + GBUF_WGSL + PIGMENT_WGSL + /* wgsl */`
+struct VegU { season: vec4f, wind: vec4f, range: vec4f, range2: vec4f }
+struct GrassU { win: vec4f, misc: vec4f }   // window origin x, z (texel 0 centre), 1 / texel, texels; misc: draw (0/1), max distance, spare
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(1) @binding(0) var<uniform> V: VegU;
+@group(1) @binding(1) var<uniform> GU: GrassU;
+@group(1) @binding(2) var hT: texture_2d<f32>;
+@group(1) @binding(3) var dT: texture_2d<f32>;
+@group(1) @binding(4) var lin: sampler;
+@group(2) @binding(0) var<uniform> LV: vec4f;   // level: centre x, z (snapped), spacing, inner half-size (0: none)
+` + WIND_WGSL + /* wgsl */`
+fn hgt(xz: vec2f) -> f32 {
+  let p = clamp((xz - GU.win.xy) * GU.win.z, vec2f(0.0), vec2f(GU.win.w - 1.001));
+  let i = vec2i(floor(p)); let f = p - floor(p);
+  let a = textureLoad(hT, i, 0).r; let b = textureLoad(hT, i + vec2i(1, 0), 0).r; let c = textureLoad(hT, i + vec2i(0, 1), 0).r; let d = textureLoad(hT, i + vec2i(1, 1), 0).r;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+/** r density 0..1, g dryness 0..1, b height class (0 mown .. 1 meadow), a 1 inside the window. */
+fn cover(xz: vec2f) -> vec4f {
+  let uv = ((xz - GU.win.xy) * GU.win.z + 0.5) / GU.win.w;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0); }
+  return textureSampleLevel(dT, lin, uv, 0.0);
+}
+struct GOutV {
+  @builtin(position) pos: vec4f,
+  @location(0) cur: vec4f, @location(1) prev: vec4f,
+  @location(2) n: vec3f, @location(3) rel: vec3f,
+  @location(4) blade: vec4f,    // along 0..1, across -1..1, dryness, own random
+}
+@vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> GOutV {
+  var o: GOutV;
+  o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
+  let s = LV.z;
+  let ij = vec2f(f32(ii % ${SIDE}u), f32(ii / ${SIDE}u)) - ${SIDE / 2}.0;
+  let cell = floor(LV.xy / s) + ij;               // the clump's world cell (integer in units of s)
+  var c = (cell + 0.5) * s;
+  if (LV.w > 0.0 && abs(c.x - LV.x) < LV.w && abs(c.y - LV.y) < LV.w) { return o; }   // the finer level's square
+  let h0 = hash22(cell * 0.7319 + vec2f(s * 13.0, 3.1));
+  c += (h0 - 0.5) * s;
+  let dist = distance(c, F.camPos.xz);
+  if (dist > GU.misc.y) { return o; }
+  let cv = cover(c);
+  // Thin with distance so the far rings read as texture, and to the photo's density.
+  let keep = cv.r * (1.0 - smoothstep(GU.misc.y * 0.7, GU.misc.y, dist));
+  if (hash21(cell * 1.913 + 7.7) > keep) { return o; }
+  let b = vi / ${SEG * 6}u; let k = vi % ${SEG * 6}u;
+  let quad = array<vec2f, 6>(vec2f(-1, 0), vec2f(1, 0), vec2f(1, 1), vec2f(-1, 0), vec2f(1, 1), vec2f(-1, 1))[k % 6u];
+  let seg = f32(k / 6u);
+  let t = (seg + quad.y) / ${SEG}.0;
+  let rb = hash22(cell * 3.17 + f32(b) * 1.37);
+  let r3 = hash21(cell * 5.31 + f32(b) * 2.11);
+  // The blade: height by the sward's kind (mown 6-9 cm, meadow 0.3-0.7 m), width widening with the clump spacing.
+  let tall = cv.b;
+  let H = mix(0.06 + 0.04 * rb.x, 0.3 + 0.45 * rb.x * rb.x, tall) * (0.75 + 0.5 * cv.r);
+  // A drawn blade stands for the shoots of its share of the clump (a lawn has ~20,000 shoots per m^2; we draw 80 at
+  // the finest spacing), so it is as wide as that share: about a quarter of the clump spacing, tapering to the tip.
+  let W = s * mix(0.11, 0.07, tall) * (1.0 - 0.85 * t * t);
+  let az = rb.y * 6.2831853;
+  let base = c + (vec2f(cos(az * 1.7), sin(az * 1.3)) * 0.45 * s) * (0.3 + 0.7 * r3);
+  let face = vec3f(cos(az), 0.0, sin(az));
+  let side = vec3f(-face.z, 0.0, face.x);
+  // Curvature: a leaning blade arcs over under its own weight (more for tall, dry stems).
+  let lean = (0.25 + 0.6 * r3) * mix(0.6, 1.0, tall);
+  let y0 = hgt(base);
+  var p = vec3f(base.x, y0, base.y) + face * (lean * t * t * H) + vec3f(0.0, H * t * (1.0 - 0.35 * lean * t), 0.0) + side * (quad.x * W);
+  let n = normalize(mix(face, vec3f(0.0, 1.0, 0.0), 0.35) + side * quad.x * 0.25);
+  // Wind: the scene's gust field, a cantilever (displacement ~ t^2).
+  let wv = vec4f(rb.y, t, 1.0, 3.0);
+  let rootW = vec3f(base.x, y0, base.y);
+  let pw = p - rootW;
+  let d1 = windMove(pw, rootW, max(H, 0.05) * 6.0, r3, wv, n, V.season.y, V.wind) * 0.15 * t * t;
+  let d0 = windMove(pw, rootW, max(H, 0.05) * 6.0, r3, wv, n, V.season.z, V.wind) * 0.15 * t * t;
+  let rel = curve(p + d1 - F.camPos.xyz);
+  o.pos = F.viewProj * vec4f(rel, 1.0);
+  o.cur = F.viewProjNJ * vec4f(rel, 1.0);
+  o.prev = F.prevViewProj * vec4f(curve(p + d0 - F.prevCamPos.xyz), 1.0);
+  o.n = n; o.rel = rel;
+  o.blade = vec4f(t, quad.x, cv.g, r3);
+  return o;
+}
+@fragment fn fs(i: GOutV, @builtin(front_facing) ff: bool) -> GOut {
+  var o: GOut;
+  o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
+  let Vv = normalize(-i.rel);
+  var n = normalize(i.n);
+  if (dot(n, Vv) < 0.0) { n = -n; }
+  // A blade's pigments: green turf, browning tips and dry stems (the dryness of the sward and of this blade).
+  let dry = sat(i.blade.z * (0.6 + 0.8 * i.blade.w) + i.blade.x * i.blade.x * 0.25 * i.blade.z);
+  let green = vec4f(0.85 + 0.3 * i.blade.w, 0.75, 0.0, 0.0);
+  let straw = vec4f(0.0, 0.35, 0.0, 0.55);
+  let alb = leafRefl(mix(green, straw, dry)) * mix(0.8, 1.15, i.blade.x);
+  o.albedo = vec4f(alb, 0.55);
+  o.normal = vec4f(n, ${MAT_LEAF}.0);
+  // r: the beam (the cascades shade it), g: sky seen from within the sward (dark at the root), b: thin blade.
+  o.mat = vec4f(1.0, mix(0.25, 1.0, i.blade.x), 0.6, 0.0);
+  return o;
+}`;
+
+export const WGSL = {};
+
+/** opts: { vegB (VegU buffer), vegmap (loadVegMap result with ndvi), world, groundAt } */
+export async function createGrass(ctx, { vegB, vegmap }) {
+  const { gpu, frameBuffer, GB, world, groundAt, Q } = ctx, { device } = gpu;
+  if (Q.get("grass") === "0" || !vegmap?.ndvi) return null;
+  WGSL.grass = grassWGSL();
+  const mod = await shader(gpu, "veg grass", WGSL.grass);
+  const hT = device.createTexture({ label: "grass height", format: "r32float", size: [WIN, WIN], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const dT = device.createTexture({ label: "grass cover", format: "rgba8unorm", size: [WIN, WIN], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const GUd = new Float32Array(8), guB = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const lvB = device.createBuffer({ size: 256 * LEVELS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const lin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+  const V = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+  const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: {} }] });
+  const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: {} }, { binding: 1, visibility: V, buffer: {} },
+    { binding: 2, visibility: V, texture: { sampleType: "unfilterable-float" } }, { binding: 3, visibility: V, texture: {} }, { binding: 4, visibility: V, sampler: {} }] });
+  const bgl2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
+  const pipe = device.createRenderPipeline({ label: "veg grass", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] }),
+    vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
+    primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
+  const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
+  const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: vegB } }, { binding: 1, resource: { buffer: guB } },
+    { binding: 2, resource: hT.createView() }, { binding: 3, resource: dT.createView() }, { binding: 4, resource: lin }] });
+  const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: lvB, size: 16 } }] });
+
+  // ---- the window: height and cover from the CPU data ----
+  const LC = world.landcover, T = world.terrain, W = world.water, C = world.canopy;
+  const lcAt = (x, z) => { const j = Math.round((x - T.x0) / T.dx), i = Math.round((z - T.z0) / T.dz); return i < 0 || j < 0 || i >= LC.rows || j >= LC.cols ? 0 : LC.classes[i * LC.cols + j]; };
+  const waterAt = (x, z) => { if (!W?.mask) return 0; const j = Math.round((x - W.x0) / W.dx), i = Math.round((z - W.z0) / W.dz); return i < 0 || j < 0 || i >= W.size || j >= W.size ? 0 : W.mask[i * W.size + j]; };
+  const coverAt = (x, z) => { if (!C) return 0; const j = Math.round((x - C.x0) / C.dx), i = Math.round((z - C.z0) / C.dz); return i < 0 || j < 0 || i >= C.rows || j >= C.cols ? 0 : C.cover[i * C.cols + j]; };
+  // Bilinear on the 5 m rasters, so the density has no pixel steps under the blades.
+  const bil = (arr, ch, nch, x, z) => {
+    const fj = (x - vegmap.x0) / vegmap.dx, fi = (z - vegmap.z0) / vegmap.dz;
+    const j = Math.floor(fj), i = Math.floor(fi), u = fj - j, v = fi - i;
+    if (i < 0 || j < 0 || i >= vegmap.rows - 1 || j >= vegmap.cols - 1) return 0;
+    const at = (a, b) => arr[((i + a) * vegmap.cols + j + b) * nch + ch];
+    return ((at(0, 0) * (1 - u) + at(0, 1) * u) * (1 - v) + (at(1, 0) * (1 - u) + at(1, 1) * u) * v) / 255;
+  };
+  const H = new Float32Array(WIN * WIN), D = new Uint8Array(WIN * WIN * 4), ALL = Q.get("grassAll") === "1", LIFT = Number(Q.get("grassLift") ?? 0);
+  let densSum = 0;
+  let centre = null;
+  const stats = { rebuilds: 0, rebuildMs: 0, drawn: false };
+  function rebuild(cx, cz) {
+    const t0 = performance.now(), x0 = cx - (WIN / 2) * TEXEL, z0 = cz - (WIN / 2) * TEXEL;
+    for (let i = 0; i < WIN; i++) for (let j = 0; j < WIN; j++) {
+      const x = x0 + j * TEXEL, z = z0 + i * TEXEL, k = i * WIN + j;
+      H[k] = groundAt(x, z) + LIFT;
+      const ndvi = bil(vegmap.ndvi, 0, 1, x, z) * 1.2 - 0.2, crown = bil(vegmap.data, vegmap.crown, vegmap.channels, x, z);
+      const lc = lcAt(x, z), wet = waterAt(x, z) > 60;
+      // Turf from about NDVI 0.2 (thin, dormant) to 0.55 (dense); none under crowns (the litter floor) or in water.
+      let dens = Math.min(1, Math.max(0, (ndvi - 0.12) / 0.4)) * (1 - Math.min(1, Math.max(0, (crown - 0.35) / 0.4))) * (wet ? 0 : 1);
+      if (coverAt(x, z) > 0.8 && crown > 0.5) dens = 0;
+      if (ALL) dens = 1;
+      const meadow = lc === 71 || lc === 81 || lc === 52 || lc === 90 || lc === 95 ? 1 : lc === 82 ? 0.45 : 0;
+      // Dryness: low NDVI in a green month means a thin or browning sward; autumn meadows are straw.
+      const dry = Math.min(1, Math.max(0, (0.55 - ndvi) / 0.4)) * 0.7 + meadow * 0.35;
+      densSum += dens; D[4 * k] = Math.round(dens * 255); D[4 * k + 1] = Math.round(Math.min(1, dry) * 255); D[4 * k + 2] = Math.round(meadow * 255); D[4 * k + 3] = 255;
+    }
+    device.queue.writeTexture({ texture: hT }, H, { bytesPerRow: WIN * 4 }, [WIN, WIN]);
+    device.queue.writeTexture({ texture: dT }, D, { bytesPerRow: WIN * 4 }, [WIN, WIN]);
+    GUd.set([x0, z0, 1 / TEXEL, WIN], 0);
+    stats.meanDensity = densSum / (WIN * WIN); densSum = 0;
+    centre = [cx, cz]; stats.rebuilds++; stats.rebuildMs = performance.now() - t0;
+  }
+  const MAXD = Number(Q.get("grassR") ?? S0 * 2 ** (LEVELS - 1) * SIDE / 2 * 0.98);
+  let draw = false;
+  const LVd = new Float32Array(64 * LEVELS);
+  return {
+    stats,
+    update(eye) {
+      const agl = eye[1] - groundAt(eye[0], eye[2]);
+      draw = agl < 220;
+      stats.drawn = draw;
+      if (!draw) return;
+      if (!centre || Math.max(Math.abs(eye[0] - centre[0]), Math.abs(eye[2] - centre[1])) > WIN * TEXEL / 4) rebuild(Math.round(eye[0] / 8) * 8, Math.round(eye[2] / 8) * 8);
+      GUd.set([1, MAXD, 0, 0], 4);
+      device.queue.writeBuffer(guB, 0, GUd);
+      for (let l = 0; l < LEVELS; l++) {
+        const s = S0 * 2 ** l, snap = 2 * s, inner = l === 0 ? 0 : S0 * 2 ** (l - 1) * SIDE / 2 - S0 * 2 ** (l - 1);
+        LVd.set([Math.round(eye[0] / snap) * snap, Math.round(eye[2] / snap) * snap, s, inner], 64 * l);
+      }
+      device.queue.writeBuffer(lvB, 0, LVd);
+    },
+    draw(pass) {
+      if (!draw) return;
+      pass.setPipeline(pipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1);
+      for (let l = 0; l < LEVELS; l++) { pass.setBindGroup(2, g2, [256 * l]); pass.draw(VERTS, SIDE * SIDE); }
+    },
+  };
+}
