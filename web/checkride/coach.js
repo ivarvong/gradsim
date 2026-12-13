@@ -87,12 +87,15 @@ function bandConstraint(task, c, margin) {
   const b = bandOf(task, c);
   if (!b || !c.window || !c.worst || c.lo === null || c.hi === null) return null;
   const scaleAt = (track, at) => b.scale ?? KT_M / Math.sqrt(isaDensityRatio(track.at(at(c.worst.tick))[O.altitude_msl] / FT));
-  const mid = (c.lo + c.hi) / 2, half = (c.hi - c.lo) / 2 * (1 - margin);
-  return {
-    id: c.id, out: b.out, ticks: c.window, wrap: b.wrap,
-    ref: (track, at) => track.at(at(c.worst.tick))[b.out] - c.worst.value * scaleAt(track, at),
-    bounds: (track, at) => [(mid - half) * scaleAt(track, at), (mid + half) * scaleAt(track, at)],
-  };
+  const mid = (c.lo + c.hi) / 2, ref = (track, at) => track.at(at(c.worst.tick))[b.out] - c.worst.value * scaleAt(track, at);
+  const within = (m) => (track, at) => [(mid - (c.hi - c.lo) / 2 * (1 - m)) * scaleAt(track, at), (mid + (c.hi - c.lo) / 2 * (1 - m)) * scaleAt(track, at)];
+  // A window often opens on reaching the band (the downwind's level-off at 100 ft below pattern altitude, slow flight
+  // once established), so its first second sits on the edge by construction: it is held to the band itself.
+  const [w0, w1] = c.window, head = Math.min(w1, w0 + HZ);
+  return [
+    { id: c.id, out: b.out, ticks: [w0, head], wrap: b.wrap, ref, bounds: within(0), exact: true },
+    ...(w1 > head ? [{ id: c.id, out: b.out, ticks: [head, w1], wrap: b.wrap, ref, bounds: within(margin) }] : []),
+  ];
 }
 
 /**
@@ -110,7 +113,7 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
   if (!c || c.pass !== false || !COACHED.includes(id)) return null;
   const done = (q) => ({ ...q, taskIndex, kind: task.kind });
   const crit = (name) => task.criteria.find((x) => x.id === `${task.kind}/${name}`);
-  const bands = (names) => names.map((n) => crit(n)).filter(Boolean).map((k) => bandConstraint(task, k, margin)).filter(Boolean);
+  const bands = (names) => names.map((n) => crit(n)).filter(Boolean).flatMap((k) => bandConstraint(task, k, margin) ?? []);
   if (task.kind === "steepTurn") {
     // From the entry to three seconds past the roll-out (a corrected turn may end later): attitude and power.
     const a = task.start, b = task.end + 1 + 3 * HZ, bank = crit("bank"), roll = crit("rollout");
@@ -126,7 +129,9 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
       cons.push({ id: roll.id, out: O.heading, ticks: "rollout", near: roll.worst.tick, wrap: true, ref: (track, at) => track.at(at(roll.worst.tick))[O.heading] - roll.worst.value * DEG_R, lo: -(1 - margin) * 10 * DEG_R, hi: (1 - margin) * 10 * DEG_R });
     }
     const turn = b - 3 * HZ - a;
-    return done({ a, b, from: a, said: "into the turn", shapes: [...hats("hold", CONTROL.pitch, 0, turn, 4), ...hats("hold", CONTROL.throttle, 0, turn, 4)], constraints: cons, every: 6 });
+    // The bank is held too: a pilot who adds back pressure in a 45° bank keeps the bank where it was (open loop, the
+    // added pull steepens the bank and the turn loses more height, not less: measured on the 179 ft sag).
+    return done({ a, b, from: a, said: "into the turn", shapes: [...hats("hold", CONTROL.pitch, 0, turn, 3), ...hats("hold", CONTROL.throttle, 0, turn, 3), ...hats("hold", CONTROL.roll, 0, turn, 2)], constraints: cons, every: 6 });
   }
   if (task.kind === "pattern" || task.kind === "slowFlight") {
     // The graded window and the ten seconds before it: attitude and power (and, for a heading, bank).
@@ -136,7 +141,7 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
     const a = Math.max(0, w0 - 10 * HZ), b = w1 + 1, n = b - a;
     const shapes = id.endsWith("heading")
       ? [...hats("hold", CONTROL.pitch, 0, n, 3), ...hats("hold", CONTROL.throttle, 0, n, 2), ...hats("hold", CONTROL.roll, 0, n, 3)]
-      : [...hats("hold", CONTROL.pitch, 0, n, 4), ...hats("hold", CONTROL.throttle, 0, n, 4)];
+      : [...hats("hold", CONTROL.pitch, 0, n, 3), ...hats("hold", CONTROL.throttle, 0, n, 3), ...hats("hold", CONTROL.roll, 0, n, 2)];
     return done({ a, b, from: w0, said: task.kind === "pattern" ? "into the downwind" : "into the slow flight", shapes, constraints: cons, every: 12 });
   }
   if (task.kind === "powerOnStall" || task.kind === "powerOffStall") {
@@ -144,11 +149,12 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
     // wing unstalls, an event: the angle of attack falling back through its value at the recorded recovery.
     const unstalled = c.worst?.tick ?? -1;
     if (unstalled < 0 || !(c.value > 0)) return null;
-    const full = unstalled - Math.round(c.value * HZ), a = full, b = unstalled + 3 * HZ;
+    // To the acceleration to VY that ends the task, and five seconds more (a corrected recovery may get there later).
+    const full = unstalled - Math.round(c.value * HZ), a = full, b = Math.max(unstalled + 3 * HZ, task.end + 5 * HZ);
     const cons = [{ id: c.id, out: O.alpha, ticks: "unstalled", time: true, from: full, level: (track, at) => track.at(at(unstalled))[O.alpha], ref: 0, lo: 0, hi: (c.hi ?? 3) * (1 - margin) }];
     cons.push(...bands(["heading"]).filter((k) => k.ticks[1] > a));
     const n = b - a;
-    return done({ a, b, from: full, said: "after the break", shapes: [...hats("hold", CONTROL.pitch, 0, n, 4), ...hats("hold", CONTROL.throttle, 0, n, 2)], constraints: cons });
+    return done({ a, b, from: full, said: "after the break", shapes: [...hats("hold", CONTROL.pitch, 0, n, 4), ...hats("hold", CONTROL.throttle, 0, n, 2), ...hats("hold", CONTROL.roll, 0, n, 2)], constraints: cons });
   }
   // A landing: the last twelve seconds to the touchdown and three after it (so the touchdown may come later).
   const td = c.worst?.tick ?? -1;
@@ -350,7 +356,7 @@ export async function nearestPass(core, logText, mission, result, id, { maxItera
         let active = 0;
         for (const s of samples_) {
           const width = (s.hi - s.lo) || 1, pred = s.g + dot(s.grad, sub(next, c));
-          const edge = pred < s.lo + 0.2 * width ? s.lo + 0.2 * width : pred > s.hi - 0.2 * width ? s.hi - 0.2 * width : null;
+          const inset = p.constraints[s.k].exact ? 0 : 0.2 * width, edge = pred < s.lo + inset ? s.lo + inset : pred > s.hi - inset ? s.hi - inset : null;
           if (edge === null) continue;
           const outside = s.g < s.lo || s.g > s.hi;
           const target = outside ? s.g + t * (edge - s.g) : edge;
@@ -442,7 +448,6 @@ export function advise(p, c, first, track, ticks) {
     groups.get(key).points.push({ at: (p.a + s.centre + 1 - p.from) / HZ, value, target: c[i] });
   });
   const when = (t) => (p.said === "before touchdown" ? `${Math.abs(t).toFixed(0)} s ${t <= 0 ? "before" : "after"} touchdown` : `${t.toFixed(0)} s ${p.said}`);
-  const short = (t) => (p.said === "before touchdown" ? `${t <= 0 ? "−" : "+"}${Math.abs(t).toFixed(0)} s` : `${t.toFixed(0)} s`);
   const amount = (term, v) => `${Math.abs(v).toFixed(term.digits)}${term.symbol} ${v >= 0 ? term.more : term.less}`;
   const lines = [];
   for (const g of groups.values()) {
@@ -451,11 +456,12 @@ export function advise(p, c, first, track, ticks) {
     let text;
     if (g.kind === "lead") text = `Begin the flare ${amount(term, g.points[0].value)}`;
     else {
-      // The largest change and when; then the profile, hat by hat.
-      const peak = g.points.reduce((a, q) => (Math.abs(q.value) > Math.abs(a.value) ? q : a));
-      const what = term.name === "power" ? `${peak.value >= 0 ? "Add" : "Take off"} ${Math.abs(peak.value).toFixed(0)} rpm` : `Hold ${amount(term, peak.value)}${term.name === "bank" ? " bank" : ""}`;
-      const profile = g.points.map((q) => `${q.value >= 0 ? "+" : "−"}${Math.abs(q.value).toFixed(term.digits)}${term.symbol.trim()} at ${short(q.at)}`).join(", ");
-      text = `${what} around ${when(peak.at)} (${term.name}: ${profile})`;
+      // In order of time, each change a pilot would notice (the smaller ones in between left out), as instructions.
+      const floor = big * 0.25, say = (q) => term.name === "power" ? `${q.value >= 0 ? "add" : "take off"} ${Math.abs(q.value).toFixed(0)} rpm`
+        : term.name === "bank" ? `${Math.abs(q.value).toFixed(1)}° more ${q.value >= 0 ? "right" : "left"} bank` : `${Math.abs(q.value).toFixed(1)}° ${q.value >= 0 ? "more nose-up" : "more nose-down"}`;
+      const steps = g.points.filter((q) => Math.abs(q.value) >= floor).map((q) => `${say(q)} by ${when(q.at)}`);
+      text = steps.join(", then ");
+      text = text[0].toUpperCase() + text.slice(1);
     }
     lines.push({ name: term.name, unit: term.symbol.trim(), points: g.points, text });
   }

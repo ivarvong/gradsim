@@ -20,10 +20,12 @@ export function createGhost(makeCore) {
   return {
     get active() { return !!log; },
     get span() { return log ? [from, end] : null; },
-    /** Fly `logText` as the ghost, from the saved state `state` (the stretch's start, flight tick `a`). */
+    /** Fly `logText` as the ghost, from the saved state `state` (the stretch's start, flight tick `a`; null: flown there). */
     async load(logText, state, a) {
       core ??= await makeCore();
-      log = parseLog(logText); start = state; from = a; end = log.end.tick;
+      log = parseLog(logText); from = a; end = log.end.tick;
+      if (!state) { new Replay(core, log).advance(a); state = core.saveState(); }
+      start = state;
       rewind();
     },
     clear() { log = null; replay = null; },

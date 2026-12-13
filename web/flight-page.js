@@ -1758,6 +1758,8 @@ export async function bootFlight(scene, catalog = null) {
       wet: (w) => (w === undefined ? renderer.wet() : (renderer.wet(w), ensureFrame(), renderer.wet())),
       /** One frame drawn now with the page's own counts (?count=1 or ?bench=1): draw calls, vertices, GPU memory by kind. */
       count: () => { if (!glCounts) return null; const was = sceneOn; sceneOn = true; glCounts.beginFrame(); paint(); sceneOn = was; return { ...glCounts.frame, memory: glCounts.memory() }; },
+      /** The checkride (checkride/page.js), when the page has one. */
+      checkride: () => checkride,
       benchReport: () => window.__benchReport ?? null, visualStub: (o) => { if (o) Object.assign(visualStub, o); return { ...visualStub }; },
       /** For measuring: `n` frames of the panel redrawing everything, then `n` of it redrawing what changed. ms per frame. */
       benchPanel: (n) => {

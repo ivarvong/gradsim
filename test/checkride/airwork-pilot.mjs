@@ -12,7 +12,8 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 /**
  * Fly `mission` (the air work) on `core`. `flaws` bends the pilot on purpose for the tests: { steepBank (deg, the bank
  * flown in the steep turns; 45), turnAltitude (ft/s the target sinks during the turns), slowKias (the slow-flight
- * target; 59) }. Returns { text, scorer }.
+ * target; 59), recoverStick (the stick held forward in a stall recovery; -0.35) and recoverHold (for at most this many
+ * seconds; 3) }. Returns { text, scorer }.
  */
 export function flyAirwork(core, mission, flaws = {}, { limit = 900, every = 2 } = {}) {
   core.setScenario(mission.scenario);
@@ -77,7 +78,7 @@ export function flyAirwork(core, mission, flaws = {}, { limit = 900, every = 2 }
           if (now.phase === "recover") { stage = "recover"; stageAt = tick; }
         } else if (stage === "recover") {
           thr = 1; flapCmd = on ? 0 : 1;
-          if (s.buffet > 0.02 && t < 3) stickOverride = -0.35;
+          if (s.buffet > 0.02 && t < (flaws.recoverHold ?? 3)) stickOverride = flaws.recoverStick ?? -0.35;
           else { pitchCmd = 4 * DEG; }
           if (now.phase !== "recover" && t > 1) { stage = "climb"; stageAt = tick; }
         } else { thr = 1; flapCmd = 0; pitchCmd = 5 * DEG; }

@@ -106,6 +106,17 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
       if (stripData && now - stripDrawn > 100) { stripDrawn = now; drawStrip(stripCanvas, stripData, tick); }
       return g;
     },
+    /**
+     * Replay the pilot's flight (`d`: { logText, trace, checkpoints }) with the corrected one (`f`: the coach's { log,
+     * startState (null: flown to the stretch here), stretch, trace }) as the ghost, from three seconds into the stretch.
+     */
+    async showGhost(d, f) {
+      await ghost.load(f.log, f.startState ?? null, f.stretch[0]);
+      stripData = { mine: d.trace.filter((x) => x[0] >= f.stretch[0] - 360 && x[0] <= f.stretch[1]), fixed: f.trace, span: [Math.max(0, f.stretch[0] - 360), f.stretch[1]], logText: d.logText, checkpoints: d.checkpoints ?? [] };
+      strip.style.display = "block";
+      host.replayAt(d.logText, f.stretch[0] + 360, d.checkpoints ?? []);
+      drawStrip(stripCanvas, stripData, f.stretch[0] + 360);
+    },
     /** A verifiable link in the address: verify it (in the background) and show its debrief. True when there is one. */
     verifyHash() {
       if (!link) return false;
@@ -222,13 +233,7 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
         corrected = { log: f.log, trace: f.trace };
         const m = f.advice.measured, tm = f.timing;
         const measured = [Math.abs(m.pitchDeg) >= 0.05 ? `${m.pitchDeg >= 0 ? "+" : "−"}${Math.abs(m.pitchDeg).toFixed(1)}° pitch` : null, Math.abs(m.bankDeg) >= 0.05 ? `${m.bankDeg >= 0 ? "+" : "−"}${Math.abs(m.bankDeg).toFixed(1)}° bank` : null, Math.abs(m.rpm) >= 5 ? `${m.rpm >= 0 ? "+" : "−"}${Math.abs(m.rpm).toFixed(0)} rpm` : null].filter(Boolean).join(", ");
-        const watch = async () => {
-          await ghost.load(f.log, f.startState, f.stretch[0]);
-          stripData = { mine: d.trace.filter((x) => x[0] >= f.stretch[0] - 360 && x[0] <= f.stretch[1]), fixed: f.trace, span: [Math.max(0, f.stretch[0] - 360), f.stretch[1]], label: c.label, logText: d.logText, checkpoints: d.checkpoints };
-          strip.style.display = "block";
-          jump(f.stretch[0] + 360);
-          drawStrip(stripCanvas, stripData, f.stretch[0]);
-        };
+        const watch = async () => { sheet.classList.remove("open"); back.style.display = "block"; await api.showGhost(d, f); };
         row.replaceChildren(el("div", {},
           el("div", { className: f.fixed ? "pass" : "fail" }, f.fixed ? "Fixed: " : "Closer, not fixed: ", `${was} → ${now}`),
           el("ul", { className: "advice" }, ...f.advice.lines.map((l) => el("li", {}, l.text + "."))),

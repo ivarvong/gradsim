@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { loadCore, parseLog } from "../web/sim-host.js";
 import { encodeLink, decodeLink, verifyLink } from "../web/checkride/link.js";
-import { nearestPass } from "../web/checkride/coach.js";
+import { nearestPass, prepare } from "../web/checkride/coach.js";
 import { loadWorld, runwayEnd } from "../web/world.js";
 import { createScorer, digest, deviations, wrap } from "../web/checkride/scorer.js";
 import { replayAndScore } from "../web/checkride/flight.js";
@@ -239,25 +239,34 @@ test("a checkride link: the flight and its claimed score; verified only when the
 });
 
 // ---- What would have fixed it -----------------------------------------------------------------------------------------
-/** The coach on a failed criterion: the corrected flight replays to its own fingerprint and passes, breaking nothing else in the task. */
+/**
+ * The coach on a failed criterion, as the page runs it: from the flight's saved states and samples (one replay),
+ * starting at the stretch. The corrected flight is then replayed from tick 0 and scored again: the same fingerprint
+ * and the same result digest as the coach's checkpointed scoring, so starting at the stretch hides nothing.
+ */
 async function coached(text, mission, id) {
   const scored = await replayAndScore(core, text, mission);
+  const prep = await prepare(core, text, mission);
   const t0 = performance.now();
-  const fix = await nearestPass(core, text, mission, scored.result, id);
+  const fix = await nearestPass(core, text, mission, scored.result, id, { checkpoints: prep.checkpoints, samples: prep.samples });
   const ms = performance.now() - t0;
   console.log(`coach ${id}: before ${JSON.stringify(fix.before.worst ?? fix.before.value)}, after ${JSON.stringify(fix.after?.worst ?? fix.after?.value)}; ` +
-    `${fix.iterations} iterations, ${(ms / 1000).toFixed(1)} s; change ${JSON.stringify(fix.size)} rms of travel over ${((fix.stretch[1] - fix.stretch[0]) / 120).toFixed(1)} s; ` +
-    `replay ${fix.verdict}; ${fix.fixed ? "FIXED" : "not fixed"}${fix.newlyFailed.length ? "; now failing " + fix.newlyFailed : ""}`);
+    `${fix.iterations} iterations (${fix.timing.dual} with derivatives, ${fix.timing.values} trials), ${(ms / 1000).toFixed(1)} s from the state at tick ${fix.timing.startedFrom}; ` +
+    `${fix.fixed ? "FIXED" : "not fixed"}${fix.newlyFailed.length ? "; now failing " + fix.newlyFailed : ""}`);
+  for (const l of fix.advice.lines) console.log("  " + l.text);
+  const again = await replayAndScore(core, fix.log, mission, { yieldEvery: 0 });
+  assert.equal(again.verdict, "match", "the corrected flight replays from tick 0 to the fingerprint it was sealed with");
+  assert.equal(again.digest, fix.digest, "scoring from the stretch's saved state gives the full replay's result");
   return fix;
 }
 
-test("what would have fixed it: a steep turn that sagged 114 ft, through the core's exact derivatives", async () => {
+test("what would have fixed it: a steep turn that sagged 114 ft, in pitch attitude and power", async () => {
   const flight = flyAirwork(core, MISSIONS.airwork, { steepBank: 46, turnAltitude: 5 });
   const fix = await coached(flight.text, MISSIONS.airwork, "steepTurn/altitude");
-  assert.equal(fix.verdict, "match", "the corrected flight replays to the fingerprint it was sealed with");
   assert.ok(fix.before.min < -100 && fix.after.min >= -100, "the altitude band is met after, not before");
   assert.equal(fix.fixed, true);
   assert.deepEqual(fix.newlyFailed, []);
+  assert.ok(fix.advice.lines.some((l) => l.name === "pitch attitude" || l.name === "power"), "said as attitude or power");
 });
 
 test("what would have fixed it: the keyboard pilot's late flare floats 488 ft past the point", async () => {
