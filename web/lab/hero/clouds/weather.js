@@ -109,7 +109,8 @@ fn scan(q: vec2f) -> Scan {
       if (s == 3) { R = cell * mix(0.19, 0.36, r.w); }
       R = floor(R / 4.0) * 4.0;
       // Vertical development: the specimen's own proportions, stretched by the day's growth, kept inside the shell.
-      var vs = (0.75 + 0.5 * r2.x) * select(clamp(growth, 0.55, 1.3), 1.0, s == 3);
+      // (Kept near 1: a modelled cloud stretched or squashed much further draws its lobes as ellipsoids, r20.)
+      var vs = (0.9 + 0.2 * r2.x) * select(clamp(growth, 0.85, 1.1), 1.0, s == 3);
       vs = min(vs, shell * 0.97 / (Hs * 1.15 * R));
       let vi = clamp(round((vs - 0.55) / 0.05), 0.0, 15.0);
       vs = 0.55 + 0.05 * vi;

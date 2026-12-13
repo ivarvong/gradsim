@@ -16,7 +16,7 @@
 import { shader } from "../gpu.js";
 
 export const VOX = 96;
-export const MAX_SPHERES = 160;
+export const MAX_SPHERES = 1024;
 
 /** Shared with the march and the lab: smooth unions and one octave of cauliflower on a distance field. */
 export const PUFF_WGSL = /* wgsl */`
@@ -33,66 +33,107 @@ fn puff(D: f32, dc: f32, s: f32, reach: f32, wgt: f32) -> f32 {
   n = smax(n, D - reach * s, 0.3 * s);
   return mix(D, smin(n, D, 0.1 * s), wgt);
 }
-/** The orders of scattering after the first, per unit of sun illuminance, at optical depth tau toward the sun:
- *  octaves, each slower through the cloud and broader in angle (Wrenninge et al. 2013). p1, p2: HG at g 0.55 and
- *  0.25 for this view; p3: isotropic. The weights are fitted to the lab's path tracer (lab.js), not to taste. */
-fn msOrders(tau: f32, p1: f32, p2: f32, p3: f32) -> f32 {
-  return 0.7 * p3 * exp(-tau) + 0.8 * p2 * exp(-0.45 * tau) + 0.45 * p3 * exp(-0.14 * tau) + 0.15 * p3 * exp(-0.04 * tau);
+/** Billows as a displacement of the surface, for the modelled clouds' finer texture: dc (the Worley distance to the
+ *  nearest feature point, mean 0.65) pushes the surface out near a feature point and in between them, by up to amp
+ *  cells. Continuous, unlike puff(): a part-grown puff is a sphere cap on a smooth face, which lights as a dot
+ *  (polka dots on the lab's tower, F02). */
+fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt * amp * s * (dc - 0.65); }
+/** The orders of scattering after the first, per unit of sun illuminance, at optical depth tau toward the sun, for
+ *  a view at cosine c to the sun; o: the baked openness (0.4 + 0.6 sky visibility). Terms 1-4 and 7-8 of the lab's
+ *  source (lab.js term(): octaves after Wrenninge et al. 2013, each slower through the cloud and broader in angle),
+ *  weighted by MS_FIT: a least-squares fit to the lab's path tracer over four suns (labfit2.py), not to taste.
+ *  Terms 5 and 6 are the sky's and the ground's mean radiance through the baked visibility. hg: HG at g 0.5 for c. */
+const MS_FIT = array<f32, 8>(0.0, 0.0, 0.0, 0.126, 0.593, 0.923, 0.554, 0.0);
+fn msFit(tau: f32, hg: f32, o: f32) -> f32 {
+  let iso = 1.0 / (4.0 * 3.14159265);
+  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + MS_FIT[3] * iso * exp(-0.03 * tau))
+       + MS_FIT[6] * iso * exp(-tau) + MS_FIT[7] * hg * exp(-0.3 * tau);
 }
 `;
 
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-/** The kinds of cumulus, by vertical development. H: height in column radii; roots: thermals feeding the base. */
+/** The kinds of cumulus, by vertical development. H: height in column radii; plumes: the thermals that build it;
+ *  r0: their radius; lobes: cauliflower lobes a bubble carries (first and second generation). */
 export const KINDS = {
-  humilis:   { H: 0.55, roots: 7, r0: [0.18, 0.28], branch: 0.0 },
-  mediocris: { H: 1.0, roots: 8, r0: [0.17, 0.3], branch: 0.12 },
-  congestus: { H: 1.5, roots: 11, r0: [0.16, 0.3], branch: 0.25 },
-  tower:     { H: 2.3, roots: 13, r0: [0.16, 0.32], branch: 0.3 },
+  humilis:   { H: 0.55, plumes: 7, r0: [0.24, 0.34], lobes: [7, 4] },
+  mediocris: { H: 1.0, plumes: 8, r0: [0.26, 0.36], lobes: [7, 4] },
+  congestus: { H: 1.5, plumes: 9, r0: [0.28, 0.38], lobes: [7, 4] },
+  tower:     { H: 2.3, plumes: 10, r0: [0.3, 0.4], lobes: [7, 4] },
 };
 /** The atlas: which kind each slot holds (weather.js picks slots by population). */
 export const SPECIMENS = ["humilis", "humilis", "mediocris", "mediocris", "congestus", "congestus", "tower", "tower"];
 export const SLOTS_OF = { humilis: [0, 1], mediocris: [2, 3], congestus: [4, 5], tower: [6, 7] };
 
-/** Grow one cloud's skeleton: thermals leave the base as bubbles and rise, entraining (the bubble widens), wandering
- *  and leaning with the shear, until each runs out of buoyancy at its own height (central thermals go highest: they
- *  are shielded from the dry air outside); tall clouds throw side turrets. Returns { H, spheres: [x, y, z, r][] }
- *  in column radii, the body inside 0.72 of the column so the cauliflower has room. */
+/** Grow one cloud's skeleton, in three generations of bubbles (column radii; x, z in [-1, 1], y up from the base).
+ *  1. Plumes: thermals leave the base and rise as a neck under a head (the vortex ring at a turret's top is its widest
+ *     part), entraining (widening) and leaning with the shear, each stopping at its own level of neutral buoyancy.
+ *     One central plume goes highest (it is shielded from the dry air outside); a few shoulders reach half to four
+ *     fifths of it; the rest are low mounds about the base. So a cloud is turrets of different heights, not a cone.
+ *  2. Lobes: each bubble carries smaller bubbles on its exposed surface, facing up and out (the overturning eddies of
+ *     a growing turret: Scorer's "cauliflower"), about half its radius; a lobe buried in the cloud is not kept.
+ *  3. Lobes on the lobes, again about half the size. Three generations give the hierarchy a photograph shows
+ *     (turret, lobe, sub-lobe: roughly 400, 180 and 80 m on a 1.5 km tower); the march adds the finer texture.
+ *  Returns { kind, H, box, spheres: [x, y, z, r][], levels: [end of plumes, end of lobes] }. */
 export function growSkeleton(kind, seed) {
   const K = KINDS[kind], rnd = rng(seed * 7919 + 13), R = (a, b) => a + (b - a) * rnd();
-  const spheres = [], lean = [R(-0.07, 0.07), R(-0.07, 0.07)], LIM = 0.72;
-  const queue = [];
-  for (let i = 0; i < K.roots; i++) {
-    // The tallest thermal stands off-centre (a cloud is not a cone); the rest ring it, lower the further out.
-    const d = i === 0 ? 0.12 : 0.52 * Math.sqrt((i - 0.5 + rnd() * 0.8) / K.roots), a = i === 0 ? rnd() * 6.2832 : i * 2.39996 + R(-0.5, 0.5);
-    const hmax = K.H * (i === 0 ? 0.93 : i < 3 ? R(0.55, 0.82) : (1 - 0.66 * (d / 0.52) ** 1.2) * R(0.5, 1.0));
-    queue.push({ x: d * Math.cos(a), z: d * Math.sin(a), y: 0.05, r0: R(...K.r0) * (i === 0 ? 1.1 : 1), hmax: Math.max(hmax, 0.3), gen: 0 });
-  }
-  while (queue.length && spheres.length < MAX_SPHERES) {
-    const t = queue.shift();
-    let { x, z, y } = t, r = t.r0;
-    const y0 = y;
-    while (y < t.hmax && spheres.length < MAX_SPHERES) {
-      const f = (y - y0) / Math.max(t.hmax - y0, 1e-3);
-      // A thermal is a neck under a head: the vortex ring at its top is the widest part of a growing turret.
-      r = t.r0 * (0.8 + 0.25 * Math.sin(f * Math.PI) + 0.5 * Math.max(0, (f - 0.55) / 0.45) ** 2) * R(0.75, 1.2);
+  const spheres = [], lean = [R(-0.06, 0.06), R(-0.06, 0.06)], LIM = 0.74;
+  const scale = Math.min(1, 0.45 + 0.35 * K.H);
+  const CEIL = K.H * 1.3 + 0.2 - 0.12;   // the volume's top, less room for the march's billows: nothing may be cut flat by it   // low clouds: smaller plumes (a humilis is a heap of small mounds)
+  for (let i = 0; i < K.plumes; i++) {
+    const main = i === 0, shoulder = i > 0 && i < 3;
+    const d = main ? R(0, 0.12) : shoulder ? R(0.2, 0.36) : R(0.3, 0.52);
+    const a = main ? R(0, 6.2832) : i * 2.39996 + R(-0.4, 0.4);
+    const top = K.H * (main ? R(0.9, 0.97) : shoulder ? R(0.55, 0.85) : R(0.25, 0.55));
+    const r0 = R(...K.r0) * scale * (main ? 1.12 : shoulder ? 1.0 : 0.85);
+    let x = d * Math.cos(a), z = d * Math.sin(a), y = r0 * 0.6;
+    const yHead = Math.max(Math.min(top - r0 * 1.2, CEIL - r0 * 1.2 - 0.25), y);
+    while (spheres.length < MAX_SPHERES * 0.12) {
+      const f = Math.min(1, y / Math.max(top, 1e-3));
+      const head = y >= yHead;
+      const r = r0 * (head ? 1.2 : (0.85 + 0.3 * f) * R(0.9, 1.1));
       const dist = Math.hypot(x, z);
       if (dist + r > LIM) { const k = Math.max(0, LIM - r) / Math.max(dist, 1e-6); x *= k; z *= k; }
-      spheres.push([x, Math.max(y, r * 0.55), z, r]);
-      if (K.branch > 0 && t.gen < 2 && f > 0.25 && f < 0.8 && rnd() < K.branch) {
-        const a = rnd() * 6.2832;
-        queue.push({ x: x + Math.cos(a) * r * 0.9, z: z + Math.sin(a) * r * 0.9, y: y + r * 0.2, r0: r * R(0.5, 0.75), hmax: Math.min(K.H * 0.95, y + R(0.18, 0.45) * K.H), gen: t.gen + 1 });
-      }
-      const step = 0.8 * r;
-      y += step; x += R(-1, 1) * 0.2 * r + lean[0] * step * 3; z += R(-1, 1) * 0.2 * r + lean[1] * step * 3;
+      spheres.push([x, Math.max(y, r * 0.5), z, r]);
+      if (head) break;
+      const step = 0.65 * r;
+      y = Math.min(y + step, yHead); x += R(-1, 1) * 0.15 * r + lean[0] * step * 2.5; z += R(-1, 1) * 0.15 * r + lean[1] * step * 2.5;
     }
   }
-  // box: the height of the specimen's volume (room above the skeleton for its puffs).
-  return { kind, H: K.H, box: K.H * 1.3 + 0.2, spheres };
+  const n0 = spheres.length;
+  // Distance from p to the union of spheres [0, n): a lobe is kept only where it stands out of what is there.
+  const dist = (p, n) => { let m = 1e9; for (let k = 0; k < n; k++) { const s = spheres[k]; m = Math.min(m, Math.hypot(p[0] - s[0], p[1] - s[1], p[2] - s[2]) - s[3]); } return m; };
+  const grow = (from, to, count, [ka, kb]) => {
+    for (let i = from; i < to && spheres.length < MAX_SPHERES; i++) {
+      const [px, py, pz, pr] = spheres[i];
+      const hl = Math.hypot(px, pz), out = hl > 1e-3 ? [px / hl, pz / hl] : [0, 0];
+      const up = Math.min(1, py / Math.max(K.H, 0.3));   // higher in the cloud: more lobes, more upward
+      const n = Math.round(count * (0.7 + 0.6 * up));
+      for (let j = 0, tries = 0; j < n && tries < n * 4 && spheres.length < MAX_SPHERES; tries++) {
+        // A direction on the bubble's surface, up and out from the cloud's axis.
+        let dx = R(-1, 1), dy = R(-1, 1), dz = R(-1, 1);
+        const l = Math.hypot(dx, dy, dz); if (l > 1 || l < 1e-3) continue;
+        dx = dx / l + out[0] * 0.6; dy = dy / l + 0.35 + 0.4 * up; dz = dz / l + out[1] * 0.6;
+        const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
+        const rc = pr * R(ka, kb) * (dy < 0 ? 0.8 : 1);
+        const c = [px + dx * pr * 0.78, py + dy * pr * 0.78, pz + dz * pr * 0.78];
+        if (c[1] - rc * 0.3 < 0.03) continue;                                // not under the base
+        if (c[1] + rc > CEIL) continue;                                       // nor through the volume's top
+        const ch = Math.hypot(c[0], c[2]);
+        if (ch + rc > 0.97) continue;                                         // inside the specimen's box
+        if (dist([c[0] + dx * rc, c[1] + dy * rc, c[2] + dz * rc], spheres.length) < rc * 0.2) continue;   // buried: its crown must stand out
+        spheres.push([...c, rc]); j++;
+      }
+    }
+  };
+  grow(0, n0, K.lobes[0], [0.36, 0.56]);
+  const n1 = spheres.length;
+  grow(n0, n1, K.lobes[1], [0.34, 0.52]);
+  return { kind, H: K.H, box: K.H * 1.3 + 0.2, spheres, levels: [n0, n1] };
 }
 
 const BAKE_CS = PUFF_WGSL + /* wgsl */`
-struct Spec { n: vec4f, s: array<vec4f, ${MAX_SPHERES}> }   // n: sphere count, H, slot, puff reach
+struct Spec { n: vec4f, s: array<vec4f, ${MAX_SPHERES}> }   // n: sphere count, box height, slot, end of the plumes
 @group(0) @binding(0) var<uniform> S: Spec;
 @group(0) @binding(1) var noiseT: texture_3d<f32>;
 @group(0) @binding(2) var linR: sampler;
@@ -100,19 +141,20 @@ struct Spec { n: vec4f, s: array<vec4f, ${MAX_SPHERES}> }   // n: sphere count, 
 @compute @workgroup_size(4, 4, 4) fn cs(@builtin(global_invocation_id) id: vec3u) {
   if (any(id >= vec3u(${VOX}u))) { return; }
   let u = (vec3f(id) + 0.5) / ${VOX}.0;
-  let p = vec3f(u.x * 2.0 - 1.0, u.y * S.n.y, u.z * 2.0 - 1.0);
-  // The skeleton's smooth union.
+  var p = vec3f(u.x * 2.0 - 1.0, u.y * S.n.y, u.z * 2.0 - 1.0);
+  // A gentle warp, so no bubble is a perfect sphere (a few hundredths of the column: not a texture of its own).
+  let nw = textureSampleLevel(noiseT, linR, p * 0.9 + vec3f(0.137, 0.291, 0.713) * (S.n.z + 1.0), 0.0);
+  p += (vec3f(nw.b, textureSampleLevel(noiseT, linR, p.zxy * 0.9 + 0.5, 0.0).b, nw.b * 0.5 + 0.25) - 0.5) * 0.06;
+  // The plumes merge broadly (one body); each lobe joins its bubble with a crease about a tenth of its radius wide:
+  // the deep, dark clefts between cauliflower heads.
   var D = 1e3;
-  let n = i32(S.n.x);
-  for (var i = 0; i < n; i++) { let b = S.s[i]; D = smin(D, length(p - b.xyz) - b.w, 0.05); }
-  // Two octaves of cauliflower the voxels hold well (cells of 0.5 and 0.25 column radii: billows that stand out
-  // of the body as near hemispheres); the march adds the finer ones in metres, at the picture's resolution.
-  let nb = textureSampleLevel(noiseT, linR, p * 0.5 + vec3f(0.137, 0.291, 0.713) * (S.n.z + 1.0), 0.0);
-  let big = smoothstep(1.2, 2.2, S.n.y);
-  // (Two lattices an octave, the second turned: billows packed shoulder to shoulder, not scattered.)
-  let nc = textureSampleLevel(noiseT, linR, p.zxy * 0.5 + vec3f(0.531, 0.817, 0.263) * (S.n.z + 2.0), 0.0);
-  D = puff(D, min(nb.r, nc.r), 0.5, S.n.w * 0.7, big);
-  D = puff(D, min(nb.g, nc.g), 0.25, S.n.w, 1.0);
+  let n = i32(S.n.x); let n0 = i32(S.n.w);
+  for (var i = 0; i < n; i++) {
+    let b = S.s[i];
+    let d = length(p - b.xyz) - b.w;
+    if (d > D + 0.1) { continue; }
+    D = smin(D, d, select(0.15 * b.w, 0.08, i < n0));
+  }
   // The condensation level: a flat base.
   D = smax(D, 0.03 - p.y, 0.06);
   textureStore(outT, vec3u(id.xy, id.z + u32(S.n.z) * ${VOX}u), vec4f(D, 1.0, 1.0, 1.0));
@@ -168,7 +210,7 @@ export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kind
   const g = VOX / 4;
   specimens.forEach((sp, i) => {
     const u = new Float32Array(4 + MAX_SPHERES * 4);
-    u.set([sp.spheres.length, sp.box, i, reach]);
+    u.set([sp.spheres.length, sp.box, i, sp.levels[0]]);
     sp.spheres.forEach((s, k) => u.set(s, 4 + k * 4));
     const buf = device.createBuffer({ size: u.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(buf, 0, u);

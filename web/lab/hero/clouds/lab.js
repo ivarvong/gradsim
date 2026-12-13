@@ -57,7 +57,10 @@ fn skyL(d: vec3f) -> vec3f {
 }
 
 // ---- the cloud ----
-fn inBox(p: vec3f) -> bool { return abs(p.x) < 1.0 && abs(p.z) < 1.0 && p.y > 0.0 && p.y < U.p1.y && p.x < U.p0.y; }
+/** 1 while the eye's ray is being followed (the section cuts the cloud away), 0 while light is (it does not: a cut
+ *  is a way of looking, and the sun must still be shadowed by the half that is not drawn). */
+var<private> gCut: f32 = 1.0;
+fn inBox(p: vec3f) -> bool { return abs(p.x) < 1.0 && abs(p.z) < 1.0 && p.y > 0.0 && p.y < U.p1.y && (p.x < U.p0.y || gCut < 0.5); }
 /** The baked volume at p (column radii): distance outside the surface, sky visibility up, down. */
 fn voxel(p: vec3f) -> vec4f {
   let box = U.p1.y;
@@ -77,17 +80,16 @@ fn surface(Dr: f32, p: vec3f, spacing: f32) -> f32 {
   if (U.p0.x < 3.5 || D > 700.0) { return D; }
   let reach = U.p0.z; let lim = 0.22 * R;
   let nb = textureSampleLevel(baseT, linR, TILT * (p * R) / 6000.0, 0.0);
-  D = puff(D, nb.g, 750.0, reach, gate(750.0, lim, spacing));
-  D = puff(D, nb.a, 375.0, reach, gate(375.0, lim, spacing));
+  // (As the march takes them on a modelled cloud: only the fine octaves, as billows on the baked lobes.)
   let pd = TILT * (p * R) / 400.0 + (vec3f(nb.b, nb.g, nb.a) - vec3f(0.5, 0.42, 0.42)) * 0.18;
   let dn = textureSampleLevel(detailT, linR, pd, 0.0);
-  D = puff(D, dn.r, 200.0, reach, gate(200.0, lim, spacing));
-  D = puff(D, dn.g, 100.0, reach, gate(100.0, lim, spacing));
-  D = puff(D, dn.b, 50.0, reach, gate(50.0, lim, spacing));
+  D = billow(D, dn.r, 200.0, reach * 1.25, gate(200.0, lim, spacing));
+  D = billow(D, dn.g, 100.0, reach * 1.25, gate(100.0, lim, spacing));
+  D = billow(D, dn.b, 50.0, reach * 1.25, gate(50.0, lim, spacing));
   if (spacing < 11.0) {
     let d2 = textureSampleLevel(detailT, linR, pd * 4.3 + 0.37, 0.0);
-    D = puff(D, d2.g, 23.3, reach, gate(23.3, lim, spacing));
-    D = puff(D, d2.b, 11.6, reach, gate(11.6, lim, spacing));
+    D = billow(D, d2.g, 23.3, reach * 0.7, gate(23.3, lim, spacing));
+    D = billow(D, d2.b, 11.6, reach * 0.7, gate(11.6, lim, spacing));
   }
   return max(D, (0.03 - p.y) * R);
 }
@@ -98,7 +100,7 @@ fn dens(p: vec3f, spacing: f32) -> vec2f {
   let D = surface(v.x, p, spacing);
   if (D >= 0.0) { return vec2f(0.0, D); }
   let up = p.y / U.p2.y;
-  let ramp = max(5.0 + 40.0 * (1.0 - smoothstep(0.08, 0.5, up)), spacing * 0.5);
+  let ramp = max(5.0 + 30.0 * (1.0 - smoothstep(0.02, 0.2, up)), spacing * 0.5);
   return vec2f(sat(-D / ramp) * mix(0.4, 1.0, smoothstep(0.0, 450.0, p.y * U.p2.x)), D);
 }
 fn hgP(c: f32, g: f32) -> f32 { return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
@@ -130,6 +132,7 @@ const SHADOW_CS = COMMON + /* wgsl */`
 @compute @workgroup_size(4, 4, 4) fn cs(@builtin(global_invocation_id) id: vec3u) {
   if (any(id >= vec3u(${VOX}u))) { return; }
   let u = (vec3f(id) + 0.5) / ${VOX}.0;
+  gCut = 0.0;
   let p = vec3f(u.x * 2.0 - 1.0, u.y * U.p1.y, u.z * 2.0 - 1.0);
   var tau = 0.0; var t = 0.0; var dt = 0.012;
   for (var s = 0; s < 72; s++) {
@@ -137,7 +140,7 @@ const SHADOW_CS = COMMON + /* wgsl */`
     tau += dens(q, dt * U.p2.x).x * dt;
     t += dt; dt = min(dt * 1.04, 0.06);
   }
-  textureStore(outT, id, vec4f(tau * U.sun.w, 0.0, 0.0, 1.0));
+  textureStore(outT, id, vec4f(tau * U.sun.w, 0.0, 0.0, 1.0));   // (gCut: see SHADOW_CS's head)
 }`;
 
 const SHADOW_LOOKUP = /* wgsl */`
@@ -162,6 +165,23 @@ fn turn(d: vec3f, c: f32, phi: f32) -> vec3f {
   let t = normalize(cross(a, d)); let b = cross(d, t);
   return normalize(d * c + (t * cos(phi) + b * sin(phi)) * s);
 }
+/** Transmittance toward the sun for next-event estimation: unbiased ratio tracking through the full density over
+ *  the first tenth of a column radius (where the light that reaches a lit face is decided, and where a voxel volume
+ *  would blur it), then the shadow volume from there on. */
+fn nee(p0: vec3f) -> f32 {
+  let sig = U.sun.w; var T = 1.0; var t = 0.0; let tmax = 0.1;
+  for (var k = 0; k < 64; k++) {
+    t += -log(1.0 - rnd()) / sig;
+    if (t >= tmax) { break; }
+    let q = p0 + U.sun.xyz * t;
+    if (!inBox(q)) { return T; }
+    T *= 1.0 - dens(q, 2.0).x;
+    if (T < 1e-3) { return 0.0; }
+  }
+  let q = p0 + U.sun.xyz * tmax;
+  if (!inBox(q)) { return T; }
+  return T * exp(-shadowTau(q));
+}
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let px = floor(i.pos.xy);
   seed = pcg(u32(px.x) + pcg(u32(px.y) + pcg(u32(U.p1.w))));
@@ -181,7 +201,7 @@ fn turn(d: vec3f, c: f32, phi: f32) -> vec3f {
     if (!inBox(pos)) { break; }
     if (rnd() >= dens(pos, 2.0).x) { continue; }
     scattered = true;
-    L += thr * E * phaseCloud(dot(d, U.sun.xyz), gH) * exp(-shadowTau(pos));
+    L += thr * E * phaseCloud(dot(d, U.sun.xyz), gH) * nee(pos);
     // A direction from one of two HG lobes; the weight is the true phase over the mixture it was drawn from.
     let lobe = select(gH, gD, rnd() < wD);
     let c = sampleHG(lobe, rnd());
@@ -212,21 +232,41 @@ fn sunTau(p: vec3f) -> f32 {
   for (var k = 0; k < 8; k++) { tau += dens(p + U.sun.xyz * (t + 0.5 * ds), max(ds * U.p2.x, 120.0)).x * ds; t += ds; ds *= 1.75; }
   return tau * U.sun.w + shadowTau(p + U.sun.xyz * t);
 }
+/** The sky's mean radiance over the hemisphere about n (four looks at 45 degrees and one along n). */
+fn skyMean(n: vec3f) -> vec3f {
+  let t = normalize(cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(n.x) > 0.9))); let b = cross(n, t);
+  return (skyL(n) + skyL(normalize(n + t)) + skyL(normalize(n - t)) + skyL(normalize(n + b)) + skyL(normalize(n - b))) * 0.2;
+}
+/** One term of the source function, unweighted (the fit to the path tracer, labfit.py, sets the weights):
+ *  0 first scattering; 1-4 the later orders as octaves (Wrenninge et al. 2013), each slower through the cloud and
+ *  broader in angle, scaled by the baked openness; 5 the sky from above, 6 the ground from below, through the baked
+ *  visibility. 99: nothing (the backdrop through the cloud, for the fit). */
+fn term(k: i32, p: vec3f, d: vec3f, tau: f32) -> vec3f {
+  let c = dot(d, U.sun.xyz); let E = sunE(); let v = voxel(p); let o = 0.4 + 0.6 * v.g;
+  switch k {
+    case 0: { return E * phaseCloud(c, 0.95) * exp(-tau); }
+    case 1: { return E * o * exp(-tau) / (4.0 * PI); }
+    case 2: { return E * o * hgP(c, 0.5) * exp(-0.3 * tau); }
+    case 3: { return E * o * exp(-0.1 * tau) / (4.0 * PI); }
+    case 4: { return E * o * exp(-0.03 * tau) / (4.0 * PI); }
+    case 7: { return E * exp(-tau) / (4.0 * PI); }
+    case 8: { return E * hgP(c, 0.5) * exp(-0.3 * tau); }
+    case 5: { return skyMean(vec3f(0.0, 1.0, 0.0)) * v.g; }
+    case 6: { return skyMean(vec3f(0.0, -1.0, 0.0)) * v.b; }
+    default: { return vec3f(0.0); }
+  }
+}
 /** The source function at p for a ray along d: what stage shows which terms. */
 fn source(p: vec3f, d: vec3f, stage: f32) -> vec3f {
+  gCut = 0.0;
   let tau = sunTau(p);
+  gCut = 1.0;
   if (stage < 5.5 && stage > 4.5) { return vec3f(exp(-tau)) * 0.35; }
-  let c = dot(d, U.sun.xyz);
-  let E = sunE();
-  var S = E * phaseCloud(c, 0.95) * exp(-tau);
+  if (U.fwd.w > 0.5) { return term(i32(U.fwd.w) - 1, p, d, tau); }
+  var S = term(0, p, d, tau);
   if (stage > 6.5 || stage < 4.5) {
-    // The orders after the first, as the production march has them (Wrenninge's octaves: each slower through the
-    // cloud and broader in angle), and the sky and ground through the cloud's own baked visibility.
-    let p1 = hgP(c, 0.55); let p2 = hgP(c, 0.25); let p3 = 1.0 / (4.0 * PI);
-    let v = voxel(p);
-    // (Creases see less of the cloud's own glow: the baked openness scales the diffuse orders.)
-    S += E * msOrders(tau, p1, p2, p3) * (0.4 + 0.6 * v.g);
-    S += 0.25 * (skyL(vec3f(0.0, 1.0, 0.0)) * 1.4 * v.g + skyL(vec3f(0.0, -1.0, 0.0)) * v.b);
+    // The orders after the first and the sky and ground, with the weights fitted to the path tracer (MS_FIT).
+    for (var k = 1; k < 9; k++) { S += MS_FIT[k - 1] * term(k, p, d, tau); }
   }
   return S;
 }
@@ -239,8 +279,9 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
   }
   let de = dens(p, 3.0);
   if (de.x <= 0.0) { return vec4f(0.0); }
-  if (stage < 4.5) { return vec4f(ramp3(de.x), 1.0); }
-  if (stage < 5.5) { return vec4f(ramp3(exp(-sunTau(p))), 1.0); }
+  // Density stages: the skin, by depth under the surface (the first 150 m, where the voxels' shape and the erosion are)
+  if (stage < 4.5) { return vec4f(ramp3(sat(-de.y / 150.0)) * (0.55 + 0.45 * de.x), 1.0); }
+  if (stage < 5.5) { gCut = 0.0; let tr = exp(-sunTau(p)); gCut = 1.0; return vec4f(ramp3(tr), 1.0); }
   return vec4f(tone(source(p, d, stage)), 1.0);
 }
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
@@ -263,7 +304,7 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
     let n = i32(U.p2.w);
     for (var k = 0; k < n; k++) {
       let s = U.spheres[k]; let oc = o - s.xyz; let b = dot(oc, d); let c = dot(oc, oc) - s.w * s.w; let h = b * b - c;
-      if (h > 0.0) { let t = -b - sqrt(h); if (t > 0.0 && t < tb && (o + d * t).x < U.p0.y) { tb = t; nb = normalize(o + d * t - s.xyz); } }
+      if (h > 0.0) { let t = -b - sqrt(h); if (t > 0.0 && t < tb) { tb = t; nb = normalize(o + d * t - s.xyz); } }
     }
     if (tb < 1e8) { col = vec3f(0.78, 0.8, 0.84) * (0.18 + 0.75 * max(dot(nb, U.sun.xyz), 0.0)) + vec3f(0.05, 0.07, 0.11) * (0.5 + 0.5 * nb.y); }
     return vec4f(pow(col, vec3f(1.0 / 2.2)), 1.0);
@@ -292,15 +333,26 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
   let jit = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y) + U.p1.w * 0.61803);
   let foot = 1.5 * 2.0 * U.eye.w / U.res.y;
   var t = h.x + 1e-4; var T = 1.0; var Lc = vec3f(0.0);
-  var first = true;
-  for (var k = 0; k < 320; k++) {
+  var first = true; var tPrev = t;
+  for (var k = 0; k < 480; k++) {
     if (t >= h.y || T < 0.004) { break; }
     let dtM = max(t * foot * R, 2.0);
-    let p = o + d * t;
-    let de = dens(p, dtM);
-    if (de.x <= 0.0) { t += max(dtM * 2.0, de.y / 1.3) / R; first = true; continue; }
-    var dt = dtM * select(1.0, 0.5 + jit, first); first = false;
+    var p = o + d * t;
+    var de = dens(p, dtM);
+    if (de.x <= 0.0) { tPrev = t; t += max(dtM * 2.0, de.y / 1.3) / R; first = true; continue; }
+    if (first) {
+      // Entered in the last stride: find where (the stride can land two footprints deep, and a lit face's light is
+      // decided in its first few metres), then start a jittered fraction of a step in.
+      var ta = tPrev; var tb = t;
+      for (var b = 0; b < 6; b++) { let tm = 0.5 * (ta + tb); if (dens(o + d * tm, dtM).x > 0.0) { tb = tm; } else { ta = tm; } }
+      t = tb + jit * min(dtM, 4.0) / R; p = o + d * t; de = dens(p, dtM);
+      if (de.x <= 0.0) { de.x = 1e-3; }
+    }
+    first = false;
     let sigma = de.x * U.sun.w / R;
+    // No step thicker than half an optical depth: the source is taken at the step's start, and a lit face's source
+    // falls by e within one optical depth.
+    var dt = min(dtM, 0.5 / sigma);
     // Deep inside nothing more is seen: lengthen the step as the transmittance falls.
     dt *= 1.0 + 3.0 * (1.0 - T);
     let Ts = exp(-sigma * dt);
@@ -352,7 +404,7 @@ async function boot() {
   // ---- state ----
   const S = {
     kind: num("kind", 6), stage: num("stage", 8), section: num("section", 1), reach: num("reach", 0.28), split: num("split", 0), el: num("el", 24), az: num("az", 130), size: num("size", 0),
-    oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), events: num("events", 600), mode: "orbit", fly: null,
+    term: num("term", 0), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), events: num("events", 600), mode: "orbit", fly: null,
   };
   const DEFAULT_SIZE = { humilis: 450, mediocris: 800, congestus: 1500, tower: 2300 };
   let key = "", shadowKey = "", ptFrames = 0, flip = 0, frame = 0;
@@ -373,7 +425,7 @@ async function boot() {
     const up = [r[1] * fwd[2] - r[2] * fwd[1], r[2] * fwd[0] - r[0] * fwd[2], r[0] * fwd[1] - r[1] * fwd[0]];
     const el = S.el * RAD, az = S.az * RAD, sun = [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)];
     const R = radius();
-    UF.set([...eye, Math.tan(21 * RAD)], 0); UF.set([...r, canvas.width / canvas.height], 4); UF.set([...up, S.events], 8); UF.set([...fwd, 0], 12);
+    UF.set([...eye, Math.tan(21 * RAD)], 0); UF.set([...r, canvas.width / canvas.height], 4); UF.set([...up, S.events], 8); UF.set([...fwd, S.term], 12);
     UF.set([...sun, 0.05 * R], 16);
     UF.set([S.stage, S.section >= 0.999 ? 2 : S.section, S.reach, S.split], 20);
     UF.set([S.kind, s.box, spec.count, frame], 24);
@@ -385,7 +437,7 @@ async function boot() {
   }
   function render() {
     const u = uniforms();
-    const k = JSON.stringify([S.kind, S.stage, S.section, S.reach, S.el, S.az, S.size, canvas.width, canvas.height, u.eye, u.fwd]);
+    const k = JSON.stringify([S.term, S.kind, S.stage, S.section, S.reach, S.el, S.az, S.size, canvas.width, canvas.height, u.eye, u.fwd]);
     const sk = JSON.stringify([S.kind, S.section, S.reach, S.el, S.az, S.size, S.stage >= 3.5]);
     const enc = device.createCommandEncoder();
     if (sk !== shadowKey) {
