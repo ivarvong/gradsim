@@ -100,6 +100,12 @@ export function groupParts(parts) {
 // ---- style ----
 /** The roof's albedo from the aerial photo's colour (sRGB bytes), fitted to what the roofing can be; a roof the photo
  *  saw through leaves (green) or a mix entry that does not take the photo draws from the entry's own colours. */
+// Roof classes of bake/world_roofs_naip.py -> a roofing entry; the colour is then the roof's own median in the photo,
+// held to the class's plausible albedo. 6 (under trees) and 7 (solar) keep the regional mix; 0 is unknown.
+const PHOTO_ROOF = { 1: { mat: "asphalt", photo: 1, lum: [0.035, 0.26], hue: 0.5 }, 2: { mat: "seam", photo: 1, lum: [0.06, 0.6] },
+  3: { mat: "membrane", photo: 1, lum: [0.3, 0.72], hue: 0.2 }, 4: { mat: "membrane", photo: 1, lum: [0.04, 0.3], hue: 0.2 },
+  5: { mat: "ballast", photo: 1, lum: [0.12, 0.4], hue: 0.4 }, 8: { mat: "tile", photo: 1, lum: [0.1, 0.35] } };
+
 function roofColour(entry, rgb, albedoScale, r) {
   let c = rgb.map((v) => lin(v) * albedoScale);
   const leafy = rgb[1] > rgb[0] * 1.04 && rgb[1] > rgb[2] * 1.08;
@@ -107,7 +113,9 @@ function roofColour(entry, rgb, albedoScale, r) {
   let l = lum(c);
   const [lo, hi] = entry.lum ?? [0.03, 0.7], t = Math.min(hi, Math.max(lo, l)) / Math.max(l, 1e-4);
   c = c.map((v) => v * t); l *= t;
-  return c.map((v) => l + (v - l) * 0.75);          // the photo's hue, held back: asphalt and membrane are nearly neutral
+  // The photo's hue, held back: asphalt and membrane are nearly neutral, and NAIP's own cast (blue-violet on dark
+  // decks, rounds r02 f2r/dt2) is not the roof's colour.
+  return c.map((v) => l + (v - l) * (entry.hue ?? 0.75));
 }
 
 /**
@@ -144,8 +152,17 @@ export function styleBuilding(g, style, env) {
     p.floors = arch === 0 ? (wallH < 4.3 ? 1 : wallH < 7.6 ? 2 : 3) : Math.max(1, Math.round(wallH / floorH));
     p.wall = wall; p.wallMat = WALL[clad.mat]; p.trim = trim; p.door = door;
     const mix = kind !== 0 ? (name === "industrial" ? style.roofing.industrial : style.roofing.pitched) : (name === "industrial" ? style.roofing.industrial : style.roofing.flat);
-    const entry = pick(mix, hash(seed, 7));
-    p.roof = roofColour(entry, p.colour, env.albedoScale ?? 0.77, hash(seed, 8)); p.roofMat = ROOF[entry.mat];
+    let entry = pick(mix, hash(seed, 7));
+    // The photograph's verdict on this roof (bake/world_roofs_naip.py) over the regional mix, when it is confident.
+    const pm = env.roofMat && p.roofI != null ? env.roofMat.at(p.roofI) : null;
+    p.solarPhoto = !!pm && pm.cls === 7 && pm.conf > 0.3;
+    if (pm && pm.conf >= 0.35 && PHOTO_ROOF[pm.cls]) {
+      // The lidar's roof form outranks the photo where the bake cannot tell (its manifest, cannot_separate): a dark
+      // "shingle" on a flat deck is modified bitumen or EPDM; "membrane" or "ballast" on a pitched roof is light shingle.
+      const cls = kind === 0 && pm.cls === 1 ? 4 : kind !== 0 && pm.cls >= 3 && pm.cls <= 5 ? 1 : pm.cls;
+      entry = PHOTO_ROOF[cls]; p.roofPhoto = cls;
+    }
+    p.roof = roofColour(entry, p.roofPhoto ? pm.rgb : p.colour, env.albedoScale ?? 0.77, hash(seed, 8)); p.roofMat = ROOF[entry.mat];
     p.parapet = kind === 0 ? Math.min(1.4, Math.max(p.clutter > 0.15 ? Math.min(p.clutter, 1.2) : 0, style.parapet[name] ?? 0.3)) : 0;
     p.front = -1; p.doorS = -100; p.gs = 0; p.gw = 0; p.flags = 0;
   }
@@ -306,7 +323,7 @@ export function propsFor(p, rec, style, groundAt, out, lamps) {
       }
     }
     // Solar panels on the slope that faces most nearly south.
-    if (p.roofKind === 1 && hash(seed, 28) < style.solar && p.hl > 4) {
+    if (p.roofKind === 1 && (hash(seed, 28) < style.solar || p.solarPhoto) && p.hl > 4) {
       const vz = -Math.cos(p.yaw), sg = vz > 0 ? 1 : -1;     // +v points south when its z is positive
       box(out, at(p, 0, p.eaveH + slope * p.hw * 0.5 + 0.05, sg * p.hw * 0.5), p.yaw, Math.min(p.hl - 1, 3), 0.05, Math.min(1.6, p.hw * 0.4 * Math.hypot(1, slope)), KIND.solar, rec, 1.5, [0, 0, 0], 1, 1, -sg * Math.atan(slope));
     }

@@ -19,11 +19,11 @@ export async function loadRoofs(url) {
   let at = 0;
   for (let k = 0; k < header.rects; k++, at += 10) {
     const key = b.getUint16(at, true) * 65536 + b.getUint16(at + 2, true), f = body[at + 4], kind = f & 3;
-    const rec = { kind, turns: (f >> 2) & 3, formDerived: !!(f & 16), heightDerived: !!(f & 32), extra: kind === 0 ? body[at + 5] * 0.05 : b.getInt8(at + 5) / 100, eave: b.getUint16(at + 6, true) * 0.05, ridge: b.getUint16(at + 8, true) * 0.05 };
+    const rec = { i: k, kind, turns: (f >> 2) & 3, formDerived: !!(f & 16), heightDerived: !!(f & 32), extra: kind === 0 ? body[at + 5] * 0.05 : b.getInt8(at + 5) / 100, eave: b.getUint16(at + 6, true) * 0.05, ridge: b.getUint16(at + 8, true) * 0.05 };
     const had = rects.get(key);
     if (had) (Array.isArray(had) ? had : rects.set(key, [had]).get(key)).push(rec); else rects.set(key, rec);
   }
-  for (let k = 0; k < header.polygons; k++, at += 8) polys.set(b.getUint16(at, true) * 65536 + b.getUint16(at + 2, true), { derived: !!(body[at + 4] & 32), clutter: body[at + 5] * 0.05, deck: b.getUint16(at + 6, true) * 0.05 });
+  for (let k = 0; k < header.polygons; k++, at += 8) polys.set(b.getUint16(at, true) * 65536 + b.getUint16(at + 2, true), { i: header.rects + k, derived: !!(body[at + 4] & 32), clutter: body[at + 5] * 0.05, deck: b.getUint16(at + 6, true) * 0.05 });
   const { south, west, north, east } = header.bounds, Q = header.q;
   const key = (lat, lon) => Math.round((lat - south) / (north - south) * Q) * 65536 + Math.round((lon - west) / (east - west) * Q);
   const taken = new Map();
@@ -69,4 +69,24 @@ export async function loadStreets(base) {
       return best ? [best[0], best[1], Math.sqrt(bd)] : null;
     } };
   } catch { return null; }
+}
+
+/**
+ * The roof material side-car (bake/world_roofs_naip.py, "WRMAT1"): one 8-byte record per roofs.bin record, in its order
+ * (rects then polygons). at(i) -> { cls, conf (0..1), rgb [DN 0..255 x3], nir, texture, cond (0..1) } | null.
+ * Classes: 0 unknown, 1 asphalt shingle, 2 metal, 3 membrane light, 4 membrane dark, 5 ballast/built-up, 6 vegetated or
+ * under trees, 7 solar, 8 tile.
+ */
+export async function loadRoofMat(url) {
+  let buf;
+  try { const r = await fetch(url); if (!r.ok) return null; buf = await r.arrayBuffer(); } catch { return null; }
+  const bytes = new Uint8Array(buf), dv = new DataView(buf);
+  if (new TextDecoder().decode(bytes.subarray(0, 6)) !== "WRMAT1") return null;
+  const hl = dv.getUint32(8, true), header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + hl)));
+  const body = await inflate(bytes.subarray(12 + hl)), n = body.length >> 3;
+  return { header, count: n, at(i) {
+    if (!(i >= 0 && i < n)) return null;
+    const o = i * 8;
+    return body[o] ? { cls: body[o], conf: body[o + 1] / 255, rgb: [body[o + 2], body[o + 3], body[o + 4]], nir: body[o + 5], texture: body[o + 6], cond: body[o + 7] / 255 } : null;
+  } };
 }
