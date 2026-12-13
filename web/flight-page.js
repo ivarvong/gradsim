@@ -21,6 +21,7 @@ import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal, seatViewStep } from "./camera.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
+import { prepareFlightWeather } from "./wx/flight.js";
 import { trimCruise, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
@@ -40,6 +41,9 @@ const KT = 0.514444, FT = 0.3048, DEG = Math.PI / 180;
 // about 62 kt and a 3-degree descent hands off for the first seconds in this simulator (CALIBRATED by flying it, not
 // from a handbook; the c172 branch's model holds 62 kt where the old one held 70: flaps are the pilot's to lower).
 const FINAL = { distance: 1852, speed: 70 * KT, throttle: 0.25, trim: 0.2 };
+let wxFlight = null;       // the link's weather (web/wx/flight.js): its scenario lines and briefing
+/** The Cessna's scenario text: the preset's, with the weather's lines when the link has weather. */
+const scenarioText = (id) => { const t = SCENARIOS.find((sc) => sc.id === id)?.text ?? ""; return wxFlight ? wxFlight.scenario(t) : t; };
 let PLACES = null;         // { runway, final }: spawn places filled from the world manifest
 let finalPlace = null;     // (metres) => the start on final that far before the threshold
 let where = "runway";      // which of PLACES the next reset uses
@@ -814,7 +818,7 @@ function reset(level = false) {
   // The solve depends on nothing but the place and the scenario, so a link to such a flight finds the same start.
   let approach = null;
   if (!sr71 && PLACE.approach && !level) {
-    if (core.setScenario) core.setScenario(SCENARIOS.find((sc) => sc.id === scenarioId)?.text ?? "");
+    if (core.setScenario) core.setScenario(scenarioText(scenarioId));
     if (PLACE.established?.scenario !== scenarioId) PLACE.established = { ...establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle), scenario: scenarioId };
     approach = PLACE.established;
     PLACE = approach.place;
@@ -825,8 +829,9 @@ function reset(level = false) {
     PLACE.trimmed = trimCruise(core, PLACE);
     PLACE.spawn = { ...PLACE.spawn, speed: PLACE.trimmed.speed };
   }
-  if (!sr71 && core.setScenario) core.setScenario(SCENARIOS.find((sc) => sc.id === scenarioId)?.text ?? "");
+  if (!sr71 && core.setScenario) core.setScenario(scenarioText(scenarioId));
   core.init(PLACE);
+  if (!sr71) wxFlight?.started(core);
   useCoreAnchor(PLACE);
   epoch = sky.within(new Date());
   recorder = new Recorder(core, PLACE, epoch); replay = null; mode = "live"; acc = 0; forked = false;
@@ -883,7 +888,7 @@ function noteFlight(withState = paused) {
     if (state && !forked && mode === "live" && recorder.rows.length) { try { state.log = encodeLog(recorder.rows); } catch { /* the link goes without */ } }
   }
   const url = (st) => buildUrl({
-    kind: "flight", vehicle: flightScene.vehicle, place: flightScene.place,
+    kind: "flight", vehicle: flightScene.vehicle, place: flightScene.place, wx: flightScene.wx, wxs: flightScene.wxs,
     start: where === "final" ? "final" : "runway", scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
     hide: renderer.layers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
     show: renderer.layers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
@@ -1584,6 +1589,8 @@ export async function bootFlight(scene, catalog = null) {
     window.gradsimBoot?.working("buildings");
     window.gradsimBoot?.working("imagery");
     window.gradsimBoot?.watch(() => renderer.unsettled());
+    // The weather (web/wx/flight.js), resolved once before the first start: today's at the station nearest the start for wx=live.
+    if (!sr71 && scene.vehicle !== "sr71") wxFlight = await prepareFlightWeather(scene, { at: { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon }, panel: document.body });
     where = params.get("start") === "final" ? "final" : "runway";
     reset();
     if (scene.lat != null) {

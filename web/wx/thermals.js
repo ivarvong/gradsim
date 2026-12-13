@@ -5,7 +5,8 @@
 //   convectionFromCore(core)  -> params | null
 //       The core's own numbers for the current session (sim_wx_convection): { seed (BigInt), wstar m/s, zi m,
 //       drift [north, east] m/s, origin [lat, lon] deg, elevation m MSL, cloudBase m MSL }. `core` is the page's
-//       sim-host (its `exports` and `memory`) or the raw wasm exports. null when the air has no thermals.
+//       sim-host (web/sim-host.js wxConvection) or raw wasm exports. null when the air has no thermals. The page
+//       publishes it as window.gradsimWx.convection after each session start (web/wx/flight.js).
 //   createThermals(params)    -> field
 //       field.at(t, north, east, agl)       vertical air velocity, m/s up (bit-for-bit the core's in the same f64 ops
 //                                           but for Math.pow and Math.sin against the core's libm: within 1e-12)
@@ -155,10 +156,13 @@ export function cumulus(params, t, box) {
 
 /** The core's convective weather for the session, or null (sim_wx_convection; the outbox holds JSON). */
 export function convectionFromCore(core) {
-  const x = core?.exports ?? core;
-  if (!x?.sim_wx_convection || x.sim_wx_convection() !== 0) return null;
-  const mem = new Uint8Array((x.memory ?? core.memory).buffer, x.sim_outbox_ptr(), x.sim_outbox_len());
-  const j = JSON.parse(new TextDecoder().decode(mem));
+  let j;
+  if (typeof core?.wxConvection === "function") j = core.wxConvection();     // the page's sim-host
+  else {
+    const x = core?.exports ?? core;
+    if (!x?.sim_wx_convection || x.sim_wx_convection() !== 0) return null;
+    j = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.sim_outbox_ptr(), x.sim_outbox_len())));
+  }
   if (!j) return null;
   return { seed: BigInt(j.seed), wstar: j.wstar, zi: j.zi, drift: j.drift, origin: j.origin, elevation: j.elevation, cloudBase: j.cloud_base };
 }

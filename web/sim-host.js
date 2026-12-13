@@ -139,6 +139,12 @@ export async function loadCore(bytes) {
       check(x.sim_state_save());
       return view(Uint8Array, x.sim_outbox_ptr(), x.sim_outbox_len()).slice();
     },
+    /** The session's thermals for the renderer (sim_wx_convection, web/wx/thermals.js): parsed JSON, or null (none, or an older core). */
+    wxConvection() {
+      if (!x.sim_wx_convection) return null;
+      check(x.sim_wx_convection());
+      return JSON.parse(new TextDecoder().decode(view(Uint8Array, x.sim_outbox_ptr(), x.sim_outbox_len())));
+    },
     /** Continue the current session from a blob saveState gave. Throws, leaving the session as it was, on a mismatch. */
     loadState(blob) {
       if (!x.sim_state_load) throw new Error("this core cannot load states");
