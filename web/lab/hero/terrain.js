@@ -523,7 +523,11 @@ struct VOut {
       // Distress is patchy: a lot has a few cracked bays and long stretches of sound surface, not one network
       // everywhere (round m01 house: an even alligator net across every yard).
       let distress = row4.x * smoothstep(0.42, 0.72, fbm(xz / 29.0 + 4.0) + 0.25 * (row4.x - 0.5));
-      let crack = ck.r * distress; let seal = ck.g * distress;
+      // Faded to their mean once a crack is well under a pixel: filtered, the 4 m sealant cells still drew a hexagonal
+      // net across the lots from 430 m (round h03 blk218); real lots at that range read as tone, not as a lattice.
+      let ckF = 1.0 - smoothstep(0.05, 0.25, fpMax);
+      let crack = ck.r * distress * ckF; let seal = ck.g * distress * ckF;
+      base *= 1.0 - 0.05 * distress * (1.0 - ckF);
       base = mix(base, base * 0.55, crack);
       base = mix(base, vec3f(0.035), seal * 0.7); r2 = mix(r2, 0.62, seal);   // satin, not a mirror for a low sun
       base *= 1.0 - 0.22 * ck.b * row4.x; base *= 0.92 + 0.16 * ck.a;
