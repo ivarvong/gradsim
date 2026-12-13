@@ -180,10 +180,17 @@ pub struct Params<T = f64> {
     pub wing_moment: T,
     /// Factor on the wing's induced-drag factor (1 / pi e A).
     pub wing_induced: T,
+    /// Factor on the fuselage's linear side-force area (`aero::Fuselage::side_area`).
+    pub fuselage_side: T,
+    /// Added to the side force's point along body x, m (forward positive).
+    pub fuselage_side_x: T,
+    /// Factors on the fuselage's Munk volume in pitch and in yaw.
+    pub munk_pitch: T,
+    pub munk_yaw: T,
 }
 
 impl Params {
-    pub const COUNT: usize = 18;
+    pub const COUNT: usize = 22;
     /// The parameters' names, in the order of `to_array`.
     pub const NAMES: [&'static str; Params::COUNT] = [
         "mass",
@@ -204,6 +211,10 @@ impl Params {
         "fuselage_drag",
         "wing_moment",
         "wing_induced",
+        "fuselage_side",
+        "fuselage_side_x",
+        "munk_pitch",
+        "munk_yaw",
     ];
     /// The vehicle as built.
     pub const NOMINAL: Params = Params {
@@ -225,6 +236,10 @@ impl Params {
         fuselage_drag: 1.0,
         wing_moment: 0.0,
         wing_induced: 1.0,
+        fuselage_side: 1.0,
+        fuselage_side_x: 0.0,
+        munk_pitch: 1.0,
+        munk_yaw: 1.0,
     };
 }
 
@@ -249,10 +264,14 @@ impl<T: Scalar> Params<T> {
             self.fuselage_drag,
             self.wing_moment,
             self.wing_induced,
+            self.fuselage_side,
+            self.fuselage_side_x,
+            self.munk_pitch,
+            self.munk_yaw,
         ]
     }
     pub fn from_array(p: [T; Params::COUNT]) -> Params<T> {
-        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect, cg_z, tail_incidence, tail_lift_slope, downwash, fin_lift_slope, wing_roll_relief, fuselage_drag, wing_moment, wing_induced] =
+        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect, cg_z, tail_incidence, tail_lift_slope, downwash, fin_lift_slope, wing_roll_relief, fuselage_drag, wing_moment, wing_induced, fuselage_side, fuselage_side_x, munk_pitch, munk_yaw] =
             p;
         Params {
             mass,
@@ -273,6 +292,10 @@ impl<T: Scalar> Params<T> {
             fuselage_drag,
             wing_moment,
             wing_induced,
+            fuselage_side,
+            fuselage_side_x,
+            munk_pitch,
+            munk_yaw,
         }
     }
     /// A strip with the aerodynamic parameters applied.
@@ -586,8 +609,12 @@ impl C172 {
             states.push(state);
         }
         let (force, moment) = match params {
-            None => self.fuselage.wrench(flow),
-            Some(p) => self.fuselage.wrench_with(flow, p.fuselage_drag),
+            None => self.fuselage.wrench(flow, wake.separated),
+            Some(p) => self.fuselage.wrench_with(
+                flow,
+                [p.fuselage_drag, p.fuselage_side, p.fuselage_side_x, p.munk_pitch, p.munk_yaw],
+                wake.separated,
+            ),
         };
         let forebody = self.fuselage.forebody(flow, wake.separated);
         // Opposes roll rate only. A spin's yaw rate is untouched, so pro-spin yaw can still drive the roll

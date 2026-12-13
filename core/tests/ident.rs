@@ -170,14 +170,18 @@ fn free() -> Vec<Free> {
         Free { index: at("wing_roll_relief"), prior: 1.0, sigma: 0.1, bounds: (0.3, 1.5) },
         // Fin: area from JSBSim, slope 0.9 Helmbold: 20 %.
         Free { index: at("fin_lift_slope"), prior: 1.0, sigma: 0.2, bounds: (0.4, 2.0) },
+        // Fuselage: DATCOM-order priors (airframe.rs), wide.
+        Free { index: at("fuselage_side"), prior: 1.0, sigma: 0.5, bounds: (0.0, 3.0) },
+        Free { index: at("fuselage_side_x"), prior: 0.0, sigma: 1.0, bounds: (-2.0, 2.5) },
+        // Munk in pitch: slender-body volume 2.3 m^3; Multhopp's upwash ahead of the wing can double or triple it.
+        Free { index: at("munk_pitch"), prior: 1.0, sigma: 1.0, bounds: (0.3, 6.0) },
+        Free { index: at("munk_yaw"), prior: 1.0, sigma: 0.5, bounds: (0.2, 3.0) },
     ]
 }
 
-#[test]
-fn identify_against_the_flight_estimated_modes_of_nasa_tm_80163() {
+/// TM-80163's conditions and targets (40.7 m/s held out).
+fn tm_80163_problem() -> (Vec<Case>, Vec<Target>) {
     let source = "NASA TM-80163 (Suit and Cannaday 1979), flight-estimated, mean of ML and regression";
-    let s = session(HEIGHT, 40.0, &LOADED);
-    let (veh, env, _, _) = s.c172_parts().unwrap();
     // Conditions: (indicated m/s, power).
     let full: fn(f64) -> Condition = |v| Condition::climb(v, 1.0);
     let conditions: Vec<(f64, &str, fn(f64) -> Condition)> = vec![
@@ -188,7 +192,7 @@ fn identify_against_the_flight_estimated_modes_of_nasa_tm_80163() {
         (31.6, "full power", full),
         (54.2, "idle power", Condition::glide),
     ];
-    let mut cases: Vec<Case> = conditions.iter().map(|(ias, _, c)| case(*ias, *c)).collect();
+    let cases: Vec<Case> = conditions.iter().map(|(ias, _, c)| case(*ias, *c)).collect();
     let mean = |x: [f64; 2]| (x[0] + x[1]) / 2.0;
     let mut targets = Vec::new();
     let mut add = |c: usize, label: String, q: Quantity, r: f64, sigma: f64, held: bool| {
@@ -225,8 +229,16 @@ fn identify_against_the_flight_estimated_modes_of_nasa_tm_80163() {
         add(c, format!("roll, {name}: time to half"), Quantity::ToHalf(ModeName::Roll), mean(roll), 0.1 * mean(roll), held);
         add(c, format!("spiral, {name}: root"), Quantity::Root(ModeName::Spiral), (root(spiral[0]) + root(spiral[1])) / 2.0, 0.01, held);
     }
+    (cases, targets)
+}
+
+#[test]
+fn identify_against_the_flight_estimated_modes_of_nasa_tm_80163() {
+    let (mut cases, targets) = tm_80163_problem();
+    let s = session(HEIGHT, 40.0, &LOADED);
+    let (veh, env, _, _) = s.c172_parts().unwrap();
     let free = free();
-    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 12).expect("the fit ran");
+    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 25).expect("the fit ran");
     println!(
         "IDENT | fit | cost (sum of squared whitened residuals, data and priors) {:.2} -> {:.2} in {} iterations",
         fit.cost.0, fit.cost.1, fit.iterations
@@ -329,8 +341,8 @@ fn cr_168912() -> (Vec<f64>, Vec<Row>) {
     (speeds, rows)
 }
 
-#[test]
-fn identify_against_the_flight_estimated_derivatives_of_nasa_cr_168912() {
+/// CR-168912's conditions and targets (CL 0.63 held out).
+fn cr_168912_problem() -> (Vec<Case>, Vec<Target>) {
     use simcore::c172::mass::balance;
     use simcore::c172::{FUEL_LEFT, FUEL_RIGHT};
     let source = "NASA CR-168912 (KU-FRL 1982), 1974 172M N12800, MMLE, tables 6.3-6.4";
@@ -351,8 +363,6 @@ fn identify_against_the_flight_estimated_derivatives_of_nasa_cr_168912() {
         }
         cases.push(Case { frame: Frame::new(env, state, controls, c, s.dt()), guess: ident::unknowns(&t) });
     }
-    let s = session(HEIGHT, speeds[0], &loaded);
-    let (veh, env, _, _) = s.c172_parts().unwrap();
     let cls = [0.35, 0.63, 0.97];
     let targets: Vec<Target> = rows
         .iter()
@@ -366,8 +376,18 @@ fn identify_against_the_flight_estimated_derivatives_of_nasa_cr_168912() {
             source: source.to_string(),
         })
         .collect();
-    let free = free();
-    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 12).expect("the fit ran");
+    (cases, targets)
+}
+
+#[test]
+fn identify_against_the_flight_estimated_derivatives_of_nasa_cr_168912() {
+    let (mut cases, targets) = cr_168912_problem();
+    let s = session(HEIGHT, 50.0, &LOADED);
+    let (veh, env, _, _) = s.c172_parts().unwrap();
+    // The airframe's parameters only: the inertias belong to the loading (CR-168912's own were not measured), and the
+    // downwash is held at lifting-line theory (TM-80163 agrees: 1.02 +- 0.13), so the fuselage carries Cm_alpha.
+    let free: Vec<Free> = free().into_iter().filter(|f| !["ixx", "iyy", "izz", "downwash"].contains(&Params::NAMES[f.index])).collect();
+    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 25).expect("the fit ran");
     report("CR-168912", &free, &targets, &fit);
     assert!(fit.cost.1 <= fit.cost.0);
 }
@@ -408,4 +428,24 @@ fn report(tag: &str, free: &[Free], targets: &[Target], fit: &ident::Fit) {
         let parts: Vec<String> = dir.iter().zip(&names).filter(|(x, _)| x.abs() > 0.2).map(|(x, n)| format!("{x:+.2} {n}")).collect();
         println!("IDENT | {tag} identifiability | singular value {s:.3} (data alone, per prior sigma) | {}", parts.join(", "));
     }
+}
+
+/// Both flight sets at once: TM-80163's modes (1,025 kg at 28.8 % MAC) and CR-168912's derivatives (2,098 lb at
+/// 24 % MAC). The two disagree on static stability if taken alone (CR-168912's Cm_alpha puts the stick-fixed
+/// neutral point near 35 % MAC, ahead of the certified aft limit, 47.3 in = 36.6 % MAC; TM-80163's short periods
+/// need a stiffer airplane). With the sourced tail the joint fit's values settle a flat spin, so they are not adopted
+/// yet (lab notebook, gradsim-fd-frontier-2026-12-12 section 6).
+#[test]
+fn identify_against_both_flight_sets_jointly() {
+    let (mut cases, mut targets) = tm_80163_problem();
+    let (cr_cases, cr_targets) = cr_168912_problem();
+    let offset = cases.len();
+    cases.extend(cr_cases);
+    targets.extend(cr_targets.into_iter().map(|t| Target { condition: t.condition + offset, ..t }));
+    let s = session(HEIGHT, 50.0, &LOADED);
+    let (veh, env, _, _) = s.c172_parts().unwrap();
+    let free: Vec<Free> = free().into_iter().filter(|f| !["ixx", "iyy", "izz"].contains(&Params::NAMES[f.index])).collect();
+    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 30).expect("the fit ran");
+    report("joint", &free, &targets, &fit);
+    assert!(fit.cost.1 <= fit.cost.0);
 }

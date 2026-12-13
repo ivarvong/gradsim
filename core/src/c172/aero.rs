@@ -713,27 +713,50 @@ impl<T: Scalar> Strip<T> {
 pub struct Fuselage {
     /// Equivalent flat-plate drag areas for flow along body x, y and z, m^2.
     pub drag_area: V<Body>,
-    /// Effective volume for the Munk moment, m^3.
+    /// Effective volume for the Munk moment in pitch, m^3: the slender body's own, which holds at any angle.
     pub munk_volume: f64,
+    /// Added to it while the wing's flow is attached, m^3: the forebody in the wing's upwash (Multhopp) and the other
+    /// small-angle destabilising terms that ride on the wing's circulation. It fades as the wing separates, with
+    /// the upwash it stands for.
+    pub munk_upwash: f64,
+    /// Effective volume for the Munk moment in yaw, m^3 (no wing upwash in sideslip).
+    pub munk_yaw: f64,
+    /// The body's linear side force in sideslip as an area, m^2: Y = -q side_area beta (slender-body theory with
+    /// the high wing's interference; DATCOM 4.2.1.1 / 5.2.1.1), acting at `side_at` (body axes, reference centre of
+    /// mass). Small-sideslip lift of the body; the crossflow drag (`drag_area.y`) is its quadratic part.
+    pub side_area: f64,
+    pub side_at: V<Body>,
 }
 
 impl Fuselage {
-    pub fn wrench<T: Scalar>(&self, flow: &Flow<T>) -> (V<Body, T>, V<Body, T>) {
-        let u = flow.velocity;
-        let k = flow.density * -0.5 * flow.speed();
-        let m = flow.density * self.munk_volume;
-        (v(k * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z), v(T::ZERO, m * u.x * u.z, -m * u.x * u.y))
+    /// `separated`: the wing's separated fraction at the fuselage (`WingWake::separated`).
+    pub fn wrench<T: Scalar>(&self, flow: &Flow<T>, separated: T) -> (V<Body, T>, V<Body, T>) {
+        self.wrench_with(flow, [T::ONE, T::ONE, T::ZERO, T::ONE, T::ONE], separated)
     }
 
-    /// `wrench` with the drag area along x multiplied by `drag` (a model parameter, `c172::Params`).
-    pub fn wrench_with<T: Scalar>(&self, flow: &Flow<T>, drag: T) -> (V<Body, T>, V<Body, T>) {
+    /// `wrench` with the model parameters (`c172::Params`): factors on the drag area along x and on the side-force
+    /// area, the side force's point moved along x (m), factors on the Munk volumes in pitch and yaw.
+    pub fn wrench_with<T: Scalar>(&self, flow: &Flow<T>, p: [T; 5], separated: T) -> (V<Body, T>, V<Body, T>) {
+        let [drag, side, side_x, munk_pitch, munk_yaw] = p;
         let u = flow.velocity;
-        let k = flow.density * -0.5 * flow.speed();
-        let m = flow.density * self.munk_volume;
-        (
-            v(k * drag * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z),
-            v(T::ZERO, m * u.x * u.z, -m * u.x * u.y),
-        )
+        let speed = flow.speed();
+        let k = flow.density * -0.5 * speed;
+        // The upwash ahead of the wing is its bound circulation's, which collapses as it separates.
+        let upwash = T::ONE - separated;
+        let mp = flow.density * munk_pitch * (upwash * self.munk_upwash + self.munk_volume);
+        let my = flow.density * munk_yaw * self.munk_yaw;
+        let mut force = v(k * drag * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z);
+        let mut moment = v(T::ZERO, mp * u.x * u.z, -my * u.x * u.y);
+        if self.side_area != 0.0 {
+            // -q A beta with beta ~ v / V: -0.5 rho V A v, linear in v; along the body's own axis it is the flow's
+            // turning, so it scales with u / V (zero in a flat spin's crossflow, which the drag area carries).
+            let y = k * side * self.side_area * u.y * u.x * speed.max(1.0).recip();
+            let f = v(T::ZERO, y, T::ZERO);
+            let at = v(side_x + self.side_at.x, T::from_f64(self.side_at.y), T::from_f64(self.side_at.z));
+            force = force + f;
+            moment = moment + at.cross(f);
+        }
+        (force, moment)
     }
 
     /// Nose-up moment from separated crossflow on the forebody. Exactly zero while `separated` (the wake's, already

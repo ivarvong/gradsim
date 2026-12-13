@@ -292,7 +292,17 @@ pub fn airframe() -> Airframe {
         strips: wing().into_iter().chain(tailplane()).chain(fin()).collect(),
         // Drag area along x: CALIBRATED to the handbook's cruise speed at 66 % power, 8,000 ft (112 KTAS at 2,500 rpm,
         // C172P POH fig. 5-8 in NTSB docket item 40478291; `tests/c172_power.rs`). It was 0.31, set to a recalled glide.
-        fuselage: Fuselage { drag_area: v(0.37, 1.0, 1.0), munk_volume: 2.3 },
+        // The fuselage's side force and split Munk volumes are in the model (`aero::Fuselage`) and identified in
+        // `tests/ident.rs`; with this tail they are held at slender-body theory and zero side force (lab notebook,
+        // section 6: the identified set with the sourced tail settles a flat spin).
+        fuselage: Fuselage {
+            drag_area: v(0.37, 1.0, 1.0),
+            munk_volume: 2.3,
+            munk_upwash: 0.0,
+            munk_yaw: 2.3,
+            side_area: 0.0,
+            side_at: v(0.0, 0.0, 0.0),
+        },
         gear: gear(),
         structure: vec![
             (Part::Nose, v(2.0, 0.0, 0.55)),
