@@ -23,6 +23,7 @@ pub mod terrain;
 pub mod trajectory;
 pub mod vehicle;
 pub mod weather;
+pub mod wmm;
 pub mod world;
 
 // The trusted kernel's vocabulary, re-exported so the library reads as one crate.
