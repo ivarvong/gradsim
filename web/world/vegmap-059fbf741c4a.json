@@ -315,6 +315,16 @@
   "sha256": "6d1d640b5e2c2fea6beecc481ab10580b53e782badb4d4ff092db860a4e0e2e0",
   "step": 16
  },
+ "runtime_ndvi": {
+  "bytes": 5541154,
+  "channel": "r (ndvi)",
+  "decode": "ndvi = byte / 255 * 1.2 - 0.2",
+  "encoding": "greyscale lossless WebP, image row 0 NORTH, same grid",
+  "file": "vegndvi-badfa6efaef5.webp",
+  "from": "vegmap-059fbf741c4a.webp",
+  "sha256": "badfa6efaef51f2a2c5b8f1d5e544fe9be5f0951c2a35d1c00a23cfcdf108150",
+  "step": 8
+ },
  "seam": {
   "boundary": "the edge of the Connecticut 2023 mosaic (quarter-quad edges overhanging the state line), not the state line itself",
   "note": "channel R holds each flight's raw NDVI; the two are not matched. Channels G and B are calibrated per flight against the same lidar.",

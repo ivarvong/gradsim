@@ -71,6 +71,59 @@ fn bareH(xz: vec2f) -> f32 {
   return mix(hFar, h, wR);
 }
 fn surfaceH(xz: vec2f) -> f32 { return bareH(xz) + shellH(xz); }
+
+/** Where clipmap level k's grid vertex g (integer, -N..N) is drawn: the collapse inside the finer level and the
+ *  morph toward the ring's outer edge. The terrain's vertex shader and drawnGroundH use this one function. */
+fn clipVertex(k: u32, grid: vec2f) -> vec2f {
+  let L = T.clip[k];
+  let s = L.z;
+  var xz = L.xy + grid * s;
+  // Collapse the part the finer level covers (its footprint ends on this level's grid lines).
+  if (k > 0u) {
+    let f = T.clip[k - 1u];
+    let half = f32(${CLIP_N}) * f.z;
+    let lo = f.xy - half; let hi = f.xy + half;
+    if (xz.x > lo.x && xz.x < hi.x && xz.y > lo.y && xz.y < hi.y) {
+      // Snap to the nearest footprint edge: cells wholly inside become zero-area.
+      let dl = xz - lo; let dh = hi - xz;
+      let m = min(min(dl.x, dh.x), min(dl.y, dh.y));
+      if (m == dl.x) { xz.x = lo.x; } else if (m == dh.x) { xz.x = hi.x; } else if (m == dl.y) { xz.y = lo.y; } else { xz.y = hi.y; }
+    }
+  }
+  // Morph odd vertices onto the next level's grid toward the ring's outer edge, so levels meet without cracks.
+  let d = max(abs(xz.x - L.x), abs(xz.y - L.y)) / (f32(${CLIP_N}) * s);
+  let kk = clamp((d - 0.78) / 0.17, 0.0, 1.0);
+  let odd = fract(xz / (2.0 * s)) * 2.0 * s;   // 0 or s
+  return xz - odd * kk;
+}
+/**
+ * The height of the ground as drawn this frame at xz (m): the clipmap triangle over xz, from the same vertices the
+ * terrain pass displaces. Anything that stands on the ground (grass, trees, stands, litter) must sit on this, not on
+ * the full-resolution height (groundAt / bareH): 2 km out the drawn mesh has 32 m cells and cuts across a ravine
+ * that the full-resolution data has 30 m deeper. withShell: 1 to include the canopy shell where it is drawn.
+ * APPROXIMATION: barycentrics in the unmorphed grid (the morph moves odd vertices along their edges; the error is
+ * the height change along a fraction of one cell, only in the outer 22% of a ring).
+ */
+fn drawnGroundH(xz: vec2f, withShell: f32) -> f32 {
+  var k = 0u;
+  for (; k < ${CLIP_LEVELS - 1}u; k++) {
+    let L = T.clip[k];
+    if (max(abs(xz.x - L.x), abs(xz.y - L.y)) < f32(${CLIP_N}) * L.z) { break; }
+  }
+  let L = T.clip[k];
+  let g = (xz - L.xy) / L.z;
+  let i0 = floor(g); let f = g - i0;
+  let pa = clipVertex(k, i0); let pb = clipVertex(k, i0 + vec2f(1.0, 0.0));
+  let pc = clipVertex(k, i0 + vec2f(0.0, 1.0)); let pd = clipVertex(k, i0 + vec2f(1.0, 1.0));
+  let hb = bareH(pb) + shellH(pb) * withShell; let hc = bareH(pc) + shellH(pc) * withShell;
+  // The index buffer splits each cell along b-c: triangles (a, c, b) and (b, c, d).
+  if (f.x + f.y <= 1.0) {
+    let ha = bareH(pa) + shellH(pa) * withShell;
+    return ha + f.x * (hb - ha) + f.y * (hc - ha);
+  }
+  let hd = bareH(pd) + shellH(pd) * withShell;
+  return hd + (1.0 - f.x) * (hc - hd) + (1.0 - f.y) * (hb - hd);
+}
 `;
 
 const HEIGHT_BINDINGS = /* wgsl */`
@@ -109,26 +162,7 @@ struct VOut {
   @location(3) h: f32,
 }
 @vertex fn vs(@location(0) grid: vec2f, @builtin(instance_index) inst: u32) -> VOut {
-  let L = T.clip[inst];
-  let s = L.z;
-  var xz = L.xy + grid * s;
-  // Collapse the part the finer level covers (its footprint ends on this level's grid lines).
-  if (inst > 0u) {
-    let f = T.clip[inst - 1u];
-    let half = f32(${CLIP_N}) * f.z;
-    let lo = f.xy - half; let hi = f.xy + half;
-    if (xz.x > lo.x && xz.x < hi.x && xz.y > lo.y && xz.y < hi.y) {
-      // Snap to the nearest footprint edge: cells wholly inside become zero-area.
-      let dl = xz - lo; let dh = hi - xz;
-      let m = min(min(dl.x, dh.x), min(dl.y, dh.y));
-      if (m == dl.x) { xz.x = lo.x; } else if (m == dh.x) { xz.x = hi.x; } else if (m == dl.y) { xz.y = lo.y; } else { xz.y = hi.y; }
-    }
-  }
-  // Morph odd vertices onto the next level's grid toward the ring's outer edge, so levels meet without cracks.
-  let d = max(abs(xz.x - L.x), abs(xz.y - L.y)) / (f32(${CLIP_N}) * s);
-  let k = clamp((d - 0.78) / 0.17, 0.0, 1.0);
-  let odd = fract(xz / (2.0 * s)) * 2.0 * s;   // 0 or s
-  xz -= odd * k;
+  let xz = clipVertex(inst, grid);
   let h = bareH(xz) + shellH(xz) * SHELL_DRAWN;   // veg/ draws the forest itself (canopy.js): the shell then only casts the far shadow
   let world = vec3f(xz.x, h, xz.y);
   var o: VOut;
@@ -493,6 +527,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
 
   return {
     bounds, groundAt, loadImagery, farShadowT, farShadowDone: () => farTile >= 64, uniformBuffer: tbuf, heightLayout: bgl1, heightGroup: g1,
+    /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
+    heightEntries: hEntries,
     farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],
     /** Per frame: clip centres about the camera; the far shadow when the sun has moved. */
     update(cam, sunDir) {

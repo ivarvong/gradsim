@@ -61,6 +61,13 @@ export async function loadVegMap(base, opts = {}) {
   if (full) for (let r = 0; r < rows; r++) data.set(src.subarray((rows - 1 - r) * line, (rows - r) * line), r * line);
   else for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) data[d0 + c] = src[s0 + 4 * c]; }
   const G = full ? 1 : 0;
+  // The NDVI runtime copy (grass): one byte a pixel, row 0 south, ndvi = byte / 255 * 1.2 - 0.2.
+  let ndvi = null;
+  if (manifest.runtime_ndvi && opts.ndvi !== false) {
+    const im = await decode(await fetchBytes(base + manifest.runtime_ndvi.file)), s2 = im.data;
+    ndvi = new Uint8Array(cols * rows);
+    for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) ndvi[d0 + c] = s2[s0 + 4 * c]; }
+  } else if (full) { ndvi = new Uint8Array(cols * rows); for (let k = 0; k < cols * rows; k++) ndvi[k] = data[4 * k]; }
   const b = manifest.bounds, dLon = (b.east - b.west) / cols, dLat = (b.north - b.south) / rows;
   // The world frame (README "World interface": ctx.frame) when given; the HPN constants only as a fallback.
   const fr = opts.frame ?? { lat0: LAT0, lon0: LON0, mNorth: M_NORTH, mEast: M_EAST };
@@ -71,5 +78,5 @@ export async function loadVegMap(base, opts = {}) {
     const k = channels * (i * cols + j);
     return full ? [ndviOf(data[k]), data[k + 1] / 255, data[k + 2] / 255] : [NaN, data[k] / 255, NaN];
   };
-  return { cols, rows, x0, z0, dx, dz, data, channels, crown: G, row0: "south", ndviOf, sample, treeAt: (x, z) => sample(x, z)[1], manifest };
+  return { cols, rows, x0, z0, dx, dz, data, channels, crown: G, ndvi, row0: "south", ndviOf, sample, treeAt: (x, z) => sample(x, z)[1], manifest };
 }

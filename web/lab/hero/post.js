@@ -18,7 +18,7 @@
 //     desaturate toward the peak). Grades: ASC CDL in camera.js, applied as a 32^3 LUT.
 //   grain: photon shot noise, Poisson ~ Normal(n, sqrt(n)) per output pixel, with the electron count from ISO.
 import { fullscreenPipeline, tex, shader } from "./gpu.js";
-import { FRAME_WGSL, ATMOS_WGSL } from "./shaders/common.js";
+import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "./shaders/common.js";
 import { createDof, lensCoc } from "./dof.js";
 import { cloudShadowWGSL } from "./clouds/index.js";
 import { cameraFromQuery, psfWeights, meterHistogram, adapt, exposureOf, isoFor, cameraReadout, gradeLut, LUT_N, HIST_BINS, HIST_MIN, HIST_MAX } from "./camera.js";
@@ -301,13 +301,14 @@ fn soft(za: f32, zb: f32) -> f32 { return sat(1.0 - (za - zb) / max(0.25, 0.03 *
 // brightness the HDR frame holds there (the cloud pass composites into the HDR; its maps are coarse). Taps off the
 // frame count as open to the depth test (nothing is known there). APPROXIMATION: the disc is taken at its centre's
 // transmittance; the moon (by night the frame's light) is handled the same way.
-const LENS_FS = FRAME_WGSL + ATMOS_WGSL + cloudShadowWGSL({ uniform: 6, texture: 7, sampler: "lin" }) + /* wgsl */`
+const LENS_FS = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + cloudShadowWGSL({ uniform: 6, texture: 7, sampler: "lin" }) + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var coarseT: texture_2d<f32>;
 @group(0) @binding(2) var depthT: texture_depth_2d;
 @group(0) @binding(3) var hdrT: texture_2d<f32>;
 @group(0) @binding(4) var transT: texture_2d<f32>;
 @group(0) @binding(5) var lin: sampler;
+@group(0) @binding(8) var irrT: texture_2d<f32>;
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   if (i.pos.x < 1.0) {
     let s = vec2i(textureDimensions(coarseT));
@@ -316,8 +317,18 @@ const LENS_FS = FRAME_WGSL + ATMOS_WGSL + cloudShadowWGSL({ uniform: 6, texture:
     return vec4f(m / f32(s.x * s.y), 1.0);
   }
   let sun = F.sunDir.xyz;
-  if (F.sunDir.w > 1.5) { return vec4f(0.0); }   // the sky's glow: no disc
   let altKm = max((F.camPos.y - F.camPos.w) * 0.001, 0.0005);
+  let cloudT = cloudShadow(F.camPos.xz, F.camPos.y - F.camPos.w);
+  if (i.pos.x >= 2.0) {
+    // The incident-light meter (camera.js incidentExposure): illuminance on a horizontal plane at the camera, lux, NOT
+    // pre-exposed: the frame's one light through the air and the clouds at the camera, plus the sky's (the diffuse
+    // irradiance table at the up direction, per unit of the light's illuminance). r: direct, g: sky, b: the cloud
+    // transmittance used. APPROXIMATION: the sky's part ignores the clouds (the irradiance table has none).
+    let Edir = luma(F.sunE.rgb * sunTrans(transT, lin, altKm, sun.y)) * max(sun.y, 0.0) * cloudT;
+    let Esky = luma(textureSampleLevel(irrT, lin, envUv(vec3f(0.0, 1.0, 0.0)), 0.0).rgb * F.sunE.rgb);
+    return vec4f(Edir, Esky, cloudT, 1.0);
+  }
+  if (F.sunDir.w > 1.5) { return vec4f(0.0); }   // the sky's glow: no disc
   let E = F.sunE.rgb * sunTrans(transT, lin, altKm, sun.y) * F.sunE.w;
   let sc = F.viewProj * vec4f(sun, 0.0);
   if (sc.w <= 0.0) { return vec4f(E * 0.0, 0.0); }
@@ -327,7 +338,6 @@ const LENS_FS = FRAME_WGSL + ATMOS_WGSL + cloudShadowWGSL({ uniform: 6, texture:
   let rad = acos(F.sunDir.w);
   let rPx = tan(rad) / F.proj.y * F.res.y * 0.5;
   let expect = min(dot(E, vec3f(0.2126, 0.7152, 0.0722)) / (2.0 * PI * (1.0 - F.sunDir.w)) * 0.85, 400.0);
-  let cloudT = cloudShadow(F.camPos.xz, F.camPos.y - F.camPos.w);
   var open = 0.0;
   for (var k = 0; k < 32; k++) {
     let a = f32(k) * 2.399963; let r = sqrt((f32(k) + 0.5) / 32.0) * rPx * 0.9;
@@ -657,7 +667,10 @@ export async function createPost(gpu, frameBuffer, sizes) {
   for (let k = 0; k < levels; k++) { const [w, h] = dim(k); down.push(tex(gpu, "bloomD" + k, F16, w, h, k === levels - 1 ? "rso" : "rs")); up.push(tex(gpu, "bloomU" + k, F16, w, h, "rs")); }
   const tw = Math.ceil(ow / MB_TILE), th = Math.ceil(oh / MB_TILE);
   const mbT = { vel: tex(gpu, "mb vel", F16, ow, oh, "rs"), tile: tex(gpu, "mb tile", F16, tw, th, "rs"), nb: tex(gpu, "mb neighbour", F16, tw, th, "rs"), out: tex(gpu, "mb out", F16, ow, oh, "rs") };
-  const lensTex = tex(gpu, "lens", F16, 2, 1, "rs");
+  // The lens's state: 3 texels, f32 (texel 2 holds illuminance in lux, past fp16's range by day).
+  const lensTex = tex(gpu, "lens", "rgba32float", 3, 1, "rso");
+  const incBuf = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  let incBusy = false, incPending = false;
   const pTaa = await fullscreenPipeline(gpu, "taa", TAA_FS, [F16]);
   const pDown = await fullscreenPipeline(gpu, "bloom down", DOWN_FS, [F16]);
   const pDownE = await fullscreenPipeline(gpu, "bloom down E", DOWN_FS, [F16], { entry: "fsE" });
@@ -669,7 +682,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
   const pCopyW = await fullscreenPipeline(gpu, "bloom copy w", UP_FS, [{ format: F16, blend: { color: { srcFactor: "constant", dstFactor: "zero" }, alpha: { srcFactor: "one", dstFactor: "zero" } } }]);
   const pUpAdd = await fullscreenPipeline(gpu, "bloom up add", UP_FS, [{ format: F16, blend: { color: { srcFactor: "one", dstFactor: "one" }, alpha: { srcFactor: "one", dstFactor: "zero" } } }]);
   const pFinal = await fullscreenPipeline(gpu, "final", FINAL_FS, [gpu.format]);
-  const pLens = await fullscreenPipeline(gpu, "lens", LENS_FS, [F16]);
+  const pLens = await fullscreenPipeline(gpu, "lens", LENS_FS, ["rgba32float"]);
   const pMbVel = await fullscreenPipeline(gpu, "mb vel", MB_VEL_FS, [F16]);
   const pMbTile = await fullscreenPipeline(gpu, "mb tile", MB_TILE_FS, [F16]);
   const pMbNb = await fullscreenPipeline(gpu, "mb neighbour", MB_TILE_FS, [F16], { entry: "fsNeighbor" });
@@ -732,6 +745,20 @@ export async function createPost(gpu, frameBuffer, sizes) {
   let mbGroups = null, lensGroup = null;
   let psfKey = "", psf = null, lastTime = null, frameDt = 1 / 60, lastAdapt = null, readout = null;
 
+  /** The incident meter's last reading { direct, sky, lux, cloudT } (lux on a horizontal plane at the camera), or null. */
+  let incident = null;
+  async function readIncident() {
+    if (incBusy || !incPending) return incident;
+    incBusy = true; incPending = false;
+    try {
+      await incBuf.mapAsync(GPUMapMode.READ, 0, 16);
+      const v = new Float32Array(incBuf.getMappedRange(0, 16).slice(0));
+      incBuf.unmap();
+      if (Number.isFinite(v[0] + v[1])) incident = { direct: v[0], sky: v[1], lux: v[0] + v[1], cloudT: v[2] };
+    } finally { incBusy = false; }
+    return incident;
+  }
+
   /** S.camera, made from the URL the first time it is asked for. */
   function camera() {
     const S = state();
@@ -743,11 +770,25 @@ export async function createPost(gpu, frameBuffer, sizes) {
   function writeCamera() {
     const S = state(), cam = camera();
     // The lens in photo mode carries its own f-number; otherwise the camera's.
-    const N = lens?.N ?? cam.N;
+    let N = lens?.N ?? cam.N, t = cam.t;
+    // Program line (auto exposure only, no lens set): when the ISO this exposure needs at the camera's N and t passes
+    // isoAuto (6400), the camera first opens the aperture to Nmin (2) and then slows the shutter to tMax (1/30 s), the
+    // order of a camera's program mode in low light; the ISO is what is left. Night frames therefore get a wider
+    // aperture (more diffraction-free, fewer spikes), a longer shutter (more motion blur) and less grain than a fixed
+    // f/5.6 1/120 would. CHOSEN limits.
+    if (S && cam.iso == null && !lens) {
+      const need = isoFor(S.exposure, N, t), isoAuto = cam.isoAuto ?? 6400;
+      if (need > isoAuto) {
+        const Nmin = Math.min(N, cam.Nmin ?? 2), stopsN = 2 * Math.log2(N / Nmin), stopsHave = Math.log2(need / isoAuto);
+        N = N / 2 ** (Math.min(stopsN, stopsHave) / 2);
+        const left = stopsHave - Math.min(stopsN, stopsHave), tMax = Math.max(t, cam.tMax ?? 1 / 30);
+        t = Math.min(tMax, t * 2 ** left);
+      }
+    }
     const aspect = ow / oh, sensorH = aspect >= 1.5 ? 36 / aspect : 24, sensorW = sensorH * aspect;
     // Manual exposure: ISO, aperture and shutter set it (the meter is not used).
     if (S && cam.iso != null) { S.autoExposure = false; S.exposure = exposureOf(N, cam.t, cam.iso) * 2 ** (S.ev ?? 0); }
-    readout = cameraReadout({ ...cam, N }, S?.exposure ?? 1e-4);
+    readout = cameraReadout({ ...cam, N, t }, S?.exposure ?? 1e-4);
     // Frame interval: from the page's clock when it runs (stepCapture advances S.time), else the camera's frame rate.
     if (S) { if (lastTime !== null && S.time > lastTime) frameDt = Math.min(0.25, S.time - lastTime); lastTime = S.time; }
     const key = `${N}|${ow}|${sensorW.toFixed(3)}|${cam.veil}|${levels}`;
@@ -760,7 +801,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
     // well at base ISO, typical of the class; read noise 3 e- per photosite), binned to the output width. CHOSEN class.
     const bin = (6000 / ow) ** 2, fw = 50000 * bin, rn = 3 * Math.sqrt(bin);
     const blades = lens?.blades ?? cam.blades;
-    CU.set([N, cam.t, iso, cam.motionBlur ? cam.t / frameDt : 0,
+    CU.set([N, t, iso, cam.motionBlur ? t / frameDt : 0,
       cam.grain ? 1 : 0, cam.ca, cam.anamorphic, cam.huePreserve,
       lutName !== "neutral" ? 1 : 0, cam.flare ? 1 : 0, cam.sunPsf ? 1 : 0, cam.psf ? 1 : 0,
       sensorH, psf.total, psf.flat, blades,
@@ -792,7 +833,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
         gather: [0, 1].map((h) => device.createBindGroup({ layout: pMb.getBindGroupLayout(0), entries: [U, { binding: 2, resource: views.hist[h] }, { binding: 3, resource: views.mb.vel }, { binding: 4, resource: views.mb.nb }] })),
       };
       lensGroup = atmo && clouds ? device.createBindGroup({ layout: pLens.getBindGroupLayout(0), entries: [U, { binding: 1, resource: views.down[levels - 1] }, { binding: 2, resource: depthView }, { binding: 3, resource: hdrView }, { binding: 4, resource: atmo.trans.createView() }, { binding: 5, resource: lin },
-        { binding: 6, resource: { buffer: clouds.shadow.buffer } }, { binding: 7, resource: clouds.shadow.view }] }) : null;
+        { binding: 6, resource: { buffer: clouds.shadow.buffer } }, { binding: 7, resource: clouds.shadow.view }, { binding: 8, resource: atmo.irr.createView() }] }) : null;
     },
     /** TAA into the next history, motion blur, depth of field, metering, bloom, the lens, the display transform. */
     encode(enc, target, prof) {
@@ -816,7 +857,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
       if (lens) { dof.encode(enc, src, prof); src = 3; }
       // Metering: the histogram of the TAA-resolved frame (before blur and bloom), read back by meter().
       meterKind = cam.meter;
-      if (!meterBusy && meterKind === "hist") {
+      if (!meterBusy && meterKind !== "legacy") {
         enc.clearBuffer(histBuf);
         const pass = enc.beginComputePass();
         pass.setPipeline(pHist); pass.setBindGroup(0, histGroups[flip]);
@@ -837,20 +878,24 @@ export async function createPost(gpu, frameBuffer, sizes) {
         run(pCopy, gUpFromDown, views.up[levels - 1]);
         for (let k = levels - 2; k >= 0; k--) { run(pCopy, gCopyDown[k], views.up[k]); run(pUp, gUpK[k], views.up[k], null, "load", 0.62); }
       }
-      if (lensGroup) run(pLens, lensGroup, views.lens, "lens");
+      if (lensGroup) {
+        run(pLens, lensGroup, views.lens, "lens");
+        if (!incBusy) { enc.copyTextureToBuffer({ texture: lensTex, origin: [2, 0, 0] }, { buffer: incBuf, bytesPerRow: 256 }, [1, 1]); incPending = true; }
+      }
       run(pFinal, finalGroup(src), target, "final");
-      if (!meterBusy && meterKind !== "hist") { enc.copyTextureToBuffer({ texture: down[levels - 1] }, { buffer: meterBuf, bytesPerRow: rowBytes }, [mw, mh]); meterPending = true; }
+      if (!meterBusy && meterKind === "legacy") { enc.copyTextureToBuffer({ texture: down[levels - 1] }, { buffer: meterBuf, bytesPerRow: rowBytes }, [mw, mh]); meterPending = true; }
     },
     /** Log-average luminance of the pre-exposed frame (the metered band, camera.js) and its maximum, or null while a read is in flight. */
     async meter() {
       if (meterBusy || !meterPending) return null;
       meterBusy = true; meterPending = false;
       try {
-        if (meterKind === "hist") {
+        if (meterKind !== "legacy") {
           await histRead.mapAsync(GPUMapMode.READ);
           const h = new Uint32Array(histRead.getMappedRange().slice(0));
           histRead.unmap();
-          return meterHistogram(h);
+          const m = meterHistogram(h);
+          return m && (meterKind === "incident" ? { ...m, incident: await readIncident() } : m);
         }
         await meterBuf.mapAsync(GPUMapMode.READ);
         const d = new Uint16Array(meterBuf.getMappedRange().slice(0));
@@ -866,6 +911,8 @@ export async function createPost(gpu, frameBuffer, sizes) {
         return { logAvg: Math.exp(s / ws), max: mx };
       } finally { meterBusy = false; }
     },
+    /** Which meter: "incident" (meter() then carries .incident), "hist" or "legacy". */
+    meterKind: () => meterKind,
     /** One step of the exposure toward `target` (camera.js adapt: separate light and dark rates, wall-clock time). */
     adapt(cur, target) {
       const now = performance.now() / 1000, dt = lastAdapt === null ? 1 / 60 : Math.min(0.25, now - lastAdapt);

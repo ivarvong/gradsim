@@ -12,6 +12,7 @@ import { createImpostors } from "./impostor.js";
 import { createCanopy } from "./canopy.js";
 import { placeLidarTrees, makeTileSource, makeUnderSource, TILE_CAP, INST_FLOATS } from "./place.js";
 import { loadVegMap } from "./vegmap.js";
+import { createGrass } from "./grass.js";
 
 const TILES = 2;
 export const WGSL = {};   // filled at start (the shaders are specialised by species and form counts)
@@ -26,6 +27,7 @@ export function formsFor(biome) {
     const sp = SPECIES[SPECIES_INDEX[id]], small = sp.H < 8;
     forms.push({ species: SPECIES_INDEX[id], id, open: small ? 0.3 : 0, seed: forms.length + 1 });
     if (!small && !["tulip", "black-birch", "hemlock"].includes(id)) forms.push({ species: SPECIES_INDEX[id], id, open: 0.8, seed: forms.length + 1 });
+    if (id === "shrub" || id === "dogwood") forms.push({ species: SPECIES_INDEX[id], id, open: 0.7, seed: forms.length + 101 });   // a second shape: no two shrubs alike
   }
   return forms;
 }
@@ -211,6 +213,7 @@ export async function createVegetation(ctx) {
     stats.tiles = pools.reduce((a, P) => a + P.tiles.size, 0); stats.tilesPending = pending;
   }
 
+  const grass = await createGrass(ctx, { vegB, vegmap }).catch((e) => { console.warn("veg: grass failed:", e); return null; });
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
   const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null,
     bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0 } };
@@ -245,7 +248,7 @@ export async function createVegetation(ctx) {
   stats.startMs = performance.now() - t0;
 
   return {
-    name: "veg", stats, state, forms, impostors,
+    name: "veg", stats, state, forms, impostors, grass,
     set host(h) { host = h; },
     setDate(iso) { state.day = seasonDay(iso, site.lat); },
     setWind(fromDeg, speed, gust = 0.6) { state.wind = [fromDeg, speed, gust]; },
@@ -255,6 +258,7 @@ export async function createVegetation(ctx) {
       writeVeg();
       impostors?.update(state);
       canopy?.update(st.eye);
+      grass?.update(st.eye);
       // Stills (the page stopped) take what they need at once; a running page spends a few milliseconds a frame.
       stream(st.eye, host?.stopped || host?.playing === false ? 400 : 3);
       device.queue.writeBuffer(indB, 0, template);
@@ -273,6 +277,7 @@ export async function createVegetation(ctx) {
       for (let f = 0; f < NF; f++) { drawBucket(pass, 0, 2 * f); drawBucket(pass, 0, 2 * f + 1); }
       impostors?.draw(pass, g0, (p) => drawBucket(p, 0, 2 * NF, false));
       canopy?.draw(pass, g0);
+      if (!st.topDown) grass?.draw(pass);
       // The cull runs in its own submission, queued before the frame's (this encoder is still open): the draws above
       // read the indirect and visible buffers when they execute.
       CU.set([...st.eye, count], 0);

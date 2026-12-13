@@ -77,8 +77,10 @@ import { initGPU, tex, makeMipper, makeProfiler, m4, v3 } from "./gpu.js";
 import { FRAME_FLOATS } from "./shaders/common.js";
 import { createAtmosphere } from "./atmosphere.js";
 import { createPathTracer, treesAsModuleTrace } from "./pt.js";
+import { createSkyVis } from "./skyvis.js";
 import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
+import { incidentExposure } from "./camera.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
 import { createScenery } from "./scenery.js";
 import { createAircraft, buildC172, loadC172Ao } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
@@ -231,6 +233,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   status("building renderer");
   const atmo = await createAtmosphere(gpu, frameBuffer, mipper);
   const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule });
+  const skyVis = await createSkyVis(gpu, terrain);
   const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
   const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
   const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
@@ -268,7 +271,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
     aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
     const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
-    lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView());
+    lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView(), skyVis.view);
     const post = await createPost(gpu, frameBuffer, { ow, oh, atmo, clouds, state: () => S });   // S: the look and S.camera (camera.js); read per frame
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
     pt?.setTargets(g, lighting.hdrView);
@@ -324,6 +327,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // coordinates by an affine map (x + Dx, y + Dy - (x Dx + z Dz) / R - |Dxz|^2 / 2R, z + Dz), so the lookup is exact.
   // The aircraft is in none of them: it has its own layer, re-rendered every frame (below). Cascade 0 (the nearest,
   // tens of metres) is rendered every frame. ?shcache=0 renders every cascade every frame (the A/B reference).
+  // ?sv=0: no large-scale sky visibility or bounce (skyvis.js), for A/B against the reference.
+  const SKYVIS_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("sv") : null) !== "0";
+  const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
+  // ?cs=0: no screen-space contact shadows (lighting.js contactShadow).
+  // ?acl=0: the aircraft casts no shadow from its own layer (it then casts none at all: it is not in the cascades).
+  const AC_LAYER_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("acl") : null) !== "0";
+  const CONTACT = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("cs") : null) !== "0";
   const SH_CACHE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shcache") : null) !== "0";
   const EARTH_R = 6371000;
   const cached = [null, null, null, null];
@@ -422,13 +432,14 @@ export async function createHeroRenderer(canvas, opts = {}) {
     });
     if (fs) {
       const am = aircraftLayerMatrix(fs, cam.eye, sun);
-      SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") ? 0 : 1, 0], 96);
+      SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") || !AC_LAYER_ON ? 0 : 1, CONTACT ? 1 : 0], 96);
       const sf = new Float32Array(FU); sf.set(am, 0); device.queue.writeBuffer(shadowFrames[AC_FRAME], 0, sf);
-    } else SU.set([AC_R, 1, 0, 0], 96);
-    SU.set(terrain.farMap, 88); SU.set([SHADOW, 1, 0, 0], 92);
+    } else SU.set([AC_R, 1, 0, CONTACT ? 1 : 0], 96);
+    SU.set(terrain.farMap, 88); SU.set([SHADOW, 1, 0, !SKYVIS_ON || !skyVis.done() ? 0 : SKYVIS_BOUNCE ? 2 : 1], 92);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
     clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY });
     terrain.update(cam.eye, sun);
+    skyVis.update(sun.map((x) => x.toFixed(4)).join());
     const dyn = [];
     if (fs) {
       if (fs.night === undefined) fs.night = S.sunEl < -4 ? 1 : S.sunEl < 2 ? (2 - S.sunEl) / 6 : 0;   // for the aircraft's cabin lamps
@@ -520,6 +531,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
     let target = exposureFor(scene, S.ev, N);
+    // Incident-light metering (camera.js incidentExposure, ISO 2720 C = 250): keyed to the illuminance at the camera,
+    // the reflected target above only corrects it (+-1 EV at most), so bright cumulus stays white. ?meter=hist: reflected only.
+    if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev, N);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
     if (snapExposure) { instant = true; snapExposure = false; }
     S.exposure = instant ? target : post.adapt ? post.adapt(S.exposure, target) : S.exposure * (target / S.exposure) ** 0.25;   // camera.js adapt: light and dark rates differ
@@ -546,7 +560,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   const core = {
-    S, gpu, world, objects, model, scenery, terrain, clouds, prof, groundAt, imageryReady, PASSES, night: N,
+    S, gpu, world, objects, model, scenery, terrain, clouds, skyVis, prof, groundAt, imageryReady, PASSES, night: N,
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
     bootSeconds: (performance.now() - t0) / 1000,

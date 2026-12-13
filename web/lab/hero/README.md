@@ -52,7 +52,10 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft`
 ## Pass order per frame (`renderer.js` `render()`)
 
 1. `atmo.update`: sky-view LUT, aerial-perspective froxels (compute), environment equirect + mips, irradiance.
-2. Shadow: 4 cascades, 2048^2 `depth32float` array (terrain, trees, buildings, aircraft). Far heightfield shadow
+2. Shadow: 4 cascades + the aircraft's layer, 2048^2 `depth32float` array. Cascades 1-3 hold static casters and are
+   cached (re-rendered when the view leaves them, the light or the skip flags change, or by age; `?shcache=0` renders
+   every frame); cascade 0 every frame; the aircraft only in layer 4 (frame buffer 6), every frame. A module's
+   `drawShadow` is therefore called only for cascades being refreshed: do not animate casters there. Far heightfield shadow
    texture (`terrain.farShadowT`, r8, top-down over the region) is refreshed in tiles.
 3. G-buffer at internal resolution: RT0 `rgba8unorm-srgb` albedo + roughness; RT1 `rgba16float` normal + material
    id; RT2 `rgba8unorm` metallic, AO, param; RT3 `rg16float` motion; depth.
@@ -199,6 +202,22 @@ a module drawing objects that the tracer does not have should still draw them th
 order: the cloud volume as a traced medium (clouds), glass as a traced dielectric (aircraft), the leaf material
 without its baked crown terms (veg: `crownAo` in the albedo and `crownBeam` in the transmission are counted twice in
 the reference, where the crown itself shades its leaves).
+
+## Open findings for the module owners (lead, 2026-12-12 night; evidence in the lead's notebook, NOTES.md)
+
+- **clouds**: `wx=scattered` costs ~90 ms a frame at 2560 x 1600 (locked bench, rounds/T02: 110 ms vs 18 ms without);
+  the budget is 2.5 ms. Toward the sun the cumulus show dark heart-shaped cores with glowing rims, and the old
+  procedural cirrus (`CLOUD_WGSL`) still streaks over them (rounds/U01/sheet-default.jpg). Water reflections should
+  see the clouds: offer the world owner the reflected-ray lookup.
+- **veg**: crowns lit almost fully and saturated where the reference leaves most of the canopy in crown-to-crown
+  shadow at a 6.6 deg sun (rounds/L03-veg/cmp.jpg); ~7 ms over scenery.js's trees. Implement `trace()` (above) and
+  measure against `?pt=1`. Not yet registered on the flight page.
+- **world**: lookdev-world @91dc366 is not merged: reservoirs draw flat grey, `world/data/ground.json`,
+  `world/baked/roofs.bin`, `world/life.js` are missing (404), and on `?r=2` the solar field and shorelines degrade.
+  The texture-array limit is raised on the lead's side (gpu.js). Water: reservoirs mirror the bright horizon as a
+  flat white slab with no wave roughness at range and no clouds in the reflection (rounds/H01/after.jpg).
+- **aircraft**: `aircraft/data/c172p-ao-d1.bin` is fetched but not in the tree (404 on every load). The aircraft no
+  longer draws into the cascades: `drawShadow(pass, 6)` renders its own layer every frame (renderer.js AC_FRAME).
 
 ## World interface: nothing may assume the HPN box
 

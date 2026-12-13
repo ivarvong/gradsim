@@ -58,7 +58,7 @@ export function shutterOf(tv, angle = 180, fps = 60) {
 
 /**
  * The camera state the page puts in S.camera (main.js: `camera: cameraFromQuery(Q)`). URL:
- *   av= f-number (5.6)   tv= shutter "1/250" (else from sa= shutter angle, degrees, 180, at fps= 60)   iso= (manual exposure;
+ *   av= f-number (5.6)   meter=incident|hist|legacy (incident: ISO 2720 incident meter corrected by the histogram)   tv= shutter "1/250" (else from sa= shutter angle, degrees, 180, at fps= 60)   iso= (manual exposure;
  *   absent: auto, ISO follows)   meter=hist|legacy (hist)   grade=neutral|golden|overcast   bloom: psf=0 for the old
  *   pyramid mix; flare=0; mb=0 motion blur; grain=0; ca=1 chromatic aberration; ana=1 anamorphic streak; hue=0 plain AgX;
  *   blades= aperture blades (0 round; 6 hexagon). See post.js for what each one does.
@@ -70,7 +70,7 @@ export function cameraFromQuery(Q) {
   return {
     N: num("av", 5.6), t: shutterOf(Q.get("tv"), angle, fps), angle, fps,
     iso: Q.has("iso") ? num("iso", 100) : null,   // null: auto exposure (the ISO is derived)
-    meter: Q.get("meter") ?? "hist",
+    meter: Q.get("meter") ?? "incident",   // incident | hist | legacy
     psf: !off("psf"), veil: num("veil", 0.02), flare: !off("flare"), motionBlur: !off("mb"), grain: !off("grain"),
     ca: on("ca") ? num("cak", 1) : 0, anamorphic: on("ana") ? num("anak", 1) : 0, huePreserve: num("hue", 1),
     grade: Q.get("grade") ?? "neutral", blades: num("blades", 7), sunPsf: !off("sunpsf"),
@@ -97,6 +97,33 @@ export function meterHistogram(h, lo = 0.10, hi = 0.95) {
     if (inBand > 0) { s += inBand * (HIST_MIN + (i + 0.5) * w); ws += inBand; }
   }
   return { logAvg: 2 ** (s / ws), max: 2 ** (HIST_MIN + (top + 1) * w) };
+}
+
+/**
+ * INCIDENT-LIGHT METERING (the default: S.camera.meter "incident"; "hist" for the reflected histogram meter alone).
+ * A reflected meter (the histogram) puts the frame's average at middle grey whatever the scene is, so a sky of sunlit
+ * cumulus reads grey. A photographer keys a daylight exposure to the LIGHT instead: an incident meter at the subject.
+ * ISO 2720:1974 (photographic exposure meters) gives the incident calibration E t / N^2 = C / S with C = 250 for a flat
+ * receptor (lux, s, ISO speed), i.e. EV100 = log2(E * 100 / C); the exposure is then saturation-based as above
+ * (Lagarde & de Rousiers 2014: 1 / (1.2 * 2^EV100)). E is the illuminance on a horizontal plane at the camera (post.js
+ * lens pass: the light through the air and clouds times sin(elevation), plus the sky's irradiance), read back with
+ * the histogram. The reflected meter then corrects it by at most +-maxCorr EV with weight `weight` (so a frame that is
+ * mostly deep shadow or mostly bright cloud moves the exposure a little, not to grey). CHOSEN: weight 0.3, +-1 EV.
+ * Night: the same law would give a moonlit scene a daylight rendering (day-for-night); the renderer's night key
+ * (NIGHT.keyHi .. keyLo, as exposureFor) is applied to the luminance a grey (18 %) card would have under E, E 0.18 / pi,
+ * so night stays dark the way the reflected meter made it.
+ * With a grey card under E: pre-exposed 0.18 E / pi / (1.2 E 100 / 250) = 0.119 (a reflected meter's 0.16 key: -0.43 EV).
+ */
+export const INCIDENT_C = 250;
+export function incidentExposure(E, reflectedTarget, ev = 0, N = { keyHi: 10, keyAt: 0.01, keyLo: 0.22, minScene: 2e-4 }, { weight = 0.3, maxCorr = 1 } = {}) {
+  const Lgrey = Math.max(E * 0.18 / Math.PI, N.minScene);
+  const t = Math.min(1, Math.max(0, Math.log(N.keyHi / Lgrey) / Math.log(N.keyHi / N.keyAt)));
+  const key = 1 + (N.keyLo - 1) * t;
+  const Eeff = Lgrey * Math.PI / 0.18;
+  const x = key * exposureOfEv100(Math.log2(Eeff * 100 / INCIDENT_C)) * 2 ** ev;
+  if (!(reflectedTarget > 0)) return x;
+  const corr = Math.max(-maxCorr, Math.min(maxCorr, weight * Math.log2(reflectedTarget / x)));
+  return x * 2 ** corr;
 }
 
 /** One adaptation step in EV: exposure `cur` toward `target` over dt seconds (light and dark constants differ). */
