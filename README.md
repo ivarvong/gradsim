@@ -1902,7 +1902,8 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   | random_failures 3 within 30 seed 7 | design | replayable, distinct, in the window | flap_motor 89 s, attitude_indicator 1074 s, turn_coordinator 494 s |
 - **The outside air temperature** is the environment's static (dry-bulb) temperature (`Atmosphere::Gas::temperature`),
   no longer a^2/(gamma R) from the speed of sound, which is the virtual temperature in moist air (2.7 K warm at a dew
-  point of 20.6 C). The gas law and the engine's charge density keep the speed of sound's.
+  point of 20.6 C). The gas law and the engine's charge density keep the speed of sound's. With weather, the intake
+  air's water is the column's (`Env::moisture`).
 
 ### Scenario, observation and forks (the platform hooks)
 
@@ -2418,7 +2419,13 @@ Validation (tests in `core/tests/atmos*.rs` print these rows; MEASURED 2026-12-1
 | C172 RMS vertical acceleration, moderate turbulence, 3500 ft, 100 KIAS | 0.305 g (TP-2913's twin 0.216 g, scaled by the plunge gust-load model) | 0.256 g | 30 % | PASS | NASA TP-2913 Fig. 15; Hoblit 1988 |
 | Archived hour KHPN 2024-07-24 00Z through `/wx`: T, Td, QNH, 10 m wind at the field | 22.2 C, 20.6 C, 1019.30 hPa, 090/3 | 22.20, 20.59, 1019.30, 090/3.0 | 0.06, 0.06, 0.06, 0.05 kt | PASS | the METAR (IEM archive) |
 
-KNOWN MISS: the C172's OAT gauge reads the virtual temperature, 2.7 K warm at a 20.6 C dew point. `Env` hands the aircraft the gas's speed of sound and the gauge derives T from it. The test asserts the miss so that the fix shows.
+| Archived hour: the C172's OAT 10 m over the field (the report less 0.08 K of dry adiabat) | 22.12 C | 22.21 C | 0.1 C | PASS | the METAR; `atmos.rs` |
+| Archived hour: the C172's intake air, water mixing ratio from the report's dew point | 15.386 g/kg | 15.386 g/kg | 0.05 g/kg | PASS | the METAR; `atmos.rs` |
+
+The OAT gauge used to read the virtual temperature (2.7 K warm at a 20.6 C dew point): a KNOWN MISS until the systems
+integration, where `Atmosphere::Gas` gained the dry-bulb `temperature` and `Env` gained `moisture` (the mixing ratio at a
+point; Earth with weather derives it from the column's dew point). The C172 starts its intake air with it unless the
+scenario has its own humidity lines (`dew_point`, `humidity`, `carb_icing`), which win.
 
 In the page (`web/wx/flight.js`, three hooks in `flight-page.js`):
 
