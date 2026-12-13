@@ -1515,6 +1515,9 @@ export async function bootFlight(scene, catalog = null) {
     runways = runwayList(world.manifest);
     refreshPads();
     const { airport, end, other } = runwayEnd(world.manifest, START.airport, START.runway);
+    // The weather (web/wx/flight.js), fetched alongside the rest and resolved before the renderer exists, so no frame
+    // runs against an unstarted core while it is fetched: today's at the station nearest the start for wx=live.
+    const wxReady = scene.vehicle !== "sr71" ? prepareFlightWeather(scene, { at: { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon }, panel: document.body }) : null;
     startName = end.id;
     landing = { threshold: end.displaced_threshold ?? end, bearing: bearingAndDistance(end.lat, end.lon, other.lat, other.lon).bearing };
     // The landing distance available and the width, for the landing's verdict (feel.js gradeLanding).
@@ -1560,6 +1563,7 @@ export async function bootFlight(scene, catalog = null) {
       $("keys").textContent += " · " + sr71.keys;
     }
     // The scene is built in the local frame of the runway threshold, on the ground.
+    if (!sr71) wxFlight = await wxReady;
     const anchor = { lat: end.lat, lon: end.lon, elevation: ground(end.lat, end.lon) };
     const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
       touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
@@ -1589,8 +1593,6 @@ export async function bootFlight(scene, catalog = null) {
     window.gradsimBoot?.working("buildings");
     window.gradsimBoot?.working("imagery");
     window.gradsimBoot?.watch(() => renderer.unsettled());
-    // The weather (web/wx/flight.js), resolved once before the first start: today's at the station nearest the start for wx=live.
-    if (!sr71 && scene.vehicle !== "sr71") wxFlight = await prepareFlightWeather(scene, { at: { lat: scene.lat ?? end.lat, lon: scene.lon ?? end.lon }, panel: document.body });
     where = params.get("start") === "final" ? "final" : "runway";
     reset();
     if (scene.lat != null) {

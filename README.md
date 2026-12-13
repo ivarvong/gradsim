@@ -2410,13 +2410,29 @@ Validation (tests in `core/tests/atmos*.rs` print these rows; MEASURED 2026-12-1
 | Ridge: w = U dh/dx at the windward slope | 0.200 m/s | 0.200 m/s | 0.03 | PASS | boundary condition |
 | Queney's hydrostatic wave above an Agnesi ridge, 300/654/1000 m | -0.264/-0.400/-0.270 m/s | -0.230/-0.362/-0.296 | 25 % | PASS | Queney 1948; Smith 1979 eq. 4.8 |
 | Neutral ridge crest speed U (1 + h0/a) | 8.80 m/s | 8.79 m/s | 0.25 | PASS | potential flow |
+| Cloud base, 15 C at RH 90/70/50 % | 204.8/678.6/1282.9 m | 205.5/680.5/1287 m | 1 % | PASS | Lawrence 2005 Table 3 |
+| Crosswind 090/15 by `wx` lines against the older `wind` lines: crab, sink at touchdown | -2.01 deg, 135 ft/min | -2.00 deg, 128 ft/min | 1 deg, 60 ft/min | PASS | the same wind both ways |
+| Microburst 12 m/s on short final: peak F-factor (500 m average) | 0.105 (FAA alert) | 0.097 | 0.05 | PASS | Bowles 1990 (NASA TM-102665) |
+| The same microburst: touchdown short of the no-burst landing | about 300 m | 273 m | 200 m | PASS | energy |
+| Gusty crosswind 15G25 in turbulence, scripted pilot, 3 seeds: normal / no crash | none published | 0 / 2 | none | RECORDED | the scripted pilot's limit |
+| C172 RMS vertical acceleration, moderate turbulence, 3500 ft, 100 KIAS | 0.305 g (TP-2913's twin 0.216 g, scaled by the plunge gust-load model) | 0.256 g | 30 % | PASS | NASA TP-2913 Fig. 15; Hoblit 1988 |
+| Archived hour KHPN 2024-07-24 00Z through `/wx`: T, Td, QNH, 10 m wind at the field | 22.2 C, 20.6 C, 1019.30 hPa, 090/3 | 22.20, 20.59, 1019.30, 090/3.0 | 0.06, 0.06, 0.06, 0.05 kt | PASS | the METAR (IEM archive) |
+
+KNOWN MISS: the C172's OAT gauge reads the virtual temperature, 2.7 K warm at a 20.6 C dew point. `Env` hands the aircraft the gas's speed of sound and the gauge derives T from it. The test asserts the miss so that the fix shows.
+
+In the page (`web/wx/flight.js`, three hooks in `flight-page.js`):
+
+- `?wx=KHPN` flies today's weather at a station; `?wx=live` flies it at the station nearest the start (`/wx?lat=&lon=`, from 7751 AWC stations, falling back up to 3 stations within 300 km).
+- `?wx=<preset>` flies a preset.
+- After the fetch the link is rewritten to `wx=KHPN@<hour>Z&wxs=<record>`, so it replays without `/wx`.
+- The briefing panel shows the METAR, TAF, density altitude and cumulus base, and has a "Fly today's weather at" box.
+- Land cover for `/wx` comes from NLCD 2021, majority per 0.1 deg (`web/wx/land.js`, 29 KB).
+- The renderer gets the core's thermals through `web/wx/thermals.js`. It is the same hash and placement, and w agrees to 1e-16. Clouds sit at the LCL. `window.gradsimWx.cumulus(t, box)` lists them.
 
 Not yet:
 
-- No published light-aircraft RMS response comparison. NASA TP-2913 is the candidate.
-- No crosswind/gust landing cases, and no cloud base against soundings.
 - No wake turbulence.
-- The span hook is not in the C172.
+- The span hook is not in the C172; the flight-dynamics agent has it.
 
 ## Rules the code enforces
 
