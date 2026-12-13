@@ -286,6 +286,9 @@ The module returns any of:
   `alt` undefined: the camera's view, bind `frameBuffer`. `alt` a number: bind `shadowFrames[alt]` instead (a
   top-down orthographic frame for the reference mode's height fields; `st.planes` are then that box's four sides and
   `st.topDown` is true). Skip the aircraft-like things that the path tracer traces as triangles.
+- `encodeAfterClouds(enc, st)`: after the clouds are composited into the HDR target, before post: reading the finished
+  sky (world/water.js keeps a half-resolution copy of the sky pixels for the next frame's reflections, so the water
+  mirrors the volumetric clouds). Drawing here is drawing over the clouds: read, do not draw.
 - `drawForward(pass, st)`: into the HDR target after lighting, depth read-only: transparent and emissive-sprite
   work only; output pre-exposed luminance (x `F.sunE.w`) and apply aerial perspective yourself (`apLut`).
 

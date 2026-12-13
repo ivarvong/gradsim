@@ -155,6 +155,7 @@ const FS = /* wgsl */`
 @group(2) @binding(10) var irrT: texture_2d<f32>;
 @group(2) @binding(11) var lin: sampler;
 @group(2) @binding(12) var linWrap: sampler;
+@group(2) @binding(13) var skyPrevT: texture_2d<f32>;
 
 const N_WATER: f32 = 1.34;
 const R0: f32 = 0.0211;   // ((n - 1) / (n + 1))^2
@@ -241,6 +242,25 @@ fn ssr(rel: vec3f, R: vec3f, dist: f32, jit: f32, steps: i32) -> Hit {
     tp = t; t *= ratio;
   }
   return o;
+}
+/** The finished sky (clouds composited) toward direction d, as the previous frame drew it: rgb pre-exposed radiance,
+ *  a its weight (0 where that direction was off screen, behind geometry, or by the sun's disc, which the glitter
+ *  carries). The clouds are kilometres off, so the camera's sky in the mirrored direction stands in for the sky seen
+ *  from the reflecting point (exact for a camera well below the cloud base; the copy is made in encodeAfterClouds). */
+fn skyScene(d: vec3f, sun: vec3f) -> vec4f {
+  let c4 = F.prevViewProj * vec4f(d, 0.0);
+  if (c4.w <= 1e-5) { return vec4f(0.0); }
+  let uv = vec2f(c4.x / c4.w * 0.5 + 0.5, 0.5 - c4.y / c4.w * 0.5);
+  let e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+  if (e <= 0.0) { return vec4f(0.0); }
+  let s = textureSampleLevel(skyPrevT, lin, uv, 0.0);
+  let k = s.a * smoothstep(0.0, 0.05, e) * (1.0 - smoothstep(0.9990, 0.9999, dot(d, sun)));
+  return vec4f(s.rgb / max(s.a, 1e-4), k);
+}
+fn skyTap(d: vec3f, hKm: f32, xz: vec2f, sun: vec3f) -> vec3f {
+  let a = skyWithCloud(skyLut(skyT, linWrap, d, hKm), d, hKm, xz, sun, F.dbg.z, transT, lin) * F.sunE.rgb * F.sunE.w;
+  let s = skyScene(d, sun);
+  return mix(a, s.rgb, s.w);
 }
 /** Rain: rings spreading from drops on a jittered grid (two sizes). Returns the slope they add. */
 fn rainSlope(p: vec2f, t: f32) -> vec2f {
@@ -352,8 +372,8 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
 
   // Reflection: the sky over the spread of slopes (rough water mirrors higher sky), the lit scene where the march finds it.
   var R = reflect(-V, Nw); R.y = max(R.y, 0.004); R = normalize(R);
-  var sky = skyLut(skyT, linWrap, R, hKm) * 0.5 + skyLut(skyT, linWrap, normalize(R + vec3f(0.0, sig * 1.6, 0.0)), hKm) * 0.3 + skyLut(skyT, linWrap, normalize(R + vec3f(0.0, sig * 4.0, 0.0)), hKm) * 0.2;
-  sky = skyWithCloud(sky, R, hKm, xz, sun, F.dbg.z, transT, lin) * E0 * ex;
+  // The finished sky where it was on screen (with the volumetric clouds), the analytic sky elsewhere.
+  var sky = skyTap(R, hKm, xz, sun) * 0.5 + skyTap(normalize(R + vec3f(0.0, sig * 1.6, 0.0)), hKm, xz, sun) * 0.3 + skyTap(normalize(R + vec3f(0.0, sig * 4.0, 0.0)), hKm, xz, sun) * 0.2;
   var refl = sky;
   let steps = i32(W.q.x);
   if (steps > 0 && sig < 0.45) {
@@ -455,8 +475,21 @@ const COPY_FS = /* wgsl */`
 struct O { @location(0) c: vec4f, @location(1) d: vec4f }
 @fragment fn fs(i: FsOut) -> O { let px = vec2i(i.pos.xy); var o: O; o.c = textureLoad(hdrT, px, 0); o.d = vec4f(textureLoad(depthT, px, 0), 0.0, 0.0, 1.0); return o; }`;
 
+// The sky pixels of the finished frame at half resolution: rgb their mean (weighted), a the share that is sky.
+const SKY_FS = /* wgsl */`
+@group(0) @binding(0) var hdrT: texture_2d<f32>;
+@group(0) @binding(1) var depthT: texture_depth_2d;
+@fragment fn fs(i: FsOut) -> @location(0) vec4f {
+  let p = vec2i(i.pos.xy) * 2; var c = vec3f(0.0); var n = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let q = p + vec2i(k & 1, k >> 1);
+    if (textureLoad(depthT, q, 0) <= 0.0) { c += min(textureLoad(hdrT, q, 0).rgb, vec3f(200.0)); n += 1.0; }
+  }
+  return vec4f(c * 0.25, n * 0.25);
+}`;
+
 const SURFACE = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL + WATER_U + VS + FS;
-export const WGSL = { "surface.vf": SURFACE, copy: COPY_FS };
+export const WGSL = { "surface.vf": SURFACE, copy: COPY_FS, sky: SKY_FS };
 
 export default async function water(ctx, shared) {
   const { gpu, frameBuffer, world, atmo, Q, mipper } = ctx, { device } = gpu;
@@ -509,6 +542,7 @@ export default async function water(ctx, shared) {
     depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" },
   });
   const pCopy = await fullscreenPipeline(gpu, "water scene copy", COPY_FS, ["rgba16float", "r32float"]);
+  const pSky = await fullscreenPipeline(gpu, "water sky copy", SKY_FS, ["rgba16float"]);
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 16 });
   const shadowS = device.createSampler({ compare: "greater-equal", minFilter: "linear", magFilter: "linear" });
@@ -527,13 +561,15 @@ export default async function water(ctx, shared) {
       const old = Tg;
       const scene = tex(gpu, "water scene", "rgba16float", w, h, "rs"), depth = tex(gpu, "water scene depth", "r32float", w, h, "rs"), own = tex(gpu, "water depth", "depth32float", w, h, "r");
       const sceneView = scene.createView(), depthView = depth.createView();
+      const skyPrev = tex(gpu, "water sky (previous frame)", "rgba16float", Math.ceil(w / 2), Math.ceil(h / 2), "rs"), skyPrevView = skyPrev.createView();
       Tg = {
-        textures: [scene, depth, own], hdrView, motionView: g.motionView, sceneView, depthView, ownView: own.createView(),
+        textures: [scene, depth, own, skyPrev], skyPrevView,
+        gSky: device.createBindGroup({ layout: pSky.getBindGroupLayout(0), entries: [{ binding: 0, resource: hdrView }, { binding: 1, resource: g.depthView }] }), hdrView, motionView: g.motionView, sceneView, depthView, ownView: own.createView(),
         gCopy: device.createBindGroup({ layout: pCopy.getBindGroupLayout(0), entries: [{ binding: 0, resource: hdrView }, { binding: 1, resource: g.depthView }] }),
         g2: device.createBindGroup({ layout: pipeline.getBindGroupLayout(2), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: depthView }, { binding: 2, resource: g.normalView },
           { binding: 3, resource: { buffer: ctx.shadowBuffer } }, { binding: 4, resource: ctx.shadowT.createView({ dimension: "2d-array" }) }, { binding: 5, resource: shadowS }, { binding: 6, resource: ctx.terrain.farShadowT.createView() },
           { binding: 7, resource: atmo.trans.createView() }, { binding: 8, resource: atmo.sky.createView() }, { binding: 9, resource: atmo.ap.createView() }, { binding: 10, resource: atmo.irr.createView() },
-          { binding: 11, resource: atmo.lin }, { binding: 12, resource: atmo.linWrapU }] }),
+          { binding: 11, resource: atmo.lin }, { binding: 12, resource: atmo.linWrapU }, { binding: 13, resource: skyPrevView }] }),
       };
       if (old) device.queue.onSubmittedWorkDone().then(() => old.textures.forEach((t) => t.destroy()));
     },
@@ -555,6 +591,11 @@ export default async function water(ctx, shared) {
       wakes.slice(0, MAX_WAKES).forEach((w, k) => { const a = (w.heading ?? 0) * RAD; WU.set([w.x, w.z, Math.sin(a), -Math.cos(a), Math.max(w.speed ?? 3, 0.3), w.beam, w.age, w.strength], 212 + k * 8); });
       device.queue.writeBuffer(wbuf, 0, WU);
       stats.sea = { U: sp.U, hs: +sp.hs.toFixed(3), mss: +sp.mss.toFixed(4), coxMunk: +coxMunk(sp.U).toFixed(4), L: sp.L.map((x) => +x.toFixed(1)) };
+    },
+    encodeAfterClouds(enc) {
+      if (!Tg) return;
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: Tg.skyPrevView, loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" }] });
+      pass.setPipeline(pSky); pass.setBindGroup(0, Tg.gSky); pass.draw(3); pass.end();
     },
     encodeAfterLighting(enc) {
       if (!Tg) return;

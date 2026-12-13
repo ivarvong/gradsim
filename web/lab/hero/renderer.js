@@ -512,6 +512,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
       pass.end();
     }
     clouds.encode(enc, prof);
+    // After the clouds are composited: a module's reads of the finished sky (water keeps it for next frame's reflections).
+    for (const m of MODS) m.encodeAfterClouds?.(enc, st);
     post.encode(enc, gpu.context.getCurrentTexture().createView(), prof);
     prof.resolve(enc);
     device.queue.submit([enc.finish()]);

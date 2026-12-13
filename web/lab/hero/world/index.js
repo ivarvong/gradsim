@@ -58,7 +58,7 @@ export async function worldModule(ctx) {
   return {
     shared, parts,
     update(st) { shared.env.update(st); each("update")(st); },
-    drawShadow: each("drawShadow"), drawGBuffer: each("drawGBuffer"), encodeAfterLighting: each("encodeAfterLighting"), drawForward: each("drawForward"),
+    drawShadow: each("drawShadow"), drawGBuffer: each("drawGBuffer"), encodeAfterLighting: each("encodeAfterLighting"), encodeAfterClouds: each("encodeAfterClouds"), drawForward: each("drawForward"),
     async setTargets(t) { shared.targets = t; for (const p of parts) await p.setTargets?.(t); },
     stats: () => Object.fromEntries(parts.map((p) => [p.name, p.stats ?? null])),
   };
