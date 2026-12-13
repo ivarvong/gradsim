@@ -100,8 +100,8 @@ fn dens(p: vec3f, spacing: f32) -> vec2f {
   let D = surface(v.x, p, spacing);
   if (D >= 0.0) { return vec2f(0.0, D); }
   let up = p.y / U.p2.y;
-  let ramp = max(5.0 + 30.0 * (1.0 - smoothstep(0.02, 0.2, up)), spacing * 0.5);
-  return vec2f(sat(-D / ramp) * mix(0.4, 1.0, smoothstep(0.0, 450.0, p.y * U.p2.x)), D);
+  let ramp = max(4.0 + 12.0 * (1.0 - smoothstep(0.02, 0.2, up)), spacing * 0.5);
+  return vec2f(sat(-D / ramp) * mix(0.75, 1.0, smoothstep(0.0, 250.0, p.y * U.p2.x)), D);
 }
 fn hgP(c: f32, g: f32) -> f32 { return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
 /** Water droplets, 12 um: the HG + Draine fit of Jendersie and d'Eon (2023). gH: the forward lobe's g. */
@@ -237,6 +237,11 @@ fn skyMean(n: vec3f) -> vec3f {
   let t = normalize(cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(n.x) > 0.9))); let b = cross(n, t);
   return (skyL(n) + skyL(normalize(n + t)) + skyL(normalize(n - t)) + skyL(normalize(n + b)) + skyL(normalize(n - b))) * 0.2;
 }
+/** The outward normal of the baked surface near p (central differences on the distance volume, a voxel apart). */
+fn nrmAt(p: vec3f) -> vec3f {
+  let e = 1.5 / ${VOX}.0 * 2.0;
+  return normalize(vec3f(voxel(p + vec3f(e, 0.0, 0.0)).x - voxel(p - vec3f(e, 0.0, 0.0)).x, voxel(p + vec3f(0.0, e, 0.0)).x - voxel(p - vec3f(0.0, e, 0.0)).x, voxel(p + vec3f(0.0, 0.0, e)).x - voxel(p - vec3f(0.0, 0.0, e)).x) + vec3f(0.0, 1e-5, 0.0));
+}
 /** One term of the source function, unweighted (the fit to the path tracer, labfit.py, sets the weights):
  *  0 first scattering; 1-4 the later orders as octaves (Wrenninge et al. 2013), each slower through the cloud and
  *  broader in angle, scaled by the baked openness; 5 the sky from above, 6 the ground from below, through the baked
@@ -251,6 +256,10 @@ fn term(k: i32, p: vec3f, d: vec3f, tau: f32) -> vec3f {
     case 4: { return E * o * exp(-0.03 * tau) / (4.0 * PI); }
     case 7: { return E * exp(-tau) / (4.0 * PI); }
     case 8: { return E * hgP(c, 0.5) * exp(-0.3 * tau); }
+    // 9, 10: the surface's own orientation to the sun (the baked field's gradient): light diffusing out of a lit face
+    // is brighter the more squarely the face meets the sun (Lommel-Seeliger, Bouthors et al. 2008's low orders).
+    case 9: { return E * sat(dot(nrmAt(p), U.sun.xyz)) * exp(-0.1 * tau) / PI; }
+    case 10: { let n = nrmAt(p); let m0 = sat(dot(n, U.sun.xyz)); let m = sat(-dot(n, d)); return E * m0 / (m0 + m + 0.05) * exp(-0.1 * tau) / PI; }
     case 5: { return skyMean(vec3f(0.0, 1.0, 0.0)) * v.g; }
     case 6: { return skyMean(vec3f(0.0, -1.0, 0.0)) * v.b; }
     default: { return vec3f(0.0); }
@@ -266,7 +275,7 @@ fn source(p: vec3f, d: vec3f, stage: f32) -> vec3f {
   var S = term(0, p, d, tau);
   if (stage > 6.5 || stage < 4.5) {
     // The orders after the first and the sky and ground, with the weights fitted to the path tracer (MS_FIT).
-    for (var k = 1; k < 9; k++) { S += MS_FIT[k - 1] * term(k, p, d, tau); }
+    for (var k = 1; k < 11; k++) { S += MS_FIT[k - 1] * term(k, p, d, tau); }
   }
   return S;
 }

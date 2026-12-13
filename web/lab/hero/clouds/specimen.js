@@ -42,8 +42,8 @@ fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt *
  *  a view at cosine c to the sun; o: the baked openness (0.4 + 0.6 sky visibility). Terms 1-4 and 7-8 of the lab's
  *  source (lab.js term(): octaves after Wrenninge et al. 2013, each slower through the cloud and broader in angle),
  *  weighted by MS_FIT: a least-squares fit to the lab's path tracer over four suns (labfit2.py), not to taste.
- *  Terms 5 and 6 are the sky's and the ground's mean radiance through the baked visibility. hg: HG at g 0.5 for c. */
-const MS_FIT = array<f32, 8>(0.0, 0.0, 0.0, 0.126, 0.593, 0.923, 0.554, 0.0);
+ *  Term 9 (the face's orientation to the sun) is added in the march. Terms 5 and 6 are the sky's and the ground's mean radiance through the baked visibility. hg: HG at g 0.5 for c. */
+const MS_FIT = array<f32, 10>(0.0, 0.0, 0.0, 0.072, 0.516, 0.878, 0.102, 0.0, 0.129, 0.003);   // F03
 fn msFit(tau: f32, hg: f32, o: f32) -> f32 {
   let iso = 1.0 / (4.0 * 3.14159265);
   return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + MS_FIT[3] * iso * exp(-0.03 * tau))
