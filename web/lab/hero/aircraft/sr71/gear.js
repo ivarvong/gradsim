@@ -19,8 +19,56 @@ function wheel(part, model, c, R, W) {
   }
 }
 
+// The wells: openings in the lower skin [E: PHOTO: the mains retract inboard into the body's sides, the nose aft into
+// the forebody under the cockpits], in plan (s, |z|), and how deep they go.
+export const WELLS = {
+  nose: { s0: GEAR.nose.s - 0.95, s1: GEAR.nose.s + 0.45, z0: 0, z1: 0.30, depth: 0.55 },
+  // The mains' big inboard doors close again once the gear is down; what stays open is the slot the leg swings
+  // through, with the leg's door hanging outboard of it [E: PHOTO].
+  main: { s0: GEAR.main.s - 0.75, s1: GEAR.main.s + 0.55, z0: GEAR.main.z - 0.32, z1: GEAR.main.z + 0.36, depth: 0.42 },
+};
+/** What the lower skin keeps (positive outside the wells' openings): a box's signed distance in plan. */
+export function wellClip(s, az) {
+  let d = 1;
+  for (const w of Object.values(WELLS)) {
+    const z0 = w.z0 === 0 ? -w.z1 : w.z0;
+    const qs = Math.abs(s - (w.s0 + w.s1) / 2) - (w.s1 - w.s0) / 2, qz = Math.abs(az - (z0 + w.z1) / 2) - (w.z1 - z0) / 2;
+    d = Math.min(d, Math.hypot(Math.max(qs, 0), Math.max(qz, 0)) + Math.min(Math.max(qs, qz), 0));
+  }
+  return d;
+}
+
+/** A well: walls up from the lower skin's opening and a ceiling; and its doors, open (both faces). */
+function well(model, part, w, side, doors) {
+  const M = (n) => model.mat(n), D = Math.sqrt(model.detail);
+  const bot = (s, z) => skinAt(s, z).bot;
+  const zA = w.z0 === 0 ? -w.z1 : side * w.z0, zB = w.z0 === 0 ? w.z1 : side * w.z1, zl = Math.min(zA, zB), zh = Math.max(zA, zB);
+  const ns = Math.max(8, Math.round((w.s1 - w.s0) / (0.06 / D))), nz = Math.max(6, Math.round((zh - zl) / (0.06 / D)));
+  const ss = linspace(w.s0, w.s1, ns), zs = linspace(zl, zh, nz), ts = linspace(0, 1, 6);
+  const o = { mat: M("wellDark"), double: true };
+  part.surface((s, z) => B(s, bot(s, z) + w.depth, z), ss, zs, o);
+  for (const z of [zl, zh]) part.surface((s, t) => B(s, bot(s, z) + t * w.depth, z), ss, ts, o);
+  for (const s of [w.s0, w.s1]) part.surface((z, t) => B(s, bot(s, z) + t * w.depth, z), zs, ts, o);
+  for (const { hingeZ, width, angle, s0, s1 } of doors) {
+    const sg = Math.sign(width), W = Math.abs(width), dy = -Math.sin(angle), dz = sg * Math.cos(angle), ny = -Math.cos(angle), nz2 = -sg * Math.sin(angle);
+    const pt = (s, u, off) => B(s, bot(s, hingeZ) - 0.005 + u * W * dy - off * ny, hingeZ + u * W * dz - off * nz2);
+    const us = linspace(s0, s1, Math.max(6, Math.round((s1 - s0) / (0.08 / D)))), vs = linspace(0, 1, 6);
+    part.surface((s, u) => pt(s, u, 0), us, vs, { mat: M("ironBall"), double: true });
+    part.surface((s, u) => pt(s, u, 0.03), us, vs, { mat: M("wellDark"), double: true });
+  }
+}
+
 export function generate(model) {
   const M = (n) => model.mat(n), g = GEAR.groundH;
+  // ---- Wells and doors [E: PHOTO].
+  {
+    const w = WELLS.nose;
+    well(model, model.part("gearNoseWell"), w, 1, [-1, 1].map((sg) => ({ hingeZ: sg * w.z1, width: sg * 0.32, angle: 88 * Math.PI / 180, s0: w.s0 + 0.05, s1: w.s1 - 0.05 })));
+    for (const side of [-1, 1]) {
+      const m = WELLS.main;
+      well(model, model.part(side < 0 ? "gearMainWellL" : "gearMainWellR"), m, side, [{ hingeZ: side * m.z1, width: side * 0.62, angle: 97 * Math.PI / 180, s0: m.s0 + 0.04, s1: m.s1 - 0.04 }]);
+    }
+  }
   // ---- Nose gear.
   {
     const n = GEAR.nose, part = model.part("gearNose"), axle = B(n.s, g + n.tyreR, 0);

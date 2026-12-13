@@ -6,6 +6,7 @@ import { linspace, cosspace, merge, unit, sub } from "../geom/kernel.js";
 import { B, S, LENGTH, HALF_SPAN, NAC, TIP, ELEVONS, bodyAt, edgeZ, hingeS, teS, leS } from "./lines.js";
 import { skinAt, nacDist } from "./shape.js";
 import { skinClip, sdWindscreen, FINE } from "./canopy.js";
+import { wellClip } from "./gear.js";
 
 const GAP = 0.010;   // the elevons' gaps (m) [E]
 /** Half-breadth of grid line v (-1..1) at station s: half the lines on the body (where the cross-section turns), half
@@ -42,7 +43,7 @@ export function generate(model) {
   const surfAt = (upper) => (s, v) => { const z = zOf(s, v), k = skinAt(s, z); return B(s, upper ? k.top : k.bot, z); };
   const top = surfAt(true), bot = surfAt(false);
   const elevonCut = (s, az) => { let m = 1; for (const e of ELEVONS) m = Math.min(m, -elevonSd(e, s, az, -GAP / 2)); return m; };
-  const clipOf = (fn, upper) => (s, v) => { const z = zOf(s, v), p = fn(s, v); return Math.min(skinAt(s, z).d, nacDist(s, p[1], z), elevonCut(s, Math.abs(z)), upper && s > FINE[0] && s < FINE[1] ? skinClip(s, Math.abs(z)) : 1); };
+  const clipOf = (fn, upper) => (s, v) => { const z = zOf(s, v), p = fn(s, v); return Math.min(skinAt(s, z).d, nacDist(s, p[1], z), elevonCut(s, Math.abs(z)), upper && s > FINE[0] && s < FINE[1] ? skinClip(s, Math.abs(z)) : 1, upper ? 1 : wellClip(s, Math.abs(z))); };
   const matOf = (s, v) => M(isCorrugated(s, Math.abs(zOf(s, v))) ? "ironBallCorr" : "ironBall");
   const uv = (s, v) => [s, v];
   const rTop = skin.surface(top, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(top, true) });

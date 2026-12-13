@@ -35,6 +35,8 @@ export const MATERIALS = [
   { name: "frame", baseColor: [0.03, 0.03, 0.032], metallic: 0, roughness: 0.45, coat: 0.1, kind: "paint" },
   { name: "seal", baseColor: [0.02, 0.02, 0.02], metallic: 0, roughness: 0.7, coat: 0, kind: "plain", grain: "rubber" },
   { name: "cockpitDark", baseColor: [0.035, 0.036, 0.038], metallic: 0, roughness: 0.7, coat: 0, kind: "plain" },
+  // The wells and the doors' inner faces: structure in a dark primer, sooted and oily [E: PHOTO].
+  { name: "wellDark", baseColor: [0.045, 0.044, 0.042], metallic: 0, roughness: 0.7, coat: 0, kind: "plain" },
   { name: "cavity", baseColor: [0.004, 0.004, 0.004], metallic: 0, roughness: 1, coat: 0, kind: "cavity", f0cut: 1 },
   { name: "lens", baseColor: [1, 1, 1], metallic: 0, roughness: 0.05, coat: 0, kind: "glass" },
   { name: "lensRed", baseColor: [0.9, 0.04, 0.03], metallic: 0, roughness: 0.08, coat: 0, kind: "glass" },
