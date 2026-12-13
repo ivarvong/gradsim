@@ -13,8 +13,12 @@ import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL_FS, COWL } from "./c
 import { CORE_EYE, LAMPS } from "../../../aircraft/c172-geometry.js";
 
 const QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
-const OLD = QS.get("ac") === "old", DETAIL = Number(QS.get("acd") ?? 1), ONLY = QS.get("aconly") ?? null;
-const INTERIOR = QS.get("acint") ?? "full";   // "shell" | "none": the far / phone LODs (build.js)
+const PHONE = QS.get("acphone") === "1";
+const OLD = QS.get("ac") === "old", DETAIL = Number(QS.get("acd") ?? (PHONE ? 0.1 : 1)), ONLY = QS.get("aconly") ?? null;
+const INTERIOR = QS.get("acint") ?? (PHONE ? "shell" : "full");
+/** The LOD chain below the top tier (desktop), and the phone's whole chain. */
+export const LOD_DESKTOP = [{ detail: 0.25, interior: "shell" }, { detail: 0.03, interior: "none" }];
+export const LOD_PHONE = [{ detail: 0.1, interior: "shell" }, { detail: 0.03, interior: "none" }];   // "shell" | "none": the far / phone LODs (build.js)
 const old = OLD ? { data: await import("../data/aircraft.js"), draw: await import("../aircraft.js") } : null;
 
 /** The baked occlusion (bake/ao.mjs), if one is published for this tessellation: { meta, bytes } or null. */
@@ -67,6 +71,14 @@ export function buildC172(opts = {}) {
 
 export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo) {
   if (model.generation !== 2) return old.draw.createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo);
+  // LOD tiers (render.js picks one per frame by the aircraft's projected size and cross-fades between them): the same
+  // generators at lower tessellation, the interior reduced to what reads through the windows, then left out.
+  // ?aclod=0: the top tier only. ?acphone=1: the phone chain (the top tier itself is then built at PHONE[0]).
+  if (!model.lods && QS.get("aclod") !== "0") {
+    const t0 = performance.now();
+    model.lods = (QS.get("acphone") === "1" ? LOD_PHONE.slice(1) : LOD_DESKTOP).map((t) => buildC172({ detail: t.detail, interior: t.interior }));
+    console.log(`[aircraft] LOD tiers built in ${(performance.now() - t0).toFixed(0)} ms: ${model.lods.map((m) => m.stats.triangles).join(", ")} triangles`);
+  }
   const ac = await createNew(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo);
   // The cockpit's artwork, when the panel module has it.
   try { const art = model.meta.art?.(); if (art) ac.setArt(art.canvas ?? art); } catch (e) { console.warn("aircraft art:", e); }

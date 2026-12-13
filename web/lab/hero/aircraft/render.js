@@ -266,6 +266,11 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
   let dn1 = dpdx(i.normal); let dn2 = dpdy(i.normal);
   let nVar = 0.25 * (dot(dn1, dn1) + dot(dn2, dn2));
   let kernA2 = min(2.0 * nVar, 0.18);
+  // LOD cross-fade (P.extra.y: > 0 keep the pixels under it, < 0 those above it; P.extra.z the frame's seed).
+  if (P.extra.y != 0.0) {
+    let h = fract(sin(dot(floor(i.pos.xy), vec2f(12.9898, 78.233)) + P.extra.z * 91.7) * 43758.5453);
+    if ((P.extra.y > 0.0 && h >= P.extra.y) || (P.extra.y < 0.0 && h < -P.extra.y)) { discard; }
+  }
   var N = normalize(i.normal);
   var nb = normalize(i.nb);
   if (!front) { N = -N; nb = -nb; }
@@ -567,7 +572,9 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
 
   // ---- Geometry: one interleaved buffer per part.
   const mk = (data, usage) => { const b = device.createBuffer({ size: Math.max(4, Math.ceil(data.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data.buffer, data.byteOffset, data.byteLength); return b; };
-  const parts = model.parts.map((p) => {
+  // LOD tiers: the model's own parts are tier 0, model.lods[i] tier i + 1 (index.js). One uniform slot per part of every tier.
+  const tiers = [model, ...(model.lods ?? [])];
+  const parts = tiers.flatMap((m, t) => m.parts.map((p) => ({ ...p, tier: t }))).map((p) => {
     const n = p.positions.length / 3, raw = new ArrayBuffer(n * VERT), f = new Float32Array(raw), u = new Uint8Array(raw);
     for (let k = 0; k < n; k++) {
       const o = k * 11;
@@ -666,21 +673,40 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const AQ = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
   if (!hasBake && AQ.get("acao") !== "0") {
     try {
-      const r = await bakeOcclusion(device, parts.map((p) => ({ ...p, opaque: !p.transparent })), { directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? 3072) });
+      // Each tier on its own (a tier must not occlude another).
+      let r = null;
+      for (let t = 0; t < tiers.length; t++) {
+        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t).map((p) => ({ ...p, opaque: !p.transparent })), { directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? (t ? 2048 : 3072)) });
+        r ??= q;
+      }
       hasBake = true; model.aoBake = r;
       console.log(`[aircraft] occlusion baked on the GPU: ${r.directions} directions, ${r.size}^2 (${r.texelMm.toFixed(1)} mm texels), ${r.ms.toFixed(0)} ms`);
     } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }
   }
   const isGlass = (p) => !!p.transparent;
+  // ---- LOD: the tier by the aircraft's projected radius (px), with hysteresis; a change cross-fades over FADE seconds
+  // by a screen-door dither, the new tier taking a growing share of pixels, re-seeded every frame so the TAA resolves it
+  // into a blend instead of a pop. ?actier=N pins a tier.
+  const LOD_PX = [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier");
+  let tierCur = 0, tierFrom = 0, fadeT = 1, lastTime = null, seed = 0;
+  const pickTier = (px) => {
+    let t = 0; while (t < tiers.length - 1 && px < LOD_PX[t] * (t >= tierCur ? 1 : HYST)) t++;
+    return t;
+  };
+  const drawnTier = (p) => p.tier === tierCur || (fadeT < 1 && p.tier === tierFrom);
+  const solidTier = () => (fadeT < 0.5 ? tierFrom : tierCur);   // shadows and glass: no dither, they switch half way
   const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot");
   const set = (k, s, sPrev, poseNow, posePrev, p) => {
     const b = bodyMatrix(s), bp = bodyMatrix(sPrev), a = poseNow[p.name], ap = posePrev[p.name];
     PU.set(a ? mul(b, a) : b, k * 64); PU.set(ap ? mul(bp, ap) : bp, k * 64 + 16);
     const interior = p.group === "interior";
     PU[k * 64 + 32] = interior ? 1 : 0; PU[k * 64 + 33] = interior && !hasBake ? 0.55 : 1; PU[k * 64 + 34] = p.liveryZone ?? 0;
+    PU[k * 64 + 37] = fadeT >= 1 ? 0 : p.tier === tierCur ? Math.max(fadeT, 1e-4) : -fadeT; PU[k * 64 + 38] = seed;
   };
   return {
-    parts,
+    parts: parts.filter((p) => p.tier === 0),
+    /** The LOD state: { tier, from, fade, tiers }. */
+    lod: () => ({ tier: tierCur, from: tierFrom, fade: fadeT, tiers: tiers.length }),
     /** The cockpit's art atlas (a canvas), or null. */
     setArt(canvas) { artT = canvasTex(canvas, "art"); bind(); },
     /** The G-buffer's views (renderer.js buildTargets): what the lamps' pass reads. */
@@ -692,7 +718,19 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     lampsOf: (s, time) => defaultLamps(model, s, time),
     /** Re-read the materials table (after a change to emissive levels). */
     refreshMaterials: writeMaterials,
-    update(s, sPrev, time = 0) {
+    update(s, sPrev, time = 0, view = null) {
+      const dt = lastTime === null ? 0 : Math.max(0, Math.min(0.1, time - lastTime)); lastTime = time;
+      if (tiers.length > 1) {
+        let want = 0;
+        if (PIN !== null) want = Math.min(tiers.length - 1, Number(PIN));
+        else if (view?.eye && s.posW) {
+          const d = Math.hypot(view.eye[0] - s.posW[0], view.eye[1] - s.posW[1], view.eye[2] - s.posW[2]);
+          want = pickTier(5.5 / Math.max(d * view.tanY, 1e-6) * view.height / 2);
+        }
+        if (want !== tierCur && fadeT >= 1) { tierFrom = tierCur; tierCur = want; fadeT = dt === 0 ? 1 : 0; console.log(`[aircraft] LOD tier ${tierFrom} -> ${tierCur}`); }
+        else if (fadeT < 1) fadeT = Math.min(1, fadeT + dt / FADE);
+        seed = (seed + 0.618034) % 1;
+      }
       // At speed by rpm, or by the blades' turn between frames when a state carries no rpm (r20: the photo shots'
       // state had none; the blades drawn turning were averaged by the TAA into a disc with a bright rim at the tips).
       const dA = Math.abs(((s.propAngle ?? 0) - (sPrev?.propAngle ?? 0) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
@@ -726,11 +764,11 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     },
     draw(pass, mode) {
       pass.setPipeline(pipeline); pass.setBindGroup(0, g0);
-      parts.forEach((p, k) => { if (isGlass(p) || hidden(p, mode)) return; pass.setBindGroup(1, g1, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
+      parts.forEach((p, k) => { if (isGlass(p) || hidden(p, mode) || !drawnTier(p)) return; pass.setBindGroup(1, g1, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
     },
     drawShadow(pass, cascade) {
       pass.setPipeline(shadowPipeline); pass.setBindGroup(0, g0s[cascade]);
-      parts.forEach((p, k) => { if (isGlass(p) || hidden(p) || p.shadow === false) return; pass.setBindGroup(1, g1s, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
+      parts.forEach((p, k) => { if (isGlass(p) || hidden(p) || p.shadow === false || p.tier !== solidTier()) return; pass.setBindGroup(1, g1s, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
     },
     drawForward(pass, mode) {
       if (lampGroup && lampCount) { pass.setPipeline(lampPipe); pass.setBindGroup(0, lampGroup); pass.draw(3); }
@@ -738,7 +776,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
       if (spinning) { pass.setPipeline(propPipe); pass.setBindGroup(1, fg1, [parts.length * PART_BYTES]); pass.setVertexBuffer(0, disc.vb); pass.setIndexBuffer(disc.ib, "uint32"); pass.drawIndexed(disc.count); }
       pass.setPipeline(glassPipe);
       // Inner panes first, then the outer skin's: both are thin and nearly coincident, so order within a pane does not show.
-      parts.forEach((p, k) => { if (!isGlass(p) || hidden(p, mode)) return; pass.setBindGroup(1, fg1, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
+      parts.forEach((p, k) => { if (!isGlass(p) || hidden(p, mode) || p.tier !== solidTier()) return; pass.setBindGroup(1, fg1, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
     },
   };
 }

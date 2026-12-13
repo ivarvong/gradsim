@@ -44,6 +44,9 @@ export function generate(model) {
   const e = model.part("engine");
   const xFace = COWL.faceX;
 
+  // The far and phone LODs (detail < 0.08): from outside only the tailpipe shows (the ducts and the backplate's hole are
+  // closed dark in cowl.js), so the engine bay is left out.
+  if (model.detail >= 0.08) {
   // ---- The cowl's inside (so the openings look into a dark bay, not at the sky) and the firewall.
   {
     const x0 = X(-0.4), x1 = X(-36.6), inset = 0.010;
@@ -138,6 +141,8 @@ export function generate(model) {
     const n = Math.round(2 * hz / pitch) * 8;
     surf(e, pleat, linspace(-hz, hz, n).map((z) => f.c[0] + z), linspace(f.c[1] - hy, f.c[1] + hy, 2), { mat: M("filterFoam") }, [xe - 1, f.c[1], 0]);
     e.rbox([xe - 0.075, f.c[1] - 0.005, f.c[0]], [0.065, hy + 0.02, hz + 0.01], 0.012, { mat: M("engineBay") });
+  }
+
   }
 
   // ---- Muffler and tailpipe. The pipe is a real tube at its mouth: wall, lip, a dark bore.

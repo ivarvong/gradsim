@@ -432,7 +432,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const dyn = [];
     if (fs) {
       if (fs.night === undefined) fs.night = S.sunEl < -4 ? 1 : S.sunEl < 2 ? (2 - S.sunEl) / 6 : 0;   // for the aircraft's cabin lamps
-      aircraft.update(fs, prev?.fs ?? fs, S.time);
+      aircraft.update(fs, prev?.fs ?? fs, S.time, { eye: cam.eye, tanY, height: OH });   // view: the aircraft's LOD tier by projected size
       // The aircraft's own lamps, from the model's positions (body frame) through the flight's attitude.
       const B = fs.bodyToW, P = fs.posW, L = model.lights;
       const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
