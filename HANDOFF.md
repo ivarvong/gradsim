@@ -1,6 +1,16 @@
 # Handoff: final state, 30 November 2026
 
-## Update 2026-12-12, ship 12 (read this first)
+## Update 2026-12-13, ship 13 (read this first)
+
+Live: version `5800628f-313f-42b8-ad96-33a82487210c` at 100 % since 2026-12-13 02:26:36Z (deployment `d727c68c`), main
+`9c0d687` (branch `validation-page`: the public table at /validation, its JSON emitter `scripts/validation.mjs`, run by
+`check.sh`), core `a21aadbe`. Rollback: `55e0f5e5-796a-4110-855f-41160c83616c` (main `d7f0cde`, same core). Gate on
+`fe9fd89`: `./check.sh` ALL CHECKS PASSED, node 419/0, fingerprints unchanged, validation 331 rows (267 pass, 32 miss,
+32 calibration); browser_check, cockpit_check, ship_smoke PASS at load 25-45. After deploy: verify_live 37/37,
+production smoke 6/6, /validation in real Chrome renders 331 of 331 rows, the outcome filters give 267/32/32, the spin
+row's "Fly it here" replays bit for bit (b5c2529a939b44f8), 0 console errors. Ship 13 in the SHIPLOG.
+
+## Update 2026-12-12, ship 12
 
 Live: version `55e0f5e5-796a-4110-855f-41160c83616c` at 100 % since 2026-12-12 23:36Z (deployment `44345a5b`), main
 `806b850` (branch `feel`: key attitude hold, sound, camera motion, landing and crash cards), core `a21aadbe`.
