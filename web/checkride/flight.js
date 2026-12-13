@@ -18,7 +18,7 @@ export function sampler(core) {
 
 /** The trace kept for the timeline: one row every `every` ticks. Display units. */
 export const TRACE_FIELDS = ["tick", "alt", "agl", "ias", "bank", "hdg", "vs", "along", "across"];
-const traceRow = (s) => [s.tick, s.altitude_msl / FT, s.agl / FT, s.indicated_airspeed / KT, s.roll / DEG, s.heading / DEG, s.vertical_speed / FT * 60, s.runway_along, s.runway_across];
+export const traceRow = (s) => [s.tick, s.altitude_msl / FT, s.agl / FT, s.indicated_airspeed / KT, s.roll / DEG, s.heading / DEG, s.vertical_speed / FT * 60, s.runway_along, s.runway_across];
 
 /** Whether a log is a flight of `mission`: the same vehicle, place, spawn and scenario. Returns null or the reason. */
 export function wrongStart(log, mission) {
@@ -33,17 +33,19 @@ export function wrongStart(log, mission) {
 /**
  * Replay `logText` on `core` (terrain already set) and score it against `mission`. Options: `trace` (ticks between
  * trace rows, 12: 10 a second), `checkpoint` (ticks between saved states, 0 for none), `onProgress(tick, end)`, and
- * `yieldEvery` (ticks between awaits, so a page or worker stays responsive). Resolves to { result, digest, verdict
- * ("match" | "diverged"), fingerprint, end, trace, checkpoints, wrongStart }.
+ * `yieldEvery` (ticks between awaits, so a page or worker stays responsive), `keepSamples` (keep every tick's scorer
+ * sample: the coach resumes the scorer from them). Resolves to { result, digest, verdict ("match" | "diverged"),
+ * fingerprint, end, trace, checkpoints, samples, wrongStart }.
  */
-export async function replayAndScore(core, logText, mission, { trace = 12, checkpoint = 0, onProgress = null, yieldEvery = 2400 } = {}) {
+export async function replayAndScore(core, logText, mission, { trace = 12, checkpoint = 0, onProgress = null, yieldEvery = 2400, keepSamples = false } = {}) {
   const log = parseLog(logText);
   const replay = new Replay(core, log);
-  const scorer = createScorer(mission), read = sampler(core), rows = [], checkpoints = [];
+  const scorer = createScorer(mission), read = sampler(core), rows = [], checkpoints = [], samples = keepSamples ? [] : null;
   const end = log.end.tick;
   for (let tick = 0; ; tick++) {
     const s = read();
     scorer.push(s);
+    samples?.push(s);
     if (tick % trace === 0) rows.push(traceRow(s));
     if (checkpoint && tick % checkpoint === 0 && core.saveState) checkpoints.push({ tick, blob: core.saveState() });
     if (tick >= end) break;
@@ -52,7 +54,7 @@ export async function replayAndScore(core, logText, mission, { trace = 12, check
   }
   onProgress?.(end, end);
   const result = scorer.result();
-  return { result, digest: await digest(result), verdict: replay.verdict ?? "diverged", fingerprint: core.fingerprint(), end, trace: rows, checkpoints, wrongStart: wrongStart(log, mission), log };
+  return { result, digest: await digest(result), verdict: replay.verdict ?? "diverged", fingerprint: core.fingerprint(), end, trace: rows, checkpoints, samples, wrongStart: wrongStart(log, mission), log };
 }
 
 /** Score a flight already flown, from its samples (the page's live scorer, or a test's synthetic flight). */

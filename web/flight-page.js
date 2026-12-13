@@ -1360,6 +1360,8 @@ function paint() {
       throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
       type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds: s.tick / core.schema.tick_hz,
       readings, systems: !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
+    // The checkride coach's corrected flight, a second aircraft in step with the replay (checkride/ghost.js).
+    if (checkride) vehicle.ghost = checkride.ghost(s.tick, toScene);
     const cam = viewCamera(body, view, viewCam);
     // The pilot's head rides in the airframe (feel.js stepHead): in the seat and at the bare eye, not outside.
     if (!pose && (view.mode === "cockpit" || view.mode === "eye")) applyHead(cam, body, feel.head.out);
@@ -1595,6 +1597,7 @@ export async function bootFlight(scene, catalog = null) {
     where = params.get("start") === "final" ? "final" : "runway";
     if (!sr71 && (flightScene.tools?.mission || /[#&]c=/.test(location.hash))) checkride = createCheckride({
       core, logText: () => sealed(), pause: (on) => setPaused(on, true), openBrief,
+      secondCore: async () => { const c = await loadCore(await bytes("sim.wasm")); c.setTerrainTile(world.tileBytes); return c; },
       restart: () => { reset(); noteFlight(); checkride.briefing(); },
       // The debrief's replay: the flight from its nearest saved state at or before `tick`, paused there.
       replayAt: (text, tick, checkpoints = []) => {

@@ -507,6 +507,34 @@ export function createAircraft(gl) {
     for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) vp[c * 4 + rr] = P[rr] * V[c * 4] + P[4 + rr] * V[c * 4 + 1] + P[8 + rr] * V[c * 4 + 2] + P[12 + rr] * V[c * 4 + 3];
     return vp;
   }
+  /**
+   * A second aircraft, translucent: `f.vehicle.ghost` ({ body, pitch, roll, yaw, alpha }: the same pose a vehicle has,
+   * checkride/ghost.js), the checkride's corrected flight flying alongside the pilot's replay. Always the outside of
+   * the airframe, in the world's projection, blended at constant alpha over what was drawn (no depth written, so the
+   * pilot's own aircraft and the world show through it); its control surfaces at its own controls. No shadow, no
+   * propeller: a ghost.
+   */
+  function drawGhost(f) {
+    const g = f.vehicle?.ghost;
+    if (!g?.body) return;
+    pose(g);
+    surfaceTransforms(g.pitch ?? 0, g.roll ?? 0, g.yaw ?? 0, parts);
+    gl.useProgram(prog.p);
+    gl.uniformMatrix4fv(prog.uniforms.u_model, false, model);
+    gl.uniformMatrix4fv(prog.uniforms["u_parts[0]"], false, parts);
+    gl.uniformMatrix4fv(prog.uniforms.u_vp, false, f.viewProj);
+    gl.uniform1f(prog.uniforms.u_cockpit, 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, regTex); gl.uniform1i(prog.uniforms.u_reg, 0);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false); gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, g.alpha ?? 0.4); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    gl.bindVertexArray(vao);
+    gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(null);
+    gl.depthMask(true); gl.disable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ZERO);
+    state.ghostDrawn = true;
+    // The pilot's own pose back for whatever reads it after (the lamp, the shadows pose again anyway).
+    if (f.vehicle.body) { pose(f.vehicle); surfaceTransforms(f.vehicle.pitch ?? 0, f.vehicle.roll ?? 0, f.vehicle.yaw ?? 0, parts); }
+  }
   // The cockpit draws the airframe as the interior around the pilot. Chase and tower are outside, so the airplane is an ordinary object. The eye view draws no airframe at all.
   const cockpit = (f) => f.vehicle.view === "cockpit";
   // The landing light: in the left wing's leading edge (172P), aimed 4 degrees down from the body axis; 100,000 cd with a
@@ -519,13 +547,13 @@ export function createAircraft(gl) {
     frontPlanes: (f) => (cockpit(f) ? [0.05, 40] : null),
     /** For checks: what was drawn, and in the cockpit the screen heights (NDC y) of the glareshield's sill on the
      * centreline and of the scene's origin (the runway 16 threshold): the runway is clear while it is above the sill. */
-    inspect: () => ({ aircraft: "c172", drawn: state.drawn, view: state.view, vertices: state.vertices, triangles: state.triangles, drawCalls: state.drawn ? 2 + (state.cockpitCalls ?? 0) : 0,
+    inspect: () => ({ aircraft: "c172", drawn: state.drawn, ghost: !!state.ghostDrawn, view: state.view, vertices: state.vertices, triangles: state.triangles, drawCalls: state.drawn ? 2 + (state.cockpitCalls ?? 0) : 0,
       sillY: state.sillY, thresholdY: state.thresholdY, worldFraction: state.worldFraction ?? 1,
       // The opaque edge in front of the pilot, left to right, in NDC: the glareshield lip or the cowl crown, whichever is higher.
       edge: state.edge ? state.edge.map((p) => ({ x: p.x, y: p.y })) : null, compass: state.compass ?? null,
       cockpit: panel3d && state.cockpitCalls ? { ...panel3d.stats, atlas: panel3d.atlasStats() } : null, cockpitError: state.cockpitError ?? null }),
     draw(f) {
-      state.drawn = false;
+      state.drawn = false; state.ghostDrawn = false;
       const veh = f.vehicle;
       state.worldFraction = 1;
       if (!veh?.body || veh.view === "eye") { state.edge = null; return; }
@@ -597,6 +625,10 @@ export function createAircraft(gl) {
       }
     },
     drawLate(f) {
+      this.drawPropeller(f);
+      drawGhost(f);
+    },
+    drawPropeller(f) {
       const veh = f.vehicle;
       if (!veh?.body || veh.view === "eye") return;
       // Blade angle from the engine speed estimate, integrated over simulation time; blur over a 1/60 s shutter.

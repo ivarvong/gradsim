@@ -4,12 +4,14 @@
 // scorer.js; this file draws and wires. The flight page calls it through a few hooks (flight-page.js: `checkride?.`).
 //
 // host: { core, logText() (the sealed log of the flight flown), replayAt(text, tick, checkpoints), pause(on),
-//         openBrief(title, lines), restart() }
+//         openBrief(title, lines), restart(), secondCore() (a fresh core with the terrain: the ghost's) }
+// The frame asks `ghost(tick, toScene)` for the coach's corrected flight as a second aircraft (ghost.js).
 import { missionById } from "./missions.js";
 import { createScorer, deviations, digest } from "./scorer.js";
 import { sampler, TRACE_FIELDS } from "./flight.js";
 import { encodeLink, linkText } from "./link.js";
 import { COACHED } from "./coach.js";
+import { createGhost } from "./ghost.js";
 import { FT, KT } from "./acs.js";
 
 const CHECKPOINT = 240, TRACE = 12;
@@ -31,6 +33,10 @@ const CSS = `
 #crDebrief canvas { position: static; inset: auto; touch-action: auto; width: 100%; max-width: 980px; height: 190px; background: #10161d; border-radius: 6px; cursor: crosshair; display: block; }
 #crDebrief .note { color: #8fa3b8; font-size: 12px; } #crDebrief code { font-size: 11px; color: #b9c7d6; word-break: break-all; }
 #crDebrief .verified { color: #7fd49b; font-weight: 600; } #crDebrief .unverified { color: #ffcf6e; font-weight: 600; }
+#crDebrief .advice { margin: 4px 0 2px; padding-left: 16px; } #crDebrief .advice li { margin: 2px 0; }
+#crStrip { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); z-index: 31; width: min(760px, calc(100vw - 20px));
+  background: rgba(12,16,22,.82); border-radius: 8px; padding: 6px 8px; display: none; color: #e8edf2; font: 11px system-ui, sans-serif; }
+#crStrip canvas { position: static; inset: auto; touch-action: none; display: block; width: 100%; height: 92px; cursor: pointer; }
 `;
 
 const fmt = (v, unit) => v === null || v === undefined ? "–" : typeof v === "boolean" ? (v ? "yes" : "no") : typeof v === "number" ? `${Math.abs(v) >= 100 ? Math.round(v) : v.toFixed(1)}${unit ? " " + unit : ""}` : String(v);
@@ -53,7 +59,14 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
   });
 
   let mission = missionId ? missionById(missionId) : null;
-  let scorer = null, read = null, trace = [], checkpoints = [], debriefed = false, lastGuide = 0;
+  let scorer = null, read = null, trace = [], checkpoints = [], samples = [], debriefed = false, lastGuide = 0;
+  // The coach's corrected flight as a second aircraft, and the split timeline under the replay (yours above, the
+  // corrected below, one playhead).
+  const ghost = createGhost(() => host.secondCore());
+  const strip = el("div", { id: "crStrip" }), stripCanvas = el("canvas");
+  strip.append(stripCanvas);
+  document.body.append(strip);
+  let stripData = null, stripDrawn = 0;
   const link = linkText(hash);
 
   const api = {
@@ -63,14 +76,14 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
     /** After the core is initialised for a new flight. */
     started() {
       if (!mission) return;
-      scorer = createScorer(mission); read = sampler(host.core); trace = []; checkpoints = []; debriefed = false;
-      sheet.classList.remove("open");
+      scorer = createScorer(mission); read = sampler(host.core); trace = []; checkpoints = []; samples = []; debriefed = false;
+      sheet.classList.remove("open"); ghost.clear(); strip.style.display = "none";
       api.tick();
     },
     /** After each live tick: the scorer's sample; checkpoints for the debrief's replay; the debrief when it is over. */
     tick() {
       if (!scorer || debriefed) return;
-      const s = read(); scorer.push(s);
+      const s = read(); scorer.push(s); samples.push(s);
       if (s.tick % TRACE === 0) trace.push([s.tick, s.altitude_msl / FT, s.agl / FT, s.indicated_airspeed / KT, s.roll * 180 / Math.PI, s.heading * 180 / Math.PI, s.vertical_speed / FT * 60, s.runway_along, s.runway_across]);
       if (s.tick % CHECKPOINT === 0) checkpoints.push({ tick: s.tick, blob: host.core.saveState() });
       const now = performance.now();
@@ -81,6 +94,17 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
       if (!mission) return false;
       host.openBrief(mission.title, [...mission.briefing, "Graded: " + createScorer(mission).tasks.map((t) => t.title).join(" · ") + ". The box at the top left says what is asked now."]);
       return true;
+    },
+    /**
+     * For the frame: the corrected flight's aircraft at the replay's tick (ghost.js's pose), or null. Also moves the
+     * split timeline's playhead.
+     */
+    ghost(tick, toScene) {
+      if (!ghost.active) return null;
+      const g = ghost.at(tick, toScene);
+      const now = performance.now();
+      if (stripData && now - stripDrawn > 100) { stripDrawn = now; drawStrip(stripCanvas, stripData, tick); }
+      return g;
     },
     /** A verifiable link in the address: verify it (in the background) and show its debrief. True when there is one. */
     verifyHash() {
@@ -127,14 +151,14 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
     host.pause(true);
     guide.style.display = "none";
     const result = scorer.result(), logText = host.logText();
-    showDebrief({ result, digest: await digest(result), trace, logText, checkpoints, verification: null });
+    showDebrief({ result, digest: await digest(result), trace, logText, checkpoints, samples, verification: null });
   }
 
   /** The debrief sheet. `d`: { result, digest, trace, logText, checkpoints, verification }. */
   function showDebrief(d) {
     const r = d.result, devs = deviations(r);
     let corrected = null;
-    const jump = (tick) => { sheet.classList.remove("open"); host.replayAt(corrected?.showing ? corrected.log : d.logText, Math.max(0, tick - 360), corrected?.showing ? [] : d.checkpoints); back.style.display = "block"; };
+    const jump = (tick) => { sheet.classList.remove("open"); host.replayAt(d.logText, Math.max(0, tick - 360), d.checkpoints); back.style.display = "block"; };
     const canvas = el("canvas");
     const draw = () => drawTimeline(canvas, d.trace, devs, r, corrected?.trace ?? null);
     canvas.addEventListener("click", (e) => { const b = canvas.getBoundingClientRect(), end = d.trace.at(-1)?.[0] ?? 1; jump(Math.round(((e.clientX - b.left) / b.width) * end)); });
@@ -185,29 +209,74 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
       button.disabled = true; button.textContent = "Searching…";
       const t0 = performance.now();
       try {
-        const out = await work({ job: "coach", logText: d.logText, mission: mission.id, result: r, criterion: c.id, taskIndex }, (p) => { button.textContent = `Searching… ${p.iteration ? "out of band " + p.iteration.violation.toFixed(1) : ""}`; });
+        // A live flight's own saved states and samples go with the request (the coach starts at the stretch); a
+        // verified link's are already in the worker.
+        const msg = { job: "coach", logText: d.logText, mission: mission.id, result: r, criterion: c.id, taskIndex };
+        if (d.samples?.length) Object.assign(msg, { checkpoints: d.checkpoints, samples: d.samples });
+        const out = await work(msg, (p) => { button.textContent = p.phase ? `Replaying the flight once…` : `Searching… ${p.iteration ? "out of band " + p.iteration.violation.toFixed(1) : ""}`; });
         const f = out.fix, secs = (performance.now() - t0) / 1000;
         const row = button.parentElement;
         if (!f.after) { row.replaceChildren(el("span", { className: "note" }, f.reason ?? "No correction found.")); return; }
-        const change = Object.entries(f.size).map(([k, v]) => `${k} ${(v * 100).toFixed(1)}% rms`).join(", ");
+        const change = Object.entries(f.size).map(([k, v]) => `${k} ${(v * 100).toFixed(1)}%`).join(", ");
         const was = c.min !== null ? `${fmt(c.min)} to ${fmt(c.max, c.unit)}` : fmt(c.value, c.unit), now = f.after.min !== null ? `${fmt(f.after.min)} to ${fmt(f.after.max, c.unit)}` : fmt(f.after.value, c.unit);
-        corrected = { log: f.log, trace: f.trace, showing: false };
+        corrected = { log: f.log, trace: f.trace };
+        const m = f.advice.measured, tm = f.timing;
+        const measured = [Math.abs(m.pitchDeg) >= 0.05 ? `${m.pitchDeg >= 0 ? "+" : "−"}${Math.abs(m.pitchDeg).toFixed(1)}° pitch` : null, Math.abs(m.bankDeg) >= 0.05 ? `${m.bankDeg >= 0 ? "+" : "−"}${Math.abs(m.bankDeg).toFixed(1)}° bank` : null, Math.abs(m.rpm) >= 5 ? `${m.rpm >= 0 ? "+" : "−"}${Math.abs(m.rpm).toFixed(0)} rpm` : null].filter(Boolean).join(", ");
+        const watch = async () => {
+          await ghost.load(f.log, f.startState, f.stretch[0]);
+          stripData = { mine: d.trace.filter((x) => x[0] >= f.stretch[0] - 360 && x[0] <= f.stretch[1]), fixed: f.trace, span: [Math.max(0, f.stretch[0] - 360), f.stretch[1]], label: c.label, logText: d.logText, checkpoints: d.checkpoints };
+          strip.style.display = "block";
+          jump(f.stretch[0] + 360);
+          drawStrip(stripCanvas, stripData, f.stretch[0]);
+        };
         row.replaceChildren(el("div", {},
           el("div", { className: f.fixed ? "pass" : "fail" }, f.fixed ? "Fixed: " : "Closer, not fixed: ", `${was} → ${now}`),
-          el("div", { className: "note" }, `Change: ${change} of travel over ${((f.stretch[1] - f.stretch[0]) / 120).toFixed(0)} s; ${f.iterations} iterations, ${secs.toFixed(1)} s. Replayed and rescored: ${f.verdict}.${f.newlyFailed.length ? " Now failing: " + f.newlyFailed.join(", ") : ""}`),
-          el("div", { className: "row" },
-            el("button", { textContent: "Watch the corrected flight", onclick: () => { corrected.showing = true; jump(f.stretch[0] + 360); } }),
-            el("button", { textContent: "Watch mine", onclick: () => { corrected.showing = false; jump(f.stretch[0] + 360); } }))));
+          el("ul", { className: "advice" }, ...f.advice.lines.map((l) => el("li", {}, l.text + "."))),
+          el("div", { className: "note" }, `Flown, on average over the ${((f.stretch[1] - f.stretch[0]) / 120).toFixed(0)} s corrected: ${measured || "a change too small to name"}. Controls moved ${change} of travel (rms). ` +
+            `${f.iterations} iterations (${tm.dual} with derivatives, ${tm.values} trials), ${secs.toFixed(1)} s, started from the saved state at ${seconds(tm.startedFrom)}. Replayed and rescored: ${f.verdict}.${f.newlyFailed.length ? " Now failing: " + f.newlyFailed.join(", ") : ""}`),
+          el("div", { className: "row" }, el("button", { textContent: "Watch it with the corrected flight as a ghost", onclick: watch }))));
         draw();
       } catch (err) { button.textContent = "Coach failed: " + err.message; }
     }
   }
 
   // While a debrief's replay plays: the way back to the debrief.
-  const back = el("button", { textContent: "Back to the debrief", onclick: () => { host.pause(true); sheet.classList.add("open"); back.style.display = "none"; } });
+  const back = el("button", { textContent: "Back to the debrief", onclick: () => { host.pause(true); sheet.classList.add("open"); back.style.display = "none"; strip.style.display = "none"; ghost.clear(); } });
+  // The split timeline: click to move both flights to that instant.
+  stripCanvas.addEventListener("click", (e) => {
+    if (!stripData) return;
+    const b = stripCanvas.getBoundingClientRect(), [t0, t1] = stripData.span, tick = Math.round(t0 + ((e.clientX - b.left) / b.width) * (t1 - t0));
+    host.replayAt(stripData.logText, tick, stripData.checkpoints);
+  });
   back.style.cssText = "position:fixed; right:12px; top:calc(env(safe-area-inset-top, 0px) + 54px); z-index:31; display:none; font:13px system-ui; background:#2d3b4a; color:#e8edf2; border:0; border-radius:6px; padding:6px 10px";
   document.body.append(back);
   return api;
+}
+
+/** The split timeline under the ghost's replay: yours (above) and the corrected flight (below), altitude and airspeed, one playhead. */
+function drawStrip(canvas, d, tick) {
+  const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr)) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  const g = canvas.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const [t0, t1] = d.span, x = (t) => ((t - t0) / ((t1 - t0) || 1)) * w;
+  const alt = TRACE_FIELDS.indexOf("alt"), ias = TRACE_FIELDS.indexOf("ias");
+  const all = [...d.mine, ...d.fixed];
+  const range = (i) => { const v = all.map((r) => r[i]); return [Math.min(...v), Math.max(...v)]; };
+  const lanes = [{ rows: d.mine, top: 2, label: "Yours", colour: "#7fb8ff" }, { rows: d.fixed, top: h / 2 + 1, label: "Corrected (ghost)", colour: "#7fd49b" }];
+  for (const L of lanes) {
+    const hh = h / 2 - 4;
+    g.fillStyle = "rgba(255,255,255,0.04)"; g.fillRect(0, L.top, w, hh);
+    for (const [i, colour, dash] of [[alt, L.colour, []], [ias, "#ffd27f", [3, 2]]]) {
+      const [lo, hi] = range(i), y = (v) => L.top + hh - 3 - ((v - lo) / ((hi - lo) || 1)) * (hh - 6);
+      g.strokeStyle = colour; g.lineWidth = 1.4; g.setLineDash(dash); g.beginPath();
+      L.rows.forEach((r, k) => (k ? g.lineTo(x(r[0]), y(r[i])) : g.moveTo(x(r[0]), y(r[i]))));
+      g.stroke();
+    }
+    g.setLineDash([]); g.fillStyle = "#b9c7d6"; g.fillText(L.label, 4, L.top + 11);
+  }
+  g.fillStyle = "#8fa3b8"; g.fillText("altitude — · airspeed - -", w - 150, 13);
+  g.fillStyle = "#ffffff"; g.fillRect(x(tick) - 1, 0, 2, h);
 }
 
 /** The timeline: altitude and airspeed against time, the deviations marked, and the corrected flight dashed. */
