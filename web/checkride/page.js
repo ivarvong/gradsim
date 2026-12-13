@@ -15,7 +15,7 @@ import { FT, KT } from "./acs.js";
 const CHECKPOINT = 240, TRACE = 12;
 
 const CSS = `
-#crGuide { position: fixed; left: 10px; top: calc(env(safe-area-inset-top, 0px) + 54px); z-index: 30; max-width: 280px;
+#crGuide { position: fixed; left: 10px; top: calc(env(safe-area-inset-top, 0px) + 64px); z-index: 30; max-width: 280px;
   background: rgba(12,16,22,.78); color: #e8edf2; font: 12px/1.35 system-ui, sans-serif; border-radius: 8px; padding: 8px 10px; pointer-events: auto; }
 #crGuide b { font-weight: 600; } #crGuide .acs { color: #8fa3b8; font-size: 11px; }
 #crGuide .cue { display: grid; grid-template-columns: 34px 1fr auto; gap: 6px; align-items: center; margin-top: 3px; font-variant-numeric: tabular-nums; }
@@ -28,7 +28,7 @@ const CSS = `
 #crDebrief table { border-collapse: collapse; width: 100%; max-width: 980px; } #crDebrief td { padding: 3px 6px; border-top: 1px solid #222c36; vertical-align: top; }
 #crDebrief .pass { color: #7fd49b; } #crDebrief .fail { color: #ff8a7a; } #crDebrief .na { color: #8fa3b8; }
 #crDebrief .dev { cursor: pointer; text-decoration: underline dotted; } #crDebrief .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; align-items: center; }
-#crDebrief canvas { width: 100%; max-width: 980px; height: 190px; background: #10161d; border-radius: 6px; cursor: crosshair; display: block; }
+#crDebrief canvas { position: static; inset: auto; touch-action: auto; width: 100%; max-width: 980px; height: 190px; background: #10161d; border-radius: 6px; cursor: crosshair; display: block; }
 #crDebrief .note { color: #8fa3b8; font-size: 12px; } #crDebrief code { font-size: 11px; color: #b9c7d6; word-break: break-all; }
 #crDebrief .verified { color: #7fd49b; font-weight: 600; } #crDebrief .unverified { color: #ffcf6e; font-weight: 600; }
 `;
@@ -48,7 +48,6 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
   const pending = new Map();
   const work = (msg, onProgress) => new Promise((resolve, reject) => {
     worker ??= new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-    worker.onmessage ??= null;
     worker.onmessage = ({ data }) => { const p = pending.get(data.id); if (!p) return; if (data.progress !== undefined && data.ok === undefined && !data.error) return p.onProgress?.(data); pending.delete(data.id); data.error ? p.reject(new Error(data.error)) : p.resolve(data); };
     const id = ++jobs; pending.set(id, { resolve, reject, onProgress }); worker.postMessage({ id, ...msg });
   });
@@ -80,7 +79,7 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
     },
     briefing() {
       if (!mission) return false;
-      host.openBrief(mission.title, [...mission.briefing, "The tasks: " + mission.tasks.map((t, i) => `${i + 1}. ${t.title ?? t.kind}`).join("  ")]);
+      host.openBrief(mission.title, [...mission.briefing, "Graded: " + createScorer(mission).tasks.map((t) => t.title).join(" · ") + ". The box at the top left says what is asked now."]);
       return true;
     },
     /** A verifiable link in the address: verify it (in the background) and show its debrief. True when there is one. */
@@ -92,6 +91,7 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
   };
 
   async function verify() {
+      host.pause(true); debriefed = true; guide.style.display = "none";
       openSheet([el("h1", {}, "Checkride link"), el("p", { className: "note" }, "Replaying the flight on the core build that flew it and scoring it again, here in your browser…")]);
       try {
         const v = await work({ job: "verify", text: link }, (p) => setNote(`Replaying… ${Math.round((p.progress ?? 0) * 100)}%`));
@@ -164,7 +164,7 @@ export function createCheckride(host, { missionId = null, hash = "" } = {}) {
       kids.push(el("h2", {}, `${task.title} — `, el("span", { className: task.status === "pass" ? "pass" : task.status === "fail" ? "fail" : "na" }, task.status.toUpperCase()), el("span", { className: "na" }, `  ${task.acs}`)));
       const t = el("table");
       for (const c of task.criteria) {
-        const fix = c.pass === false && COACHED.includes(c.id) && !d.verification
+        const fix = c.pass === false && COACHED.includes(c.id) && mission
           ? el("button", { textContent: "What would have fixed it?", onclick: (e) => coach(e.target, c, ti) }) : null;
         t.append(el("tr", {},
           el("td", { className: c.pass === null ? "na" : c.pass ? "pass" : "fail" }, c.pass === null ? "–" : c.pass ? "PASS" : "FAIL"),

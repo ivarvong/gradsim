@@ -11,7 +11,7 @@ import { parseRunway, papiUnits, PAPI_UNIT } from "../../web/aids.js";
 const KT = 0.514444, FT = 0.3048, DEG = Math.PI / 180, DT = 1 / 60;
 
 /** Fly the keyboard pilot's circuit on `core` over `world`; returns { text (the log), phases, stopped, status }. */
-export function flyKeyCircuit(core, world, { assistOn = true, limit = 600 } = {}) {
+export function flyKeyCircuit(core, world, { assistOn = true, limit = 600, flareAt = 6 } = {}) {
   const { end, runway } = runwayEnd(world.manifest, "HPN", "16");
   const pos = (list, name) => Math.max(0, (core.schema[list] ?? []).indexOf(name));
   const PAPI = (() => {
@@ -28,7 +28,7 @@ export function flyKeyCircuit(core, world, { assistOn = true, limit = 600 } = {}
   const rec = new Recorder(core, place);
   const h0 = end.true_heading * DEG, n0 = core.get("north"), e0 = core.get("east"), z0 = core.get("altitude_msl"), gear = core.get("agl");
   const length = runway.length_ft * FT, line = { a: [0, 0], b: [length * Math.cos(h0), length * Math.sin(h0)], width: runway.width_ft * FT };
-  const pilot = createKeyPilot({ heading: h0, length, aim: 414, side: -1, rudder: !assistOn, start: "runway", gear, eye: -1.2 });
+  const pilot = createKeyPilot({ heading: h0, length, aim: 414, side: -1, rudder: !assistOn, start: "runway", gear, eye: -1.2, flareAt });
   const yoke = createYoke(), assist = createAssist(), VR = 55 * KT, qRef = 0.5 * 1.225 * VR * VR, ticks = core.schema.tick_hz / 60;
   let throttle = 0, trim = 0, flaps = 0, flapKey = false, phase = "", stopped = false;
   const phases = [];

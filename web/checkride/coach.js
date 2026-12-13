@@ -58,7 +58,8 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
   const from = (k, unit) => (track, at) => track.at(at(k.worst.tick))[unit.out] - k.worst.value * unit.scale;
   if (id === "steepTurn/altitude") {
     // From the entry to the turn's end: the stick and the throttle, four hats each.
-    const a = task.start, b = task.end + 1, alt = crit("altitude"), ias = crit("airspeed"), bank = crit("bank"), roll = crit("rollout");
+    // Three seconds past the roll-out, so that a corrected turn may end later than the pilot's did.
+    const a = task.start, b = task.end + 1 + 360, alt = crit("altitude"), ias = crit("airspeed"), bank = crit("bank"), roll = crit("rollout");
     // Indicated airspeed is held through true airspeed: at these heights the ratio is near 1.05 a knot (ISA).
     const tasPerKt = KT_M / Math.sqrt(isaDensityRatio(3000));
     const cons = [{ out: O.altitude_msl, ticks: alt.window, ref: from(alt, { out: O.altitude_msl, scale: FT }), lo: -(1 - margin) * 100 * FT, hi: (1 - margin) * 100 * FT }];
@@ -69,11 +70,12 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
       cons.push({ out: O.roll, ticks: [bank.window[0] + 120, bank.window[1]], sign: "recorded", ref: 0, lo: (40 + margin * 5) * DEG_R, hi: (50 - margin * 5) * DEG_R });
     }
     if (roll?.worst) {
-      // The roll-out: on the entry heading, and wings level enough on that tick that the turn still ends there.
-      cons.push({ out: O.heading, ticks: [roll.worst.tick, roll.worst.tick], wrap: true, ref: from(roll, { out: O.heading, scale: DEG_R }), lo: -(1 - margin) * 10 * DEG_R, hi: (1 - margin) * 10 * DEG_R });
-      cons.push({ out: O.roll, ticks: [roll.worst.tick, roll.worst.tick], ref: 0, lo: -4 * DEG_R, hi: 4 * DEG_R });
+      // The roll-out: the heading on the entry heading at the tick the wings come within 5° of level (an event that
+      // moves with the controls, as the scorer finds it).
+      cons.push({ out: O.heading, ticks: "rollout", near: roll.worst.tick, wrap: true, ref: from(roll, { out: O.heading, scale: DEG_R }), lo: -(1 - margin) * 10 * DEG_R, hi: (1 - margin) * 10 * DEG_R });
     }
-    return done({ a, b, shapes: [...hats(CONTROL.pitch, 0, b - a, 4), ...hats(CONTROL.throttle, 0, b - a, 4)], constraints: cons, every: 6 });
+    const turn = b - 360 - a;
+    return done({ a, b, shapes: [...hats(CONTROL.pitch, 0, turn, 4), ...hats(CONTROL.throttle, 0, turn, 4)], constraints: cons, every: 6 });
   }
   // A landing: the last twelve seconds to the touchdown and three after it (so the touchdown may come later).
   const td = c.worst?.tick ?? -1;
@@ -105,6 +107,12 @@ function touchdown(track) {
     const contact = track.at(t)[11 * 9] === 1; // after the 11 values and 11 x 8 derivatives
     if (!contact) air = true; else if (air) return t;
   }
+  return -1;
+}
+
+/** The first tick from `from` with the wings within 5° of level, or -1. */
+function level(track, from) {
+  for (let t = Math.max(0, from); t < track.ticks; t++) if (Math.abs(track.at(t)[6]) < 5 * Math.PI / 180) return t;
   return -1;
 }
 
@@ -154,7 +162,7 @@ export function correctedRows(rows, shapes, c, scale = 1000) {
  * iterations, seconds, log (the corrected flight's text), result, size (rms change of each control touched), history }.
  * `onIteration(i, info)` is told each outer step.
  */
-export async function nearestPass(core, logText, mission, result, id, { maxIterations = 8, onIteration = null, now = () => performance.now(), taskIndex } = {}) {
+export async function nearestPass(core, logText, mission, result, id, { maxIterations = 12, onIteration = null, now = () => performance.now(), taskIndex } = {}) {
   const started = now();
   const p = taskIndex === undefined ? problem(result, id) : problem(result, id, 0.25, taskIndex);
   if (!p) return { fixed: false, reason: "The coach does not work on this criterion (or it passed)." };
@@ -176,24 +184,25 @@ export async function nearestPass(core, logText, mission, result, id, { maxItera
   const sample = (track) => {
     const out = [], td = touchdown(track);
     p.constraints.forEach((k, ki) => {
-      const ticks = k.ticks === "touchdown" ? (td < 0 ? [] : [td]) : range(index(k.ticks[0]), index(k.ticks[1]) + 1, p.every ?? 1);
-      if (k.ticks !== "touchdown" && !ticks.includes(index(k.ticks[1]))) ticks.push(index(k.ticks[1]));
+      const ev = typeof k.ticks === "string" ? k.ticks : null, at = ev === "touchdown" ? td : ev === "rollout" ? level(track, index(k.near) - 360) : null;
+      const ticks = ev ? (at < 0 ? [] : [at]) : range(index(k.ticks[0]), index(k.ticks[1]) + 1, p.every ?? 1);
+      if (!ev && !ticks.includes(index(k.ticks[1]))) ticks.push(index(k.ticks[1]));
       const sign = signs[ki];
       for (const t of ticks) {
         const row = track.at(t);
         let g = sign * row[k.out] - refs[ki];
         if (k.wrap) g = Math.atan2(Math.sin(g), Math.cos(g));
         let grad = Array.from({ length: n }, (_, i) => sign * row[11 + k.out * 8 + i]);
-        if (k.ticks === "touchdown") {
-          // The touchdown moves with the controls: dt*/dc = -(dh/dc) / (dh/dt), and the value read there moves by its
-          // rate times that.
-          const prev = track.at(Math.max(0, t - 1)), hdot = (row[O.height_above_runway] - prev[O.height_above_runway]) * 120;
-          const rate = sign * (row[k.out] - prev[k.out]) * 120;
-          if (hdot < -1e-3) grad = grad.map((d, i) => d + rate * (-row[11 + O.height_above_runway * 8 + i] / hdot));
+        if (ev) {
+          // The event moves with the controls: its time by -(de/dc) / (de/dt), e the height (a touchdown) or the
+          // bank's size less 5° (a roll-out), and the value read there by its rate times that.
+          const prev = track.at(Math.max(0, t - 1)), e = ev === "touchdown" ? O.height_above_runway : O.roll, es = ev === "touchdown" ? 1 : Math.sign(prev[O.roll]) || 1;
+          const edot = es * (row[e] - prev[e]) * 120, rate = sign * (row[k.out] - prev[k.out]) * 120;
+          if (Math.abs(edot) > 1e-3) grad = grad.map((d, i) => d + rate * (-es * row[11 + e * 8 + i] / edot));
         }
         out.push({ g, grad, lo: k.lo, hi: k.hi, t, k: ki });
       }
-      if (k.ticks === "touchdown" && td < 0) out.push({ g: NaN, grad: null, lo: k.lo, hi: k.hi, t: -1 });
+      if (ev && at < 0) out.push({ g: NaN, grad: null, lo: k.lo, hi: k.hi, t: -1 });
     });
     return out;
   };

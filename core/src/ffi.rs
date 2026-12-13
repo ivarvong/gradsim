@@ -557,7 +557,7 @@ pub extern "C" fn sim_coach(ticks: u32, shapes: u32) -> u32 {
     let mut sh = Vec::with_capacity(shapes);
     for i in 0..shapes {
         let (control, centre, half) = (f(3 * i), f(3 * i + 1), f(3 * i + 2));
-        if !(control >= 0.0 && control < 9.0 && control.fract() == 0.0 && centre.is_finite() && half > 0.0 && half.is_finite()) {
+        if !((0.0..9.0).contains(&control) && control.fract() == 0.0 && centre.is_finite() && half > 0.0 && half.is_finite()) {
             return code(Code::BadControls);
         }
         sh.push(coach::Shape { control: control as usize, centre, half });
