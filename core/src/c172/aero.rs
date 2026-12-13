@@ -44,21 +44,36 @@ pub const DOWNWASH_RETAINED: f64 = 0.74;
 /// solid when recovery is commanded.
 pub const DOWNWASH_CAP: f64 = 0.32;
 
-/// Viscous crossflow on the forebody (Allen and Perkins, NACA Report 1048): side area ahead of the
-/// reference centre of mass, its arm, and a cylinder crossflow drag. The potential Munk moment is
-/// separate and always on. This term is multiplied by the wing's separated fraction, so it is exactly
-/// zero in attached flight. The area is the cowling plus the cabin ahead of the centre of mass
-/// (ESTIMATE; the nose structure sits at 2 m).
-pub const FOREBODY_AREA: f64 = 1.6;
-pub const FOREBODY_ARM: f64 = 1.25;
-pub const FOREBODY_CD: f64 = 1.1;
+/// Viscous crossflow on the fuselage (Allen and Perkins, NACA Report 1048): each slice of the body meets the
+/// component of its local flow across its axis, rotation included, with the crossflow drag of its section times the
+/// finite-length factor. Section: a box with rounded corners, corner radius about a sixth of the width, subcritical:
+/// 1.2 (Delany and Sorensen, NACA TN 3038, fig. 9). Factor for a body of fineness ratio 7.5: 0.66 (Allen and Perkins,
+/// fig. 7). Quadratic in the crossflow: negligible below the stall, it is what holds the nose down and damps the
+/// rotation at spin angles (NASA CR-3101's rotary-balance high-wing model).
+pub const CROSSFLOW_CD: f64 = 1.2;
+pub const CROSSFLOW_ETA: f64 = 0.66;
+/// m/s: the crossflow speed below which the slices' drag stops being quadratic (smoothness only).
+const CROSSFLOW_FLOOR: f64 = 0.1;
 
-/// Extra roll damping (N·m per rad/s, per pascal of dynamic pressure) once the wing is separated.
-/// Quasi-steady strips autorotate through the stall notch harder than a wing can: the separated
-/// wake does not re-form on the rising wing within a revolution. NASA CR-3097's rotary-balance
-/// roll damping for a light-aircraft model returns toward attached-flow values at spin rates;
-/// this is that residual, and it is exactly zero while the wing is attached. ESTIMATE.
-pub const STALLED_ROLL_DAMPING: f64 = 1.0;
+/// One slice of the fuselage for its crossflow: centre (body axes, from the reference centre of mass), planform
+/// area seen by flow along body z, side area seen by flow along body y, m^2.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slice {
+    pub at: (f64, f64),
+    pub plan: f64,
+    pub side: f64,
+}
+
+/// Extra roll damping once the wing is separated, on the wing's area and span in p^ = p b / 2V:
+/// Cl = -(STALLED_ROLL_DAMPING p^ + STALLED_ROLL_CUBIC p^3) times the separated fraction. Quasi-steady strips
+/// autorotate through the stall notch harder than a wing can: the separated wake does not re-form on the rising wing
+/// within a revolution. Rotary-balance data for a high-wing single (NASA CR-3101, model A, fig. A2 (b), (c), alpha
+/// 18-50 deg) show the shape: a small pro-spin bump to Omega b / 2V = 0.3, then damping growing fast (Cl -0.08 to
+/// -0.13 at 0.6, -0.1 to -0.25 at 0.8) where the strips alone stay near zero. The linear part is the earlier
+/// ESTIMATE (1 N m per rad/s per Pa at 30 m/s); the cubic is fitted to fig. A2 by hand (`tests/rotary.rs`).
+/// Exactly zero while the wing is attached.
+pub const STALLED_ROLL_DAMPING: f64 = 0.031;
+pub const STALLED_ROLL_CUBIC: f64 = 0.75;
 
 /// Dynamic-pressure deficit on the centreline of a fully separated wing wake, and the wake's vertical growth.
 /// NACA Report 648 measured the attached wake; a stalled wing's near wake is a large fraction of the free stream
@@ -136,7 +151,7 @@ pub fn ground_effect<T: Scalar>(h_over_b: T) -> T {
 pub const STALL_ROUNDING: f64 = 0.01;
 /// Half-width of the rounding at which the separated branch is held at its value at the stall below the stall, rad.
 pub const POST_STALL_ROUNDING: f64 = 0.02;
-/// The separated fraction below which the wake, the post-stall centre of pressure and the forebody's crossflow are
+/// The separated fraction below which the wake and the post-stall centre of pressure are
 /// exactly zero (`onset`): below it the logistic tail of the stall gate is numerical noise.
 pub const SEPARATION_ONSET: f64 = 1.0e-3;
 
@@ -726,6 +741,8 @@ pub struct Fuselage {
     /// mass). Small-sideslip lift of the body; the crossflow drag (`drag_area.y`) is its quadratic part.
     pub side_area: f64,
     pub side_at: V<Body>,
+    /// The body in slices for its viscous crossflow (`CROSSFLOW_CD`), nose to tail.
+    pub slices: [Slice; 7],
 }
 
 impl Fuselage {
@@ -756,23 +773,17 @@ impl Fuselage {
             force = force + f;
             moment = moment + at.cross(f);
         }
+        // Viscous crossflow, slice by slice: -0.5 rho eta Cdc A |c| c with c the local flow across the axis (rotation,
+        // shear and gusts included). A small floor under |c| keeps it smooth where the crossflow vanishes.
+        let k = flow.density * (-0.5 * CROSSFLOW_ETA * CROSSFLOW_CD);
+        for slice in &self.slices {
+            let r = v(T::from_f64(slice.at.0), T::ZERO, T::from_f64(slice.at.1));
+            let c = flow.at(r, T::ONE);
+            let across = num::sqrt(c.y * c.y + c.z * c.z + CROSSFLOW_FLOOR * CROSSFLOW_FLOOR);
+            let f = v(T::ZERO, k * slice.side * across * c.y, k * slice.plan * across * c.z);
+            force = force + f;
+            moment = moment + r.cross(f);
+        }
         (force, moment)
-    }
-
-    /// Nose-up moment from separated crossflow on the forebody. Exactly zero while `separated` (the wake's, already
-    /// gated by `onset`) is zero.
-    pub fn forebody<T: Scalar>(&self, flow: &Flow<T>, separated: T) -> V<Body, T> {
-        if separated == 0.0 {
-            return V::ZERO;
-        }
-        let speed = flow.speed();
-        if speed < 1.0 {
-            return V::ZERO;
-        }
-        let s = flow.velocity.z / speed;
-        let q = flow.density * 0.5 * speed * speed;
-        // Upward force (negative body z) on the area ahead of the centre of mass.
-        let up = q * FOREBODY_CD * FOREBODY_AREA * s * s * separated;
-        v(T::from_f64(FOREBODY_ARM), T::ZERO, T::ZERO).cross(v(T::ZERO, T::ZERO, -up))
     }
 }

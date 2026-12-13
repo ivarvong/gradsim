@@ -176,6 +176,8 @@ fn free() -> Vec<Free> {
         // Munk in pitch: slender-body volume 2.3 m^3; Multhopp's upwash ahead of the wing can double or triple it.
         Free { index: at("munk_pitch"), prior: 1.0, sigma: 1.0, bounds: (0.3, 6.0) },
         Free { index: at("munk_yaw"), prior: 1.0, sigma: 0.5, bounds: (0.2, 3.0) },
+        // The high wing's interference dihedral (DATCOM's estimate, 2.4 deg in airframe.rs) is uncertain to about its size.
+        Free { index: at("wing_dihedral"), prior: 0.0, sigma: 0.04, bounds: (-0.08, 0.08) },
     ]
 }
 
@@ -444,7 +446,9 @@ fn identify_against_both_flight_sets_jointly() {
     targets.extend(cr_targets.into_iter().map(|t| Target { condition: t.condition + offset, ..t }));
     let s = session(HEIGHT, 50.0, &LOADED);
     let (veh, env, _, _) = s.c172_parts().unwrap();
-    let free: Vec<Free> = free().into_iter().filter(|f| !["ixx", "iyy", "izz"].contains(&Params::NAMES[f.index])).collect();
+    // The roll relief is CR-168912's alone: TM-80163's roll modes rest on that airplane's unmeasured roll inertia.
+    let free: Vec<Free> =
+        free().into_iter().filter(|f| !["ixx", "iyy", "izz", "wing_roll_relief"].contains(&Params::NAMES[f.index])).collect();
     let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 30).expect("the fit ran");
     report("joint", &free, &targets, &fit);
     assert!(fit.cost.1 <= fit.cost.0);

@@ -187,10 +187,12 @@ pub struct Params<T = f64> {
     /// Factors on the fuselage's Munk volume in pitch and in yaw.
     pub munk_pitch: T,
     pub munk_yaw: T,
+    /// Added to the wing's effective dihedral (the normals' tilt: geometric plus the high wing's interference), rad.
+    pub wing_dihedral: T,
 }
 
 impl Params {
-    pub const COUNT: usize = 22;
+    pub const COUNT: usize = 23;
     /// The parameters' names, in the order of `to_array`.
     pub const NAMES: [&'static str; Params::COUNT] = [
         "mass",
@@ -215,6 +217,7 @@ impl Params {
         "fuselage_side_x",
         "munk_pitch",
         "munk_yaw",
+        "wing_dihedral",
     ];
     /// The vehicle as built.
     pub const NOMINAL: Params = Params {
@@ -240,6 +243,7 @@ impl Params {
         fuselage_side_x: 0.0,
         munk_pitch: 1.0,
         munk_yaw: 1.0,
+        wing_dihedral: 0.0,
     };
 }
 
@@ -268,10 +272,11 @@ impl<T: Scalar> Params<T> {
             self.fuselage_side_x,
             self.munk_pitch,
             self.munk_yaw,
+            self.wing_dihedral,
         ]
     }
     pub fn from_array(p: [T; Params::COUNT]) -> Params<T> {
-        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect, cg_z, tail_incidence, tail_lift_slope, downwash, fin_lift_slope, wing_roll_relief, fuselage_drag, wing_moment, wing_induced, fuselage_side, fuselage_side_x, munk_pitch, munk_yaw] =
+        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect, cg_z, tail_incidence, tail_lift_slope, downwash, fin_lift_slope, wing_roll_relief, fuselage_drag, wing_moment, wing_induced, fuselage_side, fuselage_side_x, munk_pitch, munk_yaw, wing_dihedral] =
             p;
         Params {
             mass,
@@ -296,6 +301,7 @@ impl<T: Scalar> Params<T> {
             fuselage_side_x,
             munk_pitch,
             munk_yaw,
+            wing_dihedral,
         }
     }
     /// A strip with the aerodynamic parameters applied.
@@ -330,7 +336,17 @@ impl<T: Scalar> Params<T> {
             Plane::Tailplane { .. } => (s.rig + self.tail_incidence, s.roll_relief),
             Plane::Fin => (s.rig, s.roll_relief),
         };
-        Strip { hinge, section, rig, roll_relief, ..s }
+        let normal = match s.plane {
+            // Tilted about body x, each half toward its own side: the right wing's normal by -wing_dihedral.
+            Plane::Wing { .. } => {
+                let turn = if s.at.y > 0.0 { -self.wing_dihedral } else { self.wing_dihedral };
+                let (sin, cos) = (num::sin(turn), num::cos(turn));
+                let n = s.normal;
+                v(n.x, n.y * cos - n.z * sin, n.y * sin + n.z * cos)
+            }
+            Plane::Tailplane { .. } | Plane::Fin => s.normal,
+        };
+        Strip { hinge, section, rig, roll_relief, normal, ..s }
     }
 }
 
@@ -616,11 +632,15 @@ impl C172 {
                 wake.separated,
             ),
         };
-        let forebody = self.fuselage.forebody(flow, wake.separated);
         // Opposes roll rate only. A spin's yaw rate is untouched, so pro-spin yaw can still drive the roll
         // through the strips; this stops the notch from snapping the airplane over before the yaw couples.
-        let rotary = v(-flow.qbar() * aero::STALLED_ROLL_DAMPING * wake.separated * flow.omega.x, T::ZERO, T::ZERO);
-        (w.plus(Wrench { force, moment: moment + forebody + rotary }), states, wing)
+        // -q S b Cl(p^), p^ = p b / 2V (`aero::STALLED_ROLL_DAMPING`).
+        let span = airframe::WING_SPAN;
+        let speed = flow.speed().max(1.0);
+        let p_hat = flow.omega.x * span * 0.5 * speed.recip();
+        let cl = p_hat * (p_hat * p_hat * aero::STALLED_ROLL_CUBIC + aero::STALLED_ROLL_DAMPING);
+        let rotary = v(-flow.qbar() * airframe::WING_AREA * span * cl * wake.separated, T::ZERO, T::ZERO);
+        (w.plus(Wrench { force, moment: moment + rotary }), states, wing)
     }
 
     /// The airframe's aerodynamics about the reference centre of mass, no slipstream.
