@@ -94,7 +94,15 @@ import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
 
 const RAD = Math.PI / 180;
-export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES];
+// ?split=1 (the frame budget's per-module mode, tools/budget.py): the G-buffer and every shadow cascade are split into
+// one render pass per drawer, each with its own GPU timestamps ("gb:terrain", "sh2:m0" = module 0 into cascade 2), and
+// every cascade is redrawn every frame (the cost of a moving camera's refresh). The extra load/store of the targets
+// between sub-passes costs a little, so the split frame is a bit slower than the real one; each drawer's own number
+// is what it is for.
+const SPLIT = typeof location !== "undefined" && new URLSearchParams(location.search).get("split") === "1";
+const DRAWERS = ["terrain", "scenery", "aircraft", "m0", "m1", "m2", "m3"];
+export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES,
+  ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`))];
 
 /**
  * Night. The frame has ONE directional light (README: F.sunDir, F.sunE) and the atmosphere's tables are per unit of its
@@ -426,6 +434,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const want = splits.map((f, k) => cascadeMatrix(cam, k === 0 ? cam.near : splits[k - 1] * 0.85, f, tanD, sun, k, SHADOW, k === 0 ? 1.02 : 1.06));
     const shKey = [sun.map((x) => x.toFixed(6)).join(), v.mode, [...SKIP].sort().join(), imageryDone, Q_SHADOW_ALL].join(";");
     shadowRefresh = planCascades(want, cam.eye, sun, shKey);
+    if (SPLIT) shadowRefresh = [true, true, true, true];
     cascades = cached;
     cascades.forEach((c, k) => {
       // A cascade not re-rendered this frame is looked up through its own matrix after the camera's motion since.
@@ -476,6 +485,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
     scenery.stats.shadowTris = 0;
     for (let k = 0; k < 4; k++) {
       if (!shadowRefresh[k]) continue;
+      if (SPLIT) {
+        const sub = (name, first, draw) => { const p = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: first ? "clear" : "load", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes(`sh${k}:${name}`) }); draw(p); p.end(); };
+        sub("terrain", true, (p) => { if (!SKIP.has("terrain")) terrain.drawShadow(p, k); });
+        sub("scenery", false, (p) => { if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(p, k, cascades[k].centre, cascades[k].r, st.sun); });
+        MODS.forEach((m, i) => sub("m" + i, false, (p) => m.drawShadow?.(p, k, cascades[k], st)));
+        continue;
+      }
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
       if (!SKIP.has("shadow")) {
         if (!SKIP.has("terrain")) terrain.drawShadow(pass, k);
@@ -492,7 +508,14 @@ export async function createHeroRenderer(canvas, opts = {}) {
       if (ac && !SKIP.has("shadow")) aircraft.drawShadow(pass, AC_FRAME);
       pass.end();
     }
-    {
+    if (SPLIT) {
+      // Same order as below, one pass per drawer; later passes load what the earlier ones wrote.
+      const load = (a) => ({ colorAttachments: a.colorAttachments.map((c) => ({ ...c, loadOp: "load" })), depthStencilAttachment: { ...a.depthStencilAttachment, depthLoadOp: "load" } });
+      const planes = st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]);
+      const subs = [["aircraft", (p) => { if (ac) aircraft.draw(p, v.mode); }], ["terrain", (p) => { if (!SKIP.has("terrain")) terrain.draw(p); }],
+        ["scenery", (p) => { if (!SKIP.has("scenery")) scenery.draw(p, st.eye, planes); }], ...MODS.map((m, i) => ["m" + i, (p) => m.drawGBuffer?.(p, st)])];
+      subs.forEach(([name, draw], i) => { const a = gbufAttach(g); const p = enc.beginRenderPass({ ...(i ? load(a) : a), timestampWrites: prof.writes("gb:" + name) }); draw(p); p.end(); });
+    } else {
       const pass = enc.beginRenderPass({ ...gbufAttach(g), timestampWrites: prof.writes("gbuffer") });
       // Planes are camera-relative: hand the scenery a camera at the origin's equivalent by shifting the test.
       // Front to back: the aircraft first, so the depth test rejects the world behind it before its fragment shaders run
@@ -569,7 +592,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   const core = {
-    S, gpu, world, objects, model, scenery, terrain, clouds, skyVis, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS,
+    S, gpu, world, objects, model, scenery, terrain, clouds, skyVis, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
     bootSeconds: (performance.now() - t0) / 1000,
