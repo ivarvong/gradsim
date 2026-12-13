@@ -39,6 +39,12 @@
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
+# The validation page and its table (validation.json, history.json, flights/, the schemas): rewritten by each gate
+# run under the same names (docs/validation.md).
+/validation
+  Cache-Control: no-cache
+/validation/*
+  Cache-Control: no-cache
 /world/world.json
   ! Cache-Control
   Cache-Control: no-cache

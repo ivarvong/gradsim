@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gradsim.com/validation/metric.schema.json",
+  "title": "gradsim.metric/1",
+  "description": "One measurement of the simulator for the /validation scoreboard. A track writes one file per metric (or an array of them) under metrics/<dimension>/ in the repository; scripts/validation.mjs checks each against this format (scripts/validation/emit.mjs, metricProblems) and puts it on the board. A metric with status PENDING is a placeholder for one not yet measured (metrics/planned.json). docs/validation.md says how.",
+  "type": "object",
+  "required": ["schema", "id", "dimension", "title", "unit", "better", "status", "kind"],
+  "properties": {
+    "schema": { "const": "gradsim.metric/1" },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.\\-]*$", "description": "<dimension>.<name>, stable across builds: the history keys on it." },
+    "dimension": {
+      "enum": ["flight-dynamics", "systems", "weather", "rendering", "world", "sound", "sky", "interface", "operations", "platform", "trust", "aircraft"]
+    },
+    "title": { "type": "string", "minLength": 1, "description": "What is measured, in a sentence a pilot or an engineer can read." },
+    "unit": { "type": "string", "description": "SI or the aviation unit the reference uses; empty for a ratio." },
+    "better": { "enum": ["lower", "higher", "target"], "description": "Which way is an improvement (target: closer to the reference)." },
+    "status": { "enum": ["PASS", "MISS", "INFO", "PENDING"], "description": "PASS/MISS against the reference and tolerance; INFO when there is no pass mark; PENDING when not measured yet." },
+    "value": { "type": ["number", "null"], "description": "The measurement; null only when PENDING." },
+    "kind": { "enum": ["MEASURED", "DERIVED", "CHOSEN", "ILLUSTRATIVE"], "description": "README, 'Value kinds'." },
+    "reference": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "value": { "type": "number" },
+        "tolerance": { "type": "number" },
+        "relative": { "type": "boolean", "description": "true: tolerance is a fraction of the reference value." },
+        "source": {
+          "type": "object",
+          "required": ["text"],
+          "properties": {
+            "text": { "type": "string", "description": "Document and page (or the CHOSEN budget and its file)." },
+            "url": { "type": "string", "format": "uri" },
+            "file": { "type": "string", "description": "A copy kept under docs/sources/, with its line in SHA256SUMS." }
+          }
+        }
+      }
+    },
+    "measured_by": {
+      "type": "object",
+      "required": ["script"],
+      "description": "Required unless PENDING: how to measure it again.",
+      "properties": {
+        "script": { "type": "string", "description": "Repository path of the script or test, and how to run it." },
+        "line": { "type": "integer", "minimum": 1 },
+        "device": { "type": "string", "description": "For timing and rendering metrics: the machine and browser." }
+      }
+    },
+    "core_build": { "type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The core the value was measured on (web/sim-host.js buildId)." },
+    "commit": { "type": "string" },
+    "date": { "type": "string", "format": "date-time" }
+  },
+  "if": { "properties": { "status": { "const": "PENDING" } } },
+  "then": { "properties": { "value": { "type": "null" } } },
+  "else": { "required": ["value", "measured_by"], "properties": { "value": { "type": "number" } } }
+}

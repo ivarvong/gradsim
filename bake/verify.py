@@ -7,9 +7,14 @@ import numpy as np
 out = sys.argv[1]
 world = json.load(open(os.path.join(out, "world.json")))
 ok = True
+ROWS = os.environ.get("GRADSIM_VALIDATION_ROWS") == "1"
 def check(label, good, detail=""):
     global ok
     print(f"{label:<10} {detail}  {'ok' if good else 'FAILED'}")
+    if ROWS:
+        # One row of the validation table (scripts/validation.mjs); the source is the comment above the call.
+        line = sys._getframe(1).f_lineno
+        print(f"VALIDATION | World ({label}): {detail} | true | {str(bool(good)).lower()} | equal | {'PASS' if good else 'MISS'} | bake/verify.py | @ bake/verify.py:{line}")
     ok = ok and good
 
 for kind in ("terrain", "ephemeris", "water", "roads", "landcover"):

@@ -1,8 +1,28 @@
 # Handoff: final state, 30 November 2026
 
-## Update 2026-12-12 (read this first)
+## Update 2026-12-13, ship 13 (read this first)
 
-Live: version `f7f8f241-9e73-4f8b-8852-fd4fa8cd00c0` at 100 % since 2026-12-12 18:58Z (deployment `5eddc806`), main
+Live: version `5800628f-313f-42b8-ad96-33a82487210c` at 100 % since 2026-12-13 02:26:36Z (deployment `d727c68c`), main
+`9c0d687` (branch `validation-page`: the public table at /validation, its JSON emitter `scripts/validation.mjs`, run by
+`check.sh`), core `a21aadbe`. Rollback: `55e0f5e5-796a-4110-855f-41160c83616c` (main `d7f0cde`, same core). Gate on
+`fe9fd89`: `./check.sh` ALL CHECKS PASSED, node 419/0, fingerprints unchanged, validation 331 rows (267 pass, 32 miss,
+32 calibration); browser_check, cockpit_check, ship_smoke PASS at load 25-45. After deploy: verify_live 37/37,
+production smoke 6/6, /validation in real Chrome renders 331 of 331 rows, the outcome filters give 267/32/32, the spin
+row's "Fly it here" replays bit for bit (b5c2529a939b44f8), 0 console errors. Ship 13 in the SHIPLOG.
+
+## Update 2026-12-12, ship 12
+
+Live: version `55e0f5e5-796a-4110-855f-41160c83616c` at 100 % since 2026-12-12 23:36Z (deployment `44345a5b`), main
+`806b850` (branch `feel`: key attitude hold, sound, camera motion, landing and crash cards), core `a21aadbe`.
+Rollback: `f7f8f241-9e73-4f8b-8852-fd4fa8cd00c0` (main `bf0dfe7`, same core). Gate on `806b850`: `./check.sh` ALL
+CHECKS PASSED, node 400/0, fingerprints unchanged; observer_check (phone heap 519 of 537 MB), cockpit_check,
+ship_smoke PASS at load 15-45. After deploy: verify_live 37/37, production smoke 6/6, and a keyboard take-off on
+production in real Chrome with real key events (pull at 55 KIAS and hold): lift-off 59.9 KIAS, no second touch,
+AudioContext running after the first key, 0 console or page errors. Ship 12 in the SHIPLOG.
+
+## Update 2026-12-12 (superseded by the line above)
+
+Was live: version `f7f8f241-9e73-4f8b-8852-fd4fa8cd00c0` at 100 % since 2026-12-12 18:58Z (deployment `5eddc806`), main
 `9ce78cd` (aft-stick-roll merged), core `a21aadbe`. Rollback: `5e0aeaca-f8c2-4c2e-8c13-a4e14d8929f3` (main `d31676a`,
 core `d427253a`). Gate on `9ce78cd`: `./check.sh` ALL CHECKS PASSED, node 381/0, core and fingerprints as in the
 section below; ship_smoke, sr71_browser_check, cockpit_check, budget_check, observer_check PASS (observer phone heap
@@ -13,7 +33,7 @@ C172 flown on production in real Chrome (replay bit-for-bit, link round trip exa
 `d427253a` reopen on the archived core. The cdp task `gradsim-shared` Chrome has no window and needs a stop + start
 by whoever owns that rule. Ships 10 and 11 in the SHIPLOG.
 
-## Branch `feel`, 12 December 2026 (on origin; not on main, not live)
+## Branch `feel`, 12 December 2026 (on main 806b850, live as 55e0f5e5)
 
 How it feels to fly: the Cessna's arrow keys, sound, camera motion, the landing and the crash as events. Notes,
 measurements and stills: `~/code/lab_notebook/gradsim-feel-2026-12-12/NOTES.md`. No person has flown it by hand and

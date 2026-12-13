@@ -23,10 +23,13 @@ pub const S: f64 = 16.17;
 pub const B: f64 = 10.91;
 pub const C: f64 = 1.494;
 
+/// First Flight Airport (lat, lon), the reference place; its level ground is 3.54 m above the ellipsoid.
+pub const KFFA: (f64, f64) = (36.013_615, -75.672_877_6);
+
 /// Level ground at First Flight Airport: the reference world for aerodynamics and performance.
 pub fn kffa() -> (Earth, Anchor) {
     let env = Earth::level(3.54);
-    let at = Geodetic::parse(36.013_615, -75.672_877_6).unwrap();
+    let at = Geodetic::parse(KFFA.0, KFFA.1).unwrap();
     let anchor = Anchor::on_ground(&env, at, Angle::from_degrees(15.0));
     (env, anchor)
 }
@@ -254,4 +257,136 @@ pub fn level(s: &Snapshot) -> (f64, f64) {
         (s.beta.radians() * 4.0 - s.body_rate[2] * 1.0).clamp(-1.0, 1.0)
     };
     (roll, yaw)
+}
+
+/// A validation flight on tape: where and how it started, and every control the test held, tick for tick, so the
+/// validation page can fly it again in a visitor's browser on the shipped WebAssembly core and read the same
+/// numbers (`web/validation/fly.js`). Recording does not touch the flight: `advance` is the session's own.
+/// Written to `out/validation/flights/<name>.json`; `scripts/validation.mjs` copies the ones a row names.
+pub struct Tape {
+    name: String,
+    setup: String,
+    /// Runs of ticks under one set of wire controls.
+    rows: Vec<(u64, [i32; simcore::controls::COUNT])>,
+    readings: Vec<String>,
+    /// False when the start cannot be said in the page's terms (a scenario struct that is not its own text).
+    on: bool,
+    /// The session's tick when the first control was held (its spawn), and the final tick and fingerprint.
+    start: Option<u64>,
+    end: Option<(u64, u64)>,
+}
+
+/// One term of a reading: `field@tick * mul / div` (snapshot field names as the wire schema has them).
+pub struct Term<'a> {
+    pub field: &'a str,
+    pub tick: u64,
+    pub mul: f64,
+    pub div: f64,
+}
+
+impl Tape {
+    /// A C172 started by `Session::c172` over level ground at `elevation` m, at `at` (lat, lon), heading in degrees,
+    /// parked (`airborne` None) or airborne (height m, speed m/s), with `scenario`.
+    pub fn c172_level(
+        name: &str,
+        elevation: f64,
+        at: (f64, f64),
+        heading: f64,
+        airborne: Option<(f64, f64)>,
+        scenario: &simcore::c172::scenario::Scenario,
+    ) -> Tape {
+        let text = scenario.text.join("\n");
+        let on = simcore::c172::scenario::Scenario::parse(&text).is_ok_and(|s| s == *scenario);
+        let spawn = match airborne {
+            Some((h, v)) => format!("{{\"kind\":\"airborne\",\"height\":{h:?},\"speed\":{v:?}}}"),
+            None => "{\"kind\":\"parked\"}".to_string(),
+        };
+        let setup = format!(
+            "\"vehicle\":\"c172\",\"hz\":{HZ},\"terrain\":{{\"kind\":\"level\",\"elevation\":{elevation:?}}},\"at\":{{\"lat\":{:?},\"lon\":{:?},\"heading\":{heading:?}}},\"spawn\":{spawn},\"scenario\":{}",
+            at.0,
+            at.1,
+            json_string(&text)
+        );
+        Tape { name: name.to_string(), setup, rows: Vec::new(), readings: Vec::new(), on, start: None, end: None }
+    }
+
+    /// Advance the session and note the controls.
+    pub fn advance(&mut self, session: &mut simcore::session::Session, u: &Controls, ticks: u64) {
+        self.start.get_or_insert(session.tick().0);
+        session.advance(u, ticks).unwrap();
+        let wire = u.wire();
+        match self.rows.last_mut() {
+            Some((n, last)) if *last == wire => *n += ticks,
+            _ => self.rows.push((ticks, wire)),
+        }
+    }
+
+    /// Note how the test computed one row's measured value from the flight: the sum of the terms, or with `op`
+    /// "hypot" the root of the sum of their squares. The test's own value goes with it, so the page can show both
+    /// and the node suite can check the page's arithmetic is the test's.
+    pub fn reading(&mut self, item: &str, value: f64, op: &str, terms: &[Term]) {
+        let terms: Vec<String> = terms
+            .iter()
+            .map(|t| format!("{{\"field\":{},\"tick\":{},\"mul\":{:?},\"div\":{:?}}}", json_string(t.field), t.tick, t.mul, t.div))
+            .collect();
+        self.readings.push(format!(
+            "{{\"item\":{},\"value\":{},\"op\":{},\"terms\":[{}]}}",
+            json_string(item),
+            if value.is_finite() { format!("{value:?}") } else { "null".to_string() },
+            json_string(op),
+            terms.join(",")
+        ));
+    }
+
+    /// The flight is over: keep its final tick and fingerprint.
+    pub fn finish(&mut self, session: &simcore::session::Session) {
+        self.end = Some((session.tick().0, session.fingerprint()));
+    }
+
+    /// The session's tick now (the tick a reading taken from its snapshot is at).
+    pub fn tick(session: &simcore::session::Session) -> u64 {
+        session.tick().0
+    }
+
+    /// Write the tape (after `finish`).
+    pub fn save(&self) {
+        let Some((tick, fingerprint)) = self.end else {
+            panic!("tape {} saved before finish", self.name);
+        };
+        if !self.on {
+            return;
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../out/validation/flights");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rows: Vec<String> =
+            self.rows.iter().map(|(n, w)| format!("[{n},{}]", w.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))).collect();
+        let names: Vec<String> = simcore::controls::NAMES.iter().map(|n| json_string(n)).collect();
+        let text = format!(
+            "{{\"schema\":\"gradsim.tape/1\",\"name\":{},{},\"controls\":[{}],\"start\":{{\"tick\":{}}},\"rows\":[{}],\"end\":{{\"tick\":{},\"fingerprint\":\"{:016x}\"}},\"readings\":[{}]}}\n",
+            json_string(&self.name),
+            self.setup,
+            names.join(","),
+            self.start.unwrap_or(tick),
+            rows.join(","),
+            tick,
+            fingerprint,
+            self.readings.join(",")
+        );
+        std::fs::write(dir.join(format!("{}.json", self.name)), text).unwrap();
+    }
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }

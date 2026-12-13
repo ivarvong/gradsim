@@ -5,6 +5,7 @@
 import { handleMcp } from "./mcp.js";
 import { createSky } from "../web/sky.js";
 import { catalogFromWorld, angularSeparation } from "../web/scene.js";
+import { eclipseRows } from "../web/almanac/catalogue.js";
 //
 // Privacy: no IP, no User-Agent string, no cookies, no request headers are stored. The server adds country, colo and
 // HTTP protocol from request.cf and a coarse browser and OS family parsed here. Row layout: docs/deploy.md, "Telemetry".
@@ -120,7 +121,17 @@ async function loadBake(env, request) {
   const world = await (await get("/world/world.json")).json();
   const bytes = await (await get("/world/" + world.ephemeris.file)).arrayBuffer();
   const sky = createSky(bytes, world.ephemeris);
+  // The eclipse catalogue (web/world/eclipses/): read on the first catalogue question, the paths a century at a time.
+  let rows = null;
+  const paths = new Map();
   return {
+    eclipses: {
+      rows: () => (rows ??= get("/world/eclipses/index.json").then((r) => r.json()).then(eclipseRows)),
+      paths: (century) => {
+        if (!paths.has(century)) paths.set(century, get(`/world/eclipses/paths/${century}.json`).then((r) => r.json()).catch(() => null));
+        return paths.get(century);
+      },
+    },
     catalog: catalogFromWorld(regions, world.ephemeris),
     at(lat, lon, h) {
       return (ms) => {

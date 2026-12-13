@@ -300,6 +300,13 @@ fn cruise_at_66_percent() {
             let turning = rpm / n as f64;
             assert!((turning / 2500.0 - 1.0).abs() <= 0.02, "66 % cruise at {turning:.0} rpm, not within 2 % of the handbook's 2,500");
             assert!(err.abs() / FT < 50.0, "the cruise was not level");
+            let src = "C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291)";
+            println!(
+                "VALIDATION | Cruise at 66 % power (105.6 bhp), 8,000 ft standard (KTAS; fuselage drag fitted) | 112.00 kt | {ktas:.2} kt | 1.5 % | CALIBRATION | {src} | @ {}:{}",
+                file!(),
+                line!()
+            );
+            println!("VALIDATION | The same cruise: rpm | 2500.00 rpm | {turning:.2} rpm | 2 % | PASS | {src} | @ {}:{}", file!(), line!());
         }
     }
 }

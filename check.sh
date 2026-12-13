@@ -5,8 +5,12 @@ cd "$(dirname "$0")"
 # The workspace (Cargo.toml) would build in ./target; keep building where core/ always built, so the paths below hold.
 export CARGO_TARGET_DIR="$PWD/core/target"
 
+# Every step that checks a published figure prints a VALIDATION row; the steps keep their full output in out/, and
+# scripts/validation.mjs turns the rows into the table /validation serves (web/validation/, docs/validation.md).
+mkdir -p out
 echo "== baked world"
-python3 -I bake/verify.py web/world || { echo "run bake/bake.py --out web/world"; exit 1; }
+GRADSIM_VALIDATION_ROWS=1 python3 -I bake/verify.py web/world > out/verify.txt || { grep -v "^VALIDATION" out/verify.txt; echo "run bake/bake.py --out web/world"; exit 1; }
+grep -v "^VALIDATION" out/verify.txt
 
 echo "== cited documents kept in the repository (docs/sources)"
 (cd docs/sources && if command -v sha256sum > /dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
@@ -16,11 +20,13 @@ echo "== format and lint"
 (cd core && cargo fmt --check && cargo clippy --release --all-targets --quiet -- -D warnings)
 
 echo "== the kernel on its own"
-(cd kernel && cargo test --release --quiet -- --nocapture --test-threads=1 2>&1 | grep -E "^\.*(One orbit|Burn of|Dumped|Torque-free)|^test result: .* [1-9][0-9]* passed|FAILED|panicked")
+(cd kernel && cargo test --release --quiet -- --nocapture --test-threads=1 2>&1 | tee ../out/kernel-tests.txt | grep -E "^\.*(One orbit|Burn of|Dumped|Torque-free)|^test result: .* [1-9][0-9]* passed|FAILED|panicked")
 echo "kernel: $(cat kernel/src/*.rs | grep -cvE '^\s*(//|$)') lines of Rust excluding comments and blanks, one dependency (libm)"
 
 echo "== headless physics tests"
-(cd core && cargo test --release --quiet -- --test-threads=1 2>&1 | grep -E "^test result|FAILED|panicked" )
+# The validation flights (out/validation/flights/) are written afresh by the tests that fly them.
+rm -rf out/validation
+(cd core && cargo test --release --quiet -- --nocapture --test-threads=1 2>&1 | tee ../out/core-tests.txt | grep -E "^test result|FAILED|panicked" )
 
 echo "== WebAssembly build"
 # The toolchain's and cargo's local paths end up in panic-location strings: name them neutrally (nothing else changes).
@@ -50,12 +56,15 @@ if node --test --test-reporter=tap test/*.test.mjs > out/node-test.txt 2>&1; the
 
 echo "== fly in WebAssembly, replay natively"
 mkdir -p out
-node smoke.mjs web/sim.wasm web/world out/smoke.simlog
+node smoke.mjs web/sim.wasm web/world out/smoke.simlog | tee out/smoke.txt
 (cd core && cargo build --release --bin replay --quiet)
 echo "native x86-64 replay of the WebAssembly flight: $(core/target/release/replay out/smoke.simlog web/world/*.simtile.bin)"
 echo "native x86-64 replay of the Cessna circuit (crosswind, gusts, turbulence, flaps, engine controls): $(core/target/release/replay out/c172-circuit.simlog web/world/*.simtile.bin)"
 echo "native x86-64 replay of the SR-71 take-off: $(core/target/release/replay out/sr71-takeoff.simlog web/world/*.simtile.bin)"
 echo "native x86-64 replay of the SR-71 cruise and unstart: $(core/target/release/replay out/sr71-cruise.simlog web/world/*.simtile.bin)"
+
+echo "== the validation table (web/validation/validation.json, history.json, flights/)"
+node scripts/validation.mjs
 
 if [ "${1:-}" = "--browser" ]; then
   echo "== fly in a headless browser, replay natively"

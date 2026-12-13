@@ -131,6 +131,19 @@ fn tug_in_orbit(radius: f64, propellant: f64) -> RigidBody<[f64; 1]> {
     }
 }
 
+/// One row of the validation table (`VALIDATION | item | reference | modelled | tolerance | outcome | source | @ at`),
+/// collected by scripts/validation.mjs. The test's own assertion stays the gate; this line only reports.
+#[track_caller]
+fn row(item: &str, reference: f64, modelled: f64, tolerance: f64, unit: &str, source: &str) {
+    let at = std::panic::Location::caller();
+    let word = if (modelled - reference).abs() <= tolerance { "PASS" } else { "MISS" };
+    println!(
+        "VALIDATION | {item} | {reference:.6e} {unit} | {modelled:.6e} {unit} | {tolerance:e} {unit} | {word} | {source} | @ {}:{}",
+        at.file(),
+        at.line()
+    );
+}
+
 #[test]
 fn a_coasting_body_keeps_its_orbit_and_its_energy() {
     let r = RADIUS + 400_000.0;
@@ -143,6 +156,9 @@ fn a_coasting_body_keeps_its_orbit_and_its_energy() {
     }
     let drift = ((energy(&b.motion) - e0) / e0).abs();
     println!("One orbit with nothing but the kernel: energy drift {drift:.1e}, radius error {:.1e} m", (b.motion.pos.norm() - r).abs());
+    let source = "Two-body motion: energy and a circular orbit's radius are constants (Kepler; vis-viva)";
+    row("Kernel: relative energy drift over one 400 km circular orbit, 1 s steps", 0.0, drift, 1e-11, "", source);
+    row("Kernel: radius error after one 400 km circular orbit", 0.0, (b.motion.pos.norm() - r).abs(), 0.01, "m", source);
     assert!(drift < 1e-11 && (b.motion.pos.norm() - r).abs() < 0.01);
 }
 
@@ -165,6 +181,14 @@ fn a_prograde_burn_raises_the_far_side_of_the_orbit_as_hohmann_says() {
         highest = highest.max(b.motion.pos.norm());
     }
     println!("Burn of {delta_v:.1} m/s from 400 km: far side reached {:.1} km, Hohmann says 800.0 km", (highest - RADIUS) / 1000.0);
+    row(
+        "Kernel: far side after the first Hohmann burn from 400 km (20 s finite burn)",
+        800.0,
+        (highest - RADIUS) / 1000.0,
+        2.0,
+        "km",
+        "Hohmann transfer, vis-viva equation",
+    );
     assert!((highest - r2).abs() < 2_000.0);
 }
 
@@ -205,6 +229,14 @@ fn a_burn_in_free_space_gives_what_the_rocket_equation_says() {
         predicted,
         error
     );
+    row(
+        "Kernel: velocity gained burning 400 kg in free space, relative to the rocket equation",
+        0.0,
+        error,
+        1e-9,
+        "",
+        "Tsiolkovsky rocket equation",
+    );
     assert!(error < 1e-9, "variable-mass integration disagrees with the rocket equation by {error:e}");
     assert!((m0 - b.mass.mass - 400.0).abs() < 0.5);
 }
@@ -221,6 +253,14 @@ fn dumping_mass_without_thrust_changes_neither_velocity_nor_momentum_per_unit_ma
         b = step(&Dump, &Void, &b, &(), dt).unwrap();
     }
     println!("Dumped {:.1} kg with no thrust: velocity change {:.1e} m/s", 400.0 - b.stores[0], (b.motion.vel - v0).norm());
+    row(
+        "Kernel: velocity change dumping mass with no force",
+        0.0,
+        (b.motion.vel - v0).norm(),
+        0.0,
+        "m/s",
+        "Newton's second law for a variable-mass body (momentum of the expelled mass is in the thrust)",
+    );
     assert!(b.stores[0] < 1.0 && (b.motion.vel - v0).norm() == 0.0);
 }
 
@@ -252,5 +292,8 @@ fn a_product_of_inertia_couples_roll_and_yaw_and_conserves_angular_momentum() {
     let dh = (b.motion.att.apply(h_body(b.motion.omega)) - h0).norm() / h0.norm();
     let de = ((energy(b.motion.omega) - e0) / e0).abs();
     println!("Torque-free tumble with Ixz: angular momentum drift {dh:.1e}, energy drift {de:.1e}, yaw rate reached {peak_r:.3} rad/s from pure roll");
+    let source = "Euler's equations, torque-free: angular momentum (inertial axes) and rotational energy are constants";
+    row("Kernel: angular momentum drift, torque-free tumble with Ixz, 20 s", 0.0, dh, 1e-9, "", source);
+    row("Kernel: rotational energy drift, torque-free tumble with Ixz, 20 s", 0.0, de, 1e-9, "", source);
     assert!(dh < 1e-9 && de < 1e-9 && peak_r > 1e-3);
 }

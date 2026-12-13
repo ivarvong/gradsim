@@ -2,6 +2,28 @@
 
 Audited 30 November 2026, against the bar the owner set: X-Plane / MSFS-grade *feel and instrumentation* for the Cessna 172P and the SR-71A, on the deterministic kernel that already flies them. gradsim.com stays a general-purpose physics sim. This note is only Airplane mode.
 
+> **Status, 12 December 2026: partly out of date.** This audit is kept as it was written; the ranked gaps below
+> describe the code of 30 November. Since then, checked against the code and the gate's validation table
+> (gradsim.com/validation, `web/validation/validation.json`, core build a21aadbe):
+>
+> - **Gap 1, the take-off:** the sea-level short-field rows now pass: ground roll 825 ft against 892, over 50 ft
+>   1,519 against 1,628. At 5,000 ft and 30 °C both are still declared misses (1,339 against 1,620; 2,429 against
+>   3,160): the engine defect in "Physics rows still open" item 1.
+> - **Gap 2, silence:** closed. `web/sound.js` synthesises the engine, wind, ground roll, touchdown, flaps, buffet,
+>   stall horn and crash on WebAudio, started on the first gesture and off the fingerprint.
+> - **Gap 3, the spin:** it spins. Pro-spin controls give a developed spin (mean alpha above 25 deg, a PASS row) and
+>   PARE recovers within a turn. The turn rate, 63 deg/s against the 170 deg/s low-wing reference, is a declared miss
+>   (item 4 below). The power-on stall still rolls past 30 deg (a declared miss, 69 deg).
+> - **Gamepad:** closed. `web/gamepad.js` reads axes, hats and buttons through per-device bindings changed in the
+>   menu (README, "Flying it in the page").
+> - **The compass, rate gyro and settable directional gyro** (first changes, item 3) and the **tower camera** (item 5,
+>   `web/camera.js`) are in.
+> - Stall speeds and the flaps-up figures in "What already clears the bar" are now: flaps up 50.6 KCAS against 51,
+>   flaps 30 47.6 against 46 (both from the 1981 Information Manual p. ii, NTSB docket item 40175286, no longer
+>   recalled), Vy climb 676 ft/min against 700, flaps-up take-off roll 926 ft against 890.
+>
+> The rest has not been re-audited.
+
 The bar is what a pilot notices in the first circuit, not a feature checklist. A number already in the validation table (`core/tests/c172_validation.rs`, `core/tests/performance.rs`, README "The Cessna 172P") is cited from there. Gaps are ranked by how much they change that impression. Later items are real and are not the reason the airplane does not yet feel like a sim.
 
 ## What already clears the bar
