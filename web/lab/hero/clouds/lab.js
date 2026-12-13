@@ -57,7 +57,10 @@ fn skyL(d: vec3f) -> vec3f {
 }
 
 // ---- the cloud ----
-fn inBox(p: vec3f) -> bool { return abs(p.x) < 1.0 && abs(p.z) < 1.0 && p.y > 0.0 && p.y < U.p1.y && p.x < U.p0.y; }
+/** 1 while the eye's ray is being followed (the section cuts the cloud away), 0 while light is (it does not: a cut
+ *  is a way of looking, and the sun must still be shadowed by the half that is not drawn). */
+var<private> gCut: f32 = 1.0;
+fn inBox(p: vec3f) -> bool { return abs(p.x) < 1.0 && abs(p.z) < 1.0 && p.y > 0.0 && p.y < U.p1.y && (p.x < U.p0.y || gCut < 0.5); }
 /** The baked volume at p (column radii): distance outside the surface, sky visibility up, down. */
 fn voxel(p: vec3f) -> vec4f {
   let box = U.p1.y;
@@ -129,6 +132,7 @@ const SHADOW_CS = COMMON + /* wgsl */`
 @compute @workgroup_size(4, 4, 4) fn cs(@builtin(global_invocation_id) id: vec3u) {
   if (any(id >= vec3u(${VOX}u))) { return; }
   let u = (vec3f(id) + 0.5) / ${VOX}.0;
+  gCut = 0.0;
   let p = vec3f(u.x * 2.0 - 1.0, u.y * U.p1.y, u.z * 2.0 - 1.0);
   var tau = 0.0; var t = 0.0; var dt = 0.012;
   for (var s = 0; s < 72; s++) {
@@ -136,7 +140,7 @@ const SHADOW_CS = COMMON + /* wgsl */`
     tau += dens(q, dt * U.p2.x).x * dt;
     t += dt; dt = min(dt * 1.04, 0.06);
   }
-  textureStore(outT, id, vec4f(tau * U.sun.w, 0.0, 0.0, 1.0));
+  textureStore(outT, id, vec4f(tau * U.sun.w, 0.0, 0.0, 1.0));   // (gCut: see SHADOW_CS's head)
 }`;
 
 const SHADOW_LOOKUP = /* wgsl */`
@@ -254,7 +258,9 @@ fn term(k: i32, p: vec3f, d: vec3f, tau: f32) -> vec3f {
 }
 /** The source function at p for a ray along d: what stage shows which terms. */
 fn source(p: vec3f, d: vec3f, stage: f32) -> vec3f {
+  gCut = 0.0;
   let tau = sunTau(p);
+  gCut = 1.0;
   if (stage < 5.5 && stage > 4.5) { return vec3f(exp(-tau)) * 0.35; }
   if (U.fwd.w > 0.5) { return term(i32(U.fwd.w) - 1, p, d, tau); }
   var S = term(0, p, d, tau);
@@ -273,8 +279,9 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
   }
   let de = dens(p, 3.0);
   if (de.x <= 0.0) { return vec4f(0.0); }
-  if (stage < 4.5) { return vec4f(ramp3(de.x), 1.0); }
-  if (stage < 5.5) { return vec4f(ramp3(exp(-sunTau(p))), 1.0); }
+  // Density stages: the skin, by depth under the surface (the first 150 m, where the voxels' shape and the erosion are)
+  if (stage < 4.5) { return vec4f(ramp3(sat(-de.y / 150.0)) * (0.55 + 0.45 * de.x), 1.0); }
+  if (stage < 5.5) { gCut = 0.0; let tr = exp(-sunTau(p)); gCut = 1.0; return vec4f(ramp3(tr), 1.0); }
   return vec4f(tone(source(p, d, stage)), 1.0);
 }
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
@@ -297,7 +304,7 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
     let n = i32(U.p2.w);
     for (var k = 0; k < n; k++) {
       let s = U.spheres[k]; let oc = o - s.xyz; let b = dot(oc, d); let c = dot(oc, oc) - s.w * s.w; let h = b * b - c;
-      if (h > 0.0) { let t = -b - sqrt(h); if (t > 0.0 && t < tb && (o + d * t).x < U.p0.y) { tb = t; nb = normalize(o + d * t - s.xyz); } }
+      if (h > 0.0) { let t = -b - sqrt(h); if (t > 0.0 && t < tb) { tb = t; nb = normalize(o + d * t - s.xyz); } }
     }
     if (tb < 1e8) { col = vec3f(0.78, 0.8, 0.84) * (0.18 + 0.75 * max(dot(nb, U.sun.xyz), 0.0)) + vec3f(0.05, 0.07, 0.11) * (0.5 + 0.5 * nb.y); }
     return vec4f(pow(col, vec3f(1.0 / 2.2)), 1.0);
