@@ -108,6 +108,11 @@ pub trait Env<T: Scalar = f64> {
     fn span_gradient(&self, _t: Time, _pos: V<Inertial>, _att: Rot<Body, Inertial>, _span: f64, _length: f64) -> Option<[f64; 3]> {
         None
     }
+    /// The air's water vapour at `pos`: its mixing ratio, kg of water per kg of dry air. `None` (the default) where the
+    /// world carries no humidity; then a vehicle takes it from its own scenario. Plain numbers, like the gradients.
+    fn moisture(&self, _t: Time, _pos: V<Inertial>) -> Option<f64> {
+        None
+    }
 }
 
 pub const SEA_LEVEL_DENSITY: f64 = 1.225;

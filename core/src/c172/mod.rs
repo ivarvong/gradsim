@@ -1297,7 +1297,12 @@ pub fn spawn<E: Env>(veh: &C172, env: &E, anchor: &Anchor, how: Spawn, scenario:
     };
     let fuel = scenario.fuel;
     let (static_p, _) = observe::pressures(env, Time::EPOCH, &motion);
-    let moisture = scenario.moisture(ambient, static_p);
+    // The scenario's own humidity lines (an instructor's setting) win; otherwise the weather's air, if it has any.
+    let own = scenario.dew_point.is_some() || scenario.humidity.is_some() || scenario.carb_icing;
+    let moisture = match env.moisture(Time::EPOCH, motion.pos) {
+        Some(r) if !own => r,
+        _ => scenario.moisture(ambient, static_p),
+    };
     let (oil, plant) = match scenario.engine {
         scenario::EngineStart::Running => (ambient + 0.6 * OIL_RISE, Powerplant::warm(moisture)),
         scenario::EngineStart::Cold => (ambient, Powerplant::cold(ambient, moisture)),

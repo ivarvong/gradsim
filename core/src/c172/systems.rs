@@ -52,8 +52,9 @@ impl Surface {
     }
 }
 
-/// Rolling resistance on short dry grass. CALIBRATED (see `Surface::friction`).
-pub const GRASS_ROLLING: f64 = 0.052;
+/// Rolling resistance on short dry grass. CALIBRATED (see `Surface::friction`): 0.053 gives 1.150 on the merged model
+/// (fd-frontier alone wanted 0.046; its aerodynamics with this branch's engine refit roll 811 ft paved, 933 ft grass).
+pub const GRASS_ROLLING: f64 = 0.053;
 
 /// What a scenario can make fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

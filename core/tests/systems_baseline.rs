@@ -142,13 +142,16 @@ fn the_motion_through_the_systems_flights() {
     //   intake's moisture at saturation, the idle EGT) start from it. Shown by putting the old expression back in
     //   `ambient_temperature` alone: all six return to the hashes before (2c90e526288f1e72, e648acfdcb7a0bda,
     //   181c9e428e8fcfd9). In humid air the two differ by the virtual-temperature excess (2.7 K at Td 20.6 C).
+    // - every flight, at the integration merge of fd-frontier (96d029f): its identified aerodynamics (the flight
+    //   dynamics agent's, not this branch's). Before it: d623fc2978ffef43, b100c3879bd76ae5, 96e3b0f8c4f4a993,
+    //   17aead5f30b3ee56, 1bbe9907c64faaa8, 0624343ddb58613c. The atmos merge after it moved none.
     let now = [
-        0xd623_fc29_78ff_ef43_u64,
-        0xb100_c387_9bd7_6ae5,
-        0x96e3_b0f8_c4f4_a993,
-        0x17ae_ad5f_30b3_ee56,
-        0x1bbe_9907_c64f_aaa8,
-        0x0624_343d_db58_613c,
+        0x1fe4_22a4_0efc_29ab_u64,
+        0x8e62_47e1_f461_79ce,
+        0xa7fc_7ebb_6ee8_75e0,
+        0x589e_a64f_5c8c_3bd6,
+        0xd3cd_6316_2153_515c,
+        0xaa70_d56b_204f_d70f,
     ];
     assert_eq!(got.map(|g| g.1), now);
 }

@@ -235,6 +235,15 @@ impl<T: Scalar> Env<T> for Earth {
         self.weather()?;
         Some(crate::atmos::span_gradient::<Earth>(self, t, pos, &att, span, length))
     }
+    fn moisture(&self, t: Time, pos: V<Inertial>) -> Option<f64> {
+        // The column's dew point at this height, as a mixing ratio at its pressure.
+        let weather = self.weather()?;
+        let Fix { lat, lon, altitude: h, .. } = self.fix(t, pos);
+        let geoid = self.terrain.ground(degrees(lat), degrees(lon)).geoid;
+        let s = weather.column.sample(h - geoid);
+        let e = crate::atmos::moist::saturation_pressure(s.dew_point.min(s.temperature));
+        Some(crate::atmos::moist::EPSILON * e / (s.pressure - e).max(1.0))
+    }
     fn gravity(&self, _t: Time, pos: V<Inertial, T>) -> V<Inertial, T> {
         let r2 = pos.dot(pos);
         let r = num::sqrt(r2);

@@ -478,12 +478,11 @@ fn the_air_at_the_field_is_the_metars() {
     .unwrap();
     let x = s.snapshot();
     let oat = x.outside_air_temperature - 273.15;
-    // KNOWN MISS, not this module's to fix: the C172 reads its OAT from the speed of sound (T = a^2 / (gamma R),
-    // c172/observe), and Env gives the gas's speed of sound from the virtual temperature (right for a, rho and p), so
-    // in humid air the gauge shows the virtual temperature: 2.7 K warm here (Td 20.6 C). The fix is for Env::Gas to
-    // carry the temperature. Asserted as it is, so the fix shows up here.
-    let tv = c.sample(field + 10.0).virtual_temperature - 273.15;
-    row(
+    // The environment hands the aircraft the dry-bulb temperature (Atmosphere::Gas's `temperature`), not the virtual
+    // one its speed of sound carries: 2.7 K apart in this humid air (Td 20.6 C). Until the systems merge the gauge read
+    // the virtual temperature; this row was a KNOWN MISS.
+    let (dry, tv) = (c.sample(field + 10.0).temperature - 273.15, c.sample(field + 10.0).virtual_temperature - 273.15);
+    ok &= row(
         "Archived hour: the C172's OAT 10 m over the field (the report less 0.08 K of dry adiabat)",
         metar[0] - 0.08,
         oat,
@@ -492,9 +491,20 @@ fn the_air_at_the_field_is_the_metars() {
         "C",
         src,
     );
-    assert!(
-        (oat - tv).abs() < 0.01,
-        "the OAT gauge reads the virtual temperature ({tv:.2} C): if it now reads {oat:.2} C, the KNOWN MISS is fixed"
+    assert!((oat - dry).abs() < 0.01, "the OAT gauge reads {oat:.2} C, not the dry-bulb {dry:.2} C (virtual {tv:.2} C)");
+    // The engine breathes the column's water (Env::moisture): its mixing ratio from the dew point at this height, so
+    // the carburettor's icing and the instruments' cloud follow the weather rather than the scenario's dry default.
+    let here = c.sample(field + 10.0);
+    let e = simcore::atmos::moist::saturation_pressure(here.dew_point);
+    let expected = 1000.0 * simcore::atmos::moist::EPSILON * e / (here.pressure - e);
+    ok &= row(
+        "Archived hour: the C172's intake air, water mixing ratio (from the report's dew point)",
+        expected,
+        1000.0 * x.c172.unwrap().engine.moisture,
+        0.05,
+        false,
+        "g/kg",
+        src,
     );
     ok &= row(
         "Archived hour: altimeter set to the report's QNH reads the field elevation",
