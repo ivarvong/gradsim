@@ -159,7 +159,13 @@ const K_CHL = vec3f(2.10, 1.10, 0.90);
 const K_CAR = vec3f(0.02, 0.30, 2.20);
 const K_ANTH = vec3f(0.25, 2.60, 1.60);
 const K_BROWN = vec3f(0.90, 1.60, 2.20);
-const LEAF_R0 = vec3f(0.46, 0.46, 0.40);
+// The leaf's first surface (cuticle, wax, epidermis) reflects a few per cent diffusely BEFORE light meets a pigment
+// (PROSPECT's first interface): grey, so a leaf is never as saturated as its pigments alone. Without it a summer leaf
+// was (0.055, 0.11, 0.02), blue/green 0.18, where measured adaxial spectra give ~0.4 (Gates 1965; LOPEX93), and the
+// canopy read 45% more saturated and yellower than the NAIP photograph of the same stands (notebook n01: median
+// saturation 0.26 against 0.18, blue/green 0.79 against 0.86). Summer leaf now (0.065, 0.114, 0.047).
+const LEAF_RS = vec3f(0.025);
+const LEAF_R0 = vec3f(0.37, 0.37, 0.32);
 const LEAF_T0 = vec3f(0.50, 0.50, 0.40);
 struct Pig { load: vec4f, present: f32 }   // chlorophyll, carotenoid, anthocyanin, brown
 /**
@@ -197,6 +203,6 @@ fn leafPigments(sp: Species, day: f32, treeOff: f32, sunny: f32, lr: f32, gene: 
   return o;
 }
 fn leafAbsorb(p: vec4f) -> vec3f { return K_CHL * p.x + K_CAR * p.y + K_ANTH * p.z + K_BROWN * p.w; }
-fn leafRefl(p: vec4f) -> vec3f { return LEAF_R0 * exp(-leafAbsorb(p)); }
+fn leafRefl(p: vec4f) -> vec3f { return LEAF_RS + LEAF_R0 * exp(-leafAbsorb(p)); }
 fn leafTrans(p: vec4f) -> vec3f { return LEAF_T0 * exp(-0.85 * leafAbsorb(p)) * (1.0 - 0.8 * sat(p.w)); }
 `;

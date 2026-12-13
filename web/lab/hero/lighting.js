@@ -382,8 +382,8 @@ struct Out { @location(0) color: vec4f }
   } else if (matId == ${MAT.leaf}) {
     // A leaf (veg/shaders.js): a thin two-sided scatterer. The normal faces the eye; with the sun behind the blade
     // its light comes through, coloured by the same pigments that colour its reflection (veg/species.js: transmittance
-    // = T0 * (R / R0)^0.85, the Beer-Lambert pair of the reflectance in the albedo), and the sky lights the far side.
-    let T = vec3f(0.50, 0.50, 0.40) * pow(max(albedo, vec3f(1e-4)) / vec3f(0.46, 0.46, 0.40), vec3f(0.85)) * param;
+    // = T0 * ((R - Rs) / R0)^0.85, the Beer-Lambert pair of the reflectance in the albedo), and the sky lights the far side.
+    let T = vec3f(0.50, 0.50, 0.40) * pow(max(albedo - 0.025, vec3f(1e-4)) / vec3f(0.37, 0.37, 0.32), vec3f(0.85)) * param;   // veg/species.js LEAF_RS, LEAF_R0
     let EskyBack = textureSampleLevel(irrT, linWrap, envUv(-N), 0.0).rgb * E0;
     Lo += T / PI * (sunL * sat(-nlRaw) + EskyBack * aoM);
     // Light scattered leaf to leaf inside a sunlit crown: what makes a canopy glow rather than go black in its folds.
