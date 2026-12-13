@@ -53,8 +53,16 @@ struct VOut {
   @location(6) uv: vec4f,
   @location(7) nb: vec3f,
 }
-@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec4f, @location(3) k: vec4u) -> VOut {
+// The packed vertex (32 B: position f32x3, octahedral normal snorm16x2 (Cigolle et al. 2014), chart coordinates f32x2,
+// chart scales f16x2, ids u8x4).
+fn octDecode(e: vec2f) -> vec3f {
+  var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)), n.z); }
+  return normalize(n);
+}
+@vertex fn vs(@location(0) p: vec3f, @location(1) ne: vec2f, @location(2) st: vec2f, @location(4) sc: vec2f, @location(3) k: vec4u) -> VOut {
   var o: VOut;
+  let n = octDecode(ne); let uv = vec4f(st, sc);
   let world = (P.model * vec4f(p, 1.0)).xyz;
   let prevWorld = (P.prevModel * vec4f(p, 1.0)).xyz;
   let rel = curve(world - F.camPos.xyz);
@@ -362,8 +370,16 @@ const GLASS_WGSL = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + PART_WGSL + /* wgsl */`
 @group(1) @binding(0) var<uniform> P: Part;
 @group(1) @binding(1) var<uniform> M: Materials;
 struct VOut { @builtin(position) pos: vec4f, @location(0) world: vec3f, @location(1) normal: vec3f, @location(2) local: vec3f, @location(3) @interpolate(flat) ids: vec4u }
-@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec4f, @location(3) k: vec4u) -> VOut {
+// The packed vertex (32 B: position f32x3, octahedral normal snorm16x2 (Cigolle et al. 2014), chart coordinates f32x2,
+// chart scales f16x2, ids u8x4).
+fn octDecode(e: vec2f) -> vec3f {
+  var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)), n.z); }
+  return normalize(n);
+}
+@vertex fn vs(@location(0) p: vec3f, @location(1) ne: vec2f, @location(2) st: vec2f, @location(4) sc: vec2f, @location(3) k: vec4u) -> VOut {
   var o: VOut;
+  let n = octDecode(ne); let uv = vec4f(st, sc);
   let world = (P.model * vec4f(p, 1.0)).xyz;
   o.pos = F.viewProj * vec4f(curve(world - F.camPos.xyz), 1.0);
   o.world = world; o.normal = (P.model * vec4f(n, 0.0)).xyz; o.local = p; o.ids = k;
@@ -512,13 +528,32 @@ struct Lamps { toBody: mat4x4f, boxMin: vec4f, boxMax: vec4f, count: vec4f, l: a
 }`;
 export const WGSL = { aircraft: AC_WGSL, glass: GLASS_WGSL, lamps: LIGHT_WGSL };
 
-const PART_BYTES = 256, VERT = 44;
+const PART_BYTES = 256, VERT = 32;
 
 /**
  * createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo, opts?) -> { parts, update(s, sPrev,
  * time), draw(pass, mode), drawShadow(pass, cascade), drawForward(pass, mode), setArt(canvas) }: the interface of the
  * old lab/hero/aircraft.js. `model` is aircraft/index.js loadAircraft()'s (build.js's output, baked or built).
  */
+/** The packed vertex buffer (VERT = 32 B; render.js `buffers`): 44 -> 32 B a vertex, 27 % of the geometry's memory. */
+const f16 = (() => { const f = new Float32Array(1), u = new Uint32Array(f.buffer); return (v) => {
+  f[0] = v; const x = u[0], sgn = (x >>> 16) & 0x8000, e = ((x >>> 23) & 0xff) - 127 + 15, m = x & 0x7fffff;
+  if (e <= 0) return sgn; if (e >= 31) return sgn | 0x7bff; return sgn | (e << 10) | (m >>> 13); }; })();
+export function packVertices(P, N, UV, IDS) {
+  const n = P.length / 3, raw = new ArrayBuffer(n * VERT), f = new Float32Array(raw), i16 = new Int16Array(raw), u16 = new Uint16Array(raw), u8 = new Uint8Array(raw);
+  for (let k = 0; k < n; k++) {
+    const o = k * 8;
+    f[o] = P[k * 3]; f[o + 1] = P[k * 3 + 1]; f[o + 2] = P[k * 3 + 2];
+    // Octahedral normal (Cigolle et al. 2014), snorm16.
+    let x = N[k * 3], y = N[k * 3 + 1], z = N[k * 3 + 2]; const l = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1;
+    x /= l; y /= l; if (z / l < 0) { const ox = x; x = (1 - Math.abs(y)) * (ox >= 0 ? 1 : -1); y = (1 - Math.abs(ox)) * (y >= 0 ? 1 : -1); }
+    i16[o * 2 + 6] = Math.round(Math.max(-1, Math.min(1, x)) * 32767); i16[o * 2 + 7] = Math.round(Math.max(-1, Math.min(1, y)) * 32767);
+    f[o + 4] = UV[k * 4]; f[o + 5] = UV[k * 4 + 1];
+    u16[o * 2 + 12] = f16(UV[k * 4 + 2]); u16[o * 2 + 13] = f16(UV[k * 4 + 3]);
+    u8[k * VERT + 28] = IDS[k * 4]; u8[k * VERT + 29] = IDS[k * 4 + 1]; u8[k * VERT + 30] = IDS[k * 4 + 2]; u8[k * VERT + 31] = IDS[k * 4 + 3];
+  }
+  return raw;
+}
 export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo) {
   const { device } = gpu;
   const mod = await shader(gpu, "aircraft2", AC_WGSL), fmod = await shader(gpu, "glass2", GLASS_WGSL);
@@ -530,7 +565,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     { binding: 3, visibility: FR, buffer: { type: "read-only-storage" } }, { binding: 4, visibility: FR, buffer: { type: "read-only-storage" } },
     { binding: 5, visibility: FR, texture: {} }, { binding: 6, visibility: FR, texture: {} }, { binding: 7, visibility: FR, sampler: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
-  const buffers = [{ arrayStride: VERT, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x4" }, { shaderLocation: 3, offset: 40, format: "uint8x4" }] }];
+  const buffers = [{ arrayStride: VERT, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "snorm16x2" }, { shaderLocation: 2, offset: 16, format: "float32x2" }, { shaderLocation: 4, offset: 24, format: "float16x2" }, { shaderLocation: 3, offset: 28, format: "uint8x4" }] }];
   const pipeline = device.createRenderPipeline({
     label: "aircraft2", layout, vertex: { module: mod, entryPoint: "vs", buffers },
     fragment: { module: mod, entryPoint: "fs", targets: gbufFormats.map((format) => ({ format })) },
@@ -575,22 +610,15 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   // LOD tiers: the model's own parts are tier 0, model.lods[i] tier i + 1 (index.js). One uniform slot per part of every tier.
   const tiers = [model, ...(model.lods ?? [])];
   const parts = tiers.flatMap((m, t) => m.parts.map((p) => ({ ...p, tier: t }))).map((p) => {
-    const n = p.positions.length / 3, raw = new ArrayBuffer(n * VERT), f = new Float32Array(raw), u = new Uint8Array(raw);
-    for (let k = 0; k < n; k++) {
-      const o = k * 11;
-      f[o] = p.positions[k * 3]; f[o + 1] = p.positions[k * 3 + 1]; f[o + 2] = p.positions[k * 3 + 2];
-      f[o + 3] = p.normals[k * 3]; f[o + 4] = p.normals[k * 3 + 1]; f[o + 5] = p.normals[k * 3 + 2];
-      f[o + 6] = p.uvs[k * 4]; f[o + 7] = p.uvs[k * 4 + 1]; f[o + 8] = p.uvs[k * 4 + 2]; f[o + 9] = p.uvs[k * 4 + 3];
-      u[k * VERT + 40] = p.ids[k * 4]; u[k * VERT + 41] = p.ids[k * 4 + 1]; u[k * VERT + 42] = p.ids[k * 4 + 2]; u[k * VERT + 43] = p.ids[k * 4 + 3];
-    }
+    const raw = packVertices(p.positions, p.normals, p.uvs, p.ids), n = p.positions.length / 3;
     return { ...p, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
   // The propeller disc: a unit disc in the local yz plane.
-  const SEG = 64, dv = new ArrayBuffer((SEG + 2) * VERT), df = new Float32Array(dv), di = new Uint32Array(SEG * 3);
-  for (let k = 0; k <= SEG; k++) { const a = k / SEG * 2 * Math.PI; df.set([0, Math.cos(a), Math.sin(a), 1, 0, 0], (k + 1) * 11); }
-  df.set([0, 0, 0, 1, 0, 0], 0);
+  const SEG = 64, dp = new Float32Array((SEG + 2) * 3), dn = new Float32Array((SEG + 2) * 3), di = new Uint32Array(SEG * 3);
+  for (let k = 0; k <= SEG; k++) { const a = k / SEG * 2 * Math.PI; dp.set([0, Math.cos(a), Math.sin(a)], (k + 1) * 3); dn.set([1, 0, 0], (k + 1) * 3); }
+  dn.set([1, 0, 0], 0);
   for (let k = 0; k < SEG; k++) di.set([0, k + 1, k + 2], k * 3);
-  const disc = { vb: mk(new Uint8Array(dv), GPUBufferUsage.VERTEX), ib: mk(di, GPUBufferUsage.INDEX), count: di.length };
+  const disc = { vb: mk(new Uint8Array(packVertices(dp, dn, new Float32Array((SEG + 2) * 4), new Uint8Array((SEG + 2) * 4))), GPUBufferUsage.VERTEX), ib: mk(di, GPUBufferUsage.INDEX), count: di.length };
 
   // ---- Uniforms: parts, materials, charts.
   const slots = parts.length + 1;
@@ -676,7 +704,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
       // Each tier on its own (a tier must not occlude another).
       let r = null;
       for (let t = 0; t < tiers.length; t++) {
-        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t).map((p) => ({ ...p, opaque: !p.transparent })), { directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? (t ? 2048 : 3072)) });
+        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t).map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? (t ? 2048 : 3072)) });
         r ??= q;
       }
       hasBake = true; model.aoBake = r;
