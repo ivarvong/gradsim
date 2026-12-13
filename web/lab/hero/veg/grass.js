@@ -32,7 +32,7 @@ const VERTS = BLADES * SEG * 6;
 
 const grassWGSL = () => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + GBUF_WGSL + PIGMENT_WGSL + /* wgsl */`
 struct VegU { season: vec4f, wind: vec4f, range: vec4f, range2: vec4f }
-struct GrassU { win: vec4f, misc: vec4f }   // window origin x, z (texel 0 centre), 1 / texel, texels; misc: draw (0/1), max distance, spare
+struct GrassU { win: vec4f, misc: vec4f }   // window origin x, z (texel 0 centre), 1 / texel, texels; misc: draw (0/1), max distance, mown blade normal's lean to up, mown blade width (x spacing)
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(1) @binding(0) var<uniform> V: VegU;
 @group(1) @binding(1) var<uniform> GU: GrassU;
@@ -72,30 +72,42 @@ struct GOutV {
   let dist = distance(c, F.camPos.xz);
   if (dist > GU.misc.y) { return o; }
   let cv = cover(c);
-  // Thin with distance so the far rings read as texture, and to the photo's density.
-  let keep = cv.r * (1.0 - smoothstep(GU.misc.y * 0.7, GU.misc.y, dist));
-  if (hash21(cell * 1.913 + 7.7) > keep) { return o; }
-  let b = vi / ${SEG * 6}u; let k = vi % ${SEG * 6}u;
+  let tall = cv.b;
+  // Thin with distance so the far rings read as texture, and to the photo's density. A mown lawn is a closed sward
+  // wherever it is turf at all: thinning its clumps by the NDVI left bare ground between tufts; a meadow stays patchy.
+  let dens = mix(smoothstep(0.02, 0.2, cv.r), cv.r, tall);
+  let keep = dens * (1.0 - smoothstep(GU.misc.y * 0.7, GU.misc.y, dist));
+  if (tall >= 0.5 && hash21(cell * 1.913 + 7.7) > keep) { return o; }
+  // A meadow clump: ${BLADES} blades of ${SEG} segments. Mown turf: the same vertices as ${BLADES * SEG} short straight blades
+  // scattered over the whole cell, so the sward closes instead of standing in tufts.
+  let mown = tall < 0.5;
+  let per = select(${SEG * 6}u, 6u, mown);
+  let b = vi / per; let k = vi % per;
   let quad = array<vec2f, 6>(vec2f(-1, 0), vec2f(1, 0), vec2f(1, 1), vec2f(-1, 0), vec2f(1, 1), vec2f(-1, 1))[k % 6u];
   let seg = f32(k / 6u);
-  let t = (seg + quad.y) / ${SEG}.0;
+  let t = (seg + quad.y) / select(${SEG}.0, 1.0, mown);
   let rb = hash22(cell * 3.17 + f32(b) * 1.37);
   let r3 = hash21(cell * 5.31 + f32(b) * 2.11);
   // The blade: height by the sward's kind (mown 6-9 cm, meadow 0.3-0.7 m), width widening with the clump spacing.
-  let tall = cv.b;
   let H = mix(0.06 + 0.04 * rb.x, 0.3 + 0.45 * rb.x * rb.x, tall) * (0.75 + 0.5 * cv.r);
   // A drawn blade stands for the shoots of its share of the clump (a lawn has ~20,000 shoots per m^2; we draw 80 at
   // the finest spacing), so it is as wide as that share: about a quarter of the clump spacing, tapering to the tip.
-  let W = s * mix(0.11, 0.07, tall) * (1.0 - 0.85 * t * t);
+  let W = s * mix(GU.misc.w, 0.07, tall) * (1.0 - 0.85 * t * t);
   let az = rb.y * 6.2831853;
-  let base = c + (vec2f(cos(az * 1.7), sin(az * 1.3)) * 0.45 * s) * (0.3 + 0.7 * r3);
+  var base = c + (vec2f(cos(az * 1.7), sin(az * 1.3)) * 0.45 * s) * (0.3 + 0.7 * r3);
+  if (mown) {
+    // Thinned blade by blade (a whole cell dropped left bare patches the size of the clump spacing).
+    if (hash21(cell * 1.913 + f32(b) * 0.611 + 7.7) > keep) { return o; }
+    base = (cell + hash22(cell * 7.13 + f32(b) * 0.917 + 0.31)) * s;
+  }
   let face = vec3f(cos(az), 0.0, sin(az));
   let side = vec3f(-face.z, 0.0, face.x);
   // Curvature: a leaning blade arcs over under its own weight (more for tall, dry stems).
   let lean = (0.25 + 0.6 * r3) * mix(0.6, 1.0, tall);
   let y0 = hgt(base);
   var p = vec3f(base.x, y0, base.y) + face * (lean * t * t * H) + vec3f(0.0, H * t * (1.0 - 0.35 * lean * t), 0.0) + side * (quad.x * W);
-  let n = normalize(mix(face, vec3f(0.0, 1.0, 0.0), 0.35) + side * quad.x * 0.25);
+  // A mown sward is lit like the surface it makes (the blades' tops face the sky), a meadow's blades like blades.
+  let n = normalize(mix(face, vec3f(0.0, 1.0, 0.0), select(0.35, GU.misc.z, mown)) + side * quad.x * 0.25);
   // Wind: the scene's gust field, a cantilever (displacement ~ t^2).
   let wv = vec4f(rb.y, t, 1.0, 3.0);
   let rootW = vec3f(base.x, y0, base.y);
@@ -107,7 +119,8 @@ struct GOutV {
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(p + d0 - F.prevCamPos.xyz), 1.0);
   o.n = n; o.rel = rel;
-  o.blade = vec4f(t, quad.x, cv.g, r3);
+  // Mown turf is watered and cut young: it browns far less than the NDVI's dryness says for a meadow.
+  o.blade = vec4f(t, quad.x, cv.g * mix(0.4, 1.0, tall), r3);
   return o;
 }
 @fragment fn fs(i: GOutV, @builtin(front_facing) ff: bool) -> GOut {
@@ -128,7 +141,7 @@ struct GOutV {
   return o;
 }`;
 
-// The window's heights: the drawn ground at each texel centre (+ ?grassLift m, a debug aid).
+// The window's heights: the drawn ground at each texel centre.
 const heightWGSL = () => groundWGSL(1) + /* wgsl */`
 struct GrassU { win: vec4f, misc: vec4f }
 @group(0) @binding(0) var<uniform> GU: GrassU;
@@ -136,7 +149,7 @@ struct GrassU { win: vec4f, misc: vec4f }
 @compute @workgroup_size(8, 8) fn heights(@builtin(global_invocation_id) id: vec3u) {
   if (f32(id.x) >= GU.win.w || f32(id.y) >= GU.win.w) { return; }
   let xz = GU.win.xy + vec2f(id.xy) / GU.win.z;
-  textureStore(hOut, vec2i(id.xy), vec4f(drawnGroundH(xz, 0.0) + GU.misc.z, 0.0, 0.0, 1.0));
+  textureStore(hOut, vec2i(id.xy), vec4f(drawnGroundH(xz, 0.0), 0.0, 0.0, 1.0));
 }`;
 
 export const WGSL = {};
@@ -185,7 +198,7 @@ export async function createGrass(ctx, { vegB, vegmap }) {
     const at = (a, b) => arr[((i + a) * vegmap.cols + j + b) * nch + ch];
     return ((at(0, 0) * (1 - u) + at(0, 1) * u) * (1 - v) + (at(1, 0) * (1 - u) + at(1, 1) * u) * v) / 255;
   };
-  const D = new Uint8Array(WIN * WIN * 4), ALL = Q.get("grassAll") === "1", LIFT = Number(Q.get("grassLift") ?? 0);
+  const D = new Uint8Array(WIN * WIN * 4), ALL = Q.get("grassAll") === "1", MOWN = (Q.get("grassMown") ?? "0.7,0.035").split(",").map(Number);   // normal lean to up, blade width
   let densSum = 0;
   let centre = null;
   const stats = { rebuilds: 0, rebuildMs: 0, drawn: false };
@@ -220,7 +233,7 @@ export async function createGrass(ctx, { vegB, vegmap }) {
       stats.drawn = draw;
       if (!draw) return;
       if (!centre || Math.max(Math.abs(eye[0] - centre[0]), Math.abs(eye[2] - centre[1])) > WIN * TEXEL / 4) rebuild(Math.round(eye[0] / 8) * 8, Math.round(eye[2] / 8) * 8);
-      GUd.set([1, MAXD, LIFT, 0], 4);
+      GUd.set([1, MAXD, MOWN[0], MOWN[1]], 4);
       device.queue.writeBuffer(guB, 0, GUd);
       // The drawn ground moves with the clipmap's levels (terrain.update ran before this): re-derive every frame.
       const enc = device.createCommandEncoder({ label: "veg grass heights" }), cp = enc.beginComputePass();
