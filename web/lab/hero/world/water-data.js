@@ -1,6 +1,6 @@
 // Water bodies as fields: where the shore is, how deep the water is, what its surface height is, what kind of water
 // it is, and how the wind reaches it. Built at start-up from the loaded world (world.water: the NHD mask, the
-// features with their levels and tidal flags; world.terrain: the hydro-flattened DEM; world.canopy; world.far), with
+// features with their levels and tidal flags; world.terrain: the hydro-flattened DEM; world.canopy; world.farfield), with
 // nothing about any particular region in the code: a region changes the answer only through its data and, if it
 // has one, through `world.water.optics` (per-feature overrides of the table below).
 //
@@ -12,6 +12,7 @@
 //     sampleLevel(x, z), sampleDepth(x, z), sampleShore(x, z), typeAt(x, z) }
 //
 // Everything here is plain arrays (it runs in node for checks); uploadWaterField makes the textures.
+import { toW } from "../data/frame.js";
 
 /**
  * Optical water types. Per channel (R, G, B ~ 620, 540, 460 nm), per metre:
@@ -232,15 +233,23 @@ export function buildWaterField(world, opts = {}) {
   return field;
 }
 
-/** Beyond the region: Blue Marble's water mask and a surface level (the sea, or the far relief's own flattened water where it stands well above it). */
+/** Beyond the region: the far field's inner tier (data/farfield.js: 3DEP heights, MODIS water fraction in the colour's
+ *  alpha) on its own grid, which is a W rectangle (W is affine in latitude and longitude), and a surface level (the
+ *  sea, or the ground's own flattened water where it stands well above it). Only the inner tier: past it (about
+ *  170 km) the terrain's far ground carries the water's colour itself. */
 function farField(world, sea) {
-  const Fa = world.far; if (!Fa) return null;
-  const m = Fa.size * Fa.size, data = new Float32Array(m * 4);
-  for (let k = 0; k < m; k++) {
-    const h = Fa.heights[k];
-    data[k * 4] = h > sea + 6 ? h : sea; data[k * 4 + 1] = Fa.color[k * 4 + 3] / 255;
+  const t = world.farfield?.tiers?.inner; if (!t) return null;
+  const S = t.size, b = t.box, dLat = (b.north - b.south) / S, dLon = (b.east - b.west) / S, C = t.colour;
+  const data = new Float32Array(S * S * 4);
+  for (let i = 0; i < S; i++) {
+    const ci = Math.min(C.height - 1, Math.floor((i + 0.5) / S * C.height));
+    for (let j = 0; j < S; j++) {
+      const k = i * S + j, h = t.heights[k], cj = Math.min(C.width - 1, Math.floor((j + 0.5) / S * C.width));
+      data[k * 4] = h > sea + 6 ? h : sea; data[k * 4 + 1] = C.data[(ci * C.width + cj) * 4 + 3] / 255;
+    }
   }
-  return { size: Fa.size, x0: Fa.x0, z0: Fa.z0, dx: Fa.dx, dz: Fa.dz, data };
+  const [x0, , z0] = toW(b.south + 0.5 * dLat, b.west + 0.5 * dLon), [x1, , z1] = toW(b.south + 1.5 * dLat, b.west + 1.5 * dLon);
+  return { size: S, x0, z0, dx: x1 - x0, dz: z1 - z0, data };
 }
 
 /**

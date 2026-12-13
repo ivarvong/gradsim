@@ -42,8 +42,8 @@ fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt *
  *  a view at cosine c to the sun; o: the baked openness (0.4 + 0.6 sky visibility). Terms 1-4 and 7-8 of the lab's
  *  source (lab.js term(): octaves after Wrenninge et al. 2013, each slower through the cloud and broader in angle),
  *  weighted by MS_FIT: a least-squares fit to the lab's path tracer over four suns (labfit2.py), not to taste.
- *  Terms 5 and 6 are the sky's and the ground's mean radiance through the baked visibility. hg: HG at g 0.5 for c. */
-const MS_FIT = array<f32, 8>(0.0, 0.0, 0.0, 0.126, 0.593, 0.923, 0.554, 0.0);
+ *  Term 9 (the face's orientation to the sun) is added in the march. Terms 5 and 6 are the sky's and the ground's mean radiance through the baked visibility. hg: HG at g 0.5 for c. */
+const MS_FIT = array<f32, 10>(0.0, 0.0, 0.0, 0.063, 0.503, 0.805, 0.486, 0.345, 0.141, 0.023);   // F04 (term 10, Lommel-Seeliger, is left out of the march: 0.023)
 fn msFit(tau: f32, hg: f32, o: f32) -> f32 {
   let iso = 1.0 / (4.0 * 3.14159265);
   return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + MS_FIT[3] * iso * exp(-0.03 * tau))
@@ -81,17 +81,18 @@ export function growSkeleton(kind, seed) {
   const scale = Math.min(1, 0.45 + 0.35 * K.H);
   const CEIL = K.H * 1.3 + 0.2 - 0.12;   // the volume's top, less room for the march's billows: nothing may be cut flat by it   // low clouds: smaller plumes (a humilis is a heap of small mounds)
   for (let i = 0; i < K.plumes; i++) {
-    const main = i === 0, shoulder = i > 0 && i < 3;
-    const d = main ? R(0, 0.12) : shoulder ? R(0.2, 0.36) : R(0.3, 0.52);
+    const nSh = K.H > 1.2 ? 4 : 2;   // tall clouds: more shoulders, so the crown is broad (a congestus is wide at the top, not a cone)
+    const main = i === 0, shoulder = i > 0 && i <= nSh;
+    const d = main ? R(0, 0.12) : shoulder ? R(0.22, 0.4) : R(0.3, 0.52);
     const a = main ? R(0, 6.2832) : i * 2.39996 + R(-0.4, 0.4);
-    const top = K.H * (main ? R(0.9, 0.97) : shoulder ? R(0.55, 0.85) : R(0.25, 0.55));
+    const top = K.H * (main ? R(0.9, 0.97) : shoulder ? (K.H > 1.2 ? R(0.68, 0.9) : R(0.55, 0.85)) : R(0.25, 0.55));
     const r0 = R(...K.r0) * scale * (main ? 1.12 : shoulder ? 1.0 : 0.85);
     let x = d * Math.cos(a), z = d * Math.sin(a), y = r0 * 0.6;
     const yHead = Math.max(Math.min(top - r0 * 1.2, CEIL - r0 * 1.2 - 0.25), y);
     while (spheres.length < MAX_SPHERES * 0.12) {
       const f = Math.min(1, y / Math.max(top, 1e-3));
       const head = y >= yHead;
-      const r = r0 * (head ? 1.2 : (0.85 + 0.3 * f) * R(0.9, 1.1));
+      const r = r0 * (head ? 1.3 : (0.85 + 0.3 * f) * R(0.9, 1.1));
       const dist = Math.hypot(x, z);
       if (dist + r > LIM) { const k = Math.max(0, LIM - r) / Math.max(dist, 1e-6); x *= k; z *= k; }
       spheres.push([x, Math.max(y, r * 0.5), z, r]);

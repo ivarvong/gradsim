@@ -12,7 +12,7 @@ struct Shadow {
   texel: vec4f,               // world metres per shadow texel, per cascade
   farMap: vec4f,              // far shadow: x0, z0, 1/width, 1/height in W (uv = (xz - x0z0) * inv)
   params: vec4f,              // shadow map size, far-shadow on, canopy shell start (m), sky visibility ready (skyvis.js)
-  ac: vec4f,                  // the aircraft's layer: half side and depth half range (m), metres a texel, on, 0
+  ac: vec4f,                  // the aircraft's layer: half side and depth half range (m), metres a texel, on; w: contact shadows on
 }`;
 
 export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4, leaf: 5 };
@@ -200,6 +200,32 @@ fn aircraftShadow(rel: vec3f, N: vec3f, nl: f32, rot: f32) -> f32 {
   }
   return s / f32(n);
 }
+/**
+ * Screen-space contact shadow: a short march toward the light through the depth buffer, for the detail the shadow
+ * maps' texels cannot hold (a wheel on the ramp, a seam, a panel edge, a pebble). The ray is (0.1 .. 2 m) long,
+ * growing with distance so it covers a few cascade texels; a hit is a depth sample in front of the ray by less than a
+ * thickness (so the silhouette of something far in front casts nothing). After the approach of Sousa, Wihlidal et al.
+ * (Crytek / EA, "contact shadows") and Bend Studio's screen-space shadows (Days Gone, 2019): one jittered ray, 12 steps,
+ * TAA resolves the jitter. APPROXIMATION: what the screen does not see casts nothing; the thickness is a guess.
+ */
+fn contactShadow(rel: vec3f, N: vec3f, dist: f32, rot: f32) -> f32 {
+  let len = clamp(0.02 * dist, 0.1, 2.0);
+  let o = rel + N * (0.002 + 0.0004 * dist);
+  let size = vec2f(textureDimensions(depthT));
+  for (var k = 0; k < 12; k++) {
+    let t = len * (f32(k) + rot) / 12.0;
+    let c = F.viewProj * vec4f(o + F.sunDir.xyz * t, 1.0);
+    if (c.w <= 0.0) { break; }
+    let uv = vec2f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+    if (any(uv <= vec2f(0.0)) || any(uv >= vec2f(1.0))) { break; }
+    let d = textureLoad(depthT, vec2i(uv * size), 0);
+    if (d <= 0.0) { continue; }
+    let sceneZ = F.misc.z / d;
+    let dz = c.w - sceneZ;
+    if (dz > 0.002 * c.w && dz < 0.25 + 0.01 * c.w) { return 0.0; }
+  }
+  return 1.0;
+}
 fn sunShadow(rel: vec3f, xz: vec2f, dist: f32, N: vec3f, nl: f32, px: vec2f) -> f32 {
   let rot = ign(px, F.misc.y);
   return min(sunShadowWorld(rel, xz, dist, N, nl, rot), aircraftShadow(rel, N, nl, rot));
@@ -309,6 +335,8 @@ struct Out { @location(0) color: vec4f }
   let nv = max(dot(N, V), 1e-3);
   var shadow = 1.0;
   if (nl > 0.0 || matId == ${MAT.foliage} || matId == ${MAT.leaf}) { shadow = sunShadow(rel, xz, dist, N, max(nl, 0.15), i.pos.xy) * crownSun; }
+  // Contact shadows on solid surfaces only (leaves are their own crown's business; water is shaded apart).
+  if (shadow > 0.0 && nl > 0.0 && S.ac.w > 0.5 && (matId == ${MAT.default} || matId == ${MAT.clearcoat})) { shadow *= contactShadow(rel, N, dist, ign(i.pos.xy, F.misc.y + 17.0)); }
   let hKm = max((worldY - F.camPos.w) * 0.001, 0.0005);
   let Esun = E0 * sunTrans(transT, lin, hKm, sun.y) * cloudShadow(xz, worldY - F.camPos.w);
   let sunL = Esun * shadow;

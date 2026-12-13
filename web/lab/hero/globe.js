@@ -1,0 +1,194 @@
+// The far field: the Earth from the edge of the baked region to the horizon, as part of the terrain's clipmap.
+//
+// Why the clipmap and not a second mesh (README "Far field"): the clipmap's last ring already reaches 524 km (12
+// levels, 4 km posts), past the horizon from 45,000 ft over the sea; one mesh evaluated by one height function has no
+// seam to hide (no gap, no overlap, no double draw) and its levels already meet without cracks. What it lacked was
+// data (ETOPO at 1.25 km over +-160 km, Blue Marble at 5 km) and geometry (W is flat and the renderer curves it by
+// d^2/2R about the camera, with W's affine chart's scale error, 4 % 300 km north). This file supplies both:
+//   - data (data/farfield.js): two lat-lon tiers about the region, 3DEP heights at 164 m / 655 m posts with mips
+//     (each vertex samples the mip its clipmap spacing needs: distance-based, so two levels sharing an edge sample the
+//     same heights), Blue Marble October 500 m with the MODIS water fraction, and a detail texture taken from the
+//     region's own photograph (hex-tiled), so the 500 m colour has field-and-wood structure below its pixels;
+//   - geometry (geoRel): each vertex's true place on the WGS-84 ellipsoid relative to the camera, in the camera's
+//     east-up-south axes, computed in differences (no 6,378 km numbers in f32: centimetres at 1,000 km), blended in
+//     from W's parabola between gGeo.w and gMisc.z of horizontal distance (20 -> 80 km), where the two agree to the
+//     chart's scale error (0 at the region, 0.4 % 30 km off it): the near scene, its trees, buildings and shadows,
+//     stays in W exactly as before; the ground beyond is the ellipsoid. Normals are turned by the same rotation (the
+//     local vertical at 300 km is 2.7 degrees from the camera's).
+// Depth: the projection is reversed-Z with an infinite far plane (renderer.js updateUniforms: proj [.., 0, -1, 0, 0,
+// near, 0]) into depth32float: depth = near / z, relative precision 2^-24 at any distance (5 cm at 500 km).
+import { tex, mipCount } from "./gpu.js";
+import { LAT0, LON0, M_NORTH, M_EAST } from "./data/frame.js";
+
+export const GEO_BLEND = [20000, 80000];   // true-ellipsoid blend over this horizontal distance (m), CHOSEN
+export const DETAIL_STRENGTH = 1.0;        // the detail's log2 contrast multiplier, CHOSEN (1 = the photo's own)
+export const DETAIL_CELL = 1800;           // hex lattice cell (m): each cell takes the detail from its own place, CHOSEN
+
+/** Fields appended to terrain.js's Terrain uniform struct. */
+export const GLOBE_UNIFORM_FIELDS = /* wgsl */`
+  gIn: vec4f,         // far tier inner: west x (W), south z (W), 1/width (m), 1/height (m); uv.y grows north
+  gOut: vec4f,        // far tier outer, the same
+  gGeo: vec4f,        // lat0 (rad), W metres per radian north, per radian east, true-geometry blend start (m)
+  gGain: vec4f,       // Blue Marble linear -> the renderer's albedo: gain rgb; detail tile (m)
+  gMisc: vec4f,       // inner texel (m), outer texel (m), true-geometry blend end (m), detail strength`;
+
+/** Height side (vertex stage and the height-field passes): tiers, their mips, and the far height at a W point. */
+export const farHeightWGSL = (clipN) => /* wgsl */`
+fn tierUv(xz: vec2f, g: vec4f) -> vec2f { return vec2f((xz.x - g.x) * g.z, (g.y - xz.y) * g.w); }
+/** The inner tier's weight: 1 inside, 0 within 2 km of its edge, a 23 km blend between. */
+fn innerW(xz: vec2f) -> f32 {
+  let uv = tierUv(xz, T.gIn);
+  let e = min(min(uv.x, 1.0 - uv.x) / T.gIn.z, min(uv.y, 1.0 - uv.y) / T.gIn.w);
+  return smoothstep(2000.0, 25000.0, e);
+}
+/** log2 of the clipmap's vertex spacing about xz (m), from its distance to the clip centre: the same at a shared
+ *  edge of two levels, so they sample the same heights there. */
+fn farLog2Spacing(xz: vec2f) -> f32 {
+  let d = max(abs(xz.x - T.clip[0].x), abs(xz.y - T.clip[0].y));
+  return log2(max(d * 1.4 / f32(${clipN}), 1.0));
+}
+fn farH(xz: vec2f, ls: f32) -> f32 {
+  let wi = innerW(xz);
+  var h = 0.0;
+  if (wi < 1.0) { h = textureSampleLevel(farT, linC, tierUv(xz, T.gOut), 1, max(ls - log2(T.gMisc.y), 0.0)).r; }
+  if (wi > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gIn), 0, max(ls - log2(T.gMisc.x), 0.0)).r, wi); }
+  return h;
+}
+`;
+
+/** Geometry: true positions on the ellipsoid relative to the camera, and the local frame there. Needs T. */
+export const GEO_WGSL = /* wgsl */`
+const WGS_A: f32 = 6378137.0;
+const WGS_E2: f32 = 0.0066943799901413165;
+/** Camera-relative position of the W point p on the WGS-84 ellipsoid, in the camera's east-up-south axes (W's axes
+ *  there), seen from the camera at W point c. All in differences: f32-safe at any range. */
+fn ellRel(p: vec3f, c: vec3f) -> vec3f {
+  let dphi = -(p.z - c.z) / T.gGeo.y;
+  let dlam = (p.x - c.x) / T.gGeo.z;
+  let phic = T.gGeo.x - c.z / T.gGeo.y;
+  let phi = phic + dphi;
+  let sc = sin(phic); let cc = cos(phic); let s = sin(phi); let co = cos(phi);
+  let wc = sqrt(1.0 - WGS_E2 * sc * sc); let w = sqrt(1.0 - WGS_E2 * s * s);
+  let Nc = WGS_A / wc; let N = WGS_A / w;
+  // N - Nc = a (wc - w) / (w wc), wc^2 - w^2 = e2 sin(phi - phic) sin(phi + phic)
+  let dN = WGS_A * (WGS_E2 * sin(dphi) * sin(phi + phic) / (w + wc)) / (w * wc);
+  let dh = p.y - c.y;
+  let sh = sin(0.5 * dphi);
+  let dcos = -2.0 * sin(phic + 0.5 * dphi) * sh;     // cos(phi) - cos(phic)
+  let dsin = 2.0 * cos(phic + 0.5 * dphi) * sh;      // sin(phi) - sin(phic)
+  let hl = sin(0.5 * dlam); let hav = 2.0 * hl * hl; // 1 - cos(dlam)
+  // Earth-centred, turned so the camera is at longitude 0: X toward it, Y east, Z north.
+  let dX = dN * co + (Nc + c.y) * dcos + dh * co - (N + p.y) * co * hav;
+  let Y = (N + p.y) * co * sin(dlam);
+  let dZ = (1.0 - WGS_E2) * (dN * s + Nc * dsin) + dh * s + c.y * dsin;
+  let n = -sc * dX + cc * dZ; let u = cc * dX + sc * dZ;
+  return vec3f(Y, u, -n);
+}
+fn geoBlend(p: vec3f, c: vec3f) -> f32 { return smoothstep(T.gGeo.w, T.gMisc.z, length(p.xz - c.xz)); }
+/** The camera-relative position drawn for W point p: W's parabola (curve) near, the ellipsoid far. */
+fn geoRel(p: vec3f, c: vec3f) -> vec3f {
+  let k = geoBlend(p, c);
+  let r = curve(p - c);
+  if (k <= 0.0) { return r; }
+  return mix(r, ellRel(p, c), k);
+}
+/** The local east and up at W point p as camera-axis vectors (blended with geoRel's weight); south = cross(e, u). */
+fn geoFrame(p: vec3f, c: vec3f) -> mat2x3f {
+  let k = geoBlend(p, c);
+  if (k <= 0.0) { return mat2x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0)); }
+  let dphi = -(p.z - c.z) / T.gGeo.y;
+  let dlam = (p.x - c.x) / T.gGeo.z;
+  let phic = T.gGeo.x - c.z / T.gGeo.y;
+  let phi = phic + dphi;
+  let sc = sin(phic); let cc = cos(phic); let s = sin(phi); let co = cos(phi);
+  let sl = sin(dlam); let cl = cos(dlam);
+  let U = vec3f(co * sl, cc * co * cl + sc * s, sc * co * cl - cc * s);
+  let E = vec3f(cl, -cc * sl, -sc * sl);
+  return mat2x3f(normalize(mix(vec3f(1.0, 0.0, 0.0), E, k)), normalize(mix(vec3f(0.0, 1.0, 0.0), U, k)));
+}
+`;
+
+/** Fragment side: far albedo (Blue Marble x gain x the photo's detail), water fraction and slope. Needs the terrain
+ *  fragment bindings derFarT (2d-array rg16float), farColorT (2d-array rgba8 sRGB), detailT, aniso, wrapS. */
+export const FAR_FRAG_WGSL = /* wgsl */`
+struct FarS { albedo: vec3f, water: f32, slope: vec2f }
+/** The detail's log2 ratio at xz: a hex-tiled sampling of the photo's high-pass, each lattice vertex taking its own
+ *  random offset and rotation, blended so the variance is kept (the sum of weights squared is normalised). */
+fn farDetail(xz: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
+  let p = xz / ${DETAIL_CELL}.0;
+  let F2 = 0.3660254; let G2 = 0.2113249;
+  let i = floor(p + (p.x + p.y) * F2);
+  let x0 = p - (i - (i.x + i.y) * G2);
+  let o = select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), x0.x > x0.y);
+  let x1 = x0 - o + G2; let x2 = x0 - 1.0 + 2.0 * G2;
+  var w = max(vec3f(0.5) - vec3f(dot(x0, x0), dot(x1, x1), dot(x2, x2)), vec3f(0.0));
+  w = w * w * w; w /= max(w.x + w.y + w.z, 1e-6);
+  var vs = array<vec2f, 3>(i, i + o, i + 1.0);
+  var acc = vec3f(0.0);
+  for (var k = 0; k < 3; k++) {
+    let r = hash22(vs[k] * vec2f(1.31, 0.77) + vec2f(19.1, 7.3));
+    let a = r.x * 6.2831853; let cs = cos(a); let sn = sin(a);
+    let m = mat2x2f(cs, sn, -sn, cs);
+    let q = (m * xz) / T.gGain.w + hash22(vs[k] + vec2f(3.7, 11.9)) * 8.0;
+    let d = textureSampleGrad(detailT, wrapS, q, (m * gx) / T.gGain.w, (m * gy) / T.gGain.w).rgb * 4.0 - 2.0;
+    acc += d * w[k];
+  }
+  return acc / max(length(w), 1e-4);
+}
+fn farTier(xz: vec2f, g: vec4f, layer: i32, gx: vec2f, gy: vec2f, s: ptr<function, vec2f>) -> vec4f {
+  let uv = tierUv(xz, g);
+  let ux = vec2f(gx.x * g.z, -gx.y * g.w); let uy = vec2f(gy.x * g.z, -gy.y * g.w);
+  *s = textureSampleGrad(derFarT, aniso, uv, layer, ux, uy).rg;
+  return textureSampleGrad(farColorT, aniso, uv, layer, ux, uy);
+}
+fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f) -> FarS {
+  let wi = innerW(xz);
+  var c = vec4f(0.0); var sl = vec2f(0.0);
+  if (wi < 1.0) { c = farTier(xz, T.gOut, 1, gx, gy, &sl); }
+  if (wi > 0.0) { var si = vec2f(0.0); c = mix(c, farTier(xz, T.gIn, 0, gx, gy, &si), wi); sl = mix(sl, si, wi); }
+  var o: FarS;
+  o.water = smoothstep(0.35, 0.65, c.a);
+  let det = farDetail(xz, gx, gy) * T.gMisc.w * (1.0 - o.water);
+  o.albedo = c.rgb * T.gGain.rgb * exp2(det);
+  o.slope = sl;
+  return o;
+}
+`;
+
+/** W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height]. */
+const tierW = (b) => [(b.west - LON0) * M_EAST, -(b.south - LAT0) * M_NORTH, 1 / ((b.east - b.west) * M_EAST), 1 / ((b.north - b.south) * M_NORTH)];
+
+/**
+ * GPU side of the far field: the textures (heights r16float, slopes rg16float, colour rgba8 sRGB: 2-layer arrays, inner
+ * and outer, with mips; the detail rgba8 with mips) and the uniform fields (GLOBE_UNIFORM_FIELDS, 5 vec4).
+ */
+export async function createFarField(gpu, mipper, far) {
+  const { device } = gpu;
+  const { inner, outer } = far.tiers, S = inner.size;
+  const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
+  const arr = (label, format, w, h, layers, bpp) => {
+    const t = tex(gpu, label, format, w, h, "scr", { layers: 2, mips: mipCount(w, h) });
+    layers.forEach((data, z) => device.queue.writeTexture({ texture: t, origin: [0, 0, z] }, data, { bytesPerRow: w * bpp }, [w, h, 1]));
+    return t;
+  };
+  const heights = arr("far heights", "r16float", S, S, [f16(inner.heights), f16(outer.heights)], 2);
+  const slopes = arr("far slopes", "rg16float", S, S, [f16(inner.slopes), f16(outer.slopes)], 4);
+  const C = inner.colour;
+  const colour = arr("far colour", "rgba8unorm-srgb", C.width, C.height, [inner.colour.data, outer.colour.data], 4);
+  const D = far.detail;
+  const detail = tex(gpu, "far detail", "rgba8unorm", D.size, D.size, "scr", { mips: mipCount(D.size, D.size) });
+  device.queue.writeTexture({ texture: detail }, D.data, { bytesPerRow: D.size * 4 }, [D.size, D.size]);
+  for (const t of [heights, slopes, colour]) { await mipper.prepare(t.format); for (const z of [0, 1]) await mipper.generate(t, z); }
+  await mipper.prepare(detail.format); await mipper.generate(detail);
+  const al = far.manifest.albedo;
+  const texel = (t) => ((t.box.north - t.box.south) * M_NORTH / t.size);
+  const RADN = M_NORTH * 180 / Math.PI, RADE = M_EAST * 180 / Math.PI;
+  const uniforms = [
+    tierW(inner.box), tierW(outer.box),
+    [LAT0 * Math.PI / 180, RADN, RADE, GEO_BLEND[0]],
+    [...al.ratio_rgb, D.mpp * D.size],
+    [texel(inner), texel(outer), GEO_BLEND[1], DETAIL_STRENGTH],
+  ];
+  const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "repeat", addressModeV: "repeat" });
+  return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box } };
+}

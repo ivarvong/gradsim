@@ -51,15 +51,22 @@ const RT: f32 = 6471.0;
 const AP_MAX_KM: f32 = 120.0;
 const AP_SLICES: f32 = 48.0;
 
-struct Medium { sR: vec3f, sM: f32, ext: vec3f }
+struct Medium { sR: vec3f, sM: vec3f, ext: vec3f }
 fn medium(h: f32, mie: f32) -> Medium {
   let dR = exp(-max(h, 0.0) / 8.0);
   let dM = exp(-max(h, 0.0) / 1.2) * mie;
   let dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
   var m: Medium;
   m.sR = vec3f(5.802e-3, 13.558e-3, 33.1e-3) * dR;
-  m.sM = 3.996e-3 * dM;
-  m.ext = m.sR + vec3f(m.sM + 4.4e-4 * dM * 1.0) + vec3f(0.650e-3, 1.881e-3, 0.085e-3) * dO;
+  // Aerosol: Bruneton's 3.996e-3 / km at 550 nm (x the mie scale; scale height 1.2 km), now wavelength-dependent by
+  // Angstrom's law (Angstrom 1929, "On the atmospheric transmission of sun radiation and on dust in the air"):
+  // beta(lambda) = beta(550) (lambda / 550 nm)^-alpha, alpha = 1.3 (continental aerosol), at the channels' 680, 550,
+  // 440 nm (the Rayleigh coefficients' wavelengths). Grey aerosol scattered only the reddened sunlight's colour and
+  // read as a yellow-brown sheet toward a low sun; the real haze is bluer than the light it scatters.
+  // Vertical optical depth at 550 nm = 4.44e-3 x 1.2 x mie: mie 5 -> AOD 0.027 (very clear; ~115 km visibility).
+  let ang = vec3f(0.7589, 1.0, 1.3365);   // (680/550)^-1.3, 1, (440/550)^-1.3
+  m.sM = 3.996e-3 * dM * ang;
+  m.ext = m.sR + m.sM + vec3f(4.4e-4 * dM) * ang + vec3f(0.650e-3, 1.881e-3, 0.085e-3) * dO;
   return m;
 }
 fn phaseR(c: f32) -> f32 { return 3.0 / (16.0 * PI) * (1.0 + c * c); }
@@ -137,7 +144,7 @@ fn marchSky(tt: texture_2d<f32>, ms: texture_2d<f32>, s: sampler, alt: f32, dir:
     let m = medium(h, mie);
     let Ts = sunTrans(tt, s, h, muS);
     let psi = msLut(ms, s, h, muS);
-    let S = (m.sR * pR + vec3f(m.sM * pM)) * Ts + psi * (m.sR + vec3f(m.sM));
+    let S = (m.sR * pR + m.sM * pM) * Ts + psi * (m.sR + m.sM);
     let Tstep = exp(-m.ext * dt);
     L += T * (S - S * Tstep) / max(m.ext, vec3f(1e-7));
     T *= Tstep;

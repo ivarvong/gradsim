@@ -13,7 +13,7 @@
 // Output (growTree): one vertex buffer of 32-byte vertices and two index lists (L0: everything; L1: no twigs),
 //   0  f32 x 3  position (m; y up; the root collar at the origin)
 //  12  i8 x 3   normal;  i8 occlusion (0..127 = 0..1): the sky seen from here through the crown's own foliage
-//  16  f32 x 2  cards: u, v on the atlas tile (v = 0 at the twig). Bark: u around (fraction) + 2 * floor(radius cm),
+//  16  f32 x 2  cards: u, v on the atlas tile (v = 1 at the twig, as atlas.js paints it). Bark: u around (fraction) + 2 * floor(radius cm),
 //               v along the stem in metres
 //  24  u8 x 4   atlas tile (0..3 of the species), the card's (stem's) random number, kind (0 bark, 255 leaf),
 //               how far along its own stem (cards: 0 at the twig .. 255 at the tip)
@@ -135,7 +135,8 @@ export function growTree(sp, seed, opts = {}) {
         const c = add(add(o, mul(axis, L * t)), [0, -sag, 0]);
         const nn = norm(add(n, mul(axis, hang * t * 0.5)));
         const wk = W * (0.55 + 0.45 * Math.sin(Math.PI * (0.25 + 0.5 * t))) / 1.0;
-        rows.push([vert(sub(c, mul(w, wk / 2)), nn, 0, t, tile, rnd, 255, t, phase, flex, 0.35 + 0.65 * t, 4), vert(add(c, mul(w, wk / 2)), nn, 1, t, tile, rnd, 255, t, phase, flex, 0.35 + 0.65 * t, 4)]);
+        // v = 1 at the twig: atlas.js paints the spray's stalk at the bottom of its tile (v = 1).
+        rows.push([vert(sub(c, mul(w, wk / 2)), nn, 0, 1 - t, tile, rnd, 255, t, phase, flex, 0.35 + 0.65 * t, 4), vert(add(c, mul(w, wk / 2)), nn, 1, 1 - t, tile, rnd, 255, t, phase, flex, 0.35 + 0.65 * t, 4)]);
       }
       for (let k = 0; k < 2; k++) { const [a, b] = rows[k], [c, d] = rows[k + 1]; I0.push(a, b, c, b, d, c); I1.push(a, b, c, b, d, c); }
       cards++;

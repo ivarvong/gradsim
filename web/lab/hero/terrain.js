@@ -22,8 +22,10 @@ import { FRAME_WGSL } from "./shaders/common.js";
 import { MAT } from "./lighting.js";
 import { createTileCache, createPageTable, webpSource, wantedTiles } from "./world/ground-tiles.js";
 import { SLOPE_RANGE } from "./world/ground-detail.js";
+import { GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
 
-export const CLIP_N = 128, CLIP_LEVELS = 11, CLIP_S0 = 2.0;
+// 12 levels: the last ring (4,096 m posts) reaches 524 km, past the horizon from 45,000 ft (globe.js).
+export const CLIP_N = 128, CLIP_LEVELS = 12, CLIP_S0 = 2.0;
 export const FAR_SHADOW = 2048;
 export const MAX_MATERIALS = 24;
 
@@ -54,7 +56,8 @@ struct Terrain {
   seas: vec4f,        // lush (re-greened), dormant, autumn, snow: 0..1 each (world/ground-data.js seasonOf)
   farGain: vec4f,     // far colour gain rgb; a = albedo scale of the material table's measured colours
   rinv: vec4f,        // 1 / region width, 1 / region depth, detail tile size (texels), cracks layer
-  clip: array<vec4f, 12>,   // level centre x, z, spacing, 0 (11 levels; clip[11].x: mean sea level, ellipsoidal m)
+  clip: array<vec4f, 12>,   // level centre x, z, spacing, 0
+${GLOBE_UNIFORM_FIELDS}
 }`;
 
 // The height function, shared by the clipmap vertex shader and the far-shadow march.
@@ -83,18 +86,10 @@ fn shellH(xz: vec2f) -> f32 {
   let clear = shellClear(xz);
   return c.r * 63.0 * w * clear;   // r: the shell already filtered and weighted by cover (terrain.js upload)
 }
-/** FAKED (by rule): the relief under ETOPO's 2.4 km posts, which hold only the hills' mean shape. Two octaves of
- *  noise whose amplitude follows the posts' own local slope (flat country stays flat, the Highlands get ridges). */
-fn farRelief(xz: vec2f) -> f32 {
-  let p = (xz - T.far.xy) * T.far.zw; let n = vec2f(T.sizes2.x);
-  let g = vec2f(bil32(farT, p + vec2f(1.0, 0.0), n) - bil32(farT, p - vec2f(1.0, 0.0), n), bil32(farT, p + vec2f(0.0, 1.0), n) - bil32(farT, p - vec2f(0.0, 1.0), n)) * 0.5 * abs(T.far.zw);
-  let amp = clamp(length(g) * 900.0, 3.0, 60.0);
-  return ((fbm(xz / 1900.0 + 1.3) - 0.47) * 1.7 + (fbm(xz / 520.0 + 6.1) - 0.47) * 0.55) * amp;
-}
+${farHeightWGSL(CLIP_N)}
 fn bareH(xz: vec2f) -> f32 {
-  let wR0 = smoothstep(0.0, 1200.0, insideBox(xz, T.bounds));
-  var hFar = bil32(farT, (xz - T.far.xy) * T.far.zw, vec2f(T.sizes2.x));
-  if (wR0 < 1.0) { hFar += farRelief(xz) * (1.0 - wR0) * smoothstep(T.clip[11].x + 1.0, T.clip[11].x + 12.0, hFar); }   // none on the sea and its shore
+  // Beyond the region: the far field's tiers (globe.js), at the mip the clipmap's spacing about xz needs.
+  let hFar = farH(xz, farLog2Spacing(xz));
   let wR = smoothstep(0.0, 1200.0, insideBox(xz, T.bounds));
   if (wR <= 0.0) { return hFar; }
   var h = bil32(regionT, (xz - T.region.xy) * T.region.zw, T.sizes.xy);
@@ -106,13 +101,66 @@ fn bareH(xz: vec2f) -> f32 {
   return mix(hFar, h, wR);
 }
 fn surfaceH(xz: vec2f) -> f32 { return bareH(xz) + shellH(xz); }
+
+/** Where clipmap level k's grid vertex g (integer, -N..N) is drawn: the collapse inside the finer level and the
+ *  morph toward the ring's outer edge. The terrain's vertex shader and drawnGroundH use this one function. */
+fn clipVertex(k: u32, grid: vec2f) -> vec2f {
+  let L = T.clip[k];
+  let s = L.z;
+  var xz = L.xy + grid * s;
+  // Collapse the part the finer level covers (its footprint ends on this level's grid lines).
+  if (k > 0u) {
+    let f = T.clip[k - 1u];
+    let half = f32(${CLIP_N}) * f.z;
+    let lo = f.xy - half; let hi = f.xy + half;
+    if (xz.x > lo.x && xz.x < hi.x && xz.y > lo.y && xz.y < hi.y) {
+      // Snap to the nearest footprint edge: cells wholly inside become zero-area.
+      let dl = xz - lo; let dh = hi - xz;
+      let m = min(min(dl.x, dh.x), min(dl.y, dh.y));
+      if (m == dl.x) { xz.x = lo.x; } else if (m == dh.x) { xz.x = hi.x; } else if (m == dl.y) { xz.y = lo.y; } else { xz.y = hi.y; }
+    }
+  }
+  // Morph odd vertices onto the next level's grid toward the ring's outer edge, so levels meet without cracks.
+  let d = max(abs(xz.x - L.x), abs(xz.y - L.y)) / (f32(${CLIP_N}) * s);
+  let kk = clamp((d - 0.78) / 0.17, 0.0, 1.0);
+  let odd = fract(xz / (2.0 * s)) * 2.0 * s;   // 0 or s
+  return xz - odd * kk;
+}
+/**
+ * The height of the ground as drawn this frame at xz (m): the clipmap triangle over xz, from the same vertices the
+ * terrain pass displaces. Anything that stands on the ground (grass, trees, stands, litter) must sit on this, not on
+ * the full-resolution height (groundAt / bareH): 2 km out the drawn mesh has 32 m cells and cuts across a ravine
+ * that the full-resolution data has 30 m deeper. withShell: 1 to include the canopy shell where it is drawn.
+ * APPROXIMATION: barycentrics in the unmorphed grid (the morph moves odd vertices along their edges; the error is
+ * the height change along a fraction of one cell, only in the outer 22% of a ring).
+ */
+fn drawnGroundH(xz: vec2f, withShell: f32) -> f32 {
+  var k = 0u;
+  for (; k < ${CLIP_LEVELS - 1}u; k++) {
+    let L = T.clip[k];
+    if (max(abs(xz.x - L.x), abs(xz.y - L.y)) < f32(${CLIP_N}) * L.z) { break; }
+  }
+  let L = T.clip[k];
+  let g = (xz - L.xy) / L.z;
+  let i0 = floor(g); let f = g - i0;
+  let pa = clipVertex(k, i0); let pb = clipVertex(k, i0 + vec2f(1.0, 0.0));
+  let pc = clipVertex(k, i0 + vec2f(0.0, 1.0)); let pd = clipVertex(k, i0 + vec2f(1.0, 1.0));
+  let hb = bareH(pb) + shellH(pb) * withShell; let hc = bareH(pc) + shellH(pc) * withShell;
+  // The index buffer splits each cell along b-c: triangles (a, c, b) and (b, c, d).
+  if (f.x + f.y <= 1.0) {
+    let ha = bareH(pa) + shellH(pa) * withShell;
+    return ha + f.x * (hb - ha) + f.y * (hc - ha);
+  }
+  let hd = bareH(pd) + shellH(pd) * withShell;
+  return hd + (1.0 - f.x) * (hc - hd) + (1.0 - f.y) * (hb - hd);
+}
 `;
 
 const HEIGHT_BINDINGS = /* wgsl */`
 @group(1) @binding(0) var<uniform> T: Terrain;
 @group(1) @binding(1) var regionT: texture_2d<f32>;
 @group(1) @binding(2) var fineT: texture_2d<f32>;
-@group(1) @binding(3) var farT: texture_2d<f32>;
+@group(1) @binding(3) var farT: texture_2d_array<f32>;
 @group(1) @binding(4) var canopyT: texture_2d<f32>;
 @group(1) @binding(5) var linC: sampler;
 @group(1) @binding(6) var wfieldT: texture_2d<f32>;
@@ -223,47 +271,6 @@ fn detailHex(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
 }
 struct Surf { h: f32, slope: vec2f, amod: f32, lost: f32 }
 /** A material's relief at a point: height (m), true slope, albedo modulation, and the slope variance its mips have filtered away. */
-/** The ground beyond the region, at the scale an aircraft sees it (FAKED in layout, by rule; the shares are data):
- *  woods, fields and built-up land in the shares Blue Marble's colour (woods) and VIIRS night lights (built-up)
- *  give each 2-5 km pixel, laid out as patches (woods 150 m-2 km), a rotated field patchwork with hedgerows, and a
- *  street grid; the canopy turns with the season as veg/'s trees do. Each pattern fades into its mean under a pixel.
- *  bm: Blue Marble albedo after the seam gain; a: its alpha (water share, or below 0.245 the night-light code). */
-fn farGround(xz: vec2f, fp: f32, bm: vec3f, a: f32) -> vec3f {
-  let night = select(0.0, a / 0.24, a < 0.245);
-  let built = smoothstep(0.30, 0.75, night);
-  let l = max(luma(bm), 1e-4);
-  let green = sat((bm.g - 0.5 * (bm.r + bm.b)) / l);
-  let wood = sat(0.25 + green * 0.9 - built * 0.7);
-  let pn = fbm(xz / 1500.0 + 5.0) * 0.55 + fbm(xz / 280.0 + 9.0) * 0.45;
-  let f = smoothstep(0.43, 0.51, pn + (wood - 0.5) * 0.45);
-  // Canopy: crowns (14 m), clumps of turned trees (40-70 m), with the shade between crowns.
-  // (Measured against veg/'s instanced crowns across the region's edge, round f04: the far canopy was greener and had
-  // half their spread; the crowns' own speckle is gone under a pixel, so the 25-70 m clumps carry the contrast.)
-  let fdC = sat(1.0 - fp / 25.0); let fdK = sat(1.0 - fp / 120.0);
-  let c1 = fbm(xz / 55.0 + 2.0); let c2 = vnoise(xz / 14.0 + 3.0); let c3 = vnoise(xz / 26.0 + 8.0);
-  let aut = max(T.seas.z, 0.0);
-  var can = vec3f(0.036, 0.052, 0.020);
-  can = mix(can, vec3f(0.13, 0.105, 0.022), aut * smoothstep(0.38, 0.6, c1));
-  can = mix(can, vec3f(0.13, 0.045, 0.014), aut * smoothstep(0.55, 0.75, fbm(xz / 33.0 + 7.0)) * 0.85);
-  can *= mix(1.0, 0.55 + 0.9 * c3, fdK) * mix(1.0, 0.6 + 0.8 * c2, fdC);
-  // Fields: a patchwork turned per 3 km, each field its own crop or grass, hedgerows between them.
-  let ang = (vnoise(xz / 3000.0) - 0.5) * 1.6; let cs = vec2f(cos(ang), sin(ang));
-  let r = vec2f(cs.x * xz.x - cs.y * xz.y, cs.y * xz.x + cs.x * xz.y) / vec2f(330.0, 205.0);
-  let id = floor(r); let fr = fract(r); let hsh = hash21(id);
-  var fld = mix(vec3f(0.055, 0.072, 0.030), vec3f(0.118, 0.104, 0.068), hsh * hsh);
-  fld = mix(fld, vec3f(0.085, 0.07, 0.04), step(0.8, hash21(id + 7.0)));
-  let he = min(min(fr.x, 1.0 - fr.x) * 330.0, min(fr.y, 1.0 - fr.y) * 205.0);
-  fld = mix(fld, vec3f(0.03, 0.04, 0.016), (1.0 - smoothstep(4.0, 9.0 + fp, he)) * sat(1.0 - fp / 60.0) * 0.8);
-  // Built-up: roofs and paving with yard trees, streets every ~110 m.
-  let sg = abs(fract(xz / 110.0) - 0.5) * 110.0; let street = 1.0 - smoothstep(3.0, 5.0 + fp, min(sg.x, sg.y));
-  var urb = vec3f(0.092, 0.088, 0.082) * (0.7 + 0.6 * vnoise(xz / 28.0));
-  urb = mix(urb, can, 0.4 * smoothstep(0.4, 0.6, fbm(xz / 60.0 + 4.0)));
-  urb = mix(urb, vec3f(0.05, 0.05, 0.052), street * sat(1.0 - fp / 50.0) * 0.6);
-  var c = mix(fld, can, f);
-  c = mix(c, urb, built);
-  // Blue Marble's own large-scale brightness, softened: the synthesis keeps the region's palette, the data its swing.
-  return c * clamp(pow(l / 0.075, 0.5), 0.7, 1.4);
-}
 fn surfOf(id: u32, xz: vec2f, gx: vec2f, gy: vec2f, hex: bool) -> Surf {
   let m = M.rows[id]; let layer = i32(m.c1.x);
   let it = m.c1.y; let amp = m.c1.w;
@@ -289,19 +296,22 @@ fn undulation(xz: vec2f) -> f32 { return fbm(xz / 3.3) * 0.030 + vnoise(xz / 0.6
 const TERRAIN_WGSL = FRAME_WGSL + GBUF_WGSL + TERRAIN_UNIFORM_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 fn shellClear(xz: vec2f) -> f32 { return select(1.0, smoothstep(F.craft.z * 0.45, F.craft.z, distance(xz, F.craft.xy)), F.craft.z > 0.0); }
-` + HEIGHT_BINDINGS + HEIGHT_WGSL + /* wgsl */`
+` + HEIGHT_BINDINGS + HEIGHT_WGSL + GEO_WGSL + /* wgsl */`
 @group(2) @binding(0) var derRegionT: texture_2d<f32>;
 @group(2) @binding(1) var derFineT: texture_2d<f32>;
-@group(2) @binding(2) var derFarT: texture_2d<f32>;
+@group(2) @binding(2) var derFarT: texture_2d_array<f32>;
 @group(2) @binding(3) var derShellT: texture_2d<f32>;
 @group(2) @binding(4) var waterT: texture_2d<f32>;
-@group(2) @binding(5) var farColorT: texture_2d<f32>;
+@group(2) @binding(5) var farColorT: texture_2d_array<f32>;
 @group(2) @binding(6) var pageT: texture_2d<u32>;
 @group(2) @binding(7) var imgA: texture_2d_array<f32>;
 @group(2) @binding(8) var matA: texture_2d_array<f32>;
 @group(2) @binding(9) var detA: texture_2d_array<f32>;
 @group(2) @binding(10) var aniso: sampler;
 @group(2) @binding(11) var rep: sampler;
+@group(2) @binding(13) var detailT: texture_2d<f32>;   // the far field's detail (globe.js)
+@group(2) @binding(14) var wrapS: sampler;
+` + FAR_FRAG_WGSL + /* wgsl */`
 ` + MATERIAL_WGSL + /* wgsl */`
 struct VOut {
   @builtin(position) pos: vec4f,
@@ -309,28 +319,12 @@ struct VOut {
   @location(1) cur: vec4f,
   @location(2) prev: vec4f,
   @location(3) h: f32,
+  @location(4) gE: vec3f,   // the local east and up there, in the camera's axes (globe.js geoFrame)
+  @location(5) gU: vec3f,
 }
 @vertex fn vs(@location(0) grid: vec2f, @builtin(instance_index) inst: u32) -> VOut {
-  let L = T.clip[inst];
-  let s = L.z;
-  var xz = L.xy + grid * s;
-  // Collapse the part the finer level covers (its footprint ends on this level's grid lines).
-  if (inst > 0u) {
-    let f = T.clip[inst - 1u];
-    let half = f32(${CLIP_N}) * f.z;
-    let lo = f.xy - half; let hi = f.xy + half;
-    if (xz.x > lo.x && xz.x < hi.x && xz.y > lo.y && xz.y < hi.y) {
-      // Snap to the nearest footprint edge: cells wholly inside become zero-area.
-      let dl = xz - lo; let dh = hi - xz;
-      let m = min(min(dl.x, dh.x), min(dl.y, dh.y));
-      if (m == dl.x) { xz.x = lo.x; } else if (m == dh.x) { xz.x = hi.x; } else if (m == dl.y) { xz.y = lo.y; } else { xz.y = hi.y; }
-    }
-  }
-  // Morph odd vertices onto the next level's grid toward the ring's outer edge, so levels meet without cracks.
-  let d = max(abs(xz.x - L.x), abs(xz.y - L.y)) / (f32(${CLIP_N}) * s);
-  let k = clamp((d - 0.78) / 0.17, 0.0, 1.0);
-  let odd = fract(xz / (2.0 * s)) * 2.0 * s;   // 0 or s
-  xz -= odd * k;
+  let xz = clipVertex(inst, grid);
+  let s = T.clip[inst].z;
   var h = bareH(xz) + shellH(xz) * SHELL_DRAWN;   // veg/ draws the forest itself (canopy.js): the shell then only casts the far shadow
   // The bed: the hydro-flattened DEM lowered by the water's depth. Dry vertices within a grid step of the shore go a
   // little under the surface too, so that at coarse levels no triangle that crosses the shoreline stands above the water.
@@ -338,11 +332,13 @@ struct VOut {
   if (wf.b > -1.5 * s && T.env.w > 0.5) { h = min(h, wf.g - 0.3 * smoothstep(-1.5 * s, 0.0, wf.b)) - wf.r; }
   let world = vec3f(xz.x, h, xz.y);
   var o: VOut;
-  let rel = curve(world - F.camPos.xyz);
+  // W's curvature parabola near, the WGS-84 ellipsoid beyond 20-80 km (globe.js geoRel).
+  let rel = geoRel(world, F.camPos.xyz);
   o.pos = F.viewProj * vec4f(rel, 1.0);
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
-  o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
-  o.xz = xz; o.h = h;
+  o.prev = F.prevViewProj * vec4f(geoRel(world, F.prevCamPos.xyz), 1.0);
+  let fr = geoFrame(world, F.camPos.xyz);
+  o.xz = xz; o.h = h; o.gE = fr[0]; o.gU = fr[1];
   return o;
 }
 
@@ -355,15 +351,14 @@ struct VOut {
   // Slopes from the derivative maps: the fine DEM in its box, the 1" tile in the region, ETOPO beyond.
   let wR = smoothstep(0.0, 1200.0, insideBox(xz, T.bounds));
   let wF = smoothstep(0.0, 60.0, insideBox(xz, fineBox()));
-  var slope = textureSampleLevel(derFarT, linC, ((xz - T.far.xy) * T.far.zw + 0.5) / T.sizes2.x, 0.0).rg;
+  // The far field (globe.js): Blue Marble x the albedo gain x the photo's detail, MODIS water, 3DEP slopes.
+  var farS: FarS;
+  if (wR < 1.0) { farS = farSurface(xz, gx, gy); }
+  var slope = farS.slope;
   if (wR > 0.0) {
     var sr = textureSampleLevel(derRegionT, linC, ((xz - T.region.xy) * T.region.zw + 0.5) / T.sizes.xy, 0.0).rg;
     if (wF > 0.0) { sr = mix(sr, textureSampleLevel(derFineT, linC, ((xz - T.fine.xy) * T.fine.zw + 0.5) / T.sizes.zw, 0.0).rg, wF); }
     slope = mix(slope, sr, wR);
-  }
-  if (wR < 1.0) {   // the far relief (farRelief, in the heights) in the normal too
-    let e = max(40.0, fpMax);
-    slope += vec2f(farRelief(xz + vec2f(e, 0.0)) - farRelief(xz - vec2f(e, 0.0)), farRelief(xz + vec2f(0.0, e)) - farRelief(xz - vec2f(0.0, e))) / (2.0 * e) * (1.0 - wR);
   }
   let cuv = ((xz - T.canopy.xy) * T.canopy.zw + 0.5) / T.sizes2.yz;
   let can = textureSampleLevel(canopyT, linC, cuv, 0.0);
@@ -381,8 +376,7 @@ struct VOut {
   let inWater = select(0.0, smoothstep(0.0, 0.25, wfd.r), partWater);
 
   // ---- the photograph, de-lit
-  let far = textureSampleLevel(farColorT, linC, ((xz - T.far.xy) * T.far.zw + 0.5) / T.sizes2.x, 0.0);
-  let farC = farGround(xz, fpMax, far.rgb * T.farGain.rgb, far.a);
+  let farC = farS.albedo;
   var ph = vec4f(0.0);
   var vegA = 0.0; var trustA = 1.0;
   if (cov.has > 0.5) { vegA = mix(M.rows[cov.a].c2.y, M.rows[cov.b].c2.y, cov.wb); }
@@ -412,7 +406,7 @@ struct VOut {
 
   // Water (old path, when the water part is off): NHD polygons in the region, Blue Marble's mask outside.
   let wuv = ((xz - T.water.xy) * T.water.zw + 0.5) / 4096.0;
-  var water = textureSampleLevel(waterT, linC, wuv, 0.0).r * wR + (1.0 - wR) * smoothstep(0.35, 0.65, far.a);
+  var water = textureSampleLevel(waterT, linC, wuv, 0.0).r * wR + (1.0 - wR) * farS.water;
   water = smoothstep(0.35, 0.65, water);
   if (partWater) { water = 0.0; }
 
@@ -483,7 +477,7 @@ struct VOut {
     let own = mix(meanA, meanB, w);
     let hidden = max(cov.tree * (1.0 - sw), max(inWater, cov.bld * 0.0));
     var trust = row2.x * havePhoto * (1.0 - hidden);
-    // Beyond the photograph the far ground (farGround) is the colour: the no-map material only adds its detail. (It
+    // Beyond the photograph the far field (globe.js farSurface) is the colour: the no-map material only adds its detail. (It
     // replaced it with the meadow's own colour, an even flat plain to the horizon: rounds f01-f03.)
     if (cov.has < 0.5) { trust = mix(1.0, trust, havePhoto); }
     var base = mix(own * (0.8 + 0.4 * fbm(xz / 4.1)), albedo, trust);
@@ -582,7 +576,9 @@ struct VOut {
     rough = mix(rough, 0.10 + 0.12 * (1.0 - wfade), water);
     if (water > 0.5) { matId = ${MAT.water}.0; param = shore; }
   }
-  let N = normalize(vec3f(-(slope.x + bump.x), 1.0, -(slope.y + bump.y)));
+  let Nl = normalize(vec3f(-(slope.x + bump.x), 1.0, -(slope.y + bump.y)));
+  // Turned from the local vertical at xz to the camera's axes (identity within 20 km; 2.7 degrees at 300 km).
+  let N = normalize(Nl.x * i.gE + Nl.y * i.gU + Nl.z * cross(i.gE, i.gU));
   var o: GOut;
   o.albedo = vec4f(albedo, rough);
   o.normal = vec4f(N, matId);
@@ -596,7 +592,7 @@ fn shellClear(xz: vec2f) -> f32 { return 1.0; }
 @group(0) @binding(0) var<uniform> T: Terrain;
 @group(0) @binding(1) var regionT: texture_2d<f32>;
 @group(0) @binding(2) var fineT: texture_2d<f32>;
-@group(0) @binding(3) var farT: texture_2d<f32>;
+@group(0) @binding(3) var farT: texture_2d_array<f32>;
 @group(0) @binding(4) var canopyT: texture_2d<f32>;
 @group(0) @binding(5) var linC: sampler;
 @group(0) @binding(6) var wfieldT: texture_2d<f32>;
@@ -664,7 +660,9 @@ const U = { vt: 10, vt2: 11, vm: 12, vm2: 13, env: 14, wfield: 15, wfield2: 16, 
 
 export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world, objects, mipper, gbufFormats, onProgress = () => {}, opts = {}) {
   const { device } = gpu;
-  const { terrain: R, fine: Fi, far: Fa, canopy: C, water: W, imagery: I } = world;
+  const { terrain: R, fine: Fi, canopy: C, water: W, imagery: I } = world;
+  if (!world.farfield) throw new Error("terrain: the far field (web/world/farfield.json, bake/hero_far.py) did not load");
+  const far = await createFarField(gpu, mipper, world.farfield);
   const up = (label, format, w, h, data, bpp, mips = 1) => {
     const t = tex(gpu, label, format, w, h, mips > 1 ? "scr" : "sc", { mips });
     device.queue.writeTexture({ texture: t }, data, { bytesPerRow: w * bpp }, [w, h]);
@@ -673,7 +671,6 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // Heights. Row 0 of every raster is south; textures keep that order (v grows north) and the shader maps to it.
   const regionT = up("h region", "r32float", R.cols, R.rows, R.heights, 4);
   const fineT = up("h fine", "r16float", Fi.cols, Fi.rows, f16(Fi.residual), 2);
-  const farT = up("h far", "r32float", Fa.size, Fa.size, Fa.heights, 4);
   const can = new Uint8Array(C.cols * C.rows * 4);
   const shell = new Float32Array(C.cols * C.rows);
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -701,17 +698,15 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
         const b = (R.heights[a] * (1 - fx) + R.heights[a + 1] * fx) * (1 - fy) + (R.heights[a + R.cols] * (1 - fx) + R.heights[a + R.cols + 1] * fx) * fy;
         fineH[i * Fi.cols + j] = b + Fi.residual[i * Fi.cols + j]; } } }
   const derFineT = up("der fine", "rg16float", Fi.cols, Fi.rows, f16(derivatives(fineH, Fi.cols, Fi.rows, Fi.dx, Fi.dz)), 4);
-  const derFarT = up("der far", "rg16float", Fa.size, Fa.size, f16(derivatives(Fa.heights, Fa.size, Fa.size, Fa.dx, Fa.dz)), 4);
   const derShellT = up("der shell", "rg16float", C.cols, C.rows, f16(derivatives(shell, C.cols, C.rows, C.dx, C.dz)), 4);
   const waterT = up("water", "r8unorm", W.size, W.size, W.mask, 1);
-  const farColorT = up("far colour", "rgba8unorm-srgb", Fa.size, Fa.size, Fa.color, 4);
 
   // Uniform.
-  const TU = new Float32Array(4 * (U.clip + 12));
+  const TU = new Float32Array(4 * (U.clip + 12 + far.uniforms.length));
   const set = (k, v) => TU.set(v, k * 4);
-  set(0, [R.x0, R.z0, 1 / R.dx, 1 / R.dz]); set(1, [Fi.x0, Fi.z0, 1 / Fi.dx, 1 / Fi.dz]); set(2, [Fa.x0, Fa.z0, 1 / Fa.dx, 1 / Fa.dz]);
+  set(0, [R.x0, R.z0, 1 / R.dx, 1 / R.dz]); set(1, [Fi.x0, Fi.z0, 1 / Fi.dx, 1 / Fi.dz]);   // 2 (far) is unused: globe.js's fields
   set(3, [C.x0, C.z0, 1 / C.dx, 1 / C.dz]); set(4, [W.x0, W.z0, 1 / W.dx, 1 / W.dz]);
-  set(5, [R.cols, R.rows, Fi.cols, Fi.rows]); set(6, [Fa.size, C.cols, C.rows, I.albedoScale]);
+  set(5, [R.cols, R.rows, Fi.cols, Fi.rows]); set(6, [0, C.cols, C.rows, I.albedoScale]);
   const tb = objects.trees.bounds;
   set(7, [tb[0], tb[2], tb[3], tb[5]]);
   const bx = [R.x0, R.x0 + (R.cols - 1) * R.dx], bz = [R.z0, R.z0 + (R.rows - 1) * R.dz];
@@ -719,9 +714,9 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   set(8, bounds);
   set(U.rinv, [1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1]), 512, 0]);
   // The far colour's gain to the photograph's level: the region's own seam record where it has one (data/world.js far.seam).
-  const mg = Fa.seam?.match_rgb ?? [2.63, 2.27, 4.13];
+  const mg = [2.63, 2.27, 4.13];   // (rgb unused since the far field moved to globe.js)
   set(U.farGain, [mg[0] * 0.55, mg[1] * 0.55, mg[2] * 0.55, I.albedoScale]);
-  set(U.clip + 11, [R.geoid ?? 0, 0, 0, 0]);
+  far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
   set(U.seas, [0, 0, 0, 0]); set(U.env, [0, 0, 0, 0]); set(U.wfield2, [1, 0, 0, 0]);
   const tbuf = device.createBuffer({ size: TU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const MU = new Float32Array(MAX_MATERIALS * 24);
@@ -761,12 +756,12 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }] });
   // The height textures are read by the vertex stage (and by the far-shadow pass's fragment stage, with its own layout).
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
-  const heightLayout = (vis) => device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: vis, texture: { sampleType: "unfilterable-float" } }, { binding: 2, visibility: vis, texture: {} }, { binding: 3, visibility: vis | GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } }, { binding: 4, visibility: VF, texture: {} }, { binding: 5, visibility: VF, sampler: {} }, { binding: 6, visibility: VF, texture: {} }] });
+  const heightLayout = (vis) => device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: vis, texture: { sampleType: "unfilterable-float" } }, { binding: 2, visibility: vis, texture: {} }, { binding: 3, visibility: vis, texture: { viewDimension: "2d-array" } }, { binding: 4, visibility: VF, texture: {} }, { binding: 5, visibility: VF, sampler: {} }, { binding: 6, visibility: VF, texture: {} }] });
   const bgl1 = heightLayout(GPUShaderStage.VERTEX), bgl1F = heightLayout(FR);
   const fEntry = (binding) => ({ binding, visibility: FR, texture: {} });
   const arr = (binding) => ({ binding, visibility: FR, texture: { viewDimension: "2d-array" } });
-  const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 2, 3, 4, 5].map(fEntry), { binding: 6, visibility: FR, texture: { sampleType: "uint" } }, arr(7), arr(8), arr(9),
-    { binding: 10, visibility: FR, sampler: {} }, { binding: 11, visibility: FR, sampler: {} }, { binding: 12, visibility: FR, buffer: {} }] });
+  const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 3, 4].map(fEntry), arr(2), arr(5), { binding: 6, visibility: FR, texture: { sampleType: "uint" } }, arr(7), arr(8), arr(9),
+    { binding: 10, visibility: FR, sampler: {} }, { binding: 11, visibility: FR, sampler: {} }, { binding: 12, visibility: FR, buffer: {} }, fEntry(13), { binding: 14, visibility: FR, sampler: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] });
   const layoutShadow = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
   const vertex = { module, entryPoint: "vs", buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }] };
@@ -790,13 +785,13 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   let g1, g1F, g2;
   let hEntries;
   const rebind = () => {
-    hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: regionT.createView() }, { binding: 2, resource: fineT.createView() }, { binding: 3, resource: farT.createView() }, { binding: 4, resource: canopyT.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
+    hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: regionT.createView() }, { binding: 2, resource: fineT.createView() }, { binding: 3, resource: far.heights.createView({ dimension: "2d-array" }) }, { binding: 4, resource: canopyT.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
     g1 = device.createBindGroup({ layout: bgl1, entries: hEntries }); g1F = device.createBindGroup({ layout: bgl1F, entries: hEntries });
-    const views = [derRegionT, derFineT, derFarT, derShellT, waterT, farColorT].map((t) => t.createView());
+    const views = [derRegionT, derFineT, far.slopes, derShellT, waterT, far.colour].map((t) => t.createView(t.depthOrArrayLayers > 1 || t === far.slopes || t === far.colour ? { dimension: "2d-array" } : undefined));
     g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })),
       { binding: 6, resource: S.pages ? S.pages.view : dummy("r32uint") }, { binding: 7, resource: S.photo ? S.photo.view : dummy("rgba8unorm-srgb", "2d-array") },
       { binding: 8, resource: S.mats ? S.mats.view : dummy("rgba8unorm", "2d-array") }, { binding: 9, resource: S.detailView },
-      { binding: 10, resource: aniso }, { binding: 11, resource: rep }, { binding: 12, resource: { buffer: mbuf } }] });
+      { binding: 10, resource: aniso }, { binding: 11, resource: rep }, { binding: 12, resource: { buffer: mbuf } }, { binding: 13, resource: far.detail.createView() }, { binding: 14, resource: far.wrapS }] });
   };
   const setPyramids = () => {
     const caches = [S.photo, S.mats].filter(Boolean);
@@ -820,7 +815,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const settled = () => (!S.photo || S.photo.settled()) && (!S.mats || S.mats.settled());
 
   return {
-    bounds, groundAt, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
+    bounds, groundAt, far, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
     /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
     get heightEntries() { return hEntries.filter((e) => e.binding <= 5); },
     farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],

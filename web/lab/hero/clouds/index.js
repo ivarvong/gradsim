@@ -108,6 +108,19 @@ fn specAt(q: vec2f, hr: f32, I: vec4f) -> vec3f {
 var<private> gVis: vec2f;
 /** The far-field share (0: a modelled cloud, 1: the smooth-field body) at that point: debug view 8. */
 var<private> gBody: f32;
+/** The instances at that point (for the surface normal, specNormal). */
+var<private> gInst: Inst;
+/** The outward normal of the modelled clouds' surface at advected q, hr above the base: a tetrahedral gradient of
+ *  the baked distance (four looks at the atlas per instance), a step of 3% of the radius (about a voxel). */
+fn specNormal(q: vec2f, hr: f32, I: Inst) -> vec3f {
+  let e = 0.03 * max(I.a.z, I.b.z);
+  let k1 = vec3f(1.0, -1.0, -1.0); let k2 = vec3f(-1.0, -1.0, 1.0); let k3 = vec3f(-1.0, 1.0, -1.0); let k4 = vec3f(1.0, 1.0, 1.0);
+  let f1 = min(specAt(q + k1.xz * e, hr + k1.y * e, I.a).x, specAt(q + k1.xz * e, hr + k1.y * e, I.b).x);
+  let f2 = min(specAt(q + k2.xz * e, hr + k2.y * e, I.a).x, specAt(q + k2.xz * e, hr + k2.y * e, I.b).x);
+  let f3 = min(specAt(q + k3.xz * e, hr + k3.y * e, I.a).x, specAt(q + k3.xz * e, hr + k3.y * e, I.b).x);
+  let f4 = min(specAt(q + k4.xz * e, hr + k4.y * e, I.a).x, specAt(q + k4.xz * e, hr + k4.y * e, I.b).x);
+  return normalize(k1 * f1 + k2 * f2 + k3 * f3 + k4 * f4 + vec3f(0.0, 1e-4, 0.0));
+}
 /** An octave's weight: the cloud is thick enough to carry it, and the samples are close enough to resolve it. */
 fn under(s: f32, lim: f32) -> f32 { return 1.0 - smoothstep(0.8, 1.1, s / lim); }
 fn octave(s: f32, thick: f32, spacing: f32) -> f32 { return smoothstep(0.35, 0.75, thick / s) * (1.0 - smoothstep(0.22, 0.45, spacing / s)); }
@@ -137,6 +150,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     // whose columns this point is deepest in, joined.
     let I = instAt(q);
     body = I.body;
+    gInst = I;
     gBody = body;
     if (body < 1.0) {
       let sa = specAt(q, hr, I.a); let sb = specAt(q, hr, I.b);
@@ -187,17 +201,17 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
            + (vec3f(nb.b, nb.g, nb.a) - vec3f(0.5, 0.42, 0.42)) * 0.18;
     let dn = textureSampleLevel(detailT, linR, pd, max(ls - 3.6, 0.0));  // detail voxel 6.25 m (2^2.64): a level sharp
     D = puff(D, dn.r, 200.0, reach, body * octave(200.0, thick, spacing));
-    D = billow(D, dn.r, 200.0, 0.35, (1.0 - body) * under(200.0, lim) * octave(200.0, thick, spacing));
+    D = billow(D, dn.r, 200.0, 0.5, (1.0 - body) * under(200.0, lim) * octave(200.0, thick, spacing));
     D = puff(D, dn.g, 100.0, reach, body * octave(100.0, thick, spacing));
-    D = billow(D, dn.g, 100.0, 0.35, (1.0 - body) * under(100.0, lim) * octave(100.0, thick, spacing));
+    D = billow(D, dn.g, 100.0, 0.55, (1.0 - body) * under(100.0, lim) * octave(100.0, thick, spacing));
     D = puff(D, dn.b, 50.0, reach, body * octave(50.0, thick, spacing));
-    D = billow(D, dn.b, 50.0, 0.35, (1.0 - body) * under(50.0, lim) * octave(50.0, thick, spacing));
+    D = billow(D, dn.b, 50.0, 0.55, (1.0 - body) * under(50.0, lim) * octave(50.0, thick, spacing));
     if (spacing < 11.0) {
       let d2 = textureSampleLevel(detailT, linR, pd * 4.3 + 0.37, 0.0);
       D = puff(D, d2.g, 23.3, reach, body * octave(23.3, thick, spacing));
-      D = billow(D, d2.g, 23.3, 0.2, (1.0 - body) * octave(23.3, thick, spacing));
+      D = billow(D, d2.g, 23.3, 0.45, (1.0 - body) * octave(23.3, thick, spacing));
       D = puff(D, d2.b, 11.6, reach, body * octave(11.6, thick, spacing));
-      D = billow(D, d2.b, 11.6, 0.2, (1.0 - body) * octave(11.6, thick, spacing));
+      D = billow(D, d2.b, 11.6, 0.4, (1.0 - body) * octave(11.6, thick, spacing));
     }
   }
   // The base: flat (the condensation level), gently undulating; puffs do not hang under it.
@@ -207,7 +221,7 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   // the growing crown and soft low on the flanks and under the base, where the cloud is evaporating.
   let up = (h - baseH) / max(thick, 1.0);
   let ramp = max(CU.misc.z + CU.shape.w * (1.0 - smoothstep(0.02, 0.2, up)) * (0.4 + 1.2 * nb.b), spacing * 0.5);
-  return sat(-D / ramp) * mix(0.4, 1.0, smoothstep(0.0, 450.0, h - baseH)) * dens;
+  return sat(-D / ramp) * mix(0.75, 1.0, smoothstep(0.0, 250.0, h - baseH)) * dens;
 }
 `;
 
@@ -321,9 +335,20 @@ fn airT(dir: vec3f, t: f32, alt: f32) -> vec3f {
 /** Optical depth toward the sun from (q advected, h): a short march, then the shadow map from where it ends. */
 fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
   let sun = F.sunDir.xyz;
-  var sum = 0.0; var d = 0.0; var ds = s0;
-  let n = i32(CU.march.y);
+  var sum = 0.0; var d = 0.0;
   var qe = q; var he = h;
+  // Billow scale first: four steps of 5, 10, 20 and 40 m through the full detail (every octave the eye sees), so a
+  // billow shadows the one behind it and its lit side is crisp; the march below sees only the coarse cloud.
+  var dsf = 5.0;
+  for (var k = 0; k < 4; k++) {
+    let dm = d + dsf * jit;
+    qe = q + sun.xz * dm; he = h + sun.y * dm;
+    if (he > CU.ext.y || he < CU.ext.x) { break; }
+    sum += max(cloudDensity(qe, he, wxAt(qe), dsf, true), 0.0) * dsf;
+    d += dsf; dsf *= 2.0;
+  }
+  var ds = max(s0, 40.0);
+  let n = i32(CU.march.y);
   for (var k = 0; k < n; k++) {
     let dm = d + ds * jit;
     qe = q + sun.xz * dm; he = h + sun.y * dm + dm * dm / (2.0 * EARTH_R);
@@ -507,8 +532,8 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         d = max(cloudDensity(q, h, w, sp, fine), 0.01);
       }
       prevEmpty = false; nLit += 1.0;
-      if (CU.misc.y > 7.5 && front < 0.0) { dbgC = vec3f(gBody, 1.0 - gBody, 0.2); }
-      let vis = gVis;
+      if (CU.misc.y > 7.5 && CU.misc.y < 8.5 && front < 0.0) { dbgC = vec3f(gBody, 1.0 - gBody, 0.2); }
+      let vis = gVis; let instV = gInst; let bodyV = gBody;   // (the light march below overwrites these)
       if (CU.misc.y > 1.5 && CU.misc.y < 2.5 && front < 0.0) { dbgC = textureSampleLevel(baseT, linR, vec3f(q.x, h, q.y) / CU.shape.x, 0.0).rgb * 0.05; }
       if (CU.misc.y > 0.5 && CU.misc.y < 1.5) { dbgC += vec3f(0.002); }
       // Extinction: physical near the eye; where a step is longer than a few free paths the cloud is opaque within
@@ -527,6 +552,12 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         // turned to it: Lommel-Seeliger); then two slower, broader octaves and a deep one for the glow inside
         // (Wrenninge's octaves; the weights sum to the fluence a conservative medium holds near its lit surface).
         S += Esun * (pSun * exp(-tau) + msK * msFit(tau, p1, 0.4 + 0.6 * vis.x));
+        // The face's own orientation to the sun (the lab's term 9, fitted): lit faces squarely to the sun are brighter
+        // than the optical depth alone says (side light: lit tercile 0.72 -> 0.92 of the path tracer, F03). The far
+        // field has no normal: its mean, 0.3.
+        let ns = select(sat(dot(specNormal(q, h - CU.layer.x, instV), sun)), 0.3, bodyV > 0.5);
+        S += Esun * msK * MS_FIT[8] * ns * exp(-0.1 * tau) / PI;
+        if (CU.misc.y > 8.5 && front < 0.0) { dbgC = select(specNormal(q, h - CU.layer.x, instV) * 0.5 + 0.5, vec3f(ns), CU.misc.y > 9.5); }
         if (CU.misc.y > 2.5 && CU.misc.y < 3.5) { dbgC += T * (1.0 - Tstep) * vec3f(tau / 40.0); }
       }
       if (CU.misc.y > 4.5) { S = vec3f(0.0); }
@@ -767,7 +798,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     ultra: { div: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
     high: { div: 4, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 5, billow: 0.28, soft: 30, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
   function setWeather(w) {
