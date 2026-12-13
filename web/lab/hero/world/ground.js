@@ -4,6 +4,7 @@
 //   the material map                  data/materials.json -> { index, dir } (bake/world_materials.py), streamed beside it
 //   the material table                baked/ground-classes.json (ground-data.js), with the bake's measured colours
 //   the generated detail tiles        ground-detail.js
+//   parking lots and painted stalls   baked/parking.json (bake/world_parking.py), parking.js
 //   the scenario                      shared.env: wet, puddles, season; shared.fields.water: the bed under the water
 // Each is optional: with no baked data the terrain draws the old imagery with the generated materials chosen from the
 // photograph's colour; with ?noworld=ground it draws as it did before the materials (photo and noise).
@@ -13,6 +14,7 @@
 import { loadClasses, materialTable, seasonOf, createCoverReader } from "./ground-data.js";
 import { createDetail, DETAIL, WGSL as DETAIL_WGSL } from "./ground-detail.js";
 import { ktx2Source, pngSource } from "./ground-tiles.js";
+import { loadParking } from "./parking.js";
 
 export const WGSL = { ...DETAIL_WGSL };
 
@@ -32,6 +34,10 @@ export default async function ground(ctx, shared) {
   const mp = att.photo && Q.get("mats") !== "0" ? await json(data + "materials.json") : null;
   if (mp) { try { att.materials = await pngSource(data + mp.index, data + mp.dir); index = att.materials.index; info.materials = mp.dir; reader = createCoverReader(index, data + mp.dir, terrain.bounds, classes); } catch (e) { console.warn("world/ground: no material map:", e); } }
   att.table = materialTable(classes, index?.class_stats ?? null);
+  // Painted parking stalls (parking.js; ?parking=0 leaves them out). They sit on the material map's asphalt.
+  if (Q.get("parking") !== "0" && ctx.frame) {
+    try { att.parking = await loadParking(gpu, ctx.frame, terrain.bounds); info.parking = att.parking?.stats ?? "none"; } catch (e) { console.warn("world/ground: no parking:", e); }
+  }
   terrain.attach(att);
   let waterOn = false;
   shared.ground = { classes, index, reader, season: () => seasonOf(shared.env.season, shared.env.snow ?? 0) };

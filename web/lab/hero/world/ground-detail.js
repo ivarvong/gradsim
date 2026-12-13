@@ -152,17 +152,48 @@ fn leaves(uv: vec2f, per: i32, seed: f32) -> vec2f {
     let f = fbm(uv, 12, 5, 3.3);
     let ridge = 0.5 + 0.5 * cos(uv.y * 4.0 * TAU + 0.6 * (fbm(uv, 3, 2, 1.0) - 0.5));
     h = 0.7 * ridge + 0.3 * f; a = 0.34 + 0.2 * ridge + 0.25 * (f - 0.5);
-  } else {                     // cracks: a polygonal network broken into runs, sealant on some, stains, patches
+  } else {                     // cracks: aged asphalt's block cracking, sealed and open, alligator patches, saw-cut patches
+    // (Distress types as the FHWA Distress Identification Manual (FHWA-RD-03-031) names them: block cracking, fatigue
+    // (alligator) cracking, patches; crack sealant as the maintenance practice lays it, a 5-10 cm overband.) One tile is
+    // 9 m (terrain.js); a texel 1.8 cm. Longitudinal joints and transverse cracks are the shader's (lot-scale, no tile).
     let wv = vec2f(fbm(uv, 6, 4, 1.0), fbm(uv, 6, 4, 2.0)) - 0.5;
-    let c = worley(uv + wv * 0.05, 4, 21.0, 0.95);
-    let edge = c.f2 - c.f1;
-    let run = smoothstep(0.42, 0.55, fbm(uv, 3, 3, 5.0));
-    let fine = worley(uv + wv * 0.03, 11, 22.0, 1.0);
-    let crack = max(smoothstep(0.035, 0.008, edge) * run, smoothstep(0.03, 0.008, fine.f2 - fine.f1) * smoothstep(0.6, 0.75, fbm(uv, 2, 3, 6.0)));
-    let seal = smoothstep(0.10, 0.06, edge) * (1.0 - run) * smoothstep(0.35, 0.5, fbm(uv, 2, 2, 8.0));
+    let jag = vec2f(fbm(uv, 48, 3, 3.0), fbm(uv, 48, 3, 4.0)) - 0.5;
+    // Blocks: a cellular partition under a metric between Chebyshev and Euclidean, so the cells are blocks with
+    // nearly straight, nearly perpendicular sides (shrinkage cracking), 0.6-2 m across; warped a little, jagged at the
+    // aggregate's scale.
+    let p = (uv + wv * 0.035 + jag * 0.004) * 5.0;
+    let ip = vec2i(floor(p)); let fp = fract(p);
+    var f1 = 9.0; var f2 = 9.0; var id1 = vec2f(0.0); var id2 = vec2f(0.0);
+    for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+      let o = vec2i(x, y); let r = h2(ip + o, 5, 31.0);
+      let d = vec2f(o) + 0.5 + (r - 0.5) * 0.85 - fp;
+      let l = mix(max(abs(d.x), abs(d.y)), length(d), 0.3);
+      if (l < f1) { f2 = f1; id2 = id1; f1 = l; id1 = r; } else if (l < f2) { f2 = l; id2 = r; }
+    } }
+    let edge = (f2 - f1) / 5.0;                       // tile units (a texel is 0.002)
+    let eh = fract(dot(id1 + id2, vec2f(12.9898, 78.233)) * 43.7585);   // one value per side of a block
+    let open = step(0.38, eh) * smoothstep(0.30, 0.45, fbm(uv + id1 * 0.3, 7, 2, 12.0) + 0.25 * eh);
+    let wid = mix(0.0016, 0.0042, fbm(uv, 24, 2, 13.0));
+    var crack = (1.0 - smoothstep(wid * 0.5, wid, edge)) * open + 0.25 * (1.0 - smoothstep(wid, wid * 3.5, edge)) * open;
+    // Some blocks split again (secondary cracks, thinner).
+    let c2 = worley(uv + wv * 0.03 + jag * 0.004, 13, 33.0, 0.9);
+    let split = smoothstep(0.62, 0.72, fbm(uv, 4, 3, 14.0));
+    crack = max(crack, (1.0 - smoothstep(0.0015, 0.003, (c2.f2 - c2.f1) / 13.0)) * split * 0.85);
+    // Fatigue cracking: small polygons (20-30 cm) in a few patches (wheel paths, a heavy truck's turn).
+    let gator = smoothstep(0.68, 0.78, fbm(uv, 3, 4, 15.0));
+    let c3 = worley(uv + jag * 0.003, 36, 34.0, 1.0);
+    crack = max(crack, (1.0 - smoothstep(0.0012, 0.0028, (c3.f2 - c3.f1) / 36.0)) * gator);
+    // Sealant over the major cracks of some blocks: a band 5-9 cm, its edges uneven (squeegeed by hand), following
+    // the crack loosely; on the sealed sides the crack itself is filled.
+    let sealed = step(eh, 0.42) * step(0.4, fbm(uv, 3, 2, 16.0) + 0.3 * eh);
+    let sw = 0.0045 + 0.0015 * (fbm(uv, 20, 2, 17.0) - 0.5) * 2.0;
+    let seal = sealed * (1.0 - smoothstep(sw * 0.8, sw, edge + 0.0012 * (fbm(uv, 64, 2, 18.0) - 0.5)));
+    crack *= 1.0 - seal * step(eh, 0.42);
+    let sealAll = seal;   // (saw-cut patches are the shader's: lot-scale, in the paving's axes)
     let stain = smoothstep(0.55, 0.8, fbm(uv, 5, 5, 9.0));
-    let ptone = step(0.8, c.id.x) * 0.5 + 0.5 * fbm(uv, 3, 4, 10.0);
-    return vec4f(crack, seal, stain, ptone);
+    // A: tone. 0.5 the surface's mean, a little variation from block to block.
+    let ptone = 0.5 + 0.06 * (id1.x - 0.5) + 0.12 * (fbm(uv, 3, 4, 10.0) - 0.5);
+    return vec4f(clamp(crack, 0.0, 1.0), clamp(sealAll, 0.0, 1.0), stain, clamp(ptone, 0.0, 1.0));
   }
   return vec4f(clamp(h, 0.0, 1.0), clamp(a, 0.0, 1.0), 0.0, 1.0);
 }`;
