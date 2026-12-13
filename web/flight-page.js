@@ -603,6 +603,7 @@ const visualStub = {};
 // Installed on every page since the device report (gfx/report.js) shows GPU memory by this accounting (a few map
 // updates per GL call).
 const glCounts = installGlCounters();
+let gpuCounts = null;   // ?r=2: the hero renderer's (lab/hero/gate-hooks.js installGpuCounters)
 let benchActive = false;
 for (const [k, name] of [["ab", "afterburner"], ["gear", "gear"], ["chute", "chute"]]) if (params.has(k)) visualStub[name] = Number(params.get(k));
 // This frame's main-thread work by part (ms), for the readout's worst-frame line: physics, the autopilot's call, the
@@ -1568,6 +1569,8 @@ export async function bootFlight(scene, catalog = null) {
         // The world surface (lab/hero/world/: water, ground materials, airport, buildings, roads, lamps), as on the lab
         // page; ?world=0 draws the renderer's fallbacks (MAT.water and the rest), ?world=water,ground only those parts.
         modules.unshift(async (ctx) => (await import("./lab/hero/world/index.js")).worldModule(ctx));
+        // The page's own count of GPU work (sim.count(), budget_check.py): WebGPU's counterpart of glCounts, on before the device exists.
+        gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
         renderer = await (await import("./lab/hero/renderer.js")).createHeroRenderer(sceneCanvas, { base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor }, modules, vegetationModule: modules.length > 0 });
       }
       catch (err) { renderer = null; console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }
@@ -1745,7 +1748,9 @@ export async function bootFlight(scene, catalog = null) {
       /** Runway wetness, 0 dry to 1 soaked. Omit the argument to read it. */
       wet: (w) => (w === undefined ? renderer.wet() : (renderer.wet(w), ensureFrame(), renderer.wet())),
       /** One frame drawn now with the page's own counts (?count=1 or ?bench=1): draw calls, vertices, GPU memory by kind. */
-      count: () => { if (!glCounts) return null; const was = sceneOn; sceneOn = true; glCounts.beginFrame(); paint(); sceneOn = was; return { ...glCounts.frame, memory: glCounts.memory() }; },
+      count: () => { const c = renderer.hero ? gpuCounts : glCounts; if (!c) return null; const was = sceneOn; sceneOn = true; c.beginFrame(); paint(); sceneOn = was; return { ...c.frame, memory: c.memory() }; },
+      /** Which renderer draws the scene: "webgl" (render.js) or "hero" (lab/hero, ?r=2 where WebGPU starts). */
+      renderer: () => (renderer.hero ? "hero" : "webgl"),
       benchReport: () => window.__benchReport ?? null, visualStub: (o) => { if (o) Object.assign(visualStub, o); return { ...visualStub }; },
       /** For measuring: `n` frames of the panel redrawing everything, then `n` of it redrawing what changed. ms per frame. */
       benchPanel: (n) => {

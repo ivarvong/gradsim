@@ -46,8 +46,14 @@ export function createAirportLights(ctx, shared) {
   const units = A.papi.flatMap((p) => p.units), pd = new Float32Array(units.length * LAMP_FLOATS);
   const gPapi = units.length ? lamps.add("airport-papi", pd) : null;
   const R = A.colours.red, DEG = 180 / Math.PI;
+  // For checks (gate-hooks.js inspect "lights"): what each PAPI unit showed the eye in the last update, and the steps.
+  const ends = A.papi.flatMap((p) => p.units.map(() => p.end));
+  const seen = units.map(() => ({ whiteness: 0, cd: 0 }));
+  let night = 0;
   return {
     beacons: beaconPos, papiUnits: units,
+    inspect: () => ({ units: units.map((u, i) => ({ end: ends[i], index: u.index, pos: u.pos, ...seen[i] })), lights: fixed.length,
+      steps: { circuit: lamps.step, night, papi: night > 0.5 ? 0.05 : 1 } }),
     update(st) {
       const s = lamps.step;
       if (s !== step) { step = s; for (let i = 0; i < fixed.length; i++) live[i * 16 + 7] = base[i * 16 + 7] * s; gFixed.update(live); }
@@ -60,6 +66,7 @@ export function createAirportLights(ctx, shared) {
         const w = papiWhiteness(u.aim, el, az), red = papiIntensity(az, el - u.aim);
         const cr = red * (1 - w), cw = red * PAPI_WHITE_OVER_RED * w, cd = cr + cw;
         const c = cd > 0 ? [0, 1, 2].map((j) => (R[j] * cr + W[j] * cw) / cd) : R;
+        night = shared.env.night; seen[i] = { whiteness: w, cd: cd * (night > 0.5 ? 0.05 : 1) };
         // By day the photocell holds full intensity; by night about 5 % (photometry.js PAPI_NIGHT).
         pd.set([u.pos[0], u.pos[1], u.pos[2], 0, c[0], c[1], c[2], cd * (shared.env.night > 0.5 ? 0.05 : 1), 0, 0, 0, -1, KIND.sprite, 0, 0, 0], i * 16);
       });

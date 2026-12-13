@@ -93,6 +93,7 @@ import { surfaceAngles } from "./data/aircraft.js";
 import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
+import { withGateHooks } from "./gate-hooks.js";
 
 const RAD = Math.PI / 180;
 // ?split=1 (the frame budget's per-module mode, tools/budget.py): the G-buffer and every shadow cascade are split into
@@ -634,7 +635,7 @@ function pageSide(core, canvas, opts, inner) {
   // The baked region (data/WORLD.md): W x east-west and z north-south bounds of the 1" tile.
   const heroT = core.world.terrain, X0 = heroT.x0, X1 = heroT.x0 + (heroT.cols - 1) * heroT.dx, Z0 = heroT.z0, Z1 = heroT.z0 + (heroT.rows - 1) * heroT.dz;
   const inRegion = (p) => p[0] >= Math.min(X0, X1) && p[0] <= Math.max(X0, X1) && p[2] >= Math.min(Z0, Z1) && p[2] <= Math.max(Z0, Z1);
-  let last = null, prop = { angle: 0, seconds: null }, tierName = "high", govStep = null, warned = new Set(), failed = false, byDay = true;
+  let last = null, lastType = null, prop = { angle: 0, seconds: null }, tierName = "high", govStep = null, warned = new Set(), failed = false, byDay = true;
 
   function flightState(vehicle, seconds, date) {
     const b = vehicle.body, s = vehicle.snapshot ?? {};
@@ -686,6 +687,7 @@ function pageSide(core, canvas, opts, inner) {
       S.moon = sky.moon ? { az: stepped(sky.moon.azimuth), el: stepped(sky.moon.altitude), illuminated: sky.illuminated ?? 1 } : null;
       S.sunTime = date; S.time = seconds; S.landingLight = S.sunEl < 0;
       const v = viewOf(camera, width, height, focal, cy, sky, seconds, date, vehicle);
+      lastType = vehicle ? vehicle.type ?? "c172" : null;
       // A camera that moved further than anything flies in a frame is a cut.
       if (last && Math.hypot(v.cam.eye[0] - last.cam.eye[0], v.cam.eye[1] - last.cam.eye[1], v.cam.eye[2] - last.cam.eye[2]) > 300) core.cut();
       last = v;
@@ -711,9 +713,10 @@ function pageSide(core, canvas, opts, inner) {
     timing: () => ({}),
   };
   // Anything else the page asks of its renderer (a method added to web/render.js since) is answered by a no-op.
-  return new Proxy(api, { get(t, name) {
+  // The gates' inspect ids (gate-hooks.js: aircraft, lights, pipeline, shadows, counts) from the last frame drawn.
+  return withGateHooks(new Proxy(api, { get(t, name) {
     if (name in t || typeof name !== "string" || name === "then") return t[name];
     if (!warned.has(name)) { warned.add(name); console.warn(`hero renderer: "${name}" is not implemented (a no-op)`); }
     return () => undefined;
-  } });
+  } }), { canvas, view: () => last, vehicle: () => lastType, toHero, SKIP: inner.SKIP });
 }

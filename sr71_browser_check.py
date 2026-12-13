@@ -4,6 +4,8 @@ flight is replayed in the page and written to out/ for the native replay tool.
 Run from the repository root: python3 -I sr71_browser_check.py"""
 import asyncio, base64, json, math, os, socket, subprocess, sys, time
 from playwright.async_api import async_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the script's directory off the path
+import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py): the same flights under either renderer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
@@ -31,12 +33,16 @@ async def main():
     errors = []
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
+            browser = await R.launch(p)
             page = await browser.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=1)
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-            await page.goto(f"http://127.0.0.1:{port}/index.html?vehicle=sr71")
-            await page.wait_for_function("window.sim !== undefined", timeout=60000)
+            await page.goto(R.url(f"http://127.0.0.1:{port}/index.html?vehicle=sr71"))
+            await page.wait_for_function("window.sim !== undefined", timeout=180000 if R.HERO else 60000)
+            await R.require(page)
+            # The physics, the SAS and the replays below do not depend on the renderer; the airframe drawn does.
+            if not await page.evaluate("sim.inspect('aircraft').supported !== false"):
+                R.not_yet("the SR-71's airframe: the hero renderer draws the Cessna only (the SR-71 is being ported on lookdev-aircraft); the flight, SAS, autopilot and replays are checked")
             snap = lambda: page.evaluate("JSON.stringify(sim.core.snapshot())")
             # The scene off: the physics runs at real time whatever swiftshader manages.
             await page.evaluate("sim.scene(false)")
@@ -61,7 +67,7 @@ async def main():
             sas = json.loads(await page.evaluate("JSON.stringify(sim.sr71())"))
             ap = json.loads(await page.evaluate("JSON.stringify(sim.ap())"))
             takeoff_log = await page.evaluate("sim.log()")
-            open(os.path.join(ROOT, "out", "sr71-browser.simlog"), "w").write(takeoff_log)
+            open(R.out("sr71-browser.simlog"), "w").write(takeoff_log)
             await page.evaluate("sim.replay()")
             await page.wait_for_function("sim.mode() === 'stopped'", timeout=180000)
             takeoff_verdict = await page.evaluate("sim.message()")
@@ -80,9 +86,9 @@ async def main():
             cruise_ap = json.loads(await page.evaluate("JSON.stringify(sim.ap())"))
             await page.evaluate("sim.scene(true)")
             png = await page.evaluate("sim.capture()")
-            open(os.path.join(ROOT, "out", "sr71-cruise.png"), "wb").write(base64.b64decode(png.split(",", 1)[1]))
+            R.save_png(png, R.out("sr71-cruise.png"))
             cruise_log = await page.evaluate("sim.log()")
-            open(os.path.join(ROOT, "out", "sr71-browser-cruise.simlog"), "w").write(cruise_log)
+            open(R.out("sr71-browser-cruise.simlog"), "w").write(cruise_log)
             await page.evaluate("sim.scene(false); sim.replay()")
             await page.wait_for_function("sim.mode() === 'stopped'", timeout=180000)
             cruise_verdict = await page.evaluate("sim.message()")
@@ -105,6 +111,7 @@ async def main():
     assert cruise_ap["on"] and cruise_sas["target"]["mode"] == "mach_hold", (cruise_ap, cruise_sas)
     assert cruise_log.splitlines()[3] == "vehicle sr71", cruise_log.splitlines()[:8]
     assert cruise_verdict.startswith("Replay matched"), cruise_verdict
+    R.finish()
 
 
 asyncio.run(main())
