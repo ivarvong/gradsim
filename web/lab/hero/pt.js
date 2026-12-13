@@ -831,7 +831,7 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
   return vec4f(mix(prev, c, 1.0 / (nAcc + 1.0)), 1.0);
 }`;
 
-export const WGSL = { bake: FULLSCREEN_VS + BAKE_FS, max: FULLSCREEN_VS + MAX_FS, resolve: FULLSCREEN_VS + RESOLVE_FS, trace: FULLSCREEN_VS + PT_FS };
+export const WGSL = { bake: FULLSCREEN_VS + BAKE_FS, max: FULLSCREEN_VS + MAX_FS, resolve: FULLSCREEN_VS + RESOLVE_FS, trace: FULLSCREEN_VS + PT_FS + MOD_STUB };
 
 /**
  * A BVH over triangles by binned surface-area heuristic (Wald 2007, "On fast Construction of SAH-based Bounding Volume
