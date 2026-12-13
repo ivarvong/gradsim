@@ -14,7 +14,7 @@
 use crate::air::{Day, Standard};
 use crate::atmos::Weather;
 use crate::env::{Atmosphere, Env, Geodetic, Local, SurfaceProbe};
-use crate::frames::{v, Frame, Inertial, Ned, Rot, V};
+use crate::frames::{v, Body, Frame, Inertial, Ned, Rot, V};
 use crate::num::{self, Angle, Scalar};
 use crate::terrain::Terrain;
 use crate::time::Time;
@@ -231,6 +231,10 @@ impl Earth {
 }
 
 impl<T: Scalar> Env<T> for Earth {
+    fn span_gradient(&self, t: Time, pos: V<Inertial>, att: Rot<Body, Inertial>, span: f64, length: f64) -> Option<[f64; 3]> {
+        self.weather()?;
+        Some(crate::atmos::span_gradient::<Earth>(self, t, pos, &att, span, length))
+    }
     fn gravity(&self, _t: Time, pos: V<Inertial, T>) -> V<Inertial, T> {
         let r2 = pos.dot(pos);
         let r = num::sqrt(r2);

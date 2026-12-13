@@ -455,7 +455,10 @@ impl C172 {
             omega: m.omega,
             up: to_body.apply(up_i),
             shear,
-            gust_gradient: gust.gradient,
+            gust_gradient: match env.span_gradient(t, m.pos.value(), m.att.value(), airframe::WING_SPAN, GRADIENT_LENGTH) {
+                None => gust.gradient,
+                Some(g) => [gust.gradient[0] + g[0], gust.gradient[1] + g[1], gust.gradient[2] + g[2]],
+            },
             height: -down.depth,
             slipstream: None,
         })
@@ -1109,6 +1112,9 @@ pub fn downwash_lag<T: Scalar>(f: &Flow<T>, m: &Motion<T>, specific: V<Body, T>,
     let alpha_dot = num::tanh(alpha_dot * (1.0 / LAG_RATE)) * LAG_RATE;
     alpha_dot * ramp * (T::from_f64(airframe::WAKE_TRAVEL) * speed.recip())
 }
+
+/// The length the world's wind gradients are differenced over, m: the wing's quarter chord to the tail's.
+const GRADIENT_LENGTH: f64 = airframe::WAKE_TRAVEL;
 
 /// Below this airspeed the downwash lag is zero, m/s; it is whole at twice this (below the 172's rotation speed
 /// it is a ground roll's, where the angle of attack is the gear's).

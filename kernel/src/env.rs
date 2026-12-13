@@ -1,6 +1,6 @@
 //! The world as the core sees it. Every query takes the time and an inertial position,
 //! so a rotating planet, weather that changes, or a second gravitating body need no new seams.
-use crate::frames::{Inertial, Ned, Rot, V};
+use crate::frames::{Body, Inertial, Ned, Rot, V};
 use crate::num::{Angle, Scalar};
 use crate::time::Time;
 
@@ -96,6 +96,13 @@ pub trait Env<T: Scalar = f64> {
     /// the default is still air.
     fn wind(&self, _t: Time, _pos: V<Inertial, T>) -> V<Inertial, T> {
         V::ZERO
+    }
+    /// The wind's gradients over an airframe at `pos` with attitude `att`, `span` across and `length` along: dw/dy,
+    /// dw/dx, dv/dx (1/s) in body axes levelled to the horizon. `None` (the default) where the world has no wind
+    /// field that varies over an airframe; then a vehicle takes its gradients from elsewhere and nothing changes.
+    /// Plain numbers: a constant of any differentiation, as a turbulence filter's gradients are.
+    fn span_gradient(&self, _t: Time, _pos: V<Inertial>, _att: Rot<Body, Inertial>, _span: f64, _length: f64) -> Option<[f64; 3]> {
+        None
     }
 }
 
