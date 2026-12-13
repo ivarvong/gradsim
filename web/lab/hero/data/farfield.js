@@ -65,6 +65,71 @@ export async function loadFarField(base, opts = {}) {
     const ci = await decodeRGBA(cb);
     return { name, box: t.box, size: S, heights, slopes: slopes(heights, S, t.box), colour: { width: ci.width, height: ci.height, data: flip(ci, 4) } };
   };
-  const [inner, outer, det] = await Promise.all([tier("inner"), tier("outer"), file(man.detail.file).then(decodeRGBA)]);
-  return { manifest: man, tiers: { inner, outer }, detail: { size: det.width, data: flip(det, 4), mpp: man.detail.metres_per_pixel } };
+  const month = opts.month ?? 10;
+  const [inner, outer, det, ratio] = await Promise.all([tier("inner"), tier("outer"), file(man.detail.file).then(decodeRGBA),
+    month === man.colour.month ? null : monthRatio(base, month, man.colour.month, man.tiers.outer.box, fetchBytes, decodeRGBA).catch((e) => { console.warn("far field: no monthly colour, October is drawn:", e); return null; })]);
+  if (ratio) for (const t of [inner, outer]) applyRatio(t, ratio);
+  return { manifest: man, month: ratio ? month : man.colour.month, tiers: { inner, outer }, detail: { size: det.width, data: flip(det, 4), mpp: man.detail.metres_per_pixel } };
+}
+
+const toLin = Float32Array.from({ length: 256 }, (_, k) => { const c = k / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+const LUT = 16384, toSrgb = Uint8Array.from({ length: LUT + 1 }, (_, k) => { const c = k / LUT; return Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)); });
+
+/**
+ * The sim month's colour from the October 500 m tiers: the far field's bake has Blue Marble October only (one 44 MB
+ * source tile a month), so another month is October x (month / October) of the continental base's own Blue Marble
+ * tiles (web/world/conus, 5 km, every month), per channel in linear light, bilinear: the season's change at 5 km, the
+ * detail of October's 500 m. Returns at(lat, lon) -> [r, g, b] ratios (clamped to 1/4..4).
+ */
+async function monthRatio(base, month, ref, box, fetchBytes, decode) {
+  const cb = base + "conus/", text = (b) => new TextDecoder().decode(b);
+  const man = JSON.parse(text(await fetchBytes(cb + "manifest.json")));
+  const img = man.scheme.image, C = img.size - 2 * img.gutter, G = img.gutter, packs = new Map();
+  const mosaic = async (mm) => {
+    const layer = man.layers.color.months[String(mm).padStart(2, "0")];
+    if (!layer) throw new Error("no Blue Marble month " + mm);
+    const z = layer.depth, s = 180 / 2 ** z, ix = JSON.parse(text(await fetchBytes(cb + layer.index.file)));
+    const tx0 = Math.floor((box.west + 180) / s), tx1 = Math.floor((box.east + 180) / s), ty0 = Math.floor((90 - box.north) / s), ty1 = Math.floor((90 - box.south) / s);
+    const w = (tx1 - tx0 + 1) * C, h = (ty1 - ty0 + 1) * C, out = new Float32Array(w * h * 3);
+    const jobs = [];
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      const e = ix.levels[z]?.[tx + "/" + ty];
+      if (!e) continue;
+      const name = ix.packs[e[3]];
+      if (!packs.has(name)) packs.set(name, fetchBytes(cb + name));
+      jobs.push(packs.get(name).then((p) => decode(p.slice(e[4], e[4] + e[5]))).then((im) => {
+        for (let r = 0; r < C; r++) for (let c = 0; c < C; c++) for (let q = 0; q < 3; q++) out[(((ty - ty0) * C + r) * w + (tx - tx0) * C + c) * 3 + q] = toLin[im.data[4 * ((r + G) * im.width + c + G) + q]];
+      }));
+    }
+    await Promise.all(jobs);
+    // Pixel (r, c) centre: latitude 90 - ty0 s - (r + 0.5) s / C, longitude tx0 s - 180 + (c + 0.5) s / C.
+    return { out, w, h, at(lat, lon, q) {
+      const y = Math.min(h - 1.001, Math.max(0, (90 - ty0 * s - lat) / s * C - 0.5)), x = Math.min(w - 1.001, Math.max(0, (lon + 180 - tx0 * s) / s * C - 0.5));
+      const i = Math.floor(y), j = Math.floor(x), fy = y - i, fx = x - j, k = (i * w + j) * 3 + q;
+      return (out[k] * (1 - fx) + out[k + 3] * fx) * (1 - fy) + (out[k + w * 3] * (1 - fx) + out[k + w * 3 + 3] * fx) * fy;
+    } };
+  };
+  const [M, R] = await Promise.all([mosaic(month), mosaic(ref)]);
+  return (lat, lon) => [0, 1, 2].map((q) => Math.min(4, Math.max(0.25, (M.at(lat, lon, q) + 2e-3) / (R.at(lat, lon, q) + 2e-3))));
+}
+
+/** Multiply a tier's colour (sRGB bytes, row 0 south) by the month ratio, in linear light; the ratio is taken on a
+ *  1/8-resolution lattice and interpolated (it is a 5 km field). */
+function applyRatio(t, ratio) {
+  const { width: w, height: h, data } = t.colour, b = t.box, K = 8;
+  const gw = Math.ceil(w / K) + 1, gh = Math.ceil(h / K) + 1, g = new Float32Array(gw * gh * 3);
+  for (let i = 0; i < gh; i++) for (let j = 0; j < gw; j++) {
+    const lat = b.south + Math.min(h, i * K + 0.5) / h * (b.north - b.south), lon = b.west + Math.min(w, j * K + 0.5) / w * (b.east - b.west);
+    g.set(ratio(lat, lon), (i * gw + j) * 3);
+  }
+  for (let i = 0; i < h; i++) {
+    const gi = Math.min(gh - 2, Math.floor(i / K)), fy = i / K - gi;
+    for (let j = 0; j < w; j++) {
+      const gj = Math.min(gw - 2, Math.floor(j / K)), fx = j / K - gj, a = (gi * gw + gj) * 3, p = (i * w + j) * 4;
+      for (let q = 0; q < 3; q++) {
+        const r = (g[a + q] * (1 - fx) + g[a + 3 + q] * fx) * (1 - fy) + (g[a + gw * 3 + q] * (1 - fx) + g[a + gw * 3 + 3 + q] * fx) * fy;
+        data[p + q] = toSrgb[Math.min(LUT, Math.round(Math.min(1, toLin[data[p + q]] * r) * LUT))];
+      }
+    }
+  }
 }

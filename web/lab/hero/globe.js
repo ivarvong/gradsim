@@ -18,10 +18,17 @@
 // Depth: the projection is reversed-Z with an infinite far plane (renderer.js updateUniforms: proj [.., 0, -1, 0, 0,
 // near, 0]) into depth32float: depth = near / z, relative precision 2^-24 at any distance (5 cm at 500 km).
 import { tex, mipCount } from "./gpu.js";
-import { LAT0, LON0, M_NORTH, M_EAST } from "./data/frame.js";
+import { FRAME_HPN } from "./data/frame.js";
 
 export const GEO_BLEND = [20000, 80000];   // true-ellipsoid blend over this horizontal distance (m), CHOSEN
-export const DETAIL_STRENGTH = 1.0;        // the detail's log2 contrast multiplier, CHOSEN (1 = the photo's own)
+// MEASURED at the seam (README "Far field": nadir over the region's west edge from 4,500 m, ?veg=0, fixed exposure,
+// rounds E12-E15 after the world materials' merge, which runs its season re-tint and material detail (x1.5 where there is
+// no photo) over the far field too). The photo's log2-luma spread over a forest-and-suburb window is 0.349; the far
+// field's 0.54 at detail x2 (E12), 0.353 at x1.1. Colour (photo / far, display-linear): (1.21, 1.05, 1.01) with the
+// earlier factor (1.06, 0.80, 1.0) -> (1.010, 1.015, 1.014) with this one. Red needs the most: the re-tint pulls the
+// far field's "live" cover toward its class colour, so red moves at about half the factor's rate.
+export const DETAIL_STRENGTH = 1.1;        // the detail's log2 contrast multiplier
+export const SEAM_MATCH = [1.56, 0.88, 1.07];   // a factor on the bake's albedo gain
 export const DETAIL_CELL = 1800;           // hex lattice cell (m): each cell takes the detail from its own place, CHOSEN
 
 /** Fields appended to terrain.js's Terrain uniform struct. */
@@ -148,22 +155,27 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f) -> FarS {
   if (wi > 0.0) { var si = vec2f(0.0); c = mix(c, farTier(xz, T.gIn, 0, gx, gy, &si), wi); sl = mix(sl, si, wi); }
   var o: FarS;
   o.water = smoothstep(0.35, 0.65, c.a);
-  let det = farDetail(xz, gx, gy) * T.gMisc.w * (1.0 - o.water);
+  // The contrast is raised in luminance only: the photo's chroma detail (red roofs, a purple cast in shade) is kept
+  // at its own strength, or it speckles.
+  let d0 = farDetail(xz, gx, gy);
+  let dl = dot(d0, vec3f(0.2126, 0.7152, 0.0722));
+  let det = (d0 + vec3f(dl * (T.gMisc.w - 1.0))) * (1.0 - o.water);
   o.albedo = c.rgb * T.gGain.rgb * exp2(det);
   o.slope = sl;
   return o;
 }
 `;
 
-/** W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height]. */
-const tierW = (b) => [(b.west - LON0) * M_EAST, -(b.south - LAT0) * M_NORTH, 1 / ((b.east - b.west) * M_EAST), 1 / ((b.north - b.south) * M_NORTH)];
 
 /**
  * GPU side of the far field: the textures (heights r16float, slopes rg16float, colour rgba8 sRGB: 2-layer arrays, inner
  * and outer, with mips; the detail rgba8 with mips) and the uniform fields (GLOBE_UNIFORM_FIELDS, 5 vec4).
  */
-export async function createFarField(gpu, mipper, far) {
+export async function createFarField(gpu, mipper, far, frame = FRAME_HPN) {
   const { device } = gpu;
+  // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
+  const { lat0, lon0, mNorth, mEast } = frame;
+  const tierW = (b) => [(b.west - lon0) * mEast, -(b.south - lat0) * mNorth, 1 / ((b.east - b.west) * mEast), 1 / ((b.north - b.south) * mNorth)];
   const { inner, outer } = far.tiers, S = inner.size;
   const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
   const arr = (label, format, w, h, layers, bpp) => {
@@ -181,13 +193,18 @@ export async function createFarField(gpu, mipper, far) {
   for (const t of [heights, slopes, colour]) { await mipper.prepare(t.format); for (const z of [0, 1]) await mipper.generate(t, z); }
   await mipper.prepare(detail.format); await mipper.generate(detail);
   const al = far.manifest.albedo;
-  const texel = (t) => ((t.box.north - t.box.south) * M_NORTH / t.size);
-  const RADN = M_NORTH * 180 / Math.PI, RADE = M_EAST * 180 / Math.PI;
+  // Look-dev knobs (lab page): ?fds= detail strength, ?fg=r,g,b a factor on the albedo gain.
+  const Q = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("");
+  const fg = Q.has("fg") ? Q.get("fg").split(",").map(Number) : SEAM_MATCH;
+  const gain = al.ratio_rgb.map((v, k) => v * (fg[k] ?? 1));
+  const strength = Q.has("fds") ? Number(Q.get("fds")) : DETAIL_STRENGTH;
+  const texel = (t) => ((t.box.north - t.box.south) * mNorth / t.size);
+  const RADN = mNorth * 180 / Math.PI, RADE = mEast * 180 / Math.PI;
   const uniforms = [
     tierW(inner.box), tierW(outer.box),
-    [LAT0 * Math.PI / 180, RADN, RADE, GEO_BLEND[0]],
-    [...al.ratio_rgb, D.mpp * D.size],
-    [texel(inner), texel(outer), GEO_BLEND[1], DETAIL_STRENGTH],
+    [lat0 * Math.PI / 180, RADN, RADE, GEO_BLEND[0]],
+    [...gain, D.mpp * D.size],
+    [texel(inner), texel(outer), GEO_BLEND[1], strength],
   ];
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "repeat", addressModeV: "repeat" });
   return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box } };

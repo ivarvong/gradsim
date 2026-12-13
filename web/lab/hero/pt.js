@@ -746,9 +746,15 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
     if (s.mat == ${MAT.clearcoat}) { s.coat = s.param; }
     if (s.mat == ${MAT.emissive}) { s.emis = s.albedo * s.param * s.param * 4000.0 * F.dbg.w; }
     if (s.mat == ${MAT.water}) { s.f0cut = 0.5; s.rough = 0.12; s.metal = 0.0; }
+    // A leaf of veg/ (lighting.js MAT.leaf): RT2.r is the crown's beam share, not metalness. The reference computes the
+    // crown's shadowing itself, so the leaf is a plain foliage scatterer here (as the module's own traced leaves are).
+    if (s.mat == ${MAT.leaf}) { s.mat = ${MAT.foliage}; s.metal = 0.0; s.param = 0.5; }
     s.ng = s.N;
     var eps0 = 1e-3 + 3e-4 * dist;
-    if (U.cfg2.x > 3.5) {
+    // Beyond ~300 m a module's trees are raster impostors whose depth is not where the traced crown is: the first hit
+    // of a foliage pixel there is traced, so the path starts on the traced tree (veg notebook: canopy FLIP 0.447 -> 0.383).
+    let farLeaf = s.mat == ${MAT.foliage} && dist > 300.0 && U.roots.z >= 0.0;
+    if (U.cfg2.x > 3.5 || farLeaf) {
       // View 4: the first hit traced too (straight rays in the flat frame), not read from the G-buffer: put it beside view
       // 3 to see that the traced trees and buildings stand where the rasterised ones do.
       let h0 = closest(vec3f(0.0), dir);
