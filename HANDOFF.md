@@ -1,6 +1,19 @@
 # Handoff: final state, 30 November 2026
 
-## Update 2026-12-13, ship 15 (read this first)
+## Update 2026-12-13, ship 16 (read this first)
+
+Live: version `e6a83816-ed94-4596-8bba-0f326f8636fa` at 100 % since 2026-12-13 05:58:55Z (deployment `786470f4`), main
+`f82159f` (branch `checkride`: FAA-ACS scorer and missions `?mission=`, verifiable result links `#c=`, the gradient coach
+`sim_coach`, the ghost aircraft; plus 045b457, the checkride Web Worker's fetch root in the hashed build), **core
+`16ac0949`** (atmos + coach; 14 builds archived, the branch's 1dcd5991 kept). Rollback: `781bc284-3090-47c3-b9ea-5570777ca17d`
+(main `1121bea`, core `2433abc8`). Gate on 045b457: `./check.sh` ALL CHECKS PASSED, node 521/0, the four sealed fingerprints
+unchanged, checkride score native = WebAssembly; browser_check, sr71_browser_check, cockpit_check, observer_check (heap 509
+of 537 MB), ship_smoke PASS (on d571fa8+core; unlocked). After deploy: verify_live 37/37, smoke 6/6; `?mission=airwork`
+flies; two air-work links made on 16ac0949 say "✓ Verified"; the coach's correction on the sloppy one ("Closer, not
+fixed": -124 -> -70.5 ft) and its ghost drawn (sim.inspect('aircraft').ghost); /validation 671 rows, Fly-it-here bit for
+bit; links saved on 2433abc8, a21aadbe, d427253a reopen on their cores. 0 console errors. Ship 16 in the SHIPLOG.
+
+## Update 2026-12-13, ship 15
 
 Live: version `781bc284-3090-47c3-b9ea-5570777ca17d` at 100 % since 2026-12-13 04:09:19Z (deployment `c990b27e`), main
 `45b85ea` (branch `atmos`: real weather through wx/wxs links and a cache-only `GET /wx` route, the weather model in the
