@@ -743,7 +743,17 @@ pub struct Fuselage {
     pub side_at: V<Body>,
     /// The body in slices for its viscous crossflow (`CROSSFLOW_CD`), nose to tail.
     pub slices: [Slice; 7],
+    /// The part of `drag_area.x` inside the propeller's slipstream, m^2 (cowling, windshield, cabin, nose gear): it
+    /// meets the jet's speed (`SCRUB_DEVELOPMENT` of the far wake's increase), not the airplane's. At a standstill
+    /// that is the whole of its drag. The installed propeller's effective thrust is its shaft thrust less this
+    /// (Hall, Miley and Tsai, NASA CR-163920, 1981, sec. 2: F + D = T - delta D).
+    pub scrub_area: f64,
 }
+
+/// The mean of the jet's axial speed-up over the body behind the disc, as a share of the far wake's: momentum
+/// theory's development along the axis, (1 + x / sqrt(x^2 + R^2)) / 2, averaged from the cowling (0.3 m behind the
+/// disc) to the cabin's rear (2.5 m), R 0.95 m: 0.78.
+pub const SCRUB_DEVELOPMENT: f64 = 0.78;
 
 impl Fuselage {
     /// `separated`: the wing's separated fraction at the fuselage (`WingWake::separated`).
@@ -764,6 +774,13 @@ impl Fuselage {
         let my = flow.density * munk_yaw * self.munk_yaw;
         let mut force = v(k * drag * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z);
         let mut moment = v(T::ZERO, mp * u.x * u.z, -my * u.x * u.y);
+        if let Some(ss) = flow.slipstream {
+            if self.scrub_area != 0.0 {
+                // (u + d)^2 - u^2 over the immersed area, along the axis.
+                let d = ss.increase * SCRUB_DEVELOPMENT;
+                force.x = force.x - flow.density * 0.5 * drag * self.scrub_area * d * (u.x * 2.0 + d);
+            }
+        }
         if self.side_area != 0.0 {
             // -q A beta with beta ~ v / V: -0.5 rho V A v, linear in v; along the body's own axis it is the flow's
             // turning, so it scales with u / V (zero in a flat spin's crossflow, which the drag area carries).

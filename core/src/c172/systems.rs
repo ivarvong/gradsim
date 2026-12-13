@@ -53,7 +53,7 @@ impl Surface {
 }
 
 /// Rolling resistance on short dry grass. CALIBRATED (see `Surface::friction`).
-pub const GRASS_ROLLING: f64 = 0.046;
+pub const GRASS_ROLLING: f64 = 0.043;
 
 /// What a scenario can make fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

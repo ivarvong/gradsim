@@ -50,6 +50,10 @@ const DOWNWASH: f64 = 1.17;
 const INTERFERENCE_DIHEDRAL: f64 = 1.14;
 const WING_AT: (f64, f64) = (-0.056, -0.58);
 const TAIL_ARM: f64 = 4.79;
+/// The fuselage drag area inside the slipstream (`aero::Fuselage::scrub_area`), m^2. ESTIMATE: the cowling,
+/// windshield, cabin and nose gear, about half the airframe's non-lifting drag area (the main gear legs, wheels and
+/// the wing struts' outer parts lie outside the jet's 0.67 m contracted radius).
+const SCRUB_AREA: f64 = 0.18;
 /// The wake's path from the wing's quarter chord to the tailplane's, m (the downwash lag's distance).
 pub const WAKE_TRAVEL: f64 = TAIL_ARM + WING_AT.0;
 /// Rigging: the rudder's ground-adjustable trim tab and the ailerons' rigging, as fixed angle-of-attack changes on the
@@ -333,12 +337,13 @@ pub fn airframe() -> Airframe {
         // linear side force 3.2 +- 0.5 m^2 (CY_beta -0.2 per rad of body, DATCOM order) at 1.05 +- 0.6 m forward
         // of the centre of mass.
         fuselage: Fuselage {
-            drag_area: v(0.358, 1.0, 1.0),
+            drag_area: v(0.328, 1.0, 1.0),
             munk_volume: 2.3,
             munk_upwash: 3.0,
             munk_yaw: 2.13,
             side_area: 3.2,
             side_at: v(1.05, 0.0, 0.2),
+            scrub_area: SCRUB_AREA,
             // ESTIMATE from the three-view (service manual D2065-3-13 fig. 1-1: length 26 ft 11 in, cabin 39.5 in
             // wide; firewall about 1.45 m ahead of the reference centre of mass, tail cone ending 5.8 m behind it):
             // (centre x, z), planform, side, m. The cabin under the wing has no planform of its own (the wing's strips

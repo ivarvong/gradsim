@@ -174,3 +174,36 @@ fn static_thrust_coefficient() {
         "Chen's static pull on a 172 (ZS-MWL, O-320, McCauley 1C160), as cited in propeller.rs; unverified here",
     );
 }
+
+/// The take-off range, J 0 to 0.5: the 172's propeller at its static rpm and at TR 640's tip speed, and TR 640's
+/// 15, 17.5 and 20 deg propellers, thrust and power coefficients (printed; NACA TR 640 figs. 6 and 8 and TR 684 figs.
+/// 5 and 6 give the measured shapes: C_T falls about 9 % from J 0 to 0.4 at 20 deg and 30 % at 15 deg, C_P falls).
+#[test]
+fn takeoff_range_coefficients() {
+    let veh = vehicle();
+    let d: f64 = 75.0 * 0.0254;
+    let at = |prop: &Propeller, rpm: f64, j: f64| {
+        let (rho, sound) = (1.225, 340.3);
+        let w = rpm / RPM;
+        let n = w / (2.0 * core::f64::consts::PI);
+        let out = prop.evaluate(w, rho, sound, v(j * n * d, 0.0, 0.0));
+        (out.thrust / (rho * n * n * d.powi(4)), out.torque * w / (rho * n * n * n * d.powi(5)))
+    };
+    let props = [
+        ("172, 2,336 rpm", veh.propeller.clone(), 2336.0),
+        ("172, 1,600 rpm", veh.propeller.clone(), 1600.0),
+        ("TR 640 15 deg", tr640_propeller(15.0), 1600.0),
+        ("TR 640 17.5 deg", tr640_propeller(17.5), 1600.0),
+        ("TR 640 20 deg", tr640_propeller(20.0), 1600.0),
+    ];
+    for (name, prop, rpm) in props {
+        let line: Vec<String> = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
+            .iter()
+            .map(|&j| {
+                let (ct, cp) = at(&prop, rpm, j);
+                format!("J {j:.1}: {ct:.4} {cp:.4}")
+            })
+            .collect();
+        println!("TAKEOFF RANGE | {name} | C_T C_P | {}", line.join(" | "));
+    }
+}

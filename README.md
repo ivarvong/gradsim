@@ -2096,8 +2096,8 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
 | Left flap jammed, 30 selected: the left stays up, the aircraft rolls left | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (asymmetric flaps) |
 | Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 835.64 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
 | Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1571.01 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1376.42 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
-| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2562.56 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1404.37 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
+| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2580.33 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
 | Hot and high over sea level, ground roll ratio | 1.82 | 1.65 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb) |
 | Dry grass over paved, ground roll ratio | 1.15 | 1.15 | 0.02 | CALIBRATION | PHAK fig. 11-24 note 3: +15 % |
 | 9 kt headwind over calm, ground roll ratio | 0.90 | 0.81 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt |
