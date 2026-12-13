@@ -180,7 +180,8 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let alb = leafRefl(pg.load) * (0.62 + 0.5 * clump * fine + 0.25 * (1.0 - fine));
   o.albedo = vec4f(alb, 0.82);
   o.normal = vec4f(N, ${MAT_LEAF}.0);
-  o.mat = vec4f(beam, mix(0.32, 1.0, cr.dome * cr.dome), 0.8, 0.0);
+  // a: 1 - the sky reaching a leaf's back through the dome behind it along the view (lighting.js leaf branch).
+  o.mat = vec4f(beam, mix(0.32, 1.0, cr.dome * cr.dome), 0.8, 1.0 - exp(-0.55 * cr.r * (0.3 + 1.4 * cr.dome)));
   return o;
 }`;
 

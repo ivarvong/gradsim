@@ -153,7 +153,14 @@ export const VEG_BINDINGS = /* wgsl */`
 @group(1) @binding(7) var atlasS: sampler;
 @group(1) @binding(8) var densT: texture_3d<f32>;
 @group(1) @binding(9) var densS: sampler;
+@group(1) @binding(10) var<storage, read> standI: array<vec4f>;   // stand.js: per instance, sky and sun share at 4 heights
 @group(2) @binding(0) var<uniform> D: Draw;
+/** The stand (stand.js) at instance ii, a height f through its crown (0 base, 1 top): (sky share, sun share). */
+fn standAt(ii: u32, f: f32) -> vec2f {
+  let x = clamp(f * 4.0 - 0.5, 0.0, 2.999); let k = u32(x); let t = x - f32(k);
+  let a = standI[2u * ii]; let b = standI[2u * ii + 1u];
+  return vec2f(mix(a[k], a[k + 1u], t), mix(b[k], b[k + 1u], t));
+}
 `;
 
 // Bark: ridges and plates from the stem's own coordinates (around in metres, along in metres), per species kind.
@@ -200,11 +207,13 @@ struct MOut {
   @location(7) tree: vec4f,        // vigour, red gene, lateness, bark coordinate radius (m)
   @location(8) @interpolate(flat) ids: vec2u,   // species, form
   @location(9) local: vec3f,       // form-space position (m)
+  @location(10) stand: vec3f,      // stand.js: the sky share and the sun share the neighbours leave here; the crown behind (below)
 }
-struct Posed { world: vec3f, prevWorld: vec3f, n: vec3f, I: Inst, Fm: Form, form: u32, pl: Placed, d: f32 }
+struct Posed { world: vec3f, prevWorld: vec3f, n: vec3f, I: Inst, Fm: Form, form: u32, pl: Placed, d: f32, idx: u32 }
 fn pose(i: VIn) -> Posed {
   var o: Posed;
-  o.I = inst[vis[D.base + i.ii]];
+  o.idx = vis[D.base + i.ii];
+  o.I = inst[o.idx];
   o.form = u32(o.I.b.w + 0.5);
   o.Fm = FM[o.form];
   o.pl = place(o.I, o.Fm);
@@ -241,6 +250,10 @@ fn layerOf(base: f32, tile: f32) -> f32 { return base + floor((tile * 255.0 + 0.
   o.tree = vec4f(P.I.c.xyz, floor(i.uv.x * 0.5) * 0.01);
   o.ids = vec2u(species, P.form);
   o.local = i.p;
+  // The crown behind the leaf as the eye sees it: the leaf's back faces away from the eye, into its crown, and the sky
+  // reaches it only through the foliage there (lighting.js leaf branch: the back's sky light).
+  let Lb = normalize(rotYInv(P.pl.cs, P.world - F.camPos.xyz) / vec3f(P.pl.sxz, P.pl.sy, P.pl.sxz));
+  o.stand = vec3f(standAt(P.idx, (i.p.y - P.Fm.a.w) / max(P.Fm.a.x - P.Fm.a.w, 0.5)), crownSun(i.p + Lb * 0.35, Lb, P.Fm, P.form));
   return o;
 }
 struct LeafTex { A: vec4f, N: vec4f }
@@ -281,7 +294,7 @@ fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0
     o.albedo = vec4f(alb, 0.85);
     o.normal = vec4f(n, 0.0);
     // Stems stand inside the crown: its foliage occludes the sky and the sun as it does for the leaves.
-    o.mat = vec4f(0.0, mix(0.25, 1.0, i.misc.y) * (0.55 + 0.45 * h), 0.0, 0.3);
+    o.mat = vec4f(0.0, mix(0.25, 1.0, i.misc.y) * (0.55 + 0.45 * h) * i.stand.x, 0.0, 0.3);
     return o;
   }
   if (tx.A.a < 0.5) { discard; }
@@ -308,7 +321,10 @@ fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0
   o.normal = vec4f(N, ${MAT_LEAF}.0);
   // r: the sun's beam through this crown; g: sky visibility in the crown; b: thinness (light through the blade).
   let thin = select(0.0, tx.N.b, blade);
-  o.mat = vec4f(i.misc.z, mix(0.3, 1.0, sunny), thin * 0.9, 0.0);
+  // The stand's sky share darkens what the neighbours hide; its sun share is not used here: the shadow cascades
+  // resolve the neighbours' shadows at mesh range (it would count them twice).
+  // a: 1 - the share of the sky behind the leaf that reaches its back through the crown (MAT.leaf: README encodings).
+  o.mat = vec4f(i.misc.z, mix(0.3, 1.0, sunny) * i.stand.x, thin * 0.9, 1.0 - i.stand.z);
   return o;
 }
 struct SOut { @builtin(position) pos: vec4f, @location(0) uv: vec4f, @location(1) tree: vec4f, @location(2) @interpolate(flat) species: u32 }

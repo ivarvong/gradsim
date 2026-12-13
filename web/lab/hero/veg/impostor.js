@@ -130,6 +130,7 @@ struct IOut {
   @location(7) @interpolate(flat) rot: vec4f,    // heading cos, sin; scales xz, y
   @location(8) rel: vec3f,
   @location(9) @interpolate(flat) ray: vec3f,    // parallel views: the ray's direction in form space
+  @location(10) @interpolate(flat) slot: u32,    // the instance (stand.js per-instance terms)
 }
 struct Sel { cell: vec2f, w: vec2f, upper: f32 }
 fn selectFrames(dl: vec3f) -> Sel {
@@ -145,6 +146,7 @@ struct Built { o: IOut, world: vec3f }
 fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   var o: IOut;
   let slot = vis[D.base + ii];
+  o.slot = slot;
   let I = inst[slot]; let form = u32(I.b.w + 0.5); let Fm = FM[form]; let pl = place(I, Fm);
   let sc = vec3f(pl.sxz, pl.sy, pl.sxz);
   let centre = I.a.xyz + vec3f(0.0, Fm.a.x * 0.5 * pl.sy, 0.0);
@@ -229,12 +231,17 @@ fn surface(i: IOut) -> Surf {
   let viewL = normalize(i.eye.xyz);
   let pl = i.x0 + viewL * ((depth - 0.5) * 2.0 * Fm.b.z / FIT) + vec3f(0.0, Fm.a.x * 0.5, 0.0);
   let Ll = normalize(rotYInv(i.rot.xy, F.sunDir.xyz) / sc);
-  let sunVis = crownSun(pl + Ll * 0.35, Ll, Fm, form);
+  // The stand (stand.js) at this height in the crown: the sky the neighbours leave open; and beyond the reach of the
+  // finer shadow cascades (whose texels there are wider than a crown), the sun the crowns toward it leave.
+  let st = standAt(i.slot, (pl.y - Fm.a.w) / max(Fm.a.x - Fm.a.w, 0.5));
+  let sunVis = crownSun(pl + Ll * 0.35, Ll, Fm, form) * mix(1.0, st.y, smoothstep(1800.0, 2600.0, length(i.rel)));
   let leafA = leafRefl(pg.load) * (shade * 1.9921875);
   let barkA = sp.bark.rgb * (shade * 2.0);
   o.albedo = vec4f(mix(barkA, leafA, blade), 0.82);
   o.normal = vec4f(N, select(0.0, ${MAT_LEAF}.0, blade > 0.4));
-  o.mat = vec4f(select(0.0, sunVis, blade > 0.4), mix(0.3, 1.0, sky), blade * 0.85, 0.0);
+  // a: 1 - the sky behind the leaf reaching its back through the crown, along the view (as the mesh writes it).
+  let back = crownSun(pl - viewL * 0.35, -viewL, Fm, form);
+  o.mat = vec4f(select(0.0, sunVis, blade > 0.4), mix(0.3, 1.0, sky) * st.x, blade * 0.85, select(0.0, 1.0 - back, blade > 0.4));
   return o;
 }
 @fragment fn fsShadow(i: IOut) {

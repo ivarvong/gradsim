@@ -748,7 +748,8 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
     if (s.mat == ${MAT.water}) { s.f0cut = 0.5; s.rough = 0.12; s.metal = 0.0; }
     // A leaf of veg/ (lighting.js MAT.leaf): RT2.r is the crown's beam share, not metalness. The reference computes the
     // crown's shadowing itself, so the leaf is a plain foliage scatterer here (as the module's own traced leaves are).
-    if (s.mat == ${MAT.leaf}) { s.mat = ${MAT.foliage}; s.metal = 0.0; s.param = 0.5; }
+    // (RT2.a of a leaf is the crown behind it, not the matte term: f0cut 0.)
+    if (s.mat == ${MAT.leaf}) { s.mat = ${MAT.foliage}; s.metal = 0.0; s.param = 0.5; s.f0cut = 0.0; }
     s.ng = s.N;
     var eps0 = 1e-3 + 3e-4 * dist;
     // Beyond ~300 m a module's trees are raster impostors whose depth is not where the traced crown is: the first hit

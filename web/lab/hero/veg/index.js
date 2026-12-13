@@ -14,6 +14,7 @@ import { placeLidarTrees, makeTileSource, makeUnderSource, TILE_CAP, INST_FLOATS
 import { loadVegMap } from "./vegmap.js";
 import { createGrass } from "./grass.js";
 import { traceVeg } from "./trace.js";
+import { createStand } from "./stand.js";
 
 const TILES = 2;
 export const WGSL = {};   // filled at start (the shaders are specialised by species and form counts)
@@ -139,18 +140,23 @@ export async function createVegetation(ctx) {
     { binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: VF, buffer: {} }, { binding: 2, visibility: VF, buffer: {} },
     { binding: 3, visibility: VF, buffer: { type: "read-only-storage" } }, { binding: 4, visibility: VF, buffer: { type: "read-only-storage" } },
     { binding: 5, visibility: VF, texture: { viewDimension: "2d-array" } }, { binding: 6, visibility: VF, texture: { viewDimension: "2d-array" } }, { binding: 7, visibility: VF, sampler: {} },
-    { binding: 8, visibility: VF, texture: { viewDimension: "3d" } }, { binding: 9, visibility: VF, sampler: {} }] });
+    { binding: 8, visibility: VF, texture: { viewDimension: "3d" } }, { binding: 9, visibility: VF, sampler: {} },
+    { binding: 10, visibility: VF, buffer: { type: "read-only-storage" } }] });
   const bgl2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] });
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
   const g0s = shadowFrames.map((b) => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: b } }] }));
   const atlasS = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 });
   const densS = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge", addressModeW: "clamp-to-edge" });
+  // The stand about the eye (stand.js): the crowns' height field and, per instance, the sky and sun the neighbours leave.
+  const stand = await createStand(ctx, { shader, instB, fmB, NF, count });
+  let standVersion = 0, maxTop = 0;
+  for (let q = 0; q < nLidar; q++) if (instData[q * INST_FLOATS + 3] > 0) maxTop = Math.max(maxTop, instData[q * INST_FLOATS + 1] + instData[q * INST_FLOATS + 3]);
   const shared = [
     { binding: 0, resource: { buffer: vegB } }, { binding: 1, resource: { buffer: spB } }, { binding: 2, resource: { buffer: fmB } },
     { binding: 3, resource: { buffer: instB } }, { binding: 4, resource: { buffer: visB } },
     { binding: 5, resource: atlasA.createView({ dimension: "2d-array" }) }, { binding: 6, resource: atlasN.createView({ dimension: "2d-array" }) }, { binding: 7, resource: atlasS },
-    { binding: 8, resource: densT.createView({ dimension: "3d" }) }, { binding: 9, resource: densS }];
+    { binding: 8, resource: densT.createView({ dimension: "3d" }) }, { binding: 9, resource: densS }, { binding: 10, resource: { buffer: stand.per } }];
   const g1 = device.createBindGroup({ layout: bgl1, entries: shared });
   const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: drawB, size: 16 } }] });
   const buffers = [{ arrayStride: VERTEX_BYTES, attributes: [
@@ -187,7 +193,7 @@ export async function createVegetation(ctx) {
       const o = nLidar + (P.first + t.slot) * TILE_CAP;
       for (let q = 0; q < TILE_CAP; q++) instData[(o + q) * INST_FLOATS + 3] = 0;
       device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, TILE_CAP * INST_FLOATS);
-      P.n -= t.n; tiles.delete(key); P.free.push(t.slot);
+      P.n -= t.n; tiles.delete(key); P.free.push(t.slot); standVersion++;
     }
     const [ti0, tj0] = S.tileOf(eye[0], eye[2]), rT = Math.ceil(reach / S.size), want = [];
     for (let ti = Math.max(0, ti0 - rT); ti <= Math.min(S.rows - 1, ti0 + rT); ti++) for (let tj = Math.max(0, tj0 - rT); tj <= Math.min(S.cols - 1, tj0 + rT); tj++) {
@@ -201,7 +207,8 @@ export async function createVegetation(ctx) {
       if (!P.free.length || performance.now() - t0 > budgetMs) break;
       const slot = P.free.pop(), o = nLidar + (P.first + slot) * TILE_CAP, n = S.tile(ti, tj, instData, o);
       device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, TILE_CAP * INST_FLOATS);
-      tiles.set(ti * 4096 + tj, { ti, tj, slot, n }); P.n += n; done++;
+      tiles.set(ti * 4096 + tj, { ti, tj, slot, n }); P.n += n; done++; standVersion++;
+      for (let q = 0; q < n; q++) maxTop = Math.max(maxTop, instData[(o + q) * INST_FLOATS + 1] + instData[(o + q) * INST_FLOATS + 3]);
     }
     return want.length - done;
   }
@@ -217,7 +224,7 @@ export async function createVegetation(ctx) {
   const grass = await createGrass(ctx, { vegB, vegmap }).catch((e) => { console.warn("veg: grass failed:", e); return null; });
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
   const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null,
-    bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0 } };
+    bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0, stand: stand.bytes } };
   let cascades = [null, null, null, null], reading = false, frameNo = 0, host = null;
   let traced = false;   // the reference (pt.js) traces the trees: the near field's top-down capture leaves them out
   const writeVeg = () => {
@@ -269,6 +276,8 @@ export async function createVegetation(ctx) {
       grass?.update(st.eye);
       // Stills (the page stopped) take what they need at once; a running page spends a few milliseconds a frame.
       stream(st.eye, host?.stopped || host?.playing === false ? 400 : 3);
+      // The stand follows the eye, the sun and the streamed tiles (a rebuild costs one splat and one probe pass).
+      if (Q.get("vegStand") !== "0" && (stats.tilesPending === 0 || frameNo % 30 === 0)) { if (stand.update(st.eye, st.sun, standVersion, maxTop)) stats.standBuilds = stand.builds; }
       device.queue.writeBuffer(indB, 0, template);
       cascades = [null, null, null, null];
     },

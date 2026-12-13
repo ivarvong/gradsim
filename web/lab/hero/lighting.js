@@ -315,7 +315,10 @@ struct Out { @location(0) color: vec4f }
   var metal = g2.r; let bakedAo = g2.g; let param = g2.b;
   // Leaves (veg/): RT2.r is not metalness but the share of the sun's beam that reaches the leaf through its own crown.
   var crownSun = 1.0;
-  if (matId == ${MAT.leaf}) { crownSun = metal; metal = 0.0; }
+  // RT2.a of a leaf is not the matte term but 1 - the share of the sky behind it that reaches its back through the
+  // crown (veg/: the back faces away from the eye, into the crown; 0 = open, as a leaf on its own).
+  var matte = g2.a; var backSky = 1.0;
+  if (matId == ${MAT.leaf}) { crownSun = metal; metal = 0.0; backSky = 1.0 - g2.a; matte = 0.0; }
 
   // Ambient occlusion: depth-aware 4-tap upsample of the half-resolution result.
   let viewZ = F.misc.z / depth;
@@ -350,7 +353,7 @@ struct Out { @location(0) color: vec4f }
   // Multi-bounce AO (Jimenez): bright surfaces fill their own creases.
   let aoM = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
   // RT2 alpha scales the dielectric reflectance down (0 = the usual 4 %, 1 = none) for matte blacks.
-  let f0 = mix(vec3f(0.04) * (1.0 - g2.a), albedo, metal);
+  let f0 = mix(vec3f(0.04) * (1.0 - matte), albedo, metal);
   let diffC = albedo * (1.0 - metal);
   let H = normalize(V + sun);
   let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
@@ -385,7 +388,7 @@ struct Out { @location(0) color: vec4f }
     // = T0 * ((R - Rs) / R0)^0.85, the Beer-Lambert pair of the reflectance in the albedo), and the sky lights the far side.
     let T = vec3f(0.50, 0.50, 0.40) * pow(max(albedo - 0.025, vec3f(1e-4)) / vec3f(0.37, 0.37, 0.32), vec3f(0.85)) * param;   // veg/species.js LEAF_RS, LEAF_R0
     let EskyBack = textureSampleLevel(irrT, linWrap, envUv(-N), 0.0).rgb * E0;
-    Lo += T / PI * (sunL * sat(-nlRaw) + EskyBack * aoM);
+    Lo += T / PI * (sunL * sat(-nlRaw) + EskyBack * aoM * backSky);
     // Light scattered leaf to leaf inside a sunlit crown: what makes a canopy glow rather than go black in its folds.
     // One further bounce of the beam off and through neighbouring leaves, isotropic (albedo + T is the leaf's single-
     // scattering albedo), reaching this leaf in proportion to the beam that reaches its part of the crown.
