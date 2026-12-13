@@ -176,9 +176,9 @@ async function boot() {
       // ?split=1: module passes "gb:m1" are named after their module ("gb:veg"; world/ has no name: "world").
       const names = R.moduleNames?.() ?? [];
       const nm = (k) => k.replace(/:m(\d)$/, (_, i) => ":" + (names[+i] === "m" + i && +i === 0 && Q.get("world") !== "0" ? "world" : names[+i] ?? "m" + i));
-      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [nm(k), v]).map(([k, v]) => [k, { median: q(v, 0.5), p95: q(v, 0.95), n: v.length }]));
+      const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [nm(k), v]).map(([k, v]) => [k, { median: q(v, 0.5), p95: q(v, 0.95), p99: q(v, 0.99), max: Math.max(...v), n: v.length }]));
       const gpuSum = Object.values(passes).reduce((s, p) => s + p.median, 0);
-      return { n, res: [OW, OH], render: R.size().render, total: { median: q(total, 0.5), p95: q(total, 0.95) }, cpu: { median: q(cpu, 0.5), p95: q(cpu, 0.95) }, gpuPassSumMedian: gpuSum, passes, stats: { ...scenery.stats }, adapter: gpu.info, features: [...gpu.features] };
+      return { n, res: [OW, OH], render: R.size().render, total: { median: q(total, 0.5), p95: q(total, 0.95), p99: q(total, 0.99), max: Math.max(...total) }, cpu: { median: q(cpu, 0.5), p95: q(cpu, 0.95) }, gpuPassSumMedian: gpuSum, passes, stats: { ...scenery.stats }, adapter: gpu.info, features: [...gpu.features] };
     },
     /**
      * The frame budget's measurement (tools/budget.py, README "Frame budget"): a frozen frame (nothing moves, TAA and

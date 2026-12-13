@@ -452,6 +452,24 @@ ground hidden in 72-84 of 96 (the rest straddle the horizon, conservatively visi
 bounding sphere in the cull, and for the shadow cascades only the camera's frustum applies (the pyramid is the
 camera's). For clouds/: `hizT` at a coarse level bounds the scene depth of a march tile.
 
+### Shadow cascades: time-sliced refresh (`renderer.js` planCascades / buildSteps; `?shslice=0` off, `?shdbg=1` per slice)
+
+Cascades 1-3 are cached. Once the view has used 30 % of a cascade's slack (or it is 90 frames old), the renderer
+rebuilds it in a back layer, one step a frame, centred where the view's slice will be when the build is done (the
+centre's motion per frame times the step count); the last step copies it into place. Steps: terrain + scenery, then
+each module's slices. **Module interface:** `m.shadowSlices = n` and `drawShadow(pass, k, cascade, st, slice)`, with
+`slice = { i, n }` during a build: draw your i-th share of cascade k's casters (cull against `cascade` as usual). An
+absent slice means draw everything (the whole-cascade fallback when the view outruns a build, and cascade 0 every
+frame). A module without `shadowSlices` is one step. Each step should cost under 1.5 ms.
+
+30 s cockpit flight, default tier, 2560x1600, contended machine (bench 1800 frames). Before: cascade 1 redrawn whole 32
+times, median 12.4 ms, max 21.7; frame p99 156 ms. After: no whole redraws, 119 builds; frame p99 66 ms. Chase: whole
+cascade-1 redraws (median 3.1 ms, max 10.2) gone; p99 325 -> 158 ms. After 600 flight steps the frames are identical
+(mean diff 0.02/255; lead notebook rounds/T07-fly-full-vs-sliced.jpg). veg/'s slices are not yet even: cascade 1's six
+slices cost 3.4, 3.0, 1.1, 1.8, 1.1, 0.5 ms (by form count; the heavy forms come first), and the impostors (one draw,
+in the last slice) 1.4-2.4 ms in cascades 2-3. Getting under 1.5 ms needs balanced slices (for example the cull
+hashing instances into n buckets, impostors included) and n of about 8. That is veg/'s change.
+
 ## Path to the hero renderer as the flight page's default (lead's estimate, 2026-12-12)
 
 What `?r=2` lacks before it can replace `render.js` (WebGL2 stays the fallback without WebGPU). Times are one agent's

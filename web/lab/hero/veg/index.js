@@ -286,12 +286,17 @@ export async function createVegetation(ctx) {
       device.queue.writeBuffer(indB, 0, template);
       cascades = [null, null, null, null];
     },
-    drawShadow(pass, k, cascade) {
+    // The renderer's time-sliced cascade refresh (lead, renderer.js buildSteps; README "Shadow cascades"): a cascade
+    // rebuilt over several frames gets drawShadow(..., { i, n }) once per slice: forms [NF i/n, NF (i+1)/n), the
+    // impostors with the last. Without a slice: everything (a cascade redrawn whole).
+    shadowSlices: 6,
+    drawShadow(pass, k, cascade, st, slice) {
       cascades[k] = cascade;
+      const f0 = slice ? Math.floor(NF * slice.i / slice.n) : 0, f1 = slice ? Math.floor(NF * (slice.i + 1) / slice.n) : NF;
       pass.setBindGroup(0, g0s[k]); pass.setBindGroup(1, g1);
       pass.setPipeline(P.meshShadow); pass.setVertexBuffer(0, meshV); pass.setIndexBuffer(meshI, "uint32");
-      for (let f = 0; f < NF; f++) drawBucket(pass, k + 1, 2 * f + 1);
-      impostors?.drawShadow(pass, k, g0s[k], (p) => drawBucket(p, k + 1, 2 * NF, false));
+      for (let f = f0; f < f1; f++) drawBucket(pass, k + 1, 2 * f + 1);
+      if (!slice || slice.i === slice.n - 1) impostors?.drawShadow(pass, k, g0s[k], (p) => drawBucket(p, k + 1, 2 * NF, false));
     },
     drawGBuffer(pass, st) {
       // The near field's top-down capture for the reference: the trees are traced as triangles there (trace()); the far

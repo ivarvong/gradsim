@@ -104,7 +104,7 @@ const RAD = Math.PI / 180;
 const SPLIT = typeof location !== "undefined" && new URLSearchParams(location.search).get("split") === "1";
 const DRAWERS = ["terrain", "scenery", "aircraft", "m0", "m1", "m2", "m3"];
 export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "hiz", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES,
-  ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`))];
+  "shB:base", "shB:m0", "shB:m1", "shB:m2", "shB:m3", ...[0, 1, 2, 3].flatMap((k) => Array.from({ length: 16 }, (_, i) => `shB${k}:s${i}`)), ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`))];
 
 /**
  * Night. The frame has ONE directional light (README: F.sunDir, F.sunE) and the atmosphere's tables are per unit of its
@@ -217,7 +217,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // Four cascades, two top-down frames for the reference mode's height-field captures (pt.js), then the aircraft's own
   // shadow layer (index 6; shadow array layer 4).
   const shadowFrames = [0, 1, 2, 3, 4, 5, 6].map(() => device.createBuffer({ size: FU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
-  const AC_FRAME = 6, AC_LAYER = 4;
+  const AC_FRAME = 6, AC_LAYER = 4, BACK_LAYER = 5;
   const SU = new Float32Array(104);
   const shadowBuffer = device.createBuffer({ size: SU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
@@ -238,8 +238,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- targets that do not depend on the output's size ----
   const GB = ["rgba8unorm-srgb", "rgba16float", "rgba8unorm", "rg16float"];
   const SHADOW = opts.shadow ?? 2048;
-  const shadowT = tex(gpu, "shadow", "depth32float", SHADOW, SHADOW, "rs", { layers: 5 });
-  const shadowViews = [0, 1, 2, 3, 4].map((k) => shadowT.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
+  // Layers: cascades 0-3, the aircraft's (AC_LAYER), the back cascade a time-sliced refresh is built in (BACK_LAYER).
+  const shadowT = tex(gpu, "shadow", "depth32float", SHADOW, SHADOW, "rsco", { layers: 6 });
+  const shadowViews = [0, 1, 2, 3, 4, 5].map((k) => shadowT.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
 
   // ---- systems ----
   status("building renderer");
@@ -324,7 +325,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
   function cascadeMatrix(cam, n, f, tanD, sun, k, res, slack = 1.02) {
     let c = Math.min((f + n) * (1 + tanD * tanD) / 2, f);
     const rFit = Math.sqrt((f - c) ** 2 + (f * tanD) ** 2), r = Math.ceil(rFit * slack);
-    const centre = v3.add(cam.eye, v3.scale(cam.dir, c));
+    return cascadeAt(v3.add(cam.eye, v3.scale(cam.dir, c)), r, rFit, cam.eye, sun, res);
+  }
+  /** A cascade of radius r about a (raw) centre, snapped to its texels, its matrix relative to eye. */
+  function cascadeAt(centre, r, rFit, eye, sun, res) {
+    const cam = { eye };
     const right = v3.norm(v3.cross([0, 1, 0], sun)), up = v3.cross(sun, right);
     const texel = 2 * r / res;
     // Snap the centre to whole texels in light space, in absolute world coordinates, so the map does not swim.
@@ -362,19 +367,45 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const [dx, dy, dz] = dEye;
     return new Float32Array([1, -dx / EARTH_R, 0, 0, 0, 1, 0, 0, 0, -dz / EARTH_R, 1, 0, dx, dy - (dx * dx + dz * dz) / (2 * EARTH_R), dz, 1]);
   }
+  // Time-sliced refresh (?shslice=0: off). A cascade whose view has used SLICE_AT of its slack is rebuilt ahead of need
+  // in BACK_LAYER, one step a frame (terrain + scenery, then each module's slices: m.shadowSlices, drawShadow's 5th
+  // argument { i, n }), centred where the view will be when it is done; the last step copies it into place. Only when
+  // the view outruns a cascade before its rebuild is done is it redrawn whole in one frame (the old path).
+  const SLICED = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shslice") : null) !== "0";
+  const SLICE_AT = 0.3;
+  const SHDBG = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shdbg") : null) === "1";
+  let build = null, lastCentres = null;
+  const used = (c, w) => { const d = v3.sub(w.centre, c.centre), sl = Math.max(1e-3, c.r - w.rFit); return Math.max(Math.abs(v3.dot(d, c.right)), Math.abs(v3.dot(d, c.up))) / sl; };
+  function buildSteps() {
+    const steps = [{ base: true }];
+    for (const m of MODS) { if (!m.drawShadow) continue; const n = Math.max(1, m.shadowSlices ?? 1); for (let i = 0; i < n; i++) steps.push({ m, i, n }); }
+    return steps;
+  }
   function planCascades(want, eye, sun, key) {
     const refresh = [true, false, false, false];
     let byAge = false;
+    const vC = lastCentres ? want.map((w, k) => v3.sub(w.centre, lastCentres[k])) : want.map(() => [0, 0, 0]);
+    lastCentres = want.map((w) => w.centre);
     for (let k = 1; k < 4; k++) {
       const c = cached[k], w = want[k];
       let ok = SH_CACHE && c && c.key === key && c.r === w.r;
-      if (ok) {
-        const d = v3.sub(w.centre, c.centre);
-        ok = Math.abs(v3.dot(d, c.right)) + w.rFit <= c.r && Math.abs(v3.dot(d, c.up)) + w.rFit <= c.r;
-      }
-      if (!ok) refresh[k] = true;
+      if (ok) ok = used(c, w) <= 1;
+      if (!ok) { refresh[k] = true; if (build?.k === k) build = null; }
     }
-    for (let k = 1; k < 4; k++) if (!refresh[k] && !byAge && S.frame - cached[k].frame > 90) { refresh[k] = true; byAge = true; }
+    if (build && (build.key !== key || build.want.r !== want[build.k].r)) build = null;
+    // Start a build for the cascade nearest its edge (or the oldest past 90 frames), one at a time.
+    if (SLICED && SH_CACHE && !SPLIT && !build) {
+      let best = -1, bu = SLICE_AT;
+      for (let k = 1; k < 4; k++) if (!refresh[k]) { const u = used(cached[k], want[k]) + (S.frame - cached[k].frame > 90 ? 1 : 0); if (u > bu) { bu = u; best = k; } }
+      if (best > 0) {
+        const steps = buildSteps(), w = want[best];
+        // Where the view's slice of this cascade will be when the build is done (its centre's motion per frame).
+        const ahead = v3.add(w.centre, v3.scale(vC[best], steps.length + 2));
+        const nb = { ...cascadeAt(ahead, w.r, w.rFit, eye, sun, SHADOW), eye: eye.slice(), key, frame: S.frame };
+        build = { k: best, want: nb, steps, i: 0, key };
+      }
+    }
+    if (!SLICED) for (let k = 1; k < 4; k++) if (!refresh[k] && !byAge && S.frame - cached[k].frame > 90) { refresh[k] = true; byAge = true; }
     for (let k = 0; k < 4; k++) if (refresh[k]) cached[k] = { ...want[k], eye: eye.slice(), key, frame: S.frame };
     return refresh;
   }
@@ -451,6 +482,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       SU.set(shadowRefresh[k] ? c.m : m4.mul(c.m, motionMatrix(v3.sub(cam.eye, c.eye))), k * 16); SU[80 + k] = splits[k]; SU[84 + k] = c.texel;
       if (shadowRefresh[k]) { const sf = new Float32Array(FU); sf.set(c.m, 0); device.queue.writeBuffer(shadowFrames[k], 0, sf); }
     });
+    if (build && build.i === 0 && !build.written) { const sf = new Float32Array(FU); sf.set(build.want.m, 0); sf.set([...build.want.eye, FU[83]], 80); device.queue.writeBuffer(shadowFrames[build.k], 0, sf); build.written = true; }
     if (fs) {
       const am = aircraftLayerMatrix(fs, cam.eye, sun);
       SU.set(am, 64); SU.set([AC_R, 2 * AC_R / SHADOW, SKIP.has("aircraft") || !AC_LAYER_ON ? 0 : 1, CONTACT ? 1 : 0], 96);
@@ -511,6 +543,24 @@ export async function createHeroRenderer(canvas, opts = {}) {
         for (const m of MODS) m.drawShadow?.(pass, k, cascades[k], st);
       }
       pass.end();
+    }
+    if (build && !SKIP.has("shadow")) {
+      const b = build, k = b.k, stp = b.steps[b.i], c = b.want;
+      const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[BACK_LAYER], depthLoadOp: b.i === 0 ? "clear" : "load", depthStoreOp: "store", depthClearValue: 0 },
+        // ?shdbg=1: time each slice on its own ("shB1:s3" = cascade 1, slice 3; the base step is s0 there).
+        timestampWrites: prof.writes(SHDBG ? `shB${k}:s${b.i}` : stp.base ? "shB:base" : "shB:m" + MODS.indexOf(stp.m)) });
+      if (stp.base) {
+        if (!SKIP.has("terrain")) terrain.drawShadow(pass, k);
+        if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(pass, k, c.centre, c.r, st.sun);
+      } else stp.m.drawShadow(pass, k, c, st, { i: stp.i, n: stp.n });
+      pass.end();
+      if (++b.i >= b.steps.length) {
+        // Done: into the cascade's layer; from here the lighting pass looks it up through its own matrix (and eye).
+        enc.copyTextureToTexture({ texture: shadowT, origin: [0, 0, BACK_LAYER] }, { texture: shadowT, origin: [0, 0, k] }, [SHADOW, SHADOW, 1]);
+        cached[k] = c; build = null;
+        SU.set(m4.mul(c.m, motionMatrix(v3.sub(st.eye, c.eye))), k * 16); SU[84 + k] = c.texel;
+        device.queue.writeBuffer(shadowBuffer, 0, SU);
+      }
     }
     {
       // The aircraft's own layer, every frame (lighting.js aircraftShadow: contact-hardening from the sun's disc).
