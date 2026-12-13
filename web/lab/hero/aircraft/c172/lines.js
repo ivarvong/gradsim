@@ -73,7 +73,7 @@ export const NOSE_FS = -36.0, TAIL_FS = 252, FIREWALL_FS = 0;
  *  inset `inset` from the body's outline. */
 // r03: a 1.5 in roll read as a box's edge; the bowl's edge rolls over about 2.5 in in photographs of 172s [E]. The face
 // stays at FS -38.7 (the spinner's place) and is domed forward (COWL.dome).
-export const NOSE_LIP = { depth: 2.7, inset: 2.3 };
+export const NOSE_LIP = { depth: 4.6, inset: 4.0 };
 export const NOSE_FACE_FS = NOSE_FS - NOSE_LIP.depth;
 
 const cols = [1, 2, 3, 4, 5, 6].map((j) => spline1(SECTIONS.map((r) => r[0]), SECTIONS.map((r) => r[j]), "mono"));
@@ -195,11 +195,11 @@ export const COWL = {
   faceX: X(NOSE_FACE_FS),
   /** The face's crown: forward of faceX by dome(u) at the fraction u of the way from the thrust line to the lip
    *  (zero slope at the lip, so it meets the lip's quarter ellipse smoothly). */
-  domeDepth: 0.028, dome(u) { return this.domeDepth * Math.pow(Math.max(0, 1 - u * u), 1.5); },
+  domeDepth: 0.045, dome(u) { return this.domeDepth * Math.pow(Math.max(0, 1 - u * u), 1.5); },
   shaftHole: { c: [0, Y(THRUST_WL)], r: 5.25 * IN },
   // r04: rounded rectangles read as windows; the type's inlets are rounded and their inboard edges follow the spinner
   // (an arc concentric with the shaft, `hug` from its axis) [E, photographs].
-  inlets: [-1, 1].map((s) => ({ c: [s * 8.75 * IN, Y(THRUST_WL + 0.9)], half: [2.65 * IN, 2.9 * IN], r: 1.9 * IN, hug: 6.5 * IN })),
+  inlets: [-1, 1].map((s) => ({ c: [s * 8.75 * IN, Y(THRUST_WL + 0.9)], half: [3.0 * IN, 3.2 * IN], r: 2.1 * IN, hug: 6.4 * IN })),
   filter: { c: [0, Y(-4.4)], half: [3.7 * IN, 1.25 * IN], r: 0.7 * IN },
   lamps: [-1, 1].map((s) => ({ c: [s * 2.55 * IN, Y(-7.9)], r: 1.85 * IN })),
   /** Signed distance to the nearest opening at (z, y) of the face; `which` gets its name. */

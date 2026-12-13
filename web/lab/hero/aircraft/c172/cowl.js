@@ -33,12 +33,13 @@ export function cowl(model, ctx) {
     const shaft = Math.abs(near(COWL.shaftHole) - COWL.shaftHole.r) < 0.004;
     if (shaft) {
       fus.rim(loop, [[0, 0], [0.0015, -0.0005], [0.0028, -0.0026], [0.0030, -0.006]], { mat: M("fibreglass") });
-      fus.rim(loop, [[0.0030, -0.006], [0.0030, -0.05]], { mat: M("paintBlack") });
+      fus.rim(loop, [[0.0030, -0.006], [0.0030, -0.04], [0.07, -0.07]], { mat: M("paintBlack") });   // closed behind: no engine glimpsed round the backplate
       continue;
     }
     // A cooling inlet or the filter intake: a rolled lip, then the duct's wall going aft in shadow.
-    fus.rim(loop, [[0, 0], [0.0022, -0.0006], [0.0052, -0.0030], [0.0072, -0.0070], [0.0080, -0.012]], { mat: M("fibreglass") });
-    fus.rim(loop, [[0.0080, -0.012], [0.0080, -0.11]], { mat: M("ductDark") });
+    fus.rim(loop, [[0, 0], [0.0035, -0.0010], [0.0080, -0.0045], [0.0110, -0.0110], [0.0120, -0.020]], { mat: M("fibreglass") });
+    // The duct turns up into the plenum over the cylinders: closed dark a hand-span in (the baffle seals), not open to the engine.
+    fus.rim(loop, [[0.0120, -0.020], [0.0120, -0.16], [0.10, -0.24]], { mat: M("ductDark") });
   }
 
   // ---- The cowl's sheet-metal layout on the fuselage chart (s = B x, t = girth fraction).

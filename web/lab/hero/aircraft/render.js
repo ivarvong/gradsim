@@ -412,16 +412,20 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
 @fragment fn fsProp(i: VOut) -> @location(0) vec4f {
   let r = length(i.local.yz);          // local: x along the shaft, disc in yz, radius 1 at the tip
   if (r > 1.0 || r < P.flags.y) { discard; }
-  let chord = P.flags.z * (1.0 - 0.55 * smoothstep(0.55, 1.0, r)) * smoothstep(1.0, 0.94, r);
+  // The blade's rounded tip: the chord falls to nothing over the last 12 % of the radius, so the disc has no rim.
+  let chord = P.flags.z * (1.0 - 0.55 * smoothstep(0.55, 1.0, r)) * sqrt(sat((1.0 - r) / 0.12));
   var cover = sat(P.flags.x * chord / (2.0 * PI * max(r, 0.05)));
   let ang = atan2(i.local.z, i.local.y) + P.flags.w;
-  cover *= 0.8 + 0.2 * cos(ang * P.flags.x);
+  // Faint banding: the exposure samples the blades at a few angles (shutter), not an outline.
+  cover *= 0.75 + 0.25 * cos(ang * P.flags.x);
+  cover *= 0.7;
   let N = normalize(i.normal);
   let V = normalize(F.camPos.xyz - i.world);
   let E = sunAt(i.world) * abs(dot(N, F.sunDir.xyz)) * 0.6 + textureSampleLevel(irrT, linWrap, envUv(N * sign(dot(N, V))), 0.0).rgb * F.sunE.rgb;
   var albedo = select(vec3f(0.03), vec3f(0.09, 0.09, 0.095), dot(N, V) > 0.0);
-  albedo = mix(albedo, vec3f(0.75), smoothstep(0.895, 0.905, r));
-  albedo = mix(albedo, vec3f(0.5, 0.03, 0.03), smoothstep(0.945, 0.955, r));
+  // Painted tips smear into soft annuli, weaker than the blade they sit on (the tip carries little coverage).
+  albedo = mix(albedo, vec3f(0.35), 0.5 * smoothstep(0.86, 0.91, r));
+  albedo = mix(albedo, vec3f(0.25, 0.04, 0.03), 0.5 * smoothstep(0.92, 0.97, r));
   let H = normalize(V + F.sunDir.xyz);
   let spec = pow(sat(abs(dot(N, H))), 60.0) * 0.25;
   let L = (albedo / PI + spec) * E;
