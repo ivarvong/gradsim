@@ -81,17 +81,18 @@ export function growSkeleton(kind, seed) {
   const scale = Math.min(1, 0.45 + 0.35 * K.H);
   const CEIL = K.H * 1.3 + 0.2 - 0.12;   // the volume's top, less room for the march's billows: nothing may be cut flat by it   // low clouds: smaller plumes (a humilis is a heap of small mounds)
   for (let i = 0; i < K.plumes; i++) {
-    const main = i === 0, shoulder = i > 0 && i < 3;
-    const d = main ? R(0, 0.12) : shoulder ? R(0.2, 0.36) : R(0.3, 0.52);
+    const nSh = K.H > 1.2 ? 4 : 2;   // tall clouds: more shoulders, so the crown is broad (a congestus is wide at the top, not a cone)
+    const main = i === 0, shoulder = i > 0 && i <= nSh;
+    const d = main ? R(0, 0.12) : shoulder ? R(0.22, 0.4) : R(0.3, 0.52);
     const a = main ? R(0, 6.2832) : i * 2.39996 + R(-0.4, 0.4);
-    const top = K.H * (main ? R(0.9, 0.97) : shoulder ? R(0.55, 0.85) : R(0.25, 0.55));
+    const top = K.H * (main ? R(0.9, 0.97) : shoulder ? (K.H > 1.2 ? R(0.68, 0.9) : R(0.55, 0.85)) : R(0.25, 0.55));
     const r0 = R(...K.r0) * scale * (main ? 1.12 : shoulder ? 1.0 : 0.85);
     let x = d * Math.cos(a), z = d * Math.sin(a), y = r0 * 0.6;
     const yHead = Math.max(Math.min(top - r0 * 1.2, CEIL - r0 * 1.2 - 0.25), y);
     while (spheres.length < MAX_SPHERES * 0.12) {
       const f = Math.min(1, y / Math.max(top, 1e-3));
       const head = y >= yHead;
-      const r = r0 * (head ? 1.2 : (0.85 + 0.3 * f) * R(0.9, 1.1));
+      const r = r0 * (head ? 1.3 : (0.85 + 0.3 * f) * R(0.9, 1.1));
       const dist = Math.hypot(x, z);
       if (dist + r > LIM) { const k = Math.max(0, LIM - r) / Math.max(dist, 1e-6); x *= k; z *= k; }
       spheres.push([x, Math.max(y, r * 0.5), z, r]);
