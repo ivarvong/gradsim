@@ -31,12 +31,15 @@ import { asiAngle, vsiAngle, tachAngle, tcTilt } from "../../../../../panel.js";
 import { AI_PITCH, CDI_FULL, fuelFraction, oilTFraction, oilPFraction, ammAngle, suctionAngle, suctionEstimate } from "../../../../../aircraft/c172-faces.js";
 import { ALL_INSTRUMENTS, instrument, R3, FLIGHT_PLATE, RADIO_BL, RADIO_HALF, RADIOS, SWITCH, SWITCHES, BREAKER, BREAKERS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC,
   JACKS, SOCKET, MAP_DOOR, HOUR_METER, ANNUNCIATOR, ELT, PARK_BRAKE, POST_LIGHTS, PLATES, ATLAS, cellUV, FACE_MARGIN, KOLLSMAN_DIAL, DUAL_GEO, AI, CDI_FLAG, YOKE, KNOBS } from "./panel-layout.js";
-import { radioWindows, radioFurniture } from "./art.js";
+import { radioWindows, radioFurniture, drawArt } from "./art.js";
 
 export const MATERIALS = [
   { name: "panelPaint", baseColor: [0.060, 0.061, 0.065], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
   { name: "panelPlate", baseColor: [0.050, 0.051, 0.055], metallic: 0, roughness: 0.55, coat: 0, kind: "plain", grain: "wrinkle" },
-  { name: "bezelBlack", baseColor: [0.018, 0.018, 0.020], metallic: 0, roughness: 0.42, coat: 0, kind: "plain", f0cut: 0.2 },
+  { name: "bezelBlack", baseColor: [0.018, 0.018, 0.020], metallic: 0, roughness: 0.58, coat: 0, kind: "plain", f0cut: 0.2 },   // satin moulded plastic (r05: 0.42 glinted gold in every bezel)
+  // The barrel's wall between the glass and the face: flat black paint (r04: at 0.42 it caught the low sun at grazing
+  // incidence as a gold ring in every instrument).
+  { name: "barrelMatte", baseColor: [0.012, 0.012, 0.013], metallic: 0, roughness: 0.9, coat: 0, kind: "plain", f0cut: 0.15 },
   { name: "radioBlack", baseColor: [0.020, 0.020, 0.023], metallic: 0, roughness: 0.5, coat: 0, kind: "plain", grain: "pebble" },
   { name: "knobBlack", baseColor: [0.016, 0.016, 0.018], metallic: 0, roughness: 0.36, coat: 0, kind: "plain" },
   { name: "knobGrey", baseColor: [0.16, 0.16, 0.165], metallic: 0, roughness: 0.45, coat: 0, kind: "plain" },
@@ -55,8 +58,8 @@ export const MATERIALS = [
   { name: "artCard", baseColor: [0.55, 0.53, 0.45], metallic: 0, roughness: 0.7, coat: 0, kind: "art" },             // paper
   { name: "artHorizon", baseColor: [0.2, 0.3, 0.5], metallic: 0, roughness: 0.5, coat: 0, kind: "art" },
   { name: "artLit", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 180 },   // the radios' gas-discharge displays (cd/m^2 at full)
-  { name: "postLamp", baseColor: [0.9, 0.85, 0.7], metallic: 0, roughness: 0.3, coat: 0, kind: "emissive", emissive: 60 },
-  { name: "floodLens", baseColor: [0.9, 0.86, 0.74], metallic: 0, roughness: 0.25, coat: 0, kind: "emissive", emissive: 80 },
+  { name: "postLamp", baseColor: [0.9, 0.85, 0.7], metallic: 0, roughness: 0.3, coat: 0, kind: "emissive", emissive: 60, lamp: "panel" },
+  { name: "floodLens", baseColor: [0.32, 0.03, 0.02], metallic: 0, roughness: 0.2, coat: 0, kind: "emissive", emissive: 80, lamp: "panel" },   // red
 ];
 
 // ---- The panel's frame: local x right, y up the face, z towards the pilot (metres) ---------------------------------
@@ -91,16 +94,30 @@ export function panelInputs(state = {}) {
   };
 }
 
+/** The overhead console's flood lamp: page FS/WL (inches), its position and aim in B. */
+const FLOOD = {
+  fs: 38.5, wl: 35.9,
+  pos() { return fromPage(atPage(this.fs, 0, this.wl)); },
+  dir() { const a = this.pos(), b = fromPage(atPage(PANEL.fs, -6, PANEL.midWL + 3)), v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], n = Math.hypot(...v); return v.map((x) => x / n); },
+};
 export function lights() {
-  const down = dirB([0, -1, 0]);
+  // Both are hooded: a cone each (render.js reads beamDeg; without one a lamp is omnidirectional, which lit the
+  // headliner and the doorposts as brightly as the faces at night, r03..r07).
   return {
-    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, 0, -1]), candela: 0.04 })),
-    panelFlood: LAMPS.flood.map((p) => ({ position: fromPage(p), direction: down, candela: LAMPS.floodCd })),
+    panelPosts: POST_LIGHTS.map(([b, w]) => ({ position: toB(lp(b, w, 16 * MM)), direction: dirB([0, -0.5, -0.866]), candela: 0.008, beamDeg: 110 })),
+    // The 172P's flood: "a single red flood light is mounted on the forward edge of the overhead console" (172P POH,
+    // 30 May 1980, sec. 7 Lighting Systems, p. 7-28). Aimed at the panel's middle; 1.7 cd puts the same 3 lux on the
+    // faces from 0.75 m as LAMPS.floodCd did from the glareshield's lip (0.12 cd at 0.2 m). (r15: the four glareshield
+    // flood lenses it replaces read as unlit white placeholders by day, and the 172P has none.)
+    panelFlood: [{ position: FLOOD.pos(), direction: FLOOD.dir(), candela: 1.0, beamDeg: 55 }],
   };
 }
 
 export function generate(model) {
   const M = (n) => model.mat(n), d = model.detail, sq = Math.sqrt(d);
+  // The printed artwork the art materials sample by uv (index.js and lab.js call it once a canvas exists; r03: it was
+  // never published, so every face rendered blank).
+  model.meta.art = (opts) => drawArt(null, opts);
   const seg = (n, min = 6) => Math.max(min, Math.round(n));   // lathes and tubes scale themselves by the kernel
   const fixed = model.part("panel", { group: "interior" });
   const glass = model.part("instrumentGlass", { group: "interior", transparent: true });
@@ -154,7 +171,7 @@ export function generate(model) {
   const unit = (name, z0 = 0, o = {}) => {
     const I = instrument(name), r = I.r * IN, c = lp(I.bl, I.wl, z0), rf = 0.90 * r, depth = o.depth ?? (I.r > 1.2 ? DEPTH : 9 * MM);
     inF(fixed, () => {
-      lathe(fixed, c, [[1.0 * r, -3 * MM], [1.0 * r, 0.7 * MM], [0.985 * r, 1.2 * MM], [0.955 * r, 1.3 * MM], [0.92 * r, 0.6 * MM], [rf, GLASS_Z], [rf, GLASS_Z - 0.6 * MM], [rf, -depth - 0.5 * MM]], M("bezelBlack"), 72);
+      lathe(fixed, c, [[1.0 * r, -3 * MM], [1.0 * r, 0.7 * MM], [0.985 * r, 1.2 * MM], [0.955 * r, 1.3 * MM], [0.92 * r, 0.6 * MM], [rf, GLASS_Z], [rf, GLASS_Z - 0.6 * MM], [rf, GLASS_Z - 0.8 * MM], [rf, -depth - 0.5 * MM]], (q) => (q.b < GLASS_Z - 0.7 * MM ? M("barrelMatte") : M("bezelBlack")), 72);
       const bc = (I.r > 1.2 ? 1.75 : 1.3125) * IN * 0.7071;
       if (o.screws !== false) for (const [sx, sy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) screw(fixed, [c[0] + sx * bc, c[1] + sy * bc, z0], 0.105 * IN, "anodisedBlack", 0.4 + sx + 2 * sy);
     });
@@ -516,7 +533,13 @@ export function generate(model) {
   function inPlateAt(b, w) { return b > FLIGHT_PLATE.b0 && b < FLIGHT_PLATE.b1 && w > FLIGHT_PLATE.w0 && w < FLIGHT_PLATE.w1; }
 
   // The flood lamps under the glareshield's lip (B directly).
-  for (const p of LAMPS.flood) { const q = fromPage(p); fixed.rbox([q[0], q[1] - 0.002, q[2]], [0.004, 0.002, 0.013], 0.001, { mat: M("floodLens"), segs: 1 }); }
+  // The overhead console (between the visors, ahead of the dome lamp) with the red flood lamp in its forward edge.
+  {
+    const c = fromPage(atPage(FLOOD.fs + 3.2, 0, FLOOD.wl + 0.35));
+    fixed.rbox(c, [3.4 * IN, 0.38 * IN, 2.1 * IN], 0.006, { mat: M("bezelBlack") });
+    const q = FLOOD.pos(), d = FLOOD.dir();
+    fixed.lathe([[0.55 * IN, 0], [0.55 * IN, 1.5 * MM], [0.42 * IN, 2.5 * MM], [0.00001, 2.8 * MM]], { origin: q, axis: d, segs: 20, mat: M("floodLens") });
+  }
 
   // ---- The magnetic compass on the glareshield's crown ---------------------------------------------------------------------
   {

@@ -25,7 +25,7 @@ export const MATERIALS = [
 
 const R = PROP.radius, PITCH = 57 * IN;
 /** Where things are along the thrust line (B x): the spinner's base just clear of the nose bowl, the blades' plane, the tip. */
-export const SPIN = (() => { const base = Math.max(COWL.faceX + 0.016, PROP.hub[0] - 0.050), plane = base + 0.050; return { base, plane, tip: Math.max(PROP.spinnerTip[0], base + 0.27), r: PROP.spinnerRadius, y: PROP.hub[1] }; })();
+export const SPIN = (() => { const base = Math.max(COWL.faceX + COWL.dome(0.3) + 0.012, PROP.hub[0] - 0.050), plane = base + 0.050; return { base, plane, tip: Math.max(PROP.spinnerTip[0], base + 0.27), r: PROP.spinnerRadius, y: PROP.hub[1] }; })();
 
 const chordOf = spline1([0.058, 0.10, 0.16, 0.25, 0.35, 0.45, 0.60, 0.75, 0.88, 0.94], [0.086, 0.086, 0.094, 0.122, 0.144, 0.152, 0.146, 0.129, 0.103, 0.086], "mono");
 const thickOf = spline1([0.058, 0.10, 0.16, 0.25, 0.35, 0.45, 0.60, 0.75, 0.90, 1.0], [1.0, 1.0, 0.70, 0.33, 0.18, 0.125, 0.09, 0.072, 0.058, 0.05], "mono");
@@ -70,7 +70,7 @@ export function generate(model) {
   for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + 0.26; bolt(prop, [SPIN.plane + 0.058, SPIN.y + 0.036 * Math.cos(a), 0.036 * Math.sin(a)], [1, 0, 0], 0.0085, 0.007, M("steelDark")); }
 
   // ---- The spinner: an ogive shell slotted from its base for each blade, its inside, the bulkhead it screws to.
-  const L = SPIN.tip - SPIN.base, rs = (t) => SPIN.r * Math.pow(Math.max(0, 1 - Math.pow(t, 1.7)), 0.68);
+  const L = SPIN.tip - SPIN.base, rs = (t) => SPIN.r * Math.pow(Math.max(0, 1 - Math.pow(t, 2.2)), 0.55);   // r06: (1 - t^1.7)^0.68 read as a pointed cone; fuller, a rounded tip [E, photographs]
   const shell = (inset) => (t, a) => { const r = Math.max(0, rs(t) - inset); return [SPIN.base + 0.003 + t * (L - 0.003), SPIN.y + r * Math.cos(a), r * Math.sin(a)]; };
   const tp = (SPIN.plane - SPIN.base - 0.003) / (L - 0.003), slotW = 0.112;
   const slot = (fn) => (t, a) => {
@@ -92,7 +92,10 @@ export function generate(model) {
     screw(spinner, [SPIN.base + 0.003 + t * (L - 0.003), SPIN.y + r * Math.cos(a), r * Math.sin(a)], n, 0.0048, M("steel"), M("steelDark"));
   }
   model.meta.propDisc = {
-    centre: [SPIN.plane, SPIN.y, 0], axis: [1, 0, 0], radius: R, hubRadius: rs(tp), bladeCount: 2, bladeChordFraction: bladeChord(0.75) / R,
+    centre: [SPIN.plane, SPIN.y, 0], axis: [1, 0, 0], radius: R,
+    // The blur starts inside the spinner (it is depth-tested against it), so the blade roots in the spinner's cutouts
+    // blur too (r04: the cutouts showed empty while the blades were hidden behind the disc).
+    hubRadius: 0.5 * rs(tp), bladeCount: 2, bladeChordFraction: bladeChord(0.75) / R,
     chord: { root: bladeChord(0.2), at75: bladeChord(0.75), tip: bladeChord(0.97) }, pitch: PITCH, rotation: "clockwise seen from the cockpit: positive about +x",
     tipBands: [[0.86, 0.905, "white"], [0.905, 0.955, "red"], [0.955, 1, "white"]],
   };

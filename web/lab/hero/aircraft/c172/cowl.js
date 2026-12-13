@@ -9,7 +9,7 @@ export function cowl(model, ctx) {
   const M = (n) => model.mat(n), fus = model.part("fuselage"), d = model.detail;
   const xf = COWL.faceX, c = [xf, COWL.shaftHole.c[1], 0];
   // ---- The face: from the thrust line out to the lip's inner edge, crowned a few millimetres, trimmed at the openings.
-  const face = (u, g) => { const p = skin(xf, g), k = 1 - u * u; return [xf + 0.010 * k * k, c[1] + (p[1] - c[1]) * u, c[2] + (p[2] - c[2]) * u]; };
+  const face = (u, g) => { const p = skin(xf, g); return [xf + COWL.dome(u), c[1] + (p[1] - c[1]) * u, c[2] + (p[2] - c[2]) * u]; };
   const us = merge([linspace(0.30, 1, Math.round(64 * Math.sqrt(d))), cosspace(0.9, 1, 6)]), gs = linspace(-1, 1, Math.round(360 * Math.sqrt(d)));
   const { loops } = fus.surface(face, us, gs, { mat: M("fibreglass"), clip: (u, g) => { const p = face(u, g); return COWL.sd(p[2], p[1]); } });
   const lens = model.part("lensNose", { transparent: true });
@@ -20,7 +20,7 @@ export function cowl(model, ctx) {
     if (lamp) {
       // A lamp: the lip, the reflector's bowl behind it, the lens a little inside the lip.
       fus.rim(loop, [[0, 0], [0.0018, -0.0006], [0.0034, -0.0030], [0.0036, -0.010]], { mat: M("fibreglass") });
-      const o = [xf, lamp.c[1], lamp.c[0]], R = lamp.r - 0.0036;
+      const o = [loop.pts.reduce((a, q) => a + q.p[0], 0) / loop.pts.length, lamp.c[1], lamp.c[0]], R = lamp.r - 0.0036;
       const bowl = Array.from({ length: 13 }, (_, k) => { const r = 0.010 + (R - 0.010) * Math.sqrt(k / 12); return [r, -0.052 + 0.042 * (r * r) / (R * R)]; });
       fus.lathe(bowl, { origin: o, axis: [1, 0, 0], segs: 40, flip: true, mat: M("reflector") });
       fus.lathe([[0.0001, -0.052], [0.010, -0.052]], { origin: o, axis: [1, 0, 0], segs: 16, flip: true, mat: M("reflector") });
@@ -33,12 +33,13 @@ export function cowl(model, ctx) {
     const shaft = Math.abs(near(COWL.shaftHole) - COWL.shaftHole.r) < 0.004;
     if (shaft) {
       fus.rim(loop, [[0, 0], [0.0015, -0.0005], [0.0028, -0.0026], [0.0030, -0.006]], { mat: M("fibreglass") });
-      fus.rim(loop, [[0.0030, -0.006], [0.0030, -0.05]], { mat: M("paintBlack") });
+      fus.rim(loop, [[0.0030, -0.006], [0.0030, -0.04], [0.07, -0.07]], { mat: M("paintBlack") });   // closed behind: no engine glimpsed round the backplate
       continue;
     }
     // A cooling inlet or the filter intake: a rolled lip, then the duct's wall going aft in shadow.
-    fus.rim(loop, [[0, 0], [0.0022, -0.0006], [0.0052, -0.0030], [0.0072, -0.0070], [0.0080, -0.012]], { mat: M("fibreglass") });
-    fus.rim(loop, [[0.0080, -0.012], [0.0080, -0.11]], { mat: M("ductDark") });
+    fus.rim(loop, [[0, 0], [0.0035, -0.0010], [0.0080, -0.0045], [0.0110, -0.0110], [0.0120, -0.020]], { mat: M("fibreglass") });
+    // The duct turns up into the plenum over the cylinders: closed dark a hand-span in (the baffle seals), not open to the engine.
+    fus.rim(loop, [[0.0120, -0.020], [0.0120, -0.16], [0.10, -0.24]], { mat: M("ductDark") });
   }
 
   // ---- The cowl's sheet-metal layout on the fuselage chart (s = B x, t = girth fraction).

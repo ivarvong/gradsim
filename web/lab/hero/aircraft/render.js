@@ -14,6 +14,7 @@ import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { MAT } from "../lighting.js";
 import { LIVERY_WGSL, drawRegistration } from "./c172/livery.js";
+import { bakeOcclusion } from "./gpu-ao.js";
 
 const MAX_MATERIALS = 160, MAX_CHARTS = 64;
 export const KIND = { plain: 0, paint: 1, metal: 2, glass: 3, emissive: 4, art: 5, cavity: 6 };
@@ -285,7 +286,8 @@ fn grain(kind: i32, p: vec3f, n: vec3f, fg: f32) -> vec4f {
     let lv = livery(i.local, nb, P.flags.z, max(fw, 1e-4));
     albedo = mix(albedo, lv.rgb, min(lv.a, 1.0));
     let matte = sat(lv.a - 1.0);   // the anti-glare panel: flat black, no coat
-    coat *= 1.0 - matte; rough = mix(rough, 0.86, matte); f0cut = mix(f0cut, 0.5, matte);
+    // Satin, not chalk: weathered anti-glare enamel still shows the sky in a broad sheen at grazing angles.
+    coat *= 1.0 - matte; rough = mix(rough, 0.62, matte); f0cut = mix(f0cut, 0.8, matte);
     let w = wear(i.local, nb, P.flags.z);
     albedo = mix(albedo * (1.0 - 0.7 * sat(dirt + w.dirt)), vec3f(0.035, 0.03, 0.026), w.soot);
     albedo = mix(albedo, vec3f(0.32, 0.31, 0.29), w.chip);
@@ -410,16 +412,20 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
 @fragment fn fsProp(i: VOut) -> @location(0) vec4f {
   let r = length(i.local.yz);          // local: x along the shaft, disc in yz, radius 1 at the tip
   if (r > 1.0 || r < P.flags.y) { discard; }
-  let chord = P.flags.z * (1.0 - 0.55 * smoothstep(0.55, 1.0, r)) * smoothstep(1.0, 0.94, r);
+  // The blade's rounded tip: the chord falls to nothing over the last 12 % of the radius, so the disc has no rim.
+  let chord = P.flags.z * (1.0 - 0.55 * smoothstep(0.55, 1.0, r)) * sqrt(sat((1.0 - r) / 0.12));
   var cover = sat(P.flags.x * chord / (2.0 * PI * max(r, 0.05)));
   let ang = atan2(i.local.z, i.local.y) + P.flags.w;
-  cover *= 0.8 + 0.2 * cos(ang * P.flags.x);
+  // Faint banding: the exposure samples the blades at a few angles (shutter), not an outline.
+  cover *= 0.75 + 0.25 * cos(ang * P.flags.x);
+  cover *= 0.7;
   let N = normalize(i.normal);
   let V = normalize(F.camPos.xyz - i.world);
   let E = sunAt(i.world) * abs(dot(N, F.sunDir.xyz)) * 0.6 + textureSampleLevel(irrT, linWrap, envUv(N * sign(dot(N, V))), 0.0).rgb * F.sunE.rgb;
   var albedo = select(vec3f(0.03), vec3f(0.09, 0.09, 0.095), dot(N, V) > 0.0);
-  albedo = mix(albedo, vec3f(0.75), smoothstep(0.895, 0.905, r));
-  albedo = mix(albedo, vec3f(0.5, 0.03, 0.03), smoothstep(0.945, 0.955, r));
+  // Painted tips smear into soft annuli, weaker than the blade they sit on (the tip carries little coverage).
+  albedo = mix(albedo, vec3f(0.35), 0.5 * smoothstep(0.86, 0.91, r));
+  albedo = mix(albedo, vec3f(0.25, 0.04, 0.03), 0.5 * smoothstep(0.92, 0.97, r));
   let H = normalize(V + F.sunDir.xyz);
   let spec = pow(sat(abs(dot(N, H))), 60.0) * 0.25;
   let L = (albedo / PI + spec) * E;
@@ -547,7 +553,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
       f[o + 6] = p.uvs[k * 4]; f[o + 7] = p.uvs[k * 4 + 1]; f[o + 8] = p.uvs[k * 4 + 2]; f[o + 9] = p.uvs[k * 4 + 3];
       u[k * VERT + 40] = p.ids[k * 4]; u[k * VERT + 41] = p.ids[k * 4 + 1]; u[k * VERT + 42] = p.ids[k * 4 + 2]; u[k * VERT + 43] = p.ids[k * 4 + 3];
     }
-    return { ...p, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
+    return { ...p, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
   // The propeller disc: a unit disc in the local yz plane.
   const SEG = 64, dv = new ArrayBuffer((SEG + 2) * VERT), df = new Float32Array(dv), di = new Uint32Array(SEG * 3);
@@ -563,9 +569,12 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   if (model.materials.length > MAX_MATERIALS) console.warn("aircraft: materials over the table's size", model.materials.length);
   const MU = new Float32Array(MAX_MATERIALS * 12);
   const mbuf = device.createBuffer({ size: MU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  // Lamp-lit materials (`lamp: "panel"`: the post lamps, the flood's lens) glow by their circuit's level, not always:
+  // r15, unlit by day they read as white placeholders.
+  let lampLevels = { panel: 0 };
   const writeMaterials = () => {
     model.materials.slice(0, MAX_MATERIALS).forEach((m, k) => {
-      const em = Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0);
+      const em = (Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0)) * (m.lamp ? (lampLevels[m.lamp] ?? 0) : 1);
       MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, 0, 0], k * 12);
     });
     device.queue.writeBuffer(mbuf, 0, MU);
@@ -629,6 +638,16 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     return mul(bodyMatrix(s), new Float32Array([ax[0], ax[1], ax[2], 0, e1[0] * r, e1[1] * r, e1[2] * r, 0, e2[0] * r, e2[1] * r, e2[2] * r, 0, c[0], c[1], c[2], 1]));
   };
   let spinning = true, hasBake = !!model.baked?.ao;
+  // No file bake for this geometry: bake the occlusion on the GPU now, into the vertex buffers (gpu-ao.js).
+  // ?acao=0 skips it (to compare); ?acaodirs= and ?acaosize= set its quality.
+  const AQ = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
+  if (!hasBake && AQ.get("acao") !== "0") {
+    try {
+      const r = await bakeOcclusion(device, parts.map((p) => ({ ...p, opaque: !p.transparent })), { directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? 3072) });
+      hasBake = true; model.aoBake = r;
+      console.log(`[aircraft] occlusion baked on the GPU: ${r.directions} directions, ${r.size}^2 (${r.texelMm.toFixed(1)} mm texels), ${r.ms.toFixed(0)} ms`);
+    } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }
+  }
   const isGlass = (p) => !!p.transparent;
   const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot");
   const set = (k, s, sPrev, poseNow, posePrev, p) => {
@@ -652,6 +671,8 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     refreshMaterials: writeMaterials,
     update(s, sPrev, time = 0) {
       spinning = !!pd && (s.rpm ?? 0) > 400;
+      { const sw = s.lights ?? lightsFromPanel(s.panelItems ?? s.systems?.panel, s.snapshot?.bus_voltage ?? s.systems?.bus_voltage) ?? {}, lv = sw.panel ?? s.night ?? 0;
+        if (lv !== lampLevels.panel) { lampLevels = { ...lampLevels, panel: lv }; writeMaterials(); } }
       const poseNow = model.pose(s), posePrev = sPrev === s ? poseNow : model.pose(sPrev);
       parts.forEach((p, k) => set(k, s, sPrev, poseNow, posePrev, p));
       if (pd) {
@@ -698,8 +719,18 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
  * { landing, taxi, beacon, strobe, nav, dome (0..1), panel (0..1) }; absent: beacon and strobes flashing, landing lamp
  * on below 300 m above the ground, cabin lamps by `state.night` (0..1).
  */
+export function lightsFromPanel(P, bus) {
+  if (!P || typeof P !== "object") return null;
+  const on = (k) => (bus === undefined || bus > 18) && (P[k] ?? 0) > 0;
+  return { landing: on("landing_light"), taxi: on("taxi_light"), beacon: on("beacon"), strobe: on("strobe"), nav: on("nav_lights"),
+    dome: on("dome_light") ? 1 : 0, panel: on("master_battery") ? Math.min(1, (P.panel_lights ?? 0) / 10) : 0 };
+}
 export function defaultLamps(model, s, time) {
-  const L = model.lights, sw = s.lights ?? {}, out = [], night = s.night ?? 0;
+  const L = model.lights, out = [], night = s.night ?? 0;
+  // The systems' panel items (docs/systems-state.md, schema 8: core.panel() by name, as s.panelItems or
+  // s.systems.panel) and the main bus (s.snapshot.bus_voltage) decide the lamps when the page passes them; a page's own
+  // s.lights wins; with neither, the defaults below.
+  const sw = s.lights ?? lightsFromPanel(s.panelItems ?? s.systems?.panel, s.snapshot?.bus_voltage ?? s.systems?.bus_voltage) ?? {};
   const flash = (l) => { const ph = ((time / l.period + l.phase + 0.31) % 1 + 1) % 1; return ph * l.period < Math.max(l.duration, 1 / 30); };
   if ((sw.landing ?? ((s.agl ?? 1e9) < 300)) && L.landing) out.push({ ...L.landing, color: [1, 0.93, 0.82], range: 400 });
   if ((sw.taxi ?? false) && L.taxi) out.push({ ...L.taxi, color: [1, 0.93, 0.82], range: 150 });
@@ -708,7 +739,7 @@ export function defaultLamps(model, s, time) {
   const dome = sw.dome ?? 0, panel = sw.panel ?? night;
   if (dome > 0 && L.dome) out.push({ ...L.dome, candela: L.dome.candela * dome, color: [1, 0.9, 0.75], range: 3, cabin: true });
   if (panel > 0) {
-    for (const l of L.panelFlood ?? []) out.push({ ...l, candela: l.candela * panel, color: [1, 0.25, 0.12], range: 1.2, cabin: true });
+    for (const l of L.panelFlood ?? []) out.push({ ...l, candela: l.candela * panel, color: [1, 0.25, 0.12], range: 1.6, cabin: true });
     for (const l of (L.panelPosts ?? []).slice(0, 8)) out.push({ ...l, candela: l.candela * panel, color: [1, 0.85, 0.7], range: 0.5, cabin: true });
   }
   return out;

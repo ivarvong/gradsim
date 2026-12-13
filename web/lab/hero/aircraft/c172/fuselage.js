@@ -22,7 +22,7 @@ export function generate(model) {
   // ---- The grid: stations every 12 mm through the cabin (where the trims are), 30 mm elsewhere, the frames exactly.
   const fine = 0.012 / Math.sqrt(d), coarse = 0.03 / Math.sqrt(d);
   const xs = merge([
-    cosspace(X(NOSE_FS), X(NOSE_FACE_FS), 8).map((x) => x),
+    cosspace(X(NOSE_FS), X(NOSE_FACE_FS), 12).map((x) => x),
     linspace(X(4), X(NOSE_FS), Math.round((X(NOSE_FS) - X(4)) / coarse)),
     linspace(X(113), X(4), Math.round((X(4) - X(113)) / fine)),
     linspace(X(TAIL_FS), X(113), Math.round((X(113) - X(TAIL_FS)) / coarse)),
@@ -137,7 +137,7 @@ export function generate(model) {
     ch.t(s * 0.46, { lo: X(27), hi: X(0), kind: "rivets", pitch: 0.025 });
   }
   ch.t(0, { lo: X(TAIL_FS), hi: X(112), kind: "lap", pitch: 0.025, off: 0.009 });
-  ch.bays({ depth: 0.012 });
+  ch.bays({ depth: 0.02 });   // r09: 0.012 (0.7 deg) vanished in white paint; photographs show reflections breaking at each frame
 
   cowl(model, { xs, gs, ch });
   void gLo; void clamp; void NOSE_LIP; void SCREEN; void IN; void FS;

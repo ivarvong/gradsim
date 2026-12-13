@@ -68,10 +68,12 @@ void GEOM_SECTIONS;
  *  seen in photographs of bare airframes: firewall 0, door posts 17 and 65.3 [POH], baggage bulkheads 90 and 108, the
  *  tailcone's frames to the aft bulkhead at 230. */
 export const FRAMES = [0, 8.1, 17, 27.6, 44, 65.3, 90, 108, 124, 142, 156, 172, 185.5, 209, 230.2];
-export const NOSE_FS = -37, TAIL_FS = 252, FIREWALL_FS = 0;
+export const NOSE_FS = -36.0, TAIL_FS = 252, FIREWALL_FS = 0;
 /** The nose bowl's lip: ahead of FS -37 the section turns in through a quarter ellipse `depth` long to a front face
  *  inset `inset` from the body's outline. */
-export const NOSE_LIP = { depth: 1.7, inset: 1.5 };
+// r03: a 1.5 in roll read as a box's edge; the bowl's edge rolls over about 2.5 in in photographs of 172s [E]. The face
+// stays at FS -38.7 (the spinner's place) and is domed forward (COWL.dome).
+export const NOSE_LIP = { depth: 4.6, inset: 4.0 };
 export const NOSE_FACE_FS = NOSE_FS - NOSE_LIP.depth;
 
 const cols = [1, 2, 3, 4, 5, 6].map((j) => spline1(SECTIONS.map((r) => r[0]), SECTIONS.map((r) => r[j]), "mono"));
@@ -191,14 +193,19 @@ export const OPENINGS = {
 const sdBox2 = (z, y, c, h, r) => { const qz = Math.abs(z - c[0]) - h[0] + r, qy = Math.abs(y - c[1]) - h[1] + r; return Math.min(Math.max(qz, qy), 0) + Math.hypot(Math.max(qz, 0), Math.max(qy, 0)) - r; };
 export const COWL = {
   faceX: X(NOSE_FACE_FS),
+  /** The face's crown: forward of faceX by dome(u) at the fraction u of the way from the thrust line to the lip
+   *  (zero slope at the lip, so it meets the lip's quarter ellipse smoothly). */
+  domeDepth: 0.045, dome(u) { return this.domeDepth * Math.pow(Math.max(0, 1 - u * u), 1.5); },
   shaftHole: { c: [0, Y(THRUST_WL)], r: 5.25 * IN },
-  inlets: [-1, 1].map((s) => ({ c: [s * 8.9 * IN, Y(THRUST_WL + 0.9)], half: [2.5 * IN, 2.9 * IN], r: 1.25 * IN })),
+  // r04: rounded rectangles read as windows; the type's inlets are rounded and their inboard edges follow the spinner
+  // (an arc concentric with the shaft, `hug` from its axis) [E, photographs].
+  inlets: [-1, 1].map((s) => ({ c: [s * 8.75 * IN, Y(THRUST_WL + 0.9)], half: [3.0 * IN, 3.2 * IN], r: 2.1 * IN, hug: 6.4 * IN })),
   filter: { c: [0, Y(-4.4)], half: [3.7 * IN, 1.25 * IN], r: 0.7 * IN },
   lamps: [-1, 1].map((s) => ({ c: [s * 2.55 * IN, Y(-7.9)], r: 1.85 * IN })),
   /** Signed distance to the nearest opening at (z, y) of the face; `which` gets its name. */
   sd(z, y) {
     let d = Math.hypot(z - this.shaftHole.c[0], y - this.shaftHole.c[1]) - this.shaftHole.r;
-    for (const i of this.inlets) d = Math.min(d, sdBox2(z, y, i.c, i.half, i.r));
+    for (const i of this.inlets) d = Math.min(d, Math.max(sdBox2(z, y, i.c, i.half, i.r), i.hug - Math.hypot(z - this.shaftHole.c[0], y - this.shaftHole.c[1])));
     d = Math.min(d, sdBox2(z, y, this.filter.c, this.filter.half, this.filter.r));
     for (const l of this.lamps) d = Math.min(d, Math.hypot(z - l.c[0], y - l.c[1]) - l.r);
     return d;

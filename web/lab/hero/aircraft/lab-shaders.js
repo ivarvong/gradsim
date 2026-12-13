@@ -57,6 +57,8 @@ const SCENE = COMMON + /* wgsl */`
 @group(2) @binding(1) var<uniform> CH: Charts;
 @group(2) @binding(2) var<storage, read> LN: array<Line>;
 @group(2) @binding(3) var<storage, read> FT: array<Feature>;
+@group(2) @binding(4) var artT: texture_2d<f32>;   // the cockpit's printed artwork (art.js), sampled by uv for kind 5
+@group(2) @binding(5) var artS: sampler;
 struct VOut {
   @builtin(position) pos: vec4f,
   @location(0) world: vec3f,
@@ -138,6 +140,7 @@ fn heat(t: f32) -> vec3f {
 }
 // rgb, and in a the alpha a transparent part should be blended with.
 fn surface(i: VOut, front: bool) -> vec4f {
+  let duvx = dpdx(i.uv.xy); let duvy = dpdy(i.uv.xy);   // for the art's filtering (uniform control flow)
   // Derivatives first (uniform control flow).
   let fw = length(abs(dpdx(i.world)) + abs(dpdy(i.world))) * 0.7;
   let m = M.m[min(i.ids.x, ${MAX_MATERIALS - 1}u)];
@@ -155,6 +158,7 @@ fn surface(i: VOut, front: bool) -> vec4f {
   var c = vec3f(0.0); var a = 1.0;
   if (view == 0) {
     var albedo = m.base.rgb; let metal = m.base.a; let rough = max(m.surf.x, 0.04);
+    if (kind == 5) { albedo = textureSampleGrad(artT, artS, i.uv.xy, duvx, duvy).rgb; }
     if (F.q.w > 0.5 && i.ids.z > 0u) { let l = chartLines(i.ids.z, i.uv, fw); albedo *= 1.0 - 0.6 * max(l.x, l.y * 0.8); }
     let sh = shadowAt(i.world, N);
     let f0 = mix(vec3f(0.04), albedo, metal);
