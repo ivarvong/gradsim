@@ -102,9 +102,11 @@ export function webpSource(I) {
 
 export function createTileCache(gpu, source, { layers = 256, label = "tiles", concurrent = 8 } = {}) {
   const { device } = gpu, g = source.grid;
-  // The device's array-layer limit (256 unless gpu.js asks for more): a cache larger than it is an invalid texture
-  // and takes the whole terrain bind group (and so the frame) down with it.
-  layers = Math.min(layers, device.limits.maxTextureArrayLayers ?? 256);
+  // README "Modules", device limits: gpu.js requests up to 2048 array layers for these caches. On a device that grants
+  // fewer, a larger cache would be an invalid texture and take the whole frame down: shrink it, and say so loudly
+  // (fewer resident tiles: the photo goes coarse sooner at range). Not a silent clamp: stats().clamped reports it.
+  const limit = device.limits.maxTextureArrayLayers ?? 256, asked = layers;
+  if (layers > limit) { layers = limit; console.warn(`${label}: ${asked} array layers asked, device limit ${limit}: cache shrunk (coverage drops at range)`); }
   const texture = device.createTexture({ label, format: source.format, size: [g.tileW, g.tileH, layers], mipLevelCount: g.mips,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (source.block ? 0 : GPUTextureUsage.RENDER_ATTACHMENT) });
   const layerOf = new Map(), keyOf = new Int32Array(layers).fill(-1), stamp = new Float64Array(layers), pending = new Map(), failed = new Set();
@@ -155,7 +157,7 @@ export function createTileCache(gpu, source, { layers = 256, label = "tiles", co
     },
     settled: () => wanted.every((k) => layerOf.has(k) || failed.has(k)),
     takeDirty() { const d = dirty; dirty = false; return d; },
-    stats: () => ({ source: source.name, loaded, held: layerOf.size, pending: pending.size, failed: failed.size, mb: +(bytes / 1e6).toFixed(1) }),
+    stats: () => ({ source: source.name, loaded, held: layerOf.size, pending: pending.size, failed: failed.size, mb: +(bytes / 1e6).toFixed(1), layers, clamped: layers < asked }),
   };
 }
 

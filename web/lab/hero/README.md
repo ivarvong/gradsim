@@ -296,6 +296,12 @@ the 60 fps tier; anything else is ultra, where nothing visible may be removed. A
 input (a height map for far occlusion, a wetness mask, a cloud shadow map) hands the lead `{ view, origin, size }`
 and the lighting pass samples it.
 
+Device limits a module depends on (the lead's `gpu.js` requests them; a module must not assume more than is granted):
+`maxTextureArrayLayers` up to 2048 (`world/ground-tiles.js` pages photo, material and detail tiles into arrays of
+320-448 layers; at the WebGPU default of 256 the texture is invalid and every frame is black; dbc5a5e requests it, and
+the cache shrinks with a console warning on a device that grants fewer). Ask here, by editing this list, before
+depending on any other raised limit.
+
 Ownership (branches cut from `lookdev-hero`, merged back by the lead): `aircraft/` (C172 exterior, cabin, panel;
 today `aircraft.js`, `data/aircraft.js`), `veg/` (trees, forest, grass; today `trees.js` and the tree half of
 `scenery.js`), `world/` (water body data, terrain materials and displacement, buildings, roads, airport; today
