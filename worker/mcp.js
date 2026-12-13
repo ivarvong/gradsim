@@ -3,6 +3,7 @@
 // catalog and, for find_event, a sample of the baked ephemeris. This file does not fetch and does not keep a cache.
 
 import { parseScene, buildUrl, describeScene, findSolarEclipse } from "../web/scene.js";
+import { filterEclipses, pathCovers, pathCrossesBox } from "../web/almanac/catalogue.js";
 
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 65536;
@@ -49,15 +50,22 @@ const TOOLS = [
   },
   {
     name: "find_event",
-    description: "The next solar eclipse (Sun up, discs meeting) at a lat/lon inside a baked region, within the ephemeris window. Returns a sky URL aimed at the Sun, and a flight URL when that point is in a flyable region. Outside every region is an error. The 12 Aug 2026 eclipse (Iceland and Spain) is inside the ephemeris and outside every region.",
+    description: "Two searches. (1) With only lat/lon (and from/to): the next solar eclipse (Sun up, discs meeting) at a point inside a baked region, within the ephemeris window; returns a sky URL aimed at the Sun, and a flight URL when that point is in a flyable region. Outside every region is an error. The 12 Aug 2026 eclipse (Iceland and Spain) is inside the ephemeris and outside every region. (2) With any of catalogue, id, date, kind, types, over: the eclipse catalogue, every solar and lunar eclipse 1550-2650 computed from DE440 and checked against NASA GSFC's Five Millennium Canons (type, Saros, times, gamma, magnitude, path width, duration); lat/lon then asks that the central path cover that point, and over that it cross a box. Examples: {id: \"SE1919-05-29\"} (Principe and Sobral); {kind: \"solar\", types: \"T\", over: {south: 36, west: -9.5, north: 43.8, east: 3.3}} (the next total eclipse over Spain). A result carries watch and fly URLs when the page can show it (inside a baked region and the page's ephemeris window), otherwise the reason.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         lat: { type: "number" }, lon: { type: "number" }, h: { type: "number" },
         from: { type: "string" }, to: { type: "string" },
+        catalogue: { type: "boolean", description: "Search the eclipse catalogue (implied by id, date, kind, types or over)." },
+        id: { type: "string", description: "Catalogue id: SE or LE and the UT date of greatest eclipse, e.g. SE1919-05-29." },
+        date: { type: "string", description: "YYYY-MM-DD: the eclipse nearest that date." },
+        kind: { type: "string", enum: ["solar", "lunar"] },
+        types: { type: "string", description: "Letters of the types wanted: T total, A annular, H hybrid, P partial, N penumbral." },
+        over: { type: "object", additionalProperties: false, properties: { south: { type: "number" }, west: { type: "number" }, north: { type: "number" }, east: { type: "number" } }, required: ["south", "west", "north", "east"], description: "A box (degrees) the central path must cross. Solar." },
+        after: { type: "string", description: "Catalogue: UTC instant to search from; default now (not used with id or date)." },
+        limit: { type: "number", description: "Catalogue: most results, 1 to 20; default 1." },
       },
-      required: ["lat", "lon"],
     },
   },
 ];
@@ -134,8 +142,72 @@ function callTool(name, args, ctx) {
     const url = buildUrl(parsed.scene, catalog);
     return toolResult({ ok: true, url, scene: parsed.scene, description: describeScene(parsed.scene, catalog) });
   }
-  if (name === "find_event") return findEvent(args ?? {}, ctx);
+  if (name === "find_event") {
+    const a = args ?? {};
+    const cat = a.catalogue === true || ["id", "date", "kind", "types", "over"].some((k) => a[k] !== undefined);
+    return cat ? findInCatalogue(a, ctx) : findEvent(a, ctx);
+  }
   return toolResult({ ok: false, error: { code: "unknown-tool", message: `Unknown tool “${name}”.` } }, true);
+}
+
+/** A catalogue eclipse as the tool returns it, with the scene URLs the page can open, or why it cannot. */
+function eclipseResult(e, catalog, at) {
+  const out = {
+    id: e.id, kind: e.kind, type: e.type, time: e.time, greatestTT: e.greatest, deltaT: e.deltaT, saros: e.saros, gamma: e.gamma, magnitude: e.magnitude,
+    ...(e.kind === "lunar"
+      ? { umbralMagnitude: e.umbMag, totalitySeconds: e.duration, subMoon: { lat: e.lat, lon: e.lon } }
+      : { greatestEclipse: { lat: e.lat, lon: e.lon }, widthKm: e.width, durationSeconds: e.duration }),
+  };
+  if (e.kind !== "solar") return out;
+  const p = at ?? { lat: e.lat, lon: e.lon, time: e.time };
+  const time = p.time.replace(/\.\d+Z$/, "Z");
+  // Where and when the URLs look: the point asked about (the central line's passage nearest it) or, for a box, the
+  // first central-line point inside the box; else the point of greatest eclipse.
+  if (at) out.at = { lat: p.lat, lon: p.lon, time };
+  const watch = parseScene(`?mode=observe&lat=${p.lat}&lon=${p.lon}&h=0&t=${time}&fov=2&rate=20`, catalog);
+  if (watch.ok) {
+    out.watch = buildUrl(watch.scene, catalog);
+    const fly = parseScene(`?mode=flight&lat=${p.lat}&lon=${p.lon}&h=3000&t=${time}&view=cockpit`, catalog);
+    if (fly.ok) out.fly = buildUrl(fly.scene, catalog);
+  } else {
+    out.scene = { ok: false, at: { lat: p.lat, lon: p.lon, time }, error: watch.error };
+  }
+  return out;
+}
+
+async function findInCatalogue(args, ctx) {
+  const catalog = ctx.catalog;
+  if (!ctx.eclipses) return toolResult({ ok: false, error: { code: "no-catalogue", message: "The eclipse catalogue is not loaded." } }, true);
+  if (args.over && !["south", "west", "north", "east"].every((k) => typeof args.over[k] === "number")) {
+    return toolResult({ ok: false, error: { code: "bad-parameter", message: "over is {south, west, north, east} in degrees." } }, true);
+  }
+  const rows = await ctx.eclipses.rows();
+  const limit = Math.max(1, Math.min(20, Math.floor(args.limit ?? 1)));
+  const point = typeof args.lat === "number" && typeof args.lon === "number" ? [args.lat, args.lon] : null;
+  const after = args.after ?? args.from ?? (args.id || args.date ? undefined : new Date(ctx.now ?? Date.now()).toISOString());
+  const kind = args.kind ?? (point || args.over ? "solar" : undefined);
+  const cands = filterEclipses(rows, { id: args.id, kind, types: args.types, date: args.date, after, before: args.to });
+  const found = [];
+  for (const e of cands) {
+    if (found.length >= limit) break;
+    if (!point && !args.over) { found.push(eclipseResult(e, catalog)); continue; }
+    if (e.kind !== "solar") continue;
+    const path = (await ctx.eclipses.paths(e.century))?.eclipses?.[e.id];
+    if (!path) continue;
+    if (point) {
+      const c = pathCovers(path, point[0], point[1], e.deltaT);
+      if (c) found.push(eclipseResult(e, catalog, { lat: point[0], lon: point[1], time: new Date(c.tMs).toISOString() }));
+    } else {
+      const x = pathCrossesBox(path, args.over);
+      if (x) found.push(eclipseResult(e, catalog, { lat: x.point[0], lon: x.point[1], time: new Date(Math.round((x.jd - e.deltaT / 86400 - 2440587.5) * 864e5)).toISOString() }));
+    }
+  }
+  return toolResult({
+    ok: true,
+    eclipses: found,
+    source: "Computed from JPL DE440 (bake/almanac/eclipse_catalogue.mjs) and checked against Espenak & Meeus, Five Millennium Canons (NASA GSFC). Times are UT; before 1972, UT1 from Espenak & Meeus's Delta T.",
+    description: found.length ? found.map((f) => `${f.id} (${f.type}) at ${f.time}`).join("; ") : "No eclipse in the catalogue matches.",
+  });
 }
 
 function findEvent(args, ctx) {
@@ -183,7 +255,7 @@ function rpcError(id, code, message) {
   return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
 }
 
-function dispatch(msg, ctx) {
+async function dispatch(msg, ctx) {
   if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(msg?.id ?? null, -32600, "Invalid Request");
   if (msg.method.startsWith("notifications/")) return null;
   const id = msg.id ?? null;
@@ -195,7 +267,7 @@ function dispatch(msg, ctx) {
       protocolVersion: version,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "gradsim", version: "1" },
-      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake. Ohio on 8 Apr 2024 can be watched from conus and flown from bkl. Nothing here is stored.",
+      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake or, with id, date, kind, types or over, the eclipse catalogue 1550-2650 (DE440, checked against NASA GSFC). Ohio on 8 Apr 2024 can be watched from conus and flown from bkl. Nothing here is stored.",
     });
   }
   if (msg.method === "tools/list") return rpc(id, { tools: TOOLS });
@@ -204,7 +276,7 @@ function dispatch(msg, ctx) {
     const args = msg.params?.arguments ?? {};
     if (typeof name !== "string" || !TOOLS.some((t) => t.name === name)) return rpcError(id, -32602, `Unknown tool “${name}”.`);
     if (!ctx.catalog) return rpcError(id, -32000, "The scene catalog is not loaded.");
-    return rpc(id, callTool(name, args, ctx));
+    return rpc(id, await callTool(name, args, ctx));
   }
   return rpcError(id, -32601, `Method not found: ${msg.method}`);
 }
@@ -221,7 +293,10 @@ function respond(request, body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-/** `ctx` is `{ catalog, at(lat, lon, h) -> (ms) -> { sepDeg, sunAlt, sunR, moonR, sunAz? } }`. */
+/**
+ * `ctx` is `{ catalog, at(lat, lon, h) -> (ms) -> { sepDeg, sunAlt, sunR, moonR, sunAz? }, eclipses? }`, eclipses being
+ * `{ rows() -> Promise<catalogue rows (web/almanac/catalogue.js eclipseRows)>, paths(century) -> Promise<paths/<century>.json> }`.
+ */
 export async function handleMcp(request, ctx = {}) {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...CORS, allow: "POST, OPTIONS" } });
   if (request.method === "GET" || request.method === "DELETE") {
@@ -236,11 +311,11 @@ export async function handleMcp(request, ctx = {}) {
   let msg;
   try { msg = JSON.parse(text); } catch { return respond(request, rpcError(null, -32700, "Parse error"), 400); }
   if (Array.isArray(msg)) {
-    const out = msg.map((m) => dispatch(m, ctx)).filter((r) => r !== null);
+    const out = (await Promise.all(msg.map((m) => dispatch(m, ctx)))).filter((r) => r !== null);
     if (!out.length) return new Response(null, { status: 202, headers: CORS });
     return respond(request, out);
   }
-  const out = dispatch(msg, ctx);
+  const out = await dispatch(msg, ctx);
   if (out === null) return new Response(null, { status: 202, headers: CORS });
   return respond(request, out);
 }
