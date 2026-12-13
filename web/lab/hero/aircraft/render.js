@@ -22,7 +22,7 @@ export const GRAIN = { none: 0, orangepeel: 1, brushed: 2, cast: 3, leather: 4, 
 export const LINE = { none: 0, butt: 1, lap: 2, rivets: 3, double: 4, screws: 5, hinge: 6 };
 
 const PART_WGSL = /* wgsl */`
-struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f }   // flags: x 1 = interior, y ambient share (enclosure), z spare, w spare
+struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f, extra: vec4f }   // flags: x 1 = interior, y ambient share (enclosure), z spare, w spare; extra: the prop disc's sweep (rad per exposure)
 // base: rgb + metallic; surf: roughness, coat, kind, emissive (cd/m^2); fx: grain, f0cut, spare, spare
 struct Material { base: vec4f, surf: vec4f, fx: vec4f }
 struct Materials { m: array<Material, ${MAX_MATERIALS}> }
@@ -412,13 +412,27 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
 @fragment fn fsProp(i: VOut) -> @location(0) vec4f {
   let r = length(i.local.yz);          // local: x along the shaft, disc in yz, radius 1 at the tip
   if (r > 1.0 || r < P.flags.y) { discard; }
-  // The blade's rounded tip: the chord falls to nothing over the last 12 % of the radius, so the disc has no rim.
-  let chord = P.flags.z * (1.0 - 0.55 * smoothstep(0.55, 1.0, r)) * sqrt(sat((1.0 - r) / 0.12));
-  var cover = sat(P.flags.x * chord / (2.0 * PI * max(r, 0.05)));
-  let ang = atan2(i.local.z, i.local.y) + P.flags.w;
-  // Faint banding: the exposure samples the blades at a few angles (shutter), not an outline.
-  cover *= 0.75 + 0.25 * cos(ang * P.flags.x);
-  cover *= 0.7;
+  // What the camera records: over the exposure t each blade sweeps an angle S = omega t (P.extra.x). A point the blade
+  // passes is covered for w / omega of it (w = chord / r, its angular width), so it records the fraction w / S, and only
+  // inside the sector the blade swept. At 2400 rpm and 1/120 s, S = 120 deg: two soft smeared blades, darker towards
+  // the roots (wider chord at a smaller radius), fading to nothing at the rounded tips; at 1/1000 s nearly sharp blades.
+  let n = P.flags.x;
+  let w = P.flags.z * (1.25 - 0.85 * smoothstep(0.25, 1.0, r)) * sqrt(sat((1.0 - r) / 0.12)) / max(r, 0.05);
+  let S = max(P.extra.x, 1e-3);
+  let a = atan2(i.local.z, i.local.y);
+  var cover = 0.0;
+  if (S * n >= 2.0 * PI) {
+    cover = sat(n * w / (2.0 * PI));
+  } else {
+    for (var k = 0.0; k < n; k += 1.0) {
+      let th = P.flags.w + k * 2.0 * PI / n;
+      let rel = fract((th - a) / (2.0 * PI)) * 2.0 * PI;   // 0..2pi: how far the blade has gone past a
+      let e = max(w, 0.02);
+      let inSweep = smoothstep(-e, e * 0.5, rel) * smoothstep(S + e, S - e * 0.5, rel) + smoothstep(2.0 * PI - e, 2.0 * PI, rel);
+      cover += sat(inSweep) * sat(w / max(S, w));
+    }
+  }
+  cover = sat(cover);
   let N = normalize(i.normal);
   let V = normalize(F.camPos.xyz - i.world);
   let E = sunAt(i.world) * abs(dot(N, F.sunDir.xyz)) * 0.6 + textureSampleLevel(irrT, linWrap, envUv(N * sign(dot(N, V))), 0.0).rgb * F.sunE.rgb;
@@ -497,7 +511,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] });
   const bgl1 = device.createBindGroupLayout({ entries: [
-    { binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 144 } },
+    { binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 160 } },
     { binding: 1, visibility: FR, buffer: {} }, { binding: 2, visibility: FR, buffer: {} },
     { binding: 3, visibility: FR, buffer: { type: "read-only-storage" } }, { binding: 4, visibility: FR, buffer: { type: "read-only-storage" } },
     { binding: 5, visibility: FR, texture: {} }, { binding: 6, visibility: FR, texture: {} }, { binding: 7, visibility: FR, sampler: {} }] });
@@ -509,7 +523,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
     depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" },
   });
-  const sbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 144 } }] });
+  const sbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 160 } }] });
   const shadowPipeline = device.createRenderPipeline({
     label: "aircraft2 shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, sbgl1] }), vertex: { module: mod, entryPoint: "vsShadow", buffers: [{ arrayStride: VERT, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }] },
     primitive: { topology: "triangle-list", cullMode: "none", ...(gpu.features.has("depth-clip-control") ? { unclippedDepth: true } : {}) },
@@ -520,7 +534,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     { binding: 1, visibility: FR, texture: {} }, { binding: 2, visibility: FR, sampler: {} },
     { binding: 3, visibility: FR, texture: {} }, { binding: 4, visibility: FR, sampler: {} },
     { binding: 5, visibility: FR, texture: {} }] });
-  const fbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 144 } }, { binding: 1, visibility: FR, buffer: {} }] });
+  const fbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 160 } }, { binding: 1, visibility: FR, buffer: {} }] });
   const flayout = device.createPipelineLayout({ bindGroupLayouts: [fbgl0, fbgl1] });
   const blend = { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "zero", dstFactor: "one" } };
   const fwd = (entry) => device.createRenderPipeline({
@@ -620,11 +634,11 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
   const g0s = shadowFrameBuffers.map((b) => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: b } }] }));
   let g1 = null;
-  const bind = () => { g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }, { binding: 1, resource: { buffer: mbuf } }, { binding: 2, resource: { buffer: cbuf } }, { binding: 3, resource: { buffer: lbuf } }, { binding: 4, resource: { buffer: fbuf } }, { binding: 5, resource: artT.createView() }, { binding: 6, resource: regT.createView() }, { binding: 7, resource: linS }] }); };
+  const bind = () => { g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }, { binding: 2, resource: { buffer: cbuf } }, { binding: 3, resource: { buffer: lbuf } }, { binding: 4, resource: { buffer: fbuf } }, { binding: 5, resource: artT.createView() }, { binding: 6, resource: regT.createView() }, { binding: 7, resource: linS }] }); };
   bind();
-  const g1s = device.createBindGroup({ layout: sbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }] });
+  const g1s = device.createBindGroup({ layout: sbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }] });
   const fg0 = device.createBindGroup({ layout: fbgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: atmo.env.createView() }, { binding: 2, resource: atmo.linWrapU }, { binding: 3, resource: atmo.trans.createView() }, { binding: 4, resource: atmo.lin }, { binding: 5, resource: atmo.irr.createView() }] });
-  const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 144 } }, { binding: 1, resource: { buffer: mbuf } }] });
+  const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }] });
 
   /** Body -> W as a column-major mat4 from the flight state. */
   const bodyMatrix = (s) => { const B = s.bodyToW, p = s.posW; return new Float32Array([B[0], B[3], B[6], 0, B[1], B[4], B[7], 0, B[2], B[5], B[8], 0, p[0], p[1], p[2], 1]); };
@@ -682,6 +696,9 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
         const k = parts.length;
         PU.set(discMatrix(s), k * 64); PU.set(discMatrix(sPrev), k * 64 + 16);
         PU.set([pd.bladeCount ?? 2, (pd.hubRadius ?? 0.1) / pd.radius, pd.bladeChordFraction ?? 0.16, s.propAngle ?? 0], k * 64 + 32);
+        // The exposure: the state's shutter (s), else the hero camera's (camera.js S.camera.t), else 1/120 s (180 deg at 60 fps).
+        const tExp = s.shutter ?? globalThis.hero?.S?.camera?.t ?? 1 / 120;
+        PU.set([(s.rpm ?? 2400) / 60 * 2 * Math.PI * tExp, tExp, 0, 0], k * 64 + 36);
       }
       device.queue.writeBuffer(pbuf, 0, PU);
       // Lamps: body positions to W; the cabin's box for the cabin lamps.
