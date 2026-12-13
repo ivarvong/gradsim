@@ -85,14 +85,27 @@ export function buildSR71(opts = {}) {
   const t0 = performance.now();
   const b = buildSr71Parts({ detail: opts.detail ?? DETAIL });
   const dy = -SR71_CONTACT_Z - SR71_GEAR.groundH;
+  // Retraction [E: PHOTO, TMX2880: the mains fold inboard into the body, the nose leg forward]: each leg hinges at its
+  // trunnion (its highest point, where it meets the well's roof), driven by state.gear (1 down, 0 up; renderer.js runs
+  // it over 8 s). The ease keeps the start and the end gentle; past 92 deg a leg is inside the skin.
+  const ease = [[0, 1], [0.1, 0.97], [0.5, 0.5], [0.9, 0.03], [1, 0]];
+  for (const p of b.parts) {
+    const m = /^gear(Main([LR])|Nose)$/.exec(p.name); if (!m) continue;
+    const P = p.positions; let top = -Infinity; for (let k = 1; k < P.length; k += 3) top = Math.max(top, P[k]);
+    let sx = 0, sz = 0, n = 0; for (let k = 0; k < P.length; k += 3) if (P[k + 1] > top - 0.08) { sx += P[k]; sz += P[k + 2]; n++; }
+    const point = [sx / n, top, sz / n], side = m[2] === "L" ? -1 : 1;
+    // The nose: about the lateral axis, the wheels swinging forward (+x); a main: about the fore-aft axis, inboard.
+    p.anim = m[1] === "Nose" ? { hinge: { point, axis: [0, 0, -1] }, input: "gear", map: ease.map(([g, u]) => [g, -u * 1.6]) }
+      : { hinge: { point, axis: [1, 0, 0] }, input: "gear", map: ease.map(([g, u]) => [g, side * u * 1.6]) };
+  }
   for (const p of b.parts) for (let k = 1; k < p.positions.length; k += 3) p.positions[k] += dy;
   for (const p of b.parts) { if (p.bounds) { p.bounds.min[1] += dy; p.bounds.max[1] += dy; } }
   // A pose M about the lines' origin, about the raised one: q' = M (q - d) + d, d = (0, dy, 0).
   const up = (m) => { const o = new Float32Array(m); o[12] = m[12] - m[4] * dy; o[13] = m[13] - m[5] * dy + dy; o[14] = m[14] - m[6] * dy; return o; };
   // Stowed gear: the legs and the open wells hidden, the closed doors shown (and the reverse with the gear down).
   for (const p of b.parts) {
-    if (/^gear(Main[LR]|Nose)$|Well/.test(p.name)) p.showIf = (s) => (s.gear ?? 1) > 0.5;
-    else if (p.name === "gearDoorsUp") p.showIf = (s) => (s.gear ?? 1) <= 0.5;
+    if (/^gear(Main[LR]|Nose)$|Well/.test(p.name)) p.showIf = (s) => (s.gear ?? 1) > 0.01;
+    else if (p.name === "gearDoorsUp") p.showIf = (s) => (s.gear ?? 1) <= 0.01;
   }
   const exitX = SR71_SCG - SR71_NAC.exit, y = SR71_NAC.h + dy;
   const tipX = SR71_SCG - SR71_TIP.le;
