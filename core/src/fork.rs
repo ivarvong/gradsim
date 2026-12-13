@@ -10,7 +10,7 @@
 //! inputs, same fingerprint (`tests/fork.rs`; `tests/record.rs`, `a_forked_session_flies_the_same_bits`).
 use crate::c172::electrical::Electrical;
 use crate::c172::fuel::FuelSystem;
-use crate::c172::panel::{self, Panel};
+use crate::c172::panel::Panel;
 use crate::c172::powerplant::Powerplant;
 use crate::c172::systems::{Instruments, Scheduled, Strike, Surface, System, Systems, Touchdown, Trigger, Wheel, MAX_FAILURES};
 use crate::c172::turbulence::{Gust, Gusts, Intensity, Rng, Turbulence};
@@ -386,13 +386,11 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
     };
     let air_time = r.f()?;
     let systems = Systems { surface, schedule, failed, instruments, strikes, touching, strike_time, strike_parts, touchdown, air_time };
-    let mut values = [0i32; panel::COUNT];
-    for (k, x) in values.iter_mut().enumerate() {
-        let v = i32::try_from(r.u()? as i64).map_err(|_| ForkError::Value("panel item"))?;
-        Panel::valid(k, v).map_err(|_| ForkError::Value("panel item"))?;
-        *x = v;
+    let mut pw = [0u64; Panel::WORDS];
+    for x in &mut pw {
+        *x = r.u()?;
     }
-    let panel = Panel { values };
+    let panel = Panel::from_words(&pw).ok_or(ForkError::Value("panel item"))?;
     let mut ew = [0u64; Electrical::WORDS];
     for x in &mut ew {
         *x = r.u()?;

@@ -255,8 +255,26 @@ impl Panel {
         }
     }
     /// The words a fingerprint and a saved state carry.
-    pub fn words(&self) -> impl Iterator<Item = u64> + '_ {
-        self.values.iter().map(|v| *v as i64 as u64)
+    /// Words of the saved state and the fingerprint: each item's offset from its running position as an i32, two to
+    /// a word (low half first). A panel as in a running aircraft is all zero words, which a state link's bitmap
+    /// drops (web/state-url.js).
+    pub const WORDS: usize = COUNT.div_ceil(2);
+    pub fn words(&self) -> [u64; Self::WORDS] {
+        let delta = |k: usize| self.values.get(k).map_or(0, |v| v.wrapping_sub(ITEMS[k].running)) as u32 as u64;
+        core::array::from_fn(|i| delta(2 * i) | (delta(2 * i + 1) << 32))
+    }
+    /// The reverse of `words`; `None` when an item is out of its range or spacing, or the padding is not zero.
+    pub fn from_words(w: &[u64; Self::WORDS]) -> Option<Panel> {
+        let half = |k: usize| (w[k / 2] >> (32 * (k % 2))) as u32 as i32;
+        if COUNT % 2 == 1 && half(COUNT) != 0 {
+            return None;
+        }
+        let mut values = [0i32; COUNT];
+        for (k, v) in values.iter_mut().enumerate() {
+            *v = half(k).wrapping_add(ITEMS[k].running);
+            Panel::valid(k, *v).ok()?;
+        }
+        Some(Panel { values })
     }
 }
 

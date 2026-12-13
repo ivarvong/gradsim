@@ -63,8 +63,9 @@ impl FuelSystem {
             self.drawn[1].to_bits(),
             self.lateral.to_bits(),
             self.split.to_bits(),
-            self.open[0] as u64,
-            self.open[1] as u64,
+            // Stored closed, so a normal flight's words are zero.
+            !self.open[0] as u64,
+            !self.open[1] as u64,
             self.gauges[0].to_bits(),
             self.gauges[1].to_bits(),
         ]
@@ -83,7 +84,7 @@ impl FuelSystem {
             drawn: [f(4), f(5)],
             lateral: f(6),
             split: f(7),
-            open: [flag(8)?, flag(9)?],
+            open: [!flag(8)?, !flag(9)?],
             gauges: [f(10), f(11)],
         })
     }

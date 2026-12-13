@@ -1709,8 +1709,8 @@ fn the_f64_step_is_the_recorded_one() {
     let (calm, wind) = (bench(&[]), bench(&WIND));
     assert_eq!(format!("{:016x}", calm.1), "0ceaaf9d195646a5");
     assert_eq!(format!("{:016x}", wind.1), "d4b839f3dcd804da");
-    assert_eq!(format!("{:016x}", calm.0), "28bd3ea410613b22");
-    assert_eq!(format!("{:016x}", wind.0), "3e7b6148d3dd3699");
+    assert_eq!(format!("{:016x}", calm.0), "3811262688b54b1f");
+    assert_eq!(format!("{:016x}", wind.0), "55fe586b20f36e68");
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------
