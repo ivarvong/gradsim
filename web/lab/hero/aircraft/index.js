@@ -8,6 +8,7 @@
 // The generated aircraft: c172/build.js (generators on geom/kernel.js), drawn by render.js. `?acd=0.5` builds at a
 // lower tessellation (the LODs' own path).
 import { build } from "./c172/build.js";
+import { fingerprint } from "./geom/pack.js";
 import { createAircraft as createNew } from "./render.js";
 import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL_FS, COWL } from "./c172/lines.js";
 import { CORE_EYE, LAMPS } from "../../../aircraft/c172-geometry.js";
@@ -74,6 +75,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   // LOD tiers (render.js picks one per frame by the aircraft's projected size and cross-fades between them): the same
   // generators at lower tessellation, the interior reduced to what reads through the windows, then left out.
   // ?aclod=0: the top tier only. ?acphone=1: the phone chain (the top tier itself is then built at PHONE[0]).
+  if (!model.lods && QS.get("aclod") !== "0" && QS.get("acbin") !== "0") model.lods = await loadLods(model, PHONE ? "phone" : "desktop");
   if (!model.lods && QS.get("aclod") !== "0") {
     const t0 = performance.now();
     model.lods = (QS.get("acphone") === "1" ? LOD_PHONE.slice(1) : LOD_DESKTOP).map((t) => buildC172({ detail: t.detail, interior: t.interior }));
@@ -83,4 +85,25 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   // The cockpit's artwork, when the panel module has it.
   try { const art = model.meta.art?.(); if (art) ac.setArt(art.canvas ?? art); } catch (e) { console.warn("aircraft art:", e); }
   return ac;
+}
+
+/** The prebuilt LOD tiers (bake/pack.mjs), if the file is there and was made from this top tier's geometry; else null. */
+async function loadLods(model, chain) {
+  try {
+    const t0 = performance.now();
+    const r = await fetch(new URL(`./data/c172-lods-${chain}.bin`, import.meta.url)); if (!r.ok) return null;
+    const buf = await r.arrayBuffer(), jl = new DataView(buf).getUint32(0, true);
+    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, jl)));
+    const fp = fingerprint(model.parts);
+    if (head.fingerprint !== fp) { console.warn(`[aircraft] prebuilt LODs are not this geometry's (${head.fingerprint} vs ${fp}): building them`); return null; }
+    let o = 4 + Math.ceil(jl / 4) * 4;
+    const tiers = head.tiers.map((t) => ({ parts: t.parts.map((q) => {
+      const packed = buf.slice(o, o + q.verts * 32); o += q.verts * 32;
+      const ib = q.u16 ? Uint32Array.from(new Uint16Array(buf, o, q.indices)) : new Uint32Array(buf.slice(o, o + q.indices * 4));
+      o += Math.ceil(q.indices * (q.u16 ? 2 : 4) / 4) * 4;
+      return { ...q, packed, indices: ib, liveryZone: ZONES.find(([re]) => re.test(q.name))?.[1] ?? 0 };
+    }) }));
+    console.log(`[aircraft] LOD tiers from ${chain} file in ${(performance.now() - t0).toFixed(0)} ms (${(buf.byteLength / 1e6).toFixed(1)} MB)`);
+    return tiers;
+  } catch (e) { console.warn("[aircraft] prebuilt LODs:", e); return null; }
 }
