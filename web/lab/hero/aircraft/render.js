@@ -484,13 +484,29 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
 const MAX_LIGHTS = 16;
 const LIGHT_WGSL = FRAME_WGSL + BRDF_WGSL + /* wgsl */`
 struct Lamp { pos: vec4f, col: vec4f, dir: vec4f, cone: vec4f }   // pos.w range (m); col rgb candela, a: 1 = cabin lamp; dir.w unused; cone: cos outer, cos inner, 0, 0
-struct Lamps { toBody: mat4x4f, boxMin: vec4f, boxMax: vec4f, count: vec4f, l: array<Lamp, ${MAX_LIGHTS}> }
+struct Lamps { toBody: mat4x4f, boxMin: vec4f, boxMax: vec4f, count: vec4f, shVP: mat4x4f, l: array<Lamp, ${MAX_LIGHTS}> }   // count.y: 1 + the shadowed lamp's index (0: none); shVP: B -> its shadow map's clip
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> L: Lamps;
 @group(0) @binding(2) var depthT: texture_depth_2d;
 @group(0) @binding(3) var albedoT: texture_2d<f32>;
 @group(0) @binding(4) var normalT: texture_2d<f32>;
 @group(0) @binding(5) var matT: texture_2d<f32>;
+@group(0) @binding(6) var spotShadow: texture_depth_2d;
+@group(0) @binding(7) var spotCmp: sampler_comparison;
+// The shadowed lamp's visibility at a body point: 12 taps of a Poisson-ish disc, 1.5 texels, PCF.
+fn spotVis(pb: vec3f, nb: vec3f) -> f32 {
+  let q = L.shVP * vec4f(pb + nb * 0.004, 1.0);
+  if (q.w <= 0.0) { return 1.0; }
+  let c = q.xyz / q.w; let uv = vec2f(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
+  let ts = 1.5 / f32(textureDimensions(spotShadow).x);
+  var v = 0.0;
+  for (var k = 0; k < 12; k++) {
+    let a = f32(k) * 2.39996; let r = sqrt((f32(k) + 0.5) / 12.0);
+    v += textureSampleCompareLevel(spotShadow, spotCmp, uv + vec2f(cos(a), sin(a)) * r * ts, c.z - 0.0004);
+  }
+  return v / 12.0;
+}
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * 2.0 - 1.0, 0.0, 1.0); }
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let px = vec2i(pos.xy);
@@ -520,7 +536,8 @@ struct Lamps { toBody: mat4x4f, boxMin: vec4f, boxMax: vec4f, count: vec4f, l: a
     if (nl <= 0.0) { continue; }
     let spot = smoothstep(lamp.cone.x, lamp.cone.y, dot(-l, lamp.dir.xyz));
     let fade = 1.0 - smoothstep(0.7, 1.0, sqrt(d2) / lamp.pos.w);
-    let E = lamp.col.rgb / max(d2, 0.0025) * spot * fade;
+    var E = lamp.col.rgb / max(d2, 0.0025) * spot * fade;
+    if (k + 1 == i32(L.count.y)) { E *= spotVis(pb, normalize((L.toBody * vec4f(N, 0.0)).xyz)); }
     let H = normalize(V + l); let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
     let Fs = f0 + (max(vec3f((1.0 - rough) * (1.0 - rough)), f0) - f0) * pow(1.0 - vh, 5.0);
     Lo += (diff * mix(1.0, g2.g, 0.5) + Fs * dGGX(nh, a) * vSmith(nv, nl, a)) * E * nl;
@@ -536,6 +553,18 @@ const PART_BYTES = 256, VERT = VERT_BYTES;
  * time), draw(pass, mode), drawShadow(pass, cascade), drawForward(pass, mode), setArt(canvas) }: the interface of the
  * old lab/hero/aircraft.js. `model` is aircraft/index.js loadAircraft()'s (build.js's output, baked or built).
  */
+/** A spot lamp's shadow projection in B (column-major, WebGPU clip z 0..1): from `pos` along `dir`, full cone `fov`. */
+function spotMatrix(pos, dir, fov) {
+  const f = dir.map((x) => x / Math.hypot(...dir)), up0 = Math.abs(f[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], nz = (v) => v.map((x) => x / Math.hypot(...v));
+  const r = nz(cr(f, up0)), u = cr(r, f), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const view = [r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, -dot(r, pos), -dot(u, pos), dot(f, pos), 1];
+  const t = 1 / Math.tan(Math.min(fov, 2.8) / 2), n = 0.01, fa = 3.0;
+  const proj = [t, 0, 0, 0, 0, t, 0, 0, 0, 0, fa / (n - fa), -1, 0, 0, n * fa / (n - fa), 0];
+  const m = new Array(16).fill(0);
+  for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) for (let k = 0; k < 4; k++) m[c * 4 + rr] += proj[k * 4 + rr] * view[c * 4 + k];
+  return m;
+}
 export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo) {
   const { device } = gpu;
   const mod = await shader(gpu, "aircraft2", AC_WGSL), fmod = await shader(gpu, "glass2", GLASS_WGSL);
@@ -578,13 +607,34 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   // The lamps' pass.
   const lmod = await shader(gpu, "aircraft lamps", LIGHT_WGSL);
   const lbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FR, buffer: {} }, { binding: 1, visibility: FR, buffer: {} },
-    { binding: 2, visibility: FR, texture: { sampleType: "depth" } }, { binding: 3, visibility: FR, texture: {} }, { binding: 4, visibility: FR, texture: { sampleType: "unfilterable-float" } }, { binding: 5, visibility: FR, texture: {} }] });
+    { binding: 2, visibility: FR, texture: { sampleType: "depth" } }, { binding: 3, visibility: FR, texture: {} }, { binding: 4, visibility: FR, texture: { sampleType: "unfilterable-float" } }, { binding: 5, visibility: FR, texture: {} },
+    { binding: 6, visibility: FR, texture: { sampleType: "depth" } }, { binding: 7, visibility: FR, sampler: { type: "comparison" } }] });
   const lampPipe = device.createRenderPipeline({
     label: "aircraft lamps", layout: device.createPipelineLayout({ bindGroupLayouts: [lbgl] }), vertex: { module: lmod, entryPoint: "vs" },
     fragment: { module: lmod, entryPoint: "fs", targets: [{ format: "rgba16float", blend: { color: { srcFactor: "one", dstFactor: "one" }, alpha: { srcFactor: "zero", dstFactor: "one" } } }] },
     primitive: { topology: "triangle-list" }, depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "always" },
   });
-  const LU = new Float32Array(16 + 12 + MAX_LIGHTS * 16), lampBuf = device.createBuffer({ size: LU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  // The shadowed cabin lamp's map (the flood: its light falls past the yoke and the pilot onto the panel, and the
+  // glareshield's lip keeps it off the windscreen's frame and the doorposts): a perspective depth map in B from the
+  // lamp, drawn from the top tier's opaque parts on its own encoder in update(), only while the lamp is lit.
+  const SPOT = 1024, spotTex = device.createTexture({ size: [SPOT, SPOT], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const spotView = spotTex.createView(), spotCmp = device.createSampler({ compare: "less", magFilter: "linear", minFilter: "linear" });
+  const smod = await shader(gpu, "aircraft spot shadow", /* wgsl */`
+struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f, extra: vec4f, pose: mat4x4f }   // pose: part -> B (no world translation: f32 keeps mm)
+struct S { vp: mat4x4f, toBody: mat4x4f }
+@group(0) @binding(0) var<uniform> U: S;
+@group(1) @binding(0) var<uniform> P: Part;
+@vertex fn vs(@location(0) p: vec3f) -> @builtin(position) vec4f { return U.vp * (P.pose * vec4f(p, 1.0)); }`);
+  const spbgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 224 } }] });
+  const sbu = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const sbgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: {} }] });
+  const spotPipe = device.createRenderPipeline({
+    label: "aircraft spot shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [sbgl0, spbgl1] }),
+    vertex: { module: smod, entryPoint: "vs", buffers: [{ arrayStride: VERT, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }] },
+    primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less", depthBias: 2, depthBiasSlopeScale: 2 },
+  });
+  const sg0 = device.createBindGroup({ layout: sbgl0, entries: [{ binding: 0, resource: { buffer: sbu } }] });
+  const LU = new Float32Array(16 + 12 + 16 + MAX_LIGHTS * 16), lampBuf = device.createBuffer({ size: LU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   let lampGroup = null, lampCount = 0;
 
   // ---- Geometry: one interleaved buffer per part.
@@ -663,6 +713,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const bind = () => { g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }, { binding: 2, resource: { buffer: cbuf } }, { binding: 3, resource: { buffer: lbuf } }, { binding: 4, resource: { buffer: fbuf } }, { binding: 5, resource: artT.createView() }, { binding: 6, resource: regT.createView() }, { binding: 7, resource: linS }] }); };
   bind();
   const g1s = device.createBindGroup({ layout: sbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }] });
+  const g1spot = device.createBindGroup({ layout: spbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 224 } }] });
   const fg0 = device.createBindGroup({ layout: fbgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: atmo.env.createView() }, { binding: 2, resource: atmo.linWrapU }, { binding: 3, resource: atmo.trans.createView() }, { binding: 4, resource: atmo.lin }, { binding: 5, resource: atmo.irr.createView() }] });
   const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }] });
 
@@ -697,7 +748,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   // ---- LOD: the tier by the aircraft's projected radius (px), with hysteresis; a change cross-fades over FADE seconds
   // by a screen-door dither, the new tier taking a growing share of pixels, re-seeded every frame so the TAA resolves it
   // into a blend instead of a pop. ?actier=N pins a tier.
-  const LOD_PX = [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier");
+  const LOD_PX = [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier"), PIN_SPOT = AQ.get("acspot") === "0";
   let tierCur = 0, tierFrom = 0, fadeT = 1, lastTime = null, seed = 0;
   const pickTier = (px) => {
     let t = 0; while (t < tiers.length - 1 && px < LOD_PX[t] * (t >= tierCur ? 1 : HYST)) t++;
@@ -706,9 +757,11 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const drawnTier = (p) => p.tier === tierCur || (fadeT < 1 && p.tier === tierFrom);
   const solidTier = () => (fadeT < 0.5 ? tierFrom : tierCur);   // shadows and glass: no dither, they switch half way
   const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot");
+  const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const set = (k, s, sPrev, poseNow, posePrev, p) => {
     const b = bodyMatrix(s), bp = bodyMatrix(sPrev), a = poseNow[p.name], ap = posePrev[p.name];
     PU.set(a ? mul(b, a) : b, k * 64); PU.set(ap ? mul(bp, ap) : bp, k * 64 + 16);
+    PU.set(a ?? ID4, k * 64 + 40);
     const interior = p.group === "interior";
     PU[k * 64 + 32] = interior ? 1 : 0; PU[k * 64 + 33] = interior && !hasBake ? 0.55 : 1; PU[k * 64 + 34] = p.liveryZone ?? 0;
     PU[k * 64 + 37] = fadeT >= 1 ? 0 : p.tier === tierCur ? Math.max(fadeT, 1e-4) : -fadeT; PU[k * 64 + 38] = seed;
@@ -720,7 +773,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
     /** The cockpit's art atlas (a canvas), or null. */
     setArt(canvas) { artT = canvasTex(canvas, "art"); bind(); },
     /** The G-buffer's views (renderer.js buildTargets): what the lamps' pass reads. */
-    setTargets(g) { lampGroup = device.createBindGroup({ layout: lbgl, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: { buffer: lampBuf } }, { binding: 2, resource: g.depthView }, { binding: 3, resource: g.albedoView }, { binding: 4, resource: g.normalView }, { binding: 5, resource: g.matView }] }); },
+    setTargets(g) { lampGroup = device.createBindGroup({ layout: lbgl, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: { buffer: lampBuf } }, { binding: 2, resource: g.depthView }, { binding: 3, resource: g.albedoView }, { binding: 4, resource: g.normalView }, { binding: 5, resource: g.matView }, { binding: 6, resource: spotView }, { binding: 7, resource: spotCmp }] }); },
     /**
      * The lamps that light this frame: [{ position (B), color, candela, direction? (B), beamDeg?, range?, cabin? }].
      * Called by update() with lampsOf(state); a page may replace `lampsOf`.
@@ -764,9 +817,21 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
       const dW = (b) => [B[0] * b[0] + B[1] * b[1] + B[2] * b[2], B[3] * b[0] + B[4] * b[1] + B[5] * b[2], B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       // W -> B: the transpose of the rotation, and the translation carried through it.
       LU.set([B[0], B[1], B[2], 0, B[3], B[4], B[5], 0, B[6], B[7], B[8], 0, -(B[0] * P[0] + B[3] * P[1] + B[6] * P[2]), -(B[1] * P[0] + B[4] * P[1] + B[7] * P[2]), -(B[2] * P[0] + B[5] * P[1] + B[8] * P[2]), 1], 0);
-      LU.set([-2.9, -0.95, -0.58, 0, 1.25, 1.0, 0.58, 0, list.length, 0, 0, 0], 16);
+      const si = PIN_SPOT ? -1 : list.findIndex((l) => l.shadow && l.direction && l.candela > 0);
+      LU.set([-2.9, -0.95, -0.58, 0, 1.25, 1.0, 0.58, 0, list.length, si + 1, 0, 0], 16);
+      if (si >= 0) {
+        // From 3 cm out along the beam: the lamp sits inside its own housing (the overhead console), which must not shadow it.
+        const l = list[si], o3 = l.position.map((x, i) => x + l.direction[i] * 0.03), vp = spotMatrix(o3, l.direction, (l.beamDeg ?? 90) * 1.25 * Math.PI / 180);
+        LU.set(vp, 28);
+        device.queue.writeBuffer(sbu, 0, new Float32Array([...vp, ...LU.subarray(0, 16)]));
+        const enc = device.createCommandEncoder({ label: "aircraft spot shadow" });
+        const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: spotView, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" } });
+        sp.setPipeline(spotPipe); sp.setBindGroup(0, sg0);
+        parts.forEach((p, k) => { if (isGlass(p) || p.tier !== 0 || p.shadow === false || (spinning && p.name === "prop")) return; sp.setBindGroup(1, g1spot, [k * PART_BYTES]); sp.setVertexBuffer(0, p.vb); sp.setIndexBuffer(p.ib, "uint32"); sp.drawIndexed(p.count); });
+        sp.end(); device.queue.submit([enc.finish()]);
+      }
       list.forEach((l, k) => {
-        const o = 28 + k * 16, c = l.color ?? [1, 1, 1], d = l.direction ? dW(l.direction) : [0, 0, 0], half = (l.beamDeg ?? 360) * Math.PI / 360;
+        const o = 44 + k * 16, c = l.color ?? [1, 1, 1], d = l.direction ? dW(l.direction) : [0, 0, 0], half = (l.beamDeg ?? 360) * Math.PI / 360;
         LU.set([...w(l.position), l.range ?? 30, c[0] * l.candela, c[1] * l.candela, c[2] * l.candela, l.cabin ? 1 : 0, ...d, 0, l.direction ? Math.cos(Math.min(Math.PI, half * 1.25)) : -2, l.direction ? Math.cos(half * 0.6) : -1.5, 0, 0], o);
       });
       lampCount = list.length;
