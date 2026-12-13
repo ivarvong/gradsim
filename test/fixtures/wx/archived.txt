@@ -1,0 +1,20 @@
+# KHPN 2024-07-24T00:00Z 41.0669 -73.7075 | KHPN 232356Z 09003KT 10SM BKN024 BKN046 22/21 A3010 RMK AO2 SLP188 60012 T02220206 10261 20222 51011
+# metar 22.2 20.6 1019.30339 90 3
+wx station 134 1019.3 22.2 20.6 90 3
+wx level 465 22.5 19.2 95 7
+wx level 893 20.8 17.4 260 5
+wx level 2259 11.8 8.2 257 16
+wx level 3117 9.5 -1.5 251 26
+wx level 3556 7.1 -1.9 247 26
+wx level 3828 5.4 -7.4 243 26
+wx level 4523 0.3 -4.5 257 32
+wx level 5567 -5.2 -18.1 257 33
+wx level 6195 -10.0 -14.3 251 40
+wx level 6416 -10.7 -18.7 247 48
+wx level 6632 -11.8 -14.4 250 48
+wx level 7336 -16.1 -19.2 254 51
+wx turbulence 32131 auto
+wx thermals 32132 auto
+wx land urban
+wx sky 0.94
+wx time 1721779200

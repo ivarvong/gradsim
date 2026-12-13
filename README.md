@@ -2248,6 +2248,84 @@ down. PARE stops the rotation within a turn. The turn is slower than the 145-208
 low-wing single (NTRS 19870007382). A 20 s hold descends about 2,500 ft before the pull-out. Why the rate is
 short: "Known defects", 3.
 
+## The air and the weather (`core/src/atmos/`)
+
+The weather is opt-in through `wx` lines in the scenario text. That text is hashed and logged, so a flight replays with its weather. With no `wx` line the air is the calm standard atmosphere it always was, and the sealed fingerprints do not move. The weather reaches the aircraft only through `Env`. `atmosphere()` returns density and the speed of sound from the day's column. `wind()` is the sum of five parts:
+
+- the column's mean wind (a log layer from the 10 m wind, blended into the sounding);
+- a von Kármán turbulence field;
+- Allen thermals;
+- flow over the terrain;
+- Vicroy microbursts.
+
+Each part is a pure function of time and position, so the result is bit-identical in WebAssembly and natively. `atmos::span_gradient` gives dw/dy, dw/dx and dv/dx across the span from `Env::wind`. It is the hook for wingspan-scale gusts and is not yet wired into the C172.
+
+Directives:
+
+| Directive | What it sets |
+|---|---|
+| `wx station <elev m> <QNH hPa> <T C> <Td C> <from> <kt> [z0 m]` | the surface |
+| `wx level <h m MSL> <T> <Td> <from> <kt>` | a sounding level |
+| `wx gust <kt>` | gusts |
+| `wx turbulence <seed> auto\|light\|moderate\|severe` | turbulence |
+| `wx thermals <seed> auto \| <w*> <zi>` | thermals |
+| `wx land grass\|crop\|forest\|urban\|water\|desert\|snow` | land cover |
+| `wx sky <cover 0..1>` | cloud cover |
+| `wx microburst <n m> <e m> <peak m/s> <radius m> [height m] [start s]` | a microburst |
+| `wx terrain` | flow over the terrain |
+| `wx time <unix s>` | the time (for the sun) |
+
+What is modelled:
+
+- **The column:** virtual temperature piecewise linear in geopotential height, with hydrostatic pressure in closed form. The surface is anchored by QNH through the altimeter-setting relation. Air data gives pressure and density altitude, altimeter error, CAS/TAS, stall TAS and carburettor icing (the CAA Safety Sense 14 chart, its edges read by eye).
+- **Turbulence:** MIL-F-8785C von Kármán spectra and intensities as a frozen spatial random-Fourier-mode field, advected by the wind. Convective layers add the Lenschow profiles.
+- **Thermals:** Allen 2006 updrafts, with strength from the sun (NOAA solar position), Holtslag-van Ulden radiation, Priestley-Taylor sensible heat, land cover, and Deardorff w*. The mixed-layer depth comes from the sounding.
+- **Terrain flow:** linear 3-D mountain-wave theory (Smith 1979/1980) by FFT of the baked elevation over 32 km around the start. It gives ridge lift, lee sink and lee waves. Blocking, rotors and wave breaking are not modelled.
+
+Validation (tests in `core/tests/atmos*.rs` print these rows; MEASURED 2026-12-12):
+
+| Item | Published | Modelled | Tolerance | Outcome | Source |
+|---|---|---|---|---|---|
+| Standard column against the existing ISA | identical | 4.5e-15 relative | 1e-9 | PASS | `air.rs` |
+| Altimeter error at the field, QNH 30.30 inHg | 0 ft | 0.0000 ft | 1 ft | PASS | altimeter-setting relation |
+| ICAO cold correction, 1000 m above the field, -30 C | 185.0 m | 187.7 m | 3 % | PASS | ICAO Doc 8168 |
+| Density altitude, ISA+20 at sea level | 2400 ft | 2275 ft | 6 % | PASS | 120 ft/K rule |
+| TAS for 100 KCAS at 8000 ft ISA | 113 kt | 112.4 kt | 1 kt | PASS | E6B |
+| Von Kármán RMS and Phi_u, Phi_w at 3000/600/100/20 m, and at 300 ft with W20 25 kt | MIL-F-8785C | within tolerance (Phi_u at 3000 m -29 %) | per test | PASS | MIL-F-8785C |
+| Allen check case: r2 at z 280 m, zi 1401 m | 79.4 m | 79.375 m | 0.1 m | PASS | Allen 2006 |
+| Allen check case: updrafts per km^2 | 5 | 4.52 | 0.6 | PASS | Allen 2006 |
+| Allen core updraft per unit strength, 280 m | 2.739 m/s | 2.739 m/s | 0.01 | PASS | Allen 2006 eqs. 11, 13, 15 |
+| w* over desert at noon, zi 1401 m | 2.56 m/s | 2.55 m/s | 0.8 | PASS | Allen 2006 Table 1 |
+| Noon sun at 41.07 N, 2024-06-21 | 72.37 deg | 72.39 deg | 0.3 | PASS | geometry |
+| Microburst peak outflow, its radius and height | 20 m/s, 1000 m, 60 m | 20.000, 1000, 60 | 0.05, 10, 2.5 | PASS | Vicroy 1991 |
+| C172 circling an updraft at idle: change in vertical speed over the air's rise on the path | 1.0 | 1.02 | 0.25 | PASS | energy |
+| Ridge: w = U dh/dx at the windward slope | 0.200 m/s | 0.200 m/s | 0.03 | PASS | boundary condition |
+| Queney's hydrostatic wave above an Agnesi ridge, 300/654/1000 m | -0.264/-0.400/-0.270 m/s | -0.230/-0.362/-0.296 | 25 % | PASS | Queney 1948; Smith 1979 eq. 4.8 |
+| Neutral ridge crest speed U (1 + h0/a) | 8.80 m/s | 8.79 m/s | 0.25 | PASS | potential flow |
+| Cloud base, 15 C at RH 90/70/50 % | 204.8/678.6/1282.9 m | 205.5/680.5/1287 m | 1 % | PASS | Lawrence 2005 Table 3 |
+| Crosswind 090/15 by `wx` lines against the older `wind` lines: crab, sink at touchdown | -2.01 deg, 135 ft/min | -2.00 deg, 128 ft/min | 1 deg, 60 ft/min | PASS | the same wind both ways |
+| Microburst 12 m/s on short final: peak F-factor (500 m average) | 0.105 (FAA alert) | 0.097 | 0.05 | PASS | Bowles 1990 (NASA TM-102665) |
+| The same microburst: touchdown short of the no-burst landing | about 300 m | 273 m | 200 m | PASS | energy |
+| Gusty crosswind 15G25 in turbulence, scripted pilot, 3 seeds: normal / no crash | none published | 0 / 2 | none | RECORDED | the scripted pilot's limit |
+| C172 RMS vertical acceleration, moderate turbulence, 3500 ft, 100 KIAS | 0.305 g (TP-2913's twin 0.216 g, scaled by the plunge gust-load model) | 0.256 g | 30 % | PASS | NASA TP-2913 Fig. 15; Hoblit 1988 |
+| Archived hour KHPN 2024-07-24 00Z through `/wx`: T, Td, QNH, 10 m wind at the field | 22.2 C, 20.6 C, 1019.30 hPa, 090/3 | 22.20, 20.59, 1019.30, 090/3.0 | 0.06, 0.06, 0.06, 0.05 kt | PASS | the METAR (IEM archive) |
+
+KNOWN MISS: the C172's OAT gauge reads the virtual temperature, 2.7 K warm at a 20.6 C dew point. `Env` hands the aircraft the gas's speed of sound and the gauge derives T from it. The test asserts the miss so that the fix shows.
+
+In the page (`web/wx/flight.js`, three hooks in `flight-page.js`):
+
+- `?wx=KHPN` flies today's weather at a station; `?wx=live` flies it at the station nearest the start (`/wx?lat=&lon=`, from 7751 AWC stations, falling back up to 3 stations within 300 km).
+- `?wx=<preset>` flies a preset.
+- After the fetch the link is rewritten to `wx=KHPN@<hour>Z&wxs=<record>`, so it replays without `/wx`.
+- The briefing panel shows the METAR, TAF, density altitude and cumulus base, and has a "Fly today's weather at" box.
+- Land cover for `/wx` comes from NLCD 2021, majority per 0.1 deg (`web/wx/land.js`, 29 KB).
+- The renderer gets the core's thermals through `web/wx/thermals.js`. It is the same hash and placement, and w agrees to 1e-16. Clouds sit at the LCL. `window.gradsimWx.cumulus(t, box)` lists them.
+
+Not yet:
+
+- No wake turbulence.
+- The span hook is not in the C172; the flight-dynamics agent has it.
+
 ## Rules the code enforces
 
 - **Frames are types.** `V<Body>` and `V<Inertial>` cannot be mixed; `Rot<A, B>` only applies to `V<A>`.
