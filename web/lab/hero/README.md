@@ -161,6 +161,37 @@ clouds, glass, the propeller disc. `?ptv=4` is the irradiance view with the firs
 it shows the traced geometry standing where the rasterised one does. Cost at 1280 x 800, 4 bounces, Apple GPU: about
 160 ms a sample (noisy, not under the lock); building the box: about 0.2 to 1 s and 6 to 10 MB, again each time the
 aircraft moves an eighth of the half side.
+**A module's geometry in the reference: `trace()`.** A module whose objects the tracer must see (veg's trees, world's
+buildings, anything that stands up) returns `trace()` from its factory. It is called once when the reference mode is
+built and returns:
+
+- `forms`: `[{ positions (Float32Array, xyz per vertex), normals? (xyz per vertex; face normals if absent), uvs? (uv
+  per vertex, 0..1), indices (Uint32Array), triAttr? (Float32Array, one per triangle: the module's own code, e.g. bark
+  vs card + atlas layer) }]`, each in its own frame; one BLAS is built per form.
+- `instances` (Float32Array, 16 per instance: a 3x4 row-major affine map form -> W, then four attributes of the
+  module's choosing, e.g. tint and albedo scale) and `instanceForm` (Uint32Array, one per instance); or, for a module
+  that streams, `instancesIn(box)` -> `{ instances, instanceForm }` for `box` = `{ x0, z0, x1, z1 }` in W. Instances
+  whose origin lies in the traced box (plus `margin` m, default 30) are taken; a TLAS is built over them.
+- `data` (Uint32Array, optional): the module's read-only data on the GPU as `modData` (a cut-out atlas, tables).
+- `wgsl`: two functions, compiled into the tracer: `fn mod_opaque(attr: f32, uv: vec2f) -> bool` (the any-hit
+  test: cut-out cards) and `fn mod_surface(m: ModHit) -> Surf` (the material at a hit: return the same albedo,
+  roughness, material id and parameter as your G-buffer shader writes; `ModHit` and `Surf` are declared in `pt.js`:
+  form, triangle, attribute, uv, barycentrics, form-frame point and normal, W shading and geometric normals, the
+  instance's attributes, W position, V). Leaves: set `mat` to `MAT.foliage` (two-sided, transmission `param`).
+
+When a module traces its objects, its `drawGBuffer` must leave them out of the near field's top-down capture
+(`st.terrainOnly` true), as scenery.js does for its trees. Tested: `?ptmod=trees` routes the scenery trees through this
+interface instead of the native tree path; irradiance views (`ptv=3`, 100 samples) agree to FLIP 0.029, the noise
+floor at that sample count (rounds/P02).
+
+**Measuring the distance to the reference: FLIP.** `tools/flip.py ref.png test.png [map.jpg] [--crop x0,y0,x1,y1]`
+(LDR-FLIP, Andersson et al. 2020, implemented here from the paper; numpy + pillow) prints the mean, median, weighted
+median and 99th percentile error and writes the error map. Take both frames lossless at the same size, the reference
+converged (`?pt=1&spp=256` or more), the same URL otherwise, `wx=off` while clouds are not traced. Each module reports
+its FLIP over a crop that holds its subject (and the whole frame) in its notes and on its lab page. First measurement
+(rounds/P01, 1280 x 800, chase, 6.6 deg sun, scenery.js trees, generated aircraft, 263 samples): whole frame mean 0.127,
+p99 0.434; the largest errors are the water's sun-side reflection, the aircraft's underside and the sunlit tops of crowns
+(the rasteriser lights them brighter than the reference).
 A module's G-buffer draw feeds the reference automatically (its `draw` is called a second time with a top-down frame
 buffer when the fields are recaptured: do not assume a perspective camera in a G-buffer shader, and take the frame
 buffer you are given; `st.terrainOnly` is true for the near field, where trees and buildings are traced as triangles:

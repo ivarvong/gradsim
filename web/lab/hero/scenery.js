@@ -114,7 +114,7 @@ const sphereOutside = (b, planes) => {
   return false;
 };
 
-export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, objects, gbufFormats, albedoScale) {
+export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, objects, gbufFormats, albedoScale, opts = {}) {
   const { device } = gpu;
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0] });
@@ -132,7 +132,8 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
   });
 
   // ---- trees (trees.js) ----
-  const trees = await createTrees(gpu, frameBuffer, shadowFrameBuffers, objects.trees, gbufFormats, albedoScale);
+  // opts.trees === false: the vegetation module (veg/) draws the trees; this file then draws buildings only.
+  const trees = opts.trees === false ? { draw() {}, drawShadow() {} } : await createTrees(gpu, frameBuffer, shadowFrameBuffers, objects.trees, gbufFormats, albedoScale);
 
   // ---- buildings ----
   const B = objects.buildings;

@@ -14,7 +14,7 @@ struct Shadow {
   params: vec4f,              // shadow map size, far-shadow on, canopy shell start (m), 0
 }`;
 
-export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4 };
+export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4, leaf: 5 };
 
 const AO_FS = FRAME_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -222,7 +222,10 @@ struct Out { @location(0) color: vec4f }
   let g2 = textureLoad(matT, px, 0);
   let albedo = g0.rgb; let rough = max(g0.a, 0.03);
   let N = normalize(g1.xyz); let matId = i32(g1.w + 0.5);
-  let metal = g2.r; let bakedAo = g2.g; let param = g2.b;
+  var metal = g2.r; let bakedAo = g2.g; let param = g2.b;
+  // Leaves (veg/): RT2.r is not metalness but the share of the sun's beam that reaches the leaf through its own crown.
+  var crownSun = 1.0;
+  if (matId == ${MAT.leaf}) { crownSun = metal; metal = 0.0; }
 
   // Ambient occlusion: depth-aware 4-tap upsample of the half-resolution result.
   let viewZ = F.misc.z / depth;
@@ -241,7 +244,7 @@ struct Out { @location(0) color: vec4f }
   let nl = sat(nlRaw);
   let nv = max(dot(N, V), 1e-3);
   var shadow = 1.0;
-  if (nl > 0.0 || matId == ${MAT.foliage}) { shadow = sunShadow(rel, xz, dist, N, max(nl, 0.15), i.pos.xy); }
+  if (nl > 0.0 || matId == ${MAT.foliage} || matId == ${MAT.leaf}) { shadow = sunShadow(rel, xz, dist, N, max(nl, 0.15), i.pos.xy) * crownSun; }
   let hKm = max((worldY - F.camPos.w) * 0.001, 0.0005);
   let Esun = E0 * sunTrans(transT, lin, hKm, sun.y) * cloudShadow(xz, worldY - F.camPos.w);
   let sunL = Esun * shadow;
@@ -272,6 +275,17 @@ struct Out { @location(0) color: vec4f }
     // what stands between the tree and the sun: test the shadow a few metres toward the sun.
     let shT = sunShadow(rel + sun * 5.0, xz + sun.xz * 5.0, dist, N, 1.0, i.pos.xy);
     Lo += albedo * vec3f(1.25, 1.2, 0.45) / PI * Esun * mix(shadow, shT, 0.8) * back * param * 0.9;
+  } else if (matId == ${MAT.leaf}) {
+    // A leaf (veg/shaders.js): a thin two-sided scatterer. The normal faces the eye; with the sun behind the blade
+    // its light comes through, coloured by the same pigments that colour its reflection (veg/species.js: transmittance
+    // = T0 * (R / R0)^0.85, the Beer-Lambert pair of the reflectance in the albedo), and the sky lights the far side.
+    let T = vec3f(0.50, 0.50, 0.40) * pow(max(albedo, vec3f(1e-4)) / vec3f(0.46, 0.46, 0.40), vec3f(0.85)) * param;
+    let EskyBack = textureSampleLevel(irrT, linWrap, envUv(-N), 0.0).rgb * E0;
+    Lo += T / PI * (sunL * sat(-nlRaw) + EskyBack * aoM);
+    // Light scattered leaf to leaf inside a sunlit crown: what makes a canopy glow rather than go black in its folds.
+    // One further bounce of the beam off and through neighbouring leaves, isotropic (albedo + T is the leaf's single-
+    // scattering albedo), reaching this leaf in proportion to the beam that reaches its part of the crown.
+    Lo += albedo / PI * Esun * (albedo + T) * (0.5 * crownSun * mix(shadow, 1.0, 0.35) * bakedAo);
   } else if (matId == ${MAT.clearcoat}) {
     // Clearcoat: a smooth dielectric layer over the paint.
     let cr = 0.06; let ca = cr * cr;

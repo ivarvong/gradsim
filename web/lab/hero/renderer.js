@@ -76,17 +76,17 @@
 import { initGPU, tex, makeMipper, makeProfiler, m4, v3 } from "./gpu.js";
 import { FRAME_FLOATS } from "./shaders/common.js";
 import { createAtmosphere } from "./atmosphere.js";
-import { createPathTracer } from "./pt.js";
+import { createPathTracer, treesAsModuleTrace } from "./pt.js";
 import { createLighting } from "./lighting.js";
 import { createPost } from "./post.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
 import { createScenery } from "./scenery.js";
-import { createAircraft } from "./aircraft.js";
+import { createAircraft, buildC172, loadC172Ao } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
 import { createLights } from "./lights.js";
 import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
-import { buildC172, loadC172Ao, surfaceAngles } from "./data/aircraft.js";
+import { surfaceAngles } from "./data/aircraft.js";
 import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
@@ -228,13 +228,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- systems ----
   status("building renderer");
   const atmo = await createAtmosphere(gpu, frameBuffer, mipper);
-  const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status);
-  const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale);
+  const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule });
+  const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
   const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
   const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
-  // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none
-  // (the lighting pass still binds their shadow map, which is then clear).
-  const clouds = await createClouds(gpu, frameBuffer, atmo, { weather: opts.clouds?.weather ?? "off", quality: opts.clouds?.quality ?? {} });
   // The reference mode (pt.js) is built the first time S.pt is set, and a failure only turns it off: it can never
   // stop the renderer from starting.
   let pt = null, ptState = "off";   // off | building | on | failed
@@ -243,7 +240,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
     ptState = "building";
     device.pushErrorScope("validation");
     // Trees and buildings near the aircraft are traced as triangles (scenery.traceData); skipped scenery stays out.
-    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4), atmo, model, GB, SKIP.has("scenery") ? null : scenery.traceData?.() ?? null)
+    // A module that offers trace() (README "Reference mode") has its geometry traced as instanced triangles; ?ptmod=trees
+    // routes the scenery trees through that interface instead of the native tree path (a test of the interface).
+    const sceneTd = SKIP.has("scenery") ? null : scenery.traceData?.() ?? null;
+    const viaModule = moduleCtx.Q.get("ptmod") === "trees" && sceneTd?.trees;
+    let modTrace = null;
+    try { modTrace = viaModule ? treesAsModuleTrace(sceneTd) : MODS.find((m) => m.trace)?.trace() ?? null; } catch (e) { console.warn("reference mode: the module's trace() failed; it is not traced:", e); }
+    createPathTracer(gpu, frameBuffer, shadowFrames.slice(4), atmo, model, GB, viaModule ? { ...sceneTd, trees: null } : sceneTd, modTrace)
       .then(async (p) => { const err = await device.popErrorScope(); if (err) throw new Error(err.message); p.setTargets(T.g, T.lighting.hdrView); pt = p; ptState = "on"; })
       .catch((e) => { ptState = "failed"; S.pt = false; console.warn("reference mode is off: it failed to start:", e); });
   }
@@ -251,6 +254,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const moduleCtx = { gpu, frameBuffer, shadowFrames, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
   const MODS = [];
   for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
+  // Volumetric clouds (clouds/index.js). opts.clouds: { weather: a preset name or fields, quality } or absent for none
+  // (the lighting pass still binds their shadow map, which is then clear).
+  const clouds = await createClouds(gpu, frameBuffer, atmo, { weather: opts.clouds?.weather ?? "off", quality: opts.clouds?.quality ?? {} });
 
   /** Everything whose size is the output's: the G-buffer, the lighting pass and its HDR target, the post chain. */
   async function buildTargets(ow, oh, scale) {
@@ -258,12 +264,13 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const gAlbedo = tex(gpu, "g albedo", GB[0], rw, rh, "rs"), gNormal = tex(gpu, "g normal", GB[1], rw, rh, "rs"), gMat = tex(gpu, "g mat", GB[2], rw, rh, "rs"), gMotion = tex(gpu, "g motion", GB[3], rw, rh, "rs");
     const depth = tex(gpu, "depth", "depth32float", rw, rh, "rs");
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
+    aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
     const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView());
     const post = await createPost(gpu, frameBuffer, { ow, oh });
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
-    clouds.resize({ depthView: g.depthView, hdrView: lighting.hdrView, width: rw, height: rh });
     pt?.setTargets(g, lighting.hdrView);
+    clouds.resize({ depthView: g.depthView, hdrView: lighting.hdrView, width: rw, height: rh });
     return { ow, oh, scale, rw, rh, g, lighting, post, textures: [gAlbedo, gNormal, gMat, gMotion, depth] };
   }
   const ow0 = opts.width ?? canvas.width, oh0 = opts.height ?? canvas.height;
@@ -365,6 +372,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     terrain.update(cam.eye, sun);
     const dyn = [];
     if (fs) {
+      if (fs.night === undefined) fs.night = S.sunEl < -4 ? 1 : S.sunEl < 2 ? (2 - S.sunEl) / 6 : 0;   // for the aircraft's cabin lamps
       aircraft.update(fs, prev?.fs ?? fs, S.time);
       // The aircraft's own lamps, from the model's positions (body frame) through the flight's attitude.
       const B = fs.bodyToW, P = fs.posW, L = model.lights;

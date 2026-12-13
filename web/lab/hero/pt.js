@@ -114,6 +114,13 @@ ${FRAME_WGSL}
   return vec4f(min(c * F.sunE.w, vec3f(400.0)), 1.0);
 }`;
 
+/** The tracing module's material when there is none (README "Reference mode": trace().wgsl replaces both). */
+const MOD_STUB = /* wgsl */`
+fn mod_opaque(attr: f32, uv: vec2f) -> bool { return true; }
+fn mod_surface(m: ModHit) -> Surf {
+  var s: Surf; s.N = m.N; s.albedo = vec3f(0.18); s.rough = 0.8; s.metal = 0.0; s.f0cut = 0.0; s.mat = 0; s.param = 0.0; s.coat = 0.0; s.emis = vec3f(0.0); s.ng = m.ng;
+  return s;
+}`;
 const PT_FS = /* wgsl */`
 ${FRAME_WGSL}
 ${ATMOS_WGSL}
@@ -128,7 +135,7 @@ struct PTU {
   cfg: vec4f,         // samples in the mean so far, bounces, seed, aircraft present
   cfg2: vec4f,        // view: 0 all, 1 sun direct only, 2 without sun direct, 3 irradiance (white surfaces)
   scene: vec4f,       // the camera in the scene arrays' frame (eye - O); w = 1 when they are loaded
-  roots: vec4f,       // root node of the buildings' BVH, of the trees' TLAS (-1: none)
+  roots: vec4f,       // root node of the buildings' BVH, of the trees' TLAS, of the module instances' TLAS (-1: none)
   formRoot: array<vec4f, 4>,   // root node of each tree form's BLAS
 }
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -160,6 +167,8 @@ struct PTU {
 // The leaf cards' finest level, rgba8 a texel (trees.js cardLayers: r luminance x 0.5, g leaf, a coverage), 256 x 256 a
 // layer. A storage buffer and not a texture: the stage's 16 sampled textures are all in use.
 @group(1) @binding(13) var<storage, read> cards: array<u32>;
+@group(1) @binding(14) var<storage, read> minst: array<vec4f>;  // five per module instance: inverse affine (3 rows, scene frame -> form), attributes, (BLAS root, form, 0, 0)
+@group(1) @binding(15) var<storage, read> modData: array<u32>;  // the tracing module's own data (trace().data), read by its WGSL
 ${TREE_MATERIAL_WGSL}
 ${BLD_MATERIAL_WGSL}
 
@@ -215,7 +224,7 @@ fn cardOpaque(tri: u32, b: vec2f) -> bool {
 
 struct TriHit { t: f32, tri: u32, uv: vec2f, ok: bool }
 /** Closest (or any) hit in one triangle BVH from node \`root\`; \`alpha\`: the triangles are tree triangles (cut-out cards). */
-fn traceTris(root: u32, ob: vec3f, db: vec3f, tmax: f32, any: bool, alpha: bool, skip: u32) -> TriHit {
+fn traceTris(root: u32, ob: vec3f, db: vec3f, tmax: f32, any: bool, alpha: u32, skip: u32) -> TriHit {
   var h: TriHit; h.t = tmax; h.ok = false;
   let inv = invDir(db);
   if (boxT(ob, inv, nodes[root * 2u].xyz, nodes[root * 2u + 1u].xyz, h.t) >= 1e30) { return h; }
@@ -239,7 +248,8 @@ fn traceTris(root: u32, ob: vec3f, db: vec3f, tmax: f32, any: bool, alpha: bool,
         let v = dot(db, qv) * idet; if (v < 0.0 || u + v > 1.0) { continue; }
         let t = dot(e2, qv) * idet;
         if (t > tMinG && t < h.t) {
-          if (alpha && !cardOpaque(first + k, vec2f(u, v))) { continue; }
+          if (alpha == 1u && !cardOpaque(first + k, vec2f(u, v))) { continue; }
+          if (alpha == 2u && !mod_opaque(tris[(first + k) * 3u].w, triUv((first + k) * 3u, vec2f(u, v)))) { continue; }
           h.t = t; h.ok = true; h.tri = first + k; h.uv = vec2f(u, v); if (any) { return h; }
         }
       }
@@ -262,7 +272,7 @@ fn traceAircraft(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
   if (U.cfg.w < 0.5) { return h; }
   let ob = (U.cToBody * vec4f(o, 1.0)).xyz; let db = (U.cToBody * vec4f(d, 0.0)).xyz;
   budget = 32768;
-  let r = traceTris(0u, ob, db, tmax, any, false, select(NONE, selfTri, selfInst == 0xfffffffdu));
+  let r = traceTris(0u, ob, db, tmax, any, 0u, select(NONE, selfTri, selfInst == 0xfffffffdu));
   if (r.ok) { h.t = r.t; h.kind = 1; h.tri = r.tri; h.uv = r.uv; }
   return h;
 }
@@ -270,7 +280,7 @@ fn traceBuildings(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
   var h: Hit; h.t = tmax; h.kind = 0;
   if (U.scene.w < 0.5 || U.roots.x < 0.0) { return h; }
   budget = 32768;
-  let r = traceTris(u32(U.roots.x), o + U.scene.xyz, d, tmax, any, false, select(NONE, selfTri, selfInst == NONE));
+  let r = traceTris(u32(U.roots.x), o + U.scene.xyz, d, tmax, any, 0u, select(NONE, selfTri, selfInst == NONE));
   if (r.ok) { h.t = r.t; h.kind = 4; h.tri = r.tri; h.uv = r.uv; }
   return h;
 }
@@ -301,8 +311,51 @@ fn traceTrees(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
         let c = I1.y; let s = I1.z;
         let ob = vec3f((c * rel.x + s * rel.z) / I1.x, rel.y / I0.w, (-s * rel.x + c * rel.z) / I1.x);
         let db = vec3f((c * d.x + s * d.z) / I1.x, d.y / I0.w, (-s * d.x + c * d.z) / I1.x);
-        let r = traceTris(formRootOf(u32(I1.w)), ob, db, h.t, any, true, select(NONE, selfTri, selfInst == k));
+        let r = traceTris(formRootOf(u32(I1.w)), ob, db, h.t, any, 1u, select(NONE, selfTri, selfInst == k));
         if (r.ok) { h.t = r.t; h.kind = 5; h.tri = r.tri; h.uv = r.uv; h.inst = k; if (any) { return h; } }
+      }
+      if (sp == 0) { break; } sp--; ni = stack[sp];
+    } else {
+      let l = u32(n0.w); let r = l + 1u;
+      let tl = boxT(os, inv, nodes[l * 2u].xyz, nodes[l * 2u + 1u].xyz, h.t);
+      let tr = boxT(os, inv, nodes[r * 2u].xyz, nodes[r * 2u + 1u].xyz, h.t);
+      if (tl >= 1e30 && tr >= 1e30) { if (sp == 0) { break; } sp--; ni = stack[sp]; }
+      else if (tl < 1e30 && tr < 1e30) {
+        if (sp < 39) { stack[sp] = select(l, r, tl <= tr); sp++; }
+        ni = select(r, l, tl <= tr);
+      } else { ni = select(r, l, tl < 1e30); }
+    }
+  }
+  return h;
+}
+
+/**
+ * A module's instanced geometry (README "Reference mode", trace()): a TLAS over its instances, each a general affine
+ * map of one of its forms; the ray goes into the form's frame through the stored inverse (affine, not renormalised,
+ * so t is the same in both frames). Self-hits are keyed by MOD_SELF | instance.
+ */
+const MOD_SELF: u32 = 0x40000000u;
+fn traceModule(o: vec3f, d: vec3f, tmax: f32, any: bool) -> Hit {
+  var h: Hit; h.t = tmax; h.kind = 0;
+  if (U.scene.w < 0.5 || U.roots.z < 0.0) { return h; }
+  let os = o + U.scene.xyz;
+  let inv = invDir(d);
+  let root = u32(U.roots.z);
+  if (boxT(os, inv, nodes[root * 2u].xyz, nodes[root * 2u + 1u].xyz, h.t) >= 1e30) { return h; }
+  var stack: array<u32, 40>; var sp = 0; var ni = root;
+  budget = 32768;
+  for (var guard = 0; guard < 8192; guard++) {
+    budget--; if (budget < 0) { break; }
+    let n0 = nodes[ni * 2u]; let n1 = nodes[ni * 2u + 1u];
+    let cnt = u32(n1.w);
+    if (cnt > 0u) {
+      let first = u32(n0.w);
+      for (var k = first; k < first + cnt; k++) {
+        let R0 = minst[k * 5u]; let R1 = minst[k * 5u + 1u]; let R2 = minst[k * 5u + 2u];
+        let ob = vec3f(dot(R0.xyz, os) + R0.w, dot(R1.xyz, os) + R1.w, dot(R2.xyz, os) + R2.w);
+        let db = vec3f(dot(R0.xyz, d), dot(R1.xyz, d), dot(R2.xyz, d));
+        let r = traceTris(u32(minst[k * 5u + 4u].x), ob, db, h.t, any, 2u, select(NONE, selfTri, selfInst == (MOD_SELF | k)));
+        if (r.ok) { h.t = r.t; h.kind = 6; h.tri = r.tri; h.uv = r.uv; h.inst = k; if (any) { return h; } }
       }
       if (sp == 0) { break; } sp--; ni = stack[sp];
     } else {
@@ -405,6 +458,7 @@ fn occluded(o: vec3f, d: vec3f) -> bool {
   if (traceBuildings(o, d, 1e5, true).kind != 0) { return true; }
   if (traceHf(h0T, m0T, U.hf0, U.hf0b, o, d, 0.0, 1e5) >= 0.0) { return true; }
   if (traceTrees(o, d, 1e5, true).kind != 0) { return true; }
+  if (traceModule(o, d, 1e5, true).kind != 0) { return true; }
   return traceFar(o, d, 1e5) >= 0.0;
 }
 fn closest(o: vec3f, d: vec3f) -> Hit {
@@ -412,6 +466,7 @@ fn closest(o: vec3f, d: vec3f) -> Hit {
   var h = traceAircraft(o, d, 1e5, false);
   let hb = traceBuildings(o, d, h.t, false); if (hb.kind != 0) { h = hb; }
   let ht = traceTrees(o, d, h.t, false); if (ht.kind != 0) { h = ht; }
+  let hm = traceModule(o, d, h.t, false); if (hm.kind != 0) { h = hm; }
   let ta = traceHf(h0T, m0T, U.hf0, U.hf0b, o, d, 0.0, h.t);
   if (ta >= 0.0) { h.t = ta; h.kind = 2; return h; }
   let tb = traceFar(o, d, h.t);
@@ -513,6 +568,34 @@ fn treeSurf(h: Hit, V: vec3f) -> Surf {
   s.albedo = mix(vec3f(0.05, 0.043, 0.036), color * (0.36 + 0.66 * tx.r), sat(tx.g * 1.5)) * mix(0.65, 1.0, ao);
   s.rough = 0.94; s.mat = ${MAT.foliage};
   s.param = 0.75 * sqrt(crownBeam(rn, F.sunDir.xyz));
+  return s;
+}
+/**
+ * A module hit, in the terms its mod_surface(m: ModHit) -> Surf gets: the form-frame point and interpolated vertex
+ * normal, the world-frame shading and geometric normals (inverse transpose of the instance's map), the triangle's
+ * attribute (trace().forms[].triAttr), the uv, the instance's four attributes, the world position (W) and V.
+ */
+struct ModHit { form: u32, tri: u32, attr: f32, uv: vec2f, bary: vec2f, pLocal: vec3f, nLocal: vec3f, N: vec3f, ng: vec3f, inst: vec4f, world: vec3f, V: vec3f }
+fn modSurf(h: Hit, P: vec3f, V: vec3f) -> Surf {
+  var m: ModHit;
+  let ti = h.tri * 3u;
+  let t0 = tris[ti]; let t1 = tris[ti + 1u]; let t2 = tris[ti + 2u];
+  let b = h.uv; let w = 1.0 - b.x - b.y;
+  let R0 = minst[h.inst * 5u].xyz; let R1 = minst[h.inst * 5u + 1u].xyz; let R2 = minst[h.inst * 5u + 2u].xyz;
+  // Normals to W: n_W = (A^-1)^T n_local; the rows of A^-1 are R0..R2, so n_W = R0 n.x + R1 n.y + R2 n.z.
+  let toW = mat3x3f(R0, R1, R2);
+  m.form = u32(minst[h.inst * 5u + 4u].y); m.tri = h.tri; m.attr = t0.w; m.bary = b;
+  m.uv = triUv(ti, b);
+  m.pLocal = t0.xyz + t1.xyz * b.x + t2.xyz * b.y;
+  m.nLocal = nrms[ti].xyz * w + nrms[ti + 1u].xyz * b.x + nrms[ti + 2u].xyz * b.y;
+  m.ng = normalize(toW * cross(t1.xyz, t2.xyz));
+  m.N = normalize(toW * m.nLocal);
+  if (!finite3(m.N)) { m.N = m.ng; }
+  m.inst = minst[h.inst * 5u + 3u];
+  m.world = P + F.camPos.xyz; m.V = V;
+  var s = mod_surface(m);
+  if (!finite3(s.N)) { s.N = m.ng; }
+  s.ng = m.ng;
   return s;
 }
 fn f0Of(s: Surf) -> vec3f { return mix(vec3f(0.04 * (1.0 - s.f0cut)), s.albedo, s.metal); }
@@ -674,6 +757,7 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
         if (h0.kind == 1) { s = triSurf(h0); eps0 = 1e-3; selfInst = 0xfffffffdu; selfTri = h0.tri; }
         else if (h0.kind == 4) { s = bldSurf(h0, P, V); eps0 = 0.01; selfInst = NONE; selfTri = h0.tri; }
         else if (h0.kind == 5) { s = treeSurf(h0, V); eps0 = 0.0; selfInst = h0.inst; selfTri = h0.tri; }
+        else if (h0.kind == 6) { s = modSurf(h0, P, V); eps0 = select(0.01, 0.0, s.mat == ${MAT.foliage}); selfInst = MOD_SELF | h0.inst; selfTri = h0.tri; }
         else if (h0.kind == 2) { s = hfSurf(h0T, a0T, n0T, U.hf0, P); eps0 = 0.05; }
         else { s = hfSurf(h1T, a1T, n1T, U.hf1, P); eps0 = 0.8; }
       }
@@ -731,6 +815,7 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
       if (h.kind == 1) { s = triSurf(h); eps = 1e-3; selfInst = 0xfffffffdu; selfTri = h.tri; }
       else if (h.kind == 4) { s = bldSurf(h, P, V); eps = 0.01; selfInst = NONE; selfTri = h.tri; }
       else if (h.kind == 5) { s = treeSurf(h, V); eps = 0.0; selfInst = h.inst; selfTri = h.tri; }
+      else if (h.kind == 6) { s = modSurf(h, P, V); eps = select(0.01, 0.0, s.mat == ${MAT.foliage}); selfInst = MOD_SELF | h.inst; selfTri = h.tri; }
       else if (h.kind == 2) { s = hfSurf(h0T, a0T, n0T, U.hf0, P); eps = 0.05; }
       else { s = hfSurf(h1T, a1T, n1T, U.hf1, P); eps = 0.8; }
       if (U.cfg2.x > 2.5) { s.albedo = vec3f(0.18); s.metal = 0.0; s.coat = 0.0; }
@@ -810,11 +895,15 @@ export function buildBvh(P, n, leafMax = 6) {
 export function aircraftTriangles(model, fs) {
   const spinning = (fs.rpm ?? 0) > 400;
   const parts = model.parts.filter((p) => !p.transparent && !(spinning && p.name === "prop"));
+  // Generation 2 (aircraft/: generated C172): moving parts are posed by model.pose(state) -> { partName: mat4 } (column-
+  // major, body frame), and the material index is the first of the four per-vertex ids. Generation 1 (data/aircraft.js):
+  // hinges and a per-vertex material array.
+  const G2 = model.generation === 2, pose = G2 ? model.pose(fs) : null;
   let n = 0; for (const p of parts) n += p.indices.length / 3;
   const P = new Float32Array(n * 9), Nn = new Float32Array(n * 9), M = new Uint8Array(n);
   let t = 0;
   for (const p of parts) {
-    const H = p.hinge ? hingeMatrix(p.hinge, fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0) : null;
+    const H = G2 ? pose[p.name] ?? null : p.hinge ? hingeMatrix(p.hinge, fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0) : null;
     const pos = p.positions, nor = p.normals;
     const put = (dst, src, i, o, w) => {
       const x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
@@ -823,7 +912,7 @@ export function aircraftTriangles(model, fs) {
     };
     for (let k = 0; k < p.indices.length; k += 3, t++) {
       for (let c = 0; c < 3; c++) { const i = p.indices[k + c]; put(P, pos, i, t * 9 + c * 3, 1); put(Nn, nor, i, t * 9 + c * 3, 0); }
-      M[t] = p.material[p.indices[k]];
+      M[t] = G2 ? p.ids[p.indices[k] * 4] : p.material[p.indices[k]];
     }
   }
   return { P, N: Nn, M, n };
@@ -868,7 +957,7 @@ export function buildScene(td, forms, rect, box, base = { nodes: 0, tris: 0 }) {
   let nodeAt = base.nodes, triAt = base.tris;
   const [ox, , oz] = box.O;
   const add = (B, T, N) => { const root = nodeAt; rebase(B.nodes, nodeAt, triAt); nodeParts.push(B.nodes); triParts.push(T); nrmParts.push(N); nodeAt += B.count; triAt += T.length / 12; return root; };
-  const out = { roots: { bld: -1, tlas: -1, forms: [] }, counts: { trees: 0, formTris: 0, buildings: 0, buildingTris: 0, tlasNodes: 0 } };
+  const out = { roots: { bld: -1, tlas: -1, mod: -1, forms: [] }, counts: { trees: 0, formTris: 0, buildings: 0, buildingTris: 0, tlasNodes: 0, modInstances: 0, modFormTris: 0 } };
 
   // ---- tree forms: one BLAS each, in the form's unit frame (x, z across, y up, height 1) ----
   const formBox = [];
@@ -983,10 +1072,70 @@ export function buildScene(td, forms, rect, box, base = { nodes: 0, tris: 0 }) {
       out.roots.tlas = root; out.counts.trees = n; out.counts.tlasNodes = B.count;
     }
   }
+  // ---- a module's instanced geometry (README "Reference mode": a module's trace()) ----
+  // One BLAS per form in the form's own frame; a TLAS over the instances whose origin lies in the box (plus the
+  // module's margin), each with the inverse of its map (scene frame W - O -> form) for the shader.
+  const MT = td?.mod;
+  let minst = new Float32Array(20);
+  if (MT?.forms?.length && (MT.instances?.length || MT.instancesIn)) {
+    const mroots = [], mbox = [];
+    for (const f of MT.forms) {
+      const I = f.indices, n = I.length / 3, pos = f.positions, nor = f.normals, uv = f.uvs, at = f.triAttr;
+      const P = new Float32Array(n * 9), w = new Float32Array(n * 3), Nv = new Float32Array(n * 9), UV = new Float32Array(n * 3);
+      for (let t = 0; t < n; t++) {
+        w[t * 3] = at ? at[t] : 0;
+        for (let c = 0; c < 3; c++) {
+          const k = I[t * 3 + c];
+          for (let a = 0; a < 3; a++) { P[t * 9 + c * 3 + a] = pos[k * 3 + a]; Nv[t * 9 + c * 3 + a] = nor ? nor[k * 3 + a] : 0; }
+          if (uv) UV[t * 3 + c] = Math.round(Math.min(1, Math.max(0, uv[k * 2])) * 4095) + 4096 * Math.round(Math.min(1, Math.max(0, uv[k * 2 + 1])) * 4095);
+        }
+      }
+      const B = buildBvh(P, n), T = triArrays(P, B.order, n, w), N = new Float32Array(n * 12);
+      for (let i = 0; i < n; i++) {
+        const s0 = B.order[i];
+        let nx = 0, ny = 0, nz = 0;
+        if (!nor) { const d = i * 12; nx = T[d + 5] * T[d + 10] - T[d + 6] * T[d + 9]; ny = T[d + 6] * T[d + 8] - T[d + 4] * T[d + 10]; nz = T[d + 4] * T[d + 9] - T[d + 5] * T[d + 8]; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; }
+        for (let c = 0; c < 3; c++) N.set(nor ? [Nv[s0 * 9 + c * 3], Nv[s0 * 9 + c * 3 + 1], Nv[s0 * 9 + c * 3 + 2], UV[s0 * 3 + c]] : [nx, ny, nz, UV[s0 * 3 + c]], i * 12 + c * 4);
+      }
+      mbox.push([B.nodes[0], B.nodes[1], B.nodes[2], B.nodes[4], B.nodes[5], B.nodes[6]]);
+      mroots.push(add(B, T, N));
+      out.counts.modFormTris += n;
+    }
+    // A module that streams (its instances depend on where the box is) gives instancesIn(box) instead of fixed arrays.
+    const got = MT.instancesIn ? MT.instancesIn(box) : MT;
+    const X = got.instances, FI = got.instanceForm, margin = MT.margin ?? 30, sel = [];
+    for (let k = 0; k < FI.length; k++) if (inBox(X[k * 16 + 3], X[k * 16 + 11], margin)) sel.push(k);
+    const n = sel.length, P = new Float32Array(n * 9), R = new Float32Array(n * 20);
+    sel.forEach((k, j) => {
+      const o = k * 16, f = FI[k];
+      // A (3x4, row-major, form -> W); in the scene frame the translation is t - O.
+      const a = X[o], b = X[o + 1], c = X[o + 2], d = X[o + 4], e = X[o + 5], g = X[o + 6], h = X[o + 8], i = X[o + 9], l = X[o + 10];
+      const tx = X[o + 3] - ox, ty = X[o + 7], tz = X[o + 11] - oz;
+      const det = a * (e * l - g * i) - b * (d * l - g * h) + c * (d * i - e * h), id = 1 / det;
+      const inv = [(e * l - g * i) * id, (c * i - b * l) * id, (b * g - c * e) * id, (g * h - d * l) * id, (a * l - c * h) * id, (c * d - a * g) * id, (d * i - e * h) * id, (b * h - a * i) * id, (a * e - b * d) * id];
+      for (let r = 0; r < 3; r++) R.set([inv[r * 3], inv[r * 3 + 1], inv[r * 3 + 2], -(inv[r * 3] * tx + inv[r * 3 + 1] * ty + inv[r * 3 + 2] * tz)], j * 20 + r * 4);
+      R.set([X[o + 12], X[o + 13], X[o + 14], X[o + 15], mroots[f], f, 0, 0], j * 20 + 12);
+      const fb = mbox[f], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let q = 0; q < 8; q++) {
+        const x = fb[q & 1 ? 3 : 0], y = fb[q & 2 ? 4 : 1], z = fb[q & 4 ? 5 : 2];
+        const W = [a * x + b * y + c * z + tx, d * x + e * y + g * z + ty, h * x + i * y + l * z + tz];
+        for (let s1 = 0; s1 < 3; s1++) { lo[s1] = Math.min(lo[s1], W[s1]); hi[s1] = Math.max(hi[s1], W[s1]); }
+      }
+      P.set([...lo, ...hi, ...hi], j * 9);
+    });
+    if (n) {
+      const B = buildBvh(P, n, 2);
+      minst = new Float32Array(n * 20);
+      for (let j = 0; j < n; j++) minst.set(R.subarray(B.order[j] * 20, B.order[j] * 20 + 20), j * 20);
+      const root = nodeAt; rebase(B.nodes, nodeAt, 0); nodeParts.push(B.nodes); nodeAt += B.count;
+      out.roots.mod = root; out.counts.modInstances = n;
+    }
+  }
+  out.minst = minst;
   const cat = (parts) => { const L = parts.reduce((s, p) => s + p.length, 0), A = new Float32Array(Math.max(L, 8)); let o = 0; for (const p of parts) { A.set(p, o); o += p.length; } return A; };
   out.nodes = cat(nodeParts); out.tris = cat(triParts); out.nrms = cat(nrmParts); out.inst = inst;
   out.nodeCount = nodeAt - base.nodes; out.triCount = triAt - base.tris;
-  out.bytes = out.nodes.byteLength + out.tris.byteLength + out.nrms.byteLength + inst.byteLength;
+  out.bytes = out.nodes.byteLength + out.tris.byteLength + out.nrms.byteLength + inst.byteLength + minst.byteLength;
   out.ms = performance.now() - t0;
   return out;
 }
@@ -995,7 +1144,53 @@ export function buildScene(td, forms, rect, box, base = { nodes: 0, tris: 0 }) {
  * `scene`: scenery.js traceData() (trees as drawn, buildings), or null: then trees and buildings stay in both height
  * fields, as before triangles were traced.
  */
-export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model, GB, scene = null) {
+/**
+ * The scenery trees (trees.js) offered through the module trace interface, for testing that interface against the
+ * native tree path (`?ptmod=trees`: the same forms, instances and cut-out, a plain material). README "Reference mode".
+ */
+export function treesAsModuleTrace(td) {
+  const T = td?.trees; if (!T?.count) return null;
+  const forms = treeForms().map((f) => {
+    const v = f.mesh.vertices, I = f.mesh.indices, nv = v.length / 10, n = I.length / 3;
+    const positions = new Float32Array(nv * 3), normals = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2), triAttr = new Float32Array(n);
+    for (let k = 0; k < nv; k++) { positions.set([v[k * 10], v[k * 10 + 1], v[k * 10 + 2]], k * 3); normals.set([v[k * 10 + 3], v[k * 10 + 4], v[k * 10 + 5]], k * 3); uvs.set([v[k * 10 + 6], v[k * 10 + 7]], k * 2); }
+    for (let t = 0; t < n; t++) {
+      const k0 = I[t * 3] * 10, h = v[k0 + 9], card = v[k0 + 8] > 0.5;
+      const layer = f.evergreen ? f.rows.D[2] : Math.floor(fract(fr(h * fr(5.3))) * 3.999);
+      triAttr[t] = (card ? 1 : 0) + 2 * layer;   // (the native path also mirrors u per card; not here)
+    }
+    return { positions, normals, uvs, indices: I, triAttr, A: f.rows.A[3] };
+  });
+  const I = T.inst, instances = new Float32Array(T.count * 16), instanceForm = new Uint32Array(T.count);
+  for (let k = 0; k < T.count; k++) {
+    const ax = I[k * 8], ay = I[k * 8 + 1], az = I[k * 8 + 2], H = I[k * 8 + 3], Rr = I[k * 8 + 4], rnd = I[k * 8 + 6], f = I[k * 8 + 7];
+    const S = H * Math.min(1.45, Math.max(0.7, Rr / (forms[f].A * H))), ang = rnd * 2 * Math.PI, c = Math.cos(ang), s = Math.sin(ang);
+    instances.set([S * c, 0, -S * s, ax, 0, H, 0, ay, S * s, 0, S * c, az, T.tcol[k * 4] / 255, T.tcol[k * 4 + 1] / 255, T.tcol[k * 4 + 2] / 255, T.tcol[k * 4 + 3] / 255], k * 16);
+    instanceForm[k] = f;
+  }
+  const L = T.cards?.levels?.[0];
+  const data = L ? (() => { const d = new Uint8Array(L.reduce((a, x) => a + x.length, 0)); let o = 0; for (const x of L) { d.set(x, o); o += x.length; } return new Uint32Array(d.buffer); })() : new Uint32Array(8);
+  const wgsl = /* wgsl */`
+fn modCard(uv: vec2f, layer: u32) -> f32 {
+  let x = clamp(vec2i(uv * 256.0), vec2i(0), vec2i(255));
+  return unpack4x8unorm(modData[layer * 65536u + u32(x.y * 256 + x.x)]).a;
+}
+fn mod_opaque(attr: f32, uv: vec2f) -> bool {
+  let code = u32(attr);
+  if ((code & 1u) == 0u) { return true; }
+  return modCard(uv, code >> 1u) >= 0.5;
+}
+fn mod_surface(m: ModHit) -> Surf {
+  var s: Surf; s.N = m.N; s.ng = m.ng; s.metal = 0.0; s.f0cut = 0.0; s.coat = 0.0; s.emis = vec3f(0.0); s.param = 0.0;
+  if ((u32(m.attr) & 1u) == 0u) { s.albedo = vec3f(0.12, 0.09, 0.07); s.rough = 0.9; s.mat = ${MAT.default}; return s; }
+  if (dot(s.N, m.V) < 0.0) { s.N = -s.N; }
+  s.albedo = pow(m.inst.rgb, vec3f(2.2)) * m.inst.a; s.rough = 0.94; s.mat = ${MAT.foliage}; s.param = 0.5;
+  return s;
+}`;
+  return { forms, instances, instanceForm, data, wgsl, margin: 12 };
+}
+
+export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model, GB, scene = null, modTrace = null) {
   const { device } = gpu;
   const U = GPUBufferUsage, VIS = GPUShaderStage.FRAGMENT;
   const texE = (binding, sampleType = "float", viewDimension = "2d") => ({ binding, visibility: VIS, texture: { sampleType, viewDimension } });
@@ -1006,13 +1201,13 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
     texE(10, "unfilterable-float"), texE(11, "float", "3d")] });
   const stor = (binding) => ({ binding, visibility: VIS, buffer: { type: "read-only-storage" } });
   const bgl1 = device.createBindGroupLayout({ entries: [stor(0), stor(1), stor(2), stor(3),
-    texE(4, "unfilterable-float"), texE(5, "unfilterable-float"), texE(6), texE(7), texE(8, "unfilterable-float"), texE(9, "unfilterable-float"), texE(10), texE(11), stor(12), stor(13)] });
+    texE(4, "unfilterable-float"), texE(5, "unfilterable-float"), texE(6), texE(7), texE(8, "unfilterable-float"), texE(9, "unfilterable-float"), texE(10), texE(11), stor(12), stor(13), stor(14), stor(15)] });
   const fsPipe = async (label, code, targets, layout, entry = "fs") => {
     const module = await shader(gpu, label, FULLSCREEN_VS + code);
     return device.createRenderPipeline({ label, layout: device.createPipelineLayout({ bindGroupLayouts: layout }),
       vertex: { module, entryPoint: "vsFull" }, fragment: { module, entryPoint: entry, targets: targets.map((format) => ({ format })) }, primitive: { topology: "triangle-list" } });
   };
-  const pTrace = await fsPipe("pt trace", PT_FS, ["rgba32float"], [bgl0, bgl1]);
+  const pTrace = await fsPipe("pt trace", PT_FS + (modTrace?.wgsl ?? MOD_STUB), ["rgba32float"], [bgl0, bgl1]);
   const bglRes = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VIS, buffer: {} }, texE(1, "unfilterable-float")] });
   const pResolve = await fsPipe("pt resolve", RESOLVE_FS, ["rgba16float"], [bglRes]);
   const bglBake = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VIS, buffer: {} }, texE(1, "depth"), texE(2)] });
@@ -1077,8 +1272,11 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
   // ---- the aircraft ----
   const materials = new Float32Array(model.materials.length * 8);
   model.materials.forEach((m, k) => {
-    const paint = (m.clearcoat ?? 0) > 0;
-    materials.set([...m.baseColor, m.metallic ?? 0, paint ? 0.38 : m.roughness ?? 0.5, paint ? 1 : 0, Math.max(...(m.emissive ?? [0])) * 4000, 0], k * 8);
+    // Generation 1: clearcoat and an emissive colour (x 4000 cd/m^2). Generation 2 (aircraft/c172/materials.js): coat
+    // strength and roughness as given; its emissive levels are "when lit" (the lamps' switches), not traced here.
+    const coat = m.coat ?? m.clearcoat ?? 0, paint = coat > 0;
+    const emissive = Array.isArray(m.emissive) ? Math.max(...m.emissive) * 4000 : 0;
+    materials.set([...m.baseColor, m.metallic ?? 0, model.generation === 2 ? m.roughness ?? 0.5 : paint ? 0.38 : m.roughness ?? 0.5, paint ? 1 : 0, emissive, 0], k * 8);
   });
   const buf = (data, usage) => { const b = device.createBuffer({ size: Math.max(32, data.byteLength), usage: usage | U.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const matBuf = buf(materials, U.STORAGE);
@@ -1088,6 +1286,8 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
   let bvh = { nodes: new Float32Array(16), tris: new Float32Array(12), nrms: new Float32Array(12), key: "", at: -1e9, n: 0 };
   let sc = null, scKey = "", scError = null;
   const forms = scene?.trees ? treeForms() : [];
+  const modBuf = buf(modTrace?.data ?? new Uint32Array(8), U.STORAGE);
+  if (scene && modTrace) scene = { ...scene, mod: modTrace }; else if (modTrace) scene = { mod: modTrace };
   // The cards' finest level, all layers, one u32 (rgba8) a texel.
   const cardsBuf = (() => {
     const L = scene?.trees?.cards?.levels?.[0];
@@ -1099,14 +1299,14 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
   let G = null, group1 = null;
   const writeAircraft = () => { device.queue.writeBuffer(G.nodes, 0, bvh.nodes); device.queue.writeBuffer(G.tris, 0, bvh.tris); device.queue.writeBuffer(G.nrms, 0, bvh.nrms); };
   function upload() {
-    if (G) for (const b of [G.nodes, G.tris, G.nrms, G.inst]) b.destroy();
+    if (G) for (const b of [G.nodes, G.tris, G.nrms, G.inst, G.minst]) b.destroy();
     const mk = (bytes) => device.createBuffer({ size: Math.max(32, bytes), usage: U.STORAGE | U.COPY_DST });
-    G = { nodes: mk((AC_NODES + (sc?.nodeCount ?? 0)) * 32), tris: mk((AC_TRIS + (sc?.triCount ?? 0)) * 48), nrms: mk((AC_TRIS + (sc?.triCount ?? 0)) * 48), inst: sc ? buf(sc.inst, U.STORAGE) : mk(48) };
+    G = { nodes: mk((AC_NODES + (sc?.nodeCount ?? 0)) * 32), tris: mk((AC_TRIS + (sc?.triCount ?? 0)) * 48), nrms: mk((AC_TRIS + (sc?.triCount ?? 0)) * 48), inst: sc ? buf(sc.inst, U.STORAGE) : mk(48), minst: sc ? buf(sc.minst, U.STORAGE) : mk(80) };
     writeAircraft();
     if (sc) { device.queue.writeBuffer(G.nodes, AC_NODES * 32, sc.nodes, 0, sc.nodeCount * 8); device.queue.writeBuffer(G.tris, AC_TRIS * 48, sc.tris, 0, sc.triCount * 12); device.queue.writeBuffer(G.nrms, AC_TRIS * 48, sc.nrms, 0, sc.triCount * 12); }
     group1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: G.nodes } }, { binding: 1, resource: { buffer: G.tris } }, { binding: 2, resource: { buffer: G.nrms } }, { binding: 3, resource: { buffer: matBuf } },
       ...fields.flatMap((f, k) => [{ binding: 4 + k * 4, resource: f.hView }, { binding: 5 + k * 4, resource: f.mxView }, { binding: 6 + k * 4, resource: f.aView }, { binding: 7 + k * 4, resource: f.nmView }]),
-      { binding: 12, resource: { buffer: G.inst } }, { binding: 13, resource: { buffer: cardsBuf } }] });
+      { binding: 12, resource: { buffer: G.inst } }, { binding: 13, resource: { buffer: cardsBuf } }, { binding: 14, resource: { buffer: G.minst } }, { binding: 15, resource: { buffer: modBuf } }] });
   }
   upload();
   /** The scene's triangles for the near field's box (centre cx, cz; half side r), when the box moved. A failure leaves the trees and buildings in the height fields. */
@@ -1121,7 +1321,9 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
     } catch (e) { sc = null; scError = String(e); console.warn("reference mode: trees and buildings stay in the height fields:", e); }
     upload();
   }
-  const poseKey = (fs) => model.parts.filter((p) => p.hinge).map((p) => (fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0).toFixed(3)).join() + ((fs.rpm ?? 0) > 400);
+  const poseKey = (fs) => model.generation === 2
+    ? Object.values(model.pose(fs)).map((m) => Array.from(m, (x) => x.toFixed(3)).join()).join() + ((fs.rpm ?? 0) > 400)
+    : model.parts.filter((p) => p.hinge).map((p) => (fs[p.hinge.kind === "prop" ? "propAngle" : p.hinge.kind] ?? 0).toFixed(3)).join() + ((fs.rpm ?? 0) > 400);
   function poseAircraft(fs) {
     const key = poseKey(fs), now = performance.now();
     if (key === bvh.key || now - bvh.at < 1000) return false;   // at most one build a second while something moves
@@ -1190,7 +1392,7 @@ export async function createPathTracer(gpu, frameBuffer, topFrames, atmo, model,
         // The scene's arrays are in W minus O (O = the box's centre at y 0): the camera there, in double precision first.
         const O = sc ? scKey.split(",").map(Number) : [0, 0];
         PU.set([eye[0] - O[0], eye[1], eye[2] - O[1], sc ? 1 : 0], 56);
-        PU.set([sc?.roots.bld ?? -1, sc?.roots.tlas ?? -1, 0, 0], 60);
+        PU.set([sc?.roots.bld ?? -1, sc?.roots.tlas ?? -1, sc?.roots.mod ?? -1, 0], 60);
         PU.fill(0, 64, 80); if (sc) PU.set(sc.roots.forms.slice(0, 16), 64);
         device.queue.writeBuffer(ptBuf, 0, PU);
         const pass = enc.beginRenderPass({ colorAttachments: [{ view: T.views[1 - flip], loadOp: "clear", storeOp: "store" }] });
