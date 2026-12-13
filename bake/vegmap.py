@@ -551,6 +551,34 @@ def bake(out, check=None, register=False):
     return manifest
 
 
+RUNTIME_STEP = 16         # CHOSEN: crown likelihood in 17 levels is all placement uses (it picks the best of 4 spots)
+
+
+def runtime(out, manifest_name):
+    """The renderer's copy: channel G only (tree-crown likelihood), requantised to RUNTIME_STEP, a greyscale lossless
+    WebP. The full RGB product (NDVI, evergreen) is 20 MB and stays out of git; its manifest (committed) names its
+    sha256 and this script rebuilds it. Writes <out>/vegcrown-<sha12>.webp and records it in the manifest as `runtime`."""
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    mpath = os.path.join(out, manifest_name); manifest = json.load(open(mpath))
+    full = os.path.join(out, manifest["file"])
+    if hashlib.sha256(open(full, "rb").read()).hexdigest() != manifest["sha256"]: raise SystemExit(f"{full}: sha256 differs from the manifest")
+    g = np.asarray(Image.open(full).convert("RGB"))[:, :, 1]
+    q = (np.round(g / RUNTIME_STEP) * RUNTIME_STEP).clip(0, 255).astype(np.uint8)
+    buf = io.BytesIO(); Image.fromarray(q, "L").save(buf, "WEBP", lossless=True, quality=100, method=6, exact=True)
+    webp = buf.getvalue()
+    if not np.array_equal(np.asarray(Image.open(io.BytesIO(webp)).convert("RGB"))[:, :, 0], q): raise SystemExit("runtime WebP does not decode to the bytes written")
+    sha = hashlib.sha256(webp).hexdigest(); name = f"vegcrown-{sha[:12]}.webp"
+    for old in os.listdir(out):
+        if old.startswith("vegcrown-") and old.endswith(".webp"): os.remove(os.path.join(out, old))
+    open(os.path.join(out, name), "wb").write(webp)
+    manifest["runtime"] = {"file": name, "sha256": sha, "bytes": len(webp), "from": manifest["file"], "channel": "g (tree_crown_likelihood)",
+                           "step": RUNTIME_STEP, "encoding": "greyscale lossless WebP (decodes as R = G = B), image row 0 NORTH, same grid",
+                           "command": f"python3 -I bake/vegmap.py --runtime {manifest_name}"}
+    open(mpath, "wb").write(json.dumps(manifest, indent=1, sort_keys=True).encode())
+    print(json.dumps(manifest["runtime"]))
+
+
 def contact_sheet(path, ndvi, p_tree, p_ever, p_photo, window):
     """NDVI, tree likelihood (fused), evergreen likelihood (shown on tree pixels only), photo-only tree likelihood: the
     region, north up, each 1024 px; the lidar window is outlined."""
@@ -574,6 +602,9 @@ def contact_sheet(path, ndvi, p_tree, p_ever, p_photo, window):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if "--runtime" in args:
+        i = args.index("--runtime"); rest = [a for k, a in enumerate(args) if k not in (i, i + 1)]
+        runtime(os.path.abspath(rest[0]) if rest else os.path.join(os.path.dirname(HERE), "web", "world"), args[i + 1]); sys.exit(0)
     check = None
     if "--check" in args:
         i = args.index("--check"); check = args[i + 1]; del args[i:i + 2]
