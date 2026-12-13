@@ -8,7 +8,8 @@ under `clouds/`). If code and this file disagree, the code is right and this fil
 - **World frame W** (`data/frame.js`): x east, y metres above the WGS-84 ellipsoid, z = -north; a local tangent
   frame about HPN. Sea level (geoid) is `F.camPos.w` in W's y (about -30.7 m here).
 - **Camera-relative, curved**: every vertex shader computes `rel = curve(world - F.camPos.xyz)` where `curve`
-  drops y by d^2 / (2 R) (earth curvature, `shaders/common.js`). Positions reconstructed from depth are in this
+  drops y by d^2 / (2 R) (earth curvature, `shaders/common.js`). The terrain alone goes further: beyond 20 km it
+  blends to the true WGS-84 ellipsoid (`globe.js` `geoRel`, "Far field" below); within 20 km the two agree. Positions reconstructed from depth are in this
   curved, camera-relative space; `uncurveY(rel)` gives back the true height difference. Use
   `worldY = F.camPos.y + uncurveY(rel)`, `xz = F.camPos.xz + rel.xz`.
 - **Atmosphere units**: kilometres, planet radius `RG` 6371, top `RT` 6471 (`ATMOS_WGSL`). Altitude for LUT
@@ -42,7 +43,7 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft`
   `(jit.x * 2 / W, jit.y * 2 / H)` in NDC; `F.jitter` carries it. The G-buffer, depth and HDR are jittered; TAA
   removes it.
 - **Motion vectors** (G-buffer RT3, `rg16float`): `(cur.xy / cur.w - prev.xy / prev.w) * (0.5, -0.5)` with
-  `cur = viewProjNJ * rel`, `prev = prevViewProj * curve(world - prevCamPos)`: UV-space displacement from the
+  `cur = viewProjNJ * rel`, `prev = prevViewProj * curve(world - prevCamPos)` (the terrain: `geoRel(world, prevCamPos)`): UV-space displacement from the
   previous frame to this one, unjittered. History UV = `uv - motion`. Sky pixels have no motion written; TAA derives
   theirs from the camera rotation (`post.js`).
 - **TAA** (`post.js`): resolves the internal-resolution HDR to output resolution (upsampling when render scale < 1),
@@ -66,6 +67,56 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft`
 6. **[slot for volumetrics]** composite into `lighting.hdr` here: after the forward pass, before TAA.
 7. `post.encode`: TAA, depth of field when a lens is set (`dof.js`, photo mode; skipped otherwise), bloom, tonemap
    (AgX default), sharpen, vignette, sRGB, dither, to the canvas.
+
+## Far field: the Earth to the horizon (`globe.js`, `data/farfield.js`, `bake/hero_far.py`)
+
+The ground beyond the baked region is the same clipmap as the region, continued: 12 levels (`terrain.js`
+`CLIP_LEVELS`), the last with 4,096 m posts reaching 524 km, past the horizon from 45,000 ft. One mesh and one height
+function, so there is no seam between two systems to hide (no gap, no overlap, no double draw), and the levels meet
+without cracks as before. A separate globe mesh outside the clipmap's footprint (layers/globe.js's CDLOD) was the
+alternative; it would add a second boundary that moves with the camera, a blend band in two shaders, and double-drawn
+pixels in it, for nothing the clipmap cannot already reach. What the clipmap lacked was data and geometry:
+
+- **Data** (`web/world/farfield.json`, 6.3 MB): two latitude-longitude tiers about the region, inner 4 x 3 degrees
+  and outer 16 x 12, each 3DEP heights (164 m / 655 m posts; ETOPO 2022 where 3DEP has none), Blue Marble October
+  500 m colour with the MODIS 250 m water fraction in alpha, plus a detail texture cut from the region's own NAIP
+  photograph (log2 of the photo over its 360 m mean). Sources, terms and hashes in the manifest; `data/WORLD.md`.
+  Another month is October x (month / October) of the continental base's 5 km Blue Marble.
+- **Heights per vertex at the right mip**: r16float arrays with mips; a vertex samples the mip of its clipmap
+  spacing, taken from its distance to the clip centre (`farLog2Spacing`), not from its level, so two levels sharing
+  an edge read the same height there. The region's 1" tile and fine DEM take over within 1.2 km of the region's edge.
+- **Geometry**: `geoRel(p, cam)` is W's parabola (`curve`) within 20 km and the true place on the WGS-84 ellipsoid
+  beyond 80 km, blended between. `ellRel` works in differences (N - Nc, cos phi - cos phi_c, 1 - cos dlambda by
+  half-angle forms): no 6,378 km numbers reach f32, centimetres at 1,000 km. W is affine in latitude and longitude,
+  so geodetic coordinates come from W exactly. Normals turn by the local vertical (`geoFrame`: 2.7 degrees at 300 km)
+  and the slopes are in true metres (W's east scale is 4 % off 300 km north). Motion vectors use `geoRel` with the
+  previous camera. The near scene (trees, buildings, the cascades' 9 km) is untouched.
+- **Depth**: reversed-Z with an infinite far plane into depth32float (`depth = near / viewZ`): relative precision
+  2^-24 at every distance, 5 cm at 500 km. Nothing to change.
+- **Colour** (`farSurface`): Blue Marble linear x the albedo gain x 2^(detail); the detail is hex-tiled (each
+  lattice vertex of a 1.8 km simplex lattice takes the photo's high-pass at its own random offset and rotation,
+  blended variance-preserving), contrast x2 in luminance only. Water (fraction > 0.5) is `MAT.water`. The hand-off to
+  the photo is a 2.5 km band inside the region whose inner line wanders +-900 m (4 km noise): no rectangle from
+  altitude.
+- **Seam, MEASURED** (`seam_measure.py` windows either side of the hand-off; nadir over the region's west edge from
+  4,500 m, `?veg=0&ae=0`): the world materials (merged after E07) also run over the far field, adding their season
+  re-tint and their detail (x1.5 where there is no photo). Measured through them (rounds E12-E15): photo / far in
+  display-linear colour went from (1.21, 1.05, 1.01) to (1.010, 1.015, 1.014) with `SEAM_MATCH` (1.56, 0.88, 1.07) on
+  the bake's gain (NAIP band mean / Blue Marble October: 4.09, 4.58, 17.9). The log2-luma spread went from 0.54 to
+  0.353, against the photo's 0.349, with `DETAIL_STRENGTH` 1.1. 1:1 crops: rounds/E16/crop1to1-seamV.jpg (veg off) and
+  crop1to1-seam.jpg (veg on). Look-dev knobs on the lab page: `?fds=` detail strength, `?fg=r,g,b` replaces
+  `SEAM_MATCH`. Re-measure if the materials' season or detail changes.
+- **Cost, MEASURED** (hero.bench 200 frames, 2560 x 1600, under the lock; rounds E10before/E10after, the same tree
+  but for the far field): G-buffer median 5.76 -> 6.58 ms (10,000 ft toward the sun), 7.52 -> 8.32 (3,000 ft away),
+  18.82 -> 18.91 (chase). That is +0.8 ms where the far field fills half the screen, +0.1 at the chase camera. Shadow
+  passes are unchanged (5.34 / 8.04 / 9.19 -> 5.25 / 8.07 / 9.02).
+
+Not done: the far field casts no shadows (the far shadow map covers the region only; lighting.js would need a second
+map); aerial perspective is clamped at the froxels' 120 km (lighting.js), so ground at 300 km keeps the 120 km
+transmittance; the tiers end 6-8 degrees out (a flight beyond sees their edge texels stretched); veg/'s trees stop at
+the region's canopy data, a straight line from altitude where the autumn crowns end (rounds/E16/seam.jpg; veg owns
+that boundary: fading its density with terrain.js's `wA` band would hide it). The far field has no autumn crowns of its
+own either: the same view with `?veg=0` shows red-speckled photo against an even green-and-tan far side.
 
 ## Atmosphere textures (`createAtmosphere` returns them; helpers in `ATMOS_WGSL`)
 
@@ -244,7 +295,8 @@ bridge). The renderer and every module are written against this contract, not ag
 - **Curvature and atmosphere.** `curve()` is the parabolic approximation about the camera (drop error d^4 / 8R^3:
   under 1 m to ~200 km); the atmosphere LUTs already assume a sphere of `RG` = 6371 km and need the camera's
   altitude only. Views past ~200 km (high altitude, mountain ranges on the horizon) need true spherical
-  placement of far geometry: the lead's problem in `shaders/common.js`, flagged here so nobody bakes the parabola in.
+  placement of far geometry: done for the terrain (`globe.js` `geoRel`, "Far field"); flagged here so nobody bakes
+  the parabola in.
 - **Data volume.** Per-region bakes stay under ~50 MB each and are streamed; say what a bake weighs.
 
 Where the code still breaks this contract today (to be removed, do not copy): `renderer.js` converts object

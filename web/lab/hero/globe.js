@@ -21,12 +21,14 @@ import { tex, mipCount } from "./gpu.js";
 import { FRAME_HPN } from "./data/frame.js";
 
 export const GEO_BLEND = [20000, 80000];   // true-ellipsoid blend over this horizontal distance (m), CHOSEN
-// MEASURED at the seam (README "Far field", rounds E05-E08: nadir over the region's west edge, ?veg=0, fixed exposure):
-// the photo's log2-luma spread over a forest-and-suburb window is 0.455, the far field's 0.27 with the photo's own
-// detail contrast (Blue Marble's 500 m pixels have none of the 0.4-2 km variance): x2 gives 0.44. The bake's gain (NAIP
-// band mean / Blue Marble mean, per channel) left the far side 8 % greener and 5 % less red on screen: the factor.
-export const DETAIL_STRENGTH = 2.0;        // the detail's log2 contrast multiplier
-export const SEAM_MATCH = [1.06, 0.80, 1.0];   // a factor on the bake's albedo gain
+// MEASURED at the seam (README "Far field": nadir over the region's west edge from 4,500 m, ?veg=0, fixed exposure,
+// rounds E12-E15 after the world materials' merge, which runs its season re-tint and material detail (x1.5 where there is
+// no photo) over the far field too). The photo's log2-luma spread over a forest-and-suburb window is 0.349; the far
+// field's 0.54 at detail x2 (E12), 0.353 at x1.1. Colour (photo / far, display-linear): (1.21, 1.05, 1.01) with the
+// earlier factor (1.06, 0.80, 1.0) -> (1.010, 1.015, 1.014) with this one. Red needs the most: the re-tint pulls the
+// far field's "live" cover toward its class colour, so red moves at about half the factor's rate.
+export const DETAIL_STRENGTH = 1.1;        // the detail's log2 contrast multiplier
+export const SEAM_MATCH = [1.56, 0.88, 1.07];   // a factor on the bake's albedo gain
 export const DETAIL_CELL = 1800;           // hex lattice cell (m): each cell takes the detail from its own place, CHOSEN
 
 /** Fields appended to terrain.js's Terrain uniform struct. */

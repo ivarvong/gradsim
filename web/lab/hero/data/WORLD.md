@@ -20,13 +20,19 @@ Checked with node (PIL as the decoder) on 2026-12-12: see "Verification" at the 
 | `canopy` | 1850 rows x 1399 cols, cells | 15.02 x 15.01 m | USGS 3DEP lidar point clouds (bake/wide.py) | whole region; 94.8 % of cells have lidar, the rest read 0 |
 | `water` | 4096 x 4096 mask | 5.13 x 6.78 m a pixel; the polygons are simplified to 4 m | USGS NHD high resolution (waterbodies, areas) | whole region, bodies of 2 ha and over |
 | `imagery` | 9 levels of 240 px tiles | L0 87.6 x 115.7 m ... L4 5.47 x 7.23, L5 2.74 x 3.62, L6 1.37 x 1.81, L7 0.68 x 0.90, L8 0.34 x 0.45 m | USDA NAIP: NY 2019 (0.6 m), CT 2023 (0.3 m) | L0-4 whole region; L5-8 near the airport (below) |
-| `far.heights` | 257 x 257 nodes at 1,250 m | native posts 1,847 x 2,440 m (quadtree level 7: 180/128 degrees over 64 cells) | NOAA ETOPO 2022 (30"), water flattened, + EGM2008 | 320 km square centred on HPN |
-| `far.color` | same grid | native pixels 3,940 x 5,206 m (level 4: 11.25 degrees over 240 px) | NASA Blue Marble Next Generation 2004, month `opts.month` | same |
+| `farfield.tiers.inner` | heights 2048 x 2048, colour 1920 x 1440, lat-lon | heights 164 x 163 m; colour 500 m native (Lanczos x2), water 250 m | USGS 3DEP (3DEPElevation ImageServer, NAVD88 + EGM2008), ETOPO 2022 where 3DEP has none; Blue Marble NG October 2004 (B1, 500 m); MODIS/SRTM MOD44W water fraction (GIBS, 250 m) | 4 x 3 degrees about the region (39.5-42.5 N, 75.75-71.75 W) |
+| `farfield.tiers.outer` | same grids | heights 657 x 651 m; colour 930 m (2 x 2 linear means) | same | 16 x 12 degrees (35-47 N, 81.75-65.75 W) |
+| `farfield.detail` | 1024 x 1024 | 7.23 m | the region's NAIP (level 4) high-pass: log2(photo / its 360 m Gaussian mean) | a 7.4 km square of the region with no water |
 
-The far grid is finer than its data: it is a bilinear resample, there is no detail in it below the native figures.
-Blue Marble's source is 500 m, but the published copy in `web/world/conus/` stops at level 4 for colour and level 7 for
-relief (the manifest's `host_depth` is the same), so 3.9 x 5.2 km is all there is. Expect a blurred ground beyond the
-region; the flight page hides it with illustrative noise (layers/globe.js), which is not data.
+The far field (`data/farfield.js`, `bake/hero_far.py`, manifest `web/world/farfield.json` with every file's SHA-256,
+the 3DEP requests and the source terms) replaced the 320 km ETOPO + 5 km Blue Marble square (`far`) on 2026-12-12.
+Heights: 3DEP's no-data (-3.4e38, smeared by the service's bilinear) is everything outside -100..2,200 m and its 2-pixel
+neighbours (15 % of the inner tier, 19 % of the outer: the Atlantic and most of Canada), filled from the continental
+base's ETOPO (level 7) feathered over ~8 pixels; nothing is below the geoid (ETOPO's bathymetry becomes the sea
+surface). Colour: Blue Marble October only (44 MB a month at the source); another month is October x (month /
+October) of `web/world/conus/` colour at 5 km, per channel in linear light. Albedo: the bake's gain is NAIP's shader
+albedo / Blue Marble October over land in the region's outer 6 km band, per channel: (4.09, 4.58, 17.9) (Blue
+Marble's blue is 0.004 linear there); globe.js `SEAM_MATCH` refines it on screen (README "Far field").
 
 ## Per product
 
@@ -103,19 +109,8 @@ decodeTile, decodeTileWithGutter, encoding, meanLinearLuminance, albedoScale, ct
 - Registration: the bake measured the photo against runway 16's paint at level 7: -0.55 m lateral, -0.83 m
   along. It is recorded, not corrected; under a metre.
 
-**far** `{ size, heights, color: Uint8ClampedArray RGBA, x0, z0, dx, dz, month, nativeMetres, seam }`.
-- `color` RGB is Blue Marble sRGB as published, bilinear in the encoded values. A is the water mask: the tiles'
-  alpha is BINARY (255 where the MODIS 250 m mask is over half water), so the 0..255 values here are only my
-  resample's blend, about one 4-5 km pixel wide. 28 % of the square is water.
-- The colour is dark: mean land value about (42, 44, 19) of 255. The flight page turns it into albedo with
-  `a = 2c / (1 + c)` on the linear value (a CHOSEN calibration, not an inversion) and then multiplies by
-  `seam.match_rgb` = (2.63, 2.27, 4.13) at the region's edge fading to 1 over 60 km; it splits that as
-  sqrt(match) on the far side (fading over `fade_km`) and 1/sqrt(match) on the photo side (fading over `band_km` = 6
-  inside the edge). A blue gain of 4.1 says how different the two sources are: expect a visible hand-off whatever you do.
-- `heights`: ocean at about -34 m (EGM2008 sea level; the region uses GEOID18 and has the Sound at -30.8 m, a 1-3 m
-  step you will not see at 2.4 km posts). At the airport the far relief reads 72-85 m against the tile's 85-103 m:
-  draw the region over it, do not blend heights.
-- The W map is affine, so at the square's north and south edges true east-west distances differ from W by about 2 %.
+**farfield** `{ manifest, month, tiers: { inner, outer }: { box, size, heights (Float32, row 0 south), slopes (true
+metres, dh/deast and dh/dsouth), colour { width, height, data RGBA, row 0 south } }, detail { size, data, mpp } }`.
 - The Blue Marble tiles have alpha = 0 on all land. A 2D canvas premultiplies, so `getImageData` would return black
   land. `decodeRGBA` avoids that by decoding the file's `VP8 ` chunk alone for RGB (`opaqueWebp`) and the original
   for A. The byte surgery is verified against PIL (zero difference); the canvas half has not been run in a browser.
