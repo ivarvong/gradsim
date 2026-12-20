@@ -367,10 +367,10 @@ export function createC172Cockpit(gl) {
       const ambient = 0.10 * (skyLux + 0.3 * sunLux * sunUp);
       const auto = Math.max(0, Math.min(1, (Math.log10(50) - Math.log10(Math.max(ambient, 1e-6))) / (Math.log10(50) - Math.log10(5))));
       // And no further than the eye wants: adapted to the night outside (the frame's exposure), the faces' white marks
-      // (reflectance 0.8) are set to a light grey (pre-exposed luminance 0.3, CHOSEN), not to a glare that would cost
+      // (reflectance 0.8) are set under mid grey (pre-exposed luminance 0.1 before the cabin gain, CHOSEN 12 December 2026; 0.3 lit the whole panel as by day), not to a glare that would cost
       // the view outside. In deep night that is a small fraction of the lamps' full output, as a real dimmer is set.
       const fullLux = LAMPS.floodCd * LAMPS.flood.length / (0.25 * 0.25) * 0.5;    // on the faces, a quarter of a metre below
-      const comfort = Math.min(1, 0.3 * Math.PI / 0.8 / Math.max(exposure, 1e-12) / fullLux);
+      const comfort = Math.min(1, 0.1 * Math.PI / 0.8 / Math.max(exposure, 1e-12) / fullLux);
       const dim = veh.lights ?? auto * comfort;
       const flood = LAMPS.floodCd * dim, dome = LAMPS.domeCd * (veh.dome ?? 0);
       const lampLux = fullLux * dim;

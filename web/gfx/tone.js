@@ -2,7 +2,10 @@
 // is the same arithmetic for the composite pass.
 //
 // Sources:
-//   [PBRN] Khronos, "PBR Neutral" tone mapper specification (2024), github.com/KhronosGroup/ToneMapping.
+//   [AGX]  T. Sobotka, AgX (2022), github.com/sobotka/AgX: the inset and outset matrices and the log range; the view
+//          transform Blender has shipped as its default since 4.0.
+//   [AGX3] three.js AgXToneMapping (after B. Wrensch, "Minimal AgX implementation", 2023): the Rec. 2020 form and the
+//          sixth-order polynomial fit of the sigmoid.
 //   [SRGB] IEC 61966-2-1:1999, the sRGB transfer function.
 //   [CIE]  CIE 191:2010, Recommended System for Mesopic Photometry: photopic above 5 cd/m2, scotopic below 0.005.
 //   [KMS]  Krawczyk, Myszkowski and Seidel (2005), "Perceptual effects in real-time tone mapping", SCCG:
@@ -14,41 +17,47 @@
 /** Reflectance of the mid-grey card an incident-light meter exposes for [ISO]. */
 export const MID_GREY = 0.18;
 
-/** The tone curve [PBRN]: identity in the dark and mid-tones, a soft shoulder above 0.76, hue kept, highlights desaturated. */
-export function neutral([r, g, b]) {
-  const start = 0.8 - 0.04, desaturation = 0.15;
-  const x = Math.min(r, g, b);
-  const offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
-  r -= offset; g -= offset; b -= offset;
-  const peak = Math.max(r, g, b);
-  if (peak < start) return [r, g, b];
-  const d = 1 - start, newPeak = 1 - d * d / (peak + d - start);
-  const s = newPeak / peak, w = 1 - 1 / (desaturation * (peak - newPeak) + 1);
-  return [r, g, b].map((c) => c * s * (1 - w) + newPeak * w);
-}
-
+// AgX's matrices [AGX]: into its working primaries (Rec. 2020, then the inset that draws saturated colours towards the
+// achromatic axis so they leave by it when they are bright) and back out; the products are written into the GLSL too.
+const mul3 = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+const AGX_IN = mul3(
+  [[0.856627153315983, 0.0951212405381588, 0.0482516061458583], [0.137318972929847, 0.761241990602591, 0.101439036467562], [0.11189821299995, 0.0767994186031903, 0.811302368396859]],
+  [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0113], [0.0164, 0.0880, 0.8956]]);
+const AGX_OUT = mul3(
+  [[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]],
+  [[1.1271005818144368, -0.11060664309660323, -0.016493938717834573], [-0.1413297634984383, 1.157823702216272, -0.016493938717834257], [-0.14132976349843826, -0.11060664309660294, 1.2519364065950405]]);
+/** AgX's range: stops under and over a display value of 1 that the curve holds (16.5 in all; mid-grey is 10 above the foot). */
+export const AGX_EV = [-12.47393, 4.026069];
 /**
- * The tone curve with its toe scaled by `toe` (0 to 1). [PBRN]'s toe subtracts up to 0.04 (a flare allowance) and
- * maps values under 0.08 quadratically, which crushes a scene whose mean sits at a night key of 0.03 to 0.006 (sRGB
- * 18/255: a moonlit field shows black). A dark-adapted eye has no such crush: as rods take over, contrast sensitivity
- * falls and shadows read as low-contrast grey, not black (Thompson, Shirley and Ferwerda 2002, "A spatial
- * post-processing algorithm for images of night scenes", JGT 7(1)). So the toe is scaled by cone dominance,
- * 1 - rodSensitivity of the adapted luminance [KMS]: the full [PBRN] curve by day (neutral() exactly), almost none
- * in moonlight. Monotonic for every toe in [0, 1].
+ * The frame's look over the base curve, by day (CHOSEN on GPU frames against photographs, 12 December 2026): contrast
+ * about the curve's mid-point (the slope there, as a power on v / (1 - v)), and saturation. Both scale with `look`.
  */
-export function neutralToe([r, g, b], toe) {
-  const start = 0.8 - 0.04, desaturation = 0.15;
-  const x = Math.min(r, g, b);
-  const offset = toe * (x < 0.08 ? x - 6.25 * x * x : 0.04);
-  r -= offset; g -= offset; b -= offset;
-  const peak = Math.max(r, g, b);
-  if (peak < start) return [r, g, b];
-  const d = 1 - start, newPeak = 1 - d * d / (peak + d - start);
-  const s = newPeak / peak, w = 1 - 1 / (desaturation * (peak - newPeak) + 1);
-  return [r, g, b].map((c) => c * s * (1 - w) + newPeak * w);
+export const LOOK = { contrast: 1.45, saturation: 1.35 };
+const agxSigmoid = (x) => { const x2 = x * x, x4 = x2 * x2; return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232; };
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+/**
+ * The tone curve: AgX [AGX] with the day's look. Scene-linear in (display mid-grey 0.18), display-linear out.
+ *   1. into AgX's inset primaries; 2. log2, over AGX_EV, to 0..1; 3. the sigmoid (a sixth-order fit [AGX3]): a toe that
+ *   does not crush, a straight middle, a shoulder that reaches white 4 stops over it, so nothing in the frame clips
+ *   and a bright colour goes to white through its own hue; 4. the look (LOOK x `look`, 0 to 1): contrast as
+ *   v^p / (v^p + (1 - v)^p), which keeps black, the mid-point and white, and saturation about the luminance;
+ *   5. out of the inset primaries and the curve's 2.2 power.
+ * `look` is the cone dominance (toeFor): 1 by day, almost 0 for a dark-adapted eye, whose night has no extra contrast
+ * and little colour (Thompson, Shirley and Ferwerda 2002, "A spatial post-processing algorithm for images of night
+ * scenes", JGT 7(1)). Monotonic along the grey axis for every look in [0, 1] (to the fit's 5e-6 at its very top).
+ * Before 12 December 2026 this was Khronos PBR Neutral, which is made to leave product colours as they are: no
+ * contrast, and a toe that subtracts up to 0.04 (a flare allowance), which put a sunlit summer canopy (0.07) at 0.03.
+ */
+export function filmic(c, look = 1) {
+  const p = 1 + (LOOK.contrast - 1) * look, sat = 1 + (LOOK.saturation - 1) * look;
+  let v = AGX_IN.map((r) => clamp01(agxSigmoid(clamp01((Math.log2(Math.max(r[0] * c[0] + r[1] * c[1] + r[2] * c[2], 1e-10)) - AGX_EV[0]) / (AGX_EV[1] - AGX_EV[0])))));
+  v = v.map((x) => { const a = Math.pow(x, p), b = Math.pow(1 - x, p); return a / (a + b); });
+  const y = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  v = v.map((x) => y + (x - y) * sat);
+  return AGX_OUT.map((r) => Math.pow(clamp01(r[0] * v[0] + r[1] * v[1] + r[2] * v[2]), 2.2));
 }
 /**
- * The toe's strength for an exposure: cone dominance, 1 - rodSensitivity [KMS], at the luminance the night key shows
+ * The look's strength for an exposure: cone dominance, 1 - rodSensitivity [KMS], at the luminance the night key shows
  * (KEY.scotopic / exposure, the adapted luminance once the key has fallen to it): 1.00 by day, 0.88 at civil dusk's
  * exposure, about 0.14 at the dark-adaptation limit.
  */
@@ -76,12 +85,13 @@ export function displayKey(L) {
 export const MAX_EXPOSURE = 4.5;
 
 /**
- * The mean reflectance the meter assumes the landscape has, CHOSEN: 0.13. The visible albedo of this
+ * The mean reflectance the meter assumes the landscape has, CHOSEN: 0.115 (0.13 before 12 December 2026; 0.10 was
+ * tried on frames and washed the golden hour out). The visible albedo of this
  * late-autumn landscape of leafless woods, dormant grass and roofs (terrain.js materials) is nearer 0.10.
  * Incident metering [ISO] assumes 0.18; exposing a darker landscape at 0.18 leaves it dark, so this is a
- * photographer's exposure compensation, +0.47 EV, short of the full +0.85 so that the sky near the Sun keeps detail.
+ * photographer's exposure compensation, +0.65 EV, short of the full +0.85 so that the sky near the Sun keeps detail.
  */
-export const SCENE_REFLECTANCE = 0.13;
+export const SCENE_REFLECTANCE = 0.115;
 /**
  * Exposure (display value per cd/m2 of scene luminance) for a horizontal illuminance `E` in lux at the eye:
  * incident metering [ISO]. A Lambertian surface of the scene's mean reflectance under E has luminance
@@ -129,32 +139,19 @@ export function adapt(previous, target, dt, Y, snapStops = 4) {
 
 /** GLSL for the composite pass: the same tone curve, encoding and scotopic shift as above. */
 export const TONE_GLSL = `
-vec3 neutralTone(vec3 color) {
-  const float start = 0.8 - 0.04; const float desaturation = 0.15;
-  float x = min(color.r, min(color.g, color.b));
-  float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
-  color -= offset;
-  float peak = max(color.r, max(color.g, color.b));
-  if (peak < start) return color;
-  const float d = 1.0 - start;
-  float newPeak = 1.0 - d * d / (peak + d - start);
-  color *= newPeak / peak;
-  float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
-  return mix(color, vec3(newPeak), g);
-}
-// neutralTone with its toe scaled (tone.js neutralToe): full by day, almost none for a dark-adapted eye.
-vec3 neutralToneToe(vec3 color, float toe) {
-  const float start = 0.8 - 0.04; const float desaturation = 0.15;
-  float x = min(color.r, min(color.g, color.b));
-  float offset = toe * (x < 0.08 ? x - 6.25 * x * x : 0.04);
-  color -= offset;
-  float peak = max(color.r, max(color.g, color.b));
-  if (peak < start) return color;
-  const float d = 1.0 - start;
-  float newPeak = 1.0 - d * d / (peak + d - start);
-  color *= newPeak / peak;
-  float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
-  return mix(color, vec3(newPeak), g);
+// The tone curve (tone.js filmic: AgX with the day's look), the same arithmetic.
+vec3 filmicTone(vec3 color, float look) {
+  const mat3 IN = mat3(${AGX_IN[0][0].toFixed(7)}, ${AGX_IN[1][0].toFixed(7)}, ${AGX_IN[2][0].toFixed(7)}, ${AGX_IN[0][1].toFixed(7)}, ${AGX_IN[1][1].toFixed(7)}, ${AGX_IN[2][1].toFixed(7)}, ${AGX_IN[0][2].toFixed(7)}, ${AGX_IN[1][2].toFixed(7)}, ${AGX_IN[2][2].toFixed(7)});
+  const mat3 OUT = mat3(${AGX_OUT[0][0].toFixed(7)}, ${AGX_OUT[1][0].toFixed(7)}, ${AGX_OUT[2][0].toFixed(7)}, ${AGX_OUT[0][1].toFixed(7)}, ${AGX_OUT[1][1].toFixed(7)}, ${AGX_OUT[2][1].toFixed(7)}, ${AGX_OUT[0][2].toFixed(7)}, ${AGX_OUT[1][2].toFixed(7)}, ${AGX_OUT[2][2].toFixed(7)});
+  vec3 x = clamp((log2(max(IN * color, 1e-10)) - (${AGX_EV[0].toFixed(5)})) / ${(AGX_EV[1] - AGX_EV[0]).toFixed(5)}, 0.0, 1.0);
+  vec3 x2 = x * x, x4 = x2 * x2;
+  vec3 v = clamp(15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232, 0.0, 1.0);
+  float p = 1.0 + ${(LOOK.contrast - 1).toFixed(4)} * look;
+  vec3 a = pow(v, vec3(p)), b = pow(1.0 - v, vec3(p));
+  v = a / (a + b);
+  float y = dot(v, vec3(0.2126, 0.7152, 0.0722));
+  v = y + (v - y) * (1.0 + ${(LOOK.saturation - 1).toFixed(4)} * look);
+  return pow(clamp(OUT * v, 0.0, 1.0), vec3(2.2));
 }
 float toeFor(float exposure) { return 1.0 - 0.04 / (0.04 + ${KEY.scotopic.toFixed(3)} / max(exposure, 1e-9)); }
 vec3 srgbEncode(vec3 c) {

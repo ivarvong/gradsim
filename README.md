@@ -517,9 +517,21 @@ antialiasing or depth; MSAA is on the scene target (`gl.getInternalformatParamet
   and 3.5-2 lux for a clear evening. The Sun's light into the sky (its tables and its illuminance together, so sky and
   ground agree) is scaled to 500 lux at 0 degrees, 3 at -6 and 0.008 at -12 (log-linear; `gfx/light.js TWILIGHT`),
   untouched above +5 degrees: now 500.5 lux at sunset and 2.97 lux at civil dusk (test/real.test.mjs).
-- **Twilight colour**: below the horizon the degree of chromatic adaptation moves from 0.7 to CIECAM02's value for the
-  adapting luminance (CIE 159:2004; 0.82 at civil dusk's 0.12 cd/m2), which takes out most of the three-wavelength
-  model's mauve; above the horizon it stays 0.7 so a low Sun is still golden.
+- **Twilight colour**: the degree of chromatic adaptation falls with the light. It is 0.7 in daylight (CHOSEN) and
+  never more; under about 100 cd/m2 of adapting luminance (the Sun 4 degrees up) it is Hunt's luminance term
+  (Hunt 1991; Fairchild 1991), LA^(1/3) / (2 + LA^(1/3)): 0.58 at sunset, 0.31 with the Sun 4 degrees down, 0.2 at civil
+  dusk, a few hundredths at night (`gfx/light.js adaptationDegree`). Twilight is shown blue, as it looks, and a lamp
+  keeps its own colour against it: aviation white is warm white at every hour and red is red (test/light.test.mjs).
+  Before 6 December 2026 the degree rose in twilight (to CIECAM02's 0.82) to hide a mauve sky, and its gains at -4
+  degrees (0.75, 1.12, 0.58) turned every white light yellow-green and a lamp-lit cabin olive.
+- **Ozone**: the Chappuis band's absorption per channel is its mean over the display primary's band (cross-sections
+  of Serdyuchenko, Gorshelev et al. 2014 in 10 nm bins, weighted by the solar spectrum and the positive lobe of the
+  primary's CIE 1931 colour-matching function): 2.107, 1.554 and 0.158 e-3 per km at the layer's peak, where
+  Hillaire's single-wavelength values (680, 550, 440 nm) are 0.650, 1.881 and 0.085. The band peaks at 600 nm, and
+  680 nm sees a quarter of it; with those the twilight zenith was purple (CIE x, y 0.286, 0.237 with the Sun 4 degrees
+  down), and with the means it is blue (0.254, 0.245), which is what ozone does to twilight (Hulburt 1953). By day the
+  Sun's light is 3 to 5 per cent less red: a white card in the open at noon moves from sRGB 217, 210, 204 to
+  214, 211, 204 (`gfx/atmosphere.js OZONE`; test/light.test.mjs).
 - **Aerosol phase** g = 0.7 (OPAC's continental aerosols; was 0.8). Against the CIE standard clear sky (ISO 15469,
   type 12), the sky's luminance relative to its zenith is now within 1.2-1.6 times 4 to 10 degrees from the Sun and
   within about 30 % from 20 degrees out, for the Sun at 26 degrees (noon) and 7 degrees (an hour before sunset); with
@@ -538,9 +550,8 @@ antialiasing or depth; MSAA is on the scene target (`gl.getInternalformatParamet
 - **Display**: the Khronos PBR Neutral tone curve (2024): identity to 0.76 and a soft shoulder, hue kept; scene mid-grey
   0.18 shows as 0.14 (sRGB 105/255); nothing below 8 (44 x mid-grey) reaches the last 8-bit code. sRGB encoding
   (IEC 61966-2-1); one 8-bit step of interleaved-gradient-noise dither (Jimenez 2014) against banding. Scotopic blue shift
-  (Krawczyk et al. 2005) at half strength, and von Kries chromatic adaptation of degree 0.7 towards high-Sun daylight
-  (degree CHOSEN, as CIECAM02 models incomplete adaptation): three-wavelength Rayleigh-plus-ozone twilight otherwise turns
-  violet on screen.
+  (Krawczyk et al. 2005) at half strength, and von Kries chromatic adaptation towards high-Sun daylight, of degree 0.7 by day
+  (CHOSEN: incomplete, so a low Sun stays golden) and less as the light goes (Twilight colour, above).
 
 ### Techniques
 
@@ -578,7 +589,7 @@ temporal history), not in the gate.
 
 | What | Technique | Source |
 |---|---|---|
-| A point light | Its illuminance at the eye, E = I T / d^2 (T the air's transmittance from the aerial table), spread by the eye's point-spread function: the CIE general glare equation for a 40-year-old with brown eyes (both CHOSEN). The PSF's sub-pixel core term (37 % of the light) is a Gaussian of 0.42 CSS pixels (never under 0.6 scene pixels), so a light is the same size on a phone at 3x as on a desktop; its peak is held at 4 display units by scaling its colour (a red light stays red). The rest of the PSF is evaluated per fragment at the fragment's angle from the light. Past one pixel's value of 0.5 the halo keeps that value and is stretched in angle as (excess)^(1/6): its far field then grows as the square root of E, Stevens's exponent for a point source, so a bright light reads brighter by a steeper, larger glow, never a flat disc. Sprites end where the halo falls under 0.004 display units, at most 24 px | CIE 135/1 (Vos and van den Berg 1999); Stevens 1961; CSS Values 4 (reference pixel) |
+| A point light | Its illuminance at the eye, E = I T / d^2 (T the air's transmittance from the aerial table), exposed for the luminance the light's own patch of retina adapts to (the frame's adapted luminance plus E times the mean of the eye's point-spread function over a disc of 0.1 degrees, the wander of the eye during fixation, by the frame's own exposure rule: a dim light keeps the frame's exposure, a bright one's E k tends to a limit, so a light at night is a point with a soft halo and not a disc; `gfx/glare.js pointExposure`), and spread by the eye's point-spread function: the CIE general glare equation for a 40-year-old with brown eyes (both CHOSEN). The PSF's sub-pixel core term (37 % of the light) is a Gaussian of 0.42 CSS pixels (never under 0.6 scene pixels), so a light is the same size on a phone at 3x as on a desktop; its peak is held at 4 display units by scaling its colour (a red light stays red). The rest of the PSF is evaluated per fragment at the fragment's angle from the light. Past one pixel's value of 0.5 the halo keeps that value and is stretched in angle as (excess)^(1/6): its far field then grows as the square root of E, Stevens's exponent for a point source, so a bright light reads brighter by a steeper, larger glow, never a flat disc. Sprites end where the halo falls under 0.004 display units, at most 24 px | CIE 135/1 (Vos and van den Berg 1999); Stevens 1961; CSS Values 4 (reference pixel) |
 | Airport fixtures | Intensity by colour at full brightness and the beam: main region and 10 % curve per fixture (L-862 HIRL 10,000 cd white, L-862E threshold, L-850A centreline 5,000 cd, L-850B touchdown zone, L-861/L-860 omnidirectional), as two ellipses with a decade's fall between them, toe-in towards the centreline; seen from the side of the runway the eye is on. Brightness steps: HIRL, centreline and touchdown zone step 1 of 5 (0.16 %), MIRL, MALS and REIL setting 1 of 3 (10 %), PAPI step 3 (4 %) at night in visibility over 5 miles; the top step by day (CHOSEN); log-interpolated through twilight. MALS bars 10,000 cd, flashers 20,000 cd, PAPI 20,000 / 4,000 cd: CHOSEN (no AC figure read). The MALSR's RAIL: five sequenced flashers 1,600 to 2,400 ft out, flashing towards the threshold twice a second | FAA AC 150/5345-46F Tables 3-1 to 3-3; UFC 3-535-01 Table 12-2 and 3-5.3.3; FAA JO 7110.65 TBL 3-4-1, -4, -7, -8, -10 |
 | Street and building lights | On the real streets: TIGER/Line 2025 local streets and the primary and secondary roads, a luminaire every 70 m (streets) or 50 m (arterials), lit with a probability rising with the NLCD impervious share (streets through woods, the reservoir roads and the parkways stay dark); 60 % LED 3000 K, 15 % 4000 K, 25 % sodium (old drop-lens heads that show a little light above the horizontal). Cobra-head Type II distribution (peak at 70 degrees from nadir, full cutoff at 90), 1,500 cd peak at 9 m on streets (3 lux on average along the street, inside IES RP-8's 3-4), 5,000 cd at 12 m on arterials. Each is drawn twice: its lamp, where the eye is inside its distribution (from an aircraft above a full-cutoff head, not at all), and its pool on the ground, I cos^3 / h^2 at 9 % reflectance, out to 3.5 heights, left to the terrain's average glow once under 2 pixels. Porch, window and yard lights: the NLCD scatter of before, 12 cd each. All placement and photometry is illustrative (no public luminaire inventory) | IES RP-8-21; IES Lighting Handbook ch. 26; NYSERDA LED conversions (lamp mix) |
 | Light on water | Every light within 2.5 km of water draws its glitter path: over the patch of water where the slope needed to reflect it to the eye is within the display's floor of the Cox-Munk distribution (found per light in the vertex shader), each fragment evaluates the microfacet BRDF with the light's own illuminance at that point and the luminaire's intensity towards it; cut at the shore by the water mask; a moving cell sparkle (illustrative, mean 1) where a pixel covers few waves | Cox and Munk 1954; Walter et al. 2007 |
@@ -2426,8 +2437,11 @@ otherwise spread a point over many times the solid angle the viewer's eye gives 
 readable at 4 NM by day. A unit inside 2 NM is several times brighter than the display's white: its core then widens
 with its light conserved, as far as the eye's own blur disc (0.045 degrees, the narrow term of the CIE glare
 function, in the scene's angles), instead of clipping in one pixel, and it takes the place of what is behind it by
-the share the true sum gives it, so red stays red over sunlit grass. A white light past the limit clips to white; a
-signal colour never does. The four units are four lights at 1 NM, merging pairs at 2 NM and one bar at 4 NM. Runway
+the share the true sum gives it, so red stays red over sunlit grass. A white's widened core is drawn with its light
+conserved (it was driven eight times over until 7 December 2026, which joined the white pair at night); a signal
+colour keeps its hue. A light is exposed for the retina it lights, not for the dark round it (the table above), so
+at night, when a unit a mile off is 13,000 times the frame's white, the four units are still four lights with soft
+halos. The four units are four lights at 1 NM, merging pairs at 2 NM and one bar at 4 NM. Runway
 edge, approach and REIL lights are off by day in clear weather (JO 7110.65 3-4-10) unless the Menu's "Runway lights
 by day" asks for them (kept on the device; `renderer.runwayLightsByDay`); the PAPI is always on.
 

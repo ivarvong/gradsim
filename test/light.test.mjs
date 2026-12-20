@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { ciePsf, haloPsf, coreFraction, psfIntegral, sprite, HALO_PEAK, SPRITE_MAX } from "../web/gfx/glare.js";
 import { BEAMS, beamFactor, stepFraction, STEPS, STEP5, fixtureFor, DAY_AT_SUNRISE } from "../web/gfx/photometry.js";
 import { groundIlluminance, relativeIntensity, LUMINAIRES } from "../web/gfx/streetlights.js";
-import { neutral, neutralToe, toeFor, MAX_EXPOSURE } from "../web/gfx/tone.js";
+import { filmic, toeFor, MAX_EXPOSURE } from "../web/gfx/tone.js";
 import { railLights } from "../web/layers/lights.js";
 
 test("glare: the CIE 135 point-spread function integrates to about 1 and falls steeply", () => {
@@ -103,13 +103,17 @@ test("street lights: about 3 lux along a residential street, nothing above the h
   assert.equal(relativeIntensity(70, "street"), 1);
 });
 
-test("tone: the night toe is the PBR Neutral curve by day and relaxes as rods take over", () => {
-  for (const x of [0.001, 0.01, 0.05, 0.1, 0.18, 1, 5]) assert.deepEqual(neutralToe([x, x, x], 1), neutral([x, x, x]));
-  assert.ok(toeFor(1e-4) > 0.999, "daylight exposure: full toe");
+// 12 December 2026: the curve is AgX with the day's look (tone.js filmic); the look, not PBR Neutral's toe, is what
+// relaxes at night.
+test("tone: the day's look (contrast, saturation) is whole by day and relaxes as rods take over", () => {
+  assert.ok(toeFor(1e-4) > 0.999, "daylight exposure: the whole look");
   assert.ok(toeFor(MAX_EXPOSURE) < 0.3, `dark-adapted: ${toeFor(MAX_EXPOSURE)}`);
-  for (const toe of [0, 0.3, 1]) { let prev = -1; for (let x = 0; x < 4; x += 0.002) { const y = neutralToe([x, x, x], toe)[0]; assert.ok(y >= prev - 1e-12); prev = y; } }
-  // Moonlit ground at the night key 0.03: black under the full toe, readable without it.
-  assert.ok(neutralToe([0.03, 0.03, 0.03], 1)[0] < 0.006 && neutralToe([0.03, 0.03, 0.03], toeFor(MAX_EXPOSURE))[0] > 0.02);
+  for (const look of [0, 0.3, 1]) { let prev = -1; for (let x = 0; x < 4; x += 0.002) { const y = filmic([x, x, x], look)[0]; assert.ok(y >= prev - 1e-9); prev = y; } }
+  // Moonlit ground at the night key 0.03: under the day's contrast it is near black; the night's curve keeps it readable.
+  assert.ok(filmic([0.03, 0.03, 0.03], 1)[0] < 0.012 && filmic([0.03, 0.03, 0.03], toeFor(MAX_EXPOSURE))[0] > 0.025);
+  // And the night has less colour: the same green is nearer grey.
+  const sat = (c) => 1 - Math.min(...c) / Math.max(...c);
+  assert.ok(sat(filmic([0.02, 0.05, 0.02], toeFor(MAX_EXPOSURE))) < sat(filmic([0.02, 0.05, 0.02], 1)));
 });
 
 test("stars: Meeus's examples for sidereal time and precession; Sirius and Polaris where they are over HPN", async () => {
@@ -158,4 +162,46 @@ test("sky glow: brighter towards New York City and the towns than towards the no
   const at = (az) => t[Math.floor(az / 360 * GLOW_BINS)];
   assert.ok(at(215) > 3 * at(0), `towards NYC ${at(215)}, north ${at(0)}`);
   assert.ok(Math.min(...t) > 0.3, "never dark");
+});
+
+test("adaptation: the daylight degree by day, Hunt's as the light goes; a white lamp stays warm white and a red stays red at every hour", async () => {
+  const { createLightModel, adaptationDegree, huntD, ADAPTATION, luminance } = await import("../web/gfx/light.js");
+  const { SCENE_REFLECTANCE } = await import("../web/gfx/tone.js");
+  const { COLOURS } = await import("../web/layers/lights.js");
+  // The degree: capped by day (the same number in any daylight, so a day frame does not move), falling with the light.
+  for (const LA of [103, 600, 2000, 4000, 20000]) assert.equal(adaptationDegree(LA), ADAPTATION);
+  assert.ok(Math.abs(huntD(1) - 1 / 3) < 1e-12 && Math.abs(huntD(8) - 0.5) < 1e-12);
+  let last = 1;
+  for (const LA of [100, 4.3, 3.7, 0.69, 0.12, 0.017, 1e-3, 0]) { const D = adaptationDegree(LA); assert.ok(D < last && D >= 0, `D ${D} at ${LA}`); last = D; }
+  assert.ok(adaptationDegree(0.69) > 0.28 && adaptationDegree(0.69) < 0.34 && adaptationDegree(1e-3) < 0.05);
+  const L = createLightModel();
+  const at = (alt) => L.at({ sun: { altitude: alt, azimuth: 240 }, moon: { altitude: -30, azimuth: 0 }, moonRadius: 0.26 }, 150, 1);
+  // By day the adapting luminance is far over the cap's 4.4 cd/m2, so the gains are those of the daylight degree exactly.
+  for (const alt of [50, 26, 10]) assert.ok(at(alt).horizontal * SCENE_REFLECTANCE / Math.PI > 103, `daylight at ${alt}`);
+  const sat = (c) => 1 - Math.min(...c) / Math.max(...c);
+  const day = at(40).white, white0 = COLOURS.white.map((x, i) => x * day[i]);
+  for (const alt of [5, 2, 0, -2, -4, -6, -8, -12, -30]) {
+    const w = at(alt).white, white = COLOURS.white.map((x, i) => x * w[i]), red = COLOURS.red.map((x, i) => x * w[i]);
+    // Aviation white: red over green over blue (white to warm), never green over red, and its blue never under 0.6
+    // of what daylight shows (an amber is 0.1).
+    assert.ok(white[0] > white[1] && white[1] > white[2], `white at ${alt}: ${white.map((x) => x.toFixed(2))}`);
+    assert.ok(white[2] / white[0] > 0.6 * white0[2] / white0[0], `white keeps its blue at ${alt}: ${white.map((x) => x.toFixed(2))}`);
+    assert.ok(sat(red) > 0.9 && red[0] > 4 * red[1], `red at ${alt}`);
+    assert.ok(Math.abs(luminance(w) - 1) < 1e-9);
+  }
+});
+
+test("twilight: with the Sun down the zenith and the light on the ground are blue, not purple", async () => {
+  const { createLightModel } = await import("../web/gfx/light.js");
+  const L = createLightModel(), R = Math.PI / 180;
+  const xy = (c) => { const X = 0.4124 * c[0] + 0.3576 * c[1] + 0.1805 * c[2], Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], Z = 0.0193 * c[0] + 0.1192 * c[1] + 0.9505 * c[2]; return [X / (X + Y + Z), Y / (X + Y + Z)]; };
+  for (const alt of [-2, -4]) {
+    const zen = L.model.radiance(0.15, [0, 1, 0], [Math.cos(alt * R), Math.sin(alt * R), 0], 12), [x, y] = xy(zen);
+    // A blue lies on or above the line y = x - 0.015 here; a purple well under it. (The single-wavelength ozone
+    // coefficients gave 0.286, 0.237 at -4 degrees: atmosphere.js.)
+    assert.ok(x > 0.22 && x < 0.27 && y > x - 0.015, `zenith at ${alt}: ${x.toFixed(3)}, ${y.toFixed(3)}`);
+    assert.ok(zen[2] > zen[1] && zen[1] > zen[0], `zenith rgb at ${alt}: ${zen.map((v) => v.toExponential(2))}`);
+    const l = L.at({ sun: { altitude: alt, azimuth: 240 }, moon: { altitude: -30, azimuth: 0 }, moonRadius: 0.26 }, 150, 0);
+    assert.ok(l.skyE[2] > l.skyE[1] && l.skyE[1] > l.skyE[0], `sky light at ${alt}`);
+  }
 });

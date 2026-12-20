@@ -7,7 +7,7 @@
 //                 filter (the first with Karis's luminance weighting against fireflies), n - 1 tent upsamples
 //                 added into the level above (Jimenez 2014, "Next Generation Post Processing in Call of Duty:
 //                 Advanced Warfare", SIGGRAPH Advances in Real-Time Rendering)
-//   4. composite  to the canvas: bloom mixed in, scotopic shift, PBR Neutral tone curve, sRGB, a corner vignette, dither (tone.js)
+//   4. composite  to the canvas: bloom mixed in, scotopic shift, the tone curve (AgX and the day's look), sRGB, a corner vignette, dither (tone.js)
 // Without float colour buffers (LDR), every pass tone-maps its own output (shading.js finish) into an RGBA8
 // target, and the composite only copies it to the canvas.
 import { program, texture2d, target, FULLSCREEN_VS, fullscreen } from "./gl.js";
@@ -133,7 +133,7 @@ void main() {
     c = mix(c, texture(u_bloom, v_uv).rgb * u_bloomScale, ${BLOOM_STRENGTH});
     c *= min(1.0, pow(${LOCAL_START} / max(Ll, 1e-6), ${LOCAL_STRENGTH}));
   }
-  c = srgbEncode(neutralToneToe(scotopic(c * u_white, u_exposure), toeFor(u_exposure)));
+  c = srgbEncode(filmicTone(scotopic(c * u_white, u_exposure), toeFor(u_exposure)));
   c = vignette(c, v_uv);
   o = vec4(c + (ign(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }`;

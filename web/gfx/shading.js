@@ -279,7 +279,7 @@ ${TONE_GLSL}
 #ifdef SIM_FRAGMENT
 vec4 finish(vec3 c, float alpha) {
 #ifdef LDR
-  vec3 s = srgbEncode(neutralTone(scotopic(c * white.rgb, exposure())));
+  vec3 s = srgbEncode(filmicTone(scotopic(c * white.rgb, exposure()), toeFor(exposure())));
   return vec4(s + (ign(gl_FragCoord.xy) - 0.5) / 255.0, alpha);
 #else
   return vec4(min(c, vec3(60000.0)), alpha);
