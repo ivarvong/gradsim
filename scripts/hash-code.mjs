@@ -20,6 +20,13 @@ export async function hashCode(dir) {
   const pages = files.filter((p) => p.endsWith(".html") && p !== "index.html");
   const text = new Map(); // path -> source text (js + the pages), rewritten in place
   for (const p of [...files.filter(isJs), "index.html", ...pages]) text.set(p, await readFile(join(dir, p), "utf8"));
+  // Hero modules move under /code/. Non-code assets remain in their original
+  // directories. Keep workers and the decoder relative to the moved modules.
+  for (const [p, src] of text) {
+    if (p.startsWith("lab/hero/") && isJs(p) && !p.endsWith("/ground-tiles.js")) {
+      text.set(p, src.replaceAll("import.meta.url", `new URL("/${p}", import.meta.url).href`));
+    }
+  }
   const out = new Map(); // original path -> hashed path
 
   for (const p of files.filter(isWasm)) {

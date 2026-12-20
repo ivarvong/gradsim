@@ -359,6 +359,10 @@ override LOD_FADE: bool = false;
   // ---- Occlusion: the bake's, the enclosure of the cabin until the bake carries it, the matt finishes' own cavities.
   occ *= P.flags.y;
   if (coat <= 0.0 && metal < 0.5) { occ *= mix(1.0, 0.5 * mix(0.3, 1.0, smoothstep(0.008, 0.06, luma(m.base.rgb))), smoothstep(0.7, 0.95, m.surf.x)); }
+  if (P.flags.x > 0.5 && kind != ${KIND.cavity}) {
+    id = ${MAT.cabin}.0;
+    param = select(0.0, 1.0, kind == ${KIND.art});
+  }
   if (coat > 0.0) { id = ${MAT.clearcoat}.0; param = coat; }
   if (m.surf.w > 0.0) {
     id = ${MAT.emissive}.0;

@@ -51,8 +51,7 @@
 //   r.snap()                the next frame takes its exposure at once (captures).
 //   r.settled() -> bool, r.unsettled() -> [names], r.pump(n)    streaming: imagery in, far shadow marched, exposure
 //                converged; pump redraws the last frame (a paused page's settle loop makes progress through it).
-//   r.tier(), r.setTier(name, step), r.sceneSize() -> { size, factor, step }   one tier ("high"); the pacer's step is
-//                recorded and NOT applied (see "missing" in the lab notebook's task B report).
+//   r.tier(), r.setTier(name, step), r.sceneSize() -> { size, factor, step }   the tier and pacer scale the internal targets.
 //   r.layers() -> [{ id, label, source, on }], r.setLayer(id, on)     terrain, scenery, aircraft, lights, shadows.
 //   r.runwayLightsByDay(on), r.setReport(top), r.wet(w), r.inspect(id), r.debug(id, what), r.counters(), r.timing()
 //                accepted; answers are empty or constant (the airport's lights are always on).
@@ -136,7 +135,7 @@ export const PASSES = ["sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow
  *   lightStep  the airport lights' intensity step by night (by day: S.lightStep, 0.3): a runway's lights are turned
  *              down at night (FAA high intensity steps: 100, 20, 4, 0.8, 0.16 per cent).
  */
-const Q_SHADOW_ALL = typeof location !== "undefined" && new URLSearchParams(location.search).get("q") !== "high";   // ultra: scenery casts into every cascade
+const Q_SHADOW_ALL = typeof location !== "undefined" && new URLSearchParams(location.search).get("q") === "ultra";   // ultra: scenery casts into every cascade
 export const NIGHT = {
   twilight: [[0, 2.6], [-6, 0.53], [-12, -2.1], [-18, -3.2]], moonLux: 0.32, glowLux: 0.02, glowEl: 70, glowAz: 205, sunFloor: -7,
   keyHi: 10, keyAt: 0.01, keyLo: 0.22, minScene: 2e-4, panel: 1 / 255, panelCap: 0.1, lightStep: 0.02,
@@ -291,6 +290,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // occlusion culling. Modules: ctx.hiz.view (every mip), ctx.hiz.ubuf (its matrix), HIZ_WGSL's hizVisible().
   const hiz = createHiZ(gpu);
   const moduleCtx = { hiz, worldData: opts.worldData ?? null, gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, model, groundAt, frame: world.frame ?? FRAME_HPN, Q: typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("") };
+  if (opts.page && !moduleCtx.Q.has("q")) moduleCtx.Q.set("q", "high");
   const MODS = [];
   // A module drawn before the terrain in the G-buffer (front to back): m.occluder, or veg/ (it covers the ground).
   const occluder = (m) => m.occluder ?? m.name === "veg";
@@ -773,11 +773,21 @@ function pageSide(core, canvas, opts, inner) {
     catch (err) { failed = true; console.error("hero renderer: draw failed, the scene is no longer drawn:", err); }
   }
 
+  let renderScale = 1;
   const api = {
     ...core, frame, hero: true,
+    setRenderScale(scale) { renderScale = scale; },
     draw(camera, width, height, focal, cy, sky, seconds, date = new Date(), vehicle = null) {
-      const size = core.size().out;
-      if ((canvas.width !== size[0] || canvas.height !== size[1]) && canvas.width > 0 && canvas.height > 0 && !inner.rebuilding()) core.resize(canvas.width, canvas.height).catch((err) => console.error("hero renderer: resize failed:", err));
+      const { out, scale } = core.size();
+      const w = canvas.width, h = canvas.height;
+      // Keep the output at device resolution while reducing the internal targets.
+      // Coalesce changes while the previous allocation is still outstanding.
+      const cap = opts.maxPixels ?? 2560 * 1600;
+      const tierScale = tierName === "low" ? 0.55 : tierName === "medium" ? 0.8 : 1;
+      const next = Math.min(1, Math.sqrt(cap / Math.max(1, w * h))) * tierScale * renderScale * (govStep?.scale ?? 1);
+      if (w > 0 && h > 0 && !inner.rebuilding() && (w !== out[0] || h !== out[1] || Math.abs(scale - next) > 0.0001)) {
+        core.resize(w, h, next).catch((err) => console.error("hero renderer: resize failed:", err));
+      }
       S.sunAz = stepped(sky.sun.azimuth); S.sunEl = stepped(sky.sun.altitude);
       S.moon = sky.moon ? { az: stepped(sky.moon.azimuth), el: stepped(sky.moon.altitude), illuminated: sky.illuminated ?? 1 } : null;
       S.sunTime = date; S.time = seconds; S.landingLight = S.sunEl < 0;
@@ -793,7 +803,7 @@ function pageSide(core, canvas, opts, inner) {
     unsettled: () => [["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
     settled: () => api.unsettled().length === 0,
     pump() { redraw(); },
-    tier: () => tierName, tiers: () => ["high"],
+    tier: () => tierName, tiers: () => ["low", "medium", "high"],
     setTier(name, step = govStep) { tierName = name ?? tierName; govStep = step ?? null; },
     sceneSize: () => ({ size: core.size().render, factor: core.size().scale, step: govStep?.label ?? null }),
     layers: () => LAYERS.map(([id, label]) => ({ id, label, source: "hero renderer (lab/hero)", on: !inner.SKIP.has(id) })),
@@ -810,7 +820,7 @@ function pageSide(core, canvas, opts, inner) {
   // Anything else the page asks of its renderer (a method added to web/render.js since) is answered by a no-op.
   // The gates' inspect ids (gate-hooks.js: aircraft, lights, pipeline, shadows, counts) from the last frame drawn.
   return withGateHooks(new Proxy(api, { get(t, name) {
-    if (name in t || typeof name !== "string" || name === "then") return t[name];
+    if (name in t || typeof name !== "string" || ["then", "prepareView", "warm", "hold", "again", "gpuTimer"].includes(name)) return t[name];
     if (!warned.has(name)) { warned.add(name); console.warn(`hero renderer: "${name}" is not implemented (a no-op)`); }
     return () => undefined;
   } }), { canvas, view: () => last, vehicle: () => lastType, toHero, SKIP: inner.SKIP });

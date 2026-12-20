@@ -5,7 +5,7 @@ a Cessna 172P or an SR-71A out of Westchester County (HPN) or Beale (KBAB). Sky 
 clock, over the same baked ground, including the 8 April 2024 total eclipse from Ohio. Orbit mode is the kernel
 with a point-mass planet and nothing else, the same sandbox the kernel tests fly. The world is public data. The
 sky is JPL DE440. The same inputs give the same bits in the browser and natively, and every flight can be replayed.
-The page is plain ES modules, WebGL2 and GLSL, with no framework and no build step.
+The page uses ES modules, WebGPU and WebGL2. Serving the source tree requires no build step.
 
 The empty URL is the launcher. A scene is a URL: mode, place or lat/lon/height, time, camera, vehicle and start,
 time rate. The contract, the examples (Ohio, and why a Cessna cannot fly that shadow), and the limits of the bake
@@ -13,7 +13,11 @@ are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. 
 
 **Live: https://gradsim.com**
 
-![Final approach to runway 16 at Westchester County](docs/screenshot.webp)
+![Final approach to runway 16 at Westchester County](docs/hpn-chase.jpg)
+
+**Flight graphics.** Calm desktop C172 flights at Westchester try WebGPU by default. If it cannot start, the page uses WebGL2. Phones, tablets, explicit low and medium tiers, checkrides, weather links, other regions and the SR-71 default to WebGL2. Add `&r=1` to force WebGL2 or `&r=2` to try WebGPU. In the console, `sim.renderer()` reports `hero` or `webgl`. The WebGPU quality buttons adjust internal resolution. Volumetric weather and checkride ghosts are still absent from the WebGPU flight view.
+
+Compare the [WebGPU cockpit](docs/hpn-cockpit.jpg) and [WebGL cockpit](docs/hpn-webgl.jpg) from the packaged build at 1440 × 900. To reproduce the scene, open `/?mode=flight&start=final&t=2026-11-26T20:29:00Z` on the local server. Add `&view=chase` for the exterior. The optional high-resolution world bake requires a server that maps `/lab/hero/world/data/` to the external data directory and `&worlddata=1` in the URL.
 
 **Controls.** Touch: drag anywhere to fly; the throttle is on the right edge, flaps and trim at the bottom. The finger's
 stick is a hand on a yoke (`web/pilot.js stepHand`): the circle's edge is the throw the airspeed leaves (the keys'

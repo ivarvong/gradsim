@@ -16,7 +16,7 @@ struct Shadow {
   farMap2: vec4f,             // the outer far shadow (terrain.js, the far field casting on itself): x0, z0, 1/width, 1/height; x0 > 1e8: none
 }`;
 
-export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4, leaf: 5 };
+export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4, leaf: 5, cabin: 6 };
 
 const AO_FS = FRAME_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -349,7 +349,7 @@ struct Out { @location(0) color: vec4f }
   var shadow = 1.0;
   if (nl > 0.0 || matId == ${MAT.foliage} || matId == ${MAT.leaf}) { shadow = sunShadow(rel, xz, dist, N, max(nl, 0.15), i.pos.xy) * crownSun; }
   // Contact shadows on solid surfaces only (leaves are their own crown's business; water is shaded apart).
-  if (shadow > 0.0 && nl > 0.0 && S.ac.w > 0.5 && (matId == ${MAT.default} || matId == ${MAT.clearcoat})) { shadow *= contactShadow(rel, N, dist, ign(i.pos.xy, F.misc.y + 17.0)); }
+  if (shadow > 0.0 && nl > 0.0 && S.ac.w > 0.5 && (matId == ${MAT.default} || matId == ${MAT.cabin} || matId == ${MAT.clearcoat})) { shadow *= contactShadow(rel, N, dist, ign(i.pos.xy, F.misc.y + 17.0)); }
   let hKm = max((worldY - F.camPos.w) * 0.001, 0.0005);
   let Esun = E0 * sunTrans(transT, lin, hKm, sun.y) * cloudShadow(xz, worldY - F.camPos.w);
   let sunL = Esun * shadow;
@@ -369,6 +369,13 @@ struct Out { @location(0) color: vec4f }
   let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
   let a = rough * rough;
   var Lo = diffC / PI * (sunL * nl + Esky * aoM);
+  // Approximate daylight scattered back into the cabin by the cowl and trim.
+  // The AO bake only sees the direct sky. Give recessed dials a larger share
+  // for legibility, with no fixed emission after sunset.
+  if (matId == ${MAT.cabin}) {
+    let fill = Esky + Esun * max(sun.y, 0.0);
+    Lo += diffC / PI * fill * mix(0.10, 0.32, param) * (1.0 - ao);
+  }
   // One bounce from what hides the sky (skyvis.js): the occluded cosine-weighted fraction (1 - V) sees walls of
   // albedo 0.15 lit by the sun at its elevation where the far shadow says they are lit, and by half the sky.
   if (S.params.w > 1.5) {   // ?svb=1 only: the crowns come out brighter than the reference with it (rounds/P03); to be validated against ptv=2

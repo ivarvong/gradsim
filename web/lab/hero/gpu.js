@@ -5,6 +5,7 @@ export async function initGPU(canvas = null) {
   if (!navigator.gpu) throw new Error("WebGPU is not available in this browser");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw new Error("no WebGPU adapter");
+  if (adapter.info?.isFallbackAdapter) throw new Error("software WebGPU adapter");
   const want = ["timestamp-query", "depth-clip-control", "float32-filterable"];
   const requiredFeatures = want.filter((f) => adapter.features.has(f));
   const device = await adapter.requestDevice({

@@ -1,11 +1,13 @@
 <!doctype html>
+<head>
 <meta charset="utf-8">
 <title>veg atlas check</title>
+</head>
 <body style="margin:0;background:#667">
 <script type="module">
 // Look-dev check of atlas.js: every species' first tile, coloured roughly as the shader would (?n=1: the normal layer).
-import { paintAtlas } from "./atlas.js";
-import { SPECIES } from "./species.js";
+import { paintAtlas } from "/lab/hero/veg/atlas.js";
+import { SPECIES } from "/lab/hero/veg/species.js";
 const Q = new URLSearchParams(location.search), size = Number(Q.get("size") ?? 256), only = Q.get("sp");
 const list = SPECIES.filter((s) => !only || s.id === only);
 const t0 = performance.now(), at = paintAtlas(list, size, 2);

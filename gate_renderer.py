@@ -1,7 +1,7 @@
 """The renderer a browser gate drives: `--renderer webgl|hero|both` on browser_check.py, cockpit_check.py,
 sr71_browser_check.py, observer_check.py, ship_smoke.py and budget_check.py (or GRADSIM_RENDERER in the environment).
 
-  webgl  (default) the flight page as it ships: web/render.js, WebGL 2, in Playwright's Chromium on SwiftShader (as before).
+  webgl  (default) the fallback flight page: web/render.js, WebGL 2, in Playwright's Chromium on SwiftShader (as before).
   hero   the same page with ?r=2: the WebGPU renderer of web/lab/hero/, in the installed Chrome on this machine's GPU
          (WebGPU needs a real adapter; SwiftShader's WebGPU is not offered on macOS). The page falls back to WebGL when
          WebGPU does not start: the gate checks sim.renderer() and fails if it did.
@@ -17,7 +17,7 @@ Headless Chrome with WebGPU on macOS (Metal), checked on Chrome 159 / Apple M3 M
 import os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-WEBGL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+WEBGL_ARGS = ["--disable-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 HERO_ARGS = ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal", "--enable-unsafe-webgpu", "--enable-features=WebGPU"]
 NOT_YET = []
 EXIT_NOT_YET = 3

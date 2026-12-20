@@ -4,6 +4,7 @@ import { createSky } from "./sky.js";
 import { createAutopilot } from "./autopilot.js";
 import { createSr71Page } from "./sr71-page.js";
 import { loadCoarsePhysics } from "./world/conus.js";
+import { wantsHero } from "./gfx/flight-renderer.js";
 import { createRendererAsync, prestartRenderer, cameraFromSnapshot, newCamera } from "./render.js";
 import { readPanel, readSystems, panelConfig, panelState, parseSetting, settingFor, SETTING } from "./instruments.js";
 import { createRadio } from "./nav.js";
@@ -652,6 +653,14 @@ setFps(fpsOn);
 let reportOn = params.get("report") === "1", reportFacts = null, reportAt = 0;
 function setReport(on) { reportOn = on; $("reportBtn").textContent = on ? "Device report on" : "Device report off"; $("reportBtn").classList.toggle("on", on); if (!on) renderer?.setReport(null); hudClear = true; }
 function drawDeviceReport(now) {
+  if (renderer.hero) {
+    const { render, out, errors } = renderer.inspect("hero");
+    const lines = ["WebGPU · " + renderer.tier(), "Scene " + render.join(" × "), "Output " + out.join(" × "),
+      "GPU errors " + errors.length, "Frame p95 " + frameClock.stats().p95.toFixed(1) + " ms"];
+    const r = drawReportPanel(ctx, 8, Math.max(insets().top, 4), 240, lines);
+    mark(r.x, r.y, r.w, r.h, 1);
+    return;
+  }
   if (!reportAt || now - reportAt > 500) {
     reportAt = now;
     const gov = governor ?? pacing, g = gov ? { ...gov.state, steps: gov.steps.length, label: gov.step().label ?? "" } : null;
@@ -1721,7 +1730,7 @@ export async function bootFlight(scene, catalog = null) {
     deviceKind = device;
     // >>> ?r=2: the WebGPU renderer (lab/hero/renderer.js: the same interface as render.js's) where the browser has WebGPU.
     // It takes the scene canvas only once everything else of it has started; on any failure the line after is as before.
-    if (params.get("r") === "2" && navigator.gpu) {
+    if (navigator.gpu && wantsHero(scene, device, params, location.hash)) {
       try {
         // The vegetation module (lab/hero/veg/) replaces scenery.js's trees, as on the lab page; ?veg=0 keeps the old ones.
         const modules = params.get("veg") === "0" ? [] : [async (ctx) => (await import("./lab/hero/veg/index.js")).createVegetation(ctx)];
@@ -1729,8 +1738,8 @@ export async function bootFlight(scene, catalog = null) {
         // page; ?world=0 draws the renderer's fallbacks (MAT.water and the rest), ?world=water,ground only those parts.
         modules.unshift(async (ctx) => (await import("./lab/hero/world/index.js")).worldModule(ctx));
         // The page's own count of GPU work (sim.count(), budget_check.py): WebGPU's counterpart of glCounts, on before the device exists.
-        gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
-        renderer = await (await import("./lab/hero/renderer.js")).createHeroRenderer(sceneCanvas, { base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor }, modules, vegetationModule: modules.length > 0 });
+        if (params.has("count") || params.has("bench")) gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
+        renderer = await (await import("./lab/hero/renderer.js")).createHeroRenderer(sceneCanvas, { base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor }, modules, vegetationModule: params.get("veg") !== "0" });
       }
       catch (err) { renderer = null; console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }
     }

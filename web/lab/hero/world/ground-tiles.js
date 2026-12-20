@@ -30,7 +30,7 @@ export async function ktx2Source(gpu, indexUrl, dirUrl) {
   if (idx.format !== 2) throw new Error("ground index format " + idx.format);
   const fmt = BLOCK_FORMATS.find((f) => !f.feature || gpu.features.has(f.feature));
   const grid = { tileW: idx.tile[0], tileH: idx.tile[1], contentW: idx.content[0], contentH: idx.content[1], gutter: idx.gutter, mips: idx.mips, levels: idx.levels };
-  const js = new URL("../../../vendor/basis_transcoder.js", import.meta.url).href, wasm = new URL("../../../vendor/basis_transcoder.wasm", import.meta.url).href;
+  const js = new URL("../../../vendor/basis_transcoder.js", import.meta.url).href, wasm = new URL("vendor/basis_transcoder.wasm", new URL("/", import.meta.url)).href;
   const workers = [];
   let next = 1;
   const spawn = () => {
