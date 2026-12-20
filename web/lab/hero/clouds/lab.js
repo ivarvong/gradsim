@@ -10,13 +10,13 @@
 // window.lab = { ready, set(o), frames(n), capture(n) }.
 import { initGPU, shader, FULLSCREEN_VS } from "../gpu.js";
 import { createCloudNoise } from "./noise.js";
-import { createSpecimens, PUFF_WGSL, SPECIMENS, VOX, MAX_SPHERES } from "./specimen.js";
+import { createSpecimens, PUFF_WGSL, SPECIMENS, VOX, TILE_X, MAX_SPHERES, decodeD, SPEC_DECODE_WGSL } from "./specimen.js";
 
 const Q = new URLSearchParams(globalThis.location?.search ?? ""), num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
 const STAGES = ["Skeleton", "Distance", "Voxels", "Erosion", "Shadows", "Single scattering", "Multiple scattering", "Composite"];
 const RAD = Math.PI / 180;
 
-const COMMON = PUFF_WGSL + /* wgsl */`
+const COMMON = PUFF_WGSL + SPEC_DECODE_WGSL + /* wgsl */`
 struct Lab {
   eye: vec4f,     // xyz, tan(half fov)
   right: vec4f,   // xyz, aspect
@@ -27,6 +27,12 @@ struct Lab {
   p1: vec4f,      // slot, box height (radii), slots, frame
   p2: vec4f,      // column radius m, body height (radii), path-traced frames so far, spheres
   res: vec4f,     // canvas w, h; path tracer w, h
+  test: vec4f,    // checks against an independent Monte Carlo (notebook L16-L17, sphere_mc.py / sphere_bw.py): x 1 = an
+                  // analytic sphere (radius 0.7, centre 0.75 up); y 1 = ratio-tracked sun all the way; z 1 = two HG lobes
+                  // only; w 1 = exact sphere density and transmittance, no sky
+  view: vec4f,    // x: exposure the view applies before its tone curve (xs=; the fit measures at a tenth so nothing clips);
+                  // y 1 = no sky light on escaped paths (nosky=; implied by exact=); z 1 = raw (the view writes linear
+                  // cloud radiance and opacity, no backdrop, no tone: lab.modelImage); w = liquid-water profile z0 m (lwc=, 0 off)
   spheres: array<vec4f, ${MAX_SPHERES}>,
 }
 @group(0) @binding(0) var<uniform> U: Lab;
@@ -63,12 +69,13 @@ var<private> gCut: f32 = 1.0;
 fn inBox(p: vec3f) -> bool { return abs(p.x) < 1.0 && abs(p.z) < 1.0 && p.y > 0.0 && p.y < U.p1.y && (p.x < U.p0.y || gCut < 0.5); }
 /** The baked volume at p (column radii): distance outside the surface, sky visibility up, down. */
 fn voxel(p: vec3f) -> vec4f {
+  if (U.test.x > 0.5) { return vec4f(length(p - vec3f(0.0, 0.75, 0.0)) - 0.7, 1.0, 1.0, 0.0); }
   let box = U.p1.y;
   let e = vec3f(abs(p.x) - 1.0, max(-p.y, p.y - box), abs(p.z) - 1.0);
   let outside = length(max(e, vec3f(0.0)));
   let lim = vec3f(0.5 / ${VOX}.0);
   let u = clamp(vec3f(p.x * 0.5 + 0.5, p.y / box, p.z * 0.5 + 0.5), lim, 1.0 - lim);
-  let v = textureSampleLevel(atlasT, linC, vec3f(u.xy, (u.z + U.p1.x) / U.p1.z), 0.0);
+  let v = specDecode(textureSampleLevel(atlasT, linC, specUvw(u, U.p1.x, U.p1.z), 0.0));
   if (outside > 0.0) { return vec4f(max(v.r, 0.0) + outside, 1.0, 1.0, 0.0); }
   return v;
 }
@@ -93,15 +100,22 @@ fn surface(Dr: f32, p: vec3f, spacing: f32) -> f32 {
   }
   return max(D, (0.03 - p.y) * R);
 }
+/** Extinction with height z (m) above the base, relative to the core value: as production's lwc() (index.js): the
+ *  old 0.75..1 ramp, or with lwc= z0 the adiabatic (z / z0)^(2/3) in [0.4, 3]. */
+fn lwcK(z: f32) -> f32 {
+  if (U.view.w <= 0.0) { return mix(0.75, 1.0, smoothstep(0.0, 250.0, z)); }
+  return clamp(pow(max(z, 0.0) / U.view.w, 0.6667), 0.4, 3.0);
+}
 /** Density 0..1 (x) and the distance in metres (y) at p; spacing: the sample spacing in metres. */
 fn dens(p: vec3f, spacing: f32) -> vec2f {
   if (!inBox(p)) { return vec2f(0.0, 100.0); }
+  if (U.test.w > 0.5) { let D0 = (length(p - vec3f(0.0, 0.75, 0.0)) - 0.7) * U.p2.x; return vec2f(select(0.0, 1.0, D0 < 0.0), D0); }
   let v = voxel(p);
   let D = surface(v.x, p, spacing);
   if (D >= 0.0) { return vec2f(0.0, D); }
   let up = p.y / U.p2.y;
   let ramp = max(4.0 + 12.0 * (1.0 - smoothstep(0.02, 0.2, up)), spacing * 0.5);
-  return vec2f(sat(-D / ramp) * mix(0.75, 1.0, smoothstep(0.0, 250.0, p.y * U.p2.x)), D);
+  return vec2f(sat(-D / ramp) * lwcK(p.y * U.p2.x), D);
 }
 fn hgP(c: f32, g: f32) -> f32 { return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
 /** Water droplets, 12 um: the HG + Draine fit of Jendersie and d'Eon (2023). gH: the forward lobe's g. */
@@ -157,7 +171,14 @@ fn shadowTau(p: vec3f) -> f32 {
 const PT_FS = COMMON + SHADOW_LOOKUP + /* wgsl */`
 @group(0) @binding(6) var prevT: texture_2d<f32>;
 var<private> seed: u32;
-fn rnd() -> f32 { seed = pcg(seed); return f32(seed >> 8u) / 16777216.0; }
+// A PCG stream: the state advances by the LCG and the output is its permutation. (It was the hash iterated on its
+// own output, which falls into short cycles and correlated the random walks: half the light in a thick cloud
+// went missing, L16.)
+fn rnd() -> f32 {
+  seed = seed * 747796405u + 2891336453u;
+  let w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+  return f32(((w >> 22u) ^ w) >> 8u) / 16777216.0;
+}
 fn sampleHG(g: f32, u: f32) -> f32 { let s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u); return clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0); }
 fn turn(d: vec3f, c: f32, phi: f32) -> vec3f {
   let s = sqrt(max(1.0 - c * c, 0.0));
@@ -169,8 +190,9 @@ fn turn(d: vec3f, c: f32, phi: f32) -> vec3f {
  *  the first tenth of a column radius (where the light that reaches a lit face is decided, and where a voxel volume
  *  would blur it), then the shadow volume from there on. */
 fn nee(p0: vec3f) -> f32 {
-  let sig = U.sun.w; var T = 1.0; var t = 0.0; let tmax = 0.1;
-  for (var k = 0; k < 64; k++) {
+  if (U.test.w > 0.5) { let c = p0 - vec3f(0.0, 0.75, 0.0); let pd = dot(c, U.sun.xyz); let ex = -pd + sqrt(max(pd * pd - dot(c, c) + 0.49, 0.0)); return exp(-U.sun.w * ex); }
+  let sig = U.sun.w; var T = 1.0; var t = 0.0; let tmax = select(0.1, 10.0, U.test.y > 0.5);
+  for (var k = 0; k < select(64, 4096, U.test.y > 0.5); k++) {
     t += -log(1.0 - rnd()) / sig;
     if (t >= tmax) { break; }
     let q = p0 + U.sun.xyz * t;
@@ -201,23 +223,27 @@ fn nee(p0: vec3f) -> f32 {
     if (!inBox(pos)) { break; }
     if (rnd() >= dens(pos, 2.0).x) { continue; }
     scattered = true;
-    L += thr * E * phaseCloud(dot(d, U.sun.xyz), gH) * nee(pos);
+    let cs0 = dot(d, U.sun.xyz);
+    L += thr * E * select(phaseCloud(cs0, gH), mix(hgP(cs0, gH), hgP(cs0, gD), wD), U.test.z > 0.5) * nee(pos);
     // A direction from one of two HG lobes; the weight is the true phase over the mixture it was drawn from.
     let lobe = select(gH, gD, rnd() < wD);
     let c = sampleHG(lobe, rnd());
-    thr *= phaseCloud(c, gH) / mix(hgP(c, gH), hgP(c, gD), wD);
+    if (U.test.z < 0.5) { thr *= phaseCloud(c, gH) / mix(hgP(c, gH), hgP(c, gD), wD); }
     d = turn(d, c, rnd() * 2.0 * PI);
   }
-  if (!inBox(pos) || !alive) { L += thr * select(vec3f(0.0), skyL(d), scattered); }
+  if (!inBox(pos) || !alive) { L += thr * select(vec3f(0.0), skyL(d), scattered && U.test.w < 0.5 && U.view.y < 0.5); }
   let a = select(0.0, 1.0, scattered);
   let n = U.p2.z;
   let prev = textureLoad(prevT, vec2i(px), 0);
-  return mix(prev, vec4f(min(L, vec3f(60.0)), a), 1.0 / (n + 1.0));
+  // (No clamp. It was 60: with a forward lobe of g 0.99 the sun's estimate at a vertex whose path heads sunward is
+  // ~15000, rare and a third of a thick cloud's light; clamped, a front-lit cloud came out 0.30 of the sun where the
+  // Monte Carlo says 0.44, L17. The fireflies average out; references need their frames.)
+  return mix(prev, vec4f(min(L, vec3f(1e7)), a), 1.0 / (n + 1.0));
 }`;
 
 const VIEW_FS = COMMON + SHADOW_LOOKUP + /* wgsl */`
 @group(0) @binding(6) var ptT: texture_2d<f32>;
-fn tone(c: vec3f) -> vec3f { let x = c * 0.55; let y = x * (1.0 + x / 16.0) / (1.0 + x); return pow(y, vec3f(1.0 / 2.2)); }
+fn tone(c: vec3f) -> vec3f { let x = c * 0.55 * U.view.x; let y = x * (1.0 + x / 16.0) / (1.0 + x); return pow(y, vec3f(1.0 / 2.2)); }
 fn ramp3(t: f32) -> vec3f {   // dark blue through amber to white: the section's scalar fields
   let a = vec3f(0.03, 0.05, 0.12); let b = vec3f(0.85, 0.42, 0.12); let c = vec3f(1.0, 0.97, 0.9);
   return mix(mix(a, b, smoothstep(0.0, 0.55, t)), c, smoothstep(0.5, 1.0, t));
@@ -246,6 +272,16 @@ fn nrmAt(p: vec3f) -> vec3f {
   let e = 1.5 / ${VOX}.0 * 2.0;
   return normalize(vec3f(voxel(p + vec3f(e, 0.0, 0.0)).x - voxel(p - vec3f(e, 0.0, 0.0)).x, voxel(p + vec3f(0.0, e, 0.0)).x - voxel(p - vec3f(0.0, e, 0.0)).x, voxel(p + vec3f(0.0, 0.0, e)).x - voxel(p - vec3f(0.0, 0.0, e)).x) + vec3f(0.0, 1e-5, 0.0));
 }
+/** Optical depth from p along d (away from the eye) to where the ray leaves the cloud (cut at 20 free paths). */
+fn tauAlong(p: vec3f, d: vec3f) -> f32 {
+  var tau = 0.0; var t = 0.0; var ds = 0.4 / U.sun.w;
+  for (var k = 0; k < 24; k++) {
+    let q = p + d * (t + 0.5 * ds);
+    if (!inBox(q) || tau > 20.0) { break; }
+    tau += dens(q, ds * U.p2.x).x * ds * U.sun.w; t += ds; ds *= 1.3;
+  }
+  return tau;
+}
 /** One term of the source function, unweighted (the fit to the path tracer, labfit.py, sets the weights):
  *  0 first scattering; 1-4 the later orders as octaves (Wrenninge et al. 2013), each slower through the cloud and
  *  broader in angle, scaled by the baked openness; 5 the sky from above, 6 the ground from below, through the baked
@@ -264,6 +300,28 @@ fn term(k: i32, p: vec3f, d: vec3f, tau: f32) -> vec3f {
     // is brighter the more squarely the face meets the sun (Lommel-Seeliger, Bouthors et al. 2008's low orders).
     case 9: { return E * sat(dot(nrmAt(p), U.sun.xyz)) * exp(-0.1 * tau) / PI; }
     case 10: { let n = nrmAt(p); let m0 = sat(dot(n, U.sun.xyz)); let m = sat(-dot(n, d)); return E * m0 / (m0 + m + 0.05) * exp(-0.1 * tau) / PI; }
+    // 11, 12 (F05): a sun-facing face's diffuse light, slower through the cloud (the droplets' forward lobe lets the
+    // sun's light in far deeper than its optical depth says), and an isotropic octave between 1 and 2.
+    case 11: { return E * sat(dot(nrmAt(p), U.sun.xyz)) * exp(-0.03 * tau) / PI; }
+    case 12: { return E * o * exp(-0.3 * tau) / (4.0 * PI); }
+    // 13-16 (R01): the forward-scattered rim of a backlit cloud. The path tracer's backlit cloud has a bright edge
+    // that terms 1-12 do not make (N03). Light the forward lobe carries through a thin part: a narrower lobe (g 0.8)
+    // through the optical depth toward the sun at two rates, and through the optical depth behind p along the view
+    // ray (to where the ray leaves the cloud: thin near the silhouette), which the sun's direction only approximates.
+    case 13: { return E * hgP(c, 0.8) * exp(-0.3 * tau); }
+    case 14: { return E * hgP(c, 0.8) * exp(-tau); }
+    case 15: { return E * hgP(c, 0.8) * exp(-tauAlong(p, d)); }
+    case 16: { return E * o * hgP(c, 0.8) * exp(-0.1 * tau); }
+    // 17, 18 (R01): the slow octaves scaled by the cloud's optical size tR = sigma R: a small cloud loses its deep light
+    // out of its sides (humilis over-lit 1.6x, N02).
+    case 17: { let tR = U.sun.w; return E * o * exp(-0.03 * tau) / (4.0 * PI) * tR / (tR + 30.0); }
+    case 18: { let tR = U.sun.w; return E * o * hgP(c, 0.5) * exp(-0.3 * tau) * tR / (tR + 30.0); }
+    // 19-20 (R03): the rim's lobe, broader and narrower than 15's, for views 5-10 degrees off the sun; 21-22: slower
+    // diffuse light, for the backlit tower whose body the fit left at half the reference (R01 hb).
+    case 19: { return E * hgP(c, 0.6) * exp(-tauAlong(p, d)); }
+    case 20: { return E * hgP(c, 0.9) * exp(-tauAlong(p, d)); }
+    case 21: { return E * o * exp(-0.01 * tau) / (4.0 * PI); }
+    case 22: { return E * exp(-0.03 * tau) / (4.0 * PI); }
     case 5: { return skyMean(vec3f(0.0, 1.0, 0.0)) * v.g; }
     case 6: { return skyMean(vec3f(0.0, -1.0, 0.0)) * v.b; }
     default: { return vec3f(0.0); }
@@ -280,6 +338,9 @@ fn source(p: vec3f, d: vec3f, stage: f32) -> vec3f {
   if (stage > 6.5 || stage < 4.5) {
     // The orders after the first and the sky and ground, with the weights fitted to the path tracer (MS_FIT).
     for (var k = 1; k < 11; k++) { S += MS_FIT[k - 1] * term(k, p, d, tau); }
+    // R01: the forward rim, and the terms scaled by the cloud's optical size.
+    let g = sizeG(U.sun.w);
+    S += MS_FIT[10] * term(15, p, d, tau) + g * (MS_FIT[11] * term(4, p, d, tau) + MS_FIT[12] * term(9, p, d, tau) + MS_FIT[13] * (term(5, p, d, tau) + term(6, p, d, tau)));
   }
   return S;
 }
@@ -300,10 +361,10 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let stage = U.p0.x;
   let px = i.pos.xy;
-  if (px.x > U.res.x * (1.0 - U.p0.w)) {
+  if (px.x > U.res.x * (1.0 - U.p0.w) && U.view.z < 0.5) {
     // The path-traced side: the running mean, over the same backdrop.
     let uv = px / U.res.xy;
-    let pt = textureSampleLevel(ptT, linC, uv, 0.0);
+    let pd = vec2f(textureDimensions(ptT)); let pt = textureLoad(ptT, vec2i(min(uv * pd, pd - 1.0)), 0);   // (f32: a running mean over a thousand frames loses its small increments in f16)
     let d0 = rayOf(px, U.res.xy);
     return vec4f(tone(pt.rgb + backdrop(d0, 8.0) * (1.0 - pt.a)), 1.0);
   }
@@ -323,6 +384,7 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
     return vec4f(pow(col, vec3f(1.0 / 2.2)), 1.0);
   }
   let h = boxHit(o, d);
+  if (U.view.z > 0.5 && h.y <= h.x) { return vec4f(0.0); }
   if (h.y <= h.x) { return vec4f(select(pow(col, vec3f(1.0 / 2.2)), tone(col), stage > 7.5), 1.0); }
   // The section's face, where the ray comes in through the cutting plane.
   let pin = o + d * (h.x + 1e-4);
@@ -373,6 +435,7 @@ fn sectionColor(p: vec3f, d: vec3f, stage: f32) -> vec4f {
     T *= Ts;
     t += dt / R;
   }
+  if (U.view.z > 0.5) { return vec4f(Lc, 1.0 - select(T, 0.0, T < 0.004)); }
   col = Lc + col * select(T, 0.0, T < 0.004);
   return vec4f(tone(col), 1.0);
 }`;
@@ -392,23 +455,25 @@ async function boot() {
   const shadowT = device.createTexture({ label: "lab shadow volume", format: "rgba16float", dimension: "3d", size: [VOX, VOX, VOX], usage: U32.TEXTURE_BINDING | U32.STORAGE_BINDING });
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   const linR = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
-  const UF = new Float32Array(9 * 4 + MAX_SPHERES * 4);
+  const UF = new Float32Array(11 * 4 + MAX_SPHERES * 4);
   const ubuf = device.createBuffer({ size: UF.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const shared = (vis) => [
     { binding: 0, visibility: vis, buffer: {} }, { binding: 1, visibility: vis, texture: { viewDimension: "3d" } }, { binding: 2, visibility: vis, texture: { viewDimension: "3d" } },
     { binding: 3, visibility: vis, sampler: {} }, { binding: 4, visibility: vis, sampler: {} }, { binding: 7, visibility: vis, texture: { viewDimension: "3d" } }];
   const lCompute = device.createBindGroupLayout({ entries: [...shared(SS.COMPUTE), { binding: 5, visibility: SS.COMPUTE, storageTexture: { format: "rgba16float", viewDimension: "3d" } }] });
-  const lDraw = device.createBindGroupLayout({ entries: [...shared(SS.FRAGMENT), { binding: 5, visibility: SS.FRAGMENT, texture: { viewDimension: "3d" } }, { binding: 6, visibility: SS.FRAGMENT, texture: {} }] });
+  const lDraw = device.createBindGroupLayout({ entries: [...shared(SS.FRAGMENT), { binding: 5, visibility: SS.FRAGMENT, texture: { viewDimension: "3d" } }, { binding: 6, visibility: SS.FRAGMENT, texture: { sampleType: "unfilterable-float" } }] });
   const pShadow = device.createComputePipeline({ label: "lab shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [lCompute] }), compute: { module: await shader(gpu, "lab shadow", SHADOW_CS), entryPoint: "cs" } });
   const draw = async (label, code, format) => { const module = await shader(gpu, label, FULLSCREEN_VS + code); return device.createRenderPipeline({ label, layout: device.createPipelineLayout({ bindGroupLayouts: [lDraw] }), vertex: { module, entryPoint: "vsFull" }, fragment: { module, entryPoint: "fs", targets: [{ format }] } }); };
-  const pPT = await draw("lab path tracer", PT_FS, "rgba16float"), pView = await draw("lab view", VIEW_FS, gpu.format);
+  const pPT = await draw("lab path tracer", PT_FS, "rgba32float"), pView = await draw("lab view", VIEW_FS, gpu.format);
+  const pRaw = await draw("lab view raw", VIEW_FS, "rgba32float");
+  let rawMode = 0;
   const base = [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: spec.view }, { binding: 2, resource: noise.detail.createView() }, { binding: 3, resource: linC }, { binding: 4, resource: linR }, { binding: 7, resource: noise.base.createView() }];
   const gShadow = device.createBindGroup({ layout: lCompute, entries: [...base, { binding: 5, resource: shadowT.createView() }] });
   let acc = [], gPT = [], gView = [], ptW = 0, ptH = 0;
   function targets() {
     for (const t of acc) t.destroy();
     ptW = Math.ceil(canvas.width / 2); ptH = Math.ceil(canvas.height / 2);
-    acc = [0, 1].map((k) => device.createTexture({ label: "lab accumulation " + k, format: "rgba16float", size: [ptW, ptH], usage: U32.RENDER_ATTACHMENT | U32.TEXTURE_BINDING }));
+    acc = [0, 1].map((k) => device.createTexture({ label: "lab accumulation " + k, format: "rgba32float", size: [ptW, ptH], usage: U32.RENDER_ATTACHMENT | U32.TEXTURE_BINDING | U32.COPY_SRC }));
     const g = (k) => device.createBindGroup({ layout: lDraw, entries: [...base, { binding: 5, resource: shadowT.createView() }, { binding: 6, resource: acc[k].createView() }] });
     gPT = [g(1), g(0)]; gView = [g(0), g(1)];   // gPT[k] reads the other texture while writing acc[k]
   }
@@ -417,7 +482,7 @@ async function boot() {
   // ---- state ----
   const S = {
     kind: num("kind", 6), stage: num("stage", 8), section: num("section", 1), reach: num("reach", 0.28), split: num("split", 0), el: num("el", 24), az: num("az", 130), size: num("size", 0),
-    term: num("term", 0), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), events: num("events", 600), mode: "orbit", fly: null,
+    term: num("term", 0), sphere: num("sphere", 0), fullnee: num("fullnee", 0), hgonly: num("hgonly", 0), exact: num("exact", 0), xs: num("xs", 1), nosky: num("nosky", 0), lwc: num("lwc", 0), oaz: num("oaz", 35), oel: num("oel", 8), dist: num("dist", 0), fov: num("fov", 21), events: num("events", 600), mode: "orbit", fly: null,
   };
   const DEFAULT_SIZE = { humilis: 450, mediocris: 800, congestus: 1500, tower: 2300 };
   let key = "", shadowKey = "", ptFrames = 0, flip = 0, frame = 0;
@@ -438,20 +503,22 @@ async function boot() {
     const up = [r[1] * fwd[2] - r[2] * fwd[1], r[2] * fwd[0] - r[0] * fwd[2], r[0] * fwd[1] - r[1] * fwd[0]];
     const el = S.el * RAD, az = S.az * RAD, sun = [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)];
     const R = radius();
-    UF.set([...eye, Math.tan(21 * RAD)], 0); UF.set([...r, canvas.width / canvas.height], 4); UF.set([...up, S.events], 8); UF.set([...fwd, S.term], 12);
+    UF.set([...eye, Math.tan(S.fov * RAD)], 0); UF.set([...r, canvas.width / canvas.height], 4); UF.set([...up, S.events], 8); UF.set([...fwd, S.term], 12);
     UF.set([...sun, 0.05 * R], 16);
     UF.set([S.stage, S.section >= 0.999 ? 2 : S.section, S.reach, S.split], 20);
     UF.set([S.kind, s.box, spec.count, frame], 24);
     UF.set([R, s.H, ptFrames, s.spheres.length], 28);
     UF.set([canvas.width, canvas.height, ptW, ptH], 32);
-    s.spheres.forEach((b, k) => UF.set(b, 36 + k * 4));
+    UF.set([S.sphere, S.fullnee, S.hgonly, S.exact], 36);
+    UF.set([S.xs, S.nosky, rawMode, S.lwc], 40);
+    s.spheres.forEach((b, k) => UF.set(b, 44 + k * 4));
     device.queue.writeBuffer(ubuf, 0, UF);
     return { eye, fwd, sun };
   }
   function render() {
     const u = uniforms();
-    const k = JSON.stringify([S.term, S.kind, S.stage, S.section, S.reach, S.el, S.az, S.size, canvas.width, canvas.height, u.eye, u.fwd]);
-    const sk = JSON.stringify([S.kind, S.section, S.reach, S.el, S.az, S.size, S.stage >= 3.5]);
+    const k = JSON.stringify([S.term, S.kind, S.stage, S.section, S.reach, S.el, S.az, S.size, S.lwc, canvas.width, canvas.height, u.eye, u.fwd]);
+    const sk = JSON.stringify([S.kind, S.section, S.reach, S.el, S.az, S.size, S.lwc, S.stage >= 3.5]);
     const enc = device.createCommandEncoder();
     if (sk !== shadowKey) {
       shadowKey = sk;
@@ -479,13 +546,13 @@ async function boot() {
   const half = (v) => { const ex = (v >> 10) & 31, m = v & 1023; return (v & 0x8000 ? -1 : 1) * (ex === 0 ? m * 2 ** -24 : ex === 31 ? Infinity : (1 + m / 1024) * 2 ** (ex - 15)); };
   async function readVoxels() {
     if (voxKind === S.kind) return;
-    const want = S.kind, row = VOX * 8, buf = device.createBuffer({ size: row * VOX * VOX, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const want = S.kind, row = Math.ceil(VOX * 4 / 256) * 256, buf = device.createBuffer({ size: row * VOX * VOX, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const e = device.createCommandEncoder();
-    e.copyTextureToBuffer({ texture: spec.atlas, origin: [0, 0, want * VOX] }, { buffer: buf, bytesPerRow: row, rowsPerImage: VOX }, [VOX, VOX, VOX]);
+    e.copyTextureToBuffer({ texture: spec.atlas, origin: [(want % TILE_X) * VOX, 0, Math.floor(want / TILE_X) * VOX] }, { buffer: buf, bytesPerRow: row, rowsPerImage: VOX }, [VOX, VOX, VOX]);
     device.queue.submit([e.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
-    const d = new Uint16Array(buf.getMappedRange()), out = new Float32Array(VOX * VOX * VOX);
-    for (let i = 0; i < out.length; i++) out[i] = half(d[i * 4]);
+    const d = new Uint8Array(buf.getMappedRange()), out = new Float32Array(VOX * VOX * VOX);
+    for (let i = 0; i < out.length; i++) out[i] = decodeD(d[Math.floor(i / VOX) * row + (i % VOX) * 4] / 255);
     buf.unmap(); buf.destroy();
     voxels = out; voxKind = want;
   }
@@ -513,7 +580,7 @@ async function boot() {
 
   // ---- controls ----
   const kinds = document.getElementById("kinds"), stages = document.getElementById("stages");
-  SPECIMENS.forEach((k, i) => { const b = document.createElement("button"); b.textContent = k.slice(0, 3) + " " + (i % 2 + 1); b.title = k; b.onclick = () => { S.kind = i; S.fly = null; sync(); }; kinds.appendChild(b); });
+  SPECIMENS.forEach((k, i) => { const b = document.createElement("button"); b.textContent = k.slice(0, 3) + " " + (i - SPECIMENS.indexOf(k) + 1); b.title = k; b.onclick = () => { S.kind = i; S.fly = null; sync(); }; kinds.appendChild(b); });
   STAGES.forEach((n, i) => { const b = document.createElement("button"); b.innerHTML = `<i>0${i + 1}</i>${n}`; b.onclick = () => { S.stage = i + 1; sync(); }; stages.appendChild(b); });
   const bind = (id, k, fmt) => { const el = document.getElementById(id), out = el.nextElementSibling; el.oninput = () => { S[k] = Number(el.value); out.textContent = fmt(S[k]); if (k === "size") drawPlot(); }; return () => { el.value = k === "size" ? radius() : S[k]; out.textContent = fmt(k === "size" ? radius() : S[k]); }; };
   const syncs = [bind("section", "section", (v) => (v >= 0.999 ? "off" : v.toFixed(2))), bind("reach", "reach", (v) => v.toFixed(2)), bind("split-in", "split", (v) => Math.round(v * 100) + "%"), bind("sunEl", "el", (v) => v.toFixed(0) + "°"), bind("sunAz", "az", (v) => v.toFixed(0) + "°"), bind("size", "size", (v) => v + " m")];
@@ -550,6 +617,15 @@ async function boot() {
   sync();
   let last = performance.now(), running = Q.get("loop") !== "0";
   const tick = (now) => { fly(Math.min(0.1, (now - last) / 1000)); last = now; render(); if (running) requestAnimationFrame(tick); };
+  async function readF32(tex, w, h) {
+    const bpr = Math.ceil(w * 16 / 256) * 256, buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: bpr }, [w, h]); device.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ); const src = new Uint8Array(buf.getMappedRange()), out = new Uint8Array(w * h * 16);
+    for (let y = 0; y < h; y++) out.set(src.subarray(y * bpr, y * bpr + w * 16), y * w * 16);
+    buf.unmap(); buf.destroy();
+    let s = ""; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
   window.lab = {
     S, gpu, spec,
     ready: device.queue.onSubmittedWorkDone().then(() => true),
@@ -558,6 +634,34 @@ async function boot() {
     async frames(n) { for (let i = 0; i < n; i++) { render(); await device.queue.onSubmittedWorkDone(); } },
     /** A still as a PNG data URL after n frames (the path-traced side has n samples a pixel by then). */
     async capture(n = 4) { await this.frames(n); render(); return canvas.toDataURL("image/png"); },
+    /** The path tracer's accumulated radiance read back in f32 (no tone curve, nothing clipped): over the pixels whose
+     *  path scattered, mean luminance as pi L / E with E the sun's luminance illuminance (the sphere regression test,
+     *  notebook spheretest.py, compares it with sphere_mc.py / sphere_bw.py). */
+    /** Float images for the fit (labfit3.py), base64 of little-endian f32 rgba rows: the path tracer's accumulation
+     *  (ptW x ptH), or the real-time model's cloud alone (canvas size; term k as term= does, 0: the full model),
+     *  linear radiance and opacity with no backdrop and no tone. Neither touches the path tracer's running mean. */
+    async ptImage() { return { w: ptW, h: ptH, data: await readF32(acc[flip], ptW, ptH) }; },
+    async modelImage(term = 0) {
+      const W = canvas.width, H = canvas.height, keep = S.term;
+      const tex = device.createTexture({ format: "rgba32float", size: [W, H], usage: U32.RENDER_ATTACHMENT | U32.COPY_SRC });
+      S.term = term; rawMode = 1; uniforms(); device.queue.writeBuffer(ubuf, 0, UF);
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }] });
+      pass.setPipeline(pRaw); pass.setBindGroup(0, gView[flip]); pass.draw(3); pass.end(); device.queue.submit([enc.finish()]);
+      S.term = keep; rawMode = 0; uniforms(); device.queue.writeBuffer(ubuf, 0, UF);
+      const data = await readF32(tex, W, H); tex.destroy();
+      return { w: W, h: H, data };
+    },
+    async ptStats() {
+      const bpr = Math.ceil(ptW * 16 / 256) * 256, buf = device.createBuffer({ size: bpr * ptH, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const enc = device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: acc[flip] }, { buffer: buf, bytesPerRow: bpr }, [ptW, ptH]); device.queue.submit([enc.finish()]);
+      await buf.mapAsync(GPUMapMode.READ); const f = new Float32Array(buf.getMappedRange().slice(0)); buf.destroy();
+      let n = 0, sum = 0;
+      for (let y = 0; y < ptH; y++) for (let x = 0; x < ptW; x++) { const i = (y * bpr) / 4 + x * 4; if (f[i + 3] > 0.5) { n++; sum += 0.2126 * f[i] + 0.7152 * f[i + 1] + 0.0722 * f[i + 2]; } }
+      const sy = Math.sin(S.el * Math.PI / 180), m = 1 / Math.max(sy + 0.06, 0.03), sm = Math.min(1, Math.max(0, (sy + 0.06) / 0.08)), st = sm * sm * (3 - 2 * sm);
+      const E = [0.05, 0.105, 0.24].map((k) => 20 * Math.exp(-k * m) * st), EL = 0.2126 * E[0] + 0.7152 * E[1] + 0.0722 * E[2];
+      return { pixels: n, frames: ptFrames, E: EL, piLE: n ? Math.PI * sum / n / EL : 0 };
+    },
   };
   if (running) requestAnimationFrame(tick); else render();
 }

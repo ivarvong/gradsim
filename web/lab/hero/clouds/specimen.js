@@ -6,16 +6,36 @@
 // "Nubis Cubed", 2023): model the cloud as a distance field, erode and billow at the boundary. Written from the
 // papers' descriptions; no code from elsewhere.
 //
-// One specimen is VOX^3 voxels of rgba16float over the box x, z in [-1, 1], y in [0, box] (units of the cloud's
+// One specimen is VOX^3 voxels of rgba8unorm (r30: 8 slots of 96^3 rgba16float, 56.6 MB; now 32 slots of 64^3
+// rgba8unorm, 32 MB: four times the shapes in less memory; the march's billow octaves carry the detail below the
+// voxel) over the box x, z in [-1, 1], y in [0, box] (units of the cloud's
 // column radius; H is the height the skeleton grows to):
 // (box = 1.3 H + 0.2: room for the puffs above the skeleton)
-//   r  distance outside the cloud's surface, in column radii (negative inside)
+//   r  distance outside the cloud's surface, in column radii (negative inside), stored as (D - D_MIN) / D_SPAN
 //   g  sky visibility: the share of the upper hemisphere's light that reaches this point through the cloud itself
 //   b  the same toward the lower hemisphere (the ground's light on the base);  a  unused (1)
 // The atlas stacks the specimens along z.
 import { shader } from "../gpu.js";
 
 export const VOX = 96;
+/** The atlas tiles slots TILE_X across and stacks rows along z (a 3D texture is at most 2048 deep). */
+export const TILE_X = 4;
+export const ATLAS_FMT = "rgba8unorm";
+/** The stored distance (column radii), square-root encoded: v = 0.5 + 0.5 sign(D) sqrt(|D| / range), the range 0.3
+ *  inside and 0.5 outside. Linear 8 bits was 0.003 radii a step, 8 m on a 2.5 km tower against a 4-16 m density ramp:
+ *  bands (r37). Near the surface, where it matters, a step is now ~0.0007 radii (2 m on that tower). */
+export const D_IN = 0.3, D_OUT = 0.5;
+export const decodeD = (v) => { const s = v * 2 - 1; return s > 0 ? s * s * D_OUT : -s * s * D_IN; };
+/** Decode an atlas texel: distance (radii), sky visibility up, down. */
+export const SPEC_DECODE_WGSL = /* wgsl */`
+fn specDecode(v: vec4f) -> vec4f { let s = v.r * 2.0 - 1.0; return vec4f(select(-s * s * ${D_IN}, s * s * ${D_OUT}, s > 0.0), v.g, v.b, v.a); }
+fn specEncode(D: f32) -> f32 { return 0.5 + 0.5 * select(-sqrt(min(-D, ${D_IN}) / ${D_IN}), sqrt(min(D, ${D_OUT}) / ${D_OUT}), D > 0.0); }
+/** Atlas coordinates of u (0..1 within one slot, already clamped half a voxel in) in slot. */
+fn specUvw(u: vec3f, slot: f32, slots: f32) -> vec3f {
+  let col = slot - ${TILE_X}.0 * floor(slot / ${TILE_X}.0 + 0.001); let row = floor(slot / ${TILE_X}.0 + 0.001);
+  return vec3f((u.x + col) / ${TILE_X}.0, u.y, (u.z + row) / ceil(slots / ${TILE_X}.0));
+}
+`;
 export const MAX_SPHERES = 1024;
 
 /** Shared with the march and the lab: smooth unions and one octave of cauliflower on a distance field. */
@@ -43,10 +63,17 @@ fn billow(D: f32, dc: f32, s: f32, amp: f32, wgt: f32) -> f32 { return D + wgt *
  *  source (lab.js term(): octaves after Wrenninge et al. 2013, each slower through the cloud and broader in angle),
  *  weighted by MS_FIT: a least-squares fit to the lab's path tracer over four suns (labfit2.py), not to taste.
  *  Term 9 (the face's orientation to the sun) is added in the march. Terms 5 and 6 are the sky's and the ground's mean radiance through the baked visibility. hg: HG at g 0.5 for c. */
-const MS_FIT = array<f32, 10>(0.0, 0.0, 0.0, 0.063, 0.503, 0.805, 0.486, 0.345, 0.141, 0.023);   // F04 (term 10, Lommel-Seeliger, is left out of the march: 0.023)
-fn msFit(tau: f32, hg: f32, o: f32) -> f32 {
+// R01 (labfit3.py on float images, the spatial distribution and not only the mean, ten views): 0-9 as before (4, 5:
+// sky and ground), 10 the forward rim (lab term 15: HG 0.8 through the optical depth behind the point along the view
+// ray), 11-13 the deep octave, the face's orientation and the sky and ground scaled by the cloud's optical size
+// (sizeG: a small cloud loses its diffuse light out of its sides; humilis were over-lit 1.5x). Ground kept equal to
+// sky (the lab's dark backdrop cannot constrain it).
+const MS_FIT = array<f32, 14>(0.0, 0.0, 0.022, 0.0, 0.186, 0.186, 0.0, 0.600, 0.0, 0.0, 2.009, 0.962, 0.742, 0.940);
+/** Optical size factor: tR = extinction x column radius (optical radius). */
+fn sizeG(tR: f32) -> f32 { return tR / (tR + 60.0); }
+fn msFit(tau: f32, hg: f32, o: f32, g: f32) -> f32 {
   let iso = 1.0 / (4.0 * 3.14159265);
-  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + MS_FIT[3] * iso * exp(-0.03 * tau))
+  return o * (MS_FIT[0] * iso * exp(-tau) + MS_FIT[1] * hg * exp(-0.3 * tau) + MS_FIT[2] * iso * exp(-0.1 * tau) + (MS_FIT[3] + MS_FIT[11] * g) * iso * exp(-0.03 * tau))
        + MS_FIT[6] * iso * exp(-tau) + MS_FIT[7] * hg * exp(-0.3 * tau);
 }
 `;
@@ -62,8 +89,10 @@ export const KINDS = {
   tower:     { H: 2.3, plumes: 10, r0: [0.3, 0.4], lobes: [7, 4] },
 };
 /** The atlas: which kind each slot holds (weather.js picks slots by population). */
-export const SPECIMENS = ["humilis", "humilis", "mediocris", "mediocris", "congestus", "congestus", "tower", "tower"];
-export const SLOTS_OF = { humilis: [0, 1], mediocris: [2, 3], congestus: [4, 5], tower: [6, 7] };
+const COUNTS = { humilis: 10, mediocris: 10, congestus: 6, tower: 6 };   // the common clouds get the most shapes
+export const SPECIMENS = Object.entries(COUNTS).flatMap(([k, n]) => Array(n).fill(k));
+/** First slot and count of each kind, in population order (humilis, mediocris, congestus, tower). */
+export const SLOT_BASE = [0, 10, 20, 26], SLOT_COUNT = [10, 10, 6, 6];
 
 /** Grow one cloud's skeleton, in three generations of bubbles (column radii; x, z in [-1, 1], y up from the base).
  *  1. Plumes: thermals leave the base and rise as a neck under a head (the vortex ring at a turret's top is its widest
@@ -158,20 +187,21 @@ struct Spec { n: vec4f, s: array<vec4f, ${MAX_SPHERES}> }   // n: sphere count, 
   }
   // The condensation level: a flat base.
   D = smax(D, 0.03 - p.y, 0.06);
-  textureStore(outT, vec3u(id.xy, id.z + u32(S.n.z) * ${VOX}u), vec4f(D, 1.0, 1.0, 1.0));
+  textureStore(outT, id, vec4f(D, 1.0, 1.0, 1.0));   // one slot at a time into a VOX^3 scratch volume
 }`;
 
 // Sky visibility: for each voxel, the light of each hemisphere that gets through the cloud to it, estimated with
 // six rays a hemisphere through the baked distance field (density from distance, a fixed extinction per column
 // radius). It stands for the diffuse light deep orders of scattering carry: bright crowns, dim creases, dark cores.
-const VIS_CS = /* wgsl */`
+const VIS_CS = SPEC_DECODE_WGSL + /* wgsl */`
 @group(0) @binding(0) var srcT: texture_3d<f32>;
 @group(0) @binding(1) var linC: sampler;
-@group(0) @binding(2) var outT: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(2) var outT: texture_storage_3d<${ATLAS_FMT}, write>;
 @group(0) @binding(3) var<uniform> P: vec4f;   // slot, H, extinction per column radius, slots
 fn dens(p: vec3f) -> f32 {
   if (any(abs(p.xz) > vec2f(1.0)) || p.y < 0.0 || p.y > P.y) { return 0.0; }
-  let uvw = vec3f(p.x * 0.5 + 0.5, p.y / P.y, (clamp(p.z * 0.5 + 0.5, 0.5 / ${VOX}.0, 1.0 - 0.5 / ${VOX}.0) + P.x) / P.w);
+  let lim = 0.5 / ${VOX}.0;
+  let uvw = clamp(vec3f(p.x * 0.5 + 0.5, p.y / P.y, p.z * 0.5 + 0.5), vec3f(lim), vec3f(1.0 - lim));
   return clamp(-textureSampleLevel(srcT, linC, uvw, 0.0).r / 0.04, 0.0, 1.0);
 }
 fn vis(p: vec3f, sgn: f32) -> f32 {
@@ -189,9 +219,10 @@ fn vis(p: vec3f, sgn: f32) -> f32 {
   if (any(id >= vec3u(${VOX}u))) { return; }
   let u = (vec3f(id) + 0.5) / ${VOX}.0;
   let p = vec3f(u.x * 2.0 - 1.0, u.y * P.y, u.z * 2.0 - 1.0);
-  let at = vec3i(vec3u(id.xy, id.z + u32(P.x) * ${VOX}u));
-  let D = textureLoad(srcT, at, 0).r;
-  textureStore(outT, at, vec4f(D, vis(p, 1.0), vis(p, -1.0), 1.0));
+  let sl = u32(P.x);
+  let at = vec3i(vec3u(id.x + (sl % ${TILE_X}u) * ${VOX}u, id.y, id.z + (sl / ${TILE_X}u) * ${VOX}u));
+  let D = textureLoad(srcT, vec3i(id), 0).r;
+  textureStore(outT, at, vec4f(specEncode(D), vis(p, 1.0), vis(p, -1.0), 1.0));
 }`;
 
 export const WGSL = { "bake.compute": BAKE_CS, "vis.compute": VIS_CS };
@@ -200,8 +231,11 @@ export const WGSL = { "bake.compute": BAKE_CS, "vis.compute": VIS_CS };
  *  view, count, specimens: [{ kind, H, spheres }] }. */
 export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kinds = SPECIMENS } = {}) {
   const { device } = gpu, n = kinds.length, U = GPUTextureUsage;
-  const mk = (label) => device.createTexture({ label, format: "rgba16float", dimension: "3d", size: [VOX, VOX, VOX * n], usage: U.TEXTURE_BINDING | U.STORAGE_BINDING | U.COPY_SRC });
-  const raw = mk("cloud specimens (distance)"), atlas = mk("cloud specimens");
+  const mk = (label, format) => device.createTexture({ label, format, dimension: "3d", size: [VOX * TILE_X, VOX, VOX * Math.ceil(n / TILE_X)], usage: U.TEXTURE_BINDING | U.STORAGE_BINDING | U.COPY_SRC });
+  const atlas = mk("cloud specimens", ATLAS_FMT);
+  // One slot's distance at a time (6.75 MB at 96^3), visibility-baked into the atlas before the next slot is baked.
+  const raw = device.createTexture({ label: "cloud specimen (distance)", format: "rgba16float", dimension: "3d", size: [VOX, VOX, VOX], usage: U.TEXTURE_BINDING | U.STORAGE_BINDING });
+  const t0 = performance.now();
   const pipe = async (label, code) => device.createComputePipeline({ label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint: "cs" } });
   const pBake = await pipe("cloud specimen bake", BAKE_CS), pVis = await pipe("cloud specimen visibility", VIS_CS);
   const linR = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
@@ -219,16 +253,14 @@ export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kind
     cp.setPipeline(pBake);
     cp.setBindGroup(0, device.createBindGroup({ layout: pBake.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }, { binding: 1, resource: noise.base.createView() }, { binding: 2, resource: linR }, { binding: 3, resource: raw.createView() }] }));
     cp.dispatchWorkgroups(g, g, g); cp.end();
-  });
-  specimens.forEach((sp, i) => {
-    const buf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(buf, 0, new Float32Array([i, sp.box, 25.0, n]));
-    const cp = enc.beginComputePass();
-    cp.setPipeline(pVis);
-    cp.setBindGroup(0, device.createBindGroup({ layout: pVis.getBindGroupLayout(0), entries: [{ binding: 0, resource: raw.createView() }, { binding: 1, resource: linC }, { binding: 2, resource: atlas.createView() }, { binding: 3, resource: { buffer: buf } }] }));
-    cp.dispatchWorkgroups(g, g, g); cp.end();
+    const vb = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(vb, 0, new Float32Array([i, sp.box, 25.0, n]));
+    const vp = enc.beginComputePass();
+    vp.setPipeline(pVis);
+    vp.setBindGroup(0, device.createBindGroup({ layout: pVis.getBindGroupLayout(0), entries: [{ binding: 0, resource: raw.createView() }, { binding: 1, resource: linC }, { binding: 2, resource: atlas.createView() }, { binding: 3, resource: { buffer: vb } }] }));
+    vp.dispatchWorkgroups(g, g, g); vp.end();
   });
   device.queue.submit([enc.finish()]);
-  device.queue.onSubmittedWorkDone().then(() => raw.destroy());
+  device.queue.onSubmittedWorkDone().then(() => { raw.destroy(); globalThis.__cloudSpecimens = { slots: n, vox: VOX, format: ATLAS_FMT, mb: n * VOX ** 3 * (ATLAS_FMT === "rgba8unorm" ? 4 : 8) / 2 ** 20, bakeMs: performance.now() - t0 }; console.log(`cloud specimens: ${n} x ${VOX}^3 ${ATLAS_FMT} baked in ${(performance.now() - t0).toFixed(0)} ms`); });
   return { atlas, view: atlas.createView(), count: n, specimens };
 }

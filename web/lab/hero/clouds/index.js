@@ -26,18 +26,20 @@
 // front of each full-resolution pixel (none before the front, 1 - exp(-(z - front) / (mean - front)) after: exact
 // for a uniform cloud about the camera). So the history never sees the aircraft, nothing ghosts when it crosses, and
 // thin geometry (struts, antennas) costs nothing. The limit of that model is stated in the lab notes.
-import { fullscreenPipeline } from "../gpu.js";
+import { fullscreenPipeline, shader } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL } from "../shaders/common.js";
 import { createCloudNoise, WGSL as NOISE_WGSL } from "./noise.js";
-import { createSpecimens, PUFF_WGSL, KINDS, SPECIMENS, VOX } from "./specimen.js";
+import { createSpecimens, PUFF_WGSL, KINDS, SPECIMENS, VOX, SLOT_BASE, SPEC_DECODE_WGSL } from "./specimen.js";
 const SPECIMEN_WGSL = PUFF_WGSL + `
-fn specBox(slot: f32) -> f32 { return 1.3 * select(select(select(${KINDS.tower.H}, ${KINDS.congestus.H}, slot < 5.5), ${KINDS.mediocris.H}, slot < 3.5), ${KINDS.humilis.H}, slot < 1.5) + 0.2; }
+fn specBox(slot: f32) -> f32 { return 1.3 * select(select(select(${KINDS.tower.H}, ${KINDS.congestus.H}, slot < ${SLOT_BASE[3]}.0 - 0.5), ${KINDS.mediocris.H}, slot < ${SLOT_BASE[2]}.0 - 0.5), ${KINDS.humilis.H}, slot < ${SLOT_BASE[1]}.0 - 0.5) + 0.2; }
+` + SPEC_DECODE_WGSL + /* wgsl */`
 `;
 import { createWeatherMap, WX_SAMPLE_WGSL, PRESETS, DEFAULT_STATE, shellThickness, WGSL as WX_WGSL } from "./weather.js";
+import { createThermals } from "../../../wx/thermals.js";
 
 export { PRESETS };
 export { parseMetar, weatherFromMetar, weatherFromAir, lcl } from "./met.js";
-const CU_FLOATS = 72;
+const CU_FLOATS = 80;
 export const SHADOW_N = 1024, SHADOW_EXTENT = [24000, 200000], SHADOW_SLICES = 8;
 
 const CLOUD_U_WGSL = /* wgsl */`
@@ -56,6 +58,9 @@ struct CloudU {
   light: vec4f,          // multiple-scattering scale, ambient scale, forward lobe g cap, far-shadow strength
   ext: vec4f,            // shell bottom m, shell top m, wind drift (xy, m) of the shadow maps being drawn
   pad: vec4f,            // skin samples after entering a cloud, share of a fresh sample in the resolve, skin step / distance, crepuscular ray strength
+  prof: vec4f,           // liquid water with height above the base: density (z / x)^y, clamped to [z, w]; x 0: the old 0.75..1 ramp
+  far: vec4f,            // x: scale of the distances at which the small clouds thin out (0: off); y: history pixels per march texel each way (2 quarter, 4 sixteenth); z: transmittance at which the march stops; w: lit steps per surface normal
+  opt: vec4f,            // WIP levers, 0 = off: x rim look-ahead from the pixel footprint through the fine field (r46 sticker rims); y coarse-first clear-air search, z its margin m; w fine light steps (4)
 }`;
 
 /** The density field, shared by the view march and the shadow march. Bindings 0..6 of group 0. */
@@ -70,6 +75,7 @@ const DENSITY_WGSL = FRAME_WGSL + ATMOS_WGSL + CLOUD_U_WGSL + /* wgsl */`
 @group(0) @binding(14) var instAT: texture_2d_array<f32>;
 @group(0) @binding(15) var instBT: texture_2d_array<f32>;
 @group(0) @binding(16) var atlasT: texture_3d<f32>;
+@group(0) @binding(17) var instCT: texture_2d_array<f32>;
 ` + SPECIMEN_WGSL + WX_SAMPLE_WGSL + /* wgsl */`
 /** Whether (h, weather w) is where cloud can be: inside a cumulus column between its base and the highest its
  *  billows reach, or inside the deck's slab where the deck is present. The march steps finely only here. */
@@ -91,16 +97,43 @@ fn specAt(q: vec2f, hr: f32, I: vec4f) -> vec3f {
   if (I.z <= 0.0) { return vec3f(2000.0, 1.0, 1.0); }
   let code = u32(I.w + 0.5);
   let slot = f32(code >> 8u); let ang = f32((code >> 4u) & 15u) * 0.392699; let vs = 0.55 + 0.05 * f32(code & 15u);
-  let R = I.z; let rel = (q - I.xy) / R; let cs = cos(ang); let sn = sin(ang);
-  let p = vec3f(cs * rel.x - sn * rel.y, hr / (R * vs), sn * rel.x + cs * rel.y);
+  // Toward the horizon the small clouds thin out (coordinator on r41: the far field was a dense band of same-size
+  // humilis ending in a cliff where the first instance map does). Each humilis and mediocris has its own distance
+  // from the eye, drawn from its code, beyond which it shrinks away over 2.5 km: humilis between 4 and 12 km,
+  // mediocris between 14 and 40, so neither population ends at a map's edge and what is left far off is the
+  // bigger clouds. Continuous in the camera's position (no pop when a map is redrawn).
+  var R = I.z;
+  if (slot < ${SLOT_BASE[2]}.0 - 0.5 && CU.far.x > 0.0) {
+    let u = fract(f32(code) * 0.6180339 + fract(I.z * 0.0123));
+    let small = slot < ${SLOT_BASE[1]}.0 - 0.5;
+    let d0 = select(mix(14000.0, 40000.0, u), mix(4000.0, 12000.0, u), small) * CU.far.x;
+    let sc = 1.0 - smoothstep(d0, d0 + 2500.0, length(I.xy - (F.camPos.xz - CU.adv.xy)));
+    if (sc <= 0.01) { return vec3f(2000.0, 1.0, 1.0); }
+    R *= sc;
+  }
+  let rel = (q - I.xy) / R; let cs = cos(ang); let sn = sin(ang);
+  var p = vec3f(cs * rel.x - sn * rel.y, hr / (R * vs), sn * rel.x + cs * rel.y);
   let box = specBox(slot);
-  let k = R * min(vs, 1.0);
+  // Every cloud its own shape from the 8 baked ones (r31): a squash along a seeded axis, a lean with height, and a
+  // bend of the column, all seeded by smooth functions of the cloud's centre. Smooth, not hashed: the centre comes
+  // back from an f16 map with a metre or two of error that differs between texels, and a hash of it would seam a
+  // cloud; a sine at ~7 rad/km changes by 0.01 over that error and is as good as random between clouds a km apart.
+  let ph = I.xy * 0.001;
+  let sv = 0.5 + 0.25 * (sin(vec4f(7.31 * ph.x + 5.17 * ph.y, -4.9 * ph.x + 8.3 * ph.y + 1.7, 9.1 * ph.x - 2.3 * ph.y + 4.1, 3.3 * ph.x + 6.7 * ph.y + 2.9))
+                       + sin(vec4f(-6.1 * ph.x + 3.9 * ph.y + 0.5, 5.6 * ph.x + 6.2 * ph.y + 3.3, 2.7 * ph.x + 8.8 * ph.y + 5.9, -8.4 * ph.x + 1.9 * ph.y + 0.8)));
+  // (r32: the squash is area-keeping, narrower one way and wider the other, and nothing shrinks for the lean: the
+  // instance maps list a cloud out to 1.2 column radii, weather.js, so a leaned or widened cloud is not cut.)
+  let squash = 1.0 + 0.4 * sv.x;
+  let lean = (sv.yz - 0.5) * 0.18;
+  let yr = sat(p.y / box);
+  p = vec3f(p.x * squash - lean.x * yr + 0.05 * sin(p.y * 3.1 + sv.w * 6.28), p.y, p.z / sqrt(squash) - lean.y * yr + 0.05 * cos(p.y * 2.7 + sv.w * 9.0));
+  let k = R * min(vs, 1.0) / (squash * 1.1);
   let e = vec3f(abs(p.x) - 1.0, max(-p.y, p.y - box), abs(p.z) - 1.0);
   let outside = length(max(e, vec3f(0.0)));
   // (Outside the volume: the distance at its nearest face plus the distance to that face.)
   let lim = vec3f(0.5 / ${VOX}.0); 
   let u = clamp(vec3f(p.x * 0.5 + 0.5, p.y / box, p.z * 0.5 + 0.5), lim, 1.0 - lim);
-  let v = textureSampleLevel(atlasT, linC, vec3f(u.xy, (u.z + slot) / ${SPECIMENS.length}.0), 0.0);
+  let v = specDecode(textureSampleLevel(atlasT, linC, specUvw(u, slot, ${SPECIMENS.length}.0), 0.0));
   if (outside > 0.0) { return vec3f((max(v.r, 0.0) + outside) * k, 1.0, 1.0); }
   return vec3f(v.r * k, v.g, v.b);
 }
@@ -110,6 +143,10 @@ var<private> gVis: vec2f;
 var<private> gBody: f32;
 /** The instances at that point (for the surface normal, specNormal). */
 var<private> gInst: Inst;
+/** The bake's own reading (VOL_FIELD_CS): no cap on the clear distance (it builds occupancy, not a stride). */
+var<private> gNoCap: bool;
+/** The march's choice (VU.e.w): cap the clear distance by the nearest unlisted cloud, not by the texel. */
+var<private> gOtherCap: bool;
 /** The outward normal of the modelled clouds' surface at advected q, hr above the base: a tetrahedral gradient of
  *  the baked distance (four looks at the atlas per instance), a step of 3% of the radius (about a voxel). */
 fn specNormal(q: vec2f, hr: f32, I: Inst) -> vec3f {
@@ -120,6 +157,13 @@ fn specNormal(q: vec2f, hr: f32, I: Inst) -> vec3f {
   let f3 = min(specAt(q + k3.xz * e, hr + k3.y * e, I.a).x, specAt(q + k3.xz * e, hr + k3.y * e, I.b).x);
   let f4 = min(specAt(q + k4.xz * e, hr + k4.y * e, I.a).x, specAt(q + k4.xz * e, hr + k4.y * e, I.b).x);
   return normalize(k1 * f1 + k2 * f2 + k3 * f3 + k4 * f4 + vec3f(0.0, 1e-4, 0.0));
+}
+/** Extinction with height z above the cloud base, relative to the core value (CU.dens.x). Liquid water grows about
+ *  linearly with height in a rising parcel (adiabatic, ~2 g/m^3 per km; real cumulus some half of that) at a near
+ *  constant droplet count, so the extinction ~ LWC^(2/3): thin at the base, dense in the crowns. */
+fn lwc(z: f32) -> f32 {
+  if (CU.prof.x <= 0.0) { return mix(0.75, 1.0, smoothstep(0.0, 250.0, z)); }
+  return clamp(pow(max(z, 0.0) / CU.prof.x, CU.prof.y), CU.prof.z, CU.prof.w);
 }
 /** An octave's weight: the cloud is thick enough to carry it, and the samples are close enough to resolve it. */
 fn under(s: f32, lim: f32) -> f32 { return 1.0 - smoothstep(0.8, 1.1, s / lim); }
@@ -155,7 +199,8 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
     if (body < 1.0) {
       let sa = specAt(q, hr, I.a); let sb = specAt(q, hr, I.b);
       // A texel knows its own two clouds only: the clear distance it reports must not reach past the next texel's.
-      if (I.b.z <= 0.0) { cap = w.a * SDF_M + 0.75 * CU.wx[0].w; }
+      // (CU... VU.e.w, perf: no closer than the nearest cloud the maps do not list, from anywhere in the texel.)
+      if (I.b.z <= 0.0 && !gNoCap) { cap = w.a * SDF_M + 0.75 * CU.wx[0].w; if (gOtherCap) { cap = max(cap, I.o - 0.75 * CU.wx[0].w); } }
       D = smin(sa.x, sb.x, 60.0);
       gVis = select(sb.yz, sa.yz, sa.x < sb.x);
       Rm = select(max(I.a.z, I.b.z), I.a.z, sa.x < sb.x);
@@ -221,15 +266,17 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
   // the growing crown and soft low on the flanks and under the base, where the cloud is evaporating.
   let up = (h - baseH) / max(thick, 1.0);
   let ramp = max(CU.misc.z + CU.shape.w * (1.0 - smoothstep(0.02, 0.2, up)) * (0.4 + 1.2 * nb.b), spacing * 0.5);
-  return sat(-D / ramp) * mix(0.75, 1.0, smoothstep(0.0, 250.0, h - baseH)) * dens;
+  return sat(-D / ramp) * lwc(h - baseH) * dens;
 }
 `;
 
 /** Scene-side lookup of the cloud shadow maps: what lighting.js includes. The host supplies the binding slots.
  *  Each texel is a sun ray named by where it meets sea level: r = optical depth of all cloud along it (capped at 8),
- *  g and b = r times the lowest and highest height (m above sea level) at which that ray is in cloud. A receiver at
- *  height h takes the part of the cloud above it, taken as evenly spread between those heights: an aircraft on top
- *  of a deck is in the sun, one under it is not, one inside is in between. */
+ *  g and b = r times the first and second moments of the height its optical depth sits at (u = (h - base) / span of
+ *  the shell, base and span in on.zw). A receiver at height h takes the part of the cloud above it, the cloud taken
+ *  as evenly spread over mean +- sqrt(3) sd: an aircraft on top of a deck is in the sun, one under it is not, one
+ *  inside is in between. (Moments, not the first and last heights in cloud: those jumped between the map's 128
+ *  sample heights from texel to texel and striped a tower in another's shadow, r38.) */
 export function cloudShadowWGSL({ group = 0, uniform, texture, sampler }) {
   return /* wgsl */`
 struct CloudShadowU { sh: array<vec4f, 2>, sun: vec4f, on: vec4f }
@@ -244,13 +291,169 @@ fn cloudShadowTau(xz: vec2f, h: f32) -> f32 {
   if (ea < 1.0) { v = textureSampleLevel(cloudShadowT, ${sampler}, a, L, 0.0); }
   if (ea > 0.85) { v = mix(v, textureSampleLevel(cloudShadowT, ${sampler}, b, L + 1, 0.0), clamp((ea - 0.85) / 0.15, 0.0, 1.0)); }
   if (v.r < 1e-4) { return 0.0; }
-  let lo = v.g / v.r; let hi = v.b / v.r;
-  return v.r * clamp((hi - h) / max(hi - lo, 30.0), 0.0, 1.0);
+  let m = v.g / v.r; let sd = sqrt(max(v.b / v.r - m * m, 0.0));
+  let w = max(1.732 * sd, 15.0 / CSU.on.w);
+  let u = (h - CSU.on.z) / CSU.on.w;
+  return v.r * clamp((m + w - u) / (2.0 * w), 0.0, 1.0);
 }
 /** Fraction of direct sunlight reaching world xz at height h (m above sea level) through the clouds. */
 fn cloudShadow(xz: vec2f, h: f32) -> f32 { if (CSU.on.x < 0.5) { return 1.0; } return exp(-cloudShadowTau(xz, h)); }
 `;
 }
+
+/** The cloud volume (perf, Qd.vol): the coarse field baked into a camera-centred 3D texture in the advected frame,
+ *  VOL_N x VOL_NY x VOL_N texels over the shell, addressed toroidally (texel i of world column i lives at i mod N, so
+ *  as the camera moves only the newly uncovered slabs are baked). fieldT: r = clear distance to the coarse cloud
+ *  (m, as cloudDensity reports it: slope up to 1.4), g = coarse density. lightT: r = optical depth toward the sun from
+ *  the texel's centre to the top of the shell (through the baked field inside the window, the shadow maps beyond).
+ *  The view march strides empty air by the distance (less the texel's diagonal and what the fine octaves can add)
+ *  and the light reads its optical depth in one look instead of eight coarse steps. */
+export const VOL_N = 256, VOL_NY = 64;
+const VOL_U_WGSL = /* wgsl */`
+struct VolU {
+  g: vec4f,   // texel m (xz), texel m (y), N, NY
+  b: vec4f,   // bottom, top of the volume (m above sea level), the baked window's first world texel column (i, k)
+  c: vec4f,   // on, band (m: texel diagonal + fine margin), light on, coarse light steps before the volume's
+  d: vec4f,   // unit vector toward the sun; w: the rim's look-ahead from the volume
+  e: vec4f,   // occupancy threshold (m of coarse distance), half the texel's diagonal (m), light LOD (m of step; 0 off), cap by the nearest unlisted cloud
+}
+fn volUvw(q: vec2f, h: f32) -> vec3f { return vec3f(q.x / (VU.g.x * VU.g.z), (h - VU.b.x) / (VU.g.y * VU.g.w), q.y / (VU.g.x * VU.g.z)); }
+/** Whether advected q, height h is inside the baked window, a texel in from its sides (trilinear never wraps). */
+fn volIn(q: vec2f, h: f32) -> bool {
+  let c = (VU.b.zw + 0.5 * VU.g.z) * VU.g.x;
+  let e = (0.5 * VU.g.z - 1.0) * VU.g.x;
+  return all(abs(q - c) < vec2f(e)) && h > VU.b.x && h < VU.b.y;
+}
+`;
+const VOL_FIELD_CS = DENSITY_WGSL + VOL_U_WGSL + /* wgsl */`
+@group(0) @binding(19) var<uniform> VU: VolU;
+@group(0) @binding(20) var<uniform> BR: vec4f;   // the region: first world texel column (i, k), count (i, k)
+@group(0) @binding(21) var outF: texture_storage_3d<rgba16float, write>;
+@compute @workgroup_size(4, 4, 4) fn field(@builtin(global_invocation_id) id: vec3u) {
+  if (f32(id.x) >= BR.z || f32(id.z) >= BR.w || f32(id.y) >= VU.g.w) { return; }
+  let i = i32(BR.x) + i32(id.x); let k = i32(BR.y) + i32(id.z);
+  let q = (vec2f(f32(i), f32(k)) + 0.5) * VU.g.x;
+  let h = VU.b.x + (f32(id.y) + 0.5) * VU.g.y;
+  let w = wxAt(q);
+  var dist = 0.0; var dens = 0.0;
+  if (!cloudNear(h, w)) {
+    // Outside every column, the weather map's distance to the nearest; inside one but above or below what it holds,
+    // the height to go (a neighbouring, taller dome marks its own cells: the distance transform finds it).
+    // Outside a column the height matters too: no cloud stands above the reach of the tallest column within the
+    // occupancy threshold (the weather is looked at there, four ways).
+    let hr = h - CU.layer.x;
+    let r = VU.e.x;
+    var topN = w.g;
+    topN = max(topN, wxAt(q + vec2f(r, 0.0)).g); topN = max(topN, wxAt(q - vec2f(r, 0.0)).g);
+    topN = max(topN, wxAt(q + vec2f(0.0, r)).g); topN = max(topN, wxAt(q - vec2f(0.0, r)).g);
+    let vN = select(max(-70.0 - hr, 0.0), hr - cuReach(topN * CU.layer.y), hr > cuReach(topN * CU.layer.y));
+    dist = max(w.a * SDF_M, select(1e4, vN, topN * CU.layer.y > 1.0));
+    let top = w.g * CU.layer.y;
+    if (top > 1.0) {
+      let hiC = cuReach(top);
+      dist = select(-70.0 - hr, hr - hiC, hr > hiC);
+    }
+    if (CU.dens.z > 0.0 && w.b > 0.01) {
+      // (Only where the deck is: its cells elsewhere are found by the distance transform.)
+      let lo = CU.layer.z - 120.0; let hi2 = CU.layer.z + CU.layer.w + 260.0;
+      dist = min(dist, max(max(h - hi2, lo - h), 0.0));
+    }
+    dist = max(dist, 0.0);
+  } else {
+    gNoCap = true;
+    let d = cloudDensity(q, h, w, VU.g.x, false);
+    dist = max(-d, 0.0); dens = max(d, 0.0);
+  }
+  // Occupied: cloud of the full field (the fine octaves included) may lie in this texel's cell.
+  let occ = select(0.0, 1.0, dens > 0.0 || dist < VU.e.x);
+  let N = i32(VU.g.z);
+  textureStore(outF, vec3i(((i % N) + N) % N, i32(id.y), ((k % N) + N) % N), vec4f(min(dist, 30000.0), dens, occ, 1.0));
+}`;
+/** The exact Euclidean distance transform of the occupancy (Felzenszwalb and Huttenlocher 2012: the lower envelope
+ *  of parabolas, one line of texels per thread), axis by axis in the window's world order (so the toroidal seam is
+ *  never inside a line). Squared metres from each texel's centre to the nearest occupied centre. Axis 0 reads the
+ *  occupancy (fieldT.b), 1 and 2 the previous axis's result. */
+const VOL_EDT_CS = VOL_U_WGSL + /* wgsl */`
+@group(0) @binding(19) var<uniform> VU: VolU;
+@group(0) @binding(20) var<uniform> AX: vec4f;   // x: axis (0 x, 1 y, 2 z)
+@group(0) @binding(26) var inOcc: texture_3d<f32>;
+@group(0) @binding(27) var inD: texture_3d<f32>;
+@group(0) @binding(28) var outD: texture_storage_3d<r32float, write>;
+const BIG: f32 = 1e20;
+fn sidx(n: i32, first: f32) -> i32 { let N = i32(VU.g.z); return (((i32(first) + n) % N) + N) % N; }
+@compute @workgroup_size(64) fn edt(@builtin(global_invocation_id) id: vec3u) {
+  let N = i32(VU.g.z); let NY = i32(VU.g.w);
+  let ax = i32(AX.x);
+  let len = select(N, NY, ax == 1);
+  // The line: id.x enumerates the two other axes.
+  let other = select(N, NY, ax != 1);            // count along the first other axis (y for x and z lines, x for y)
+  let lines = select(N * NY, N * N, ax == 1);
+  if (i32(id.x) >= lines) { return; }
+  let a = i32(id.x) % other; let b = i32(id.x) / other;
+  let w = select(VU.g.x, VU.g.y, ax == 1);
+  var f: array<f32, ${Math.max(VOL_N, VOL_NY)}>;
+  for (var n = 0; n < len; n++) {
+    var c: vec3i;
+    if (ax == 0) { c = vec3i(sidx(n, VU.b.z), a, sidx(b, VU.b.w)); }
+    else if (ax == 1) { c = vec3i(sidx(a, VU.b.z), n, sidx(b, VU.b.w)); }
+    else { c = vec3i(sidx(b, VU.b.z), a, sidx(n, VU.b.w)); }
+    if (ax == 0) { f[n] = select(BIG, 0.0, textureLoad(inOcc, c, 0).b > 0.5); } else { f[n] = textureLoad(inD, c, 0).r; }
+  }
+  var v: array<i32, ${Math.max(VOL_N, VOL_NY)}>;
+  var z: array<f32, ${Math.max(VOL_N, VOL_NY) + 1}>;
+  var k = 0; v[0] = 0; z[0] = -BIG; z[1] = BIG;
+  for (var q = 1; q < len; q++) {
+    let xq = f32(q) * w;
+    loop {
+      let xv = f32(v[k]) * w;
+      let sp = ((f[q] + xq * xq) - (f[v[k]] + xv * xv)) / (2.0 * (xq - xv));
+      if (sp <= z[k] && k > 0) { k -= 1; continue; }
+      if (sp <= z[k]) { v[0] = q; z[0] = -BIG; z[1] = BIG; break; }   // (k == 0: the new parabola is lower everywhere)
+      k += 1; v[k] = q; z[k] = sp; z[k + 1] = BIG; break;
+    }
+  }
+  k = 0;
+  for (var n = 0; n < len; n++) {
+    let x = f32(n) * w;
+    while (z[k + 1] < x) { k += 1; }
+    let d = x - f32(v[k]) * w;
+    var c: vec3i;
+    if (ax == 0) { c = vec3i(sidx(n, VU.b.z), a, sidx(b, VU.b.w)); }
+    else if (ax == 1) { c = vec3i(sidx(a, VU.b.z), n, sidx(b, VU.b.w)); }
+    else { c = vec3i(sidx(b, VU.b.z), a, sidx(n, VU.b.w)); }
+    textureStore(outD, c, vec4f(min(d * d + f[v[k]], BIG), 0.0, 0.0, 0.0));
+  }
+}`;
+const VOL_LIGHT_CS = FRAME_WGSL + CLOUD_U_WGSL + VOL_U_WGSL + /* wgsl */`
+@group(0) @binding(1) var<uniform> CU: CloudU;
+@group(0) @binding(5) var linC: sampler;
+@group(0) @binding(19) var<uniform> VU: VolU;
+@group(0) @binding(20) var<uniform> BR: vec4f;
+@group(0) @binding(22) var fieldT: texture_3d<f32>;
+@group(0) @binding(23) var outL: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(24) var linV: sampler;
+` + cloudShadowWGSL({ uniform: 13, texture: 11, sampler: "linC" }) + /* wgsl */`
+@compute @workgroup_size(4, 4, 4) fn light(@builtin(global_invocation_id) id: vec3u) {
+  if (f32(id.x) >= BR.z || f32(id.z) >= BR.w || f32(id.y) >= VU.g.w) { return; }
+  let i = i32(BR.x) + i32(id.x); let k = i32(BR.y) + i32(id.z);
+  let q = (vec2f(f32(i), f32(k)) + 0.5) * VU.g.x;
+  let h = VU.b.x + (f32(id.y) + 0.5) * VU.g.y;
+  let dir = VU.d.xyz;
+  var sum = 0.0; var d = 0.0; var ds = 0.35 * min(VU.g.x, VU.g.y);
+  var qe = q; var he = h; var out = false;
+  for (var s = 0; s < 48; s++) {
+    let dm = d + 0.5 * ds;
+    qe = q + dir.xz * dm; he = h + dir.y * dm;
+    if (he > VU.b.y) { break; }
+    if (!volIn(qe, he)) { out = true; break; }
+    sum += textureSampleLevel(fieldT, linV, volUvw(qe, he), 0.0).g * ds;
+    d += ds; ds = min(ds * 1.2, 4.0 * VU.g.x);
+  }
+  var tau = sum * CU.dens.x;
+  if (out && CU.light.w > 0.0) { tau += cloudShadowTau(qe + CU.adv.xy, he) * CU.light.w; }
+  let N = i32(VU.g.z);
+  textureStore(outL, vec3i(((i % N) + N) % N, i32(id.y), ((k % N) + N) % N), vec4f(tau, 0.0, 0.0, 1.0));
+}`;
 
 const SHADOW_FS = DENSITY_WGSL + /* wgsl */`
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
@@ -265,7 +468,7 @@ const SHADOW_FS = DENSITY_WGSL + /* wgsl */`
   // and must neither boil nor dimple what it shades.
   let n = 128;
   let H = h1 - h0;
-  var sum = 0.0; var lo = 0.0; var hi = 0.0; var wsum = 0.0;
+  var sum = 0.0; var m1 = 0.0; var m2 = 0.0;
   for (var s = 0; s < n; s++) {
     let ua = f32(s) / f32(n); let ub = f32(s + 1) / f32(n); let um = 0.5 * (ua + ub);
     let h = h0 + H * um * um;
@@ -273,18 +476,24 @@ const SHADOW_FS = DENSITY_WGSL + /* wgsl */`
     let q = g + slope * h - CU.ext.zw;
     let w = wxAt(q);
     let d = cloudDensity(q, h, w, max(dh / sy, 20.0), false);
-    if (d > 0.0) { if (wsum == 0.0) { lo = h - 0.5 * dh; } hi = h + 0.5 * dh; sum += d * dh / sy; wsum += 1.0; }
+    if (d > 0.0) { let t = d * dh / sy; sum += t; m1 += t * um * um; m2 += t * um * um * um * um; }
   }
   let tau = min(sum * CU.dens.x, 8.0);
-  return vec4f(tau, tau * lo, tau * hi, 1.0);
+  if (sum <= 0.0) { return vec4f(0.0); }
+  return vec4f(tau, tau * m1 / sum, tau * m2 / sum, 1.0);
 }`;
 
-const MARCH_FS = DENSITY_WGSL + cloudShadowWGSL({ uniform: 13, texture: 11, sampler: "linC" }) + /* wgsl */`
+const MARCH_FS = DENSITY_WGSL + VOL_U_WGSL + cloudShadowWGSL({ uniform: 13, texture: 11, sampler: "linC" }) + /* wgsl */`
 @group(0) @binding(7) var transT: texture_2d<f32>;
 @group(0) @binding(8) var skyT: texture_2d<f32>;
 @group(0) @binding(9) var apT: texture_3d<f32>;
 @group(0) @binding(10) var irrT: texture_2d<f32>;
 @group(0) @binding(12) var linW: sampler;
+@group(0) @binding(19) var<uniform> VU: VolU;
+@group(0) @binding(22) var volF: texture_3d<f32>;
+@group(0) @binding(24) var linV: sampler;
+@group(0) @binding(25) var volL: texture_3d<f32>;
+@group(0) @binding(26) var volD: texture_3d<f32>;
 
 /** Height above sea level of camera-relative p, on the sphere (exact, and stable in f32). */
 fn heightOf(p: vec3f, alt: f32) -> f32 { let a = alt + p.y; let d2 = dot(p.xz, p.xz); let ra = EARTH_R + a; return a + d2 / (sqrt(ra * ra + d2) + ra); }
@@ -340,7 +549,9 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
   // Billow scale first: four steps of 5, 10, 20 and 40 m through the full detail (every octave the eye sees), so a
   // billow shadows the one behind it and its lit side is crisp; the march below sees only the coarse cloud.
   var dsf = 5.0;
-  for (var k = 0; k < 4; k++) {
+  // (VU.e.z, perf: where the step is longer than that many metres the billow-scale steps are below the pixel: none.)
+  let nf = select(i32(CU.opt.w), 0, VU.e.z > 0.0 && s0 > VU.e.z);
+  for (var k = 0; k < nf; k++) {
     let dm = d + dsf * jit;
     qe = q + sun.xz * dm; he = h + sun.y * dm;
     if (he > CU.ext.y || he < CU.ext.x) { break; }
@@ -350,6 +561,11 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
   var ds = max(s0, 40.0);
   let n = i32(CU.march.y);
   for (var k = 0; k < n; k++) {
+    // (volLight: after VU.c.w coarse steps, the rest from the baked volume in one look.)
+    if (VU.c.z > 0.5 && f32(k) >= VU.c.w) {
+      let pv = vec2f(q + sun.xz * d); let hv = h + sun.y * d;
+      if (volIn(pv, hv)) { return sum * CU.dens.x + textureSampleLevel(volL, linV, volUvw(pv, hv), 0.0).r; }
+    }
     let dm = d + ds * jit;
     qe = q + sun.xz * dm; he = h + sun.y * dm + dm * dm / (2.0 * EARTH_R);
     d += ds;
@@ -369,12 +585,18 @@ fn sunTau(q: vec2f, h: f32, s0: f32, jit: f32) -> f32 {
 
 struct MarchOut { @location(0) color: vec4f, @location(1) aux: vec4f }
 fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)); }
+// The march takes one of the K x K output pixels a march texel covers each frame (K = CU.far.y: 2, a quarter of
+// the pixels a frame; 4, a sixteenth, Nubis-style), in an ordered-dither sequence so each frame's are spread out.
+fn subOff(f: u32) -> vec2f {
+  var b16 = array<u32, 16>(0u, 10u, 2u, 8u, 5u, 15u, 7u, 13u, 1u, 11u, 3u, 9u, 4u, 14u, 6u, 12u);
+  if (CU.far.y > 2.5) { let b = b16[f % 16u]; return vec2f(f32(b % 4u), f32(b / 4u)); }
+  return bayer(f % 4u);
+}
 
 @fragment fn fs(i: FsOut) -> MarchOut {
   var o: MarchOut;
   // This frame's ray goes through one of the four half-resolution pixels this quarter-resolution pixel covers.
-  let fi = u32(F.misc.y) % 4u;
-  let hp = floor(i.pos.xy) * 2.0 + bayer(fi) + 0.5;
+  let hp = floor(i.pos.xy) * CU.far.y + subOff(u32(F.misc.y)) + 0.5;
   let uv = hp / CU.res.xy;
   let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
   let dv = vec3f(ndc.x * F.proj.x, ndc.y * F.proj.y, -1.0);
@@ -385,6 +607,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
   let cosVS = dot(dir, sun);
   let jit = ign(floor(i.pos.xy), F.misc.y);
   let camAdv = F.camPos.xz - CU.adv.xy;
+  gOtherCap = VU.e.w > 0.5;
 
   var T = 1.0; var L = vec3f(0.0);
   var front = -1.0; var wd = 0.0; var ws = 0.0; var dbgC = vec3f(0.0); var usedN = 0;
@@ -465,9 +688,13 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
     var dt = max(min(5.0 + 0.045 * t, dMin), t * k0);
     t += dt * jit;
     var prevEmpty = true; var tPrev = tStart; var skin = 0; var used = 0; var nSkip = 0.0; var nNear = 0.0; var nLit = 0.0;
+    var chord = 0.0; var tauIn = 0.0;
+    var nrmC = vec3f(0.0, 1.0, 0.0); var nrmAge = 1000.0;   // the surface normal, kept for CU.far.w lit steps (it costs eight atlas looks)
+    // chord, tauIn: optical depth of the cloud ahead from where the ray entered it; taken since
     for (var s = 0; s < N; s++) {
-      if (t >= tEnd || T < 0.004) { break; }
+      if (t >= tEnd || T < CU.far.z) { break; }
       used = s + 1;
+      if (CU.misc.y > 12.5 && CU.misc.y < 13.5) { dbgC += select(select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), t < 50000.0), vec3f(1.0, 0.0, 0.0), t < 12000.0) / f32(N); }   // 13: steps by distance: < 12 km, 12-50, beyond
       if (t > gapA && t < gapB) { t = gapB + dt * jit; prevEmpty = true; tPrev = gapB; if (t >= tEnd) { break; } }
       var kNow = k0;
       if (s >= N / 2) { kNow = max(k0, log(tEnd / t) / f32(N - s)); }
@@ -476,6 +703,19 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       var p = dir * t;
       var h = heightOf(p, alt);
       var q = camAdv + p.xz;
+      if (VU.c.x > 0.5 && skin == 0 && volIn(q, h)) {
+        // Clear air by the baked volume: the distance from this texel's centre to the nearest occupied one, less the
+        // two half-diagonals (this point in its cell, the cloud in its), and no further than the window's side
+        // (beyond it the volume knows nothing).
+        let N = VU.g.z;
+        let ci = floor(vec3f(q.x / VU.g.x, (h - VU.b.x) / VU.g.y, q.y / VU.g.x));
+        let sc = vec3i(i32(ci.x - N * floor(ci.x / N)), i32(ci.y), i32(ci.z - N * floor(ci.z / N)));
+        let c0 = (VU.b.zw + 0.5 * N) * VU.g.x;
+        let edge = 0.5 * N * VU.g.x - max(abs(q.x - c0.x), abs(q.y - c0.y));
+        let free = min(sqrt(textureLoad(volD, sc, 0).r) - 2.0 * VU.e.y, edge);
+        if (CU.misc.y > 11.5 && CU.misc.y < 12.5 && dot(dbgC, vec3f(1.0)) == 0.0) { dbgC = (vec3f(textureLoad(volF, sc, 0).r / 2000.0, textureLoad(volF, sc, 0).b * 0.5 + 0.01, sqrt(textureLoad(volD, sc, 0).r) / 2000.0)); }
+        if (free > 0.0) { tPrev = t; prevEmpty = true; nSkip += 1.0; t += max(free, dt * 0.5); continue; }
+      }
       var w = wxAt(q);
       let mu = (dot(p.xz, dir.xz) + (EARTH_R + alt + p.y) * dir.y) / (EARTH_R + h);
       if (!cloudNear(h, w)) {
@@ -511,6 +751,14 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       var sp = dtFull;
       if (skin > 0) { dt = dtSkin; sp = dtSkin; skin -= 1; } else if (prevEmpty) { sp = dtSkin; }
       var fine = sp < 90.0;
+      // (CU.opt.y, perf: the coarse field first while searching clear air. The fine octaves move the surface out by
+      // at most CU.opt.z metres (puffs reach 0.28 of their cell: 108 m over 200..12 m; billows 0.35 of amp x cell:
+      // 70 m), so while the coarse distance is more than that, the fine field cannot be positive here and the ray
+      // strides by what is left.)
+      if (CU.opt.y > 0.5 && fine && skin == 0) {
+        let dc0 = cloudDensity(q, h, w, sp, false);
+        if (dc0 < -CU.opt.z) { tPrev = t; prevEmpty = true; nNear += 1.0; t += max(dtSkin * 2.0, (-dc0 - CU.opt.z) / 1.4); continue; }
+      }
       var d = cloudDensity(q, h, w, sp, fine);
       if (d <= 0.0) {
         // Clear air inside a column: the field is a distance (its slope is about 1; 1.4 for the squashed domes).
@@ -529,16 +777,35 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         dt = dtSkin;
         t = tb + dt * 0.5 * jit;
         p = dir * t; h = heightOf(p, alt); q = camAdv + p.xz; w = wxAt(q);
+        // The forward rim (R01): how much cloud lies ahead along the ray from here, eight coarse looks over a
+        // kilometre. Where the ray only grazes the cloud, the sun's light carried forward through it reaches the eye.
+        // (r46: from 8 m with the coarse field, every rim came out the same width, a sticker's stroke. CU.opt.x, WIP: from the
+        // pixel's footprint, through the fine field while the looks are short: the rim is as wide as the edge is
+        // thin, wisps glow and solid edges do not.)
+        let rimFine = CU.opt.x > 0.5;
+        var cs = 0.0; var dc = select(8.0, max(t * CU.pad.z * 0.7, 1.0), rimFine); var tc = 0.0;
+        for (var c = 0; c < select(8, 10, rimFine); c++) {
+          let pc = dir * (t + tc + 0.5 * dc); let hc = heightOf(pc, alt); let qc = camAdv + pc.xz;
+          if (VU.d.w > 0.5 && volIn(qc, hc)) { cs += textureSampleLevel(volF, linV, volUvw(qc, hc), 0.0).g * dc; tc += dc; dc *= 1.8; continue; }
+          cs += max(cloudDensity(qc, hc, wxAt(qc), select(max(dc, 20.0), dc, rimFine), rimFine && dc < 90.0), 0.0) * dc;
+          tc += dc; dc *= 1.8;
+        }
+        chord = cs * CU.dens.x; tauIn = 0.0; nrmAge = 1000.0;
         d = max(cloudDensity(q, h, w, sp, fine), 0.01);
       }
       prevEmpty = false; nLit += 1.0;
       if (CU.misc.y > 7.5 && CU.misc.y < 8.5 && front < 0.0) { dbgC = vec3f(gBody, 1.0 - gBody, 0.2); }
+      if (CU.misc.y > 10.5 && CU.misc.y < 11.5 && front < 0.0) { dbgC = vec3f(min(t / 5000.0, 1.0), fract(t / 500.0), 0.0); }   // 11: distance to the first cloud, r = t / 5 km, g = t mod 500 m
       let vis = gVis; let instV = gInst; let bodyV = gBody;   // (the light march below overwrites these)
       if (CU.misc.y > 1.5 && CU.misc.y < 2.5 && front < 0.0) { dbgC = textureSampleLevel(baseT, linR, vec3f(q.x, h, q.y) / CU.shape.x, 0.0).rgb * 0.05; }
       if (CU.misc.y > 0.5 && CU.misc.y < 1.5) { dbgC += vec3f(0.002); }
       // Extinction: physical near the eye; where a step is longer than a few free paths the cloud is opaque within
       // it either way, so the optical depth per step is capped (keeps far clouds from being lit at a dead depth).
       let sig0 = CU.dens.x;
+      // Optical size of the cloud here (sizeG, R01): column radius times extinction; the far field's bodies are big.
+      // (Not below the smallest cloud the fit saw, tR 25: production's humilis go down to tR 8, and extrapolated there
+      // the term took most of their light, r45.)
+      let gS = select(sizeG(max(sig0 * max(instV.a.z, instV.b.z), 25.0)), 1.0, bodyV > 0.5 || max(instV.a.z, instV.b.z) <= 0.0);
       let sig = d * min(sig0, CU.misc.w / dt);
       let Tstep = exp(-sig * dt);
       let hKm = max(h * 0.001, 0.0005);
@@ -551,13 +818,23 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
         // isotropic source with the same attenuation (which is what makes a face turned from the sun darker than one
         // turned to it: Lommel-Seeliger); then two slower, broader octaves and a deep one for the glow inside
         // (Wrenninge's octaves; the weights sum to the fluence a conservative medium holds near its lit surface).
-        S += Esun * (pSun * exp(-tau) + msK * msFit(tau, p1, 0.4 + 0.6 * vis.x));
+        S += Esun * (pSun * exp(-tau) + msK * msFit(tau, p1, 0.4 + 0.6 * vis.x, gS));
+        // The forward rim (the lab's term 15): HG 0.8 through the cloud still ahead of this point along the ray.
+        // (The phase held at its value 20 degrees off the sun, the closest the fit saw: nearer the sun it drew every
+        // cloud with a neon outline, r45 among3.)
+        S += Esun * msK * MS_FIT[10] * hgP(min(cosVS, 0.94), 0.8) * exp(-max(chord - tauIn, 0.0));
         // The face's own orientation to the sun (the lab's term 9, fitted): lit faces squarely to the sun are brighter
         // than the optical depth alone says (side light: lit tercile 0.72 -> 0.92 of the path tracer, F03). The far
         // field has no normal: its mean, 0.3.
-        let ns = select(sat(dot(specNormal(q, h - CU.layer.x, instV), sun)), 0.3, bodyV > 0.5);
-        S += Esun * msK * MS_FIT[8] * ns * exp(-0.1 * tau) / PI;
-        if (CU.misc.y > 8.5 && front < 0.0) { dbgC = select(specNormal(q, h - CU.layer.x, instV) * 0.5 + 0.5, vec3f(ns), CU.misc.y > 9.5); }
+        if (nrmAge >= CU.far.w) { nrmC = specNormal(q, h - CU.layer.x, instV); nrmAge = 0.0; }
+        nrmAge += 1.0;
+        let nrm = nrmC;
+        let ns = select(sat(dot(nrm, sun)), 0.3, bodyV > 0.5);
+        S += Esun * msK * (MS_FIT[8] + MS_FIT[12] * gS) * ns * exp(-0.1 * tau) / PI;
+        // Lommel-Seeliger on the same normal (the lab's term 10, F05): a face lit squarely and seen obliquely glows.
+        let mv = select(sat(-dot(nrm, dir)), 0.5, bodyV > 0.5);
+        S += Esun * msK * MS_FIT[9] * ns / (ns + mv + 0.05) * exp(-0.1 * tau) / PI;
+        if (CU.misc.y > 8.5 && CU.misc.y < 10.5 && front < 0.0) { dbgC = select(specNormal(q, h - CU.layer.x, instV) * 0.5 + 0.5, vec3f(ns), CU.misc.y > 9.5); }
         if (CU.misc.y > 2.5 && CU.misc.y < 3.5) { dbgC += T * (1.0 - Tstep) * vec3f(tau / 40.0); }
       }
       if (CU.misc.y > 4.5) { S = vec3f(0.0); }
@@ -569,7 +846,7 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       // (In a modelled cloud the baked visibility says how much of each reaches the point through the cloud itself.)
       // (Mean radiance = irradiance / pi; the fitted weights are the lab's terms 5 and 6. Where no modelled cloud is,
       // vis is 1 and the column above and below the point stands in for it.)
-      S += (Eup * MS_FIT[4] * (0.75 * exp(-0.09 * tauUp) + 0.25 * exp(-0.6 * tauUp)) * vis.x + Edn * MS_FIT[5] * exp(-0.12 * tauDn) * vis.y) * (CU.light.y / PI);
+      S += (Eup * (MS_FIT[4] + MS_FIT[13] * gS) * (0.75 * exp(-0.09 * tauUp) + 0.25 * exp(-0.6 * tauUp)) * vis.x + Edn * (MS_FIT[5] + MS_FIT[13] * gS) * exp(-0.12 * tauDn) * vis.y) * (CU.light.y / PI);
       // Energy-conserving integration of the step; the air between the eye and the step dims it and adds its own light
       // in proportion to the opacity gained here (integration by parts of the air's in-scatter behind the cloud).
       if (CU.misc.y > 3.5 && CU.misc.y < 4.5) { S = S - S; }
@@ -583,13 +860,14 @@ fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)
       L += T * Ta * Sint + gain * inS;
       if (front < 0.0) { front = t; }
       wd += gain * t; ws += gain;
+      tauIn += sig * dt;
       T *= Tstep;
       tPrev = t;
       t += dt;
     }
     if (CU.misc.y > 7.5) { } else if (CU.misc.y > 6.5) { dbgC = vec3f(nSkip, nNear, nLit) / f32(N); } else if (CU.misc.y > 5.5) { let u = f32(used) / f32(N); dbgC = vec3f(select(0.0, 1.0, used >= N && T >= 0.004 && t < tEnd), u, 0.0); }
     usedN = used;
-    if (T < 0.004) { T = 0.0; }
+    if (T < CU.far.z) { T = 0.0; }
   }
   if (cirT > 0.0 && !cirFirst) {
     L += T * cirL; wd += T * cirA * cirT; ws += T * cirA; if (front < 0.0) { front = cirT; }
@@ -637,15 +915,23 @@ const RESOLVE_FS = FRAME_WGSL + CLOUD_U_WGSL + /* wgsl */`
 @group(0) @binding(6) var linC: sampler;
 struct ResOut { @location(0) color: vec4f, @location(1) aux: vec4f }
 fn bayer(k: u32) -> vec2f { return vec2f(f32(((k + 1u) >> 1u) & 1u), f32(k & 1u)); }
+// The march takes one of the K x K output pixels a march texel covers each frame (K = CU.far.y: 2, a quarter of
+// the pixels a frame; 4, a sixteenth, Nubis-style), in an ordered-dither sequence so each frame's are spread out.
+fn subOff(f: u32) -> vec2f {
+  var b16 = array<u32, 16>(0u, 10u, 2u, 8u, 5u, 15u, 7u, 13u, 1u, 11u, 3u, 9u, 4u, 14u, 6u, 12u);
+  if (CU.far.y > 2.5) { let b = b16[f % 16u]; return vec2f(f32(b % 4u), f32(b / 4u)); }
+  return bayer(f % 4u);
+}
 @fragment fn fs(i: FsOut) -> ResOut {
   var o: ResOut;
   let px = floor(i.pos.xy);
-  let off = bayer(u32(F.misc.y) % 4u);
-  let block = floor(px * 0.5);
-  let fresh = all(px - block * 2.0 == off);
+  let K = CU.far.y;
+  let off = subOff(u32(F.misc.y));
+  let block = floor(px / K);
+  let fresh = all(px - block * K == off);
   let qres = CU.res.zw;
-  // This frame's samples sit at half-res positions 2 b + off + 0.5: interpolate them at this pixel.
-  let uvq = ((px - off) * 0.5 + 0.5) / qres;
+  // This frame's samples sit at positions K b + off + 0.5: interpolate them at this pixel.
+  let uvq = ((px - off) / K + 0.5) / qres;
   var cur = textureSampleLevel(curT, linC, uvq, 0.0);
   var curAux = textureSampleLevel(curAuxT, linC, uvq, 0.0);
   let bi = vec2i(block); let qmax = vec2i(qres) - 1;
@@ -733,7 +1019,7 @@ const COMPOSITE_FS = FRAME_WGSL + ATMOS_WGSL + /* wgsl */`
 }`;
 
 export const WGSL = { ...Object.fromEntries(Object.entries(NOISE_WGSL).map(([k, v]) => ["noise-" + k, v])), "weather-gen": WX_WGSL.gen, shadow: SHADOW_FS, march: MARCH_FS, resolve: RESOLVE_FS, composite: COMPOSITE_FS };
-export const PASS_NAMES = ["cloud-shadow", "cloud-march", "cloud-resolve", "cloud-composite"];
+export const PASS_NAMES = ["cloud-shadow", "cloud-volume", "cloud-march", "cloud-resolve", "cloud-composite"];
 
 export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView = null, width, height, weather = "scattered", quality = {} }) {
   const { device } = gpu;
@@ -763,20 +1049,43 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   const pResolve = await fullscreenPipeline(gpu, "cloud resolve", RESOLVE_FS, [F16, F16]);
   const pComposite = await fullscreenPipeline(gpu, "cloud composite", COMPOSITE_FS, [{ format: F16, blend: blendOver }]);
 
+  // The cloud volume (VOL_FIELD_CS, VOL_LIGHT_CS): two 3D textures, the bake's pipelines, and up to VOL_JOBS regions
+  // a frame, each with its own small uniform.
+  const volTex = (label) => device.createTexture({ label, format: F16, dimension: "3d", size: [VOL_N, VOL_NY, VOL_N], usage: U.STORAGE_BINDING | U.TEXTURE_BINDING | U.COPY_SRC });
+  const volFT = volTex("cloud volume field"), volLT = volTex("cloud volume light");
+  const linV = device.createSampler({ minFilter: "linear", magFilter: "linear", addressModeU: "repeat", addressModeV: "clamp-to-edge", addressModeW: "repeat" });
+  const VUf = new Float32Array(20);
+  const vuBuf = device.createBuffer({ size: VUf.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const VOL_JOBS = 4;
+  const brBufs = Array.from({ length: VOL_JOBS }, () => device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  const cs = async (label, code, entryPoint) => device.createComputePipeline({ label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint } });
+  const pVolF = await cs("cloud volume field", VOL_FIELD_CS, "field"), pVolL = await cs("cloud volume light", VOL_LIGHT_CS, "light");
+  const pVolE = await cs("cloud volume edt", VOL_EDT_CS, "edt");
+  const edtTex = (label) => device.createTexture({ label, format: "r32float", dimension: "3d", size: [VOL_N, VOL_NY, VOL_N], usage: U.STORAGE_BINDING | U.TEXTURE_BINDING });
+  const volDA = edtTex("cloud volume distance"), volDB = edtTex("cloud volume distance (pass)");
+  const axBufs = [0, 1, 2].map((a) => { const b = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, new Float32Array([a, 0, 0, 0])); return b; });
   const FB = { binding: 0, resource: { buffer: frameBuffer } }, CB = { binding: 1, resource: { buffer: cuBuf } };
   const dens = [FB, CB, { binding: 2, resource: wx.view }, { binding: 3, resource: noise.base.createView() }, { binding: 4, resource: noise.detail.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: linR },
-    { binding: 14, resource: wx.instViews[0] }, { binding: 15, resource: wx.instViews[1] }, { binding: 16, resource: spec.view }];;
+    { binding: 14, resource: wx.instViews[0] }, { binding: 15, resource: wx.instViews[1] }, { binding: 16, resource: spec.view }, { binding: 17, resource: wx.instViews[2] }];
   const gShadow = device.createBindGroup({ layout: pShadow.getBindGroupLayout(0), entries: dens });
+  const VB = { binding: 19, resource: { buffer: vuBuf } };
+  const gVolF = brBufs.map((b) => device.createBindGroup({ layout: pVolF.getBindGroupLayout(0), entries: [...dens, VB, { binding: 20, resource: { buffer: b } }, { binding: 21, resource: volFT.createView() }] }));
+  // Axis x: occupancy -> A; y: A -> B; z: B -> A (the march reads A).
+  const gVolE = [[volFT, volDB, volDA], [volFT, volDA, volDB], [volFT, volDB, volDA]].map(([o, i, out], a) => device.createBindGroup({ layout: pVolE.getBindGroupLayout(0), entries: [VB, { binding: 20, resource: { buffer: axBufs[a] } },
+    { binding: 26, resource: o.createView() }, { binding: 27, resource: i.createView() }, { binding: 28, resource: out.createView() }] }));
+  const gVolL = brBufs.map((b) => device.createBindGroup({ layout: pVolL.getBindGroupLayout(0), entries: [CB, { binding: 5, resource: linC }, VB, { binding: 20, resource: { buffer: b } },
+    { binding: 22, resource: volFT.createView() }, { binding: 23, resource: volLT.createView() }, { binding: 24, resource: linV }, { binding: 11, resource: shadowView }, { binding: 13, resource: { buffer: csBuf } }] }));
   const gMarch = device.createBindGroup({ layout: pMarch.getBindGroupLayout(0), entries: [...dens,
     { binding: 7, resource: atmo.trans.createView() }, { binding: 8, resource: atmo.sky.createView() }, { binding: 9, resource: atmo.ap.createView() },
-    { binding: 10, resource: atmo.irr.createView() }, { binding: 11, resource: shadowView }, { binding: 12, resource: atmo.linWrapU }, { binding: 13, resource: { buffer: csBuf } }] });
+    { binding: 10, resource: atmo.irr.createView() }, { binding: 11, resource: shadowView }, { binding: 12, resource: atmo.linWrapU }, { binding: 13, resource: { buffer: csBuf } },
+    VB, { binding: 22, resource: volFT.createView() }, { binding: 24, resource: linV }, { binding: 25, resource: volLT.createView() }, { binding: 26, resource: volDA.createView() }] });
   // What depends on the output's size: the quarter-resolution march targets, the half-resolution history, and the
   // groups that read them and the scene's depth. resize() rebuilds them (the noise, weather and shadow maps stay).
   let sized = [], marchTex = null, marchView, marchAuxView, histViews, gResolve, gComposite;
   function resize({ depthView, hdrView: hv = null, width, height }) {
     for (const t of sized) t.destroy();
     // The march is 1 / div of the render size each way; the history (and so the picture) twice that.
-    qw = Math.ceil(width / Qd.div); qh = Math.ceil(height / Qd.div); hw = qw * 2; hh = qh * 2;
+    qw = Math.ceil(width / Qd.div); qh = Math.ceil(height / Qd.div); hw = qw * Qd.hf; hh = qh * Qd.hf;
     const marchT = mk("cloud march", qw, qh), marchAuxT = mk("cloud march aux", qw, qh);
     const hist = [0, 1].map((k) => ({ color: mk("cloud hist" + k, hw, hh), aux: mk("cloud hist aux" + k, hw, hh) }));
     sized = [marchT, marchAuxT, ...hist.flatMap((h) => [h.color, h.aux])]; marchTex = marchT;
@@ -792,15 +1101,46 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   let flip = 0, histValid = false, lastAdv = [0, 0], frames = 0;
   let shStrip = 0, shLayer = 0, shBack = null, shFront = null;
   const state = { ...DEFAULT_STATE };
-  // Quality. tier "ultra" (the look-dev default: quality first) marches at half resolution and resolves at full;
+  // Quality. tier "ultra" (the look-dev default) marches at quarter resolution, one of each 4 x 4 pixels a frame
+  // (Nubis-style, hf 4), and resolves at full (2.6x cheaper than half resolution, FLIP 0.03 against it; p03, v03);
   // "high" marches at quarter resolution with a third of the steps (the frame-budget tier, to be earned back).
   const TIERS = {
-    ultra: { div: 2, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
-    high: { div: 4, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
+    ultra: { div: 4, hf: 4, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95 },
+    high: { div: 4, hf: 2, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9 },
   };
-  const Qd = { minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
+  const Qd = { lwc: [0, 0.667, 0.4, 3.0], thin: 1, tEnd: 0.004, nrmEvery: 1, rimFine: 0, vol: 0, volLight: 0, volFrom: 0, volRim: 0, lightLod: 0, otherCap: 0, volTexel: 96, coarseFirst: 0, fineMargin: 120, lightFine: 4, minStep: 36, growth: 0.014, tauCap: 3.0, ramp: 4, billow: 0.28, soft: 12, ms: 1.0, ambient: 1.0, farShadow: 1.0, sigma: 0.05, blend: 0.22, rays: 0.55, on: true,
     ...TIERS[quality.tier ?? "ultra"], ...quality };
 
+  // The core's thermals (web/wx/thermals.js), when the air has them: the humilis sit on its living updrafts, the
+  // bigger clouds cluster where they are strong, the base is its condensation level and the depth its mixed layer's.
+  // The core frame (north, east m from the start) is the world's (x east, z south) shifted by conv.world (m: where
+  // the core's origin is in world x, z; default 0, 0). The wind that carries the field is the thermals' drift, so a
+  // cloud stays over its updraft. The field is redrawn as updrafts are born and die (every 30 s of sim time).
+  let conv = null, thField = null, thKey = "";
+  function setConvection(c, { world = [0, 0], t0 = 0 } = {}) {
+    conv = c ? { ...c, world, t0 } : null; thField = c ? createThermals(c) : null; thKey = "";
+    if (!conv) { wx.setThermals(null); histValid = false; return; }
+    const [dn, de] = c.drift, spd = Math.hypot(dn, de);
+    state.wind = [((Math.atan2(de, dn) * 180 / Math.PI) + 180 + 360) % 360, spd];
+    state.base = c.cloudBase;
+    histValid = false;
+  }
+  function thermalsFor(camQ, time) {
+    const t = time + conv.t0, N = wx.TH_N, cell = thField.cell;
+    const ox = conv.world[0] - state.offset[0], oz = conv.world[1] - state.offset[1];
+    const camN = oz - camQ[1], camE = camQ[0] - ox;
+    const i0 = Math.floor(camN / cell) - N / 2, j0 = Math.floor(camE / cell) - N / 2;
+    const key = [i0, j0, Math.floor(t / 30)].join();
+    if (key === thKey) return;
+    thKey = key;
+    const data = new Float32Array(N * N * 4), dn = conv.drift[0] * t, de = conv.drift[1] * t;
+    for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
+      const u = thField.updraft(i0 + a, j0 + b, t), o = (a * N + b) * 4;
+      data[o] = u.centre[1] - de + ox; data[o + 1] = -(u.centre[0] - dn) + oz; data[o + 2] = u.strength > 0.05 ? u.strength : 0;
+    }
+    const depth = Math.max(conv.elevation + conv.zi * 1.15 - conv.cloudBase, 50);
+    wx.setThermals({ data, cell, i0, j0, origin: [ox, oz], depth, key });
+  }
   function setWeather(w) {
     if (typeof w === "string") { if (PRESETS[w]) Object.assign(state, PRESETS[w], { preset: w }); else if (w === "off") Qd.on = false; }
     else if (w) Object.assign(state, w);
@@ -816,6 +1156,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     const to = (state.wind[0] + 180) * RAD, wdir = [Math.sin(to), -Math.cos(to)];
     const adv = [wdir[0] * state.wind[1] * time + state.offset[0], wdir[1] * state.wind[1] * time + state.offset[1]];
     const shell = shellThickness(state);
+    if (conv) thermalsFor([eye[0] - adv[0], eye[2] - adv[1]], time);
     wx.update([eye[0] - adv[0], eye[2] - adv[1]], alt, state, shell);
     const r = wx.rects();
     for (let k = 0; k < 3; k++) CUf.set(r[k], k * 4);
@@ -835,23 +1176,68 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
         const snap = ext / SHADOW_N * 4, cx = Math.round(eye[0] / snap) * snap, cz = Math.round(eye[2] / snap) * snap;
         return [cx - ext / 2, cz - ext / 2, 1 / ext, ext];
       });
-      shBack = { rects, sun: [sun[0] / sy, sun[2] / sy, sy], adv: [adv[0], adv[1]] };
+      shBack = { rects, sun: [sun[0] / sy, sun[2] / sy, sy], adv: [adv[0], adv[1]], ext: [hBot, hTop] };
     }
     CUf.set(shBack.rects[0], 40); CUf.set(shBack.rects[1], 44);
     CUf.set([shBack.sun[0], shBack.sun[1], shBack.sun[2], state.cirrusAlt], 48);
     CUf.set([histValid ? 1 : 0, Qd.debug ?? 0, Qd.ramp, Qd.tauCap], 52);
     CUf.set([Qd.ms, Qd.ambient, Qd.gCap, Qd.farShadow], 56);
     CUf.set([hBot, hTop, shBack.adv[0], shBack.adv[1]], 60);
-    CUf.set([Qd.skin, Qd.blend, 1.5 * 2 * tanY / qh, Qd.rays], 64);
+    CUf.set([Qd.skin, Qd.blend, 1.5 * 2 * tanY / (hh / 2), Qd.rays], 64);
+    CUf.set(Qd.lwc, 68);
+    CUf.set([Qd.thin, Qd.hf, Qd.tEnd, Qd.nrmEvery], 72);
+    CUf.set([Qd.rimFine, Qd.coarseFirst, Qd.fineMargin, Qd.lightFine], 76);
     device.queue.writeBuffer(cuBuf, 0, CUf);
     if (!shFront) writeShadowU(null);
+    planVolume([eye[0] - adv[0], eye[2] - adv[1]], hBot, hTop, sun);
     lastAdv = adv;
+  }
+
+  // The volume's bake plan for this frame: everything when the window jumps or the weather or shell changes; the
+  // newly uncovered slabs when the camera moves on; and a sixteenth of the window refreshed a frame (round robin: the
+  // field follows the distance thinning about the camera and the thermals, the light the sun).
+  const vol = { key: "", i0: 0, k0: 0, row: 0, jobs: [] };
+  function planVolume(camQ, hBot, hTop, sun) {
+    vol.jobs = [];
+    const on = Qd.vol || Qd.volLight || Qd.volRim;
+    const tx = Qd.volTexel, ty = (hTop - hBot) / VOL_NY, N = VOL_N;
+    const i0 = Math.floor(camQ[0] / tx) - N / 2, k0 = Math.floor(camQ[1] / tx) - N / 2;
+    const key = [hBot, hTop, tx, JSON.stringify(state), thKey, sun.map((v) => Math.round(v * 50)).join()].join();
+    const job = (i, k, ni, nk, light = true, field = true) => vol.jobs.push({ r: [i, k, ni, nk], light, field });
+    if (!on) { vol.key = ""; }
+    else if (key !== vol.key || Math.abs(i0 - vol.i0) >= N || Math.abs(k0 - vol.k0) >= N) {
+      job(i0, k0, N, N);
+    } else {
+      const di = i0 - vol.i0, dk = k0 - vol.k0;
+      if (di > 0) job(vol.i0 + N, k0, di, N); else if (di < 0) job(i0, k0, -di, N);
+      if (dk > 0) job(i0, vol.k0 + N, N, dk); else if (dk < 0) job(i0, k0, N, -dk);
+      const n = N / 16; vol.row = (vol.row + 1) % 16;
+      if (vol.jobs.length < VOL_JOBS) job(i0, k0 + vol.row * n, N, n);
+    }
+    if (on) { vol.key = key; vol.i0 = i0; vol.k0 = k0; }
+    vol.jobs.forEach((j, n) => device.queue.writeBuffer(brBufs[n], 0, new Float32Array(j.r)));
+    const diag = Math.hypot(tx, tx, ty);
+    VUf.set([1.4 * (diag / 2 + Qd.fineMargin), diag / 2, Qd.lightLod, Qd.otherCap ? 1 : 0], 16);
+    VUf.set([tx, ty, N, VOL_NY, hBot, hTop, i0, k0, Qd.vol ? 1 : 0, diag + Qd.fineMargin, Qd.volLight ? 1 : 0, Qd.volFrom, sun[0], sun[1], sun[2], Qd.volRim ? 1 : 0]);
+    device.queue.writeBuffer(vuBuf, 0, VUf);
+  }
+  function encodeVolume(enc, prof) {
+    if (!vol.jobs.length) return;
+    const pass = enc.beginComputePass({ timestampWrites: prof?.writes("cloud-volume") });
+    const go = (j, n) => pass.dispatchWorkgroups(Math.ceil(j.r[2] / 4), VOL_NY / 4, Math.ceil(j.r[3] / 4));
+    pass.setPipeline(pVolF); vol.jobs.forEach((j, n) => { if (j.field) { pass.setBindGroup(0, gVolF[n]); go(j, n); } });
+    if (vol.jobs.some((j) => j.field)) {
+      pass.setPipeline(pVolE);
+      for (let a = 0; a < 3; a++) { pass.setBindGroup(0, gVolE[a]); pass.dispatchWorkgroups(Math.ceil((a === 1 ? VOL_N * VOL_N : VOL_N * VOL_NY) / 64)); }
+    }
+    pass.setPipeline(pVolL); vol.jobs.forEach((j, n) => { if (j.light) { pass.setBindGroup(0, gVolL[n]); go(j, n); } });
+    pass.end();
   }
 
   /** The lookup's uniform: the finished maps `m` in the pair of layers `shLayer`, or none yet. */
   function writeShadowU(m) {
     if (m) { CSf.set(m.rects[0], 0); CSf.set(m.rects[1], 4); CSf.set([m.sun[0], m.sun[1], m.sun[2], 0], 8); }
-    CSf.set([m && Qd.on ? 1 : 0, shLayer, 0, 0], 12);
+    CSf.set([m && Qd.on ? 1 : 0, shLayer, m ? m.ext[0] : 0, m ? m.ext[1] - m.ext[0] : 1], 12);
     device.queue.writeBuffer(csBuf, 0, CSf);
   }
   function encodeShadow(enc, prof) {
@@ -872,6 +1258,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   function encode(enc, prof) {
     if (!Qd.on || !gResolve || !hdrView) return;
     flip = 1 - flip;
+    encodeVolume(enc, prof);
     let pass = enc.beginRenderPass({ colorAttachments: [marchView, marchAuxView].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })), timestampWrites: prof?.writes("cloud-march") });
     pass.setPipeline(pMarch); pass.setBindGroup(0, gMarch); pass.draw(3); pass.end();
     pass = enc.beginRenderPass({ colorAttachments: [histViews[flip].color, histViews[flip].aux].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })), timestampWrites: prof?.writes("cloud-resolve") });
@@ -882,7 +1269,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   }
 
   return {
-    state, quality: Qd, setWeather, update, encodeShadow, encode, resize,
+    state, quality: Qd, setWeather, setConvection, update, encodeShadow, encode, resize,
     /** The HDR target to composite into, when it did not exist yet at creation. */
     setTarget(view) { hdrView = view; },
     resetHistory() { histValid = false; shFront = null; shStrip = 0; },
@@ -910,6 +1297,24 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
       }
       buf.unmap(); buf.destroy();
       return { rays: n, steps: Qd.steps, mean: sum.map((v) => +(v / n).toFixed(4)), exhausted: +(full / n).toFixed(4), usedDeciles: hist.map((v) => +(v / n).toFixed(3)) };
+    },
+    /** The baked volume, read back (a measurement): per height layer, the share of occupied texels, the mean coarse
+     *  distance and density; the window and texel sizes. */
+    async volStats() {
+      const row = VOL_N * 8, buf = device.createBuffer({ size: row * VOL_N * VOL_NY, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const e = device.createCommandEncoder();
+      e.copyTextureToBuffer({ texture: volFT }, { buffer: buf, bytesPerRow: row, rowsPerImage: VOL_NY }, [VOL_N, VOL_NY, VOL_N]);
+      device.queue.submit([e.finish()]); await buf.mapAsync(GPUMapMode.READ);
+      const d = new Uint16Array(buf.getMappedRange());
+      const half = (v) => { const ex = (v >> 10) & 31, m = v & 1023; return (v & 0x8000 ? -1 : 1) * (ex === 0 ? m * 2 ** -24 : ex === 31 ? Infinity : (1 + m / 1024) * 2 ** (ex - 15)); };
+      const layers = [];
+      for (let y = 0; y < VOL_NY; y += 4) {
+        let occ = 0, dist = 0, dens = 0, n = 0;
+        for (let z = 0; z < VOL_N; z += 2) for (let x = 0; x < VOL_N; x += 2) { const o = ((z * VOL_NY + y) * VOL_N + x) * 4; dist += half(d[o]); dens += half(d[o + 1]); occ += half(d[o + 2]); n++; }
+        layers.push([y, +(occ / n).toFixed(3), Math.round(dist / n), +(dens / n).toFixed(4)]);
+      }
+      buf.unmap(); buf.destroy();
+      return { VU: [...VUf], layers };
     },
     info: () => ({ preset: state.preset, shell: shellThickness(state), weatherRedraws: wx.redraws(), res: { march: [qw, qh], resolve: [hw, hh] }, quality: { ...Qd } }),
   };
