@@ -484,8 +484,10 @@ async def main():
     assert not errors, errors
     assert flight["status"] == 0 and flight["contacts"] == 0, "expected to be flying"
     assert verdict.startswith("Replay matched"), verdict
-    assert [l["id"] for l in layers] == LAYERS[0] and all(l["on"] for l in layers), layers
-    assert [l["on"] for l in off] == [l != LAYERS[1] for l in LAYERS[0]], off
+    training = ["approach", "ils"]
+    assert [l["id"] for l in layers] == LAYERS[0] + training, layers
+    assert [l["on"] for l in layers] == [True] * len(LAYERS[0]) + [False] * len(training), layers
+    assert [l["on"] for l in off] == [l != LAYERS[1] for l in LAYERS[0]] + [False] * len(training), off
     # The reservoir, over its interior (RESERVOIR): in view, drawn (the median pixel changes with the layer by more than 30
     # levels, the threshold the single probe pixel had, i.e. at least half the interior changes), most of it not glint,
     # and water-coloured (the median pixel bluer than red by more than 10 levels, the probe's threshold; the glint

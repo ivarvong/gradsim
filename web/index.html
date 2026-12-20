@@ -79,6 +79,25 @@
   #brief .primary { min-height: 52px; font-size: 17px; }
   #menu { position: fixed; z-index: 10; }
   #menu .value { min-width: 64px; text-align: center; font: 600 17px var(--mono); }
+  #training { position:fixed; pointer-events:none; z-index:2; left:calc(env(safe-area-inset-left,0px) + 12px);
+    top:calc(env(safe-area-inset-top,0px) + 145px); display:grid; gap:6px; width:210px; color:#f4f6f8; }
+  #training.jet { left:auto; right:calc(env(safe-area-inset-right,0px) + 12px); }
+  #training section { background:rgba(8,19,29,.87); box-shadow:0 4px 16px #0002; border:1px solid #ffffff29;
+    border-radius:10px; padding:10px 12px; font:500 12px/1.55 var(--font); }
+  #training header, #training div { display:flex; align-items:baseline; justify-content:space-between; gap:5px; }
+  #training header { font:700 10px/1.5 var(--font); letter-spacing:.06em; color:#ffca78; }
+  #training div { color:#c1d0dd; }
+  #training b { color:white; font:600 12px/1.5 var(--mono); }
+  #training #aim { font-size:21px; color:#5cdaff; }
+  #training .pair { border-top:1px solid #ffffff29; margin-top:5px; padding-top:5px; }
+  #training .pair b { color:#5cdaff; }
+  @media (max-width:700px), (max-height:600px) {
+    #training { transform:scale(.78); transform-origin:top left; top:calc(env(safe-area-inset-top,0px) + 125px); left:6px; }
+    #training.jet { transform-origin:top right; }
+    #training section { padding:5px 7px; line-height:1.3; }
+    #training .pair { padding-top:1px; margin-top:1px; }
+    #training #aim { font-size:15px; }
+  }
   #layers { display: flex; flex-direction: column; gap: 4px; }
   #layers label { background: rgba(255,255,255,.04); border: 1px solid var(--hair); border-radius: var(--radius); display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; }
   #layers input { width: 22px; height: 22px; accent-color: var(--cyan); }
@@ -344,6 +363,24 @@
   <div id="helpBody"></div>
 </div>
 <div id="msg"></div>
+<aside id="training" aria-label="Optional training layers">
+  <section id="approachCard" hidden>
+    <header>TRAINING <span id="pathTitle"></span></header>
+    <div>Angle to aim <b id="aim"></b></div>
+    <div><span id="aimOffset"></span><b id="rangeAim"></b></div>
+    <div class="pair">Centerline <b id="lateral"></b></div>
+    <div>Drift <b id="drift"></b></div>
+    <div class="pair">Glidepath <b id="pathError"></b></div>
+    <div>Error rate <b id="pathTrend"></b></div>
+    <div class="pair">Closing <b id="closing"></b></div>
+    <div>On-path V/S <b id="pathRate"></b></div>
+  </section>
+  <section id="ilsCard" hidden>
+    <header>ILS TRAINING <span id="ilsTitle"></span></header>
+    <div>LOC needle <b id="locSignal"></b></div>
+    <div>GS needle <b id="gsSignal"></b></div>
+  </section>
+</aside>
 <button hidden id="pilotSeat" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 8px);left:50%;transform:translateX(-50%);z-index:11;font-size:13px;color:var(--cyan)">Dual controls</button>
 <div id="result" role="status" aria-live="polite"></div>
 <div id="impact" aria-hidden="true"></div>

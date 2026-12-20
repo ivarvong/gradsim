@@ -59,6 +59,7 @@ def main():
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--frames", type=Path, help="New directory for cockpit images")
     parser.add_argument("--vehicle", default="c172", choices=["c172", "sr71"])
+    parser.add_argument("--show", choices=["approach", "ils"], action="append", help="Opt in to a training layer. Repeat for both.")
     parser.add_argument("--webgl", action="store_true")
     args = parser.parse_args()
     if args.frames:
@@ -69,6 +70,8 @@ def main():
             browser = p.chromium.launch(channel="chrome", headless=args.headless, args=["--enable-gpu"])
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             url = f"http://127.0.0.1:{server.server_port}/?mode=flight&vehicle={args.vehicle}&start=final&pilot=dual&t=2026-11-26T20:29:00Z"
+            if args.show:
+                url += "&show=" + ",".join(dict.fromkeys(args.show))
             page.goto(url + ("&r=1" if args.webgl else ""))
             fly(page, args.frames)
             browser.close()

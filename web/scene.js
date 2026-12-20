@@ -10,6 +10,7 @@
 // cannot be this scene's state is `{ ok: false, error }` there: the scene still opens as the query starts it, and the
 // page says why the state was not restored.
 
+import { trainingLayers } from "./training.js";
 import { fleet, aircraftFor } from "./aircraft/fleet.js";
 import { decodeState, stateText, logText, summary, scenarioHash } from "./state-url.js";
 import { orbitText, decodeOrbit, orbitSummary } from "./orbit-link.js";
@@ -288,8 +289,9 @@ function parseQuery(search, catalog) {
   // Layers switched against the mode's defaults. They change the picture, so they are scene, not tool flags.
   for (const k of ["hide", "show"]) {
     const ids = q.has(k) ? q.get(k).split(",") : [];
-    const bad = ids.find((id) => !LAYERS.includes(id));
-    if (bad !== undefined) return fail("bad-parameter", `${k} lists layers by id, and “${bad}” is not one. Layers: ${LAYERS.join(", ")}.`);
+    const allowed = mode === "flight" ? [...LAYERS, ...trainingLayers.map(l => l.id)] : LAYERS;
+    const bad = ids.find((id) => !allowed.includes(id));
+    if (bad !== undefined) return fail("bad-parameter", `${k} lists layers by id, and “${bad}” is not one. Layers: ${allowed.join(", ")}.`);
     if (new Set(ids).size !== ids.length) return fail("bad-parameter", `${k} names a layer twice.`);
     parsed.scene[k] = ids;
   }

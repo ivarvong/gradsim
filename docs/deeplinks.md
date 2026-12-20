@@ -23,7 +23,7 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 | `wxs` | The weather itself, a fetched record in about 200 characters (`web/wx/blob.js`): the link flies the same air with no fetch. With `wx`, it must be that station's and hour's. |
 | `wet` | Runway wetness, 0 to 1. Flight only. |
 | `view` | `cockpit`, `chase`, `tower`, `eye`. Flight only. Absent: the layout's own default. |
-| `hide`, `show` | Scene layers switched against the mode's defaults, by id, comma-separated (`hide=clouds,objects`). Ids: `LAYERS` in `web/scene.js`. Flight and observe. A layer the place does not have is named in a message and the rest of the link opens. |
+| `hide`, `show` | Scene layers switched against the mode's defaults, by id, comma-separated (`hide=clouds,objects`). Flight and observe use `LAYERS` in `web/scene.js`. Flight also accepts `show=approach` and `show=ils` independently or together. These training layers are off by default for both the screen and dual pilot feed. A layer the place does not have is named in a message and the rest of the link opens. |
 | `lat`, `lon` | Degrees. A pair. The smallest region that contains the point and supports the mode. |
 | `h` | Metres, −500 to 100000. |
 | `ref` | `ellipsoid` (default), `ground`, `msl`. |

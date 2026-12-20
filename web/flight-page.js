@@ -6,6 +6,7 @@ import { createSr71Page } from "./sr71-page.js";
 import { loadCoarsePhysics } from "./world/conus.js";
 import { fleet } from "./aircraft/fleet.js";
 import { flightRuntime } from "./aircraft/runtime.js";
+import { trainingLayers, approachGeometry, ilsMonitor, displayTraining } from "./training.js";
 import { pilotCommand } from "./flight-deck.js";
 import { wantsHero } from "./gfx/flight-renderer.js";
 import { createRendererAsync, prestartRenderer, cameraFromSnapshot, newCamera } from "./render.js";
@@ -326,7 +327,7 @@ const KEY_ACTIONS = {
   time() { advanceTime(); },
   switchStart() { switchStart(); },
   view() { cycleView(); },
-  layer(i) { toggleLayer(i); },
+  layer(i) { if (renderer?.layers()[i]) toggleLayer(i); },
   pause() { if (briefShown) { closeBrief(); setPaused(false); } else setPaused(!paused); },
   menu() { openMenu(!menuOpen()); },
   help() { openHelp(!helpOpen()); },
@@ -708,6 +709,7 @@ function deckRead() {
     pilot: modelSeat ? "model" : "human", paused, mode, view: view.mode,
     vehicle: runtime.vehicle, installation: runtime.cockpit.id, station: runtime.cockpit.station,
     panel: deckPanel ? structuredClone(deckPanel) : null,
+    ...(trainingData ? { training: structuredClone(trainingData) } : {}),
     hud: deckHud && !reportOn ? { ...deckHud } : null,
     stallHorn: pilot.horn, autoRudder: assistIsOn(), attitudeHold: !sr71 && keyHoldIsOn(), autopilot: ap.on,
     parkingBrake: parking, result: feel.card ? [feel.card.title, feel.card.big, ...feel.card.lines] : null,
@@ -1015,8 +1017,8 @@ function noteFlight(withState = paused) {
   const url = (st) => buildUrl({
     kind: "flight", vehicle: flightScene.vehicle, installation: flightScene.installation, place: flightScene.place, wx: flightScene.wx, wxs: flightScene.wxs,
     start: where === "final" ? "final" : "runway", scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
-    hide: renderer.layers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
-    show: renderer.layers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
+    hide: flightLayers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
+    show: flightLayers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
     // Always the light at tick zero: a link without it would show its reader their own wall clock.
     time: new Date(sec).toISOString().replace(".000Z", "Z"),
     lat: placed ? flightScene.lat : null, lon: placed ? flightScene.lon : null, h: placed ? flightScene.h : null,
@@ -1131,20 +1133,37 @@ function coreNote() {
 }
 
 // ---- Layers: the renderer's registry, listed and toggled here ---------------
+const training = trainingLayers.map(l => ({ ...l, on: false }));
+let trainingData = null;
+function flightLayers() {
+  return [...renderer.layers(), ...training.map(l => ({ ...l }))];
+}
+function setFlightLayer(id, on) {
+  const layer = training.find(l => l.id === id);
+  if (!layer) return renderer.setLayer(id, on);
+  layer.on = Boolean(on);
+  // Clear immediately, including between paused frames.
+  if (!on && trainingData) {
+    delete trainingData[id];
+    if (!Object.keys(trainingData).length) trainingData = null;
+    displayTraining(trainingData);
+  }
+}
 function toggleLayer(i, on) {
-  const layer = renderer?.layers()[i];
+  const layer = renderer && flightLayers()[i];
   if (!layer) return;
-  renderer.setLayer(layer.id, on ?? !layer.on);
+  setFlightLayer(layer.id, on ?? !layer.on);
   buildLayerMenu();
+  ensureFrame();
   noteFlight();
 }
 function buildLayerMenu() {
   const box = $("layers");
-  box.replaceChildren(...renderer.layers().map((layer, i) => {
+  box.replaceChildren(...flightLayers().map((layer, i) => {
     const label = document.createElement("label"), box = document.createElement("input");
     box.type = "checkbox"; box.checked = layer.on; box.title = layer.source;
     box.addEventListener("change", () => toggleLayer(i, box.checked));
-    label.append(box, i < 10 ? `${(i + 1) % 10} ${layer.label}` : layer.label);
+    label.append(box, i < 10 && i < renderer.layers().length ? `${(i + 1) % 10} ${layer.label}` : layer.label);
     return label;
   }));
 }
@@ -1520,6 +1539,15 @@ function paint(a = 1) {
   cost.panelMs += work.panel; cost.frames++;
   const t1 = performance.now();
   hud(s, systems);
+  if (training.some(l => l.on)) {
+    trainingData = {};
+    for (const layer of training) {
+      if (!layer.on) continue;
+      if (layer.id === "approach") trainingData.approach = approachGeometry(s, toRunway(s.runway_along, s.runway_across), landing);
+      if (layer.id === "ils") trainingData.ils = ilsMonitor(core, landing.name);
+    }
+    displayTraining(trainingData);
+  }
   const jet = sr71?.draw(ctx, s, mark, ap.on);
   if (dual) deckPanel = runtime.observe({ readings: instrumentsOn ? readings : null, jet, sas: !!sr71?.state().sas });
   hudRects = drawn.splice(0);
@@ -1708,6 +1736,7 @@ async function startBench() {
 
 export async function bootFlight(scene, catalog = null) {
   runtime = flightRuntime(scene.vehicle, scene.installation);
+  $("training").classList.toggle("jet", runtime.vehicle === "sr71");
   VISUAL = SCAFFOLD ? visualAircraft(params) : runtime.vehicle;
   Object.assign(view, FRAMING[VISUAL], FRAMING[VISUAL].rest, { eyeBody: VISUAL === "sr71" ? SR71_EYE_BODY : C172_EYE_BODY });
   flightScene = scene; flightCatalog = catalog; scenarioId = scene.scenario ?? "calm";
@@ -1755,6 +1784,8 @@ export async function bootFlight(scene, catalog = null) {
     const ground = (lat, lon) => world.tile.ground(lat, lon).height;
     // The published visual glide path; 50 ft and 3 degrees where NASR gives none.
     const tch = (end.threshold_crossing_height_ft ?? 50) * FT, gpa = end.glide_path_angle?.degrees ?? 3;
+    Object.assign(landing, { name: START.airport + " " + end.id, angle: gpa, crossing: tch,
+      elevation: ground(landing.threshold.lat, landing.threshold.lon) });
     // On final, `metres` before the threshold on the glide path. The Cessna's carries what an established start is solved
     // from (reset; spawn-trim.js): the same point from `back` metres further out and `up` metres above the glide path.
     finalPlace = (metres) => {
@@ -1839,10 +1870,10 @@ export async function bootFlight(scene, catalog = null) {
     // The heading indicator is magnetic with the airport's NASR variation; without one it is labelled true.
     panelCfg = panelConfig(airport.magnetic_variation, panelCfg.hundredths);
     // Layers the link switches (`hide`, `show`), against the renderer's defaults; the menu's toggles are written back the same way.
-    layerDefault = Object.fromEntries(renderer.layers().map((l) => [l.id, l.on]));
+    layerDefault = Object.fromEntries(flightLayers().map((l) => [l.id, l.on]));
     const noLayer = [...(scene.hide ?? []), ...(scene.show ?? [])].filter((id) => !(id in layerDefault));
-    for (const id of scene.hide ?? []) if (id in layerDefault) renderer.setLayer(id, false);
-    for (const id of scene.show ?? []) if (id in layerDefault) renderer.setLayer(id, true);
+    for (const id of scene.hide ?? []) if (id in layerDefault) setFlightLayer(id, false);
+    for (const id of scene.show ?? []) if (id in layerDefault) setFlightLayer(id, true);
     buildLayerMenu();
     if (!sr71 && core.schema.c172_systems) buildScenarioMenu(); else $("scenarios").previousElementSibling.style.display = "none";
     relayout();
@@ -1959,7 +1990,7 @@ export async function bootFlight(scene, catalog = null) {
         if (used !== want) showMsg("Outside the ephemeris (" + sky.from.toISOString().slice(0, 10) + " to " + sky.to.toISOString().slice(0, 10) + ").\nShowing the nearest covered instant.");
         ensureFrame();
       },
-      layers: () => renderer.layers(), layer: (id, on) => { renderer.setLayer(id, on); buildLayerMenu(); },
+      layers: () => flightLayers(), layer: (id, on) => { setFlightLayer(id, on); buildLayerMenu(); ensureFrame(); noteFlight(); },
       /** Graphics quality tier ("low", "medium", "high"), and the frame-time statistics shown by the readout. */
       tier: (name) => { if (name) setTier(name); return renderer.tier(); }, frameTimes: () => frameClock.stats(), fps: (on) => setFps(on),
       /** The device class the page detected and the frame-rate governor's state (null when it is off). */
