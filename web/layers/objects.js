@@ -15,15 +15,19 @@
 //   Contact shadows (the old per-tree ground blobs) are gone: the shadow map shades the ground under each crown.
 // Distances per tier: quality.js `forest` (meshes and impostors) and `trees` (0: none).
 import { program, gl3 } from "../render.js";
-import { meshWindow, meshHeight } from "../surroundings.js";
-import { triangulate } from "../triangulate.js";
+import { parseObjects } from "../surroundings.js";
+import { meshWindow } from "../surroundings.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { IMAGERY_ALBEDO } from "../gfx/imagery.js";
 import { createForest } from "../gfx/forest.js";
 import { assignForm, formScale } from "../gfx/trees.js";
 import { season as seasonOf } from "../gfx/season.js";
 import { coverAt } from "../surroundings.js";
-import { parseBuildings, createBuildings } from "./buildings.js";
+import { createBuildings } from "./buildings.js";
+import { photoAlbedo, buildingMesh, FOREST_CELL, FOREST_SUB, forestIndex, placeOn, lidarGeometry, wideBuildingsGeometry, parseBuildings, parseCanopy, canopyShellGeometry } from "../objectgeom.js";
+import { job } from "../gfx/jobs.js";
+// Pure, in objectgeom.js (made in the page's workers); here for the modules and tests that import them from this layer.
+export { photoAlbedo, buildingMesh, FOREST_CELL, FOREST_SUB, forestIndex, parseCanopy };
 import { createCanopyShell } from "../gfx/canopy.js";
 
 export const TREE_DISTANCE = 3500;              // m at tier trees = 1, CHOSEN; dissolved over its last 20 %
@@ -63,61 +67,6 @@ export function bucket(count, place) {
   return { order, cells };
 }
 
-/** Linear albedo of an sRGB byte colour from the photograph, scaled as the terrain scales the photo. */
-export function photoAlbedo(rgb, scale) {
-  return rgb.map((c) => { const x = c / 255; return (x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)) * scale; });
-}
-
-/**
- * The buildings as one mesh in scene coordinates: [x y z, nx ny nz, r g b, roof flag] per vertex.
- * `place(lat, lon)` -> [x, y, z] of the drawn ground there. Walls start 1 m below the lowest ground under the
- * footprint (no gap on a slope); roofs at the measured heights above the highest.
- */
-export function buildingMesh(buildings, place, scale) {
-  const v = [], idx = [];
-  const WALL = [0.30, 0.29, 0.27];
-  const push = (p, n, c, roof) => { v.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], roof); return v.length / 10 - 1; };
-  const normalOf = (a, b, c) => {
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n) || 1;
-    return n.map((x) => x / l);
-  };
-  const quad = (a, b, c, d, colour, roof) => {
-    let n = normalOf(a, b, c);
-    const k0 = push(a, n, colour, roof), k1 = push(b, n, colour, roof), k2 = push(c, n, colour, roof), k3 = push(d, n, colour, roof);
-    idx.push(k0, k1, k2, k0, k2, k3);
-  };
-  const tri = (a, b, c, colour, roof) => { const n = normalOf(a, b, c); idx.push(push(a, n, colour, roof), push(b, n, colour, roof), push(c, n, colour, roof)); };
-  for (const b of buildings) {
-    const ground = b.ring.map(([la, lo]) => place(la, lo));
-    const base = Math.min(...ground.map((p) => p[1])) - 1, top = Math.max(...ground.map((p) => p[1]));
-    const roofCol = photoAlbedo(b.colour, scale);
-    const at = (p, y) => [p[0], y, p[2]];
-    const eave = top + (b.gable ? b.eave : b.height), ridge = top + b.height;
-    // Outward-facing walls whatever the ring's winding: orient by the signed area in x, z.
-    let area = 0;
-    for (let k = 0; k < ground.length; k++) { const p = ground[k], q = ground[(k + 1) % ground.length]; area += p[0] * q[2] - q[0] * p[2]; }
-    const ring = area < 0 ? ground : [...ground].reverse();
-    if (b.gable && ground.length === 4) {
-      const g = area < 0 ? ground : [ground[1], ground[0], ground[3], ground[2]];      // keep 0-1 and 2-3 as gable ends
-      const mid = (p, q) => [(p[0] + q[0]) / 2, ridge, (p[2] + q[2]) / 2];
-      const r01 = mid(g[0], g[1]), r23 = mid(g[2], g[3]);
-      for (let k = 0; k < 4; k++) { const p = g[k], q = g[(k + 1) % 4]; quad(at(p, base), at(q, base), at(q, eave), at(p, eave), WALL, 0); }
-      tri(at(g[0], eave), at(g[1], eave), r01, WALL, 0);
-      tri(at(g[2], eave), at(g[3], eave), r23, WALL, 0);
-      quad(at(g[1], eave), at(g[2], eave), r23, r01, roofCol, 1);
-      quad(at(g[3], eave), at(g[0], eave), r01, r23, roofCol, 1);
-    } else {
-      for (let k = 0; k < ring.length; k++) { const p = ring[k], q = ring[(k + 1) % ring.length]; quad(at(p, base), at(q, base), at(q, eave), at(p, eave), WALL, 0); }
-      const t = triangulate([ring.map((p) => [p[0], p[2]])]);
-      const first = v.length / 10;
-      for (const p of ring) push(at(p, eave), [0, 1, 0], roofCol, 1);
-      for (let k = 0; k < t.triangles.length; k += 3) idx.push(first + t.triangles[k], first + t.triangles[k + 1], first + t.triangles[k + 2]);
-    }
-  }
-  return { vertices: new Float32Array(v), indices: new Uint32Array(idx) };
-}
-
 const HOUSE_VS = `#version 300 es
 in vec3 a_pos; in vec3 a_normal; in vec3 a_col; in float a_roof;
 ${FRAME_GLSL}
@@ -147,56 +96,8 @@ precision mediump float;
 void main() {}`;
 
 
-/**
- * The forest's index: trees ordered by 1 km cell, and inside each by 125 m sub-cell, so a cell's trees are one range
- * (far drawing) and the trees near the eye are found by visiting a few sub-cells (near drawing). Pure; tested.
- * `place(k)` gives tree k's scene [x, y, z]. Returns { order, cells: [{ x0, z0, start, count, subs: Map(key -> [start, count]) }] }.
- */
-export const FOREST_CELL = 1000, FOREST_SUB = 125;
-export function forestIndex(count, place) {
-  const n = FOREST_CELL / FOREST_SUB;
-  const key = new Float64Array(count), xz = new Float64Array(2 * count);
-  for (let k = 0; k < count; k++) {
-    const [x, , z] = place(k); xz[2 * k] = x; xz[2 * k + 1] = z;
-    const cx = Math.floor(x / FOREST_CELL) + 512, cz = Math.floor(z / FOREST_CELL) + 512;
-    const sx = Math.min(n - 1, Math.floor((x - (cx - 512) * FOREST_CELL) / FOREST_SUB)), sz = Math.min(n - 1, Math.floor((z - (cz - 512) * FOREST_CELL) / FOREST_SUB));
-    key[k] = ((cz * 1024 + cx) * n + sz) * n + sx;
-  }
-  const order = [...Array(count).keys()].sort((a, b) => key[a] - key[b] || a - b);
-  const cells = [];
-  for (let s = 0; s < count;) {
-    const ck = Math.floor(key[order[s]] / (n * n));
-    const cell = { x0: (ck % 1024 - 512) * FOREST_CELL, z0: (Math.floor(ck / 1024) - 512) * FOREST_CELL, start: s, count: 0, subs: new Map() };
-    let e = s;
-    while (e < count && Math.floor(key[order[e]] / (n * n)) === ck) {
-      const sk = key[order[e]] % (n * n);
-      let f = e;
-      while (f < count && key[order[f]] === key[order[e]]) f++;
-      cell.subs.set(sk, [e, f - e]);
-      e = f;
-    }
-    cell.count = e - s;
-    cells.push(cell);
-    s = e;
-  }
-  return { order, cells, sub: n };
-}
-
 /** One canopy cell's values: height (m), crown cover (0..1), leaf-off ground share (0.04, 0.12, 0.2 or 0.3). */
 export const canopyCell = (canopy, k) => ({ h: canopy.height[k], cover: ((canopy.packed[k] >> 2) & 7) / 7, share: ((canopy.packed[k] & 3) + 0.5) * 0.08 });
-
-/** Parse a SIMCAN1 product (bake/wide.py): { header, height, packed } per 15 m cell, row 0 south (canopyCell decodes). */
-export async function parseCanopy(buffer) {
-  const bytes = new Uint8Array(buffer), dv = new DataView(buffer);
-  if (new TextDecoder().decode(bytes.subarray(0, 8)) !== "SIMCAN1\0") throw new Error("not a canopy product");
-  const hl = dv.getUint32(8, true), zl = dv.getUint32(12, true);
-  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(16, 16 + hl)));
-  if (16 + hl + zl !== buffer.byteLength) throw new Error("canopy product has the wrong length");
-  const body = new Uint8Array(await new Response(new Blob([bytes.subarray(16 + hl)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
-  const n = header.rows * header.cols;
-  if (body.length !== 2 * n) throw new Error("canopy product: body has the wrong length");
-  return { header, height: body.subarray(0, n), packed: body.subarray(n, 2 * n) };
-}
 
 /**
  * Crown radius against height from the measured trees (DERIVED allometry for the trees beyond the window): the
@@ -257,16 +158,10 @@ export const SHELL_COLOURS = { leafOff: [0.105, 0.092, 0.080], evergreen: [0.036
 
 export const DERIVE_BUDGET_MS = 2;
 
-export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryScale, emptyVao, surroundings, imagery }) {
+export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryScale, emptyVao, surroundings, imagery, groundJob = null }) {
   const win = meshWindow(tile, detail);
-  const place = (lat, lon) => {
-    const i = (lat - tile.south) / tile.step, j = (lon - tile.west) / tile.step;
-    const i0 = Math.floor(i), j0 = Math.floor(j), ti = i - i0, tj = j - j0;
-    // The drawn mesh's height, bilinear between its nodes (as the fine mesh draws inside its window).
-    const h = (a, b) => meshHeight(tile, win, Math.min(Math.max(a, 0), tile.rows - 1), Math.min(Math.max(b, 0), tile.cols - 1));
-    const y = (h(i0, j0) * (1 - tj) + h(i0, j0 + 1) * tj) * (1 - ti) + (h(i0 + 1, j0) * (1 - tj) + h(i0 + 1, j0 + 1) * tj) * ti;
-    return gl3(frame.toNed(lat, lon, y));
-  };
+  // The drawn mesh's height, bilinear between its nodes (as the fine mesh draws inside its window).
+  const place = placeOn(frame, tile, win);
   const entry = manifest.objects ?? null;
   const houseProg = program(gl, HOUSE_VS, HOUSE_FS);
   const houseShadowProg = program(gl, HOUSE_SHADOW_VS, DEPTH_FS);
@@ -281,55 +176,26 @@ export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryS
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, norm, stride, offset); gl.vertexAttribDivisor(loc, divisor);
   };
 
-  function build(parsed) {
-    const { trees, buildings, header } = parsed;
-    state.header = header;
-    // Trees: placed on the drawn ground, given a form, ordered by cell and sub-cell.
-    const pos = new Float64Array(trees.count * 3);
-    for (let k = 0; k < trees.count; k++) pos.set(place(trees.lat[k], trees.lon[k]), 3 * k);
-    const { order, cells } = forestIndex(trees.count, (k) => [pos[3 * k], pos[3 * k + 1], pos[3 * k + 2]]);
-    // The photo's crown colour as a tint about the mean of its kind (evergreen or not): foliage only, in the shader.
-    const mean = [[0, 0, 0, 0], [0, 0, 0, 0]];
-    const lin = new Float32Array(trees.count * 3);
-    for (let k = 0; k < trees.count; k++) {
-      const c = photoAlbedo([trees.colour[3 * k], trees.colour[3 * k + 1], trees.colour[3 * k + 2]], 1);
-      lin.set(c, 3 * k);
-      const m = mean[trees.evergreen[k]]; m[0] += c[0]; m[1] += c[1]; m[2] += c[2]; m[3]++;
-    }
-    const inst = new ArrayBuffer(trees.count * INST), f32 = new Float32Array(inst), u8 = new Uint8Array(inst);
-    const formOf = new Uint8Array(trees.count), formCount = new Array(forest.forms.length).fill(0);
-    const cover = surroundings?.cover ?? null;
-    order.forEach((k, s) => {
-      const H = trees.height[k], R = trees.radius[k], ev = trees.evergreen[k];
-      const hash = ((k * 2654435761) >>> 0) / 4294967296;
-      const nlcd = cover ? (coverAt(cover, trees.lat[k], trees.lon[k])?.code ?? 0) : 0;
-      const form = assignForm(H, R, ev, nlcd, hash, forest.forms);
-      formOf[k] = form; formCount[form]++;
-      const [S] = formScale(forest.forms[form], H, R);
-      f32.set([pos[3 * k], pos[3 * k + 1], pos[3 * k + 2], H, S, form, ((k * 40503) % 65536) / 65536, 0], s * (INST / 4));
-      const m = mean[ev];
-      for (let c = 0; c < 3; c++) u8[s * INST + 32 + c] = Math.round(Math.min(2, Math.max(0, lin[3 * k + c] / (m[c] / Math.max(m[3], 1)))) * 127.5);
-      u8[s * INST + 35] = 0;
-    });
-    state.inst = u8; state.forms = formCount;
+  /** The lidar window's trees and buildings onto the GPU: `geo` from objectgeom.js lidarGeometry (made in the page's workers). */
+  function build(geo) {
+    state.header = geo.header;
+    const f32 = new Float32Array(geo.inst), u8 = new Uint8Array(geo.inst);
+    state.inst = u8; state.forms = geo.forms;
     state.instBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, state.instBuf); gl.bufferData(gl.ARRAY_BUFFER, u8, gl.STATIC_DRAW);
-    for (const c of cells) c.buf = state.instBuf;
-    // Cells' height (for culling): the mean base height.
-    for (const c of cells) { let y = 0; for (let s = c.start; s < c.start + c.count; s++) y += f32[s * (INST / 4) + 1]; c.y = y / Math.max(c.count, 1); }
-    for (const c of cells) { c.f32 = f32; c.inst = u8; c.buf = state.instBuf; }
-    state.cells = cells; state.trees = trees.count; state.f32 = f32;
-    canopy.radiusAt = allometry(trees.height, trees.radius);
-    state.tintMean = mean;
+    for (const c of geo.cells) { c.f32 = f32; c.inst = u8; c.buf = state.instBuf; }
+    state.cells = geo.cells; state.trees = geo.count; state.f32 = f32;
+    canopy.radiusAt = allometry(geo.heights, geo.radii);
+    state.tintMean = geo.mean;
     // Buildings.
-    const m = buildingMesh(buildings, place, imageryScale);
+    const m = geo.mesh;
     state.hVao = gl.createVertexArray();
     gl.bindVertexArray(state.hVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, m.vertices, gl.STATIC_DRAW);
     attr(houseProg, "a_pos", 3, 40, 0, 0); attr(houseProg, "a_normal", 3, 40, 12, 0); attr(houseProg, "a_col", 3, 40, 24, 0); attr(houseProg, "a_roof", 1, 40, 36, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.indices, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    state.hCount = m.indices.length; state.hVertices = m.vertices.length / 10; state.buildings = buildings.length;
+    state.hCount = m.indices.length; state.hVertices = m.vertices.length / 10; state.buildings = geo.buildings;
     state.loaded = true;
   }
   // The tile-wide buildings (bake/wide.py), when baked: they replace the lidar window's own building mesh.
@@ -342,13 +208,22 @@ export function objectLayer({ gl, frame, tile, detail, manifest, later, imageryS
   function startLater() {
     if (laterStarted || !later) return;
     laterStarted = true;
-    if (wide.entry) later("buildings").then(async (buf) => {
-      wide.layer = createBuildings(gl, frame, place, await parseBuildings(buf), imageryScale);
+    // Parsed and placed in the page's workers (gfx/jobs.js): each was a 0.35 to 0.45 s task here after the first frame.
+    // Without the ground's description for a worker (a renderer made without the tile's bytes), made here.
+    const ground = groundJob?.() ?? null;
+    if (wide.entry) later("buildings").then(async (bytes) => {
+      const args = { scale: imageryScale };
+      wide.layer = await createBuildings(gl, ground ? await job("buildings", [{ ...args, bytes, ground }], { transfer: [bytes] })
+        : wideBuildingsGeometry({ ...args, frame, place, parsed: await parseBuildings(bytes) }));
     }).catch((err) => { wide.error = String(err); console.error(err); });
-    if (canopy.entry) later("canopy").then(async (buf) => { canopy.grid = await parseCanopy(buf); canopy.shell = createCanopyShell(gl, canopy.grid, place); }).catch((err) => { canopy.error = String(err); console.error(err); });
-    if (entry) later("objects").then(async (buf) => {
-      const { parseObjects } = await import("../surroundings.js");
-      build(parseObjects(buf));
+    if (canopy.entry) later("canopy").then(async (bytes) => {
+      const geo = ground ? await job("canopy", [{ bytes, ground }], { transfer: [bytes] }) : await (async () => { const grid = await parseCanopy(bytes); return { grid, shell: canopyShellGeometry(grid, place) }; })();
+      canopy.grid = geo.grid;
+      canopy.shell = await createCanopyShell(gl, geo.shell);
+    }).catch((err) => { canopy.error = String(err); console.error(err); });
+    if (entry) later("objects").then(async (bytes) => {
+      const args = { forms: forest.forms.map((fm) => ({ species: fm.species, mesh: { radius: fm.mesh.radius } })), INST, cover: surroundings?.cover ?? null, scale: imageryScale };
+      build(ground ? await job("lidar", [{ ...args, bytes, ground }], { transfer: [bytes] }) : lidarGeometry({ ...args, parsed: parseObjects(bytes), place }));
     }).catch((err) => { state.error = String(err); console.error(err); });
   }
   const bounds = entry?.bounds;

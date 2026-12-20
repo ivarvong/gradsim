@@ -12,62 +12,11 @@
 // and, at night, a seeded share lit from inside. All facade detail is ILLUSTRATIVE (no public dataset has windows); it
 // is box-filtered by its screen footprint, so it fades to its mean instead of shimmering. Wall colours come from a small
 // palette per class chosen by a seeded hash (ILLUSTRATIVE). Drawn within the tier's distance (quality.js `buildings`).
-import { program, gl3 } from "../render.js";
-import { meshWindow, meshHeight } from "../surroundings.js";
-import { triangulate } from "../triangulate.js";
+import { program } from "../render.js";
+import { linked } from "../gfx/gl.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
-import { photoAlbedo } from "./objects.js";
-
-export const BUILDING_CELL = 1000;
-const ROOF = ["flat", "gable", "hip", "shed"];
-
-/** Parse a SIMBLD1 product (bake/wide.py). Returns { header, rects: [...], polygons: [...] }. Throws on anything malformed. */
-export async function parseBuildings(buffer) {
-  const bytes = new Uint8Array(buffer), dv = new DataView(buffer);
-  if (new TextDecoder().decode(bytes.subarray(0, 8)) !== "SIMBLD1\0") throw new Error("not a buildings product");
-  const hl = dv.getUint32(8, true), zl = dv.getUint32(12, true);
-  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(16, 16 + hl)));
-  if (16 + hl + zl !== buffer.byteLength) throw new Error("buildings product has the wrong length");
-  const body = new Uint8Array(await new Response(new Blob([bytes.subarray(16 + hl)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
-  if (body.length !== header.rect_bytes + header.polygon_bytes) throw new Error("buildings product: body has the wrong length");
-  const b = new DataView(body.buffer, body.byteOffset, body.byteLength);
-  const { south, west, north, east } = header.bounds, Q = header.q, [mLat, mLon] = header.metres_per_degree;
-  const rects = [];
-  let at = 0;
-  for (let k = 0; k < header.rects; k++, at += 16) {
-    const flags = body[at + 10];
-    rects.push({ lat: south + b.getUint16(at, true) / Q * (north - south), lon: west + b.getUint16(at + 2, true) / Q * (east - west),
-      length: b.getUint16(at + 4, true) * 0.1, width: b.getUint16(at + 6, true) * 0.1, angle: b.getUint16(at + 8, true) / 65536 * 2 * Math.PI,
-      roof: ROOF[flags & 3], klass: (flags >> 2) & 3, derived: !!(flags & 16), eave: body[at + 11] * 0.2, ridge: body[at + 12] * 0.2,
-      colour: [body[at + 13], body[at + 14], body[at + 15]] });
-  }
-  if (at !== header.rect_bytes) throw new Error("buildings product: rectangles do not fill their section");
-  const polygons = [];
-  for (let k = 0; k < header.polygons; k++) {
-    const lat0 = south + b.getUint16(at, true) / Q * (north - south), lon0 = west + b.getUint16(at + 2, true) / Q * (east - west);
-    const n = body[at + 4], flags = body[at + 5], eave = body[at + 6] * 0.2, colour = [body[at + 7], body[at + 8], body[at + 9]];
-    at += 10;
-    const ring = [[lat0, lon0]];
-    for (let v = 1; v < n; v++, at += 4) ring.push([lat0 + b.getInt16(at, true) * 0.25 / mLat, lon0 + b.getInt16(at + 2, true) * 0.25 / mLon]);
-    polygons.push({ ring, klass: (flags >> 2) & 3, derived: !!(flags & 16), eave, colour });
-  }
-  if (at !== body.length) throw new Error("buildings product: records do not fill it");
-  return { header, rects, polygons };
-}
-
-/**
- * A roof's albedo from the photograph's colour inside the footprint. The photo is summer: where a crown overhangs the
- * roof its colour is foliage, which no roof is. Green-dominated colours (green over 1.06 times red and blue) are
- * replaced by a seeded asphalt-shingle grey or brown (DERIVED, CHOSEN inside Oke 1987's 0.08-0.18 for roofs). Pure.
- */
-export function roofAlbedo(rgb, scale, seed) {
-  const [r, g, b] = rgb;
-  if (g > 1.06 * r && g > 1.06 * b) {
-    const shingles = [[0.09, 0.09, 0.09], [0.13, 0.12, 0.11], [0.11, 0.08, 0.06], [0.16, 0.15, 0.14], [0.07, 0.07, 0.08]];
-    return shingles[((seed * 2654435761) >>> 0) % shingles.length];
-  }
-  return photoAlbedo(rgb, scale);
-}
+import { BUILDING_CELL, roofAlbedo, parseBuildings } from "../objectgeom.js";
+export { BUILDING_CELL, roofAlbedo, parseBuildings };
 
 /**
  * The template: 36 vertices of a box with a roof, each [point, face corner a, b, c, face kind]. Points (in the shader):
@@ -314,47 +263,18 @@ precision mediump float;
 void main() {}`;
 
 /**
- * The layer's GPU side, created by objects.js once the product is in: `rects` and `polygons` from parseBuildings,
- * `place(lat, lon)` the drawn ground. Returns { draw(f, range), drawShadow(cascade, centre, reach), stats }.
+ * The layer's GPU side, created by objects.js once the product is in: `geo` from objectgeom.js wideBuildingsGeometry
+ * (made in the page's workers). Resolves, once its programs are linked, to { draw(f, range), drawShadow(cascade, centre, reach), stats }.
  */
-export function createBuildings(gl, frame, place, parsed, scale) {
+export async function createBuildings(gl, geo) {
   const tpl = houseTemplate();
   const houseProg = program(gl, HOUSE_VS, HOUSE_FS), houseShadow = program(gl, HOUSE_VS, SHADOW_FS);
   const polyProg = program(gl, POLY_VS, HOUSE_FS), polyShadow = program(gl, POLY_VS, SHADOW_FS);
   const skirtProg = program(gl, SKIRT_VS, SKIRT_FS);
-  // Instances: scene centre, base, angle (scene: x east, z south; the bake's angle is from east, counter-clockwise
-  // seen from above, which in scene x-z turns towards -z).
-  const R = parsed.rects;
-  const INST = 48;
-  const keyed = R.map((r, k) => {
-    const [x, , z] = gl3(frame.toNed(r.lat, r.lon, 0));
-    return { r, k, x, z, key: (Math.floor(z / BUILDING_CELL) + 512) * 1024 + Math.floor(x / BUILDING_CELL) + 512 };
-  }).sort((a, b) => a.key - b.key || a.k - b.k);
-  const buf = new ArrayBuffer(R.length * INST), f32 = new Float32Array(buf), u8 = new Uint8Array(buf);
-  const cells = [];
-  const mLat = 110950, mLon = 111320 * Math.cos(41.07 * Math.PI / 180);
-  keyed.forEach(({ r, x, z, key }, s) => {
-    // The drawn ground under the four corners: the walls start 0.3 m below the lowest.
-    const ca = Math.cos(r.angle), sa = Math.sin(r.angle);
-    let lo = Infinity, hi = -Infinity;
-    for (const [du, dv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const e = (du * r.length / 2) * ca - (dv * r.width / 2) * sa, nn = (du * r.length / 2) * sa + (dv * r.width / 2) * ca;
-      const y = place(r.lat + nn / mLat, r.lon + e / mLon)[1];
-      lo = Math.min(lo, y); hi = Math.max(hi, y);
-    }
-    const centre = place(r.lat, r.lon)[1], base = lo - 0.3;
-    const rise = centre - base;
-    const over = r.klass === 0 ? 3.5 : 1;   // decimetres
-    f32.set([x, base, z, r.angle, r.length, r.width, r.eave + rise, Math.max(r.ridge, r.eave) + rise], s * 12);
-    f32[s * 12 + 10] = hi - base;                    // the highest corner's ground over the base: the skirt's height
-    u8.set([["flat", "gable", "hip", "shed"].indexOf(r.roof), r.klass, (s * 37) % 251, over], s * INST + 32);
-    const c = roofAlbedo(r.colour, scale, s).map((v) => Math.round(Math.min(1, v) * 255));
-    u8.set([...c, r.derived ? 255 : 0], s * INST + 36);
-    if (!cells.length || cells.at(-1).key !== key) cells.push({ key, start: s, count: 0, x0: ((key % 1024) - 512) * BUILDING_CELL, z0: (Math.floor(key / 1024) - 512) * BUILDING_CELL, y: base });
-    cells.at(-1).count++;
-  });
+  await linked([houseProg, houseShadow, polyProg, polyShadow, skirtProg]);
+  const INST = 48, cells = geo.cells;
   const instBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, instBuf); gl.bufferData(gl.ARRAY_BUFFER, u8, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, instBuf); gl.bufferData(gl.ARRAY_BUFFER, geo.instances, gl.STATIC_DRAW);
   const tplData = new Float32Array(tpl.verts.flat());
   const tplBuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, tplBuf); gl.bufferData(gl.ARRAY_BUFFER, tplData, gl.STATIC_DRAW);
@@ -385,45 +305,9 @@ export function createBuildings(gl, frame, place, parsed, scale) {
   attr(skirtProg, "a_corner", 2, 8, 0, 0);
   gl.bindVertexArray(null);
   const skirtAt = (first) => { gl.bindBuffer(gl.ARRAY_BUFFER, instBuf); attr(skirtProg, "a_c", 4, INST, first * INST, 1); attr(skirtProg, "a_dim", 4, INST, first * INST + 16, 1); attr(skirtProg, "a_top", 1, INST, first * INST + 40, 1); };
-  // Polygons: walls and a flat roof, one mesh.
-  // Vertex (40 bytes): position f32 x 3, normal i8 x 4, facade f32 x 2, info u8 x 4, colour u8 x 3 and face kind u8, size f32 x 2.
-  const pv = [], pi = [];
-  const vert = (p, n, fx, fy, info, col, kind, size) => { pv.push([p, n, fx, fy, info, col, kind, size]); return pv.length - 1; };
-  parsed.polygons.forEach((poly, k) => {
-    const g = poly.ring.map(([la, lo]) => place(la, lo));
-    const base = Math.min(...g.map((p) => p[1])) - 0.3, top = place(...poly.ring[0])[1] + poly.eave;
-    let area = 0;
-    for (let i = 0; i < g.length; i++) { const p = g[i], q = g[(i + 1) % g.length]; area += p[0] * q[2] - q[0] * p[2]; }
-    const ring = area < 0 ? g : [...g].reverse();
-    const col = photoAlbedo(poly.colour, scale).map((v) => Math.min(1, v));
-    const info = [0, poly.klass, (k * 53) % 251, 1];
-    for (let i = 0; i < ring.length; i++) {
-      const p = ring[i], q = ring[(i + 1) % ring.length], len = Math.hypot(q[0] - p[0], q[2] - p[2]);
-      if (len < 0.05) continue;
-      const n = [(q[2] - p[2]) / len, 0, -(q[0] - p[0]) / len];
-      const a = vert([p[0], base, p[2]], n, 0, 0, info, col, 0, [len, top - base]), b = vert([q[0], base, q[2]], n, len, 0, info, col, 0, [len, top - base]);
-      const c = vert([q[0], top, q[2]], n, len, top - base, info, col, 0, [len, top - base]), d = vert([p[0], top, p[2]], n, 0, top - base, info, col, 0, [len, top - base]);
-      pi.push(a, b, c, a, c, d);
-    }
-    const t = triangulate([ring.map((p) => [p[0], p[2]])]);
-    const first = pv.length;
-    for (const p of ring) vert([p[0], top, p[2]], [0, 1, 0], 0, 0, info, col, 3, [1, 1]);
-    for (let i = 0; i < t.triangles.length; i += 3) pi.push(first + t.triangles[i], first + t.triangles[i + 1], first + t.triangles[i + 2]);
-  });
   const polyBuf = gl.createBuffer(), polyIdx = gl.createBuffer();
-  const packed = new ArrayBuffer(pv.length * 40), dv = new DataView(packed);
-  pv.forEach(([p, n, fx, fy, info, col, kind, size], k) => {
-    const o = k * 40;
-    dv.setFloat32(o, p[0], true); dv.setFloat32(o + 4, p[1], true); dv.setFloat32(o + 8, p[2], true);
-    for (let i = 0; i < 3; i++) dv.setInt8(o + 12 + i, Math.round(n[i] * 127));
-    dv.setFloat32(o + 16, fx, true); dv.setFloat32(o + 20, fy, true);
-    for (let i = 0; i < 4; i++) dv.setUint8(o + 24 + i, info[i]);
-    for (let i = 0; i < 3; i++) dv.setUint8(o + 28 + i, Math.round(col[i] * 255));
-    dv.setUint8(o + 31, kind);
-    dv.setFloat32(o + 32, size[0], true); dv.setFloat32(o + 36, size[1], true);
-  });
-  gl.bindBuffer(gl.ARRAY_BUFFER, polyBuf); gl.bufferData(gl.ARRAY_BUFFER, packed, gl.STATIC_DRAW);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, polyIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(pi), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, polyBuf); gl.bufferData(gl.ARRAY_BUFFER, geo.polyVertices, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, polyIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.polyIndices, gl.STATIC_DRAW);
   const polyVaos = [polyProg, polyShadow].map((prog) => {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -434,8 +318,9 @@ export function createBuildings(gl, frame, place, parsed, scale) {
     gl.bindVertexArray(null);
     return vao;
   });
-  const stats = { rects: R.length, polygons: parsed.polygons.length, polygonVertices: pv.length, polygonBytes: pv.length * 40 + pi.length * 4, instanceBytes: buf.byteLength, drawn: 0, cells: 0, drawCalls: 0,
-    roofs: R.reduce((m, r) => ((m[r.roof] = (m[r.roof] ?? 0) + 1), m), {}), derived: R.filter((r) => r.derived).length };
+  const { rects, polygons, polygonVertices, polygonBytes, instanceBytes, roofs, derived } = geo.stats;
+  const stats = { rects, polygons, polygonVertices, polygonBytes, instanceBytes, drawn: 0, cells: 0, drawCalls: 0, roofs, derived };
+  const pi = { length: geo.indexCount };
   const near = (cx, cz, reach) => cells.filter((c) => {
     const dx = Math.max(c.x0 - cx, 0, cx - (c.x0 + BUILDING_CELL)), dz = Math.max(c.z0 - cz, 0, cz - (c.z0 + BUILDING_CELL));
     return Math.hypot(dx, dz) < reach;

@@ -156,6 +156,9 @@ export function createPipeline(gl, caps, vao) {
   const fmt = caps.colour;
   const down = program(gl, FULLSCREEN_VS, DOWN_FS), up = program(gl, FULLSCREEN_VS, UP_FS), comp = program(gl, FULLSCREEN_VS, COMPOSITE_FS);
   let size = null, scene = null, resolve = null, chain = [], tier = null, lastCanvas = null;
+  // What the last composite was (or is to be) made from, for again(); `held`: end() leaves the composite to again().
+  const last = { on: false, cw: 0, ch: 0, exposure: 0, white: [0, 0, 0], glare: null, src: null };
+  let held = false;
   // The scene's depth resolved to a texture after each frame (for the occlusion passes, and for the next frame's readers:
   // gfx/occlusion.js), when the tier has ambient occlusion or a debug or capture view asked for it.
   const occlusion = createOcclusion(gl, caps, vao);
@@ -164,20 +167,29 @@ export function createPipeline(gl, caps, vao) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.bindTexture(gl.TEXTURE_2D, null);
   let classProg = null, classT = null;
   let depth = null, depthValid = false, wantDepth = false, debugView = null, lastView = null, aoOff = false;
-  const free = () => {
-    if (!scene) return;
+  // The multisampled scene target (colour and depth renderbuffers) is kept at the largest size the tier is drawn at
+  // (`cap`), and a smaller scene is drawn into its corner through the viewport: a change of the render scale then
+  // reallocates only the single-sample targets after it (resolve, depth, occlusion, bloom), and not the 4x buffers,
+  // which were most of the 33 to 108 ms frame a change cost (gradsim-pacing-2026-12-12). Without MSAA the scene's
+  // colour is itself a texture read at its own size, so it is allocated at the scene's size as before.
+  let ms = null;          // { fb, colour, depth, samples, obtained, w, h, key }: the multisampled target and its size
+  const freeSized = () => {
     if (depth) { gl.deleteFramebuffer(depth.fb); gl.deleteTexture(depth.t); depth = null; depthValid = false; }
     occlusion.allocate(0, 0, null);
-    for (const rb of [scene.colour, scene.depth]) if (rb) gl.deleteRenderbuffer(rb);
-    if (scene.tex) gl.deleteTexture(scene.tex);
-    gl.deleteFramebuffer(scene.fb);
+    // Without MSAA the scene's own target (colour texture and depth renderbuffer) is sized with the scene.
+    if (scene?.tex) { gl.deleteTexture(scene.tex); gl.deleteRenderbuffer(scene.depth); gl.deleteFramebuffer(scene.fb); }
     if (resolve) { gl.deleteFramebuffer(resolve.fb); gl.deleteTexture(resolve.t); }
     for (const c of chain) { gl.deleteFramebuffer(c.fb); gl.deleteTexture(c.t); }
-    scene = resolve = null; chain = [];
+    scene = resolve = null; chain = []; last.on = false; last.src = null;
   };
-  function allocate(w, h, t) {
-    free();
-    const samples = Math.min(t.msaa, caps.msaa);
+  const freeMs = () => {
+    if (!ms) return;
+    for (const rb of [ms.colour, ms.depth]) if (rb) gl.deleteRenderbuffer(rb);
+    gl.deleteFramebuffer(ms.fb); ms = null;
+  };
+  const free = () => { freeSized(); freeMs(); };
+  /** The scene's framebuffer: colour (multisampled renderbuffer, or a texture without MSAA) and depth, `w` x `h`. */
+  function sceneTarget(w, h, samples) {
     const fb = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     const depthRb = gl.createRenderbuffer();
@@ -201,7 +213,21 @@ export function createPipeline(gl, caps, vao) {
     // The samples the driver actually gave (it may round the request up, or down to what the format supports).
     let obtained = 0;
     if (colour) { gl.bindRenderbuffer(gl.RENDERBUFFER, colour); obtained = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES); gl.bindRenderbuffer(gl.RENDERBUFFER, null); }
-    scene = { fb, colour, depth: depthRb, tex, samples, w, h, asked: t.msaa, obtained };
+    return { fb, colour, depth: depthRb, tex, samples, obtained, w, h };
+  }
+  /** The targets for a scene of `w` x `h` at tier `t`, the multisampled ones at least `cap` ([w, h]) in size. */
+  function allocate(w, h, t, cap) {
+    const samples = Math.min(t.msaa, caps.msaa);
+    freeSized();
+    if (samples > 0) {
+      const cw = Math.max(w, cap[0]), ch = Math.max(h, cap[1]);
+      if (!ms || ms.samples !== samples || ms.w < w || ms.h < h || ms.w !== cw || ms.h !== ch) { freeMs(); ms = sceneTarget(cw, ch, samples); }
+      scene = { fb: ms.fb, colour: ms.colour, depth: ms.depth, tex: null, samples, w, h, asked: t.msaa, obtained: ms.obtained, stored: [ms.w, ms.h] };
+    } else {
+      freeMs();
+      const st = sceneTarget(w, h, 0);
+      scene = { ...st, asked: t.msaa, stored: [w, h] };
+    }
     if (samples > 0) { const t2 = texture2d(gl, w, h, fmt.internal, fmt.format, fmt.type); resolve = { t: t2, fb: target(gl, t2) }; }
     const ao = aoOff ? null : (t.ao ?? null);
     if (ao || wantDepth) {
@@ -321,10 +347,16 @@ export function createPipeline(gl, caps, vao) {
         },
       };
     },
-    /** Bind the scene target for a canvas of cw x ch at tier `t`; reallocates when either changes. */
-    begin(cw, ch, t, sw = cw * t.sceneScale, sh = ch * t.sceneScale) {
+    /**
+     * Bind the scene target for a canvas of cw x ch at tier `t`, drawn at sw x sh; `full` ([w, h]): the size the tier
+     * draws at its full render scale (the multisampled buffers are kept at that, so a smaller scale costs no
+     * reallocation of them). Reallocates when the size or the tier's targets change.
+     */
+    begin(cw, ch, t, sw = cw * t.sceneScale, sh = ch * t.sceneScale, full = null) {
       const w = Math.max(1, Math.round(sw)), h = Math.max(1, Math.round(sh));
-      if (!size || size[0] !== w || size[1] !== h || tier !== t) { allocate(w, h, t); size = [w, h]; tier = t; }
+      const cap = full ? [Math.max(1, Math.round(full[0])), Math.max(1, Math.round(full[1]))] : [w, h];
+      const key = `${t.msaa} ${t.bloom} ${aoOff ? null : JSON.stringify(t.ao ?? null)} ${cap[0]}x${cap[1]}`;
+      if (!size || size[0] !== w || size[1] !== h || tier !== key) { allocate(w, h, t, cap); size = [w, h]; tier = key; }
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fb);
       gl.viewport(0, 0, w, h);
       return scene;
@@ -357,6 +389,34 @@ export function createPipeline(gl, caps, vao) {
         for (let k = chain.length - 1; k > 0; k--) pass(up, chain[k].t, chain[k].w, chain[k].h, chain[k - 1]);
         gl.disable(gl.BLEND);
       }
+      last.on = true; last.cw = cw; last.ch = ch; last.exposure = exposure; last.glare = glare; last.src = src;
+      last.white[0] = white[0]; last.white[1] = white[1]; last.white[2] = white[2];
+      // Held: nothing reaches the canvas in this frame, so nothing would send the frame's commands to the GPU before
+      // the next one; flushed here, the GPU has the whole refresh for them.
+      if (!held) composite(last); else gl.flush();
+    },
+    /**
+     * Leave the composite out of end(): the frame is finished in its targets and reaches the canvas when again() is
+     * called. The page does that one refresh later (flight-page.js, "late"), so that what the browser is given for a
+     * refresh is one cheap pass over a scene the GPU has had a whole refresh to finish, whatever the scene cost.
+     */
+    hold(on) { held = !!on; },
+    /**
+     * The last frame's picture to the canvas once more, from the targets it left: the composite pass alone, nothing
+     * else touched. For a refresh of the display the page does not draw a new frame on (gfx/pacer.js): the canvas
+     * then has a picture for every refresh, the same one twice, and the browser shows them in order. False before the
+     * first frame.
+     */
+    again() {
+      if (!last.on || !scene) return false;
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+      composite(last);
+      gl.bindVertexArray(null);
+      return true;
+    },
+  };
+  function composite({ cw, ch, exposure, white, glare, src }) {
+    {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.useProgram(comp.p);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src); gl.uniform1i(comp.uniforms.u_scene, 0);
@@ -377,6 +437,6 @@ export function createPipeline(gl, caps, vao) {
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
-    },
-  };
+    }
+  }
 }

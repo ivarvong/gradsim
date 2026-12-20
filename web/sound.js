@@ -192,6 +192,12 @@ export function createSound(opts = {}) {
   }
 
   return {
+    /**
+     * Make the context now, suspended (the browser lets it play only after a key or a pointer: `resume`). Making one
+     * takes the main thread 0.2 s on macOS; in the first key's handler that was the first key's response
+     * (gradsim-pacing-2026-12-12), so the page makes it while it waits for its shaders at boot.
+     */
+    prepare() { return ensure(); },
     /** Start or resume. Call from a key or a pointer. Returns whether a context exists. */
     resume() {
       if (!ensure()) return false;

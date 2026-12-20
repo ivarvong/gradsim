@@ -154,6 +154,94 @@ export function pageTables(resident) {
   return { pages, finest, smooth, top };
 }
 
+/**
+ * The page tables kept up to date tile by tile: `pageTables`' result, recomputed only under the tiles that changed (a
+ * tile's footprint on the finer levels, and one cell round it in the smoothed finest level), with the rows each level
+ * needs uploaded. pageTables whole took 3 to 9 ms on every frame that uploaded or evicted a tile, 300 frames in a
+ * 45 s flight on a desktop (gradsim-pacing-2026-12-12). Same tables as pageTables (test/imagery-pages.test.mjs).
+ * `apply(resident, changed)`: `changed` the keys set or deleted since the last call. Returns the levels' changed row
+ * ranges ([lo, hi) per level, or null), the finest level's rows holding `top`'s codes.
+ */
+export function createPageTables() {
+  const N = 1 << (LEVELS - 1);
+  const pages = [], fins = [];
+  for (let k = 0; k < LEVELS; k++) { const n = 1 << k; pages.push(new Uint16Array(n * n)); fins.push(new Int8Array(n * n).fill(-1)); }
+  const rowMin = new Int8Array(N * N).fill(-1), smooth = new Uint8Array(N * N), top = new Uint16Array(N * N);
+  const rows = new Array(LEVELS).fill(null);
+  const mark = (k, lo, hi) => { const r = rows[k]; rows[k] = r ? [Math.min(r[0], lo), Math.max(r[1], hi)] : [lo, hi]; };
+  function cell(resident, k, x, y) {
+    const n = 1 << k, i = y * n + x, up = k > 0 ? (y >> 1) * (n >> 1) + (x >> 1) : -1;
+    const parentOk = k === 0 || pages[k - 1][up] !== 0;
+    const layer = parentOk ? resident.get(key(k, x, y)) : undefined;
+    if (layer !== undefined) { pages[k][i] = layer + 1; fins[k][i] = k; } else { pages[k][i] = 0; fins[k][i] = k > 0 ? fins[k - 1][up] : -1; }
+  }
+  function under(resident, k, x, y) {
+    for (let j = k; j < LEVELS; j++) {
+      const s = j - k, x0 = x << s, x1 = (x + 1) << s, y0 = y << s, y1 = (y + 1) << s;
+      for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) cell(resident, j, xx, yy);
+      mark(j, y0, y1);
+    }
+    // The finest level's footprint, its row minimum one column wider, its 3 x 3 minimum one cell wider still.
+    const s = LEVELS - 1 - k, fx0 = x << s, fx1 = (x + 1) << s, fy0 = y << s, fy1 = (y + 1) << s, finest = fins[LEVELS - 1];
+    const cx0 = Math.max(0, fx0 - 1), cx1 = Math.min(N, fx1 + 1), cy0 = Math.max(0, fy0 - 1), cy1 = Math.min(N, fy1 + 1);
+    for (let yy = fy0; yy < fy1; yy++) for (let xx = cx0; xx < cx1; xx++) {
+      const r = yy * N;
+      rowMin[r + xx] = Math.min(finest[r + Math.max(0, xx - 1)], finest[r + xx], finest[r + Math.min(N - 1, xx + 1)]);
+    }
+    const page = pages[LEVELS - 1];
+    for (let yy = cy0; yy < cy1; yy++) for (let xx = cx0; xx < cx1; xx++) {
+      const m = Math.min(rowMin[Math.max(0, yy - 1) * N + xx], rowMin[yy * N + xx], rowMin[Math.min(N - 1, yy + 1) * N + xx]);
+      const i = yy * N + xx;
+      smooth[i] = (m + 1) * FINEST_STEP;
+      top[i] = page[i] | (smooth[i] / FINEST_STEP) << FINEST_SHIFT;
+    }
+    mark(LEVELS - 1, cy0, cy1);
+  }
+  return {
+    pages, top, smooth, finest: fins[LEVELS - 1],
+    apply(resident, changed) {
+      rows.fill(null);
+      // Coarsest first: a coarse tile's footprint covers its descendants', which then need no pass of their own.
+      const keys = [...changed].sort((a, b) => (a >> 16) - (b >> 16));
+      const done = new Set();
+      for (const kk of keys) {
+        const k = kk >> 16, y = (kk >> 8) & 255, x = kk & 255;
+        let covered = false;
+        for (let j = 0; j < k && !covered; j++) covered = done.has(key(j, x >> (k - j), y >> (k - j)));
+        if (covered) continue;
+        under(resident, k, x, y);
+        done.add(kk);
+      }
+      return rows.slice();
+    },
+  };
+}
+
+/**
+ * A Map of the resident tiles that remembers which keys were set or deleted since `taken()` (for createPageTables).
+ */
+class TrackedMap extends Map {
+  constructor() { super(); this.changed = new Set(); }
+  set(k, v) { super.set(k, v); this.changed?.add(k); return this; }
+  delete(k) { const r = super.delete(k); if (r) this.changed.add(k); return r; }
+  taken() { const c = this.changed; this.changed = new Set(); return c; }
+}
+
+/** The rows of the page-table texture `tex` that the tiles changed since the last call touch (createPageTables). */
+function uploadPages(gl, tex, tables, resident) {
+  const rows = tables.apply(resident, resident.taken());
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  for (let k = 0; k < LEVELS; k++) {
+    const r = rows[k];
+    if (!r) continue;
+    const n = 1 << k, src = k === LEVELS - 1 ? tables.top : tables.pages[k];
+    gl.texSubImage2D(gl.TEXTURE_2D, LEVELS - 1 - k, 0, r[0], n, r[1] - r[0], gl.RED_INTEGER, gl.UNSIGNED_SHORT, src.subarray(r[0] * n, r[1] * n));
+  }
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+}
+
 /** Bytes of GPU memory for `layers` resident tiles (4 mip levels, 4 bytes a texel), plus the page tables. */
 export function imageryMemory(layers) {
   let texels = 0;
@@ -241,7 +329,7 @@ export function createImagery(gl, caps, base, entry, layers, fetchBytes = async 
   gl.bindTexture(gl.TEXTURE_2D, null);
   const readFb = gl.createFramebuffer();
 
-  const state = { index: null, hashes: new Map(), resident: new Map(), lru: new Map(), free: [], loading: new Set(), arrived: [], wanted: [],
+  const state = { index: null, hashes: new Map(), resident: new TrackedMap(), lru: new Map(), free: [], loading: new Set(), arrived: [], wanted: [],
     failed: 0, uploaded: 0, bytes: 0, dirty: true, lastPlan: null, error: null, frame: 0 };
   for (let l = layers - 1; l >= 0; l--) state.free.push(l);
   const dir = base + entry.dir + "/";
@@ -315,24 +403,8 @@ export function createImagery(gl, caps, base, entry, layers, fetchBytes = async 
 
   // Only the rows that changed since the last write are sent (a texture being drawn with can make a whole-texture upload
   // wait for the GPU: whole, these writes took up to 14 ms of main thread in headless measurement).
-  let written = null;
-  const changedRows = (a, b, w) => {
-    let lo = -1, hi = -1;
-    for (let i = 0; i < a.length; i++) if (!b || a[i] !== b[i]) { const r = (i / w) | 0; if (lo < 0) lo = r; hi = r; }
-    return lo < 0 ? null : [lo, hi + 1];
-  };
-  function writePages() {
-    const { pages, top } = pageTables(state.resident); pages[LEVELS - 1] = top;
-    gl.bindTexture(gl.TEXTURE_2D, pages_);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    for (let k = 0; k < LEVELS; k++) {
-      const n = 1 << k, rows = changedRows(pages[k], written?.pages[k], n);
-      if (rows) gl.texSubImage2D(gl.TEXTURE_2D, LEVELS - 1 - k, 0, rows[0], n, rows[1] - rows[0], gl.RED_INTEGER, gl.UNSIGNED_SHORT, pages[k].subarray(rows[0] * n, rows[1] * n));
-    }
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    written = { pages };
-  }
+  const tables = createPageTables();
+  function writePages() { uploadPages(gl, pages_, tables, state.resident); }
   const pages_ = pages;
 
   return {
@@ -390,7 +462,7 @@ function createSharedImagery(gl, base, entry, layers, fetchBytes, { array: arr, 
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.bindTexture(gl.TEXTURE_2D, null);
   const OWNER = "naip-" + entry.sha256.slice(0, 8);
-  const state = { index: null, hashes: new Map(), resident: new Map(), wanted: [], wantedSet: new Set(), uploaded: 0, failed: 0, bytes: 0, dirty: true, lastPlan: null, error: null, frame: 0, dirtyPlan: false };
+  const state = { index: null, hashes: new Map(), resident: new TrackedMap(), wanted: [], wantedSet: new Set(), uploaded: 0, failed: 0, bytes: 0, dirty: true, lastPlan: null, error: null, frame: 0, dirtyPlan: false };
   arr.onEvict(OWNER, (k) => { const kk = Number(k.slice(OWNER.length + 1)); state.resident.delete(kk); state.dirty = true; state.dirtyPlan = true; });
   const dir = base + entry.dir + "/";
   const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -436,24 +508,8 @@ function createSharedImagery(gl, base, entry, layers, fetchBytes, { array: arr, 
       drop: (bmp) => bmp?.close?.(),
     };
   };
-  let written = null;
-  const changedRows = (a, b, w) => {
-    let lo = -1, hi = -1;
-    for (let i = 0; i < a.length; i++) if (!b || a[i] !== b[i]) { const r = (i / w) | 0; if (lo < 0) lo = r; hi = r; }
-    return lo < 0 ? null : [lo, hi + 1];
-  };
-  function writePages() {
-    const { pages: pg, top } = pageTables(state.resident); pg[LEVELS - 1] = top;
-    gl.bindTexture(gl.TEXTURE_2D, pages);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    for (let k = 0; k < LEVELS; k++) {
-      const n = 1 << k, rows = changedRows(pg[k], written?.pages[k], n);
-      if (rows) gl.texSubImage2D(gl.TEXTURE_2D, LEVELS - 1 - k, 0, rows[0], n, rows[1] - rows[0], gl.RED_INTEGER, gl.UNSIGNED_SHORT, pg[k].subarray(rows[0] * n, rows[1] * n));
-    }
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    written = { pages: pg };
-  }
+  const tables = createPageTables();
+  function writePages() { uploadPages(gl, pages, tables, state.resident); }
   return {
     get array() { return arr.tex; }, pages, get layers() { return arr.layers; }, shared: true,
     update(eye, pixel, bias) {

@@ -315,7 +315,7 @@ export function drawnTile(tile, water, win = null) {
     }
     for (let k = 0; k < level.length; k++) if (level[k] !== Infinity && heights[k] > level[k] - BANK_DROP) { heights[k] = level[k] - BANK_DROP; bank[k] = 1; }
   }
-  return { ...tile, height: (i, j) => heights[i * tile.cols + j], waterMask: mask, bank };
+  return { ...tile, height: (i, j) => heights[i * tile.cols + j], heights, waterMask: mask, bank };
 }
 
 // ---- Roads -------------------------------------------------------------------------------------------------

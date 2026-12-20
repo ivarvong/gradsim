@@ -11,6 +11,9 @@ export function ecef(lat, lon, h) {
   return [(n + h) * cl * Math.cos(lon * RAD), (n + h) * cl * Math.sin(lon * RAD), (n * (1 - E2) + h) * sl];
 }
 
+/** North-east-down to scene coordinates (x east, y up, z south). */
+export const gl3 = (ned) => [ned[1], -ned[2], -ned[0]];
+
 /**
  * A local north-east-down frame at a geodetic point: the same frame the core reports
  * `north`, `east` and the eye position in. Returns converters to and from it.

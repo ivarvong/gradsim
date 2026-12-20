@@ -134,27 +134,30 @@ export function transmittanceRMu(u, v) {
   return [r, d === 0 ? 1 : clamp((H * H - rho * rho - d * d) / (2 * r * d), -1, 1)];
 }
 
+/** Bilinear lookup in a w x h RGB table at (x, y) in the unit square. */
+function skyLookup(table, w, h, x, y) {
+  const fx = clamp(x, 0, 1) * (w - 1), fy = clamp(y, 0, 1) * (h - 1);
+  const x0 = Math.min(Math.floor(fx), w - 2), y0 = Math.min(Math.floor(fy), h - 2), tx = fx - x0, ty = fy - y0;
+  const out = [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    const v = (xx, yy) => table[(yy * w + xx) * 3 + i];
+    out[i] = (v(x0, y0) * (1 - tx) + v(x0 + 1, y0) * tx) * (1 - ty) + (v(x0, y0 + 1) * (1 - tx) + v(x0 + 1, y0 + 1) * tx) * ty;
+  }
+  return out;
+}
+
 /**
- * A CPU model of the sky with small tables, for one atmosphere. Directions are unit vectors in a frame with y up;
- * the observer stands at height h km above the ground sphere.
+ * The sky model's tables for one atmosphere (transmittance 64 x 32 and multiple scattering 16 x 16, RGB): the slow part
+ * of skyModel (0.1 to 0.2 s), pure, so the page's workers make them (gfx/jobkinds.js) and skyModel takes them.
  */
-export function skyModel(a = atmosphere()) {
+export function skyTables(a = atmosphere()) {
   // Transmittance table (64 x 32), bilinear, as the GPU's but smaller.
   const TW = 64, TH = 32, T = new Float32Array(TW * TH * 3);
   for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) {
     const [r, mu] = transmittanceRMu(i / (TW - 1), j / (TH - 1));
     T.set(transmittanceExact(a, r, mu, 32), (j * TW + i) * 3);
   }
-  const lookup = (table, w, h, x, y) => {
-    const fx = clamp(x, 0, 1) * (w - 1), fy = clamp(y, 0, 1) * (h - 1);
-    const x0 = Math.min(Math.floor(fx), w - 2), y0 = Math.min(Math.floor(fy), h - 2), tx = fx - x0, ty = fy - y0;
-    const out = [0, 0, 0];
-    for (let i = 0; i < 3; i++) {
-      const v = (xx, yy) => table[(yy * w + xx) * 3 + i];
-      out[i] = (v(x0, y0) * (1 - tx) + v(x0 + 1, y0) * tx) * (1 - ty) + (v(x0, y0 + 1) * (1 - tx) + v(x0 + 1, y0 + 1) * tx) * ty;
-    }
-    return out;
-  };
+  const lookup = skyLookup;
   const transmittance = (r, mu) => (hitsGround(r, mu) ? [0, 0, 0] : lookup(T, TW, TH, ...transmittanceUv(r, mu)));
 
   // Multiple scattering [H20] 5.5: Psi_ms = L_2nd / (1 - f_ms), isotropic phase, for (height, cos of the Sun's zenith).
@@ -190,6 +193,18 @@ export function skyModel(a = atmosphere()) {
     }
     M.set(L2.map((x, c) => x / (1 - f[c])), (j * MW + i) * 3);
   }
+  return { T, M };
+}
+
+/**
+ * A CPU model of the sky with small tables, for one atmosphere. Directions are unit vectors in a frame with y up;
+ * the observer stands at height h km above the ground sphere.
+ * `tables`: skyTables(a), when made elsewhere (a worker).
+ */
+export function skyModel(a = atmosphere(), { T, M } = skyTables(a)) {
+  const TW = 64, TH = 32, MW = 16, MH = 16;
+  const lookup = skyLookup;
+  const transmittance = (r, mu) => (hitsGround(r, mu) ? [0, 0, 0] : lookup(T, TW, TH, ...transmittanceUv(r, mu)));
   const multiple = (r, muS) => lookup(M, MW, MH, (muS + 1) / 2, (r - RG) / (RT - RG));
 
   /** Radiance (per lux at the top of the atmosphere, so 1/sr) seen from height h km along `dir`, lit from `light`. */
