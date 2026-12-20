@@ -23,7 +23,7 @@ import { unionDistance, signedDistance, encodeField, runwayPaint } from "../../.
 import { rnd } from "./airport-data.js";
 
 const FT = 0.3048;
-export const MAX_RUNWAYS = 4;
+export const MAX_RUNWAYS = 4, MAX_POLY = 254;
 /** Paint colours by id (linear albedo, weathered): white, yellow (FED-STD-595 33538), black, red, green, blue. */
 export const PAINT = { white: 0, yellow: 1, black: 2, red: 3, green: 4, blue: 5 };
 
@@ -41,12 +41,17 @@ struct Pav {
   env: vec4f,     // wet, puddles, retro on, debug
   cam: vec4f,     // camera position modulo 8 m (x, z), lift m, lift per metre of distance
   paint: vec4f,   // paint texel along m, across m, sdf band m, base age 0..1
+  naip: vec4f,    // photograph maps present 0/1, slab polygons, -, -
   rwy: array<Rwy, ${MAX_RUNWAYS}>,
+  // Per pavement polygon (mapB.g = its index): joint direction cos, sin, spacing along, across (m); phase along,
+  // across (m), measured 0/1, polygon tone jitter.
+  slab: array<vec4f, ${2 * MAX_POLY}>,
 }
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(1) @binding(0) var<uniform> P: Pav;
 @group(1) @binding(1) var mapA: texture_2d<f32>;   // r outline sdf, g apron sdf, b wheel tracks, a oil
-@group(1) @binding(2) var mapB: texture_2d<f32>;   // r tone, g slab angle / 90 deg, b surface (0 asphalt, 0.5 apron asphalt, 1 concrete), a distress
+@group(1) @binding(2) var mapB: texture_2d<f32>;   // r tone, g polygon index / 255, b surface (0 asphalt, 0.5 apron asphalt, 1 concrete), a distress
+@group(1) @binding(6) var mapC: texture_2d<f32>;   // the photograph (bake/world_apron.py): r concrete, g tone (0.5 = 1), b evidence
 @group(1) @binding(3) var paintT: texture_2d_array<f32>;   // r sdf, g coverage
 @group(1) @binding(4) var linS: sampler;
 @group(1) @binding(5) var anisoS: sampler;
@@ -155,6 +160,28 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
   let apron = onRwy < 0 && dApron < 0.0;
   var concrete = apron && Bn.b > 0.75;
   var distress = B.a;
+
+  // ---- the slab grid of this polygon: joint direction, spacing and phase (MEASURED from the photograph's joints
+  // where it shows them: bake/world_apron.py; else the polygon's longest edge and FAA AC 150/5320-6G spacing) ----
+  let pid = min(i32(Bn.g * 255.0 + 0.5), ${MAX_POLY - 1});
+  let S0 = P.slab[pid * 2]; let S1 = P.slab[pid * 2 + 1];
+  let su = S0.xy; let sv = vec2f(-S0.y, S0.x); let SP = max(S0.zw, vec2f(2.0));
+  let uvS = vec2f(dot(xz, su), dot(xz, sv)) - S1.xy;
+  let slabS = floor(uvS / SP);
+  let ctrR = (slabS + 0.5) * SP + S1.xy;
+  let ctrW = su * ctrR.x + sv * ctrR.y;                  // the slab's centre in W (x, z)
+  // The photograph: concrete or asphalt decided at the slab's centre (so the line between them runs along joints),
+  // its tone there (a replaced or a stained slab) and at this point (wear lanes, patches within a slab).
+  var C = vec4f(0.0, 0.5, 0.0, 0.0); var Cs = C;
+  if (P.naip.x > 0.5) {
+    C = textureSampleLevel(mapC, linS, muv, 0.0);
+    Cs = textureSampleLevel(mapC, linS, ((ctrW - P.field.xy) * P.field.z + 0.5) / P.size.xy, 0.0);
+    if (onRwy < 0) {
+      if (Cs.b > 0.25) { concrete = Cs.r > 0.5; } else if (C.b > 0.25) { concrete = C.r > 0.5; }
+    }
+  }
+  let toneP = clamp(1.0 + (C.g - 0.5) * 2.0, 0.7, 1.3);
+  let toneS = clamp(1.0 + (Cs.g - 0.5) * 2.0, 0.7, 1.3);
   var grooved = false;
   var R0: Rwy;
   if (onRwy >= 0) { R0 = P.rwy[onRwy]; concrete = R0.c.w > 0.5; distress = R0.c.z; grooved = R0.e.z > 0.5 && abs(rc) < R0.b.y - 3.05; }
@@ -194,6 +221,9 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
     }
     albedo *= 0.72 + 0.56 * mott;
     rough += (mott - 0.5) * 0.16;
+    // The photograph's tone (seal-coated and patched areas, wheel lanes): its contrast, stretched a little (NAIP's
+    // haze and 0.6 m pixels flatten it), never past +-35 %.
+    albedo *= clamp(pow(toneP, 1.6), 0.65, 1.35);
 
     // Paving lanes (longitudinal joints) on runways: a tone step per lane and the joint itself.
     if (onRwy >= 0) {
@@ -254,44 +284,111 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
     albedo *= 1.0 - 0.10 * wheel; rough -= 0.10 * wheel;
   } else {
     // ---- concrete: slabs with sealed joints, a broom finish, sand in paste ----
-    let ang = Bn.g * 1.5707963;
-    let ca = cos(ang); let sa = sin(ang);
-    var uv = vec2f(ca * xz.x - sa * xz.y, sa * xz.x + ca * xz.y);
-    var mu = vec2f(ca * m.x - sa * m.y, sa * m.x + ca * m.y);
-    if (onRwy >= 0) { uv = vec2f(rs, rc); mu = vec2f(dot(m, R0.a.zw), dot(m, vec2f(-R0.a.w, R0.a.z))); }
-    let SL = ${(20 * FT).toFixed(3)};
-    let sl = uv / SL; let slab = floor(sl); let q = (abs(fract(sl) - 0.5) - 0.5) * -SL;   // metres to the nearest joint, per axis
+    var uv = uvS; var SL = SP;
+    var mu = vec2f(dot(m, su), dot(m, sv));
+    if (onRwy >= 0) { uv = vec2f(rs, rc); SL = vec2f(${(20 * FT).toFixed(3)}); mu = vec2f(dot(m, R0.a.zw), dot(m, vec2f(-R0.a.w, R0.a.z))); }
+    let ax = select(su, R0.a.zw, onRwy >= 0);
+    let sl = uv / SL; let slab = floor(sl); let fr = fract(sl);
+    let q = (0.5 - abs(fr - 0.5)) * SL;                       // metres to the nearest joint, per axis
     let ej = min(q.x, q.y);
-    let hs = hash22(slab + 3.0);
-    let paste = mix(vec3f(0.36, 0.345, 0.32), vec3f(0.26, 0.255, 0.245), age) * (0.90 + 0.20 * hs.x);
-    albedo = paste * (0.86 + 0.28 * mott);
-    if (hs.y > 0.93) { albedo *= 1.18; }                                                    // a replaced slab
+    let hs = hash22(slab + 3.0 + f32(pid) * 17.0);
+    let hs2 = hash22(slab * 1.7 + 41.0 + f32(pid) * 5.0);
+    // The joint this point is nearest: its line, the slab edge along it, so each edge has its own sealant history.
+    let alongX = q.x < q.y;
+    let jLine = select(slab.y + step(0.5, fr.y), slab.x + step(0.5, fr.x), alongX);
+    let jAlong = select(uv.x, uv.y, alongX);
+    let jSeg = select(slab.x, slab.y, alongX);
+    let jh = hash22(vec2f(jLine * 3.17 + select(0.0, 57.0, alongX) + f32(pid) * 0.37, jSeg));
+    // Per slab: its age and tone (the photograph's at its centre: replaced slabs are lighter, the oldest darker),
+    // a few percent of the slab's own besides.
+    let repl = sat((toneS - 1.035) * 25.0) * step(0.25, hs2.x) + step(0.985, hs2.y);    // a replaced slab: new, clean
+    let sAge = sat(age + (hs.x - 0.5) * 0.25 - 0.5 * repl);
+    let paste = mix(vec3f(0.37, 0.355, 0.33), vec3f(0.27, 0.265, 0.25), sAge) * (0.94 + 0.12 * hs.x);
+    albedo = paste * (0.88 + 0.24 * mott) * clamp(pow(toneS, 1.6) * pow(toneP / toneS, 1.2), 0.65, 1.35);
+    albedo = mix(albedo, albedo * vec3f(1.05, 1.04, 1.0), repl * 0.6);                    // new paste, a little warmer
     rough = 0.82;
     if (kMicro > 0.0) {
       let broom = vnP(vec2f(mu.x * 14.0, mu.y * 520.0), 112.0);
       let sand = vnP(m * 330.0, 2640.0);
       let c = cellP(m * 60.0, 480.0);
-      let chip = smoothstep(0.30, 0.38, c.f2 - c.f1) * step(0.72, c.id) * age;
-      albedo = mix(albedo, albedo * (0.82 + 0.36 * sand) * (0.92 + 0.16 * broom), kMicro);
+      // Exposed aggregate where the paste has worn (old slabs, wheel paths); pop-outs on the oldest.
+      let chip = smoothstep(0.30, 0.38, c.f2 - c.f1) * step(mix(0.82, 0.62, sAge), c.id) * (0.4 + 0.6 * sAge + 0.5 * wheel);
+      albedo = mix(albedo, albedo * (0.82 + 0.36 * sand) * (0.92 + 0.16 * broom * (1.0 - wheel * 0.7)), kMicro);
       albedo = mix(albedo, vec3f(0.15 + 0.25 * fract(c.id * 9.7)) * vec3f(1.05, 1.0, 0.9), chip * kMicro * 0.8);
-      slope += (vec2f(-sa, ca) * (broom - 0.5) * 0.5 + (vec2f(sand, vnP(m * 330.0 + 19.0, 2640.0)) - 0.5) * 0.25) * kMicro;
+      slope += (vec2f(-ax.y, ax.x) * (broom - 0.5) * 0.5 * (1.0 - wheel * 0.7) + (vec2f(sand, vnP(m * 330.0 + 19.0, 2640.0)) - 0.5) * 0.25) * kMicro;
       h = mix(0.5, 0.5 + 0.3 * (broom - 0.5) + 0.4 * chip, kMicro);
     }
-    // Joints: a saw cut filled with dark sealant, the arris a little worn.
-    let jw = 0.016;
-    let j = lineCov(ej, jw, fp);
-    albedo = mix(albedo, vec3f(0.028), j * 0.95); rough = mix(rough, 0.5, j); h = mix(h, 0.1, j);
-    let arr = lineCov(abs(ej - 0.02), 0.03, fp) * (1.0 - j);
-    albedo *= 1.0 + 0.10 * arr;
-    // Dirt creeping from the joints; a corner crack on some slabs.
-    albedo *= 1.0 - 0.22 * exp(-ej / 0.25) * (0.4 + 0.6 * vnoise(xz * 0.8));
-    if (hs.x < distress * 0.6 && fp < 0.2) {
-      let f = fract(sl);
-      let corner = abs(f.x + f.y * mix(0.6, 1.4, hs.y) - mix(0.35, 0.6, hs.y)) * SL * 0.7 + (vnoise(xz * 3.0) - 0.5) * 0.12;
-      let cr = lineCov(abs(corner), 0.006, fp);
-      albedo = mix(albedo, vec3f(0.03), cr * 0.9);
+    // Joints (saw cut 10-13 mm). Each slab edge has its own state (FAA P-604 joint sealing; what an apron's sealant
+    // looks like after years of jet blast and sun): intact hot-pour flush with the surface, hot-pour OVERBANDED 40-60 mm
+    // wide over the arris, or failed: the sealant gone, a dark gap with grit in it, the arris spalled in places.
+    let st = jh.x;
+    let wJ = 0.012 + 0.003 * jh.y;
+    let over = select(0.0, 0.04 + 0.025 * jh.y, st > 0.78) * (0.75 + 0.5 * vnoise(vec2f(jAlong * 0.8, jLine)));
+    let failed = st > 0.55 && st <= 0.78;
+    let j = lineCov(ej, wJ, fp);
+    let ob = lineCov(ej, over, fp) * (1.0 - j);
+    let sealCol = select(vec3f(0.028, 0.028, 0.03), vec3f(0.075, 0.068, 0.058) * (0.7 + 0.6 * vnoise(vec2f(jAlong * 3.0, jLine))), failed);
+    albedo = mix(albedo, sealCol, j * 0.95); rough = mix(rough, select(0.6, 0.9, failed), j); h = mix(h, select(0.15, 0.0, failed), j);
+    albedo = mix(albedo, vec3f(0.035, 0.035, 0.037), ob * 0.92); rough = mix(rough, 0.62, ob); h = mix(h, 0.55, ob); slope *= 1.0 - 0.7 * ob;
+    // The arris: a little worn and lighter where intact, chipped (spalls a few cm deep) along failed joints.
+    let arr = lineCov(abs(ej - 0.02), 0.03, fp) * (1.0 - j) * (1.0 - ob);
+    albedo *= 1.0 + 0.08 * arr;
+    let spall = smoothstep(0.62, 0.8, vnoise(vec2f(jAlong * 1.7 + jh.y * 40.0, jLine * 1.3))) * select(0.25, 1.0, failed) * step(0.3, jh.y);
+    let spw = 0.03 + 0.09 * vnoise(vec2f(jAlong * 6.0, jLine + 3.0));
+    let sp = lineCov(ej, 2.0 * spw, fp) * spall * (1.0 - ob);
+    albedo = mix(albedo, albedo * vec3f(0.55, 0.54, 0.52), sp * 0.8); rough = mix(rough, 0.95, sp); h = mix(h, 0.1, sp); ao *= 1.0 - 0.3 * sp;
+    // Dirt banked against the joints (rain runs to them, sweepers miss them).
+    albedo *= 1.0 - 0.18 * exp(-ej / 0.22) * (0.4 + 0.6 * vnoise(xz * 0.8)) * (1.0 - 0.6 * repl);
+    // Cracks: a corner break, a mid-slab crack across the slab (both sealed or not), on the slabs the distress picks.
+    if (fp < 0.2 && repl < 0.5) {
+      if (hs.x < distress * 0.5) {
+        let corner = abs(fr.x + fr.y * mix(0.6, 1.4, hs.y) - mix(0.35, 0.6, hs.y)) * SL.x * 0.7 + (vnoise(xz * 3.0) - 0.5) * 0.12;
+        let cr = lineCov(abs(corner), 0.006, fp);
+        albedo = mix(albedo, vec3f(0.03), cr * 0.9);
+      }
+      if (hs2.x < distress * 0.22) {
+        let mid = (fr.x - mix(0.35, 0.65, hs2.y)) * SL.x + (vnoise(vec2f(uv.y * 0.9, slab.x)) - 0.5) * 0.35 + (vnoise(vec2f(uv.y * 4.0, slab.x)) - 0.5) * 0.06;
+        let cw = select(0.005, 0.03, hs2.y > 0.5);       // routed and sealed, or a hairline
+        let cr = lineCov(abs(mid), cw, fp);
+        albedo = mix(albedo, vec3f(0.03), cr * 0.85); rough = mix(rough, 0.5, cr * step(0.5, hs2.y));
+      }
     }
-    albedo *= 1.0 - 0.06 * wheel;
+    // A partial-depth patch at a slab's corner (asphalt or repair mortar), on a few old slabs.
+    if (hs2.y < 0.06 * (0.5 + distress) && repl < 0.5) {
+      let cq = select(fr, 1.0 - fr, hs.y > 0.5) * SL;
+      let ext = vec2f(0.6 + 1.4 * hs2.x, 0.5 + 1.0 * fract(hs2.x * 7.3));
+      let d = max(cq.x - ext.x, cq.y - ext.y);
+      let inP = sat(0.5 - d / max(fp, 1e-4));
+      let mortar = fract(hs.x * 13.1) > 0.5;
+      let pc = select(vec3f(0.045, 0.045, 0.048) * (0.8 + 0.4 * mott), paste * 1.12, mortar);
+      albedo = mix(albedo, pc, inP); rough = mix(rough, select(0.75, 0.88, mortar), inP);
+      albedo = mix(albedo, vec3f(0.03), lineCov(abs(d), 0.012, fp) * 0.8);
+    }
+    albedo *= 1.0 - 0.05 * wheel;
+  }
+
+  // ---- tyre rubber along the wheel tracks: streaks along the track's own direction (mapC.a, set where the tracks
+  // were laid), on a 4 m lattice blended bilinearly so a curving track has no seams ----
+  if (wheel > 0.04 && P.naip.x > 0.5) {
+    let kS = 1.0 - smoothstep(0.06, 0.3, fp);
+    var streak = 0.5;
+    if (kS > 0.0) {
+      let g = xz / 4.0 - 0.5; let g0 = floor(g); let gf = g - g0;
+      var acc = 0.0;
+      for (var cy = 0; cy < 2; cy++) { for (var cx = 0; cx < 2; cx++) {
+        let o = (g0 + vec2f(f32(cx), f32(cy)) + 0.5) * 4.0;
+        let ta = textureLoad(mapC, clamp(vec2i((o - P.field.xy) * P.field.z + 0.5), vec2i(0), vec2i(P.size.xy) - 1), 0).a * 3.14159265;
+        let td = vec2f(cos(ta), sin(ta)); let r = xz - o;
+        let al = dot(r, td); let ac = dot(r, vec2f(-td.y, td.x));
+        let v = vnoise(vec2f(al / 6.0 + o.x * 0.37, ac / 0.085 + o.y * 0.29)) * 0.65 + vnoise(vec2f(al / 1.7, ac / 0.03 + o.x)) * 0.35;
+        let w = select(1.0 - gf.x, gf.x, cx == 1) * select(1.0 - gf.y, gf.y, cy == 1);
+        acc += v * w;
+      } }
+      streak = mix(0.5, acc, kS);
+    }
+    let rub = sat(wheel * 1.2 - 0.2) * mix(0.35, smoothstep(0.55, 0.85, streak) * 1.2, kS);
+    albedo = mix(albedo, vec3f(0.032, 0.031, 0.033), sat(rub) * select(0.22, 0.42, concrete));
+    rough = mix(rough, 0.62, sat(rub) * 0.5);
   }
 
   // ---- stains: oil where aircraft stand and hold (the map), drips and scuffs everywhere a little ----
@@ -299,9 +396,20 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
     let blot = vnoise(xz * 1.9) * 0.5 + vnoise(xz * 6.3) * 0.3 + vnoise(xz * 0.47) * 0.2;
     let oil = smoothstep(0.42, 0.75, A.a * (0.45 + 0.9 * blot)) + select(0.0, smoothstep(0.78, 0.9, blot) * 0.35, apron);
     let o = sat(oil);
+    // A brown halo where the oil has wicked out into the pavement, the black core where it pooled.
+    let halo = smoothstep(0.25, 0.6, A.a * (0.45 + 0.9 * blot)) * (1.0 - o);
+    albedo = mix(albedo, albedo * vec3f(0.78, 0.72, 0.62), halo * 0.5);
     albedo = mix(albedo, albedo * vec3f(0.30, 0.29, 0.27), o * 0.85);
     rough = mix(rough, 0.50, o * 0.8);
     slope *= 1.0 - 0.4 * o;
+    // Drips: round spots 3-15 cm where engines, gear legs and APUs drip, dense where aircraft stand (the map).
+    if (fp < 0.1 && A.a > 0.05) {
+      let dc = cellP(xz / 0.5, 4096.0);
+      let rr = dc.f1 * 0.5;
+      let size = 0.03 + 0.12 * fract(dc.id * 7.7);
+      let d = (1.0 - smoothstep(size * 0.6, size, rr)) * step(1.0 - A.a * 0.55, dc.id) * (1.0 - smoothstep(0.04, 0.1, fp));
+      albedo = mix(albedo, albedo * vec3f(0.22, 0.21, 0.2), d * 0.85); rough = mix(rough, 0.35, d);
+    }
   }
 
   // ---- runway: grooves, rubber ----
@@ -355,7 +463,7 @@ fn pavement(world: vec3f, gx: vec2f, gy: vec2f) -> Surf {
 
   // ---- runway paint (white), from the distance field near and its coverage far ----
   var paintCov = 0.0;
-  s.wearP = sat(0.08 + 0.5 * wheel + 0.9 * rubber + 0.25 * distress);
+  s.wearP = sat(0.08 + 0.3 * wheel + 0.9 * rubber + 0.25 * distress);
   if (onRwy >= 0) {
     let uvp = vec2f((rs - (-2.0)) * 1.0, rc);   // placeholder to keep the expression tree simple
     let u = rs * R0.d.x + R0.d.z; let v = rc * R0.d.y + R0.d.w;
@@ -476,6 +584,23 @@ fn finish(s0: Surf, world: vec3f, baseSlope: vec2f, cur: vec4f, prev: vec4f) -> 
 export const WGSL = { pavement: PAVE_WGSL };
 
 /**
+ * The photograph's maps of the pavement (bake/world_apron.py: baked/apron-naip.json + its PNG): RGBA bytes on the
+ * pavement map's own grid (r concrete, g tone, b evidence) and the meta (slab grids, stands, yellow lines). Null when
+ * absent or baked on another grid (another airport, another bake of the field): the pavement then runs on its rules.
+ */
+async function loadApronPhoto(G, base = new URL("./baked/", import.meta.url)) {
+  try {
+    const r = await fetch(new URL("apron-naip.json", base)); if (!r.ok) return null;
+    const meta = await r.json(), g = meta.grid;
+    if (g.x0 !== G.x0 || g.z0 !== G.z0 || g.w !== G.w || g.h !== G.h || g.texel !== G.texel) { console.warn("world/airport: apron-naip grid differs from the pavement map's; not used"); return null; }
+    const bmp = await createImageBitmap(await (await fetch(new URL(meta.file, base))).blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+    const cv = new OffscreenCanvas(G.w, G.h), c2 = cv.getContext("2d", { willReadFrequently: true });
+    c2.drawImage(bmp, 0, 0); bmp.close?.();
+    return { meta, rgba: new Uint8Array(c2.getImageData(0, 0, G.w, G.h, { colorSpace: "srgb" }).data.buffer) };
+  } catch (e) { console.warn("world/airport: apron-naip not loaded", e); return null; }
+}
+
+/**
  * opts.stains: [{ x, z, r, k }] oil where aircraft stand (airport.js derives the stands), added to the holds'.
  * Returns the piece plus: surfaceY(x, z) (the mesh's own height there, without the camera lift), field (the paved
  * outline's signed distance, for other parts), addLines(list) for paint laid as ribbons.
@@ -495,7 +620,16 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   const mapA = new Uint8Array(n * 4), mapB = new Uint8Array(n * 4);
   const aprons = data.pavements.filter((p) => p.kind === "apron");
   const apronD = aprons.length ? encodeField(unionDistance(aprons.map((p) => p.rings), G, band), band) : new Uint8Array(n).fill(255);
-  for (let k = 0; k < n; k++) { mapA[k * 4] = PV.field[k]; mapA[k * 4 + 1] = apronD[k]; mapB[k * 4] = 128; mapB[k * 4 + 3] = 90; }
+  for (let k = 0; k < n; k++) { mapA[k * 4] = PV.field[k]; mapA[k * 4 + 1] = apronD[k]; mapB[k * 4] = 128; mapB[k * 4 + 1] = 255; mapB[k * 4 + 3] = 90; }
+  const photo = await loadApronPhoto(G);
+  const mapC = photo?.rgba ?? new Uint8Array(n * 4).fill(128);
+  if (photo) for (let k = 0; k < n; k++) mapC[k * 4 + 3] = 0;            // a: the wheel tracks' direction, laid below
+  // The slab table: per polygon, joint direction, spacing and phase. MEASURED (the photograph's joints) where the bake
+  // found a grid; else the polygon's longest edge with the joints from its first corner, at FAA AC 150/5320-6G's
+  // spacing (25 ft on the thick slabs of jet aprons and taxiways, 20 ft elsewhere: CHOSEN by kind).
+  const SLAB = new Float32Array(8 * MAX_POLY);
+  for (let k = 0; k < MAX_POLY; k++) SLAB.set([1, 0, 20 * FT, 20 * FT, 0, 0, 0, 0], k * 8);
+  const measured = new Map((photo?.meta.slabs ?? []).map((sg) => [sg.polygon, sg]));
   const longest = [...data.runways].sort((a, b) => b.length - a.length)[0];
   const baseDistress = longest?.distress ?? 0.35;
   const asphaltApron = (name) => /GENERAL AVIATION|TIE ?DOWN|PARKING/i.test(name);
@@ -503,8 +637,14 @@ export async function createPavement(ctx, shared, data, opts = {}) {
     // Per polygon: a tone of its own (the day it was laid), the slab direction (its longest edge), the surface.
     let best = 0, ang = 0;
     for (const r of p.rings) for (let a = 0; a < r.length; a++) { const b = r[(a + 1) % r.length], L = Math.hypot(b[0] - r[a][0], b[1] - r[a][1]); if (L > best) { best = L; ang = Math.atan2(b[1] - r[a][1], b[0] - r[a][0]); } }
-    const a90 = ((-ang % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
     const tone = Math.round(60 + 135 * rnd(pi, 7)), surf = p.kind === "apron" ? (asphaltApron(p.name) ? 128 : 255) : 0;
+    if (pi < MAX_POLY) {
+      const sg = measured.get(pi);
+      let c = Math.cos(ang), sn = Math.sin(ang), pu = p.kind === "apron" ? 25 * FT : 20 * FT, pv = pu, phu = 0, phv = 0;
+      if (!sg) { let a0 = null; for (const r of p.rings) for (let a = 0; a < r.length; a++) { const b = r[(a + 1) % r.length]; if (Math.abs(Math.hypot(b[0] - r[a][0], b[1] - r[a][1]) - best) < 1e-6) a0 = r[a]; } if (a0) { phu = a0[0] * c + a0[1] * sn; phv = -a0[0] * sn + a0[1] * c; } }
+      else { const t = sg.angle_deg * Math.PI / 180; c = Math.cos(t); sn = Math.sin(t); pu = sg.along_m; pv = sg.across_m; phu = sg.phase_m[0]; phv = sg.phase_m[1]; }
+      SLAB.set([c, sn, pu, pv, phu, phv, sg ? 1 : 0, rnd(pi, 11)], pi * 8);
+    }
     const dist = Math.round(255 * Math.min(1, Math.max(0, baseDistress + (rnd(pi, 3) - 0.4) * 0.4 + (p.kind === "apron" ? 0.1 : 0))));
     let ax = Infinity, az = Infinity, bx = -Infinity, bz = -Infinity;
     for (const r of p.rings) for (const [x, z] of r) { ax = Math.min(ax, x); az = Math.min(az, z); bx = Math.max(bx, x); bz = Math.max(bz, z); }
@@ -515,29 +655,57 @@ export async function createPavement(ctx, shared, data, opts = {}) {
     const d = signedDistance(p.rings, sub, 1.5);
     for (let r = 0; r < sub.h; r++) for (let c = 0; c < sub.w; c++) if (d[r * sub.w + c] < 0.7) {
       const k = ((r0 + r) * G.w + c0 + c) * 4;
-      mapB[k] = tone; mapB[k + 1] = Math.round(a90 / (Math.PI / 2) * 255); mapB[k + 2] = surf; mapB[k + 3] = dist;
+      mapB[k] = tone; mapB[k + 1] = Math.min(pi, 255); mapB[k + 2] = surf; mapB[k + 3] = dist;
     }
   });
-  const splat = (x, z, r, amount, ch, map, sx = 1, dir = null) => {
+  const splat = (x, z, r, amount, ch, map, sx = 1, dir = null, track = null) => {
     const R = r * Math.max(1, sx) + 1, c0 = Math.max(0, Math.floor((x - R - G.x0) / G.texel)), c1 = Math.min(G.w - 1, Math.ceil((x + R - G.x0) / G.texel));
     const r0 = Math.max(0, Math.floor((z - R - G.z0) / G.texel)), r1 = Math.min(G.h - 1, Math.ceil((z + R - G.z0) / G.texel));
     for (let j = r0; j <= r1; j++) for (let i = c0; i <= c1; i++) {
       let dx = G.x0 + i * G.texel - x, dz = G.z0 + j * G.texel - z;
       if (dir) { const a = dx * dir[0] + dz * dir[1], b = -dx * dir[1] + dz * dir[0]; dx = a / sx; dz = b; }
-      const v = amount * Math.exp(-(dx * dx + dz * dz) / (r * r)), k = (j * G.w + i) * 4 + ch;
-      map[k] = Math.max(map[k], Math.min(255, Math.round(255 * v)));
+      const v = amount * Math.exp(-(dx * dx + dz * dz) / (r * r)), k = (j * G.w + i) * 4 + ch, b = Math.min(255, Math.round(255 * v));
+      // The track's direction (0..pi) where this track is the strongest one here.
+      if (track && b > map[k]) mapC[(j * G.w + i) * 4 + 3] = Math.round(((Math.atan2(track[1], track[0]) + Math.PI) % Math.PI) / Math.PI * 255);
+      map[k] = Math.max(map[k], b);
     }
   };
   // Wheel tracks: along every taxiway centreline (nose wheel on the line, mains either side).
   for (const c of data.centrelines) for (let k = 0; k + 1 < c.points.length; k++) {
     const a = c.points[k], b = c.points[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.max(1, Math.ceil(L / 1.5));
-    for (let t = 0; t <= steps; t++) splat(a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps, 2.4, 0.85, 2, mapA);
+    for (let t = 0; t <= steps; t++) splat(a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps, 2.4, 0.85, 2, mapA, 1, null, [(b[0] - a[0]) / (L || 1), (b[1] - a[1]) / (L || 1)]);
   }
+  // The stands (bake/world_apron.py: where the photograph shows aircraft). At a gate (nose-in to the terminal) the lead-in
+  // line, its stop bar and the wheel tracks along it; at every stand oil where engines, gear and APU drip, and the
+  // ground equipment's grime round it. INFERRED from one photograph: a stand empty that day has no marks here.
+  const apronLines = [];
+  for (const st of photo?.meta.stands ?? []) {
+    const big = st.area_m2 > 45, L = big ? Math.min(36, 6 + 1.9 * Math.sqrt(st.area_m2)) : 9;          // airframe length, from its white area (CHOSEN fit: RJ ~150 m2 -> 29 m)
+    if (st.kind === "gate") {
+      const h = st.heading, nx = -h[1], nz = h[0];
+      const stop = [st.x + h[0] * L * 0.42, st.z + h[1] * L * 0.42];
+      const far = [stop[0] - h[0] * (L + 45), stop[1] - h[1] * (L + 45)];
+      apronLines.push({ points: [far, stop], width: 0.15, colour: PAINT.yellow, outline: 0.15 });
+      apronLines.push({ points: [[stop[0] - nx * 1.8, stop[1] - nz * 1.8], [stop[0] + nx * 1.8, stop[1] + nz * 1.8]], width: 0.3, colour: PAINT.yellow, outline: 0.15 });
+      for (let t = 0; t <= L + 45; t += 1.5) {
+        const x = stop[0] - h[0] * t, z = stop[1] - h[1] * t, w = Math.min(1, t / 12) * 0.9;
+        splat(x, z, 0.6, w, 2, mapA, 1, null, h);                                              // nose gear on the line
+        for (const sd of [-1, 1]) splat(x + nx * sd * 2.4, z + nz * sd * 2.4, 0.8, w, 2, mapA, 1, null, h);   // mains
+      }
+      for (const [a, b, r, k] of [[-0.28, 2.6, 1.3, 0.8], [-0.28, -2.6, 1.3, 0.8], [-0.4, 1.4, 1.6, 0.6], [-0.4, -1.4, 1.6, 0.6], [-0.48, 0, 1.4, 0.55], [0.38, 0, 1.2, 0.5]])
+        splat(st.x + h[0] * a * L + nx * b, st.z + h[1] * a * L + nz * b, r, k, 3, mapA);
+      splat(st.x, st.z, L * 0.6, 0.38, 3, mapA);
+    } else {
+      splat(st.x, st.z, big ? 2.2 : 1.4, big ? 0.7 : 0.6, 3, mapA);
+      splat(st.x, st.z, big ? 9 : 5, 0.3, 3, mapA);
+    }
+  }
+  for (const l of photo?.meta.lines ?? []) apronLines.push({ points: l, width: 0.15, colour: PAINT.yellow, outline: 0.15 });
   // Oil: where aircraft wait at the holds with engines running, and where they park.
   for (const h of data.holds) for (let t = 0; t < 3; t++) splat(h.at[0] - h.dir[0] * (7 + 9 * t), h.at[1] - h.dir[1] * (7 + 9 * t), 2.6, 0.9 - 0.2 * t, 3, mapA, 2.2, h.dir);
   for (const s of opts.stains ?? []) splat(s.x, s.z, s.r, s.k ?? 0.9, 3, mapA);
   const up = (label, data8, format = "rgba8unorm") => { const t = tex(gpu, label, format, G.w, G.h, "sc"); device.queue.writeTexture({ texture: t }, data8, { bytesPerRow: G.w * 4 }, [G.w, G.h]); return t; };
-  const mapAT = up("pavement map a", mapA), mapBT = up("pavement map b", mapB);
+  const mapAT = up("pavement map a", mapA), mapBT = up("pavement map b", mapB), mapCT = up("pavement map c", mapC);
 
   // ---- runway paint: signed distance and coverage, one array layer per runway ----
   const RW = data.runways.slice().sort((a, b) => b.length - a.length).slice(0, MAX_RUNWAYS);
@@ -625,14 +793,17 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   const vbuf = mk(new Float32Array(V), GPUBufferUsage.VERTEX), ibuf = mk(new Uint32Array(I), GPUBufferUsage.INDEX);
 
   // ---- uniform ----
-  const UB = new Float32Array(20 + 20 * MAX_RUNWAYS);
+  const RW0 = 24, SL0 = RW0 + 20 * MAX_RUNWAYS;
+  const UB = new Float32Array(SL0 + 8 * MAX_POLY);
   UB.set([G.x0, G.z0, 1 / G.texel, band, G.w, G.h, RW.length, 0], 0);
+  UB.set([photo ? 1 : 0, Math.min(MAX_POLY, data.pavements.length), 0, 0], 20);
+  UB.set(SLAB, SL0);
   const num = (k, d) => (Q.has(k) && Q.get(k) !== "" ? Number(Q.get(k)) : d);
   UB.set([spec.along, spec.across, spec.band, num("pavage", 0.62)], 16);
   const cat = (e) => (e.category === "precision" ? 1 : e.category === "nonprecision" ? 0.6 : 0.3);
   const wearOf = (raw) => Math.max(...raw.ends.map((e) => ({ GOOD: 0.12, FAIR: 0.35, POOR: 0.6 }[e.marking_condition?.code] ?? 0.2)));
   RW.forEach((r, k) => {
-    const p = paints[k], o = 20 + k * 20;
+    const p = paints[k], o = RW0 + k * 20;
     // Rubber follows who lands there: scaled by the end's approach category and the runway's length (jets need it).
     const jets = Math.min(1, Math.max(0.15, (r.length - 900) / 1100));
     UB.set([r.origin[0], r.origin[1], r.axis[0], r.axis[1], r.length, r.width / 2, r.scale, k,
@@ -647,13 +818,13 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
   const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] });
   const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: FR, texture: {} }, { binding: 2, visibility: FR, texture: {} },
-    { binding: 3, visibility: FR, texture: { viewDimension: "2d-array" } }, { binding: 4, visibility: FR, sampler: {} }, { binding: 5, visibility: FR, sampler: {} }] });
+    { binding: 3, visibility: FR, texture: { viewDimension: "2d-array" } }, { binding: 4, visibility: FR, sampler: {} }, { binding: 5, visibility: FR, sampler: {} }, { binding: 6, visibility: FR, texture: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
   const linS = device.createSampler({ minFilter: "linear", magFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const anisoS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
   const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: mapAT.createView() }, { binding: 2, resource: mapBT.createView() },
-    { binding: 3, resource: paintT.createView({ dimension: "2d-array" }) }, { binding: 4, resource: linS }, { binding: 5, resource: anisoS }] });
+    { binding: 3, resource: paintT.createView({ dimension: "2d-array" }) }, { binding: 4, resource: linS }, { binding: 5, resource: anisoS }, { binding: 6, resource: mapCT.createView() }] });
   const targets = GB.map((format) => ({ format }));
   const pipeline = device.createRenderPipeline({
     label: "airport pavement", layout,
@@ -714,8 +885,8 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   const field = { field: PV.field, ...G, band, sample: sdfAt, view: mapAT.createView(), encoding: "r: signed distance to the paved outline, value = 0.5 + 0.5 d / band (d < 0 on pavement); g: the same for aprons; b: wheel tracks; a: oil" };
   shared.fields.pavement = field;
   return {
-    name: "pavement", surfaceY, slopeAt, field, setLines, sdfAt, runways: RW,
-    stats: { tris: I.length / 3, verts: V.length / 5, paint: [pw, ph, RW.length] },
+    name: "pavement", surfaceY, slopeAt, field, setLines, sdfAt, runways: RW, apronLines,
+    stats: { tris: I.length / 3, verts: V.length / 5, paint: [pw, ph, RW.length], photo: photo ? { file: photo.meta.file, slabs: photo.meta.slabs.length, stands: photo.meta.stands.length, lines: photo.meta.lines.length } : null },
     update(st) {
       const e = st.eye, env = shared.env;
       const mod = (v) => v - Math.floor(v / 8) * 8;

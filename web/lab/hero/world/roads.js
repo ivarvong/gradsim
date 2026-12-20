@@ -22,6 +22,7 @@ import { FRAME_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { toW } from "../data/frame.js";
 import { roadStyle } from "./roads-style.js";
+import { CATALOGUE } from "./luminaires.js";
 import { loadRoadNet, lineAt, halfWidthOf, smoothLine, finishLine } from "./roads-data.js";
 import { ROAD_UNIFORM_WGSL, ROAD_SURFACE_WGSL } from "./roads-wgsl.js";
 
@@ -404,29 +405,37 @@ export default async function roadsPart(ctx, shared) {
     return false;
   }
 
-  const lampPosts = [];
+  const lampPosts = [], lampLum = {};
   if (want.has("furniture")) {
     const mix = style.lampMix;
     net.lines.forEach((L, li) => {
       const c = C[L.cls], half = c.lanes * c.laneW / 2;
       const yAt = (f, s) => net.surfaceY(L, s, f.y);
-      // Street lighting.
+      // Street lighting: cobra heads on the pole line, spaced by the developed class under the street (roads-style.js
+      // lamps.by), the luminaire (LED 3,000 / 4,000 K or HPS, its lumens and optic) by district (luminaires.js).
       if (c.lamps) {
-        const lp = c.lamps;
-        for (let s = lp.spacing * net.hash1(L.id), n = 0; s < L.length; s += lp.spacing, n++) {
-          const f = frameAt(L, s);
-          if (L.dev[f.k] < lp.minDev || L.dev[f.k] > 24) continue;
-          if (L.jn.some((j) => Math.abs(j.s - s) < j.r + 2)) continue;
-          const sd = (L.cls === 2 ? (n & 1 ? 1 : -1) : 1) * style.drive, off = half + Math.max(c.shL, c.shR) + (L.urban[f.k] ? c.kerb + 0.5 : 0.9);
-          const y = yAt(f, s), base = [f.x + f.rx * sd * off, groundAt(f.x + f.rx * sd * off, f.z + f.rz * sd * off), f.z + f.rz * sd * off];
-          const topP = [base[0], base[1] + lp.height - 0.25, base[2]], head = [base[0] - f.rx * sd * lp.arm, y + lp.height, base[2] - f.rz * sd * lp.arm];
+        const lp = c.lamps, lit = net.hash1(L.id * 13 + 1), side0 = net.hash1(L.id * 17 + 9) < 0.5 ? 1 : -1;
+        let s = 12 + 30 * net.hash1(L.id), n = 0;
+        while (s < L.length) {
+          const f = frameAt(L, s), dev = L.dev[f.k], rule = lp.by[dev];
+          if (!rule) { s += 30; continue; }
+          const spacing = rule[0] * (0.92 + 0.16 * net.hash1(L.id * 7 + n)), here = s;
+          s += spacing; n++;
+          if (lit >= rule[1] || L.dev[f.k] > 24) continue;
+          if (L.jn.some((j) => Math.abs(j.s - here) < j.r + 2)) continue;
+          const sd = (dev >= lp.stagger ? (n & 1 ? 1 : -1) : side0) * style.drive, off = half + Math.max(c.shL, c.shR) + (L.urban[f.k] ? c.kerb + 0.5 : 0.9);
+          const y = yAt(f, here), base = [f.x + f.rx * sd * off, groundAt(f.x + f.rx * sd * off, f.z + f.rz * sd * off), f.z + f.rz * sd * off];
+          const topP = [base[0], base[1] + lp.height - 0.25, base[2]], head = [base[0] - f.rx * sd * lp.arm, Math.max(y, base[1]) + lp.height, base[2] - f.rz * sd * lp.arm];
           const cell = net.hash1(Math.floor(f.x / mix.cell) * 7919 + Math.floor(f.z / mix.cell) * 104729), led = cell < mix.led;
+          const lum = CATALOGUE[lp.lum + (led ? (cell / mix.led < mix.k4000 ? "LED4k" : "LED") : "HPS")]();
           const col = cell * 7 % 1 < 0.5 ? [0.32, 0.33, 0.34] : [0.10, 0.13, 0.11];
           beam(base, topP, 0.1, 0.065, col, 2.45); beam(topP, head, 0.045, 0.04, col, 2.45);
           beam([head[0] + f.rx * sd * 0.1, head[1] + 0.02, head[2] + f.rz * sd * 0.1], [head[0] - f.rx * sd * 0.55, head[1] + 0.02, head[2] - f.rz * sd * 0.55], 0.13, 0.1, [0.2, 0.2, 0.2], 0.5);
           lampPosts.push(head);
+          lampLum[lum.kind] = (lampLum[lum.kind] ?? 0) + lum.lm;
           // switch: 1 + a threshold shared along the street (lamps.js reads the fraction), so streets come on one by one.
-          lamp([head[0], head[1] - 0.12, head[2]], lp.pool, led ? mix.ledColour : mix.hps, lp.cd, [0, -1, 0], 0.3, 4, 0, 0, 1 + 0.9 * net.hash1(L.id * 31 + 5));
+          // aim: the horizontal unit vector from the pole to the street (the optic's street side).
+          lamp([head[0], head[1] - 0.12, head[2]], 5 * lp.height, lum.rgb, lum.cd, [-f.rx * sd, 0, -f.rz * sd], 0, lum.kind, 0, 0, 1 + 0.9 * net.hash1(L.id * 31 + 5));
         }
       }
       // Guard rail on the outside of limited-access roads where the ground falls away, with its posts.
@@ -473,6 +482,48 @@ export default async function roadsPart(ctx, shared) {
         }
       });
     }
+  }
+
+  // ---- parking-lot lighting: poles on the lots of the parking product (bake/world_parking.py, baked/parking.json) ----
+  // A lot is a frame (origin = stall cell (0, 0)'s back corner, eu along the rows, ev across, both east/north) of nA
+  // stalls x nR rows in modules of stall + aisle + stall (18 m). Poles stand on the module lines (where two stall rows
+  // meet back to back, and the lot's two long edges) every ~4 mounting heights along them (IES RP-20-14 practice for
+  // 8-9 m poles: 30-40 m); interior poles carry type V heads, edge poles type IV aimed into the lot. Luminaires: LED
+  // 4,000 K shoeboxes, or 400 W metal halide where the lot is old (the product's age > 0.65). The share of lots that are
+  // lit at all (CHOSEN 0.85) and the spacing are practice, not data. ?roads= without "lots" skips them.
+  const lotStats = { lots: 0, poles: 0, lm: 0 };
+  if (want.has("lots") || !Q.has("roads")) {
+    try {
+      const base = new URL("./baked/", import.meta.url), ptr = await (await fetch(new URL("parking.json", base))).json();
+      const meta = await (await fetch(new URL(ptr.file, base))).json(), MOD = meta.module ?? 18;
+      for (const [li, l] of meta.lots.entries()) {
+        if (net.hash1(li * 41 + 7) > 0.85) continue;
+        const o = toW(l.lat, l.lon), eu = [l.eu[0], -l.eu[1]], ev = [l.ev[0], -l.ev[1]], U = l.nA * l.pitch, nM = Math.ceil(l.nR / 2), V = nM * MOD;
+        if (U < 15 || V < 10) continue;
+        const old = (l.age ?? 0) > 0.65, mid = old ? CATALOGUE.lotMH() : CATALOGUE.lotLED(), edge = old ? CATALOGUE.lotMH() : CATALOGUE.lotEdge();
+        const nu = Math.max(1, Math.round(U / 34)), du = U / nu;
+        lotStats.lots++;
+        for (let m = 0; m <= nM; m++) {
+          if (m > 0 && m < nM && nM > 2 && m % 2 === 1) continue;     // interior lines every other module (~36 m apart)
+          const isEdge = m === 0 || m === nM, lum = isEdge ? edge : mid, aimS = m === 0 ? 1 : -1;
+          for (let k = 0; k < nu; k++) {
+            const u = (k + 0.5) * du, x = o[0] + eu[0] * u + ev[0] * m * MOD, z = o[2] + eu[1] * u + ev[1] * m * MOD, g = groundAt(x, z);
+            const top = [x, g + lum.mh, z];
+            beam([x, g - 0.3, z], [x, g + 0.7, z], 0.32, 0.32, [0.55, 0.54, 0.5], 0.9);        // the concrete base
+            beam([x, g + 0.7, z], top, 0.08, 0.06, [0.24, 0.25, 0.25], 2.45);
+            const heads = isEdge ? [[ev[0] * aimS, ev[1] * aimS]] : [[ev[0], ev[1]], [-ev[0], -ev[1]]];
+            for (const a of heads) {
+              const h = [x + a[0] * 0.45, g + lum.mh - 0.1, z + a[1] * 0.45];
+              beam([x, g + lum.mh - 0.1, z], [h[0] + a[0] * 0.35, h[1], h[2] + a[1] * 0.35], 0.11, 0.11, [0.2, 0.2, 0.2], 0.5);
+              // A twin-head interior pole: each head half the lumens, aimed out either side (a type V pair).
+              lamp(h, 5 * lum.mh, lum.rgb, lum.cd / heads.length, [a[0], 0, a[1]], 0, lum.kind, 0, 0, 1 + 0.9 * net.hash1(li * 3 + 1));
+              lotStats.lm += lum.lm / heads.length;
+            }
+            lotStats.poles++;
+          }
+        }
+      }
+    } catch (e) { /* no parking product: no lot lights */ }
   }
 
   // ---- railways: catenary where the style says so, platforms at the stations ----
@@ -613,7 +664,7 @@ export default async function roadsPart(ctx, shared) {
 
   // ---- per frame ----
   let targets = null, gD = null, st = null, decalDraws = [], hookRan = false;
-  const stats = { ...net.stats, segments: seg.count, beams: beams.count, meshVerts: M.verts, lamps: lampArr.length / 16, streetLamps: lampPosts.length, rails: rails.length, obstacles: infra?.obstacles?.length ?? 0, drawnSegments: 0, drawnBeams: 0 };
+  const stats = { ...net.stats, segments: seg.count, beams: beams.count, meshVerts: M.verts, lamps: lampArr.length / 16, streetLamps: lampPosts.length, streetLumens: lampLum, lotLights: lotStats, rails: rails.length, obstacles: infra?.obstacles?.length ?? 0, drawnSegments: 0, drawnBeams: 0 };
   const visible = (c, eye, planes, r = CELL * 0.75) => {
     const dx = c.cx - eye[0], dy = c.cy - eye[1], dz = c.cz - eye[2];
     if (Math.hypot(dx, dz) > c.far + r) return false;

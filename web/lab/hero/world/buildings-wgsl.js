@@ -99,7 +99,7 @@ const VS = /* wgsl */`
     let sl = sqrt(1.0 + sS * sS);
     let run = select(hw + o - v0, hw + o + v0, face == 6);
     if (flat) { uv = vec2f(L.x + hl, L.z + hw); fp = vec4f(2.0 * hl, 1e6, 2.0 * hw, 0.0); }
-    else { uv = vec2f(L.x + eaveU, abs(L.z - sv * (hw + o)) * sl); fp = vec4f(2.0 * eaveU, run * sl, 0.0, 0.0); }
+    else { uv = vec2f(L.x + eaveU, abs(L.z - sv * (hw + o)) * sl); fp = vec4f(2.0 * eaveU, run * sl, select(0.0, 2.0 * ridgeU, hip), 0.0); }
     if (shed && face == 7) { uv = vec2f(0.0); }
   } else if (face <= 9) {
     kind = 1u;
@@ -248,6 +248,9 @@ fn roofSurf(mat: i32, uv: vec2f, slopeLen: f32, base: vec3f, seed: f32, px: f32,
     let moss = smoothstep(0.6, 0.8, fbm(vec2f(s, t) * 0.9 + seed * 71.0)) * north * smoothstep(0.45, 0.9, age) * smoothstep(slopeLen * 0.75, 0.0, t);
     a = mix(a, vec3f(0.07, 0.1, 0.035), moss * 0.6);
     let cap = step(slopeLen - 0.17, t);
+    // A ridge vent under the cap on roofs re-shingled since the 1990s: a dark strip with the vent's ribs.
+    let rv = step(slopeLen - 0.42, t) * (1.0 - cap) * step(0.45, hash21(vec2f(seed * 61.0, 3.0))) * step(slopeLen, 30.0);
+    a = mix(a, base * 0.45 * (0.85 + 0.3 * step(0.5, fract(s / 0.06)) * fadeAt(0.06, px)), rv * f);
     a = mix(a, base * 0.78 * (0.9 + 0.2 * hash21(vec2f(floor(s / 0.2), seed))), cap * f);
     o.alb = a; o.rough = 0.93;
     o.n = normalize(N + upS * 0.13 * f * (smoothstep(0.0, 0.2, fy) - 0.6));
@@ -381,22 +384,48 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   if (h >= H || h < 0.0 || len < 1.7 || fh < 1.0) { return o; }
   let fl = min(floor(h / fh), floors - 1.0); let cy = h - fl * fh;
   let margin = min(0.55, len * 0.12);
-  // Era (INVENTED per building, seeded; the data has no year): the archetype's grid is a mean, real blocks differ.
-  // Pre-war blocks: narrow bays, tall windows; post-war: wide bays, squat windows; some pair windows in a bay.
-  let era = h2(seed * 37.0, 5.0);
+  let flags = i32(rec.more.z + 0.5);
+  // Era and window grouping (buildings-gen.js styleBuilding: INFERRED from the roof's form and pitch, the plan and the
+  // height the lidar gave, else seeded): 0 pre-war, 1 post-war, 2 since 1975. Pre-war: narrow bays, tall sashes,
+  // stone sills and lintels on brick, a cornice; post-war: wide bays, squat windows, ganged ones, ribbon bands.
+  let eraC = (flags >> 3) & 3; let group = (flags >> 5) & 3;
+  let dress = (flags & 128) != 0; let cornice = (flags & 256) != 0; let acUnits = (flags & 512) != 0;
+  let era = sat((f32(eraC) + h2(seed * 37.0, 5.0)) / 3.0);
+  let brick = i32(rec.wall.w + 0.5) == 1;
+  // The top of a flat-roofed wall: a cornice (a band of the trim's stone or metal, its shadow under it), and the grime
+  // that runs down from the coping.
+  if (!forceWin && arch >= 2 && h > H - 1.8 && h < H) {
+    o.alb *= 1.0 - 0.22 * (1.0 - smoothstep(0.0, 1.8, H - h)) * (0.45 + 0.55 * vnoise(vec2f(s * 1.9 + seed * 7.0, h * 0.3)));
+    if (cornice && h > H - 0.62) {
+      let band = select(rec.trim.rgb, vec3f(0.5, 0.48, 0.44), brick);
+      o.alb = band * select(1.0, 0.55, h < H - 0.5); o.rough = 0.7; o.n = N;
+      o.ao = select(1.0, 0.6, h < H - 0.5);
+      return o;
+    }
+  }
   let bayK = mix(0.8, 1.3, era) * (0.92 + 0.16 * h2(seed * 3.1, 8.0));
   let nb = select(max(1.0, floor((len - 2.0 * margin) / (A.a.y * bayK) + 0.4)), 1.0, forceWin);
   let bw = (len - 2.0 * margin) / nb;
   let bi = clamp(floor((s - margin) / bw), 0.0, nb - 1.0);
   let cx = s - margin - bi * bw;
   let ground = i32(A.c.x + 0.5); let front = face == i32(rec.misc.z + 0.5);
-  let flags = i32(rec.more.z + 0.5);
+  // A string course at every floor line of a pre-war brick block.
+  if (dress && brick && eraC == 0 && fl >= 1.0 && cy < 0.14 && !forceWin && fadeAt(0.14, px) > 0.0) {
+    o.alb = mix(o.alb, vec3f(0.5, 0.48, 0.44), fadeAt(0.14, px)); o.rough = 0.8; return o;
+  }
   var ww = min(A.a.z * mix(0.8, 1.35, h2(seed * 5.3, 2.0)), bw - 0.12);
   var wh = A.a.w * fh * mix(1.15, 0.82, era); var sill = A.b.x * fh + (A.a.w * fh - wh) * 0.6;
-  // Paired windows (two in a bay with a pier between) on a third of the multi-bay buildings.
-  let paired = !forceWin && A.a.z < 3.0 && bw > 2.4 && h2(seed * 9.7, 4.0) < 0.33;
+  // Window groups in a bay: single, paired (two with a pier between), ganged (three abutting, a mullion between),
+  // or a ribbon (the bay's whole width, bays running into a band).
+  let nG = select(select(select(1.0, 2.0, group == 1 && bw > 2.2), 3.0, group == 2 && bw > 2.6), 1.0, forceWin || (fl < 0.5 && ground != 0));
+  let ribbon = group == 3 && !forceWin && !(fl < 0.5 && ground != 0) && A.a.z < 3.0;
+  let paired = nG > 1.5;
   var cxW = s - margin - floor(clamp((s - margin) / bw, 0.0, nb - 1.0)) * bw;
-  if (paired && !(fl < 0.5 && ground != 0)) { let hb = bw * 0.5; cxW = cxW - floor(cxW / hb) * hb; ww = min(ww, hb - 0.35); }
+  if (paired) {
+    let hb = bw / nG; cxW = cxW - floor(cxW / hb) * hb;
+    ww = select(min(ww, hb - 0.35), hb - 0.1, nG > 2.5);
+  }
+  if (ribbon) { ww = bw - 0.1; wh = min(wh, fh * 0.42); sill = fh * 0.34; }
   let mull = i32(A.c.z + 0.5);
   let rs = h2(seed * 517.0 + f32(face) * 13.0 + bi * 3.7, fl * 7.3 + seed * 91.0);
   var isWin = h2(rs * 91.7, 3.3) >= A.c.y;
@@ -434,13 +463,23 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
     else if (front) {
       // The front door and the garage door of a house.
       let ds = rec.misc.w;
-      if (abs(s - ds) < 0.6 && cy < 2.16) {
-        if (abs(s - ds) < 0.47 && cy < 2.06) {
-          let q = vec2f((s - ds + 0.47) / 0.94, cy / 2.06);
-          let panel = step(0.12, fract(q.x * 2.0)) * step(fract(q.x * 2.0), 0.88) * step(0.1, fract(q.y * 3.0)) * step(fract(q.y * 3.0), 0.9);
-          o.alb = dcol * mix(1.0, 0.8, panel * fadeAt(0.3, px)); o.rough = 0.35; o.n = N;
-          if (q.y > 0.72 && q.y < 0.9 && abs(q.x - 0.5) < 0.3) { o.alb = vec3f(0.03); o.rough = 0.06; o.emis = vec3f(1.0, 0.7, 0.4) * 14.0 * roomLit(arch, seed, 0.01, 0.0).a; }
-        } else { o.alb = rec.trim.rgb; o.rough = 0.5; o.n = N; }
+      // A house's door 0.94 m; a block's entrance a pair of glazed doors 1.8 m under a transom.
+      let multi = arch >= 2;
+      let dw = select(0.47, 0.92, multi); let dh = select(2.06, 2.15, multi); let th = select(0.0, 0.55, multi);
+      if (abs(s - ds) < dw + 0.13 && cy < dh + th + 0.1) {
+        if (abs(s - ds) < dw && cy < dh) {
+          let q = vec2f((s - ds + dw) / (2.0 * dw), cy / dh);
+          if (multi) {
+            let leaf = fract(q.x * 2.0);
+            let rail = step(leaf, 0.08) + step(0.92, leaf) + step(q.y, 0.12) + step(0.94, q.y);
+            o.alb = select(vec3f(0.03), dcol, rail > 0.5); o.rough = select(0.06, 0.35, rail > 0.5); o.n = N;
+          } else {
+            let panel = step(0.12, fract(q.x * 2.0)) * step(fract(q.x * 2.0), 0.88) * step(0.1, fract(q.y * 3.0)) * step(fract(q.y * 3.0), 0.9);
+            o.alb = dcol * mix(1.0, 0.8, panel * fadeAt(0.3, px)); o.rough = 0.35; o.n = N;
+            if (q.y > 0.72 && q.y < 0.9 && abs(q.x - 0.5) < 0.3) { o.alb = vec3f(0.03); o.rough = 0.06; o.emis = vec3f(1.0, 0.7, 0.4) * 14.0 * roomLit(arch, seed, 0.01, 0.0).a; }
+          }
+        } else if (multi && abs(s - ds) < dw && cy > dh + 0.08 && cy < dh + th) { o.alb = vec3f(0.035); o.rough = 0.06; o.n = N; }
+        else { o.alb = rec.trim.rgb; o.rough = 0.5; o.n = N; }
         return o;
       }
       if ((flags & 4) != 0 && s > rec.more.x - 0.1 && s < rec.more.x + rec.more.y + 0.1 && cy < 2.3) {
@@ -463,13 +502,23 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   let share = litShare(arch, seed);
   var far = w0;
   far.alb = mix(w0.alb, vec3f(0.03), cov); far.rough = mix(w0.rough, 0.15, cov * 0.8);
-  far.emis = mix(vec3f(1.0, 0.64, 0.33), vec3f(0.92, 0.96, 1.0), A.d.z) * (36.0 * mix(1.0, 2.2, A.d.z) * 0.5 * cov * share);
+  // Lit windows past the detail's fade (night lights round, world notebook nl02): the face's mean (every room at the
+  // archetype's lit share) is right only where a pixel spans many bays. Nearer, a pixel spans one bay or less, and
+  // the room behind it is either lit or not: the window group is box-filtered against the pixel's footprint (the
+  // exact pixel average of a uniformly glowing rectangle), with the same room key (rs) the near field uses, so a
+  // distant facade reads as separate lit windows on a dark wall, not as a uniformly glowing wall.
+  let meanE = mix(vec3f(1.0, 0.64, 0.33), vec3f(0.92, 0.96, 1.0), A.d.z) * (36.0 * mix(1.0, 2.2, A.d.z) * 0.5 * cov * share);
+  let wg = min(bw - 0.12, nG * ww + (nG - 1.0) * 0.35); let gx0 = margin + bi * bw + (bw - wg) * 0.5;
+  let ox = max(0.0, min(s + px * 0.5, gx0 + wg) - max(s - px * 0.5, gx0));
+  let oy = max(0.0, min(cy + px * 0.5, sill + wh) - max(cy - px * 0.5, sill));
+  let cellE = roomLit(arch, seed, rs, fl).rgb * 0.5 * (ox * oy / (px * px)) * select(0.0, 1.0, isWin);
+  far.emis = mix(cellE, meanE, smoothstep(0.8, 2.5, px / min(bw, fh)));
   let wd = 1.0 - smoothstep(0.25, 0.7, px / min(ww, 1.2));
   if (U.occ.w > 0.5) { o.alb = vec3f(0.0); o.emis = vec3f(wd, select(0.0, 1.0, isWin), sat(px / 2.0)) * 8.0; return o; }   // ?bdbg=1: window fade, window, footprint
   if (wd <= 0.0) { return far; }
   if (!isWin) { return mixSurf(far, o, wd); }
-  let pr = paired && !forceWin && !(fl < 0.5 && ground != 0);
-  let wx0 = (select(bw, bw * 0.5, pr) - ww) * 0.5;
+  let pr = paired;
+  let wx0 = (select(bw, bw / nG, pr) - ww) * 0.5;
   let P = vec2f(select(cx, cxW, pr), cy);
   let arched = mull == 4;
   let ac = vec2f(wx0 + ww * 0.5, sill + wh - ww * 0.5);
@@ -481,6 +530,15 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
     var dd = max(dx, dy);
     if (arched && P.y > ac.y) { dd = distance(P, ac) - ww * 0.5; }
     if (dd < fw) { o.alb = rec.trim.rgb; o.rough = 0.5; o.n = N; }
+    else if (dress && brick && dx < 0.09 && P.y < sill && P.y > sill - 0.11) {
+      // A stone sill, its top washed lighter, a drip shadow under it.
+      o.alb = vec3f(0.52, 0.5, 0.45) * (0.9 + 0.1 * vnoise(vec2f(s * 4.0, seed))) * select(1.0, 0.7, P.y < sill - 0.09); o.rough = 0.8; o.n = N;
+    } else if (dress && brick && dx < 0.12 && P.y > sill + wh && P.y < sill + wh + 0.23) {
+      // The lintel: a soldier course (bricks on end) after the war, a limestone block before it.
+      if (eraC == 0) { o.alb = vec3f(0.55, 0.52, 0.46) * (0.92 + 0.08 * vnoise(vec2f(s * 3.0, h))); }
+      else { let jx = fract(s / 0.075); o.alb = rec.wall.rgb * (0.85 + 0.25 * h2(floor(s / 0.075), seed)) * mix(1.0, 0.55, (1.0 - step(0.12, jx)) * fadeAt(0.075, px)); }
+      o.rough = 0.85; o.n = N;
+    }
     else if (dy < -0.02 && dx < fw + 0.38 && dx > fw + 0.03 && (flags & 1) != 0) {
       o.alb = dcol * 0.8 * (1.0 - 0.3 * fadeAt(0.06, px) * step(0.5, fract(cy / 0.06))); o.rough = 0.5; o.n = N;       // shutters
     } else if (dy > 0.0 && P.y < sill && dy < 0.35 && dx < 0.0) { o.alb *= 0.9 - 0.12 * (1.0 - dy / 0.35); }           // the stain under a sill
@@ -495,13 +553,23 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   // Sash and glazing bars.
   var bar = 0.0;
   let bx = 0.022 / ww; let by = 0.022 / wh;
-  if (mull == 1) {
+  if (mull == 1 && eraC == 1 && h2(seed * 13.0, 41.0) < 0.45) {
+    bar = step(abs(g.x - 0.5), bx * 1.4);                                                     // a slider
+  } else if (mull == 1) {
     bar = step(abs(g.y - 0.5), by * 1.4);
+    if (eraC == 0 && (flags & 2) == 0 && h2(seed * 17.0, 43.0) < 0.6) { bar = max(bar, step(abs(fract(g.x * 2.0) - 0.5) - 0.5 + bx * 2.0, 0.0) * step(0.5, g.y)); }   // two over two
     if ((flags & 2) != 0) { bar = max(bar, max(step(abs(fract(g.x * 3.0 + 0.5) - 0.5), bx * 3.0 * 0.6), step(abs(fract(g.y * 4.0 + 0.5) - 0.5), by * 4.0 * 0.6))); }
   } else if (mull == 2) { bar = max(step(min(g.x, 1.0 - g.x), bx * 1.6), step(min(g.y, 1.0 - g.y), by * 1.6)); }
   else if (mull == 4) { bar = max(step(abs(g.x - 0.5), bx), step(abs(fract(g.y * 5.0) - 0.5), by * 2.0)); }
   bar *= fadeAt(0.12, px);
   if (bar > 0.5) { o.alb = select(rec.trim.rgb, vec3f(0.05), mull == 2); o.rough = 0.4; o.n = N; return mixSurf(far, o, wd); }
+  // A window air conditioner in the lower sash of some flats (pre- and post-war blocks have no central air).
+  if (acUnits && !forceWin && g.y < 0.36 && abs(g.x - 0.5) < 0.3 && h2(rs * 29.0, 31.0) < 0.22) {
+    let gl = fract(g.y * wh / 0.025);
+    o.alb = vec3f(0.56, 0.54, 0.49) * (0.85 + 0.15 * h2(rs, 33.0)) * mix(1.0, 0.65, step(0.5, gl) * step(0.12, g.y) * fadeAt(0.025, px)) * select(1.0, 0.6, g.y > 0.33);
+    o.rough = 0.55; o.n = N; o.emis = vec3f(0.0); o.ao = 0.9;
+    return mixSurf(far, o, wd);
+  }
   let lit = roomLit(arch, seed, rs, fl);
   var room = interior(vec2f(P2.x, P2.y), vt, bw, fh - 0.3, A.b.w, rs, arch, lit);
   if (arch == 7) {          // stained glass: coloured cells, glowing when the nave is lit
@@ -555,7 +623,20 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
     }
   } else if (kind == 1 || kind == 6 || kind == 17) {
     if (back) { o.alb = rec.trim.rgb * 0.9; o.rough = 0.6; o.ao = 0.6; }       // the soffit
-    else { o = roofSurf(select(i32(rec.trim.w + 0.5), 1, kind == 17), i.uv, select(i.fp.y, 1e6, kind != 1), select(rec.roof.rgb, vec3f(0.16, 0.2, 0.19), kind == 17), seed, px, N, i.fp.xz); }
+    else {
+      o = roofSurf(select(i32(rec.trim.w + 0.5), 1, kind == 17), i.uv, select(i.fp.y, 1e6, kind != 1), select(rec.roof.rgb, vec3f(0.16, 0.2, 0.19), kind == 17), seed, px, N, i.fp.xz);
+      // Hip lines: the cap shingles (or the hip flashing of a metal roof) along each hip, where two slopes meet.
+      if (kind == 1 && (face == 8 || face == 9 || ((face == 6 || face == 7) && i.fp.z > 0.0))) {
+        let hu = i.fp.x * 0.5; let ty = sat(i.uv.y / max(i.fp.y, 1e-3));
+        let ru = select(0.0, i.fp.z * 0.5, face <= 7);
+        let dh = abs(abs(i.uv.x - hu) - mix(hu, ru, ty)) * 0.7;
+        let cw = 0.16; let k = sat((cw - dh) / max(px, 1e-3) + 0.5) * fadeAt(0.08, px * 0.5);
+        let rm = i32(rec.trim.w + 0.5);
+        let capc = select(rec.roof.rgb * 0.8 * (0.9 + 0.2 * h2(floor(i.uv.y / 0.2), seed)), rec.roof.rgb * 0.92, rm == 1 || rm == 5);
+        o.alb = mix(o.alb, capc, k); o.rough = mix(o.rough, 0.85, k);
+        o.alb *= 1.0 - 0.25 * sat((cw + 0.04 - dh) / max(px, 1e-3) + 0.5) * (1.0 - k) * fadeAt(0.08, px);   // the cap's shadow edge
+      }
+    }
   } else if (kind == 2 || kind == 5) {
     o.alb = rec.trim.rgb; o.rough = 0.5;
     if (kind == 2 && N.y > -0.5) { o.alb *= 0.82 + 0.18 * smoothstep(0.02, 0.06, fract(h * 4.0)); }

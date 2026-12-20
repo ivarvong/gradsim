@@ -8,13 +8,15 @@
 // tower sets each circuit separately). The PAPI is decided per unit per frame for the eye (AC 150/5345-28H: aids.js
 // papiWhiteness, photometry.js papiIntensity).
 import { LAMP_FLOATS, KIND, faaKind } from "./lamps.js";
+import { CATALOGUE } from "./luminaires.js";
+import { insideRings } from "./airport-data.js";
 import { papiWhiteness } from "../../../aids.js";
 import { papiIntensity, PAPI_WHITE_OVER_RED } from "../../../gfx/photometry.js";
 
 /** How far each kind's light on the ground is drawn (m). CHOSEN: where a pool of that fixture stops reading. */
 const POOL = { edge: 9, threshold: 9, "runway end": 9, centreline: 14, "touchdown zone": 12, approach: 12, "approach threshold": 9, "approach flasher": 30, REIL: 30, RAIL: 30, PAPI: 0, beacon: 0 };
 
-export function createAirportLights(ctx, shared) {
+export function createAirportLights(ctx, shared, data) {
   const lamps = shared.lamps, A = ctx.objects.airport?.lights;
   if (!lamps || !A) return null;
   const n = A.count, kinds = A.kinds, beams = A.beams.map((b) => b.name);
@@ -43,6 +45,24 @@ export function createAirportLights(ctx, shared) {
     bd.set([p[0], p[1], p[2], 0, G[0], G[1], G[2], 11000, -ho, up, 0, cosB, KIND.rotating, 5, 0, 0], i * 32 + 16);
   });
   if (bd.length) lamps.add("airport-beacon", bd);
+  // Apron floodlighting (FAA AC 150/5300-13B and IES RP-37 practice: 20-30 m masts along the apron's edge, 20-50 lux on
+  // the stands, roughly every 80-120 m): masts on a 95 m lattice over each apron polygon (data.pavements, the FAA
+  // airport-mapping outlines), kept where they stand within 45 m of the apron's edge and not on a runway or taxiway.
+  // Each mast is luminaires.js `apron` (110,000 lm of 4,000 K LED floods as one type V wide source). CHOSEN lattice
+  // and margin; the masts are not drawn as geometry yet (by night only their light shows).
+  const aprons = (data?.pavements ?? []).filter((p) => p.kind === "apron"), others = (data?.pavements ?? []).filter((p) => p.kind !== "apron");
+  const mastData = [], flood = CATALOGUE.apron();
+  const edgeDist = (rings, x, z) => { let d = 1e9; for (const r of rings) for (let a = 0, b = r.length - 1; a < r.length; b = a++) { const [xa, za] = r[a], [xb, zb] = r[b], ex = xb - xa, ez = zb - za, t = Math.max(0, Math.min(1, ((x - xa) * ex + (z - za) * ez) / (ex * ex + ez * ez || 1))); d = Math.min(d, Math.hypot(xa + ex * t - x, za + ez * t - z)); } return d; };
+  for (const ap of aprons) {
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (const r of ap.rings) for (const [x, z] of r) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+    for (let x = Math.ceil(x0 / 95) * 95; x <= x1; x += 95) for (let z = Math.ceil(z0 / 95) * 95; z <= z1; z += 95) {
+      if (!insideRings(ap.rings, x, z) || edgeDist(ap.rings, x, z) > 45 || others.some((o) => insideRings(o.rings, x, z))) continue;
+      const g = ctx.groundAt(x, z);
+      mastData.push(x, g + flood.mh, z, 5 * flood.mh, flood.rgb[0], flood.rgb[1], flood.rgb[2], flood.cd, 1, 0, 0, 0, flood.kind, 0, 0, 1.05);
+    }
+  }
+  if (mastData.length) lamps.add("airport-apron", new Float32Array(mastData));
   const units = A.papi.flatMap((p) => p.units), pd = new Float32Array(units.length * LAMP_FLOATS);
   const gPapi = units.length ? lamps.add("airport-papi", pd) : null;
   const R = A.colours.red, DEG = 180 / Math.PI;

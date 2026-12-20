@@ -62,7 +62,7 @@ export default async function createAirport(ctx, shared) {
     try { const p = await make(); if (p) { p.name ??= name; pieces.push(p); } return p; } catch (e) { console.warn(`world/airport ${name} failed:`, e); return null; }
   };
   const pavement = await start("pavement", () => createPavement(ctx, shared, data, {}));
-  if (pavement) pavement.setLines(taxiLines(ctx));
+  if (pavement) pavement.setLines([...taxiLines(ctx), ...(pavement.apronLines ?? [])]);
   const lights = await start("lights", () => createAirportLights(ctx, shared, data, pavement));
   if (lights) ctx.SKIP.add("lights");   // the old sprite pass: its lamps are drawn by lamps.js now
   const each = (m) => (...a) => { for (const p of pieces) p[m]?.(...a); };

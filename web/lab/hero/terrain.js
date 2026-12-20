@@ -38,9 +38,9 @@ export const TERRAIN_UNIFORM_WGSL = /* wgsl */`
 struct Terrain {
   region: vec4f,      // heights: x0, z0 of sample (0,0), 1/dx, 1/dz
   fine: vec4f,
-  far: vec4f,
+  park: vec4f,        // parking lots' cell index (world/parking.js): x0, z0 of cell (0,0), 1 / cell size, 1 if attached
   canopy: vec4f,
-  water: vec4f,       // unused (the retired water mask's grid; kept so the slots after it keep their offsets)
+  park2: vec4f,       // the index's cols, rows; (this slot was the retired water mask's grid)
   sizes: vec4f,       // region cols, rows, fine cols, rows
   sizes2: vec4f,      // far size, canopy cols, canopy rows, imagery albedo scale
   treeBox: vec4f,     // min x, min z, max x, max z of the instanced-tree box (no canopy shell inside)
@@ -301,6 +301,118 @@ fn surfOf(id: u32, xz: vec2f, gx: vec2f, gy: vec2f, hex: bool) -> Surf {
   s.lost = m.c4.w * (1.0 - exp2(-1.4 * lod));
   return s;
 }
+/** Box-filtered coverage of [lo, hi] over the pixel's interval [x - h, x + h]. */
+fn boxF(x: f32, lo: f32, hi: f32, h: f32) -> f32 { return sat((min(x + h, hi) - max(x - h, lo)) / max(2.0 * h, 1e-5)); }
+/** Box-filtered coverage of the periodic bands [k P - w / 2, k P + w / 2] over [x - h, x + h], exact at any footprint
+ *  (the primitive of the band train, x' = x + w / 2: floor(x' / P) w + min(fract(x' / P) P, w)), so lines fade to
+ *  their mean coverage w / P instead of aliasing (the filtered-grid integral, Quilez, "filterable procedurals"). */
+fn bandsF(x: f32, P: f32, w: f32, h: f32) -> f32 {
+  let a = (x + 0.5 * w - h) / P; let b = (x + 0.5 * w + h) / P;
+  return sat(((floor(b) - floor(a)) * w + min(fract(b) * P, w) - min(fract(a) * P, w)) / max(2.0 * h, 1e-5));
+}
+fn segD(p: vec2f, a: vec2f, b: vec2f) -> f32 { let pa = p - a; let ba = b - a; return length(pa - ba * sat(dot(pa, ba) / dot(ba, ba))); }
+/** The International Symbol of Accessibility as a distance (m) in a 1 m frame, y toward the stall's back. */
+fn isaD(q: vec2f) -> f32 {
+  var d = length(q - vec2f(0.07, 0.36)) - 0.075;
+  d = min(d, segD(q, vec2f(0.04, 0.25), vec2f(0.0, 0.0)) - 0.045);
+  d = min(d, segD(q, vec2f(0.02, 0.15), vec2f(0.2, 0.15)) - 0.035);
+  d = min(d, segD(q, vec2f(0.0, 0.0), vec2f(0.21, 0.0)) - 0.04);
+  d = min(d, segD(q, vec2f(0.21, 0.0), vec2f(0.3, -0.24)) - 0.04);
+  let wc = q - vec2f(-0.02, -0.1); let ring = abs(length(wc) - 0.22) - 0.035;
+  d = min(d, select(ring, 1.0, wc.x > 0.05 && wc.y > 0.0));
+  return d;
+}
+struct Paint { cov: f32, rgb: vec3f, oil: f32 }
+const PARK_DEPTH: f32 = 5.5;
+const PARK_AISLE: f32 = 7.0;
+const PARK_MOD: f32 = 18.0;
+fn parkCell(at: vec2i, i: f32, r: f32, nA: f32, nR: f32) -> vec4f {
+  if (i < 0.0 || r < 0.0 || i >= nA || r >= nR) { return vec4f(0.0); }
+  return textureLoad(parkCellT, at + vec2i(i32(i), i32(r)), 0);
+}
+/**
+ * Painted parking stalls (world/parking.js, bake/world_parking.py): 90-degree stalls in double-loaded rows, 10 cm lines,
+ * accessible stalls with the symbol and a hatched access aisle, worn paint, oil drips. Every line is box-filtered by the
+ * pixel's footprint along the lot's two axes, so nothing shimmers; beyond a 3 m footprint the paint (a few per cent of
+ * the lot) is left to the photograph.
+ */
+fn parking(xz: vec2f, gx: vec2f, gy: vec2f, fp: f32) -> Paint {
+  var o: Paint; o.cov = 0.0; o.rgb = vec3f(0.0); o.oil = 0.0;
+  if (T.park.w < 0.5 || fp > 3.0) { return o; }
+  let ci = vec2i(floor((xz - T.park.xy) * T.park.z));
+  if (ci.x < 0 || ci.y < 0 || ci.x >= i32(T.park2.x) || ci.y >= i32(T.park2.y)) { return o; }
+  let ids = textureLoad(parkIdxT, ci, 0).r;
+  for (var k = 0u; k < 2u; k++) {
+    let id = (ids >> (16u * k)) & 0xFFFFu;
+    if (id == 0u) { continue; }
+    let base = vec2i(i32(((id - 1u) % 1024u) * 4u), i32((id - 1u) / 1024u));
+    let L0 = textureLoad(parkLotT, base, 0); let L1 = textureLoad(parkLotT, base + vec2i(1, 0), 0); let L2 = textureLoad(parkLotT, base + vec2i(2, 0), 0);
+    let d = xz - L0.xy; let eu = L0.zw; let ev = L1.xy; let P = L1.z; let nA = L1.w; let nR = L2.z;
+    let u = dot(d, eu); let v = dot(d, ev);
+    if (u < -0.5 || v < -0.5 || u > nA * P + 0.5 || v > ceil(nR * 0.5) * PARK_MOD + 0.5) { continue; }
+    // The pixel's half footprint along each axis of the lot.
+    let hu = max(0.5 * (abs(dot(gx, eu)) + abs(dot(gy, eu))), 1e-4); let hv = max(0.5 * (abs(dot(gx, ev)) + abs(dot(gy, ev))), 1e-4);
+    let m = floor(v / PARK_MOD); let vv = v - m * PARK_MOD;
+    let back = vv < PARK_DEPTH + 0.5 * PARK_AISLE;
+    let r = select(2.0 * m + 1.0, 2.0 * m, back); let s = select(PARK_MOD - vv, vv, back);   // s: metres from the stall's back
+    let at = vec2i(i32(L2.x), i32(L2.y));
+    let i = floor(u / P); let bi = round(u / P);
+    let here = parkCell(at, i, r, nA, nR); let cl = parkCell(at, bi - 1.0, r, nA, nR); let cr = parkCell(at, bi, r, nA, nR);
+    let tH = u32(here.r * 255.0 + 0.5); let tl = u32(cl.r * 255.0 + 0.5); let tr = u32(cr.r * 255.0 + 0.5);
+    let flags = u32(L2.w + 0.5); let yellow = (flags & 1u) != 0u; let hairpin = (flags & 2u) != 0u;
+    // Side lines: where either stall beside the line is painted; a hairpin pair 0.45 m apart on some lots.
+    let w = 0.10;
+    var side = select(bandsF(u, P, w, hu), sat(bandsF(u - 0.22, P, w, hu) + bandsF(u + 0.22, P, w, hu)), hairpin);
+    side *= boxF(s, 0.0, PARK_DEPTH, hv) * select(0.0, 1.0, tl > 0u || tr > 0u);
+    // The stall's own paint wear (G) and where it is worn: the front ends, where wheels cross every day.
+    let wl = select(select(cr.g, cl.g, tr == 0u), 0.5 * (cl.g + cr.g), tl > 0u && tr > 0u);
+    var wear = sat(wl + 0.45 * smoothstep(PARK_DEPTH - 1.4, PARK_DEPTH, s) - 0.1);
+    var cov = side;
+    var rgb = select(vec3f(0.62, 0.62, 0.60), vec3f(0.55, 0.40, 0.06), yellow);
+    var blue = 0.0;
+    if (tH == 2u) {
+      // Accessible stall: the symbol, white on a blue square, 1.1 m, near the stall's front (readable from the aisle).
+      let q = vec2f(u - (i + 0.5) * P, (PARK_DEPTH - 1.5) - s);
+      let fw = max(hu, hv);
+      let sq = 1.0 - smoothstep(-fw, fw, max(abs(q.x), abs(q.y)) - 0.55);
+      let fig = 1.0 - smoothstep(-fw, fw, isaD(q / 0.95));
+      blue = sq * (1.0 - fig); cov = max(cov, sq * fig);
+      wear *= 0.6;
+    } else if (tH == 3u) {
+      // Access aisle: 45-degree hatching inside an outline, 0.6 m apart.
+      let x = (u - i * P) + s;
+      let inside = boxF(u - i * P, 0.25, P - 0.25, hu) * boxF(s, 0.3, PARK_DEPTH - 0.3, hv);
+      cov = max(cov, bandsF(x * 0.7071, 0.6, 0.1, max(hu, hv) * 0.7071) * inside);
+    }
+    // Paint breaks up where aggregate tops wear through it: fine noise near, its mean far.
+    let near = sat(1.6 - max(hu, hv) / 0.04);
+    let grain = mix(0.82, smoothstep(0.2, 0.7, vnoise(xz * 23.0) * 0.6 + vnoise(xz * 61.0) * 0.4 + 0.15), near);
+    let patchy = 0.75 + 0.5 * vnoise(xz * 0.9 + 3.0);
+    let keep = sat((1.0 - wear * 0.65) * patchy) * grain;
+    o.cov = max(o.cov, cov * keep);
+    o.rgb = rgb;
+    if (blue > 0.0) { o.cov = max(o.cov, blue * keep); o.rgb = mix(rgb, vec3f(0.02, 0.08, 0.30), blue); }
+    // Oil: a drip under where engines stand (nose-in, about 1.6 m from the back line), an amount per stall (B).
+    if (tH == 1u || tH == 2u) {
+      let q = vec2f((u - (i + 0.5) * P) / 0.55, (s - 1.7) / 0.8);
+      let rad = length(q) + 0.35 * (vnoise(xz * 3.1) - 0.5);
+      // Not every stall has a leaker: B over a third; and at range a stain is a faint tone, not a dot pattern.
+      let amt = sat((here.b - 0.35) * 1.6) * mix(0.35, 1.0, sat(1.5 - max(hu, hv) / 0.08));
+      o.oil = max(o.oil, amt * (1.0 - smoothstep(0.3, 1.0, rad)) * (0.5 + 0.5 * vnoise(xz * 7.0)));
+    }
+  }
+  return o;
+}
+/** The paving's axes at xz: the first lot of the parking index's cell (row direction, a seed, 1 + id) or the world's. */
+fn lotFrame(xz: vec2f) -> vec4f {
+  if (T.park.w < 0.5) { return vec4f(1.0, 0.0, 0.0, 0.0); }
+  let ci = vec2i(floor((xz - T.park.xy) * T.park.z));
+  if (ci.x < 0 || ci.y < 0 || ci.x >= i32(T.park2.x) || ci.y >= i32(T.park2.y)) { return vec4f(1.0, 0.0, 0.0, 0.0); }
+  let id = textureLoad(parkIdxT, ci, 0).r & 0xFFFFu;
+  if (id == 0u) { return vec4f(1.0, 0.0, 0.0, 0.0); }
+  let L0 = textureLoad(parkLotT, vec2i(i32(((id - 1u) % 1024u) * 4u), i32((id - 1u) / 1024u)), 0);
+  return vec4f(L0.zw, fract(f32(id) * 0.618), f32(id));
+}
 /** Low, metre-scale undulation of any ground (m): where puddles gather. */
 fn undulation(xz: vec2f) -> f32 { return fbm(xz / 3.3) * 0.030 + vnoise(xz / 0.61 + 7.0) * 0.006; }
 `;
@@ -322,6 +434,9 @@ fn shellClear(xz: vec2f) -> f32 { return select(1.0, smoothstep(F.craft.z * 0.45
 @group(2) @binding(11) var rep: sampler;
 @group(2) @binding(13) var detailT: texture_2d<f32>;   // the far field's detail (globe.js)
 @group(2) @binding(14) var wrapS: sampler;
+@group(2) @binding(15) var parkIdxT: texture_2d<u32>;   // world/parking.js: two lot ids (16 bits each) per cell
+@group(2) @binding(16) var parkLotT: texture_2d<f32>;   // four texels a lot
+@group(2) @binding(17) var parkCellT: texture_2d<f32>;  // the stall atlas
 ` + FAR_FRAG_WGSL + /* wgsl */`
 ` + MATERIAL_WGSL + /* wgsl */`
 struct VOut {
@@ -548,7 +663,7 @@ struct VOut {
       let thatch = vec3f(0.13, 0.105, 0.06) * (0.75 + 0.5 * m3);
       let soil = vec3f(0.085, 0.065, 0.045) * (0.85 + 0.3 * m2);
       let floorC = mix(soil, thatch, smoothstep(0.2, 0.7, green + 0.3 * (m2 - 0.5)));
-      let lower = base * vec3f(0.85, 0.88, 0.7) * (0.7 + 0.6 * m3);
+      let lower = base * vec3f(0.92, 0.94, 0.8) * (0.7 + 0.6 * m3);
       let cosV = sat((F.camPos.y - i.h) / max(dist, 0.1));
       let gap = exp(-2.0 / max(cosV, 0.03)) * mix(1.6, 1.0, green);
       // (m1, two octaves of value noise, is far from uniform: under 0.25 it covers a few per cent of the ground.)
@@ -556,15 +671,33 @@ struct VOut {
       base = mix(base, bed, under);
     }
     var r2 = row0.a;
+    // Painted parking stalls on lots (world/parking.js), under the cracks and their sealant.
+    if (T.park.w > 0.5 && fpMax < 3.0) {
+      let pav = select(0.0, 1.0 - w, a == 7u || a == 8u) + select(0.0, w, b == 7u || b == 8u);
+      if (pav > 0.2) {
+        let pt = parking(xz, gx, gy, fpMax);
+        let g = smoothstep(0.2, 0.6, pav) * (1.0 - smoothstep(1.5, 3.0, fpMax));
+        base = mix(base, base * 0.62, pt.oil * g); r2 = mix(r2, 0.55, pt.oil * g);
+        base = mix(base, pt.rgb * 0.85, pt.cov * g);   // traffic paint, a little dirty
+        r2 = mix(r2, 0.7, pt.cov * g); h += 0.0008 * pt.cov;
+      }
+    }
     // Cracks, sealant and stains on paved ground; slab joints on concrete.
     if (row4.x > 0.01) {
-      let cuvk = xz / 7.3;
+      // The paving's own axes: a lot's (world/parking.js) where there is one, so block cracks, joints and patches run
+      // with the paving lanes; the world's elsewhere. The tile (ground-detail.js 'cracks', 9 m) is turned into them.
+      let lf = lotFrame(xz);
+      let eu = lf.xy; let ev = vec2f(-eu.y, eu.x);
+      let q = vec2f(dot(xz, eu), dot(xz, ev)) + vec2f(lf.z, fract(lf.z * 7.31)) * 97.0;
+      let qx = vec2f(dot(gx, eu), dot(gx, ev)); let qy = vec2f(dot(gy, eu), dot(gy, ev));
+      let cuvk = q / 9.0;
       var ck: vec4f;
-      if (high) { ck = textureSampleGrad(detA, rep, cuvk, i32(T.rinv.w), gx / 7.3, gy / 7.3); }
+      if (high) { ck = textureSampleGrad(detA, rep, cuvk, i32(T.rinv.w), qx / 9.0, qy / 9.0); }
       else {
         let st = floor(cuvk * 0.61); let o = hash22(st);
         let e2 = abs(fract(cuvk * 0.61) - 0.5); let fadeE = smoothstep(0.5, 0.42, max(e2.x, e2.y));
-        ck = textureSampleGrad(detA, rep, cuvk + o, i32(T.rinv.w), gx / 7.3, gy / 7.3) * vec4f(fadeE, fadeE, 1.0, 1.0);
+        ck = textureSampleGrad(detA, rep, cuvk + o, i32(T.rinv.w), qx / 9.0, qy / 9.0);
+        ck = vec4f(ck.rg * fadeE, ck.b, mix(0.5, ck.a, fadeE));
       }
       // Distress is patchy: a lot has a few cracked bays and long stretches of sound surface, not one network
       // everywhere (round m01 house: an even alligator net across every yard).
@@ -572,11 +705,48 @@ struct VOut {
       // Faded to their mean once a crack is well under a pixel: filtered, the 4 m sealant cells still drew a hexagonal
       // net across the lots from 430 m (round h03 blk218); real lots at that range read as tone, not as a lattice.
       let ckF = 1.0 - smoothstep(0.05, 0.25, fpMax);
-      let crack = ck.r * distress * ckF; let seal = ck.g * distress * ckF;
+      var crack = ck.r * distress * ckF; var seal = ck.g * distress * ckF;
+      let hu = max(0.5 * (abs(qx.x) + abs(qy.x)), 1e-4); let hv = max(0.5 * (abs(qx.y) + abs(qy.y)), 1e-4);
+      // Saw-cut patches: now and then a 2-7 m rectangle of newer, darker binder in the paving's axes, its joint sealed,
+      // newer than the cracks about it (one chance in 14 m square cells, more on older ground).
+      let pc = floor(q / 14.0); let ph = hash22(pc + vec2f(lf.z * 17.0, 3.3));
+      let psz = vec2f(2.0, 1.6) + hash22(pc + 5.1) * vec2f(5.0, 3.0);
+      let plo = pc * 14.0 + 1.0 + hash22(pc + 9.7) * (12.0 - psz);
+      let dIn = min(min(q.x - plo.x, plo.x + psz.x - q.x), min(q.y - plo.y, plo.y + psz.y - q.y));
+      let hasP = step(ph.x, 0.16 * row4.x);
+      let inP = hasP * boxF(dIn, 0.0, 1e4, max(hu, hv));
+      crack *= 1.0 - inP;
+      seal = max(seal, hasP * boxF(dIn, -0.03, 0.03, max(hu, hv)) * ckF);
+      // Lot-scale lines (no tile): the longitudinal joints between paving passes (a paver lays 3.0-3.7 m; here
+      // 3.66 m, 12 ft) open in runs and often sealed, and transverse cracks every 6-15 m across the lot. Box-filtered.
+      if (lf.w > 0.0 && ckF > 0.0) {
+        let lane = floor((q.y + 0.08 * (vnoise(vec2f(q.x * 0.11, 3.0)) - 0.5)) / 3.66);
+        let dv = q.y + 0.08 * (vnoise(vec2f(q.x * 0.11, 3.0)) - 0.5) + 0.03 * (vnoise(vec2f(q.x * 0.9, lane)) - 0.5);
+        let runJ = smoothstep(0.42, 0.58, vnoise(vec2f(q.x * 0.07, lane * 1.7)));
+        let sealedJ = step(0.45, hash21(vec2f(lane, lf.w * 31.0)));
+        let openJ = bandsF(dv, 3.66, 0.012, hv) * runJ * (1.0 - sealedJ);
+        let bandJ = bandsF(dv, 3.66, 0.065 + 0.02 * vnoise(vec2f(q.x * 2.0, lane)), hv) * runJ * sealedJ;
+        let k = floor(q.x / 10.0); let off = 2.0 + 6.0 * hash21(vec2f(k, lf.w * 7.0));
+        let du = q.x - (k * 10.0 + off) + 0.25 * (vnoise(vec2f(q.y * 0.3, k)) - 0.5) + 0.02 * (vnoise(vec2f(q.y * 3.0, k)) - 0.5);
+        let hasT = step(0.45, hash21(vec2f(k + 0.5, lf.w * 13.0))) * smoothstep(0.3, 0.45, vnoise(vec2f(k * 1.3, q.y * 0.08)));
+        let sealedT = step(0.5, hash21(vec2f(k, 7.7 + lf.w)));
+        let openT = boxF(du, -0.006, 0.006, hu) * hasT * (1.0 - sealedT);
+        let bandT = boxF(du, -0.035, 0.035, hu) * hasT * sealedT;
+        let age = row4.x * ckF;
+        crack = max(crack, max(openJ, openT) * age * (1.0 - inP)); seal = max(seal, max(bandJ, bandT) * age * (1.0 - inP));
+      }
       base *= 1.0 - 0.05 * distress * (1.0 - ckF);
-      base = mix(base, base * 0.55, crack);
-      base = mix(base, vec3f(0.035), seal * 0.7); r2 = mix(r2, 0.62, seal);   // satin, not a mirror for a low sun
-      base *= 1.0 - 0.22 * ck.b * row4.x; base *= 0.92 + 0.16 * ck.a;
+      base = mix(base, base * 0.5, crack);
+      // Sealant: black and satin when new, greyer and matt as it weathers (not a mirror for a low sun).
+      let sAge = vnoise(q * 0.21 + 5.0);
+      base = mix(base, mix(vec3f(0.028), base * 0.6, 0.5 * sAge), seal * 0.8); r2 = mix(r2, mix(0.6, 0.78, sAge), seal);
+      base *= 1.0 - 0.22 * ck.b * row4.x;
+      // Tone: block to block, and saw-cut patches of newer, darker binder.
+      // The block tone fades from +-12 % underfoot to +-4 % past a 20 cm pixel: from 150 m the blocks drew a checker
+      // (pk05 e150n). A patch is 25-30 % darker (it was 38 %, and read as black tiles from the air).
+      let bt = mix(0.24, 0.08, smoothstep(0.05, 0.2, fpMax));
+      base *= (1.0 - 0.5 * bt + bt * ck.a) * mix(1.0, 0.70 + 0.06 * ph.y, inP);
+      r2 = mix(r2, r2 * 0.88, inP);
       h -= 0.006 * crack; h += 0.002 * seal;
     }
     if (row4.y > 0.5) {
@@ -608,8 +778,6 @@ struct VOut {
     r2 = sqrt(sqrt(min(al * al + 2.0 * lost * (1.0 - puddle), 1.0)));
     // Small-scale occlusion: the low parts of a rough surface see less sky.
     occ = mix(1.0, 0.55 + 0.45 * sat(h / max(mix(ra.c1.w, rb.c1.w, w) * 1.5, 1e-4)), sat(1.0 - fpMax * 40.0) * 0.8 * (1.0 - puddle));
-    // Under the sward the sky is mostly blades (a closed 6-9 cm turf leaves the floor a narrow view up).
-    occ *= 1.0 - 0.15 * under;
     albedo = mix(albedo, base, ground);
     rough = mix(rough, r2, ground);
     bump += ds * ground;
@@ -742,8 +910,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // Uniform.
   const TU = new Float32Array(4 * (U.clip + 12 + far.uniforms.length));
   const set = (k, v) => TU.set(v, k * 4);
-  set(0, [R.x0, R.z0, 1 / R.dx, 1 / R.dz]); set(1, [Fi.x0, Fi.z0, 1 / Fi.dx, 1 / Fi.dz]);   // 2 (far) is unused: globe.js's fields
-  set(3, [C.x0, C.z0, 1 / C.dx, 1 / C.dz]); set(4, [W.x0, W.z0, 1 / W.dx, 1 / W.dz]);
+  set(0, [R.x0, R.z0, 1 / R.dx, 1 / R.dz]); set(1, [Fi.x0, Fi.z0, 1 / Fi.dx, 1 / Fi.dz]);   // 2 and 4: parking (attach)
+  set(3, [C.x0, C.z0, 1 / C.dx, 1 / C.dz]); set(2, [0, 0, 0, 0]); set(4, [0, 0, 0, 0]);
   set(5, [R.cols, R.rows, Fi.cols, Fi.rows]); set(6, [0, C.cols, C.rows, I.albedoScale]);
   const tb = objects.trees.bounds;
   set(7, [tb[0], tb[2], tb[3], tb[5]]);
@@ -801,7 +969,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const fEntry = (binding) => ({ binding, visibility: FR, texture: {} });
   const arr = (binding) => ({ binding, visibility: FR, texture: { viewDimension: "2d-array" } });
   const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 3].map(fEntry), arr(2), arr(5), { binding: 6, visibility: FR, texture: { sampleType: "uint" } }, arr(7), arr(8), arr(9),
-    { binding: 10, visibility: FR, sampler: {} }, { binding: 11, visibility: FR, sampler: {} }, { binding: 12, visibility: FR, buffer: {} }, fEntry(13), { binding: 14, visibility: FR, sampler: {} }] });
+    { binding: 10, visibility: FR, sampler: {} }, { binding: 11, visibility: FR, sampler: {} }, { binding: 12, visibility: FR, buffer: {} }, fEntry(13), { binding: 14, visibility: FR, sampler: {} },
+    { binding: 15, visibility: FR, texture: { sampleType: "uint" } }, { binding: 16, visibility: FR, texture: { sampleType: "unfilterable-float" } }, fEntry(17)] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] });
   const layoutShadow = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
   const vertex = { module, entryPoint: "vs", buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }] };
@@ -821,7 +990,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
 
   // What the world's parts attach later; placeholders until then.
   const dummy = (format, viewDimension) => device.createTexture({ format, size: [1, 1, 1], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }).createView(viewDimension ? { dimension: viewDimension } : undefined);
-  const S = { photo: null, mats: null, pages: null, detailView: dummy("rgba8unorm", "2d-array"), wfieldView: dummy("rgba16float"), view: null, tier: 0 };
+  const S = { photo: null, mats: null, pages: null, detailView: dummy("rgba8unorm", "2d-array"), wfieldView: dummy("rgba16float"), view: null, tier: 0, park: null };
   let g1, g1F, g2;
   let hEntries;
   const rebind = () => {
@@ -831,7 +1000,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })).filter((e) => e.resource),
       { binding: 6, resource: S.pages ? S.pages.view : dummy("r32uint") }, { binding: 7, resource: S.photo ? S.photo.view : dummy("rgba8unorm-srgb", "2d-array") },
       { binding: 8, resource: S.mats ? S.mats.view : dummy("rgba8unorm", "2d-array") }, { binding: 9, resource: S.detailView },
-      { binding: 10, resource: aniso }, { binding: 11, resource: rep }, { binding: 12, resource: { buffer: mbuf } }, { binding: 13, resource: far.detail.createView() }, { binding: 14, resource: far.wrapS }] });
+      { binding: 10, resource: aniso }, { binding: 11, resource: rep }, { binding: 12, resource: { buffer: mbuf } }, { binding: 13, resource: far.detail.createView() }, { binding: 14, resource: far.wrapS },
+      { binding: 15, resource: S.park?.idx ?? dummy("r32uint") }, { binding: 16, resource: S.park?.lots ?? dummy("rgba32float") }, { binding: 17, resource: S.park?.cells ?? dummy("rgba8unorm") }] });
   };
   const setPyramids = () => {
     const caches = [S.photo, S.mats].filter(Boolean);
@@ -885,9 +1055,11 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     },
     /**
      * What world/ground.js attaches: any of photo, materials (tile sources: world/ground-tiles.js), detail (world/ground-detail.js
-     * createDetail), table (Float32Array, 24 floats a material: MatRow), cracksLayer.
+     * createDetail), table (Float32Array, 24 floats a material: MatRow), cracksLayer, parking (world/parking.js: { idx, lots,
+     * cells (views), grid: [x0, z0, cell, cols, rows] }).
      */
-    attach({ photo, materials, detail, table, cracksLayer, tier } = {}) {
+    attach({ photo, materials, detail, table, cracksLayer, tier, parking } = {}) {
+      if (parking) { S.park = parking; const g = parking.grid; set(2, [g[0], g[1], 1 / g[2], 1]); set(4, [g[3], g[4], 0, 0]); }
       if (photo) S.photo = createTileCache(gpu, photo, { layers: photo.block ? 448 : 320, label: "photo" });
       if (materials) S.mats = createTileCache(gpu, materials, { layers: 224, label: "materials" });
       if (detail) { S.detailView = detail.view; TU[U.rinv * 4 + 2] = detail.size; }

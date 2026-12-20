@@ -17,7 +17,7 @@ import { shader } from "../gpu.js";
 import { toGeo } from "../data/frame.js";
 import { BUILDING_WGSL, KIND } from "./buildings-wgsl.js";
 import { styleFor, facadeRows, ARCH } from "./buildings-style.js";
-import { loadRoofs, loadStreets } from "./buildings-data.js";
+import { loadRoofs, loadRoofMat, loadStreets } from "./buildings-data.js";
 import { INST_FLOATS, REC_FLOATS, BOX_FLOATS, shellTemplate, boxTemplate, groupParts, styleBuilding, writeInstance, writeRecord, propsFor, polyMesh, polyProps } from "./buildings-gen.js";
 
 export { WGSL } from "./buildings-wgsl.js";
@@ -32,6 +32,7 @@ function partsOf(R, roofs) {
       colour: [C[4 * k], C[4 * k + 1], C[4 * k + 2]], formDerived: derived, heightDerived: derived, off: 0, clutter: 0 };
     if (roofs) {
       const [lat, lon] = toGeo(p.x, p.z), r = roofs.rect(lat, lon);
+      if (r) p.roofI = r.i;
       if (r && !r.heightDerived) {
         p.kind = r.kind; p.eave = r.eave; p.ridge = r.ridge; p.formDerived = r.formDerived; p.heightDerived = false;
         if (r.kind === 0) p.clutter = r.extra; else if (r.kind === 1) p.off = r.extra;
@@ -66,17 +67,20 @@ export default async function buildings(ctx, shared) {
   if (!B?.rects) return null;
   const { gpu, Q } = ctx, { device } = gpu;
   const style = styleFor(ctx), high = Q.get("q") === "high";
-  const [roofs, streets] = await Promise.all([
+  const [roofs, streets, roofMat] = await Promise.all([
     // The refit lives out of git (gradsim-data, DATA.md): data/roofs.json names the live bake. Without it the roofs are
     // the wide product's own (no request for a file that is not there).
-    Q.get("broofs") === "0" ? null : fetch(new URL("roofs.json", shared.data)).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    Q.get("broofs") === "0" || !shared.data ? null : fetch(new URL("roofs.json", shared.data)).then((r) => (r.ok ? r.json() : null)).catch(() => null)
       .then((m) => (m ? loadRoofs(new URL(`${m.dir}/${m.file}`, shared.data)) : null)),
-    Q.get("bstreets") === "0" ? null : loadStreets(ctx.base)]);
+    Q.get("bstreets") === "0" ? null : loadStreets(ctx.base),
+    // Each roof's material and colour as the photograph shows it (bake/world_roofs_naip.py, out of git like the refit).
+    Q.get("broofmat") === "0" || !shared.data ? null : fetch(new URL("roofmat.json", shared.data)).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((m) => (m ? loadRoofMat(new URL(`${m.dir}/${m.file}`, shared.data)) : null))]);
 
   // ---- the buildings: parts, groups, style ----
   const T = ctx.world.terrain, LC = ctx.world.landcover;
   const nlcdAt = LC ? (x, z) => { const j = Math.round((x - T.x0) / T.dx), i = Math.round((z - T.z0) / T.dz); return i >= 0 && i < LC.rows && j >= 0 && j < LC.cols ? LC.classes[i * LC.cols + j] : 22; } : null;
-  const env = { nlcdAt, streets, albedoScale: ctx.world.imagery?.albedoScale ?? 0.77 };
+  const env = { nlcdAt, streets, roofMat: roofs && roofMat ? roofMat : null, albedoScale: ctx.world.imagery?.albedoScale ?? 0.77 };
   const R = B.rects, n = R.count;
   const { parts, refit } = partsOf(R, roofs);
   const groups = groupParts(parts);
@@ -84,11 +88,11 @@ export default async function buildings(ctx, shared) {
   const polys = B.polygons ? polygonsOf(B.polygons) : [];
   polys.forEach((poly, k) => {
     const xs = poly.ring.map((q) => q[0]), zs = poly.ring.map((q) => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
-    let clutter = 0;
-    if (roofs) for (const q of poly.ring) { const [lat, lon] = toGeo(q[0], q[1]), r = roofs.poly(lat, lon); if (r) { if (!r.derived) { poly.top = poly.base + r.deck; clutter = r.clutter; } break; } }
+    let clutter = 0, roofI;
+    if (roofs) for (const q of poly.ring) { const [lat, lon] = toGeo(q[0], q[1]), r = roofs.poly(lat, lon); if (r) { roofI = r.i; if (!r.derived) { poly.top = poly.base + r.deck; clutter = r.clutter; } break; } }
     let area = 0; poly.ring.forEach((a, i) => { const b = poly.ring[(i + 1) % poly.ring.length]; area += a[0] * b[1] - b[0] * a[1]; });
     const p = { index: n + k, x: (x0 + x1) / 2, y: poly.base, z: (z0 + z1) / 2, hl: (x1 - x0) / 2, hw: (z1 - z0) / 2, yaw: 0, kind: 0, eave: poly.top - poly.base, ridge: poly.top - poly.base, rand: (k * 0.6180339887) % 1,
-      klass: poly.klass, skirt: 0.3, colour: poly.rgb, formDerived: false, heightDerived: false, off: 0, clutter };
+      klass: poly.klass, skirt: 0.3, colour: poly.rgb, formDerived: false, heightDerived: false, off: 0, clutter, roofI };
     p.g = { parts: [p], area: Math.abs(area) / 2, h: p.eave, main: p, klass: p.klass, seed: p.rand };
     styleBuilding(p.g, style, { ...env, streets: null });
     p.front = 0; p.doorS = -100; p.flags = 0;
@@ -166,7 +170,6 @@ export default async function buildings(ctx, shared) {
   let eye = [0, 0, 0], planes = [], pxAngle = 4e-4, richR = 2500, propR = 5000, frames = 0, lastEye = null;
   const outside = (c) => { for (const p of planes) if (p[0] * c.centre[0] + p[1] * c.centre[1] + p[2] * c.centre[2] + p[3] < -c.radius) return true; return false; };
   const distTo = (c) => Math.max(0, Math.hypot(c.centre[0] - eye[0], c.centre[1] - eye[1], c.centre[2] - eye[2]) - c.radius);
-  const lon0 = toGeo(0, 0)[1];
 
   if (ctx.scenery) ctx.scenery.buildingsOff = true;       // the grey boxes of scenery.js go; its trees stay
   return {
@@ -180,9 +183,7 @@ export default async function buildings(ctx, shared) {
       if (!!shared.airportOwnsBuildings !== hidden) hideAirport(!!shared.airportOwnsBuildings);
       // Occupancy: night from the scenario; "late" from the clock when the scenario has a date, else from how far down the sun is.
       const e = shared.env;
-      let late = Math.min(1, Math.max(0, (-20 - e.sunEl) / 20));
-      if (e.date && st.S?.sunTime) { let h = (e.date.getUTCHours() + e.date.getUTCMinutes() / 60 + lon0 / 15 + 24) % 24; if (h < 12) h += 24; late = Math.min(1, Math.max(0, (h - 22.5) / 2.5)); }
-      UD.set([e.night, late, e.time, Number(Q.get("bdbg") ?? 0), 0, -1, 0, 0], 0);
+      UD.set([e.night, e.late ?? 0, e.time, Number(Q.get("bdbg") ?? 0), 0, -1, 0, 0], 0);
       device.queue.writeBuffer(uBuf, 0, UD.subarray(0, 8));
       // Props for the chunks in range, nearest first; a cut (a still, a new place) may take longer than a frame in flight.
       if (wantProps) {
