@@ -45,7 +45,8 @@ export async function createVegetation(ctx) {
   // ---- forms: grown meshes, their leaf-area density grids ----
   const forms = formsFor(biome);
   const NF = forms.length, NS = SPECIES.length;
-  for (const f of forms) f.mesh = growTree(SPECIES[f.species], f.seed, { open: f.open });
+  const clump = Number(Q.get("vegClump") ?? 1);   // grow.js clumping (0: the old evenly filled crowns)
+  for (const f of forms) f.mesh = growTree(SPECIES[f.species], f.seed, { open: f.open, clump });
   const tGrow = performance.now();
   let nv = 0, ni = 0;
   for (const f of forms) { f.base = nv; f.first0 = ni; f.first1 = ni + f.mesh.indices0.length; nv += f.mesh.count; ni += f.mesh.indices0.length + f.mesh.indices1.length; }
@@ -228,7 +229,7 @@ export async function createVegetation(ctx) {
 
   const grass = await createGrass(ctx, { vegB, vegmap }).catch((e) => { console.warn("veg: grass failed:", e); return null; });
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
-  const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null,
+  const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null, canopyMask: canopy?.mask ?? null,
     bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0, stand: stand.bytes } };
   let cascades = [null, null, null, null], reading = false, frameNo = 0, host = null;
   let traced = false;   // the reference (pt.js) traces the trees: the near field's top-down capture leaves them out

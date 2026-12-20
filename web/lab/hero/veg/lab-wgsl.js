@@ -155,7 +155,6 @@ fn atlasUV(i: VIn, T: Tree) -> vec4f {
   o.bark = vec2f(floor(i.uv.x * 0.5) * 0.01, i.w.w * 255.0);
   return o;
 }
-fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0.37 + card * texel * 3.0); }
 fn ggx(n: vec3f, v: vec3f, l: vec3f, rough: f32) -> f32 {
   let h = normalize(v + l); let a = rough * rough; let a2 = a * a;
   let nh = max(dot(n, h), 0.0); let nl = max(dot(n, l), 0.0); let nv = max(dot(n, v), 1e-3);

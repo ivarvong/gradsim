@@ -14,6 +14,7 @@ import { SPECIES_INDEX, BIOMES } from "./species.js";
 import { vegCommon, FRAME_BINDING, MAT_LEAF } from "./shaders.js";
 import { regionBounds, REGION_EDGE_WGSL } from "./edge.js";
 import { groundWGSL, groundGroup } from "./ground.js";
+import { canopyMask } from "./mask.js";
 
 const N = 384;   // cells per side of a level
 
@@ -31,6 +32,8 @@ struct Level { centre: vec2f, spacing: f32, inner: f32 }
 @group(1) @binding(3) var canT: texture_2d<f32>;
 @group(1) @binding(4) var canS: sampler;
 @group(1) @binding(5) var groundT: texture_2d<f32>;
+@group(1) @binding(6) var maskT: texture_2d<f32>;
+@group(1) @binding(7) var<uniform> MK: vec4f;   // the footprint mask (mask.js): x0, z0, 1 / metres per texel, on (1) or off (0)
 @group(2) @binding(0) var<uniform> L: Level;
 
 // place.js hash and noise2, exactly (integer hash, so the stands here are the stands of the instances).
@@ -71,6 +74,13 @@ fn canopyAt(xz: vec2f) -> vec3f {
   let c = textureSampleLevel(canT, canS, uv, 0.0);
   return vec3f(c.r * 63.0, c.g, c.b);
 }
+/** Road and building footprint coverage 0..1 at xz (mask.js), bilinear. */
+fn footprint(xz: vec2f) -> f32 {
+  if (MK.w < 0.5) { return 0.0; }
+  let d = vec2f(textureDimensions(maskT));
+  return textureSampleLevel(maskT, canS, ((xz - MK.xy) * MK.z) / d, 0.0).r;
+}
+const GAP_OPEN: f32 = ${Number(c.gapOpen ?? 0.55).toFixed(3)};
 fn sheetLift(c: vec3f) -> f32 { return c.x * 0.8 * smoothstep(0.12, 0.5, c.y); }
 
 struct COut {
@@ -109,6 +119,8 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
     if (ihash(c.x, c.y) > presence) { continue; }
     let j = vec2f(ihash(c.x * 3 + 17, c.y), ihash(c.x, c.y * 3 + 29));
     let centre = (vec2f(c) + 0.15 + 0.7 * j) * cell;
+    // No crown stands on a road or a house (its edge may reach over one, as real crowns do).
+    if (footprint(centre) > 0.35) { continue; }
     let th = H * (0.68 + 0.32 * ihash(c.x + 101, c.y + 57));
     let r = (1.2 + 0.19 * th) * 1.2;
     let dv = (xz - centre) / r; let q = dot(dv, dv);
@@ -142,6 +154,11 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   cr = crownField(xz, H, cover);
   xz = i.xz - slope * (zs - cr.z) * 0.85;
   cr = crownField(xz, H, cover);
+  // Between crowns, the ground shows (and the roads and buildings drawn on it): on the footprints of roads and houses,
+  // and where the cover is thin (the edges of clearings and yards, where the gap floor is open ground in the sun). The
+  // dark gap floor held at the lifted sheet's height made a dark moat round every clearing, stepped by the 15 m
+  // canopy grid (veg notebook r28). Under closed canopy the floor stays (the terrain there is not in the crowns' shade).
+  if (cr.hit < 0.5 && (footprint(xz) > 0.5 || cover < GAP_OPEN)) { discard; }
   var o: GOut;
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   let px = length(i.rel) * F.proj.y * 2.0 / F.res.y;
@@ -197,7 +214,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   const B = BIOMES[biome].canopy, classes = [B.upland, B.conifer, B.yard], rows = [], ranges = [];
   for (const mix of classes) { ranges.push([rows.length, Math.min(8, Object.keys(mix).length)]); for (const [id, w] of Object.entries(mix).slice(0, 8)) rows.push(`vec2f(${SPECIES_INDEX[id]}.0, ${w.toFixed(3)})`); }
   const mixes = `const MIX = array<vec2f, ${rows.length}>(${rows.join(", ")});\nconst MIX_RANGE = array<vec2i, 3>(${ranges.map((r) => `vec2i(${r[0]}, ${r[1]})`).join(", ")});`;
-  WGSL.canopy = canopyWGSL(cfg, mixes);
+  WGSL.canopy = canopyWGSL({ ...cfg, gapOpen: Number(ctx.Q.get("vegGap") ?? 0.55) }, mixes);
   const mod = await shader(gpu, "veg canopy", WGSL.canopy);
 
   const can = new Uint8Array(C.cols * C.rows * 4), ev = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
@@ -209,6 +226,11 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, ...regionBounds(world)]);
   const cuB = device.createBuffer({ size: cu.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(cuB, 0, cu);
+  // Road and building footprints (mask.js): ?vegMask=0 to draw the sheet over them as before.
+  const M = ctx.Q.get("vegMask") === "0" ? null : await canopyMask(ctx, C).catch((e) => { console.warn("veg mask:", e); return null; });
+  const maskT = M ? M.texture : device.createTexture({ label: "veg canopy footprints (none)", format: "r8unorm", size: [1, 1], usage: GPUTextureUsage.TEXTURE_BINDING });
+  const mkB = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(mkB, 0, new Float32Array(M ? [M.x0, M.z0, 1 / M.res, 1] : [0, 0, 1, 0]));
   const LEVELS = [30, 60, 120], lvlU = new Float32Array(LEVELS.length * 64), lvlB = device.createBuffer({ size: lvlU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const idx = new Uint32Array(N * N * 6);
   for (let z = 0, o = 0; z < N; z++) for (let x = 0; x < N; x++) { const a = z * (N + 1) + x, b = a + 1, c = a + N + 1, d = c + 1; idx[o++] = a; idx[o++] = c; idx[o++] = b; idx[o++] = b; idx[o++] = c; idx[o++] = d; }
@@ -218,17 +240,19 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
   const bgl1 = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: VF, buffer: {} }, { binding: 2, visibility: VF, buffer: {} },
-    { binding: 3, visibility: VF, texture: {} }, { binding: 4, visibility: VF, sampler: {} }, { binding: 5, visibility: VF, texture: { sampleType: "unfilterable-float" } }] });
+    { binding: 3, visibility: VF, texture: {} }, { binding: 4, visibility: VF, sampler: {} }, { binding: 5, visibility: VF, texture: { sampleType: "unfilterable-float" } },
+    { binding: 6, visibility: VF, texture: {} }, { binding: 7, visibility: VF, buffer: {} }] });
   const bgl2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
   const lin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-  const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: shared.vegB } }, { binding: 1, resource: { buffer: shared.spB } }, { binding: 2, resource: { buffer: cuB } }, { binding: 3, resource: canT.createView() }, { binding: 4, resource: lin }, { binding: 5, resource: groundT.createView() }] });
+  const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: shared.vegB } }, { binding: 1, resource: { buffer: shared.spB } }, { binding: 2, resource: { buffer: cuB } }, { binding: 3, resource: canT.createView() }, { binding: 4, resource: lin }, { binding: 5, resource: groundT.createView() }, { binding: 6, resource: maskT.createView() }, { binding: 7, resource: { buffer: mkB } }] });
   const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: lvlB, size: 16 } }] });
   const ground = groundGroup(device, ctx.terrain, GPUShaderStage.VERTEX);
   const pipe = device.createRenderPipeline({ label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, bgl2, ground.layout] }),
     vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   return {
-    bytes: can.byteLength + T.heights.byteLength + idx.byteLength,
+    bytes: can.byteLength + T.heights.byteLength + idx.byteLength + (M ? M.bytes : 0),
+    mask: M ? { ms: Math.round(M.ms), size: [M.W, M.H], lines: M.lines, buildings: M.buildings, triangles: M.triangles } : null,
     update(eye) {
       LEVELS.forEach((s, k) => {
         const cx = Math.round(eye[0] / (2 * s)) * 2 * s, cz = Math.round(eye[2] / (2 * s)) * 2 * s;

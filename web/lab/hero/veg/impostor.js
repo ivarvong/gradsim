@@ -79,7 +79,7 @@ struct BFrag { @location(0) A: vec4f, @location(1) N: vec4f }
   }
   if (A.a < 0.5) { discard; }
   let Fm = FM[u32(B.p.y + 0.5)];
-  let lr = fract(i.misc.x * 0.63 + A.g * 0.37 + i.misc.x * A.g * 3.0);
+  let lr = leafRand(i.misc.x, A.g);
   let pg = leafPigments(SP[u32(Fm.b.x + 0.5)], B.p.x, B.p.z, i.misc.y, lr, 0.5, 1.0);
   if (A.b > 0.5 && pg.present < 0.5) { discard; }
   // As the mesh shades it: the leaf's normal leaning toward the crown's.
@@ -112,7 +112,12 @@ struct O { @location(0) A: vec4f, @location(1) N: vec4f }
   return o;
 }`;
 
-const drawWGSL = (c, V, CELL, SPECK) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + VEG_BINDINGS + CROWN_WGSL + OCT_WGSL + /* wgsl */`
+const drawWGSL = (c, V, CELL, SPECK, SKYV = []) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + VEG_BINDINGS + CROWN_WGSL + OCT_WGSL + /* wgsl */`
+// The leaf's sky light from the baked visibility: mix(floor, 1, sky^power). With clumped crowns (grow.js) the old
+// (0.3, 1) left the shaded side and the gaps between clusters 50 % brighter than the path tracer's (canopy crop at
+// chase, 10th percentile luma 0.0128 vs 0.0084); (0.15, 1.5): mean luma 0.0386 vs 0.0385, FLIP 0.274 -> 0.255 (veg
+// notebook r27). shaders.js (the mesh) uses the same curve so the hand-over does not step. ?impSky=floor,power
+const SKYV = vec2f(${(SKYV[0] ?? 0.15).toFixed(3)}, ${(SKYV[1] ?? 1.5).toFixed(3)});
 const SPECK = vec3f(${SPECK[0].toFixed(3)}, ${SPECK[1].toFixed(3)}, ${(SPECK[2] ?? 0.82).toFixed(3)});   // sunfleck strength, cluster size (m); leaf roughness
 fn h31(p: vec3f) -> f32 { var q = fract(p * 0.1031); q += dot(q, q.zyx + 31.32); return fract((q.x + q.y) * q.z); }
 fn vn3(p: vec3f) -> f32 {
@@ -227,16 +232,17 @@ fn surface(i: IOut) -> Surf {
   let shade = s.A.r * inv; let lr = s.A.g * inv; let blade = s.A.b * inv;
   let nrm = s.N.rg * inv; let depth = s.N.b * inv; let sky = s.N.a * inv;
   let sp = SP[u32(Fm.b.x + 0.5)];
-  let pg = leafPigments(sp, V.season.x, i.tree.z, sky, lr, i.tree.y, i.tree.x);
+  // The fragment's place in the crown (form space, from the root): the quad's point pushed along the view by the baked depth.
+  let pl0 = i.x0 + normalize(i.eye.xyz) * ((depth - 0.5) * 2.0 * Fm.b.z / FIT) + vec3f(0.0, Fm.a.x * 0.5, 0.0);
+  let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sky, rotY(i.rot.xy, pl0 - vec3f(0.0, (Fm.a.w + Fm.a.x) * 0.5, 0.0))), lr, i.tree.y, i.tree.x);
   if (blade > 0.5 && pg.present < 0.5) { discard; }
   var o: GOut;
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   let sc = vec3f(i.rot.z, i.rot.w, i.rot.z);
   let nl = octDecode(nrm);
   let N = normalize(rotY(i.rot.xy, nl / sc));
-  // The fragment's place in the crown (form space, from the root): the quad's point pushed along the view by the baked depth.
   let viewL = normalize(i.eye.xyz);
-  let pl = i.x0 + viewL * ((depth - 0.5) * 2.0 * Fm.b.z / FIT) + vec3f(0.0, Fm.a.x * 0.5, 0.0);
+  let pl = pl0;
   let Ll = normalize(rotYInv(i.rot.xy, F.sunDir.xyz) / sc);
   // The stand (stand.js) at this height in the crown: the sky the neighbours leave open; and beyond the reach of the
   // finer shadow cascades (whose texels there are wider than a crown), the sun the crowns toward it leave.
@@ -256,7 +262,7 @@ fn surface(i: IOut) -> Surf {
   o.normal = vec4f(N, select(0.0, ${MAT_LEAF}.0, blade > 0.4));
   // a: 1 - the sky behind the leaf reaching its back through the crown, along the view (as the mesh writes it).
   let back = crownSun(pl - viewL * 0.35, -viewL, Fm, form);
-  o.mat = vec4f(select(0.0, sunVis, blade > 0.4), mix(0.3, 1.0, sky) * st.x, blade * 0.85, select(0.0, 1.0 - back, blade > 0.4));
+  o.mat = vec4f(select(0.0, sunVis, blade > 0.4), mix(SKYV.x, 1.0, pow(sky, SKYV.y)) * st.x, blade * 0.85, select(0.0, 1.0 - back, blade > 0.4));
   return o;
 }
 @fragment fn fsShadow(i: IOut) {
@@ -273,7 +279,7 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
   const tA = device.createTexture({ format: "rgba8unorm", size: [2 * S, 2 * S], usage: U.TEXTURE_BINDING | U.RENDER_ATTACHMENT });
   const tN = device.createTexture({ format: "rgba8unorm", size: [2 * S, 2 * S], usage: U.TEXTURE_BINDING | U.RENDER_ATTACHMENT });
   const tD = device.createTexture({ format: "depth32float", size: [2 * S, 2 * S], usage: U.RENDER_ATTACHMENT });
-  WGSL.impostorBake = bakeWGSL(cfg); WGSL.impostorDown = downWGSL; WGSL.impostor = drawWGSL(cfg, V, CELL, (Q.get("impSpeck") ?? "1,1.2").split(",").map(Number));
+  WGSL.impostorBake = bakeWGSL(cfg); WGSL.impostorDown = downWGSL; WGSL.impostor = drawWGSL(cfg, V, CELL, (Q.get("impSpeck") ?? "1,1.2").split(",").map(Number), (Q.get("impSky") ?? "0.15,1.5").split(",").map(Number));
   const bakeMod = await shader(gpu, "veg impostor bake", WGSL.impostorBake), downMod = await shader(gpu, "veg impostor down", downWGSL), drawMod = await shader(gpu, "veg impostor", WGSL.impostor);
 
   // ---- bake ----

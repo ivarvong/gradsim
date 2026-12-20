@@ -272,8 +272,6 @@ fn leafTex(uv: vec4f) -> LeafTex {
   t.N = textureSample(atlasN, atlasS, uv.xy, i32(uv.z + 0.5));
   return t;
 }
-/** A leaf's own random number from its spray's and its own (texture). */
-fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0.37 + card * texel * 3.0); }
 @fragment fn fs(i: MOut) -> GOut {
   let tx = leafTex(i.uv);
   let leafy = i.uv.w > 0.5;
@@ -310,7 +308,7 @@ fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0
   let blade = tx.A.b > 0.5;
   let lr = leafRand(i.misc.x, tx.A.g);
   let sunny = i.misc.y;
-  let pg = leafPigments(sp, V.season.x, i.tree.z, sunny, lr, i.tree.y, i.tree.x);
+  let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sunny, i.crown), lr, i.tree.y, i.tree.x);
   if (blade && pg.present < 0.5) { discard; }
   var alb = sp.bark.rgb * 1.3;
   if (blade) { alb = leafRefl(pg.load) * (tx.A.r * 1.9921875); }
@@ -335,7 +333,7 @@ fn leafRand(card: f32, texel: f32) -> f32 { return fract(card * 0.63 + texel * 0
   // The stand's sky share darkens what the neighbours hide; its sun share is not used here: the shadow cascades
   // resolve the neighbours' shadows at mesh range (it would count them twice).
   // a: 1 - the share of the sky behind the leaf that reaches its back through the crown (MAT.leaf: README encodings).
-  o.mat = vec4f(i.misc.z, mix(0.3, 1.0, sunny) * i.stand.x, thin * 0.9, 1.0 - i.stand.z);
+  o.mat = vec4f(i.misc.z, mix(0.15, 1.0, pow(sunny, 1.5)) * i.stand.x, thin * 0.9, 1.0 - i.stand.z);   // impostor.js SKYV
   return o;
 }
 struct SOut { @builtin(position) pos: vec4f, @location(0) uv: vec4f, @location(1) tree: vec4f, @location(2) @interpolate(flat) species: u32 }

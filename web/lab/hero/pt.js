@@ -60,6 +60,7 @@ import { hingeMatrix } from "./data/aircraft.js";
 import { MAT } from "./lighting.js";
 import { TREE_MATERIAL_WGSL, treeForms } from "./trees.js";
 import { BLD_MATERIAL_WGSL, rectMesh } from "./scenery.js";
+import { PIGMENT_WGSL } from "./veg/species.js";
 
 export const HF_N = 2048;
 // The near field is the box whose trees and buildings are traced as triangles (half its side: `?ptR=`, metres, default
@@ -67,6 +68,15 @@ export const HF_N = 2048;
 const PT_R = Math.min(6000, Math.max(256, Number(new URLSearchParams(globalThis.location?.search ?? "").get("ptR")) || 2048));
 const HF_LEVELS = [{ cell: 2 * PT_R / HF_N, snap: PT_R / 8 }, { cell: 8, snap: 512 }];
 const TOP = Math.log2(HF_N);   // the 1x1 level of the maximum pyramid
+// The leaf model's transmittance constants (veg/species.js LEAF_RS, LEAF_R0, LEAF_T0, LEAF_KT), renamed: the veg module's
+// own WGSL may carry the originals into the same shader. Without a LEAF_KT, the exponent is leafTrans's single one
+// (T0 exp(-k A) with R = RS + R0 exp(-A) gives T = T0 ((R - RS) / R0)^k).
+const PT_LEAF_WGSL = ["RS", "R0", "T0", "KT"].map((k) => {
+  const m = PIGMENT_WGSL.match(new RegExp(`const LEAF_${k} = (vec3f\\([^)]*\\));`));
+  const kt = k === "KT" && !m && PIGMENT_WGSL.match(/fn leafTrans\(p: vec4f\)[^\n]*exp\(-([\d.]+) \* leafAbsorb/);
+  if (!m && !kt) throw new Error(`pt.js: LEAF_${k} not found in veg/species.js PIGMENT_WGSL`);
+  return `const PT_LEAF_${k} = ${m ? m[1] : `vec3f(${kt[1]})`};`;
+}).join("\n");
 
 const BAKE_FS = /* wgsl */`
 const EARTH_R: f32 = 6371000.0;
@@ -173,7 +183,15 @@ ${TREE_MATERIAL_WGSL}
 ${BLD_MATERIAL_WGSL}
 
 const HF_TOP: i32 = ${TOP};
-const LEAF: vec3f = vec3f(1.25, 1.2, 0.45);   // a leaf's transmittance tint over its reflectance (lighting.js)
+const LEAF: vec3f = vec3f(1.25, 1.2, 0.45);   // the scale of param: a leaf transmits luma(albedo x LEAF x param) (veg/trace.js)
+// The hue of a leaf's transmitted light, from its reflectance by the leaf model's Beer-Lambert pair (veg/species.js
+// leafTransOf, the relation lighting.js's MAT.leaf uses; constants copied from species.js below, so they cannot drift):
+// T = T0 ((albedo - RS) / R0)^KT, scaled to the luminance param asks for. A green leaf passes yellow-green, a red one red.
+${PT_LEAF_WGSL}
+fn leafT(s: Surf) -> vec3f {
+  let t = PT_LEAF_T0 * pow(max(s.albedo - PT_LEAF_RS, vec3f(1e-4)) / PT_LEAF_R0, PT_LEAF_KT);
+  return min(t * (luma(s.albedo * LEAF) * s.param / max(luma(t), 1e-6)), vec3f(0.9));
+}
 
 // ---- random numbers: PCG (O'Neill 2014), one stream per pixel and sample ----
 var<private> rng: u32;
@@ -604,7 +622,7 @@ fn g1(nx: f32, a: f32) -> f32 { let a2 = a * a; return 2.0 * nx / (nx + sqrt(a2 
 fn evalBsdf(s: Surf, V: vec3f, L: vec3f) -> vec3f {
   let nl = dot(s.N, L); let nv = max(dot(s.N, V), 1e-3);
   if (nl <= 0.0) {
-    if (s.mat == ${MAT.foliage}) { return min(s.albedo * LEAF * s.param, vec3f(0.9)) / PI * (-nl); }
+    if (s.mat == ${MAT.foliage}) { return leafT(s) / PI * (-nl); }
     return vec3f(0.0);
   }
   let a = s.rough * s.rough;
@@ -629,7 +647,7 @@ fn lobesOf(s: Surf, V: vec3f) -> Lobes {
   l.d = luma(s.albedo * (1.0 - s.metal)) + 1e-4;
   l.s = luma(f0 + (max(vec3f(r1), f0) - f0) * k) + 1e-3;
   l.c = s.coat * (0.04 + 0.96 * k);
-  l.t = select(0.0, luma(min(s.albedo * LEAF * s.param, vec3f(0.9))), s.mat == ${MAT.foliage});
+  l.t = select(0.0, luma(leafT(s)), s.mat == ${MAT.foliage});
   let sum = l.d + l.s + l.c + l.t;
   l.d /= sum; l.s /= sum; l.c /= sum; l.t /= sum;
   return l;

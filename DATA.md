@@ -128,6 +128,35 @@ Stellarium and Celestia (GPL) were not used as a source of code or data, nor run
 - Not open: the Mellinger panorama (all rights reserved); ESO's panorama is CC BY 4.0 ("ESO/S. Brunier"), open but
   attribution-bound and not a US-government source.
 
+## Leaf optics and phenology (`web/lab/hero/veg/species.js`)
+
+No data file is in the repository: the leaf colour constants (`K_CHL`, `K_CAR`, `K_ANTH`, `K_BROWN`, `LEAF_RS`,
+`LEAF_R0`, `LEAF_T0`, `LEAF_KT`) are least-squares fits to measured leaf spectra integrated to linear sRGB (D65, CIE
+1931 2-degree observer), and the autumn dates (`fall`) and curve shapes in `leafPigments` are fitted to or read from
+the phenology records below. The scripts and the small derived tables are in the vegetation lab notebook
+(`lab_notebook/gradsim-veg-2026-12-12/spectra/`). All retrieved 2026-12-12; licence pages checked on that date.
+
+| Data | Source | Licence | Used for |
+|---|---|---|---|
+| NASA FFT Project leaf reflectance (Serbin & Townsend 2014) | [EcoSIS](https://ecosis.org/package/nasa-fft-project-leaf-reflectance-morphology-and-biochemistry-for-northern-temperate-forests) | CC-BY ([terms](https://opendefinition.org/licenses/cc-by/)) | 454 broadleaf leaf-clip spectra: summer reflectance |
+| NASA FFT Project leaf transmittance | [EcoSIS](https://ecosis.org/package/nasa-fft-project-leaf-transmittance-morphology-and-biochemistry-for-northern-temperate-forests) | ODC-BY 1.0 ([terms](https://opendatacommons.org/licenses/by/1-0/)) | 278 integrating-sphere spectra: transmittance (`LEAF_KT`) |
+| Seasonal fresh leaf spectra and traits, Blackhawk Island, WI (Chlus & Townsend) | [EcoSIS](https://ecosis.org/package/seasonal-fresh-leaf-spectra-and-traits--blackhawk-island--wi) | ODC PDDL 1.0 ([terms](https://opendatacommons.org/licenses/pddl/1-0/)) | 3,248 spectra May-Oct 2018 with chlorophyll a: summer, yellow and red states; chlorophyll left at full colour |
+| Seasonal photosynthesis and leaf traits in scarlet oak (Burnett et al. 2019, doi 10.21232/ujBYNxhm) | [EcoSIS](https://ecosis.org/package/seasonal-measurements-of-photosynthesis-and-leaf-traits-in-scarlet-oak) | CC-BY | 48 spectra May-Oct (an oak at 40.9 N) |
+| Intact- and ground-leaf litter spectra, Cedar Creek and Minneapolis (Kothari, Hobbie & Cavender-Bares 2024, doi 10.5061/dryad.hdr7sqvrk) | [EcoSIS](https://ecosis.org/package/intact--and-ground-leaf-litter-spectra-from-cedar-creek-and-minneapolis) | CC-BY | intact dead leaves: `K_BROWN`, dead-leaf colour |
+| HF003 Phenology of Woody Species at Harvard Forest since 1990 (O'Keefe & VanScoy 2024, v.37) | [Harvard Forest Data Archive](https://harvardforest.fas.harvard.edu/exist/apps/datasets/showData.html?id=hf003) | CC0 1.0 ("released to the public under Creative Commons CC0 1.0 (No Rights Reserved)"; acknowledgement requested) | `hf003-04-fall.csv`, 2010-2024: autumn dates of six species |
+| CIE 1931 colour-matching functions | Wyman, Sloan & Shirley 2013, JCGT 2(2), analytic multi-lobe fit (formulas from the paper) | facts (no CIE data file used: the CIE's files are CC BY-SA) | spectra to XYZ |
+| D65 illuminant | published 10 nm table, Judd, MacAdam & Wyszecki 1964, JOSA 54:1031 | facts | the illuminant |
+
+Published values cited, no data taken: Lee, O'Keefe, Holbrook & Feild 2003, Ecol. Res. 18:677-694 (pigment contents
+through autumn, sun and shade); Anderson & Ryser 2015, Plants 4:505 (CC BY 4.0); Zahnd et al. 2023, Agric. For.
+Meteorol., doi 10.1016/j.agrformet.2023.109340 (upper-crown senescence lead).
+
+Not used, licence unclear or copyleft: LOPEX93 and ANGERS on EcoSIS ("Other (Open)", no terms); Wheeler, Levia &
+Vargas autumn spectra and Yang, Tang & Mustard Harvard Forest spectra (no licence stated); the CABO herbarium sets,
+the Dessain project and the 2018 Cedar Creek pressed leaves (CC BY-SA); the Cedar Creek FAB and oak savanna spectra
+(GFDL); PROSPECT-D's coefficients (Feret et al. 2017: the article is under Elsevier's text-and-data-mining licence;
+the authors' `prospect` R package is GPL-3, `prosail` GPL-3, `ccrtm` GPL >= 2).
+
 ## Aircraft and physics sources
 
 - **Cessna 172P.** The FAA Type Certificate Data Sheet 3A12 (`docs/sources/faa-tcds-3a12-rev89.pdf`) is a US-government
