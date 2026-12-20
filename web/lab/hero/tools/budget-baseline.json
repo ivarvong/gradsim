@@ -1,0 +1,84 @@
+{
+ "chase": {
+  "ultra": {
+   "core": 5.437,
+   "terrain": 2.882,
+   "scenery": 0.039,
+   "world": 0.74,
+   "veg": 16.316,
+   "aircraft": 0.947,
+   "_ok": 1.0032124196714314
+  },
+  "high": {
+   "core": 5.338,
+   "terrain": 1.49,
+   "scenery": 0.043,
+   "world": 0.593,
+   "veg": 14.32,
+   "aircraft": 1.143,
+   "_ok": 0.9932583465542579
+  }
+ },
+ "cockpit": {
+  "ultra": {
+   "core": 5.727,
+   "terrain": 1.528,
+   "scenery": 0.041,
+   "world": 0.804,
+   "veg": 17.846,
+   "aircraft": 0.694,
+   "_ok": 1.0024722100256465
+  },
+  "high": {
+   "core": 5.427,
+   "terrain": 1.45,
+   "scenery": 0.041,
+   "world": 0.701,
+   "veg": 15.191,
+   "aircraft": 0.622,
+   "_ok": 1.0044256863326637
+  }
+ },
+ "alt3k": {
+  "ultra": {
+   "core": 6.231,
+   "terrain": 3.007,
+   "scenery": 0.044,
+   "world": 0.994,
+   "veg": 8.797,
+   "aircraft": 0.004,
+   "_ok": 0.9638423481453195
+  },
+  "high": {
+   "core": 5.562,
+   "terrain": 1.776,
+   "scenery": 0.039,
+   "world": 0.649,
+   "veg": 6.637,
+   "aircraft": 0.801,
+   "_ok": 0.9727214645288079
+  }
+ },
+ "clouds": {
+  "ultra": {
+   "core": 6.417,
+   "clouds": 46.494,
+   "terrain": 4.232,
+   "scenery": 0.042,
+   "world": 0.381,
+   "veg": 18.75,
+   "aircraft": 0.002,
+   "_ok": 0.9696560359528154
+  },
+  "high": {
+   "core": 8.085,
+   "clouds": 57.992,
+   "terrain": 2.781,
+   "scenery": 0.403,
+   "world": 0.51,
+   "veg": 20.283,
+   "aircraft": 1.008,
+   "_ok": 0.9009856850384322
+  }
+ }
+}

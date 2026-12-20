@@ -8,6 +8,8 @@ limb is much dimmer than the upper, and a weighted centroid would move up). At 9
 area's centroid is 0.0007 degrees from the disc's centre (web/observer.js, Meeus ch. 48), far inside the tolerance."""
 import asyncio, json, math, os, socket, subprocess, sys, time
 from playwright.async_api import async_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the script's directory off the path
+import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "web")
@@ -94,7 +96,34 @@ async def phone_heap(browser, base, errors):
         assert f["texels"][0] <= 8192 and f["texels"][1] <= 8192, f
     assert got["gpu"] <= PHONE["airportGpuBytes"], (got["gpu"], PHONE["airportGpuBytes"])
 
+async def hero_main():
+    """Observer mode (observer-page.js) draws with render.js only: ?r=2 is the flight page's. Each of its checks is said
+    to be not yet supported; the one that switches to the flight page is run with the hero renderer."""
+    for what in ("the Moon's disc against the ephemeris, New York (two instants) and Westchester",
+                 "the Manhattanhenge phone view's heap and airport texture budget", "the observer menu"):
+        R.not_yet(f"observer mode: {what} (observe mode has no hero renderer; observer-page.js uses render.js)")
+    server, port = serve_web()
+    errors = []
+    try:
+        async with async_playwright() as p:
+            browser = await R.launch(p)
+            page = await browser.new_page(viewport={"width": 640, "height": 480}, device_scale_factor=1)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            await page.goto(R.url(f"http://127.0.0.1:{port}/index.html?quality=low"))
+            await page.wait_for_function("window.sim && window.sim.core", timeout=180000)
+            assert not await page.evaluate("!!sim.observer"), "the default page is the flight sim"
+            await R.require(page)
+            await browser.close()
+    finally:
+        server.terminate()
+    real = [e for e in errors if "GPU stall" not in e]
+    assert not real, real
+    print("observer check under hero: the default page flies with the hero renderer; observer mode itself is not yet supported")
+    R.finish()
+
 async def main():
+    if R.HERO: return await hero_main()
     server, port = serve_web()
     errors = []
     try:
@@ -129,6 +158,7 @@ async def main():
     real = [e for e in errors if "GPU stall" not in e]
     assert not real, real
     print("observer mode: Moon within 0.05 degrees of the ephemeris in both regions; the Manhattanhenge phone view is under its heap budget; mode and place switches without errors")
+    R.finish()
 
 def serve_web():
     """Serve the web directory from a separate process on a free port (as browser_check.py does)."""

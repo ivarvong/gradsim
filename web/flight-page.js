@@ -608,6 +608,7 @@ const visualStub = {};
 // Installed on every page since the device report (gfx/report.js) shows GPU memory by this accounting (a few map
 // updates per GL call).
 const glCounts = installGlCounters();
+let gpuCounts = null;   // ?r=2: the hero renderer's (lab/hero/gate-hooks.js installGpuCounters)
 let benchActive = false;
 for (const [k, name] of [["ab", "afterburner"], ["gear", "gear"], ["chute", "chute"]]) if (params.has(k)) visualStub[name] = Number(params.get(k));
 // This frame's main-thread work by part (ms), for the readout's worst-frame line: physics, the autopilot's call, the
@@ -1411,7 +1412,10 @@ function capture() {
 // One frame queued at a time. A paused flight draws the frame that shows the pause, then stops, so a screenshot is
 // not waiting on a software renderer that never goes idle. Looking around, or the gyro, keeps the frames coming.
 let frameQueued = false;
-function ensureFrame() {
+function ensureFrame(converge = true) {
+  // ?r=2: the hero renderer's picture converges over frames (temporal AA, auto exposure). A frame asked for while paused
+  // (a new time, view or layer) keeps frames coming until the renderer is settled, for at most 10 s, as a link does.
+  if (converge && renderer?.hero) settleUntil = Math.max(settleUntil, performance.now() + 10000);
   if (frameQueued) return;
   frameQueued = true;
   requestAnimationFrame((t) => { frameQueued = false; frame(t); });
@@ -1473,7 +1477,7 @@ function endFrame(now, t0) {
     countsBefore = c;
   }
   // A flight opened paused from a link keeps drawing until the world it shows has streamed in.
-  if (!paused || gyro.on || head.held || (now < settleUntil && !renderer.settled())) ensureFrame();
+  if (!paused || gyro.on || head.held || (now < settleUntil && !renderer.settled())) ensureFrame(false);
 }
 
 /** Benchmark mode (bench.js): runs every scenario at every tier, then shows the report; Close resumes flying. */
@@ -1578,7 +1582,23 @@ export async function bootFlight(scene, catalog = null) {
     const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
       touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
     deviceKind = device;
-    renderer = createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
+    // >>> ?r=2: the WebGPU renderer (lab/hero/renderer.js: the same interface as render.js's) where the browser has WebGPU.
+    // It takes the scene canvas only once everything else of it has started; on any failure the line after is as before.
+    if (params.get("r") === "2" && navigator.gpu) {
+      try {
+        // The vegetation module (lab/hero/veg/) replaces scenery.js's trees, as on the lab page; ?veg=0 keeps the old ones.
+        const modules = params.get("veg") === "0" ? [] : [async (ctx) => (await import("./lab/hero/veg/index.js")).createVegetation(ctx)];
+        // The world surface (lab/hero/world/: water, ground materials, airport, buildings, roads, lamps), as on the lab
+        // page; ?world=0 draws the renderer's fallbacks (MAT.water and the rest), ?world=water,ground only those parts.
+        modules.unshift(async (ctx) => (await import("./lab/hero/world/index.js")).worldModule(ctx));
+        // The page's own count of GPU work (sim.count(), budget_check.py): WebGPU's counterpart of glCounts, on before the device exists.
+        gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
+        renderer = await (await import("./lab/hero/renderer.js")).createHeroRenderer(sceneCanvas, { base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor }, modules, vegetationModule: modules.length > 0 });
+      }
+      catch (err) { renderer = null; console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }
+    }
+    // <<< ?r=2
+    renderer ??= createRenderer(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
     if (device !== "desktop" && !params.get("quality") && params.get("governor") !== "0") { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
     else if (device === "desktop" && renderer.tier() !== "low" && !params.get("quality") && params.get("governor") !== "0" && (!navigator.webdriver || params.get("governor") === "1")) {
       const density = Math.min(devicePixelRatio || 1, 2);   // render.js SCENE_DENSITY
@@ -1766,9 +1786,11 @@ export async function bootFlight(scene, catalog = null) {
       /** Runway wetness, 0 dry to 1 soaked. Omit the argument to read it. */
       wet: (w) => (w === undefined ? renderer.wet() : (renderer.wet(w), ensureFrame(), renderer.wet())),
       /** One frame drawn now with the page's own counts (?count=1 or ?bench=1): draw calls, vertices, GPU memory by kind. */
-      count: () => { if (!glCounts) return null; const was = sceneOn; sceneOn = true; glCounts.beginFrame(); paint(); sceneOn = was; return { ...glCounts.frame, memory: glCounts.memory() }; },
       /** The checkride (checkride/page.js), when the page has one. */
       checkride: () => checkride,
+      count: () => { const c = renderer.hero ? gpuCounts : glCounts; if (!c) return null; const was = sceneOn; sceneOn = true; c.beginFrame(); paint(); sceneOn = was; return { ...c.frame, memory: c.memory() }; },
+      /** Which renderer draws the scene: "webgl" (render.js) or "hero" (lab/hero, ?r=2 where WebGPU starts). */
+      renderer: () => (renderer.hero ? "hero" : "webgl"),
       benchReport: () => window.__benchReport ?? null, visualStub: (o) => { if (o) Object.assign(visualStub, o); return { ...visualStub }; },
       /** For measuring: `n` frames of the panel redrawing everything, then `n` of it redrawing what changed. ms per frame. */
       benchPanel: (n) => {

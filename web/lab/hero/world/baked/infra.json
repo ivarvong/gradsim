@@ -1,0 +1,116 @@
+{
+ "file": "infra-dfa0acf2f6f7.json",
+ "sha256": "dfa0acf2f6f7108076183e4dbdb09e3cdfd8b0626f7b6c5a9619aea4d75135fc",
+ "bytes": 26157,
+ "format": 1,
+ "generated": "2026-12-12",
+ "bounds": {
+  "south": 40.95,
+  "west": -73.85,
+  "north": 41.2,
+  "east": -73.6
+ },
+ "states": [
+  "NY",
+  "CT"
+ ],
+ "command": "python bake/world_infra.py --south 40.95 --west -73.85 --north 41.2 --east -73.6 --states NY,CT",
+ "sources": [
+  {
+   "name": "FAA Digital Obstacle File (DOF), daily CSV",
+   "url": "https://aeronav.faa.gov/Obst_Data/DAILY_DOF_CSV.ZIP",
+   "licence": "Public domain: a work of the United States Government (17 U.S.C. 105), Federal Aviation Administration",
+   "retrieved": "2026-12-12",
+   "sha256": "4213a87e046e52ae9800065502120e47f4f5fd2531ef5e3abff35d0c7ba0b87d",
+   "bytes": 20825548,
+   "member": "DOF.CSV",
+   "member_date": "2026-12-09",
+   "documentation": "https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/dof/media/DOF_README_05-21-2026.pdf"
+  },
+  {
+   "name": "HIFLD Electric Power Transmission Lines (feature service query)",
+   "url": "https://services1.arcgis.com/Hp6G80Pky0om7QvQ/arcgis/rest/services/Electric_Power_Transmission_Lines/FeatureServer/0/query?where=1%3D1&geometry=-73.873798%2C40.931991%2C-73.576202%2C41.218009&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=%2A&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset=0",
+   "licence": "HIFLD Electric Power Transmission Lines (Oak Ridge National Laboratory for the Department of Homeland Security): a United States Government work. This copy is a feature service in the federal GeoPlatform ArcGIS Online organisation (item 8ac33965336e498cbe35cd238b3f1ee6, uploaded 2023-09-05); the item carries no licence text. Per-feature SOURCE attributes are honoured: lines HIFLD attributes to OpenStreetMap are excluded",
+   "retrieved": "2026-12-12",
+   "sha256": "89b5631a3c3f6324ecc0b6d14c85ca0912e4f3167cb8fec970cf0546e1a5b5a0",
+   "bytes": 78466
+  },
+  {
+   "name": "US Census Bureau TIGER/Line 2025 Rails (national)",
+   "url": "https://www2.census.gov/geo/tiger/TIGER2025/RAILS/tl_2025_us_rails.zip",
+   "licence": "Public domain: a work of the United States Government (17 U.S.C. 105), US Census Bureau",
+   "retrieved": "2026-12-12",
+   "sha256": "e969ffd49f119655ac478035b7f206fb861b70c4dddb926f8cac911182e7a113",
+   "bytes": 34200737
+  },
+  {
+   "name": "US DOT BTS NTAD Intermodal Passenger Connectivity Database (IPCD), feature service query",
+   "url": "https://services.arcgis.com/xOi1kZaI0eWDREZv/arcgis/rest/services/NTAD_Intermodal_Passenger_Connectivity_Database/FeatureServer/0/query?where=1%3D1&geometry=-73.850000%2C40.950000%2C-73.600000%2C41.200000&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=%2A&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset=0",
+   "licence": "NTAD (US DOT Bureau of Transportation Statistics): \"a work of the United States government as defined in 17 U.S.C. 101 and as such are not protected by any U.S. copyrights. This work is available for unrestricted public use.\" (the layer's own copyright text)",
+   "retrieved": "2026-12-12",
+   "sha256": "2a0212aca045ee8cb09d616c400a961c17b040164f97815df053248f7d69fe67",
+   "bytes": 22088
+  }
+ ],
+ "counts": {
+  "obstacles": 89,
+  "obstacles_by_type": {
+   "BLDG": 36,
+   "TOWER": 22,
+   "POLE": 15,
+   "TANK": 8,
+   "NAVAID": 3,
+   "ANTENNA": 1,
+   "BLDG-TWR": 1,
+   "CTRL TWR": 1,
+   "GEN UTIL": 1,
+   "STACK": 1
+  },
+  "obstacles_by_lighting": {
+   "N": 48,
+   "U": 22,
+   "R": 18,
+   "D": 1
+  },
+  "obstacles_verified": 54,
+  "power_lines": 1,
+  "power_km_by_kv": {
+   "115": 0.09
+  },
+  "rails": 21,
+  "rail_km_by_name": {
+   "Conrail RR": 21.45,
+   "Metro North RR": 15.2,
+   "Penn Central RR": 6.63,
+   "Metro-North Commuter RR": 2.6,
+   "None": 1.77,
+   "Metro-North RR": 0.94
+  },
+  "rail_km": 48.59,
+  "stations": 18
+ },
+ "power_note": "HIFLD Electric Power Transmission Lines via https://services1.arcgis.com/Hp6G80Pky0om7QvQ/arcgis/rest/services/Electric_Power_Transmission_Lines/FeatureServer/0: 28 features meet the bounds plus 2 km; 6 underground skipped; 21 overhead lines EXCLUDED because their HIFLD SOURCE attribute names OpenStreetMap (ODbL); 1 kept.",
+ "stations_note": "IPCD facilities with MODE_RAIL = 1 within 250 m of a TIGER railway; `line` is the FULLNAME of the nearest TIGER rail (derived, not an IPCD attribute) and `rail_m` the distance to it; `fac_type` is the raw IPCD FAC_TYPE code (the layer publishes no legend: the rail stations seen carry 11, a bus terminal listing a rail connection carries 2); IPCD was last updated in 2022",
+ "notes": {
+  "obstacles": {
+   "in_bounds_outside_states": {}
+  },
+  "power": {
+   "features": 28,
+   "underground": 6,
+   "underground_km": 17.27,
+   "openstreetmap_attributed": 21,
+   "openstreetmap_attributed_km_by_kv": {
+    "345": 224.72,
+    "115": 3.98,
+    "138": 5.57
+   }
+  },
+  "rails": {
+   "pieces_before_join": 26
+  },
+  "stations": {
+   "rail_facilities_too_far_from_track": []
+  }
+ }
+}

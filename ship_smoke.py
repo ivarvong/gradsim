@@ -13,10 +13,13 @@ import argparse, asyncio, io, os, socket, subprocess, sys, time
 import numpy as np
 from PIL import Image
 from playwright.async_api import async_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the script's directory off the path
+import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NOON = "t=2026-06-21T16:00:00Z"   # midday in New York, so a dark frame is a fault and not the hour the smoke ran at
-# name, query, ready when (a JavaScript expression), draws on #scene
+# name, query, ready when (a JavaScript expression), draws on #scene. Under --renderer hero the flight scenes get ?r=2
+# (R.url) and must draw with the hero renderer; observe and orbit have no hero renderer yet (HERO_NOT_YET).
 SCENES = [
     ("launcher", "", "window.sim && sim.launcher === true && !sim.error && document.querySelectorAll('#launcher a.hit').length >= 3", False),
     ("flight, Cessna 172", "?mode=flight&" + NOON, "window.sim && sim.core && sim.sr71() === null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),
@@ -25,6 +28,8 @@ SCENES = [
     ("orbit", "?mode=orbit", "window.sim && sim.orbit === true && !!sim.state()", True),
     ("a link that cannot be opened", "?mode=bogus", "window.sim && sim.launcher === true && sim.error === 'bad-mode'", False),
 ]
+HERO_NOT_YET = {"sky, New York": "observe mode has no hero renderer (?r=2 is the flight page's only)",
+                "orbit": "orbit mode has no hero renderer (?r=2 is the flight page's only)"}
 # The scene canvas, read in the frame it was drawn in (the drawing buffer is not preserved): a requestAnimationFrame
 # callback registered between frames runs after the page's own, which registered during the previous frame.
 SAMPLE = """() => new Promise((done) => requestAnimationFrame(() => {
@@ -35,7 +40,8 @@ SAMPLE = """() => new Promise((done) => requestAnimationFrame(() => {
   const d = x.getImageData(0, 0, c.width, c.height).data, seen = new Set();
   let lit = 0;
   for (let i = 0; i < d.length; i += 4) { if (Math.max(d[i], d[i + 1], d[i + 2]) > 24) lit++; seen.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4); }
-  done({ lit: lit / (d.length / 4), colours: seen.size, w: s.width, h: s.height, webgl2: !!s.getContext("webgl2") });
+  // The canvas's context: asking for the kind it has returns it; asking for another kind returns null.
+  done({ lit: lit / (d.length / 4), colours: seen.size, w: s.width, h: s.height, context: s.getContext("webgl2") ? "webgl2" : s.getContext("webgpu") ? "webgpu" : null });
 }))"""
 
 def serve(directory):
@@ -55,6 +61,8 @@ def serve(directory):
 
 async def launch(p, software):
     soft = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+    if R.HERO:   # WebGPU needs the GPU: no software fallback (gate_renderer.py HERO_ARGS)
+        return await R.launch(p), "Chrome, this machine's GPU, WebGPU"
     if not software:
         try:
             gpu = ["--enable-gpu", "--ignore-gpu-blocklist"] + (["--use-angle=metal"] if sys.platform == "darwin" else [])
@@ -80,11 +88,16 @@ async def scene(context, base, shots, name, query, ready, draws, timeout):
         await page.goto(base + "/" + query, wait_until="commit", timeout=timeout)
         await page.wait_for_function(ready, timeout=timeout, polling=100)
         took = time.monotonic() - started
+        flight = query.startswith("?mode=flight")
+        if flight: await R.require(page)
+        if flight and R.HERO and not await page.evaluate("sim.inspect('aircraft').supported !== false"):
+            R.not_yet(f"{name}: the hero renderer does not draw this aircraft ({await page.evaluate('sim.inspect(\"aircraft\").aircraft')}); the scene around it is checked")
         if draws:
             best = {"lit": 0, "colours": 0}
             for _ in range(20):   # a few frames: the first ones can be the clear colour while tiles arrive
                 got = await page.evaluate(SAMPLE)
-                if not got["webgl2"]: faults.append("#scene has no WebGL2 context"); break
+                want = "webgpu" if R.HERO and query.startswith("?mode=flight") else "webgl2"
+                if got["context"] != want: faults.append(f"#scene has a {got['context']} context, not {want}"); break
                 if got["lit"] >= best["lit"]: best = got
                 if best["lit"] >= 0.02 and best["colours"] >= 8: break
                 await page.wait_for_timeout(250)
@@ -93,7 +106,7 @@ async def scene(context, base, shots, name, query, ready, draws, timeout):
         await page.wait_for_timeout(500)   # an error thrown by the first frames after ready still counts
         png = await page.screenshot()
         if shots:
-            with open(os.path.join(shots, name.replace(",", "").replace(" ", "-") + ".png"), "wb") as f: f.write(png)
+            R.save_png(png, os.path.join(shots, name.replace(",", "").replace(" ", "-") + ".png"))
         lit, levels = lit_fraction(png)
         notes += ("; " if notes else "") + f"page {lit * 100:.0f} % lit"
         if lit < (0.02 if draws else 0.003) or levels < 4: faults.append(f"the page is black or flat ({lit * 100:.1f} % lit, {levels} grey levels)")
@@ -113,7 +126,7 @@ async def main():
     ap.add_argument("--override", help="Worker version id to pin with Cloudflare-Workers-Version-Overrides (a deployed target)")
     ap.add_argument("--worker", default="gradsim", help="Worker name for --override")
     ap.add_argument("--swiftshader", action="store_true", help="render in software")
-    ap.add_argument("--shots", default=os.path.join(ROOT, "out", "ship-smoke"), help="directory for screenshots ('' for none)")
+    ap.add_argument("--shots", default=R.out("ship-smoke"), help="directory for screenshots ('' for none)")
     ap.add_argument("--timeout", type=float, default=120, help="seconds allowed for each scene to report ready")
     args = ap.parse_args()
     server = None
@@ -134,12 +147,17 @@ async def main():
                 async def pinned(route): await route.continue_(headers={**route.request.headers, **pin})
                 await context.route(base + "/**", pinned)
             print(f"ship smoke: {args.target}{' pinned to ' + args.override if args.override else ''} ({how} {browser.version})")
-            passed = [await scene(context, base, args.shots, *s, args.timeout * 1000) for s in SCENES]
+            passed = []
+            for s in SCENES:
+                if R.HERO and s[0] in HERO_NOT_YET: R.not_yet(f"{s[0]}: {HERO_NOT_YET[s[0]]}"); continue
+                q = R.url(s[1]) if s[1].startswith("?mode=flight") else s[1]
+                passed.append(await scene(context, base, args.shots, s[0], q, *s[2:], args.timeout * 1000))
             await browser.close()
     finally:
         if server: server.terminate()
     print(f"{sum(passed)} of {len(passed)} scenes passed in {time.monotonic() - started:.0f} s")
     if not all(passed): sys.exit(1)
     print("SHIP SMOKE PASSED")
+    R.finish()
 
 asyncio.run(main())

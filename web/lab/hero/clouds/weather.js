@@ -1,0 +1,251 @@
+// The weather: a small authored state, and from it a "weather map" the march reads instead of evaluating the field
+// per sample. The map is a camera-centred clipmap (three square levels, each 8x coarser than the last, snapped to
+// their texel grids in the wind-advected frame, so they are redrawn only when the camera has moved 16 texels).
+// Nothing tiles: every cloud is placed by integer hashes of its world cell, so a field seen from 75,000 ft has no
+// repeat. Texel (rgba16float): r = cumulus core (0 rim .. 1 centre), g = thickness of the cumulus here (its dome's
+// top above the base: the tallest of the clouds here) as a fraction of the shell's thickness, b = stratocumulus deck amount, a = horizontal distance to the nearest
+// cumulus column in units of SDF_M metres (for empty-space skipping).
+// Beside it, two instance maps read by nearest texel (rgba16float): the cloud whose column the texel is deepest in
+// and the next one, each an instance of a modelled specimen (specimen.js). The march evaluates those; the smooth
+// fields are the far field's stand-in bodies and the bounds everything is skipped by.
+import { fullscreenPipeline } from "../gpu.js";
+import { KINDS } from "./specimen.js";
+
+export const SDF_M = 8192;
+export const WX_N = [1024, 1024, 512];
+
+/** Authored states. cover: cumulus sky fraction asked for; growth: vertical development (thickness / radius);
+ *  towers: how much of the field is towering cumulus; deck: stratocumulus amount; cirrus: high thin cloud amount;
+ *  base, deckBase: metres above sea level; wind: from-direction degrees true and m/s at the cloud base. */
+export const PRESETS = {
+  clear:     { cover: 0.00, growth: 0.8, towers: 0.00, deck: 0.00, cirrus: 0.00 },
+  cirrus:    { cover: 0.00, growth: 0.8, towers: 0.00, deck: 0.00, cirrus: 0.55 },
+  few:       { cover: 0.12, growth: 0.8, towers: 0.00, deck: 0.00, cirrus: 0.20 },
+  scattered: { cover: 0.30, growth: 1.15, towers: 0.04, deck: 0.00, cirrus: 0.25 },
+  broken:    { cover: 0.62, growth: 1.0, towers: 0.08, deck: 0.25, cirrus: 0.15 },
+  overcast:  { cover: 0.30, growth: 0.8, towers: 0.00, deck: 1.00, cirrus: 0.00 },
+  deck:      { cover: 0.10, growth: 0.9, towers: 0.03, deck: 0.72, cirrus: 0.20 },
+  towers:    { cover: 0.30, growth: 1.3, towers: 0.55, deck: 0.00, cirrus: 0.30 },
+  building:  { cover: 0.45, growth: 1.5, towers: 0.30, deck: 0.10, cirrus: 0.20 },
+};
+export const DEFAULT_STATE = {
+  ...PRESETS.scattered, preset: "scattered",
+  base: 1500, deckBase: 1700, deckThick: 450, cirrusAlt: 9800, seed: 7, variability: 0.85,
+  wind: [250, 9], shear: 0.25,           // shear: extra metres of downwind drift per metre of height (dimensionless)
+  density: 1.0,                         // multiplies the extinction (0.05 /m in a core)
+  offset: [0, 0],                       // slides the whole field (m east, m south): pick the sky over a shot
+};
+
+/** Thickness of the marched shell above the cumulus base, from what the state can grow. */
+export function shellThickness(s) {
+  // Congestus: column radius up to 5600 * 0.36 m, the specimen 1.9 radii tall (1.15 with its puffs), stretched by the
+  // growth up to 1.3; towers take the whole shell.
+  const hum = 5600 * 0.36 * KINDS.congestus.H * 1.15 * Math.min(Math.max(s.growth, 0.55), 1.3) * 1.25 + 100;
+  const t = s.towers > 0.001 ? 7200 : Math.min(Math.max(hum, 900), 7200);
+  return Math.max(t, s.deck > 0.001 ? s.deckBase + s.deckThick + 250 - s.base : 0, 700);
+}
+
+const GEN_FS = /* wgsl */`
+struct Gen { rect: vec4f, a: vec4f, b: vec4f, c: vec4f }   // rect: x0, z0 (advected m), texel m, supersamples
+@group(0) @binding(0) var<uniform> G: Gen;                // a: cover, growth, towers, deck; b: shell thickness m, seed, variability, sdf scale; c: unit downwind direction (xz)
+const SDF_M: f32 = ${SDF_M}.0;
+fn hashU(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+fn h2(c: vec2i, seed: u32) -> vec4f {
+  let h = hashU(u32(c.x) + hashU(u32(c.y) + seed * 0x9e3779b9u));
+  let a = hashU(h ^ 0x68bc21ebu); let b = hashU(a ^ 0x02e5be93u); let d = hashU(b ^ 0x5f356495u);
+  return vec4f(f32(h >> 8u), f32(a >> 8u), f32(b >> 8u), f32(d >> 8u)) / 16777216.0;
+}
+fn vn(p: vec2f, seed: u32) -> f32 {
+  let i = vec2i(floor(p)); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h2(i, seed).x, h2(i + vec2i(1, 0), seed).x, u.x), mix(h2(i + vec2i(0, 1), seed).x, h2(i + vec2i(1, 1), seed).x, u.x), u.y);
+}
+fn fbm2(p: vec2f, seed: u32) -> f32 { return vn(p, seed) * 0.5 + vn(p * 2.03 + 11.3, seed + 1u) * 0.27 + vn(p * 4.11 + 5.9, seed + 2u) * 0.15 + vn(p * 8.3 + 2.1, seed + 3u) * 0.08; }
+/** 2D Worley, 1 at a point. */
+fn wor2(p: vec2f, seed: u32) -> f32 {
+  let i = vec2i(floor(p)); let f = fract(p); var d = 9.0;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let o = vec2i(x, y); let q = vec2f(o) + h2(i + o, seed).xy - f; d = min(d, dot(q, q)); } }
+  return 1.0 - clamp(sqrt(d), 0.0, 1.0);
+}
+/** Regional (mesoscale) modulation of how much grows where, 0..2 with mean about 1. */
+fn regional(c: vec2f, seed: u32) -> f32 {
+  let r = fbm2(c / 55000.0 + 3.7, seed + 900u) * 0.6 + fbm2(c / 17000.0 + 9.1, seed + 950u) * 0.4;
+  // Streets: bands along the wind every ~5 km, wandering, stronger where the region is active.
+  let across = dot(c, vec2f(-G.c.y, G.c.x)) + (fbm2(c / 9000.0 + 1.3, seed + 960u) - 0.5) * 5200.0;
+  let street = 0.5 + 0.5 * cos(across / 5100.0 * 6.2832);
+  return clamp(((r - 0.5) * 4.6 + 1.0) * mix(1.0, 0.35 + 1.3 * street * street, 0.7), 0.0, 2.4);
+}
+struct Scan { fld: vec4f, a: vec4f, b: vec4f }
+/** One cloud as the instance maps hold it: offset of its centre from the texel's (m), column radius (m, 0: none),
+ *  and slot * 256 + rotation (sixteenths of a turn) * 16 + vertical scale index (scale = 0.55 + 0.05 * index). */
+fn scan(q: vec2f) -> Scan {
+  let seed = u32(G.b.y);
+  let cover = G.a.x; let growth = G.a.y; let towers = G.a.z; let shell = G.b.x;
+  let texel = G.rect.z;
+  var free = 1.0; var top = 0.0; var sdf = SDF_M;
+  var ma = 1e9; var mb = 1e9; var ia = vec4f(0.0); var ib = vec4f(0.0);
+  // Four populations, placed by hashes of their own cells: humilis (many, small, shallow), mediocris, congestus
+  // (few, wide, grown tall where the region is active) and towers (rare, most of the shell). The sky's hierarchy is
+  // this and the regional field: a few big clouds among many small ones, with clear lanes between the streets.
+  // Each cloud is an instance of a modelled specimen (specimen.js): a slot, a rotation, a size.
+  for (var s = 0; s < 4; s++) {
+    let cell = select(select(select(9500.0, 5600.0, s == 2), 2700.0, s == 1), 950.0, s == 0);
+    let Hs = select(select(select(${KINDS.tower.H}, ${KINDS.congestus.H}, s == 2), ${KINDS.mediocris.H}, s == 1), ${KINDS.humilis.H}, s == 0);
+    let amount = select(cover, towers, s == 3);
+    if (amount <= 0.001) { continue; }
+    let gi = vec2i(floor(q / cell));
+    for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
+      let id = gi + vec2i(x, y);
+      let r = h2(id, seed + u32(s) * 977u); let r2 = h2(id, seed + u32(s) * 977u + 331u);
+      let c = (vec2f(id) + 0.5 + (r.xy - 0.5) * 0.6) * cell;
+      let reg = mix(1.0, regional(c, seed), G.b.z);
+      let local = amount * reg;
+      var p = local * 1.5 + 0.01;                                                   // humilis
+      if (s == 1) { p = local * 0.6; }                                              // mediocris: fewer (r27: a wall)
+      if (s == 2) { p = (local - 0.12) * 0.75 * clamp(growth - 0.35, 0.0, 1.3); }   // congestus: only an active sky grows them
+      if (s == 3) { p = local * 0.75; }
+      if (r.z >= p) { continue; }
+      // Sizes skewed small within each population (many small, few large: r.w cubed), and the populations kept apart
+      // in size so the sky has a hierarchy, not one scale of cloud (r27).
+      var R = cell * mix(0.26, 0.62, r.w * r.w * r.w) * (0.8 + 0.4 * min(local, 1.0));   // the column; the body is 0.72 of it
+      if (s == 1) { R = cell * mix(0.17, 0.4, r.w * r.w); }
+      if (s == 2) { R = cell * mix(0.16, 0.3, r.w); }
+      if (s == 3) { R = cell * mix(0.15, 0.3, r.w); }
+      R = floor(R / 4.0) * 4.0;
+      // Vertical development: the specimen's own proportions, stretched by the day's growth, kept inside the shell.
+      // (Kept near 1: a modelled cloud stretched or squashed much further draws its lobes as ellipsoids, r20.)
+      var vs = (0.9 + 0.2 * r2.x) * select(clamp(growth, 0.85, 1.1), 1.0, s == 3);
+      vs = min(vs, shell * 0.97 / (Hs * 1.15 * R));
+      let vi = clamp(round((vs - 0.55) / 0.05), 0.0, 15.0);
+      vs = 0.55 + 0.05 * vi;
+      let d = length(q - c);
+      sdf = min(sdf, d - R);
+      if (d < R + 1.5 * texel) { top = max(top, Hs * R * vs); }
+      if (d < R) { free *= d / R; }
+      let m = d - R;
+      if (m < texel) {
+        let inst = vec4f(c - q, R, f32(s * 2 + i32(r2.y > 0.5)) * 256.0 + floor(r2.z * 15.999) * 16.0 + vi);
+        if (m < ma) { mb = ma; ib = ia; ma = m; ia = inst; } else if (m < mb) { mb = m; ib = inst; }
+      }
+    } }
+    // Columns outside the 5 x 5 neighbourhood are at least this far away.
+    sdf = min(sdf, cell * 1.4);
+  }
+  let core = 1.0 - free;
+  // Stratocumulus: a sheet broken along closed cells, thick in the cells and thin or open between them.
+  var deck = 0.0;
+  if (G.a.w > 0.001) {
+    let warp = (vec2f(fbm2(q / 1900.0, seed + 40u), fbm2(q / 1900.0 + 31.7, seed + 41u)) - 0.5) * 620.0;
+    let cells = wor2(q / 3400.0 + warp / 5200.0, seed + 70u);
+    let f = fbm2(q / 21000.0, seed + 71u) * 0.55 + fbm2(q / 5200.0, seed + 72u) * 0.25 + cells * 0.33;
+    let a = G.a.w;
+    deck = smoothstep(1.02 - a * 1.05, 1.22 - a * 0.9, f + 0.42) * (0.45 + 0.55 * smoothstep(0.05, 0.5, cells));
+  }
+  // The distance leaves two texels for the filtering of the map and the instance maps' nearest texel.
+  return Scan(vec4f(core, top / shell, deck, clamp((sdf * 0.9 - 2.0 * texel) / SDF_M, 0.0, 1.0)), ia, ib);
+}
+struct GenOut { @location(0) fld: vec4f, @location(1) a: vec4f, @location(2) b: vec4f }
+@fragment fn fs(i: FsOut) -> GenOut {
+  let n = i32(G.rect.w);
+  // The instances are the texel centre's; the smooth fields (the far field's bodies) are averaged over the texel.
+  let c = scan(G.rect.xy + (floor(i.pos.xy) + 0.5) * G.rect.z);
+  var sm = c.fld;
+  if (n > 1) {
+    var s = vec4f(0.0); var sd = 1.0; var tp = 0.0;
+    for (var y = 0; y < n; y++) { for (var x = 0; x < n; x++) {
+      let o = (vec2f(f32(x), f32(y)) + 0.5) / f32(n);
+      let v = scan(G.rect.xy + (floor(i.pos.xy) + o) * G.rect.z).fld;
+      s += v; sd = min(sd, v.a); tp = max(tp, v.g);
+    } }
+    s /= f32(n * n);
+    sm = vec4f(s.r, tp, s.b, sd);
+  }
+  return GenOut(sm, c.a, c.b);
+}`;
+
+/** Sampling side, shared by the march and the shadow pass. Needs CloudU (index.js) as CU, wxT, linC. q is in the
+ *  advected frame: world xz minus the wind's accumulated drift. */
+export const WX_SAMPLE_WGSL = /* wgsl */`
+const SDF_M: f32 = ${SDF_M}.0;
+/** The clouds at q, from the instance maps: a and b = centre xz (advected m), column radius (0: none), code;
+ *  body = how much of the far field's plain body stands in for them (1 beyond where the maps resolve a cloud). */
+struct Inst { a: vec4f, b: vec4f, body: f32 }
+fn instLevel(q: vec2f, k: i32) -> Inst {
+  let r = CU.wx[k];
+  let tc = clamp(vec2i(floor((q - r.xy) * r.z * ${Math.max(...WX_N)}.0)), vec2i(0), vec2i(${Math.max(...WX_N) - 1}));
+  let c = r.xy + (vec2f(tc) + 0.5) * r.w;
+  var a = textureLoad(instAT, tc, k, 0); var b = textureLoad(instBT, tc, k, 0);
+  a = vec4f(a.xy + c, a.zw); b = vec4f(b.xy + c, b.zw);
+  return Inst(a, b, 0.0);
+}
+fn instAt(q: vec2f) -> Inst {
+  let c0 = CU.wx[0]; let c1 = CU.wx[1];
+  let m0 = max(abs((q.x - c0.x) * c0.z - 0.5), abs((q.y - c0.y) * c0.z - 0.5)) * 2.0;
+  let m1 = max(abs((q.x - c1.x) * c1.z - 0.5), abs((q.y - c1.y) * c1.z - 0.5)) * 2.0;
+  // The second level carries clouds only while its texels are finer than the smallest of them.
+  let two = c1.w <= 300.0;
+  var I = Inst(vec4f(0.0), vec4f(0.0), 1.0);
+  if (m0 < 0.94) { I = instLevel(q, 0); I.body = select(smoothstep(0.8, 0.94, m0), 0.0, two); }
+  else if (two && m1 < 0.94) { I = instLevel(q, 1); I.body = smoothstep(0.8, 0.94, m1); }
+  return I;
+}
+fn wxLevel(q: vec2f, k: i32) -> vec4f {
+  let r = CU.wx[k];
+  return textureSampleLevel(wxT, linC, (q - r.xy) * r.z, k, 0.0);
+}
+/** Weather at q. The levels are nested squares about the camera; they cross-fade over the outer 12 % of each. */
+fn wxAt(q: vec2f) -> vec4f {
+  let c0 = CU.wx[0]; let c1 = CU.wx[1];
+  let m0 = max(abs((q.x - c0.x) * c0.z - 0.5), abs((q.y - c0.y) * c0.z - 0.5)) * 2.0;
+  if (m0 < 0.88) { return wxLevel(q, 0); }
+  let m1 = max(abs((q.x - c1.x) * c1.z - 0.5), abs((q.y - c1.y) * c1.z - 0.5)) * 2.0;
+  if (m0 < 1.0) { return mix(wxLevel(q, 0), wxLevel(q, 1), (m0 - 0.88) / 0.12); }
+  if (m1 < 0.88) { return wxLevel(q, 1); }
+  if (m1 < 1.0) { return mix(wxLevel(q, 1), wxLevel(q, 2), (m1 - 0.88) / 0.12); }
+  return wxLevel(q, 2);
+}
+`;
+
+export const WGSL = { gen: GEN_FS };
+
+/** The clipmap. update(camAdvXZ, altitude, state) redraws what moved; rects() gives each level's x0, z0, 1/extent. */
+export async function createWeatherMap(gpu) {
+  const { device } = gpu;
+  const N = Math.max(...WX_N);
+  const texture = device.createTexture({ label: "cloud weather", format: "rgba16float", size: [N, N, 3], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const layerViews = [0, 1, 2].map((k) => texture.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
+  const mkInst = (label) => device.createTexture({ label, format: "rgba16float", size: [N, N, 3], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const instA = mkInst("cloud instances (nearest)"), instB = mkInst("cloud instances (second)");
+  const instViews = [instA, instB].map((t) => [0, 1, 2].map((k) => t.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 })));
+  const pipe = await fullscreenPipeline(gpu, "cloud weather", GEN_FS, ["rgba16float", "rgba16float", "rgba16float"]);
+  const bufs = [0, 1, 2].map(() => device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  const groups = bufs.map((b) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }] }));
+  const rect = [null, null, null], key = [null, null, null];
+  let redraws = 0;
+  return {
+    texture, view: texture.createView({ dimension: "2d-array" }),
+    instViews: [instA.createView({ dimension: "2d-array" }), instB.createView({ dimension: "2d-array" })],
+    /** Every level covers N texels of the full texture; a level with fewer texels of its own uses a larger texel. */
+    update(cam, alt, s, shell) {
+      const k0 = alt < 6000 ? 0 : alt < 14000 ? 1 : 2;
+      const to = (s.wind[0] + 180) * Math.PI / 180, wd = [Math.sin(to), -Math.cos(to)];
+      const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0, s.wind[0]].join();
+      let enc = null;
+      for (let k = 0; k < 3; k++) {
+        const texel = 32 * 2 ** k0 * 8 ** k * (N / WX_N[k]), n = WX_N[k], snap = texel * 16;
+        const cx = Math.round(cam[0] / snap) * snap, cz = Math.round(cam[1] / snap) * snap;
+        const kk = stateKey + "," + cx + "," + cz;
+        rect[k] = [cx - n * texel / 2, cz - n * texel / 2, 1 / (N * texel), texel];
+        if (key[k] === kk) continue;
+        key[k] = kk; redraws++;
+        device.queue.writeBuffer(bufs[k], 0, new Float32Array([rect[k][0], rect[k][1], texel, k === 0 ? 1 : k === 1 ? 2 : 3,
+          s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], 0, 0]));
+        enc ??= device.createCommandEncoder();
+        const pass = enc.beginRenderPass({ colorAttachments: [layerViews[k], instViews[0][k], instViews[1][k]].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] })) });
+        pass.setViewport(0, 0, n, n, 0, 1); pass.setScissorRect(0, 0, n, n);
+        pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]); pass.draw(3); pass.end();
+      }
+      if (enc) device.queue.submit([enc.finish()]);
+    },
+    rects: () => rect, redraws: () => redraws,
+  };
+}

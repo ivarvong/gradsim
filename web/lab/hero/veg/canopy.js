@@ -1,0 +1,245 @@
+// The far forest: beyond the range of tree instances the canopy is a surface, not objects. A camera-centred grid
+// (three nested levels, 30 / 60 / 120 m) is lifted to the lidar canopy height over the ground, and every pixel of it is
+// shaded as the crowns that stand there: a jittered lattice of crown domes whose size follows the canopy height and
+// whose presence follows the crown cover (a relief of individual crowns: each has its own height, a round top, flanks
+// that fall into the gaps between crowns, and a view-dependent parallax step so gaps close at grazing angles as they do
+// in a real canopy). Each crown takes its species from the SAME stand model as the instances (place.js: the hash and
+// the noise are ported bit for bit), its colour from the same pigment model and date, and writes the same leaf material,
+// with the beam through the crown computed analytically for a dome and the neighbour toward the sun tested for shade.
+// So the sheet matches the impostors statistically (species mix, colour distribution, crown size, light and dark
+// sides), and they cross-fade by dither over the last `range2.x` metres of impostor range.
+import { shader } from "../gpu.js";
+import { GBUF_WGSL } from "../terrain.js";
+import { SPECIES_INDEX, BIOMES } from "./species.js";
+import { vegCommon, FRAME_BINDING, MAT_LEAF } from "./shaders.js";
+import { regionBounds, REGION_EDGE_WGSL } from "./edge.js";
+import { groundWGSL, groundGroup } from "./ground.js";
+
+const N = 384;   // cells per side of a level
+
+const canopyWGSL = (c, mixes) => vegCommon(c) + GBUF_WGSL + FRAME_BINDING + REGION_EDGE_WGSL + groundWGSL(3) + /* wgsl */`
+struct CanU {
+  canopy: vec4f,   // x0, z0 of cell (0, 0), 1/dx, 1/dz
+  ground: vec4f,   // the height grid: x0, z0, 1/dx, 1/dz
+  sizes: vec4f,    // canopy cols, rows, ground cols, rows
+  misc: vec4f,     // the region's bounds (min x, z, max x, z): edge.js
+}
+struct Level { centre: vec2f, spacing: f32, inner: f32 }
+@group(1) @binding(0) var<uniform> V: VegU;
+@group(1) @binding(1) var<uniform> SP: array<Species, NS>;
+@group(1) @binding(2) var<uniform> CU: CanU;
+@group(1) @binding(3) var canT: texture_2d<f32>;
+@group(1) @binding(4) var canS: sampler;
+@group(1) @binding(5) var groundT: texture_2d<f32>;
+@group(2) @binding(0) var<uniform> L: Level;
+
+// place.js hash and noise2, exactly (integer hash, so the stands here are the stands of the instances).
+fn ihash(a: i32, b: i32) -> f32 {
+  var h = (bitcast<u32>(a) * 374761393u) ^ (bitcast<u32>(b) * 668265263u);
+  h = (h ^ (h >> 13u)) * 1274126177u;
+  return f32(h ^ (h >> 16u)) / 4294967296.0;
+}
+fn noise2(p: vec2f, s: i32) -> f32 {
+  let i = vec2i(floor(p)); let f = p - floor(p); let u = f * f * (3.0 - 2.0 * f);
+  let a = ihash(i.x + s * 7919, i.y); let b = ihash(i.x + 1 + s * 7919, i.y); let c = ihash(i.x + s * 7919, i.y + 1); let d = ihash(i.x + 1 + s * 7919, i.y + 1);
+  return a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
+}
+${mixes}
+fn speciesOf(xz: vec2f, r: f32, klass: i32) -> u32 {
+  var MR = MIX_RANGE; var MX = MIX;
+  let range = MR[klass];
+  var total = 0.0; var w: array<f32, 8>;
+  for (var k = 0; k < range.y; k++) {
+    let m = MX[range.x + k]; let s = i32(m.x);
+    let n = noise2(xz / 330.0, s + 1) * 0.6 + noise2(xz / 90.0, s + 31) * 0.4;
+    w[k] = m.y * exp((n - 0.5) * 5.0); total += w[k];
+  }
+  var t = r * total;
+  for (var k = 0; k < range.y; k++) { t -= w[k]; if (t <= 0.0) { return u32(MX[range.x + k].x); } }
+  return u32(MX[range.x + range.y - 1].x);
+}
+fn groundAt(xz: vec2f) -> f32 {
+  let p = clamp((xz - CU.ground.xy) * CU.ground.zw, vec2f(0.0), CU.sizes.zw - 1.001);
+  let i = vec2i(floor(p)); let f = p - floor(p);
+  let a = textureLoad(groundT, i, 0).r; let b = textureLoad(groundT, i + vec2i(1, 0), 0).r; let c = textureLoad(groundT, i + vec2i(0, 1), 0).r; let d = textureLoad(groundT, i + vec2i(1, 1), 0).r;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+/** Canopy at xz: top height (m), cover 0..1, evergreen evidence 0..1; zero outside the grid. */
+fn canopyAt(xz: vec2f) -> vec3f {
+  let uv = ((xz - CU.canopy.xy) * CU.canopy.zw + 0.5) / CU.sizes.xy;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec3f(0.0); }
+  let c = textureSampleLevel(canT, canS, uv, 0.0);
+  return vec3f(c.r * 63.0, c.g, c.b);
+}
+fn sheetLift(c: vec3f) -> f32 { return c.x * 0.8 * smoothstep(0.12, 0.5, c.y); }
+
+struct COut {
+  @builtin(position) pos: vec4f,
+  @location(0) cur: vec4f,
+  @location(1) prev: vec4f,
+  @location(2) xz: vec2f,
+  @location(3) rel: vec3f,
+}
+@vertex fn vs(@builtin(vertex_index) vi: u32) -> COut {
+  var o: COut;
+  let n1 = ${N + 1}u;
+  let g = vec2f(f32(vi % n1), f32(vi / n1)) - ${N / 2}.0;
+  let xz = L.centre + g * L.spacing;
+  let c = canopyAt(xz);
+  // On the ground as the terrain draws it (ground.js): 3-8 km out its cells are 32-64 m and bridge the valleys the
+  // full-resolution grid follows; the sheet on that grid showed the bare ground between it and the crowns' fringe.
+  let world = vec3f(xz.x, drawnGroundH(xz, 0.0) + 1.0 + sheetLift(c), xz.y);
+  let rel = curve(world - F.camPos.xyz);
+  o.pos = F.viewProj * vec4f(rel, 1.0);
+  o.cur = F.viewProjNJ * vec4f(rel, 1.0);
+  o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
+  o.xz = xz; o.rel = rel;
+  return o;
+}
+
+struct Crown { z: f32, n: vec3f, id: vec2i, r: f32, hit: f32, dome: f32, th: f32 }
+/** The crown surface at xz, heights relative to the canopy top H: the highest dome over the point, or the gap floor. */
+fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
+  let cell = 8.0;
+  let p = xz / cell; let ip = vec2i(floor(p));
+  var best: Crown; best.z = -0.85 * H; best.n = vec3f(0.0, 1.0, 0.0); best.hit = 0.0; best.dome = 0.0; best.r = 4.0; best.id = ip; best.th = H;
+  let presence = sat(cover * 1.2);
+  for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+    let c = ip + vec2i(dx, dy);
+    if (ihash(c.x, c.y) > presence) { continue; }
+    let j = vec2f(ihash(c.x * 3 + 17, c.y), ihash(c.x, c.y * 3 + 29));
+    let centre = (vec2f(c) + 0.15 + 0.7 * j) * cell;
+    let th = H * (0.68 + 0.32 * ihash(c.x + 101, c.y + 57));
+    let r = (1.2 + 0.19 * th) * 1.2;
+    let dv = (xz - centre) / r; let q = dot(dv, dv);
+    if (q >= 1.0) { continue; }
+    let s = sqrt(1.0 - q);
+    let z = th - H - (1.0 - s) * r * 1.25;
+    if (z > best.z) { best.z = z; best.n = normalize(vec3f(dv.x, s * 0.85 + 0.08, dv.y)); best.id = c; best.r = r; best.hit = 1.0; best.dome = s; best.th = th; }
+  } }
+  return best;
+}
+@fragment fn fs(i: COut) -> GOut {
+  let dn = ign(i.pos.xy, F.misc.y);
+  let dxz = distance(i.xz, F.camPos.xz);
+  // The sheet takes over from the impostors across the last band of their range (complementary dither).
+  // Toward the edge of the data it thins out as the ground turns to the far field (edge.js, terrain.js wC).
+  let t = smoothstep(V.range.w - V.range2.x, V.range.w, dxz) * regionEdgeW(i.xz, CU.misc);
+  if (dn > t || t <= 0.0) { discard; }
+  // A coarser level is not drawn where the finer one is.
+  let q = abs(i.xz - L.centre);
+  if (max(q.x, q.y) < L.inner) { discard; }
+  let c = canopyAt(i.xz);
+  if (c.x < 3.0 || c.y < 0.12) { discard; }
+  let H = c.x; let cover = c.y;
+  let Vv = normalize(-i.rel);
+  // Relief: where the view ray, entering at the sheet, meets the crown surface (two secant steps).
+  let zs = sheetLift(c) - H;
+  let slope = Vv.xz / max(Vv.y, 0.22);
+  var xz = i.xz;
+  var cr = crownField(xz, H, cover);
+  xz = i.xz - slope * (zs - cr.z) * 0.6;
+  cr = crownField(xz, H, cover);
+  xz = i.xz - slope * (zs - cr.z) * 0.85;
+  cr = crownField(xz, H, cover);
+  var o: GOut;
+  o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
+  let px = length(i.rel) * F.proj.y * 2.0 / F.res.y;
+  if (cr.hit < 0.5) {
+    // Between crowns: the understory in deep shade.
+    o.albedo = vec4f(vec3f(0.035, 0.03, 0.02), 0.9);
+    o.normal = vec4f(0.0, 1.0, 0.0, 0.0);
+    o.mat = vec4f(0.0, 0.22, 0.0, 0.5);
+    return o;
+  }
+  let h1 = ihash(cr.id.x + 7, cr.id.y + 3); let h2 = ihash(cr.id.x + 13, cr.id.y + 5); let h3 = ihash(cr.id.x + 23, cr.id.y + 11); let h4 = ihash(cr.id.x + 31, cr.id.y + 19);
+  let centre = (vec2f(cr.id) + 0.5) * 8.0;
+  let ever = h1 < mix(0.02, 0.45, c.z);
+  var klass = 0; if (ever) { klass = 1; } else if (cover < 0.5) { klass = 2; }
+  let species = speciesOf(centre, h2, klass);
+  let sp = SP[species];
+  let late = (noise2(centre / 420.0, 77) - 0.5) * 14.0 + (h3 - 0.5) * 12.0;
+  // Spray-scale variation inside the crown (what the impostor's texels carry), fading with the footprint.
+  let fine = 1.0 - smoothstep(0.6, 2.5, px);
+  let lr = mix(0.5, vnoise(xz * 0.7 + vec2f(h1 * 31.0)), 0.6 + 0.4 * fine);
+  let sunny = mix(0.45, 1.0, cr.dome);
+  let pg = leafPigments(sp, V.season.x, late, sunny, lr, pow(h4, 1.7), 0.9 + 0.3 * h3);
+  let clump = vnoise(xz * 0.9 + 3.0) * 0.6 + vnoise(xz * 2.3 + 11.0) * 0.4;
+  var N = normalize(cr.n + (vec3f(vnoise(xz * 1.1), 0.5, vnoise(xz * 1.1 + 19.0)) - 0.5) * 0.7 * fine);
+  // The sun through this crown (a dome of uniform leaf-area density), and the neighbour toward the sun.
+  let sun = F.sunDir.xyz;
+  let ndl = dot(cr.n, sun);
+  var beam = exp(-0.55 * cr.r * max(-ndl, 0.0)) * mix(0.75, 1.0, sat(ndl * 2.0 + 0.5));
+  let sh = normalize(sun.xz + vec2f(1e-4, 0.0));
+  let reach = cr.r * 1.6;
+  let nb = crownField(xz + sh * reach, H, cover);
+  let rise = sun.y / max(length(sun.xz), 1e-3) * reach;
+  beam *= mix(1.0, 0.3, smoothstep(0.0, 2.5, nb.z - (cr.z + rise)));
+  if (pg.present < 0.5) {
+    // A bare crown: twigs against the floor.
+    o.albedo = vec4f(mix(vec3f(0.05, 0.04, 0.03), sp.bark.rgb, 0.5) * (0.7 + 0.6 * clump), 0.9);
+    o.normal = vec4f(N, 0.0);
+    o.mat = vec4f(0.0, mix(0.4, 0.9, cr.dome), 0.0, 0.5);
+    return o;
+  }
+  let alb = leafRefl(pg.load) * (0.62 + 0.5 * clump * fine + 0.25 * (1.0 - fine));
+  o.albedo = vec4f(alb, 0.82);
+  o.normal = vec4f(N, ${MAT_LEAF}.0);
+  // a: 1 - the sky reaching a leaf's back through the dome behind it along the view (lighting.js leaf branch).
+  o.mat = vec4f(beam, mix(0.32, 1.0, cr.dome * cr.dome), 0.8, 1.0 - exp(-0.55 * cr.r * (0.3 + 1.4 * cr.dome)));
+  return o;
+}`;
+
+export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
+  const { gpu, world, GB } = ctx, { device } = gpu, C = world.canopy, T = world.terrain;
+  if (!C || !T) return null;
+  // Species mixes as WGSL tables: class 0 upland, 1 conifer, 2 open ground (yards).
+  const B = BIOMES[biome].canopy, classes = [B.upland, B.conifer, B.yard], rows = [], ranges = [];
+  for (const mix of classes) { ranges.push([rows.length, Math.min(8, Object.keys(mix).length)]); for (const [id, w] of Object.entries(mix).slice(0, 8)) rows.push(`vec2f(${SPECIES_INDEX[id]}.0, ${w.toFixed(3)})`); }
+  const mixes = `const MIX = array<vec2f, ${rows.length}>(${rows.join(", ")});\nconst MIX_RANGE = array<vec2i, 3>(${ranges.map((r) => `vec2i(${r[0]}, ${r[1]})`).join(", ")});`;
+  WGSL.canopy = canopyWGSL(cfg, mixes);
+  const mod = await shader(gpu, "veg canopy", WGSL.canopy);
+
+  const can = new Uint8Array(C.cols * C.rows * 4), ev = C.calibration?.evergreen_by_share_level ?? [0.42, 0.15, 0.06, 0.02];
+  for (let k = 0; k < C.cols * C.rows; k++) { can[4 * k] = Math.min(255, Math.round(C.height[k] / 63 * 255)); can[4 * k + 1] = Math.round(C.cover[k] * 255); can[4 * k + 2] = Math.round(Math.min(1, ev[C.groundShare[k]] / 0.45) * 255); can[4 * k + 3] = 255; }
+  const canT = device.createTexture({ label: "veg canopy grid", format: "rgba8unorm", size: [C.cols, C.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: canT }, can, { bytesPerRow: C.cols * 4 }, [C.cols, C.rows]);
+  const groundT = device.createTexture({ label: "veg ground", format: "r32float", size: [T.cols, T.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: groundT }, T.heights, { bytesPerRow: T.cols * 4 }, [T.cols, T.rows]);
+  const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, ...regionBounds(world)]);
+  const cuB = device.createBuffer({ size: cu.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(cuB, 0, cu);
+  const LEVELS = [30, 60, 120], lvlU = new Float32Array(LEVELS.length * 64), lvlB = device.createBuffer({ size: lvlU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const idx = new Uint32Array(N * N * 6);
+  for (let z = 0, o = 0; z < N; z++) for (let x = 0; x < N; x++) { const a = z * (N + 1) + x, b = a + 1, c = a + N + 1, d = c + 1; idx[o++] = a; idx[o++] = c; idx[o++] = b; idx[o++] = b; idx[o++] = c; idx[o++] = d; }
+  const ib = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(ib, 0, idx);
+
+  const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+  const bgl1 = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: VF, buffer: {} }, { binding: 2, visibility: VF, buffer: {} },
+    { binding: 3, visibility: VF, texture: {} }, { binding: 4, visibility: VF, sampler: {} }, { binding: 5, visibility: VF, texture: { sampleType: "unfilterable-float" } }] });
+  const bgl2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
+  const lin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+  const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: shared.vegB } }, { binding: 1, resource: { buffer: shared.spB } }, { binding: 2, resource: { buffer: cuB } }, { binding: 3, resource: canT.createView() }, { binding: 4, resource: lin }, { binding: 5, resource: groundT.createView() }] });
+  const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: lvlB, size: 16 } }] });
+  const ground = groundGroup(device, ctx.terrain, GPUShaderStage.VERTEX);
+  const pipe = device.createRenderPipeline({ label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, bgl2, ground.layout] }),
+    vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
+    primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
+  return {
+    bytes: can.byteLength + T.heights.byteLength + idx.byteLength,
+    update(eye) {
+      LEVELS.forEach((s, k) => {
+        const cx = Math.round(eye[0] / (2 * s)) * 2 * s, cz = Math.round(eye[2] / (2 * s)) * 2 * s;
+        // The hole in level k is the extent of level k - 1 less a cell of overlap.
+        lvlU.set([cx, cz, s, k === 0 ? 0 : LEVELS[k - 1] * (N / 2 - 8)], k * 64);
+      });
+      device.queue.writeBuffer(lvlB, 0, lvlU);
+    },
+    draw(pass, g0) {
+      pass.setPipeline(pipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(3, ground.group); pass.setIndexBuffer(ib, "uint32");
+      for (let k = 0; k < LEVELS.length; k++) { pass.setBindGroup(2, g2, [k * 256]); pass.drawIndexed(idx.length); }
+    },
+  };
+}

@@ -93,6 +93,27 @@ if [ "${1:-}" = "--browser" ]; then
   echo "native x86-64 replay: $(core/target/release/replay out/browser.simlog web/world/*.simtile.bin)"
   echo "native x86-64 replay of the approach: $(core/target/release/replay out/approach.simlog web/world/*.simtile.bin)"
 fi
+if [ "${1:-}" = "--browser-hero" ]; then
+  # The same browser gates with the WebGPU renderer (?r=2, gate_renderer.py): the installed Chrome on this machine's GPU.
+  # Exit 3 is "passed, with checks the hero renderer does not support yet" (each named on a NOT YET SUPPORTED line): it
+  # does not fail this gate; any other non-zero status does. The flights flown under it are replayed natively too.
+  hero() { local s=0; python3 -I "$@" --renderer hero || s=$?; [ $s -eq 0 ] || [ $s -eq 3 ] || { echo "$1 --renderer hero: exit $s"; exit 1; }; }
+  echo "== hero renderer: fly in a headless browser (WebGPU), replay natively"
+  hero browser_check.py
+  for f in browser approach autopilot-browser; do echo "native x86-64 replay of the hero-renderer $f flight: $(core/target/release/replay out/hero/$f.simlog web/world/*.simtile.bin)"; done
+  echo "== hero renderer: the SR-71A in the page"
+  hero sr71_browser_check.py
+  sr71_tiles=(web/world/*.simtile.bin web/world/conus/conus-180s-*.simtile.bin)
+  for f in sr71-browser sr71-browser-cruise; do echo "native x86-64 replay of the hero-renderer $f flight: $(core/target/release/replay out/hero/$f.simlog "${sr71_tiles[@]}")"; done
+  echo "== hero renderer: the cockpit at phone and desktop sizes"
+  hero cockpit_check.py
+  echo "== hero renderer: budgets (budgets.json hero)"
+  hero budget_check.py
+  echo "== hero renderer: observer mode"
+  hero observer_check.py
+  echo "== hero renderer: the ship smoke"
+  hero ship_smoke.py
+fi
 if [ -n "${TAPE_DIR:-}" ]; then
   # Optional: extensions written in Tape (github.com/ivarvong/tape), run locally. Needs Node 25 as NODE25.
   NODE25="${NODE25:-node}"
