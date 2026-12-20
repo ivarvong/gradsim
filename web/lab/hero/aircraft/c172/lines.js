@@ -162,17 +162,16 @@ export const OPENINGS = {
   doorWindow: { both: true, sd: (p) => sideBox(p, X(31.3), X(62.3), Y(13.2), Y(28.3), 0.06, POST_LEAN, Y(14.2)) },
   rearWindow: { both: true, sd: (p) => sideBox(p, X(68.3), X(89.5), Y(13.6), Y(27.8), 0.06, 0, 0, -0.035, 0.55) },
   baggageDoor: { side: -1, sd: (p) => sideBox(p, X(91.5), X(106.5), Y(-9.5), Y(9.5), 0.04) },
-  /** The windscreen: above the deck line (the base's superellipse in plan), below the top edge, ahead of the posts. */
+  /** The windscreen: above the deck waterline, below the top edge, ahead of the posts. */
   windscreen: {
     centre: true,
     sd: (p) => {
-      const st = FS(p[0]), b = Math.abs(BL(p[2])), u = Math.min(0.9999, b / SCREEN.postBL), c = Math.pow(1 - Math.pow(u, SCREEN.n), 1 / SCREEN.n);
-      const base = SCREEN.postFootFS - (SCREEN.postFootFS - SCREEN.baseFS) * c;          // base edge FS at this butt line
-      const top = SCREEN.postHeadFS - (SCREEN.postHeadFS - SCREEN.topFS) * c;            // top edge FS
-      const post = SCREEN.postFootFS + (WL(p[1]) - SCREEN.footWL) * POST_LEAN;           // the post's forward face FS at this height
-      const baseY = Y(SCREEN.baseWL - (SCREEN.baseWL - SCREEN.footWL) * Math.pow(u, 2.5));
-      // Inside: aft of the base line and above it, ahead of the top edge and of the post.
-      return sdAll([(base + 0.5 - st) * IN * 0.8, (baseY + 0.008) - p[1], (st - (top - 0.6)) * IN, (st - (post - 1.0)) * IN], 0.03);
+      // Intersect the deck with the actual loft. Imposing an independent plan
+      // curve as well raised the glass several inches at the shoulders.
+      const st = FS(p[0]), u = Math.min(1, Math.abs(BL(p[2])) / SCREEN.postBL);
+      const post = SCREEN.postFootFS + (WL(p[1]) - SCREEN.footWL) * POST_LEAN;
+      const baseY = Y(SCREEN.baseWL - (SCREEN.baseWL - SCREEN.footWL) * u ** 2.5);
+      return sdAll([(SCREEN.baseFS - st) * IN, baseY - p[1], p[1] - Y(SCREEN.topWL), (st - (post - 1)) * IN], 0.028);
     },
   },
   /** The rear window: the wrap-round glass behind the rear seats, from the cabin top's trailing edge down the tailcone's

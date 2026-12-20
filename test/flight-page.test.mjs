@@ -8,6 +8,7 @@ import { TRIM, SETTING_KEYS, shape, MOUSE } from "../web/fly.js";
 import { supported, boot, frames, fly, idle, keyDown, keyUp, press, hold, $, drawn, stored, pads, standardPad, windowEvent, documentEvent } from "./support/page.mjs";
 
 const page = readFileSync(new URL("../web/flight-page.js", import.meta.url), "utf8");
+const inputs = page + readFileSync(new URL("../web/aircraft/runtime.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
 const KT = 0.514444, DEG = Math.PI / 180;
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} is not within ${tol} of ${b}`);
@@ -17,7 +18,7 @@ test("the page has an action for every key that acts, and reads every held name"
   assert.ok(at > 0, "flight-page.js has no KEY_ACTIONS table");
   const block = page.slice(at, page.indexOf("\n};", at));
   for (const act of new Set(KEYS.filter((r) => r.act).map((r) => r.act))) assert.ok(new RegExp(`\\n  ${act}[:(]`).test(block), `no action "${act}" in the page`);
-  for (const name of Object.keys(heldValues([]))) assert.ok(new RegExp(`\\bheld\\.${name}\\b`).test(page), `the page never reads held.${name}`);
+  for (const name of Object.keys(heldValues([]))) assert.ok(new RegExp(`\\bheld\\.${name}\\b`).test(inputs), `no input adapter reads held.${name}`);
   assert.ok(!/isTrusted/.test(page), "synthetic key events must drive the page as real ones do");
   assert.ok(!/stick\.js/.test(page), "the old reader is gone");
 });

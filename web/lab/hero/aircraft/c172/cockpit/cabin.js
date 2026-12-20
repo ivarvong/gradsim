@@ -11,8 +11,8 @@
 // [GEOM] web/aircraft/c172-geometry.js (floor WL -11, headliner WL 37, glareshield, eye); [E] everything else, from
 // photographs of 1980s 172 cabins as visual reference. The upholstery scheme is original to this repository.
 import { add, sub, mul, mad, unit, cross, linspace, mix, clamp, smooth, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
-import { X, Y, FS, skin, skinZ, gAtY, OPENINGS } from "../lines.js";
-import { GLARE, glareWL, screenBaseFS, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
+import { X, Y, FS, WL, sectionAt, skin, skinZ, gAtY, OPENINGS } from "../lines.js";
+import { GLARE, glareWL, screenBaseFS, panelFS, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
 import { P, S, WALL, FLOOR_WL, liner, gAtWL, wallFrame, pad, ribbon, loopTube, smoothTube } from "./cabin-kit.js";
 
 /** The scheme ("slate", original): blue-grey vinyl bolsters and tweed centres, pale grey walls, off-white headliner,
@@ -55,8 +55,8 @@ export function generate(model) {
     for (const loop of loops) { const kind = test(loop.pts[Math.floor(loop.pts.length / 2)]); if (kind === "window") part.rim(loop, REVEAL, { mat: M("cabTrim") }); else if (kind === "door") part.rim(loop, JAMB, { mat: M("cabTrim") }); }
   };
   {
-    // Main shell, the panel's face back to the baggage bulkhead: floor to floor over the roof.
-    const xs = linspace(X(108), X(16.2), Math.round((X(16.2) - X(108)) / fine)), qs = linspace(-1, 1, Math.round(190 * q));
+    // Main shell, the firewall back to the baggage bulkhead: floor to floor over the roof.
+    const xs = linspace(X(108), X(1.5), Math.round((X(1.5) - X(108)) / fine)), qs = linspace(-1, 1, Math.round(190 * q));
     const gOf = (x, t) => t * gAtWL(x, floorWL(FS(x)) - 0.4);
     const clip = (x, t) => {
       const g = gOf(x, t), p = skin(x, g);
@@ -79,16 +79,12 @@ export function generate(model) {
     const gB = (x, t) => t * gAtWL(x, 4);
     const rb = cab.surface((x, t) => liner(x, gB(x, t)), xb, linspace(-1, 1, Math.round(120 * q)), { mat: M("cabPlastic"), clip: (x, t) => OPENINGS.backWindow.sd(skin(x, gB(x, t))) });
     rims(cab, rb.loops, () => "window");
-    // Under the glareshield, ahead of the panel: the side walls down to the toe board.
-    for (const s of [-1, 1]) {
-      const xk = linspace(X(16.2), X(1.5), Math.round(22 * q));
-      cab.surface((x, t) => liner(x, s * mix(gAtWL(x, 16.2), gAtWL(x, floorWL(FS(x)) - 0.4), t)), xk, linspace(0, 1, Math.round(30 * q)), { mat: M("cabPlastic"), flip: s < 0 });
-    }
+
   }
 
   // ---- Floor, toe board, firewall, baggage ----------------------------------------------------------------------------
   S(cab, (fs, t) => [X(fs), Y(floorWL(fs)), t * floorZ(fs, floorWL(fs))], linspace(1.5, 108, Math.round(140 * q)), linspace(-1, 1, Math.round(28 * q)), { mat: M("cabCarpet") }, [0, 1, 0]);
-  S(cab, (t, wl) => [X(1.5), Y(wl), t * floorZ(1.5, wl)], linspace(-1, 1, 20), linspace(floorWL(1.5), 17, 20), { mat: M("cabBlanket") }, [-1, 0, 0]);
+  S(cab, (t, wl) => [X(1.5), Y(wl), t * floorZ(1.5, wl)], linspace(-1, 1, 20), linspace(floorWL(1.5), WL(sectionAt(1.5).top - WALL), 32), { mat: M("cabBlanket") }, [-1, 0, 0]);
   S(cab, (t, wl) => [X(108), Y(wl), t * floorZ(108, wl)], linspace(-1, 1, 20), linspace(FLOOR_WL, 4, 10), { mat: M("cabPlastic") }, [1, 0, 0]);
   S(cab, (fs, t) => [X(fs), Y(4), t * floorZ(fs, 4)], linspace(108, 142, 24), linspace(-1, 1, 20), { mat: M("cabCarpet") }, [0, 1, 0]);
   { const x = X(142), g0 = gAtWL(x, 4), c = [x, Y(4), 0]; S(cab, (t, r) => { const p = liner(x, t * g0); return [x, c[1] + (p[1] - c[1]) * r, p[2] * r]; }, linspace(-1, 1, 40), linspace(0.02, 1, 6), { mat: M("cabPlastic") }, [1, 0, 0]); }
@@ -152,24 +148,41 @@ export function generate(model) {
 
   // ---- Glareshield ----------------------------------------------------------------------------------------------------
   {
-    const gl = model.part("glareshield", I), HB = 20.25, rho = 0.55;   // half breadth, lip roll radius (in)
+    const gl = model.part("glareshield", I), HB = PANEL.halfWidth, rho = 0.82;   // half breadth, lip roll radius (in)
     const base = (bl) => Math.min(screenBaseFS(bl) + 0.35, GLARE.lipFS - rho - 0.8);
-    const under = PANEL.fs - 0.2;
+    const under = (bl) => panelFS(glareWL(GLARE.lipFS, bl) - 2) - 0.12;
+    // Sweep one cross section round the shoulders. Rotate the underside
+    // towards the centreline as the edge becomes vertical at the jamb.
+    const shoulder = 17.5, bend = HB - shoulder;
     const fn = (a, b) => {
-      const bl = a * HB, f0 = base(bl), f1 = GLARE.lipFS - rho;
-      if (b <= 1) { const fs = mix(f0, f1, b); return P(fs, bl, glareWL(fs, bl)); }
-      const top = glareWL(f1, bl);
-      if (b <= 2) { const an = (b - 1) * Math.PI; return P(f1 + rho * Math.sin(an), bl, top - rho + rho * Math.cos(an)); }
-      return P(mix(f1, under, b - 2), bl, top - 2 * rho - 0.35 * (b - 2));
+      const turn = Math.max(0, (Math.abs(a) - shoulder) / bend) * Math.PI / 2;
+      const bl = turn ? Math.sign(a) * (shoulder + bend * Math.sin(turn)) : a;
+      // The side returns recede into the panel instead of hanging out
+      // over the outer instrument row at the full depth of the centre lip.
+      const f1 = GLARE.lipFS - rho - 1.85 * (1 - Math.cos(turn));
+      const f0 = Math.min(base(bl), f1 - 0.8);
+      const drop = 1.7 * (1 - Math.cos(turn));
+      if (b <= 1) {
+        const fs = mix(f0, f1, b);
+        return P(fs, bl, glareWL(fs, bl) - drop);
+      }
+      const arc = Math.min(1, b - 1) * Math.PI, back = Math.max(0, b - 2);
+      const depth = rho * (1 - Math.cos(arc)) + 0.65 * back;
+      const fs = mix(f1 + rho * Math.sin(arc), under(bl), back);
+      return P(fs, bl - Math.sign(a) * depth * Math.sin(turn) * 0.39,
+        glareWL(f1, bl) - drop - depth * Math.cos(turn));
     };
-    S(gl, fn, linspace(-1, 1, Math.round(96 * q)), [...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 10).slice(1), ...linspace(2, 3, 5).slice(1)], { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
-    // Its ends, closed against the side walls.
-    for (const s of [-1, 1]) { const pts = [...linspace(0, 1, 6).map((b) => fn(s, b)), ...linspace(1.1, 2, 6).map((b) => fn(s, b)), fn(s, 3)]; if (s > 0) pts.reverse(); gl.polygon(pts.reverse(), [0, 0, s], M("cabGlare")); }
+    const profile = [...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 12).slice(1), ...linspace(2, 3, 5).slice(1)];
+    S(gl, fn, linspace(-HB, HB, Math.round(144 * q)), profile, { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
+    for (const side of [-1, 1]) {
+      // Side bolsters run aft from the panel edges to the door posts.
+      gl.rbox(P(21.7, side * 20.02, 2.65), [6.1 * IN, 9.25 * IN, 0.49 * IN], 0.013, { mat: M("cabWall"), segs: 5 });
+    }
     // The stitched edge: 6 mm stitches 9 mm apart, 16 mm ahead of the roll, pulled a little into the vinyl.
     const n = Math.round(2 * HB * IN / 0.009 * Math.min(1, d));
     for (let k = 0; k < n; k++) {
       const bl = -HB + 0.4 + (2 * HB - 0.8) * (k + 0.5) / n, fs = GLARE.lipFS - rho - 0.63;
-      if (fs < base(bl) + 0.3) continue;
+      if (Math.abs(bl) > shoulder || fs < base(bl) + 0.3) continue;
       const c = P(fs, bl, glareWL(fs, bl)), c2 = P(fs, bl + 0.2, glareWL(fs, bl + 0.2)), t = unit(sub(c2, c));
       gl.rbox([0, 0, 0.0002], [0.003, 0.0006, 0.0006], 0.0005, { frame: { o: c, x: t, y: cross([0, 1, 0], t), z: [0, 1, 0] }, mat: M("cabThread"), segs: 1 });
     }

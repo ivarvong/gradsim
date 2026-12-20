@@ -37,7 +37,7 @@ impl Kind {
         Kind::ALL.iter().position(|k| *k == self).map_or(0, |i| i as u32)
     }
     /// The controls on the wire, in order.
-    pub fn controls(self) -> &'static [&'static str] {
+    pub const fn controls(self) -> &'static [&'static str] {
         match self {
             Kind::C172 => &crate::controls::NAMES,
             Kind::Sr71 => &sr71::controls::NAMES,

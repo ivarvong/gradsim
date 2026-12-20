@@ -10,6 +10,7 @@
 // cannot be this scene's state is `{ ok: false, error }` there: the scene still opens as the query starts it, and the
 // page says why the state was not restored.
 
+import { fleet, aircraftFor } from "./aircraft/fleet.js";
 import { decodeState, stateText, logText, summary, scenarioHash } from "./state-url.js";
 import { orbitText, decodeOrbit, orbitSummary } from "./orbit-link.js";
 import { decodeWx } from "./wx/blob.js";
@@ -35,10 +36,10 @@ const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
 /** Tool flags the page already understands. They ride along; they do not choose a kind by themselves
  *  except that a query of only these (no scene key) is the flight page, as those URLs always were. */
-export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough"];
+export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough"];
 /** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids of web/render.js's registry. */
 export const LAYERS = ["sky", "globe", "horizon", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects", "skyline"];
-const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
+const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
 const ENUM_TOOLS = { quality: ["low", "medium", "high"], tier: ["low", "medium", "high"] };
 
 const OHIO = { lat: 41.4993, lon: -81.6944, t: "2024-04-08T19:12:00Z", bearing: 222, el: 48.5, fov: 2, h: 200, rate: 20 };
@@ -77,7 +78,7 @@ export function catalogFromWorld(regions, ephemeris) {
       blocks: ephemeris.blocks,
       blockBytes: ephemeris.block_bytes,
     },
-    vehicles: [{ id: "c172", name: "Cessna 172P" }, { id: "sr71", name: "SR-71A" }],
+    vehicles: fleet.map(({ id, name }) => ({ id, name })),
     scenarios: SCENARIOS.map((sc) => ({ id: sc.id, name: sc.label, text: sc.text })),
     weather: WX_PRESETS.map((p) => ({ id: p.id, name: p.label, time: p.time, synthetic: true })),
     modes: ["flight", "observe", "orbit"],
@@ -276,7 +277,7 @@ function parseQuery(search, catalog) {
   }
   if (mode === null) {
     // What only an aircraft has chooses flight, also with a place: `?vehicle=sr71&place=kbab` is the SR-71 at Beale.
-    if (q.has("vehicle") || q.has("start") || q.has("view") || q.has("scenario") || q.has("wet") || q.has("wx") || q.has("wxs")) mode = "flight";
+    if (q.has("vehicle") || q.has("installation") || q.has("start") || q.has("view") || q.has("scenario") || q.has("wet") || q.has("wx") || q.has("wxs")) mode = "flight";
     else if (q.has("place") || q.has("preset")) mode = "observe";
     else if (q.has("setup") || q.has("alt") || q.has("spd") || q.has("fpa") || q.has("prop") || q.has("warp")) mode = "orbit";
     else return fail("needs-mode", "A position, a time or a rate needs a mode: flight, observe or orbit.");
@@ -298,7 +299,7 @@ function parseQuery(search, catalog) {
 }
 
 function parseOrbit(q, tools, catalog) {
-  for (const k of ["place", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live"]) {
+  for (const k of ["place", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live"]) {
     if (q.has(k)) return fail("illegal-combination", `orbit mode has no ${k}. The sandbox is one craft and a point-mass planet, not a place on the baked Earth.`);
   }
   const setup = q.get("setup") ?? "leo";
@@ -328,6 +329,9 @@ function parseFlight(q, tools, catalog) {
   if (q.has("paused")) return fail("illegal-combination", "flight mode has no paused: a link to an instant of a flight (its #s= fragment) always opens paused.");
   const vehicle = q.get("vehicle") ?? "c172";
   if (!catalog.vehicles.some((v) => v.id === vehicle)) return fail("bad-vehicle", `Unknown vehicle “${vehicle}”. Vehicles: ${catalog.vehicles.map((v) => v.id).join(", ")}.`);
+  let selected;
+  try { selected = aircraftFor(vehicle, q.get("installation")); }
+  catch (error) { return fail("illegal-combination", error.message); }
   const start = q.get("start") ?? "runway";
   if (start !== "runway" && start !== "final") return fail("bad-parameter", "start must be runway or final.");
   const view = q.get("view");
@@ -335,7 +339,7 @@ function parseFlight(q, tools, catalog) {
   // The scenario is the Cessna's air and its failures. The SR-71 flies the standard atmosphere and takes none.
   const scenario = q.get("scenario") ?? "calm";
   if (!catalog.scenarios.some((sc) => sc.id === scenario)) return fail("bad-parameter", `scenario must be ${catalog.scenarios.map((sc) => sc.id).join(", ")}.`);
-  if (q.has("scenario") && vehicle !== "c172") return fail("illegal-combination", `The ${vehicle} takes no scenario: the scenarios are the Cessna's weather and failures.`);
+  if (q.has("scenario") && !selected.aircraft.scenarios) return fail("illegal-combination", `The ${vehicle} takes no scenario: the scenarios are the Cessna's weather and failures.`);
   let wet = null;
   if (q.has("wet")) {
     wet = decimal(q.get("wet"), "bad-parameter", "wet");
@@ -358,7 +362,7 @@ function parseFlight(q, tools, catalog) {
     if (typeof h === "object") return h;
     if (!(h >= -500 && h <= 100000)) return fail("bad-parameter", "h is metres, from -500 to 100000.");
   }
-  const scene = { kind: "flight", vehicle, place: placed.place.id, start, scenario, wet, view, time, lat: placed.lat, lon: placed.lon, h: placed.h, ref: placed.ref, tools };
+  const scene = { kind: "flight", vehicle, ...(q.has("installation") ? { installation: selected.cockpit.id } : {}), place: placed.place.id, start, scenario, wet, view, time, lat: placed.lat, lon: placed.lon, h: placed.h, ref: placed.ref, tools };
   if (weather.wx) scene.wx = weather.wx;
   if (weather.wxs) scene.wxs = weather.wxs;
   return { ok: true, scene };
@@ -375,7 +379,7 @@ const WX_STATION = /^([A-Z][A-Z0-9]{3})(?:@(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z)?$/;
  */
 function parseWeather(q, vehicle, scenario) {
   if (!q.has("wx") && !q.has("wxs")) return { ok: true, wx: null, wxs: null, time: null };
-  if (vehicle !== "c172") return fail("illegal-combination", `The ${vehicle} flies the standard atmosphere: wx and wxs are the Cessna's weather.`);
+  if (!aircraftFor(vehicle).aircraft.weather) return fail("illegal-combination", `The ${vehicle} flies the standard atmosphere: wx and wxs are the Cessna's weather.`);
   const sc = SCENARIOS.find((x) => x.id === scenario);
   const lines = sc.text.split("\n").filter((l) => l.trim());
   if (lines.length && lines.every((l) => WEATHER_DIRECTIVES.includes(l.trim().split(/\s+/)[0]))) {
@@ -424,7 +428,7 @@ export function weatherOf(scene) {
 }
 
 function parseObserve(q, tools, catalog) {
-  for (const k of ["vehicle", "start", "scenario", "wx", "wxs", "wet", "view", "alt", "spd", "fpa", "prop", "warp", "setup"]) {
+  for (const k of ["vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "view", "alt", "spd", "fpa", "prop", "warp", "setup"]) {
     if (q.has(k)) return fail("illegal-combination", `observe mode has no ${k}.`);
   }
   const preset = q.has("preset") ? catalog.presets.find((p) => p.id === q.get("preset")) ?? null : null;
@@ -519,7 +523,7 @@ function placeFor(q, catalog, mode, preset = null) {
   return { ok: true, place, lat, lon, h, ref };
 }
 
-const ORDER = ["mode", "place", "preset", "vehicle", "start", "scenario", "wx", "wxs", "wet", "view", "setup", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "hide", "show", "t", "rate", "live", "paused", "alt", "spd", "fpa", "prop", "warp", "v", ...TOOL_KEYS];
+const ORDER = ["mode", "place", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "view", "setup", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "hide", "show", "t", "rate", "live", "paused", "alt", "spd", "fpa", "prop", "warp", "v", ...TOOL_KEYS];
 
 /**
  * Canonical query, including the leading `?`, and the state fragment (`#s=...`) when the scene carries a good one.
@@ -534,6 +538,7 @@ export function buildUrl(scene, catalog = null) {
     put("mode", "flight");
     if (scene.place && scene.place !== catalog?.defaultPlace) put("place", scene.place);
     if (scene.vehicle && scene.vehicle !== "c172") put("vehicle", scene.vehicle);
+    put("installation", scene.installation);
     if (scene.start && scene.start !== "runway") put("start", scene.start);
     if (scene.scenario && scene.scenario !== "calm") put("scenario", scene.scenario);
     put("wx", scene.wx); put("wxs", scene.wxs);

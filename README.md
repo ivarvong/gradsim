@@ -17,7 +17,22 @@ are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. 
 
 **Flight graphics.** Calm desktop C172 flights at Westchester try WebGPU by default. If it cannot start, the page uses WebGL2. Phones, tablets, explicit low and medium tiers, checkrides, weather links, other regions and the SR-71 default to WebGL2. Add `&r=1` to force WebGL2 or `&r=2` to try WebGPU. In the console, `sim.renderer()` reports `hero` or `webgl`. The WebGPU quality buttons adjust internal resolution. Volumetric weather and checkride ghosts are still absent from the WebGPU flight view.
 
-Compare the [WebGPU cockpit](docs/hpn-cockpit.jpg) and [WebGL cockpit](docs/hpn-webgl.jpg) from the packaged build at 1440 × 900. To reproduce the scene, open `/?mode=flight&start=final&t=2026-11-26T20:29:00Z` on the local server. Add `&view=chase` for the exterior. The optional high-resolution world bake requires a server that maps `/lab/hero/world/data/` to the external data directory and `&worlddata=1` in the URL.
+Compare the [WebGPU cockpit](docs/hpn-cockpit.jpg), [panel scan](docs/hpn-panel.jpg) and [WebGL cockpit](docs/hpn-webgl.jpg) at 1440 × 900. To reproduce the scene, open `/?mode=flight&start=final&t=2026-11-26T20:29:00Z` on the local server. Add `&view=chase` for the exterior. The optional high-resolution world bake requires a server that maps `/lab/hero/world/data/` to the external data directory and `&worlddata=1` in the URL.
+
+**Aircraft and pilots.** See [the platform review and migration plan](docs/aircraft-platform.md). The current installations are `?vehicle=c172&installation=analog` and `?vehicle=sr71&installation=tdi`. Add `&start=final&pilot=dual` for turn-based model control outside checkrides. A human can take over with the button or flight inputs. Use the button to hand back. Losing focus pauses and returns control to the human.
+
+With Chrome and Playwright installed, run `.venv/bin/python tools/flight_deck.py --vehicle c172 --headless` for a local JSON-lines client. Substitute `sr71` for the jet. Add `--frames <new-directory>` for images. The first output is an observation. Send one line at a time.
+
+```json
+"controls"
+{"hold":["pitch.pull"],"ms":200}
+{"ms":500}
+"read"
+"handoff"
+"quit"
+```
+
+In the browser use `flightDeck.controls()`, `flightDeck.read()`, `await flightDeck.step({ms: 200, hold: ["pitch.pull"]})` and `flightDeck.handoff()`. Use `tap` for switches. Turns last 1–5000 ms rounded to whole simulation ticks and pause between commands. The interface reports rounded indications and separate HUD captions including height above ground. It exposes a subset of cockpit controls. It does not attach a language model. The developer API remains available on the page, so use a separate client for restricted observations.
 
 **Controls.** Touch: drag anywhere to fly; the throttle is on the right edge, flaps and trim at the bottom. The finger's
 stick is a hand on a yoke (`web/pilot.js stepHand`): the circle's edge is the throw the airspeed leaves (the keys'

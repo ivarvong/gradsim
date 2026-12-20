@@ -564,8 +564,8 @@ export function generate(model) {
     // angle a from aft (towards the right) carries heading -a, so headings fall to the right, as art.js draws the strip.
     const card = mover("compassCard", { hinge: { point: cc, axis: [0, 1, 0] }, input: "instruments.compass", gain: DEG });
     const zc = hz - 4 * MM - rd;   // the drum's axis: its front just behind the window
-    card.within(FC, () => card.surface((a, y) => [rd * Math.sin(a), y, zc + rd * Math.cos(a)], linspace(-Math.PI, Math.PI, Math.round(64 * sq)), linspace(1 * MM - 0.46 * IN, 1 * MM + 0.46 * IN, 2),
-      { mat: M("artFace"), uv: (a, y) => cellUV("compassStrip", 0.5 + a / (2 * Math.PI), 0.5 - (y - 1 * MM) / (0.92 * IN)) }));
+    card.within(FC, () => card.surface((a, y) => [rd * Math.sin(a), y, zc + rd * Math.cos(a)], linspace(-2 * Math.PI, 0, Math.round(64 * sq)), linspace(1 * MM - 0.46 * IN, 1 * MM + 0.46 * IN, 2),
+      { mat: M("artFace"), uv: (a, y) => cellUV("compassStrip", 1 + a / (2 * Math.PI), 0.5 - (y - 1 * MM) / (0.92 * IN)) }));
     // The card's hinge is the drum's own axis (in B).
     card.opts.anim.hinge.point = toFrame(FC, [0, 0, zc]);
   }

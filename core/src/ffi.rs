@@ -61,7 +61,7 @@ thread_local! {
     static VEHICLE: RefCell<Kind> = const { RefCell::new(Kind::C172) };
     static START: RefCell<Option<Sr71Start>> = const { RefCell::new(None) };
     static SCENARIO: RefCell<Option<Scenario>> = const { RefCell::new(None) };
-    static CONTROLS: RefCell<[i32; 16]> = const { RefCell::new([0; 16]) };
+    static CONTROLS: RefCell<[i32; CONTROL_CAPACITY]> = const { RefCell::new([0; CONTROL_CAPACITY]) };
     static WIRE: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     static OUTBOX: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The build the host named (`sim_build`): the hash of this binary, which only the host can take.
@@ -263,7 +263,7 @@ pub extern "C" fn sim_wx_convection() -> u32 {
     })
 }
 
-/// Where the host writes a vehicle's controls (up to 16 integers in the schema's `vehicle_controls` order)
+/// Where the host writes a vehicle's controls (integer channels in the schema's `vehicle_controls` order)
 /// before `sim_step_controls`.
 #[no_mangle]
 pub extern "C" fn sim_controls_ptr() -> *mut i32 {
@@ -660,3 +660,18 @@ pub extern "C" fn sim_coach(ticks: u32, shapes: u32, derivatives: u32) -> u32 {
         }
     })
 }
+
+// Preserve the original host allocation as a floor. New aircraft automatically
+// get space for their complete wire layout, with no per-tick heap allocation.
+const CONTROL_CAPACITY: usize = {
+    let mut capacity = 16;
+    let mut i = 0;
+    while i < Kind::ALL.len() {
+        let width = Kind::ALL[i].controls().len();
+        if width > capacity {
+            capacity = width;
+        }
+        i += 1;
+    }
+    capacity
+};

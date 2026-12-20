@@ -374,7 +374,7 @@ struct Out { @location(0) color: vec4f }
   // for legibility, with no fixed emission after sunset.
   if (matId == ${MAT.cabin}) {
     let fill = Esky + Esun * max(sun.y, 0.0);
-    Lo += diffC / PI * fill * mix(0.10, 0.32, param) * (1.0 - ao);
+    Lo += diffC / PI * fill * mix(0.16, 0.29, param) * (1.0 - ao);
   }
   // One bounce from what hides the sky (skyvis.js): the occluded cosine-weighted fraction (1 - V) sees walls of
   // albedo 0.15 lit by the sun at its elevation where the far shadow says they are lit, and by half the sky.
@@ -423,6 +423,14 @@ struct Out { @location(0) color: vec4f }
     Lo = Lo * (1.0 - Fc * param) + (coatSun + coatEnv) * param;
   } else if (matId == ${MAT.emissive}) {
     Lo += albedo * param * param * 4000.0 * F.dbg.w;   // param holds the square root (8 bits reach down to 0.06 cd/m^2)
+  }
+  // Display adaptation for the pilot looking from the bright windscreen
+  // into the shaded cockpit. Compress the exposure difference for nearby
+  // interior surfaces only. No floor on black, no gain on the night lights.
+  if (matId == ${MAT.cabin} && dist < 2.0) {
+    let daylight = smoothstep(100.0, 5000.0, E0.g);
+    let level = dot(Lo, vec3f(0.2126, 0.7152, 0.0722)) * F.sunE.w;
+    Lo *= 1.0 + daylight * 9.0 / (1.0 + level * 25.0);
   }
   let ap = apLut(apT, lin, uv, dist);
   // Beyond the froxels' useful range the ground dissolves into the sky-view LUT's own radiance along the ray

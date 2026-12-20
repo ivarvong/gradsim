@@ -192,6 +192,7 @@ export async function createSr71Page(core, { bytes, end, ground, places }) {
         ctx.fillStyle = text.startsWith("LIMIT") ? "#ffb347" : text.startsWith("AP") ? "#ffc65a" : "#eef4f7"; ctx.fillText(text, x, ly);
         mark(x - 6, ly - 3, w + 12, 18);
       });
+      return r;
     },
   };
 }
