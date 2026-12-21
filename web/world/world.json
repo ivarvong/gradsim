@@ -1112,5 +1112,142 @@
   "street_half_width_m": 3.5,
   "subcell_m": 3.75,
   "vegetation": null
+ },
+ "ground": {
+  "file": "ground-42f71189f2b5.json",
+  "dir": "ground-42f71189f2b5",
+  "sha256": "42f71189f2b5376a2aba978f6ecc019705904607788c6873fc11e7d31a3c5a36",
+  "bytes": 4252,
+  "tiles": 16405,
+  "tile_bytes": 821379196,
+  "levels": {
+   "0": {
+    "tiles": 1,
+    "bytes": 45978
+   },
+   "1": {
+    "tiles": 4,
+    "bytes": 188258
+   },
+   "2": {
+    "tiles": 16,
+    "bytes": 762873
+   },
+   "3": {
+    "tiles": 64,
+    "bytes": 3077556
+   },
+   "4": {
+    "tiles": 256,
+    "bytes": 12252461
+   },
+   "5": {
+    "tiles": 1024,
+    "bytes": 48239936
+   },
+   "6": {
+    "tiles": 3008,
+    "bytes": 151035449
+   },
+   "7": {
+    "tiles": 12032,
+    "bytes": 605776685
+   }
+  },
+  "bounds": {
+   "south": 40.95,
+   "west": -73.85,
+   "north": 41.2,
+   "east": -73.6
+  },
+  "base": null,
+  "sums_sha256": "564c4582c505806d2a8ad367a813bcc5cbfaed650befccd9df9cc27fffeb0163",
+  "format": 2,
+  "tile": [
+   288,
+   376
+  ],
+  "content": [
+   272,
+   360
+  ],
+  "gutter": 8,
+  "level_count": 8,
+  "mean_linear_luminance": 0.13068,
+  "pixel_m": {
+   "0": [
+    77.049,
+    77.131
+   ],
+   "1": [
+    38.524,
+    38.566
+   ],
+   "2": [
+    19.262,
+    19.283
+   ],
+   "3": [
+    9.631,
+    9.641
+   ],
+   "4": [
+    4.816,
+    4.821
+   ],
+   "5": [
+    2.408,
+    2.41
+   ],
+   "6": [
+    1.204,
+    1.205
+   ],
+   "7": [
+    0.602,
+    0.603
+   ]
+  },
+  "registration": {
+   "runway_end": "16",
+   "level": 7,
+   "lateral_m": 0.02,
+   "longitudinal_m": 0.42,
+   "stripes_m": [
+    6.5,
+    52.25
+   ],
+   "offset_m": 0.42,
+   "edge_profiles_used": 16,
+   "method": "bake/registration.py: edge stripes' midpoint across, threshold stripes' start (6.1 m past the threshold) along"
+  },
+  "source": {
+   "product": "USDA NAIP orthoimagery, 4 bands, 0.6 m",
+   "access": "Microsoft Planetary Computer STAC, collection naip",
+   "licence": "Public domain (USDA FPAC-BC); credit: NAIP imagery provided by USDA Farm Service Agency",
+   "vintage": [
+    {
+     "state": "CT",
+     "year": 2025,
+     "resolution_m": 0.6,
+     "images": 3,
+     "dates": [
+      "2025-07-04"
+     ],
+     "full_resolution": 0
+    },
+    {
+     "state": "NY",
+     "year": 2024,
+     "resolution_m": 0.6,
+     "images": 22,
+     "dates": [
+      "2024-07-02",
+      "2024-09-13"
+     ],
+     "full_resolution": 15
+    }
+   ]
+  }
  }
 }
