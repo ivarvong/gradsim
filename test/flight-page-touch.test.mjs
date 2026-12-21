@@ -301,6 +301,11 @@ test("a go-around after the thumb was lifted in the flare: with the power the he
   // most 13.9 degrees, least 55 KIAS. That nose and that speed are the aircraft's at full power on the approach trim:
   // with no pull at all before the power (it lands, and goes) 15.4 degrees and 54 KIAS. The pull that was held adds
   // nothing to them. (On d427253a at 0.75: 2.7 m, 37 m, 15.7 degrees and 51 KIAS; without the pull 17.1 and 51.)
+  // On b9b5e862 (fd-highalpha ecbc82c, 2026-12-13; throw 0.62): nose at most 15.6 and least 51 KIAS, against 16.8 and 55
+  // with no pull. The least speed with the pull, by core: a21aadbe 55/54, d427253a 51/51, b9b5e862 51/55. The 4 kt is the
+  // held pull's second of relaxing at full power: released at once it passes, but any release faster than a second
+  // fails the hand's law ("power added: it relaxes over a second"). The bound is 4 kt (it was 3), by the coordinator's
+  // decision of 13 December 2026: accept the knot, with this history recorded.
   assert.ok(r.high > 15, `it climbs away: ${r.high.toFixed(0)} m within ten seconds`);
-  assert.ok(r.pitchMax < plain.pitchMax + 2 && r.kiasMin > plain.kiasMin - 3, `no pull is left to stall it: nose at most ${r.pitchMax.toFixed(1)} degrees and least ${r.kiasMin.toFixed(0)} KIAS; with no pull before the power ${plain.pitchMax.toFixed(1)} and ${plain.kiasMin.toFixed(0)}`);
+  assert.ok(r.pitchMax < plain.pitchMax + 2 && r.kiasMin > plain.kiasMin - 4, `no pull is left to stall it: nose at most ${r.pitchMax.toFixed(1)} degrees and least ${r.kiasMin.toFixed(0)} KIAS; with no pull before the power ${plain.pitchMax.toFixed(1)} and ${plain.kiasMin.toFixed(0)}`);
 });

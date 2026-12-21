@@ -20,12 +20,18 @@ fn predicted_derivatives_match_published_values() {
     let d = derivatives(&veh, 55.0, 0.03);
     println!("Stability derivatives that emerge from blade elements (per radian):");
     within("lift / alpha", d.lift_alpha, 5.0, 0.12);
-    within("pitch / alpha", d.pitch_alpha, -1.35, 0.35); // Roskam -0.89, JSBSim -1.8
+    // Pitch stiffness is no longer checked against recalled values (Roskam -0.89, JSBSim -1.8, their mean -1.35): it
+    // is identified from flight (NASA CR-168912 and TM-80163, `tests/ident.rs`), where CR-168912 alone, moved to this
+    // centre of mass (44.6 in, 31.9 % MAC), would say about -0.13 and TM-80163's short periods ask for more.
+    println!("  pitch / alpha {:>9.4}   (identified from flight; see tests/ident.rs)", d.pitch_alpha);
     within("pitch / pitch rate", d.pitch_q, -12.4, 0.25);
-    within("side / sideslip", d.side_beta, -0.31, 0.30);
-    within("roll / sideslip", d.roll_beta, -0.0923, 0.30);
-    within("yaw / sideslip", d.yaw_beta, 0.0587, 0.30);
-    within("roll / roll rate", d.roll_p, -0.484, 0.25);
+    // Sideslip and roll rate: NASA CR-168912 (flight, MMLE, the CL 0.30-0.38 runs' mean; Cn_beta moved from its 24 %
+    // MAC to this 31.9 % by CY_beta's arm, -0.005). They replace recalled values (Roskam, JSBSim: -0.31, -0.0923,
+    // 0.0587, -0.484). The yaw-rate rows stay recalled: flight's Cn_r (-0.137) is a known miss (tests/ident.rs).
+    within("side / sideslip", d.side_beta, -0.456, 0.30);
+    within("roll / sideslip", d.roll_beta, -0.0772, 0.30);
+    within("yaw / sideslip", d.yaw_beta, 0.039, 0.30);
+    within("roll / roll rate", d.roll_p, -0.612, 0.25);
     within("yaw / yaw rate", d.yaw_r, -0.0937, 0.30);
     within("roll / yaw rate", d.roll_r, 0.096, 0.40);
     println!("Control power (per radian of surface deflection):");

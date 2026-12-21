@@ -1,6 +1,6 @@
 // A keyboard take-off the way a visitor flies it, through the real page code under node (test/support/page.mjs), on
 // the current core or an archived one:
-//   CORE=d427253a VERBOSE=1 node scripts/feel/takeoff.mjs [technique ...]
+//   CORE=d427253a VERBOSE=1 [EVERY=frames between log lines, 30] node scripts/feel/takeoff.mjs [technique ...]
 // Techniques: tap09 (the audit's: pull 0.9 s at 55 KIAS and let go), hold (the pull key held from 55 KIAS to 50 ft),
 // pitch8 / pitch10 (pull at 55, then the key on and off to hold that many degrees, seeing the attitude 0.2 s late),
 // handsoff (no pitch key at all).
@@ -16,7 +16,7 @@ async function start() {
 const sim = await start();
 const g = (n) => sim.core.get(n);
 
-export function takeoff(technique, { verbose = false, trim = null } = {}) {
+export function takeoff(technique, { verbose = false, trim = null, every = 30 } = {}) {
   sim.start("runway"); if (sim.paused()) page.press("Space");
   if (trim !== null) sim.input.trim = trim;
   const n0 = g("north"), e0 = g("east"), z0 = g("altitude_msl");
@@ -48,7 +48,7 @@ export function takeoff(technique, { verbose = false, trim = null } = {}) {
     wasOn = on;
     if (sim.controls().stall) m.stall = true;
     if (h > 50 && m.at50ftKias === null) { m.at50ftKias = +kias.toFixed(1); m.at50ftS = +t.toFixed(1); m.at50ftDist = Math.round(dist); }
-    if (verbose && i % 30 === 0) m.log.push(`${t.toFixed(1).padStart(5)} kias ${kias.toFixed(1).padStart(5)} pitch ${pitch.toFixed(1).padStart(5)} h ${h.toFixed(0).padStart(4)} ${on ? "GND" : "air"} yoke ${sim.controls().flown.pitch.toFixed(2)} dist ${dist.toFixed(0)} bank ${(g("roll") / DEG).toFixed(1)}`);
+    if (verbose && i % every === 0) m.log.push(`${t.toFixed(1).padStart(5)} kias ${kias.toFixed(1).padStart(5)} pitch ${pitch.toFixed(1).padStart(5)} h ${h.toFixed(0).padStart(4)} ${on ? "GND" : "air"} yoke ${sim.controls().flown.pitch.toFixed(2)} dist ${dist.toFixed(0)} bank ${(g("roll") / DEG).toFixed(1)}`);
     m.status = g("status");
     if (m.status !== 0) { m.ended = `${sim.message().split("\n")[0]} at ${t.toFixed(1)} s, ${kias.toFixed(0)} KIAS`; break; }
     if (h > 300 || (m.at50ftS !== null && t > m.at50ftS + 8)) break;
@@ -62,7 +62,7 @@ export function takeoff(technique, { verbose = false, trim = null } = {}) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const list = process.argv.slice(2).length ? process.argv.slice(2) : ["tap09", "hold", "pitch8", "pitch10", "handsoff"];
   for (const tech of list) {
-    const m = takeoff(tech, { verbose: !!process.env.VERBOSE, trim: process.env.TRIM ? Number(process.env.TRIM) : null });
+    const m = takeoff(tech, { verbose: !!process.env.VERBOSE, trim: process.env.TRIM ? Number(process.env.TRIM) : null, every: Number(process.env.EVERY ?? 30) });
     const log = m.log; delete m.log;
     console.log(JSON.stringify(m));
     if (process.env.VERBOSE) console.log(log.join("\n"));

@@ -425,13 +425,39 @@ pub struct Target {
     pub source: String,
 }
 
-/// A free parameter: its index in `Params`, its prior (sourced or as-built value) and uncertainty, and physical bounds.
+/// A free parameter: its index in `Params`, its prior (sourced or as-built value) and uncertainty, physical bounds,
+/// and the cases it applies to (`cases.0 <= case < cases.1`; elsewhere that slot keeps the start's value). Two frees
+/// may share an index over disjoint cases: one data set's own centre of mass or inertia, a nuisance parameter.
 #[derive(Clone, Copy, Debug)]
 pub struct Free {
     pub index: usize,
     pub prior: f64,
     pub sigma: f64,
     pub bounds: (f64, f64),
+    pub cases: (usize, usize),
+}
+
+impl Free {
+    /// Every case.
+    pub const ALL: (usize, usize) = (0, usize::MAX);
+    fn covers(&self, case: usize) -> bool {
+        self.cases.0 <= case && case < self.cases.1
+    }
+}
+
+/// The parameters each case is evaluated with: `start`, with each free's value where it applies.
+fn per_case(start: &Params, free: &[Free], x: &[f64], n: usize) -> Vec<Params> {
+    (0..n)
+        .map(|c| {
+            let mut a = start.to_array();
+            for (k, f) in free.iter().enumerate() {
+                if f.covers(c) {
+                    a[f.index] = x[k];
+                }
+            }
+            Params::from_array(a)
+        })
+        .collect()
 }
 
 /// A condition to trim at: the frame and a first guess.
@@ -450,9 +476,23 @@ pub fn evaluate<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
     p: &Params,
     derivatives: bool,
 ) -> Option<(Vec<f64>, Vec<[f64; NP]>)> {
+    let each = vec![*p; cases.len()];
+    evaluate_each(veh, env, cases, targets, &each, derivatives)
+}
+
+/// `evaluate` with each case's own parameters.
+pub fn evaluate_each<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
+    veh: &C172,
+    env: &E,
+    cases: &mut [Case],
+    targets: &[Target],
+    each: &[Params],
+    derivatives: bool,
+) -> Option<(Vec<f64>, Vec<[f64; NP]>)> {
     let mut values = vec![f64::NAN; targets.len()];
     let mut grads = vec![[0.0; NP]; targets.len()];
     for (c, case) in cases.iter_mut().enumerate() {
+        let p = &each[c];
         let t = trim_with(veh, env, &case.frame, p, case.guess)?;
         case.guess = t.x;
         let mine: Vec<usize> = (0..targets.len()).filter(|&i| targets[i].condition == c).collect();
@@ -505,7 +545,10 @@ pub fn evaluate<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
 /// The outcome of a fit.
 #[derive(Clone, Debug)]
 pub struct Fit {
+    /// The start with every all-case free at its fitted value.
     pub params: Params,
+    /// Each free's fitted value, in the order given.
+    pub values: Vec<f64>,
     pub before: Vec<f64>,
     pub after: Vec<f64>,
     /// Posterior standard deviation of each free parameter, and their correlation matrix.
@@ -570,23 +613,25 @@ pub fn fit<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
 ) -> Option<Fit> {
     let nf = free.len();
     let fitted: Vec<usize> = (0..targets.len()).filter(|&i| !targets[i].held_out).collect();
-    let cost_of = |values: &[f64], p: &Params| -> f64 {
-        let a = p.to_array();
-        let square = |x: f64| x * x;
+    let n = cases.len();
+    let cost_of = |values: &[f64], x: &[f64]| -> f64 {
+        let square = |v: f64| v * v;
         let data: f64 = fitted.iter().map(|&i| square((values[i] - targets[i].reference) / targets[i].sigma)).sum();
-        let prior: f64 = free.iter().map(|f| square((a[f.index] - f.prior) / f.sigma)).sum();
+        let prior: f64 = free.iter().zip(x).map(|(f, v)| square((v - f.prior) / f.sigma)).sum();
         data + prior
     };
-    let (before, mut grads) = evaluate(veh, env, cases, targets, start, true)?;
-    let mut p = *start;
+    let a0 = start.to_array();
+    let mut x: Vec<f64> = free.iter().map(|f| a0[f.index]).collect();
+    // The derivative of target i along free k: its case's derivative along k's slot, where k applies.
+    let column = |grads: &[[f64; NP]], i: usize, k: usize| if free[k].covers(targets[i].condition) { grads[i][free[k].index] } else { 0.0 };
+    let (before, mut grads) = evaluate_each(veh, env, cases, targets, &per_case(start, free, &x, n), true)?;
     let mut values = before.clone();
-    let mut cost = cost_of(&values, &p);
+    let mut cost = cost_of(&values, &x);
     let first = cost;
     let mut mu = 1e-2;
     let mut done = 0;
     for _ in 0..iterations {
         done += 1;
-        let a = p.to_array();
         // Rows: fitted data, then priors; columns: free parameters in units of their prior sigma.
         let mut jt_j = vec![vec![0.0; nf]; nf];
         let mut jt_r = vec![0.0; nf];
@@ -600,29 +645,27 @@ pub fn fit<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
         };
         for &i in &fitted {
             let t = &targets[i];
-            add(free.iter().map(|f| grads[i][f.index] * f.sigma / t.sigma).collect(), (values[i] - t.reference) / t.sigma);
+            add((0..nf).map(|k| column(&grads, i, k) * free[k].sigma / t.sigma).collect(), (values[i] - t.reference) / t.sigma);
         }
         for (k, f) in free.iter().enumerate() {
             let mut row = vec![0.0; nf];
             row[k] = 1.0;
-            add(row, (a[f.index] - f.prior) / f.sigma);
+            add(row, (x[k] - f.prior) / f.sigma);
         }
         let mut improved = false;
         for _ in 0..8 {
             let m: Vec<Vec<f64>> =
                 (0..nf).map(|i| (0..nf).map(|j| jt_j[i][j] + if i == j { mu * (1.0 + jt_j[i][i]) } else { 0.0 }).collect()).collect();
             let step = solve(m, jt_r.iter().map(|r| vec![-r]).collect())?;
-            let mut trial = a;
-            for (k, f) in free.iter().enumerate() {
-                trial[f.index] = (a[f.index] + step[k][0] * f.sigma).clamp(f.bounds.0, f.bounds.1);
-            }
-            let tp = Params::from_array(trial);
+            let trial: Vec<f64> =
+                free.iter().enumerate().map(|(k, f)| (x[k] + step[k][0] * f.sigma).clamp(f.bounds.0, f.bounds.1)).collect();
+            let each = per_case(start, free, &trial, n);
             let mut trial_cases = cases.to_vec();
-            if let Some((tv, _)) = evaluate(veh, env, &mut trial_cases, targets, &tp, false) {
-                let tc = cost_of(&tv, &tp);
+            if let Some((tv, _)) = evaluate_each(veh, env, &mut trial_cases, targets, &each, false) {
+                let tc = cost_of(&tv, &trial);
                 if tc.is_finite() && tc < cost {
-                    let (v2, g2) = evaluate(veh, env, cases, targets, &tp, true)?;
-                    p = tp;
+                    let (v2, g2) = evaluate_each(veh, env, cases, targets, &each, true)?;
+                    x = trial;
                     values = v2;
                     grads = g2;
                     cost = tc;
@@ -638,12 +681,11 @@ pub fn fit<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
         }
     }
     // Posterior: the inverse of J^T J (whitened, with priors) at the solution, back in the parameters' units.
-    let a = p.to_array();
     let mut info = vec![vec![0.0; nf]; nf];
     let mut data_only = vec![vec![0.0; nf]; nf];
     for &i in &fitted {
         let t = &targets[i];
-        let row: Vec<f64> = free.iter().map(|f| grads[i][f.index] * f.sigma / t.sigma).collect();
+        let row: Vec<f64> = (0..nf).map(|k| column(&grads, i, k) * free[k].sigma / t.sigma).collect();
         for x in 0..nf {
             for y in 0..nf {
                 info[x][y] += row[x] * row[y];
@@ -662,6 +704,21 @@ pub fn fit<E: Env + Env<Dual<K>> + Env<Dual<{ K + NP }>> + Env<Hyper<NZ>>>(
     let mut singular: Vec<(f64, Vec<f64>)> =
         (0..nf).map(|k| (num::sqrt(vals[k].max(0.0)), (0..nf).map(|i| vecs[i][k]).collect())).collect();
     singular.sort_by(|x, y| y.0.total_cmp(&x.0));
-    let _ = a;
-    Some(Fit { params: p, before, after: values, sigma, correlation, singular, cost: (first, cost), iterations: done })
+    let mut a = start.to_array();
+    for (k, f) in free.iter().enumerate() {
+        if f.cases == Free::ALL {
+            a[f.index] = x[k];
+        }
+    }
+    Some(Fit {
+        params: Params::from_array(a),
+        values: x,
+        before,
+        after: values,
+        sigma,
+        correlation,
+        singular,
+        cost: (first, cost),
+        iterations: done,
+    })
 }

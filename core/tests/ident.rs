@@ -159,23 +159,25 @@ fn free() -> Vec<Free> {
     let at = |name: &str| Params::NAMES.iter().position(|n| *n == name).unwrap();
     vec![
         // Inertias: JSBSim c172p's, scaled by the loading (README: from its geometry, not measured): 15 %.
-        Free { index: at("ixx"), prior: 1.0, sigma: 0.15, bounds: (0.5, 2.5) },
-        Free { index: at("iyy"), prior: 1.0, sigma: 0.15, bounds: (0.5, 2.0) },
-        Free { index: at("izz"), prior: 1.0, sigma: 0.15, bounds: (0.5, 2.0) },
+        Free { index: at("ixx"), prior: 1.0, sigma: 0.15, bounds: (0.5, 2.5), cases: Free::ALL },
+        Free { index: at("iyy"), prior: 1.0, sigma: 0.15, bounds: (0.5, 2.0), cases: Free::ALL },
+        Free { index: at("izz"), prior: 1.0, sigma: 0.15, bounds: (0.5, 2.0), cases: Free::ALL },
         // Tailplane: area from JSBSim (unverified, the real tail is larger), slope 0.9 Helmbold: 20 %.
-        Free { index: at("tail_lift_slope"), prior: 1.0, sigma: 0.2, bounds: (0.4, 2.0) },
+        Free { index: at("tail_lift_slope"), prior: 1.0, sigma: 0.2, bounds: (0.4, 2.0), cases: Free::ALL },
         // Downwash 2 / (pi A) at the tail: lifting-line theory, 20 %.
-        Free { index: at("downwash"), prior: 1.0, sigma: 0.2, bounds: (0.3, 2.0) },
+        Free { index: at("downwash"), prior: 1.0, sigma: 0.2, bounds: (0.3, 2.0), cases: Free::ALL },
         // Roll damping: lifting-line relief (A + 2) / (A + 4), theory: 10 %.
-        Free { index: at("wing_roll_relief"), prior: 1.0, sigma: 0.1, bounds: (0.3, 1.5) },
+        Free { index: at("wing_roll_relief"), prior: 1.0, sigma: 0.1, bounds: (0.3, 1.5), cases: Free::ALL },
         // Fin: area from JSBSim, slope 0.9 Helmbold: 20 %.
-        Free { index: at("fin_lift_slope"), prior: 1.0, sigma: 0.2, bounds: (0.4, 2.0) },
+        Free { index: at("fin_lift_slope"), prior: 1.0, sigma: 0.2, bounds: (0.4, 2.0), cases: Free::ALL },
         // Fuselage: DATCOM-order priors (airframe.rs), wide.
-        Free { index: at("fuselage_side"), prior: 1.0, sigma: 0.5, bounds: (0.0, 3.0) },
-        Free { index: at("fuselage_side_x"), prior: 0.0, sigma: 1.0, bounds: (-2.0, 2.5) },
+        Free { index: at("fuselage_side"), prior: 1.0, sigma: 0.5, bounds: (0.0, 3.0), cases: Free::ALL },
+        Free { index: at("fuselage_side_x"), prior: 0.0, sigma: 1.0, bounds: (-2.0, 2.5), cases: Free::ALL },
         // Munk in pitch: slender-body volume 2.3 m^3; Multhopp's upwash ahead of the wing can double or triple it.
-        Free { index: at("munk_pitch"), prior: 1.0, sigma: 1.0, bounds: (0.3, 6.0) },
-        Free { index: at("munk_yaw"), prior: 1.0, sigma: 0.5, bounds: (0.2, 3.0) },
+        Free { index: at("munk_pitch"), prior: 1.0, sigma: 1.0, bounds: (0.3, 6.0), cases: Free::ALL },
+        Free { index: at("munk_yaw"), prior: 1.0, sigma: 0.5, bounds: (0.2, 3.0), cases: Free::ALL },
+        // The high wing's interference dihedral (DATCOM's estimate, 2.4 deg in airframe.rs) is uncertain to about its size.
+        Free { index: at("wing_dihedral"), prior: 0.0, sigma: 0.04, bounds: (-0.08, 0.08), cases: Free::ALL },
     ]
 }
 
@@ -243,15 +245,14 @@ fn identify_against_the_flight_estimated_modes_of_nasa_tm_80163() {
         "IDENT | fit | cost (sum of squared whitened residuals, data and priors) {:.2} -> {:.2} in {} iterations",
         fit.cost.0, fit.cost.1, fit.iterations
     );
-    let a = fit.params.to_array();
     for (k, f) in free.iter().enumerate() {
-        let moved = (a[f.index] - f.prior) / f.sigma;
+        let moved = (fit.values[k] - f.prior) / f.sigma;
         println!(
             "IDENT | parameter | {} | prior {:.3} +- {:.3} | fitted {:.3} +- {:.3} | {:+.1} prior sigma | {}",
             Params::NAMES[f.index],
             f.prior,
             f.sigma,
-            a[f.index],
+            fit.values[k],
             fit.sigma[k],
             moved,
             if moved.abs() > 2.0 { "FLAGGED: moved more than two prior sigma" } else { "within its prior" }
@@ -397,15 +398,15 @@ fn report(tag: &str, free: &[Free], targets: &[Target], fit: &ident::Fit) {
         "IDENT | {tag} fit | cost (sum of squared whitened residuals, data and priors) {:.2} -> {:.2} in {} iterations",
         fit.cost.0, fit.cost.1, fit.iterations
     );
-    let a = fit.params.to_array();
     for (k, f) in free.iter().enumerate() {
-        let moved = (a[f.index] - f.prior) / f.sigma;
+        let moved = (fit.values[k] - f.prior) / f.sigma;
         println!(
-            "IDENT | {tag} parameter | {} | prior {:.3} +- {:.3} | fitted {:.3} +- {:.3} | {:+.1} prior sigma | {}",
+            "IDENT | {tag} parameter | {}{} | prior {:.3} +- {:.3} | fitted {:.3} +- {:.3} | {:+.1} prior sigma | {}",
             Params::NAMES[f.index],
+            if f.cases == Free::ALL { String::new() } else { format!(" (cases {}-{})", f.cases.0, f.cases.1 - 1) },
             f.prior,
             f.sigma,
-            a[f.index],
+            fit.values[k],
             fit.sigma[k],
             moved,
             if moved.abs() > 2.0 { "FLAGGED: moved more than two prior sigma" } else { "within its prior" }
@@ -444,8 +445,30 @@ fn identify_against_both_flight_sets_jointly() {
     targets.extend(cr_targets.into_iter().map(|t| Target { condition: t.condition + offset, ..t }));
     let s = session(HEIGHT, 50.0, &LOADED);
     let (veh, env, _, _) = s.c172_parts().unwrap();
-    let free: Vec<Free> = free().into_iter().filter(|f| !["ixx", "iyy", "izz"].contains(&Params::NAMES[f.index])).collect();
-    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 30).expect("the fit ran");
+    // Each airplane has its own inertias and centre of mass (Langley's 172 and Kansas's 172M, loaded differently,
+    // weighed by their own crews): nuisance parameters, one set per data set, the centre of mass about its stated
+    // station within 1 in (0.025 m). First those alone, the airframe held; then the airframe's parameters with them.
+    //
+    // Measured (12 December 2026, the fee4cb7 airframe): cost 141 -> 79 with the loadings alone (Langley's centre of
+    // mass 0.048 +- 0.018 m ahead of its stated station, its roll inertia 1.45 +- 0.10 times the model's; Kansas's
+    // 0.064 +- 0.016 m behind); 141 -> 73 with the airframe free too, no airframe parameter moving more than one of
+    // its prior sigma. The two sets' disagreement on stiffness and roll damping is their loadings', not the
+    // airframe's, and the airframe is kept as it was identified.
+    let at = |name: &str| Params::NAMES.iter().position(|n| *n == name).unwrap();
+    let n = cases.len();
+    let mut loading: Vec<Free> = Vec::new();
+    for range in [(0, offset), (offset, n)] {
+        for name in ["ixx", "iyy", "izz"] {
+            loading.push(Free { index: at(name), prior: 1.0, sigma: 0.15, bounds: (0.5, 2.5), cases: range });
+        }
+        loading.push(Free { index: at("cg_x"), prior: 0.0, sigma: 0.025, bounds: (-0.1, 0.1), cases: range });
+    }
+    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &loading, 40).expect("the fit ran");
+    report("joint, loadings alone", &loading, &targets, &fit);
+    assert!(fit.cost.1 <= fit.cost.0);
+    let mut free: Vec<Free> = free().into_iter().filter(|f| !["ixx", "iyy", "izz"].contains(&Params::NAMES[f.index])).collect();
+    free.extend(loading);
+    let fit = ident::fit(veh, env, &mut cases, &targets, &Params::NOMINAL, &free, 40).expect("the fit ran");
     report("joint", &free, &targets, &fit);
     assert!(fit.cost.1 <= fit.cost.0);
 }

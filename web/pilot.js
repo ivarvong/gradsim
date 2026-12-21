@@ -95,11 +95,19 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
 //     nose down, and a pull is not followed (below that height the warning is the flare's). On the ground with the
 //     power back it lowers the nose wheel.
 // Gains are CHOSEN on the core (scripts/feel/keys.mjs measures them; test/keyhold.test.mjs seals the response).
+// `pitch.bleed` (s), CHOSEN 2026-12-13 on core b9b5e862 (fd-highalpha ecbc82c, scripts/fd/keyhold-lead.sh):
+//   - The integral learnt on the ground (the nose wheel's lift) bleeds on this time constant after lift-off while a key
+//     is held. Without the bleed it stood in for a pull at the 20 degree limit: a held pull from 55 KIAS took the nose
+//     to 21.6 degrees with the yoke near zero.
+//   - At 1.0 s the nose stops at 20.2 degrees.
+//   - The yoke across lift-off is the same as without the bleed to 0.01 for the first 0.3 s, and 0.02 lower by 0.6 s.
+//     There is no step. One frame's dip to 0.07 at the wheels' last contact is there with or without the bleed.
+//   - The key feel (test/keyhold.test.mjs) is unchanged to the millisecond and the hundredth of a degree.
 const RAD = Math.PI / 180;
 export const KEYHOLD = {
   roll: { slew: 120, bite: 0.6, ramp: 0.25, kAngle: 0.4 / RAD, kRate: 0.1 / RAD, stop: 0, level: 1.5 * RAD, limit: 45 * RAD },
   pitch: { slew: 10, rate: [4 * RAD, 9 * RAD], ramp: 0.4, lead: 3 * RAD, kAngle: 0.08 / RAD, kRate: 0.03 / RAD, kIntegral: 0.1 / RAD, integralLimit: 0.7,
-    stop: 0.04, rotate: 9 * RAD, limit: 20 * RAD, stallRate: 3 * RAD, stallAgl: 10, lower: 2 * RAD, groundPower: 0.5 },
+    stop: 0.04, rotate: 9 * RAD, limit: 20 * RAD, stallRate: 3 * RAD, stallAgl: 10, lower: 2 * RAD, groundPower: 0.5, bleed: 1.0 },
 };
 
 /** A hand that has not flown yet: no attitude held. */
@@ -171,6 +179,12 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
       // The steady elevator is learnt while the attitude is held, not while a key moves it (a long pull would wind it
       // up); on the ground it is what lifts the nose wheel, and it is learnt only once there is the speed to rotate.
       if (s.onGround ? ratio < 1.6 : dir === 0) st.integral = clamp(st.integral + P.kIntegral * err * dt, -P.integralLimit, P.integralLimit);
+      // What was learnt on the ground is the nose wheel's lift, not the air's steady elevator. Carried into the air under
+      // a held key (where nothing is learnt) it would stand in for a pull at the limit; it bleeds away over `bleed`
+      // seconds from lift-off, smoothly, until the key is let go and the air's own value is learnt.
+      if (s.onGround) st.ground = true;
+      else if (dir === 0) st.ground = false;
+      else if (st.ground) st.integral *= Math.exp(-dt / P.bleed);
       want = clamp(st.integral + sp * (P.kAngle * err + P.kRate * (command - rate)), -1, 1);
     }
     h.pitch = clamp(h.pitch + clamp(want - h.pitch, -P.slew * dt, P.slew * dt), -1, 1);
@@ -221,7 +235,16 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
  * 1.98, 0.55 from 15 ft at 3.1 with no balloon, 0.6 balloons 2.5 m and arrives at 4.6 m/s, whole. 0.65: 1.29 and 1.94,
  * 0.6: 1.46 and 1.82, with a third of the circle 0.05 to 0.1 m/s harder each step. Flaps 30 gives up 0.1 m/s to 0.75
  * (half the circle 2.3 and 1.7 against 2.2 and 1.75).
- * The whole circle is 0.70 of the elevator at rotation speed.
+ * RE-MEASURED 2026-12-13 on core b9b5e862 (fd-highalpha ecbc82c: the sourced tail with CR-168912's elevator power, and
+ * the convected slipstream), NOW 0.62. Same criterion; test/flight-page-touch.test.mjs flown at each throw:
+ *   - 0.70: a third to half of the circle balloons 6.5 m and collapses the gear.
+ *   - 0.65: still balloons.
+ *   - 0.60 and 0.62: no balloon, main wheels first, on the runway; the thumb lifted in the flare lands as the held
+ *     flare does.
+ *   - 0.50 under-flares: half the circle from 10 ft arrives at 2.1 m/s, and a full pull at 65 kt is only 0.355 of the
+ *     stick.
+ * `centre.pitch` stays 1.0: at 0.7 s and below, "it relaxes over a second" fails.
+ * The whole circle is 0.62 of the elevator at rotation speed.
  * `centre.pitch`: the time constant (s) of the pitch stick's return when the finger lifts, CHOSEN 1.0 from the same
  * flare with the thumb lifted 1, 2 and 3 s into it (a phone pilot does), so that the stick relaxes and does not jump.
  * RE-MEASURED with the above: from 10 ft, half the circle let go lands at 2.1, 1.7 and 1.2 m/s (at the yoke's 0.16 s:
@@ -250,7 +273,7 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
  * seconds later 0.007, then zero; the climb is the same as with no pull before the power (test: a go-around). At
  * throw 0.70 on a21aadbe: 0.126, 0.046, 0.006, zero.
  */
-export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.70, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
+export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.62, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
 
 /** The circle's curve: travel u (0..1 past the dead centre) to the share of the throw, u (soft + (1 - soft) u^2). */
 export const handCurve = (x, soft = HAND.soft) => { const u = Math.min(1, Math.abs(x)); return Math.sign(x) * u * (soft + (1 - soft) * u * u); };
@@ -301,14 +324,20 @@ export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE, near = null
 //   Air: the ball. Lateral specific force is what the inclinometer shows; the rudder goes to the side the ball is on
 //     ("step on the ball"), with an integrator for the steady part (climb power, a turn's adverse yaw).
 
-/** Gains, CHOSEN on the core (test/pilot.test.mjs): take-off from HPN 16 within 2 m of the centreline, ball within a quarter. */
+/**
+ * Gains, CHOSEN on the core (test/pilot.test.mjs): take-off from HPN 16 within 2 m of the centreline, ball within a quarter.
+ * The air gains were re-chosen on core b9b5e862 (fd-highalpha ecbc82c, 2026-12-13) with scripts/fd/lateral-gains.mjs, on
+ * the same criterion. At 6 and 9, chosen on the first core, the ball loop left the flight-matched Dutch roll at about
+ * 0.01-0.04 damping, and 0.094 g in the climb. At 3 and 2: 0.020 g, and the damping after a pedal pulse is at least
+ * 0.10 at Vref, cruise, Vy and a glide, light and heavy, and at least 0.054 with both gains doubled.
+ */
 export const ASSIST = {
   // Ground. Look-ahead in seconds and metres: the heading asked for is the line's, turned towards the line by the
   // angle that would reach it `lead` seconds (at least `leadMin` metres) ahead, at most `capture` radians.
   lead: 2.5, leadMin: 25, capture: 0.26,
   kHeading: 3.2, kRate: 0.9, kIntegral: 1.6, integralLimit: 0.8,
   // Air. Rudder per g of the ball's displacement and its integral per second; never more than `airLimit` of the pedal.
-  kBall: 6.0, kBallIntegral: 9.0, airLimit: 0.6,
+  kBall: 3.0, kBallIntegral: 2.0, airLimit: 0.6,
   // Wash out the steady rate in a turn. A ball-only loop chased gusts
   // into alternating full pedal deflections on short final in light turbulence.
   yawTau: 1.5, yawDamping: 1.4,

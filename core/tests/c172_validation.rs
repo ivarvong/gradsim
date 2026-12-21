@@ -1501,7 +1501,7 @@ fn short_field_takeoff_against_the_phak_chart() {
     // Sea level, 15 C: between the 10 C and 20 C columns.
     check("Short-field take-off ground roll, S.L. 15 C", 892.5, sl.0, 0.15, true, Expect::Pass, "ft", src);
     check("Short-field take-off over 50 ft, S.L. 15 C", 1627.5, sl.1, 0.15, true, Expect::Pass, "ft", src);
-    check("Short-field take-off ground roll, 5,000 ft 30 C", 1620.0, high.0, 0.15, true, Expect::Miss, "ft", src);
+    check("Short-field take-off ground roll, 5,000 ft 30 C", 1620.0, high.0, 0.15, true, Expect::Pass, "ft", src);
     check("Short-field take-off over 50 ft, 5,000 ft 30 C", 3160.0, high.1, 0.15, true, Expect::Miss, "ft", src);
     check("Hot and high over sea level, ground roll ratio", 1620.0 / 892.5, high.0 / sl.0, 0.15, true, Expect::Pass, "", src);
     check(
@@ -1874,7 +1874,11 @@ fn best_power_mixture(s: &Session) -> f64 {
 fn the_engine_and_propeller_in_flight() {
     // Rate of climb at Vy against height, full throttle, leaned for best power above 3,000 ft.
     let climb = |alt_ft: f64, kias: f64| {
-        let mut s = kffa_session(&Scenario::default(), alt_ft.max(500.0) * FT, kias * KT);
+        // Spawned at the true airspeed of `kias` (standard density ratio), not at `kias` as a true airspeed: at
+        // 8,000 ft that was 9 kt slow, and the 45 s window spent about 60 ft/min of climb accelerating (the trimmed
+        // climbs in tests/qtg.rs, which start at the right speed, were 60 ft/min above these at the same points).
+        let sigma = (1.0 - 6.875_6e-6 * alt_ft.max(500.0)).powf(4.255_9);
+        let mut s = kffa_session(&Scenario::default(), alt_ft.max(500.0) * FT, kias * KT / sigma.sqrt());
         let m = if alt_ft > 3000.0 { best_power_mixture(&s) } else { 1.0 };
         fly_at(&mut s, kias, 1.0, m, 2, 45.0, &|x| x.vertical_speed / FT * 60.0)
     };
@@ -1889,7 +1893,8 @@ fn the_engine_and_propeller_in_flight() {
             got,
             0.15,
             true,
-            // At 12,000 ft the engine model has about 6 % less power than the handbook's cruise table implies there.
+            // At 12,000 ft the model climbs faster than the handbook (174 against 145 ft/min, spawned at the right
+            // speed; tests/qtg.rs's figure 5-5 rows agree within 30 ft/min there).
             if alt >= 12000.0 { Expect::Miss } else { Expect::Pass },
             "ft/min",
             "C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291)",

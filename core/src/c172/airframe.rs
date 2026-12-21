@@ -1,14 +1,19 @@
 //! The Cessna 172P's airframe as data: lifting strips, fuselage, propeller, gear, structure points.
 //!
 //! Sources. Reference geometry, mass and inertia: JSBSim `c172p.xml` (wing 174 ft^2, span 35.8 ft,
-//! chord 4.9 ft, horizontal tail 21.9 ft^2 at 15.7 ft, vertical tail 16.5 ft^2, Ixx/Iyy/Izz
+//! chord 4.9 ft, tail arm 15.7 ft, Ixx/Iyy/Izz
 //! 948/1346/1967 slug ft^2, aero reference 2.2 in aft and 22.9 in above the CG, eye point).
 //! Planform taper, washout and dihedral: Cessna 172 type data (NACA 2412, +1.5 deg root to
 //! -1.5 deg tip, 1.73 deg dihedral). Lift slopes: Helmbold's finite-wing formula.
 //! Wing-fuselage interference of a high wing is represented as extra effective dihedral (DATCOM estimate).
+//! Tail surfaces: areas from Jane's All the World's Aircraft 1977-78 (secondary: horizontal tail 36.09 ft^2,
+//! tailplane 21.56 and elevators 14.53; fin 11.24 and rudder 7.43 ft^2); horizontal tail span 135.14 in and
+//! stabilizer incidence -3 deg 30 min from the Cessna 172 service manual 1977-86, D2065-3-13, fig. 1-1 (primary).
+//! JSBSim's 21.9 ft^2 is the tailplane's area alone.
 //! Calibrated against performance, and labelled so in the tests: wing `cl_max`, the wing rigging
-//! datum (+1 deg), fuselage `drag_area.x`, tailplane incidence, propeller curve.
-use super::aero::{helmbold, Fuselage, Hinge, Plane, Section, Side, Strip, Wash};
+//! datum (+1 deg), fuselage `drag_area.x`, propeller curve. Identified from flight (NASA CR-168912, TM-80163;
+//! `tests/ident.rs`): the tail's efficiency, the elevator's effect, the fuselage's side force and Munk volumes.
+use super::aero::{helmbold, Fuselage, Hinge, Plane, Section, Side, Slice, Strip, Wash};
 use crate::frames::{v, Body, V};
 use crate::num::{self, Angle};
 use crate::vehicle::{Braking, GearLeg, Part, Steering, Tread, Tyre};
@@ -16,9 +21,61 @@ use core::f64::consts::PI;
 
 pub const WING_AREA: f64 = 16.17;
 pub const WING_SPAN: f64 = 10.91;
-const TAIL_SPAN: f64 = 3.45;
+/// 135.14 in (service manual D2065-3-13, fig. 1-1).
+const TAIL_SPAN: f64 = 135.14 * 0.0254;
+const FT2: f64 = 0.3048 * 0.3048;
+// IDENTIFIED jointly from NASA TM-80163's modes (Langley's 172, 1,025 kg at 28.8 % MAC) and NASA CR-168912's
+// derivatives (KU's 172M, 2,098 lb at 24 % MAC), `tests/ident.rs::identify_against_both_flight_sets_jointly`, every
+// value within its prior; one condition of each set held out. The two sets disagree on static stiffness: alone,
+// CR-168912's Cm_alpha (-0.51 at CL 0.35) puts the neutral point near 35 % MAC, ahead of the certified aft limit
+// (47.3 in, 36.6 % MAC), and TM-80163's short periods need a stiffer airplane; the joint fit leaves both 2-5 sigma off
+// (lab notebook, section 6). Fitted with the fuselage's crossflow slices in place (`aero::Slice`). On the sourced tail
+// arm and fin planform the joint fit asks TAIL_EFFICIENCY x 1.08 (adopted: 0.745 -> 0.806, which also keeps Cm_q,
+// arm squared, from falling with the 10 % shorter arm) and DOWNWASH x 1.13 (inside its prior, not adopted: with it the
+// nose wheel lifts at a walk under full power and stick aft) (lab notebook, section 10).
+/// The tailplane's lift relative to its strips' (dynamic-pressure ratio and carry-over at the tail): 0.81 +- 0.09.
+const TAIL_EFFICIENCY: f64 = 0.806;
+/// The elevator's lift per radian over the tailplane's per radian of angle of attack. IDENTIFIED from NASA
+/// CR-168912's Cm_delta_e, -0.98 in flight: 0.512 at a tail efficiency of 0.875 and an arm of 4.79 m, scaled so the
+/// elevator's moment (efficiency x effect x arm) stays that one; 0.617 at 0.806 and 4.316 m. Thin-aerofoil theory gives
+/// 0.75 for the 40 % elevator chord, 14.53 of 36.09 ft^2.
+const ELEVATOR_EFFECT: f64 = 0.512 * 0.875 * 4.79 / (TAIL_EFFICIENCY * TAIL_ARM);
+/// The wing's roll damping relative to lifting-line theory's relief: 0.92 +- 0.06, from NASA CR-168912's Cl_p alone
+/// (-0.58 to -0.66, measured directly). TM-80163's roll-mode times to half ask 0.70-0.76, but they rest on that
+/// airplane's roll inertia, which was not measured; the joint fit holds this value (`tests/ident.rs`).
+const WING_ROLL_RELIEF: f64 = 0.92;
+/// The fin's lift relative to its strips': 0.86 +- 0.06 (DATCOM's sidewash and dynamic-pressure factor for a high
+/// wing, eta (1 + d sigma / d beta), comes to about 0.78).
+const FIN_EFFICIENCY: f64 = 0.86;
+/// The downwash at the tail relative to lifting-line theory's 2 CL / (pi A): 1.17 +- 0.18.
+const DOWNWASH: f64 = 1.17;
+/// The wing's effective dihedral beyond the geometric 1.73 deg: the high wing's interference with the fuselage.
+/// IDENTIFIED (NASA CR-168912's Cl_beta, with the joint fit above): 1.14 +- 0.25 deg; DATCOM's estimate was 2.4.
+const INTERFERENCE_DIHEDRAL: f64 = 1.14;
 const WING_AT: (f64, f64) = (-0.056, -0.58);
-const TAIL_ARM: f64 = 4.79;
+/// The tailplane's mean-aerodynamic-chord quarter point behind the reference centre of mass (station 44.59 in), m.
+/// NASA TM-80163 table I: tail length 4.36 m from its centre of mass at 28.8 % MAC (station 42.83 in), so station
+/// 214.5 in; the 1976 service manual's fig. 1-2 and the 172P handbook's fig. 1-1, scaled, put it at 210.4 to 214.3
+/// (lab notebook, section 10). It was 4.79 m (unsourced), 11 % long.
+const TAIL_ARM: f64 = (214.5 - 44.59) * 0.0254;
+/// The fin's planform from the same drawings, taken to the fuselage centre line as DATCOM takes a fin (section
+/// 5.3.1.1): at the tailcone's top (7.5 in above the centre line) the chord is 56 in, at the tip rib 48.25 in above it
+/// 31 in, leading edge swept 38 deg and trailing edge 15 deg, so 60 in at the centre line; the quarter-chord line runs
+/// from station 202.75 at the centre line to 241.5 at the tip (35 deg). 17.6 ft^2 to the centre line (Jane's 18.67
+/// with the tip cap).
+const FIN_ROOT_CHORD: f64 = 60.0 * 0.0254;
+const FIN_TIP_CHORD: f64 = 31.0 * 0.0254;
+const FIN_HEIGHT: f64 = 55.75 * 0.0254;
+const FIN_ROOT_Z: f64 = -0.25 + 7.5 * 0.0254;
+const FIN_QUARTER_CHORD: (f64, f64) = (202.75, 241.5);
+/// The fin's effective aspect ratio over its geometric one (span from the centre line): the end-plating of the
+/// fuselage and the tailplane at its root. ESTIMATE, DATCOM 5.3.1.1 (body effect about 1.5 for a fin span of 2.8
+/// body radii at the tail; the low tailplane adds little). FIN_EFFICIENCY is identified with it in place.
+const FIN_END_PLATE: f64 = 1.5;
+/// The fuselage drag area inside the slipstream (`aero::Fuselage::scrub_area`), m^2. ESTIMATE: the cowling,
+/// windshield, cabin and nose gear, about half the airframe's non-lifting drag area (the main gear legs, wheels and
+/// the wing struts' outer parts lie outside the jet's 0.67 m contracted radius).
+const SCRUB_AREA: f64 = 0.18;
 /// The wake's path from the wing's quarter chord to the tailplane's, m (the downwash lag's distance).
 pub const WAKE_TRAVEL: f64 = TAIL_ARM + WING_AT.0;
 /// Rigging: the rudder's ground-adjustable trim tab and the ailerons' rigging, as fixed angle-of-attack changes on the
@@ -79,8 +136,8 @@ fn wing() -> Vec<Strip> {
         }
     };
     let dihedral = Angle::from_degrees(1.73);
-    // Geometric dihedral plus 2.4 deg for high-wing fuselage interference; orients the normals only.
-    let effective = Angle::from_degrees(1.73 + 2.4);
+    // Geometric dihedral plus the high wing's interference; orients the normals only.
+    let effective = Angle::from_degrees(1.73 + INTERFERENCE_DIHEDRAL);
     let mean_chord = WING_AREA / WING_SPAN;
     let mut strips = Vec::new();
     for side in [Side::Left, Side::Right] {
@@ -105,7 +162,7 @@ fn wing() -> Vec<Strip> {
                 area: width * chord,
                 chord,
                 loading: num::sqrt(1.0 - eta * eta) * mean_chord / chord,
-                roll_relief: roll_relief(aspect),
+                roll_relief: WING_ROLL_RELIEF * roll_relief(aspect),
                 section,
                 // Ailerons span roughly the outer 40%.
                 hinge: if eta > 0.6 { Hinge::Aileron { effect: 0.40 * roll_relief(aspect), travel: 0.30, side } } else { Hinge::Fixed },
@@ -130,12 +187,13 @@ fn wing() -> Vec<Strip> {
 
 fn tailplane() -> Vec<Strip> {
     const STRIPS: usize = 2;
-    let (area, span) = (2.035, TAIL_SPAN);
+    // 36.09 ft^2 (Jane's): tailplane and elevators.
+    let (area, span) = (36.09 * FT2, TAIL_SPAN);
     let aspect = span * span / area;
     let section = Section {
-        lift_slope: 0.9 * helmbold(aspect),
+        lift_slope: 0.9 * TAIL_EFFICIENCY * helmbold(aspect),
         aspect,
-        slope_factor: 0.9,
+        slope_factor: 0.9 * TAIL_EFFICIENCY,
         zero_lift_alpha: 0.0,
         cl_max: 1.2,
         max_alpha: 0.30,
@@ -145,7 +203,8 @@ fn tailplane() -> Vec<Strip> {
         moment: 0.0,
     };
     let wing_aspect = WING_SPAN * WING_SPAN / WING_AREA;
-    let incidence = Angle::from_degrees(-2.0);
+    // -3 deg 30 min (service manual D2065-3-13, fig. 1-1).
+    let incidence = Angle::from_degrees(-3.5);
     let chord = area / span;
     let mut strips = Vec::new();
     for sign in [-1.0, 1.0] {
@@ -162,8 +221,8 @@ fn tailplane() -> Vec<Strip> {
                 loading: num::sqrt(1.0 - eta * eta),
                 roll_relief: roll_relief(aspect),
                 section,
-                hinge: Hinge::Elevator { effect: 0.65, travel: 0.44 },
-                wash: Wash::BehindWing { per_cl: 2.0 / (PI * wing_aspect) },
+                hinge: Hinge::Elevator { effect: ELEVATOR_EFFECT, travel: 0.44 },
+                wash: Wash::BehindWing { per_cl: DOWNWASH * 2.0 / (PI * wing_aspect) },
                 plane: Plane::Tailplane { span: TAIL_SPAN },
                 flap: None,
                 rig: 0.0,
@@ -174,13 +233,14 @@ fn tailplane() -> Vec<Strip> {
 }
 
 fn fin() -> Vec<Strip> {
-    const STRIPS: usize = 2;
-    let (area, height) = (1.533, 1.6);
-    let aspect = height * height / area;
+    const STRIPS: usize = 4;
+    let height = FIN_HEIGHT;
+    let area = 0.5 * (FIN_ROOT_CHORD + FIN_TIP_CHORD) * height;
+    let aspect = FIN_END_PLATE * height * height / area;
     let section = Section {
-        lift_slope: 0.9 * helmbold(aspect),
+        lift_slope: 0.9 * FIN_EFFICIENCY * helmbold(aspect),
         aspect,
-        slope_factor: 0.9,
+        slope_factor: 0.9 * FIN_EFFICIENCY,
         zero_lift_alpha: 0.0,
         cl_max: 1.2,
         max_alpha: 0.30,
@@ -189,14 +249,15 @@ fn fin() -> Vec<Strip> {
         induced: 1.0 / (PI * 0.8 * aspect),
         moment: 0.0,
     };
-    let chord = area / height;
     let strips = (0..STRIPS)
         .map(|i| {
             let width = height / STRIPS as f64;
             let up = (i as f64 + 0.5) * width;
             let eta = up / height;
+            let chord = FIN_ROOT_CHORD + (FIN_TIP_CHORD - FIN_ROOT_CHORD) * eta;
+            let station = FIN_QUARTER_CHORD.0 + (FIN_QUARTER_CHORD.1 - FIN_QUARTER_CHORD.0) * eta;
             Strip {
-                at: v(-TAIL_ARM, 0.0, -0.25 - up),
+                at: v(station_x(station), 0.0, FIN_ROOT_Z - up),
                 chord_dir: v(1.0, 0.0, 0.0),
                 normal: v(0.0, 1.0, 0.0),
                 area: width * chord,
@@ -291,17 +352,34 @@ pub fn airframe() -> Airframe {
     Airframe {
         strips: wing().into_iter().chain(tailplane()).chain(fin()).collect(),
         // Drag area along x: CALIBRATED to the handbook's cruise speed at 66 % power, 8,000 ft (112 KTAS at 2,500 rpm,
-        // C172P POH fig. 5-8 in NTSB docket item 40478291; `tests/c172_power.rs`). It was 0.31, set to a recalled glide.
-        // The fuselage's side force and split Munk volumes are in the model (`aero::Fuselage`) and identified in
-        // `tests/ident.rs`; with this tail they are held at slender-body theory and zero side force (lab notebook,
-        // section 6: the identified set with the sourced tail settles a flat spin).
+        // C172P POH fig. 5-8 in NTSB docket item 40478291; `tests/c172_power.rs`). It was 0.31, set to a recalled glide; 0.37 while the tailplane had only its fixed part's area (21.9 ft^2).
+        // IDENTIFIED jointly (see TAIL_EFFICIENCY), each within its prior: Munk volume in pitch 5.3 +- 2.4 m^3 with
+        // the wing attached. Small angles fix only the sum: the slender body's share is theory's 2.3 m^3 (it holds at
+        // any angle, so it shapes the spin), the 3.0 left rides on the wing's upwash (Multhopp's forebody and the
+        // destabilising terms the model has no structure for) and goes with it in the stall; in yaw 2.13 +- 0.8 m^3;
+        // linear side force 3.2 +- 0.5 m^2 (CY_beta -0.2 per rad of body, DATCOM order) at 1.05 +- 0.6 m forward
+        // of the centre of mass.
         fuselage: Fuselage {
-            drag_area: v(0.37, 1.0, 1.0),
+            drag_area: v(0.328, 1.0, 1.0),
             munk_volume: 2.3,
-            munk_upwash: 0.0,
-            munk_yaw: 2.3,
-            side_area: 0.0,
-            side_at: v(0.0, 0.0, 0.0),
+            munk_upwash: 3.0,
+            munk_yaw: 2.13,
+            side_area: 3.2,
+            side_at: v(1.05, 0.0, 0.2),
+            scrub_area: SCRUB_AREA,
+            // ESTIMATE from the three-view (service manual D2065-3-13 fig. 1-1: length 26 ft 11 in, cabin 39.5 in
+            // wide; firewall about 1.45 m ahead of the reference centre of mass, tail cone ending 5.8 m behind it):
+            // (centre x, z), planform, side, m. The cabin under the wing has no planform of its own (the wing's strips
+            // carry that flow), and the last slice's planform is mostly under the tailplane.
+            slices: [
+                Slice { at: (1.85, 0.10), plan: 0.90, side: 0.81 },
+                Slice { at: (0.90, 0.00), plan: 1.21, side: 1.49 },
+                Slice { at: (-0.43, 0.00), plan: 0.0, side: 2.11 },
+                Slice { at: (-1.80, -0.10), plan: 1.01, side: 1.31 },
+                Slice { at: (-3.00, -0.20), plan: 0.72, side: 1.08 },
+                Slice { at: (-4.20, -0.30), plan: 0.54, side: 0.90 },
+                Slice { at: (-5.30, -0.35), plan: 0.15, side: 0.60 },
+            ],
         },
         gear: gear(),
         structure: vec![

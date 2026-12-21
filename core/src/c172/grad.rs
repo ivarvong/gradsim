@@ -54,7 +54,7 @@
 //! | strip stall gate (`Section::coefficients`) | smooth logistic, but `min(1.0)` of the two gates, `min` of the stall angle, `max(1e-3)` of a cosine, `a <= pi/2 && sin(a) > 1e-3`, `cd_post.max(cd0)`, sign of `rel_separation` | of the operand or branch selected |
 //! | strip in still air (`local_flow`: `speed < 0.5`, no direction) | no force | zero |
 //! | wing wake (`airframe_wrench_with`: `sep < 1e-3` stored as exactly 0; `qs > 1.0`; downwash `max(0.12)`, `min(cap)`) | attached wing | no wake terms; the tail's `eta` is the constant 1 |
-//! | post-stall centre of pressure (`separated > 1e-3`), forebody crossflow (`separated < 1e-3`, `speed < 1`) | attached | zero |
+//! | post-stall centre of pressure (`separated > 1e-3`) | attached | zero |
 //! | ground effect (`ground_effect`: `x >= 0.758`, `max(0)`) | out of ground effect | zero |
 //! | slipstream (`thrust > 0.0`; `Slipstream::on`: behind the hub, the ramp's ends `min`/`max` along the strip, `inner.max(0)`, `abs` at the point nearest the axis, `reach.min(r)`; `share_of`: `axial.max(0)`; `behind`: `max(-0.1 increase)`) | strip outside the jet; standing still | no slipstream terms; of the bound |
 //! | slipstream momentum (`slipstream`: `max(0)`, `max(0.1)`, `max(0.5)`) | at the bound | of the bound |

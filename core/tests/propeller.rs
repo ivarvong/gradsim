@@ -176,3 +176,61 @@ fn static_thrust_coefficient() {
         "Chen's static pull on a 172 (ZS-MWL, O-320, McCauley 1C160), as cited in propeller.rs; unverified here",
     );
 }
+
+/// The model's maximum section lift falls with Mach number at 1.6 per unit (`propeller::CL_MAX_MACH`, NACA TN 1044:
+/// wings in flight). Full-scale propellers measured in the static and take-off range show almost none of that: NACA
+/// TR 684 (Hartman and Biermann 1940) figs. 5 and 6, propeller at 17.5 deg, static C_T 0.100 at tip Mach 0.35 and
+/// about 0.102 at 0.68; TR 639 figs. 9 and 10, C_T at J 0.2 the same from 628 to 942 ft/s tip speed. A declared
+/// row: the penalty is what holds the 172's static thrust coefficient near 0.095 (without it 0.116 at 1,600 rpm),
+/// so removing it needs the stalled section refitted with it; printed, not asserted, so the choice is visible.
+#[test]
+fn static_thrust_against_tip_mach() {
+    let prop = tr640_propeller(17.5);
+    let d: f64 = 75.0 * 0.0254;
+    let static_ct = |tip_mach: f64| {
+        let (rho, sound) = (1.225, 340.3);
+        let n = tip_mach * sound / (core::f64::consts::PI * d);
+        let w = n * 2.0 * core::f64::consts::PI;
+        prop.evaluate(w, rho, sound, v(0.0, 0.0, 0.0)).thrust / (rho * n * n * d.powi(4))
+    };
+    let (low, high) = (static_ct(0.35), static_ct(0.68));
+    let ratio = high / low;
+    let published = 0.102 / 0.100;
+    println!(
+        "VALIDATION | Static C_T at tip Mach 0.68 over 0.35, a 17.5 deg two-blade Clark Y propeller (model {low:.4} and {high:.4}) | {published:.4}  | {ratio:.4}  | 0.05  | {} | NACA TR 684 figs. 5, 6 (page images); TR 639 figs. 9, 10: no Mach loss in the take-off range; the model's TN 1044 penalty (wings) is a declared choice",
+        if (ratio - published).abs() <= 0.05 { "PASS" } else { "MISS" }
+    );
+}
+
+/// The take-off range, J 0 to 0.5: the 172's propeller at its static rpm and at TR 640's tip speed, and TR 640's
+/// 15, 17.5 and 20 deg propellers, thrust and power coefficients (printed; NACA TR 640 figs. 6 and 8 and TR 684 figs.
+/// 5 and 6 give the measured shapes: C_T falls about 9 % from J 0 to 0.4 at 20 deg and 30 % at 15 deg, C_P falls).
+#[test]
+fn takeoff_range_coefficients() {
+    let veh = vehicle();
+    let d: f64 = 75.0 * 0.0254;
+    let at = |prop: &Propeller, rpm: f64, j: f64| {
+        let (rho, sound) = (1.225, 340.3);
+        let w = rpm / RPM;
+        let n = w / (2.0 * core::f64::consts::PI);
+        let out = prop.evaluate(w, rho, sound, v(j * n * d, 0.0, 0.0));
+        (out.thrust / (rho * n * n * d.powi(4)), out.torque * w / (rho * n * n * n * d.powi(5)))
+    };
+    let props = [
+        ("172, 2,336 rpm", veh.propeller.clone(), 2336.0),
+        ("172, 1,600 rpm", veh.propeller.clone(), 1600.0),
+        ("TR 640 15 deg", tr640_propeller(15.0), 1600.0),
+        ("TR 640 17.5 deg", tr640_propeller(17.5), 1600.0),
+        ("TR 640 20 deg", tr640_propeller(20.0), 1600.0),
+    ];
+    for (name, prop, rpm) in props {
+        let line: Vec<String> = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
+            .iter()
+            .map(|&j| {
+                let (ct, cp) = at(&prop, rpm, j);
+                format!("J {j:.1}: {ct:.4} {cp:.4}")
+            })
+            .collect();
+        println!("TAKEOFF RANGE | {name} | C_T C_P | {}", line.join(" | "));
+    }
+}
