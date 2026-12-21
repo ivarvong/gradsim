@@ -990,7 +990,9 @@ impl C172 {
         let (power, _) = self.radio_power(&systems, &panel, &electrical);
         let at = self.position(env, t, m, 0.0);
         let heading = instruments::true_attitude(&sensed)[2] / core::f64::consts::PI * 180.0;
-        let radios = radios::advance(&d.systems.radios, &panel, &power, &at, heading, dt);
+        // The Sun, for the ADF's night effect, only while it points (the world knows the time with a weather record).
+        let sun = if power.adf && panel.get(id::ADF_MODE) == radios::ADF_ADF { env.sun_elevation(t, m.pos) } else { None };
+        let radios = radios::advance(&d.systems.radios, &panel, &power, &at, heading, sun, t.seconds(), dt);
         let systems = Systems { radios, ..systems };
         Discrete { turbulence, gusts: d.gusts.map(|g| g.advance(dt)), flaps, engine, systems, panel, electrical, fuel, ..*d }
     }
@@ -1130,14 +1132,16 @@ impl C172 {
         env: &E,
         t: Time,
         m: &Motion,
-    ) -> (radios::Dme, radios::Adf, radios::Transponder) {
+    ) -> (radios::Dme, radios::Adf, radios::Transponder, radios::Audio) {
         let (power, xpdr) = self.radio_power(systems, panel, electrical);
         let encoder = !systems.has(System::Encoder);
         let at = self.position(env, t, m, 0.0);
+        let nav = self.receivers(systems, panel, electrical, env, t, m, 0.0);
         (
             radios::dme(&systems.radios),
             radios::adf(&systems.radios, panel, &power, &at),
             radios::transponder(&systems.radios, panel, xpdr, encoder, systems.instruments.last_altitude),
+            radios::audio(&systems.radios, panel, &power, &nav, &at),
         )
     }
 

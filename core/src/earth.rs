@@ -244,6 +244,12 @@ impl<T: Scalar> Env<T> for Earth {
         let e = crate::atmos::moist::saturation_pressure(s.dew_point.min(s.temperature));
         Some(crate::atmos::moist::EPSILON * e / (s.pressure - e).max(1.0))
     }
+    fn sun_elevation(&self, t: Time, pos: V<Inertial>) -> Option<f64> {
+        // The weather's valid time (`wx time`) at tick zero, and the flight's time since.
+        let utc = self.weather()?.utc?;
+        let Fix { lat, lon, .. } = self.fix(t, pos);
+        Some(crate::atmos::surface::sun_elevation(utc + t.seconds(), lat, lon))
+    }
     fn gravity(&self, _t: Time, pos: V<Inertial, T>) -> V<Inertial, T> {
         let r2 = pos.dot(pos);
         let r = num::sqrt(r2);

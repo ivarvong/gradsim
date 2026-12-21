@@ -234,7 +234,7 @@ pub fn observe<E: Env>(
     let truth = c172::instruments::true_attitude(&sensed);
     let mut r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m), controls.magnetos, inlet, &gauges, truth);
     r.nav = veh.receivers(&d.systems, &d.panel, &d.electrical, env, t, m, gauges.variation);
-    (r.dme, r.adf, r.transponder) = veh.radios(&d.systems, &d.panel, &d.electrical, env, t, m);
+    (r.dme, r.adf, r.transponder, r.audio) = veh.radios(&d.systems, &d.panel, &d.electrical, env, t, m);
     snap.indicated_airspeed = r.indicated_airspeed;
     snap.c172 = Some(r);
     snap.touchdown = s.discrete.systems.touchdown.and_then(|td| touchdown_terms(env, anchor, dt, &td));
@@ -598,6 +598,11 @@ pub const WIRE: &[Field] = &[
     ("transponder_lamp", |s| s.c172.map_or(0.0, |r| r.transponder.lamp as u32 as f64)),
     ("transponder_altitude", |s| s.c172.map_or(0.0, |r| r.transponder.altitude_ft)),
     ("transponder_altitude_valid", |s| s.c172.map_or(0.0, |r| r.transponder.altitude_valid as u32 as f64)),
+    ("audio_nav1", |s| s.c172.map_or(0.0, |r| r.audio.nav[0] as f64)),
+    ("audio_nav2", |s| s.c172.map_or(0.0, |r| r.audio.nav[1] as f64)),
+    ("audio_adf", |s| s.c172.map_or(0.0, |r| r.audio.adf as f64)),
+    ("audio_dme", |s| s.c172.map_or(0.0, |r| r.audio.dme as f64)),
+    ("audio_marker", |s| s.c172.map_or(0.0, |r| r.audio.marker as f64)),
 ];
 
 const GEAR_STATES: [&str; 4] = ["down", "up", "moving up", "moving down"];
@@ -627,7 +632,7 @@ pub fn to_wire(s: &Snapshot) -> Vec<f64> {
 pub fn schema_json(tick_hz: u32, errors: &[&str]) -> String {
     let list = |items: &mut dyn Iterator<Item = &str>| items.map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"schema\":{},\"core\":\"{}\",\"tick_hz\":{},\"control_scale\":{},\"controls\":[{}],\"fields\":[{}],\"status\":[{}],\"provenance\":[{}],\"errors\":[{}],\"vehicles\":[{}],\"vehicle_controls\":{{{}}},\"inlet_states\":[{}],\"gear_states\":[{}],\"chute_states\":[{}],\"limits\":[{}],\"sr71_tanks\":[{}],\"sr71_tank_capacity_kg\":[{}],\"flap_positions\":[{}],\"magneto_positions\":[{}],\"fuel_positions\":[{}],\"legacy_controls\":[{}],\"c172_neutral\":[{}],\"c172_limits\":[{}],\"c172_categories\":[\"utility\",\"normal\",\"outside\"],\"c172_systems\":[{}],\"c172_strikes\":[{}],\"c172_wheels\":[{}],\"c172_surfaces\":[{}],\"panel\":[{}],\"settable\":[{}]}}",
+        "{{\"schema\":{},\"core\":\"{}\",\"tick_hz\":{},\"control_scale\":{},\"controls\":[{}],\"fields\":[{}],\"status\":[{}],\"provenance\":[{}],\"errors\":[{}],\"vehicles\":[{}],\"vehicle_controls\":{{{}}},\"inlet_states\":[{}],\"gear_states\":[{}],\"chute_states\":[{}],\"limits\":[{}],\"sr71_tanks\":[{}],\"sr71_tank_capacity_kg\":[{}],\"flap_positions\":[{}],\"magneto_positions\":[{}],\"fuel_positions\":[{}],\"legacy_controls\":[{}],\"c172_neutral\":[{}],\"c172_limits\":[{}],\"c172_categories\":[\"utility\",\"normal\",\"outside\"],\"c172_systems\":[{}],\"c172_strikes\":[{}],\"c172_wheels\":[{}],\"c172_surfaces\":[{}],\"panel\":[{}],\"settable\":[{}],\"stations\":[{}]}}",
         SCHEMA_VERSION,
         CORE_VERSION,
         tick_hz,
@@ -678,5 +683,6 @@ pub fn schema_json(tick_hz: u32, errors: &[&str]) -> String {
             .collect::<Vec<_>>()
             .join(","),
         list(&mut (0..c172::panel::COUNT + c172::systems::System::ALL.len()).filter_map(c172::settable_name).collect::<Vec<_>>().iter().map(|s| s.as_str())),
+        crate::nav::stations().map(|(ident, kind)| format!("{{\"ident\":\"{ident}\",\"kind\":\"{kind}\"}}")).collect::<Vec<_>>().join(","),
     )
 }

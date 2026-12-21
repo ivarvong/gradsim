@@ -152,6 +152,10 @@ pub fn describe(field: &str) -> (&'static str, &'static str) {
         "dme_valid" | "adf_signal" | "marker_outer" | "marker_middle" | "marker_inner" | "transponder_replying" => ("bool", ""),
         "transponder_ident_active" | "transponder_lamp" | "transponder_altitude_valid" => ("bool", ""),
         "dme_range" => ("nm", "slant range to the DME's antenna"),
+        "audio_nav1" | "audio_nav2" | "audio_adf" | "audio_dme" => {
+            ("code", "station heard: its number in the schema's stations plus one; 0 silent")
+        }
+        "audio_marker" => ("code", "0 silent, 1 outer, 2 middle, 3 inner, 4 TEST"),
         "dme_ground_speed" => ("kt", "the slant range's closure rate, smoothed"),
         "dme_minutes" => ("min", "to the station at the DME's ground speed (0 when not closing)"),
         "adf_needle" => ("deg", "relative to the nose, clockwise"),

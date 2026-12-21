@@ -111,11 +111,11 @@ Units are SI unless given; `describe()` in `core/src/trajectory.rs` holds each f
 | `autopilot_trim` | fraction | the trim the autopilot's auto-trim has run in, added to the pilot's (it stays after a disconnect) |
 | `autopilot_glideslope` | bool | APR has captured the glideslope |
 | `autopilot_roll_servo`, `autopilot_pitch_servo` | fraction | the servos' travel added to the pilot's roll and pitch |
-| `dme_valid` | bool | schema 9: the DME is locked on a station |
+| `dme_valid` | bool | schema 9: the DME is locked on a station, or holding a lost one (13 s memory); false: dashes (searching, unusable sector, out of range) |
 | `dme_range` | nm | slant range to the DME's antenna |
 | `dme_ground_speed` | kt | the slant range's closure rate, smoothed (the ground speed only flying straight at the station) |
 | `dme_minutes` | min | time to the station at that speed (0 when not closing) |
-| `adf_needle` | deg | the ADF needle, relative to the nose, clockwise |
+| `adf_needle` | deg | the ADF needle, relative to the nose, clockwise, with its errors (quadrantal; night effect when the weather record has a `wx time`) |
 | `adf_bearing` | deg | the bearing read on the `adf_card` under the needle |
 | `adf_signal` | bool | a beacon received (the needle is live) |
 | `marker_outer`, `marker_middle`, `marker_inner` | bool | the marker lamps (blue, amber, white) |
@@ -124,6 +124,12 @@ Units are SI unless given; `describe()` in `core/src/trajectory.rs` holds each f
 | `transponder_ident_active` | bool | IDENT's special position pulse (18 s) |
 | `transponder_lamp` | bool | the reply lamp (IDENT or TST; there is no radar to interrogate it) |
 | `transponder_altitude`, `transponder_altitude_valid` | ft, bool | mode C: the pressure altitude (29.92 datum) to the nearest 100 ft |
+| `audio_nav1`, `audio_nav2`, `audio_adf`, `audio_dme` | code | the station each headset source hears: its number in the schema's `stations` plus one (0 silent: deselected on `audio`, no audio power, flagged, out of range or not locked) |
+| `audio_marker` | code | the marker receiver in the headset: 0 silent, 1 outer, 2 middle, 3 inner, 4 TEST |
+
+The schema's `stations` lists every station that identifies itself, `{ ident, kind }` with kind `vor`, `ils` or
+`ndb`, in a fixed order (appended only). web/sound.js keys each one's Morse ident from these fields; the keying is
+the host's, not the core's, so the sound never touches the flight.
 
 The attitude and heading indicators (`attitude_pitch`, `attitude_roll`, `heading_indicator`, schema 7) are now free
 gyros (`core/src/c172/instruments.rs`): the attitude gyro erects toward the apparent vertical at 8 deg/min, so it

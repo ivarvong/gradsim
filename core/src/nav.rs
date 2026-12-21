@@ -141,17 +141,100 @@ pub struct DmeSite {
     pub lat_deg: f64,
     pub lon_deg: f64,
     pub elevation_m: f64,
+    /// Magnetic variation (deg, west positive) the station's radials are measured against: NASR's, as for its VOR.
+    pub variation_west: f64,
+    /// Where NASR (NAV_RMK) calls the DME unusable.
+    pub unusable: &'static [Unusable],
+}
+
+/// A sector where a DME is unusable: radials `from` through `to` (deg magnetic, clockwise, both included), beyond
+/// `beyond_nm` and below `below_ft` (MSL). An unrestricted remark has 0 and infinity.
+pub struct Unusable {
+    pub from: f64,
+    pub to: f64,
+    pub beyond_nm: f64,
+    pub below_ft: f64,
+}
+
+const fn sector(from: f64, to: f64, beyond_nm: f64, below_ft: f64) -> Unusable {
+    Unusable { from, to, beyond_nm, below_ft }
+}
+const ANY: f64 = f64::INFINITY;
+
+impl DmeSite {
+    /// Whether NASR calls the DME unusable on magnetic radial `radial` (deg), `nm` out, at `ft` MSL.
+    pub fn unusable_at(&self, radial: f64, nm: f64, ft: f64) -> bool {
+        let r = radial.rem_euclid(360.0);
+        self.unusable.iter().any(|u| {
+            let inside = if u.from <= u.to { r >= u.from && r <= u.to + 1.0 } else { r >= u.from || r <= u.to + 1.0 };
+            inside && nm > u.beyond_nm && ft < u.below_ft
+        })
+    }
 }
 
 /// The DMEs, from FAA NASR (28-day cycle of 26 November 2026: NAV_BASE, NAV_RMK, ILS_DME). The three VOR/DMEs have
 /// their DME at the VOR (Deer Park's antenna 159.3 ft high, NAV_RMK: "DME ELEV: 159.3 3RD PARTY SURVEY 30 JUN 2011");
 /// Westchester's two localizers share one DME, channel 34X, between the runways (its two records give 444.2 and
-/// 445.8 ft; the mean). Beale's localizers have none.
+/// 445.8 ft; the mean). Beale's localizers have none. Unusable sectors from NAV_RMK, verbatim:
+/// - CMK: "DME UNUSBL 000-015 BYD 20 NM; 034-054 BYD 20 NM; 055-135 BYD 20 NM BLW 5000 FT; 180-200; 340-359 BYD 20 NM
+///   BLW 6000 FT"
+/// - DPK: "VOR/DME UNUSBL BYD 25 NM BLW 5,000 FT"; "DME UNUSBL 265-274 BYD 17 NM BLW 5,000 FT; 275-280; 281-015 BYD
+///   17 NM BLW 5,000 FT"
+/// - MYV: "DME UNUSBL 275-295 BYD 28 NM BLW 6000 FT"
+///
+/// A radial range is read as whole degrees through the end of its last ("000-015": 0.0 to 15.99...).
 pub const DMES: &[DmeSite] = &[
-    DmeSite { ident: "CMK", frequency_mhz: 116.60, channel: "113X", lat_deg: 41.28008941, lon_deg: -73.58132641, elevation_m: 692.8 * FT },
-    DmeSite { ident: "DPK", frequency_mhz: 117.70, channel: "124X", lat_deg: 40.79176669, lon_deg: -73.30367738, elevation_m: 159.3 * FT },
-    DmeSite { ident: "MYV", frequency_mhz: 110.80, channel: "45X", lat_deg: 39.09864475, lon_deg: -121.57305752, elevation_m: 61.6 * FT },
-    DmeSite { ident: "IHPN", frequency_mhz: 109.70, channel: "34X", lat_deg: 41.07735369, lon_deg: -73.71357758, elevation_m: 445.0 * FT },
+    DmeSite {
+        ident: "CMK",
+        frequency_mhz: 116.60,
+        channel: "113X",
+        lat_deg: 41.28008941,
+        lon_deg: -73.58132641,
+        elevation_m: 692.8 * FT,
+        variation_west: 12.0,
+        unusable: &[
+            sector(0.0, 15.0, 20.0, ANY),
+            sector(34.0, 54.0, 20.0, ANY),
+            sector(55.0, 135.0, 20.0, 5000.0),
+            sector(180.0, 200.0, 0.0, ANY),
+            sector(340.0, 359.0, 20.0, 6000.0),
+        ],
+    },
+    DmeSite {
+        ident: "DPK",
+        frequency_mhz: 117.70,
+        channel: "124X",
+        lat_deg: 40.79176669,
+        lon_deg: -73.30367738,
+        elevation_m: 159.3 * FT,
+        variation_west: 12.0,
+        unusable: &[
+            sector(0.0, 359.0, 25.0, 5000.0),
+            sector(265.0, 274.0, 17.0, 5000.0),
+            sector(275.0, 280.0, 0.0, ANY),
+            sector(281.0, 15.0, 17.0, 5000.0),
+        ],
+    },
+    DmeSite {
+        ident: "MYV",
+        frequency_mhz: 110.80,
+        channel: "45X",
+        lat_deg: 39.09864475,
+        lon_deg: -121.57305752,
+        elevation_m: 61.6 * FT,
+        variation_west: -16.0,
+        unusable: &[sector(275.0, 295.0, 28.0, 6000.0)],
+    },
+    DmeSite {
+        ident: "IHPN",
+        frequency_mhz: 109.70,
+        channel: "34X",
+        lat_deg: 41.07735369,
+        lon_deg: -73.71357758,
+        elevation_m: 445.0 * FT,
+        variation_west: 13.0,
+        unusable: &[],
+    },
 ];
 
 /// The DME paired with `frequency_mhz`, if one is tuned (within half a channel).
@@ -183,6 +266,22 @@ pub const NDBS: &[Ndb] = &[
     Ndb { ident: "SKU", frequency_khz: 261, lat_deg: 41.52801027, lon_deg: -74.04497472, elevation_m: 520.0 * FT, range_m: 25.0 * NM },
     Ndb { ident: "SW", frequency_khz: 335, lat_deg: 41.48580136, lon_deg: -74.22802225, elevation_m: 407.7 * FT, range_m: 25.0 * NM },
 ];
+
+/// Every station that identifies itself, in the order of the schema's `stations` (a host's audio reads an ident from
+/// it by number): the VORs, the localizers, the beacons. Each with what it is: "vor", "ils" or "ndb".
+pub fn stations() -> impl Iterator<Item = (&'static str, &'static str)> {
+    VORS.iter().map(|v| (v.ident, "vor")).chain(APPROACHES.iter().map(|a| (a.ident, "ils"))).chain(NDBS.iter().map(|n| (n.ident, "ndb")))
+}
+
+/// The number of the station named `ident` in `stations`.
+pub fn station(ident: &str) -> Option<usize> {
+    stations().position(|(i, _)| i == ident)
+}
+
+/// The beacon on `khz` and its number in NDBS.
+pub fn ndb_index(khz: i32) -> Option<(usize, &'static Ndb)> {
+    NDBS.iter().enumerate().find(|(_, n)| n.frequency_khz == khz)
+}
 
 /// The beacon on `khz`, if one is tuned.
 pub fn ndb_on(khz: i32) -> Option<&'static Ndb> {

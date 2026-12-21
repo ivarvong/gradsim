@@ -176,6 +176,7 @@ pub struct Readout {
     pub dme: super::radios::Dme,
     pub adf: super::radios::Adf,
     pub transponder: super::radios::Transponder,
+    pub audio: super::radios::Audio,
     /// Electrical: bus voltage (V), battery current (A, + charging), the low-voltage light.
     pub bus_voltage: f64,
     pub ammeter: f64,
@@ -332,6 +333,7 @@ pub fn readout(
         dme: Default::default(),
         adf: Default::default(),
         transponder: Default::default(),
+        audio: Default::default(),
         autopilot: sys.autopilot,
         bus_voltage: bus,
         ammeter: el.battery_current,

@@ -113,6 +113,11 @@ pub trait Env<T: Scalar = f64> {
     fn moisture(&self, _t: Time, _pos: V<Inertial>) -> Option<f64> {
         None
     }
+    /// The Sun's elevation at `pos`, radians above the horizon. `None` (the default) where the world keeps no date and
+    /// time; then nothing that depends on day and night (an ADF's night effect) acts. Plain numbers.
+    fn sun_elevation(&self, _t: Time, _pos: V<Inertial>) -> Option<f64> {
+        None
+    }
 }
 
 pub const SEA_LEVEL_DENSITY: f64 = 1.225;

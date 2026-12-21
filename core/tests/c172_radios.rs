@@ -95,7 +95,7 @@ fn the_dme_locks_and_its_ground_speed_is_the_closure_rate() {
     let (veh, env, anchor, mut s) = flying((lat, lon), 21.0, 3000.0, Earth::level(439.0 * FT));
     set(&mut s, id::NAV1_ACTIVE, 116_600);
     set(&mut s, id::DME_SOURCE, radios::DME_NAV1);
-    let s1 = fly(&veh, &env, &anchor, s, 1.0, straight(0.72));
+    let s1 = fly(&veh, &env, &anchor, s, 0.5, straight(0.72));
     let locking = wire(&look(&veh, &env, &anchor, &s1), "dme_valid");
     let s = fly(&veh, &env, &anchor, s1, 60.0, straight(0.72));
     let x = look(&veh, &env, &anchor, &s);
@@ -105,9 +105,9 @@ fn the_dme_locks_and_its_ground_speed_is_the_closure_rate() {
         locking == 0.0 && wire(&x, "dme_valid") == 1.0 && (speed - ground).abs() < 2.0 && (minutes - range / speed * 60.0).abs() < 0.05;
     row(
         "DME flown straight at CMK from 25 nm: ground speed and time to station",
-        "AIM 1-1-7; design (the slant range's closure rate)",
-        &format!("searching at 1 s; {ground:.1} kt over the ground"),
-        format!("{range:.2} nm, {speed:.1} kt, {minutes:.1} min; at 1 s valid {locking}"),
+        "AIM 1-1-7; KN 63 IM table 1-1 (search 1.0 s); design (the slant range's closure rate)",
+        &format!("searching at 0.5 s; {ground:.1} kt over the ground"),
+        format!("{range:.2} nm, {speed:.1} kt, {minutes:.1} min; at 0.5 s valid {locking}"),
         pass,
     );
     assert!(pass);
@@ -182,7 +182,7 @@ fn the_adf_points_at_frikk_and_parks_on_ant() {
     panel.values[id::ADF_MODE] = radios::ADF_ADF;
     let far = Position { lat, lon, altitude: 3000.0 * FT, height: 3000.0 * FT, variation: -13.0 };
     let power = Power { dme: true, adf: true, audio: true };
-    let r = radios::advance(&Radios { adf_needle: 33.0, ..Radios::default() }, &panel, &power, &far, 0.0, 1.0);
+    let r = radios::advance(&Radios { adf_needle: 33.0, ..Radios::default() }, &panel, &power, &far, 0.0, None, 0.0, 1.0);
     assert_eq!(r.adf_needle, 33.0);
     assert!(!radios::adf(&r, &panel, &power, &far).signal);
     // The marker lamps light on TEST only: NASR lists no marker beacons at Westchester or Beale.
@@ -259,4 +259,200 @@ fn mode_c_ignores_the_altimeter_setting_and_freezes_with_the_static_port() {
 
 fn panel_count() -> usize {
     simcore::c172::panel::COUNT
+}
+
+#[test]
+fn the_headset_hears_the_stations_the_audio_panel_selects() {
+    // 12 nm south of Carmel at 3,000 ft: NAV 1 on CMK (116.60), the DME on NAV 1, the ADF on FRIKK, the marker on TEST.
+    let site = nav::dme_on(116.60).unwrap();
+    let (lat, lon) = nav::displace(site.lat_deg, site.lon_deg, 201.0, 12.0 * NM);
+    let (veh, env, anchor, mut s) = flying((lat, lon), 21.0, 3000.0, Earth::level(439.0 * FT));
+    set(&mut s, id::NAV1_ACTIVE, 116_600);
+    set(&mut s, id::DME_SOURCE, radios::DME_NAV1);
+    set(&mut s, id::ADF_FREQUENCY, 407);
+    set(&mut s, id::ADF_MODE, radios::ADF_ADF);
+    set(&mut s, id::MARKER, radios::MARKER_TEST);
+    let all = radios::AUDIO_NAV1 | radios::AUDIO_DME | radios::AUDIO_ADF | radios::AUDIO_MKR;
+    set(&mut s, id::AUDIO, all);
+    let s = fly(&veh, &env, &anchor, s, 5.0, straight(0.72));
+    let x = look(&veh, &env, &anchor, &s);
+    let cmk = nav::station("CMK").unwrap() as f64 + 1.0;
+    // FRIKK is beyond its 15 nm from here: the ADF hears nothing.
+    assert_eq!(
+        [wire(&x, "audio_nav1"), wire(&x, "audio_nav2"), wire(&x, "audio_dme"), wire(&x, "audio_adf"), wire(&x, "audio_marker")],
+        [cmk, 0.0, cmk, 0.0, 4.0]
+    );
+    // Deselected, NAV 1 and the marker are silent; the DME still heard.
+    let mut s = s;
+    set(&mut s, id::AUDIO, radios::AUDIO_DME);
+    let x = look(&veh, &env, &anchor, &s);
+    assert_eq!([wire(&x, "audio_nav1"), wire(&x, "audio_dme"), wire(&x, "audio_marker")], [0.0, cmk, 0.0]);
+    // The schema lists the stations in that order, each with its kind.
+    let schema = simcore::snapshot::schema_json(120, &[]);
+    assert!(schema.contains("\"stations\":[{\"ident\":\"") && schema.contains("{\"ident\":\"FR\",\"kind\":\"ndb\"}"), "{schema}");
+    assert_eq!(nav::stations().nth(cmk as usize - 1), Some(("CMK", "vor")));
+}
+
+#[test]
+fn the_dme_is_silent_where_nasr_calls_it_unusable() {
+    // CMK (12 deg W): "DME UNUSBL ... 055-135 BYD 20 NM BLW 5000 FT; 180-200; ...". A radial is magnetic: true + 12.
+    let site = nav::dme_on(116.60).unwrap();
+    let at = |radial_mag: f64, nm: f64, ft: f64| {
+        let (lat, lon) = nav::displace(site.lat_deg, site.lon_deg, radial_mag - 12.0, nm * NM);
+        let p = Position { lat, lon, altitude: ft * FT, height: ft * FT - site.elevation_m, variation: -12.0 };
+        radios::slant_range(116.60, &p).map(|r| r / NM)
+    };
+    let cases = [
+        ("190 at 8 nm, 3,000 ft (180-200 at any range)", at(190.0, 8.0, 3000.0).is_none()),
+        ("210 at 8 nm, 3,000 ft", at(210.0, 8.0, 3000.0).is_some()),
+        ("100 at 25 nm, 4,000 ft (beyond 20, below 5,000)", at(100.0, 25.0, 4000.0).is_none()),
+        ("100 at 25 nm, 6,000 ft", at(100.0, 25.0, 6000.0).is_some()),
+        ("100 at 15 nm, 4,000 ft", at(100.0, 15.0, 4000.0).is_some()),
+        ("010 at 30 nm, 9,000 ft (beyond 20, any height)", at(10.0, 30.0, 9000.0).is_none()),
+    ];
+    let pass = cases.iter().all(|(_, ok)| *ok);
+    row(
+        "DME on CMK in and out of NASR's unusable sectors",
+        "FAA NASR NAV_RMK (CMK, 26 Nov 2026)",
+        "no reply in 180-200, 055-135 beyond 20 nm below 5,000 ft, 000-015 beyond 20 nm; a range elsewhere",
+        cases.iter().map(|(what, ok)| format!("{what}: {}", if *ok { "as NASR" } else { "WRONG" })).collect::<Vec<_>>().join("; "),
+        pass,
+    );
+    assert!(pass);
+    // Deer Park: "VOR/DME UNUSBL BYD 25 NM BLW 5,000 FT" on every radial; "275-280" at any range.
+    let dpk = nav::dme_on(117.70).unwrap();
+    assert!(dpk.unusable_at(90.0, 26.0, 4000.0) && !dpk.unusable_at(90.0, 24.0, 4000.0) && dpk.unusable_at(277.0, 3.0, 9000.0));
+    assert!(dpk.unusable_at(5.0, 18.0, 4000.0) && !dpk.unusable_at(20.0, 18.0, 4000.0), "281-015 wraps through north");
+}
+
+#[test]
+fn the_adf_errs_by_quadrant_and_wanders_at_night() {
+    let deg = std::f64::consts::PI / 180.0;
+    // Quadrantal: none on the axes, the most at the 45 deg points, of opposite sign in adjacent quadrants.
+    let q = |rel: f64| radios::adf_error(rel, 10.0 * NM, 261.0, None, 0.0, 0);
+    let axes = [0.0, 90.0, 180.0, -90.0].iter().all(|&r| q(r).abs() < 1e-9);
+    let peaks = (q(45.0) - radios::QUADRANTAL).abs() < 1e-9 && (q(135.0) + radios::QUADRANTAL).abs() < 1e-9;
+    row(
+        "ADF quadrantal error",
+        "ESTIMATE (no published size; 8200.1D 12.6 approach tolerance +-5 deg)",
+        &format!("0 on the axes; +-{} deg at the 45 deg points", radios::QUADRANTAL),
+        format!("{:.2} at 45, {:.2} at 135, {:.2} at 90", q(45.0), q(135.0), q(90.0)),
+        axes && peaks,
+    );
+    assert!(axes && peaks);
+    // Night effect: nothing by day or without a clock; at night the far beacon wanders and the near one does not.
+    let swing = |sun_deg: Option<f64>, nm: f64| {
+        (0..600).map(|k| radios::adf_error(0.0, nm * NM, 261.0, sun_deg.map(|e| e * deg), k as f64 * 0.5, 2).abs()).fold(0.0, f64::max)
+    };
+    let (day, unknown, dusk_far, night_far, dusk_near) =
+        (swing(Some(30.0), 24.0), swing(None, 24.0), swing(Some(-2.0), 24.0), swing(Some(-30.0), 24.0), swing(Some(-2.0), 5.0));
+    // ICAO's table carried in to 24 nm on 261 kHz: the sky wave 22 dB under the ground wave, asin(0.078) = 4.5 deg.
+    let r = radios::sky_wave(261.0, 24.0 * NM);
+    let pass = day == 0.0
+        && unknown == 0.0
+        && (r - 0.078).abs() < 0.003
+        && dusk_far > 3.5
+        && dusk_far <= 4.5
+        && night_far < dusk_far
+        && dusk_near < dusk_far;
+    row(
+        "ADF night effect over five minutes, SKU (261 kHz) at 24 nm and 5 nm",
+        "ICAO Annex 10 vol. I att. C 6.3.4 (extrapolated in); CASA NDB/ADF notes 4.1",
+        "none by day or without a clock; up to 4.5 deg at dusk at 24 nm, less in full night, less close in",
+        format!("day {day:.1}, no clock {unknown:.1}, dusk {dusk_far:.1}, night {night_far:.1}, dusk at 5 nm {dusk_near:.1} deg; sky/ground {r:.3}"),
+        pass,
+    );
+    assert!(pass);
+}
+
+#[test]
+fn the_dme_holds_its_reading_through_a_short_loss_then_searches() {
+    let site = nav::dme_on(116.60).unwrap();
+    let mut panel = Panel::running();
+    panel.values[id::NAV1_ACTIVE] = 116_600;
+    panel.values[id::DME_SOURCE] = radios::DME_NAV1;
+    let power = Power { dme: true, adf: true, audio: true };
+    // On the 213 radial (true 201) at 3,000 ft, then into the 180-200 sector (unusable at any range) at 8 nm.
+    let at = |radial: f64, nm: f64| {
+        let (lat, lon) = nav::displace(site.lat_deg, site.lon_deg, radial - 12.0, nm * NM);
+        Position { lat, lon, altitude: 3000.0 * FT, height: 3000.0 * FT - site.elevation_m, variation: -12.0 }
+    };
+    let dt = 0.1;
+    let mut r = Radios::default();
+    for k in 0..30 {
+        r = radios::advance(&r, &panel, &power, &at(213.0, 10.0 - k as f64 * 0.005), 0.0, None, 0.0, dt);
+    }
+    let locked = radios::dme(&r);
+    assert!(locked.valid);
+    let mut held = 0.0;
+    for k in 0..160 {
+        r = radios::advance(&r, &panel, &power, &at(190.0, 8.0), 0.0, None, 0.0, dt);
+        let (d, t) = (radios::dme(&r), (k as f64 + 1.0) * dt);
+        if d.valid {
+            assert!(d.range_nm == locked.range_nm && r.dme_lock < 0.0, "held at {t}: {d:?}");
+            held = t;
+        }
+    }
+    let pass = (held - radios::MEMORY).abs() < 0.15;
+    row(
+        "DME memory through a loss of signal (CMK's 180-200 sector)",
+        "Bendix/King KN 63 IM table 1-1 (memory 11 to 15 s); 3.1 (dashes in search)",
+        "the last reading held 13 s, then dashes",
+        format!("{:.2} nm held to {held:.1} s, then dashes", locked.range_nm),
+        pass,
+    );
+    assert!(pass);
+    // Back in coverage within the memory: the reading goes on at once, no new search.
+    let mut r = Radios::default();
+    for _ in 0..30 {
+        r = radios::advance(&r, &panel, &power, &at(213.0, 10.0), 0.0, None, 0.0, dt);
+    }
+    for _ in 0..20 {
+        r = radios::advance(&r, &panel, &power, &at(190.0, 8.0), 0.0, None, 0.0, dt);
+    }
+    r = radios::advance(&r, &panel, &power, &at(213.0, 10.0), 0.0, None, 0.0, dt);
+    assert!(radios::dme(&r).valid && r.dme_lock >= radios::LOCK_TIME);
+}
+
+#[test]
+fn the_adf_wanders_at_dusk_in_a_world_that_keeps_the_time() {
+    use simcore::atmos::{Column, Weather};
+    use simcore::env::Env;
+    // 20 nm south-east of Stewart's SKU (261 kHz), 3,000 ft, flying away from it on 13 December 2026: at 17:00 UTC
+    // (noon) and at 21:40 UTC (twenty minutes after sunset).
+    let ndb = nav::ndb_on(261).unwrap();
+    let (lat, lon) = nav::displace(ndb.lat_deg, ndb.lon_deg, 135.0, 20.0 * NM);
+    let errors = |utc: f64| {
+        let mut weather = Weather::new(Column::standard());
+        weather.utc = Some(utc);
+        let (veh, env, anchor, mut s) = flying((lat, lon), 135.0, 3000.0, Earth::level(439.0 * FT).with_weather(weather));
+        set(&mut s, id::ADF_FREQUENCY, 261);
+        set(&mut s, id::ADF_MODE, radios::ADF_ADF);
+        let mut worst: f64 = 0.0;
+        let mut sun = 0.0;
+        let mut s = fly(&veh, &env, &anchor, s, 5.0, straight(0.72));
+        for _ in 0..12 {
+            s = fly(&veh, &env, &anchor, s, 5.0, straight(0.72));
+            let x = look(&veh, &env, &anchor, &s);
+            let heading = x.heading.radians().to_degrees();
+            let (b, _) = nav::bearing_distance_to(x.at.lat().degrees(), x.at.lon().degrees(), ndb.lat_deg, ndb.lon_deg);
+            let want = (b - heading + 540.0).rem_euclid(360.0) - 180.0;
+            let quadrantal = radios::QUADRANTAL * (2.0 * want.to_radians()).sin();
+            let err = (wire(&x, "adf_needle") - want - quadrantal + 540.0).rem_euclid(360.0) - 180.0;
+            worst = worst.max(err.abs());
+            sun = Env::<f64>::sun_elevation(&env, simcore::time::Time::EPOCH, s.body.motion.pos).unwrap().to_degrees();
+        }
+        (worst, sun)
+    };
+    let (noon, sun_noon) = errors(1_797_181_200.0);
+    let (dusk, sun_dusk) = errors(1_797_198_000.0);
+    let pass = noon < 0.5 && dusk > 1.5 && sun_noon > 20.0 && sun_dusk < 0.0;
+    row(
+        "ADF on SKU from 20 nm at noon and after sunset, 13 Dec 2026",
+        "ICAO Annex 10 vol. I att. C 6.2.3.5, 6.3.4; NOAA solar equations (the Sun)",
+        "steady at noon (quadrantal only); wandering a few degrees after sunset",
+        format!("noon {noon:.2} deg (Sun {sun_noon:.0} deg up); dusk {dusk:.2} deg (Sun {sun_dusk:.0} deg)"),
+        pass,
+    );
+    assert!(pass);
 }

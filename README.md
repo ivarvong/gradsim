@@ -1890,11 +1890,25 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   | Breaker pulled | design | disengaged, servos free, trim stays | as designed |
 - **DME, ADF, marker lamps, transponder** (`radios.rs`; stations from FAA NASR, 28-day cycle of 26 November 2026, in
   `nav.rs`): the DME ranges on the DME paired with NAV 1 or NAV 2, or holds its channel; slant range, the closure rate
-  as ground speed, time to station; it locks in 1.5 s (ESTIMATE). DMEs: CMK 113X, DPK 124X (its antenna 159.3 ft),
-  MYV 45X, and Westchester's ILS/DME on 109.70 (34X); Beale's localizers have none. The ADF points at FR 407, IS 366
-  (compass locators, 15 nm), SKU 261 or SW 335 kHz (MH, 25 nm; AIM TBL 1-1-8), parks at 90 deg on ANT, and holds
-  without a signal; its errors (night effect, terrain, quadrantal) are not modelled. NASR lists no marker beacons at
-  either field: the lamps light on TEST. Mode C reports the static source's pressure altitude in 100 ft steps centred
+  as ground speed, time to station; it searches 1.0 s with dashes and holds a lost reading 13 s before searching again
+  (Bendix/King KN 63 installation manual, table 1-1: "Search Time 1.0 second nominal", "Memory Time 11 to 15
+  seconds"; 3.1: dashes in search). DMEs: CMK 113X, DPK 124X (its antenna 159.3 ft), MYV 45X, and Westchester's
+  ILS/DME on 109.70 (34X); Beale's localizers have none. Where NASR's remarks call a DME unusable (CMK's five sectors,
+  DPK's beyond 25 nm below 5,000 ft and three more, MYV's 275-295 beyond 28 nm below 6,000 ft), no reply arrives: FAA
+  Order 8200.1D calls such a facility "unsafe or unreliable" without saying how a receiver shows it; the unlock is the
+  one a receiver can show. The ADF points at FR 407, IS 366 (compass locators, 15 nm), SKU 261 or SW 335 kHz (MH,
+  25 nm; AIM TBL 1-1-8), parks at 90 deg on ANT, and holds without a signal. Its errors: the quadrantal error (3 deg at
+  the 45 deg points, ESTIMATE: no published size), and, when the world keeps the time (a weather record's `wx time`),
+  the night effect: the sky wave's amplitude from ICAO Annex 10 vol. I attachment C 6.3.4's distances (carried in to
+  these beacons' ranges: 3 to 5 deg within 25 nm), strongest within an hour of sunset and sunrise (CASA's NDB/ADF
+  notes 4.1), a slow deterministic wander. Not modelled: thunderstorms, mountain effect, shoreline refraction (no
+  primary source for its size), dip error. NASR lists no marker beacons at either field: the lamps light on TEST.
+  The headset: the snapshot's `audio_*` fields name the station each selected source hears and web/sound.js keys its
+  Morse ident: VOR and localizer at 1020 Hz three times in a 30 s cycle and the DME's once at 1350 Hz (Annex 10 vol. I
+  3.3.6.5, 3.1.3.9; AIM 1-1-7), a beacon continuously at 1020 Hz, a 0.15 s dot (3.1.3.9.4: 0.10 to 0.16 s); the
+  marker receiver's TEST plays the outer (400 Hz, two dashes a second), middle (1300 Hz, dot-dash 95 a minute) and
+  inner (3000 Hz, six dots a second) patterns in turn (3.1.7.4, 3.1.7.5; FAA Order 8200.1D 15-1.d); no allocation a
+  frame; nothing of it touches the flight. Mode C reports the static source's pressure altitude in 100 ft steps centred
   on each hundred (ICAO Annex 10 vol. IV 3.1.1.7.12.2.3 and its code table); IDENT 18 s (3.1.1.7.13: 15 to 30 s;
   Mode S's timer 18 s). Failures `dme`, `transponder`, `encoder`, `adf`. NASR also corrected three localizer
   antennas (HPN 34 by 3 m, BAB 15 by 130 m, BAB 33 by 600 m, whose derived course width is now 2.66 deg), and the
@@ -1904,7 +1918,13 @@ measured C172 spin data. JSBSim's c172p was not used as data.
   | Check | Source | Expected | Model |
   |---|---|---|---|
   | DME over CMK 1 nm up; 20 nm out at 6,000 ft; 45 nm at 1,000 ft; Beale's ILS | AIM 1-1-7 (slant range; 199 nm at line of sight); NASR | 1.000; 20.024; none; none | 1.000; 20.035 (tangent planes 0.01 nm apart); none; none |
-  | DME flown straight at CMK from 25 nm | AIM 1-1-7; design | searching at 1 s; 103.4 kt over the ground | 102.5 kt, 13.6 min at 23.29 nm; not valid at 1 s |
+  | DME flown straight at CMK from 25 nm | AIM 1-1-7; KN 63 (search 1.0 s) | searching at 0.5 s; the speed over the ground | within 2 kt; not valid at 0.5 s |
+  | DME in and out of CMK's unusable sectors | NASR NAV_RMK | no reply in 180-200, 055-135 beyond 20 nm below 5,000 ft, 000-015 beyond 20 nm | as NASR, six cases |
+  | DME memory into CMK's 180-200 sector | KN 63 (memory 11 to 15 s) | held 13 s, then dashes | held to 13.0 s |
+  | ADF quadrantal error | ESTIMATE | 0 on the axes, 3 deg at the 45 deg points | as set |
+  | ADF night effect, SKU at 24 and 5 nm | Annex 10 vol. I att. C 6.3.4 (extrapolated); CASA 4.1 | none by day; up to 4.5 deg at dusk, less at night and close in | 4.4 at dusk, 2.7 at night, 3.5 at 5 nm |
+  | ADF on SKU from 20 nm, noon and after sunset, 13 Dec 2026 | the same; NOAA solar equations | steady at noon; a few degrees after sunset | 0.00; 4.27 |
+  | Headset sources from the audio panel | design | NAV 1 and DME on CMK, ADF silent out of range, marker TEST | as expected |
   | DME abeam CMK at 5 nm | AIM 1-1-7 | well under 100 kt | -2.7 kt |
   | ADF on FRIKK from 10 nm north, heading east | NASR; AIM TBL 1-1-8 | 91.7 deg relative | 91.7 deg |
   | Mode C 949, 950, 1,049, 1,050, -49, -51 ft | ICAO Annex 10 vol. IV code table | 900, 1,000, 1,000, 1,100, 0, -100 | as the table |

@@ -1278,6 +1278,8 @@ function hud(s) {
     load: s.manifold_pressure > 0 && s.static_pressure > 0 ? (s.manifold_pressure / s.static_pressure - 0.3) / 0.65 : input.throttle,
     onGround: s.contacts > 0, groundKt: s.ground_speed / KT, paved: feel.paved, betaDeg: (s.beta ?? 0) / DEG, buffet: s.contacts > 0 ? 0 : s.buffet ?? 0,
     flapDeg: sr71 ? NaN : (s.flap_left + s.flap_right) / 2, paused, ended: s.status !== 0 });
+  // The headset: the stations' idents as the audio panel selects them (a core before schema 9 has no audio fields).
+  if (s.audio_nav1 !== undefined) sound.radios(s.tick / core.schema.tick_hz, s.audio_nav1, s.audio_nav2, s.audio_adf, s.audio_dme, s.audio_marker);
 
   if (hands === "touch") { const r = drawLever(ctx, leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
   // The trim rocker and its scale are a finger's too: with the keys the trim's mark is on the control indicator.
@@ -1509,6 +1511,7 @@ export async function bootFlight(scene, catalog = null) {
     const archived = async (path) => { const res = await fetch(path); return res.ok ? res.arrayBuffer() : null; };
     coreChoice = await chooseCore(scene.state, wasm, archived, { preferCurrent: wantsCurrentCore(location.hash) });
     core = coreChoice.core; wasm = coreChoice.bytes;
+    sound.stations(core.schema.stations ?? []);
     // The autopilot is optional: without it the page still flies, and the AP button is hidden.
     try { autopilot = createAutopilot(await bytes("ext/autopilot.wasm")); } catch (err) { console.warn("no autopilot: " + err); $("ap").hidden = true; }
     core.setTerrainTile(world.tileBytes);
