@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+name=${1:-apollo}
+cart=$name
+case "$name" in
+    crew)
+        ./record columbia
+        ./record eagle
+        ffmpeg -v error -y -i out/columbia-flight.mp4 -i out/eagle-flight.mp4 \
+          -filter_complex '[0:v][1:v]hstack=inputs=2,scale=2560:720[v]' -map '[v]' -map 0:a \
+          -c:v libx264 -preset veryfast -crf 17 -c:a copy -movflags +faststart out/crew-flight.mp4
+        ffmpeg -v error -y -ss 18 -i out/crew-flight.mp4 -frames:v 1 -vf scale=1800:-2 -q:v 2 out/crew-preview.jpg
+        exit 0 ;;
+    columbia) replay=out/crew.replay; cart=apollo ;;
+    eagle) replay=out/crew.replay; cart=apollo; export REOHM_EAGLE=1 ;;
+    apollo) replay=out/apollo.replay ;;
+    umbra) replay=out/docking.replay ;;
+    *) exit 1;;
+esac
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy REOHM_OFFSCREEN=1 REOHM_UNCAPPED=1 REOHM_FILM=1 \
+  ./target/release/reohm "cartridges/$cart.wasm" "$replay" | \
+  ffmpeg -hide_banner -loglevel error -y -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate 60 -i pipe:0 -c:v libx264 -preset veryfast -crf 17 -pix_fmt yuv420p "out/$name-raw.mp4"
+ffmpeg -hide_banner -loglevel error -y -i "out/$name-raw.mp4" -f f32le -ar 48000 -ac 1 -i out/film.f32 -c:v copy -c:a aac -movflags +faststart "out/$name-flight.mp4"

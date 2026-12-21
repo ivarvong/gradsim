@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../out/voice"
+model=${1:-600}
+case "$model" in
+  110) weights="tokens.txt model.int8.onnx"; ram=1024;;
+  600) weights="offline"; ram=4096;;
+  stream) weights="unified"; ram=4096;;
+  *) exit 2;;
+esac
+dir=board-$model
+mkdir -p "$dir/lib"
+cp voice-arm "$dir/"
+cp "${2:-prompt.wav}" "$dir/prompt.wav"
+for lib in libc.so.6 ld-linux-aarch64.so.1 libdl.so.2 libm.so.6 libpthread.so.0 librt.so.1 libgcc_s.so.1; do
+ cp -L deb/lib/aarch64-linux-gnu/$lib "$dir/lib/"
+done
+cp -L deb/usr/lib/aarch64-linux-gnu/libstdc++.so.6 *linux-aarch64-shared-cpu-lib/lib/libsherpa-onnx-c-api.so *linux-aarch64-shared-cpu-lib/lib/libonnxruntime.so "$dir/lib/"
+cat > "$dir/boot-voice" <<SCRIPT
+#!/bin/sh
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox free -m
+LD_LIBRARY_PATH=/lib /voice-arm $model /prompt.wav
+echo exit=\$?
+/bin/busybox poweroff -f
+SCRIPT
+chmod +x "$dir/boot-voice"
+root=../../../switchos/out/root.cpio.gz
+{ cat "$root"; (cd "$dir"; find lib boot-voice prompt.wav voice-arm | cpio -o -H newc); find $weights | cpio -o -H newc; } > "$dir/image"
+exec qemu-system-aarch64 -machine virt -cpu cortex-a57 -m "$ram" -smp 4 -kernel ../../../switchos/out/Image -initrd "$dir/image" -append 'console=ttyAMA0 rdinit=/boot-voice quiet loglevel=3' -display none -nic none -no-reboot -serial stdio -monitor none

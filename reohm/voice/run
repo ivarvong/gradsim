@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+model=${1:-600}
+case "$model" in
+  600) data=offline/encoder.int8.onnx;;
+  110) data=model.int8.onnx;;
+  stream) data=unified/encoder.int8.onnx;;
+  *) echo 'Usage: voice/run [600|110|stream] [file.wav|--mic] [passes]' >&2; exit 2;;
+esac
+clip=${2:-prompt.wav}
+case "$clip" in
+  --mic|--demo|/*) ;;
+  *) if [ -n "${2:-}" ]; then clip="$PWD/$clip"; fi;;
+esac
+cd "$here/../out/voice"
+if [ ! -f "$data" ] || [ ! -x ./voice-mac ]; then
+    echo "From reohm run python3 voice/setup.py $model && voice/build first." >&2
+    exit 1
+fi
+exec ./voice-mac "$model" "$clip" "${3:-1}"

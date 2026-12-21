@@ -1,0 +1,19 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:${env:REOHM_PORT}
+exporters:
+  file/metrics:
+    path: metrics.jsonl
+    rotation: {max_megabytes: 4, max_backups: 1}
+  file/traces:
+    path: traces.jsonl
+    rotation: {max_megabytes: 4, max_backups: 1}
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    metrics: {receivers: [otlp], exporters: [file/metrics]}
+    traces: {receivers: [otlp], exporters: [file/traces]}

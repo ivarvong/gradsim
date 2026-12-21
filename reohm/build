@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export CARGO_HOME="$PWD/out/cargo"
+mkdir -p cartridges out
+rustc --edition=2021 --target wasm32-unknown-unknown -C opt-level=3 -C strip=symbols --crate-type cdylib vector/lib.rs -o cartridges/vector.wasm
+rustc --edition=2021 --target wasm32-unknown-unknown -C opt-level=3 -C strip=symbols --crate-type cdylib umbra/lib.rs -o cartridges/umbra.wasm
+rustc --cfg apollo --edition=2021 --target wasm32-unknown-unknown -C opt-level=3 -C strip=symbols --crate-type cdylib umbra/lib.rs -o cartridges/apollo.wasm
+if [ ! -f out/sky.bgra ] || [ umbra/sky.rs -nt out/sky.bgra ]; then
+    rustc --edition=2021 -O umbra/sky.rs -o out/sky
+    OUT_DIR=out ./out/sky
+fi
+cargo build --features alloc-profile --release --locked

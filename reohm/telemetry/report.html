@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reohm · Flight recorder</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui,sans-serif;background:#0a1018;color:#e4ebf0}body{max-width:1100px;margin:auto;padding:4vw}header,section,footer{display:flex;align-items:baseline;justify-content:space-between;gap:14px;flex-wrap:wrap}header,footer{padding:18px 0;border-block:1px solid #364452}
+h1{font-size:clamp(23px,3vw,36px);margin:0;font-weight:550}h2{font-size:14px;font-weight:450;color:#9eadb9;margin:0 0 9px}section{margin:28px 0}article{flex:1;min-width:146px}
+small,p,footer{color:#99aab9;line-height:1.6}b,output,td,th{font:14px ui-monospace,monospace;font-variant-numeric:tabular-nums}article b{font-size:23px}output{color:#8cecd0}table{width:100%;border-collapse:collapse}
+th,td{text-align:right;border-bottom:1px solid #24303b;padding:9px 4px}th{color:#9eadb9}td:first-child,th:first-child{text-align:left}canvas{width:100%;height:110px;display:block;touch-action:pan-y;cursor:crosshair}
+input{width:100%;accent-color:#83deca}figure{margin:20px 0}figcaption{font-size:13px}figcaption b{float:right}footer{margin-top:30px}
+@media(max-width:600px){td,th{font-size:11px}body{padding:12px}}
+</style>
+<header><h1>Reohm &nbsp; / &nbsp; Flight recorder</h1><output id="duration"></output></header>
+<section id="stats"></section>
+<div id="plots"></div>
+<input type="range" min="0" id="slider" aria-label="Select a frame">
+<section><h2>Frame breakdown</h2><output id="id"></output></section>
+<table><thead><tr><th>Stage</th><th>Wall ms</th><th>CPU ms</th><th>Allocs</th><th>Bytes</th></tr></thead><tbody></tbody></table>
+<p>CPU measures the game thread. Work includes waits in the active stages. Pace includes deliberate sleep. GPU measurements arrive asynchronously and show the last completed submission. Memory counters overlap and should not be added.</p>
+<footer><span>REOHM &nbsp; / &nbsp; LOCAL CAPTURE</span><span id="loss"></span></footer>
+<script>
+const {stages,keys,data}=__CAPTURE__;
+const rows=data.map(a=>Object.fromEntries(keys.map((k,i)=>[k,a[i]])));
+const get=id=>document.getElementById(id), slider=get('slider'),n=rows.length;
+const end=rows.at(-1), start=rows[0], gpu=!!end.gpu_submit;
+const charts=[
+ ['Active frame · ms','#86e3cf',r=>r.work/1e6],
+ ['Game thread · ms','#97b6ff',r=>(r.cpu-r.pace_cpu)/1e6],
+ ...(gpu?[['Metal · ms','#e4b575',r=>r.gpu_ns/1e6]]:[]),
+ ['Resident · MiB','#b9aeff',r=>r.rss/1048576],
+ ...(end.footprint?[['Physical footprint · MiB','#e8999e',r=>r.footprint/1048576]]:[]),
+ ...(end.alloc_enabled?[['Live Rust heap · MiB','#89c9da',r=>r.heap/1048576]]:[])
+].map(([label,color,fn])=>{
+ const vals=rows.map(fn), sorted=vals.slice().sort((a,b)=>a-b);
+ const figure=document.createElement('figure');
+ figure.innerHTML='<figcaption style="color:'+color+'">'+label+'<b></b></figcaption><canvas></canvas>';
+ get('plots').append(figure);
+ const canvas=figure.querySelector('canvas');
+ canvas.onpointermove=e=>{if(!locked){slider.value=Math.round(e.offsetX/canvas.clientWidth*(n-1));draw()}};
+ canvas.onclick=()=>locked=!locked;
+ return {canvas,read:figure.querySelector('b'),vals,color,max:sorted.at(-1)||1,p95:sorted[Math.ceil(n*.95)-1]};
+});
+get('duration').textContent=n.toLocaleString()+' FRAMES   /   '+((end.start_ns+end.work+end.pace_ns-start.start_ns)/1e9).toFixed(2)+' S';
+get('loss').textContent=(end.frame-start.frame+1-n)+' gaps within selection';
+get('stats').innerHTML=[['Work p95',charts[0].p95.toFixed(3)+' ms'],['Thread CPU p95',charts[1].p95.toFixed(3)+' ms'],['Peak RSS',(end.peak_rss/1048576).toFixed(1)+' MiB'],['Over 16.67 ms',rows.filter(r=>r.work>16666667).length]].map(([a,b])=>'<article><h2>'+a+'</h2><b>'+b+'</b></article>').join('');
+slider.max=n-1;slider.value=rows.findIndex(r=>r.work/1e6===charts[0].max);
+let locked=false;
+function draw(){
+ const i=+slider.value,r=rows[i];
+ for(const {canvas,read,vals,color,max} of charts){
+ const c=canvas.getContext('2d'),w=canvas.width=canvas.clientWidth*2,h=canvas.height=220;
+ const x=j=>j*w/Math.max(1,n-1), y=v=>h-8-v*(h-28)/max;
+ c.fillStyle='#101b26';c.fillRect(0,0,w,h);
+ c.strokeStyle='#223240';c.lineWidth=1;
+ for(let j=1;j<10;j++){c.beginPath();c.moveTo(w*j/10,0);c.lineTo(w*j/10,h);c.stroke()}
+ c.lineWidth=2;c.strokeStyle=color;c.beginPath();vals.forEach((v,j)=>c.lineTo(x(j),y(v)));c.stroke();
+ c.strokeStyle='#f9f9f9';c.beginPath();c.moveTo(x(i),0);c.lineTo(x(i),h);c.stroke();
+ read.textContent=vals[i].toFixed(3)+'  /  max '+max.toFixed(3);
+ }
+ get('id').textContent='FRAME '+r.frame+'   +'+((r.start_ns-start.start_ns)/1e9).toFixed(3)+' s   /   '+r.fuel+' fuel';
+ document.querySelector('tbody').innerHTML=stages.map(s=>'<tr>'+[s,(r[s+'_ns']/1e6).toFixed(4),(r[s+'_cpu']/1e6).toFixed(4),r.alloc_enabled?r[s+'_allocs']:'—',r.alloc_enabled?r[s+'_bytes']:'—'].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('');
+}
+slider.oninput=draw;window.onresize=draw;draw();
+</script>

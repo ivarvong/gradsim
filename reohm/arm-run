@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+cart=vector
+if [ "${1:-}" = "--umbra" ]; then
+    cart=umbra
+    shift
+fi
+if [ "${1:-}" = "--apollo" ]; then
+    cart=apollo
+    shift
+fi
+test -f "cartridges/$cart.wasm" || ./build
+test -f ../switchos/out/Image && test -f ../switchos/out/root.cpio.gz || python3 ../switchos/build.py
+./arm-build
+mkdir -p out/overlay
+net="-nic none"
+extra=""
+if [ "${1:-}" = "--join-mac" ]; then
+    shift
+    net="-netdev user,id=link -device virtio-net-device,netdev=link"
+    extra="failover.ko net_failover.ko virtio_net.ko"
+    for mod in net/core/failover drivers/net/net_failover drivers/net/virtio_net; do
+        unsquashfs -cat ../switchos/out/modloop "modules/6.12.115-0-virt/kernel/$mod.ko" > "out/overlay/${mod##*/}.ko"
+    done
+fi
+if [ "$cart" = umbra ]; then
+    test -f out/sky.bgra || ./build
+    cp out/sky.bgra out/overlay/
+    extra="$extra sky.bgra"
+fi
+cp boot-game target/aarch64-unknown-linux-musl/release/reohm out/overlay/
+cp "cartridges/$cart.wasm" out/overlay/game.wasm
+(cd out/overlay; printf '%s\n' boot-game game.wasm reohm $extra | cpio -o -H newc > ../extra.cpio)
+cat ../switchos/out/root.cpio.gz out/extra.cpio > out/arcade.img
+exec qemu-system-aarch64 -machine virt -global virtio-mmio.force-legacy=false -cpu cortex-a72 -m 768 -smp 2 \
+    -kernel ../switchos/out/Image -initrd out/arcade.img -append 'console=ttyAMA0 rdinit=/boot-game vt.global_cursor_default=0 quiet loglevel=3' \
+    -device virtio-gpu-device,xres=1280,yres=720 -device virtio-keyboard-device \
+    $net -no-reboot -serial stdio -monitor none "$@"

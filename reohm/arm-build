@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export CARGO_HOME="$PWD/out/cargo"
+cargo rustc --locked --release --features framebuffer --target aarch64-unknown-linux-musl -- -C linker=rust-lld -C strip=symbols

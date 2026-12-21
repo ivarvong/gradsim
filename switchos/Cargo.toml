@@ -1,0 +1,15 @@
+[package]
+name = "switchos"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+libc = "0.2"
+font8x8 = "0.3"
+
+[profile.release]
+strip = true
+opt-level = "s"
+panic = "abort"

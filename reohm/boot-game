@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox --install -s /bin
+export PATH=/bin
+for module in $(cat /etc/modules); do insmod "$module"; done
+for i in $(seq 1 100); do
+    if [ -e /dev/fb0 ] && [ -e /dev/input/event0 ]; then break; fi
+    sleep .05
+done
+trap "poweroff -f" EXIT
+if [ -e /virtio_net.ko ]; then
+    insmod /failover.ko
+    insmod /net_failover.ko
+    insmod /virtio_net.ko
+    ip addr add 10.0.2.15/24 dev eth0
+    ip link set eth0 up
+    REOHM_TRACE=1 /reohm /game.wasm --join 10.0.2.2:7373 || echo "Match stopped"
+else
+    /reohm /game.wasm || echo "Game stopped unexpectedly"
+fi
+poweroff -f

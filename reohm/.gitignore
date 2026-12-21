@@ -1,0 +1,6 @@
+/target/
+/out/
+/cartridges/vector.wasm
+/cartridges/umbra.wasm
+
+/cartridges/apollo.wasm

@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../out/voice"
+src=../../voice
+if [ "${1:-}" = arm ]; then
+ export ZIG_GLOBAL_CACHE_DIR="$PWD/zig-cache" ZIG_LOCAL_CACHE_DIR="$PWD/local-cache"
+ zig cc -target aarch64-linux-gnu.2.36 -O2 -I. -c "$src/parakeet.c" -o arm.o
+ rustc --edition=2021 -O "$src/main.rs" --target aarch64-unknown-linux-gnu -C linker="$src/zig-link" -C link-arg=arm.o -L native=sherpa-onnx-v1.13.8-linux-aarch64-shared-cpu-lib/lib -l sherpa-onnx-c-api -o voice-arm
+else
+ lib=sherpa-onnx-v1.13.8-osx-arm64-shared-lib/lib
+ clang -I. -O2 -Werror -Wall -c "$src/parakeet.c" -o mac.o
+ clang -O2 -Wall -Werror $(pkg-config --cflags sdl3) -c "$src/capture.c" -o capture.o
+ rustc --edition=2021 -O "$src/main.rs" -C link-arg=mac.o -C link-arg=capture.o -L native="$(pkg-config --variable=libdir sdl3)" -l SDL3 -L native="$lib" -l sherpa-onnx-c-api -C link-arg="-Wl,-rpath,@executable_path/$lib" -o voice-mac
+fi
