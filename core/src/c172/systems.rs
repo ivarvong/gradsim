@@ -52,8 +52,10 @@ impl Surface {
     }
 }
 
-/// Rolling resistance on short dry grass. CALIBRATED (see `Surface::friction`).
-pub const GRASS_ROLLING: f64 = 0.052;
+/// Rolling resistance on short dry grass. CALIBRATED (see `Surface::friction`): 0.053 gives 1.150 on the merged model
+/// (fd-frontier 96d029f alone wanted 0.046; its aerodynamics with this branch's engine refit roll 811 ft paved, 933 ft
+/// grass). fd-highalpha 644560f, with slipstream scrubbing drag, wants 0.043: refit when that model is merged.
+pub const GRASS_ROLLING: f64 = 0.053;
 
 /// What a scenario can make fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,10 +77,54 @@ pub enum System {
     Alternator,
     /// The engine-driven vacuum pump fails: the attitude and heading indicators run down and drift.
     Vacuum,
+    /// A magneto fails (its plugs stop firing): the engine runs on the other, rougher; on that magneto alone it stops.
+    MagnetoLeft,
+    MagnetoRight,
+    /// An oil line leaks: the sump empties at about a quart a minute; the pressure falls, the bearings starve.
+    OilLeak,
+    /// An exhaust valve sticks open: one cylinder of four makes no power, the engine runs rough.
+    StuckValve,
+    /// The induction is blocked (air box collapsed, filter iced or clogged): a partial power loss.
+    Induction,
+    /// The voltage regulator fails high: the bus over-voltage trips the alternator's field.
+    Regulator,
+    /// The battery fails open: no battery on the bus.
+    Battery,
+    /// A fuel tank's vent is blocked: the tank stops feeding as a vacuum forms.
+    VentLeft,
+    VentRight,
+    /// A short to ground behind a breaker: it trips.
+    ShortLandingLight,
+    ShortPitotHeat,
+    /// The flap motor fails: both flaps stay where they are.
+    FlapMotor,
+    /// The attitude indicator's gyro fails (a bearing seizes): it stops erecting and wanders, whatever the suction.
+    AttitudeIndicator,
+    /// The heading indicator's gyro fails likewise: the card wanders.
+    HeadingIndicator,
+    /// The turn coordinator's motor fails: its rotor runs down, its flag shows (and the autopilot disconnects).
+    TurnCoordinator,
+    /// A nav receiver fails: its flag shows.
+    Nav1,
+    Nav2,
+    /// The electric trim runs away nose down while it has power (the autopilot's breaker stops it).
+    TrimRunaway,
+    /// A brake loses its fluid: no braking on that side.
+    BrakeLeft,
+    BrakeRight,
+    /// The DME fails: its display blanks.
+    Dme,
+    /// The transponder fails: no replies.
+    Transponder,
+    /// The altitude encoder fails: the transponder replies without its altitude (mode C lost).
+    Encoder,
+    /// The ADF fails: its needle stops where it was.
+    Adf,
 }
 
 impl System {
-    pub const ALL: [System; 8] = [
+    /// In the order of their bits; new failures go at the end.
+    pub const ALL: [System; 32] = [
         System::Engine,
         System::FlapLeft,
         System::FlapRight,
@@ -87,6 +133,30 @@ impl System {
         System::Static,
         System::Alternator,
         System::Vacuum,
+        System::MagnetoLeft,
+        System::MagnetoRight,
+        System::OilLeak,
+        System::StuckValve,
+        System::Induction,
+        System::Regulator,
+        System::Battery,
+        System::VentLeft,
+        System::VentRight,
+        System::ShortLandingLight,
+        System::ShortPitotHeat,
+        System::FlapMotor,
+        System::AttitudeIndicator,
+        System::HeadingIndicator,
+        System::TurnCoordinator,
+        System::Nav1,
+        System::Nav2,
+        System::TrimRunaway,
+        System::BrakeLeft,
+        System::BrakeRight,
+        System::Dme,
+        System::Transponder,
+        System::Encoder,
+        System::Adf,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -98,12 +168,36 @@ impl System {
             System::Static => "static",
             System::Alternator => "alternator",
             System::Vacuum => "vacuum",
+            System::MagnetoLeft => "magneto_left",
+            System::MagnetoRight => "magneto_right",
+            System::OilLeak => "oil_leak",
+            System::StuckValve => "stuck_valve",
+            System::Induction => "induction",
+            System::Regulator => "regulator",
+            System::Battery => "battery",
+            System::VentLeft => "vent_left",
+            System::VentRight => "vent_right",
+            System::ShortLandingLight => "short_landing_light",
+            System::ShortPitotHeat => "short_pitot_heat",
+            System::FlapMotor => "flap_motor",
+            System::AttitudeIndicator => "attitude_indicator",
+            System::HeadingIndicator => "heading_indicator",
+            System::TurnCoordinator => "turn_coordinator",
+            System::Nav1 => "nav1",
+            System::Nav2 => "nav2",
+            System::TrimRunaway => "trim_runaway",
+            System::BrakeLeft => "brake_left",
+            System::BrakeRight => "brake_right",
+            System::Dme => "dme",
+            System::Transponder => "transponder",
+            System::Encoder => "encoder",
+            System::Adf => "adf",
         }
     }
     pub fn parse(word: &str) -> Option<System> {
         System::ALL.into_iter().find(|s| s.name() == word)
     }
-    pub fn bit(self) -> u32 {
+    pub fn bit(self) -> u64 {
         1 << System::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
     pub fn code(self) -> u64 {
@@ -193,6 +287,24 @@ pub struct Touchdown {
     pub first: Wheel,
 }
 
+/// The brakes (Cleveland single-disc, one a main wheel): the heat the disc and its linings hold, J/K (a steel disc of
+/// about 1.4 kg at 460 J/kg K plus the linings and caliper's share). ESTIMATE: no 172P figure is public.
+pub const BRAKE_HEAT_CAPACITY: f64 = 800.0;
+/// The disc's cooling time constant parked, s, shortened by the air past it: tau / (1 + v / BRAKE_COOLING_SPEED).
+/// ESTIMATES (a hot brake takes some ten minutes to cool on the ramp).
+pub const BRAKE_COOLING: f64 = 600.0;
+pub const BRAKE_COOLING_SPEED: f64 = 15.0;
+/// Fade: organic linings hold their friction to about 250 K above the air (about 265 C) and lose half by 450 K
+/// above. ESTIMATES typical of organic linings.
+pub const BRAKE_FADE_ONSET: f64 = 250.0;
+pub const BRAKE_FADE_FULL: f64 = 450.0;
+pub const BRAKE_FADE_LOSS: f64 = 0.5;
+
+/// The share of its friction a brake keeps at `rise` K above the air.
+pub fn brake_fade(rise: f64) -> f64 {
+    1.0 - BRAKE_FADE_LOSS * ((rise - BRAKE_FADE_ONSET) / (BRAKE_FADE_FULL - BRAKE_FADE_ONSET)).clamp(0.0, 1.0)
+}
+
 /// Seconds in the air before a contact counts as a touchdown. CHOSEN (a bounce of less is the same landing).
 pub const MIN_AIR_TIME: f64 = 1.0;
 
@@ -206,38 +318,34 @@ pub struct Instruments {
     /// The VSI's reading, m/s (up), and the pressure altitude it saw last tick, m.
     pub vsi: f64,
     pub last_altitude: f64,
-    /// Gyro rotor speed as a fraction of normal (the vacuum system's instruments).
+    /// The vacuum gyros' rotor speed as a fraction of normal.
     pub spin: f64,
-    /// Errors of the attitude indicator (pitch, roll) and the heading indicator, rad.
+    /// The attitude gyro's vertical, tipped from the local vertical: its north and east components over its down
+    /// component (`c172::instruments`). Zero when erect.
     pub ai_error: [f64; 2],
+    /// The heading indicator's level reading less the true heading, rad (the card's error: the Earth's rate, its own
+    /// precession, the knob).
     pub dg_error: f64,
-    /// Battery charge, ampere-seconds.
-    pub battery: f64,
+    /// The turn coordinator's electric rotor speed as a fraction of normal, and its needle's sensed rate, rad/s.
+    pub tc_spin: f64,
+    pub tc_rate: f64,
+    /// The inclinometer ball, rad, right positive.
+    pub ball: f64,
+    /// The compass card's reading (rad) and its rate of turn (rad/s).
+    pub compass: [f64; 2],
+    /// Share of the pitot tube's opening covered by ice.
+    pub pitot_ice: f64,
 }
 
 /// VSI lag time constant, s: the PHAK's 6 to 9 s to settle is about three time constants. ESTIMATE.
 pub const VSI_LAG: f64 = 2.5;
-/// Gyro run-down time constant after a vacuum failure, s. FROM MEMORY, UNVERIFIED (air-driven gyros keep usable
-/// indications for a few minutes).
-pub const GYRO_RUNDOWN: f64 = 180.0;
-/// Drift rates of a running-down gyro at zero rotor speed, rad/s: the attitude indicator's roll and pitch, the
-/// heading indicator. CHOSEN (the direction of drift is arbitrary; these turn the indications into nonsense within
-/// a few minutes, as instructors describe).
-pub const AI_DRIFT: [f64; 2] = [0.004, 0.012];
-pub const DG_DRIFT: f64 = 0.010;
-/// Battery: 24 V, 12.75 A h (FROM MEMORY, UNVERIFIED for the 172P), the bus drawing 15 A with radios on (ESTIMATE).
-pub const BATTERY_CAPACITY: f64 = 12.75 * 3600.0;
-pub const BUS_LOAD: f64 = 15.0;
-/// The alternator holds the bus at 28 V; on the battery alone it falls from 24 V toward 20 V as the charge goes, and
-/// below `BUS_DEAD` the electric flap motor and fuel gauges stop. ESTIMATES.
-pub const BUS_DEAD: f64 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Systems {
     pub surface: Surface,
     pub schedule: [Option<Scheduled>; MAX_FAILURES],
     /// Failed systems (bits of `System::bit`).
-    pub failed: u32,
+    pub failed: u64,
     pub instruments: Instruments,
     /// Strikes so far (bits of `Strike::bit`), latched for the flight.
     pub strikes: u32,
@@ -249,35 +357,16 @@ pub struct Systems {
     pub touchdown: Option<Touchdown>,
     /// Seconds since a wheel last touched.
     pub air_time: f64,
+    /// Each main wheel's brake disc above the outside air, K (left, right): zero when cold.
+    pub brakes: [f64; 2],
+    pub autopilot: super::avionics::Autopilot,
+    /// The DME and the transponder (`radios`).
+    pub radios: super::radios::Radios,
 }
 
 impl Systems {
     pub fn has(&self, s: System) -> bool {
         self.failed & s.bit() != 0
-    }
-
-    /// Bus voltage, V.
-    pub fn bus_voltage(&self) -> f64 {
-        if !self.has(System::Alternator) {
-            28.0
-        } else if self.instruments.battery <= 0.0 {
-            0.0
-        } else {
-            20.0 + 4.0 * (self.instruments.battery / BATTERY_CAPACITY).clamp(0.0, 1.0)
-        }
-    }
-
-    /// Battery current, A (positive charging).
-    pub fn ammeter(&self) -> f64 {
-        match (self.has(System::Alternator), self.instruments.battery > 0.0) {
-            (false, _) => 2.0,
-            (true, true) => -BUS_LOAD,
-            (true, false) => 0.0,
-        }
-    }
-
-    pub fn bus_alive(&self) -> bool {
-        self.bus_voltage() >= BUS_DEAD
     }
 
     pub fn words(&self) -> impl Iterator<Item = u64> + '_ {
@@ -293,7 +382,7 @@ impl Systems {
             .flat_map(|t| [t.time].into_iter().chain(t.pos).chain(t.vel).chain(t.att).map(f64::to_bits).chain([t.first.code()]));
         [
             self.surface.code(),
-            self.failed as u64,
+            self.failed,
             self.strikes as u64,
             self.touching as u64,
             self.strike_time.to_bits(),
@@ -303,10 +392,28 @@ impl Systems {
         .into_iter()
         .chain(schedule)
         .chain(
-            [i.pitot_trapped, i.static_trapped, i.vsi, i.last_altitude, i.spin, i.ai_error[0], i.ai_error[1], i.dg_error, i.battery]
-                .map(f64::to_bits),
+            [
+                i.pitot_trapped,
+                i.static_trapped,
+                i.vsi,
+                i.last_altitude,
+                i.spin,
+                i.ai_error[0],
+                i.ai_error[1],
+                i.dg_error,
+                i.tc_spin,
+                i.tc_rate,
+                i.ball,
+                i.compass[0],
+                i.compass[1],
+                i.pitot_ice,
+            ]
+            .map(f64::to_bits),
         )
         .chain([self.air_time.to_bits()])
         .chain(touchdown)
+        .chain(self.brakes.map(f64::to_bits))
+        .chain(self.autopilot.words())
+        .chain(self.radios.words())
     }
 }

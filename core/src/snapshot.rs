@@ -17,7 +17,7 @@ use crate::world::Anchor;
 use simkernel::body::Motion;
 use simkernel::frames::V as Vec3;
 
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 9;
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Ratio of specific heats of air, as the Earth's standard atmosphere uses it for the speed of sound.
 const GAMMA: f64 = 1.4;
@@ -223,7 +223,18 @@ pub fn observe<E: Env>(
     let eye = veh.eye - e.cg;
     let mut snap =
         frame(env, anchor, dt, s.tick().0, m, eye, force, contacts, s.status, held, c172::fingerprint(s), provenance, Kind::C172);
-    let r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m));
+    let outside = match env.atmosphere(t, m.pos) {
+        Atmosphere::Gas { temperature, .. } => temperature,
+        Atmosphere::Vacuum => 216.65,
+    };
+    let inlet = outside + controls.carb_heat.get() * c172::engine::CARB_HEAT_RISE;
+    let d = &s.discrete;
+    let sensed = veh.sensed(&d.systems, &s.body.stores, &d.panel, &d.electrical, d.engine.plant.moisture, env, t, m, m, 0.0);
+    let gauges = c172::instruments::readout(&d.systems.instruments, &sensed, &veh.magnetic);
+    let truth = c172::instruments::true_attitude(&sensed);
+    let mut r = c172::observe::readout(veh, &e, s, c172::observe::pressures(env, t, m), controls.magnetos, inlet, &gauges, truth);
+    r.nav = veh.receivers(&d.systems, &d.panel, &d.electrical, env, t, m, gauges.variation);
+    (r.dme, r.adf, r.transponder, r.audio) = veh.radios(&d.systems, &d.panel, &d.electrical, env, t, m);
     snap.indicated_airspeed = r.indicated_airspeed;
     snap.c172 = Some(r);
     snap.touchdown = s.discrete.systems.touchdown.and_then(|td| touchdown_terms(env, anchor, dt, &td));
@@ -285,20 +296,20 @@ fn frame<E: Env>(
 
     let air = match env.atmosphere(t, m.pos) {
         Atmosphere::Vacuum => None,
-        Atmosphere::Gas { density, speed_of_sound, velocity } => {
-            Some((Air { density, velocity: m.att.inverse().apply(m.vel - velocity) }, speed_of_sound))
+        Atmosphere::Gas { density, speed_of_sound, velocity, temperature } => {
+            Some((Air { density, velocity: m.att.inverse().apply(m.vel - velocity) }, speed_of_sound, temperature))
         }
     };
     let (tas, ias, alpha, beta) = match air {
         None => (0.0, 0.0, 0.0, 0.0),
-        Some((a, _)) => (a.speed(), a.speed() * num::sqrt(a.density / SEA_LEVEL_DENSITY), a.alpha(), a.beta()),
+        Some((a, _, _)) => (a.speed(), a.speed() * num::sqrt(a.density / SEA_LEVEL_DENSITY), a.alpha(), a.beta()),
     };
     // Ideal gas: p = rho R T and a^2 = gamma R T, so p = rho a^2 / gamma, with the atmosphere's own gamma.
     // Impact pressure from the isentropic (Saint-Venant) relation, subsonic; behind a normal shock
     // (Rayleigh's pitot formula) when supersonic.
     let (static_pressure, impact_pressure, mach) = match air {
         None => (0.0, 0.0, 0.0),
-        Some((a, sound)) => {
+        Some((a, sound, _)) => {
             let p = a.density * sound * sound / GAMMA;
             let mach = a.speed() / sound;
             let ratio = if mach > 1.0 {
@@ -309,15 +320,16 @@ fn frame<E: Env>(
             (p, p * (ratio - 1.0), mach)
         }
     };
+    // What a thermometer reads (the dry-bulb temperature, not the virtual one the speed of sound carries).
     let static_temperature = match air {
         None => 0.0,
-        Some((_, sound)) => sound * sound / (GAMMA * crate::air::R),
+        Some((_, _, temperature)) => temperature,
     };
     let total_temperature = static_temperature * crate::air::total_temperature_ratio(mach);
     let standard = air::Standard::new();
     let (pressure_altitude, density_altitude) = match air {
         None => (0.0, 0.0),
-        Some((a, _)) => (standard.pressure_altitude(static_pressure), standard.density_altitude(a.density)),
+        Some((a, _, _)) => (standard.pressure_altitude(static_pressure), standard.density_altitude(a.density)),
     };
 
     let anchor_pos = env.place(t, anchor.at, anchor.elevation);
@@ -526,6 +538,71 @@ pub const WIRE: &[Field] = &[
     ("touchdown_pitch", |s| s.touchdown.map_or(0.0, |t| t.pitch)),
     ("touchdown_roll", |s| s.touchdown.map_or(0.0, |t| t.roll)),
     ("touchdown_wheel", |s| s.touchdown.map_or(0.0, |t| t.first.code() as f64)),
+    // Schema 8: the systems (docs/systems-state.md): the engine's slow state, the fuel and the electrical system.
+    ("cht", |s| s.c172.map_or(0.0, |r| r.engine.cht)),
+    ("oil_quantity", |s| s.c172.map_or(0.0, |r| r.engine.oil_quantity)),
+    ("intake_fuel", |s| s.c172.map_or(0.0, |r| r.engine.film)),
+    ("primer_fuel", |s| s.c172.map_or(0.0, |r| r.engine.primer)),
+    ("engine_roughness", |s| s.c172.map_or(0.0, |r| r.engine.roughness)),
+    ("detonation", |s| s.c172.map_or(0.0, |r| r.engine.knock)),
+    ("engine_damage", |s| s.c172.map_or(0.0, |r| r.engine.damage)),
+    ("charge_phi", |s| s.c172.map_or(0.0, |r| r.engine.phi)),
+    ("carburettor_temperature", |s| s.c172.map_or(0.0, |r| r.engine.carburettor_temperature)),
+    ("air_moisture", |s| s.c172.map_or(0.0, |r| r.engine.moisture)),
+    ("strainer_water", |s| s.c172.map_or(0.0, |r| r.engine.strainer_water)),
+    ("water_slug", |s| s.c172.map_or(0.0, |r| r.engine.water_slug)),
+    ("tank_left_feeds", |s| s.c172.map_or(0.0, |r| r.engine.tank_open[0] as u32 as f64)),
+    ("tank_right_feeds", |s| s.c172.map_or(0.0, |r| r.engine.tank_open[1] as u32 as f64)),
+    ("avionics_bus", |s| s.c172.map_or(0.0, |r| r.electric.avionics_bus)),
+    ("alternator_current", |s| s.c172.map_or(0.0, |r| r.electric.alternator_current)),
+    ("starter_current", |s| s.c172.map_or(0.0, |r| r.electric.starter_current)),
+    ("battery_charge", |s| s.c172.map_or(0.0, |r| r.electric.battery_charge)),
+    ("over_voltage", |s| s.c172.map_or(0.0, |r| r.electric.over_voltage as u32 as f64)),
+    // The flight instruments as instruments (c172::instruments): the vacuum, the turn coordinator and its ball, the
+    // magnetic compass and the field it reads, pitot ice.
+    ("suction", |s| s.c172.map_or(0.0, |r| r.gauges.suction)),
+    ("turn_needle", |s| s.c172.map_or(0.0, |r| r.gauges.turn)),
+    ("turn_flag", |s| s.c172.map_or(0.0, |r| r.gauges.turn_flag as u32 as f64)),
+    ("ball", |s| s.c172.map_or(0.0, |r| r.gauges.ball)),
+    ("compass", |s| s.c172.map_or(0.0, |r| r.gauges.compass)),
+    ("magnetic_variation", |s| s.c172.map_or(0.0, |r| r.gauges.variation)),
+    ("magnetic_dip", |s| s.c172.map_or(0.0, |r| r.gauges.dip)),
+    ("pitot_ice", |s| s.c172.map_or(0.0, |r| r.pitot_ice)),
+    // The nav receivers and the autopilot (c172::avionics).
+    ("nav1_needle", |s| s.c172.map_or(0.0, |r| r.nav[0].needle)),
+    ("nav1_flag", |s| s.c172.map_or(2.0, |r| r.nav[0].flag as f64)),
+    ("nav1_glideslope", |s| s.c172.map_or(0.0, |r| r.nav[0].glideslope)),
+    ("nav1_glideslope_valid", |s| s.c172.map_or(0.0, |r| r.nav[0].glideslope_valid as u32 as f64)),
+    ("nav2_needle", |s| s.c172.map_or(0.0, |r| r.nav[1].needle)),
+    ("nav2_flag", |s| s.c172.map_or(2.0, |r| r.nav[1].flag as f64)),
+    ("nav2_glideslope", |s| s.c172.map_or(0.0, |r| r.nav[1].glideslope)),
+    ("nav2_glideslope_valid", |s| s.c172.map_or(0.0, |r| r.nav[1].glideslope_valid as u32 as f64)),
+    ("autopilot_engaged", |s| s.c172.map_or(0.0, |r| r.autopilot.engaged)),
+    ("autopilot_trim", |s| s.c172.map_or(0.0, |r| r.autopilot.trim)),
+    ("autopilot_glideslope", |s| s.c172.map_or(0.0, |r| r.autopilot.glideslope)),
+    ("autopilot_roll_servo", |s| s.c172.map_or(0.0, |r| r.autopilot.servo[0])),
+    ("autopilot_pitch_servo", |s| s.c172.map_or(0.0, |r| r.autopilot.servo[1])),
+    ("dme_valid", |s| s.c172.map_or(0.0, |r| r.dme.valid as u32 as f64)),
+    ("dme_range", |s| s.c172.map_or(0.0, |r| r.dme.range_nm)),
+    ("dme_ground_speed", |s| s.c172.map_or(0.0, |r| r.dme.speed_kt)),
+    ("dme_minutes", |s| s.c172.map_or(0.0, |r| r.dme.minutes)),
+    ("adf_needle", |s| s.c172.map_or(0.0, |r| r.adf.needle)),
+    ("adf_bearing", |s| s.c172.map_or(0.0, |r| r.adf.bearing)),
+    ("adf_signal", |s| s.c172.map_or(0.0, |r| r.adf.signal as u32 as f64)),
+    ("marker_outer", |s| s.c172.map_or(0.0, |r| r.adf.markers[0] as u32 as f64)),
+    ("marker_middle", |s| s.c172.map_or(0.0, |r| r.adf.markers[1] as u32 as f64)),
+    ("marker_inner", |s| s.c172.map_or(0.0, |r| r.adf.markers[2] as u32 as f64)),
+    ("transponder_replying", |s| s.c172.map_or(0.0, |r| r.transponder.replying as u32 as f64)),
+    ("transponder_reply_code", |s| s.c172.map_or(0.0, |r| r.transponder.code as f64)),
+    ("transponder_ident_active", |s| s.c172.map_or(0.0, |r| r.transponder.ident as u32 as f64)),
+    ("transponder_lamp", |s| s.c172.map_or(0.0, |r| r.transponder.lamp as u32 as f64)),
+    ("transponder_altitude", |s| s.c172.map_or(0.0, |r| r.transponder.altitude_ft)),
+    ("transponder_altitude_valid", |s| s.c172.map_or(0.0, |r| r.transponder.altitude_valid as u32 as f64)),
+    ("audio_nav1", |s| s.c172.map_or(0.0, |r| r.audio.nav[0] as f64)),
+    ("audio_nav2", |s| s.c172.map_or(0.0, |r| r.audio.nav[1] as f64)),
+    ("audio_adf", |s| s.c172.map_or(0.0, |r| r.audio.adf as f64)),
+    ("audio_dme", |s| s.c172.map_or(0.0, |r| r.audio.dme as f64)),
+    ("audio_marker", |s| s.c172.map_or(0.0, |r| r.audio.marker as f64)),
 ];
 
 const GEAR_STATES: [&str; 4] = ["down", "up", "moving up", "moving down"];
@@ -555,7 +632,7 @@ pub fn to_wire(s: &Snapshot) -> Vec<f64> {
 pub fn schema_json(tick_hz: u32, errors: &[&str]) -> String {
     let list = |items: &mut dyn Iterator<Item = &str>| items.map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"schema\":{},\"core\":\"{}\",\"tick_hz\":{},\"control_scale\":{},\"controls\":[{}],\"fields\":[{}],\"status\":[{}],\"provenance\":[{}],\"errors\":[{}],\"vehicles\":[{}],\"vehicle_controls\":{{{}}},\"inlet_states\":[{}],\"gear_states\":[{}],\"chute_states\":[{}],\"limits\":[{}],\"sr71_tanks\":[{}],\"sr71_tank_capacity_kg\":[{}],\"flap_positions\":[{}],\"magneto_positions\":[{}],\"fuel_positions\":[{}],\"legacy_controls\":[{}],\"c172_neutral\":[{}],\"c172_limits\":[{}],\"c172_categories\":[\"utility\",\"normal\",\"outside\"],\"c172_systems\":[{}],\"c172_strikes\":[{}],\"c172_wheels\":[{}],\"c172_surfaces\":[{}]}}",
+        "{{\"schema\":{},\"core\":\"{}\",\"tick_hz\":{},\"control_scale\":{},\"controls\":[{}],\"fields\":[{}],\"status\":[{}],\"provenance\":[{}],\"errors\":[{}],\"vehicles\":[{}],\"vehicle_controls\":{{{}}},\"inlet_states\":[{}],\"gear_states\":[{}],\"chute_states\":[{}],\"limits\":[{}],\"sr71_tanks\":[{}],\"sr71_tank_capacity_kg\":[{}],\"flap_positions\":[{}],\"magneto_positions\":[{}],\"fuel_positions\":[{}],\"legacy_controls\":[{}],\"c172_neutral\":[{}],\"c172_limits\":[{}],\"c172_categories\":[\"utility\",\"normal\",\"outside\"],\"c172_systems\":[{}],\"c172_strikes\":[{}],\"c172_wheels\":[{}],\"c172_surfaces\":[{}],\"panel\":[{}],\"settable\":[{}],\"stations\":[{}]}}",
         SCHEMA_VERSION,
         CORE_VERSION,
         tick_hz,
@@ -583,5 +660,29 @@ pub fn schema_json(tick_hz: u32, errors: &[&str]) -> String {
         list(&mut c172::systems::Strike::ALL.iter().map(|x| x.name())),
         list(&mut c172::systems::Wheel::ALL.iter().map(|x| x.name())),
         list(&mut c172::systems::Surface::ALL.iter().map(|x| x.name())),
+        c172::panel::ITEMS
+            .iter()
+            .map(|i| {
+                let extra = match i.kind {
+                    c172::panel::Kind::Breaker(a) => format!(",\"amps\":{a}"),
+                    c172::panel::Kind::Frequency(k) => format!(",\"step\":{k}"),
+                    _ => String::new(),
+                };
+                format!(
+                    "{{\"name\":\"{}\",\"kind\":\"{}\",\"min\":{},\"max\":{},\"running\":{},\"cold\":{}{},\"tip\":\"{}\"}}",
+                    i.name,
+                    i.kind.name(),
+                    i.min,
+                    i.max,
+                    i.running,
+                    i.cold,
+                    extra,
+                    i.tip.replace('"', "'")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        list(&mut (0..c172::panel::COUNT + c172::systems::System::ALL.len()).filter_map(c172::settable_name).collect::<Vec<_>>().iter().map(|s| s.as_str())),
+        crate::nav::stations().map(|(ident, kind)| format!("{{\"ident\":\"{ident}\",\"kind\":\"{kind}\"}}")).collect::<Vec<_>>().join(","),
     )
 }

@@ -3,7 +3,7 @@
 //!
 //! What is differentiated. One tick is the kernel's fourth-order Runge-Kutta step of the force model
 //! (`c172::Stepped`), then the discrete update (`C172::update_with`) and the judge. The derivative is of the first:
-//! the 24 integrated numbers after the tick with respect to the 24 before it, the 9 continuous controls and the 9
+//! the 24 integrated numbers after the tick with respect to the 24 before it, the 9 continuous controls and the 18
 //! model parameters (`c172::Params`). The discrete state (flap deflection, gusts and turbulence, carburettor ice,
 //! oil and EGT, failures, strikes) is advanced on the values and is a constant of the differentiation: nothing
 //! flows through it, in one step or across the steps of a rollout. So a rollout's derivative leaves out, for
@@ -281,7 +281,8 @@ fn advance<const M: usize, E: Env + Env<Dual<M>>>(
     let t = Time::at(body.tick, dt, 1.0);
     let (motion, stores): (Motion, Stores) = (next.motion.value(), next.stores.map(|x| x.v));
     let plain = Inputs::from_array(u.to_array().map(|x| x.v), u.magnetos, u.fuel_selector);
-    let d = veh.update_with(discrete, &stores, &plain, lever, env, t, &motion, dt.seconds());
+    let before = body.motion.value();
+    let d = veh.update_with(discrete, &stores, &plain, lever, env, t, &before, &motion, dt.seconds());
     let params = Params::from_array(p.to_array().map(|x| x.v));
     let cg = mass::mass_props_with(&d.loading, [stores[FUEL_LEFT], stores[FUEL_RIGHT]], Some(&params)).1;
     Ok((next, d, judge(veh, env, t, &motion, cg)))

@@ -107,7 +107,7 @@ test("a C172 instant goes through a URL into a fresh core and flies the same bit
 
 test("the head of an older saved-state format still reads, so its build can be found or its motion adopted", async () => {
   const { blob } = await roundTrip("?mode=flight&start=final&scenario=gusty&view=chase", c172Law, 20, 40, PAGE);
-  assert.equal(CORE_STATE_FORMAT, 3);
+  assert.equal(CORE_STATE_FORMAT, 5);
   const older = Uint8Array.from(blob);
   new DataView(older.buffer).setBigUint64(8, 2n, true);
   const read = readHeader(older);
@@ -237,12 +237,18 @@ test("a cut or altered fragment is an error, never a state", async () => {
 });
 
 test("the longest state link stays under the limit", async () => {
-  // The largest saved state the Cessna has: gusts, turbulence, a failure schedule and a touchdown record, here with
-  // every word non-zero (nothing for the bitmap to drop), the largest page state, and a query with every key.
+  // A gusty Cessna state at its least compressible: every word the flight uses made incompressible (the words it
+  // leaves zero, such as a panel at its running positions, no faults and no water, stay zero), the largest page state,
+  // and a query with every key. Since saved-state format 4 (the systems, 205 words) a state with every word non-zero
+  // no longer fits 2,000 characters: docs/deeplinks.md. The instruments, brakes and autopilot (226 words) add words
+  // that are zero in a normal flight but the gyros' and compass's few. The radios (format 5: the DME, the ADF needle,
+  // IDENT; the DME's panel items; a heat for every breaker) make 235, the DME's four non-zero when it is locked.
   const core = await coreFor({ vehicle: "c172", scenario: "gusty", start: "final" });
-  const real = core.saveState(), words = 131;
-  assert.ok(real.length <= words * 8, `a gusty state is ${real.length} bytes`);
-  const full = new Uint8Array(words * 8).fill(0xa5);
+  const real = core.saveState(), words = real.length / 8;
+  assert.ok(words <= 235, `a gusty state is ${real.length} bytes`);
+  const full = new Uint8Array(real.length);
+  const at = new DataView(real.buffer, real.byteOffset, real.byteLength);
+  for (let i = 0; i < words; i++) if (at.getBigUint64(i * 8, true) !== 0n) full.fill(0xa5, i * 8, i * 8 + 8);
   full.set(real.subarray(0, 88));
   const page = { paused: true, parkingBrake: false, lightMs: 1.8e12, instruments: Array(10).fill(123.456789), vehicle: [], view: { mode: "tower", yaw: 1, pitch: 1, distance: 16, height: 3.5, pinned: true, towerEye: [1, 2, 3] } };
   const text = encodeState(full, page);

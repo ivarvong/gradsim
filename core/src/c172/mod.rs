@@ -14,14 +14,23 @@
 //! - gyroscopic precession: minus the body rate crossed with the rotor's angular momentum.
 pub mod aero;
 pub mod airframe;
+pub mod avionics;
+pub mod checklist;
 pub mod coach;
 pub mod data;
+pub mod electrical;
 pub mod engine;
+pub mod fuel;
 pub mod grad;
+pub mod ident;
+pub mod instruments;
 pub mod linear;
 pub mod mass;
 pub mod observe;
+pub mod panel;
+pub mod powerplant;
 pub mod propeller;
+pub mod radios;
 pub mod scenario;
 pub mod systems;
 pub mod trim;
@@ -29,8 +38,12 @@ pub mod turbulence;
 
 use self::aero::{Flow, Fuselage, Hinge, Plane, Section, Side, Slipstream, Strip, StripState, WingState, WingWake};
 use self::data::{Data, DataError, FlapIncrement};
+use self::electrical::Electrical;
 use self::engine::{EngineOutput, Intake};
+use self::fuel::FuelSystem;
 use self::mass::Loading;
+use self::panel::{id, Panel};
+use self::powerplant::Powerplant;
 use self::propeller::Propeller;
 use self::systems::{Instruments, Strike, System, Systems, Touchdown, Trigger, Wheel};
 use self::turbulence::{Gust, Gusts, Turbulence};
@@ -71,6 +84,9 @@ pub const EGT_TAU: f64 = 5.0;
 /// and a dive restarts its rotation (the behaviour instructors describe; no published figure was found).
 pub const STOPPED_SPEED: f64 = 3.0;
 pub const BREAKAWAY: f64 = 60.0;
+/// An induction blockage (a collapsed air box or a blocked filter with the alternate air stuck): the share of the
+/// throttle bore's area it takes. CHOSEN (a partial power loss of about half at full throttle).
+pub const INDUCTION_BLOCKAGE: f64 = 0.7;
 /// Hub of the propeller from the reference centre of mass, m. ESTIMATE from the general arrangement.
 pub const HUB: V<Body> = v(2.1, 0.0, 0.05);
 
@@ -86,6 +102,15 @@ pub struct EngineState {
     pub egt: f64,
     /// The scenario's carburettor-icing condition.
     pub icing: bool,
+    /// The rest of the engine's slow state: heads, oil, the wet intake, plugs, damage, the air's moisture.
+    pub plant: Powerplant,
+}
+
+impl EngineState {
+    /// Oil pressure now, psi.
+    pub fn oil_pressure(&self, w: f64) -> f64 {
+        powerplant::oil_pressure(w, self.oil, self.plant.oil_quantity)
+    }
 }
 
 /// The nosewheel: steered through a spring bungee by the rudder pedals to 10 degrees each side, free to caster
@@ -111,6 +136,10 @@ pub struct Discrete {
     pub engine: EngineState,
     pub loading: Loading,
     pub systems: Systems,
+    /// The cockpit's switches, knobs, breakers and radios (`panel`).
+    pub panel: Panel,
+    pub electrical: Electrical,
+    pub fuel: FuelSystem,
 }
 
 impl Discrete {
@@ -125,8 +154,36 @@ impl Discrete {
             .chain(self.flaps.iter().map(|f| f.to_bits()))
             .chain([e.fuel_in_lines, e.ice, e.oil, e.egt].map(f64::to_bits))
             .chain([e.icing as u64])
+            .chain(e.plant.words())
             .chain([l.front, l.rear, l.baggage1, l.baggage2].map(f64::to_bits))
             .chain(self.systems.words())
+            .chain(self.panel.words())
+            .chain(self.electrical.words())
+            .chain(self.fuel.words())
+    }
+
+    /// The engine's failures as its slow state reads them.
+    pub fn engine_faults(&self) -> powerplant::Faults {
+        let has = |s: System| self.systems.has(s);
+        powerplant::Faults {
+            magneto: [has(System::MagnetoLeft), has(System::MagnetoRight)],
+            oil_leak: has(System::OilLeak),
+            stuck_valve: has(System::StuckValve),
+        }
+    }
+
+    /// What the combustion sees this tick at crankshaft speed `w` and ambient pressure `pressure`.
+    pub fn condition(&self, w: f64, pressure: f64) -> engine::Condition {
+        let e = &self.engine;
+        powerplant::condition(
+            &e.plant,
+            w,
+            e.oil,
+            pressure,
+            &self.engine_faults(),
+            self.electrical.starter_supply(&self.panel),
+            e.oil_pressure(w),
+        )
     }
 }
 
@@ -162,13 +219,60 @@ pub struct Params<T = f64> {
     pub wing_cl_max: T,
     /// Factor on the elevator's effectiveness (angle of attack per radian of deflection).
     pub elevator_effect: T,
+    /// The centre of mass moved along body z, m (down positive): its height against the gear and the thrust line.
+    pub cg_z: T,
+    /// Added to the tailplane's incidence, rad (nose-up positive on the tail's normal: more tail lift).
+    pub tail_incidence: T,
+    /// Factor on the tailplane's lift-curve slope (with its area, the tail's lift per radian).
+    pub tail_lift_slope: T,
+    /// Factor on the wing's downwash at the tail.
+    pub downwash: T,
+    /// Factor on the fin's lift-curve slope.
+    pub fin_lift_slope: T,
+    /// Factor on the wing strips' lifting-line relief of antisymmetric loading (the roll damping).
+    pub wing_roll_relief: T,
+    /// Factor on the fuselage's drag area along x.
+    pub fuselage_drag: T,
+    /// Added to the wing section's pitching moment about the quarter chord.
+    pub wing_moment: T,
+    /// Factor on the wing's induced-drag factor (1 / pi e A).
+    pub wing_induced: T,
+    /// Factor on the fuselage's linear side-force area (`aero::Fuselage::side_area`).
+    pub fuselage_side: T,
+    /// Added to the side force's point along body x, m (forward positive).
+    pub fuselage_side_x: T,
+    /// Factors on the fuselage's Munk volume in pitch and in yaw.
+    pub munk_pitch: T,
+    pub munk_yaw: T,
 }
 
 impl Params {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 22;
     /// The parameters' names, in the order of `to_array`.
-    pub const NAMES: [&'static str; Params::COUNT] =
-        ["mass", "cg_x", "ixx", "iyy", "izz", "wing_lift_slope", "wing_drag_min", "wing_cl_max", "elevator_effect"];
+    pub const NAMES: [&'static str; Params::COUNT] = [
+        "mass",
+        "cg_x",
+        "ixx",
+        "iyy",
+        "izz",
+        "wing_lift_slope",
+        "wing_drag_min",
+        "wing_cl_max",
+        "elevator_effect",
+        "cg_z",
+        "tail_incidence",
+        "tail_lift_slope",
+        "downwash",
+        "fin_lift_slope",
+        "wing_roll_relief",
+        "fuselage_drag",
+        "wing_moment",
+        "wing_induced",
+        "fuselage_side",
+        "fuselage_side_x",
+        "munk_pitch",
+        "munk_yaw",
+    ];
     /// The vehicle as built.
     pub const NOMINAL: Params = Params {
         mass: 1.0,
@@ -180,6 +284,19 @@ impl Params {
         wing_drag_min: 1.0,
         wing_cl_max: 0.0,
         elevator_effect: 1.0,
+        cg_z: 0.0,
+        tail_incidence: 0.0,
+        tail_lift_slope: 1.0,
+        downwash: 1.0,
+        fin_lift_slope: 1.0,
+        wing_roll_relief: 1.0,
+        fuselage_drag: 1.0,
+        wing_moment: 0.0,
+        wing_induced: 1.0,
+        fuselage_side: 1.0,
+        fuselage_side_x: 0.0,
+        munk_pitch: 1.0,
+        munk_yaw: 1.0,
     };
 }
 
@@ -195,11 +312,48 @@ impl<T: Scalar> Params<T> {
             self.wing_drag_min,
             self.wing_cl_max,
             self.elevator_effect,
+            self.cg_z,
+            self.tail_incidence,
+            self.tail_lift_slope,
+            self.downwash,
+            self.fin_lift_slope,
+            self.wing_roll_relief,
+            self.fuselage_drag,
+            self.wing_moment,
+            self.wing_induced,
+            self.fuselage_side,
+            self.fuselage_side_x,
+            self.munk_pitch,
+            self.munk_yaw,
         ]
     }
     pub fn from_array(p: [T; Params::COUNT]) -> Params<T> {
-        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect] = p;
-        Params { mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect }
+        let [mass, cg_x, ixx, iyy, izz, wing_lift_slope, wing_drag_min, wing_cl_max, elevator_effect, cg_z, tail_incidence, tail_lift_slope, downwash, fin_lift_slope, wing_roll_relief, fuselage_drag, wing_moment, wing_induced, fuselage_side, fuselage_side_x, munk_pitch, munk_yaw] =
+            p;
+        Params {
+            mass,
+            cg_x,
+            ixx,
+            iyy,
+            izz,
+            wing_lift_slope,
+            wing_drag_min,
+            wing_cl_max,
+            elevator_effect,
+            cg_z,
+            tail_incidence,
+            tail_lift_slope,
+            downwash,
+            fin_lift_slope,
+            wing_roll_relief,
+            fuselage_drag,
+            wing_moment,
+            wing_induced,
+            fuselage_side,
+            fuselage_side_x,
+            munk_pitch,
+            munk_yaw,
+        }
     }
     /// A strip with the aerodynamic parameters applied.
     fn strip(&self, s: Strip<T>) -> Strip<T> {
@@ -213,11 +367,27 @@ impl<T: Scalar> Params<T> {
                 slope_factor: s.section.slope_factor * self.wing_lift_slope,
                 drag_min: s.section.drag_min * self.wing_drag_min,
                 cl_max: s.section.cl_max + self.wing_cl_max,
+                moment: s.section.moment + self.wing_moment,
+                induced: s.section.induced * self.wing_induced,
                 ..s.section
             },
-            Plane::Tailplane { .. } | Plane::Fin => s.section,
+            Plane::Tailplane { .. } => Section {
+                lift_slope: s.section.lift_slope * self.tail_lift_slope,
+                slope_factor: s.section.slope_factor * self.tail_lift_slope,
+                ..s.section
+            },
+            Plane::Fin => Section {
+                lift_slope: s.section.lift_slope * self.fin_lift_slope,
+                slope_factor: s.section.slope_factor * self.fin_lift_slope,
+                ..s.section
+            },
         };
-        Strip { hinge, section, ..s }
+        let (rig, roll_relief) = match s.plane {
+            Plane::Wing { .. } => (s.rig, s.roll_relief * self.wing_roll_relief),
+            Plane::Tailplane { .. } => (s.rig + self.tail_incidence, s.roll_relief),
+            Plane::Fin => (s.rig, s.roll_relief),
+        };
+        Strip { hinge, section, rig, roll_relief, ..s }
     }
 }
 
@@ -235,6 +405,8 @@ pub struct C172 {
     pub rest_height: f64,
     /// Tabulated data: flap increments, airspeed calibration, engine.
     pub data: Data,
+    /// The Earth's magnetic field (WMM2025), for the compass.
+    pub magnetic: crate::wmm::Model,
 }
 
 /// What the propulsion did at one instant.
@@ -295,24 +467,26 @@ pub struct Evaluation<T = f64> {
     pub fuel_feeds: bool,
 }
 
-/// The fuel each tank gives at a total demand, kg/s, and whether any selected tank can feed.
-pub fn fuel_draw<T: Scalar>(selector: FuelSelector, fuel: [T; 2], demand: T) -> ([T; 2], bool) {
-    let has = |i: usize| fuel[i] > mass::unusable();
-    let none = T::ZERO;
-    match (selector, has(0), has(1)) {
-        (FuelSelector::Off, _, _) => ([none; 2], false),
-        (FuelSelector::Left, true, _) => ([demand, none], true),
-        (FuelSelector::Right, _, true) => ([none, demand], true),
-        (FuelSelector::Both, true, true) => ([demand * 0.5, demand * 0.5], true),
-        (FuelSelector::Both, true, false) => ([demand, none], true),
-        (FuelSelector::Both, false, true) => ([none, demand], true),
-        (FuelSelector::Left, false, _) | (FuelSelector::Right, _, false) | (FuelSelector::Both, false, false) => ([none; 2], false),
+/// The fuel each tank gives at a total demand, kg/s, and whether any selected tank can feed (`fuel::draw`: the
+/// outlets, vents and the BOTH split in `sys`).
+pub fn fuel_draw<T: Scalar>(selector: FuelSelector, fuel: [T; 2], demand: T, sys: &FuelSystem) -> ([T; 2], bool) {
+    fuel::draw(selector, fuel, demand, sys)
+}
+
+/// The engine's slow state with the air's water as the world has it here. A world with weather sets it; a world
+/// without keeps the scenario's (its `dew_point` or `humidity`, fixed at spawn), and so does the `carb_icing` training
+/// condition (saturated air, wherever the aircraft flies). In a world with weather the weather's water wins over a
+/// scenario's `dew_point` or `humidity` line: the column is the fuller description of the same air.
+pub fn breathing(plant: &Powerplant, icing: bool, world: Option<f64>) -> Powerplant {
+    match world {
+        Some(moisture) if !icing => Powerplant { moisture, ..*plant },
+        _ => *plant,
     }
 }
 
 fn ambient_temperature<E: Env>(env: &E, t: Time, pos: V<Inertial>) -> f64 {
     match env.atmosphere(t, pos) {
-        Atmosphere::Gas { speed_of_sound, .. } => speed_of_sound * speed_of_sound / (crate::air::GAMMA * crate::air::R),
+        Atmosphere::Gas { temperature, .. } => temperature,
         Atmosphere::Vacuum => 216.65,
     }
 }
@@ -330,6 +504,7 @@ impl C172 {
             eye: a.eye,
             rest_height: a.rest_height,
             data,
+            magnetic: crate::wmm::Model::wmm2025(),
         })
     }
 
@@ -365,7 +540,10 @@ impl C172 {
             omega: m.omega,
             up: to_body.apply(up_i),
             shear,
-            gust_gradient: gust.gradient,
+            gust_gradient: match env.span_gradient(t, m.pos.value(), m.att.value(), airframe::WING_SPAN, GRADIENT_LENGTH) {
+                None => gust.gradient,
+                Some(g) => [gust.gradient[0] + g[0], gust.gradient[1] + g[1], gust.gradient[2] + g[2]],
+            },
             height: -down.depth,
             slipstream: None,
         })
@@ -381,10 +559,14 @@ impl C172 {
         flaps: [f64; 2],
         cg: V<Body, T>,
     ) -> (Wrench<T>, Vec<StripState<T>>, WingState<T>) {
-        self.airframe_wrench_with(flow, &u.into(), flaps, cg, None)
+        self.airframe_wrench_with(flow, &u.into(), flaps, cg, None, T::ZERO)
     }
 
-    /// `airframe_wrench_about` with the aerodynamic model parameters varied (`None`: the vehicle as built).
+    /// `airframe_wrench_about` with the aerodynamic model parameters varied (`None`: the vehicle as built), and the
+    /// downwash at the tail lagging the wing by `alpha_lag`, rad: the wing's angle-of-attack rate times the wake's
+    /// travel time from wing to tail (`downwash_lag`). The tail meets the downwash the wing shed that long ago:
+    /// epsilon(t) = de/dCL CL_w(t - l/V), to first order CL_w(t) - CL_w,alpha alpha_dot l / V. This is the classical
+    /// Cm_alphadot (Etkin and Reid, Dynamics of Flight, sec. 5.5; DATCOM 7.1.1.3) taken from the strips themselves.
     pub fn airframe_wrench_with<T: Scalar>(
         &self,
         flow: &Flow<T>,
@@ -392,6 +574,7 @@ impl C172 {
         flaps: [f64; 2],
         cg: V<Body, T>,
         params: Option<&Params<T>>,
+        alpha_lag: T,
     ) -> (Wrench<T>, Vec<StripState<T>>, WingState<T>) {
         let sigma_wing = self.strips.iter().find(|s| matches!(s.plane, Plane::Wing { .. })).map_or(T::ZERO, |s| s.lift::<T>().sigma(flow));
         let increments = [self.data.flaps.at(flaps[0]), self.data.flaps.at(flaps[1])];
@@ -417,6 +600,8 @@ impl C172 {
         let mut chord_sum = T::ZERO;
         let mut sep_area = T::ZERO;
         let mut wing_area = T::ZERO;
+        let mut slope_area = T::ZERO;
+        let mut plain_area = T::ZERO;
         let mut wake = WingWake::CLEAR;
         let mut wing_closed = false;
         for strip in &self.strips {
@@ -432,9 +617,9 @@ impl C172 {
                 let qs = flow.qbar() * airframe::WING_AREA;
                 let cl = if qs > 1.0 { lift / qs } else { T::ZERO };
                 let sep = if wing_area > 0.0 { sep_area / wing_area } else { T::ZERO };
-                // Below this the logistic tail of the stall gate is numerical noise. Gating it keeps an unstalled
-                // flight bit-for-bit (no wake, downwash from the real lift).
-                let sep_eff = if sep < 1.0e-3 { T::ZERO } else { sep };
+                // Below `SEPARATION_ONSET` the logistic tail of the stall gate is numerical noise: an unstalled wing
+                // has no wake and the downwash follows its real lift. The gate rises from zero with a continuous slope.
+                let sep_eff = aero::onset(sep, aero::SEPARATION_ONSET);
                 wing.lift_coefficient = cl;
                 // The stalled wake keeps turning the flow at the tail, so the downwash does not follow the
                 // collapsed lift all the way. A deflected flap's extra downwash is bound to the flap and does
@@ -448,7 +633,17 @@ impl C172 {
                     _ => None,
                 });
                 let cap = per_cl.map_or(held, |p| if p > 0.0 { T::from_f64(aero::DOWNWASH_CAP / p) } else { held });
-                wing.downwash_cl = if sep_eff == 0.0 { cl } else { held.min(cap) };
+                // The lag, in the wing's lift coefficient: its attached lift slope (the strips' area-weighted
+                // finite-wing slope) fading as the wing separates.
+                let lag = if alpha_lag == 0.0 || plain_area == 0.0 {
+                    T::ZERO
+                } else {
+                    -(slope_area / plain_area) * (T::ONE - sep_eff) * alpha_lag
+                };
+                wing.downwash_cl = if sep_eff == 0.0 { cl } else { held.min(cap) } + lag;
+                if let Some(p) = params {
+                    wing.downwash_cl = wing.downwash_cl * p.downwash;
+                }
                 wake = WingWake {
                     te: if te_area > 0.0 { te_sum * te_area.recip() } else { V::ZERO },
                     velocity: flow.velocity,
@@ -464,6 +659,8 @@ impl C172 {
                 // not the average out to the tips (the tips stall later and their wake misses the tail).
                 let influence = num::exp((here.at.y / 1.8) * -0.5 * (here.at.y / 1.8));
                 wing_area += here.area * influence;
+                slope_area += here.section.lift_slope * here.area;
+                plain_area += here.area;
                 sep_area += state.separated * here.area * influence;
                 let te = here.at - here.chord_dir * (here.chord * 0.75);
                 te_sum = te_sum + te * here.area;
@@ -473,7 +670,14 @@ impl C172 {
             w = w.plus(Wrench { force, moment });
             states.push(state);
         }
-        let (force, moment) = self.fuselage.wrench(flow);
+        let (force, moment) = match params {
+            None => self.fuselage.wrench(flow, wake.separated),
+            Some(p) => self.fuselage.wrench_with(
+                flow,
+                [p.fuselage_drag, p.fuselage_side, p.fuselage_side_x, p.munk_pitch, p.munk_yaw],
+                wake.separated,
+            ),
+        };
         let forebody = self.fuselage.forebody(flow, wake.separated);
         // Opposes roll rate only. A spin's yaw rate is untouched, so pro-spin yaw can still drive the roll
         // through the strips; this stops the notch from snapping the airplane over before the yaw couples.
@@ -511,13 +715,15 @@ impl C172 {
             }
             Atmosphere::Vacuum => (T::ZERO, T::from_f64(216.65), T::from_f64(295.0)),
         };
+        let blocked = if d.systems.has(System::Induction) { INDUCTION_BLOCKAGE } else { 0.0 };
         let intake = Intake {
             pressure,
             temperature,
             qbar: flow.qbar(),
-            fuel: feeds || d.engine.fuel_in_lines > 0.0,
+            fuel: (feeds || d.engine.fuel_in_lines > 0.0) && d.fuel.slug <= 0.0,
             failed: d.systems.has(System::Engine) || d.systems.strikes & Strike::Propeller.bit() != 0,
-            ice: d.engine.ice,
+            ice: if blocked > 0.0 { (d.engine.ice + blocked).min(1.0) } else { d.engine.ice },
+            condition: d.condition(s[ENGINE].value(), pressure.value()),
         };
         (self.data.engine.evaluate(s[ENGINE], u, &intake), sound)
     }
@@ -570,17 +776,17 @@ impl C172 {
         let (mass, cg) = mass::mass_props_with(&d.loading, [s[FUEL_LEFT], s[FUEL_RIGHT]], params);
         let gust = d.turbulence.map_or(Gust::NONE, |t| t.gust);
         let flow = self.flow(t, m, &gust, d.gusts.as_ref(), env);
-        let (_, feeds) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], T::ONE);
+        let (_, feeds) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], T::ONE, &d.fuel);
         let still = WingState { lift_coefficient: T::ZERO, downwash_cl: T::ZERO, ground_effect: T::ZERO };
-        let (aero, strips, wing, propulsion) = match flow {
-            None => (Wrench::ZERO, Vec::new(), still, Propulsion::none(s[ENGINE])),
+        let (aero, strips, wing, propulsion, washed) = match flow {
+            None => (Wrench::ZERO, Vec::new(), still, Propulsion::none(s[ENGINE]), None),
             Some(f) => {
                 let p = self.propulsion(t, m, s, u, d, &f, env, feeds);
                 let jet = propeller::slipstream(p.propeller.thrust, p.propeller.torque, f.density, f.velocity.x);
                 let turning = p.propeller.thrust > 0.0;
                 let wash = Flow { slipstream: turning.then_some(Slipstream::behind(self.propeller.hub.lift(), jet, f.velocity.x)), ..f };
-                let (a, strips, wing) = self.airframe_wrench_with(&wash, u, d.flaps, cg, params);
-                (a, strips, wing, p)
+                let (a, strips, wing) = self.airframe_wrench_with(&wash, u, d.flaps, cg, params, T::ZERO);
+                (a, strips, wing, p, Some(wash))
             }
         };
         let hub = self.propeller.hub.lift::<T>() - cg;
@@ -600,6 +806,11 @@ impl C172 {
                 Braking::Toe { side: Side::Right, .. } => u.brake_right,
                 Braking::Brakes(_) => (u.brake_left + u.brake_right) * 0.5,
             };
+            // A hot brake fades (`systems::brake_fade`); under its onset nothing is computed.
+            let brake = match brake_side(leg.braking).map(|k| self.brake_share(d, k)) {
+                Some(f) if f < 1.0 => brake * T::from_f64(f),
+                _ => brake,
+            };
             let at = leg.at.lift::<T>() - cg;
             let k = DEFLECTION + 2 * leg_index;
             let (wrench, rates) = tyre(leg, at, &friction, env, t, m, u.yaw, brake, [s[k], s[k + 1]]);
@@ -607,6 +818,21 @@ impl C172 {
             (rates_out[k], rates_out[k + 1]) = (rates[0], rates[1]);
             contacts += (env.surface(t, m.pos + m.att.apply(at)).depth > 0.0) as u32;
         }
+        // The downwash lag: the angle-of-attack rate this wrench gives (rigid-body kinematics of the air-relative
+        // velocity in body axes, steady air), and the tail evaluated again with the downwash the wing shed one wake
+        // travel time ago. One pass: the lag's own share of the normal force (CZ_alphadot, ~1 % of alpha_dot) is
+        // not fed back.
+        let (aero, strips, wing) = match (flow, washed) {
+            (Some(f), Some(wash)) => {
+                let alpha_lag = downwash_lag(&f, m, aero.plus(thrust).plus(gear).force * mass.mass.recip(), env.gravity(t, m.pos));
+                if alpha_lag == 0.0 {
+                    (aero, strips, wing)
+                } else {
+                    self.airframe_wrench_with(&wash, u, d.flaps, cg, params, alpha_lag)
+                }
+            }
+            _ => (aero, strips, wing),
+        };
         // Stores: the rotor's torque balance, the tanks feeding the engine.
         let accel = (propulsion.engine.shaft_torque() - propulsion.propeller.torque) / engine::ROTOR_INERTIA;
         let accel = if s[ENGINE] <= 0.0 && accel < 0.0 { T::ZERO } else { accel };
@@ -614,7 +840,7 @@ impl C172 {
         let net = propulsion.engine.shaft_torque() - propulsion.propeller.torque;
         let accel =
             if s[ENGINE] < STOPPED_SPEED && net.abs() < BREAKAWAY && !propulsion.engine.running { -s[ENGINE] / 0.05 } else { accel };
-        let (draw, _) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], propulsion.engine.fuel_flow);
+        let (draw, _) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], propulsion.engine.fuel_flow, &d.fuel);
         Evaluation {
             wrench: aero.plus(thrust).plus(gear),
             flow: {
@@ -632,10 +858,21 @@ impl C172 {
         }
     }
 
-    /// Advance the discrete state by one tick, from the state the integration ended in.
+    /// Advance the discrete state by one tick, from the state the integration ended in (`m`) and the one it began
+    /// in (`before`).
     #[allow(clippy::too_many_arguments)]
-    pub fn update<E: Env>(&self, d: &Discrete, s: &Stores, u: &Controls, env: &E, t: Time, m: &Motion, dt: f64) -> Discrete {
-        self.update_with(d, s, &u.into(), u.flaps, env, t, m, dt)
+    pub fn update<E: Env>(
+        &self,
+        d: &Discrete,
+        s: &Stores,
+        u: &Controls,
+        env: &E,
+        t: Time,
+        before: &Motion,
+        m: &Motion,
+        dt: f64,
+    ) -> Discrete {
+        self.update_with(d, s, &u.into(), u.flaps, env, t, before, m, dt)
     }
 
     /// `update` from the controls as real numbers and the flap lever. Always in plain numbers: the discrete state
@@ -649,18 +886,28 @@ impl C172 {
         lever: FlapLever,
         env: &E,
         t: Time,
+        before: &Motion,
         m: &Motion,
         dt: f64,
     ) -> Discrete {
+        // The sideways specific force over the tick, in g (body y, + right): the change of velocity less gravity's.
+        let lateral = if dt > 0.0 {
+            let accel = (m.vel - before.vel) * (1.0 / dt) - env.gravity(t, m.pos);
+            m.att.inverse().apply(accel).y / crate::air::G0
+        } else {
+            0.0
+        };
         let still = Gust::NONE;
         let flow = self.flow(t, m, &still, None, env);
         let (speed, height) = flow.map_or((0.0, 0.0), |f| (f.speed(), f.height));
         let turbulence = d.turbulence.map(|tb| tb.advance(speed, height, airframe::WING_SPAN, dt));
-        // The flap motor runs toward the selected detent; a jammed side stays.
+        // The flap motor runs toward the selected detent at a speed in proportion to the bus voltage it had last tick
+        // (exactly `FLAP_RATE` at the regulated voltage); a jammed side stays; without power or its breaker it stops.
         let target = lever.degrees();
-        let step = FLAP_RATE * dt;
+        let bus = d.electrical.bus;
+        let step = if bus == electrical::REGULATED { FLAP_RATE * dt } else { FLAP_RATE * dt * (bus / electrical::REGULATED) };
         let jammed = [d.systems.has(System::FlapLeft), d.systems.has(System::FlapRight)];
-        let powered = d.systems.bus_alive();
+        let powered = d.electrical.alive() && d.panel.on(id::CB_FLAP) && !d.systems.has(System::FlapMotor);
         let flaps: [f64; 2] = core::array::from_fn(|i| {
             let f = d.flaps[i];
             if jammed[i] || !powered {
@@ -671,31 +918,324 @@ impl C172 {
                 (f - step).max(target)
             }
         });
-        // Engine: fuel in the lines, carburettor ice, oil and EGT.
+        let flap_motor = powered && (0..2).any(|i| !jammed[i] && d.flaps[i] != target);
+        // Engine: fuel in the lines (a water slug empties them), the slow states (`powerplant`), the EGT probe.
         let e = &d.engine;
-        let (_, feeds) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], 1.0);
-        let fuel_in_lines = if feeds { FUEL_IN_LINES } else { (e.fuel_in_lines - dt).max(0.0) };
+        let (_, feeds) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], 1.0, &d.fuel);
+        let fuel_in_lines = if d.fuel.slug > 0.0 {
+            0.0
+        } else if feeds {
+            FUEL_IN_LINES
+        } else {
+            (e.fuel_in_lines - dt).max(0.0)
+        };
         // The slow states follow the engine alone: the propeller's blade elements are not needed here.
         let p = flow.map(|f| self.engine(t, m, s, u, d, &f, env, feeds).0);
-        let (running, power, egt_target) = p.map_or((false, 0.0, e.egt), |p| (p.running, p.brake_power, p.egt));
-        // Ice grows in the icing condition with the heat off and part throttle; heat melts it (rates CHOSEN to give a
-        // gradual rpm loss over a few minutes, the documented symptom: PHAK FAA-H-8083-25C ch. 7, carburetor icing).
-        let heat = u.carb_heat;
-        let grows = e.icing && running && heat < 0.5 && u.throttle < 0.9;
-        let ice = if grows { (e.ice + dt / 240.0 * (1.0 - e.ice)).min(1.0) } else { (e.ice - dt * heat / 30.0).max(0.0) };
+        let egt_target = p.map_or(e.egt, |p| p.egt);
         let ambient = ambient_temperature(env, t, m.pos);
-        let cooling = 1.0 - 0.3 * (speed / 60.0).min(1.0);
-        let oil_target =
-            if running { ambient + OIL_RISE * (0.3 + 0.7 * (power / engine::RATED_POWER).clamp(0.0, 1.2)) * cooling } else { ambient };
-        let oil = e.oil + (oil_target - e.oil) * (dt / OIL_TAU);
+        let (pressure, density) = match env.atmosphere(t, m.pos) {
+            Atmosphere::Gas { density, speed_of_sound, .. } => (density * speed_of_sound * speed_of_sound / crate::air::GAMMA, density),
+            Atmosphere::Vacuum => (0.0, 0.0),
+        };
+        let air = powerplant::Ambient { pressure, temperature: ambient, density, airspeed: speed };
+        let w = s[ENGINE];
+        // The intake breathes the air it flies through: with weather, the column's water at this height, every tick
+        // (`breathing`). A plain f64 of the position, like the wind's gradients: the same on every replay.
+        let plant_in = breathing(&e.plant, e.icing, env.moisture(t, m.pos));
+        let (plant, oil, ice) = powerplant::advance(
+            &plant_in,
+            p.as_ref(),
+            u,
+            (false, false),
+            false,
+            w,
+            e.oil,
+            e.ice,
+            &air,
+            &d.engine_faults(),
+            e.oil_pressure(w),
+            dt,
+        );
         let egt = e.egt + (egt_target - e.egt) * (dt / EGT_TAU);
-        let engine = EngineState { fuel_in_lines, ice, oil, egt, ..*e };
-        let systems = self.update_systems(d, s, env, t, m, dt);
-        Discrete { turbulence, gusts: d.gusts.map(|g| g.advance(dt)), flaps, engine, systems, ..*d }
+        let engine = EngineState { fuel_in_lines, ice, oil, egt, plant, ..*e };
+        // The circuit, with what the flap motor and the starter ask of it.
+        let mut panel = d.panel;
+        let demand = electrical::Demand {
+            engine: w,
+            cranking: matches!(u.magnetos, crate::controls::Magnetos::Start),
+            flap_motor,
+            turn_gyro: d.systems.instruments.tc_spin,
+            temperature: ambient,
+        };
+        let electrical = electrical::solve(&d.electrical, &mut panel, &demand, &self.electrical_faults(d), dt);
+        // Fuel: what each tank gave this tick, the sideways force that sloshes it, the gauges.
+        let fuel_flow = p.map_or(0.0, |p| p.fuel_flow);
+        let (rates, _) = fuel_draw(u.fuel_selector, [s[FUEL_LEFT], s[FUEL_RIGHT]], fuel_flow, &d.fuel);
+        let gauge_power =
+            if panel.on(id::CB_INSTRUMENTS) && electrical.alive() { (electrical.bus / electrical::REGULATED).min(1.1) } else { 0.0 };
+        let fuel = fuel::advance(
+            &d.fuel,
+            [s[FUEL_LEFT], s[FUEL_RIGHT]],
+            rates.map(|r| r * dt),
+            lateral,
+            &self.fuel_faults(d),
+            &fuel::Sampling::default(),
+            gauge_power,
+            dt,
+        );
+        let sensed = self.sensed(&d.systems, s, &panel, &electrical, d.engine.plant.moisture, env, t, before, m, dt);
+        let systems = self.update_systems(d, s, env, t, m, dt, &sensed);
+        let systems = Systems { brakes: self.brake_heat(d, s, u, env, t, m, speed, ambient, dt), ..systems };
+        let autopilot = self.autopilot(&systems, &d.systems, &panel, &electrical, &sensed, env, t, m, dt);
+        let systems = Systems { autopilot, ..systems };
+        let (power, _) = self.radio_power(&systems, &panel, &electrical);
+        let at = self.position(env, t, m, 0.0);
+        let heading = instruments::true_attitude(&sensed)[2] / core::f64::consts::PI * 180.0;
+        // The Sun, for the ADF's night effect, only while it points (the world knows the time with a weather record).
+        let sun = if power.adf && panel.get(id::ADF_MODE) == radios::ADF_ADF { env.sun_elevation(t, m.pos) } else { None };
+        let radios = radios::advance(&d.systems.radios, &panel, &power, &at, heading, sun, t.seconds(), dt);
+        let systems = Systems { radios, ..systems };
+        Discrete { turbulence, gusts: d.gusts.map(|g| g.advance(dt)), flaps, engine, systems, panel, electrical, fuel, ..*d }
+    }
+
+    /// The electrical faults in a discrete state's failure set.
+    pub fn electrical_faults(&self, d: &Discrete) -> electrical::Faults {
+        let has = |s: System| d.systems.has(s);
+        electrical::Faults {
+            alternator: has(System::Alternator),
+            regulator: has(System::Regulator),
+            battery: has(System::Battery),
+            short: if has(System::ShortLandingLight) {
+                Some(id::CB_LANDING_LIGHT)
+            } else if has(System::ShortPitotHeat) {
+                Some(id::CB_PITOT_HEAT)
+            } else {
+                None
+            },
+        }
+    }
+
+    /// The fuel system's faults in a discrete state's failure set.
+    pub fn fuel_faults(&self, d: &Discrete) -> fuel::Faults {
+        fuel::Faults { vent: [d.systems.has(System::VentLeft), d.systems.has(System::VentRight)] }
+    }
+
+    /// Each brake disc's temperature rise after a tick: heated by the power its friction takes out of the wheel's
+    /// travel (the braked tyre's along-track force less the unbraked one's, times the wheel's ground speed), cooled
+    /// toward the air faster the faster the air moves past it.
+    #[allow(clippy::too_many_arguments)]
+    fn brake_heat<E: Env>(
+        &self,
+        d: &Discrete,
+        s: &Stores,
+        u: &Inputs,
+        env: &E,
+        t: Time,
+        m: &Motion,
+        airspeed: f64,
+        _ambient: f64,
+        dt: f64,
+    ) -> [f64; 2] {
+        let old = d.systems.brakes;
+        let pressed = u.brake_left > 0.0 || u.brake_right > 0.0;
+        if !pressed && old == [0.0; 2] {
+            return old;
+        }
+        let cg = mass::mass_props(&d.loading, [s[FUEL_LEFT], s[FUEL_RIGHT]]).1;
+        let friction = d.systems.surface.friction();
+        let mut power = [0.0; 2];
+        for (leg_index, leg) in self.gear.iter().enumerate() {
+            let Some(side) = brake_side(leg.braking) else { continue };
+            let brake = if side == 0 { u.brake_left } else { u.brake_right } * self.brake_share(d, side);
+            if brake <= 0.0 {
+                continue;
+            }
+            let at = leg.at - cg;
+            let k = DEFLECTION + 2 * leg_index;
+            let z = [s[k], s[k + 1]];
+            let (braked, _) = tyre(leg, at, &friction, env, t, m, u.yaw, brake, z);
+            let (free, _) = tyre(leg, at, &friction, env, t, m, u.yaw, 0.0, z);
+            let ground = env.surface(t, m.pos + m.att.apply(at)).velocity;
+            let along = m.att.inverse().apply(m.vel + m.att.apply(m.omega.cross(at)) - ground).x;
+            power[side] += ((braked.force.x - free.force.x) * along).abs();
+        }
+        let tau = systems::BRAKE_COOLING / (1.0 + airspeed / systems::BRAKE_COOLING_SPEED);
+        core::array::from_fn(|k| {
+            let rise = old[k] + (power[k] / systems::BRAKE_HEAT_CAPACITY - old[k] / tau) * dt;
+            // Cooled to within a hundredth of a kelvin it is cold (the state's words return to zero).
+            if rise < 0.01 && power[k] == 0.0 {
+                0.0
+            } else {
+                rise.max(0.0)
+            }
+        })
+    }
+
+    /// The share of its friction brake `k` (0 left, 1 right) gives: its fade, or none with its fluid lost.
+    fn brake_share(&self, d: &Discrete, k: usize) -> f64 {
+        let lost = if k == 0 { System::BrakeLeft } else { System::BrakeRight };
+        if d.systems.has(lost) {
+            0.0
+        } else {
+            systems::brake_fade(d.systems.brakes[k])
+        }
+    }
+
+    /// Where the receivers are, for `c172::avionics`.
+    pub fn position<E: Env>(&self, env: &E, t: Time, m: &Motion, variation: f64) -> avionics::Position {
+        let local = env.locate(t, m.pos);
+        avionics::Position {
+            lat: local.at.lat().degrees(),
+            lon: local.at.lon().degrees(),
+            altitude: local.altitude - local.geoid,
+            height: -env.surface(t, m.pos).depth,
+            variation: variation / core::f64::consts::PI * 180.0,
+        }
+    }
+
+    /// The nav receivers as the panel tunes them, powered from the avionics bus through their breakers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn receivers<E: Env>(
+        &self,
+        systems: &Systems,
+        panel: &panel::Panel,
+        electrical: &Electrical,
+        env: &E,
+        t: Time,
+        m: &Motion,
+        variation: f64,
+    ) -> [avionics::Receiver; 2] {
+        let at = self.position(env, t, m, variation);
+        let bus = electrical.avionics >= electrical::DROPOUT;
+        [(0, id::CB_NAV_COM_1, System::Nav1), (1, id::CB_NAV_COM_2, System::Nav2)]
+            .map(|(k, cb, fault)| avionics::receiver(panel, k, bus && panel.on(cb) && !systems.has(fault), &at))
+    }
+
+    /// Which radios have power and work (the avionics bus, their breakers, their failures): the DME, the ADF and the
+    /// audio panel; and the transponder.
+    pub fn radio_power(&self, systems: &Systems, panel: &panel::Panel, electrical: &Electrical) -> (radios::Power, bool) {
+        let bus = electrical.avionics >= electrical::DROPOUT;
+        let power = radios::Power {
+            dme: bus && panel.on(id::CB_DME) && !systems.has(System::Dme),
+            adf: bus && panel.on(id::CB_ADF) && !systems.has(System::Adf),
+            audio: bus && panel.on(id::CB_AUDIO),
+        };
+        (power, bus && panel.on(id::CB_TRANSPONDER) && !systems.has(System::Transponder))
+    }
+
+    /// What the DME, the ADF and the marker lamps show, and what the transponder sends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn radios<E: Env>(
+        &self,
+        systems: &Systems,
+        panel: &panel::Panel,
+        electrical: &Electrical,
+        env: &E,
+        t: Time,
+        m: &Motion,
+    ) -> (radios::Dme, radios::Adf, radios::Transponder, radios::Audio) {
+        let (power, xpdr) = self.radio_power(systems, panel, electrical);
+        let encoder = !systems.has(System::Encoder);
+        let at = self.position(env, t, m, 0.0);
+        let nav = self.receivers(systems, panel, electrical, env, t, m, 0.0);
+        (
+            radios::dme(&systems.radios),
+            radios::adf(&systems.radios, panel, &power, &at),
+            radios::transponder(&systems.radios, panel, xpdr, encoder, systems.instruments.last_altitude),
+            radios::audio(&systems.radios, panel, &power, &nav, &at),
+        )
+    }
+
+    /// The autopilot after a tick, from the instruments it reads (`new` the systems after it, `old` before).
+    #[allow(clippy::too_many_arguments)]
+    fn autopilot<E: Env>(
+        &self,
+        new: &Systems,
+        old: &Systems,
+        panel: &panel::Panel,
+        electrical: &Electrical,
+        x: &instruments::Sensed,
+        env: &E,
+        t: Time,
+        m: &Motion,
+        dt: f64,
+    ) -> avionics::Autopilot {
+        let a = &old.autopilot;
+        // A runaway trim motor drives nose down while its breaker is in and the avionics bus is live.
+        let runaway = new.has(System::TrimRunaway) && panel.on(id::CB_AUTOPILOT) && electrical.avionics >= electrical::DROPOUT;
+        if !panel.on(id::AUTOPILOT) && a.engaged == 0.0 && a.servo == [0.0; 2] && !runaway {
+            return *a;
+        }
+        let a = &if runaway { avionics::Autopilot { trim: (a.trim - avionics::RUNAWAY_RATE * dt).max(-1.0), ..*a } } else { *a };
+        let gauges = instruments::readout(&new.instruments, x, &self.magnetic);
+        let [nav1, _] = self.receivers(new, panel, electrical, env, t, m, gauges.variation);
+        let sensed = avionics::Sensed {
+            powered: electrical.avionics >= electrical::DROPOUT,
+            turn_gyro: !gauges.turn_flag,
+            turn_rate: gauges.turn * instruments::STANDARD_RATE,
+            heading: gauges.heading / core::f64::consts::PI * 180.0,
+            altitude: new.instruments.last_altitude,
+            last_altitude: old.instruments.last_altitude,
+            ground_speed: num::sqrt(x.velocity[0] * x.velocity[0] + x.velocity[1] * x.velocity[1]),
+            nav1,
+        };
+        avionics::advance(a, panel, &sensed, dt)
+    }
+
+    /// What the instruments sense over a tick from `before` to `m`, with the panel and circuit as they now are.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sensed<E: Env>(
+        &self,
+        systems: &Systems,
+        s: &Stores,
+        panel: &panel::Panel,
+        electrical: &Electrical,
+        moisture: f64,
+        env: &E,
+        t: Time,
+        before: &Motion,
+        m: &Motion,
+        dt: f64,
+    ) -> instruments::Sensed {
+        let local = env.locate(t, m.pos);
+        let to_ned = local.ned.inverse();
+        let ned = |v: V<Inertial>| {
+            let n = to_ned.apply(v);
+            [n.x, n.y, n.z]
+        };
+        let force = if dt > 0.0 { (m.vel - before.vel) * (1.0 / dt) - env.gravity(t, m.pos) } else { -env.gravity(t, m.pos) };
+        let axis = |b: V<Body>| ned(m.att.apply(b));
+        let (pressure, temperature, airspeed) = match env.atmosphere(t, m.pos) {
+            Atmosphere::Gas { density, speed_of_sound, velocity, temperature } => {
+                (density * speed_of_sound * speed_of_sound / crate::air::GAMMA, temperature, (m.vel - velocity).norm())
+            }
+            Atmosphere::Vacuum => (0.0, 216.65, 0.0),
+        };
+        instruments::Sensed {
+            lat_deg: local.at.lat().degrees(),
+            lon_deg: local.at.lon().degrees(),
+            height: local.altitude,
+            velocity: ned(m.vel - local.frame_velocity),
+            specific_force: ned(force),
+            body: [axis(v(1.0, 0.0, 0.0)), axis(v(0.0, 1.0, 0.0)), axis(v(0.0, 0.0, 1.0))],
+            rates: [m.omega.x, m.omega.y, m.omega.z],
+            rpm: s[ENGINE] * engine::RPM,
+            vacuum_failed: systems.has(System::Vacuum),
+            bus: electrical.bus,
+            tc_breaker: panel.on(id::CB_TURN_COORDINATOR),
+            pitot_heat: panel.on(id::CB_PITOT_HEAT) && panel.on(id::PITOT_HEAT) && electrical.alive(),
+            temperature,
+            pressure,
+            moisture,
+            airspeed,
+            attitude_knob: panel.get(id::ATTITUDE_KNOB) as f64,
+            failed: [systems.has(System::AttitudeIndicator), systems.has(System::HeadingIndicator), systems.has(System::TurnCoordinator)],
+        }
     }
 
     /// Failures that fall due, the instruments, the battery, strikes and the touchdown record.
-    fn update_systems<E: Env>(&self, d: &Discrete, s: &Stores, env: &E, t: Time, m: &Motion, dt: f64) -> Systems {
+    #[allow(clippy::too_many_arguments)]
+    fn update_systems<E: Env>(&self, d: &Discrete, s: &Stores, env: &E, t: Time, m: &Motion, dt: f64, x: &instruments::Sensed) -> Systems {
         let old = &d.systems;
         let cg = mass::mass_props(&d.loading, [s[FUEL_LEFT], s[FUEL_RIGHT]]).1;
         let height = -env.surface(t, m.pos).depth;
@@ -710,26 +1250,22 @@ impl C172 {
         let newly = |sys: System| failed & sys.bit() != 0 && !old.has(sys);
         let i = &old.instruments;
         // Pressures trapped at the moment of the blockage (PHAK ch. 8).
-        let static_trapped = if newly(System::Static) { static_true } else { i.static_trapped };
-        let pitot_trapped = if newly(System::PitotAndDrain) { total_true } else { i.pitot_trapped };
-        let next = Systems { failed, instruments: Instruments { static_trapped, pitot_trapped, ..*i }, ..*old };
-        let (static_seen, _) = observe::indicated_pressures(&next, static_true, total_true);
+        // A failure set by an instructor (`fail.<name>`) arrives already in `old`: it traps on the first tick it has
+        // nothing trapped (no line holds zero pressure). Repaired, the line holds nothing again.
+        let trap = |sys: System, held: f64, now: f64| match (failed & sys.bit() != 0, newly(sys) || held == 0.0) {
+            (true, true) => now,
+            (true, false) => held,
+            (false, _) => 0.0,
+        };
+        let static_trapped = trap(System::Static, i.static_trapped, static_true);
+        let pitot_trapped = trap(System::PitotAndDrain, i.pitot_trapped, total_true);
+        let gyros = instruments::advance(i, x, &self.magnetic, dt);
+        let next = Systems { failed, instruments: Instruments { static_trapped, pitot_trapped, ..gyros }, ..*old };
+        let (static_seen, _) = observe::indicated_pressures(&next, &d.panel, static_true, total_true);
         let altitude = crate::air::Standard::new().pressure_altitude(static_seen.max(1.0));
         let rate = if dt > 0.0 { (altitude - i.last_altitude) / dt } else { 0.0 };
         let vsi = i.vsi + (rate - i.vsi) * (dt / systems::VSI_LAG).min(1.0);
-        // The vacuum gyros run down after the pump fails and drift as they do.
-        let vacuum = failed & System::Vacuum.bit() != 0;
-        let spin = if vacuum { i.spin * (1.0 - dt / systems::GYRO_RUNDOWN) } else { 1.0 };
-        let slack = 1.0 - spin;
-        let ai_error = if vacuum {
-            [i.ai_error[0] + systems::AI_DRIFT[0] * slack * dt, i.ai_error[1] + systems::AI_DRIFT[1] * slack * dt]
-        } else {
-            [0.0; 2]
-        };
-        let dg_error = if vacuum { i.dg_error + systems::DG_DRIFT * slack * dt } else { 0.0 };
-        let battery =
-            if failed & System::Alternator.bit() != 0 { (i.battery - systems::BUS_LOAD * dt).max(0.0) } else { systems::BATTERY_CAPACITY };
-        let instruments = Instruments { static_trapped, pitot_trapped, vsi, last_altitude: altitude, spin, ai_error, dg_error, battery };
+        let instruments = Instruments { static_trapped, pitot_trapped, vsi, last_altitude: altitude, ..gyros };
         // Strikes: the propeller's tip, the wingtips, the tail skid.
         let touching = |at: V<Body>| env.surface(t, m.pos + m.att.apply(at - cg)).depth > 0.0;
         let tip = |part: Part| self.structure.iter().find(|(p, _)| *p == part).is_some_and(|(_, at)| touching(*at));
@@ -812,19 +1348,26 @@ const START_AIRBORNE: f64 = 2000.0 / engine::RPM;
 pub fn spawn<E: Env>(veh: &C172, env: &E, anchor: &Anchor, how: Spawn, scenario: &scenario::Scenario) -> State {
     let motion = initial_motion(env, anchor, how, veh.rest_height);
     let ambient = ambient_temperature(env, Time::EPOCH, motion.pos);
-    let w = match (scenario.engine_running, how) {
+    let w = match (scenario.engine_running(), how) {
         (false, _) => 0.0,
         (true, Spawn::Parked) => START_PARKED,
         (true, Spawn::Airborne { .. }) => START_AIRBORNE,
     };
     let fuel = scenario.fuel;
-    let engine = EngineState {
-        fuel_in_lines: FUEL_IN_LINES,
-        ice: 0.0,
-        oil: if scenario.engine_running { ambient + 0.6 * OIL_RISE } else { ambient },
-        egt: ambient,
-        icing: scenario.carb_icing,
+    let (static_p, _) = observe::pressures(env, Time::EPOCH, &motion);
+    // The weather's water where the world has weather (`breathing`, the same rule every tick after), else the scenario's.
+    let moisture = match env.moisture(Time::EPOCH, motion.pos) {
+        Some(r) if !scenario.carb_icing => r,
+        _ => scenario.moisture(ambient, static_p),
     };
+    let (oil, plant) = match scenario.engine {
+        scenario::EngineStart::Running => (ambient + 0.6 * OIL_RISE, Powerplant::warm(moisture)),
+        scenario::EngineStart::Cold => (ambient, Powerplant::cold(ambient, moisture)),
+        scenario::EngineStart::Hot => (273.15 + 85.0, Powerplant { cht: 273.15 + 190.0, ..Powerplant::warm(moisture) }),
+    };
+    let plant = Powerplant { oil_quantity: scenario.oil_quarts, ..plant };
+    let engine = EngineState { fuel_in_lines: FUEL_IN_LINES, ice: 0.0, oil, egt: ambient, icing: scenario.carb_icing, plant };
+    let panel = if scenario.cold_and_dark { Panel::cold() } else { Panel::running() };
     let discrete = Discrete {
         turbulence: scenario.turbulence(),
         gusts: scenario.gusts(),
@@ -832,12 +1375,35 @@ pub fn spawn<E: Env>(veh: &C172, env: &E, anchor: &Anchor, how: Spawn, scenario:
         engine,
         loading: scenario.loading,
         systems: scenario.systems(),
+        panel,
+        electrical: Electrical::new(scenario.battery),
+        fuel: FuelSystem::new(fuel, scenario.water),
     };
-    let (static_p, _) = observe::pressures(env, Time::EPOCH, &motion);
+    // The circuit as it stands at the start (no time passes).
+    let mut panel = discrete.panel;
+    let demand = electrical::Demand { engine: w, cranking: false, flap_motor: false, turn_gyro: 1.0, temperature: ambient };
+    let electrical = electrical::solve(&discrete.electrical, &mut panel, &demand, &veh.electrical_faults(&discrete), 0.0);
+    let discrete =
+        Discrete { electrical: Electrical { alternator_switch: panel.on(id::MASTER_ALTERNATOR), ..electrical }, panel, ..discrete };
     let altitude = crate::air::Standard::new().pressure_altitude(static_p.max(1.0));
+    let mut stores_now = [0.0; STORES];
+    (stores_now[ENGINE], stores_now[FUEL_LEFT], stores_now[FUEL_RIGHT]) = (w, fuel[0], fuel[1]);
+    let sensed = veh.sensed(
+        &discrete.systems,
+        &stores_now,
+        &discrete.panel,
+        &discrete.electrical,
+        moisture,
+        env,
+        Time::EPOCH,
+        &motion,
+        &motion,
+        0.0,
+    );
+    let gauges = instruments::at_start(&discrete.systems.instruments, &sensed, &veh.magnetic, scenario.engine_running());
     let discrete = Discrete {
         systems: Systems {
-            instruments: Instruments { last_altitude: altitude, ..discrete.systems.instruments },
+            instruments: Instruments { last_altitude: altitude, ..gauges },
             air_time: match how {
                 Spawn::Parked => 0.0,
                 Spawn::Airborne { .. } => systems::MIN_AIR_TIME,
@@ -871,6 +1437,79 @@ fn judge<E: Env>(veh: &C172, env: &E, t: Time, m: &Motion, cg: V<Body>) -> Statu
     }
 }
 
+/// What a `set` can name: a panel item (`panel::ITEMS`, by index), or a failure (index `panel::COUNT` plus the
+/// failure's code: an instructor's failure, 1 to fail it, 0 to repair it).
+pub fn settable(name: &str) -> Option<usize> {
+    panel::index(name).or_else(|| name.strip_prefix("fail.").and_then(System::parse).map(|s| panel::COUNT + s.code() as usize))
+}
+
+/// The name of settable index `i`.
+pub fn settable_name(i: usize) -> Option<String> {
+    match panel::ITEMS.get(i) {
+        Some(item) => Some(item.name.to_string()),
+        None => System::ALL.get(i - panel::COUNT).map(|s| format!("fail.{}", s.name())),
+    }
+}
+
+/// The pilot (or an instructor) sets item `i` to `value` between ticks: a switch, knob, breaker or radio of the panel,
+/// or a failure. Buttons act and read 0 again. The primer fills as it is pulled out (if the selector gives it fuel:
+/// `fuel_on`) and sprays into the intake as it is pushed in; a breaker still hot from a trip will not stay in; the
+/// heading indicator's knob turns its card by the change; a sump drain takes a sample. On an error the state is
+/// unchanged.
+pub fn set(s: &mut State, i: usize, value: i32, fuel_on: bool) -> Result<(), panel::PanelError> {
+    if i >= panel::COUNT {
+        let system = System::ALL.get(i - panel::COUNT).ok_or(panel::PanelError::Unknown)?;
+        let y = &mut s.discrete.systems;
+        match value {
+            0 => y.failed &= !system.bit(),
+            1 => y.failed |= system.bit(),
+            _ => return Err(panel::PanelError::Value),
+        }
+        return Ok(());
+    }
+    Panel::valid(i, value)?;
+    let d = &mut s.discrete;
+    let old = d.panel.get(i);
+    let swap = |p: &mut Panel, a: usize, b: usize| p.values.swap(a, b);
+    match panel::ITEMS[i].kind {
+        panel::Kind::Button => {
+            if value == 1 {
+                match i {
+                    _ if i == id::COM1_TRANSFER => swap(&mut d.panel, id::COM1_ACTIVE, id::COM1_STANDBY),
+                    _ if i == id::NAV1_TRANSFER => swap(&mut d.panel, id::NAV1_ACTIVE, id::NAV1_STANDBY),
+                    _ if i == id::COM2_TRANSFER => swap(&mut d.panel, id::COM2_ACTIVE, id::COM2_STANDBY),
+                    _ if i == id::NAV2_TRANSFER => swap(&mut d.panel, id::NAV2_ACTIVE, id::NAV2_STANDBY),
+                    _ if i == id::SUMP_LEFT => d.fuel.water[0] = (d.fuel.water[0] - fuel::SAMPLE).max(0.0),
+                    _ if i == id::SUMP_RIGHT => d.fuel.water[1] = (d.fuel.water[1] - fuel::SAMPLE).max(0.0),
+                    _ if i == id::SUMP_STRAINER => d.fuel.strainer = (d.fuel.strainer - fuel::SAMPLE).max(0.0),
+                    _ if i == id::TRANSPONDER_IDENT => d.systems.radios.spi = radios::SPI_TIME,
+                    _ => {}
+                }
+            }
+            return Ok(());
+        }
+        panel::Kind::Breaker(_) if value == 1 && old == 0 && !electrical::may_reset(&d.electrical, i) => return Ok(()),
+        _ => {}
+    }
+    if i == id::PRIMER {
+        let plant = &mut d.engine.plant;
+        match (old, value) {
+            (0, 1) => plant.primer = if fuel_on { powerplant::PRIMER_STROKE } else { 0.0 },
+            (1, 0) => {
+                plant.film += plant.primer;
+                plant.primer = 0.0;
+            }
+            _ => {}
+        }
+    }
+    if i == id::HEADING_KNOB {
+        let turned = (value - old) as f64 * core::f64::consts::PI / 180.0;
+        d.systems.instruments.dg_error += turned;
+    }
+    d.panel.values[i] = value;
+    Ok(())
+}
+
 /// Advance one tick: integrate, then advance the discrete state and judge. A crashed vehicle stays put.
 pub fn step<E: Env>(veh: &C172, env: &E, s: &State, u: &Controls, dt: Dt) -> Result<State, SimError> {
     step_with(veh, env, s, &u.into(), u.flaps, None, dt)
@@ -892,13 +1531,24 @@ pub fn step_with<E: Env>(
         Status::Crashed(_) => return Ok(State { body: RigidBody { tick: s.body.tick.next(), ..s.body }, ..*s }),
         Status::Flying => {}
     }
+    // The autopilot's servos and trim join the pilot's controls (nothing changes while it has never moved them).
+    let u = &s.discrete.systems.autopilot.apply(u);
     let cmd = Command { inputs: *u, discrete: s.discrete };
     let next = simkernel::step::step(&Stepped { vehicle: veh, loading: s.discrete.loading, params }, env, &s.body, &cmd, dt)
         .map_err(|StepError::Diverged { tick }| SimError::Diverged { tick })?;
     let t = Time::at(s.body.tick, dt, 1.0);
-    let discrete = veh.update_with(&s.discrete, &next.stores, u, lever, env, t, &next.motion, dt.seconds());
+    let discrete = veh.update_with(&s.discrete, &next.stores, u, lever, env, t, &s.body.motion, &next.motion, dt.seconds());
     let cg = mass::mass_props_with(&discrete.loading, [next.stores[FUEL_LEFT], next.stores[FUEL_RIGHT]], params).1;
     Ok(State { body: next, discrete, status: judge(veh, env, t, &next.motion, cg) })
+}
+
+/// Which brake a leg has: 0 left, 1 right; `None` without one (the one-control `Brakes` heat the left's disc).
+fn brake_side(b: Braking) -> Option<usize> {
+    match b {
+        Braking::None => None,
+        Braking::Toe { side: Side::Left, .. } | Braking::Brakes(_) => Some(0),
+        Braking::Toe { side: Side::Right, .. } => Some(1),
+    }
 }
 
 /// One tyre on the ground: the strut's spring and damper; rolling resistance and toe-brake friction from the runway
@@ -962,3 +1612,32 @@ pub fn tyre<T: Scalar, E: Env<T>>(
 pub fn fingerprint(s: &State) -> u64 {
     fingerprint_with(&s.body, s.discrete.words())
 }
+
+/// The wing's angle-of-attack rate times the wake's travel time to the tail, rad (`airframe_wrench_with`'s
+/// `alpha_lag`). alpha = atan2(w, u) of the air-relative velocity in body axes; its rate from the body acceleration
+/// d(v_b)/dt = F/m + g_b - omega x v_b (steady air). Faded in from 12.5 to 25 m/s (C1), where the angle of attack has a
+/// meaning; exactly zero below.
+pub fn downwash_lag<T: Scalar>(f: &Flow<T>, m: &Motion<T>, specific: V<Body, T>, gravity: V<Inertial, T>) -> T {
+    let speed = f.speed();
+    if speed <= LAG_FROM {
+        return T::ZERO;
+    }
+    let x = ((speed - LAG_FROM) * (1.0 / LAG_FROM)).min(1.0);
+    let ramp = x * x * (T::from_f64(3.0) - x * 2.0);
+    let vb = f.velocity;
+    let acc = specific + m.att.inverse().apply(gravity) - m.omega.cross(vb);
+    let alpha_dot = (vb.x * acc.z - vb.z * acc.x) * (vb.x * vb.x + vb.z * vb.z).recip();
+    // Rounded off above a pitch-up rate no airframe flies (C-infinity, 3 % at 0.3 rad/s): on the ground the rate is
+    // that of the tyres' springs, stiff and fast, and the tail must not feed them.
+    let alpha_dot = num::tanh(alpha_dot * (1.0 / LAG_RATE)) * LAG_RATE;
+    alpha_dot * ramp * (T::from_f64(airframe::WAKE_TRAVEL) * speed.recip())
+}
+
+/// The length the world's wind gradients are differenced over, m: the wing's quarter chord to the tail's.
+const GRADIENT_LENGTH: f64 = airframe::WAKE_TRAVEL;
+
+/// Below this airspeed the downwash lag is zero, m/s; it is whole at twice this (below the 172's rotation speed
+/// it is a ground roll's, where the angle of attack is the gear's).
+const LAG_FROM: f64 = 12.5;
+/// The angle-of-attack rate the lag rounds off at, rad/s.
+const LAG_RATE: f64 = 1.0;

@@ -83,8 +83,9 @@ const HPN_16: Ils = Ils {
     localizer_lat: 41.057630,
     localizer_lon: -73.699588,
 };
-/// Westchester ILS runway 34, I-OJZ, on the same frequency as runway 16 (the two are reciprocal). The antenna and
-/// the course width are derived: 1,000 ft past the stop end, and the width that is 700 ft at the threshold.
+/// Westchester ILS runway 34, I-OJZ, on the same frequency as runway 16 (the two are reciprocal). The antenna is FAA
+/// NASR's (28-day cycle of 26 November 2026, ILS_BASE); the course width is derived, the width that is 700 ft at the
+/// threshold.
 const HPN_34: Ils = Ils {
     ident: "IOJZ",
     runway: "HPN 34",
@@ -97,11 +98,12 @@ const HPN_34: Ils = Ils {
     threshold_lon: -73.70140236,
     threshold_elev_m: 379.8 * FT,
     tch_m: 56.0 * FT,
-    localizer_lat: 41.07792998,
-    localizer_lon: -73.71511902,
+    localizer_lat: 41.07795441,
+    localizer_lon: -73.71514363,
 };
-/// Beale ILS runway 15, I-BAB. Localizer 109.50, course width 6.00°, glide path 2.75°, threshold crossing 54 ft,
-/// antenna 1,000 ft past the stop end, all published (airport-data, FAA NASR).
+/// Beale ILS runway 15, I-BAB. Localizer 109.50, course width 6.00°, glide path 2.75°, threshold crossing 54 ft
+/// (airport-data, FAA NASR). The antenna is FAA NASR's (cycle of 26 November 2026, ILS_BASE; it was placed 130 m
+/// away, 1,000 ft past the stop end).
 const BAB_15: Ils = Ils {
     ident: "IBAB",
     runway: "BAB 15",
@@ -114,24 +116,25 @@ const BAB_15: Ils = Ils {
     threshold_lon: -121.44335119,
     threshold_elev_m: 112.7 * FT,
     tch_m: 54.0 * FT,
-    localizer_lat: 39.111282,
-    localizer_lon: -121.425793,
+    localizer_lat: 39.11014216,
+    localizer_lon: -121.42534055,
 };
-/// Beale ILS runway 33, I-MIZ. The antenna and the course width are derived, as for HPN 34.
+/// Beale ILS runway 33, I-MIZ. The antenna is FAA NASR's (cycle of 26 November 2026, ILS_BASE; it was placed 1,000 ft
+/// past the stop end, 600 m from where it stands); the course width is derived, as for HPN 34.
 const BAB_33: Ils = Ils {
     ident: "IMIZ",
     runway: "BAB 33",
     frequency_mhz: 109.50,
     inbound_true: 341.0,
     right_limit: 90.0,
-    course_width: 3.08,
+    course_width: 2.66,
     glide_deg: 3.0,
     threshold_lat: 39.12049117,
     threshold_lon: -121.42982275,
     threshold_elev_m: 105.1 * FT,
     tch_m: 51.0 * FT,
-    localizer_lat: 39.15430627,
-    localizer_lon: -121.44449918,
+    localizer_lat: 39.15964963,
+    localizer_lon: -121.44679305,
 };
 
 // FAA NASR 26 Nov 2026 APT_RWY_END, ILS_BASE, ILS_GS and ILS_RMK (LOC
@@ -155,6 +158,161 @@ const JAC_19: Ils = Ils {
 };
 
 pub const APPROACHES: &[Ils] = &[HPN_16, HPN_34, BAB_15, BAB_33, JAC_19];
+
+/// A DME's antenna: the frequency it is paired with (MHz), its channel, where it stands.
+pub struct DmeSite {
+    pub ident: &'static str,
+    pub frequency_mhz: f64,
+    pub channel: &'static str,
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub elevation_m: f64,
+    /// Magnetic variation (deg, west positive) the station's radials are measured against: NASR's, as for its VOR.
+    pub variation_west: f64,
+    /// Where NASR (NAV_RMK) calls the DME unusable.
+    pub unusable: &'static [Unusable],
+}
+
+/// A sector where a DME is unusable: radials `from` through `to` (deg magnetic, clockwise, both included), beyond
+/// `beyond_nm` and below `below_ft` (MSL). An unrestricted remark has 0 and infinity.
+pub struct Unusable {
+    pub from: f64,
+    pub to: f64,
+    pub beyond_nm: f64,
+    pub below_ft: f64,
+}
+
+const fn sector(from: f64, to: f64, beyond_nm: f64, below_ft: f64) -> Unusable {
+    Unusable { from, to, beyond_nm, below_ft }
+}
+const ANY: f64 = f64::INFINITY;
+
+impl DmeSite {
+    /// Whether NASR calls the DME unusable on magnetic radial `radial` (deg), `nm` out, at `ft` MSL.
+    pub fn unusable_at(&self, radial: f64, nm: f64, ft: f64) -> bool {
+        let r = radial.rem_euclid(360.0);
+        self.unusable.iter().any(|u| {
+            let inside = if u.from <= u.to { r >= u.from && r <= u.to + 1.0 } else { r >= u.from || r <= u.to + 1.0 };
+            inside && nm > u.beyond_nm && ft < u.below_ft
+        })
+    }
+}
+
+/// The DMEs, from FAA NASR (28-day cycle of 26 November 2026: NAV_BASE, NAV_RMK, ILS_DME). The three VOR/DMEs have
+/// their DME at the VOR (Deer Park's antenna 159.3 ft high, NAV_RMK: "DME ELEV: 159.3 3RD PARTY SURVEY 30 JUN 2011");
+/// Westchester's two localizers share one DME, channel 34X, between the runways (its two records give 444.2 and
+/// 445.8 ft; the mean). Beale's localizers have none. Unusable sectors from NAV_RMK, verbatim:
+/// - CMK: "DME UNUSBL 000-015 BYD 20 NM; 034-054 BYD 20 NM; 055-135 BYD 20 NM BLW 5000 FT; 180-200; 340-359 BYD 20 NM
+///   BLW 6000 FT"
+/// - DPK: "VOR/DME UNUSBL BYD 25 NM BLW 5,000 FT"; "DME UNUSBL 265-274 BYD 17 NM BLW 5,000 FT; 275-280; 281-015 BYD
+///   17 NM BLW 5,000 FT"
+/// - MYV: "DME UNUSBL 275-295 BYD 28 NM BLW 6000 FT"
+///
+/// A radial range is read as whole degrees through the end of its last ("000-015": 0.0 to 15.99...).
+pub const DMES: &[DmeSite] = &[
+    DmeSite {
+        ident: "CMK",
+        frequency_mhz: 116.60,
+        channel: "113X",
+        lat_deg: 41.28008941,
+        lon_deg: -73.58132641,
+        elevation_m: 692.8 * FT,
+        variation_west: 12.0,
+        unusable: &[
+            sector(0.0, 15.0, 20.0, ANY),
+            sector(34.0, 54.0, 20.0, ANY),
+            sector(55.0, 135.0, 20.0, 5000.0),
+            sector(180.0, 200.0, 0.0, ANY),
+            sector(340.0, 359.0, 20.0, 6000.0),
+        ],
+    },
+    DmeSite {
+        ident: "DPK",
+        frequency_mhz: 117.70,
+        channel: "124X",
+        lat_deg: 40.79176669,
+        lon_deg: -73.30367738,
+        elevation_m: 159.3 * FT,
+        variation_west: 12.0,
+        unusable: &[
+            sector(0.0, 359.0, 25.0, 5000.0),
+            sector(265.0, 274.0, 17.0, 5000.0),
+            sector(275.0, 280.0, 0.0, ANY),
+            sector(281.0, 15.0, 17.0, 5000.0),
+        ],
+    },
+    DmeSite {
+        ident: "MYV",
+        frequency_mhz: 110.80,
+        channel: "45X",
+        lat_deg: 39.09864475,
+        lon_deg: -121.57305752,
+        elevation_m: 61.6 * FT,
+        variation_west: -16.0,
+        unusable: &[sector(275.0, 295.0, 28.0, 6000.0)],
+    },
+    DmeSite {
+        ident: "IHPN",
+        frequency_mhz: 109.70,
+        channel: "34X",
+        lat_deg: 41.07735369,
+        lon_deg: -73.71357758,
+        elevation_m: 445.0 * FT,
+        variation_west: 13.0,
+        unusable: &[],
+    },
+];
+
+/// The DME paired with `frequency_mhz`, if one is tuned (within half a channel).
+pub fn dme_on(frequency_mhz: f64) -> Option<&'static DmeSite> {
+    DMES.iter().find(|d| (d.frequency_mhz - frequency_mhz).abs() < 0.02)
+}
+
+/// The true bearing (deg) and horizontal distance (m) from a point to a DME's or a beacon's antenna.
+pub fn bearing_distance_to(lat: f64, lon: f64, to_lat: f64, to_lon: f64) -> (f64, f64) {
+    bearing_distance(lat, lon, to_lat, to_lon)
+}
+
+/// A non-directional beacon: ident, frequency (kHz), where it stands, and its service volume's radius (m).
+pub struct Ndb {
+    pub ident: &'static str,
+    pub frequency_khz: i32,
+    pub lat_deg: f64,
+    pub lon_deg: f64,
+    pub elevation_m: f64,
+    pub range_m: f64,
+}
+
+/// The NDBs in service within 40 nm of Westchester, from FAA NASR (cycle of 26 November 2026, NAV_BASE). Their
+/// service volumes are AIM TBL 1-1-8's for their class: a compass locator (LOM) 15 nm, an MH beacon 25 nm (Neely is
+/// both; the larger). NASR lists none within 45 nm of Beale.
+pub const NDBS: &[Ndb] = &[
+    Ndb { ident: "FR", frequency_khz: 407, lat_deg: 40.77651602, lon_deg: -73.48245663, elevation_m: 141.8 * FT, range_m: 15.0 * NM },
+    Ndb { ident: "IS", frequency_khz: 366, lat_deg: 40.72902211, lon_deg: -73.19023211, elevation_m: 12.3 * FT, range_m: 15.0 * NM },
+    Ndb { ident: "SKU", frequency_khz: 261, lat_deg: 41.52801027, lon_deg: -74.04497472, elevation_m: 520.0 * FT, range_m: 25.0 * NM },
+    Ndb { ident: "SW", frequency_khz: 335, lat_deg: 41.48580136, lon_deg: -74.22802225, elevation_m: 407.7 * FT, range_m: 25.0 * NM },
+];
+
+/// Every station that identifies itself, in the order of the schema's `stations` (a host's audio reads an ident from
+/// it by number): the VORs, the localizers, the beacons. Each with what it is: "vor", "ils" or "ndb".
+pub fn stations() -> impl Iterator<Item = (&'static str, &'static str)> {
+    VORS.iter().map(|v| (v.ident, "vor")).chain(APPROACHES.iter().map(|a| (a.ident, "ils"))).chain(NDBS.iter().map(|n| (n.ident, "ndb")))
+}
+
+/// The number of the station named `ident` in `stations`.
+pub fn station(ident: &str) -> Option<usize> {
+    stations().position(|(i, _)| i == ident)
+}
+
+/// The beacon on `khz` and its number in NDBS.
+pub fn ndb_index(khz: i32) -> Option<(usize, &'static Ndb)> {
+    NDBS.iter().enumerate().find(|(_, n)| n.frequency_khz == khz)
+}
+
+/// The beacon on `khz`, if one is tuned.
+pub fn ndb_on(khz: i32) -> Option<&'static Ndb> {
+    NDBS.iter().find(|n| n.frequency_khz == khz)
+}
 
 /// The VOR is unusable where the station stands more than this far above the horizontal: the cone of confusion.
 const CONE_ELEVATION_DEG: f64 = 50.0;
@@ -196,6 +354,11 @@ fn metres_per_degree(lat_deg: f64) -> (f64, f64) {
 fn offset(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> (f64, f64) {
     let (north_m, east_m) = metres_per_degree(from_lat);
     ((to_lat - from_lat) * north_m, (to_lon - from_lon) * east_m)
+}
+
+/// North and east offset, in metres, from one point to another, in the tangent plane at the first.
+pub fn offset_from(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> (f64, f64) {
+    offset(from_lat, from_lon, to_lat, to_lon)
 }
 
 /// The true bearing from one point to another, degrees, and the horizontal distance, metres.

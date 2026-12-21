@@ -24,10 +24,10 @@
 
 export const STATE_VERSION = 1;
 /** `fork::VERSION`: the saved-state layout this module reads the head of. */
-export const CORE_STATE_FORMAT = 3;
+export const CORE_STATE_FORMAT = 5;
 /** Formats whose head this module can read (the head has not changed since 2): an older one is another build's,
  * found in the core archive or adopted by its motion. */
-export const CORE_STATE_FORMATS = [2, 3];
+export const CORE_STATE_FORMATS = [2, 3, 4, 5];
 export const VIEWS = ["cockpit", "chase", "tower", "eye"];
 /** `session::Kind::ALL`, by code. */
 export const VEHICLES = ["c172", "sr71"];

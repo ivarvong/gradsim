@@ -8,6 +8,10 @@
 //! and terrain, built on the same scenario, anchor and tick rate: each is checked, and a mismatch is an error that
 //! leaves the session as it was. Every float goes as its bits, so a restored session continues bit for bit: same
 //! inputs, same fingerprint (`tests/fork.rs`; `tests/record.rs`, `a_forked_session_flies_the_same_bits`).
+use crate::c172::electrical::Electrical;
+use crate::c172::fuel::FuelSystem;
+use crate::c172::panel::Panel;
+use crate::c172::powerplant::Powerplant;
 use crate::c172::systems::{Instruments, Scheduled, Strike, Surface, System, Systems, Touchdown, Trigger, Wheel, MAX_FAILURES};
 use crate::c172::turbulence::{Gust, Gusts, Intensity, Rng, Turbulence};
 use crate::c172::{self, mass, Discrete, EngineState};
@@ -23,7 +27,13 @@ use simkernel::step::RigidBody;
 pub const MAGIC: u64 = u64::from_le_bytes(*b"SIMSTATE");
 /// 2: the head carries the core build and the terrain identity, and the SR-71 has a layout.
 /// 3: each vehicle's stores end with its tyres' deflections (two a gear leg: `c172::STORES` 11, `sr71::STORES` 18).
-pub const VERSION: u64 = 3;
+/// 4: the C172 carries its systems: the engine's slow state (`powerplant`), the panel's items, the electrical system
+/// and the fuel system; the failure set is 64 bits. A format 3 state opens on the core build that saved it
+/// (`web/core-archive.js`), or on this one from its motion (`motion_of`).
+/// 5: the C172's systems end with its radios (`c172::radios`: the DME, the ADF's needle, the transponder's IDENT), its
+/// panel has the DME's two items and its electrical system a heat for every breaker (20). A format 4 state opens on
+/// the core build that saved it, or on this one from its motion.
+pub const VERSION: u64 = 5;
 /// The oldest format whose head and motion are laid out as this one's (`motion_of` reads them).
 pub const OLDEST_MOTION: u64 = 2;
 /// Words in the head, the tick last.
@@ -127,10 +137,11 @@ pub fn save_c172(cx: &Context, s: &c172::State, u: &Controls) -> Vec<u64> {
     let e = &d.engine;
     w.extend([e.fuel_in_lines, e.ice, e.oil, e.egt].map(bits));
     w.push(e.icing as u64);
+    w.extend(e.plant.words());
     let l = &d.loading;
     w.extend([l.front, l.rear, l.baggage1, l.baggage2].map(bits));
     let y = &d.systems;
-    w.extend([y.surface.code(), y.failed as u64, y.strikes as u64, y.touching as u64, bits(y.strike_time), y.strike_parts as u64]);
+    w.extend([y.surface.code(), y.failed, y.strikes as u64, y.touching as u64, bits(y.strike_time), y.strike_parts as u64]);
     for f in &y.schedule {
         w.extend(match f {
             None => [0, 0, 0],
@@ -140,7 +151,23 @@ pub fn save_c172(cx: &Context, s: &c172::State, u: &Controls) -> Vec<u64> {
     }
     let i = &y.instruments;
     w.extend(
-        [i.pitot_trapped, i.static_trapped, i.vsi, i.last_altitude, i.spin, i.ai_error[0], i.ai_error[1], i.dg_error, i.battery].map(bits),
+        [
+            i.pitot_trapped,
+            i.static_trapped,
+            i.vsi,
+            i.last_altitude,
+            i.spin,
+            i.ai_error[0],
+            i.ai_error[1],
+            i.dg_error,
+            i.tc_spin,
+            i.tc_rate,
+            i.ball,
+            i.compass[0],
+            i.compass[1],
+            i.pitot_ice,
+        ]
+        .map(bits),
     );
     match &y.touchdown {
         None => w.push(0),
@@ -151,6 +178,12 @@ pub fn save_c172(cx: &Context, s: &c172::State, u: &Controls) -> Vec<u64> {
         }
     }
     w.push(bits(y.air_time));
+    w.extend(y.brakes.map(bits));
+    w.extend(y.autopilot.words());
+    w.extend(y.radios.words());
+    w.extend(d.panel.words());
+    w.extend(d.electrical.words());
+    w.extend(d.fuel.words());
     w.push(status_code(s.status));
     w.extend(u.wire().map(|x| x as i64 as u64));
     w
@@ -335,11 +368,15 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
     let flaps = r.fs::<2>()?;
     let [fuel_in_lines, ice, oil, egt] = r.fs::<4>()?;
     let icing = r.flag("icing")?;
-    let engine = EngineState { fuel_in_lines, ice, oil, egt, icing };
+    let mut plant = [0u64; Powerplant::WORDS];
+    for x in &mut plant {
+        *x = r.u()?;
+    }
+    let engine = EngineState { fuel_in_lines, ice, oil, egt, icing, plant: Powerplant::from_words(plant) };
     let [front, rear, baggage1, baggage2] = r.fs::<4>()?;
     let loading = mass::Loading { front, rear, baggage1, baggage2 };
     let surface = r.pick(&Surface::ALL, "surface")?;
-    let failed = u32::try_from(r.u()?).map_err(|_| ForkError::Value("failed systems"))?;
+    let failed = r.u()?;
     let strikes = u32::try_from(r.u()?).map_err(|_| ForkError::Value("strikes"))?;
     let touching = u32::try_from(r.u()?).map_err(|_| ForkError::Value("strikes"))?;
     let strike_time = r.f()?;
@@ -359,8 +396,22 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
             _ => return Err(ForkError::Value("failure trigger")),
         };
     }
-    let [pitot_trapped, static_trapped, vsi, last_altitude, spin, ai0, ai1, dg_error, battery] = r.fs::<9>()?;
-    let instruments = Instruments { pitot_trapped, static_trapped, vsi, last_altitude, spin, ai_error: [ai0, ai1], dg_error, battery };
+    let [pitot_trapped, static_trapped, vsi, last_altitude, spin, ai0, ai1, dg_error, tc_spin, tc_rate, ball, card, card_rate, pitot_ice] =
+        r.fs::<14>()?;
+    let instruments = Instruments {
+        pitot_trapped,
+        static_trapped,
+        vsi,
+        last_altitude,
+        spin,
+        ai_error: [ai0, ai1],
+        dg_error,
+        tc_spin,
+        tc_rate,
+        ball,
+        compass: [card, card_rate],
+        pitot_ice,
+    };
     let touchdown = if r.flag("touchdown")? {
         let time = r.f()?;
         let pos = r.fs::<3>()?;
@@ -372,7 +423,47 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
         None
     };
     let air_time = r.f()?;
-    let systems = Systems { surface, schedule, failed, instruments, strikes, touching, strike_time, strike_parts, touchdown, air_time };
+    let brakes = r.fs::<2>()?;
+    let mut aw = [0u64; crate::c172::avionics::Autopilot::WORDS];
+    for x in &mut aw {
+        *x = r.u()?;
+    }
+    let autopilot = crate::c172::avionics::Autopilot::from_words(&aw);
+    let mut rw = [0u64; crate::c172::radios::Radios::WORDS];
+    for x in &mut rw {
+        *x = r.u()?;
+    }
+    let radios = crate::c172::radios::Radios::from_words(&rw);
+    let systems = Systems {
+        surface,
+        schedule,
+        failed,
+        instruments,
+        strikes,
+        touching,
+        strike_time,
+        strike_parts,
+        touchdown,
+        air_time,
+        brakes,
+        autopilot,
+        radios,
+    };
+    let mut pw = [0u64; Panel::WORDS];
+    for x in &mut pw {
+        *x = r.u()?;
+    }
+    let panel = Panel::from_words(&pw).ok_or(ForkError::Value("panel item"))?;
+    let mut ew = [0u64; Electrical::WORDS];
+    for x in &mut ew {
+        *x = r.u()?;
+    }
+    let electrical = Electrical::from_words(&ew).ok_or(ForkError::Value("electrical system"))?;
+    let mut fw = [0u64; FuelSystem::WORDS];
+    for x in &mut fw {
+        *x = r.u()?;
+    }
+    let fuel = FuelSystem::from_words(&fw).ok_or(ForkError::Value("fuel system"))?;
     let status = read_status(&mut r)?;
     let mut wire = [0_i32; COUNT];
     for x in &mut wire {
@@ -382,7 +473,7 @@ pub fn load_c172(cx: &Context, words: &[u64]) -> Result<(c172::State, Controls),
     if r.at != words.len() {
         return Err(ForkError::Length);
     }
-    let discrete = Discrete { turbulence, gusts, flaps, engine, loading, systems };
+    let discrete = Discrete { turbulence, gusts, flaps, engine, loading, systems, panel, electrical, fuel };
     let mass = mass::mass_props(&loading, [stores[c172::FUEL_LEFT], stores[c172::FUEL_RIGHT]]).0;
     Ok((c172::State { body: RigidBody { tick, motion, stores, mass }, discrete, status }, controls))
 }

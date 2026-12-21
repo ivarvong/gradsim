@@ -9,6 +9,9 @@
 //! Handbook pages that are cited directly come from NTSB accident dockets (public records) and are kept in
 //! docs/sources with their SHA-256: items 40478291 (POH pp. 1-4, 5-17 to 5-19), 40175286 (1981 Model 172P
 //! Information Manual pp. ii, 4-20, 4-21), 7890077 (POH pp. 3-4, 4-13) and 40423206 (POH pp. 3-16, 3-17).
+//! Sources citing "C172P POH (30 May 1980)" with a page are read from that handbook's page images (ManualsLib item
+//! 2382555), transcribed in the lab notebook (2026-12-12, sources/poh-172p-section5-and-part60-A2A.md); its section 5
+//! tables are flown cell by cell in `qtg.rs`.
 //! "TCDS 3A12 Rev. 89" is the FAA type certificate data sheet, revision 89 of 15 September 2026, from the FAA's
 //! Dynamic Regulatory System (docs/sources/faa-tcds-3a12-rev89.pdf, its SHA-256 in README's Sources).
 #![allow(clippy::disallowed_methods)] // tests compare, they do not need bit-portability
@@ -58,7 +61,6 @@ fn check(item: &str, published: f64, modelled: f64, tolerance: f64, relative: bo
 
 const INHG: f64 = air::PA_PER_INHG;
 /// The stall speeds the 172P's Information Manual prints (docs/sources, its SHA-256 in SHA256SUMS).
-const IM_STALL: &str = "1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286)";
 /// Runway 16 threshold at Westchester County (FAA NASR, as baked into web/world/world.json): 439.0 ft.
 const HPN16: (f64, f64, f64) = (41.075_553_11, -73.713_305_58, 439.0);
 
@@ -403,7 +405,7 @@ fn stall_speeds_with_and_without_flaps() {
             false,
             ecas,
             "kt",
-            if flaps == 10.0 { "POH fig. 5-3 (recalled)" } else { IM_STALL },
+            "C172P POH (30 May 1980) fig. 5-3, p. 5-11, most rearward c.g. (ManualsLib 2382555 page images)",
         );
         check(
             &format!("Stall, flaps {flaps:.0}: indicated, through the airspeed calibration"),
@@ -413,7 +415,7 @@ fn stall_speeds_with_and_without_flaps() {
             false,
             eias,
             "kt",
-            "POH fig. 5-3, 5-1 (recalled)",
+            "C172P POH (30 May 1980) fig. 5-3, p. 5-11, most rearward c.g. (ManualsLib 2382555 page images); the model's airspeed calibration",
         );
     }
 }
@@ -513,7 +515,15 @@ fn flaps_balloon_and_pitch_up_and_steepen_the_glide() {
 use simcore::c172::engine::{Intake, RPM};
 
 fn sea_level_intake() -> Intake {
-    Intake { pressure: air::P0, temperature: 288.15, qbar: 0.0, fuel: true, failed: false, ice: 0.0 }
+    Intake {
+        pressure: air::P0,
+        temperature: 288.15,
+        qbar: 0.0,
+        fuel: true,
+        failed: false,
+        ice: 0.0,
+        condition: simcore::c172::engine::Condition::NORMAL,
+    }
 }
 
 /// Controls with a throttle and a mixture lever (0..1).
@@ -554,12 +564,13 @@ fn throttle_for(
 fn engine_against_the_rating_and_public_relations() {
     let veh = vehicle();
     let intake = sea_level_intake();
-    let best_power = lever_for(1.2);
+    // Lycoming draws the rating full rich (60297-30 fig. 3-5 p. 3-13).
+    let full_rich = 1.0;
     let st = Standard::new();
     // The rating sets the engine's one power constant: 160 hp at 2700 rpm, full throttle, sea level static.
-    let rated = veh.data.engine.evaluate(2700.0 / RPM, &engine_controls(1.0, best_power), &intake);
+    let rated = veh.data.engine.evaluate(2700.0 / RPM, &engine_controls(1.0, full_rich), &intake);
     check(
-        "Rated power, 2700 rpm, full throttle, best-power mixture, sea level static",
+        "Rated power, 2700 rpm, full throttle, full rich, sea level static",
         160.0,
         rated.brake_power / 745.7,
         0.5,
@@ -585,7 +596,15 @@ fn engine_against_the_rating_and_public_relations() {
     // Height: full throttle, the best mixture the lever finds, standard day, against Gagg and Farrar.
     let best_at = |h: f64| {
         let (p, t) = (st.pressure_at(h), st.temperature_at(h));
-        let at = Intake { pressure: p, temperature: t, qbar: 0.0, fuel: true, failed: false, ice: 0.0 };
+        let at = Intake {
+            pressure: p,
+            temperature: t,
+            qbar: 0.0,
+            fuel: true,
+            failed: false,
+            ice: 0.0,
+            condition: simcore::c172::engine::Condition::NORMAL,
+        };
         (0..=40).map(|k| veh.data.engine.evaluate(w, &engine_controls(1.0, 1.0 - k as f64 * 0.02), &at).brake_power).fold(0.0, f64::max)
     };
     let sl = best_at(0.0);
@@ -619,35 +638,39 @@ fn engine_against_the_rating_and_public_relations() {
         "in. Hg",
         "PHAK ch. 7 (below ambient when running); a loss of about 1 in. Hg (ESTIMATE, throttle bore)",
     );
-    // Fuel: 13.7 gal/h at 100 % best power (the calibration), then the minimum-fuel-flow line at 75 % and 60 % with the
-    // mixture at best economy (peak EGT, phi 1.0).
+    // Fuel: 13.7 gal/h at 100 % full rich (the calibration: fig. 3-5's 0.52 lb/(hp h) at full throttle), then fig.
+    // 3-10's minimum-fuel-flow line at 75 % and 60 % (8.7 and 7.0 gal/h; the line steps up to full rich past about
+    // 76 %). The 8.8 gal/h sometimes quoted is the p. 3-8 operating-conditions table's economy cruise, 65 % at 2350
+    // rpm, not this line.
     let gph = |e: &simcore::c172::engine::EngineOutput| e.fuel_flow * 3600.0 / simcore::c172::mass::GALLON_KG;
-    let (_, full) = throttle_for(&veh, 2700.0, best_power, 160.0 * 0.999, &intake);
+    let (_, full) = throttle_for(&veh, 2700.0, full_rich, 160.0 * 0.999, &intake);
     check(
-        "Fuel flow at 100 % power, best-power mixture",
+        "Fuel flow at 100 % power, full rich",
         13.7,
         gph(&full),
         0.2,
         false,
         Expect::Calibration,
         "gal/h",
-        "Lycoming 60297-30 fig. 3-10",
+        "Lycoming 60297-30 fig. 3-5 p. 3-13 (0.52 lb/(hp h)), fig. 3-10 p. 3-18",
     );
-    // "Minimum fuel flow" is the leanest the engine makes that power on: search the mixture for the least fuel.
-    for (percent, published) in [(75.0, 8.8), (60.0, 7.0)] {
-        let least = (0..=30)
+    // Fig. 3-10's line is the leaning limit Lycoming allows at and below 75 %: the lever leaned to peak EGT (60297-30
+    // p. 3-5, best economy). Search the mixture for the hottest exhaust at that power and read its fuel flow.
+    for (percent, published) in [(75.0, 8.7), (60.0, 7.0)] {
+        let least = (0..=60)
             .map(|i| lever_for(0.80 + 0.01 * i as f64))
-            .map(|m| gph(&throttle_for(&veh, 2500.0, m, 160.0 * percent / 100.0, &intake).1))
-            .fold(f64::MAX, f64::min);
+            .map(|m| throttle_for(&veh, 2500.0, m, 160.0 * percent / 100.0, &intake).1)
+            .max_by(|a, b| a.egt.total_cmp(&b.egt))
+            .map_or(f64::NAN, |e| gph(&e));
         check(
-            &format!("Minimum fuel flow at {percent:.0} % power, 2500 rpm"),
+            &format!("Minimum fuel flow (peak EGT) at {percent:.0} % power, 2500 rpm"),
             published,
             least,
             0.10,
             true,
             Expect::Pass,
             "gal/h",
-            "Lycoming 60297-30 fig. 3-10",
+            "Lycoming 60297-30 fig. 3-10 p. 3-18 (minimum fuel flow line)",
         );
     }
 }
@@ -684,7 +707,8 @@ fn propeller_and_engine_together() {
         s = step(&veh, &env, &s, &idle);
     }
     check("Idle rpm, throttle closed, full rich", 650.0, rpm(&s), 50.0, false, Expect::Calibration, "rpm", "POH (recalled, about 600-700)");
-    // Magneto check at 1800 rpm: the drop on one magneto (handbook: not over 125 rpm, 50 rpm between magnetos).
+    // Magneto check at 1800 rpm: the drop on one magneto (Lycoming: not over 175 rpm, 50 rpm between magnetos; the
+    // 172P handbook's 125 rpm, recalled).
     let run_up = |mags: simcore::controls::Magnetos, heat: f64| {
         let mut s = spawn(&veh, &env, &anchor, Spawn::Parked);
         let mut u = held;
@@ -717,14 +741,14 @@ fn propeller_and_engine_together() {
     };
     let drop = run_up(simcore::controls::Magnetos::Left, 0.0);
     check(
-        "Magneto drop at an 1800 rpm run-up (within the 125 rpm limit)",
+        "Magneto drop at an 1800 rpm run-up (inside the 125 rpm POH and 175 rpm Lycoming limits)",
         75.0,
         drop,
         50.0,
         false,
         Expect::Calibration,
         "rpm",
-        "POH p. 4-13, Magneto Check: drop not to exceed 125 RPM (NTSB docket item 7890077); 75 rpm is a CHOSEN target inside it",
+        "POH p. 4-13, Magneto Check: drop not to exceed 125 RPM (NTSB docket item 7890077); Lycoming 60297-30 sec. 3: not over 175 rpm, 50 rpm between magnetos; 75 rpm is a CHOSEN target inside both",
     );
     let heat = run_up(simcore::controls::Magnetos::Both, 1.0);
     println!("carburettor heat at the run-up: {heat:.0} rpm drop");
@@ -889,22 +913,22 @@ fn the_stall_a_student_practises() {
             st.warning_kcas, st.stall_kcas, st.stall_kias, st.nose_drop, st.wing_drop, st.height_lost
         );
     }
+    // The stall speeds themselves (figure 5-3, both c.g. limits, KIAS and KCAS) are rows of `qtg.rs`, against the
+    // handbook's table as transcribed; here are the stall's other qualities.
     let rows = [
-        ("flaps up", &clean, 44.0, 51.0, [Expect::Pass, Expect::Pass, Expect::Calibration, Expect::Pass, Expect::Pass]),
-        ("flaps 30", &full, 33.0, 46.0, [Expect::Pass, Expect::Miss, Expect::Pass, Expect::Pass, Expect::Pass]),
+        ("flaps up", &clean, [Expect::Calibration, Expect::Pass, Expect::Pass]),
+        ("flaps 30", &full, [Expect::Pass, Expect::Pass, Expect::Pass]),
     ];
-    for (name, st, kias, kcas, e) in rows {
-        check(&format!("Stall {name}, power off, forward c.g.: KCAS"), kcas, st.stall_kcas, 3.0, false, e[0], "kt", IM_STALL);
-        check(&format!("Stall {name}: KIAS"), kias, st.stall_kias, 4.0, false, e[1], "kt", "POH fig. 5-3 (recalled)");
+    for (name, st, e) in rows {
         check(
             &format!("Stall warning margin, {name}"),
             7.5,
             st.warning_kcas - st.stall_kcas,
             2.5,
             false,
-            e[2],
+            e[0],
             "kt",
-            "POH sec. 7: 5 to 10 kt (recalled)",
+            "C172P POH (30 May 1980) p. 4-17: the horn sounds 5 to 10 kt above the stall in all configurations (ManualsLib 2382555 page images)",
         );
         check(
             &format!("The nose drops at the break, {name}"),
@@ -912,7 +936,7 @@ fn the_stall_a_student_practises() {
             (st.nose_drop < -2.0) as i32 as f64,
             0.0,
             false,
-            e[3],
+            e[1],
             "",
             "AFH ch. 5 (stall characteristics)",
         );
@@ -922,9 +946,9 @@ fn the_stall_a_student_practises() {
             st.height_lost,
             150.0,
             false,
-            e[4],
+            e[2],
             "ft",
-            "POH fig. 5-3 note: up to 230 ft (recalled)",
+            "C172P POH (30 May 1980) fig. 5-3 note, p. 5-11: altitude loss up to 230 ft (ManualsLib 2382555 page images)",
         );
     }
     check("Coordinated stall: wing drop small", 0.0, clean.wing_drop, 10.0, false, Expect::Pass, "deg", "AFH ch. 5");
@@ -956,7 +980,7 @@ fn the_stall_a_student_practises() {
         false,
         Expect::Miss,
         "deg",
-        "POH: conventional stall characteristics (recalled)",
+        "C172P POH (30 May 1980) p. 4-17: the stall characteristics are conventional (ManualsLib 2382555 page images)",
     );
 }
 
@@ -1101,7 +1125,7 @@ fn a_spin_and_its_recovery() {
         false,
         Expect::Pass,
         "",
-        "AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled)",
+        "AFH ch. 5 (spin phases); C172P POH (30 May 1980) pp. 4-17, 4-18: intentional spins approved within certain restrictions (ManualsLib 2382555 page images)",
     );
     check(
         "Turn rate in the last held turn",
@@ -1121,7 +1145,7 @@ fn a_spin_and_its_recovery() {
         false,
         Expect::Pass,
         "",
-        "AFH ch. 5; POH sec. 4 spin recovery (recalled)",
+        "AFH ch. 5; C172P POH (30 May 1980) p. 4-19 spin recovery technique (p. 4-18: prompt recoveries, within 1/4 turn, from 1 or 2 turn spins; this row's one turn is looser) (ManualsLib 2382555 page images)",
     );
     check(
         "Height lost from the entry, through a 20 s hold, to level flight",
@@ -1165,6 +1189,7 @@ fn flown_landing(name: &str, scenario: &Scenario, flaps: usize, brake: f64, into
     let (mut t, mut integral, mut stop_from, mut bank) = (0.0_f64, 0.0_f64, None::<f64>, 0.0_f64);
     let (mut yaw_integral, mut track_integral, mut held_elevator) = (0.0_f64, 0.0_f64, 0.0_f64);
     let mut flare_from: Option<f64> = None;
+    let mut roll_integral = 0.0_f64;
     let mut last_cas = start.c172.unwrap().calibrated_airspeed;
     while t < 150.0 {
         let s = session.snapshot();
@@ -1181,11 +1206,18 @@ fn flown_landing(name: &str, scenario: &Scenario, flaps: usize, brake: f64, into
             track_integral += (across * 0.02 + drift * 0.1) * dt;
         }
         let bank_target = (-across * 0.03 - drift * 0.2 - track_integral * 0.3).clamp(-0.35, 0.35);
+        // In the flare the pilot adds aileron as the speed decays to keep the upwind wing down (AFH ch. 9: the upwind
+        // wheel touches first; more and more aileron as the airplane slows): an integral on the bank error.
+        // And the upwind wing stays at least 2 degrees down to the touchdown.
+        let bank_target = if flare_from.is_some() { bank_target.max(into_wind * 0.035) } else { bank_target };
+        if flare_from.is_some() && !ground {
+            roll_integral += (bank_target - s.roll.radians()) * dt;
+        }
         // On the ground: aileron held into the wind, more as the speed goes (AFH ch. 9, crosswind landing roll).
         let roll = if ground {
             (-s.roll.radians() * 2.0 - s.body_rate[0] * 0.5 + into_wind * (1.0 - ias / (60.0 * KT)).clamp(0.3, 1.0)).clamp(-1.0, 1.0)
         } else {
-            ((bank_target - s.roll.radians()) * 2.5 - s.body_rate[0] * 0.6).clamp(-1.0, 1.0)
+            ((bank_target - s.roll.radians()) * 2.5 + roll_integral * 0.5 - s.body_rate[0] * 0.6).clamp(-1.0, 1.0)
         };
         let yaw = if ground {
             // Rudder and nosewheel keep the centreline; the air-borne trim of the crab comes out.
@@ -1283,7 +1315,7 @@ fn landings_calm_and_in_a_15_kt_crosswind() {
             td.map(|t| (t.sink_rate, t.drift, t.crab.to_degrees(), t.along, t.across, t.first, t.ground_speed / KT))
         );
         let td = td.expect("no touchdown");
-        let src = "AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286)";
+        let src = "AFH ch. 9 (crosswind landing); C172P POH (30 May 1980) p. 4-20: direct crosswinds of 15 kt demonstrated (ManualsLib 2382555 page images); 1981 Information Manual p. 4-20 (NTSB docket item 40175286)";
         let flying = matches!(l.status, simcore::sim::Status::Flying) as i32 as f64;
         check(&format!("Landing, {name}: the flight continues (no crash)"), 1.0, flying, 0.0, false, Expect::Pass, "", src);
         check(&format!("Landing, {name}: no strike"), 0.0, l.strikes as f64, 0.0, false, Expect::Pass, "", src);
@@ -1319,16 +1351,8 @@ fn landing_roll_dry_and_wet() {
     dry.tape.reading("Landing ground roll, flaps 30, maximum braking, S.L. 15 C", dry.roll / FT, "sum", &roll);
     dry.tape.save();
     println!("RESULT landing roll: dry {:.0} ft wet {:.0} ft", dry.roll / FT, wet.roll / FT);
-    check(
-        "Landing ground roll, flaps 30, maximum braking, S.L. 15 C",
-        520.0,
-        dry.roll / FT,
-        0.15,
-        true,
-        Expect::Pass,
-        "ft",
-        "POH fig. 5-10 (recalled); the Information Manual p. ii prints 540 ft, sea level, standard day (NTSB docket item 40175286)",
-    );
+    // The landing roll itself is a set of rows in `qtg.rs` (the handbook's short-field landing table, flown at 61 KIAS
+    // as the handbook states it); here, what a wet runway does to it.
     check(
         "Wet runway lengthens the landing roll (ratio above 1.2)",
         1.0,
@@ -1630,10 +1654,14 @@ fn scheduled_failures_do_what_the_handbooks_describe() {
         src8,
     );
 
-    // Alternator: the battery carries the bus and the low-voltage light comes on.
+    // Alternator: the battery carries the bus; within a minute its polarisation takes it under 24.5 V, the light on.
     let mut s = kffa_session(&Scenario::parse("fail alternator").unwrap(), 3000.0 * FT, 100.0 * KT);
-    hold(&mut s, 5.0, 0.0, 3000.0 * FT, 0.75);
+    hold(&mut s, 60.0, 0.0, 3000.0 * FT, 0.75);
     let r = s.snapshot().c172.unwrap();
+    println!(
+        "RESULT alternator: bus {:.2} V, ammeter {:.1} A, low voltage {}, charge {:.3}",
+        r.bus_voltage, r.ammeter, r.low_voltage, r.electric.battery_charge
+    );
     check(
         "Alternator failed: the ammeter shows a discharge",
         1.0,
@@ -1642,7 +1670,7 @@ fn scheduled_failures_do_what_the_handbooks_describe() {
         false,
         Expect::Pass,
         "",
-        "POH pp. 3-16, 3-17, Electrical Power Supply System Malfunctions: low-voltage light and ammeter discharge (NTSB docket item 40423206)",
+        "POH pp. 3-16, 3-17, Electrical Power Supply System Malfunctions: low-voltage light and ammeter discharge (NTSB docket item 40423206); PHAK ch. 7 p. 7-31",
     );
 
     // Asymmetric flaps: the left drive jammed up, 30 selected: the right wing lifts more and the aircraft rolls left.
@@ -1958,13 +1986,13 @@ fn the_engine_and_propeller_in_flight() {
     println!("RESULT glide at 65 KIAS: windmilling {windmill:.1}:1 at {wrpm:.0} rpm, stopped {stopped:.1}:1 at {srpm:.0} rpm");
     check(
         "Glide ratio at 65 KIAS, propeller windmilling",
-        9.0,
+        9.11,
         windmill,
         1.0,
         false,
         Expect::Pass,
         ":1",
-        "POH p. 3-4: 65 KIAS (NTSB docket item 7890077); the ratio about 9:1 from POH fig. 3-1 (recalled); AFH ch. 17",
+        "C172P POH (30 May 1980) fig. 3-1, p. 3-11: 65 KIAS, propeller windmilling, 1.5 nm per 1,000 ft (ManualsLib 2382555 page images); AFH ch. 17",
     );
     check(
         "A stopped propeller glides farther than a windmilling one",

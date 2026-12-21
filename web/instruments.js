@@ -367,6 +367,11 @@ export function readPanel(s, state, config, tickHz) {
   const pitchIn = (s.attitude_pitch ?? s.pitch ?? 0) / DEG;
   const bankIn = (s.attitude_roll ?? s.roll ?? 0) / DEG;
   const ai = attitudeStep(state?.ai, s.tick, pitchIn, bankIn, ax, s.specific_force_y ?? 0, s.specific_force_z ?? -9.80665, tickHz);
+  // A core with schema 8's instruments (core/src/c172/instruments.rs) computes the gyros, the compass and the turn
+  // coordinator itself: free gyros with Earth rate and erection, a heading indicator set to magnetic at the start,
+  // a pendulous compass in the WMM2025 field. Then the dials show the core's readings, not the models above.
+  const fromCore = s.compass !== undefined;
+  const coreHeading = config.cageDg ? (fromCore ? wrap360(s.compass / DEG) : compass.heading) : gyroDeg;
   return {
     state: { vsi, compass, gyro, dg, ai },
     readings: {
@@ -375,14 +380,14 @@ export function readPanel(s, state, config, tickHz) {
       altitude: indicatedAltitude(staticSeen, config.hundredths) / FT,
       setting: config.hundredths / 100,
       vsi: vsiRate(vsi) / FT * 60,
-      pitch: ai.pitch,
-      bank: ai.bank,
+      pitch: fromCore ? pitchIn : ai.pitch,
+      bank: fromCore ? bankIn : ai.bank,
       // The directional gyro: magnetic heading plus earth-rate drift, or caged to the compass card.
-      heading: dgHeading(dg.offset, magGyro),
-      compass: compass.heading,
-      headingRef: magnetic ? "M" : "T",
-      turnRate: gyro.rate,
-      ball: ballAngle(s.specific_force_y ?? 0, s.specific_force_z ?? -9.80665),
+      heading: fromCore ? coreHeading : dgHeading(dg.offset, magGyro),
+      compass: fromCore ? wrap360(s.compass / DEG) : compass.heading,
+      headingRef: fromCore || magnetic ? "M" : "T",
+      turnRate: fromCore ? (s.turn_needle ?? 0) * 3 : gyro.rate,
+      ball: fromCore ? (s.ball ?? 0) / DEG : ballAngle(s.specific_force_y ?? 0, s.specific_force_z ?? -9.80665),
       rpm: s.engine_rpm ?? 0,
       flaps: ((s.flap_left ?? 0) + (s.flap_right ?? 0)) / 2,
       trim: s.trim,

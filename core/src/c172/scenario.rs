@@ -22,10 +22,21 @@
 //!                           glide, descend <degrees>, or turn <bank degrees>
 //! ```
 use super::mass::{self, Loading, GALLON_KG, LB, TANK_CAPACITY_GAL};
-use super::systems::{self, Instruments, Scheduled, Surface, System, Systems, Trigger, MAX_FAILURES};
+use super::systems::{Instruments, Scheduled, Surface, System, Systems, Trigger, MAX_FAILURES};
 use super::turbulence::{Gusts, Intensity, Turbulence};
 use crate::air::Day;
 use crate::weather::{Wind, KT};
+
+/// How the engine is at the start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineStart {
+    /// Running, warm, as after the run-up (the default).
+    Running,
+    /// Stopped and at the air's temperature (`engine stopped` or `engine cold`).
+    Cold,
+    /// Stopped just after a flight: oil about 85 C, heads about 190 C (`engine hot`).
+    Hot,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scenario {
@@ -37,8 +48,18 @@ pub struct Scenario {
     pub loading: Loading,
     /// Fuel in each tank at the start, kg.
     pub fuel: [f64; 2],
-    pub engine_running: bool,
+    /// How the engine starts: running, or stopped cold or hot.
+    pub engine: EngineStart,
     pub carb_icing: bool,
+    /// The air's moisture: a dew point (K) or a relative humidity (0..1), if given.
+    pub dew_point: Option<f64>,
+    pub humidity: Option<f64>,
+    /// Every switch off at the start (`cold_and_dark`).
+    pub cold_and_dark: bool,
+    /// Water in each tank's sump, kg; the battery's charge, 0..1; oil in the sump, US quarts.
+    pub water: [f64; 2],
+    pub battery: f64,
+    pub oil_quarts: f64,
     pub surface: Surface,
     pub failures: Vec<Scheduled>,
     /// The steady flight condition an airborne start is trimmed to (the words after `trim`), if any.
@@ -62,8 +83,14 @@ impl Default for Scenario {
             turbulence: None,
             loading: Loading::REFERENCE,
             fuel: [mass::full_tank(); 2],
-            engine_running: true,
+            engine: EngineStart::Running,
             carb_icing: false,
+            dew_point: None,
+            humidity: None,
+            cold_and_dark: false,
+            water: [0.0; 2],
+            battery: 1.0,
+            oil_quarts: 6.0,
             surface: Surface::Dry,
             failures: Vec::new(),
             trim: None,
@@ -80,6 +107,47 @@ fn num(word: Option<&str>, line: usize, expected: &'static str) -> Result<f64, S
 
 fn seed(word: Option<&str>, line: usize) -> Result<u64, ScenarioError> {
     word.and_then(|w| w.parse::<u64>().ok()).ok_or(ScenarioError { line, expected: "a seed (unsigned integer)" })
+}
+
+/// The failures `random_failures` draws from by default: the in-flight failures a pilot is trained for (no
+/// structural, no shorts that only trip a breaker).
+pub const RANDOM_POOL: [System; 14] = [
+    System::Engine,
+    System::Pitot,
+    System::Static,
+    System::Alternator,
+    System::Vacuum,
+    System::MagnetoLeft,
+    System::MagnetoRight,
+    System::OilLeak,
+    System::Regulator,
+    System::FlapMotor,
+    System::AttitudeIndicator,
+    System::HeadingIndicator,
+    System::TurnCoordinator,
+    System::Nav1,
+];
+
+/// `count` distinct failures from `pool`, each at a time uniform between one minute and `within` seconds, from a
+/// splitmix64 stream on `seed`: a function of the scenario's text alone, so the flight replays.
+pub fn random_failures(count: usize, within: f64, seed: u64, pool: &[System]) -> Vec<Scheduled> {
+    let mut state = seed;
+    let mut next = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    let mut left: Vec<System> = pool.to_vec();
+    let mut out = Vec::new();
+    while out.len() < count && !left.is_empty() {
+        let k = (next() % left.len() as u64) as usize;
+        let system = left.remove(k);
+        let u = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        out.push(Scheduled { system, trigger: Trigger::At(60.0 + u * (within - 60.0).max(0.0)) });
+    }
+    out
 }
 
 impl Scenario {
@@ -156,20 +224,58 @@ impl Scenario {
                     out.fuel = [l * GALLON_KG, r * GALLON_KG];
                 }
                 Some("engine") => {
-                    out.engine_running = match w.next() {
-                        Some("running") => true,
-                        Some("stopped") => false,
-                        _ => return Err(ScenarioError { line, expected: "running or stopped" }),
+                    out.engine = match w.next() {
+                        Some("running") => EngineStart::Running,
+                        Some("stopped") | Some("cold") => EngineStart::Cold,
+                        Some("hot") => EngineStart::Hot,
+                        _ => return Err(ScenarioError { line, expected: "running, stopped (cold) or hot" }),
                     }
                 }
                 Some("carb_icing") => out.carb_icing = true,
+                Some("dewpoint") => {
+                    let c = num(w.next(), line, "dew point in C")?;
+                    if !(-60.0..=40.0).contains(&c) {
+                        return Err(ScenarioError { line, expected: "dew point -60 to 40 C" });
+                    }
+                    out.dew_point = Some(c + 273.15);
+                }
+                Some("humidity") => {
+                    let rh = num(w.next(), line, "relative humidity in percent")?;
+                    if !(0.0..=100.0).contains(&rh) {
+                        return Err(ScenarioError { line, expected: "relative humidity 0 to 100 percent" });
+                    }
+                    out.humidity = Some(rh / 100.0);
+                }
+                Some("cold_and_dark") => out.cold_and_dark = true,
+                Some("water") => {
+                    let l = num(w.next(), line, "water in the left tank's sump, kg")?;
+                    let r = num(w.next(), line, "water in the right tank's sump, kg")?;
+                    if !(0.0..=2.0).contains(&l) || !(0.0..=2.0).contains(&r) {
+                        return Err(ScenarioError { line, expected: "water 0 to 2 kg a tank" });
+                    }
+                    out.water = [l, r];
+                }
+                Some("battery") => {
+                    let pc = num(w.next(), line, "battery charge in percent")?;
+                    if !(0.0..=100.0).contains(&pc) {
+                        return Err(ScenarioError { line, expected: "battery charge 0 to 100 percent" });
+                    }
+                    out.battery = pc / 100.0;
+                }
+                Some("oil") => {
+                    let qt = num(w.next(), line, "oil in the sump, US quarts")?;
+                    if !(0.0..=7.0).contains(&qt) {
+                        return Err(ScenarioError { line, expected: "oil 0 to 7 quarts" });
+                    }
+                    out.oil_quarts = qt;
+                }
                 Some("runway") => {
                     out.surface = w.next().and_then(Surface::parse).ok_or(ScenarioError { line, expected: "dry, wet or grass" })?;
                 }
                 Some("fail") => {
                     let system = w.next().and_then(System::parse).ok_or(ScenarioError {
                         line,
-                        expected: "engine, flap_left, flap_right, pitot, pitot_and_drain, static, alternator or vacuum",
+                        expected: "a failure named in the schema's c172_systems (engine, flap_left, alternator, vacuum, ...)",
                     })?;
                     let trigger = match w.next() {
                         None => Trigger::At(0.0),
@@ -181,6 +287,30 @@ impl Scenario {
                         return Err(ScenarioError { line, expected: "at most 8 failures" });
                     }
                     out.failures.push(Scheduled { system, trigger });
+                }
+                Some("random_failures") => {
+                    // random_failures <count> within <minutes> seed <n> [from <name> <name> ...]
+                    let count = num(w.next(), line, "how many failures")?;
+                    let within = match (w.next(), num(w.next(), line, "minutes")) {
+                        (Some("within"), Ok(m)) if m > 1.0 => m * 60.0,
+                        _ => return Err(ScenarioError { line, expected: "within <minutes, more than 1>" }),
+                    };
+                    let seed = match (w.next(), w.next().and_then(|s| s.parse::<u64>().ok())) {
+                        (Some("seed"), Some(n)) => n,
+                        _ => return Err(ScenarioError { line, expected: "seed <integer>" }),
+                    };
+                    let pool: Vec<System> = match w.next() {
+                        None => RANDOM_POOL.to_vec(),
+                        Some("from") => w.map(System::parse).collect::<Option<Vec<_>>>().filter(|p| !p.is_empty()).ok_or(
+                            ScenarioError { line, expected: "from <failure names in the schema's c172_systems>" },
+                        )?,
+                        Some(_) => return Err(ScenarioError { line, expected: "from <failure names>" }),
+                    };
+                    let count = count as usize;
+                    if count == 0 || out.failures.len() + count > MAX_FAILURES {
+                        return Err(ScenarioError { line, expected: "at least 1 and at most 8 failures in all" });
+                    }
+                    out.failures.extend(random_failures(count, within, seed, &pool));
                 }
                 Some("trim") => {
                     let words: Vec<&str> = w.collect();
@@ -195,7 +325,7 @@ impl Scenario {
                 _ => {
                     return Err(ScenarioError {
                         line,
-                        expected: "day, wind, gusts, turbulence, load, fuel, engine, carb_icing, runway, fail or trim",
+                        expected: "day, wind, gusts, turbulence, load, fuel, engine, carb_icing, dewpoint, humidity, cold_and_dark, water, battery, oil, runway, fail or trim",
                     })
                 }
             }
@@ -231,7 +361,11 @@ impl Scenario {
                 spin: 1.0,
                 ai_error: [0.0; 2],
                 dg_error: 0.0,
-                battery: systems::BATTERY_CAPACITY,
+                tc_spin: 1.0,
+                tc_rate: 0.0,
+                ball: 0.0,
+                compass: [0.0; 2],
+                pitot_ice: 0.0,
             },
             strikes: 0,
             touching: 0,
@@ -239,6 +373,31 @@ impl Scenario {
             strike_parts: 0,
             touchdown: None,
             air_time: 0.0,
+            radios: Default::default(),
+            brakes: [0.0; 2],
+            autopilot: Default::default(),
+        }
+    }
+
+    /// Whether the engine is running at the start.
+    pub fn engine_running(&self) -> bool {
+        matches!(self.engine, EngineStart::Running)
+    }
+
+    /// The air's water mixing ratio (kg/kg) at the start, from the dew point or relative humidity given, at the
+    /// spawn's temperature `t` (K) and pressure `p` (Pa); `carb_icing` alone means saturated air; else dry. The ratio
+    /// is held through the flight (well-mixed air: the relative humidity rises as the aircraft climbs into cooler
+    /// air). INTERFACE for the atmosphere: when the air model carries humidity, `c172::powerplant` should read it there
+    /// instead (`Powerplant::moisture`).
+    pub fn moisture(&self, t: f64, p: f64) -> f64 {
+        match (self.dew_point, self.humidity) {
+            (Some(dew), _) => super::powerplant::ratio_at_dew_point(dew.min(t), p),
+            (None, Some(rh)) => {
+                let e = rh * super::powerplant::saturation_pressure(t);
+                0.622 * e / (p - e).max(1.0)
+            }
+            (None, None) if self.carb_icing => super::powerplant::saturation_ratio(t, p),
+            (None, None) => 0.0,
         }
     }
 

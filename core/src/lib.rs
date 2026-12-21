@@ -13,6 +13,7 @@ pub mod controls;
 pub mod earth;
 pub mod ffi;
 pub mod fork;
+pub mod hyper;
 pub mod log;
 pub mod nav;
 pub mod orbit;
@@ -24,6 +25,7 @@ pub mod terrain;
 pub mod trajectory;
 pub mod vehicle;
 pub mod weather;
+pub mod wmm;
 pub mod world;
 
 // The trusted kernel's vocabulary, re-exported so the library reads as one crate.

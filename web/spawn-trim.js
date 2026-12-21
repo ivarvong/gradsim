@@ -152,8 +152,10 @@ export function trimCruise(core, place, throttle = 1) {
       if (r.curve > 0) hi = mid; else lo = mid;
     }
     best = { speed, trim: Math.round((lo + hi) / 2 * 1000) / 1000, throttle };
-    // Losing more than a knot in ten seconds: the engine cannot hold this speed level.
-    if (r.slowing < 0.05 || speed - 6 * KT < 70 * KT) break;
+    // Losing more than 0.6 kt in ten seconds (0.03 m/s^2): the engine cannot hold this speed level. It was a knot until
+    // the systems integration (engine refit with fd-frontier's aerodynamics): at 3,600 m, 120 KTAS lost 0.04 m/s^2 and
+    // passed, then sank 105 ft in 30 s; now it starts at 114 KTAS and holds within 61 ft.
+    if (r.slowing < 0.03 || speed - 6 * KT < 70 * KT) break;
     speed -= 6 * KT;
   }
   return best;

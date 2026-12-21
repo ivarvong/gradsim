@@ -58,7 +58,9 @@ What is in `s` (`web/state-url.js`), base64url:
 - The core's saved state (`core/src/fork.rs`, format 3; a format 2 link is another build's, flown from the archive or adopted by its motion), with its all-zero 64-bit words dropped under a bitmap. Its head names the vehicle, the tick rate, the scenario, the start point, the core build and the terrain.
 - A 32-bit FNV-1a checksum.
 
-Lengths, whole URL on `https://gradsim.com/`: a C172 on a gusty final 1,110 characters, an SR-71 at Mach 3 724. The test asserts the worst case (every word non-zero, every query key) stays under 2,000: it is 1,823. The bitmap saves about a third and needs no library. Nothing else is compressed.
+Lengths, whole URL on `https://gradsim.com/`: a C172 on a gusty final about 1,250 characters, an SR-71 at Mach 3 724. The bitmap saves about a third and needs no library. Nothing else is compressed.
+
+Since saved-state format 4 (branch `systems`: the engine's slow state, the panel, the electrical and fuel systems) a Cessna state is 205 words, so a state with every word non-zero would no longer fit 2,000 characters (it would be about 2,300). The systems are stored so that a normal flight leaves most of their words zero (the panel as offsets from its running positions, two items a word; the tank outlets as closed flags), and the test now asserts a real gusty state with every word it uses made incompressible, with every query key: 1,120 characters. With the flight instruments, brakes and autopilot (226 words; the gyros' tilt, the turn coordinator, the ball and the compass card are the few non-zero in flight) 1,156 characters. With the radios (format 5, 235 words) 1,157. OPEN DECISION: keep this weaker guarantee, or add compression (`CompressionStream("deflate-raw")` is asynchronous, which this module has avoided).
 
 A state is restored only where it is exactly true:
 
