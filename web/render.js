@@ -319,6 +319,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   const luts = createSkyLuts(gl, lightModel.atmosphere, caps.colour, emptyVao);
   luts.setGlow(glowByAzimuth(world.surroundings?.cover ?? null, world.tile, anchor.lat, anchor.lon, (code) => NLCD.find((c) => c.code === code)?.impervious ?? 0));
   const pipeline = createPipeline(gl, caps, emptyVao);
+  pipeline.verify(Object.values(TIERS).map((t) => t.msaa));
   yield "setup";
   const fit = gridFit(world.tile, frame);
   const clouds = { ...CLOUDS, threshold: coverageThreshold(detailBytes, detailSize, CLOUDS.coverage) };
