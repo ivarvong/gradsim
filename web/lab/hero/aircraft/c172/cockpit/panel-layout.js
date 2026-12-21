@@ -10,17 +10,16 @@ import { PANEL } from "../../../../../aircraft/c172-geometry.js";
 
 export { INSTRUMENTS, YOKE, KNOBS, PANEL };
 export const R3 = 3.125 / 2, R2 = 1.0;
-/** Instruments this module adds in places the existing layout left blank: a second VOR head under the first, an ADF
- *  bearing indicator below it (the radio stack has an ADF receiver and two nav receivers). [E] */
-export const EXTRA_INSTRUMENTS = [["cdi2", -2.2, 7.35, R3], ["adf", -2.2, 3.35, R3]];
+/** The lower ADF is present only in the detailed cabin. */
+export const EXTRA_INSTRUMENTS = [["adf", -2.2, 3.35, R3]];
 export const ALL_INSTRUMENTS = [...INSTRUMENTS, ...EXTRA_INSTRUMENTS];
 export const instrument = (name) => { const q = ALL_INSTRUMENTS.find((i) => i[0] === name); return { name, bl: q[1], wl: q[2], r: q[3] }; };
 
 /** The shock-mounted flight-instrument sub-panel: its outline on the face (BL0, WL0, BL1, WL1), corner radius, inches. */
 export const FLIGHT_PLATE = { b0: -15.05, w0: 5.45, b1: -0.35, w1: 13.25, r: 0.5 };
 /** The radio stack: trays at BL 3.6 [c172-cabin.js], [name, WL of centre, height], and the faces' half width. */
-export const RADIO_BL = 3.6, RADIO_HALF = 3.0;
-export const RADIOS = [["audio", 13.0, 1.3], ["navcom1", 11.05, 2.3], ["navcom2", 8.5, 2.0], ["adfRx", 6.25, 2.0], ["xpdr", 4.25, 1.6]];
+import { RADIO_BL, RADIO_HALF, RADIOS } from "../../../../../aircraft/c172-radios.js";
+export { RADIO_BL, RADIO_HALF, RADIOS };
 /** The switch row [name, legend], BL = SWITCH.b0 + k * SWITCH.pitch at WL SWITCH.wl. The 172P has no electric fuel
  *  pump (gravity feed): the existing art's "FUEL PUMP" is dropped. */
 export const SWITCH = { b0: -17.6, pitch: 1.05, wl: 0.6 };
@@ -40,7 +39,17 @@ export const MAP_DOOR = { b0: 8.2, w0: 4.6, b1: 18.2, w1: 9.8, r: 0.35, latch: [
 export const HOUR_METER = { b0: 7.9, w0: 11.45, b1: 10.5, w1: 12.95 };
 export const ANNUNCIATOR = { bl: -11.3, wl: 13.75 };
 export const ELT = { b0: 11.3, w0: 0.15, b1: 13.5, w1: 1.25 };
-export const PARK_BRAKE = { bl: -12.6, wl: -5.9 };
+// Shared by the meshes, their animated travel and the pilot's reach targets.
+export const TRIM_WHEEL = { hub: [21.15, KNOBS.trim[0], KNOBS.trim[1] + 2.2], radius: 2.55 };
+export const PUSH_PULL = {
+  throttle: { travel: 2.4, inverted: true, grip: 0.024, radius: 0.0235 },
+  mixture: { travel: 2.2, inverted: true, grip: 0.019, radius: 0.020 },
+  carbHeat: { travel: 1.8, inverted: false, grip: 0.011, radius: 0.0155 },
+};
+export const knobMount = (name, side = -1) => {
+  const { bl, wl, r } = instrument(name);
+  return [bl + side * r * 0.86, wl - r * 0.86];
+};
 /** Post lights [BL, WL]: in the gaps between the instruments they light. [E] */
 export const POST_LIGHTS = [[-11.3, 9.33], [-7.7, 9.33], [-4.05, 9.33], [-15.0, 9.0], [-17.4, 6.4], [-7.75, 4.75], [-3.9, 5.2]];
 

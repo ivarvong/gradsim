@@ -207,3 +207,9 @@ Both are bundled unmodified; `bake/vendor_ephem.sh` and `tape/build.sh` regenera
 
 gradsim is an independent project. It is not affiliated with, endorsed by or sponsored by Textron Aviation or Cessna,
 Lockheed Martin, Lycoming Engines, or NASA. Product names are used only to identify the aircraft and engines modelled.
+
+## Jackson Hole
+
+The KJAC region uses USGS 3DEP terrain sampled at one arcsecond, GEOID18, FAA NASR airport and runway records and USDA NAIP imagery from Wyoming flown in July 2022. The [manifest](web/world/kjac/world.json) records the hashes and the measured 3.15 m imagery offset at the runway 19 end. The region was baked with `python bake/pipeline.py region KJAC --cycle 26_Nov_2026 --size 0.34 --skip-surroundings`. Vector surroundings and detailed airport pavement polygons were unavailable. Runway geometry comes from NASR.
+
+The simulated final uses the [FAA NASR ILS records](https://nfdc.faa.gov/webContent/28DaySub/extra/26_Nov_2026_ILS_CSV.zip) and [FAA ILS Z or LOC Z RWY 19 chart, cycle 2612](https://aeronav.faa.gov/d-tpp/2612/00504IZLZ19.PDF). The localizer course width is estimated at six degrees. The model applies a right-side sector restriction. The 50 ft ILS crossing height and the 53 ft visual crossing height are separate references. The exercise covers the final segment only. These are fixed simulation inputs for education and experimentation, unsuitable for navigation.

@@ -3,14 +3,11 @@
 // is really there: the skin's turned edge, a seal, the acrylic set in behind it, the door as its own hinged part.
 // The cowl's nose bowl and its openings are in cowl.js.
 import { add, sub, mul, mad, unit, linspace, cosspace, merge, clamp } from "../geom/kernel.js";
-import { X, Y, FS, IN, skin, skinNormal, gAtY, gAtZ, OPENINGS, FRAMES, NOSE_FS, NOSE_FACE_FS, TAIL_FS, NOSE_LIP, SCREEN } from "./lines.js";
+import { X, Y, FS, IN, skin, skinNormal, gAtY, gAtZ, OPENINGS, FRAMES, NOSE_FS, NOSE_FACE_FS, TAIL_FS, NOSE_LIP, SCREEN, WALL, GLASS_IN, GLASS_T } from "./lines.js";
 import { cowl, COWL_MATERIALS } from "./cowl.js";
 
 export const MATERIALS = [...COWL_MATERIALS];
 const GAP = 0.003;          // door gaps (m)
-const GLASS_IN = 0.003;     // the acrylic's outer face below the skin's
-const GLASS_T = 0.0032;     // 1/8 in acrylic
-
 /** Mirror a side opening's test to the side the point is on. */
 const sideSd = (o, p, side) => (o.side && o.side !== side ? 1 : o.sd([p[0], p[1], Math.abs(p[2])]));
 
@@ -52,9 +49,15 @@ export function generate(model) {
     return cand[0][0];
   };
   // Profiles ([a, b]: a into the opening, b outward along the normal).
-  const SEAL = [[-0.0045, 0.0004], [-0.003, 0.0016], [0.001, 0.0019], [0.006, 0.0010], [0.0105, -0.0016], [0.0115, -GLASS_IN]];   // a sealant bead lapping the skin's edge, falling to the glass
-  const EDGE = [[0, 0], [0.0005, -0.0002], [0.0007, -0.0009], [0.0007, -0.020]];                                             // the skin's edge, turned in (a jamb)
-  const FLOOR = [[0.0007, -0.020], [GAP + 0.004, -0.020]];                                                                   // what is seen down a door gap
+  const bead = [[-0.0045, 0.0004], [-0.003, 0.0016], [0.001, 0.0019], [0.006, 0.0010], [0.0105, -0.0016], [0.0115, -GLASS_IN]];   // a sealant bead lapping the skin's edge, falling to the glass
+  // The outside bead alone is an open strip from the left seat. Turn
+  // it around the acrylic and return under the moulded window reveal.
+  // Both sides share the same edge on the trim loop, including the corners.
+  const SEAL = [...bead, [0.0115, -GLASS_IN - GLASS_T], [0.009, -0.007], [-0.003, -0.007]];
+  // Both folded edges must finish behind the inner lining and weatherstrip.
+  const fold = WALL - 0.005;
+  const EDGE = [[0, 0], [0.0005, -0.0002], [0.0007, -0.0009], [0.0007, -fold]];
+  const FLOOR = [[0.0007, -fold], [GAP + 0.004, -fold]];
   for (const loop of loops) {
     const k = which(loop);
     if (k === "door" || k === "baggageDoor") { fus.rim(loop, EDGE, { mat: M("paint") }); fus.rim(loop, FLOOR, { mat: M("cavity") }); }

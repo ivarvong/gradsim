@@ -47,7 +47,7 @@ const GAP2 = 8;
  * clear for the runway on final, `cy` the boresight's height (45 % down), where the status caption, the mode line (FMA)
  * and the annunciation go.
  */
-export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, cy: cyIn = null }) {
+export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, cy: cyIn = null }) {
   const { top: T, right: R, bottom: B, left: L } = inset;
   const cy = cyIn ?? H * 0.45, cx = W / 2, portrait = H > W;
   const half = Math.min(90, W * 0.22);
@@ -66,9 +66,9 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
     const d = Math.max(40, Math.min(132, (x1 - x0 - 2 * GAP2) / 3, (engine.y - GAP2 - top - GAP2) / 2));
     const left = x0 + (x1 - x0 - 3 * d - 2 * GAP2) / 2;
     const dial = (i, row) => ({ x: left + i * (d + GAP2), y: top + row * (d + GAP2), w: d, h: d });
-    const items = { airspeed: dial(0, 0), attitude: dial(1, 0), altimeter: dial(2, 0), turn: dial(0, 1), heading: dial(1, 1), vsi: dial(2, 1), engine };
+    const items = primary ? { ...primary, engine } : { airspeed: dial(0, 0), attitude: dial(1, 0), altimeter: dial(2, 0), turn: dial(0, 1), heading: dial(1, 1), vsi: dial(2, 1), engine };
     const clear = { x: runway.x, y: runway.y, w: runway.w, h: Math.max(10, sill - runway.y) };
-    return { ...base, kind: "cockpit", runway: clear, lever, items, items3d: false, fma, annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: L + GAP2 + 2, y: sill - 12 } };
+    return { ...base, kind: "cockpit", runway: clear, lever, items, items3d: !!primary, fma, annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: L + GAP2 + 2, y: sill - 12 } };
   }
   // The throttle: on the right edge, above the trim rocker; in portrait below the altitude tape, in landscape the full
   // height from the top bar.
@@ -77,7 +77,7 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
   const tapeY = Math.max(tapeTop0, cy - tapeH / 2);
   const lever = portrait ? { x: C.trim.x, y: tapeY + tapeH + 24 + GAP2, w: 56, h: 0 } : { x: C.trim.x, y: C.top + GAP2, w: 56, h: 0 };
   lever.h = Math.max(44, C.trim.y - GAP2 - lever.y);
-  if (!instruments || (panel3d && !portrait)) {
+  if (!instruments || panel3d) {
     // Instruments off, or the 3D panel (landscape and desktop cockpit view): the panel is the instrument. The brake and the
     // flap selector stand in a column at the left edge. No engine strip over the picture: the tachometer is on the panel.
     if (instruments && panel3d) {
@@ -553,6 +553,8 @@ export function createPanel(canvas) {
 
   function renderFaces() {
     faces = {};
+    last = {};
+    if (layout.items3d) return;
     const p = PALETTES[palette];
     for (const [id, b] of Object.entries(layout.items)) {
       const make = FACES[id];
@@ -564,7 +566,6 @@ export function createPanel(canvas) {
       if (id === "trim") make(c, b.w, b.h, p); else make(c, b.w / 2, p);
       faces[id] = cv;
     }
-    last = {};
   }
 
   return {

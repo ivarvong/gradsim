@@ -64,6 +64,8 @@ export const KEYS = Object.freeze([
   { group: "Flight", keys: "T", does: "Time of day, one hour later", act: "time", codes: { KeyT: null } },
 
   { group: "View and page", keys: "C", does: "Next view: cockpit, chase, tower, eye", act: "view", codes: { KeyC: null } },
+  { group: "View and page", keys: "F2 / F3 / F4", does: "Instruments, power controls or radios. Drag knobs vertically. Repeat or Esc to return", act: "focus", codes: { F2: "panel", F3: "power", F4: "radios", Numpad5: "panel", Numpad2: "power", Numpad3: "radios" }, only: "c172" },
+  { group: "View and page", keys: "Num 4 / 6", does: "Look left or right. Repeat to face forward", act: "glance", codes: { Numpad4: -1, Numpad6: 1 }, only: "c172" },
   { group: "View and page", keys: "PgUp  PgDn", does: "Seat up and down a centimetre (cockpit view)", act: "seat", repeat: true, codes: { PageUp: 1, PageDown: -1 }, only: "c172" },
   { group: "View and page", keys: "Home  End", does: "Lean towards the panel and sit back (cockpit view)", act: "lean", repeat: true, codes: { Home: 1, End: -1 }, only: "c172" },
   { group: "View and page", keys: "Shift+=  Shift+-", does: "Zoom in and out; the eye stays where it is (cockpit view)", act: "zoom", shift: true, repeat: true, codes: { Equal: 1, Minus: -1 }, only: "c172" },

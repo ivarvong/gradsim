@@ -16,6 +16,7 @@
 // A part returns any of the module methods (update, drawShadow, drawGBuffer, encodeAfterLighting, drawForward,
 // setTargets) plus `stats` and `WGSL`. URL: ?world=water,buildings (only these), ?noworld=roads (all but these),
 // ?world=0 (none: the renderer as it was).
+import { prepareAsset } from "../../../gfx/jobs.js";
 import { createEnv } from "./env.js";
 
 const PARTS = [
@@ -28,29 +29,43 @@ const PARTS = [
   // "life" (boats, traffic) is not written yet: no entry, so no request for a file that is not there.
 ];
 
-export async function worldModule(ctx) {
+function enabledParts(ctx) {
   const Q = ctx.Q, only = Q.get("world"), no = new Set((Q.get("noworld") ?? "").split(","));
-  if (only === "0") return null;
+  if (only === "0") return [];
   const want = only ? new Set(only.split(",")) : null;
+  return PARTS.filter(([name]) => (!want || want.has(name)) && !no.has(name));
+}
+
+export function prepareWorld(ctx) {
+  const { water, terrain, farfield } = ctx.world;
+  if (!water || !enabledParts(ctx).some(([name]) => name === "water")) return null;
+  const { geoidAt, ...grid } = terrain;
+  const inner = farfield?.tiers?.inner;
+  return prepareAsset("water", { water, terrain: grid, farfield: { tiers: { inner } } });
+}
+
+export async function worldModule(ctx, prepared = null) {
+  const enabled = enabledParts(ctx), Q = ctx.Q;
+  if (Q.get("world") === "0") return null;
   // The products out of git (DATA.md "The hero renderer's world": the 0.6 m photograph, the material map, the roof refit):
   // Opt in to the external bake only when the server actually has it.
   const where = ctx.worldData ?? (Q.get("worlddata") === "1" ? "./data/" : null);
   const data = where ? new URL(where, import.meta.url).href : null;
   const shared = { env: createEnv(ctx), fields: {}, lamps: null, parts: {}, data };
   const parts = [];
-  for (const [name, load] of PARTS) {
-    if ((want && !want.has(name)) || no.has(name)) continue;
+  for (const [name, load] of enabled) {
+    const start = performance.now();
     const errorsBefore = ctx.gpu.errors.length;
     try {
       const mod = await load();
-      const part = await mod.default(ctx, shared);
+      const part = await mod.default(ctx, shared, name === "water" ? prepared : undefined);
       if (!part) continue;
       if (ctx.gpu.errors.length > errorsBefore) console.warn(`world/${name}: started with GPU errors`, ctx.gpu.errors.slice(errorsBefore, errorsBefore + 3));
       part.name = name; shared.parts[name] = part; parts.push(part);
     } catch (e) {
       // A part that is missing or broken must not take the others down (they are developed side by side).
       if (!/Failed to fetch dynamically imported module|404|error loading dynamically imported/i.test(String(e))) console.warn(`world/${name} failed to start:`, e);
-    }
+    } finally { performance.measure("sim:world-" + name, { start }); }
   }
   const dead = new Set();
   const each = (method) => (...args) => {
@@ -61,7 +76,9 @@ export async function worldModule(ctx) {
   };
   return {
     shared, parts,
+    get lightingTarget() { return shared.parts.water?.lightingTarget; },
     update(st) { shared.env.update(st); each("update")(st); },
+    encodeBeforeGeometry: each("encodeBeforeGeometry"),
     drawShadow: each("drawShadow"), drawGBuffer: each("drawGBuffer"), encodeAfterLighting: each("encodeAfterLighting"), encodeAfterClouds: each("encodeAfterClouds"), drawForward: each("drawForward"),
     async setTargets(t) { shared.targets = t; for (const p of parts) await p.setTargets?.(t); },
     stats: () => Object.fromEntries(parts.map((p) => [p.name, p.stats ?? null])),

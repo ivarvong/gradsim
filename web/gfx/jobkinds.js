@@ -1,6 +1,31 @@
 // What the page's worker (gfx/jobs-worker.js) can make: pure functions of their arguments, so the worker gives the
 // same result the page would. Each kind's module is loaded when first asked for, in whichever thread runs it.
 export const KINDS = {
+  // Flight startup. The worker receives the selected core (including a saved
+  // flight's archived build), terrain and weather. Only the trim trials run here.
+  approach: async (input) => {
+    const [{ loadCore }, { parseTile, approachPlacement }, { establishFinal, trimAir }] = await Promise.all([
+      import("../sim-host.js"), import("../world.js"), import("../spawn-trim.js"),
+    ]);
+    const { wasm, tileBytes, scenario, path } = input;
+    const core = await loadCore(wasm), tile = parseTile(tileBytes);
+    core.setTerrainTile(tileBytes);
+    core.setScenario?.(trimAir(scenario ?? ""));
+    if (input.downwind) {
+      const { establishDownwind } = await import("../practice.js");
+      return establishDownwind(core, input.downwind, (lat, lon) => tile.ground(lat, lon).height);
+    }
+    const placeAt = approachPlacement(path, (lat, lon) => tile.ground(lat, lon).height);
+    return establishFinal(core, placeAt, path.angle);
+  },
+  cockpit: async (detail) => (await import("../aircraft/c172-batches.js")).buildCockpitBatches(detail),
+  c172: async (tiers) => {
+    const { buildData } = await import("../lab/hero/aircraft/c172/build.js");
+    return tiers.map(buildData);
+  },
+  water: async (world) => (await import("../lab/hero/world/water-data.js")).waterData(world),
+  vegetation: async (options) => (await import("../lab/hero/veg/forest.js")).growForest(options),
+
   /** The pavement's micro-texture (gfx/pavement.js). */
   micro: async (size) => (await import("./pavement.js")).microTexture(size),
   /** The clouds' shape noise (gfx/cloudnoise.js). */

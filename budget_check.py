@@ -13,7 +13,7 @@ draws, GPU memory (every GPUBuffer and GPUTexture alive, after a garbage collect
 calls (pipelines labelled "aircraft..."), and the most textures bound at one draw (the counterpart of samplers). The
 hero's limits are budgets.json "hero" (its own section: the two renderers' numbers do not compare), recorded the same
 way. Its counts are the worst of HERO_FRAMES frames: its shadow cascades 1-3 are cached and re-rendered only some frames.
-The hero has one quality tier ("high"); the others, and the SR-71's airframe, are reported NOT YET SUPPORTED."""
+Require the requested render scale and aircraft to be active before sampling."""
 import asyncio, json, os, socket, subprocess, sys, time
 from playwright.async_api import async_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the script's directory off the path
@@ -23,7 +23,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
 BUDGETS = os.path.join(ROOT, "budgets.json")
 HEADROOM = 1.03     # limits are the recorded counts plus 3 % (CHOSEN: streaming settles to slightly different sets run to run)
-HERO_FRAMES = 12   # frames counted per view under hero; the worst is kept (cached cascades refresh in some frames only)
+HERO_FRAMES = 120  # include the 90-frame shadow cache lifetime and all three staggered rebuilds
 VIEWS = [("c172-final-cockpit", "", "{mode: 'cockpit'}"), ("sr71-final-chase", "&visual=sr71", "{mode: 'chase', yaw: 0.6, distance: 40, height: 6}")]
 
 def serve():
@@ -38,25 +38,38 @@ def serve():
 sampler_limit = [None]
 
 async def measure_hero(page, name, camera):
-    """One view under the hero renderer: its own tier only, the worst of HERO_FRAMES frames, memory after a GC."""
+    """One view at each supported tier, the worst of HERO_FRAMES frames, memory after a GC."""
     out = {}
     tiers = json.loads(await page.evaluate("JSON.stringify(sim.inspect('pipeline').tiers)"))
     for tier in ["low", "medium", "high"]:
         if tier not in tiers:
             R.not_yet(f"{name}/{tier}: the hero renderer has the tiers {tiers} only"); continue
         await page.evaluate(f"sim.scene(false); sim.tier('{tier}'); sim.start('final', 1460); sim.pause(true); sim.camera({camera}); sim.setTime('2026-11-26T16:42:00Z')")
+        # A resize or fleet switch completes asynchronously. Never record the
+        # previous tier, an empty airframe, or a frame with GPU errors.
         settled = await page.evaluate("sim.settle(60000)")
-        if not settled: print(f"budget {name}/{tier}: the view did not settle in 60 s ({(await page.evaluate('JSON.stringify(sim.inspect(`hero`))'))[:200]}); counted anyway")
-        frames = json.loads(await page.evaluate(f"JSON.stringify(Array.from({{ length: {HERO_FRAMES} }}, () => sim.count()))"))
+        state = await page.evaluate("sim.inspect('hero')")
+        scale = {"low": .55, "medium": .8, "high": 1}[tier]
+        if not settled or state["failed"] or state["errors"] or abs(state["scale"] - scale) > .0001:
+            raise RuntimeError(f"{name}/{tier} did not settle at scale {scale}: {state}")
+        aircraft = await page.evaluate("sim.inspect('aircraft')")
+        if not aircraft["drawn"] or aircraft["aircraft"] != name.split("-")[0] or not aircraft["triangles"]:
+            raise RuntimeError(f"{name}/{tier} airframe missing: {aircraft}")
+        frames = await page.evaluate("""async n => {
+            const frames = [];
+            for (let i = 0; i < n; i++) {
+                await new Promise(requestAnimationFrame);
+                frames.push(sim.count());
+            }
+            return frames;
+        }""", HERO_FRAMES)
         await page.evaluate("window.gc && window.gc()")
         await page.wait_for_timeout(500)   # finalizers run after the collection: dropped objects leave the count
         await page.evaluate("window.gc && window.gc()")
         mem = json.loads(await page.evaluate("JSON.stringify(sim.count().memory)"))
-        a = json.loads(await page.evaluate("JSON.stringify(sim.inspect('aircraft'))"))
-        if not a.get("supported", True): R.not_yet(f"{name}/{tier}: the hero renderer does not draw the {a.get('aircraft')}; its aircraft counts are 0")
         worst = lambda k: max(f[k] for f in frames)
         out[f"{name}/{tier}"] = {"drawCalls": worst("drawCalls"), "indirectDraws": worst("indirectDraws"), "dispatches": worst("dispatches"), "vertices": worst("vertices"),
-                                 "gpuMemoryBytes": mem["textures"] + mem["buffers"], "aircraftTriangles": a.get("triangles", 0),
+                                 "gpuMemoryBytes": mem["textures"] + mem["buffers"], "aircraftTriangles": aircraft["triangles"],
                                  "aircraftDrawCalls": max(sum(v for k, v in f["byPipeline"].items() if k.startswith("aircraft")) for f in frames), "texturesPerDraw": worst("mostTextures")}
         print(f"  {name}/{tier}: per frame (min-max over {HERO_FRAMES}) draws {min(f['drawCalls'] for f in frames)}-{worst('drawCalls')}, render passes {worst('renderPasses')}, "
               f"compute passes {worst('computePasses')}, submits {worst('submits')}; memory {mem['textures'] / 1e6:.1f} MB in {mem['textureCount']} textures, {mem['buffers'] / 1e6:.1f} MB in {mem['bufferCount']} buffers; "

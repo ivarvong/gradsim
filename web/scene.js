@@ -37,7 +37,7 @@ const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
 /** Tool flags the page already understands. They ride along; they do not choose a kind by themselves
  *  except that a query of only these (no scene key) is the flight page, as those URLs always were. */
-export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough"];
+export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "gpuTrace", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough"];
 /** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids of web/render.js's registry. */
 export const LAYERS = ["sky", "globe", "horizon", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects", "skyline"];
 const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
@@ -335,7 +335,9 @@ function parseFlight(q, tools, catalog) {
   try { selected = aircraftFor(vehicle, q.get("installation")); }
   catch (error) { return fail("illegal-combination", error.message); }
   const start = q.get("start") ?? "runway";
-  if (start !== "runway" && start !== "final") return fail("bad-parameter", "start must be runway or final.");
+  const practice = ["downwind", "power180", "ils"].includes(start);
+  if (!practice && start !== "runway" && start !== "final") return fail("bad-parameter", "Unknown start. Choose runway, final, downwind, power180 or ils.");
+  if (practice && (vehicle !== "c172" || q.has("mission") || q.has("lat"))) return fail("illegal-combination", "Practice starts require a C172 at an airport without a mission.");
   const view = q.get("view");
   if (view !== null && !["cockpit", "chase", "tower", "eye"].includes(view)) return fail("bad-parameter", "view must be cockpit, chase, tower or eye.");
   // The scenario is the Cessna's air and its failures. The SR-71 flies the standard atmosphere and takes none.
@@ -350,6 +352,7 @@ function parseFlight(q, tools, catalog) {
   }
   const placed = placeFor(q, catalog, "flight");
   if (!placed.ok) return placed;
+  if (start === "ils" && !["hpn", "kbab", "kjac"].includes(placed.place.id)) return fail("illegal-combination", "No ILS has been modelled for this runway.");
   const weather = parseWeather(q, vehicle, scenario);
   if (!weather.ok) return weather;
   let time = null;

@@ -51,7 +51,7 @@ export function naca(t, camber, pos, thick) {
 /**
  * The airframe as triangles: Float32Array of [x y z, nx ny nz, r g b, material, part] per vertex (11 floats; body axes)
  * and Uint32 indices. Materials: 0 paint (the shader paints windows, stripe and seams on it from the body position),
- * 1 dark (tyres), 2 metal (struts, legs). The cabin's interior is its own mesh (aircraft/c172-cabin.js). Pure; tested.
+ * 1 dark (tyres), 2 metal (legs), 4 plain paint (struts). The cabin's interior is its own mesh. Pure; tested.
  */
 export function c172Mesh() {
   const v = [], idx = [];
@@ -113,6 +113,7 @@ export function c172Mesh() {
     spin.push(Array.from({ length: 16 }, (_, k) => [x, r * Math.cos(2 * Math.PI * k / 16), THRUST_Z + r * Math.sin(2 * Math.PI * k / 16)]));
   }
   surface(spin, WHITE, 0, PART.body, true);
+  const cockpitOffset = idx.length; // The detailed cockpit includes the fuselage and spinner.
   // Wings: NACA 2412, straight leading edge, taper outboard of 2.55 m, dihedral; the trailing 25 % is aileron outboard.
   const foil = (t) => naca(t, 0.02, 0.4, 0.12);
   const ts = [1, 0.9, 0.78, 0.75, 0.74, 0.6, 0.45, 0.3, 0.18, 0.09, 0.04, 0.012, 0];
@@ -137,7 +138,12 @@ export function c172Mesh() {
     // Struts: streamlined tubes from the fuselage's lower side to the wing.
     const foot = WING_STATION.strut.foot, head = WING_STATION.strut.head;
     const a = stationAt(foot[0], foot[1] * side, foot[2]), b = stationAt(head[0], head[1] * side, head[2]);
-    tube(a, b, 0.045, 0.02, METAL, 2);
+    // The head station locates the attachment in plan. Follow the
+    // actual section and dihedral up into the lower skin, or the strut
+    // ends in midair when looking out of the side window.
+    const fraction = (WING.le - b[0]) / WING.chord;
+    b[2] = WING.z - Math.abs(b[1]) * Math.tan(WING.dihedral) - WING.chord * foil(fraction)[1] - 0.02;
+    tube(a, b, 0.0585, 0.02, WHITE, 4);
     // Main gear: a spring-steel leg out and down to the wheel; the wheel and its fairing.
     const wheel = [GEAR.main[0], GEAR.main[1] * side, GEAR.main[2] - GEAR.mainR];
     tube([GEAR.main[0], 0.45 * side, wl(-19)], [wheel[0], wheel[1] - 0.08 * side, wheel[2]], 0.045, 0.02, METAL, 2);
@@ -178,7 +184,7 @@ export function c172Mesh() {
   surface([0, 0.5, 1].map((h) => finRow(h, 0.59, 1)), WHITE, 0, PART.rudder, true);
   // Dorsal fin: a low wedge ahead of the fin, along the tailcone's top.
   for (const side of [-1, 1]) surface([[[-2.6, 0, FIN_Z - 0.09], [-3.95, 0.035 * side, FIN_Z]], [[-2.6, 0, FIN_Z - 0.09], [-3.97, 0, FIN_Z - 0.30]]], WHITE, 0, 0, false, [0, side, 0]);
-  return { vertices: new Float32Array(v), indices: new Uint32Array(idx) };
+  return { vertices: new Float32Array(v), indices: new Uint32Array(idx), cockpitOffset };
 
   function tube(a, b, r0, r1, colour, mat) {
     const d = unit(b.map((x, k) => x - a[k])), p = unit(Math.abs(d[2]) < 0.9 ? [d[1], -d[0], 0] : [0, d[2], -d[1]]);
@@ -252,14 +258,14 @@ in vec3 a_pos; in vec3 a_normal; in vec3 a_col; in float a_mat; in float a_part;
 ${FRAME_GLSL}
 uniform mat4 u_model;          // body axes to scene
 uniform mat4 u_parts[5];
-uniform mat4 u_vp;             // the view-projection used (the cockpit's own near plane, or a light's)
+uniform float u_cockpit; uniform mat4 u_vp;             // the view-projection used (the cockpit's own near plane, or a light's)
 out vec3 v_pos; out vec3 v_normal; out vec3 v_col; out float v_mat; out vec3 v_body; out vec3 v_bodyN; out float v_ao;
 void main() {
   mat4 P = u_parts[int(a_part + 0.5)];
   vec3 b = (P * vec4(a_pos, 1.0)).xyz, bn = mat3(P) * a_normal;
   v_body = b; v_bodyN = bn;
   v_pos = (u_model * vec4(b, 1.0)).xyz; v_normal = mat3(u_model) * bn; v_col = a_col; v_mat = a_mat; v_ao = a_ao;
-  gl_Position = u_vp * vec4(v_pos, 1.0);
+  gl_Position = u_vp * vec4(u_cockpit > 0.5 ? b : v_pos, 1.0);
 }`;
 const AC_FS = `#version 300 es
 precision highp float;
@@ -314,8 +320,8 @@ void main() {
     if (glass < 0.5) albedo = mix(albedo, vec3(0.02, 0.03, 0.06), registration(v_body, normalize(v_bodyN)));
     rough = 0.32;
   } else if (v_mat < 1.5) { rough = 0.8; } else { rough = 0.35; spec = 0.5; }
-  // From the seat the airframe is what is seen of it outside the glazing: the cowling, the wings' undersides, the
-  // struts and the wheels. The cabin's shell, seen from its inside, is the cabin's own mesh (aircraft/c172-cabin.js).
+  // From the seat the airframe is what is seen of it outside the glazing: the wings' undersides, the
+  // struts and the wheels. The cabin's shell, seen from its inside, is the cabin's own mesh.
   if (u_cockpit > 0.5 && (inside || glass > 0.5)) discard;
   if (inside) { if (glass > 0.5) discard; n = -n; }
   vec2 vis = terrainShadow(v_pos);
@@ -337,7 +343,7 @@ void main() {
     // ground at the grazing angles the cowl's deck is seen from the seat.
     Surface su = Surface(albedo, 0.0, 0.45, 0.6, 0.2, v_ao, vec3(0.0));
     if (v_mat > 0.5 && v_mat < 1.5) { su.roughness = 0.85; su.clearCoat = 0.0; }
-    else if (v_mat > 1.5) { su.albedo = vec3(${METAL_F0.aluminium.join(", ")}) * 0.85; su.metallic = 1.0; su.roughness = 0.38; su.clearCoat = 0.0; }
+    else if (v_mat > 1.5 && v_mat < 2.5) { su.albedo = vec3(${METAL_F0.aluminium.join(", ")}) * 0.85; su.metallic = 1.0; su.roughness = 0.38; su.clearCoat = 0.0; }
     // Screen-space occlusion (gfx/occlusion.js) with the baked one, the darker of the two: the baked knows the airframe's
     // own corners at any distance, the screen's knows the ground under the wheels and the belly. Contact shadows on the beams.
     vec2 occ = sceneOcclusion(v_pos);
@@ -370,12 +376,12 @@ void main() {}`;
 const PROP_VS = `#version 300 es
 in vec2 a_disc;
 ${FRAME_GLSL}
-uniform mat4 u_model; uniform mat4 u_vp; uniform vec2 u_hub;    // hub (x, z) in body axes
+uniform mat4 u_model; uniform float u_cockpit; uniform mat4 u_vp; uniform vec2 u_hub;    // hub (x, z) in body axes
 out vec2 v_disc; out vec3 v_pos;
 void main() {
   vec3 b = vec3(u_hub.x, a_disc.x * ${PROP_R.toFixed(4)}, u_hub.y + a_disc.y * ${PROP_R.toFixed(4)});
   v_disc = a_disc; v_pos = (u_model * vec4(b, 1.0)).xyz;
-  gl_Position = u_vp * vec4(v_pos, 1.0);
+  gl_Position = u_vp * vec4(u_cockpit > 0.5 ? b : v_pos, 1.0);
 }`;
 const PROP_FS = `#version 300 es
 precision highp float;
@@ -430,9 +436,9 @@ async function loadOcclusion(mesh, base = "aircraft/") {
 
 /** The renderer's aircraft: draw(f) (opaque), drawLate(f) (the propeller), drawShadow(f, cascade). Uses f.vehicle. */
 /** The cabin's detail for a tier: high on desktop, medium on a phone, low if the governor steps down. */
-const cabinLod = (tier) => ((tier?.detail ?? 0) >= 2 ? "high" : (tier?.detail ?? 0) >= 1 ? "medium" : "low");
 
-export function createAircraft(gl) {
+
+export function createAircraft(gl, cockpitDetail = 1) {
   const mesh = c172Mesh();
   const prog = program(gl, AC_VS, AC_FS), shadowProg = program(gl, AC_VS, AC_SHADOW_FS), propProg = program(gl, PROP_VS, PROP_FS);
   const vao = gl.createVertexArray();
@@ -488,7 +494,7 @@ export function createAircraft(gl) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
-  const model = new Float32Array(16), vp = new Float32Array(16), parts = new Float32Array(5 * 16);
+  const model = new Float32Array(16), vp = new Float64Array(16), bodyVP = new Float32Array(16), parts = new Float32Array(5 * 16);
   const state = { drawn: false, view: null, vertices: mesh.vertices.length / 11, triangles: mesh.indices.length / 3, angle: 0, lastSeconds: null };
   let panel3d = null;
   const gl3 = (v) => [v[1], -v[2], -v[0]];
@@ -506,9 +512,21 @@ export function createAircraft(gl) {
     P[10] = -(far + near) / (far - near); P[11] = -1; P[14] = -2 * far * near / (far - near);
     const R = f.right, U = f.up, F = f.fwd, E = f.eye, V = new Float32Array(16);
     V[0] = R[0]; V[1] = U[0]; V[2] = -F[0]; V[4] = R[1]; V[5] = U[1]; V[6] = -F[1]; V[8] = R[2]; V[9] = U[2]; V[10] = -F[2];
-    V[12] = -(R[0] * E[0] + R[1] * E[1] + R[2] * E[2]); V[13] = -(U[0] * E[0] + U[1] * E[1] + U[2] * E[2]); V[14] = F[0] * E[0] + F[1] * E[1] + F[2] * E[2]; V[15] = 1;
+    // Project the cockpit directly from body space. Adding a sub-mm
+    // needle offset to a 10 km world position in float32 lost the offset
+    // before the view transform, so the gauges flickered on long finals.
+    V[15] = 1;
     for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) vp[c * 4 + rr] = P[rr] * V[c * 4] + P[4 + rr] * V[c * 4 + 1] + P[8 + rr] * V[c * 4 + 2] + P[12 + rr] * V[c * 4 + 3];
-    return vp;
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        const j = col * 4, point = col === 3;
+        bodyVP[j + row] = vp[row] * (model[j] - (point ? E[0] : 0))
+          + vp[4 + row] * (model[j + 1] - (point ? E[1] : 0))
+          + vp[8 + row] * (model[j + 2] - (point ? E[2] : 0)) + (point ? vp[12 + row] : 0);
+      }
+      vp[12 + row] -= vp[row] * E[0] + vp[4 + row] * E[1] + vp[8 + row] * E[2];
+    }
+    return bodyVP;
   }
   /**
    * A second aircraft, translucent: `f.vehicle.ghost` ({ body, pitch, roll, yaw, alpha }: the same pose a vehicle has,
@@ -546,14 +564,9 @@ export function createAircraft(gl) {
   const LAMP = { body: [WING.le, -2.3, WING.z - 2.3 * Math.tan(WING.dihedral)], aim: [Math.cos(4 * D), 0, Math.sin(4 * D)], intensity: 100000, cosHalf: Math.cos(7 * D) };
   const lampOut = { position: [0, 0, 0], direction: [0, 0, 0], intensity: 0, cosHalf: LAMP.cosHalf };
   return {
-    /**
-     * The cabin made now for the tier (its program compiled with the renderer's others, its mesh and faces built): at
-     * boot, when the flight starts in the cockpit, so the first frame does not make it (0.18 to 0.4 s,
-     * gradsim-pacing-2026-12-12).
-     */
-    prepare(tier) {
-      if (!panel3d && !state.cockpitError) { try { panel3d = createC172Cockpit(gl); } catch (err) { state.cockpitError = String(err?.message ?? err); console.warn("172 cockpit: " + state.cockpitError); return; } }
-      panel3d?.prepare(cabinLod(tier));
+    prepare(cabin) {
+      if (!panel3d && !state.cockpitError) { try { panel3d = createC172Cockpit(gl, cockpitDetail); } catch (err) { state.cockpitError = String(err?.message ?? err); console.warn("172 cockpit: " + state.cockpitError); return; } }
+      panel3d?.prepare(cabin);
     },
     /** The planes of the cockpit's projection (cockpitVP), drawn in the front depth range; null from outside. */
     frontPlanes: (f) => (cockpit(f) ? [0.05, 40] : null),
@@ -618,21 +631,21 @@ export function createAircraft(gl) {
         state.compass = Number.isFinite(box.x0) ? box : null;
       } else { state.sillY = null; state.thresholdY = null; state.worldFraction = 1; state.edge = null; state.compass = null; }
       gl.bindVertexArray(vao);
-      gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0);
+      const first = inCockpit ? mesh.cockpitOffset : 0;
+      state.triangles = (mesh.indices.length - first) / 3;
+      gl.drawElements(gl.TRIANGLES, mesh.indices.length - first, gl.UNSIGNED_INT, first * 4);
       gl.bindVertexArray(null);
       gl.depthRange(0, 1);
       state.drawn = true; state.view = veh.view;
-      // The instrument panel in 3D (aircraft/cockpit.js): the instruments drawn into it from the panel's own faces.
+      // The C172 shell, cabin and live panel form one model.
       state.cockpitCalls = 0;
       // In every window's shape: a tall phone that shows its own large dials over the view (veh.panel3d false) still
       // sits in the same cabin, at the same eye; without it the cowl hung in the air under the dials.
-      if (inCockpit && veh.view === "cockpit") {
-        // High on desktop, medium on a phone, low if the governor steps down. The mesh is rebuilt; the program is not.
-        const lod = cabinLod(f.tier);
-        // A cabin that fails to build (a driver refusing its shader) is reported once and not drawn; the flight goes on.
-        if (!panel3d && !state.cockpitError) { try { panel3d = createC172Cockpit(gl); } catch (err) { state.cockpitError = String(err?.message ?? err); console.warn("172 cockpit: " + state.cockpitError); } }
+      if (inCockpit) {
+        if (!panel3d) this.prepare();
         if (!panel3d) return;
-        panel3d.draw(f, model, vp, veh, lod);
+        const draw = () => panel3d.draw(f, model, bodyVP, veh);
+        if (f.drawCabin) f.drawCabin(draw); else draw();
         state.cockpitCalls = panel3d.stats.drawCalls;
       }
     },
@@ -654,6 +667,7 @@ export function createAircraft(gl) {
       gl.useProgram(propProg.p);
       gl.uniformMatrix4fv(propProg.uniforms.u_model, false, model);
       gl.uniformMatrix4fv(propProg.uniforms.u_vp, false, inCockpit ? cockpitVP(f) : f.viewProj);
+      gl.uniform1f(propProg.uniforms.u_cockpit, inCockpit ? 1 : 0);
       gl.uniform2f(propProg.uniforms.u_hub, PROP_X, THRUST_Z);
       // Seen from behind when the eye is aft of the disc along the body's x axis.
       const eyeAft = (f.eye[0] - model[12]) * model[0] + (f.eye[1] - model[13]) * model[1] + (f.eye[2] - model[14]) * model[2] < PROP_X;

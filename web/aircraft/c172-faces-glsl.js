@@ -11,7 +11,7 @@ const RAD = Math.PI / 180;
 const f = (x) => { const s = Number(x).toFixed(5); return s.includes(".") ? s : s + ".0"; };
 
 /** Instrument ids (the mesh's face attribute). */
-export const INST = { asi: 0, attitude: 1, alt: 2, tc: 3, dg: 4, vsi: 5, tach: 6, fuel: 7, oil: 8, amm: 9, suction: 10, clock: 11, cdi: 12, compass: 13 };
+export const INST = { asi: 0, attitude: 1, alt: 2, tc: 3, dg: 4, vsi: 5, tach: 6, fuel: 7, oil: 8, amm: 9, suction: 10, clock: 11, cdi: 12, compass: 13, cdi2: 14 };
 
 export const FACES_GLSL = `
 uniform highp sampler2D u_faces;
@@ -28,7 +28,7 @@ float soft(float d, float blur) { return clamp(0.5 - d / (g_w + blur), 0.0, 1.0)
 float ink(int c, vec2 q) {
   vec2 cell = vec2(float(c % ${GRID}), float(c / ${GRID}));
   vec2 uv = (cell + 0.5 + clamp(q, -1.0 / ${f(MARGIN)}, 1.0 / ${f(MARGIN)}) * vec2(0.5, -0.5) * ${f(MARGIN)}) / ${f(GRID)};
-  return texture(u_faces, uv).r;
+  return texture(u_faces, uv, -0.55).r;
 }
 /** q turned so that the card's bearing a (radians) stands at 12 o'clock. */
 vec2 turn(vec2 q, float a) { float c = cos(a), s = sin(a); return vec2(q.x * c + q.y * s, -q.x * s + q.y * c); }
@@ -223,29 +223,36 @@ Face instrument(int id, vec2 q) {
     col = needle(col, q, u_i[4].y, 0.12, 0.76, 0.036, 0.018, INK);
     col = needle(col, q, u_i[4].z, 0.20, 0.82, 0.012, 0.008, ORANGE);
     col = hub(col, q, 0.06);
-  } else if (id == ${INST.cdi}) {
+  } else if (id == ${INST.cdi} || id == ${INST.cdi2}) {
+    // NAV 2 has no simulated receiver. Leave its flag in view.
+    bool live = id == ${INST.cdi};
     if (r > 0.60) {
-      col = mix(col, INK, ink(${CELLS.card}, turn(q, u_i[5].z)));
+      col = mix(col, INK, ink(${CELLS.card}, turn(q, live ? u_i[5].z : 0.0)));
       col = mix(col, INK, fill(max(abs(q.x) - (q.y - 0.56) * 0.6, q.y - 0.68)));
     } else {
-      vec2 p = q / 0.58;
+      vec2 p = q;
       col = mix(vec3(0.02), INK, ink(${CELLS.cdi}, p));
       // TO / FROM: a triangle up or down; a striped flag when there is no signal.
       vec2 fq = p - vec2(0.42, -0.36);
       float box = max(abs(fq.x) - 0.13, abs(fq.y) - 0.11);
-      float flag = u_i[5].y;
+      float flag = live ? u_i[5].y : 0.0;
       vec3 fc = vec3(0.01);
       if (flag < 0.5) fc = mix(RED, INK, step(0.5, fract((fq.x + fq.y) * 9.0)));
-      else { float sgn = flag < 1.5 ? 1.0 : -1.0; fc = mix(fc, INK, fill(max(abs(fq.x) - (0.07 - fq.y * sgn) * 0.8, -fq.y * sgn - 0.07))); }
+      else if (flag < 2.5) { float sgn = flag < 1.5 ? 1.0 : -1.0; fc = mix(fc, INK, fill(max(abs(fq.x) - (0.07 - fq.y * sgn) * 0.8, -fq.y * sgn - 0.07))); }
       col = mix(col, fc, fill(box));
-      // The course needle hangs from above the face; the glideslope needle from the left.
-      float dev = u_i[5].x * ${f(CDI_FULL)};
-      float nd = sdSeg(p, vec2(0.0, 1.25), vec2(dev, -0.72)) - 0.018;
-      col *= 1.0 - 0.5 * soft(sdSeg(p - vec2(0.02, -0.03), vec2(0.0, 1.25), vec2(dev, -0.72)) - 0.018, 0.04);
+      // Match the physical head. The localizer bar pivots 0.9 radii
+      // above centre. Its crossing at y=0 must read the actual deviation.
+      // The GS bar translates vertically. Both share the printed dot scale.
+      float dev = live ? u_i[5].x * ${f(CDI_FULL)} : 0.0;
+      vec2 axis = normalize(vec2(dev, -0.9));
+      vec2 pivot = vec2(0.0, 0.9);
+      vec2 a = pivot + 0.26 * axis, b = pivot + 1.50 * axis;
+      float nd = sdSeg(p, a, b) - 0.014;
+      col *= 1.0 - 0.5 * soft(sdSeg(p - vec2(0.02, -0.03), a, b) - 0.014, 0.04);
       col = mix(col, INK, fill(nd));
       float gs = u_i[5].w;
-      if (gs < 2.0) col = mix(col, INK, fill(sdSeg(p, vec2(-1.25, 0.0), vec2(0.72, -gs * ${f(CDI_FULL)})) - 0.018));
-      col *= 1.0 - 0.4 * smoothstep(0.50, 0.60, r);
+      if (live && gs < 2.0) col = mix(col, INK, fill(abs(p.y + gs * ${f(CDI_FULL)}) - 0.014));
+      col *= 1.0 - 0.4 * smoothstep(0.55, 0.60, r);
     }
   } else if (id == ${INST.compass}) {
     // The card seen from behind through the window: figures to the right of the lubber line are smaller headings.

@@ -46,3 +46,29 @@ export function job(kind, args, { key = null, transfer = [] } = {}) {
 export const texgen = (kind, ...args) => job(kind, args, { key: kind + ":" + args.join(",") });
 /** Every shared job (the textures) asked for so far, settled (for the renderer's warm-up). */
 export const texturesSettled = () => Promise.allSettled([...shared.values()]);
+
+// Startup jobs have large, temporary working sets (notably the aircraft's
+// cross-section tables). Use the same protocol, but release each worker as
+// soon as it transfers the result. null leaves the caller's local path intact.
+export async function prepareAsset(kind, input, name = kind) {
+  if (typeof Worker === "undefined") return null;
+  let worker, timer;
+  const start = performance.now();
+  try {
+    worker = new Worker(import.meta.resolve("./jobs-worker.js"), { type: "module", name });
+    return await new Promise((resolve, reject) => {
+      worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.value);
+      worker.onerror = e => { e.preventDefault(); reject(new Error(e.message || "worker failed")); };
+      worker.onmessageerror = () => reject(new Error("unreadable response"));
+      timer = setTimeout(() => reject(new Error("worker timeout")), 30000);
+      worker.postMessage({ id: 1, kind, args: [input] });
+    });
+  } catch (e) {
+    console.warn("Preparing " + name + " locally:", e);
+    return null;
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+    performance.measure("sim:prepare-" + name, { start });
+  }
+}

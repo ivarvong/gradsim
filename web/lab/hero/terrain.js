@@ -22,11 +22,31 @@ import { FRAME_WGSL } from "./shaders/common.js";
 import { MAT } from "./lighting.js";
 import { createTileCache, createPageTable, webpSource, wantedTiles } from "./world/ground-tiles.js";
 import { SLOPE_RANGE } from "./world/ground-detail.js";
-import { GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
+import { clipGrid, drawGrid, groundFootprint } from "./clip-grid.js";
+import { GEO_BLEND, GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
 
 // 12 levels: the last ring (4,096 m posts) reaches 524 km, past the horizon from 45,000 ft (globe.js).
 export const CLIP_N = 128, CLIP_LEVELS = 12, CLIP_S0 = 2.0;
 export const FAR_SHADOW = 2048;
+
+// The far maps and sky visibility share an 8 × 8 tiling. Adjacent tiles
+// in a row can share one scissor and one attachment load/store. The shader
+// uses full-map coordinates, so this preserves the exact samples and order.
+export function drawMapStrip(device, view, pipeline, group, size, tile, count, clear, timestampWrites) {
+  const enc = device.createCommandEncoder(), per = size / 8;
+  const pass = enc.beginRenderPass({
+    colorAttachments: [{ view, loadOp: clear ? "clear" : "load", clearValue: [1, 1, 1, 0], storeOp: "store" }],
+    timestampWrites,
+  });
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(0, group);
+  pass.setScissorRect(tile % 8 * per, Math.floor(tile / 8) * per, count * per, per);
+  pass.draw(3);
+  pass.end();
+  device.queue.submit([enc.finish()]);
+  return tile + count;
+}
+
 export const MAX_MATERIALS = 24;
 
 export const GBUF_WGSL = /* wgsl */`
@@ -87,9 +107,8 @@ fn shellH(xz: vec2f) -> f32 {
   return c.r * 63.0 * w * clear;   // r: the shell already filtered and weighted by cover (terrain.js upload)
 }
 ${farHeightWGSL(CLIP_N)}
-fn bareH(xz: vec2f) -> f32 {
-  // Beyond the region: the far field's tiers (globe.js), at the mip the clipmap's spacing about xz needs.
-  let hFar = farH(xz, farLog2Spacing(xz));
+fn bareHeightAtSpacing(xz: vec2f, logSpacing: f32) -> f32 {
+  let hFar = farH(xz, logSpacing);
   let wR = smoothstep(0.0, 1200.0, insideBox(xz, T.bounds));
   if (wR <= 0.0) { return hFar; }
   var h = bil32(regionT, (xz - T.region.xy) * T.region.zw, T.sizes.xy);
@@ -99,6 +118,10 @@ fn bareH(xz: vec2f) -> f32 {
     h += textureSampleLevel(fineT, linC, uv, 0.0).r * wF;
   }
   return mix(hFar, h, wR);
+}
+fn bareH(xz: vec2f) -> f32 {
+  // The drawn terrain samples the far field at the clipmap spacing about xz.
+  return bareHeightAtSpacing(xz, farLog2Spacing(xz));
 }
 fn surfaceH(xz: vec2f) -> f32 { return bareH(xz) + shellH(xz); }
 
@@ -941,15 +964,26 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // lake they stood at the banks' height and hid the water (2026-12-12, rounds w01-w06). The finer level's footprint
   // sits within one cell of this level's centre (its centre snaps to this level's spacing, this one to twice it), so
   // cells -63..62 from the centre are always under it; the 1-cell margin is still collapsed by the vertex shader.
-  const cell = (i, j) => { const a = j * side + i, b = a + 1, c = a + side, d = c + 1; return [a, c, b, b, c, d]; };
-  const full = [], ring = [], HOLE = N / 2 - 1;
-  for (let j = 0; j < 2 * N; j++) for (let i = 0; i < 2 * N; i++) {
-    // +z is south: (i, j) -> (i, j+1) -> (i+1, j) is counter-clockwise seen from above.
-    const t = cell(i, j); full.push(...t);
-    const ci = i - N, cj = j - N;
-    if (!(ci >= -HOLE && ci < HOLE && cj >= -HOLE && cj < HOLE)) ring.push(...t);
+  const full = clipGrid(N), ring = clipGrid(N, N / 2 - 1);
+  const FULL_N = full.indices.length, RING_N = ring.indices.length;
+  const idx = new Uint32Array(FULL_N + RING_N);
+  idx.set(full.indices); idx.set(ring.indices, FULL_N);
+  let footprint;
+  function drawLevels(pass, levels, view) {
+    // Collapsed vertices in the ring's margin can move two posts, and odd posts
+    // morph one more. Beyond geoBlend's onset geoRel also shifts xz: keep those
+    // outer rings intact, in one instanced draw. Same for top-down captures.
+    for (let k = 0; k < levels; k++) {
+      const i = (U.clip + k) * 4, x = TU[i], z = TU[i + 1], step = TU[i + 2];
+      if (!view || Math.hypot(x - view.x, z - view.z) + (N + 3) * step * Math.SQRT2 >= GEO_BLEND[0]) {
+        if (k === 0) pass.drawIndexed(FULL_N, 1);
+        const first = Math.max(k, 1);
+        if (levels > first) pass.drawIndexed(RING_N, levels - first, FULL_N, 0, first);
+        return;
+      }
+      drawGrid(pass, k ? ring : full, view, x, z, step, 3, k ? FULL_N : 0, k);
+    }
   }
-  const idx = Uint32Array.from(full.concat(ring)), FULL_N = full.length, RING_N = ring.length;
   const vbuf = device.createBuffer({ size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(vbuf, 0, verts);
   const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
@@ -1019,7 +1053,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const farShadowT = tex(gpu, "far shadow", "r8unorm", FAR_SHADOW, FAR_SHADOW, "rso");
   const pFar = await fullscreenPipeline(gpu, "far shadow", FARSHADOW_FS, ["r8unorm"], { layout: device.createPipelineLayout({ bindGroupLayouts: [bgl1F] }) });
   let sunKey = "", farTile = 0, waited = 0, updates = 0;
-  const farBurst = true, farView = farShadowT.createView();
+  const farView = farShadowT.createView();
   // The outer far shadow: the far field's own relief (globe.js, to 524 km) casting on itself, over a 400 km square about
   // the region (195 m texels), marched the same way with steps of 150 m and more. Built after the inner one.
   const OUTER_HALF = 200000, oc = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
@@ -1082,7 +1116,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     setView(v) { S.view = v; },
     stats: () => ({ photo: S.photo?.stats() ?? null, materials: S.mats?.stats() ?? null }),
     /** Per frame: clip centres about the camera; the tiles the view needs; the far shadow when the sun has moved. */
-    update(cam, sunDir) {
+    update(cam, sunDir, view) {
+      footprint = view;
       updates++;
       for (let k = 0; k < CLIP_LEVELS; k++) {
         const s = CLIP_S0 * 2 ** k, snap = 2 * s;
@@ -1101,39 +1136,28 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
         }
         S.pages?.update();
       }
-      // The far shadow is a heavy march: one of 64 tiles a frame, restarted when the sun moves.
+      // Keep the same update cadence, including the first outer strip
+      // on the frame that completes the inner map.
       const key = sunDir.map((v) => v.toFixed(4)).join();
       if (key !== sunKey) { sunKey = key; farTile = 0; farTile2 = 0; }
-      const TILES = 8, per = FAR_SHADOW / TILES;
-      for (let n = 0; n < (farBurst ? 4 : 1) && farTile < TILES * TILES; n++, farTile++) {
-        const enc = device.createCommandEncoder();
-        const pass = enc.beginRenderPass({ colorAttachments: [{ view: farView, loadOp: farTile === 0 ? "clear" : "load", clearValue: [1, 1, 1, 1], storeOp: "store" }] });
-        pass.setPipeline(pFar); pass.setBindGroup(0, g1F);
-        pass.setScissorRect((farTile % TILES) * per, Math.floor(farTile / TILES) * per, per, per);
-        pass.draw(3); pass.end();
-        device.queue.submit([enc.finish()]);
+      if (farTile < 64) {
+        farTile = drawMapStrip(device, farView, pFar, g1F, FAR_SHADOW, farTile, 4, farTile === 0, opts.prof?.writes("far-shadow"));
       }
-      // Then the outer map, two tiles a frame (it is a still's wait only through farShadowDone, which does not include it).
-      for (let n = 0; n < 2 && farTile >= TILES * TILES && farTile2 < TILES * TILES; n++, farTile2++) {
-        const enc = device.createCommandEncoder();
-        const pass = enc.beginRenderPass({ colorAttachments: [{ view: farView2, loadOp: farTile2 === 0 ? "clear" : "load", clearValue: [1, 1, 1, 1], storeOp: "store" }] });
-        pass.setPipeline(pFar2); pass.setBindGroup(0, g1F);
-        pass.setScissorRect((farTile2 % TILES) * per, Math.floor(farTile2 / TILES) * per, per, per);
-        pass.draw(3); pass.end();
-        device.queue.submit([enc.finish()]);
+      if (farTile === 64 && farTile2 < 64) {
+        farTile2 = drawMapStrip(device, farView2, pFar2, g1F, FAR_SHADOW, farTile2, 2, farTile2 === 0, opts.prof?.writes("outer-shadow"));
       }
     },
     /** `alt`: draw with frame buffer `alt` of the list given at creation instead of the camera's (pt.js top-down captures). */
     draw(pass, alt) {
       pass.setPipeline(pipeline); pass.setBindGroup(0, alt === undefined ? g0 : g0s[alt]); pass.setBindGroup(1, g1); pass.setBindGroup(2, g2);
       pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32");
-      pass.drawIndexed(FULL_N, 1); pass.drawIndexed(RING_N, CLIP_LEVELS - 1, FULL_N, 0, 1);
+      drawLevels(pass, CLIP_LEVELS, alt === undefined ? footprint : null);
     },
-    drawShadow(pass, cascade) {
+    drawShadow(pass, cascade, light) {
       pass.setPipeline(shadowPipeline); pass.setBindGroup(0, g0s[cascade]); pass.setBindGroup(1, g1);
       pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32");
       // Fine cascades do not reach the outer rings. (Every cascade keeps the inner ones: they hold the casters.)
-      pass.drawIndexed(FULL_N, 1); pass.drawIndexed(RING_N, [5, 7, 9, 10][cascade] - 1, FULL_N, 0, 1);
+      drawLevels(pass, [5, 7, 9, 10][cascade], light && groundFootprint(light.m, light.eye));
     },
   };
 }

@@ -108,3 +108,12 @@ test("without it and without feet the same take-off leaves the centreline: the a
   const off = takeOff(false);
   assert.ok(off.deviation > 5, `largest distance from the centreline ${off.deviation.toFixed(2)} m`);
 });
+
+test("a gust gets opposite pedal, a steady coordinated turn does not", () => {
+  const assist = createAssist();
+  const air = { onGround: false, yawRate: 0.15, ball: 0 };
+  assert.ok(stepAssist(assist, air, null, 0, DT) < -0.1);
+  for (let i = 0; i < 12 / DT; i++) stepAssist(assist, air, null, 0, DT);
+  assert.ok(Math.abs(assist.rudder) < 0.001);
+  assert.equal(stepAssist(assist, { ...air, yawRate: -0.4 }, null, -0.3, DT), -0.3);
+});

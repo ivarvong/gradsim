@@ -1,17 +1,20 @@
 import { loadCore, quantise, Recorder, Replay, parseLog, c172Wire } from "./sim-host.js";
-import { loadWorld, runwayEnd, localFrame, relate, finalApproach, runwayTerms, bearingAndDistance } from "./world.js";
+import { loadWorld, runwayEnd, localFrame, relate, finalApproach, approachPlacement, runwayTerms, bearingAndDistance } from "./world.js";
 import { createSky } from "./sky.js";
 import { createAutopilot } from "./autopilot.js";
 import { createSr71Page } from "./sr71-page.js";
 import { loadCoarsePhysics } from "./world/conus.js";
 import { fleet } from "./aircraft/fleet.js";
+import { closeLook, gripPositions, projectGrips, gripAt } from "./aircraft/c172-reach.js";
 import { flightRuntime } from "./aircraft/runtime.js";
 import { trainingLayers, approachGeometry, ilsMonitor, displayTraining } from "./training.js";
 import { pilotCommand } from "./flight-deck.js";
-import { wantsHero } from "./gfx/flight-renderer.js";
+import { prepareAsset } from "./gfx/jobs.js";
+import { wantsHero, sceneryWind } from "./gfx/flight-renderer.js";
 import { createRendererAsync, prestartRenderer, cameraFromSnapshot, newCamera } from "./render.js";
 import { readPanel, readSystems, panelConfig, panelState, parseSetting, settingFor, SETTING } from "./instruments.js";
-import { createRadio } from "./nav.js";
+import { DOWNWIND, establishDownwind, energyMeter, patternLog, TARGET_FT } from "./practice.js";
+import { createRadio, APPROACHES, VORS } from "./nav.js";
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
 
 import { frameTimes, frameProfile } from "./gfx/frametime.js";
@@ -26,8 +29,8 @@ import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal, seatViewStep } from "./camera.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
-import { prepareFlightWeather } from "./wx/flight.js";
-import { trimCruise, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
+import { prepareFlightWeather, flightSky } from "./wx/flight.js";
+import { trimCruise, trimAir, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
@@ -36,7 +39,7 @@ import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gam
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
   dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls } from "./fly.js";
-import { facesClear } from "./aircraft/c172-cabin.js";
+import { checkCockpitSight, primaryBounds } from "./aircraft/c172-sight.js";
 import { createHead, stepHead, headTouchdown, headCrash, applyHead, createChase, stepChase, gradeLanding } from "./feel.js";
 import { createCheckride } from "./checkride/page.js";
 
@@ -54,6 +57,7 @@ let PLACES = null;         // { runway, final }: spawn places filled from the wo
 let finalPlace = null;     // (metres) => the start on final that far before the threshold
 let where = "runway";      // which of PLACES the next reset uses
 let PLACE = null;          // the place the current flight started from
+let readEnergy, readPattern;
 let flownFrom = 0;         // the tick at which the pilot's own flying began (after an established start's settle)
 let toScene = null;        // relates the core's anchor frame to the scene frame
 let landing = null;        // the start runway's landing threshold and bearing: { threshold: { lat, lon }, bearing }
@@ -146,7 +150,7 @@ function feelFrame(s) {
     sound.touchdown(sink / FT * 60, groundKt, td?.first === "left" || td?.first === "right" ? td.first : "both");
     headTouchdown(feel.head, sink);
     feel.bounces = s.tick - feel.lastTouch < 10 * hz ? feel.bounces + 1 : 0; feel.lastTouch = s.tick;
-    if (td) {
+    if (td && !training.find(l => l.id === "pattern")?.on) {
       const v = gradeLanding(td, landing?.lengthFt ? { lengthFt: landing.lengthFt, widthFt: landing.widthFt } : null, feel.bounces);
       showCard({ title: v.title, level: v.level, big: `${v.sink}  ·  ${v.speed}`, lines: [v.where, ...v.notes] }, 9);
     }
@@ -313,7 +317,7 @@ function advanceTime() {
     const next = new Date(epoch.getTime() + core.get("tick") / core.schema.tick_hz * 1000 + (skyShift + 1) * 3600000);
     if (!sky.covers(next)) { showMsg("The ephemeris ends " + sky.to.toISOString().slice(0, 10) + ".\nThe clock stays inside it."); return; }
   }
-  skyShift += 1; timeTouched = true; noteFlight();
+  skyShift += 1; timeTouched = true; renderer?.snap(); noteFlight();
 }
 // What each key that acts once per press does, by the action names of the key table (keys.js KEYS): the handler below
 // looks a key up there and calls its action here with the row's argument and whether Shift is down. The help sheet is
@@ -327,11 +331,20 @@ const KEY_ACTIONS = {
   time() { advanceTime(); },
   switchStart() { switchStart(); },
   view() { cycleView(); },
+  focus(name) { selectLook(name); },
+  glance(dir) {
+    if (focusName) selectLook(null);
+    if (view.mode !== "cockpit") return;
+    const yaw = dir * Math.PI / 2;
+    view.pinned = !(view.pinned && view.yaw === yaw);
+    Object.assign(view, view.pinned ? { yaw, pitch: -14 * DEG } : FRAMING[VISUAL].rest);
+    ensureFrame();
+  },
   layer(i) { if (renderer?.layers()[i]) toggleLayer(i); },
   pause() { if (briefShown) { closeBrief(); setPaused(false); } else setPaused(!paused); },
   menu() { openMenu(!menuOpen()); },
   help() { openHelp(!helpOpen()); },
-  escape() { if (helpOpen()) openHelp(false); else openMenu(false); },
+  escape() { if (helpOpen()) openHelp(false); else if (menuOpen()) openMenu(false); else if (focusName) selectLook(null); },
   instruments() { setInstruments(!instrumentsOn); },
   altimeter(d) { nudgeSetting(d); },
   // The seat view's own adjustments (camera.js SEAT_VIEW): the seat's height, a lean towards the panel, the zoom.
@@ -369,7 +382,9 @@ addEventListener("keydown", (e) => {
   if (e.metaKey) dropKeys();
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const vehicle = runtime.vehicle;
-  if (modelSeat && (isHoldKey(e.code, e.shiftKey, vehicle) || pressFor(e.code, e.shiftKey, vehicle))) humanSeat(e.code === "Space" && paused);
+  const k = pressFor(e.code, e.shiftKey, vehicle);
+  const viewing = k?.act === "focus" || (k?.act === "escape" && focusName);
+  if (modelSeat && !viewing && (isHoldKey(e.code, e.shiftKey, vehicle) || k)) humanSeat(e.code === "Space" && paused);
   if (briefShown && e.code === "Enter") { closeBrief(); setPaused(false); e.preventDefault(); return; }
   if (isHoldKey(e.code, e.shiftKey, vehicle) || pressFor(e.code, e.shiftKey, vehicle)) sawInput("key");
   if (isHoldKey(e.code, e.shiftKey, vehicle)) {
@@ -379,7 +394,6 @@ addEventListener("keydown", (e) => {
     if (!pressed.has(e.code)) { pressed.add(e.code); keyEvent(keyline, e.code, true, keyStamp(e)); }
     e.preventDefault(); return;
   }
-  const k = pressFor(e.code, e.shiftKey, vehicle);
   if (!k) return;
   e.preventDefault();
   // Held keys repeat; a switch must not toggle back and forth while held. A knob (the OBS, the altimeter) turns on.
@@ -398,12 +412,114 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // a notification pulled over it) may never be told the finger lifted. No stick, lever, brake or trim rocker stays
 // held across that; the parking brake is a switch and stays as it was set.
 function dropPointers() {
+  releaseGrip();
   stick.id = null; stick.x = stick.y = 0; lever.id = null; head.id = null; head.held = false;
   if (brakeHeld || trimBtn) { brakeHeld = brakeTap = false; trimBtn = 0; paintControls(); }
 }
 addEventListener("blur", dropPointers);
 addEventListener("pagehide", dropPointers);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") dropPointers(); });
+
+// A temporary optical look. Preserve seat, personal zoom and pinned head position.
+let focusName = null, focusPose = null, returnView = null, grips = [], grasp = null;
+function selectLook(name) {
+  if (VISUAL !== "c172" || sr71) return;
+  if (mouse.locked) document.exitPointerLock();
+  releaseGrip();
+  grips = [];
+  if (name && !focusName) {
+    returnView = view.mode;
+    view.mode = "cockpit";
+  }
+  focusName = name === focusName ? null : name;
+  if (!focusName && returnView) {
+    view.mode = viewChosen ? returnView : layoutView();
+    returnView = null;
+  }
+  showView();
+  $("returnLook").hidden = !focusName;
+  relayout(); ensureFrame();
+}
+function releaseGrip() {
+  grasp = null;
+  canvas.style.cursor = "";
+  $("gripHint").hidden = true;
+}
+function hitGrip(e) {
+  if (!focusName || mode !== "live" || menuOpen() || helpOpen() || briefShown || pose) return null;
+  const id = gripAt(grips, e.clientX, e.clientY, e.pointerType !== "mouse");
+  return id === "navStation" && radio.state.mode === 2 ? null : id;
+}
+function hintGrip(id, e) {
+  const hint = $("gripHint");
+  if (!id) return releaseGrip();
+  const text = {
+    throttle: "Throttle " + Math.round(input.throttle * 100) + "%",
+    mixture: "Mixture " + Math.round(cab.mixture * 100) + "%",
+    carbHeat: "Carb heat " + (cab.heat ? "on" : "off"),
+    trim: "Elevator trim · pull down for nose up",
+    flaps: "Flap selector " + cab.flaps * 10 + "°",
+    altimeter: "Altimeter " + (panelCfg.hundredths / 100).toFixed(2) + " inHg",
+    obs: "OBS " + String(radio.state.obs).padStart(3, "0") + "°",
+    navStation: radio.state.mode === 1 ? "ILS approach" : "VOR station",
+    cageDg: "Sync gyro to compass",
+  };
+  const tap = id === "carbHeat" || id === "cageDg";
+  canvas.style.cursor = tap ? "pointer" : "ns-resize";
+  hint.textContent = text[id] + (tap ? "" : "  ↕");
+  hint.hidden = false;
+  hint.style.left = Math.max(4, Math.min(W - hint.offsetWidth - 8, e.clientX + 16)) + "px";
+  hint.style.top = Math.max(4, e.clientY - 48) + "px";
+}
+function takeGrip(e) {
+  const id = hitGrip(e);
+  if (!id || modelSeat) return;
+  grasp = { id, pointer: e.pointerId, y: e.clientY, x: e.clientX, moved: false, steps: 0,
+    start: id === "throttle" ? input.throttle : id === "mixture" ? cab.mixture : cab.flaps };
+  hintGrip(id, e);
+}
+const dials = { altimeter: 5, obs: 3, navStation: 18, trim: 9 };
+function turnDial(id, steps) {
+  if (!steps) return;
+  if (id === "altimeter") setSetting(Math.max(SETTING.min, Math.min(SETTING.max, panelCfg.hundredths + steps)));
+  else if (id === "trim") nudgeTrim(-steps * TRIM.tap);
+  else if (id === "obs") radio.obs(steps);
+  else if (id === "navStation") radio.step(steps % (radio.state.mode === 1 ? APPROACHES.length : VORS.length));
+}
+function moveGrip(e) {
+  if (mode !== "live" || modelSeat || menuOpen() || helpOpen()) return releaseGrip();
+  const { id, start, y, x } = grasp, dy = y - e.clientY;
+  if (!grasp.moved && Math.hypot(dy, x - e.clientX) < 4) return;
+  grasp.moved = true;
+  if (id === "throttle" || id === "mixture") {
+    const value = Math.min(1, Math.max(0, start + dy / Math.min(240, 0.39 * H)));
+    if (id === "throttle") input.throttle = value;
+    else cab.mixture = value;
+  } else if (id === "flaps") {
+    const notch = Math.max(0, Math.min(3, start - Math.round(dy / 32)));
+    if (notch !== cab.flaps) flapStep(notch - cab.flaps);
+  } else if (dials[id]) {
+    const steps = Math.round(dy / dials[id]);
+    turnDial(id, steps - grasp.steps);
+    grasp.steps = steps;
+  }
+  paintCockpit(); hintGrip(id, e); ensureFrame();
+}
+// Trackpads send many tiny pixel deltas for a single detent.
+let scrollDial = null, scrollPixels = 0, scrollTime = 0;
+canvas.addEventListener("wheel", e => {
+  if (!focusName || grasp || mouse.locked || modelSeat || e.ctrlKey || !e.deltaY) return;
+  const id = hitGrip(e);
+  if (!dials[id]) return;
+  e.preventDefault();
+  if (scrollDial !== id || e.timeStamp - scrollTime > 200 || Math.sign(scrollPixels) !== Math.sign(e.deltaY)) scrollPixels = 0;
+  scrollDial = id; scrollTime = e.timeStamp;
+  scrollPixels += e.deltaMode ? Math.sign(e.deltaY) * 40 : e.deltaY;
+  if (Math.abs(scrollPixels) < 40) return;
+  scrollPixels %= 40;
+  turnDial(id, -Math.sign(e.deltaY));
+  hintGrip(id, e); ensureFrame();
+}, { passive: false });
 
 const leverRect = () => layout.lever;
 const setLever = (y) => { const r = leverRect(); input.throttle = Math.min(1, Math.max(0, 1 - (y - r.y) / r.h)); };
@@ -416,6 +532,11 @@ canvas.addEventListener("pointerdown", (e) => {
   if (helpOpen()) { openHelp(false); return; }
   // Mouse yoke: a click centres the yoke; with the setting on and the mouse free, a left click on the view takes it.
   if (mouse.locked) { mouse.pos = { x: 0, y: 0 }; return; }
+  if (focusName && (hitGrip(e) || !onLever(e.clientX, e.clientY))) {
+    if (e.button === 2) selectLook(null);
+    else if (e.button === 0 && !grasp) takeGrip(e);
+    return;
+  }
   if (mouse.want && e.pointerType === "mouse" && e.button === 0 && !onLever(e.clientX, e.clientY)) { lockMouse(); return; }
   if (onLever(e.clientX, e.clientY)) { lever.id = e.pointerId; setLever(e.clientY); }
   else if (head.id === null && (e.button === 2 || looksAround(view.mode, e.clientY, layout.cy))) {
@@ -428,17 +549,28 @@ canvas.addEventListener("pointerdown", (e) => {
   else if (stick.id === null) { stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY; stick.x = stick.y = 0; stick.touch = e.pointerType !== "mouse"; }
 });
 canvas.addEventListener("pointermove", (e) => {
+  if (focusName && !mouse.locked) {
+    if (grasp?.pointer === e.pointerId) moveGrip(e);
+    else if (!grasp && !e.buttons) hintGrip(hitGrip(e), e);
+  }
   if (e.pointerId === lever.id) setLever(e.clientY);
   if (e.pointerId === head.id) { Object.assign(view, look(view, e.clientX - head.x, e.clientY - head.y)); head.x = e.clientX; head.y = e.clientY; }
   if (e.pointerId === stick.id) Object.assign(stick, dragTravel(e.clientX - stick.ox, e.clientY - stick.oy));
 });
 const release = (e) => {
+  if (grasp?.pointer === e.pointerId) {
+    if (e.type === "pointerup" && !grasp.moved && mode === "live" && !modelSeat && ["carbHeat", "cageDg"].includes(grasp.id)) KEY_ACTIONS[grasp.id]();
+    releaseGrip();
+    ensureFrame();
+  }
   if (e.pointerId === lever.id) lever.id = null;
   if (e.pointerId === head.id) { head.id = null; head.held = false; }
   if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; }
 };
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
+canvas.addEventListener("lostpointercapture", release);
+canvas.addEventListener("pointerleave", () => { if (!grasp) releaseGrip(); });
 
 const press = (id, down, up) => {
   const b = $(id);
@@ -478,6 +610,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 tap("modes", () => { location.assign(location.pathname); });
 tap("where", () => { switchStart(); openMenu(false); });
 tap("toRunway", () => { startAt("runway"); openMenu(false); });
+for (const kind of ["downwind", "power180", "ils"]) tap(`start-${kind}`, () => { startAt(kind); openMenu(false); });
 tap("toFinal", () => { startAt("final"); openMenu(false); });
 tap("pauseBtn", () => { openMenu(false); KEY_ACTIONS.pause(); });
 tap("helpBtn", () => openHelp(true));
@@ -500,7 +633,7 @@ tap("mMags", () => { cab.mags = nextOf(MAGS, cab.mags); paintCockpit(); });
 tap("mFuel", () => { cab.fuel = nextOf(FUELS, cab.fuel); paintCockpit(); });
 tap("mHeat", () => { cab.heat = cab.heat ? 0 : 1; paintCockpit(); });
 // Scenario presets (scene.js SCENARIOS; `?scenario=<id>`): weather, the day and a failure, for the next flight.
-let scenarioId = "calm";
+let scenarioId = "calm", flightWind = null;
 function buildScenarioMenu() {
   $("scenarios").replaceChildren(...SCENARIOS.map((sc) => {
     const b = document.createElement("button");
@@ -516,6 +649,10 @@ tap("altQnh", () => setSetting(localSetting()));
 tap("fpsBtn", () => setFps(!fpsOn));
 tap("reportBtn", () => { setReport(!reportOn); openMenu(false); });
 tap("viewBtn", () => cycleView());
+tap("returnLook", () => selectLook(null));
+for (const button of $("closeLooks").querySelectorAll("button")) button.addEventListener("click", () => {
+  openMenu(false); selectLook(button.dataset.look);
+});
 // Gyro look (gyro.js): the turn of the phone since it was switched on (or since a double tap) turns the head.
 const gyro = createGyro();
 tap("gyroBtn", async (b) => {
@@ -606,6 +743,7 @@ function streamLine(r) {
   return `stream ${c.inFlight ?? 0} in flight  ${c.decoded ?? 0} decoded  ${c.uploaded ?? 0} up  ` + (cache ? `cache t${cache.terrain} c${cache.color} n${cache.night}  ` : "") + `worst up ${(c.worstUploadMs ?? 0).toFixed(1)} ms`;
 }
 const params = new URLSearchParams(location.search);
+let liveTrace = null, traceState = null, traceDrawMs = 0;
 const frameClock = frameTimes(4), profile = frameProfile(4);
 // The airframe drawn (camera.js visualAircraft): the Cessna, or the SR-71 (`?vehicle=sr71`; `?visual=sr71` is TEMPORARY
 // scaffolding that draws it on the Cessna's physics). Its chase framing; stub state for the SR-71's effects until the
@@ -683,14 +821,18 @@ function drawDeviceReport(now) {
   for (const [t, xx, yy] of [["A", 10, 98], ["B", 114, 48], ["C hi/med/lo", 114, 98]]) { ctx.fillText(t, xx, r.y + r.h + 6 + yy); mark(xx, r.y + r.h + 6 + yy, 70, 12, 1); }
   mark(0, r.y + r.h + 4, 310, 116, 0);
 }
+// A desktop split pane is still a cockpit. Only upright touch devices
+// default to the unobstructed phone view with instrument tapes.
+function layoutView() { return defaultView(H > W && matchMedia("(pointer: coarse)").matches ? "portrait" : "landscape"); }
 let viewChosen = false;       // until the pilot picks a view, each layout gets its own default (camera.js defaultView)
-function setView(mode) { viewChosen = true; view.mode = mode; showView(); if (W) relayout(); noteFlight(); }
-function showView() { const mode = view.mode; $("viewBtn").textContent = "View: " + mode; $("viewBtn").classList.toggle("on", mode !== "cockpit"); }
+function setView(mode) { if (focusName) selectLook(null); viewChosen = true; view.mode = mode; showView(); if (W) relayout(); noteFlight(); }
+function showView() { const mode = view.mode; $("closeLooks").style.display = VISUAL === "c172" ? "" : "none"; $("viewBtn").textContent = "View: " + mode; $("viewBtn").classList.toggle("on", mode !== "cockpit"); }
 function cycleView() { setView(VIEWS[(VIEWS.indexOf(view.mode) + 1) % VIEWS.length]); }
 
 // ---- Menu, pause, instruments, altimeter ------------------------------------------------------------
 const menuOpen = () => $("menu").classList.contains("open");
 function openMenu(open) {
+  if (open) releaseGrip();
   $("menu").classList.toggle("open", open); $("menuBtn").classList.toggle("on", open); $("menuBtn").setAttribute("aria-expanded", String(open));
   // The controllers' binding screen (gamepad.js) lives in the menu's Controls section and runs only while it is open.
   if (open) {
@@ -705,11 +847,18 @@ let paused = false;
 // The person at the controls can interrupt on any frame and must explicitly hand back.
 let dual = false, modelSeat = false, turn = null, deckHud = null, deckPanel = null;
 function deckRead() {
+  // The map's polyline belongs to the canvas, not every observation.
+  const training = trainingData && { ...trainingData };
+  if (training?.pattern) {
+    const { trail, ...pattern } = training.pattern;
+    training.pattern = pattern;
+  }
   return {
-    pilot: modelSeat ? "model" : "human", paused, mode, view: view.mode,
+    controls: { pitch: input.pitch, roll: input.roll, trim: input.trim, throttle: input.throttle },
+    pilot: modelSeat ? "model" : "human", paused, mode, view: view.mode, focus: focusName,
     vehicle: runtime.vehicle, installation: runtime.cockpit.id, station: runtime.cockpit.station,
     panel: deckPanel ? structuredClone(deckPanel) : null,
-    ...(trainingData ? { training: structuredClone(trainingData) } : {}),
+    ...(training ? { training: structuredClone(training) } : {}),
     hud: deckHud && !reportOn ? { ...deckHud } : null,
     stallHorn: pilot.horn, autoRudder: assistIsOn(), attitudeHold: !sr71 && keyHoldIsOn(), autopilot: ap.on,
     parkingBrake: parking, result: feel.card ? [feel.card.title, feel.card.big, ...feel.card.lines] : null,
@@ -727,9 +876,13 @@ function humanSeat(freeze = false) {
   pending?.resolve({ ...deckRead(), interrupted: true });
 }
 function modelReady() {
-  if (mode !== "live" || ap.on || core.get("status") !== 0 || pressed.size || stick.id !== null || mouse.locked || menuOpen()) return false;
+  if (mode !== "live" || (sr71 && ap.on) || core.get("status") !== 0 || pressed.size || stick.id !== null || grasp || mouse.locked || menuOpen()) return false;
   return true;
 }
+// Consecutive turns often arrive in the same microtask checkpoint.
+// Preserve the display clock across them. Starting from performance.now()
+// each time loses the cost of rendering the last frame of every command.
+let betweenTurns = null;
 function pilotStep(command) {
   if (!modelSeat || turn || !paused || !modelReady()) throw new Error("Model does not have idle controls");
   const cmd = pilotCommand(command, core.schema.tick_hz, runtime);
@@ -738,7 +891,16 @@ function pilotStep(command) {
   const start = core.get("tick");
   return new Promise(resolve => {
     turn = { ...cmd, start, end: start + cmd.ticks, resolve };
-    seatLabel(); last = performance.now(); setPaused(false, true);
+    if (betweenTurns) {
+      // A late display frame can extend past the end of a command.
+      // Give its unused whole ticks to the next immediate command only.
+      last -= betweenTurns.unusedMs;
+      paused = false;
+    } else {
+      seatLabel();
+      last = performance.now();
+      setPaused(false, true);
+    }
   });
 }
 function enableDeck() {
@@ -751,7 +913,7 @@ function enableDeck() {
     modelSeat = true; seatLabel(); setPaused(true, true);
   };
   tap("pilotSeat", () => modelSeat ? humanSeat() : offer());
-  addEventListener("pointerdown", e => { if (e.target !== button) humanSeat(e.target !== sceneCanvas); }, true);
+  addEventListener("pointerdown", e => { if (e.target !== button && e.target !== $("returnLook")) humanSeat(e.target !== sceneCanvas); }, true);
   addEventListener("blur", () => humanSeat(true));
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") humanSeat(true); });
   window.flightDeck = Object.freeze({ controls: () => structuredClone(runtime.bindings), read: deckRead, step: pilotStep, handoff: () => humanSeat() });
@@ -760,6 +922,7 @@ function enableDeck() {
 
 const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>', PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5l11 6.5-11 6.5z"/></svg>';
 function setPaused(on, quiet = false) {
+  if (on && !paused) liveTrace?.cut("paused");
   paused = on; $("pause").classList.toggle("on", on); $("pause").innerHTML = on ? PLAY_ICON : PAUSE_ICON; $("pause").setAttribute("aria-label", on ? "Resume the flight" : "Pause the flight");
   $("pauseBtn").textContent = on ? "Resume" : "Pause";
   if (on) armPausePoll(); else if (pausePoll) { clearInterval(pausePoll); pausePoll = 0; }
@@ -801,14 +964,17 @@ function readInput(dt, onGround) {
   // finger or mouse on the stick, no controller's stick, no autopilot. Otherwise the sprung yoke above is the keys'.
   // Whose stick it is: the last of the arrow keys, a hand (finger, dragging or locked mouse) or a controller's stick
   // to have moved it. A controller lying idle, or a finger that once touched a button, does not take it from the keys.
+  const axes = turn?.axes, analog = axes?.pitch != null || axes?.roll != null;
   const handOn = stick.id !== null || mouse.locked || handYoke.pitch !== 0 || handYoke.roll !== 0, padOn = pad.axes.pitch !== 0 || pad.axes.roll !== 0;
-  if (handOn) stickHands = "hand"; else if (padOn) stickHands = "pad"; else if (held.pitch || held.roll) stickHands = "keys";
+  if (handOn) stickHands = "hand"; else if (padOn || analog) stickHands = "pad"; else if (held.pitch || held.roll) stickHands = "keys";
   const holding = !sr71 && stickHands === "keys" && keyHoldIsOn() && !ap.on && !handOn && !padOn;
   if (holding && flying) {
     stepKeyHold(keyHold, held, { pitch: core.get("pitch"), roll: core.get("roll"), pitchRate: core.get("pitch_rate"), rollRate: core.get("roll_rate"), yawRate: core.get("yaw_rate"),
       onGround, stall: core.get("stall_warning") > 0.5, agl: core.get("agl"), throttle: input.throttle }, dt, q, qRef);
     yoke.pitch = keyHold.pitch; yoke.roll = keyHold.roll;
   } else if (!holding) { keyHold = createKeyHold(); keyHold.pitch = yoke.pitch; keyHold.roll = yoke.roll; }
+  if (axes?.pitch != null) yoke.pitch = axes.pitch;
+  if (axes?.roll != null) yoke.roll = axes.roll;
   pilot.hold = holding;
   Object.assign(pilot.yoke, { pitch: yoke.pitch, roll: yoke.roll, rudder: yoke.rudder });
   // A finger (or a dragging mouse) is the stick through the hand's law (pilot.js stepHand: the keys' authority with
@@ -835,9 +1001,10 @@ function readInput(dt, onGround) {
   // seconds, slow enough to set a power), or a lever when it has moved (a parked lever does not fight the keys).
   const power = lim(held.throttle + pad.rates.throttle);
   if (power) input.throttle = Math.min(1, Math.max(0, input.throttle + dt * 0.6 * power));
+  if (axes?.throttle != null) input.throttle = axes.throttle;
   if (pad.moved.throttle && pad.axes.throttle !== null) input.throttle = pad.axes.throttle;
   // The trim: a held key or rocker runs the wheel after its tap (fly.js TRIM); a controller's trim is a held rate.
-  const wheel = stepTrimKey(trimKey, lim(held.trim + trimBtn), dt) + pad.rates.trim * TRIM.rate * dt;
+  const wheel = stepTrimKey(trimKey, lim(held.trim + trimBtn), dt) + lim(pad.rates.trim + (axes?.trim ?? 0)) * TRIM.rate * dt;
   if (wheel) nudgeTrim(wheel);
   // The brakes: B, the brake button or a controller's button for both; comma and full stop or toe-brake axes for one
   // side; the parking brake holds both until it is let off.
@@ -925,10 +1092,17 @@ let markedFrame = false, markedWorld = false, telFrames = 0;
 function useCoreAnchor(place) {
   const g = world.tile.ground(place.lat, place.lon).height;
   toScene = relate(localFrame(place.lat, place.lon, g), renderer.frame);
+  feel.wasGround = null; feel.touchdowns = 0;
+  if (landing) {
+    readEnergy = energyMeter(core.schema.tick_hz, landing.targetElevation);
+    readPattern = patternLog(landing, core.schema.tick_hz);
+  }
   toRunway = landing ? runwayTerms(place, landing.threshold, landing.bearing) : null;
 }
 /** Start the flight again from PLACES[where]. `level`: a start on final as it was before it was established (old links). */
 function reset(level = false) {
+  liveTrace?.cut("reset");
+  if (focusName) selectLook(null);
   humanSeat(true);
   if (briefShown && core) closeBrief();
   renderer?.jumped?.();
@@ -942,8 +1116,24 @@ function reset(level = false) {
   // itself; the flight then starts further out and flies its first seconds, recorded like any others, before a frame.
   // The solve depends on nothing but the place and the scenario, so a link to such a flight finds the same start.
   let approach = null;
+  const entry = PLACE?.downwind ? DOWNWIND : APPROACH;
+  if (!mission && PLACE.downwind) {
+    core.setScenario(trimAir(scenarioText(scenarioId)));
+    if (PLACE.established?.scenario !== scenarioId) PLACE.established = {
+      ...establishDownwind(core, landing, (lat, lon) => world.tile.ground(lat, lon).height), scenario: scenarioId };
+    approach = PLACE.established;
+    PLACE = approach.place;
+  }
+  if (entry === DOWNWIND) {
+    view.pinned = false;
+    if (view.mode === "cockpit") Object.assign(view, FRAMING[VISUAL].rest);
+  }
+  if (!mission && where === "ils") {
+    const index = APPROACHES.findIndex(a => a.runway === landing.name);
+    Object.assign(radio.state, { mode: 1, approach: index, obs: Math.round((landing.bearing - (panelCfg.variationEast ?? 0) + 360) % 360) });
+  }
   if (!sr71 && PLACE.approach && !level && !mission) {
-    if (core.setScenario) core.setScenario(scenarioText(scenarioId));
+    if (core.setScenario) core.setScenario(trimAir(scenarioText(scenarioId)));
     if (PLACE.established?.scenario !== scenarioId) PLACE.established = { ...establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle), scenario: scenarioId };
     approach = PLACE.established;
     PLACE = approach.place;
@@ -954,15 +1144,22 @@ function reset(level = false) {
     PLACE.trimmed = trimCruise(core, PLACE);
     PLACE.spawn = { ...PLACE.spawn, speed: PLACE.trimmed.speed };
   }
-  if (!sr71 && core.setScenario) core.setScenario(mission ? mission.scenario : scenarioText(scenarioId));
+  const scenario = sr71 ? "" : mission ? mission.scenario : scenarioText(scenarioId);
+  if (!sr71 && core.setScenario) core.setScenario(scenario);
+  flightWind = sceneryWind(scenario);
   core.init(PLACE);
   if (!sr71) wxFlight?.started(core);
   useCoreAnchor(PLACE);
   epoch = sky.within(new Date());
   recorder = new Recorder(core, PLACE, epoch); replay = null; mode = "live"; acc = 0; forked = false;
-  if (approach) flySettle(core, PLACE, approach.hold, APPROACH, (tick, wire) => recorder.note(tick, wire));
+  // The pilot inherits a flying panel. Feed the actual lead-in through the
+  // same pressure lag and gyro models so the VSI already shows the descent.
+  panelNow = null;
+  if (approach) flySettle(core, PLACE, approach.hold, entry, (tick, wire, sample) => {
+    recorder.note(tick, wire);
+    panelNow = readPanel(sample, panelNow, panelCfg, core.schema.tick_hz).state;
+  });
   flownFrom = approach ? core.get("tick") : 0;
-  panelNow = null;            // a new flight: the instruments start from rest
   view.towerEye = null;       // the tower is placed again, beside wherever this flight starts
   setAutopilot(false);
   const airborne = PLACE.spawn?.kind === "airborne";
@@ -970,7 +1167,7 @@ function reset(level = false) {
   const cruise = PLACE.trimmed ?? null;
   // A mission's start holds what its scenario trimmed the core to.
   const set = mission ? { trim: core.get("trim"), throttle: core.get("throttle") } : approach ?? cruise ?? (airborne ? FINAL : { trim: 0, throttle: 0 });
-  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: set.trim, throttle: set.throttle, brake: 0, brakeLeft: 0, brakeRight: 0 });
+  Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: set.trim, throttle: !mission && where === "power180" ? 0 : set.throttle, brake: 0, brakeLeft: 0, brakeRight: 0 });
   // Hands and feet at rest, the parking brake off, nothing flown yet; the auto-rudder says so when it is on.
   yoke = createYoke(); handYoke = createHand(); assist = createAssist(); trimKey = createTrimKey(); mouse.pos = { x: 0, y: 0 }; parking = false; flownControls = null;
   keyHold = createKeyHold();
@@ -990,7 +1187,12 @@ function reset(level = false) {
 function startAt(kind) {
   if (!core || !PLACES?.[kind]) return;
   where = kind; reset(); noteFlight();
+  if (PLACES[kind].downwind || kind === "ils") return say(practiceHint(kind));
   if (!sr71) say(startHint({ start: kind, device: deviceNow(), runway: startName, finalKt: APPROACH.kias, flapsDeg: [0, 10, 20, 30][cab.flaps], vehicle: "c172" }));
+}
+function practiceHint(kind) {
+  if (kind === "ils") return "ILS " + landing.name + " · " + APPROACHES[radio.state.approach].freq.toFixed(2) + " MHz · 5.5 NM";
+  return "LEFT DOWNWIND · " + landing.name + " · " + (kind === "power180" ? "IDLE" : "LEVEL") + " · TARGET +1,000 FT";
 }
 function switchStart() { startAt(where === "runway" ? "final" : "runway"); }
 /**
@@ -1016,7 +1218,7 @@ function noteFlight(withState = paused) {
   }
   const url = (st) => buildUrl({
     kind: "flight", vehicle: flightScene.vehicle, installation: flightScene.installation, place: flightScene.place, wx: flightScene.wx, wxs: flightScene.wxs,
-    start: where === "final" ? "final" : "runway", scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
+    start: where === "view" ? "runway" : where, scenario: sr71 ? "calm" : scenarioId, wet: flightScene.wet, view: viewChosen ? view.mode : null,
     hide: flightLayers().filter((l) => !l.on && layerDefault[l.id]).map((l) => l.id),
     show: flightLayers().filter((l) => l.on && layerDefault[l.id] === false).map((l) => l.id),
     // Always the light at tick zero: a link without it would show its reader their own wall clock.
@@ -1085,6 +1287,9 @@ function restoreState(saved) {
   const rows = !approximate && saved.log ? decodeLog(saved.log) : null;
   if (rows?.length && rows[0].tick === 0 && rows[0].controls.length === core.controls.length && rows[rows.length - 1].tick <= st.header.tick) { recorder.rows = rows; forked = false; }
   panelNow = sr71 ? null : unpackPanel(page.instruments, st.header.tick);
+  // A link made on the exact handoff tick still holds the powered trim
+  // lead-in's wire. The exercise's first pilot command is idle.
+  if (!approximate && where === "power180" && st.header.tick === flownFrom) w[4] = 0;
   flownControls = w;
   // The levers and switches where the held controls had them, so the first step after the pause flies the same inputs.
   Object.assign(input, { pitch: w[0] / scale, roll: w[1] / scale, rudder: 0, trim: w[3] / scale, throttle: w[4] / scale });
@@ -1280,6 +1485,13 @@ function flyRun(run, wait) {
     core.pose(posePrev);
     try { core.step(1, controls); }
     catch (err) { mode = "stopped"; showMsg("Simulation stopped: " + err.message + "\nTap Reset."); break; }
+    // Advance the mechanical instruments on the physics clock. paint()
+    // samples the last tick. Missing the intermediate samples otherwise
+    // changes the gyro and VSI indications a feedback pilot steers by.
+    if (!sr71 && run.k < run.ticks) {
+      const s = core.snapshot();
+      panelNow = readPanel(s, panelNow ?? panelState(s), panelCfg, core.schema.tick_hz).state;
+    }
     checkride?.tick();
     const status = core.get("status");
     if (status !== 0) { showMsg(core.statusLabel(status) + ".\nReset to fly again, or Replay to watch it back."); break; }
@@ -1318,27 +1530,46 @@ function resize() {
   // at up to 2x (render.js SCENE_DENSITY) and upscaled into it by the composite's Catmull-Rom (gfx/pipeline.js).
   DPR = Math.min(3, devicePixelRatio || 1);
   W = innerWidth; H = innerHeight;
-  sceneCanvas.width = Math.round(W * DPR); sceneCanvas.height = Math.round(H * DPR);
-  canvas.width = 1; canvas.height = 1;
+  // Even assigning the current width discards the canvas. Window and
+  // visualViewport often announce the same resize.
+  const width = Math.round(W * DPR), height = Math.round(H * DPR);
+  if (sceneCanvas.width !== width) sceneCanvas.width = width;
+  if (sceneCanvas.height !== height) sceneCanvas.height = height;
+  if (canvas.width !== 1) canvas.width = 1;
+  if (canvas.height !== 1) canvas.height = 1;
   F = Math.hypot(W, H) * 0.46;
   document.body.classList.toggle("portrait", H > W);
-  if (!viewChosen) { view.mode = defaultView(H > W ? "portrait" : "landscape"); showView(); }
+  if (!viewChosen && !focusName) { view.mode = layoutView(); showView(); }
   relayout();
+  // A settled, paused flight has no next frame. Reproject the same tick
+  // and let the renderer finish rebuilding its targets and history.
+  if (recorder && renderer && W && H) ensureFrame();
 }
 /** The instruments' layout for the size and the view: in portrait's cockpit view they sit on the airframe's panel. */
 function relayout() {
   // The view axis on screen: 45 % down, and in the Cessna's seat lower in the window so the panel is in it (camera.js).
   // The focal length: 0.46 of the diagonal, and in the Cessna's seat on a landscape window the one that fits sky and panel.
-  const seat = view.mode === "cockpit" && VISUAL === "c172" && W > H;
-  F = seat ? cockpitFocal(W, H, view.zoom ?? 1) : Math.hypot(W, H) * 0.46;
-  const cy = seat ? cockpitBoresight(W, H, F) : H * 0.45;
+  const seat = view.mode === "cockpit" && VISUAL === "c172", inset = insets();
+  focusPose = seat && focusName ? closeLook(focusName, view, W, H) : null;
+  F = focusPose ? focusPose.focal : seat ? cockpitFocal(W, H, view.zoom ?? 1, inset.bottom) : Math.hypot(W, H) * 0.46;
+  const cy = focusPose ? H / 2 : seat ? cockpitBoresight(W, H, F, inset.bottom) : H * 0.45;
   // The glareshield's sill on screen in the cockpit view (each airframe's own angle, camera.js FRAMING), with the head's pitch.
-  const sill = view.mode === "cockpit" ? cy + F * Math.tan(Math.atan(FRAMING[VISUAL].sillTan) + (view.pitch ?? 0)) : null;
-  // Portrait: the 2D dials, large, on the airframe's panel (about 120 CSS px each on a 440-wide phone, against 57 for the
-  // 3D panel's own at the seat's true distance: unreadable on the owner's phone, 29 November); the 3D instruments only in
-  // landscape and on a desktop, where the panel is large enough to read.
-  layout = layoutPanel({ width: W, height: H, inset: insets(), instruments: instrumentsOn, sill, cy, panel3d: view.mode === "cockpit" && W > H });
+  const sill = view.mode === "cockpit" ? cy + F * Math.tan(Math.atan(FRAMING[VISUAL].sillTan) + (focusPose?.pitch ?? view.pitch ?? 0)) : null;
+  // Keep the portrait thumb controls and engine strip, with the six
+  // installed instruments filling the space between the stick and throttle.
+  layout = layoutPanel({ width: W, height: H, inset, instruments: instrumentsOn, sill, cy,
+    panel3d: view.mode === "cockpit" && (W >= H || (seat && hands !== "touch")), primary: seat && H > W ? primaryBounds(W, cy, F) : null });
   layout.sill = sill;
+  if (focusPose && H > W) {
+    // Keep the controls and status in the margins, clear of NAV 1 and the flap gate.
+    layout.status = { ...layout.status, y: inset.top + 126 };
+    const lever = layout.lever, top = Math.min(lever.y + lever.h - 104, Math.max(lever.y, 0.62 * H));
+    layout.lever = { ...lever, y: top, h: lever.y + lever.h - top };
+  }
+  // Reserve the speed tape and heading strip in external views. The flight
+  // instruments and alert row must remain readable with dual controls on.
+  $("training").classList.toggle("tapes", !!layout.items.speedTape);
+  $("pilotSeat").classList.toggle("tapes", !!layout.items.headingStrip);
   // The middle of the view is the runway's and the horizon's (fly.js keepOut, hudItems): the flight display's bank scale
   // stands at the bottom edge beside the control indicator, not over the boresight, and an engine strip that would reach
   // into the middle is cut short or, on a phone on its side, gives way to the engine speed as a caption.
@@ -1414,7 +1645,7 @@ function hud(s, ys) {
     }
     if (fpsOn) {
       const t = frameClock.stats(), sc = renderer.sceneSize();
-      cap(`${renderer.tier()} ${t.median.toFixed(1)} ms p95 ${t.p95.toFixed(1)} p99 ${t.p99.toFixed(1)} (${t.n})`);
+      cap(`${frameClock.fps().toFixed(1)} fps  ${renderer.hero ? "WebGPU" : "WebGL"} ${renderer.tier()}  ${t.median.toFixed(1)} ms p95 ${t.p95.toFixed(1)} p99 ${t.p99.toFixed(1)}`);
       cap(`scene ${sc.size ? sc.size.join("x") : "-"} ${governor ? governor.label() + " " + (sc.step ?? "") + " " : ""}${pacing ? pacing.label() : "pacer off"}`);
       const w = profile.worst();
       if (w) cap(`worst ${w.interval.toFixed(0)} ms: ` + w.parts.slice(0, 3).map(([k, ms]) => `${k} ${ms.toFixed(1)}`).join(" ") + (w.counts.tiles ? ` +${w.counts.tiles} tiles` : "") + (w.counts.cells ? ` +${w.counts.cells} cells` : ""));
@@ -1438,7 +1669,9 @@ function hud(s, ys) {
     if (mode === "live" && parking) words.push({ text: "PARK BRAKE", level: "caution" });
     else if (braking) words.push({ text: "BRAKES", level: "caution" });
     if (mode === "live" && pilot.assistOn) words.push({ text: "AUTO RUDDER", level: "info" });
-    const r = drawControls(ctx, indicatorRect(layout, W, H, hands), fl, { assist: mode === "live" && pilot.assistFlying, words });
+    const indicator = indicatorRect(layout, W, H, hands);
+    if (focusPose && H > W) { indicator.y = layout.status.y; indicator.words = "left"; }
+    const r = drawControls(ctx, indicator, fl, { assist: mode === "live" && pilot.assistFlying, words });
     mark(r.x, r.y, r.w, r.h, 1);
   }
 
@@ -1491,6 +1724,7 @@ function posed(cam) {
 /** Draw the flight as it is. `a`: where between the last two ticks the frame's time falls (1: the newest tick as it is). */
 function paint(a = 1) {
   const s = core.snapshot(), seen = skyAt(s);
+  if (liveTrace) traceState = s;
   feelFrame(s);
   // The Cessna's systems as read from this snapshot: once a frame, for the scene's cockpit, the panel and the HUD.
   const systems = !sr71 && core.schema.c172_systems ? readSystems(s, core.schema, toRunway) : null;
@@ -1506,21 +1740,32 @@ function paint(a = 1) {
     if (SCAFFOLD) body = scaffoldBody(body, scaffoldCam);
     if (view.mode === "tower" && !view.towerEye) view.towerEye = placeTower(body, view.eyeBody);
     const names = core.controls ?? core.schema.controls, scale = core.schema.control_scale;
-    const raw = (name) => { const i = names.indexOf(name); return flownControls && i >= 0 ? flownControls[i] : 0; };
+    // Before the first tick, draw the same lever positions the first tick will receive.
+    const wire = flownControls ?? (!sr71 && quantise(core, runtime.analog({ input, rudder: input.rudder, cab,
+      held: {}, dt: 0, schema: core.schema, setting: panelCfg.hundredths })));
+    const raw = (name) => { const i = names.indexOf(name); return wire && i >= 0 ? wire[i] : 0; };
     const control = (name) => raw(name) / scale;
     // flaps and fuel_selector are position indices (core/src/controls.rs), not thousandths. The cockpit poses from these.
     const controls = { pitch: control("pitch"), roll: control("roll"), throttle: control("throttle"), mixture: control("mixture"),
-      trim: control("trim"), flaps: raw("flaps") / 3, fuel: raw("fuel_selector"), yaw: control("yaw") };
-    const vehicle = { body, view: view.mode, pitch: control("pitch"), roll: control("roll"), yaw: control("yaw"), brake: sr71 ? control("brake") : Math.max(control("brake_left"), control("brake_right")),
+      trim: control("trim"), flaps: raw("flaps") / 3, fuel: raw("fuel_selector"), carbHeat: control("carb_heat"),
+      magnetos: core.schema.magneto_positions?.[raw("magnetos")], parkBrake: Number(parking), yaw: control("yaw") };
+    // Paused lever edits move the handles. The actual flaps and gauges still follow the core.
+    if (focusPose && paused && mode === "live" && !modelSeat) Object.assign(controls, {
+      throttle: input.throttle, mixture: cab.mixture, carbHeat: cab.heat, flaps: cab.flaps / 3, trim: input.trim,
+    });
+    const vehicle = { body, wind: flightWind, view: view.mode, pitch: control("pitch"), roll: control("roll"), yaw: control("yaw"), brake: sr71 ? control("brake") : Math.max(control("brake_left"), control("brake_right")),
       throttle: s.throttle, rpm: readings?.rpm ?? 0, onGround: s.contacts > 0, airspeed: s.true_airspeed, controls,
       type: VISUAL, snapshot: sr71 ? Object.assign(Object.create(s), sr71.visual(s)) : s, stub: visualStub, seconds,
       readings, systems, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
     // The checkride coach's corrected flight, a second aircraft in step with the replay (checkride/ghost.js).
     if (checkride) vehicle.ghost = checkride.ghost(s.tick, toScene);
-    const cam = viewCamera(body, view, viewCam);
+    const cam = viewCamera(body, focusPose ? { ...view, ...focusPose } : view, viewCam);
     // The pilot's head rides in the airframe (feel.js stepHead): in the seat and at the bare eye, not outside.
     if (!pose && (view.mode === "cockpit" || view.mode === "eye")) applyHead(cam, body, feel.head.out);
+    if (focusPose) grips = pose ? [] : projectGrips(gripPositions(focusName, controls), body, cam, W, layout.cy, F);
+    const drawStart = liveTrace ? performance.now() : 0;
     renderer.draw(posed(cam), W, H, F, layout.cy, seen, seconds, simDate(s), vehicle);
+    if (liveTrace) traceDrawMs = performance.now() - drawStart;
   }
   // The instruments: the model's readings, then only what changed is redrawn.
   const t0 = performance.now();
@@ -1543,6 +1788,8 @@ function paint(a = 1) {
     trainingData = {};
     for (const layer of training) {
       if (!layer.on) continue;
+      if (layer.id === "energy") trainingData.energy = readEnergy(s);
+      if (layer.id === "pattern") trainingData.pattern = readPattern(s, toRunway(s.runway_along, s.runway_across), systems?.touchdown);
       if (layer.id === "approach") trainingData.approach = approachGeometry(s, toRunway(s.runway_along, s.runway_across), landing);
       if (layer.id === "ils") trainingData.ils = ilsMonitor(core, landing.name);
     }
@@ -1554,9 +1801,15 @@ function paint(a = 1) {
   syncControls();
   work.hud = performance.now() - t1;
 }
+// Captures omit the DOM buttons, including their frosted backgrounds.
+let capturing = false;
 /** For checks: draw one frame now and return it, scene, instruments and HUD together, as a PNG data URL. */
 function capture() {
-  const was = sceneOn; sceneOn = true; panel.invalidate(); renderer.snap(); paint(); sceneOn = was;
+  const was = sceneOn;
+  capturing = true;
+  sceneOn = true;
+  try { panel.invalidate(); renderer.snap(); paint(); }
+  finally { sceneOn = was; capturing = false; }
   const out = document.createElement("canvas");
   out.width = instCanvas.width; out.height = instCanvas.height;
   const c2 = out.getContext("2d");
@@ -1614,17 +1867,20 @@ let present = PRESENT.includes(params.get("present")) ? params.get("present") : 
 let owed = false;                    // a frame is finished in the renderer's targets and not yet on the canvas
 let shown = 0;                       // new pictures put on the canvas (for measuring: window.sim.shown)
 function frame(now) {
-  if (benchActive) return;
+  // Renderer setup can request a paint while the worker still solves trim.
+  // The core has no valid snapshot until reset() starts the recorder.
+  if (benchActive || !recorder) return;
   gpuTimer?.poll();
   // The pacer (gfx/pacer.js): this refresh of the display is one to draw on, or one to let pass.
   // A refresh the pacer lets pass: a frame drawn on the refresh before and not yet on the canvas is put there now.
   if (pacing && !pacing.vsync(now)) {
+    liveTrace?.skip();
     if (owed) { owed = false; shown++; renderer.again(); }
     ensureFrame(); return;
   }
   if (owed) { owed = false; shown++; renderer.again(); }
   const began = performance.now();
-  gpuTimer?.begin();
+  gpuTimer?.begin(liveTrace && !paused && !document.hidden ? frameCount + 1 : null);
   // A frame that was still waiting for the law when the next one came (a script stepping frames with no pause
   // between them; a browser runs the answer first): fly what is left of it with the law's last answer.
   if (liveRun) { const run = liveRun; liveRun = null; flyRun(run, false); }
@@ -1645,14 +1901,14 @@ function frame(now) {
   paintSpan = dt;
   frameClock.tick(now);
   const turned = gyro.turn();
-  if (turned) {
+  if (turned && !focusName) {
     const rest = FRAMING[VISUAL].rest;
     view.pinned = true;
     if (view.mode === "chase") view.yaw = turned.yaw;
     else { view.yaw = Math.max(-2.36, Math.min(2.36, rest.yaw + turned.yaw)); view.pitch = Math.max(-0.96, Math.min(1.05, rest.pitch + turned.pitch)); }
     if (view.mode === "cockpit") relayout();
   }
-  if (!head.held && view.mode === "cockpit" && (view.yaw !== FRAMING[VISUAL].rest.yaw || view.pitch !== FRAMING[VISUAL].rest.pitch) && !view.pinned) Object.assign(view, recentre(view, FRAMING[VISUAL].rest, dt));
+  if (!focusName && !head.held && view.mode === "cockpit" && (view.yaw !== FRAMING[VISUAL].rest.yaw || view.pitch !== FRAMING[VISUAL].rest.pitch) && !view.pinned) Object.assign(view, recentre(view, FRAMING[VISUAL].rest, dt));
   if (pacing) {
     const step = pacing.drawn(now);
     if (!governor && step !== paceStep && pacing.targetMs !== null) applyPace(step);
@@ -1675,6 +1931,8 @@ function frame(now) {
   const keysFrom = keyWall; keyWall = performance.now();
   if (mode === "live") {
     const budget = turn ? Math.min(ticks, turn.end - core.get("tick")) : ticks;
+    if (turn) turn.unusedMs = (ticks - budget) * 1000 / hz;
+    frameTicks = budget;
     const run = beginLive(budget, dt, keysFrom, keyWall);
     if (run && !flyRun(run, true)) {
       liveRun = run;
@@ -1696,15 +1954,38 @@ function endFrame(now, t0) {
   const late = present === "late" && !!renderer.hold && sceneOn && !paused && (mode === "live" || mode === "replay") && (pacing?.every ?? 1) > 1;
   renderer.hold?.(late);
   const done = turn && (core.get("tick") >= turn.end || core.get("status") !== 0 || mode !== "live") ? turn : null;
-  if (done) { turn = null; seatLabel(); setPaused(true, true); }
-  paint(mode === "live" || mode === "replay" ? alpha : 1);
-  if (done) done.resolve({ ...deckRead(), elapsedMs: 1000 * (core.get("tick") - done.start) / core.schema.tick_hz });
+  // The last frame belongs to the flying turn. Pause after presenting its
+  // exact endpoint. If another command follows immediately the next paint
+  // is live too, so PAUSED never flashes between consecutive commands.
+  paint(done || (mode !== "live" && mode !== "replay") ? 1 : alpha);
+  if (done) {
+    // Publish the paused state synchronously. Defer DOM, SVG and timer
+    // changes until the pilot has had a chance to send the next command.
+    turn = null; paused = true; acc = 0; alpha = 1; ensureFrame(false);
+    betweenTurns = { unusedMs: done.unusedMs };
+    done.resolve({ ...deckRead(), elapsedMs: 1000 * (core.get("tick") - done.start) / core.schema.tick_hz });
+    queueMicrotask(() => {
+      betweenTurns = null;
+      if (!turn && modelSeat && paused) { seatLabel(); setPaused(true, true); }
+    });
+  }
   paintSpan = null;
   renderer.hold?.(false);
   owed = late; if (!late) shown++;
   // One frame in a few is timed on the GPU for the pacer (gfx/gputime.js): the fence goes after the frame's last command.
   if (gpuTimer && sceneOn) gpuTimer.end(2.5 * (pacing?.targetMs ?? 16.7));
-  logFrame(now, frameTicks, performance.now() - t0);
+  const cpu = performance.now() - t0;
+  logFrame(now, frameTicks, cpu);
+  if (liveTrace && !paused && !document.hidden) {
+    const s = traceState, [along, right] = toRunway?.(s.runway_along, s.runway_across) ?? [];
+    liveTrace.draw({
+      frame: frameCount, now, lag: t0 - now, cpu, ...work, draw: sceneOn ? traceDrawMs : 0, ticks: frameTicks, tick: s.tick,
+      view: view.mode, mode, runway: landing?.name, alongFt: Math.round(along / FT), rightFt: Math.round(right / FT),
+      heightFt: Math.round((s.altitude - landing?.elevation) / FT), kias: Math.round(s.indicated_airspeed / KT),
+      out: [sceneCanvas.width, sceneCanvas.height], render: renderer.sceneSize().size, tier: renderer.tier(),
+      every: pacing?.every, target: pacing?.targetMs, refresh: pacing?.periodMs, loaded: markedWorld || renderer.settled(),
+    });
+  }
   if (!markedFrame) { markedFrame = true; performance.mark("sim:frame1"); window.gradsimBoot?.frame(); }
   if (!markedWorld && (++telFrames & 31) === 0 && renderer.settled()) { markedWorld = true; performance.mark("sim:world"); }
   // The pacer judges nothing until the world is in (or 30 s have gone): loading frames are not flying frames.
@@ -1740,8 +2021,15 @@ export async function bootFlight(scene, catalog = null) {
   VISUAL = SCAFFOLD ? visualAircraft(params) : runtime.vehicle;
   Object.assign(view, FRAMING[VISUAL], FRAMING[VISUAL].rest, { eyeBody: VISUAL === "sr71" ? SR71_EYE_BODY : C172_EYE_BODY });
   flightScene = scene; flightCatalog = catalog; scenarioId = scene.scenario ?? "calm";
-  prestartRenderer();
+  const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
+    touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
+  deviceKind = device;
+  const heroWanted = navigator.gpu && wantsHero(scene, device, params, location.hash);
   resize();
+  const prepareCabin = () => VISUAL === "c172" && view.mode === "cockpit"
+    ? prepareAsset("cockpit", device === "desktop" ? 1 : 0.5) : null;
+  let cabin;
+  if (!heroWanted) { prestartRenderer(); cabin = prepareCabin(); }
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
   try {
@@ -1786,18 +2074,33 @@ export async function bootFlight(scene, catalog = null) {
     const tch = (end.threshold_crossing_height_ft ?? 50) * FT, gpa = end.glide_path_angle?.degrees ?? 3;
     Object.assign(landing, { name: START.airport + " " + end.id, angle: gpa, crossing: tch,
       elevation: ground(landing.threshold.lat, landing.threshold.lon) });
+    const b = landing.bearing * DEG, target = localFrame(landing.threshold.lat, landing.threshold.lon, 0)
+      .toGeodetic(TARGET_FT * FT * Math.cos(b), TARGET_FT * FT * Math.sin(b));
+    landing.targetElevation = ground(...target);
     // On final, `metres` before the threshold on the glide path. The Cessna's carries what an established start is solved
     // from (reset; spawn-trim.js): the same point from `back` metres further out and `up` metres above the glide path.
+    const path = { end, other, metres: FINAL.distance, tch, angle: gpa };
     finalPlace = (metres) => {
       const place = finalApproach(end, other, metres, tch, gpa, FINAL.speed, ground);
       if (runtime.vehicle === "sr71") return place;
-      const placeAt = (back, up, speed) => { const p = finalApproach(end, other, metres + back, tch, gpa, speed, ground); return { ...p, spawn: { ...p.spawn, height: p.spawn.height + up } }; };
+      const placeAt = approachPlacement({ ...path, metres }, ground);
       return { ...place, approach: { placeAt, angle: gpa } };
     };
     PLACES = {
       runway: { lat: end.lat, lon: end.lon, heading: end.true_heading },
       final: finalPlace(FINAL.distance),
     };
+    const station = APPROACHES.find(a => a.runway === landing.name);
+    const practice = runtime.vehicle === "c172" && !scene.tools?.mission && !/[#&]c=/.test(location.hash);
+    $("practiceStarts").hidden = !practice;
+    $("start-ils").hidden = !station;
+    if (practice) {
+      PLACES.downwind = PLACES.power180 = { downwind: true };
+      if (station) {
+        const instrument = { ...path, ...station.path, metres: 5.5 * 1852 };
+        PLACES.ils = { approach: { placeAt: approachPlacement(instrument, ground), angle: instrument.angle, path: instrument } };
+      }
+    }
     if (runtime.vehicle === "sr71") {
       // The continental base's coarse physics tile (world/conus/manifest.json physics, bake/conus.py): ground under the
       // SR-71 anywhere in the conterminous US, consulted where the region's tile does not reach (core: tile, else coarse
@@ -1824,44 +2127,77 @@ export async function bootFlight(scene, catalog = null) {
     }
     // The scene is built in the local frame of the runway threshold, on the ground.
     if (wxReady) wxFlight = await wxReady;
+    // Only trial runs happen off-thread. The live core still flies and records
+    // the entire settle. If preparation fails, reset() solves it locally.
+    const initialScenario = scenarioId;
+    const initialPlace = PLACES[scene.start];
+    const solve = (initialPlace?.approach || initialPlace?.downwind) && practice
+      ? prepareAsset("approach", { wasm, tileBytes: world.tileBytes, scenario: scenarioText(initialScenario),
+        path: initialPlace.approach?.path ?? path, downwind: initialPlace.downwind ? landing : null }) : null;
     const anchor = { lat: end.lat, lon: end.lon, elevation: ground(end.lat, end.lon) };
-    const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
-      touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
-    deviceKind = device;
+    window.gradsimBoot?.working("cockpit");
     // >>> ?r=2: the WebGPU renderer (lab/hero/renderer.js: the same interface as render.js's) where the browser has WebGPU.
     // It takes the scene canvas only once everything else of it has started; on any failure the line after is as before.
-    if (navigator.gpu && wantsHero(scene, device, params, location.hash)) {
+    if (heroWanted) {
       try {
-        // The vegetation module (lab/hero/veg/) replaces scenery.js's trees, as on the lab page; ?veg=0 keeps the old ones.
-        const modules = params.get("veg") === "0" ? [] : [async (ctx) => (await import("./lab/hero/veg/index.js")).createVegetation(ctx)];
-        // The world surface (lab/hero/world/: water, ground materials, airport, buildings, roads, lamps), as on the lab
-        // page; ?world=0 draws the renderer's fallbacks (MAT.water and the rest), ?world=water,ground only those parts.
-        modules.unshift(async (ctx) => (await import("./lab/hero/world/index.js")).worldModule(ctx));
+        window.gradsimBoot?.working("buildings");
+        const vegetationModule = params.get("veg") !== "0";
+        const [hero, surface, veg] = await Promise.all([
+          import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"),
+          vegetationModule ? import("./lab/hero/veg/index.js") : null,
+        ]);
+        const sceneryModules = [{ name: "surface", prepare: surface.prepareWorld, create: surface.worldModule }];
+        if (veg) sceneryModules.push({ name: "vegetation", prepare: veg.prepareVegetation, create: veg.createVegetation });
         // The page's own count of GPU work (sim.count(), budget_check.py): WebGPU's counterpart of glCounts, on before the device exists.
         if (params.has("count") || params.has("bench")) gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
-        renderer = await (await import("./lab/hero/renderer.js")).createHeroRenderer(sceneCanvas, { base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor }, modules, vegetationModule: params.get("veg") !== "0" });
+        renderer = await hero.createHeroRenderer(sceneCanvas, {
+          base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor,
+            controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
+          sceneryModules, vegetationModule,
+          clouds: { weather: "scattered", quality: { tier: "high" } },
+          status: phase => {
+            if (phase === "scenery") window.gradsimBoot?.mark("buildings");
+            if (phase === "aircraft") window.gradsimBoot?.mark("cockpit");
+          },
+        });
       }
-      catch (err) { renderer = null; console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }
+      catch (err) { renderer = null; prestartRenderer(); cabin = prepareCabin(); console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }
     }
     // <<< ?r=2
-    renderer ??= await createRendererAsync(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase });
+    renderer ??= await createRendererAsync(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase, ...flightSky(wxFlight?.record, airport.elevation_ft * FT) });
     // The renderer's programs compile in the driver while the page waits here, not in its first frames (gfx/gl.js).
     // Each its own task (scheduler.yield, where there is one): what the first view draws, and the audio context
     // (sound.js prepare: a key's handler no longer makes it), while the driver compiles.
     await globalThis.scheduler?.yield?.();
-    renderer.prepareView?.({ type: runtime.vehicle, view: view.mode });
+    // A paused first frame may be redrawn repeatedly without another camera
+    // update. Finish the selected model before taking that first snapshot.
+    if (renderer.hero && !await renderer.loadAircraft(VISUAL)) throw new Error("Could not load " + VISUAL);
+    renderer.prepareView?.({ type: VISUAL, view: view.mode, cabin: await cabin });
+    cabin = null;
     await globalThis.scheduler?.yield?.();
+    window.gradsimBoot?.mark("cockpit");
     sound.prepare();
     performance.mark("sim:warm0"); await renderer.warm?.(); performance.mark("sim:warm1");
+    if (params.get("gpuTrace") === "live" && location.hostname === "127.0.0.1") {
+      const { startLiveTrace } = await import("./gfx/live-trace.js");
+      liveTrace = startLiveTrace(renderer.hero ? "WebGPU" : "WebGL2");
+    }
     const chosen = !!params.get("quality") || params.get("governor") === "0";
     if (device !== "desktop" && !chosen) { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
     if (params.get("pace") !== "0" && (!navigator.webdriver || params.get("governor") === "1" || params.get("pace") === "1")) {
       const density = Math.min(devicePixelRatio || 1, 2);   // render.js SCENE_DENSITY
       const auto = device === "desktop" && renderer.tier() !== "low" && !chosen && params.get("pace") !== "1";
-      pacing = createPacer({ tier: renderer.tier(), pixels: sceneCanvas.clientWidth * sceneCanvas.clientHeight * density * density, refresh, quality: auto ? "auto" : "fixed",
+      pacing = createPacer({ tier: renderer.tier(), pixels: sceneCanvas.clientWidth * sceneCanvas.clientHeight * density * density,
+        startNative: !!renderer.hero, refresh, quality: auto ? "auto" : "fixed",
         spend: governor ? () => { const g = governor.state; return g.enabled && g.index < governor.steps.length - 1; } : null });
       if (auto) paceStep = pacing.step();
-      gpuTimer = renderer.gpuTimer?.((ms) => pacing.gpu(ms)) ?? null;
+    }
+    if (pacing || liveTrace) {
+      gpuTimer = renderer.gpuTimer?.((ms, frame, intervals) => {
+        pacing?.gpu(ms);
+        if (frame) liveTrace.gpu(frame, ms, intervals);
+      }) ?? null;
+      if (!gpuTimer && liveTrace && renderer.hero) gpuTimer = liveTrace.queueTimer(renderer.gpu.device.queue);
     }
     setTier(renderer.tier(), false);
     setReport(reportOn);
@@ -1881,7 +2217,7 @@ export async function bootFlight(scene, catalog = null) {
     window.gradsimBoot?.working("buildings");
     window.gradsimBoot?.working("imagery");
     window.gradsimBoot?.watch(() => renderer.unsettled());
-    where = params.get("start") === "final" ? "final" : "runway";
+    where = initialPlace ? scene.start : "runway";
     if (!sr71 && (flightScene.tools?.mission || /[#&]c=/.test(location.hash))) checkride = createCheckride({
       core, logText: () => sealed(), pause: (on) => setPaused(on, true), openBrief,
       secondCore: async () => { const c = await loadCore(await bytes("sim.wasm")); c.setTerrainTile(world.tileBytes); return c; },
@@ -1897,7 +2233,11 @@ export async function bootFlight(scene, catalog = null) {
         setPaused(true, true);
       },
     }, { missionId: flightScene.tools?.mission ?? null, hash: location.hash });
+    const established = await solve;
+    if (established) initialPlace.established = { ...established, scenario: initialScenario };
+    performance.mark("sim:spawn-start");
     reset();
+    performance.mark("sim:spawn-ready");
     if (scene.lat != null) {
       const g = world.tile.ground(scene.lat, scene.lon);
       const h = scene.h ?? 300;
@@ -1921,6 +2261,13 @@ export async function bootFlight(scene, catalog = null) {
     // The tab says what is flown and where, not the default place.
     document.title = `${sr71 ? "SR-71A" : "Cessna 172"}: ${airport.name}`;
     if (checkride && (checkride.verifyHash() || checkride.briefing())) { /* the checkride's own sheet */ }
+    else if (!scene.state && (initialPlace?.downwind || where === "ils")) {
+      const task = where === "ils" ? "Established on the final segment. NAV 1 is tuned. Fly by hand or use Q for heading and pitch hold. No automatic localizer or glide slope capture."
+        : "Abeam the target, 1,000 ft above threshold level, 85 KIAS, flaps up. " +
+          (where === "power180" ? "Power starts at idle. You retain full control." : "Fly a touch-and-go and continue the circuit.");
+      openBrief(practiceHint(where), [task, "Optional energy and circuit displays are in Layers. Reset repeats this exercise.",
+        deviceNow() === "touch" ? "Drag to fly. Tap Fly to begin." : "Arrows fly · W/S power · R repeat · Enter begin"]);
+    }
     else if (!scene.state) {
       // The instructions of the device in hand and of this start (fly.js briefFor): a controller, the keys where there is
       // a keyboard and a fine pointer, touch otherwise; the runway, final, or in the air somewhere.
@@ -1970,7 +2317,7 @@ export async function bootFlight(scene, catalog = null) {
       radio,
       /** Aim the view: setView(mode) and a look yaw (right positive) and pitch, degrees, for checks. */
       look: (mode, yaw = 0, pitch = 0) => { setView(mode); view.yaw = yaw * Math.PI / 180; view.pitch = pitch * Math.PI / 180; },
-      scene: (on) => { sceneOn = on; ensureFrame(); }, shiftHours: (h) => { skyShift = h; ensureFrame(); }, sky: () => skyAt(core.snapshot()),
+      scene: (on) => { sceneOn = on; ensureFrame(); }, shiftHours: (h) => { skyShift = h; renderer.snap(); ensureFrame(); }, sky: () => skyAt(core.snapshot()),
       /** Start again on the runway ("runway") or on final approach ("final"). */
       start: (kind, metres) => {
         if (!PLACES[kind]) throw new Error("no start " + kind);
@@ -1987,6 +2334,7 @@ export async function bootFlight(scene, catalog = null) {
         const want = Date.parse(iso);
         const used = Math.min(sky.to.getTime(), Math.max(sky.from.getTime(), want));
         skyShift = (used - epoch.getTime() - core.get("tick") / core.schema.tick_hz * 1000) / 3600000;
+        renderer.snap();
         if (used !== want) showMsg("Outside the ephemeris (" + sky.from.toISOString().slice(0, 10) + " to " + sky.to.toISOString().slice(0, 10) + ").\nShowing the nearest covered instant.");
         ensureFrame();
       },
@@ -2029,15 +2377,8 @@ export async function bootFlight(scene, catalog = null) {
       camera: (v) => { if (v) { Object.assign(view, v); view.pinned = v.yaw !== undefined || v.pitch !== undefined; if (v.mode) setView(v.mode); else relayout(); ensureFrame(); } return { ...view }; },
       /** The fraction of the viewport that shows the world (not the airframe), from the last frame's aircraft pass. */
       coverage: () => renderer.inspect("aircraft").worldFraction ?? 1,
-      /** Primary faces, tachometer and trim, clear of the cabin mesh at the rest eye. Every LOD. */
-      facesClear: () => {
-        const blocked = {};
-        for (const lod of ["low", "medium", "high"]) {
-          const r = facesClear(lod);
-          if (!r.ok) blocked[lod] = r.blocked;
-        }
-        return { ok: Object.keys(blocked).length === 0, blocked };
-      },
+      /** Check sight lines through the installed C172 mesh at both device detail levels. */
+      facesClear: checkCockpitSight,
       /** Screenshots: place the camera ({ lat, lon, agl, heading, pitch } in degrees and metres), or null for the aircraft's eye. */
       pose: (p) => { pose = p; ensureFrame(); },
       /** For checks and screenshots: draw frames until the streamed imagery for this view is in (or `ms` pass). */
@@ -2085,7 +2426,10 @@ export async function bootFlight(scene, catalog = null) {
       const aircraft = fleet.flatMap(({ id, starts }) => Object.entries(starts)
         .filter(([start]) => id !== runtime.vehicle || start !== "runway")
         .map(([start, label]) => go("?mode=flight&vehicle=" + id + "&start=" + start, label)));
-      $("places").replaceChildren(...aircraft, ...regions.regions.filter((r) => r.modes.includes("observe")).map((r) => go("?place=" + r.id, "Look from " + r.name)),
+      $("places").replaceChildren(
+        go("?mode=flight&place=kjac&start=ils&wx=marine-layer", "KJAC · ILS 19 in cloud"),
+        go("?mode=flight&place=kjac&start=ils", "KJAC · ILS 19"),
+        ...aircraft, ...regions.regions.filter((r) => r.modes.includes("observe")).map((r) => go("?place=" + r.id, "Look from " + r.name)),
         ...(regions.presets ?? []).map((p) => go("?preset=" + encodeURIComponent(p.id), p.name)));
     }).catch(() => {}), 1500);
   } catch (err) {

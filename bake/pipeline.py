@@ -110,6 +110,8 @@ def main():
     r.add_argument("--out", default=None)
     r.add_argument("--size", type=float, default=0.25)
     r.add_argument("--step", type=float, default=1.0)
+    r.add_argument("--terrain-only", action="store_true", help="build the physics tile, airport record and shared sky only")
+    r.add_argument("--skip-surroundings", action="store_true", help="omit vector roads, water and land cover when the upstream services are unavailable")
     r.add_argument("--cycle", default="29_Oct_2026")
     args = ap.parse_args()
     if args.cmd == "conus":

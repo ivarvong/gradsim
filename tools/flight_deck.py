@@ -59,9 +59,16 @@ def main():
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--frames", type=Path, help="New directory for cockpit images")
     parser.add_argument("--vehicle", default="c172", choices=["c172", "sr71"])
-    parser.add_argument("--show", choices=["approach", "ils"], action="append", help="Opt in to a training layer. Repeat for both.")
+    parser.add_argument("--start", choices=["runway", "final", "downwind", "power180", "ils"], default="final")
+    parser.add_argument("--place", choices=["hpn", "kjac", "kbab", "bkl"], default="hpn")
+    parser.add_argument("--wx", choices=["cavu", "marine-layer", "cold-front-gusty", "summer-thermals", "inversion-haze", "microburst"])
+    parser.add_argument("--show", choices=["approach", "ils", "energy", "pattern"], action="append", help="Opt in to a training layer. Repeat for more.")
     parser.add_argument("--webgl", action="store_true")
     args = parser.parse_args()
+    if args.vehicle != "c172" and (args.wx or args.start not in ("runway", "final")):
+        parser.error("Weather and practice starts require the C172.")
+    if args.start == "ils" and args.place == "bkl":
+        parser.error("There is no simulated ILS at Burke Lakefront.")
     if args.frames:
         args.frames.mkdir(parents=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(ROOT / "web"))) as server:
@@ -69,7 +76,9 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch(channel="chrome", headless=args.headless, args=["--enable-gpu"])
             page = browser.new_page(viewport={"width": 1440, "height": 900})
-            url = f"http://127.0.0.1:{server.server_port}/?mode=flight&vehicle={args.vehicle}&start=final&pilot=dual&t=2026-11-26T20:29:00Z"
+            url = f"http://127.0.0.1:{server.server_port}/?mode=flight&vehicle={args.vehicle}&start={args.start}&place={args.place}&pilot=dual&t=2026-11-26T20:29:00Z"
+            if args.wx:
+                url += "&wx=" + args.wx
             if args.show:
                 url += "&show=" + ",".join(dict.fromkeys(args.show))
             page.goto(url + ("&r=1" if args.webgl else ""))

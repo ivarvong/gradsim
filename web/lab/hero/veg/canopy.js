@@ -14,6 +14,7 @@ import { SPECIES_INDEX, BIOMES } from "./species.js";
 import { vegCommon, FRAME_BINDING, MAT_LEAF } from "./shaders.js";
 import { regionBounds, REGION_EDGE_WGSL } from "./edge.js";
 import { groundWGSL, groundGroup } from "./ground.js";
+import { clipGrid, drawGrid } from "../clip-grid.js";
 import { canopyMask } from "./mask.js";
 
 const N = 384;   // cells per side of a level
@@ -119,12 +120,12 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
     if (ihash(c.x, c.y) > presence) { continue; }
     let j = vec2f(ihash(c.x * 3 + 17, c.y), ihash(c.x, c.y * 3 + 29));
     let centre = (vec2f(c) + 0.15 + 0.7 * j) * cell;
-    // No crown stands on a road or a house (its edge may reach over one, as real crowns do).
-    if (footprint(centre) > 0.35) { continue; }
     let th = H * (0.68 + 0.32 * ihash(c.x + 101, c.y + 57));
     let r = (1.2 + 0.19 * th) * 1.2;
     let dv = (xz - centre) / r; let q = dot(dv, dv);
     if (q >= 1.0) { continue; }
+    // No crown stands on a road or a house (its edge may reach over one, as real crowns do).
+    if (footprint(centre) > 0.35) { continue; }
     let s = sqrt(1.0 - q);
     let z = th - H - (1.0 - s) * r * 1.25;
     if (z > best.z) { best.z = z; best.n = normalize(vec3f(dv.x, s * 0.85 + 0.08, dv.y)); best.id = c; best.r = r; best.hit = 1.0; best.dome = s; best.th = th; }
@@ -137,12 +138,12 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   // The sheet takes over from the impostors across the last band of their range (complementary dither).
   // Toward the edge of the data it thins out as the ground turns to the far field (edge.js, terrain.js wC).
   let t = smoothstep(V.range.w - V.range2.x, V.range.w, dxz) * regionEdgeW(i.xz, CU.misc);
-  if (dn > t || t <= 0.0) { discard; }
+  if (dn > t || t <= 0.0) { discard; return GOut(); }
   // A coarser level is not drawn where the finer one is.
   let q = abs(i.xz - L.centre);
-  if (max(q.x, q.y) < L.inner) { discard; }
+  if (max(q.x, q.y) < L.inner) { discard; return GOut(); }
   let c = canopyAt(i.xz);
-  if (c.x < 3.0 || c.y < 0.12) { discard; }
+  if (c.x < 3.0 || c.y < 0.12) { discard; return GOut(); }
   let H = c.x; let cover = c.y;
   let Vv = normalize(-i.rel);
   // Relief: where the view ray, entering at the sheet, meets the crown surface (two secant steps).
@@ -158,7 +159,7 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   // and where the cover is thin (the edges of clearings and yards, where the gap floor is open ground in the sun). The
   // dark gap floor held at the lifted sheet's height made a dark moat round every clearing, stepped by the 15 m
   // canopy grid (veg notebook r28). Under closed canopy the floor stays (the terrain there is not in the crowns' shade).
-  if (cr.hit < 0.5 && (footprint(xz) > 0.5 || cover < GAP_OPEN)) { discard; }
+  if (cr.hit < 0.5 && (footprint(xz) > 0.5 || cover < GAP_OPEN)) { discard; return GOut(); }
   var o: GOut;
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   let px = length(i.rel) * F.proj.y * 2.0 / F.res.y;
@@ -183,6 +184,13 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let pg = leafPigments(sp, V.season.x, late, sunny, lr, pow(h4, 1.7), 0.9 + 0.3 * h3);
   let clump = vnoise(xz * 0.9 + 3.0) * 0.6 + vnoise(xz * 2.3 + 11.0) * 0.4;
   var N = normalize(cr.n + (vec3f(vnoise(xz * 1.1), 0.5, vnoise(xz * 1.1 + 19.0)) - 0.5) * 0.7 * fine);
+  if (pg.present < 0.5) {
+    // A bare crown: twigs against the floor.
+    o.albedo = vec4f(mix(vec3f(0.05, 0.04, 0.03), sp.bark.rgb, 0.5) * (0.7 + 0.6 * clump), 0.9);
+    o.normal = vec4f(N, 0.0);
+    o.mat = vec4f(0.0, mix(0.4, 0.9, cr.dome), 0.0, 0.5);
+    return o;
+  }
   // The sun through this crown (a dome of uniform leaf-area density), and the neighbour toward the sun.
   let sun = F.sunDir.xyz;
   let ndl = dot(cr.n, sun);
@@ -192,13 +200,6 @@ fn crownField(xz: vec2f, H: f32, cover: f32) -> Crown {
   let nb = crownField(xz + sh * reach, H, cover);
   let rise = sun.y / max(length(sun.xz), 1e-3) * reach;
   beam *= mix(1.0, 0.3, smoothstep(0.0, 2.5, nb.z - (cr.z + rise)));
-  if (pg.present < 0.5) {
-    // A bare crown: twigs against the floor.
-    o.albedo = vec4f(mix(vec3f(0.05, 0.04, 0.03), sp.bark.rgb, 0.5) * (0.7 + 0.6 * clump), 0.9);
-    o.normal = vec4f(N, 0.0);
-    o.mat = vec4f(0.0, mix(0.4, 0.9, cr.dome), 0.0, 0.5);
-    return o;
-  }
   let alb = leafRefl(pg.load) * (0.62 + 0.5 * clump * fine + 0.25 * (1.0 - fine));
   o.albedo = vec4f(alb, 0.82);
   o.normal = vec4f(N, ${MAT_LEAF}.0);
@@ -232,8 +233,11 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   const mkB = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(mkB, 0, new Float32Array(M ? [M.x0, M.z0, 1 / M.res, 1] : [0, 0, 1, 0]));
   const LEVELS = [30, 60, 120], lvlU = new Float32Array(LEVELS.length * 64), lvlB = device.createBuffer({ size: lvlU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const idx = new Uint32Array(N * N * 6);
-  for (let z = 0, o = 0; z < N; z++) for (let x = 0; x < N; x++) { const a = z * (N + 1) + x, b = a + 1, c = a + N + 1, d = c + 1; idx[o++] = a; idx[o++] = c; idx[o++] = b; idx[o++] = b; idx[o++] = c; idx[o++] = d; }
+  // The fragment test rejects the interior of the previous level.
+  // Keep a full cell along its boundary for interpolation roundoff.
+  const full = clipGrid(N / 2), ring = clipGrid(N / 2, N / 4 - 5);
+  const idx = new Uint32Array(full.indices.length + ring.indices.length);
+  idx.set(full.indices); idx.set(ring.indices, full.indices.length);
   const ib = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(ib, 0, idx);
 
@@ -261,9 +265,12 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
       });
       device.queue.writeBuffer(lvlB, 0, lvlU);
     },
-    draw(pass, g0) {
+    draw(pass, g0, view) {
       pass.setPipeline(pipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(3, ground.group); pass.setIndexBuffer(ib, "uint32");
-      for (let k = 0; k < LEVELS.length; k++) { pass.setBindGroup(2, g2, [k * 256]); pass.drawIndexed(idx.length); }
+      for (let k = 0; k < LEVELS.length; k++) {
+        pass.setBindGroup(2, g2, [k * 256]);
+        drawGrid(pass, k ? ring : full, view, lvlU[k * 64], lvlU[k * 64 + 1], LEVELS[k], 0, k ? full.indices.length : 0);
+      }
     },
   };
 }

@@ -10,9 +10,10 @@
 // shoulder harness stowed above the door, openable windows hinged at the top, wing-root ventilators, dome lamp);
 // [GEOM] web/aircraft/c172-geometry.js (floor WL -11, headliner WL 37, glareshield, eye); [E] everything else, from
 // photographs of 1980s 172 cabins as visual reference. The upholstery scheme is original to this repository.
-import { add, sub, mul, mad, unit, cross, linspace, mix, clamp, smooth, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
-import { X, Y, FS, WL, sectionAt, skin, skinZ, gAtY, OPENINGS } from "../lines.js";
-import { GLARE, glareWL, screenBaseFS, panelFS, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
+import { ventilator } from "./vent.js";
+import { add, sub, mul, mad, unit, cross, dot, len, lerp, linspace, mix, clamp, smooth, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
+import { X, Y, FS, WL, sectionAt, skin, skinZ, gAtY, OPENINGS, GLASS_IN, GLASS_T } from "../lines.js";
+import { GLARE, glareWL, glareBase as base, glareProfile, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
 import { P, S, WALL, FLOOR_WL, liner, gAtWL, wallFrame, pad, ribbon, loopTube, smoothTube } from "./cabin-kit.js";
 
 /** The scheme ("slate", original): blue-grey vinyl bolsters and tweed centres, pale grey walls, off-white headliner,
@@ -36,10 +37,31 @@ export const MATERIALS = [
 ];
 
 const sideSd = (o, p) => o.sd([p[0], p[1], Math.abs(p[2])]);
-const GLASS_FACE = 0.0065;    // the acrylic's inner face below the skin (fuselage.js GLASS_IN + GLASS_T)
 // Profiles for rim(): [a into the opening, b into the cabin].
-const REVEAL = [[-0.013, 0], [-0.011, 0.0022], [-0.0015, 0.0027], [0, 0.0012], [0, -(WALL - GLASS_FACE)]];   // a moulded frame, then the reveal out to the glass
+const REVEAL = [[-0.013, 0], [-0.011, 0.0022], [-0.0015, 0.0027], [0, 0.0012], [0, -(WALL - GLASS_IN - GLASS_T)]];   // a moulded frame, then the reveal out to the glass
 const JAMB = [[0, 0], [0.0006, -0.001], [0.0006, -(WALL - 0.002)]];
+
+// The trim contour crosses each triangle at arbitrary intervals. A tangent
+// from a long edge and a tiny one can fold a wide gasket over itself. Measure
+// the tangent over equal distances on either side while keeping every joint.
+function rimPath(loop) {
+  const { pts, closed } = loop, n = pts.length;
+  const along = (i, dir) => {
+    let left = 0.012;
+    for (let k = 1; k < n; k++) {
+      if (!closed && (i + dir < 0 || i + dir >= n)) break;
+      const j = (i + dir + n) % n, a = pts[i].p, b = pts[j].p, d = len(sub(b, a));
+      if (d >= left) return lerp(a, b, left / d);
+      left -= d;
+      i = j;
+    }
+    return pts[i].p;
+  };
+  return { closed, pts: pts.map((pt, i) => {
+    const t = unit(sub(along(i, 1), along(i, -1))), out = unit(cross(t, pt.n));
+    return { ...pt, t, out: dot(out, pt.out) < 0 ? mul(out, -1) : out };
+  }) };
+}
 
 export function generate(model) {
   const d = model.detail, M = (n) => model.mat(n), q = Math.sqrt(d);
@@ -50,9 +72,20 @@ export function generate(model) {
 
   // ---- The inner shell -------------------------------------------------------------------------------------------
   const onSide = (g) => Math.abs(g) > 0.12 && Math.abs(g) < 0.95;
-  const shellMat = (x, g, p) => (p[0] < X(108) ? M("cabPlastic") : p[1] > Y(30.6) ? M("cabHeadliner") : p[1] > Y(12.6) ? M("cabTrim") : M("cabWall"));
+  // A compressed bulb on the fixed jamb bridges the two trim setbacks (7 + 3 mm).
+  // Its outer lip turns under the door trim, leaving the door free to swing away.
+  const seal = [[-0.003, -0.005], [-0.001, 0], [0.002, 0.0015], [0.006, 0.002],
+    [0.009, 0.001], [0.013, -0.001], [0.019, -0.003], [0.019, -0.009]];
   const rims = (part, loops, test) => {
-    for (const loop of loops) { const kind = test(loop.pts[Math.floor(loop.pts.length / 2)]); if (kind === "window") part.rim(loop, REVEAL, { mat: M("cabTrim") }); else if (kind === "door") part.rim(loop, JAMB, { mat: M("cabTrim") }); }
+    for (const raw of loops) {
+      const loop = rimPath(raw);
+      const kind = test(loop.pts[Math.floor(loop.pts.length / 2)]);
+      if (kind === "window") part.rim(loop, REVEAL, { mat: M("cabTrim") });
+      if (kind === "door") {
+        part.rim(loop, JAMB, { mat: M("cabTrim") });
+        if (part === cab) part.rim(loop, seal, { mat: M("rubber") });
+      }
+    }
   };
   {
     // Main shell, the firewall back to the baggage bulkhead: floor to floor over the roof.
@@ -69,11 +102,11 @@ export function generate(model) {
       if (onSide(gOf(pt.u, pt.v)) && Math.abs(sideSd(OPENINGS.door, p) - 0.007) < e) return "door";
       return Math.min(Math.abs(OPENINGS.windscreen.sd(p)), Math.abs(OPENINGS.backWindow.sd(p)), Math.abs(sideSd(OPENINGS.rearWindow, p))) < e ? "window" : "none";
     };
-    // Three bands, each its own material, cut exactly at the waterlines where one gives way to the next.
-    for (const [lo, hi, mat] of [[-99, 12.6, "cabWall"], [12.6, 30.6, "cabTrim"], [30.6, 99, "cabHeadliner"]]) {
-      const r = cab.surface((x, t) => liner(x, gOf(x, t)), xs, qs, { mat: M(mat), clip: (x, t) => { const y = liner(x, gOf(x, t))[1]; return Math.min(clip(x, t), y - Y(lo), Y(hi) - y); } });
-      rims(cab, r.loops, kindOf);
-    }
+    const shell = (x, t) => liner(x, gOf(x, t));
+    const { loops } = cab.surface(shell, xs, qs, {
+      clip, mat: M("cabWall"), bands: [[Y(12.6), M("cabTrim")], [Y(30.6), M("cabHeadliner")]],
+    });
+    rims(cab, loops, kindOf);
     // Baggage area 2 (FS 108..142) on its raised floor.
     const xb = linspace(X(142), X(108), Math.round((X(108) - X(142)) / (fine * 1.6)));
     const gB = (x, t) => t * gAtWL(x, 4);
@@ -108,19 +141,21 @@ export function generate(model) {
   for (const s of [-1, 1]) {
     const name = s < 0 ? "doorL" : "doorR", trim = model.part(name + "Trim", { ...I, anim: { parent: name } });
     const gs = [X(27), X(46), X(66)].flatMap((x) => [gAtY(x, Y(FLOOR_WL - 1.5), s), gAtY(x, Y(31), s)]), g0 = Math.min(...gs), g1 = Math.max(...gs);
-    const us = linspace(X(66), X(26.5), Math.round((X(26.5) - X(66)) / fine)), vs = linspace(g0, g1, Math.round(Math.abs(g1 - g0) * 1.7 / fine));
+    // Resolve the narrow header between the two cuts even at phone detail.
+    const step = Math.min(fine, 0.018);
+    const us = linspace(X(66), X(26.5), Math.round((X(26.5) - X(66)) / step));
+    const vs = linspace(g0, g1, Math.round(Math.abs(g1 - g0) * 1.7 / step));
     const clip = (x, g) => { const p = skin(x, g); return Math.min(-sideSd(OPENINGS.door, p) - 0.003, sideSd(OPENINGS.doorWindow, p), (p[1] - Y(FLOOR_WL - 0.8)) * 1); };
-    for (const [lo, hi, mat] of [[-99, 12.4, "cabWall"], [12.4, 99, "cabTrim"]]) {
-      const r = trim.surface((x, g) => liner(x, g), us, vs, { mat: M(mat), clip: (x, g) => { const y = liner(x, g)[1]; return Math.min(clip(x, g), y - Y(lo), Y(hi) - y); } });
-      for (const loop of r.loops) {
-        const pt = loop.pts[Math.floor(loop.pts.length / 2)], p = skin(pt.u, pt.v);
-        if (Math.abs(sideSd(OPENINGS.doorWindow, p)) < 0.003) trim.rim(loop, REVEAL, { mat: M("cabTrim") }); else if (Math.abs(sideSd(OPENINGS.door, p) + 0.003) < 0.003) trim.rim(loop, JAMB, { mat: M("cabTrim") });
-      }
-    }
-    const W = (fs, wl) => wallFrame(fs, wl, s), L = (f, a) => toFrame(f, [a[0] * IN, a[1] * IN, a[2] * IN]);
+    const { loops } = trim.surface((x, g) => liner(x, g), us, vs, {
+      clip, mat: M("cabWall"), bands: [[Y(12.4), M("cabTrim")]],
+    });
+    rims(trim, loops, pt => Math.abs(sideSd(OPENINGS.doorWindow, skin(pt.u, pt.v))) < 0.003 ? "window" : "door");
+    // Forward and inward are fixed in the wall frame, so its local Y points
+    // down on the right. Heights on the drawing run up on both doors.
+    const W = (fs, wl) => wallFrame(fs, wl, s), L = (f, a) => toFrame(f, [a[0] * IN, -s * a[1] * IN, a[2] * IN]);
     // Armrest: a padded rail with the pull moulded over it.
     let f = W(47.5, 2.2);
-    pad(trim, { o: L(f, [0, 0.9, 1.25]), x: f.x, y: mul(f.z, -1), z: f.y }, 7.6 * IN, 1.25 * IN, { r: 0.012, depth: 1.7 * IN, corner: 0.028, crown: 0.004, mat: M("cabVinyl"), seg: [56, 8] });
+    pad(trim, { o: L(f, [0, 0.9, 1.25]), x: f.x, y: mul(f.z, -1), z: mul(f.y, -s) }, 7.6 * IN, 1.25 * IN, { r: 0.012, depth: 1.7 * IN, corner: 0.028, crown: 0.004, mat: M("cabVinyl"), seg: [56, 8] });
     smoothTube(trim, [[-3.4, 3.0, 0.1], [-2.6, 3.6, 1.2], [0, 3.8, 1.45], [2.6, 3.6, 1.2], [3.4, 3.0, 0.1]].map((a) => L(f, a)), 0.0085, M("cabVinyl"), { segs: 10 });
     // Inner handle in its escutcheon, and the lock.
     f = W(36.5, 4.6);
@@ -135,43 +170,43 @@ export function generate(model) {
     // The window: its latch on the sill rail and the hinge along its head (the 172's windows open outward from the bottom).
     f = W(47, 12.55);
     trim.rbox([0, 0, 0.004], [0.9 * IN, 0.3 * IN, 0.004], 0.002, { frame: f, mat: M("plasticBlack") });
-    trim.rbox([0.5 * IN, 0.25 * IN, 0.011], [1.1 * IN, 0.16 * IN, 0.0035], 0.002, { frame: f, mat: M("plasticBlack") });
-    trim.tube(linspace(35.5, 60.5, 12).map((fs) => { const w = W(fs, 28.75); return mad(w.o, w.z, 0.0035); }), 0.003, { segs: 8, mat: M("aluminium") });
+    trim.rbox([0.5 * IN, -s * 0.25 * IN, 0.011], [1.1 * IN, 0.16 * IN, 0.0035], 0.002, { frame: f, mat: M("plasticBlack") });
+    // Hinge knuckles on a continuous pin, bedded in the curved reveal.
+    const hinge = (fs, offset) => { const w = W(fs, 28.75); return mad(w.o, w.z, offset); };
+    trim.tube(linspace(35.5, 60.5, 32).map(fs => hinge(fs, 0.004)), 0.0017, { segs: 10, mat: M("steelDark") });
+    for (const sign of [-1, 1]) {
+      const leaf = (fs, v) => {
+        const w = W(fs, 28.75 + sign * (0.22 + 0.14 * Math.min(1, v)));
+        return mad(w.o, w.z, v > 1 ? 0.003 - (v - 1) * 0.004 : 0.003);
+      };
+      S(trim, leaf, linspace(35.5, 60.5, 32), [-1, 1, 2], { mat: M("aluminium") }, W(48, 28.75).z);
+      for (let fs = 36; fs <= 60; fs += 4) {
+        const w = W(fs, 28.75 + sign * 0.26);
+        trim.lathe([[0.0021, 0.002], [0.0021, 0.0036], [0.0016, 0.0042], [0, 0.0044]],
+          { origin: w.o, axis: w.z, mat: M("steelDark"), segs: 10 });
+      }
+    }
+    for (let k = 0; k < 25; k++) {
+      const fs = 35.5 + k;
+      trim.tube([hinge(fs + 0.025, 0.004), hinge(fs + 0.975, 0.004)], 0.0033, { segs: 14, mat: M("aluminium") });
+      const w = W(fs + 0.5, 28.75);
+      trim.rbox([0, (k % 2 ? -1 : 1) * s * 0.0025, 0.002], [0.012, 0.003, 0.0008], 0.0006,
+        { frame: w, mat: M("aluminium"), segs: 1 });
+    }
   }
 
   // ---- Rear side walls: armrests with ash trays (1980s) ------------------------------------------------------------------
   for (const s of [-1, 1]) {
-    const f = wallFrame(75.5, 2.0, s), L = (a) => toFrame(f, [a[0] * IN, a[1] * IN, a[2] * IN]);
-    pad(cab, { o: L([0, 0.9, 1.2]), x: f.x, y: mul(f.z, -1), z: f.y }, 6.2 * IN, 1.2 * IN, { r: 0.012, depth: 1.6 * IN, corner: 0.026, crown: 0.004, mat: M("cabVinyl"), seg: [48, 8] });
+    const f = wallFrame(75.5, 2.0, s), L = (a) => toFrame(f, [a[0] * IN, -s * a[1] * IN, a[2] * IN]);
+    pad(cab, { o: L([0, 0.9, 1.2]), x: f.x, y: mul(f.z, -1), z: mul(f.y, -s) }, 6.2 * IN, 1.2 * IN, { r: 0.012, depth: 1.6 * IN, corner: 0.026, crown: 0.004, mat: M("cabVinyl"), seg: [48, 8] });
     cab.prism(roundRect(1.4 * IN, 0.6 * IN, 0.2 * IN, 4), { frame: { ...f, o: L([0, -2.2, 0]) }, z0: -0.001, z1: 0.004, bevel: 0.0015, mat: M("chrome") });
   }
 
   // ---- Glareshield ----------------------------------------------------------------------------------------------------
   {
     const gl = model.part("glareshield", I), HB = PANEL.halfWidth, rho = 0.82;   // half breadth, lip roll radius (in)
-    const base = (bl) => Math.min(screenBaseFS(bl) + 0.35, GLARE.lipFS - rho - 0.8);
-    const under = (bl) => panelFS(glareWL(GLARE.lipFS, bl) - 2) - 0.12;
-    // Sweep one cross section round the shoulders. Rotate the underside
-    // towards the centreline as the edge becomes vertical at the jamb.
-    const shoulder = 17.5, bend = HB - shoulder;
-    const fn = (a, b) => {
-      const turn = Math.max(0, (Math.abs(a) - shoulder) / bend) * Math.PI / 2;
-      const bl = turn ? Math.sign(a) * (shoulder + bend * Math.sin(turn)) : a;
-      // The side returns recede into the panel instead of hanging out
-      // over the outer instrument row at the full depth of the centre lip.
-      const f1 = GLARE.lipFS - rho - 1.85 * (1 - Math.cos(turn));
-      const f0 = Math.min(base(bl), f1 - 0.8);
-      const drop = 1.7 * (1 - Math.cos(turn));
-      if (b <= 1) {
-        const fs = mix(f0, f1, b);
-        return P(fs, bl, glareWL(fs, bl) - drop);
-      }
-      const arc = Math.min(1, b - 1) * Math.PI, back = Math.max(0, b - 2);
-      const depth = rho * (1 - Math.cos(arc)) + 0.65 * back;
-      const fs = mix(f1 + rho * Math.sin(arc), under(bl), back);
-      return P(fs, bl - Math.sign(a) * depth * Math.sin(turn) * 0.39,
-        glareWL(f1, bl) - drop - depth * Math.cos(turn));
-    };
+    const shoulder = 17.5;
+    const fn = (a, b) => P(...glareProfile(a, b));
     const profile = [...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 12).slice(1), ...linspace(2, 3, 5).slice(1)];
     S(gl, fn, linspace(-HB, HB, Math.round(144 * q)), profile, { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
     for (const side of [-1, 1]) {
@@ -247,14 +282,14 @@ export function generate(model) {
   // ---- Belts -----------------------------------------------------------------------------------------------------------
   {
     const belts = model.part("belts", I), web = M("cabWebbing"), up = [0, 1, 0];
-    const buckle = (c, ax) => { const f = { o: c, x: ax, y: cross([0, 1, 0], ax), z: [0, 1, 0] }; belts.rbox([0, 0, 0.004], [0.03, 0.024, 0.0045], 0.003, { frame: f, mat: M("steel") }); belts.rbox([0.006, 0, 0.0095], [0.016, 0.018, 0.0015], 0.0012, { frame: f, mat: M("chrome") }); belts.rbox([-0.04, 0, 0.002], [0.016, 0.02, 0.0012], 0.001, { frame: f, mat: M("chrome") }); };
+    const buckle = (c, ax) => { const f = { o: c, x: ax, y: cross(up, ax), z: up }; belts.rbox([0, 0, 0.004], [0.03, 0.024, 0.0045], 0.003, { frame: f, mat: M("steel") }); belts.rbox([0.006, 0, 0.0095], [0.016, 0.018, 0.0015], 0.0012, { frame: f, mat: M("chrome") }); belts.rbox([-0.04, 0, 0.002], [0.016, 0.02, 0.0012], 0.001, { frame: f, mat: M("chrome") }); };
     for (const bl of [-9.75, 9.75]) {
       const sg = bl < 0 ? -1 : 1, o = (dd) => bl + sg * dd;
       const hang = (t) => (t < 0.35 ? [0, 0.25, sg] : up);
       // Lap belt: each half comes up from its anchor on the seat's frame, over the cushion's side, and lies across it.
       const top = (fs, dd) => -3.2 + 0.63 * (1 - (dd / 8.1) ** 2) * (1 - ((fs - 39) / 8.3) ** 2) + 0.14 + (39 - fs) * 0.07;   // the cushion's crowned, tilted top (WL) plus half the webbing
-      ribbon(belts, [P(46.6, o(9.25), -8.2), P(45.6, o(9.35), -5.6), P(44.6, o(8.9), -3.45), P(44.0, o(7.6), top(44, 7.6) - 0.1), P(43.2, o(4.5), top(43.2, 4.5)), P(42.8, o(1.4), top(42.8, 1.4))], 0.048, web, hang);
-      ribbon(belts, [P(46.6, o(-9.25), -8.2), P(45.6, o(-9.35), -5.6), P(44.6, o(-8.9), -3.45), P(44.0, o(-7.6), top(44, 7.6) - 0.1), P(43.4, o(-5.4), top(43.4, 5.4)), P(43.1, o(-3.6), top(43.1, 3.6))], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
+      ribbon(belts, [P(46.6, o(9.25), -8.2), P(45.6, o(9.35), -5.6), P(44.6, o(8.9), -3.45), P(44.0, o(7.6), top(44, 7.6) + 0.21), P(43.2, o(4.5), top(43.2, 4.5) + 0.08), P(42.95, o(-0.3), top(42.95, 1.7) + 0.02)], 0.048, web, hang);
+      ribbon(belts, [P(46.6, o(-9.25), -8.2), P(45.6, o(-9.35), -5.6), P(44.6, o(-8.9), -3.45), P(44.0, o(-7.6), top(44, 7.6) + 0.21), P(43.4, o(-5.4), top(43.4, 5.4) + 0.08), P(42.95, o(-2.45), top(42.95, 1.7) + 0.02)], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
       buckle(P(42.95, o(-1.7), top(42.95, 1.7) - 0.05), [0, 0, -sg]);
       for (const k of [-1, 1]) belts.rbox(P(46.6, o(k * 9.25), -8.5), [0.016, 0.012, 0.004], 0.003, { mat: M("steelDark") });
       // The shoulder harness, stowed: from its anchor over the door's rear corner down the rear door post to a clip.
@@ -264,9 +299,9 @@ export function generate(model) {
       { const w = wallFrame(66.4, 4.2, sg); belts.rbox([0, 0, 0.007], [0.019, 0.03, 0.0013], 0.001, { frame: w, mat: M("chrome") }); belts.rbox([0, 0.2 * IN, 0.0035], [0.012, 0.008, 0.0035], 0.002, { frame: w, mat: M("plasticBlack") }); }
     }
     for (const s of [-1, 1]) {
-      ribbon(belts, [P(78.2, s * 15.5, -4.6), P(76.5, s * 15, -3.35), P(73.5, s * 12.5, -3.05), P(72, s * 10.2, -3.0)], 0.048, web, up);
-      ribbon(belts, [P(78.2, s * 3.2, -4.6), P(76.5, s * 3.6, -3.35), P(73.8, s * 5.8, -3.05), P(72.5, s * 7.4, -3.0)], 0.048, web, up);
-      buckle(P(72.2, s * 8.8, -3.1), unit([0.25, 0, s]));
+      ribbon(belts, [P(78.2, s * 15.5, -4.6), P(76.5, s * 15, -3.35), P(73.5, s * 12.5, -3.05), P(72.2, s * 9.45, -2.9)], 0.048, web, up);
+      ribbon(belts, [P(78.2, s * 3.2, -4.6), P(76.5, s * 3.6, -3.35), P(73.8, s * 5.8, -3.05), P(72.2, s * 7.9, -2.9)], 0.048, web, up);
+      buckle(P(72.2, s * 8.8, -3.1), [0, 0, s]);
     }
   }
 
@@ -274,26 +309,19 @@ export function generate(model) {
   {
     const t = model.part("cabinTrim", I);
     // Dome lamp.
-    const dome = P(52, 0, 36.75);
-    t.rbox(dome, [1.9 * IN, 0.14 * IN, 1.25 * IN], 0.003, { mat: M("cabTrim") });
+    const dome = P(52, 0, 36.81);
+    t.rbox(dome, [1.9 * IN, 0.25 * IN, 1.25 * IN], 0.003, { mat: M("cabTrim") });
     t.rbox(add(dome, [0, -0.006, 0]), [1.6 * IN, 0.16 * IN, 0.98 * IN], 0.004, { mat: M("cabLens") });
-    t.rbox(add(dome, [-2.3 * IN, -0.002, 0]), [0.22 * IN, 0.12 * IN, 0.36 * IN], 0.002, { mat: M("plasticBlack") });
-    // Overhead speaker.
-    t.lathe([[0, 0.0015], [2.3 * IN, 0.0015], [2.3 * IN, 0.004], [2.7 * IN, 0.004], [2.8 * IN, 0.001], [2.8 * IN, -0.002]], { origin: P(41, 0, 36.95), axis: [0, -1, 0], segs: 40, mat: (r) => (r.a < 2.31 * IN && r.b < 0.002 ? M("cabGrille") : M("cabTrim")) });
+    t.rbox(add(dome, [-2.08 * IN, -0.002, 0]), [0.22 * IN, 0.23 * IN, 0.36 * IN], 0.002, { mat: M("plasticBlack") });
     // Sun visors, folded up, on their rods.
     for (const s of [-1, 1]) {
       const c = P(36.2, s * 7.9, 35.55);
       pad(t, { o: c, x: [0, 0, 1], y: [-1, 0, 0], z: [0, -1, 0] }, 4.7 * IN, 2.6 * IN, { r: 0.006, depth: 0.011, corner: 0.022, crown: 0.003, mat: M("cabHeadliner"), piping: M("cabHeadliner"), seg: [56, 6] });
       t.tube([P(33.45, s * 2.6, 35.65), P(33.45, s * 12.9, 35.65)], 0.0035, { segs: 8, mat: M("chrome"), caps: "round" });
-      t.lathe([[0.004, 0], [0.011, 0], [0.011, 0.012], [0.004, 0.03]], { origin: P(33.45, s * 2.6, 36.75), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
+      t.lathe([[0.013, -0.008], [0.013, 0.006], [0.009, 0.009], [0.006, 0.031], [0.004, 0.034], [0, 0.034]], { origin: P(33.45, s * 2.6, 36.85), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
       for (const b of [4.6, 11.2]) t.rbox(P(33.6, s * b, 35.65), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
     }
-    // Wing-root ventilators: the pull-out tubes in the upper corners.
-    for (const s of [-1, 1]) {
-      const w = wallFrame(30.8, 32.3, s), ax = unit([-0.72, -0.22, -s * 0.66]), o = mad(w.o, w.z, 0.02);
-      t.ellipsoid([0, 0, 0.012], [0.042, 0.04, 0.022], { frame: w, mat: M("cabTrim"), segs: 24 });
-      t.lathe([[0.022, 0], [0.026, 0.004], [0.026, 0.05], [0.0285, 0.052], [0.0285, 0.066], [0.0265, 0.068], [0.022, 0.068], [0.022, 0.012], [0, 0.012]], { origin: o, axis: ax, segs: 28, mat: (r) => (r.b < 0.013 && r.a < 0.0221 ? M("cavity") : M("plasticBlack")) });
-    }
+    for (const s of [-1, 1]) ventilator(t, s);
     // Fire extinguisher on the floor between the front seats.
     {
       const o = P(52.5, 0, FLOOR_WL + 1.85), ax = [1, 0, 0];

@@ -1,21 +1,23 @@
 // The 172P's flight and engine controls, each moving piece its own part with its motion as data (geom/pose.js):
 // both control wheels on their shafts, four rudder pedals with toe-brake pivots on their torque tubes, throttle,
-// mixture, carburettor heat, the flap lever and its position pointer, the elevator trim wheel and its pointer in the
+// mixture, carburettor heat, the elevator trim wheel and its pointer in the
 // pedestal, the fuel selector on the floor, the parking brake handle, the hand microphone on its hook.
 //
 // Positions and travels are the ones the sim already uses (web/aircraft/c172-cabin.js YOKE, KNOBS, PEDALS and
 // partTransforms: the wheel 3.2 in fore and aft and 80 degrees either way, throttle 2.4 in, mixture 2.2 in, carb heat
-// 1.8 in, flap lever 1.8 in, pedals 2.2 in, trim wheel 2.6 rad, selector 45 degrees a position), restated here in
+// 1.8 in, pedals 2.2 in, trim wheel 2.6 rad, selector 45 degrees a position), restated here in
 // frame B. Shapes [E] from photographs of 172N/P cabins. Signs: controls.pitch > 0 wheel back, controls.roll > 0
 // wheel turned right, controls.yaw > 0 right pedal forward, throttle / mixture 1 = pushed in, carbHeat 1 = pulled out.
 import { add, mul, mad, unit, cross, linspace, curve, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
+import { PUSH_PULL, TRIM_WHEEL } from "./panel-layout.js";
 import { YOKE, KNOBS, PEDALS } from "../../../../../aircraft/c172-cabin.js";
 import { P, S, FLOOR_WL, PANEL_N, PANEL_U, PANEL_R, panelFrame, onPanel, smoothTube } from "./cabin-kit.js";
 
 export const MATERIALS = [
+  { name: "ctlGrip", baseColor: [0.022, 0.022, 0.024], metallic: 0, roughness: 0.53, coat: 0, kind: "plain", grain: "grip" },
   { name: "ctlYoke", baseColor: [0.022, 0.022, 0.024], metallic: 0, roughness: 0.5, coat: 0, kind: "plain", grain: "pebble" },
   { name: "ctlKnobBlack", baseColor: [0.02, 0.02, 0.022], metallic: 0, roughness: 0.35, coat: 0, kind: "plain" },
-  { name: "ctlKnobRed", baseColor: [0.50, 0.025, 0.02], metallic: 0, roughness: 0.35, coat: 0, kind: "plain" },
+  { name: "ctlKnobRed", baseColor: [0.32, 0.011, 0.007], metallic: 0, roughness: 0.35, coat: 0, kind: "plain" },
   { name: "ctlKnobWhite", baseColor: [0.66, 0.65, 0.60], metallic: 0, roughness: 0.4, coat: 0, kind: "plain" },
   { name: "ctlPedal", baseColor: [0.60, 0.61, 0.61], metallic: 1, roughness: 0.5, coat: 0, kind: "metal", grain: "cast" },
   { name: "ctlPlacard", baseColor: [0.03, 0.03, 0.032], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },   // where placard art goes (see the report)
@@ -44,19 +46,20 @@ export function generate(model) {
     for (const k of [-1, 1]) {
       const pts = [[2.2, 0.15, out - 0.2], [3.6, -0.05, out - 0.25], [4.9, -0.15, out - 0.2], [5.75, 0.7, out - 0.05], [5.95, 2.3, out + 0.1], [5.75, 4.0, out + 0.15], [5.35, YOKE.rise, out + 0.1]].map((a) => L([a[0] * k, a[1], a[2]]));
       const c = curve(pts), n = Math.round(44 * q);
-      yoke.tube(Array.from({ length: n + 1 }, (_, i) => c(i / n)), (t) => { const g = t > 0.5 ? 1 : t / 0.5; return [(0.42 + 0.14 * g) * IN, (0.5 + 0.16 * g) * IN]; }, { segs: 16, mat: M("ctlYoke"), caps: "round", up: PANEL_N });
+      yoke.tube(Array.from({ length: n + 1 }, (_, i) => c(i / n)), (t) => { const g = t > 0.5 ? 1 : t / 0.5; return [(0.42 + 0.14 * g) * IN, (0.5 + 0.16 * g) * IN]; }, { segs: 24, mat: M("ctlGrip"), caps: "round", up: PANEL_N });
       // Finger ridges on the grip's inner side are left to the material's grain; the thumb rest is a small swell.
       yoke.ellipsoid(c(0.94), [0.014, 0.014, 0.016], { mat: M("ctlYoke"), segs: 14 });
     }
     // Push-to-talk on the outboard horn's top.
     const ptt = L([side * 5.45, YOKE.rise + 0.35, out - 0.35]);
-    yoke.lathe([[0, 0.012], [0.0045, 0.012], [0.005, 0.009], [0.005, 0]], { origin: ptt, axis: unit(add(mul(PANEL_U, 0.5), mul(PANEL_N, -0.85))), segs: 12, mat: M("ctlKnobRed") });
+    yoke.lathe([[0.005, 0], [0.005, 0.009], [0.0045, 0.012], [0, 0.012]], { origin: ptt, axis: unit(add(mul(PANEL_U, 0.5), mul(PANEL_N, -0.85))), segs: 12, mat: M("ctlKnobRed") });
     // The bushing the shaft slides in (fixed), proud of the panel.
     fixed.lathe([[0.0145, 0], [0.024, 0], [0.024, 0.004], [0.018, 0.012], [0.0145, 0.012]], { origin: f.o, axis: PANEL_N, segs: 24, mat: M("plasticBlack") });
   }
 
   // ---- Push-pull engine controls ---------------------------------------------------------------------------------------
-  const pushPull = (name, at, input, travelIn, inverted, knob) => {
+  const pushPull = (name, knob) => {
+    const { travel: travelIn, inverted } = PUSH_PULL[name], at = KNOBS[name], input = "controls." + name;
     const f = panelFrame(at[0], at[1]), part = model.part(name, { ...I, anim: { slide: { axis: PANEL_N }, input, gain: (inverted ? -1 : 1) * travelIn * IN, offset: inverted ? travelIn * IN : 0, clamp: [0, travelIn * IN] } });
     // The rod (it runs on ahead through the panel) and the knob, 0.9 in proud when fully in.
     part.tube([toFrame(f, [0, 0, -0.09]), toFrame(f, [0, 0, 0.9 * IN])], 0.0042, { segs: 12, mat: M("chrome"), caps: "none" });
@@ -64,17 +67,17 @@ export function generate(model) {
     // The friction / lock nut on the panel (fixed).
     fixed.lathe([[0.0048, 0], [0.011, 0], [0.011, 0.007], [0.008, 0.012], [0.0048, 0.012]], { origin: f.o, axis: PANEL_N, segs: 18, mat: M("steel") });
   };
-  pushPull("throttle", KNOBS.throttle, "controls.throttle", 2.4, true, (p, f) => {
+  pushPull("throttle", (p, f) => {
     p.lathe([[0.0042, 0], [0.009, 0.001], [0.0125, 0.008], [0.0215, 0.016], [0.0235, 0.024], [0.0225, 0.032], [0.016, 0.0375], [0, 0.039]], { origin: f.o, axis: f.z, segs: 32, mat: M("ctlKnobBlack") });
   });
-  pushPull("mixture", KNOBS.mixture, "controls.mixture", 2.2, true, (p, f) => {
+  pushPull("mixture", (p, f) => {
     // Red, with a scalloped rim (the vernier's grip) and the lock button in its face.
     const n = 12, rim = (a) => 0.0185 + 0.0016 * Math.cos(n * a);
     S(p, (a, h) => { const r = (h < 0.2 ? 0.0085 + (rim(a) - 0.0085) * (h / 0.2) : h > 0.85 ? rim(a) * (1 - 0.35 * ((h - 0.85) / 0.15) ** 2) : rim(a)); return add(f.o, add(mul(f.x, r * Math.cos(a)), add(mul(f.y, r * Math.sin(a)), mul(f.z, h * 0.03)))); }, linspace(0, 2 * Math.PI, 72), linspace(0, 1, 14), { mat: M("ctlKnobRed") }, { away: mad(f.o, f.z, 0.015) });
-    p.lathe([[0, 0.0285], [0.0123, 0.0285]], { origin: f.o, axis: f.z, segs: 24, mat: M("ctlKnobRed") });
-    p.lathe([[0, 0.034], [0.0045, 0.034], [0.005, 0.031], [0.005, 0.028]], { origin: f.o, axis: f.z, segs: 12, mat: M("chrome") });
+    p.lathe([[0.0132, 0.0297], [0.0116, 0.0304], [0.0054, 0.0304], [0.005, 0.029], [0, 0.029]], { origin: f.o, axis: f.z, segs: 24, mat: M("ctlKnobRed") });
+    p.lathe([[0.005, 0.028], [0.005, 0.0325], [0.0045, 0.034], [0.0038, 0.0343], [0, 0.0343]], { origin: f.o, axis: f.z, segs: 12, mat: M("chrome") });
   });
-  pushPull("carbHeat", KNOBS.carbHeat, "controls.carbHeat", 1.8, false, (p, f) => {
+  pushPull("carbHeat", (p, f) => {
     p.rbox([0, 0, 0.011], [0.0155, 0.0155, 0.0095], 0.005, { frame: f, mat: M("ctlKnobBlack"), segs: 4 });
     p.lathe([[0.0042, 0], [0.008, 0.0005], [0.0085, 0.004]], { origin: f.o, axis: f.z, segs: 12, mat: M("ctlKnobBlack") });
   });
@@ -88,43 +91,30 @@ export function generate(model) {
     fixed.lathe([[0.0046, 0], [0.009, 0], [0.009, 0.01], [0.0046, 0.01]], { origin: toFrame(f, [0, 0, -0.012]), axis: ax, segs: 12, mat: M("steelDark") });
   }
 
-  // ---- Flap lever and its position pointer -----------------------------------------------------------------------------
-  {
-    const f = panelFrame(KNOBS.flap[0], KNOBS.flap[1]), tr = 1.8 * IN, down = mul(PANEL_U, -1);
-    const lever = model.part("flapLever", { ...I, anim: { slide: { axis: down }, input: "controls.flaps", gain: tr, clamp: [0, tr] } });
-    // A flat steel arm out of its slot, with the flap-shaped white handle.
-    lever.rbox([0, 0, 0.012], [0.0016, 0.004, 0.014], 0.001, { frame: f, mat: M("steel") });
-    lever.prism([[-0.019, -0.0056], [-0.012, -0.0099], [0.004, -0.0109], [0.017, -0.0072], [0.02, 0], [0.017, 0.0072], [0.004, 0.0109], [-0.012, 0.0099], [-0.019, 0.0056]], { frame: { o: toFrame(f, [0, 0, 0.034]), x: f.z, y: f.x, z: f.y }, z0: -0.0034, z1: 0.0034, bevel: 0.0016, bevelSegs: 3, mat: M("ctlKnobWhite"), smoothOutline: true });
-    // The gate: a slotted plate with the four detent notches (0, 10, 20, 30) on its right edge; the pointer rides the left slot.
-    const slot = (x0) => fixed.rbox([x0, -tr / 2, 0.0012], [0.0028, tr / 2 + 0.008, 0.0004], 0.0003, { frame: f, mat: M("cavity"), segs: 1 });
-    fixed.prism(roundRect(0.021, tr / 2 + 0.017, 0.004, 4, [-0.004, -tr / 2]), { frame: f, z0: -0.0005, z1: 0.0012, bevel: 0.0005, bevelSegs: 1, mat: M("anodisedBlack") });
-    slot(0); slot(-0.014);
-    for (let k = 0; k < 4; k++) fixed.rbox([0.0045, -tr * k / 3, 0.0013], [0.003, 0.0034, 0.0004], 0.0003, { frame: f, mat: M("cavity"), segs: 1 });
-    const ptr = model.part("flapPointer", { ...I, anim: { slide: { axis: down }, input: "flaps", map: [[0, 0], [30 * DEG, tr]] } });
-    ptr.prism([[-0.0045, 0], [0.003, -0.0028], [0.003, 0.0028]], { frame: { ...f, o: toFrame(f, [-0.014, 0, 0.0012]) }, z0: 0, z1: 0.0022, bevel: 0.0005, bevelSegs: 1, mat: M("ctlKnobWhite") });
-  }
-
   // ---- Pedestal, trim wheel, fuel selector -----------------------------------------------------------------------------
   {
     // The pedestal under the panel's middle: a moulded housing leaning aft, the trim wheel standing out of its left side.
     // The wheel's axle: [GEOM] has it at FS 21.2, WL -9.2, where it would be buried in the housing's foot; raised 2.2 in
     // so a third of the wheel stands out of the aft face, as on the aircraft.
-    const top = onPanel(0, PANEL_WLB + 0.2, 0), hub = P(21.15, KNOBS.trim[0], KNOBS.trim[1] + 2.2);
+    const top = onPanel(0, PANEL_WLB + 0.2, 0), hub = P(...TRIM_WHEEL.hub);
     const foot = P(22.6, 0, FLOOR_WL), ax = unit([top[0] - foot[0], top[1] - foot[1], 0]), fz = cross([0, 0, 1], ax);   // fz: the housing's aft face normal
     const f = { o: mad(foot, ax, 0), x: [0, 0, 1], y: ax, z: fz };
     const H = Math.hypot(top[0] - foot[0], top[1] - foot[1]);
     fixed.rbox([0, H / 2, -0.035], [3.5 * IN, H / 2 + 0.01, 0.055], 0.012, { frame: f, mat: M("plasticBlack"), segs: 4 });
     // The wheel: a knurled disc on a lateral axle, a third of it showing through the housing's slot.
     const wheel = model.part("trimWheel", { ...I, anim: { hinge: { point: hub, axis: [0, 0, 1] }, input: "controls.trim", gain: 2.6 } });
-    const R = 2.55 * IN, teeth = 40;
+    const R = TRIM_WHEEL.radius * IN, teeth = 40;
     S(wheel, (a, w) => { const r = R * (1 - 0.06 * w * w) + 0.0011 * Math.cos(teeth * a); return [hub[0] + r * Math.cos(a), hub[1] + r * Math.sin(a), hub[2] + w * 0.0085]; }, linspace(0, 2 * Math.PI, teeth * 6), linspace(-1, 1, 6), { mat: M("ctlKnobBlack") }, { away: hub });
     for (const s of [-1, 1]) wheel.lathe([[0.004, 0.0085], [R * 0.93, 0.0085]], { origin: hub, axis: [0, 0, s], segs: 48, mat: M("ctlKnobBlack") });
     wheel.tube([add(hub, [0, 0, -0.02]), add(hub, [0, 0, 0.02])], 0.004, { segs: 10, mat: M("steelDark") });
-    // The slot's surround and the trim position indicator beside it: a window with a pointer that slides (nose up = up...
-    // [GEOM] partTransforms moves it down with nose-up trim; kept).
+    // Aft edge of the wheel moves down for nose-up trim. The pointer follows the wheel.
     const hh = (hub[0] - foot[0]) * ax[0] + (hub[1] - foot[1]) * ax[1], bx = KNOBS.trim[0] * IN;
     fixed.rbox([bx, hh, 0.0203], [0.0125, R * 0.8, 0.0012], 0.001, { frame: f, mat: M("cavity"), segs: 1 });
     fixed.rbox([bx + 0.034, hh + 0.012, 0.0205], [0.0085, 0.036, 0.0016], 0.0012, { frame: f, mat: M("ctlPlacard") });
+    for (let tick = -5; tick <= 5; tick++) {
+      const length = tick === 0 ? 0.007 : Math.abs(tick) === 5 ? 0.005 : 0.003;
+      fixed.rbox([bx + 0.042 - length / 2, hh + 0.012 + tick * 0.22 * IN, 0.0222], [length / 2, 0.00038, 0.0002], 0.0001, { frame: f, mat: M("ctlKnobWhite"), segs: 1 });
+    }
     const tp = model.part("trimPointer", { ...I, anim: { slide: { axis: mul(ax, -1) }, input: "controls.trim", gain: 1.1 * IN } });
     tp.rbox([bx + 0.034, hh + 0.012, 0.0226], [0.0075, 0.0016, 0.0008], 0.0006, { frame: f, mat: M("ctlKnobWhite"), segs: 1 });
     // Fuel selector: a round plate on the floor plinth and a pointer handle (OFF, LEFT, BOTH, RIGHT: 45 degrees a step).

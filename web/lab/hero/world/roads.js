@@ -678,7 +678,18 @@ export default async function roadsPart(ctx, shared) {
     const pass = enc.beginRenderPass({ label: "road decals", colorAttachments: [g.albedoView, g.normalView, g.matView].map((view) => ({ view, loadOp: "load", storeOp: "store" })) });
     pass.setPipeline(decalPipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, gD);
     pass.setVertexBuffer(0, segBuf); pass.setIndexBuffer(boxIndex, "uint16");
-    for (const c of decalDraws) pass.drawIndexed(36, c.count, 0, 0, c.first);
+    // Adjacent visible cells can share a draw. Keep the original instance
+    // order, including where a major road covers a minor one.
+    let first = 0, count = 0;
+    for (const c of decalDraws) {
+      if (first + count !== c.first) {
+        if (count) pass.drawIndexed(36, count, 0, 0, first);
+        first = c.first;
+        count = 0;
+      }
+      count += c.count;
+    }
+    if (count) pass.drawIndexed(36, count, 0, 0, first);
     pass.end();
     encodeLate(enc);
   }

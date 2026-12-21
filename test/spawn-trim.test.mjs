@@ -1,6 +1,7 @@
 // A position link above the pattern is a cruise, and it starts in trim. The documented eclipse link (docs/deeplinks.md:
 // a C172 over Cleveland at 3000 m) used to open with the final approach's nose-up trim at 120 kt: hands off it reached
 // +35 degrees of pitch and 37 kt within fourteen seconds. The page now solves the start with the core (spawn-trim.js).
+import { KINDS } from "../web/gfx/jobkinds.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -77,6 +78,13 @@ function onPath(c) {
   return { out, above: x.altitude - (groundAt(thr.lat, thr.lon) + TCH + out * Math.tan(GPA * DEG)), across: e * Math.cos(b) - n * Math.sin(b) };
 }
 const pathAngle = (c) => Math.asin(c.get("vertical_speed") / c.get("true_airspeed")) / DEG;
+
+test("the startup worker solves the same approach as the live core", async () => {
+  const path = { end: rw16.end, other: rw16.other, metres: 1852, tch: TCH, angle: GPA };
+  const wasm = await bytes(at("../web/sim.wasm"));
+  const prepared = await KINDS.approach({ wasm, tileBytes: home.tileBytes, scenario: "", path });
+  assert.deepEqual(structuredClone(prepared), establishFinal(hpn, finalAt(path.metres), GPA));
+});
 
 test("a start on final is established: on the glide path at 65 KIAS with flaps 20, trimmed, and it stays there hands off for a minute", () => {
   assert.equal(GPA, 3, "runway 16's published glide path");

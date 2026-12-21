@@ -69,7 +69,7 @@ export const APPROACH = {
 
 /**
  * Fly the settle from `place` with the attitude held at `pitch` and the throttle at `throttle`. `rows`, when given,
- * is called with (tick, wire) before each step, as a recorder's `note`. Returns how it ended: the indicated airspeed,
+ * is called with (tick, wire, snapshot) before each step, as a recorder's `note`. Returns how it ended: the indicated airspeed,
  * the flight path angle (mean of the last second), the true airspeed's rate over the last two, the trim and the
  * throttle left set (to the wire's thousandth), the distance covered over the ground and the height lost (m).
  * The pitch rate is taken from the attitude's own change: the core's `pitch_rate` is the body's, and reads a turn.
@@ -90,7 +90,7 @@ export function flySettle(core, place, { pitch, throttle, trim }, approach = APP
     const wire = [Math.round(elevator * scale), Math.round(lim(k.roll * (bank - x.roll) - k.rollRate * rollRate) * scale), Math.round(rudder * scale),
       Math.round(t * scale), Math.round(throttle * scale), 0, 0, approach.flaps, scale, 0, mags, fuel, 2992];
     if (i === steps - 2 * second) speedThen = x.true_airspeed;
-    rows?.(x.tick, wire);
+    rows?.(x.tick, wire, x);
     core.step(approach.every, wire);
     before = x; x = core.snapshot();
     if (i >= steps - second) angle += Math.asin(x.vertical_speed / x.true_airspeed) / second;
@@ -119,7 +119,12 @@ export function establishFinal(core, placeAt, angle, approach = APPROACH) {
     const error = [r.speed - want.speed, r.angle - want.angle, r.slowing];
     if (trials >= approach.trials || (Math.abs(error[0]) < c.speed && Math.abs(error[1]) < c.angle && Math.abs(error[2]) < c.steady)) break;
     const step = approach.correct.map((row) => row[0] * error[0] + row[1] * error[1] + row[2] * error[2]);
-    speed -= step[0]; pitch -= step[1];
+    // The sensitivities are local. Keep the next trial inside the
+    // airborne envelope if wind shear makes the last sample unsteady.
+    if (!step.every(Number.isFinite)) break;
+    speed -= Math.max(-5, Math.min(5, step[0]));
+    speed = Math.max(0.75 * want.speed, Math.min(1.5 * want.speed, speed));
+    pitch = Math.max(-0.12, Math.min(0.2, pitch - step[1]));
     throttle = Math.max(0, Math.min(1, Math.round((throttle - step[2]) * 1000) / 1000));
   }
   // The same seconds from further out and higher end at the point asked for: the glide path is `covered` lower there.
@@ -152,4 +157,11 @@ export function trimCruise(core, place, throttle = 1) {
     speed -= 6 * KT;
   }
   return best;
+}
+
+// Solve the equilibrium in the mean air column. A short gust in the last
+// two seconds would look like sustained acceleration to the Newton step.
+// The recorded lead-in and pilot flight both use the original scenario.
+export function trimAir(text) {
+  return text.split("\n").filter(line => !/^wx (gust|turbulence|thermals|microburst)\b/.test(line.trim())).join("\n");
 }

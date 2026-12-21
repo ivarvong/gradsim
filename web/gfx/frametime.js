@@ -13,6 +13,12 @@ export function frameTimes(seconds = 4) {
       let total = 0;
       for (let k = ring.length - 1; k >= 0; k--) { total += ring[k]; if (total > seconds * 1000) { ring.splice(0, k); break; } }
     },
+    // Count frames over elapsed time. A median of 16.7 ms can hide many
+    // 33 ms frames and the pacer's target is only a requested cadence.
+    fps() {
+      const elapsed = ring.reduce((sum, dt) => sum + dt, 0);
+      return elapsed > 0 ? 1000 * ring.length / elapsed : 0;
+    },
     stats() { return intervalStats(ring); },
   };
 }

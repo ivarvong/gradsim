@@ -6,6 +6,9 @@ function sixPack({ readings: r }) {
   if (!r) return null;
   const round = (n, step = 1) => Number.isFinite(n) ? Number((Math.round(n / step) * step).toFixed(2)) : null;
   return {
+    ...(r.nav ? { nav: { mode: r.nav.mode, frequencyMHz: r.nav.freq || null, obs: r.nav.obs,
+      needle: r.nav.valid ? round(r.nav.needle, 0.05) : null,
+      glideSlope: r.nav.glideslopeValid ? round(r.nav.glideslope, 0.05) : null } } : {}),
     kias: round(r.airspeed), altitudeFt: round(r.altitude, 10), settingInHg: round(r.setting, 0.01),
     vsiFpm: round(r.vsi, 50), pitchDeg: round(r.pitch, 0.5), bankDeg: round(r.bank, 0.5),
     headingDeg: round(r.heading), compassDeg: round(r.compass), headingRef: r.headingRef,

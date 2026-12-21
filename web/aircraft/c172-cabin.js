@@ -1,14 +1,16 @@
 // The Cessna 172's cabin as a mesh, built from the stations and waterlines of c172-geometry.js: the instrument panel
 // and its instruments, glareshield, one-piece windscreen, door posts, doors and windows, headliner, floor, seats,
 // pedestal, and the controls that move (control wheels on their shafts, throttle, mixture, flap lever, trim wheel, fuel
-// selector, rudder pedals). Pure: no GL here. aircraft/c172-cockpit.js draws it.
+// selector, rudder pedals). The production cockpit shares the panel dimensions
+// below. buildCabin is retained for the legacy aircraft lab and its tests.
 //
 // A vertex is 12 floats: position (body axes, metres), normal, uv, material, instrument, part, occlusion.
 // Every surface is wound so its front faces the way its normal points (checked in test/cockpit.test.mjs).
-import { IN, at, EYE, PANEL, panelFS, GLARE, COMPASS, glareWL, topWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
+import { IN, at, EYE, PANEL, panelFS, GLARE, glareProfile, COMPASS, glareWL, topWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
+import { RADIO_BL, RADIO_HALF, RADIOS, radioFurniture } from "./c172-radios.js";
 import { INST } from "./c172-faces-glsl.js";
 
-export const MAT = { face: 0, panel: 1, bezel: 2, glare: 3, trim: 4, liner: 5, seat: 6, carpet: 7, black: 8, metal: 9, red: 10, white: 11, rubber: 12, label: 13, screen: 14, lens: 15, glass: 16, window: 17, post: 18 };
+export const MAT = { face: 0, panel: 1, bezel: 2, glare: 3, trim: 4, liner: 5, seat: 6, carpet: 7, black: 8, metal: 9, red: 10, white: 11, rubber: 12, label: 13, screen: 14, lens: 15, glass: 16, window: 17, post: 18, vent: 19 };
 export const PARTS = { count: 16, fixed: 0, yokeL: 1, yokeR: 2, throttle: 3, mixture: 4, carbHeat: 5, flapLever: 6, flapPointer: 7, trimWheel: 8, trimPointer: 9, fuelSelector: 10, pedalLL: 11, pedalLR: 12, pedalRL: 13, pedalRR: 14 };
 
 const RAD = Math.PI / 180;
@@ -41,11 +43,11 @@ const R3 = 3.125 / 2, R2 = 1.0;
 export const INSTRUMENTS = [
   ["asi", -13.1, 11.3, R3], ["attitude", -9.5, 11.3, R3], ["alt", -5.9, 11.3, R3],
   ["tc", -13.1, 7.35, R3], ["dg", -9.5, 7.35, R3], ["vsi", -5.9, 7.35, R3],
-  ["cdi", -2.2, 11.3, R3], ["tach", -5.7, 3.15, R3],
+  ["cdi", -2.2, 11.3, R3], ["cdi2", -2.2, 7.35, R3], ["tach", -5.7, 3.15, R3],
   ["clock", -17.0, 10.5, 1.05], ["fuel", -18.5, 7.6, R2], ["oil", -16.25, 7.6, R2], ["amm", -18.5, 5.2, R2], ["suction", -16.25, 5.2, R2],
 ];
 /** Holes in the panel's sheet (the shader cuts them): [BL, WL, radius], inches. */
-export const HOLES = INSTRUMENTS.map(([, b, w, r]) => [b, w, r * 1.02]).concat([[-2.2, 7.35, R3 * 1.02]]);
+export const HOLES = INSTRUMENTS.map(([, b, w, r]) => [b, w, r * 1.02]);
 /** Control wheel shafts: BL, WL where they leave the panel; and the controls' places on the lower panel. */
 export const YOKE = { bl: 9.5, wl: 3.4, shaft: 0.55, out: 7.5, travel: 3.2, turn: 80 * RAD, span: 5.6, rise: 5.2 };
 export const KNOBS = { carbHeat: [-3.4, -2.6], throttle: [0, -2.9], mixture: [3.2, -2.9], flap: [7.6, -1.6], trim: [-2.4, -9.2], fuel: [29, 0] };
@@ -225,21 +227,29 @@ export function buildCabin(tier = "high") {
     // Mounting screws at the corners of the 3 1/8 in pattern.
     if (r > 1.2 && K >= 1) { set(MAT.black); for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) lathe(onPanel(b + sx * r * 1.0, w + sy * r * 1.0), N, [[0, 0.11 * IN], [0.04 * IN, 0.10 * IN], [0.05 * IN, 0.0001]], K > 1 ? 8 : 6); }
     // Knobs: the altimeter's setting, the directional gyro's and the course indicator's, the attitude's.
-    const knob = name === "alt" || name === "dg" || name === "attitude" ? [-0.92, -0.92] : name === "cdi" ? [-0.92, -0.92] : null;
+    const knob = name === "alt" || name === "dg" || name === "attitude" ? [-0.92, -0.92] : name === "cdi" || name === "cdi2" ? [-0.92, -0.92] : null;
     if (knob) { set(MAT.black); lathe(onPanel(b + knob[0] * r * (name === "attitude" ? 0 : 1), w + knob[1] * r * (name === "attitude" ? 1.12 : 1)), N, [[0, 0.20 * IN], [0.30 * IN, 0.22 * IN], [0.42 * IN, 0.19 * IN], [0.45 * IN, 0.0001]], seg(12, 8)); }
   }
-  // The empty position under the course indicator: a blanking plate.
-  set(MAT.black); disc(onPanel(-2.2, 7.35, -0.03), PANEL_R, PANEL_U, R3 * 1.02 * IN, seg(24, 12));
-  set(MAT.bezel); lathe(onPanel(-2.2, 7.35), N, [[0.0, R3 * 1.12 * IN], [0.05 * IN, R3 * 1.10 * IN], [0.05 * IN, R3 * 0.98 * IN], [-0.03 * IN, R3 * 0.98 * IN]], seg(28, 12));
-
-  // The radio stack: trays standing a little proud of the panel, their displays dark (nothing in the sim drives them).
-  const stack = [[13.0, 1.3], [11.05, 2.3], [8.5, 2.0], [6.25, 2.0], [4.25, 1.6]];
-  for (const [w, h] of stack) {
-    const c = onPanel(3.6, w, 0.1);
-    set(MAT.black); rbox(c, PANEL_R, PANEL_U, N, [3.1 * IN, h / 2 * IN * 0.96, 0.12 * IN], 10, 12, 6);
-    set(MAT.screen); rect(onPanel(3.1, w + h * 0.12, 0.235), PANEL_R, PANEL_U, 2.2 * IN, h * 0.22 * IN);
+  // The radio stack: the first NAV/COM display is driven by the receiver.
+  for (const [index, [name, w, h]] of RADIOS.entries()) {
     set(MAT.black);
-    if (h > 1.5) for (const kx of [5.9, 1.2]) lathe(onPanel(kx, w - h * 0.24, 0.2), N, [[0, 0.24 * IN], [0.28 * IN, 0.25 * IN], [0.36 * IN, 0.21 * IN], [0.38 * IN, 0.0001]], seg(12, 8));
+    rbox(onPanel(RADIO_BL, w, 0.1), PANEL_R, PANEL_U, N, [3.1 * IN, h * 0.48 * IN, 0.12 * IN], 10, 12, 6);
+    set(MAT.screen, 0, index);
+    rect(onPanel(RADIO_BL, w, 0.23), PANEL_R, PANEL_U, RADIO_HALF * IN, h * 0.46 * IN);
+    const { knobs, buttons } = radioFurniture(name, h);
+    for (const [dx, dy, width, height] of buttons) {
+      set(MAT.bezel);
+      rbox(onPanel(RADIO_BL + dx, w + dy, 0.28), PANEL_R, PANEL_U, N, [width * IN / 2, height * IN / 2, 0.08 * IN], 6, 6, 4);
+    }
+    for (const [dx, dy, r, concentric] of knobs) {
+      set(MAT.black);
+      const c = onPanel(RADIO_BL + dx, w + dy, 0.23);
+      lathe(c, N, [[0, r * IN], [0.22 * IN, r * IN], [0.25 * IN, r * 0.9 * IN], [0.26 * IN, 0.0001]], seg(16, 8));
+      if (concentric) {
+        set(MAT.bezel);
+        lathe(c, N, [[0.25 * IN, r * 0.63 * IN], [0.45 * IN, r * 0.63 * IN], [0.48 * IN, 0.0001]], seg(14, 8));
+      }
+    }
   }
   // The right side: the map compartment's door.
   set(MAT.bezel); rbox(onPanel(13.2, 7.2, 0.02), PANEL_R, PANEL_U, N, [5.0 * IN, 2.6 * IN, 0.06 * IN], 12, 12, 6);
@@ -281,29 +291,52 @@ export function buildCabin(tier = "high") {
   // ---- Glareshield: the padded shelf, its rolled lip, and its underside back to the panel. ----
   set(MAT.glare);
   {
-    const nu = seg(36), top = seg(8), roll = seg(8, 5), under = 2, nv = top + roll + under, r = GLARE.roll;
-    grid(nu, nv, (u, w) => {
-      const b = lerp(-GLARE.halfWidth, GLARE.halfWidth, u), j = Math.round(w * nv), base = screenBaseFS(b) - 0.4, lip = GLARE.lipFS;
-      if (j <= top) { const f = lerp(base, lip - r, j / top); return at(f, b, glareWL(Math.max(f, base + 0.4), b)); }
-      const h = glareWL(lip, b);
-      if (j <= top + roll) { const a = (j - top) / roll * Math.PI; return at(lip - r + r * Math.sin(a), b, h - r + r * Math.cos(a)); }
-      return at(lerp(lip - r, panelFS(h - 2 * r) - 0.05, (j - top - roll) / under), b, h - 2 * r);
+    const top = seg(8), roll = seg(8, 5), under = 2, nv = top + roll + under;
+    grid(seg(56), nv, (u, w) => {
+      const j = Math.round(w * nv);
+      const profile = j <= top ? j / top : j <= top + roll ? 1 + (j - top) / roll : 2 + (j - top - roll) / under;
+      return at(...glareProfile(lerp(-GLARE.halfWidth, GLARE.halfWidth, u), profile));
     }, { dir: [-0.3, 0, -1] });
   }
-  // The seal at the windscreen's base: from the shelf's far edge forward under the cowl's skin, where the deck curls
-  // up into the glass. Without it a sight line just over the shelf's edge runs in under the skin.
-  set(MAT.black);
-  grid(seg(20), 1, (u, w) => {
-    const b = lerp(-14, 14, u), base = screenBaseFS(b) - 0.4, far = base - 2.6;
-    return w < 0.5 ? at(base, b, glareWL(base + 0.4, b)) : at(far, b, topWL(far, b) - 0.15);
+  // Close the windscreen reveal against the cowl, including the curved
+  // shoulders. A square firewall behind this seam was visible from the seat.
+  set(MAT.glare);
+  grid(seg(56), 2, (u, w) => {
+    const [f, b, z] = glareProfile(lerp(-GLARE.halfWidth, GLARE.halfWidth, u), 0);
+    return at(f - 3.4 * w, b, lerp(z, Math.min(z - 0.2, (topWL(f - 3.4, b) ?? z - 2) - 0.2), w));
   }, { dir: [-0.3, 0, -1] });
+  for (const side of [-1, 1]) {
+    set(MAT.trim);
+    rbox(at(21.7, side * 20.02, 2.65), [1, 0, 0], [0, 0, -1], [0, side, 0], [6.1 * IN, 9.25 * IN, 0.49 * IN], 12, 10, 4);
+    // Return the windscreen sill into the door post. The shelf and
+    // firewall alone leave an open line of sight down the outside skin.
+    set(MAT.trim);
+    grid(seg(24), 3, (u, w) => {
+      const f = lerp(6, SCREEN.postFootFS + 1, u);
+      const b = lerp(16.5, SCREEN.postBL, Math.min(1, u * 2.7));
+      return at(f, side * (b - 0.32 * w), lerp(5, lerp(12.0, SCREEN.footWL, u), w));
+    }, { toward: MIDDLE });
+    set(MAT.post);
+    tube(curve(u => at(lerp(6, SCREEN.postFootFS + 1, u),
+      side * (lerp(16.5, SCREEN.postBL, Math.min(1, u * 2.7)) - 0.32),
+      lerp(12, SCREEN.footWL, u)), seg(20)), 0.24 * IN, 0.25 * IN, seg(8, 6));
+    set(MAT.vent);
+    const b = 7.5 * side, f = screenBaseFS(b) + 1.65;
+    const vent = at(f, b, glareWL(f, b) + 0.035);
+    rbox(vent, [0, 1, 0], [1, 0, 0], [0, 0, -1], [2.2 * IN, 0.4 * IN, 0.04 * IN], 12, 10, 4);
+    set(MAT.glare);
+    for (let i = -5; i <= 5; i++) {
+      const offset = side * i * 0.39;
+      tube([at(f - 0.36, b + offset, glareWL(f, b) + 0.09), at(f + 0.36, b + offset, glareWL(f, b) + 0.09)], 0.03 * IN, 0.04 * IN, 6);
+    }
+  }
   // The flood lamps under the lip: small lenses facing down the panel (uv.x: 1 / the lens's area).
   set(MAT.lens);
   for (const p of LAMPS.flood) { const hx = 0.5 * IN, hy = 0.12 * IN; poly([[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([y, x]) => [p[0] + x, p[1] + y, p[2] - 0.002]), [0, 0, 1], () => [1 / (4 * hx * hy), 0]); }
   // The magnetic compass on the glareshield's crown.
   {
     const c = at(COMPASS.fs, COMPASS.bl, COMPASS.wl), ex = [0, 1, 0], ey = [0, 0, -1], ez = [-1, 0, 0];
-    set(MAT.black); rbox(c, ex, ey, ez, [COMPASS.half[1] * IN, COMPASS.half[2] * IN, COMPASS.half[0] * IN], 5, 14, 8);
+    set(MAT.post); rbox(c, ex, ey, ez, [COMPASS.half[1] * IN, COMPASS.half[2] * IN, COMPASS.half[0] * IN], 5, 14, 8);
     set(MAT.black); tube([at(COMPASS.fs, 0, GLARE.baseWL + 0.9), at(COMPASS.fs, 0, GLARE.baseWL - 0.3)], 0.45 * IN, 0.45 * IN, 8);
     set(MAT.face, 0, INST.compass); rect(add3(c, mul(ez, 1.32 * IN)), ex, ey, 1.15 * IN, 0.62 * IN);
     set(MAT.glass, 0, INST.compass); rect(add3(c, mul(ez, 1.36 * IN)), ex, ey, 1.15 * IN, 0.62 * IN);
@@ -323,7 +356,7 @@ export function buildCabin(tier = "high") {
 
   // ---- Walls, doors and windows. ----
   const wallBL = (w) => lerp(CABIN.floorHalfWidth, CABIN.halfWidth + 0.45, Math.min(1, Math.max(0, (w - CABIN.floorWL) / (CABIN.sillWL - CABIN.floorWL))) ** 0.6);
-  const sillAt = (f) => (f < SCREEN.postFootFS ? glareWL(GLARE.lipFS, CABIN.halfWidth) + 0.3 : CABIN.sillWL);
+  const sillAt = (f) => (f < SCREEN.postFootFS ? glareWL(GLARE.lipFS, CABIN.halfWidth) - 0.3 - 0.42 * Math.max(0, GLARE.lipFS - f) : CABIN.sillWL);
   for (const s of [-1, 1]) {
     // Below the sill, from the firewall to the baggage wall.
     set(MAT.trim);
@@ -367,7 +400,7 @@ export function buildCabin(tier = "high") {
   set(MAT.carpet);
   grid(seg(12), seg(6), (u, w) => at(lerp(3.7, CABIN.aftFS + 4, u), lerp(-CABIN.floorHalfWidth - 0.3, CABIN.floorHalfWidth + 0.3, w), CABIN.floorWL), { dir: [0, 0, -1] });
   set(MAT.black);
-  poly([at(3.7, -20.5, CABIN.floorWL), at(3.7, 20.5, CABIN.floorWL), at(3.7, 20.5, 11.5), at(3.7, -20.5, 11.5)], [-1, 0, 0]);
+  poly([at(3.7, -20.5, CABIN.floorWL), at(3.7, 20.5, CABIN.floorWL), at(3.7, 20.5, 6), at(3.7, 14, 11.5), at(3.7, -14, 11.5), at(3.7, -20.5, 6)], [-1, 0, 0]);
   // The pedestal under the panel's centre, with the trim wheel and its indicator, and the fuel selector on the floor.
   set(MAT.panel);
   rbox(at(20.6, 0, -8.6), norm([1, 0, 0.35]), [0, 1, 0], norm([-0.35, 0, 1]), [2.3 * IN, 4.3 * IN, 3.6 * IN], 8, 14, 8);

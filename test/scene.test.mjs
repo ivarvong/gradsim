@@ -16,7 +16,7 @@ import { elongation } from "../web/gfx/moon.js";
 
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 const regions = read("../web/world/regions.json");
-const worlds = ["../web/world/world.json", "../web/world/nyc/world.json", "../web/world/kbab/world.json", "../web/world/bkl/world.json", "../web/world/conus/world.json"].map(read);
+const worlds = regions.regions.map(r => read("../web/world/" + r.manifest));
 const catalog = catalogFromWorld(regions, worlds[0].ephemeris);
 
 test("the ephemeris window is one bake, shared by every region", () => {
@@ -55,6 +55,11 @@ test("a query with no scene is the launcher, and the flight tools still open the
   assert.equal(roundTrip("?mode=flight").place, "hpn");
   assert.equal(roundTrip("?vehicle=sr71&start=final").vehicle, "sr71");
   assert.equal(roundTrip("?vehicle=sr71&start=final").start, "final");
+  for (const start of ["downwind", "power180", "ils"]) {
+    assert.equal(roundTrip("?mode=flight&place=kjac&start=" + start + "&show=energy,pattern").start, start);
+    assert.equal(parseScene("?mode=flight&vehicle=sr71&start=" + start, catalog).ok, false);
+  }
+  assert.equal(parseScene("?mode=flight&place=bkl&start=ils", catalog).ok, false);
   assert.equal(roundTrip("?place=kbab&mode=flight").place, "kbab");
   assert.equal(roundTrip("?place=nyc").kind, "observe");
   assert.equal(roundTrip("?place=nyc").place, "nyc");
@@ -287,8 +292,23 @@ test("a vehicle chooses flight, also with a place: the SR-71 at Beale", () => {
   assert.equal(beale.vehicle, "sr71");
   assert.equal(beale.place, "kbab");
   assert.equal(buildUrl(beale, catalog), "?mode=flight&place=kbab&vehicle=sr71&v=1");
+  for (const start of ["downwind", "power180", "ils"]) {
+    assert.equal(roundTrip("?mode=flight&place=kjac&start=" + start + "&show=energy,pattern").start, start);
+    assert.equal(parseScene("?mode=flight&vehicle=sr71&start=" + start, catalog).ok, false);
+  }
+  assert.equal(parseScene("?mode=flight&place=bkl&start=ils", catalog).ok, false);
   assert.equal(roundTrip("?place=kbab&start=final").kind, "flight");
+  for (const start of ["downwind", "power180", "ils"]) {
+    assert.equal(roundTrip("?mode=flight&place=kjac&start=" + start + "&show=energy,pattern").start, start);
+    assert.equal(parseScene("?mode=flight&vehicle=sr71&start=" + start, catalog).ok, false);
+  }
+  assert.equal(parseScene("?mode=flight&place=bkl&start=ils", catalog).ok, false);
   assert.equal(roundTrip("?place=kbab&view=chase").kind, "flight");
+  for (const start of ["downwind", "power180", "ils"]) {
+    assert.equal(roundTrip("?mode=flight&place=kjac&start=" + start + "&show=energy,pattern").start, start);
+    assert.equal(parseScene("?mode=flight&vehicle=sr71&start=" + start, catalog).ok, false);
+  }
+  assert.equal(parseScene("?mode=flight&place=bkl&start=ils", catalog).ok, false);
   assert.equal(roundTrip("?place=kbab").kind, "observe", "a place alone is still the sky");
   // A vehicle somewhere with no runway is the flight error, which names where to fly, not "observe mode has no vehicle".
   const nyc = parseScene("?vehicle=sr71&place=nyc", catalog);

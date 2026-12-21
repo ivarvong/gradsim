@@ -127,23 +127,20 @@ export const STANDARD_RATE_RAD = STANDARD_RATE * DEG;
 
 // ---- Magnetic compass ---------------------------------------------------------------------------------
 //
-// A wet compass card, lagged, with the two errors [PHAK] chapter 8 actually describes:
-// northerly turning error and the acceleration error. The amount of lead or lag "is approximately
-// equal to the latitude". ANDS: on an east or west heading, accelerate and the card swings toward
-// north. The latitude scale of the acceleration error is an ESTIMATE (the handbook gives the sign
-// and the headings, not a degrees-per-g figure); one g forward on east equals the latitude in degrees,
-// the same scale as the turning rule.
-
-/**
- * Compass deviation in degrees, added to the magnetic heading to get the card's unsettled target.
- * `magDeg` magnetic heading, `turnRate` rad/s right-positive, `ax` forward specific force in m/s^2
- * (positive forward), `latDeg` geodetic latitude in degrees (north positive).
- */
-export function compassDeviation(magDeg, turnRate, ax, latDeg) {
-  const h = magDeg * DEG;
-  const turn = -latDeg * Math.cos(h) * (turnRate / STANDARD_RATE_RAD);
-  const accel = -latDeg * Math.sin(h) * (ax / 9.80665);
-  return turn + accel;
+// Project a dipole field onto the compass card. Use the simulated specific
+// force, resolved in a level heading frame. A gust can yaw the aircraft
+// sharply without the lateral acceleration of a sustained banked turn.
+// The dipole is an approximation, not a local magnetic survey.
+export function compassDeviation(magDeg, forward, right, latDeg, up = 9.80665) {
+  const h = magDeg * DEG, horizontal = Math.hypot(forward, right);
+  if (horizontal < 1e-6 || up <= 0) return 0;
+  const x = forward / horizontal, y = right / horizontal;
+  const tilt = Math.atan2(horizontal, up);
+  const dip = 2 * Math.tan(Math.max(-85, Math.min(85, latDeg)) * DEG);
+  const northX = Math.cos(h), northY = -Math.sin(h);
+  const delta = (northX * x + northY * y) * (Math.cos(tilt) - 1) + dip * Math.sin(tilt);
+  const indicated = Math.atan2(-(northY + y * delta), northX + x * delta) / DEG;
+  return ((indicated - magDeg + 540) % 360) - 180;
 }
 
 /** Card damping, s. CHOSEN: a wet compass swings and is usable again in about a second. */
@@ -156,8 +153,8 @@ export const compassAt = (tick, heading) => ({ tick, heading: wrap360(heading) }
  * Advance the card. Exact exponential between samples, on simulation ticks, so a pause or a replay
  * restarts it rather than integrating wall-clock time.
  */
-export function compassStep(state, tick, magDeg, turnRate, ax, latDeg, tickHz) {
-  const target = wrap360(magDeg + compassDeviation(magDeg, turnRate, ax, latDeg));
+export function compassStep(state, tick, magDeg, forward, right, latDeg, tickHz, up) {
+  const target = wrap360(magDeg + compassDeviation(magDeg, forward, right, latDeg, up));
   const dt = state ? (tick - state.tick) / tickHz : NaN;
   if (!(dt >= 0) || dt > VSI_RESTART) return compassAt(tick, target);
   if (dt === 0) return state;
@@ -294,7 +291,7 @@ export function readSystems(s, schema, toRunway = null) {
   // makes it past the threshold and right of the centreline. Without it the anchor is taken to be the threshold.
   const [tdAlong, tdAcross] = toRunway ? toRunway(s.touchdown_along, s.touchdown_across) : [s.touchdown_along, s.touchdown_across];
   const td = s.touchdown > 0.5 ? {
-    sinkFpm: s.touchdown_sink_rate / FT * 60, groundKt: s.touchdown_ground_speed / KT, driftKt: s.touchdown_drift / KT,
+    sinkFpm: s.touchdown_sink_rate / FT * 60, groundKt: s.touchdown_ground_speed / KT, driftKt: (toRunway?.driftSign ?? 1) * s.touchdown_drift / KT,
     crabDeg: s.touchdown_crab / DEG, alongFt: tdAlong / FT, acrossFt: tdAcross / FT,
     pitchDeg: s.touchdown_pitch / DEG, bankDeg: s.touchdown_roll / DEG, first: (schema.c172_wheels ?? [])[s.touchdown_wheel] ?? "?",
   } : null;
@@ -357,7 +354,13 @@ export function readPanel(s, state, config, tickHz) {
   const latDeg = (s.lat ?? 0) / DEG;
   const ax = s.specific_force_x ?? 0;
   const powered = (s.bus_voltage ?? 28) >= 18;
-  const compass = compassStep(state?.compass, s.tick, toMag(trueDeg), rate, ax, latDeg, tickHz);
+  const roll = s.roll ?? 0, pitch = s.pitch ?? 0;
+  const ay = s.specific_force_y ?? 0, az = s.specific_force_z ?? -9.80665;
+  const right = ay * Math.cos(roll) - az * Math.sin(roll);
+  const down = ay * Math.sin(roll) + az * Math.cos(roll);
+  const forward = ax * Math.cos(pitch) + down * Math.sin(pitch);
+  const up = ax * Math.sin(pitch) - down * Math.cos(pitch);
+  const compass = compassStep(state?.compass, s.tick, toMag(trueDeg), forward, right, latDeg, tickHz, up);
   const gyro = rateGyroStep(state?.gyro, s.tick, rate / DEG, powered, tickHz);
   const magGyro = toMag(gyroDeg);
   const dg = dgStep(state?.dg, s.tick, magGyro, latDeg, config.cageDg ? compass.heading : null, tickHz);

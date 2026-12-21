@@ -1,11 +1,11 @@
 // Helpers shared by cabin.js and controls.js: oriented surfaces, upholstered pads, webbing, the cabin's inner mould
 // line (the fuselage skin of lines.js set in by the wall's thickness, under the headliner).
 import { add, sub, mul, mad, dot, cross, unit, len, linspace, clamp, curve, IN } from "../../geom/kernel.js";
-import { X, Y, at, skin, skinNormal, gAtY } from "../lines.js";
+import { X, Y, at, skin, skinNormal, gAtY, WALL } from "../lines.js";
 import { PANEL, panelFS } from "../../../../../aircraft/c172-geometry.js";
 
 export const P = at;   // P(FS, BL, WL) inches -> B metres
-export const WALL = 0.016;                 // skin to trim, m
+export { WALL };
 export const FLOOR_WL = -11, HEAD_WL = 37;
 /** The panel's axes in B: R to the right, U up along its face, N its normal (towards the pilot). */
 export const PANEL_R = [0, 0, 1], PANEL_U = [Math.sin(PANEL.lean), Math.cos(PANEL.lean), 0], PANEL_N = [-Math.cos(PANEL.lean), Math.sin(PANEL.lean), 0];
@@ -75,7 +75,11 @@ export function pad(part, f, hx, hy, o = {}) {
   const r = o.r ?? 0.025, depth = o.depth ?? 0.06, corner = Math.max(o.corner ?? 0.05, r + 0.002), crown = o.crown ?? 0.012, v0 = 0.45;
   const d = part.model.detail, NR = Math.round((o.seg?.[0] ?? 72) * Math.sqrt(d)), NV = Math.round((o.seg?.[1] ?? 14) * Math.sqrt(d));
   const arcL = Math.PI / 2 * r, sideL = Math.max(1e-4, depth - r);
-  const ins = o.inset ?? [0.66, 0.8], ax = hx * ins[0], ay = hy * ins[1], mat = o.mat ?? 0, inner = o.inner ?? mat;
+  // Every corner must sit inside the *inset* corner arc as well as the
+  // straight sides. Otherwise the bolster folds back over the centre panel.
+  const ins = o.inset ?? [0.66, 0.8], mat = o.mat ?? 0, inner = o.inner ?? mat;
+  const inset = (half, fraction) => Math.min(half * fraction, half - corner + (corner - r) * 0.55);
+  const ax = inset(hx, ins[0]), ay = inset(hy, ins[1]);
   const pl = o.pleat, sm = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
   const h = (x, y) => {
     let z = crown * (1 - (x / (hx - r)) ** 2) * (1 - (y / (hy - r)) ** 2);
@@ -86,11 +90,23 @@ export function pad(part, f, hx, hy, o = {}) {
     return z;
   };
   const toB = (q) => [f.o[0] + f.x[0] * q[0] + f.y[0] * q[1] + f.z[0] * q[2], f.o[1] + f.x[1] * q[0] + f.y[1] * q[1] + f.z[1] * q[2], f.o[2] + f.x[2] * q[0] + f.y[2] * q[1] + f.z[2] * q[2]];
-  const local = (tt, v) => {
-    const e = rrect(hx, hy, corner, tt);
+  // Match all four seams to the centre grid, vertex for vertex. A single
+  // perimeter fraction on both contours twists the strip at tight corners.
+  const quarter = corner * Math.PI / 4;
+  const a = (hy - corner + quarter) / (4 * (hx + hy - 2 * corner + 2 * quarter));
+  const stops = [-a, a, 0.5 - a, 0.5 + a, 1 - a];
+  const corners = [[ax, -ay], [ax, ay], [-ax, ay], [-ax, -ay], [ax, -ay]];
+  const local = (u, v) => {
+    const i = Math.min(3, Math.floor(u)), t = u - i;
+    const e = rrect(hx, hy, corner, stops[i] + (stops[i + 1] - stops[i]) * t);
     if (v <= v0) {
-      const i = rrect(ax, ay, 0.0001, tt), k = v / v0, x = i.p[0] + (e.p[0] - e.n[0] * r - i.p[0]) * k, y = i.p[1] + (e.p[1] - e.n[1] * r - i.p[1]) * k;
-      return [x, y, h(x, y)];
+      const k = v / v0;
+      const [x, y] = corners[i].map((c, j) => {
+        const inner = c + (corners[i + 1][j] - c) * t;
+        return inner + (e.p[j] - e.n[j] * r - inner) * k;
+      });
+      // The crown runs out at the start of the roll, even at the corners.
+      return [x, y, h(x, y) - k * k * h(e.p[0] - r * e.n[0], e.p[1] - r * e.n[1])];
     }
     const s = (v - v0) / (1 - v0) * (arcL + sideL);
     if (s < arcL) { const a = s / r; return [e.p[0] - e.n[0] * r * (1 - Math.sin(a)), e.p[1] - e.n[1] * r * (1 - Math.sin(a)), -r * (1 - Math.cos(a))]; }
@@ -98,13 +114,22 @@ export function pad(part, f, hx, hy, o = {}) {
   };
   // The centre panel: a rectangular grid (fine across the rolls).
   const nAcross = (len, fineDir) => Math.max(6, Math.round((fineDir && pl ? 2 * len / pl.pitch * 14 : 2 * len / 0.02) * Math.sqrt(d)));
-  S(part, (x, y) => toB([x, y, h(x, y)]), linspace(-ax, ax, nAcross(ax, pl?.along === "x")), linspace(-ay, ay, nAcross(ay, pl && pl.along !== "x")), { mat: inner }, f.z);
-  // The bolster ring, the rolled edge and the sides.
-  const us = linspace(0, 1, NR), vs = [...linspace(0, v0, Math.max(4, Math.round(NV * 0.6))), ...linspace(v0, 1, Math.max(6, NV)).slice(1)];
-  S(part, (u, v) => toB(local(u, v)), us, vs, { mat, probe: [0.13, 0.2] }, f.z);
-  if (o.back !== false) part.polygon(Array.from({ length: 48 }, (_, k) => toB(local(1 - k / 48, 1))), mul(f.z, -1), o.backMat ?? mat);
+  const nx = Math.max(Math.ceil(NR / 4), nAcross(ax, pl?.along === "x"));
+  const ny = Math.max(Math.ceil(NR / 4), nAcross(ay, pl?.along === "y"));
+  S(part, (x, y) => toB([x, y, h(x, y)]), linspace(-ax, ax, nx), linspace(-ay, ay, ny), { mat: inner }, f.z);
+  const us = [0, ...[ny, nx, ny, nx].flatMap((n, i) => linspace(i, i + 1, n).slice(1))];
+  const rollEnd = v0 + (1 - v0) * arcL / (arcL + sideL);
+  const vs = [...linspace(0, v0, Math.max(4, Math.round(NV / 2))), ...linspace(v0, rollEnd, Math.max(5, Math.round(NV / 3))).slice(1), 1];
+  const right = dot(cross(f.x, f.y), f.z) > 0;
+  part.surface((u, v) => toB(local(u, v)), us, vs, { mat, flip: right });
+  if (o.back !== false) {
+    const back = q => part.v(toB(q), mul(f.z, -1), o.backMat ?? mat);
+    const center = back([0, 0, -depth]), rim = us.map(u => back(local(u, 1)));
+    if (right) rim.reverse();
+    for (let k = 1; k < rim.length; k++) part.tri(center, rim[k - 1], rim[k]);
+  }
   if (o.piping !== undefined) {
-    const path = Array.from({ length: NR + 1 }, (_, k) => { const q = local(k / NR, v0 + 0.03); return toB([q[0], q[1], q[2] + 0.0012]); });
+    const path = us.map(u => { const q = local(u, v0 + 0.03); return toB([q[0], q[1], q[2] + 0.0012]); });
     part.tube(path, 0.0026, { segs: 6, mat: o.piping, caps: "none", lod: false });
   }
   return { local, toB, h };

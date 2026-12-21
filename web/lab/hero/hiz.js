@@ -73,18 +73,21 @@ const REDUCE = /* wgsl */`
 const FIRST = REDUCE.replace("var src: texture_2d<f32>;", "var src: texture_depth_2d;").replace("textureLoad(src, min(p + vec2i(x, y), s - 1), 0).r", "textureLoad(src, min(p + vec2i(x, y), s - 1), 0)");
 export const WGSL = { hizReduce: REDUCE, hizFirst: FIRST, hizTest: HIZ_WGSL(0, 0, 1) + "\n@compute @workgroup_size(1) fn main() { _ = hizVisible(vec3f(0.0), 1.0); }" };
 
-export function createHiZ(gpu) {
+export function createHiZ(gpu, { onDemand = false } = {}) {
   const { device } = gpu;
   const pFirst = device.createComputePipeline({ label: "hiz first", layout: "auto", compute: { module: device.createShaderModule({ code: FIRST }), entryPoint: "main" } });
   const pReduce = device.createComputePipeline({ label: "hiz reduce", layout: "auto", compute: { module: device.createShaderModule({ code: REDUCE }), entryPoint: "main" } });
   const ubuf = device.createBuffer({ label: "hiz u", size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const U = new Float32Array(24);
   let t = null, view = null, groups = [], size = [1, 1], levels = 1, depthView = null;
+  // The flight page builds a pyramid only if a module binds it. The lab
+  // still measures the pyramid itself even with every consumer turned off.
+  let requested = !onDemand;
   const out = {
     ubuf,
     /** The uniform as last written (vp, eye + near, size): for tests. */
     state: () => U.slice(),
-    get view() { return view; },
+    get view() { requested = true; return view; },
     get size() { return size; }, get levels() { return levels; },
     /** (Re)allocate for a render size and the depth view it reduces. */
     resize(w, h, depth) {
@@ -104,7 +107,7 @@ export function createHiZ(gpu) {
     },
     /** After the G-buffer: reduce this frame's depth; vpNJ and eye are the frame's (camera-relative, unjittered). */
     encode(enc, vpNJ, eye, near, prof) {
-      if (!t) return;
+      if (!requested || !t) return;
       const cp = enc.beginComputePass({ label: "hiz", timestampWrites: prof?.writes("hiz") });
       for (let k = 0; k < levels; k++) {
         const w = Math.max(1, size[0] >> k), h = Math.max(1, size[1] >> k);

@@ -18,39 +18,12 @@ import { oilTFraction, oilPFraction, OIL_T, OIL_P, SUCTION, CDI_FULL } from "../
 import { ATLAS, PPI, FACE_MARGIN, RADIOS, RADIO_HALF, PLATES, SWITCH, SWITCHES, BREAKER, BREAKERS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC, JACKS, SOCKET,
   KOLLSMAN_DIAL, DUAL_GEO, AI, CDI_FLAG, KNOBS } from "./panel-layout.js";
 
+import { DEFAULT_TEXT, lines, drawRadio, radioText } from "../../../../../aircraft/c172-radios.js";
+export { DEFAULT_TEXT, radioText, radioWindows, radioFurniture } from "../../../../../aircraft/c172-radios.js";
+
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
 const FONT = "'Helvetica Neue', Helvetica, Arial, sans-serif";
-export const INK = "#e8e5db", FACE_BLACK = "#0a0a0b", OVERLAY = "#0d0d0e", GREEN = "#1d9a3a", YELLOW = "#e3b512", RED = "#c8161d", LIT = "#ff5a14", SKY = "#2c6fb8", EARTH = "#5a3b20", CARD = "#cfc9b4";
-export const DEFAULT_TEXT = { registration: "N172GS", hours: "02417.3", com1: ["118.30", "121.70"], nav1: ["110.50", "114.10"], com2: ["124.85", "121.50"], nav2: ["112.30", "108.90"], adf: "350", xpdr: "1200" };
-
-/** Seven-segment characters (digits, minus, blank) with a decimal point: drawn as slanted bars, height h, at left x, baseline y. Returns the advance. */
-const SEG = { 0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc", 8: "abcdefg", 9: "abcdfg", "-": "g", " ": "" };
-function seg7(c, str, x, y, h, color, ghost = "rgba(255,90,20,0.045)") {
-  const w = h * 0.52, t = h * 0.115, sl = 0.10, gap = h * 0.02, adv = w + h * 0.22;
-  const bar = (x0, y0, x1, y1) => {   // a hexagonal bar between two points
-    const dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy), ux = dx / l, uy = dy / l, px = -uy * t / 2, py = ux * t / 2, e = t / 2;
-    c.beginPath(); c.moveTo(x0 + ux * gap, y0 + uy * gap); c.lineTo(x0 + ux * (gap + e) + px, y0 + uy * (gap + e) + py); c.lineTo(x1 - ux * (gap + e) + px, y1 - uy * (gap + e) + py);
-    c.lineTo(x1 - ux * gap, y1 - uy * gap); c.lineTo(x1 - ux * (gap + e) - px, y1 - uy * (gap + e) - py); c.lineTo(x0 + ux * (gap + e) - px, y0 + uy * (gap + e) - py); c.closePath(); c.fill();
-  };
-  let cx = x;
-  for (const ch of String(str)) {
-    if (ch === ".") { c.fillStyle = color; c.beginPath(); c.arc(cx - h * 0.09, y - t / 2, t * 0.62, 0, TAU); c.fill(); continue; }
-    const on = SEG[ch] ?? "";
-    const P = (fx, fy) => [cx + fx * w + (1 - fy) * h * sl, y - (1 - fy) * h];   // fy 0 top .. 1 bottom
-    const S = { a: [P(0, 0), P(1, 0)], b: [P(1, 0), P(1, 0.5)], c: [P(1, 0.5), P(1, 1)], d: [P(0, 1), P(1, 1)], e: [P(0, 0.5), P(0, 1)], f: [P(0, 0), P(0, 0.5)], g: [P(0, 0.5), P(1, 0.5)] };
-    for (const k of "abcdefg") { c.fillStyle = on.includes(k) ? color : ghost; bar(...S[k][0], ...S[k][1]); }
-    cx += adv;
-  }
-  return cx - x;
-}
-const seg7Width = (str, h) => [...String(str)].filter((ch) => ch !== ".").length * (h * 0.52 + h * 0.22);
-
-function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
-function lines(c, s, x, y, px, color, align = "center", weight = 600, lead = 1.12) {
-  c.font = `${weight} ${px}px ${FONT}`; c.textAlign = align; c.textBaseline = "middle"; c.fillStyle = color;
-  String(s).split("\n").forEach((line, i, all) => c.fillText(line, x, y + (i - (all.length - 1) / 2) * px * lead));
-}
-
+export const INK = "#e8e5db", FACE_BLACK = "#0a0a0b", OVERLAY = "#252629", GREEN = "#1d9a3a", YELLOW = "#e3b512", RED = "#c8161d", LIT = "#ff892e", SKY = "#2c6fb8", EARTH = "#5a3b20", CARD = "#cfc9b4";
 /** A dial's tools: unit radius R about the cell's centre; clock angles in degrees; y up. */
 function dial(c, w) {
   const R = w / 2 * FACE_MARGIN;
@@ -75,15 +48,15 @@ const DRAW = {
     d.arc(asiAngle(C172P.vs0), asiAngle(C172P.vfe), 0.885, 0.925, INK);
     d.arc(asiAngle(C172P.vs1), asiAngle(C172P.vno), 0.925, 0.985, GREEN);
     d.arc(asiAngle(C172P.vno), asiAngle(C172P.vne), 0.925, 0.985, YELLOW);
-    for (let v = 40; v <= 200; v += 5) d.tick(asiAngle(v), v % 10 ? 0.80 : 0.74, 0.885, v % 10 ? 0.012 : 0.02);
+    for (let v = 40; v <= 200; v += 5) d.tick(asiAngle(v), v % 10 ? 0.80 : 0.74, 0.885, v % 10 ? 0.016 : 0.026);
     d.tick(asiAngle(C172P.vne), 0.74, 0.995, 0.028, RED);
-    for (let v = 40; v <= 200; v += 20) d.at(String(v), asiAngle(v), 0.58, v >= 100 ? 0.15 : 0.17);
+    for (let v = 40; v <= 200; v += 20) d.at(String(v), asiAngle(v), 0.57, v >= 100 ? 0.175 : 0.195);
     d.text("AIRSPEED", 0, 0.30, 0.085, 600); d.text("KNOTS", 0, -0.34, 0.085, 600);
   },
   alt(c, w) {
     const d = dial(c, w), K = KOLLSMAN_DIAL.window; d.bg();
-    for (let k = 0; k < 50; k++) d.tick(k * 7.2, k % 5 ? 0.86 : 0.78, 0.96, k % 5 ? 0.012 : 0.024);
-    for (let k = 0; k < 10; k++) d.at(String(k), k * 36, 0.635, 0.20);
+    for (let k = 0; k < 50; k++) d.tick(k * 7.2, k % 5 ? 0.86 : 0.78, 0.96, k % 5 ? 0.016 : 0.028);
+    for (let k = 0; k < 10; k++) d.at(String(k), k * 36, 0.62, 0.22);
     d.text("ALT", -0.26, 0.10, 0.10, 600); d.text("100 FEET", 0, 0.36, 0.062, 600);
     d.text("CALIBRATED\nTO\n20,000 FEET", -0.24, -0.26, 0.045, 500);
     d.text("IN.\nHG", K.x - K.hw - 0.11, 0, 0.045, 500);
@@ -110,21 +83,21 @@ const DRAW = {
   },
   card(c, w) {
     const d = dial(c, w); d.bg("#0c0c0d");
-    for (let a = 0; a < 360; a += 5) d.tick(a, a % 10 ? 0.90 : 0.84, 0.99, a % 10 ? 0.012 : 0.02);
+    for (let a = 0; a < 360; a += 5) d.tick(a, a % 10 ? 0.90 : 0.84, 0.99, a % 10 ? 0.016 : 0.026);
     const names = { 0: "N", 90: "E", 180: "S", 270: "W" };
-    for (let a = 0; a < 360; a += 30) d.radial(names[a] ?? String(a / 10), a, 0.69, names[a] ? 0.21 : 0.18);
+    for (let a = 0; a < 360; a += 30) d.radial(names[a] ?? String(a / 10), a, 0.69, names[a] ? 0.23 : 0.20);
   },
   obs(c, w) {
     // The omni bearing selector's card: a ring (the head's centre is the fixed face seen through it).
     const d = dial(c, w); d.bg("#0c0c0d");
-    for (let a = 0; a < 360; a += 5) d.tick(a, a % 10 ? 0.92 : 0.87, 0.995, a % 10 ? 0.010 : 0.018);
+    for (let a = 0; a < 360; a += 5) d.tick(a, a % 10 ? 0.92 : 0.87, 0.995, a % 10 ? 0.015 : 0.022);
     const names = { 0: "N", 90: "E", 180: "S", 270: "W" };
-    for (let a = 0; a < 360; a += 30) d.radial(names[a] ?? String(a / 10), a, 0.775, names[a] ? 0.13 : 0.115);
+    for (let a = 0; a < 360; a += 30) d.radial(names[a] ?? String(a / 10), a, 0.765, names[a] ? 0.16 : 0.145);
   },
   vsi(c, w) {
     const d = dial(c, w); d.bg();
     for (const s of [-1, 1]) {
-      for (let v = 100; v <= 2000; v += v < 1000 ? 100 : 500) d.tick(vsiAngle(s * v), v % 500 ? 0.86 : 0.78, 0.96, v % 500 ? 0.012 : 0.022);
+      for (let v = 100; v <= 2000; v += v < 1000 ? 100 : 500) d.tick(vsiAngle(s * v), v % 500 ? 0.86 : 0.78, 0.96, v % 500 ? 0.016 : 0.026);
       for (const v of [500, 1000, 1500]) d.at(String(v / 100), vsiAngle(s * v), 0.62, 0.19);
     }
     d.tick(270, 0.74, 0.96, 0.03); d.at("0", 270, 0.60, 0.19); d.at("20", 90, 0.62, 0.19);
@@ -134,7 +107,7 @@ const DRAW = {
   tach(c, w, h, T) {
     const d = dial(c, w); d.bg();
     d.arc(tachAngle(ENGINE.green[0]), tachAngle(ENGINE.green[1]), 0.92, 0.985, GREEN);
-    for (let v = 0; v <= 3500; v += 100) d.tick(tachAngle(v), v % 500 ? 0.82 : 0.75, 0.91, v % 500 ? 0.012 : 0.022);
+    for (let v = 0; v <= 3500; v += 100) d.tick(tachAngle(v), v % 500 ? 0.82 : 0.75, 0.91, v % 500 ? 0.016 : 0.026);
     d.tick(tachAngle(ENGINE.redline), 0.75, 0.995, 0.028, RED);
     for (let v = 0; v <= 3500; v += 500) d.at(String(v / 100), tachAngle(v), 0.58, 0.18);
     d.text("RPM", 0, 0.36, 0.11, 700); d.text("X 100", 0, 0.24, 0.07, 600);
@@ -209,9 +182,9 @@ const DRAW = {
     d.text("OBS", -0.60, -0.56, 0.06, 500);
   },
   flags(c, w, h) {
-    // Three tiles down the strip: TO, FR, OFF (red and white bars).
-    const th = h / 3; c.fillStyle = FACE_BLACK; c.fillRect(-w / 2, -h / 2, w, h);
-    c.fillStyle = "#e8e5db"; c.fillRect(-w / 2, -h / 2, w, th * 2);
+    // Four tiles down the strip: blank (localizer), TO, FR, OFF (red and white bars).
+    const th = h / 4; c.fillStyle = FACE_BLACK; c.fillRect(-w / 2, -h / 2, w, h);
+    c.translate(0, th); c.fillStyle = "#e8e5db"; c.fillRect(-w / 2, -h / 2, w, th * 2);
     lines(c, "TO", 0, -h / 2 + th * 0.5, th * 0.62, "#0a0a0a", "center", 800); lines(c, "FR", 0, -h / 2 + th * 1.5, th * 0.62, "#0a0a0a", "center", 800);
     for (let k = 0; k < 6; k++) { c.fillStyle = k % 2 ? "#e8e5db" : RED; c.save(); c.beginPath(); c.rect(-w / 2, -h / 2 + 2 * th, w, th); c.clip(); c.translate(-w / 2 + k * w / 4 - w / 4, -h / 2 + 2 * th); c.transform(1, 0, -0.6, 1, 0, 0); c.fillRect(0, 0, w / 4 + 1, th); c.restore(); }
   },
@@ -276,52 +249,6 @@ const DRAW = {
   },
 };
 
-// ---- Radio faces: inches from the face's centre, x right, y up -------------------------------------------------------
-/** The lit windows of each radio (inches about the face's centre): [x0, y0, x1, y1]; panel.js cuts and recesses them. */
-export function radioWindows(name, h) {
-  if (name === "navcom1" || name === "navcom2") return [[-2.78, 0.02 * h, -0.12, 0.40 * h], [0.12, 0.02 * h, 2.78, 0.40 * h]];
-  if (name === "adfRx") return [[-2.78, 0.02 * h, 0.9, 0.40 * h]];
-  if (name === "xpdr") return [[-1.5, 0.0, 1.5, 0.40 * h]];
-  return [];
-}
-/** Knobs and buttons of each radio, for the geometry: { knobs: [[x, y, r, concentric]], buttons: [[x, y, w, h, legend]] }. */
-export function radioFurniture(name, h) {
-  if (name === "audio") return { knobs: [], buttons: ["COM 1", "COM 2", "BOTH", "NAV 1", "NAV 2", "MKR", "ADF", "SPKR"].map((s, k) => [-2.45 + k * 0.7, -0.16, 0.5, 0.36, s]) };
-  if (name === "navcom1" || name === "navcom2") return { knobs: [[-2.4, -0.24 * h, 0.27, true], [2.3, -0.24 * h, 0.27, true]], buttons: [[-0.42, -0.27 * h, 0.5, 0.26, "<>"], [0.42, -0.27 * h, 0.5, 0.26, "<>"]] };
-  if (name === "adfRx") return { knobs: [[-2.4, -0.24 * h, 0.25, false], [2.3, -0.24 * h, 0.27, true]], buttons: ["ADF", "BFO", "FRQ", "FLT/ET", "SET/RST"].map((s, k) => [-1.3 + k * 0.65, -0.27 * h, 0.56, 0.28, s]) };
-  return { knobs: [[-2.5, -0.26 * h, 0.22, false]], buttons: [[-2.3, 0.2 * h, 0.7, 0.34, "IDENT"], [2.3, 0.2 * h, 0.7, 0.34, "VFR"], ...Array.from({ length: 8 }, (_, k) => [-1.33 + k * 0.38, -0.27 * h, 0.32, 0.27, String(k)])] };
-}
-function drawRadio(c, w, hpx, name, h, T) {
-  const p = w / (2 * RADIO_HALF), px = (x) => x * p, py = (y) => -y * p;
-  c.fillStyle = "#101012"; c.fillRect(-w / 2, -hpx / 2, w, hpx);
-  rr(c, -w / 2 + 0.04 * p, -hpx / 2 + 0.04 * p, w - 0.08 * p, hpx - 0.08 * p, 0.08 * p); c.lineWidth = 0.012 * p; c.strokeStyle = "#2a2a2c"; c.stroke();
-  const txt = (s, x, y, size, color = INK, align = "center", weight = 600) => lines(c, s, px(x), py(y), size * p, color, align, weight);
-  for (const [x0, y0, x1, y1] of radioWindows(name, h)) { c.fillStyle = "#070302"; c.fillRect(px(x0) - 0.03 * p, py(y1) - 0.03 * p, (x1 - x0 + 0.06) * p, (y1 - y0 + 0.06) * p); }
-  const lit = (s, xc, yc, hh) => { const ww = seg7Width(s, hh * p); seg7(c, s, px(xc) - ww / 2, py(yc) + hh * p / 2, hh * p, LIT); };
-  const litText = (s, x, y, size) => lines(c, s, px(x), py(y), size * p, LIT, "center", 700);
-  const F = radioFurniture(name, h);
-  if (name === "audio") {
-    txt("AUDIO", -2.72, 0.42, 0.085, INK, "left");
-    F.buttons.forEach(([x, y, , , s]) => txt(s, x, y + 0.36, 0.095));
-  } else if (name === "navcom1" || name === "navcom2") {
-    const f = name === "navcom1" ? [...T.com1, ...T.nav1] : [...T.com2, ...T.nav2], y0 = 0.02 * h, y1 = 0.40 * h, ym = (y0 + y1) / 2;
-    lit(f[0], -2.12, ym, 0.30); lit(f[1], -0.78, ym, 0.30); lit(f[2], 0.78, ym, 0.30); lit(f[3], 2.12, ym, 0.30);
-    txt("COMM", -2.12, y0 - 0.13, 0.085); txt("STBY", -0.78, y0 - 0.13, 0.085); txt("NAV", 0.78, y0 - 0.13, 0.085); txt("STBY", 2.12, y0 - 0.13, 0.085);
-    txt("OFF · VOL\nPULL TEST", -1.9, -0.24 * h, 0.075, INK, "left"); txt("VOL\nPULL IDENT", 1.8, -0.24 * h, 0.075, INK, "right");
-    txt(name === "navcom1" ? "NAV / COMM 1" : "NAV / COMM 2", 0, -0.42 * h + 0.02, 0.075);
-  } else if (name === "adfRx") {
-    const y0 = 0.02 * h, y1 = 0.40 * h, ym = (y0 + y1) / 2;
-    lit(T.adf, -2.0, ym, 0.32); litText("ADF", -0.95, ym + 0.14, 0.13); litText("FLT", -0.3, ym - 0.12, 0.13); lit("0.12", 0.35, ym - 0.10, 0.17);
-    txt("ADF", 1.9, ym, 0.16); txt("OFF · VOL", -2.4, -0.24 * h + 0.43, 0.07);
-    F.buttons.forEach(([x, y, , , s]) => txt(s, x, y + 0.24, 0.07));
-  } else {
-    const y0 = 0, y1 = 0.40 * h, ym = (y0 + y1) / 2;
-    lit(T.xpdr, 0.25, ym, 0.36); litText("ALT", -1.05, ym + 0.13, 0.12); litText("FL 025", -0.98, ym - 0.14, 0.12);
-    txt("OFF  SBY  ON  ALT", -2.5, -0.26 * h + 0.36, 0.06, INK, "center");
-    txt("TRANSPONDER", 2.2, -0.27 * h, 0.07);
-  }
-}
-
 // ---- Plates: inches on the panel, the cell spanning (b0, w0)..(b1, w1) ---------------------------------------------------
 function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
   const q = w / (b1 - b0), X = (b) => -w / 2 + (b - b0) * q, Y = (wl) => -h / 2 + (w1 - wl) * q;
@@ -347,13 +274,13 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
       for (const [, a] of IGNITION.positions) { c.strokeStyle = ink; c.lineWidth = 0.02 * q; c.beginPath(); c.moveTo(X(IGNITION.bl + Math.sin(a * RAD) * 0.62), Y(IGNITION.wl + Math.cos(a * RAD) * 0.62)); c.lineTo(X(IGNITION.bl + Math.sin(a * RAD) * 0.74), Y(IGNITION.wl + Math.cos(a * RAD) * 0.74)); c.stroke(); }
       break;
     case "plateEngine": {
-      label("CARB HEAT", KNOBS.carbHeat[0], -1.62, 0.125); label("PULL ON", KNOBS.carbHeat[0], -3.75, 0.10);
-      label("THROTTLE", KNOBS.throttle[0], -1.50, 0.135); label("PUSH OPEN", KNOBS.throttle[0], -4.28, 0.10);
-      label("MIXTURE", KNOBS.mixture[0], -1.66, 0.135); label("PULL LEAN", KNOBS.mixture[0], -4.18, 0.10);
-      label("WING FLAPS", 6.85, -0.82, 0.125);
-      for (const [s, wl] of FLAP.detents) { label(s, FLAP.pointerBL - 0.42, wl, 0.105, ink, "right"); c.fillStyle = ink; c.fillRect(X(FLAP.pointerBL - 0.36), Y(wl) - 0.012 * q, 0.2 * q, 0.024 * q); }
+      label("CARB HEAT", KNOBS.carbHeat[0], -1.23, 0.20); label("PULL ON", KNOBS.carbHeat[0], -3.75, 0.145);
+      label("THROTTLE", KNOBS.throttle[0], -1.23, 0.20); label("PUSH OPEN", KNOBS.throttle[0], -4.28, 0.145);
+      label("MIXTURE", KNOBS.mixture[0], -1.23, 0.20); label("PULL LEAN", KNOBS.mixture[0], -4.18, 0.145);
+      label("WING FLAPS", 6.85, -0.82, 0.20);
+      for (const [s, wl] of FLAP.detents) { label(s, FLAP.pointerBL - 0.42, wl, 0.16, ink, "right"); c.fillStyle = ink; c.fillRect(X(FLAP.pointerBL - 0.36), Y(wl) - 0.012 * q, 0.2 * q, 0.024 * q); }
       // The flap indicator's white-arc reminder and the 0..10 degree range mark (110 KIAS) beside the slot.
-      label("110\nKIAS", 8.15, -1.8, 0.075); label("85\nKIAS", 8.15, -2.9, 0.075);
+      label("110\nKIAS", 8.15, -1.8, 0.105); label("85\nKIAS", 8.15, -2.9, 0.105);
       break;
     }
     case "plateCabin": for (const [s, b] of CABIN_KNOBS) label(s, b, -1.98, 0.115); label("PULL ON", 12.4, -4.1, 0.095); break;
@@ -398,6 +325,28 @@ export function cellDrawings() {
   return out;
 }
 
+// Paint only dirty radio cells. No reference to the large static atlas survives the upload.
+function radioUpdates(make, scale, initial) {
+  let last;
+  return (state, upload) => {
+    if (!state.instruments && !state.systems) return;
+    const text = radioText(state);
+    if (last && text.dark === last.dark && (text.dark || (text.active === last.active && text.flightLevel === last.flightLevel))) return;
+    const T = { ...initial, ...text, nav1: [text.active, initial.nav1[1]] };
+    for (const [name, , h] of RADIOS) {
+      if (name === "audio") continue;
+      if (text.dark === (last?.dark ?? false) && !(name === "navcom1" && text.active !== last?.active)
+          && !(name === "xpdr" && text.flightLevel !== last?.flightLevel)) continue;
+      const r = ATLAS.cells[name], canvas = make(Math.round(r.w * scale), Math.round(r.h * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.translate(canvas.width / 2, canvas.height / 2); ctx.scale(scale, scale);
+      drawRadio(ctx, r.w, r.h, name, h, T);
+      upload(canvas, Math.round(r.x * scale), Math.round(r.y * scale));
+    }
+    last = text;
+  };
+}
+
 /** Draw the whole atlas. See the head of this file. */
 export function drawArt(makeCanvas = null, opts = {}) {
   const scale = opts.scale ?? 1, W = Math.round(ATLAS.width * scale), H = Math.round(ATLAS.height * scale), T = { ...DEFAULT_TEXT, ...(opts.text ?? {}) };
@@ -415,5 +364,5 @@ export function drawArt(makeCanvas = null, opts = {}) {
     draw(c, r.w, r.h, T);
     c.restore();
   }
-  return { canvas, width: W, height: H, scale, cells: ATLAS.cells };
+  return { canvas, width: W, height: H, scale, cells: ATLAS.cells, update: radioUpdates(make, scale, T) };
 }

@@ -171,22 +171,25 @@ test("the engine and systems readings: units, named bits from the schema, and th
 
 // ---- Compass, turn coordinator, directional gyro, horizon ---------------------------------------
 
-test("the magnetic compass lags a right turn through north and leads through south, by the latitude", () => {
-  // [PHAK] ch. 8: northerly turning error is approximately the latitude. A right turn from north lags.
-  const lat = 40, std = 3 * DEG;
-  near(compassDeviation(0, std, 0, lat), -lat, 1e-9, "north, right, standard rate");
-  near(compassDeviation(180, std, 0, lat), lat, 1e-9, "south, right, standard rate");
-  near(compassDeviation(90, std, 0, lat), 0, 1e-9, "east, no turning error");
-  // ANDS: accelerate on an east heading and the card swings toward north.
-  near(compassDeviation(90, 0, G, lat), -lat, 1e-9, "east, one g forward");
-  near(compassDeviation(270, 0, G, lat), lat, 1e-9, "west, one g forward, toward north");
+test("a banked turn tilts the compass, pure yaw and static pitch do not", () => {
+  const lat = 40, right = G * Math.tan(15 * DEG);
+  const error = Math.atan(2 * Math.tan(lat * DEG) * Math.sin(15 * DEG)) / DEG;
+  near(compassDeviation(0, 0, right, lat), -error, 1e-9, "north lags");
+  near(compassDeviation(180, 0, right, lat), error, 1e-9, "south leads");
+  near(compassDeviation(90, 0, right, lat), 0, 1e-9, "east");
+  near(compassDeviation(90, right, 0, lat), -error, 1e-9, "accelerating east");
+  near(compassDeviation(270, right, 0, lat), error, 1e-9, "accelerating west");
+  const pitch = 12 * DEG;
+  const { readings } = readPanel({ tick: 0, pitch, yaw_rate: 12 * DEG, lat: lat * DEG,
+    specific_force_x: G * Math.sin(pitch), specific_force_z: -G * Math.cos(pitch) }, null, panelConfig(null), 120);
+  near(readings.compass, 0, 1e-9, "yaw rate alone cannot drive the compass");
 });
 
 test("the compass card settles with its time constant and holds still when the tick does not move", () => {
   const hz = 120;
   let card = compassAt(0, 0);
   const steps = Math.round(COMPASS_TAU * hz);
-  for (let i = 1; i <= steps; i++) card = compassStep(card, i, 0, 3 * DEG, 0, 40, hz);
+  for (let i = 1; i <= steps; i++) card = compassStep(card, i, 0, 0, G / Math.sqrt(3), 40, hz);
   // One time constant toward a -40 deg deviation: the card has moved about 63% of the way, and lags.
   const moved = ((card.heading + 180) % 360) - 180;
   near(moved, -40 * (1 - Math.exp(-1)), 0.5, "one tau of northerly turning error");

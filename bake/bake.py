@@ -41,7 +41,7 @@ GEOID_LATTICE = 6
 
 def fnv1a64(data: bytes) -> int:
     h = 0xcbf29ce484222325
-    for chunk in (data[i:i + 1 << 20] for i in range(0, len(data), 1 << 20)):
+    for chunk in (data[i:i + (1 << 20)] for i in range(0, len(data), 1 << 20)):
         for b in chunk:
             h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
     return h

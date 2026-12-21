@@ -159,3 +159,32 @@ fn an_untuned_frequency_gives_no_reading() {
     let tuned = nav::radio(nav::Mode::Vor, 116.60, 0.0, nav::CMK.lat_deg, nav::CMK.lon_deg, 5000.0, none);
     assert_eq!(tuned[0], 1.0, "Carmel is on 116.60");
 }
+
+#[test]
+fn jackson_hole_runway_19_course_and_restricted_sector() {
+    let ap = nav::APPROACHES.iter().find(|a| a.ident == "IJAC").unwrap();
+    let (lat, lon) = displace(ap.threshold_lat, ap.threshold_lon, 19.52, 5.5 * 1852.0);
+    let alt = (6451.2 + 50.0) * 0.3048 + 5.5 * 1852.0 * tand(3.0);
+    let (station, r) = nav::ils_on(109.1, lat, lon, alt).unwrap();
+    assert_eq!(station.runway, "JAC 19");
+    assert!(r.localizer_valid && r.glideslope_valid);
+    assert!(r.localizer.abs() < 0.02 && r.glideslope.abs() < 0.02);
+    for (off, usable) in [(14.0, true), (16.0, false), (-16.0, true)] {
+        let (lat, lon) = displace(ap.localizer_lat, ap.localizer_lon, 19.52 - off, 8_000.0);
+        let r = nav::ils(ap, lat, lon, alt);
+        assert_eq!(r.localizer_valid, usable);
+        assert_eq!(r.glideslope_valid, usable);
+    }
+}
+
+#[test]
+fn no_glideslope_reacquisition_on_rollout() {
+    for ap in nav::APPROACHES {
+        for along in [400.0, 650.0, 900.0] {
+            let (lat, lon) = displace(ap.threshold_lat, ap.threshold_lon, ap.inbound_true, along);
+            let r = nav::ils(ap, lat, lon, ap.threshold_elev_m + 1.0);
+            assert!(r.localizer_valid, "{} at {along} m", ap.ident);
+            assert!(!r.glideslope_valid && !r.false_lobe, "{} at {along} m", ap.ident);
+        }
+    }
+}

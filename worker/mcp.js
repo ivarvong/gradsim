@@ -11,14 +11,14 @@ const MAX_BODY = 65536;
 const TOOLS = [
   {
     name: "build_url",
-    description: "Build a canonical gradsim URL from a scene (v=1). Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab, bkl). conus is observe only.",
+    description: "Build a canonical gradsim URL from a scene (v=1). Illegal combinations are rejected, not dropped. kind is home, flight, observe or orbit. time is UTC YYYY-MM-DDTHH:MM:SSZ. Flight lat/lon must fall in a region that has a runway (hpn, kbab, bkl, kjac). conus is observe only.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         kind: { type: "string", enum: ["home", "flight", "observe", "orbit"] },
         place: { type: "string" }, preset: { type: "string" }, vehicle: { type: "string" },
-        start: { type: "string", enum: ["runway", "final"] },
+        start: { type: "string", enum: ["runway", "final", "downwind", "power180", "ils"] },
         scenario: { type: "string", description: "The Cessna's weather and failures: calm, xwind, gusty, hot, efato." },
         wx: { type: "string", description: "The Cessna's real or named weather: live, a station (KHPN), a station at an hour (KHPN@2024-07-24T00:00Z), or a preset (cavu, summer-thermals, marine-layer, cold-front-gusty, inversion-haze, microburst). Without time, the light is the weather's hour." },
         wxs: { type: "string", description: "A fetched weather record (the blob GET /wx returns), so the link flies the same air with no fetch." },

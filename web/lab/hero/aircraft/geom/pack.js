@@ -1,5 +1,5 @@
 // The packed vertex (32 B) the renderer draws and bake/pack.mjs ships: position f32x3, octahedral normal snorm16x2,
-// chart coordinates f32x2, chart scales f16x2, ids u8x4 (material, occlusion, chart, spare).
+// chart coordinates f32x2, chart scales f16x2, ids u8x4 (material, visibility, chart, cabin contact obstruction).
 /** The packed vertex buffer (VERT = 32 B; render.js `buffers`): 44 -> 32 B a vertex, 27 % of the geometry's memory. */
 const f16 = (() => { const f = new Float32Array(1), u = new Uint32Array(f.buffer); return (v) => {
   f[0] = v; const x = u[0], sgn = (x >>> 16) & 0x8000, e = ((x >>> 23) & 0xff) - 127 + 15, m = x & 0x7fffff;

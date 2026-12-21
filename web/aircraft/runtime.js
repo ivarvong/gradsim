@@ -9,6 +9,9 @@ const adapters = new Map([
   ["c172", {
     axes: { "brakes.left": "Comma", "brakes.right": "Period", "mixture.richer": "KeyZ", "mixture.leaner": "KeyX", "starter.engage": "KeyE" },
     switches: {
+      "look.panel": "F2", "look.power": "F3", "look.radios": "F4",
+      "look.left": "Numpad4", "look.right": "Numpad6", "autopilot.toggle": "KeyQ",
+      "nav.mode": "KeyV", "nav.next": "Backquote", "obs.decrease": "Semicolon", "obs.increase": "Quote",
       "flaps.extend": "KeyG", "flaps.retract": "KeyY", "carbHeat.toggle": "KeyH", "magnetos.next": "KeyN",
       "fuelSelector.next": "KeyU", "heading.sync": "KeyK", "altimeter.down": "Minus", "altimeter.up": "Equal",
     },

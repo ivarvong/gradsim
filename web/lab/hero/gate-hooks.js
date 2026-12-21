@@ -211,14 +211,14 @@ export function withGateHooks(api, ctx) {
     const v = ctx.view();
     if (id === "aircraft") {
       const type = ctx.vehicle();
-      const supported = type === "c172";
+      const supported = type === "c172" || (type === "sr71" && api.aircraftType() === type);
       // renderer.js render(): the airframe is drawn whenever there is a flight state and the layer is on, in every view
       // (render.js draws none in the "eye" view); from the seat ("cockpit", and "eye", whose eye is the same) the sill
       // and the world's share are measured.
       const drawn = !!v?.fs && !ctx.SKIP.has("aircraft");
       const f = counts()?.frame;
       const drawCalls = f ? Object.entries(f.byPipeline).filter(([k]) => /^aircraft/.test(k)).reduce((n, [, x]) => n + x, 0) : null;
-      const out = { aircraft: supported ? "c172" : type, supported, drawn, view: v?.mode ?? null, triangles: supported ? api.model?.triangles ?? 0 : 0, vertices: supported ? api.model?.vertices ?? 0 : 0, drawCalls,
+      const out = { aircraft: type, supported, drawn, view: v?.mode ?? null, triangles: supported ? api.model?.triangles ?? 0 : 0, vertices: supported ? api.model?.vertices ?? 0 : 0, drawCalls,
         sillY: null, thresholdY: null, worldFraction: 1, edge: null, compass: null, cockpit: null };
       if (drawn && (v.mode === "cockpit" || v.mode === "eye")) Object.assign(out, cockpitGeometry(v, ctx.canvas, threshold()));
       return out;

@@ -99,7 +99,8 @@ const girthCache = new Map();
 function girthOf(x) {
   const key = Math.round(x * 1e6);
   let g = girthCache.get(key);
-  if (!g) { const sec = sectionAt(FS(x)); g = { sec, arc: arcParam((phi) => quad(sec, phi), 0, Math.PI, 192) }; if (girthCache.size > 40000) girthCache.clear(); girthCache.set(key, g); }
+  // Evaluate the canonical micrometre station, independent of mesh generation order.
+  if (!g) { const sec = sectionAt(FS(key / 1e6)); g = { sec, arc: arcParam((phi) => quad(sec, phi), 0, Math.PI, 192) }; if (girthCache.size > 40000) girthCache.clear(); girthCache.set(key, g); }
   return g;
 }
 /**
@@ -142,6 +143,9 @@ export function skinNormal(x, g) {
   return [-n[0] / l, -n[1] / l, -n[2] / l];   // dv x du with u = x (forward), v = g (crown, then down the right side): outward
 }
 
+// Shared section through the finished cabin wall, measured inward from the skin.
+export const WALL = 0.016, GLASS_IN = 0.003, GLASS_T = 0.0032;
+
 // ---- Openings in the fuselage skin (signed distances in metres on the side view or in plan; negative inside) --------
 /**
  * The openings, each a function (p: point on the skin, B) -> signed distance (m, negative inside the opening). Side
@@ -160,7 +164,9 @@ const POST_LEAN = (SCREEN.postHeadFS - SCREEN.postFootFS) / (SCREEN.headWL - SCR
 export const OPENINGS = {
   door: { both: true, sd: (p) => sideBox(p, X(28.6), X(64.6), Y(-17.2), Y(29.8), 0.055, POST_LEAN, Y(14.2)) },
   doorWindow: { both: true, sd: (p) => sideBox(p, X(31.3), X(62.3), Y(13.2), Y(28.3), 0.06, POST_LEAN, Y(14.2)) },
-  rearWindow: { both: true, sd: (p) => sideBox(p, X(68.3), X(89.5), Y(13.6), Y(27.8), 0.06, 0, 0, -0.035, 0.55) },
+  // The aft edge leans toward the wraparound pane. Its station is at
+  // the sill, leaving a continuous post ahead of FS 91.5 at the head.
+  rearWindow: { both: true, sd: (p) => sideBox(p, X(68.3), X(83.2), Y(13.6), Y(27.8), 0.06, 0, Y(13.6), -0.035, 0.50) },
   baggageDoor: { side: -1, sd: (p) => sideBox(p, X(91.5), X(106.5), Y(-9.5), Y(9.5), 0.04) },
   /** The windscreen: above the deck waterline, below the top edge, ahead of the posts. */
   windscreen: {

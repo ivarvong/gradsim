@@ -153,7 +153,7 @@ fn selectFrames(dl: vec3f) -> Sel {
   if (f.x + f.y < 1.0) { s.upper = 0.0; s.w = f; } else { s.upper = 1.0; s.w = vec2f(1.0 - f.y, 1.0 - f.x); }
   return s;
 }
-fn quadCorner(vi: u32) -> vec2f { let k = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1)); return k[vi]; }
+fn quadCorner(vi: u32) -> vec2f { let k = array<vec2f, 4>(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, 1)); return k[vi]; }
 struct Built { o: IOut, world: vec3f }
 fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   var o: IOut;
@@ -193,9 +193,9 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> IOut { return build(vi, ii, vec3f(0.0), false); }
 @vertex fn vsShadow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> IOut { return build(vi, ii, F.sunDir.xyz, true); }
 
-struct Tap { A: vec4f, N: vec4f }
+struct Tap { A: vec4f, uv: vec2f, weight: f32 }
 fn tap(cell: vec2f, x0: vec3f, ray: vec3f, rb: f32, layer: i32, lod: f32, w: f32) -> Tap {
-  var t: Tap; t.A = vec4f(0.0); t.N = vec4f(0.0);
+  var t: Tap;
   let d = hemiDecode(cell / (VIEWS - 1.0));
   let bs = frameBasis(d);
   // Where the ray meets this view's plane through the centre.
@@ -205,11 +205,14 @@ fn tap(cell: vec2f, x0: vec3f, ray: vec3f, rb: f32, layer: i32, lod: f32, w: f32
   if (any(uv < vec2f(0.004)) || any(uv > vec2f(0.996))) { return t; }
   let a = (cell + vec2f(uv.x, 1.0 - uv.y)) / VIEWS;
   t.A = textureSampleLevel(impA, impS, a, layer, lod) * w;
-  t.N = textureSampleLevel(impN, impS, a, layer, lod) * w;
+  t.uv = a; t.weight = w;
   return t;
 }
 struct Surf { A: vec4f, N: vec4f }
-fn surface(i: IOut) -> Surf {
+fn normalTap(t: Tap, layer: i32, lod: f32) -> vec4f {
+  return textureSampleLevel(impN, impS, t.uv, layer, lod) * t.weight;
+}
+fn surface(i: IOut, shadow: bool) -> Surf {
   let Fm = FM[u32(i.tri.w + 0.5)]; let rb = Fm.b.z; let layer = i32(i.tri.w + 0.5);
   var ray = i.ray;
   if (i.eye.w > 0.5) { ray = normalize(i.x0 - i.eye.xyz); }
@@ -218,15 +221,20 @@ fn surface(i: IOut) -> Surf {
   let w0 = 1.0 - i.frames.z - i.frames.w;
   let lod = min(i.tri.y, 3.0);
   let t0 = tap(c0, i.x0, ray, rb, layer, lod, w0); let t1 = tap(c1, i.x0, ray, rb, layer, lod, i.frames.z); let t2 = tap(c2, i.x0, ray, rb, layer, lod, i.frames.w);
-  var s: Surf; s.A = t0.A + t1.A + t2.A; s.N = t0.N + t1.N + t2.N;
+  var s: Surf; s.A = t0.A + t1.A + t2.A;
+  // Keep the original alpha test and three-view weights. Empty pixels
+  // and shadow casters never need the normal/depth/sky atlas.
+  if (!shadow && s.A.a >= 0.5) {
+    s.N = normalTap(t0, layer, lod) + normalTap(t1, layer, lod) + normalTap(t2, layer, lod);
+  }
   return s;
 }
 @fragment fn fs(i: IOut) -> GOut {
-  let s = surface(i);
   let dn = ign(i.pos.xy, F.misc.y);
-  if (s.A.a < 0.5) { discard; }
-  if (i.tri.z > 0.0 && dn <= i.tri.z) { discard; }
-  if (dn <= i.tree.w) { discard; }
+  if (i.tri.z > 0.0 && dn <= i.tri.z) { discard; return GOut(); }
+  if (dn <= i.tree.w) { discard; return GOut(); }
+  let s = surface(i, false);
+  if (s.A.a < 0.5) { discard; return GOut(); }
   let form = u32(i.tri.w + 0.5); let Fm = FM[form];
   let inv = 1.0 / s.A.a;
   let shade = s.A.r * inv; let lr = s.A.g * inv; let blade = s.A.b * inv;
@@ -235,7 +243,7 @@ fn surface(i: IOut) -> Surf {
   // The fragment's place in the crown (form space, from the root): the quad's point pushed along the view by the baked depth.
   let pl0 = i.x0 + normalize(i.eye.xyz) * ((depth - 0.5) * 2.0 * Fm.b.z / FIT) + vec3f(0.0, Fm.a.x * 0.5, 0.0);
   let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sky, rotY(i.rot.xy, pl0 - vec3f(0.0, (Fm.a.w + Fm.a.x) * 0.5, 0.0))), lr, i.tree.y, i.tree.x);
-  if (blade > 0.5 && pg.present < 0.5) { discard; }
+  if (blade > 0.5 && pg.present < 0.5) { discard; return GOut(); }
   var o: GOut;
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   let sc = vec3f(i.rot.z, i.rot.w, i.rot.z);
@@ -266,7 +274,7 @@ fn surface(i: IOut) -> Surf {
   return o;
 }
 @fragment fn fsShadow(i: IOut) {
-  let s = surface(i);
+  let s = surface(i, true);
   if (s.A.a < 0.5) { discard; }
 }`;
 
@@ -328,6 +336,11 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
     device.queue.submit([enc.finish()]);
   }
 
+  // Reuse the two shared corners in both the camera and shadow draws.
+  // The indirect arguments already have room for the five indexed fields.
+  const quad = device.createBuffer({ label: "tree quad", size: 12, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
+  new Uint16Array(quad.getMappedRange()).set([0, 1, 2, 0, 2, 3]);
+  quad.unmap();
   // ---- draw ----
   const bgl3 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, shared.bgl1, shared.bgl2, bgl3] });
@@ -342,7 +355,7 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
   return {
     views: V, cell: CELL, bytes: 2 * NF * S * S * 4 * 85 / 64, textures: { impA, impN },
     update(state) { if (Math.abs(state.day - bakedDay) > 1.5) bake(state.day); },
-    draw(pass, g0, drawBucket) { pass.setPipeline(drawP); pass.setBindGroup(0, g0); pass.setBindGroup(1, shared.g1); pass.setBindGroup(3, g3); drawBucket(pass); },
-    drawShadow(pass, k, g0, drawBucket) { pass.setPipeline(shadowP); pass.setBindGroup(0, g0); pass.setBindGroup(1, shared.g1); pass.setBindGroup(3, g3); drawBucket(pass); },
+    draw(pass, g0, drawBucket) { pass.setPipeline(drawP); pass.setBindGroup(0, g0); pass.setBindGroup(1, shared.g1); pass.setBindGroup(3, g3); pass.setIndexBuffer(quad, "uint16"); drawBucket(pass); },
+    drawShadow(pass, k, g0, drawBucket) { pass.setPipeline(shadowP); pass.setBindGroup(0, g0); pass.setBindGroup(1, shared.g1); pass.setBindGroup(3, g3); pass.setIndexBuffer(quad, "uint16"); drawBucket(pass); },
   };
 }

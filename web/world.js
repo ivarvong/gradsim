@@ -83,6 +83,15 @@ export function finalApproach(runwayEnd, otherEnd, distance, tch, angle, speed, 
   return { lat, lon, heading: bearing, spawn: { kind: "airborne", height: wanted - ground(lat, lon), speed } };
 }
 
+/** Trial and settled starts, relative to the requested point on final. */
+export function approachPlacement({ end, other, metres, tch, angle }, ground) {
+  return (back, up, speed) => {
+    const p = finalApproach(end, other, metres + back, tch, angle, speed, ground);
+    p.spawn.height += up;
+    return p;
+  };
+}
+
 /**
  * A point given along and across the heading of `place` ({ lat, lon, heading in degrees }: where a flight began, which
  * is the core's anchor), as metres past `threshold` ({ lat, lon }) along the runway's `bearing` (degrees) and right of
@@ -92,10 +101,14 @@ export function finalApproach(runwayEnd, otherEnd, distance, tch, angle, speed, 
 export function runwayTerms(place, threshold, bearing) {
   const [n0, e0] = localFrame(place.lat, place.lon, 0).toNed(threshold.lat, threshold.lon, 0);
   const h = place.heading * RAD, b = bearing * RAD;
-  return (along, across) => {
+  const transform = (along, across) => {
     const n = along * Math.cos(h) - across * Math.sin(h) - n0, e = along * Math.sin(h) + across * Math.cos(h) - e0;
     return [n * Math.cos(b) + e * Math.sin(b), -n * Math.sin(b) + e * Math.cos(b)];
   };
+  // The touchdown snapshot records lateral speed relative to the spawn
+  // heading. On a reciprocal downwind start its positive axis is runway left.
+  transform.driftSign = Math.cos(h - b) < 0 ? -1 : 1;
+  return transform;
 }
 
 /** Parse a .simtile file. Throws on anything that is not one. */

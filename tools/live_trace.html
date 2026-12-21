@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gradsim · Frame trace</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:clamp(16px,4vw,48px);max-width:1240px;background:#0b1118;color:#edf4fc;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,.split{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:-.6px}h2{font-size:17px}
+small,p,th{color:#9dabbb;font-size:13px;font-weight:400}
+#state{color:#64e5c1} #warning{color:#ffaf74}
+main{border-block:1px solid #28323d;padding:20px 0;margin:22px 0}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:16px}
+strong{display:block;font-size:25px;font-weight:550}
+canvas{width:100%;height:100px;margin:14px 0 6px}
+table{border-collapse:collapse;text-align:left;width:100%;font-size:14px}
+td,th{padding:10px 12px 10px 0;border-bottom:1px solid #24303c;vertical-align:top;white-space:nowrap}
+td:last-child,th:last-child{white-space:normal;min-width:185px}td:first-child{color:#ffc482}
+footer{margin-top:18px;max-width:82ch}
+</style>
+<header><h1>Gradsim · Frame trace</h1><span id="state">Waiting for the flight</span></header>
+<p id="meta">Local recording · 60 Hz target</p>
+<p id="warning"></p>
+<main>
+<section>
+<div><small>Mean FPS</small><strong id="fps">—</strong></div>
+<div><small>Draws</small><strong id="frames">—</strong></div>
+<div><small>Est. missed slots</small><strong id="missed">—</strong></div>
+<div><small>Longest gap</small><strong id="worst">—</strong></div>
+<div><small>GPU samples</small><strong id="samples">—</strong></div>
+</section>
+<canvas id="graph" width="1800" height="180" aria-label="Recent draw intervals"></canvas>
+<div class="split"><small>Last 180 intervals · dashed line at 16.67 ms</small><small id="position"></small></div>
+</main>
+<h2>Recent gaps</h2>
+<div style="overflow:auto"><table>
+<thead><tr><th>Gap</th><th>Draws</th><th>Runway position</th><th>CPU</th><th>GPU</th><th>Evidence before the gap</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+<footer><p>Gaps of 25 ms or more count toward estimated missed 60 Hz slots. The trace measures animation callbacks that drew frames. Display presentation can differ. Paused and hidden time is excluded.</p>
+<p>CPU includes simulation and rendering. GPU timestamps span sampled passes, which can overlap. Fence and queue samples include waiting and callback delay. A dash means no sample for that draw.</p></footer>
+<script>
+const byId = id => document.getElementById(id), ms = n => n.toFixed(1)+" ms";
+function evidence({before:b,after:a,gpu:g}) {
+  const hints = [];
+  if (!b.loaded) hints.push("Loading");
+  if (a.out.join() !== b.out.join() || a.render?.join() !== b.render?.join()) hints.push("Resize");
+  if (a.skipped) hints.push("Pacer skipped "+a.skipped+" callbacks");
+  const other = b.cpu - (b.draw ?? 0) - b.step - b.hud - b.panel - b.autopilot;
+  if (b.cpu > 16.67) {
+    const [label,value] = Object.entries({Simulation:b.step,Autopilot:b.autopilot,Panel:b.panel,HUD:b.hud,Renderer:b.draw ?? 0,Other:other}).sort((x,y)=>y[1]-x[1])[0];
+    hints.push(label+" "+ms(value));
+  }
+  if (b.lag > 8) hints.push("Late callback "+ms(b.lag));
+  if (g?.ms>16.67) hints.push(g.kind==="timestamp" ? "GPU over budget" : "Slow "+g.kind+" completion");
+  if (!hints.length) hints.push("Unresolved");
+  const pass = g?.intervals?.reduce((p,q)=>!p || q[2]-q[1]>p[2]-p[1]?q:p,null);
+  if (pass) hints.push("Longest pass "+pass[0]+" "+ms(pass[2]-pass[1]));
+  return hints.join(" · ");
+}
+function paint(d) {
+  if (!d.session) return;
+  const f=d.last, status=d.status==="running" && d.age>3 ? "No recent data" : d.status;
+  byId("state").textContent=status+" · "+d.age+" s since update";
+  byId("warning").textContent=d.lost ? d.lost+" trace records lost" : "";
+  byId("meta").textContent=d.renderer+" · "+d.session.slice(0,8)+(f ? " · "+f.tier+" · output "+f.out.join("×")+" · scene "+f.render?.join("×")+" · "+f.view : "");
+  for(const id of ["frames","samples","missed","fps"]) byId(id).textContent=d[id]?.toLocaleString() ?? "—";
+  byId("worst").textContent=ms(d.worst);
+  byId("position").textContent=f ? [f.runway,f.heightFt+" ft above field",f.kias+" KIAS","Tick "+f.tick].join(" · ") : "";
+  const c=byId("graph").getContext("2d");
+  c.clearRect(0,0,1800,180);
+  const scale=170/Math.max(34,...d.series);
+  d.series.forEach((dt,i)=>{
+    c.fillStyle=dt>=25?"#ffb671":"#42bcd7";
+    c.fillRect(1800-(d.series.length-i)*10,180,7,-dt*scale);
+  });
+  c.fillStyle="#afc1cf";
+  for(let x=0;x<1800;x+=20) c.fillRect(x,180-scale*1000/60,10,2);
+  const rows=byId("rows"); rows.replaceChildren();
+  for(const gap of d.gaps) {
+    const {before:b,after:a,gpu:g}=gap, row=rows.insertRow();
+    for(const value of [ms(gap.gap), b.frame+" → "+a.frame, b.alongFt+" ft along · "+b.heightFt+" ft high",ms(b.cpu),g ? ms(g.ms)+" "+g.kind : "—", evidence(gap)]) row.insertCell().textContent=value;
+  }
+  if(!d.gaps.length) { const cell=rows.insertRow().insertCell(); cell.colSpan=6; cell.textContent="No gaps recorded"; }
+}
+async function refresh(){
+  try{paint(await (await fetch("/__stats")).json());}
+  catch{byId("state").textContent="Report disconnected";}
+  setTimeout(refresh,1000);
+}
+refresh();
+</script>

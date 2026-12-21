@@ -18,7 +18,7 @@ import os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEBGL_ARGS = ["--disable-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
-HERO_ARGS = ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal", "--enable-unsafe-webgpu", "--enable-features=WebGPU"]
+from browser_hardware import HERO_ARGS
 NOT_YET = []
 EXIT_NOT_YET = 3
 

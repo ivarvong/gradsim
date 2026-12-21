@@ -128,6 +128,11 @@ export const depthModel = (shore, slope, D) => (shore <= 0 ? 0 : D * (1 - Math.e
 
 /** Build the CPU fields. `world` is loadHeroWorld's answer. */
 export function buildWaterField(world, opts = {}) {
+  return attachWater(waterData(world, opts));
+}
+
+// Array storage can be transferred out of a worker. Samplers stay local.
+export function waterData(world, opts = {}) {
   const t0 = performance.now();
   const W = world.water, R = world.terrain, n = W.size, { x0, z0, dx, dz } = W, cols = R.cols, rows = R.rows, nn = cols * rows;
   const optics = W.optics ?? opts.optics ?? {};
@@ -211,19 +216,11 @@ export function buildWaterField(world, opts = {}) {
   // A region may bring real bathymetry (a baked product: water-bathy-data.js): it replaces the model where it has data.
   if (opts.bathymetry) opts.bathymetry(depth, shore, { n, x0, z0, dx, dz });
 
-  const bil = (arr) => (x, z) => {
-    const fj = Math.min(n - 1.001, Math.max(0, (x - x0) / dx)), fi = Math.min(n - 1.001, Math.max(0, (z - z0) / dz)), j = fj | 0, i = fi | 0, tx = fj - j, ty = fi - i, a = i * n + j;
-    return (arr[a] * (1 - tx) + arr[a + 1] * tx) * (1 - ty) + (arr[a + n] * (1 - tx) + arr[a + n + 1] * tx) * ty;
-  };
-  const nodeAt = (x, z) => Math.round(Math.min(rows - 1, Math.max(0, (z - R.z0) / R.dz))) * cols + Math.round(Math.min(cols - 1, Math.max(0, (x - R.x0) / R.dx)));
   // Sea level for water beyond the region: the tidal features' own level, else the geoid.
   const tidal = W.features.filter((f) => f.tidal), sea = tidal.length ? tidal.reduce((s, f) => s + f.height * (f.area_m2 || 1), 0) / tidal.reduce((s, f) => s + (f.area_m2 || 1), 0) : R.geoid;
   const bx = [R.x0, R.x0 + (cols - 1) * R.dx], bz = [R.z0, R.z0 + (rows - 1) * R.dz];
   const field = {
     size: n, x0, z0, dx, dz, depth, level, shore, view: null,
-    sampleLevel: bil(level), sampleDepth: bil(depth), sampleShore: bil(shore),
-    /** { index, ...WATER_TYPES[index] } at a point; body: the feature index or -1. */
-    typeAt: (x, z) => ({ index: nodeType[nodeAt(x, z)], ...WATER_TYPES[nodeType[nodeAt(x, z)]], body: nodeBody[nodeAt(x, z)] }),
     node: { cols, rows, x0: R.x0, z0: R.z0, dx: R.dx, dz: R.dz, body: nodeBody, level: nodeLevel, type: nodeType, slope: nodeSlope, D: nodeD },
     bounds: [Math.min(...bx), Math.min(...bz), Math.max(...bx), Math.max(...bz)],
     sea, types: WATER_TYPES, featureType: fType, inscribed,
@@ -231,6 +228,21 @@ export function buildWaterField(world, opts = {}) {
     stats: { ms: Math.round(performance.now() - t0), shoreMs: Math.round(tShore - t0), waterKm2: +(waterPx * dx * Math.abs(dz) / 1e6).toFixed(2), maxDepth: +maxDepth.toFixed(1), sea: +sea.toFixed(2) },
   };
   return field;
+}
+
+export function attachWater(field) {
+  const { size: n, x0, z0, dx, dz, level, depth, shore, node } = field;
+  const { rows, cols, type: nodeType, body: nodeBody } = node;
+  const bil = (arr) => (x, z) => {
+    const fj = Math.min(n - 1.001, Math.max(0, (x - x0) / dx)), fi = Math.min(n - 1.001, Math.max(0, (z - z0) / dz)), j = fj | 0, i = fi | 0, tx = fj - j, ty = fi - i, a = i * n + j;
+    return (arr[a] * (1 - tx) + arr[a + 1] * tx) * (1 - ty) + (arr[a + n] * (1 - tx) + arr[a + n + 1] * tx) * ty;
+  };
+  const nodeAt = (x, z) => Math.round(Math.min(rows - 1, Math.max(0, (z - node.z0) / node.dz))) * cols + Math.round(Math.min(cols - 1, Math.max(0, (x - node.x0) / node.dx)));
+  return { ...field,
+    sampleLevel: bil(level), sampleDepth: bil(depth), sampleShore: bil(shore),
+    /** { index, ...WATER_TYPES[index] } at a point; body: the feature index or -1. */
+    typeAt: (x, z) => ({ index: nodeType[nodeAt(x, z)], ...WATER_TYPES[nodeType[nodeAt(x, z)]], body: nodeBody[nodeAt(x, z)] }),
+  };
 }
 
 /** Beyond the region: the far field's inner tier (data/farfield.js: 3DEP heights, MODIS water fraction in the colour's

@@ -1,5 +1,5 @@
-// The Cessna 172's cabin as the pilot sees it: one mesh (aircraft/c172-cabin.js), one program, two draws (everything
-// opaque, then the glass), lit by the scene through the same photometric pipeline as the world outside.
+// The same C172 parts, atlas and animation graph as the WebGPU flight.
+// WebGL batches the cockpit into an opaque draw and a glass draw.
 //
 // Light. Nothing here is a colour chosen for an hour of the day. A cabin surface receives:
 //   - the sky and the ground through each window: the window is a polygon of uniform luminance (the sky-view table
@@ -9,18 +9,22 @@
 //     glareshield or the wing, per fragment, with the terrain's and the clouds' shadow of the scene;
 //   - what the cabin's own surfaces send back (one bounce: the windows' light and the Sun's entering flux spread over
 //     the interior);
-//   - the panel flood under the glareshield's lip and the dome lamp: point sources of stated intensity (cd), dimmed by
+//   - the overhead flood, instrument post lights and dome lamp: point sources of stated intensity (cd), dimmed by
 //     `lights` (0..1), whose lenses are drawn as emitters of the matching luminance.
-// A face is paint (c172-faces-glsl.js); its cover glass reflects the windows behind the pilot by Fresnel's law.
+// Each instrument's cover glass reflects the windows behind the pilot by Fresnel's law.
 // The eye looking into the cabin from under a bright sky adapts part of the way to the cabin (u_light.w, computed in
 // `adaptation` below from the same illuminances): local adaptation, the reason a pilot can read a shaded panel.
 import { program } from "../render.js";
 import { FRAME_GLSL, COMMON_GLSL, SKY_VIEW, SKY_ATLAS } from "../gfx/shading.js";
 import { PBR_GLSL } from "../gfx/model.js";
-import { FACES_GLSL } from "./c172-faces-glsl.js";
-import { buildAtlas, instrumentState, GRID, STATE_VEC4 } from "./c172-faces.js";
-import { buildCabin, MAT, PARTS, partTransforms, HOLES } from "./c172-cabin.js";
-import { WINDOWS, BLOCKERS, GLARESHIELD_TOP, LAMPS } from "./c172-geometry.js";
+import { VERT_BYTES } from "../lab/hero/aircraft/geom/pack.js";
+import { ATLAS } from "../lab/hero/aircraft/c172/cockpit/panel-layout.js";
+import { attachModel } from "../lab/hero/aircraft/c172/build.js";
+import { buildCockpitBatches, MAX_MATERIALS, MAX_POSES, SURFACE, FINISH } from "./c172-batches.js";
+import { lights as panelLights } from "../lab/hero/aircraft/c172/cockpit/panel.js";
+import { uploadCellMips } from "./c172-mips.js";
+import { c172State } from "./c172-state.js";
+import { WINDOWS, BLOCKERS, GLARESHIELD_TOP, LAMPS, COMPASS, IN, at } from "./c172-geometry.js";
 
 /** Transmittance of the acrylic glazing at normal incidence (clear 3 mm cast acrylic, 0.92). */
 export const GLASS_T = 0.92;
@@ -32,15 +36,22 @@ export const CABIN_AREA = 14;
 const v3 = (p) => `vec3(${p.map((x) => x.toFixed(4)).join(", ")})`;
 const quads = (name, list) => `const vec3 ${name}[${Math.max(1, list.length) * 4}] = vec3[${Math.max(1, list.length) * 4}](${(list.length ? list : [{ quad: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] }]).flatMap((w) => w.quad.map(v3)).join(", ")});`;
 
+const { panelFlood: [floodLamp], panelPosts } = panelLights();
+const toPage = ([x, y, z]) => [x, z, -y];
+// Same soft beam edges as the WebGPU lamp pass. The posts share a hood
+// orientation, colour and intensity across the panel.
+const coneEdges = lamp => [1.25, 0.6].map(f => Math.cos(lamp.beamDeg * Math.PI / 360 * f).toFixed(6)).join(", ");
 const VS = `#version 300 es
 precision highp float;
-in vec3 a_pos; in vec3 a_normal; in vec2 a_uv; in vec4 a_misc;       // misc: material, instrument, part, occlusion
+in vec3 a_pos; in vec2 a_normal; in vec2 a_uv; in vec4 a_misc;
 ${FRAME_GLSL}
 uniform highp sampler2D u_sky;
 uniform mat4 u_model; uniform mat4 u_vp;
-uniform mat4 u_part[${PARTS.count}];
+struct Material { vec4 tint; vec4 properties; };
+layout(std140) uniform Materials { Material u_mat[${MAX_MATERIALS}]; };
+layout(std140) uniform Poses { mat4 u_part[${MAX_POSES}]; };
 out vec3 v_pos; out vec3 v_normal; out vec2 v_uv; out vec3 v_body; out vec3 v_bodyN; out vec3 v_sky; out vec3 v_fill;
-flat out vec3 v_ids; out float v_ao;
+flat out vec2 v_finish; out vec3 v_local; out vec3 v_restN; flat out vec4 v_tint; flat out vec3 v_ids; out float v_ao;
 const float M_PI = 3.14159265;
 const int NW = ${WINDOWS.length};
 ${quads("WIN", WINDOWS)}
@@ -69,9 +80,23 @@ vec3 outside(vec3 d) {
 }
 void main() {
   mat4 P = u_part[int(a_misc.z + 0.5)];
-  vec3 p = (P * vec4(a_pos, 1.0)).xyz, nb = mat3(P) * a_normal;
+  vec3 normal = vec3(a_normal, 1.0 - abs(a_normal.x) - abs(a_normal.y));
+  if (normal.z < 0.0) normal.xy = (1.0 - abs(normal.yx)) * mix(vec2(-1.0), vec2(1.0), step(vec2(0.0), normal.xy));
+  vec3 p = (P * vec4(a_pos, 1.0)).xyz, nb = mat3(P) * normalize(normal);
+  // Poses are in the model frame (forward, up, right). The page and
+  // the window lighting use forward, right, down.
+  p = vec3(p.x, p.z, -p.y); nb = vec3(nb.x, nb.z, -nb.y);
+  Material m = u_mat[int(a_misc.x)];
+  v_finish = m.properties.zw;
+  // Anchor the grain in the part's rest frame even when a control moves.
+  v_local = a_pos; v_restN = normal;
+  v_tint = m.tint; v_ids = vec3(a_misc.w, m.properties.xy); v_ao = a_misc.y / 255.0;
   v_body = p; v_bodyN = nb;
-  v_pos = (u_model * vec4(p, 1.0)).xyz; v_normal = mat3(u_model) * nb; v_uv = a_uv; v_ids = a_misc.xyz; v_ao = a_misc.w;
+  v_pos = (u_model * vec4(p, 1.0)).xyz; v_normal = mat3(u_model) * nb; v_uv = a_uv;
+  gl_Position = u_vp * vec4(p, 1.0);
+  if (int(a_misc.w) == ${SURFACE.exterior}) {
+    v_sky = vec3(0.0); v_fill = vec3(0.0); return;
+  }
   // Each window: Lambert's formula for a polygon of uniform luminance. G is the vector whose dot with a normal is the
   // irradiance per unit luminance (pi for the whole hemisphere).
   vec3 sky = vec3(0.0), fill = vec3(0.0);
@@ -94,17 +119,16 @@ void main() {
     fill += Lw * length(G);
   }
   v_sky = sky; v_fill = fill;
-  gl_Position = u_vp * vec4(v_pos, 1.0);
 }`;
 
 const FS = `#version 300 es
 precision highp float;
 in vec3 v_pos; in vec3 v_normal; in vec2 v_uv; in vec3 v_body; in vec3 v_bodyN; in vec3 v_sky; in vec3 v_fill;
-flat in vec3 v_ids; in float v_ao;
+flat in vec2 v_finish; in vec3 v_local; in vec3 v_restN; flat in vec4 v_tint; flat in vec3 v_ids; in float v_ao;
 ${COMMON_GLSL}
 ${PBR_GLSL}
-${FACES_GLSL}
 uniform mat4 u_model;
+uniform highp sampler2D u_faces;
 uniform vec4 u_light;        // panel flood (cd), dome (cd), 1 to draw the glass pass, the eye's adaptation gain in the cabin
 uniform vec4 u_bounce;       // the Sun's light off the cabin's own surfaces: illuminance (lux) rgb; w unused
 out vec4 o;
@@ -113,10 +137,11 @@ ${quads("WIN", WINDOWS)}
 const int NB = ${BLOCKERS.length};
 ${quads("BLK", BLOCKERS)}
 ${quads("GS", [{ quad: GLARESHIELD_TOP }])}
-const vec3 FLOOD[${LAMPS.flood.length}] = vec3[${LAMPS.flood.length}](${LAMPS.flood.map(v3).join(", ")});
+const vec3 FLOOD = ${v3(toPage(floodLamp.position))};
+const vec3 BEAM = ${v3(toPage(floodLamp.direction))};
+const vec3 POST_BEAM = ${v3(toPage(panelPosts[0].direction))};
+const vec3 POSTS[${panelPosts.length}] = vec3[${panelPosts.length}](${panelPosts.map(l => v3(toPage(l.position))).join(", ")});
 const vec3 DOME = ${v3(LAMPS.dome)};
-// The instruments' holes in the panel's sheet: butt line, waterline, radius (inches; the sheet's uv is in the same).
-const vec3 HOLE[${HOLES.length}] = vec3[${HOLES.length}](${HOLES.map(v3).join(", ")});
 // Colours of the lamps: an incandescent bulb (2,700 K) relative to the display's white, and the same behind a red filter.
 const vec3 WARM = vec3(1.0, 0.72, 0.42);
 float vnoise(vec2 p) {
@@ -136,6 +161,22 @@ vec2 through(vec3 a, vec3 b, vec3 c, vec3 d4, vec3 p, vec3 d) {
   float e2 = dot(cross(d4 - c, h - c), n) / length(d4 - c), e3 = dot(cross(a - d4, h - d4), n) / length(a - d4);
   return vec2(min(min(e0, e1), min(e2, e3)), t);
 }
+// The compass housing sits above the dash. Intersect in body metres, so
+// the shadow moves with the sun, never the camera. Soften the silhouette
+// by the angular radius of the source and a millimetre of edge rounding.
+const vec3 caseCentre = ${v3(at(COMPASS.fs, COMPASS.bl, COMPASS.wl))};
+const vec3 caseHalf = ${v3(COMPASS.half.map(x => x * IN))};
+float compassVisibility(vec3 offset, vec3 d, float rad) {
+  vec3 ad = max(abs(d), vec3(0.00001));
+  vec3 centre = -offset * mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), d)) / ad;
+  vec3 nearT = centre - caseHalf / ad, farT = centre + caseHalf / ad;
+  float enter = max(max(nearT.x, nearT.y), nearT.z);
+  float leave = min(min(farT.x, farT.y), farT.z);
+  if (enter <= 0.0 || leave < 0.0) return 1.0;
+  vec3 margin = caseHalf - abs(offset + d * (0.5 * (enter + leave)));
+  float pen = 0.001 + rad * enter;
+  return 1.0 - smoothstep(-pen, pen, min(min(margin.x, margin.y), margin.z));
+}
 /** 1 where the ray from body point p along body direction d leaves through the glazing unobstructed. The edges are
  *  as soft as a source of angular radius 'rad' makes them at that distance. */
 float glazing(vec3 p, vec3 d, float rad) {
@@ -150,15 +191,35 @@ float glazing(vec3 p, vec3 d, float rad) {
     float pen = max(h.y * rad, 0.002);
     open *= 1.0 - smoothstep(-pen, pen, h.x);
   }
+  vec3 offset = p - caseCentre;
+  if (open > 0.0 && offset.z > caseHalf.z && d.z < 0.0) open *= compassVisibility(offset, d, rad);
   return open;
 }
-vec3 lampE(vec3 p, vec3 nb) {
-  // The flood: small lamps under the glareshield's lip, each of u_light.x candela, shining down the panel.
+vec3 lampE(vec3 p, vec3 nb, bool dial) {
   vec3 E = vec3(0.0);
-  for (int k = 0; k < ${LAMPS.flood.length}; k++) {
-    vec3 L = FLOOD[k] - p; float d2 = max(dot(L, L), 1e-4); L *= inversesqrt(d2);
-    float down = smoothstep(-0.05, 0.25, -L.z);                       // the lip hides the lamp from above
-    E += WARM * u_light.x * max(dot(nb, L), 0.0) / d2 * down;
+  if (u_light.x > 0.0) {
+    vec3 L = FLOOD - p;
+    float d2 = max(dot(L, L), 0.0001);
+    L *= inversesqrt(d2);
+    float cone = smoothstep(${coneEdges(floodLamp)}, dot(-L, BEAM)) * (1.0 - smoothstep(1.12, 1.6, sqrt(d2)));
+    vec2 hit = through(GS[0], GS[1], GS[2], GS[3], p, L);
+    if (hit.y > 0.0 && hit.y * hit.y < d2) cone *= 1.0 - smoothstep(-0.01, 0.01, hit.x);
+    E += vec3(1.0, 0.25, 0.12) * u_light.x * max(dot(nb, L), 0.0) * cone / d2;
+    // A little scattered light and the local pools under the hooded posts.
+    // Integrate the posts over a finite emitter to avoid hot pixels.
+    // Scattered light in an instrument recess should not also
+    // illuminate the door trim or the roof.
+    float posts = dial ? 0.50 : 0.045;
+    for (int k = 0; k < ${panelPosts.length}; k++) {
+      vec3 d = POSTS[k] - p;
+      float r2 = dot(d, d);
+      if (r2 >= 0.25) continue;
+      vec3 l = d * inversesqrt(max(1e-8, r2));
+      float beam = smoothstep(${coneEdges(panelPosts[0])}, dot(-l, POST_BEAM));
+      float fade = 1.0 - smoothstep(0.35, 0.50, sqrt(r2));
+      posts += ${panelPosts[0].candela} * max(dot(l, nb), 0.0) * beam * fade / max(r2, 0.0025);
+    }
+    E += WARM * posts * u_light.x;
   }
   vec3 L = DOME - p; float d2 = max(dot(L, L), 1e-4); L *= inversesqrt(d2);
   E += WARM * u_light.y * max(dot(nb, L), 0.0) / d2 * max(-L.z, 0.0);
@@ -184,22 +245,33 @@ vec3 adapt(vec3 L, vec3 Lsun, vec3 fill) {
   return L * mix(vec3(1.0), wb, w) * (G * w) + Lsun;
 }
 void main() {
-  int mat = int(v_ids.x + 0.5), inst = int(v_ids.y + 0.5);
-  bool glassPass = u_light.z > 0.5, isGlass = mat == ${MAT.glass} || mat == ${MAT.window};
-  if (glassPass != isGlass) discard;
-  if (mat == ${MAT.panel}) for (int k = 0; k < ${HOLES.length}; k++) if (distance(v_uv, HOLE[k].xy) < HOLE[k].z) discard;
+  int mat = int(v_ids.x + 0.5);
+  bool isGlass = u_light.z > 0.5;
+  float footprint = sqrt(length(dFdx(v_local)) * length(dFdy(v_local)));
+  vec2 du = dFdx(v_uv) * 0.18, dv = dFdy(v_uv) * 0.18;
   vec3 n = normalize(v_normal), nb = normalize(v_bodyN);
   if (!gl_FrontFacing) { n = -n; nb = -nb; }
   vec3 V = normalize(eyeT.xyz - v_pos);
   mat3 M = mat3(u_model), Mt = transpose(M);
   vec3 Vb = Mt * V, sunB = normalize(Mt * sunDir.xyz), moonB = normalize(Mt * moonDir.xyz);
   float gain = u_light.w, ex = exposure();
+  if (mat == ${SURFACE.exterior}) {
+    Surface shell = Surface(v_tint.rgb, v_tint.a, v_ids.y, 0.0, 0.0, v_ao, vec3(0.0));
+    vec2 vis = terrainShadow(v_pos);
+    vec3 sun = sunHere(v_pos) * cloudShadow(v_pos, sunDir.xyz);
+    vec3 sky = skyHere(v_pos);
+    vec3 ground = (sky + sun * max(sunDir.y, 0.0) + moonE.rgb * max(moonDir.y, 0.0)) * skyE.w;
+    vec3 airframe = pbrLight(shell, n, V, sunDir.xyz, sun * vis.x)
+                  + pbrLight(shell, n, V, moonDir.xyz, moonE.rgb * vis.y);
+    o = finish(airframe * ex + pbrAmbient(shell, n, V, mix(ground, sky, 0.5 + 0.5 * n.y)), 1.0);
+    return;
+  }
   if (isGlass) {
     // Glass adds what it reflects (Schlick, n = 1.49) and passes the rest (the blend multiplies what is behind by a).
     vec3 Rb = reflect(-Vb, nb);
     float F = 0.039 + 0.961 * pow(1.0 - max(dot(nb, Vb), 0.0), 5.0);
     vec3 L = vec3(0.0);
-    if (mat == ${MAT.window}) {
+    if (mat == ${SURFACE.window}) {
       // The windscreen and the windows mirror the cabin. The one bright thing in it is the glareshield under the Sun.
       vec2 h = through(GS[0], GS[1], GS[2], GS[3], v_body, Rb);
       if (h.x > 0.0) {
@@ -207,50 +279,57 @@ void main() {
         vec3 E = sunHere(v_pos) * max(-sunB.z, 0.0) * glazing(hp + vec3(0.0, 0.0, -0.004), sunB, sunDir.w) * terrainShadow(v_pos).x * cloudShadow(v_pos, sunDir.xyz) * ${GLASS_T.toFixed(2)};
         L = F * 0.045 / M_PI * (E * ex + v_fill * 0.5) * smoothstep(0.0, 0.03, h.x);
       }
-      o = vec4(min(L, vec3(60000.0)), 1.0 - F);
+      o = vec4(min(L, vec3(60000.0)), F);
       return;
     }
     // An instrument's cover glass mirrors what is behind the pilot: a window's sky, or the dim cabin.
     float open = glazing(v_body, Rb, 0.01);
     vec3 env = pbrEnvironment(M * Rb, 0.05) * ${GLASS_T.toFixed(2)};
     L = F * (env * open + CABIN_L(v_fill) * (1.0 - open));
-    o = vec4(min(adapt(L, vec3(0.0), v_fill), vec3(60000.0)), 1.0);
+    o = vec4(min(adapt(L, vec3(0.0), v_fill), vec3(60000.0)), 0.0);
     return;
   }
-  vec3 albedo = vec3(0.05); float rough = 0.8, metal = 0.0, bump = 0.0, emit = 0.0;
-  vec3 ab = abs(nb);
-  vec2 su = ab.x > ab.y && ab.x > ab.z ? v_body.yz : ab.y > ab.z ? v_body.xz : v_body.xy;
-  if (mat == ${MAT.face}) { Face fc = instrument(inst, v_uv); albedo = fc.albedo; rough = fc.rough; }
-  else if (mat == ${MAT.panel}) { float c = vnoise(su * 900.0) * 0.6 + vnoise(su * 2300.0) * 0.4; albedo = vec3(0.095, 0.096, 0.100) * (0.9 + 0.2 * c); rough = 0.86; bump = 0.5; }
-  else if (mat == ${MAT.bezel}) { albedo = vec3(0.016); rough = 0.38; }
-  else if (mat == ${MAT.glare}) { float c = vnoise(su * 600.0) * 0.5 + vnoise(su * 1700.0) * 0.5; albedo = vec3(0.032, 0.032, 0.031) * (0.85 + 0.3 * c); rough = 0.9; bump = 0.8; }
-  else if (mat == ${MAT.trim}) { float c = vnoise(su * 700.0); albedo = vec3(0.42, 0.40, 0.36) * (0.95 + 0.1 * c); rough = 0.62; bump = 0.25; }
-  else if (mat == ${MAT.post}) { float c = vnoise(su * 900.0); albedo = vec3(0.105, 0.105, 0.11) * (0.92 + 0.16 * c); rough = 0.7; bump = 0.3; }
-  else if (mat == ${MAT.liner}) { float c = vnoise(su * vec2(900.0, 1300.0)); albedo = vec3(0.55, 0.53, 0.48) * (0.93 + 0.14 * c); rough = 0.95; bump = 0.4; }
-  else if (mat == ${MAT.seat}) { float c = vnoise(su * vec2(1400.0, 900.0)); albedo = vec3(0.16, 0.17, 0.20) * (0.88 + 0.24 * c); rough = 0.9; bump = 0.5; }
-  else if (mat == ${MAT.carpet}) { float c = vnoise(su * 1800.0); albedo = vec3(0.07, 0.075, 0.085) * (0.7 + 0.6 * c); rough = 1.0; bump = 0.9; }
-  else if (mat == ${MAT.black}) { float c = vnoise(su * 1500.0); albedo = vec3(0.022) * (0.9 + 0.2 * c); rough = 0.5; }
-  else if (mat == ${MAT.metal}) { albedo = vec3(0.78, 0.78, 0.76); rough = 0.22; metal = 1.0; }
-  else if (mat == ${MAT.red}) { albedo = vec3(0.50, 0.025, 0.02); rough = 0.4; }
-  else if (mat == ${MAT.white}) { albedo = vec3(0.70, 0.70, 0.68); rough = 0.5; }
-  else if (mat == ${MAT.rubber}) { albedo = vec3(0.018); rough = 0.85; }
-  else if (mat == ${MAT.label}) {
-    // White print on the panel's paint, from the atlas (v_uv is the atlas position).
-    float ink_ = texture(u_faces, v_uv).r;
-    albedo = mix(vec3(0.095, 0.096, 0.100), INK, ink_); rough = 0.8;
-  }
-  else if (mat == ${MAT.screen}) { albedo = vec3(0.012, 0.014, 0.013); rough = 0.25; }
-  else if (mat == ${MAT.lens}) { albedo = vec3(0.6); rough = 0.3; emit = v_uv.x; }
-  // The paint's and the fabric's grain, as a height whose screen-space slope tilts the normal.
-  if (bump > 0.0) {
-    float h = vnoise(su * 1100.0) + 0.5 * vnoise(su * 2600.0);
-    vec3 t = n - (dFdx(h) * dFdx(v_pos) + dFdy(h) * dFdy(v_pos)) * bump * 0.35;
-    if (dot(t, t) > 1e-6) { vec3 n2 = normalize(t); nb = normalize(Mt * n2); n = n2; }
+  vec3 albedo = v_tint.rgb, discharge = vec3(0.0);
+  float rough = v_ids.y, metal = max(v_tint.a, 0.0);
+  if (mat == ${SURFACE.art} || mat == ${SURFACE.display}) {
+    // Match the four-tap rotated footprint of the WebGPU instrument atlas.
+    vec2 a = du + dv * 0.5, b = dv - du * 0.5;
+    albedo = 0.25 * (textureGrad(u_faces, v_uv + a, 2.0 * du, 2.0 * dv)
+                   + textureGrad(u_faces, v_uv - a, 2.0 * du, 2.0 * dv)
+                   + textureGrad(u_faces, v_uv + b, 2.0 * du, 2.0 * dv)
+                   + textureGrad(u_faces, v_uv - b, 2.0 * du, 2.0 * dv)).rgb;
+    if (mat == ${SURFACE.display}) {
+      float lit = smoothstep(0.015, 0.12, albedo.r - albedo.g);
+      discharge = lit * albedo;
+      albedo = mix(albedo, vec3(0.006), lit);
+    }
+  } else if (mat == ${SURFACE.solid} && v_finish.x > 0.5) {
+    int grain = int(v_finish.x);
+    vec3 ab = abs(v_restN);
+    vec2 su = ab.x > ab.y && ab.x > ab.z ? v_local.yz : ab.y > ab.z ? v_local.xz : v_local.xy;
+    vec2 freq = grain == ${FINISH.brushed} ? vec2(12.0, 2100.0) :
+        vec2(grain == ${FINISH.pebble} || grain == ${FINISH.grip} ? 1500.0 : 900.0);
+    float fade = clamp(1.6 - footprint * freq.y * 1.2, 0.0, 1.0);
+    float variation = (vnoise(su * freq) - 0.5) * fade;
+    if (grain == ${FINISH.fabric}) variation += 0.16 * sin(6900.0 * su.x) * sin(6900.0 * su.y) * fade;
+    if (grain == ${FINISH.grip}) {
+      float wear = smoothstep(0.095, 0.155, v_uv.x) * (0.72 + 0.28 * vnoise(su * 84.0));
+      variation *= 1.0 - 0.65 * wear;
+      rough -= 0.15 * wear;
+    }
+    albedo *= 1.0 + 0.19 * variation;
+    rough = clamp(rough + variation * 0.1, 0.04, 1.0);
   }
   float ao = clamp(v_ao, 0.0, 1.0);
+  // The case also blocks a patch of the diffuse sky immediately under it.
+  vec3 toCase = caseCentre - v_body;
+  float r2 = caseHalf.y * caseHalf.y;
+  if (-toCase.z > caseHalf.z && nb.z < -0.5) {
+    ao *= 1.0 - max(dot(nb, normalize(toCase)), 0.0) * r2 / (r2 + dot(toCase, toCase));
+  }
   // Illuminance, pre-exposed. The windows (per vertex, with the mesh's normal), the bounce, the lamps.
   vec3 fillE = v_fill * (${CABIN_ALBEDO.toFixed(2)} / (1.0 - ${CABIN_ALBEDO.toFixed(2)})) * 0.35 + u_bounce.rgb * ex;
-  vec3 lamps = lampE(v_body, nb) * ex;
+  vec3 lamps = lampE(v_body, nb, mat == ${SURFACE.art}) * ex;
   vec3 E = (v_sky + fillE) * ao + lamps * mix(1.0, ao, 0.5);
   vec3 L = albedo * (1.0 - metal) / M_PI * E, Lsun = vec3(0.0);
   // The Sun and the Moon through the glazing.
@@ -267,17 +346,21 @@ void main() {
     if (open > 0.0) L += pbrLight(s, n, V, moonDir.xyz, moonE.rgb * (open * terrainShadow(v_pos).y * ${GLASS_T.toFixed(2)})) * ex;
   }
   // Gloss: what the surface mirrors, a window's sky or the cabin.
-  if (rough < 0.6 || metal > 0.5) {
+  // Fade the reflected lobe continuously. A hard cutoff at 0.6 turns
+  // small changes in vinyl roughness into bright moving speckles.
+  float gloss = max(metal, 1.0 - smoothstep(0.46, 0.72, rough));
+  if (gloss > 0.0) {
     vec3 Rb = reflect(-Vb, nb);
-    float F0 = mix(0.04, 0.8, metal), F = F0 + (1.0 - F0) * pow(1.0 - max(dot(nb, Vb), 0.0), 5.0);
+    float F0 = mix(0.04 * (1.0 - v_finish.y), 0.8, metal), F = F0 + (1.0 - F0) * pow(1.0 - max(dot(nb, Vb), 0.0), 5.0);
     float open = glazing(v_body, Rb, 0.02 + rough * 0.5);
     vec3 env = pbrEnvironment(M * Rb, rough) * ${GLASS_T.toFixed(2)};
-    L += F * (1.0 - rough) * mix(vec3(1.0), albedo, metal) * (env * open + CABIN_L(v_fill) * (1.0 - open)) * ao;
+    L += gloss * F * (1.0 - rough) * mix(vec3(1.0), albedo, metal) * (env * open + CABIN_L(v_fill) * (1.0 - open)) * ao;
   }
-  // A lamp's lens: the luminance that gives its intensity over its area (emit = 1 / area, m-2).
-  if (emit > 0.0) L += WARM * (inst == 1 ? u_light.y : u_light.x) * emit * ex;
+  if (mat == ${SURFACE.lamp}) L += albedo * v_ids.z * u_light.x / ${floodLamp.candela.toFixed(4)} * ex;
   // The illuminant the eye adapts to here: the windows' light and the lamps' together.
-  o = finish(adapt(L, Lsun, v_fill + lamps), 1.0);
+  vec3 adapted = adapt(L, Lsun, v_fill + lamps);
+  adapted += discharge * 0.52;
+  o = finish(adapted, 1.0);
 }`.replace(/CABIN_L\(([^)]+)\)/g, `($1 * ${(CABIN_ALBEDO / Math.PI).toFixed(4)})`);
 
 /**
@@ -296,82 +379,82 @@ export function adaptation(skyLux, sunLux, lampLux, exposure) {
 }
 
 /** The cockpit renderer. draw(f, model, vp, vehicle) draws both passes with the frame's light. */
-export function createC172Cockpit(gl) {
+export function createC172Cockpit(gl, detail = 1) {
   const prog = program(gl, VS, FS);
+  const poseBuffer = gl.createBuffer(), poses = new Float32Array(16 * MAX_POSES);
+  poses[0] = poses[5] = poses[10] = poses[15] = 1;
+  const POSE_BINDING = 2, MATERIAL_BINDING = 3, materialBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.UNIFORM_BUFFER, poseBuffer);
+  gl.bufferData(gl.UNIFORM_BUFFER, poses.byteLength, gl.DYNAMIC_DRAW);
   const vao = gl.createVertexArray(), vbo = gl.createBuffer(), ebo = gl.createBuffer();
   // The attributes' locations need the linked program: asked at the first draw, so a cabin made at boot (`prepare`)
   // is linked by the renderer's warm-up (gfx/gl.js warmPrograms) and not waited for here.
   let wired = false;
   const wire = () => {
     if (wired) return;
+    gl.uniformBlockBinding(prog.p, gl.getUniformBlockIndex(prog.p, "Poses"), POSE_BINDING);
+    gl.uniformBlockBinding(prog.p, gl.getUniformBlockIndex(prog.p, "Materials"), MATERIAL_BINDING);
     wired = true;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    for (const [name, size, at] of [["a_pos", 3, 0], ["a_normal", 3, 12], ["a_uv", 2, 24], ["a_misc", 4, 32]]) {
+    for (const [name, size, at, type, normalized] of [
+      ["a_pos", 3, 0, gl.FLOAT, false], ["a_normal", 2, 12, gl.SHORT, true],
+      ["a_uv", 2, 16, gl.FLOAT, false], ["a_misc", 4, 28, gl.UNSIGNED_BYTE, false],
+    ]) {
       const loc = gl.getAttribLocation(prog.p, name);
-      if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 48, at); }
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, type, normalized, VERT_BYTES, at);
     }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
     gl.bindVertexArray(null);
   };
   const stats = { triangles: 0, vertices: 0, drawCalls: 0, uploads: 0, uploadedCells: 0, textureBytes: 0, vertexBytes: 0, lights: 0, gain: 1 };
-  let opaqueN = 0, glassN = 0, lod = null, tex = null, texS = 0;
-  const upload = (mesh) => {
-    const v = mesh.v, n = v.length / 12, opaque = [], glass = [];
-    for (let i = 0; i < mesh.idx.length; i += 3) {
-      const m = Math.round(v[mesh.idx[i] * 12 + 8]);
-      (m === MAT.glass || m === MAT.window ? glass : opaque).push(mesh.idx[i], mesh.idx[i + 1], mesh.idx[i + 2]);
-    }
-    const all = new Uint32Array(opaque.length + glass.length);
-    all.set(opaque, 0); all.set(glass, opaque.length);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, v instanceof Float32Array ? v : new Float32Array(v), gl.STATIC_DRAW);
-    gl.bindVertexArray(vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, all, gl.STATIC_DRAW); gl.bindVertexArray(null);
-    opaqueN = opaque.length; glassN = glass.length;
-    stats.triangles = mesh.idx.length / 3; stats.vertices = n; stats.vertexBytes = n * 48 + all.byteLength;
-  };
-  // The faces' atlas: one channel, a full mip chain, uploaded once per size. 512-pixel cells on the high tier (a face
-  // leaned into fills more than 256 pixels), 256 below.
-  const atlas = (S) => {
-    if (tex && texS === S) return;
-    const data = buildAtlas(S), N = GRID * S;
-    if (tex) gl.deleteTexture(tex);
-    tex = gl.createTexture(); texS = S;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    const levels = Math.floor(Math.log2(N)) + 1;
-    gl.texStorage2D(gl.TEXTURE_2D, levels, gl.R8, N, N);
-    if (data) {
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RED, gl.UNSIGNED_BYTE, data);
-      gl.generateMipmap(gl.TEXTURE_2D);
-    }
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
-    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    stats.textureBytes = Math.round(N * N * 4 / 3); stats.uploads++;
-  };
-  const state = new Float32Array(4 * STATE_VEC4), parts = new Float32Array(16 * PARTS.count);
+  const FACE_UNIT = 2, tex = gl.createTexture();
+  let opaqueN, glassN, rig, updateArt, cells, levels;
   const LUMA = [0.2126, 0.7152, 0.0722], lum = (c) => c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2];
-  // The sampler's unit: one past the page's shared units (gfx/gl.js UNITS), so no shared binding is disturbed.
-  const FACE_UNIT = 2;
+
   return {
     stats,
-    get lod() { return lod; },
-    /**
-     * `veh`: the frame's vehicle (readings, systems, controls, date, lights 0..1 or null for the pilot's own hand on
-     * the dimmer). `tier`: "low" | "medium" | "high".
-     */
-    /** The cabin's mesh and faces for `tier`, made now (at boot) rather than at the first draw. */
-    prepare(tier) {
-      if (lod !== tier) { upload(buildCabin(tier)); lod = tier; }
-      atlas(tier === "high" ? 512 : 256);
+    prepare(prepared) {
+      if (rig) return;
+      const { vertices, indices, opaque, materials, ...animation } = prepared ?? buildCockpitBatches(detail);
+      // Don't retain a second copy of the mesh on the CPU.
+      rig = attachModel(animation);
+      gl.bindBuffer(gl.UNIFORM_BUFFER, materialBuffer);
+      gl.bufferData(gl.UNIFORM_BUFFER, materials, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW); gl.bindVertexArray(null);
+      opaqueN = opaque; glassN = indices.length - opaque;
+      stats.triangles = indices.length / 3; stats.vertices = vertices.byteLength / VERT_BYTES;
+      stats.vertexBytes = vertices.byteLength + indices.byteLength + materials.byteLength + poses.byteLength;
+      let scale = detail < 1 ? 0.5 : 1;
+      const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+      while (scale * Math.max(ATLAS.width, ATLAS.height) > limit) scale *= 0.5;
+      const art = rig.meta.art({ scale });
+      updateArt = art.update; cells = Object.keys(art.cells).length;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      levels = 1 + Math.floor(Math.log2(Math.max(art.width, art.height)));
+      gl.texStorage2D(gl.TEXTURE_2D, levels, gl.SRGB8_ALPHA8, art.width, art.height);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, art.canvas);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+      if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      stats.textureBytes = Math.round(art.width * art.height * 4 * 4 / 3); stats.uploads++;
     },
-    draw(f, model, vp, veh, tier) {
+    draw(f, model, vp, veh) {
       wire();
-      this.prepare(tier);
-      instrumentState(veh.readings ?? null, veh.systems ?? null, veh.date ?? null, state);
-      partTransforms(veh.controls ?? {}, veh.readings ?? {}, parts);
+      const state = c172State(veh, f.light?.lightsOn > 0.5);
+      const matrices = rig.pose(state);
+      for (let i = 0; i < rig.parts.length; i++) poses.set(matrices[rig.parts[i].name], 16 * (i + 1));
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, MATERIAL_BINDING, materialBuffer);
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, POSE_BINDING, poseBuffer);
+      gl.bufferSubData(gl.UNIFORM_BUFFER, 0, poses, 0, (rig.parts.length + 1) * 16);
       const L = f.light ?? {}, exposure = f.exposure ?? 1;
       const skyLux = L.skyE ? lum(L.skyE) : 0, sunUp = L.sunDir ? Math.max(L.sunDir[1], 0) : 0, sunLux = L.sunE ? lum(L.sunE) : 0;
       // The dimmer. A pilot turns the panel lights up as the cabin darkens: full by the time the windows give the panel
@@ -379,12 +462,12 @@ export function createC172Cockpit(gl) {
       const ambient = 0.10 * (skyLux + 0.3 * sunLux * sunUp);
       const auto = Math.max(0, Math.min(1, (Math.log10(50) - Math.log10(Math.max(ambient, 1e-6))) / (Math.log10(50) - Math.log10(5))));
       // And no further than the eye wants: adapted to the night outside (the frame's exposure), the faces' white marks
-      // (reflectance 0.8) are set under mid grey (pre-exposed luminance 0.1 before the cabin gain, CHOSEN 12 December 2026; 0.3 lit the whole panel as by day), not to a glare that would cost
+      // (reflectance 0.8) are set under mid grey (pre-exposed luminance 0.13 before the cabin gain, CHOSEN 12 December 2026; 0.3 lit the whole panel as by day), not to a glare that would cost
       // the view outside. In deep night that is a small fraction of the lamps' full output, as a real dimmer is set.
-      const fullLux = LAMPS.floodCd * LAMPS.flood.length / (0.25 * 0.25) * 0.5;    // on the faces, a quarter of a metre below
-      const comfort = Math.min(1, 0.1 * Math.PI / 0.8 / Math.max(exposure, 1e-12) / fullLux);
-      const dim = veh.lights ?? auto * comfort;
-      const flood = LAMPS.floodCd * dim, dome = LAMPS.domeCd * (veh.dome ?? 0);
+      const fullLux = floodLamp.candela / (0.75 * 0.75);    // centre of the panel
+      const comfort = Math.min(1, 0.13 * Math.PI / 0.8 / Math.max(exposure, 1e-12) / fullLux);
+      const dim = (veh.systems?.volts ?? 28) < 18 ? 0 : veh.lights ?? auto * comfort;
+      const flood = floodLamp.candela * dim, dome = LAMPS.domeCd * (veh.dome ?? 0);
       const lampLux = fullLux * dim;
       const gain = adaptation(skyLux, sunLux * sunUp, lampLux, exposure);
       stats.lights = dim; stats.gain = gain;
@@ -399,23 +482,27 @@ export function createC172Cockpit(gl) {
       gl.activeTexture(gl.TEXTURE0 + FACE_UNIT); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(prog.uniforms.u_faces, FACE_UNIT);
       gl.uniformMatrix4fv(prog.uniforms.u_model, false, model);
       gl.uniformMatrix4fv(prog.uniforms.u_vp, false, vp);
-      gl.uniformMatrix4fv(prog.uniforms["u_part[0]"], false, parts);
-      gl.uniform4fv(prog.uniforms["u_i[0]"], state);
+      updateArt(state, (canvas, x, y) => {
+        uploadCellMips(canvas, x, y, levels, (src, u, v, level) => {
+          gl.texSubImage2D(gl.TEXTURE_2D, level, u, v, gl.RGBA, gl.UNSIGNED_BYTE, src);
+        });
+        stats.uploadedCells++;
+      });
       gl.uniform4f(prog.uniforms.u_bounce, (L.sunE?.[0] ?? 0) * k, (L.sunE?.[1] ?? 0) * k, (L.sunE?.[2] ?? 0) * k, 0);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.disable(gl.BLEND);
-      gl.depthRange(0, 0.0005);
+      gl.depthRange(0, f.drawCabin ? 1 : 0.0005);
       gl.bindVertexArray(vao);
       gl.uniform4f(prog.uniforms.u_light, flood, dome, 0, gain);
       gl.drawElements(gl.TRIANGLES, opaqueN, gl.UNSIGNED_INT, 0);
-      // The glass: what it reflects is added, what is behind it is multiplied by its alpha.
+      // The glass: what it reflects is added, what is behind it is attenuated by Fresnel opacity.
       gl.uniform4f(prog.uniforms.u_light, flood, dome, 1, gain);
-      gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);
+      gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, f.drawCabin ? gl.ONE : gl.ZERO, f.drawCabin ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE); gl.depthMask(false);
       gl.drawElements(gl.TRIANGLES, glassN, gl.UNSIGNED_INT, opaqueN * 4);
       gl.disable(gl.BLEND); gl.depthMask(true); gl.blendFunc(gl.ONE, gl.ZERO);
       gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0);
       gl.depthRange(0, 1);
       stats.drawCalls = 2;
     },
-    atlasStats: () => ({ cells: 0, redrawn: 0 }),
+    atlasStats: () => ({ cells, redrawn: stats.uploadedCells }),
   };
 }

@@ -20,6 +20,7 @@ export const APPROACHES = [
   { ident: "IOJZ", runway: "HPN 34", freq: 109.7, lat: 41.06000083, lon: -73.70140236 },
   { ident: "IBAB", runway: "BAB 15", freq: 109.5, lat: 39.15171036, lon: -121.44335119 },
   { ident: "IMIZ", runway: "BAB 33", freq: 109.5, lat: 39.12049117, lon: -121.42982275 },
+  { ident: "IJAC", runway: "JAC 19", freq: 109.1, path: { tch: 50 * 0.3048, angle: 3 }, lat: 43.61548002, lon: -110.73377713 },
 ];
 
 const MODES = ["VOR", "ILS", "GPS"];
@@ -69,7 +70,7 @@ export function createRadio() {
       return {
         mode: MODES[state.mode], ident: resolved?.ident ?? "---", runway: resolved?.runway ?? "",
         freq: state.mode === 2 ? 0 : (resolved?.freq ?? freq), obs: state.obs,
-        valid: r.valid, needle: r.needle, flag: r.flag, glideslope: r.glideslope, glideslopeValid: r.glideslopeValid,
+        valid: r.valid && (state.mode !== 1 || r.flag === 1), needle: r.needle, flag: r.flag, glideslope: r.glideslope, glideslopeValid: r.glideslopeValid,
         falseLobe: r.falseLobe, distance: r.distance, course: r.course,
       };
     },

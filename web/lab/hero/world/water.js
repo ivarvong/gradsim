@@ -10,13 +10,14 @@
 //            (Walter et al. 2007's rational fit); screen-space reflection of the lit scene; refraction of the bed with
 //            absorption and backscatter by water type (Gordon et al. 1975: R = 0.33 bb / (a + bb)).
 //
-// The pass runs after lighting (encodeAfterLighting): it copies the lit scene and its depth, then draws a
+// The pass runs after lighting (encodeAfterLighting): it reads the lit scene and its depth, then draws a
 // camera-centred clipmap at each body's level. Until the ground carves the bed, the terrain under water is flat at
 // the level (and is the old MAT.water): the pass detects that and takes the depth from the field instead.
+import { clipGrid, drawGrid } from "../clip-grid.js";
 import { shader, tex, fullscreenPipeline } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL, CLOUD_WGSL } from "../shaders/common.js";
 import { SHADOW_WGSL } from "../lighting.js";
-import { buildWaterField, windField, uploadWaterField, WATER_TYPES } from "./water-data.js";
+import { attachWater, buildWaterField, windField, uploadWaterField, WATER_TYPES } from "./water-data.js";
 import { createWaves, coxMunk, LUT, N as WAVE_N } from "./water-waves.js";
 
 const CLIP_LEVELS = 12, MAX_WAKES = 8;
@@ -91,6 +92,7 @@ struct WW { w: vec4f, U: f32 }
 /** Per-cascade wave amplitude where the wind is local (shelter, gust), the fetch short and the water shallow. */
 fn weightsAt(xz: vec2f, wf: WF, depthW: f32) -> WW {
   var o: WW;
+  if (W.wind.z == 0.0) { return o; }
   o.U = W.wind.z * gustAt(xz) * (1.0 - 0.93 * wf.shelter);
   let w = textureSampleLevel(lutT, linC, vec2f(o.U * W.lut.z, (wf.fetch - W.lut.x) * W.lut.y) * (31.0 / 32.0) + 0.5 / 32.0, 0.0);
   // Shoaling, crudely: a wave feels the bottom at about half its length and is gone where the water is a fraction of it.
@@ -154,7 +156,7 @@ struct VOut {
 
 const FS = /* wgsl */`
 @group(2) @binding(0) var sceneT: texture_2d<f32>;
-@group(2) @binding(1) var depthT: texture_2d<f32>;
+@group(2) @binding(1) var depthT: texture_depth_2d;
 @group(2) @binding(2) var normalT: texture_2d<f32>;
 @group(2) @binding(3) var<uniform> S: Shadow;
 @group(2) @binding(4) var shadowT: texture_depth_2d_array;
@@ -208,7 +210,7 @@ fn sunGlare(dir: vec3f, sun: vec3f, Ecam: vec3f) -> vec3f {
       for (var k = 0; k < 12; k++) {
         let a = f32(k) * 2.399963; let r = sqrt((f32(k) + 0.5) / 12.0) * 10.0;
         let q = clamp(vec2i(suv * F.res.xy + vec2f(cos(a), sin(a)) * r), vec2i(0), vec2i(F.res.xy) - 1);
-        open += select(0.0, 1.0, textureLoad(depthT, q, 0).r <= 0.0);
+        open += select(0.0, 1.0, textureLoad(depthT, q, 0) <= 0.0);
       }
       vis = mix(1.0, open / 12.0, smoothstep(0.0, 0.03, edge));
     }
@@ -234,7 +236,7 @@ fn ssr(rel: vec3f, R: vec3f, dist: f32, jit: f32, steps: i32) -> Hit {
   for (var k = 0; k < steps; k++) {
     let p = project(rel + R * t);
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) { break; }
-    let dq = textureLoad(depthT, vec2i(p.xy * F.res.xy), 0).r;
+    let dq = textureLoad(depthT, vec2i(p.xy * F.res.xy), 0);
     // (Uncarved terrain under the surface is not something to mirror: a trough's ray starts beneath it.)
     if (dq > p.z && i32(textureLoad(normalT, vec2i(p.xy * F.res.xy), 0).w + 0.5) != 3) {
       let behind = F.misc.z / p.z - F.misc.z / dq;
@@ -242,7 +244,7 @@ fn ssr(rel: vec3f, R: vec3f, dist: f32, jit: f32, steps: i32) -> Hit {
         var a = tp; var b = t;
         for (var r = 0; r < 5; r++) {
           let m = 0.5 * (a + b); let pm = project(rel + R * m);
-          if (textureLoad(depthT, vec2i(pm.xy * F.res.xy), 0).r > pm.z) { b = m; } else { a = m; }
+          if (textureLoad(depthT, vec2i(pm.xy * F.res.xy), 0) > pm.z) { b = m; } else { a = m; }
         }
         let ph = project(rel + R * b);
         let e = min(min(ph.x, 1.0 - ph.x), min(ph.y, 1.0 - ph.y));
@@ -319,6 +321,8 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
 @fragment fn fs(i: VOut) -> FOut {
   let px = vec2i(i.pos.xy);
   let uv = i.pos.xy * F.res.zw;
+  // Take gradients before any exit. A discard alone can leave helper lanes
+  // running the expensive reflection shader even for fully occluded quads.
   let gx = dpdx(i.rxz); let gy = dpdy(i.rxz);
   // A level's vertices inside the next finer level's square are pulled onto its nearest edge, to fold those cells
   // away; but a cell whose corners went to two different edges (along the square's diagonals) unfolds into a sliver
@@ -327,19 +331,12 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   // the water wherever one did (world notebook rounds t15-t19: wdbg=48, one level over the whole near screen).
   if (i.lvl > 0.5) {
     let f = W.clip[u32(i.lvl) - 1u]; let half = W.q.z * f.z - 0.01 * f.z; let q = F.camPos.xz + i.rxz - f.xy;
-    if (max(abs(q.x), abs(q.y)) < half) { discard; }
+    if (max(abs(q.x), abs(q.y)) < half) { discard; return FOut(); }
   }
   let rel = i.rel; let dist = length(rel); let V = -rel / dist;
   let xz = F.camPos.xz + rel.xz;
-  let wf = fieldAt(xz, gx, gy);
-  let ti = typeIdx(xz, wf.reg);
-  let T = W.types[ti];
-  let depthW = max(wf.depth + W.sim.y * T.a.w, 0.0);
-  let foot = max(length(gx) + length(gy), 0.01);
-  let alpha = sat(wf.shore / foot + 0.5);
-
   // ---- the scene behind this pixel -----------------------------------------------------------------------------
-  let sd = textureLoad(depthT, px, 0).r;
+  let sd = textureLoad(depthT, px, 0);
   let sm = i32(textureLoad(normalT, px, 0).w + 0.5);
   let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
   var sceneDist = 1e9; var sceneY = -1e9;
@@ -348,7 +345,15 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   // Terrain that has not been carved lies in the surface itself: the old water material, or anything at the level
   // close along the ray. Everything else is tested by distance.
   let coplanar = sm == 3 || (abs(sceneY - i.hw.y) < amp && abs(sceneDist - dist) < amp / max(V.y, 0.02) * 1.5);
-  if (alpha <= 0.004 || (dist > sceneDist * 1.0002 + 0.02 && !coplanar)) { discard; }
+  if (dist > sceneDist * 1.0002 + 0.02 && !coplanar) { discard; return FOut(); }
+  let wf = fieldAt(xz, gx, gy);
+  let ti = typeIdx(xz, wf.reg);
+  let T = W.types[ti];
+  let depthW = max(wf.depth + W.sim.y * T.a.w, 0.0);
+  let foot = max(length(gx) + length(gy), 0.01);
+  let alpha = sat(wf.shore / foot + 0.5);
+
+  if (alpha <= 0.004) { discard; return FOut(); }
   let under = sceneDist - dist;
   // How carved the bed is, 0..1: the tests above, softened. As a hard switch the two bed models met along a straight
   // line across far water where the coplanar test flipped (round t02: a 4% step in the body radiance, wdbg=22).
@@ -439,7 +444,14 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
     path = min(under, 400.0); dv = path * muV;
     let off = (F.view * vec4f(Nw.x, 0.0, Nw.z, 0.0)).xy * vec2f(1.0, -1.0) * (0.12 * min(path, 3.0) / max(dist * F.proj.y, 0.5));
     var ruv = uv + off;
-    let rd = textureSampleLevel(depthT, lin, ruv, 0.0).r;
+    // depth32float isn't filterable. Reproduce the clamped bilinear
+    // lookup of the old r32float copy only where refraction needs it.
+    let pos = ruv * F.res.xy - 0.5;
+    let lo = vec2i(floor(pos)); let w = fract(pos);
+    let hi = vec2i(F.res.xy) - 1;
+    let a = clamp(lo, vec2i(0), hi); let b = clamp(lo + 1, vec2i(0), hi);
+    let rd = mix(mix(textureLoad(depthT, a, 0), textureLoad(depthT, vec2i(b.x, a.y), 0), w.x),
+                 mix(textureLoad(depthT, vec2i(a.x, b.y), 0), textureLoad(depthT, b, 0), w.x), w.y);
     if (rd <= 0.0 || F.misc.z / rd < F.misc.z / i.pos.z) { ruv = uv; }
     bedPre = textureSampleLevel(sceneT, lin, ruv, 0.0).rgb * exp(-Kd * dv * 1.15 - cb * path) * 0.8;
   }
@@ -526,9 +538,7 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
 
 const COPY_FS = /* wgsl */`
 @group(0) @binding(0) var hdrT: texture_2d<f32>;
-@group(0) @binding(1) var depthT: texture_depth_2d;
-struct O { @location(0) c: vec4f, @location(1) d: vec4f }
-@fragment fn fs(i: FsOut) -> O { let px = vec2i(i.pos.xy); var o: O; o.c = textureLoad(hdrT, px, 0); o.d = vec4f(textureLoad(depthT, px, 0), 0.0, 0.0, 1.0); return o; }`;
+@fragment fn fs(i: FsOut) -> @location(0) vec4f { return textureLoad(hdrT, vec2i(i.pos.xy), 0); }`;
 
 const PROBE_N = 128;
 const OCT_WGSL = /* wgsl */`
@@ -595,14 +605,14 @@ const SKY_FS = /* wgsl */`
 const SURFACE = OCT_WGSL + FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL + WATER_U + VS + FS;
 export const WGSL = { "surface.vf": SURFACE, copy: COPY_FS, sky: SKY_FS, probe: PROBE_FS };
 
-export default async function water(ctx, shared) {
+export default async function water(ctx, shared, prepared = null) {
   const { gpu, frameBuffer, world, atmo, Q, mipper } = ctx, { device } = gpu;
   if (!world?.water) return null;
   const high = Q.get("q") === "high", num = (k, d) => (Q.has(k) && Q.get(k) !== "" ? Number(Q.get(k)) : d);
   const env = shared.env;
 
   // ---- 1. the fields (shared.fields.water), first: the ground carves its lake beds from them ---------------------
-  const field = buildWaterField(world);
+  const field = prepared ? attachWater(prepared) : buildWaterField(world);
   let wind = windField(field, world, env.wind.dir), windKey = Math.round(env.wind.dir / 6);
   const ftex = await uploadWaterField(gpu, mipper, field, wind);
   field.view = ftex.view; field.texture = ftex.main; field.wind = () => wind;
@@ -621,8 +631,12 @@ export default async function water(ctx, shared) {
   const CN = num("wn", high ? 96 : 128), S0 = num("ws", high ? 0.75 : 0.5), side = 2 * CN + 1;
   const verts = new Float32Array(side * side * 2);
   for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) { verts[(j * side + i) * 2] = i - CN; verts[(j * side + i) * 2 + 1] = j - CN; }
-  const idx = new Uint32Array(4 * CN * CN * 6);
-  { let q = 0; for (let j = 0; j < 2 * CN; j++) for (let i = 0; i < 2 * CN; i++) { const a = j * side + i, b = a + 1, c = a + side, d = c + 1; idx[q++] = a; idx[q++] = c; idx[q++] = b; idx[q++] = b; idx[q++] = c; idx[q++] = d; } }
+  // Beyond level zero, omit only cells with all four vertices folded behind the
+  // far plane. Allow a post for the snap between centres and one for the boundary.
+  const fullGrid = clipGrid(CN), ringGrid = clipGrid(CN, Math.max(0, Math.floor(CN / 2) - 2));
+  const full = fullGrid.indices, ring = ringGrid.indices;
+  const idx = new Uint32Array(full.length + ring.length);
+  idx.set(full); idx.set(ring, full.length);
   const vbuf = device.createBuffer({ size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(vbuf, 0, verts);
   const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(ibuf, 0, idx);
 
@@ -645,7 +659,11 @@ export default async function water(ctx, shared) {
     primitive: { topology: "triangle-list", cullMode: "none" },
     depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" },
   });
-  const pCopy = await fullscreenPipeline(gpu, "water scene copy", COPY_FS, ["rgba16float", "r32float"]);
+  // Fill only pixels where no water touched the depth buffer. The motion
+  // attachment retains the G-buffer velocity at those pixels.
+  const pCopy = await fullscreenPipeline(gpu, "water background", COPY_FS,
+    ["rgba16float", { format: ctx.GB[3], writeMask: 0 }],
+    { depth: { format: "depth32float", depthCompare: "equal", depthWriteEnabled: false } });
   const pSky = await fullscreenPipeline(gpu, "water sky copy", SKY_FS, ["rgba16float"]);
   const pProbe = await fullscreenPipeline(gpu, "water sky probe", PROBE_FS, ["rgba16float"]);
   // Two probes: this frame's is written from the last one's, then copied back (a 128^2 copy).
@@ -667,14 +685,14 @@ export default async function water(ctx, shared) {
     stats, field, waves, WGSL,
     setTargets({ g, hdrView, w, h }) {
       const old = Tg;
-      const scene = tex(gpu, "water scene", "rgba16float", w, h, "rs"), depth = tex(gpu, "water scene depth", "r32float", w, h, "rs"), own = tex(gpu, "water depth", "depth32float", w, h, "r");
-      const sceneView = scene.createView(), depthView = depth.createView();
+      const scene = tex(gpu, "water scene", "rgba16float", w, h, "rs"), own = tex(gpu, "water depth", "depth32float", w, h, "r");
+      const sceneView = scene.createView(), depthView = g.depthView;
       const sw = Math.ceil(w / 2), sh = Math.ceil(h / 2);
       const skyPrev = tex(gpu, "water sky atlas (copy + probe)", "rgba16float", Math.max(sw, PROBE_N), sh + 2 + PROBE_N, "rsc"), skyPrevView = skyPrev.createView();
       Tg = {
-        textures: [scene, depth, own, skyPrev], skyPrevView, skyPrev, sw, sh,
+        textures: [scene, own, skyPrev], skyPrevView, skyPrev, sw, sh,
         gSky: device.createBindGroup({ layout: pSky.getBindGroupLayout(0), entries: [{ binding: 0, resource: hdrView }, { binding: 1, resource: g.depthView }] }), hdrView, motionView: g.motionView, sceneView, depthView, ownView: own.createView(),
-        gCopy: device.createBindGroup({ layout: pCopy.getBindGroupLayout(0), entries: [{ binding: 0, resource: hdrView }, { binding: 1, resource: g.depthView }] }),
+        gCopy: device.createBindGroup({ layout: pCopy.getBindGroupLayout(0), entries: [{ binding: 0, resource: sceneView }] }),
         g2: device.createBindGroup({ layout: pipeline.getBindGroupLayout(2), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: depthView }, { binding: 2, resource: g.normalView },
           { binding: 3, resource: { buffer: ctx.shadowBuffer } }, { binding: 4, resource: ctx.shadowT.createView({ dimension: "2d-array" }) }, { binding: 5, resource: shadowS }, { binding: 6, resource: ctx.terrain.farShadowT.createView() },
           { binding: 7, resource: atmo.trans.createView() }, { binding: 8, resource: atmo.sky.createView() }, { binding: 9, resource: atmo.ap.createView() }, { binding: 10, resource: atmo.irr.createView() },
@@ -712,19 +730,30 @@ export default async function water(ctx, shared) {
       pp.setPipeline(pProbe); pp.setBindGroup(0, Tg.gProbe0); pp.setBindGroup(1, Tg.gProbe1); pp.draw(3); pp.end();
       enc.copyTextureToTexture({ texture: probeT }, { texture: Tg.skyPrev, origin: [0, Tg.sh + 2] }, [PROBE_N, PROBE_N]);
     },
-    encodeAfterLighting(enc) {
+    // The FFT needs only this frame's wind and time. Its first reader is
+    // the water surface, so allow it to overlap the opaque geometry.
+    encodeBeforeGeometry(enc) { if (Tg) waves.encode(enc, time, ctx.prof); },
+    // The opaque lighting pass writes directly to the texture sampled by
+    // reflections and refraction. No round trip through a copy of both buffers.
+    get lightingTarget() { return Tg?.sceneView; },
+    encodeAfterLighting(enc, st) {
       if (!Tg) return;
-      waves.encode(enc, time);
-      {
-        const pass = enc.beginRenderPass({ colorAttachments: [{ view: Tg.sceneView, loadOp: "clear", storeOp: "store" }, { view: Tg.depthView, loadOp: "clear", storeOp: "store" }] });
-        pass.setPipeline(pCopy); pass.setBindGroup(0, Tg.gCopy); pass.draw(3); pass.end();
-      }
       const pass = enc.beginRenderPass({
-        colorAttachments: [{ view: Tg.hdrView, loadOp: "load", storeOp: "store" }, { view: Tg.motionView, loadOp: "load", storeOp: "store" }],
+        timestampWrites: ctx.prof?.writes("water"),
+        colorAttachments: [{ view: Tg.hdrView, loadOp: "clear", storeOp: "store" }, { view: Tg.motionView, loadOp: "load", storeOp: "store" }],
         depthStencilAttachment: { view: Tg.ownView, depthLoadOp: "clear", depthStoreOp: "discard", depthClearValue: 0 },
       });
       pass.setPipeline(pipeline); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(2, Tg.g2);
-      pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32"); pass.drawIndexed(idx.length, CLIP_LEVELS);
+      pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32");
+      // The retained ring extends at most 3 cells inside the finer
+      // square. Allow 2 more for morphing, then the full wave excursion.
+      const excursion = waves.spec.maxDisplacement * Math.abs(waves.chop);
+      for (let k = 0; k < CLIP_LEVELS; k++) {
+        const i = 68 + k * 4, step = WU[i + 2];
+        drawGrid(pass, k ? ringGrid : fullGrid, st.footprint, WU[i], WU[i + 1], step,
+          5 + excursion / step, k ? full.length : 0, k);
+      }
+      pass.setPipeline(pCopy); pass.setBindGroup(0, Tg.gCopy); pass.draw(3);
       pass.end();
     },
   };

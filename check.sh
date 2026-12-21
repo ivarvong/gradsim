@@ -8,6 +8,17 @@ export CARGO_TARGET_DIR="$PWD/core/target"
 # Every step that checks a published figure prints a VALIDATION row; the steps keep their full output in out/, and
 # scripts/validation.mjs turns the rows into the table /validation serves (web/validation/, docs/validation.md).
 mkdir -p out
+# End-to-end dual-control exercises with the same WASM and terrain as the page.
+if [ "${1:-}" = "--practice" ]; then
+  node tools/practice-flight.mjs
+  exit 0
+fi
+# A fast visual pass during cockpit iteration. Also run first on the GPU
+# browser gate so a bad seat view fails before long replay and scoring tests.
+if [ "${1:-}" = "--dials" ] || [ "${1:-}" = "--browser-hero" ]; then
+  python3 -I dial_check.py --renderer both
+  if [ "$1" = "--dials" ]; then exit 0; fi
+fi
 echo "== baked world"
 GRADSIM_VALIDATION_ROWS=1 python3 -I bake/verify.py web/world > out/verify.txt || { grep -v "^VALIDATION" out/verify.txt; echo "run bake/bake.py --out web/world"; exit 1; }
 grep -v "^VALIDATION" out/verify.txt

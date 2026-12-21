@@ -215,6 +215,8 @@ export class Part {
    *      on u only and t on v only for the scales to be right),  eps: step for derivatives (default 1e-4 of each range),
    *      clip: (u, v) -> signed number, the surface is kept where it is > 0 (cut exactly along the zero line, to within
    *        the grid's chord error; make the grid fine near it),
+   *      bands: ascending [height, material] pairs. Split the kept face at each Y plane after clipping,
+   *        so material changes never create extra openings or interrupt a rim.
    *      other: { part, mat, chart } to emit the clipped-away side into as well (a door, a window pane),
    *      double: true to emit a back face too (thin sheet seen from both sides) }
    * Returns { loops }: the trim boundary as closed or open chains of { p, n, u, v, out } where `out` is the unit
@@ -237,15 +239,39 @@ export class Part {
       const ds = Math.abs(sb[0] - sa[0]) || 1, dt = Math.abs(sb[1] - sa[1]) || 1;
       return { p, n, u, v, uv: [st[0], st[1], lu / ds, lv / dt] };
     };
-    const G = us.map((u) => vs.map((v) => evalAt(u, v)));
+    // Multiple material cuts on the same surface can reuse the sampled positions, normals and UVs.
+    const G = o.grid ?? us.map((u) => vs.map((v) => evalAt(u, v)));
     const matOf = typeof o.mat === "function" ? o.mat : () => o.mat ?? 0;
     const emitTo = (part, matf, ch) => { const cache = new Map(); return (q) => { let k = cache.get(q); if (k === undefined) { k = part.v(q.p, q.n, matf(q.u, q.v, q.p, q.n), q.uv, ch); cache.set(q, k); } return k; }; };
     const keep = emitTo(this, matOf, chart);
     const oth = o.other ? emitTo(o.other.part, typeof o.other.mat === "function" ? o.other.mat : () => o.other.mat ?? 0, o.other.chart ?? chart) : null;
     const back = o.double ? (() => { const cache = new Map(); return (q) => { let k = cache.get(q); if (k === undefined) { k = this.v(q.p, mul(q.n, -1), matOf(q.u, q.v, q.p, q.n), q.uv, chart); cache.set(q, k); } return k; }; })() : null;
     const out3 = (part, e, a, b, c) => { if (sgn > 0) part.tri(e(a), e(b), e(c)); else part.tri(e(a), e(c), e(b)); };
+    const bands = o.bands?.map(([y, mat]) => ({ y, emit: emitTo(this, () => mat, chart) }));
+    const layered = (a, b, c, i = 0, emit = keep) => {
+      if (i === bands.length) return out3(this, emit, a, b, c);
+      const { y, emit: upper } = bands[i];
+      if (Math.max(a.p[1], b.p[1], c.p[1]) <= y) return out3(this, emit, a, b, c);
+      if (Math.min(a.p[1], b.p[1], c.p[1]) >= y) return layered(a, b, c, i + 1, upper);
+      const lo = [], hi = [];
+      for (const [v, w] of [[a, b], [b, c], [c, a]]) {
+        const dv = v.p[1] - y, dw = w.p[1] - y;
+        if (dv <= 0) lo.push(v);
+        if (dv >= 0) hi.push(v);
+        if (dv * dw >= 0) continue;
+        const t = dv / (dv - dw);
+        const q = { p: lerp(v.p, w.p, t), n: unit(lerp(v.n, w.n, t)),
+          u: mix(v.u, w.u, t), v: mix(v.v, w.v, t), uv: v.uv.map((x, j) => mix(x, w.uv[j], t)) };
+        lo.push(q); hi.push(q);
+      }
+      for (let k = 2; k < lo.length; k++) out3(this, emit, lo[0], lo[k - 1], lo[k]);
+      for (let k = 2; k < hi.length; k++) layered(hi[0], hi[k - 1], hi[k], i + 1, upper);
+    };
     const emitTri = (side, a, b, c) => {
-      if (side > 0) { out3(this, keep, a, b, c); if (back) { if (sgn > 0) this.tri(back(a), back(c), back(b)); else this.tri(back(a), back(b), back(c)); } }
+      if (side > 0) {
+        if (bands) layered(a, b, c); else out3(this, keep, a, b, c);
+        if (back) { if (sgn > 0) this.tri(back(a), back(c), back(b)); else this.tri(back(a), back(b), back(c)); }
+      }
       else if (oth) out3(o.other.part, oth, a, b, c);
     };
     const segs = [];
@@ -253,7 +279,7 @@ export class Part {
       for (let i = 0; i + 1 < nu; i++) for (let j = 0; j + 1 < nv; j++) { const a = G[i][j], b = G[i + 1][j], c = G[i + 1][j + 1], d = G[i][j + 1]; emitTri(1, a, b, c); emitTri(1, a, c, d); }
       return { loops: [], grid: G };
     }
-    const D = G.map((row) => row.map((q) => o.clip(q.u, q.v)));
+    const D = G.map((row) => row.map(o.gridClip ?? ((q) => o.clip(q.u, q.v))));
     const edge = new Map();
     const crossing = (i0, j0, i1, j1) => {
       const key = i0 < i1 || (i0 === i1 && j0 < j1) ? `${i0},${j0},${i1},${j1}` : `${i1},${j1},${i0},${j0}`;
@@ -525,7 +551,18 @@ function insetPolygon(poly, r) {
  */
 export function arcParam(c, t0, t1, n = 256) {
   const T = new Float64Array(n + 1), L = new Float64Array(n + 1); let prev = c(t0);
-  for (let k = 0; k <= n; k++) { T[k] = t0 + (t1 - t0) * k / n; if (k) { const p = c(T[k]); L[k] = L[k - 1] + Math.hypot(...p.map((v, j) => v - prev[j])); prev = p; } }
+  T[0] = t0;
+  for (let k = 1; k <= n; k++) {
+    T[k] = t0 + (t1 - t0) * k / n;
+    const p = c(T[k]);
+    // The fuselage section tables alone sample millions of plane chords.
+    // Keep the chord lengths identical without allocating a delta per sample.
+    const d = p.length === 2 && Array.isArray(p)
+      ? Math.hypot(p[0] - prev[0], p[1] - prev[1])
+      : Math.hypot(...p.map((v, j) => v - prev[j]));
+    L[k] = L[k - 1] + d;
+    prev = p;
+  }
   const length = L[n];
   const at = (f) => { const s = clamp(f) * length; let a = 0, b = n; while (b - a > 1) { const m = (a + b) >> 1; if (L[m] <= s) a = m; else b = m; } const d = L[b] - L[a]; return T[a] + (T[b] - T[a]) * (d > 0 ? (s - L[a]) / d : 0); };
   const frac = (tau) => { const x = clamp((tau - t0) / (t1 - t0)) * n, a = Math.min(n - 1, Math.floor(x)); return (L[a] + (L[a + 1] - L[a]) * (x - a)) / (length || 1); };

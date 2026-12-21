@@ -274,3 +274,31 @@ export const LAMPS = {
   floodCd: 0.12,
   dome: at(52, 0, 36.6), domeCd: 8,
 };
+
+// Common sweep in inches. The profile parameter runs from the windscreen
+// to the lip (0..1), around the roll (1..2), then back under it (2..3).
+const rho = 0.82;
+const interpolate = (x, y, t) => x + (y - x) * t;
+export const glareBase = (bl) => Math.min(screenBaseFS(bl) + 0.35, GLARE.lipFS - rho - 0.8);
+const under = (bl) => panelFS(glareWL(GLARE.lipFS, bl) - 2) - 0.12;
+// Sweep one cross section round the shoulders. Rotate the underside
+// towards the centreline as the edge becomes vertical at the jamb.
+const shoulder = 17.5, bend = GLARE.halfWidth - shoulder;
+export function glareProfile(a, b) {
+  const turn = Math.max(0, (Math.abs(a) - shoulder) / bend) * Math.PI / 2;
+  const bl = turn ? Math.sign(a) * (shoulder + bend * Math.sin(turn)) : a;
+  // The side returns recede into the panel instead of hanging out
+  // over the outer instrument row at the full depth of the centre lip.
+  const f1 = GLARE.lipFS - rho - 1.85 * (1 - Math.cos(turn));
+  const f0 = Math.min(glareBase(bl), f1 - 0.8);
+  const drop = 1.7 * (1 - Math.cos(turn));
+  if (b <= 1) {
+    const fs = interpolate(f0, f1, b);
+    return [fs, bl, glareWL(fs, bl) - drop];
+  }
+  const arc = Math.min(1, b - 1) * Math.PI, back = Math.max(0, b - 2);
+  const depth = rho * (1 - Math.cos(arc)) + 0.65 * back;
+  const fs = interpolate(f1 + rho * Math.sin(arc), under(bl), back);
+  return [fs, bl - Math.sign(a) * depth * Math.sin(turn) * 0.39,
+    glareWL(f1, bl) - drop - depth * Math.cos(turn)];
+}

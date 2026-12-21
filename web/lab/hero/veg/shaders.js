@@ -52,6 +52,7 @@ fn gustAt(xz: vec2f, t: f32, wind: vec4f) -> f32 {
 }
 /** Displacement (m, world axes) of a tree vertex. pw: the vertex relative to the root (world axes, scaled). */
 fn windMove(pw: vec3f, root: vec3f, H: f32, rnd: f32, wv: vec4f, n: vec3f, t: f32, wind: vec4f) -> vec3f {
+  if (wind.z == 0.0) { return vec3f(0.0); }
   // wv: the branch's phase, flex from the trunk out, leaf flutter weight, order.
   let g = gustAt(root.xz, t, wind) * wind.z;
   let dir = vec3f(wind.x, 0.0, wind.y);

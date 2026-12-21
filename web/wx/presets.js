@@ -17,6 +17,7 @@ const FT = 0.3048;
 /** The flyable fields (web/world/*\/world.json airports: position and elevation as baked from FAA data). */
 export const FIELDS = {
   hpn: { station: "KHPN", lat: 41.067, lon: -73.7076, elevation: 134 },   // 439.0 ft
+  kjac: { station: "KJAC", lat: 43.607337, lon: -110.737749, elevation: 1966 },
   kbab: { station: "KBAB", lat: 39.1361, lon: -121.4366, elevation: 34 }, // 112.9 ft
   bkl: { station: "KBKL", lat: 41.5179, lon: -81.6826, elevation: 178 },  // 583.5 ft
 };

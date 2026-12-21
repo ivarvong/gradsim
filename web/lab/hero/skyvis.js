@@ -20,7 +20,7 @@
 // (pt.js) gives the true multi-bounce value to compare against.
 import { FRAME_WGSL } from "./shaders/common.js";
 import { fullscreenPipeline, tex } from "./gpu.js";
-import { TERRAIN_UNIFORM_WGSL, HEIGHT_WGSL } from "./terrain.js";
+import { TERRAIN_UNIFORM_WGSL, HEIGHT_WGSL, drawMapStrip } from "./terrain.js";
 
 export const SKYVIS_N = 2048;
 const AZ = 16, STEPS = 40;
@@ -42,10 +42,14 @@ fn canopyAll(xz: vec2f) -> f32 {
   let c = textureSampleLevel(canopyT, linC, uv, 0.0);
   return c.r * 63.0 * smoothstep(0.25, 0.7, c.g) * smoothstep(0.0, 400.0, insideBox(xz, T.bounds));
 }
-fn occH(xz: vec2f) -> f32 { return bareH(xz) + canopyAll(xz); }
+// A horizon ray near the region edge can enter the far field. Always
+// use its finest mip here. The clipmap mip would depend on the initial
+// camera position and make the baked horizon change on a different start.
+fn groundH(xz: vec2f) -> f32 { return bareHeightAtSpacing(xz, 0.0); }
+fn occH(xz: vec2f) -> f32 { return groundH(xz) + canopyAll(xz); }
 @fragment fn fs(i: FsOut) -> @location(0) vec4f {
   let xz = mix(T.bounds.xy, T.bounds.zw, i.uv);
-  let g = bareH(xz);
+  let g = groundH(xz);
   let y0 = g + 1.5; let y1 = occH(xz) + 0.5;
   var v0 = 0.0; var v1 = 0.0; var litW = 0.0; var occW = 0.0;
   for (var a = 0; a < ${AZ}; a++) {
@@ -76,7 +80,7 @@ fn occH(xz: vec2f) -> f32 { return bareH(xz) + canopyAll(xz); }
 export const WGSL = { skyvis: SKYVIS_FS };
 
 /** The lighting pass samples it at uv = (xz - x0z0) * inv with terrain.farMap. Built in tiles, 4 a frame, once. */
-export async function createSkyVis(gpu, terrain) {
+export async function createSkyVis(gpu, terrain, { bounce = true, prof } = {}) {
   const { device } = gpu;
   const t = tex(gpu, "sky visibility", "rgba16float", SKYVIS_N, SKYVIS_N, "rs");
   const view = t.createView();
@@ -90,24 +94,18 @@ export async function createSkyVis(gpu, terrain) {
     { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: {} }] });
   const pipe = await fullscreenPipeline(gpu, "sky visibility", SKYVIS_FS, ["rgba16float"], { layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }) });
   const group = device.createBindGroup({ layout, entries: [...terrain.heightEntries, { binding: 6, resource: terrain.farShadowT.createView() }] });
-  const TILES = 8, per = SKYVIS_N / TILES;
-  let tile = 0, key = "", built = false;   // a rebuild (the sun moved) keeps the old map in use until it is whole
+  let tile = 0, key = null, built = false;
   return {
     view,
     done: () => built,
-    /** Per frame: a few tiles until done; restarted when the far shadow restarts (the sun moved: the lit fraction). */
     update(sunKey) {
-      if (sunKey !== key) { key = sunKey; tile = 0; }
-      if (!terrain.farShadowDone() || tile >= TILES * TILES) return;
-      const enc = device.createCommandEncoder();
-      for (let n = 0; n < 4 && tile < TILES * TILES; n++, tile++) {
-        const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: !built && tile === 0 ? "clear" : "load", clearValue: [1, 1, 1, 0], storeOp: "store" }] });
-        pass.setPipeline(pipe); pass.setBindGroup(0, group);
-        pass.setScissorRect((tile % TILES) * per, Math.floor(tile / TILES) * per, per, per);
-        pass.draw(3); pass.end();
-      }
-      device.queue.submit([enc.finish()]);
-      if (tile >= TILES * TILES) built = true;
+      // Only the blue channel (sunlit fraction) depends on the sun.
+      // When bounce is off the shader reads only R, G and A, which
+      // depend solely on the region's fixed height and canopy fields.
+      if (bounce && sunKey !== key) { key = sunKey; tile = 0; }
+      if (tile === 64 || !terrain.farShadowDone()) return;
+      tile = drawMapStrip(device, view, pipe, group, SKYVIS_N, tile, 4, !built && tile === 0, prof?.writes("sky-visibility"));
+      if (tile === 64) built = true;
     },
   };
 }

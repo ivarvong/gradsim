@@ -25,10 +25,12 @@ export async function initGPU(canvas = null) {
   const format = navigator.gpu.getPreferredCanvasFormat();
   const info = adapter.info ?? {};
   const gpu = { adapter, device, context: null, format, errors, features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },
-    attach(cv) {
+    attach(cv, composite = false) {
       const context = cv.getContext("webgpu");
       if (!context) throw new Error("the canvas has no WebGPU context (it already has another)");
-      context.configure({ device, format, alphaMode: "opaque" });
+      // The page's final and glass passes both write alpha = 1.
+      const usage = GPUTextureUsage.RENDER_ATTACHMENT | (composite ? GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST : 0);
+      context.configure({ device, format, usage, alphaMode: composite ? "premultiplied" : "opaque" });
       gpu.context = context;
       return context;
     } };
@@ -127,9 +129,11 @@ export function makeProfiler(gpu, names) {
   // read the query set's stale values from an earlier frame.
   let used = new Set(), resolved = new Set();
   return {
-    on, names,
-    writes(name) { const k = names.indexOf(name); if (k < 0) return undefined; used.add(k); return { querySet: set, beginningOfPassWriteIndex: k * 2, endOfPassWriteIndex: k * 2 + 1 }; },
-    resolve(enc) { if (busy) { used = new Set(); return; } enc.resolveQuerySet(set, 0, n * 2, resolveBuf, 0); enc.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, n * 16); this.pending = true; resolved = used; used = new Set(); },
+    on, names, enabled: true,
+    // A pending map owns the only readback buffer. Avoid inserting GPU
+    // timestamps for a frame whose queries cannot be resolved or used.
+    writes(name) { if (busy || !this.enabled) return undefined; const k = names.indexOf(name); if (k < 0) return undefined; used.add(k); return { querySet: set, beginningOfPassWriteIndex: k * 2, endOfPassWriteIndex: k * 2 + 1 }; },
+    resolve(enc) { if (busy || !used.size) { used.clear(); return; } enc.resolveQuerySet(set, 0, n * 2, resolveBuf, 0); enc.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, n * 16); this.pending = true; resolved = used; used = new Set(); },
     /** After submit: milliseconds per pass name, or null when a read is still in flight. */
     async read() {
       if (busy || !this.pending) return null;

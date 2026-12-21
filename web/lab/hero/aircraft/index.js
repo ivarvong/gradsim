@@ -7,7 +7,8 @@
 //
 // The generated aircraft: c172/build.js (generators on geom/kernel.js), drawn by render.js. `?acd=0.5` builds at a
 // lower tessellation (the LODs' own path).
-import { build } from "./c172/build.js";
+import { prepareAsset } from "../../../gfx/jobs.js";
+import { build, attachModel } from "./c172/build.js";
 import { build as buildSr71Parts } from "./sr71/build.js";
 import { SHADING as SR71_SHADING } from "./sr71/hero-shade.js";
 import { GEAR as SR71_GEAR, NAC as SR71_NAC, S_CG as SR71_SCG, TIP as SR71_TIP, LENGTH as SR71_LENGTH } from "./sr71/lines.js";
@@ -40,10 +41,27 @@ export async function loadC172Ao() {
 }
 
 const ZONES = [[/^(wing|flap|aileron|strut|lens[LR])/, 1], [/^(tail|elevator|rudder|trimTab)/, 2], [/^(gear|wheel|nose(Wheel|Fork|Gear))/, 3]];
-export function buildC172(opts = {}) {
+const lowerTiers = PHONE ? LOD_PHONE.slice(1) : LOD_DESKTOP;
+
+// Prepare the full aircraft and the smaller meshes alongside the world. Keep
+// the file-baked and legacy paths intact, including their geometry checks.
+export async function prepareC172() {
+  const generate = !OLD && QS.get("acbin") !== "1" && !LODS_SHIPPED;
+  const tiers = generate && QS.get("aclod") !== "0";
+  const [ao, top, lower] = await Promise.all([
+    loadC172Ao().catch(e => { console.warn("aircraft AO:", e); return null; }),
+    generate && prepareAsset("c172", [{ detail: DETAIL, interior: INTERIOR, only: ONLY }], "aircraft"),
+    tiers && prepareAsset("c172", lowerTiers.map(t => ({ ...t, only: ONLY })), "lods"),
+  ]);
+  const model = buildC172({ ao }, top?.[0]);
+  if (lower) model.lods = lower.map(data => buildC172({}, data));
+  return model;
+}
+
+export function buildC172(opts = {}, prepared = null) {
   if (OLD) return old.data.buildC172(opts);
   const t0 = performance.now();
-  const b = build({ detail: opts.detail ?? DETAIL, only: ONLY, interior: opts.interior ?? INTERIOR });
+  const b = prepared ? attachModel(prepared) : build({ detail: opts.detail ?? DETAIL, only: ONLY, interior: opts.interior ?? INTERIOR });
   for (const p of b.parts) p.liveryZone = ZONES.find(([re]) => re.test(p.name))?.[1] ?? 0;
   // The baked occlusion, if it is this geometry's (same parts, same vertex counts: the generators are deterministic).
   let baked = null;
@@ -72,7 +90,7 @@ export function buildC172(opts = {}) {
     propDisc: b.meta.propDisc ?? { centre: PROP.hub, axis: [1, 0, 0], radius: PROP.radius, hubRadius: PROP.spinnerRadius, bladeCount: 2, bladeChordFraction: 0.16 },
     eye: EYE_B, coreEye: fromPage(CORE_EYE), stats: b.stats, triangles: b.stats.triangles, vertices: b.stats.vertices,
   };
-  console.log(`[aircraft] built ${b.stats.parts} parts, ${b.stats.triangles} triangles in ${(performance.now() - t0).toFixed(0)} ms`, JSON.stringify(b.stats.timing));
+  console.log(`[aircraft] ${prepared ? "attached" : "built"} ${b.stats.parts} parts, ${b.stats.triangles} triangles in ${(performance.now() - t0).toFixed(0)} ms`, JSON.stringify(b.stats.timing));
   return model;
 }
 
@@ -140,12 +158,12 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   if (!model.lods && QS.get("aclod") !== "0" && (LODS_SHIPPED || QS.get("acbin") === "1")) model.lods = await loadLods(model, PHONE ? "phone" : "desktop");
   if (!model.lods && QS.get("aclod") !== "0") {
     const t0 = performance.now();
-    model.lods = (QS.get("acphone") === "1" ? LOD_PHONE.slice(1) : LOD_DESKTOP).map((t) => buildC172({ detail: t.detail, interior: t.interior }));
+    model.lods = lowerTiers.map((t) => buildC172({ detail: t.detail, interior: t.interior }));
     console.log(`[aircraft] LOD tiers built in ${(performance.now() - t0).toFixed(0)} ms: ${model.lods.map((m) => m.stats.triangles).join(", ")} triangles`);
   }
   const ac = await createNew(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo);
   // The cockpit's artwork, when the panel module has it.
-  try { const art = model.meta.art?.(); if (art) ac.setArt(art.canvas ?? art); } catch (e) { console.warn("aircraft art:", e); }
+  try { const art = model.meta.art?.(); if (art) ac.setArt(art.canvas ?? art, art.update); } catch (e) { console.warn("aircraft art:", e); }
   return ac;
 }
 

@@ -53,6 +53,9 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft`
 ## Pass order per frame (`renderer.js` `render()`)
 
 1. `atmo.update`: sky-view LUT, aerial-perspective froxels (compute), environment equirect + mips, irradiance.
+   Then `clouds.encodeShadow` updates the shadow maps. `clouds.encodeMarch` starts a compute pass over
+   the quarter-resolution ray grid. It can run concurrently with geometry and writes two `rgba16float` textures.
+   Modules can start independent compute work here via `encodeBeforeGeometry(enc, st)`. Water uses this for its FFT.
 2. Shadow: 4 cascades + the aircraft's layer, 2048^2 `depth32float` array. Cascades 1-3 hold static casters and are
    cached (re-rendered when the view leaves them, the light or the skip flags change, or by age; `?shcache=0` renders
    every frame); cascade 0 every frame; the aircraft only in layer 4 (frame buffer 6), every frame. A module's
@@ -64,7 +67,8 @@ bloom, vignette), `dbg` (sharpen, debug, cloud amount, emissive dimmer), `craft`
    pre-exposed): sky (sky-view LUT + sun disc + glare) where depth = 0, lit surfaces with aerial perspective
    elsewhere.
 5. Forward pass into `lighting.hdr` with the depth read-only: airport/aircraft light sprites, glass, prop disc.
-6. **[slot for volumetrics]** composite into `lighting.hdr` here: after the forward pass, before TAA.
+6. `clouds.encode` reprojects the cloud history and composites the march result into `lighting.hdr`
+   using scene depth. Water retains the completed sky for reflections on the next frame.
 7. `post.encode`: TAA, depth of field when a lens is set (`dof.js`, photo mode; skipped otherwise), bloom, tonemap
    (AgX default), sharpen, vignette, sRGB, dither, to the canvas.
 
@@ -134,8 +138,8 @@ Samplers: `atmo.lin` (clamp), `atmo.linWrapU` (wrap in u, for sky/env). Mie scal
 ## What a volumetric cloud pass should do
 
 - **Inputs**: Frame uniform; `g.depthView` (scene depth, internal resolution); `atmo.trans`, `atmo.sky`, `atmo.ap`
-  and samplers; its own history. March from the camera to `min(scene distance, cloud exit)`; for depth = 0 march to
-  the cloud layer's exit.
+  and samplers, and its own history. The march runs to the cloud shell exit independently of scene depth.
+  Only the composite reads depth. Keep the ray, jitter phase and off-centre projection consistent across passes.
 - **Resolution and reprojection**: render at half or quarter of `F.res` into its own `rgba16float` target holding
   pre-multiplied in-scattered luminance (pre-exposed, x `ex`) in rgb and transmittance in a. Reproject its own
   history with the camera matrices (`prevViewProj`, `prevCamPos`; clouds have no per-pixel motion in RT3) plus wind.
@@ -338,13 +342,20 @@ ask with the BRDF and the bits you need; ids 5..15 are free.
 ## Modules: how a directory registers draws (`renderer.js`, `opts.modules`)
 
 A module is a factory `async (ctx) => module` listed in `createHeroRenderer(canvas, { modules: [...] })` (the lab
-page passes them from `main.js`; the flight page from its `?r=2` block). `ctx` = `{ gpu, frameBuffer, shadowFrames,
+page passes them from `main.js`). `ctx` = `{ gpu, frameBuffer, shadowFrames,
 GB, atmo, world, objects, model, groundAt, frame, Q }`:
 `gpu` (`gpu.js`: device, `shader()`, `tex()`), `frameBuffer` (the Frame uniform, bind at group 0 binding 0),
 `shadowFrames[k]` (a Frame-shaped uniform per cascade whose `viewProj` is the cascade's light matrix: bind it instead
 of `frameBuffer` in the shadow pipeline and reuse the same vertex shader), `GB` (the four colour formats),
 `atmo`, the loaded `world` / `objects` / aircraft `model`, `groundAt(x, z)` (bare-earth height in W), `frame` (the
 world frame, see "World interface"), `Q` (URL params).
+
+The flight page registers independent scenery through `opts.sceneryModules`. Each entry has a
+`name`, a `prepare({ world, frame, Q })` function and a `create(ctx, prepared)` factory.
+Preparation can start a worker as soon as the world loads. If it returns null, the factory
+generates the data locally. These factories run alongside the aircraft and each other, so
+their context omits `model`. Draw order follows registration order. Keep interdependent
+parts such as water and roads together in the world module.
 
 The module returns any of:
 
@@ -386,6 +397,14 @@ and this file. Moving the existing files into the owner's directory is the owner
 names so `renderer.js` needs only an import-path change.
 
 ## Frame budget (lead owns it; `tools/budget.py`, `hero.budget(n)` in `main.js`)
+
+Measure the moving C172 from the repository root with
+`.venv/bin/python gpu_trace.py --pace --output out/hero/flight.json --min-fps 59`.
+It flies a ten-second KHPN final in Chrome at 1440×900 after streaming settles, checking actual
+renderer frames against `sim.shown()` and checking native resolution on every refresh. Omit `--pace`
+to isolate rendering throughput. Use `--width 2560 --height 1600` for the larger reference view.
+The GPU samples include pass intervals relative to the first timestamp. Use the span for frame time.
+The cloud march and geometry can overlap for most of their duration.
 
 Targets on the reference Mac at 2560x1600: the default tier (`?q=high`) 60 fps = 16.7 ms of GPU frame, ultra 30 fps
 = 33.3 ms. Per-module budgets (ms, high / ultra): core (sky, lighting, AO, TAA, post, the aircraft's shadow layer)
@@ -443,6 +462,7 @@ module brings an overrun down, so the line ratchets toward the budget. Since 08a
 
 ### Shared Hi-Z for occlusion culling (`hiz.js`, `ctx.hiz`)
 
+The flight page starts building Hi-Z when a module first requests `ctx.hiz.view`. The lab always builds it.
 After the G-buffer the renderer reduces the frame's depth into a max-distance pyramid (r32float, level 0 = half the
 render size, the minimum of reversed-Z per texel: Greene et al. 1993; the sphere test of Hill and Collin 2011). It
 costs 0.03 ms of frame (0.32 raw, overlapped). A module's cull for the NEXT frame binds `ctx.hiz.view` (every mip,

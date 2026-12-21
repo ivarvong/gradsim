@@ -4,9 +4,10 @@
 // Per frame: one compute pass tests every tree instance against the camera frustum and each shadow cascade, picks its
 // level of detail and appends its index to a bucket per (view, form, level); the draws are indirect, one per bucket.
 import { shader } from "../gpu.js";
-import { SPECIES, SPECIES_INDEX, BIOMES, biomeOf, speciesTable, seasonDay, SP_FLOATS } from "./species.js";
-import { growTree, VERTEX_BYTES, DENSITY_GRID } from "./grow.js";
-import { paintAtlas } from "./atlas.js";
+import { SPECIES, biomeOf, speciesTable, seasonDay, SP_FLOATS } from "./species.js";
+import { VERTEX_BYTES, DENSITY_GRID } from "./grow.js";
+import { growForest, TILES } from "./forest.js";
+import { prepareAsset } from "../../../gfx/jobs.js";
 import { cullWGSL, meshWGSL } from "./shaders.js";
 import { createImpostors } from "./impostor.js";
 import { createCanopy } from "./canopy.js";
@@ -17,37 +18,26 @@ import { groundGroup } from "./ground.js";
 import { traceVeg } from "./trace.js";
 import { createStand } from "./stand.js";
 
-const TILES = 2;
 export const WGSL = {};   // filled at start (the shaders are specialised by species and form counts)
 
-/** The forms grown for a biome: every canopy species forest-grown, the common ones also open-grown. */
-export function formsFor(biome) {
-  const B = BIOMES[biome], ids = new Set();
-  for (const mix of Object.values(B.canopy)) for (const id of Object.keys(mix)) ids.add(id);
-  for (const id of B.understory) ids.add(id);
-  const forms = [];
-  for (const id of ids) {
-    const sp = SPECIES[SPECIES_INDEX[id]], small = sp.H < 8;
-    forms.push({ species: SPECIES_INDEX[id], id, open: small ? 0.3 : 0, seed: forms.length + 1 });
-    if (!small && !["tulip", "black-birch", "hemlock"].includes(id)) forms.push({ species: SPECIES_INDEX[id], id, open: 0.8, seed: forms.length + 1 });
-    if (id === "shrub" || id === "dogwood") forms.push({ species: SPECIES_INDEX[id], id, open: 0.7, seed: forms.length + 101 });   // a second shape: no two shrubs alike
-  }
-  return forms;
+export { formsFor } from "./forest.js";
+
+function forestOptions({ world, frame, Q }) {
+  const site = { lat: frame?.lat0 ?? 41.067, lon: frame?.lon0 ?? -73.708, elevation: 120 };
+  const biome = Q.get("biome") ?? world.biome ?? biomeOf(site);
+  const size = Q.get("q") === "high" ? 256 : Number(Q.get("vegAtlas") ?? 512);
+  return { site, biome, size, clump: Number(Q.get("vegClump") ?? 1) };
 }
 
-export async function createVegetation(ctx) {
+export const prepareVegetation = ctx => prepareAsset("vegetation", forestOptions(ctx));
+
+export async function createVegetation(ctx, prepared = null) {
   const { gpu, frameBuffer, shadowFrames, GB, world, objects, groundAt, frame, Q } = ctx, { device } = gpu;
   const high = Q.get("q") === "high";
   const t0 = performance.now();
-  const site = { lat: frame?.lat0 ?? 41.067, lon: frame?.lon0 ?? -73.708, elevation: 120 };
-  const biome = Q.get("biome") ?? world.biome ?? biomeOf(site);
-
-  // ---- forms: grown meshes, their leaf-area density grids ----
-  const forms = formsFor(biome);
+  const options = forestOptions(ctx), { site, biome, size } = options;
+  const { forms, atlas, growMs, atlasMs } = prepared ?? growForest(options);
   const NF = forms.length, NS = SPECIES.length;
-  const clump = Number(Q.get("vegClump") ?? 1);   // grow.js clumping (0: the old evenly filled crowns)
-  for (const f of forms) f.mesh = growTree(SPECIES[f.species], f.seed, { open: f.open, clump });
-  const tGrow = performance.now();
   let nv = 0, ni = 0;
   for (const f of forms) { f.base = nv; f.first0 = ni; f.first1 = ni + f.mesh.indices0.length; nv += f.mesh.count; ni += f.mesh.indices0.length + f.mesh.indices1.length; }
   const VB = new Uint8Array(nv * VERTEX_BYTES), IB = new Uint32Array(ni);
@@ -67,8 +57,6 @@ export async function createVegetation(ctx) {
 
   // ---- atlas (only the species this biome uses are painted; layers are indexed by species) ----
   const used = new Set(forms.map((f) => f.species));
-  const size = high ? 256 : Number(Q.get("vegAtlas") ?? 512);
-  const atlas = paintAtlas(SPECIES.map((s, k) => (used.has(k) ? s : null)).filter(Boolean), size, TILES);
   const layerOfSpecies = new Map([...used].sort((a, b) => a - b).map((s, k) => [s, k]));
   const tAtlas = performance.now();
   const mipsN = atlas.A[0].length;
@@ -197,9 +185,14 @@ export async function createVegetation(ctx) {
       const c = S.centre(t.ti, t.tj);
       if (Math.hypot(c[0] - eye[0], c[1] - eye[2]) <= reach + S.size) continue;
       const o = nLidar + (P.first + t.slot) * TILE_CAP;
-      for (let q = 0; q < TILE_CAP; q++) instData[(o + q) * INST_FLOATS + 3] = 0;
-      device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, TILE_CAP * INST_FLOATS);
-      P.n -= t.n; tiles.delete(key); P.free.push(t.slot); standVersion++;
+      // A free slot always has zero height on both CPU and GPU. Empty
+      // tiles can enter or leave the pool without rebuilding the stand.
+      if (t.n) {
+        for (let q = 0; q < t.n; q++) instData[(o + q) * INST_FLOATS + 3] = 0;
+        device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, t.n * INST_FLOATS);
+        standVersion++;
+      }
+      P.n -= t.n; tiles.delete(key); P.free.push(t.slot);
     }
     const [ti0, tj0] = S.tileOf(eye[0], eye[2]), rT = Math.ceil(reach / S.size), want = [];
     for (let ti = Math.max(0, ti0 - rT); ti <= Math.min(S.rows - 1, ti0 + rT); ti++) for (let tj = Math.max(0, tj0 - rT); tj <= Math.min(S.cols - 1, tj0 + rT); tj++) {
@@ -212,8 +205,11 @@ export async function createVegetation(ctx) {
     for (const [, ti, tj] of want) {
       if (!P.free.length || performance.now() - t0 > budgetMs) break;
       const slot = P.free.pop(), o = nLidar + (P.first + slot) * TILE_CAP, n = S.tile(ti, tj, instData, o);
-      device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, TILE_CAP * INST_FLOATS);
-      tiles.set(ti * 4096 + tj, { ti, tj, slot, n }); P.n += n; done++; standVersion++;
+      if (n) {
+        device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, n * INST_FLOATS);
+        standVersion++;
+      }
+      tiles.set(ti * 4096 + tj, { ti, tj, slot, n }); P.n += n; done++;
       for (let q = 0; q < n; q++) maxTop = Math.max(maxTop, instData[(o + q) * INST_FLOATS + 1] + instData[(o + q) * INST_FLOATS + 3]);
     }
     return want.length - done;
@@ -229,19 +225,19 @@ export async function createVegetation(ctx) {
 
   const grass = await createGrass(ctx, { vegB, vegmap }).catch((e) => { console.warn("veg: grass failed:", e); return null; });
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
-  const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs: tGrow - t0, atlasMs: tAtlas - tGrow, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null, canopyMask: canopy?.mask ?? null,
+  const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs, atlasMs, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null, canopyMask: canopy?.mask ?? null,
     bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0, stand: stand.bytes } };
-  let cascades = [null, null, null, null], reading = false, frameNo = 0, host = null;
+  let reading = false, frameNo = 0, host = null;
   let traced = false;   // the reference (pt.js) traces the trees: the near field's top-down capture leaves them out
   const writeVeg = () => {
     const [from, speed, gust] = state.wind, a = (from + 180) * Math.PI / 180;
     VU.set([state.day, state.time, state.prevTime, impostors?.views ?? 0, Math.sin(a), -Math.cos(a), speed, gust ?? 0.6, R[0], R[1], 0.14, R[2], 500, 0, 0, 0]);
     device.queue.writeBuffer(vegB, 0, VU);
   };
-  const drawBucket = (pass, v, b, indexed = true) => {
+  const drawBucket = (pass, v, b) => {
     const k = v * PER + b;
     pass.setBindGroup(2, g2, [k * 256]);
-    if (indexed) pass.drawIndexedIndirect(indB, k * 20); else pass.drawIndirect(indB, k * 20);
+    pass.drawIndexedIndirect(indB, k * 20);
   };
   function readStats(enc) {
     if (reading || frameNo % 4 !== 1) return;
@@ -285,46 +281,43 @@ export async function createVegetation(ctx) {
       // The stand follows the eye, the sun and the streamed tiles (a rebuild costs one splat and one probe pass).
       if (Q.get("vegStand") !== "0" && (stats.tilesPending === 0 || frameNo % 30 === 0)) { if (stand.update(st.eye, st.sun, standVersion, maxTop)) stats.standBuilds = stand.builds; }
       device.queue.writeBuffer(indB, 0, template);
-      cascades = [null, null, null, null];
     },
     // The renderer's time-sliced cascade refresh (lead, renderer.js buildSteps; README "Shadow cascades"): a cascade
     // rebuilt over several frames gets drawShadow(..., { i, n }) once per slice: forms [NF i/n, NF (i+1)/n), the
     // impostors with the last. Without a slice: everything (a cascade redrawn whole).
     shadowSlices: 6,
     drawShadow(pass, k, cascade, st, slice) {
-      cascades[k] = cascade;
       const f0 = slice ? Math.floor(NF * slice.i / slice.n) : 0, f1 = slice ? Math.floor(NF * (slice.i + 1) / slice.n) : NF;
       pass.setBindGroup(0, g0s[k]); pass.setBindGroup(1, g1);
       pass.setPipeline(P.meshShadow); pass.setVertexBuffer(0, meshV); pass.setIndexBuffer(meshI, "uint32");
       for (let f = f0; f < f1; f++) drawBucket(pass, k + 1, 2 * f + 1);
-      if (!slice || slice.i === slice.n - 1) impostors?.drawShadow(pass, k, g0s[k], (p) => drawBucket(p, k + 1, 2 * NF, false));
+      if (!slice || slice.i === slice.n - 1) impostors?.drawShadow(pass, k, g0s[k], (p) => drawBucket(p, k + 1, 2 * NF));
     },
     drawGBuffer(pass, st) {
       // The near field's top-down capture for the reference: the trees are traced as triangles there (trace()); the far
       // canopy sheet is not traced and stays.
-      if (st.terrainOnly && traced) { canopy?.draw(pass, g0); return; }
+      if (st.terrainOnly && traced) { canopy?.draw(pass, g0, st.topDown ? null : st.footprint); return; }
       pass.setBindGroup(0, g0); pass.setBindGroup(1, g1);
       pass.setPipeline(P.mesh); pass.setVertexBuffer(0, meshV); pass.setIndexBuffer(meshI, "uint32");
       for (let f = 0; f < NF; f++) { drawBucket(pass, 0, 2 * f); drawBucket(pass, 0, 2 * f + 1); }
-      impostors?.draw(pass, g0, (p) => drawBucket(p, 0, 2 * NF, false));
-      canopy?.draw(pass, g0);
+      impostors?.draw(pass, g0, (p) => drawBucket(p, 0, 2 * NF));
+      canopy?.draw(pass, g0, st.topDown ? null : st.footprint);
       if (!st.topDown) grass?.draw(pass);
-      // The cull runs in its own submission, queued before the frame's (this encoder is still open): the draws above
-      // read the indirect and visible buffers when they execute.
+    },
+    encodeCull(enc, st) {
+      grass?.encodeCull(enc);
       CU.set([...st.eye, count], 0);
       // st.planes are camera-relative (planesOf(vpNJ) of a camera-relative matrix; the README says world): shift to W.
       st.planes.forEach((p, i) => CU.set([p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])], 4 + 4 * i));
-      cascades.forEach((c, i) => { CU.set(c ? [...c.centre, c.r] : [0, 0, 0, 0], 28 + 4 * i); CU[48 + i] = c ? 2 * c.r / 2048 : 1e9; });
+      st.shadowDraws.forEach((c, i) => { CU.set(c ? [...c.centre, c.r] : [0, 0, 0, 0], 28 + 4 * i); CU[48 + i] = c ? 2 * c.r / 2048 : 1e9; });
       CU.set([...st.sun, NB], 44);
       device.queue.writeBuffer(cullB, 0, CU);
-      const enc = device.createCommandEncoder({ label: "veg cull" });
-      const cp = enc.beginComputePass();
+      const cp = enc.beginComputePass({ timestampWrites: ctx.prof?.writes("tree-cull") });
       cp.setBindGroup(0, cg); cp.setBindGroup(1, ground.group);
       cp.setPipeline(cullP); cp.dispatchWorkgroups(Math.ceil(Math.max(1, count) / 64));
       cp.setPipeline(finishP); cp.dispatchWorkgroups(Math.ceil(NB / 64));
       cp.end();
       readStats(enc);
-      device.queue.submit([enc.finish()]);
     },
   };
 }

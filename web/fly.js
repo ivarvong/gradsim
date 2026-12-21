@@ -371,6 +371,9 @@ export function indicatorRect(layout, W, H, hands = "keys") {
   const under = 10;
   if (layout.kind === "panel3d" && hands === "touch") return { x: layout.quick.x + 2 + 74 - size, y: layout.trim.y + layout.trim.h - under - size, size, words: "above" };
   if (layout.kind === "cockpit") return { x: layout.lever.x + layout.lever.w - size, y: layout.lever.y - 10 - 8 - under - size, size, words: "above" };
+  // On a narrow desktop the space reserved for touch trim is free. Keep
+  // the yoke cue there, clear of the installed instruments.
+  if (layout.kind === "panel3d" && W <= H) return { x: layout.trim.x + layout.trim.w - size, y: layout.trim.y + layout.trim.h - under - size, size, words: "above" };
   if (W > H) return { x: layout.trim.x - 14 - 4 - 8 - size, y: layout.trim.y + layout.trim.h - under - size, size, words: "left" };
   return { x: layout.lever.x - 8 - size, y: layout.brake.y - 8 - 52 - 4 - under - size, size, words: "left" };
 }

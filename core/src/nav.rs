@@ -6,7 +6,7 @@
 //! `earth::Earth` (`surface`). Over a localizer or a glideslope that is exact; over a VOR radial, a few dozen miles
 //! long, it is the bearing a receiver measures.
 //!
-//! Stations and approaches are the published ones for the two baked regions. Westchester (hpn): the Carmel and Deer
+//! Stations and approaches are the published ones for the instrument training regions. Westchester (hpn): the Carmel and Deer
 //! Park VOR/DMEs, and the ILS to runways 16 and 34. Beale (kbab): the Marysville VOR/DME, and the ILS to runways 15
 //! and 33. Coordinates, frequencies, courses and the published course widths are cited inline. Where a localizer's
 //! antenna position or course width was not published in the sources used here, it is derived and marked as such:
@@ -40,6 +40,8 @@ pub struct Ils {
     pub inbound_true: f64,
     /// Full-scale to full-scale course width, degrees.
     pub course_width: f64,
+    /// Right-hand limit of the simulated front sector, degrees.
+    pub right_limit: f64,
     /// Glide path angle, degrees.
     pub glide_deg: f64,
     pub threshold_lat: f64,
@@ -71,6 +73,7 @@ const HPN_16: Ils = Ils {
     runway: "HPN 16",
     frequency_mhz: 109.70,
     inbound_true: 150.0,
+    right_limit: 90.0,
     course_width: 5.38,
     glide_deg: 3.0,
     threshold_lat: 41.07555311,
@@ -87,6 +90,7 @@ const HPN_34: Ils = Ils {
     runway: "HPN 34",
     frequency_mhz: 109.70,
     inbound_true: 330.0,
+    right_limit: 90.0,
     course_width: 5.31,
     glide_deg: 3.0,
     threshold_lat: 41.06000083,
@@ -103,6 +107,7 @@ const BAB_15: Ils = Ils {
     runway: "BAB 15",
     frequency_mhz: 109.50,
     inbound_true: 161.0,
+    right_limit: 90.0,
     course_width: 6.00,
     glide_deg: 2.75,
     threshold_lat: 39.15171036,
@@ -118,6 +123,7 @@ const BAB_33: Ils = Ils {
     runway: "BAB 33",
     frequency_mhz: 109.50,
     inbound_true: 341.0,
+    right_limit: 90.0,
     course_width: 3.08,
     glide_deg: 3.0,
     threshold_lat: 39.12049117,
@@ -128,7 +134,27 @@ const BAB_33: Ils = Ils {
     localizer_lon: -121.44449918,
 };
 
-pub const APPROACHES: &[Ils] = &[HPN_16, HPN_34, BAB_15, BAB_33];
+// FAA NASR 26 Nov 2026 APT_RWY_END, ILS_BASE, ILS_GS and ILS_RMK (LOC
+// unusable beyond 15 degrees right). FAA d-TPP 2612 00504IZLZ19: the ILS
+// crosses at 50 ft, unlike the PAPI (53). Course width is an estimate,
+// capped at six degrees as for BAB, not a measured signal survey.
+const JAC_19: Ils = Ils {
+    ident: "IJAC",
+    runway: "JAC 19",
+    frequency_mhz: 109.10,
+    inbound_true: 199.52,
+    right_limit: 15.0,
+    course_width: 6.0,
+    glide_deg: 3.0,
+    threshold_lat: 43.61548002,
+    threshold_lon: -110.73377713,
+    threshold_elev_m: 6451.2 * FT,
+    tch_m: 50.0 * FT,
+    localizer_lat: 43.59656288,
+    localizer_lon: -110.74300247,
+};
+
+pub const APPROACHES: &[Ils] = &[HPN_16, HPN_34, BAB_15, BAB_33, JAC_19];
 
 /// The VOR is unusable where the station stands more than this far above the horizontal: the cone of confusion.
 const CONE_ELEVATION_DEG: f64 = 50.0;
@@ -255,7 +281,7 @@ pub fn ils(ap: &Ils, lat: f64, lon: f64, alt_m: f64) -> IlsReading {
     let localizer = (-off_deg / (ap.course_width / 2.0)).clamp(-1.0, 1.0);
     // Usable on the front course: within 90° of it, which is exactly where the aircraft is still on the approach
     // side of the antenna.
-    let localizer_valid = off_deg.abs() <= 90.0;
+    let localizer_valid = off_deg.abs() <= 90.0 && off_deg <= ap.right_limit;
 
     // The glide path crosses the threshold at the threshold crossing height, so it meets the runway surface a
     // short way down the runway. The deviation is the elevation angle from that point, against the path angle.
@@ -266,8 +292,11 @@ pub fn ils(ap: &Ils, lat: f64, lon: f64, alt_m: f64) -> IlsReading {
     let height = alt_m - ap.threshold_elev_m;
     let angle = num::atan2(height, horizontal) * DEG;
     let glideslope = ((angle - ap.glide_deg) / GLIDE_FULL_SCALE_DEG).clamp(-1.0, 1.0);
-    // The glideslope is only flown on the approach, in the sector where the localizer is usable.
-    let glideslope_valid = localizer_valid && horizontal > 200.0;
+    // The beam ends at the aim point. A radial cutoff alone would
+    // reacquire it 200 m past the transmitter during rollout.
+    let inbound = ap.inbound_true / DEG;
+    let remaining = -(n * num::cos(inbound) + e * num::sin(inbound));
+    let glideslope_valid = localizer_valid && remaining > 200.0;
     let false_lobe = glideslope_valid && (angle - 2.0 * ap.glide_deg).abs() < FALSE_LOBE_HALF_DEG;
 
     let (to_threshold, dist_threshold) = bearing_distance(ap.threshold_lat, ap.threshold_lon, lat, lon);

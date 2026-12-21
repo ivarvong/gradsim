@@ -52,6 +52,13 @@ export const AI_PITCH = 0.62 / 25;
 /** Course deviation: full scale is five dots, at 0.52 of the face radius. */
 export const CDI_FULL = 0.52;
 
+// The receiver uses 1 for a valid localizer. A localizer has no TO/FROM.
+export function navFlag(nav) {
+  if (!nav?.valid) return 0;
+  if (nav.mode === "ILS") return 3;
+  return nav.flag === 0 ? 1 : nav.flag === 1 ? 2 : 0;
+}
+
 /** The altimeter's three pointers for an indicated altitude in feet: [hundreds, thousands, ten-thousands], radians. */
 export function altimeterAngles(ft) {
   const turn = 2 * Math.PI;
@@ -90,7 +97,7 @@ export function instrumentState(r, sys, date, out = new Float32Array(4 * STATE_V
   out[19] = (rd.compass ?? rd.heading ?? 0) * RAD;
   const nav = rd.nav ?? null;
   out[20] = nav && nav.valid ? Math.max(-1.2, Math.min(1.2, nav.needle)) : 0;      // fraction of full scale, right positive
-  out[21] = nav && nav.valid ? (nav.flag === 0 ? 1 : nav.flag === 1 ? 2 : 0) : 0;   // 0 off (barber pole), 1 TO, 2 FROM
+  out[21] = navFlag(nav);
   out[22] = (nav?.obs ?? 0) * RAD;
   out[23] = nav && nav.glideslopeValid ? Math.max(-1.2, Math.min(1.2, nav.glideslope)) : 9;   // 9: needle parked out of view
   out[24] = rd.flaps ?? 0;                                 // degrees, for the flap indicator
@@ -130,13 +137,13 @@ export function drawFaces(c, S) {
   const radial = (s, deg, r, size) => { c.save(); c.rotate(deg * RAD); c.font = `700 ${size * R}px ${FONT}`; c.fillText(s, 0, -r * R); c.restore(); };
 
   cell("asi", () => {
-    for (let v = 40; v <= 200; v += 5) tick(asiAngle(v), v % 10 ? 0.80 : 0.74, 0.875, v % 10 ? 0.012 : 0.02);
-    for (let v = 40; v <= 200; v += 20) at(String(v), asiAngle(v), 0.58, v >= 100 ? 0.15 : 0.17);
+    for (let v = 40; v <= 200; v += 5) tick(asiAngle(v), v % 10 ? 0.80 : 0.74, 0.875, v % 10 ? 0.016 : 0.026);
+    for (let v = 40; v <= 200; v += 20) at(String(v), asiAngle(v), 0.57, v >= 100 ? 0.175 : 0.195);
     text("AIRSPEED", 0, 0.30, 0.085, 600, 0.008);
     text("KNOTS", 0, -0.34, 0.085, 600, 0.008);
   });
   cell("alt", () => {
-    for (let k = 0; k < 50; k++) tick(k * 7.2, k % 5 ? 0.86 : 0.78, 0.96, k % 5 ? 0.012 : 0.024);
+    for (let k = 0; k < 50; k++) tick(k * 7.2, k % 5 ? 0.86 : 0.78, 0.96, k % 5 ? 0.016 : 0.028);
     for (let k = 0; k < 10; k++) at(String(k), k * 36, 0.62, 0.23);
     text("ALT", -0.30, 0.02, 0.10, 600, 0.01);
     text("100 FEET", 0, 0.36, 0.062, 600, 0.004);
@@ -155,13 +162,13 @@ export function drawFaces(c, S) {
     text("D.C.", 0, 0.50, 0.055, 500); text("ELEC.", 0, 0.43, 0.055, 500);
   });
   cell("card", () => {
-    for (let d = 0; d < 360; d += 5) tick(d, d % 10 ? 0.90 : 0.84, 0.99, d % 10 ? 0.012 : 0.02);
+    for (let d = 0; d < 360; d += 5) tick(d, d % 10 ? 0.90 : 0.84, 0.99, d % 10 ? 0.016 : 0.026);
     const names = { 0: "N", 90: "E", 180: "S", 270: "W" };
-    for (let d = 0; d < 360; d += 30) radial(names[d] ?? String(d / 10), d, 0.69, names[d] ? 0.21 : 0.18);
+    for (let d = 0; d < 360; d += 30) radial(names[d] ?? String(d / 10), d, 0.69, names[d] ? 0.23 : 0.20);
   });
   cell("vsi", () => {
     for (const s of [-1, 1]) {
-      for (let v = 100; v <= 2000; v += v < 1000 ? 100 : 500) tick(vsiAngle(s * v), v % 500 ? 0.86 : 0.78, 0.96, v % 500 ? 0.012 : 0.022);
+      for (let v = 100; v <= 2000; v += v < 1000 ? 100 : 500) tick(vsiAngle(s * v), v % 500 ? 0.86 : 0.78, 0.96, v % 500 ? 0.016 : 0.026);
       for (const v of [500, 1000, 1500]) at(String(v / 100), vsiAngle(s * v), 0.62, 0.19);
     }
     tick(270, 0.74, 0.96, 0.03); at("0", 270, 0.60, 0.19);
@@ -171,7 +178,7 @@ export function drawFaces(c, S) {
     text("UP", -0.34, 0.26, 0.085, 700); text("DN", -0.34, -0.26, 0.085, 700);
   });
   cell("tach", () => {
-    for (let v = 0; v <= 3500; v += 100) tick(tachAngle(v), v % 500 ? 0.82 : 0.75, 0.91, v % 500 ? 0.012 : 0.022);
+    for (let v = 0; v <= 3500; v += 100) tick(tachAngle(v), v % 500 ? 0.82 : 0.75, 0.91, v % 500 ? 0.016 : 0.026);
     for (let v = 0; v <= 3500; v += 500) at(String(v / 100), tachAngle(v), 0.58, 0.18);
     text("RPM", 0, 0.34, 0.11, 700, 0.01);
     text("X 100", 0, 0.22, 0.07, 600);
@@ -232,7 +239,7 @@ export function drawFaces(c, S) {
     for (let d = -30; d <= 390; d += 5) {
       const x = cx(d), h = d % 10 ? 0.10 : 0.16;
       c.fillRect(x - S * 0.0025, y0 + S * 0.01, S * 0.005, S * h * 0.6);
-      if (d % 30 === 0) { const dd = (d + 360) % 360; c.font = `700 ${S * 0.085}px ${FONT}`; c.fillText(names[dd] ?? String(dd / 10), x, y0 + S * 0.175); }
+      if (d % 30 === 0) { const dd = (d + 360) % 360; c.font = `700 ${S * 0.085}px ${FONT}`; c.fillText(names[dd] ?? String(dd / 10), x, y0 + S * 0.175, S * 0.046); }
     }
     for (let row = 0; row < KOLLSMAN.rows; row++) {
       const yTop = y0 + S * (4 + row) / 16, yMid = yTop + S / 32;

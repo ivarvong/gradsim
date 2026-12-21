@@ -67,6 +67,11 @@ float density(vec3 p, bool erode, bool fine, float fp, float far) {
   // Beyond 40 km the shape noise goes to its mean (by 120 km: CHOSEN), and the plan alone places the clouds: the noise
   // is one 3.1 km tile, and a field of it seen whole from high up showed the tile as rows to the horizon.
   vec4 sn = textureLod(u_shape, q, log2(max(fp / VOX, 1.0)) + 6.0 * smoothstep(40000.0, 120000.0, far));
+  // Overcast has no clear columns. Preserve texture and a soft boundary
+  // without allowing the fair-weather cumulus profile to cut holes in IMC.
+  if (cloud.z < -0.5) {
+    return smoothstep(0.0, 0.04, hf) * (1.0 - smoothstep(0.85, 1.0, hf)) * (0.55 + 0.45 * sn.r);
+  }
   // The plan is read through a warp that grows with height (the shape noise's own octaves, up to 350 m, CHOSEN), so a
   // column's sides lean and bulge instead of rising as a straight extrusion of its outline.
   vec2 warp = (sn.gb - 0.5) * 700.0 * (0.3 + 0.7 * hf);
@@ -524,12 +529,25 @@ export function cloudLayer({ gl, caps, emptyVao }) {
     const level = Math.round(Math.log2(w.size / 32));
     gl.bindFramebuffer(gl.FRAMEBUFFER, coarseFb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, map.tex, level);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) { gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, coarse); w.coarse = true; }
+    // The exposure meter runs before shadow preparation. Its first use of
+    // this map is next frame, so enqueue the transfer without draining the
+    // GPU halfway through this frame. Inside the clouds it may never be read.
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, meterBuffer);
+      gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      w.coarse = true;
+      w.pendingMeter = true;
+    }
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     map.drawn = w;
   };
   const coarseFb = gl.createFramebuffer(), coarse = new Uint8Array(32 * 32 * 4);
+  const meterBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, meterBuffer);
+  gl.bufferData(gl.PIXEL_PACK_BUFFER, coarse.byteLength, gl.STREAM_READ);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   return {
     id: "clouds", label: "Clouds", source: "Illustrative fair-weather cumulus, volumetric (no weather data yet)", phase: "late",
     /** Whether the shape noise is built (or will never be: no float targets). */
@@ -575,6 +593,12 @@ export function cloudLayer({ gl, caps, emptyVao }) {
       const k = (mid - msl) / sunDir[1];
       const u = ((x + sunDir[0] * k + drift[0] - d.cx) / d.side + 0.5) * 32 - 0.5, v = ((z + sunDir[2] * k + drift[1] - d.cz) / d.side + 0.5) * 32 - 0.5;
       if (u < 0 || v < 0 || u > 31 || v > 31) return 1;
+      if (d.pendingMeter) {
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, meterBuffer);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, coarse);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        d.pendingMeter = false;
+      }
       const u0 = Math.min(30, Math.floor(u)), v0 = Math.min(30, Math.floor(v)), tu = u - u0, tv = v - v0, at = (i, j) => coarse[4 * (j * 32 + i)] / 255;
       return (at(u0, v0) * (1 - tu) + at(u0 + 1, v0) * tu) * (1 - tv) + (at(u0, v0 + 1) * (1 - tu) + at(u0 + 1, v0 + 1) * tu) * tv;
     },

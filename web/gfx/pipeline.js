@@ -66,6 +66,8 @@ const COMPOSITE_FS = `#version 300 es
 precision highp float;
 uniform sampler2D u_scene; uniform sampler2D u_bloom; uniform float u_bloomOn; uniform sampler2D u_local; uniform float u_localScale; uniform float u_exposure; uniform float u_ldr; uniform vec3 u_white; uniform float u_bloomScale;
 uniform float u_upscale;
+uniform sampler2D u_cabin;
+uniform bool u_hasCabin;
 uniform vec4 u_tan;       // the view's tangents: left, right, bottom, top
 uniform vec4 u_sunCam;    // the Sun's direction in camera axes (x right, y up, z forward), w: its angular radius (rad)
 uniform vec3 u_sunE;      // its illuminance at the eye x exposure (pre-exposed display units x sr); 0: no glare
@@ -126,12 +128,24 @@ vec3 vignette(vec3 col, vec2 uv) {
 }
 void main() {
   vec3 c = u_upscale > 0.5 ? upscaled(v_uv) : texture(u_scene, v_uv).rgb;
-  if (u_ldr > 0.5) { o = vec4(vignette(c, v_uv), 1.0); return; }
+  if (u_ldr > 0.5) {
+    if (u_hasCabin) {
+      vec4 cabin = texture(u_cabin, v_uv);
+      c = cabin.rgb + c * (1.0 - cabin.a);
+    }
+    o = vec4(vignette(c, v_uv), 1.0); return;
+  }
   c += sunGlare(v_uv);
   if (u_bloomOn > 0.5) {
     float Ll = dot(texture(u_local, v_uv).rgb * u_localScale, vec3(0.2126, 0.7152, 0.0722));
     c = mix(c, texture(u_bloom, v_uv).rgb * u_bloomScale, ${BLOOM_STRENGTH});
     c *= min(1.0, pow(${LOCAL_START} / max(Ll, 1e-6), ${LOCAL_STRENGTH}));
+  }
+  // The seated pilot sees the cabin in front of all exterior layers.
+  // Its glass already carries the reflected colour and Fresnel opacity.
+  if (u_hasCabin) {
+    vec4 cabin = texture(u_cabin, v_uv);
+    c = cabin.rgb + c * (1.0 - cabin.a);
   }
   c = srgbEncode(filmicTone(scotopic(c * u_white, u_exposure), toeFor(u_exposure)));
   c = vignette(c, v_uv);
@@ -158,7 +172,13 @@ export function createPipeline(gl, caps, vao) {
   let size = null, scene = null, resolve = null, chain = [], tier = null, lastCanvas = null;
   // What the last composite was (or is to be) made from, for again(); `held`: end() leaves the composite to again().
   const last = { on: false, cw: 0, ch: 0, exposure: 0, white: [0, 0, 0], glare: null, src: null };
-  let held = false;
+  let held = false, cabin = null, hasCabin = false;
+  function freeCabin() {
+    if (!cabin) return;
+    if (cabin.colour) { gl.deleteRenderbuffer(cabin.colour); gl.deleteFramebuffer(cabin.resolve); }
+    gl.deleteTexture(cabin.tex); gl.deleteRenderbuffer(cabin.depth); gl.deleteFramebuffer(cabin.fb);
+    cabin = null;
+  }
   // The scene's depth resolved to a texture after each frame (for the occlusion passes, and for the next frame's readers:
   // gfx/occlusion.js), when the tier has ambient occlusion or a debug or capture view asked for it.
   const occlusion = createOcclusion(gl, caps, vao);
@@ -187,7 +207,7 @@ export function createPipeline(gl, caps, vao) {
     for (const rb of [ms.colour, ms.depth]) if (rb) gl.deleteRenderbuffer(rb);
     gl.deleteFramebuffer(ms.fb); ms = null;
   };
-  const free = () => { freeSized(); freeMs(); };
+  const free = () => { freeSized(); freeMs(); freeCabin(); };
   /** The scene's framebuffer: colour (multisampled renderbuffer, or a texture without MSAA) and depth, `w` x `h`. */
   function sceneTarget(w, h, samples) {
     const fb = gl.createFramebuffer();
@@ -359,7 +379,33 @@ export function createPipeline(gl, caps, vao) {
       if (!size || size[0] !== w || size[1] !== h || tier !== key) { allocate(w, h, t, cap); size = [w, h]; tier = key; }
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fb);
       gl.viewport(0, 0, w, h);
+      hasCabin = false;
       return scene;
+    },
+    // One draw of the existing 3D cabin, with its own depth. Retain its
+    // target across pacer steps so resizing the world does not churn it.
+    drawCabin(w, h, draw, antialias) {
+      if (cabin?.w !== w || cabin?.h !== h) {
+        freeCabin();
+        // Cover subpixel geometry (pointers, fine bezels, screws) at 1x.
+        // Bound storage independently of the world's quality governor.
+        cabin = sceneTarget(w, h, antialias && w * h <= 2100000 ? Math.min(4, caps.msaa) : 0);
+        if (cabin.colour) {
+          cabin.tex = texture2d(gl, w, h, fmt.internal, fmt.format, fmt.type);
+          cabin.resolve = target(gl, cabin.tex);
+        }
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, cabin.fb);
+      gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      draw();
+      if (cabin.colour) {
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, cabin.resolve);
+        gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fb);
+      gl.viewport(0, 0, scene.w, scene.h);
+      hasCabin = true;
     },
     /** Resolve, bloom and composite to the canvas (cw x ch). */
     end(cw, ch, exposure, white, glare = null, view = null) {
@@ -423,6 +469,8 @@ export function createPipeline(gl, caps, vao) {
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, chain.length ? chain[0].t : src); gl.uniform1i(comp.uniforms.u_bloom, 1);
       gl.uniform1f(comp.uniforms.u_bloomOn, chain.length ? 1 : 0); gl.uniform1f(comp.uniforms.u_exposure, exposure);
       gl.uniform1f(comp.uniforms.u_ldr, caps.hdr ? 0 : 1);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, hasCabin ? cabin.tex : src);
+      gl.uniform1i(comp.uniforms.u_cabin, 3); gl.uniform1i(comp.uniforms.u_hasCabin, hasCabin ? 1 : 0);
       gl.uniform1f(comp.uniforms.u_upscale, cw > scene.w * 1.01 || ch > scene.h * 1.01 ? 1 : 0);
       gl.uniform3fv(comp.uniforms.u_sunE, glare ? glare.E : [0, 0, 0]);
       if (glare) { gl.uniform4fv(comp.uniforms.u_tan, glare.tan); gl.uniform4fv(comp.uniforms.u_sunCam, glare.cam); gl.uniform3fv(comp.uniforms.u_sunUv, glare.uv); }
@@ -434,6 +482,7 @@ export function createPipeline(gl, caps, vao) {
       gl.uniform1f(comp.uniforms.u_localScale, 1 / Math.max(1, chain.length - li));
       fullscreen(gl, vao, cw, ch);
       if (debugView && depth && depthValid && lastView) occlusion.debug(["ao", "contact", "depth", "normal"].indexOf(debugView), depth.t, lastView, cw, ch);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);

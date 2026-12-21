@@ -38,7 +38,7 @@
  * late when its interval is over the target by `late` of a refresh; `bad` and `clean` the shares of late frames that
  * are too many and few enough, and `runs` the bad windows running that it takes to step down; `over`, `room` and `fast` are the gates on the measured time above (refreshes past the
  * interval; shares of the interval); `warmup` after the first frame and `settle` after a change are not counted. A
- * canvas over `big` pixels starts at `start`. `floor`: how many times running the smallest scale must fail before the
+ * canvas over `big` pixels starts at `start` unless the renderer requests native startup. `floor`: how many times running the smallest scale must fail before the
  * tier changes. `probe`: the refreshes it lets pass, at most once in `probeEvery` ms, to look at the display itself
  * when over `slow` of the frames come late and the GPU is not behind (the window may be on a slower display).
  */
@@ -126,7 +126,7 @@ export function createRefresh(period = null) {
  * something else can still make frames cheaper (the phone's governor and its ladder), so the rate is not lowered yet;
  * `enabled` false draws every frame at scale 1 (automation, captures).
  */
-export function createPacer({ tier, pixels = 0, period = null, refresh = createRefresh(period), enabled = true, quality = "auto", spend = null } = {}) {
+export function createPacer({ tier, pixels = 0, startNative = false, period = null, refresh = createRefresh(period), enabled = true, quality = "auto", spend = null } = {}) {
   const S = PACER.scales, cache = new Map();
   const stepFor = (t, i) => {
     const k = t + i;
@@ -134,7 +134,7 @@ export function createPacer({ tier, pixels = 0, period = null, refresh = createR
     return cache.get(k);
   };
   const auto = () => quality === "auto" && st.tier !== "low";
-  const st = { enabled, tier, index: enabled && quality === "auto" && tier !== "low" && pixels > PACER.big ? Math.max(0, S.indexOf(PACER.start)) : 0, d: null,
+  const st = { enabled, tier, index: enabled && quality === "auto" && tier !== "low" && !startNative && pixels > PACER.big ? Math.max(0, S.indexOf(PACER.start)) : 0, d: null,
     started: null, last: null, due: null, skipped: false, probe: 0, probedAt: null, seen: null, floorBad: 0, changedAt: null, trying: false, calm: PACER.calm, badRun: 0, cleanSince: null,
     decisions: 0, ups: 0, downs: 0, lastLate: null, lastGpu: null, measured: false };
   const win = [], cost = [];
@@ -179,7 +179,14 @@ export function createPacer({ tier, pixels = 0, period = null, refresh = createR
     // the frame is done well inside the shorter interval.
     const next = list[at - 1];
     if (next[0] < divisor(P()) && g === null) return;
-    if (g !== null && g > P() * next[0] * (next[0] < divisor(P()) ? PACER.fast : PACER.room)) return;
+    // At half rate, GPU clocks fall and fence polling adds latency. After
+    // a full calm window allow a rate-only trial on a 60 Hz panel even
+    // when that measurement sits a few ms above one refresh. The shorter
+    // trial window and exponential backoff still apply to failed trials.
+    const trial = !auto() && d() === 2 && next[0] === 1 && Math.abs(P() - 1000 / 60) < 0.5 &&
+      now - st.cleanSince >= st.calm;
+    const room = trial ? 1.25 : next[0] < divisor(P()) ? PACER.fast : PACER.room;
+    if (g !== null && g > P() * next[0] * room) return;
     st.ups++; st.trying = true; change(now, next[0], next[1]);
   }
   function decide(now) {
@@ -207,7 +214,12 @@ export function createPacer({ tier, pixels = 0, period = null, refresh = createR
     if (st.trying && now - st.changedAt > PACER.proven) { st.trying = false; st.calm = PACER.calm; }
     if (late > PACER.clean) { st.cleanSince = null; return; }
     st.cleanSince ??= now;
-    if (now - st.cleanSince >= st.calm && (g !== null || !st.measured)) up(now, g);
+    // A rate-only recovery needs no resize. Two clean windows with GPU
+    // headroom can restore the base cadence. Keep the long backoff after a
+    // failed probe and for any change that reallocates render targets.
+    const recover = !auto() && d() > divisor(p) && st.calm === PACER.calm &&
+      g !== null && g <= p * divisor(p) * PACER.room;
+    if (now - st.cleanSince >= (recover ? PACER.window : st.calm) && (g !== null || !st.measured)) up(now, g);
   }
   return {
     steps: S,
@@ -239,6 +251,10 @@ export function createPacer({ tier, pixels = 0, period = null, refresh = createR
       if (st.seen !== null && p !== st.seen && !st.held) { st.d = null; st.due = null; st.badRun = 0; st.cleanSince = null; win.length = 0; cost.length = 0; st.changedAt = now; }
       st.seen = p;
       if (st.probe > 0) { st.probe--; st.skipped = true; st.due = null; return false; }
+      // At full refresh every callback is due. An accumulated deadline
+      // at exactly 60 Hz slips half a refresh after ~208 s on Chrome's
+      // 16.666 ms clock and incorrectly drops a healthy frame.
+      if (d() === 1) { st.due = null; st.skipped = false; return true; }
       const t = p * d();
       if (st.due !== null && now < st.due - p * 0.5) { st.skipped = true; return false; }
       st.due = st.due === null || now - st.due > t ? now + t : st.due + t;

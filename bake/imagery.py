@@ -376,9 +376,16 @@ def bake(out, inputs, world):
     entry = {"file": name + ".json", "dir": name, "sha256": sha, "bytes": len(text), "tiles": len(index), "tile_bytes": total,
              "levels": per_level, "bounds": bounds,
              "pixel_m": {str(k): [round(level_grid(k, bounds)[0] * 110950, 2), round(level_grid(k, bounds)[1] * metres_per_degree(region["focus"]["lat"] if region else 41.07)[1], 2)] for k in range(LEVELS)}}
+    # Metadata and raster requests are separate upstream endpoints. Keep a
+    # completed mosaic if the catalogue times out, leaving acquisition unknown.
+    try:
+        vintage = catalogue(bounds)
+    except (urllib.error.URLError, TimeoutError) as e:
+        print(f"NAIP catalogue unavailable: {e}", flush=True)
+        vintage = None
     source = {"product": "USDA NAIP (National Agriculture Imagery Program) orthoimagery, natural colour bands 1-3",
               "service": SERVICE, "requests": len(urls), "licence": "Public domain (U.S. Government work, USDA FPAC-BC)",
-              "vintage": catalogue(bounds), "season": "leaf-on summer (July to September); the simulator's date may be any season",
+              "vintage": vintage, "season": "leaf-on summer (July to September); the simulator's date may be any season" if vintage else None,
               "note": "Connecticut 2023 colour-matched to New York 2019 (gain and offset per channel in linear light, recorded in the index)" if ct_match else "no colour match (one state's flights only, or the region has no Connecticut part)"}
     return entry, source
 

@@ -17,13 +17,13 @@ struct Frame {
   sunDir: vec4f,          // toward the sun; w = cos(angular radius)
   sunE: vec4f,            // rgb lux at the top of the atmosphere; w = exposure
   res: vec4f,             // render w, h, 1/w, 1/h
-  jitter: vec4f,          // xy this frame's jitter in uv, zw last frame's
+  jitter: vec4f,          // xy this frame's jitter in uv, zw boresight in NDC
   misc: vec4f,            // time s, frame index, near m, mie scale
   proj: vec4f,            // tan(half fov x), tan(half fov y), render scale, taa blend
   outRes: vec4f,          // output w, h, 1/w, 1/h
   look: vec4f,            // tonemap id, exposure compensation (stops), bloom strength, vignette
   dbg: vec4f,
-  craft: vec4f,   // the aircraft: world x, z; radius (m) inside which the canopy shell is pressed flat (0 = none); spare
+  craft: vec4f,   // the aircraft: world x, z; radius (m) inside which the canopy shell is pressed flat (0 = none); panel lamp level
   pad1: vec4f, pad2: vec4f, pad3: vec4f,
 }
 const PI: f32 = 3.14159265358979;

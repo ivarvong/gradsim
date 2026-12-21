@@ -309,15 +309,44 @@ fn wxAt(q: vec2f) -> vec4f {
 
 export const WGSL = { gen: GEN_FS };
 
+// A snapped map translates by an integer number of texels. The retained
+// rectangle has exactly the same world sample positions, even for the
+// levels that supersample. The two exposed strips must never overlap.
+export function weatherScroll(n, dx, dz) {
+  const w = n - Math.abs(dx), h = n - Math.abs(dz);
+  if (w <= 0 || h <= 0 || !Number.isInteger(dx) || !Number.isInteger(dz)) return null;
+  const x = Math.max(0, -dx), z = Math.max(0, -dz);
+  const strips = [];
+  if (dx) strips.push([dx > 0 ? w : 0, 0, Math.abs(dx), n]);
+  if (dz) strips.push([x, dz > 0 ? h : 0, w, Math.abs(dz)]);
+  return { src: [x + dx, z + dz], dst: [x, z], size: [w, h], strips };
+}
+
 /** The clipmap. update(camAdvXZ, altitude, state) redraws what moved; rects() gives each level's x0, z0, 1/extent. */
 export async function createWeatherMap(gpu) {
   const { device } = gpu;
   const N = Math.max(...WX_N);
-  const texture = device.createTexture({ label: "cloud weather", format: "rgba16float", size: [N, N, 3], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING |
+    GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST;
+  const texture = device.createTexture({ label: "cloud weather", format: "rgba16float", size: [N, N, 3], usage });
   const layerViews = [0, 1, 2].map((k) => texture.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
-  const mkInst = (label) => device.createTexture({ label, format: "rgba16float", size: [N, N, 3], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const mkInst = (label) => device.createTexture({ label, format: "rgba16float", size: [N, N, 3], usage });
   const instA = mkInst("cloud instances (nearest)"), instB = mkInst("cloud instances (second)");
-  const instC = device.createTexture({ label: "cloud instances (nearest unlisted, m)", format: "r16float", size: [N, N, 3], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const instC = device.createTexture({ label: "cloud instances (nearest unlisted, m)", format: "r16float", size: [N, N, 3], usage });
+  // WebGPU disallows copying within one subresource. Reuse one staging
+  // surface per format across all four targets and all three levels.
+  const scratch = new Map();
+  function scroll(enc, level, move) {
+    for (const t of [texture, instA, instB, instC]) {
+      if (!scratch.has(t.format)) scratch.set(t.format, device.createTexture({
+        label: "weather scroll", format: t.format, size: [N, N],
+        usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST,
+      }));
+      const temp = { texture: scratch.get(t.format) };
+      enc.copyTextureToTexture({ texture: t, origin: [...move.src, level] }, temp, move.size);
+      enc.copyTextureToTexture(temp, { texture: t, origin: [...move.dst, level] }, move.size);
+    }
+  }
   const instViews = [instA, instB, instC].map((t) => [0, 1, 2].map((k) => t.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 })));
   const pipe = await fullscreenPipeline(gpu, "cloud weather", GEN_FS, ["rgba16float", "rgba16float", "rgba16float", "r16float"]);
   const bufs = [0, 1, 2].map(() => device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
@@ -332,7 +361,7 @@ export async function createWeatherMap(gpu) {
     texture, view: texture.createView({ dimension: "2d-array" }),
     instViews: [instA.createView({ dimension: "2d-array" }), instB.createView({ dimension: "2d-array" }), instC.createView({ dimension: "2d-array" })],
     /** Every level covers N texels of the full texture; a level with fewer texels of its own uses a larger texel. */
-    update(cam, alt, s, shell) {
+    update(cam, alt, s, shell, prof) {
       const k0 = alt < 6000 ? 0 : alt < 14000 ? 1 : 2;
       const to = (s.wind[0] + 180) * Math.PI / 180, wd = [Math.sin(to), -Math.cos(to)];
       const stateKey = [s.cover, s.growth, s.towers, s.deck, s.seed, s.variability, shell, k0, s.wind[0], th.key, s.cluster ?? 0].join();
@@ -340,16 +369,27 @@ export async function createWeatherMap(gpu) {
       for (let k = 0; k < 3; k++) {
         const texel = 32 * 2 ** k0 * 8 ** k * (N / WX_N[k]), n = WX_N[k], snap = texel * 16;
         const cx = Math.round(cam[0] / snap) * snap, cz = Math.round(cam[1] / snap) * snap;
-        const kk = stateKey + "," + cx + "," + cz;
+        const prev = rect[k];
         rect[k] = [cx - n * texel / 2, cz - n * texel / 2, 1 / (N * texel), texel];
-        if (key[k] === kk) continue;
-        key[k] = kk; redraws++;
+        const move = prev && key[k] === stateKey
+          ? weatherScroll(n, (rect[k][0] - prev[0]) / texel, (rect[k][1] - prev[1]) / texel)
+          : null;
+        if (move && !move.strips.length) continue;
+        key[k] = stateKey; redraws++;
         device.queue.writeBuffer(bufs[k], 0, new Float32Array([rect[k][0], rect[k][1], texel, k === 0 ? 1 : k === 1 ? 2 : 3,
           s.cover, s.growth, s.towers, s.deck, shell, s.seed, s.variability, 0, wd[0], wd[1], s.cluster ?? 0, 0, ...th.d, ...th.e]));
         enc ??= device.createCommandEncoder();
-        const pass = enc.beginRenderPass({ colorAttachments: [layerViews[k], instViews[0][k], instViews[1][k], instViews[2][k]].map((view) => ({ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] })) });
-        pass.setViewport(0, 0, n, n, 0, 1); pass.setScissorRect(0, 0, n, n);
-        pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]); pass.draw(3); pass.end();
+        if (move) scroll(enc, k, move);
+        const targets = [layerViews[k], ...instViews.map(views => views[k])];
+        const pass = enc.beginRenderPass({ label: "weather " + k, timestampWrites: prof?.writes("weather" + k),
+          colorAttachments: targets.map(view => ({ view, loadOp: move ? "load" : "clear", storeOp: "store" })) });
+        pass.setViewport(0, 0, n, n, 0, 1);
+        pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]);
+        for (const strip of move?.strips ?? [[0, 0, n, n]]) {
+          pass.setScissorRect(...strip);
+          pass.draw(3);
+        }
+        pass.end();
       }
       if (enc) device.queue.submit([enc.finish()]);
     },

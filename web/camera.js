@@ -118,7 +118,12 @@ export function viewCamera(body, view, out) {
   // neck's pivot (NECK, CHOSEN 0.09 m: atlanto-occipital joint to the corneas), so a turned head also moves the eye.
   const seat = view?.seat ?? null, lean = view?.lean ?? 0, up = view?.seatHeight ?? 0;
   const neck = seat ? NECK : 0;
-  const bx = (seat?.[0] ?? 0) + lean - neck, by = seat?.[1] ?? 0, bz = (seat?.[2] ?? 0) - up + lean * 0.2;
+  // A shoulder check rotates the torso too. With a fixed neck pivot the eye
+  // actually enters the headrest. Ease forward as the head turns past 55°,
+  // sharing the existing lean travel, without changing the normal panel scan.
+  const turn = seat ? Math.max(0, Math.min(1, (Math.abs(yaw) - 0.96) / 1.16)) : 0;
+  const shoulder = Math.max(0, 0.126 - lean) * turn * turn * (3 - 2 * turn);
+  const bx = (seat?.[0] ?? 0) + lean + shoulder - neck, by = seat?.[1] ?? 0, bz = (seat?.[2] ?? 0) - up + lean * 0.2;
   for (let i = 0; i < 3; i++) out.eye[i] = body.eye[i] + body.fwd[i] * bx + body.right[i] * by + body.down[i] * bz + f2[i] * neck;
   out.fwd.set(f2); out.right.set(r1); out.down.set(d2);
   return out;
@@ -197,7 +202,9 @@ export const FRAMING = {
  * camera: still one true perspective from the one eye, nothing tilted) until it reaches down to the second row of
  * instruments, and never higher than a quarter of the way down so the sky keeps its share.
  */
-export function cockpitBoresight(W, H, F) {
+export function cockpitBoresight(W, H, F, bottom = 0) {
+  // Reserve the bottom 128 CSS pixels for touch controls and engine data.
+  if (H > W) return Math.max(0.20 * H, Math.min(0.38 * H, H - bottom - 128 - PANEL_DOWN * F));
   return Math.max(0.25 * H, Math.min(0.45 * H, H - PANEL_DOWN * F));
 }
 const PANEL_ROW2_WL = 7.35;
@@ -212,7 +219,10 @@ const PANEL_DOWN = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.6)) / (EYE_STATION.fs - 
  * instead of bending the view), and `zoom` multiplies it (the head forward, or a look through binoculars: the eye
  * does not move).
  */
-export function cockpitFocal(W, H, zoom = 1) {
+export function cockpitFocal(W, H, zoom = 1, bottom = 0) {
+  // Portrait is width-limited. The outer bezel lies about 0.18 focal
+  // lengths from centre. Allow 72 px on the right for the throttle.
+  if (H > W) return Math.max(1, Math.min((W / 2 - 72) / 0.18, (0.8 * H - bottom - 128) / PANEL_DOWN)) * zoom;
   return Math.max(0.75 * H / PANEL_DOWN, 0.40 * Math.hypot(W, H)) * zoom;
 }
 

@@ -321,7 +321,8 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   const pipeline = createPipeline(gl, caps, emptyVao);
   yield "setup";
   const fit = gridFit(world.tile, frame);
-  const clouds = { ...CLOUDS, threshold: coverageThreshold(detailBytes, detailSize, CLOUDS.coverage) };
+  const clouds = { ...CLOUDS, ...options.clouds };
+  clouds.threshold = clouds.coverage >= 1 ? -1 : clouds.coverage <= 0 ? 2 : coverageThreshold(detailBytes, detailSize, clouds.coverage);
 
   // Per-frame state, allocated once.
   const f = {
@@ -358,7 +359,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   // Object shadows (gfx/shadow.js): the objects layer casts; drawn into a depth atlas before the scene.
   const shadows = createShadows(gl);
   // The aircraft (layers/aircraft.js): not a world layer; drawn with the opaque layers, its propeller after the clouds.
-  const aircraft = createAircraft(gl);
+  const aircraft = createAircraft(gl, options.device === "desktop" ? 1 : 0.5);
   yield "aircraft";
   // Which airframe the frame's vehicle is (f.vehicle.type, web/aircraft/): the SR-71's model is fetched on first use.
   let sr71 = null;
@@ -474,6 +475,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
     wet: (w) => (w === undefined ? airport.runways.inspect?.().wet : airport.ground?.setWet?.(w)),
     /** The meteorological visibility (km) the sky's tables were built for. */
     visibility: () => lightModel.atmosphere.visibility,
+    cloudLayer: () => ({ ...clouds }),
     /** The last draw's main-thread time by part (ms), and the streaming counters (tiles uploaded, cells generated). */
     timing: () => timing,
     counters: () => { const st = scheduler.stats(); return { tiles: (imagery.stream?.uploads() ?? 0) + st.uploaded, cells: objects.generated?.() ?? 0, inFlight: st.inFlight, decoded: st.decoded, uploaded: st.uploaded, worstUploadMs: st.worstUploadMs, cache: globe?.inspect?.()?.resident ?? null, region: f.regionLayers ?? true }; },
@@ -496,7 +498,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
      * warmPrograms): the page awaits it before its first frame. Resolves with the ms it took.
      */
     /** Before the warm-up: make what the first view will draw (`type` "c172" or "sr71", `view` the camera's mode). */
-    prepareView({ type, view }) { if (type !== "sr71" && view === "cockpit") aircraft.prepare(f.tier); },
+    prepareView({ type, view, cabin }) { if (type === "c172" && view === "cockpit") aircraft.prepare(cabin); },
     warm: async () => { const t0 = performance.now(); await Promise.all([warmPrograms(gl), texturesSettled()]); return performance.now() - t0; },
     /** The scene target's size in pixels and its scale relative to the tier's (for the frame-time readout). */
     sceneSize: () => ({ size: pipeline.describe()?.scene ?? null, factor: (govStep?.scale ?? 1) * renderScale, step: govStep?.label ?? (renderScale < 1 ? `scene ${Math.round(renderScale * 100)}%` : null) }),
@@ -660,6 +662,12 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
       const sceneFull = [sceneW / renderScale, sceneH / renderScale];
       const scene = pipeline.begin(canvas.width, canvas.height, T, sceneW, sceneH, sceneFull);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // The C172 has sub-millimetre separations between the printed
+      // faces, hands and glass. Give it a full depth buffer at every scale.
+      const densityCap = Math.min(density, Math.sqrt(4096000 / (width * height)));
+      const cabinScale = options.device === "desktop" ? densityCap : Math.min(densityCap, scene.w / width);
+      f.drawCabin = !classIds?.on
+        ? draw => pipeline.drawCabin(Math.round(width * cabinScale), Math.round(height * cabinScale), draw, options.device === "desktop") : null;
       f.target = [scene.w, scene.h]; f.dpr = scene.w / width; f.pixel = (r - l) / scene.w;
       frameData.set(f.viewProj, FRAME.viewProj);
       // Last frame for this one's readers (gfx/occlusion.js): its view-projection, occlusion and depth.

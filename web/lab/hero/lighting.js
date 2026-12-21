@@ -37,11 +37,15 @@ fn viewPos(px: vec2i, size: vec2f) -> vec3f {
   let d = textureLoad(depthT, px, 0);
   if (d <= 0.0) { return vec4f(1.0, 0.0, 0.0, 1.0); }
   let P = viewPos(px, size);
-  let nW = textureLoad(normalT, px, 0).xyz;
+  let normal = textureLoad(normalT, px, 0);
+  let cabin = i32(normal.w + 0.5) == ${MAT.cabin};
+  let nW = normal.xyz;
   let N = normalize((F.view * vec4f(nW, 0.0)).xyz);
   let V = normalize(-P);
   // World radius grows gently with distance so far trees and buildings still ground themselves.
-  let radius = clamp(0.9 + 0.035 * -P.z, 0.9, 60.0);
+  // At the seat a metre-long horizon ray lets the yoke shadow
+  // unrelated surfaces behind it. Only resolve nearby fittings here.
+  let radius = select(clamp(0.9 + 0.035 * -P.z, 0.9, 60.0), 0.045, cabin);
   let pxPerM = size.y / (2.0 * F.proj.y * -P.z);
   let rpx = min(radius * pxPerM, 96.0);
   if (rpx < 1.5) { return vec4f(1.0, -P.z, 0.0, 1.0); }
@@ -322,7 +326,7 @@ struct Out { @location(0) color: vec4f }
   let g2 = textureLoad(matT, px, 0);
   let albedo = g0.rgb; let rough = max(g0.a, 0.03);
   let N = normalize(g1.xyz); let matId = i32(g1.w + 0.5);
-  var metal = g2.r; let bakedAo = g2.g; let param = g2.b;
+  var metal = g2.r; let bakedAo = g2.g; var param = g2.b;
   // Leaves (veg/): RT2.r is not metalness but the share of the sun's beam that reaches the leaf through its own crown.
   var crownSun = 1.0;
   // RT2.a of a leaf is not the matte term but 1 - the share of the sky behind it that reaches its back through the
@@ -341,7 +345,18 @@ struct Out { @location(0) color: vec4f }
     let w = wb / (1e-3 + abs(t.g - viewZ) / viewZ * 40.0 + 0.02);
     ao += t.r * w; aw += w;
   } }
-  ao = min(ao / max(aw, 1e-6), 1.0) * bakedAo;
+  let localVis = sat(ao / max(aw, 1e-6));
+  ao = localVis * bakedAo;
+  let cabin = matId == ${MAT.cabin};
+  var contact = 1.0;
+  if (cabin) {
+    // The static horizon and the screen-space horizon see many of the
+    // same edges. Use the larger obstruction, never multiply them twice.
+    let ink = param > 0.75;
+    let fixedVis = select(1.0 - 2.0 * param, 1.0, ink);
+    contact = min(fixedVis, localVis);
+    param = select(0.0, 1.0, ink);
+  }
 
   let nlRaw = dot(N, sun);
   let nl = sat(nlRaw);
@@ -369,12 +384,17 @@ struct Out { @location(0) color: vec4f }
   let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
   let a = rough * rough;
   var Lo = diffC / PI * (sunL * nl + Esky * aoM);
-  // Approximate daylight scattered back into the cabin by the cowl and trim.
-  // The AO bake only sees the direct sky. Give recessed dials a larger share
-  // for legibility, with no fixed emission after sunset.
-  if (matId == ${MAT.cabin}) {
-    let fill = Esky + Esun * max(sun.y, 0.0);
-    Lo += diffC / PI * fill * mix(0.16, 0.29, param) * (1.0 - ao);
+  if (cabin) {
+    // Window visibility comes from the aircraft bake. Occluded patches still
+    // receive diffuse bounce, but blocking a window must never *add* light.
+    // The sky is cooler than trim reflecting a sunlit cowl. Weight that
+    // warmer component by solar elevation and the local hemisphere.
+    let access = mix(0.24, 1.0, bakedAo);
+    let bounce = Esky * 0.14 + Esun * sat(sun.y) * vec3f(0.105, 0.091, 0.078);
+    let indirect = Esky * bakedAo * 0.92 + bounce * access;
+    let dialE = Esky * aoM + (Esky + Esun * sat(sun.y)) * 0.29 * (1.0 - bakedAo);
+    let shade = mix(0.12 + 0.88 * contact, 0.82 + 0.18 * contact, param);
+    Lo = diffC / PI * (sunL * nl + mix(indirect, dialE, param) * shade);
   }
   // One bounce from what hides the sky (skyvis.js): the occluded cosine-weighted fraction (1 - V) sees walls of
   // albedo 0.15 lit by the sun at its elevation where the far shadow says they are lit, and by half the sky.
@@ -387,7 +407,8 @@ struct Out { @location(0) color: vec4f }
   Lo += Fs * (dGGX(nh, a) * vSmith(nv, nl, a)) * sunL * nl;
   let R = reflect(-V, N);
   let maxMip = f32(textureNumLevels(envT)) - 1.0;
-  let specAo = sat(pow(nv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao);
+  var specAo = sat(pow(nv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao);
+  if (cabin) { specAo *= contact; }
   // Reflections below the horizon see the scene, which the environment only estimates: fade them by occlusion.
   let envL = textureSampleLevel(envT, linWrap, envUv(R), rough * maxMip).rgb * E0;
   Lo += envL * envBRDF(f0, rough, nv) * specAo;
@@ -430,7 +451,13 @@ struct Out { @location(0) color: vec4f }
   if (matId == ${MAT.cabin} && dist < 2.0) {
     let daylight = smoothstep(100.0, 5000.0, E0.g);
     let level = dot(Lo, vec3f(0.2126, 0.7152, 0.0722)) * F.sunE.w;
-    Lo *= 1.0 + daylight * 9.0 / (1.0 + level * 25.0);
+    Lo *= 1.0 + daylight * mix(6.5, 14.0, param) / (1.0 + level * mix(12.0, 25.0, param));
+  }
+  // Warm reflected flood lighting on the dial ink and pointers. Limit it at
+  // dark adaptation so a lit panel does not wash out the view through the glass.
+  if (matId == ${MAT.cabin} && F.craft.w > 0.0) {
+    let flood = min(18.0, 0.22 / max(ex, 1e-8)) * F.craft.w;
+    Lo += diffC * vec3f(1.0, 0.74, 0.50) * flood * mix(0.10 * contact, 1.0, param);
   }
   let ap = apLut(apT, lin, uv, dist);
   // Beyond the froxels' useful range the ground dissolves into the sky-view LUT's own radiance along the ray
@@ -477,14 +504,14 @@ export async function createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, cl
         { binding: 13, resource: atmo.env.createView() }, { binding: 14, resource: atmo.irr.createView() }, { binding: 15, resource: atmo.lin }, { binding: 16, resource: atmo.linWrapU },
         { binding: 17, resource: { buffer: clouds.shadow.buffer } }, { binding: 18, resource: clouds.shadow.view }, { binding: 19, resource: skyVisView }, { binding: 20, resource: farShadow2View }] });
     },
-    encode(enc, prof) {
+    encode(enc, prof, target = hdrView) {
       const run = (pipe, group, view, name) => {
         const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", storeOp: "store" }], timestampWrites: prof?.writes(name) });
         pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.draw(3); pass.end();
       };
       run(pAo, gAo, aoRawView, "ao");
       run(pBlur, gBlur, aoView, "ao-blur");
-      run(pLight, gLight, hdrView, "lighting");
+      run(pLight, gLight, target, "lighting");
     },
   };
 }

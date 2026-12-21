@@ -14,16 +14,16 @@ The launcher is the empty query. A query that is only a tool flag (`quality`, `c
 |---|---|
 | `v` | The version of this contract. `1`, and absent means 1. Every URL the page or the tool builds carries it. Another number is `bad-version`. |
 | `mode` | `flight`, `observe` (alias `observer`), `orbit`. Absent with `vehicle`, `start`, `view`, `scenario` or `wet`: flight, also when there is a `place` (`?vehicle=sr71&place=kbab` is the SR-71 at Beale). Otherwise absent with `place` or `preset`: observe. |
-| `place` | `hpn`, `nyc`, `kbab`, `bkl`, `conus`. From `web/world/regions.json`. |
+| `place` | `hpn`, `nyc`, `kbab`, `bkl`, `kjac`, `conus`. From `web/world/regions.json`. |
 | `preset` | A named sky scene in that file. |
 | `vehicle` | `c172` (default), `sr71`. Flight only. |
-| `start` | `runway` (default), `final`. Flight only. |
+| `start` | `runway` (default) or `final`. C172 airport practice also accepts `downwind`, `power180` and `ils` (HPN, KBAB, KJAC). Flight only. |
 | `scenario` | `calm` (default), `xwind`, `gusty`, `hot`, `efato`. The Cessna's weather and failures. Flight, C172 only. |
 | `wx` | The Cessna's weather: `live` (the latest report at the flight's field), a station (`KHPN`), a station at an hour (`KHPN@2024-07-24T00:00Z`), or a preset: `cavu`, `summer-thermals`, `marine-layer`, `cold-front-gusty`, `inversion-haze`, `microburst`. Flight, C172 only. See "Real weather" below. |
 | `wxs` | The weather itself, a fetched record in about 200 characters (`web/wx/blob.js`): the link flies the same air with no fetch. With `wx`, it must be that station's and hour's. |
 | `wet` | Runway wetness, 0 to 1. Flight only. |
 | `view` | `cockpit`, `chase`, `tower`, `eye`. Flight only. Absent: the layout's own default. |
-| `hide`, `show` | Scene layers switched against the mode's defaults, by id, comma-separated (`hide=clouds,objects`). Flight and observe use `LAYERS` in `web/scene.js`. Flight also accepts `show=approach` and `show=ils` independently or together. These training layers are off by default for both the screen and dual pilot feed. A layer the place does not have is named in a message and the rest of the link opens. |
+| `hide`, `show` | Scene layers switched against the mode's defaults, by id, comma-separated (`hide=clouds,objects`). Flight and observe use `LAYERS` in `web/scene.js`. Flight accepts any subset of `show=energy,pattern,approach,ils`. These training layers are off by default for both the screen and dual pilot feed. A layer the place does not have is named in a message and the rest of the link opens. |
 | `lat`, `lon` | Degrees. A pair. The smallest region that contains the point and supports the mode. |
 | `h` | Metres, −500 to 100000. |
 | `ref` | `ellipsoid` (default), `ground`, `msl`. |
@@ -137,7 +137,7 @@ Where `/wx` gets the air (worker/wx.js): METAR and TAF from the NOAA Aviation We
 Coverage comes from the files the bake writes.
 
 - Ephemeris window: `ephemeris.covers` in each `world.json`. The usable window is one day inside each end, the same rule as `web/sky.js`. Today that is **2024-02-29T00:00:00Z to 2028-01-05T00:00:00Z** (`covers` 2024-02-28 to 2028-01-06, DE440 blocks 5412–5455, file `web/world/de440-b5412-n44-71ac1656df5f.bin`). A wider window is a new byte range in `bake/bake.py`, not a change here.
-- Regions: `web/world/regions.json`. `hpn`, `kbab` and `bkl` can be flown and watched. `nyc` and `conus` are watch only. `conus` is 24°N–50°N, 125°W–66°W. `bkl` is Burke Lakefront, a 0.25° tile on the 8 Apr 2024 path of totality.
+- Regions: `web/world/regions.json`. `hpn`, `kbab`, `bkl` and `kjac` can be flown and watched. `nyc` and `conus` are watch only. `conus` is 24°N–50°N, 125°W–66°W. `bkl` is Burke Lakefront, a 0.25° tile on the 8 Apr 2024 path of totality.
 
 A time outside the usable window is `outside-ephemeris`. A point in no region is `outside-coverage`. A flight in a watch-only region is `flight-not-baked`.
 

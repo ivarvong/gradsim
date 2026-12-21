@@ -85,7 +85,7 @@ test("build_url and describe_url round-trip, and an illegal flight is the error"
 
 test("list_places is the bake, and find_event sees Cleveland and refuses Iceland", async () => {
   const places = JSON.parse((await call("list_places", {})).body.result.content[0].text);
-  assert.deepEqual(places.places.map((p) => p.id), ["hpn", "nyc", "kbab", "bkl", "conus"]);
+  assert.deepEqual(places.places.map((p) => p.id), ["hpn", "nyc", "kbab", "bkl", "kjac", "conus"]);
   assert.deepEqual(places.coverage.ephemeris.usable, ["2024-02-29T00:00:00Z", "2028-01-05T00:00:00Z"]);
   assert.ok(places.coverage.notedEvents.some((e) => e.region === null && /Iceland/.test(e.name)));
   const hit = JSON.parse((await call("find_event", { lat: 41.4993, lon: -81.6944, h: 200, from: "2024-04-08T00:00:00Z", to: "2024-04-09T00:00:00Z" })).body.result.content[0].text);

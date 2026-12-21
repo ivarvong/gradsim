@@ -93,6 +93,31 @@
    "baked_by": "bake/region.py"
   },
   {
+   "id": "kjac",
+   "name": "Jackson Hole Airport (KJAC), Wyoming",
+   "bounds": {
+    "south": 43.44,
+    "west": -110.91,
+    "north": 43.78,
+    "east": -110.57
+   },
+   "modes": [
+    "flight",
+    "observe"
+   ],
+   "manifest": "kjac/world.json",
+   "tz": "America/Denver",
+   "focus": {
+    "lat": 43.61548002,
+    "lon": -110.73377713
+   },
+   "start": {
+    "airport": "JAC",
+    "runway": "19"
+   },
+   "baked_by": "bake/region.py"
+  },
+  {
    "id": "conus",
    "name": "Anywhere in the conterminous US (the continental base)",
    "bounds": {

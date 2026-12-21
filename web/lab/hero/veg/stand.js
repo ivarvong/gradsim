@@ -41,19 +41,21 @@ fn standCell(xz: vec2f) -> f32 {
 /** The share of the sky (cosine-weighted, upper hemisphere) the stand leaves open at p (W): 8 azimuths, 5 distances
  *  from the own crown's edge out, the horizon angle over the crown tops there, the crowns porous (gap fraction 0.2).
  *  r0: the tree's own crown radius (its own crown is the baked crown term's business). rot: a rotation of the azimuths. */
-fn standSky(p: vec3f, r0: f32, rot: f32) -> f32 {
-  if (SU.misc.x < 0.5) { return 1.0; }
-  let cell = standCell(p.xz);
+// All four heights trace the same path through the field. Load each cell
+// once and keep a separate horizon and optical depth for each height.
+fn standSky(xz: vec2f, heights: vec4f, r0: f32, rot: f32) -> vec4f {
+  if (SU.misc.x < 0.5) { return vec4f(1.0); }
+  let cell = standCell(xz);
   let rs = max(r0 * 0.9, cell * 1.5);
-  var acc = 0.0;
+  var acc = vec4f(0.0);
   for (var k = 0; k < 8; k++) {
     let a = (f32(k) + rot) * 0.7853982;
     let d = vec2f(cos(a), sin(a));
-    var s2 = 0.0;
+    var s2 = vec4f(0.0);
     var r = rs;
     for (var j = 0; j < 5; j++) {
-      let h = standH(p.xz + d * r) - p.y;
-      if (h > 0.0) { s2 = max(s2, h * h / (h * h + r * r)); }
+      let h = max(vec4f(standH(xz + d * r)) - heights, vec4f(0.0));
+      s2 = max(s2, h * h / (h * h + r * r));
       r *= 1.75;
     }
     acc += 1.0 - s2 * 0.8;
@@ -63,21 +65,21 @@ fn standSky(p: vec3f, r0: f32, rot: f32) -> f32 {
 /** The share of the sun's beam reaching p (W) through the crowns of the stand: march toward the sun over the field;
  *  where the beam passes under a crown top (within the crown's depth, taken as 0.6 of its height above p's ground
  *  is not known here: a fixed 9 m), it is attenuated at a leaf-area density of 0.5 m^2/m^3 with G = 0.5. From r0 out. */
-fn standSun(p: vec3f, r0: f32, sun: vec3f) -> f32 {
-  if (SU.misc.x < 0.5 || sun.y <= 0.0) { return 1.0; }
+fn standSun(xz: vec2f, heights: vec4f, r0: f32, sun: vec3f) -> vec4f {
+  if (SU.misc.x < 0.5 || sun.y <= 0.0) { return vec4f(1.0); }
   let hz = max(length(sun.xz), 1e-3);
   let dir = sun.xz / hz; let rise = sun.y / hz;
-  let cell = standCell(p.xz);
+  let cell = standCell(xz);
   let step = max(cell, 1.5);
-  var tau = 0.0;
+  var tau = vec4f(0.0);
   var t = max(r0, step);
   for (var k = 0; k < 24; k++) {
-    let y = p.y + rise * t;
-    let h = standH(p.xz + dir * t);
-    let inside = clamp(h - y, 0.0, 9.0) / 9.0;   // under the top, fading in over the crown's upper 9 m
+    let y = heights + rise * t;
+    let h = standH(xz + dir * t);
+    let inside = clamp(h - y, vec4f(0.0), vec4f(9.0)) / 9.0;   // under the top, fading in over the crown's upper 9 m
     tau += inside * step;
     t += step * (1.0 + f32(k) * 0.12);
-    if (y > SU.misc.y) { break; }                 // above the tallest crown
+    if (all(y > vec4f(SU.misc.y))) { break; }  // higher lanes already add zero
   }
   return exp(-0.25 * tau);
 }`;
@@ -146,13 +148,9 @@ struct StandUP { l0: vec4f, l1: vec4f, misc: vec4f, sun: vec4f }
   let R = max(Fm.a.z * sxz, 0.5); let top = I.a.y + I.a.w; let base = I.a.y + Fm.a.w * sy;
   let sun = SU.sun.xyz;
   let edge = I.a.xz + normalize(sun.xz + vec2f(1e-5, 0.0)) * R * 0.8;
-  var sky = vec4f(1.0); var sn = vec4f(1.0);
-  for (var k = 0; k < 4; k++) {
-    let y = mix(base, top, (f32(k) + 0.5) / 4.0);
-    sky[k] = standSky(vec3f(I.a.x, y, I.a.z), R, fract(f32(i) * 0.618));
-    sn[k] = standSun(vec3f(edge.x, y, edge.y), R * 0.2, sun);
-  }
-  standI[2u * i] = sky; standI[2u * i + 1u] = sn;
+  let heights = mix(vec4f(base), vec4f(top), vec4f(0.125, 0.375, 0.625, 0.875));
+  standI[2u * i] = standSky(I.a.xz, heights, R, fract(f32(i) * 0.618));
+  standI[2u * i + 1u] = standSun(edge, heights, R * 0.2, sun);
 }`;
 
 export async function createStand(ctx, { shader, instB, fmB, NF, count }) {
@@ -183,10 +181,10 @@ export async function createStand(ctx, { shader, instB, fmB, NF, count }) {
       device.queue.writeBuffer(sB, 0, sU);
       const enc = device.createCommandEncoder({ label: "veg stand" });
       enc.clearBuffer(field);
-      let p = enc.beginComputePass();
+      let p = enc.beginComputePass({ timestampWrites: ctx.prof?.writes("stand-splat") });
       p.setPipeline(pS); p.setBindGroup(0, bS); p.dispatchWorkgroups(Math.ceil(Math.max(1, count) / 64), 2);
       p.end();
-      p = enc.beginComputePass();
+      p = enc.beginComputePass({ timestampWrites: ctx.prof?.writes("stand-probe") });
       p.setPipeline(pP); p.setBindGroup(0, bP); p.dispatchWorkgroups(Math.ceil(Math.max(1, count) / 64));
       p.end();
       device.queue.submit([enc.finish()]);

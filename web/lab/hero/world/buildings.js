@@ -171,6 +171,24 @@ export default async function buildings(ctx, shared) {
   const outside = (c) => { for (const p of planes) if (p[0] * c.centre[0] + p[1] * c.centre[1] + p[2] * c.centre[2] + p[3] < -c.radius) return true; return false; };
   const distTo = (c) => Math.max(0, Math.hypot(c.centre[0] - eye[0], c.centre[1] - eye[1], c.centre[2] - eye[2]) - c.radius);
 
+  // Neighbouring visible chunks with the same template occupy consecutive
+  // instances. Preserve their order and split only at a gap or a LOD boundary.
+  function drawShells(pass, t, visible, near) {
+    let first = 0, count = 0, total = 0;
+    for (const c of visible) {
+      if (near !== undefined && (distTo(c) < richR) !== near) continue;
+      if (count && first + count !== c.first) {
+        pass.drawIndexed(t.n, count, 0, 0, first);
+        count = 0;
+      }
+      if (!count) first = c.first;
+      count += c.count;
+      total += c.count;
+    }
+    if (count) pass.drawIndexed(t.n, count, 0, 0, first);
+    return total;
+  }
+
   if (ctx.scenery) ctx.scenery.buildingsOff = true;       // the grey boxes of scenery.js go; its trees stay
   return {
     stats, style, parts, groups, chunks,
@@ -205,7 +223,9 @@ export default async function buildings(ctx, shared) {
       const vis = chunks.filter((c) => !outside(c));
       for (const [t, near] of [[tpl.rich, true], [tpl.simple, false]]) {
         pass.setVertexBuffer(0, t.v); pass.setIndexBuffer(t.i, "uint16");
-        for (const c of vis) { if ((distTo(c) < richR) !== near) continue; pass.drawIndexed(t.n, c.count, 0, 0, c.first); stats.drawn += c.count; if (near) stats.rich += c.count; }
+        const count = drawShells(pass, t, vis, near);
+        stats.drawn += count;
+        if (near) stats.rich += count;
       }
       if (meshBuf) { pass.setPipeline(meshP.main); pass.setVertexBuffer(0, meshBuf.v); pass.setIndexBuffer(meshBuf.i, "uint32"); pass.drawIndexed(meshBuf.n); }
       pass.setPipeline(boxP.main); pass.setVertexBuffer(0, tpl.box.v); pass.setIndexBuffer(tpl.box.i, "uint16");
@@ -225,7 +245,7 @@ export default async function buildings(ctx, shared) {
       pass.setPipeline(shellP.shadow); pass.setVertexBuffer(1, instBuf);
       const t = texel < 0.25 ? tpl.rich : tpl.simple;
       pass.setVertexBuffer(0, t.v); pass.setIndexBuffer(t.i, "uint16");
-      for (const c of vis) pass.drawIndexed(t.n, c.count, 0, 0, c.first);
+      drawShells(pass, t, vis);
       if (meshBuf) { pass.setPipeline(meshP.shadow); pass.setVertexBuffer(0, meshBuf.v); pass.setIndexBuffer(meshBuf.i, "uint32"); pass.drawIndexed(meshBuf.n); }
       if (texel < 0.7) {
         pass.setPipeline(boxP.shadow); pass.setVertexBuffer(0, tpl.box.v); pass.setIndexBuffer(tpl.box.i, "uint16");

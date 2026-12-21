@@ -1,27 +1,27 @@
 {
- "about": "Limits on counted work per view and tier (budget_check.py). The Cessna cockpit is a procedural mesh, about 312k triangles on the desktop tier, 26k on the phone tier and 7k on the fallback, shaded in GLSL with no material textures. Triangles are cheap. The phone heap and every draw-call cap are unchanged, and there is no cockpit shadow map. Raised on 2026-12-01, from the measurement that day plus 3% headroom: Cessna cockpit aircraftTriangles on all three tiers, and the desktop tier's vertices and gpuMemoryBytes by the cockpit vertex and index buffers only. The other limits stay the 2026-11-29 recording plus 3% headroom. Raised on 2026-12-06: the desktop tier's gpuMemoryBytes, to that day's measurement plus 3 % headroom, for the screen-space occlusion's targets (the resolved depth and the occlusion ping-pong: 7.68 MB at 1280 x 800). Added the same day: samplers, the most any one linked program uses; its limit is gfx/gl.js SAMPLER_LIMIT (12), not a recording.",
+ "about": "WebGL work per tier at 1280 by 800, measured by budget_check.py. On 2026-12-20 the C172 adopted the detailed WebGPU model at every desktop world tier. The shared cockpit has 875071 triangles, a 4096 by 6400 sRGB atlas with mips and its own depth and MSAA. Rebased only C172 memory, aircraft triangles and low/medium submitted vertices on the installed Chrome measurements plus 3% headroom. Draw, sampler, high vertex and other aircraft limits are unchanged.",
  "measured": {
   "c172-final-cockpit/low": {
    "drawCalls": 34,
-   "vertices": 1837963,
-   "gpuMemoryBytes": 139923900,
-   "aircraftTriangles": 13462,
+   "vertices": 4432306,
+   "gpuMemoryBytes": 366319824,
+   "aircraftTriangles": 876891,
    "aircraftDrawCalls": 4,
    "samplers": 12
   },
   "c172-final-cockpit/medium": {
-   "drawCalls": 100,
-   "vertices": 6650217,
-   "gpuMemoryBytes": 228285060,
-   "aircraftTriangles": 32160,
+   "drawCalls": 93,
+   "vertices": 8068637,
+   "gpuMemoryBytes": 453135308,
+   "aircraftTriangles": 876891,
    "aircraftDrawCalls": 4,
    "samplers": 12
   },
   "c172-final-cockpit/high": {
-   "drawCalls": 150,
-   "vertices": 19043091,
-   "gpuMemoryBytes": 333710569,
-   "aircraftTriangles": 318380,
+   "drawCalls": 109,
+   "vertices": 13120664,
+   "gpuMemoryBytes": 550992580,
+   "aircraftTriangles": 876891,
    "aircraftDrawCalls": 4,
    "samplers": 12
   },
@@ -53,25 +53,25 @@
  "limits": {
   "c172-final-cockpit/low": {
    "drawCalls": 36,
-   "vertices": 1879537,
-   "gpuMemoryBytes": 143950011,
-   "aircraftTriangles": 13866,
+   "vertices": 4565276,
+   "gpuMemoryBytes": 377309419,
+   "aircraftTriangles": 903198,
    "aircraftDrawCalls": 5,
    "samplers": 12
   },
   "c172-final-cockpit/medium": {
    "drawCalls": 103,
-   "vertices": 6778382,
-   "gpuMemoryBytes": 234449956,
-   "aircraftTriangles": 33125,
+   "vertices": 8310697,
+   "gpuMemoryBytes": 466729368,
+   "aircraftTriangles": 903198,
    "aircraftDrawCalls": 5,
    "samplers": 12
   },
   "c172-final-cockpit/high": {
    "drawCalls": 155,
    "vertices": 19614384,
-   "gpuMemoryBytes": 343721887,
-   "aircraftTriangles": 327932,
+   "gpuMemoryBytes": 567522358,
+   "aircraftTriangles": 903198,
    "aircraftDrawCalls": 5,
    "samplers": 12
   },
@@ -112,49 +112,129 @@
   "airportGpuBytes": 67108864
  },
  "hero": {
-  "about": "Limits on the hero renderer's counted work (budget_check.py --renderer hero; lab/hero/gate-hooks.js installGpuCounters), per view and tier: the worst of 12 frames recorded on 2026-12-13 plus 3 % headroom. Vertices count direct draws only (indirect draws' counts are on the GPU); gpuMemoryBytes is every live GPUBuffer and GPUTexture after a garbage collection; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. Raise a limit only with a reason in the commit.",
+  "about": "Limits on the hero renderer's counted work (budget_check.py --renderer hero; lab/hero/gate-hooks.js installGpuCounters), per view and tier: the worst of 120 frames recorded on 2026-12-20 plus 3 % headroom. Vertices count direct draws only (indirect draws' counts are on the GPU); gpuMemoryBytes is every live GPUBuffer and GPUTexture after a garbage collection; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. 2026-12-20 covers low, medium and high with the active aircraft. The old SR-71 entry counted zero aircraft. Both original and updated worlds bind 22 textures. The longer sample includes staggered shadow draws and grass uses one indirect draw. Direct vertex counts exclude compacted grass.",
   "measured": {
+   "c172-final-cockpit/low": {
+    "drawCalls": 956,
+    "indirectDraws": 71,
+    "dispatches": 33,
+    "vertices": 26635239,
+    "gpuMemoryBytes": 1279489890,
+    "aircraftTriangles": 1412085,
+    "aircraftDrawCalls": 174,
+    "texturesPerDraw": 22
+   },
+   "c172-final-cockpit/medium": {
+    "drawCalls": 965,
+    "indirectDraws": 71,
+    "dispatches": 33,
+    "vertices": 26666331,
+    "gpuMemoryBytes": 1300507702,
+    "aircraftTriangles": 1412085,
+    "aircraftDrawCalls": 174,
+    "texturesPerDraw": 22
+   },
    "c172-final-cockpit/high": {
-    "drawCalls": 1325,
-    "indirectDraws": 65,
-    "dispatches": 40,
-    "vertices": 52161932,
-    "gpuMemoryBytes": 1624195642,
-    "aircraftTriangles": 1390140,
-    "aircraftDrawCalls": 175,
-    "texturesPerDraw": 19
+    "drawCalls": 973,
+    "indirectDraws": 71,
+    "dispatches": 33,
+    "vertices": 26731959,
+    "gpuMemoryBytes": 1322882050,
+    "aircraftTriangles": 1412085,
+    "aircraftDrawCalls": 174,
+    "texturesPerDraw": 22
+   },
+   "sr71-final-chase/low": {
+    "drawCalls": 889,
+    "indirectDraws": 71,
+    "dispatches": 33,
+    "vertices": 28221123,
+    "gpuMemoryBytes": 1394554098,
+    "aircraftTriangles": 1243284,
+    "aircraftDrawCalls": 36,
+    "texturesPerDraw": 22
+   },
+   "sr71-final-chase/medium": {
+    "drawCalls": 892,
+    "indirectDraws": 71,
+    "dispatches": 33,
+    "vertices": 28226991,
+    "gpuMemoryBytes": 1415571910,
+    "aircraftTriangles": 1243284,
+    "aircraftDrawCalls": 36,
+    "texturesPerDraw": 22
    },
    "sr71-final-chase/high": {
-    "drawCalls": 1384,
-    "indirectDraws": 65,
-    "dispatches": 40,
-    "vertices": 46184511,
-    "gpuMemoryBytes": 1623805818,
-    "aircraftTriangles": 0,
-    "aircraftDrawCalls": 0,
-    "texturesPerDraw": 19
+    "drawCalls": 901,
+    "indirectDraws": 71,
+    "dispatches": 33,
+    "vertices": 28291203,
+    "gpuMemoryBytes": 1437946258,
+    "aircraftTriangles": 1243284,
+    "aircraftDrawCalls": 36,
+    "texturesPerDraw": 22
    }
   },
   "limits": {
+   "c172-final-cockpit/low": {
+    "drawCalls": 985,
+    "indirectDraws": 74,
+    "dispatches": 34,
+    "vertices": 27434297,
+    "gpuMemoryBytes": 1317874587,
+    "aircraftTriangles": 1454448,
+    "aircraftDrawCalls": 180,
+    "texturesPerDraw": 23
+   },
+   "c172-final-cockpit/medium": {
+    "drawCalls": 994,
+    "indirectDraws": 74,
+    "dispatches": 34,
+    "vertices": 27466321,
+    "gpuMemoryBytes": 1339522934,
+    "aircraftTriangles": 1454448,
+    "aircraftDrawCalls": 180,
+    "texturesPerDraw": 23
+   },
    "c172-final-cockpit/high": {
-    "drawCalls": 1365,
-    "indirectDraws": 67,
-    "dispatches": 42,
-    "vertices": 53726790,
-    "gpuMemoryBytes": 1672921512,
-    "aircraftTriangles": 1431845,
-    "aircraftDrawCalls": 181,
-    "texturesPerDraw": 20
+    "drawCalls": 1003,
+    "indirectDraws": 74,
+    "dispatches": 34,
+    "vertices": 27533918,
+    "gpuMemoryBytes": 1362568512,
+    "aircraftTriangles": 1454448,
+    "aircraftDrawCalls": 180,
+    "texturesPerDraw": 23
+   },
+   "sr71-final-chase/low": {
+    "drawCalls": 916,
+    "indirectDraws": 74,
+    "dispatches": 34,
+    "vertices": 29067757,
+    "gpuMemoryBytes": 1436390721,
+    "aircraftTriangles": 1280583,
+    "aircraftDrawCalls": 38,
+    "texturesPerDraw": 23
+   },
+   "sr71-final-chase/medium": {
+    "drawCalls": 919,
+    "indirectDraws": 74,
+    "dispatches": 34,
+    "vertices": 29073801,
+    "gpuMemoryBytes": 1458039068,
+    "aircraftTriangles": 1280583,
+    "aircraftDrawCalls": 38,
+    "texturesPerDraw": 23
    },
    "sr71-final-chase/high": {
-    "drawCalls": 1426,
-    "indirectDraws": 67,
-    "dispatches": 42,
-    "vertices": 47570047,
-    "gpuMemoryBytes": 1672519993,
-    "aircraftTriangles": 0,
-    "aircraftDrawCalls": 0,
-    "texturesPerDraw": 20
+    "drawCalls": 929,
+    "indirectDraws": 74,
+    "dispatches": 34,
+    "vertices": 29139940,
+    "gpuMemoryBytes": 1481084646,
+    "aircraftTriangles": 1280583,
+    "aircraftDrawCalls": 38,
+    "texturesPerDraw": 23
    }
   }
  }

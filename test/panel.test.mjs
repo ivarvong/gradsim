@@ -88,3 +88,25 @@ test("portrait cockpit view: the six instruments sit on the airframe's panel und
     assert.ok(l.items.airspeed.w >= (name === "small" ? 56 : 84), `${name}: dials ${l.items.airspeed.w.toFixed(0)} pt`);
   }
 });
+
+test("the upright C172 uses the installed six-pack without a second set of dials", async () => {
+  const { cockpitBoresight, cockpitFocal, FRAMING } = await import("../web/camera.js");
+  const { primaryBounds } = await import("../web/aircraft/c172-sight.js");
+  for (const screen of [SCREENS.portrait, SCREENS.small]) {
+    const { width, height, inset } = screen;
+    const f = cockpitFocal(width, height, 1, inset.bottom);
+    const cy = cockpitBoresight(width, height, f, inset.bottom);
+    const primary = primaryBounds(width, cy, f);
+    const sill = cy + f * FRAMING.c172.sillTan;
+    const layout = layoutPanel({ ...screen, primary, sill, cy });
+    assert.equal(layout.items3d, true);
+    assert.equal(Object.keys(primary).length, 6);
+    for (const [name, rect] of Object.entries(primary)) {
+      assert.deepEqual(layout.items[name], rect);
+      assert.ok(inside(rect, screen) && rect.y > sill && rect.w >= 44, name);
+      for (const control of [layout.lever, layout.trim, layout.thumbs, layout.items.engine]) {
+        assert.ok(!overlaps(rect, control), name);
+      }
+    }
+  }
+});

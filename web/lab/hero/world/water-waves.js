@@ -60,6 +60,7 @@ export function makeSpectrum(U, seed = 7) {
   const data = new Float32Array(CASCADES * N * N * 4), varH = [0, 0, 0, 0], mssX = [0, 0, 0, 0], mssZ = [0, 0, 0, 0], kMean = [0, 0, 0, 0];
   const amp = new Float32Array(N * N);
   const scale = [1, 1, 1, 1];
+  let amplitude = 0;
   // First the expected moments per cascade, then the cap to Cox-Munk, then the random draw.
   const S2 = (kx, kz, k) => {
     const w = omegaOf(k), s = J.s(w), nrm = Math.exp(lgamma(s + 1) - lgamma(s + 0.5)) / (2 * Math.sqrt(Math.PI));
@@ -90,6 +91,7 @@ export function makeSpectrum(U, seed = 7) {
       if (k < band[c][0] || k >= band[c][1]) continue;
       const a = Math.sqrt(S2(kx, kz, k) * dk * dk / 2) * scale[c];
       const u1 = Math.max(rnd(), 1e-9), u2 = rnd(), r = Math.sqrt(-2 * Math.log(u1));
+      amplitude += a * r;
       data[o + (j * N + i) * 4] = a * r * Math.cos(TAU * u2); data[o + (j * N + i) * 4 + 1] = a * r * Math.sin(TAU * u2);
     }
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -97,7 +99,10 @@ export function makeSpectrum(U, seed = 7) {
       data[o + (j * N + i) * 4 + 2] = data[o + m * 4]; data[o + (j * N + i) * 4 + 3] = -data[o + m * 4 + 1];
     }
   }
-  return { U, L, band, data, varH, mssX, mssZ, kMean, scale, hs: 4 * Math.sqrt(varH.reduce((a, b) => a + b, 0)), mss: total, coxMunk: cm, wp: J.wp };
+  // Sum of magnitudes bounds displacement even if every harmonic
+  // peaks together. Include the conjugate, LUT cap of 3, and rounding.
+  const maxDisplacement = 2 * 3 * amplitude * 1.02;
+  return { U, L, band, data, maxDisplacement, varH, mssX, mssZ, kMean, scale, hs: 4 * Math.sqrt(varH.reduce((a, b) => a + b, 0)), mss: total, coxMunk: cm, wp: J.wp };
 }
 
 export const LUT = { size: 32, uMax: 1.5, f0: 3, f1: 17 };   // axes: local wind / reference wind (0..uMax), log2 fetch metres (f0..f1)
@@ -152,22 +157,33 @@ fn pack(a: vec2f, b: vec2f) -> vec2f { return vec2f(a.x - b.y, a.y + b.x); }
   textureStore(outT, id.xy, c * 2u + 1u, vec4f(pack(hz, dxx), pack(dzz, dxz)));
 }`;
 const FFT = C + /* wgsl */`
-struct S { stage: u32, horiz: u32, pad0: u32, pad1: u32 }
-@group(0) @binding(0) var<uniform> U: S;
+@group(0) @binding(0) var<uniform> horiz: u32;
 @group(0) @binding(1) var inT: texture_2d_array<f32>;
 @group(0) @binding(2) var outT: texture_storage_2d_array<rgba32float, write>;
-@compute @workgroup_size(8, 8, 1) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let idx = select(id.y, id.x, U.horiz == 1u);
-  let half = 1u << U.stage; let span = half * 2u; let pos = idx % span; let top = pos < half;
-  let i0 = select(idx - half, idx, top); let i1 = i0 + half;
-  var j0 = i0; var j1 = i1;
-  if (U.stage == 0u) { j0 = reverseBits(i0) >> ${32 - LOGN}u; j1 = reverseBits(i1) >> ${32 - LOGN}u; }
-  let p0 = select(vec2u(id.x, j0), vec2u(j0, id.y), U.horiz == 1u);
-  let p1 = select(vec2u(id.x, j1), vec2u(j1, id.y), U.horiz == 1u);
-  let a = textureLoad(inT, p0, id.z, 0); let b = textureLoad(inT, p1, id.z, 0);
-  let ang = 6.2831853 * f32(pos % half) / f32(span); let w = vec2f(cos(ang), sin(ang));
-  let wb = vec4f(cmul(w, b.xy), cmul(w, b.zw));
-  textureStore(outT, id.xy, id.z, select(a - wb, a + wb, top));
+// One workgroup owns a complete row or column. Each lane computes
+// both sides of a butterfly. Keep all eight stages at f32 precision.
+var<workgroup> line: array<vec4f, ${N}>;
+fn point(i: u32, row: u32) -> vec2u { return select(vec2u(row, i), vec2u(i, row), horiz == 1u); }
+@compute @workgroup_size(${N / 2}) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let j = reverseBits(lane) >> ${32 - LOGN}u;
+  line[lane] = textureLoad(inT, point(j, id.x), id.y, 0);
+  line[lane + ${N / 2}u] = textureLoad(inT, point(j + 1u, id.x), id.y, 0);
+  for (var stage = 0u; stage < ${LOGN}u; stage++) {
+    let half = 1u << stage;
+    let pos = lane & (half - 1u);
+    let i = 2u * lane - pos;
+    let ang = 6.2831853 * f32(pos) / f32(half * 2u);
+    let w = vec2f(cos(ang), sin(ang));
+    workgroupBarrier();
+    let a = line[i]; let b = line[i + half];
+    let wb = vec4f(cmul(w, b.xy), cmul(w, b.zw));
+    // The lane that reads a pair writes the same pair. At the last
+    // stage i == lane, so no extra barrier is needed before the stores.
+    line[i] = a + wb;
+    line[i + half] = a - wb;
+  }
+  textureStore(outT, point(lane, id.x), id.y, line[lane]);
+  textureStore(outT, point(lane + ${N / 2}u, id.x), id.y, line[lane + ${N / 2}u]);
 }`;
 const ASSEMBLE = /* wgsl */`
 struct P { L: vec4f, t: f32, depth: f32, chop: f32, dt: f32, foam: vec4f }   // foam: threshold, gain, decay time s, 0
@@ -221,12 +237,12 @@ export async function createWaves(gpu) {
   const arr = (t, o = {}) => t.createView({ dimension: "2d-array", ...o });
   const PU = new Float32Array(12), pbuf = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const gEvolve = device.createBindGroup({ layout: pEvolve.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: pbuf } }, { binding: 1, resource: arr(h0T) }, { binding: 2, resource: arr(fft[0]) }] });
-  // 16 butterfly stages, ping-pong: horizontal 0..7 then vertical 0..7; the result lands back in fft[0].
+  // Rows into fft[1], columns back into fft[0].
   const gFft = [];
-  for (let s = 0; s < 2 * LOGN; s++) {
+  for (let s = 0; s < 2; s++) {
     const b = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(b, 0, new Uint32Array([s % LOGN, s < LOGN ? 1 : 0, 0, 0]));
-    gFft.push(device.createBindGroup({ layout: pFft.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: arr(fft[s % 2]) }, { binding: 2, resource: arr(fft[1 - s % 2]) }] }));
+    device.queue.writeBuffer(b, 0, new Uint32Array([1 - s]));
+    gFft.push(device.createBindGroup({ layout: pFft.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: arr(fft[s]) }, { binding: 2, resource: arr(fft[1 - s]) }] }));
   }
   const gAsm = [0, 1].map((k) => device.createBindGroup({ layout: pAsm.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: pbuf } }, { binding: 1, resource: arr(fft[0]) }, { binding: 2, resource: arr(foam[k]) },
     { binding: 3, resource: arr(dispT, { baseMipLevel: 0, mipLevelCount: 1 }) }, { binding: 4, resource: arr(slopeT, { baseMipLevel: 0, mipLevelCount: 1 }) }, { binding: 5, resource: arr(foam[1 - k]) }] }));
@@ -246,17 +262,17 @@ export async function createWaves(gpu) {
       spec.data = null;
     },
     /** Encode this frame's wave field at time t (s). */
-    encode(enc, t) {
+    encode(enc, t, prof) {
       if (!spec) return;
       const dt = lastT === null ? 0 : Math.min(0.1, Math.max(0, t - lastT)); lastT = t;
       // Foam where the surface folds: the threshold falls (more foam) as the wind rises through 6-8 m/s.
       const thr = 0.25 + 0.5 * smooth(5.5, 14, spec.U);
       PU.set(spec.L, 0); PU.set([t, 200, api.chop, dt], 4); PU.set([thr, 3.5, 2.2, 0], 8);
       device.queue.writeBuffer(pbuf, 0, PU);
-      const pass = enc.beginComputePass();
+      const pass = enc.beginComputePass({ timestampWrites: prof?.writes("ocean") });
       pass.setPipeline(pEvolve); pass.setBindGroup(0, gEvolve); pass.dispatchWorkgroups(N / 8, N / 8, CASCADES);
       pass.setPipeline(pFft);
-      for (let s = 0; s < 2 * LOGN; s++) { pass.setBindGroup(0, gFft[s]); pass.dispatchWorkgroups(N / 8, N / 8, CASCADES * 2); }
+      for (let s = 0; s < 2; s++) { pass.setBindGroup(0, gFft[s]); pass.dispatchWorkgroups(N, CASCADES * 2); }
       pass.setPipeline(pAsm); pass.setBindGroup(0, gAsm[flip]); pass.dispatchWorkgroups(N / 8, N / 8, CASCADES); flip = 1 - flip;
       pass.setPipeline(pMip);
       for (let m = 1; m < MIPS; m++) { const w = Math.max(1, Math.ceil((N >> m) / 8)); pass.setBindGroup(0, gMip[m - 1]); pass.dispatchWorkgroups(w, w, CASCADES); }

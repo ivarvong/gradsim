@@ -27,6 +27,11 @@
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  #gripHint { position:fixed; pointer-events:none; z-index:12; padding:5px 9px; background:#101721ed;
+    border:1px solid #ffffff30; border-radius:6px; color:#fff; font:600 13px/1.4 var(--font); font-variant-numeric:tabular-nums; }
+  #returnLook { position:fixed; left:calc(env(safe-area-inset-left,0px) + 8px); bottom:calc(env(safe-area-inset-bottom,0px) + 100px); z-index:5; }
+  .portrait #returnLook { bottom:calc(env(safe-area-inset-bottom,0px) + 154px); }
+  #closeLooks button { font-size:13px; padding-inline:5px; }
   #scene, #inst { pointer-events: none; }
   #safe { position: fixed; inset: 0; visibility: hidden; pointer-events: none;
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
@@ -35,6 +40,7 @@
   .group button { flex: 1 1 0; }
   button { font: 600 15px/1 var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--hair); border-radius: var(--radius);
     padding: 0 10px; min-width: 44px; min-height: 44px; touch-action: none; -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
+  button.gpuGlass { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .group button { white-space: nowrap; padding: 0 4px; }
   button:active { background: rgba(244,246,248,.22); }
   button:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
@@ -81,13 +87,22 @@
   #menu .value { min-width: 64px; text-align: center; font: 600 17px var(--mono); }
   #training { position:fixed; pointer-events:none; z-index:2; left:calc(env(safe-area-inset-left,0px) + 12px);
     top:calc(env(safe-area-inset-top,0px) + 145px); display:grid; gap:6px; width:210px; color:#f4f6f8; }
+  #training.tapes:not(.jet) { left:calc(env(safe-area-inset-left,0px) + 90px); }
+  #pilotSeat.tapes { left:calc(50% + 174px) !important; transform:none !important; }
+  @media (max-width:980px) {
+    #pilotSeat.tapes { left:50% !important; top:calc(env(safe-area-inset-top,0px) + 54px) !important; transform:translateX(-50%) !important; }
+  }
   #training.jet { left:auto; right:calc(env(safe-area-inset-right,0px) + 12px); }
-  #training section { background:rgba(8,19,29,.87); box-shadow:0 4px 16px #0002; border:1px solid #ffffff29;
+  #training section { min-width:0; background:rgba(8,19,29,.87); box-shadow:0 4px 16px #0002; border:1px solid #ffffff29;
     border-radius:10px; padding:10px 12px; font:500 12px/1.55 var(--font); }
   #training header, #training div { display:flex; align-items:baseline; justify-content:space-between; gap:5px; }
   #training header { font:700 10px/1.5 var(--font); letter-spacing:.06em; color:#ffca78; }
   #training div { color:#c1d0dd; }
   #training b { color:white; font:600 12px/1.5 var(--mono); }
+  #training #energyTotal { color:var(--cyan); font-size:20px; }
+  #training #energyParts { font-size:11px; }
+  #training #circuitMap { position:static; display:block; width:100%; height:auto; margin:6px 0; border-radius:6px; }
+  #training #lastLanding { color:#ffca78; font-weight:600; }
   #training #aim { font-size:21px; color:#5cdaff; }
   #training .pair { border-top:1px solid #ffffff29; margin-top:5px; padding-top:5px; }
   #training .pair b { color:#5cdaff; }
@@ -97,6 +112,34 @@
     #training section { padding:5px 7px; line-height:1.3; }
     #training .pair { padding-top:1px; margin-top:1px; }
     #training #aim { font-size:15px; }
+  }
+  /* Keep a complete stack above the external engine strip, and reduce
+     duplicate information before reducing text size on shorter displays. */
+  #training.tapes, #training:has(#patternCard:not([hidden])):has(#approachCard:not([hidden])) {
+    --map-height:clamp(68px, calc(100dvh - 740px), 140px);
+  }
+  #training #circuitMap { max-height:var(--map-height,140px); object-fit:contain; background:#0a1720; }
+  #training.tapes section { padding-block:6px; }
+  #training.tapes #circuitMap { max-height:100px; }
+  #training:has(#patternCard:not([hidden])) #approachCard .duplicate { display:none; }
+  #training:has(#patternCard:not([hidden])) #approachCard .pair + div { margin-top:1px; }
+  #training #lastLanding[data-level="poor"] { color:#ff9482; }
+  #training #lastLanding[data-level="good"] { color:#75edc2; }
+  @media (max-height:815px), (max-width:800px) {
+    #training section { padding:5px 9px; line-height:1.4; }
+    #training .pair { margin-top:2px; padding-top:2px; }
+    #training #aim, #training #energyTotal { font-size:16px; }
+    #training.tapes:has(#approachCard:not([hidden])) #circuitMap { display:none; }
+  }
+  @media (max-height:710px), (max-width:700px) {
+    #training:has(#approachCard:not([hidden])) #circuitMap,
+    #training .detail { display:none; }
+    #training { transform:scale(.88); transform-origin:top left; }
+  }
+  @media (max-height:540px), (max-width:540px) {
+    #training { top:105px; transform:scale(.76); }
+    #training .pair, #training #approachCard .secondary, #training .secondary { display:none; }
+    #training #circuitMap { max-height:70px; }
   }
   #layers { display: flex; flex-direction: column; gap: 4px; }
   #layers label { background: rgba(255,255,255,.04); border: 1px solid var(--hair); border-radius: var(--radius); display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; }
@@ -205,11 +248,11 @@
   var stages = kind === "observe"
     ? [["modules", "Modules"], ["terrain", "Terrain"], ["ephemeris", "Ephemeris"], ["buildings", "Buildings"], ["imagery", "Imagery"]]
     : kind === "flight"
-    ? [["modules", "Modules"], ["wasm", "Physics"], ["terrain", "Terrain"], ["ephemeris", "Ephemeris"], ["buildings", "Buildings"], ["imagery", "Imagery"]]
+    ? [["modules", "Modules"], ["wasm", "Physics"], ["terrain", "Terrain"], ["ephemeris", "Ephemeris"], ["cockpit", "Cockpit"], ["buildings", "Scenery"], ["imagery", "Imagery"]]
     : [["modules", "Modules"]];
   var state = {};
   for (var i = 0; i < stages.length; i++) state[stages[i][0]] = "pending";
-  var names = { nyc: "New York", hpn: "Westchester", kbab: "Beale", conus: "The continent" };
+  var names = { nyc: "New York", hpn: "Westchester", kbab: "Beale", kjac: "Jackson Hole", bkl: "Cleveland", conus: "The continent" };
   var place = document.getElementById("boot-place");
   place.textContent = kind === "home" ? "Choose a mode" : kind === "orbit" ? "Orbit" : (names[p.get("place")] || (p.get("preset") ? "A preset" : (kind === "observe" ? "The sky" : "Westchester")));
   var list = document.getElementById("boot-stages"), bar = document.getElementById("boot-bar"), items = {};
@@ -263,6 +306,8 @@
 <canvas id="scene"></canvas>
 <canvas id="inst"></canvas>
 <canvas id="c"></canvas>
+<button id="returnLook" hidden>↩ Return</button>
+<div id="gripHint" hidden></div>
 <div id="safe"></div>
 <!-- Controls (panel.js controlRects): small icon buttons at the top, the thumb row at the bottom, the trim rocker and the
      throttle lever on the right. The Cessna's systems (mixture, carburettor heat, magnetos, fuel selector, starter) are on
@@ -319,6 +364,10 @@
   <div class="row"><button id="pauseBtn" aria-label="Pause or resume the flight (Space)">Pause</button><button id="reset" aria-label="Reset: start this flight again (R)">Reset flight</button></div>
   <h2>Flight</h2>
   <div class="row"><button id="toRunway" aria-label="Start again on the runway">Put me on the runway</button><button id="toFinal" aria-label="Start again on final approach, a mile out">Put me on final</button></div>
+  <section id="practiceStarts" hidden>
+    <h2>Practice starts</h2>
+    <div class="row"><button id="start-downwind">Downwind</button><button id="start-power180">Power-off 180°</button><button id="start-ils">ILS final</button></div>
+  </section>
   <div class="row"><button id="where" aria-label="Switch between starting on the runway and on final approach (F)">Final</button>
     <button id="time" aria-label="Advance the time of day by one hour">Time +1h</button></div>
   <div class="row"><button id="replay">Replay</button><button id="log">Log</button></div>
@@ -348,6 +397,9 @@
   <div class="row"><button id="fpsBtn" aria-label="Show or hide the frame-time readout">Frame time off</button></div>
   <div class="row"><button id="reportBtn" aria-label="Device report: what this device's GPU and the renderer are doing, with test patches; take a screenshot of it">Device report off</button></div>
   <div class="row"><button id="viewBtn" aria-label="Switch the view: cockpit, chase, tower, or the eye with no airframe">View: cockpit</button></div>
+  <div class="row" id="closeLooks" role="group" aria-label="Cockpit close views">
+    <button data-look="panel">Panel · F2</button><button data-look="power">Power · F3</button><button data-look="radios">Radios · F4</button>
+  </div>
   <div class="row"><button id="gyroBtn" aria-label="Look around by turning the phone; double tap to recentre">Gyro look off</button></div>
   <div class="row"><button id="benchBtn" aria-label="Measure this device: the same frames at each quality tier, about three minutes">Benchmark</button></div>
   <h2>Look (observer mode)</h2>
@@ -364,16 +416,31 @@
 </div>
 <div id="msg"></div>
 <aside id="training" aria-label="Optional training layers">
+  <section id="energyCard" hidden>
+    <header>ENERGY <span>RWY +1,000 FT</span></header>
+    <div><b id="energyTotal"></b><b id="energyRate"></b></div>
+    <div class="detail">Height + KE <b id="energyParts"></b></div>
+  </section>
+  <section id="patternCard" hidden>
+    <header id="circuitTitle"></header>
+    <canvas id="circuitMap" width="368" height="280" aria-label="Runway-up circuit and last six minutes of track"></canvas>
+    <div>Above threshold <b id="circuitHeight"></b></div>
+    <div>Centerline <b id="circuitOffset"></b></div>
+    <div class="pair">Landings <b id="circuitCount"></b></div>
+    <div id="lastLanding"></div>
+    <div id="lastContact"></div>
+    <div id="lastAlignment"></div>
+  </section>
   <section id="approachCard" hidden>
     <header>TRAINING <span id="pathTitle"></span></header>
     <div>Angle to aim <b id="aim"></b></div>
-    <div><span id="aimOffset"></span><b id="rangeAim"></b></div>
-    <div class="pair">Centerline <b id="lateral"></b></div>
-    <div>Drift <b id="drift"></b></div>
+    <div class="secondary"><span id="aimOffset"></span><b id="rangeAim"></b></div>
+    <div class="pair duplicate">Centerline <b id="lateral"></b></div>
+    <div class="secondary">Drift <b id="drift"></b></div>
     <div class="pair">Glidepath <b id="pathError"></b></div>
-    <div>Error rate <b id="pathTrend"></b></div>
+    <div class="detail">Error rate <b id="pathTrend"></b></div>
     <div class="pair">Closing <b id="closing"></b></div>
-    <div>On-path V/S <b id="pathRate"></b></div>
+    <div class="detail">On-path V/S <b id="pathRate"></b></div>
   </section>
   <section id="ilsCard" hidden>
     <header>ILS TRAINING <span id="ilsTitle"></span></header>

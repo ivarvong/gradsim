@@ -1,0 +1,376 @@
+{
+ "format": 3,
+ "terrain": {
+  "file": "N43.44W110.91-1s-52b3e636e477.simtile.bin",
+  "sha256": "52b3e636e47723370adfa760c2fe033f713f6d08840d861c74832eab30820781",
+  "bytes": 3001466,
+  "south": 43.44,
+  "west": -110.91,
+  "north": 43.78,
+  "east": -110.57,
+  "step_arcsec": 1.0,
+  "rows": 1225,
+  "cols": 1225,
+  "fingerprint": "ee3c878abbf18fe1",
+  "height": {
+   "reference": "ellipsoid",
+   "min_m": 1837.3474628274819,
+   "max_m": 4179.249602860629
+  },
+  "orthometric": {
+   "min_m": 1847.2982282417465,
+   "max_m": 4188.0550513115195
+  },
+  "geoid": {
+   "model": "GEOID18",
+   "min_m": -9.985099792480469,
+   "max_m": -8.68280029296875
+  }
+ },
+ "airports": [
+  {
+   "id": "JAC",
+   "name": "Jackson Hole",
+   "city": "Jackson",
+   "kind": "A",
+   "use": "PU",
+   "lat": 43.60733722,
+   "lon": -110.73774888,
+   "elevation_ft": 6451.3,
+   "magnetic_variation": "13E",
+   "beacon": {
+    "lens": {
+     "code": "WG",
+     "meaning": "WHITE-GREEN (LIGHTED LAND AIRPORT)"
+    },
+    "schedule": "SS-SR"
+   },
+   "lighting_schedule": "SEE RMK",
+   "remarks": [
+    {
+     "column": "LGT_SKED",
+     "text": "WHEN ATCT CLSD ACTVT MALS RWY 01 & 19; HIRL RWY 01/19; RCLS RWY 01/19; TWY LGTS; WDI - CTAF. "
+    }
+   ],
+   "runways": [
+    {
+     "id": "01/19",
+     "length_ft": 6300.0,
+     "width_ft": 150.0,
+     "surface": "ASPH",
+     "condition": "EXCELLENT",
+     "edge_lights": {
+      "code": "HIGH",
+      "meaning": "HIGH"
+     },
+     "ends": [
+      {
+       "id": "01",
+       "lat": 43.59919425,
+       "lon": -110.74171977,
+       "elevation_ft": 6412.9,
+       "true_heading": 20.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 6431.3,
+       "ils": null,
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4L",
+        "meaning": "4-LGT PAPI ON LEFT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 50.0,
+       "approach_lights": {
+        "code": "MALS",
+        "meaning": "1,400 FOOT MEDIUM INTENSITY APPROACH LIGHTING SYSTEM"
+       },
+       "reil": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "landing_distance_available_ft": 6300.0,
+       "remarks": []
+      },
+      {
+       "id": "19",
+       "lat": 43.61548002,
+       "lon": -110.73377713,
+       "elevation_ft": 6451.2,
+       "true_heading": 200.0,
+       "displaced_ft": 0.0,
+       "displaced_threshold": null,
+       "touchdown_zone_elevation_ft": 6451.3,
+       "ils": {
+        "code": "ILS/DME",
+        "meaning": "INSTRUMENT LANDING SYSTEM/DISTANCE MEASURING EQUIPMENT"
+       },
+       "marking": {
+        "code": "PIR",
+        "meaning": "PRECISION INSTRUMENT"
+       },
+       "marking_condition": {
+        "code": "GOOD",
+        "meaning": "GOOD"
+       },
+       "vgsi": {
+        "code": "P4R",
+        "meaning": "4-LGT PAPI ON RIGHT SIDE OF RUNWAY"
+       },
+       "glide_path_angle": {
+        "raw": "3",
+        "degrees": 3.0
+       },
+       "threshold_crossing_height_ft": 53.0,
+       "approach_lights": {
+        "code": "MALS",
+        "meaning": "1,400 FOOT MEDIUM INTENSITY APPROACH LIGHTING SYSTEM"
+       },
+       "reil": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "centerline_lights": {
+        "code": "Y",
+        "meaning": "YES"
+       },
+       "touchdown_zone_lights": {
+        "code": "N",
+        "meaning": "NO"
+       },
+       "landing_distance_available_ft": 6300.0,
+       "remarks": []
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "ephemeris": {
+  "file": "../de440-b5412-n44-71ac1656df5f.bin",
+  "sha256": "71ac1656df5f6d2b9a57bb73eb0219754f79d6fb7ca30c6b088422ef943e7b6d",
+  "bytes": 358336,
+  "first_block": 5412,
+  "blocks": 44,
+  "block_bytes": 8144,
+  "covers": [
+   "2024-02-28T00:00:00Z",
+   "2028-01-06T00:00:00Z"
+  ]
+ },
+ "stars": {
+  "file": "../stars-be90c0ed14fd.simstar.bin",
+  "sha256": "be90c0ed14fd0157421073589ee6796cc5b89ea5b19e744dfd5a2057930073bf",
+  "bytes": 30496,
+  "count": 5080,
+  "limit_v": 6.0,
+  "epoch": "J2000.0",
+  "brightest": "HR 2491",
+  "encoding": "SIMSTAR1, u32 count, u32 header bytes (16); per star <HhBb: RA / 360 * 65536, Dec / 90 * 32767, (V + 1.5) / 0.03, (B-V) / 0.02; sorted by HR number"
+ },
+ "states": [
+  "56"
+ ],
+ "sources": {
+  "dem": {
+   "product": "USGS 3DEP 1/3 arc-second",
+   "vertical_datum": "NAVD88",
+   "files": [
+    {
+     "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n44w111/USGS_13_n44w111.tif",
+     "bytes": 415445573,
+     "etag": "48efed40f73d60a266247657400558f9-80",
+     "last_modified": "Wed, 29 Jan 2025 19:56:39 GMT",
+     "crs": "EPSG:4269"
+    }
+   ]
+  },
+  "geoid": {
+   "url": "https://cdn.proj.org/us_noaa_g2018u0.tif",
+   "sha256": "fa9a407ac7ee3f5a3694008e4bcd09ce9cc250452f0c3b11700a4960340abce2",
+   "bytes": 16742155
+  },
+  "nasr": {
+   "url": "https://nfdc.faa.gov/webContent/28DaySub/extra/26_Nov_2026_APT_CSV.zip",
+   "sha256": "eef99c93e896073f2f8634232346de44ff833cc0a5113ca89cae15daab5a854b",
+   "bytes": 8513519,
+   "cycle": "26_Nov_2026",
+   "code_tables": {
+    "member": "APT DATA LAYOUT.pdf",
+    "sha256": "c6c4240dd96864e854f76a0d0fd836ecf8bf137cf54518d37375f8287cc1318a",
+    "title": "Landing Facility Data, Comma-Separated Values (CSV) Record Layout (APT files), information effective 09/03/2026"
+   }
+  },
+  "ephemeris": {
+   "url": "https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440",
+   "file_sha256": "29915576d0a6555766b99485ac3056ee415e86df4fce282611c31afb329ad062",
+   "byte_range": [
+    44091616,
+    44449951
+   ],
+   "evaluator": "@ephem/core (web/vendor/ephem-core.js)"
+  },
+  "imagery": {
+   "product": "USDA NAIP (National Agriculture Imagery Program) orthoimagery, natural colour bands 1-3",
+   "service": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
+   "requests": 31,
+   "licence": "Public domain (U.S. Government work, USDA FPAC-BC)",
+   "vintage": [
+    {
+     "state": "WY",
+     "year": 2022,
+     "resolution_m": 0.6,
+     "agency": "USDA",
+     "images": 42,
+     "dates": [
+      "2022-07-12",
+      "2022-07-17",
+      "2022-07-19"
+     ]
+    }
+   ],
+   "season": "leaf-on summer (July to September); the simulator's date may be any season",
+   "note": "no colour match (one state's flights only, or the region has no Connecticut part)"
+  }
+ },
+ "notes": [
+  "Baked by bake/pipeline.py region KJAC (bake/region.py).",
+  "Horizontal datum NAD83 is treated as WGS84 (about 1 m).",
+  "Heights are NAVD88 + GEOID18, i.e. NAD83 ellipsoidal, treated as WGS84 ellipsoidal (about 1 m).",
+  "Baked without vector surroundings (--skip-surroundings).",
+  "Airport Mapping surfaces unavailable at bake time. Pavement follows the NASR runway."
+ ],
+ "imagery_options": {
+  "colour_match": false,
+  "finals": [
+   [
+    "01",
+    "19"
+   ],
+   [
+    "19",
+    "01"
+   ]
+  ],
+  "registration_end": "19",
+  "registration_method": "edges"
+ },
+ "imagery": {
+  "file": "imagery-affc85119f91.json",
+  "dir": "imagery-affc85119f91",
+  "sha256": "affc85119f915f200071cc3cfe24e08345464c1349f1bdbd363940e95dcfaf9c",
+  "bytes": 37118,
+  "tiles": 1075,
+  "tile_bytes": 13158292,
+  "levels": {
+   "0": {
+    "tiles": 1,
+    "bytes": 14724
+   },
+   "1": {
+    "tiles": 4,
+    "bytes": 59218
+   },
+   "2": {
+    "tiles": 16,
+    "bytes": 232342
+   },
+   "3": {
+    "tiles": 64,
+    "bytes": 947832
+   },
+   "4": {
+    "tiles": 256,
+    "bytes": 4118354
+   },
+   "5": {
+    "tiles": 233,
+    "bytes": 3339990
+   },
+   "6": {
+    "tiles": 201,
+    "bytes": 2307298
+   },
+   "7": {
+    "tiles": 245,
+    "bytes": 1948220
+   },
+   "8": {
+    "tiles": 55,
+    "bytes": 190314
+   }
+  },
+  "bounds": {
+   "south": 43.44,
+   "west": -110.91,
+   "north": 43.78,
+   "east": -110.57
+  },
+  "pixel_m": {
+   "0": [
+    157.18,
+    118.89
+   ],
+   "1": [
+    78.59,
+    59.45
+   ],
+   "2": [
+    39.29,
+    29.72
+   ],
+   "3": [
+    19.65,
+    14.86
+   ],
+   "4": [
+    9.82,
+    7.43
+   ],
+   "5": [
+    4.91,
+    3.72
+   ],
+   "6": [
+    2.46,
+    1.86
+   ],
+   "7": [
+    1.23,
+    0.93
+   ],
+   "8": [
+    0.61,
+    0.46
+   ]
+  },
+  "mean_linear_luminance": 0.25826,
+  "registration": {
+   "runway_end": "19",
+   "level": 7,
+   "lateral_m": 2.89,
+   "longitudinal_m": -1.25,
+   "offset_m": 3.15,
+   "edge_profiles_used": 19,
+   "method": "bake/registration.py measure_edges: pavement edges' midpoint across, the overrun-to-runway edge along"
+  }
+ }
+}

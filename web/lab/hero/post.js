@@ -64,6 +64,11 @@ fn histCR(uv: vec2f) -> vec3f {
   let uvJ = i.uv + F.jitter.xy;
   let rp = uvJ * F.res.xy;
   let c0 = clamp(vec2i(rp), vec2i(0), rsize - 1);
+  // The nearby panel contains thin moving needles over high-contrast print.
+  // Reconstruct it at the output pixel footprint. The general scene kernel
+  // blends adjacent graduations together, especially under dynamic resolution.
+  let panel = F.misc.z < 0.1 && textureLoad(depthT, c0, 0) > F.misc.z / 1.6;
+  let kernel = select(2.29, 6.0 / max(F.proj.z, 0.6), panel);
   // Neighbourhood statistics and the closest depth's motion vector.
   var m1 = vec3f(0.0); var m2 = vec3f(0.0);
   var best = 0.0; var bestPx = c0;
@@ -77,7 +82,7 @@ fn histCR(uv: vec2f) -> vec3f {
     if (d > best) { best = d; bestPx = q; }
     // Reconstruction: weight each low-res sample by its distance to this output pixel (Gaussian fit of Blackman-Harris).
     let dv = (vec2f(q) + 0.5) - rp;
-    let w = exp(-2.29 * dot(dv, dv));
+    let w = exp(-kernel * dot(dv, dv));
     cur += s * w; wsum += w;
   } }
   cur /= max(wsum, 1e-4);
@@ -102,6 +107,13 @@ fn histCR(uv: vec2f) -> vec3f {
   if (ma > 1.0) { hist = cc + v / ma; }
   let h = fromYCoCg(hist);
   // Less history where the centre sample is well covered this frame (keeps upsampled detail crisp).
+  // In the seat at reduced scale, prefer a jitter phase that actually
+  // sampled this output pixel. Keep moving needles responsive and cuts exact.
+  if (panel && blend < 1.0) {
+    let confidence = clamp(wsum * kernel / PI, 0.18, 2.5);
+    let stationary = 1.0 - smoothstep(0.05, 0.8, length(mv * F.outRes.xy));
+    blend *= mix(1.0, confidence, stationary * (1.0 - smoothstep(0.6, 1.0, F.proj.z)));
+  }
   let outc = mix(h, cur, blend);
   return vec4f(max(itm(outc), vec3f(0.0)), 1.0);
 }`;
@@ -842,11 +854,19 @@ export async function createPost(gpu, frameBuffer, sizes) {
     encode(enc, target, prof) {
       flip = 1 - flip;
       const cam = writeCamera();
-      const run = (pipe, group, view, name, load = "clear", blendK = null) => {
-        const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: load, storeOp: "store", clearValue: [0, 0, 0, 0] }], timestampWrites: name ? prof?.writes(name) : undefined });
+      const run = (pipe, group, view, name, blendK = null, overlay = null) => {
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }], timestampWrites: name ? prof?.writes(name) : undefined });
         pass.setPipeline(pipe); pass.setBindGroup(0, group);
         if (blendK !== null) pass.setBlendConstant([blendK, blendK, blendK, 1]);
-        pass.draw(3); pass.end();
+        pass.draw(3);
+        // Both tent filters blend into the same attachment. Keep the first
+        // result on the tile rather than storing it and loading it back.
+        if (overlay) {
+          pass.setPipeline(overlay.pipe); pass.setBindGroup(0, overlay.group);
+          if (overlay.weight !== undefined) pass.setBlendConstant([overlay.weight, overlay.weight, overlay.weight, 1]);
+          pass.draw(3);
+        }
+        pass.end();
       };
       run(pTaa, taaGroups[flip], views.hist[flip], "taa");
       let src = flip;
@@ -872,14 +892,14 @@ export async function createPost(gpu, frameBuffer, sizes) {
         run(pDown0E, gDown0(pDown0E, src), views.down[0], "bloom");
         for (let k = 1; k < levels; k++) run(pDownE, gDownKE[k], views.down[k]);
         // Explicit weights: up[k] = w_k tent(down[k]) + tent(up[k + 1]).
-        run(pCopyW, gCopyW[levels - 1], views.up[levels - 1], null, "clear", psf.w[levels - 1]);
-        for (let k = levels - 2; k >= 0; k--) { run(pCopyW, gCopyW[k], views.up[k], null, "clear", psf.w[k]); run(pUpAdd, gUpAdd[k], views.up[k], null, "load"); }
+        run(pCopyW, gCopyW[levels - 1], views.up[levels - 1], null, psf.w[levels - 1]);
+        for (let k = levels - 2; k >= 0; k--) { run(pCopyW, gCopyW[k], views.up[k], null, psf.w[k], { pipe: pUpAdd, group: gUpAdd[k] }); }
       } else {
         run(pDown0, gDown0(pDown0, src), views.down[0], "bloom");
         for (let k = 1; k < levels; k++) run(pDown, gDownK[k], views.down[k]);
         // Upsample: each level starts as its own downsample, then the blurred coarser level is blended over it.
         run(pCopy, gUpFromDown, views.up[levels - 1]);
-        for (let k = levels - 2; k >= 0; k--) { run(pCopy, gCopyDown[k], views.up[k]); run(pUp, gUpK[k], views.up[k], null, "load", 0.62); }
+        for (let k = levels - 2; k >= 0; k--) { run(pCopy, gCopyDown[k], views.up[k], null, null, { pipe: pUp, group: gUpK[k], weight: 0.62 }); }
       }
       if (lensGroup) {
         run(pLens, lensGroup, views.lens, "lens");

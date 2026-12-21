@@ -227,3 +227,43 @@ test("pacer: a pause is not a frame time", () => {
   assert.equal(p.state.downs, 0);
   assert.ok(share(log.slice(2), 2 * P120) === 1);
 });
+
+test("fixed quality recovers 60 Hz after contention clears without resizing or probing while still slow", () => {
+  const pacer = createPacer({ tier: "high", quality: "fixed", period: P60 });
+  const gpu = { free: 0 };
+  const slow = run(pacer, { period: P60, cost: () => 24, seconds: 12, gpu });
+  assert.equal(pacer.state.d, 2);
+  assert.equal(pacer.state.ups, 0);
+  const fast = run(pacer, { period: P60, cost: () => 12, seconds: 4, from: slow.at(-1).t, gpu });
+  assert.equal(pacer.state.d, 1);
+  assert.equal(pacer.state.ups, 1);
+  assert.equal(changes(slow.concat(fast)), 0);
+  assert.ok(fast.every(f => f.tier === "high" && f.scale === 1));
+});
+
+test("native startup avoids the large-screen downscale and keeps automatic recovery", () => {
+  const options = { tier: "high", pixels: 2560 * 1600, period: P60 };
+  assert.equal(createPacer(options).state.scale, PACER.start);
+  const pacer = createPacer({ ...options, startNative: true });
+  assert.equal(pacer.state.scale, 1);
+  run(pacer, { period: P60, cost: () => 24, seconds: 11 });
+  assert.ok(pacer.state.scale < 1);
+});
+
+test("native 60 Hz retries after contention even when the half-rate GPU clocks down", () => {
+  const p = createPacer({ tier: "high", period: P60, quality: "fixed" });
+  const log = run(p, { period: P60, seconds: 28,
+    cost: (_, t) => t < 9000 ? 27 : p.state.d === 2 ? 19 : 14 });
+  assert.ok(log.some(f => f.dt > 30));
+  assert.equal(share(log.filter(f => f.t > 20000), P60), 1);
+  assert.ok(log.every(f => f.scale === 1 && f.tier === "high"));
+});
+
+test("full refresh never skips a frame as Chrome's 16.666 ms clock drifts from 60 Hz", () => {
+  const pacer = createPacer({ tier: "high", period: P60, quality: "fixed" });
+  for (let i = 0; i < 20000; i++) {
+    const t = Math.round(i * 16.666 * 10) / 10;
+    assert.ok(pacer.vsync(t), "skipped refresh " + i);
+    pacer.drawn(t);
+  }
+});

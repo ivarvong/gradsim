@@ -72,9 +72,16 @@ def bake_region(ident, out, args):
              "notes": ["Baked by bake/pipeline.py region " + ident + " (bake/region.py).",
                        "Horizontal datum NAD83 is treated as WGS84 (about 1 m).",
                        "Heights are NAVD88 + GEOID18, i.e. NAD83 ellipsoidal, treated as WGS84 ellipsoidal (about 1 m)."]}
+    if args.terrain_only:
+        world["notes"].append("Terrain and runway data only (--terrain-only).")
+        json.dump(world, open(os.path.join(out, "world.json"), "w"), indent=1)
+        return world
     # 4. Water, roads, land cover.
-    entries, sources = surroundings.bake(out, bake.INPUTS, world, surroundings.Tile(tile), 2025, 2025)
-    world.update(entries); world["sources"].update(sources)
+    if args.skip_surroundings:
+        world["notes"].append("Baked without vector surroundings (--skip-surroundings).")
+    else:
+        entries, sources = surroundings.bake(out, bake.INPUTS, world, surroundings.Tile(tile), 2025, 2025)
+        world.update(entries); world["sources"].update(sources)
     json.dump(world, open(os.path.join(out, "world.json"), "w"), indent=1)
     # 5. The FAA's airport surfaces, where published.
     try:

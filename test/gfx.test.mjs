@@ -164,6 +164,11 @@ test("frame-time statistics: median and nearest-rank percentiles", () => {
   assert.equal(s.median, 16); assert.ok(s.n <= 64 && s.n >= 60, `${s.n} intervals kept for 1 s`);
   clock.tick(5000);                                   // a 2 s gap (hidden tab) is not a frame interval
   assert.equal(clock.stats().p99, 16);
+  assert.equal(clock.fps(), 62.5);
+  const uneven = frameTimes();
+  assert.equal(uneven.fps(), 0);
+  for (const t of [0, 16, 32, 48, 80]) uneven.tick(t);
+  assert.equal(uneven.fps(), 50);
 });
 
 test("quality: the URL wins, no float targets means low, a phone medium, otherwise high", () => {
@@ -249,3 +254,21 @@ test("materials per land-cover class are fractions, and the scene maps onto the 
   assert.deepEqual([...tex.subarray(0, 4)], [217, 13, 0, 0]);
 });
 
+
+test("toolbar blur preserves every Gaussian tap and constant colors at CSS and Retina scales", async () => {
+  const { gaussianPairs } = await import("../web/lab/hero/control-glass.js");
+  for (const scale of [1, 1.25, 2, 3]) {
+    const sigma = 14 * scale;
+    const { centre, pairs } = gaussianPairs(sigma);
+    let total = centre;
+    pairs.forEach(([point, weight], i) => {
+      const x = 2 * i + 1;
+      const t = point - x;
+      for (const [offset, fraction] of [[x, 1 - t], [x + 1, t]]) {
+        assert.ok(Math.abs(weight * fraction - centre * Math.exp(-0.5 * (offset / sigma) ** 2)) < 1e-12);
+      }
+      total += 2 * weight;
+    });
+    assert.ok(Math.abs(total - 1) < 1e-12);
+  }
+});

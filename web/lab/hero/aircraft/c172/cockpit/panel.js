@@ -15,7 +15,7 @@
 //   tcPlane              instruments.turnRate (deg/s)     tcTilt;   tcBall: instruments.ball (deg) c172-faces.js ballTravel
 //   dgCard               instruments.heading (deg)
 //   cdiObs, cdiNeedle, cdiGs, cdiFlag    instruments.nav.obs (deg), .needle, .glideslope (fractions of full scale),
-//                        .glideslopeValid (0 parks the glideslope bar out of sight), panel.navFlag (0 OFF, 1 TO, 2 FROM)
+//                        .glideslopeValid (0 parks the glideslope bar out of sight), panel.navFlag (0 OFF, 1 TO, 2 FROM, 3 blank)
 //   compassCard          instruments.compass (deg)
 //   needleFuelL/R, needleOilT/P   panel.fuelL, fuelR, oilT, oilP (fractions of scale: c172-faces.js fuelFraction, ...)
 //   needleAmm, needleSuction      panel.amm, panel.suction (radians clockwise from 12)
@@ -28,9 +28,9 @@ import { fromPage } from "../lines.js";
 import { onPanel, panelTopWL } from "../../../../../aircraft/c172-cabin.js";
 import { PANEL, GLARE, COMPASS, LAMPS, at as atPage } from "../../../../../aircraft/c172-geometry.js";
 import { asiAngle, vsiAngle, tachAngle, tcTilt } from "../../../../../panel.js";
-import { AI_PITCH, CDI_FULL, fuelFraction, oilTFraction, oilPFraction, ammAngle, suctionAngle, suctionEstimate } from "../../../../../aircraft/c172-faces.js";
+import { AI_PITCH, CDI_FULL, navFlag, fuelFraction, oilTFraction, oilPFraction, ammAngle, suctionAngle, suctionEstimate } from "../../../../../aircraft/c172-faces.js";
 import { ALL_INSTRUMENTS, instrument, R3, FLIGHT_PLATE, RADIO_BL, RADIO_HALF, RADIOS, SWITCH, SWITCHES, BREAKER, BREAKERS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC,
-  JACKS, SOCKET, MAP_DOOR, HOUR_METER, ANNUNCIATOR, ELT, PARK_BRAKE, POST_LIGHTS, PLATES, ATLAS, cellUV, FACE_MARGIN, KOLLSMAN_DIAL, DUAL_GEO, AI, CDI_FLAG, YOKE, KNOBS } from "./panel-layout.js";
+  JACKS, SOCKET, MAP_DOOR, HOUR_METER, ANNUNCIATOR, ELT, knobMount, POST_LIGHTS, PLATES, ATLAS, cellUV, FACE_MARGIN, KOLLSMAN_DIAL, DUAL_GEO, AI, CDI_FLAG, YOKE, KNOBS } from "./panel-layout.js";
 import { radioWindows, radioFurniture, drawArt } from "./art.js";
 
 export const MATERIALS = [
@@ -44,10 +44,10 @@ export const MATERIALS = [
   { name: "knobBlack", baseColor: [0.016, 0.016, 0.018], metallic: 0, roughness: 0.36, coat: 0, kind: "plain" },
   { name: "knobGrey", baseColor: [0.16, 0.16, 0.165], metallic: 0, roughness: 0.45, coat: 0, kind: "plain" },
   { name: "buttonGrey", baseColor: [0.085, 0.085, 0.09], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
-  { name: "needleWhite", baseColor: [0.84, 0.83, 0.76], metallic: 0, roughness: 0.55, coat: 0, kind: "plain" },
-  { name: "needleOrange", baseColor: [0.85, 0.30, 0.03], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
-  { name: "needleRed", baseColor: [0.62, 0.03, 0.02], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
-  { name: "needleYellow", baseColor: [0.80, 0.62, 0.05], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
+  { name: "needleWhite", panelLit: true, baseColor: [0.84, 0.83, 0.76], metallic: 0, roughness: 0.55, coat: 0, kind: "plain" },
+  { name: "needleOrange", panelLit: true, baseColor: [0.85, 0.30, 0.03], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
+  { name: "needleRed", panelLit: true, baseColor: [0.62, 0.03, 0.02], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
+  { name: "needleYellow", panelLit: true, baseColor: [0.80, 0.62, 0.05], metallic: 0, roughness: 0.5, coat: 0, kind: "plain" },
   { name: "rockerWhite", baseColor: [0.70, 0.69, 0.64], metallic: 0, roughness: 0.42, coat: 0, kind: "plain" },
   { name: "rockerRed", baseColor: [0.55, 0.03, 0.025], metallic: 0, roughness: 0.42, coat: 0, kind: "plain" },
   { name: "fluidCream", baseColor: [0.74, 0.72, 0.56], metallic: 0, roughness: 0.12, coat: 0, kind: "plain" },
@@ -57,7 +57,7 @@ export const MATERIALS = [
   { name: "artPlate", baseColor: [0.03, 0.03, 0.032], metallic: 0, roughness: 0.46, coat: 0, kind: "art" },          // satin plastic overlays, radio faces
   { name: "artCard", baseColor: [0.55, 0.53, 0.45], metallic: 0, roughness: 0.7, coat: 0, kind: "art" },             // paper
   { name: "artHorizon", baseColor: [0.2, 0.3, 0.5], metallic: 0, roughness: 0.5, coat: 0, kind: "art" },
-  { name: "artLit", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 180 },   // the radios' gas-discharge displays (cd/m^2 at full)
+  { name: "artLit", baseColor: [0.35, 0.10, 0.02], metallic: 0, roughness: 0.3, coat: 0, kind: "art", emissive: 2600 },   // the radios' gas-discharge displays (cd/m^2 at full)
   { name: "postLamp", baseColor: [0.9, 0.85, 0.7], metallic: 0, roughness: 0.3, coat: 0, kind: "emissive", emissive: 60, lamp: "panel" },
   { name: "floodLens", baseColor: [0.32, 0.03, 0.02], metallic: 0, roughness: 0.2, coat: 0, kind: "emissive", emissive: 80, lamp: "panel" },   // red
 ];
@@ -87,9 +87,9 @@ export function panelInputs(state = {}) {
     oilT: powered && sys ? oilTFraction(sys.oilF) : sys ? -0.04 : 0.5, oilP: sys ? oilPFraction(sys.oilPsi) : 0.6,
     amm: ammAngle(sys ? sys.amps : 4), suction: suctionAngle(suctionEstimate(rd.rpm ?? 2300, sys ? (sys.failed ?? []).includes("vacuum") : false)),
     clockH: hr / 12 * 2 * Math.PI, clockM: min / 60 * 2 * Math.PI, clockS: sec / 60 * 2 * Math.PI,
-    navFlag: nav && nav.valid ? (nav.flag === 0 ? 1 : nav.flag === 1 ? 2 : 0) : 0,
+    navFlag: navFlag(nav),
     flapPointer: clamp(((state.flapL ?? 0) + (state.flapR ?? 0)) / 2 / (30 * DEG)),
-    ignition: (sys && sys.running === false ? -70 : 35) * DEG,
+    ignition: ({ off: -70, right: -35, left: 0, both: 35, start: 70 }[state.controls?.magnetos] ?? (sys?.running === false ? -70 : 35)) * DEG,
     sw: { master: 1, pitot: 0, nav: 1, strobe: 1, beacon: 1, taxi: 0, landing: 0, avionics: 1, ...sw, masterAlt: sw.masterAlt ?? sw.master ?? 1, masterBat: sw.masterBat ?? sw.master ?? 1 },
   };
 }
@@ -113,11 +113,13 @@ export function lights() {
   };
 }
 
+export const art = (opts) => drawArt(null, opts);
+
 export function generate(model) {
   const M = (n) => model.mat(n), d = model.detail, sq = Math.sqrt(d);
   // The printed artwork the art materials sample by uv (index.js and lab.js call it once a canvas exists; r03: it was
   // never published, so every face rendered blank).
-  model.meta.art = (opts) => drawArt(null, opts);
+  model.meta.art = art;
   const seg = (n, min = 6) => Math.max(min, Math.round(n));   // lathes and tubes scale themselves by the kernel
   const fixed = model.part("panel", { group: "interior" });
   const glass = model.part("instrumentGlass", { group: "interior", transparent: true });
@@ -173,7 +175,10 @@ export function generate(model) {
     inF(fixed, () => {
       lathe(fixed, c, [[1.0 * r, -3 * MM], [1.0 * r, 0.7 * MM], [0.985 * r, 1.2 * MM], [0.955 * r, 1.3 * MM], [0.92 * r, 0.6 * MM], [rf, GLASS_Z], [rf, GLASS_Z - 0.6 * MM], [rf, GLASS_Z - 0.8 * MM], [rf, -depth - 0.5 * MM]], (q) => (q.b < GLASS_Z - 0.7 * MM ? M("barrelMatte") : M("bezelBlack")), 72);
       const bc = (I.r > 1.2 ? 1.75 : 1.3125) * IN * 0.7071;
-      if (o.screws !== false) for (const [sx, sy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) screw(fixed, [c[0] + sx * bc, c[1] + sy * bc, z0], 0.105 * IN, "anodisedBlack", 0.4 + sx + 2 * sy);
+      if (o.screws !== false) for (const [sx, sy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) {
+        if (sy < 0 && (name === "dg" || (sx < 0 && ["alt", "cdi", "cdi2", "adf"].includes(name)))) continue;
+        screw(fixed, [c[0] + sx * bc, c[1] + sy * bc, z0], 0.105 * IN, "anodisedBlack", 0.4 + sx + 2 * sy);
+      }
     });
     inF(glass, () => disc(glass, [c[0], c[1], z0 + GLASS_Z], rf, M("glass"), 48));
     return { c, r, rf, z0, zFace: z0 - depth, face: [c[0], c[1], z0 - depth], at: (zz) => [c[0], c[1], z0 - depth + zz] };
@@ -197,6 +202,7 @@ export function generate(model) {
   {
     const A = U.alt, K = KOLLSMAN_DIAL, W = K.window;
     inF(fixed, () => {
+      knob(fixed, lp(...knobMount("alt"), A.z0), 0.17 * IN, 0.38 * IN);
       const uvOf = (rr, a) => cellUV("alt", 0.5 + rr * Math.cos(a) * FACE_MARGIN / 2, 0.5 - rr * Math.sin(a) * FACE_MARGIN / 2);
       const res = fixed.surface((rr, a) => [A.face[0] + rr * A.rf * Math.cos(a), A.face[1] + rr * A.rf * Math.sin(a), A.face[2]], linspace(0.02, 1, Math.round(14 * sq)), linspace(-Math.PI, Math.PI, Math.round(96 * sq)),
         { mat: M("artFace"), uv: uvOf, clip: (rr, a) => sdRoundRect(rr * Math.cos(a) - W.x, rr * Math.sin(a) - W.y, W.hw, W.hh, 0.02) * A.rf });
@@ -228,7 +234,10 @@ export function generate(model) {
       // The fixed bank index (top) and the miniature aircraft, orange, in front of the card.
       const z = A.at(8.5 * MM), o = M("needleOrange");
       fixed.prism(ccw([[0, 0.80 * rf], [-0.07 * rf, 0.66 * rf], [0.07 * rf, 0.66 * rf]]), { frame: ZF(z), z0: 0, z1: 0.6 * MM, mat: o });
-      for (const s of [-1, 1]) fixed.prism(ccw([[s * 0.16 * rf, 0.018 * rf], [s * 0.56 * rf, 0.018 * rf], [s * 0.56 * rf, -0.018 * rf], [s * 0.20 * rf, -0.018 * rf], [s * 0.20 * rf, -0.10 * rf], [s * 0.16 * rf, -0.10 * rf]]), { frame: ZF(z), z0: 0, z1: 0.8 * MM, bevel: 0.15 * MM, bevelSegs: 1, mat: o });
+      // Dark backing keeps the miniature wings distinct against the brown card.
+      for (const s of [-1, 1]) fixed.rbox([z[0] + s * 0.36 * rf, z[1], z[2] - 0.25 * MM],
+        [0.22 * rf, 0.053 * rf, 0.24 * MM], 0.1 * MM, { mat: M("bezelBlack"), segs: 1 });
+      for (const s of [-1, 1]) fixed.prism(ccw([[s * 0.16 * rf, 0.026 * rf], [s * 0.56 * rf, 0.026 * rf], [s * 0.56 * rf, -0.026 * rf], [s * 0.20 * rf, -0.026 * rf], [s * 0.20 * rf, -0.10 * rf], [s * 0.16 * rf, -0.10 * rf]]), { frame: ZF(z), z0: 0, z1: 0.8 * MM, bevel: 0.15 * MM, bevelSegs: 1, mat: o });
       lathe(fixed, z, [[0.035 * rf, 0], [0.035 * rf, 0.6 * MM], [0.00001, 0.9 * MM]], o, 16);
       // The symbol's post, up from the bottom of the case.
       fixed.rbox([z[0], z[1] - 0.45 * rf, z[2] - 0.3 * MM], [0.012 * rf, 0.42 * rf, 0.3 * MM], 0.1 * MM, { mat: M("bezelBlack"), segs: 1 });
@@ -274,8 +283,8 @@ export function generate(model) {
       // The aircraft symbol: an outline in orange (fuselage, wings, tailplane).
       const bar = (x0, y0, x1, y1) => fixed.prism(ccw([[x0 * rf, y0 * rf], [x1 * rf, y0 * rf], [x1 * rf, y1 * rf], [x0 * rf, y1 * rf]]), { frame: ZF(z), z0: 0, z1: 0.6 * MM, mat: o });
       bar(-0.022, -0.36, 0.022, 0.40); bar(-0.34, -0.02, 0.34, 0.035); bar(-0.14, -0.33, 0.14, -0.285);
-      knob(fixed, lp(-9.5 - R3 * 0.86, 7.35 - R3 * 0.86, D.z0), 0.17 * IN, 0.38 * IN);
-      knob(fixed, lp(-9.5 + R3 * 0.86, 7.35 - R3 * 0.86, D.z0), 0.17 * IN, 0.38 * IN, "knobGrey");
+      knob(fixed, lp(...knobMount("dg"), D.z0), 0.17 * IN, 0.38 * IN);
+      knob(fixed, lp(...knobMount("dg", 1), D.z0), 0.17 * IN, 0.38 * IN, "knobGrey");
     });
   }
 
@@ -287,20 +296,20 @@ export function generate(model) {
       const res = fixed.surface((rr, a) => [V.face[0] + rr * rf * Math.cos(a), V.face[1] + rr * rf * Math.sin(a), V.face[2]], linspace(0.02, 0.74, Math.round(10 * sq)), linspace(-Math.PI, Math.PI, Math.round(96 * sq)),
         { mat: M("artFace"), uv: uvOf, clip: (rr, a) => sdRoundRect(rr * Math.cos(a) - FW.x, rr * Math.sin(a) - FW.y, FW.hw, FW.hh, 0.015) * rf });
       for (const loop of res.loops) fixed.rim(loop, [[0, 0], [0, -1.2 * MM]], { mat: M("bezelBlack") });
-      knob(fixed, lp(I.bl - R3 * 0.86, I.wl - R3 * 0.86, V.z0), 0.17 * IN, 0.38 * IN);
+      knob(fixed, lp(...knobMount(I.name), V.z0), 0.17 * IN, 0.38 * IN);
       // The lubber index at the top of the card.
       fixed.prism(ccw([[0, 0.88 * rf], [-0.05 * rf, 0.995 * rf], [0.05 * rf, 0.995 * rf]]), { frame: ZF(V.at(5.2 * MM)), z0: 0, z1: 0.5 * MM, mat: M("needleWhite") });
     });
     const obsAt = V.at(4.4 * MM), ringGeo = (p) => inF(p, () => { artDisc(p, obsAt, rf, M("artFace"), "obs", { r0: 0.66 * rf }); lathe(p, obsAt, [[0.66 * rf, 0], [0.66 * rf, -3.5 * MM]], M("bezelBlack"), 64); });
     const th = 2 * FW.hh * rf, fc = [V.face[0] + FW.x * rf, V.face[1] + FW.y * rf, V.face[2] - 1.4 * MM];
-    const flagGeo = (p) => inF(p, () => artRect(p, fc[0] - FW.hw * rf * 1.15, fc[1] - th / 2, fc[0] + FW.hw * rf * 1.15, fc[1] + 2.5 * th, fc[2], M("artFace"), "flags"));
+    const flagGeo = (p) => inF(p, () => artRect(p, fc[0] - FW.hw * rf * 1.15, fc[1] - th / 2, fc[0] + FW.hw * rf * 1.15, fc[1] + 3.5 * th, fc[2], M("artFace"), "flags"));
     const bar = (p, vertical) => inF(p, () => { const c = V.at(2.2 * MM), h = vertical ? [0.014 * rf, 0.62 * rf, 0.3 * MM] : [0.62 * rf, 0.014 * rf, 0.3 * MM]; p.rbox(vertical ? [c[0], c[1] + 0.02 * rf, c[2]] : [c[0], c[1], c[2] + 0.7 * MM], h, 0.1 * MM, { mat: M("needleWhite"), segs: 1 }); });
     if (live) {
       ringGeo(mover(name + "Obs", hingeZ(obsAt, "instruments.nav.obs", { gain: DEG }, false)));
-      flagGeo(mover(name + "Flag", { slide: { axis: dirB([0, 1, 0]) }, input: "panel.navFlag", map: [[0, 0], [1, -2 * th], [2, -th]] }));
+      flagGeo(mover(name + "Flag", { slide: { axis: dirB([0, 1, 0]) }, input: "panel.navFlag", map: [[0, 0], [1, -2 * th], [2, -th], [3, -3 * th]] }));
       const piv = [V.c[0], V.c[1] + 0.9 * rf, V.zFace + 2.2 * MM];
       bar(mover(name + "Needle", { hinge: { point: toB(piv), axis: dirB([0, 0, 1]) }, input: "instruments.nav.needle", map: linspace(-1.2, 1.2, 12).map((x) => [x, Math.atan(x * CDI_FULL / 0.9)]) }), true);
-      bar(mover(name + "Gs", [{ slide: { axis: dirB([0, 1, 0]) }, input: "instruments.nav.glideslope", gain: CDI_FULL * rf, clamp: [-0.62 * rf, 0.62 * rf] }, { slide: { axis: dirB([0, 1, 0]) }, input: "instruments.nav.glideslopeValid", map: [[0, 0.84 * rf], [1, 0]] }]), false);
+      bar(mover(name + "Gs", [{ slide: { axis: dirB([0, 1, 0]) }, input: "instruments.nav.glideslope", gain: -CDI_FULL * rf, clamp: [-0.62 * rf, 0.62 * rf] }, { slide: { axis: dirB([0, 1, 0]) }, input: "instruments.nav.glideslopeValid", map: [[0, 0.84 * rf], [1, 0]] }]), false);
     } else { ringGeo(fixed); flagGeo(fixed); bar(fixed, true); }
   };
   vorHead("cdi", true); vorHead("cdi2", false);
@@ -494,7 +503,7 @@ export function generate(model) {
     inF(ptr, () => ptr.rbox([FLAP.pointerBL * IN, yU, z + 0.6 * MM], [2.6 * MM, 0.9 * MM, 0.5 * MM], 0.2 * MM, { mat: M("needleWhite"), segs: 1 }));
   }
 
-  // ---- The right side: map compartment, hour meter, cabin controls, jacks, socket, ELT, annunciator, parking brake ---------------
+  // ---- The right side: map compartment, hour meter, cabin controls, jacks, socket, ELT, annunciator ---------------
   inF(fixed, () => {
     const D = MAP_DOOR, cd = lp((D.b0 + D.b1) / 2, (D.w0 + D.w1) / 2, 0), hx = (D.b1 - D.b0) / 2 * IN, hy = (D.w1 - D.w0) / 2 * IN / cL;
     fixed.rbox([cd[0], cd[1], 0.02 * MM], [hx + 1.5 * MM, hy + 1.5 * MM, 0.1 * MM], 0.05 * MM, { mat: M("cavity"), segs: 1 });   // the gap round the door
@@ -520,8 +529,6 @@ export function generate(model) {
       lathe(fixed, lp(ELT.b0 + 0.95, (ELT.w0 + ELT.w1) / 2 + 0.12, z), [[0.09 * IN, 0], [0.09 * IN, 1 * MM], [0.06 * IN, 2 * MM], [0.00001, 2.3 * MM]], M("annunciatorRed"), 14); }
     // Low-voltage warning lamp.
     { const c = lp(ANNUNCIATOR.bl - 0.75, ANNUNCIATOR.wl, plateZ.plateLowVolt); lathe(fixed, c, [[0.2 * IN, 0], [0.2 * IN, 1.2 * MM], [0.16 * IN, 1.8 * MM], [0.15 * IN, 1.8 * MM]], M("bezelBlack"), 20); lathe(fixed, c, [[0.15 * IN, 1.2 * MM], [0.13 * IN, 2.6 * MM], [0.07 * IN, 3.3 * MM], [0.00001, 3.5 * MM]], M("annunciatorRed"), 20); }
-    // Parking brake: a T handle on a shaft from under the panel's lower edge.
-    { const c = lp(PARK_BRAKE.bl, PARK_BRAKE.wl, -6 * MM); fixed.tube([[c[0], c[1], c[2] - 30 * MM], [c[0], c[1], c[2] + 38 * MM]], 3 * MM, { segs: 12, mat: M("steel") }); fixed.tube([[c[0] - 0.9 * IN, c[1], c[2] + 42 * MM], [c[0] + 0.9 * IN, c[1], c[2] + 42 * MM]], 6 * MM, { segs: 16, mat: M("knobBlack"), caps: "round" }); }
     // Post lights: a hooded lamp on a stem; the slit faces down the panel.
     for (const [b, w] of POST_LIGHTS) {
       const c = lp(b, w, inPlateAt(b, w) ? PLATE_Z : 0);
@@ -532,11 +539,24 @@ export function generate(model) {
   });
   function inPlateAt(b, w) { return b > FLIGHT_PLATE.b0 && b < FLIGHT_PLATE.b1 && w > FLIGHT_PLATE.w0 && w < FLIGHT_PLATE.w1; }
 
-  // The flood lamps under the glareshield's lip (B directly).
-  // The overhead console (between the visors, ahead of the dome lamp) with the red flood lamp in its forward edge.
+  // Overhead console. Seat the housing against the headliner, with the speaker
+  // on the cabin face and the red flood in its forward edge.
   {
-    const c = fromPage(atPage(FLOOD.fs + 3.2, 0, FLOOD.wl + 0.35));
-    fixed.rbox(c, [3.4 * IN, 0.38 * IN, 2.1 * IN], 0.006, { mat: M("bezelBlack") });
+    const at = (x, y, z) => fromPage(atPage(FLOOD.fs + x, z, FLOOD.wl + y));
+    fixed.rbox(at(3.2, 0.62, 0), [3.4 * IN, 0.65 * IN, 2.1 * IN], 0.006, { mat: M("bezelBlack") });
+    const grille = { origin: at(3.75, -0.03, 0), axis: [0, -1, 0], segs: 48 };
+    fixed.lathe([[0.046, -0.001], [0.046, 0.001], [0.044, 0.003], [0.041, 0.003], [0.04, 0.001]],
+      { ...grille, mat: M("plasticBlack") });
+    fixed.lathe([[0.04, 0.001], [0, 0.001]], { ...grille, mat: M("cavity") });
+    for (let i = -9; i <= 9; i++) {
+      const dx = i * 0.004;
+      fixed.rbox(at(3.75 + dx / IN, -0.03 - 0.002 / IN, 0), [0.0011, 0.001, Math.sqrt(0.041 ** 2 - dx ** 2)],
+        0.0006, { mat: M("plasticBlack"), segs: 1 });
+    }
+    for (const x of [0.35, 6.05]) for (const z of [-1.6, 1.6]) {
+      fixed.lathe([[0.003, 0], [0.003, 0.0016], [0.001, 0.002], [0, 0.001]],
+        { origin: at(x, -0.03, z), axis: grille.axis, mat: M("steelDark"), segs: 14 });
+    }
     const q = FLOOD.pos(), d = FLOOD.dir();
     fixed.lathe([[0.55 * IN, 0], [0.55 * IN, 1.5 * MM], [0.42 * IN, 2.5 * MM], [0.00001, 2.8 * MM]], { origin: q, axis: d, segs: 20, mat: M("floodLens") });
   }

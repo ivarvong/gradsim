@@ -17,6 +17,7 @@
 export function createGpuTimer(gl, sample, { every = 3, clock = () => performance.now(), timer = (f, ms) => setTimeout(f, ms) } = {}) {
   const ok = !!gl && typeof gl.fenceSync === "function";
   let pending = null, t0 = 0, frame = 0, begun = 0, measured = 0, lost = 0, last = null;
+  let sourceFrame, pendingFrame;
   const recent = [];
   const check = () => {
     if (pending === null) return;
@@ -25,13 +26,13 @@ export function createGpuTimer(gl, sample, { every = 3, clock = () => performanc
     const now = clock();
     if (status === gl.SIGNALED) {
       gl.deleteSync(pending); pending = null;
-      if (Number.isFinite(t0)) { last = now - t0; measured++; recent.push(last); if (recent.length > 64) recent.shift(); sample(last); }
+      if (Number.isFinite(t0)) { last = now - t0; measured++; recent.push(last); if (recent.length > 64) recent.shift(); sample(last, pendingFrame); }
     } else if (now - t0 > 500) { gl.deleteSync(pending); pending = null; lost++; }
   };
   return {
     supported: ok,
     /** The frame's drawing starts now. */
-    begin() { begun = clock(); },
+    begin(id) { sourceFrame = id; begun = clock(); },
     /** The frame's last GL command has been issued. `span`: stop looking after this many ms (the next animation frame looks again). */
     end(span = 40) {
       if (!ok || pending !== null || frame++ % every !== 0) return;
@@ -39,7 +40,7 @@ export function createGpuTimer(gl, sample, { every = 3, clock = () => performanc
       pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       if (!pending) return;
       gl.flush();
-      t0 = begun;
+      t0 = begun; pendingFrame = sourceFrame;
       const first = Math.max(1, Math.floor(clock() - t0) + 1), n = Math.min(60, Math.ceil(span));
       for (let k = first; k <= n; k++) timer(check, k - (clock() - t0));
     },

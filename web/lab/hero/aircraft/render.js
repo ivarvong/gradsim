@@ -9,21 +9,23 @@
 //   - the livery from body position (livery.js), the registration from a texture drawn at load;
 //   - paint as a clear-coated base with orange peel; bare, brushed, cast and anodised metal; rubber, vinyl, leather,
 //     fabric, carpet as procedural grains; wear where it occurs.
+import { uploadCellMips } from "../../../aircraft/c172-mips.js";
 import { shader } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { MAT } from "../lighting.js";
 import { LIVERY_WGSL, drawRegistration } from "./c172/livery.js";
+import { REFLECTION_WGSL } from "./c172/reflection.js";
 import { bakeOcclusion } from "./gpu-ao.js";
 import { packVertices, VERT_BYTES } from "./geom/pack.js";
 
 const MAX_MATERIALS = 160, MAX_CHARTS = 64;
 export const KIND = { plain: 0, paint: 1, metal: 2, glass: 3, emissive: 4, art: 5, cavity: 6 };
-export const GRAIN = { none: 0, orangepeel: 1, brushed: 2, cast: 3, leather: 4, vinyl: 5, fabric: 6, carpet: 7, pebble: 8, rubber: 9, tread: 10, anodised: 11, wrinkle: 12, heat: 13 };
+export const GRAIN = { none: 0, orangepeel: 1, brushed: 2, cast: 3, leather: 4, vinyl: 5, fabric: 6, carpet: 7, pebble: 8, rubber: 9, tread: 10, anodised: 11, wrinkle: 12, heat: 13, grip: 14 };
 export const LINE = { none: 0, butt: 1, lap: 2, rivets: 3, double: 4, screws: 5, hinge: 6 };
 
 const PART_WGSL = /* wgsl */`
-struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f, extra: vec4f }   // flags: x 1 = interior, y ambient share (enclosure), z spare, w spare; extra: the prop disc's sweep (rad per exposure)
+struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f, extra: vec4f }   // flags: x interior, y ambient share, z livery zone, w glass mode or prop angle. extra: prop disc sweep (rad per exposure)
 // base: rgb + metallic; surf: roughness, coat, kind, emissive (cd/m^2); fx: grain, f0cut, spare, spare
 struct Material { base: vec4f, surf: vec4f, fx: vec4f }
 struct Materials { m: array<Material, ${MAX_MATERIALS}> }
@@ -57,7 +59,7 @@ struct VOut {
   @location(1) prev: vec4f,
   @location(2) normal: vec3f,
   @location(3) @interpolate(flat) ids: vec4u,
-  @location(4) ao: f32,
+  @location(4) ao: vec2f,
   @location(5) local: vec3f,
   @location(6) uv: vec4f,
   @location(7) nb: vec3f,
@@ -79,7 +81,7 @@ fn octDecode(e: vec2f) -> vec3f {
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
   o.prev = F.prevViewProj * vec4f(curve(prevWorld - F.prevCamPos.xyz), 1.0);
   o.normal = (P.model * vec4f(n, 0.0)).xyz;
-  o.ids = k; o.ao = f32(k.y) / 255.0; o.local = p; o.uv = uv; o.nb = n;
+  o.ids = k; o.ao = vec2f(k.yw) / 255.0; o.local = p; o.uv = uv; o.nb = n;
   return o;
 }
 @vertex fn vsShadow(@location(0) p: vec3f) -> @builtin(position) vec4f {
@@ -297,7 +299,7 @@ override LOD_FADE: bool = false;
   if (!front) { N = -N; nb = -nb; }
   var id = ${MAT.default}.0; var param = 0.0;
   var rough = m.surf.x; var metal = m.base.a; var albedo = m.base.rgb; var coat = m.surf.y; var f0cut = m.fx.y;
-  var occ = i.ao;
+  var occ = i.ao.x;
   var gB = vec3f(0.0);   // normal offset, body frame
   // ---- Skin charts: seams, rivets, bays.
   let chart = i.ids.z;
@@ -334,7 +336,9 @@ override LOD_FADE: bool = false;
     rough = sat(rough + dirt * 0.3);
   } else if (kind == ${KIND.art}) {
     // The cockpit atlas: four taps over the footprint (anisotropic enough for a raked panel), mips below that.
-    let du = du1 * 0.25; let dv = du2 * 0.25;
+    // TAA integrates the remaining subpixel coverage across frames.
+    let footprint = clamp(F.proj.z * 0.175, 0.105, 0.20);
+    let du = du1 * footprint; let dv = du2 * footprint;
     let t = (textureSampleGrad(artT, linS, i.uv.xy + du + dv * 0.5, du * 2.0, dv * 2.0) + textureSampleGrad(artT, linS, i.uv.xy - du - dv * 0.5, du * 2.0, dv * 2.0)
       + textureSampleGrad(artT, linS, i.uv.xy + dv - du * 0.5, du * 2.0, dv * 2.0) + textureSampleGrad(artT, linS, i.uv.xy - dv + du * 0.5, du * 2.0, dv * 2.0)) * 0.25;
     albedo = t.rgb;
@@ -346,7 +350,14 @@ override LOD_FADE: bool = false;
   // ---- Grain.
   let gk = i32(m.fx.x + 0.5);
   if (gk > 0 && !(ms.on > 0.5 && gk == ${GRAIN.heat})) {
-    let g = grain(gk, i.local, nb, fg);
+    // The hand polishes the raised section of each horn. Its longitudinal
+    // coordinate is arc length in metres, independent of the wheel's pose.
+    var g = grain(select(gk, ${GRAIN.pebble}, gk == ${GRAIN.grip}), i.local, nb, fg);
+    if (gk == ${GRAIN.grip}) {
+      let wear = smoothstep(0.095, 0.155, i.uv.x) * (0.72 + 0.28 * noise3(i.local * 84.0));
+      g *= 1.0 - 0.65 * wear;
+      rough -= 0.15 * wear;
+    }
     gB += g.xyz;
     if (gk == ${GRAIN.heat}) {
       // Stainless that has been hot: straw to bronze to blue in bands, sooted inside the lip.
@@ -361,14 +372,19 @@ override LOD_FADE: bool = false;
   if (coat <= 0.0 && metal < 0.5) { occ *= mix(1.0, 0.5 * mix(0.3, 1.0, smoothstep(0.008, 0.06, luma(m.base.rgb))), smoothstep(0.7, 0.95, m.surf.x)); }
   if (P.flags.x > 0.5 && kind != ${KIND.cavity}) {
     id = ${MAT.cabin}.0;
-    param = select(0.0, 1.0, kind == ${KIND.art});
+    // Cabin-only material channel: printed faces / pointers at 1, the
+    // stationary fittings' local obstruction at 0..0.5 everywhere else.
+    param = select(0.5 * i.ao.y, 1.0, kind == ${KIND.art} || m.fx.z > 0.5);
   }
   if (coat > 0.0) { id = ${MAT.clearcoat}.0; param = coat; }
   if (m.surf.w > 0.0) {
     id = ${MAT.emissive}.0;
     // A lit display: the art's own bright pixels glow, the rest of the face is only lit.
-    let lit = select(1.0, sat(luma(albedo) * 2.0), kind == ${KIND.art});
-    param = sqrt(m.surf.w / 4000.0 * lit);
+    let lit = select(1.0, smoothstep(0.003, 0.03, albedo.r), kind == ${KIND.art});
+    // The radio rheostat follows panel lighting. It needs full
+    // brightness in daylight and much less at a dark-adapted exposure.
+    let dim = select(1.0, mix(1.0, 0.045, F.craft.w), kind == ${KIND.art});
+    param = sqrt(m.surf.w / 4000.0 * lit * dim);
   }
   var o: GOut;
   // Widen in alpha^2 (alpha = rough^2); the clear coat has a fixed lobe in the lighting pass, so fade it instead.
@@ -382,7 +398,7 @@ override LOD_FADE: bool = false;
 }`;
 const AC_WGSL = acWgsl(null);
 
-const GLASS_WGSL = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + PART_WGSL + /* wgsl */`
+const GLASS_WGSL = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + PART_WGSL + REFLECTION_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var envT: texture_2d<f32>;
 @group(0) @binding(2) var linWrap: sampler;
@@ -419,6 +435,17 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   var N = normalize(i.normal);
   let V = normalize(F.camPos.xyz - i.world);
   if (dot(N, V) < 0.0) { N = -N; }
+  // Instrument covers are flat, sheltered glass. The forward-scattering
+  // film, distortion and tint of a full windscreen do not belong on a dial.
+  let toLocal = transpose(mat3x3f(P.model[0].xyz, P.model[1].xyz, P.model[2].xyz));
+  if (P.flags.w == 1.0) {
+    let r = reflect(-V, N);
+    let open = dialReflection(i.local, toLocal * r);
+    let fr = 0.039 + 0.961 * pow(1.0 - sat(dot(N, V)), 5.0);
+    let env = textureSampleLevel(envT, linWrap, envUv(r), 1.0).rgb * F.sunE.rgb;
+    let reflected = env * fr * mix(0.035, 0.92, open);
+    return vec4f(min(reflected * F.sunE.w, vec3f(300.0)), fr);
+  }
   // Blown acrylic is never optically flat: a slow waviness of a few milliradians.
   let pl = i.local;
   let wav = (vec3f(noise3g(pl * 6.0), noise3g(pl * 6.0 + 11.0), noise3g(pl * 6.0 + 23.0)) - 0.5) * 0.02;
@@ -431,6 +458,15 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   let clear = min(tint.r, min(tint.g, tint.b));          // 1 for clear glazing, low for a coloured lens
   // From inside, the pane mirrors the cabin (dark trim and the glareshield), not the sky and ground outside.
   var L = textureSampleLevel(envT, linWrap, envUv(R), 0.5).rgb * F.sunE.rgb * Fr * select(1.0, 0.18, inside);
+  if (P.flags.w == 2.0) {
+    // Inside the windscreen, reflect dark trim and the sunlit vinyl shelf
+    // where the reflected ray actually hits it. Keep the exterior sky outside.
+    let dash = dashReflection(i.local, toLocal * R);
+    let up = P.model[1].xyz;
+    let irradiance = textureSampleLevel(irrT, linWrap, envUv(up), 0.0).rgb * F.sunE.rgb;
+    L = Fr / PI * (irradiance * mix(0.018, 0.009, dash) +
+        dash * 0.018 * sunAt(i.world) * sat(dot(up, F.sunDir.xyz)));
+  }
   let H = normalize(V + F.sunDir.xyz);
   let nl = sat(dot(N, F.sunDir.xyz));
   let a = 0.05 * 0.05;
@@ -745,7 +781,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const writeMaterials = () => {
     model.materials.slice(0, MAX_MATERIALS).forEach((m, k) => {
       const em = (Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0)) * (m.lamp ? (lampLevels[m.lamp] ?? 0) : 1);
-      MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, 0, 0], k * 12);
+      MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, m.panelLit ? 1 : 0, 0], k * 12);
     });
     device.queue.writeBuffer(mbuf, 0, MU);
   };
@@ -785,7 +821,12 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   };
   let reg = null; try { reg = drawRegistration(); } catch (e) { console.warn("registration:", e); }
   const regT = canvasTex(reg, "registration");
-  let artT = canvasTex(null, "art");
+  let artT = canvasTex(null, "art"), updateArt;
+  function uploadCell(src, x, y) {
+    uploadCellMips(src, x, y, artT.mipLevelCount, (canvas, u, v, mipLevel) => {
+      device.queue.copyExternalImageToTexture({ source: canvas }, { texture: artT, origin: [u, v], mipLevel }, [canvas.width, canvas.height]);
+    });
+  }
   const linS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 });
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
   const g0s = shadowFrameBuffers.map((b) => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: b } }] }));
@@ -851,6 +892,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     PU.set(a ?? ID4, k * 64 + 40);
     const interior = p.group === "interior";
     PU[k * 64 + 32] = interior ? 1 : 0; PU[k * 64 + 33] = interior && !hasBake ? 0.55 : 1; PU[k * 64 + 34] = p.liveryZone ?? 0;
+    PU[k * 64 + 35] = p.name === "instrumentGlass" ? 1 : p.name === "glassIn" ? 2 : 0;
     PU[k * 64 + 37] = fadeT >= 1 ? 0 : p.tier === tierCur ? Math.max(fadeT, 1e-4) : -fadeT; PU[k * 64 + 38] = seed;
   };
   return {
@@ -858,7 +900,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     /** The LOD state: { tier, from, fade, tiers }. */
     lod: () => ({ tier: tierCur, from: tierFrom, fade: fadeT, tiers: tiers.length }),
     /** The cockpit's art atlas (a canvas), or null. */
-    setArt(canvas) { artT = canvasTex(canvas, "art"); bind(); },
+    setArt(canvas, update) { artT.destroy(); artT = canvasTex(canvas, "art"); updateArt = update; bind(); },
     /** The G-buffer's views (renderer.js buildTargets): what the lamps' pass reads. */
     setTargets(g) { lampGroup = device.createBindGroup({ layout: lbgl, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: { buffer: lampBuf } }, { binding: 2, resource: g.depthView }, { binding: 3, resource: g.albedoView }, { binding: 4, resource: g.normalView }, { binding: 5, resource: g.matView }, { binding: 6, resource: spotView }, { binding: 7, resource: spotCmp }] }); },
     /**
@@ -869,6 +911,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     /** Re-read the materials table (after a change to emissive levels). */
     refreshMaterials: writeMaterials,
     update(s, sPrev, time = 0, view = null) {
+      updateArt?.(s, uploadCell);
       // The fade runs on the wall clock (a paused or frozen flight still finishes it: with the sim's time stopped it
       // stayed half way and drew both tiers through the discarding pipeline, r budget).
       const now = performance.now() / 1000, dt = lastTime === null ? 0 : Math.max(0, Math.min(0.1, now - lastTime)); lastTime = now;

@@ -309,11 +309,14 @@ export const ASSIST = {
   kHeading: 3.2, kRate: 0.9, kIntegral: 1.6, integralLimit: 0.8,
   // Air. Rudder per g of the ball's displacement and its integral per second; never more than `airLimit` of the pedal.
   kBall: 6.0, kBallIntegral: 9.0, airLimit: 0.6,
+  // Wash out the steady rate in a turn. A ball-only loop chased gusts
+  // into alternating full pedal deflections on short final in light turbulence.
+  yawTau: 1.5, yawDamping: 1.4,
   // The pilot's own rudder beyond this takes the pedals.
   takeover: 0.03,
 };
 
-export const createAssist = () => ({ integral: 0, hold: null, wasGround: null, rudder: 0 });
+export const createAssist = () => ({ integral: 0, hold: null, wasGround: null, rudder: 0, steadyYaw: 0 });
 
 /**
  * The line an aircraft on the ground should hold: the centreline of the runway it stands on, in its direction of
@@ -350,6 +353,9 @@ export const ballOf = (specificForceY, g = 9.80665) => -specificForceY / g;
 export function stepAssist(a, s, line, pilot, dt) {
   const G = ASSIST;
   if (a.wasGround !== s.onGround) { a.wasGround = s.onGround; a.hold = null; if (!s.onGround) a.integral = clamp(a.integral, -G.airLimit, G.airLimit); }
+  const rate = s.yawRate ?? 0;
+  if (s.onGround) a.steadyYaw = 0;
+  else a.steadyYaw += (rate - a.steadyYaw) * -Math.expm1(-dt / G.yawTau);
   if (Math.abs(pilot) > G.takeover) {
     // The pilot's feet: theirs alone, flown as given. What the assist had learnt is kept for when they let go.
     a.hold = null;
@@ -368,5 +374,5 @@ export function stepAssist(a, s, line, pilot, dt) {
     return a.rudder = clamp(G.kHeading * err - G.kRate * s.yawRate + a.integral, -1, 1);
   }
   a.integral = clamp(a.integral + G.kBallIntegral * s.ball * dt, -G.airLimit, G.airLimit);
-  return a.rudder = clamp(G.kBall * s.ball + a.integral, -G.airLimit, G.airLimit);
+  return a.rudder = clamp(G.kBall * s.ball + a.integral - G.yawDamping * (rate - a.steadyYaw), -G.airLimit, G.airLimit);
 }
