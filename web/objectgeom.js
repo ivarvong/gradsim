@@ -312,7 +312,11 @@ export async function wideBuildingsGeometryFrom({ bytes, ground, ...rest }) {
 
 // ---- The tile-wide canopy ------------------------------------------------------------------------------------------
 
-/** Parse a SIMCAN1 product (bake/wide.py): { header, height, packed } per 15 m cell, row 0 south (canopyCell decodes). */
+/**
+ * Parse a SIMCAN1 product (bake/wide.py): { header, height, packed, closed } per 15 m cell, row 0 south (canopyCell
+ * decodes). `closed` (format 2, bake/treemask.py; null before it) is a u16 per cell whose bit (si * 4 + sj) is set where
+ * the cell's sub-cell (a quarter of its side: si northward, sj eastward) is water, pavement or a building: no tree there.
+ */
 export async function parseCanopy(buffer) {
   const bytes = new Uint8Array(buffer), dv = new DataView(buffer);
   if (new TextDecoder().decode(bytes.subarray(0, 8)) !== "SIMCAN1\0") throw new Error("not a canopy product");
@@ -321,45 +325,74 @@ export async function parseCanopy(buffer) {
   if (16 + hl + zl !== buffer.byteLength) throw new Error("canopy product has the wrong length");
   const body = new Uint8Array(await new Response(new Blob([bytes.subarray(16 + hl)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
   const n = header.rows * header.cols;
-  if (body.length !== 2 * n) throw new Error("canopy product: body has the wrong length");
-  return { header, height: body.subarray(0, n), packed: body.subarray(n, 2 * n) };
+  if (body.length !== 2 * n && body.length !== 4 * n) throw new Error("canopy product: body has the wrong length");
+  // Little-endian in the file as in every host WebGL runs on: one copy (aligned), no loop over 2.6 million cells.
+  const closed = body.length === 4 * n ? new Uint16Array(body.slice(2 * n, 4 * n).buffer) : null;
+  return { header, height: body.subarray(0, n), packed: body.subarray(n, 2 * n), closed };
 }
+
+/** The share of a canopy cell that is open to trees (1 without the bake's sub-cell mask). */
+export const openShare = (canopy, k) => {
+  let c = canopy.closed ? canopy.closed[k] : 0, n = 0;
+  for (; c; c &= c - 1) n++;
+  return 1 - n / 16;
+};
 
 /** The far canopy shell's nodes (gfx/canopy.js). */
 export const SHELL_STEP = 75;      // m between nodes (CHOSEN: the far forest seen from the pattern needs no finer)
 /**
- * The far canopy shell's mesh (gfx/canopy.js) from the canopy grid (parseCanopy) on the drawn ground `place(lat, lon)`
- * -> scene [x, y, z]: { pos (x, y, z, cover, evergreen per node), idx, stats }.
+ * The shell's nodes from the canopy grid: per node [height to raise by (m), cover, evergreen share, open canopy share],
+ * row 0 south, `rows` x `cols` at SHELL_STEP. Cover and height are means over the cells within half a step and a
+ * cell more (as before the mask), each cell weighted by its open share; the open canopy share is over the cells within half
+ * a step exactly (the node's own ground, cells in part by the part). Pure; tested.
  */
-export function canopyShellGeometry(canopy, place) {
-  const h = canopy.header;
-  const { south, west, north, east } = h.bounds;
+export function shellNodes(canopy) {
+  const h = canopy.header, { south, west, north, east } = h.bounds;
   const mLat = h.cell_m / h.dlat, mLon = h.cell_m / h.dlon;
   const rows = Math.floor((north - south) * mLat / SHELL_STEP) + 1, cols = Math.floor((east - west) * mLon / SHELL_STEP) + 1;
-  const pos = new Float32Array(rows * cols * 5), cover = new Float32Array(rows * cols);
-  const r = Math.round(SHELL_STEP / h.cell_m / 2);
+  const half = SHELL_STEP / h.cell_m / 2, r = Math.round(half);
+  // A node stands on a cell's corner: cell a covers [a, a + 1) cells from it, and this much of it is within half a step.
+  const within = (a) => Math.max(0, Math.min(a + 1, half) - Math.max(a, -half));
   const evCal = h.cover_calibration?.evergreen_by_share_level;
+  const nodes = new Float32Array(rows * cols * 4);
   for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
     const lat = south + i * SHELL_STEP / mLat, lon = west + j * SHELL_STEP / mLon;
     const ci = Math.round((lat - south) / h.dlat), cj = Math.round((lon - west) / h.dlon);
-    let hs = 0, cs = 0, ev = 0, n = 0;
+    let hs = 0, cs = 0, ev = 0, n = 0, open = 0, no = 0;
     for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
       const ii = ci + a, jj = cj + b;
       if (ii < 0 || jj < 0 || ii >= h.rows || jj >= h.cols) continue;
-      const k = ii * h.cols + jj, c = ((canopy.packed[k] >> 2) & 7) / 7, share = ((canopy.packed[k] & 3) + 0.5) * 0.08;
+      const k = ii * h.cols + jj, o = openShare(canopy, k), c = ((canopy.packed[k] >> 2) & 7) / 7 * o, share = ((canopy.packed[k] & 3) + 0.5) * 0.08;
       hs += canopy.height[k] * c; cs += c; ev += (evCal?.[canopy.packed[k] & 3] ?? Math.min(1, Math.max(0, (0.2 - share) / 0.15))) * c; n++;
+      const w = within(a) * within(b);
+      no += w; if (c > 0 && canopy.height[k] > 0) open += o * w;
     }
     const cov = n ? cs / n : 0, height = cs > 0 ? hs / cs : 0;
-    const p = place(lat, lon);
     // Tapered where the cover thins: full height from 50 % cover.
-    p[1] += height * Math.min(1, cov / 0.5) * 0.92;
-    pos.set([p[0], p[1], p[2], cov, cs > 0 ? ev / cs : 0], (i * cols + j) * 5);
-    cover[i * cols + j] = cov;
+    nodes.set([height * Math.min(1, cov / 0.5) * 0.92, cov, cs > 0 ? ev / cs : 0, no ? open / no : 0], (i * cols + j) * 4);
+  }
+  return { rows, cols, nodes, lat: (i) => south + i * SHELL_STEP / mLat, lon: (j) => west + j * SHELL_STEP / mLon };
+}
+
+export const EDGE = 0.5;                  // the surface ends where this share of the node spacing about a point is open canopy
+
+/**
+ * The far canopy shell's mesh (gfx/canopy.js) from the canopy grid (parseCanopy) on the drawn ground `place(lat, lon)`
+ * -> scene [x, y, z]: { pos (x, y, z, cover, evergreen, open share per node), idx, stats }.
+ */
+export function canopyShellGeometry(canopy, place) {
+  const { rows, cols, nodes, lat, lon } = shellNodes(canopy);
+  const pos = new Float32Array(rows * cols * 6), cover = new Float32Array(rows * cols), open = new Float32Array(rows * cols);
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const k = i * cols + j, p = place(lat(i), lon(j));
+    pos.set([p[0], p[1] + nodes[4 * k], p[2], nodes[4 * k + 1], nodes[4 * k + 2], nodes[4 * k + 3]], k * 6);
+    cover[k] = nodes[4 * k + 1]; open[k] = nodes[4 * k + 3];
   }
   const idx = [];
   for (let i = 0; i + 1 < rows; i++) for (let j = 0; j + 1 < cols; j++) {
     const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1;
     if (Math.max(cover[a], cover[b], cover[c], cover[d]) < 0.25) continue;
+    if (Math.max(open[a], open[b], open[c], open[d]) < EDGE - 0.05) continue;      // every fragment of it would be discarded
     idx.push(a, b, c, b, d, c);
   }
   const stats = { vertices: rows * cols, triangles: idx.length / 3, bytes: pos.byteLength + idx.length * 4, step: SHELL_STEP };

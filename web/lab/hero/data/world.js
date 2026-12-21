@@ -79,9 +79,18 @@ async function canopyOf(buffer) {
   if (text(bytes.subarray(0, 8)) !== "SIMCAN1\0") throw new Error("not a canopy product");
   const hl = dv.getUint32(8, true), h = JSON.parse(text(bytes.subarray(16, 16 + hl))), n = h.rows * h.cols;
   const body = await inflate(bytes.subarray(16 + hl));
-  if (body.length !== 2 * n) throw new Error("canopy product: body has the wrong length");
+  if (body.length !== 2 * n && body.length !== 4 * n) throw new Error("canopy product: body has the wrong length");
   const height = new Float32Array(n), cover = new Float32Array(n), groundShare = new Uint8Array(n);
   for (let k = 0; k < n; k++) { const p = body[n + k]; height[k] = body[k]; cover[k] = ((p >> 2) & 7) / 7; groundShare[k] = p & 3; }
+  // Format 2 stores a bit for each closed quarter-cell after the canopy arrays.
+  if (body.length === 4 * n) {
+    const mask = new DataView(body.buffer, body.byteOffset + 2 * n);
+    for (let k = 0; k < n; k++) {
+      let bits = mask.getUint16(2 * k, true), open = 16;
+      while (bits) { bits &= bits - 1; open--; }
+      cover[k] *= open / 16;
+    }
+  }
   // Cell (i, j) covers [south + i dlat, south + (i + 1) dlat): its centre is half a cell in.
   return { rows: h.rows, cols: h.cols, cover, height, groundShare, row0: "south", calibration: h.cover_calibration,
     x0: X(h.bounds.west + h.dlon / 2), z0: Z(h.bounds.south + h.dlat / 2), dx: h.dlon * M_EAST, dz: -h.dlat * M_NORTH };

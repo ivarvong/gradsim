@@ -19,7 +19,9 @@ public domain or published for unrestricted use; credits are given as the publis
 | Sky per-channel coefficients (hero `shaders/common.js` medium(): Rayleigh and ozone per sRGB channel) | fitted offline to a spectral model built from the tables in E. Bruneton, precomputed_atmospheric_scattering `atmosphere/demo/demo.cc` (ASTM G-173 solar spectrum binned; Serdyuchenko et al. 2014 ozone cross sections at 233 K, binned) and the CIE 1931 2 degree observer (via the colour-science package); only the six fitted numbers are in the repository (the fit: lead notebook `spec/fit2.py`) | BSD-3-Clause (Bruneton demo); ASTM G-173 and the ozone data are published reference spectra; CIE 1931 CMFs freely usable |
 | Terrain (regions) | USGS 3D Elevation Program (3DEP): 1/3", 1" and 1 m DEMs; NOAA NGS GEOID18 | public domain |
 | Trees and canopy | USGS 3DEP lidar point clouds (Entwine Point Tiles, AWS Open Data `usgs-lidar-public`) | public domain |
-| Aerial imagery | USDA National Agriculture Imagery Program (NAIP), through USGS The National Map | public domain |
+| Aerial imagery (in the repository: the fallback) | USDA National Agriculture Imagery Program (NAIP), NY 2019 and CT 2023, through USGS The National Map | public domain |
+| Aerial imagery, 0.6 m (the ground pyramid, hosted outside the repository) | USDA NAIP, 4 bands, 0.6 m: New York 2024 (flown 2 July and 13 September 2024) and, in New York's hole east of 73.6236 W, Connecticut 2025 (4 July 2025); cloud-optimised GeoTIFF quarter-quads from Microsoft Planetary Computer (STAC collection `naip`, anonymous) | public domain; the files' own tag: "Imagery has been placed in the public domain ... Please credit 'NAIP imagery provided by USDA Farm Service Agency'" |
+| Haze reference for that pyramid (no pixel of it is shipped: only a 250 m grid of dark-level offsets measured against it) | ESA WorldCover 10 m 2021 v200 Sentinel-2 RGBNIR annual composite (AWS Open Data `esa-worldcover-s2`) | CC BY 4.0: "(c) ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium" |
 | Water | USGS National Hydrography Dataset (NHD) | public domain |
 | Land cover | MRLC Annual NLCD (Collection 1.2, 2025) | public domain |
 | Roads and streets | US Census Bureau TIGER/Line 2025 | public domain |
@@ -157,6 +159,35 @@ the Dessain project and the 2018 Cedar Creek pressed leaves (CC BY-SA); the Ceda
 (GFDL); PROSPECT-D's coefficients (Feret et al. 2017: the article is under Elsevier's text-and-data-mining licence;
 the authors' `prospect` R package is GPL-3, `prosail` GPL-3, `ccrtm` GPL >= 2).
 
+### The ground pyramid's photograph (`bake/ground_fetch.py`, `bake/ground_ref.py`, `bake/ground.py`)
+
+- **What it is.** The most recent leaf-on NAIP: 25 quarter-quads cover the terrain tile (22 New York 2024, 3 Connecticut
+  2025); 15 are baked at their full 0.6 m (73.8125-73.625 W, the tile's whole height), the rest from their 2.4 m
+  overviews. Each quad's SHA-256 and size are in the pyramid's `bake.json`. New York 2021 is leaf-off and was not used.
+- **What was done to it.** Resampled once to the tile's latitude-longitude grid (bicubic, linear light); a gain and an
+  offset per quad and band so that overlapping quads agree (1.4 % left at worst, from 11.4 %); a haze offset on a
+  250 m grid, measured against the Sentinel-2 composite's dark level; one gain per band over the whole mosaic so that
+  its mean equals the repository's imagery (the albedo scale and the seam to the continental base were set against
+  that); parked aircraft, vehicles and taxiway lines inpainted off the FAA taxiway and apron polygons, as before.
+  Nothing else: no sharpening, no shadow removal.
+- **The light in it is the photograph's, not the simulator's.** NAIP records the date of a flight, not the time
+  (the catalogue's 16:00Z is a placeholder). Shadows in the New York frames fall to the north-west: a morning Sun
+  in the south-east [seen in the frames; the azimuth was not measured]. Under the simulator's Sun at any other
+  hour the photographed shadows of trees and buildings point the wrong way, and at night they are still there.
+  The shader lifts photographed shadow a little (`layers/terrain.js`); it does not remove it.
+- **It is not reflectance.** NAIP pixels are display values. The mean is set (0.10 albedo after the page's scale);
+  colour ratios are the camera's.
+- **Trees and buildings are in the photograph** as flat images (and lean: NAIP is not a true orthophoto). The 3D
+  trees and buildings stand on top of their own pictures.
+
+### Licences this project accepts
+
+Public domain, or permissive with attribution only (CC BY 4.0, CDLA-Permissive, the Copernicus Sentinel and DEM
+licences). Nothing share-alike (ODbL, CC BY-SA) and nothing non-commercial. **OpenStreetMap (ODbL) is not used
+anywhere**: no bake script reads it and no product derives from it (roads are Census TIGER, buildings USA Structures,
+water NHD). If it ever were, ODbL would require attribution and that any database derived from it be offered under
+ODbL too.
+
 ## Aircraft and physics sources
 
 - **Cessna 172P.** The FAA Type Certificate Data Sheet 3A12 (`docs/sources/faa-tcds-3a12-rev89.pdf`) is a US-government
@@ -202,6 +233,14 @@ and nothing else about the site or the reader.
 - `tape-host.js`: the Tape host (github.com/ivarvong/tape), MIT, `web/vendor/tape-LICENSE.txt`.
 
 Both are bundled unmodified; `bake/vendor_ephem.sh` and `tape/build.sh` regenerate them.
+
+- `basis_transcoder.js`, `basis_transcoder.wasm`: the Basis Universal transcoder (github.com/BinomialLLC/basis_universal,
+  tag `v2_50`, `webgl/transcoder/build/`), **Apache-2.0** (`web/vendor/basis-LICENSE.txt`), unmodified. It turns the
+  ground pyramid's KTX2 tiles into the GPU's own block format, in a worker, and is fetched only when a pyramid is
+  configured. It is the one vendored module that is not MIT: Apache-2.0 is permissive (no copyleft; keep the licence
+  and notices), but if the rule is MIT only, the alternative is to bake ASTC, BC7 and ETC2 tiles directly and ship
+  no transcoder, at three times the storage. The bake-time encoder (`basisu`, same repository and licence) is a tool
+  and is not distributed.
 
 ## No affiliation
 

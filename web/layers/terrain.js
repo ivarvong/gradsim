@@ -191,7 +191,7 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
     // Where the finest photo here is magnified (a texel over more than about two pixels: level 5's 3.6 m seen from
     // 1,500 ft), its blur reads as fog: grain at a third of a texel, stronger on vegetation (crowns), CHOSEN 12 %.
     {
-      float texel = ${(115.57).toFixed(2)} / exp2(max(imgFinest(uv), 0.0));
+      float texel = u_imgLod.y / exp2(max(imgFinest(uv), 0.0));
       float mag = texel / max(foot, 1e-3);
       float w = smoothstep(1.5, 4.0, mag) * photo.a;
       if (w > 0.0) {
@@ -233,12 +233,40 @@ Ground groundMaterial(vec3 p, vec2 cell, vec3 tint, vec4 nOver) {
       float dEye = distance(p, eyeT.xyz);
       a *= 1.0 - 0.3 * grassy * min(1.0, 20.0 / (dEye * dEye)) * step(0.5, misc.w);      // no blades on the low tier
     }
-    if (near > 0.0) {
-      float fine = DETAIL(3.1, 0.0).r - 0.5, finer = DETAIL(0.83, 0.0).g - 0.5;
-      a *= 1.0 + near * (0.25 * fine + 0.35 * finer) * (1.0 - grassy);
+    // Hard and bare surfaces, where the photograph is magnified (a texel of it over more than a pixel: under about
+    // 300 ft with the 0.6 m pyramid). ILLUSTRATIVE detail on a MEASURED colour: the photo still gives each place its
+    // colour; what is added is the surface's own grain, with a mean of one, and a relief for the light to rake.
+    // The material is read from the photo's colour here: grey and dark is asphalt, grey and mid is concrete, warm is
+    // bare soil or gravel, under canopy is leaf litter; bright greys (roofs, paint) and water get nothing.
+    // Tiling: each octave is the detail texture turned by its own angle (TURNED), two octaves a material.
+    vec3 relief = vec3(0.0);
+    float close = smoothstep(0.7, 2.5, (u_imgLod.y / exp2(max(imgFinest(uv), 0.0))) / max(foot, 1e-3)) * photo.a;
+    if (close > 0.0) {
+      float mx = max(a.r, max(a.g, a.b)), mn = min(a.r, min(a.g, a.b)), sat = (mx - mn) / max(mx, 1e-4);
+      float hard = (1.0 - grassy) * (1.0 - trees);
+      float grey = hard * (1.0 - smoothstep(0.12, 0.28, sat));
+      float asphalt = grey * (1.0 - smoothstep(0.075, 0.125, lum));
+      float concrete = grey * smoothstep(0.085, 0.14, lum) * (1.0 - smoothstep(0.26, 0.38, lum));
+      float soil = hard * smoothstep(0.14, 0.32, sat) * step(a.b, a.g) * step(a.g * 0.97, a.r);
+      float litter = trees * (1.0 - grassy) * step(0.5, u_coverOn);
+      float any = max(max(asphalt, concrete), max(soil, litter));
+      if (any > 0.002) {
+        // Height (0..1) at p and a step east and south of it, for the relief: fine at 0.19 m a tile repeat's
+        // 1/256 (features of 2 to 10 cm), coarse at 1.3 m (patches, settlement, raked gravel).
+        #define SURF(q) (0.55 * textureGrad(u_detail, mat2(0.8, 0.6, -0.6, 0.8) * (q) / 0.19 + 0.31, mat2(0.8, 0.6, -0.6, 0.8) * pdx / 0.19, mat2(0.8, 0.6, -0.6, 0.8) * pdy / 0.19).r + 0.45 * textureGrad(u_detail, mat2(0.28, 0.96, -0.96, 0.28) * (q) / 1.3 + 0.67, mat2(0.28, 0.96, -0.96, 0.28) * pdx / 1.3, mat2(0.28, 0.96, -0.96, 0.28) * pdy / 1.3).g)
+        float h0 = SURF(p.xz), hx = SURF(p.xz + vec2(0.02, 0.0)), hz = SURF(p.xz + vec2(0.0, 0.02));
+        float wide = DETAIL(7.3, 0.19).g - 0.5;                       // tar patches, slab-to-slab tone, damp ground
+        float tone = asphalt * (0.34 * (h0 - 0.5) + 0.16 * wide) + concrete * (0.16 * (h0 - 0.5) + 0.12 * wide)
+                   + soil * (0.42 * (h0 - 0.5) + 0.2 * wide) + litter * 0.5 * (h0 - 0.5);
+        a *= 1.0 + close * tone;
+        // Relief: millimetres to a centimetre of height over the 2 cm step (CHOSEN slopes of at most 0.06 on asphalt,
+        // 0.03 on concrete, 0.14 on soil and litter): enough for a low Sun to rake, invisible at noon.
+        float amp = asphalt * 0.0012 + concrete * 0.0006 + soil * 0.0028 + litter * 0.0028;
+        relief = close * amp / 0.02 * vec3(h0 - hx, 0.0, h0 - hz);
+      }
     }
     albedo = mix(albedo, a, photo.a);
-    n = normalize(mix(vec3(0.0, 1.0, 0.0), n, mix(1.0, ${NORMAL_WEIGHT}, photo.a)));
+    n = normalize(mix(vec3(0.0, 1.0, 0.0), n, mix(1.0, ${NORMAL_WEIGHT}, photo.a)) + relief);
   }
   G.albedo = albedo; G.n = n; G.trees = trees; G.impervious = impervious; G.photo = photo; G.lawn = lawnOut;
   return G;
@@ -478,13 +506,13 @@ export function* terrainLayerSteps({ gl, frame, tile, detail, surroundings, cove
             const arr = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, arr);
             gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
             gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-            stubs = { array: arr, pages: t2(gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, new Uint16Array(1)) };
+            stubs = { array: arr, pages: t2(gl.R32UI, gl.RED_INTEGER, gl.UNSIGNED_INT, new Uint32Array(1)) };
           }
           gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgArray); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stubs.array);
           gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgPages); gl.bindTexture(gl.TEXTURE_2D, stubs.pages);
         }
         if (img?.stream) {
-          gl.uniform1f(U.u_imgScale, img.scale); gl.uniform2f(U.u_imgTexel0, 240, 240);
+          gl.uniform1f(U.u_imgScale, img.scale); img.uniforms(U);
           gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgArray); gl.bindTexture(gl.TEXTURE_2D_ARRAY, img.stream.array);
           gl.activeTexture(gl.TEXTURE0 + UNITS.u_imgPages); gl.bindTexture(gl.TEXTURE_2D, img.stream.pages);
         }

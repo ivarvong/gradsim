@@ -349,6 +349,9 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   const colorArray = createTileArray(gl, { size: 256, mips: 4, internal: gl.SRGB8_ALPHA8, layers: TIERS[tierName].imagery.layers - GLOBE_REGION.color, anisotropy: caps.anisotropy });
   const imagery = imageryLayer({ ...ctx, base: options.base ?? "world/", anchorHeight: anchor.elevation, tier: () => f.tier, shared: () => ({ array: colorArray, scheduler, reserve: GLOBE_REGION.quota }) });
   roads.photo = () => imagery.on;
+  // With the 0.6 m ground pyramid in its own compressed array (gfx/ground.js), the shared photo array holds only the
+  // continental base's tiles in a region's frame (GLOBE_REGION.quota of them, and the spare the plan always left).
+  const photoLayers = () => (imagery.stream?.ground && f.regionLayers !== false ? GLOBE_REGION.quota + GLOBE_REGION.color : f.tier.imagery.layers - GLOBE_REGION.color);
   yield "ground";
   let objects = null;
   const clouds_ = cloudLayer(ctx);
@@ -492,7 +495,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
     setTier(name, step = govStep) {
       if (!TIERS[name]) throw new Error("no tier " + name);
       tierName = name; govStep = step && step.tier === name ? step : null; f.tier = effective(name);
-      colorArray.resize(f.tier.imagery.layers - GLOBE_REGION.color);
+      colorArray.resize(photoLayers());
     },
     /**
      * Wait, without holding the main thread, for the driver to compile the programs made so far (gfx/gl.js
@@ -744,7 +747,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
       bindShared();
       // Far from the region (the floating frame), only the sky, the clouds and the continental base are drawn.
       const drawn = (layer) => layer.on && (pick.region || layer === sky_ || layer === clouds_ || layer === globe);
-      colorArray.pool.tick();
+      colorArray.resize(photoLayers()); colorArray.pool.tick();
       for (const layer of layers) if (drawn(layer) && layer.prepare) { t0 = clock(); layer.prepare(f); timing[layer.id] = clock() - t0; }
       // The streaming scheduler: cancel the stale, start the most wanted, upload within the frame's budget.
       t0 = clock(); scheduler.pump(); timing.stream = clock() - t0;

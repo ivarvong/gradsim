@@ -710,7 +710,7 @@ function closeBrief() { sheetOpen("brief", false); briefShown = false; if (brief
 // The flight waits while the briefing is up: reading it does not cost the take-off roll or the approach. Not under
 // automation (navigator.webdriver): the checks load the page and fly without dismissing anything.
 let briefHeld = false;
-function holdForBrief() { if (navigator.webdriver || paused || !core) return; briefHeld = true; setPaused(true, true); }
+function holdForBrief() { if (navigator.webdriver || paused || !core) return; briefHeld = true; setPaused(true, true); settleUntil = performance.now() + 60000; }   // the world streams in behind the sheet
 tap("briefGo", () => { closeBrief(); setPaused(false); });
 // The key help (the ? key, F1, or the menu): every key of this aircraft, grouped, from the table the handler reads
 // (keys.js). It does not pause the flight; Escape, the same key, Done or a click on the view closes it.

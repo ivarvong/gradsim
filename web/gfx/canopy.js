@@ -7,21 +7,24 @@
 // evergreen one (the leaf-off ground share decides how much of each), keeping the photo's texture of crowns and gaps.
 // It appears by the same screen-space noise with which the impostors disappear (gfx/forest.js), so the hand-over has no
 // line. Measured: heights and cover. Derived: the colour's season.
+// Where the bake closed part of a cell (water, pavement, a building: bake/treemask.py, canopy.closed) that part carries no
+// canopy here either, and the surface ends where under half of the 75 m about a point is open canopy: at a straight shore
+// or wood edge that is the edge itself (the share falls linearly across it), not a skirt sloping out over the lake.
 import { program, linked } from "./gl.js";
 import { COMMON_GLSL, FRAME_GLSL } from "./shading.js";
 import { IMAGERY_GLSL } from "./imagery.js";
 
-import { SHELL_STEP } from "../objectgeom.js";
-export { SHELL_STEP };
+import { EDGE } from "../objectgeom.js";
+export { SHELL_STEP, shellNodes } from "../objectgeom.js";
 
 const VS = `#version 300 es
-in vec3 a_pos; in vec2 a_attr;     // scene position (raised), cover, evergreen share
+in vec3 a_pos; in vec3 a_attr;     // scene position (raised), cover, evergreen share, share of the 75 m about it that is open canopy
 ${FRAME_GLSL}
-out vec3 v_pos; out vec2 v_attr;
+out vec3 v_pos; out vec3 v_attr;
 void main() { v_pos = a_pos; v_attr = a_attr; gl_Position = viewProj * vec4(a_pos, 1.0); }`;
 const FS = `#version 300 es
 precision highp float;
-in vec3 v_pos; in vec2 v_attr;
+in vec3 v_pos; in vec3 v_attr;
 ${COMMON_GLSL}
 ${IMAGERY_GLSL}
 uniform vec2 u_fade;          // impostor distance, its fade width: the shell is drawn where the impostors are not
@@ -34,6 +37,7 @@ void main() {
   float fade = smoothstep(u_fade.x - u_fade.y, u_fade.x, d);
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   if (noise <= 1.0 - fade) discard;     // the impostors keep noise <= 1 - fade (forest.js): the shell takes the rest
+  if (v_attr.z < ${(EDGE - 0.05).toFixed(2)} + 0.1 * noise) discard;   // the wood's edge, dithered over a tenth
   vec3 n = normalize(cross(dFdx(v_pos), dFdy(v_pos)));
   if (n.y < 0.0) n = -n;
   vec2 g = gridOf(v_pos.xz) / (gridSize.xy - 1.0);
@@ -63,9 +67,9 @@ export async function createCanopyShell(gl, geo) {
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
-  for (const [name, size, at] of [["a_pos", 3, 0], ["a_attr", 2, 12]]) {
+  for (const [name, size, at] of [["a_pos", 3, 0], ["a_attr", 3, 12]]) {
     const loc = gl.getAttribLocation(prog.p, name);
-    if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 20, at); }
+    if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 24, at); }
   }
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
   gl.bindVertexArray(null);
@@ -78,7 +82,7 @@ export async function createCanopyShell(gl, geo) {
       gl.uniform2f(prog.uniforms.u_fade, fade[0], fade[1]);
       gl.uniform1f(prog.uniforms.u_imageryOn, img?.on ? 1 : 0);
       gl.uniform1f(prog.uniforms.u_imgScale, img?.scale ?? 1);
-      if (prog.uniforms.u_imgTexel0) gl.uniform2f(prog.uniforms.u_imgTexel0, 240, 240);
+      img?.uniforms?.(prog.uniforms);
       gl.uniform3f(prog.uniforms.u_leafOff, ...colours.leafOff);
       gl.uniform3f(prog.uniforms.u_evergreen, ...colours.evergreen);
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);

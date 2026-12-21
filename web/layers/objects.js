@@ -99,6 +99,7 @@ void main() {}`;
 /** One canopy cell's values: height (m), crown cover (0..1), leaf-off ground share (0.04, 0.12, 0.2 or 0.3). */
 export const canopyCell = (canopy, k) => ({ h: canopy.height[k], cover: ((canopy.packed[k] >> 2) & 7) / 7, share: ((canopy.packed[k] & 3) + 0.5) * 0.08 });
 
+export { openShare } from "../objectgeom.js";
 /**
  * Crown radius against height from the measured trees (DERIVED allometry for the trees beyond the window): the
  * median radius in 2 m height bins, filled from neighbours. Returns radiusAt(h). Pure.
@@ -115,7 +116,8 @@ export function allometry(heights, radii) {
  * Trees DERIVED from the canopy grid for one area: in each 15 m cell with canopy over 4 m and cover over 15 %, as many
  * crowns of the allometric radius as fill the cover (packing 1.15, CHOSEN), at seeded positions in the cell, the tallest
  * at the cell's measured canopy height and the rest 72-100 % of it; evergreen with the probability the window's measured
- * crowns had at the cell's level of leaf-off ground share (bake/wide.py calibration). `cells(fn)` visits the canopy cells
+ * crowns had at the cell's level of leaf-off ground share (bake/wide.py calibration). A position in a quarter of the cell
+ * that the bake closed (water, pavement, a building: canopy.closed) is skipped. `cells(fn)` visits the canopy cells
  * [i, j, lat, lon]; `keep(lat, lon)` filters positions. Returns arrays. Pure; tested.
  */
 export function deriveTrees(canopy, radiusAt, visit, keep) {
@@ -126,9 +128,11 @@ export function deriveTrees(canopy, radiusAt, visit, keep) {
     const k = i * header.cols + j, { h, cover, share } = canopyCell(canopy, k);
     if (h < 4 || cover < 0.15) return;
     const r0 = radiusAt(h), n = cover * header.cell_m * header.cell_m / (Math.PI * r0 * r0) * 1.15;
-    const count = Math.floor(n + hash(i * 7 + 1, j * 13 + 5));
+    const count = Math.floor(n + hash(i * 7 + 1, j * 13 + 5)), closed = canopy.closed ? canopy.closed[k] : 0;
     for (let t = 0; t < count; t++) {
       const a = hash(i * 31 + t, j * 17 + 3), b = hash(i * 11 + 7, j * 29 + t);
+      // Not in water, on pavement or in a building: the bake closed those quarters of the cell (bake/treemask.py).
+      if (closed && (closed >> (Math.floor(a * 4) * 4 + Math.floor(b * 4))) & 1) continue;
       const lat = header.bounds.south + (i + a) * header.dlat, lon = header.bounds.west + (j + b) * header.dlon;
       if (!keep(lat, lon)) continue;
       const th = h * (t === 0 ? 1 : 0.72 + 0.28 * hash(i + t * 3, j + 101));
