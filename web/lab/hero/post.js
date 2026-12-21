@@ -21,7 +21,7 @@ import { fullscreenPipeline, tex, shader } from "./gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "./shaders/common.js";
 import { createDof, lensCoc } from "./dof.js";
 import { cloudShadowWGSL } from "./clouds/index.js";
-import { cameraFromQuery, psfWeights, meterHistogram, adapt, exposureOf, isoFor, cameraReadout, gradeLut, LUT_N, HIST_BINS, HIST_MIN, HIST_MAX } from "./camera.js";
+import { cameraFromQuery, psfWeights, meterHistogram, adapt, exposureOf, isoFor, cameraReadout, gradeLut, LUT_N, HIST_BINS, HIST_MIN, HIST_MAX, LTM_GREY } from "./camera.js";
 
 const MB_TILE = 20;   // McGuire 2012: tile size k = the largest blur radius in pixels (half-vector clamp)
 const GHOSTS = 8;
@@ -114,7 +114,7 @@ struct Cam {
   c: vec4f,   // grade on, flare on, sun diffraction on, PSF bloom on (0: the old mix)
   d: vec4f,   // sensor height (mm), PSF total (scattered share), flat veil weight, aperture blades
   e: vec4f,   // aperture rotation (rad), electrons at saturation per output pixel at ISO 100, read noise (e-), flare scale
-  f: vec4f,   // blade roundness (0 polygon .. 1 circle), 0, 0, 0
+  f: vec4f,   // blade roundness (0 polygon .. 1 circle), local tone mapping strength, its threshold (log2), its knee (EV)
   g: array<vec4f, ${2 * GHOSTS}>,   // per ghost: (axis position, radius (frame heights), roundness, 0), (rgb energy share, 0)
 }
 `;
@@ -186,6 +186,62 @@ var<workgroup> local: array<atomic<u32>, ${HIST_BINS}>;
   }
   workgroupBarrier();
   if (li < ${HIST_BINS}u) { let v = atomicLoad(&local[li]); if (v > 0u) { atomicAdd(&bins[li], v); } }
+}`;
+
+// ---- local tone mapping: a bilateral grid of log luminance (Chen, Paris & Durand 2007, "Real-time edge-aware image
+// processing with the bilateral grid", SIGGRAPH; the base/detail split of Durand & Dorsey 2002, "Fast bilateral
+// filtering for the display of high-dynamic-range images"). The grid's cells are LTM_CELL x LTM_CELL output pixels by
+// LTM_Z bins of log2 luminance; each holds the sum of log2 luminance and the count of the pixels that fall in it.
+// Blurred and sliced at a pixel's own luminance, it gives that pixel's base layer: the local mean of its own
+// brightness level, which does not bleed across strong edges (an afterburner core and the dark sky beside it).
+// The final pass compresses only the base above a threshold, so the detail (and the colour) of a bright emitter
+// survives while the rest of the frame keeps the exposure the meter chose.
+export const LTM_CELL = 32, LTM_Z = 16, LTM_MIN = -16, LTM_MAX = 12;
+const LTM_BIN = (LTM_MAX - LTM_MIN) / LTM_Z;
+const LTM_SPLAT_CS = /* wgsl */`
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> grid: array<vec2f>;
+var<workgroup> sumL: array<atomic<u32>, ${LTM_Z}>;
+var<workgroup> cnt: array<atomic<u32>, ${LTM_Z}>;
+@compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) l: vec3u,
+    @builtin(local_invocation_index) li: u32, @builtin(num_workgroups) nw: vec3u) {
+  if (li < ${LTM_Z}u) { atomicStore(&sumL[li], 0u); atomicStore(&cnt[li], 0u); }
+  workgroupBarrier();
+  let size = textureDimensions(src);
+  // Each thread: a 2 x 2 block of the cell's 32 x 32 pixels (every pixel counts: a small emitter must reach the grid).
+  for (var k = 0u; k < 4u; k++) {
+    let p = wg.xy * ${LTM_CELL}u + l.xy * 2u + vec2u(k & 1u, k >> 1u);
+    if (all(p < size)) {
+      let c = textureLoad(src, vec2i(p), 0).rgb;
+      let ll = clamp(log2(max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-12)), ${LTM_MIN}.0, ${LTM_MAX}.0 - 1e-3);
+      let b = u32((ll - ${LTM_MIN}.0) / ${LTM_BIN});
+      // Fixed point, 1/64 EV: at most 1024 pixels x 28 EV x 64 per bin, far inside u32.
+      atomicAdd(&sumL[b], u32((ll - ${LTM_MIN}.0) * 64.0 + 0.5));
+      atomicAdd(&cnt[b], 1u);
+    }
+  }
+  workgroupBarrier();
+  if (li < ${LTM_Z}u) {
+    grid[(wg.y * nw.x + wg.x) * ${LTM_Z}u + li] = vec2f(f32(atomicLoad(&sumL[li])) / 64.0, f32(atomicLoad(&cnt[li])));
+  }
+}`;
+// The grid blurred by [1 2 1] in x, y and z at once (a 3 x 3 x 3 binomial: sigma one cell, one bin): the spatial and
+// range kernels of the bilateral filter. CHOSEN: wide enough that the base is smooth (no blocks), narrow enough that
+// a 30 px emitter is its own base.
+const LTM_BLUR_CS = /* wgsl */`
+@group(0) @binding(0) var<storage, read> grid: array<vec2f>;
+@group(0) @binding(1) var<storage, read_write> blurred: array<vec2f>;
+@group(0) @binding(2) var<uniform> dims: vec4u;
+@compute @workgroup_size(8, 8, 1) fn main(@builtin(global_invocation_id) g: vec3u) {
+  if (g.x >= dims.x || g.y >= dims.y || g.z >= ${LTM_Z}u) { return; }
+  var acc = vec2f(0.0);
+  for (var dz = -1; dz <= 1; dz++) { for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+    let q = vec3i(g) + vec3i(dx, dy, dz);
+    if (any(q < vec3i(0)) || q.x >= i32(dims.x) || q.y >= i32(dims.y) || q.z >= ${LTM_Z}) { continue; }
+    let w = f32((2 - abs(dx)) * (2 - abs(dy)) * (2 - abs(dz)));
+    acc += w * grid[(u32(q.y) * dims.x + u32(q.x)) * ${LTM_Z}u + u32(q.z)];
+  } } }
+  blurred[(g.y * dims.x + g.x) * ${LTM_Z}u + g.z] = acc;
 }`;
 
 // ---- motion blur (McGuire, Hennessy, Bukowski & Osman 2012) ----
@@ -360,6 +416,24 @@ const FINAL_FS = FRAME_WGSL + CAM_WGSL + /* wgsl */`
 @group(0) @binding(4) var<uniform> C: Cam;
 @group(0) @binding(5) var lensT: texture_2d<f32>;
 @group(0) @binding(6) var lutT: texture_3d<f32>;
+@group(0) @binding(7) var<storage, read> ltmG: array<vec2f>;
+
+// The bilateral grid sliced at (pixel, own log2 luminance ll): the base layer in log2 luminance (ll where empty).
+fn ltmBase(uv: vec2f, ll: f32, size: vec2f) -> f32 {
+  let dims = vec2i((vec2u(size) + ${LTM_CELL - 1}u) / ${LTM_CELL}u);
+  let gp = uv * size / ${LTM_CELL}.0 - 0.5;
+  let gz = clamp((ll - ${LTM_MIN}.0) / ${LTM_BIN} - 0.5, 0.0, ${LTM_Z - 1}.0);
+  let i0 = vec2i(floor(gp)); let f = gp - floor(gp);
+  let z0 = i32(floor(gz)); let fz = gz - floor(gz);
+  var acc = vec2f(0.0);
+  for (var k = 0; k < 8; k++) {
+    let o = vec3i(k & 1, (k >> 1) & 1, k >> 2);
+    let q = clamp(i0 + o.xy, vec2i(0), dims - 1); let qz = min(z0 + o.z, ${LTM_Z - 1});
+    let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1) * select(1.0 - fz, fz, o.z == 1);
+    acc += w * ltmG[(q.y * dims.x + q.x) * ${LTM_Z} + qz];
+  }
+  return select(ll, ${LTM_MIN}.0 + acc.x / acc.y, acc.y > 0.05);
+}
 
 // AgX (Troy Sobotka), the minimal fit by Benjamin Wrensch, with the "punchy"-leaning look applied in log space.
 fn agxContrast(x: vec3f) -> vec3f {
@@ -610,6 +684,15 @@ fn blade(a: f32, n: f32, rot: f32, r: f32) -> f32 {
     c = max(c + sd * (0.837 * g0 + 0.548 * vec3f(g1, g2, g3)), vec3f(0.0));
   }
 
+  // ---- local tone mapping: the base layer above C.f.z (log2) is compressed toward C.f.z + C.f.w, C.f.y of the way;
+  // the gain multiplies the pixel (detail and colour kept). Off: C.f.y = 0. ----
+  if (C.f.y > 0.0) {
+    let ll = log2(max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-12));
+    let B = ltmBase(i.uv, ll, vec2f(size));
+    let d = max(B - C.f.z, 0.0);
+    c *= exp2(C.f.y * (d / (1.0 + d / C.f.w) - d));
+  }
+
   var o: vec3f;
   if (F.look.x < 0.5) { o = agxHue(c, C.b.w); } else if (F.look.x < 1.5) { o = aces(c * 0.6); } else { o = c / (1.0 + c); }
   o = oetf(clamp(o, vec3f(0.0), vec3f(1.0)));
@@ -623,7 +706,7 @@ fn blade(a: f32, n: f32, rot: f32, r: f32) -> f32 {
   return vec4f(o, 1.0);
 }`;
 
-export const WGSL = { taa: TAA_FS, down: DOWN_FS, up: UP_FS, final: FINAL_FS, hist: HIST_CS, mbVel: MB_VEL_FS, mbTile: MB_TILE_FS, mbGather: MB_GATHER_FS, lens: LENS_FS };
+export const WGSL = { taa: TAA_FS, down: DOWN_FS, up: UP_FS, final: FINAL_FS, hist: HIST_CS, "ltm.splat": LTM_SPLAT_CS, "ltm.blur": LTM_BLUR_CS, mbVel: MB_VEL_FS, mbTile: MB_TILE_FS, mbGather: MB_GATHER_FS, lens: LENS_FS };
 
 /**
  * Thin-film reflectance of one quarter-wave MgF2 layer (n 1.38) on glass (n `glass`), designed for wavelength l0 (um),
@@ -690,6 +773,14 @@ export async function createPost(gpu, frameBuffer, sizes) {
   const pMbTile = await fullscreenPipeline(gpu, "mb tile", MB_TILE_FS, [F16]);
   const pMbNb = await fullscreenPipeline(gpu, "mb neighbour", MB_TILE_FS, [F16], { entry: "fsNeighbor" });
   const pMb = await fullscreenPipeline(gpu, "mb", MB_GATHER_FS, [F16]);
+  const pLtmSplat = device.createComputePipeline({ label: "ltm splat", layout: "auto", compute: { module: await shader(gpu, "ltm splat", LTM_SPLAT_CS), entryPoint: "main" } });
+  const pLtmBlur = device.createComputePipeline({ label: "ltm blur", layout: "auto", compute: { module: await shader(gpu, "ltm blur", LTM_BLUR_CS), entryPoint: "main" } });
+  const LG = [Math.ceil(ow / LTM_CELL), Math.ceil(oh / LTM_CELL)], ltmBytes = LG[0] * LG[1] * LTM_Z * 8;
+  const ltmRaw = device.createBuffer({ label: "ltm grid", size: ltmBytes, usage: GPUBufferUsage.STORAGE });
+  const ltmBlur = device.createBuffer({ label: "ltm grid blurred", size: ltmBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const ltmDims = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(ltmDims, 0, new Uint32Array([LG[0], LG[1], LTM_Z, 0]));
+  const ltmBlurGroup = device.createBindGroup({ layout: pLtmBlur.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ltmRaw } }, { binding: 1, resource: { buffer: ltmBlur } }, { binding: 2, resource: { buffer: ltmDims } }] });
   const pHist = device.createComputePipeline({ label: "histogram", layout: "auto", compute: { module: await shader(gpu, "histogram", HIST_CS), entryPoint: "main" } });
 
   // The camera uniform.
@@ -730,11 +821,18 @@ export async function createPost(gpu, frameBuffer, sizes) {
   let finalGroups = null, dofFinal = null;
   const finalGroup = (i) => {
     finalGroups ??= new Map();
-    if (!finalGroups.has(i)) finalGroups.set(i, device.createBindGroup({ layout: pFinal.getBindGroupLayout(0), entries: [U, { binding: 1, resource: srcView(i) }, { binding: 2, resource: views.up[0] }, { binding: 3, resource: lin }, { binding: 4, ...CB }, { binding: 5, resource: views.lens }, { binding: 6, resource: (lutName !== "neutral" && lutTex ? lutTex : lutDummy).createView({ dimension: "3d" }) }] }));
+    if (!finalGroups.has(i)) finalGroups.set(i, device.createBindGroup({ layout: pFinal.getBindGroupLayout(0), entries: [U, { binding: 1, resource: srcView(i) }, { binding: 2, resource: views.up[0] }, { binding: 3, resource: lin }, { binding: 4, ...CB }, { binding: 5, resource: views.lens }, { binding: 6, resource: (lutName !== "neutral" && lutTex ? lutTex : lutDummy).createView({ dimension: "3d" }) }, { binding: 7, resource: { buffer: ltmBlur } }] }));
     return finalGroups.get(i);
   };
   const histBuf = device.createBuffer({ size: HIST_BINS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
   const histRead = device.createBuffer({ size: HIST_BINS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  // Splat bind groups by source view (depth of field's output can be rebuilt: keyed by the view object).
+  const ltmSplatCache = new Map();
+  const ltmSplatGroup = (i) => {
+    const v = srcView(i);
+    if (!ltmSplatCache.has(v)) ltmSplatCache.set(v, device.createBindGroup({ layout: pLtmSplat.getBindGroupLayout(0), entries: [{ binding: 0, resource: v }, { binding: 1, resource: { buffer: ltmRaw } }] }));
+    return ltmSplatCache.get(v);
+  };
   const histGroups = [0, 1].map((h) => device.createBindGroup({ layout: pHist.getBindGroupLayout(0), entries: [{ binding: 0, resource: views.hist[h] }, { binding: 1, resource: { buffer: histBuf } }] }));
   const [mw, mh] = dim(levels - 1);
   const rowBytes = Math.ceil(mw * 8 / 256) * 256;
@@ -809,7 +907,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
       lutName !== "neutral" ? 1 : 0, cam.flare ? 1 : 0, cam.sunPsf ? 1 : 0, cam.psf ? 1 : 0,
       sensorH, psf.total, psf.flat, blades,
       lens?.rotation ?? 0.3, fw, rn, cam.flareGain ?? 1,
-      Math.min(1, Math.max(0, (3 - Math.log2(N)) / 2.5)), 0, 0, 0], 0);
+      Math.min(1, Math.max(0, (3 - Math.log2(N)) / 2.5)), cam.ltm, Math.log2(LTM_GREY) + cam.ltmT, cam.ltmK], 0);
     device.queue.writeBuffer(camBuf, 0, CU);
     return cam;
   }
@@ -867,6 +965,12 @@ export async function createPost(gpu, frameBuffer, sizes) {
         pass.dispatchWorkgroups(Math.ceil(ow / 32), Math.ceil(oh / 32)); pass.end();
         enc.copyBufferToBuffer(histBuf, 0, histRead, 0, HIST_BINS * 4);
         meterPending = true;
+      }
+      if (cam.ltm > 0) {
+        const pass = enc.beginComputePass({ timestampWrites: prof?.writes("ltm") });
+        pass.setPipeline(pLtmSplat); pass.setBindGroup(0, ltmSplatGroup(src)); pass.dispatchWorkgroups(LG[0], LG[1]);
+        pass.setPipeline(pLtmBlur); pass.setBindGroup(0, ltmBlurGroup); pass.dispatchWorkgroups(Math.ceil(LG[0] / 8), Math.ceil(LG[1] / 8), LTM_Z);
+        pass.end();
       }
       if (cam.psf) {
         run(pDown0E, gDown0(pDown0E, src), views.down[0], "bloom");
