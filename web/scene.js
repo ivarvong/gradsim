@@ -37,7 +37,7 @@ const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
 /** Tool flags the page already understands. They ride along; they do not choose a kind by themselves
  *  except that a query of only these (no scene key) is the flight page, as those URLs always were. */
-export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "gpuTrace", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough"];
+export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "gpuTrace", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough", "ltm", "ltmt", "ltmk"];
 /** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids of web/render.js's registry. */
 export const LAYERS = ["sky", "globe", "horizon", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects", "skyline"];
 const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];

@@ -107,7 +107,7 @@ const RAD = Math.PI / 180;
 // is what it is for.
 const SPLIT = typeof location !== "undefined" && new URLSearchParams(location.search).get("split") === "1";
 const DRAWERS = ["terrain", "scenery", "aircraft", "m0", "m1", "m2", "m3"];
-export const PASSES = ["weather0", "weather1", "weather2", "glass-v", "glass-h", "far-shadow", "outer-shadow", "sky-visibility", "stand-splat", "stand-probe", "grass-height", "grass-cull", "tree-cull", "ocean", "water", "aircraft-shadow", "sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "hiz", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "bloom", "final", ...CLOUD_PASSES,
+export const PASSES = ["weather0", "weather1", "weather2", "glass-v", "glass-h", "far-shadow", "outer-shadow", "sky-visibility", "stand-splat", "stand-probe", "grass-height", "grass-cull", "tree-cull", "ocean", "water", "aircraft-shadow", "sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "hiz", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "ltm", "bloom", "final", ...CLOUD_PASSES,
   "shB:base", "shB:m0", "shB:m1", "shB:m2", "shB:m3", ...[0, 1, 2, 3].flatMap((k) => Array.from({ length: 16 }, (_, i) => `shB${k}:s${i}`)), ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`)), "lamps:world"];
 
 /**

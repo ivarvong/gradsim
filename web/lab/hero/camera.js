@@ -63,6 +63,14 @@ export function shutterOf(tv, angle = 180, fps = 60) {
  *   pyramid mix; flare=0; mb=0 motion blur; grain=0; ca=1 chromatic aberration; ana=1 anamorphic streak; hue=0 plain AgX;
  *   blades= aperture blades (0 round; 6 hexagon). See post.js for what each one does.
  */
+/**
+ * Local tone mapping's reference grey (pre-exposed): the auto exposure's daytime key (renderer.js exposureFor puts the
+ * metered average at 0.16). The base layer is compressed from LTM_GREY x 2^ltmT upward, toward 2^ltmK above that:
+ * the default (3 EV, knee 3.5 EV) leaves the frame up to 3 EV over grey alone and brings a source 10 EV over grey to
+ * 5.3 EV over, inside AgX's range (white at about 6.5 EV over grey), so it keeps its hue instead of clipping to white.
+ * CHOSEN. Its cost and look: lead notebook, rounds L01.
+ */
+export const LTM_GREY = 0.16;
 export function cameraFromQuery(Q) {
   const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
   const off = (k) => Q.get(k) === "0", on = (k) => Q.get(k) === "1";
@@ -75,6 +83,8 @@ export function cameraFromQuery(Q) {
     ca: on("ca") ? num("cak", 1) : 0, anamorphic: on("ana") ? num("anak", 1) : 0, huePreserve: num("hue", 1),
     grade: Q.get("grade") ?? "neutral", blades: num("blades", 7), sunPsf: !off("sunpsf"),
     isoMax: num("isomax", 51200), flareGain: num("flarek", 1),
+    // Local tone mapping (post.js): strength 0..1 (?ltm=), threshold in EV over LTM_GREY (?ltmt=), knee in EV (?ltmk=).
+    ltm: num("ltm", 0), ltmT: num("ltmt", 3), ltmK: num("ltmk", 3.5),
   };
 }
 export const defaultCamera = () => cameraFromQuery(new URLSearchParams(""));
