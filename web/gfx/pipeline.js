@@ -208,6 +208,10 @@ export function createPipeline(gl, caps, vao) {
     gl.deleteFramebuffer(ms.fb); ms = null;
   };
   const free = () => { freeSized(); freeMs(); freeCabin(); };
+  // Per sample count: whether the driver completes such a target and the samples it really gives. Asked once (at boot,
+  // `verify`): both questions wait for the GPU to finish what it was given, which at a tier change in flight was most of
+  // a 100 ms frame (59 ms in checkFramebufferStatus alone, gradsim-pacing-2026-12-12).
+  const verified = new Map();
   /** The scene's framebuffer: colour (multisampled renderbuffer, or a texture without MSAA) and depth, `w` x `h`. */
   function sceneTarget(w, h, samples) {
     const fb = gl.createFramebuffer();
@@ -227,13 +231,18 @@ export function createPipeline(gl, caps, vao) {
       tex = texture2d(gl, w, h, fmt.internal, fmt.format, fmt.type);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     }
-    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    let known = verified.get(samples);
+    if (!known) {
+      const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      // The samples the driver actually gave (it may round the request up, or down to what the format supports).
+      let obtained = 0;
+      if (colour) { gl.bindRenderbuffer(gl.RENDERBUFFER, colour); obtained = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES); gl.bindRenderbuffer(gl.RENDERBUFFER, null); }
+      known = { ok, obtained };
+      verified.set(samples, known);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (!ok) throw new Error("scene render target incomplete");
-    // The samples the driver actually gave (it may round the request up, or down to what the format supports).
-    let obtained = 0;
-    if (colour) { gl.bindRenderbuffer(gl.RENDERBUFFER, colour); obtained = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES); gl.bindRenderbuffer(gl.RENDERBUFFER, null); }
-    return { fb, colour, depth: depthRb, tex, samples, obtained, w, h };
+    if (!known.ok) throw new Error("scene render target incomplete");
+    return { fb, colour, depth: depthRb, tex, samples, obtained: known.obtained, w, h };
   }
   /** The targets for a scene of `w` x `h` at tier `t`, the multisampled ones at least `cap` ([w, h]) in size. */
   function allocate(w, h, t, cap) {
@@ -279,6 +288,16 @@ export function createPipeline(gl, caps, vao) {
     fullscreen(gl, vao, out.w, out.h);
   };
   return {
+    /** At boot: make and check a small scene target for each sample count in `list` (the tiers'), so a tier change does not. */
+    verify(list) {
+      for (const n of new Set(list.map((m) => Math.min(m, caps.msaa)))) {
+        if (verified.has(n)) continue;
+        const t = sceneTarget(4, 4, n);
+        for (const rb of [t.colour, t.depth]) if (rb) gl.deleteRenderbuffer(rb);
+        if (t.tex) gl.deleteTexture(t.tex);
+        gl.deleteFramebuffer(t.fb);
+      }
+    },
     /** Counts for the README and checks: the last frame's targets and passes. */
     describe() {
       if (!scene) return null;
