@@ -1,6 +1,31 @@
-# Handoff: final state, 30 November 2026
+# GradSim handoff
 
-## Update 2026-12-13, ship 16 (read this first)
+## 2026-12-21 · Integrated main
+
+Start with `origin/main`. The December 13 ship 16 notes below describe an earlier release.
+This update covers repository integration only. Check the deployment separately before reporting production status.
+
+- Frame pacing and asynchronous startup include `8baf341` and ship 17 integration `627badc`.
+  Run `python3 tools/live_trace.py` and open the printed flight and report URLs. The trace stays on localhost.
+- WebGPU includes the hero renderer, aircraft, vegetation, buildings and clouds. Compare
+  `/?mode=flight&quality=high&r=2` with WebGL2 at `&r=1`. The paused cockpit now redraws on resize.
+  The high-resolution external terrain pyramid remains optional. Standard imagery works from this checkout.
+- C172 flight dynamics include `96d029f`, `f5b34e4` and systems `84cd800`, with the engine refit, instruments,
+  radio navigation, radio audio and checkride integration. The shipped core is `a427ef42` (schema 9, state format 5).
+  See `32558cd` for the autopilot, cruise trim and stall coaching adjustments.
+- Local checks reproduced the WASM build in a second path. Native and WASM fingerprints matched for the four
+  smoke flights, and native and WASM scores agreed for air work and the keyboard circuit. Chrome exercised
+  both renderers at 740 × 949 CSS pixels and 2560 × 1600 device pixels. These are resize and tracing checks,
+  not a sustained frame-rate benchmark.
+- The public validation table has 899 comparisons on this core. 737 passed, 86 missed and 76 are calibration
+  rows. Review `web/validation/validation.json` for the specific discrepancies and sources. Run `./check.sh`
+  to rebuild the table. The simulator is experimental and educational.
+
+Preserved older branches include superseded cabin and input implementations, the separate eclipse mosaic
+and an unfinished cloud prototype. The current measured cockpit, terrain, weather records and visibility
+remain active. Reohm and SwitchOS have separate builds under their own directories.
+
+## Update 2026-12-13, ship 16
 
 Live: version `e6a83816-ed94-4596-8bba-0f326f8636fa` at 100 % since 2026-12-13 05:58:55Z (deployment `786470f4`), main
 `f82159f` (branch `checkride`: FAA-ACS scorer and missions `?mission=`, verifiable result links `#c=`, the gradient coach
