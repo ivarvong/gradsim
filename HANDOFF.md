@@ -17,8 +17,10 @@ This update covers repository integration only. Check the deployment separately 
   smoke flights, and native and WASM scores agreed for air work and the keyboard circuit. Chrome exercised
   both renderers at 740 × 949 CSS pixels and 2560 × 1600 device pixels. These are resize and tracing checks,
   not a sustained frame-rate benchmark.
-- The public validation table has 899 comparisons on this core. 737 passed, 86 missed and 76 are calibration
-  rows. Review `web/validation/validation.json` for the specific discrepancies and sources. Run `./check.sh`
+- The public validation table has 899 comparisons on this core. 751 passed, 72 missed and 76 are calibration
+  rows. In `62d3604` the short-field test pilot changed technique. All 18 landing distances now pass against
+  unchanged limits, with nine replayable flights. The aircraft model is unchanged.
+  Review `web/validation/validation.json` for the specific discrepancies and sources. Run `./check.sh`
   to rebuild the table. The simulator is experimental and educational.
 
 Preserved older branches include superseded cabin and input implementations, the separate eclipse mosaic

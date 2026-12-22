@@ -152,6 +152,17 @@ test("the committed table: unique ids, every row located and sourced, counts tha
     if (r.fly) assert.ok(existsSync(new URL("../web/validation/" + r.fly.tape, import.meta.url)), `${r.fly.tape} is committed`);
   }
   assert.deepEqual(t.counts, { ...countRows(t.rows) });
+  // Each short-field condition has two distances measured on one flight. Missing or
+  // swapped tapes should fail even if every file the emitter did link still exists.
+  const landings = t.rows.filter((r) => r.suite === "c172" && r.item.startsWith("Short-field landing"));
+  assert.equal(landings.length, 18);
+  for (const ft of [0, 4000, 8000]) for (const temp of [0, 20, 40]) {
+    const tape = `flights/c172-short-field-landing-${ft}ft-${temp}c.json`;
+    const pair = landings.filter((r) => r.fly?.tape === tape);
+    assert.equal(pair.length, 2, tape);
+    const { readings } = JSON.parse(readFileSync(new URL("../web/validation/" + tape, import.meta.url), "utf8"));
+    for (const r of pair) assert.equal(readings[r.fly.reading].item, r.item);
+  }
   for (const s of ["c172", "sr71", "kernel", "sky", "world"]) assert.ok(t.counts.suites[s]?.total > 0, `${s} has rows`);
   for (const d of t.rows.flatMap((r) => r.source.documents).filter((d) => d.file)) {
     assert.ok(existsSync(new URL("../" + d.file, import.meta.url)), d.file);
