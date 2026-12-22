@@ -98,7 +98,7 @@ fn flown_landing(scenario: &Scenario, into_wind: f64, approach_kt: f64) -> Landi
             yaw_integral += heading_error * dt;
             track_integral += (across * 0.02 + drift * 0.1) * dt;
         }
-        let bank_target = (-across * 0.03 - drift * 0.2 - track_integral * 0.3).clamp(-0.35, 0.35);
+        let bank_target = (-across * 0.03 - drift * 0.25 - track_integral * 0.3).clamp(-0.35, 0.35);
         let roll = if ground {
             (-s.roll.radians() * 2.0 - s.body_rate[0] * 0.5 + into_wind * (1.0 - ias / (60.0 * KT)).clamp(0.3, 1.0)).clamp(-1.0, 1.0)
         } else {
@@ -107,7 +107,8 @@ fn flown_landing(scenario: &Scenario, into_wind: f64, approach_kt: f64) -> Landi
         let yaw = if ground {
             (-heading_error * 3.0 - across * 0.05 - s.body_rate[2] * 1.0).clamp(-1.0, 1.0)
         } else {
-            (-heading_error * 6.0 - yaw_integral * 2.0 - s.body_rate[2] * 1.5).clamp(-1.0, 1.0)
+            // Dampen yaw through the flare without winding up the rudder against a sustained slip.
+            (-heading_error * 6.0 - yaw_integral * 0.5 - s.body_rate[2] * 2.5).clamp(-1.0, 1.0)
         };
         let (pitch, throttle) = if ground {
             (((0.02 - s.pitch.radians()) * 2.0 - s.body_rate[1] * 0.8 + held_elevator * 0.5).clamp(-1.0, 1.0), 0.0)

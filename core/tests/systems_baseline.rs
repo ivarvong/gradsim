@@ -148,13 +148,15 @@ fn the_motion_through_the_systems_flights() {
     // - start and idle_flaps, since the DME joined the avionics bus (1.0 A, ESTIMATE): in these two the bus is below
     //   the regulator's voltage (cranking; the alternator short at idle), so another load moves it. Shown by setting
     //   the DME's current to zero alone: both return to a7fc7ebb6ee875e0 and aa70d56b204fd70f.
+    // - all six flights now run the combined airframe and systems, including convected slipstream
+    //   and revised high-angle aerodynamics. Both change the resulting motion.
     let now = [
-        0x1fe4_22a4_0efc_29ab_u64,
-        0x8e62_47e1_f461_79ce,
-        0xc63e_7637_4b60_3adb,
-        0x589e_a64f_5c8c_3bd6,
-        0xd3cd_6316_2153_515c,
-        0xf1de_c20e_5cfc_0824,
+        0xbb2d_dc2c_8138_964f_u64,
+        0x49ed_d338_2056_51ea,
+        0x4ff7_24a6_cc0d_73a9,
+        0x2a7d_d7c7_c636_7b24,
+        0x4a51_a9db_8d97_7e4d,
+        0xc3f8_a865_4bf4_ec98,
     ];
     assert_eq!(got.map(|g| g.1), now);
 }

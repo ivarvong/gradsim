@@ -319,10 +319,17 @@ test("the tachometer reads the core's engine speed, and the flap indicator its f
 test("a blocked static port freezes the altimeter the panel shows (schema 7: the instruments read what their ports see)", () => {
   core.setScenario("fail static at 1");
   core.init({ lat: 41.07, lon: -73.71, heading: 160, spawn: { kind: "airborne", height: 600, speed: 80 * KT } });
-  const climb = quantise(core, [0.3, 0, 0, 0, 1, 0]);
-  core.step(hz * 2, climb);
+  // Hold a shallow climb by attitude. A fixed pull can take the aircraft through a stall.
+  const climb = (seconds) => {
+    for (let i = 0; i < seconds * 10; i++) {
+      const pitch = 2 * (7 * DEG - core.get("pitch")) - 0.6 * core.get("pitch_rate");
+      const roll = -1.5 * core.get("roll") - 0.4 * core.get("roll_rate");
+      core.step(hz / 10, quantise(core, [pitch, roll, 0, -0.1, 1, 0]));
+    }
+  };
+  climb(2);
   const a = core.snapshot();
-  core.step(hz * 20, climb);
+  climb(20);
   const b = core.snapshot();
   const config = panelConfig("13W");
   const ra = readPanel(a, panelState(a), config, hz).readings, rb = readPanel(b, panelState(b), config, hz).readings;

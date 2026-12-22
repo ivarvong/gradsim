@@ -1205,7 +1205,7 @@ fn flown_landing(name: &str, scenario: &Scenario, flaps: usize, brake: f64, into
             yaw_integral += heading_error * dt;
             track_integral += (across * 0.02 + drift * 0.1) * dt;
         }
-        let bank_target = (-across * 0.03 - drift * 0.2 - track_integral * 0.3).clamp(-0.35, 0.35);
+        let bank_target = (-across * 0.03 - drift * 0.25 - track_integral * 0.3).clamp(-0.35, 0.35);
         // In the flare the pilot adds aileron as the speed decays to keep the upwind wing down (AFH ch. 9: the upwind
         // wheel touches first; more and more aileron as the airplane slows): an integral on the bank error.
         // And the upwind wing stays at least 2 degrees down to the touchdown.
@@ -1223,7 +1223,8 @@ fn flown_landing(name: &str, scenario: &Scenario, flaps: usize, brake: f64, into
             // Rudder and nosewheel keep the centreline; the air-borne trim of the crab comes out.
             (-heading_error * 3.0 - across * 0.05 - s.body_rate[2] * 1.0).clamp(-1.0, 1.0)
         } else {
-            (-heading_error * 6.0 - yaw_integral * 2.0 - s.body_rate[2] * 1.5).clamp(-1.0, 1.0)
+            // Dampen yaw through the flare without winding up the rudder against a sustained slip.
+            (-heading_error * 6.0 - yaw_integral * 0.5 - s.body_rate[2] * 2.5).clamp(-1.0, 1.0)
         };
         let (pitch, throttle) = if ground {
             // Hold the nose off, then let it down gently.

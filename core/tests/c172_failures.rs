@@ -130,8 +130,16 @@ fn a_blocked_static_port_freezes_the_altimeter_and_the_alternate_source_frees_it
 
 #[test]
 fn pitot_ice_in_cloud_takes_the_airspeed_and_the_heat_gives_it_back() {
-    // A cold saturated day: 0 C at sea level, -3 C or so at 1,500 m.
+    // Stay just above the saturation level by climbing gently in subfreezing air.
     let (veh, env, anchor, s) = cruise("day 1013 -15\nhumidity 100");
+    let (s, controls) = cruise_trim(&veh, &env, &s);
+    let hold = |x: &Snapshot| {
+        let (roll, yaw) = level(x);
+        let mut u = controls;
+        let cmd = analog(0.03 * (0.75 - x.vertical_speed) - 0.5 * x.body_rate[1], roll, yaw, 0.0);
+        (u.pitch, u.roll, u.yaw) = (cmd.pitch, cmd.roll, cmd.yaw);
+        u
+    };
     let s = fly(&veh, &env, &anchor, s, 180.0, hold);
     let iced = look(&veh, &env, &anchor, &s).indicated_airspeed / KT;
     let mut s = s;

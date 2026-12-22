@@ -95,9 +95,10 @@ fn the_dme_locks_and_its_ground_speed_is_the_closure_rate() {
     let (veh, env, anchor, mut s) = flying((lat, lon), 21.0, 3000.0, Earth::level(439.0 * FT));
     set(&mut s, id::NAV1_ACTIVE, 116_600);
     set(&mut s, id::DME_SOURCE, radios::DME_NAV1);
-    let s1 = fly(&veh, &env, &anchor, s, 0.5, straight(0.72));
+    let (s, controls) = cruise_trim(&veh, &env, &s);
+    let s1 = fly(&veh, &env, &anchor, s, 0.5, |_| controls);
     let locking = wire(&look(&veh, &env, &anchor, &s1), "dme_valid");
-    let s = fly(&veh, &env, &anchor, s1, 60.0, straight(0.72));
+    let s = fly(&veh, &env, &anchor, s1, 60.0, |_| controls);
     let x = look(&veh, &env, &anchor, &s);
     let (range, speed, minutes) = (wire(&x, "dme_range"), wire(&x, "dme_ground_speed"), wire(&x, "dme_minutes"));
     let ground = x.ground_speed / KT;

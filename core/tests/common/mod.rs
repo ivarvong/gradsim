@@ -259,6 +259,14 @@ pub fn level(s: &Snapshot) -> (f64, f64) {
     (roll, yaw)
 }
 
+/// Trim before measuring instruments in cruise. With the measured stabilizer
+/// incidence, zero elevator and zero trim at 100 kt pitch the C172 into a stall.
+pub fn cruise_trim(veh: &C172, env: &Earth, s: &State) -> (State, Controls) {
+    use simcore::c172::trim::{trim, Condition};
+    let t = trim(veh, env, s, &Controls::NEUTRAL, &Condition::level(100.0 * KT), dt()).unwrap();
+    (t.state, t.controls)
+}
+
 /// A validation flight on tape: where and how it started, and every control the test held, tick for tick, so the
 /// validation page can fly it again in a visitor's browser on the shipped WebAssembly core and read the same
 /// numbers (`web/validation/fly.js`). Recording does not touch the flight: `advance` is the session's own.

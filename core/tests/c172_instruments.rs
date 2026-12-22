@@ -368,9 +368,8 @@ fn the_alternate_static_source_reads_high_and_fast_with_a_momentary_climb() {
 #[test]
 fn in_steady_flight_the_instruments_read_true_and_the_compass_reads_magnetic() {
     let (veh, env, anchor, s) = cruise();
-    // An untrimmed airborne start: a phugoid (pitch 1 to 10 deg) and a slow slipping turn. The gyro erects toward
-    // the apparent vertical those tilt, at most 8 deg/min, so it may stand a degree or so off true.
-    let s = fly(&veh, &env, &anchor, s, 30.0, hold);
+    let (s, controls) = cruise_trim(&veh, &env, &s);
+    let s = fly(&veh, &env, &anchor, s, 30.0, |_| controls);
     let snap = look(&veh, &env, &anchor, &s);
     let r = snap.c172.unwrap();
     let magnetic = ins::wrap(snap.heading.radians() - r.gauges.variation);

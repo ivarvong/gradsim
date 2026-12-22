@@ -120,7 +120,9 @@ fn slopes(what: &str, scenario: &str, shapes: &[Shape], c: &[f64]) {
     let (veh, env, state, _) = start.c172_parts().unwrap();
     let c = c.to_vec();
     let at = coach::rollout(veh, env, start.anchor(), state, &controls, shapes, &c, start.dt()).unwrap();
-    let h = 1e-6;
+    // Position differences of order 1e-8 m lose precision when subtracted
+    // across hundreds of steps in Earth-centred coordinates.
+    let h = 1e-4;
     // The derivative holds the discrete state (the engine's and systems' update, the flaps) on the values, as the
     // kernel's rollout Jacobian does (tests/gradients.rs); differences of the whole flight see that update too, so the
     // two agree to within what it moves. The worst disagreement is printed.

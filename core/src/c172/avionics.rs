@@ -155,7 +155,7 @@ pub const MAX_RATE: f64 = 3.0 * DEG;
 pub const HEADING_GAIN: f64 = 0.1;
 /// The roll loop on the sensed turn rate: proportional (per rad/s) and integral (per rad) gains. CHOSEN.
 pub const RATE_P: f64 = 4.0;
-pub const RATE_I: f64 = 1.0;
+pub const RATE_I: f64 = 0.6;
 /// NAV and APR: the intercept angle per full-scale needle (deg) and its limit (deg); the needle's integral gain
 /// (deg per full-scale second) for a crosswind. CHOSEN.
 pub const INTERCEPT: f64 = 45.0;
@@ -167,8 +167,9 @@ pub const GS_CAPTURE: f64 = 0.15;
 pub const ALT_GAIN: f64 = 0.08;
 pub const ALT_RATE: f64 = 500.0 * FT / 60.0;
 /// The pitch loop on vertical speed: proportional (per m/s) and integral (per m) gains. CHOSEN.
-pub const VS_P: f64 = 0.06;
-pub const VS_I: f64 = 0.015;
+/// Keep the loop below the short-period pitch response so trim can unload the servo without hunting.
+pub const VS_P: f64 = 0.018;
+pub const VS_I: f64 = 0.004;
 /// The glideslope: vertical speed per full-scale needle, m/s. CHOSEN.
 pub const GS_GAIN: f64 = 3.0;
 /// A runaway trim's rate, share of full trim per second. CHOSEN (full nose down in about 20 s).

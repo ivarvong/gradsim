@@ -15,15 +15,17 @@ export function handsOff(core, trim, throttle) {
 /**
  * Fly four seconds hands off from `place`. By two seconds the short-period motion has settled the wing at the angle the
  * trim holds; what the next two show is the trim's error (the flight path curving: `curve`, m/s^2 of vertical speed)
- * and the power's (`slowing`, m/s^2 of true airspeed lost).
+ * and the power's (loss of specific energy expressed as a deceleration, m/s^2).
  */
 function trial(core, place, trim, throttle) {
   core.init(place);
   const hz = core.schema.tick_hz, wire = handsOff(core, trim, throttle);
   core.step(2 * hz, wire);
-  const v0 = core.get("vertical_speed"), s0 = core.get("true_airspeed");
+  const v0 = core.get("vertical_speed"), s0 = core.get("true_airspeed"), h0 = core.get("altitude_msl");
   core.step(2 * hz, wire);
-  return { curve: (core.get("vertical_speed") - v0) / 2, slowing: (s0 - core.get("true_airspeed")) / 2 };
+  const s1 = core.get("true_airspeed"), dh = core.get("altitude_msl") - h0;
+  // A descent can hide a power deficit. Include potential energy as well as kinetic energy.
+  return { curve: (core.get("vertical_speed") - v0) / 2, slowing: (s0 - s1) / 2 - 9.80665 * dh / (s0 + s1) };
 }
 
 // ---- A final approach that starts established --------------------------------------------------------------------------
@@ -156,9 +158,6 @@ export function trimCruise(core, place, throttle = 1) {
       if (r.curve > 0) hi = mid; else lo = mid;
     }
     best = { speed, trim: Math.round((lo + hi) / 2 * 1000) / 1000, throttle };
-    // Losing more than 0.6 kt in ten seconds (0.03 m/s^2): the engine cannot hold this speed level. It was a knot until
-    // the systems integration (engine refit with fd-frontier's aerodynamics): at 3,600 m, 120 KTAS lost 0.04 m/s^2 and
-    // passed, then sank 105 ft in 30 s; now it starts at 114 KTAS and holds within 61 ft.
     if (r.slowing < 0.03 || speed - 6 * KT < 70 * KT) break;
     speed -= 6 * KT;
   }

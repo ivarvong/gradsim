@@ -161,7 +161,7 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
     const cons = [{ id: c.id, out: O.alpha, ticks: "unstalled", time: true, from: full, level: (track, at) => track.at(at(unstalled))[O.alpha], ref: 0, lo: 0, hi: (c.hi ?? 3) * (1 - margin) }];
     cons.push(...bands(["heading"]).filter((k) => k.ticks[1] > a));
     const n = b - a;
-    return done({ a, b, from: full, said: "after the break", shapes: [...hats("hold", CONTROL.pitch, 0, n, 4), ...hats("hold", CONTROL.throttle, 0, n, 2), ...stiff(hats("hold", CONTROL.roll, 0, n, 2))], constraints: cons });
+    return done({ a, b, from: full, said: "after the break", shapes: [...hats("hold", CONTROL.pitch, 0, 3 * HZ, 2), ...hats("hold", CONTROL.pitch, 3 * HZ, n, 2), ...hats("hold", CONTROL.throttle, 0, n, 2), ...stiff(hats("hold", CONTROL.roll, 0, n, 2))], constraints: cons });
   }
   // A landing: the last twelve seconds to the touchdown and three after it (so the touchdown may come later).
   const td = c.worst?.tick ?? -1;
