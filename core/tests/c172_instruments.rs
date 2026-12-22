@@ -62,8 +62,9 @@ fn flight(heading: f64, bank: f64, speed: f64, accel: f64, turn: f64) -> Sensed 
     }
 }
 
+#[track_caller]
 fn row(name: &str, source: &str, expected: &str, got: String, pass: bool) {
-    println!("VALIDATION | instruments | {name} | {source} | {expected} | {got} | {}", if pass { "PASS" } else { "FAIL" });
+    systems_row("instruments", name, source, expected, got, pass);
 }
 
 #[test]

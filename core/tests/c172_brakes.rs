@@ -8,8 +8,9 @@ use simcore::c172::{self, systems};
 use simcore::controls::Controls;
 use simcore::world::Spawn;
 
+#[track_caller]
 fn row(name: &str, source: &str, expected: &str, got: String, pass: bool) {
-    println!("VALIDATION | brakes | {name} | {source} | {expected} | {got} | {}", if pass { "PASS" } else { "FAIL" });
+    systems_row("brakes", name, source, expected, got, pass);
 }
 
 /// Throttle and both brakes; the wings level and the heading held by the rudder (`level`).

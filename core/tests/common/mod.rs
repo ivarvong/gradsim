@@ -398,3 +398,11 @@ fn json_string(s: &str) -> String {
     out.push('"');
     out
 }
+
+/// Publish qualitative system checks in the same column order as the numeric flight checks.
+#[track_caller]
+pub fn systems_row(system: &str, name: &str, source: &str, expected: &str, got: String, pass: bool) {
+    let at = std::panic::Location::caller();
+    let outcome = if pass { "PASS" } else { "MISS" };
+    println!("VALIDATION | {system}: {name} | {expected} | {got} | as specified | {outcome} | {source} | @ {}:{}", at.file(), at.line());
+}

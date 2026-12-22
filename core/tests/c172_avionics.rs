@@ -15,8 +15,9 @@ use simcore::num::Angle;
 use simcore::snapshot::Snapshot;
 use simcore::world::{Anchor, Spawn};
 
+#[track_caller]
 fn row(name: &str, source: &str, expected: &str, got: String, pass: bool) {
-    println!("VALIDATION | avionics | {name} | {source} | {expected} | {got} | {}", if pass { "PASS" } else { "FAIL" });
+    systems_row("avionics", name, source, expected, got, pass);
 }
 
 fn tuned(nav1_khz: i32, obs: i32) -> Panel {

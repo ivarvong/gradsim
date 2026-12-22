@@ -324,8 +324,8 @@ fn the_phugoid_against_flight_nasa_cr_2337() {
         );
     }
     println!(
-        "VALIDATION | Phugoid, 80 mph, flaps up, forward c.g.: damping ratio (CR-2337 table V: 0.061 and 0.047) | 0.0540  | {zeta:.4}  | 0.02  | {} | {source}",
-        if (zeta - 0.054).abs() <= 0.02 { "PASS" } else { "MISS" }
+        "VALIDATION | Phugoid, 80 mph, flaps up, forward c.g.: damping ratio (CR-2337 table V: 0.061 and 0.047) | 0.0540  | {zeta:.4}  | 0.02  | {} | {source} | @ {}:{}",
+        if (zeta - 0.054).abs() <= 0.02 { "PASS" } else { "MISS" }, file!(), line!()
     );
 }
 

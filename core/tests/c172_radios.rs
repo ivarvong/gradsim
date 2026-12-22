@@ -20,8 +20,9 @@ use simcore::world::{Anchor, Spawn};
 const NM: f64 = 1852.0;
 const INHG: f64 = 3386.389;
 
+#[track_caller]
 fn row(name: &str, source: &str, expected: &str, got: String, pass: bool) {
-    println!("VALIDATION | radios | {name} | {source} | {expected} | {got} | {}", if pass { "PASS" } else { "FAIL" });
+    systems_row("radios", name, source, expected, got, pass);
 }
 
 fn wire(s: &Snapshot, name: &str) -> f64 {

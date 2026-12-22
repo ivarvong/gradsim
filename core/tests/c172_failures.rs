@@ -10,8 +10,9 @@ use simcore::earth::Earth;
 use simcore::snapshot::Snapshot;
 use simcore::world::{Anchor, Spawn};
 
+#[track_caller]
 fn row(name: &str, source: &str, expected: &str, got: String, pass: bool) {
-    println!("VALIDATION | failures | {name} | {source} | {expected} | {got} | {}", if pass { "PASS" } else { "FAIL" });
+    systems_row("failures", name, source, expected, got, pass);
 }
 
 fn wire(s: &Snapshot, name: &str) -> f64 {

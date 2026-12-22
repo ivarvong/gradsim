@@ -151,7 +151,7 @@ fn sampleSpec(q: vec2f, hr: f32, tr: SpecTransform) -> vec3f {
   let e = vec3f(abs(p.x) - 1.0, max(-p.y, p.y - box), abs(p.z) - 1.0);
   let outside = length(max(e, vec3f(0.0)));
   // (Outside the volume: the distance at its nearest face plus the distance to that face.)
-  let lim = vec3f(0.5 / ${VOX}.0); 
+  let lim = vec3f(0.5 / ${VOX}.0);
   let u = clamp(vec3f(p.x * 0.5 + 0.5, p.y / box, p.z * 0.5 + 0.5), lim, 1.0 - lim);
   let v = specDecode(textureSampleLevel(atlasT, linC, specUvw(u, slot, ${SPECIMENS.length}.0), 0.0));
   if (outside > 0.0) { return vec3f((max(v.r, 0.0) + outside) * k, 1.0, 1.0); }

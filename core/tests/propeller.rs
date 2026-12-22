@@ -197,8 +197,8 @@ fn static_thrust_against_tip_mach() {
     let ratio = high / low;
     let published = 0.102 / 0.100;
     println!(
-        "VALIDATION | Static C_T at tip Mach 0.68 over 0.35, a 17.5 deg two-blade Clark Y propeller (model {low:.4} and {high:.4}) | {published:.4}  | {ratio:.4}  | 0.05  | {} | NACA TR 684 figs. 5, 6 (page images); TR 639 figs. 9, 10: no Mach loss in the take-off range; the model's TN 1044 penalty (wings) is a declared choice",
-        if (ratio - published).abs() <= 0.05 { "PASS" } else { "MISS" }
+        "VALIDATION | Static C_T at tip Mach 0.68 over 0.35, a 17.5 deg two-blade Clark Y propeller (model {low:.4} and {high:.4}) | {published:.4}  | {ratio:.4}  | 0.05  | {} | NACA TR 684 figs. 5, 6 (page images); TR 639 figs. 9, 10: no Mach loss in the take-off range; the model's TN 1044 penalty (wings) is a declared choice | @ {}:{}",
+        if (ratio - published).abs() <= 0.05 { "PASS" } else { "MISS" }, file!(), line!()
     );
 }
 
