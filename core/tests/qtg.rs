@@ -660,21 +660,28 @@ fn cruise_performance_figure_5_7() {
 
 // ---- Short-field landing, figure 5-10 -------------------------------------------------------------------------
 
-/// A short-field landing as the handbook states it (p. 4-20 and figure 5-10): flaps 30, 61 KIAS on the approach
-/// and at 50 ft, power reduced progressively, touchdown power off, then maximum braking. The approach and flare are
-/// `c172_validation.rs`'s `flown_landing` at 61 KIAS in calm air. Returns the roll from touchdown to a stop and the
-/// distance from 50 ft to the stop, ft.
-fn flown_short_landing(pa_ft: f64, oat_c: f64) -> (f64, f64) {
+/// C172P manual pp. 4-20–21 and fig. 5-10. Fly the same technique in every atmosphere.
+/// The flare height, control gains and actuator timing below are pilot choices, not POH data.
+/// Only the caller knows the published distances. Record both measurements from this one flight.
+fn flown_short_landing(pa_ft: f64, oat_c: f64, roll_item: &str, total_item: &str) -> (f64, f64) {
+    use simcore::c172::systems::Wheel;
+    const SCREEN: f64 = 50.0 * FT;
+    const FLARE: f64 = 7.0;
     let scenario = day(pa_ft, oat_c, GROSS);
     let field = field_for(pa_ft, &scenario);
-    let mut session = session(&scenario, field, Spawn::airborne(122.0, tas_for(61.0, pa_ft, oat_c)).unwrap());
+    let speed = tas_for(61.0, pa_ft, oat_c);
+    let mut session = session(&scenario, field, Spawn::airborne(122.0, speed).unwrap());
+    let name = format!("c172-short-field-landing-{pa_ft:.0}ft-{oat_c:.0}c");
+    let mut tape = Tape::c172_level(&name, field, KFFA, 0.0, Some((122.0, speed)), &scenario);
     let mut u = analog(0.0, 0.0, 0.0, 0.25);
     u.flaps = FlapLever::ALL[3];
     let dt = 4.0 / 120.0;
-    let (mut t, mut integral, mut stop_from) = (0.0_f64, 0.0_f64, None::<f64>);
+    let (mut t, mut integral, mut braking) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut nose_down = false;
     let (mut yaw_integral, mut track_integral, mut held_elevator) = (0.0_f64, 0.0_f64, 0.0_f64);
-    let mut flare_from: Option<f64> = None;
-    let mut fifty: Option<f64> = None;
+    let mut flare_sink = None;
+    let mut fifty = None;
+    let mut previous = None;
     let mut last_cas = session.snapshot().c172.unwrap().calibrated_airspeed;
     while t < 200.0 {
         let s = session.snapshot();
@@ -682,8 +689,16 @@ fn flown_short_landing(pa_ft: f64, oat_c: f64) -> (f64, f64) {
         let ias = r.indicated_airspeed;
         let ground = s.contacts > 0;
         let agl = s.agl - 1.12;
-        if fifty.is_none() && agl <= 50.0 * FT {
-            fifty = Some(s.runway_along);
+        if fifty.is_none() && agl <= SCREEN {
+            assert!((ias / KT - 61.0).abs() <= 1.0 && r.flaps.iter().all(|&f| f >= 29.9), "{name}: approach not established");
+            // At 30 Hz one control interval spans up to four feet along the runway.
+            // Interpolate the crossing and retain both ticks so the replay can measure it too.
+            let (h, along, tick): (f64, f64, u64) = previous.expect("approach started below screen height");
+            let fraction = (h - SCREEN) / (h - agl);
+            let crossing = along + (s.runway_along - along) * fraction;
+            fifty = Some((crossing, tick, Tape::tick(&session), fraction, u.throttle.get()));
+        } else if fifty.is_none() {
+            previous = Some((agl, s.runway_along, Tape::tick(&session)));
         }
         let across = s.runway_across;
         let drift = s.ground_speed * s.ground_track.sin();
@@ -703,46 +718,79 @@ fn flown_short_landing(pa_ft: f64, oat_c: f64) -> (f64, f64) {
         } else {
             (-heading_error * 6.0 - yaw_integral * 2.0 - s.body_rate[2] * 1.5).clamp(-1.0, 1.0)
         };
-        let (pitch, throttle) = if ground {
+        nose_down |= s.contacts == 3;
+        let (pitch, throttle) = if nose_down {
+            // Pull back progressively. At touchdown speed an abrupt full pull can raise the nose
+            // to the tail skid. Guard pitch and pitch rate until the elevator loses authority.
+            let guard = (4.0_f64.to_radians() - s.pitch.radians()) * 4.0 - s.body_rate[1] * 1.5;
+            let slow = ((25.0 - ias / KT) / 10.0).clamp(0.0, 1.0);
+            ((guard + slow).clamp(-1.0, 1.0), 0.0)
+        } else if ground {
             (((0.02 - s.pitch.radians()) * 2.0 - s.body_rate[1] * 0.8 + held_elevator * 0.5).clamp(-1.0, 1.0), 0.0)
-        } else if agl > 7.0 && flare_from.is_none() {
+        } else if agl > FLARE && flare_sink.is_none() {
             let target = 61.0 * KT;
             integral += (ias - target) * dt * 0.03;
             let trend = (r.calibrated_airspeed - last_cas) / dt;
             let p = ((ias - target) * 0.06 + integral + trend * 0.4 - s.body_rate[1] * 0.5 + 0.15).clamp(-1.0, 1.0);
-            let th = (0.25 + (-1.8 - s.vertical_speed) * 0.08).clamp(0.0, 1.0);
+            // Progressively close the throttle after clearing the obstacle while holding 61 KIAS.
+            let th = match fifty {
+                Some((.., power)) => power * ((agl - FLARE) / (SCREEN - FLARE)).clamp(0.0, 1.0),
+                None => (0.25 + (-1.8 - s.vertical_speed) * 0.08).clamp(0.0, 1.0),
+            };
             held_elevator = p;
             (p, th)
         } else {
-            let start = *flare_from.get_or_insert(s.pitch.radians());
-            let frac = (1.0 - (agl - 0.5) / 6.5).clamp(0.0, 1.0);
-            let target = start + frac * (0.10 - start);
-            held_elevator = (held_elevator + (target - s.pitch.radians()) * dt).clamp(-1.0, 1.0);
-            ((held_elevator + (target - s.pitch.radians()) * 2.5 - s.body_rate[1] * 0.8).clamp(-1.0, 1.0), 0.0)
+            // Arrest the actual descent. A fixed pitch schedule left the hotter, faster
+            // approaches descending much faster at the wheels than those at sea level.
+            let sink = *flare_sink.get_or_insert((-s.vertical_speed).max(1.0));
+            let target = 0.35 + (sink - 0.35) * (agl / FLARE).clamp(0.0, 1.0);
+            let err = -s.vertical_speed - target;
+            held_elevator = (held_elevator + err * 0.09 * dt).clamp(-1.0, 1.0);
+            ((held_elevator + err * 0.15 - s.body_rate[1] * 0.75).clamp(-1.0, 1.0), 0.0)
         };
         last_cas = r.calibrated_airspeed;
-        if ground && stop_from.is_none() {
-            stop_from = Some(t);
+        if ground {
+            assert_eq!(u.throttle.get(), 0.0, "{name}: touchdown under power");
+            u.flaps = FlapLever::Up;
+            braking = (braking + dt / 0.3).min(1.0);
+        } else {
+            braking = 0.0;
         }
-        let braking = if ground && stop_from.is_some_and(|f| t - f > 1.0) { 1.0 } else { 0.0 };
-        u.pitch = analog(pitch, 0.0, 0.0, 0.0).pitch;
-        u.roll = analog(0.0, roll, 0.0, 0.0).roll;
-        u.yaw = analog(0.0, 0.0, yaw, 0.0).yaw;
-        u.throttle = analog(0.0, 0.0, 0.0, throttle).throttle;
-        let b = Controls::from_analog([0.0, 0.0, 0.0, 0.0, 0.0, braking]).unwrap();
-        (u.brake_left, u.brake_right) = (b.brake_left, b.brake_right);
-        session.advance(&u, 4).unwrap();
+        u = Controls { flaps: u.flaps, ..Controls::from_analog([pitch, roll, yaw, 0.0, throttle, braking]).unwrap() };
+        tape.advance(&mut session, &u, 4);
         t += dt;
         if (ground && s.ground_speed < 0.5) || !matches!(s.status, simcore::sim::Status::Flying) {
             break;
         }
     }
     let end = session.snapshot();
-    let stopped = end.ground_speed < 0.5 && matches!(end.status, simcore::sim::Status::Flying);
-    match (end.touchdown, fifty, stopped) {
-        (Some(td), Some(f), true) => ((end.runway_along - td.along) / FT, (end.runway_along - f) / FT),
-        _ => (f64::NAN, f64::NAN),
-    }
+    let (along, before, after, fraction, _) = fifty.expect("did not cross 50 ft");
+    let td = end.touchdown.expect("no touchdown");
+    // The distances are measurements. A strike, nose-first arrival or incomplete stop invalidates the trial.
+    assert!(matches!(td.first, Wheel::Left | Wheel::Right) && end.c172.unwrap().strikes == 0, "{name}: invalid touchdown {td:?}");
+    assert!(
+        nose_down && end.contacts == 3 && end.ground_speed < 0.5 && matches!(end.status, simcore::sim::Status::Flying),
+        "{name}: failed to stop"
+    );
+    assert!(td.sink_rate < 400.0 * FT / 60.0, "{name}: exceeds the normal landing sink limit");
+    let roll = (end.runway_along - td.along) / FT;
+    let total = (end.runway_along - along) / FT;
+    let tick = Tape::tick(&session);
+    let stop = || Term { field: "runway_along", tick, mul: 1.0, div: FT };
+    tape.finish(&session);
+    tape.reading(roll_item, roll, "sum", &[stop(), Term { field: "touchdown_along", tick, mul: -1.0, div: FT }]);
+    tape.reading(
+        total_item,
+        total,
+        "sum",
+        &[
+            stop(),
+            Term { field: "runway_along", tick: before, mul: fraction - 1.0, div: FT },
+            Term { field: "runway_along", tick: after, mul: -fraction, div: FT },
+        ],
+    );
+    tape.save();
+    (roll, total)
 }
 
 /// Part 60 1.e.1 (stopping, dry runway, wheel brakes): to 1,220 m, the smaller of +-61 m (200 ft) or +-10 %.
@@ -765,19 +813,14 @@ fn short_field_landing_figure_5_10() {
     };
     for (pa, cells) in table {
         for (oat, (roll, total)) in [0.0, 20.0, 40.0].into_iter().zip(cells) {
-            let (g, d) = flown_short_landing(pa, oat);
-            println!("RESULT landing {pa:.0} ft {oat:.0} C: roll {g:.0} ft, from 50 ft {d:.0} ft");
             let at = format!("{} {oat:.0} C, 2,400 lb", if pa == 0.0 { "S.L.".to_string() } else { format!("{pa:.0} ft") });
+            let roll_item = format!("Short-field landing, roll from touchdown, {at}");
+            let total_item = format!("Short-field landing distance from 50 ft, {at}");
+            let (g, d) = flown_short_landing(pa, oat, &roll_item, &total_item);
+            println!("RESULT landing {pa:.0} ft {oat:.0} C: roll {g:.0} ft, from 50 ft {d:.0} ft");
+            row(&roll_item, roll, g, stopping_tolerance(roll), "ft", &src("smaller of +-200 ft or +-10 %"));
             row(
-                &format!("Short-field landing, roll from touchdown, {at}"),
-                roll,
-                g,
-                stopping_tolerance(roll),
-                "ft",
-                &src("smaller of +-200 ft or +-10 %"),
-            );
-            row(
-                &format!("Short-field landing distance from 50 ft, {at}"),
+                &total_item,
                 total,
                 d,
                 stopping_tolerance(total),

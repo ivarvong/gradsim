@@ -51,6 +51,19 @@ web/validation/fly.js flies the tape on the shipped wasm core and checks the fin
 reading again. test/validation-page.test.mjs does the same in node for every tape, so a tape that no longer matches
 the core fails the gate.
 
+### Short-field landing
+
+Each of the nine C172P landing flights in `core/tests/qtg.rs` supplies two rows. Ground roll begins at
+main-wheel touchdown. Total distance begins at the 50 ft crossing, interpolated between the two surrounding
+control samples. The replay applies those weights to the total distance. Both measurements end at the same stop.
+
+The simulated pilot follows the short-field sequence in the [172P manual, pp. 4-20–21](sources/ntsb-docket-40175286-cessna-172p-information-manual-pp-ii-4-20-4-21.pdf).
+The sink-rate controller, pitch guard and brake ramp are modeling choices. The pilot gets the same gains
+for every temperature and elevation and has no access to the distance targets. The test rejects an
+unstabilized approach, touchdown with power, a nose-first or hard landing, a strike, or an incomplete stop.
+The measured distances still use the original comparison limits. These results depend on the technique as
+well as the airframe and runway models.
+
 ## The scoreboard: metrics from other tracks
 
 The scoreboard has twelve dimensions:
