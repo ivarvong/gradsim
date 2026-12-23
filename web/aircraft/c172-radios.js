@@ -4,8 +4,10 @@ import { pressureAltitude } from "../instruments.js";
 const TAU = 2 * Math.PI;
 const FONT = "'Helvetica Neue', Helvetica, Arial, sans-serif";
 const INK = "#e8e5db", LIT = "#ff892e";
-export const RADIO_BL = 3.6, RADIO_HALF = 3.0;
-export const RADIOS = [["audio", 13.0, 1.3], ["navcom1", 11.05, 2.3], ["navcom2", 8.5, 2.0], ["adfRx", 6.25, 2.0], ["xpdr", 4.25, 1.6]];
+export const RADIO_BL = 3.6, RADIO_HALF = 3.05;   // the trays are 6.25 in wide (D-EEKL); the faces a little less
+/** The stack, top to foot: [name, WL of its centre, height]. The top (WL 18.85), the audio panel's height and the two
+ *  2.45 in NAV/COMs are JA4081's and D-EEKL's; the two under them are ours (both aircraft carry other makes there). */
+export const RADIOS = [["audio", 18.05, 1.6], ["navcom1", 16.0, 2.45], ["navcom2", 13.5, 2.45], ["adfRx", 11.3, 1.85], ["xpdr", 9.5, 1.65]];
 export const DEFAULT_TEXT = { registration: "N172GS", hours: "02417.3", com1: ["118.30", "121.70"], nav1: ["110.50", "114.10"], com2: ["124.85", "121.50"], nav2: ["112.30", "108.90"], adf: "350", xpdr: "1200" };
 
 /** Seven-segment characters (digits, minus, blank) with a decimal point: drawn as slanted bars, height h, at left x, baseline y. Returns the advance. */

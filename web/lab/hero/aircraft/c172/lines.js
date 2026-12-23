@@ -58,15 +58,16 @@ export const SECTIONS = [
   [8.9,    20.6, -20.6, 21.0,   1.5,   3.2, 4.2],
   [11.0,   23.9, -20.7, 21.1,   3.0,   2.9, 4.3],
   [16.5,   28.0, -21.0, 21.3,   5.5,   2.7, 4.4],
-  [22.0,   31.1, -21.3, 21.3,   5.0,   2.75, 4.5],
-  [27.0,   34.0, -21.5, 21.3,   4.0,   2.9, 4.6],
-  [34.5,   39.0, -21.5, 21.3,   0.0,   3.6, 4.6],
-  [44.0,   40.2, -20.3, 21.3,  -2.0,   4.0, 4.6],
+  [22.0,   30.7, -21.3, 21.3,   5.0,   2.75, 4.5],
+  [27.0,   32.6, -21.5, 21.3,   4.0,   2.9, 4.6],
+  [34.5,   36.0, -21.5, 21.3,   0.0,   3.6, 4.6],
+  // The roof [NASA scan: 36.9 at FS 38, 34.7 at 63, 31.9 at 83; JA4081's photograph: 36.4 to 37.7].
+  [44.0,   36.9, -20.3, 21.3,  -2.0,   4.0, 4.6],
   // From here aft [NASA]: see the note above the table.
-  [56.0,   39.5, -18.3, 21.3,  -1.0,   4.0, 4.5],
-  [70.0,   37.0, -16.2, 21.4,   0.0,   4.0, 4.4],
-  [83.0,   32.8, -14.3, 21.4,   1.0,   3.8, 4.2],
-  [90.0,   30.2, -13.2, 21.3,   2.0,   3.5, 4.0],
+  [56.0,   36.5, -18.3, 21.3,  -1.0,   4.0, 4.5],
+  [70.0,   34.4, -16.2, 21.4,   0.0,   4.0, 4.4],
+  [83.0,   31.9, -14.3, 21.4,   1.0,   3.8, 4.2],
+  [90.0,   29.8, -13.2, 21.3,   2.0,   3.5, 4.0],
   [97.0,   27.6, -12.2, 21.0,   3.0,   3.2, 3.8],
   [104.0,  24.6, -11.2, 20.1,   4.0,   3.0, 3.6],
   [111.0,  21.7, -10.1, 19.2,   5.0,   2.8, 3.4],
@@ -184,9 +185,9 @@ const sideBox = (p, x0, x1, y0, y1, r, lean = 0, yRef = 0, topSlope = 0, backLea
 const POST_LEAN = (SCREEN.postHeadFS - SCREEN.postFootFS) / (SCREEN.headWL - SCREEN.footWL);   // the front door post: aft with height
 export const OPENINGS = {
   // The sill is at the cabin floor, WL -11.7: -12.1 in [NASA]'s three-view, -11.2 to -12.6 in its photograph of the open door
-  // (NTRS 20160005895, Figure 25); head to sill then clears the handbook's 40.5 in.
-  door: { both: true, sd: (p) => sideBox(p, X(28.6), X(64.6), Y(-11.7), Y(29.8), 0.055, POST_LEAN, Y(14.2)) },
-  doorWindow: { both: true, sd: (p) => sideBox(p, X(31.3), X(62.3), Y(13.2), Y(28.3), 0.06, POST_LEAN, Y(14.2)) },
+  // (NTRS 20160005895, Figure 25); head to sill is then the handbook's 40.5 in.
+  door: { both: true, sd: (p) => sideBox(p, X(28.6), X(64.6), Y(-11.7), Y(28.9), 0.055, POST_LEAN, Y(14.2)) },
+  doorWindow: { both: true, sd: (p) => sideBox(p, X(31.3), X(62.3), Y(13.2), Y(27.1), 0.06, POST_LEAN, Y(14.2)) },
   // [NASA] three-view: the lower aft corner is the furthest aft (FS 95.5), the edge leaning forward to FS 89.3 at the
   // head, parallel to the front edge of the wrap-round pane behind it, with the post between them.
   rearWindow: { both: true, sd: (p) => sideBox(p, X(67.6), X(95.8), Y(12.9), Y(25.6), 0.06, 0, Y(15.7), -0.035, -0.80) },

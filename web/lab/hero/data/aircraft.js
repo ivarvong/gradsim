@@ -17,7 +17,8 @@
 import { toW } from "./frame.js";
 import { IN, fs, wl, at as stationAt, SECTIONS, sectionAt, THRUST_WL, PROP_FS, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_DRAWN,
   TAIL_WL, FIN_TIP_WL, EYE, CORE_EYE, LAMPS, PANEL, SCREEN, screenPoint, topWL, GLARE, glareWL } from "../../../aircraft/c172-geometry.js";
-import { buildCabin, MAT as CAB, PARTS as CABPART, partTransforms, HOLES, INSTRUMENTS, PANEL_N, PANEL_R, PANEL_U, onPanel, panelTopWL } from "../../../aircraft/c172-cabin.js";
+import { buildCabin, MAT as CAB, PARTS as CABPART, partTransforms, HOLES, INSTRUMENTS, YOKE, PANEL_N, PANEL_R, PANEL_U, onPanel, panelTopWL } from "../../../aircraft/c172-cabin.js";
+import { RADIOS } from "../../../aircraft/c172-radios.js";
 import { INST } from "../../../aircraft/c172-faces-glsl.js";
 import { drawFaces, CELLS, GRID as INK_GRID, DUAL, fuelFraction, oilTFraction, oilPFraction, OIL_T, OIL_P, ammAngle, SUCTION, suctionAngle,
   suctionEstimate, ballTravel, AI_PITCH, CDI_FULL, altimeterAngles } from "../../../aircraft/c172-faces.js";
@@ -1211,7 +1212,7 @@ export function cabinPose(c = {}, flapsDeg = null) {
 /** The radio stack's trays as aircraft/c172-cabin.js builds them: [WL of the centre, height], inches, at BL 3.6; and the
  *  face drawn on each (half extents: inches across, and a fraction of the tray's height). Top to bottom: audio panel,
  *  two nav/coms, ADF receiver, transponder. */
-const RADIO_STACK = [[13.0, 1.3], [11.05, 2.3], [8.5, 2.0], [6.25, 2.0], [4.25, 1.6]];
+const RADIO_STACK = RADIOS.map(([, w, h]) => [w, h]);
 const RADIO_FACE = { halfWidth: 3.0, halfHeight: 0.46 };
 /** The registration painted on the tailcone's sides: plainly fictional. Frame B: the forward end of the text at x0, the
  *  aft end at x1; its centre line from yc0 to yc1 (it follows the tailcone); `height` of the letters, metres. */
@@ -1434,7 +1435,6 @@ export function drawPanelStatic(c, layout) {
   c.save();
   // ---- The sheet.
   c.fillStyle = css([0.095, 0.096, 0.100]); c.fillRect(sheet.x - 4, sheet.y - 4, sheet.w + 8, sheet.h + 8);
-  const label = (s, b, w, size = 0.15, color = INKC, align = "center") => lines(s, X(b), Y(w), size * q, color, align);
   const plate = (b0, w0, b1, w1, fill, r = 0.15) => {
     rr(X(b0), Y(w1), (b1 - b0) * q, (w1 - w0) * q, r * q); c.fillStyle = css(fill); c.fill();
     c.lineWidth = 0.03 * q; c.strokeStyle = css([0.02, 0.02, 0.02]); c.stroke();
@@ -1450,59 +1450,12 @@ export function drawPanelStatic(c, layout) {
     c.lineWidth = 0.012 * q; c.strokeStyle = css([0.30, 0.30, 0.29]); c.stroke();
     lines(text, X((b0 + b1) / 2), Y((w0 + w1) / 2), size * q, ink);
   };
-  // The shock-mounted flight group's plate, and the perimeter's screws.
-  plate(-15.05, 5.45, -0.35, 13.25, [0.088, 0.089, 0.093], 0.5);
-  for (const b of [-19.2, -14.5, -9.5, -4.5, 0.2, 7.2, 12, 16.5, 19.2]) { screw(b, PANEL.bottomWL + 0.45); if (Math.abs(b) < 13) screw(b, 14.2); }
-  for (const [b, w] of [[-14.7, 5.75], [-0.7, 5.75], [-14.7, 12.95], [-0.7, 12.95], [-7.7, 5.75]]) screw(b, w, 0.07);
-  // Left: the annunciator, the switches and their names, the breakers, the ignition switch, the primer.
-  { c.beginPath(); c.arc(X(-11.3), Y(13.72), 0.17 * q, 0, TAU); c.fillStyle = css([0.10, 0.012, 0.008]); c.fill(); c.lineWidth = 0.03 * q; c.strokeStyle = css([0.02, 0.02, 0.02]); c.stroke(); label("LOW VOLTAGE", -10.95, 13.72, 0.12, INKC, "left"); }
-  ["MASTER", "FUEL\nPUMP", "BCN", "LAND", "NAV", "STROBE", "PITOT\nHEAT", "TAXI", "AVN\nPWR"].forEach((s, k) => label(s, -17.6 + k * 1.05, 1.52, 0.135));
-  ["ALT", "BAT"].forEach((s, k) => label(s, -17.6 + (k - 0.5) * 0.3, -0.12, 0.085));
-  label("ON", -18.45, 0.95, 0.10); label("OFF", -18.45, 0.25, 0.10);
-  { c.lineWidth = 0.014 * q; c.strokeStyle = INKC; c.strokeRect(X(-18.15), Y(-1.38), 9.65 * q, 1.75 * q); }
-  ["FLAP", "INST", "AVN", "NAV\nLTS", "COM 1", "COM 2", "XPDR", "ADF", "TURN\nCOORD", "ALT\nFLD"].forEach((s, k) => label(s, -17.6 + k * 0.95, -1.68, 0.095));
-  ["10", "5", "15", "10", "10", "10", "5", "5", "5", "5"].forEach((s, k) => label(s, -17.6 + k * 0.95, -2.78, 0.10));
-  label("CIRCUIT BREAKERS  ·  PUSH TO RESET", -13.3, -3.42, 0.11);
-  for (const [s, a] of [["OFF", -70], ["R", -35], ["L", 0], ["BOTH", 35], ["START", 70]]) label(s, -17.8 + Math.sin(a * D) * 1.02, 3.0 + Math.cos(a * D) * 0.92, 0.12);
-  label("PRIMER", -19.0, -3.6, 0.10);
-  // The control wheels' escutcheons, the engine controls' and the flaps' placards.
-  for (const b of [-9.5, 9.5]) { c.beginPath(); c.arc(X(b), Y(3.4), 0.95 * q, 0, TAU); c.fillStyle = css([0.03, 0.03, 0.032]); c.fill(); c.lineWidth = 0.02 * q; c.strokeStyle = css([0.15, 0.15, 0.15]); c.stroke(); }
-  label("CARB HEAT", -3.4, -1.72, 0.125); label("PULL ON", -3.4, -3.5, 0.10);
-  label("THROTTLE", 0, -1.62, 0.135); label("PUSH OPEN", 0, -4.25, 0.10);
-  label("MIXTURE", 3.2, -1.80, 0.135); label("PULL LEAN", 3.2, -4.1, 0.10);
-  label("WING FLAPS", 7.05, -0.82, 0.125);
-  for (const [s, w] of [["UP", -1.45], ["10°", -2.15], ["20°", -2.85], ["FULL", -3.55]]) { label(s, 5.75, w, 0.105, INKC, "right"); c.fillStyle = INKC; c.fillRect(X(5.85), Y(w) - 0.012 * q, 0.22 * q, 0.024 * q); }
-  label("CABIN HT", 11.2, -1.95, 0.115); label("CABIN AIR", 13.6, -1.95, 0.115); label("PULL ON", 12.4, -4.05, 0.095);
-  // Right: the hour meter, the call sign and limitation placards, the compass card, the map compartment's door.
-  {
-    plate(7.9, 11.45, 10.5, 12.95, [0.02, 0.02, 0.022], 0.12);
-    c.fillStyle = css([0.006, 0.006, 0.006]); c.fillRect(X(8.15), Y(12.55), 2.1 * q, 0.5 * q);
-    "02417".split("").forEach((d, k) => { c.fillStyle = css([0.008, 0.008, 0.008]); c.fillRect(X(8.2 + k * 0.34), Y(12.52), 0.31 * q, 0.44 * q); lines(d, X(8.355 + k * 0.34), Y(12.3), 0.33 * q, INKC); });
-    c.fillStyle = css([0.72, 0.71, 0.66]); c.fillRect(X(8.2 + 5 * 0.34), Y(12.52), 0.31 * q, 0.44 * q); lines("3", X(8.355 + 5 * 0.34), Y(12.3), 0.33 * q, css([0.01, 0.01, 0.01]));
-    label("HOURS", 9.2, 11.75, 0.11); label("1/10", 10.07, 11.75, 0.085);
-  }
-  placard(11.2, 12.05, 14.0, 12.85, REGISTRATION.text, 0.42);
-  placard(11.2, 10.75, 14.0, 11.85, "MANEUVERS: NORMAL CATEGORY\nNO ACROBATIC MANEUVERS\nINCLUDING SPINS APPROVED", 0.105);
-  {
-    placard(14.6, 10.7, 18.2, 12.9, "", 0.1, [0.62, 0.60, 0.52]);
-    const dk = css([0.03, 0.03, 0.03]);
-    lines("COMPASS DEVIATION", X(16.4), Y(12.62), 0.12 * q, dk);
-    ["FOR", "N", "30", "60", "E", "120", "150"].forEach((s, k) => lines(s, X(14.95 + k * 0.48), Y(12.25), 0.105 * q, dk));
-    ["STEER", "001", "029", "061", "092", "121", "149"].forEach((s, k) => lines(s, X(14.95 + k * 0.48), Y(11.95), 0.10 * q, dk, "center", 400));
-    ["FOR", "S", "210", "240", "W", "300", "330"].forEach((s, k) => lines(s, X(14.95 + k * 0.48), Y(11.5), 0.105 * q, dk));
-    ["STEER", "179", "209", "241", "272", "301", "329"].forEach((s, k) => lines(s, X(14.95 + k * 0.48), Y(11.2), 0.10 * q, dk, "center", 400));
-    c.fillStyle = dk; for (const w of [12.42, 11.72, 11.02]) c.fillRect(X(14.7), Y(w), 3.4 * q, 0.012 * q);
-  }
-  plate(8.2, 4.6, 18.2, 9.8, [0.105, 0.106, 0.110], 0.35);
-  placard(9.9, 5.25, 16.5, 7.55, "THIS AIRPLANE MUST BE OPERATED AS A NORMAL OR UTILITY CATEGORY\nAIRPLANE IN COMPLIANCE WITH THE OPERATING LIMITATIONS STATED IN\nTHE FORM OF PLACARDS, MARKINGS AND MANUALS.\n\nNO ACROBATIC MANEUVERS APPROVED IN THE NORMAL CATEGORY.\nALTITUDE LOSS IN A STALL RECOVERY 180 FT.\nFLIGHT INTO KNOWN ICING CONDITIONS PROHIBITED.\nTHIS AIRPLANE IS CERTIFIED FOR DAY - NIGHT - VFR - IFR FLIGHT.", 0.118);
-  label("MAP", 13.2, 8.25, 0.12);
-  // The jacks and the cabin's small things on the far right.
-  for (const [b, s] of [[16.6, "MIC"], [18.2, "PHONE"]]) {
-    c.beginPath(); c.arc(X(b), Y(2.3), 0.27 * q, 0, TAU); c.fillStyle = css([0.35, 0.35, 0.34]); c.fill();
-    c.beginPath(); c.arc(X(b), Y(2.3), 0.15 * q, 0, TAU); c.fillStyle = css([0.004, 0.004, 0.004]); c.fill(); label(s, b, 2.85, 0.11);
-  }
-  { c.beginPath(); c.arc(X(17.4), Y(-2.6), 0.42 * q, 0, TAU); c.fillStyle = css([0.012, 0.012, 0.012]); c.fill(); c.lineWidth = 0.05 * q; c.strokeStyle = css([0.25, 0.25, 0.24]); c.stroke(); label("12V  10A MAX", 17.4, -3.3, 0.095); }
-  placard(15.3, 0.25, 19.3, 1.05, "ALT STATIC AIR  ·  PULL ON", 0.11);
+  // The left panel's cover and the perimeter's screws. The legends and placards are the modelled panel's (c172/cockpit/art.js);
+  // this first aircraft (?ac=old) keeps only its dials, radios and call sign.
+  plate(-19.6, 8.42, 0.3, 19.2, [0.088, 0.089, 0.093], 0.5);
+  for (const b of [-19.2, -14.5, -9.5, -4.5, 0.2, 7.2, 12, 16.5, 19.2]) screw(b, PANEL.bottomWL + 0.45);
+  for (const b of [-YOKE.bl, YOKE.bl]) { c.beginPath(); c.arc(X(b), Y(YOKE.wl), 0.95 * q, 0, TAU); c.fillStyle = css([0.03, 0.03, 0.032]); c.fill(); c.lineWidth = 0.02 * q; c.strokeStyle = css([0.15, 0.15, 0.15]); c.stroke(); }
+  placard(-10.3, 18.7, -8.5, 19.06, REGISTRATION.text, 0.27);
 
   // ---- The radios. Each face in its own inches: x right, y up from the face's centre.
   radios.forEach((R, i) => {

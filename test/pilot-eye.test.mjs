@@ -27,7 +27,7 @@ test("a 193 cm pilot's eye, by hand from the survey's lines", () => {
   near(bodyAt("eye", 193), 86.84, 0.01, "seat to eye, cm");
   near(p.up * 100, 6.31, 0.01, "up, cm"); near(p.slide * 100, 8.70, 0.001, "the seat back, cm"); near(p.aft * 100, 9.81, 0.01, "the eye back, cm");
   near(p.station.wl, 28.48, 0.01, "WL"); near(p.station.fs, 49.86, 0.01, "FS"); assert.equal(p.station.bl, -9.5);
-  near(p.headRoom / IN, 4.0, 0.1, "head room, in");
+  near(p.headRoom / IN, 3.3, 0.1, "head room, in");
   // Up is up and back is back, in body axes (forward, right, down) and as the camera takes them.
   assert.ok(p.seat[0] < SEAT[0] && p.seat[2] < SEAT[2] && p.seat[1] === SEAT[1]);
   near(Math.hypot(...p.eye.map((v, i) => v - at(p.station.fs, p.station.bl, p.station.wl)[i])), 0, 1e-12, "the same place twice");
@@ -55,7 +55,7 @@ test("a taller pilot sees further down over the nose, and the sill follows", () 
   const deg = (h) => Math.atan(pilotFraming(h).sillTan) * 180 / Math.PI;
   near(deg(193), cutoff(0, pilotEye(193).eye).deg, 1e-9, "from that eye");
   assert.ok(deg(160) < deg(AVERAGE) && deg(AVERAGE) < deg(193));
-  // The view still holds the second row of dials from there (camera.js cockpitFocal's promise).
+  // The view still holds the whole panel from there (camera.js cockpitFocal's promise).
   const s = pilotFraming(193).station, F = cockpitFocal(1440, 900, 1, 0, s), cy = cockpitBoresight(1440, 900, F, 0, s);
   assert.ok(cy + F * (s.wl - 4.75) / (s.fs - 16.5) <= 900.001);
 });

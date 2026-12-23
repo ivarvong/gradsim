@@ -48,11 +48,11 @@ test("model and human share temporary C172 looks without moving the seat or stea
   sim.camera({ yaw: 0, pitch: 0, lean: 0, zoom: 1 });
   press("F3"); frames(2);
   const canvas = $("c");
-  const down = { pointerId: 2, pointerType: "mouse", button: 0, clientX: 639, clientY: 524 };
+  const down = { pointerId: 2, pointerType: "mouse", button: 0, clientX: 608, clientY: 430 };
   const before = sim.controls().flown;
   canvas.fire("pointerdown", down);
   assert.match($("gripHint").textContent, /Throttle/);
-  canvas.fire("pointermove", { ...down, clientY: 468 }); frames(2);
+  canvas.fire("pointermove", { ...down, clientY: 374 }); frames(2);
   canvas.fire("pointerup", down); frames(2);
   assert.ok(sim.controls().flown.throttle > before.throttle + 0.21);
   assert.ok(Math.abs(sim.controls().flown.pitch - sim.controls().yoke.pitch) < 0.001, "dragging the throttle adds no stick input");

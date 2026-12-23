@@ -13,10 +13,10 @@ import { D, from, pixel, intoAircraft, towards, drawnAt } from "./support/sightl
 const DESIGN = [46, -9.5, 26], TALL = [46 + (0.50 * 17.4 + 0.3681 * 17.4 * Math.sin(10 * D)) / 2.54, -9.5, 26 + 0.3681 * 17.4 * Math.cos(10 * D) / 2.54];
 // Points of the airframe, inches, from the drawing: the compass, the attitude indicator, the left yoke's shaft at the panel, both ends
 // of the windscreen's base, the right wing tip's leading edge, a point on the cowl's crown, the left door's window sill.
-const POINTS = [[13.5, 0, 18.3], [16, -9.5, 11.3], [16.5, -8.6, 3.4], [7, 0, 16.6], [28, 20.3, 14.2], [28, -20.3, 14.2], [26, 215, 42], [-20, 0, 13], [40, -20, 13]];
+const POINTS = [[13.5, 0, 21.85], [16, -9.5, 17], [16.5, -9, 11], [7, 0, 16.6], [28, 20.3, 14.2], [28, -20.3, 14.2], [26, 215, 42], [-20, 0, 13], [40, -20, 13]];
 /** That point in the axes of the drawn mesh: metres forward, right and down of FS 46.3, WL 8.64. */
 const mesh = ([fs, bl, wl]) => [(46.3 - fs) * 0.0254, bl * 0.0254, (8.64 - wl) * 0.0254];
-/** The window: 0.75 of its height reaches from the axis, a quarter of the way down, to 2.6 in under the second row of dials (WL 7.35) on the panel at FS 16.5. */
+/** The window: 0.75 of its height reaches from the axis, a quarter of the way down, to WL 4.75 on the panel at FS 16.5, just above its foot. */
 const screen = (W, H, zoom, eye) => { const down = (eye[2] - 4.75) / (eye[0] - 16.5), F = Math.max(0.75 * H / down, 0.4 * Math.hypot(W, H)) * zoom; return { W, F, cy: Math.max(0.25 * H, Math.min(0.45 * H, H - down * F)) }; };
 
 let sim, gl, anchor;

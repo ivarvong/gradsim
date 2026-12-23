@@ -57,7 +57,7 @@ test("closed door clearances are backed by rubber and the rear panes have separa
       const w = wallFrame(fs, wl, side);
       return cast(desktop, "cabin", mad(w.o, w.z, 0.05), mul(w.z, -1));
     };
-    for (const fs of [37, 40, 45, 50, 55, 60]) assert.equal(sample(fs, 29.8).material, "rubber");
+    for (const fs of [37, 40, 45, 50, 55, 60]) assert.equal(sample(fs, 28.9).material, "rubber");
     for (const wl of [14, 18, 22, 26]) {
       assert.equal(sample(64.6, wl).material, "rubber");
       assert.equal(sample(28.6 + Math.max(0, wl - 14.2) * 0.3125, wl).material, "rubber");

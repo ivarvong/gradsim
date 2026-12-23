@@ -24,7 +24,7 @@ const world = await loadWorld("world/", async (p) => (await fetch(p)).arrayBuffe
 const g = world.tile.ground(end.lat, end.lon).height;
 const eyes = { c172: [["", [46, -9.5, 26]], ["193", [46 + (0.50 * 17.4 + 0.3681 * 17.4 * Math.sin(10 * D)) / 2.54, -9.5, 26 + 0.3681 * 17.4 * Math.cos(10 * D) / 2.54]]], sr71: [["", null]] }[type];
 // Points of the airframe in the model's own axes (ahead, up, right; metres), and the same from the eye: inches for the Cessna.
-const parts = type === "c172" ? [[13.5, 0, 18.3], [16, -9.5, 11.3], [7, 0, 16.6], [28, -20.3, 14.2], [-20, 0, 13]] : null;
+const parts = type === "c172" ? [[13.5, 0, 21.85], [16, -9.5, 17], [7, 0, 16.6], [28, -20.3, 14.2], [-20, 0, 13]] : null;
 // The WebGPU SR-71's seat: its station, and metres above the ground its wheels stand on (web/lab/hero/aircraft/sr71/cockpit.js EYE).
 const SR71_SEAT = { fs: 350, up: 3.58 };
 const HEADS = [[0, 0], [30, -10], [-25, -20]];

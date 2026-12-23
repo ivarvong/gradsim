@@ -1,7 +1,7 @@
 // Where the view is taken from: the pilot's eye (cockpit), or outside the aircraft (chase). Pure functions on the
 // camera that render.js's cameraFromSnapshot fills: { eye, fwd, right, down }, Float64Array(3) each, in the scene's
 // north-east-down frame. Physics never sees any of this.
-import { SEAT, SEAT_TRAVEL, EYE_STATION, CORE_EYE, PANEL, PANEL_ROW2_WL, GEAR_BODY, cutoff, IN } from "./aircraft/c172-geometry.js";
+import { SEAT, SEAT_TRAVEL, EYE_STATION, CORE_EYE, PANEL, GEAR_BODY, cutoff, IN } from "./aircraft/c172-geometry.js";
 import { pilotEye } from "./aircraft/pilot-eye.js";
 
 /** The camera modes, in the order the key and the menu cycle through them: the pilot's seat with the airframe around it,
@@ -201,8 +201,8 @@ export const FRAMING = {
  * Where the view's axis meets the screen in the Cessna's cockpit, pixels from the top, for a W x H view of focal
  * length F pixels. The eye looks along the aircraft's longitudinal axis; a screen is a window much smaller than the
  * eye's field, so the window is placed lower than centred on that axis (an off-axis projection, the shift of a view
- * camera: still one true perspective from the one eye, nothing tilted) until it reaches down to the second row of
- * instruments, and never higher than a quarter of the way down so the sky keeps its share.
+ * camera: still one true perspective from the one eye, nothing tilted) until it reaches down to the panel's
+ * foot, and never higher than a quarter of the way down so the sky keeps its share.
  */
 export function cockpitBoresight(W, H, F, bottom = 0, station = EYE_STATION) {
   const down = panelDown(station);
@@ -210,14 +210,16 @@ export function cockpitBoresight(W, H, F, bottom = 0, station = EYE_STATION) {
   if (H > W) return Math.max(0.20 * H, Math.min(0.38 * H, H - bottom - 128 - down * F));
   return Math.max(0.25 * H, Math.min(0.45 * H, H - down * F));
 }
-/** The tangent of the angle under the axis, from an eye at `station` (fs, wl: inches), of the bottom of the second row of instruments. */
-const panelDown = (station) => (station.wl - (PANEL_ROW2_WL - 2.6)) / (station.fs - PANEL.fs);
+/** What the window's bottom edge reaches: just above the panel's foot, so all three rows of dials and the switches show. */
+const PANEL_LOW_WL = 4.75;
+/** The tangent of the angle under the axis of that line on the panel, from an eye at `station` (fs, wl: inches). */
+const panelDown = (station) => (station.wl - PANEL_LOW_WL) / (station.fs - PANEL.fs);
 /**
  * The focal length, pixels, of the Cessna's cockpit view in a W x H landscape window: the longest (the largest
  * instruments, the nearest to their true angular size on a monitor) that still holds, with the axis a quarter of the
- * way down, both the sky over the nose and the bottom of the second row: F = 0.75 H / tan(down to that row) = 1.04 H.
+ * way down, both the sky over the nose and the panel's foot: F = 0.75 H / tan(down to it) = 1.04 H.
  * 1280 x 800: 833 px, 75 degrees across and 51 tall (14 above the axis, 36 below); a 3.125 in face 31 in from the
- * eye (33 in from the top row) is 5.4 degrees: about 85 px, 195 px on a 2960-wide screen. Never shorter than 0.40 of the diagonal (a very wide window crops the second row
+ * eye (33 in from the top row) is 5.4 degrees: about 85 px, 195 px on a 2960-wide screen. Never shorter than 0.40 of the diagonal (a very wide window crops the panel's foot
  * instead of bending the view), and `zoom` multiplies it (the head forward, or a look through binoculars: the eye
  * does not move).
  */
@@ -279,7 +281,7 @@ export function scaffoldBody(body, out) {
  * The pilot's own adjustments of the seat view, each with its range and the step one key press makes:
  * `seatHeight` (metres up; the seat's travel, aircraft/c172-geometry.js), `lean` (metres towards the panel: as far
  * as a strapped-in torso goes, CHOSEN 0.25 m) and `zoom` (times the focal length, the eye where it is; steps of a
- * sixth of a stop of field, CHOSEN, from the whole second row at 1 to a single instrument at 4).
+ * sixth of a stop of field, CHOSEN, from the whole panel at 1 to a single instrument at 4).
  */
 export const SEAT_VIEW = Object.freeze({
   seatHeight: { min: -SEAT_TRAVEL, max: SEAT_TRAVEL, step: 0.01, rest: 0 },
