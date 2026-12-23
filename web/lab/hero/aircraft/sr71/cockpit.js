@@ -163,7 +163,7 @@ export function generate(model) {
     if (id === "tdi") {   // one tall window in a square case: the counters' cell shows the whole of it
       const hx = mm(fl[2]) / 2, c = on(f, mm(fl[0] - g.x), -mm(fl[1] - g.y), -0.0014), hy = mm(fl[3]) / 2;
       bezels.prism(ccw(roundRect(hx, hy, 0.003, 3)), { frame: c, z0: -0.005, z1: 0, bevel: 0.0008, mat: M("ckBezel"), top: false });
-      faces.within(c, (p) => p.quad(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => p.v([a * hx, b * hy, 0], [0, 0, 1], M("ckFace"), uvOf(cell, a, b * hy / hx)))));
+      faces.within(c, (p) => p.quad(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => p.v([a * hx, b * hy, 0], [0, 0, 1], M("ckPlate"), uvOf(cell, a, b * hy / hx)))));
       wings(c, [...TDI_WINDOW, TDI_WINDOW[0]].map(([x, y]) => [x * hx * 1.012, -y * hx * 1.012]), 0.0008, 0.0002, "ckBezel");
       continue;
     }
@@ -303,6 +303,8 @@ function shell(P, M) {
   const r = part.surface(lined, us, vs, { mat: M("ckLiner"), flip: true, clip: (s, z) => -open(s, z) });   // aft x right points up and out: flipped, the liner faces the pilot
   for (const loop of r.loops) part.rim(loop, [[0, 0], [0.001, -0.001], [0.0015, -(DEEP - 0.004)]], { mat: M("ckBlack") });
   const X = (s) => B(s, 0, 0)[0], zw = HALF;
+  // Below the liner's lower edges, down to the floor: seen only looking back past the consoles, where no photograph shows the wall.
+  for (const z of [-HALF, HALF]) part.surface((s, t) => { const q = lined(s, z); return [q[0], q[1] + (FLOOR - q[1]) * t, z]; }, linspace(S0, S1, 40), linspace(0, 1, 3), { mat: M("ckWall"), double: true });
   part.polygon([[X(S0), FLOOR, -zw], [X(S1), FLOOR, -zw], [X(S1), FLOOR, zw], [X(S0), FLOOR, zw]].reverse(), [0, 1, 0], M("ckGlare"));
   for (const [s, n] of [[S0 + 0.01, -1], [S1 - 0.01, 1]]) {
     const arc = linspace(-HALF, HALF, 24).map((z) => { const q = lined(s, z); return [X(s), q[1], q[2]]; }), ring = [...arc, [X(s), FLOOR, zw], [X(s), FLOOR, -zw]];
