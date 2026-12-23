@@ -492,10 +492,41 @@ frame). A module without `shadowSlices` is one step. Each step should cost under
 30 s cockpit flight, default tier, 2560x1600, contended machine (bench 1800 frames). Before: cascade 1 redrawn whole 32
 times, median 12.4 ms, max 21.7; frame p99 156 ms. After: no whole redraws, 119 builds; frame p99 66 ms. Chase: whole
 cascade-1 redraws (median 3.1 ms, max 10.2) gone; p99 325 -> 158 ms. After 600 flight steps the frames are identical
-(mean diff 0.02/255; lead notebook rounds/T07-fly-full-vs-sliced.jpg). veg/'s slices are not yet even: cascade 1's six
-slices cost 3.4, 3.0, 1.1, 1.8, 1.1, 0.5 ms (by form count; the heavy forms come first), and the impostors (one draw,
-in the last slice) 1.4-2.4 ms in cascades 2-3. Getting under 1.5 ms needs balanced slices (for example the cull
-hashing instances into n buckets, impostors included) and n of about 8. That is veg/'s change.
+(mean diff 0.02/255; lead notebook rounds/T07-fly-full-vs-sliced.jpg). veg/'s slices were
+not even (cascade 1's six cost 3.4 to 0.5 ms, by form). Its cull now lists every n-th tree of the cascade a slice
+(`shadowSlices` 4), impostors included, so the slices are equal shares: the renderer hands the slice to `encodeCull` as
+`st.shadowSlice = { k, i, n }` (null when nothing is built), and every cascade carries `far`, how far from the eye it
+lights.
+
+## Trees: what a frame does (veg/)
+
+- **Which trees are looked at.** The instances (827,061 with the pools) lie in blocks of 64, the measured trees in Morton
+  order; `blocks.js` tests the blocks' boxes on the CPU against the view and the cascades and the cull runs on what is left.
+- **Meshes.** L0 is the grown tree and L1 its first reduction, as before. L2 has every leaf card of L1 as two triangles in
+  place of four, on a plainer trunk and limbs (2.4 times fewer triangles, the same cover); it draws from `treeL2` (90 m at
+  high, 150 m at ultra) to the impostors. L3 and L4 cast shadows and are never seen: every 3rd and 9th card, enlarged so
+  that the crown covers the same share of the sky (stochastic simplification: Cook, Halstead, Planck and Ryu 2007). Tried
+  in the picture from 90 m, L3 read as bigger leaves. A cascade draws L1 or L3 where its texel resolves a spray (< 0.15 m),
+  L4 to 1.2 m, and an impostor for every crown that is not itself lit through that cascade.
+- **Impostors.** The quad is cut to an 8-cornered outline of the views it blends (E. Persson's particle trimming): under
+  55 % of the square, checked by `test/veg-lod.test.mjs`. The views are read heaviest first and the later ones only
+  where they can still change the answer.
+- **Every pixel is shaded once.** Meshes and impostors draw depth first, with the cut-out alone, then colour where the
+  depth is equal. Impostors go near to far in 12 bins, and in a cascade from the sun outward, so that what is hidden fails
+  the depth test before its texture is read.
+
+## Clouds: what a frame does (clouds/)
+
+- **Shadow maps.** They lie in the field's own frame, which drifts with the wind, so a map stays right as the clouds move
+  and the lookup shifts it. Each frame draws one of 64 strips of the pair not in use, and copies what the finished pair
+  already holds; only new weather, a new sun, a new shell or a kilometre of travel (the small clouds thin out with distance
+  from the eye) draws a texel again. The sun ray skips clear air by the weather map's distance, by the field's, and by
+  the tallest cloud of the block of sky it is in (`aboveTops`, a maximum pyramid: Tevs, Ihrke and Seidel 2008).
+- **The march** uses the same three distances. `otherCap` (the distance to the nearest cloud a texel does not list) is on.
+- **Tiers** (`CLOUD_TIERS`, `clouds.setTier`): medium and low march fewer steps and keep a light look for three lit steps.
+
+`R.setTier(name)` passes the quality step to every module that has `setTier`: `ultra`, `high`, `medium`, `low`. The page's
+`setTier` calls it with its render scale (1, 0.8, 0.55); in the lab, `?tier=low&scale=0.55`.
 
 ## High-altitude far field: what the SR-71 has now (2026-12-23)
 

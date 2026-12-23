@@ -3,12 +3,16 @@
 // colour, so an impostor is relit, seasoned and shadowed exactly as the mesh it replaces:
 //   A: shade (x 0.5), the spray's random number, blade share (leaf against wood), coverage
 //   N: form-space normal (octahedral, 2 channels), depth along the view (0..1 across the bounding sphere), sky visibility
-// At run time a camera-facing quad per tree blends the three nearest directions, each re-projected onto its own
+// At run time a camera-facing polygon per tree blends the three nearest directions, each re-projected onto its own
 // plane; the fragment's depth in the crown places it in the form's leaf-area grid for the sun's attenuation.
 // The atlas is baked again when the date moves (leaf-out, leaf fall), so bare crowns and thin crowns are real.
 import { shader } from "../gpu.js";
+import { supports } from "./grow.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { vegCommon, FRAME_BINDING, VEG_BINDINGS, CROWN_WGSL, MAT_LEAF } from "./shaders.js";
+
+/** The impostor's eight corners as triangles. */
+export const OUTLINE = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7];
 
 const OCT_WGSL = /* wgsl */`
 fn hemiDecode(uv: vec2f) -> vec3f {
@@ -128,21 +132,23 @@ fn vn3(p: vec3f) -> f32 {
 @group(3) @binding(0) var impA: texture_2d_array<f32>;
 @group(3) @binding(1) var impN: texture_2d_array<f32>;
 @group(3) @binding(2) var impS: sampler;
+@group(3) @binding(3) var<storage, read> hull: array<array<f32, 8>>;   // grow.js supports: form, view -> reach (m) along 0, 45 .. 315 degrees
 const VIEWS: f32 = ${V}.0;
 const CELL: f32 = ${CELL}.0;
 struct IOut {
-  @builtin(position) pos: vec4f,
+  @invariant @builtin(position) pos: vec4f,
   @location(0) cur: vec4f,
   @location(1) prev: vec4f,
   @location(2) x0: vec3f,                        // the fragment's point on the quad, form space (m), relative to the sphere's centre
   @location(3) @interpolate(flat) eye: vec4f,    // the eye in form space relative to the centre; w: 1 perspective, 0 parallel (shadow)
-  @location(4) @interpolate(flat) frames: vec4f, // cell of the first corner (x, y), weights of the second and third
-  @location(5) @interpolate(flat) tri: vec4f,    // 1: the upper triangle of the cell; mip level; fade; slot
+  @location(4) @interpolate(flat) frames: vec4f, // weights of the three views blended, the heaviest first; mip level
+  @location(5) @interpolate(flat) cells: vec4u,  // those views (row * VIEWS + column); form | 256 if leaves may be down on this date
   @location(6) @interpolate(flat) tree: vec4f,   // vigour, red gene, lateness, random
   @location(7) @interpolate(flat) rot: vec4f,    // heading cos, sin; scales xz, y
   @location(8) rel: vec3f,
   @location(9) @interpolate(flat) ray: vec3f,    // parallel views: the ray's direction in form space
   @location(10) @interpolate(flat) slot: u32,    // the instance (stand.js per-instance terms)
+  @location(11) @interpolate(flat) fade: f32,    // the mesh's share here
 }
 struct Sel { cell: vec2f, w: vec2f, upper: f32 }
 fn selectFrames(dl: vec3f) -> Sel {
@@ -153,7 +159,28 @@ fn selectFrames(dl: vec3f) -> Sel {
   if (f.x + f.y < 1.0) { s.upper = 0.0; s.w = f; } else { s.upper = 1.0; s.w = vec2f(1.0 - f.y, 1.0 - f.x); }
   return s;
 }
-fn quadCorner(vi: u32) -> vec2f { let k = array<vec2f, 4>(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, 1)); return k[vi]; }
+/** The reach of one baked view's outline along m, a direction in that view's plane (its right, its up): the outline is
+ *  known along eight directions, and between two of them the reach is at most the same mix of theirs as m is. */
+fn reach1(o: u32, m: vec2f) -> f32 {
+  let l = length(m); if (l < 1e-5) { return 0.0; }
+  let a = atan2(m.y, m.x) * 1.27323954; let k = floor(a); let f = (a - k) * 0.78539816;
+  let i = u32(i32(k) + 8) % 8u;
+  return l * (hull[o][i] * sin(0.78539816 - f) + hull[o][(i + 1u) % 8u] * sin(f)) * 1.41421356;
+}
+/** The reach along m (form space, across the view) of what the three blended views can show: a pixel stays only where
+ *  the views that cover it weigh at least a half (fs: alpha 0.5), so the reach is the weighted median of the three. */
+fn reach3(form: u32, s: Sel, m: vec3f) -> f32 {
+  let c = array<vec2f, 3>(s.cell + vec2f(s.upper), s.cell + vec2f(1.0, 0.0), s.cell + vec2f(0.0, 1.0));
+  let w = vec3f(1.0 - s.w.x - s.w.y, s.w);
+  var h: vec3f;
+  for (var k = 0; k < 3; k++) {
+    let bs = frameBasis(hemiDecode(c[k] / (VIEWS - 1.0)));
+    h[k] = reach1((form * u32(VIEWS) + u32(c[k].y)) * u32(VIEWS) + u32(c[k].x), vec2f(dot(m, bs.r), dot(m, bs.u)));
+  }
+  var best = 0.0;
+  for (var k = 0; k < 3; k++) { if (dot(w, step(vec3f(h[k]), h)) >= 0.499) { best = max(best, h[k]); } }
+  return best;
+}
 struct Built { o: IOut, world: vec3f }
 fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   var o: IOut;
@@ -166,9 +193,26 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   if (!parallel) { to = F.camPos.xyz - centre; dist = length(to); }
   let bz = normalize(to);
   let bx = normalize(cross(vec3f(0.0, 1.0, 0.0), bz) + vec3f(1e-5, 0.0, 0.0)); let by = cross(bz, bx);
-  let rw = Fm.b.z * max(pl.sxz, pl.sy) * 1.02;
-  let c = quadCorner(vi);
-  let off = (bx * c.x + by * c.y) * rw;
+  let eyeL = rotYInv(pl.cs, to) / sc;
+  let s = selectFrames(eyeL);
+  let d = lodDist(I, F.camPos.xyz);
+  let pxm = dist * F.proj.y * 2.0 / F.res.y;                     // metres per pixel at the tree
+  let texel = 2.0 * Fm.b.z * max(pl.sxz, pl.sy) / FIT / CELL;     // metres per atlas texel
+  let mip = select(log2(max(pxm / texel, 1.0)), 0.0, parallel);
+  // Eight corners: the crown's box in the picture with its corners cut, instead of the square about its bounding
+  // sphere (three quarters of that square's fragments were empty). Margins: a texel of the mip read, and the parallax
+  // of a near view against the parallel one the outlines are for.
+  let grow1 = select(1.0 + 0.45 * Fm.b.z * max(pl.sxz, pl.sy) / dist, 1.0, parallel); let grow0 = texel * exp2(min(mip, 3.0));
+  let q = 0.70710678;
+  let dirs = array<vec2f, 3>(vec2f(1, 0), vec2f(0, 1), vec2f(q, q));
+  // This corner's quarter: the two sides that meet there, and the cut between them.
+  let quarter = vi >> 1u; let sg = vec2f(select(-1.0, 1.0, quarter == 0u || quarter == 3u), select(-1.0, 1.0, quarter < 2u));
+  var r3: vec3f;
+  for (var k = 0; k < 3; k++) { let m = dirs[k] * sg; r3[k] = reach3(form, s, rotYInv(pl.cs, bx * m.x + by * m.y) * sc) * grow1 + grow0; }
+  let onSide = (vi & 1u) == (quarter & 1u);   // the corner on the left or right side; else on the top or bottom
+  let cut = 1.41421356 * r3.z;
+  let c = sg * select(vec2f(clamp(cut - r3.y, 0.0, r3.x), r3.y), vec2f(r3.x, clamp(cut - r3.x, 0.0, r3.y)), onSide);
+  let off = bx * c.x + by * c.y;
   let world = centre + off;
   let rel = curve(world - F.camPos.xyz);
   o.pos = F.viewProj * vec4f(rel, 1.0);
@@ -176,15 +220,17 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
   o.prev = F.prevViewProj * vec4f(curve(world - F.prevCamPos.xyz), 1.0);
   o.rel = rel;
   o.x0 = rotYInv(pl.cs, off) / sc;
-  let eyeL = rotYInv(pl.cs, to) / sc;
   o.eye = vec4f(eyeL, select(1.0, 0.0, parallel));
   o.ray = -normalize(eyeL);
-  let s = selectFrames(eyeL);
-  o.frames = vec4f(s.cell, s.w);
-  let d = lodDist(I, F.camPos.xyz);
-  let pxm = dist * F.proj.y * 2.0 / F.res.y;                     // metres per pixel at the tree
-  let texel = 2.0 * Fm.b.z * max(pl.sxz, pl.sy) / FIT / CELL;     // metres per atlas texel
-  o.tri = vec4f(s.upper, select(log2(max(pxm / texel, 1.0)), 0.0, parallel), meshFade(d, V), f32(form));
+  // Heaviest view first: a pixel it leaves empty is often settled without reading the others (cover).
+  var w = vec3f(1.0 - s.w.x - s.w.y, s.w);
+  let W1 = u32(VIEWS); let c0 = u32(s.cell.y) * W1 + u32(s.cell.x);
+  var cells = vec3u(c0 + u32(s.upper) * (W1 + 1u), c0 + 1u, c0 + W1);
+  if (w.y > w.x) { w = w.yxz; cells = cells.yxz; }
+  if (w.z > w.x) { w = w.zyx; cells = cells.zyx; }
+  o.frames = vec4f(w, min(mip, 3.0));
+  o.cells = vec4u(cells, form | select(0u, 256u, mayShed(SP[u32(Fm.b.x + 0.5)], V.season.x, I.c.z)));
+  o.fade = meshFade(d, V);
   // w: how far the canopy sheet has taken over (canopy.js fades in by the same horizontal distance).
   o.tree = vec4f(I.c.xyz, smoothstep(V.range.w - V.range2.x, V.range.w, distance(I.a.xz, F.camPos.xz)));
   o.rot = vec4f(pl.cs, pl.sxz, pl.sy);
@@ -193,57 +239,78 @@ fn build(vi: u32, ii: u32, toEye: vec3f, parallel: bool) -> IOut {
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> IOut { return build(vi, ii, vec3f(0.0), false); }
 @vertex fn vsShadow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> IOut { return build(vi, ii, F.sunDir.xyz, true); }
 
-struct Tap { A: vec4f, uv: vec2f, weight: f32 }
-fn tap(cell: vec2f, x0: vec3f, ray: vec3f, rb: f32, layer: i32, lod: f32, w: f32) -> Tap {
-  var t: Tap;
-  let d = hemiDecode(cell / (VIEWS - 1.0));
+/** Whether any leaf of this tree can be missing on this day (leafPigments: present), whatever its own numbers. */
+fn mayShed(sp: Species, day: f32, late: f32) -> bool {
+  return sp.fall.w <= 0.5 && (day + late + 26.0 > sp.fall.y - 12.0 || day - abs(late) * 0.6 - 2.5 < sp.spring.y);
+}
+/** Where the view ray through this fragment meets baked view cell's picture, as atlas coordinates; x < 0 outside it. */
+fn tapUv(cell: u32, x0: vec3f, ray: vec3f, rb: f32) -> vec2f {
+  let c = vec2f(f32(cell % u32(VIEWS)), f32(cell / u32(VIEWS)));
+  let d = hemiDecode(c / (VIEWS - 1.0));
   let bs = frameBasis(d);
   // Where the ray meets this view's plane through the centre.
   let dn = dot(ray, d);
   let X = x0 - ray * (dot(x0, d) / select(dn, -0.05, dn > -0.05));
   let uv = vec2f(dot(X, bs.r), dot(X, bs.u)) / rb * FIT * 0.5 + 0.5;
-  if (any(uv < vec2f(0.004)) || any(uv > vec2f(0.996))) { return t; }
-  let a = (cell + vec2f(uv.x, 1.0 - uv.y)) / VIEWS;
-  t.A = textureSampleLevel(impA, impS, a, layer, lod) * w;
-  t.uv = a; t.weight = w;
-  return t;
+  if (any(uv < vec2f(0.004)) || any(uv > vec2f(0.996))) { return vec2f(-1.0); }
+  return (c + vec2f(uv.x, 1.0 - uv.y)) / VIEWS;
 }
 struct Surf { A: vec4f, N: vec4f }
-fn normalTap(t: Tap, layer: i32, lod: f32) -> vec4f {
-  return textureSampleLevel(impN, impS, t.uv, layer, lod) * t.weight;
-}
-fn surface(i: IOut, shadow: bool) -> Surf {
-  let Fm = FM[u32(i.tri.w + 0.5)]; let rb = Fm.b.z; let layer = i32(i.tri.w + 0.5);
+struct Cover { A: vec4f, a: vec2f, b: vec2f, c: vec2f }   // the blended A (alpha < 0.5: nothing here) and where each view was read
+fn cover(i: IOut) -> Cover {
+  let form = i.cells.w & 255u; let rb = FM[form].b.z; let layer = i32(form); let lod = i.frames.w;
   var ray = i.ray;
   if (i.eye.w > 0.5) { ray = normalize(i.x0 - i.eye.xyz); }
-  let c0 = i.frames.xy + vec2f(i.tri.x);
-  let c1 = i.frames.xy + vec2f(1.0, 0.0); let c2 = i.frames.xy + vec2f(0.0, 1.0);
-  let w0 = 1.0 - i.frames.z - i.frames.w;
-  let lod = min(i.tri.y, 3.0);
-  let t0 = tap(c0, i.x0, ray, rb, layer, lod, w0); let t1 = tap(c1, i.x0, ray, rb, layer, lod, i.frames.z); let t2 = tap(c2, i.x0, ray, rb, layer, lod, i.frames.w);
-  var s: Surf; s.A = t0.A + t1.A + t2.A;
-  // Keep the original alpha test and three-view weights. Empty pixels
-  // and shadow casters never need the normal/depth/sky atlas.
-  if (!shadow && s.A.a >= 0.5) {
-    s.N = normalTap(t0, layer, lod) + normalTap(t1, layer, lod) + normalTap(t2, layer, lod);
+  // The test is on the sum: once what is left to read cannot lift it to a half, the pixel is empty.
+  var o: Cover;
+  o.a = tapUv(i.cells.x, i.x0, ray, rb);
+  if (o.a.x >= 0.0) { o.A = textureSampleLevel(impA, impS, o.a, layer, lod) * i.frames.x; }
+  if (o.A.a + i.frames.y + i.frames.z < 0.5) { return o; }
+  o.b = tapUv(i.cells.y, i.x0, ray, rb);
+  if (o.b.x >= 0.0) { o.A += textureSampleLevel(impA, impS, o.b, layer, lod) * i.frames.y; }
+  if (o.A.a + i.frames.z < 0.5) { return o; }
+  o.c = tapUv(i.cells.z, i.x0, ray, rb);
+  if (o.c.x >= 0.0) { o.A += textureSampleLevel(impA, impS, o.c, layer, lod) * i.frames.z; }
+  return o;
+}
+fn normals(i: IOut, t: Cover) -> vec4f {
+  let layer = i32(i.cells.w & 255u); let lod = i.frames.w;
+  var N = vec4f(0.0);
+  if (t.a.x >= 0.0) { N += textureSampleLevel(impN, impS, t.a, layer, lod) * i.frames.x; }
+  if (t.b.x >= 0.0) { N += textureSampleLevel(impN, impS, t.b, layer, lod) * i.frames.y; }
+  if (t.c.x >= 0.0) { N += textureSampleLevel(impN, impS, t.c, layer, lod) * i.frames.z; }
+  return N;
+}
+/** The fragment's place in the crown (form space, from the root): the quad's point pushed along the view by the baked depth. */
+fn placeIn(i: IOut, Fm: Form, depth: f32) -> vec3f {
+  return i.x0 + normalize(i.eye.xyz) * ((depth - 0.5) * 2.0 * Fm.b.z / FIT) + vec3f(0.0, Fm.a.x * 0.5, 0.0);
+}
+fn pigments(i: IOut, Fm: Form, at: vec3f, sky: f32, lr: f32) -> Pig {
+  return leafPigments(SP[u32(Fm.b.x + 0.5)], V.season.x, i.tree.z, leafExposure(sky, rotY(i.rot.xy, at - vec3f(0.0, (Fm.a.w + Fm.a.x) * 0.5, 0.0))), lr, i.tree.y, i.tree.x);
+}
+// Two draws of the same corners. The first writes depth where the crowns are (fsDepth: the cut-out alone); the second
+// shades what is left at exactly that depth (fs, compare equal, no discard), so each pixel is shaded once whatever
+// stands behind it, and a tile-based GPU can drop hidden fragments before shading.
+@fragment fn fsDepth(i: IOut) {
+  let dn = ign(i.pos.xy, F.misc.y);
+  if ((i.fade > 0.0 && dn <= i.fade) || dn <= i.tree.w) { discard; return; }
+  let t = cover(i);
+  if (t.A.a < 0.5) { discard; return; }
+  if ((i.cells.w & 256u) != 0u && t.A.b > 0.5 * t.A.a) {
+    let N = normals(i, t) / t.A.a; let Fm = FM[i.cells.w & 255u];
+    if (pigments(i, Fm, placeIn(i, Fm, N.b), N.a, t.A.g / t.A.a).present < 0.5) { discard; return; }
   }
-  return s;
 }
 @fragment fn fs(i: IOut) -> GOut {
-  let dn = ign(i.pos.xy, F.misc.y);
-  if (i.tri.z > 0.0 && dn <= i.tri.z) { discard; return GOut(); }
-  if (dn <= i.tree.w) { discard; return GOut(); }
-  let s = surface(i, false);
-  if (s.A.a < 0.5) { discard; return GOut(); }
-  let form = u32(i.tri.w + 0.5); let Fm = FM[form];
+  let t = cover(i);
+  let s = Surf(t.A, normals(i, t));
+  let form = i.cells.w & 255u; let Fm = FM[form];
   let inv = 1.0 / s.A.a;
   let shade = s.A.r * inv; let lr = s.A.g * inv; let blade = s.A.b * inv;
   let nrm = s.N.rg * inv; let depth = s.N.b * inv; let sky = s.N.a * inv;
   let sp = SP[u32(Fm.b.x + 0.5)];
-  // The fragment's place in the crown (form space, from the root): the quad's point pushed along the view by the baked depth.
-  let pl0 = i.x0 + normalize(i.eye.xyz) * ((depth - 0.5) * 2.0 * Fm.b.z / FIT) + vec3f(0.0, Fm.a.x * 0.5, 0.0);
-  let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sky, rotY(i.rot.xy, pl0 - vec3f(0.0, (Fm.a.w + Fm.a.x) * 0.5, 0.0))), lr, i.tree.y, i.tree.x);
-  if (blade > 0.5 && pg.present < 0.5) { discard; return GOut(); }
+  let pl0 = placeIn(i, Fm, depth);
+  let pg = pigments(i, Fm, pl0, sky, lr);
   var o: GOut;
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   let sc = vec3f(i.rot.z, i.rot.w, i.rot.z);
@@ -273,9 +340,12 @@ fn surface(i: IOut, shadow: bool) -> Surf {
   o.mat = vec4f(select(0.0, sunVis, blade > 0.4), mix(SKYV.x, 1.0, pow(sky, SKYV.y)) * st.x, blade * 0.85, select(0.0, 1.0 - back, blade > 0.4));
   return o;
 }
+// A shadow takes the nearest view alone: at most ten degrees off the sun's, where the blend is for the eye.
 @fragment fn fsShadow(i: IOut) {
-  let s = surface(i, true);
-  if (s.A.a < 0.5) { discard; }
+  let form = i.cells.w & 255u;
+  let at = tapUv(i.cells.x, i.x0, i.ray, FM[form].b.z);
+  if (at.x < 0.0) { discard; }
+  if (textureSampleLevel(impA, impS, at, i32(form), i.frames.w).a < 0.5) { discard; }
 }`;
 
 export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
@@ -336,18 +406,22 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
     device.queue.submit([enc.finish()]);
   }
 
-  // Reuse the two shared corners in both the camera and shadow draws.
-  // The indirect arguments already have room for the five indexed fields.
-  const quad = device.createBuffer({ label: "tree quad", size: 12, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
-  new Uint16Array(quad.getMappedRange()).set([0, 1, 2, 0, 2, 3]);
-  quad.unmap();
+  const outline = device.createBuffer({ label: "tree outline", size: OUTLINE.length * 2, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
+  new Uint16Array(outline.getMappedRange()).set(OUTLINE);
+  outline.unmap();
+  const hulls = new Float32Array(NF * V * V * 8);
+  forms.forEach((f, k) => hulls.set(f.mesh.supports?.length === V * V * 8 ? f.mesh.supports : supports(f.mesh, V), k * V * V * 8));
+  const hullB = device.createBuffer({ label: "tree outlines by view", size: hulls.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(hullB, 0, hulls);
   // ---- draw ----
-  const bgl3 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] });
+  const bgl3 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }, { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, shared.bgl1, shared.bgl2, bgl3] });
   const impS = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
-  const g3 = device.createBindGroup({ layout: bgl3, entries: [{ binding: 0, resource: impA.createView({ dimension: "2d-array" }) }, { binding: 1, resource: impN.createView({ dimension: "2d-array" }) }, { binding: 2, resource: impS }] });
+  const g3 = device.createBindGroup({ layout: bgl3, entries: [{ binding: 0, resource: impA.createView({ dimension: "2d-array" }) }, { binding: 1, resource: impN.createView({ dimension: "2d-array" }) }, { binding: 2, resource: impS }, { binding: 3, resource: { buffer: hullB } }] });
   const unclipped = gpu.features.has("depth-clip-control") ? { unclippedDepth: true } : {};
   const drawP = device.createRenderPipeline({ label: "veg impostor", layout, vertex: { module: drawMod, entryPoint: "vs" }, fragment: { module: drawMod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
+    primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "equal" } });
+  const depthP = device.createRenderPipeline({ label: "veg impostor depth", layout, vertex: { module: drawMod, entryPoint: "vs" }, fragment: { module: drawMod, entryPoint: "fsDepth", targets: GB.map((format) => ({ format, writeMask: 0 })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   const shadowP = device.createRenderPipeline({ label: "veg impostor shadow", layout, vertex: { module: drawMod, entryPoint: "vsShadow" }, fragment: { module: drawMod, entryPoint: "fsShadow", targets: [] },
     primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater", depthBias: -2, depthBiasSlopeScale: -2.0 } });
@@ -355,7 +429,11 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
   return {
     views: V, cell: CELL, bytes: 2 * NF * S * S * 4 * 85 / 64, textures: { impA, impN },
     update(state) { if (Math.abs(state.day - bakedDay) > 1.5) bake(state.day); },
-    draw(pass, g0, drawBucket) { pass.setPipeline(drawP); pass.setBindGroup(0, g0); pass.setBindGroup(1, shared.g1); pass.setBindGroup(3, g3); pass.setIndexBuffer(quad, "uint16"); drawBucket(pass); },
-    drawShadow(pass, k, g0, drawBucket) { pass.setPipeline(shadowP); pass.setBindGroup(0, g0); pass.setBindGroup(1, shared.g1); pass.setBindGroup(3, g3); pass.setIndexBuffer(quad, "uint16"); drawBucket(pass); },
+    /** drawBuckets(pass): the camera's impostor buckets, nearest first. */
+    draw(pass, g0, drawBuckets) {
+      pass.setBindGroup(0, g0); pass.setBindGroup(1, shared.g1); pass.setBindGroup(3, g3); pass.setIndexBuffer(outline, "uint16");
+      for (const p of [depthP, drawP]) { pass.setPipeline(p); drawBuckets(pass); }
+    },
+    drawShadow(pass, k, g0, drawBucket) { pass.setPipeline(shadowP); pass.setBindGroup(0, g0); pass.setBindGroup(1, shared.g1); pass.setBindGroup(3, g3); pass.setIndexBuffer(outline, "uint16"); drawBucket(pass); },
   };
 }
