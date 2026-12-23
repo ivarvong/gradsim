@@ -1,7 +1,8 @@
 // Where the view is taken from: the pilot's eye (cockpit), or outside the aircraft (chase). Pure functions on the
 // camera that render.js's cameraFromSnapshot fills: { eye, fwd, right, down }, Float64Array(3) each, in the scene's
 // north-east-down frame. Physics never sees any of this.
-import { SEAT, SEAT_TRAVEL, EYE_STATION, PANEL, cutoff } from "./aircraft/c172-geometry.js";
+import { SEAT, SEAT_TRAVEL, EYE_STATION, CORE_EYE, PANEL, PANEL_ROW2_WL, GEAR_BODY, cutoff, IN } from "./aircraft/c172-geometry.js";
+import { pilotEye } from "./aircraft/pilot-eye.js";
 
 /** The camera modes, in the order the key and the menu cycle through them: the pilot's seat with the airframe around it,
  * outside behind the aircraft, and the pilot's eye with no airframe drawn (an unobstructed view). */
@@ -17,12 +18,10 @@ export const VIEWS = ["cockpit", "chase", "tower", "eye"];
  */
 export function defaultView(orientation) { return orientation === "portrait" ? "eye" : "cockpit"; }
 
-/** The pilot's eye relative to the centre of gravity, body axes (m): core/src/c172.rs `eye`. */
-export const EYE_BODY = [0.10, 0.0, -0.29];
-/** The glareshield's sill on the centreline (layers/aircraft.js: 1.0 m ahead of the centre of gravity, 0.14 m above it),
- * as the tangent of its angle under the eye's boresight: 0.15 / 0.90, 9.5 degrees. */
-export const SILL_TAN = (EYE_BODY[2] - -0.14) / (EYE_BODY[0] - 1.0);
-
+/** The point the core reports as the Cessna's eye, from the airframe's origin, body axes (m): core/src/c172/airframe.rs `eye`.
+ * It is a fixed point of the airframe, whatever the loading does to the centre of gravity (test/eye-chain.test.mjs), and
+ * not where the pilot's eye is drawn from: that is this plus the seat (FRAMING, viewCamera). */
+export const EYE_BODY = CORE_EYE;
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a) => { const k = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / k, a[1] / k, a[2] / k]; };
 
@@ -124,10 +123,13 @@ export function viewCamera(body, view, out) {
   const turn = seat ? Math.max(0, Math.min(1, (Math.abs(yaw) - 0.96) / 1.16)) : 0;
   const shoulder = Math.max(0, 0.126 - lean) * turn * turn * (3 - 2 * turn);
   const bx = (seat?.[0] ?? 0) + lean + shoulder - neck, by = seat?.[1] ?? 0, bz = (seat?.[2] ?? 0) - up + lean * 0.2;
-  for (let i = 0; i < 3; i++) out.eye[i] = body.eye[i] + body.fwd[i] * bx + body.right[i] * by + body.down[i] * bz + f2[i] * neck;
+  // `view.eyeShift` (body axes, m): from the point the core calls the eye to the drawn cockpit's, where they differ (the SR-71).
+  const [sx, sy, sz] = view?.eyeShift ?? NO_SHIFT;
+  for (let i = 0; i < 3; i++) out.eye[i] = body.eye[i] + body.fwd[i] * (bx + sx) + body.right[i] * (by + sy) + body.down[i] * (bz + sz) + f2[i] * neck;
   out.fwd.set(f2); out.right.set(r1); out.down.set(d2);
   return out;
 }
+const NO_SHIFT = [0, 0, 0];
 /** The eyes ahead of the neck's pivot, m (CHOSEN; see viewCamera). */
 export const NECK = 0.09;
 
@@ -202,14 +204,14 @@ export const FRAMING = {
  * camera: still one true perspective from the one eye, nothing tilted) until it reaches down to the second row of
  * instruments, and never higher than a quarter of the way down so the sky keeps its share.
  */
-export function cockpitBoresight(W, H, F, bottom = 0) {
+export function cockpitBoresight(W, H, F, bottom = 0, station = EYE_STATION) {
+  const down = panelDown(station);
   // Reserve the bottom 128 CSS pixels for touch controls and engine data.
-  if (H > W) return Math.max(0.20 * H, Math.min(0.38 * H, H - bottom - 128 - PANEL_DOWN * F));
-  return Math.max(0.25 * H, Math.min(0.45 * H, H - PANEL_DOWN * F));
+  if (H > W) return Math.max(0.20 * H, Math.min(0.38 * H, H - bottom - 128 - down * F));
+  return Math.max(0.25 * H, Math.min(0.45 * H, H - down * F));
 }
-const PANEL_ROW2_WL = 7.35;
-/** The tangent of the angle under the axis, from the design eye, of the bottom of the second row of instruments. */
-const PANEL_DOWN = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.6)) / (EYE_STATION.fs - PANEL.fs);
+/** The tangent of the angle under the axis, from an eye at `station` (fs, wl: inches), of the bottom of the second row of instruments. */
+const panelDown = (station) => (station.wl - (PANEL_ROW2_WL - 2.6)) / (station.fs - PANEL.fs);
 /**
  * The focal length, pixels, of the Cessna's cockpit view in a W x H landscape window: the longest (the largest
  * instruments, the nearest to their true angular size on a monitor) that still holds, with the axis a quarter of the
@@ -219,21 +221,49 @@ const PANEL_DOWN = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.6)) / (EYE_STATION.fs - 
  * instead of bending the view), and `zoom` multiplies it (the head forward, or a look through binoculars: the eye
  * does not move).
  */
-export function cockpitFocal(W, H, zoom = 1, bottom = 0) {
+export function cockpitFocal(W, H, zoom = 1, bottom = 0, station = EYE_STATION) {
+  const down = panelDown(station);
   // Portrait is width-limited. The outer bezel lies about 0.18 focal
   // lengths from centre. Allow 72 px on the right for the throttle.
-  if (H > W) return Math.max(1, Math.min((W / 2 - 72) / 0.18, (0.8 * H - bottom - 128) / PANEL_DOWN)) * zoom;
-  return Math.max(0.75 * H / PANEL_DOWN, 0.40 * Math.hypot(W, H)) * zoom;
+  if (H > W) return Math.max(1, Math.min((W / 2 - 72) / 0.18, (0.8 * H - bottom - 128) / down)) * zoom;
+  return Math.max(0.75 * H / down, 0.40 * Math.hypot(W, H)) * zoom;
 }
 
-/** The SR-71 model's pilot eye and gear contact in its body axes (bake/aircraft.py header; checked against the baked
- * file in test/aircraft.test.mjs), and the Cessna's (core/src/c172.rs: eye; gear contact 1.20 m below the CG). */
-export const SR71_EYE_BODY = [13.45, 0.0, -0.9], SR71_CONTACT_Z = 1.9;
-export const C172_EYE_BODY = [0.10, 0.0, -0.29], C172_CONTACT_Z = 1.20;
+/**
+ * The Cessna's cockpit view for a pilot of a given height (aircraft/pilot-eye.js; cm, null for today's design eye): what
+ * FRAMING.c172 has, from that pilot's eye. `station`: the eye for cockpitFocal and cockpitBoresight; `slide`: how far aft the
+ * drawn seat has gone with the pilot (m).
+ */
+export function pilotFraming(height = null, sitting = null) {
+  if (!Number.isFinite(height) && !Number.isFinite(sitting)) return { seat: SEAT, sillTan: FRAMING.c172.sillTan, station: EYE_STATION, slide: 0 };
+  const p = pilotEye(height, sitting);
+  return { seat: p.seat, sillTan: Math.tan(cutoff(0, p.eye).deg * Math.PI / 180), station: p.station, slide: p.slide };
+}
+
+/**
+ * The SR-71. The core knows its airframe by fuselage station: its "eye" is the point at FS 230, 0.9 m above the centre of
+ * gravity's water line; its main wheels are at FS 920 and stand 2.05 m under that line at rest (core/src/sr71/mod.rs EYE, struts,
+ * REST_HEIGHT; test/eye-chain.test.mjs reads all three from the flying core). FS 230 is 3 m ahead of the pilot: only a label for a
+ * point of the airframe. Each drawn model is put on the physics by that point, and the view is taken from the model's own seat.
+ *   SR71_EYE_BODY   the core's point in the baked WebGL model's axes: 690 in ahead of its main wheels, 2.95 m above the ground.
+ *   SR71_PILOT      that model's pilot (bake/aircraft.py header `eye_body`), and SR71_SHIFT from the one to the other.
+ *   SR71_HERO_EYE   the core's point in the WebGPU model's axes, whose origin is at FS 900 (lab/hero/aircraft/sr71/lines.js); that
+ *                   renderer moves the camera to its own seat (renderer.js viewOf).
+ * Both pilots then sit at FS 350 to 351. SR71_CONTACT_Z: the drawn wheels under either model's origin.
+ */
+export const SR71_CORE = Object.freeze({ eye: 230, mains: 920, up: 0.9, rest: 2.05 });
+export const SR71_CONTACT_Z = 1.9, SR71_MAINS_X = -1.0;
+export const SR71_PILOT = [13.45, 0.0, -0.9];
+const SR71_CORE_Z = SR71_CONTACT_Z - SR71_CORE.rest - SR71_CORE.up;
+export const SR71_EYE_BODY = [SR71_MAINS_X + (SR71_CORE.mains - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z];
+export const SR71_SHIFT = SR71_PILOT.map((v, i) => v - SR71_EYE_BODY[i]);
+export const SR71_HERO_EYE = [(900 - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z];
+/** The Cessna's (core/src/c172/airframe.rs eye; the drawn main wheels). */
+export const C172_EYE_BODY = CORE_EYE, C172_CONTACT_Z = GEAR_BODY.main[2];
 
 /**
  * SCAFFOLDING: the body camera of an SR-71 standing where the Cessna's physics is: same attitude, its wheels on the
- * Cessna's contact plane, the eye at the SR-71's pilot. Writes into `out` (same shape as the input). Pure.
+ * Cessna's contact plane, the eye at the point the SR-71's core reports. Writes into `out` (same shape as the input). Pure.
  */
 export function scaffoldBody(body, out) {
   for (const k of ["fwd", "right", "down"]) out[k].set(body[k]);

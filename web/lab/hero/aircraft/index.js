@@ -17,6 +17,7 @@ import { fingerprint } from "./geom/pack.js";
 import { createAircraft as createNew } from "./render.js";
 import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL, COWL, noseLean } from "./c172/lines.js";
 import { CORE_EYE, LAMPS } from "../../../aircraft/c172-geometry.js";
+import { SR71_HERO_EYE } from "../../../camera.js";
 
 const QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
 const PHONE = QS.get("acphone") === "1";
@@ -156,9 +157,9 @@ export function buildSR71(opts = {}, prepared = null) {
     // The jets: the primary nozzle's exit inside each ejector (J58 afterburner nozzle about 1.1 m across at full
     // afterburner [E]), pointing aft.
     jets: [-1, 1].map((side) => ({ exit: [exitX + 0.5, y, side * SR71_NAC.z], axis: [-1, 0, 0], radius: 0.55 })),
-    // The drawn pilot's eye (sr71/cockpit.js EYE) and the core's (web/camera.js SR71_EYE_BODY): renderer.js moves the
+    // The drawn pilot's eye (sr71/cockpit.js EYE) and the core's (web/camera.js SR71_HERO_EYE): renderer.js moves the
     // cockpit view's camera by the difference, so the core's own eye, and every replay, stays where it was.
-    eye: raise(SR71_EYE), coreEye: [13.45, 0.9, 0], cabinBox: SR71_BOX.map(raise),
+    eye: raise(SR71_EYE), coreEye: [SR71_HERO_EYE[0], -SR71_HERO_EYE[2], 0], cabinBox: SR71_BOX.map(raise),
     stats: b.stats, triangles: b.stats.triangles, vertices: b.stats.vertices,
   };
   console.log(`[aircraft] SR-71 built ${b.stats.parts} parts, ${b.stats.triangles} triangles in ${(performance.now() - t0).toFixed(0)} ms`);

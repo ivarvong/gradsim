@@ -10,9 +10,10 @@
 // z down, metres from the physics model's centre of gravity).
 //
 // Where the airframe sits in the body axes. The physics model (core/src/c172) mixes sources for its lever arms, so
-// the airframe is anchored where the model touches the world: the main wheels' contact points, 0.30 m behind and
-// 1.20 m below the centre of gravity. The 172's main axle is at FS 58.2 (JSBSim c172p; 58.5 scaled off Figure 6-1),
+// the airframe is anchored where the model touches the world: the main wheels' contact points. The drawing's own axes have
+// them 0.30 m behind and 1.20 m below the origin. The 172's main axle is at FS 58.2 (JSBSim c172p; 58.5 scaled off Figure 6-1),
 // so FS 46.3 is at x = 0; the main tyres' lowest point is at WL -38.6 (scaled off Figure 6-1), so WL 8.6 is at z = 0.
+// How those axes sit on the physics model's (4 cm further aft, 8 cm higher) is CORE_EYE below, and nowhere else.
 // The same x places the model's nose wheel (FS -6.8, x = 1.35) and propeller hub (2.1 m) within 2 cm.
 //
 // Tags, as in the notes (lab_notebook .../cockpit/ref/DIMENSIONS.md): Q quoted from the document; S scaled off the
@@ -44,8 +45,19 @@ export const at = (station, butt, waterline) => [fs(station), bl(butt), wl(water
  */
 export const EYE_STATION = { fs: 46, bl: -9.5, wl: 26 };
 export const EYE = at(EYE_STATION.fs, EYE_STATION.bl, EYE_STATION.wl);
-/** The core's eye (core/src/c172/airframe.rs: JSBSim's EYEPOINT about its own centre of gravity, on the centreline). */
-export const CORE_EYE = [0.10, 0, -0.29];
+/** How far the main legs give under the aircraft's weight, m: 1.20 m under the core's origin unloaded, 1.121 m standing
+ *  (test/eye-chain.test.mjs reads it from the flying core and from its springs). */
+export const GEAR_SETTLE = 0.079;
+/** The core's origin (its reference loading's centre of mass, core/src/c172/mass.rs), by fuselage station: 1.7 in ahead of REF_FS.
+ *  Read from the flying core at three fuel loads in test/eye-chain.test.mjs. */
+export const CORE_FS = 44.587;
+/**
+ * The point the core calls the eye (core/src/c172/airframe.rs: JSBSim's EYEPOINT, 0.10 m ahead of and 0.29 m above its origin, on
+ * the centreline), in the drawn airframe's axes. It is only a point of the airframe that both know: the drawn airframe is hung on the
+ * physics by it. By station: the core's origin is at CORE_FS and the drawing's at REF_FS. By height: the drawing and a photograph
+ * show the 172 standing, its tyres at WL -38.6 with the weight on them, so the drawn airframe rides GEAR_SETTLE above the core's origin.
+ */
+export const CORE_EYE = [(REF_FS - CORE_FS) * IN + 0.10, 0, -0.29 + GEAR_SETTLE];
 /** The design eye relative to the core's eye, body axes: what the camera adds (camera.js viewCamera `seat`). */
 export const SEAT = EYE.map((v, i) => v - CORE_EYE[i]);
 /** The seat's height adjustment, metres either way (the 172's vertically adjustable seat cranks a few centimetres;
@@ -134,8 +146,11 @@ export const THRUST_WL = 4, PROP_FS = -38.3, SPINNER_TIP_FS = -51, PROP_DIAMETER
  * WL 30 (S), dihedral 1 deg 44 min. Strut: fuselage FS 25.5, WL -15 (S) to the wing at FS 36, 100 in out (E).
  */
 export const WING_STATION = { le: 25.9, wl: 36, chord: 64, lower: 30.5, rootBL: 20.5, strut: { foot: [25.5, 20.3, -15], head: [36, 100, 31.5] } };
-/** Wheels, as the physics model has them (core/src/c172/airframe.rs gear): metres, body axes. */
+/** Wheels, as the physics model has them (core/src/c172/airframe.rs gear: FS 58.2 and -6.8), unloaded: metres, the drawing's axes. */
 export const GEAR_BODY = { main: [-0.30, 1.27, 1.20], nose: [1.35, 0, 1.20], mainR: 0.19, noseR: 0.16 };
+/** The wheels as they are drawn, in the drawn airframe's axes: standing. The nose leg gives 0.108 m, 0.029 more than the main ones.
+ *  In flight the real ones hang that much lower; that is not drawn. */
+export const GEAR_DRAWN = { ...GEAR_BODY, nose: [1.35, 0, 1.171] };
 /** Horizontal tail's chord plane (on the tailcone's top) and the fin's tip, WL (APPROXIMATE; the tip gives the
  *  type's 8 ft 9.5 in over the wheels). */
 export const TAIL_WL = 15.5, FIN_TIP_WL = 65.5;
@@ -148,6 +163,8 @@ export const TAIL_WL = 15.5, FIN_TIP_WL = 65.5;
  * glareshield (WL 14.6) down to WL -5.5, the width of the cabin.
  */
 export const PANEL = { fs: 16.5, topWL: 14.6, bottomWL: -5.5, lean: 6 * Math.PI / 180, midWL: 6, halfWidth: 19.9 };
+/** The second row of instruments, WL: the view is framed to hold it (camera.js cockpitFocal, cockpitBoresight). */
+export const PANEL_ROW2_WL = 7.35;
 /** The panel face's station at a waterline (it leans: lower is further aft). */
 export const panelFS = (waterline) => PANEL.fs + (PANEL.midWL - waterline) * Math.tan(PANEL.lean);
 /**
