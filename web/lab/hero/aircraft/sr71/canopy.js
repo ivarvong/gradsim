@@ -36,7 +36,7 @@ export function generate(model) {
     part.surface((s, z) => sub(topAt(s, z), mul(nTop(s, z), depth)), us, vs, { mat: M("glass"), clip });
   };
   // The cockpit's inside, seen through the glazing: a dark tub 0.35 m under the skin [E].
-  const tub = model.part("cockpitTub", { group: "interior" });
+  const tub = model.part("cockpitTub", { group: "interior", only: "outside" });   // the pilot sees cockpit.js's instead
   const tubOf = (s0, s1, half) => {
     const us = linspace(s0, s1, Math.max(6, Math.round((s1 - s0) / (0.04 / D)))), vs = linspace(-half, half, Math.max(6, Math.round(2 * half / (0.03 / D))));
     tub.surface((s, z) => sub(topAt(s, z), mul(nTop(s, z), 0.30 + 0.25 * (1 - (z / half) ** 2))), us, vs, { mat: M("cockpitDark") });

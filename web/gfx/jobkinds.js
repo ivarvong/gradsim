@@ -23,6 +23,12 @@ export const KINDS = {
     const { buildData } = await import("../lab/hero/aircraft/c172/build.js");
     return tiers.map(buildData);
   },
+  sr71: async (details) => {
+    const { buildData } = await import("../lab/hero/aircraft/sr71/build.js");
+    return details.map((detail) => buildData({ detail }));
+  },
+  /** The far field where the aircraft is going (lab/hero/data/fartravel.js). */
+  farbox: async (input) => (await import("../lab/hero/data/fartravel.js")).buildBox(input),
   water: async (world) => (await import("../lab/hero/world/water-data.js")).waterData(world),
   vegetation: async (options) => (await import("../lab/hero/veg/forest.js")).growForest(options),
 

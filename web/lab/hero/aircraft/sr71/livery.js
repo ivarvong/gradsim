@@ -5,8 +5,12 @@
 // insignia (star and bars) in red outline. Sizes and stations [E: PHOTO, USAF-era photographs of the type].
 import { S } from "./lines.js";
 
-/** Atlas layout: [u0, v0, u1, v1] of each marking (fractions of the canvas). */
-export const ATLAS = { W: 4096, H: 2048, serial: [0, 0, 1, 0.25], usaf: [0, 0.25, 1, 0.5], star: [0, 0.5, 0.5, 1] };
+/** Atlas layout: [u0, v0, u1, v1] of each marking (fractions of the canvas). The markings take the top 2048 x 1024 (2.3 mm
+ *  a texel on the forebody, 1.2 mm on the rudders); the cockpit's faces lie under them (cockpit.js artLayout), past a
+ *  gutter that keeps their mips apart. One texture for the whole aircraft, 29 MB with its mips (it was 45 MB of markings). */
+const MARK_H = 1024;
+export const ATLAS = { W: 2048, H: 2688, marks: MARK_H, serial: [0, 0, 1, 0.25], usaf: [0, 0.25, 1, 0.5], star: [0, 0.5, 0.5, 1] };
+for (const k of ["serial", "usaf", "star"]) for (const j of [1, 3]) ATLAS[k][j] *= MARK_H / ATLAS.H;
 /** Where they go. Rudder: chord fraction and span (m from the nacelle's centre line, in the fin's plane) of the serial's
  *  box; forebody: station range and the height of the band's centre above the wing plane (m) and its height. */
 export const PLACE = {

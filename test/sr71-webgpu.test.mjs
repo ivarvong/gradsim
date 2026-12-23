@@ -1,0 +1,105 @@
+// The SR-71 in the WebGPU renderer (web/lab/hero/aircraft/sr71): its cockpit's geometry and instruments, the drag chute,
+// and the far field that travels with it (web/lab/hero/data/fartravel.js). The picture itself: scripts/webgpu-node.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildData } from "../web/lab/hero/aircraft/sr71/build.js";
+import { poseMatrices } from "../web/lab/hero/aircraft/geom/pose.js";
+import { artLayout, dialAngles, EYE, PANEL } from "../web/lab/hero/aircraft/sr71/cockpit.js";
+import { ATLAS } from "../web/lab/hero/aircraft/sr71/livery.js";
+import { S_CG } from "../web/lab/hero/aircraft/sr71/lines.js";
+import { skinAt } from "../web/lab/hero/aircraft/sr71/shape.js";
+import { SR71_PANEL, GAUGES } from "../web/aircraft/sr71-faces.js";
+import { cockpitReadings, readSr71 } from "../web/aircraft/sr71.js";
+import { boxAbout, covers, albedoOf, HALF } from "../web/lab/hero/data/fartravel.js";
+
+const cockpit = buildData({ only: "cockpit" }), part = (name) => cockpit.parts.find((p) => p.name === name);
+const apply = (m, p) => [0, 1, 2].map((k) => m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]);
+
+test("the cockpit is drawn only from the seat, once, and crosses to the page as plain data", () => {
+  assert.ok(cockpit.parts.length > 40);
+  for (const p of cockpit.parts) assert.equal(p.only, "cockpit", p.name);
+  assert.equal(buildData({ only: "cockpit", detail: 0.25 }).parts.length, 0, "the lower tiers carry no copy");
+  assert.equal(buildData({ only: "canopy", detail: 0.25 }).parts.find((p) => p.name === "cockpitTub").only, "outside");
+  structuredClone(cockpit);
+});
+
+test("the cockpit fits inside the skin, and its faces look the way their normals say", () => {
+  let wrong = 0, total = 0;
+  for (const { name, positions: P, normals: N, indices: I } of cockpit.parts) {
+    for (let k = 0; k < P.length; k += 3) {
+      const under = skinAt(S_CG - P[k], P[k + 2]).top - P[k + 1];
+      assert.ok(under > 0.003, `${name} stands ${(-under * 1000).toFixed(0)} mm out of the skin`);
+    }
+    for (let k = 0; k < I.length; k += 3) {
+      const [a, b, c] = [0, 1, 2].map((j) => [0, 1, 2].map((q) => P[I[k + j] * 3 + q])), u = b.map((x, q) => x - a[q]), v = c.map((x, q) => x - a[q]);
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; total++;
+      if ([0, 1, 2].reduce((s, q) => s + n[q] * (N[I[k] * 3 + q] + N[I[k + 1] * 3 + q] + N[I[k + 2] * 3 + q]), 0) < 0) wrong++;
+    }
+  }
+  assert.ok(wrong / total < 0.001, `${wrong} of ${total} triangles face away from their normals`);
+});
+
+test("every instrument has its own place in the atlas, clear of the markings", () => {
+  const cells = Object.entries(artLayout());
+  for (const [id] of SR71_PANEL) assert.ok(cells.some(([k]) => k === id), id);
+  for (const [id, c] of cells) {
+    assert.ok(c.x >= 0 && c.x + c.w <= ATLAS.W && c.y >= ATLAS.marks + 64 && c.y + c.h <= ATLAS.H, id);
+    for (const [other, d] of cells) if (other !== id) assert.ok(c.x + c.w <= d.x || d.x + d.w <= c.x || c.y + c.h <= d.y || d.y + d.h <= c.y, `${id} over ${other}`);
+  }
+});
+
+const snapshot = { altitude: 24384, true_airspeed: 940, alpha: 0.1, specific_force_z: -9.80665, throttle: 1 }, sr = readSr71(snapshot);
+const readings = cockpitReadings(snapshot, { airspeed: 420, altitude: 34567, vsi: 3000, pitch: 10, bank: 30, heading: 90, trim: 0, setting: 29.92 }, sr, new Date("2026-12-23T15:30:00Z"));
+
+test("needles stand where WebGL draws them, and turn clockwise for the pilot", () => {
+  const dial = dialAngles(readings), pose = poseMatrices(cockpit.parts, { dial });
+  for (const [id] of SR71_PANEL) if (GAUGES[id]) {
+    const p = part("ckN_" + id); assert.ok(p, id);
+    const f = p.anim.hinge, up = PANEL.y, tip = apply(pose["ckN_" + id], f.point.map((x, k) => x + up[k])).map((x, k) => x - f.point[k]);
+    if (id === "fuel" || id === "cg") continue;   // on the side panel, whose up is not the main panel's
+    const clock = Math.atan2(tip.reduce((s, x, k) => s + x * PANEL.x[k], 0), tip.reduce((s, x, k) => s + x * PANEL.y[k], 0));
+    const want = GAUGES[id].angle(readings) * Math.PI / 180;
+    assert.ok(Math.abs(Math.atan2(Math.sin(clock - want), Math.cos(clock - want))) < 1e-4, id);
+  }
+  // 34,567 ft: the hundreds hand at 5.67 of ten, the thousands at 4.567, the ten-thousands at 3.4567.
+  assert.ok(Math.abs(dial.alt100 / (2 * Math.PI) - 0.567) < 1e-9); assert.ok(Math.abs(dial.alt1000 / (2 * Math.PI) - 0.4567) < 1e-9);
+  assert.ok(Math.abs(dial.hour / (2 * Math.PI) - 3.5 / 12) < 1e-9);
+  // A climb raises the vertical speed needle from nine o'clock.
+  assert.ok(Math.abs(GAUGES.ivsi.angle({ vsi: 0 }) - 270) < 1e-9); assert.ok(GAUGES.ivsi.angle({ vsi: 1000 }) > 270);
+});
+
+test("nose up brings the ball's sky down, and a right bank tilts its horizon left", () => {
+  const ball = part("ckBall"), c = ball.anim[0].hinge.point, face = c.map((x, k) => x + 0.05 * PANEL.z[k]);
+  const at = (state, p) => { const q = apply(poseMatrices(cockpit.parts, { dial: dialAngles({ ...readings, pitch: 0, bank: 0, ...state }) }).ckBall, p).map((x, k) => x - c[k]); return [PANEL.x, PANEL.y].map((a) => q.reduce((s, x, k) => s + x * a[k], 0)); };
+  assert.ok(at({ pitch: 10 }, face)[1] < -0.005);
+  const right = c.map((x, k) => x + 0.05 * PANEL.x[k]);
+  assert.ok(at({ bank: 30 }, right)[1] > 0.02, "the horizon's right end rises");
+});
+
+test("the pilot sees over the glareshield, from under the canopy", () => {
+  const s = S_CG - EYE[0]; assert.ok(skinAt(s, 0).top - EYE[1] > 0.12);
+  const P = part("ckShield").positions; let top = -Infinity;
+  for (let k = 0; k < P.length; k += 3) top = Math.max(top, Math.atan2(P[k + 1] - EYE[1], P[k] - EYE[0]));
+  assert.ok(top < -7 * Math.PI / 180, `the shield hides down to ${(top * 57.3).toFixed(1)} degrees`);
+});
+
+test("the drag chute grows from its compartment and is no part of the airframe's size", () => {
+  const p = buildData({ only: "chute", detail: 0.25 }).parts[0], at = p.anim.scale.point, far = [at[0] - 25, at[1], at[2]];
+  assert.equal(p.loose, true); assert.equal(p.shadow, false);
+  assert.deepEqual(apply(poseMatrices([p], { chute: 0 }).dragChute, far).map((x) => +x.toFixed(4)), at.map((x) => +x.toFixed(4)));
+  assert.ok(Math.abs(apply(poseMatrices([p], { chute: 1 }).dragChute, far)[0] - far[0]) < 1e-4);
+});
+
+test("the travelling far field asks for a new box before the horizon reaches the old one's edge", () => {
+  const box = boxAbout(38, -100), reach = 575e3;   // the horizon from 85,000 ft
+  assert.ok(Math.abs(box.north - box.south - 2 * HALF.lat) < 1e-9 && Math.abs((box.south + box.north) / 2 - 38) < 0.01);
+  assert.ok(covers(box, 38, -100, reach, 60e3));
+  assert.ok(covers(boxAbout(49, -100), 49, -100, reach, 60e3), "at the Canadian border, where degrees of longitude are short");
+  assert.ok(!covers(box, 42, -100, reach)); assert.ok(!covers(box, 38, -95, reach));
+});
+
+test("forest by the airport takes its photograph's albedo, desert the continental one", () => {
+  assert.ok(Math.abs(albedoOf(0.0237, 5.4, 1) - 0.0925) < 0.005);
+  assert.ok(Math.abs(albedoOf(0.1, 5.4, 1) / albedoOf(0.1, 5.4, 0) - 1) < 0.2);
+  assert.equal(albedoOf(0.1, 5.4, 0), 2 * 0.1 / 1.1);
+});

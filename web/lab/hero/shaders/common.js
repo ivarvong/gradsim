@@ -114,6 +114,18 @@ fn apTransmit(t: texture_2d<f32>, s: sampler, apA: f32, dist: f32, dir: vec3f, a
   }
   return T;
 }
+/** The light the air adds in front of a surface dist metres along dir, per unit of the sun's E0. Near: the froxels.
+ *  Far: the sky-view LUT, by the share of the ray's air that lies in front. From low down that is the LUT just above the
+ *  horizon (a long level path, whose radiance both agree on). From high up a level look is nearly black, and the ray's own
+ *  row of the LUT, which ends at the ground, is the haze in front of it: cross-faded between 2 and 6 km up. */
+fn airLight(ap: vec4f, t: texture_2d<f32>, s: sampler, dir: vec3f, altKm: f32, Tap: vec3f, dist: f32) -> vec3f {
+  let far = smoothstep(6000.0, 20000.0, dist); let high = smoothstep(2.0, 6.0, altKm);
+  if (far <= 0.0) { return ap.rgb; }
+  var L = vec3f(0.0);
+  if (high < 1.0) { L = skyLut(t, s, normalize(vec3f(dir.x, max(dir.y, 0.004), dir.z)), altKm) * (vec3f(1.0) - Tap) * (1.0 - high); }
+  if (high > 0.0) { let own = skyLut4(t, s, dir, altKm); L += own.rgb * clamp((1.0 - luma(Tap)) / max(1.0 - own.a, 1e-3), 0.0, 1.0) * high; }
+  return mix(ap.rgb, L, far);
+}
 /** Sun transmittance to a point at height h (km) with the planet's own shadow, softened over the sun's disc. */
 fn sunTrans(t: texture_2d<f32>, s: sampler, h: f32, mu: f32) -> vec3f {
   let r = RG + max(h, 0.0005);
@@ -132,14 +144,20 @@ fn skyUv(dir: vec3f, alt: f32) -> vec2f {
   let u = atan2(dir.x, -dir.z) / (2.0 * PI) + 0.5;
   return vec2f(u, v);
 }
-fn skyLut(t: texture_2d<f32>, s: sampler, dir: vec3f, alt: f32) -> vec3f {
+fn skyLut(t: texture_2d<f32>, s: sampler, dir: vec3f, alt: f32) -> vec3f { return skyLut4(t, s, dir, alt).rgb; }
+/** With the transmittance of the whole ray in a. */
+fn skyLut4(t: texture_2d<f32>, s: sampler, dir: vec3f, alt: f32) -> vec4f {
   var uv = skyUv(dir, alt);
   uv.y = clamp(uv.y, 0.5 / 128.0, 1.0 - 0.5 / 128.0);
-  return textureSampleLevel(t, s, uv, 0.0).rgb;
+  return textureSampleLevel(t, s, uv, 0.0);
 }
+/** How far the froxels reach (km). From low down everything past 120 km is one haze; from high up the air is at the far end
+ *  of the ray (a line of sight 5 degrees down from 85,000 ft is still at 54,000 ft after 120 km), so above 10,000 ft the
+ *  range grows with the height until it passes the horizon (660 km there). Up to 10,000 ft it is exactly as it was. */
+fn apReachKm() -> f32 { return AP_MAX_KM + 23.5 * max((F.camPos.y - F.camPos.w) * 0.001 - 3.0, 0.0); }
 /** Aerial perspective for a surface dist metres away at screen uv: rgb in-scatter per unit sun, a = transmittance. */
 fn apLut(t: texture_3d<f32>, s: sampler, uv: vec2f, dist: f32) -> vec4f {
-  let w = sqrt(sat(dist * 0.001 / AP_MAX_KM));
+  let w = sqrt(sat(dist * 0.001 / apReachKm()));
   let a = textureSampleLevel(t, s, vec3f(uv, w - 0.5 / AP_SLICES), 0.0);
   let k = sat(w * AP_SLICES);
   return vec4f(a.rgb * k, mix(1.0, a.a, k));

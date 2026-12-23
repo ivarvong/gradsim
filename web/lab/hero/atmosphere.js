@@ -113,10 +113,10 @@ const AP_CS = FRAME_WGSL + ATMOS_WGSL + /* wgsl */`
   let pR = phaseR(cosVS); let pM = phaseM(cosVS);
   var L = vec3f(0.0); var T = vec3f(1.0);
   var t0 = 0.0;
-  let tg = hitSphere(r0, dir.y, RG, true);
+  let tg = hitSphere(r0, dir.y, RG, true); let reach = apReachKm();
   for (var k = 0u; k < size.z; k++) {
     let f1 = f32(k + 1u) / f32(size.z);
-    var t1 = AP_MAX_KM * f1 * f1;
+    var t1 = reach * f1 * f1;
     // Below the ground there is no air: stop integrating, keep the last value.
     if (tg > 0.0) { t1 = min(t1, tg + 0.5); }
     let sub = 2;
@@ -163,7 +163,10 @@ const ENV_FS = FRAME_WGSL + ATMOS_WGSL + /* wgsl */`
   let lit = albedo / PI * (Ts * sunUp * 0.6 + (zen * 0.6 + hor * 0.4) * PI);
   let dist = altM / max(sin(-el), 1e-3);
   let fog = 1.0 - exp(-dist / (30000.0 / max(F.misc.w, 0.2)));
-  return vec4f(mix(lit, hor, fog), 1.0);
+  // From high up "just above the horizon" is nearly black: take the haze from the ray's own row of the LUT and see the
+  // ground through what it lets past (as shaders/common.js airLight, over the same heights).
+  let own = skyLut4(skyT, lin, dir, alt);
+  return vec4f(mix(mix(lit, hor, fog), own.rgb + lit * own.a, smoothstep(2.0, 6.0, alt)), 1.0);
 }`;
 
 const IRR_FS = /* wgsl */`

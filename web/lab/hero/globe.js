@@ -19,6 +19,8 @@
 // near, 0]) into depth32float: depth = near / z, relative precision 2^-24 at any distance (5 cm at 500 km).
 import { tex, mipCount } from "./gpu.js";
 import { FRAME_HPN } from "./data/frame.js";
+import { boxAbout, covers, HOME_FADE } from "./data/fartravel.js";
+import { job } from "../../gfx/jobs.js";
 import { SPECIES, BIOMES, SPECIES_INDEX, seasonDay } from "./veg/species.js";
 
 /** The sim's day of year as veg/ reads it (?day=, ?date=, default 2026-10-18), so the far field and the trees agree. */
@@ -92,7 +94,10 @@ export const GLOBE_UNIFORM_FIELDS = /* wgsl */`
   gMisc: vec4f,       // inner texel (m), outer texel (m), true-geometry blend end (m), detail strength
   gSeasA: vec4f,      // the canopy on the sim day (farSeason), lateness -24 d: chroma rgb (colour / its luminance), luminance over the month's mean
   gSeasB: vec4f,      // the same at lateness 0
-  gSeasC: vec4f,      // the same at lateness +24 d`;
+  gSeasC: vec4f,      // the same at lateness +24 d
+  gMove: vec4f,       // the outer tier's next box (fartravel.js), a rectangle as gOut
+  gMoveP: vec4f,      // its share in the picture (0: none; 0..1 while it takes over), the layers of gOut and of gMove, 1: gOut + 2: gMove is a travelled box
+  gMoveQ: vec4f,      // gMove's texel (m); HOME_FADE (m)`;
 
 /** Height side (vertex stage and the height-field passes): tiers, their mips, and the far height at a W point. */
 export const farHeightWGSL = (clipN) => /* wgsl */`
@@ -112,7 +117,10 @@ fn farLog2Spacing(xz: vec2f) -> f32 {
 fn farH(xz: vec2f, ls: f32) -> f32 {
   let wi = innerW(xz);
   var h = 0.0;
-  if (wi < 1.0) { h = textureSampleLevel(farT, linC, tierUv(xz, T.gOut), 1, max(ls - log2(T.gMisc.y), 0.0)).r; }
+  if (wi < 1.0) {
+    h = textureSampleLevel(farT, linC, tierUv(xz, T.gOut), i32(T.gMoveP.y), max(ls - log2(T.gMisc.y), 0.0)).r;
+    if (T.gMoveP.x > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gMove), i32(T.gMoveP.z), max(ls - log2(T.gMoveQ.x), 0.0)).r, T.gMoveP.x); }
+  }
   if (wi > 0.0) { h = mix(h, textureSampleLevel(farT, linC, tierUv(xz, T.gIn), 0, max(ls - log2(T.gMisc.x), 0.0)).r, wi); }
   return h;
 }
@@ -199,22 +207,41 @@ fn farDetail(xz: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
 }
 fn farTier(xz: vec2f, g: vec4f, layer: i32, gx: vec2f, gy: vec2f, s: ptr<function, vec2f>) -> vec4f {
   let uv = tierUv(xz, g);
-  let ux = vec2f(gx.x * g.z, -gx.y * g.w); let uy = vec2f(gy.x * g.z, -gy.y * g.w);
+  // Past the box's edge (a jump across the country, until its own box is in place) the clamped edge would draw as stripes
+  // to the horizon: the box's mean colour there, by its smallest mip.
+  let past = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0)); let soft = 1.0 + 4000.0 * smoothstep(0.0, 0.02, past);
+  let ux = vec2f(gx.x * g.z, -gx.y * g.w) * soft; let uy = vec2f(gy.x * g.z, -gy.y * g.w) * soft;
   *s = textureSampleGrad(derFarT, aniso, uv, layer, ux, uy).rg;
   return textureSampleGrad(farColorT, aniso, uv, layer, ux, uy);
 }
 fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
   let wi = innerW(xz);
-  var c = vec4f(0.0); var sl = vec2f(0.0);
-  if (wi < 1.0) { c = farTier(xz, T.gOut, 1, gx, gy, &sl); }
-  if (wi > 0.0) { var si = vec2f(0.0); c = mix(c, farTier(xz, T.gIn, 0, gx, gy, &si), wi); sl = mix(sl, si, wi); }
+  // c.rgb: albedo (the baked tiers' Blue Marble x its gain; a travelled box holds albedo). home: how much of this place the
+  // region's own calibrations (the photo's detail, the canopy on the day) speak for: all of the baked tiers, a travelled
+  // box as its colour does (fartravel.js HOME_FADE).
+  var c = vec4f(0.0); var sl = vec2f(0.0); var home = 1.0;
+  if (wi < 1.0) {
+    let kinds = u32(T.gMoveP.w + 0.5); var hm = 1.0;
+    if (kinds > 0u) { hm = 1.0 - smoothstep(T.gMoveQ.y, T.gMoveQ.z, length(xz)); }
+    c = farTier(xz, T.gOut, i32(T.gMoveP.y), gx, gy, &sl);
+    if ((kinds & 1u) == 0u) { c = vec4f(c.rgb * T.gGain.rgb, c.a); } else { home = hm; }
+    if (T.gMoveP.x > 0.0) {
+      var sn = vec2f(0.0); var n = farTier(xz, T.gMove, i32(T.gMoveP.z), gx, gy, &sn);
+      if ((kinds & 2u) == 0u) { n = vec4f(n.rgb * T.gGain.rgb, n.a); }
+      c = mix(c, n, T.gMoveP.x); sl = mix(sl, sn, T.gMoveP.x); home = mix(home, select(1.0, hm, (kinds & 2u) != 0u), T.gMoveP.x);
+    }
+  }
+  if (wi > 0.0) {
+    var si = vec2f(0.0); let n = farTier(xz, T.gIn, 0, gx, gy, &si);
+    c = mix(c, vec4f(n.rgb * T.gGain.rgb, n.a), wi); sl = mix(sl, si, wi); home = mix(home, 1.0, wi);
+  }
   var o: FarS;
   o.water = smoothstep(0.35, 0.65, c.a);
   // The contrast is raised in luminance only: the photo's chroma detail (red roofs, a purple cast in shade) is kept
   // at its own strength, or it speckles.
   let d0 = farDetail(xz, gx, gy);
   let dl = dot(d0, vec3f(0.2126, 0.7152, 0.0722));
-  let det = (d0 + vec3f(dl * (T.gMisc.w - 1.0))) * (1.0 - o.water);
+  let det = (d0 + vec3f(dl * (T.gMisc.w - 1.0))) * (1.0 - o.water) * mix(0.5, 1.0, home);
   // Season: Blue Marble is a month's mean; the region's trees are on the sim day (veg/ pigment model). The canopy's
   // share of a land pixel is scaled by the canopy's colour on that day over its month mean, with Hopkins' bioclimatic
   // lateness at the pixel's latitude and height (4 days a degree north, 1 a 30 m up: autumn comes earlier there).
@@ -223,9 +250,9 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
   let sea = select(mix(T.gSeasB, T.gSeasC, late), mix(T.gSeasB, T.gSeasA, -late), late < 0.0);
   // The canopy's part of the pixel takes the canopy's chroma on the day (Blue Marble's month mean mixes green and
   // turned leaves into a brown-grey) and its luminance scaled by the day over the month; the rest keeps its colour.
-  let a0 = c.rgb * T.gGain.rgb * exp2(det);
+  let a0 = c.rgb * exp2(det);
   let l0 = dot(a0, vec3f(0.2126, 0.7152, 0.0722));
-  let forest = ${FAR_FOREST.toFixed(3)} * (1.0 - o.water) * smoothstep(0.004, 0.02, l0);
+  let forest = ${FAR_FOREST.toFixed(3)} * (1.0 - o.water) * smoothstep(0.004, 0.02, l0) * home;
   o.albedo = mix(a0, sea.rgb * l0 * sea.w, forest);
   o.slope = sl;
   return o;
@@ -235,9 +262,12 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
 
 /**
  * GPU side of the far field: the textures (heights r16float, slopes rg16float, colour rgba8 sRGB: 2-layer arrays, inner
- * and outer, with mips; the detail rgba8 with mips) and the uniform fields (GLOBE_UNIFORM_FIELDS, 5 vec4).
+ * and outer, with mips; the detail rgba8 with mips) and the uniform fields (GLOBE_UNIFORM_FIELDS).
+ * travel: for an aircraft that leaves the outer tier (the SR-71 does in ten minutes): a third layer (48 MB) and update(),
+ * which has the next box built in a worker (data/fartravel.js) before the horizon reaches this one's edge, writes it to the
+ * layer not in use a few rows a frame, and cross-fades to it. Without it the textures and the picture are as they were.
  */
-export async function createFarField(gpu, mipper, far, frame = FRAME_HPN) {
+export async function createFarField(gpu, mipper, far, frame = FRAME_HPN, { travel = false } = {}) {
   const { device } = gpu;
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
   const { lat0, lon0, mNorth, mEast } = frame;
@@ -245,7 +275,7 @@ export async function createFarField(gpu, mipper, far, frame = FRAME_HPN) {
   const { inner, outer } = far.tiers, S = inner.size;
   const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
   const arr = (label, format, w, h, layers, bpp) => {
-    const t = tex(gpu, label, format, w, h, "scr", { layers: 2, mips: mipCount(w, h) });
+    const t = tex(gpu, label, format, w, h, "scr", { layers: travel ? 3 : 2, mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
     layers.forEach((data, z) => device.queue.writeTexture({ texture: t, origin: [0, 0, z] }, data, { bytesPerRow: w * bpp }, [w, h, 1]));
     return t;
   };
@@ -272,7 +302,48 @@ export async function createFarField(gpu, mipper, far, frame = FRAME_HPN) {
     [...gain, D.mpp * D.size],
     [texel(inner), texel(outer), GEO_BLEND[1], strength],
     ...farSeason(seasonDayOf(Q), far.month ?? 10),
+    [0, 0, 0, 0], [0, 1, 1, 0], [1, ...HOME_FADE, 0],
   ];
+  const home = { lat: lat0, lon: lon0 };
+  const FADE_MS = 3000, ROWS = 128;
+  let cur = { box: outer.box, moved: false, layer: 1 }, next = null, writing = null, mix = 0, t0 = null, lastAt = null, asked = 0;
+  /** The next box's data, from the baked tier when that covers the view again, else built by a worker. */
+  const fetchBox = async (lat, lon, reach) => {
+    if (covers(outer.box, lat, lon, reach, 30e3)) return { box: outer.box, moved: false, data: outer };
+    const data = await job("farbox", [{ base: new URL("../../world/", import.meta.url).href, box: boxAbout(lat, lon), month: far.month ?? 10, home }]);
+    return { box: data.box, moved: true, data };
+  };
+  /** Per frame: the eye's latitude, longitude and the distance (m) to its horizon. Returns whether the uniforms changed. */
+  const update = (lat, lon, reach, now = performance.now()) => {
+    let changed = false;
+    const jumped = lastAt && Math.hypot(lat - lastAt[0], lon - lastAt[1]) > 1;
+    const v = lastAt && !jumped && now > lastAt[2] ? [(lat - lastAt[0]), (lon - lastAt[1])] : [0, 0]; lastAt = [lat, lon, now];
+    if (next && !writing) {   // in place: take over
+      t0 ??= now; mix = covers(cur.box, lat, lon, 0.5 * reach) ? Math.min(1, (now - t0) / FADE_MS) : 1; changed = true;
+      if (mix >= 1) { cur = next; next = null; mix = 0; t0 = null; }
+    } else if (!next && !asked && !covers(cur.box, lat, lon, reach, 60e3)) {
+      // Centred 150 km ahead on the track, so that a straight flight asks for as few boxes as it can.
+      const l = Math.hypot(v[0], v[1] * Math.cos(lat * Math.PI / 180)), k = l > 1e-9 ? 1.35 / l : 0, at = [lat + v[0] * k, lon + v[1] * k], id = asked = now || 1;
+      fetchBox(...at, reach).then((n) => { if (asked === id) { next = { ...n, layer: 3 - cur.layer }; writing = { row: 0, part: 0 }; } }, (e) => { console.warn("far field: the next box did not load:", e); setTimeout(() => (asked = 0), 20000); });
+    }
+    // A jump: nothing right is in the picture, so the box goes in whole. In flight, a few rows a frame.
+    const jump = writing && !covers(cur.box, lat, lon, 0.5 * reach);
+    do if (writing) {
+      const d = next.data, z = next.layer, maps = [[heights, d.heights, S, S, 1, 2], [slopes, d.slopes, S, S, 2, 4], [colour, d.colour.data, C.width, C.height, 4, 4]];
+      const [t, src, w, h, items, bpp] = maps[writing.part], n = jump ? h - writing.row : Math.min(ROWS, h - writing.row), rows = src.subarray(writing.row * w * items, (writing.row + n) * w * items);
+      device.queue.writeTexture({ texture: t, origin: [0, writing.row, z] }, rows instanceof Float32Array ? f16(rows) : rows, { bytesPerRow: w * bpp }, [w, n, 1]);
+      writing.row += n;
+      if (writing.row >= h) { mipper.generate(t, z); writing.row = 0; if (++writing.part === 3) { writing = null; asked = 0; next.data = null; } }
+    } while (jump && writing);
+    if (changed || uniforms[8][2] === 0) {
+      uniforms[1] = tierW(cur.box); uniforms[4][1] = texelOf(cur.box); uniforms[8] = tierW((next ?? cur).box);
+      uniforms[9] = [mix, cur.layer, (next ?? cur).layer, (cur.moved ? 1 : 0) + (next?.moved ? 2 : 0)]; uniforms[10][0] = texelOf((next ?? cur).box); changed = true;
+    }
+    return changed;
+  };
+  const texelOf = (b) => (b.north - b.south) * mNorth / S;
   const wrapS = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16, addressModeU: "repeat", addressModeV: "repeat" });
-  return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box } };
+  return { heights, slopes, colour, detail, wrapS, uniforms, boxes: { inner: inner.box, outer: outer.box }, update: travel ? update : null,
+    /** Whether the drawn boxes cover the view (a still waits for it). */
+    settled: () => !next && !asked, box: () => cur.box };
 }

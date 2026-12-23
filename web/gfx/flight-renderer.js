@@ -3,8 +3,10 @@ import { aircraftFor } from "../aircraft/fleet.js";
 // The WebGPU world is authored for Westchester. Keep scenes that need WebGL-only
 // features (including the checkride ghost) on the renderer that implements them.
 export function wantsHero(scene, device, query, hash = "") {
-  if (!aircraftFor(scene.vehicle, scene.installation).cockpit.webgpu) return false;
+  const { webgpu, webgpuDefault } = aircraftFor(scene.vehicle, scene.installation).cockpit;
+  if (!webgpu) return false;
   if (query.has("r")) return query.get("r") === "2";
+  if (!webgpuDefault) return false;
   if (device !== "desktop" || scene.place !== "hpn") return false;
   if (scene.wx || scene.wxs || scene.wet || !["calm", "xwind", "gusty"].includes(scene.scenario) || [...scene.hide, ...scene.show].some(id => id !== "clouds" && !trainingLayers.some(l => l.id === id))) return false;
   if (/[#&]c=/.test(hash) || ["mission", "report", "bench", "count", "ldr", "clouds"].some(k => query.has(k))) return false;

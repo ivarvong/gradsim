@@ -30,7 +30,9 @@ test("each registered installation round trips and validates against the actual 
   }
   assert.equal(parseScene("?vehicle=c172&installation=tdi", catalog).ok, false);
   assert.equal(parseScene("?vehicle=sr71&installation=analog", catalog).ok, false);
-  assert.equal(wantsHero({vehicle:"sr71"}, "desktop", new URLSearchParams("r=2")), false);
+  // Both aircraft can fly in WebGPU; the SR-71 only when the address asks for it.
+  assert.equal(wantsHero({vehicle:"sr71"}, "desktop", new URLSearchParams("r=2")), true);
+  assert.equal(wantsHero({vehicle:"sr71"}, "desktop", new URLSearchParams("")), false);
 });
 
 test("the same keys operate the installed aircraft, and other switches fail closed", () => {

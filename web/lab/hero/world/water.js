@@ -493,13 +493,11 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
 
   // ---- air: aerial perspective as the lighting pass applies it ------------------------------------------------------
   let ap = apLut(apT, lin, uv, dist);
-  let far = smoothstep(6000.0, 20000.0, dist);
   let dir = -V;
-  let skyL = skyLut(skyT, linWrap, normalize(vec3f(dir.x, max(dir.y, 0.004), dir.z)), altKm) * E0;
   // Past 90 km the transmittance along the actual ray, as the lighting pass does (shaders/common.js apTransmit): with
   // the froxels' 120 km haze alone the sea under 85,000 ft stood out as a clear slab against the terrain's (lead H06).
   let Tap = apTransmit(transT, lin, ap.a, dist, dir, altKm);
-  let inscat = mix(ap.rgb * E0, skyL * (vec3f(1.0) - Tap), far);
+  let inscat = airLight(ap, skyT, linWrap, dir, altKm, Tap, dist) * E0;
   var c = Lo * Tap + (inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
   c = min(c, vec3f(400.0));
   if (W.q.w > 0.5) {
@@ -678,6 +676,7 @@ export default async function water(ctx, shared, prepared = null) {
     { binding: 4, resource: waves.lutView }, { binding: 5, resource: waves.dispView }, { binding: 6, resource: waves.slopeView }, { binding: 7, resource: linC }, { binding: 8, resource: wrapS }] });
   let Tg = null;
 
+  let skipped = 0;
   const stats = { field: field.stats, windMs: wind.ms, sea: null, clip: [CN, S0], tier: high ? "high" : "ultra" };
   const RAD = Math.PI / 180;
   let time = 0;
@@ -716,7 +715,10 @@ export default async function water(ctx, shared, prepared = null) {
       for (let c = 0; c < 4; c++) { const fr = (v) => v / sp.L[c] - Math.floor(v / sp.L[c]); WU.set([fr(cs[0]), fr(cs[1]), 0, 0], 44 + c * 4); }
       WU.set([num("ssr", high ? 20 : 40), farType < 0 ? 0 : farType, CN, num("wdbg", 0)], 60);
       WU.set([LUT.f0, 1 / (LUT.f1 - LUT.f0), 1 / (LUT.uMax * sp.U), Math.min(MAX_WAKES, wakes.length)], 64);
-      for (let k = 0; k < CLIP_LEVELS; k++) { const s = S0 * 2 ** k, snap = 2 * s; WU.set([Math.round(eye[0] / snap) * snap, Math.round(eye[2] / snap) * snap, s, 0], 68 + k * 4); }
+      // From high up the finest grids are finer than a pixel: start at the first spacing that is not, as terrain.js does.
+      // Only above 4,000 m: 5 of the 12 levels at the SR-71's cruise.
+      skipped = Math.max(0, Math.floor(Math.log2(Math.max(1, (eye[1] - 4000) * 0.0015 / S0))));
+      for (let k = 0; k < CLIP_LEVELS; k++) { const s = S0 * 2 ** (k + skipped), snap = 2 * s; WU.set([Math.round(eye[0] / snap) * snap, Math.round(eye[2] / snap) * snap, s, 0], 68 + k * 4); }
       wakes.slice(0, MAX_WAKES).forEach((w, k) => { const a = (w.heading ?? 0) * RAD; WU.set([w.x, w.z, Math.sin(a), -Math.cos(a), Math.max(w.speed ?? 3, 0.3), w.beam, w.age, w.strength], 212 + k * 8); });
       device.queue.writeBuffer(wbuf, 0, WU);
       stats.sea = { U: sp.U, hs: +sp.hs.toFixed(3), mss: +sp.mss.toFixed(4), coxMunk: +coxMunk(sp.U).toFixed(4), L: sp.L.map((x) => +x.toFixed(1)) };
@@ -748,7 +750,7 @@ export default async function water(ctx, shared, prepared = null) {
       // The retained ring extends at most 3 cells inside the finer
       // square. Allow 2 more for morphing, then the full wave excursion.
       const excursion = waves.spec.maxDisplacement * Math.abs(waves.chop);
-      for (let k = 0; k < CLIP_LEVELS; k++) {
+      for (let k = 0; k < CLIP_LEVELS - skipped; k++) {
         const i = 68 + k * 4, step = WU[i + 2];
         drawGrid(pass, k ? ringGrid : fullGrid, st.footprint, WU[i], WU[i + 1], step,
           5 + excursion / step, k ? full.length : 0, k);

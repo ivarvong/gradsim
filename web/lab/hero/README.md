@@ -494,6 +494,20 @@ slices cost 3.4, 3.0, 1.1, 1.8, 1.1, 0.5 ms (by form count; the heavy forms come
 in the last slice) 1.4-2.4 ms in cascades 2-3. Getting under 1.5 ms needs balanced slices (for example the cull
 hashing instances into n buckets, impostors included) and n of about 8. That is veg/'s change.
 
+## High-altitude far field: what the SR-71 has now (2026-12-23)
+
+- **Ground beyond the outer tier** (`data/fartravel.js`, `globe.js` `travel`): when the horizon comes within 60 km of the
+  outer tier's edge, a worker builds the next 20 x 15 degree box from what the repository already serves
+  (`web/world/conus`: Blue Marble at 650 m, ETOPO at 2.4 km posts), writes it to a third texture layer (48 MB, only when
+  the page starts with the SR-71) 128 rows a frame, and cross-fades over 3 s. After a jump it goes in whole. The colour
+  goes from the north-eastern calibration to the continental one between 500 and 1,300 km from the airport.
+- **Haze at altitude**: the froxels' far plane is 120 km up to 3 km of altitude and grows by 23.5 km per km above
+  (`shaders/common.js` `apReachKm`); past it `airLight` closes the integral to the surface.
+- **Geometry**: the clipmap starts at a coarser level with height and gains one when the horizon passes 480 km; the
+  aircraft's matrices are relative to the eye in double precision (it shook by centimetres 1,000 km out).
+- **Not there**: imagery finer than 500 m (item 1 below, needs hosting), city lights by night outside the region, relief
+  finer than 2.4 km outside the region, a cloud layer past the volumetric range (item 3).
+
 ## High-altitude far field: the plan for the SR-71's view (lead, 2026-12-12; for the owner's call)
 
 At 85,000 ft (25.9 km) the horizon is 575 km out and the ground fills the lower half of every view. Measured on the
@@ -544,10 +558,9 @@ focused work.
    as top priority). Everything else fits.
 2. **Fallback water retired**: world/'s water everywhere, the terrain's own water removed. Waits on world/'s reservoir
    flooding fix; then 0.5 day (lead merges, A/B stills, removes the terrain path).
-3. **SR-71**: the hero renderer draws no aircraft unless `vehicle.type` is c172 (`renderer.js` `flightState`).
-   This means porting `web/aircraft/sr71.js` (668 lines, WebGL) to the G-buffer material model, plus its forward
-   effects (afterburner, shock diamonds, heat shimmer), and holding the frame at 85,000 ft (far field, AP and depth
-   at 26 km altitude, untested). 2 days (aircraft owner), plus 0.5 day of high-altitude lookdev (lead).
+3. **SR-71**: draws, with its cockpit, flames and drag chute, when the address says `r=2` (`fleet.js` `webgpuDefault`
+   keeps the visitor's default on WebGL). To become the default: 60 fps sustained on a real GPU at the runway, in the
+   climb and at cruise, and `sr71_browser_check.py` with `&r=2` (item 5).
 4. **Frame pacing integration**: frame-pacing owns the page's loop and governor (19 commits not on lookdev-hero).
    The hero renderer exposes one tier (`tiers()` = ["high"]) and ignores the governor's steps. It needs real tiers
    (ultra / high / a low with a resolution scale, temporal upscaling) wired to `setTier` and the governor. 1-1.5 days

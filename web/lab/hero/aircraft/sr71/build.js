@@ -12,13 +12,28 @@ import * as nacelle from "./nacelle.js";
 import * as tail from "./tail.js";
 import * as gear from "./gear.js";
 import * as canopy from "./canopy.js";
+import * as cockpit from "./cockpit.js";
+import * as chute from "./chute.js";
 import { drawMarkings } from "./livery.js";
 
-export const MODULES = { body, nacelle, tail, gear, canopy };
+export const MODULES = { body, nacelle, tail, gear, canopy, cockpit, chute };
 export const ZONE = { body: 0, wing: 1, nacelle: 2, fin: 3, gear: 4, canopy: 5, spike: 6 };
 const zoneOf = (name) => (/^(elevon)/.test(name) ? ZONE.wing : /^nacelle/.test(name) ? ZONE.nacelle : /^spike/.test(name) ? ZONE.spike : /^(finStub|rudder)/.test(name) ? ZONE.fin : /^gear/.test(name) ? ZONE.gear : /^(canopy|windscreen)/.test(name) ? ZONE.canopy : ZONE.body);
 
-export function build(o = {}) {
+export function build(o = {}) { return attachModel(buildData(o)); }
+
+/** Only plain data crosses the worker boundary (gfx/jobkinds.js "sr71"): the pose and the markings' atlas are the page's. */
+export function attachModel(data) {
+  // The atlas: the markings (livery.js) and the cockpit's faces (cockpit.js), drawn on first use. The lab binds it as its
+  // art texture; the hero renderer's index.js hands meta.art() to setArt(), whose `update` redraws the live cell.
+  let atlas = null;
+  data.meta.art = () => ({ canvas: atlas ??= cockpit.drawArt(drawMarkings()), update: cockpit.liveArt() });
+  // state.dials: the instruments' readings, in the cockpit view only (renderer.js sr71State).
+  data.pose = (state) => poseMatrices(data.parts, state.dials ? { ...state, dial: cockpit.dialAngles(state.dials) } : state);
+  return data;
+}
+
+export function buildData(o = {}) {
   const only = o.only ? new RegExp(o.only) : null;
   const materials = [...MATERIALS];
   for (const m of Object.values(MODULES)) for (const mat of m.MATERIALS ?? []) { if (materials.some((q) => q.name === mat.name)) throw new Error("duplicate material " + mat.name); materials.push(mat); }
@@ -32,11 +47,7 @@ export function build(o = {}) {
     if (m.lights) Object.assign(lights, m.lights(model));
     timing[name] = Date.now() - t0;
   }
-  // The markings' atlas (livery.js), drawn on first use: the lab binds it as its art texture, the hero renderer's
-  // index.js hands meta.art() to setArt().
-  let atlas = null;
-  model.meta.art = () => ({ canvas: atlas ??= drawMarkings() });
   const parts = finish(model);
   for (const p of parts) { const z = zoneOf(p.name); p.liveryZone = z; for (let k = 3; k < p.ids.length; k += 4) p.ids[k] = z; }
-  return { parts, materials, charts: model.charts, lights, meta: model.meta, pose: (state) => poseMatrices(parts, state), stats: { ...model.stats(), parts: parts.length, triangles: parts.reduce((n, p) => n + p.indices.length / 3, 0), timing } };
+  return { parts, materials, charts: model.charts, lights, meta: model.meta, stats: { ...model.stats(), parts: parts.length, triangles: parts.reduce((n, p) => n + p.indices.length / 3, 0), timing } };
 }

@@ -25,6 +25,8 @@ export const GRAIN = { none: 0, orangepeel: 1, brushed: 2, cast: 3, leather: 4, 
 export const LINE = { none: 0, butt: 1, lap: 2, rivets: 3, double: 4, screws: 5, hinge: 6 };
 
 const PART_WGSL = /* wgsl */`
+// model: part -> the world's axes about the CAMERA (this frame's; prevModel the last frame's), its translation taken in
+// double precision by update(). World coordinates in f32 step by 6 cm 1,000 km from the origin: the SR-71's panel shook.
 struct Part { model: mat4x4f, prevModel: mat4x4f, flags: vec4f, extra: vec4f }   // flags: x interior, y ambient share, z livery zone, w glass mode or prop angle. extra: prop disc sweep (rad per exposure)
 // base: rgb + metallic; surf: roughness, coat, kind, emissive (cd/m^2); fx: grain, f0cut, spare, spare
 struct Material { base: vec4f, surf: vec4f, fx: vec4f }
@@ -74,19 +76,16 @@ fn octDecode(e: vec2f) -> vec3f {
 @vertex fn vs(@location(0) p: vec3f, @location(1) ne: vec2f, @location(2) st: vec2f, @location(4) sc: vec2f, @location(3) k: vec4u) -> VOut {
   var o: VOut;
   let n = octDecode(ne); let uv = vec4f(st, sc);
-  let world = (P.model * vec4f(p, 1.0)).xyz;
-  let prevWorld = (P.prevModel * vec4f(p, 1.0)).xyz;
-  let rel = curve(world - F.camPos.xyz);
+  let rel = curve((P.model * vec4f(p, 1.0)).xyz);
   o.pos = F.viewProj * vec4f(rel, 1.0);
   o.cur = F.viewProjNJ * vec4f(rel, 1.0);
-  o.prev = F.prevViewProj * vec4f(curve(prevWorld - F.prevCamPos.xyz), 1.0);
+  o.prev = F.prevViewProj * vec4f(curve((P.prevModel * vec4f(p, 1.0)).xyz), 1.0);
   o.normal = (P.model * vec4f(n, 0.0)).xyz;
   o.ids = k; o.ao = vec2f(k.yw) / 255.0; o.local = p; o.uv = uv; o.nb = n;
   return o;
 }
 @vertex fn vsShadow(@location(0) p: vec3f) -> @builtin(position) vec4f {
-  let world = (P.model * vec4f(p, 1.0)).xyz;
-  return F.viewProj * vec4f(curve(world - F.camPos.xyz), 1.0);
+  return F.viewProj * vec4f(curve((P.model * vec4f(p, 1.0)).xyz), 1.0);
 }
 fn wrapd(c: f32, sp: f32) -> f32 { return (fract(c / sp + 0.5) - 0.5) * sp; }
 fn hash11(x: f32) -> f32 { return fract(sin(x * 127.1 + 311.7) * 43758.5453); }
@@ -407,7 +406,7 @@ const GLASS_WGSL = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + PART_WGSL + REFLECTION_
 @group(0) @binding(5) var irrT: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> P: Part;
 @group(1) @binding(1) var<uniform> M: Materials;
-struct VOut { @builtin(position) pos: vec4f, @location(0) world: vec3f, @location(1) normal: vec3f, @location(2) local: vec3f, @location(3) @interpolate(flat) ids: vec4u }
+struct VOut { @builtin(position) pos: vec4f, @location(0) rel: vec3f, @location(1) normal: vec3f, @location(2) local: vec3f, @location(3) @interpolate(flat) ids: vec4u }
 // The packed vertex (32 B: position f32x3, octahedral normal snorm16x2 (Cigolle et al. 2014), chart coordinates f32x2,
 // chart scales f16x2, ids u8x4).
 fn octDecode(e: vec2f) -> vec3f {
@@ -418,13 +417,12 @@ fn octDecode(e: vec2f) -> vec3f {
 @vertex fn vs(@location(0) p: vec3f, @location(1) ne: vec2f, @location(2) st: vec2f, @location(4) sc: vec2f, @location(3) k: vec4u) -> VOut {
   var o: VOut;
   let n = octDecode(ne); let uv = vec4f(st, sc);
-  let world = (P.model * vec4f(p, 1.0)).xyz;
-  o.pos = F.viewProj * vec4f(curve(world - F.camPos.xyz), 1.0);
-  o.world = world; o.normal = (P.model * vec4f(n, 0.0)).xyz; o.local = p; o.ids = k;
+  o.rel = (P.model * vec4f(p, 1.0)).xyz;
+  o.pos = F.viewProj * vec4f(curve(o.rel), 1.0); o.normal = (P.model * vec4f(n, 0.0)).xyz; o.local = p; o.ids = k;
   return o;
 }
-fn sunAt(world: vec3f) -> vec3f {
-  let h = max((world.y - F.camPos.w) * 0.001, 0.0005);
+fn sunAt(rel: vec3f) -> vec3f {
+  let h = max((F.camPos.y + rel.y - F.camPos.w) * 0.001, 0.0005);
   return F.sunE.rgb * sunTrans(transT, lin, h, F.sunDir.y);
 }
 fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + vnoise(p.yz * 1.03 + p.x * vec2f(0.53, 0.29) + 7.0) + vnoise(p.zx * 0.97 + p.y * vec2f(0.61, 0.43) + 3.0)) / 3.0; }
@@ -433,7 +431,7 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
 @fragment fn fsGlass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let m = M.m[min(i.ids.x, ${MAX_MATERIALS - 1}u)];
   var N = normalize(i.normal);
-  let V = normalize(F.camPos.xyz - i.world);
+  let V = normalize(-i.rel);
   if (dot(N, V) < 0.0) { N = -N; }
   // Instrument covers are flat, sheltered glass. The forward-scattering
   // film, distortion and tint of a full windscreen do not belong on a dial.
@@ -465,12 +463,12 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
     let up = P.model[1].xyz;
     let irradiance = textureSampleLevel(irrT, linWrap, envUv(up), 0.0).rgb * F.sunE.rgb;
     L = Fr / PI * (irradiance * mix(0.018, 0.009, dash) +
-        dash * 0.018 * sunAt(i.world) * sat(dot(up, F.sunDir.xyz)));
+        dash * 0.018 * sunAt(i.rel) * sat(dot(up, F.sunDir.xyz)));
   }
   let H = normalize(V + F.sunDir.xyz);
   let nl = sat(dot(N, F.sunDir.xyz));
   let a = 0.05 * 0.05;
-  let Es = sunAt(i.world);
+  let Es = sunAt(i.rel);
   L += (0.04 + 0.96 * pow(1.0 - sat(dot(V, H)), 5.0)) * dGGX(sat(dot(N, H)), a) * vSmith(nv, nl, a) * Es * nl;
   let Ei = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * F.sunE.rgb;
   let haze = 0.010 + 0.028 * pow(1.0 - nv, 2.0);
@@ -522,8 +520,8 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   }
   cover = sat(cover);
   let N = normalize(i.normal);
-  let V = normalize(F.camPos.xyz - i.world);
-  let E = sunAt(i.world) * abs(dot(N, F.sunDir.xyz)) * 0.6 + textureSampleLevel(irrT, linWrap, envUv(N * sign(dot(N, V))), 0.0).rgb * F.sunE.rgb;
+  let V = normalize(-i.rel);
+  let E = sunAt(i.rel) * abs(dot(N, F.sunDir.xyz)) * 0.6 + textureSampleLevel(irrT, linWrap, envUv(N * sign(dot(N, V))), 0.0).rgb * F.sunE.rgb;
   var albedo = select(vec3f(0.03), vec3f(0.09, 0.09, 0.095), dot(N, V) > 0.0);
   // Painted tips: smeared over the whole turn they are a faint tint, not a band (r19: a lighter annulus drew the disc's
   // outline against the sky).
@@ -545,7 +543,7 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
   let ax4 = (P.model * vec4f(1.0, 0.0, 0.0, 0.0)).xyz; let Lj = length(ax4); let ax = ax4 / Lj;
   let ey4 = (P.model * vec4f(0.0, 1.0, 0.0, 0.0)).xyz; let R = length(ey4); let ez = normalize((P.model * vec4f(0.0, 0.0, 1.0, 0.0)).xyz);
   let rn = P.flags.w;
-  let E = F.camPos.xyz; let dir = normalize(i.world - E);
+  let E = vec3f(0.0); let dir = normalize(i.rel);
   let oc = E - O;
   // One fragment a pixel: the near faces from outside the box, the far faces from inside it. (Far faces only lost the
   // flame wherever the box's far side lay under the runway: the depth test culled it, r f05 at noon.)
@@ -621,21 +619,21 @@ fn spotVis(pb: vec3f, nb: vec3f) -> f32 {
   let uv = pos.xy * F.res.zw;
   let q = F.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
   let rel = q.xyz / q.w;
-  let world = F.camPos.xyz + vec3f(rel.x, uncurveY(rel), rel.z);
+  let at = vec3f(rel.x, uncurveY(rel), rel.z);   // about the camera, as the lamps' positions and toBody
   let g0 = textureLoad(albedoT, px, 0); let g1 = textureLoad(normalT, px, 0); let g2 = textureLoad(matT, px, 0);
   let N = normalize(g1.xyz); let V = normalize(-rel);
   let albedo = g0.rgb; let rough = max(g0.a, 0.05); let metal = g2.r;
   let f0 = mix(vec3f(0.04) * (1.0 - g2.a), albedo, metal);
   let diff = albedo * (1.0 - metal) / PI;
   let nv = max(dot(N, V), 1e-3); let a = rough * rough;
-  let pb = (L.toBody * vec4f(world, 1.0)).xyz;
+  let pb = (L.toBody * vec4f(at, 1.0)).xyz;
   let inCabin = all(pb > L.boxMin.xyz) && all(pb < L.boxMax.xyz);
   var Lo = vec3f(0.0);
   let n = i32(L.count.x);
   for (var k = 0; k < n; k++) {
     let lamp = L.l[k];
     if ((lamp.col.a > 0.5) != inCabin) { continue; }   // cabin lamps light the cabin only; outside lamps are not let through its walls
-    let d = lamp.pos.xyz - world; let d2 = dot(d, d);
+    let d = lamp.pos.xyz - at; let d2 = dot(d, d);
     if (d2 > lamp.pos.w * lamp.pos.w) { continue; }
     let l = d / sqrt(max(d2, 1e-8));
     let nl = dot(N, l);
@@ -671,7 +669,7 @@ function spotMatrix(pos, dir, fov) {
   for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) for (let k = 0; k < 4; k++) m[c * 4 + rr] += proj[k * 4 + rr] * view[c * 4 + k];
   return m;
 }
-export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo) {
+export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo, { high = null } = {}) {
   const { device } = gpu;
   const mod = await shader(gpu, "aircraft2" + (model.shading ? " " + model.shading.name : ""), model.shading ? acWgsl(model.shading) : AC_WGSL), fmod = await shader(gpu, "glass2", GLASS_WGSL);
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, FR = GPUShaderStage.FRAGMENT;
@@ -753,7 +751,10 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const mk = (data, usage) => { const b = device.createBuffer({ size: Math.max(4, Math.ceil(data.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data.buffer, data.byteOffset, data.byteLength); return b; };
   // LOD tiers: the model's own parts are tier 0, model.lods[i] tier i + 1 (index.js). One uniform slot per part of every tier.
   const tiers = [model, ...(model.lods ?? [])];
-  const parts = tiers.flatMap((m, t) => m.parts.map((p) => ({ ...p, tier: t }))).map((p) => {
+  // A part `only: "cockpit"` (the SR-71's: sr71/cockpit.js) belongs to no tier: it is drawn in the cockpit view over
+  // whichever tier the airframe is at, and nowhere else. `only: "outside"` is the reverse.
+  const COCKPIT = -1;
+  const parts = tiers.flatMap((m, t) => m.parts.map((p) => ({ ...p, tier: p.only === "cockpit" ? COCKPIT : t }))).map((p) => {
     const raw = p.packed ?? packVertices(p.positions, p.normals, p.uvs, p.ids), n = p.verts ?? p.positions.length / 3;
     return { ...p, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
@@ -838,16 +839,17 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const fg0 = device.createBindGroup({ layout: fbgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: atmo.env.createView() }, { binding: 2, resource: atmo.linWrapU }, { binding: 3, resource: atmo.trans.createView() }, { binding: 4, resource: atmo.lin }, { binding: 5, resource: atmo.irr.createView() }] });
   const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }] });
 
-  /** Body -> W as a column-major mat4 from the flight state. */
-  const bodyMatrix = (s) => { const B = s.bodyToW, p = s.posW; return new Float32Array([B[0], B[3], B[6], 0, B[1], B[4], B[7], 0, B[2], B[5], B[8], 0, p[0], p[1], p[2], 1]); };
+  /** Body -> the world's axes about an eye (W, double precision) as a column-major mat4, from the flight state. */
+  let eyeNow = [0, 0, 0], eyePrev = [0, 0, 0];
+  const bodyMatrix = (s, eye) => { const B = s.bodyToW, p = s.posW.map((x, k) => x - eye[k]); return new Float32Array([B[0], B[3], B[6], 0, B[1], B[4], B[7], 0, B[2], B[5], B[8], 0, p[0], p[1], p[2], 1]); };
   const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let t = 0; for (let k = 0; k < 4; k++) t += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = t; } return o; };
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
   const pd = model.propDisc ?? null;
-  const discMatrix = (s) => {
+  const discMatrix = (s, eye) => {
     const ax = pd.axis, up0 = Math.abs(ax[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
     const e1 = norm(cross(up0, ax)), e2 = cross(ax, e1), r = pd.radius, c = pd.centre;
-    return mul(bodyMatrix(s), new Float32Array([ax[0], ax[1], ax[2], 0, e1[0] * r, e1[1] * r, e1[2] * r, 0, e2[0] * r, e2[1] * r, e2[2] * r, 0, c[0], c[1], c[2], 1]));
+    return mul(bodyMatrix(s, eye), new Float32Array([ax[0], ax[1], ax[2], 0, e1[0] * r, e1[1] * r, e1[2] * r, 0, e2[0] * r, e2[1] * r, e2[2] * r, 0, c[0], c[1], c[2], 1]));
   };
   let spinning = true, hasBake = !!model.baked?.ao;
   // No file bake for this geometry: bake the occlusion on the GPU now, into the vertex buffers (gpu-ao.js).
@@ -858,9 +860,12 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       // Each tier on its own (a tier must not occlude another).
       let r = null;
       for (let t = 0; t < tiers.length; t++) {
-        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t).map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? (t ? 2048 : 3072)) });
+        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t && !p.loose).map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? (t ? 2048 : 3072)) });
         r ??= q;
       }
+      // The cockpit's own set, on its own (a tenth of the airframe's size: the same map resolves its instruments).
+      const cabin = parts.filter((p) => p.tier === COCKPIT);
+      if (cabin.length) await bakeOcclusion(device, cabin.map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? 160), size: 2048 });
       hasBake = true; model.aoBake = r;
       console.log(`[aircraft] occlusion baked on the GPU: ${r.directions} directions, ${r.size}^2 (${r.texelMm.toFixed(1)} mm texels), ${r.ms.toFixed(0)} ms`);
     } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }
@@ -873,27 +878,29 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   // Thresholds on the projected radius (px) by quality tier: the default (ultra) keeps the top tier from 260 px; ?q=high
   // (60 fps, the aircraft's 1.0 ms) from 900 px, so a chase at 1600 px tall draws the 0.36 M tier (FLIP 0.021 at chase).
   const PLUME_K = Number(AQ.get("plk") ?? "1"), LAMP_K = Number(AQ.get("plamp") ?? "1");   // tuning: the flame's luminance, its ground light
-  const LOD_PX = AQ.get("q") === "high" ? [900, 200] : [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier"), PIN_SPOT = AQ.get("acspot") === "0";
+  const LOD_PX = high ?? AQ.get("q") === "high" ? [900, 200] : [260, 70], FADE = 0.4, HYST = 1.15, PIN = AQ.get("actier"), PIN_SPOT = AQ.get("acspot") === "0";
   // The model's own size (the SR-71 is three times the Cessna's): its bounding radius about the CG.
-  const R_MODEL = (() => { let r = 0; for (const p of model.parts) { const P = p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); } return r > 0 ? r * 0.93 : 5.5; })();   // 0.93: the Cessna keeps the 5.5 m its thresholds were set with
+  const R_MODEL = (() => { let r = 0; for (const p of model.parts) { const P = p.loose ? null : p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); } return r > 0 ? r * 0.93 : 5.5; })();   // 0.93: the Cessna keeps the 5.5 m its thresholds were set with
   let tierCur = 0, tierFrom = 0, fadeT = 1, lastTime = null, seed = 0;
   const pickTier = (px) => {
     let t = 0; while (t < tiers.length - 1 && px < LOD_PX[t] * (t >= tierCur ? 1 : HYST)) t++;
     return t;
   };
-  const drawnTier = (p) => p.tier === tierCur || (fadeT < 1 && p.tier === tierFrom);
+  let inCockpit = false;   // the view of the last update (its shadow pass follows it)
+  const drawnTier = (p) => p.tier === COCKPIT || p.tier === tierCur || (fadeT < 1 && p.tier === tierFrom);
   const solidTier = () => (fadeT < 0.5 ? tierFrom : tierCur);   // shadows and glass: no dither, they switch half way
   let shown = {};   // the state the parts' showIf read (index.js: the SR-71's gear and its closed doors)
-  const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot") || (!!p.showIf && !p.showIf(shown));
+  const hidden = (p, mode) => (spinning && p.name === "prop") || (mode === "cockpit" && p.name === "pilot") || (!!p.showIf && !p.showIf(shown))
+    || (p.only === "cockpit" ? !inCockpit : p.only === "outside" && inCockpit);
   const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const set = (k, s, sPrev, poseNow, posePrev, p) => {
-    const b = bodyMatrix(s), bp = bodyMatrix(sPrev), a = poseNow[p.name], ap = posePrev[p.name];
+    const b = bodyMatrix(s, eyeNow), bp = bodyMatrix(sPrev, eyePrev), a = poseNow[p.name], ap = posePrev[p.name];
     PU.set(a ? mul(b, a) : b, k * 64); PU.set(ap ? mul(bp, ap) : bp, k * 64 + 16);
     PU.set(a ?? ID4, k * 64 + 40);
     const interior = p.group === "interior";
     PU[k * 64 + 32] = interior ? 1 : 0; PU[k * 64 + 33] = interior && !hasBake ? 0.55 : 1; PU[k * 64 + 34] = p.liveryZone ?? 0;
     PU[k * 64 + 35] = p.name === "instrumentGlass" ? 1 : p.name === "glassIn" ? 2 : 0;
-    PU[k * 64 + 37] = fadeT >= 1 ? 0 : p.tier === tierCur ? Math.max(fadeT, 1e-4) : -fadeT; PU[k * 64 + 38] = seed;
+    PU[k * 64 + 37] = fadeT >= 1 || p.tier === COCKPIT ? 0 : p.tier === tierCur ? Math.max(fadeT, 1e-4) : -fadeT; PU[k * 64 + 38] = seed;
   };
   return {
     parts: parts.filter((p) => p.tier === 0),
@@ -911,6 +918,8 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     /** Re-read the materials table (after a change to emissive levels). */
     refreshMaterials: writeMaterials,
     update(s, sPrev, time = 0, view = null) {
+      inCockpit = view?.mode === "cockpit";
+      eyeNow = [...(view?.eye ?? s.posW)]; eyePrev = [...(view?.prevEye ?? eyeNow)];
       updateArt?.(s, uploadCell);
       // The fade runs on the wall clock (a paused or frozen flight still finishes it: with the sim's time stopped it
       // stayed half way and drew both tiers through the discarding pipeline, r budget).
@@ -921,6 +930,8 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
         else if (view?.eye && s.posW) {
           const d = Math.hypot(view.eye[0] - s.posW[0], view.eye[1] - s.posW[1], view.eye[2] - s.posW[2]);
           want = pickTier(R_MODEL / Math.max(d * view.tanY, 1e-6) * view.height / 2);
+          // From a seat with its own cockpit parts the airframe is a nose and two chines at a distance: the second tier.
+          if (inCockpit && parts.some((p) => p.tier === COCKPIT)) want = Math.max(want, 1);
         }
         if (want !== tierCur && fadeT >= 1) { tierFrom = tierCur; tierCur = want; fadeT = dt === 0 || PIN !== null ? 1 : 0; console.log(`[aircraft] LOD tier ${tierFrom} -> ${tierCur}`); }
         else if (fadeT < 1) fadeT = Math.min(1, fadeT + dt / FADE);
@@ -940,30 +951,31 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
         const k = parts.length + 1 + n, st = s.jets?.[n], Lf = Math.max(st?.length ?? 0, 0.01) + 0.5, R = j.radius * 1.6;
         const ax = j.axis, up0 = Math.abs(ax[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], e1 = norm(cross(up0, ax)), e2 = cross(ax, e1), c = j.exit.map((x, i) => x - ax[i] * 0.5);
         const local = new Float32Array([ax[0] * Lf, ax[1] * Lf, ax[2] * Lf, 0, e1[0] * R, e1[1] * R, e1[2] * R, 0, e2[0] * R, e2[1] * R, e2[2] * R, 0, c[0], c[1], c[2], 1]);
-        PU.set(mul(bodyMatrix(s), local), k * 64); PU.set(mul(bodyMatrix(sPrev), local), k * 64 + 16);
+        PU.set(mul(bodyMatrix(s, eyeNow), local), k * 64); PU.set(mul(bodyMatrix(sPrev, eyePrev), local), k * 64 + 16);
         PU.set([st?.spacing ?? 0, st?.cells ?? 0, (st?.brightness ?? 0) * PLUME_K, j.radius], k * 64 + 32);
         PU.set([time % 100, 0, 0, 0], k * 64 + 36);
       });
       if (pd) {
         const k = parts.length;
-        PU.set(discMatrix(s), k * 64); PU.set(discMatrix(sPrev), k * 64 + 16);
+        PU.set(discMatrix(s, eyeNow), k * 64); PU.set(discMatrix(sPrev, eyePrev), k * 64 + 16);
         PU.set([pd.bladeCount ?? 2, (pd.hubRadius ?? 0.1) / pd.radius, pd.bladeChordFraction ?? 0.16, s.propAngle ?? 0], k * 64 + 32);
         // The exposure: the state's shutter (s), else the hero camera's (camera.js S.camera.t), else 1/120 s (180 deg at 60 fps).
         const tExp = s.shutter ?? globalThis.hero?.S?.camera?.t ?? 1 / 120;
         PU.set([(s.rpm ?? 2400) / 60 * 2 * Math.PI * tExp, tExp, 0, 0], k * 64 + 36);
       }
       device.queue.writeBuffer(pbuf, 0, PU);
-      // Lamps: body positions to W; the cabin's box for the cabin lamps.
-      const B = s.bodyToW, P = s.posW, list = this.lampsOf(s, time).slice(0, MAX_LIGHTS - jets.length);
+      // Lamps: body positions to the world's axes about the eye; the cabin's box for the cabin lamps.
+      const B = s.bodyToW, P = s.posW.map((x, k) => x - eyeNow[k]), list = this.lampsOf(s, time).slice(0, MAX_LIGHTS - jets.length);
       // An afterburner lights what is near it (the runway, the tail's undersides): a point 3 m aft of each exit [E: about
       // 1e5 cd at full afterburner, from the flame's luminance over its area].
       jets.forEach((j, n) => { const ab = s.jets?.[n]?.brightness ?? 0; if (ab > 0.01) list.push({ position: j.exit.map((x, i) => x + j.axis[i] * 3), color: [1, 0.42, 0.14], candela: 2e4 * ab * LAMP_K, range: 90 }); });   // the lamp: ~3e3 cd/m^2 over the plume's ~7 m^2 of projected area
       const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
       const dW = (b) => [B[0] * b[0] + B[1] * b[1] + B[2] * b[2], B[3] * b[0] + B[4] * b[1] + B[5] * b[2], B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
-      // W -> B: the transpose of the rotation, and the translation carried through it.
+      // From there to B: the transpose of the rotation, and the translation carried through it.
       LU.set([B[0], B[1], B[2], 0, B[3], B[4], B[5], 0, B[6], B[7], B[8], 0, -(B[0] * P[0] + B[3] * P[1] + B[6] * P[2]), -(B[1] * P[0] + B[4] * P[1] + B[7] * P[2]), -(B[2] * P[0] + B[5] * P[1] + B[8] * P[2]), 1], 0);
       const si = PIN_SPOT ? -1 : list.findIndex((l) => l.shadow && l.direction && l.candela > 0);
-      LU.set([-2.9, -0.95, -0.58, 0, 1.25, 1.0, 0.58, 0, list.length, si + 1, 0, 0], 16);
+      const box = model.cabinBox ?? [[-2.9, -0.95, -0.58], [1.25, 1.0, 0.58]];   // the Cessna's cabin
+      LU.set([...box[0], 0, ...box[1], 0, list.length, si + 1, 0, 0], 16);
       if (si >= 0) {
         // From 3 cm out along the beam: the lamp sits inside its own housing (the overhead console), which must not shadow it.
         const l = list[si], o3 = l.position.map((x, i) => x + l.direction[i] * 0.03), vp = spotMatrix(o3, l.direction, (l.beamDeg ?? 90) * 1.25 * Math.PI / 180);
@@ -982,6 +994,11 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       lampCount = list.length;
       device.queue.writeBuffer(lampBuf, 0, LU);
     },
+    /** What draw() puts in the g-buffer from this view: { tier, parts, triangles }. */
+    drawn(mode) {
+      const on = parts.filter((p) => !isGlass(p) && !hidden(p, mode) && drawnTier(p));
+      return { tier: tierCur, parts: on.length, triangles: on.reduce((n, p) => n + p.count / 3, 0) };
+    },
     draw(pass, mode) {
       pass.setPipeline(fadeT < 1 ? pipelineFade : pipeline); pass.setBindGroup(0, g0);
       // Largest first: the skins go down before what they hide (the tiler culls the rest before shading).
@@ -989,7 +1006,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     },
     drawShadow(pass, cascade) {
       pass.setPipeline(shadowPipeline); pass.setBindGroup(0, g0s[cascade]);
-      parts.forEach((p, k) => { if (isGlass(p) || hidden(p) || p.shadow === false || p.tier !== solidTier()) return; pass.setBindGroup(1, g1s, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
+      parts.forEach((p, k) => { if (isGlass(p) || hidden(p) || p.shadow === false || (p.tier !== solidTier() && p.tier !== COCKPIT)) return; pass.setBindGroup(1, g1s, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
     },
     drawForward(pass, mode) {
       if (lampGroup && lampCount) { pass.setPipeline(lampPipe); pass.setBindGroup(0, lampGroup); pass.draw(3); }

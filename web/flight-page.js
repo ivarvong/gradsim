@@ -2154,7 +2154,7 @@ export async function bootFlight(scene, catalog = null) {
         // The page's own count of GPU work (sim.count(), budget_check.py): WebGPU's counterpart of glCounts, on before the device exists.
         if (params.has("count") || params.has("bench")) gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
         renderer = await hero.createHeroRenderer(sceneCanvas, {
-          base: new URL(worldBase, location.href).href, strict: true, page: { world, anchor,
+          base: new URL(worldBase, location.href).href, strict: true, aircraft: VISUAL, page: { world, anchor,
             controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
           sceneryModules, vegetationModule,
           clouds: { weather: "scattered", quality: { tier: "high" } },

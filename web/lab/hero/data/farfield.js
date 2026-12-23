@@ -72,23 +72,27 @@ export async function loadFarField(base, opts = {}) {
   return { manifest: man, month: ratio ? month : man.colour.month, tiers: { inner, outer }, detail: { size: det.width, data: flip(det, 4), mpp: man.detail.metres_per_pixel } };
 }
 
-const toLin = Float32Array.from({ length: 256 }, (_, k) => { const c = k / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+export const toLin = Float32Array.from({ length: 256 }, (_, k) => { const c = k / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
 const LUT = 16384, toSrgb = Uint8Array.from({ length: LUT + 1 }, (_, k) => { const c = k / LUT; return Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)); });
+/** A linear value (0..1) as an sRGB byte. */
+export const linToSrgb = (v) => toSrgb[Math.round(Math.min(1, Math.max(0, v)) * LUT)];
 
 /**
  * The sim month's colour from the October 500 m tiers: the far field's bake has Blue Marble October only (one 44 MB
  * source tile a month), so another month is October x (month / October) of the continental base's own Blue Marble
  * tiles (web/world/conus, 5 km, every month), per channel in linear light, bilinear: the season's change at 5 km, the
  * detail of October's 500 m. Returns at(lat, lon) -> [r, g, b] ratios (clamped to 1/4..4).
+ * `level`: compare the two months at the coarser one's level (data/fartravel.js: November is kept at 650 m, and a ratio
+ * of a 5 km pixel to a 650 m one would be noise).
  */
-async function monthRatio(base, month, ref, box, fetchBytes, decode) {
+export async function monthRatio(base, month, ref, box, fetchBytes, decode, level = false) {
   const cb = base + "conus/", text = (b) => new TextDecoder().decode(b);
   const man = JSON.parse(text(await fetchBytes(cb + "manifest.json")));
   const img = man.scheme.image, C = img.size - 2 * img.gutter, G = img.gutter, packs = new Map();
   const mosaic = async (mm) => {
     const layer = man.layers.color.months[String(mm).padStart(2, "0")];
     if (!layer) throw new Error("no Blue Marble month " + mm);
-    const z = layer.depth, s = 180 / 2 ** z, ix = JSON.parse(text(await fetchBytes(cb + layer.index.file)));
+    const z = level ? Math.min(...[month, ref].map((m) => man.layers.color.months[String(m).padStart(2, "0")]?.depth ?? 0)) : layer.depth, s = 180 / 2 ** z, ix = JSON.parse(text(await fetchBytes(cb + layer.index.file)));
     const tx0 = Math.floor((box.west + 180) / s), tx1 = Math.floor((box.east + 180) / s), ty0 = Math.floor((90 - box.north) / s), ty1 = Math.floor((90 - box.south) / s);
     const w = (tx1 - tx0 + 1) * C, h = (ty1 - ty0 + 1) * C, out = new Float32Array(w * h * 3);
     const jobs = [];

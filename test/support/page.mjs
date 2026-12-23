@@ -105,10 +105,13 @@ function install(width, height, coarse) {
 
 /**
  * Start the page on `search` (a flight address, e.g. "?mode=flight") and return its debug API (`window.sim`).
- * `coarse`: a touch device (`(pointer: coarse)` matches).
+ * `coarse`: a touch device (`(pointer: coarse)` matches). `setup`: called once the stub browser stands and before any of
+ * the page runs (scripts/webgpu-node/host.mjs puts a real WebGPU device and real 2D canvases in it).
+ * `extra`: renderer tuning ("&acaodirs=16") its modules read from the address and the page's own parser refuses.
  */
-export async function boot(address = "?mode=flight", { width = 1280, height = 800, coarse = false } = {}) {
+export async function boot(address = "?mode=flight", { width = 1280, height = 800, coarse = false, setup = null, extra = "" } = {}) {
   install(width, height, coarse);
+  await setup?.($);
   // The address may carry a flight's state in its fragment (`#s=...`), as a link to an instant does.
   const cut = address.indexOf("#"), search = cut < 0 ? address : address.slice(0, cut), hash = cut < 0 ? "" : address.slice(cut);
   location.search = search; location.hash = hash; location.href = location.origin + location.pathname + address;
@@ -116,6 +119,7 @@ export async function boot(address = "?mode=flight", { width = 1280, height = 80
   const regions = await (await fetch("world/regions.json")).json(), world = await (await fetch("world/world.json")).json();
   const catalog = catalogFromWorld(regions, world.ephemeris), parsed = parseScene(search, catalog, hash);
   if (!parsed.ok) throw new Error("not a scene: " + JSON.stringify(parsed.error));
+  location.search += extra;
   const page = await import(new URL("flight-page.js", WEB).href);
   await page.bootFlight(parsed.scene, catalog);
   if (!globalThis.sim) throw new Error("the page did not start: " + $("msg").textContent);

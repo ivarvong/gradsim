@@ -22,6 +22,9 @@ test("WebGL remains available for scenes with features the new renderer lacks", 
   assert.equal(choose("", "desktop", "#c=checkride"), false);
   for (const device of ["phone", "tablet"]) assert.equal(choose("", device), false);
   assert.equal(choose("&r=2", "phone"), true);
+  // The SR-71 draws in WebGPU when asked, and only then.
+  assert.equal(choose("&vehicle=sr71&r=2"), true);
+  assert.equal(choose("&vehicle=sr71&r=1"), false);
 });
 
 test("scenery follows the same preset wind as the aircraft, including a reset to calm", () => {

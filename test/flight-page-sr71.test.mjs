@@ -62,3 +62,12 @@ test("at Mach 3 the auto-rudder stands aside and a held arrow is a small input",
   assert.equal(get("status"), 0, "still flying");
   assert.equal(sim.controls().yoke.pitch, 0, "let go, the yoke centres");
 });
+
+test("a flight started again in cruise is drawn with its wheels up at once, not on their way from the runway", { skip }, async () => {
+  const { createSr71Page } = await import("../web/sr71-page.js");
+  const page = await createSr71Page(sim.core, { bytes: async () => { throw new Error("no program"); }, end: { id: "16" }, ground: () => 0, places: {} }), input = {};
+  sim.start("runway"); page.reset(input, false);
+  assert.equal(page.visual(sim.core.snapshot()).gear, 1);
+  sim.start("cruise"); page.reset(input, true);
+  assert.equal(page.visual(sim.core.snapshot()).gear, 0);
+});

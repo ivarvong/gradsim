@@ -23,6 +23,7 @@ import { MAT } from "./lighting.js";
 import { createTileCache, createPageTable, webpSource, wantedTiles } from "./world/ground-tiles.js";
 import { SLOPE_RANGE } from "./world/ground-detail.js";
 import { clipGrid, drawGrid, groundFootprint } from "./clip-grid.js";
+import { FRAME_HPN } from "./data/frame.js";
 import { GEO_BLEND, GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
 
 // 12 levels: the last ring (4,096 m posts) reaches 524 km, past the horizon from 45,000 ft (globe.js).
@@ -629,7 +630,7 @@ struct VOut {
     // read as crumpled paper between the standing ones at noon (veg notebook r23, lawn-noon): most of their relief
     // goes over the same distance the blades fade in, and their tone (blade against blade) grows to carry the detail.
     let sward = select(0.0, 1.0 - w, a == 1u) + select(0.0, w, b == 1u);
-    let under = select(0.0, sward * (1.0 - smoothstep(GRASS_REACH * 0.35, GRASS_REACH, dist)) * (1.0 - inWater), GRASS_REACH > 0.0);
+    let under = select(0.0, sward * (1.0 - smoothstep(GRASS_FAR * 0.35, GRASS_FAR, dist)) * (1.0 - inWater), GRASS_REACH > 0.0);
     h *= 1.0 - 0.7 * under; ds *= 1.0 - 0.65 * under; amod *= 1.0 + 0.6 * under; lost *= 1.0 - 0.6 * under;
     // Colour: the photograph's local colour where it is trusted, the material's own (the class's measured sunlit colour
     // where the bake has it) where a crown hid the ground or water covers it.
@@ -848,7 +849,7 @@ fn shellClear(xz: vec2f) -> f32 { return 1.0; }
   return vec4f(smoothstep(-0.006, 0.012, m) + 0.0 * textureSampleLevel(wfieldT, linC, vec2f(0.0), 0.0).r, 0.0, 0.0, 1.0);
 }`;
 
-export const WGSL = { terrain: "const SHELL_DRAWN: f32 = 1.0;\nconst GRASS_REACH: f32 = 0.0;\n" + TERRAIN_WGSL, farShadow: FARSHADOW_FS };
+export const WGSL = { terrain: "const SHELL_DRAWN: f32 = 1.0;\nconst GRASS_REACH: f32 = 0.0;\nconst GRASS_FAR: f32 = 1.0;\n" + TERRAIN_WGSL, farShadow: FARSHADOW_FS };
 
 const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
 
@@ -892,7 +893,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const { device } = gpu;
   const { terrain: R, fine: Fi, canopy: C, water: W, imagery: I } = world;
   if (!world.farfield) throw new Error("terrain: the far field (web/world/farfield.json, bake/hero_far.py) did not load");
-  const far = await createFarField(gpu, mipper, world.farfield, world.frame);
+  const far = await createFarField(gpu, mipper, world.farfield, world.frame, { travel: !!opts.travel });
   const up = (label, format, w, h, data, bpp, mips = 1) => {
     const t = tex(gpu, label, format, w, h, mips > 1 ? "scr" : "sc", { mips });
     device.queue.writeTexture({ texture: t }, data, { bytesPerRow: w * bpp }, [w, h]);
@@ -969,13 +970,16 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const idx = new Uint32Array(FULL_N + RING_N);
   idx.set(full.indices); idx.set(ring.indices, FULL_N);
   let footprint;
+  // From high up the finest grids are finer than a pixel: the clipmap starts at the first spacing that is not (update()),
+  // and its last level still reaches 524 km, or twice that where the horizon is past 480.
+  let nLevels = CLIP_LEVELS, skipped = 0, geoStart = GEO_BLEND[0];
   function drawLevels(pass, levels, view) {
     // Collapsed vertices in the ring's margin can move two posts, and odd posts
     // morph one more. Beyond geoBlend's onset geoRel also shifts xz: keep those
     // outer rings intact, in one instanced draw. Same for top-down captures.
     for (let k = 0; k < levels; k++) {
       const i = (U.clip + k) * 4, x = TU[i], z = TU[i + 1], step = TU[i + 2];
-      if (!view || Math.hypot(x - view.x, z - view.z) + (N + 3) * step * Math.SQRT2 >= GEO_BLEND[0]) {
+      if (!view || Math.hypot(x - view.x, z - view.z) + (N + 3) * step * Math.SQRT2 >= geoStart) {
         if (k === 0) pass.drawIndexed(FULL_N, 1);
         const first = Math.max(k, 1);
         if (levels > first) pass.drawIndexed(RING_N, levels - first, FULL_N, 0, first);
@@ -991,7 +995,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
 
   // How far veg/ draws mown blades (veg/grass.js: ?grassMown=lean,width,reach, reach 50 m by default); 0 without veg/.
   const grassReach = opts.vegetation ? Number((new URLSearchParams(globalThis.location?.search ?? "").get("grassMown") ?? "0.7,0.035,50").split(",")[2] ?? 50) : 0;
-  const module = await shader(gpu, "terrain", `const SHELL_DRAWN: f32 = ${opts.vegetation ? "0.0" : "1.0"};\nconst GRASS_REACH: f32 = ${(grassReach || 0).toFixed(3)};\n` + TERRAIN_WGSL);
+  const module = await shader(gpu, "terrain", `const SHELL_DRAWN: f32 = ${opts.vegetation ? "0.0" : "1.0"};\nconst GRASS_REACH: f32 = ${(grassReach || 0).toFixed(3)};\nconst GRASS_FAR: f32 = ${Math.max(grassReach || 0, 1).toFixed(3)};\n` + TERRAIN_WGSL);
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const aniso = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const rep = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
@@ -1078,7 +1082,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     farShadow2T, farMap2: [outerBox[0], outerBox[1], 1 / (outerBox[2] - outerBox[0]), 1 / (outerBox[3] - outerBox[1])],
     farShadow2Done: () => farTile2 >= 64,
     /** The far shadow is marched and the tiles the view asked for are in (a still waits for both; a stuck tile cannot hold it for ever). */
-    farShadowDone: () => farTile >= 64 && (settled() || ++waited > 1500),
+    farShadowDone: () => farTile >= 64 && far.settled() && (settled() || ++waited > 1500),
     /** The photograph's pyramid: the 0.6 m KTX2 pyramid when a source was attached (world/ground.js), else the old WebP imagery. Resolves when the first view's tiles are in. */
     async loadImagery() {
       if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: 320, label: "photo (webp)" }); setPyramids(); }
@@ -1119,8 +1123,20 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     update(cam, sunDir, view) {
       footprint = view;
       updates++;
+      // A post every 1.5 thousandths of the height (a pixel and a half straight down at 1080 lines), from 1,500 m up.
+      const up = cam[1] - 1500; skipped = Math.max(0, Math.floor(Math.log2(Math.max(1, up * 0.0015 / CLIP_S0))));
+      const horizon = Math.sqrt(2 * 6371e3 * Math.max(cam[1], 1));
+      nLevels = Math.min(CLIP_LEVELS, CLIP_LEVELS - skipped + (horizon > 480e3 ? 1 : 0));
+      if (far.update) {
+        const { lat0, lon0, mNorth, mEast } = world.frame ?? FRAME_HPN;
+        if (far.update(lat0 - cam[2] / mNorth, lon0 + cam[0] / mEast, Math.max(60e3, horizon + 40e3))) far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
+        // Away from the region nothing stands on W's flat chart, whose metres are the airport's: the true ellipsoid from
+        // under the eye on, not from 20 km out.
+        const out = Math.hypot(Math.max(bounds[0] - cam[0], 0, cam[0] - bounds[2]), Math.max(bounds[1] - cam[2], 0, cam[2] - bounds[3])), t = Math.min(1, Math.max(0, (out - 30e3) / 90e3));
+        geoStart = GEO_BLEND[0] * (1 - t); TU[(U.clip + 12 + 2) * 4 + 3] = geoStart; TU[(U.clip + 12 + 4) * 4 + 2] = Math.max(1, GEO_BLEND[1] * (1 - t));
+      }
       for (let k = 0; k < CLIP_LEVELS; k++) {
-        const s = CLIP_S0 * 2 ** k, snap = 2 * s;
+        const s = CLIP_S0 * 2 ** (k + skipped), snap = 2 * s;
         set(U.clip + k, [Math.round(cam[0] / snap) * snap, Math.round(cam[2] / snap) * snap, s, 0]);
       }
       set(9, [sunDir[0], sunDir[1], sunDir[2], 0]);
@@ -1151,13 +1167,13 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     draw(pass, alt) {
       pass.setPipeline(pipeline); pass.setBindGroup(0, alt === undefined ? g0 : g0s[alt]); pass.setBindGroup(1, g1); pass.setBindGroup(2, g2);
       pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32");
-      drawLevels(pass, CLIP_LEVELS, alt === undefined ? footprint : null);
+      drawLevels(pass, nLevels, alt === undefined ? footprint : null);
     },
     drawShadow(pass, cascade, light) {
       pass.setPipeline(shadowPipeline); pass.setBindGroup(0, g0s[cascade]); pass.setBindGroup(1, g1);
       pass.setVertexBuffer(0, vbuf); pass.setIndexBuffer(ibuf, "uint32");
       // Fine cascades do not reach the outer rings. (Every cascade keeps the inner ones: they hold the casters.)
-      drawLevels(pass, [5, 7, 9, 10][cascade], light && groundFootprint(light.m, light.eye));
+      drawLevels(pass, Math.max(1, [5, 7, 9, 10][cascade] - skipped), light && groundFootprint(light.m, light.eye));
     },
   };
 }

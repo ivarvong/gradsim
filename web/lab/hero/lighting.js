@@ -465,14 +465,12 @@ struct Out { @location(0) color: vec4f }
   // Far in-scatter from the sky-view LUT itself: along a long, near-horizontal path the light scattered in before
   // distance d is the whole ray's radiance times (1 - T(d)). The froxels hold T well but their in-scatter is coarse
   // past ~10 km, so the two are cross-faded; ground and sky then meet at the horizon by construction, not by a blend.
-  let far = smoothstep(6000.0, 20000.0, dist);
-  let skyL = skyLut(skyT, linWrap, normalize(vec3f(dir.x, max(dir.y, 0.004), dir.z)), altKm) * E0;
   // Past the froxels' 120 km (the far field reaches 524 km: globe.js) the transmittance comes from the transmittance
   // LUT along the actual ray: for a ray that meets the ground, T(camera -> point) = T(point, -v) / T(camera, -v)
   // (Bruneton & Neyret 2008, eq. 3 with the reversed ray), per channel, so distant ground reddens and fades as far as
   // it is drawn instead of keeping the 120 km haze. Cross-faded in from 90 km.
   let Tap = apTransmit(transT, lin, ap.a, dist, dir, altKm);   // (shaders/common.js)
-  let inscat = mix(ap.rgb * E0, skyL * (vec3f(1.0) - Tap), far);
+  let inscat = airLight(ap, skyT, linWrap, dir, altKm, Tap, dist) * E0;
   let c = (Lo * Tap + inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
   o.color = vec4f(min(c, vec3f(400.0)), 1.0);
   return o;

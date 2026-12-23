@@ -60,7 +60,7 @@ export function textureBytes(desc) {
   return s * samples;
 }
 
-const newFrame = () => ({ drawCalls: 0, indirectDraws: 0, vertices: 0, instances: 0, dispatches: 0, renderPasses: 0, computePasses: 0, submits: 0, mostTextures: 0, byPipeline: {} });
+const newFrame = () => ({ drawCalls: 0, indirectDraws: 0, vertices: 0, instances: 0, dispatches: 0, renderPasses: 0, computePasses: 0, submits: 0, mostTextures: 0, byPipeline: {}, verticesByPipeline: {} });
 
 /** Install the counters on the WebGPU prototypes (once); returns the counter object (also globalThis.__gpucount). */
 export function installGpuCounters() {
@@ -112,6 +112,7 @@ export function installGpuCounters() {
       if (ev.kind === "indirect") f.indirectDraws++; else { f.vertices += ev.vertices; f.instances += ev.instances; }
       const k = ev.label || "(unlabelled)";
       f.byPipeline[k] = (f.byPipeline[k] ?? 0) + 1;
+      if (ev.vertices) f.verticesByPipeline[k] = (f.verticesByPipeline[k] ?? 0) + ev.vertices;
     }
     f.mostTextures = Math.max(f.mostTextures, ev.textures);
   };
@@ -219,6 +220,7 @@ export function withGateHooks(api, ctx) {
       const f = counts()?.frame;
       const drawCalls = f ? Object.entries(f.byPipeline).filter(([k]) => /^aircraft/.test(k)).reduce((n, [, x]) => n + x, 0) : null;
       const out = { aircraft: type, supported, drawn, view: v?.mode ?? null, triangles: supported ? api.model?.triangles ?? 0 : 0, vertices: supported ? api.model?.vertices ?? 0 : 0, drawCalls,
+        inView: drawn && supported ? api.aircraftDrawn?.() ?? null : null,   // the tier drawn at this distance: { tier, parts, triangles }
         sillY: null, thresholdY: null, worldFraction: 1, edge: null, compass: null, cockpit: null };
       if (drawn && (v.mode === "cockpit" || v.mode === "eye")) Object.assign(out, cockpitGeometry(v, ctx.canvas, threshold()));
       return out;

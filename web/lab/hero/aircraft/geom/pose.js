@@ -4,6 +4,7 @@
 // anim: a step or a list of steps, applied to the part's points in order, then the parent's matrix if `parent`:
 //   { hinge: { point: [x, y, z], axis: [x, y, z] }, input, gain?, offset?, map?, clamp? }   rotate about a line (right-handed, radians)
 //   { slide: { axis: [x, y, z] }, input, gain?, offset?, map? }                             translate along an axis (metres)
+//   { scale: { point: [x, y, z] }, input, ... }                                            grow from a point, the same every way
 //   { parent: "partName" }                                                                  ride on another part
 // `input` is a path into the state ("elevator", "controls.throttle", "instruments.kias"); a missing value is 0.
 // value = map ? piecewise-linear lookup of the input in [[in, out], ...] : input; then value * gain + offset.
@@ -35,6 +36,7 @@ function stepMatrix(st, state) {
     o[4] = t * ax * ay - s * az; o[5] = t * ay * ay + c; o[6] = t * ay * az + s * ax;
     o[8] = t * ax * az + s * ay; o[9] = t * ay * az - s * ax; o[10] = t * az * az + c;
     o[12] = p[0] - (o[0] * p[0] + o[4] * p[1] + o[8] * p[2]); o[13] = p[1] - (o[1] * p[0] + o[5] * p[1] + o[9] * p[2]); o[14] = p[2] - (o[2] * p[0] + o[6] * p[1] + o[10] * p[2]);
+  } else if (st.scale) { const p = st.scale.point; o[0] = o[5] = o[10] = v; for (let k = 0; k < 3; k++) o[12 + k] = p[k] * (1 - v);
   } else if (st.slide) { const a = st.slide.axis; o[12] = a[0] * v; o[13] = a[1] * v; o[14] = a[2] * v; }
   return o;
 }

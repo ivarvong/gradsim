@@ -75,6 +75,7 @@ export async function createSr71Page(core, { bytes, end, ground, places }) {
       "F: start cruising at Mach 3, 75 000 ft. Q: autopilot. U: inlet unstart test. H: SAS. I: no C172 panel in this aircraft.",
     /** A new flight: switches to their starting positions, and the levers for the start. */
     reset(input, airborne) {
+      shown.gear = undefined;   // drawn where this flight has it, not on its way from the last one's
       Object.assign(st, { gear: airborne ? 0 : 1, chute: 0, sas: 1, restart: 0, unstartUntil: -1, memory: ZERO, answer: null, asked: false, lastCall: -Infinity });
       input.throttle = airborne ? CRUISE.power : 0;
       // The core trims an airborne start (pitch and trim for level flight): start the trim wheel where it put it.
@@ -141,6 +142,7 @@ export async function createSr71Page(core, { bytes, end, ground, places }) {
     },
     /** A flight restored from a state link: the switches as the held controls had them, and the law's memory. */
     restore(sw, memory) {
+      shown.gear = undefined;
       Object.assign(st, { gear: sw.gear, chute: sw.chute, sas: sw.sas, restart: sw.restart, unstartUntil: -1, answer: null, asked: false, lastCall: -Infinity });
       st.memory = memory.length === 6 ? { q_in: memory[0], q_washed: memory[1], q_lagged: memory[2], pitch_integral: memory[3], pitch_ref: memory[4], holding: memory[5] === 1 } : ZERO;
     },

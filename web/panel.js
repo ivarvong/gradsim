@@ -459,6 +459,8 @@ function infoBox(c, b, p, v) {
 const TAPES = { speedTape, altitudeTape, vsiScale, info: infoBox };
 
 /** The drawing toolkit, for instrument faces defined elsewhere (the SR-71's, aircraft/sr71.js). */
+/** The Cessna's faces, for a panel that prints its own (lab/hero/aircraft/sr71/cockpit.js: the altimeter). */
+export { FACES as INSTRUMENT_FACES };
 export const TOOLKIT = { tick, label, arc, bezel, needle, hub, polar, roundRect, aircraftSymbol, FONT, RAD };
 
 // ---- The instruments as a texture (the 3D panel: aircraft/cockpit.js) ----------------------------------------------

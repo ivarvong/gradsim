@@ -21,6 +21,7 @@
 //   imagery     false: do not load the airport's fine imagery.  state: initial values for r.S (below).
 //   status(s)   progress text.   strict: see above.   night: overrides for NIGHT (below).
 //   worldData   URL of the world module's out-of-git products (DATA.md; default world/data/ beside world/index.js).
+//   aircraft    the airframe built at start: "c172" (default) or "sr71".
 //   page        { world, anchor, controlGlass? } for the flight page's side (draw and the rest of B below): `world` is web/world.js
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
 //               origin (the page's cameras arrive in north-east-down about it).
@@ -86,7 +87,7 @@ import { cameraFromQuery, incidentExposure } from "./camera.js";
 import { groundFootprint } from "./clip-grid.js";
 import { createTerrain, makeGroundAt } from "./terrain.js";
 import { createScenery } from "./scenery.js";
-import { createAircraft, prepareC172, buildSR71 } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
+import { createAircraft, prepareC172, prepareSR71 } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
 import { createLights } from "./lights.js";
 import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
@@ -206,7 +207,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
   mark("gpu");
   // Observe errors immediately while the world loads, then propagate at
   // the join so the page can fall back before the canvas has been attached.
-  const aircraftData = prepareC172().then(model => ({ model }), error => ({ error }));
+  // Only the airframe the page flies is built (opts.aircraft, "c172" by default): the other's meshes and baked
+  // occlusion are never made for a flight that does not draw it.
+  const firstType = opts.aircraft ?? "c172";
+  const aircraftData = (firstType === "sr71" ? prepareSR71() : prepareC172()).then(model => ({ model }), error => ({ error }));
   const { device } = gpu;
   const t0 = performance.now();
   const mipper = await makeMipper(gpu);
@@ -257,14 +261,17 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ?sv=0: no large-scale sky visibility or bounce (skyvis.js), for A/B against the reference.
   const SKYVIS_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("sv") : null) !== "0";
   const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
-  const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof });
+  const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof, travel: firstType === "sr71" });
   const skyVis = await createSkyVis(gpu, terrain, { bounce: SKYVIS_BOUNCE, prof });
   const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
   mark("terrain");
+  // The flight page is the 60 fps tier though its address does not say q=high (Q above). The Cessna still picks its tiers as
+  // on the lab page: changing that changes what visitors see.
+  const acOpts = (type) => (type === "sr71" ? { high: Q.get("q") === "high" } : {});
   async function startAircraft() {
     const { model, error } = await aircraftData;
     if (error) throw error;
-    const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
+    const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo, acOpts(firstType));
     mark("aircraft");
     status("aircraft");
     return { model, aircraft };
@@ -290,20 +297,19 @@ export async function createHeroRenderer(canvas, opts = {}) {
   ]);
   const MODS = sceneryModules.filter(Boolean);
   let { model, aircraft } = initial;
-  // The fleet: the vehicle's type (the page's vehicle.type) picks the aircraft drawn. The C172 is built at start; the
-  // SR-71 (aircraft/index.js buildSR71) the first time a frame asks for it, in the background: until it is ready no
-  // aircraft is drawn. web/aircraft/sr71.js gives its engines' state (readSr71) and the flames' shock cells (plume).
-  const fleet = { c172: { model, aircraft } };
-  let acType = "c172", acLoading = null, acTargets = null, sr71Fns = null;
+  // The fleet: the vehicle's type (the page's vehicle.type) picks the aircraft drawn. opts.aircraft is built at start;
+  // the other the first time a frame asks for it, in the background: until it is ready no aircraft is drawn. web/aircraft/sr71.js gives its engines' state (readSr71) and the flames' shock cells (plume).
+  const fleet = { [firstType]: { model, aircraft } };
+  let acType = firstType, acLoading = null, acTargets = null, sr71Fns = firstType === "sr71" ? await import("../../aircraft/sr71.js") : null;
   function useAircraft(type) {
     if (type === acType) return true;
     const f = fleet[type];
     if (f) { ({ model, aircraft } = f); acType = type; AC_R = radiusOf(model); if (acTargets) aircraft.setTargets?.(acTargets); prev = null; return true; }
-    if (type === "sr71" && !acLoading) acLoading = (async () => {
-      sr71Fns = await import("../../aircraft/sr71.js");
-      const m = buildSR71();
-      fleet.sr71 = { model: m, aircraft: await createAircraft(gpu, frameBuffer, shadowFrames, m, GB, atmo) };
-    })().catch((e) => { console.error("hero renderer: the SR-71 could not be built:", e); fleet.sr71 = null; });
+    if ((type === "sr71" || type === "c172") && !acLoading) acLoading = (async () => {
+      if (type === "sr71") sr71Fns = await import("../../aircraft/sr71.js");
+      const m = await (type === "sr71" ? prepareSR71() : prepareC172());
+      fleet[type] = { model: m, aircraft: await createAircraft(gpu, frameBuffer, shadowFrames, m, GB, atmo, acOpts(type)) };
+    })().catch((e) => { console.error("hero renderer: the " + type + " could not be built:", e); fleet[type] = null; });
     return false;
   }
   // The reference mode (pt.js) is built the first time S.pt is set, and a failure only turns it off: it can never
@@ -434,8 +440,19 @@ export async function createHeroRenderer(canvas, opts = {}) {
     for (const m of MODS) { if (!m.drawShadow) continue; const n = Math.max(1, m.shadowSlices ?? 1); for (let i = 0; i < n; i++) steps.push({ m, i, n }); }
     return steps;
   }
+  let emptied = false;   // the view is above every caster: the cascades are clear, and stay so
   function planCascades(want, eye, sun, key) {
     const refresh = [true, false, false, false];
+    // From more than the last cascade's reach (9 km) above the ground no ground, tree or house is in any of them: clear
+    // them once, then draw none until the view comes down again. (The aircraft has its own layer.)
+    const T = world.terrain, over = (v, a, d, n) => (v - a) / d >= 0 && (v - a) / d <= n - 1;
+    const above = over(eye[0], T.x0, T.dx, T.cols) && over(eye[2], T.z0, T.dz, T.rows) ? eye[1] - 600 : eye[1] - 4500;   // the region's and the continent's highest ground
+    if (SH_CACHE && above > 9500) {
+      const first = !emptied; emptied = true; build = null; lastCentres = null;
+      for (let k = 0; k < 4; k++) cached[k] = { ...want[k], eye: eye.slice(), key: null, frame: S.frame };
+      return refresh.fill(first);
+    }
+    emptied = false;
     let byAge = false;
     const vC = lastCentres ? want.map((w, k) => v3.sub(w.centre, lastCentres[k])) : want.map(() => [0, 0, 0]);
     lastCentres = want.map((w) => w.centre);
@@ -465,7 +482,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   /** The aircraft's shadow layer: an orthographic map along the light over the aircraft's bounding sphere. */
   function radiusOf(m) {
     let r = 0;
-    for (const p of m.parts ?? []) { const P = p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); }
+    for (const p of m.parts ?? []) { const P = p.loose ? null : p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); }
     return Math.max(4, r + 0.3);
   }
   let AC_R = radiusOf(model);
@@ -551,7 +568,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const dyn = [];
     if (fs) {
       if (fs.night === undefined) fs.night = S.sunEl < -4 ? 1 : S.sunEl < 2 ? (2 - S.sunEl) / 6 : 0;   // for the aircraft's cabin lamps
-      aircraft.update(fs, prev?.fs ?? fs, S.time, { eye: cam.eye, tanY, height: OH });   // view: the aircraft's LOD tier by projected size
+      aircraft.update(fs, prev?.fs ?? fs, S.time, { eye: cam.eye, prevEye: prev?.eye, tanY, height: OH, mode: v.mode });   // view: the aircraft's LOD tier by projected size
       // The aircraft's own lamps, from the model's positions (body frame) through the flight's attitude.
       const B = fs.bodyToW, P = fs.posW, L = model.lights;
       const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
@@ -595,7 +612,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
         continue;
       }
       const pass = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes("shadow" + k) });
-      if (!SKIP.has("shadow")) {
+      if (!SKIP.has("shadow") && !emptied) {
         if (!SKIP.has("terrain")) terrain.drawShadow(pass, k, cascades[k]);
         // The last cascade (to 9 km) holds terrain only: a tree's or a house's shadow is under a texel there, and
         // drawing 200,000 hulls into it cost more than every other shadow together.
@@ -737,7 +754,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     post: () => T.post,
     cut() { prev = null; sinceCut = 0; clouds.resetHistory(); },
     /** The fleet (above): useAircraft(type) -> ready; the type drawn; web/aircraft/sr71.js once loaded. */
-    useAircraft, aircraftType: () => acType, sr71: () => sr71Fns,
+    useAircraft, aircraftType: () => acType, aircraftDrawn: (mode) => fleet[acType]?.aircraft.drawn?.(mode) ?? null, sr71: () => sr71Fns,
     async loadAircraft(type) { if (useAircraft(type)) return true; await acLoading; return useAircraft(type); },
   };
   return opts.page ? pageSide(core, canvas, opts, { SKIP, steady: () => exposureSteady, sinceCut: () => sinceCut, rebuilding: () => rebuilding, imageryDone: () => imageryDone, snap() { meterEpoch++; exposureSteady = false; snapExposure = true; } }) : core;
@@ -793,23 +810,26 @@ function pageSide(core, canvas, opts, inner) {
         panel: Math.max(0, Math.min(1, (2 - S.sunEl) / 8)),
       },
       gearCompression: null,
-      ...(core.aircraftType() === "sr71" ? sr71State(vehicle, s, seconds) : {}),
+      ...(core.aircraftType() === "sr71" ? sr71State(vehicle, s, seconds, date) : {}),
     };
   }
   /** The SR-71's moving parts and engines (aircraft/sr71 anim inputs; render.js jets) from the page's vehicle. Travel
    *  [SRC: Moes TP-2002-210718 Table 1]: elevons and rudders 20 deg; stick back raises both elevons' trailing edges,
    *  stick right the right one. */
   // The gear's travel (0 up .. 1 down), run toward the commanded state over web/aircraft/sr71.js's 8 s (CHOSEN there).
-  let srGear = null, srGearT = null;
-  function sr71State(vehicle, s, seconds = 0) {
+  let srGear = null, srGearT = null, srChute = 0;   // and the drag chute's, 2 s to open
+  function sr71State(vehicle, s, seconds = 0, date = null) {
     const D = Math.PI / 180, cl = (x) => Math.max(-1, Math.min(1, x ?? 0)), pitch = cl(vehicle.pitch), roll = cl(vehicle.roll), yaw = cl(vehicle.yaw);
     const F = core.sr71(), sr = F.readSr71(s, vehicle.stub ?? {}), jet = (e) => ({ ...F.plume(e.npr, e.afterburner, 2 * 0.55, sr.sigma), afterburner: e.afterburner });
     const want = sr.gear >= 0.5 ? 1 : 0, dt = srGearT === null ? 0 : Math.max(0, Math.min(0.5, seconds - srGearT));
     srGearT = seconds; srGear = srGear === null ? want : F.animateTowards(srGear, want, dt, 8);
+    srChute = F.animateTowards(srChute, sr.chute >= 0.5 && sr.chute < 1.5 ? 1 : 0, dt, 2);   // 1 deployed, 2 jettisoned (core/src/snapshot.rs)
     return {
       elevonL: cl(-pitch + roll) * 20 * D, elevonR: cl(-pitch - roll) * 20 * D, rudder: yaw * 20 * D,
       inlet: { spikeL: sr.left.spike / 26, spikeR: sr.right.spike / 26 }, canopy: { pilot: 0, rso: 0 },
-      gear: srGear, jets: [jet(sr.left), jet(sr.right)], sr71: sr,
+      gear: srGear, chute: srChute, jets: [jet(sr.left), jet(sr.right)], sr71: sr,
+      // The instruments' readings, only while the panel is in view (aircraft/sr71/cockpit.js).
+      dials: vehicle.view === "cockpit" && vehicle.readings ? F.cockpitReadings(s, vehicle.readings, sr, date) : null,
     };
   }
 
@@ -817,8 +837,21 @@ function pageSide(core, canvas, opts, inner) {
     const type = vehicle?.type ?? "c172";
     const fs = vehicle && (type === "c172" || type === "sr71") && vehicle.body && core.useAircraft(type) ? flightState(vehicle, seconds, date) : null;
     const e = toHero(camera.eye), eye = e.w.slice(), mode = vehicle?.view ?? "chase";
+    // Near the aircraft the eye is placed from it by the true offset. W's metres are exact only at the airport's latitude
+    // (a degree of longitude is 15 % longer at 30 N): between two positions taken there separately the seat, 14 m ahead of
+    // the SR-71's centre, slid by half a metre 350 km to the south.
+    if (fs) {
+      const E = type === "sr71" ? SR71_EYE : CORE_EYE, b = vehicle.body;
+      const d = e.vec([0, 1, 2].map((i) => camera.eye[i] - (b.eye[i] - (b.fwd[i] * E[0] + b.right[i] * E[1] + b.down[i] * E[2]))));
+      if (Math.hypot(...d) < 400) for (let k = 0; k < 3; k++) eye[k] = fs.posW[k] - (k === 1 ? fs.lift : 0) + d[k];
+    }
     // The eye rides with the aircraft's lift when it is the aircraft's (the seat, the chase); never under the ground drawn.
     if (fs && Math.hypot(eye[0] - fs.posW[0], eye[2] - fs.posW[2]) < 60) eye[1] += fs.lift;
+    // The seat drawn is not where the core's eye is on the SR-71 (index.js eye, coreEye): move the camera, in body axes.
+    if (fs && mode === "cockpit" && type === "sr71") {
+      const m = core.model, d = [0, 1, 2].map((k) => m.eye[k] - m.coreEye[k]), R = fs.bodyToW;
+      for (let k = 0; k < 3; k++) eye[k] += R[k * 3] * d[0] + R[k * 3 + 1] * d[1] + R[k * 3 + 2] * d[2];
+    }
     if (mode !== "cockpit" && inRegion(eye)) eye[1] = Math.max(eye[1], groundAt(eye[0], eye[2]) + 0.6);
     const cam = { eye, dir: v3.norm(e.vec(camera.fwd)), up: v3.norm(neg(e.vec(camera.down))), near: mode === "cockpit" && fs ? 0.08 : 0.3,
       tanX: width / 2 / focal, tanY: height / 2 / focal, centre: [0, 1 - 2 * cy / height] };
@@ -864,7 +897,7 @@ function pageSide(core, canvas, opts, inner) {
   const api = {
     ...core, frame, hero: true, gpuTimer,
     // Keep the active fleet model live across aircraft changes (object spread snapshots getters).
-    get model() { return core.model; },
+    get model() { return core.model; }, aircraftDrawn: () => core.aircraftDrawn(last?.mode),
     setRenderScale(scale) { renderScale = scale; },
     draw(camera, width, height, focal, cy, sky, seconds, date = new Date(), vehicle = null) {
       const { out, scale } = core.size();
@@ -898,7 +931,7 @@ function pageSide(core, canvas, opts, inner) {
       last = v;
       redraw();
     },
-    jumped() { core.cut(); prop.seconds = null; },
+    jumped() { core.cut(); prop.seconds = null; srGear = srGearT = null; srChute = 0; },
     snap() { inner.snap(); },
     unsettled: () => [["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
     settled: () => api.unsettled().length === 0,
