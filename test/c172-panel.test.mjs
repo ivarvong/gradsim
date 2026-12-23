@@ -35,6 +35,14 @@ test("the wing and the roof stand where the real ones do", () => {
   for (const [station, wl] of R.scanTop) within(top(station), [wl, 1.2], "roof at FS " + station);
   within(WL(wingXY(Z(20.5), 1, 0)[1]), R.trailingEdgeWL, "the wing root's trailing edge");
   within(G.CABIN.headWL - WL(Y(-11.7)), R.cabinHeight, "floor to headliner");
+  // The windscreen ends under the wing's nose: glass above it would look into the open wing.
+  let seen = 0;
+  for (let station = 24; station < 33; station += 0.25) for (let bl = 0; bl < 20; bl += 0.5) {
+    const p = [X(station), skinY(X(station), Z(bl)), Z(bl)], x = (station - WING.leFS) / WING.rootChord;
+    if (p[1] === null || x < 0 || OPENINGS.windscreen.sd(p) > 0) continue;
+    seen++; assert.ok(p[1] < wingXY(p[2], ...N2412.at(x).lower)[1], `glass above the wing's skin at FS ${station}, BL ${bl}`);
+  }
+  assert.ok(seen > 5);
   // The door's head stays under the wing.
   const door = (wl) => OPENINGS.door.sd([X(47), Y(wl), Z(21)]) < 0;
   let head = 20; while (door(head)) head += 0.1;

@@ -201,7 +201,10 @@ export const OPENINGS = {
       const st = FS(p[0]), u = Math.min(1, Math.abs(BL(p[2])) / SCREEN.postBL);
       const post = SCREEN.postFootFS + (WL(p[1]) - SCREEN.footWL) * POST_LEAN;
       const baseY = Y(SCREEN.baseWL - (SCREEN.baseWL - SCREEN.footWL) * u ** 2.5);
-      return sdAll([(SCREEN.baseFS - st) * IN, baseY - p[1], p[1] - Y(SCREEN.topWL), (st - (post - 1)) * IN], 0.028);
+      // Its top edge runs under the wing's nose, so no glass stands where the wing passes through the mould line.
+      const wing = wingXY(p[2], ...N2412.at(clamp((st - WING.leFS + 1) / WING.rootChord, 0, 0.3)).lower)[1] - 0.2 * IN;
+      const k = 0.5 * IN, top = Y(SCREEN.topWL + 0.2), edge = Math.min(top, wing) - k * Math.log1p(Math.exp(-Math.abs(top - wing) / k));
+      return sdAll([(SCREEN.baseFS - st) * IN, baseY - p[1], p[1] - edge, (st - (post - 1)) * IN], 0.028);
     },
   },
   /** The rear window: the wrap-round glass behind the rear seats, from the cabin top's trailing edge down the tailcone's

@@ -128,7 +128,7 @@ The model had the wing root's chord line at WL 36, read off side views. In NASA'
 | **Model: before, now** | **36, 32.3 (+/- 1)** |
 
 With it the roof goes from WL 40.2 to 36.9, the headliner from 37 to 36.3 (48.0 in over the floor), the door's head from 29.8 to 28.9 (40.6 in of opening; the handbook has 40.5),
-the windscreen's top edge from WL 34 to 32, and its foot at the door posts from 14.2 to 12.6 (JA4081: 12.2 to 12.8). None of these was fitted to JA4081's roof, which now falls on the photograph's outline.
+the windscreen's top edge from WL 34 to 32, and its foot at the door posts from 14.2 to 12.6 (JA4081: 12.2 to 12.8). Its top edge now runs under the wing's nose at the corners. None of these was fitted to JA4081's roof, which now falls on the photograph's outline.
 The left wing in that photograph is still 2 in lower than ours and the right one level with it: the airplane, or the camera's solution, is rolled by about a degree.
 
 ## How far off the model was, and is
