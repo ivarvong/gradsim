@@ -81,7 +81,18 @@ test("the pilot sees over the glareshield, from under the canopy", () => {
   const P = part("ckShield").positions; let top = -Infinity;
   for (let k = 0; k < P.length; k += 3) top = Math.max(top, Math.atan2(P[k + 1] - EYE[1], P[k] - EYE[0]));
   // The hood over the standby attitude indicator is measured, and is the highest thing ahead of the pilot.
-  assert.ok(top < -6 * Math.PI / 180, `the shield hides down to ${(top * 57.3).toFixed(1)} degrees`);
+  assert.ok(top < -7.4 * Math.PI / 180, `the shield hides down to ${(top * 57.3).toFixed(1)} degrees`);
+});
+
+test("either side of the centre post the pilot sees out of the windscreen, from the hood's edge to above the horizon", () => {
+  // Rays from the eye, degrees right and up of the drawn axis, against every triangle of the shell and the shield. On the runway the horizon is 2 to 3 degrees above that axis.
+  const solid = ["ckShell", "ckShield", "ckFrame"].map(part).flatMap(({ positions: P, indices: I }) => Array.from({ length: I.length / 3 }, (_, t) => [0, 1, 2].map((j) => [0, 1, 2].map((q) => P[I[t * 3 + j] * 3 + q] - EYE[q]))));
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const hidden = (az, el) => { const d = [1, Math.tan(el * Math.PI / 180), Math.tan(az * Math.PI / 180)]; return solid.some(([a, b, c]) => { const s = [dot(d, cross(a, b)), dot(d, cross(b, c)), dot(d, cross(c, a))]; return (s.every((x) => x > 0) || s.every((x) => x < 0)) && dot(a, cross([0, 1, 2].map((q) => b[q] - a[q]), [0, 1, 2].map((q) => c[q] - a[q]))) / dot(d, cross([0, 1, 2].map((q) => b[q] - a[q]), [0, 1, 2].map((q) => c[q] - a[q]))) > 0; }); };
+  for (const side of [-1, 1]) {
+    for (const [az, el] of [[3.3, 2.6], [4, 0], [5, -4], [5, -7], [8, -7]]) assert.ok(!hidden(side * az, el), `${side * az} right, ${el} up is hidden`);
+    assert.ok(hidden(side * 0.5, -3), "the post is there"); assert.ok(hidden(side * 3, -9), "the hood is there");
+  }
 });
 
 test("the drag chute grows from its compartment and is no part of the airframe's size", () => {

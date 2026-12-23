@@ -162,7 +162,9 @@ export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; 
  *  from the side photograph alone; where the two canopies meet, and the RSO's ends, is read to 0.3 m at best [E]. */
 export const COCKPITS = {
   vee: { s0: 3.61, s1: 4.75, rise: 0.50, fall: 1.20, h0: 0.915, post: { h0: 0.900, rise: 0.69, half: 0.012, side: 5 } },
-  windscreen: [[3.76, 0.034], [4.272, 0.036], [4.276, 0.261]],
+  // Beside the post and aft from inside, in the forward cockpit view: the glass starts 28 +/- 3 mm from the centre line (the liner stands 4 mm in) and ends at s 4.30 +/- 0.01; from outside
+  // 34 to 36 mm and 4.27 to 4.28.
+  windscreen: [[3.76, 0.024], [4.288, 0.024], [4.292, 0.264]],
   pilot: { canopy: { s0: 4.375, s1: 5.98, half: 0.527 }, window: { poly: [[4.448, 0.071], [4.918, 0.214], [5.046, 0.397], [4.461, 0.307]], r: 0.012 } },
   rso: { canopy: { s0: 6.02, s1: 7.65, half: 0.54 }, window: { poly: [[6.26, 0.200], [6.67, 0.170], [6.74, 0.290], [6.25, 0.368]], r: 0.03 } },
 };
@@ -237,9 +239,11 @@ FIN.tipLE = FIN.rootLE + 0.25 * FIN.root + FIN.span * Math.tan(FIN.sweepQ) - 0.2
 // and the legs: not in the public-domain sources found [E: PHOTO]: three wheels side by side on each main leg, two on
 // the nose leg; the tyres' rubber is silver (aluminium-filled). The wing plane's height above the ground follows from
 // the parked height: the rudders' tops are 3.302 cos 15 deg = 3.19 m above the nacelle's centre line, so that line is
-// 5.64 - 3.19 = 2.45 m up and the wing plane 2.57 m [D].
+// 5.64 - 3.19 = 2.45 m up and the wing plane 2.57 m [D]: under the rudders, 8 m behind the main wheels. Where the wheels touch is
+// [P976]: h -2.18 at the mains, -1.78 at the nose (+/- 4 cm): parked, the ground is 2.0 deg nose-up from this frame's x axis, which on the core's
+// attitude is web/camera.js SR71_TILT.
 export const GEAR = {
-  groundH: -(HEIGHT - FIN.span * Math.cos(15 * DEG) - NAC.h),   // the ground, as a height above the wing plane [D]
+  groundH: -2.18, noseH: -1.78,   // the ground under the main and the nose wheels, as heights above the wing plane [P976]
   main: { s: S(934), z: 2.62, tyreR: 0.415, tyreW: 0.20, wheels: 3, pitch: 0.245 },
   nose: { s: S(480), tyreR: 0.330, tyreW: 0.16, wheels: 2, pitch: 0.21 },
 };

@@ -25,10 +25,10 @@ export { artLayout, drawArt, liveArt } from "./cockpit-art.js";
  *  height put the foot of the windscreen's frame and the canopy's sills, seen from it, on the same corners solved from the
  *  outside photographs [P976 in lines.js: 5 cm either way]. */
 export const VIEWPOINT = B(4.88, 1.02, -D.CENTRE / 1000);
-/** The pilot's eye: 160 mm above it [INFERRED: from the viewpoint the standby's hood hides everything lower than 9 degrees
- *  UP; a pilot in a helmet, 0.21 m under the canopy's skin, sees over it]. The core's eye (web/camera.js SR71_EYE_BODY)
- *  is elsewhere: renderer.js moves the drawn camera only, never the core's. */
-export const EYE = B(4.88, 1.18, 0);
+/** The pilot's eye [docs/pilot-eye.md, "The SR-71's eye": measured twice in a photograph of a helmeted pilot under the closed canopy, once from
+ *  where the helmet stands between the windows, once from what its visor mirrors: 6 cm either way fore and aft, 2.5 cm in height]. The core's
+ *  eye (web/camera.js SR71_HERO_EYE) is elsewhere: renderer.js moves the drawn camera only, never the core's. */
+export const EYE = B(4.80, 1.185, 0);
 
 export const MATERIALS = [
   { name: "ckPanel", baseColor: [0.026, 0.025, 0.023], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
@@ -297,11 +297,19 @@ function shell(P, M) {
   const topAt = (s, z) => B(s, skinAt(s, z).top, z);
   const inward = (s, z) => { const e = 2e-3; return unit(cross(sub(topAt(s, z + e), topAt(s, z - e)), sub(topAt(s + e, z), topAt(s - e, z)))); };   // right x aft = down
   const part = P("ckShell"), DEEP = 0.018, HALF = 0.53, w = COCKPITS.pilot.window;
-  const lined = (s, z) => add(topAt(s, z), [0, -Math.min(0.045, DEEP / Math.max(0.3, Math.abs(inward(s, z)[1]))), 0]);   // straight down: no folds under the post's ridge
-  const us = merge([linspace(S0, S1, 130), [w.s0, w.s1]], 1e-4), vs = linspace(-HALF, HALF, 72);
+  // Straight down: no folds under the post's ridge. At most 45 mm, but 20 at the windscreen: in the forward view [P976], from 0.18 m under the skin, the glass beside the post
+  // still shows 17 degrees up. 45 mm there hung over the pilot's own line of sight and hid the horizon ahead.
+  const most = (s) => 0.020 + 0.025 * Math.max(0, Math.min(1, (s - 4.34) / 0.08));
+  const lined = (s, z) => add(topAt(s, z), [0, -Math.min(most(s), DEEP / Math.max(0.3, Math.abs(inward(s, z)[1]))), 0]);
+  const us = merge([linspace(S0, S1, 130), [w.s0, w.s1]], 1e-4), vs = merge([linspace(-HALF, HALF, 72), [-0.028, -0.012, 0.012, 0.028]], 1e-4);
   const open = (s, z) => Math.max(sdWindow("pilot", s, Math.abs(z)), sdWindscreen(s, Math.abs(z))) - 0.004;
   const r = part.surface(lined, us, vs, { mat: M("ckLiner"), flip: true, clip: (s, z) => -open(s, z) });   // aft x right points up and out: flipped, the liner faces the pilot
-  for (const loop of r.loops) part.rim(loop, [[0, 0], [0.001, -0.001], [0.0015, -(DEEP - 0.004)]], { mat: M("ckBlack") });
+  for (const loop of r.loops) {
+    // The windscreen's edges go straight up to the skin: along the liner's normal, the post's steep flank, they would stand 14 mm sideways into the glass.
+    const q = loop.pts.map((k) => k.p), ahead = Math.max(...q.map((k) => B(0, 0, 0)[0] - k[0])) < 4.36;
+    if (!ahead) { part.rim(loop, [[0, 0], [0.001, -0.001], [0.0015, -(DEEP - 0.004)]], { mat: M("ckBlack") }); continue; }
+    q.push(q[0]); part.surface((u, v) => { const [x, y, z] = q[Math.round(u)]; return [x, y + v * Math.max(0, topAt(B(0, 0, 0)[0] - x, z)[1] - 0.005 - y), z]; }, q.map((_, k) => k), [0, 1], { mat: M("ckBlack"), double: true });
+  }
   const X = (s) => B(s, 0, 0)[0], zw = HALF;
   // Below the liner's lower edges, down to the floor: seen only looking back past the consoles, where no photograph shows the wall.
   for (const z of [-HALF, HALF]) part.surface((s, t) => { const q = lined(s, z); return [q[0], q[1] + (FLOOR - q[1]) * t, z]; }, linspace(S0, S1, 40), linspace(0, 1, 3), { mat: M("ckWall"), double: true });
@@ -335,7 +343,8 @@ function solids(P, M, cells, { sheet, uvOf, screw, ccw }) {
     for (const t of [0.12, 0.5, 0.8]) gl.lathe([[0.0105, -0.002], [0.0108, 0], [0.0105, 0.002]], { origin: lerp(c, e, t), axis: body, segs: 18, mat: M("ckBezel") });
     slab(gl, K["bracket" + s], 0.008, "ckBlack");
   }
-  slab(gl, K.hood, 0.13, "ckGlare", { bevel: 0.002 });
+  // Its length ahead is in no photograph. INFERRED, 60 mm: a longer one hides the aim point on final from any eye the canopy has room for (docs/pilot-eye.md).
+  slab(gl, K.hood, 0.06, "ckGlare", { bevel: 0.002 });
   // The coaming: black skin from the panels' top edges out to the sills.
   const skirt = (top, low) => gl.surface((u, v) => { const g = (line) => { const t = u * (line.length - 1), k = Math.min(line.length - 2, Math.floor(t)); return lerp(line[k], line[k + 1], t - k); }; return lerp(w(g(top)), w(g(low)), v); }, linspace(0, 1, 24), linspace(0, 1, 6), { mat: M("ckGlare"), double: true });
   const edge = (key, ids) => ids.map((k) => { const [x, y] = D.PLATES[key][k], [o, a, b, n] = D.PLANES[key]; return o.map((q, j) => q + a[j] * x + b[j] * y + n[j] * 10); });

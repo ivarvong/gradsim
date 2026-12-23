@@ -35,7 +35,8 @@ const fire = (bag, type, e) => { const ev = event(e); for (const f of bag[type] 
 
 /** Text the page drew on its 2D canvas since this was last emptied (`drawn.length = 0`). */
 export const drawn = [];
-const context2d = () => new Proxy({ measureText: (t) => ({ width: String(t).length * 6 }) }, {
+const gradient = () => ({ addColorStop() {} });
+const context2d = () => new Proxy({ measureText: (t) => ({ width: String(t).length * 6 }), createLinearGradient: gradient, createRadialGradient: gradient }, {
   get: (t, k) => (k in t ? t[k] : (...a) => { if (k === "fillText") drawn.push(String(a[0])); }),
   set: (t, k, v) => { t[k] = v; return true; },
 });

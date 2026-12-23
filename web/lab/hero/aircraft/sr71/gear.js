@@ -71,7 +71,7 @@ export function generate(model) {
   }
   // ---- Nose gear.
   {
-    const n = GEAR.nose, part = model.part("gearNose"), axle = B(n.s, g + n.tyreR, 0);
+    const n = GEAR.nose, part = model.part("gearNose"), axle = B(n.s, GEAR.noseH + n.tyreR, 0);
     const top = B(n.s - 0.35, skinAt(n.s - 0.35, 0).bot + 0.25, 0);
     part.tube([top, add(axle, [0.06, n.tyreR * 0.25, 0])], (t) => 0.085 - 0.02 * t, { segs: 20, mat: M("gearMetal"), caps: "flat" });
     part.tube([add(axle, [0.06, n.tyreR * 0.85, 0]), add(axle, [0.0, 0, 0])], 0.06, { segs: 16, mat: M("chromeOleo"), caps: "round" });

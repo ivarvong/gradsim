@@ -101,7 +101,7 @@ import { CORE_EYE } from "../../aircraft/c172-geometry.js";
 import { withGateHooks } from "./gate-hooks.js";
 import { createLedger } from "../../gfx/gpu-ledger.js";
 import { createHiZ } from "./hiz.js";
-import { SR71_HERO_EYE as SR71_EYE } from "../../camera.js";   // the point the core calls the SR-71's eye, in this model's axes (fwd, right, down)
+import { SR71_HERO_EYE as SR71_EYE, levelSr71 } from "../../camera.js";   // the point the core calls the SR-71's eye, in this model's axes (fwd, right, down)
 
 const RAD = Math.PI / 180;
 // ?split=1 (the frame budget's per-module mode, tools/budget.py): the G-buffer and every shadow cascade are split into
@@ -816,7 +816,7 @@ function pageSide(core, canvas, opts, inner) {
   let last = null, lastType = null, prop = { angle: 0, seconds: null }, tierName = "high", govStep = null, warned = new Set(), failed = false, byDay = true;
 
   function flightState(vehicle, seconds, date) {
-    const b = vehicle.body, s = vehicle.snapshot ?? {}, E = core.aircraftType() === "sr71" ? SR71_EYE : CORE_EYE;
+    const sr = core.aircraftType() === "sr71", b = sr ? levelSr71(vehicle.body) : vehicle.body, s = vehicle.snapshot ?? {}, E = sr ? SR71_EYE : CORE_EYE;
     const cg = toHero([0, 1, 2].map((i) => b.eye[i] - (b.fwd[i] * E[0] + b.right[i] * E[1] + b.down[i] * E[2])));
     const fwd = cg.vec(b.fwd), right = cg.vec(b.right), up = neg(cg.vec(b.down));
     const rpm = s.engine_rpm ?? vehicle.rpm ?? 0;
@@ -870,8 +870,9 @@ function pageSide(core, canvas, opts, inner) {
     // (a degree of longitude is 15 % longer at 30 N): between two positions taken there separately the seat, 14 m ahead of
     // the SR-71's centre, slid by half a metre 350 km to the south.
     if (fs) {
-      const E = type === "sr71" ? SR71_EYE : CORE_EYE, b = vehicle.body;
-      const d = e.vec([0, 1, 2].map((i) => camera.eye[i] - (b.eye[i] - (b.fwd[i] * E[0] + b.right[i] * E[1] + b.down[i] * E[2]))));
+      // The seat rides with the drawn airframe: from the core's point as it is on that (levelSr71), not as the core has it.
+      const sr = type === "sr71", E = sr ? SR71_EYE : CORE_EYE, b = sr ? levelSr71(vehicle.body) : vehicle.body, seated = sr && (mode === "cockpit" || mode === "eye");
+      const d = e.vec([0, 1, 2].map((i) => camera.eye[i] + (seated ? b.eye[i] - vehicle.body.eye[i] : 0) - (b.eye[i] - (b.fwd[i] * E[0] + b.right[i] * E[1] + b.down[i] * E[2]))));
       if (Math.hypot(...d) < 400) for (let k = 0; k < 3; k++) eye[k] = fs.posW[k] - (k === 1 ? fs.lift : 0) + d[k];
     }
     // The eye rides with the aircraft's lift when it is the aircraft's (the seat, the chase); never under the ground drawn.

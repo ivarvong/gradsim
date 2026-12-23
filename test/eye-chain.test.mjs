@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { loadCore } from "../web/sim-host.js";
 import { cameraFromSnapshot, newCamera } from "../web/render.js";
-import { centreOfGravity, EYE_BODY, SR71_EYE_BODY, SR71_HERO_EYE, SR71_PILOT, SR71_SHIFT, SR71_CONTACT_Z, SR71_MAINS_X } from "../web/camera.js";
+import { centreOfGravity, EYE_BODY, SR71_EYE_BODY, SR71_HERO_EYE, SR71_PILOT, SR71_SHIFT, SR71_CONTACT_Z, SR71_MAINS_X, SR71_TILT, levelSr71 } from "../web/camera.js";
+import { B, GEAR } from "../web/lab/hero/aircraft/sr71/lines.js";
+import { EYE } from "../web/lab/hero/aircraft/sr71/cockpit.js";
 import { CORE_EYE, GEAR_DRAWN, GEAR_SETTLE, EYE_STATION, SEAT } from "../web/aircraft/c172-geometry.js";
 
 const HERE = { rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1], offset: [0, 0, 0] }, INCH = 0.0254;
@@ -70,6 +72,13 @@ test("the SR-71's eye point is at FS 230 of the core's airframe, and both drawn 
     near(station(placed(body, SR71_EYE_BODY, SR71_PILOT)), 351.1, 0.1, `${what}: the baked model's pilot`);
     // The WebGPU model's origin is FS 900.
     near(station(placed(body, SR71_HERO_EYE, [0, 0, 0])), 900, 0.02, `${what}: the WebGPU model's origin`);
+    // It hangs nose-down on the core's attitude (levelSr71), about its main wheels: both its axles' wheels on the ground, and the eye as high over it as a real one's.
+    const drawn = levelSr71(body), of = (p, b = drawn) => placed(b, SR71_HERO_EYE, [p[0], p[2], -(p[1] - 1.9 - GEAR.groundH)]), main = B(GEAR.main.s, GEAR.groundH, 0), nose = B(GEAR.nose.s, GEAR.noseH, 0);
+    near(of(main)[2], -0.05, 0.06, `${what}: the WebGPU model's main wheels over the ground`); near(of(nose)[2], -0.08, 0.06, `${what}: its nose wheels`);
+    near(of(EYE)[2], -2.9, 0.06, `${what}: its pilot's eye`);
+    near(station(of([0, 0, 0])) - station(placed(body, SR71_HERO_EYE, [0, 0, 0])), 0, 5, `${what}: the tilt moves nothing fore and aft`);
+    for (const [u, v, want] of [["fwd", "fwd", Math.cos(SR71_TILT)], ["down", "down", Math.cos(SR71_TILT)], ["fwd", "down", 0]]) near(drawn[u].reduce((q, x, i) => q + x * (v === "down" && u === "fwd" ? drawn : body)[v][i], 0), want, 1e-9, `${u} ${v}`);
+    assert.ok(of(nose, body)[2] < -0.5, "untilted, the nose wheels hang half a metre up");
     // As it was, the pilot's own place taken for the core's point: 140 in too far forward.
     assert.ok(Math.abs(station(placed(body, SR71_PILOT, SR71_PILOT)) - 351) > 100);
   }

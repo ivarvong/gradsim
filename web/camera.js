@@ -260,6 +260,24 @@ const SR71_CORE_Z = SR71_CONTACT_Z - SR71_CORE.rest - SR71_CORE.up;
 export const SR71_EYE_BODY = [SR71_MAINS_X + (SR71_CORE.mains - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z];
 export const SR71_SHIFT = SR71_PILOT.map((v, i) => v - SR71_EYE_BODY[i]);
 export const SR71_HERO_EYE = [(900 - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z];
+/**
+ * The WebGPU SR-71's lines have their x axis along a wing plane taken from drawings. Measured on 61-7976 that axis is 2.4 degrees nose-up of the
+ * attitude the core flies (its fuselage reference line): the wing lies 1.2 degrees nose-up of the axis, and the core's reference line 1.2 above the wing
+ * (NASA TP-2002-210718). The wheels say the same: parked, the ground is 2.0 degrees nose-up of the axis, and the core stands at 0.4 to 0.7. ESTIMATED
+ * +/- 0.6 (docs/pilot-eye.md). `levelSr71` is the only place it is applied: the core's body camera as the drawn model must have it, the model
+ * turned nose-down about its main wheels, which stay where the core's are.
+ */
+export const SR71_TILT = 2.4 * Math.PI / 180;
+export function levelSr71(body, out = { eye: [0, 0, 0], fwd: [0, 0, 0], right: body.right, down: [0, 0, 0] }) {
+  const c = Math.cos(SR71_TILT), s = Math.sin(SR71_TILT), wheels = [SR71_MAINS_X, SR71_CONTACT_Z], E = SR71_HERO_EYE;
+  for (let i = 0; i < 3; i++) {
+    const f = body.fwd[i], d = body.down[i], F = f * c + d * s, D = d * c - f * s;
+    out.eye[i] = body.eye[i] + f * (wheels[0] - E[0]) + d * (wheels[1] - E[2]) + F * (E[0] - wheels[0]) + D * (E[2] - wheels[1]);
+    out.fwd[i] = F; out.down[i] = D;
+  }
+  out.right = body.right;
+  return out;
+}
 /** The Cessna's (core/src/c172/airframe.rs eye; the drawn main wheels). */
 export const C172_EYE_BODY = CORE_EYE, C172_CONTACT_Z = GEAR_BODY.main[2];
 
