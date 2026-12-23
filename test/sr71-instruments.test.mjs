@@ -119,3 +119,18 @@ test("parked: gear down, nothing indicated, no warnings", () => {
 test("PSI and LB are the exact definitions", () => {
   near(PSI, LB * ISA.g0 / (0.0254 * 0.0254), 1e-9, "psi");
 });
+
+test("no gauge's caption runs into its numerals, its ticks or its hub, and no numeral into another", async () => {
+  const { GAUGES } = await import("../web/aircraft/sr71-faces.js");
+  // Half extents in radii: 0.68 em a letter in Helvetica or DejaVu bold at most, 0.6 a figure, 0.36 em half the capitals' height.
+  for (const [id, { layout }] of Object.entries(GAUGES)) if (layout) {
+    const boxes = [...layout.numerals.map((n) => ({ t: n.text, x: n.x, y: n.y, w: n.text.length * 0.3 * 0.17, h: 0.36 * 0.17 })),
+      ...layout.words.map((w) => ({ t: w.text, x: 0, y: w.y, w: w.text.length * 0.34 * w.size, h: 0.36 * w.size }))];
+    for (const [k, a] of boxes.entries()) {
+      for (const cx of [a.x - a.w, a.x + a.w]) for (const cy of [a.y - a.h, a.y + a.h]) assert.ok(Math.hypot(cx, cy) < 0.75, `${id}: ${a.t} reaches the ticks`);
+      assert.ok(Math.abs(a.x) - a.w > 0.1 || Math.abs(a.y) - a.h > 0.1, `${id}: ${a.t} under the hub`);
+      for (const b of boxes.slice(k + 1)) assert.ok(Math.abs(a.x - b.x) > a.w + b.w || Math.abs(a.y - b.y) > a.h + b.h, `${id}: ${a.t} over ${b.t}`);
+    }
+    for (const w of layout.words) assert.ok(w.size >= 0.065, `${id}: ${w.text} is too small to read`);
+  }
+});
