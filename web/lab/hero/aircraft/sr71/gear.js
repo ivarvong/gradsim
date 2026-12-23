@@ -1,6 +1,5 @@
 // The landing gear, down: the nose leg with two wheels side by side, each main leg with three on one axle under a fork
-// that straddles the middle wheel (lines.js GEAR: the main axle's station from the wells' [SRC: TMX2880 pp. 2-3];
-// everything else [E: PHOTO]). The tyres are silver (aluminium-filled rubber) [E: PHOTO].
+// that straddles the middle wheel (lines.js GEAR: where the wheels stand and their sizes; the legs [E: PHOTO]). The tyres are silver (aluminium-filled rubber) [E: PHOTO].
 import { add, mul, linspace } from "../geom/kernel.js";
 import { B, GEAR } from "./lines.js";
 import { skinAt } from "./shape.js";
@@ -41,14 +40,14 @@ export function wellClip(s, az) {
 /** A well: walls up from the lower skin's opening and a ceiling; and its doors, open (both faces). */
 function well(model, part, w, side, doors) {
   const M = (n) => model.mat(n), D = Math.sqrt(model.detail);
-  const bot = (s, z) => skinAt(s, z).bot;
+  const bot = (s, z) => skinAt(s, z).bot, deep = (s, z) => { const k = skinAt(s, z); return Math.min(w.depth, 0.85 * (k.top - k.bot)); };
   const zA = w.z0 === 0 ? -w.z1 : side * w.z0, zB = w.z0 === 0 ? w.z1 : side * w.z1, zl = Math.min(zA, zB), zh = Math.max(zA, zB);
   const ns = Math.max(8, Math.round((w.s1 - w.s0) / (0.06 / D))), nz = Math.max(6, Math.round((zh - zl) / (0.06 / D)));
   const ss = linspace(w.s0, w.s1, ns), zs = linspace(zl, zh, nz), ts = linspace(0, 1, 6);
   const o = { mat: M("wellDark"), double: true };
-  part.surface((s, z) => B(s, bot(s, z) + w.depth, z), ss, zs, o);
-  for (const z of [zl, zh]) part.surface((s, t) => B(s, bot(s, z) + t * w.depth, z), ss, ts, o);
-  for (const s of [w.s0, w.s1]) part.surface((z, t) => B(s, bot(s, z) + t * w.depth, z), zs, ts, o);
+  part.surface((s, z) => B(s, bot(s, z) + deep(s, z), z), ss, zs, o);
+  for (const z of [zl, zh]) part.surface((s, t) => B(s, bot(s, z) + t * deep(s, z), z), ss, ts, o);
+  for (const s of [w.s0, w.s1]) part.surface((z, t) => B(s, bot(s, z) + t * deep(s, z), z), zs, ts, o);
   for (const { hingeZ, width, angle, s0, s1 } of doors) {
     const sg = Math.sign(width), W = Math.abs(width), dy = -Math.sin(angle), dz = sg * Math.cos(angle), ny = -Math.cos(angle), nz2 = -sg * Math.sin(angle);
     const pt = (s, u, off) => B(s, bot(s, hingeZ) - 0.005 + u * W * dy - off * ny, hingeZ + u * W * dz - off * nz2);
@@ -59,7 +58,7 @@ function well(model, part, w, side, doors) {
 }
 
 export function generate(model) {
-  const M = (n) => model.mat(n), g = GEAR.groundH;
+  const M = (n) => model.mat(n);
   // ---- Wells and doors [E: PHOTO].
   {
     const w = WELLS.nose;
@@ -71,7 +70,7 @@ export function generate(model) {
   }
   // ---- Nose gear.
   {
-    const n = GEAR.nose, part = model.part("gearNose"), axle = B(n.s, g + n.tyreR, 0);
+    const n = GEAR.nose, g = GEAR.ground(n.s), part = model.part("gearNose"), axle = B(n.s, g + n.tyreR, 0);
     const top = B(n.s - 0.35, skinAt(n.s - 0.35, 0).bot + 0.25, 0);
     part.tube([top, add(axle, [0.06, n.tyreR * 0.25, 0])], (t) => 0.085 - 0.02 * t, { segs: 20, mat: M("gearMetal"), caps: "flat" });
     part.tube([add(axle, [0.06, n.tyreR * 0.85, 0]), add(axle, [0.0, 0, 0])], 0.06, { segs: 16, mat: M("chromeOleo"), caps: "round" });
@@ -80,7 +79,7 @@ export function generate(model) {
   }
   // ---- Main gear.
   for (const side of [-1, 1]) {
-    const m = GEAR.main, part = model.part(side < 0 ? "gearMainL" : "gearMainR"), axle = B(m.s, g + m.tyreR, side * m.z);
+    const m = GEAR.main, g = GEAR.ground(m.s), part = model.part(side < 0 ? "gearMainL" : "gearMainR"), axle = B(m.s, g + m.tyreR, side * m.z);
     const top = B(m.s - 0.25, skinAt(m.s - 0.25, side * m.z).bot + 0.25, side * m.z);
     const forkTop = add(axle, [0.02, m.tyreR + 0.16, 0]);
     part.tube([top, forkTop], (t) => 0.115 - 0.02 * t, { segs: 22, mat: M("gearMetal"), caps: "flat" });

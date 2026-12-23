@@ -30,9 +30,11 @@
 //             saw-tooth radar-absorbing edge panels); p. 17, 19-20 (outer wing skin beaded chordwise over a corrugated
 //             inner skin); p. 19-20 (stub fin ~21 in above the nacelle, all-moving rudder ~75 in above the stub;
 //             ejector flaps); p. 17 (chines as fairings on a circular fuselage).
-//   [P976]    measured from photographs of 61-7976 (docs/sr71-photogrammetry.md): five cameras solved together, scale from
-//             [TMX3144]'s lip radius and the lenses; stations hold to 0.1 m at the cockpit, 0.3 m at the wing, half-breadths
-//             to 2 cm. Written as s, metres aft of the joint between the nose and its boom.
+//   [P976]    measured from photographs of 61-7976 (docs/sr71-photogrammetry.md): eight cameras solved together, scale from
+//             [TMX3144]'s lip radius, the lenses and [Kock]'s all-moving tail; stations hold to 0.1 m at the cockpit and the main
+//             wheels, 0.2 to 0.35 m at the tail, half-breadths and heights to 2 to 5 cm. s: metres aft of the joint between
+//             the nose and its boom. h: metres above the chine and wing plane's crossing of the crank (s 15.45), along the
+//             photographs' level: the drawn airframe is pitched as a whole by RIG (index.js).
 //   [D]       derived here from cited numbers (the derivation is written beside it).
 //   [E]       estimated from public-domain NASA Dryden photographs of NASA 844 / 61-7980 and 61-7967 (ramp and flight
 //             photographs, EC9x series), proportions read off near-orthographic views; to be refined by eye.
@@ -59,22 +61,22 @@ export const B = (s, h, z) => [S_CG - s, h, z];
 export const sOf = (x) => S_CG - x;
 
 // ---- The wing's theoretical delta and the planform ---------------------------------------------------------------------
-// Kock's theoretical wing is a triangle: root chord 18.542 m on the centre line, tip chord 0 at 8.9915 m, LE swept
-// 52.629 deg [SRC: Kock Table I p. 19]. Its 25 % MAC (MAC 2/3 c_r = 12.361 m at y = b/6 = 2.997 m, LE 3.924 m aft of
-// the apex) set at F.S. 900 [SRC: TM4749 p. 1] puts the apex at F.S. 623.9 and the root's trailing edge at F.S. 1353.9,
-// within an inch of the tailcone's end at F.S. 1355 [D]: the trailing edge is one straight line from the tail cone's
-// point to the tip, swept forward 37 deg, and the nacelles stand out behind it.
-const ROOT = 18.542, SEMI = 17.983 / 2, LAMBDA = 52.629 * DEG;
-export const APEX = S(900) - (SEMI / 3 * Math.tan(LAMBDA) + 0.25 * ROOT * 2 / 3);
-export const DELTA = { apex: APEX, root: ROOT, semi: SEMI, sweep: LAMBDA, teRoot: APEX + ROOT, teSlope: SEMI / (ROOT - SEMI * Math.tan(LAMBDA)) };
+// Kock's theoretical wing is a triangle: root chord 18.542 m on the centre line, tip chord 0 at 8.9915 m, its QUARTER CHORD
+// swept 52.629 deg [SRC: Kock Table I p. 19], so its leading edge 61.3 deg and its trailing edge 13.3 deg forward [D; until the
+// photographs were measured this file read 52.6 deg as the leading edge's]. Where it stands along the body [P976]: the crank
+// at s 15.4, the outer panel's leading edge in three photographs, the elevons' corners in two (30.65, 30.18 and 29.41 m at
+// half-breadths 0.46, 2.73 and 5.60).
+const ROOT = 18.542, SEMI = 17.983 / 2, TAN_LE = Math.tan(52.629 * DEG) + 0.25 * ROOT / SEMI, TAN_TE = TAN_LE - ROOT / SEMI;
+export const APEX = 12.06, TE_ROOT = 30.70;
+export const DELTA = { apex: APEX, root: ROOT, semi: SEMI, tanLE: TAN_LE, tanTE: TAN_TE, teRoot: TE_ROOT };
 /** Half-breadth of the theoretical leading edge at station s (0 ahead of the apex). */
-export const leZ = (s) => Math.max(0, (s - APEX) / Math.tan(LAMBDA));
+export const leZ = (s) => Math.max(0, (s - APEX) / TAN_LE);
 /** Station of the leading edge at half-breadth z. */
-export const leS = (z) => APEX + z * Math.tan(LAMBDA);
+export const leS = (z) => APEX + z * TAN_LE;
 /** Station of the trailing edge at half-breadth z, and the half-breadth of the trailing edge at station s. */
-export const teS = (z) => DELTA.teRoot - z / DELTA.teSlope;
-export const teZ = (s) => Math.max(0, (DELTA.teRoot - s) * DELTA.teSlope);
-/** The real tip: the delta cut streamwise at the half span [D: chord there 1.07 m]. */
+export const teS = (z) => TE_ROOT + z * TAN_TE;
+export const teZ = (s) => Math.max(0, (s - TE_ROOT) / TAN_TE);
+/** The real tip: the delta cut at the half span. */
 export const TIP = { z: HALF_SPAN, le: leS(HALF_SPAN), te: teS(HALF_SPAN) };
 
 // The chine's edge ahead of the wing [P976: both edges, traced in the photograph from above and ahead; the two sides agree to
@@ -85,64 +87,79 @@ export const CHINE = [
 ];
 const chineF = spline1(CHINE.map((r) => r[0]), CHINE.map((r) => r[1]), "mono");
 const smaxk = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; };
-/** The planform's leading edge (chine, then the wing's) at station s, up to the tip. */
-export const edgeZ = (s) => (s <= 0 ? 0 : Math.min(HALF_SPAN, smaxk(chineF(s), leZ(s), 0.12)));
+// The nacelle's own chine, outboard: a sharp fairing from the cowl's lip that runs into the outer wing's leading edge in a
+// notch [P976: seen from ahead and above, both sides in one photograph and the right in another; the three agree to 5 cm].
+export const STRAKE = [[17.51, 4.925], [17.70, 5.00], [18.45, 5.22], [19.30, 5.47], [20.15, 5.69], [20.70, 5.81], [21.40, 5.94], [22.00, 6.015], [22.70, 6.06], [23.40, 6.08], [24, 6.08]];
+const strakeF = spline1(STRAKE.map((r) => r[0]), STRAKE.map((r) => r[1]), "mono");
+// The tip: the leading edge rounds into it [P976: the head-on photograph's outline].
+const TIP_R = [[8.05, 0], [8.22, 0.05], [8.36, 0.19], [8.44, 0.40], [HALF_SPAN, 0.72]];   // [z, aft of the straight edge]
+const tipF = spline1(TIP_R.map((r) => r[0]), TIP_R.map((r) => r[1]), "mono");
+const leT = (z) => leS(z) + (z > TIP_R[0][0] ? tipF(Math.min(z, HALF_SPAN)) : 0);
+/** The planform's outer edge (chine, wing, nacelle chine, wing) at station s, up to the tip. For a grid's breadth (`grid`) the
+ *  step out to the nacelle's chine at the lip is spread over the 3 m ahead of it. */
+export const edgeZ = (s, grid = false) => {
+  if (s <= 0) return 0;
+  const e = smaxk(chineF(s), leZ(s), 0.12), t = grid ? clamp((s - NAC.lip + 3) / 3) : s > STRAKE[0][0] ? 1 : 0;
+  return Math.min(HALF_SPAN, s < leS(6.08) ? Math.max(e, t * t * (3 - 2 * t) * strakeF(s)) : e);
+};
 export const chineAt = (s) => chineF(s);
+export const strakeAt = (s) => strakeF(s);
+/** The tail cone's half-breadth behind the elevons [P976: from behind and the left]. */
+export const TAIL = [[30.45, 0.52], [30.80, 0.415], [31.20, 0.285], [31.50, 0.175], [31.72, 0.08], [LENGTH, 0]];
 
 /** The half planform's outline as a closed polyline [[s, z], ...] (z >= 0) and each segment's kind ("edge" chine and
- *  leading edge, "tip", "te"; "centre" closes it on the plane of symmetry). */
+ *  leading edge, "tip", "te"; "centre" closes it on the plane of symmetry). Between the inner wing and the nacelle's chine it
+ *  runs inside the nacelle, where the skin is cut away. */
 export function planformOutline() {
-  const pts = [], kind = [];
-  const sTip = TIP.le;
-  for (let k = 0; k <= 140; k++) { const s = sTip * (1 - Math.cos(Math.PI * k / 280)); pts.push([s, edgeZ(s)]); kind.push("edge"); }
-  kind[kind.length - 1] = "tip";
-  pts.push([TIP.te, HALF_SPAN]); kind.push("te");
-  pts.push([LENGTH, teZ(LENGTH)]); kind.push("centre");
+  const pts = [], kind = [], add = (s, z, k) => { pts.push([s, z]); kind.push(k); };
+  const sIn = leS(4.0);
+  for (let k = 0; k <= 110; k++) { const s = sIn * (1 - Math.cos(Math.PI * k / 220)); add(s, s <= 0 ? 0 : smaxk(chineF(s), leZ(s), 0.12), "edge"); }
+  add(STRAKE[0][0] + 0.02, 4.5, "edge");
+  const sOut = leS(6.079);
+  for (let k = 0; k <= 40; k++) { const s = STRAKE[0][0] + (sOut - STRAKE[0][0]) * k / 40; add(s, strakeF(s), "edge"); }
+  for (let k = 1; k <= 50; k++) { const z = strakeF(sOut) + (HALF_SPAN - strakeF(sOut)) * Math.sin(Math.PI / 2 * k / 50); add(leT(z), z, k === 50 ? "tip" : "edge"); }
+  add(TIP.te, HALF_SPAN, "te");
+  add(teS(TAIL[0][1]), TAIL[0][1], "te");
+  for (const [s, z] of TAIL.slice(1)) add(s, z, "te");
+  kind[kind.length - 1] = "centre";
   return { pts, kind };
 }
 
+/** The outer wing's leading edge is drooped, more towards the tip (conical camber) [P976: the edge's height along the outer
+ *  panel in the head-on photograph, both wings: 6 cm at half-breadth 6.2 m, 12 at 6.6, 21 at 7.4, 25 at 8; the two sides differ by up to 10]. In height (m), at
+ *  station s and half-breadth z; it fades out along the chord [E: PHOTO, from the side]. */
+const DROOP = spline1([6.05, 6.2, 6.6, 7.0, 7.4, 7.7, 8.1, HALF_SPAN + 0.1], [0.05, 0.065, 0.12, 0.17, 0.215, 0.235, 0.255, 0.255], "mono");
+/** The nacelle chine's edge hangs 5 cm below the plane too [P976: 4 to 11 cm from the side, 0 to 5 from ahead and above]. */
+export const droop = (s, z) => {
+  if (z < 4.9 || s < NAC.lip) return 0;
+  const l = leS(Math.max(z, 6.05)), q = clamp((teS(z) - s) / (teS(z) - l)), k = q * q;
+  if (z >= 6.05) return DROOP(Math.min(z, HALF_SPAN)) * k;
+  const root = nacCentre(s).z + nacR(s), e = Math.max(strakeF(s) - root, 0.02), w = clamp((z - root) / e);
+  return 0.05 * clamp((s - 17.6) / 1.2) * w * w * k;
+};
+
 // ---- Fuselage body ----------------------------------------------------------------------------------------------------
 // A circular fuselage carrying the chines as fairings [SRC: Merlin p. 17], 1.626 m across at its largest [SRC: Kock
-// Table I p. 20]. Ahead of F.S. 350 the crown and the keel are the side photograph's [P976]. Its centre line is 1.2 deg nose-up to the wing reference plane [SRC: Moes02 p. 5], so ahead of the
-// wing the body, the chines and the nose ride on a plane tilted up from the wing's: `hRef(s)` [D]. Radii along the
-// length and the centre's height above the chine plane [E: PHOTO side and front views].
+// Table I p. 20]. The chines and the wing lie in one plane, which falls 1.15 deg going aft of the photographs' level [P976: the
+// chine's edge from the side, the wing's leading edge and the elevons' hinges]: `hRef(s)`.
 export const FUS_D = 1.626;
+const REF_SLOPE = 0.0201, S_CRANK = 15.45;
+export const hRef = (s) => REF_SLOPE * (S_CRANK - s);
+// [s, half-breadth, crown of the round body, keel], heights above the frame's level [P976: ahead of 6.2 m the side photograph;
+// the keel from the low head-on photograph and from behind and the left; the half-breadths between 7 and 28 m are Kock's
+// diameter and E: PHOTO]. The spine (CANOPY) stands on it.
 export const BODY = [
-  // F.S.   radius  centre above the chine plane
-  [102,    0.000, 0.00],
-  [118.9, 0.071, 0.017],
-  [142.6, 0.188, 0.034],
-  [167.7, 0.306, 0.049],
-  [193.7, 0.408, 0.072],
-  [221.3, 0.491, 0.094],
-  [235.9, 0.521, 0.104],
-  [281.5, 0.575, 0.147],
-  [312.6, 0.590, 0.160],
-  [345.3, 0.605, 0.160],
-  [430,    0.660, 0.145],
-  [500,    0.720, 0.120],
-  [600,    0.770, 0.105],
-  [700,    0.805, 0.105],
-  [800,    0.813, 0.100],
-  [950,    0.813, 0.085],
-  [1050,   0.790, 0.060],
-  [1130,   0.720, 0.030],
-  [1200,   0.600, 0.000],
-  [1260,   0.460, -0.020],
-  [1310,   0.300, -0.030],
-  [1345,   0.110, -0.025],
-  [1355,   0.000, -0.020],
+  [0.000, 0.000, 0.311, 0.311], [0.429, 0.071, 0.390, 0.248], [1.031, 0.188, 0.512, 0.136], [1.669, 0.306, 0.632, 0.020], [2.329, 0.408, 0.744, -0.072],
+  [3.030, 0.491, 0.835, -0.147], [3.401, 0.521, 0.867, -0.175], [4.559, 0.575, 0.941, -0.209], [5.349, 0.590, 0.953, -0.227], [6.180, 0.605, 0.952, -0.258],
+  [8.33, 0.640, 0.945, -0.335], [10.1, 0.700, 0.985, -0.400], [12.65, 0.750, 1.000, -0.485], [15.2, 0.795, 0.990, -0.570], [17.7, 0.813, 0.930, -0.655],
+  [21.5, 0.813, 0.800, -0.785], [24.0, 0.800, 0.670, -0.870], [26.1, 0.770, 0.540, -0.935], [27.9, 0.725, 0.400, -0.985], [28.7, 0.705, 0.310, -0.940],
+  [29.5, 0.665, 0.190, -0.860], [30.1, 0.590, 0.090, -0.750], [30.65, 0.460, 0.000, -0.610], [31.2, 0.285, -0.080, -0.400], [31.6, 0.130, -0.130, -0.230], [LENGTH, 0.001, -0.150, -0.152],
 ];
-const bodyF = [1, 2].map((j) => spline1(BODY.map((r) => S(r[0])), BODY.map((r) => r[j]), "mono"));
-/** The aft body is flattened into the "beaver tail" between the elevons: its crown and keel are less than its half
- *  breadth there [E: PHOTO]. */
+const bodyF = [1, 2, 3].map((j) => spline1(BODY.map((r) => r[0]), BODY.map((r) => r[j]), "mono"));
 const bodyCache = new Map();
+/** The round body at station s: half-breadth, and its crown and keel from the chine plane. */
 export const bodyAt = (s) => { const c0 = bodyCache.get(s); if (c0) return c0; if (bodyCache.size > 4096) bodyCache.clear(); const v = bodyAt0(s); bodyCache.set(s, v); return v; };
-const bodyAt0 = (s) => { const r = Math.max(0, bodyF[0](s)), c = bodyF[1](s), flat = 1 - 0.45 * smooth(S(1000), S(1300), s); return { bw: r, crown: Math.max(0, (r + c) * flat), keel: Math.max(0, (r - c) * flat * 0.94) }; };
-/** The forebody's reference plane above the wing's: 1.2 deg nose-up ahead of the chine's junction with the wing (F.S.
- *  ~730), faded in over 2 m so the plane bends smoothly [SRC: Moes02 p. 5 for the angle; D for its use here]. */
-const S_HINGE = S(730);
-export const hRef = (s) => { const d = Math.max(0, S_HINGE - s), w = 2.0; return Math.tan(1.2 * DEG) * (d > w ? d - w / 2 : d * d / (2 * w)); };
+const bodyAt0 = (s0) => { const s = clamp(s0, 0, LENGTH), h = hRef(s); return { bw: Math.max(0, bodyF[0](s)), crown: Math.max(0, bodyF[1](s) - h), keel: Math.max(0, h - bodyF[2](s)) }; };
 
 // The canopies and the spine behind them [P976: the crown in the side photograph; the section from the windows' and the open
 // canopy's corners]: [s, top above the wing plane, rho, m]. Across, the hump falls as sqrt(rho^2 + (m z)^2) - rho: round on
@@ -150,11 +167,12 @@ export const hRef = (s) => { const d = Math.max(0, S_HINGE - s), w = 2.0; return
 export const CANOPY = [
   [3.30, 1.340, 0.25, 1.35], [4.20, 1.340, 0.25, 1.35], [4.53, 1.360, 0.25, 1.35], [4.92, 1.394, 0.25, 1.35], [5.40, 1.403, 0.25, 1.35], [6.20, 1.402, 0.25, 1.33],
   [7.02, 1.370, 0.26, 1.28], [7.93, 1.323, 0.28, 1.20], [8.90, 1.275, 0.30, 1.12], [10.4, 1.235, 0.33, 1.00], [12.1, 1.187, 0.36, 0.92], [14.0, 1.124, 0.40, 0.85],
-  [16.0, 1.068, 0.45, 0.80], [17.5, 1.010, 0.50, 0.80],
+  [16.0, 1.045, 0.45, 0.80], [17.5, 1.000, 0.50, 0.80], [19.0, 0.940, 0.50, 0.82], [20.8, 0.860, 0.48, 0.86], [22.6, 0.780, 0.45, 0.92], [24.5, 0.670, 0.40, 1.02],
+  [25.9, 0.590, 0.36, 1.12], [27.7, 0.440, 0.33, 1.26], [28.4, 0.390, 0.31, 1.32], [29.2, 0.330, 0.29, 1.34], [30.1, 0.215, 0.24, 1.36], [31.2, 0.040, 0.13, 1.40], [31.7, -0.070, 0.05, 1.5], [LENGTH, -0.105, 0.02, 1.6],
 ];
 const canF = [1, 2, 3].map((j) => spline1(CANOPY.map((r) => r[0]), CANOPY.map((r) => r[j]), "mono")), CAN_END = CANOPY[CANOPY.length - 1][0];
 const canCache = new Map();
-export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; if (canCache.size > 4096) canCache.clear(); const v = s < CANOPY[0][0] || s > CAN_END + 3 ? null : { top: canF[0](Math.min(s, CAN_END)) - 0.10 * Math.max(0, s - CAN_END), rho: canF[1](Math.min(s, CAN_END)), m: canF[2](Math.min(s, CAN_END)) }; canCache.set(s, v); return v; };
+export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; if (canCache.size > 4096) canCache.clear(); const v = s < CANOPY[0][0] || s > CAN_END ? null : { top: canF[0](Math.min(s, CAN_END)) - 0.10 * Math.max(0, s - CAN_END), rho: canF[1](Math.min(s, CAN_END)), m: canF[2](Math.min(s, CAN_END)) }; canCache.set(s, v); return v; };
 /** The cockpits [SRC: Merlin p. 9, 18: a V windscreen, aft-hinged clamshell canopies for the pilot and the RSO; P976 for the
  *  stations, corners and slopes]. The windscreen is two flat panes either side of a centre post: the hump is cut down to the
  *  plane h = h0 + rise (s - s0) - fall |z|, and between the panes the post stands proud of them, up to 9 cm at its top, and runs
@@ -169,77 +187,80 @@ export const COCKPITS = {
 for (const k of ["pilot", "rso"]) { const w = COCKPITS[k].window, at = (j, f) => f(...w.poly.map((p) => p[j])); Object.assign(w, { s0: at(0, Math.min), s1: at(0, Math.max), z0: at(1, Math.min), z1: at(1, Math.max) }); }
 
 // ---- Nacelles -------------------------------------------------------------------------------------------------------
-// Centre line at W.S. 170 [SRC: TMX2880 Table 3 p. 10: the nacelle's test points], its structure W.S. 134-206 (so the
-// greatest radius is 36 in) [SRC: TMX2880 p. 3; D]. The cowl lip's radius 74.62 cm [SRC: TMX3144 p. 2]. The spike
-// travels 0.862 lip radii = 64.3 cm (25.3 in) from full forward to full aft [SRC: CR163106; D], the "26 in" usually
-// quoted. Lip and exit stations, the spike's length, the profile and the nacelle's height on the wing [E: PHOTO]. The
-// inlet is canted slightly down and inward [SRC: Moes02 p. 6]; by how much is not given: 1.5 deg down, 1.0 deg in [E].
+// [P976]: the lip's circle in four photographs, the ejector's in three, the crown's line from three sides. The barrel's centre
+// is at W.S. 170 and its greatest radius 36 in, as in [TMX2880 Table 3 p. 10, p. 3]; the cowl lip's radius is 74.62 cm [SRC:
+// TMX3144 p. 2]. The spike's axis points 4.5 deg down and 3.4 deg in from the photographs' level (from the wing plane 3.4 deg
+// down) [P976: the spikes' tips against the lips' centres; Moes02 p. 6 says canted down and in, not by how much]. It travels
+// 0.862 lip radii = 64.3 cm (25.3 in) from full forward to full aft [SRC: CR163106; D], the "26 in" usually quoted.
 export const NAC = {
-  z: 170 * IN,
-  h: -0.12,
-  rMax: 36 * IN,
-  lip: S(652),
-  rLip: 0.7462,
-  exit: S(1330),
-  rExit: 0.775,
-  spikeTip: S(652) - 1.18,
-  spikeTravel: 0.862 * 0.7462,
-  spikeRMax: 0.505,
-  cantDown: 1.5 * DEG, cantIn: 1.0 * DEG, cantHinge: S(900),
+  z: 170 * IN, h: 0.0, rMax: 36 * IN,
+  lip: 17.51, rLip: 0.7462, exit: 29.00, rExit: 0.729,
+  seam: 27.95,                                   // the ejector's joint with the barrel [P976]
+  blowIn: { s0: 26.32, s1: 26.85 },              // the row of blow-in doors ahead of it [P976]
+  spike: { tip: [15.07, -0.163, 4.027], through: [17.51, 0.020, 4.172] },   // [s, h, z] of its tip, forward, and a point on its axis
+  spikeTip: 15.07, spikeTravel: 0.862 * 0.7462, spikeRMax: 0.606,
 };
-/** The nacelle's centre (z, h) at station s: straight aft of cantHinge, canted ahead of it. */
-export const nacCentre = (s) => { const d = Math.max(0, NAC.cantHinge - s); return { z: NAC.z - d * Math.tan(NAC.cantIn), h: NAC.h - d * Math.tan(NAC.cantDown) }; };
-/** The nacelle's outer radius along its length [E: PHOTO: the cowl's flare from the lip, the constant barrel, the
- *  ejector's taper]. */
+const NAC_LINE = [   // [s, h, z] of the centre
+  [17.51, 0.020, 4.172], [19.0, -0.010, 4.240], [20.45, -0.015, 4.297], [21.9, 0.000, 4.325], [23.4, 0.030, 4.333], [24.7, 0.042, 4.336], [26.0, 0.028, 4.338], [27.0, 0.015, 4.340], [28.0, 0.002, 4.342], [29.0, -0.037, 4.343],
+];
+const nacL = [1, 2].map((j) => spline1(NAC_LINE.map((r) => r[0]), NAC_LINE.map((r) => r[j]), "mono"));
+/** The nacelle's centre (z, h) at station s. */
+export const nacCentre = (s0) => { const s = clamp(s0, NAC.lip, NAC.exit); return { z: nacL[1](s), h: nacL[0](s) }; };
+/** A point of the spike's axis, d metres aft of its tip: [s, h, z]. */
+export const spikeAxis = (d) => { const { tip: a, through: b } = NAC.spike, t = d / (b[0] - a[0]); return a.map((x, k) => x + (b[k] - x) * t); };
+/** The nacelle's outer radius along its length [P976: the crown's line, with the lip's, the ejector's and the greatest radius]. */
 export const NAC_PROFILE = [
-  [NAC.lip, NAC.rLip],
-  [NAC.lip + 0.25, 0.775],
-  [NAC.lip + 1.2, 0.835],
-  [NAC.lip + 3.2, 0.890],
-  [NAC.lip + 5.0, NAC.rMax],
-  [S(1180), NAC.rMax],
-  [S(1260), 0.880],
-  [S(1305), 0.830],
-  [NAC.exit, NAC.rExit],
+  [NAC.lip, NAC.rLip], [NAC.lip + 0.25, 0.752], [18.3, 0.772], [19.0, 0.797], [20.45, 0.858], [21.9, 0.899], [23.4, NAC.rMax], [24.7, NAC.rMax], [26.0, 0.902], [27.0, 0.885], [NAC.seam, 0.848], [28.5, 0.796], [NAC.exit, NAC.rExit],
 ];
 const nacF = spline1(NAC_PROFILE.map((r) => r[0]), NAC_PROFILE.map((r) => r[1]), "mono");
 export const nacR = (s) => (s < NAC.lip - 1e-6 || s > NAC.exit + 1e-6 ? 0 : nacF(Math.min(Math.max(s, NAC.lip), NAC.exit)));
 
 // ---- Elevons ----------------------------------------------------------------------------------------------------------
-// Inboard (body to nacelle) and outboard (nacelle to near the tip) on each side; hinge lines [D: chords set so their
-// areas are Kock's 3.63 and 4.877 m^2, Table I p. 19; spans E: PHOTO]. Travel [SRC: Moes02 Table 1 p. 6]: inboard 20 deg
-// trailing edge down, 35 up; outboard 35 down, 35 up.
+// Inboard (body to nacelle) and outboard (nacelle to the tip, which moves with it) on each side [P976: hinges and corners from
+// behind and the left; the museum's hang about 25 deg down, taken out here]. `hinge`: its two ends [s, z]; `te`: the
+// half-breadths of the ends at the trailing edge, for both ends are cut slantwise. Travel [SRC: Moes02 Table 1 p. 6]: inboard
+// 20 deg trailing edge down, 35 up; outboard 35 down, 35 up.
 export const ELEVONS = [
-  { name: "In", z0: 0.95, z1: 3.32, c0: 1.545, c1: 1.545, down: 20 * DEG, up: 35 * DEG },
-  { name: "Out", z0: 5.32, z1: 7.94, c0: 2.10, c1: 1.62, down: 35 * DEG, up: 35 * DEG },
+  { name: "In", hinge: [[29.33, 0.78], [28.98, 3.46]], te: [0.47, 2.74], down: 20 * DEG, up: 35 * DEG },
+  { name: "Out", hinge: [[27.64, 5.24], [27.52, 8.60]], te: [5.61, 8.60], down: 35 * DEG, up: 35 * DEG },
 ];
+for (const e of ELEVONS) { e.z0 = e.hinge[0][1]; e.z1 = e.hinge[1][1]; }
 /** Station of an elevon's hinge line at half-breadth z. */
-export const hingeS = (e, z) => teS(z) - (e.c0 + (e.c1 - e.c0) * clamp((z - e.z0) / (e.z1 - e.z0)));
+export const hingeS = (e, z) => { const [a, b] = e.hinge; return a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]); };
+/** Half-breadth of an elevon's inboard (k 0) or outboard (k 1) end at station s. */
+export const endZ = (e, k, s) => { const h = e.hinge[k], t = e.te[k]; return h[1] + (t - h[1]) * (s - h[0]) / (teS(t) - h[0]); };
 
 // ---- Vertical tails ---------------------------------------------------------------------------------------------------
-// Each: a fixed stub on the nacelle and the all-moving rudder above it [SRC: Merlin p. 19-20], canted 15 deg inboard
-// [SRC: TMX2880 p. 2]. Kock's total tail is a trapezoid from the nacelle's centre line: root chord 6.096 m, tip
-// 2.387 m, span 3.302 m; the movable part is its top 1.892 m (root 4.512 m, which the trapezoid gives exactly 1.41 m
-// up: the stub's top is the nacelle's radius plus Merlin's 21 in) [SRC: Kock Table I; D]. Kock's 32.207 deg is read as
-// the quarter-chord's sweep: LE 42.3 deg, TE leaning 12 deg forward [D; E: matches PHOTO side views]. The root's
-// trailing edge stands over the nacelle 0.25 m ahead of the ejector's exit [E: PHOTO]. Travel +-20 deg [SRC: Moes02
-// Table 1 p. 6].
+// Each: a fixed stub on the nacelle and the all-moving rudder above it [SRC: Merlin p. 19-20]. The rudder's corners and the
+// stub's [P976: six photographs, the rudders' own deflections on each day solved for], [s, h, z]; its chords and span are Kock's
+// (4.512 and 2.387 m, 1.892 m) [SRC: Kock Table I], which were given to the solution. The cant comes out at 14.7 deg [TMX2880
+// p. 2: about 15]. The stub's trailing edge is cut off below: from `heel` its lower edge runs forward and down to `toe`, and on
+// ahead a hand's breadth clear of the ejector to `clear`. Travel +-20 deg [SRC: Moes02 Table 1 p. 6].
 export const FIN = {
-  cant: 15 * DEG, root: 6.096, tip: 2.387, span: 3.302, sweepQ: 32.207 * DEG, movRoot: 1.41, travel: 20 * DEG,
-  rootTE: S(1320),
+  LT: [26.87, 3.267, 3.504], TT: [29.24, 3.219, 3.511], LB: [25.02, 1.480, 3.974], TB: [29.51, 1.364, 3.998],
+  heel: 1.155, toe: [28.95, 0.855], clear: [28.0, 0.900], travel: 20 * DEG,
   tc: 0.025,   // 2.5 % biconvex [SRC: Kock Table I]
+  hinge: 0.375,   // the rudder's spindle, a fraction of its base chord [P976: 26.9 +/- 0.4 m]
 };
-FIN.rootLE = FIN.rootTE - FIN.root;
-FIN.tipLE = FIN.rootLE + 0.25 * FIN.root + FIN.span * Math.tan(FIN.sweepQ) - 0.25 * FIN.tip;   // in the fin's own plane [D]
+/** The fin's edges at height h: { le, te: [s, z] }, straight through the rudder's corners and on down. */
+export const finAt = (h) => { const L = (a, b) => { const t = (h - a[1]) / (b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t]; }; return { le: L(FIN.LB, FIN.LT), te: L(FIN.TB, FIN.TT) }; };
 
 // ---- Landing gear ---------------------------------------------------------------------------------------------------
-// The main wells are F.S. 914-954 [SRC: TMX2880 pp. 2-3]: the main axle at F.S. 934 [D]. Track, wheelbase, tyre size
-// and the legs: not in the public-domain sources found [E: PHOTO]: three wheels side by side on each main leg, two on
-// the nose leg; the tyres' rubber is silver (aluminium-filled). The wing plane's height above the ground follows from
-// the parked height: the rudders' tops are 3.302 cos 15 deg = 3.19 m above the nacelle's centre line, so that line is
-// 5.64 - 3.19 = 2.45 m up and the wing plane 2.57 m [D].
+// Three wheels side by side on each main leg, two on the nose leg [P976: the wheels' feet in five photographs: the mains to
+// 3 cm, the nose's station to 0.2 m]. The main axle falls at F.S. 936, within the wells' F.S. 914-954 [SRC: TMX2880 pp. 2-3].
+// Tyres 27.5 x 7.5 and 25 x 6.75 in (core/src/sr71/mod.rs struts); silver, aluminium-filled rubber on the mains [E: PHOTO].
+// The ground the wheels stand on is not the frame's level but 2.0 deg from it, nose down.
+const GROUND = (s) => -1.779 - (s - 9.61) * 0.03494;
 export const GEAR = {
-  groundH: -(HEIGHT - FIN.span * Math.cos(15 * DEG) - NAC.h),   // the ground, as a height above the wing plane [D]
-  main: { s: S(934), z: 2.62, tyreR: 0.415, tyreW: 0.20, wheels: 3, pitch: 0.245 },
-  nose: { s: S(480), tyreR: 0.330, tyreW: 0.16, wheels: 2, pitch: 0.21 },
+  ground: GROUND, groundH: GROUND(S_CG),   // its height above the frame's level, at s and under the centre of gravity
+  main: { s: 21.20, z: 2.556, tyreR: 0.349, tyreW: 0.190, wheels: 3, pitch: 0.293 },
+  nose: { s: 9.61, tyreR: 0.318, tyreW: 0.171, wheels: 2, pitch: 0.193 },
 };
+
+// ---- How the whole is hung in the flight model's axes -------------------------------------------------------------------
+// The core's body axes lie along the fuselage reference line, and the wing plane is 1.2 deg nose-down from that [SRC: Moes02
+// p. 5; core/src/sr71/aero.rs]. The photographs' level is another line: their wing plane is 1.15 deg nose-UP from it, and the
+// ground the wheels stand on 2.0 deg. So the drawn airframe, cockpit and all, is pitched nose-down about the centre of gravity
+// by this much (index.js): 2.35 deg by the wing, 2.0 by the wheels standing level [P976]; the wheels' is used, so that all of
+// them touch.
+export const RIG_PITCH = Math.atan(0.03494);

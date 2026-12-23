@@ -14,7 +14,7 @@ for (const k of ["serial", "usaf", "star"]) for (const j of [1, 3]) ATLAS[k][j] 
 /** Where they go. Rudder: chord fraction and span (m from the nacelle's centre line, in the fin's plane) of the serial's
  *  box; forebody: station range and the height of the band's centre above the wing plane (m) and its height. */
 export const PLACE = {
-  serial: { xi: [0.20, 0.80], eta: [2.10, 2.42] },
+  serial: { xi: [0.20, 0.80], eta: [0.55, 0.68] },
   usaf: { s: [S(455), S(640)], h: 0.30, height: 0.20 },
   star: { s: [S(700), S(790)], h: 0.28, height: 0.48 },
   red: [0.50, 0.035, 0.030],   // linear [E: insignia red, faded]

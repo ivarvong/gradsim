@@ -13,9 +13,11 @@
 //   - The fuselage is a circle (lines.js BODY: radius and centre height) on the forebody's reference plane; the skin is
 //     the circle's smooth maximum with the chine above and its smooth minimum below, so the concave fillets where the
 //     round body runs out into the flat chine are the blend's, not separate surfaces.
+//   - Where the wing meets the nacelles' round barrels it stops short, and a strip of its own fills the corner (filletAt);
+//     outboard, ahead of the wing, that strip is the nacelle's sharp-edged chine [P976 in lines.js].
 //   - The canopies' hump and the spine ride on the body the same way, with a tighter blend.
-import { clamp, smooth } from "../geom/kernel.js";
-import { LENGTH, HALF_SPAN, DELTA, leS, teS, bodyAt, canopyAt, hRef, planformOutline, nacCentre, nacR, S, COCKPITS } from "./lines.js";
+import { clamp, smooth, spline1 } from "../geom/kernel.js";
+import { LENGTH, HALF_SPAN, leS, teS, bodyAt, canopyAt, hRef, droop, planformOutline, nacCentre, nacR, strakeAt, S, COCKPITS } from "./lines.js";
 
 const H = 0.04;                                   // the table's cell (m)
 const S0 = -0.12, S1 = LENGTH + 0.12, Z1 = HALF_SPAN + 0.16;
@@ -78,6 +80,7 @@ export function dist(s, z) {
 }
 export const outline = () => { if (!TABLE) build(); return OUTLINE; };
 
+const EDGE = 1.6;                                 // [D]
 const TC = 0.025;                                 // [SRC: Kock Table I: 2.5 % modified biconvex]
 const F = (q) => (q <= 0 ? 0 : q >= 1 ? 1 : q * (2 - q));
 /** Polynomial smooth maximum and minimum (k: the blend's width). */
@@ -93,19 +96,20 @@ export function halfThickness(s, az, d) {
   const hc = (0.030 + 0.030 * smooth(S(200), S(700), s)) * F(d / (0.30 + 0.30 * smooth(S(150), S(600), s)));
   return Math.min(smax(hw, hc, 0.02), 0.6 * Math.max(d, 0));   // exactly zero on the trim line
 }
-/** The camber surface's height (the outer wing is flat: 0 deg dihedral [SRC: Kock Table I]; the forebody's plane is
- *  tilted 1.2 deg: lines.js hRef). */
-export const camber = (s) => hRef(s);
+/** The camber surface's height: one plane for the chines and the wing (0 deg dihedral [SRC: Kock Table I]), the outer
+ *  panel's leading edge drooped (lines.js hRef, droop). */
+export const camber = (s, z = 0) => hRef(s) - droop(s, Math.abs(z)) + (s > 28.8 ? tailRise(s) * (1 - (1 - smooth(30.45, 30.75, s)) * smooth(-0.14, 0.02, Math.abs(z) - bodyAt(s).bw)) : 0);
+/** The tail cone's side edge climbs out of the wing's plane towards its tip [P976: from behind and the left]. */
+const tailRise = spline1([28.8, 29.5, 30.5, 31.0, 31.4, LENGTH], [0, 0.055, 0.085, 0.115, 0.160, 0.205], "mono");
 
 /** Everything about the skin at (s, z): { d, top, bot } (heights above the wing reference plane). */
 export function skinAt(s, z) {
-  const az = Math.abs(z), d = dist(s, z), yc = camber(s), hw = halfThickness(s, az, d);
+  const az = Math.abs(z), d = dist(s, z), yc = camber(s, az), hw = halfThickness(s, az, d);
   const b = bodyAt(s), r = Math.max(b.bw, 1e-5), cy = yc + (b.crown - b.keel) / 2, ry = (b.crown + b.keel) / 2;
-  // The body's circle (an ellipse aft, the flattened tail), extended beyond its sides by a steep flank so the blend
-  // with the chine has something to meet [D].
+  // The body's circle (an ellipse where it is flattened), extended beyond its sides by a steep flank so the blend with the
+  // chine has something to meet [D]. Near the planform's edge the skin comes down to it at `EDGE` at most, so that it is sharp.
   const q = az / r, e = q < 1 ? Math.sqrt(1 - q * q) : 0, fl = Math.max(0, az - r) * 3;
-  const close = smooth(0, 0.06, d);
-  const bTop = cy + (ry * e - fl) * close + (1 - close) * (yc - cy), bBot = cy - (ry * e - fl) * close - (1 - close) * (cy - yc);
+  const bTop = cy + ry * e - fl, bBot = cy - ry * e + fl, lim = (EDGE + 3 * smooth(30.8, 31.6, s)) * Math.max(d, 0);
   let top = smax(yc + hw, bTop, 0.06 + 0.30 * r);
   const cn = canopyAt(s);
   if (cn) {
@@ -118,8 +122,30 @@ export function skinAt(s, z) {
     }
     top = smax(top, hcn, 0.05 + 0.20 * smooth(0.30, 0.45, az));
   }
-  const bot = smin(yc - hw, bBot, 0.05 + 0.25 * r);
+  top = Math.min(top, yc + lim);
+  const bot = Math.max(smin(yc - hw, bBot, 0.05 + 0.25 * r), yc - lim);
   return { d, top, bot };
+}
+
+/** The fillet between the skin and the nacelle at station s, on the outboard (out) or inboard side, above (upper) or below. The
+ *  barrel's side is `side`; the skin stops at `far` (the nacelle chine's edge, ahead of the outer wing), and body.js draws the
+ *  fillet as its own strip: at(t) -> [z, h], 0 on the barrel, 1 at `far`, tangent to both: the parabola whose control point is
+ *  where the two tangents meet, 60 % of the way out [E: PHOTO, the inlet's close-up and the low head-on view]. */
+const fillets = new Map();
+export function filletAt(s, out, upper) {
+  const r = nacR(s); if (r <= 0) return null;
+  const key = `${s},${out ? 1 : 0}${upper ? 1 : 0}`, c0 = fillets.get(key); if (c0) return c0;
+  const c = nacCentre(s), sg = out ? 1 : -1, side = c.z + sg * r, up = upper ? 1 : -1;
+  const wing = out ? 0.05 + 0.12 * (1 - smooth(26.9, 27.6, s)) : 0.05 + 0.13 * smooth(18.0, 20.5, s) * (1 - smooth(28.1, 28.95, s));
+  const chine = out ? 1 - smooth(22.85, 24.4, s) : 0, w = Math.max(0.004, wing + ((out ? strakeAt(s) - side : 0) - wing) * chine), far = side + sg * w;
+  const k = skinAt(s, far), hC = chine > 0.999 ? camber(s, far) : upper ? k.top : k.bot, m = 0.42 * chine, hP = hC + up * m * 0.4 * w;
+  // The angle round the barrel from its side at which the tangent runs through the control point.
+  const g = (q) => r * Math.cos(q) + Math.tan(q) * (r * Math.sin(q) + up * (c.h - hP)) - r - 0.6 * w;
+  let a = 0, b = 1.1; for (let j = 0; j < 30; j++) { const q = (a + b) / 2; if (g(q) > 0) b = q; else a = q; }
+  const A = [c.z + sg * r * Math.cos(a), c.h + up * r * Math.sin(a)], P = [side + sg * 0.6 * w, hP], C = [far, hC];
+  const v = { side, far, at: (t) => [0, 1].map((j) => (1 - t) * (1 - t) * A[j] + 2 * t * (1 - t) * P[j] + t * t * C[j]) };
+  if (fillets.size > 8192) fillets.clear(); fillets.set(key, v);
+  return v;
 }
 
 /** Distance from p (B: [x, y, z]) to the nacelle on its side (positive outside), at station s. */
@@ -128,4 +154,3 @@ export function nacDist(s, y, z) {
   const c = nacCentre(s);
   return Math.hypot(Math.abs(z) - c.z, y - c.h) - r;
 }
-void DELTA;

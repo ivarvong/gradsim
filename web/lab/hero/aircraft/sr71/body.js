@@ -3,8 +3,8 @@
 // are cut out. The elevons are the same loft inside their outlines, as their own hinged parts; the gaps show the cove
 // walls and the elevons' rounded noses.
 import { linspace, cosspace, merge, unit, sub } from "../geom/kernel.js";
-import { B, S, LENGTH, HALF_SPAN, NAC, TIP, ELEVONS, bodyAt, edgeZ, hingeS, teS, leS } from "./lines.js";
-import { skinAt, nacDist } from "./shape.js";
+import { B, S, LENGTH, HALF_SPAN, NAC, TIP, ELEVONS, bodyAt, edgeZ, hingeS, endZ, teS, leS } from "./lines.js";
+import { skinAt, filletAt } from "./shape.js";
 import { skinClip, sdWindscreen, FINE } from "./canopy.js";
 import { wellClip, WELLS } from "./gear.js";
 
@@ -12,12 +12,12 @@ const GAP = 0.010;   // the elevons' gaps (m) [E]
 /** Half-breadth of grid line v (-1..1) at station s: half the lines on the body (where the cross-section turns), half
  *  across the chine and the wing out to a little beyond the planform's edge there. */
 export function zOf(s, v) {
-  const zb = Math.max(0.05, 1.3 * bodyAt(s).bw + 0.02), ze = Math.max(zb + 0.06, (s >= TIP.le ? HALF_SPAN : edgeZ(s)) + 0.04);
+  const zb = Math.max(0.05, 1.3 * bodyAt(s).bw + 0.02), ze = Math.max(zb + 0.06, (s >= TIP.le + 0.7 ? HALF_SPAN : edgeZ(s, true)) + 0.04);
   const a = Math.abs(v), sg = v < 0 ? -1 : 1;
   return sg * (a <= 0.5 ? zb * a / 0.5 : zb + (ze - zb) * (a - 0.5) / 0.5);
 }
 /** Signed distance (m, positive inside) to an elevon's outline less `gap`, in (s, |z|). */
-export function elevonSd(e, s, az, gap = 0) { return Math.min(s - (hingeS(e, az) + gap), az - (e.z0 + gap), (e.z1 - gap) - az); }
+export function elevonSd(e, s, az, gap = 0) { return Math.min(s - (hingeS(e, az) + gap), az - (endZ(e, 0, s) + gap), (endZ(e, 1, s) - gap) - az); }
 /** The wing's skin is corrugated (chordwise beads over a corrugated inner skin) [SRC: Merlin p. 17, 19-20]: here on the
  *  wing's panels inboard and outboard of the nacelles, behind the leading edge's radar-absorbing strip and ahead of the
  *  elevons [E: PHOTO, the beads read on the wing's upper surface, not on the body, chines or nacelles]. */
@@ -37,17 +37,34 @@ export function generate(model) {
   const skin = model.part("skin");
   const ch = model.chart("skin", { kind: "sr71skin" });
   const ds = 0.05 / D;
-  const feats = [NAC.lip, TIP.le, TIP.te, LENGTH, ...ELEVONS.flatMap((e) => [hingeS(e, e.z0), hingeS(e, e.z1), teS(e.z0), teS(e.z1)])];
+  const feats = [NAC.lip, TIP.le, TIP.te, LENGTH, NAC.exit, ...ELEVONS.flatMap((e) => [hingeS(e, e.z0), hingeS(e, Math.min(e.z1, HALF_SPAN)), teS(e.te[0]), teS(Math.min(e.te[1], HALF_SPAN))])];
   const us = merge([cosspace(0, 1.0, Math.round(24 * D)), linspace(1.0, LENGTH, Math.round((LENGTH - 1.0) / ds)), linspace(FINE[0], FINE[1], Math.round((FINE[1] - FINE[0]) / (0.02 / D))), feats], 2e-3);
   const vs = linspace(-1, 1, 2 * Math.round(150 * D));
   const surfAt = (upper) => (s, v) => { const z = zOf(s, v), k = skinAt(s, z); return B(s, upper ? k.top : k.bot, z); };
   const top = surfAt(true), bot = surfAt(false);
   const elevonCut = (s, az) => { let m = 1; for (const e of ELEVONS) m = Math.min(m, -elevonSd(e, s, az, -GAP / 2)); return m; };
-  const clipOf = (fn, upper) => (s, v) => { const z = zOf(s, v), p = fn(s, v); return Math.min(skinAt(s, z).d, nacDist(s, p[1], z), elevonCut(s, Math.abs(z)), upper && s > FINE[0] && s < FINE[1] ? skinClip(s, Math.abs(z)) : 1, upper ? 1 : wellClip(s, Math.abs(z))); };
+  // Round the nacelles the skin leaves room for the fillets (below); and behind the hinges nothing stands between an elevon's
+  // slanted end and the nacelle [P976].
+  const nacCut = (s, az) => {
+    if (s < NAC.lip) return 1;
+    let m = 1;
+    if (s < NAC.exit) { const i = filletAt(s, false, true).far, o = filletAt(s, true, true).far; m = Math.max(i - az, az - o); }
+    const [I, O] = ELEVONS;
+    if (az > endZ(I, 1, s) && az < NAC.z) m = Math.min(m, hingeS(I, I.z1) - s); else if (az >= NAC.z && az < endZ(O, 0, s)) m = Math.min(m, hingeS(O, O.z0) - s);
+    return m;
+  };
+  const clipOf = (fn, upper) => (s, v) => { const z = zOf(s, v), k = skinAt(s, z); return Math.min(k.d, nacCut(s, Math.abs(z)), elevonCut(s, Math.abs(z)), upper && s > FINE[0] && s < FINE[1] ? skinClip(s, Math.abs(z)) : 1, upper ? 1 : wellClip(s, Math.abs(z))); };
   const matOf = (s, v) => M(isCorrugated(s, Math.abs(zOf(s, v))) ? "ironBallCorr" : "ironBall");
   const uv = (s, v) => [s, v];
   const rTop = skin.surface(top, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(top, true) });
   skin.surface(bot, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(bot, false), flip: true });
+  // ---- The fillets where the wing meets the nacelles; outboard ahead of the wing they are the nacelle's own chine.
+  for (const side of [-1, 1]) for (const out of [false, true]) for (const upper of [true, false]) {
+    const e = ELEVONS[out ? 1 : 0], s0 = out ? NAC.lip + 0.004 : leS(3.05), s1 = hingeS(e, out ? e.z0 : e.z1) - GAP / 2;
+    const f = (s, t) => { const [z, h] = filletAt(s, out, upper).at(t); return B(s, h, side * z); };
+    const clip = out ? undefined : (s, t) => skinAt(s, filletAt(s, out, upper).at(t)[0]).d;
+    skin.surface(f, linspace(s0, s1, Math.round((s1 - s0) / ds)), linspace(0, 1, Math.round(16 * D) + 2), { mat: M("ironBall"), chart: ch.id, uv: (s, t) => [s, t], clip, flip: ((side > 0) !== out) === upper });
+  }
   // The wells closed (gear up): the lower skin over the openings as its own part, shown instead of the open wells and
   // the legs while the gear is retracted (index.js showIf). The doors are flush with the skin when shut [E: PHOTO].
   {
@@ -66,26 +83,27 @@ export function generate(model) {
   // ---- The elevons: the loft inside their outlines, each hinged on its leading edge's line at mid-thickness.
   for (const e of ELEVONS) for (const side of [-1, 1]) {
     const L = side < 0 ? "L" : "R", name = `elevon${e.name}${L}`;
+    const zA = e.z0, zB = Math.min(e.z1, HALF_SPAN - 0.02), tip = e.z1 > HALF_SPAN;
     const hp = (z) => { const s = hingeS(e, z), k = skinAt(s, z); return B(s, (k.top + k.bot) / 2, side * z); };
-    const a0 = hp(e.z0), a1 = hp(e.z1), ax = unit(sub(a1, a0));
+    const a0 = hp(zA), a1 = hp(zB), ax = unit(sub(a1, a0));
     // Trailing edge down positive: about the hinge line from outboard to inboard on the left, inboard to outboard on
     // the right, so a positive angle turns the trailing edge down on both.
     const axis = side > 0 ? ax : [-ax[0], -ax[1], -ax[2]];
     const part = model.part(name, { anim: { hinge: { point: a0, axis }, input: `elevon${L}`, clamp: [-e.up, e.down] } });
-    const sLo = hingeS(e, e.z1) - 0.05, sHi = teS(e.z0) + 0.05;
+    const sLo = Math.min(hingeS(e, zA), hingeS(e, zB)) - 0.05, sHi = teS(e.te[0]) + 0.05, zLo = Math.min(e.z0, e.te[0]) - 0.02, zHi = Math.min(Math.max(e.z1, e.te[1]), HALF_SPAN) + 0.02;
     const su = linspace(sLo, sHi, Math.max(12, Math.round((sHi - sLo) / ds)));
-    const n = Math.max(10, Math.round((e.z1 - e.z0) / (0.05 / D)));
-    const zv = side > 0 ? linspace(e.z0 - 0.02, e.z1 + 0.02, n) : linspace(-e.z1 - 0.02, -e.z0 + 0.02, n);
+    const n = Math.max(10, Math.round((zHi - zLo) / (0.05 / D)));
+    const zv = side > 0 ? linspace(zLo, zHi, n) : linspace(-zHi, -zLo, n);
     const f = (upper) => (s, z) => { const k = skinAt(s, z); return B(s, upper ? k.top : k.bot, z); };
     const clipE = (s, z) => Math.min(skinAt(s, z).d, elevonSd(e, s, Math.abs(z), GAP / 2));
     part.surface(f(true), su, zv, { mat: M("ironBall"), chart: ch.id, clip: clipE });
     part.surface(f(false), su, zv, { mat: M("ironBall"), chart: ch.id, clip: clipE, flip: true });
     // Its front face along the hinge line (seen down the gap) and its end faces.
-    const zn = side > 0 ? linspace(e.z0 + GAP / 2, e.z1 - GAP / 2, n) : linspace(-e.z1 + GAP / 2, -e.z0 - GAP / 2, n);
+    const zn = side > 0 ? linspace(zA + GAP / 2, zB, n) : linspace(-zB, -zA - GAP / 2, n);
     part.surface((t, z) => { const s0 = hingeS(e, Math.abs(z)) + GAP / 2, k = skinAt(s0, z); return B(s0, k.top + (k.bot - k.top) * t, z); }, linspace(0, 1, 3), zn, { mat: M("ironBall"), flip: true });
-    for (const zEnd of [e.z0 + GAP / 2, e.z1 - GAP / 2]) {
-      const sgn = (zEnd < (e.z0 + e.z1) / 2 ? -1 : 1) * side;
-      part.surface((s, t) => { const k = skinAt(s, side * zEnd); return B(s, k.top + (k.bot - k.top) * t, side * zEnd); }, linspace(hingeS(e, zEnd) + GAP / 2, teS(zEnd), 12), linspace(0, 1, 3), { mat: M("ironBall"), flip: sgn < 0 });
+    for (const k of tip ? [0] : [0, 1]) {
+      const sgn = (k ? 1 : -1) * side, zEnd = (s) => endZ(e, k, s) + (k ? -GAP / 2 : GAP / 2), s1 = teS(e.te[k]) - 0.01;
+      part.surface((s, t) => { const q = skinAt(s, side * zEnd(s)); return B(s, q.top + (q.bot - q.top) * t, side * zEnd(s)); }, linspace(hingeS(e, e.hinge[k][1]) + GAP / 2, s1, 12), linspace(0, 1, 3), { mat: M("ironBall"), flip: sgn < 0 });
     }
     // The wing's cove wall ahead of it and the side walls of its bay, dark.
     skin.surface((t, z) => { const s0 = hingeS(e, Math.abs(z)) - GAP / 2, k = skinAt(s0, z); return B(s0, k.top + (k.bot - k.top) * t, z); }, linspace(0, 1, 3), zn, { mat: M("cavity") });

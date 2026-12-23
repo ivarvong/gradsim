@@ -16,6 +16,7 @@ import { MODULES } from "./build.js";
 import { S_CG, TIP, DELTA, NAC, ELEVONS, FIN, edgeZ, hingeS, teS } from "./lines.js";
 import { ATLAS, PLACE } from "./livery.js";
 
+const CANT = Math.atan2(FIN.LB[2] - FIN.LT[2], FIN.LT[1] - FIN.LB[1]);
 const MAXM = 32;   // the hosts' material tables hold at most this many (render.js MAX_MATERIALS is larger)
 const f = (v) => { const s = Number(v).toFixed(5); return s.includes(".") ? s : s + ".0"; };
 const arr = (name, a) => `var<private> ${name}: array<f32, ${a.length}> = array<f32, ${a.length}>(${a.map(f).join(", ")});`;
@@ -45,7 +46,7 @@ const SR_EDS: f32 = ${f(dsE)};
 const SR_TIPLE: f32 = ${f(TIP.le)};
 const SR_HS: f32 = ${f(TIP.z)};
 const SR_TER: f32 = ${f(DELTA.teRoot)};
-const SR_TES: f32 = ${f(DELTA.teSlope)};
+const SR_TES: f32 = ${f(DELTA.tanTE)};
 const SR_NACZ: f32 = ${f(NAC.z)};
 const SR_NACH: f32 = ${f(NAC.h)};
 const SR_EXIT: f32 = ${f(NAC.exit)};
@@ -57,7 +58,7 @@ fn srNoise(p: vec2f) -> f32 {
 }
 fn srFbm(p: vec2f) -> f32 { var a = 0.5; var q = p; var s = 0.0; for (var k = 0; k < 3; k++) { s += a * srNoise(q); q = q * 2.03 + vec2f(1.7, 9.2); a *= 0.5; } return s; }
 fn srEdge(s: f32) -> f32 { if (s >= SR_TIPLE) { return SR_HS; } let x = clamp(s / SR_EDS, 0.0, ${NE - 1}.999); let k = u32(x); return mix(SR_EDGE[k], SR_EDGE[k + 1u], fract(x)); }
-fn srTeS(az: f32) -> f32 { return SR_TER - az / SR_TES; }
+fn srTeS(az: f32) -> f32 { return SR_TER + az * SR_TES; }
 // Distance (m) to the nearest seam of a sorted list, and the interval's index.
 fn srSeams(which: i32, x: f32) -> vec2f {
   // Binary search (the lists are sorted): idx = how many seams lie below x; the nearest is idx - 1 or idx.
@@ -119,7 +120,7 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
       let e = srEdge(s); let sl = (srEdge(s + 0.05) - srEdge(s - 0.05)) / 0.1;
       let dE = (e - az) / sqrt(1.0 + sl * sl);
       let saw = 0.30 + 0.10 * srTri(s / 0.32 + 0.25);
-      let dT = (srTeS(az) - s) * ${f(Math.cos(Math.atan(1 / DELTA.teSlope)))};
+      let dT = (srTeS(az) - s) * ${f(Math.cos(Math.atan(DELTA.tanTE)))};
       let b1 = dE - saw; let b2 = dT - (0.14 + 0.05 * srTri(az / 0.24));
       let bd = min(b1, b2);
       ram = smoothstep(fw * 0.7, -fw * 0.7, bd) * step(az, SR_HS - 0.02);
@@ -187,7 +188,7 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
     let red = ${v3(PLACE.red)};
     if (zone == 3u) {
       // The serial on the rudders' outer faces: the fin surfaces' uv is (chord fraction, span along the fin).
-      let ob = dot(N0, normalize(vec3f(0.0, ${f(Math.sin(FIN.cant))}, sign(p.z) * ${f(Math.cos(FIN.cant))})));
+      let ob = dot(N0, normalize(vec3f(0.0, ${f(Math.sin(CANT))}, sign(p.z) * ${f(Math.cos(CANT))})));
       let t = (uv.x - ${f(PLACE.serial.xi[0])}) / ${f(PLACE.serial.xi[1] - PLACE.serial.xi[0])};
       let v = (${f(PLACE.serial.eta[1])} - uv.y) / ${f(PLACE.serial.eta[1] - PLACE.serial.eta[0])};
       if (ob > 0.3 && t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) {
