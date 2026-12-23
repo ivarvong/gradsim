@@ -196,6 +196,15 @@ export const FRAMING = {
   // Its sill: the coaming's edge 1.0 m ahead of and 0.125 m under the eye (aircraft/cockpit.js sr71Cockpit).
   sr71: { distance: 46, height: 8, target: 1.0, rest: { yaw: 0, pitch: -0.17 }, sillTan: 0.125 / 1.0 },
 };
+/**
+ * The WebGPU SR-71's seat is nearer its panel and its airframe hangs 2.4 degrees lower (levelSr71), so the same head sees less of the panel. Rested 16.6
+ * degrees down (CHOSEN) it has the panel down to the three digital readouts, as before, and the horizon near the top. Its sill is the hood, 10.9 degrees down.
+ */
+export function seatHeroSr71(view) {
+  const f = FRAMING.sr71, was = f.rest;
+  f.rest = { yaw: 0, pitch: -0.29 }; f.sillTan = Math.tan(10.9 * Math.PI / 180); view.sillTan = f.sillTan;
+  if (view.mode !== "chase" && view.yaw === was.yaw && view.pitch === was.pitch) Object.assign(view, f.rest);
+}
 
 /**
  * Where the view's axis meets the screen in the Cessna's cockpit, pixels from the top, for a W x H view of focal

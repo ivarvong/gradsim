@@ -114,7 +114,7 @@ The helmet's crown is 5 to 8 cm under the canopy, so the eye can't be more than 
 
 | | Before | Now | From |
 |---|---|---|---|
-| The canopy's lining over the windscreen | hung 45 mm under the skin; the view ahead ended about 6 degrees under the horizon | 20 mm | The museum's forward view of 61-7976: glass beside the post still shows 17 degrees up, from 0.18 m under the skin |
+| The canopy's lining over the windscreen | hung 45 mm under the skin; the view ahead ended 2.4 degrees under the axis | 20 mm; it ends 3 degrees over | The museum's forward view of 61-7976: glass beside the post still shows 17 degrees up, from 0.18 m under the skin |
 | Glass starts, from the centre line | 34 to 36 mm | 24 mm, 28 as seen from inside | The same view, the post's edges at three heights, +/- 3 mm |
 | The airframe against the core's attitude | 0 | 2.4 degrees nose down (`SR71_TILT`), +/- 0.6 | The wing's 1.2 degrees on this frame's axis and 1.2 on the core's reference line; and the parked wheels |
 | Ground under the main and nose wheels, h | -2.57, -2.57 | -2.18, -1.78 | The parked jet, +/- 4 cm. With the tilt all wheels stand on the runway within 10 cm |
@@ -124,6 +124,9 @@ The helmet's crown is 5 to 8 cm under the canopy, so the eye can't be more than 
 standby horizon hides what is lower than **10.9 degrees** (8.5 in the drawing's axes and the tilt), so the aim point is 0.9 degrees over it. Close: an eye 2.5 cm higher sees 2.8 degrees
 lower, one 2.5 cm lower loses as much, 6 cm fore or aft is 1 degree, and the tilt adds its 0.6. The hood's length, 130 mm by inference, doesn't matter: its top slopes away from the eye. This simulator
 flies 11.7 degrees at 175 knots, a miss the validation page already lists, so in it the aim point is 0.8 degrees behind the hood at that speed.
+
+**Where the head rests.** The seat is nearer the panel and the panel hangs lower, so the WebGPU view rests 16.6 degrees down (chosen; it was 9.7). That keeps the panel in view down to the
+three digital readouts, as before. The WebGL view is unchanged.
 
 **One eye.** The picture is drawn from one point midway between the eyes, and from there the windscreen's centre post, 5.6 cm wide and 0.65 m away, hides 2.4 degrees to each side of straight ahead: on a
 straight final, the runway. Two eyes 63 mm apart each see just past it. So a real pilot sees the runway there and the picture does not show it until the head turns or the jet crabs. The eye

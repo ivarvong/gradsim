@@ -28,7 +28,7 @@ import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { createRecorder, watchLongTasks } from "./gfx/recorder.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
-import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, SR71_SHIFT, C172_EYE_BODY, cockpitBoresight, cockpitFocal, pilotFraming, seatViewStep } from "./camera.js";
+import { visualAircraft, scaffolded, scaffoldBody, FRAMING, seatHeroSr71, SR71_EYE_BODY, SR71_SHIFT, C172_EYE_BODY, cockpitBoresight, cockpitFocal, pilotFraming, seatViewStep } from "./camera.js";
 import { pilotEye, parseHeight, parseSitting } from "./aircraft/pilot-eye.js";
 import { at as stationAt } from "./aircraft/c172-geometry.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
@@ -2246,6 +2246,7 @@ export async function bootFlight(scene, catalog = null) {
             if (phase === "aircraft") window.gradsimBoot?.mark("cockpit");
           },
         });
+        if (VISUAL === "sr71") seatHeroSr71(view);
       }
       catch (err) { renderer = null; prestartRenderer(); cabin = prepareCabin(); console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }
     }
