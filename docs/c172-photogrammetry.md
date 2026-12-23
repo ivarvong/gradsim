@@ -158,7 +158,7 @@ strut meets the wing at FS 32.4, BL 97; the baggage floor rises with the belly.
 - **Stabilizer height**: scan and drawing differ by 3.8 in. The mean is used.
 - **Door window height**: 12 in in the drawing, 13.4 (+/- 0.4) from the open door's proportions in JA4081's photograph, 13.9 in the model (15.1 before).
 - **How it stands on the ground**: the fin is 9 ft 5 in over level wheels and 8 ft 0 in at 5 deg nose up, so the published height (8 ft 9.5 in)
-  is met at 2.3 deg nose up. The flight model's three wheels reach equally far down, so ours stands close to level. That is the gear in the flight
+  is met at 2.3 deg nose up. JA4081's three wheels, through its photograph's camera, stand 3 to 5 deg nose up (parked, empty). The flight model's three wheels reach equally far down, so ours stands close to level. That is the gear in the flight
   model (`core/src/c172/airframe.rs`), which this work leaves alone: it changes take-off, landing and saved flights.
 - **Widths** come from one small plan view: +/- 1 in.
 
