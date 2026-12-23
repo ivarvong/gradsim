@@ -14,13 +14,16 @@ import * as nodeModule from "node:module";
 
 const WEB = new URL("../../web/", import.meta.url), STUB = new URL("./render-stub.mjs", import.meta.url).href;
 
+/** Set `real` before boot() to have the page's own WebGL renderer (with support/fake-gl.mjs for its context) and not the stub. */
+export const drawing = { real: false };
+
 /** False where this node cannot replace a module (module.registerHooks, node 22.15 and later): the tests then skip. */
 export const supported = typeof nodeModule.registerHooks === "function";
 if (supported) {
   nodeModule.registerHooks({
     resolve(specifier, context, next) {
       const r = next(specifier, context);
-      return r.url === new URL("render.js", WEB).href && context.parentURL === new URL("flight-page.js", WEB).href ? { ...r, url: STUB } : r;
+      return !drawing.real && r.url === new URL("render.js", WEB).href && context.parentURL === new URL("flight-page.js", WEB).href ? { ...r, url: STUB } : r;
     },
   });
 }

@@ -20,7 +20,7 @@
 //           pilot's sight picture, the camera and the physics model's lever arms depend on. Kept as they are.
 //   [E]     estimated here from the three-view and from photographs of 172N/P airframes, to be refined by eye.
 import { IN, DEG, clamp, mix, smooth, spline1, naca4, arcParam, sdAll } from "../geom/kernel.js";
-import { REF_FS, REF_WL, SECTIONS as GEOM_SECTIONS, THRUST_WL, PROP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY,
+import { REF_FS, REF_WL, SECTIONS as GEOM_SECTIONS, THRUST_WL, PROP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_DRAWN,
   EYE, SCREEN, PANEL, GLARE, CABIN, TAIL } from "../../../../aircraft/c172-geometry.js";
 
 export const X = (station) => (REF_FS - station) * IN;        // B x of a fuselage station
@@ -286,12 +286,12 @@ export { TAIL };
 
 // ---- Propeller, gear, cabin references -----------------------------------------------------------------------------
 export const PROP = { hub: at(PROP_FS, 0, THRUST_WL), radius: PROP_DIAMETER_IN * IN / 2, spinnerTip: at(-53.3, 0, THRUST_WL)  /* [NASA]: scan -53.0, three-view -53.6 */, spinnerRadius: 4.9 * IN, thrustY: Y(THRUST_WL) };
-/** Wheels: the physics model's contact geometry [GEOM GEAR_BODY: page axes], as B points of the axle centres. */
+/** Wheels: the physics model's contacts, standing [GEOM GEAR_DRAWN: page axes], as B points of the axle centres. */
 export const GEAR = {
-  mainR: GEAR_BODY.mainR, noseR: GEAR_BODY.noseR,
-  mainAxle: (side) => [GEAR_BODY.main[0], -GEAR_BODY.main[2] + GEAR_BODY.mainR, side * GEAR_BODY.main[1]],
-  noseAxle: [GEAR_BODY.nose[0], -GEAR_BODY.nose[2] + GEAR_BODY.noseR, 0],
-  groundY: -GEAR_BODY.main[2],
+  mainR: GEAR_DRAWN.mainR, noseR: GEAR_DRAWN.noseR,
+  mainAxle: (side) => [GEAR_DRAWN.main[0], -GEAR_DRAWN.main[2] + GEAR_DRAWN.mainR, side * GEAR_DRAWN.main[1]],
+  noseAxle: [GEAR_DRAWN.nose[0], -GEAR_DRAWN.nose[2] + GEAR_DRAWN.noseR, 0],
+  groundY: -GEAR_DRAWN.main[2],
 };
 export const EYE_B = fromPage(EYE);
 export { SCREEN, PANEL, GLARE, CABIN, smooth };

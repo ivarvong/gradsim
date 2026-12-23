@@ -101,7 +101,7 @@ import { CORE_EYE } from "../../aircraft/c172-geometry.js";
 import { withGateHooks } from "./gate-hooks.js";
 import { createLedger } from "../../gfx/gpu-ledger.js";
 import { createHiZ } from "./hiz.js";
-import { SR71_EYE_BODY as SR71_EYE } from "../../camera.js";   // the SR-71's pilot eye from its centre of gravity (fwd, right, down)
+import { SR71_HERO_EYE as SR71_EYE } from "../../camera.js";   // the point the core calls the SR-71's eye, in this model's axes (fwd, right, down)
 
 const RAD = Math.PI / 180;
 // ?split=1 (the frame budget's per-module mode, tools/budget.py): the G-buffer and every shadow cascade are split into
@@ -877,7 +877,7 @@ function pageSide(core, canvas, opts, inner) {
     // The eye rides with the aircraft's lift when it is the aircraft's (the seat, the chase); never under the ground drawn.
     if (fs && Math.hypot(eye[0] - fs.posW[0], eye[2] - fs.posW[2]) < 60) eye[1] += fs.lift;
     // The seat drawn is not where the core's eye is on the SR-71 (index.js eye, coreEye): move the camera, in body axes.
-    if (fs && mode === "cockpit" && type === "sr71") {
+    if (fs && (mode === "cockpit" || mode === "eye") && type === "sr71") {
       const m = core.model, d = [0, 1, 2].map((k) => m.eye[k] - m.coreEye[k]), R = fs.bodyToW;
       for (let k = 0; k < 3; k++) eye[k] += R[k * 3] * d[0] + R[k * 3 + 1] * d[1] + R[k * 3 + 2] * d[2];
     }

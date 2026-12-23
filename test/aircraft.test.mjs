@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import { parseModel, decodeVertex, octDecode, chooseLevel, hingeMatrix, gpuBytes } from "../web/gfx/model.js";
 import { dGGX, vSmith, fSchlick, envBRDF, specularOcclusion } from "../web/gfx/model.js";
 import { readSr71, plume, isa, animateTowards, SR71_FIELDS } from "../web/aircraft/sr71.js";
-import { scaffoldBody, SR71_EYE_BODY, SR71_CONTACT_Z, visualAircraft, scaffolded, FRAMING } from "../web/camera.js";
+import { scaffoldBody, SR71_EYE_BODY, SR71_PILOT, SR71_CONTACT_Z, visualAircraft, scaffolded, FRAMING } from "../web/camera.js";
+import { CORE_EYE } from "../web/aircraft/c172-geometry.js";
 import { packAtlas, addInstrument, c172Cockpit, sr71Cockpit, facesClear } from "../web/aircraft/cockpit.js";
 import { C172_PANEL } from "../web/aircraft/panel-layout.js";
 import { look, recentre, looksAround } from "../web/camera.js";
@@ -58,8 +59,8 @@ test("the model's size matches the flight manual's dimensions (length, span, hei
   assert.ok(Math.abs(2 * h.gear_contact_body.main[1] - 16.67 * FT) < 0.01, "tread");
 });
 
-test("the page's copy of the SR-71's eye and contact height is the baked model's", () => {
-  assert.deepEqual(model.header.eye_body, SR71_EYE_BODY);
+test("the page's copy of the SR-71's pilot and contact height is the baked model's", () => {
+  assert.deepEqual(model.header.eye_body, SR71_PILOT);
   assert.equal(model.header.gear_contact_body.main[2], SR71_CONTACT_Z);
 });
 
@@ -134,17 +135,17 @@ test("scaffolding: the SR-71 on the Cessna's physics keeps its attitude and stan
   const body = { eye: Float64Array.from([10, 20, -5]), fwd: Float64Array.from([1, 0, 0]), right: Float64Array.from([0, 1, 0]), down: Float64Array.from([0, 0, 1]) };
   const out = { eye: new Float64Array(3), fwd: new Float64Array(3), right: new Float64Array(3), down: new Float64Array(3) };
   scaffoldBody(body, out);
-  // Cessna: CG = eye - (0.10, 0, -0.29), contact 1.20 below: z = -5 + 0.29 + 1.20. SR-71: contact 1.90 below its CG.
-  const contact = -5 + 0.29 + 1.20, cg = contact - SR71_CONTACT_Z;
+  // Cessna: the drawn origin = eye - CORE_EYE, its wheels 1.20 below. SR-71: its wheels 1.90 below its own origin.
+  const contact = -5 - CORE_EYE[2] + 1.20, cg = contact - SR71_CONTACT_Z;
   assert.ok(Math.abs(out.eye[2] - (cg + SR71_EYE_BODY[2])) < 1e-9);
-  assert.ok(Math.abs(out.eye[0] - (10 - 0.10 + SR71_EYE_BODY[0])) < 1e-9);
+  assert.ok(Math.abs(out.eye[0] - (10 - CORE_EYE[0] + SR71_EYE_BODY[0])) < 1e-9);
   const P = (q) => new URLSearchParams(q);
   assert.equal(visualAircraft(P("visual=sr71")), "sr71"); assert.equal(visualAircraft(P("vehicle=sr71")), "sr71"); assert.equal(visualAircraft(P("")), "c172");
   assert.equal(scaffolded(P("visual=sr71")), true); assert.equal(scaffolded(P("vehicle=sr71")), false);
 });
 
 test("cockpits: atlases fit, instruments sit in front of the eye, face UVs inside their own cells", () => {
-  for (const [def, eye] of [[c172Cockpit("low"), [0.10, 0, -0.29]], [sr71Cockpit(SR71_EYE_BODY), SR71_EYE_BODY]]) {
+  for (const [def, eye] of [[c172Cockpit("low"), [0.10, 0, -0.29]], [sr71Cockpit(SR71_PILOT), SR71_PILOT]]) {
     const [W, H] = def.atlas.size;
     assert.ok(W <= 1024 && H <= 1024);
     const cells = Object.values(def.atlas.cells);

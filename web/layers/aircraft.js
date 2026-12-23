@@ -12,17 +12,15 @@
 // APPROXIMATE, read off the POH three-view by eye; paint (white with a stripe) is ILLUSTRATIVE and carries no
 // registration.
 //
-// The eye is the core's (c172.rs `eye`: 0.10 m ahead of and 0.29 m above the centre of gravity, on the centreline, from
-// JSBSim). The airframe is placed around it so that the view over the glareshield is about 9.5 degrees down (the seat raised), as
-// in the aircraft; the core's eye is about 0.25 m lower above the ground than a pilot's in a real 172, so the model's
-// propeller clears the ground by about 0.09 m instead of the real 11 in (0.28 m): the view was kept, not the clearance.
+// The core reports a point it calls the eye, fixed in the airframe (c172-geometry.js CORE_EYE); the mesh is put on the physics
+// by it, standing on its tyres at rest. The view is taken from the pilot's own eye (camera.js), not from that point.
 //
 // Body axes: x forward, y right, z down, metres from the centre of gravity.
 import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { PBR_GLSL, METAL_F0 } from "../gfx/model.js";
 import { createC172Cockpit } from "../aircraft/c172-cockpit.js";
-import { SECTIONS, sectionAt, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL, SCREEN, GLARE, COMPASS, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
+import { SECTIONS, sectionAt, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_DRAWN, CORE_EYE, TAIL, SCREEN, GLARE, COMPASS, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
 
 const D = Math.PI / 180;
 
@@ -35,7 +33,7 @@ export const STATIONS = SECTIONS.map(([station, top, bottom, half, e]) => [fs(st
 export const THRUST_Z = wl(THRUST_WL), PROP_X = fs(PROP_STATION), PROP_R = PROP_DIAMETER_IN * IN / 2;
 // The wing's chord line at the root: 3.5 in above its lower surface there (NACA 2412 of 64 in chord).
 const WING = { root: WING_STATION.rootBL * IN, le: fs(WING_STATION.le), chord: WING_STATION.chord * IN, tipChord: 1.12, taperFrom: 2.55, tip: 5.46, z: wl(WING_STATION.lower + 3.5), dihedral: 1.733 * D };
-const GEAR = GEAR_BODY;
+const GEAR = GEAR_DRAWN;
 // The tail (aircraft/c172-geometry.js TAIL), body axes, metres. Fractions of the chord ahead of the hinge: stabilizer and fin.
 const TAIL_HALF = TAIL.hSpan * IN / 2, FIN_FOOT_WL = 14, FIN_TIP_WL = TAIL.finTipWL;
 const TAIL_BELLY_WL = SECTIONS.at(-1)[2];
@@ -504,7 +502,7 @@ export function createAircraft(gl, cockpitDetail = 1) {
   /** The model matrix from the vehicle's body camera (eye and axes, north-east-down scene frame). */
   function pose(veh) {
     const b = veh.body, fwd = gl3(b.fwd), right = gl3(b.right), down = gl3(b.down), eye = gl3(b.eye);
-    const cg = [0, 1, 2].map((i) => eye[i] - (fwd[i] * 0.10 + down[i] * -0.29));
+    const cg = [0, 1, 2].map((i) => eye[i] - (fwd[i] * CORE_EYE[0] + down[i] * CORE_EYE[2]));
     model.set([...fwd, 0, ...right, 0, ...down, 0, ...cg, 1]);
   }
   /** The cockpit's projection: the frame's view with a near plane at 5 cm, its depth squeezed in front of the world's. */

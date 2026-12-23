@@ -15,7 +15,7 @@
 //     prop (and the spinner): positive = clockwise seen from the cockpit, the way the engine turns it;
 //     wheelL, wheelR, noseWheel: positive = rolling forward.
 import { toW } from "./frame.js";
-import { IN, fs, wl, at as stationAt, SECTIONS, sectionAt, THRUST_WL, PROP_FS, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY,
+import { IN, fs, wl, at as stationAt, SECTIONS, sectionAt, THRUST_WL, PROP_FS, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_DRAWN,
   EYE, CORE_EYE, LAMPS, PANEL, SCREEN, screenPoint, topWL, GLARE, glareWL } from "../../../aircraft/c172-geometry.js";
 import { buildCabin, MAT as CAB, PARTS as CABPART, partTransforms, HOLES, INSTRUMENTS, YOKE, PANEL_N, PANEL_R, PANEL_U, onPanel, panelTopWL } from "../../../aircraft/c172-cabin.js";
 import { RADIOS } from "../../../aircraft/c172-radios.js";
@@ -116,7 +116,7 @@ const CAB_MAT = { [CAB.face]: M.instrumentFace, [CAB.panel]: M.instrumentPanel, 
 const STATIONS = SECTIONS.map(([station, top, bottom, half, e]) => [fs(station), wl(top), wl(bottom), half * IN, e]);
 const THRUST_Z = wl(THRUST_WL), PROP_X = fs(PROP_FS), PROP_R = PROP_DIAMETER_IN * IN / 2;
 const WING = { root: WING_STATION.rootBL * IN, le: fs(WING_STATION.le), chord: WING_STATION.chord * IN, tipChord: 1.12, taperFrom: 2.55, tip: 5.46, z: wl(WING_STATION.lower + 3.5), dihedral: 1.733 * D };
-const GEAR = GEAR_BODY;
+const GEAR = GEAR_DRAWN;
 const TAIL_Z = wl(15.5), FIN_Z = wl(14.5), FIN_TIP_Z = wl(65.5);   // this first model keeps its own tail
 const PART = { body: 0, leftAileron: 1, rightAileron: 2, elevator: 3, rudder: 4 };
 /** Control travel (radians), TCDS 3A12; flaps 0, 10, 20, 30 degrees. */

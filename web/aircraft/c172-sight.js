@@ -45,13 +45,14 @@ export function checkCockpitSight() {
 }
 
 // Rest-eye bounds in CSS pixels. The upright touch layout reserves these
-// areas for the mesh and draws just the engine strip on the HUD.
-export function primaryBounds(width, cy, focal) {
+// areas for the mesh and draws just the engine strip on the HUD. `eye`: body axes (pilot-eye.js), the design eye unless given.
+export function primaryBounds(width, cy, focal, eye = null) {
+  const from = eye ? fromPage(eye) : EYE_B;
   const names = { asi: "airspeed", attitude: "attitude", alt: "altimeter", tc: "turn", dg: "heading", vsi: "vsi" };
   const bounds = {};
   for (const [name, b, w, r] of ALL_INSTRUMENTS) {
     if (!(name in names)) continue;
-    const [forward, up, right] = sub(fromPage(onPanel(b, w)), EYE_B);
+    const [forward, up, right] = sub(fromPage(onPanel(b, w)), from);
     const scale = focal / forward, radius = r * 0.0254 * scale;
     bounds[names[name]] = { x: width / 2 + right * scale - radius, y: cy - up * scale - radius, w: 2 * radius, h: 2 * radius };
   }
