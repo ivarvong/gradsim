@@ -42,10 +42,10 @@
     "terms": "NASA media usage guidelines: NASA content is generally not subject to copyright in the United States"
    },
    {
-    "what": "panel layout",
-    "source": "SR-71A-1 Flight Manual Figure 1-12 'Center instrument panel - forward cockpit' and Figure 1-13 'Instrument side panels'",
-    "where": "https://archive.org/details/0003756-lockheed-sr-71-03",
-    "terms": "as above"
+    "what": "cockpit: every panel, instrument, switch and word; the nose, windscreen and forward canopy",
+    "source": "Measured from photographs of SR-71A 61-7976, National Museum of the U.S. Air Force: numbers only, no pixels (docs/sr71-photogrammetry.md lists each photograph)",
+    "where": "https://commons.wikimedia.org/wiki/Category:Lockheed_SR-71_Blackbird_(61-7976)",
+    "terms": "Measurements are facts; the photographs' own licences are in docs/sr71-photogrammetry.md"
    }
   ],
   "published": {

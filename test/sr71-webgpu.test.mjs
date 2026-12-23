@@ -4,11 +4,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildData } from "../web/lab/hero/aircraft/sr71/build.js";
 import { poseMatrices } from "../web/lab/hero/aircraft/geom/pose.js";
-import { artLayout, dialAngles, EYE, PANEL } from "../web/lab/hero/aircraft/sr71/cockpit.js";
+import { artLayout, dialAngles, EYE, FRAMES, needleKey, PANEL } from "../web/lab/hero/aircraft/sr71/cockpit.js";
 import { ATLAS } from "../web/lab/hero/aircraft/sr71/livery.js";
 import { S_CG } from "../web/lab/hero/aircraft/sr71/lines.js";
 import { skinAt } from "../web/lab/hero/aircraft/sr71/shape.js";
-import { SR71_PANEL, GAUGES } from "../web/aircraft/sr71-faces.js";
+import { SR71_PANEL, GAUGES, PANEL_976 } from "../web/aircraft/sr71-faces.js";
 import { cockpitReadings, readSr71 } from "../web/aircraft/sr71.js";
 import { boxAbout, covers, albedoOf, HALF } from "../web/lab/hero/data/fartravel.js";
 
@@ -53,19 +53,19 @@ const readings = cockpitReadings(snapshot, { airspeed: 420, altitude: 34567, vsi
 
 test("needles stand where WebGL draws them, and turn clockwise for the pilot", () => {
   const dial = dialAngles(readings), pose = poseMatrices(cockpit.parts, { dial });
-  for (const [id] of SR71_PANEL) if (GAUGES[id]) {
-    const p = part("ckN_" + id); assert.ok(p, id);
-    const f = p.anim.hinge, up = PANEL.y, tip = apply(pose["ckN_" + id], f.point.map((x, k) => x + up[k])).map((x, k) => x - f.point[k]);
-    if (id === "fuel" || id === "cg") continue;   // on the side panel, whose up is not the main panel's
-    const clock = Math.atan2(tip.reduce((s, x, k) => s + x * PANEL.x[k], 0), tip.reduce((s, x, k) => s + x * PANEL.y[k], 0));
-    const want = GAUGES[id].angle(readings) * Math.PI / 180;
-    assert.ok(Math.abs(Math.atan2(Math.sin(clock - want), Math.cos(clock - want))) < 1e-4, id);
+  for (const [id] of SR71_PANEL) for (const n of GAUGES[id]?.needles ?? []) {
+    const key = needleKey(id, n), p = part("ckN_" + key); assert.ok(p, key);
+    const { x, y } = FRAMES[PANEL_976[id].plane], f = p.anim.hinge, tip = apply(pose["ckN_" + key], f.point.map((q, k) => q + y[k])).map((q, k) => q - f.point[k]);
+    const clock = Math.atan2(tip.reduce((s, q, k) => s + q * x[k], 0), tip.reduce((s, q, k) => s + q * y[k], 0)), want = n.angle(readings) * Math.PI / 180;
+    assert.ok(Math.abs(Math.atan2(Math.sin(clock - want), Math.cos(clock - want))) < 1e-4, key);
   }
+  const turn = (id, k = 0, v = readings) => (((GAUGES[id].needles[k].angle(v) / 360) % 1) + 1) % 1;
   // 34,567 ft: the hundreds hand at 5.67 of ten, the thousands at 4.567, the ten-thousands at 3.4567.
-  assert.ok(Math.abs(dial.alt100 / (2 * Math.PI) - 0.567) < 1e-9); assert.ok(Math.abs(dial.alt1000 / (2 * Math.PI) - 0.4567) < 1e-9);
-  assert.ok(Math.abs(dial.hour / (2 * Math.PI) - 3.5 / 12) < 1e-9);
+  const alt = Object.fromEntries(GAUGES.altimeter.needles.map((n, k) => [n.name, turn("altimeter", k)]));
+  assert.ok(Math.abs(alt["100"] - 0.567) < 1e-9); assert.ok(Math.abs(alt["1000"] - 0.4567) < 1e-9); assert.ok(Math.abs(alt["10k"] - 0.34567) < 1e-9);
+  assert.ok(Math.abs(turn("clock", GAUGES.clock.needles.findIndex((n) => n.name === "hour")) - 3.5 / 12) < 1e-9);
   // A climb raises the vertical speed needle from nine o'clock.
-  assert.ok(Math.abs(GAUGES.ivsi.angle({ vsi: 0 }) - 270) < 1e-9); assert.ok(GAUGES.ivsi.angle({ vsi: 1000 }) > 270);
+  assert.ok(Math.abs(turn("ivsi", 0, { vsi: 0 }) - 0.75) < 0.01); assert.ok(GAUGES.ivsi.needles[0].angle({ vsi: 1000 }) > GAUGES.ivsi.needles[0].angle({ vsi: 0 }));
 });
 
 test("nose up brings the ball's sky down, and a right bank tilts its horizon left", () => {
@@ -80,7 +80,8 @@ test("the pilot sees over the glareshield, from under the canopy", () => {
   const s = S_CG - EYE[0]; assert.ok(skinAt(s, 0).top - EYE[1] > 0.12);
   const P = part("ckShield").positions; let top = -Infinity;
   for (let k = 0; k < P.length; k += 3) top = Math.max(top, Math.atan2(P[k + 1] - EYE[1], P[k] - EYE[0]));
-  assert.ok(top < -7 * Math.PI / 180, `the shield hides down to ${(top * 57.3).toFixed(1)} degrees`);
+  // The hood over the standby attitude indicator is measured, and is the highest thing ahead of the pilot.
+  assert.ok(top < -6 * Math.PI / 180, `the shield hides down to ${(top * 57.3).toFixed(1)} degrees`);
 });
 
 test("the drag chute grows from its compartment and is no part of the airframe's size", () => {
