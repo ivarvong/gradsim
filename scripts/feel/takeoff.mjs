@@ -20,7 +20,7 @@ export function takeoff(technique, { verbose = false, trim = null, every = 30 } 
   sim.start("runway"); if (sim.paused()) page.press("Space");
   if (trim !== null) sim.input.trim = trim;
   const n0 = g("north"), e0 = g("east"), z0 = g("altitude_msl");
-  const m = { technique, core: sim.core.build, noseUpKias: null, liftKias: null, rollFt: null, liftS: null, pitchMaxGround: 0, pitchMax: 0, at50ftKias: null, at50ftS: null, at50ftDist: null, touchedAgain: 0, stall: false, status: 0, log: [] };
+  const m = { technique, core: sim.core.build, standing: +(g("pitch") / DEG).toFixed(1), noseUpKias: null, liftKias: null, rollFt: null, liftS: null, pitchMaxGround: 0, pitchMax: 0, at50ftKias: null, at50ftS: null, at50ftDist: null, touchedAgain: 0, stall: false, status: 0, log: [] };
   page.keyDown("KeyW");
   let pulled = false, t = 0, down = false, pullT = 0, wasOn = true, first = null;
   const queue = [];
@@ -41,7 +41,7 @@ export function takeoff(technique, { verbose = false, trim = null, every = 30 } 
     }
     if (on) m.pitchMaxGround = Math.max(m.pitchMaxGround, pitch);
     m.pitchMax = Math.max(m.pitchMax, pitch);
-    if (m.noseUpKias === null && pitch > 2 && on) m.noseUpKias = +kias.toFixed(1);
+    if (m.noseUpKias === null && pitch > m.standing + 2 && on) m.noseUpKias = +kias.toFixed(1);
     // Lift-off: the last time the wheels leave the ground; a touch after the first lift-off is counted.
     if (wasOn && !on) { m.liftKias = +kias.toFixed(1); m.rollFt = Math.round(dist); m.liftS = +t.toFixed(1); first ??= { kias: m.liftKias, rollFt: m.rollFt }; }
     if (!wasOn && on) m.touchedAgain++;

@@ -150,13 +150,16 @@ fn the_motion_through_the_systems_flights() {
     //   the DME's current to zero alone: both return to a7fc7ebb6ee875e0 and aa70d56b204fd70f.
     // - all six flights now run the combined airframe and systems, including convected slipstream
     //   and revised high-angle aerodynamics. Both change the resulting motion.
+    // - the three flights that start on the ground, since the aircraft stands 5 degrees nose up (the nose leg reaches
+    //   0.125 m lower and the propeller tip sits 11 3/4 in off the runway: docs/c172-photogrammetry.md). Before it:
+    //   bb2ddc2c8138964f, 4ff724a6cc0d73a9, c3f8a8654bf4ec98. The three that start in the air did not move.
     let now = [
-        0xbb2d_dc2c_8138_964f_u64,
+        0xb57d_e49e_80e9_8ea5_u64,
         0x49ed_d338_2056_51ea,
-        0x4ff7_24a6_cc0d_73a9,
+        0x1840_1bc5_c79c_a11e,
         0x2a7d_d7c7_c636_7b24,
         0x4a51_a9db_8d97_7e4d,
-        0xc3f8_a865_4bf4_ec98,
+        0x4cf9_5e13_17ca_ffea,
     ];
     assert_eq!(got.map(|g| g.1), now);
 }

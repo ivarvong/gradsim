@@ -165,15 +165,17 @@ test("a slow frame flies the same stick: a drag at 10 frames a second ends where
 // that cut the float short (half the circle from 15 ft: 1.5 m/s there, 2.2 m/s on the runway, which falls away).
 const DEG = Math.PI / 180, clamp = (x, m) => Math.max(-m, Math.min(m, x));
 function flare(frac, wheels, lift = Infinity) {
+  const pull1 = typeof frac === "function" ? frac() : null;
   sim.start("final", 900);
   if (sim.paused()) press("Space");
   frames(2); down();
   const out = { balloon: 0, sink: null, status: 0 }, heading0 = get("heading");
-  let t0 = null, agl0 = 0, i = 0;
+  let t0 = null, agl0 = 0, i = 0, pull = 0;
   for (; i < 60 * 90 && get("status") === 0; i++) {
     const agl = get("agl") - 1.3;                       // the wheels are 1.3 m under the reference point
     if (t0 === null && agl < wheels) { t0 = i; agl0 = agl; sim.input.throttle = 0; }
-    const pull = t0 === null ? 0 : frac * Math.min(1, (i - t0) / 24);   // the thumb takes 0.4 s to get there
+    // The thumb takes 0.4 s to get there; one that feels for the runway moves no faster.
+    if (t0 !== null) pull = pull1 ? pull + clamp(pull1(agl, -get("vertical_speed"), get("pitch") / DEG) - pull, 1 / 24) : frac * Math.min(1, (i - t0) / 24);
     if (t0 !== null) out.balloon = Math.max(out.balloon, agl - agl0);
     if (t0 !== null && get("contacts") !== 0) { out.sink = -get("vertical_speed"); out.pitch = get("pitch") / DEG; out.across = get("runway_across"); break; }
     if (t0 !== null && i - t0 >= lift * 60) { if (!out.lifted) { out.lifted = true; up(); } }   // the thumb comes off the glass
@@ -186,15 +188,34 @@ function flare(frac, wheels, lift = Infinity) {
     frames(1);
   }
   out.kias = get("indicated_airspeed") / KT;
-  frames(120); up();
-  // The touchdown as the page words it (hud-status.js: its key is td:<fpm>:<ft past the threshold>) and the wheel.
-  const said = sim.annunciations().find((k) => k.startsWith("td:"));
-  if (said) { out.fpm = Number(said.split(":")[1]); out.inFt = Number(said.split(":")[2]); }
-  out.first = readSystems(sim.core.snapshot(), sim.core.schema).touchdown?.first ?? null;
+  // The next five seconds: the wheel that touched first, the touchdown as the page words it once the aircraft is down
+  // (hud-status.js: its key is td:<fpm>:<ft past the threshold>), and how high a skip off the nose wheel carries it.
+  out.first = readSystems(sim.core.snapshot(), sim.core.schema).touchdown?.first ?? null; out.hop = 0;
+  const base = get("agl");
+  for (let k = 0; k < 300 && get("status") === 0; k++) {
+    frames(1);
+    if (get("contacts") === 0) out.hop = Math.max(out.hop, get("agl") - base);
+    const said = out.fpm === undefined && sim.annunciations().find((w) => w.startsWith("td:"));
+    if (said) { out.fpm = Number(said.split(":")[1]); out.inFt = Number(said.split(":")[2]); }
+  }
+  up();
   return { ...out, status: sim.core.statusLabel(get("status")) };
 }
+// A thumb that keeps feeling for the runway: it raises the nose while the sink is more than a quarter of a metre a second
+// and a third of the height, holds off near the ground until the nose is past where the nose wheel hangs level with the
+// main ones (4.3 degrees), and eases against the pitch rate.
+const feeling = () => {
+  let want = null, was = 0;
+  return (agl, sink, pitch) => {
+    if (want === null) { want = pitch; was = pitch; }
+    const rate = (pitch - was) * 60; was = pitch;
+    want = Math.max(-5, Math.min(6.5, want + 3 / 60 * (sink - 0.35 * Math.max(agl, 0) - 0.25)));
+    if (agl < 1.5) want = Math.max(want, Math.min(5.5, pitch + 1));
+    return Math.max(0, Math.min(1, 0.3 + 0.03 * want + 0.12 * (want - pitch) - 0.08 * rate));
+  };
+};
 const mains = (r) => r.first === "left" || r.first === "right";
-const row = (r) => `balloon ${r.balloon.toFixed(2)} m | ${r.sink?.toFixed(2)} m/s, ${r.fpm} fpm | ${r.kias.toFixed(0)} kt | pitch ${r.pitch?.toFixed(1)} | ${r.first} first | ${r.across?.toFixed(1)} m right of the centreline, ${r.inFt} ft in | ${r.status}`;
+const row = (r) => `balloon ${r.balloon.toFixed(2)} m | ${r.sink?.toFixed(2)} m/s, ${r.fpm} fpm | ${r.kias.toFixed(0)} kt | pitch ${r.pitch?.toFixed(1)} | ${r.first} first, hop ${r.hop.toFixed(2)} m | ${r.across?.toFixed(1)} m right of the centreline, ${r.inFt} ft in | ${r.status}`;
 const show = (...a) => { if (process.env.SHOW) console.log(...a); };
 // Each flare is flown once, whichever test asks first: the tests below compare one with another.
 const flown = new Map(), fly1 = (frac, wheels, lift = Infinity) => { const k = `${frac} ${wheels} ${lift}`; if (!flown.has(k)) flown.set(k, flare(frac, wheels, lift)); return flown.get(k); };
@@ -202,7 +223,7 @@ const HEIGHTS = [[3.2, "10 ft"], [4.7, "15 ft"]];
 
 // A thumb lifted a second into a flare from 15 ft, and a second after that the lever to full: a go-around, with no
 // thumb on the glass afterwards (so nobody flies the climb: what is asked is what the stick does, and that it climbs).
-function goAround(frac = 0.5) {
+function goAround(frac = 0.5, wheels = 4.7) {
   sim.start("final", 900);
   if (sim.paused()) press("Space");
   frames(2); down();
@@ -210,7 +231,7 @@ function goAround(frac = 0.5) {
   let t0 = null, power = null;
   for (let i = 0; i < 60 * 90 && get("status") === 0; i++) {
     const agl = get("agl") - 1.3;
-    if (t0 === null && agl < 4.7) { t0 = i; sim.input.throttle = 0; }
+    if (t0 === null && agl < wheels) { t0 = i; sim.input.throttle = 0; }
     if (t0 !== null && i - t0 === 60) up();
     if (t0 !== null && i - t0 === 120) { power = i; sim.input.throttle = 1; out.stickAtPower = controls().flown.pitch; }
     if (t0 === null || i - t0 < 60) {
@@ -245,6 +266,8 @@ function goAround(frac = 0.5) {
 const BOUND = {
   balloon: 0.15,                       // m above the height the flare began at
   across: 15,                          // m from the centreline (the runway is 150 ft wide: 22.9 m a side)
+  hop: 1.0,                            // m a skip off the nose wheel may carry it (measured 0.8 at most)
+  felt: 1.4,                           // m/s, a thumb that feels for the runway
   softer: 0.4,                         // m/s: a third and more of the circle lands this much softer than no flare (least measured: 0.83)
   half: { 3.2: 1.8, 4.7: 2.6 },        // m/s, half the circle held (measured 1.08 and 2.12; from 15 ft no throw does better than 1.8)
   halfPitch: -1,                       // degrees at touchdown, half the circle (measured +2.0 and +0.3)
@@ -253,7 +276,7 @@ const BOUND = {
   inFt: [500, 3000],                   // the touchdown line's "ft in": past the threshold, from the 900 m start (measured 1220 to 1640)
 };
 
-test("a new pilot's flare: a third to half of the circle held from 10 or 15 ft lands on the runway without a balloon", { skip }, () => {
+test("a new pilot's flare: a third to half of the circle held from 10 or 15 ft lands whole on the runway, softer than none, without a balloon", { skip }, () => {
   for (const [wheels, name] of HEIGHTS) {
     const none = fly1(0, wheels);
     show(`no flare from ${name}: ${row(none)}`);
@@ -264,35 +287,48 @@ test("a new pilot's flare: a third to half of the circle held from 10 or 15 ft l
       assert.equal(r.status, "Flying", what);
       assert.ok(Math.abs(r.across) < BOUND.across, `on the runway: ${what}`);
       assert.ok(r.inFt > BOUND.inFt[0] && r.inFt < BOUND.inFt[1], `the page says how far past the threshold, not how far from where the flight began: ${what}`);
-      assert.ok(r.balloon < BOUND.balloon, what);
+      assert.ok(r.balloon < BOUND.balloon && r.hop < BOUND.hop, what);
       assert.ok(r.sink !== null && r.sink < none.sink - BOUND.softer, `softer than no flare (${none.sink.toFixed(2)} m/s): ${what}`);
-      if (frac === 0.5) assert.ok(r.sink < BOUND.half[wheels] && r.pitch > BOUND.halfPitch && mains(r), `half the circle is a flare, on the main wheels: ${what}`);
+      if (frac === 0.5) assert.ok(r.sink < BOUND.half[wheels] && r.pitch > BOUND.halfPitch, `half the circle is a flare: ${what}`);
+      // The nose wheel hangs level with the main ones at 4.3 degrees nose up, and no fixed pull holds this aeroplane there.
+      assert.ok(r.pitch < 3 && r.first === "nose", `a flat arrival is on the nose wheel: ${what}`);
     }
   }
-  // Past that the aircraft, not the law, has the say: 0.6 held from 15 ft balloons 2.5 m and comes down at 4.6 m/s, whole.
+  // Past that the aircraft, not the law, has the say: 0.6 held from 15 ft balloons 3.4 m and comes down on
+  // the nose wheel at 5.0 m/s (980 ft/min), nose down. That breaks it; standing level, the gear took the same arrival (4.95 m/s).
   const far = fly1(0.6, 4.7);
   show(`0.6 of the circle from 15 ft: ${row(far)}`);
-  assert.equal(far.status, "Flying", row(far));
+  assert.ok(far.sink > 4.5 && far.status === "Landing gear collapsed", row(far));
 });
 
-test("the thumb lifted in the flare: the pull stays, and the landing is the held flare's (main wheels first, on the centreline, no balloon)", { skip }, () => {
+test("a thumb that keeps feeling for the runway holds the nose off and lands on the main wheels, softly, without a skip", { skip }, () => {
+  for (const [wheels, name] of [...HEIGHTS, [6.2, "20 ft"]]) {
+    const r = fly1(feeling, wheels), what = `feeling for the runway from ${name}: ${row(r)}`;
+    show(what);
+    assert.equal(r.status, "Flying", what);
+    assert.ok(mains(r) && r.pitch > 4 && r.sink < BOUND.felt && r.balloon < BOUND.balloon && r.hop < 0.1, what);
+    assert.ok(Math.abs(r.across) < BOUND.across, what);
+  }
+});
+
+test("the thumb lifted in the flare: the pull stays, and the landing is the held flare's (as soft, on the centreline, no balloon)", { skip }, () => {
   for (const [wheels, name] of HEIGHTS) {
     const held = fly1(0.5, wheels);
     for (const lift of [1, 2, 3]) {
       const r = fly1(0.5, wheels, lift), what = `half the circle from ${name}, let go after ${lift} s: ${row(r)} (held: ${held.sink.toFixed(2)} m/s)`;
       show(what);
       assert.equal(r.status, "Flying", what);
-      assert.ok(r.balloon < BOUND.balloon && Math.abs(r.across) < BOUND.across, what);
+      assert.ok(r.balloon < BOUND.balloon && Math.abs(r.across) < BOUND.across && r.hop < BOUND.hop, what);
       assert.ok(r.sink !== null && r.sink < held.sink + BOUND.lifted, `no harder than the held flare by more than ${BOUND.lifted} m/s: ${what}`);
-      assert.ok(r.pitch > BOUND.liftedPitch && mains(r), `the nose is not dropped: ${what}`);
+      assert.ok(r.pitch > BOUND.liftedPitch, `the nose is not dropped: ${what}`);
     }
   }
 });
 
 test("a go-around after the thumb was lifted in the flare: with the power the held pull relaxes; none is left in the climb", { skip }, () => {
-  const r = goAround(), plain = goAround(0);
+  const r = goAround(), plain = goAround(0, 12);         // from 12 m, so that it does not touch: down on the runway it is another manoeuvre
   show("go-around (half the circle from 15 ft, let go at 1 s, full power at 2 s):", JSON.stringify(r));
-  show("the same with no pull at all:", JSON.stringify(plain));
+  show("the same from 12 m with no pull at all:", JSON.stringify(plain));
   assert.ok(r.stickAtPower > 0.1, `the pull was held until the power came: ${r.stickAtPower}`);
   assert.ok(r.stickAfter[1] < 0.5 * r.stickAtPower && r.stickAfter[3] < 0.06 * r.stickAtPower, `a second later under half of it, three seconds later a twentieth: ${r.stickAfter}`);
   assert.equal(r.stickAfter[8], 0, "and then none");
@@ -306,6 +342,8 @@ test("a go-around after the thumb was lifted in the flare: with the power the he
   // held pull's second of relaxing at full power: released at once it passes, but any release faster than a second
   // fails the hand's law ("power added: it relaxes over a second"). The bound is 4 kt (it was 3), by the coordinator's
   // decision of 13 December 2026: accept the knot, with this history recorded.
+  // The flight without the pull used to start at 15 ft too: it landed, and went. Standing 5 degrees nose up it lands on
+  // its nose wheel, skips and stays on the runway, so it now adds the power from 12 m and never touches.
   assert.ok(r.high > 15, `it climbs away: ${r.high.toFixed(0)} m within ten seconds`);
   assert.ok(r.pitchMax < plain.pitchMax + 2 && r.kiasMin > plain.kiasMin - 4, `no pull is left to stall it: nose at most ${r.pitchMax.toFixed(1)} degrees and least ${r.kiasMin.toFixed(0)} KIAS; with no pull before the power ${plain.pitchMax.toFixed(1)} and ${plain.kiasMin.toFixed(0)}`);
 });

@@ -172,7 +172,11 @@ fn the_snapshot_carries_what_the_instruments_sense() {
     let s = parked.snapshot();
     let g = 9.80665;
     println!("parked: specific force {:?} m/s^2, body rates {:?} rad/s, static {:.1} Pa", s.specific_force, s.body_rate, s.static_pressure);
-    assert!((s.specific_force[2] + g).abs() < 0.05 && s.specific_force[0].abs() < 0.2 && s.specific_force[1].abs() < 0.05);
+    // It stands about 5 degrees nose up: gravity along the body's axes at that attitude.
+    let (sin, cos) = s.pitch.radians().sin_cos();
+    assert!(
+        (s.specific_force[2] + g * cos).abs() < 0.05 && (s.specific_force[0] - g * sin).abs() < 0.05 && s.specific_force[1].abs() < 0.05
+    );
     assert!(s.body_rate.iter().all(|w| w.abs() < 1e-4), "only the Earth's rotation, 7.3e-5 rad/s");
     // ISA (ICAO Doc 7488): p = 101325 (1 - 0.0065 h / 288.15)^5.25588; the core's constants give 101323.7 Pa at h = 0.
     let isa = 101_325.0 * num::pow(1.0 - 0.0065 * s.altitude / 288.15, 5.255_88);

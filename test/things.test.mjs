@@ -6,7 +6,7 @@ import { generateTree, forestForms, hemiOctEncode, hemiOctDecode, frameBlend, as
 import { formColours } from "../web/gfx/forest.js";
 import { forestIndex, FOREST_CELL, FOREST_SUB } from "../web/layers/objects.js";
 import { c172Mesh, surfaceTransforms, TRAVEL, naca } from "../web/layers/aircraft.js";
-import { IN, REF_FS, REF_WL, TAIL } from "../web/aircraft/c172-geometry.js";
+import { GEAR_DRAWN, IN, REF_FS, REF_WL, STANDING_PITCH, TAIL } from "../web/aircraft/c172-geometry.js";
 import { viewCamera, centreOfGravity, EYE_BODY } from "../web/camera.js";
 
 test("shadow cascades: practical splits, rotation-invariant spheres, texel-snapped matrices", () => {
@@ -122,10 +122,11 @@ test("aircraft: the 172's span, length, track and propeller; outward normals; hi
   // TCDS 3A12 / POH: span 10.92 m, length 8.20 m (with spinner), height 2.68 m (the model sits on the core's gear).
   assert.ok(Math.abs((y1 - y0) - 10.92) < 0.05, `span ${y1 - y0}`);
   assert.ok(Math.abs((x1 - x0) - 8.2) < 0.25, `length ${x1 - x0}`);
-  assert.ok(Math.abs(z1 - 1.20) < 0.02, `wheels touch at ${z1}`);
-  // The published 2.68 m is for the aircraft as it stands, a little nose up; the measured fin is 2.87 m over level wheels.
-  const height = (deg) => { const s = Math.sin(deg * Math.PI / 180), c = Math.cos(deg * Math.PI / 180); let top = Infinity, low = -Infinity; for (let i = 0; i < n; i++) { const h = v[i * 11 + 2] * c - v[i * 11] * s; top = Math.min(top, h); low = Math.max(low, h); } return low - top; };
-  assert.ok(Math.abs(height(0) - 2.87) < 0.05, `height ${height(0)}`); assert.ok(height(0.5) > 2.68 && height(3) < 2.68, `standing ${height(0.5)} to ${height(3)}`);
+  assert.ok(Math.abs(z1 - GEAR_DRAWN.nose[2]) < 0.02, `the nose wheel, the lowest, touches at ${z1}`);
+  // Standing, on ground 5 degrees from its water line: the wheels are level with each other, and the fin's tip is 2.4 m up. The published 2.68 m
+  // is with the nose leg pressed down and the beacon on top, so between that and what level wheels would give.
+  const height = (rad) => { const s = Math.sin(rad), c = Math.cos(rad); let top = Infinity, low = -Infinity; for (let i = 0; i < n; i++) { const h = v[i * 11 + 2] * c - v[i * 11] * s; top = Math.min(top, h); low = Math.max(low, h); } return low - top; };
+  const beacon = 0.10; assert.ok(height(STANDING_PITCH) + beacon < 2.68 && GEAR_DRAWN.main[2] + (TAIL.finTipWL - REF_WL) * IN + beacon > 2.68, `standing ${height(STANDING_PITCH)}`);
   // Triangle winding agrees with the vertex normals (front faces outside).
   let agree = 0;
   for (let k = 0; k < m.indices.length; k += 3) {

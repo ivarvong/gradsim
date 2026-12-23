@@ -134,10 +134,7 @@ was not moved to make up for it.
 
 ## Not settled
 
-- **How the Cessna stands.** The model rests 0.9 degrees nose down. A real one rests nose up: the handbooks level it by letting air out of the nose tyre or
-  strut. A 172N's 11 3/4 in of propeller clearance needs 3.9 degrees with this airframe's thrust line, its published height 2.7 or more, the wheels of a parked 172P in a photograph 2 +/- 2.5. So about **3
-  degrees nose up, +/- 1. On the runway our pilot sees about 4 degrees more of the ground over the nose than a real one**. It is the nose leg's length in the physics
-  (core/src/c172/airframe.rs), which changes the take-off run, so it is not changed here.
+- **How the Cessna stands.** Settled since: 5.0 degrees nose up, +/- 0.7 (docs/c172-photogrammetry.md). The pilot now sees about 6 degrees less of the runway over the nose at rest than when it stood 0.9 degrees nose down.
 - **The SR-71's seat.** No source gives the seat's travel, so the height setting leaves the SR-71 alone: each crew member is taken to raise the seat to the same eye.
 - **The SR-71's line over the hood** on final is good to about 3 degrees, nearly all of it the eye's height.
 - **Legs' stroke is not drawn.** In flight the Cessna's wheels hang 8 to 11 cm lower than drawn; a light SR-71 stands up to 10 cm above the runway on its drawn wheels.

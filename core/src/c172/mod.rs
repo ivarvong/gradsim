@@ -49,7 +49,7 @@ use self::systems::{Instruments, Strike, System, Systems, Touchdown, Trigger, Wh
 use self::turbulence::{Gust, Gusts, Turbulence};
 use crate::controls::{Controls, FlapLever, FuelSelector, Inputs};
 use crate::env::{Atmosphere, Env};
-use crate::frames::{v, Body, Inertial, V};
+use crate::frames::{v, Body, Inertial, Rot, V};
 use crate::num::{self, Scalar};
 use crate::sim::{CrashCause, SimError, Status};
 use crate::time::{Dt, Tick, Time};
@@ -121,10 +121,11 @@ pub const NOSE_STEERING: f64 = 0.1745;
 pub const NOSE_BUNGEE: f64 = 0.35;
 /// How deep a wingtip may dig before the flight ends (a strike above that is a status), m. CHOSEN.
 pub const WINGTIP_CRASH_DEPTH: f64 = 0.25;
-/// Propeller tip at the bottom of its arc, body axes from the reference c.g.: about 11 in (0.28 m) above the ground
-/// at rest on the gear (FROM MEMORY, UNVERIFIED; the force model's `HUB` is a thrust-line estimate, not this
-/// geometry), so a hard nose-first landing or a strut bottomed under braking strikes it.
-pub const PROP_TIP: V<Body> = v(HUB.x, 0.0, 1.12 - 0.28);
+/// Propeller tip at the bottom of its arc, body axes from the reference c.g.: 11 3/4 in (0.298 m) above the ground at rest
+/// on the gear (172N handbook, 1978, figure 1-1), 5 degrees nose up, where the ground is 1.327 m under this station (the
+/// force model's `HUB` is a thrust-line estimate, not this geometry), so a hard nose-first landing or a strut bottomed
+/// under braking strikes it.
+pub const PROP_TIP: V<Body> = v(HUB.x, 0.0, 1.327 - 0.298);
 
 /// The vehicle's discrete state, advanced once per tick after the integration, never inside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -419,6 +420,8 @@ pub struct C172 {
     pub eye: V<Body>,
     /// Height of the centre of mass above the ground when resting on its gear, m.
     pub rest_height: f64,
+    /// How far nose up it stands, rad (`airframe::NOSE_REACH`): a parked aircraft starts there.
+    pub rest_pitch: f64,
     /// Tabulated data: flap increments, airspeed calibration, engine.
     pub data: Data,
     /// The Earth's magnetic field (WMM2025), for the compass.
@@ -519,6 +522,7 @@ impl C172 {
             structure: a.structure,
             eye: a.eye,
             rest_height: a.rest_height,
+            rest_pitch: a.rest_pitch,
             data,
             magnetic: crate::wmm::Model::wmm2025(),
         })
@@ -1366,7 +1370,13 @@ const START_AIRBORNE: f64 = 2000.0 / engine::RPM;
 /// The state at tick zero: parked on the gear or airborne, wings level, with the scenario's weather processes,
 /// loading and fuel, and the engine running unless the scenario says it is stopped.
 pub fn spawn<E: Env>(veh: &C172, env: &E, anchor: &Anchor, how: Spawn, scenario: &scenario::Scenario) -> State {
-    let motion = initial_motion(env, anchor, how, veh.rest_height);
+    let mut motion = initial_motion(env, anchor, how, veh.rest_height);
+    if how == Spawn::Parked {
+        let (sin, cos) = (num::sin(veh.rest_pitch), num::cos(veh.rest_pitch));
+        let up: Rot<Body, Body> = Rot::from_axes(v(cos, 0.0, -sin), v(0.0, 1.0, 0.0), v(sin, 0.0, cos));
+        motion.att = up.then(motion.att);
+        motion.omega = up.inverse().apply(motion.omega);
+    }
     let ambient = ambient_temperature(env, Time::EPOCH, motion.pos);
     let w = match (scenario.engine_running(), how) {
         (false, _) => 0.0,

@@ -152,14 +152,54 @@ rudder runs down to the belly line and carries the tail lamp; the stabilizer has
 windows are 28 in long instead of 15 and slope the other way; the chin falls away behind the spinner; the windscreen bulges; the
 strut meets the wing at FS 32.4, BL 97; the baggage floor rises with the belly.
 
+## How it stands on the ground
+
+The flight model's three wheels reached equally far down, so it stood 0.9 degrees nose down. The real one stands nose up:
+
+| Source | Nose up, degrees |
+|---|---|
+| NASA TP-1927 (NTRS 19820008195) fig. 1: the angle printed between the ground line and the water line | 5 |
+| JA4081 parked: the three wheels through its photograph's camera | 4 to 6 (3.4 with the rear window left out of the solution) |
+| 11 3/4 in under the propeller (172N handbook, 1978, fig. 1-1), over the thrust line's likely range | 3.9 to 5.9 |
+| Now | 5.0 (engine stopped), 4.8 idling |
+
+Taken as 5.0 +/- 0.7. The published height (8 ft 9.5 in) alone would give 2.3 degrees; it depends on the beacon and the tyres and is the odd one out.
+
+In the flight model (`core/src/c172/airframe.rs`, `core/src/c172/mod.rs`) the nose leg reaches 0.125 m lower, a parked start begins at that attitude, and the propeller's tip has the
+handbook's clearance. In the drawing the tyres follow: the main ones touch at WL -36.6 (-36.2 measured on the TP-1927 drawing), the nose one 5.5 in lower, and the airplane sits 5 cm lower over the runway.
+
+### What it moves
+
+Core d888bd51 against a427ef42. Nothing in the air: a flight that starts airborne is the same to the last bit until a wheel touches.
+
+| | Before | Now | Published |
+|---|---|---|---|
+| Short-field take-off table, 56 distances: outside tolerance | 15 | 10 | |
+| Its distances over 50 ft, mean error (rms) | -8.2 % (12.0) | -3.2 % (9.4) | |
+| Its ground rolls, mean error (rms) | -5.3 % (8.2) | -2.4 % (8.5) | |
+| Short-field landing table, 18 distances: outside tolerance | 0 | 0 | |
+| Validation rows outside tolerance, all of 899 | 72 | 67 | |
+| Nose wheel's share of the weight, 2,400 lb | 21.8 % | 14.8 % | |
+| Full power, stick full back from rest: nose wheel leaves, two aboard | 12 kt | 5 kt | |
+| Keyboard take-off: lift-off; roll | 59 KIAS; 990 ft | 57 KIAS; 1,000 ft | |
+| Maximum-braking stop from 55 KIAS, flaps up, stick free, the first of three | 157 m | 199 m | |
+| Nose wheel level with the main ones, legs extended | 0 deg | 4.3 deg nose up | |
+
+- **Landings.** A touchdown flatter than 4.3 degrees nose up is on the nose wheel. A fixed pull on a phone's circle (a third to a half) used to arrive on the main wheels at best; it now arrives on the nose wheel
+  and skips up to 0.8 m, whole, no harder than before. A thumb that keeps feeling for the runway lands on the main wheels at 1 m/s from 10, 15 and 20 ft. The one arrival that broke something is 0.6 of the circle from
+  15 ft: it balloons 3.4 m and comes down at 980 ft/min; the nose gear now collapses, and survived before.
+- **The short-field landing's test pilot** holds off to 5.5 degrees nose up and closes the throttle over the obstacle, not gradually after it. Its 18 distances are within 10 % of the handbook's.
+- **Checkrides.** The air work is the same to the bit. The keyboard pilot's first solo passes 10 of 14 criteria with the auto-rudder (was 11) and 11 without (was 10).
+- **Saved flights.** For each of the 21 cores in `web/cores/`, a state saved parked, one in the take-off roll and one in the air were opened by the new page: all 63 fly on their own core to the same bits. A saved
+  state from before, opened on the ground, is drawn with the new wheels on the old stance: its nose wheel sinks up to 12 cm into the runway.
+- **Not measured on a real one.** The nose coming up at 5 kt under full power and full back stick looks early (the handbook gives no figure). The nose wheel carries less now, so what remains is the tail's force
+  in the propeller's jet, or the c.g.'s height.
+
 ## Not settled
 
 - **Windscreen and nose**: no photograph shows them side on without the propeller or a cable in the way.
 - **Stabilizer height**: scan and drawing differ by 3.8 in. The mean is used.
 - **Door window height**: 12 in in the drawing, 13.4 (+/- 0.4) from the open door's proportions in JA4081's photograph, 13.9 in the model (15.1 before).
-- **How it stands on the ground**: the fin is 9 ft 5 in over level wheels and 8 ft 0 in at 5 deg nose up, so the published height (8 ft 9.5 in)
-  is met at 2.3 deg nose up. JA4081's three wheels, through its photograph's camera, stand 3 to 5 deg nose up (parked, empty). The flight model's three wheels reach equally far down, so ours stands close to level. That is the gear in the flight
-  model (`core/src/c172/airframe.rs`), which this work leaves alone: it changes take-off, landing and saved flights.
 - **Widths** come from one small plan view: +/- 1 in.
 
 ## Unknown: nothing we may use shows it

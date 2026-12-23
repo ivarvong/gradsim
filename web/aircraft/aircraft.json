@@ -68,12 +68,12 @@
   }
  },
  "c172_ao": {
-  "file": "c172-ao-ed404050ec8b.bin",
-  "sha256": "ed404050ec8b74b37c6bc5064aaec1707085fae8dadb15abf6174d698bd99313",
+  "file": "c172-ao-ea7ca74f017c.bin",
+  "sha256": "ea7ca74f017c7d8b62fccfd7521304358144459cdbcc539b3f774f782ddaf302",
   "bytes": 3451,
   "vertices": 3451,
-  "positions_sha256": "f61a972fbf86443adb6b03626b1317c72fc99f5bcab20d1d4be34fc729e77c10",
+  "positions_sha256": "29570e6e1a0379a3100d7db445762489965e6326723d7ec3eff1005a3c499b88",
   "built": "occlusion of layers/aircraft.js c172Mesh (built in code), 128 directions, 2 cm texels",
-  "mean": 0.842
+  "mean": 0.844
  }
 }

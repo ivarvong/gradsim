@@ -53,13 +53,13 @@ const below = (p, eye = G.EYE) => deg(Math.atan2(p[2] - eye[2], Math.hypot(p[0] 
 const azimuth = (p, eye = G.EYE) => deg(Math.atan2(p[1] - eye[1], p[0] - eye[0]));
 
 test("sight picture: the design eye is the left seat's, by station, waterline and butt line", () => {
-  // Stations: the main wheels (FS 58.2, tyres' lowest point WL -38.6) are the physics model's contact points.
+  // Stations: the main wheels (FS 58.2, tyres' lowest point WL -38.6 with no weight on them) are the physics model's contact points.
   near(G.fs(58.2), -0.30, 0.005, "main axle station against the model's wheels"); near(G.wl(-38.6), 1.20, 0.002, "tyres against the model's contact height");
   near(G.fs(-6.8), 1.35, 0.01, "nose wheel station");
   assert.deepEqual(G.EYE_STATION, { fs: 46, bl: -9.5, wl: 26 });
   near(G.EYE[0], (46.3 - 46) * IN, 1e-9, "eye x"); near(G.EYE[1], -9.5 * IN, 1e-9, "eye y"); near(G.EYE[2], (8.64 - 26) * IN, 1e-9, "eye z");
-  // On its wheels the eye is 64.6 in above the ground (the three-view and photographs put a seated pilot's eye at 63 to 67).
-  const up = (1.20 - G.EYE[2]) / IN;
+  // On its wheels, 5 degrees nose up, the eye is 63.6 in above the ground (the three-view and photographs put a seated pilot's eye at 63 to 67).
+  const up = (G.GEAR_DRAWN.main[2] - G.EYE[2]) / IN + (58.2 - 46) * Math.tan(G.STANDING_PITCH);
   assert.ok(up > 63 && up < 67, `eye ${up.toFixed(1)} in above the ground`);
   // What the camera adds to the core's eye.
   for (let i = 0; i < 3; i++) near(G.SEAT[i], G.EYE[i] - G.CORE_EYE[i], 1e-12, "seat offset");

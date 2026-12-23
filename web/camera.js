@@ -1,7 +1,7 @@
 // Where the view is taken from: the pilot's eye (cockpit), or outside the aircraft (chase). Pure functions on the
 // camera that render.js's cameraFromSnapshot fills: { eye, fwd, right, down }, Float64Array(3) each, in the scene's
 // north-east-down frame. Physics never sees any of this.
-import { SEAT, SEAT_TRAVEL, EYE_STATION, CORE_EYE, PANEL, GEAR_BODY, cutoff, IN } from "./aircraft/c172-geometry.js";
+import { SEAT, SEAT_TRAVEL, EYE_STATION, CORE_EYE, PANEL, GEAR_DRAWN, cutoff, IN } from "./aircraft/c172-geometry.js";
 import { pilotEye } from "./aircraft/pilot-eye.js";
 
 /** The camera modes, in the order the key and the menu cycle through them: the pilot's seat with the airframe around it,
@@ -268,7 +268,7 @@ export const SR71_SHIFT = SR71_PILOT.map((v, i) => v - SR71_EYE_BODY[i]);
  */
 export const SR71_TILT = 2.4 * Math.PI / 180;
 /** The Cessna's (core/src/c172/airframe.rs eye; the drawn main wheels). */
-export const C172_EYE_BODY = CORE_EYE, C172_CONTACT_Z = GEAR_BODY.main[2];
+export const C172_EYE_BODY = CORE_EYE, C172_CONTACT_Z = GEAR_DRAWN.main[2];
 
 /**
  * SCAFFOLDING: the body camera of an SR-71 standing where the Cessna's physics is: same attitude, its wheels on the

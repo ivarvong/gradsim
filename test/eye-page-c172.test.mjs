@@ -86,9 +86,9 @@ test("the runway is drawn where the core's latitude, longitude, height and attit
   const { end } = runwayEnd(world.manifest, "HPN", "16"), threshold = [end.lat, end.lon, world.tile.ground(end.lat, end.lon).height];
   Object.assign(globalThis, { innerWidth: 1440, innerHeight: 900 }); windowEvent("resize"); sim.camera({ zoom: 1 }); sim.pilot({ height: "193" });
   sim.view({ lat: 41.082, lon: -73.7165, heading: 158, agl: 90, speed: 55 });
-  // From the aircraft's centre of mass to the eye, metres ahead, right and up: its station is the core's own; its water line, WL 7, is
-  // the core's origin (WL 5.5: the drawn tyres' WL -38.6 plus 1.121 m) and the 3.7 cm the wings' fuel raises it.
-  const off = (s) => [(s.cg_station - TALL[0]) * 0.0254, TALL[1] * 0.0254, (TALL[2] - 7) * 0.0254];
+  // From the aircraft's centre of mass to the eye, metres ahead, right and up: its station is the core's own; its water line, WL 8.68, is
+  // the core's origin (WL 7.22: the main tyres' WL -36.6 plus the 1.113 m the core puts over them, standing) and the 3.7 cm the wings' fuel raises it.
+  const off = (s) => [(s.cg_station - TALL[0]) * 0.0254, TALL[1] * 0.0254, (TALL[2] - 8.68) * 0.0254];
   const where = (s, sign = 1) => { const t = towards([s.lat / D, s.lon / D, s.altitude], threshold), o = off(s); return intoAircraft(t, s.heading, s.pitch, sign * s.roll).map((v, i) => v - o[i]); };
   const banks = [];
   let seen = 0, planted = 0;

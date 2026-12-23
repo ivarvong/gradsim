@@ -10,7 +10,7 @@ import { hung } from "../web/lab/hero/aircraft/sr71/rig.js";
 import { EYE } from "../web/lab/hero/aircraft/sr71/cockpit.js";
 import { readSr71, plume, isa, animateTowards, SR71_FIELDS } from "../web/aircraft/sr71.js";
 import { scaffoldBody, SR71_EYE_BODY, SR71_PILOT, SR71_CONTACT_Z, SR71_MAINS_X, visualAircraft, scaffolded, FRAMING } from "../web/camera.js";
-import { CORE_EYE } from "../web/aircraft/c172-geometry.js";
+import { CORE_EYE, GEAR_DRAWN } from "../web/aircraft/c172-geometry.js";
 import { packAtlas, addInstrument, c172Cockpit, sr71Cockpit, facesClear } from "../web/aircraft/cockpit.js";
 import { C172_PANEL } from "../web/aircraft/panel-layout.js";
 import { look, recentre, looksAround } from "../web/camera.js";
@@ -138,8 +138,8 @@ test("scaffolding: the SR-71 on the Cessna's physics keeps its attitude and stan
   const body = { eye: Float64Array.from([10, 20, -5]), fwd: Float64Array.from([1, 0, 0]), right: Float64Array.from([0, 1, 0]), down: Float64Array.from([0, 0, 1]) };
   const out = { eye: new Float64Array(3), fwd: new Float64Array(3), right: new Float64Array(3), down: new Float64Array(3) };
   scaffoldBody(body, out);
-  // Cessna: the drawn origin = eye - CORE_EYE, its wheels 1.20 below. SR-71: its wheels 1.90 below its own origin.
-  const contact = -5 - CORE_EYE[2] + 1.20, cg = contact - SR71_CONTACT_Z;
+  // Cessna: the drawn origin = eye - CORE_EYE, its wheels GEAR_DRAWN below. SR-71: its wheels 1.90 below its own origin.
+  const contact = -5 - CORE_EYE[2] + GEAR_DRAWN.main[2], cg = contact - SR71_CONTACT_Z;
   assert.ok(Math.abs(out.eye[2] - (cg + SR71_EYE_BODY[2])) < 1e-9);
   assert.ok(Math.abs(out.eye[0] - (10 - CORE_EYE[0] + SR71_EYE_BODY[0])) < 1e-9);
   const P = (q) => new URLSearchParams(q);

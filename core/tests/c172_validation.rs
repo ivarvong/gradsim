@@ -1503,7 +1503,7 @@ fn short_field_takeoff_against_the_phak_chart() {
     check("Short-field take-off ground roll, S.L. 15 C", 892.5, sl.0, 0.15, true, Expect::Pass, "ft", src);
     check("Short-field take-off over 50 ft, S.L. 15 C", 1627.5, sl.1, 0.15, true, Expect::Pass, "ft", src);
     check("Short-field take-off ground roll, 5,000 ft 30 C", 1620.0, high.0, 0.15, true, Expect::Pass, "ft", src);
-    check("Short-field take-off over 50 ft, 5,000 ft 30 C", 3160.0, high.1, 0.15, true, Expect::Miss, "ft", src);
+    check("Short-field take-off over 50 ft, 5,000 ft 30 C", 3160.0, high.1, 0.15, true, Expect::Pass, "ft", src);
     check("Hot and high over sea level, ground roll ratio", 1620.0 / 892.5, high.0 / sl.0, 0.15, true, Expect::Pass, "", src);
     check(
         "Dry grass over paved, ground roll ratio",

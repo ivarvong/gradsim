@@ -34,13 +34,14 @@ export function landing(noseDeg, { verbose = false } = {}) {
 export function aft() {
   sim.start("runway"); sim.keyHold(holdOn); if (sim.paused()) page.press("Space");
   page.keyDown("KeyW"); page.keyDown("ArrowDown");
+  const standing = g("pitch") / DEG;                     // the attitude it stands at: the nose is up 2 degrees past it
   const m = { case: "aft stick from rest", noseUpKias: null, liftKias: null, pitchMax: 0, strikes: null };
   let was = true;
   for (let i = 0; i < 60 * 60; i++) {
     page.frames(1);
     const kias = g("indicated_airspeed") / KT, pitch = g("pitch") / DEG, on = g("contacts") > 0;
     m.pitchMax = Math.max(m.pitchMax, +pitch.toFixed(1));
-    if (m.noseUpKias === null && pitch > 2) m.noseUpKias = +kias.toFixed(1);
+    if (m.noseUpKias === null && pitch > standing + 2) m.noseUpKias = +kias.toFixed(1);
     if (was && !on) m.liftKias = +kias.toFixed(1);
     was = on;
     if (g("status") !== 0) { m.ended = `${sim.message().split("\n")[0]} at ${kias.toFixed(0)} KIAS`; break; }

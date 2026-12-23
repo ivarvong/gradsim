@@ -240,6 +240,21 @@ fn a_crosswind_takeoff_roll_needs_the_feet_and_answers_them() {
     );
 }
 
+/// The pitch attitude at which the reference loading stands on its three wheels, engine stopped, deg (nose up: the nose leg reaches
+/// further down, `NOSE_REACH` in src/c172/airframe.rs). The checks of what the nose does on the runway count from here.
+fn standing() -> f64 {
+    let mut s = parked(Terrain::Level { elevation: 3.54 }, 0.0, "engine stopped");
+    s.advance(&Controls::NEUTRAL, 30 * HZ as u64).unwrap();
+    s.snapshot().pitch.degrees()
+}
+
+#[test]
+fn it_stands_nose_up_as_the_real_one_does() {
+    // NASA TP-1927, figure 1: the ground line at 5 degrees to the water line; its drawn wheels measure 4.3, a parked 172P in a
+    // photograph 4 to 6 (docs/c172-photogrammetry.md). The loading moves it by a third of a degree.
+    row("Standing on three wheels, 2,400 lb at 44.59 in: nose up", 5.0, standing(), 0.7, "deg", "NASA TP-1927 (NTRS 19820008195) fig. 1");
+}
+
 /// Idle, flaps 30, the stick held full aft from 45 KIAS on the runway (reached at full throttle): the nose goes up
 /// to the tail skid, as a real one would if hauled back at that speed, and must come back down as the speed decays.
 /// Returns the indicated airspeed (kt) at which the nose wheel is back on the runway, and the verdicts at 15 and
@@ -253,13 +268,14 @@ fn stick_held_back_after_landing() -> (f64, bool, bool) {
         s.advance(&with(-0.1, 1.0, yaw), 1).unwrap();
         assert!(s.tick().0 < 60 * HZ as u64, "45 KIAS was not reached");
     }
-    let on_three = |x: &simcore::snapshot::Snapshot| x.contacts == 3 && x.pitch.degrees() < 3.0;
+    let rest = standing();
+    let on_three = |x: &simcore::snapshot::Snapshot| x.contacts == 3 && x.pitch.degrees() - rest < 3.7;
     let (mut raised, mut down_at, mut at15, mut at11) = (false, f64::NAN, false, false);
     let mut last = s.snapshot().indicated_airspeed / KT;
     for _ in 0..(120 * HZ) {
         let x = s.snapshot();
         let ias = x.indicated_airspeed / KT;
-        raised |= x.pitch.degrees() > 8.0;
+        raised |= x.pitch.degrees() > 10.0;
         if raised && down_at.is_nan() && on_three(&x) {
             down_at = ias;
         }
@@ -294,15 +310,16 @@ fn it_cannot_rest_on_its_tail() {
     // the nose comes down and the aircraft stands on its three wheels.
     use simcore::frames::{v, Body, Rot};
     let (env, anchor) = kffa();
-    let veh = vehicle();
+    let (veh, rest) = (vehicle(), standing());
     // 2,382 lb at 47.25 in: the aft limit is 47.3 in (TCDS 3A12 Rev. 89 p. 15).
     for (name, load) in [("reference loading, 44.6 in", "load 340 300 28 0"), ("aft limit, 47.25 in", "load 200 340 110 0")] {
         let scenario = Scenario::parse(&format!("engine stopped\n{load}")).unwrap();
         let mut s = simcore::c172::spawn(&veh, &env, &anchor, Spawn::Parked, &scenario);
-        let (sin, cos) = 12.3_f64.to_radians().sin_cos();
+        // The start already stands at its resting attitude: turn it the rest of the way.
+        let (sin, cos) = (12.3 - rest).to_radians().sin_cos();
         let up: Rot<Body, Body> = Rot::from_axes(v(cos, 0.0, -sin), v(0.0, 1.0, 0.0), v(sin, 0.0, cos));
         s.body.motion.att = up.then(s.body.motion.att);
-        assert!(look(&veh, &env, &anchor, &s).pitch.degrees() > 12.0, "the start is not nose-up");
+        assert!(look(&veh, &env, &anchor, &s).pitch.degrees() > 11.5, "the start is not nose-up");
         let s = fly(&veh, &env, &anchor, s, 15.0, |_| Controls::NEUTRAL);
         let x = look(&veh, &env, &anchor, &s);
         println!(
@@ -315,7 +332,7 @@ fn it_cannot_rest_on_its_tail() {
         row(
             &format!("Let go on the tail skid, engine stopped, {name}: stands on three wheels"),
             1.0,
-            (x.contacts == 3 && x.pitch.degrees().abs() < 2.0) as i32 as f64,
+            (x.contacts == 3 && (x.pitch.degrees() - rest).abs() < 2.7) as i32 as f64,
             0.0,
             "",
             "statics: c.g. ahead of the main wheels at the tail-down angle; TCDS 3A12 Rev. 89 p. 15 (aft limit 47.3 in)",
@@ -340,12 +357,14 @@ fn leg_loads(s: &Session) -> [f64; 3] {
 #[test]
 fn at_rest_the_nose_wheel_carries_its_share() {
     // Engine stopped, calm, level ground, the reference loading (2,400 lb at 44.59 in): by statics the nose wheel
-    // carries (58.2 - 44.59) / 65 of the weight. The attitude follows from the struts (all three legs end at the same
-    // body z, an ASSUMPTION; no published ground attitude was found, so it is printed and not judged).
+    // carries (58.2 - 44.59) / 65 of the weight when it stands level, as it is weighed. Standing nose up moves the c.g., its height
+    // times the angle, aft over the ground: 1.13 m above it here, so 0.06 less of the weight at 5.4 deg.
     let mut s = parked(Terrain::Level { elevation: 3.54 }, 0.0, "engine stopped");
     s.advance(&Controls::NEUTRAL, 30 * HZ as u64).unwrap();
     let loads = leg_loads(&s);
     let share = loads[0] / loads.iter().sum::<f64>();
+    let (sin, cos) = s.snapshot().pitch.radians().sin_cos();
+    let forward = (58.2 - 44.59) * cos - s.snapshot().agl / 0.0254 * sin;
     println!(
         "RESULT at rest, engine stopped: pitch {:+.2} deg (body x; the wing's root chord is 2.5 deg above it), nose wheel {:.0} N, main wheels {:.0} and {:.0} N",
         s.snapshot().pitch.degrees(),
@@ -355,11 +374,11 @@ fn at_rest_the_nose_wheel_carries_its_share() {
     );
     row(
         "Nose wheel's share of the weight at rest, 2,400 lb at 44.59 in",
-        (58.2 - 44.59) / 65.0,
+        forward / (65.0 * cos + 5.3 * sin),
         share,
         0.012,
         "",
-        "level statics; standing 0.73 deg nose down adds the c.g.'s height x sin(pitch) / wheel base, 0.009; wheel base 65 in (172P handbook fig. 1-1), main wheels at 58.2 in (weighing records, UNVERIFIED)",
+        "statics at the attitude it stands at, the nose tyre 5.3 in below the main ones along the body; wheel base 65 in (172P handbook fig. 1-1), main wheels at 58.2 in (weighing records, UNVERIFIED)",
     );
 }
 
@@ -412,8 +431,22 @@ fn at_idle_the_elevator_raises_the_nose_wheel_only_with_speed() {
     let (slow, fast) = (pulled_at_idle(20.0), pulled_at_idle(40.0));
     println!("RESULT stick pulled full aft at idle, flaps 30: peak pitch {slow:+.1} deg from 20 KIAS, {fast:+.1} deg from 40 KIAS");
     let src = "the elevator's moment against the weight ahead of the main wheels (experience: nose wheel held off to 30-35 KIAS)";
-    row("Full aft stick at idle, flaps 30, at 20 KIAS: the nose wheel stays down", 1.0, (slow < 3.0) as i32 as f64, 0.0, "", src);
-    row("Full aft stick at idle, flaps 30, at 40 KIAS: the nose wheel comes up", 1.0, (fast > 5.0) as i32 as f64, 0.0, "", src);
+    row(
+        "Full aft stick at idle, flaps 30, at 20 KIAS: the nose wheel stays down",
+        1.0,
+        (slow - standing() < 3.7) as i32 as f64,
+        0.0,
+        "",
+        src,
+    );
+    row(
+        "Full aft stick at idle, flaps 30, at 40 KIAS: the nose wheel comes up",
+        1.0,
+        (fast - standing() > 5.7) as i32 as f64,
+        0.0,
+        "",
+        src,
+    );
 }
 
 /// The load on the tail skid, N.
@@ -494,12 +527,13 @@ fn full_throttle_with_the_stick_full_aft_does_not_lift_the_nose_wheel_at_a_walk(
     // 1974, eq. 5.3). With momentum theory's whole jet the nose wheel came off at 3.5 kt over the ground at the
     // reference loading and at 8.0 kt with two aboard; no handbook gives a speed for it (the 172P's, p. 4-14, and
     // FAA-H-8083-3C p. 6-13 say only that back pressure takes the weight off the nose wheel as the aircraft
-    // accelerates), so the rows hold what statics with the report's jet gives, and that the nose wheel leaves first.
+    // accelerates), so the rows hold what statics with the report's jet gives, and that the nose wheel leaves first. Those speeds were for a level stance (5.1 kt and
+    // 12.2 kt). Standing 5 degrees nose up, the weight is closer to the main wheels, and the reference loading's nose wheel leaves as it starts to roll.
     use simcore::controls::FlapLever;
     let src = "statics about the main wheels with the tailplane's share of the jet from NACA Report 941 eq. 5";
     let cases = [
-        ("2,400 lb at 44.6 in", "load 340 300 28 0", Some(5.0)),
-        ("two aboard, 2,070 lb", "load 340 0 0 0", Some(10.0)),
+        ("2,400 lb at 44.6 in", "load 340 300 28 0", None),
+        ("two aboard, 2,070 lb", "load 340 0 0 0", Some(3.0)),
         ("aft limit, 2,382 lb at 47.25 in", "load 200 340 110 0", None),
     ];
     for (name, load, floor) in cases {

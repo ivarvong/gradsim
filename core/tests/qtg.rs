@@ -666,7 +666,7 @@ fn cruise_performance_figure_5_7() {
 fn flown_short_landing(pa_ft: f64, oat_c: f64, roll_item: &str, total_item: &str) -> (f64, f64) {
     use simcore::c172::systems::Wheel;
     const SCREEN: f64 = 50.0 * FT;
-    const FLARE: f64 = 7.0;
+    const FLARE: f64 = 6.5;
     let scenario = day(pa_ft, oat_c, GROSS);
     let field = field_for(pa_ft, &scenario);
     let speed = tas_for(61.0, pa_ft, oat_c);
@@ -679,7 +679,7 @@ fn flown_short_landing(pa_ft: f64, oat_c: f64, roll_item: &str, total_item: &str
     let (mut t, mut integral, mut braking) = (0.0_f64, 0.0_f64, 0.0_f64);
     let mut nose_down = false;
     let (mut yaw_integral, mut track_integral, mut held_elevator) = (0.0_f64, 0.0_f64, 0.0_f64);
-    let mut flare_sink = None;
+    let (mut flare_sink, mut settling) = (None, false);
     let mut fifty = None;
     let mut previous = None;
     let mut last_cas = session.snapshot().c172.unwrap().calibrated_airspeed;
@@ -696,7 +696,7 @@ fn flown_short_landing(pa_ft: f64, oat_c: f64, roll_item: &str, total_item: &str
             let (h, along, tick): (f64, f64, u64) = previous.expect("approach started below screen height");
             let fraction = (h - SCREEN) / (h - agl);
             let crossing = along + (s.runway_along - along) * fraction;
-            fifty = Some((crossing, tick, Tape::tick(&session), fraction, u.throttle.get()));
+            fifty = Some((crossing, tick, Tape::tick(&session), fraction));
         } else if fifty.is_none() {
             previous = Some((agl, s.runway_along, Tape::tick(&session)));
         }
@@ -722,19 +722,19 @@ fn flown_short_landing(pa_ft: f64, oat_c: f64, roll_item: &str, total_item: &str
         let (pitch, throttle) = if nose_down {
             // Pull back progressively. At touchdown speed an abrupt full pull can raise the nose
             // to the tail skid. Guard pitch and pitch rate until the elevator loses authority.
-            let guard = (4.0_f64.to_radians() - s.pitch.radians()) * 4.0 - s.body_rate[1] * 1.5;
+            let guard = (9.0_f64.to_radians() - s.pitch.radians()) * 4.0 - s.body_rate[1] * 1.5;
             let slow = ((25.0 - ias / KT) / 10.0).clamp(0.0, 1.0);
             ((guard + slow).clamp(-1.0, 1.0), 0.0)
         } else if ground {
-            (((0.02 - s.pitch.radians()) * 2.0 - s.body_rate[1] * 0.8 + held_elevator * 0.5).clamp(-1.0, 1.0), 0.0)
+            (((0.10 - s.pitch.radians()) * 2.0 - s.body_rate[1] * 0.8 + held_elevator * 0.5).clamp(-1.0, 1.0), 0.0)
         } else if agl > FLARE && flare_sink.is_none() {
             let target = 61.0 * KT;
             integral += (ias - target) * dt * 0.03;
             let trend = (r.calibrated_airspeed - last_cas) / dt;
             let p = ((ias - target) * 0.06 + integral + trend * 0.4 - s.body_rate[1] * 0.5 + 0.15).clamp(-1.0, 1.0);
-            // Progressively close the throttle after clearing the obstacle while holding 61 KIAS.
+            // Over the obstacle, close the throttle and hold 61 KIAS down to the flare.
             let th = match fifty {
-                Some((.., power)) => power * ((agl - FLARE) / (SCREEN - FLARE)).clamp(0.0, 1.0),
+                Some(_) => 0.0,
                 None => (0.25 + (-1.8 - s.vertical_speed) * 0.08).clamp(0.0, 1.0),
             };
             held_elevator = p;
@@ -743,10 +743,17 @@ fn flown_short_landing(pa_ft: f64, oat_c: f64, roll_item: &str, total_item: &str
             // Arrest the actual descent. A fixed pitch schedule left the hotter, faster
             // approaches descending much faster at the wheels than those at sea level.
             let sink = *flare_sink.get_or_insert((-s.vertical_speed).max(1.0));
-            let target = 0.35 + (sink - 0.35) * (agl / FLARE).clamp(0.0, 1.0);
+            // The nose wheel hangs level with the main ones at 4.3 degrees nose up: level off just over the runway, hold
+            // off until past that, then let it settle.
+            settling |= s.pitch.degrees() >= 5.5;
+            let target = if settling {
+                0.35 + (sink - 0.35) * (agl / FLARE).clamp(0.0, 1.0)
+            } else {
+                sink * ((agl - 0.4) / (FLARE - 0.4)).clamp(-0.05, 1.0)
+            };
             let err = -s.vertical_speed - target;
-            held_elevator = (held_elevator + err * 0.09 * dt).clamp(-1.0, 1.0);
-            ((held_elevator + err * 0.15 - s.body_rate[1] * 0.75).clamp(-1.0, 1.0), 0.0)
+            held_elevator = (held_elevator + err * 0.16 * dt).clamp(-1.0, 1.0);
+            ((held_elevator + err * 0.20 - s.body_rate[1] * 0.75).clamp(-1.0, 1.0), 0.0)
         };
         last_cas = r.calibrated_airspeed;
         if ground {
@@ -764,9 +771,15 @@ fn flown_short_landing(pa_ft: f64, oat_c: f64, roll_item: &str, total_item: &str
         }
     }
     let end = session.snapshot();
-    let (along, before, after, fraction, _) = fifty.expect("did not cross 50 ft");
+    let (along, before, after, fraction) = fifty.expect("did not cross 50 ft");
     let td = end.touchdown.expect("no touchdown");
     // The distances are measurements. A strike, nose-first arrival or incomplete stop invalidates the trial.
+    println!(
+        "touchdown {name}: pitch {:.1} deg, sink {:.2} m/s, {:.1} kt over the ground",
+        td.pitch.to_degrees(),
+        td.sink_rate,
+        td.ground_speed / KT
+    );
     assert!(matches!(td.first, Wheel::Left | Wheel::Right) && end.c172.unwrap().strikes == 0, "{name}: invalid touchdown {td:?}");
     assert!(
         nose_down && end.contacts == 3 && end.ground_speed < 0.5 && matches!(end.status, simcore::sim::Status::Flying),

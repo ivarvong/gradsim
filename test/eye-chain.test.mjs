@@ -10,7 +10,7 @@ import { centreOfGravity, EYE_BODY, SR71_EYE_BODY, SR71_HERO_EYE, SR71_PILOT, SR
 import { B, GEAR } from "../web/lab/hero/aircraft/sr71/lines.js";
 import { EYE } from "../web/lab/hero/aircraft/sr71/cockpit.js";
 import { hung, RIG } from "../web/lab/hero/aircraft/sr71/rig.js";
-import { CORE_EYE, GEAR_DRAWN, GEAR_SETTLE, EYE_STATION, SEAT } from "../web/aircraft/c172-geometry.js";
+import { CORE_EYE, GEAR_DRAWN, GEAR_SETTLE, STANDING_PITCH, STANDING_WL, EYE_STATION, SEAT } from "../web/aircraft/c172-geometry.js";
 
 const HERE = { rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1], offset: [0, 0, 0] }, INCH = 0.0254;
 const wasm = readFileSync(new URL("../web/sim.wasm", import.meta.url));
@@ -43,20 +43,21 @@ test("the Cessna's eye point stays put in the airframe as the fuel burns, and th
 
 test("the Cessna is drawn standing on its tyres, and its legs give what its weight says they must", async () => {
   const { s, body } = await standing("c172", (c) => c.setScenario(""), 30, 12);
-  // In the core's own axes the eye point is (0.10, 0, -0.29), its origin at FS 44.587 and the unloaded tyres 1.20 m under it, at FS 58.2
+  // In the core's own axes the eye point is (0.10, 0, -0.29), its origin at FS 44.587 and the unloaded tyres 1.20 m (main) and 1.325 m (nose) under it, at FS 58.2
   // and -6.8: how far each is pushed into flat ground.
-  const core = [0.10, 0, -0.29], tyre = (fs, y) => placed(body, core, [(44.587 - fs) * INCH, y, 1.20])[2], main = tyre(58.2, 1.27), left = tyre(58.2, -1.27), nose = tyre(-6.8, 0);
-  near(main, GEAR_SETTLE, 0.002, "the right main leg"); near(left, GEAR_SETTLE, 0.002, "the left"); near(nose, 0.108, 0.003, "the nose leg");
+  const core = [0.10, 0, -0.29], tyre = (fs, y, z = 1.20) => placed(body, core, [(44.587 - fs) * INCH, y, z])[2], main = tyre(58.2, 1.27), left = tyre(58.2, -1.27), nose = tyre(-6.8, 0, 1.325);
+  near(main, GEAR_SETTLE, 0.002, "the right main leg"); near(left, GEAR_SETTLE, 0.002, "the left"); near(nose, 0.071, 0.004, "the nose leg");
+  near(Math.asin(-body.fwd[2]), STANDING_PITCH, 0.002, "how far nose up it stands");
   // Independently: springs of 52 and 23 kN/m (core/src/c172/airframe.rs) under 1088.6 kg.
   near((52000 * (main + left) + 23000 * nose) / (s.mass * 9.80665), 1, 0.01, "the legs' forces over the weight");
   // So the drawn tyres touch the ground, and do not stand in it.
   for (const side of [-1, 1]) near(placed(body, CORE_EYE, [GEAR_DRAWN.main[0], side * GEAR_DRAWN.main[1], GEAR_DRAWN.main[2]])[2], 0, 0.003, "a drawn main tyre");
   near(placed(body, CORE_EYE, GEAR_DRAWN.nose)[2], 0, 0.003, "the drawn nose tyre");
-  // And the pilot's eye is where the drawing has it over the ground: WL 26 over tyres at WL -38.6 (1.64 m), the nose 1 degree down.
+  // And the pilot's eye is where the drawing has it over the ground: WL 26 over tyres at WL -36.6 and 12.2 in ahead of them, the nose 5 degrees up (1.61 m).
   const eye = placed(body, CORE_EYE, CORE_EYE.map((v, i) => v + SEAT[i]));
-  near(-eye[2], (EYE_STATION.wl + 38.6) * INCH, 0.03, "the eye over the runway");
-  // The check has teeth: the airframe hung from the core's own axes, as it was, stands 8 cm in the ground.
-  assert.ok(placed(body, core, GEAR_DRAWN.main)[2] > 0.07);
+  near(-eye[2], (EYE_STATION.wl - STANDING_WL + 12.2 * Math.tan(STANDING_PITCH)) * INCH, 0.02, "the eye over the runway");
+  // The check has teeth: the airframe hung from the core's own axes, as it once was, stands in the ground.
+  assert.ok(placed(body, core, GEAR_DRAWN.main)[2] > 0.03);
 });
 
 // 49.5 and 33.5 tonnes.

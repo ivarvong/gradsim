@@ -2200,8 +2200,8 @@ directional gyro's earth-rate drift and the horizon's pendulous erection are com
 Each discrepancy below is in the validation table; the numbers come from `core/tests/c172_power.rs` (power
 accounting, drag polar, propeller coefficients, elevator authority) and the flown tests.
 
-1. **Short-field take-off, sea level: resolved.** The roll is 836 ft against the chart's 892 and the distance over
-   50 ft is 1,571 against 1,628 (both within 15 %). The cause was the propeller. The old model was a constant-pitch
+1. **Short-field take-off, sea level: resolved.** The roll is 761 ft against the chart's 892 and the distance over
+   50 ft is 1,706 against 1,628 (both within 15 %). The cause was the propeller. The old model was a constant-pitch
    helix of the "7557" designation's 57 in with the chord inflated 1.82 times to hold the static rpm, and its thrust
    stayed near 500 lbf through the 40-55 kt where the roll is decided: C_T ran 25-38 % above NACA Report 640's
    two-blade Clark Y propeller (fig. 8) at advance ratio 0.4-0.6. The blade is now the McCauley 1C160/DTM7557 as Ho
@@ -2362,13 +2362,13 @@ this table from that file after a run that changes a figure.
 | Vacuum failed 5 min ago: the attitude indicator's bank is off by more than 5 deg | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1622` |
 | Alternator failed: the ammeter shows a discharge | 1.00 | 1.00 | 0 | PASS | POH pp. 3-16, 3-17, Electrical Power Supply System Malfunctions: low-voltage light and ammeter discharge (NTSB docket item 40423206); `c172_validation.rs:1637` |
 | Left flap jammed, 30 selected: the left stays up, the aircraft rolls left | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (asymmetric flaps); `c172_validation.rs:1656` |
-| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 825.09 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1478` |
-| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1518.68 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1479` |
-| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1338.89 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1480` |
-| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2428.63 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1481` |
-| Hot and high over sea level, ground roll ratio | 1.82 | 1.62 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1482` |
+| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 760.78 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1503` |
+| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1706.38 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1504` |
+| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1437.77 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1505` |
+| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2737.63 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1506` |
+| Hot and high over sea level, ground roll ratio | 1.82 | 1.89 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1507` |
 | Dry grass over paved, ground roll ratio | 1.15 | 1.15 | 0.02 | CALIBRATION | PHAK fig. 11-24 note 3: +15 %; `c172_validation.rs:1483` |
-| 9 kt headwind over calm, ground roll ratio | 0.90 | 0.81 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt; `c172_validation.rs:1493` |
+| 9 kt headwind over calm, ground roll ratio | 0.90 | 0.76 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt; `c172_validation.rs:1518` |
 | Stall, flaps 0, 2400 lb, static CLmax 1.50: KCAS | 51.00 kt | 52.06 kt | 2.5 kt | CALIBRATION | 1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286); `c172_validation.rs:398` |
 | Stall, flaps 0: indicated, through the airspeed calibration | 44.00 kt | 45.59 kt | 3 kt | CALIBRATION | POH fig. 5-3, 5-1 (recalled); `c172_validation.rs:408` |
 | Stall, flaps 10, 2400 lb, static CLmax 1.56: KCAS | 48.00 kt | 51.08 kt | 2.5 kt | **MISS** | POH fig. 5-3 (recalled); `c172_validation.rs:398` |
@@ -2426,11 +2426,11 @@ this table from that file after a run that changes a figure.
 | Soft-field take-off, flaps 10, two aboard, 2,070 lb: the tail stays clear and it climbs through 50 ft | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:562` |
 | Full aft stick at idle, flaps 30, at 20 KIAS: the nose wheel stays down | 1.0000 | 1.0000 | 0 | PASS | the elevator's moment against the weight ahead of the main wheels (experience: nose wheel held off to 30-35 KIAS); `ground.rs:415` |
 | Full aft stick at idle, flaps 30, at 40 KIAS: the nose wheel comes up | 1.0000 | 1.0000 | 0 | PASS | the elevator's moment against the weight ahead of the main wheels (experience: nose wheel held off to 30-35 KIAS); `ground.rs:416` |
-| Nose wheel's share of the weight at rest, 2,400 lb at 44.59 in | 0.2094 | 0.2183 | 0.012 | PASS | level statics; standing 0.73 deg nose down adds the c.g.'s height x sin(pitch) / wheel base, 0.009; wheel base 65 in (172P handbook fig. 1-1), main wheels at 58.2 in (weighing records, UNVERIFIED); `ground.rs:356` |
+| Nose wheel's share of the weight at rest, 2,400 lb at 44.59 in | 0.1463 | 0.1476 | 0.012 | PASS | statics at the attitude it stands at, the nose tyre 5.3 in below the main ones along the body; wheel base 65 in (172P handbook fig. 1-1), main wheels at 58.2 in (weighing records, UNVERIFIED); `ground.rs:375` |
+| Standing on three wheels, 2,400 lb at 44.59 in: nose up | 5.0000 deg | 4.9866 deg | 0.7 deg | PASS | NASA TP-1927 (NTRS 19820008195) fig. 1; `ground.rs:255` |
 | Full throttle on the brakes, stick full aft: the nose wheel stays on the ground | 1.0000 | 1.0000 | 0 | PASS | statics: weight and thrust line about the main wheels against the slipstream on the tail; `ground.rs:375` |
-| Full throttle, stick full aft from rest, 2,400 lb at 44.6 in: nose wheel still down at 5 kt | 1.0000 | 1.0000 | 0 | PASS | statics about the main wheels with the tailplane's share of the jet from NACA Report 941 eq. 5; `ground.rs:517` |
 | Full throttle, stick full aft from rest, 2,400 lb at 44.6 in: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:526` |
-| Full throttle, stick full aft from rest, two aboard, 2,070 lb: nose wheel still down at 10 kt | 1.0000 | 1.0000 | 0 | PASS | statics about the main wheels with the tailplane's share of the jet from NACA Report 941 eq. 5; `ground.rs:517` |
+| Full throttle, stick full aft from rest, two aboard, 2,070 lb: nose wheel still down at 3 kt | 1.0000 | 1.0000 | 0 | PASS | statics about the main wheels with the tailplane's share of the jet from NACA Report 941 eq. 5; `ground.rs:551` |
 | Full throttle, stick full aft from rest, two aboard, 2,070 lb: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:526` |
 | Full throttle, stick full aft from rest, aft limit, 2,382 lb at 47.25 in: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:526` |
 | Let go on the tail skid, engine stopped, reference loading, 44.6 in: stands on three wheels | 1.0000 | 1.0000 | 0 | PASS | statics: c.g. ahead of the main wheels at the tail-down angle; TCDS 3A12 Rev. 89 p. 15 (aft limit 47.3 in); `ground.rs:315` |

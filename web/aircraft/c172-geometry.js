@@ -11,9 +11,9 @@
 //
 // Where the airframe sits in the body axes. The physics model (core/src/c172) mixes sources for its lever arms, so
 // the airframe is anchored where the model touches the world: the main wheels' contact points. The drawing's own axes have
-// them 0.30 m behind and 1.20 m below the origin. The 172's main axle is at FS 58.2 (JSBSim c172p; 58.5 scaled off Figure 6-1),
-// so FS 46.3 is at x = 0; the main tyres' lowest point is at WL -38.6 (scaled off Figure 6-1), so WL 8.6 is at z = 0.
-// How those axes sit on the physics model's (4 cm further aft, 8 cm higher) is CORE_EYE below, and nowhere else.
+// them 0.30 m behind the origin. The 172's main axle is at FS 58.2 (JSBSim c172p; 58.5 scaled off Figure 6-1),
+// so FS 46.3 is at x = 0; WL 8.6 is at z = 0, from the main tyres' lowest point at WL -38.6 (scaled off Figure 6-1; standing it is WL -36.6, below).
+// How those axes sit on the physics model's (4 cm further aft, 4 cm higher) is CORE_EYE below, and nowhere else.
 // The same x places the model's nose wheel (FS -6.8, x = 1.35) and propeller hub (2.1 m) within 2 cm.
 //
 // Tags, as in the notes (lab_notebook .../cockpit/ref/DIMENSIONS.md): Q quoted from the document; S scaled off the
@@ -45,19 +45,23 @@ export const at = (station, butt, waterline) => [fs(station), bl(butt), wl(water
  */
 export const EYE_STATION = { fs: 46, bl: -9.5, wl: 26 };
 export const EYE = at(EYE_STATION.fs, EYE_STATION.bl, EYE_STATION.wl);
-/** How far the main legs give under the aircraft's weight, m: 1.20 m under the core's origin unloaded, 1.121 m standing
+/** How far the main legs give under the aircraft's weight, m: 1.20 m under the core's origin unloaded, 1.113 m standing
  *  (test/eye-chain.test.mjs reads it from the flying core and from its springs). */
-export const GEAR_SETTLE = 0.079;
+export const GEAR_SETTLE = 0.087;
+/** The main tyres' lowest point with the weight on them, WL: -36.6 +/- 1 (docs/c172-photogrammetry.md, "How it stands"): -36.2 in NASA's
+ *  three-view, -34 to -39 on JA4081's photograph, -36.6 for the handbook's 11 3/4 in under the propeller at 5 degrees nose up.
+ *  And how far nose up it stands, rad: the core's, at its reference loading with the engine idling. */
+export const STANDING_WL = -36.6, STANDING_PITCH = 0.0840;
 /** The core's origin (its reference loading's centre of mass, core/src/c172/mass.rs), by fuselage station: 1.7 in ahead of REF_FS.
  *  Read from the flying core at three fuel loads in test/eye-chain.test.mjs. */
 export const CORE_FS = 44.587;
 /**
  * The point the core calls the eye (core/src/c172/airframe.rs: JSBSim's EYEPOINT, 0.10 m ahead of and 0.29 m above its origin, on
  * the centreline), in the drawn airframe's axes. It is only a point of the airframe that both know: the drawn airframe is hung on the
- * physics by it. By station: the core's origin is at CORE_FS and the drawing's at REF_FS. By height: the drawing and a photograph
- * show the 172 standing, its tyres at WL -38.6 with the weight on them, so the drawn airframe rides GEAR_SETTLE above the core's origin.
+ * physics by it. By station: the core's origin is at CORE_FS and the drawing's at REF_FS. By height: the standing
+ * aircraft's tyres are at STANDING_WL, and the core's, with GEAR_SETTLE of give, 1.113 m under its origin.
  */
-export const CORE_EYE = [(REF_FS - CORE_FS) * IN + 0.10, 0, -0.29 + GEAR_SETTLE];
+export const CORE_EYE = [(REF_FS - CORE_FS) * IN + 0.10, 0, -0.29 + wl(STANDING_WL) - (1.20 - GEAR_SETTLE)];
 /** The design eye relative to the core's eye, body axes: what the camera adds (camera.js viewCamera `seat`). */
 export const SEAT = EYE.map((v, i) => v - CORE_EYE[i]);
 /** The seat's height adjustment, metres either way (the 172's vertically adjustable seat cranks a few centimetres;
@@ -148,8 +152,8 @@ export const THRUST_WL = 4, PROP_FS = -38.3, SPINNER_TIP_FS = -51, PROP_DIAMETER
  * laser scan, two photographs and two drawings), root chord 64 in (M), lower surface at the root WL 29.1, dihedral 1 deg 44 min. Strut: fuselage FS 25.5, WL -15 (S) to the wing at FS 36, 100 in out (E).
  */
 export const WING_STATION = { le: 25.9, wl: 32.3, chord: 64, lower: 29.1, rootBL: 20.5, strut: { foot: [25.5, 20.3, -15], head: [36, 100, 31.5] } };
-/** Wheels, as the physics model has them (core/src/c172/airframe.rs gear: FS 58.2 and -6.8), unloaded: metres, the drawing's axes. */
-export const GEAR_BODY = { main: [-0.30, 1.27, 1.20], nose: [1.35, 0, 1.20], mainR: 0.19, noseR: 0.16 };
+/** Wheels, as the physics model has them (core/src/c172/airframe.rs gear: FS 58.2 and -6.8), unloaded: metres, the core's axes along x from REF_FS. */
+export const GEAR_BODY = { main: [-0.30, 1.27, 1.20], nose: [1.35, 0, 1.325], mainR: 0.19, noseR: 0.16 };
 /** The tail, measured (docs/c172-photogrammetry.md): inches, stations and waterlines. */
 export const TAIL = {
   // [NASA TP-1927 Table I and Fig. 1]: span 3.45 m, root chord 1.25 m, tip chord 0.81 m, leading edge swept 0.26 m,
@@ -161,9 +165,9 @@ export const TAIL = {
   // 1.5 in over WL 50 to 75; the tip is WL 75.5 in the scan, 73.1 in the drawing. Rudder to the belly line.
   finTipWL: 74.2, finLe: [187.0, 237.4], rudderHinge: [225.4, 256.4], rudderTe: [248.4, 266.4],
 };
-/** The wheels as they are drawn, in the drawn airframe's axes: standing. The nose leg gives 0.108 m, 0.029 more than the main ones.
- *  In flight the real ones hang that much lower; that is not drawn. */
-export const GEAR_DRAWN = { ...GEAR_BODY, nose: [1.35, 0, 1.171] };
+/** The wheels as they are drawn, in the drawn airframe's axes: standing, all three on ground STANDING_PITCH from the water line.
+ *  In flight the real ones hang 7 to 9 cm lower; that is not drawn. */
+export const GEAR_DRAWN = { ...GEAR_BODY, main: [-0.30, 1.27, wl(STANDING_WL)], nose: [1.35, 0, wl(STANDING_WL) + 1.65 * Math.tan(STANDING_PITCH)] };
 
 // ---- Panel, glareshield, windscreen ----------------------------------------------------------------------------
 

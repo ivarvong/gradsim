@@ -294,6 +294,13 @@ const NOSE_TYRE: Tyre = Tyre::type_iii(14.2 * INCH, 4.95 * INCH, 34.0 * PSI, 50.
 pub const MAIN_STATION: f64 = 58.2;
 pub const NOSE_STATION: f64 = MAIN_STATION - 65.0;
 
+/// How far the nose tyre reaches below the main ones with every leg extended, m. NASA's dimensioned drawing of its own 172
+/// (TP-1927, NTRS 19820008195, figure 1) prints the standing aircraft's ground line at 5 degrees to its water line. A parked
+/// 172P in a photograph stands 4 to 6 degrees nose up, and the handbook's 11 3/4 in under the propeller needs 4 to 6
+/// (docs/c172-photogrammetry.md). 65 in x tan 5 degrees, less the 19 mm that the main legs give more than the nose leg
+/// at the reference loading. It was 0, which stood the aircraft 0.9 degrees nose down.
+const NOSE_REACH: f64 = 0.125;
+
 /// A station (in) as body x from the reference centre of mass, m.
 fn station_x(station: f64) -> f64 {
     -(station - super::mass::reference_station()) * super::mass::IN
@@ -313,7 +320,7 @@ fn gear() -> Vec<GearLeg> {
     };
     vec![
         GearLeg {
-            at: v(station_x(NOSE_STATION), 0.0, 1.20),
+            at: v(station_x(NOSE_STATION), 0.0, 1.20 + NOSE_REACH),
             stiffness: 23_000.0,
             damping: 2_500.0,
             steering: Steering::Steered(super::NOSE_STEERING),
@@ -345,6 +352,7 @@ pub struct Airframe {
     pub structure: Vec<(Part, V<Body>)>,
     pub eye: V<Body>,
     pub rest_height: f64,
+    pub rest_pitch: f64,
 }
 
 pub fn airframe() -> Airframe {
@@ -389,6 +397,7 @@ pub fn airframe() -> Airframe {
             (Part::Roof, v(0.0, 0.0, -1.3)),
         ],
         eye: v(0.10, 0.0, -0.29),
-        rest_height: 1.12,
+        rest_height: 1.143,
+        rest_pitch: 5.0 * PI / 180.0,
     }
 }
