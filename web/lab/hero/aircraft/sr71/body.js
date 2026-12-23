@@ -93,7 +93,7 @@ export function generate(model) {
 
   // ---- The skin's layout for the hero renderer's analytic seams: frames along the body [E: PHOTO, the panel lines
   // across the chine and the body are at roughly these stations].
-  for (const fs of [160, 250, 286, 366, 452, 560, 652, 730, 812, 900, 1000, 1100, 1190, 1280]) ch.s(S(fs), { kind: "butt", pitch: 0 });
+  for (const fs of [160, 244, 339, 403, 560, 652, 730, 812, 900, 1000, 1100, 1190, 1280]) ch.s(S(fs), { kind: "butt", pitch: 0 });
   ch.bays({ depth: 0.004 });
   model.meta.zOf = zOf;
 }

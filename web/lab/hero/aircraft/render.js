@@ -373,7 +373,8 @@ override LOD_FADE: bool = false;
     id = ${MAT.cabin}.0;
     // Cabin-only material channel: printed faces / pointers at 1, the
     // stationary fittings' local obstruction at 0..0.5 everywhere else.
-    param = select(0.5 * i.ao.y, 1.0, kind == ${KIND.art} || m.fx.z > 0.5);
+    // inkOnly: a painted plate, whose lettering counts as printed and whose paint does not.
+    param = select(0.5 * i.ao.y, 1.0, (kind == ${KIND.art} && (m.fx.w < 0.5 || luma(albedo) > 0.10)) || m.fx.z > 0.5);
   }
   if (coat > 0.0) { id = ${MAT.clearcoat}.0; param = coat; }
   if (m.surf.w > 0.0) {
@@ -782,7 +783,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const writeMaterials = () => {
     model.materials.slice(0, MAX_MATERIALS).forEach((m, k) => {
       const em = (Array.isArray(m.emissive) ? Math.max(...m.emissive) : (m.emissive ?? 0)) * (m.lamp ? (lampLevels[m.lamp] ?? 0) : 1);
-      MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, m.panelLit ? 1 : 0, 0], k * 12);
+      MU.set([...m.baseColor, m.metallic ?? 0, m.roughness ?? 0.5, m.coat ?? 0, KIND[m.kind ?? "plain"] ?? 0, em, GRAIN[m.grain ?? "none"] ?? 0, m.f0cut ?? 0, m.panelLit ? 1 : 0, m.inkOnly ? 1 : 0], k * 12);
     });
     device.queue.writeBuffer(mbuf, 0, MU);
   };

@@ -1,10 +1,10 @@
 // The cockpits: the pilot's V windscreen (two flat panes either side of a centre post), the pilot's and the RSO's
 // aft-hinged clamshell canopies [SRC: Merlin p. 9, 18] with their side windows, the glazing set in behind the frames, a
-// dark cockpit under it, and the nose boom. Stations and sizes: lines.js COCKPITS [E: PHOTO].
+// dark cockpit under it, and the nose boom. Stations and sizes: lines.js COCKPITS [P976].
 //
 // The canopies are the upper skin's own loft inside their outlines (so they close flush), cut out of the skin with a
 // 4 mm gap, each its own part hinged at its aft edge: input `canopy.pilot` / `canopy.rso` (rad, 0 closed).
-import { add, sub, mul, unit, cross, linspace, merge, sdRoundRect, sdPolygon, DEG } from "../geom/kernel.js";
+import { add, sub, mul, unit, cross, linspace, merge, sdRoundRect, sdRoundPolygon, DEG } from "../geom/kernel.js";
 import { B, S, BOOM, COCKPITS, hRef } from "./lines.js";
 import { skinAt } from "./shape.js";
 import { zOf } from "./body.js";
@@ -13,12 +13,12 @@ export const GAP = 0.004;
 const C = COCKPITS;
 /** Signed distances in plan (s, |z|), positive inside. */
 export const sdCanopy = (k, s, az) => { const c = C[k].canopy; return -sdRoundRect(s - (c.s0 + c.s1) / 2, az, (c.s1 - c.s0) / 2, c.half, 0.06); };
-export const sdWindow = (k, s, az) => { const w = C[k].window; return -sdRoundRect(s - (w.s0 + w.s1) / 2, az - (w.z0 + w.z1) / 2, (w.s1 - w.s0) / 2, (w.z1 - w.z0) / 2, w.r); };
-export const sdWindscreen = (s, az) => -sdPolygon(s, az, C.windscreen, 0.012);
+export const sdWindow = (k, s, az) => { const w = C[k].window; return -sdRoundPolygon(s, az, w.poly, w.r); };
+export const sdWindscreen = (s, az) => -sdRoundPolygon(s, az, C.windscreen, 0.010);
 /** What the skin keeps (positive): everything but the canopies (less their gap) and the windscreen's panes. */
 export const skinClip = (s, az) => Math.min(-sdCanopy("pilot", s, az) - GAP / 2, -sdCanopy("rso", s, az) - GAP / 2, -sdWindscreen(s, az));
 /** Stations the skin's grid should carry finely (the cockpits' outlines). */
-export const FINE = [S(282), S(458)];
+export const FINE = [3.55, 7.75];
 
 const topAt = (s, z) => B(s, skinAt(s, z).top, z);
 /** The upper skin's outward normal at (s, z) (B), by differences. */
@@ -35,17 +35,17 @@ export function generate(model) {
     const us = linspace(s0, s1, Math.max(6, Math.round((s1 - s0) / ds))), vs = linspace(z0, z1, Math.max(6, Math.round((z1 - z0) / dz)));
     part.surface((s, z) => sub(topAt(s, z), mul(nTop(s, z), depth)), us, vs, { mat: M("glass"), clip });
   };
-  // The cockpit's inside, seen through the glazing: a dark tub 0.35 m under the skin [E].
+  // The cockpit's inside, seen through the glazing: a dark tub at the consoles' height [P976: 0.44 m under the photographs' viewpoint].
   const tub = model.part("cockpitTub", { group: "interior", only: "outside" });   // the pilot sees cockpit.js's instead
   const tubOf = (s0, s1, half) => {
     const us = linspace(s0, s1, Math.max(6, Math.round((s1 - s0) / (0.04 / D)))), vs = linspace(-half, half, Math.max(6, Math.round(2 * half / (0.03 / D))));
-    tub.surface((s, z) => sub(topAt(s, z), mul(nTop(s, z), 0.30 + 0.25 * (1 - (z / half) ** 2))), us, vs, { mat: M("cockpitDark") });
+    tub.surface((s, z) => B(s, 0.52 + 0.25 * (z / half) ** 4, z), us, vs, { mat: M("cockpitDark") });   // level with the consoles, its sides turned up
   };
-  tubOf(S(286), S(366), 0.40); tubOf(S(392), S(452), 0.41);
+  tubOf(3.75, 5.96, 0.46); tubOf(6.04, 7.62, 0.46);
 
   // ---- The windscreen's panes (fixed).
   const ws = model.part("windscreenGlass", { transparent: true });
-  for (const sg of [-1, 1]) glassOf(ws, S(288), S(313), sg > 0 ? 0.02 : -0.34, sg > 0 ? 0.34 : -0.02, (s, z) => sdWindscreen(s, Math.abs(z)) + 0.006);
+  for (const sg of [-1, 1]) glassOf(ws, 3.72, 4.32, sg > 0 ? 0.02 : -0.30, sg > 0 ? 0.30 : -0.02, (s, z) => sdWindscreen(s, Math.abs(z)) + 0.006);
   // The windscreen's frame edges: a seal turned in at each pane's opening, on the skin (body.js trims the panes out).
 
   // ---- The canopies.

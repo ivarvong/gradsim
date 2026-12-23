@@ -16,6 +16,8 @@ import { C172_PANEL, PANEL_AXES, panelX } from "./panel-layout.js";
 import { addC172Interior, bezelSegments, occludedInstruments } from "./c172-interior.js";
 import { NAV_FACE } from "../nav.js";
 import * as SR71FACES from "./sr71.js";
+import { PLANES, PLATES, CONSOLES, SOLIDS, CENTRE } from "./sr71-976.js";
+import { PANEL_976 } from "./sr71-faces.js";
 
 const VS = `#version 300 es
 in vec3 a_pos; in vec3 a_normal; in vec2 a_uv; in float a_mat;
@@ -432,15 +434,16 @@ const norm = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l
  * `d` (m), the atlas cell { x, y, size } of `atlasSize`; `shape` "round" or [width, height] (m) for rectangular ones.
  * Adds the face 2 mm proud of the panel at `c`, a bezel ring whose lip stands 12 mm out (so the face sits recessed
  * behind it) and the cover glass under the lip. `well` (m) sinks the face into the panel instead, with the lip
- * 3 mm proud: the Cessna's panel has holes, so the face stays visible at the bottom of the well. Pure geometry.
+ * 3 mm proud: the Cessna's panel has holes, so the face stays visible at the bottom of the well. `rims`: the lip's and the
+ * bezel's outer radius over the face's, where instruments stand rim to rim. Pure geometry.
  */
-export function addInstrument(g, { c, u, w, n, d, cell, atlasSize, shape = "round", well = 0, segments = 24, profile = 0 }) {
+export function addInstrument(g, { c, u, w, n, d, cell, atlasSize, shape = "round", well = 0, segments = 24, profile = 0, rims = null }) {
   const faceLift = well > 0 ? -well : 0.002, lipLift = well > 0 ? 0.003 : 0.012, glassLift = well > 0 ? 0.001 : 0.009;
   const back = mul(n, faceLift), r = d / 2;
   const uv = (x, y) => [(cell.x + (x * 0.5 + 0.5) * cell.size) / atlasSize[0], (cell.y + (y * 0.5 + 0.5) * cell.size) / atlasSize[1]];
   if (shape === "round") {
     const K = segments, ring = [], rim = [], top = [], uvs = [];
-    const lipR = well > 0 ? 1.16 : 1.04, rimR = well > 0 ? 1.20 : 1.12, rimLift = well > 0 ? 0.002 : 0;
+    const [lipR, rimR] = rims ?? (well > 0 ? [1.16, 1.20] : [1.04, 1.12]), rimLift = well > 0 ? 0.002 : 0;
     for (let k = 0; k < K; k++) {
       const a = 2 * Math.PI * k / K, ca = Math.cos(a), sa = Math.sin(a);
       ring.push(addv(addv(c, back), addv(mul(u, ca * r), mul(w, sa * r)))); uvs.push(uv(ca, sa));
@@ -563,70 +566,54 @@ function tubeAlong(g, a, b, rx, ry, m, kN = 6) {
 }
 
 
-/** The SR-71's forward cockpit: the centre instrument panel after Figure 1-12, scaled 0.6 mm per pixel of the scan
- * (1,160 px wide: 0.70 m), 0.72 m ahead of the eye with its top 0.16 m below it, leaning back 15 degrees (APPROXIMATE);
- * glareshield coaming over it; the right side panel (Figure 1-13) with the fuel quantity and centre-of-gravity
- * indicators; consoles either side. `eye`: the pilot's eye in body axes (bake/aircraft.py header). */
+/** The SR-71's forward cockpit, a lighter copy of the WebGPU one from the same measurements of 61-7976 (sr71-976.js): the
+ * centre and side panels with every instrument in its measured place and size, the pedestal, the consoles, the glareshield's
+ * wings and hood, the stick, the throttles and the windscreen's frame. No switches and no lettering. The photographs'
+ * viewpoint stands 160 mm under the pilot's eye (lab/hero/aircraft/sr71/cockpit.js VIEWPOINT). `eye`: the pilot's eye in
+ * body axes, forward, right, down (bake/aircraft.py header). */
 export function sr71Cockpit(eye) {
-  const P = SR71FACES.SR71_PANEL;
-  const atlas = packAtlas(P.map(([id, , , , size]) => ({ id, size })), 1024);
-  const g = geometry();
-  const tilt = 15 * Math.PI / 180, S = 0.0006;
-  const fwd = [1, 0, 0], down = [0, 0, 1], right = [0, 1, 0];
-  const wv = norm(addv(mul(down, Math.cos(tilt)), mul(fwd, -Math.sin(tilt))));       // down the panel
-  const nrm = norm(cross(wv, right));                                                  // towards the pilot
-  const origin = addv(eye, addv(mul(fwd, 0.72), mul(down, 0.16)));
-  const at = (fx, fy, lift = 0) => addv(addv(origin, addv(mul(right, (fx - 750) * S), mul(wv, (fy - 330) * S))), mul(nrm, lift));
-  // Panel outline (scan pixels), its face and a 4 cm return behind its edge.
-  const outline = [[165, 1305], [165, 660], [300, 600], [440, 590], [440, 480], [560, 330], [860, 330], [1040, 560], [1330, 600], [1330, 1305]];
-  g.fan(at(750, 900), outline.map(([x, y]) => at(x, y)), nrm, 0);
-  for (let k = 0; k < outline.length; k++) {
-    const a = outline[k], b = outline[(k + 1) % outline.length];
-    g.quad(at(...a), at(...b), addv(at(...b), mul(nrm, -0.04)), addv(at(...a), mul(nrm, -0.04)), norm(cross(sub(at(...b), at(...a)), nrm)), 0);
+  const P = SR71FACES.SR71_PANEL, atlas = packAtlas(P.map(([id, size]) => ({ id, size })), 1024), g = geometry();
+  const at = ([r, d, a]) => [eye[0] + a / 1000, eye[1] + (r - CENTRE) / 1000, eye[2] + 0.160 + d / 1000], dir = ([r, d, a]) => [a, r, d];
+  const plane = (k) => { const [o, x, y, n] = PLANES[k]; return { at: (u, v, back = 0) => at(o.map((q, j) => q + x[j] * u + y[j] * v + n[j] * back)), u: dir(x), w: dir(y), n: mul(dir(n), -1) }; };
+  const plate = (k, pts, m = 0, back = 6, depth = 30) => {
+    const f = plane(k), c = pts.reduce((q, p) => [q[0] + p[0] / pts.length, q[1] + p[1] / pts.length], [0, 0]);
+    g.fan(f.at(...c, back), pts.map((p) => f.at(...p, back)), f.n, m);
+    for (let j = 0; j < pts.length; j++) { const a = pts[j], b = pts[(j + 1) % pts.length], A = f.at(...a, back), B = f.at(...b, back), out = norm(cross(sub(B, A), f.n)); g.quad(A, B, f.at(...b, back + depth), f.at(...a, back + depth), out, m); }
+  };
+  for (const k of ["M", "L", "R"]) plate(k, PLATES[k]);
+  plate("P", PLATES.P, 0, 0);
+  for (const [id] of P) {
+    const i = PANEL_976[id], f = plane(i.plane), fl = i.flange, square = id === "tdi" || id === "aoa", back = i.plane === "S" ? 0 : 2;
+    if (fl && !square) { const [x, y, w, h] = fl; plate(i.plane, [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]], 2, back, i.plane === "S" ? 45 : 4); }
+    const c = square ? f.at(fl[0], fl[1], back) : f.at(i.x, i.y, back);
+    addInstrument(g, { c, u: f.u, w: f.w, n: f.n, d: i.d / 1000, cell: atlas.cells[id], atlasSize: atlas.size, shape: square ? [fl[2] / 1000, fl[3] / 1000] : "round", rims: [1.0, 1.02] });
   }
-  // Glareshield coaming: from the panel's top edge forward and up to the windscreen's sill (ILLUSTRATIVE depth).
-  const topEdge = [[165, 660], [300, 600], [440, 590], [440, 480], [560, 330], [860, 330], [1040, 560], [1330, 600]];
-  for (let k = 0; k + 1 < topEdge.length; k++) {
-    const a = at(...topEdge[k], 0.01), b = at(...topEdge[k + 1], 0.01);
-    const lift = (p) => addv(p, addv(mul(fwd, 0.28), mul(down, -0.035)));
-    g.quad(a, b, lift(b), lift(a), [0, 0, -1], 4);
+  // Consoles, each a box between its measured edges.
+  for (const k of ["LC", "RC"]) { const [x0, x1] = CONSOLES[k].x, y0 = k === "RC" ? -427 : -205; plate(k, [[x0, y0], [x1, y0], [x1, 420], [x0, 420]], 0, 0, 90); }
+  // The glareshield: its two wings, the hood over the standby attitude indicator, and coaming out to the sills.
+  const poly = (pts, n, m) => { const q = pts.map(at); g.fan(q.reduce((c, p) => c.map((x, j) => x + p[j] / q.length), [0, 0, 0]), q, n, m); };
+  for (const s of ["wingL", "wingR"]) poly(SOLIDS[s], norm([-1, 0, 0.1]), 4);
+  const hood = SOLIDS.hood.map(at), front = hood.map((p) => addv(p, [0.13, 0, 0]));
+  for (let k = 0; k + 1 < 6; k++) g.quad(hood[k], hood[k + 1], front[k + 1], front[k], norm(cross(sub(hood[k + 1], hood[k]), [1, 0, 0])), 4);
+  // The stick: shaft, guard ring and ball; its grip a stub.
+  const ring = ([r, d, a], rad) => Array.from({ length: 10 }, (_, k) => at([r + rad * Math.cos(k * Math.PI / 5), d, a + rad * Math.sin(k * Math.PI / 5)]));
+  const st = SOLIDS.stick, R = SOLIDS.stickR;
+  for (const [i, j, a, b] of [[0, 1, 22, 20], [1, 3, 20, R[0]], [3, 4, R[0], R[0]], [4, 5, R[0], R[1]], [5, 6, R[1], R[2]], [6, 7, R[2], R[2]], [7, 8, R[2], R[3]], [8, 9, R[3], R[4]], [9, 10, R[4], R[4]]]) g.strip(ring(st[j], b), ring(st[i], a), 4);
+  // The throttle quadrant's drum and the grips on it.
+  const [[dx, dd, da], dr] = SOLIDS.drum, far = SOLIDS.drumFar[0][0], hoop = (x) => Array.from({ length: 24 }, (_, k) => at([x, dd + dr * Math.cos(k * Math.PI / 12), da + dr * Math.sin(k * Math.PI / 12)]));
+  g.strip(hoop(far), hoop(dx), 5); g.fan(at([dx, dd, da]), hoop(dx), [0, 1, 0], 5);
+  const [g0, , g2] = SOLIDS.grips, grip = (c, r) => Array.from({ length: 12 }, (_, k) => at([c[0], c[1] + r * Math.cos(k * Math.PI / 6), c[2] + r * Math.sin(k * Math.PI / 6)]));
+  g.strip(grip(g0, 16), grip(g2, 16), 5); g.fan(at(g2), grip(g2, 16), [0, 1, 0], 5);
+  // The windscreen's post and aft frame, and the sills: the corners solved from the outside photographs (lab/hero/aircraft/sr71/
+  // lines.js COCKPITS), less the liner. They stay ahead of the eye's test limit (eye.x - 0.6).
+  const F = (s, h, z) => [eye[0] + 4.88 - s, eye[1] + z, eye[2] - (h - 1.18)];
+  tubeAlong(g, F(3.64, 0.89, 0), F(4.24, 1.29, 0), 0.016, 0.022, 5, 4);
+  for (const z of [-1, 1]) {
+    tubeAlong(g, F(4.38, 1.25, z * 0.04), F(4.44, 0.90, z * 0.30), 0.016, 0.026, 5, 4);
+    tubeAlong(g, F(4.44, 0.90, z * 0.30), F(5.10, 0.90, z * 0.44), 0.014, 0.016, 5, 4);
+    tubeAlong(g, F(5.10, 0.90, z * 0.44), F(5.44, 0.95, z * 0.44), 0.014, 0.016, 5, 4);
   }
-  // Instruments.
-  for (const [id, fx, fy, dpx, , where] of P) {
-    if (where === "side") continue;
-    const shape = id === "tdi" ? [dpx * S * 0.95, dpx * S * 0.95] : "round";
-    addInstrument(g, { c: at(fx, fy), u: right, w: wv, n: nrm, d: dpx * S, cell: atlas.cells[id], atlasSize: atlas.size, shape });
-  }
-  // Right side panel (Figure 1-13), angled 40 degrees inward beside the main panel: fuel quantity and CG.
-  const sideA = at(1330, 640), sideB = at(1330, 1300);
-  const inward = norm(addv(mul(right, -Math.sin(0.7)), mul(fwd, -Math.cos(0.7))));
-  const along = norm(addv(mul(right, Math.cos(0.7)), mul(fwd, -Math.sin(0.7))));
-  const sp = (s, t) => addv(addv(sideA, mul(along, s)), mul(sub(sideB, sideA), t));
-  g.quad(sp(0, 0), sp(0.3, 0), sp(0.3, 1), sp(0, 1), inward, 0);
-  addInstrument(g, { c: addv(sp(0.13, 0.25), mul(inward, 0.002)), u: along, w: norm(sub(sideB, sideA)), n: inward, d: 0.11, cell: atlas.cells.fuel, atlasSize: atlas.size });
-  addInstrument(g, { c: addv(sp(0.11, 0.55), mul(inward, 0.002)), u: along, w: norm(sub(sideB, sideA)), n: inward, d: 0.075, cell: atlas.cells.cg, atlasSize: atlas.size });
-  // Consoles left and right (Figure 1-13's sketch), at the sill line under the canopy rails (ILLUSTRATIVE).
-  for (const sd of [-1, 1]) {
-    const y0 = sd * 0.30, y1 = sd * 0.42, z = eye[2] + 0.42;
-    g.quad([eye[0] + 0.55, y0, z], [eye[0] - 0.5, y0, z], [eye[0] - 0.5, y1, z - 0.08], [eye[0] + 0.55, y1, z - 0.08], [0, -sd * 0.3, -1], 0);
-  }
-  // Control stick (ILLUSTRATIVE): a column between the knees.
-  const st = (p) => Array.from({ length: 8 }, (_, k) => [p[0] + 0.016 * Math.cos(k * Math.PI / 4), p[1] + 0.016 * Math.sin(k * Math.PI / 4), p[2]]);
-  g.strip(st([eye[0] + 0.42, 0, eye[2] + 0.62]), st([eye[0] + 0.36, 0, eye[2] + 0.30]), 4);
-  // Canopy frame around the windscreen. Thin, so it stays inside the aircraft triangle budget. The rails run aft but
-  // stay ahead of the eye's test limit (eye.x - 0.6).
-  const ex = eye[0], ez = eye[2];
-  tubeAlong(g, [ex + 0.88, -0.30, ez + 0.02], [ex + 0.52, -0.32, ez - 0.32], 0.016, 0.022, 5, 4);
-  tubeAlong(g, [ex + 0.88, 0.30, ez + 0.02], [ex + 0.52, 0.32, ez - 0.32], 0.016, 0.022, 5, 4);
-  tubeAlong(g, [ex + 0.52, -0.32, ez - 0.32], [ex + 0.52, 0.32, ez - 0.32], 0.018, 0.014, 5, 4);
-  tubeAlong(g, [ex + 0.52, -0.32, ez - 0.24], [ex - 0.20, -0.28, ez - 0.16], 0.012, 0.016, 5, 4);
-  tubeAlong(g, [ex + 0.52, 0.32, ez - 0.24], [ex - 0.20, 0.28, ez - 0.16], 0.012, 0.016, 5, 4);
-  // Seat bolsters, one each side of the stick, below the consoles.
-  for (const sd of [-1, 1]) {
-    const y = sd * 0.16;
-    g.quad([ex + 0.08, y, ez + 0.48], [ex + 0.42, y, ez + 0.38], [ex + 0.42, y + sd * 0.14, ez + 0.50], [ex + 0.08, y + sd * 0.16, ez + 0.62], [0, -sd, -0.35], 5);
-  }
-  return { id: "sr71", atlas, cells: P.map(([id, , , , size]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [0.8, 0.32, 0.26], cabin: [0.22, 0.2, 0.022, 1], sets: [{ FACES: SR71FACES.FACES, LIVE: SR71FACES.LIVE, KEYS: SR71FACES.KEYS }] };
+  return { id: "sr71", atlas, cells: P.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [0.8, 0.32, 0.26], cabin: [0.22, 0.2, 0.022, 1], sets: [{ FACES: SR71FACES.FACES, LIVE: SR71FACES.LIVE, KEYS: SR71FACES.KEYS }] };
 }
 
 /** The cockpit renderer for a definition from c172Cockpit / sr71Cockpit. draw(f, model, vp, readings, palette). */

@@ -210,6 +210,9 @@ ODbL too.
   document. The copy used is a scan on archive.org (marked Public Domain Mark 1.0), used only for numeric reference
   (dimensions, capacities, limits, procedures); it is not redistributed here. Proportions not in the manual were read
   from NASA photographs (NASA Image and Video Library; NASA media guidelines). The aircraft is built in code.
+  Its cockpit and the forward fuselage are one airframe, 61-7976 (National Museum of the U.S. Air Force, Dayton), measured
+  from photographs: [docs/sr71-photogrammetry.md](docs/sr71-photogrammetry.md) lists each with its author and licence, the method, the
+  errors and what no photograph shows. **No photograph and none of its pixels is in this repository**; only numbers read from them are.
 - **FAA handbooks** (Pilot's Handbook of Aeronautical Knowledge, Airplane Flying Handbook, Powerplant Handbook) and
   **NASA/NACA reports** are US-government works.
 - `oracle/ref.json` holds reference outputs computed by running JSBSim (`oracle/jsbsim_ref.py`) for comparison

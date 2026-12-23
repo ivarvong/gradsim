@@ -30,6 +30,9 @@
 //             saw-tooth radar-absorbing edge panels); p. 17, 19-20 (outer wing skin beaded chordwise over a corrugated
 //             inner skin); p. 19-20 (stub fin ~21 in above the nacelle, all-moving rudder ~75 in above the stub;
 //             ejector flaps); p. 17 (chines as fairings on a circular fuselage).
+//   [P976]    measured from photographs of 61-7976 (docs/sr71-photogrammetry.md): five cameras solved together, scale from
+//             [TMX3144]'s lip radius and the lenses; stations hold to 0.1 m at the cockpit, 0.3 m at the wing, half-breadths
+//             to 2 cm. Written as s, metres aft of the joint between the nose and its boom.
 //   [D]       derived here from cited numbers (the derivation is written beside it).
 //   [E]       estimated from public-domain NASA Dryden photographs of NASA 844 / 61-7980 and 61-7967 (ramp and flight
 //             photographs, EC9x series), proportions read off near-orthographic views; to be refined by eye.
@@ -74,16 +77,16 @@ export const teZ = (s) => Math.max(0, (DELTA.teRoot - s) * DELTA.teSlope);
 /** The real tip: the delta cut streamwise at the half span [D: chord there 1.07 m]. */
 export const TIP = { z: HALF_SPAN, le: leS(HALF_SPAN), te: teS(HALF_SPAN) };
 
-// The chine's edge ahead of the wing [E: PHOTO plan views]: [F.S., half-breadth m]. It runs out into the wing's
-// leading edge through a smooth maximum 0.9 m wide (the crank is a curve on the aircraft).
+// The chine's edge ahead of the wing [P976: both edges, traced in the photograph from above and ahead; the two sides agree to
+// 3 cm]: [s, half-breadth]. From s = 9 m it runs parallel; at 15.4 m it meets the wing's leading edge in a crank.
 export const CHINE = [
-  [102, 0.000], [125, 0.090], [150, 0.190], [200, 0.420], [250, 0.660], [300, 0.880], [400, 1.160],
-  [500, 1.400], [600, 1.620], [700, 1.830], [800, 2.040], [900, 2.250],
+  [0, 0.000], [0.21, 0.056], [0.66, 0.261], [1.18, 0.438], [1.72, 0.665], [2.29, 0.892], [2.88, 1.053], [3.50, 1.198], [4.15, 1.323],
+  [4.84, 1.443], [5.56, 1.563], [6.31, 1.656], [7.12, 1.738], [7.96, 1.800], [8.85, 1.847], [9.80, 1.870], [10.8, 1.875], [13.0, 1.880], [20.0, 1.880],
 ];
-const chineF = spline1(CHINE.map((r) => S(r[0])), CHINE.map((r) => r[1]), "mono");
+const chineF = spline1(CHINE.map((r) => r[0]), CHINE.map((r) => r[1]), "mono");
 const smaxk = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; };
 /** The planform's leading edge (chine, then the wing's) at station s, up to the tip. */
-export const edgeZ = (s) => (s <= 0 ? 0 : Math.min(HALF_SPAN, smaxk(chineF(s), leZ(s), 0.9 * smooth(0, 4, s) + 1e-3)));
+export const edgeZ = (s) => (s <= 0 ? 0 : Math.min(HALF_SPAN, smaxk(chineF(s), leZ(s), 0.12)));
 export const chineAt = (s) => chineF(s);
 
 /** The half planform's outline as a closed polyline [[s, z], ...] (z >= 0) and each segment's kind ("edge" chine and
@@ -100,19 +103,24 @@ export function planformOutline() {
 
 // ---- Fuselage body ----------------------------------------------------------------------------------------------------
 // A circular fuselage carrying the chines as fairings [SRC: Merlin p. 17], 1.626 m across at its largest [SRC: Kock
-// Table I p. 20]. Its centre line is 1.2 deg nose-up to the wing reference plane [SRC: Moes02 p. 5], so ahead of the
+// Table I p. 20]. Ahead of F.S. 350 the crown and the keel are the side photograph's [P976]. Its centre line is 1.2 deg nose-up to the wing reference plane [SRC: Moes02 p. 5], so ahead of the
 // wing the body, the chines and the nose ride on a plane tilted up from the wing's: `hRef(s)` [D]. Radii along the
 // length and the centre's height above the chine plane [E: PHOTO side and front views].
 export const FUS_D = 1.626;
 export const BODY = [
   // F.S.   radius  centre above the chine plane
   [102,    0.000, 0.00],
-  [125,    0.062, 0.010],
-  [160,    0.150, 0.025],
-  [220,    0.280, 0.045],
-  [300,    0.430, 0.070],
-  [400,    0.590, 0.090],
-  [500,    0.700, 0.100],
+  [118.9, 0.071, 0.017],
+  [142.6, 0.188, 0.034],
+  [167.7, 0.306, 0.049],
+  [193.7, 0.408, 0.072],
+  [221.3, 0.491, 0.094],
+  [235.9, 0.521, 0.104],
+  [281.5, 0.575, 0.147],
+  [312.6, 0.590, 0.160],
+  [345.3, 0.605, 0.160],
+  [430,    0.660, 0.145],
+  [500,    0.720, 0.120],
   [600,    0.770, 0.105],
   [700,    0.805, 0.105],
   [800,    0.813, 0.100],
@@ -136,37 +144,29 @@ const bodyAt0 = (s) => { const r = Math.max(0, bodyF[0](s)), c = bodyF[1](s), fl
 const S_HINGE = S(730);
 export const hRef = (s) => { const d = Math.max(0, S_HINGE - s), w = 2.0; return Math.tan(1.2 * DEG) * (d > w ? d - w / 2 : d * d / (2 * w)); };
 
-// The canopies' hump over the body: [F.S., half-width, height of its top above the body's centre]. The pilot's V
-// windscreen from F.S. 286, his canopy to F.S. 365; the RSO's canopy F.S. 392-452; then the dorsal fairing falls to the
-// body's crown [SRC: Merlin p. 9 for the arrangement; E: PHOTO for the stations and heights].
+// The canopies and the spine behind them [P976: the crown in the side photograph; the section from the windows' and the open
+// canopy's corners]: [s, top above the wing plane, rho, m]. Across, the hump falls as sqrt(rho^2 + (m z)^2) - rho: round on
+// top, then straight sides. Ahead it is cut down to the V windscreen's plane (COCKPITS.vee).
 export const CANOPY = [
-  [270, 0.00, 0.40],
-  [286, 0.20, 0.47],
-  [310, 0.36, 0.70],
-  [335, 0.42, 0.86],
-  [365, 0.44, 0.90],
-  [392, 0.44, 0.88],
-  [420, 0.44, 0.89],
-  [452, 0.43, 0.87],
-  [500, 0.38, 0.80],
-  [600, 0.26, 0.74],
-  [700, 0.15, 0.71],
-  [780, 0.00, 0.69],
+  [3.30, 1.340, 0.25, 1.35], [4.20, 1.340, 0.25, 1.35], [4.53, 1.360, 0.25, 1.35], [4.92, 1.394, 0.25, 1.35], [5.40, 1.403, 0.25, 1.35], [6.20, 1.402, 0.25, 1.33],
+  [7.02, 1.370, 0.26, 1.28], [7.93, 1.323, 0.28, 1.20], [8.90, 1.275, 0.30, 1.12], [10.4, 1.235, 0.33, 1.00], [12.1, 1.187, 0.36, 0.92], [14.0, 1.124, 0.40, 0.85],
+  [16.0, 1.068, 0.45, 0.80], [17.5, 1.010, 0.50, 0.80],
 ];
-const canF = [1, 2].map((j) => spline1(CANOPY.map((r) => S(r[0])), CANOPY.map((r) => r[j]), "mono"));
+const canF = [1, 2, 3].map((j) => spline1(CANOPY.map((r) => r[0]), CANOPY.map((r) => r[j]), "mono")), CAN_END = CANOPY[CANOPY.length - 1][0];
 const canCache = new Map();
-export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; if (canCache.size > 4096) canCache.clear(); const v = canopyAt0(s); canCache.set(s, v); return v; };
-const canopyAt0 = (s) => (s < S(CANOPY[0][0]) || s > S(CANOPY[CANOPY.length - 1][0]) ? { cw: 0, ch: 0 } : { cw: canF[0](s), ch: canF[1](s) });
-/** The cockpits [SRC: Merlin p. 9, 18: a V windscreen, aft-hinged clamshell canopies for the pilot and the RSO; E: PHOTO
- *  for every station and size]. The windscreen is two flat panes either side of a centre post: the canopy's hump is
- *  cut down to the plane h = h0 + rise (s - s0) - fall |z| above the body's centre there. Openings are given in plan,
- *  (s, |z|) on the upper skin. */
+export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; if (canCache.size > 4096) canCache.clear(); const v = s < CANOPY[0][0] || s > CAN_END + 3 ? null : { top: canF[0](Math.min(s, CAN_END)) - 0.10 * Math.max(0, s - CAN_END), rho: canF[1](Math.min(s, CAN_END)), m: canF[2](Math.min(s, CAN_END)) }; canCache.set(s, v); return v; };
+/** The cockpits [SRC: Merlin p. 9, 18: a V windscreen, aft-hinged clamshell canopies for the pilot and the RSO; P976 for the
+ *  stations, corners and slopes]. The windscreen is two flat panes either side of a centre post: the hump is cut down to the
+ *  plane h = h0 + rise (s - s0) - fall |z|, and between the panes the post stands proud of them, up to 9 cm at its top, and runs
+ *  out into the canopy's crown. Openings are given in plan, corners (s, |z|) on the upper skin. The RSO's window is
+ *  from the side photograph alone; where the two canopies meet, and the RSO's ends, is read to 0.3 m at best [E]. */
 export const COCKPITS = {
-  vee: { s0: S(286), s1: S(314), rise: 0.60, fall: 0.40, h0: 0.47 },
-  windscreen: [[S(289.5), 0.030], [S(312.0), 0.030], [S(312.0), 0.300], [S(291.5), 0.135]],
-  pilot: { canopy: { s0: S(314.5), s1: S(366), half: 0.405 }, window: { s0: S(318.5), s1: S(361), z0: 0.115, z1: 0.385, r: 0.05 } },
-  rso: { canopy: { s0: S(393), s1: S(452), half: 0.415 }, window: { s0: S(404), s1: S(431), z0: 0.235, z1: 0.392, r: 0.04 } },
+  vee: { s0: 3.61, s1: 4.75, rise: 0.50, fall: 1.20, h0: 0.915, post: { h0: 0.900, rise: 0.69, half: 0.012, side: 5 } },
+  windscreen: [[3.76, 0.034], [4.272, 0.036], [4.276, 0.261]],
+  pilot: { canopy: { s0: 4.375, s1: 5.98, half: 0.527 }, window: { poly: [[4.448, 0.071], [4.918, 0.214], [5.046, 0.397], [4.461, 0.307]], r: 0.012 } },
+  rso: { canopy: { s0: 6.02, s1: 7.65, half: 0.54 }, window: { poly: [[6.26, 0.200], [6.67, 0.170], [6.74, 0.290], [6.25, 0.368]], r: 0.03 } },
 };
+for (const k of ["pilot", "rso"]) { const w = COCKPITS[k].window, at = (j, f) => f(...w.poly.map((p) => p[j])); Object.assign(w, { s0: at(0, Math.min), s1: at(0, Math.max), z0: at(1, Math.min), z1: at(1, Math.max) }); }
 
 // ---- Nacelles -------------------------------------------------------------------------------------------------------
 // Centre line at W.S. 170 [SRC: TMX2880 Table 3 p. 10: the nacelle's test points], its structure W.S. 134-206 (so the
