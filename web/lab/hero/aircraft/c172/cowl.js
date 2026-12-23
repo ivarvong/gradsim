@@ -3,13 +3,13 @@
 // spinner's backplate turns in), and the cowl's panel layout on the fuselage chart (nose bowl joint, the split line
 // with its quarter-turn fasteners, the firewall joint, the oil filler door). [E]: placed from photographs.
 import { linspace, cosspace, merge } from "../geom/kernel.js";
-import { X, Y, IN, skin, gAtY, gAtZ, NOSE_FACE_FS, COWL } from "./lines.js";
+import { X, Y, IN, skin, gAtY, gAtZ, NOSE_FACE_FS, COWL, noseLean } from "./lines.js";
 
 export function cowl(model, ctx) {
   const M = (n) => model.mat(n), fus = model.part("fuselage"), d = model.detail;
   const xf = COWL.faceX, c = [xf, COWL.shaftHole.c[1], 0];
   // ---- The face: from the thrust line out to the lip's inner edge, crowned a few millimetres, trimmed at the openings.
-  const face = (u, g) => { const p = skin(xf, g); return [xf + COWL.dome(u), c[1] + (p[1] - c[1]) * u, c[2] + (p[2] - c[2]) * u]; };
+  const face = (u, g) => { const p = skin(xf, g), y = c[1] + (p[1] - c[1]) * u; return [xf + COWL.dome(u) - noseLean(xf, y), y, c[2] + (p[2] - c[2]) * u]; };
   const us = merge([linspace(0.30, 1, Math.round(64 * Math.sqrt(d))), cosspace(0.9, 1, 6)]), gs = linspace(-1, 1, Math.round(360 * Math.sqrt(d)));
   const { loops } = fus.surface(face, us, gs, { mat: M("fibreglass"), clip: (u, g) => { const p = face(u, g); return COWL.sd(p[2], p[1]); } });
   const lens = model.part("lensNose", { transparent: true });

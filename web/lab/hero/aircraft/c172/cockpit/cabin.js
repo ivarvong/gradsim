@@ -67,7 +67,9 @@ export function generate(model) {
   const d = model.detail, M = (n) => model.mat(n), q = Math.sqrt(d);
   const I = { group: "interior" };
   const cab = model.part("cabin", I), fine = 0.013 / q;
-  const floorWL = (fs) => FLOOR_WL + 0.72 * 0.9 * Math.log(1 + Math.exp((11 - fs) / 0.9));   // the toe board rises to the firewall
+  // The toe board rises to the firewall; aft of the rear seat the floor rises with the belly, 2.3 in above it (the
+  // measured belly line, lines.js [NASA], climbs through WL -11 by FS 105).
+  const floorWL = (fs) => FLOOR_WL + 0.72 * 0.9 * Math.log(1 + Math.exp((11 - fs) / 0.9)) + 0.6 * Math.log(1 + Math.exp((WL(sectionAt(fs).bot) + 2.3 - FLOOR_WL) / 0.6));
   const floorZ = (fs, wl) => Math.max(0.02, skinZ(X(fs), Y(wl)) - WALL + 0.003);
 
   // ---- The inner shell -------------------------------------------------------------------------------------------
@@ -118,13 +120,14 @@ export function generate(model) {
   // ---- Floor, toe board, firewall, baggage ----------------------------------------------------------------------------
   S(cab, (fs, t) => [X(fs), Y(floorWL(fs)), t * floorZ(fs, floorWL(fs))], linspace(1.5, 108, Math.round(140 * q)), linspace(-1, 1, Math.round(28 * q)), { mat: M("cabCarpet") }, [0, 1, 0]);
   S(cab, (t, wl) => [X(1.5), Y(wl), t * floorZ(1.5, wl)], linspace(-1, 1, 20), linspace(floorWL(1.5), WL(sectionAt(1.5).top - WALL), 32), { mat: M("cabBlanket") }, [-1, 0, 0]);
-  S(cab, (t, wl) => [X(108), Y(wl), t * floorZ(108, wl)], linspace(-1, 1, 20), linspace(FLOOR_WL, 4, 10), { mat: M("cabPlastic") }, [1, 0, 0]);
+  S(cab, (t, wl) => [X(108), Y(wl), t * floorZ(108, wl)], linspace(-1, 1, 20), linspace(floorWL(108), 4, 10), { mat: M("cabPlastic") }, [1, 0, 0]);
   S(cab, (fs, t) => [X(fs), Y(4), t * floorZ(fs, 4)], linspace(108, 142, 24), linspace(-1, 1, 20), { mat: M("cabCarpet") }, [0, 1, 0]);
   { const x = X(142), g0 = gAtWL(x, 4), c = [x, Y(4), 0]; S(cab, (t, r) => { const p = liner(x, t * g0); return [x, c[1] + (p[1] - c[1]) * r, p[2] * r]; }, linspace(-1, 1, 40), linspace(0.02, 1, 6), { mat: M("cabPlastic") }, [1, 0, 0]); }
   // Baggage floor panel (area 1), a little proud of the carpet, with its tie-down rings; the net's anchors on the wall.
-  cab.rbox(P(95, 0, FLOOR_WL + 0.2), [12.6 * IN, 0.2 * IN, 15.5 * IN], 0.004, { mat: M("cabPlastic") });
+  S(cab, (fs, t) => [X(fs), Y(floorWL(fs) + 0.4), t * 15.5 * IN], linspace(82.4, 107.6, 12), linspace(-1, 1, 4), { mat: M("cabPlastic") }, [0, 1, 0]);
+  S(cab, (h, t) => [X(82.4), Y(floorWL(82.4) + 0.4 * h), t * 15.5 * IN], [0, 1], linspace(-1, 1, 4), { mat: M("cabPlastic") }, [1, 0, 0]);
   for (const [fs, bl] of [[84, -14.5], [84, 14.5], [106, -13], [106, 13]]) {
-    const c = P(fs, bl, FLOOR_WL + 0.45);
+    const c = P(fs, bl, floorWL(fs) + 0.45);
     cab.lathe([[0.004, 0], [0.011, 0], [0.011, 0.003], [0.004, 0.004]], { origin: c, axis: [0, 1, 0], segs: 12, mat: M("steelDark") });
     loopTube(cab, Array.from({ length: 8 }, (_, k) => { const a = Math.PI * 2 * k / 8; return add(c, [0.011 * Math.cos(a), 0.012 + 0.011 * Math.sin(a), 0]); }), 0.0022, M("steel"), 6);
   }

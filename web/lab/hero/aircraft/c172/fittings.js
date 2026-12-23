@@ -73,7 +73,7 @@ export function generate(model) {
   }
   // ---- VOR/LOC: the "cat whiskers" near the fin's top: a block through the fin, a rod each side swept aft and out.
   {
-    const c = [X(238.5), Y(58.5), 0];
+    const c = [X(240), Y(64.5), 0];
     f.rbox(c, [0.036, 0.011, 0.034], 0.008, { mat: M("antennaWhite"), segs: 4 });
     for (const s of [-1, 1]) {
       const root = add(c, [-0.004, 0, s * 0.031]), dir = unit([-0.62, 0.05, s * 0.78]);

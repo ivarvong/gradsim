@@ -12,13 +12,15 @@
 //           base 5 ft 5 in, wing area 174 sq ft, propeller ground clearance 11.75 in, wing incidence +1.5 deg at the
 //           root and -1.5 at the tip, dihedral 1 deg 44 min; section 6 cabin dimensions (Figure 6-4) and the loading
 //           arrangement's stations (front seats FS 34..46, rear seat FS 73, baggage FS 82..108 and 108..142).
+//   [NASA]  measured on real aircraft, public domain: NASA NTRS 20170001234 Figure 4 (laser scan of a 172M) and NASA
+//           TP-1927 (NTRS 19820008195) Table I and Figure 1 (Langley's own 172, dimensioned three-view).
 //   [NACA]  NACA Report 460 / 824: the 2412 section's equations (kernel.js naca4), public domain.
 //   [GEOM]  web/aircraft/c172-geometry.js: the numbers this repository already derived from the above (each tagged
 //           there Q quoted / S scaled off the three-view / M measured on a simulator model / E estimated) and that the
 //           pilot's sight picture, the camera and the physics model's lever arms depend on. Kept as they are.
 //   [E]     estimated here from the three-view and from photographs of 172N/P airframes, to be refined by eye.
 import { IN, DEG, clamp, mix, smooth, spline1, naca4, arcParam, sdAll } from "../geom/kernel.js";
-import { REF_FS, REF_WL, SECTIONS as GEOM_SECTIONS, THRUST_WL, PROP_FS, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL_WL, FIN_TIP_WL,
+import { REF_FS, REF_WL, SECTIONS as GEOM_SECTIONS, THRUST_WL, PROP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY,
   EYE, SCREEN, PANEL, GLARE, CABIN } from "../../../../aircraft/c172-geometry.js";
 
 export const X = (station) => (REF_FS - station) * IN;        // B x of a fuselage station
@@ -37,7 +39,12 @@ export { IN, DEG };
  * crown and the belly are level on the centreline). Top, bottom and breadth are [GEOM]'s table (the cowl's deck line
  * and width are what the pilot sees over the glareshield); the breadth line and the two exponents are [E]: the cowl a
  * rounded box, the windscreen an arch over a square boot cowl, the cabin square below the sill with its sides leaning
- * in above, the tailcone an oval that narrows to the stinger.
+ * in above, the tailcone an oval that narrows to the rudder post.
+ * Aft of FS 44, [NASA]: two independent public-domain sources that agree to about 1.5 in. (1) A laser scan of a real
+ * 172M, side view (NASA NTRS 20170001234, Figure 4): the belly from FS 65 to the rudder post is one straight line
+ * (0.17 in rms). (2) NASA Langley's dimensioned three-view of its own 172 (NASA TP-1927, NTRS 19820008195, Figure 1),
+ * whose water line and 8.20 m length give its axes and scale; the plan view gives the half breadths. The deck behind
+ * the rear window is level at WL 21 to 22 as far as the rudder post. docs/c172-photogrammetry.md has the numbers.
  */
 export const SECTIONS = [
   // FS     top    bot   half  breadth  eUp  eLow
@@ -46,33 +53,40 @@ export const SECTIONS = [
   [-21.0,  12.8, -18.0, 19.6,  -2.5,   3.4, 3.4],
   [-9.0,   14.6, -19.5, 20.4,  -2.5,   3.8, 3.8],
   [0.0,    15.8, -20.0, 20.7,  -2.5,   4.0, 4.0],
+  // The windscreen bulges ahead of a straight line from its base to the wing [NASA three-view: WL 24.2 at FS 11, 28 at FS 16].
   [7.0,    16.6, -20.5, 21.0,   0.0,   3.6, 4.2],
-  [17.0,   26.2, -21.0, 21.3,   6.0,   2.6, 4.4],
+  [8.9,    20.6, -20.6, 21.0,   1.5,   3.2, 4.2],
+  [11.0,   23.9, -20.7, 21.1,   3.0,   2.9, 4.3],
+  [16.5,   28.0, -21.0, 21.3,   5.5,   2.7, 4.4],
+  [22.0,   31.1, -21.3, 21.3,   5.0,   2.75, 4.5],
   [27.0,   34.0, -21.5, 21.3,   4.0,   2.9, 4.6],
   [34.5,   39.0, -21.5, 21.3,   0.0,   3.6, 4.6],
-  [44.0,   40.2, -21.5, 21.3,  -2.0,   4.0, 4.6],
-  [56.0,   39.5, -21.3, 21.2,  -2.0,   4.0, 4.5],
-  [70.0,   37.7, -21.0, 21.0,  -2.0,   4.0, 4.4],
-  [90.0,   34.2, -18.5, 20.0,   0.0,   3.4, 4.0],
-  [109.0,  24.0, -13.5, 17.5,   4.0,   2.8, 3.4],
-  [133.0,  19.5,  -8.5, 13.5,   5.0,   2.6, 3.0],
-  [172.0,  16.0,  -1.0,  9.0,   7.0,   2.5, 2.8],
-  [209.0,  14.2,   3.2,  5.2,   9.0,   2.4, 2.6],
-  // The tailcone ends at the rudder post (FS 230); aft of it the stinger (a moulded cap) under the rudder.
-  [230.0,  13.5,   5.2,  3.3,   9.6,   2.3, 2.4],
-  [242.0,  12.2,   7.4,  1.9,   9.9,   2.1, 2.2],
-  [252.0,  10.8,   9.4,  0.45, 10.1,   2.0, 2.0],
+  [44.0,   40.2, -20.3, 21.3,  -2.0,   4.0, 4.6],
+  // From here aft [NASA]: see the note above the table.
+  [56.0,   39.5, -18.3, 21.3,  -1.0,   4.0, 4.5],
+  [70.0,   37.0, -16.2, 21.4,   0.0,   4.0, 4.4],
+  [83.0,   32.8, -14.3, 21.4,   1.0,   3.8, 4.2],
+  [90.0,   30.2, -13.2, 21.3,   2.0,   3.5, 4.0],
+  [97.0,   27.6, -12.2, 21.0,   3.0,   3.2, 3.8],
+  [104.0,  24.6, -11.2, 20.1,   4.0,   3.0, 3.6],
+  [111.0,  21.7, -10.1, 19.2,   5.0,   2.8, 3.4],
+  [125.0,  21.4,  -8.1, 17.3,   6.2,   2.7, 3.2],
+  [142.0,  21.3,  -5.6, 15.0,   7.6,   2.6, 3.0],
+  [172.0,  21.1,  -1.1, 11.0,  10.0,   2.5, 2.8],
+  [209.0,  20.9,   4.4,  6.0,  12.6,   2.4, 2.6],
+  // The tailcone ends at the rudder post's bulkhead; the rudder runs down behind it to the belly line.
+  [229.5,  20.7,   7.4,  3.3,  14.0,   2.4, 2.5],
 ];
 void GEOM_SECTIONS;
 /** Fuselage frames (bulkheads), FS: where the skins are riveted round the section. [E] from the type's structure as
  *  seen in photographs of bare airframes: firewall 0, door posts 17 and 65.3 [POH], baggage bulkheads 90 and 108, the
  *  tailcone's frames to the aft bulkhead at 230. */
-export const FRAMES = [0, 8.1, 17, 27.6, 44, 65.3, 90, 108, 124, 142, 156, 172, 185.5, 209, 230.2];
-export const NOSE_FS = -36.0, TAIL_FS = 252, FIREWALL_FS = 0;
+export const FRAMES = [0, 8.1, 17, 27.6, 44, 65.3, 90, 108, 124, 142, 156, 172, 185.5, 209, 228.7];
+export const NOSE_FS = -34.2, TAIL_FS = 229.5, FIREWALL_FS = 0;
 /** The nose bowl's lip: ahead of FS -37 the section turns in through a quarter ellipse `depth` long to a front face
  *  inset `inset` from the body's outline. */
 // r03: a 1.5 in roll read as a box's edge; the bowl's edge rolls over about 2.5 in in photographs of 172s [E]. The face
-// stays at FS -38.7 (the spinner's place) and is domed forward (COWL.dome).
+// stands at FS -38.8 [NASA three-view and scan: the bowl's front at -37 to -39] and is domed forward (COWL.dome).
 export const NOSE_LIP = { depth: 4.6, inset: 4.0 };
 export const NOSE_FACE_FS = NOSE_FS - NOSE_LIP.depth;
 
@@ -95,6 +109,13 @@ const quad = (sec, phi) => {
   const rho = Math.pow(Math.pow(s / sec.half, e) + Math.pow(c / b, e), -1 / e);
   return [sec.yb + (up ? 1 : -1) * rho * c, rho * s];
 };
+/** The nose bowl leans: below the spinner the chin falls away aft. Metres to move a point of the loft aft, from the
+ *  laser scan and the three-view [NASA] (chin at FS -35.7 at WL -6, -34 at WL -10, -31 at WL -13.5). The loft's own
+ *  stations stay upright, so the panel lines and the openings are laid out as before. */
+export const noseLean = (x, y) => {
+  const d = Math.max(0, Y(THRUST_WL - 1) - y), toe = 9 * IN;   // eases in over 9 in: a curve, no crease
+  return 0.60 * (d < toe ? d * d / (2 * toe) : d - toe / 2) * smooth(X(-21), X(-36), x);
+};
 const girthCache = new Map();
 function girthOf(x) {
   const key = Math.round(x * 1e6);
@@ -110,7 +131,7 @@ function girthOf(x) {
  */
 export function skin(x, g) {
   const G = girthOf(x), [y, z] = quad(G.sec, G.arc.at(Math.abs(g)));
-  return [x, y, g < 0 ? -z : z];
+  return [x - noseLean(x, y), y, g < 0 ? -z : z];
 }
 /** Half girth (m) at x: the metres of skin per unit of g there. */
 export const halfGirth = (x) => girthOf(x).arc.length;
@@ -164,9 +185,9 @@ const POST_LEAN = (SCREEN.postHeadFS - SCREEN.postFootFS) / (SCREEN.headWL - SCR
 export const OPENINGS = {
   door: { both: true, sd: (p) => sideBox(p, X(28.6), X(64.6), Y(-17.2), Y(29.8), 0.055, POST_LEAN, Y(14.2)) },
   doorWindow: { both: true, sd: (p) => sideBox(p, X(31.3), X(62.3), Y(13.2), Y(28.3), 0.06, POST_LEAN, Y(14.2)) },
-  // The aft edge leans toward the wraparound pane. Its station is at
-  // the sill, leaving a continuous post ahead of FS 91.5 at the head.
-  rearWindow: { both: true, sd: (p) => sideBox(p, X(68.3), X(83.2), Y(13.6), Y(27.8), 0.06, 0, Y(13.6), -0.035, 0.50) },
+  // [NASA] three-view: the lower aft corner is the furthest aft (FS 95.5), the edge leaning forward to FS 89.3 at the
+  // head, parallel to the front edge of the wrap-round pane behind it, with the post between them.
+  rearWindow: { both: true, sd: (p) => sideBox(p, X(67.6), X(95.8), Y(12.9), Y(25.6), 0.06, 0, Y(15.7), -0.035, -0.80) },
   baggageDoor: { side: -1, sd: (p) => sideBox(p, X(91.5), X(106.5), Y(-9.5), Y(9.5), 0.04) },
   /** The windscreen: above the deck waterline, below the top edge, ahead of the posts. */
   windscreen: {
@@ -184,7 +205,10 @@ export const OPENINGS = {
    *  crown, across the centreline. */
   backWindow: {
     centre: true,
-    sd: (p) => { const st = FS(p[0]), b = Math.abs(BL(p[2])); return sdAll([(91.5 - st) * IN, (st - 111) * IN, (b - (16.5 - (st - 91.5) * 0.12)) * IN, Y(21.5) - p[1]], 0.05); },
+    sd: (p) => {
+      const st = FS(p[0]), front = 91.4 + Math.max(0, 28.2 - WL(p[1])) * 0.90, low = 17.6 + (st - 100.7) * 0.31;   // [NASA] three-view: its front edge down the side and its sill
+      return sdAll([(front - st) * 0.74 * IN, (st - 110.4) * IN, (low - WL(p[1])) * IN, Y(18.8) - p[1]], 0.085);   // the last blunts the sharp lower corner
+    },
   },
 };
 
@@ -221,15 +245,16 @@ export const COWL = {
 /**
  * Planform [POH three-view, GEOM]: a constant 64 in chord from the root to wing station 100 (BL 100), tapering to
  * 44 in at the tip rib, BL 208 (the tip fairing carries the span to 216.5 in: 36 ft 1 in overall). The inboard
- * leading edge is unswept at FS 25.9; outboard the taper is shared [E]: 30 % at the leading edge. NACA 2412 throughout
+ * leading edge is unswept at FS 25.9; outboard the leading edge takes 0.12 m of the taper's 0.50 m [NASA TP-1927 Fig. 1]. NACA 2412 throughout
  * [TCDS/POH], incidence +1.5 deg at the root to -1.5 at the tip rib (washout over the whole span), dihedral 1 deg 44 min.
  * Flap: BL 23 to 100, the aft 30 % of chord [E], single-slotted, 0..30 deg. Aileron: BL 100 to 208, the aft 25 % [E].
  */
 export const WING = {
   rootBL: WING_STATION.rootBL, breakBL: 100, tipBL: 208, capBL: 216.5, leFS: WING_STATION.le, chordWL: WING_STATION.wl,
-  rootChord: 64, tipChord: 44, leShare: 0.30, incRoot: 1.5 * DEG, incTip: -1.5 * DEG, dihedral: (1 + 44 / 60) * DEG,
+  rootChord: 64, tipChord: 44, leShare: 0.24, incRoot: 1.5 * DEG, incTip: -1.5 * DEG, dihedral: (1 + 44 / 60) * DEG,
   flap: { fromBL: 23.5, toBL: 100, chord: 0.30 }, aileron: { fromBL: 100, toBL: 208, chord: 0.25 },
-  strut: WING_STATION.strut,
+  // The strut's head [NASA three-view, front and side], confirmed on the photograph of the scanned 172M to 2 in; the foot is [GEOM]'s.
+  strut: { foot: WING_STATION.strut.foot, head: [32.4, 97, WING_STATION.strut.head[2]] },
 };
 export const N2412 = naca4(0.02, 0.4, 0.12);
 /** The wing section at span z (m from the centreline, either sign): { le: [x, y, z] leading edge, chord (m), inc (rad) }. */
@@ -252,16 +277,18 @@ export function wingSurf(z, w) { const [cx, cy] = N2412.loop(w); return wingXY(z
 
 // ---- Tail (placements; [GEOM] and [POH three-view]) ----------------------------------------------------------------
 export const TAIL = {
-  // Horizontal: span 11 ft 4 in [POH]; root chord 47 in at the centreline, tip 28 in [E, three-view]; the leading edge
-  // sweeps, the hinge line is straight across. Chord plane WL 15.5 [GEOM]. Elevator: aft 42 % [E]; travel [TCDS] 28 up, 23 down.
-  hSpan: 136, hRootChord: 47, hTipChord: 28, hRootLeFS: 198, hHingeFS: 225.5, hWL: TAIL_WL,
-  // Fin: root at the tailcone's crown from FS 190 (its leading edge at the dorsal fillet) to the rudder post; tip WL
-  // 65.5 [GEOM: gives 8 ft 9.5 in over the wheels]; swept 35 deg at the quarter chord [E, three-view].
-  finTipWL: FIN_TIP_WL, finRootLeFS: 190, finRootChord: 58, finTipLeFS: 236, finTipChord: 28, rudderHingeRootFS: 229, rudderHingeTipFS: 250,
+  // [NASA TP-1927 Table I and Fig. 1]: span 3.45 m, root chord 1.25 m, tip chord 0.81 m, leading edge swept 0.26 m,
+  // incidence -3.5 deg (leading edge down). Station FS 200.4: the mean of the scan (202.1), the
+  // three-view (200.6) and a photograph of the scanned aircraft (199 to 200.7). Height WL 16.9 at the hinge: the mean of the laser
+  // scan and the three-view, which differ by 3.8 in. Elevator chord 19 in: Fig. 1's plan.
+  hSpan: 136, hRootChord: 49.2, hTipChord: 31.9, hSweep: 10.2, hRootLeFS: 200.4, hHingeFS: 230.6, hWL: 16.9, hInc: 3.5 * DEG,
+  // Fin and rudder [NASA], lines (FS at WL 14, FS at the tip): the scan's and the three-view's leading edges agree to
+  // 1.5 in over WL 50 to 75; the tip is WL 75.5 in the scan, 73.1 in the drawing. Rudder to the belly line.
+  finTipWL: 74.2, finLe: [187.0, 237.4], rudderHinge: [225.4, 256.4], rudderTe: [248.4, 266.4],
 };
 
 // ---- Propeller, gear, cabin references -----------------------------------------------------------------------------
-export const PROP = { hub: at(PROP_FS, 0, THRUST_WL), radius: PROP_DIAMETER_IN * IN / 2, spinnerTip: at(SPINNER_TIP_FS, 0, THRUST_WL), spinnerRadius: 4.9 * IN, thrustY: Y(THRUST_WL) };
+export const PROP = { hub: at(PROP_FS, 0, THRUST_WL), radius: PROP_DIAMETER_IN * IN / 2, spinnerTip: at(-53.3, 0, THRUST_WL)  /* [NASA]: scan -53.0, three-view -53.6 */, spinnerRadius: 4.9 * IN, thrustY: Y(THRUST_WL) };
 /** Wheels: the physics model's contact geometry [GEOM GEAR_BODY: page axes], as B points of the axle centres. */
 export const GEAR = {
   mainR: GEAR_BODY.mainR, noseR: GEAR_BODY.noseR,

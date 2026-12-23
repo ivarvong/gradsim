@@ -15,7 +15,7 @@ import { EYE as SR71_EYE, BOX as SR71_BOX } from "./sr71/cockpit.js";
 import { GEAR as SR71_GEAR, NAC as SR71_NAC, S_CG as SR71_SCG, TIP as SR71_TIP, LENGTH as SR71_LENGTH } from "./sr71/lines.js";
 import { fingerprint } from "./geom/pack.js";
 import { createAircraft as createNew } from "./render.js";
-import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL_FS, COWL } from "./c172/lines.js";
+import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL, COWL, noseLean } from "./c172/lines.js";
 import { CORE_EYE, LAMPS } from "../../../aircraft/c172-geometry.js";
 
 const QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
@@ -82,11 +82,11 @@ export function buildC172(opts = {}, prepared = null) {
     let o = 0; for (const p of b.parts) { const n = p.positions.length / 3; for (let k = 0; k < n; k++) p.ids[k * 4 + 1] = ao.bytes[o + k]; o += n; }
     baked = { ao: true };
   } else if (ao) console.warn("[aircraft] the baked occlusion is not this geometry's (re-run bake/ao.mjs); drawing without it");
-  const tip = wingAt(Z(212)).le, tailEnd = skin(X(TAIL_FS), 0);
+  const tip = wingAt(Z(212)).le, tailEnd = [X(TAIL.rudderTe[1]), Y(72), 0], lampX = COWL.faceX + 0.02 - noseLean(COWL.faceX, COWL.lamps[0].c[1]);
   // Lamps: the modules' own where they model them, else placed from the lines (the shape of data/aircraft.js lights()).
   const lights = {
-    landing: { position: [COWL.faceX + 0.02, COWL.lamps[0].c[1], COWL.lamps[0].c[0]], direction: [Math.cos(0.07), -Math.sin(0.07), 0], candela: 100000, beamDeg: 14, lensRadius: 0.055 },
-    taxi: { position: [COWL.faceX + 0.02, COWL.lamps[1].c[1], COWL.lamps[1].c[0]], direction: [Math.cos(0.21), -Math.sin(0.21), 0], candela: 20000, beamDeg: 40, lensRadius: 0.055 },
+    landing: { position: [lampX, COWL.lamps[0].c[1], COWL.lamps[0].c[0]], direction: [Math.cos(0.07), -Math.sin(0.07), 0], candela: 100000, beamDeg: 14, lensRadius: 0.055 },
+    taxi: { position: [lampX, COWL.lamps[1].c[1], COWL.lamps[1].c[0]], direction: [Math.cos(0.21), -Math.sin(0.21), 0], candela: 20000, beamDeg: 40, lensRadius: 0.055 },
     navLeft: { position: [tip[0] - 0.1, tip[1], -Z(215)], color: [1, 0.05, 0.02], lensRadius: 0.05, luminance: 300 },
     navRight: { position: [tip[0] - 0.1, tip[1], Z(215)], color: [0.05, 1, 0.35], lensRadius: 0.05, luminance: 300 },
     navTail: { position: tailEnd, color: [1, 1, 1], lensRadius: 0.04, luminance: 300 },

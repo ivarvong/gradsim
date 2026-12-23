@@ -12,7 +12,7 @@
 //
 // Part: "engine" (fixed). The tailpipe leaves the lower cowl on the right: EXHAUST gives the hole the cowl's skin needs.
 import { add, sub, mul, mad, unit, curve, linspace, frame } from "../geom/kernel.js";
-import { X, skin, skinNormal, skinY, skinZ, COWL, PROP } from "./lines.js";
+import { X, skin, skinNormal, skinY, skinZ, COWL, PROP, noseLean } from "./lines.js";
 import { surf, bolt, disc, linkOutline } from "./gear-util.js";
 import { SPIN } from "./prop.js";
 
@@ -71,7 +71,7 @@ export function generate(model) {
     if (!sm) for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; e.lathe([[0.020, 0.0105], [0.016, 0.0105]], { origin: [xRing, YC + 0.075 * Math.cos(a), 0.075 * Math.sin(a)], axis: [1, 0, 0], segs: 12, mat: M("cavity") }); }
   }
   // ---- The alternator low on the right, its pulley, the belt from the ring gear's groove.
-  const alt = [xRing - 0.012, YC - 0.185, 0.195];
+  const alt = [xRing - 0.012, YC - 0.140, 0.205];
   e.lathe([[0, -0.125], [0.050, -0.125], [0.058, -0.115], [0.058, -0.030], [0.050, -0.022], [0.022, -0.022], [0.022, -0.008], [0.036, -0.008], [0.030, 0], [0.036, 0.008], [0.014, 0.008], [0.014, 0.014], [0, 0.014]], { origin: alt, axis: [1, 0, 0], segs: 32, mat: M("aluminiumCast") });
   if (!sm) for (let k = 0; k < 12; k++) { const a = k * Math.PI / 6; e.rbox([0, 0, 0], [0.0012, 0.006, 0.030], 0.0005, { mat: M("cavity"), segs: 1, frame: frame([alt[0] - 0.072, alt[1] + 0.0585 * Math.cos(a), alt[2] + 0.0585 * Math.sin(a)], [1, 0, 0], [0, Math.cos(a), Math.sin(a)]) }); }
   {
@@ -103,7 +103,7 @@ export function generate(model) {
       e.tube(linspace(0, 1, 16).map((t) => lead(t)), 0.0042, { segs: 8, mat: M("ignitionLead"), caps: "flat" });
     }
     // Exhaust riser from the head's underside down to the muffler; the intake pipe from the sump up to the head.
-    const ex = curve([[xc + 0.030, YC - 0.075, s * 0.305], [xc + 0.032, YC - 0.17, s * 0.30], [xc - 0.02 - (xc - 1.70) * 0.5, YC - 0.30, s * 0.22], [1.69, YC - 0.345, s * 0.15]]);
+    const ex = curve([[xc + 0.030, YC - 0.075, s * 0.305], [xc + 0.032, YC - 0.17, s * 0.30], [xc - 0.05 - (xc - 1.61) * 0.5, YC - 0.285, s * 0.22], [1.60, YC - 0.345, s * 0.15]]);
     e.tube(linspace(0, 1, 14).map((t) => ex(t)), 0.0215, { segs: 16, mat: M("stainlessHeat"), caps: "flat" });
     e.lathe([[0.0215, 0], [0.034, 0.001], [0.034, 0.006], [0.0215, 0.007]], { origin: [xc + 0.030, YC - 0.082, s * 0.305], axis: [0, -1, 0], segs: 16, mat: M("stainlessHeat") });
     const inp = curve([[xc - 0.032, YC - 0.075, s * 0.300], [xc - 0.036, YC - 0.15, s * 0.27], [xc - 0.03, YC - 0.215, s * 0.17], [xc - 0.02, YC - 0.225, s * 0.10]]);
@@ -136,7 +136,7 @@ export function generate(model) {
 
   // ---- The carburettor air filter behind its intake: a pleated element in a frame, the air box behind it.
   {
-    const f = COWL.filter, xe = xFace - 0.070, hz = f.half[0] + 0.012, hy = f.half[1] + 0.012, pitch = 0.0075;
+    const f = COWL.filter, xe = xFace - noseLean(xFace, f.c[1]) - 0.070, hz = f.half[0] + 0.012, hy = f.half[1] + 0.012, pitch = 0.0075;
     const pleat = (z, y) => { return [xe + 0.0050 * Math.cos(2 * Math.PI * z / pitch), y, z]; };
     const n = Math.round(2 * hz / pitch) * 8;
     surf(e, pleat, linspace(-hz, hz, n).map((z) => f.c[0] + z), linspace(f.c[1] - hy, f.c[1] + hy, 2), { mat: M("filterFoam") }, [xe - 1, f.c[1], 0]);
@@ -147,9 +147,9 @@ export function generate(model) {
 
   // ---- Muffler and tailpipe. The pipe is a real tube at its mouth: wall, lip, a dark bore.
   {
-    e.tube([[1.69, YC - 0.36, -0.20], [1.69, YC - 0.36, 0.20]], 0.062, { segs: 24, mat: M("stainlessHeat"), caps: "round" });
+    e.tube([[1.60, YC - 0.36, -0.20], [1.60, YC - 0.36, 0.20]], 0.062, { segs: 24, mat: M("stainlessHeat"), caps: "round" });
     const E = EXHAUST, end = mad(E.exit, E.dir, 0.085);
-    const run = curve([[1.66, YC - 0.40, 0.16], [1.58, YC - 0.47, 0.16], mad(E.exit, E.dir, -0.14), mad(E.exit, E.dir, -0.06)]);
+    const run = curve([[1.585, YC - 0.40, 0.16], [1.53, YC - 0.47, 0.16], mad(E.exit, E.dir, -0.14), mad(E.exit, E.dir, -0.06)]);
     e.tube(linspace(0, 1, 14).map((t) => run(t)), E.radius, { segs: 24, mat: M("stainlessHeat"), caps: "none" });
     const lat = { origin: end, axis: E.dir, segs: 32 };
     e.lathe([[E.radius, -0.146], [E.radius, -0.0008], [E.radius - 0.0005, 0], [E.radius - 0.0013, 0]], { ...lat, mat: M("stainlessHeat") });

@@ -78,7 +78,7 @@ export function generate(model) {
     for (const a0 of [0, Math.PI]) { let da = a - a0; da = Math.atan2(Math.sin(da), Math.cos(da)); m = Math.min(m, sdRoundRect(p[0] - (SPIN.plane - 0.05), da * SPIN.r, 0.05 + slotW / 2 + 0.004, slotW / 2, slotW / 2)); }
     return m;
   };
-  const ts = merge([linspace(0, Math.min(0.5, tp * 2.6), Math.round(34 * d)), cosspace(Math.min(0.5, tp * 2.6), 1, Math.round(30 * d), 0.4)]), as = linspace(0, 2 * Math.PI, Math.round(120 * d));
+  const ts = merge([linspace(0, Math.min(0.5, tp * 2.6), Math.round(24 * d)), cosspace(Math.min(0.5, tp * 2.6), 1, Math.round(22 * d), 0.4)]), as = linspace(0, 2 * Math.PI, Math.round(84 * d));
   const cen = (t) => [SPIN.base + t * L, SPIN.y, 0];
   const sr = surf(spinner, shell(0), ts, as, { mat: M("spinnerPaint"), clip: slot(shell(0)) }, cen);
   for (const loop of sr.loops) spinner.rim(loop, [[0, 0], [0.0003, -0.0004], [0.0003, -0.0016]], { mat: M("aluminium") });
