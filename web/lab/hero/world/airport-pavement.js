@@ -18,7 +18,7 @@
 // into the albedo towards the antisolar direction (FAKED: capped at albedo 1).
 import { shader, tex, mipCount } from "../gpu.js";
 import { FRAME_WGSL } from "../shaders/common.js";
-import { GBUF_WGSL } from "../terrain.js";
+import { GBUF_WGSL, CLIP_S0 } from "../terrain.js";
 import { unionDistance, signedDistance, encodeField, runwayPaint } from "../../../airport.js";
 import { rnd } from "./airport-data.js";
 
@@ -600,6 +600,72 @@ async function loadApronPhoto(G, base = new URL("./baked/", import.meta.url)) {
   } catch (e) { console.warn("world/airport: apron-naip not loaded", e); return null; }
 }
 
+/** The pavement mesh's heights over the map grid G: { CELL, mw, mh, H, near, hAt(i, j), surfaceY(x, z) }. Pure. */
+export function pavementHeights(G, sdfAt, groundAt) {
+  const CELL = 4, mw = Math.floor((G.w - 1) * G.texel / CELL) + 1, mh = Math.floor((G.h - 1) * G.texel / CELL) + 1;
+  // The 1 m lidar heights are stored in 0.1 m steps: averaged over the cell's neighbourhood the pavement is a plane again.
+  const smooth = (x, z) => (groundAt(x, z) * 2 + groundAt(x + 4, z) + groundAt(x - 4, z) + groundAt(x, z + 4) + groundAt(x, z - 4) + groundAt(x + 3, z + 3) + groundAt(x - 3, z - 3) + groundAt(x + 3, z - 3) + groundAt(x - 3, z + 3)) / 10;
+  const H = new Float32Array(mw * mh), near = new Uint8Array(mw * mh);
+  for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) {
+    const x = G.x0 + i * CELL, z = G.z0 + j * CELL;
+    if (sdfAt(x, z) < CELL * 1.5 + 2) { near[j * mw + i] = 1; }
+  }
+  const need = new Uint8Array(mw * mh);
+  for (let j = 0; j + 1 < mh; j++) for (let i = 0; i + 1 < mw; i++) if (near[j * mw + i] || near[j * mw + i + 1] || near[(j + 1) * mw + i] || near[(j + 1) * mw + i + 1]) { need[j * mw + i] = need[j * mw + i + 1] = need[(j + 1) * mw + i] = need[(j + 1) * mw + i + 1] = 1; }
+  for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) H[j * mw + i] = smooth(G.x0 + i * CELL, G.z0 + j * CELL);
+  const hAt = (i, j) => { i = Math.min(mw - 1, Math.max(0, i)); j = Math.min(mh - 1, Math.max(0, j)); return need[j * mw + i] ? H[j * mw + i] : NaN; };
+  // The terrain under it is drawn unsmoothed, and wherever it is higher than the smoothed plane it shows through. So
+  // the mesh rides on the upper envelope of the terrain's residual about that plane: D = the highest residual within
+  // one cell of a vertex, M = its 3 x 3 maximum, E = M's 3 x 3 mean. Every M that E averages covers the
+  // cells around the vertex, so the interpolated surface is nowhere under the sampled ground, and it stays smooth
+  // (a grey-scale dilation followed by a mean no wider than it: Serra, Image Analysis and Mathematical Morphology, 1982).
+  {
+    const baseAt = (x, z) => {
+      const fx = (x - G.x0) / CELL, fz = (z - G.z0) / CELL, i = Math.floor(fx), j = Math.floor(fz);
+      const ha = hAt(i, j), hb = hAt(i + 1, j), hc = hAt(i, j + 1), hd = hAt(i + 1, j + 1);
+      if (Number.isNaN(ha) || Number.isNaN(hb) || Number.isNaN(hc) || Number.isNaN(hd)) return NaN;
+      const u = fx - i, v = fz - j;
+      return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
+    };
+    // At the drawn terrain's own posts (multiples of its finest spacing): between them its triangles are no higher.
+    const post = (v) => Math.ceil(v / CLIP_S0) * CLIP_S0, D = new Float32Array(mw * mh), M = new Float32Array(mw * mh);
+    for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) {
+      const x = G.x0 + i * CELL, z = G.z0 + j * CELL; let d = 0;
+      for (let b = post(z - 5); b <= z + 5; b += CLIP_S0) for (let a = post(x - 5); a <= x + 5; a += CLIP_S0) { const base = baseAt(a, b); if (!Number.isNaN(base)) d = Math.max(d, groundAt(a, b) - base); }
+      D[j * mw + i] = d;
+    }
+    const pass = (src, dst, f) => { for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) {
+      let acc = f === "max" ? 0 : 0, n = 0;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii >= mw || jj >= mh || !need[jj * mw + ii]) continue; const v = src[jj * mw + ii]; if (f === "max") acc = Math.max(acc, v); else { acc += v; n++; } }
+      dst[j * mw + i] = f === "max" ? acc : acc / n;
+    } };
+    pass(D, M, "max"); pass(M, D, "mean");
+    for (let k = 0; k < H.length; k++) if (need[k]) H[k] += D[k];
+  }
+  /** The mesh's height at (x, z): the same two triangles per cell the GPU interpolates. Falls back to the ground. */
+  const surfaceY = (x, z) => {
+    const fx = (x - G.x0) / CELL, fz = (z - G.z0) / CELL, i = Math.floor(fx), j = Math.floor(fz);
+    if (i < 0 || j < 0 || i + 1 >= mw || j + 1 >= mh) return groundAt(x, z);
+    const ha = hAt(i, j), hb = hAt(i + 1, j), hc = hAt(i, j + 1), hd = hAt(i + 1, j + 1);
+    if (Number.isNaN(ha) || Number.isNaN(hb) || Number.isNaN(hc) || Number.isNaN(hd)) return groundAt(x, z);
+    const u = fx - i, v = fz - j;
+    return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
+  };
+  return { CELL, mw, mh, H, near, hAt, surfaceY };
+}
+
+/**
+ * The surface the record gives a runway's own outline ("asphalt", "concrete"), or null where the photograph decides (taxiways,
+ * aprons). The photograph cannot tell a runway's white paint from concrete: at HPN it read 5,978 m2 of threshold bars and
+ * numerals as slabs, and those that lie past the runway's NASR ends, on the outline's overrun, were drawn as pale patches.
+ * A stopway ("34") takes the surface of the runway it ends.
+ */
+export function laidSurface(polygon, runways) {
+  if (polygon.kind !== "runway" && polygon.kind !== "stopway") return null;
+  const ends = polygon.name.split("/"), of = runways.find((r) => ends.every((e) => r.id.split("/").includes(e)));
+  return (of ?? [...runways].sort((a, b) => b.length - a.length)[0])?.surface ?? null;
+}
+
 /**
  * opts.stains: [{ x, z, r, k }] oil where aircraft stand (airport.js derives the stands), added to the holds'.
  * Returns the piece plus: surfaceY(x, z) (the mesh's own height there, without the camera lift), field (the paved
@@ -653,8 +719,10 @@ export async function createPavement(ctx, shared, data, opts = {}) {
     if (c1 < c0 || r1 < r0) return;
     const sub = { x0: G.x0 + c0 * G.texel, z0: G.z0 + r0 * G.texel, texel: G.texel, w: c1 - c0 + 1, h: r1 - r0 + 1 };
     const d = signedDistance(p.rings, sub, 1.5);
+    const laid = laidSurface(p, data.runways);
     for (let r = 0; r < sub.h; r++) for (let c = 0; c < sub.w; c++) if (d[r * sub.w + c] < 0.7) {
       const k = ((r0 + r) * G.w + c0 + c) * 4;
+      if (laid) { mapC[k] = laid === "concrete" ? 255 : 0; mapC[k + 2] = 255; }
       mapB[k] = tone; mapB[k + 1] = Math.min(pi, 255); mapB[k + 2] = surf; mapB[k + 3] = dist;
     }
   });
@@ -724,45 +792,7 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   for (let k = 0; k < RW.length; k++) await mipper.generate(paintT, k);
 
   // ---- the mesh: 4 m cells wherever the outline is within reach, on smoothed ground ----
-  const CELL = 4, mw = Math.floor((G.w - 1) * G.texel / CELL) + 1, mh = Math.floor((G.h - 1) * G.texel / CELL) + 1;
-  // The 1 m lidar heights are stored in 0.1 m steps: averaged over the cell's neighbourhood the pavement is a plane again.
-  const smooth = (x, z) => (groundAt(x, z) * 2 + groundAt(x + 4, z) + groundAt(x - 4, z) + groundAt(x, z + 4) + groundAt(x, z - 4) + groundAt(x + 3, z + 3) + groundAt(x - 3, z - 3) + groundAt(x + 3, z - 3) + groundAt(x - 3, z + 3)) / 10;
-  const H = new Float32Array(mw * mh), near = new Uint8Array(mw * mh);
-  for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) {
-    const x = G.x0 + i * CELL, z = G.z0 + j * CELL;
-    if (sdfAt(x, z) < CELL * 1.5 + 2) { near[j * mw + i] = 1; }
-  }
-  const need = new Uint8Array(mw * mh);
-  for (let j = 0; j + 1 < mh; j++) for (let i = 0; i + 1 < mw; i++) if (near[j * mw + i] || near[j * mw + i + 1] || near[(j + 1) * mw + i] || near[(j + 1) * mw + i + 1]) { need[j * mw + i] = need[j * mw + i + 1] = need[(j + 1) * mw + i] = need[(j + 1) * mw + i + 1] = 1; }
-  for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) H[j * mw + i] = smooth(G.x0 + i * CELL, G.z0 + j * CELL);
-  const hAt = (i, j) => { i = Math.min(mw - 1, Math.max(0, i)); j = Math.min(mh - 1, Math.max(0, j)); return need[j * mw + i] ? H[j * mw + i] : NaN; };
-  // The terrain under it is drawn unsmoothed, and wherever it is higher than the smoothed plane it shows through. So
-  // the mesh rides on the upper envelope of the terrain's residual about that plane: D = the highest residual within
-  // one cell of a vertex (2 m samples), M = its 3 x 3 maximum, E = M's 3 x 3 mean. Every M that E averages covers the
-  // cells around the vertex, so the interpolated surface is nowhere under the sampled ground, and it stays smooth
-  // (a grey-scale dilation followed by a mean no wider than it: Serra, Image Analysis and Mathematical Morphology, 1982).
-  {
-    const baseAt = (x, z) => {
-      const fx = (x - G.x0) / CELL, fz = (z - G.z0) / CELL, i = Math.floor(fx), j = Math.floor(fz);
-      const ha = hAt(i, j), hb = hAt(i + 1, j), hc = hAt(i, j + 1), hd = hAt(i + 1, j + 1);
-      if (Number.isNaN(ha) || Number.isNaN(hb) || Number.isNaN(hc) || Number.isNaN(hd)) return NaN;
-      const u = fx - i, v = fz - j;
-      return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
-    };
-    const D = new Float32Array(mw * mh), M = new Float32Array(mw * mh);
-    for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) {
-      const x = G.x0 + i * CELL, z = G.z0 + j * CELL; let d = 0;
-      for (let b = -4; b <= 4; b += 2) for (let a = -4; a <= 4; a += 2) { const base = baseAt(x + a, z + b); if (!Number.isNaN(base)) d = Math.max(d, groundAt(x + a, z + b) - base); }
-      D[j * mw + i] = d;
-    }
-    const pass = (src, dst, f) => { for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) if (need[j * mw + i]) {
-      let acc = f === "max" ? 0 : 0, n = 0;
-      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii >= mw || jj >= mh || !need[jj * mw + ii]) continue; const v = src[jj * mw + ii]; if (f === "max") acc = Math.max(acc, v); else { acc += v; n++; } }
-      dst[j * mw + i] = f === "max" ? acc : acc / n;
-    } };
-    pass(D, M, "max"); pass(M, D, "mean");
-    for (let k = 0; k < H.length; k++) if (need[k]) H[k] += D[k];
-  }
+  const { CELL, mw, mh, H, near, hAt, surfaceY } = pavementHeights(G, sdfAt, groundAt);
   const remap = new Int32Array(mw * mh).fill(-1), V = [], I = [];
   const vert = (i, j) => {
     const k = j * mw + i;
@@ -779,15 +809,6 @@ export async function createPavement(ctx, shared, data, opts = {}) {
     const a = vert(i, j), b = vert(i + 1, j), c = vert(i, j + 1), d = vert(i + 1, j + 1);
     I.push(a, c, b, b, c, d);
   }
-  /** The mesh's height at (x, z): the same two triangles per cell the GPU interpolates. Falls back to the ground. */
-  const surfaceY = (x, z) => {
-    const fx = (x - G.x0) / CELL, fz = (z - G.z0) / CELL, i = Math.floor(fx), j = Math.floor(fz);
-    if (i < 0 || j < 0 || i + 1 >= mw || j + 1 >= mh) return groundAt(x, z);
-    const ha = hAt(i, j), hb = hAt(i + 1, j), hc = hAt(i, j + 1), hd = hAt(i + 1, j + 1);
-    if (Number.isNaN(ha) || Number.isNaN(hb) || Number.isNaN(hc) || Number.isNaN(hd)) return groundAt(x, z);
-    const u = fx - i, v = fz - j;
-    return u + v <= 1 ? ha + (hb - ha) * u + (hc - ha) * v : hd + (hc - hd) * (1 - u) + (hb - hd) * (1 - v);
-  };
   const slopeAt = (x, z) => { const e = 2; return [(surfaceY(x + e, z) - surfaceY(x - e, z)) / (2 * e), (surfaceY(x, z + e) - surfaceY(x, z - e)) / (2 * e)]; };
   const mk = (arr, usage) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(arr.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, arr); return b; };
   const vbuf = mk(new Float32Array(V), GPUBufferUsage.VERTEX), ibuf = mk(new Uint32Array(I), GPUBufferUsage.INDEX);
