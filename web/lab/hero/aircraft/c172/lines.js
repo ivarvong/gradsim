@@ -183,7 +183,9 @@ const sideBox = (p, x0, x1, y0, y1, r, lean = 0, yRef = 0, topSlope = 0, backLea
 };
 const POST_LEAN = (SCREEN.postHeadFS - SCREEN.postFootFS) / (SCREEN.headWL - SCREEN.footWL);   // the front door post: aft with height
 export const OPENINGS = {
-  door: { both: true, sd: (p) => sideBox(p, X(28.6), X(64.6), Y(-17.2), Y(29.8), 0.055, POST_LEAN, Y(14.2)) },
+  // The sill is at the cabin floor, WL -11.7: -12.1 in [NASA]'s three-view, -11.2 to -12.6 in its photograph of the open door
+  // (NTRS 20160005895, Figure 25); head to sill then clears the handbook's 40.5 in.
+  door: { both: true, sd: (p) => sideBox(p, X(28.6), X(64.6), Y(-11.7), Y(29.8), 0.055, POST_LEAN, Y(14.2)) },
   doorWindow: { both: true, sd: (p) => sideBox(p, X(31.3), X(62.3), Y(13.2), Y(28.3), 0.06, POST_LEAN, Y(14.2)) },
   // [NASA] three-view: the lower aft corner is the furthest aft (FS 95.5), the edge leaning forward to FS 89.3 at the
   // head, parallel to the front edge of the wrap-round pane behind it, with the post between them.

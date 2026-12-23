@@ -60,6 +60,20 @@ test("spans, chords and the overall length are the published ones", () => {
   near(rudder.fs[1] - spinner.fs[0], D.length, 5, "overall length");   // the published one is square to the ground line
 });
 
+test("the door sill, the front seats and their rails are where NASA's photograph shows them", () => {
+  const data = buildData({ only: "^(fuselage|cabin)$", detail: 0.25 }), C = measured.cabin;
+  const points = (name) => { const P = data.parts.find((p) => p.name === name).positions, out = []; for (let k = 0; k < P.length; k += 3) out.push([FS(P[k]), BL(P[k + 2]), WL(P[k + 1])]); return out; };
+  const near = (value, [target, tolerance], what) => assert.ok(Math.abs(value - target) <= tolerance, `${what}: ${value.toFixed(1)}, measured ${target} +/- ${tolerance}`);
+  near(Math.min(...points("doorL").map((p) => p[2])), C.doorSillWL, "door sill WL");
+  const seat = points("seatL"), front = seat.filter((p) => p[0] < 33);
+  near(Math.max(...front.map((p) => p[2])), C.cushionFrontWL, "cushion's front WL");
+  near(Math.max(...seat.map((p) => (p[2] > 5 ? Math.hypot(p[0] - 45.2, p[2] + 4.7) : 0))), C.backBaseToHeadrestTop, "back's foot to the headrest's top");
+  const rail = points("cabin").filter((p) => p[1] < -3 && p[1] > -19 && p[0] > 55 && p[0] < 58 && Math.abs(p[2] + 10.31) < 0.03);
+  assert.ok(rail.length, "seat rails");
+  near(Math.max(...rail.map((p) => p[0])), C.railEndFS, "rails' aft end FS");
+  near(Math.max(...rail.map((p) => p[1])) - Math.min(...rail.map((p) => p[1])) - 1.24, C.railSpacing, "rail spacing");
+});
+
 test("the detailed Cessna stays inside both renderers' triangle budgets", () => {
   const data = buildData({}), limits = Object.entries(budgets.hero.limits).filter(([k]) => k.startsWith("c172"));
   assert.ok(limits.length);

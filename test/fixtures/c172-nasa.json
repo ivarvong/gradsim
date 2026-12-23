@@ -561,5 +561,28 @@
     ]
    ]
   }
- ]
+ ],
+ "cabin": {
+  "source": "NASA NTRS 20160005895, Figure 25 (left): the open left door of a 172M, camera solved from the door frame; inches",
+  "doorSillWL": [
+   -11.7,
+   1.0
+  ],
+  "cushionFrontWL": [
+   0,
+   1.2
+  ],
+  "backBaseToHeadrestTop": [
+   26.8,
+   1.2
+  ],
+  "railSpacing": [
+   10.4,
+   1.2
+  ],
+  "railEndFS": [
+   56.5,
+   1.5
+  ]
+ }
 }

@@ -236,39 +236,46 @@ export function generate(model) {
   const ROLLS = { pitch: 2.3 * IN, depth: 0.0055, along: "y" };
   const SEATING = { mat: M("cabVinyl"), inner: M("cabFabric"), pleat: ROLLS, piping: M("cabVinyl") };
   const backFrame = (o, recl) => { const z = [Math.cos(recl), Math.sin(recl), 0], x = [0, 0, -1]; return { o, x, y: cross(z, x), z }; };
+  // The front seat's side profile, inches [NASA: NTRS 20160005895, Figure 25, a 172M; docs/c172-photogrammetry.md]: rails are BL.
+  const SEAT = { tilt: 12, cushionWL: -2.0, cushion: 3.4, back: 24.4, thick: 4.2, rest: [10, 3.5, 3.9], rails: [17.0, 6.6] };
   const frontSeat = (name, bl) => {
     const seat = model.part(name, I), sg = bl < 0 ? -1 : 1;
-    // Cushion (FS 30..48), its front a little high.
-    const tilt = 4 * DEG, cz = [-Math.sin(tilt), Math.cos(tilt), 0], cx = [0, 0, 1], cf = { o: P(39, bl, -3.2), x: cx, y: cross(cz, cx), z: cz };
+    // Its profile is measured on a real 172M's, from NASA's photograph through the open door (SEAT): the cushion slopes back
+    // 12 degrees and is 3.4 in deep at the side, the back is 24.4 in long and 4.2 in thick, the headrest low, wide and
+    // seated on the back. The back's recline (14 degrees here, 25 in the photograph) is adjustable and is ours.
+    const tilt = SEAT.tilt * DEG, cz = [-Math.sin(tilt), Math.cos(tilt), 0], cx = [0, 0, 1], cf = { o: P(39, bl, SEAT.cushionWL), x: cx, y: cross(cz, cx), z: cz };
     const hx = 8.75 * IN, hy = 9.0 * IN;
-    pad(seat, cf, hx, hy, { r: 0.04, depth: 4.4 * IN, corner: 0.07, crown: 0.016, ...SEATING, seg: [96, 22] });
+    pad(seat, cf, hx, hy, { r: 0.04, depth: SEAT.cushion * IN, corner: 0.07, crown: 0.016, ...SEATING, seg: [96, 22] });
     // Back (reclined 14 degrees), with its pocket behind.
-    const recl = 14 * DEG, bf0 = backFrame([0, 0, 0], recl), bo = mad(mad(P(48.2, bl, -3.0), bf0.y, 12.6 * IN), bf0.z, 3.3 * IN), bf = { ...bf0, o: bo };
-    const bx = 8.5 * IN, by = 12.8 * IN;
-    pad(seat, bf, bx, by, { r: 0.035, depth: 3.4 * IN, corner: 0.075, crown: 0.02, ...SEATING, seg: [96, 22] });
-    const rf = { o: mad(mad(bo, bf.z, -3.4 * IN), bf.y, -4.5 * IN), x: mul(bf.x, -1), y: bf.y, z: mul(bf.z, -1) };
+    const recl = 14 * DEG, bf0 = backFrame([0, 0, 0], recl), bo = mad(mad(P(48.2, bl, -3.0), bf0.y, 9.0 * IN), bf0.z, 3.3 * IN), bf = { ...bf0, o: bo };
+    const bx = 8.5 * IN, by = SEAT.back / 2 * IN, bd = SEAT.thick * IN;
+    pad(seat, bf, bx, by, { r: 0.045, depth: bd, corner: 0.075, crown: 0.02, ...SEATING, seg: [96, 22] });
+    const rf = { o: mad(mad(bo, bf.z, -bd), bf.y, -4.5 * IN), x: mul(bf.x, -1), y: bf.y, z: mul(bf.z, -1) };
     pad(seat, { ...rf, o: mad(rf.o, rf.z, 0.016) }, 6.6 * IN, 4.6 * IN, { r: 0.01, depth: 0.016, corner: 0.03, crown: 0.008, mat: M("cabVinyl"), seg: [48, 8], back: false });
     smoothTube(seat, [[-6.4, 4.6, 0.3], [-3, 4.4, 0.75], [3, 4.4, 0.75], [6.4, 4.6, 0.3]].map((a) => toFrame(rf, a.map((v) => v * IN))), 0.0035, M("cabVinyl"), { segs: 8 });
     // Headrest on two chromed posts.
-    const ho = mad(mad(bo, bf.y, by + 3.3 * IN), bf.z, -0.2 * IN);
-    pad(seat, { ...bf, o: ho }, 4.6 * IN, 2.6 * IN, { r: 0.03, depth: 2.9 * IN, corner: 0.05, crown: 0.012, mat: M("cabVinyl"), seg: [56, 12] });
-    for (const k of [-1, 1]) seat.tube([mad(mad(bo, bf.y, by - 1.5 * IN), bf.x, k * 2.2 * IN), mad(mad(ho, bf.y, -1.5 * IN), bf.x, k * 2.2 * IN)].map((p) => mad(p, bf.z, -1.6 * IN)), 0.005, { segs: 10, mat: M("chrome"), caps: "none" });
-    // Frame: the pan, four legs with their rollers' housings on two rails, the fore-aft adjustment bar under the front.
-    seat.rbox(P(39, bl, -8.3), [8.6 * IN, 0.55 * IN, 8.3 * IN], 0.008, { mat: M("paintGrey") });
-    for (const k of [-1, 1]) {
-      const rb = bl + k * 6.6;
-      cab.rbox(P(45, rb, FLOOR_WL + 0.28), [17 * IN, 0.28 * IN, 0.42 * IN], 0.0025, { mat: M("aluminium") });
-      cab.rbox(P(45, rb, FLOOR_WL + 0.62), [17 * IN, 0.07 * IN, 0.62 * IN], 0.0012, { mat: M("aluminium"), segs: 1 });
-      for (const fs of [32, 46.5]) { seat.tube([P(fs, rb, -8.6), P(fs + (fs < 40 ? -0.6 : 0.6), rb, FLOOR_WL + 1.25)], 0.0095, { segs: 10, mat: M("paintGrey"), caps: "none" }); seat.rbox(P(fs + (fs < 40 ? -0.6 : 0.6), rb, FLOOR_WL + 1.0), [0.9 * IN, 0.33 * IN, 0.5 * IN], 0.003, { mat: M("steelDark") }); }
+    const ho = mad(mad(bo, bf.y, by + (SEAT.rest[1] / 2 + 0.15) * IN), bf.z, -0.1 * IN);
+    pad(seat, { ...bf, o: ho }, SEAT.rest[0] / 2 * IN, SEAT.rest[1] / 2 * IN, { r: 0.036, depth: SEAT.rest[2] * IN, corner: 0.05, crown: 0.012, mat: M("cabVinyl"), seg: [56, 12] });
+    for (const k of [-1, 1]) seat.tube([mad(mad(bo, bf.y, by - 1.5 * IN), bf.x, k * 2.2 * IN), mad(mad(ho, bf.y, -0.6 * IN), bf.x, k * 2.2 * IN)].map((p) => mad(p, bf.z, -1.6 * IN)), 0.005, { segs: 10, mat: M("chrome"), caps: "none" });
+    // Frame: the pan under the cushion, and either side a pressed plate with a lightening hole that rides the seat rail.
+    // Rails [NASA, the same photograph]: 10.4 in apart, ending at FS 56.5; their places across the cabin are +/- 2 in.
+    seat.rbox([0, 0, -(SEAT.cushion + 0.35) * IN], [8.3 * IN, 8.2 * IN, 0.4 * IN], 0.008, { frame: cf, mat: M("paintGrey") });
+    for (const rb of SEAT.rails.map((b) => sg * b)) {
+      cab.rbox(P(42.25, rb, FLOOR_WL + 0.28), [14.25 * IN, 0.28 * IN, 0.42 * IN], 0.0025, { mat: M("aluminium") });
+      cab.rbox(P(42.25, rb, FLOOR_WL + 0.62), [14.25 * IN, 0.07 * IN, 0.62 * IN], 0.0012, { mat: M("aluminium"), segs: 1 });
+      const plate = (pts, half, mat) => seat.prism(pts.map(([fs, wl]) => [(39 - fs) * IN, (wl - FLOOR_WL) * IN]).reverse(), { frame: { o: P(39, rb, FLOOR_WL), x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, z0: -half, z1: half, bevel: 0.0006, bevelSegs: 1, mat: M(mat) });
+      plate([[31.8, -4.5], [33.2, -9], [34.4, -10.1], [44, -10.1], [45, -9.2], [45.2, -7.2]], 0.0016, "paintGrey");
+      plate([[35.2, -6.6], [36, -8.3], [41.8, -8.9], [42, -8.1]], 0.0020, "cavity");
+      for (const fs of [34.9, 43.4]) seat.rbox(P(fs, rb, FLOOR_WL + 1.0), [0.9 * IN, 0.33 * IN, 0.5 * IN], 0.003, { mat: M("steelDark") });
     }
-    smoothTube(seat, [P(30.6, bl - 5.5, -8.4), P(29.6, bl - 5.2, -7.6), P(29.5, bl, -7.5), P(29.6, bl + 5.2, -7.6), P(30.6, bl + 5.5, -8.4)], 0.0065, M("chrome"), { segs: 10 });
+    smoothTube(seat, [P(32.6, bl - 5.5, -4.6), P(30.4, bl - 5.2, -5.6), P(30.1, bl, -5.7), P(30.4, bl + 5.2, -5.6), P(32.6, bl + 5.5, -4.6)], 0.0065, M("chrome"), { segs: 10 });
     // Recline lever on the outboard side.
     seat.rbox(P(47, bl + sg * 9.2, -7.2), [2.2 * IN, 0.3 * IN, 0.12 * IN], 0.002, { mat: M("plasticBlack") });
-    return { bf, bo, by };
+    return { bf, bo, by, bd };
   };
   const seatL = frontSeat("seatL", -9.75), seatR = frontSeat("seatR", 9.75);
   // The POH in the left seat's pocket.
-  { const { bf, bo } = seatL; model.part("seatL").rbox([0, -0.2 * IN, -(3.4 * IN + 0.012)], [4.2 * IN, 3.3 * IN, 0.006], 0.002, { frame: { ...bf, o: bo }, mat: M("cabPaper") }); }
+  { const { bf, bo, bd } = seatL; model.part("seatL").rbox([0, -0.2 * IN, -(bd + 0.012)], [4.2 * IN, 3.3 * IN, 0.006], 0.002, { frame: { ...bf, o: bo }, mat: M("cabPaper") }); }
   void seatR;
   // Rear bench: one cushion, a split back.
   {
@@ -290,7 +297,7 @@ export function generate(model) {
       const sg = bl < 0 ? -1 : 1, o = (dd) => bl + sg * dd;
       const hang = (t) => (t < 0.35 ? [0, 0.25, sg] : up);
       // Lap belt: each half comes up from its anchor on the seat's frame, over the cushion's side, and lies across it.
-      const top = (fs, dd) => -3.2 + 0.63 * (1 - (dd / 8.1) ** 2) * (1 - ((fs - 39) / 8.3) ** 2) + 0.14 + (39 - fs) * 0.07;   // the cushion's crowned, tilted top (WL) plus half the webbing
+      const slope = Math.tan(SEAT.tilt * DEG), top = (fs, dd) => SEAT.cushionWL + 0.63 * (1 - (dd / 8.1) ** 2) * (1 - ((fs - 39) / 8.3) ** 2) + 0.14 + (39 - fs) * slope;   // the cushion's crowned, tilted top (WL) plus half the webbing
       ribbon(belts, [P(46.6, o(9.25), -8.2), P(45.6, o(9.35), -5.6), P(44.6, o(8.9), -3.45), P(44.0, o(7.6), top(44, 7.6) + 0.21), P(43.2, o(4.5), top(43.2, 4.5) + 0.08), P(42.95, o(-0.3), top(42.95, 1.7) + 0.02)], 0.048, web, hang);
       ribbon(belts, [P(46.6, o(-9.25), -8.2), P(45.6, o(-9.35), -5.6), P(44.6, o(-8.9), -3.45), P(44.0, o(-7.6), top(44, 7.6) + 0.21), P(43.4, o(-5.4), top(43.4, 5.4) + 0.08), P(42.95, o(-2.45), top(42.95, 1.7) + 0.02)], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
       buckle(P(42.95, o(-1.7), top(42.95, 1.7) - 0.05), [0, 0, -sg]);
