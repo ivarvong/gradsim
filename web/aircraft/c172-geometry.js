@@ -58,7 +58,8 @@ export const SEAT_TRAVEL = 0.03;
  * Sections of the fuselage: [FS, top WL on the centreline, bottom WL, half width (in), superellipse exponent].
  * Top line: nose bowl WL 10 at FS -36, the cowl's deck rising evenly to WL 15.8 at the firewall and WL 16.6 at the
  * windscreen's base, FS 7 (S, within the drawing's 1.5 in; a deck falling away from the glass all the way, as the
- * photographs from the seat need: see GLARE), windscreen top FS 27 WL 34, cabin top WL 41.5 (all S, POH Figure 6-1). Width: the cowling is 41.4 in across at the firewall (M,
+ * photographs from the seat need: see GLARE), windscreen top FS 25.5 WL 32, cabin top WL 37.2 (docs/c172-photogrammetry.md,
+ * "The wing and the roof"). Width: the cowling is 41.4 in across at the firewall (M,
  * FlightGear); the cabin is 39.5 in inside at the window line (Q, Figure 6-4) under about an inch of door each side.
  * Bottom line: belly WL -20 at the firewall (S), floor WL -11 (S) over about 10 in of structure. The exponent squares
  * the section's shoulders: the cowl's top is 0.1 in lower at BL 8 and about 2.5 in lower at BL 18 than on the
@@ -72,11 +73,11 @@ export const SECTIONS = [
   [0.0, 15.8, -20.0, 20.7, 4.6],
   [7.0, 16.6, -20.5, 21.0, 4.6],
   [17.0, 26.2, -21.0, 21.3, 4.2],
-  [27.0, 34.0, -21.5, 21.3, 4.0],
-  [34.5, 39.0, -21.5, 21.3, 4.0],
-  [44.0, 41.5, -21.5, 21.3, 4.0],
-  [70.0, 40.0, -21.0, 21.0, 4.0],
-  [90.0, 35.0, -18.5, 20.0, 3.6],
+  [27.0, 32.8, -21.5, 21.3, 4.0],
+  [34.5, 36.2, -21.5, 21.3, 4.0],
+  [44.0, 37.2, -21.5, 21.3, 4.0],
+  [70.0, 34.6, -21.0, 21.0, 4.0],
+  [90.0, 30.0, -18.5, 20.0, 3.6],
   [109.0, 24.0, -13.5, 17.5, 3.0],
   [133.0, 19.5, -8.5, 13.5, 2.8],
   [172.0, 16.0, -1.0, 9.0, 2.6],
@@ -130,10 +131,10 @@ export function topWL(station, butt) {
 export const THRUST_WL = 4, PROP_FS = -38.3, SPINNER_TIP_FS = -51, PROP_DIAMETER_IN = 75;
 /**
  * Wing: leading edge at FS 25.9 inboard (Q: the leading edge of the mean aerodynamic chord, POH Figure 6-1; the
- * leading edge is unswept), the chord line there at WL 36 (S), root chord 64 in (M), lower surface at the root about
- * WL 30 (S), dihedral 1 deg 44 min. Strut: fuselage FS 25.5, WL -15 (S) to the wing at FS 36, 100 in out (E).
+ * leading edge is unswept), the chord line there at WL 32.3 +/- 1 (docs/c172-photogrammetry.md, "The wing and the roof": a
+ * laser scan, two photographs and two drawings), root chord 64 in (M), lower surface at the root WL 29.1, dihedral 1 deg 44 min. Strut: fuselage FS 25.5, WL -15 (S) to the wing at FS 36, 100 in out (E).
  */
-export const WING_STATION = { le: 25.9, wl: 36, chord: 64, lower: 30.5, rootBL: 20.5, strut: { foot: [25.5, 20.3, -15], head: [36, 100, 31.5] } };
+export const WING_STATION = { le: 25.9, wl: 32.3, chord: 64, lower: 29.1, rootBL: 20.5, strut: { foot: [25.5, 20.3, -15], head: [36, 100, 31.5] } };
 /** Wheels, as the physics model has them (core/src/c172/airframe.rs gear): metres, body axes. */
 export const GEAR_BODY = { main: [-0.30, 1.27, 1.20], nose: [1.35, 0, 1.20], mainR: 0.19, noseR: 0.16 };
 /** Horizontal tail's chord plane (on the tailcone's top) and the fin's tip, WL (APPROXIMATE; the tip gives the
@@ -143,41 +144,55 @@ export const TAIL_WL = 15.5, FIN_TIP_WL = 65.5;
 // ---- Panel, glareshield, windscreen ----------------------------------------------------------------------------
 
 /**
- * Instrument panel: its face at FS 16.5 at mid height (Q + E: POH Figure 6-4 dimensions the forward cabin station
- * 48 3/4 in ahead of FS 65.3), leaning its top 6 degrees forward of vertical (E from photographs), from under the
- * glareshield (WL 14.6) down to WL -5.5, the width of the cabin.
+ * Instrument panel, measured from photographs of real 172s (docs/c172-photogrammetry.md, "The panel"): its face at FS
+ * 16.5 at mid height (Q + E: POH Figure 6-4 dimensions the forward cabin station 48 3/4 in ahead of FS 65.3), leaning
+ * its top 6 degrees forward of vertical (E), from under the glareshield (WL 19.6) down to WL 4.1 (JA4081, a 172P: 3.4
+ * to 4.5; a 172M: 3.8 to 4.6), the width of the cabin.
  */
-export const PANEL = { fs: 16.5, topWL: 14.6, bottomWL: -5.5, lean: 6 * Math.PI / 180, midWL: 6, halfWidth: 19.9 };
+export const PANEL = { fs: 16.5, topWL: 19.6, bottomWL: 4.1, lean: 6 * Math.PI / 180, midWL: 12, halfWidth: 19.9 };
 /** The panel face's station at a waterline (it leans: lower is further aft). */
 export const panelFS = (waterline) => PANEL.fs + (PANEL.midWL - waterline) * Math.tan(PANEL.lean);
 /**
- * Glareshield: a padded shelf from the windscreen's base back over the panel, its lip 3.5 in aft of the panel's face
- * (FS 20: M, FlightGear's glareshield), drooping towards the cabin's sides as the panel's corners do. Its heights are
- * set by three observations that agree. The lip is 20 degrees below the eye in FlightGear's model (M) and 21 to 24 in
- * the FAA's binocular photograph of a 172 (FAA-CT-81-40 Figure 55): WL 16.5 at FS 20 from an eye at FS 46, WL 26. In a
- * photograph from the left seat in level cruise (Wikimedia Commons, "Cessna 172 cockpit view in flight", ref/05) the
- * cowl's deck stands above the glareshield's far edge by 0.22 of that edge's depth below the horizon: with the deck
- * 11 degrees down, the edge is 14 down, WL 16.3 at the windscreen's base. So the shelf is nearly level, and it meets
- * the glass where the glass meets the cowl's deck (WL 16.6): the deck must fall away from there to the nose bowl for
- * any of it to show over the shelf (a deck that rose to the glass would hide itself, and the eye would look in under
- * the skin), and its crown near the nose bowl is the cut-off.
+ * Glareshield: a padded shelf that rises from the windscreen's base to its lip over the panel, 3.5 in aft of the panel's
+ * face (FS 20: M, FlightGear's glareshield). Measured on photographs (docs/c172-photogrammetry.md, "The panel"):
+ *   lipWL   the lip's top edge, 21.9 +/- 0.6: 172P JA4081 21.6 (21.2 to 22.9) from outside, a 172M 21.3 (19.9 to 22.4), and
+ *           5.0 in above the top row of dials on D-EEKL, whose row JA4081 has at 17.2.
+ *   baseWL  where the shelf meets the glass, at the cowl deck's height (WL 16.6). Through JA4081's side window the
+ *           shelf's edge falls forward 0.41 in per inch (+/- 0.1); this one 0.43.
+ *   CROWN   how far the lip stands under its highest point, by butt line, from D-EEKL's panel photograph (to BL 11.5) and,
+ *           beyond it, the shape in photographs of other 172s: level over the flight instruments and the radios, a step
+ *           down of 0.7 in to the right of the radios, both ends falling to the doors.
+ * From an eye at FS 46, WL 26 the lip, and not the cowl, is the limit of the view over the nose.
  */
-export const GLARE = { lipFS: 20, lipWL: 16.5, baseWL: 16.3, roll: 1.0, droopFrom: 13, droop: 4.5, halfWidth: 19.9 };
-/** The magnetic compass on the glareshield's crown: its case's centre and half extents along FS, BL, WL (inches). */
-export const COMPASS = { fs: 13.5, bl: 0, wl: GLARE.baseWL + 2.0, half: [1.3, 1.45, 1.15] };
-/** The glareshield's top surface: WL at (FS, BL). */
+export const GLARE = { lipFS: 20, lipWL: 21.9, baseWL: 16.3, roll: 1.0, droopFrom: 13, droop: 4.5, halfWidth: 19.9 };
+const CROWN = [[-19.9, 4.5], [-18.3, 2.7], [-17.3, 2.0], [-16.2, 1.5], [-15.05, 1.1], [-13.7, 0.74], [-12.1, 0.48], [-10.6, 0.33], [-8.6, 0.15], [-6.8, 0.05], [-5, 0],
+  [-1.9, 0], [2.2, 0.08], [4.6, 0.19], [6.25, 0.35], [7.3, 0.56], [7.8, 0.69], [8.8, 0.81], [10.2, 0.92], [11.5, 1.08], [13.5, 1.4], [15.5, 1.8], [17.3, 2.35], [18.5, 3.0], [19.9, 4.5]];
+/** The lip's drop below its highest point at a butt line (inches): a monotone cubic through CROWN. */
+const lipDrop = (() => {
+  const n = CROWN.length, d = CROWN.slice(1).map((q, k) => (q[1] - CROWN[k][1]) / (q[0] - CROWN[k][0]));
+  const m = CROWN.map((_, k) => (k === 0 ? d[0] : k === n - 1 ? d[n - 2] : d[k - 1] * d[k] <= 0 ? 0 : 2 * d[k - 1] * d[k] / (d[k - 1] + d[k])));
+  return (butt) => {
+    const b = Math.max(CROWN[0][0], Math.min(CROWN[n - 1][0], butt));
+    let k = 0; while (k < n - 2 && b > CROWN[k + 1][0]) k++;
+    const h = CROWN[k + 1][0] - CROWN[k][0], t = (b - CROWN[k][0]) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * CROWN[k][1] + (t3 - 2 * t2 + t) * h * m[k] + (3 * t2 - 2 * t3) * CROWN[k + 1][1] + (t3 - t2) * h * m[k + 1];
+  };
+})();
+/** The glareshield's top surface: WL at (FS, BL). It falls forward from the lip at one slope across the cabin. */
 export function glareWL(station, butt) {
-  const b = Math.abs(butt), d = b > GLARE.droopFrom ? Math.pow((b - GLARE.droopFrom) / (GLARE.halfWidth - GLARE.droopFrom), 2) * GLARE.droop : 0;
-  const base = screenBaseFS(butt), t = Math.max(0, Math.min(1, (GLARE.lipFS - station) / Math.max(1e-6, GLARE.lipFS - base)));
-  return GLARE.lipWL + (GLARE.baseWL - GLARE.lipWL) * t - d;
+  return GLARE.lipWL - lipDrop(butt) - (GLARE.lipWL - GLARE.baseWL) / (GLARE.lipFS - SCREEN.baseFS) * Math.max(0, GLARE.lipFS - station);
 }
+/** The magnetic compass on the glareshield's crown: its case's centre and half extents along FS, BL, WL (inches); the top
+ *  of the case is WL 23.1 on JA4081 (22.8 to 24.6), 22.9 on D-EEKL. */
+export const COMPASS = { fs: 13.5, bl: 0, wl: 21.85, half: [1.3, 1.45, 1.15] };
 /**
  * Windscreen: one piece, wrapped round to the front door posts. Its base runs from FS 7, WL 16.6 on the centreline (S)
- * round the cowl deck's corners to the posts at FS 28, BL 20.3 (M: FlightGear's door edge; the door opening is 37 in
- * wide at the bottom and 32 at the top ahead of the rear post at FS 65.3: Q, Figure 6-4), and its top edge from FS 27,
- * WL 34 (S) to the posts' heads at FS 33. In plan both edges are superellipses (exponent 2.6: E from photographs).
+ * round the cowl deck's corners to the posts at FS 27.5, BL 20.3, WL 12.6 (P: 12.2 to 12.8 there on JA4081's photograph, +/- 1; the post's line is
+ * M: FlightGear's door edge; the door opening is 37 in
+ * wide at the bottom and 32 at the top ahead of the rear post at FS 65.3: Q, Figure 6-4), and its top edge from FS 25.5,
+ * WL 32 to the posts' heads at FS 32.7. In plan both edges are superellipses (exponent 2.6: E from photographs).
  */
-export const SCREEN = { baseFS: 7, baseWL: 16.6, topFS: 27, topWL: 34, postFootFS: 28, postHeadFS: 33, postBL: 20.3, headBL: 19.6, footWL: 14.2, headWL: 30.2, n: 2.6 };
+export const SCREEN = { baseFS: 7, baseWL: 16.6, topFS: 25.5, topWL: 32, postFootFS: 27.5, postHeadFS: 32.7, postBL: 20.3, headBL: 19.6, footWL: 12.6, headWL: 29.3, n: 2.6 };
 /** The windscreen's base in plan: FS at a butt line. */
 export function screenBaseFS(butt) {
   const u = Math.min(1, Math.abs(butt) / SCREEN.postBL);
@@ -193,9 +208,9 @@ export function screenPoint(u, v) {
   const bow = Math.sin(Math.PI * v) * 0.8 * c;
   return [base[0] + (top[0] - base[0]) * v - bow * 0.6, base[1] + (top[1] - base[1]) * v, base[2] + (top[2] - base[2]) * v + bow];
 }
-/** Cabin: floor WL -11 (S); headliner WL 37 at the front seats (Q + S); 39.5 in wide inside at the window line and
- *  34 in at the floor (Q); the doors' window sill WL 13 and head WL 28.5 (S); rear door post FS 65.3 (Q). */
-export const CABIN = { floorWL: -11, headWL: 37, sillWL: 13, windowTopWL: 28.5, halfWidth: 19.75, floorHalfWidth: 17, rearPostFS: 65.3, aftFS: 108 };
+/** Cabin: floor WL -11 (S); headliner WL 36.3 at the front seats (Q: 48 in over a floor at -11.7); 39.5 in wide inside at the window line and
+ *  34 in at the floor (Q); the doors' window sill WL 13 and head WL 27.1; rear door post FS 65.3 (Q). */
+export const CABIN = { floorWL: -11, headWL: 36.3, sillWL: 13, windowTopWL: 27.1, halfWidth: 19.75, floorHalfWidth: 17, rearPostFS: 65.3, aftFS: 108 };
 
 // ---- The cut-off ------------------------------------------------------------------------------------------------
 
@@ -247,14 +262,14 @@ const MID = [48, 0, 12];
  * and the rear window (the last three APPROXIMATE).
  */
 export const WINDOWS = [
-  window_("windscreen", [[7.5, -13.5, 16.5], [7.5, 13.5, 16.5], [27.5, 12.5, 34], [27.5, -12.5, 34]], MID),
-  window_("windscreen left", [[27.5, -20.2, 14.5], [10.5, -13.5, 16.4], [28, -12.5, 34], [32.5, -19.5, 30.2]], MID),
-  window_("windscreen right", [[10.5, 13.5, 16.4], [27.5, 20.2, 14.5], [32.5, 19.5, 30.2], [28, 12.5, 34]], MID),
-  window_("left door", [[62.5, -20.3, 13], [30.5, -20.3, 13], [35, -19.9, 28.5], [62.5, -19.9, 28.5]], MID),
-  window_("right door", [[30.5, 20.3, 13], [62.5, 20.3, 13], [62.5, 19.9, 28.5], [35, 19.9, 28.5]], MID),
+  window_("windscreen", [[7.5, -13.5, 16.5], [7.5, 13.5, 16.5], [26, 12.5, 32], [26, -12.5, 32]], MID),
+  window_("windscreen left", [[27.5, -20.2, 12.8], [10.5, -13.5, 16.4], [26.5, -12.5, 32], [32.3, -19.5, 29.3]], MID),
+  window_("windscreen right", [[10.5, 13.5, 16.4], [27.5, 20.2, 12.8], [32.3, 19.5, 29.3], [26.5, 12.5, 32]], MID),
+  window_("left door", [[62.5, -20.3, 13], [30.5, -20.3, 13], [35, -19.9, 27.1], [62.5, -19.9, 27.1]], MID),
+  window_("right door", [[30.5, 20.3, 13], [62.5, 20.3, 13], [62.5, 19.9, 27.1], [35, 19.9, 27.1]], MID),
   window_("left rear", [[98, -19.4, 15], [68.5, -20.2, 13.5], [68.5, -19.8, 28], [90, -19.2, 27]], MID),
   window_("right rear", [[68.5, 20.2, 13.5], [98, 19.4, 15], [90, 19.2, 27], [68.5, 19.8, 28]], MID),
-  window_("rear", [[112, -13, 22.5], [112, 13, 22.5], [92, 14, 34], [92, -14, 34]], MID),
+  window_("rear", [[112, -13, 22.5], [112, 13, 22.5], [92, 14, 29.5], [92, -14, 29.5]], MID),
 ];
 /** What stops the Sun on its way to a window: the glareshield's shelf, and each wing's lower surface. */
 export const GLARESHIELD_TOP = [[GLARE.lipFS, -19, GLARE.lipWL], [GLARE.lipFS, 19, GLARE.lipWL], [9, 14, GLARE.baseWL], [9, -14, GLARE.baseWL]].map((c) => at(...c));
@@ -270,28 +285,50 @@ export const BLOCKERS = [
  * behind a lens, ESTIMATE), about 20 lux on the pilot's lap.
  */
 export const LAMPS = {
-  flood: [[GLARE.lipFS + 0.4, -15, 15.0], [GLARE.lipFS + 0.4, -5, 15.0], [GLARE.lipFS + 0.4, 6, 15.0], [GLARE.lipFS + 0.4, 15, 15.0]].map((c) => at(...c)),
+  flood: [-15, -5, 6, 15].map((b) => at(GLARE.lipFS + 0.4, b, glareWL(GLARE.lipFS, b) - 1.6)),
   floodCd: 0.12,
-  dome: at(52, 0, 36.6), domeCd: 8,
+  dome: at(52, 0, 35.9), domeCd: 8,
 };
 
 // Common sweep in inches. The profile parameter runs from the windscreen
 // to the lip (0..1), around the roll (1..2), then back under it (2..3).
 const rho = 0.82;
 const interpolate = (x, y, t) => x + (y - x) * t;
-export const glareBase = (bl) => Math.min(screenBaseFS(bl) + 0.35, GLARE.lipFS - rho - 0.8);
+/** The windscreen's inner face: FS at a butt line and a waterline above its foot. */
+function glassFS(butt, waterline) {
+  let a = 0, b = 1, q;
+  for (let k = 0; k < 24; k++) {
+    const v = (a + b) / 2, s = Math.max(-1, Math.min(1, butt / (SCREEN.postBL + (SCREEN.headBL - SCREEN.postBL) * v)));
+    q = screenPoint(Math.asin(Math.sign(s) * Math.abs(s) ** (SCREEN.n / 2)) * 2 / Math.PI, v);
+    if (q[2] < waterline) a = v; else b = v;
+  }
+  return q[0];
+}
+/** The shelf's forward edge, FS at a butt line: at the glass's foot in the middle, and where the shelf runs into the
+ *  wrapped corners of the glass at the sides. */
+export const glareBase = (bl) => {
+  let f = screenBaseFS(bl);
+  for (let k = 0; k < 12; k++) f = Math.max(screenBaseFS(bl), (f + glassFS(bl, glareWL(f, bl))) / 2);
+  return Math.min(f + 0.35, GLARE.lipFS - rho - 0.8);
+};
 const under = (bl) => panelFS(glareWL(GLARE.lipFS, bl) - 2) - 0.12;
 // Sweep one cross section round the shoulders. Rotate the underside
 // towards the centreline as the edge becomes vertical at the jamb.
 const shoulder = 17.5, bend = GLARE.halfWidth - shoulder;
-export function glareProfile(a, b) {
+/** The panel's top edge, WL at a butt line: under the shelf where the panel meets it, so it nowhere shows through. */
+export function panelTopWL(butt) {
+  const out = Math.min(1, Math.max(0, (Math.abs(butt) - shoulder) / bend));
+  return glareWL(GLARE.lipFS, butt) - (GLARE.lipWL - PANEL.topWL) - 1.7 * (1 - Math.sqrt(1 - out * out));
+}
+// `edge(bl, drop)`: the shelf's forward edge, for a cabin that knows its glass better than SCREEN does.
+export function glareProfile(a, b, edge = glareBase) {
   const turn = Math.max(0, (Math.abs(a) - shoulder) / bend) * Math.PI / 2;
   const bl = turn ? Math.sign(a) * (shoulder + bend * Math.sin(turn)) : a;
   // The side returns recede into the panel instead of hanging out
   // over the outer instrument row at the full depth of the centre lip.
   const f1 = GLARE.lipFS - rho - 1.85 * (1 - Math.cos(turn));
-  const f0 = Math.min(glareBase(bl), f1 - 0.8);
   const drop = 1.7 * (1 - Math.cos(turn));
+  const f0 = Math.min(edge(bl, drop), f1 - 0.8);
   if (b <= 1) {
     const fs = interpolate(f0, f1, b);
     return [fs, bl, glareWL(fs, bl) - drop];

@@ -62,7 +62,7 @@ comes out at BL 0.1 (it is at 0), the window sill at WL 12.7 (13.2).
 **Camera, D-EEKL.** Solved from the grid of eleven dials with one term of lens distortion (3.5 px rms at about 48 px/in). The scale is the radio
 stack's 6.25 in width. Held out: the sheet's left edge comes out at BL -20.5 (ours 19.9).
 
-| WL, inches | 172M photo | 172P JA4081 | D-EEKL layout hung from JA4081's top | Ours |
+| WL, inches | 172M photo | 172P JA4081 | D-EEKL layout hung from JA4081's top | Ours, before |
 |---|---|---|---|---|
 | Glareshield's top edge, FS 20 | 21.3 (19.9 to 22.4) | **21.6 (21.2 to 22.9)** | | **16.5** |
 | Compass, top of the case | | 23.1 (22.8 to 24.6) | 23.2 | 19.5 |
@@ -76,21 +76,60 @@ stack's 6.25 in width. Held out: the sheet's left edge comes out at BL -20.5 (ou
 | Panel's lower edge | 3.9 (3.8 to 4.6) | 3.4 to 4.5 | 3.8 to 4.3 | -5.5 |
 
 The height of the top is **WL 21.6, give or take 1 in**, from two aircraft, two cameras and two sets of reference points that share only the door.
-Across the cabin ours is right: dial columns 3.6 in apart (measured 3.65, 3.59, 3.53), radios centred at BL 3.4 to 4.1 (3.6), yokes 17.3 in apart (19).
-Down the panel it is not: dial rows are 3.5 and 3.4 in apart, ours 3.95 and 4.2; the real panel is 17.5 in from top edge to foot, ours 22.
+D-EEKL's lip stands 5.0 in above its upper dial row (+/- 0.3) once the panel's 6 degree lean is counted, so the lip and the rows are set together:
+the common height that suits every row of the table best is within 0.2 in of what the model now has. **The panel is rebuilt to it:**
 
-The older evidence in `c172-geometry.js` for WL 16.5 is an angle below the eye (20 to 24 degrees) from a simulator model and from a photograph of
-an unnamed 172. With the edge at WL 21.6 and FS 20 those angles need an eye near WL 31 to 33, or an earlier, lower panel.
+| Inches | Before | Now | Measured |
+|---|---|---|---|
+| Glareshield's lip, FS 20 | 16.5 | 21.9 | 21.6 (21.2 to 22.9); 22.0 from the dial rows |
+| Lip's shape across the cabin | same on both sides | level over the dials and radios, 0.7 down to the right of the radios, falling to the doors | D-EEKL to BL 11.5, beyond by eye from other 172s |
+| Shelf from the lip to the glass | level | falls 0.43 per inch | 0.41 (+/- 0.1), through JA4081's side glass |
+| Compass, top of the case | 19.5 | 23.0 | 23.1, 22.9 |
+| Dial rows | 11.3, 7.35, 3.15 | 17.0, 13.5, 10.05 | 17.2, 13.1; 3.50 and 3.43 apart |
+| Tachometer | right of the control wheel's shaft | under the turn coordinator | both 172Ps |
+| Fuel and oil gauges | round | two pairs behind rectangular windows | both 172Ps |
+| Yoke shafts | WL 3.4, 19 apart | WL 11.0, 18 apart | WL 10.7 to 11.6, 17.3 to 18.1 |
+| Breakers | one row, WL -2.2 | two rows, WL 7.2 and 5.7 | 7.1 to 7.3, 5.6 to 5.8 |
+| Switches | one row, WL 0.6 | four at WL 5.7, the lamps' two at 7.45, red master at the left | the same |
+| Throttle, mixture | WL -2.9, 3.2 apart | WL 6.8 and 6.9, 2.35 apart | 6.8 and 6.9, 2.37 |
+| Panel's foot | -5.5 | 4.1 | 3.4 to 4.5 |
 
-**What it does to the view.** From today's eye (FS 46, WL 26) the line over the nose is 11.3 deg down and grazes the cowl. With the edge at WL 21.6 it is
-9.6 deg down or less and grazes the glareshield, so the cowl disappears; the runway starts further ahead. How the shelf falls from its edge to
-the glass was not seen: a level one would make it about 8. The compass, the eye and this height have to be settled together.
+Lip to foot is 17.8 in (17.5 measured); it was 22. Laid over D-EEKL's photograph through its own camera, the dials, radios, breakers, switches and
+knobs fall on the real ones; the root mean square miss of the eleven dials is 0.34 in, of which 0.32 is a sideways shift that
+the photograph can't settle; without it, 0.13 (the old rows, at their best height: 0.60 for ten dials, and the tachometer 7 in away). `test/c172-panel.test.mjs` holds these numbers and checks that nothing on the face overlaps.
+
+Marked in `cockpit/panel-layout.js` item by item: [P] measured, [V] seen in a photograph and placed by eye, [E] estimated. **Still estimated:** everything right of the
+radios but the control wheel and the cabin heat knob (map compartment, hour meter, placards, jacks, socket); the trim wheel's height and size; the avionics switch, primer and light
+dimmers, placed from a 172N; the two lower radios. The lower strip is black here; JA4081's reads as dark grey, D-EEKL's is wood-grained.
+
+**What it does to the view.** From an eye at FS 46, WL 26 the line over the nose is 9.4 deg down and grazes the glareshield's lip. It was 11.0 and grazed the cowl. The cowl's deck,
+11.2 deg down, is hidden. Each inch of lip height is worth 2.1 deg, so the doubt in the height is about +/- 1.3 deg. The window's framing did not change:
+its bottom edge reaches WL 4.75, which used to be under the second row of dials and is now just above the panel's foot.
 
 **For the eye position.** Useful numbers, WL and FS in inches: floor -11 to -11.8 (NASA photograph); front cushion's front edge WL 0,
 sloping back 12 to 15 deg to about WL -4 where it meets the back at FS 45, with the seat where the photograph has it; the cushion is 3.3 in thick at the side and
 the occupant compresses it. The seat back's foot is at FS 45.2, WL -4.7. A crash-test dummy leaning back 25 deg in that seat has its brow at FS 47, WL 23.3 (23.0 to 24.0) and the
 top of its head at WL 26.5. JA4081's seat back tops out at WL 18.3 to 19.2. Rails end at FS 56.5. The seats' height is adjustable on some aircraft, and which
 setting these had is not known.
+
+## The wing and the roof
+
+The model had the wing root's chord line at WL 36, read off side views. In NASA's three-view the wing section drawn in the side view is 44.0 in long: it is the **tip's**
+(1.13 m), not the root's (1.63 m), and the tip stands 6.3 in higher by the dihedral. Read that way every source agrees that wing and roof were about 4 in too high:
+
+| Root leading edge, WL | |
+|---|---|
+| NASA three-view, tip section less the dihedral | 30.1 |
+| Laser scan, drawn wing | 31.0 |
+| Laser scan, the roof's silhouette at FS 38, 63 and 83 (36.9, 34.7, 31.9) as the wing's upper surface | 32.0 |
+| JA4081's photograph, both flaps' trailing edges (29.7 at the root; 27.7 to 30.3) | 31.3 |
+| 172M photograph | about 33 |
+| Handbook: 48 in from floor to headliner, so a roof at WL 37 or higher | 32.5 |
+| **Model: before, now** | **36, 32.3 (+/- 1)** |
+
+With it the roof goes from WL 40.2 to 36.9, the headliner from 37 to 36.3 (48.0 in over the floor), the door's head from 29.8 to 28.9 (40.6 in of opening; the handbook has 40.5),
+the windscreen's top edge from WL 34 to 32, and its foot at the door posts from 14.2 to 12.6 (JA4081: 12.2 to 12.8). None of these was fitted to JA4081's roof, which now falls on the photograph's outline.
+The left wing in that photograph is still 2 in lower than ours and the right one level with it: the airplane, or the camera's solution, is rolled by about a degree.
 
 ## How far off the model was, and is
 
@@ -115,19 +154,16 @@ strut meets the wing at FS 32.4, BL 97; the baggage floor rises with the belly.
 
 ## Not settled
 
-- **Wing height.** The model has the root's chord line at WL 36. The photograph puts the wing about 2.5 in lower, the drawing agrees with
-  the model, the scan's drawn wing is lower still. Left alone: it is in the pilot's view.
 - **Windscreen and nose**: no photograph shows them side on without the propeller or a cable in the way.
 - **Stabilizer height**: scan and drawing differ by 3.8 in. The mean is used.
-- **Door window height**: 12 in in the drawing, 15 in the model. Left alone: it is in the pilot's view.
+- **Door window height**: 12 in in the drawing, 13.4 (+/- 0.4) from the open door's proportions in JA4081's photograph, 13.9 in the model (15.1 before).
 - **Published height** (8 ft 9.5 in) is with the nose strut compressed: the fin now stands 9 ft 5 in over level wheels and 7 ft 11 in at
   5 deg nose down, so the published figure falls between. The old fin was under it at any attitude.
 - **Widths** come from one small plan view: +/- 1 in.
 
 ## Unknown: nothing we may use shows it
 
-The right third of a 172P's panel, trim wheel, side panels, pedals, headliner and seat upholstery of a 172P; the cowl's openings and lamps from in front; wing tips; wheel fairings; the belly.
-The panel in the code stays marked as estimated (`web/aircraft/c172-geometry.js`, `cockpit/panel-layout.js`).
+The right third of a 172P's panel, the trim wheel of a 172P, side panels, pedals, headliner and seat upholstery of a 172P; the cowl's openings and lamps from in front; wing tips; wheel fairings; the belly.
 
-`test/c172-measured.test.mjs` holds the side view, the door sill and the seats to the points in `test/fixtures/c172-nasa.json`, and the triangles to `budgets.json`.
+`test/c172-panel.test.mjs` holds the panel, the wing and the roof; `test/c172-measured.test.mjs` the side view, the door sill and the seats to the points in `test/fixtures/c172-nasa.json`, and the triangles to `budgets.json`.
 The phone's small model (`web/layers/aircraft.js`) still has the old tail.

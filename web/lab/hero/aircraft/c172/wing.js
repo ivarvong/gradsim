@@ -108,7 +108,7 @@ export function generate(model) {
       for (const b of boxes) { const dz = Math.max(b.z0 - az, az - b.z1), dx = ((w > 0 ? b.cu : b.cl) - x) * c; d = Math.min(d, dz < 0 && dx < 0 ? Math.max(dz, dx) : Math.hypot(Math.max(dz, 0), Math.max(dx, 0))); }
       // Follow the actual crown, including the narrowing aft section. Leave a small
       // lap inside the outer skin, well short of the liner on both sides.
-      if (w < 0 && az < 0.56) {
+      if (az < 0.56) {
         const [px, py] = wingSurf(z, w), roof = skinY(px, z);
         if (roof !== null) d = Math.min(d, py - roof + 0.005);
       }

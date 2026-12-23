@@ -207,9 +207,10 @@ export function cockpitBoresight(W, H, F, bottom = 0) {
   if (H > W) return Math.max(0.20 * H, Math.min(0.38 * H, H - bottom - 128 - PANEL_DOWN * F));
   return Math.max(0.25 * H, Math.min(0.45 * H, H - PANEL_DOWN * F));
 }
-const PANEL_ROW2_WL = 7.35;
-/** The tangent of the angle under the axis, from the design eye, of the bottom of the second row of instruments. */
-const PANEL_DOWN = (EYE_STATION.wl - (PANEL_ROW2_WL - 2.6)) / (EYE_STATION.fs - PANEL.fs);
+/** What the window's bottom edge reaches: just above the panel's foot, so all three rows of dials and the switches show. */
+const PANEL_LOW_WL = 4.75;
+/** The tangent of the angle under the axis, from the design eye, of that line on the panel. */
+const PANEL_DOWN = (EYE_STATION.wl - PANEL_LOW_WL) / (EYE_STATION.fs - PANEL.fs);
 /**
  * The focal length, pixels, of the Cessna's cockpit view in a W x H landscape window: the longest (the largest
  * instruments, the nearest to their true angular size on a monitor) that still holds, with the axis a quarter of the

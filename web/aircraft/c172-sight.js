@@ -1,15 +1,16 @@
 // Diagnostic only. Trace the rest eye to the cover of each installed
 // instrument through the same fixed parts that both renderers draw.
 import { buildData } from "../lab/hero/aircraft/c172/build.js";
-import { ALL_INSTRUMENTS } from "../lab/hero/aircraft/c172/cockpit/panel-layout.js";
+import { ALL_INSTRUMENTS, TWIN } from "../lab/hero/aircraft/c172/cockpit/panel-layout.js";
 import { EYE_B, fromPage } from "../lab/hero/aircraft/c172/lines.js";
 import { sub, cross, dot } from "../lab/hero/aircraft/geom/kernel.js";
 import { onPanel } from "./c172-cabin.js";
 
 export function blockedInstruments(parts, eye = EYE_B) {
-  const probes = ALL_INSTRUMENTS.flatMap(([name, b, w, r]) =>
-    [[0, 0], [0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].map(([x, y]) =>
-      ({ name, d: sub(fromPage(onPanel(b + x * r, w + y * r)), eye) })));
+  // A round face at its middle and 0.6 of the way out; the fuel and oil windows at the middle and the ends of each gauge.
+  const across = TWIN.gaugeX, probes = ALL_INSTRUMENTS.flatMap(([name, b, w, r]) =>
+    (TWIN.names.includes(name) ? [-1, 1].flatMap(s => [-0.5, 0, 0.5].map(x => [s * across + x, 0.1])) : [[0, 0], [0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].map(([x, y]) => [x * r, y * r]))
+      .map(([x, y]) => ({ name, d: sub(fromPage(onPanel(b + x, w + y)), eye) })));
   const blocked = new Set();
   for (const part of parts) {
     if (part.group !== "interior" || part.transparent || part.anim || part.name === "pilot") continue;

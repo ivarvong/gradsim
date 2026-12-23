@@ -8,15 +8,15 @@
 //     opts.text: { registration, hours, com1: [active, standby], nav1: [..], com2, nav2, adf, xpdr } overrides.
 //
 // Scales come from the validated drawing's own functions (web/panel.js asiAngle, vsiAngle, tachAngle, tcTilt;
-// web/aircraft/c172-faces.js DUAL, fuel/oil fractions, SUCTION), so the printed marks and the modelled pointers
+// web/aircraft/c172-faces.js fuel/oil fractions, SUCTION), so the printed marks and the modelled pointers
 // (which panel.js poses with the same functions) cannot disagree. Limits: Cessna 172P POH section 2 as web/instruments.js
 // carries them (C172P: Vso 33, Vs1 44, Vfe 85, Vno 127, Vne 158 KIAS; ENGINE: green 2100..2700, red line 2700).
 // The registration is fictitious (N172GS); no maker's marks are drawn.
 import { asiAngle, vsiAngle, tachAngle, tcTilt } from "../../../../../panel.js";
 import { C172P, ENGINE } from "../../../../../instruments.js";
 import { oilTFraction, oilPFraction, OIL_T, OIL_P, SUCTION, CDI_FULL } from "../../../../../aircraft/c172-faces.js";
-import { ATLAS, PPI, FACE_MARGIN, RADIOS, RADIO_HALF, PLATES, SWITCH, SWITCHES, BREAKER, BREAKERS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC, JACKS, SOCKET,
-  KOLLSMAN_DIAL, DUAL_GEO, AI, CDI_FLAG, KNOBS } from "./panel-layout.js";
+import { ATLAS, PPI, FACE_MARGIN, RADIOS, RADIO_HALF, PLATES, SWITCHES, BREAKER_ROWS, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC, JACKS, SOCKET,
+  KOLLSMAN_DIAL, TWIN, ANNUNCIATOR, AI, CDI_FLAG, KNOBS } from "./panel-layout.js";
 
 import { DEFAULT_TEXT, lines, drawRadio, radioText } from "../../../../../aircraft/c172-radios.js";
 export { DEFAULT_TEXT, radioText, radioWindows, radioFurniture } from "../../../../../aircraft/c172-radios.js";
@@ -121,35 +121,32 @@ const DRAW = {
     c.strokeStyle = "#3a3a3a"; c.lineWidth = 0.012 * d.R; c.strokeRect((x0 - 0.01) * d.R, (-y0 - 0.085) * d.R, (n * cw + 0.02) * d.R, 0.17 * d.R);
     d.text("HOURS", 0, -0.79, 0.055, 500);
   },
-  /** A dual indicator's printed face: two scales, each swept by a pointer pivoted below (DUAL). */
-  dual(c, w, title, left, right, marksL, marksR, arcsL = [], arcsR = []) {
-    const d = dial(c, w), G = DUAL_GEO, s = G.scale; d.bg();
-    for (const [sx, marks, name, arcs] of [[-1, marksL, left, arcsL], [1, marksR, right, arcsR]]) {
-      const px = sx * G.pivotX, py = G.pivotY;
+  /** Two small gauges behind one window: each scale is swept by a pointer pivoted below the window (TWIN, inches). */
+  twin(c, w, h, gauges) {
+    const q = w / (2 * TWIN.hw), G = TWIN;
+    c.fillStyle = FACE_BLACK; c.fillRect(-w / 2, -h / 2, w, h);
+    gauges.forEach(({ title, under, marks, arcs = [] }, k) => {
+      const px = (k ? 1 : -1) * G.gaugeX, py = G.pivotY, s = G.scale;
       for (const [f0, f1, color] of arcs) {
-        const a0 = (f0 * 2 - 1) * G.swing, a1 = (f1 * 2 - 1) * G.swing;
-        c.strokeStyle = color; c.lineWidth = 0.05 * d.R; c.beginPath(); c.arc(px * d.R, -py * d.R, (s + 0.075) * d.R, a0 - Math.PI / 2, a1 - Math.PI / 2 + 1e-4); c.stroke();
+        c.strokeStyle = color; c.lineWidth = 0.07 * q; c.beginPath(); c.arc(px * q, -py * q, (s + 0.10) * q, (f0 * 2 - 1) * G.swing - Math.PI / 2, (f1 * 2 - 1) * G.swing - Math.PI / 2 + 1e-4); c.stroke();
       }
       for (const [frac, label, long, color] of marks) {
-        const a = (frac * 2 - 1) * G.swing, dx = Math.sin(a), dy = Math.cos(a);
-        c.strokeStyle = color ?? INK; c.lineWidth = (long ? 0.03 : 0.016) * d.R; c.beginPath();
-        c.moveTo((px + dx * (long ? s - 0.08 : s - 0.03)) * d.R, -(py + dy * (long ? s - 0.08 : s - 0.03)) * d.R); c.lineTo((px + dx * (s + 0.05)) * d.R, -(py + dy * (s + 0.05)) * d.R); c.stroke();
-        if (label) d.text(label, px + dx * (s - 0.20), py + dy * (s - 0.20), 0.12, 700);
+        const a = (frac * 2 - 1) * G.swing, dx = Math.sin(a), dy = Math.cos(a), r0 = long ? s - 0.09 : s - 0.03;
+        c.strokeStyle = color ?? INK; c.lineWidth = (long ? 0.034 : 0.018) * q; c.beginPath(); c.moveTo((px + dx * r0) * q, -(py + dy * r0) * q); c.lineTo((px + dx * (s + 0.06)) * q, -(py + dy * (s + 0.06)) * q); c.stroke();
+        if (label) lines(c, label, (px + dx * (s + 0.17)) * q, -(py + dy * (s + 0.17)) * q, 0.13 * q, INK, "center", 700);
       }
-      d.text(name, sx * 0.40, -0.34, 0.095, 700);
-    }
-    d.text(title, 0, -0.60, 0.085, 600);
-    c.strokeStyle = INK; c.lineWidth = 0.012 * d.R; c.beginPath(); c.moveTo(0, -0.48 * d.R); c.lineTo(0, 0.62 * d.R); c.stroke();
+      lines(c, title, px * q, 0.30 * q, 0.105 * q, INK, "center", 700); lines(c, under, px * q, 0.44 * q, 0.085 * q, INK, "center", 600);
+    });
+    c.fillStyle = "#030303"; c.fillRect(-0.02 * q, -h / 2, 0.04 * q, h);
   },
-  fuel(c, w) {
-    const m = [[0, "E", true, RED], [0.25, "", false], [0.5, "½", true], [0.75, "", false], [1, "F", true]];
-    DRAW.dual(c, w, "FUEL QTY", "LEFT", "RIGHT", m, m);
+  fuel(c, w, h) {
+    const m = [[0, "E", true, RED], [0.25, "", false], [0.5, "", true], [0.75, "", false], [1, "F", true]];
+    DRAW.twin(c, w, h, [{ title: "FUEL QTY", under: "LEFT TANK", marks: m }, { title: "FUEL QTY", under: "RIGHT TANK", marks: m }]);
   },
-  oil(c, w) {
-    DRAW.dual(c, w, "OIL", "TEMP", "PRESS",
-      [[oilTFraction(OIL_T.green[0]), "", true], [oilTFraction(170), "", false], [oilTFraction(OIL_T.red), "", true, RED]],
-      [[oilPFraction(0), "0", true], [oilPFraction(OIL_P.redLo), "", true, RED], [oilPFraction(OIL_P.green[0]), "", false], [oilPFraction(OIL_P.green[1]), "", false], [oilPFraction(OIL_P.redHi), "", true, RED]],
-      [[oilTFraction(OIL_T.green[0]), oilTFraction(OIL_T.green[1]), GREEN]], [[oilPFraction(OIL_P.green[0]), oilPFraction(OIL_P.green[1]), GREEN]]);
+  oil(c, w, h) {
+    DRAW.twin(c, w, h, [
+      { title: "OIL TEMP", under: "°F", marks: [[oilTFraction(OIL_T.green[0]), "", true], [oilTFraction(170), "", false], [oilTFraction(OIL_T.red), "", true, RED]], arcs: [[oilTFraction(OIL_T.green[0]), oilTFraction(OIL_T.green[1]), GREEN]] },
+      { title: "OIL PRESS", under: "PSI", marks: [[oilPFraction(0), "0", true], [oilPFraction(OIL_P.redLo), "", true, RED], [oilPFraction(OIL_P.green[0]), "", false], [oilPFraction(OIL_P.green[1]), "", false], [oilPFraction(OIL_P.redHi), "", true, RED]], arcs: [[oilPFraction(OIL_P.green[0]), oilPFraction(OIL_P.green[1]), GREEN]] }]);
   },
   amm(c, w) {
     const d = dial(c, w); d.bg();
@@ -259,39 +256,40 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
   const mid = [(b0 + b1) / 2, (w0 + w1) / 2];
   switch (name) {
     case "plateSwitch": {
-      SWITCHES.forEach(([, s], k) => label(s, SWITCH.b0 + k * SWITCH.pitch, 1.50, 0.13));
-      ["ALT", "BAT"].forEach((s, k) => label(s, SWITCH.b0 + (k - 0.5) * 0.34, -0.14, 0.085));
-      label("ON", SWITCH.b0 - 0.9, 0.95, 0.10); label("OFF", SWITCH.b0 - 0.9, 0.25, 0.10);
-      const bx0 = BREAKER.b0 - 0.55, bx1 = BREAKER.b0 + (BREAKERS.length - 1) * BREAKER.pitch + 0.55;
-      c.lineWidth = 0.014 * q; c.strokeStyle = ink; c.strokeRect(X(bx0), Y(-1.36), (bx1 - bx0) * q, 1.8 * q);
-      BREAKERS.forEach(([s], k) => label(s, BREAKER.b0 + k * BREAKER.pitch, -1.66, 0.092));
-      label("CIRCUIT BREAKERS  ·  PUSH TO RESET", (bx0 + bx1) / 2, -3.42, 0.11);
-      label("PRIMER", PRIMER.bl + 0.05, PRIMER.wl - 0.95, 0.095); label("PULL", PRIMER.bl + 0.05, PRIMER.wl + 0.75, 0.08);
-      break;
-    }
-    case "plateIgnition":
+      // Legends stand under what they name, as on the airplane.
+      for (const [name, legend, b, wl] of SWITCHES) if (name !== "master") label(legend, b, wl - 0.74, 0.115);
+      { const [, , b, wl] = SWITCHES[0]; label("MASTER", b, wl + 0.72, 0.14); label("ALT", b - 0.17, wl - 0.58, 0.09); label("BAT", b + 0.17, wl - 0.58, 0.09); label("ON", b - 0.52, wl + 0.3, 0.10); label("OFF", b - 0.52, wl - 0.3, 0.10); }
+      for (const [name, , b, wl] of SWITCHES) if (name === "strobe" || name === "landing") { label("ON", b + 0.42, wl + 0.3, 0.09); }
+      for (const row of BREAKER_ROWS) row.items.forEach(([legend], k) => label(legend, row.b0 + k * row.pitch, row.wl - 0.47, 0.10));
+      { const row = BREAKER_ROWS[1], x0 = row.b0 - 0.2, x1 = row.b0 + 4 * row.pitch + 0.2, y = row.wl - 0.70; c.strokeStyle = ink; c.lineWidth = 0.013 * q; for (const [a, b] of [[x0, x0 + 1.05], [x1 - 1.05, x1]]) { c.beginPath(); c.moveTo(X(a), Y(y)); c.lineTo(X(b), Y(y)); c.stroke(); } label("RADIOS", (x0 + x1) / 2, y, 0.115); }
+      label("CIRCUIT BREAKERS  ·  PUSH TO RESET", -8.0, 8.08, 0.105);
+      label("PRIMER", PRIMER.bl, PRIMER.wl + 0.62, 0.115); label("PUSH · LOCK", PRIMER.bl, PRIMER.wl - 0.62, 0.085);
       for (const [s, a] of IGNITION.positions) label(s, IGNITION.bl + Math.sin(a * RAD) * 1.0, IGNITION.wl + Math.cos(a * RAD) * 0.9, 0.12);
       for (const [, a] of IGNITION.positions) { c.strokeStyle = ink; c.lineWidth = 0.02 * q; c.beginPath(); c.moveTo(X(IGNITION.bl + Math.sin(a * RAD) * 0.62), Y(IGNITION.wl + Math.cos(a * RAD) * 0.62)); c.lineTo(X(IGNITION.bl + Math.sin(a * RAD) * 0.74), Y(IGNITION.wl + Math.cos(a * RAD) * 0.74)); c.stroke(); }
       break;
+    }
     case "plateEngine": {
-      label("CARB HEAT", KNOBS.carbHeat[0], -1.23, 0.20); label("PULL ON", KNOBS.carbHeat[0], -3.75, 0.145);
-      label("THROTTLE", KNOBS.throttle[0], -1.23, 0.20); label("PUSH OPEN", KNOBS.throttle[0], -4.28, 0.145);
-      label("MIXTURE", KNOBS.mixture[0], -1.23, 0.20); label("PULL LEAN", KNOBS.mixture[0], -4.18, 0.145);
-      label("WING FLAPS", 6.85, -0.82, 0.20);
-      for (const [s, wl] of FLAP.detents) { label(s, FLAP.pointerBL - 0.42, wl, 0.16, ink, "right"); c.fillStyle = ink; c.fillRect(X(FLAP.pointerBL - 0.36), Y(wl) - 0.012 * q, 0.2 * q, 0.024 * q); }
-      // The flap indicator's white-arc reminder and the 0..10 degree range mark (110 KIAS) beside the slot.
-      label("110\nKIAS", 8.15, -1.8, 0.105); label("85\nKIAS", 8.15, -2.9, 0.105);
+      label("CARB HEAT", KNOBS.carbHeat[0], 8.10, 0.13); label("PULL ON", KNOBS.carbHeat[0], KNOBS.carbHeat[1] - 0.78, 0.105);
+      label("THROTTLE · PUSH OPEN", KNOBS.throttle[0] + 0.12, 8.10, 0.13);
+      label("MIXTURE", KNOBS.mixture[0], 8.10, 0.13); label("PULL LEAN", KNOBS.mixture[0], KNOBS.mixture[1] - 1.0, 0.105);
+      label("ALT STATIC AIR\nPULL ON", ALT_STATIC.bl + 0.42, ALT_STATIC.wl - 0.08, 0.10, ink, "left");
+      label("PANEL LT", DIMMER.bl, DIMMER.wl + 0.50, 0.095); label("RADIO LT", DIMMER.bl, DIMMER.wl - 0.50, 0.095);
+      label("WING FLAPS", 6.7, 8.10, 0.15);
+      for (const [s, wl] of FLAP.detents) { label(s, FLAP.pointerBL - 0.42, wl, 0.15, ink, "right"); c.fillStyle = ink; c.fillRect(X(FLAP.pointerBL - 0.36), Y(wl) - 0.012 * q, 0.2 * q, 0.024 * q); }
+      // The speeds beside the slot: 110 KIAS to 10 degrees, 85 beyond.
+      label("110\nKIAS", 8.2, FLAP.upWL - 0.35, 0.105); label("85\nKIAS", 8.2, FLAP.upWL - 1.45, 0.105);
       break;
     }
-    case "plateCabin": for (const [s, b] of CABIN_KNOBS) label(s, b, -1.98, 0.115); label("PULL ON", 12.4, -4.1, 0.095); break;
-    case "plateDimmer": label("PANEL LT", DIMMER.bl, -1.78, 0.10); label("RADIO LT", DIMMER.bl, -3.68, 0.10); label("INCR", DIMMER.bl + 0.95, DIMMER.wl, 0.07); break;
-    case "plateAltStatic": label("ALT STATIC AIR  ·  PULL ON", mid[0], mid[1], 0.11); break;
-    case "plateJacks": for (const [s, b] of JACKS) label(s, b, 2.9, 0.11); break;
-    case "plateSocket": label("12V  10A MAX", SOCKET.bl, -3.5, 0.095); break;
+    case "plateCabin":
+      for (const [s, b, wl] of CABIN_KNOBS) { label(s, b, wl + 0.60, 0.115); label("PULL ON", b, wl - 0.62, 0.095); }
+      for (const [s, b, wl] of JACKS) label(s, b, wl + 0.50, 0.115);
+      label("12V  10A MAX", SOCKET.bl, SOCKET.wl - 0.72, 0.10);
+      break;
     case "plateElt": label("ELT", b0 + 0.35, mid[1] + 0.25, 0.12); label("ON\n\nARM", b1 - 0.4, mid[1], 0.085); label("TEST / RESET", b0 + 0.75, w0 + 0.15, 0.065); break;
-    case "plateLowVolt": label("LOW VOLTAGE", b0 + 0.55, mid[1], 0.12, ink, "left"); break;
+    case "plateLowVolt": label("LOW\nVOLTAGE", ANNUNCIATOR.bl - 0.28, mid[1], 0.115, ink, "right"); break;
     case "plateParkBrake": label("PARKING BRAKE  ·  PULL ON", mid[0], mid[1], 0.095); break;
-    case "placardReg": label(T.registration, mid[0], mid[1] - 0.02, 0.44, ink, "center", 700); break;
+    case "placardReg": label(T.registration, mid[0], mid[1] - 0.01, 0.27, ink, "center", 700); break;
+    case "placardVa": label(`MANEUVER SPEED · 99 KIAS`, mid[0], mid[1], 0.115); break;
     case "placardManeuver": label("MANEUVERS: NORMAL CATEGORY\nNO ACROBATIC MANEUVERS\nINCLUDING SPINS APPROVED", mid[0], mid[1], 0.105); break;
     case "placardSmoking": label("NO SMOKING", mid[0], mid[1] + 0.2, 0.15, ink, "center", 700); label("FASTEN SEAT BELTS", mid[0], mid[1] - 0.2, 0.12, ink, "center", 700); break;
     case "placardSpeeds":
@@ -303,13 +301,11 @@ function drawPlate(c, w, h, name, b0, w0, b1, w1, kind, T) {
       break;
     case "plateMap": label("MAP", mid[0], mid[1], 0.14); break;
     case "placardCompass": {
-      const dk = "#141414", cx = (k) => b0 + 0.38 + k * 0.42;
-      label("COMPASS DEVIATION", mid[0], w1 - 0.24, 0.115, dk, "center", 700);
-      ["FOR", "N", "30", "60", "E", "120", "150"].forEach((s, k) => label(s, cx(k), w1 - 0.62, 0.10, dk));
-      ["STEER", "001", "029", "061", "092", "121", "149"].forEach((s, k) => label(s, cx(k), w1 - 0.92, 0.095, dk, "center", 400));
-      ["FOR", "S", "210", "240", "W", "300", "330"].forEach((s, k) => label(s, cx(k), w1 - 1.34, 0.10, dk));
-      ["STEER", "179", "209", "241", "272", "301", "329"].forEach((s, k) => label(s, cx(k), w1 - 1.64, 0.095, dk, "center", 400));
-      c.fillStyle = dk; for (const wl of [w1 - 0.44, w1 - 1.13, w1 - 1.84]) c.fillRect(X(b0 + 0.12), Y(wl), (b1 - b0 - 0.24) * q, 0.012 * q);
+      // The deviation card over the altimeter [P: JA4081]: a row of courses and a row to steer.
+      const dk = "#141414", cx = (k) => b0 + 0.30 + k * 0.235, rows = [["FOR", "N", "30", "60", "E", "120", "150", "S", "210", "240", "W", "300", "330"], ["STEER", "1", "29", "61", "92", "121", "149", "179", "209", "241", "272", "301", "329"]];
+      label("COMPASS DEVIATION", mid[0], w1 - 0.11, 0.095, dk, "center", 700);
+      rows.forEach((row, r) => row.forEach((s, k) => label(s, k ? cx(k) + 0.04 : b0 + 0.20, w1 - 0.32 - r * 0.22, k ? 0.115 : 0.085, dk, "center", r ? 500 : 700)));
+      c.fillStyle = dk; for (const wl of [w1 - 0.205, w1 - 0.43]) c.fillRect(X(b0 + 0.06), Y(wl), (b1 - b0 - 0.12) * q, 0.010 * q);
       break;
     }
     default: break;

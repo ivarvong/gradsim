@@ -584,5 +584,7 @@
    56.5,
    1.5
   ]
- }
+ },
+  "panel": {"source": "Wikimedia Commons photographs of two 172Ps, JA4081 and D-EEKL, and NASA NTRS 20160005895 Figure 25 (a 172M), measured only: docs/c172-photogrammetry.md. Inches, value and tolerance; heights are waterlines", "lipWL": [21.8, 0.8], "compassTopWL": [23.0, 0.8], "row1WL": [16.9, 0.8], "footWL": [4.0, 0.6], "lipOverRow1": [5.0, 0.3], "row1To2": [3.5, 0.15], "row1To3": [6.93, 0.2], "column": [3.6, 0.15], "row1ToYoke": [6.0, 0.6], "yokeSpacing": [17.7, 0.9], "row1ToThrottle": [10.2, 0.4], "throttleToMixture": [2.37, 0.3], "row1ToBreakers": [[9.8, 0.3], [11.3, 0.3]], "radioTopOverRow1": [1.83, 0.2], "shelfSlope": [0.41, 0.1], "crown": [[-15.05, 1.15], [-10.6, 0.34], [-5, 0], [2.2, 0.1], [4.6, 0.19], [7.3, 0.56], [8.8, 0.81], [11.5, 1.1]]},
+  "roof": {"source": "NASA NTRS 20170001234, Figure 4 (laser scan of a 172M): scanTop is [FS, WL]; trailingEdgeWL from JA4081's photograph (27.7 to 30.3) and the scan's drawn wing (32.3); cabin height and door from the handbook", "scanTop": [[37.6, 36.9], [63.3, 34.7], [83.4, 31.9]], "trailingEdgeWL": [30.6, 1.6], "cabinHeight": [48, 0.6], "doorHeight": [40.5, 0.6]}
 }

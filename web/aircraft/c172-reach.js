@@ -7,9 +7,9 @@ import { RADIO_BL, RADIOS, radioFurniture } from "./c172-radios.js";
 import { FLAP, PUSH_PULL, TRIM_WHEEL, knobMount } from "../lab/hero/aircraft/c172/cockpit/panel-layout.js";
 
 const looks = {
-  panel: { centre: onPanel(-7.7, 9.35), span: 0.49, height: 0.31 },
-  power: { centre: onPanel(1.5, -3.1, 1.6), span: 0.45, height: 0.34 },
-  radios: { centre: onPanel(1.1, 9), span: 0.38, height: 0.32 },
+  panel: { centre: onPanel(-7.7, 15.1), span: 0.49, height: 0.31 },
+  power: { centre: onPanel(1.9, 5.6, 1.6), span: 0.45, height: 0.34 },
+  radios: { centre: onPanel(1.1, 14.2), span: 0.38, height: 0.32 },
 };
 
 export function closeLook(name, view, width, height) {

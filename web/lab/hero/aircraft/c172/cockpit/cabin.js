@@ -13,7 +13,7 @@
 import { ventilator } from "./vent.js";
 import { add, sub, mul, mad, unit, cross, dot, len, lerp, linspace, mix, clamp, smooth, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
 import { X, Y, FS, WL, sectionAt, skin, skinZ, gAtY, OPENINGS, GLASS_IN, GLASS_T } from "../lines.js";
-import { GLARE, glareWL, glareBase as base, glareProfile, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
+import { SCREEN, GLARE, glareWL, glareBase as base, glareProfile, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
 import { P, S, WALL, FLOOR_WL, liner, gAtWL, wallFrame, pad, ribbon, loopTube, smoothTube } from "./cabin-kit.js";
 
 /** The scheme ("slate", original): blue-grey vinyl bolsters and tweed centres, pale grey walls, off-white headliner,
@@ -106,7 +106,7 @@ export function generate(model) {
     };
     const shell = (x, t) => liner(x, gOf(x, t));
     const { loops } = cab.surface(shell, xs, qs, {
-      clip, mat: M("cabWall"), bands: [[Y(12.6), M("cabTrim")], [Y(30.6), M("cabHeadliner")]],
+      clip, mat: M("cabWall"), bands: [[Y(12.6), M("cabTrim")], [Y(29.7), M("cabHeadliner")]],
     });
     rims(cab, loops, kindOf);
     // Baggage area 2 (FS 108..142) on its raised floor.
@@ -175,16 +175,16 @@ export function generate(model) {
     trim.rbox([0, 0, 0.004], [0.9 * IN, 0.3 * IN, 0.004], 0.002, { frame: f, mat: M("plasticBlack") });
     trim.rbox([0.5 * IN, -s * 0.25 * IN, 0.011], [1.1 * IN, 0.16 * IN, 0.0035], 0.002, { frame: f, mat: M("plasticBlack") });
     // Hinge knuckles on a continuous pin, bedded in the curved reveal.
-    const hinge = (fs, offset) => { const w = W(fs, 28.75); return mad(w.o, w.z, offset); };
+    const hinge = (fs, offset) => { const w = W(fs, 27.6); return mad(w.o, w.z, offset); };
     trim.tube(linspace(35.5, 60.5, 32).map(fs => hinge(fs, 0.004)), 0.0017, { segs: 10, mat: M("steelDark") });
     for (const sign of [-1, 1]) {
       const leaf = (fs, v) => {
-        const w = W(fs, 28.75 + sign * (0.22 + 0.14 * Math.min(1, v)));
+        const w = W(fs, 27.6 + sign * (0.22 + 0.14 * Math.min(1, v)));
         return mad(w.o, w.z, v > 1 ? 0.003 - (v - 1) * 0.004 : 0.003);
       };
-      S(trim, leaf, linspace(35.5, 60.5, 32), [-1, 1, 2], { mat: M("aluminium") }, W(48, 28.75).z);
+      S(trim, leaf, linspace(35.5, 60.5, 32), [-1, 1, 2], { mat: M("aluminium") }, W(48, 27.6).z);
       for (let fs = 36; fs <= 60; fs += 4) {
-        const w = W(fs, 28.75 + sign * 0.26);
+        const w = W(fs, 27.6 + sign * 0.26);
         trim.lathe([[0.0021, 0.002], [0.0021, 0.0036], [0.0016, 0.0042], [0, 0.0044]],
           { origin: w.o, axis: w.z, mat: M("steelDark"), segs: 10 });
       }
@@ -192,7 +192,7 @@ export function generate(model) {
     for (let k = 0; k < 25; k++) {
       const fs = 35.5 + k;
       trim.tube([hinge(fs + 0.025, 0.004), hinge(fs + 0.975, 0.004)], 0.0033, { segs: 14, mat: M("aluminium") });
-      const w = W(fs + 0.5, 28.75);
+      const w = W(fs + 0.5, 27.6);
       trim.rbox([0, (k % 2 ? -1 : 1) * s * 0.0025, 0.002], [0.012, 0.003, 0.0008], 0.0006,
         { frame: w, mat: M("aluminium"), segs: 1 });
     }
@@ -209,8 +209,19 @@ export function generate(model) {
   {
     const gl = model.part("glareshield", I), HB = PANEL.halfWidth, rho = 0.82;   // half breadth, lip roll radius (in)
     const shoulder = 17.5;
-    const fn = (a, b) => P(...glareProfile(a, b));
-    const profile = [...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 12).slice(1), ...linspace(2, 3, 5).slice(1)];
+    // The shelf runs forward until it meets the glass of the measured loft, 0.45 in inside its skin.
+    const seen = new Map(), clear = (f, bl, drop) => f > SCREEN.baseFS + 0.35 && skinZ(X(f), Y(glareWL(f, bl) - drop)) / IN - 0.45 > Math.abs(bl);
+    const edge = (bl, drop) => {
+      if (seen.has(bl)) return seen.get(bl);
+      let f = GLARE.lipFS - rho;
+      while (clear(f - 0.4, bl, drop)) f -= 0.4;
+      let g = f - 0.4;
+      for (let k = 0; k < 6; k++) { const m = (f + g) / 2; if (clear(m, bl, drop)) f = m; else g = m; }
+      seen.set(bl, f); return f;
+    };
+    // Its forward edge turns down into the gap at the glass.
+    const fn = (a, b) => { const p = glareProfile(a, Math.max(0, b), edge); return P(p[0], p[1], p[2] + 1.4 * Math.min(0, b)); };
+    const profile = [-1, ...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 12).slice(1), ...linspace(2, 3, 5).slice(1)];
     S(gl, fn, linspace(-HB, HB, Math.round(144 * q)), profile, { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
     for (const side of [-1, 1]) {
       // Side bolsters run aft from the panel edges to the door posts.
@@ -226,7 +237,7 @@ export function generate(model) {
     }
     // Defroster outlets at the windscreen's base.
     for (const s of [-1, 1]) {
-      const bl = s * 7.5, fs = base(bl) + 1.3, o = P(fs, bl, glareWL(fs, bl)), f = { o, x: [0, 0, 1], y: [1, 0, 0], z: [0, 1, 0] };
+      const bl = s * 7.5, fs = base(bl) + 1.3, o = P(fs, bl, glareWL(fs, bl)), up = unit([GLARE.lipWL - GLARE.baseWL, GLARE.lipFS - SCREEN.baseFS, 0]), f = { o, x: [0, 0, 1], y: [up[1], -up[0], 0], z: up };
       gl.prism(roundRect(2.6 * IN, 0.42 * IN, 0.3 * IN, 5), { frame: f, z0: -0.002, z1: 0.0035, bevel: 0.0015, mat: M("plasticBlack"), capMat: M("cavity") });
       for (let k = -3; k <= 3; k++) gl.rbox([k * 0.7 * IN, 0, 0.0035], [0.0012, 0.36 * IN, 0.001], 0.0008, { frame: f, mat: M("plasticBlack"), segs: 1 });
     }
@@ -319,17 +330,17 @@ export function generate(model) {
   {
     const t = model.part("cabinTrim", I);
     // Dome lamp.
-    const dome = P(52, 0, 36.81);
+    const dome = P(52, 0, 36.11);
     t.rbox(dome, [1.9 * IN, 0.25 * IN, 1.25 * IN], 0.003, { mat: M("cabTrim") });
     t.rbox(add(dome, [0, -0.006, 0]), [1.6 * IN, 0.16 * IN, 0.98 * IN], 0.004, { mat: M("cabLens") });
     t.rbox(add(dome, [-2.08 * IN, -0.002, 0]), [0.22 * IN, 0.23 * IN, 0.36 * IN], 0.002, { mat: M("plasticBlack") });
     // Sun visors, folded up, on their rods.
     for (const s of [-1, 1]) {
-      const c = P(36.2, s * 7.9, 35.55);
+      const c = P(36.2, s * 7.7, 34.0);
       pad(t, { o: c, x: [0, 0, 1], y: [-1, 0, 0], z: [0, -1, 0] }, 4.7 * IN, 2.6 * IN, { r: 0.006, depth: 0.011, corner: 0.022, crown: 0.003, mat: M("cabHeadliner"), piping: M("cabHeadliner"), seg: [56, 6] });
-      t.tube([P(33.45, s * 2.6, 35.65), P(33.45, s * 12.9, 35.65)], 0.0035, { segs: 8, mat: M("chrome"), caps: "round" });
-      t.lathe([[0.013, -0.008], [0.013, 0.006], [0.009, 0.009], [0.006, 0.031], [0.004, 0.034], [0, 0.034]], { origin: P(33.45, s * 2.6, 36.85), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
-      for (const b of [4.6, 11.2]) t.rbox(P(33.6, s * b, 35.65), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
+      t.tube([P(33.45, s * 2.6, 34.1), P(33.45, s * 12.9, 34.1)], 0.0035, { segs: 8, mat: M("chrome"), caps: "round" });
+      t.lathe([[0.013, -0.008], [0.013, 0.006], [0.009, 0.009], [0.006, 0.031], [0.004, 0.034], [0, 0.034]], { origin: P(33.45, s * 2.6, 35.3), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
+      for (const b of [4.6, 11.2]) t.rbox(P(33.6, s * b, 34.1), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
     }
     for (const s of [-1, 1]) ventilator(t, s);
     // Fire extinguisher on the floor between the front seats.
