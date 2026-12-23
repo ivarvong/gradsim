@@ -1,6 +1,6 @@
 // CPU-only geometry and texture generation, shared with the startup worker.
 import { SPECIES, SPECIES_INDEX, BIOMES } from "./species.js";
-import { growTree } from "./grow.js";
+import { growTree, supports } from "./grow.js";
 import { paintAtlas } from "./atlas.js";
 
 export const TILES = 2;
@@ -20,9 +20,11 @@ export function formsFor(biome) {
   return forms;
 }
 
-export function growForest({ biome, clump, size }) {
+/** views: directions a side of the impostor atlas (impostor.js), for the outlines its polygons are cut to. */
+export function growForest({ biome, clump, size, views = 6 }) {
   const t0 = performance.now(), forms = formsFor(biome);
   for (const f of forms) f.mesh = growTree(SPECIES[f.species], f.seed, { open: f.open, clump });
+  for (const f of forms) f.mesh.supports = supports(f.mesh, views);
   const tGrow = performance.now(), used = new Set(forms.map(f => f.species));
   const atlas = paintAtlas(SPECIES.filter((_, k) => used.has(k)), size, TILES);
   return { forms, atlas, growMs: tGrow - t0, atlasMs: performance.now() - tGrow };
