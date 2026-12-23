@@ -56,10 +56,13 @@ test("a real CPU profile and heap profile are read by feature", async () => {
   // The recorder's own source is the feature under load here ("This recorder").
   const s = new Session(); s.connect();
   await s.post("Profiler.enable"); await s.post("Profiler.start"); await s.post("HeapProfiler.startSampling", { samplingInterval: 1024 });
-  const rec = createRecorder({ capacity: 512 }), keep = []; for (let i = 0; i < 6000; i++) { rec.begin(i * 16); rec.end(); if (i % 100 === 0) keep.push(rec.features(300)); }
+  // Enough frames (some 200 ms of the recorder's own work) that starting and stopping the profiler, which takes tens of
+  // milliseconds on a busy machine, stays small beside them.
+  const rec = createRecorder({ capacity: 512 }); let last = null;
+  for (let i = 0; i < 80000; i++) { rec.begin(i * 16); rec.end(); if (i % 100 === 0) last = rec.features(300); }
   const heap = (await s.post("HeapProfiler.stopSampling")).profile, cpu = (await s.post("Profiler.stop")).profile; s.disconnect();
   const c = cpuByFeature(cpu), b = bytesByFeature(heap);
-  assert.ok(c.ms.profiler > 0.3 * c.total, JSON.stringify(c.ms)); assert.ok(b.bytes.profiler > 0, JSON.stringify(b.bytes)); assert.ok(keep.length);
+  assert.ok(c.ms.profiler > 0.3 * c.total, JSON.stringify(c.ms)); assert.ok(b.bytes.profiler > 0, JSON.stringify(b.bytes)); assert.ok(last);
   assert.equal(gcPauses([{ ph: "X", name: "MinorGC", dur: 1500 }, { ph: "X", name: "MajorGC", dur: 9000 }, { ph: "B", name: "MinorGC" }, { ph: "X", name: "Paint", dur: 5 }]).longestMs, 9);
 });
 
