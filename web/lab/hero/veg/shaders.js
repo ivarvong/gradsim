@@ -14,7 +14,7 @@ struct VegU {
   season: vec4f,   // day of year, time (s), the previous frame's time, impostor views per side
   wind: vec4f,     // the direction the air moves toward (x, z), speed (m/s), gustiness 0..1
   range: vec4f,    // full meshes to (m), meshes to (m) = impostors from, cross-fade band (fraction), impostors to (m)
-  range2: vec4f,   // far fade band (m), leaf-drop bias, spare, spare
+  range2: vec4f,   // far fade band (m); L1 meshes to (m), L2 from there; share of that distance they cross over; spare
 }
 // a: crown top height H0 (m), half-width of the density box, crown radius, crown base. b: species, first atlas layer,
 // bounding-sphere radius, trunk radius. (All for the form as grown; an instance scales it.)
@@ -39,6 +39,8 @@ fn rotYInv(cs: vec2f, v: vec3f) -> vec3f { return vec3f(cs.x * v.x + cs.y * v.z,
 fn lodDist(I: Inst, eye: vec3f) -> f32 {
   return distance(I.a.xyz, eye) * (0.92 + 0.16 * fract(I.b.z * 13.7)) / clamp(I.a.w / 14.0, 0.3, 1.0);
 }
+/** The share of L1 at distance d (L2 has the rest), falling to 0 across its own band. */
+fn nearShare(d: f32, V: VegU) -> f32 { return 1.0 - smoothstep(V.range2.y * (1.0 - V.range2.z), V.range2.y, d); }
 /** 1 while the mesh is drawn, falling to 0 across the band where the impostor takes over. */
 fn meshFade(d: f32, V: VegU) -> f32 { return 1.0 - smoothstep(V.range.y * (1.0 - V.range.z), V.range.y, d); }
 `;
@@ -93,6 +95,8 @@ struct CullU {
   casc: array<vec4f, 4>,       // centre, radius (0: unused)
   sun: vec4f,                  // w: bucket count
   texel: vec4f,                // metres per shadow texel, per cascade
+  slice: vec4f,                // cascade built this frame, its slice, slices (0: none is sliced); spare
+  reach: vec4f,                // how far from the eye each cascade lights (m)
 }
 @group(0) @binding(0) var<uniform> C: CullU;
 @group(0) @binding(1) var<uniform> V: VegU;
@@ -101,15 +105,22 @@ struct CullU {
 @group(0) @binding(4) var<storage, read_write> ind: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> bucket: array<vec2u>;   // base, capacity
 @group(0) @binding(6) var<storage, read_write> dyO: array<f32>;  // per instance: the drawn ground less the instance's root y
-const PER_VIEW = 2u * NF + 1u;
+@group(0) @binding(7) var<storage, read> blocks: array<u32>;     // the blocks of 64 this frame looks at (blocks.js): first entry
+@group(0) @binding(8) var<storage, read> order: array<u32>;      // the measured trees, neighbours together
+const NL: u32 = ${c.LIDAR}u;            // measured trees: entries below this go through order
+const LODS = 5u;                        // meshes a form: L0..L4 (grow.js)
+const IMP = LODS * NF;                  // then the impostors: BINS buckets, by distance for the camera, along the sun's rays for a cascade
+const PER_VIEW = IMP + ${c.BINS}u;
 fn push(view: u32, b: u32, i: u32) {
   let k = view * PER_VIEW + b;
   let n = atomicAdd(&ind[k * 5u + 1u], 1u);
   if (n < bucket[k].y) { vis[bucket[k].x + n] = i; }
 }
-@compute @workgroup_size(64) fn cull(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x;
-  if (i >= u32(C.eye.w)) { return; }
+@compute @workgroup_size(64) fn cull(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let at = blocks[wg.x] + lane;
+  if (at >= u32(C.eye.w)) { return; }
+  var i = at;
+  if (at < NL) { i = order[at]; }
   var I = inst[i];
   if (I.a.w <= 0.0) { return; }
   let form = u32(I.b.w + 0.5);
@@ -125,19 +136,36 @@ fn push(view: u32, b: u32, i: u32) {
     var seen = true;
     for (var p = 0; p < 6; p++) { if (dot(C.planes[p].xyz, centre) + C.planes[p].w < -rad) { seen = false; } }
     if (seen) {
-      if (d < V.range.x) { push(0u, form * 2u, i); } else if (d < V.range.y) { push(0u, form * 2u + 1u, i); }
-      if (d >= V.range.y * (1.0 - V.range.z)) { push(0u, 2u * NF, i); }
+      if (d < V.range.x) { push(0u, form * LODS, i); } else if (d < V.range2.y) { push(0u, form * LODS + 1u, i); }
+      if (d >= V.range2.y * (1.0 - V.range2.z) && d < V.range.y) { push(0u, form * LODS + 2u, i); }
+      if (d >= V.range.y * (1.0 - V.range.z)) {
+        // Near to far, in octave steps from 60 m: a tree behind others then fails the depth test before it is shaded.
+        let bin = clamp(log2(distance(centre, C.eye.xyz) / 60.0) * ${(c.BINS / 5.25).toFixed(4)}, 0.0, ${c.BINS - 1}.0);
+        push(0u, IMP + u32(bin), i);
+      }
     }
     for (var k = 0u; k < 4u; k++) {
       let c = C.casc[k];
       if (c.w <= 0.0) { continue; }
+      if (C.slice.z > 0.0 && f32(k) == C.slice.x && f32(i % u32(C.slice.z)) != C.slice.y) { continue; }
       let rel = centre - c.xyz;
       let along = dot(rel, C.sun.xyz);
       if (length(rel - C.sun.xyz * along) < c.w + rad && along > -c.w - rad) {
         // The caster's detail follows the cascade's texel: leaves where a texel resolves a spray, the impostor beyond.
         // Small plants (understory, shrubs: tens of thousands near the eye) cast their leaves only close to it.
-        let leafy = C.texel[k] < 0.35 || (d < V.range.y && C.texel[k] < 1.2);
-        if (leafy && (I.a.w >= 8.0 || d < V.range.x * 1.5)) { push(k + 1u, form * 2u + 1u, i); } else { push(k + 1u, 2u * NF, i); }
+        // The lookup blurs over 0.45 m (lighting.js cascadeShadow), wider than a spray: past the full meshes the
+        // simplified crowns cast the same shade. And a crown needs its depth, leaf over leaf, only where it is itself
+        // lit through this cascade: one beyond the cascade's reach casts on others, and its outline does that.
+        let lit = distance(centre, C.eye.xyz) < C.reach[k] + rad;
+        let leafy = lit && (C.texel[k] < 0.35 || (d < V.range.y && C.texel[k] < 1.2));
+        if (leafy && (I.a.w >= 8.0 || d < V.range.x * 1.5)) {
+          push(k + 1u, form * LODS + select(select(3u, 1u, d < V.range.x), 4u, C.texel[k] >= 0.15), i);
+        } else {
+          // Nearest the sun first: under a low sun each texel of a near cascade lies in the shade of many crowns, one
+          // behind another, and all but the first are then rejected by depth before their outline is read.
+          let far = (c.w + 30.0) / max(C.sun.y, 0.08);
+          push(k + 1u, IMP + u32(clamp((far - along) / (far + c.w) * ${c.BINS}.0, 0.0, ${c.BINS - 1}.0)), i);
+        }
       }
     }
   }
@@ -206,12 +234,12 @@ struct VIn {
   @builtin(instance_index) ii: u32,
 }
 struct MOut {
-  @builtin(position) pos: vec4f,
+  @invariant @builtin(position) pos: vec4f,
   @location(0) cur: vec4f,
   @location(1) prev: vec4f,
   @location(2) normal: vec3f,
   @location(3) uv: vec4f,          // u, v, atlas layer, kind (0 bark, 1 leaf)
-  @location(4) misc: vec4f,        // the card's random, sky visibility, the sun through the crown, fade
+  @location(4) misc: vec4f,        // the card's random, sky visibility, the sun through the crown, 0
   @location(5) rel: vec3f,         // camera-relative (curved) position
   @location(6) crown: vec3f,       // the crown's outward normal here
   @location(7) tree: vec4f,        // vigour, red gene, lateness, bark coordinate radius (m)
@@ -219,6 +247,9 @@ struct MOut {
   @location(9) local: vec3f,       // form-space position (m)
   @location(10) stand: vec3f,      // stand.js: the sky share and the sun share the neighbours leave here; the crown behind (below)
 }
+// Two draws, as the impostors have (impostor.js): vsDepth and fsDepth write the cut-out crowns' depth, vs and fs shade
+// what is left at exactly that depth, once a pixel.
+struct DOut { @invariant @builtin(position) pos: vec4f, @location(0) uv: vec4f, @location(1) tree: vec4f, @location(2) crown: vec3f, @location(3) @interpolate(flat) fade: vec2f, @location(4) @interpolate(flat) species: u32, @location(5) sunny: f32 }
 struct Posed { world: vec3f, prevWorld: vec3f, n: vec3f, I: Inst, Fm: Form, form: u32, pl: Placed, d: f32, idx: u32 }
 fn pose(i: VIn) -> Posed {
   var o: Posed;
@@ -236,6 +267,47 @@ fn pose(i: VIn) -> Posed {
   return o;
 }
 fn layerOf(base: f32, tile: f32) -> f32 { return base + floor((tile * 255.0 + 0.5) % TILES); }
+/** The crown's outward direction at form point p, world axes (an ellipsoid about the crown's middle). */
+fn crownOut(P: Posed, p: vec3f) -> vec3f {
+  let cy = (P.Fm.a.w + P.Fm.a.x) * 0.5; let ry = max((P.Fm.a.x - P.Fm.a.w) * 0.5, 0.5);
+  let cn = vec3f(p.x / P.Fm.a.z, (p.y - cy) / ry, p.z / P.Fm.a.z);
+  return rotY(P.pl.cs, cn / vec3f(P.Fm.a.z * P.pl.sxz, ry * P.pl.sy, P.Fm.a.z * P.pl.sxz) * P.Fm.a.z);
+}
+/** The dither values this level draws: above x, up to y (its share across a hand-over; 0 and 1 elsewhere). */
+fn fadeOf(d: f32) -> vec2f {
+  let near = nearShare(d, V); let mesh = meshFade(d, V);
+  if (D.lod == 1u) { return vec2f(0.0, min(mesh, near)); }
+  if (D.lod == 2u) { return vec2f(near, mesh); }
+  return vec2f(0.0, mesh);
+}
+fn cardUv(i: VIn, Fm: Form) -> vec4f {
+  let leaf = step(0.5, i.m.z);
+  var u = i.uv.x - 2.0 * floor(i.uv.x * 0.5);
+  if (leaf > 0.5 && i.m.x * 255.0 >= TILES) { u = 1.0 - u; }   // tiles beyond the painted ones are their mirror images
+  return vec4f(u, i.uv.y, layerOf(Fm.b.y, i.m.x), leaf);
+}
+@vertex fn vsDepth(i: VIn) -> DOut {
+  var o: DOut;
+  let P = pose(i);
+  let rel = curve(P.world - F.camPos.xyz);
+  o.pos = F.viewProj * vec4f(rel, 1.0);
+  o.uv = cardUv(i, P.Fm);
+  o.tree = vec4f(P.I.c.xyz, i.m.y);
+  o.crown = crownOut(P, i.p);
+  o.fade = fadeOf(P.d);
+  o.species = u32(P.Fm.b.x + 0.5);
+  o.sunny = max(i.n.w, 0.0);
+  return o;
+}
+@fragment fn fsDepth(i: DOut) {
+  let A = textureSample(atlasA, atlasS, i.uv.xy, i32(i.uv.z + 0.5));
+  let dn = ign(i.pos.xy, F.misc.y);
+  if ((i.fade.y < 1.0 && dn > i.fade.y) || (i.fade.x > 0.0 && dn <= i.fade.x)) { discard; return; }
+  if (i.uv.w > 0.5) {
+    if (A.a < 0.5) { discard; return; }
+    if (A.b > 0.5 && leafPigments(SP[i.species], V.season.x, i.tree.z, leafExposure(i.sunny, i.crown), leafRand(i.tree.w, A.g), i.tree.y, i.tree.x).present < 0.5) { discard; return; }
+  }
+}
 @vertex fn vs(i: VIn) -> MOut {
   var o: MOut;
   let P = pose(i);
@@ -246,17 +318,11 @@ fn layerOf(base: f32, tile: f32) -> f32 { return base + floor((tile * 255.0 + 0.
   o.normal = P.n;
   o.rel = rel;
   let species = u32(P.Fm.b.x + 0.5);
-  let leaf = step(0.5, i.m.z);
-  var u = i.uv.x - 2.0 * floor(i.uv.x * 0.5);
-  if (leaf > 0.5 && i.m.x * 255.0 >= TILES) { u = 1.0 - u; }   // tiles beyond the painted ones are their mirror images
-  o.uv = vec4f(u, i.uv.y, layerOf(P.Fm.b.y, i.m.x), leaf);
-  // The crown as a mass: its outward direction at this point (an ellipsoid about the crown's middle).
-  let cy = (P.Fm.a.w + P.Fm.a.x) * 0.5; let ry = max((P.Fm.a.x - P.Fm.a.w) * 0.5, 0.5);
-  let cn = vec3f(i.p.x / P.Fm.a.z, (i.p.y - cy) / ry, i.p.z / P.Fm.a.z);
-  o.crown = rotY(P.pl.cs, cn / vec3f(P.Fm.a.z * P.pl.sxz, ry * P.pl.sy, P.Fm.a.z * P.pl.sxz) * P.Fm.a.z);
+  o.uv = cardUv(i, P.Fm);
+  o.crown = crownOut(P, i.p);
   let Ll = normalize(rotYInv(P.pl.cs, F.sunDir.xyz) / vec3f(P.pl.sxz, P.pl.sy, P.pl.sxz));
   let sunVis = crownSun(i.p + Ll * 0.35, Ll, P.Fm, P.form);
-  o.misc = vec4f(i.m.y, max(i.n.w, 0.0), sunVis, meshFade(P.d, V));
+  o.misc = vec4f(i.m.y, max(i.n.w, 0.0), sunVis, 0.0);
   o.tree = vec4f(P.I.c.xyz, floor(i.uv.x * 0.5) * 0.01);
   o.ids = vec2u(species, P.form);
   o.local = i.p;
@@ -276,9 +342,8 @@ fn leafTex(uv: vec4f) -> LeafTex {
 @fragment fn fs(i: MOut) -> GOut {
   let tx = leafTex(i.uv);
   let leafy = i.uv.w > 0.5;
-  // Cross-fade with the impostor: complementary screen-door patterns that the temporal filter resolves to a blend.
-  let dn = ign(i.pos.xy, F.misc.y);
-  if (i.misc.w < 1.0 && dn > i.misc.w) { discard; }
+  // (No discard here: fsDepth cut the cards out and left the cross-fades' complementary screen-door patterns, which the
+  // temporal filter resolves to a blend.)
   var o: GOut;
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   let sp = SP[i.ids.x];
@@ -305,12 +370,10 @@ fn leafTex(uv: vec4f) -> LeafTex {
     o.mat = vec4f(0.0, mix(0.25, 1.0, i.misc.y) * (0.55 + 0.45 * h) * i.stand.x, 0.0, 0.3);
     return o;
   }
-  if (tx.A.a < 0.5) { discard; }
   let blade = tx.A.b > 0.5;
   let lr = leafRand(i.misc.x, tx.A.g);
   let sunny = i.misc.y;
   let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sunny, i.crown), lr, i.tree.y, i.tree.x);
-  if (blade && pg.present < 0.5) { discard; }
   var alb = sp.bark.rgb * 1.3;
   if (blade) { alb = leafRefl(pg.load) * (tx.A.r * 1.9921875); }
   // The leaf's own normal: the card's frame from derivatives, the atlas normal in it. Two-sided: toward the eye.

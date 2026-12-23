@@ -381,7 +381,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   function cascadeMatrix(cam, n, f, tanD, sun, k, res, slack = 1.02) {
     let c = Math.min((f + n) * (1 + tanD * tanD) / 2, f);
     const rFit = Math.sqrt((f - c) ** 2 + (f * tanD) ** 2), r = Math.ceil(rFit * slack);
-    return cascadeAt(v3.add(cam.eye, v3.scale(cam.dir, c)), r, rFit, cam.eye, sun, res);
+    return { ...cascadeAt(v3.add(cam.eye, v3.scale(cam.dir, c)), r, rFit, cam.eye, sun, res), far: f };   // far: what stands beyond it is not lit through this cascade
   }
   /** A cascade of radius r about a (raw) centre, snapped to its texels, its matrix relative to eye. */
   function cascadeAt(centre, r, rFit, eye, sun, res) {
@@ -454,7 +454,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
         const steps = buildSteps(), w = want[best];
         // Where the view's slice of this cascade will be when the build is done (its centre's motion per frame).
         const ahead = v3.add(w.centre, v3.scale(vC[best], steps.length + 2));
-        const nb = { ...cascadeAt(ahead, w.r, w.rFit, eye, sun, SHADOW), eye: eye.slice(), key, frame: S.frame };
+        const nb = { ...cascadeAt(ahead, w.r, w.rFit, eye, sun, SHADOW), far: w.far, eye: eye.slice(), key, frame: S.frame };
         build = { k: best, want: nb, steps, i: 0, key };
       }
     }
@@ -581,6 +581,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // sliced cascade uses the pending centre, not the active cached map.
     st.shadowDraws = cascades.map((c, k) => shadowRefresh[k] && (SPLIT || !SKIP.has("shadow")) ? c : null);
     if (build && !SKIP.has("shadow")) st.shadowDraws[build.k] = build.want;
+    // Which share of that cascade's casters the step draws, for a module that culls by it (veg/); i < 0: another drawer's step.
+    st.shadowSlice = build ? { k: build.k, i: build.steps[build.i].i ?? -1, n: build.steps[build.i].n ?? 1 } : null;
     for (const m of MODS) m.encodeCull?.(enc, st);
     atmo.update(enc, prof);
     for (const m of MODS) m.encodeBeforeGeometry?.(enc, st);
@@ -736,6 +738,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
     /** The current post chain (rebuilt by resize): photo.js sets the depth-of-field lens on it (post.setDof) and picks focus (post.dof.pick). */
     post: () => T.post,
     cut() { prev = null; sinceCut = 0; clouds.resetHistory(); },
+    /** The modules' quality steps ("ultra" | "high" | "medium" | "low"); the render scale is the page's (setTier below). */
+    setTier(name) { clouds.setTier(name); for (const m of MODS) m.setTier?.(name); },
     /** The fleet (above): useAircraft(type) -> ready; the type drawn; web/aircraft/sr71.js once loaded. */
     useAircraft, aircraftType: () => acType, sr71: () => sr71Fns,
     async loadAircraft(type) { if (useAircraft(type)) return true; await acLoading; return useAircraft(type); },
@@ -906,7 +910,7 @@ function pageSide(core, canvas, opts, inner) {
     // at the previous resolution while a paused view settles.
     pump() { if (!inner.rebuilding()) redraw(); },
     tier: () => tierName, tiers: () => ["low", "medium", "high"],
-    setTier(name, step = govStep) { tierName = name ?? tierName; govStep = step ?? null; },
+    setTier(name, step = govStep) { if (name && name !== tierName) { tierName = name; core.setTier(name); } govStep = step ?? null; },
     sceneSize: () => ({ size: core.size().render, factor: core.size().scale, step: govStep?.label ?? null }),
     layers: () => LAYERS.map(([id, label]) => ({ id, label, source: "hero renderer (lab/hero)", on: !inner.SKIP.has(id) })),
     setLayer(id, on) {

@@ -10,7 +10,8 @@
 // and widens the envelope, as competition for light does in reality; `lean` skews the crown toward one side (a tree
 // at a forest edge is fuller on the open side).
 //
-// Output (growTree): one vertex buffer of 32-byte vertices and two index lists (L0: everything; L1: no twigs),
+// Output (growTree): one vertex buffer of 32-byte vertices and five index lists: L0 everything, L1 no twigs, L2 every leaf card
+// flat on a plainer trunk and limbs, L3 and L4 (shadows) a share of the cards, enlarged (LODS below),
 //   0  f32 x 3  position (m; y up; the root collar at the origin)
 //  12  i8 x 3   normal;  i8 occlusion (0..127 = 0..1): the sky seen from here through the crown's own foliage
 //  16  f32 x 2  cards: u, v on the atlas tile (v = 1 at the twig, as atlas.js paints it). Bark: u around (fraction) + 2 * floor(radius cm),
@@ -25,6 +26,18 @@
 export const VERTEX_BYTES = 32;
 export const DENSITY_GRID = 20;
 export const LAD_MAX = 3.0;   // m^2 of one-sided leaf area per m^3 stored as 255
+
+/**
+ * The shadows' levels, L3 and L4 (Cook, Halstead, Planck and Ryu 2007, "Stochastic simplification of aggregate detail", ACM TOG
+ * 26(3)): of each run of `keep` consecutive cards (neighbours: cards are made branch by branch) one drawn at random stays,
+ * larger: its area x keep^AREA. Cook et al. keep the summed area (exponent 1); a crown's cards overlap, and the fewer larger
+ * ones overlap less, so 0.88 keeps the covered share of the crown's outline instead (test/veg-lod.test.mjs: within 2 %
+ * of L1 on average at both levels). A tree of many cards (pines: 5,500 to 7,200) gives up more; their
+ * needles come as crossed pairs of cards, of which one alone shows nearly as much: exponent 0.74. Cards are flat here (2 triangles, 4 before).
+ * The eye never sees them: the enlarged cards read as bigger leaves (tried from 90 m).
+ */
+export const LODS = [{ keep: 1 }, { keep: 3 }, { keep: 9 }], CARDS = 2400, AREA = 0.88;
+const FLAT = 1.035;   // a card by its corners alone loses its wider middle: 7 % of its area, given back
 
 export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -82,7 +95,7 @@ export function growTree(sp, seed, opts = {}) {
     u8[b + 28] = Math.round(phase * 255); u8[b + 29] = Math.round(clamp(flex, 0, 1) * 255); u8[b + 30] = Math.round(clamp(flutter, 0, 1) * 255); u8[b + 31] = order;
     return nv++;
   };
-  const I0 = [], I1 = [];
+  const I0 = [], I1 = [], I2 = [], I3 = [], I4 = [], cardAt = [];   // cardAt: each card's first vertex
   const sprays = [];   // [x, y, z, area] for the density grid
   let stems = 0, cards = 0;
 
@@ -128,6 +141,7 @@ export function growTree(sp, seed, opts = {}) {
     const one = (n0) => {
       const w = norm(cross(axis, n0)); let n = norm(cross(w, axis)); if (n[1] < 0) n = mul(n, -1);
       const rows = [];
+      cardAt.push(nv);
       for (let k = 0; k < 3; k++) {
         const t = k / 2;
         // The spray's own weight bends it: the tip sags by `hang`.
@@ -204,6 +218,8 @@ export function growTree(sp, seed, opts = {}) {
     const nseg = 7, pts = path(o, c, target, nseg, sp.wobble);
     tube(pts, r, Math.max(0.006, r * 0.22), 8, 1, phase, 0, 0.7, R(), [I0]);
     tube(pts.filter((_, i) => i % 2 === 1 || i === 0 || i === nseg), r, Math.max(0.006, r * 0.22), 5, 1, phase, 0, 0.7, R(), [I1]);
+    tube([pts[0], pts[3], pts[nseg]], r, Math.max(0.006, r * 0.22), 3, 1, phase, 0, 0.7, 0.5, [I2, I3]);
+    tube([pts[0], pts[nseg]], r, Math.max(0.006, r * 0.22), 3, 1, phase, 0, 0.7, 0.5, [I4]);
     const n = Math.max(3, Math.round(sp.n2 * detail * clamp(L / (crownR * 0.9), 0.5, 1.4))), off = R() * 6.28;
     for (let j = 0; j < n; j++) {
       const t = 0.22 + 0.78 * (j + 0.6) / n, T = tangentAt(pts, Math.round(t * nseg)), [u, v] = perp(T);
@@ -223,6 +239,7 @@ export function growTree(sp, seed, opts = {}) {
   const rTop = sp.excurrent ? 0.012 : rBase * 0.62;
   tube(tp, rBase, rTop, 16, 0, 0, 0, 0, R(), [I0], 0.55);
   tube(tp.filter((_, i) => i % 2 === 0 || i === tp.length - 1), rBase, rTop, 8, 0, 0, 0, 0, R(), [I1], 0.55);
+  tube(tp.filter((_, i) => i % 3 === 0 || i === tp.length - 1), rBase, rTop, 5, 0, 0, 0, 0, 0.5, [I2, I3, I4], 0.55);
   const trunkR = (y) => rBase + (rTop - rBase) * Math.pow(clamp(y / top, 0, 1), 0.9);
   const n1 = Math.round(sp.n1 * detail * (sp.whorl ?? 1)), az0 = R() * 6.28;
   for (let k = 0; k < n1; k++) {
@@ -274,11 +291,50 @@ export function growTree(sp, seed, opts = {}) {
     if (sky[c] < 0) sky[c] = skyAt([(x + 0.5) * cell[0] - ext, (y + 0.5) * cell[1], (z + 0.5) * cell[2] - ext]);
     i8[k * VERTEX_BYTES + 15] = Math.round(clamp(sky[c], 0, 1) * 127);
   }
+  // ---- L2: every card; L3 and L4: the kept cards, enlarged about their middles, flat ----
+  // (Made after the extents, the density and the occlusion: an enlarged card changes none of them.)
+  const count0 = nv, pick = rng(seed * 104729 + 7), simplified = [I2, I3, I4].map((I, l) => {
+    const all = LODS[l].keep === 1, keep = all ? 1 : LODS[l].keep * Math.max(1, Math.round(cardAt.length / CARDS)), first = nv, s = all ? FLAT : keep ** ((sp.tuft ? 0.74 : AREA) / 2);
+    for (let c = 0; c < cardAt.length; c += keep) {
+      const src = cardAt[c + Math.min(cardAt.length - 1 - c, Math.floor(pick() * keep))], from = [src, src + 1, src + 4, src + 5], at0 = nv;
+      const mid = [0, 1, 2].map((a) => from.reduce((t, v) => t + f32[v * 8 + a], 0) / 4);
+      for (const v of from) {
+        if (nv === cap) grow();
+        u8.copyWithin(nv * VERTEX_BYTES, v * VERTEX_BYTES, (v + 1) * VERTEX_BYTES);
+        for (let a = 0; a < 3; a++) f32[nv * 8 + a] = mid[a] + (f32[v * 8 + a] - mid[a]) * s;
+        nv++;
+      }
+      I.push(at0, at0 + 1, at0 + 2, at0 + 1, at0 + 3, at0 + 2);
+    }
+    return (nv - first) / 4;
+  });
   const density = new Uint8Array(G * G * G);
   for (let k = 0; k < density.length; k++) density[k] = Math.round(clamp(lad[k] / LAD_MAX, 0, 1) * 255);
   let leafArea = 0; for (const s of sprays) leafArea += s[3];
   // The crown as measured from the foliage (what an instance's lidar radius is matched to).
   let rr = 0, lo = topY; for (const s of sprays) { rr = Math.max(rr, Math.hypot(s[0], s[2])); lo = Math.min(lo, s[1]); }
-  return { vertices: buf.slice(0, nv * VERTEX_BYTES), count: nv, indices0: new Uint32Array(I0), indices1: new Uint32Array(I1), density, grid: G,
+  return { vertices: buf.slice(0, nv * VERTEX_BYTES), count: nv, count0, indices0: new Uint32Array(I0), indices1: new Uint32Array(I1), indices2: new Uint32Array(I2), indices3: new Uint32Array(I3), indices4: new Uint32Array(I4), simplified, density, grid: G,
     H: topY / 1.02, extent: ext, top: topY, crownRadius: rr + sL * 0.3, crownBase: Math.max(0, lo - sL * 0.3), trunkRadius: rBase, stems, cards, leafArea, species: sp.id };
+}
+
+/**
+ * How far a grown tree reaches in the plane of each of the impostor's views x views directions (impostor.js hemi, frameBasis):
+ * 8 numbers a view, the largest distance (m) from the crown's middle along 0, 45 .. 315 degrees from the view's right.
+ * The impostor's draw cuts its polygon to them (Persson 2009, "Triangulation" / "Particle trimmer", humus.name: an
+ * eight-sided cut of a sprite against the empty corners of its square).
+ */
+export function supports(mesh, views) {
+  const V = views, f = new Float32Array(mesh.vertices), n = mesh.count0, cy = mesh.top / 2, out = new Float32Array(V * V * 8), D = new Float64Array(12);
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+    const px = i / (V - 1) * 2 - 1, py = j / (V - 1) * 2 - 1, d = norm([(px + py) / 2, 1 - Math.abs((px + py) / 2) - Math.abs((px - py) / 2), (px - py) / 2]);
+    const r = Math.abs(d[1]) < 0.999 ? norm(cross(UP, d)) : [1, 0, 0], u = cross(d, r), q = Math.SQRT1_2, o = (j * V + i) * 8;
+    for (let a = 0; a < 3; a++) { D[a] = r[a]; D[3 + a] = (r[a] + u[a]) * q; D[6 + a] = u[a]; D[9 + a] = (u[a] - r[a]) * q; }
+    for (let k = 0; k < 4; k++) {
+      const x = D[k * 3], y = D[k * 3 + 1], z = D[k * 3 + 2];
+      let lo = 0, hi = 0;
+      for (let v = 0; v < n * 8; v += 8) { const t = f[v] * x + (f[v + 1] - cy) * y + f[v + 2] * z; if (t > hi) hi = t; else if (t < lo) lo = t; }
+      out[o + k] = hi; out[o + k + 4] = -lo;
+    }
+  }
+  return out;
 }

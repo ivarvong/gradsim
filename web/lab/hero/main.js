@@ -56,6 +56,8 @@ async function boot() {
       pt: Q.get("pt") === "1", ptSpp: num("spp", 512), ptBounces: num("bounces", 4), ptView: num("ptv", 0),
     },
   });
+  // ?tier=medium|low: the modules' quality step of that name (the page's scales it goes with: &scale=0.8, 0.55).
+  if (Q.has("tier")) R.setTier(Q.get("tier"));
   const { S, gpu, world, objects, scenery, prof, groundAt } = R, { device } = gpu;
   // ?vehicle=sr71: the SR-71A (aircraft/index.js buildSR71) where the flight has the Cessna, its CG raised so its wheels
   // stand on the Cessna's contact plane (1.9 m against 1.2 m); ?ab= afterburner 0..1, ?gear=0|1 (else down below
