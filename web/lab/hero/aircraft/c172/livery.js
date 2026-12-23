@@ -8,6 +8,10 @@
 // Zones (Part.flags.z, set from the part's name in aircraft/index.js): 0 fuselage, cowl, doors; 1 wing, flaps,
 // ailerons, struts; 2 tail surfaces; 3 landing gear fairings.
 
+import { GEAR_DRAWN } from "../../../../aircraft/c172-geometry.js";
+
+/** The line round the wheel fairings, height (B) at the main and the nose wheel: so far over where each tyre stands. */
+export const FAIRING_LINE = { main: 0.215 - GEAR_DRAWN.main[2], nose: 0.186 - GEAR_DRAWN.nose[2] };
 export const REGISTRATION = { text: "N172GS", x0: -1.92, x1: -3.20, height: 0.3048, above: 0.275 };
 export const COLOURS = { blue: [0.012, 0.040, 0.150], amber: [0.72, 0.29, 0.025], black: [0.02, 0.02, 0.022] };
 /** Where the exhaust leaves the cowl (B), for the soot trail: set from the engine module's stack. */
@@ -118,7 +122,7 @@ fn livery(p: vec3f, n: vec3f, zone: f32, aa: f32) -> vec4f {
     }
   } else {
     // Wheel fairings and leg fairings: blue below a line through the fairing's waist.
-    let d = p.y - (-0.985 + 0.10 * (p.x - 0.4) * step(0.9, p.x) + 0.10 * (p.x + 0.3) * step(p.x, 0.9));
+    let d = p.y - select(${f(FAIRING_LINE.main)} + 0.10 * (p.x + 0.3), ${f(FAIRING_LINE.nose)} + 0.10 * (p.x - 0.4), p.x > 0.9);
     c = mix(c, vec4f(blue, 1.0), smoothstep(aa, -aa, d) * step(p.y, -0.80));
   }
   return c;

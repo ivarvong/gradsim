@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { build, buildData } from "../web/lab/hero/aircraft/c172/build.js";
 import { packCockpit } from "../web/aircraft/c172-batches.js";
 import { FS, WL, BL } from "../web/lab/hero/aircraft/c172/lines.js";
+import { FAIRING_LINE } from "../web/lab/hero/aircraft/c172/livery.js";
 
 const measured = JSON.parse(readFileSync(new URL("./fixtures/c172-nasa.json", import.meta.url)));
 const budgets = JSON.parse(readFileSync(new URL("../budgets.json", import.meta.url)));
@@ -80,4 +81,13 @@ test("the detailed Cessna stays inside both renderers' triangle budgets", () => 
   for (const [view, limit] of limits) assert.ok(data.stats.triangles <= limit.aircraftTriangles, `${view}: ${data.stats.triangles} over ${limit.aircraftTriangles}`);
   const cockpit = packCockpit(data).indices.length / 3, webgl = Math.min(...Object.values(budgets.limits).map((l) => l.aircraftTriangles).filter((n) => n > 500000));
   assert.ok(cockpit + 2500 <= webgl, `WebGL cockpit ${cockpit} over ${webgl}`);   // + the propeller and lamps it draws besides
+});
+
+test("the paint's line crosses every wheel fairing, wherever the wheels stand", () => {
+  for (const [name, line] of [["wheelL", FAIRING_LINE.main], ["wheelR", FAIRING_LINE.main], ["noseWheel", FAIRING_LINE.nose]]) {
+    const part = outside.parts.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    assert.ok(part, name + " of " + outside.parts.map((p) => p.name));
+    const foot = Math.min(...part.positions.filter((_, k) => k % 3 === 1));
+    assert.ok(line - foot > 0.12 && line - foot < 0.26, `${name}: the line is ${(line - foot).toFixed(3)} m over the tyre's foot`);
+  }
 });
