@@ -64,8 +64,8 @@ arm at FS 34 to 46; a 193 cm pilot's comes to 40.4. The rails allow it.
 | Today's design eye, the average man | 46.0 | 26.0 | |
 | A 193 cm pilot | **49.9 +/- 2.0** | **28.5 +/- 0.85** | 6.3 cm up, 9.8 cm back |
 
-**In the cabin.** Head room falls from 6.5 to 4.0 in under the headliner (WL 37). The door window's top edge is at WL 28.5, level with the eye:
-looking level to the side, that pilot sees the edge and the wing, and ducks to see out. The arms are 7.7 cm longer, so the yoke is 1 cm further off than for the average
+**In the cabin.** Head room falls from 5.8 to 3.3 in under the headliner (WL 36.3). The door window's top edge is at WL 27.1, 1.4 in under the eye: looking level
+to the side, that pilot sees the door's frame, and ducks to see out. The arms are 7.7 cm longer, so the yoke is 1 cm further off than for the average
 man: no difference at neutral; at the forward stop both are at the end of their reach, +/- 1 in.
 
 **The measurement worth taking.** Seat to eye. Sit upright on a hard flat chair against a wall, head level, and measure from the seat to the outer
@@ -77,23 +77,23 @@ Yes, within its error. Built up from the seat without using WL 26: the measured 
 the crash-test dummy in the same photograph at -5.5 +/- 0.8. Add 80.4 cm of sitting eye height and take off 4 +/- 1.5 cm of slump and lean: **WL 25.4 +/- 1.2**. Today's is 26. FAA's
 human factors guide allows up to 6.5 cm for relaxed sitting, which would put it lower, not higher.
 
-An eye at WL 31 to 33, which the older notes on the panel's height needed, is ruled out: that head would touch or pass the headliner. So the older angles
+An eye at WL 31 to 33, which the notes on the older panel needed, is ruled out: that head would touch or pass the headliner. So the older angles
 over the panel came from a lower panel or another aircraft.
 
 ## The line over the nose
 
-Degrees below the aircraft's level, straight ahead. The panel's top edge is WL 16.5 in the model and WL 21.6 +/- 1 on a real 172P.
+Degrees below the aircraft's level, straight ahead. The panel's top edge was at WL 16.5; measured on real 172s it is at WL 21.9 +/- 0.6 and is drawn there
+now (docs/c172-photogrammetry.md).
 
-| | Panel as drawn, WL 16.5 | Measured panel, WL 21.6 |
+| | Old panel, WL 16.5 | Measured panel, WL 21.9 |
 |---|---|---|
-| Average man | 11.3, over the cowl | 9.6, the cowl is hidden |
-| A 193 cm pilot | 12.5, over the cowl | **12.0 to 12.5: the edge of showing the cowl** |
-| Spread of eye height at 193 cm (+/- 2.2 cm) | +/- 0.6 | +/- 1.5 |
-| Spread fore and aft (+/- 5 cm) | +/- 0.3 | +/- 0.8 |
-| The panel's own +/- 1 in | | +/- 1.8 |
+| Average man | 11.3, over the cowl | **9.4, over the panel: the cowl is hidden** |
+| A 193 cm pilot | 12.5, over the cowl | **12.5, the cowl just showing** |
+| Eye 2.2 cm higher or lower at 193 cm | 13.1 / 11.9 | 13.1 / 11.4, hidden again |
+| Eye 5 cm further back or forward at 193 cm | 12.2 / 12.8 | 12.1 / 12.8 |
+| The panel's own +/- 0.6 in | | +/- 1.1 |
 
-With the measured panel it is the slope of the shelf ahead of the edge, which no photograph shows, that decides whether a tall pilot sees the
-cowl: it must fall to WL 19.2 or lower at the windscreen.
+So whether a 193 cm pilot sees the cowl is close to even: the edge and the cowl's crown line up within 0.1 degree. The seat's own adjustment (3 cm) decides it either way.
 
 ## Not settled
 
