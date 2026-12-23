@@ -20,9 +20,9 @@ the shadow cascades): module cost = frame(full) - frame(without the module), on 
 Configurations: full; veg (?veg=0); world (?world=0); clouds (?wx=off, only for the clouds view); aircraft
 (?skip=aircraft); scenery (?skip=scenery: buildings, scenery trees); terrain (?skip=terrain: the clipmap and far field).
 
-Budgets (README "Frame budget") are checked and overruns printed. Writes JSON (--out) and prints a markdown table.
+Budgets (web/gfx/frame-budget.data.js) are checked and overruns printed. Writes JSON (--out) and prints a markdown table.
 """
-import argparse, asyncio, json, sys, time
+import argparse, asyncio, json, pathlib, sys, time
 
 VIEWS = {
     "chase": "cam=chase&wx=off",
@@ -32,17 +32,26 @@ VIEWS = {
 }
 TIERS = {"ultra": "", "high": "&q=high"}
 ABLATE = {"full": "", "veg": "&veg=0", "world": "&world=0", "aircraft": "&skip=aircraft", "scenery": "&skip=scenery", "terrain": "&skip=terrain"}
-# Per-module budgets (ms of GPU frame at 2560x1600 on the reference Mac): high (the default tier) must hold 60 fps
-# (16.7 ms), ultra 30 fps (33.3 ms). README "Frame budget" explains the split. "core" = everything not ablated
-# (sky/atmosphere, lighting, AO, TAA, post, the aircraft's shadow layer).
-BUDGET = {
-    "high":  {"frame": 16.7, "core": 6.0, "terrain": 2.0, "veg": 3.5, "world": 2.0, "scenery": 0.7, "aircraft": 1.0, "clouds": 2.5},
-    "ultra": {"frame": 33.3, "core": 11.0, "terrain": 3.5, "veg": 7.0, "world": 4.0, "scenery": 1.3, "aircraft": 2.0, "clouds": 5.0},
-}
-# Per-vehicle aircraft lines (README "Frame budget"): the SR-71 covers about 3x the C172's screen area at the same chase
-# and is fragment-bound (its plain materials alone cost 1.24 ms), so its high-tier line is 1.6 ms (coordinator,
-# 2026-12-12); ultra stays 2.0. Applied when --extra selects the vehicle.
-VEHICLE_AIRCRAFT = {"sr71": {"high": 1.6}}
+# The budgets: web/gfx/frame-budget.data.js, the one file the game, the tests and this read (strict JSON between its braces).
+DATA = (lambda t: json.loads(t[t.index("{"):t.rindex("}") + 1]))((pathlib.Path(__file__).parents[3] / "gfx/frame-budget.data.js").read_text())
+# An ablation removes one of these from the picture, so it is held against the features in it; "core" is the rest.
+ABLATED = {"veg": ["vegetation"], "world": ["water", "surface"], "scenery": ["scenery"], "aircraft": ["aircraft"], "terrain": ["terrain"], "clouds": ["clouds"]}
+
+
+def budgets(tier, rate, vehicle="c172"):
+    """{feature: ms} and the frame's GPU ms for a tier at a rate (gfx/frame-budget.js budgetFor's rule, for the two tiers measured here)."""
+    b = dict(DATA["gpu"][tier][str(rate)])
+    if tier != "ultra": b.update(DATA["vehicles"].get(vehicle, {}).get("gpu", {}).get(str(rate), {}))
+    return b, DATA["frame"][str(rate)]["gpuMs"]
+
+
+RATE = {"ultra": 30, "high": 60}
+VEHICLE = "c172"
+
+
+def group_budget(b, group):
+    if group == "core": return sum(ms for f, ms in b.items() if not any(f in g for g in ABLATED.values()))
+    return sum(b[f] for f in ABLATED[group])
 
 
 async def measure(page, base, q, w, h, n):
@@ -68,14 +77,15 @@ async def main():
     ap.add_argument("--n", type=int, default=40)
     ap.add_argument("--size", default="2560x1600")
     ap.add_argument("--extra", default="", help="appended to every page query (e.g. &vehicle=sr71: the aircraft module with the SR-71)")
+    ap.add_argument("--fps", type=int, choices=[60, 120], default=60, help="the rate the high tier is held to")
     ap.add_argument("--split", action="store_true", help="per-drawer GPU timestamps (?split=1), no ablations")
-    ap.add_argument("--check", action="store_true", help="the pre-merge gate: --split, exit 1 on a module over budget by >10 %% that is also >10 %% over the baseline")
+    ap.add_argument("--check", action="store_true", help="the pre-merge gate: --split, exit 1 on a feature over budget by >10 %% that is also >10 %% over the baseline")
     ap.add_argument("--baseline", default=str(__import__("pathlib").Path(__file__).with_name("budget-baseline.json")))
-    ap.add_argument("--write-baseline", action="store_true", help="store this run's per-module numbers as the baseline (lead only)")
+    ap.add_argument("--write-baseline", action="store_true", help="store this run's per-feature numbers as the baseline (lead only)")
     a = ap.parse_args()
-    for v, lines in VEHICLE_AIRCRAFT.items():
-        if f"vehicle={v}" in a.extra:
-            for t, ms in lines.items(): BUDGET[t]["aircraft"] = ms
+    global VEHICLE
+    if "vehicle=sr71" in a.extra: VEHICLE = "sr71"
+    RATE["high"] = a.fps
     w, h = map(int, a.size.split("x"))
     if a.check: a.split = True
     res = {}
@@ -121,66 +131,66 @@ def est(r):
     return min(r["passSumMin"], r["frame"]["min"])
 
 
-# Pass -> module, for the split table (README "Frame budget"): what is not a module's is core.
-CLOUD = ("cloud-",)
-def owner(p):
+# Whose a pass was in the baseline of 2026-12-12, before the core was divided: kept to compare against it until a run on
+# the Mac writes one by feature (--write-baseline).
+def old_owner(p):
     if ":" in p: return p.split(":", 1)[1]
-    if p.startswith(CLOUD): return "clouds"
-    return "core"
+    return "clouds" if p.startswith("cloud-") else "core"
+
+
+def old_groups(r):
+    per = {}
+    for p, v in r.get("passes", {}).items():
+        x = v["exclusive"] if v.get("exclusive") is not None else v.get("amortised", v["min"])
+        per[old_owner(p)] = per.get(old_owner(p), 0.0) + x
+    return per
 
 
 def split_report(view, tier, r):
-    B = BUDGET[tier]
-    per, detail = {}, {}
-    for p, v in r.get("passes", {}).items():
-        o = owner(p)
-        x = v["exclusive"] if v.get("exclusive") is not None else v.get("amortised", v["min"])
-        per[o] = per.get(o, 0.0) + x
-        if ":" in p: detail.setdefault(o, []).append(f"{p.split(':')[0]} {x:.2f}")
-    tot = sum(per.values())
-    u = r.get("quietBusy") or 0
-    chk = r.get("exclusiveOverUnion") or 0
-    out = [f"\n### {view}, {tier} (split, every cascade redrawn): {tot:.2f} ms vs frame budget {B['frame']}; GPU busy (quiet quarter, median) {u:.2f}, span min {r['frame']['min']:.2f}; "
-           f"sum of per-pass charges / busy = {chk:.3f} ({'adds up' if 0.9 <= chk <= 1.1 else 'DOES NOT ADD UP'})",
-           "| module | ms | budget | over | where |", "|---|---|---|---|---|"]
-    for o, ms in sorted(per.items(), key=lambda kv: -kv[1]):
-        b = B.get(o)
-        out.append(f"| {o} | {ms:.2f} | {b} | {'**' + format(ms - b, '.2f') + '**' if b is not None and ms > b else ''} | {', '.join(detail.get(o, []))} |")
-    core = sorted(((p, v["exclusive"] if v.get("exclusive") is not None else v["min"]) for p, v in r["passes"].items() if owner(p) == "core"), key=lambda kv: -kv[1])[:8]
-    out.append("core passes: " + ", ".join(f"{p} {m:.2f}" for p, m in core))
-    st = r.get("stats") or {}
-    if st: out.append("scenery stats: " + json.dumps(st)[:300])
+    B, limit = budgets(tier, RATE[tier], VEHICLE)
+    per = r.get("features") or {}
+    tot, u, chk = sum(per.values()), r.get("quietBusy") or 0, r.get("exclusiveOverUnion") or 0
+    out = [f"\n### {view}, {tier} at {RATE[tier]} (split, every cascade redrawn): {tot:.2f} ms vs {limit} for the frame's GPU work; busy (quiet quarter, median) {u:.2f}, span min {r['frame']['min']:.2f}, "
+           f"no clock on {r.get('unclocked') or 0:.2f}; sum of per-pass charges / busy = {chk:.3f} ({'adds up' if 0.9 <= chk <= 1.1 else 'DOES NOT ADD UP'})",
+           "| feature | ms | budget | over |", "|---|---|---|---|"]
+    for f, ms in sorted(per.items(), key=lambda kv: -kv[1]):
+        if ms >= 0.005: out.append(f"| {DATA['features'][f]['label']} | {ms:.2f} | {B[f]} | {'**' + format(ms - B[f], '.2f') + '**' if ms > B[f] else ''} |")
+    if r.get("unowned"): out.append("PASSES WITHOUT A FEATURE: " + ", ".join(r["unowned"]))
+    top = sorted(((p, v["exclusive"] if v.get("exclusive") is not None else v["min"]) for p, v in r["passes"].items()), key=lambda kv: -kv[1])[:10]
+    out.append("longest passes: " + ", ".join(f"{p} {m:.2f}" for p, m in top))
     return out
 
 
 def modules_of(res):
-    """{view: {tier: {module: ms, "_ok": sum/busy}}} from split runs."""
+    """{view: {tier: {feature: ms, "_ok": sum/busy, "_old": {group: ms}}}} from split runs."""
     out = {}
     for view, tiers in res.items():
         for tier, cfg in tiers.items():
             r = cfg.get("split")
-            if not r or "passes" not in r: continue
-            per = {}
-            for p, v in r["passes"].items():
-                x = v["exclusive"] if v.get("exclusive") is not None else v.get("amortised", v["min"])
-                per[owner(p)] = round(per.get(owner(p), 0.0) + x, 3)
-            per["_ok"] = r.get("exclusiveOverUnion")
-            out.setdefault(view, {})[tier] = per
+            if not r or not r.get("features"): continue
+            out.setdefault(view, {})[tier] = {**{f: round(ms, 3) for f, ms in r["features"].items()}, "_ok": r.get("exclusiveOverUnion"),
+                                              "_old": {g: round(ms, 3) for g, ms in old_groups(r).items()}, "_unowned": r.get("unowned") or []}
     return out
 
 
+OLD_GROUP = {"vegetation": "veg", "surface": "world", "terrain": "terrain", "scenery": "scenery", "aircraft": "aircraft", "clouds": "clouds"}
+
+
 def check(mods, base):
-    """Exit status: 0 pass, 1 a module over budget by >10 % and >10 % over its baseline, 2 a run that never added up."""
+    """Exit status: 0 pass, 1 a feature over budget by >10 % and >10 % over its baseline (or a pass without one), 2 a run that never added up."""
     fails, unsure = [], []
     for view, tiers in mods.items():
         for tier, per in tiers.items():
+            if per.get("_unowned"): fails.append(f"{view}/{tier}: GPU passes without a feature: {', '.join(per['_unowned'])}")
             if not (0.9 <= (per.get("_ok") or 0) <= 1.1): unsure.append(f"{view}/{tier} (sum/busy {per.get('_ok')})"); continue
-            for m, ms in per.items():
-                b = BUDGET[tier].get(m)
-                if m.startswith("_") or b is None or ms <= 1.1 * b: continue
-                was = base.get(view, {}).get(tier, {}).get(m)
-                if was is not None and ms <= 1.1 * was: print(f"known overrun (baseline {was:.2f}): {view}/{tier} {m} {ms:.2f} ms, budget {b}"); continue
-                fails.append(f"{view}/{tier} {m} {ms:.2f} ms: budget {b}" + (f", baseline {was:.2f}" if was is not None else ", no baseline"))
+            B, was_all = budgets(tier, RATE[tier], VEHICLE)[0], base.get(view, {}).get(tier, {})
+            for f, ms in per.items():
+                if f.startswith("_") or ms <= 1.1 * B[f] or ms - B[f] < 0.05: continue
+                was, now, name = was_all.get(f), ms, f
+                if was is None and was_all:   # the old baseline: its groups were not the features
+                    name = OLD_GROUP.get(f, "core"); was, now = was_all.get(name), per.get("_old", {}).get(name, ms)
+                if was is not None and now <= 1.1 * was: print(f"known overrun (baseline {name} {was:.2f}, now {now:.2f}): {view}/{tier} {f} {ms:.2f} ms, budget {B[f]}"); continue
+                fails.append(f"{view}/{tier} {f} {ms:.2f} ms: budget {B[f]}" + (f", baseline {name} {was:.2f}, now {now:.2f}" if was is not None else ", no baseline"))
     for f in fails: print("FAIL", f)
     for u in unsure: print("INCONCLUSIVE (contended three times; re-run on a quieter machine)", u)
     print("budget check:", "FAIL" if fails else "INCONCLUSIVE" if unsure else "PASS")
@@ -201,20 +211,20 @@ def report(res):
             # inside it under contention). The frame's cost is the smaller.
             if "passSumMin" not in cfg.get("full", {}): continue
             full = est(cfg["full"])
-            B = BUDGET[tier]
+            b, limit = budgets(tier, RATE[tier], VEHICLE)
             span, psum = cfg["full"]["frame"]["min"], cfg["full"]["passSumMin"]
             ok = "adds up" if 0.9 <= psum / span <= 1.1 else ("passes overlap" if psum > span else "contended span")
-            lines.append(f"\n### {view}, {tier}: {full:.2f} ms (budget {B['frame']}); pass sum {psum:.2f}, span min {span:.2f}, sum/span {psum / span:.2f} ({ok})")
+            lines.append(f"\n### {view}, {tier}: {full:.2f} ms (budget {limit}); pass sum {psum:.2f}, span min {span:.2f}, sum/span {psum / span:.2f} ({ok})")
             lines.append("| module | ms | budget | over |\n|---|---|---|---|")
             used = 0.0
             for c, r in cfg.items():
                 if c == "full" or "passSumMin" not in r: continue
                 cost = full - est(r)
                 used += max(cost, 0.0)
-                b = B.get(c)
-                lines.append(f"| {c} | {cost:.2f} | {b} | {'**' + format(cost - b, '.2f') + '**' if b is not None and cost > b else ''} |")
-            core = full - used
-            lines.append(f"| core (the rest) | {core:.2f} | {B['core']} | {'**' + format(core - B['core'], '.2f') + '**' if core > B['core'] else ''} |")
+                g = group_budget(b, c)
+                lines.append(f"| {c} | {cost:.2f} | {g:.2f} | {'**' + format(cost - g, '.2f') + '**' if cost > g else ''} |")
+            core, g = full - used, group_budget(b, "core")
+            lines.append(f"| core (the rest) | {core:.2f} | {g:.2f} | {'**' + format(core - g, '.2f') + '**' if core > g else ''} |")
             top = sorted(cfg["full"].get("passes", {}).items(), key=lambda kv: -kv[1].get("amortised", kv[1]["min"]))[:9]
             lines.append("passes (min ms, amortised over the frames they ran in): " + ", ".join(f"{k} {v.get('amortised', v['min']):.2f}" + (f" ({v['min']:.1f} x {v['share']:.2f})" if v.get("share", 1) < 0.95 else "") for k, v in top))
     return "\n".join(lines)

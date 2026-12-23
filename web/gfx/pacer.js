@@ -124,10 +124,12 @@ export function createRefresh(period = null) {
  * (createRefresh; it is kept up from `vsync` either way); `quality` "fixed"
  * holds the tier and the scale (a tier chosen by hand: only the rate is paced); `spend`: a function that is true while
  * something else can still make frames cheaper (the phone's governor and its ladder), so the rate is not lowered yet;
- * `enabled` false draws every frame at scale 1 (automation, captures).
+ * `enabled` false draws every frame at scale 1 (automation, captures); `holdHz`: the slowest rate resolution is spent to
+ * keep (100: hold 120 on a 120 Hz display); `burn`: a function that is true while the error budget burns fast (gfx/slo.js),
+ * asked in place of counting `runs` bad windows. The GPU still has to be behind for the picture to change.
  */
-export function createPacer({ tier, pixels = 0, startNative = false, period = null, refresh = createRefresh(period), enabled = true, quality = "auto", spend = null } = {}) {
-  const S = PACER.scales, cache = new Map();
+export function createPacer({ tier, pixels = 0, startNative = false, period = null, refresh = createRefresh(period), enabled = true, quality = "auto", spend = null, holdHz = PACER.holdHz, burn = null } = {}) {
+  const S = PACER.scales, cache = new Map(), divisor = (period) => Math.max(1, Math.floor(1000 / period / holdHz + 1e-6));
   const stepFor = (t, i) => {
     const k = t + i;
     if (!cache.has(k)) cache.set(k, { tier: t, scale: S[i], label: S[i] === 1 ? "full" : `scene ${Math.round(S[i] * 100)}%` });
@@ -196,7 +198,9 @@ export function createPacer({ tier, pixels = 0, startNative = false, period = nu
     if (cost.length >= 3) { const s = [...cost].sort((a, b) => a - b); g = s[Math.min(s.length - 1, Math.floor(s.length * 0.8))]; st.measured = true; }
     win.length = 0; cost.length = 0; st.lastLate = late; st.lastGpu = g;
     const over = g !== null && g > P() * (d() + PACER.over);
-    if (late > PACER.bad || over) {
+    // Straight after a step up the plain count decides: a trial that fails is undone at once.
+    const burning = burn && !st.trying ? burn() : null;
+    if (burning ?? (late > PACER.bad || over)) {
       st.cleanSince = null;
       // Late frames while the GPU finishes each inside its interval: a smaller picture would not bring them back (the
       // machine is busy with something else, or the window is on a slower display). Nothing is given up; when nearly
@@ -207,7 +211,7 @@ export function createPacer({ tier, pixels = 0, startNative = false, period = nu
       }
       // `runs` windows running (a hitch, or a few seconds of something else using the GPU, is not a trend), except
       // straight after a step up, which is undone at once.
-      if (++st.badRun >= (st.trying ? 1 : PACER.runs)) down(now, g);
+      if (++st.badRun >= (st.trying || burning ? 1 : PACER.runs)) down(now, g);
       return;
     }
     st.badRun = 0; st.floorBad = 0;

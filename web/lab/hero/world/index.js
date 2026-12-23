@@ -58,8 +58,10 @@ export async function worldModule(ctx, prepared = null) {
     const errorsBefore = ctx.gpu.errors.length;
     try {
       const mod = await load();
-      const part = await mod.default(ctx, shared, name === "water" ? prepared : undefined);
+      // Water has a budget of its own (gfx/frame-budget.data.js); every other part is on the surface's line.
+      const part = await mod.default(name === "water" && ctx.own ? { ...ctx, gpu: ctx.own("water") } : ctx, shared, name === "water" ? prepared : undefined);
       if (!part) continue;
+      if (name === "water") ctx.spans?.(part, "water", "update", "encodeBeforeGeometry", "drawGBuffer", "encodeAfterLighting", "encodeAfterClouds", "drawForward");
       if (ctx.gpu.errors.length > errorsBefore) console.warn(`world/${name}: started with GPU errors`, ctx.gpu.errors.slice(errorsBefore, errorsBefore + 3));
       part.name = name; shared.parts[name] = part; parts.push(part);
     } catch (e) {

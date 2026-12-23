@@ -11,6 +11,7 @@ import { createPhoto } from "./photo.js";
 import { worldModule } from "./world/index.js";
 import { weatherFromMetar } from "./clouds/index.js";
 import { createVegetation } from "./veg/index.js";
+import { chargePasses, chargeFeatures, FEATURES } from "../../gfx/frame-budget.js";
 
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? Number(Q.get(k)) : d);
@@ -227,16 +228,9 @@ async function boot() {
           if (t.$span) { span.push(t.$span); ratio.push(Object.values(t).reduce((x, y) => x + y, 0) / t.$span); }
           if (t.$iv) {
             ivs.push(t.$iv);
-            // Exclusive time, by END: on Apple's tiler a pass's vertex work starts early (its interval spans earlier
-            // passes) while fragment work is serialised through the shared targets, so the passes end in order and a
-            // pass's own cost is how far it moves the frame's end: end - max(begin, previous end). The charges add up
-            // to the busy time (the union of the intervals) when the frame is gapless.
-            let reach = 0, busy = 0, lo = Infinity, hi = 0;
-            const ch = {};
-            for (const [k, b, e] of [...t.$iv].sort((x, y) => x[2] - y[2])) {
-              const x = Math.max(0, e - Math.max(b, reach)); reach = Math.max(reach, e); busy += x; ch[k] = x;
-            }
-            union.push(busy); charges.push({ busy, ch });
+            // Exclusive time, by the end of each pass (gfx/frame-budget.js chargePasses): the charges add up to the busy time.
+            const { busy, span: covers, charge: ch } = chargePasses(t.$iv), f = chargeFeatures(t.$iv, { modules: R.moduleNames() });
+            union.push(busy); charges.push({ busy, covers, ch, features: Array.from(f.out), unowned: f.unowned });
           }
         }
       }
@@ -255,6 +249,8 @@ async function boot() {
       const quietBusy = quiet.length ? med(quiet.map((f) => f.busy)) : null;
       const passes = Object.fromEntries(Object.entries(pass).map(([k, v]) => [k, { min: min(v), median: med(v), n: v.length, share: v.length / frames, amortised: min(v) * v.length / frames,
         exclusive: excl[k] ? med(excl[k]) : null }]).map(([k, v]) => [nm(k), v]));
+      // The same quiet frames by feature (gfx/frame-budget.data.js), for tools/budget.py and tools/baseline.py.
+      const features = quiet.length ? Object.fromEntries(FEATURES.map((id, i) => [id, med(quiet.map((f) => f.features[i]))])) : null;
       const exclSum = Object.values(passes).reduce((s, p) => s + (p.exclusive ?? 0), 0);
       // The frame: the GPU's span (first pass start to last pass end) at its minimum; the wall time (submit to done,
       // with the CPU's encoding) beside it.
@@ -262,6 +258,8 @@ async function boot() {
       return { n, res: [OW, OH], render: R.size().render, frame: { min: frame, median: span.length ? med(span) : med(wall) }, wall: { min: min(wall), median: med(wall) }, passSumMin: sum, intervals: quiet.length ? ivs[charges.indexOf(quiet[0])] : null, union: union.length ? { min: min(union), median: med(union) } : null, exclusiveSum: exclSum,
         // The 10 % check: the per-pass exclusive minima must add up to the minimum busy time.
         exclusiveOverUnion: quietBusy ? exclSum / quietBusy : null, quietBusy, sumOverFrame: ratio.length ? med(ratio) : sum / frame,
+        features, unclocked: quiet.length ? med(quiet.map((f) => f.covers - f.busy)) : null, unowned: [...new Set(charges.flatMap((f) => f.unowned))],
+        memory: Object.fromEntries(Object.entries(R.ledger.read()).map(([id, l]) => [id, l.bytes])),
         passes, stats: { ...scenery.stats }, veg: R.veg?.stats ?? null, adapter: gpu.info, timestamps: prof.on };
     },
     /** rAF intervals over the last frames (vsync-limited). */

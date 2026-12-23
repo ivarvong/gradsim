@@ -19,6 +19,8 @@
 //               in October, its trees in autumn colour, and the far field has to meet it).
 //   shadow      cascade resolution (2048).  skip: a Set of "terrain" | "scenery" | "aircraft" | "lights" | "shadow".
 //   imagery     false: do not load the airport's fine imagery.  state: initial values for r.S (below).
+//   recorder    gfx/recorder.js createRecorder(): each part's main-thread time goes on its feature's line. Without one
+//               nothing is wrapped. GPU bytes by feature are counted either way (r.ledger, gfx/gpu-ledger.js).
 //   status(s)   progress text.   strict: see above.   night: overrides for NIGHT (below).
 //   worldData   URL of the world module's out-of-git products (DATA.md; default world/data/ beside world/index.js).
 //   page        { world, anchor, controlGlass? } for the flight page's side (draw and the rest of B below): `world` is web/world.js
@@ -96,6 +98,7 @@ import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
 import { withGateHooks } from "./gate-hooks.js";
+import { createLedger } from "../../gfx/gpu-ledger.js";
 import { createHiZ } from "./hiz.js";
 import { SR71_EYE_BODY as SR71_EYE } from "../../camera.js";   // the SR-71's pilot eye from its centre of gravity (fwd, right, down)
 
@@ -107,8 +110,8 @@ const RAD = Math.PI / 180;
 // is what it is for.
 const SPLIT = typeof location !== "undefined" && new URLSearchParams(location.search).get("split") === "1";
 const DRAWERS = ["terrain", "scenery", "aircraft", "m0", "m1", "m2", "m3"];
-export const PASSES = ["weather0", "weather1", "weather2", "glass-v", "glass-h", "far-shadow", "outer-shadow", "sky-visibility", "stand-splat", "stand-probe", "grass-height", "grass-cull", "tree-cull", "ocean", "water", "aircraft-shadow", "sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "hiz", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "ltm", "bloom", "final", ...CLOUD_PASSES,
-  "shB:base", "shB:m0", "shB:m1", "shB:m2", "shB:m3", ...[0, 1, 2, 3].flatMap((k) => Array.from({ length: 16 }, (_, i) => `shB${k}:s${i}`)), ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`)), "lamps:world"];
+export const PASSES = ["weather0", "weather1", "weather2", "glass-v", "glass-h", "far-shadow", "outer-shadow", "sky-visibility", "stand-splat", "stand-probe", "grass-height", "grass-cull", "tree-cull", "ocean", "water", "water-sky", "aircraft-shadow", "sky-lut", "aerial", "env", "shadow0", "shadow1", "shadow2", "shadow3", "gbuffer", "hiz", "ao", "ao-blur", "lighting", "forward", "taa", "dof-pre", "dof-gather", "dof-fill", "dof-comp", "ltm", "bloom", "mb", "meter", "lens", "final", ...CLOUD_PASSES,
+  "shB:base", "shB:m0", "shB:m1", "shB:m2", "shB:m3", ...[0, 1, 2, 3].flatMap((k) => Array.from({ length: 16 }, (_, i) => `shB${k}:s${i}`)), ...DRAWERS.map((d) => "gb:" + d), ...[0, 1, 2, 3].flatMap((k) => DRAWERS.map((d) => `sh${k}:${d}`)), "lamps:world", "plant"];
 
 /**
  * Night. The frame has ONE directional light (README: F.sunDir, F.sunE) and the atmosphere's tables are per unit of its
@@ -202,7 +205,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
   if (!opts.base) throw new Error("createHeroRenderer: opts.base (the world's directory) is required");
   const mark = name => performance.mark("sim:hero-" + name);
   mark("start");
-  const gpu = await initGPU(null);
+  const gpu0 = await initGPU(null), ledger = createLedger(gpu0.device);
+  // Every part gets the GPU through its feature's line in the ledger (gfx/frame-budget.data.js); this file's own is "frame".
+  const own = (feature) => ledger.gpu(gpu0, feature), gpu = own("frame"), rec = opts.recorder ?? null;
+  const spans = (part, feature, ...methods) => (rec ? rec.wrap(part, feature, methods) : part);
   mark("gpu");
   // Observe errors immediately while the world loads, then propagate at
   // the join so the page can fall back before the canvas has been attached.
@@ -253,28 +259,34 @@ export async function createHeroRenderer(canvas, opts = {}) {
 
   // ---- systems ----
   status("building renderer");
-  const atmo = await createAtmosphere(gpu, frameBuffer, mipper);
+  const atmo = await createAtmosphere(own("sky"), frameBuffer, mipper);
   // ?sv=0: no large-scale sky visibility or bounce (skyvis.js), for A/B against the reference.
   const SKYVIS_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("sv") : null) !== "0";
   const SKYVIS_BOUNCE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("svb") : null) === "1";
-  const terrain = await createTerrain(gpu, frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof });
-  const skyVis = await createSkyVis(gpu, terrain, { bounce: SKYVIS_BOUNCE, prof });
-  const scenery = await createScenery(gpu, frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
+  const terrain = await createTerrain(own("terrain"), frameBuffer, shadowFrames, world, objects, mipper, GB, status, { vegetation: !!opts.vegetationModule, prof });
+  const skyVis = await createSkyVis(own("terrain"), terrain, { bounce: SKYVIS_BOUNCE, prof });
+  const scenery = await createScenery(own("scenery"), frameBuffer, shadowFrames, objects, GB, world.imagery.albedoScale, { trees: !opts.vegetationModule });
   mark("terrain");
+  const recordAircraft = (a) => spans(a, "aircraft", "update", "draw", "drawShadow", "drawForward");
   async function startAircraft() {
     const { model, error } = await aircraftData;
     if (error) throw error;
-    const aircraft = await createAircraft(gpu, frameBuffer, shadowFrames, model, GB, atmo);
+    const aircraft = recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, model, GB, atmo));
     mark("aircraft");
     status("aircraft");
     return { model, aircraft };
   }
-  const lights = await createLights(gpu, frameBuffer, objects.airport.lights, atmo);
-  const hiz = createHiZ(gpu, { onDemand: !!opts.page });
-  const sceneryCtx = { prof, hiz, worldData: opts.worldData ?? null, gpu, frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q };
+  const lights = await createLights(own("lights"), frameBuffer, objects.airport.lights, atmo);
+  const hiz = createHiZ(own("lighting"), { onDemand: !!opts.page });
+  spans(atmo, "sky", "buildStatic", "update"); spans(terrain, "terrain", "update", "draw", "drawShadow"); spans(skyVis, "terrain", "update");
+  spans(scenery, "scenery", "draw", "drawShadow"); spans(lights, "lights", "setDynamic", "update", "draw"); spans(hiz, "lighting", "encode");
+  // A module's feature: the job's (the flight page names them), else its own `feature`, else by what it is.
+  const MODULE_METHODS = ["update", "encodeCull", "encodeBeforeGeometry", "drawShadow", "drawGBuffer", "encodeAfterLighting", "drawForward", "encodeAfterClouds"];
+  const recordModule = (m, feature) => m && spans(m, m.feature ?? feature ?? (m.name === "veg" ? "vegetation" : "surface"), ...MODULE_METHODS);
+  const sceneryCtx = { own, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q };
   async function startScenery(job) {
     try {
-      const m = await job.create(sceneryCtx, await job.data);
+      const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name) }, await job.data), job.name);
       mark(job.name);
       return m;
     } catch (e) { console.warn(job.name + " failed to start:", e); return null; }
@@ -285,9 +297,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // drawing, regardless of which factory finishes its uploads first.
   const [initial, clouds, sceneryModules] = await Promise.all([
     startAircraft(),
-    createClouds(gpu, frameBuffer, atmo, { weather: opts.clouds?.weather ?? "off", quality: opts.clouds?.quality ?? {} }),
+    createClouds(own("clouds"), frameBuffer, atmo, { weather: opts.clouds?.weather ?? "off", quality: opts.clouds?.quality ?? {} }),
     Promise.all(jobs.map(startScenery)).then(mods => { status("scenery"); return mods; }),
   ]);
+  spans(clouds, "clouds", "update", "encodeShadow", "encodeMarch", "encode");
   const MODS = sceneryModules.filter(Boolean);
   let { model, aircraft } = initial;
   // The fleet: the vehicle's type (the page's vehicle.type) picks the aircraft drawn. The C172 is built at start; the
@@ -302,7 +315,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     if (type === "sr71" && !acLoading) acLoading = (async () => {
       sr71Fns = await import("../../aircraft/sr71.js");
       const m = buildSR71();
-      fleet.sr71 = { model: m, aircraft: await createAircraft(gpu, frameBuffer, shadowFrames, m, GB, atmo) };
+      fleet.sr71 = { model: m, aircraft: recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, m, GB, atmo)) };
     })().catch((e) => { console.error("hero renderer: the SR-71 could not be built:", e); fleet.sr71 = null; });
     return false;
   }
@@ -328,7 +341,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const moduleCtx = { ...sceneryCtx, model };
   // A module drawn before the terrain in the G-buffer (front to back): m.occluder, or veg/ (it covers the ground).
   const occluder = (m) => m.occluder ?? m.name === "veg";
-  for (const make of opts.modules ?? []) { try { const m = await make(moduleCtx); if (m) MODS.push(m); } catch (e) { console.warn("module failed to start:", e); } }
+  for (const make of opts.modules ?? []) { try { const m = await make({ ...moduleCtx, gpu: own(make.feature ?? (make.name === "worldModule" ? "surface" : "vegetation")) }); if (m) MODS.push(recordModule(m, make.feature)); } catch (e) { console.warn("module failed to start:", e); } }
 
   /** Everything whose size is the output's: the G-buffer, the lighting pass and its HDR target, the post chain. */
   async function buildTargets(ow, oh, scale) {
@@ -338,9 +351,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
     hiz.resize(rw, rh, g.depthView);   // before setTargets: a module rebinds ctx.hiz.view there
     acTargets = g; aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
-    const lighting = await createLighting(gpu, frameBuffer, shadowBuffer, atmo, g, clouds);
+    const lighting = await createLighting(own("lighting"), frameBuffer, shadowBuffer, atmo, g, clouds);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView(), skyVis.view, terrain.farShadow2T.createView());
-    const post = await createPost(gpu, frameBuffer, { ow, oh, atmo, clouds, state: () => S });   // S: the look and S.camera (camera.js); read per frame
+    const post = await createPost(own("post"), frameBuffer, { ow, oh, atmo, clouds, state: () => S });   // S: the look and S.camera (camera.js); read per frame
+    spans(lighting, "lighting", "encode"); spans(post, "post", "encode", "meter");
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
     // Modules that read the frame's own targets (README "Modules": setTargets) get them whenever they are rebuilt.
     for (const m of MODS) { try { await m.setTargets?.({ g, hdr: lighting.hdr, hdrView: lighting.hdrView, w: rw, h: rh }); } catch (e) { console.warn("module setTargets failed:", e); } }
@@ -350,7 +364,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     return { ow, oh, scale, rw, rh, g, lighting, opaqueView, post, textures: [gAlbedo, gNormal, gMat, gMotion, depth] };
   }
   const ow0 = opts.width ?? canvas.width, oh0 = opts.height ?? canvas.height;
-  const glass = opts.page?.controlGlass ? await createControlGlass(gpu, canvas) : null;
+  const glass = opts.page?.controlGlass ? await createControlGlass(own("panel"), canvas) : null;
   let T = await buildTargets(ow0, oh0, scaleFor(ow0, oh0));
   mark("targets");
   let imageryDone = opts.imagery === false;
@@ -570,6 +584,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     depthStencilAttachment: { view: g.depthView, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
   });
 
+  let splitNow = false, tail = null;
   /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
   function render(v) {
     const st = updateUniforms(v), { g, lighting, post } = T, ac = !!st.fs && !SKIP.has("aircraft");
@@ -577,6 +592,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     for (const m of MODS) m.update?.(st);
     atmo.buildStatic(S.mie);
     const enc = device.createCommandEncoder();
+    // A split frame (splitNext below): the same picture, each drawer in a pass of its own so that each has its own time.
+    const split = SPLIT || (splitNow && !SKIP.has("shadow"));
+    splitNow = false;
     // Cull once into the same command buffer as the indirect draws. A
     // sliced cascade uses the pending centre, not the active cached map.
     st.shadowDraws = cascades.map((c, k) => shadowRefresh[k] && (SPLIT || !SKIP.has("shadow")) ? c : null);
@@ -587,7 +605,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     scenery.stats.shadowTris = 0;
     for (let k = 0; k < 4; k++) {
       if (!shadowRefresh[k]) continue;
-      if (SPLIT) {
+      if (split) {
         const sub = (name, first, draw) => { const p = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowViews[k], depthLoadOp: first ? "clear" : "load", depthStoreOp: "store", depthClearValue: 0 }, timestampWrites: prof.writes(`sh${k}:${name}`) }); draw(p); p.end(); };
         sub("terrain", true, (p) => { if (!SKIP.has("terrain")) terrain.drawShadow(p, k, cascades[k]); });
         sub("scenery", false, (p) => { if (!SKIP.has("scenery") && (k < 3 || Q_SHADOW_ALL)) scenery.drawShadow(p, k, cascades[k].centre, cascades[k].r, st.sun); });
@@ -628,7 +646,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       if (ac && !SKIP.has("shadow")) aircraft.drawShadow(pass, AC_FRAME);
       pass.end();
     }
-    if (SPLIT) {
+    if (split) {
       // Same order as below, one pass per drawer; later passes load what the earlier ones wrote.
       const load = (a) => ({ colorAttachments: a.colorAttachments.map((c) => ({ ...c, loadOp: "load" })), depthStencilAttachment: { ...a.depthStencilAttachment, depthLoadOp: "load" } });
       const planes = st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * st.eye[0] + p[1] * st.eye[1] + p[2] * st.eye[2])]);
@@ -676,6 +694,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const target = gpu.context.getCurrentTexture();
     post.encode(enc, target.createView(), prof);
     if (glass) glass(enc, target, prof, opts.page.controlGlass());
+    tail?.(enc, prof);
     prof.resolve(enc);
     device.queue.submit([enc.finish()]);
     // Queue completion is later than frame submission and still precedes
@@ -733,6 +752,12 @@ export async function createHeroRenderer(canvas, opts = {}) {
     size: () => ({ out: [T.ow, T.oh], render: [T.rw, T.rh], scale: T.scale }),
     light: () => light,
     render, meterAndAdapt, settle, resize,
+    /** GPU bytes by feature (gfx/gpu-ledger.js). */
+    ledger,
+    /** Give every drawer its own passes in the next frame, for its own GPU time (gfx/recorder.js). It costs that frame the extra loads and stores. */
+    splitNext() { splitNow = true; },
+    /** f(enc, prof) runs at the end of every frame's encoding (gfx/plant.js: a planted overrun); null for none. */
+    onTail(f) { tail = f; },
     /** The current post chain (rebuilt by resize): photo.js sets the depth-of-field lens on it (post.setDof) and picks focus (post.dof.pick). */
     post: () => T.post,
     cut() { prev = null; sinceCut = 0; clouds.resetHistory(); },
@@ -836,7 +861,7 @@ function pageSide(core, canvas, opts, inner) {
     let draws = 0, n = 0, last = null;
     onSample = (ms, frame, intervals) => { last = ms; n++; sample(ms, frame, intervals); };
     return {
-      begin(frame) { sourceFrame = frame; timing = draws++ % 4 === 0; },
+      begin(frame) { sourceFrame = frame; timing = draws++ % 4 === 0; return timing; },
       end() { timing = false; },
       poll() {}, // mapAsync delivers completed samples
       stats: () => ({ n, last, source: "timestamp-query" }),

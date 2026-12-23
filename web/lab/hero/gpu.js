@@ -120,7 +120,7 @@ export async function makeMipper(gpu) {
 export function makeProfiler(gpu, names) {
   const on = gpu.features.has("timestamp-query");
   const n = names.length;
-  if (!on) return { on, writes: () => undefined, resolve() {}, async read() { return null; }, names };
+  if (!on) return { on, writes: () => undefined, first: () => undefined, last: () => undefined, resolve() {}, async read() { return null; }, names };
   const set = gpu.device.createQuerySet({ type: "timestamp", count: n * 2 });
   const resolveBuf = gpu.device.createBuffer({ size: n * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
   const readBuf = gpu.device.createBuffer({ size: n * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -133,6 +133,9 @@ export function makeProfiler(gpu, names) {
     // A pending map owns the only readback buffer. Avoid inserting GPU
     // timestamps for a frame whose queries cannot be resolved or used.
     writes(name) { if (busy || !this.enabled) return undefined; const k = names.indexOf(name); if (k < 0) return undefined; used.add(k); return { querySet: set, beginningOfPassWriteIndex: k * 2, endOfPassWriteIndex: k * 2 + 1 }; },
+    /** One name over a chain of passes (bloom's levels): first(name) goes in the first pass's descriptor, last(name) in the last one's. */
+    first(name) { const w = this.writes(name); return w && { querySet: set, beginningOfPassWriteIndex: w.beginningOfPassWriteIndex }; },
+    last(name) { const w = this.writes(name); return w && { querySet: set, endOfPassWriteIndex: w.endOfPassWriteIndex }; },
     resolve(enc) { if (busy || !used.size) { used.clear(); return; } enc.resolveQuerySet(set, 0, n * 2, resolveBuf, 0); enc.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, n * 16); this.pending = true; resolved = used; used = new Set(); },
     /** After submit: milliseconds per pass name, or null when a read is still in flight. */
     async read() {

@@ -61,6 +61,8 @@ export async function loadCore(bytes) {
   return {
     schema,
     build,
+    /** The WebAssembly memory's size now (it only grows). */
+    get memoryBytes() { return x.memory.buffer.byteLength; },
     /** How the current terrain is named in a flight log: "tile <fingerprint>", "level <metres>" or "layered <tiles> <metres>". */
     get terrain() { return named(); },
     /** Use a baked terrain tile (the bytes of a .simtile file) for every later init. */

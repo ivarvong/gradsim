@@ -3,6 +3,7 @@ import argparse
 import json
 import re
 import time
+import urllib.request
 from collections import deque
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,7 +11,8 @@ from threading import Lock
 
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = 1000 / 60
-FLIGHT = "/?mode=flight&start=runway&vehicle=c172&quality=high&t=2026-12-20T21:00:52Z&pace=1&gpuTrace=live"
+FLIGHT = "/?mode=flight&start=runway&vehicle=c172&quality=high&t=2026-12-20T21:00:52Z&pace=1&gpuTrace=live&otlp=1&budget=1"
+OTLP = ("/v1/traces", "/v1/metrics")  # the page posts OpenTelemetry here (web/gfx/otlp.js)
 
 
 class Flight:
@@ -83,6 +85,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def otlp(self, body):
+        """Append to <output>/otlp-traces.jsonl or otlp-metrics.jsonl (one request a line, the collector's file format), and pass on with --otlp."""
+        with self.server.lock, (self.server.output / ("otlp-" + self.path.rsplit("/", 1)[1] + ".jsonl")).open("ab") as f:
+            f.write(body + b"\n")
+        if self.server.collector:
+            try:
+                urllib.request.urlopen(urllib.request.Request(self.server.collector + self.path, body, {"Content-Type": "application/json"}), timeout=5).close()
+            except OSError as e:
+                print("collector:", e, flush=True)
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
@@ -96,14 +111,17 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        if (not self.local() or self.path != "/__trace" or self.headers.get("Origin") != "http://" + self.server.host
+        if (not self.local() or self.path not in ("/__trace",) + OTLP or self.headers.get("Origin") != "http://" + self.server.host
                 or self.headers.get_content_type() != "application/json"):
             return self.send_error(403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 1024 * 1024:
+            if not 0 < size <= (32 if self.path in OTLP else 1) * 1024 * 1024:
                 return self.send_error(413)
-            batch = json.loads(self.rfile.read(size))
+            body = self.rfile.read(size)
+            batch = json.loads(body)
+            if self.path in OTLP:
+                return self.otlp(body)
             session = batch["session"]
             if not re.fullmatch(r"[a-f0-9-]{36}", session) or len(batch["rows"]) > 240:
                 return self.send_error(400)
@@ -129,11 +147,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--output", type=Path, default=ROOT / "out/live-traces")
+    parser.add_argument("--otlp", default="", help="pass the page's OpenTelemetry on to a collector on this machine, e.g. http://127.0.0.1:4318")
     args = parser.parse_args()
+    if args.otlp and not re.fullmatch(r"http://(127\.0\.0\.1|localhost):\d+/?", args.otlp):
+        parser.error("--otlp takes a collector on this machine")
     args.output.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.host = "127.0.0.1:" + str(server.server_port)
-        server.flight, server.lock, server.output = None, Lock(), args.output
+        server.flight, server.lock, server.output, server.collector = None, Lock(), args.output, args.otlp.rstrip("/")
         print("Flight  http://" + server.host + FLIGHT, "\nReport  http://" + server.host + "/report", flush=True)
         server.serve_forever()
 
