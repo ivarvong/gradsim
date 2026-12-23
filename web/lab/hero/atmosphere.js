@@ -240,9 +240,9 @@ export async function createAtmosphere(gpu, frameBuffer, mipper) {
       draw(enc, pS, gS, sky.createView(), prof?.writes("sky-lut"));
       const cp = enc.beginComputePass({ timestampWrites: prof?.writes("aerial") });
       cp.setPipeline(pA); cp.setBindGroup(0, gA); cp.dispatchWorkgroups(Math.ceil(AP_W / 8), Math.ceil(AP_H / 4), 1); cp.end();
-      draw(enc, pE, gE, envView0, prof?.writes("env"));
+      draw(enc, pE, gE, envView0, prof?.first("env"));
       mipper.encode(enc, env);
-      draw(enc, pI, gI, irrView);
+      draw(enc, pI, gI, irrView, prof?.last("env"));
     },
   };
 }

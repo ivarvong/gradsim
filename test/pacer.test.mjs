@@ -267,3 +267,22 @@ test("full refresh never skips a frame as Chrome's 16.666 ms clock drifts from 6
     pacer.drawn(t);
   }
 });
+
+test("pacer: asked for 120 it spends resolution to hold 120, and only then a slower rate", () => {
+  // 4 ms fixed and 6 ms by pixels: 10 ms at full scale does not fit 8.3, 85 % (8.3) hardly, 75 % (7.4) does.
+  const cost = (s) => 4 + 6 * s * s, p = createPacer({ tier: "high", pixels: 1e6, period: P120, holdHz: 100 });
+  const log = run(p, { period: P120, cost, seconds: 60 }), tail = log.slice(-1200);
+  assert.ok(tail.at(-1).scale < 1 && tail.at(-1).tier === "high", JSON.stringify(tail.at(-1)));
+  assert.ok(share(tail, P120) > 0.95, `at 120 on ${share(tail, P120)} of frames`);
+  const sixty = createPacer({ tier: "high", pixels: 1e6, period: P120 }); const l60 = run(sixty, { period: P120, cost, seconds: 60 }).slice(-600);
+  assert.equal(l60.at(-1).scale, 1, "asked for nothing, it holds 60 at full scale"); assert.ok(share(l60, 2 * P120) > 0.95);
+});
+
+test("pacer: on a fast burn it steps down at once, and lateness that is not the GPU's costs no picture", () => {
+  const T = P60; let burning = false; const p = createPacer({ tier: "high", pixels: 1e6, period: P60, burn: () => burning });
+  let now = 0; const window = (gpu, dt = T, n = 80) => { for (let i = 0; i < n; i++) { now += dt; p.vsync(now); p.drawn(now); p.gpu(gpu); } };
+  window(10, T, 300); assert.equal(p.step().scale, 1);
+  window(40, 2 * T, 200); assert.equal(p.step().scale, 1, "late, but the budget is not burning fast");
+  window(12, 2 * T, 60); burning = true; window(12, 2 * T, 60); assert.equal(p.step().scale, 1, "burning, with the GPU inside its interval");
+  window(40, 2 * T, 40); assert.ok(p.step().scale < 1, "burning, and the GPU is behind");
+});

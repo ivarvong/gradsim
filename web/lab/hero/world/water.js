@@ -725,10 +725,10 @@ export default async function water(ctx, shared, prepared = null) {
     },
     encodeAfterClouds(enc) {
       if (!Tg) return;
-      const pass = enc.beginRenderPass({ colorAttachments: [{ view: Tg.skyPrevView, loadOp: "load", storeOp: "store" }] });
+      const pass = enc.beginRenderPass({ timestampWrites: ctx.prof?.first("water-sky"), colorAttachments: [{ view: Tg.skyPrevView, loadOp: "load", storeOp: "store" }] });
       pass.setViewport(0, 0, Tg.sw, Tg.sh, 0, 1); pass.setScissorRect(0, 0, Tg.sw, Tg.sh);
       pass.setPipeline(pSky); pass.setBindGroup(0, Tg.gSky); pass.draw(3); pass.end();
-      const pp = enc.beginRenderPass({ colorAttachments: [{ view: probeOut, loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" }] });
+      const pp = enc.beginRenderPass({ timestampWrites: ctx.prof?.last("water-sky"), colorAttachments: [{ view: probeOut, loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" }] });
       pp.setPipeline(pProbe); pp.setBindGroup(0, Tg.gProbe0); pp.setBindGroup(1, Tg.gProbe1); pp.draw(3); pp.end();
       enc.copyTextureToTexture({ texture: probeT }, { texture: Tg.skyPrev, origin: [0, Tg.sh + 2] }, [PROBE_N, PROBE_N]);
     },

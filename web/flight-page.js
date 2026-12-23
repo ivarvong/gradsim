@@ -26,6 +26,7 @@ import { createPacer, createRefresh } from "./gfx/pacer.js";
 import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
+import { createRecorder, watchLongTasks } from "./gfx/recorder.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal, seatViewStep } from "./camera.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
@@ -648,6 +649,7 @@ tap("altStd", () => setSetting(SETTING.standard));
 tap("altQnh", () => setSetting(localSetting()));
 tap("fpsBtn", () => setFps(!fpsOn));
 tap("reportBtn", () => { setReport(!reportOn); openMenu(false); });
+tap("budgetBtn", () => { setBudgetView(!budgetView?.shown); openMenu(false); });
 tap("viewBtn", () => cycleView());
 tap("returnLook", () => selectLook(null));
 for (const button of $("closeLooks").querySelectorAll("button")) button.addEventListener("click", () => {
@@ -745,6 +747,39 @@ function streamLine(r) {
 const params = new URLSearchParams(location.search);
 let liveTrace = null, traceState = null, traceDrawMs = 0;
 const frameClock = frameTimes(4), profile = frameProfile(4);
+// The recorder (gfx/recorder.js): what every feature spends, every frame, and whether the picture was on time. Always
+// on (?rec=0 turns it off), in memory only: nothing it holds is sent. The session's target is 60 pictures a second, or
+// 120 with ?hz=120, whatever the pacer settles for. The live view (gfx/budget-view.js): Menu, Graphics, or ?budget=1.
+const targetHz = params.get("hz") === "120" ? 120 : 60;
+// `recording`: this frame is being recorded (flying, in view, the world loaded), from its start in frame() to endFrame().
+let meter = null, budgetView = null, splitEvery = 0, timedFrames = 0, recording = false, wasRecording = false;
+function startRecorder() {
+  if (meter || params.get("rec") === "0") return;
+  meter = createRecorder({ tier: renderer?.tier() ?? "high", hz: targetHz, vehicle: VISUAL,
+    modules: () => renderer?.moduleNames?.() ?? [], memory: () => renderer?.ledger?.read() });
+  watchLongTasks(meter);
+}
+async function setBudgetView(on) {
+  if (!meter) return;   // ?rec=0
+  $("budgetBtn").textContent = on ? "Frame budget on" : "Frame budget off"; $("budgetBtn").classList.toggle("on", on);
+  if (on && !budgetView) { const { createBudgetView } = await import("./gfx/budget-view.js"); budgetView ??= createBudgetView(meter, { heap: pageMemory }); }
+  budgetView?.show(on);
+  // With the view open one timed frame in 30 is split, so that shared passes are measured by feature and not estimated.
+  splitEvery = on || params.get("split") === "sample" ? 30 : 0;
+}
+// A planted overrun (gfx/plant.js), to check that the recorder names its feature.
+let planted = null;
+async function plant(text) {
+  const P = await import("./gfx/plant.js"), p = P.parsePlant(text);
+  if (!p) throw new Error("not a plant: " + text);
+  planted = { feature: p.feature, cpu: p.side === "cpu" ? () => P.spin(p.ms) : null, named: (iv) => iv };
+  if (p.side === "cpu" || !renderer.hero) return;
+  const g = P.createGpuPlant(renderer.gpu.device, p.ms), as = P.passFor(p.feature);
+  renderer.onTail((enc, prof) => g.encode(enc, prof));
+  planted.named = (iv) => g.named(iv, as);
+}
+/** JS heap (Chrome only) and the flight core's memory, bytes. */
+const pageMemory = () => ({ heap: performance.memory?.usedJSHeapSize ?? null, limit: performance.memory?.jsHeapSizeLimit ?? null, wasm: core?.memoryBytes ?? null });
 // The airframe drawn (camera.js visualAircraft): the Cessna, or the SR-71 (`?vehicle=sr71`; `?visual=sr71` is TEMPORARY
 // scaffolding that draws it on the Cessna's physics). Its chase framing; stub state for the SR-71's effects until the
 // physics has the fields (aircraft/sr71.js readSr71): `?ab=` afterburner 0..1, `?gear=0|1`, `?chute=1`.
@@ -779,6 +814,7 @@ let governor = null, govStep = null, pacing = null, paceStep = null, gpuTimer = 
 function applyPace(step) {
   paceStep = step;
   if (step.tier !== renderer.tier()) setTier(step.tier, false); else renderer.setRenderScale?.(step.scale);
+  meter?.changed();
 }
 // The display's refresh interval (gfx/pacer.js createRefresh), learned from the frames before the scene is up (nothing
 // is drawn in them, so their spacing is the display's own) and kept up by the pacer afterwards.
@@ -790,7 +826,7 @@ if (typeof requestAnimationFrame === "function") {
 function setTier(name, byHand = true) {
   if (!renderer) return;
   if (byHand) { governor?.disable(); pacing?.fix(name); }
-  renderer.setTier(name, byHand ? null : govStep);
+  renderer.setTier(name, byHand ? null : govStep); meter?.setTier(name);
   renderer.setRenderScale?.(byHand || !paceStep ? 1 : paceStep.scale);
   for (const b of document.querySelectorAll("#tiers button")) b.classList.toggle("on", b.dataset.tier === name);
 }
@@ -1101,7 +1137,7 @@ function useCoreAnchor(place) {
 }
 /** Start the flight again from PLACES[where]. `level`: a start on final as it was before it was established (old links). */
 function reset(level = false) {
-  liveTrace?.cut("reset");
+  liveTrace?.cut("reset"); meter?.cut();
   if (focusName) selectLook(null);
   humanSeat(true);
   if (briefShown && core) closeBrief();
@@ -1771,6 +1807,7 @@ function paint(a = 1) {
   }
   // The instruments: the model's readings, then only what changed is redrawn.
   const t0 = performance.now();
+  if (recording) meter.enter("panel");
   work.panel = 0; work.hud = 0;
   // The HUD shares the instruments' canvas: last frame's HUD is cleared and the instruments under it redrawn first.
   ctx = panel.context();
@@ -1802,6 +1839,7 @@ function paint(a = 1) {
   hudRects = drawn.splice(0);
   syncControls();
   work.hud = performance.now() - t1;
+  if (recording) meter.leave();
 }
 // Captures omit the DOM buttons, including their frosted backgrounds.
 let capturing = false;
@@ -1882,7 +1920,14 @@ function frame(now) {
   }
   if (owed) { owed = false; shown++; renderer.again(); }
   const began = performance.now();
-  gpuTimer?.begin(liveTrace && !paused && !document.hidden ? frameCount + 1 : null);
+  // Loading, a pause and a hidden tab are not flying: nothing is due in them.
+  recording = !!meter && sceneOn && markedWorld && !paused && !document.hidden && (mode === "live" || mode === "replay");
+  const metered = recording ? meter.begin(now) : null, token = { trace: liveTrace && !paused && !document.hidden ? frameCount + 1 : null, frame: metered, split: false };
+  if (!recording && wasRecording) meter.cut();
+  wasRecording = recording;
+  if (gpuTimer?.begin(token) && recording && splitEvery && ++timedFrames % splitEvery === 0) { token.split = true; renderer.splitNext?.(); }
+  if (recording && planted?.cpu) { meter.enter(planted.feature); planted.cpu(); meter.leave(); }
+  if (recording) meter.enter("flight");
   // A frame that was still waiting for the law when the next one came (a script stepping frames with no pause
   // between them; a browser runs the answer first): fly what is left of it with the law's last answer.
   if (liveRun) { const run = liveRun; liveRun = null; flyRun(run, false); }
@@ -1943,8 +1988,10 @@ function frame(now) {
         if (liveRun !== run) return;                                  // the next frame took it over
         if (!flyRun(run, true)) return void sr71.answering().then(resume);
         liveRun = null;
+        if (recording) meter.resume();
         endFrame(now, t0);
       };
+      if (recording) meter.idle();
       return void sr71.answering().then(resume);
     }
   } else if (mode === "replay") stepReplay(ticks);
@@ -1952,6 +1999,7 @@ function frame(now) {
 }
 function endFrame(now, t0) {
   work.step = performance.now() - t0 - work.autopilot;
+  if (recording) meter.leave();
   // "late" only while the loop is sure to run again on the next refresh: flying, paced, more than one refresh a frame.
   const late = present === "late" && !!renderer.hold && sceneOn && !paused && (mode === "live" || mode === "replay") && (pacing?.every ?? 1) > 1;
   renderer.hold?.(late);
@@ -1978,6 +2026,7 @@ function endFrame(now, t0) {
   if (gpuTimer && sceneOn) gpuTimer.end(2.5 * (pacing?.targetMs ?? 16.7));
   const cpu = performance.now() - t0;
   logFrame(now, frameTicks, cpu);
+  if (recording) { meter.end(); recording = false; }
   if (liveTrace && !paused && !document.hidden) {
     const s = traceState, [along, right] = toRunway?.(s.runway_along, s.runway_across) ?? [];
     liveTrace.draw({
@@ -2141,6 +2190,7 @@ export async function bootFlight(scene, catalog = null) {
     window.gradsimBoot?.working("cockpit");
     // >>> ?r=2: the WebGPU renderer (lab/hero/renderer.js: the same interface as render.js's) where the browser has WebGPU.
     // It takes the scene canvas only once everything else of it has started; on any failure the line after is as before.
+    startRecorder();
     if (heroWanted) {
       try {
         window.gradsimBoot?.working("buildings");
@@ -2156,7 +2206,7 @@ export async function bootFlight(scene, catalog = null) {
         renderer = await hero.createHeroRenderer(sceneCanvas, {
           base: new URL(worldBase, location.href).href, strict: true, aircraft: VISUAL, page: { world, anchor,
             controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
-          sceneryModules, vegetationModule,
+          sceneryModules, vegetationModule, recorder: meter,
           clouds: { weather: "scattered", quality: { tier: "high" } },
           status: phase => {
             if (phase === "scenery") window.gradsimBoot?.mark("buildings");
@@ -2192,18 +2242,25 @@ export async function bootFlight(scene, catalog = null) {
       const auto = device === "desktop" && renderer.tier() !== "low" && !chosen && params.get("pace") !== "1";
       pacing = createPacer({ tier: renderer.tier(), pixels: sceneCanvas.clientWidth * sceneCanvas.clientHeight * density * density,
         startNative: !!renderer.hero, refresh, quality: auto ? "auto" : "fixed",
+        // ?hz=120: the pacer gives up resolution to hold 120 as it does to hold 60. ?burn=1: it steps down on a fast burn
+        // of the error budget (gfx/slo.js) in place of its count of bad seconds: under trial, off by default.
+        ...(targetHz === 120 ? { holdHz: 100 } : {}), burn: params.get("burn") === "1" && meter ? () => meter.slo.firing(meter.slo.S.windows[0]) : null,
         spend: governor ? () => { const g = governor.state; return g.enabled && g.index < governor.steps.length - 1; } : null });
       if (auto) paceStep = pacing.step();
     }
-    if (pacing || liveTrace) {
-      gpuTimer = renderer.gpuTimer?.((ms, frame, intervals) => {
+    if (pacing || liveTrace || (meter && renderer.hero)) {
+      gpuTimer = renderer.gpuTimer?.((ms, token, intervals) => {
         pacing?.gpu(ms);
-        if (frame) liveTrace.gpu(frame, ms, intervals);
+        if (token?.trace) liveTrace.gpu(token.trace, ms, intervals);
+        if (intervals && token && token.frame !== null) meter?.gpu(token.frame, planted ? planted.named(intervals) : intervals, token.split);
       }) ?? null;
-      if (!gpuTimer && liveTrace && renderer.hero) gpuTimer = liveTrace.queueTimer(renderer.gpu.device.queue);
+      if (!gpuTimer && liveTrace && renderer.hero) { const queue = liveTrace.queueTimer(renderer.gpu.device.queue); gpuTimer = { ...queue, begin(token) { queue.begin(token.trace); } }; }
     }
     setTier(renderer.tier(), false);
     setReport(reportOn);
+    if (meter && params.has("plant") && location.hostname === "127.0.0.1") await plant(params.get("plant"));
+    if (meter && params.get("otlp") === "1" && location.hostname === "127.0.0.1") (await import("./gfx/otlp.js")).postOtlp(meter, { memory: pageMemory, resource: { "gradsim.renderer": renderer.hero ? "webgpu" : "webgl", "gradsim.vehicle": VISUAL } });
+    if (params.get("budget") === "1" || params.get("split") === "sample") setBudgetView(params.get("budget") === "1");
     setRunwayLights(runwayLights, false);
 
     // The heading indicator is magnetic with the airport's NASR variation; without one it is labelled true.
@@ -2344,6 +2401,8 @@ export async function bootFlight(scene, catalog = null) {
       layers: () => flightLayers(), layer: (id, on) => { setFlightLayer(id, on); buildLayerMenu(); ensureFrame(); noteFlight(); },
       /** Graphics quality tier ("low", "medium", "high"), and the frame-time statistics shown by the readout. */
       tier: (name) => { if (name) setTier(name); return renderer.tier(); }, frameTimes: () => frameClock.stats(), fps: (on) => setFps(on),
+      /** The recorder (gfx/recorder.js; null with ?rec=0): features(), slo.state(), overruns(), rows(), gpuRows(), blocks(), cost(); `memory`: the page's heap and wasm bytes; `budget(on)`: the live view. */
+      meter, memory: pageMemory, otlp: async () => meter && (await import("./gfx/otlp.js")).exportOtlp(meter, { timeOrigin: performance.timeOrigin, memory: pageMemory() }), budget: (on = true) => setBudgetView(on),
       /** The device class the page detected and the frame-rate governor's state (null when it is off). */
       device: () => device, governor: () => { const g = governor ?? pacing; return g && { ...g.state, steps: g.steps.length }; },
       /** The frame pacer's state (gfx/pacer.js: the display's refresh, the rate held, the scale, the last measured frame cost) and the GPU timer's; null when there is none. */

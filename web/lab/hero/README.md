@@ -406,14 +406,17 @@ to isolate rendering throughput. Use `--width 2560 --height 1600` for the larger
 The GPU samples include pass intervals relative to the first timestamp. Use the span for frame time.
 The cloud march and geometry can overlap for most of their duration.
 
-Targets on the reference Mac at 2560x1600: the default tier (`?q=high`) 60 fps = 16.7 ms of GPU frame, ultra 30 fps
-= 33.3 ms. Per-module budgets (ms, high / ultra): core (sky, lighting, AO, TAA, post, the aircraft's shadow layer)
-6.0 / 11.0; terrain and far field 2.0 / 3.5; veg 3.5 / 7.0; world 2.0 / 4.0; scenery 0.7 / 1.3; aircraft 1.0 / 2.0;
-clouds 2.5 / 5.0. A module over its line owns the overrun.
-The SR-71 (`--extra "&vehicle=sr71"`) has its own aircraft line at high: 1.6 ms (ultra stays 2.0). It covers about
-3x the C172's screen area at the same chase and is fragment-bound (pinned LOD tiers differ by 0.1 ms; its plain
-materials without the paint shader cost 1.24 ms); measured 1.55 / 1.12 ms (chase / alt3k, lookdev-aircraft d852927).
-The C172 keeps 1.0 (measured 0.77 / 0.78). Coordinator's decision, 2026-12-12; `VEHICLE_AIRCRAFT` in budget.py.
+**The budgets are in one file, `web/gfx/frame-budget.data.js`**, by feature, tier and rate (60 and 120), for the GPU, the
+main thread and memory; `tools/budget.py`, the game's recorder and the tests all read it. The reasoning, the service level
+and burn rates are in [docs/frame-slo.md](../../../docs/frame-slo.md). A pass, drawer or module that is new must be named
+there, or `test/frame-budget.test.mjs` fails. A feature over its line owns the overrun. The lines of 2026-12-12 added up to
+17.7 ms against a 16.7 ms frame; the ones there now fit, and "core" is divided into sky, water, lighting, lights and post.
+
+- One answer for this Mac (60 or not, 120 or not, what is over): `.venv/bin/python tools/baseline.py` (about four minutes,
+  in a Chrome window; `--against <old.json>` compares two builds).
+- What each feature allocates, with no GPU: `node --expose-gc tools/webgpu/check.mjs` (needs `npm i webgpu @napi-rs/canvas` in a
+  directory named by `GRADSIM_WEBGPU_MODULES`). It fails on a pass or a byte without an owner.
+- Give a module's allocations and spans their owner by using the `gpu` it is handed: `renderer.js` `own(feature)`.
 
 Measuring without a quiet machine: `hero.budget(n)` settles a frozen frame (`loop=0`, nothing moves), then renders it n
 times with a 40 ms gap, each alone on the GPU, and keeps the MINIMUM of every pass's GPU timestamps. Other clients'
@@ -439,7 +442,7 @@ partition the frame's GPU busy time by construction: the script prints sum/busy 
 (two contended runs did, and their re-runs read 0.99). Without `--split`, the script ablates (`?veg=0` and so on);
 under load that resolves only modules above about 3 ms.
 
-Measured at lead d20037b, 2560x1600, every cascade redrawn (ms; budget in brackets; under load averages of 20-27,
+Measured at lead d20037b, 2560x1600, every cascade redrawn (ms; the budget of that day in brackets; under load averages of 20-27,
 every run adding up to within 0.9-1.1):
 
 | view | tier | frame | veg | terrain | world | aircraft | scenery | clouds | core |
@@ -454,7 +457,7 @@ every run adding up to within 0.9-1.1):
 | clouds (chase) | high | 91.1 (contended) | **20.3** | 2.8 | 0.5 | 1.0 | 0.4 | **58.0** (2.5) | 8.1 |
 
 **Before merging into lookdev-hero (every module owner):** `tools/budget.py --check` (it implies `--split`, all views
-and tiers). It exits 1 when a module is more than 10 % over its budget AND more than 10 % over its line in
+and tiers; `--fps 120` holds high to the 120 budget). It exits 1 when a module is more than 10 % over its budget AND more than 10 % over its line in
 `tools/budget-baseline.json` (known overruns are grandfathered but may not grow), and 2 when a run stayed contended
 through three tries (re-run later; don't merge on a 2). The lead refreshes the baseline (`--write-baseline`) after a
 module brings an overrun down, so the line ratchets toward the budget. Since 08a54fa veg/ is drawn before the terrain

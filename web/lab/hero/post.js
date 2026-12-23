@@ -952,8 +952,10 @@ export async function createPost(gpu, frameBuffer, sizes) {
     encode(enc, target, prof) {
       flip = 1 - flip;
       const cam = writeCamera();
+      // "bloom<" starts the clock of a chain of passes and "bloom>" stops it, so that all of it is timed.
+      const stamp = (n) => (!n ? undefined : n.endsWith("<") ? prof?.first(n.slice(0, -1)) : n.endsWith(">") ? prof?.last(n.slice(0, -1)) : prof?.writes(n));
       const run = (pipe, group, view, name, blendK = null, overlay = null) => {
-        const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }], timestampWrites: name ? prof?.writes(name) : undefined });
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }], timestampWrites: stamp(name) });
         pass.setPipeline(pipe); pass.setBindGroup(0, group);
         if (blendK !== null) pass.setBlendConstant([blendK, blendK, blendK, 1]);
         pass.draw(3);
@@ -969,10 +971,10 @@ export async function createPost(gpu, frameBuffer, sizes) {
       run(pTaa, taaGroups[flip], views.hist[flip], "taa");
       let src = flip;
       if (cam.motionBlur) {
-        run(pMbVel, mbGroups.vel, views.mb.vel, "mb");
+        run(pMbVel, mbGroups.vel, views.mb.vel, "mb<");
         run(pMbTile, mbGroups.tile, views.mb.tile);
         run(pMbNb, mbGroups.nb, views.mb.nb);
-        run(pMb, mbGroups.gather[flip], views.mb.out);
+        run(pMb, mbGroups.gather[flip], views.mb.out, "mb>");
         src = 2;
       }
       if (lens) { dof.encode(enc, src, prof); src = 3; }
@@ -980,7 +982,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
       meterKind = cam.meter;
       if (!meterBusy && meterKind !== "legacy") {
         enc.clearBuffer(histBuf);
-        const pass = enc.beginComputePass();
+        const pass = enc.beginComputePass({ timestampWrites: stamp("meter") });
         pass.setPipeline(pHist); pass.setBindGroup(0, histGroups[flip]);
         pass.dispatchWorkgroups(Math.ceil(ow / 32), Math.ceil(oh / 32)); pass.end();
         enc.copyBufferToBuffer(histBuf, 0, histRead, 0, HIST_BINS * 4);
@@ -993,17 +995,17 @@ export async function createPost(gpu, frameBuffer, sizes) {
         pass.end();
       }
       if (cam.psf) {
-        run(pDown0E, gDown0(pDown0E, src), views.down[0], "bloom");
+        run(pDown0E, gDown0(pDown0E, src), views.down[0], "bloom<");
         for (let k = 1; k < levels; k++) run(pDownE, gDownKE[k], views.down[k]);
         // Explicit weights: up[k] = w_k tent(down[k]) + tent(up[k + 1]).
         run(pCopyW, gCopyW[levels - 1], views.up[levels - 1], null, psf.w[levels - 1]);
-        for (let k = levels - 2; k >= 0; k--) { run(pCopyW, gCopyW[k], views.up[k], null, psf.w[k], { pipe: pUpAdd, group: gUpAdd[k] }); }
+        for (let k = levels - 2; k >= 0; k--) { run(pCopyW, gCopyW[k], views.up[k], k ? null : "bloom>", psf.w[k], { pipe: pUpAdd, group: gUpAdd[k] }); }
       } else {
-        run(pDown0, gDown0(pDown0, src), views.down[0], "bloom");
+        run(pDown0, gDown0(pDown0, src), views.down[0], "bloom<");
         for (let k = 1; k < levels; k++) run(pDown, gDownK[k], views.down[k]);
         // Upsample: each level starts as its own downsample, then the blurred coarser level is blended over it.
         run(pCopy, gUpFromDown, views.up[levels - 1]);
-        for (let k = levels - 2; k >= 0; k--) { run(pCopy, gCopyDown[k], views.up[k], null, null, { pipe: pUp, group: gUpK[k], weight: 0.62 }); }
+        for (let k = levels - 2; k >= 0; k--) { run(pCopy, gCopyDown[k], views.up[k], k ? null : "bloom>", null, { pipe: pUp, group: gUpK[k], weight: 0.62 }); }
       }
       if (lensGroup) {
         run(pLens, lensGroup, views.lens, "lens");
