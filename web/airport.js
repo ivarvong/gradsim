@@ -154,7 +154,39 @@ export function unionDistance(polygons, grid, band) {
     }
   }
   closeJoints(d, grid);
+  deepenSeams(d, grid, band);
   return d;
+}
+
+/**
+ * Give the seams inside a union their true depth, in place. Where two outlines touch, each polygon's own edge runs
+ * through the middle of the pavement, so the least of their distances is about 0 there, and a renderer that breaks up the
+ * last decimetres of an edge (lab/hero/world/airport-pavement.js) cut ragged holes along it: the strip of ground across
+ * the start of HPN's runway 16. The depth of a paved point is its distance to the ground that is not paved: an unpaved
+ * texel o has none within d(o) of it, so the depth is the least of |p - o| - d(o). Outer edges keep the values they had.
+ */
+export function deepenSeams(d, grid, band) {
+  const { texel, w, h } = grid, at = (i, j) => (i < 0 || j < 0 || i >= w || j >= h ? band : d[j * w + i]);
+  const disc = (r) => { const o = []; for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) if (Math.hypot(a, b) <= r) o.push([a, b, Math.hypot(a, b) * texel]); return o.sort((p, q) => p[2] - q[2]); };
+  // A seam's core: as shallow as an edge, but with no unpaved texel where an edge that shallow would have one.
+  const beside = disc(3), reach = disc(Math.ceil(band / texel) + 1), work = new Uint8Array(w * h), cells = [];
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const v = d[r * w + c];
+    if (!(v < 0 && v > -1.5 * texel) || beside.some(([a, b]) => at(c + a, r + b) >= 0)) continue;
+    for (const [a, b] of reach) { const i = c + a, j = r + b, k = j * w + i; if (i >= 0 && j >= 0 && i < w && j < h && !work[k]) { work[k] = 1; cells.push(k); } }
+  }
+  const deeper = [];
+  for (const k of cells) if (d[k] < 0 && d[k] > -band) {
+    const c = k % w, r = (k - c) / w;
+    let depth = band;
+    for (const [a, b, dist] of reach) {
+      const o = at(c + a, r + b);
+      if (o >= 0 && dist - o < depth) depth = dist - o;
+    }
+    if (depth > texel * 0.25 - d[k]) deeper.push(k, depth);
+  }
+  for (let n = 0; n < deeper.length; n += 2) d[deeper[n]] = -deeper[n + 1];
+  return deeper.length / 2;
 }
 
 /**
