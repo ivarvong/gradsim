@@ -12,10 +12,50 @@ import { TOOLKIT } from "../panel.js";
 
 const { tick, label, arc, bezel, needle, hub, polar, roundRect, aircraftSymbol, RAD } = TOOLKIT;
 
+/**
+ * Where a round gauge's words go, in radii: { numerals: [{ text, x, y }], words: [{ text, y, size }] }. Each numeral stands
+ * just inside its tick whatever its width. The caption takes the largest type, and the fewest lines, that keep it off the
+ * numerals, the hub and the ticks: below the hub, or above it where the scale leaves no room (the vertical speed's).
+ * Widths are bounds (0.7 em a letter, 0.62 a figure: wider than Helvetica or DejaVu bold), so no canvas is needed.
+ */
+const NUMERAL = 0.17, TICKS = 0.71;   // the numerals' type; the major ticks' inner end
+export function gaugeLayout({ title, unit = "", side = "", figures }) {
+  const boxes = [], numerals = figures.map(({ text, clock }) => {
+    const w = text.length * 0.62 * NUMERAL / 2, h = 0.38 * NUMERAL, s = Math.sin(clock * RAD), c = -Math.cos(clock * RAD), R = TICKS - 0.04 - Math.abs(s) * w - Math.abs(c) * h;
+    boxes.push([s * R - w, c * R - h, s * R + w, c * R + h]);
+    return { text, x: s * R, y: c * R };
+  });
+  boxes.push([-0.13, -0.13, 0.13, 0.13]);
+  if (side) boxes.push([-0.08, -0.42, 0.08, -0.26]);
+  const clear = (w, h, y) => Math.hypot(w, Math.abs(y) + h) < TICKS - 0.01 && boxes.every(([a, b, c, d]) => w + 0.03 < a || -w - 0.03 > c || y + h + 0.03 < b || y - h - 0.03 > d);
+  const place = (lines, sizes, from, to) => {
+    const total = sizes.reduce((a, x) => a + x * 1.15, 0), step = from < to ? 0.01 : -0.01;
+    for (let y0 = from; step > 0 ? y0 <= to : y0 >= to; y0 += step) {
+      let y = y0 - total / 2; const out = [];
+      for (let k = 0; k < lines.length; k++) { y += sizes[k] * 0.575; if (!clear(lines[k].length * 0.35 * sizes[k], sizes[k] * 0.38, y)) break; out.push({ text: lines[k], y, size: sizes[k] }); y += sizes[k] * 0.575; }
+      if (out.length === lines.length) return out;
+    }
+    return null;
+  };
+  const words = title.split(" "), breaks = [[title]];
+  for (let k = 1; k < words.length; k++) breaks.push([words.slice(0, k).join(" "), words.slice(k).join(" ")]);
+  breaks.sort((a, b) => a.length - b.length || Math.max(...a.map((t) => t.length)) - Math.max(...b.map((t) => t.length)));
+  for (let size = 0.13; size > 0.075; size -= 0.005) for (const lines of breaks) {
+    const together = place([...lines, ...(unit ? [unit] : [])], [...lines.map(() => size), ...(unit ? [size * 0.85] : [])], 0.3, 0.56);
+    if (together) return { numerals, words: together };
+    const above = side ? null : place(lines, lines.map(() => size), -0.26, -0.5), below = unit ? place([unit], [size * 0.85], 0.2, 0.6) : [];
+    if (above && below) return { numerals, words: [...above, ...below] };
+  }
+  throw new Error("no room for " + title);
+}
+
 /** A round gauge: `from` clock angle (degrees clockwise from 12) of `min`, `sweep` degrees to `max`. */
 function gauge({ title, unit = "", min, max, from = 225, sweep = 270, major, minor, every, scale = 1, arcs = [], value, quantum, side = "" }) {
-  const ang = (x) => from + (Math.max(min, Math.min(max, x)) - min) / (max - min) * sweep;
+  const ang = (x) => from + (Math.max(min, Math.min(max, x)) - min) / (max - min) * sweep, figures = [];
+  for (let x = min; x <= max + 1e-9; x += every) figures.push({ text: String(Math.round(x / scale * 10) / 10), clock: ang(x) });
+  const layout = gaugeLayout({ title, unit, side, figures });
   return {
+    layout,
     face(c, r, p) {
       bezel(c, r, p);
       const R = r * 0.86;
@@ -24,9 +64,8 @@ function gauge({ title, unit = "", min, max, from = 225, sweep = 270, major, min
         const isMajor = Math.abs(x / major - Math.round(x / major)) < 1e-6;
         tick(c, R - (isMajor ? r * 0.15 : r * 0.08), R, ang(x), isMajor ? r * 0.03 : r * 0.016, p.ink);
       }
-      for (let x = min; x <= max + 1e-9; x += every) { const [px, py] = polar(R - r * 0.32, ang(x)); label(c, String(Math.round(x / scale * 10) / 10), px, py, r * 0.17, p.ink); }
-      label(c, title, 0, r * 0.36, r * 0.12, p.dim, 600);
-      if (unit) label(c, unit, 0, r * 0.52, r * 0.1, p.dim, 500);
+      for (const n of layout.numerals) label(c, n.text, n.x * r, n.y * r, r * NUMERAL, p.ink);
+      for (const w of layout.words) label(c, w.text, 0, w.y * r, w.size * r, p.dim, w.text === unit ? 500 : 600);
       if (side) label(c, side, 0, -r * 0.34, r * 0.17, p.ink, 700);
     },
     live(c, r, p, v) { needle(c, ang(value(v)), r * 0.8, r * 0.08, p.needle); hub(c, r * 0.09, p); },
@@ -62,7 +101,7 @@ for (const [side, k] of [["L", "left"], ["R", "right"]]) {
   GAUGES["noz" + side] = gauge({ title: "NOZZLE", unit: "% OPEN", side, min: 0, max: 100, major: 25, minor: 5, every: 50, from: 240, sweep: 240, value: (v) => v.sr[k].nozzle * 100, quantum: 0.5 });
   GAUGES["ff" + side] = gauge({ title: "FUEL FLOW", unit: "PPH x1000", side, min: 0, max: 80, major: 10, minor: 5, every: 20, value: (v) => v.sr[k].fuelFlow / 1000, quantum: 0.1 });
   GAUGES["oil" + side] = gauge({ title: "OIL", unit: "PSI", side, min: 0, max: 100, major: 20, minor: 10, every: 40, value: () => 45, quantum: 1 });
-  GAUGES["spike" + side] = gauge({ title: "SPIKE", unit: "INCHES AFT", side, min: 0, max: 26, major: 2, minor: 1, every: 6, from: 210, sweep: 300, value: (v) => v.sr[k].spike, quantum: 0.05 });
+  GAUGES["spike" + side] = gauge({ title: "SPIKE", unit: "IN AFT", side, min: 0, max: 26, major: 2, minor: 1, every: 6, from: 210, sweep: 300, value: (v) => v.sr[k].spike, quantum: 0.05 });
   GAUGES["byp" + side] = gauge({ title: "FWD BYPASS", unit: "% OPEN", side, min: 0, max: 100, major: 25, minor: 5, every: 50, from: 240, sweep: 240, value: (v) => v.sr[k].bypass * 100, quantum: 0.5 });
 }
 
