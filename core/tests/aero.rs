@@ -4,6 +4,7 @@
 #![allow(clippy::disallowed_methods)] // tests compare, they do not need bit-portability
 mod common;
 use common::*;
+use simcore::c172::airframe::{ELEVATOR_DOWN, ELEVATOR_UP};
 use simcore::controls::Controls;
 use simcore::frames::V;
 
@@ -35,27 +36,39 @@ fn predicted_derivatives_match_published_values() {
     within("yaw / yaw rate", d.yaw_r, -0.0937, 0.30);
     within("roll / yaw rate", d.roll_r, 0.096, 0.40);
     println!("Control power (per radian of surface deflection):");
-    within("pitch / elevator", -d.pitch_elevator / 0.44, -1.122, 0.25);
+    within("pitch / elevator", -d.pitch_elevator / (0.5 * (ELEVATOR_UP + ELEVATOR_DOWN)), -1.122, 0.25);
     within("roll / aileron", d.roll_aileron / 0.30, 0.178, 0.30);
     within("yaw / rudder", d.yaw_rudder / 0.30, 0.043, 0.30);
 }
 
 #[test]
-fn separated_wake_cuts_dynamic_pressure_and_attached_flow_does_not() {
-    use simcore::c172::aero::WingWake;
-    use simcore::frames::v;
-    let wake = WingWake { te: v(0.0, 0.0, 0.0), velocity: v(30.0, 0.0, 8.0), separated: 1.0, chord: 1.5 };
-    let clear = WingWake { separated: 0.0, ..wake };
-    // Attached: exactly free stream, wherever the tail sits.
-    assert_eq!(clear.eta(v(-4.0, 0.0, -1.0)), 1.0);
-    // On the sheet, a chord downstream of a fully separated wing, most of the dynamic pressure is gone.
-    let z = -4.0 * (8.0 / 30.0);
-    let on = wake.eta(v(-4.0, 0.0, z));
-    assert!(on < 0.45, "centreline dynamic pressure ratio {on}");
-    // A tail well below the sheet is back in free air.
-    assert!(wake.eta(v(-4.0, 0.0, z + 4.0)) > 0.85);
-    // Nothing upstream of the trailing edge is blanked.
-    assert_eq!(wake.eta(v(1.0, 0.0, 0.0)), 1.0);
+fn the_tailplane_shades_the_fin_at_spin_angles_only() {
+    use simcore::c172::aero::{shade, Flow, Plane};
+    use simcore::frames::{v, V};
+    let at = |deg: f64, plane: Plane| {
+        let (s, c) = deg.to_radians().sin_cos();
+        let flow = Flow {
+            density: RHO,
+            velocity: v(40.0 * c, 0.0, 40.0 * s),
+            omega: V::ZERO,
+            up: v(0.0, 0.0, -1.0),
+            shear: V::ZERO,
+            gust_gradient: [0.0; 3],
+            height: 1.0e6,
+            slipstream: None,
+        };
+        shade(&flow, plane)
+    };
+    // The free stream, exactly, up to the stall and at any negative angle.
+    for deg in [-30.0, 0.0, 10.0, 17.9] {
+        assert_eq!(at(deg, Plane::Fin), 1.0);
+    }
+    // CR-3097's rudder: three quarters or more at 25 deg, about half at 35, a tenth or less from 50.
+    assert!((0.75..0.95).contains(&at(25.0, Plane::Fin)));
+    assert!((0.4..0.6).contains(&at(35.0, Plane::Fin)));
+    assert!(at(50.0, Plane::Fin) < 0.1 && at(90.0, Plane::Fin) > 0.0);
+    // The tailplane keeps the whole stream at any angle.
+    assert_eq!(at(40.0, Plane::Tailplane { span: 3.4 }), 1.0);
 }
 
 #[test]

@@ -314,9 +314,11 @@ fn flown_takeoff(pa_ft: f64, oat_c: f64, load: &str, weight: f64, liftoff: f64, 
             fifty = Some(run);
             break;
         }
-        rotated |= ias >= (liftoff - 2.0) * KT;
+        // Off the ground early or not, from here on the speed is flown.
+        rotated |= ias >= (liftoff - 2.0) * KT || s.contacts == 0;
         let pitch = if !rotated {
-            0.1
+            // The nose wheel light and the attitude slightly tail low, as figure 5-4 has it.
+            ((0.10 - s.pitch.radians()) * 4.0 - s.body_rate[1] * 0.8 + 0.1).clamp(0.0, 0.1)
         } else if s.contacts > 0 {
             ((0.10 - s.pitch.radians()) * 4.0 - s.body_rate[1] * 0.8 + 0.3).clamp(-1.0, 1.0)
         } else {
@@ -666,7 +668,7 @@ fn cruise_performance_figure_5_7() {
 fn flown_short_landing(pa_ft: f64, oat_c: f64, roll_item: &str, total_item: &str) -> (f64, f64) {
     use simcore::c172::systems::Wheel;
     const SCREEN: f64 = 50.0 * FT;
-    const FLARE: f64 = 6.5;
+    const FLARE: f64 = 7.5;
     let scenario = day(pa_ft, oat_c, GROSS);
     let field = field_for(pa_ft, &scenario);
     let speed = tas_for(61.0, pa_ft, oat_c);

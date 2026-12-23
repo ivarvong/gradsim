@@ -24,25 +24,60 @@ use crate::num::{self, Scalar};
 pub use crate::vehicle::Side;
 use core::f64::consts::PI;
 
-/// The separated branch's lift at the stall angle as a fraction of the attached maximum. ESTIMATE (see `coefficients`).
-pub const POST_STALL_LIFT: f64 = 0.60;
+// What the separated airframe does is fitted to NASA's rotary-balance tests of a 1/6.5-scale model with the 172's own
+// shape (NACA 2412 wing of 10.91 m span and 16.2 m^2 washed out from +1.5 to -1.5 deg, tailplane of 3.45 m at -3.5 deg,
+// elevator 28 deg up and 23 down): CR-3097 (Bihrle and Hultberg, 1979, "high-wing model B", NTRS 19790021974) and, for the
+// elevator held up, CR-3098 (the same model with a low wing, NTRS 19790024992). Read from the charts to about 0.01 in Cm;
+// `tests/model_b.rs` carries the readings and holds the fit. The tests were flown at a Reynolds number of 120,000, a
+// thirtieth of the airplane's: below the stall the model's own flight data stand, and what the difference may do to the
+// stalled wing is said where it matters.
 
-/// How far a fully stalled wing section's centre of pressure sits aft of the quarter chord, in chords.
-/// ESTIMATE from the NACA 2412 polars (Abbott and von Doenhoff, Theory of Wing Sections, appendix): the centre of
-/// pressure leaves the aerodynamic centre once the section separates, and the moment about the quarter chord grows
-/// nose-down. Applied on the wing only; zero while the section is attached, so the linear derivatives are unchanged.
-pub const POST_STALL_CP: f64 = 0.03;
+/// The separated branch's lift at the stall angle as a fraction of the attached maximum: the wing's, fitted to CR-3097's
+/// normal force from 25 to 50 deg (fig. A4: within 0.14 of the airplane's 0.96 to 1.33), and that of the thin tailplane
+/// and fin of low aspect ratio, which lose less (figs. A3 and A63).
+pub const POST_STALL_LIFT: f64 = 0.45;
+pub const POST_STALL_LIFT_TAIL: f64 = 0.75;
 
-/// How much of the stall's downwash a fully separated wing still turns the tail with. Through the break the
-/// downwash follows the collapsed lift, so the nose can drop; once the wing is fully separated the turning
-/// returns (see `airframe_wrench_about`). A deflected flap keeps less of it. ESTIMATE. NACA Report 648 is the
-/// attached-flow downwash this replaces past the stall.
-pub const DOWNWASH_RETAINED: f64 = 0.74;
+/// Axial force coefficient of a separated section along its chord, rearward. A separated section has lost its leading
+/// edge's suction, so its force stands square to the chord but for this. CR-3097 fig. A6: the airplane's axial force goes
+/// from 0.0 to +0.17 through the stall and stays there to 45 deg.
+pub const POST_STALL_AXIAL: f64 = 0.06;
 
-/// The stalled downwash is not allowed to turn the tail by more than this many radians. Past it the
-/// tail would be asked to fly at an angle no real wake produces, and the elevator would be stalled
-/// solid when recovery is commanded.
-pub const DOWNWASH_CAP: f64 = 0.32;
+/// The wing's flat-plate drag coefficient over Viterna's 1.11 + 0.018 A (CR-3097 fig. A4).
+pub const WING_PLATE: f64 = 0.95;
+
+/// How far a fully stalled wing section's centre of pressure sits aft of the quarter chord, in chords per sine of the
+/// angle of attack (0.09 c at 30 deg, 0.18 c square to the flow). Fitted to CR-3097's pitching moment without the
+/// horizontal tail (fig. A63: -0.09 at 25 deg to -0.20 at 50). Zero while the section is attached.
+pub const POST_STALL_CP: f64 = 0.18;
+
+/// How far the downwash at the tail falls below what the stalled wing's lift would give: divided by one plus this times
+/// the separated fraction. CR-3097's tailplane (figs. A3 less A63) carries CN 0.65 at 18 to 25 deg, which leaves it at most
+/// 3 deg of downwash behind the stalled wing, and its full dynamic pressure: the wake passes above it. This is the
+/// stall's nose-down break, Cm -0.21 to -0.48 between 14 and 18 deg.
+pub const DOWNWASH_SHED: f64 = 0.5;
+
+/// The share of the leading edge's thrust that the still attached part of a stalled wing goes without. In rotation the
+/// rising half of the wing comes back below the stall; strips alone then pull it forward and drive the spin's yaw. In
+/// CR-3097 (fig. A6) the axial force never falls below +0.05 in rotation and the yawing moment (fig. A1) damps from the
+/// start. All of it lost (0.8) fits those charts best; half is kept because the report on the next model of the series
+/// (CR-3248, table V) found the airplane's spin flatter and faster in flight than these small models give, 44 deg against
+/// 29, and laid it to their Reynolds number. ESTIMATE between the two.
+pub const SUCTION_LOST: f64 = 0.5;
+/// Half-width, in the strip's force coefficient, of the rounding where its chordwise force turns forward.
+pub const SUCTION_ROUNDING: f64 = 0.02;
+
+/// Extra pitching moment of the separated airframe in rotation, Cm = -ROTARY_PITCH p^ r^ (rates in b / 2V): nose down
+/// in a spin either way. CR-3097 figs. A3 and A15, less what the strips and the fuselage give: at Omega b / 2V of 0.4,
+/// 0.6 and 0.8 the airplane loses 0.11, 0.25 and 0.44 at 30 to 50 deg, two fifths of it without the horizontal tail.
+pub const ROTARY_PITCH: f64 = 1.2;
+
+/// The tailplane's wake over the fin and rudder at spin angles: their dynamic pressure falls from the whole at the first
+/// angle of attack (deg) to `1 - FIN_SHADE` of it at the second. The rudder's yawing moment in CR-3097 (fig. A13 less
+/// A1): 0.016 to 20 deg, 0.012 at 25, 0.006 at 30, 0.003 at 40, nothing past 50.
+pub const FIN_SHADE_FROM: f64 = 18.0;
+pub const FIN_SHADE_TO: f64 = 52.0;
+pub const FIN_SHADE: f64 = 0.95;
 
 /// Viscous crossflow on the fuselage (Allen and Perkins, NACA Report 1048): each slice of the body meets the
 /// component of its local flow across its axis, rotation included, with the crossflow drag of its section times the
@@ -67,21 +102,27 @@ pub struct Slice {
 /// Extra roll damping once the wing is separated, on the wing's area and span in p^ = p b / 2V:
 /// Cl = -(STALLED_ROLL_DAMPING p^ + STALLED_ROLL_CUBIC p^3) times the separated fraction. Quasi-steady strips
 /// autorotate through the stall notch harder than a wing can: the separated wake does not re-form on the rising wing
-/// within a revolution. Rotary-balance data for a high-wing single (NASA CR-3101, model A, fig. A2 (b), (c), alpha
-/// 18-50 deg) show the shape: a small pro-spin bump to Omega b / 2V = 0.3, then damping growing fast (Cl -0.08 to
-/// -0.13 at 0.6, -0.1 to -0.25 at 0.8) where the strips alone stay near zero. The linear part is the earlier
-/// ESTIMATE (1 N m per rad/s per Pa at 30 m/s); the cubic is fitted to fig. A2 by hand (`tests/rotary.rs`).
-/// Exactly zero while the wing is attached.
-pub const STALLED_ROLL_DAMPING: f64 = 0.031;
-pub const STALLED_ROLL_CUBIC: f64 = 0.75;
+/// within a revolution. Fitted to CR-3097 fig. A2 (18 to 60 deg): next to no rolling moment to Omega b / 2V = 0.3, then
+/// damping growing fast (Cl -0.06 to -0.11 at 0.6, -0.08 to -0.22 at 0.8). Exactly zero while the wing is attached.
+pub const STALLED_ROLL_DAMPING: f64 = 0.05;
+pub const STALLED_ROLL_CUBIC: f64 = 0.40;
 
-/// Dynamic-pressure deficit on the centreline of a fully separated wing wake, and the wake's vertical growth.
-/// NACA Report 648 measured the attached wake; a stalled wing's near wake is a large fraction of the free stream
-/// (ESTIMATE, 0.65). The sheet's half-depth starts at `WAKE_THICKNESS` chords and spreads at `WAKE_SPREAD`
-/// (half-depth per unit distance downstream; a turbulent-wake rate, ESTIMATE).
-pub const WAKE_DEFICIT: f64 = 0.70;
-pub const WAKE_THICKNESS: f64 = 0.35;
-pub const WAKE_SPREAD: f64 = 0.10;
+/// How much of the elevator's normal force is left on a separated tailplane: when it takes load off (stick aft in a spin)
+/// and when it adds to it (stick forward). CR-3098 fig. A15 less A9: 28 deg up is worth Cm +0.28 to +0.35 all the way from
+/// 18 to 50 deg, against +0.37 below the stall; CR-3097 fig. A21 less A15: 23 deg down is worth -0.35 below the stall and
+/// -0.16 to -0.21 from 20 to 50 deg.
+pub const ELEVATOR_HELD_UNLOADING: f64 = 0.9;
+pub const ELEVATOR_HELD_LOADING: f64 = 0.5;
+/// The control angle over which one passes into the other, rad (smoothness only).
+const ELEVATOR_HELD_ROUNDING: f64 = 0.05;
+
+/// Deflection to which the elevator's effect is linear, and the rounding past it, deg: a plain flap's own flow separates.
+/// The equivalent linear deflection is `from + w (1 - exp(-(d - from) / w))` past `from`: 20.8 deg at 23, 21.7 at 28. With the
+/// flight's Cm_delta_e of -0.98 per rad (NASA CR-168912) that gives the Cm of the same tail at full travel in the wind
+/// tunnel, +0.37 at 28 deg up (CR-3098, 8 to 14 deg) and -0.355 at 23 down (CR-3097). NACA TN 734 and 759 have thinner
+/// plain flaps of 0.5 and 0.3 chord lose more, from 10 deg on.
+pub const ELEVATOR_LINEAR_TO: f64 = 18.0;
+pub const ELEVATOR_ROUNDING: f64 = 4.0;
 
 /// Share of a control surface's equivalent angle of attack that also moves the section's separation angle. A plain
 /// flap raises the maximum lift coefficient by a little less than it raises lift at a given angle, so a deflected
@@ -175,6 +216,11 @@ pub struct Section<T = f64> {
     pub induced: T,
     /// Pitching moment coefficient about the quarter chord.
     pub moment: T,
+    /// The separated branch's lift at the stall over the attached maximum, and its flat-plate drag over Viterna's.
+    pub post_stall: T,
+    pub plate: T,
+    /// The shares of the control's normal force left once the section has separated, taking load off and adding to it.
+    pub held: (T, T),
 }
 
 impl Section {
@@ -192,6 +238,9 @@ impl Section {
             drag_min: c(self.drag_min),
             induced: c(self.induced),
             moment: c(self.moment),
+            post_stall: c(self.post_stall),
+            plate: c(self.plate),
+            held: (c(self.held.0), c(self.held.1)),
         }
     }
 }
@@ -213,21 +262,19 @@ impl<T: Scalar> Section<T> {
     }
 
     /// The separated (post-stall) lift and drag coefficients at angle `a` from the chord line on the side whose
-    /// stall is at `a_stall`, for an attached lift and drag at the stall of `cl_s` and `cd_s`. Viterna and
-    /// Corrigan (NASA CP-2230, NTRS 19830010962, eqs. 8 to 18) to 90 degrees, a flat plate of `cd_max` beyond for the
-    /// lift, Viterna's drag throughout. Below the stall the branch is held at its value there (rounded over
+    /// stall is at `a_stall`, for a separated lift at the stall of `cl_s`. Viterna and Corrigan (NASA CP-2230, NTRS
+    /// 19830010962, eqs. 8 to 18) to 90 degrees, a flat plate of `cd_max` beyond for the lift, Viterna's drag throughout.
+    /// Viterna's A2 is fitted to the lift; his B2 is A2 plus `POST_STALL_AXIAL`, which leaves the force square to the
+    /// chord but for that much along it (his own, fitted to the attached drag at the stall, keeps the leading edge's
+    /// suction for good). Below the stall the branch is held at its value there (rounded over
     /// `POST_STALL_ROUNDING`): it is only weighed in by the separation gate, and Viterna's 1/sin(a) is not a model of
-    /// anything at small angles. Viterna's A2 and B2 are fitted at the point the stall angle is evaluated at, so the
-    /// branch meets the attached values at the stall exactly. Smooth (C1) in `a` and in every coefficient.
-    fn post_stall(a: T, a_stall: T, cl_s: T, cd_s: T, cd0: T, cd_max: T) -> (T, T) {
+    /// anything at small angles. Smooth (C1) in `a` and in every coefficient.
+    fn post_stall(a: T, a_stall: T, cl_s: T, cd0: T, cd_max: T) -> (T, T) {
         let at = |x: T| smooth_max(x, a_stall, POST_STALL_ROUNDING);
         let fit = at(a_stall);
         let (ss, cs) = (num::sin(fit), num::cos(fit).max(1e-3));
-        // The separated branch starts below the attached maximum: a cambered section loses about half its lift
-        // within a few degrees of the stall (NACA 24xx sections; ESTIMATE, Abbott and von Doenhoff's 2412 polars drop
-        // by about that). Viterna's A2 is fitted to that, so the stall breaks rather than mushes.
-        let a2 = (cl_s * POST_STALL_LIFT - cd_max * ss * cs) * ss / (cs * cs);
-        let b2 = (cd_s - cd_max * ss * ss) / cs;
+        let a2 = (cl_s - cd_max * ss * cs) * ss / (cs * cs);
+        let b2 = a2 + POST_STALL_AXIAL;
         let a = at(a);
         let (sa, ca) = (num::sin(a), num::cos(a));
         // Above 90 degrees the flat plate's lift; A2 cos^2 / sin and its slope vanish at 90, so the join is C1.
@@ -264,29 +311,38 @@ impl<T: Scalar> Section<T> {
         let separated = above + below;
         let attached = slope * rel;
         let cd0 = self.drag_min + flap.cd0;
-        // Separated flow (`post_stall`), matched to the attached values at the stall, with CD,max = 1.11 + 0.018 A for
+        // Separated flow (`post_stall`), from its share of the attached lift at the stall, with CD,max = 1.11 + 0.018 A for
         // the surface's aspect ratio. The negative side is the positive one mirrored about zero lift (a symmetric
-        // post-stall, the stall taken from zero lift). Separated flow is taken to ignore the control's share of the
-        // angle. Each side is weighed by its own gate, so nothing switches where the angle crosses zero lift.
-        let cd_max = self.aspect.min(50.0) * 0.018 + 1.11;
+        // post-stall, the stall taken from zero lift). The control's share of the angle does not turn separated flow; what
+        // force the control keeps there is added below. Each side is weighed by its own gate, so nothing switches where the angle crosses zero lift.
+        let cd_max = (self.aspect.min(50.0) * 0.018 + 1.11) * self.plate;
         let alpha_separated = alpha - hinge * HINGE_STALL_SHARE;
         let a_stall = alpha0 + stall;
-        let cl_s = slope * stall;
-        let cd_s = cd0 + induced * cl_s * cl_s;
-        let (cl_up, cd_up) = Self::post_stall(alpha_separated, a_stall, cl_s, cd_s, cd0, cd_max);
-        let (cl_down, cd_down) = Self::post_stall(alpha0 * 2.0 - alpha_separated, a_stall, cl_s, cd_s, cd0, cd_max);
+        let cl_s = slope * stall * self.post_stall;
+        let (cl_up, cd_up) = Self::post_stall(alpha_separated, a_stall, cl_s, cd0, cd_max);
+        let (cl_down, cd_down) = Self::post_stall(alpha0 * 2.0 - alpha_separated, a_stall, cl_s, cd0, cd_max);
         let cl = (one - separated) * attached + above * cl_up - below * cl_down;
         let cd = (one - separated) * (cd0 + induced * attached * attached) + above * cd_up + below * cd_down;
-        (cl, cd, separated)
+        if self.held.0 == 0.0 {
+            return (cl, cd, separated);
+        }
+        // The control's force on the separated section, square to the chord: `held.0` of its attached value where it takes
+        // load off, `held.1` where it adds to it, passing smoothly from one to the other.
+        let held = |h: T| {
+            let side = h / num::sqrt(h * h + ELEVATOR_HELD_ROUNDING * ELEVATOR_HELD_ROUNDING);
+            h * 0.5 * (self.held.0 + self.held.1 - side * (self.held.0 - self.held.1))
+        };
+        let square = slope * (above * held(hinge) - below * held(-hinge));
+        (cl + square * num::cos(alpha_separated), cd + square * num::sin(alpha_separated), separated)
     }
 }
 
 /// A control surface on a strip. `effect` is the change in angle of attack per radian of deflection; `travel` is
-/// the deflection at full control, rad.
+/// the deflection at full control, rad (the elevator's trailing edge up and down).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hinge<T = f64> {
     Fixed,
-    Elevator { effect: T, travel: T },
+    Elevator { effect: T, up: T, down: T },
     Aileron { effect: T, travel: T, side: Side },
     Rudder { effect: T, travel: T },
 }
@@ -297,10 +353,24 @@ impl Hinge {
         let c = T::from_f64;
         match *self {
             Hinge::Fixed => Hinge::Fixed,
-            Hinge::Elevator { effect, travel } => Hinge::Elevator { effect: c(effect), travel: c(travel) },
+            Hinge::Elevator { effect, up, down } => Hinge::Elevator { effect: c(effect), up: c(up), down: c(down) },
             Hinge::Aileron { effect, travel, side } => Hinge::Aileron { effect: c(effect), travel: c(travel), side },
             Hinge::Rudder { effect, travel } => Hinge::Rudder { effect: c(effect), travel: c(travel) },
         }
+    }
+}
+
+/// The deflection that would do in linear flow what `d` (rad, either way) does: `ELEVATOR_LINEAR_TO`.
+pub fn elevator_linear<T: Scalar>(d: T) -> T {
+    const DEG: f64 = PI / 180.0;
+    let (from, w) = (ELEVATOR_LINEAR_TO * DEG, ELEVATOR_ROUNDING * DEG);
+    let past = |d: T| (T::ONE - num::exp((d - from) * (-1.0 / w))) * w + from;
+    if d > from {
+        past(d)
+    } else if d < -from {
+        -past(-d)
+    } else {
+        d
     }
 }
 
@@ -309,7 +379,11 @@ impl<T: Scalar> Hinge<T> {
     pub fn delta_alpha(&self, u: &Inputs<T>) -> T {
         match *self {
             Hinge::Fixed => T::ZERO,
-            Hinge::Elevator { effect, travel } => -(u.pitch + u.trim).clamp(-1.0, 1.0) * travel * effect,
+            Hinge::Elevator { effect, up, down } => {
+                // Full travel each way through one smooth curve, so the wheel's gearing has no corner at neutral.
+                let c = (u.pitch + u.trim).clamp(-1.0, 1.0);
+                -elevator_linear(c * ((up + down) * 0.5 + c * (up - down) * 0.5)) * effect
+            }
             Hinge::Aileron { effect, travel, side: Side::Right } => -u.roll * travel * effect,
             Hinge::Aileron { effect, travel, side: Side::Left } => u.roll * travel * effect,
             Hinge::Rudder { effect, travel } => -u.yaw * travel * effect,
@@ -588,7 +662,7 @@ impl<T: Scalar> Flow<T> {
 }
 
 /// The wing as the tail meets it: its lift coefficient (on the wing area at the centre of mass's dynamic pressure),
-/// the lift coefficient its downwash follows (held up through the stall; see `DOWNWASH_RETAINED`), and its
+/// the lift coefficient its downwash follows (less than its lift once it has stalled; see `DOWNWASH_SHED`), and its
 /// ground-effect factor.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WingState<T = f64> {
@@ -597,54 +671,19 @@ pub struct WingState<T = f64> {
     pub ground_effect: T,
 }
 
-/// The wing's separated wake, as the tail meets it. Built from the wing strips; `eta` is the dynamic-pressure
-/// ratio a later surface sees. Exactly 1 while the wing is attached, so an unstalled flight does not move.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WingWake<T = f64> {
-    /// Area-weighted trailing edge, body axes.
-    pub te: V<Body, T>,
-    /// Velocity of the centre of mass relative to the air: the wake lies along it.
-    pub velocity: V<Body, T>,
-    /// Area-weighted separated fraction of the wing, 0..1, through `onset` (exactly 0 below `SEPARATION_ONSET`).
-    pub separated: T,
-    /// Area-weighted wing chord, m.
-    pub chord: T,
-}
-
-impl<T: Scalar> WingWake<T> {
-    pub const CLEAR: WingWake<T> = WingWake { te: V::ZERO, velocity: V::ZERO, separated: T::ZERO, chord: T::ZERO };
-
-    /// Dynamic-pressure ratio at `at`. The sheet leaves the trailing edge along the relative wind and spreads
-    /// vertically; a point on the centreline of a fully separated wake keeps `1 - WAKE_DEFICIT` of the free stream.
-    pub fn eta(self, at: V<Body, T>) -> T {
-        if self.separated == 0.0 || self.velocity.x.abs() < 1.0 {
-            return T::ONE;
-        }
-        let dx = at.x - self.te.x;
-        // Only downstream of the trailing edge. dx is negative behind the wing.
-        if dx >= 0.0 {
-            return T::ONE;
-        }
-        let z_w = self.te.z + dx * (self.velocity.z / self.velocity.x);
-        let half = (self.chord * WAKE_THICKNESS * self.separated + (-dx) * WAKE_SPREAD).max(0.25);
-        let immerse = num::exp(((at.z - z_w) / half) * -0.5 * ((at.z - z_w) / half));
-        T::ONE - self.separated * WAKE_DEFICIT * immerse
+/// The dynamic-pressure ratio a strip meets: 1, but for the fin in the wake of the tailplane at spin angles
+/// (`FIN_SHADE`). A stalled wing's wake passes above the tailplane (`DOWNWASH_SHED`), so it takes nothing from it.
+pub fn shade<T: Scalar>(flow: &Flow<T>, plane: Plane) -> T {
+    const DEG: f64 = PI / 180.0;
+    if !matches!(plane, Plane::Fin) || flow.velocity.z <= 0.0 {
+        return T::ONE;
     }
-
-    /// The ratio a strip should use. The wing is upstream of its own wake. A strip sitting in the propeller jet
-    /// keeps that jet's dynamic pressure: the slipstream is not the wing's wake (power-on, the tail stays alive).
-    pub fn on_strip(self, flow: &Flow<T>, strip: &Strip<T>) -> T {
-        if matches!(strip.plane, Plane::Wing { .. }) {
-            return T::ONE;
-        }
-        let eta = self.eta(strip.at);
-        let Some(ss) = flow.slipstream else { return eta };
-        let fin = matches!(strip.plane, Plane::Fin);
-        let (frac, _, _) = ss.on(strip.at, strip.area / strip.chord, fin);
-        // The jet is only partly the wing's wake: half the deficit remains where the slipstream
-        // washes the surface (the two flows mix over the fuselage). ESTIMATE.
-        eta + (T::ONE - eta) * frac.clamp(0.0, 1.0) * 0.5
+    let past = (num::atan2(flow.velocity.z, flow.velocity.x) - FIN_SHADE_FROM * DEG) * (1.0 / ((FIN_SHADE_TO - FIN_SHADE_FROM) * DEG));
+    if past <= 0.0 {
+        return T::ONE;
     }
+    let t = past.min(1.0);
+    T::ONE - t * t * (T::from_f64(3.0) - t * 2.0) * FIN_SHADE
 }
 
 /// What one strip did, for display and stall warning.
@@ -703,8 +742,7 @@ impl<T: Scalar> Strip<T> {
 
     /// Force and moment about the centre of mass, the strip's state, and its lift (N) for the wing's total.
     /// `wing` is the wing's lift coefficient and ground-effect factor (for the downwash behind it); `flap` the
-    /// increments of this strip's flap at its deflection. `q_scale` is the wake's dynamic-pressure ratio (1 on the
-    /// wing and in an unstalled wake).
+    /// increments of this strip's flap at its deflection. `q_scale` is the strip's dynamic-pressure ratio (`shade`).
     pub fn wrench(
         &self,
         flow: &Flow<T>,
@@ -728,7 +766,7 @@ impl<T: Scalar> Strip<T> {
         // A stalled 2412's centre of pressure moves aft of the quarter chord. The force is applied at the quarter
         // chord, so the shift is a nose-down couple on the wing. Attached flow adds nothing.
         let shift = if matches!(self.plane, Plane::Wing { .. }) {
-            onset(separated, SEPARATION_ONSET) * POST_STALL_CP * cl.max(0.0)
+            onset(separated, SEPARATION_ONSET) * num::sin(alpha).max(0.0) * POST_STALL_CP * cl.max(0.0)
         } else {
             T::ZERO
         };
@@ -777,7 +815,7 @@ pub struct Fuselage {
 pub const SCRUB_DEVELOPMENT: f64 = 0.78;
 
 impl Fuselage {
-    /// `separated`: the wing's separated fraction at the fuselage (`WingWake::separated`).
+    /// `separated`: the wing's separated fraction at the fuselage (past `SEPARATION_ONSET`).
     pub fn wrench<T: Scalar>(&self, flow: &Flow<T>, separated: T) -> (V<Body, T>, V<Body, T>) {
         self.wrench_with(flow, [T::ONE, T::ONE, T::ZERO, T::ONE, T::ONE], separated)
     }

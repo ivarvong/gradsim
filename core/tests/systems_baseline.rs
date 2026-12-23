@@ -153,13 +153,17 @@ fn the_motion_through_the_systems_flights() {
     // - the three flights that start on the ground, since the aircraft stands 5 degrees nose up (the nose leg reaches
     //   0.125 m lower and the propeller tip sits 11 3/4 in off the runway: docs/c172-photogrammetry.md). Before it:
     //   bb2ddc2c8138964f, 4ff724a6cc0d73a9, c3f8a8654bf4ec98. The three that start in the air did not move.
+    // - every flight, since the elevator has the 172P's own travel and the stalled airframe is fitted to NASA's
+    //   rotary-balance tests of its shape (`tests/model_b.rs`): the wheel's gearing is a little finer or coarser at any
+    //   deflection. Before it: b57de49e80e98ea5, 49edd338205651ea, 18401bc5c79ca11e, 2a7dd7c7c6367b24, 4a51a9db8d977e4d,
+    //   4cf95e1317caffea.
     let now = [
-        0xb57d_e49e_80e9_8ea5_u64,
-        0x49ed_d338_2056_51ea,
-        0x1840_1bc5_c79c_a11e,
-        0x2a7d_d7c7_c636_7b24,
-        0x4a51_a9db_8d97_7e4d,
-        0x4cf9_5e13_17ca_ffea,
+        0xe82b_d327_0d85_1797_u64,
+        0x1a77_5f49_d82b_c602,
+        0x6375_e350_8b6c_6fe3,
+        0xf13b_614b_7fed_d2d4,
+        0x257b_6eba_f7af_35ab,
+        0x14e4_75bb_b80e_60b1,
     ];
     assert_eq!(got.map(|g| g.1), now);
 }

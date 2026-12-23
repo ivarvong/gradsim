@@ -1915,7 +1915,7 @@ measured C172 spin data. JSBSim's c172p was not used as data.
 - **Airframe** (`airframe.rs`, `aero.rs`): blade-element strips (wing 6 a side, tailplane, fin) with Helmbold slopes,
   downwash from the wing's lift, the slipstream (momentum theory's jet with a mixing layer at its edge: axial speed on
   the strips it covers, swirl on the fin; the tailplane's share by NACA Report 941), Viterna
-  post-stall; flaps 0-30 at 3 deg/s on the inner 60 % of the span with NACA 664 increments, each side its own drive.
+  post-stall fitted, with the elevator's full travel and the spin's moments, to NASA CR-3097 and CR-3098; flaps 0-30 at 3 deg/s on the inner 60 % of the span with NACA 664 increments, each side its own drive.
 - **Engine and propeller** (`engine.rs`, `propeller.rs`): the O-320 as a derived model (manifold pressure by throttle
   orifice flow, volumetric efficiency, indicated work in proportion to the trapped charge with one constant set by the
   160 hp rating, friction for a mechanical efficiency of 0.90, mixture and EGT laws from FAA-H-8083-32B and NACA
@@ -2175,7 +2175,7 @@ fingerprints fcd9e427a0e6e894 / 60ff16a9b36eb28f).
 | Stalled blade's lost leading-edge suction 0.6 | static 2,336 rpm (TCDS 3A12: 2300-2420). TR 640's stalled power alone would put it near 1.0; at 0.6 the model is 9 % under TR 640's power in the stalled range |
 | Fuselage drag area 0.37 | the handbook's cruise at 66 % power, 8,000 ft: 112 KTAS (model 112.1, at 2,486 rpm against the handbook's 2,500) |
 | Dry braking friction 0.46 | the landing roll (573 ft flown against 520 recalled from POH fig. 5-10; the 1981 Information Manual p. ii prints 540 ft) |
-| Grass rolling resistance 0.056 | PHAK +15 % ground roll on dry grass |
+| Grass rolling resistance 0.064 | PHAK +15 % ground roll on dry grass |
 
 ### From memory, unverified
 
@@ -2226,19 +2226,20 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
    8,000 ft: 112.0 KTAS at 2,484 rpm against 112 at 2,500). The old -1 deg datum absorbed 17 % too much power, which
    held the rpm and the power down in the climb. The handbook's 77 % at 8,000 ft is out of the engine model's
    reach (115.7 bhp at full throttle there: item 7).
-3. **The spin turns slowly.** Held pro-spin controls from a power-off stall (Utility loading) now hold the wing
-   stalled: mean alpha about 32 deg over the last turn, about 8,000 ft/min down, and PARE (power idle, ailerons
-   neutral, opposite rudder, elevator forward) stops the rotation within a turn. The turn rate is about 65 deg/s,
-   against 145-208 deg/s in NASA's light-airplane spin tests (NTRS 19870007382, a low-wing; NTRS 19850016937: 43
-   deg). The model is a steep spin, not that faster one. What holds it is the stalled wing's retained downwash
-   (capped so the elevator can still unstall the tail), viscous crossflow on the forebody (Allen and Perkins,
-   NACA Report 1048) and a roll-damping residual for the stall notch (the quasi-steady strips snap; NASA CR-3097
-   is the rotary-balance data this residual stands in for, and it was not digitized). The rate row stays a miss.
+3. **The spin: steep, and fitted to a wind-tunnel model, not to a flown 172.** Held pro-spin controls from a power-off
+   stall (Utility loading) give 7 turns in 20 s at 176 deg/s, mean alpha 24 deg over the last turn and about 8,200 ft/min
+   down; NASA's light airplanes turned at 145-208 deg/s (NTRS 19870007382, a low-wing) and the 172P handbook calls its
+   spin steep. The stalled wing, tail and elevator are fitted to rotary-balance tests of a 1/6.5-scale model with the
+   172's own shape (NASA CR-3097 and CR-3098; `core/tests/model_b.rs`, `docs/c172-photogrammetry.md`). Left: PARE takes
+   0.96 of a turn to stop it, where the handbook promises a quarter turn after one or two turns; and those tests ran at a
+   thirtieth of the airplane's Reynolds number, which the report on the series' next model (CR-3248) says makes a spin
+   steeper and slower than in flight.
 4. **Stall characteristics, what is left.** The nose now drops, flaps up and flaps 30, and the height lost in the
    textbook recovery is inside the recalled "up to 230 ft". Still wrong: the warning horn about 12 kt early with
    flaps 30 (the reed's strip is flapped and the warning is a fixed fraction of its stall angle); a skidded stall
    does not drop the wing past 15 deg; a power-on stall with the ball centred and the stick held rolls about 63
-   deg (P-factor and the slipstream on a wing at the stall).
+   deg (P-factor and the slipstream on a wing at the stall); 112 deg since the stalled airframe's refit, which breaks
+   harder.
 5. **The glide and the stopped propeller: resolved.** Engine out at 65 KIAS the glide is 9.6:1 (the recalled 9:1,
    within 1) and a stopped propeller glides farther than a windmilling one (9.9 against 9.6), as the AFH has it.
    Neither was fitted: the fuselage drag is now set by the handbook's cruise speed and the stalled blade by NACA
@@ -2304,10 +2305,10 @@ this table from that file after a run that changes a figure.
 | Tailplane effectiveness with power over without, T_c 1.0 | 1.977 | 1.924 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
 | Cruise at 66 % power (105.6 bhp), 8,000 ft standard (KTAS; fuselage drag fitted) | 112.00 kt | 112.05 kt | 1.5 % | CALIBRATION | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `c172_power.rs:275` |
 | The same cruise: rpm | 2500.00 rpm | 2484.71 rpm | 2 % | PASS | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `c172_power.rs:277` |
-| Pro-spin controls give a developed spin (mean alpha above 25 deg over the last turn) | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled); `c172_validation.rs:1096` |
-| Turn rate in the last held turn | 170.00 deg/s | 63.16 deg/s | 40 deg/s | **MISS** | NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382); `c172_validation.rs:1106` |
+| Pro-spin controls give a developed spin (mean alpha above 20 deg over the last turn) | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled); `c172_validation.rs:1096` |
+| Turn rate in the last held turn | 170.00 deg/s | 176.16 deg/s | 40 deg/s | PASS | NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382); `c172_validation.rs:1106` |
 | PARE recovery stops the rotation within one turn | 1.00 | 1.00 | 0 | PASS | AFH ch. 5; POH sec. 4 spin recovery (recalled); `c172_validation.rs:1116` |
-| Height lost from the entry, through a 20 s hold, to level flight | 2500.00 ft | 2581.42 ft | 1200 ft | PASS | the 20 s hold in this test; the POH does not publish a height for that long a spin; `c172_validation.rs:1126` |
+| Height lost from the entry, through a 20 s hold, to level flight | 2500.00 ft | 3132.21 ft | 1200 ft | PASS | the 20 s hold in this test; the POH does not publish a height for that long a spin; `c172_validation.rs:1126` |
 | Altimeter at 29.92, standard day, parked on HPN 16, less the c.g. height | 439.00 ft | 438.43 ft | 3 ft | PASS | FAA NASR (HPN 16 threshold elevation); `c172_validation.rs:84` |
 | Altimeter set to QNH 30.30 on a 30.30 day | 439.00 ft | 438.43 ft | 3 ft | PASS | FAA NASR; definition of QNH; `c172_validation.rs:99` |
 | Same day, altimeter left at 29.92: reads low by | -347.00 ft | -349.07 ft | 10 ft | PASS | PHAK FAA-H-8083-25C ch. 8 (about 1 in. Hg per 1,000 ft); 29.92-30.30 by the standard relation; `c172_validation.rs:101` |
@@ -2393,16 +2394,16 @@ this table from that file after a run that changes a figure.
 | Stall flaps up: KIAS | 44.00 kt | 43.65 kt | 4 kt | PASS | POH fig. 5-3 (recalled); `c172_validation.rs:898` |
 | Stall warning margin, flaps up | 7.50 kt | 8.09 kt | 2.5 kt | CALIBRATION | POH sec. 7: 5 to 10 kt (recalled); `c172_validation.rs:899` |
 | The nose drops at the break, flaps up | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics); `c172_validation.rs:909` |
-| Height lost in the textbook recovery, flaps up | 230.00 ft | 284.98 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled); `c172_validation.rs:919` |
+| Height lost in the textbook recovery, flaps up | 230.00 ft | 194.00 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled); `c172_validation.rs:919` |
 | Stall flaps 30, power off, forward c.g.: KCAS | 46.00 kt | 47.57 kt | 3 kt | PASS | 1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286); `c172_validation.rs:897` |
 | Stall flaps 30: KIAS | 33.00 kt | 40.81 kt | 4 kt | **MISS** | POH fig. 5-3 (recalled); `c172_validation.rs:898` |
 | Stall warning margin, flaps 30 | 7.50 kt | 8.73 kt | 2.5 kt | PASS | POH sec. 7: 5 to 10 kt (recalled); `c172_validation.rs:899` |
 | The nose drops at the break, flaps 30 | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics); `c172_validation.rs:909` |
-| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 196.93 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled); `c172_validation.rs:919` |
+| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 131.97 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled); `c172_validation.rs:919` |
 | Coordinated stall: wing drop small | 0.00 deg | 3.06 deg | 10 deg | PASS | AFH ch. 5; `c172_validation.rs:930` |
 | Uncoordinated (right rudder) stall: the right wing drops past 15 deg | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (cross-control stall); `c172_validation.rs:931` |
 | Power-on stall speed below power-off | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (power-on stalls); `c172_validation.rs:941` |
-| Power-on stall, ball centred: wing drop within 30 deg | 0.00 deg | -69.24 deg | 30 deg | **MISS** | POH: conventional stall characteristics (recalled); `c172_validation.rs:951` |
+| Power-on stall, ball centred: wing drop within 30 deg | 0.00 deg | -111.91 deg | 30 deg | **MISS** | POH: conventional stall characteristics (recalled); `c172_validation.rs:951` |
 | Turbulence RMS u, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:316` |
 | Turbulence RMS v, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:316` |
 | Turbulence RMS w, moderate, 300 ft | 1.54 m/s | 1.56 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:316` |
@@ -2496,11 +2497,10 @@ this table from that file after a run that changes a figure.
 | Propeller shaft power over the handbook's at its 30 cruise points, mean (pitch datum fitted) | 1.0000 | 1.0036 | 0.02 | CALIBRATION | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `propeller.rs:90` |
 | The same, root-mean-square scatter over the 30 points | 0.0000 | 0.0298 | 0.05 | PASS | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `propeller.rs:91` |
 
-A spin, said plainly: **it spins, steep and slow, and it recovers.** Held pro-spin controls from a power-off
-stall (Utility loading) hold about 32 deg angle of attack over the last turn, about 65 deg/s, about 8,000 ft/min
-down. PARE stops the rotation within a turn. The turn is slower than the 145-208 deg/s NASA measured on a
-low-wing single (NTRS 19870007382). A 20 s hold descends about 2,500 ft before the pull-out. Why the rate is
-short: "Known defects", 3.
+A spin, said plainly: **it spins, steeply, and it recovers.** Held pro-spin controls from a power-off stall (Utility
+loading) hold about 24 deg angle of attack over the last turn, about 176 deg/s, about 8,200 ft/min down. PARE stops the
+rotation within a turn. NASA measured 145-208 deg/s on a low-wing single (NTRS 19870007382). A 20 s hold costs about
+3,100 ft to level flight. What is uncertain about it: "Known defects", 3.
 
 ## The air and the weather (`core/src/atmos/`)
 

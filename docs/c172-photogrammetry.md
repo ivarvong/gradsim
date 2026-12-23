@@ -1,8 +1,8 @@
 # The Cessna, measured against real aircraft
 
 Status, 23 December 2026: the outside's side view, the door opening, the front seats and their rails are measured and rebuilt.
-**The panel is measured but not rebuilt.** Photographs of real aircraft put it about 5 in higher than ours, and its lower edge 9.5 in higher
-("The panel"). It is left as it was, pending a decision, because the pilot's sight picture is built on it.
+The panel, the glareshield, the wing and the roof are rebuilt too ("The panel", "The wing and the roof"), the airplane stands 5 degrees nose up ("How it stands on the ground"), and its elevator, stall and
+spin follow NASA's tests of a model of its shape ("The elevator, the stall and the spin").
 
 ## Sources (all public domain, NASA)
 
@@ -207,12 +207,9 @@ Core d888bd51 against a427ef42. Nothing in the air: a flight that starts airborn
 - **Not the centre of mass.** Ours is 45.0 in over the ground. Measured on real ones: 45.5 (172M, scaled off NTRS 19820015371 fig. 6.12, 2,158 lb), 46.3, 48.1 and 50.8 (a 1958 172, a 175 and a 172M,
   NTRS 20160001629 table 3), whose height the authors (20160010792) call hard to measure. Raising ours to their mean, 47.7, would bring the speed down by less than 1 kt.
 - **The jet** is fitted to NACA Report 941 up to a thrust coefficient of 1. Near standstill it is beyond that report's data, so its share there is not checked.
-- **The elevator at full travel is the likely fault.** The model gives every degree the same effect, 0.617, identified from small movements in flight, up to 25 degrees either way. The type certificate (TCDS 3A12) has
-  28 up and 23 down. NACA 0009 sections with plain flaps of 0.5 and 0.3 chord (TN 734 fig. 12d, TN 759 fig. 12d, 0.5 degrees angle of attack; the 172's elevator is 0.40) are linear to 10 degrees, then keep about 0.64 and 0.75
-  of the straight line at 20 degrees and 0.53 and 0.57 at 30. That makes full up elevator worth about 9.9 degrees of tailplane angle, against the model's 15.6: a third less.
-- **Not applied, because it changes flight in the air.** Tried on a copy, it stops the model from entering a spin (no developed spin with full pro-spin controls) and from dropping its nose at the stall, flaps up. The stall and
-  spin were matched with the stronger elevator, so the wing's stall and the elevator have to be fitted again together. The sea-level short-field ground roll also leaves its tolerance (-18 %; 15 % allowed).
-  The sections are two-dimensional and smooth; a full-travel measurement on a 172's own tail was not found.
+- **The elevator at full travel was too strong, by about 15 %, not by the third that aerofoil tests suggested.** It gave every degree the same effect up to 25 degrees either way; the type certificate (TCDS 3A12) has 28 up and
+  23 down. NACA sections with plain flaps (TN 734, TN 759) lose a third by then, but the 172's own tail, on NASA's model below, loses less: 28 degrees up is worth Cm +0.37 and 23 down -0.355, where the model gave +/-0.43. It now
+  gives +0.37 and -0.354. **The nose wheel leaves at 6.4 kt with two aboard (was 4.7) and 1.7 kt at 2,400 lb**, so the elevator explains little of it; the jet over the tail near standstill, which nobody has measured, is what is left.
 
 **The maximum-braking stop from 55 KIAS grew from 157 to 199 m** because the wing carries more. Load on the braked main wheels, 10,674 N aircraft, stick free, flaps up:
 
@@ -225,8 +222,43 @@ Core d888bd51 against a427ef42. Nothing in the air: a flight that starts airborn
 
 Braking used to put it 5 degrees nose down, where the wing pushed it onto the runway (the wheels carried more than its weight). That is what made the old stop short. With the stick back, as the handbook asks, the stop is 187 m.
 Against the handbook, flown its way (flaps up after touchdown, stick back, full brakes, from 52 to 64 kt over the ground), the nine short-field landing rolls are 6 to 9 % shorter than fig. 5-10's: 478 ft for 510 at sea
-level and 0 C, 512 for 550 at 20 C, 732 for 790 at 8,000 ft and 40 C. They were within 1 % with the old stance, to which the braking friction had been fitted. The tolerance is 10 %, and the touchdown speed the handbook
+level and 0 C, 512 for 550 at 20 C, 732 for 790 at 8,000 ft and 40 C (8 to 10 % shorter since the elevator's refit, all inside the tolerance). They were within 1 % with the old stance, to which the braking friction had been fitted. The tolerance is 10 %, and the touchdown speed the handbook
 used is not printed (1 kt is 4 %), so nothing here says the friction is wrong. It is left alone.
+
+## The elevator, the stall and the spin
+
+NASA put a 1/6.5-scale model on a rotary balance, turning it as in a spin from 8 to 90 degrees angle of attack (CR-3097, "high-wing model B", NTRS 19790021974). It is not named, but it is a 172: NACA 2412 wing of 10.91 m span and
+16.2 m2 with 3 degrees of washout, tailplane 3.45 m across at -3.5 degrees, elevator 28 up and 23 down. CR-3098 (NTRS 19790024992) has the same model with a low wing and the elevator held up. Both are public domain. The charts were read
+to about 0.01 in Cm and Cl and 0.002 in Cn. `core/tests/model_b.rs` holds the readings and the flight model to them.
+
+| Moments about 0.25 chord, 20 to 50 degrees | Before | Now | NASA |
+|---|---|---|---|
+| Pitch, controls neutral, 20 degrees | -0.16 | -0.47 | -0.49 |
+| Pitch, controls neutral, 40 degrees | -0.38 | -0.60 | -0.65 |
+| Pitch, controls neutral, rms error | 0.28 | 0.04 | |
+| What full up elevator adds, 40 degrees | +0.15 | +0.35 | +0.32 |
+| Pitch lost to turning, Omega b / 2V 0.6, 40 degrees | -0.06 | -0.24 | -0.25 |
+
+What was wrong: the model kept most of the wing's downwash on the tail after the stall and put the tail in the wing's wake. NASA's tail has neither: the wake passes above it, the downwash goes, and the nose is pushed down three times as hard.
+A stalled wing also kept its leading edge's pull, the tailplane hid nothing from the rudder at spin angles, and turning cost no pitching moment.
+
+| Flown | Before | Now | Published |
+|---|---|---|---|
+| Spin, last turn of a 20 s hold | 68 deg/s, 30 degrees | 176 deg/s, 24 degrees | 145 to 208 deg/s (NASA TP-2644, another airplane); "steep" (172P handbook) |
+| Turns to stop it with PARE | 0.03 | 0.96 | a quarter turn after one or two turns (handbook) |
+| Stall, forward c.g., flaps up; aft | 51.1; 49.8 KCAS | 50.5; 49.1 | 52; 51 (handbook fig. 5-3) |
+| Height lost, flaps up; flaps 30 | 258; 234 ft | 194; 132 ft | up to 230 ft (handbook) |
+| Wing drop with flaps 30 | 62 degrees | 3 degrees | |
+| Wing drop, power on, stick held back | 73 degrees | 112 degrees | "conventional" (handbook) |
+| Short-field take-off roll, 28 cases, rms error | 8.5 % | 4.9 % | handbook fig. 5-4 and PHAK |
+
+The take-off row is mostly the test pilot's: it now holds the nose slightly tail low until lift-off speed, as the figure says, and leaves the ground at 50 kt (the handbook's 51) instead of 47. The grass's rolling resistance was calibrated
+again to the PHAK's +15 % with that pilot (0.048 to 0.064), and the short-field landing pilot flares from 7.5 m (6.5).
+
+**What stays uncertain.** The tunnel's Reynolds number was 120,000, a thirtieth of the airplane's. Below the stall the airplane's own flight data stand. Past it, the report on the series' next model (CR-3248, table V) found the airplane
+spinning flatter and faster than the small models said (44 degrees against 29). One constant, how much leading-edge pull the rising half of a spinning wing loses, is therefore set halfway between the tunnel's best fit and none
+(`aero::SUCTION_LOST`, 0.5). At the tunnel's fit (0.8) the spin is steeper and slower: 20 degrees, 158 deg/s. At a quarter or none, the test's gentle entry (stick and rudder at the buffet, power off) no longer spins: the airplane
+mushes, nose high, at 14 degrees. How gentle an entry still spins a real 172 is not known. No measured spin of a 172 was found. The power-on stall rolls further than before and no source gives a number for it.
 
 ## Not settled
 

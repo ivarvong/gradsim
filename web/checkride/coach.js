@@ -179,6 +179,11 @@ export function problem(result, id, margin = 0.25, taskIndex = result.tasks.find
     const aim = (track, at) => track.at(at(spec.worst.tick))[O.runway_along] - spec.worst.value * FT; // the aim point, from the recorded touchdown
     cons.push({ id: spec.id, out: O.runway_along, ticks: "touchdown", ref: aim, lo: (spec.lo + margin * (spec.hi - spec.lo) / 2) * FT, hi: (spec.hi - margin * (spec.hi - spec.lo) / 2) * FT });
   }
+  // Main wheels first: the nose wheel hangs level with them at 4.3 degrees nose up, and the tail skid touches at 12.3.
+  cons.push({ id: `${task.kind}/wheels`, out: O.pitch, ticks: "touchdown", ref: 0, lo: 5 * DEG_R, hi: 11 * DEG_R });
+  // And no more side drift than the task allows, if the flight itself had none.
+  const drift = crit("drift");
+  if (drift?.pass) cons.push({ id: drift.id, out: O.speed_across, ticks: "touchdown", ref: 0, lo: (1 - margin) * drift.lo * KT_M, hi: (1 - margin) * drift.hi * KT_M });
   const flare = { kind: "lead", control: CONTROL.pitch, centre: n - 3 * HZ, half: 3 * HZ };
   return done({ a, b, from: td, said: "before touchdown", shapes: [flare, ...hats("hold", CONTROL.pitch, 0, n, 4), ...hats("hold", CONTROL.throttle, 0, n, 3)], constraints: cons });
 }

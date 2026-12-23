@@ -1,8 +1,8 @@
 //! The airframe at spin angles against rotary-balance data: NASA CR-3101 (Bihrle, Barnhart and Pantason, 1979), a
 //! 1/5-scale single-engine high-wing model (model A) on the Langley spin tunnel's rotary balance, basic configuration,
 //! controls neutral, no sideslip (figs. A1-A3, read from the page images in the lab notebook). Model A is not a 172:
-//! these rows report, they do not assert. They are what `aero::Slice` (the fuselage's viscous crossflow) and the
-//! stalled wing's rotary roll damping (`aero::STALLED_ROLL_DAMPING`, `STALLED_ROLL_CUBIC`) were built against.
+//! these rows report, they do not assert. They are what `aero::Slice` (the fuselage's viscous crossflow) was built
+//! against; the stalled wing and tail are fitted to model B of the same series, which is a 172 (`model_b.rs`).
 //! Run with `--nocapture` for the SPIN and DECOMP lines.
 #![allow(clippy::disallowed_methods)] // tests compare, they do not need bit-portability
 mod common;

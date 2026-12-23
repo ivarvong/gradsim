@@ -14,6 +14,7 @@
 //! datum (+1 deg), fuselage `drag_area.x`, propeller curve. Identified from flight (NASA CR-168912, TM-80163;
 //! `tests/ident.rs`): the tail's efficiency, the elevator's effect, the fuselage's side force and Munk volumes.
 use super::aero::{helmbold, Fuselage, Hinge, Plane, Section, Side, Slice, Strip, Wash};
+use super::aero::{ELEVATOR_HELD_LOADING, ELEVATOR_HELD_UNLOADING, POST_STALL_LIFT, POST_STALL_LIFT_TAIL, WING_PLATE};
 use crate::frames::{v, Body, V};
 use crate::num::{self, Angle};
 use crate::vehicle::{Braking, GearLeg, Part, Steering, Tread, Tyre};
@@ -21,6 +22,8 @@ use core::f64::consts::PI;
 
 pub const WING_AREA: f64 = 16.17;
 pub const WING_SPAN: f64 = 10.91;
+/// The mean aerodynamic chord, 58.8 in.
+pub const MEAN_CHORD: f64 = 1.494;
 /// 135.14 in (service manual D2065-3-13, fig. 1-1).
 const TAIL_SPAN: f64 = 135.14 * 0.0254;
 const FT2: f64 = 0.3048 * 0.3048;
@@ -40,6 +43,10 @@ const TAIL_EFFICIENCY: f64 = 0.806;
 /// elevator's moment (efficiency x effect x arm) stays that one; 0.617 at 0.806 and 4.316 m. Thin-aerofoil theory gives
 /// 0.75 for the 40 % elevator chord, 14.53 of 36.09 ft^2.
 const ELEVATOR_EFFECT: f64 = 0.512 * 0.875 * 4.79 / (TAIL_EFFICIENCY * TAIL_ARM);
+/// The elevator's travel, trailing edge up and down: 28 and 23 deg (type certificate data sheet 3A12, 172P). It was 25.2 deg
+/// both ways, with an effect linear to the stops (`aero::ELEVATOR_LINEAR_TO`).
+pub const ELEVATOR_UP: f64 = 28.0 * PI / 180.0;
+pub const ELEVATOR_DOWN: f64 = 23.0 * PI / 180.0;
 /// The wing's roll damping relative to lifting-line theory's relief: 0.92 +- 0.06, from NASA CR-168912's Cl_p alone
 /// (-0.58 to -0.66, measured directly). TM-80163's roll-mode times to half ask 0.70-0.76, but they rest on that
 /// airplane's roll inertia, which was not measured; the joint fit holds this value (`tests/ident.rs`).
@@ -126,6 +133,9 @@ fn wing() -> Vec<Strip> {
         drag_min: 0.008,
         induced: 1.0 / (PI * 0.8 * aspect),
         moment: -0.05,
+        post_stall: POST_STALL_LIFT,
+        plate: WING_PLATE,
+        held: (0.0, 0.0),
     };
     // Constant 1.63 m chord inboard, tapering to 1.13 m at the tip.
     let chord_at = |y: f64| {
@@ -201,6 +211,9 @@ fn tailplane() -> Vec<Strip> {
         drag_min: 0.009,
         induced: 1.0 / (PI * 0.8 * aspect),
         moment: 0.0,
+        post_stall: POST_STALL_LIFT_TAIL,
+        plate: 1.0,
+        held: (ELEVATOR_HELD_UNLOADING, ELEVATOR_HELD_LOADING),
     };
     let wing_aspect = WING_SPAN * WING_SPAN / WING_AREA;
     // -3 deg 30 min (service manual D2065-3-13, fig. 1-1).
@@ -221,7 +234,7 @@ fn tailplane() -> Vec<Strip> {
                 loading: num::sqrt(1.0 - eta * eta),
                 roll_relief: roll_relief(aspect),
                 section,
-                hinge: Hinge::Elevator { effect: ELEVATOR_EFFECT, travel: 0.44 },
+                hinge: Hinge::Elevator { effect: ELEVATOR_EFFECT, up: ELEVATOR_UP, down: ELEVATOR_DOWN },
                 wash: Wash::BehindWing { per_cl: DOWNWASH * 2.0 / (PI * wing_aspect) },
                 plane: Plane::Tailplane { span: TAIL_SPAN },
                 flap: None,
@@ -248,6 +261,9 @@ fn fin() -> Vec<Strip> {
         drag_min: 0.009,
         induced: 1.0 / (PI * 0.8 * aspect),
         moment: 0.0,
+        post_stall: POST_STALL_LIFT_TAIL,
+        plate: 1.0,
+        held: (0.0, 0.0),
     };
     let strips = (0..STRIPS)
         .map(|i| {

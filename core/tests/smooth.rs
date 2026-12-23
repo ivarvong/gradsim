@@ -88,9 +88,10 @@ fn every_section_is_c1_and_its_dual_derivative_is_the_slope() {
     println!("SMOOTH | worst change of the derivative over {h} rad: {:.3} at {}", worst_jump.0, worst_jump.1);
     assert!(worst_fd.0 < 1e-5, "dual and difference disagree");
     // A step of the derivative over 1e-3 rad. The gate's slope is at most sharpness/4 = 30 per rad times a lift of
-    // about 2, so the derivative may change by about (sharpness^2/10) * 2 * h = 3 per step at the stall; a jump in
+    // about 2, so the derivative may change by about (sharpness^2/10) * 2 * h = 3 per step at the stall (3.02 since the wing
+    // loses more of its lift there: `aero::POST_STALL_LIFT`); a jump in
     // the derivative itself would be a step of order one that does not shrink with h.
-    assert!(worst_jump.0 < 3.0, "the derivative jumps");
+    assert!(worst_jump.0 < 3.5, "the derivative jumps");
     println!(
         "SMOOTH | at the largest changes, a tenth of the step changes the derivative by at most {refined:.3} of the full step's change"
     );

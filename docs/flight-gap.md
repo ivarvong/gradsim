@@ -12,8 +12,8 @@ Audited 30 November 2026, against the bar the owner set: X-Plane / MSFS-grade *f
 > - **Gap 2, silence:** closed. `web/sound.js` synthesises the engine, wind, ground roll, touchdown, flaps, buffet,
 >   stall horn and crash on WebAudio, started on the first gesture and off the fingerprint.
 > - **Gap 3, the spin:** it spins. Pro-spin controls give a developed spin (mean alpha above 25 deg, a PASS row) and
->   PARE recovers within a turn. The turn rate, 63 deg/s against the 170 deg/s low-wing reference, is a declared miss
->   (item 4 below). The power-on stall still rolls past 30 deg (a declared miss, 69 deg).
+>   PARE recovers within a turn. The turn rate is 176 deg/s since the stalled airframe was fitted to NASA CR-3097
+>   (item 4 below). The power-on stall still rolls past 30 deg (a declared miss, 112 deg).
 > - **Gamepad:** closed. `web/gamepad.js` reads axes, hats and buttons through per-device bindings changed in the
 >   menu (README, "Flying it in the page").
 > - **The compass, rate gyro and settable directional gyro** (first changes, item 3) and the **tower camera** (item 5,
@@ -188,8 +188,8 @@ What a pilot would notice first, in order. Each names the evidence in hand and w
    the JSBSim references in `tests/aero.rs`, which still stand at 25-40 %.
 3. **Short-period damping is 24-35 % low and the spiral is wrong at CL 0.6 and 1.0** (same source): Cmq, tail downwash
    lag, Iyy; Clbeta against Cnr.
-4. **The spin turns at 64 deg/s and the row's 170 deg/s reference is from low-wing aircraft** (NASA TP-2644, TP-2427).
-   NASA CR-3097 is rotary-balance data for a 172-like high-wing model: with pro-spin rudder its yawing moment crosses
+4. **Done on 23 December 2026** (`core/tests/model_b.rs`; 176 deg/s now). It read: the spin turns at 64 deg/s and the
+   row's 170 deg/s reference is from low-wing aircraft (NASA TP-2644, TP-2427). NASA CR-3097 is rotary-balance data for a 172-like high-wing model: with pro-spin rudder its yawing moment crosses
    zero at omega b / 2V of 0.4 to 0.6 for alpha 30-50 deg (130-190 deg/s at 40 m/s) where the model settles at 0.15.
    The readings are in the lab notebook; the reference should be replaced with them and the post-stall estimates with
    that data before the row is judged.
