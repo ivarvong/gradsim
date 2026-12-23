@@ -138,7 +138,7 @@ test("scaffolding: the SR-71 on the Cessna's physics keeps its attitude and stan
   // Cessna: the drawn origin = eye - CORE_EYE, its wheels 1.20 below. SR-71: its wheels 1.90 below its own origin.
   const contact = -5 - CORE_EYE[2] + 1.20, cg = contact - SR71_CONTACT_Z;
   assert.ok(Math.abs(out.eye[2] - (cg + SR71_EYE_BODY[2])) < 1e-9);
-  assert.ok(Math.abs(out.eye[0] - (10 - 0.10 + SR71_EYE_BODY[0])) < 1e-9);
+  assert.ok(Math.abs(out.eye[0] - (10 - CORE_EYE[0] + SR71_EYE_BODY[0])) < 1e-9);
   const P = (q) => new URLSearchParams(q);
   assert.equal(visualAircraft(P("visual=sr71")), "sr71"); assert.equal(visualAircraft(P("vehicle=sr71")), "sr71"); assert.equal(visualAircraft(P("")), "c172");
   assert.equal(scaffolded(P("visual=sr71")), true); assert.equal(scaffolded(P("vehicle=sr71")), false);
