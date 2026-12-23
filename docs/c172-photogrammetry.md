@@ -192,8 +192,41 @@ Core d888bd51 against a427ef42. Nothing in the air: a flight that starts airborn
 - **Checkrides.** The air work is the same to the bit. The keyboard pilot's first solo passes 10 of 14 criteria with the auto-rudder (was 11) and 11 without (was 10).
 - **Saved flights.** For each of the 21 cores in `web/cores/`, a state saved parked, one in the take-off roll and one in the air were opened by the new page: all 63 fly on their own core to the same bits. A saved
   state from before, opened on the ground, is drawn with the new wheels on the old stance: its nose wheel sinks up to 12 cm into the runway.
-- **Not measured on a real one.** The nose coming up at 5 kt under full power and full back stick looks early (the handbook gives no figure). The nose wheel carries less now, so what remains is the tail's force
-  in the propeller's jet, or the c.g.'s height.
+
+### Why the nose wheel leaves so early, and what hard braking shows
+
+**Full power, full back stick, two aboard: 5 kt.** No handbook, FAA or NASA text found gives a speed for it. Three things could cause it (each changed alone; two aboard, then 2,400 lb):
+
+| | Nose wheel leaves, kt |
+|---|---|
+| As it is | 4.7, 1.6 |
+| Centre of mass 10 cm higher; 10 cm lower | 3.7, 1.4; 6.3, 1.8 |
+| Tailplane's share of the propeller's jet 0.8 of today's; 0.6 | 8.7, 2.1; 17.1, 5.8 |
+| Elevator losing strength at large angles, as in NACA's tunnel | 14.1, 2.7 |
+
+- **Not the centre of mass.** Ours is 45.0 in over the ground. Measured on real ones: 45.5 (172M, scaled off NTRS 19820015371 fig. 6.12, 2,158 lb), 46.3, 48.1 and 50.8 (a 1958 172, a 175 and a 172M,
+  NTRS 20160001629 table 3), whose height the authors (20160010792) call hard to measure. Raising ours to their mean, 47.7, would bring the speed down by less than 1 kt.
+- **The jet** is fitted to NACA Report 941 up to a thrust coefficient of 1. Near standstill it is beyond that report's data, so its share there is not checked.
+- **The elevator at full travel is the likely fault.** The model gives every degree the same effect, 0.617, identified from small movements in flight, up to 25 degrees either way. The type certificate (TCDS 3A12) has
+  28 up and 23 down. NACA 0009 sections with plain flaps of 0.5 and 0.3 chord (TN 734 fig. 12d, TN 759 fig. 12d, 0.5 degrees angle of attack; the 172's elevator is 0.40) are linear to 10 degrees, then keep about 0.64 and 0.75
+  of the straight line at 20 degrees and 0.53 and 0.57 at 30. That makes full up elevator worth about 9.9 degrees of tailplane angle, against the model's 15.6: a third less.
+- **Not applied, because it changes flight in the air.** Tried on a copy, it stops the model from entering a spin (no developed spin with full pro-spin controls) and from dropping its nose at the stall, flaps up. The stall and
+  spin were matched with the stronger elevator, so the wing's stall and the elevator have to be fitted again together. The sea-level short-field ground roll also leaves its tolerance (-18 %; 15 % allowed).
+  The sections are two-dimensional and smooth; a full-travel measurement on a 172's own tail was not found.
+
+**The maximum-braking stop from 55 KIAS grew from 157 to 199 m** because the wing carries more. Load on the braked main wheels, 10,674 N aircraft, stick free, flaps up:
+
+| Ground speed | Before: pitch, mains | Now: pitch, mains |
+|---|---|---|
+| 59 kt | 1.6 deg, 6,056 N | 5.1 deg, 2,720 N |
+| 50 kt | -4.8 deg, 7,327 N | 1.6 deg, 4,953 N |
+| 40 kt | -5.1 deg, 6,880 N | 1.0 deg, 5,584 N |
+| 22 kt | -5.3 deg, 6,168 N | 0.1 deg, 6,113 N |
+
+Braking used to put it 5 degrees nose down, where the wing pushed it onto the runway (the wheels carried more than its weight). That is what made the old stop short. With the stick back, as the handbook asks, the stop is 187 m.
+Against the handbook, flown its way (flaps up after touchdown, stick back, full brakes, from 52 to 64 kt over the ground), the nine short-field landing rolls are 6 to 9 % shorter than fig. 5-10's: 478 ft for 510 at sea
+level and 0 C, 512 for 550 at 20 C, 732 for 790 at 8,000 ft and 40 C. They were within 1 % with the old stance, to which the braking friction had been fitted. The tolerance is 10 %, and the touchdown speed the handbook
+used is not printed (1 kt is 4 %), so nothing here says the friction is wrong. It is left alone.
 
 ## Not settled
 
