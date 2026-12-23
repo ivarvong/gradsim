@@ -63,7 +63,7 @@ export const SEAT_TRAVEL = 0.03;
  * FlightGear); the cabin is 39.5 in inside at the window line (Q, Figure 6-4) under about an inch of door each side.
  * Bottom line: belly WL -20 at the firewall (S), floor WL -11 (S) over about 10 in of structure. The exponent squares
  * the section's shoulders: the cowl's top is 0.1 in lower at BL 8 and about 2.5 in lower at BL 18 than on the
- * centreline (M, FlightGear's cowling). Aft of the cabin the tailcone is APPROXIMATE (the three-view by eye).
+ * centreline (M, FlightGear's cowling). Aft of the cabin the tailcone is measured (NASA's laser scan and three-view).
  */
 export const SECTIONS = [
   [-37.0, 9.5, -12.5, 14.0, 2.6],
@@ -73,17 +73,18 @@ export const SECTIONS = [
   [0.0, 15.8, -20.0, 20.7, 4.6],
   [7.0, 16.6, -20.5, 21.0, 4.6],
   [17.0, 26.2, -21.0, 21.3, 4.2],
-  [27.0, 32.8, -21.5, 21.3, 4.0],
-  [34.5, 36.2, -21.5, 21.3, 4.0],
-  [44.0, 37.2, -21.5, 21.3, 4.0],
-  [70.0, 34.6, -21.0, 21.0, 4.0],
-  [90.0, 30.0, -18.5, 20.0, 3.6],
-  [109.0, 24.0, -13.5, 17.5, 3.0],
-  [133.0, 19.5, -8.5, 13.5, 2.8],
-  [172.0, 16.0, -1.0, 9.0, 2.6],
-  [219.5, 13.8, 6.0, 5.0, 2.4],
-  [259.0, 12.6, 10.4, 2.2, 2.2],
-  [274.6, 12.0, 11.5, 0.6, 2.0],
+  [27.0, 32.6, -21.5, 21.3, 4.0],
+  [34.5, 36.0, -21.5, 21.3, 4.0],
+  // Aft of here the outline is the measured one (the detailed model's table, lab/hero/aircraft/c172/lines.js).
+  [44.0, 36.9, -20.3, 21.3, 4.2],
+  [70.0, 34.4, -16.2, 21.4, 4.2],
+  [83.0, 31.9, -14.3, 21.4, 4.0],
+  [97.0, 27.6, -12.2, 21.0, 3.4],
+  [111.0, 21.7, -10.1, 19.2, 3.1],
+  [142.0, 21.3, -5.6, 15.0, 2.8],
+  [172.0, 21.1, -1.1, 11.0, 2.6],
+  [209.0, 20.9, 4.4, 6.0, 2.5],
+  [229.5, 20.7, 7.4, 3.3, 2.4],
 ];
 export const FIREWALL_FS = 0, SCREEN_BASE_FS = 7;
 
@@ -137,9 +138,17 @@ export const THRUST_WL = 4, PROP_FS = -38.3, SPINNER_TIP_FS = -51, PROP_DIAMETER
 export const WING_STATION = { le: 25.9, wl: 32.3, chord: 64, lower: 29.1, rootBL: 20.5, strut: { foot: [25.5, 20.3, -15], head: [36, 100, 31.5] } };
 /** Wheels, as the physics model has them (core/src/c172/airframe.rs gear): metres, body axes. */
 export const GEAR_BODY = { main: [-0.30, 1.27, 1.20], nose: [1.35, 0, 1.20], mainR: 0.19, noseR: 0.16 };
-/** Horizontal tail's chord plane (on the tailcone's top) and the fin's tip, WL (APPROXIMATE; the tip gives the
- *  type's 8 ft 9.5 in over the wheels). */
-export const TAIL_WL = 15.5, FIN_TIP_WL = 65.5;
+/** The tail, measured (docs/c172-photogrammetry.md): inches, stations and waterlines. */
+export const TAIL = {
+  // [NASA TP-1927 Table I and Fig. 1]: span 3.45 m, root chord 1.25 m, tip chord 0.81 m, leading edge swept 0.26 m,
+  // incidence -3.5 deg (leading edge down). Station FS 200.4: the mean of the scan (202.1), the
+  // three-view (200.6) and a photograph of the scanned aircraft (199 to 200.7). Height WL 16.9 at the hinge: the mean of the laser
+  // scan and the three-view, which differ by 3.8 in. Elevator chord 19 in: Fig. 1's plan.
+  hSpan: 136, hRootChord: 49.2, hTipChord: 31.9, hSweep: 10.2, hRootLeFS: 200.4, hHingeFS: 230.6, hWL: 16.9, hInc: 3.5 * Math.PI / 180,
+  // Fin and rudder [NASA], lines (FS at WL 14, FS at the tip): the scan's and the three-view's leading edges agree to
+  // 1.5 in over WL 50 to 75; the tip is WL 75.5 in the scan, 73.1 in the drawing. Rudder to the belly line.
+  finTipWL: 74.2, finLe: [187.0, 237.4], rudderHinge: [225.4, 256.4], rudderTe: [248.4, 266.4],
+};
 
 // ---- Panel, glareshield, windscreen ----------------------------------------------------------------------------
 

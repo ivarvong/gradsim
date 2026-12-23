@@ -22,7 +22,7 @@ import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { PBR_GLSL, METAL_F0 } from "../gfx/model.js";
 import { createC172Cockpit } from "../aircraft/c172-cockpit.js";
-import { SECTIONS, sectionAt, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL_WL, FIN_TIP_WL, GLARE, COMPASS, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
+import { SECTIONS, sectionAt, fs, wl, IN, at as stationAt, THRUST_WL, PROP_FS as PROP_STATION, SPINNER_TIP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_BODY, TAIL, SCREEN, GLARE, COMPASS, glareWL, screenBaseFS, topWL, EYE_STATION } from "../aircraft/c172-geometry.js";
 
 const D = Math.PI / 180;
 
@@ -36,7 +36,14 @@ export const THRUST_Z = wl(THRUST_WL), PROP_X = fs(PROP_STATION), PROP_R = PROP_
 // The wing's chord line at the root: 3.5 in above its lower surface there (NACA 2412 of 64 in chord).
 const WING = { root: WING_STATION.rootBL * IN, le: fs(WING_STATION.le), chord: WING_STATION.chord * IN, tipChord: 1.12, taperFrom: 2.55, tip: 5.46, z: wl(WING_STATION.lower + 3.5), dihedral: 1.733 * D };
 const GEAR = GEAR_BODY;
-const TAIL_Z = wl(TAIL_WL), FIN_Z = wl(TAIL_WL - 1), FIN_TIP_Z = wl(FIN_TIP_WL);
+// The tail (aircraft/c172-geometry.js TAIL), body axes, metres. Fractions of the chord ahead of the hinge: stabilizer and fin.
+const TAIL_HALF = TAIL.hSpan * IN / 2, FIN_FOOT_WL = 14, FIN_TIP_WL = TAIL.finTipWL;
+const TAIL_BELLY_WL = SECTIONS.at(-1)[2];
+const finFS = (line, waterline) => line[0] + (line[1] - line[0]) * (waterline - FIN_FOOT_WL) / (FIN_TIP_WL - FIN_FOOT_WL);
+const htLe = (y) => fs(TAIL.hRootLeFS) - Math.abs(y) / TAIL_HALF * TAIL.hSweep * IN;
+const htCh = (y) => (TAIL.hRootChord + (TAIL.hTipChord - TAIL.hRootChord) * Math.abs(y) / TAIL_HALF) * IN;
+/** The stabilizer's chord plane at body x: the hinge line's height, leading edge down by its incidence. */
+const htZ = (x) => wl(TAIL.hWL) + (x - fs(TAIL.hHingeFS)) * Math.tan(TAIL.hInc);
 
 // Parts (the vertex attribute): which rigid transform moves a vertex.
 export const PART = { body: 0, leftAileron: 1, rightAileron: 2, elevator: 3, rudder: 4 };
@@ -155,35 +162,32 @@ export function c172Mesh() {
   tube([GEAR.nose[0] + 0.05, 0, wl(-17)], [nw[0], 0, nw[2]], 0.035, 0.035, METAL, 2);
   wheelAt(nw, GEAR.noseR, 0.11, DARK);
   fairing(nw, GEAR.noseR, 0.11, 0);
-  // Horizontal tail (NACA 0012): root chord 1.2 m, tip 0.9 m, span 3.45 m; the aft 42 % is elevator.
-  const tailRow = (y, from, to, xle, chord, z) => {
-    const out = [], t2 = ts.filter((t) => t >= from - 1e-9 && t <= to + 1e-9);
-    for (const t of t2) out.push([xle - t * chord, y, z - naca(t, 0, 0.4, 0.10)[0] * chord]);
-    for (const t of [...t2].reverse().slice(1, -1)) out.push([xle - t * chord, y, z - naca(t, 0, 0.4, 0.10)[1] * chord]);
-    return out;
+  // Horizontal tail (NACA 0010), its elevator behind the straight hinge line.
+  const thin = (t) => naca(t, 0, 0.4, 0.10)[0], tsT = [1, 0.9, 0.75, 0.68, 0.45, 0.3, 0.18, 0.09, 0.04, 0.012, 0];
+  const tailRow = (y, from, to) => {
+    const ch = htCh(y), at = (t, side) => { const x = htLe(y) - t * ch; return [x, y, htZ(x) - side * thin(t) * ch]; }, t2 = [to, ...tsT.filter((t) => t > from + 1e-9 && t < to - 1e-9), from];
+    return [...t2.map((t) => at(t, 1)), ...t2.reverse().slice(1, -1).map((t) => at(t, -1))];
   };
-  const tsT = [1, 0.9, 0.75, 0.6, 0.59, 0.58, 0.45, 0.3, 0.18, 0.09, 0.04, 0.012, 0];
-  const htLe = (y) => -4.40 - Math.abs(y) * 0.12, htCh = (y) => 1.2 - Math.abs(y) / 1.725 * 0.3;
+  const hingeAt = (y) => (htLe(y) - fs(TAIL.hHingeFS)) / htCh(y);
   for (const side of [-1, 1]) {
-    const ys = [0.08, 0.9, 1.725].map((y) => y * side);
-    const rowsH = ys.map((y) => tailRowS(y, 0, 0.58)), rowsE = ys.map((y) => tailRowS(y, 0.59, 1));
-    surface(rowsH, WHITE, 0, PART.body, true);
-    surface(rowsE, WHITE, 0, PART.elevator, true);
-    fan(tailRowS(1.725 * side, 0, 1), [htLe(1.725) - 0.45, 1.73 * side, TAIL_Z], [0, side, 0], WHITE, 0);
+    const ys = [0.08, 0.9, TAIL_HALF].map((y) => y * side);
+    surface(ys.map((y) => tailRow(y, 0, hingeAt(y) - 0.005)), WHITE, 0, PART.body, true);
+    surface(ys.map((y) => tailRow(y, hingeAt(y) + 0.005, 1)), WHITE, 0, PART.elevator, true);
+    const xm = htLe(TAIL_HALF) - 0.45 * htCh(TAIL_HALF);
+    fan(tailRow(TAIL_HALF * side, 0, 1), [xm, (TAIL_HALF + 0.005) * side, htZ(xm)], [0, side, 0], WHITE, 0);
   }
-  function tailRowS(y, from, to) { return tsT.filter((t) => t >= from - 1e-9 && t <= to + 1e-9).length ? tailRow(y, from, to, htLe(y), htCh(y), TAIL_Z) : []; }
-  // Fin and rudder: swept, from the tailcone's top to its tip (2.64 m above the wheels); the aft 38 % is rudder.
-  const finRow = (h, from, to) => {
-    const z = FIN_Z + h * (FIN_TIP_Z - FIN_Z), xle = -3.95 - h * 1.15, chord = 1.55 - h * 0.75, out = [];
-    const t2 = tsT.filter((t) => t >= from - 1e-9 && t <= to + 1e-9);
-    for (const t of t2) out.push([xle - t * chord, naca(t, 0, 0.4, 0.10)[0] * chord, z]);
-    for (const t of [...t2].reverse().slice(1, -1)) out.push([xle - t * chord, naca(t, 0, 0.4, 0.10)[1] * chord, z]);
-    return out;
+  // Fin and rudder: swept, from inside the tailcone's deck to the tip; the rudder runs down behind it to the belly's line.
+  const finRow = (waterline, from, to) => {
+    const le = finFS(TAIL.finLe, waterline), hinge = finFS(TAIL.rudderHinge, waterline), te = finFS(TAIL.rudderTe, waterline), chord = te - le, h = (hinge - le) / chord;
+    const at = (t, side) => { const u = t <= 0.5 ? 2 * t * h : h + (2 * t - 1) * (1 - h); return [fs(le + u * chord), side * thin(u) * chord * IN, wl(waterline)]; };
+    const t2 = [to, ...[0.9, 0.75, 0.6, 0.4, 0.28, 0.16, 0.08, 0.03, 0.01].filter((t) => t > from && t < to), from];
+    return [...t2.map((t) => at(t, 1)), ...t2.reverse().slice(1, -1).map((t) => at(t, -1))];
   };
-  surface([0, 0.5, 1].map((h) => finRow(h, 0, 0.58)), WHITE, 0, PART.body, true);
-  surface([0, 0.5, 1].map((h) => finRow(h, 0.59, 1)), WHITE, 0, PART.rudder, true);
+  surface([19, 46, FIN_TIP_WL].map((h) => finRow(h, 0, 0.495)), WHITE, 0, PART.body, true);
+  surface([TAIL_BELLY_WL, 21, 46, FIN_TIP_WL].map((h) => finRow(h, 0.505, 1)), WHITE, 0, PART.rudder, true);
   // Dorsal fin: a low wedge ahead of the fin, along the tailcone's top.
-  for (const side of [-1, 1]) surface([[[-2.6, 0, FIN_Z - 0.09], [-3.95, 0.035 * side, FIN_Z]], [[-2.6, 0, FIN_Z - 0.09], [-3.97, 0, FIN_Z - 0.30]]], WHITE, 0, 0, false, [0, side, 0]);
+  const deck = wl(20.9), apex = [fs(142), 0, deck], foot = fs(finFS(TAIL.finLe, 29));
+  for (const side of [-1, 1]) surface([[apex, [fs(196), 0.035 * side, deck]], [apex, [foot, 0, wl(29)]]], WHITE, 0, 0, false, [0, side, 0]);
   return { vertices: new Float32Array(v), indices: new Uint32Array(idx), cockpitOffset };
 
   function tube(a, b, r0, r1, colour, mat) {
@@ -245,9 +249,9 @@ export function surfaceTransforms(pitch, roll, yaw, out = new Float32Array(5 * 1
   hinge(1, L.p, L.axis, roll1 > 0 ? roll1 * TRAVEL.aileronDown : roll1 * TRAVEL.aileronUp);
   hinge(2, Rw.p, Rw.axis, -ail(roll1));
   const p1 = clamp(pitch);
-  hinge(3, [-4.40 - 0.58 * 1.15, 0, -0.33], [0, 1, 0], p1 > 0 ? -p1 * TRAVEL.elevatorUp : -p1 * TRAVEL.elevatorDown);
-  // Rudder: hinge along the fin's 62 % chord line; right rudder swings the trailing edge to +y.
-  const ra = [-3.95 - 0.62 * 1.55, 0, -0.36], rb = [-3.95 - 1.15 - 0.62 * 0.80, 0, -1.48];
+  hinge(3, [fs(TAIL.hHingeFS), 0, wl(TAIL.hWL)], [0, 1, 0], p1 > 0 ? -p1 * TRAVEL.elevatorUp : -p1 * TRAVEL.elevatorDown);
+  // Rudder: its hinge line; right rudder swings the trailing edge to +y.
+  const ra = [fs(TAIL.rudderHinge[0]), 0, wl(FIN_FOOT_WL)], rb = [fs(TAIL.rudderHinge[1]), 0, wl(FIN_TIP_WL)];
   const rx = rb.map((v, i) => v - ra[i]), rl = Math.hypot(...rx);
   hinge(4, ra, rx.map((v) => v / rl), -clamp(yaw) * TRAVEL.rudder);
   return out;
@@ -276,25 +280,24 @@ ${COMMON_GLSL}
 ${PBR_GLSL}
 uniform float u_cockpit;
 out vec4 o;
-// Paint scheme and glazing from the body position (ILLUSTRATIVE scheme; window outlines APPROXIMATE, POH three-view).
-// 0 paint, 1 glass, 2 stripe, 3 seam.
+// Paint scheme (ILLUSTRATIVE) and glazing from the body position; the outlines are the measured ones of the detailed model
+// (lab/hero/aircraft/c172/lines.js OPENINGS), square cornered. 0 paint, 1 glass, 2 stripe, 3 seam.
 float region(vec3 b, vec3 n) {
-  // The glazing's outlines, from the type's stations (aircraft/c172-geometry.js): windscreen FS 7 to 33 above WL 16.4 (less at
-  // its wrapped corners), door windows FS 30.5 to 62.5 between WL 13 and 28.5, rear side windows to FS 98, rear window.
-  if (b.x < ${fs(7.5).toFixed(3)} && b.x > ${fs(33).toFixed(3)} && b.z < ${wl(16.4).toFixed(3)} + abs(b.y) * 0.16 && n.x > 0.06) return 1.0;    // windshield
+  float s = (${fs(0).toFixed(4)} - b.x) / 0.0254, w = (${wl(0).toFixed(4)} - b.z) / 0.0254, u = min(1.0, abs(b.y) / ${(SCREEN.postBL * IN).toFixed(4)});   // station and waterline, inches
+  float lean = ${((SCREEN.postHeadFS - SCREEN.postFootFS) / (SCREEN.headWL - SCREEN.footWL)).toFixed(4)};                                        // the front door post, aft with height
+  if (s > ${SCREEN.baseFS.toFixed(1)} && s < ${(SCREEN.postFootFS - 1).toFixed(1)} + (w - ${SCREEN.footWL.toFixed(1)}) * lean && w > ${SCREEN.baseWL.toFixed(1)} - ${(SCREEN.baseWL - SCREEN.footWL).toFixed(1)} * pow(u, 2.5) && w < ${SCREEN.topWL.toFixed(1)}) return 1.0;    // windscreen
   bool side = abs(n.y) > 0.5;
-  if (side && b.z < ${wl(13).toFixed(3)} && b.z > ${wl(28.5).toFixed(3)} && b.x < ${fs(30.5).toFixed(3)} + (b.z - ${wl(13).toFixed(3)}) * 0.29 && b.x > ${fs(62.5).toFixed(3)}) return 1.0;   // door windows
-  if (side && b.z < ${wl(13.5).toFixed(3)} && b.z > ${wl(28).toFixed(3)} + max(0.0, ${fs(88).toFixed(3)} - b.x) * 0.25 && b.x < ${fs(68.5).toFixed(3)} && b.x > ${fs(98).toFixed(3)} + (b.z - ${wl(13.5).toFixed(3)}) * 0.6) return 1.0;  // rear side windows
-  if (n.z < -0.45 && b.x < ${fs(92).toFixed(3)} && b.x > ${fs(112).toFixed(3)} && abs(b.y) < 0.34 && b.z < ${wl(22.5).toFixed(3)}) return 1.0;    // rear window
-  if (side && abs(b.x - ${fs(28).toFixed(3)} - (b.z - ${wl(13).toFixed(3)}) * 0.29) < 0.012 && b.z > ${wl(40).toFixed(3)} && b.z < ${wl(-19).toFixed(3)}) return 3.0;  // door seam (front)
-  if (side && abs(b.x - ${fs(65.3).toFixed(3)}) < 0.010 && b.z > ${wl(40).toFixed(3)} && b.z < ${wl(-19).toFixed(3)}) return 3.0;                     // door seam (rear)
+  if (side && w > 13.2 && w < 27.1 && s > 31.3 + max(0.0, w - 14.2) * lean && s < 62.3) return 1.0;       // door windows
+  if (side && w > 12.9 && w < 25.6 - 0.035 * (s - 67.6) && s > 67.6 && s < 95.8 - 0.80 * (w - 15.7)) return 1.0;   // rear side windows
+  if (s > 91.4 + max(0.0, 28.2 - w) * 0.90 && s < 110.4 && w > max(18.8, 17.6 + (s - 100.7) * 0.31)) return 1.0;    // the wrap-round rear window
+  if (side && w > -11.7 && w < 28.9 && (abs(s - 28.6 - max(0.0, w - 14.2) * lean) < 0.45 || abs(s - 64.6) < 0.4)) return 3.0;   // door seams
   // A generic 1980s 172 scheme (ILLUSTRATIVE, no operator's): a dark blue cheat line from the cowl sweeping up the
   // tailcone, a gold pinstripe under it, and the same pair across the fin.
   float sweep = max(0.0, -3.9 - b.x) * 0.22;
   if (side && b.z > 0.10 - sweep && b.z < 0.21 - sweep && b.x > -5.3 && b.x < 1.95) return 2.0;      // stripe
   if (side && b.z > 0.235 - sweep && b.z < 0.265 - sweep && b.x > -5.0 && b.x < 1.9) return 4.0;     // pinstripe
-  if (b.x < -4.6 && abs(n.y) > 0.6 && b.z < -0.90 && b.z > -1.05) return 2.0;                       // fin stripe
-  if (b.x < -4.6 && abs(n.y) > 0.6 && b.z < -1.08 && b.z > -1.12) return 4.0;                       // fin pinstripe
+  if (s > 186.0 && abs(n.y) > 0.6 && w > 44.0 && w < 50.0) return 2.0;                       // fin stripe
+  if (s > 186.0 && abs(n.y) > 0.6 && w > 51.2 && w < 52.8) return 4.0;                       // fin pinstripe
   return 0.0;
 }
 uniform sampler2D u_reg;    // the registration's letters (createAircraft: drawn once on a 2D canvas, mipmapped)
@@ -359,11 +362,11 @@ void main() {
   // Navigation lights (14 CFR 23.2530 colours): red at the left wing tip, green at the right, white at the tail; seen
   // from outside only, 300 cd/m2 on their lenses (CHOSEN: an LED lens's order of magnitude; visible by day as a spot).
   if (!inside && v_mat < 0.5) {
-    // Lenses of about 8 cm: at the tip's leading edge, and at the tailcone's end (not the rudder's trailing edge above it).
+    // Lenses of about 8 cm: at the tip's leading edge, and at the top of the rudder's trailing edge.
     vec3 tipL = vec3(${(WING.le - 0.12).toFixed(3)}, -5.44, ${(WING.z - 5.44 * Math.tan(WING.dihedral)).toFixed(3)}), tipR = tipL * vec3(1.0, -1.0, 1.0);
     if (distance(v_body, tipL) < 0.09) L += 300.0 * vec3(1.0, 0.05, 0.02);
     else if (distance(v_body, tipR) < 0.09) L += 300.0 * vec3(0.05, 1.0, 0.35);
-    else if (distance(v_body, vec3(${STATIONS.at(-1)[0].toFixed(3)}, 0.0, ${((STATIONS.at(-1)[1] + STATIONS.at(-1)[2]) / 2).toFixed(3)})) < 0.07) L += 300.0 * vec3(1.0);
+    else if (distance(v_body, vec3(${fs(finFS(TAIL.rudderTe, 72)).toFixed(3)}, 0.0, ${wl(72).toFixed(3)})) < 0.07) L += 300.0 * vec3(1.0);
   }
   o = finish(applyAerial(L * exposure(), v_pos), 1.0);
 }`;

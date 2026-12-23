@@ -157,8 +157,9 @@ strut meets the wing at FS 32.4, BL 97; the baggage floor rises with the belly.
 - **Windscreen and nose**: no photograph shows them side on without the propeller or a cable in the way.
 - **Stabilizer height**: scan and drawing differ by 3.8 in. The mean is used.
 - **Door window height**: 12 in in the drawing, 13.4 (+/- 0.4) from the open door's proportions in JA4081's photograph, 13.9 in the model (15.1 before).
-- **Published height** (8 ft 9.5 in) is with the nose strut compressed: the fin now stands 9 ft 5 in over level wheels and 7 ft 11 in at
-  5 deg nose down, so the published figure falls between. The old fin was under it at any attitude.
+- **How it stands on the ground**: the fin is 9 ft 5 in over level wheels and 8 ft 0 in at 5 deg nose up, so the published height (8 ft 9.5 in)
+  is met at 2.3 deg nose up. The flight model's three wheels reach equally far down, so ours stands close to level. That is the gear in the flight
+  model (`core/src/c172/airframe.rs`), which this work leaves alone: it changes take-off, landing and saved flights.
 - **Widths** come from one small plan view: +/- 1 in.
 
 ## Unknown: nothing we may use shows it
@@ -166,4 +167,4 @@ strut meets the wing at FS 32.4, BL 97; the baggage floor rises with the belly.
 The right third of a 172P's panel, the trim wheel of a 172P, side panels, pedals, headliner and seat upholstery of a 172P; the cowl's openings and lamps from in front; wing tips; wheel fairings; the belly.
 
 `test/c172-panel.test.mjs` holds the panel, the wing and the roof; `test/c172-measured.test.mjs` the side view, the door sill and the seats to the points in `test/fixtures/c172-nasa.json`, and the triangles to `budgets.json`.
-The phone's small model (`web/layers/aircraft.js`) still has the old tail.
+The lighter model that WebGL draws from outside (`web/layers/aircraft.js`) takes its outline, tail and windows from the same numbers.
