@@ -8,7 +8,7 @@
 // Beside it, two instance maps read by nearest texel (rgba16float): the cloud whose column the texel is deepest in
 // and the next one, each an instance of a modelled specimen (specimen.js). The march evaluates those; the smooth
 // fields are the far field's stand-in bodies and the bounds everything is skipped by.
-import { fullscreenPipeline } from "../gpu.js";
+import { fullscreenPipeline, shader } from "../gpu.js";
 import { KINDS, SLOT_BASE, SLOT_COUNT } from "./specimen.js";
 
 export const SDF_M = 8192;
@@ -268,7 +268,7 @@ export const WX_SAMPLE_WGSL = /* wgsl */`
 const SDF_M: f32 = ${SDF_M}.0;
 /** The clouds at q, from the instance maps: a and b = centre xz (advected m), column radius (0: none), code;
  *  body = how much of the far field's plain body stands in for them (1 beyond where the maps resolve a cloud). */
-struct Inst { a: vec4f, b: vec4f, body: f32, o: f32 }
+struct Inst { a: vec4f, b: vec4f, body: f32, o: f32, fine: bool }
 fn instLevel(q: vec2f, k: i32) -> Inst {
   let r = CU.wx[k];
   let tc = clamp(vec2i(floor((q - r.xy) * r.z * ${Math.max(...WX_N)}.0)), vec2i(0), vec2i(${Math.max(...WX_N) - 1}));
@@ -277,7 +277,7 @@ fn instLevel(q: vec2f, k: i32) -> Inst {
   // Unpack (weather.js scan): R = floor(z / 4) * 8, the slot's high bits z mod 4 back into the code.
   let za = floor(a.z / 4.0 + 0.01); let zb = floor(b.z / 4.0 + 0.01);
   a = vec4f(a.xy + c, za * 8.0, a.w + round(a.z - za * 4.0) * 2048.0); b = vec4f(b.xy + c, zb * 8.0, b.w + round(b.z - zb * 4.0) * 2048.0);
-  return Inst(a, b, 0.0, textureLoad(instCT, tc, k, 0).r);
+  return Inst(a, b, 0.0, textureLoad(instCT, tc, k, 0).r, k == 0);
 }
 fn instAt(q: vec2f) -> Inst {
   let c0 = CU.wx[0]; let c1 = CU.wx[1];
@@ -285,7 +285,7 @@ fn instAt(q: vec2f) -> Inst {
   let m1 = max(abs((q.x - c1.x) * c1.z - 0.5), abs((q.y - c1.y) * c1.z - 0.5)) * 2.0;
   // The second level carries clouds only while its texels are finer than the smallest of them.
   let two = c1.w <= 300.0;
-  var I = Inst(vec4f(0.0), vec4f(0.0), 1.0, 0.0);
+  var I = Inst(vec4f(0.0), vec4f(0.0), 1.0, 0.0, false);
   if (m0 < 0.94) { I = instLevel(q, 0); I.body = select(smoothstep(0.8, 0.94, m0), 0.0, two); }
   else if (two && m1 < 0.94) { I = instLevel(q, 1); I.body = smoothstep(0.8, 0.94, m1); }
   return I;
@@ -307,7 +307,56 @@ fn wxAt(q: vec2f) -> vec4f {
 }
 `;
 
-export const WGSL = { gen: GEN_FS };
+/**
+ * The tallest cumulus top of each block of 16 x 16 texels, and of 128 x 128 (a maximum pyramid of the map's g, as height
+ * fields are marched: Tevs, Ihrke and Seidel 2008, "Maximum mipmaps for fast, accurate, and scalable dynamic height
+ * field rendering", I3D). A ray above a block's top crosses the whole block in one step. In a fair-weather sky the few
+ * towers set the shell's height, and nearly all of it above the small clouds is empty.
+ * One texel beyond the block counts too: the map is read filtered.
+ */
+const TOPS_CS = /* wgsl */`
+@group(0) @binding(0) var wxT: texture_2d<f32>;
+@group(0) @binding(1) var outT: texture_storage_2d<r32float, write>;
+override block: i32 = 16;
+@compute @workgroup_size(8, 8) fn tops(@builtin(global_invocation_id) id: vec3u) {
+  let a = vec2i(id.xy) * block - 1; let last = vec2i(textureDimensions(wxT)) - 1;
+  if (any(a >= last)) { return; }
+  var m = 0.0;
+  for (var y = 0; y < block + 2; y++) { for (var x = 0; x < block + 2; x++) { m = max(m, textureLoad(wxT, clamp(a + vec2i(x, y), vec2i(0), last), 0).g); } }
+  textureStore(outT, id.xy, vec4f(m, 0.0, 0.0, 0.0));
+}`;
+
+/** Needs CloudU as CU, topsT (texture_2d_array<f32>, the pyramid) and cuReach (index.js). */
+export const TOPS_WGSL = /* wgsl */`
+/** How far a ray goes on in air above every cumulus. Per unit of the answer q moves by v, and hr, the height above the
+ *  cloud base, falls by fall (negative: rises). Below the top of its block of sky the answer is negative: minus how far
+ *  on it is worth asking again (the block's end, or where the ray has climbed past its top). */
+fn aboveTops(q: vec2f, v: vec2f, hr: f32, fall: f32) -> f32 {
+  let inv = 1.0 / select(v, vec2f(1e-9), abs(v) < vec2f(1e-9)); let to = select(vec2f(0.0), vec2f(1.0), inv > vec2f(0.0));
+  for (var k = 0; k < 2; k++) {
+    let r = CU.wx[k]; let half = 0.5 / r.z; let c = q - r.xy - half;
+    let m = max(abs(c.x), abs(c.y)) / half;
+    if (m >= 1.0) { continue; }                      // the next level's square
+    if (m >= 0.88) { return -0.12 * half; }          // where the levels cross-fade
+    let edge = ((to * 1.76 - 0.88) * half - c) * inv;   // to the side of this level's own part
+    var s = 0.0;
+    for (var mip = 1; mip >= 0; mip--) {
+      let size = r.w * f32(16 << u32(mip * 3)); let g = (q - r.xy) / size; let b = floor(g);
+      let top = textureLoad(topsT, vec2i(b), k, mip * 3).r * CU.layer.y;
+      let side = (b + to - g) * size * inv;
+      s = max(min(min(side.x, side.y), min(edge.x, edge.y)), 0.0) + 1e-3 * size * min(abs(inv.x), abs(inv.y));
+      if (top <= 1.0) { return s; }
+      let over = hr - cuReach(top);
+      if (over > 0.0) { return select(s, min(s, over / fall), fall > 0.0); }
+      if (fall < 0.0) { s = min(s, over / fall + 1.0); }
+    }
+    return -s;
+  }
+  return -1e9;
+}
+`;
+
+export const WGSL = { gen: GEN_FS, tops: TOPS_CS };
 
 // A snapped map translates by an integer number of texels. The retained
 // rectangle has exactly the same world sample positions, even for the
@@ -354,11 +403,16 @@ export async function createWeatherMap(gpu) {
   const TH_N = 128;
   const thTex = device.createTexture({ label: "cloud thermals", format: "rgba32float", size: [TH_N, TH_N], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const groups = bufs.map((b) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: thTex.createView() }] }));
+  const tops = device.createTexture({ label: "cloud tops", format: "r32float", size: [N / 16, N / 16, 3], mipLevelCount: 4, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+  const topsModule = await shader(gpu, "cloud tops", TOPS_CS);
+  const topsPipes = [16, 128].map((block) => device.createComputePipeline({ label: "cloud tops " + block, layout: "auto", compute: { module: topsModule, entryPoint: "tops", constants: { block } } }));
+  const topsGroups = topsPipes.map((p, m) => [0, 1, 2].map((k) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: layerViews[k] },
+    { binding: 1, resource: tops.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1, baseMipLevel: m * 3, mipLevelCount: 1 }) }] })));
   let th = { d: [0, 1, 0, 0], e: [0, 0, TH_N, 0], key: "" };
   const rect = [null, null, null], key = [null, null, null];
   let redraws = 0;
   return {
-    texture, view: texture.createView({ dimension: "2d-array" }),
+    texture, view: texture.createView({ dimension: "2d-array" }), topsView: tops.createView({ dimension: "2d-array" }),
     instViews: [instA.createView({ dimension: "2d-array" }), instB.createView({ dimension: "2d-array" }), instC.createView({ dimension: "2d-array" })],
     /** Every level covers N texels of the full texture; a level with fewer texels of its own uses a larger texel. */
     update(cam, alt, s, shell, prof) {
@@ -381,7 +435,8 @@ export async function createWeatherMap(gpu) {
         enc ??= device.createCommandEncoder();
         if (move) scroll(enc, k, move);
         const targets = [layerViews[k], ...instViews.map(views => views[k])];
-        const pass = enc.beginRenderPass({ label: "weather " + k, timestampWrites: prof?.writes("weather" + k),
+        const w = prof?.writes("weather" + k);   // one clock over the map and its tops
+        const pass = enc.beginRenderPass({ label: "weather " + k, timestampWrites: w && { querySet: w.querySet, beginningOfPassWriteIndex: w.beginningOfPassWriteIndex },
           colorAttachments: targets.map(view => ({ view, loadOp: move ? "load" : "clear", storeOp: "store" })) });
         pass.setViewport(0, 0, n, n, 0, 1);
         pass.setPipeline(pipe); pass.setBindGroup(0, groups[k]);
@@ -390,6 +445,9 @@ export async function createWeatherMap(gpu) {
           pass.draw(3);
         }
         pass.end();
+        const cp = enc.beginComputePass({ label: "cloud tops", timestampWrites: w && { querySet: w.querySet, endOfPassWriteIndex: w.endOfPassWriteIndex } });
+        topsPipes.forEach((p, m) => { cp.setPipeline(p); cp.setBindGroup(0, topsGroups[m][k]); const g = Math.ceil(N / 16 / 8 ** m / 8); cp.dispatchWorkgroups(g, g); });
+        cp.end();
       }
       if (enc) device.queue.submit([enc.finish()]);
     },
