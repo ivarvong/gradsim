@@ -68,31 +68,25 @@ test("sight picture: the design eye is the left seat's, by station, waterline an
 });
 
 test("sight picture: the cut-off over the nose, straight ahead and to each side", () => {
-  // By hand: the deck falls from WL 16.6 at the windscreen's base (FS 7: 39 in ahead of the eye, 9.4 below: 13.6
-  // degrees down) through WL 15.8 at the firewall (12.5) and WL 12.8 at FS -21 (11.2) to the nose bowl's crown,
-  // WL 11 at FS -31: 77 in ahead and 15 below, 11.0 degrees. The whole deck is in view and its far crown is the cut-off.
+  // The panel's height is measured on real 172s (docs/c172-photogrammetry.md): the glareshield's lip, WL 21.9 at FS 20, is
+  // 4.1 in under an eye at FS 46, WL 26 and 26 in ahead of it, 9 degrees down (9.4 here: the lip is rolled). The cowl's
+  // deck, 11.2 degrees down at its highest, is behind it.
   const c = G.cutoff(0);
-  assert.equal(c.what, "cowling"); near(c.deg, 11.0, 0.3, "cut-off straight ahead of the seat");
-  assert.ok(c.fs > -37 && c.fs < -15, "the limiting point is the deck's crown near the nose bowl, FS " + c.fs);
-  // The deck falls away from the glass all the way: each station of it is seen further down than the one ahead, so
-  // no sight line over the glareshield passes under the skin (it did, and the ground showed through the nose).
+  assert.equal(c.what, "glareshield"); near(c.deg, 9.4, 0.4, "cut-off straight ahead of the seat");
+  let cowl = 90;
+  for (const b of [-9.5, 0, 9.5]) for (let s = -36; s <= 5; s += 1) cowl = Math.min(cowl, deg(Math.atan2(26 - G.topWL(s, b), Math.hypot(46 - s, b + 9.5))));
+  assert.ok(cowl > c.deg + 1, `the cowl's deck, ${cowl.toFixed(1)} degrees down, is hidden behind the lip`);
+  // The shelf falls forward from the lip to the cowl's deck at the glass, everywhere under the sight line over the lip.
   for (const b of [-9.5, 0, 9.5]) {
-    let last = -90;
-    for (let s = -20; s <= 5; s += 1) { const a = deg(Math.atan2(26 - G.topWL(s, b), 46 - s)); assert.ok(a > last - 1e-9, `deck at FS ${s}, BL ${b}`); last = a; }
-    const base = G.screenBaseFS(b);
-    assert.ok(G.glareWL(base + 0.5, b) < G.topWL(Math.min(base, 7), b), "the glareshield meets the glass under the skin's edge");
-    // Between the two (the deck curls up into the glass over its last 2 in) the cabin's mesh has a seal: c172-cabin.js.
-    assert.ok(deg(Math.atan2(26 - G.glareWL(base + 0.5, b), 46 - base - 0.5)) - last < 1.2, "a narrow seal");
+    const base = G.glareBase(b);
+    assert.ok(G.glareWL(base, b) < 17.2, "the glareshield meets the glass at the cowl's deck, BL " + b);
+    for (let s = base; s < 18; s += 1) assert.ok(deg(Math.atan2(26 - G.glareWL(s, b), 46 - s)) > deg(Math.atan2(26 - G.glareWL(20, b), 26)), `shelf at FS ${s}, BL ${b}`);
   }
-  // The glareshield: its far edge 14 degrees down (the cowl's deck shows above it by a fifth of that), its lip 20.
-  const far = G.screenBaseFS(-9.5) + 0.5, edge = deg(Math.atan2(26 - G.glareWL(far, -9.5), 46 - far)), lip = deg(Math.atan2(26 - G.GLARE.lipWL, 46 - G.GLARE.lipFS));
-  near(edge, 14.0, 0.7, "glareshield's far edge"); near(lip, 20.1, 0.5, "glareshield's lip");
-  near(1 - Math.tan(c.deg * RAD) / Math.tan(edge * RAD), 0.22, 0.05, "the cowl's band over the glareshield, as in the photograph");
-  // To the left the deck's shoulder falls away and more ground shows; to the right the deck crosses the view.
-  assert.ok(G.cutoff(-15).deg > c.deg + 3, "more is seen down to the left");
-  for (const [y, d] of [[10, 10.9], [20, 11.2], [30, 12.4]]) near(G.cutoff(y).deg, d, 0.4, `cut-off ${y} degrees right`);
-  // A seat 3 cm higher sees 0.9 degrees further down over the nose.
-  near(G.cutoff(0, [G.EYE[0], G.EYE[1], G.EYE[2] - 0.03]).deg - c.deg, 0.9, 0.3, "per 3 cm of seat height");
+  // The lip steps down to the right of the radios and falls to both doors: more is seen to the left, and past the step.
+  assert.ok(G.cutoff(-15).deg > c.deg + 1, "more is seen down to the left");
+  assert.ok(G.glareWL(20, 4) - G.glareWL(20, 9) > 0.5, "the step right of the radios"); assert.ok(G.glareWL(20, 0) - G.glareWL(20, -18) > 2, "the fall to the door");
+  // A seat 3 cm higher sees 2.6 degrees further down over the lip.
+  near(G.cutoff(0, [G.EYE[0], G.EYE[1], G.EYE[2] - 0.03]).deg - c.deg, 2.5, 0.4, "per 3 cm of seat height");
 });
 
 test("sight picture: the meshes are where the geometry says", () => {
@@ -102,7 +96,7 @@ test("sight picture: the meshes are where the geometry says", () => {
     const p = [m.vertices[i], m.vertices[i + 1], m.vertices[i + 2]];
     if (p[0] > G.fs(7) && Math.abs(azimuth(p)) < 1.5) least = Math.min(least, below(p));
   }
-  near(least, G.cutoff(0).deg, 0.5, "the cowl's mesh against the cut-off");
+  near(least, 11.2, 0.4, "the cowl's highest line"); assert.ok(least > G.cutoff(0).deg + 1, "hidden behind the glareshield");
   near(THRUST_Z, G.wl(4), 1e-9, "thrust line"); near(PROP_X, G.fs(-38.3), 1e-9, "propeller plane");
   near(STATIONS.find((s) => Math.abs(s[0] - G.fs(0)) < 1e-9)[1], G.wl(15.8), 1e-9, "cowl deck at the firewall");
   // The cabin: the glareshield's highest vertex ahead of the eye, and every triangle wound to face its normals.
@@ -112,8 +106,7 @@ test("sight picture: the meshes are where the geometry says", () => {
       for (let k = 0; k < 12; k++) assert.ok(Number.isFinite(v[i + k]));
       if (v[i + 8] === MAT.glare && Math.abs(azimuth([v[i], v[i + 1], v[i + 2]])) < 3) glare = Math.min(glare, below([v[i], v[i + 1], v[i + 2]]));
     }
-    near(glare, 14.0, 1.0, tier + ": glareshield's edge in the mesh");
-    assert.ok(glare > G.cutoff(0).deg + 2, "the cowl shows over the glareshield");
+    near(glare, G.cutoff(0).deg, 0.5, tier + ": glareshield's lip in the mesh");
     for (let t = 0; t < c.idx.length; t += 3) {
       const [a, b, d] = [c.idx[t] * 12, c.idx[t + 1] * 12, c.idx[t + 2] * 12];
       const e1 = [v[b] - v[a], v[b + 1] - v[a + 1], v[b + 2] - v[a + 2]], e2 = [v[d] - v[a], v[d + 1] - v[a + 1], v[d + 2] - v[a + 2]];
@@ -124,9 +117,9 @@ test("sight picture: the meshes are where the geometry says", () => {
     const tris = c.idx.length / 3;
     assert.ok(tris > (tier === "high" ? 40000 : tier === "medium" ? 15000 : 6000) && tris < (tier === "high" ? 120000 : tier === "medium" ? 40000 : 20000), `${tier}: ${tris} triangles`);
   }
-  // The flight instruments are in front of the pilot: the attitude indicator on the eye's butt line, 26 degrees down.
+  // The flight instruments are in front of the pilot: the attitude indicator on the eye's butt line, 17 degrees down.
   const ai = INSTRUMENTS.find((i) => i[0] === "attitude"), p = onPanel(ai[1], ai[2]);
-  near(azimuth(p), 0, 0.5, "attitude indicator straight ahead"); near(below(p), 26.3, 1.0, "attitude indicator below the eye line");
+  near(azimuth(p), 0, 0.5, "attitude indicator straight ahead"); near(below(p), 16.7, 1.0, "attitude indicator below the eye line");
 });
 
 test("sight picture: the camera sits at the design eye and looks along the longitudinal axis", () => {
@@ -147,18 +140,18 @@ test("sight picture: the camera sits at the design eye and looks along the longi
   // The seat's height moves the eye along the body's vertical only; a narrow or tall window moves nothing.
   viewCamera(body, { mode: "cockpit", yaw: 0, pitch: 0, ...FRAMING.c172, seatHeight: 0.03 }, out);
   for (let i = 0; i < 3; i++) near(out.eye[i], body.eye[i] + fwd[i] * G.SEAT[0] + right[i] * G.SEAT[1] + down[i] * (G.SEAT[2] - 0.03), 1e-9, "seat 3 cm up");
-  // The view axis meets the screen between a quarter and 45 % of the way down, low enough for the second row of instruments.
+  // The view axis meets the screen between a quarter and 45 % of the way down, low enough for the whole panel.
   for (const [W, H] of [[1280, 800], [2960, 1746], [852, 393], [1920, 1080]]) {
     const F = cockpitFocal(W, H), cy = cockpitBoresight(W, H, F);
     assert.ok(cy >= 0.25 * H - 1e-9 && cy <= 0.45 * H, `${W}x${H}: boresight ${cy}`);
     assert.ok(F >= 0.40 * Math.hypot(W, H) - 1e-9, "never wider than 0.40 of the diagonal");
   }
-  // 1280 x 800: the axis a quarter of the way down and the bottom of the second row (WL 4.75) at the window's bottom edge;
+  // 1280 x 800: the axis a quarter of the way down and the panel's foot (WL 4.75) at the window's bottom edge;
   // 75 degrees across; an instrument's 3.125 in face on the top row at least 95 px.
   const F = cockpitFocal(1280, 800), cy = cockpitBoresight(1280, 800, F);
-  near(cy, 200, 1e-6, "axis"); near(cy + F * (26 - 4.75) / (46 - 16.5), 800, 1e-6, "second row");
+  near(cy, 200, 1e-6, "axis"); near(cy + F * (26 - 4.75) / (46 - 16.5), 800, 1e-6, "the panel's foot");
   near(2 * deg(Math.atan(640 / F)), 75.1, 0.2, "field across");
-  assert.ok(3.125 / Math.hypot(46 - 16.5, 26 - 11.3) * F > 78, "face size");
+  assert.ok(3.125 / Math.hypot(46 - 16, 26 - 17) * F > 80, "face size");
   near(cockpitFocal(1280, 800, 1.5), 1.5 * F, 1e-9, "zoom");
 });
 

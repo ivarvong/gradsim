@@ -6,7 +6,7 @@
 //
 // A vertex is 12 floats: position (body axes, metres), normal, uv, material, instrument, part, occlusion.
 // Every surface is wound so its front faces the way its normal points (checked in test/cockpit.test.mjs).
-import { IN, at, EYE, PANEL, panelFS, GLARE, glareProfile, COMPASS, glareWL, topWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
+import { IN, at, EYE, PANEL, panelFS, GLARE, glareProfile, panelTopWL, COMPASS, glareWL, topWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
 import { RADIO_BL, RADIO_HALF, RADIOS, radioFurniture } from "./c172-radios.js";
 import { INST } from "./c172-faces-glsl.js";
 
@@ -30,27 +30,27 @@ const spow = (x, e) => Math.sign(x) * Math.abs(x) ** e;
 export const PANEL_R = [0, 1, 0], PANEL_U = [Math.sin(PANEL.lean), 0, -Math.cos(PANEL.lean)], PANEL_N = [-Math.cos(PANEL.lean), 0, -Math.sin(PANEL.lean)];
 /** A point on the panel's face at butt line and waterline (inches), `proud` inches towards the pilot. */
 export const onPanel = (butt, waterline, proud = 0) => add3(at(panelFS(waterline), butt, waterline), mul(PANEL_N, proud * IN));
-/** The panel's top edge (under the glareshield), WL at a butt line: it droops to the cabin's sides as the glareshield does. */
-export const panelTopWL = (butt) => glareWL(GLARE.lipFS, butt) - (GLARE.lipWL - PANEL.topWL);
+export { panelTopWL };
 
 const R3 = 3.125 / 2, R2 = 1.0;
 /**
- * The instruments: [name, BL, WL, radius (in)]. The flight instruments in the standard six about the control wheel's
- * axis (BL -9.5, where the eye is), 3.6 in between columns and 3.95 between rows (3 1/8 in instruments; the spacing
- * of the FlightGear panel and of the photographs), the course indicator to their right, the tachometer below and right
- * of the wheel's shaft, and the 2 in engine gauges at the left. Positions E from photographs of 172N/P panels.
+ * The instruments: [name, BL, WL, radius (in)], from photographs of real 172Ps (JA4081 and D-EEKL: docs/c172-photogrammetry.md,
+ * "The panel"). Columns 3.6 in apart (measured 3.65, 3.59, 3.53) and rows 3.5 and 3.45 (3.50, 3.43), the tachometer under
+ * the turn coordinator, the clock and the engine's small gauges in the left margin. `fuel` and `oil` are pairs of small
+ * gauges behind one rectangular window each (c172 panel-layout.js TWIN); their radius here is only what must be seen of them.
  */
 export const INSTRUMENTS = [
-  ["asi", -13.1, 11.3, R3], ["attitude", -9.5, 11.3, R3], ["alt", -5.9, 11.3, R3],
-  ["tc", -13.1, 7.35, R3], ["dg", -9.5, 7.35, R3], ["vsi", -5.9, 7.35, R3],
-  ["cdi", -2.2, 11.3, R3], ["cdi2", -2.2, 7.35, R3], ["tach", -5.7, 3.15, R3],
-  ["clock", -17.0, 10.5, 1.05], ["fuel", -18.5, 7.6, R2], ["oil", -16.25, 7.6, R2], ["amm", -18.5, 5.2, R2], ["suction", -16.25, 5.2, R2],
+  ["asi", -13.1, 17.0, R3], ["attitude", -9.5, 17.0, R3], ["alt", -5.9, 17.0, R3],
+  ["tc", -13.1, 13.5, R3], ["dg", -9.5, 13.5, R3], ["vsi", -5.9, 13.5, R3],
+  ["cdi", -2.2, 17.0, R3], ["cdi2", -2.2, 13.5, R3], ["tach", -12.9, 10.05, R3],
+  ["clock", -16.35, 16.6, 1.1], ["fuel", -17.15, 13.65, 0.72], ["oil", -17.15, 11.9, 0.72], ["amm", -17.55, 9.75, R2], ["suction", -18.35, 15.05, 0.66],
 ];
 /** Holes in the panel's sheet (the shader cuts them): [BL, WL, radius], inches. */
 export const HOLES = INSTRUMENTS.map(([, b, w, r]) => [b, w, r * 1.02]);
-/** Control wheel shafts: BL, WL where they leave the panel; and the controls' places on the lower panel. */
-export const YOKE = { bl: 9.5, wl: 3.4, shaft: 0.55, out: 7.5, travel: 3.2, turn: 80 * RAD, span: 5.6, rise: 5.2 };
-export const KNOBS = { carbHeat: [-3.4, -2.6], throttle: [0, -2.9], mixture: [3.2, -2.9], flap: [7.6, -1.6], trim: [-2.4, -9.2], fuel: [29, 0] };
+/** Control wheel shafts: BL, WL where they leave the panel (D-EEKL: 17.3 to 18.1 in apart, WL 10.7 to 11.6); and the controls'
+ *  places on the lower panel (throttle, mixture, carburettor heat and flaps measured there, +/- 0.7 in across, 0.4 up). */
+export const YOKE = { bl: 9.0, wl: 11.0, shaft: 0.55, out: 7.5, travel: 3.2, turn: 80 * RAD, span: 5.6, rise: 5.2 };
+export const KNOBS = { carbHeat: [-1.85, 7.25], throttle: [0, 6.8], mixture: [2.35, 6.9], flap: [7.45, 7.4], trim: [-2.4, 0.6], fuel: [29, 0] };
 export const PEDALS = { fs: 8.5, wl: -6.5, bl: [-12.9, -6.1, 6.1, 12.9], travel: 2.2 };
 
 // ---- Moving parts ------------------------------------------------------------------------------------------------
@@ -252,20 +252,20 @@ export function buildCabin(tier = "high") {
     }
   }
   // The right side: the map compartment's door.
-  set(MAT.bezel); rbox(onPanel(13.2, 7.2, 0.02), PANEL_R, PANEL_U, N, [5.0 * IN, 2.6 * IN, 0.06 * IN], 12, 12, 6);
-  set(MAT.metal); lathe(onPanel(13.2, 9.0, 0.08), N, [[0, 0.3 * IN], [0.12 * IN, 0.28 * IN], [0.14 * IN, 0.0001]], seg(12, 8));
+  set(MAT.bezel); rbox(onPanel(15.0, 10.95, 0.02), PANEL_R, PANEL_U, N, [4.1 * IN, 2.0 * IN, 0.06 * IN], 12, 12, 6);
+  set(MAT.metal); lathe(onPanel(15.0, 12.35, 0.08), N, [[0, 0.3 * IN], [0.12 * IN, 0.28 * IN], [0.14 * IN, 0.0001]], seg(12, 8));
 
   // The switches' row on the lower left: the master (red, split rocker), then the white rockers and the breakers.
   for (let k = 0; k < 9; k++) {
-    const c = onPanel(-17.6 + k * 1.05, 0.6, 0.08);
+    const c = onPanel(k === 0 ? -16.8 : -10.4 + k * 0.9, k === 0 ? 7.2 : 5.7, 0.08);
     set(k === 0 ? MAT.red : MAT.white); rbox(c, PANEL_R, PANEL_U, N, [0.3 * IN, 0.45 * IN, 0.14 * IN], 5, 8, 6);
   }
   set(MAT.black);
-  for (let k = 0; k < 10; k++) lathe(onPanel(-17.6 + k * 0.95, -2.2), N, [[0, 0.2 * IN], [0.22 * IN, 0.2 * IN], [0.26 * IN, 0.0001]], 8);
+  for (let k = 0; k < 10; k++) lathe(onPanel(-11.6 + k * 0.76, 7.15), N, [[0, 0.2 * IN], [0.22 * IN, 0.2 * IN], [0.26 * IN, 0.0001]], 8);
   // Ignition switch and primer.
-  set(MAT.metal); lathe(onPanel(-17.8, 3.0), N, [[0, 0.55 * IN], [0.1 * IN, 0.5 * IN], [0.12 * IN, 0.0001]], seg(14, 8));
-  set(MAT.metal); lathe(onPanel(-19.0, -2.4), N, [[0, 0.16 * IN], [0.9 * IN, 0.16 * IN]], 8);
-  set(MAT.black); lathe(onPanel(-19.0, -2.4, 0.9), N, [[0, 0.3 * IN], [0.5 * IN, 0.32 * IN], [0.56 * IN, 0.0001]], seg(12, 8));
+  set(MAT.metal); lathe(onPanel(-15.3, 5.55), N, [[0, 0.55 * IN], [0.1 * IN, 0.5 * IN], [0.12 * IN, 0.0001]], seg(14, 8));
+  set(MAT.metal); lathe(onPanel(-18.7, 5.4), N, [[0, 0.16 * IN], [0.9 * IN, 0.16 * IN]], 8);
+  set(MAT.black); lathe(onPanel(-18.7, 5.4, 0.9), N, [[0, 0.3 * IN], [0.5 * IN, 0.32 * IN], [0.56 * IN, 0.0001]], seg(12, 8));
 
   // The engine controls: a shaft through the panel and a knob. They slide along the panel's normal.
   const pushPull = (place, partId, material, knobR, knobL, out) => {
@@ -278,7 +278,7 @@ export function buildCabin(tier = "high") {
   pushPull(KNOBS.throttle, PARTS.throttle, MAT.black, 0.78, 0.9, 1.1);
   pushPull(KNOBS.mixture, PARTS.mixture, MAT.red, 0.6, 0.8, 1.1);
   pushPull(KNOBS.carbHeat, PARTS.carbHeat, MAT.black, 0.42, 0.5, 0.7);
-  for (const bx of [11.2, 13.6]) pushPull([bx, -3.0], PARTS.fixed, MAT.black, 0.42, 0.5, 0.7);                     // cabin heat and air
+  for (const bx of [9.85, 11.9]) pushPull([bx, 7.7], PARTS.fixed, MAT.black, 0.42, 0.5, 0.7);                     // cabin heat and air
   // The flap lever in its slot, and the pointer beside it.
   {
     const [b, w] = KNOBS.flap;
@@ -337,7 +337,7 @@ export function buildCabin(tier = "high") {
   {
     const c = at(COMPASS.fs, COMPASS.bl, COMPASS.wl), ex = [0, 1, 0], ey = [0, 0, -1], ez = [-1, 0, 0];
     set(MAT.post); rbox(c, ex, ey, ez, [COMPASS.half[1] * IN, COMPASS.half[2] * IN, COMPASS.half[0] * IN], 5, 14, 8);
-    set(MAT.black); tube([at(COMPASS.fs, 0, GLARE.baseWL + 0.9), at(COMPASS.fs, 0, GLARE.baseWL - 0.3)], 0.45 * IN, 0.45 * IN, 8);
+    set(MAT.black); tube([at(COMPASS.fs, 0, COMPASS.wl - 0.9), at(COMPASS.fs, 0, glareWL(COMPASS.fs, 0) - 0.3)], 0.45 * IN, 0.45 * IN, 8);
     set(MAT.face, 0, INST.compass); rect(add3(c, mul(ez, 1.32 * IN)), ex, ey, 1.15 * IN, 0.62 * IN);
     set(MAT.glass, 0, INST.compass); rect(add3(c, mul(ez, 1.36 * IN)), ex, ey, 1.15 * IN, 0.62 * IN);
   }
@@ -356,7 +356,7 @@ export function buildCabin(tier = "high") {
 
   // ---- Walls, doors and windows. ----
   const wallBL = (w) => lerp(CABIN.floorHalfWidth, CABIN.halfWidth + 0.45, Math.min(1, Math.max(0, (w - CABIN.floorWL) / (CABIN.sillWL - CABIN.floorWL))) ** 0.6);
-  const sillAt = (f) => (f < SCREEN.postFootFS ? glareWL(GLARE.lipFS, CABIN.halfWidth) - 0.3 - 0.42 * Math.max(0, GLARE.lipFS - f) : CABIN.sillWL);
+  const sillAt = (f) => (f < SCREEN.postFootFS ? SCREEN.footWL - 0.3 - 0.42 * Math.max(0, GLARE.lipFS - f) : CABIN.sillWL);
   for (const s of [-1, 1]) {
     // Below the sill, from the firewall to the baggage wall.
     set(MAT.trim);

@@ -57,12 +57,13 @@ test("closed door clearances are backed by rubber and the rear panes have separa
       const w = wallFrame(fs, wl, side);
       return cast(desktop, "cabin", mad(w.o, w.z, 0.05), mul(w.z, -1));
     };
-    for (const fs of [37, 40, 45, 50, 55, 60]) assert.equal(sample(fs, 29.8).material, "rubber");
+    for (const fs of [37, 40, 45, 50, 55, 60]) assert.equal(sample(fs, 28.9).material, "rubber");
     for (const wl of [14, 18, 22, 26]) {
       assert.equal(sample(64.6, wl).material, "rubber");
       assert.equal(sample(28.6 + Math.max(0, wl - 14.2) * 0.3125, wl).material, "rubber");
     }
-    for (const wl of [22, 23.5, 25]) assert.equal(sample(90, wl).material, "cabTrim");
+    // The post between the side pane and the wrap-round pane leans, as measured (lines.js OPENINGS): FS 94 at WL 22, 91.3 at WL 25.
+    for (const wl of [22, 23.5, 25]) assert.equal(sample(93.9 - 0.86 * (wl - 22), wl).material, "cabTrim");
     assert.equal(sample(47, 22).material, undefined);
   }
 });

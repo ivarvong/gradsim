@@ -18,7 +18,7 @@ import { createRadio, APPROACHES, VORS } from "./nav.js";
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
 
 import { frameTimes, frameProfile } from "./gfx/frametime.js";
-import { VIEWS, viewCamera, defaultView, SILL_TAN, look, recentre, looksAround, placeTower } from "./camera.js";
+import { VIEWS, viewCamera, defaultView, look, recentre, looksAround, placeTower } from "./camera.js";
 import { createSound } from "./sound.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
@@ -28,7 +28,9 @@ import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { createRecorder, watchLongTasks } from "./gfx/recorder.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
-import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal, seatViewStep } from "./camera.js";
+import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, SR71_SHIFT, C172_EYE_BODY, cockpitBoresight, cockpitFocal, pilotFraming, seatViewStep } from "./camera.js";
+import { pilotEye, parseHeight, parseSitting } from "./aircraft/pilot-eye.js";
+import { at as stationAt } from "./aircraft/c172-geometry.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { prepareFlightWeather, flightSky } from "./wx/flight.js";
 import { trimCruise, trimAir, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
@@ -119,6 +121,29 @@ function paintFeel() {
   $("motionBtn").textContent = "Camera motion: " + (feel.motion >= 1 ? "full" : feel.motion > 0 ? "reduced" : "off"); $("motionBtn").classList.toggle("on", feel.motion > 0);
 }
 function setMotion(m) { feel.motion = m; keep(SETTING_KEYS.motion, m); paintFeel(); ensureFrame(); }
+/** The pilot's height and seat-to-eye height, cm, as typed in the menu and kept on this device; null: not said, today's design
+ * eye. They move the Cessna's seat and the eye with it (camera.js pilotFraming). The SR-71's seat is taken to be raised or
+ * lowered until the eye is at the cockpit's design point, whoever sits in it. */
+const pilotSet = { height: parseHeight(readText(SETTING_KEYS.pilotHeight)), sitting: parseSitting(readText(SETTING_KEYS.pilotSitting)) };
+let pilotSeat = pilotFraming(pilotSet.height, pilotSet.sitting);
+function readText(key) { try { return store?.getItem?.(key) ?? ""; } catch { return ""; } }
+function setPilot(what, text) {
+  const cm = (what === "height" ? parseHeight : parseSitting)(text), key = what === "height" ? SETTING_KEYS.pilotHeight : SETTING_KEYS.pilotSitting;
+  if (cm === null && String(text).trim()) return paintPilot(what);      // not a height: said, and nothing changed
+  pilotSet[what] = cm;
+  if (cm === null) { try { store?.removeItem?.(key); } catch { /* a browser may refuse storage */ } } else keep(key, cm);
+  pilotSeat = pilotFraming(pilotSet.height, pilotSet.sitting);
+  if (VISUAL === "c172") view.seat = pilotSeat.seat;
+  paintPilot(); relayout(); ensureFrame();
+}
+function paintPilot(refused = null) {
+  $("pilotSection").hidden = VISUAL !== "c172";
+  for (const [id, what] of [["pilotHeight", "height"], ["pilotSitting", "sitting"]]) if (refused !== what) $(id).value = pilotSet[what] === null ? "" : `${pilotSet[what]} cm`;
+  const { height, sitting } = pilotSet, p = pilotEye(height, sitting), cm = (v) => `${Math.abs(v * 100).toFixed(0)} cm`;
+  $("pilotNote").textContent = refused === "height" ? "Type a height like 6'4\" or 193 cm." : refused === "sitting" ? "Type the distance from a hard seat to the corner of your eye, like 34 in or 87 cm."
+    : height === null && sitting === null ? "The view is an average man's. Give your height and the seat and your eye move to where yours would be."
+    : `Eye ${cm(p.up)} ${p.up < 0 ? "lower" : "higher"} and ${cm(p.aft)} ${p.aft < 0 ? "forward" : "back"} from an average man's.`;
+}
 /** The result card (index.html #result): a landing's verdict or the end of the flight, large enough to read at a glance. */
 function showCard(card, seconds) {
   const el = $("result");
@@ -621,6 +646,11 @@ tap("holdBtn", () => toggleKeyHold());
 tap("muteBtn", () => { sound.resume(); sound.mute(!sound.mute()); saveChoice(store, SETTING_KEYS.mute, sound.mute()); paintFeel(); });
 tap("motionBtn", () => setMotion(feel.motion >= 1 ? 0.5 : feel.motion > 0 ? 0 : 1));
 $("volume").addEventListener("input", () => { sound.resume(); sound.volume(Number($("volume").value) / 100); keep(SETTING_KEYS.volume, sound.volume()); if (sound.mute() && sound.volume() > 0) { sound.mute(false); saveChoice(store, SETTING_KEYS.mute, false); } paintFeel(); });
+for (const [id, what] of [["pilotHeight", "height"], ["pilotSitting", "sitting"]]) {
+  $(id).addEventListener("change", () => setPilot(what, $(id).value));
+  // What is typed here flies nothing: the page takes its keys from the window.
+  for (const type of ["keydown", "keyup"]) $(id).addEventListener(type, (e) => { if (e.key !== "Escape") e.stopPropagation?.(); if (type === "keydown" && e.key === "Enter") setPilot(what, $(id).value); });
+}
 tap("rwyLightsBtn", () => setRunwayLights(!runwayLights, true));
 tap("parkBtn", () => setParking(!parking));
 tap("mouseBtn", () => { openMenu(false); toggleMouseYoke(); });
@@ -1587,14 +1617,14 @@ function relayout() {
   // The focal length: 0.46 of the diagonal, and in the Cessna's seat on a landscape window the one that fits sky and panel.
   const seat = view.mode === "cockpit" && VISUAL === "c172", inset = insets();
   focusPose = seat && focusName ? closeLook(focusName, view, W, H) : null;
-  F = focusPose ? focusPose.focal : seat ? cockpitFocal(W, H, view.zoom ?? 1, inset.bottom) : Math.hypot(W, H) * 0.46;
-  const cy = focusPose ? H / 2 : seat ? cockpitBoresight(W, H, F, inset.bottom) : H * 0.45;
+  F = focusPose ? focusPose.focal : seat ? cockpitFocal(W, H, view.zoom ?? 1, inset.bottom, pilotSeat.station) : Math.hypot(W, H) * 0.46;
+  const cy = focusPose ? H / 2 : seat ? cockpitBoresight(W, H, F, inset.bottom, pilotSeat.station) : H * 0.45;
   // The glareshield's sill on screen in the cockpit view (each airframe's own angle, camera.js FRAMING), with the head's pitch.
-  const sill = view.mode === "cockpit" ? cy + F * Math.tan(Math.atan(FRAMING[VISUAL].sillTan) + (focusPose?.pitch ?? view.pitch ?? 0)) : null;
+  const sill = view.mode === "cockpit" ? cy + F * Math.tan(Math.atan(VISUAL === "c172" ? pilotSeat.sillTan : FRAMING[VISUAL].sillTan) + (focusPose?.pitch ?? view.pitch ?? 0)) : null;
   // Keep the portrait thumb controls and engine strip, with the six
   // installed instruments filling the space between the stick and throttle.
   layout = layoutPanel({ width: W, height: H, inset, instruments: instrumentsOn, sill, cy,
-    panel3d: view.mode === "cockpit" && (W >= H || (seat && hands !== "touch")), primary: seat && H > W ? primaryBounds(W, cy, F) : null });
+    panel3d: view.mode === "cockpit" && (W >= H || (seat && hands !== "touch")), primary: seat && H > W ? primaryBounds(W, cy, F, stationAt(pilotSeat.station.fs, pilotSeat.station.bl, pilotSeat.station.wl)) : null });
   layout.sill = sill;
   if (focusPose && H > W) {
     // Keep the controls and status in the margins, clear of NAV 1 and the flap gate.
@@ -1785,7 +1815,7 @@ function paint(a = 1) {
     const control = (name) => raw(name) / scale;
     // flaps and fuel_selector are position indices (core/src/controls.rs), not thousandths. The cockpit poses from these.
     const controls = { pitch: control("pitch"), roll: control("roll"), throttle: control("throttle"), mixture: control("mixture"),
-      trim: control("trim"), flaps: raw("flaps") / 3, fuel: raw("fuel_selector"), carbHeat: control("carb_heat"),
+      trim: control("trim"), flaps: raw("flaps") / 3, fuel: raw("fuel_selector"), carbHeat: control("carb_heat"), seat: pilotSeat.slide,
       magnetos: core.schema.magneto_positions?.[raw("magnetos")], parkBrake: Number(parking), yaw: control("yaw") };
     // Paused lever edits move the handles. The actual flaps and gauges still follow the core.
     if (focusPose && paused && mode === "live" && !modelSeat) Object.assign(controls, {
@@ -1797,6 +1827,8 @@ function paint(a = 1) {
       readings, systems, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
     // The checkride coach's corrected flight, a second aircraft in step with the replay (checkride/ghost.js).
     if (checkride) vehicle.ghost = checkride.ghost(s.tick, toScene);
+    // The WebGPU renderer moves the camera to its own SR-71 seat (lab/hero/renderer.js viewOf); WebGL draws the baked model's.
+    view.eyeShift = VISUAL === "sr71" && !renderer.hero ? SR71_SHIFT : null;
     const cam = viewCamera(body, focusPose ? { ...view, ...focusPose } : view, viewCam);
     // The pilot's head rides in the airframe (feel.js stepHead): in the seat and at the bare eye, not outside.
     if (!pose && (view.mode === "cockpit" || view.mode === "eye")) applyHead(cam, body, feel.head.out);
@@ -2070,7 +2102,8 @@ export async function bootFlight(scene, catalog = null) {
   runtime = flightRuntime(scene.vehicle, scene.installation);
   $("training").classList.toggle("jet", runtime.vehicle === "sr71");
   VISUAL = SCAFFOLD ? visualAircraft(params) : runtime.vehicle;
-  Object.assign(view, FRAMING[VISUAL], FRAMING[VISUAL].rest, { eyeBody: VISUAL === "sr71" ? SR71_EYE_BODY : C172_EYE_BODY });
+  Object.assign(view, FRAMING[VISUAL], FRAMING[VISUAL].rest, { eyeBody: VISUAL === "sr71" ? SR71_EYE_BODY : C172_EYE_BODY }, VISUAL === "c172" ? { seat: pilotSeat.seat } : null);
+  paintPilot();
   flightScene = scene; flightCatalog = catalog; scenarioId = scene.scenario ?? "calm";
   const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
     touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
@@ -2435,6 +2468,8 @@ export async function bootFlight(scene, catalog = null) {
       inspect: (id) => renderer.inspect(id), debug: (id, what) => renderer.debug(id, what),
       /** The last frame's main-thread work by part (ms) and the streaming counters; the readout's worst frame. */
       timing: () => ({ ...work, ...renderer.timing(), ...renderer.counters() }), worstFrame: () => profile.worst(),
+      /** The pilot's height and seat-to-eye height in cm ({ height, sitting }; null: not said); returns them with the seat they give. */
+      pilot: (v) => { if (v) for (const what of ["height", "sitting"]) if (what in v) setPilot(what, v[what] ?? ""); return { ...pilotEye(pilotSet.height, pilotSet.sitting), ...pilotSet }; },
       /** The view: { mode: "cockpit" | "chase", yaw, pitch (radians), distance, height (m) }; returns the current one. */
       camera: (v) => { if (v) { Object.assign(view, v); view.pinned = v.yaw !== undefined || v.pitch !== undefined; if (v.mode) setView(v.mode); else relayout(); ensureFrame(); } return { ...view }; },
       /** The fraction of the viewport that shows the world (not the airframe), from the last frame's aircraft pass. */

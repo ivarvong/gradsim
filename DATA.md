@@ -198,6 +198,9 @@ ODbL too.
   procedures the validation cites by page. Handbook values not found in a docket are labelled "(recalled)", from
   memory and unverified; gradsim.com/validation lists them ("Recalled only"). The
   airframe geometry is built in code (`bake/aircraft.py`), not taken from a commercial model.
+  The detailed model's side view, tail and windows are measured on NASA's public-domain laser scan, photograph and three-view of
+  real 172s (NTRS 20170001234, 20170007187, 20160005895, 19820008195; `docs/c172-photogrammetry.md`). No photograph or drawing is stored; the
+  measured points are in `test/fixtures/c172-nasa.json`.
 - **Lycoming O-320 engine.** The engine's power is a derived model (README, "The Cessna 172P", and
   `core/src/c172/engine.rs`): the 160 hp at 2700 rpm rating from the TCDS, NACA Reports 108 and 189 (NASA NTRS), the
   FAA Aviation Maintenance Technician Handbook - Powerplant (FAA-H-8083-32B), and Gagg and Farrar's altitude relation

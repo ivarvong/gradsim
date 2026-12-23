@@ -3,7 +3,7 @@
 import { frame, lerp, linspace, mad, toFrame } from "../../geom/kernel.js";
 import { wallFrame } from "./cabin-kit.js";
 
-const FS = 35.55, WL = 32.6;
+const FS = 35.55, WL = 31.3;
 export function ventFrame(side) {
   const wall = wallFrame(FS, WL, side);
   return frame(mad(wall.o, wall.z, 0.031), [-0.63, -0.38, -side * 0.68], wall.x);

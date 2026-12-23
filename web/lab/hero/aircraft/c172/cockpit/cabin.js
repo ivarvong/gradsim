@@ -13,7 +13,7 @@
 import { ventilator } from "./vent.js";
 import { add, sub, mul, mad, unit, cross, dot, len, lerp, linspace, mix, clamp, smooth, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
 import { X, Y, FS, WL, sectionAt, skin, skinZ, gAtY, OPENINGS, GLASS_IN, GLASS_T } from "../lines.js";
-import { GLARE, glareWL, glareBase as base, glareProfile, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
+import { SCREEN, GLARE, glareWL, glareBase as base, glareProfile, PANEL, LAMPS } from "../../../../../aircraft/c172-geometry.js";
 import { P, S, WALL, FLOOR_WL, liner, gAtWL, wallFrame, pad, ribbon, loopTube, smoothTube } from "./cabin-kit.js";
 
 /** The scheme ("slate", original): blue-grey vinyl bolsters and tweed centres, pale grey walls, off-white headliner,
@@ -67,7 +67,9 @@ export function generate(model) {
   const d = model.detail, M = (n) => model.mat(n), q = Math.sqrt(d);
   const I = { group: "interior" };
   const cab = model.part("cabin", I), fine = 0.013 / q;
-  const floorWL = (fs) => FLOOR_WL + 0.72 * 0.9 * Math.log(1 + Math.exp((11 - fs) / 0.9));   // the toe board rises to the firewall
+  // The toe board rises to the firewall; aft of the rear seat the floor rises with the belly, 2.3 in above it (the
+  // measured belly line, lines.js [NASA], climbs through WL -11 by FS 105).
+  const floorWL = (fs) => FLOOR_WL + 0.72 * 0.9 * Math.log(1 + Math.exp((11 - fs) / 0.9)) + 0.6 * Math.log(1 + Math.exp((WL(sectionAt(fs).bot) + 2.3 - FLOOR_WL) / 0.6));
   const floorZ = (fs, wl) => Math.max(0.02, skinZ(X(fs), Y(wl)) - WALL + 0.003);
 
   // ---- The inner shell -------------------------------------------------------------------------------------------
@@ -104,7 +106,7 @@ export function generate(model) {
     };
     const shell = (x, t) => liner(x, gOf(x, t));
     const { loops } = cab.surface(shell, xs, qs, {
-      clip, mat: M("cabWall"), bands: [[Y(12.6), M("cabTrim")], [Y(30.6), M("cabHeadliner")]],
+      clip, mat: M("cabWall"), bands: [[Y(12.6), M("cabTrim")], [Y(29.7), M("cabHeadliner")]],
     });
     rims(cab, loops, kindOf);
     // Baggage area 2 (FS 108..142) on its raised floor.
@@ -118,13 +120,14 @@ export function generate(model) {
   // ---- Floor, toe board, firewall, baggage ----------------------------------------------------------------------------
   S(cab, (fs, t) => [X(fs), Y(floorWL(fs)), t * floorZ(fs, floorWL(fs))], linspace(1.5, 108, Math.round(140 * q)), linspace(-1, 1, Math.round(28 * q)), { mat: M("cabCarpet") }, [0, 1, 0]);
   S(cab, (t, wl) => [X(1.5), Y(wl), t * floorZ(1.5, wl)], linspace(-1, 1, 20), linspace(floorWL(1.5), WL(sectionAt(1.5).top - WALL), 32), { mat: M("cabBlanket") }, [-1, 0, 0]);
-  S(cab, (t, wl) => [X(108), Y(wl), t * floorZ(108, wl)], linspace(-1, 1, 20), linspace(FLOOR_WL, 4, 10), { mat: M("cabPlastic") }, [1, 0, 0]);
+  S(cab, (t, wl) => [X(108), Y(wl), t * floorZ(108, wl)], linspace(-1, 1, 20), linspace(floorWL(108), 4, 10), { mat: M("cabPlastic") }, [1, 0, 0]);
   S(cab, (fs, t) => [X(fs), Y(4), t * floorZ(fs, 4)], linspace(108, 142, 24), linspace(-1, 1, 20), { mat: M("cabCarpet") }, [0, 1, 0]);
   { const x = X(142), g0 = gAtWL(x, 4), c = [x, Y(4), 0]; S(cab, (t, r) => { const p = liner(x, t * g0); return [x, c[1] + (p[1] - c[1]) * r, p[2] * r]; }, linspace(-1, 1, 40), linspace(0.02, 1, 6), { mat: M("cabPlastic") }, [1, 0, 0]); }
   // Baggage floor panel (area 1), a little proud of the carpet, with its tie-down rings; the net's anchors on the wall.
-  cab.rbox(P(95, 0, FLOOR_WL + 0.2), [12.6 * IN, 0.2 * IN, 15.5 * IN], 0.004, { mat: M("cabPlastic") });
+  S(cab, (fs, t) => [X(fs), Y(floorWL(fs) + 0.4), t * 15.5 * IN], linspace(82.4, 107.6, 12), linspace(-1, 1, 4), { mat: M("cabPlastic") }, [0, 1, 0]);
+  S(cab, (h, t) => [X(82.4), Y(floorWL(82.4) + 0.4 * h), t * 15.5 * IN], [0, 1], linspace(-1, 1, 4), { mat: M("cabPlastic") }, [1, 0, 0]);
   for (const [fs, bl] of [[84, -14.5], [84, 14.5], [106, -13], [106, 13]]) {
-    const c = P(fs, bl, FLOOR_WL + 0.45);
+    const c = P(fs, bl, floorWL(fs) + 0.45);
     cab.lathe([[0.004, 0], [0.011, 0], [0.011, 0.003], [0.004, 0.004]], { origin: c, axis: [0, 1, 0], segs: 12, mat: M("steelDark") });
     loopTube(cab, Array.from({ length: 8 }, (_, k) => { const a = Math.PI * 2 * k / 8; return add(c, [0.011 * Math.cos(a), 0.012 + 0.011 * Math.sin(a), 0]); }), 0.0022, M("steel"), 6);
   }
@@ -172,16 +175,16 @@ export function generate(model) {
     trim.rbox([0, 0, 0.004], [0.9 * IN, 0.3 * IN, 0.004], 0.002, { frame: f, mat: M("plasticBlack") });
     trim.rbox([0.5 * IN, -s * 0.25 * IN, 0.011], [1.1 * IN, 0.16 * IN, 0.0035], 0.002, { frame: f, mat: M("plasticBlack") });
     // Hinge knuckles on a continuous pin, bedded in the curved reveal.
-    const hinge = (fs, offset) => { const w = W(fs, 28.75); return mad(w.o, w.z, offset); };
+    const hinge = (fs, offset) => { const w = W(fs, 27.6); return mad(w.o, w.z, offset); };
     trim.tube(linspace(35.5, 60.5, 32).map(fs => hinge(fs, 0.004)), 0.0017, { segs: 10, mat: M("steelDark") });
     for (const sign of [-1, 1]) {
       const leaf = (fs, v) => {
-        const w = W(fs, 28.75 + sign * (0.22 + 0.14 * Math.min(1, v)));
+        const w = W(fs, 27.6 + sign * (0.22 + 0.14 * Math.min(1, v)));
         return mad(w.o, w.z, v > 1 ? 0.003 - (v - 1) * 0.004 : 0.003);
       };
-      S(trim, leaf, linspace(35.5, 60.5, 32), [-1, 1, 2], { mat: M("aluminium") }, W(48, 28.75).z);
+      S(trim, leaf, linspace(35.5, 60.5, 32), [-1, 1, 2], { mat: M("aluminium") }, W(48, 27.6).z);
       for (let fs = 36; fs <= 60; fs += 4) {
-        const w = W(fs, 28.75 + sign * 0.26);
+        const w = W(fs, 27.6 + sign * 0.26);
         trim.lathe([[0.0021, 0.002], [0.0021, 0.0036], [0.0016, 0.0042], [0, 0.0044]],
           { origin: w.o, axis: w.z, mat: M("steelDark"), segs: 10 });
       }
@@ -189,7 +192,7 @@ export function generate(model) {
     for (let k = 0; k < 25; k++) {
       const fs = 35.5 + k;
       trim.tube([hinge(fs + 0.025, 0.004), hinge(fs + 0.975, 0.004)], 0.0033, { segs: 14, mat: M("aluminium") });
-      const w = W(fs + 0.5, 28.75);
+      const w = W(fs + 0.5, 27.6);
       trim.rbox([0, (k % 2 ? -1 : 1) * s * 0.0025, 0.002], [0.012, 0.003, 0.0008], 0.0006,
         { frame: w, mat: M("aluminium"), segs: 1 });
     }
@@ -206,8 +209,19 @@ export function generate(model) {
   {
     const gl = model.part("glareshield", I), HB = PANEL.halfWidth, rho = 0.82;   // half breadth, lip roll radius (in)
     const shoulder = 17.5;
-    const fn = (a, b) => P(...glareProfile(a, b));
-    const profile = [...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 12).slice(1), ...linspace(2, 3, 5).slice(1)];
+    // The shelf runs forward until it meets the glass of the measured loft, 0.45 in inside its skin.
+    const seen = new Map(), clear = (f, bl, drop) => f > SCREEN.baseFS + 0.35 && skinZ(X(f), Y(glareWL(f, bl) - drop)) / IN - 0.45 > Math.abs(bl);
+    const edge = (bl, drop) => {
+      if (seen.has(bl)) return seen.get(bl);
+      let f = GLARE.lipFS - rho;
+      while (clear(f - 0.4, bl, drop)) f -= 0.4;
+      let g = f - 0.4;
+      for (let k = 0; k < 6; k++) { const m = (f + g) / 2; if (clear(m, bl, drop)) f = m; else g = m; }
+      seen.set(bl, f); return f;
+    };
+    // Its forward edge turns down into the gap at the glass.
+    const fn = (a, b) => { const p = glareProfile(a, Math.max(0, b), edge); return P(p[0], p[1], p[2] + 1.4 * Math.min(0, b)); };
+    const profile = [-1, ...linspace(0, 1, Math.round(26 * q)), ...linspace(1, 2, 12).slice(1), ...linspace(2, 3, 5).slice(1)];
     S(gl, fn, linspace(-HB, HB, Math.round(144 * q)), profile, { mat: M("cabGlare"), probe: [0.01, 0.5] }, [0, 1, 0]);
     for (const side of [-1, 1]) {
       // Side bolsters run aft from the panel edges to the door posts.
@@ -223,7 +237,7 @@ export function generate(model) {
     }
     // Defroster outlets at the windscreen's base.
     for (const s of [-1, 1]) {
-      const bl = s * 7.5, fs = base(bl) + 1.3, o = P(fs, bl, glareWL(fs, bl)), f = { o, x: [0, 0, 1], y: [1, 0, 0], z: [0, 1, 0] };
+      const bl = s * 7.5, fs = base(bl) + 1.3, o = P(fs, bl, glareWL(fs, bl)), up = unit([GLARE.lipWL - GLARE.baseWL, GLARE.lipFS - SCREEN.baseFS, 0]), f = { o, x: [0, 0, 1], y: [up[1], -up[0], 0], z: up };
       gl.prism(roundRect(2.6 * IN, 0.42 * IN, 0.3 * IN, 5), { frame: f, z0: -0.002, z1: 0.0035, bevel: 0.0015, mat: M("plasticBlack"), capMat: M("cavity") });
       for (let k = -3; k <= 3; k++) gl.rbox([k * 0.7 * IN, 0, 0.0035], [0.0012, 0.36 * IN, 0.001], 0.0008, { frame: f, mat: M("plasticBlack"), segs: 1 });
     }
@@ -233,39 +247,48 @@ export function generate(model) {
   const ROLLS = { pitch: 2.3 * IN, depth: 0.0055, along: "y" };
   const SEATING = { mat: M("cabVinyl"), inner: M("cabFabric"), pleat: ROLLS, piping: M("cabVinyl") };
   const backFrame = (o, recl) => { const z = [Math.cos(recl), Math.sin(recl), 0], x = [0, 0, -1]; return { o, x, y: cross(z, x), z }; };
+  // The front seat's side profile, inches [NASA: NTRS 20160005895, Figure 25, a 172M; docs/c172-photogrammetry.md]: rails are BL.
+  const SEAT = { tilt: 12, cushionWL: -2.0, cushion: 3.4, back: 24.4, thick: 4.2, rest: [10, 3.5, 3.9], rails: [17.0, 6.6] };
+  const SLIDE = { slide: { axis: [-1, 0, 0] }, input: "controls.seat" };
   const frontSeat = (name, bl) => {
-    const seat = model.part(name, I), sg = bl < 0 ? -1 : 1;
-    // Cushion (FS 30..48), its front a little high.
-    const tilt = 4 * DEG, cz = [-Math.sin(tilt), Math.cos(tilt), 0], cx = [0, 0, 1], cf = { o: P(39, bl, -3.2), x: cx, y: cross(cz, cx), z: cz };
+    // The left seat goes with its pilot (`controls.seat`, metres aft: web/aircraft/pilot-eye.js), and its lap belt with it.
+    const seat = model.part(name, name === "seatL" ? { ...I, anim: SLIDE } : I), sg = bl < 0 ? -1 : 1;
+    // Its profile is measured on a real 172M's, from NASA's photograph through the open door (SEAT): the cushion slopes back
+    // 12 degrees and is 3.4 in deep at the side, the back is 24.4 in long and 4.2 in thick, the headrest low, wide and
+    // seated on the back. The back's recline (14 degrees here, 25 in the photograph) is adjustable and is ours.
+    const tilt = SEAT.tilt * DEG, cz = [-Math.sin(tilt), Math.cos(tilt), 0], cx = [0, 0, 1], cf = { o: P(39, bl, SEAT.cushionWL), x: cx, y: cross(cz, cx), z: cz };
     const hx = 8.75 * IN, hy = 9.0 * IN;
-    pad(seat, cf, hx, hy, { r: 0.04, depth: 4.4 * IN, corner: 0.07, crown: 0.016, ...SEATING, seg: [96, 22] });
+    pad(seat, cf, hx, hy, { r: 0.04, depth: SEAT.cushion * IN, corner: 0.07, crown: 0.016, ...SEATING, seg: [96, 22] });
     // Back (reclined 14 degrees), with its pocket behind.
-    const recl = 14 * DEG, bf0 = backFrame([0, 0, 0], recl), bo = mad(mad(P(48.2, bl, -3.0), bf0.y, 12.6 * IN), bf0.z, 3.3 * IN), bf = { ...bf0, o: bo };
-    const bx = 8.5 * IN, by = 12.8 * IN;
-    pad(seat, bf, bx, by, { r: 0.035, depth: 3.4 * IN, corner: 0.075, crown: 0.02, ...SEATING, seg: [96, 22] });
-    const rf = { o: mad(mad(bo, bf.z, -3.4 * IN), bf.y, -4.5 * IN), x: mul(bf.x, -1), y: bf.y, z: mul(bf.z, -1) };
+    const recl = 14 * DEG, bf0 = backFrame([0, 0, 0], recl), bo = mad(mad(P(48.2, bl, -3.0), bf0.y, 9.0 * IN), bf0.z, 3.3 * IN), bf = { ...bf0, o: bo };
+    const bx = 8.5 * IN, by = SEAT.back / 2 * IN, bd = SEAT.thick * IN;
+    pad(seat, bf, bx, by, { r: 0.045, depth: bd, corner: 0.075, crown: 0.02, ...SEATING, seg: [96, 22] });
+    const rf = { o: mad(mad(bo, bf.z, -bd), bf.y, -4.5 * IN), x: mul(bf.x, -1), y: bf.y, z: mul(bf.z, -1) };
     pad(seat, { ...rf, o: mad(rf.o, rf.z, 0.016) }, 6.6 * IN, 4.6 * IN, { r: 0.01, depth: 0.016, corner: 0.03, crown: 0.008, mat: M("cabVinyl"), seg: [48, 8], back: false });
     smoothTube(seat, [[-6.4, 4.6, 0.3], [-3, 4.4, 0.75], [3, 4.4, 0.75], [6.4, 4.6, 0.3]].map((a) => toFrame(rf, a.map((v) => v * IN))), 0.0035, M("cabVinyl"), { segs: 8 });
     // Headrest on two chromed posts.
-    const ho = mad(mad(bo, bf.y, by + 3.3 * IN), bf.z, -0.2 * IN);
-    pad(seat, { ...bf, o: ho }, 4.6 * IN, 2.6 * IN, { r: 0.03, depth: 2.9 * IN, corner: 0.05, crown: 0.012, mat: M("cabVinyl"), seg: [56, 12] });
-    for (const k of [-1, 1]) seat.tube([mad(mad(bo, bf.y, by - 1.5 * IN), bf.x, k * 2.2 * IN), mad(mad(ho, bf.y, -1.5 * IN), bf.x, k * 2.2 * IN)].map((p) => mad(p, bf.z, -1.6 * IN)), 0.005, { segs: 10, mat: M("chrome"), caps: "none" });
-    // Frame: the pan, four legs with their rollers' housings on two rails, the fore-aft adjustment bar under the front.
-    seat.rbox(P(39, bl, -8.3), [8.6 * IN, 0.55 * IN, 8.3 * IN], 0.008, { mat: M("paintGrey") });
-    for (const k of [-1, 1]) {
-      const rb = bl + k * 6.6;
-      cab.rbox(P(45, rb, FLOOR_WL + 0.28), [17 * IN, 0.28 * IN, 0.42 * IN], 0.0025, { mat: M("aluminium") });
-      cab.rbox(P(45, rb, FLOOR_WL + 0.62), [17 * IN, 0.07 * IN, 0.62 * IN], 0.0012, { mat: M("aluminium"), segs: 1 });
-      for (const fs of [32, 46.5]) { seat.tube([P(fs, rb, -8.6), P(fs + (fs < 40 ? -0.6 : 0.6), rb, FLOOR_WL + 1.25)], 0.0095, { segs: 10, mat: M("paintGrey"), caps: "none" }); seat.rbox(P(fs + (fs < 40 ? -0.6 : 0.6), rb, FLOOR_WL + 1.0), [0.9 * IN, 0.33 * IN, 0.5 * IN], 0.003, { mat: M("steelDark") }); }
+    const ho = mad(mad(bo, bf.y, by + (SEAT.rest[1] / 2 + 0.15) * IN), bf.z, -0.1 * IN);
+    pad(seat, { ...bf, o: ho }, SEAT.rest[0] / 2 * IN, SEAT.rest[1] / 2 * IN, { r: 0.036, depth: SEAT.rest[2] * IN, corner: 0.05, crown: 0.012, mat: M("cabVinyl"), seg: [56, 12] });
+    for (const k of [-1, 1]) seat.tube([mad(mad(bo, bf.y, by - 1.5 * IN), bf.x, k * 2.2 * IN), mad(mad(ho, bf.y, -0.6 * IN), bf.x, k * 2.2 * IN)].map((p) => mad(p, bf.z, -1.6 * IN)), 0.005, { segs: 10, mat: M("chrome"), caps: "none" });
+    // Frame: the pan under the cushion, and either side a pressed plate with a lightening hole that rides the seat rail.
+    // Rails [NASA, the same photograph]: 10.4 in apart, ending at FS 56.5; their places across the cabin are +/- 2 in.
+    seat.rbox([0, 0, -(SEAT.cushion + 0.35) * IN], [8.3 * IN, 8.2 * IN, 0.4 * IN], 0.008, { frame: cf, mat: M("paintGrey") });
+    for (const rb of SEAT.rails.map((b) => sg * b)) {
+      cab.rbox(P(42.25, rb, FLOOR_WL + 0.28), [14.25 * IN, 0.28 * IN, 0.42 * IN], 0.0025, { mat: M("aluminium") });
+      cab.rbox(P(42.25, rb, FLOOR_WL + 0.62), [14.25 * IN, 0.07 * IN, 0.62 * IN], 0.0012, { mat: M("aluminium"), segs: 1 });
+      const plate = (pts, half, mat) => seat.prism(pts.map(([fs, wl]) => [(39 - fs) * IN, (wl - FLOOR_WL) * IN]).reverse(), { frame: { o: P(39, rb, FLOOR_WL), x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, z0: -half, z1: half, bevel: 0.0006, bevelSegs: 1, mat: M(mat) });
+      plate([[31.8, -4.5], [33.2, -9], [34.4, -10.1], [44, -10.1], [45, -9.2], [45.2, -7.2]], 0.0016, "paintGrey");
+      plate([[35.2, -6.6], [36, -8.3], [41.8, -8.9], [42, -8.1]], 0.0020, "cavity");
+      for (const fs of [34.9, 43.4]) seat.rbox(P(fs, rb, FLOOR_WL + 1.0), [0.9 * IN, 0.33 * IN, 0.5 * IN], 0.003, { mat: M("steelDark") });
     }
-    smoothTube(seat, [P(30.6, bl - 5.5, -8.4), P(29.6, bl - 5.2, -7.6), P(29.5, bl, -7.5), P(29.6, bl + 5.2, -7.6), P(30.6, bl + 5.5, -8.4)], 0.0065, M("chrome"), { segs: 10 });
+    smoothTube(seat, [P(32.6, bl - 5.5, -4.6), P(30.4, bl - 5.2, -5.6), P(30.1, bl, -5.7), P(30.4, bl + 5.2, -5.6), P(32.6, bl + 5.5, -4.6)], 0.0065, M("chrome"), { segs: 10 });
     // Recline lever on the outboard side.
     seat.rbox(P(47, bl + sg * 9.2, -7.2), [2.2 * IN, 0.3 * IN, 0.12 * IN], 0.002, { mat: M("plasticBlack") });
-    return { bf, bo, by };
+    return { bf, bo, by, bd };
   };
   const seatL = frontSeat("seatL", -9.75), seatR = frontSeat("seatR", 9.75);
   // The POH in the left seat's pocket.
-  { const { bf, bo } = seatL; model.part("seatL").rbox([0, -0.2 * IN, -(3.4 * IN + 0.012)], [4.2 * IN, 3.3 * IN, 0.006], 0.002, { frame: { ...bf, o: bo }, mat: M("cabPaper") }); }
+  { const { bf, bo, bd } = seatL; model.part("seatL").rbox([0, -0.2 * IN, -(bd + 0.012)], [4.2 * IN, 3.3 * IN, 0.006], 0.002, { frame: { ...bf, o: bo }, mat: M("cabPaper") }); }
   void seatR;
   // Rear bench: one cushion, a split back.
   {
@@ -282,16 +305,16 @@ export function generate(model) {
   // ---- Belts -----------------------------------------------------------------------------------------------------------
   {
     const belts = model.part("belts", I), web = M("cabWebbing"), up = [0, 1, 0];
-    const buckle = (c, ax) => { const f = { o: c, x: ax, y: cross(up, ax), z: up }; belts.rbox([0, 0, 0.004], [0.03, 0.024, 0.0045], 0.003, { frame: f, mat: M("steel") }); belts.rbox([0.006, 0, 0.0095], [0.016, 0.018, 0.0015], 0.0012, { frame: f, mat: M("chrome") }); belts.rbox([-0.04, 0, 0.002], [0.016, 0.02, 0.0012], 0.001, { frame: f, mat: M("chrome") }); };
+    const buckle = (c, ax, on = belts) => { const f = { o: c, x: ax, y: cross(up, ax), z: up }; on.rbox([0, 0, 0.004], [0.03, 0.024, 0.0045], 0.003, { frame: f, mat: M("steel") }); on.rbox([0.006, 0, 0.0095], [0.016, 0.018, 0.0015], 0.0012, { frame: f, mat: M("chrome") }); on.rbox([-0.04, 0, 0.002], [0.016, 0.02, 0.0012], 0.001, { frame: f, mat: M("chrome") }); };
     for (const bl of [-9.75, 9.75]) {
-      const sg = bl < 0 ? -1 : 1, o = (dd) => bl + sg * dd;
+      const sg = bl < 0 ? -1 : 1, o = (dd) => bl + sg * dd, lap = bl < 0 ? model.part("seatL") : belts;
       const hang = (t) => (t < 0.35 ? [0, 0.25, sg] : up);
       // Lap belt: each half comes up from its anchor on the seat's frame, over the cushion's side, and lies across it.
-      const top = (fs, dd) => -3.2 + 0.63 * (1 - (dd / 8.1) ** 2) * (1 - ((fs - 39) / 8.3) ** 2) + 0.14 + (39 - fs) * 0.07;   // the cushion's crowned, tilted top (WL) plus half the webbing
-      ribbon(belts, [P(46.6, o(9.25), -8.2), P(45.6, o(9.35), -5.6), P(44.6, o(8.9), -3.45), P(44.0, o(7.6), top(44, 7.6) + 0.21), P(43.2, o(4.5), top(43.2, 4.5) + 0.08), P(42.95, o(-0.3), top(42.95, 1.7) + 0.02)], 0.048, web, hang);
-      ribbon(belts, [P(46.6, o(-9.25), -8.2), P(45.6, o(-9.35), -5.6), P(44.6, o(-8.9), -3.45), P(44.0, o(-7.6), top(44, 7.6) + 0.21), P(43.4, o(-5.4), top(43.4, 5.4) + 0.08), P(42.95, o(-2.45), top(42.95, 1.7) + 0.02)], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
-      buckle(P(42.95, o(-1.7), top(42.95, 1.7) - 0.05), [0, 0, -sg]);
-      for (const k of [-1, 1]) belts.rbox(P(46.6, o(k * 9.25), -8.5), [0.016, 0.012, 0.004], 0.003, { mat: M("steelDark") });
+      const slope = Math.tan(SEAT.tilt * DEG), top = (fs, dd) => SEAT.cushionWL + 0.63 * (1 - (dd / 8.1) ** 2) * (1 - ((fs - 39) / 8.3) ** 2) + 0.14 + (39 - fs) * slope;   // the cushion's crowned, tilted top (WL) plus half the webbing
+      ribbon(lap, [P(46.6, o(9.25), -8.2), P(45.6, o(9.35), -5.6), P(44.6, o(8.9), -3.45), P(44.0, o(7.6), top(44, 7.6) + 0.21), P(43.2, o(4.5), top(43.2, 4.5) + 0.08), P(42.95, o(-0.3), top(42.95, 1.7) + 0.02)], 0.048, web, hang);
+      ribbon(lap, [P(46.6, o(-9.25), -8.2), P(45.6, o(-9.35), -5.6), P(44.6, o(-8.9), -3.45), P(44.0, o(-7.6), top(44, 7.6) + 0.21), P(43.4, o(-5.4), top(43.4, 5.4) + 0.08), P(42.95, o(-2.45), top(42.95, 1.7) + 0.02)], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
+      buckle(P(42.95, o(-1.7), top(42.95, 1.7) - 0.05), [0, 0, -sg], lap);
+      for (const k of [-1, 1]) lap.rbox(P(46.6, o(k * 9.25), -8.5), [0.016, 0.012, 0.004], 0.003, { mat: M("steelDark") });
       // The shoulder harness, stowed: from its anchor over the door's rear corner down the rear door post to a clip.
       const post = (wl, out = 0.004) => { const w = wallFrame(66.4, wl, sg); return mad(w.o, w.z, out); }, wz = wallFrame(66.4, 18, sg).z;
       ribbon(belts, [post(29.5), post(25), post(18), post(11), post(5.5, 0.007)], 0.048, web, wz);
@@ -309,17 +332,17 @@ export function generate(model) {
   {
     const t = model.part("cabinTrim", I);
     // Dome lamp.
-    const dome = P(52, 0, 36.81);
+    const dome = P(52, 0, 36.11);
     t.rbox(dome, [1.9 * IN, 0.25 * IN, 1.25 * IN], 0.003, { mat: M("cabTrim") });
     t.rbox(add(dome, [0, -0.006, 0]), [1.6 * IN, 0.16 * IN, 0.98 * IN], 0.004, { mat: M("cabLens") });
     t.rbox(add(dome, [-2.08 * IN, -0.002, 0]), [0.22 * IN, 0.23 * IN, 0.36 * IN], 0.002, { mat: M("plasticBlack") });
     // Sun visors, folded up, on their rods.
     for (const s of [-1, 1]) {
-      const c = P(36.2, s * 7.9, 35.55);
+      const c = P(36.2, s * 7.7, 34.0);
       pad(t, { o: c, x: [0, 0, 1], y: [-1, 0, 0], z: [0, -1, 0] }, 4.7 * IN, 2.6 * IN, { r: 0.006, depth: 0.011, corner: 0.022, crown: 0.003, mat: M("cabHeadliner"), piping: M("cabHeadliner"), seg: [56, 6] });
-      t.tube([P(33.45, s * 2.6, 35.65), P(33.45, s * 12.9, 35.65)], 0.0035, { segs: 8, mat: M("chrome"), caps: "round" });
-      t.lathe([[0.013, -0.008], [0.013, 0.006], [0.009, 0.009], [0.006, 0.031], [0.004, 0.034], [0, 0.034]], { origin: P(33.45, s * 2.6, 36.85), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
-      for (const b of [4.6, 11.2]) t.rbox(P(33.6, s * b, 35.65), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
+      t.tube([P(33.45, s * 2.6, 34.1), P(33.45, s * 12.9, 34.1)], 0.0035, { segs: 8, mat: M("chrome"), caps: "round" });
+      t.lathe([[0.013, -0.008], [0.013, 0.006], [0.009, 0.009], [0.006, 0.031], [0.004, 0.034], [0, 0.034]], { origin: P(33.45, s * 2.6, 35.3), axis: [0, -1, 0], segs: 12, mat: M("cabTrim") });
+      for (const b of [4.6, 11.2]) t.rbox(P(33.6, s * b, 34.1), [0.006, 0.005, 0.012], 0.002, { mat: M("cabTrim") });
     }
     for (const s of [-1, 1]) ventilator(t, s);
     // Fire extinguisher on the floor between the front seats.

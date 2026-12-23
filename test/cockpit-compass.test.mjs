@@ -28,7 +28,7 @@ test("the windshield clears the deck on both shoulders without cutting the door 
     const inside = (fs, wl) => OPENINGS.windscreen.sd([X(fs), Y(wl), side * skinZ(X(fs), Y(wl))]) < 0;
     for (let fs = 12; fs <= 26; fs++) {
       assert.equal(inside(fs, 16), true, "glass above shoulder at FS " + fs);
-      assert.equal(inside(fs, 13), false, "solid below sill at FS " + fs);
+      assert.equal(inside(fs, 11.5), false, "solid below sill at FS " + fs);   // the glass's foot at the post, WL 12.6: docs/c172-photogrammetry.md
     }
     assert.equal(inside(29, 17), false);
   }

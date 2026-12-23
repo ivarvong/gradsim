@@ -112,7 +112,7 @@ fn livery(p: vec3f, n: vec3f, zone: f32, aa: f32) -> vec4f {
       c = mix(c, vec4f(amber, 1.0), smoothstep(aa, -aa, abs(az - 1.53) - 0.007));
     } else if (abs(n.z) > 0.3 || p.y > 1.3) {
       // Fin and rudder: the cap, cut on a line that falls aft.
-      let d = p.y - (1.12 - 0.10 * (p.x + 4.8));
+      let d = p.y - (1.33 - 0.10 * (p.x + 4.8));
       c = mix(c, vec4f(blue, 1.0), smoothstep(-aa, aa, d));
       c = mix(c, vec4f(amber, 1.0), smoothstep(aa, -aa, abs(d + 0.032) - 0.0085));
     }

@@ -8,7 +8,7 @@ export function c172State(vehicle, landing, date = null) {
     controls: {
       pitch: vehicle.pitch ?? c.pitch ?? 0, roll: vehicle.roll ?? c.roll ?? 0, yaw: vehicle.yaw ?? c.yaw ?? 0,
       trim: c.trim ?? 0, throttle: c.throttle ?? 0, flaps: c.flaps ?? 0, mixture: c.mixture ?? 1,
-      carbHeat: c.carbHeat ?? 0, fuel: c.fuel ?? 2, magnetos: c.magnetos, parkBrake: c.parkBrake ?? 0,
+      carbHeat: c.carbHeat ?? 0, fuel: c.fuel ?? 2, seat: c.seat ?? 0, magnetos: c.magnetos, parkBrake: c.parkBrake ?? 0,
     },
     switches: { landing: Number(landing) },
     instruments: vehicle.readings ?? null, systems: vehicle.systems ?? null, date: vehicle.date ?? date, snapshot: s,

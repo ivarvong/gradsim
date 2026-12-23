@@ -9,7 +9,8 @@
 // frame B. Shapes [E] from photographs of 172N/P cabins. Signs: controls.pitch > 0 wheel back, controls.roll > 0
 // wheel turned right, controls.yaw > 0 right pedal forward, throttle / mixture 1 = pushed in, carbHeat 1 = pulled out.
 import { add, mul, mad, unit, cross, linspace, curve, roundRect, toFrame, IN, DEG } from "../../geom/kernel.js";
-import { PUSH_PULL, TRIM_WHEEL } from "./panel-layout.js";
+import { PUSH_PULL, TRIM_WHEEL, PARK_BRAKE } from "./panel-layout.js";
+import { PANEL } from "../../../../../aircraft/c172-geometry.js";
 import { YOKE, KNOBS, PEDALS } from "../../../../../aircraft/c172-cabin.js";
 import { P, S, FLOOR_WL, PANEL_N, PANEL_U, PANEL_R, panelFrame, onPanel, smoothTube } from "./cabin-kit.js";
 
@@ -81,9 +82,9 @@ export function generate(model) {
     p.rbox([0, 0, 0.011], [0.0155, 0.0155, 0.0095], 0.005, { frame: f, mat: M("ctlKnobBlack"), segs: 4 });
     p.lathe([[0.0042, 0], [0.008, 0.0005], [0.0085, 0.004]], { origin: f.o, axis: f.z, segs: 12, mat: M("ctlKnobBlack") });
   });
-  // Parking brake: a T-handle under the panel's left edge, pulled aft and down its own tube.
+  // Parking brake: a T-handle under the panel's foot, left of the pedestal, pulled aft and down its own tube.
   {
-    const o = onPanel(-17.2, -4.6, 0), ax = unit(add(mul(PANEL_N, 0.92), mul(PANEL_U, -0.38)));
+    const o = onPanel(PARK_BRAKE.bl, PARK_BRAKE.wl, 0), ax = unit(add(mul(PANEL_N, 0.92), mul(PANEL_U, -0.38)));
     const f = { o, x: PANEL_R, y: cross(ax, PANEL_R), z: ax };
     const pb = model.part("parkBrake", { ...I, anim: { slide: { axis: ax }, input: "controls.parkBrake", gain: 1.6 * IN, clamp: [0, 1.6 * IN] } });
     pb.tube([toFrame(f, [0, 0, -0.07]), toFrame(f, [0, 0, 0.035])], 0.004, { segs: 10, mat: M("chrome"), caps: "none" });
@@ -94,8 +95,7 @@ export function generate(model) {
   // ---- Pedestal, trim wheel, fuel selector -----------------------------------------------------------------------------
   {
     // The pedestal under the panel's middle: a moulded housing leaning aft, the trim wheel standing out of its left side.
-    // The wheel's axle: [GEOM] has it at FS 21.2, WL -9.2, where it would be buried in the housing's foot; raised 2.2 in
-    // so a third of the wheel stands out of the aft face, as on the aircraft.
+    // The wheel stands in the housing's top, about half of it out of the aft face [E, photograph of an F172].
     const top = onPanel(0, PANEL_WLB + 0.2, 0), hub = P(...TRIM_WHEEL.hub);
     const foot = P(22.6, 0, FLOOR_WL), ax = unit([top[0] - foot[0], top[1] - foot[1], 0]), fz = cross([0, 0, 1], ax);   // fz: the housing's aft face normal
     const f = { o: mad(foot, ax, 0), x: [0, 0, 1], y: ax, z: fz };
@@ -162,4 +162,4 @@ export function generate(model) {
   }
   void smoothTube;
 }
-const PANEL_WLB = -5.5;   // the panel's lower edge [GEOM PANEL.bottomWL]
+const PANEL_WLB = PANEL.bottomWL;

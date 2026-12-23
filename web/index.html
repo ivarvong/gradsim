@@ -79,6 +79,8 @@
   .sheet p { margin: 0; color: var(--dim); }
   .sheet .row { display: flex; gap: 8px; align-items: center; }
   .sheet .row > button { flex: 1 1 0; }
+  .sheet .field { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; color: var(--dim); }
+  .sheet .field input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 10px; font: 16px var(--mono); color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; }
   .sheet .lab { flex: 0 0 96px; color: var(--ink); font-weight: 600; }
   .sheet .val { font: 600 15px var(--mono); color: var(--ink); }
   #brief { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
@@ -375,6 +377,12 @@
   <div class="row"><button id="helpBtn" aria-label="The list of every key (the ? key, or F1)">All keys (?)</button><button id="mouseBtn" aria-label="Mouse yoke: the mouse moves the yoke, a click centres it (Backspace)">Mouse yoke off</button></div>
   <div class="row"><button id="assistBtn" aria-label="Auto-rudder: holds the centreline on the ground and the ball in the air (the \ key)">Auto-rudder on</button><button id="parkBtn" aria-label="Parking brake (Shift+B)">Parking brake off</button></div>
   <div class="row"><button id="holdBtn" aria-label="Attitude hold for the arrow keys: let go and the pitch and the bank stay (Shift+\)">Attitude hold (keys) on</button></div>
+  <section id="pilotSection">
+    <h2>Pilot</h2>
+    <div class="row"><label class="field">Your height<input id="pilotHeight" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="average" aria-describedby="pilotNote"></label>
+      <label class="field">Seat to eye (optional)<input id="pilotSitting" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="from height" aria-describedby="pilotNote"></label></div>
+    <p id="pilotNote" aria-live="polite"></p>
+  </section>
   <h2>Sound and motion</h2>
   <div class="row"><button id="muteBtn" aria-label="Sound on or off">Sound on</button><input id="volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume"></div>
   <div class="row"><button id="motionBtn" aria-label="Camera motion: the head's movement in the cockpit and the chase camera's lag. Full, reduced or off">Camera motion: full</button></div>

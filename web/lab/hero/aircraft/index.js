@@ -15,8 +15,9 @@ import { EYE as SR71_EYE, BOX as SR71_BOX } from "./sr71/cockpit.js";
 import { GEAR as SR71_GEAR, NAC as SR71_NAC, S_CG as SR71_SCG, TIP as SR71_TIP, LENGTH as SR71_LENGTH } from "./sr71/lines.js";
 import { fingerprint } from "./geom/pack.js";
 import { createAircraft as createNew } from "./render.js";
-import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL_FS, COWL } from "./c172/lines.js";
+import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL, COWL, noseLean } from "./c172/lines.js";
 import { CORE_EYE, LAMPS } from "../../../aircraft/c172-geometry.js";
+import { SR71_HERO_EYE } from "../../../camera.js";
 
 const QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
 const PHONE = QS.get("acphone") === "1";
@@ -82,11 +83,11 @@ export function buildC172(opts = {}, prepared = null) {
     let o = 0; for (const p of b.parts) { const n = p.positions.length / 3; for (let k = 0; k < n; k++) p.ids[k * 4 + 1] = ao.bytes[o + k]; o += n; }
     baked = { ao: true };
   } else if (ao) console.warn("[aircraft] the baked occlusion is not this geometry's (re-run bake/ao.mjs); drawing without it");
-  const tip = wingAt(Z(212)).le, tailEnd = skin(X(TAIL_FS), 0);
+  const tip = wingAt(Z(212)).le, tailEnd = [X(TAIL.rudderTe[1]), Y(72), 0], lampX = COWL.faceX + 0.02 - noseLean(COWL.faceX, COWL.lamps[0].c[1]);
   // Lamps: the modules' own where they model them, else placed from the lines (the shape of data/aircraft.js lights()).
   const lights = {
-    landing: { position: [COWL.faceX + 0.02, COWL.lamps[0].c[1], COWL.lamps[0].c[0]], direction: [Math.cos(0.07), -Math.sin(0.07), 0], candela: 100000, beamDeg: 14, lensRadius: 0.055 },
-    taxi: { position: [COWL.faceX + 0.02, COWL.lamps[1].c[1], COWL.lamps[1].c[0]], direction: [Math.cos(0.21), -Math.sin(0.21), 0], candela: 20000, beamDeg: 40, lensRadius: 0.055 },
+    landing: { position: [lampX, COWL.lamps[0].c[1], COWL.lamps[0].c[0]], direction: [Math.cos(0.07), -Math.sin(0.07), 0], candela: 100000, beamDeg: 14, lensRadius: 0.055 },
+    taxi: { position: [lampX, COWL.lamps[1].c[1], COWL.lamps[1].c[0]], direction: [Math.cos(0.21), -Math.sin(0.21), 0], candela: 20000, beamDeg: 40, lensRadius: 0.055 },
     navLeft: { position: [tip[0] - 0.1, tip[1], -Z(215)], color: [1, 0.05, 0.02], lensRadius: 0.05, luminance: 300 },
     navRight: { position: [tip[0] - 0.1, tip[1], Z(215)], color: [0.05, 1, 0.35], lensRadius: 0.05, luminance: 300 },
     navTail: { position: tailEnd, color: [1, 1, 1], lensRadius: 0.04, luminance: 300 },
@@ -156,9 +157,9 @@ export function buildSR71(opts = {}, prepared = null) {
     // The jets: the primary nozzle's exit inside each ejector (J58 afterburner nozzle about 1.1 m across at full
     // afterburner [E]), pointing aft.
     jets: [-1, 1].map((side) => ({ exit: [exitX + 0.5, y, side * SR71_NAC.z], axis: [-1, 0, 0], radius: 0.55 })),
-    // The drawn pilot's eye (sr71/cockpit.js EYE) and the core's (web/camera.js SR71_EYE_BODY): renderer.js moves the
+    // The drawn pilot's eye (sr71/cockpit.js EYE) and the core's (web/camera.js SR71_HERO_EYE): renderer.js moves the
     // cockpit view's camera by the difference, so the core's own eye, and every replay, stays where it was.
-    eye: raise(SR71_EYE), coreEye: [13.45, 0.9, 0], cabinBox: SR71_BOX.map(raise),
+    eye: raise(SR71_EYE), coreEye: [SR71_HERO_EYE[0], -SR71_HERO_EYE[2], 0], cabinBox: SR71_BOX.map(raise),
     stats: b.stats, triangles: b.stats.triangles, vertices: b.stats.vertices,
   };
   console.log(`[aircraft] SR-71 built ${b.stats.parts} parts, ${b.stats.triangles} triangles in ${(performance.now() - t0).toFixed(0)} ms`);

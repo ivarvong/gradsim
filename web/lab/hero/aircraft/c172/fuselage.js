@@ -16,13 +16,14 @@ export function generate(model) {
   const fus = model.part("fuselage");
   const ch = model.chart("fuselage", { kind: "fuselage" });
 
-  // ---- The grid: stations every 12 mm through the cabin (where the trims are), 30 mm elsewhere, the frames exactly.
-  const fine = 0.012 / Math.sqrt(d), coarse = 0.03 / Math.sqrt(d);
+  // ---- The grid: stations every 15 mm through the cabin (where the trims are), 30 mm on the cowl, 90 mm on the
+  // tailcone (its lines are straight: lines.js [NASA]), the frames exactly.
+  const fine = 0.015 / Math.sqrt(d), coarse = 0.03 / Math.sqrt(d);
   const xs = merge([
     cosspace(X(NOSE_FS), X(NOSE_FACE_FS), 12).map((x) => x),
     linspace(X(4), X(NOSE_FS), Math.round((X(NOSE_FS) - X(4)) / coarse)),
     linspace(X(113), X(4), Math.round((X(4) - X(113)) / fine)),
-    linspace(X(TAIL_FS), X(113), Math.round((X(113) - X(TAIL_FS)) / coarse)),
+    linspace(X(TAIL_FS), X(113), Math.round((X(113) - X(TAIL_FS)) / (3 * coarse))),
     FRAMES.map((f) => X(f)),
   ], 1e-4);
   const NG = Math.round(132 * Math.sqrt(d));

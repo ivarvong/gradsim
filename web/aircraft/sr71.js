@@ -15,6 +15,7 @@ import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { OCT_GLSL, uploadModel, chooseLevel, hingeMatrix, loadAircraftModel, PBR_GLSL, METAL_F0 } from "../gfx/model.js";
 import { createCockpit, sr71Cockpit } from "./cockpit.js";
+import { SR71_EYE_BODY } from "../camera.js";
 
 const D = Math.PI / 180;
 /** Control travel, CHOSEN (the flight manual's figures were not found): elevons 20 degrees either way in pitch and roll
@@ -270,9 +271,9 @@ export function createSr71(gl, base = "aircraft/") {
 
   const modelM = new Float32Array(16), parts = new Float32Array(16 * 16), vp = new Float32Array(16);
   const gl3 = (v) => [v[1], -v[2], -v[0]];
-  /** Model matrix from the vehicle's body camera: the centre of gravity is the eye less the model's eye offset. */
+  /** Model matrix from the vehicle's body camera: the model's origin is the point the core reports as the eye, less where that point is on the model (camera.js). */
   function pose(veh) {
-    const bd = veh.body, fwd = gl3(bd.fwd), right = gl3(bd.right), down = gl3(bd.down), eye = gl3(bd.eye), e = header.eye_body;
+    const bd = veh.body, fwd = gl3(bd.fwd), right = gl3(bd.right), down = gl3(bd.down), eye = gl3(bd.eye), e = SR71_EYE_BODY;
     const cg = [0, 1, 2].map((i) => eye[i] - (fwd[i] * e[0] + right[i] * e[1] + down[i] * e[2]));
     modelM.set([...fwd, 0, ...right, 0, ...down, 0, ...cg, 1]);
   }
