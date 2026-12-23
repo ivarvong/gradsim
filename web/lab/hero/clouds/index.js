@@ -314,6 +314,8 @@ fn cloudShadowTau(xz: vec2f, h: f32) -> f32 {
   let L = i32(CSU.on.y);   // the finished pair of layers (the other pair is being redrawn, a strip a frame)
   if (ea < 1.0) { v = textureSampleLevel(cloudShadowT, ${sampler}, a, L, 0.0); }
   if (ea > 0.85) { v = mix(v, textureSampleLevel(cloudShadowT, ${sampler}, b, L + 1, 0.0), clamp((ea - 0.85) / 0.15, 0.0, 1.0)); }
+  // Past the outer map (100 km from the eye: seen from altitude) the clamped edge drew stripes of shadow to the horizon.
+  v.r *= 1.0 - smoothstep(0.94, 1.0, max(abs(b.x - 0.5), abs(b.y - 0.5)) * 2.0);
   if (v.r < 1e-4) { return 0.0; }
   let m = v.g / v.r; let sd = sqrt(max(v.b / v.r - m * m, 0.0));
   let w = max(1.732 * sd, 15.0 / CSU.on.w);
