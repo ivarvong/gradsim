@@ -251,7 +251,7 @@ export function pilotFraming(height = null, sitting = null) {
  *   SR71_PILOT      that model's pilot (bake/aircraft.py header `eye_body`), and SR71_SHIFT from the one to the other.
  *   SR71_HERO_EYE   the core's point in the WebGPU model's axes, whose origin is at FS 900 (lab/hero/aircraft/sr71/lines.js); that
  *                   renderer moves the camera to its own seat (renderer.js viewOf).
- * Both pilots then sit at FS 350 to 351. SR71_CONTACT_Z: the drawn wheels under either model's origin.
+ * The baked model's pilot then sits at FS 351; the WebGPU model's, measured in photographs, at FS 286. SR71_CONTACT_Z: the drawn wheels under either model's origin.
  */
 export const SR71_CORE = Object.freeze({ eye: 230, mains: 920, up: 0.9, rest: 2.05 });
 export const SR71_CONTACT_Z = 1.9, SR71_MAINS_X = -1.0;
@@ -269,7 +269,7 @@ export const SR71_HERO_EYE = [(900 - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z];
  */
 export const SR71_TILT = 2.4 * Math.PI / 180;
 export function levelSr71(body, out = { eye: [0, 0, 0], fwd: [0, 0, 0], right: body.right, down: [0, 0, 0] }) {
-  const c = Math.cos(SR71_TILT), s = Math.sin(SR71_TILT), wheels = [SR71_MAINS_X, SR71_CONTACT_Z], E = SR71_HERO_EYE;
+  const c = Math.cos(SR71_TILT), s = Math.sin(SR71_TILT), wheels = [(900 - 934) * IN, SR71_CONTACT_Z], E = SR71_HERO_EYE;
   for (let i = 0; i < 3; i++) {
     const f = body.fwd[i], d = body.down[i], F = f * c + d * s, D = d * c - f * s;
     out.eye[i] = body.eye[i] + f * (wheels[0] - E[0]) + d * (wheels[1] - E[2]) + F * (E[0] - wheels[0]) + D * (E[2] - wheels[1]);

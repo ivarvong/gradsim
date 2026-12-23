@@ -343,8 +343,7 @@ function solids(P, M, cells, { sheet, uvOf, screw, ccw }) {
     for (const t of [0.12, 0.5, 0.8]) gl.lathe([[0.0105, -0.002], [0.0108, 0], [0.0105, 0.002]], { origin: lerp(c, e, t), axis: body, segs: 18, mat: M("ckBezel") });
     slab(gl, K["bracket" + s], 0.008, "ckBlack");
   }
-  // Its length ahead is in no photograph. INFERRED, 60 mm: a longer one hides the aim point on final from any eye the canopy has room for (docs/pilot-eye.md).
-  slab(gl, K.hood, 0.06, "ckGlare", { bevel: 0.002 });
+  slab(gl, K.hood, 0.13, "ckGlare", { bevel: 0.002 });
   // The coaming: black skin from the panels' top edges out to the sills.
   const skirt = (top, low) => gl.surface((u, v) => { const g = (line) => { const t = u * (line.length - 1), k = Math.min(line.length - 2, Math.floor(t)); return lerp(line[k], line[k + 1], t - k); }; return lerp(w(g(top)), w(g(low)), v); }, linspace(0, 1, 24), linspace(0, 1, 6), { mat: M("ckGlare"), double: true });
   const edge = (key, ids) => ids.map((k) => { const [x, y] = D.PLATES[key][k], [o, a, b, n] = D.PLANES[key]; return o.map((q, j) => q + a[j] * x + b[j] * y + n[j] * 10); });
