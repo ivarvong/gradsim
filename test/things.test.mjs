@@ -6,6 +6,7 @@ import { generateTree, forestForms, hemiOctEncode, hemiOctDecode, frameBlend, as
 import { formColours } from "../web/gfx/forest.js";
 import { forestIndex, FOREST_CELL, FOREST_SUB } from "../web/layers/objects.js";
 import { c172Mesh, surfaceTransforms, TRAVEL, naca } from "../web/layers/aircraft.js";
+import { IN, REF_FS, REF_WL, TAIL } from "../web/aircraft/c172-geometry.js";
 import { viewCamera, centreOfGravity, EYE_BODY } from "../web/camera.js";
 
 test("shadow cascades: practical splits, rotation-invariant spheres, texel-snapped matrices", () => {
@@ -122,7 +123,9 @@ test("aircraft: the 172's span, length, track and propeller; outward normals; hi
   assert.ok(Math.abs((y1 - y0) - 10.92) < 0.05, `span ${y1 - y0}`);
   assert.ok(Math.abs((x1 - x0) - 8.2) < 0.25, `length ${x1 - x0}`);
   assert.ok(Math.abs(z1 - 1.20) < 0.02, `wheels touch at ${z1}`);
-  assert.ok(z1 - z0 > 2.4 && z1 - z0 < 2.8, `height ${z1 - z0}`);
+  // The published 2.68 m is for the aircraft as it stands, a little nose up; the measured fin is 2.87 m over level wheels.
+  const height = (deg) => { const s = Math.sin(deg * Math.PI / 180), c = Math.cos(deg * Math.PI / 180); let top = Infinity, low = -Infinity; for (let i = 0; i < n; i++) { const h = v[i * 11 + 2] * c - v[i * 11] * s; top = Math.min(top, h); low = Math.max(low, h); } return low - top; };
+  assert.ok(Math.abs(height(0) - 2.87) < 0.05, `height ${height(0)}`); assert.ok(height(0.5) > 2.68 && height(3) < 2.68, `standing ${height(0.5)} to ${height(3)}`);
   // Triangle winding agrees with the vertex normals (front faces outside).
   let agree = 0;
   for (let k = 0; k < m.indices.length; k += 3) {
@@ -135,11 +138,11 @@ test("aircraft: the 172's span, length, track and propeller; outward normals; hi
   // Control surfaces: full back stick raises the elevator's trailing edge by the TCDS travel.
   const T = surfaceTransforms(1, 0, 0), e = 3 * 16;
   const apply = (o, p) => [0, 1, 2].map((i) => T[o + i] * p[0] + T[o + 4 + i] * p[1] + T[o + 8 + i] * p[2] + T[o + 12 + i]);
-  const hingeX = -4.40 - 0.58 * 1.15, te = apply(e, [hingeX - 0.5, 0, -0.33]);
-  assert.ok(te[2] < -0.33, "elevator trailing edge goes up (negative z) with back stick");
-  assert.ok(Math.abs(Math.atan2(-0.33 - te[2], hingeX - te[0]) - TRAVEL.elevatorUp) < 1e-6);
-  const hp = apply(e, [hingeX, 1, -0.33]);
-  assert.ok(Math.abs(hp[0] - hingeX) < 1e-5 && Math.abs(hp[2] + 0.33) < 1e-5);
+  const hingeX = (REF_FS - TAIL.hHingeFS) * IN, hingeZ = (REF_WL - TAIL.hWL) * IN, te = apply(e, [hingeX - 0.5, 0, hingeZ]);
+  assert.ok(te[2] < hingeZ, "elevator trailing edge goes up (negative z) with back stick");
+  assert.ok(Math.abs(Math.atan2(hingeZ - te[2], hingeX - te[0]) - TRAVEL.elevatorUp) < 1e-6);
+  const hp = apply(e, [hingeX, 1, hingeZ]);
+  assert.ok(Math.abs(hp[0] - hingeX) < 1e-5 && Math.abs(hp[2] - hingeZ) < 1e-5);
   // Right roll: right aileron trailing edge up, left down.
   const R = surfaceTransforms(0, 1, 0);
   const ap = (o, p) => [0, 1, 2].map((i) => R[o + i] * p[0] + R[o + 4 + i] * p[1] + R[o + 8 + i] * p[2] + R[o + 12 + i]);
