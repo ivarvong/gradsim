@@ -138,6 +138,9 @@ export const droop = (s, z) => {
   return 0.05 * clamp((s - 17.6) / 1.2) * w * w * k;
 };
 
+/** The navigation lights [E: at the tips' leading corners and the tail cone's end; none is lit or clear in a photograph]: [s, h, z]. */
+export const LAMP = { get tip() { const s = TIP.le + 0.78; return [s, hRef(s) - droop(s, HALF_SPAN - 0.01), HALF_SPAN]; }, tail: [LENGTH, -0.15, 0] };
+
 // ---- Fuselage body ----------------------------------------------------------------------------------------------------
 // A circular fuselage carrying the chines as fairings [SRC: Merlin p. 17], 1.626 m across at its largest [SRC: Kock
 // Table I p. 20]. The chines and the wing lie in one plane, which falls 1.15 deg going aft of the photographs' level [P976: the
@@ -196,7 +199,7 @@ export const NAC = {
   z: 170 * IN, h: 0.0, rMax: 36 * IN,
   lip: 17.51, rLip: 0.7462, exit: 29.00, rExit: 0.729,
   seam: 27.95,                                   // the ejector's joint with the barrel [P976]
-  blowIn: { s0: 26.32, s1: 26.85 },              // the row of blow-in doors ahead of it [P976]
+  blowIn: { s0: 26.36, s1: 26.87 },              // the row of blow-in doors ahead of it [P976]
   spike: { tip: [15.07, -0.163, 4.027], through: [17.51, 0.020, 4.172] },   // [s, h, z] of its tip, forward, and a point on its axis
   spikeTip: 15.07, spikeTravel: 0.862 * 0.7462, spikeRMax: 0.606,
 };

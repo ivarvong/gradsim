@@ -17,9 +17,15 @@ export const MATERIALS = [
 export const SPIKE = [[0, 0], [0.05, 0.0115], [1.0, 0.231], [1.7, 0.393], [2.1, 0.478], [2.5, 0.546], [2.8, 0.583], [3.1, 0.602], [3.35, 0.606], [3.7, 0.598], [4.3, 0.555], [4.9, 0.48]];
 const BLEED = [2.98, 3.22];   // the porous band, distance aft of the tip [E: PHOTO, a ring of slots just ahead of the widest circle]
 /** The blow-in doors: a row round the barrel ahead of the ejector, hinged at their front edges and hanging open on the ground
- *  [P976]: their middles' angles (deg up from outboard; seen on the upper half, both sides) and half-widths. The lower half's are
- *  the same row carried on [E]; the stub fin stands in the gap at the top. */
-export const DOORS = { at: [19, 45.5, 72, 134.5, 161, 187.5, 214, 240.5, 267, 293.5, 320, 346.5], half: 7.6, depth: 0.13 };
+ *  [P976, projected onto the barrel from four sides]: their middles' angles (deg up from outboard) and half-widths. Fifteen on a
+ *  22.2 deg pitch with a gap for the stub fin; the eight on the upper half are seen, the lower ones carry the row on [E]. */
+export const DOORS = { at: Array.from({ length: 15 }, (_, k) => (127.7 + 22.164 * k) % 360), half: 7.7, depth: 0.13 };
+/** The barrel's louvred openings [P976: from the left and from ahead]: stations, and angles as above. The bypass's ring, and
+ *  three groups of three behind it. What the lower half has, no photograph shows. */
+export const VENTS = [
+  { s: [[19.41, 19.67]], at: [[28, 47.5], [54.4, 84.5], [111.5, 153.5], [157.7, 177]] },
+  { s: [[20.33, 20.53], [20.57, 20.91], [20.97, 21.29]], at: [[28, 48], [89, 109.6], [156.7, 177]] },
+];
 
 export function generate(model) {
   const D = Math.sqrt(model.detail), M = (n) => model.mat(n);

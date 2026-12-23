@@ -12,7 +12,8 @@ import { build, attachModel } from "./c172/build.js";
 import { build as buildSr71Parts, attachModel as attachSr71 } from "./sr71/build.js";
 import { SHADING as SR71_SHADING } from "./sr71/hero-shade.js";
 import { EYE as SR71_EYE, BOX as SR71_BOX } from "./sr71/cockpit.js";
-import { GEAR as SR71_GEAR, NAC as SR71_NAC, S_CG as SR71_SCG, TIP as SR71_TIP, LENGTH as SR71_LENGTH } from "./sr71/lines.js";
+import { NAC as SR71_NAC, nacCentre, S_CG as SR71_SCG, LAMP as SR71_LAMP } from "./sr71/lines.js";
+import { hangPart, hangPose, hung, turned } from "./sr71/rig.js";
 import { fingerprint } from "./geom/pack.js";
 import { createAircraft as createNew } from "./render.js";
 import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL, COWL, noseLean } from "./c172/lines.js";
@@ -108,15 +109,12 @@ export function buildC172(opts = {}, prepared = null) {
 }
 
 /** The SR-71A (sr71/build.js) in the hero renderer's model shape. Its lines put the origin at F.S. 900 on the wing
- *  plane; the core's SR-71 has its centre of gravity 1.9 m above the ground contact (web/camera.js SR71_CONTACT_Z), so
- *  every point is raised by that difference and the gear stands where the physics' does. No propeller; two jets
+ *  plane; sr71/rig.js hangs the whole on the physics, its wheels level on the ground the core stands on. No propeller; two jets
  *  (render.js plumes), the gear shown or stowed by state.gear, its own surfaces (sr71/hero-shade.js). */
-export const SR71_CONTACT_Z = 1.9;
 const SR71_LODS = [0.25, 0.05];   // 0.34 M and 0.09 M triangles under the top tier's 1.24 M
 export function buildSR71(opts = {}, prepared = null) {
   const t0 = performance.now();
   const b = prepared ? attachSr71(prepared) : buildSr71Parts({ detail: opts.detail ?? DETAIL });
-  const dy = -SR71_CONTACT_Z - SR71_GEAR.groundH;
   // Retraction [E: PHOTO, TMX2880: the mains fold inboard into the body, the nose leg forward]: each leg hinges at its
   // trunnion (its highest point, where it meets the well's roof), driven by state.gear (1 down, 0 up; renderer.js runs
   // it over 8 s). The ease keeps the start and the end gentle; past 92 deg a leg is inside the skin.
@@ -130,36 +128,34 @@ export function buildSR71(opts = {}, prepared = null) {
     p.anim = m[1] === "Nose" ? { hinge: { point, axis: [0, 0, -1] }, input: "gear", map: ease.map(([g, u]) => [g, -u * 1.6]) }
       : { hinge: { point, axis: [1, 0, 0] }, input: "gear", map: ease.map(([g, u]) => [g, side * u * 1.6]) };
   }
-  for (const p of b.parts) for (let k = 1; k < p.positions.length; k += 3) p.positions[k] += dy;
-  for (const p of b.parts) { if (p.bounds) { p.bounds.min[1] += dy; p.bounds.max[1] += dy; } }
-  // A pose M about the lines' origin, about the raised one: q' = M (q - d) + d, d = (0, dy, 0).
-  const up = (m) => { const o = new Float32Array(m); o[12] = m[12] - m[4] * dy; o[13] = m[13] - m[5] * dy + dy; o[14] = m[14] - m[6] * dy; return o; };
+  for (const p of b.parts) hangPart(p);
   // Stowed gear: the legs and the open wells hidden, the closed doors shown (and the reverse with the gear down).
   for (const p of b.parts) {
     if (/^gear(Main[LR]|Nose)$|Well/.test(p.name)) p.showIf = (s) => (s.gear ?? 1) > 0.01;
     else if (p.name === "dragChute") p.showIf = (s) => (s.chute ?? 0) > 0.001;
     else if (p.name === "gearDoorsUp") p.showIf = (s) => (s.gear ?? 1) <= 0.01;
   }
-  const raise = (q) => [q[0], q[1] + dy, q[2]];
-  const exitX = SR71_SCG - SR71_NAC.exit, y = SR71_NAC.h + dy;
-  const tipX = SR71_SCG - SR71_TIP.le;
+  const at = (s, h, z) => hung([SR71_SCG - s, h, z]), nav = ([s, h, z], side) => at(s, h, side * z);
   const model = {
     generation: 2, type: "sr71", baked: null, frame: "B: x forward, y up, z right; metres from the centre of gravity",
     parts: b.parts, materials: b.materials, charts: b.charts, meta: b.meta, shading: QS.get("acms") === "0" ? null : SR71_SHADING,   // ?acms=0: the plain materials (cost)
-    pose: (state) => { const m = b.pose(state); for (const k of Object.keys(m)) m[k] = up(m[k]); return m; },
+    pose: (state) => { const m = b.pose(state); for (const k of Object.keys(m)) m[k] = hangPose(m[k]); return m; },
     // Nav lights at the tips and on the tail cone [E: PHOTO]; no landing lamp drawn as a beam (the SR-71's are in the
     // gear doors: not modelled).
-    lights: { navLeft: { position: [tipX, dy, -SR71_TIP.z], color: [1, 0.05, 0.02], lensRadius: 0.04, luminance: 300 },
-      navRight: { position: [tipX, dy, SR71_TIP.z], color: [0.05, 1, 0.35], lensRadius: 0.04, luminance: 300 },
-      navTail: { position: [SR71_SCG - SR71_LENGTH, dy + 0.2, 0], color: [1, 1, 1], lensRadius: 0.04, luminance: 300 },
-      panelFlood: (b.lights.panelFlood ?? []).map((l) => ({ ...l, position: raise(l.position) })) },
+    lights: { navLeft: { position: nav(SR71_LAMP.tip, -1), color: [1, 0.05, 0.02], lensRadius: 0.04, luminance: 300 },
+      navRight: { position: nav(SR71_LAMP.tip, 1), color: [0.05, 1, 0.35], lensRadius: 0.04, luminance: 300 },
+      navTail: { position: nav(SR71_LAMP.tail, 1), color: [1, 1, 1], lensRadius: 0.04, luminance: 300 },
+      panelFlood: (b.lights.panelFlood ?? []).map((l) => ({ ...l, position: hung(l.position) })) },
     propDisc: null,
     // The jets: the primary nozzle's exit inside each ejector (J58 afterburner nozzle about 1.1 m across at full
     // afterburner [E]), pointing aft.
-    jets: [-1, 1].map((side) => ({ exit: [exitX + 0.5, y, side * SR71_NAC.z], axis: [-1, 0, 0], radius: 0.55 })),
+    jets: [-1, 1].map((side) => {
+      const e = SR71_NAC.exit, a = nacCentre(e - 1.5), c = nacCentre(e - 0.5), n = Math.hypot(1, c.h - a.h, c.z - a.z);
+      return { exit: at(e - 0.5, c.h, side * c.z), axis: turned([-1 / n, (c.h - a.h) / n, side * (c.z - a.z) / n]), radius: 0.55 };
+    }),
     // The drawn pilot's eye (sr71/cockpit.js EYE) and the core's (web/camera.js SR71_HERO_EYE): renderer.js moves the
     // cockpit view's camera by the difference, so the core's own eye, and every replay, stays where it was.
-    eye: raise(SR71_EYE), coreEye: [SR71_HERO_EYE[0], -SR71_HERO_EYE[2], 0], cabinBox: SR71_BOX.map(raise),
+    eye: hung(SR71_EYE), coreEye: [SR71_HERO_EYE[0], -SR71_HERO_EYE[2], 0], cabinBox: SR71_BOX.map((q, k) => hung(SR71_BOX[0].map((a, i) => (a + SR71_BOX[1][i]) / 2)).map((c, i) => c + q[i] - (SR71_BOX[0][i] + SR71_BOX[1][i]) / 2)),
     stats: b.stats, triangles: b.stats.triangles, vertices: b.stats.vertices,
   };
   console.log(`[aircraft] SR-71 built ${b.stats.parts} parts, ${b.stats.triangles} triangles in ${(performance.now() - t0).toFixed(0)} ms`);

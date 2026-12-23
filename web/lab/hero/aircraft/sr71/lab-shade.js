@@ -14,15 +14,20 @@
 import { MATERIALS } from "./materials.js";
 import { MODULES } from "./build.js";
 import { S_CG, TIP, DELTA, NAC, ELEVONS, FIN, edgeZ, hingeS, teS } from "./lines.js";
+import { VENTS } from "./nacelle.js";
+import { spline1 } from "../geom/kernel.js";
 import { ATLAS, PLACE } from "./livery.js";
 
 const CANT = Math.atan2(FIN.LB[2] - FIN.LT[2], FIN.LT[1] - FIN.LB[1]);
+const DEG = Math.PI / 180;
 const MAXM = 32;   // the hosts' material tables hold at most this many (render.js MAX_MATERIALS is larger)
 const f = (v) => { const s = Number(v).toFixed(5); return s.includes(".") ? s : s + ".0"; };
 const arr = (name, a) => `var<private> ${name}: array<f32, ${a.length}> = array<f32, ${a.length}>(${a.map(f).join(", ")});`;
 const v3 = (a) => `vec3f(${a.map(f).join(", ")})`;
 // Deterministic jitter for the seam layout (no Math.random).
 const jit = (k) => { const x = Math.sin(k * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
+
+const longSeam = spline1([0, 4.1, 5.5, 7, 10, 13, 16, 19, 22, 32], [0.30, 0.50, 0.60, 0.62, 0.64, 0.65, 0.68, 0.70, 0.70, 0.70], "mono");
 
 /** The SR-71's surface function as WGSL: fn sr71(ids, p (body), uv, N0 (body normal), fw) -> SR. It reads the host's
  *  material table `M.m` and the markings' atlas `artT` through the host's sampler `sampler`. The aircraft lab
@@ -32,15 +37,22 @@ export function sr71Wgsl({ sampler = "artS" } = {}) {
   const MI = (n) => { const k = names.indexOf(n); if (k < 0) throw new Error("sr71 lab: no material " + n); return `${k}u`; };
   // The planform's edge sampled for the shader (0 .. the tip's leading edge).
   const NE = 160, dsE = TIP.le / NE, edge = Array.from({ length: NE + 1 }, (_, k) => edgeZ(k * dsE));
-  // Panel seams: stations every 0.55..1.0 m along the airframe; ribs every 0.5..0.8 m across the wing [E: PHOTO].
+  // Panel seams: stations every 0.55..1.0 m along the airframe; ribs every 0.5..0.8 m across the wing [E: at 2 cm a pixel the
+  // photographs of 61-7976 show no seam ACROSS the skins strongly enough to place; the long ones below are measured].
   const st = []; for (let s = 0.9, k = 0; s < 32; k++) { st.push(s); s += 0.55 + 0.45 * jit(k); }
   const rb = []; for (let z = 1.15, k = 0; z < 8.6; k++) { rb.push(z); z += 0.5 + 0.3 * jit(k + 100); }
+  // The long seam along each side of the body [P976: three photographs, 3 cm]: half-breadth by station.
+  const LS = Array.from({ length: 16 }, (_, k) => longSeam(k * 2));
+  const walkS = PLACE.walk.map((r) => r[0]), walkZ = PLACE.walk.map((r) => r[1]);
   const el = ELEVONS.map((e) => [hingeS(e, e.z0), hingeS(e, e.z1), e.z0, e.z1]);
   const wgsl = /* wgsl */`
 // ---- SR-71 (sr71/lab-shade.js) ----------------------------------------------------------------------------------------
 ${arr("SR_EDGE", edge)}
 ${arr("SR_ST", st)}
 ${arr("SR_RB", rb)}
+${arr("SR_LS", LS)}
+${arr("SR_WS", walkS)}
+${arr("SR_WZ", walkZ)}
 const SR_SCG: f32 = ${f(S_CG)};
 const SR_EDS: f32 = ${f(dsE)};
 const SR_TIPLE: f32 = ${f(TIP.le)};
@@ -72,6 +84,8 @@ fn srSeams(which: i32, x: f32) -> vec2f {
 }
 // A seam's darkness at distance d (m): a 1.2 mm line, its strength fading as the pixel outgrows it.
 fn srLine(d: f32, fw: f32, w: f32) -> f32 { let ww = max(w, fw * 0.75); return smoothstep(ww, ww * 0.3, d) * min(1.0, w / ww * 1.6); }
+// How much of a pixel of footprint fw a box covers: b = (x0, x1, y0, y1).
+fn srBox(q: vec2f, b: vec4f, fw: f32) -> f32 { let c = clamp((min(q - b.xz, b.yw - q)) / max(fw, 1e-5) + 0.5, vec2f(0.0), vec2f(1.0)); return c.x * c.y; }
 fn srTri(x: f32) -> f32 { return abs(fract(x) - 0.5) * 2.0; }
 // The SR-71's surfaces: what this pixel is, given the material, the zone (ids.w: build.js ZONE) and the body position.
 fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
@@ -89,13 +103,25 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
     let onWing = (zone == 0u || zone == 1u) && az > 1.05;
     if (onWing) { rq = srSeams(1, az); }
     else if (zone == 0u) {
-      let bands = array<f32, 3>(0.0, 0.34, 0.72);
+      let ls = clamp(s * 0.5, 0.0, 14.99);
+      let bands = array<f32, 2>(0.0, mix(SR_LS[u32(ls)], SR_LS[u32(ls) + 1u], fract(ls)));
       var d = 1e3; var k2 = 0.0;
-      for (var k = 0; k < 3; k++) { let e = az - bands[k]; d = min(d, abs(e)); if (e > 0.0) { k2 = f32(k + 1); } }
+      for (var k = 0; k < 2; k++) { let e = az - bands[k]; d = min(d, abs(e)); if (e > 0.0) { k2 = f32(k + 1); } }
       rq = vec2f(d, k2 + 10.0);
     }
     let rowKey = rq.y + select(0.0, 37.0, p.z < 0.0) + f32(zone) * 7.0;
-    let sq = srSeams(0, s + 0.42 * (srHash(vec2f(rowKey, 3.3)) - 0.5));
+    var sq = srSeams(0, s + 0.42 * (srHash(vec2f(rowKey, 3.3)) - 0.5));
+    // The nacelle's aft rings and the ejector's twelve flaps [P976]: uv is (station, angle up from outboard) there.
+    let barrel = zone == 2u && uv.x > 17.0; var rivets = 0.0;
+    if (barrel && s > ${f(NAC.blowIn.s0 - 0.4)}) {
+      let d0 = abs(s - ${f(NAC.blowIn.s0)}); let d1 = abs(s - ${f(NAC.blowIn.s1)}); let d2 = abs(s - ${f(NAC.seam)}); let d3 = abs(s - ${f(NAC.exit - 0.07)});
+      sq = vec2f(min(min(d0, d1), min(d2, d3)), select(select(40.0, 41.0, s > ${f(NAC.blowIn.s0)}), 42.0, s > ${f(NAC.seam)}));
+      if (s > ${f(NAC.seam)}) { let q = uv.y / 0.5235988; let k = floor(q + 0.5); rq = vec2f(abs(q - k) * 0.5235988 * 0.8, floor(q) + 20.0); }
+      // Rivets, 3 cm apart, along the rings and the flaps' edges.
+      let ar = uv.y * 0.8 / 0.03; let sr = s / 0.03; let e2 = abs(rq.x - 0.022);
+      let dr = vec2f((fract(ar) - 0.5) * 0.03, min(abs(d2 - 0.02), abs(d3 - 0.0))); let dq = vec2f((fract(sr) - 0.5) * 0.03, select(1.0, e2, s > ${f(NAC.seam)}));
+      rivets = smoothstep(0.004, 0.0025, min(length(dr), length(dq))) * clamp(1.5 - fw / 0.004, 0.0, 1.0);
+    }
     let under = select(0.0, 1.0, N0.y < -0.2);
     let cell = vec2f(sq.y + f32(zone) * 61.0 + under * 131.0, rowKey);
     let h1 = srHash(cell); let h2 = srHash(cell + 17.3); let h3 = srHash(cell + 41.9);
@@ -112,7 +138,7 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
     let wv = vec2f(srNoise(vec2f(p.x, p.z) * 1.7 + cell * 3.1), srNoise(vec2f(p.z, p.x) * 1.7 + cell * 5.7)) - 0.5;
     r.n = normalize(r.n + (vec3f(wv.x, 0.0, wv.y) - N0 * dot(vec3f(wv.x, 0.0, wv.y), N0)) * 0.035);
     // ---- Seams.
-    let seam = max(srLine(sq.x, fw, 0.0012), srLine(rq.x, fw, 0.0012));
+    let seam = max(max(srLine(sq.x, fw, 0.0012), srLine(rq.x, fw, 0.0012)), rivets * 0.6);
     // ---- The radar-absorbing edge panels: a band along the chines and the leading edges (0.30 m deep, saw-toothed
     // 0.10 m on a 0.32 m pitch), and the trailing edges (0.14 m) [SRC: Merlin p. 16, 19; E: widths].
     var ram = 0.0; var rseam = 0.0;
@@ -132,10 +158,11 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
     r.rough = mix(r.rough, 0.58, ram); r.coat = r.coat * (1.0 - 0.6 * ram); r.sheen = mix(r.sheen, 0.06, ram);
     let lines = max(seam, rseam);
     r.albedo = r.albedo * (1.0 - 0.6 * lines); r.occ = r.occ * (1.0 - 0.5 * lines); r.rough = mix(r.rough, 0.8, lines); r.coat = r.coat * (1.0 - lines);
-    // ---- The beads: chordwise ridges on a 75 mm pitch, 40 mm wide, 1.6 mm high [E: PHOTO; SRC: Merlin p. 17], fading
+    // ---- The beads: chordwise ridges on a 74 mm pitch [P976: eleven patches in three photographs, 73 to 76], 40 mm wide,
+    // 1.6 mm high [E: PHOTO; SRC: Merlin p. 17], fading
     // out 60 mm short of each panel's station seams.
     if (mi == ${MI("ironBallCorr")}) {
-      let P = 0.075; let u = az / P; let q = fract(u) - 0.5;
+      let P = 0.074; let u = az / P; let q = fract(u) - 0.5;
       let w = 0.27; let k = clamp(q / w, -1.0, 1.0);
       let A = 0.0016 * smoothstep(0.015, 0.06, sq.x) * clamp(1.5 - fw * 3.0 / P, 0.0, 1.0);
       // h = A cos^2(pi k / 2) inside the bead, 0 between: dh/dz = -A pi/(2 w P) sin(pi k).
@@ -196,15 +223,41 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
         let a = vec4f(${ATLAS.serial.map(f).join(", ")});
         cov = textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(u, v), log2(max(1.0, fw / (${f((PLACE.serial.eta[1] - PLACE.serial.eta[0]) / ((ATLAS.serial[3] - ATLAS.serial[1]) * ATLAS.H))})))).a;
       }
-    } else if (zone == 0u && abs(N0.z) > 0.35) {
-      for (var k = 0; k < 2; k++) {
-        var s0 = ${f(PLACE.usaf.s[0])}; var s1 = ${f(PLACE.usaf.s[1])}; var hc = ${f(PLACE.usaf.h)}; var hh = ${f(PLACE.usaf.height)}; var a = vec4f(${ATLAS.usaf.map(f).join(", ")});
-        if (k == 1) { s0 = ${f(PLACE.star.s[0])}; s1 = ${f(PLACE.star.s[1])}; hc = ${f(PLACE.star.h)}; hh = ${f(PLACE.star.height)}; a = vec4f(${ATLAS.star.map(f).join(", ")}); }
-        let t = (s - s0) / (s1 - s0); let v = (hc + hh * 0.5 - p.y) / hh;
+    } else if (zone == 2u && uv.x > 17.0 && s < 21.4) {
+      // The nacelle's openings, louvred and dark [P976, nacelle.js VENTS].
+      let d = uv.y * 0.81; var v = 0.0;   // along the barrel (m)
+${VENTS.flatMap(({ s, at }) => s.flatMap(([a, b]) => at.map(([c, d]) => `      v = max(v, srBox(vec2f(s, d), vec4f(${[a, b, c * DEG * 0.81, d * DEG * 0.81].map(f).join(", ")}), fw));`))).join("
+")}
+      r.albedo = r.albedo * (1.0 - 0.72 * v); r.rough = mix(r.rough, 0.8, v); r.coat = r.coat * (1.0 - v); r.occ = r.occ * (1.0 - 0.45 * v);
+    } else if ((zone == 0u || zone == 1u) && N0.y > 0.05 && s > 4.6 && s < 28.6) {
+      if (s < 5.4) {
+        // The rescue arrow: its box points forward on both sides, its letters read from outside.
+        let t = (s - ${f(PLACE.rescue.s[0])}) / ${f(PLACE.rescue.s[1] - PLACE.rescue.s[0])}; let v = (az - ${f(PLACE.rescue.z[0])}) / ${f(PLACE.rescue.z[1] - PLACE.rescue.z[0])};
         if (t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) {
-          let u = select(t, 1.0 - t, p.z > 0.0);
-          cov = max(cov, textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(u, v), log2(max(1.0, fw / (hh / ((a.w - a.y) * ${f(ATLAS.H)}))))).a);
+          let a = vec4f(${ATLAS.arrow.map(f).join(", ")}); let b = vec4f(${ATLAS.rescue.map(f).join(", ")}); let l = log2(max(1.0, fw / ${f((PLACE.rescue.s[1] - PLACE.rescue.s[0]) / 1024)}));
+          cov = max(textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(t, v), l).a, textureSampleLevel(artT, artS, b.xy + (b.zw - b.xy) * vec2f(select(t, 1.0 - t, p.z > 0.0), v), l).a);
         }
+      } else if (s < 6.0) {
+        let q = vec2f(s - ${f(PLACE.disc.s)}, p.z - ${f(PLACE.disc.z)}); let e = smoothstep(fw, -fw, length(q) - ${f(PLACE.disc.r)});
+        r.albedo = mix(r.albedo, ${v3(PLACE.yellow)}, e);
+      } else if (s > ${f(PLACE.receptacle.s[0] - 0.1)} && s < ${f(PLACE.receptacle.s[1] + 0.1)} && az < 0.3) {
+        // The refuelling receptacle: a red bar with pale edges either side of its door, which is drawn shut.
+        let R = vec4f(${[...PLACE.receptacle.s, ...PLACE.receptacle.z].map(f).join(", ")});
+        let whole = srBox(vec2f(s, az), R, fw); cov = srBox(vec2f(s, az), R + vec4f(0.0, 0.0, 0.009, -0.009), fw);
+        r.albedo = mix(r.albedo, vec3f(0.42, 0.37, 0.34), whole - cov);
+        let dd = max(abs(s - ${f((PLACE.receptacle.door[0] + PLACE.receptacle.door[1]) / 2)}) - ${f((PLACE.receptacle.door[1] - PLACE.receptacle.door[0]) / 2)}, az - ${f(PLACE.receptacle.door[2])});
+        let ln = srLine(abs(dd), fw, 0.002); r.albedo = r.albedo * (1.0 - 0.7 * ln); r.occ = r.occ * (1.0 - 0.5 * ln);
+      } else if (s > SR_WS[0] && az > 0.9) {
+        if (az < 1.8) {
+          var d = 1e3;
+          for (var k = 0; k < ${PLACE.walk.length - 1}; k++) {
+            if (s < SR_WS[k] - 0.1 || s > SR_WS[k + 1] + 0.1) { continue; }
+            let a = vec2f(SR_WS[k], SR_WZ[k]); let e = vec2f(SR_WS[k + 1], SR_WZ[k + 1]) - a; let q = vec2f(s, az) - a;
+            d = min(d, length(q - e * clamp(dot(q, e) / dot(e, e), 0.0, 1.0)));
+          }
+          let w = select(0.025, 0.010, s < ${f(PLACE.thin)}); cov = smoothstep(fw * 0.5, -fw * 0.5, d - w) * min(1.0, 2.0 * w / fw);
+        } else if (az < 4.0) { cov = srBox(vec2f(s, az), vec4f(${[...PLACE.root.s, PLACE.root.z - 0.025, PLACE.root.z + 0.025].map(f).join(", ")}), fw); }
+        else { cov = srBox(vec2f(s, az), vec4f(${[PLACE.cross.s - 0.02, PLACE.cross.s + 0.02, ...PLACE.cross.z].map(f).join(", ")}), fw); }
       }
     }
     r.albedo = mix(r.albedo, red * (0.85 + 0.3 * srNoise(p.xy * 3.0)), cov);
