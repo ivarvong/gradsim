@@ -128,7 +128,7 @@ The model had the wing root's chord line at WL 36, read off side views. In NASA'
 | **Model: before, now** | **36, 32.3 (+/- 1)** |
 
 With it the roof goes from WL 40.2 to 36.9, the headliner from 37 to 36.3 (48.0 in over the floor), the door's head from 29.8 to 28.9 (40.6 in of opening; the handbook has 40.5),
-the windscreen's top edge from WL 34 to 32, and its foot at the door posts from 14.2 to 12.6 (JA4081: 12.2 to 12.8). None of these was fitted to JA4081's roof, which now falls on the photograph's outline.
+the windscreen's top edge from WL 34 to 32, and its foot at the door posts from 14.2 to 12.6 (JA4081: 12.2 to 12.8). Its top edge now runs under the wing's nose at the corners. None of these was fitted to JA4081's roof, which now falls on the photograph's outline.
 The left wing in that photograph is still 2 in lower than ours and the right one level with it: the airplane, or the camera's solution, is rolled by about a degree.
 
 ## How far off the model was, and is
@@ -157,8 +157,9 @@ strut meets the wing at FS 32.4, BL 97; the baggage floor rises with the belly.
 - **Windscreen and nose**: no photograph shows them side on without the propeller or a cable in the way.
 - **Stabilizer height**: scan and drawing differ by 3.8 in. The mean is used.
 - **Door window height**: 12 in in the drawing, 13.4 (+/- 0.4) from the open door's proportions in JA4081's photograph, 13.9 in the model (15.1 before).
-- **Published height** (8 ft 9.5 in) is with the nose strut compressed: the fin now stands 9 ft 5 in over level wheels and 7 ft 11 in at
-  5 deg nose down, so the published figure falls between. The old fin was under it at any attitude.
+- **How it stands on the ground**: the fin is 9 ft 5 in over level wheels and 8 ft 0 in at 5 deg nose up, so the published height (8 ft 9.5 in)
+  is met at 2.3 deg nose up. JA4081's three wheels, through its photograph's camera, stand 3 to 5 deg nose up (parked, empty). The flight model's three wheels reach equally far down, so ours stands close to level. That is the gear in the flight
+  model (`core/src/c172/airframe.rs`), which this work leaves alone: it changes take-off, landing and saved flights.
 - **Widths** come from one small plan view: +/- 1 in.
 
 ## Unknown: nothing we may use shows it
@@ -166,4 +167,4 @@ strut meets the wing at FS 32.4, BL 97; the baggage floor rises with the belly.
 The right third of a 172P's panel, the trim wheel of a 172P, side panels, pedals, headliner and seat upholstery of a 172P; the cowl's openings and lamps from in front; wing tips; wheel fairings; the belly.
 
 `test/c172-panel.test.mjs` holds the panel, the wing and the roof; `test/c172-measured.test.mjs` the side view, the door sill and the seats to the points in `test/fixtures/c172-nasa.json`, and the triangles to `budgets.json`.
-The phone's small model (`web/layers/aircraft.js`) still has the old tail.
+The lighter model that WebGL draws from outside (`web/layers/aircraft.js`) takes its outline, tail and windows from the same numbers.

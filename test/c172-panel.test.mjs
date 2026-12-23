@@ -35,6 +35,14 @@ test("the wing and the roof stand where the real ones do", () => {
   for (const [station, wl] of R.scanTop) within(top(station), [wl, 1.2], "roof at FS " + station);
   within(WL(wingXY(Z(20.5), 1, 0)[1]), R.trailingEdgeWL, "the wing root's trailing edge");
   within(G.CABIN.headWL - WL(Y(-11.7)), R.cabinHeight, "floor to headliner");
+  // The windscreen ends under the wing's nose: glass above it would look into the open wing.
+  let seen = 0;
+  for (let station = 24; station < 33; station += 0.25) for (let bl = 0; bl < 20; bl += 0.5) {
+    const p = [X(station), skinY(X(station), Z(bl)), Z(bl)], x = (station - WING.leFS) / WING.rootChord;
+    if (p[1] === null || x < 0 || OPENINGS.windscreen.sd(p) > 0) continue;
+    seen++; assert.ok(p[1] < wingXY(p[2], ...N2412.at(x).lower)[1], `glass above the wing's skin at FS ${station}, BL ${bl}`);
+  }
+  assert.ok(seen > 5);
   // The door's head stays under the wing.
   const door = (wl) => OPENINGS.door.sd([X(47), Y(wl), Z(21)]) < 0;
   let head = 20; while (door(head)) head += 0.1;
@@ -75,4 +83,14 @@ test("nothing on the panel's face overlaps and nothing hangs over its edge", () 
 test("every dial is large enough to read from the seat, on a desktop and on a phone", () => {
   const eye = G.EYE_STATION, px = (n, W, H, bottom = 0) => { const i = at(n); return 2 * i.r / Math.hypot(eye.fs - G.panelFS(i.wl), eye.wl - i.wl, eye.bl - i.bl) * cockpitFocal(W, H, 1, bottom); };
   for (const n of ["asi", "attitude", "alt", "tc", "dg", "vsi", "tach"]) { assert.ok(px(n, 1440, 900) > 85, n + " on a desktop"); assert.ok(px(n, 390, 844, 34) > 55, n + " on a phone held upright"); }
+});
+
+test("the phone's lighter model has the same tail and its own baked shading", async () => {
+  const { c172Mesh, PART } = await import("../web/layers/aircraft.js"), { createHash } = await import("node:crypto");
+  const { vertices: v } = c172Mesh(), n = v.length / 11, pos = new Float32Array(n * 3);
+  let top = -Infinity, aft = -Infinity;
+  for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) pos[i * 3 + k] = v[i * 11 + k]; if (v[i * 11 + 10] === PART.rudder) { top = Math.max(top, G.REF_WL - v[i * 11 + 2] / G.IN); aft = Math.max(aft, G.REF_FS - v[i * 11] / G.IN); } }
+  assert.ok(Math.abs(top - G.TAIL.finTipWL) < 0.1 && Math.abs(aft - G.TAIL.rudderTe[1]) < 0.1, `rudder to WL ${top}, FS ${aft}`);
+  const ao = JSON.parse(readFileSync(new URL("../web/aircraft/aircraft.json", import.meta.url), "utf8")).c172_ao;
+  assert.equal(ao.vertices, n); assert.equal(createHash("sha256").update(Buffer.from(pos.buffer)).digest("hex"), ao.positions_sha256, "rerun bake/aircraft.py");
 });

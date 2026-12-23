@@ -95,15 +95,51 @@ now (docs/c172-photogrammetry.md).
 
 So whether a 193 cm pilot sees the cowl is close to even: the edge and the cowl's crown line up within 0.1 degree. The seat's own adjustment (3 cm) decides it either way.
 
+## The SR-71's eye
+
+Everything below is in the WebGPU model's frame (web/lab/hero/aircraft/sr71/lines.js): metres aft of the nose joint, and h above the wing plane.
+
+**Where the eye is.** Measured in a photograph of a helmeted pilot under the closed canopy (supplied by the user, source unknown; measured only, not kept here). The camera was
+solved from the corners of the canopy's windows, which fit this model within 1 to 3 pixels. The eye then follows twice over: from where the helmet stands between the windows, and
+from what its visor mirrors, the windscreen's V, which gives the visor's own centre and radius. No published seat travel or design eye was found.
+
+| | Station | h |
+|---|---|---|
+| From the helmet's place (visor 23.5 to 27.5 cm wide, assumed) | 4.74 to 4.88 | 1.17 to 1.19 |
+| From the visor's mirror image | 4.82 to 4.84 | 1.17 to 1.18 |
+| **Now** | **4.80 +/- 0.06** | **1.185 +/- 0.025** |
+| Before | 4.88 | 1.18 |
+
+The helmet's crown is 5 to 8 cm under the canopy, so the eye can't be more than about 2.5 cm higher. **The height was right.** What made the view wrong was drawn round it:
+
+| | Before | Now | From |
+|---|---|---|---|
+| The canopy's lining over the windscreen | hung 45 mm under the skin; the view ahead ended 2.4 degrees under the axis | 20 mm; it ends 1 degree over, on the post and glass as measured since (`docs/sr71-photogrammetry.md`) | The museum's forward view of 61-7976: glass beside the post still shows 17 degrees up, from 0.18 m under the skin |
+| Glass starts, from the centre line | 34 to 36 mm | 24 mm, 28 as seen from inside | The same view, the post's edges at three heights, +/- 3 mm |
+| The airframe against the core's attitude | 0 | 2.4 degrees nose down (`SR71_TILT`, applied in `rig.js` to both renderers), +/- 0.6 | The wing's 1.2 degrees on this frame's axis and 1.2 on the core's reference line; and the parked wheels |
+| Ground under the main and nose wheels, h | -2.57, -2.57 | -2.18, -1.78 | The parked jet, +/- 4 cm. With the tilt all wheels stand on the runway within 10 cm |
+| The eye over the ground | 3.6 m | **2.9 m** | Follows. The older WebGL model's 2.8 m was about right |
+
+**On final.** The flight manual gives about 10 degrees angle of attack at 175 knots. On a 3 degree path the aim point is then 10 degrees under the aircraft's axis. The hood over the
+standby horizon hides what is lower than **10.9 degrees** (8.5 in the drawing's axes and the tilt), so the aim point is 0.9 degrees over it. Close: an eye 2.5 cm higher sees 2.8 degrees
+lower, one 2.5 cm lower loses as much, 6 cm fore or aft is 1 degree, and the tilt adds its 0.6. The hood's length, 130 mm by inference, doesn't matter: its top slopes away from the eye. This simulator
+flies 11.7 degrees at 175 knots, a miss the validation page already lists, so in it the aim point is 0.8 degrees behind the hood at that speed.
+
+**Where the head rests.** The seat is nearer the panel and the panel hangs lower, so the WebGPU view rests 16.6 degrees down (chosen; it was 9.7). That keeps the panel in view down to the
+three digital readouts, as before. The WebGL cockpit hangs and rests the same way.
+
+**One eye.** The picture is drawn from one point midway between the eyes, and from there the windscreen's centre post, 5.6 cm wide and 0.65 m away, hides 2.4 degrees to each side of straight ahead: on a
+straight final, the runway. Two eyes 63 mm apart each see just past it. So a real pilot sees the runway there and the picture does not show it until the head turns or the jet crabs. The eye
+was not moved to make up for it.
+
 ## Not settled
 
 - **How the Cessna stands.** The model rests 0.9 degrees nose down. A real one rests nose up: the handbooks level it by letting air out of the nose tyre or
   strut. A 172N's 11 3/4 in of propeller clearance needs 3.9 degrees with this airframe's thrust line, its published height 2.7 or more, the wheels of a parked 172P in a photograph 2 +/- 2.5. So about **3
   degrees nose up, +/- 1. On the runway our pilot sees about 4 degrees more of the ground over the nose than a real one**. It is the nose leg's length in the physics
   (core/src/c172/airframe.rs), which changes the take-off run, so it is not changed here.
-- **The SR-71's seat.** No source we may use gives the seat's travel or the design eye. That each crew member raises the seat to one design eye is an assumption, so the
-  height setting leaves the SR-71 alone. The WebGPU model's eye is at FS 350, 3.58 m over the ground; the older WebGL model's is at FS 351, 2.8 m. They
-  can't both be right.
+- **The SR-71's seat.** No source gives the seat's travel, so the height setting leaves the SR-71 alone: each crew member is taken to raise the seat to the same eye.
+- **The SR-71's line over the hood** on final is good to about 3 degrees, nearly all of it the eye's height.
 - **Legs' stroke is not drawn.** In flight the Cessna's wheels hang 8 to 11 cm lower than drawn; a light SR-71 stands up to 10 cm above the runway on its drawn wheels.
 - **The seat's 0.50.** Measured on cars, not on a 172. A photograph from the side of a pilot of known height in a 172 would settle it.
 - **The eyes 9 cm ahead of the neck's pivot** (`NECK`) is chosen, not measured. It moves only a turned head.

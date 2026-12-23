@@ -14,7 +14,7 @@ import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { OCT_GLSL, uploadModel, chooseLevel, hingeMatrix, loadAircraftModel, PBR_GLSL, METAL_F0 } from "../gfx/model.js";
 import { createCockpit, sr71Cockpit } from "./cockpit.js";
-import { SR71_EYE_BODY, SR71_PILOT } from "../camera.js";
+import { SR71_EYE_BODY, SR71_PILOT, FRAMING } from "../camera.js";
 import { PLACE, DOORS, VENTS, EJECTOR, BARREL, HANG } from "./sr71-marks.js";
 
 const D = Math.PI / 180;
@@ -376,9 +376,9 @@ export function createSr71(gl, base = "aircraft/") {
       gl.bindVertexArray(null); gl.depthRange(0, 1);
       state.level = level; state.triangles = gpu.vaos[level].triangles; state.drawCalls = 1; state.view = veh.view;
       if (cock) {
-        // The glareshield's sill on the centreline as for the Cessna (checks: the runway stands above it on final).
+        // The hood's edge on the centreline, as the Cessna's sill (checks: the runway stands above it on final).
         const ndcY = (m, p) => { const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; return (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w; };
-        const e = SR71_PILOT, sb = [e[0] + 0.72 + 0.28, 0, e[2] + 0.16 - 0.035];
+        const e = SR71_PILOT, sb = [e[0] + 1, 0, e[2] + FRAMING.sr71.sillTan];
         const sill = [0, 1, 2].map((i) => modelM[12 + i] + modelM[i] * sb[0] + modelM[4 + i] * sb[1] + modelM[8 + i] * sb[2]);
         state.sillY = ndcY(vp, sill); state.thresholdY = ndcY(f.viewProj, [0, 0, 0]);
         state.worldFraction = Math.min(1, Math.max(0, (1 - state.sillY) / 2));

@@ -18,6 +18,7 @@ import { NAV_FACE } from "../nav.js";
 import * as SR71FACES from "./sr71.js";
 import { PLANES, PLATES, CONSOLES, SOLIDS, CENTRE } from "./sr71-976.js";
 import { PANEL_976 } from "./sr71-faces.js";
+import { SR71_TILT } from "../camera.js";
 
 const VS = `#version 300 es
 in vec3 a_pos; in vec3 a_normal; in vec2 a_uv; in float a_mat;
@@ -569,11 +570,13 @@ function tubeAlong(g, a, b, rx, ry, m, kN = 6) {
 /** The SR-71's forward cockpit, a lighter copy of the WebGPU one from the same measurements of 61-7976 (sr71-976.js): the
  * centre and side panels with every instrument in its measured place and size, the pedestal, the consoles, the glareshield's
  * wings and hood, the stick, the throttles and the windscreen's frame. No switches and no lettering. The photographs'
- * viewpoint stands 160 mm under the pilot's eye (lab/hero/aircraft/sr71/cockpit.js VIEWPOINT). `eye`: the pilot's eye in
+ * viewpoint stands 165 mm under the pilot's eye and 80 aft of it (lab/hero/aircraft/sr71/cockpit.js VIEWPOINT, EYE). `eye`: the pilot's eye in
  * body axes, forward, right, down (bake/aircraft.py header). */
 export function sr71Cockpit(eye) {
   const P = SR71FACES.SR71_PANEL, atlas = packAtlas(P.map(([id, size]) => ({ id, size })), 1024), g = geometry();
-  const at = ([r, d, a]) => [eye[0] + a / 1000, eye[1] + (r - CENTRE) / 1000, eye[2] + 0.160 + d / 1000], dir = ([r, d, a]) => [a, r, d];
+  // Offsets from the eye along the photographs' level (forward, right, down), pitched as the airframe is hung: `tip`.
+  const c0 = Math.cos(SR71_TILT), s0 = Math.sin(SR71_TILT), tip = ([a, r, d]) => [c0 * a - s0 * d, r, c0 * d + s0 * a], put = (q) => addv(eye, tip(q));
+  const at = ([r, d, a]) => put([a / 1000 - 0.080, (r - CENTRE) / 1000, 0.165 + d / 1000]), dir = ([r, d, a]) => tip([a, r, d]);
   const plane = (k) => { const [o, x, y, n] = PLANES[k]; return { at: (u, v, back = 0) => at(o.map((q, j) => q + x[j] * u + y[j] * v + n[j] * back)), u: dir(x), w: dir(y), n: mul(dir(n), -1) }; };
   const plate = (k, pts, m = 0, back = 6, depth = 30) => {
     const f = plane(k), c = pts.reduce((q, p) => [q[0] + p[0] / pts.length, q[1] + p[1] / pts.length], [0, 0]);
@@ -592,9 +595,9 @@ export function sr71Cockpit(eye) {
   for (const k of ["LC", "RC"]) { const [x0, x1] = CONSOLES[k].x, y0 = k === "RC" ? -427 : -205; plate(k, [[x0, y0], [x1, y0], [x1, 420], [x0, 420]], 0, 0, 90); }
   // The glareshield: its two wings, the hood over the standby attitude indicator, and coaming out to the sills.
   const poly = (pts, n, m) => { const q = pts.map(at); g.fan(q.reduce((c, p) => c.map((x, j) => x + p[j] / q.length), [0, 0, 0]), q, n, m); };
-  for (const s of ["wingL", "wingR"]) poly(SOLIDS[s], norm([-1, 0, 0.1]), 4);
-  const hood = SOLIDS.hood.map(at), front = hood.map((p) => addv(p, [0.13, 0, 0]));
-  for (let k = 0; k + 1 < 6; k++) g.quad(hood[k], hood[k + 1], front[k + 1], front[k], norm(cross(sub(hood[k + 1], hood[k]), [1, 0, 0])), 4);
+  for (const s of ["wingL", "wingR"]) poly(SOLIDS[s], tip(norm([-1, 0, 0.1])), 4);
+  const hood = SOLIDS.hood.map(at), front = hood.map((p) => addv(p, tip([0.13, 0, 0])));
+  for (let k = 0; k + 1 < 6; k++) g.quad(hood[k], hood[k + 1], front[k + 1], front[k], norm(cross(sub(hood[k + 1], hood[k]), tip([1, 0, 0]))), 4);
   // The stick: shaft, guard ring and ball; its grip a stub.
   const ring = ([r, d, a], rad) => Array.from({ length: 10 }, (_, k) => at([r + rad * Math.cos(k * Math.PI / 5), d, a + rad * Math.sin(k * Math.PI / 5)]));
   const st = SOLIDS.stick, R = SOLIDS.stickR;
@@ -606,12 +609,12 @@ export function sr71Cockpit(eye) {
   g.strip(grip(g0, 16), grip(g2, 16), 5); g.fan(at(g2), grip(g2, 16), [0, 1, 0], 5);
   // The windscreen's post and aft frame, and the sills: the corners solved from the outside photographs (lab/hero/aircraft/sr71/
   // lines.js COCKPITS), less the liner. They stay ahead of the eye's test limit (eye.x - 0.6).
-  const F = (s, h, z) => [eye[0] + 4.88 - s, eye[1] + z, eye[2] - (h - 1.18)];
-  tubeAlong(g, F(3.64, 0.89, 0), F(4.24, 1.29, 0), 0.016, 0.022, 5, 4);
+  const F = (s, h, z) => put([4.80 - s, z, 1.185 - h]);
+  tubeAlong(g, F(3.64, 0.90, 0), F(4.26, 1.22, 0), 0.016, 0.022, 5, 4);
   for (const z of [-1, 1]) {
     tubeAlong(g, F(4.38, 1.25, z * 0.04), F(4.44, 0.90, z * 0.30), 0.016, 0.026, 5, 4);
     tubeAlong(g, F(4.44, 0.90, z * 0.30), F(5.10, 0.90, z * 0.44), 0.014, 0.016, 5, 4);
-    tubeAlong(g, F(5.10, 0.90, z * 0.44), F(5.44, 0.95, z * 0.44), 0.014, 0.016, 5, 4);
+    tubeAlong(g, F(5.10, 0.90, z * 0.44), F(5.36, 0.94, z * 0.44), 0.014, 0.016, 5, 4);
   }
   return { id: "sr71", atlas, cells: P.map(([id]) => ({ id, ...atlas.cells[id] })), geometry: g, flood: [0.8, 0.32, 0.26], cabin: [0.22, 0.2, 0.022, 1], sets: [{ FACES: SR71FACES.FACES, LIVE: SR71FACES.LIVE, KEYS: SR71FACES.KEYS }] };
 }

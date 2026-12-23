@@ -192,7 +192,9 @@ export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; 
  *  aft end, where the photograph loses the seam, is read to 0.2 m at best [E]. */
 export const COCKPITS = {
   vee: { s0: 3.61, s1: 4.75, rise: 0.50, fall: 1.20, h0: 0.915, post: { h0: 0.916, rise: 0.514, half: 0.012, side: 5, round: 0.06 } },
-  windscreen: [[3.76, 0.034], [4.272, 0.036], [4.276, 0.261]],
+  // Beside the post and aft from inside, in the forward cockpit view: the glass starts 28 +/- 3 mm from the centre line (the liner stands 4 mm in) and ends at
+  // s 4.30 +/- 0.01; from outside 34 to 40 mm and 4.27 to 4.30.
+  windscreen: [[3.76, 0.024], [4.288, 0.024], [4.292, 0.264]],
   pilot: { canopy: { s0: 4.375, s1: 5.95, half: 0.53, poly: [[4.375, -0.5], [4.375, 0.43], [4.44, 0.50], [4.62, 0.523], [4.92, 0.530], [5.26, 0.518], [5.42, 0.442], [5.576, 0.368], [5.79, 0.262], [5.895, 0.158], [5.95, 0], [5.95, -0.5]] },
     window: { poly: [[4.410, 0.060], [4.707, 0.178], [4.823, 0.207], [5.130, 0.207], [5.120, 0.385], [4.836, 0.396], [4.716, 0.388], [4.435, 0.305]], r: 0.012 } },
   rso: { canopy: { s0: 6.02, s1: 7.85, half: 0.50, poly: [[6.02, -0.5], [6.02, 0.42], [6.06, 0.48], [6.143, 0.497], [6.77, 0.479], [7.16, 0.407], [7.40, 0.340], [7.58, 0.280], [7.76, 0.170], [7.85, 0], [7.85, -0.5]] },
@@ -271,10 +273,4 @@ export const GEAR = {
   nose: { s: 9.61, tyreR: 0.318, tyreW: 0.171, wheels: 2, pitch: 0.193 },
 };
 
-// ---- How the whole is hung in the flight model's axes -------------------------------------------------------------------
-// The core's body axes lie along the fuselage reference line, and the wing plane is 1.2 deg nose-down from that [SRC: Moes02
-// p. 5; core/src/sr71/aero.rs]. The photographs' level is another line: their wing plane is 1.15 deg nose-UP from it, and the
-// ground the wheels stand on 2.0 deg. So the drawn airframe, cockpit and all, is pitched nose-down about the centre of gravity
-// by this much (index.js): 2.35 deg by the wing, 2.0 by the wheels standing level [P976]; the wheels' is used, so that all of
-// them touch.
-export const RIG_PITCH = Math.atan(0.03494);
+// How the whole is hung in the flight model's axes: rig.js.

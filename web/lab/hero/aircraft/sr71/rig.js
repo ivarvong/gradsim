@@ -1,13 +1,15 @@
 // How the drawn SR-71 is hung in the flight model's body axes: B' = R B + d, one rigid motion for every vertex, pose, lamp and
 // the eye (index.js buildSR71), undone where its surfaces are laid out (hero-shade.js).
-//   R: the lines' level is the photographs', and the wheels stand on a ground 2.0 deg from it, so the airframe is turned nose-down
-//      by RIG_PITCH about the centre of gravity [P976, see lines.js]: all its wheels are then level.
-//   d: the drawn wheels stand SR71_CONTACT_Z under the origin, where the physics' ground is (web/camera.js).
-import { SR71_CONTACT_Z } from "../../../../camera.js";
-import { GEAR, RIG_PITCH } from "./lines.js";
+//   R: the lines' level is the photographs'. The core's x axis is its fuselage reference line, from which the wing plane is 1.2 deg
+//      nose-down [SRC: Moes02 p. 5; core/src/sr71/aero.rs] and in the photographs' level 1.15 nose-UP; and the ground the wheels
+//      stand on is 2.0 deg nose-up from that level [P976], while the parked core stands at 0.4 to 0.7. Both ask for 2.4 deg
+//      nose-down: web/camera.js SR71_TILT, applied here and nowhere else.
+//   d: the drawn main wheels stand SR71_CONTACT_Z under the origin, where the physics' ground is (web/camera.js).
+import { SR71_CONTACT_Z, SR71_TILT } from "../../../../camera.js";
+import { GEAR, S_CG } from "./lines.js";
 
-const C = Math.cos(RIG_PITCH), S = Math.sin(RIG_PITCH);
-export const RIG = Object.freeze({ c: C, s: S, dy: -SR71_CONTACT_Z - GEAR.groundH * C });
+const C = Math.cos(SR71_TILT), S = Math.sin(SR71_TILT);
+export const RIG = Object.freeze({ c: C, s: S, dy: -SR71_CONTACT_Z - (GEAR.ground(GEAR.main.s) * C - (S_CG - GEAR.main.s) * S) });
 /** A direction and a point, from the lines' frame B to the body's. */
 export const turned = ([x, y, z]) => [C * x + S * y, C * y - S * x, z];
 export const hung = (q) => { const v = turned(q); v[1] += RIG.dy; return v; };

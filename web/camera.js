@@ -192,9 +192,9 @@ export const FRAMING = {
   // The Cessna's seat: the left seat's design eye (aircraft/c172-geometry.js SEAT, the offset from the core's eye),
   // looking along the longitudinal axis. The sill is the cut-off over the nose straight ahead of that eye.
   c172: { distance: 16, height: 3.5, target: 0.6, rest: { yaw: 0, pitch: 0 }, sillTan: Math.tan(cutoff(0).deg * Math.PI / 180), seat: SEAT, seatHeight: 0, lean: 0 },
-  // The SR-71's cockpit view rests 10 degrees down (CHOSEN): its instruments sit 25 to 45 degrees under the eye line.
-  // Its sill: the coaming's edge 1.0 m ahead of and 0.125 m under the eye (aircraft/cockpit.js sr71Cockpit).
-  sr71: { distance: 46, height: 8, target: 1.0, rest: { yaw: 0, pitch: -0.17 }, sillTan: 0.125 / 1.0 },
+  // The SR-71's cockpit view rests 16.6 degrees down (CHOSEN): from there it has the panel down to the three digital readouts and the
+  // horizon near the top. Its sill is the hood over the standby attitude indicator, 10.9 degrees down [measured].
+  sr71: { distance: 46, height: 8, target: 1.0, rest: { yaw: 0, pitch: -0.29 }, sillTan: Math.tan(10.9 * Math.PI / 180) },
 };
 
 /**
@@ -248,18 +248,25 @@ export function pilotFraming(height = null, sitting = null) {
  * REST_HEIGHT; test/eye-chain.test.mjs reads all three from the flying core). FS 230 is 3 m ahead of the pilot: only a label for a
  * point of the airframe. Each drawn model is put on the physics by that point, and the view is taken from the model's own seat.
  * Both renderers draw one airframe, measured from photographs of 61-7976 (lab/hero/aircraft/sr71/, from which bake/aircraft.py makes
- * the WebGL2 one), its origin at FS 900 on the core's centre of gravity's water line, hung by rig.js so that its wheels stand level.
+ * the WebGL2 one), its origin at FS 900 on the core's centre of gravity's water line, hung by rig.js at SR71_TILT.
  *   SR71_HERO_EYE, SR71_EYE_BODY   the core's point in its axes.
  *   SR71_PILOT      the drawn pilot's eye (lab/hero/aircraft/sr71/cockpit.js EYE as rig.js hangs it), and SR71_SHIFT from the core's
- *                   point to it; the WebGPU renderer makes that move itself (renderer.js viewOf). It is 61 in aft of FS 230.
- * SR71_CONTACT_Z, SR71_MAINS_X: the drawn wheels. The mains stand at FS 939 [measured], the core's at FS 920 [its estimate].
+ *                   point to it; the WebGPU renderer makes that move itself (renderer.js viewOf). It is at FS 290, 60 in aft of the core's.
+ * SR71_CONTACT_Z, SR71_MAINS_X: the drawn wheels. The mains stand at FS 940 [measured], the core's at FS 920 [its estimate].
  */
 export const SR71_CORE = Object.freeze({ eye: 230, mains: 920, up: 0.9, rest: 2.05 });
-export const SR71_CONTACT_Z = 1.9, SR71_MAINS_X = -1.0065;
-export const SR71_PILOT = [15.421, 0.0, -0.892];
+export const SR71_CONTACT_Z = 1.9, SR71_MAINS_X = -1.0214;
+export const SR71_PILOT = [15.505, 0.0, -0.779];
 const SR71_CORE_Z = SR71_CONTACT_Z - SR71_CORE.rest - SR71_CORE.up;
 export const SR71_HERO_EYE = [(900 - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z], SR71_EYE_BODY = SR71_HERO_EYE;
 export const SR71_SHIFT = SR71_PILOT.map((v, i) => v - SR71_EYE_BODY[i]);
+/**
+ * The drawn airframe's lines have their x axis along the photographs' level. Measured on 61-7976 that axis is 2.4 degrees nose-up of the
+ * attitude the core flies (its fuselage reference line): the wing lies 1.2 degrees nose-up of the axis, and the core's reference line 1.2 above the wing
+ * (NASA TP-2002-210718). The wheels say the same: parked, the ground is 2.0 degrees nose-up of the axis, and the core stands at 0.4 to 0.7. ESTIMATED
+ * +/- 0.6 (docs/pilot-eye.md). lab/hero/aircraft/sr71/rig.js applies it, once, to everything drawn: SR71_PILOT and SR71_MAINS_X have it in them.
+ */
+export const SR71_TILT = 2.4 * Math.PI / 180;
 /** The Cessna's (core/src/c172/airframe.rs eye; the drawn main wheels). */
 export const C172_EYE_BODY = CORE_EYE, C172_CONTACT_Z = GEAR_BODY.main[2];
 

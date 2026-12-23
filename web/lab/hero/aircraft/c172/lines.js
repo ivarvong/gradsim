@@ -21,7 +21,7 @@
 //   [E]     estimated here from the three-view and from photographs of 172N/P airframes, to be refined by eye.
 import { IN, DEG, clamp, mix, smooth, spline1, naca4, arcParam, sdAll } from "../geom/kernel.js";
 import { REF_FS, REF_WL, SECTIONS as GEOM_SECTIONS, THRUST_WL, PROP_FS, PROP_DIAMETER_IN, WING_STATION, GEAR_DRAWN,
-  EYE, SCREEN, PANEL, GLARE, CABIN } from "../../../../aircraft/c172-geometry.js";
+  EYE, SCREEN, PANEL, GLARE, CABIN, TAIL } from "../../../../aircraft/c172-geometry.js";
 
 export const X = (station) => (REF_FS - station) * IN;        // B x of a fuselage station
 export const Y = (waterline) => (waterline - REF_WL) * IN;    // B y of a waterline
@@ -201,7 +201,10 @@ export const OPENINGS = {
       const st = FS(p[0]), u = Math.min(1, Math.abs(BL(p[2])) / SCREEN.postBL);
       const post = SCREEN.postFootFS + (WL(p[1]) - SCREEN.footWL) * POST_LEAN;
       const baseY = Y(SCREEN.baseWL - (SCREEN.baseWL - SCREEN.footWL) * u ** 2.5);
-      return sdAll([(SCREEN.baseFS - st) * IN, baseY - p[1], p[1] - Y(SCREEN.topWL), (st - (post - 1)) * IN], 0.028);
+      // Its top edge runs under the wing's nose, so no glass stands where the wing passes through the mould line.
+      const wing = wingXY(p[2], ...N2412.at(clamp((st - WING.leFS + 1) / WING.rootChord, 0, 0.3)).lower)[1] - 0.2 * IN;
+      const k = 0.5 * IN, top = Y(SCREEN.topWL + 0.2), edge = Math.min(top, wing) - k * Math.log1p(Math.exp(-Math.abs(top - wing) / k));
+      return sdAll([(SCREEN.baseFS - st) * IN, baseY - p[1], p[1] - edge, (st - (post - 1)) * IN], 0.028);
     },
   },
   /** The rear window: the wrap-round glass behind the rear seats, from the cabin top's trailing edge down the tailcone's
@@ -279,16 +282,7 @@ export function wingXY(z, cx, cy) {
 export function wingSurf(z, w) { const [cx, cy] = N2412.loop(w); return wingXY(z, cx, cy); }
 
 // ---- Tail (placements; [GEOM] and [POH three-view]) ----------------------------------------------------------------
-export const TAIL = {
-  // [NASA TP-1927 Table I and Fig. 1]: span 3.45 m, root chord 1.25 m, tip chord 0.81 m, leading edge swept 0.26 m,
-  // incidence -3.5 deg (leading edge down). Station FS 200.4: the mean of the scan (202.1), the
-  // three-view (200.6) and a photograph of the scanned aircraft (199 to 200.7). Height WL 16.9 at the hinge: the mean of the laser
-  // scan and the three-view, which differ by 3.8 in. Elevator chord 19 in: Fig. 1's plan.
-  hSpan: 136, hRootChord: 49.2, hTipChord: 31.9, hSweep: 10.2, hRootLeFS: 200.4, hHingeFS: 230.6, hWL: 16.9, hInc: 3.5 * DEG,
-  // Fin and rudder [NASA], lines (FS at WL 14, FS at the tip): the scan's and the three-view's leading edges agree to
-  // 1.5 in over WL 50 to 75; the tip is WL 75.5 in the scan, 73.1 in the drawing. Rudder to the belly line.
-  finTipWL: 74.2, finLe: [187.0, 237.4], rudderHinge: [225.4, 256.4], rudderTe: [248.4, 266.4],
-};
+export { TAIL };
 
 // ---- Propeller, gear, cabin references -----------------------------------------------------------------------------
 export const PROP = { hub: at(PROP_FS, 0, THRUST_WL), radius: PROP_DIAMETER_IN * IN / 2, spinnerTip: at(-53.3, 0, THRUST_WL)  /* [NASA]: scan -53.0, three-view -53.6 */, spinnerRadius: 4.9 * IN, thrustY: Y(THRUST_WL) };

@@ -45,7 +45,7 @@ test("the drawn panel keeps every line of sight from the photographs' viewpoint"
 
 test("the nose, the windscreen and the canopy pass through the points solved from the outside photographs", () => {
   // [s aft of the nose joint, half-breadth, height above the wing plane, tolerance] (m).
-  for (const [what, s, z, h, tol] of [["crown", 1.03, 0, 0.515, 0.02], ["crown", 2.33, 0, 0.747, 0.02], ["the post's foot", 3.61, 0, 0.902, 0.03], ["the post's top", 4.2, 0, 1.305, 0.03], ["canopy", 4.92, 0, 1.394, 0.02], ["crown", 8.4, 0, 1.288, 0.02], ["crown", 14, 0, 1.124, 0.02],
+  for (const [what, s, z, h, tol] of [["crown", 1.03, 0, 0.515, 0.02], ["crown", 2.33, 0, 0.747, 0.02], ["the post's foot", 3.61, 0, 0.902, 0.03], ["the post's top", 4.2, 0, 1.219, 0.03], ["canopy", 4.92, 0, 1.394, 0.02], ["crown", 8.4, 0, 1.288, 0.02], ["crown", 14, 0, 1.124, 0.02],
     ["windscreen pane's outer corner", 4.276, 0.261, 0.932, 0.03], ["windscreen pane's top", 4.272, 0.036, 1.203, 0.04], ["window's lower aft corner", 5.046, 0.397, 1.036, 0.04], ["window's upper fore corner", 4.461, 0.071, 1.254, 0.03], ["sill", 5.179, 0.527, 0.890, 0.03]])
     near(skinAt(s, z).top, h, tol, what);
   for (const [s, h] of [[1.1, 0.148], [1.53, 0.055], [3.08, -0.122], [5.35, -0.227], [6.75, -0.281]]) near(skinAt(s, 0).bot, h, 0.02, "keel at " + s);

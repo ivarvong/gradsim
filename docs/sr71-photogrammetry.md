@@ -47,9 +47,11 @@ None is stored in this repository, and no pixel of any is in a texture: they wer
    photographs are thrown onto the model's skin and laid flat (`ortho.py`, `side4.py`, `seamz.py`) for the seams, louvres, markings and
    windows; the chine's edge is solved for breadth and height every half metre from its outline on both sides in two photographs (`edge4.py`);
    the skin's height between chine and spine comes from marks seen in two (`tri.py`, 32 points in `fit.mjs`).
-8. **The stance** (`rig.js`): the frame of the photographs is not the ground's. The wheels' feet in five photographs put the airframe 2.0
-   degrees nose down on its wheels, 5 cm further from the ground than drawn before. The pilot's seat comes down with the nose: 2.79 m over the
-   ground, at F.S. 293 (it was drawn 3.58 m up at F.S. 350).
+8. **The stance** (`rig.js`): the frame of the photographs is not the ground's. The wheels' feet in five photographs put the ground 2.0
+   degrees nose up of it, and the wing lies 1.15 nose up of it. The core flies its own reference line, parked 0.4 to 0.7 degrees nose up, its wing 1.2
+   nose down. Both ask for the drawing to hang 2.4 degrees nose down, +/- 0.6 (`SR71_TILT` in `web/camera.js`; the reasoning is in
+   `docs/pilot-eye.md`), turned once, in `rig.js`, for both renderers and the cockpit in each. Parked, the pilot's eye is then 2.84 m over the ground, at F.S. 290 (it
+   was drawn 3.58 m up at F.S. 350).
 9. **The error** (`raster.mjs`, `register.py`, `rims.py`, `parts.py`): the model is drawn through each recovered camera, and each dial or word of
    the drawing is slid over the photograph until it fits best. The slide is the error.
 
@@ -129,6 +131,9 @@ The photographs win.
 
 Outside:
 
+- **The horizon from the seat, standing on the runway.** The photographs put the post 7 cm lower than first drawn, and with it the glass beside it ends 1.20 m above the wing plane, from
+  outside and from inside alike. The pilot's eye is measured at 1.185 +/- 0.025. So the horizon ahead lies on the glass's upper edge until the nose comes up; an eye 2.5 cm lower has it
+  in full view.
 - **The skin beside the spine** at 11, 15 and 16.3 m: two pairs of photographs disagree by 9 to 11 cm there; the drawing takes the one that
   joins its neighbours smoothly.
 - **The lower half of the nacelles:** which openings it has. The seven blow-in doors there carry on the row seen above, by inference. The
@@ -137,5 +142,5 @@ Outside:
 - **The outer wing's droop** differs by up to 10 cm between the two wings in one photograph, and the nacelles' side chines are known to 5 cm in height.
 - **The colours** come from museum lighting. The red is as faded as it looks there; the black's shade is from NASA's photographs in daylight.
 - **Left out:** the painted tiger's head under the serial, a signed work whose artist has given no leave; small red lettering that cannot be read.
-- **The core's airframe is not this one.** Its wheels stand at F.S. 920 (measured: 939.6) and its pilot's point at F.S. 230. The drawing hangs
+- **The core's airframe is not this one.** Its wheels stand at F.S. 920 (measured: 940) and its pilot's point at F.S. 230. The drawing hangs
   from the core's point, so nothing in the physics or in saved flights has moved.

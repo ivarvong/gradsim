@@ -42,4 +42,4 @@ export const EJECTOR = { seam: 27.95, exit: 29.00 };
 export const BARREL = { z: 4.326, h: 0.005, r: 0.87 };
 /** How the stations' frame hangs in the drawn airframe's body axes (lab/hero/aircraft/sr71/rig.js, checked against it in
  *  test/sr71-photogrammetry.test.mjs): x forward = c (s0 - s) + sn h, up = c h - sn (s0 - s) + dy. */
-export const HANG = { s0: 20.2692, c: 0.9993902, sn: 0.0349187, dy: 0.2501204 };
+export const HANG = { s0: 20.2692, c: 0.99912283, sn: 0.04187565, dy: 0.24306104 };

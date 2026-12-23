@@ -1,29 +1,29 @@
 {
  "format": 1,
  "sr71": {
-  "file": "sr71-af39159e4aa5.simacm.bin",
-  "sha256": "af39159e4aa59d2f27c3ba99d05c6b351e04859be16739e7d92e006a45f34638",
-  "bytes": 622420,
+  "file": "sr71-63985413072a.simacm.bin",
+  "sha256": "63985413072afb316a14805119a0db21ea09520500781ac82bb4f0389f80c7c4",
+  "bytes": 621332,
   "levels": [
    {
-    "vertices": 19456,
-    "triangles": 30000,
+    "vertices": 19427,
+    "triangles": 29999,
     "vertexOffset": 0,
-    "indexOffset": 233472,
-    "meanOcclusion": 0.648
+    "indexOffset": 233124,
+    "meanOcclusion": 0.649
    },
    {
-    "vertices": 6866,
-    "triangles": 8999,
-    "vertexOffset": 413472,
-    "indexOffset": 495864,
-    "meanOcclusion": 0.519
+    "vertices": 6804,
+    "triangles": 9000,
+    "vertexOffset": 413120,
+    "indexOffset": 494768,
+    "meanOcclusion": 0.518
    },
    {
     "vertices": 3350,
     "triangles": 5108,
-    "vertexOffset": 549860,
-    "indexOffset": 590060,
+    "vertexOffset": 548768,
+    "indexOffset": 588968,
     "meanOcclusion": 0.441
    }
   ],
@@ -56,24 +56,24 @@
    "wing_area_m2": 149.109
   },
   "measured": {
-   "length_m": 32.746,
+   "length_m": 32.741,
    "span_m": 16.942,
-   "height_m": 5.68,
+   "height_m": 5.735,
    "tread_m": 5.112
   },
   "error_m": {
-   "length_m": 0.011,
+   "length_m": 0.005,
    "span_m": -0.005,
-   "height_m": 0.042
+   "height_m": 0.096
   }
  },
  "c172_ao": {
-  "file": "c172-ao-231a967f3726.bin",
-  "sha256": "231a967f37268c0591431ccdc44da34596f7a0e390ba98f06f7196903c14f718",
-  "bytes": 3759,
-  "vertices": 3759,
-  "positions_sha256": "5f3e9452ea061b5de14ea0f481c36fbe610f1784422126777c5efe988d4d133f",
+  "file": "c172-ao-ed404050ec8b.bin",
+  "sha256": "ed404050ec8b74b37c6bc5064aaec1707085fae8dadb15abf6174d698bd99313",
+  "bytes": 3451,
+  "vertices": 3451,
+  "positions_sha256": "f61a972fbf86443adb6b03626b1317c72fc99f5bcab20d1d4be34fc729e77c10",
   "built": "occlusion of layers/aircraft.js c172Mesh (built in code), 128 directions, 2 cm texels",
-  "mean": 0.838
+  "mean": 0.842
  }
 }
