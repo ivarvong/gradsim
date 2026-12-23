@@ -2,6 +2,7 @@
 
     .venv/bin/python tools/baseline.py                    about four minutes; needs installed Chrome and node
     .venv/bin/python tools/baseline.py --quick            about two: two views, no profiles
+    .venv/bin/python tools/baseline.py --vehicle sr71     the same for the SR-71
     .venv/bin/python tools/baseline.py --against out/baseline/<old>.json     fail (exit 1) if this build is worse
 
 It opens a Chrome window (a window, because a headless one has no display to be on time for). Keep it in front, plug
@@ -65,17 +66,18 @@ async def flight(browser, base, size, hz, seconds, extra="", during=None):
 async def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--size", default="2560x1600"); ap.add_argument("--seconds", type=int, default=30, help="of each flight; comparing two builds needs 120")
+    ap.add_argument("--vehicle", choices=["c172", "sr71"], default="c172", help="sr71: its flights start at Mach 3, 75,000 ft")
     ap.add_argument("--quick", action="store_true"); ap.add_argument("--headless", action="store_true", help="no window: costs only, pictures on time mean nothing")
     ap.add_argument("--against", type=pathlib.Path, help="an earlier run to compare with; exit 1 if this one is worse")
     ap.add_argument("--out", type=pathlib.Path, default=ROOT / "out/baseline")
     a = ap.parse_args()
-    size = [int(x) for x in a.size.split("x")]
+    size = [int(x) for x in a.size.split("x")]; craft = "" if a.vehicle == "c172" else f"&vehicle={a.vehicle}"
     try: from playwright.async_api import async_playwright
     except ImportError: fail("playwright is not installed here; run it with .venv/bin/python")
     a.out.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y-%m-%dT%H%M%S"); stem = a.out / stamp
     git = lambda *c: subprocess.run(["git", "-C", str(ROOT), *c], capture_output=True, text=True).stdout.strip()
-    run = {"date": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "commit": git("rev-parse", "--short", "HEAD") + ("+changes" if git("status", "--porcelain", "-uno") else ""), "size": size, "views": {}, "flights": {}, "plants": []}
+    run = {"date": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "commit": git("rev-parse", "--short", "HEAD") + ("+changes" if git("status", "--porcelain", "-uno") else ""), "size": size, "vehicle": a.vehicle, "views": {}, "flights": {}, "plants": []}
     say = lambda s: print(f"  {s}", file=sys.stderr, flush=True)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Files, directory=str(ROOT / "web")))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -87,7 +89,7 @@ async def main():
         for view in (["chase", "clouds"] if a.quick else list(budget.VIEWS)):
             for attempt in range(3):
                 ctx = await browser.new_context(viewport={"width": size[0], "height": size[1]}, device_scale_factor=1)
-                r = await budget.measure(await ctx.new_page(), base, budget.VIEWS[view] + "&q=high&split=1", *size, 40)
+                r = await budget.measure(await ctx.new_page(), base, budget.VIEWS[view] + "&q=high&split=1" + craft, *size, 40)
                 await ctx.close()
                 if r.get("bootError"): fail("the renderer did not start: " + r["bootError"])
                 if not r["timestamps"]: fail("this Chrome gives no GPU timestamps, so there is nothing to measure")
@@ -100,7 +102,7 @@ async def main():
         if any(s in run["gpu"].lower() for s in ("llvmpipe", "swiftshader")): fail("this is a software GPU; its times say nothing about a frame")
         # 2. delivery
         for hz in (60, 120):
-            f = run["flights"][hz] = await flight(browser, base, size, hz, a.seconds)
+            f = run["flights"][hz] = await flight(browser, base, size, hz, a.seconds, craft)
             otlp = f.pop("otlp"); run["display"] = max(run.get("display", 0), f["refresh"] or 0)
             for kind in ("traces", "metrics"): pathlib.Path(f"{stem}-{hz}.otlp-{kind}.json").write_text(json.dumps(otlp[kind]))
             if f["render"] != f["out"]: fail(f"the scene was drawn at {f['render']}, not {f['out']}")
@@ -120,13 +122,13 @@ async def main():
             gc = [e["dur"] / 1000 for e in json.loads(trace)["traceEvents"] if e.get("ph") == "X" and e.get("name") in ("MinorGC", "MajorGC")]
             return {"seconds": seconds, "cpu": cpu, "heap": heap, "gc": {"count": len(gc), "totalMs": sum(gc), "longestMs": max(gc, default=0)}}
         if not a.quick:
-            try: run["profile"] = await flight(browser, base, size, 60, 0, during=profiled); say("CPU, allocation and collection profiles taken")
+            try: run["profile"] = await flight(browser, base, size, 60, 0, craft, during=profiled); say("CPU, allocation and collection profiles taken")
             except Exception as e: say(f"no profiles: {str(e).splitlines()[0]}")
         # 4. does it name what is planted?
         for plant in ("water:gpu:6", "lights:cpu:6"):
             id, side, _ = plant.split(":")
             of = lambda f: next(r[side]["p50"] for r in f["rows"] if r["id"] == id)
-            f = await flight(browser, base, size, 60, 8, f"&plant={plant}")
+            f = await flight(browser, base, size, 60, 8, f"&plant={plant}{craft}")
             run["plants"].append({"plant": plant, "before": of(run["flights"][60]), "after": of(f)}); say(f"planted {plant}")
         await browser.close()
     server.shutdown()

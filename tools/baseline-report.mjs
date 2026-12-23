@@ -14,8 +14,8 @@ const n1 = (x) => (x === null || x === undefined ? "-" : x.toFixed(x < 9.95 ? 2 
  * recorder counted when that rate was asked for. Cost and delivery both have to hold: a frame that fits and is not
  * shown is not 120 fps, and neither is one that was shown while nothing hard was in view.
  */
-export function verdict(rate, { views, flight, display, tier = "high" }) {
-  const B = budgetFor({ tier, hz: rate });
+export function verdict(rate, { views, flight, display, tier = "high", vehicle = "c172" }) {
+  const B = budgetFor({ tier, hz: rate, vehicle });
   const costs = Object.entries(views).filter(([, v]) => v.features).map(([view, v]) => ({ view, busy: v.busy })).sort((a, b) => b.busy - a.busy), worst = costs[0] ?? null;
   const gpuFits = worst ? worst.busy <= B.gpuMs : null, cpuFits = flight?.main?.p95 == null ? null : flight.main.p95 <= B.cpuMs;
   const canShow = display >= rate * 0.95, onTime = flight?.slo?.onTime ?? null, shown = !canShow || onTime === null ? null : onTime >= SLO.objective;
@@ -45,7 +45,7 @@ export const memoryOver = (bytes, tier = "high") => { const M = budgetFor({ tier
 export const selfCheck = (plants = []) => plants.map((p) => { const [id, side, ms] = p.plant.split(":"), rose = p.after - p.before; return { id, side, ms: +ms, rose, ok: rose > 0.6 * ms && rose < 1.6 * ms }; });
 
 export function screen(run) {
-  const L = [], q = [120, 60].map((r) => verdict(r, { views: run.views, flight: run.flights[r], display: run.display })), [v120, v60] = q;
+  const L = [], q = [120, 60].map((r) => verdict(r, { views: run.views, flight: run.flights[r], display: run.display, vehicle: run.vehicle })), [v120, v60] = q;
   L.push(`gradsim frame baseline, ${run.date.slice(0, 10)}, ${run.commit}, ${run.gpu}, ${run.size.join("x")}, high tier`, "");
   for (const v of [v60, v120]) L.push(`${String(v.rate).padStart(3)} fps: ${v.answer}. ${v.why.join("; ").replace(/^./, (c) => c.toUpperCase())}.`);
   if (run.contended) L.push("", "TREAT AS A CEILING: something else was using the GPU in " + run.contended.join(", ") + ". Close it and run again.");
