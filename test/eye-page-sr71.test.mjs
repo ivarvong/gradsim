@@ -7,8 +7,9 @@ import { boot, frames, hold, idle, drawing, supported, windowEvent } from "./sup
 import { fakeGl } from "./support/fake-gl.mjs";
 import { D, pixel, intoAircraft, towards, drawnAt } from "./support/sightline.mjs";
 
-// The drawn pilot: 569 in ahead of the main wheels (FS 920, so FS 351) and 2.8 m above the ground they stand on.
-const PILOT = { fs: 351, up: 2.8 };
+// The drawn pilot, 61-7976 as measured: 16.43 m ahead of the main wheels (FS 939.6, so FS 292.87) and 2.792 m above the ground they
+// stand on.
+const PILOT = { fs: 292.87, up: 2.792 };
 /** The core's centre of mass: its station from the chord fraction it reports (core/src/sr71: the chord starts at FS 787 and is 452.4 in
  *  long), and 2.05 m above the wheels at rest. */
 const mass = (s) => ({ fs: 787 + 452.4 * s.cg_mac, up: 2.05 });
@@ -55,7 +56,7 @@ test("the SR-71's airframe and the world are drawn round its pilot's eye, from i
       planted = Math.max(planted, distance(seenFrom(PILOT.fs - 140.5), got)); seen++;
       // The airframe: points off the coaming, the chine and the canopy's frame, metres ahead of, right of and above the eye.
       for (const p of [[1, 0, -0.125], [3, -0.9, -0.6], [2, 0.7, 0.1]]) {
-        const want = pixel(p, head, SCREEN), drawn = drawnAt(skin.u_vp, times(skin.u_model, [13.45 + p[0], p[1], -0.9 - p[2]]), 1440, 900);
+        const want = pixel(p, head, SCREEN), drawn = drawnAt(skin.u_vp, times(skin.u_model, [15.421 + p[0], p[1], -0.892 - p[2]]), 1440, 900);
         assert.ok(distance(want, drawn) < 0.1, `${what}: the airframe's ${p} is drawn at ${drawn}, should be at ${want}`);
       }
     }

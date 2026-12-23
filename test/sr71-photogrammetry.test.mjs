@@ -6,7 +6,9 @@ import { GAUGES as PLACES, PLANES, TOGGLES, BREAKERS, TEXTS, CENTRE } from "../w
 import { PANEL_976, SR71_PANEL } from "../web/aircraft/sr71-faces.js";
 import { FRAMES, VIEWPOINT } from "../web/lab/hero/aircraft/sr71/cockpit.js";
 import { skinAt } from "../web/lab/hero/aircraft/sr71/shape.js";
-import { COCKPITS, S_CG } from "../web/lab/hero/aircraft/sr71/lines.js";
+import { COCKPITS, S_CG, NAC, FIN, GEAR, TIP, nacCentre, edgeRise, edgeZ } from "../web/lab/hero/aircraft/sr71/lines.js";
+import { RIG, hung } from "../web/lab/hero/aircraft/sr71/rig.js";
+import { PLACE, HANG, BARREL, DOORS, EJECTOR } from "../web/aircraft/sr71-marks.js";
 import { engrave, widthOf } from "../web/aircraft/gothic.js";
 
 const near = (x, want, tol, what) => assert.ok(Math.abs(x - want) <= tol, `${what}: ${x.toFixed(3)}, measured ${want} +/- ${tol}`);
@@ -46,9 +48,34 @@ test("the nose, the windscreen and the canopy pass through the points solved fro
   for (const [what, s, z, h, tol] of [["crown", 1.03, 0, 0.515, 0.02], ["crown", 2.33, 0, 0.747, 0.02], ["the post's foot", 3.61, 0, 0.902, 0.03], ["the post's top", 4.2, 0, 1.305, 0.03], ["canopy", 4.92, 0, 1.394, 0.02], ["crown", 8.4, 0, 1.288, 0.02], ["crown", 14, 0, 1.124, 0.02],
     ["windscreen pane's outer corner", 4.276, 0.261, 0.932, 0.03], ["windscreen pane's top", 4.272, 0.036, 1.203, 0.04], ["window's lower aft corner", 5.046, 0.397, 1.036, 0.04], ["window's upper fore corner", 4.461, 0.071, 1.254, 0.03], ["sill", 5.179, 0.527, 0.890, 0.03]])
     near(skinAt(s, z).top, h, tol, what);
-  for (const [s, h] of [[1.1, 0.148], [3.08, -0.122], [5.35, -0.203]]) near(skinAt(s, 0).bot, h, 0.02, "keel at " + s);
-  for (const [s, z] of [[2.88, 1.053], [4.84, 1.443], [7.12, 1.738], [9.8, 1.870]]) { assert.ok(skinAt(s, z - 0.06).d > 0, "inside the chine at " + s); assert.ok(skinAt(s, z + 0.06).d < 0, "outside the chine at " + s); }
-  near(S_CG - VIEWPOINT[0], 4.88, 0.05, "viewpoint's station"); assert.ok(COCKPITS.pilot.window.poly.length === 4);
+  for (const [s, h] of [[1.1, 0.148], [1.53, 0.055], [3.08, -0.122], [5.35, -0.227], [6.75, -0.281]]) near(skinAt(s, 0).bot, h, 0.02, "keel at " + s);
+  for (const [s, z] of [[1.5, 0.682], [2.5, 1.012], [5, 1.516], [7, 1.746], [10, 1.842]]) { assert.ok(skinAt(s, z - 0.04).d > 0, "inside the chine at " + s); assert.ok(skinAt(s, z + 0.04).d < 0, "outside the chine at " + s); }
+  near(S_CG - VIEWPOINT[0], 4.88, 0.05, "viewpoint's station"); assert.ok(COCKPITS.pilot.window.poly.length === 8);
+});
+
+test("the outside passes through the points solved from eight photographs of the whole aircraft", () => {
+  // Rudder corners [s, height, half-breadth], 2 cm; the inlet lip, the ejector's rim and the spike's tip, 1 to 2 cm.
+  for (const [k, q] of [["LT", [26.87, 3.267, 3.504]], ["TT", [29.24, 3.219, 3.511]], ["LB", [25.02, 1.480, 3.974]], ["TB", [29.51, 1.364, 3.998]]]) q.forEach((v, i) => near(FIN[k][i], v, 0.02, `rudder ${k} ${i}`));
+  const lip = nacCentre(NAC.lip), exit = nacCentre(NAC.exit);
+  near(NAC.lip, 17.51, 0.02, "inlet lip's station"); near(lip.z, 4.172, 0.01, "its middle"); near(NAC.exit, 29.00, 0.02, "ejector's rim"); near(exit.z, 4.343, 0.02, "its middle"); near(NAC.rExit, 0.729, 0.01, "its radius");
+  [15.07, -0.163, 4.027].forEach((v, i) => near(NAC.spike.tip[i], v, 0.02, "spike's tip " + i));
+  near(GEAR.main.s, 21.2, 0.05, "main wheels' station"); near(GEAR.main.z, 2.556, 0.02, "their half-tread"); near(GEAR.nose.s, 9.61, 0.2, "nose wheels' station");
+  // The chine's edge: half-breadth and how far it bows up out of the wing's plane, solved from both sides in two photographs.
+  for (const [s, z, up] of [[2.5, 1.012, 0.061], [4.5, 1.435, 0.098], [7, 1.746, 0.090], [10, 1.842, 0.068], [13, 1.840, 0.035]]) { near(edgeZ(s), z, 0.01, "chine's half-breadth at " + s); near(edgeRise(s), up, 0.02, "chine's rise at " + s); }
+  // The upper skin between the spine and the chine, by pairs of photographs.
+  for (const [s, z, h] of [[4.85, 0.954, 0.350], [4.85, 0.658, 0.650], [5.74, 1.02, 0.340], [9.1, 1.67, 0.220], [9.5, 1.28, 0.383], [14.95, 1.29, 0.167], [15.9, 1.1, 0.278], [17.5, 1.62, 0.070], [20.5, 1.37, 0.083], [24.5, 1.21, 0.018]]) near(skinAt(s, z).top, h, 0.035, `skin at ${s}, ${z}`);
+  // The published dimensions were not used: length with the boom, span, tread (flight manual's 107.4, 55.6 and 16.67 ft).
+  near(2 * TIP.z, 55.6 * 0.3048, 0.02, "span"); near(2 * GEAR.main.z, 16.67 * 0.3048, 0.035, "tread");
+});
+
+test("both renderers paint 61-7976 from one list, hung as the airframe is", () => {
+  near(HANG.c, RIG.c, 1e-6, "cosine"); near(HANG.sn, RIG.s, 1e-6, "sine"); near(HANG.dy, RIG.dy, 1e-5, "height"); near(HANG.s0, S_CG, 1e-6, "origin");
+  // The inverse the WebGL shader takes (aircraft/sr71.js), on the serial's corner.
+  const [s, h, z] = [27.452, 2.614, 3.6], b = hung([S_CG - s, h, z]), hy = b[1] - HANG.dy;
+  near(HANG.s0 - (HANG.c * b[0] - HANG.sn * hy), s, 1e-5, "station back"); near(HANG.sn * b[0] + HANG.c * hy, h, 1e-5, "height back");
+  for (const st of [19.5, 21, 26.6, 28.5]) { const c = nacCentre(st); near(c.z, BARREL.z, 0.08, "barrel's middle at " + st); near(c.h, BARREL.h, 0.04, "barrel's height at " + st); }
+  assert.equal(PLACE.serial.text, "17976"); near(PLACE.serial.h[1] - PLACE.serial.h[0], 0.157, 0.005, "serial's height");
+  assert.equal(DOORS.at.length, 15); near(EJECTOR.exit, NAC.exit, 1e-9, "ejector");
 });
 
 test("the engraved lettering covers what the panels say, one stroke wide", () => {

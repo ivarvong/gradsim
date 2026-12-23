@@ -1,4 +1,4 @@
-const HERE=new URL('.',import.meta.url).pathname,REPO=new URL('../../',import.meta.url).pathname;
+const HERE=new URL('.',import.meta.url).pathname,REPO=new URL('../../',import.meta.url).pathname,OUT=process.env.OUT??'/tmp';
 // CPU raster of the cockpit through a recovered camera. usage: raster.mjs view out.png [hide regex]
 import {readFileSync,writeFileSync} from 'node:fs';
 const {createCanvas}=await import(process.env.GPU_NODE+'/node_modules/@napi-rs/canvas/index.js');globalThis.OffscreenCanvas=class{constructor(w,h){return createCanvas(w,h)}};

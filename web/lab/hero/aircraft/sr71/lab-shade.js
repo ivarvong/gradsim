@@ -27,7 +27,8 @@ const v3 = (a) => `vec3f(${a.map(f).join(", ")})`;
 // Deterministic jitter for the seam layout (no Math.random).
 const jit = (k) => { const x = Math.sin(k * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
-const longSeam = spline1(PLACE.seam.map((r) => r[0]), PLACE.seam.map((r) => r[1]), "mono");
+// The long seams' half-breadths every half metre; 9 where a seam is not.
+const longSeams = PLACE.seams.map((q) => { const at = spline1(q.map((r) => r[0]), q.map((r) => r[1]), "mono"); return Array.from({ length: 65 }, (_, k) => (k / 2 < q[0][0] || k / 2 > q[q.length - 1][0] ? 9 : at(k / 2))); });
 
 /** The SR-71's surface function as WGSL: fn sr71(ids, p (body), uv, N0 (body normal), fw) -> SR. It reads the host's
  *  material table `M.m` and the markings' atlas `artT` through the host's sampler `sampler`. The aircraft lab
@@ -41,8 +42,6 @@ export function sr71Wgsl({ sampler = "artS" } = {}) {
   // photographs of 61-7976 show no seam ACROSS the skins strongly enough to place; the long ones below are measured].
   const st = []; for (let s = 0.9, k = 0; s < 32; k++) { st.push(s); s += 0.55 + 0.45 * jit(k); }
   const rb = []; for (let z = 1.15, k = 0; z < 8.6; k++) { rb.push(z); z += 0.5 + 0.3 * jit(k + 100); }
-  // The long seam along each side of the body [P976: three photographs, 3 cm]: half-breadth by station.
-  const LS = Array.from({ length: 16 }, (_, k) => longSeam(k * 2));
   const walkS = PLACE.walk.map((r) => r[0]), walkZ = PLACE.walk.map((r) => r[1]);
   const el = ELEVONS.map((e) => [hingeS(e, e.z0), hingeS(e, e.z1), e.z0, e.z1]);
   const wgsl = /* wgsl */`
@@ -50,7 +49,8 @@ export function sr71Wgsl({ sampler = "artS" } = {}) {
 ${arr("SR_EDGE", edge)}
 ${arr("SR_ST", st)}
 ${arr("SR_RB", rb)}
-${arr("SR_LS", LS)}
+${arr("SR_L0", longSeams[0])}
+${arr("SR_L1", longSeams[1])}
 ${arr("SR_WS", walkS)}
 ${arr("SR_WZ", walkZ)}
 const SR_SCG: f32 = ${f(S_CG)};
@@ -103,10 +103,10 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
     let onWing = (zone == 0u || zone == 1u) && az > 1.05;
     if (onWing) { rq = srSeams(1, az); }
     else if (zone == 0u) {
-      let ls = clamp(s * 0.5, 0.0, 14.99);
-      let bands = array<f32, 2>(0.0, mix(SR_LS[u32(ls)], SR_LS[u32(ls) + 1u], fract(ls)));
+      let ls = clamp(s * 2.0, 0.0, 63.99); let li = u32(ls); let lt = fract(ls);
+      let bands = array<f32, 3>(0.0, mix(SR_L0[li], SR_L0[li + 1u], lt), mix(SR_L1[li], SR_L1[li + 1u], lt));
       var d = 1e3; var k2 = 0.0;
-      for (var k = 0; k < 2; k++) { let e = az - bands[k]; d = min(d, abs(e)); if (e > 0.0) { k2 = f32(k + 1); } }
+      for (var k = 0; k < 3; k++) { let e = az - bands[k]; d = min(d, abs(e)); if (e > 0.0) { k2 = f32(k + 1); } }
       rq = vec2f(d, k2 + 10.0);
     }
     let rowKey = rq.y + select(0.0, 37.0, p.z < 0.0) + f32(zone) * 7.0;
@@ -231,16 +231,25 @@ ${VENTS.flatMap(({ s, at }) => s.flatMap(([a, b]) => at.map(([c, d]) => `      v
       r.albedo = r.albedo * (1.0 - 0.72 * v); r.rough = mix(r.rough, 0.8, v); r.coat = r.coat * (1.0 - v); r.occ = r.occ * (1.0 - 0.45 * v);
     } else if ((zone == 0u || zone == 1u) && N0.y > 0.05 && s > 1.2 && s < 28.6) {
       if (s < 2.0) { cov = srLine(abs(max(abs(s - ${f((PLACE.nose.s[0] + PLACE.nose.s[1]) / 2)}) - ${f((PLACE.nose.s[1] - PLACE.nose.s[0]) / 2)}, az - ${f(PLACE.nose.z)})), fw, 0.004); }
-      else if (s < 5.4) {
-        // The rescue arrow: its box points forward on both sides, its letters read from outside.
+      else if (s < 5.4 && p.z < 0.0) {
+        // The rescue arrow, on the left: its box points forward, its letters read from outside.
         let t = (s - ${f(PLACE.rescue.s[0])}) / ${f(PLACE.rescue.s[1] - PLACE.rescue.s[0])}; let v = (az - ${f(PLACE.rescue.z[0])}) / ${f(PLACE.rescue.z[1] - PLACE.rescue.z[0])};
         if (t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) {
           let a = vec4f(${ATLAS.arrow.map(f).join(", ")}); let b = vec4f(${ATLAS.rescue.map(f).join(", ")}); let l = log2(max(1.0, fw / ${f((PLACE.rescue.s[1] - PLACE.rescue.s[0]) / 1024)}));
-          cov = max(textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(t, v), l).a, textureSampleLevel(artT, artS, b.xy + (b.zw - b.xy) * vec2f(select(t, 1.0 - t, p.z > 0.0), v), l).a);
+          cov = max(textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(t, v), l).a, textureSampleLevel(artT, artS, b.xy + (b.zw - b.xy) * vec2f(t, v), l).a);
         }
-      } else if (s < 6.0) {
-        let q = vec2f(s - ${f(PLACE.disc.s)}, p.z - ${f(PLACE.disc.z)}); let e = smoothstep(fw, -fw, length(q) - ${f(PLACE.disc.r)});
-        r.albedo = mix(r.albedo, ${v3(PLACE.yellow)}, e);
+      } else if (s < 6.05) {
+        if (p.z < 0.0) {
+          let q = vec2f(s - ${f(PLACE.disc.s)}, p.z - ${f(PLACE.disc.z)}); let e = smoothstep(fw, -fw, length(q) - ${f(PLACE.disc.r)});
+          r.albedo = mix(r.albedo, ${v3(PLACE.yellow)}, e);
+        } else {
+          // On the right: the framed warning, read from outside (nose to the right), and the ejection seats' triangle.
+          let t = (${f(PLACE.warning.s[1])} - s) / ${f(PLACE.warning.s[1] - PLACE.warning.s[0])}; let v = (az - ${f(PLACE.warning.z[0])}) / ${f(PLACE.warning.z[1] - PLACE.warning.z[0])};
+          if (t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) { let a = vec4f(${ATLAS.warning.map(f).join(", ")}); cov = textureSampleLevel(artT, artS, a.xy + (a.zw - a.xy) * vec2f(t, v), log2(max(1.0, fw / ${f((PLACE.warning.s[1] - PLACE.warning.s[0]) / 1024)}))).a; }
+          let T = array<vec2f, 3>(${PLACE.triangle.map((q) => `vec2f(${q.map(f).join(", ")})`).join(", ")}); var e = 1e3;
+          for (var k = 0; k < 3; k++) { let a = T[k]; let g = T[(k + 1) % 3] - a; e = min(e, (g.x * (az - a.y) - g.y * (s - a.x)) / length(g)); }   // inside the triangle's edges
+          cov = max(cov, smoothstep(-fw * 0.5, fw * 0.5, e) * smoothstep(fw * 0.5, -fw * 0.5, e - 0.022));
+        }
       } else if (s > ${f(PLACE.receptacle.s[0] - 0.1)} && s < ${f(PLACE.receptacle.s[1] + 0.1)} && az < 0.3) {
         // The refuelling receptacle: a red bar with pale edges either side of its door, which is drawn shut.
         let R = vec4f(${[...PLACE.receptacle.s, ...PLACE.receptacle.z].map(f).join(", ")});

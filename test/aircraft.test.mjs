@@ -6,8 +6,10 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { parseModel, decodeVertex, octDecode, chooseLevel, hingeMatrix, gpuBytes } from "../web/gfx/model.js";
 import { dGGX, vSmith, fSchlick, envBRDF, specularOcclusion } from "../web/gfx/model.js";
+import { hung } from "../web/lab/hero/aircraft/sr71/rig.js";
+import { EYE } from "../web/lab/hero/aircraft/sr71/cockpit.js";
 import { readSr71, plume, isa, animateTowards, SR71_FIELDS } from "../web/aircraft/sr71.js";
-import { scaffoldBody, SR71_EYE_BODY, SR71_PILOT, SR71_CONTACT_Z, visualAircraft, scaffolded, FRAMING } from "../web/camera.js";
+import { scaffoldBody, SR71_EYE_BODY, SR71_PILOT, SR71_CONTACT_Z, SR71_MAINS_X, visualAircraft, scaffolded, FRAMING } from "../web/camera.js";
 import { CORE_EYE } from "../web/aircraft/c172-geometry.js";
 import { packAtlas, addInstrument, c172Cockpit, sr71Cockpit, facesClear } from "../web/aircraft/cockpit.js";
 import { C172_PANEL } from "../web/aircraft/panel-layout.js";
@@ -56,12 +58,13 @@ test("the model's size matches the flight manual's dimensions (length, span, hei
   assert.ok(Math.abs(hi[0] - lo[0] - 107.4 * FT) < 0.1, hi[0] - lo[0]);
   assert.ok(Math.abs(hi[1] - lo[1] - 55.6 * FT) < 0.1, hi[1] - lo[1]);
   assert.ok(Math.abs(h.gear_contact_body.main[2] - lo[2] - 18.5 * FT) < 0.1, h.gear_contact_body.main[2] - lo[2]);
-  assert.ok(Math.abs(2 * h.gear_contact_body.main[1] - 16.67 * FT) < 0.01, "tread");
+  assert.ok(Math.abs(2 * h.gear_contact_body.main[1] - 16.67 * FT) < 0.035, "tread");   // 61-7976 measures 5.112 m between the legs' middles, 3 cm over the book (docs/sr71-photogrammetry.md)
 });
 
 test("the page's copy of the SR-71's pilot and contact height is the baked model's", () => {
-  assert.deepEqual(model.header.eye_body, SR71_PILOT);
-  assert.equal(model.header.gear_contact_body.main[2], SR71_CONTACT_Z);
+  const eye = hung(EYE);   // the WebGPU model's pilot, x forward, y up, z right
+  [eye[0], eye[2], -eye[1]].forEach((v, i) => assert.ok(Math.abs(v - SR71_PILOT[i]) < 2e-3, `the pilot's eye, axis ${i}: ${v}`));
+  assert.ok(Math.abs(model.header.gear_contact_body.main[2] - SR71_CONTACT_Z) < 2e-3); assert.ok(Math.abs(model.header.gear_contact_body.main[0] - SR71_MAINS_X) < 2e-3);
 });
 
 test("octahedral normals decode to unit vectors pointing the right way", () => {

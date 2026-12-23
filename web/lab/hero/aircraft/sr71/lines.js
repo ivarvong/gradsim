@@ -50,7 +50,7 @@ export const HALF_SPAN = SPAN / 2;
 export const FS_NOSE = 102, FS_TAIL = 1355;        // [SRC: TM4749 Fig. 5 p. 7]
 export const LENGTH = (FS_TAIL - FS_NOSE) * IN;    // 31.83 m, nose cone tip to tailcone end [D]
 /** The nose boom: the rest of the overall length ahead of F.S. 102 [D: 107.4 ft - (1355 - 102) in = 35 in]. */
-export const BOOM = { fs0: FS_NOSE - (OVERALL_LENGTH - LENGTH) / IN, r0: 0.018, r1: 0.042, h0: 0.286, h1: 0.309 };   // bare metal, level [P976: its end from ahead, its line from the side]
+export const BOOM = { fs0: FS_NOSE - (OVERALL_LENGTH - LENGTH) / IN, r0: 0.015, r1: 0.031, h0: 0.286, h1: 0.309 };   // bare metal, level [P976: its end from ahead, its line from the side]
 
 /** Station s (m aft of the nose tip) of a fuselage station (in). */
 export const S = (fs) => (fs - FS_NOSE) * IN;
@@ -174,8 +174,8 @@ const bodyAt0 = (s0) => { const s = clamp(s0, 0, LENGTH), h = hRef(s); return { 
 // from points two photographs share: marks on the skin, and the red walkway line. It passes within 3 cm of all but three of
 // 31 of them, 5 cm the middle error of the shape it had. Ahead it is cut down to the V windscreen's plane (COCKPITS.vee).
 export const CANOPY = [
-  [3.30, 1.340, 0.25, 1.42, 0.24], [4.20, 1.340, 0.25, 1.45, 0.32], [4.53, 1.360, 0.25, 1.45, 0.35], [4.92, 1.394, 0.25, 1.46, 0.37], [5.40, 1.403, 0.26, 1.43, 0.41],
-  [6.20, 1.402, 0.26, 1.37, 0.46], [7.02, 1.370, 0.28, 1.29, 0.49], [7.93, 1.323, 0.30, 1.17, 0.50], [8.90, 1.275, 0.32, 1.06, 0.52], [10.40, 1.235, 0.34, 0.97, 0.49],
+  [3.30, 1.340, 0.25, 1.42, 0.24], [4.20, 1.345, 0.25, 1.45, 0.32], [4.53, 1.376, 0.25, 1.45, 0.35], [4.92, 1.408, 0.25, 1.46, 0.37], [5.40, 1.416, 0.26, 1.43, 0.41],
+  [6.20, 1.408, 0.26, 1.37, 0.46], [7.02, 1.370, 0.28, 1.29, 0.49], [7.93, 1.323, 0.30, 1.17, 0.50], [8.90, 1.275, 0.32, 1.06, 0.52], [10.40, 1.235, 0.34, 0.97, 0.49],
   [12.10, 1.187, 0.35, 0.97, 0.43], [14.00, 1.124, 0.36, 0.98, 0.37], [16.00, 1.045, 0.39, 1.07, 0.38], [17.50, 1.000, 0.48, 0.96, 0.32], [19.00, 0.940, 0.48, 1.05, 0.28],
   [20.80, 0.860, 0.47, 1.02, 0.26], [22.60, 0.780, 0.45, 0.97, 0.25], [24.50, 0.670, 0.41, 0.96, 0.26], [25.90, 0.590, 0.36, 1.05, 0.26], [27.70, 0.440, 0.33, 1.19, 0.26],
   [28.40, 0.390, 0.31, 1.25, 0.26], [29.20, 0.330, 0.29, 1.27, 0.26], [30.10, 0.215, 0.24, 1.29, 0.26], [31.20, 0.040, 0.13, 1.33, 0.26], [31.70, -0.070, 0.05, 1.43, 0.26],
@@ -185,14 +185,18 @@ const canCache = new Map();
 export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; if (canCache.size > 4096) canCache.clear(); const v = s < CANOPY[0][0] || s > CAN_END ? null : { top: canF[0](Math.min(s, CAN_END)) - 0.10 * Math.max(0, s - CAN_END), rho: canF[1](Math.min(s, CAN_END)), m: canF[2](Math.min(s, CAN_END)), k: canF[3](Math.min(s, CAN_END)) }; canCache.set(s, v); return v; };
 /** The cockpits [SRC: Merlin p. 9, 18: a V windscreen, aft-hinged clamshell canopies for the pilot and the RSO; P976 for the
  *  stations, corners and slopes]. The windscreen is two flat panes either side of a centre post: the hump is cut down to the
- *  plane h = h0 + rise (s - s0) - fall |z|, and between the panes the post stands proud of them, up to 9 cm at its top, and runs
- *  out into the canopy's crown. Openings are given in plan, corners (s, |z|) on the upper skin. The RSO's window is
- *  from the side photograph alone; where the two canopies meet, and the RSO's ends, is read to 0.3 m at best [E]. */
+ *  plane h = h0 + rise (s - s0) - fall |z|, and between the panes the post stands 3 to 5 cm proud of them and rounds into the
+ *  canopy's crown. Openings are given in plan, corners (s, |z|) on the upper skin. The stations of the windows' aft corners, the
+ *  RSO's window and the canopies' seams are from the low photograph of the right side, canopies shut; the side photograph agrees
+ *  with it to 5 cm, the head-on ones, which see them nearly end-on, to 15. Each canopy's foot is cut up aft on a slant. The RSO's
+ *  aft end, where the photograph loses the seam, is read to 0.2 m at best [E]. */
 export const COCKPITS = {
-  vee: { s0: 3.61, s1: 4.75, rise: 0.50, fall: 1.20, h0: 0.915, post: { h0: 0.900, rise: 0.69, half: 0.012, side: 5 } },
+  vee: { s0: 3.61, s1: 4.75, rise: 0.50, fall: 1.20, h0: 0.915, post: { h0: 0.916, rise: 0.514, half: 0.012, side: 5, round: 0.06 } },
   windscreen: [[3.76, 0.034], [4.272, 0.036], [4.276, 0.261]],
-  pilot: { canopy: { s0: 4.375, s1: 5.98, half: 0.527 }, window: { poly: [[4.448, 0.071], [4.918, 0.214], [5.046, 0.397], [4.461, 0.307]], r: 0.012 } },
-  rso: { canopy: { s0: 6.02, s1: 7.65, half: 0.54 }, window: { poly: [[6.26, 0.200], [6.67, 0.170], [6.74, 0.290], [6.25, 0.368]], r: 0.03 } },
+  pilot: { canopy: { s0: 4.375, s1: 5.95, half: 0.53, poly: [[4.375, -0.5], [4.375, 0.43], [4.44, 0.50], [4.62, 0.523], [4.92, 0.530], [5.26, 0.518], [5.42, 0.442], [5.576, 0.368], [5.79, 0.262], [5.895, 0.158], [5.95, 0], [5.95, -0.5]] },
+    window: { poly: [[4.410, 0.060], [4.707, 0.178], [4.823, 0.207], [5.130, 0.207], [5.120, 0.385], [4.836, 0.396], [4.716, 0.388], [4.435, 0.305]], r: 0.012 } },
+  rso: { canopy: { s0: 6.02, s1: 7.85, half: 0.50, poly: [[6.02, -0.5], [6.02, 0.42], [6.06, 0.48], [6.143, 0.497], [6.77, 0.479], [7.16, 0.407], [7.40, 0.340], [7.58, 0.280], [7.76, 0.170], [7.85, 0], [7.85, -0.5]] },
+    window: { poly: [[6.365, 0.200], [6.805, 0.167], [6.815, 0.333], [6.360, 0.366]], r: 0.03 } },
 };
 for (const k of ["pilot", "rso"]) { const w = COCKPITS[k].window, at = (j, f) => f(...w.poly.map((p) => p[j])); Object.assign(w, { s0: at(0, Math.min), s1: at(0, Math.max), z0: at(1, Math.min), z1: at(1, Math.max) }); }
 

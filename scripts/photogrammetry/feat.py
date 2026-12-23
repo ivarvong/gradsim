@@ -1,17 +1,29 @@
-from edges import *
-np.set_printoptions(precision=3,suppress=True,linewidth=170)
-cs=np.array([3.4,3.75,4.14,4.5,4.9,5.3,5.7,6.1,6.6,7,7.5,7.9,8.4,8.9,9.4,9.9,10.4,11,11.5,12.1,12.7,13.3,14,14.6,15.3,16,16.7,18,20]);ch=np.array([.869,.991,1.185,1.33,1.394,1.403,1.403,1.403,1.392,1.37,1.347,1.323,1.288,1.275,1.261,1.235,1.233,1.218,1.19,1.187,1.171,1.141,1.124,1.119,1.087,1.068,1.035,1.0,.93])
-crown=lambda s:np.interp(s,cs,ch)
-def fz(z): return np.sqrt(.25**2+(1.35*z)**2)-.25
-def onbody(c,uv):
-    o,d=rayw(c,uv);out=[]
-    for dd in d:
-        t=np.linspace(4,70,20001);q=toM(o+t[:,None]*dd);F=q[:,1]-(crown(q[:,0])-fz(q[:,2]));k=np.argmax((F[:-1]>0)&(F[1:]<=0));out.append(q[k])
-    return np.array(out)
-if __name__=='__main__':
-    print('E centre seams',onbody('E',[(960,535),(965,500),(965,517),(960,560),(955,600)]))
-    print('E receptacle corners',onbody('E',[(934,503),(931,519),(1002,504),(1000,519)]))
-    D=lambda *p:[(x,y) for x,y in p]
-    print('D side window',onbody('D',D((389,599),(445,598),(454,616),(410,624))));print('D rso window',onbody('D',D((509,601),(529,601),(542,613),(522,618))))
-    print('E side win R',onbody('E',[(898.7,669),(884.5,643),(914.5,605),(932.5,616)]),'L',onbody('E',[(1005,669),(1021,641),(991.5,604),(963.5,619)]))
-    print('spot',onbody('D',[(515,677)]))
+# corners in one photograph's surface map followed into another's: the skin's height error where they meet
+from paths import PHOTOS,REPO,HERE,OUT
+import cv2,numpy as np;from ortho import ortho;from tri import *
+import itertools
+O={}
+for v in 'ABE':
+    o,ok,G=ortho(v,'top');g=cv2.cvtColor(o,cv2.COLOR_BGR2GRAY);cl=cv2.createCLAHE(4,(16,16)).apply(cv2.GaussianBlur(g,(0,0),1.2));O[v]=(cl,ok)
+q=np.memmap(OUT+'/g_top.bin','f4',mode='r',shape=(1700,3200,3))
+for a,b in [('A','B'),('A','E'),('B','E')]:
+    ia,oa=O[a];ib,ob=O[b];m=(cv2.erode((oa&ob).astype('u1'),np.ones((25,25)))*255);m[:,:380]=0
+    p=cv2.goodFeaturesToTrack(ia,4000,.01,6,mask=m);n,st,e=cv2.calcOpticalFlowPyrLK(ia,ib,p,None,winSize=(31,31),maxLevel=3);bk,s2,_=cv2.calcOpticalFlowPyrLK(ib,ia,n,None,winSize=(31,31),maxLevel=3)
+    good=(st[:,0]>0)&(s2[:,0]>0)&(np.linalg.norm(p-bk,axis=2)[:,0]<.7)
+    R=[]
+    for P,N in zip(p[good][:,0],n[good][:,0]):
+        i,j=np.round(P).astype(int),np.round(N).astype(int)
+        if not(0<=j[1]<1700 and 0<=j[0]<3200):continue
+        qa,qb=q[i[1],i[0]],q[j[1],j[0]]
+        if np.isnan(qa).any() or np.isnan(qb).any():continue
+        x,r=tri([(a,qa),(b,qb)]);c1,d1=ray(a,qa);c2,d2=ray(b,qb);ang=np.degrees(np.arccos(d1@d2))
+        if max(r)<.02 and ang>3:
+            k=q[min(1699,max(0,int((x[2]+8.5)*100))),min(3199,max(0,int(x[0]*100)))]
+            if not np.isnan(k).any():R.append((x[0],x[2],x[1]-k[1],ang))
+    R=np.array(R);print(a,b,len(R))
+    for r in R[(R[:,0]<17.5)&(R[:,0]>4.5)]:print(a,b,r.round(3).tolist())
+    for s0 in []:
+        for z0,z1 in [(-6,-2.8),(-2.8,-1.9),(-1.9,-1.2),(-1.2,-.6),(-.6,.6),(.6,1.2),(1.2,1.9),(1.9,2.8),(2.8,6)]:
+            w=(R[:,0]>=s0)&(R[:,0]<s0+3)&(R[:,1]>=z0)&(R[:,1]<z1)
+            if w.sum()>=8:
+                d=R[w,2];print(f'  s{s0}-{s0+3} z{z0}..{z1} n{w.sum()} dh med {np.median(d)*100:.1f} cm iqr {(np.percentile(d,75)-np.percentile(d,25))*100:.1f}')

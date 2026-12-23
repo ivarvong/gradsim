@@ -64,14 +64,14 @@ test("the SR-71's eye point is at FS 230 of the core's airframe, and both drawn 
     // The centre of mass is where the core says: the chord starts at FS 787 and is 452.4 in long (core/src/sr71/fuel.rs).
     const mass = 787 + 452.4 * s.cg_mac, station = (p) => mass - ahead(s, body, p) / INCH, what = `centre of mass FS ${mass.toFixed(0)}`;
     near(station(body.eye), 230, 0.02, `${what}: the eye point's station`);
-    // The baked model (WebGL): its main wheels at the core's FS 920 and on the ground; its pilot at FS 351.
-    near(station(placed(body, SR71_EYE_BODY, [SR71_MAINS_X, 0, SR71_CONTACT_Z])), 920, 0.02, `${what}: the baked model's main wheels`);
+    // The drawn aircraft, 61-7976 as measured: its main wheels at FS 939.6 (the core's estimate is 920) and on the ground, its pilot at FS 292.9.
+    near(station(placed(body, SR71_EYE_BODY, [SR71_MAINS_X, 0, SR71_CONTACT_Z])), 939.6, 0.1, `${what}: the drawn main wheels`);
     near(placed(body, SR71_EYE_BODY, [SR71_MAINS_X, 0, SR71_CONTACT_Z])[2], -0.05, 0.06, `${what}: and their height over the ground (the legs' stroke is not drawn: a light jet stands 10 cm up on them)`);
-    near(station(placed(body, SR71_EYE_BODY, SR71_PILOT)), 351.1, 0.1, `${what}: the baked model's pilot`);
+    near(station(placed(body, SR71_EYE_BODY, SR71_PILOT)), 292.9, 0.1, `${what}: the drawn pilot`);
     // The WebGPU model's origin is FS 900.
     near(station(placed(body, SR71_HERO_EYE, [0, 0, 0])), 900, 0.02, `${what}: the WebGPU model's origin`);
-    // As it was, the pilot's own place taken for the core's point: 140 in too far forward.
-    assert.ok(Math.abs(station(placed(body, SR71_PILOT, SR71_PILOT)) - 351) > 100);
+    // As it was, the pilot's own place taken for the core's point: 63 in too far forward.
+    assert.ok(Math.abs(station(placed(body, SR71_PILOT, SR71_PILOT)) - 292.9) > 60);
   }
   assert.deepEqual(SR71_SHIFT.map((v, i) => +(v + SR71_EYE_BODY[i]).toFixed(9)), SR71_PILOT);
 });

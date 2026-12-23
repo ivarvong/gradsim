@@ -2,12 +2,11 @@
 // spikes, gear and doors, drag chute), the physically based materials of gfx/pbr.js, markings painted procedurally in
 // the fragment shader, the afterburner plumes with shock diamonds, and its shadow in the cascaded shadow maps.
 //
-// Paint and markings (ILLUSTRATIVE placement, after the USAF scheme of the late 1980s; no photograph copied): overall
-// black radar-absorbing paint, a dark slightly glossy finish (albedo 0.025, roughness 0.45 with a thin, rough clear coat:
-// CHOSEN to give the soft sheen seen in NASA photographs EC97-44295-84 and -100), panel lines, chordwise corrugations on
-// the inboard wing, red no-step outlines on the upper wing, the serial 17972 in red on both fins, national insignia in
-// white on the nacelles, bare titanium at the ejectors with heat tint, glazing by Fresnel. The SR-71A carried its serial
-// in red on the fins (61-7972: the aircraft of the 6 March 1990 record flight, now at the Udvar-Hazy Center).
+// The airframe is 61-7976 as photographs of it measure: the WebGPU renderer's model (lab/hero/aircraft/sr71/), thinned
+// (bake/sr71-mesh.mjs, bake/aircraft.py). Its paint and markings, with their places, are sr71-marks.js's, which both renderers draw
+// from: black paint, a dark slightly glossy finish (albedo 0.025, roughness 0.45 with a thin, rough clear coat: CHOSEN to give the
+// soft sheen seen in NASA photographs EC97-44295-84 and -100), the walkway's red line, the serial on the rudders, the louvres, the
+// wing's beads. The colours and the wear are ILLUSTRATIVE.
 //
 // What it reads (aircraft/sr71-state.js): Mach, afterburner, nozzle pressure ratio, spike position, gear and chute,
 // controls from the vehicle object. Until the physics provides them, stubs (documented there).
@@ -15,12 +14,77 @@ import { program } from "../render.js";
 import { COMMON_GLSL, FRAME_GLSL } from "../gfx/shading.js";
 import { OCT_GLSL, uploadModel, chooseLevel, hingeMatrix, loadAircraftModel, PBR_GLSL, METAL_F0 } from "../gfx/model.js";
 import { createCockpit, sr71Cockpit } from "./cockpit.js";
-import { SR71_EYE_BODY } from "../camera.js";
+import { SR71_EYE_BODY, SR71_PILOT } from "../camera.js";
+import { PLACE, DOORS, VENTS, EJECTOR, BARREL, HANG } from "./sr71-marks.js";
 
 const D = Math.PI / 180;
 /** Control travel, CHOSEN (the flight manual's figures were not found): elevons 20 degrees either way in pitch and roll
  * combined, the all-moving fins 20 degrees. */
 export const SR71_TRAVEL = { elevon: 20 * D, fin: 20 * D };
+
+const g = (v) => { const t = Number(v).toFixed(5); return t.includes(".") ? t : t + ".0"; };
+const v2 = (a) => `vec2(${a.map(g).join(", ")})`, v4 = (a) => `vec4(${a.map(g).join(", ")})`, v3 = (a) => `vec3(${a.map(g).join(", ")})`;
+// Arc lengths round the barrel, from angles up from outboard.
+const arc = (deg) => deg * D * BARREL.r;
+/** The marks and seams of sr71-marks.js as GLSL: st = (station, height, half-breadth signed), sn its normal, footprints from fwidth. */
+const MARKS_GLSL = `
+const vec2 WALK[${PLACE.walk.length}] = vec2[${PLACE.walk.length}](${PLACE.walk.map(v2).join(", ")});
+${PLACE.seams.map((q, n) => `const vec2 SEAM${n}[${q.length}] = vec2[${q.length}](${q.map(v2).join(", ")});`).join("\n")}
+float segd(vec2 q, vec2 a, vec2 b) { vec2 e = b - a; return length(q - a - e * clamp(dot(q - a, e) / dot(e, e), 0.0, 1.0)); }
+// How much of a pixel of footprint fw a box (x0, x1, y0, y1) covers; and a line of half-width w at distance d.
+float boxc(vec2 q, vec4 b, float fw) { vec2 c = clamp(min(q - b.xz, b.yw - q) / fw + 0.5, 0.0, 1.0); return c.x * c.y; }
+float lined(float d, float w, float fw) { return clamp((w - d) / fw + 0.5, 0.0, 1.0) * min(1.0, 2.0 * w / fw); }
+// x: red paint; y: yellow; z: a dark seam; w: a dark opening.
+vec4 marks(vec3 st, vec3 sn, float fw) {
+  float s = st.x, h = st.y, az = abs(st.z), ob = st.z < 0.0 ? -sn.z : sn.z;
+  vec4 m = vec4(0.0);
+  if (s > ${g(PLACE.serial.s[0] - 0.02)} && s < ${g(PLACE.serial.s[1] + 0.02)} && h > ${g(PLACE.serial.h[0] - 0.02)} && h < ${g(PLACE.serial.h[1] + 0.02)} && ob > 0.5) {
+    // The serial reads nose to tail on the left rudder, tail to nose on the right.
+    vec2 q = vec2(st.z < 0.0 ? s - ${g(PLACE.serial.s[0])} : ${g(PLACE.serial.s[1])} - s, h - ${g(PLACE.serial.h[0])}) / ${g(PLACE.serial.h[1] - PLACE.serial.h[0])};
+    float d = 1e3; const float P = ${g((PLACE.serial.s[1] - PLACE.serial.s[0]) / (PLACE.serial.h[1] - PLACE.serial.h[0]) / 4.85)};
+    ${[...PLACE.serial.text].map((c, k) => `d = min(d, digit(q - vec2(${k}.0 * P, 0.0), ${c}));`).join(" ")}
+    m.x = lined(d * ${g(PLACE.serial.h[1] - PLACE.serial.h[0])}, 0.0125, fw);
+  }
+  bool barrel = s > ${g(EJECTOR.seam - 10.5)} && s < ${g(EJECTOR.exit)} && abs(length(vec2(h - ${g(BARREL.h)}, az - ${g(BARREL.z)})) - ${g(BARREL.r)}) < 0.16;
+  if (barrel) {
+    float a = atan(h - ${g(BARREL.h)}, az - ${g(BARREL.z)}); a += a < ${g(-Math.PI / 2)} ? 6.2831853 : 0.0;
+    vec2 q = vec2(s, a * ${g(BARREL.r)});
+    if (s < 21.4) { ${VENTS.flatMap(({ s, at }) => s.flatMap(([a, b]) => at.map(([c, d]) => `m.w = max(m.w, boxc(q, ${v4([a, b, arc(c), arc(d)])}, fw));`))).join(" ")} }
+    float r = min(min(abs(s - ${g(DOORS.s[0])}), abs(s - ${g(DOORS.s[1])})), min(abs(s - ${g(EJECTOR.seam)}), abs(s - ${g(EJECTOR.exit - 0.07)})));
+    if (s > ${g(EJECTOR.seam)}) r = min(r, abs(fract(a / 0.5235988 + 0.5) - 0.5) * 0.5235988 * ${g(BARREL.r)});
+    m.z = lined(r, 0.0015, fw);
+  }
+  if (sn.y > 0.05 && !barrel && h < 1.6) {
+    if (s < 2.0) m.x = lined(abs(max(abs(s - ${g((PLACE.nose.s[0] + PLACE.nose.s[1]) / 2)}) - ${g((PLACE.nose.s[1] - PLACE.nose.s[0]) / 2)}, az - ${g(PLACE.nose.z)})), 0.004, fw);
+    else if (s < 5.4 && st.z < 0.0) {
+      // The rescue arrow's outline, pointing forward (its letters are drawn by the WebGPU renderer).
+      vec2 q = vec2(s - ${g(PLACE.rescue.s[0])}, abs(az - ${g((PLACE.rescue.z[0] + PLACE.rescue.z[1]) / 2)}));
+      const float HW = ${g(0.42 * (PLACE.rescue.z[1] - PLACE.rescue.z[0]))}, LN = ${g(PLACE.rescue.s[1] - PLACE.rescue.s[0])};
+      float d = min(segd(q, vec2(0.012, 0.0), vec2(0.13 * LN, HW)), min(segd(q, vec2(0.13 * LN, HW), vec2(0.98 * LN, HW)), segd(q, vec2(0.98 * LN, HW), vec2(0.98 * LN, 0.0))));
+      m.x = lined(d, 0.005, fw);
+    } else if (s < 6.05 && st.z > 0.0) {
+      // The framed warning and the ejection seats' triangle.
+      vec2 q = vec2(s, az), c = ${v2([(PLACE.warning.s[0] + PLACE.warning.s[1]) / 2, (PLACE.warning.z[0] + PLACE.warning.z[1]) / 2])}, w = abs(q - c) - ${v2([0.46 * (PLACE.warning.s[1] - PLACE.warning.s[0]), 0.44 * (PLACE.warning.z[1] - PLACE.warning.z[0])])};
+      float d = min(abs(max(w.x, w.y)) + 0.008, min(segd(q, ${v2(PLACE.triangle[0])}, ${v2(PLACE.triangle[1])}), min(segd(q, ${v2(PLACE.triangle[1])}, ${v2(PLACE.triangle[2])}), segd(q, ${v2(PLACE.triangle[2])}, ${v2(PLACE.triangle[0])}))));
+      m.x = lined(d, 0.011, fw);
+    } else if (s < 6.0) m.y = clamp((${g(PLACE.disc.r)} - length(vec2(s, st.z) - ${v2([PLACE.disc.s, PLACE.disc.z])})) / fw + 0.5, 0.0, 1.0);
+    else if (az < 0.3 && s < ${g(PLACE.receptacle.s[1] + 0.1)}) {
+      m.x = boxc(vec2(s, az), ${v4([...PLACE.receptacle.s, ...PLACE.receptacle.z])}, fw);
+      m.z = lined(abs(max(abs(s - ${g((PLACE.receptacle.door[0] + PLACE.receptacle.door[1]) / 2)}) - ${g((PLACE.receptacle.door[1] - PLACE.receptacle.door[0]) / 2)}, az - ${g(PLACE.receptacle.door[2])})), 0.002, fw);
+    } else if (s > WALK[0].x && s < 28.6 && az > 0.9) {
+      if (az < 1.8) {
+        float d = 1e3;
+        for (int k = 0; k < ${PLACE.walk.length - 1}; k++) if (s > WALK[k].x - 0.1 && s < WALK[k + 1].x + 0.1) d = min(d, segd(vec2(s, az), WALK[k], WALK[k + 1]));
+        m.x = lined(d, s < ${g(PLACE.thin)} ? 0.010 : 0.025, fw);
+      } else if (az < 4.0) m.x = boxc(vec2(s, az), ${v4([...PLACE.root.s, PLACE.root.z - 0.025, PLACE.root.z + 0.025])}, fw) * step(0.8, sn.y);
+      else m.x = boxc(vec2(s, az), ${v4([PLACE.cross.s - 0.02, PLACE.cross.s + 0.02, ...PLACE.cross.z])}, fw);
+    }
+  }
+  if (az < 1.0 && sn.y > 0.05) {
+    ${PLACE.seams.map((q, n) => `for (int k = 0; k < ${q.length - 1}; k++) if (s >= SEAM${n}[k].x && s < SEAM${n}[k + 1].x) m.z = max(m.z, lined(abs(az - mix(SEAM${n}[k].y, SEAM${n}[k + 1].y, (s - SEAM${n}[k].x) / (SEAM${n}[k + 1].x - SEAM${n}[k].x))), 0.0015, fw));`).join("\n    ")}
+  }
+  return m;
+}`;
 
 const VS = `#version 300 es
 in vec3 a_pos; in vec2 a_oct; in float a_ao; in float a_mat; in float a_part;
@@ -52,9 +116,7 @@ out vec4 o;
 float hash(vec2 p) { return simHash(p); }
 float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
-// A line of width w (m) at distance d, antialiased by the footprint of d.
-float aline(float d, float w) { float fw = max(fwidth(d), 1e-4); return 1.0 - smoothstep(w * 0.5 - fw, w * 0.5 + fw, abs(d)); }
-// Seven-segment digit (ILLUSTRATIVE lettering), p in a 0.6 x 1.0 cell, stroke 0.14.
+// Seven-segment digit (ILLUSTRATIVE lettering at the measured height and spacing), p in a 0.6 x 1.0 cell.
 float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h); }
 float digit(vec2 p, int n) {
   // segments a b c d e f g as bits of a mask
@@ -69,75 +131,37 @@ float digit(vec2 p, int n) {
   if ((m & 64) != 0) d = min(d, seg(p, vec2(0.08, 0.5), vec2(0.52, 0.5)));
   return d;
 }
-// Five-pointed star (Quilez's sdStar5), radius r.
-float star5(vec2 p, float r, float rf) {
-  const vec2 k1 = vec2(0.809016994375, -0.587785252292), k2 = vec2(-k1.x, k1.y);
-  p.x = abs(p.x); p -= 2.0 * max(dot(k1, p), 0.0) * k1; p -= 2.0 * max(dot(k2, p), 0.0) * k2; p.x = abs(p.x); p.y -= r;
-  vec2 ba = rf * vec2(-k1.y, k1.x) - vec2(0, 1); float h = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
-  return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
-}
+${MARKS_GLSL}
 void main() {
   vec3 n = normalize(v_normal);
   vec3 V = normalize(eyeT.xyz - v_pos);
   bool inside = !gl_FrontFacing;
   vec3 b = v_rest, bn = normalize(v_restN);
   int mat = int(v_mat + 0.5);
+  // The stations' frame (sr71-marks.js HANG): s aft of the nose joint, height, half-breadth; the normal (aft, up, right).
+  vec2 hx = vec2(b.x, -b.z - ${g(HANG.dy)});
+  vec3 st = vec3(${g(HANG.s0)} - (${g(HANG.c)} * hx.x - ${g(HANG.sn)} * hx.y), ${g(HANG.sn)} * hx.x + ${g(HANG.c)} * hx.y, b.y);
+  vec3 sn = vec3(-(${g(HANG.c)} * bn.x + ${g(HANG.sn)} * bn.z), ${g(HANG.sn)} * bn.x - ${g(HANG.c)} * bn.z, bn.y);
+  float fw = max(max(length(dFdx(b)), length(dFdy(b))) * 0.7, 1e-4);
   Surface s = Surface(vec3(0.025), 0.0, 0.55, 0.2, 0.35, v_ao, vec3(0.0));
   bool glass = false;
   if (mat == 0) {
-    // Black paint with wear and heat streaking (ILLUSTRATIVE), panel lines, markings.
-    float w = vnoise(b.xy * vec2(0.6, 2.2)) * 0.6 + vnoise(b.xy * 7.0) * 0.4;
-    s.albedo = vec3(0.022, 0.023, 0.026) * (0.8 + 0.5 * w);
-    s.roughness = 0.52 + 0.16 * w;
-    // Panel lines: frames every 1.2 m along the body and nacelles, a seam along each chine; slightly darker and rougher.
-    float pl = max(aline(fract(b.x / 1.22 + 0.5) - 0.5, 0.005 / 1.22), aline(fract((b.y + 0.3) / 1.9 + 0.5) - 0.5, 0.004 / 1.9) * step(0.6, -bn.z));
-    s.albedo *= 1.0 - 0.45 * pl; s.roughness += 0.2 * pl;
-    // The inboard wing's chordwise corrugations (upper skin), as a ripple of the normal every 0.18 m (ILLUSTRATIVE).
-    if (bn.z < -0.6 && abs(b.y) > 1.1 && abs(b.y) < 3.1 && b.x < -1.0 && b.x > -9.0) {
-      float ph = b.y / 0.18 * 6.2832;
-      n = normalize(n + mat3(u_model) * vec3(0.0, 0.03 * cos(ph), 0.0));
-    }
-    // Red no-step outlines on the upper wing beside the nacelles and over the inboard wing (ILLUSTRATIVE layout).
-    if (bn.z < -0.5) {
-      float ay = abs(b.y);
-      float d1 = max(abs(b.x + 4.5) - 3.6, abs(ay - 2.15) - 0.95);           // inboard wing panel outline
-      float d2 = max(abs(b.x + 6.8) - 2.2, abs(ay - 5.6) - 0.35);            // outboard wing beside the nacelle
-      float red = max(aline(d1, 0.05), aline(d2, 0.05));
-      s.albedo = mix(s.albedo, vec3(0.32, 0.03, 0.02), red); s.roughness = mix(s.roughness, 0.5, red);
-    }
-    // Serial in red on the fins' outboard faces near the top.
-    if (abs(b.y) > 3.2 && abs(b.y) < 4.6 && b.z < -2.4 && b.y * bn.y > 0.0) {
-      // Read left to right from either side: nose to tail on the left fin, tail to nose on the right.
-      vec2 q = vec2(b.y < 0.0 ? -7.4 - b.x : b.x + 9.08, -b.z - 2.75) / 0.42;   // cell units: 0.42 m tall digits
-      float dmin = 1e3;
-      for (int k = 0; k < 5; k++) { int dig = k == 0 ? 1 : k == 1 ? 7 : k == 2 ? 9 : k == 3 ? 7 : 2; dmin = min(dmin, digit(q - vec2(float(k) * 0.8, 0.0), dig)); }
-      if (q.x > -0.1 && q.x < 4.0 && q.y > -0.1 && q.y < 1.1) {
-        float red = 1.0 - smoothstep(0.07 - fwidth(dmin), 0.07 + fwidth(dmin), dmin);
-        s.albedo = mix(s.albedo, vec3(0.36, 0.03, 0.02), red);
-      }
-    }
-    // National insignia on the nacelles' outboard sides, aft (white star in a ring with bars, low contrast).
-    if (abs(b.y) > 4.9 && b.y * bn.y > 0.5) {
-      vec2 q = vec2(b.x - 1.5, -b.z - 0.15);
-      float st = star5(q, 0.34, 0.45), ring = abs(length(q) - 0.36) - 0.012;
-      float bar = max(abs(q.y) - 0.09, abs(abs(q.x) - 0.62) - 0.24);
-      float ins = min(min(st, ring), max(bar, -(length(q) - 0.38)));
-      float white = 1.0 - smoothstep(-fwidth(ins), fwidth(ins), ins);
-      s.albedo = mix(s.albedo, vec3(0.55), white * 0.85);
-    }
-    // Canopy glazing: the V windscreen (two flat panes) and the side panels of the pilot's canopy, the RSO's side
-    // windows; frames left painted (APPROXIMATE outlines from EC91-0365-7 and Figure 1-13's sketch).
-    float zc = -b.z;
-    // Windscreen: stations 5.15 to 5.75 (body x 14.85 to 14.25), a centre post between its two flat panes; the
-    // canopy behind it to station 7.6 (x 12.4) with no centre frame; frames along the sill and across at the joint.
-    if (b.x < 14.85 && b.x > 12.4 && zc > 0.36) {
-      bool frame = (b.x > 14.2 && abs(b.y) < 0.035) || abs(b.x - 14.22) < 0.035 || abs(b.x - 12.45) < 0.05 || zc < 0.42;
-      if (!frame) glass = true;
-    }
-    if (b.x < 11.9 && b.x > 11.3 && zc > 0.42 && abs(b.y) > 0.22) glass = true;     // the RSO's side windows
+    // Black paint, all but one shade over a soft mottle [measured: no patchwork shows on 61-7976].
+    float w = vnoise(b.xy * vec2(0.6, 1.1)) * 0.6 + vnoise(b.xy * 3.0) * 0.4;
+    s.albedo = vec3(0.024, 0.0245, 0.026) * (0.92 + 0.16 * w);
+    s.roughness = 0.52 + 0.08 * w;
+    // The wing's chordwise beads on their measured pitch, outboard of the body and clear of the nacelles, as a ripple of the normal.
+    float az = abs(st.z), le = 12.06 + az * 1.8248, te = 30.70 - az * 0.2373;
+    float wing = step(1.15, az) * step(0.98, abs(az - ${g(BARREL.z)})) * step(az, 8.2) * step(le + 0.55, st.x) * step(st.x, te - 0.05) * step(0.6, abs(sn.y));
+    float fade = clamp(1.5 - fw * 3.0 / ${g(PLACE.beads)}, 0.0, 1.0);
+    n = normalize(n + mat3(u_model) * vec3(0.0, 0.045 * wing * fade * sin(st.z / ${g(PLACE.beads)} * 6.2831853), 0.0));
+    vec4 m = marks(st, sn, fw);
+    s.albedo *= (1.0 - 0.6 * m.z) * (1.0 - 0.72 * m.w); s.roughness += 0.2 * max(m.z, m.w); s.ao *= 1.0 - 0.45 * m.w;
+    s.albedo = mix(s.albedo, ${v3(PLACE.yellow)}, m.y);
+    s.albedo = mix(s.albedo, ${v3(PLACE.red)}, m.x); s.roughness = mix(s.roughness, 0.55, max(m.x, m.y));
   } else if (mat == 1) {
     // Titanium: measured F0 (gfx/pbr.js), heat tint towards the exit: straw, then blue temper colours (ILLUSTRATIVE).
-    float t = clamp((-9.9 - b.x) / 1.0 + 0.5, 0.0, 1.0);
+    float t = clamp(st.x - ${g(EJECTOR.exit - 1)}, 0.0, 1.0);
     vec3 tint = mix(vec3(${METAL_F0.titanium.join(", ")}), mix(vec3(0.55, 0.42, 0.25), vec3(0.28, 0.30, 0.48), t), 0.55 * t);
     s.albedo = tint * (0.85 + 0.3 * vnoise(b.yz * 9.0 + b.x * 3.0)); s.metallic = 1.0; s.roughness = 0.38; s.clearCoat = 0.0;
   } else if (mat == 2) { glass = true; }
@@ -286,15 +310,15 @@ export function createSr71(gl, base = "aircraft/") {
     for (const [n, side] of [["elevonLO", -1], ["elevonLI", -1], ["elevonRI", 1], ["elevonRO", 1]]) hingeMatrix(parts, idx(n), H[n].point, H[n].axis, signs[n] * el(side));
     for (const n of ["finL", "finR"]) hingeMatrix(parts, idx(n), H[n].point, H[n].axis, signs[n] * yaw * SR71_TRAVEL.fin);
     for (const [n, e] of [["spikeL", sr.left], ["spikeR", sr.right]]) hingeMatrix(parts, idx(n), [0, 0, 0], [0, 1, 0], 0, [-e.spike * 0.0254, 0, 0]);
-    // Gear: the nose leg swings forward into its bay, the main legs inboard; doors open while the gear is out.
+    // Gear: the nose leg swings forward into its bay, the main legs inboard. Nothing of them is drawn behind shut doors.
+    const out = state.gear > 0.02 ? 1 : 0;
     const up = 1 - state.gear, ease = up * up * (3 - 2 * up);
-    hingeMatrix(parts, idx("noseGear"), H.noseGear.point, H.noseGear.axis, ease * Math.PI / 2);
-    hingeMatrix(parts, idx("mainGearL"), H.mainGearL.point, H.mainGearL.axis, -ease * Math.PI / 2);
-    hingeMatrix(parts, idx("mainGearR"), H.mainGearR.point, H.mainGearR.axis, ease * Math.PI / 2);
-    const door = Math.min(1, state.gear * 3);    // the doors open first and close last
-    hingeMatrix(parts, idx("mainDoorL"), H.mainDoorL.point, H.mainDoorL.axis, door * Math.PI / 2 * 0.98);
-    hingeMatrix(parts, idx("mainDoorR"), H.mainDoorR.point, H.mainDoorR.axis, -door * Math.PI / 2 * 0.98);
-    hingeMatrix(parts, idx("noseDoors"), H.noseDoors.point, [0, 1, 0], 0, null, state.gear > 0.02 ? 0 : 1);
+    hingeMatrix(parts, idx("noseGear"), H.noseGear.point, H.noseGear.axis, ease * Math.PI / 2, null, out);
+    hingeMatrix(parts, idx("mainGearL"), H.mainGearL.point, H.mainGearL.axis, -ease * Math.PI / 2, null, out);
+    hingeMatrix(parts, idx("mainGearR"), H.mainGearR.point, H.mainGearR.axis, ease * Math.PI / 2, null, out);
+    // The bays' doors are drawn shut (over the wells) or open (with the wells), as in the WebGPU renderer.
+    hingeMatrix(parts, idx("gearUp"), [0, 0, 0], [0, 1, 0], 0, null, 1 - out);
+    hingeMatrix(parts, idx("gearDown"), [0, 0, 0], [0, 1, 0], 0, null, out);
     // Chute: grows from its compartment as it inflates; hidden when stowed.
     const c = state.chute;
     hingeMatrix(parts, idx("chute"), H.chute.point, [0, 0, 1], c > 0.001 ? 0.02 * Math.sin(veh.seconds ?? 0) : 0, null, c > 0.001 ? c : 0);
@@ -354,13 +378,13 @@ export function createSr71(gl, base = "aircraft/") {
       if (cock) {
         // The glareshield's sill on the centreline as for the Cessna (checks: the runway stands above it on final).
         const ndcY = (m, p) => { const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; return (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w; };
-        const e = header.eye_body, sb = [e[0] + 0.72 + 0.28, 0, e[2] + 0.16 - 0.035];
+        const e = SR71_PILOT, sb = [e[0] + 0.72 + 0.28, 0, e[2] + 0.16 - 0.035];
         const sill = [0, 1, 2].map((i) => modelM[12 + i] + modelM[i] * sb[0] + modelM[4 + i] * sb[1] + modelM[8 + i] * sb[2]);
         state.sillY = ndcY(vp, sill); state.thresholdY = ndcY(f.viewProj, [0, 0, 0]);
         state.worldFraction = Math.min(1, Math.max(0, (1 - state.sillY) / 2));
       } else { state.sillY = null; state.thresholdY = null; }
       if (cock && veh.view === "cockpit" && veh.panel3d !== false) {
-        cockpit ??= createCockpit(gl, sr71Cockpit(header.eye_body));
+        cockpit ??= createCockpit(gl, sr71Cockpit(SR71_PILOT));
         const v = veh.readings ? cockpitReadings(veh.snapshot, veh.readings, sr, f.date) : null;
         cockpit.draw(f, modelM, vp, v, veh.palette ?? "day", 1 - (f.light?.day ?? 1));
         state.drawCalls += cockpit.stats.drawCalls;

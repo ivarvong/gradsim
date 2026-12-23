@@ -118,7 +118,7 @@ export function skinAt(s, z) {
     // The V windscreen's flat panes (lines.js COCKPITS.vee).
     const V = COCKPITS.vee;
     if (s < V.s1 + 0.6) {
-      const post = V.post, ridge = Math.min(cn.top, post.h0 + post.rise * (s - V.s0)) - post.side * smax(az - post.half, 0, 0.012);
+      const post = V.post, ridge = smin(cn.top, post.h0 + post.rise * (s - V.s0), post.round) - post.side * smax(az - post.half, 0, 0.012);
       hcn = smax(smin(hcn, V.h0 + V.rise * (s - V.s0) - V.fall * az, 0.03), ridge, 0.012);
     }
     top = smax(top, hcn, 0.05 + (cn.k - 0.05) * smooth(0.30, 0.45, az));

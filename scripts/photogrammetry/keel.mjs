@@ -1,0 +1,4 @@
+const HERE=new URL('.',import.meta.url).pathname,REPO=new URL('../../',import.meta.url).pathname,OUT=process.env.OUT??'/tmp';
+import {readFileSync} from 'node:fs';const R=REPO+'';const {skinAt}=await import(R+'web/lab/hero/aircraft/sr71/shape.js'),{edgeZ}=await import(R+'web/lab/hero/aircraft/sr71/lines.js');
+const c=JSON.parse(readFileSync(HERE+'camsout.json')).D;const pr=(s,h,z)=>{const q=c.E.map(r=>r[0]*s+r[1]*h+r[2]*z+r[3]);return[c.f*q[0]/q[2]+c.pp[0],c.f*q[1]/q[2]+c.pp[1],q[2]]};
+for(const [X,Y] of [[200,165],[400,222],[600,268],[800,303]]){const x=60+X/3.191,y=640+Y/3.191;let m=-1e9,w;for(let s=.05;s<9;s+=.02)for(let z=-edgeZ(s);z<.8;z+=.03){if(!(z<edgeZ(s)))continue;const q=pr(s,skinAt(s,z).bot,z);if(Math.abs(q[0]-x)<1.2&&q[1]>m){m=q[1];w=[s,z,q[2]]}}console.log(x.toFixed(0),'photo',y.toFixed(1),'model',m.toFixed(1),'cm low',((m-y)*w[2]/c.f*100).toFixed(1),w.map(v=>v.toFixed(2)))}

@@ -12,9 +12,11 @@ export const MATERIALS = ["paint", "titanium", "glass", "tyre", "gear", "nozzle"
 export const PARTS = ["body", "elevonLO", "elevonLI", "elevonRI", "elevonRO", "finL", "finR", "spikeL", "spikeR", "noseGear", "mainGearL", "mainGearR", "gearUp", "gearDown", "chute"];
 const MAT = { ironBall: 0, ironBallCorr: 0, ramEdge: 0, frame: 0, seal: 0, ejector: 1, titanium: 1, glass: 2, tyreSilver: 3, gearMetal: 4, wheelHub: 4, nozzle: 5, soot: 5, chuteNylon: 6, cavity: 7, wellDark: 7, cockpitDark: 7, chromeOleo: 8, steelDark: 8 };
 const PART = { elevonOutL: 1, elevonInL: 2, elevonInR: 3, elevonOutR: 4, rudderL: 5, rudderR: 6, spikeL: 7, spikeR: 8, gearNose: 9, gearMainL: 10, gearMainR: 11, gearDoorsUp: 12, gearNoseWell: 13, gearMainWellL: 13, gearMainWellR: 13, dragChute: 14 };
-const b = buildData({ detail: Number(detail) }), pos = [], mat = [], part = [], idx = [], hinges = {};
+// The small round things (wheels, legs, the nose probe) come finer, or their few sides would show; the thinning sorts out the rest.
+const b = buildData({ detail: Number(detail) }), fine = Object.fromEntries(buildData({ detail: Math.max(0.35, Number(detail)) }).parts.map((p) => [p.name, p])), pos = [], mat = [], part = [], idx = [], hinges = {};
 const body = ([x, y, z]) => [x, z, -y], r5 = (v) => v.map((q) => +q.toFixed(5)), line = (p, a) => ({ point: r5(body(hung(p))), axis: r5(body(turned(a))) });
-for (const p of b.parts) {
+for (const q of b.parts) {
+  const p = /^gear(Nose|Main[LR])$|^noseBoom$/.test(q.name) ? fine[q.name] : q;
   if (p.only) continue;   // the cockpit's inside is web/aircraft/cockpit.js's
   const at = pos.length / 3, P = p.positions, k0 = PART[p.name] ?? 0;
   for (let k = 0; k < P.length; k += 3) { pos.push(...body(hung([P[k], P[k + 1], P[k + 2]]))); const m = MAT[b.materials[p.ids[k / 3 * 4]].name]; if (m === undefined) throw new Error("no WebGL material for " + b.materials[p.ids[k / 3 * 4]].name); mat.push(m); part.push(k0); }

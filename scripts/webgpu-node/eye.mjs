@@ -26,7 +26,7 @@ const eyes = { c172: [["", [46, -9.5, 26]], ["193", [46 + (0.50 * 17.4 + 0.3681 
 // Points of the airframe in the model's own axes (ahead, up, right; metres), and the same from the eye: inches for the Cessna.
 const parts = type === "c172" ? [[13.5, 0, 21.85], [16, -9.5, 17], [7, 0, 16.6], [28, -20.3, 14.2], [-20, 0, 13]] : null;
 // The WebGPU SR-71's seat: its station, and metres above the ground its wheels stand on (web/lab/hero/aircraft/sr71/cockpit.js EYE).
-const SR71_SEAT = { fs: 350, up: 3.58 };
+const SR71_SEAT = { fs: 292.9, up: 2.79 };
 const HEADS = [[0, 0], [30, -10], [-25, -20]];
 let worstParts = 0, worstWorld = 0, n = 0;
 for (const [tall, eye] of eyes) {

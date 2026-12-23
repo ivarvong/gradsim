@@ -1,4 +1,4 @@
-const HERE=new URL('.',import.meta.url).pathname,REPO=new URL('../../',import.meta.url).pathname;
+const HERE=new URL('.',import.meta.url).pathname,REPO=new URL('../../',import.meta.url).pathname,OUT=process.env.OUT??'/tmp';
 // The cockpit this one replaces against the measurements: each needle's pivot, after the best shift of the whole panel (its eye stood elsewhere).
 const old=await import(process.env.BEFORE+'/web/lab/hero/aircraft/sr71/build.js'),oc=await import(process.env.BEFORE+'/web/lab/hero/aircraft/sr71/cockpit.js'),nw=await import(REPO+'web/lab/hero/aircraft/sr71/build.js'),nc=await import(REPO+'web/lab/hero/aircraft/sr71/cockpit.js');
 const F=await import(process.env.BEFORE+'/web/aircraft/sr71-faces.js');const {PANEL_976}=await import(REPO+'web/aircraft/sr71-faces.js');

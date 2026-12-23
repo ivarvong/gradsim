@@ -1,33 +1,33 @@
 {
  "format": 1,
  "sr71": {
-  "file": "sr71-8deb6e882301.simacm.bin",
-  "sha256": "8deb6e882301b6c634bdaa80ededf1ce328d697aab5796f3859603140f4656ab",
-  "bytes": 522852,
+  "file": "sr71-af39159e4aa5.simacm.bin",
+  "sha256": "af39159e4aa59d2f27c3ba99d05c6b351e04859be16739e7d92e006a45f34638",
+  "bytes": 622420,
   "levels": [
    {
-    "vertices": 15476,
-    "triangles": 25168,
+    "vertices": 19456,
+    "triangles": 30000,
     "vertexOffset": 0,
-    "indexOffset": 185712,
-    "meanOcclusion": 0.772
+    "indexOffset": 233472,
+    "meanOcclusion": 0.648
    },
    {
-    "vertices": 7021,
-    "triangles": 9000,
-    "vertexOffset": 336720,
-    "indexOffset": 420972,
-    "meanOcclusion": 0.683
+    "vertices": 6866,
+    "triangles": 8999,
+    "vertexOffset": 413472,
+    "indexOffset": 495864,
+    "meanOcclusion": 0.519
    },
    {
-    "vertices": 2593,
-    "triangles": 2500,
-    "vertexOffset": 474972,
-    "indexOffset": 506088,
-    "meanOcclusion": 0.644
+    "vertices": 3350,
+    "triangles": 5108,
+    "vertexOffset": 549860,
+    "indexOffset": 590060,
+    "meanOcclusion": 0.441
    }
   ],
-  "built": "in code (bake/aircraft.py sr71()): no public-domain SR-71 model was found (see bake/aircraft.py header)",
+  "built": "in code (bake/sr71-mesh.mjs from web/lab/hero/aircraft/sr71/): measured from photographs of 61-7976 (docs/sr71-photogrammetry.md)",
   "sources": [
    {
     "what": "dimensions",
@@ -36,16 +36,16 @@
     "terms": "Public Domain Mark 1.0 (archive.org item metadata); a work of the U.S. Government"
    },
    {
-    "what": "proportions (APPROXIMATE)",
-    "source": "NASA photographs EC91-0365-7, EC97-44295-84, EC97-44295-29, EC97-44295-100 (NASA Image and Video Library)",
-    "where": "https://images.nasa.gov",
-    "terms": "NASA media usage guidelines: NASA content is generally not subject to copyright in the United States"
+    "what": "shape and stations",
+    "source": "measurements of photographs of SR-71A 61-7976, National Museum of the US Air Force (no pixel of them is stored)",
+    "where": "docs/sr71-photogrammetry.md",
+    "terms": "each photograph's licence is listed there"
    },
    {
-    "what": "cockpit: every panel, instrument, switch and word; the nose, windscreen and forward canopy",
-    "source": "Measured from photographs of SR-71A 61-7976, National Museum of the U.S. Air Force: numbers only, no pixels (docs/sr71-photogrammetry.md lists each photograph)",
-    "where": "https://commons.wikimedia.org/wiki/Category:Lockheed_SR-71_Blackbird_(61-7976)",
-    "terms": "Measurements are facts; the photographs' own licences are in docs/sr71-photogrammetry.md"
+    "what": "panel layout",
+    "source": "SR-71A-1 Flight Manual Figure 1-12 'Center instrument panel - forward cockpit' and Figure 1-13 'Instrument side panels'",
+    "where": "https://archive.org/details/0003756-lockheed-sr-71-03",
+    "terms": "as above"
    }
   ],
   "published": {
@@ -56,15 +56,15 @@
    "wing_area_m2": 149.109
   },
   "measured": {
-   "length_m": 32.736,
-   "span_m": 16.947,
-   "height_m": 5.651,
-   "tread_m": 5.081
+   "length_m": 32.746,
+   "span_m": 16.942,
+   "height_m": 5.68,
+   "tread_m": 5.112
   },
   "error_m": {
-   "length_m": 0.0,
-   "span_m": 0.0,
-   "height_m": 0.012
+   "length_m": 0.011,
+   "span_m": -0.005,
+   "height_m": 0.042
   }
  },
  "c172_ao": {
