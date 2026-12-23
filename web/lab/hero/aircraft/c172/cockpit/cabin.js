@@ -238,8 +238,10 @@ export function generate(model) {
   const backFrame = (o, recl) => { const z = [Math.cos(recl), Math.sin(recl), 0], x = [0, 0, -1]; return { o, x, y: cross(z, x), z }; };
   // The front seat's side profile, inches [NASA: NTRS 20160005895, Figure 25, a 172M; docs/c172-photogrammetry.md]: rails are BL.
   const SEAT = { tilt: 12, cushionWL: -2.0, cushion: 3.4, back: 24.4, thick: 4.2, rest: [10, 3.5, 3.9], rails: [17.0, 6.6] };
+  const SLIDE = { slide: { axis: [-1, 0, 0] }, input: "controls.seat" };
   const frontSeat = (name, bl) => {
-    const seat = model.part(name, I), sg = bl < 0 ? -1 : 1;
+    // The left seat goes with its pilot (`controls.seat`, metres aft: web/aircraft/pilot-eye.js), and its lap belt with it.
+    const seat = model.part(name, name === "seatL" ? { ...I, anim: SLIDE } : I), sg = bl < 0 ? -1 : 1;
     // Its profile is measured on a real 172M's, from NASA's photograph through the open door (SEAT): the cushion slopes back
     // 12 degrees and is 3.4 in deep at the side, the back is 24.4 in long and 4.2 in thick, the headrest low, wide and
     // seated on the back. The back's recline (14 degrees here, 25 in the photograph) is adjustable and is ours.
@@ -292,16 +294,16 @@ export function generate(model) {
   // ---- Belts -----------------------------------------------------------------------------------------------------------
   {
     const belts = model.part("belts", I), web = M("cabWebbing"), up = [0, 1, 0];
-    const buckle = (c, ax) => { const f = { o: c, x: ax, y: cross(up, ax), z: up }; belts.rbox([0, 0, 0.004], [0.03, 0.024, 0.0045], 0.003, { frame: f, mat: M("steel") }); belts.rbox([0.006, 0, 0.0095], [0.016, 0.018, 0.0015], 0.0012, { frame: f, mat: M("chrome") }); belts.rbox([-0.04, 0, 0.002], [0.016, 0.02, 0.0012], 0.001, { frame: f, mat: M("chrome") }); };
+    const buckle = (c, ax, on = belts) => { const f = { o: c, x: ax, y: cross(up, ax), z: up }; on.rbox([0, 0, 0.004], [0.03, 0.024, 0.0045], 0.003, { frame: f, mat: M("steel") }); on.rbox([0.006, 0, 0.0095], [0.016, 0.018, 0.0015], 0.0012, { frame: f, mat: M("chrome") }); on.rbox([-0.04, 0, 0.002], [0.016, 0.02, 0.0012], 0.001, { frame: f, mat: M("chrome") }); };
     for (const bl of [-9.75, 9.75]) {
-      const sg = bl < 0 ? -1 : 1, o = (dd) => bl + sg * dd;
+      const sg = bl < 0 ? -1 : 1, o = (dd) => bl + sg * dd, lap = bl < 0 ? model.part("seatL") : belts;
       const hang = (t) => (t < 0.35 ? [0, 0.25, sg] : up);
       // Lap belt: each half comes up from its anchor on the seat's frame, over the cushion's side, and lies across it.
       const slope = Math.tan(SEAT.tilt * DEG), top = (fs, dd) => SEAT.cushionWL + 0.63 * (1 - (dd / 8.1) ** 2) * (1 - ((fs - 39) / 8.3) ** 2) + 0.14 + (39 - fs) * slope;   // the cushion's crowned, tilted top (WL) plus half the webbing
-      ribbon(belts, [P(46.6, o(9.25), -8.2), P(45.6, o(9.35), -5.6), P(44.6, o(8.9), -3.45), P(44.0, o(7.6), top(44, 7.6) + 0.21), P(43.2, o(4.5), top(43.2, 4.5) + 0.08), P(42.95, o(-0.3), top(42.95, 1.7) + 0.02)], 0.048, web, hang);
-      ribbon(belts, [P(46.6, o(-9.25), -8.2), P(45.6, o(-9.35), -5.6), P(44.6, o(-8.9), -3.45), P(44.0, o(-7.6), top(44, 7.6) + 0.21), P(43.4, o(-5.4), top(43.4, 5.4) + 0.08), P(42.95, o(-2.45), top(42.95, 1.7) + 0.02)], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
-      buckle(P(42.95, o(-1.7), top(42.95, 1.7) - 0.05), [0, 0, -sg]);
-      for (const k of [-1, 1]) belts.rbox(P(46.6, o(k * 9.25), -8.5), [0.016, 0.012, 0.004], 0.003, { mat: M("steelDark") });
+      ribbon(lap, [P(46.6, o(9.25), -8.2), P(45.6, o(9.35), -5.6), P(44.6, o(8.9), -3.45), P(44.0, o(7.6), top(44, 7.6) + 0.21), P(43.2, o(4.5), top(43.2, 4.5) + 0.08), P(42.95, o(-0.3), top(42.95, 1.7) + 0.02)], 0.048, web, hang);
+      ribbon(lap, [P(46.6, o(-9.25), -8.2), P(45.6, o(-9.35), -5.6), P(44.6, o(-8.9), -3.45), P(44.0, o(-7.6), top(44, 7.6) + 0.21), P(43.4, o(-5.4), top(43.4, 5.4) + 0.08), P(42.95, o(-2.45), top(42.95, 1.7) + 0.02)], 0.048, web, (t) => (t < 0.35 ? [0, 0.25, -sg] : up));
+      buckle(P(42.95, o(-1.7), top(42.95, 1.7) - 0.05), [0, 0, -sg], lap);
+      for (const k of [-1, 1]) lap.rbox(P(46.6, o(k * 9.25), -8.5), [0.016, 0.012, 0.004], 0.003, { mat: M("steelDark") });
       // The shoulder harness, stowed: from its anchor over the door's rear corner down the rear door post to a clip.
       const post = (wl, out = 0.004) => { const w = wallFrame(66.4, wl, sg); return mad(w.o, w.z, out); }, wz = wallFrame(66.4, 18, sg).z;
       ribbon(belts, [post(29.5), post(25), post(18), post(11), post(5.5, 0.007)], 0.048, web, wz);
