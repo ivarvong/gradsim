@@ -39,7 +39,7 @@ export function generate(model) {
   const tub = model.part("cockpitTub", { group: "interior", only: "outside" });   // the pilot sees cockpit.js's instead
   const tubOf = (s0, s1, half) => {
     const us = linspace(s0, s1, Math.max(6, Math.round((s1 - s0) / (0.04 / D)))), vs = linspace(-half, half, Math.max(6, Math.round(2 * half / (0.03 / D))));
-    tub.surface((s, z) => B(s, 0.52 + 0.25 * (z / half) ** 4, z), us, vs, { mat: M("cockpitDark") });   // level with the consoles, its sides turned up
+    tub.surface((s, z) => B(s, Math.min(0.52 + 0.25 * (z / half) ** 4, topAt(s, z)[1] - 0.03), z), us, vs, { mat: M("cockpitDark") });   // level with the consoles, its sides turned up
   };
   tubOf(3.75, 5.96, 0.46); tubOf(6.04, 7.62, 0.46);
 
@@ -70,7 +70,9 @@ export function generate(model) {
   // ---- The nose boom (the pitot-static probe ahead of F.S. 102) [lines.js BOOM].
   const boom = model.part("noseBoom");
   const s0 = S(BOOM.fs0);
-  boom.tube([B(s0, hRef(s0), 0), B(0.06, hRef(0.06), 0)], (t) => BOOM.r0 + (BOOM.r1 - BOOM.r0) * t * t, { segs: 16, mat: M("ironBall"), caps: "round" });
+  boom.tube([B(s0, BOOM.h0, 0), B(-0.45, (BOOM.h0 + BOOM.h1) / 2, 0), B(0.03, BOOM.h1, 0)], (t) => BOOM.r0 + (BOOM.r1 - BOOM.r0) * t, { segs: 20, mat: M("titanium"), caps: "round" });
+  // The small elbow beside it, its mouth forward, on the left [P976: from ahead].
+  boom.tube([B(-0.62, BOOM.h0, 0), B(-0.68, BOOM.h0 - 0.012, -0.055), B(-0.72, BOOM.h0 - 0.015, -0.066), B(-0.86, BOOM.h0 - 0.017, -0.066)], () => 0.0085, { segs: 12, mat: M("titanium"), caps: "flat" });
   void zOf;
 }
 const S_of = (x) => B(0, 0, 0)[0] - x;

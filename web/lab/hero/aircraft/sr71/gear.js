@@ -23,7 +23,7 @@ function wheel(part, model, c, R, W) {
 export const WELLS = {
   nose: { s0: GEAR.nose.s - 0.95, s1: GEAR.nose.s + 0.45, z0: 0, z1: 0.30, depth: 0.55 },
   // The mains' big inboard doors close again once the gear is down; what stays open is the slot the leg swings
-  // through, with the leg's door hanging outboard of it [E: PHOTO].
+  // through, with the leg's door hanging outboard of it: 1.47 m long, 12 deg out from the upright [P976: from ahead].
   main: { s0: GEAR.main.s - 0.75, s1: GEAR.main.s + 0.55, z0: GEAR.main.z - 0.32, z1: GEAR.main.z + 0.36, depth: 0.42 },
 };
 /** What the lower skin keeps (positive outside the wells' openings): a box's signed distance in plan. */
@@ -65,7 +65,7 @@ export function generate(model) {
     well(model, model.part("gearNoseWell"), w, 1, [-1, 1].map((sg) => ({ hingeZ: sg * w.z1, width: sg * 0.32, angle: 88 * Math.PI / 180, s0: w.s0 + 0.05, s1: w.s1 - 0.05 })));
     for (const side of [-1, 1]) {
       const m = WELLS.main;
-      well(model, model.part(side < 0 ? "gearMainWellL" : "gearMainWellR"), m, side, [{ hingeZ: side * m.z1, width: side * 0.62, angle: 97 * Math.PI / 180, s0: m.s0 + 0.04, s1: m.s1 - 0.04 }]);
+      well(model, model.part(side < 0 ? "gearMainWellL" : "gearMainWellR"), m, side, [{ hingeZ: side * (GEAR.main.z + 0.12), width: side * 1.47, angle: 78 * Math.PI / 180, s0: m.s0 + 0.10, s1: m.s1 - 0.25 }]);
     }
   }
   // ---- Nose gear.
@@ -89,8 +89,8 @@ export function generate(model) {
     for (const sg of [-1, 1]) part.tube([add(forkTop, [0, -0.05, sg * (m.tyreW / 2 + 0.03)]), add(axle, [0, 0, sg * (m.tyreW / 2 + 0.03)])], 0.034, { segs: 12, mat: M("gearMetal"), caps: "round" });
     part.tube([add(axle, [0, 0, -m.pitch - m.tyreW / 2]), add(axle, [0, 0, m.pitch + m.tyreW / 2])], 0.04, { segs: 14, mat: M("steelDark"), caps: "flat" });
     for (const k of [-1, 0, 1]) wheel(part, model, add(axle, [0, 0, k * m.pitch]), m.tyreR, m.tyreW);
-    // A drag brace from the leg forward and up into the well [E].
-    part.tube([add(top, [0.9, -0.05, 0]), add(forkTop, [0.04, 0.75, 0])], 0.035, { segs: 12, mat: M("gearMetal"), caps: "round" });
+    // The side brace, from 0.6 m down the leg inboard and up into the body [P976: from ahead].
+    { const at = B(m.s - 0.2, skinAt(m.s - 0.2, side * m.z).bot - 0.36, side * (m.z - 0.08)); part.tube([at, add(at, [0.05, 0.36, -side * 0.86])], 0.035, { segs: 12, mat: M("gearMetal"), caps: "round" }); }
   }
   void mul; void linspace;
 }

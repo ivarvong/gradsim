@@ -17,7 +17,7 @@
 //     outboard, ahead of the wing, that strip is the nacelle's sharp-edged chine [P976 in lines.js].
 //   - The canopies' hump and the spine ride on the body the same way, with a tighter blend.
 import { clamp, smooth, spline1 } from "../geom/kernel.js";
-import { LENGTH, HALF_SPAN, leS, teS, bodyAt, canopyAt, hRef, droop, planformOutline, nacCentre, nacR, strakeAt, S, COCKPITS } from "./lines.js";
+import { LENGTH, HALF_SPAN, leS, teS, bodyAt, canopyAt, hRef, edgeZ, edgeRise, droop, planformOutline, nacCentre, nacR, strakeAt, S, COCKPITS } from "./lines.js";
 
 const H = 0.04;                                   // the table's cell (m)
 const S0 = -0.12, S1 = LENGTH + 0.12, Z1 = HALF_SPAN + 0.16;
@@ -104,13 +104,14 @@ const tailRise = spline1([28.8, 29.5, 30.5, 31.0, 31.4, LENGTH], [0, 0.055, 0.08
 
 /** Everything about the skin at (s, z): { d, top, bot } (heights above the wing reference plane). */
 export function skinAt(s, z) {
-  const az = Math.abs(z), d = dist(s, z), yc = camber(s, az), hw = halfThickness(s, az, d);
-  const b = bodyAt(s), r = Math.max(b.bw, 1e-5), cy = yc + (b.crown - b.keel) / 2, ry = (b.crown + b.keel) / 2;
-  // The body's circle (an ellipse where it is flattened), extended beyond its sides by a steep flank so the blend with the
-  // chine has something to meet [D]. Near the planform's edge the skin comes down to it at `EDGE` at most, so that it is sharp.
-  const q = az / r, e = q < 1 ? Math.sqrt(1 - q * q) : 0, fl = Math.max(0, az - r) * 3;
-  const bTop = cy + ry * e - fl, bBot = cy - ry * e + fl, lim = (EDGE + 3 * smooth(30.8, 31.6, s)) * Math.max(d, 0);
-  let top = smax(yc + hw, bTop, 0.06 + 0.30 * r);
+  const az = Math.abs(z), d = dist(s, z), y0 = camber(s, az), hw = halfThickness(s, az, d), e = edgeZ(s);
+  const b = bodyAt(s), r = Math.max(b.bw, 1e-5), cy = y0 + (b.crown - b.keel) / 2, ry = (b.crown + b.keel) / 2;
+  // The chine's own plane, bowed up towards its edge ahead of the wing.
+  const yc = y0 + (s < 15 ? edgeRise(s) * smooth(r * 0.6, e, az) : 0);
+  // The body's circle (an ellipse where it is flattened) to 0.8 of its breadth, then its tangent there, which the chine's upper
+  // side meets in a broad hollow [P976]. Near the planform's edge the skin comes down to it at `EDGE` at most, so that it is sharp.
+  const q = az / r, up = (q < 0.8 ? Math.sqrt(1 - q * q) : 0.6 - 4 / 3 * (q - 0.8)) * ry, lim = (EDGE + 3 * smooth(30.8, 31.6, s)) * Math.max(d, 0);
+  let top = smax(yc + hw, cy + up, 0.06 + (0.30 + 0.25 * (1 - smooth(3.6, 6, s))) * r);
   const cn = canopyAt(s);
   if (cn) {
     let hcn = cn.top - (Math.sqrt(cn.rho * cn.rho + cn.m * cn.m * az * az) - cn.rho);
@@ -120,10 +121,19 @@ export function skinAt(s, z) {
       const post = V.post, ridge = Math.min(cn.top, post.h0 + post.rise * (s - V.s0)) - post.side * smax(az - post.half, 0, 0.012);
       hcn = smax(smin(hcn, V.h0 + V.rise * (s - V.s0) - V.fall * az, 0.03), ridge, 0.012);
     }
-    top = smax(top, hcn, 0.05 + 0.20 * smooth(0.30, 0.45, az));
+    top = smax(top, hcn, 0.05 + (cn.k - 0.05) * smooth(0.30, 0.45, az));
   }
   top = Math.min(top, yc + lim);
-  const bot = Math.max(smin(yc - hw, bBot, 0.05 + 0.25 * r), yc - lim);
+  // Underneath, the wing and the round body's keel; but ahead of the wing the chines are flat planes from their edges to where they
+  // lie along the keel's round [P976: the low head-on photograph].
+  const hull = 1 - smooth(14, 18, s), side = 0.6 - 4 / 3 * (q - 0.8), down = q < 0.8 ? Math.sqrt(1 - q * q) : side;
+  let bot = hull < 1 ? smin(yc - hw, cy - ry * down, 0.05 + 0.25 * r) : 0;
+  if (hull > 0) {
+    const pz = e / r, ph = (y0 + edgeRise(s) - cy) / ry, n = Math.hypot(pz, ph), th = n > 1 ? Math.atan2(ph, pz) - Math.acos(1 / n) : 0, tz = Math.cos(th), t = Math.sin(th);
+    const flat = q < tz || n <= 1 ? -Math.sqrt(Math.max(0, 1 - q * q)) : t + (ph - t) * (q - tz) / (pz - tz);
+    bot = cy + ry * flat + (bot - cy - ry * flat) * (1 - hull);
+  }
+  bot = Math.max(Math.min(bot, yc), yc - lim);
   return { d, top, bot };
 }
 

@@ -2,9 +2,9 @@
 // meet at the planform's edge, trimmed where the nacelles pass through the wing and where the elevons and the canopies
 // are cut out. The elevons are the same loft inside their outlines, as their own hinged parts; the gaps show the cove
 // walls and the elevons' rounded noses.
-import { linspace, cosspace, merge, unit, sub } from "../geom/kernel.js";
-import { B, S, LENGTH, HALF_SPAN, NAC, TIP, ELEVONS, bodyAt, edgeZ, hingeS, endZ, teS, leS } from "./lines.js";
-import { skinAt, filletAt } from "./shape.js";
+import { linspace, curve, cosspace, merge, unit, sub } from "../geom/kernel.js";
+import { B, S, LENGTH, HALF_SPAN, NAC, TIP, ELEVONS, bodyAt, edgeZ, edgeRise, hingeS, endZ, teS, leS } from "./lines.js";
+import { skinAt, camber, filletAt } from "./shape.js";
 import { skinClip, sdWindscreen, FINE } from "./canopy.js";
 import { wellClip, WELLS } from "./gear.js";
 
@@ -58,6 +58,12 @@ export function generate(model) {
   const uv = (s, v) => [s, v];
   const rTop = skin.surface(top, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(top, true) });
   skin.surface(bot, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(bot, false), flip: true });
+  // ---- The antenna fairings: the chine's edge swells into a rounded pod either side of the nose [P976: from ahead, low and high;
+  // its rings at 1.1 and 1.45 m].
+  for (const side of [-1, 1]) {
+    const ss = linspace(0.88, 1.85, Math.round(20 * D) + 4), r = curve([[0.88, 0.002], [0.98, 0.022], [1.10, 0.041], [1.28, 0.045], [1.45, 0.043], [1.62, 0.026], [1.85, 0.002]]);
+    skin.tube(ss.map((s, k) => { const z = edgeZ(s) - Math.max(0, r(k / (ss.length - 1))[1]) - 0.002; return B(s, camber(s) + edgeRise(s) - 0.022, side * z); }), (t) => Math.max(0.001, r(t)[1]), { segs: Math.round(20 * D) + 8, mat: M("ironBall"), caps: "round" });
+  }
   // ---- The fillets where the wing meets the nacelles; outboard ahead of the wing they are the nacelle's own chine.
   for (const side of [-1, 1]) for (const out of [false, true]) for (const upper of [true, false]) {
     const e = ELEVONS[out ? 1 : 0], s0 = out ? NAC.lip + 0.004 : leS(3.05), s1 = hingeS(e, out ? e.z0 : e.z1) - GAP / 2;

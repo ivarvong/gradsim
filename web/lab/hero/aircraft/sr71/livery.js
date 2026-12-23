@@ -1,30 +1,15 @@
-// The SR-71's markings: those of 61-7976 as it stands in the museum of the US Air Force [P976: read off the photographs of it
-// projected onto this airframe; lines.js SOURCES]. An atlas canvas holds the letters, stroke-built here (no font file decides the
-// look, no pixel is a photograph's); lines and simple shapes are drawn in the shader (lab-shade.js) from the stations below.
-//   There: the serial "17976" in 157 mm figures on the rudders; the red line round the spine and along the inner wing that says
-//   where to walk; a rescue arrow beside each canopy sill; the refuelling receptacle's red edges; a yellow disc on the left chine.
-//   Not there, and so gone from here: "U.S. AIR FORCE" and the star and bars.
-//   Left out: the painted tiger's head under the serial, a signed work whose artist's leave this public repository has not got;
-//   and the small red lettering round the cockpits, which no photograph shows well enough to read.
+// The SR-71's markings, those of 61-7976: what and where is web/aircraft/sr71-marks.js. An atlas canvas holds the letters,
+// stroke-built here (no font file decides the look, no pixel is a photograph's); lines and simple shapes are drawn in the shader
+// (lab-shade.js).
+import { PLACE as MARKS } from "../../../../aircraft/sr71-marks.js";
+
 /** Atlas layout: [u0, v0, u1, v1] of each marking (fractions of the canvas). The markings take the top 2048 x 512; the
  *  cockpit's faces lie under them (cockpit.js artLayout), past a gutter that keeps their mips apart. */
 const MARK_H = 512;
 export const ATLAS = { W: 2048, H: 6400, marks: MARK_H, serial: [0, 0, 0.5, 0.5], rescue: [0.5, 0, 1, 0.5], arrow: [0, 0.5, 0.5, 1] };
 for (const k of ["serial", "rescue", "arrow"]) for (const j of [1, 3]) ATLAS[k][j] *= MARK_H / ATLAS.H;
-/** Where they go. */
-export const PLACE = {
-  // On the rudder, chord fraction and span fraction of the cell: the figures then stand at s 27.45-28.05, h 2.46-2.61.
-  serial: { xi: [0.395, 0.621], eta: [0.561, 0.661] },
-  // Beside the pilot's sill, both sides, stations and half-breadths of the arrow's box.
-  rescue: { s: [4.72, 5.30], z: [0.640, 0.810] },
-  // The walkway's line, [s, half-breadth], thin round the spine's foot to the corner, then 5 cm wide [three photographs agree
-  // to 3 cm, both sides]; a short one at the nacelle's root; one across the nacelle's outer fillet, ahead of the blow-in doors.
-  walk: [[13.9, 0.97], [14.6, 1.13], [15.1, 1.27], [15.6, 1.38], [16.1, 1.49], [16.6, 1.60], [16.78, 1.635], [17.1, 1.585], [17.5, 1.49], [18.0, 1.435], [18.5, 1.405], [19.5, 1.36], [20.5, 1.335], [21.5, 1.313], [23.5, 1.255], [25.5, 1.222], [27.5, 1.165], [28.5, 1.080]],
-  thin: 16.72, root: { s: [25.7, 27.6], z: 3.42 }, cross: { s: 26.25, z: [5.12, 5.36] },
-  receptacle: { s: [9.36, 10.32], z: [0.165, 0.216], door: [9.60, 10.32, 0.085] },
-  disc: { s: 5.74, z: -1.02, r: 0.075 },
-  red: [0.42, 0.045, 0.045], yellow: [0.55, 0.38, 0.04],   // linear [P976: faded]
-};
+/** Where they go; the serial's cell in the rudder's own coordinates, chord fraction and span fraction [D from its corners]. */
+export const PLACE = { ...MARKS, serial: { xi: [0.395, 0.621], eta: [0.561, 0.661] } };
 
 // Glyphs on a unit box (0..1 across, 0..1 down), as polylines. Block capitals and figures designed here.
 const G = {

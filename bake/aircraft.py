@@ -2,28 +2,24 @@
 per-vertex ambient occlusion and separately moving parts, plus a manifest that records sources, terms and the
 dimensions checked.
 
-Sources. The intent is authored, public-domain models (U.S. Government works). NASA 3D Resources
-(github.com/nasa/NASA-3D-Resources at 11ebb4ee, and the 375 entries of science.nasa.gov/3d-resources/, both checked on
-28 November 2026) has no SR-71 and no Cessna 172: its aircraft are the X-57 Maxwell (.glb, .vsp3), Global Hawk (.glb)
-and SOFIA. So the SR-71 here is BUILT IN CODE (`sr71()` below) from:
-  - Dimensions: SR-71A-1 Flight Manual (USAF, 31 Oct 1989, declassified; archive.org item
+Sources. NASA 3D Resources (github.com/nasa/NASA-3D-Resources at 11ebb4ee, and the 375 entries of
+science.nasa.gov/3d-resources/, both checked on 28 November 2026) has no SR-71 and no Cessna 172. The SR-71 is the WebGPU
+renderer's (web/lab/hero/aircraft/sr71/): its lines, measured from photographs of 61-7976 and checked against published
+dimensions (docs/sr71-photogrammetry.md), are built in code by node (bake/sr71-mesh.mjs) and thinned here, so both renderers
+draw one airplane.
+  - Dimensions checked: SR-71A-1 Flight Manual (USAF, 31 Oct 1989, declassified; archive.org item
     0003756-lockheed-sr-71-03, "Public Domain Mark 1.0"), section I, "Dimensions": length (overall) 107.4 ft,
     height (to top of rudders) 18.5 ft, wing span 55.6 ft, wing area (reference) 1605 sq ft, tread (MLG middle wheel
     centerlines) 16.67 ft.
-  - Proportions read off NASA photographs (public domain, NASA Image and Video Library): EC91-0365-7 (head-on, on the
-    ramp at Palmdale: nacelle, gear and fin positions, measured with the tread as the scale at the gear's depth and a
-    perspective correction by distance), EC97-44295-84 (from above), EC97-44295-29 and -100 (side and rear three-quarter),
-    and the flight manual's Figure 1-1 (general arrangement). Every station below not given by the manual is
-    APPROXIMATE (within about 0.3 m of what the photographs show, by eye) and marked so in the manifest.
 The importer (`read_glb`) is for authored assets when one exists: it reads glTF 2.0 binary (positions, normals,
 indices, node transforms) with this file's own code; `--import x.glb` reports what a file holds. It was exercised on
 NASA's X-57 and Global Hawk models (not shipped).
 
 Method (each step CHOSEN where not cited):
-  1. Geometry: lofted sections (fuselage with chines, nacelles, spikes, wings with elevons cut on hinge lines at a
-     constant 1.0 m chord (APPROXIMATE), all-moving fins canted 15 degrees inward, gear and doors, drag chute), welded.
+  1. Geometry: bake/sr71-mesh.mjs's mesh, welded.
   2. Levels of detail by edge collapse with quadric error metrics (Garland and Heckbert 1997, "Surface Simplification
-     Using Quadric Error Metrics"), never across a part or material boundary and never moving an open boundary.
+     Using Quadric Error Metrics"), never across a part or material boundary; an open boundary (a window's edge, a cut) may
+     slide along itself, held to its line by planes set across it, as in the paper's section 6.
   3. Normals per level: area-weighted, split where faces meet at more than 35 degrees (chines and edges stay sharp).
   4. Ambient occlusion per vertex: the share of the cosine-weighted hemisphere above it not blocked by the airframe,
      from 128 directions (a Fibonacci sphere), each an orthographic height map of 400,000 area-weighted surface samples
@@ -41,268 +37,21 @@ import numpy as np
 FT = 0.3048
 # Published (SR-71A-1, section I, "Dimensions").
 PUBLISHED = {"length_m": 107.4 * FT, "span_m": 55.6 * FT, "height_m": 18.5 * FT, "tread_m": 16.67 * FT, "wing_area_m2": 1605 * FT * FT}
-MATERIALS = ["paint", "titanium", "glass", "tyre", "gear", "nozzle", "chute", "well", "metal"]
-PARTS = ["body", "elevonLO", "elevonLI", "elevonRI", "elevonRO", "finL", "finR", "spikeL", "spikeR",
-         "noseGear", "mainGearL", "mainGearR", "noseDoors", "mainDoorL", "mainDoorR", "chute"]
-M = {k: i for i, k in enumerate(MATERIALS)}
-P = {k: i for i, k in enumerate(PARTS)}
+CONTACT_Z = 1.9                            # the drawn wheels under the origin (web/camera.js SR71_CONTACT_Z)
 
 
-class Mesh:
-    """Triangles with a material and a part per vertex (positions in the station frame while building)."""
-    def __init__(self):
-        self.v, self.mat, self.part, self.f = [], [], [], []
-
-    def add(self, pts, faces, mat, part):
-        base = len(self.v)
-        self.v.extend(pts); self.mat.extend([mat] * len(pts)); self.part.extend([part] * len(pts))
-        self.f.extend([(a + base, b + base, c + base) for a, b, c in faces])
-
-    def loft(self, rows, mat, part, closed=True, cap0=False, cap1=False):
-        """Rows of equal length (each a ring when closed); quads between consecutive rows; optional fans at the ends."""
-        R, C = len(rows), len(rows[0])
-        pts = [p for r in rows for p in r]
-        faces = []
-        for i in range(R - 1):
-            for j in range(C if closed else C - 1):
-                a, b = i * C + j, i * C + (j + 1) % C
-                faces += [(a, a + C, b), (b, a + C, b + C)]
-        for cap, i in ((cap0, 0), (cap1, R - 1)):
-            if cap:
-                centre = np.mean(rows[i], axis=0).tolist()
-                k = len(pts); pts.append(centre)
-                for j in range(C):
-                    a, b = i * C + j, i * C + (j + 1) % C
-                    faces.append((k, a, b) if i == 0 else (k, b, a))
-        # Face outwards: flip the whole loft if its faces point towards its centroid on balance.
-        P_ = np.asarray(pts, float); Fa = np.asarray(faces)
-        n = np.cross(P_[Fa[:, 1]] - P_[Fa[:, 0]], P_[Fa[:, 2]] - P_[Fa[:, 0]])
-        if np.einsum("ij,ij->", n, P_[Fa].mean(1) - P_.mean(0)) < 0: faces = [(a, c, b) for a, b, c in faces]
-        self.add(pts, faces, mat, part)
-
-
-# ---- The SR-71 (station frame: X aft of the pitot tip, Y right, Z up from the ground, gear down, level) -------------
-
-L_TOTAL = PUBLISHED["length_m"]; HALF_SPAN = PUBLISHED["span_m"] / 2
-PITOT = 1.5                                # pitot boom ahead of the nose (APPROXIMATE)
-EYE = (6.55, 0.0, 2.80)                    # pilot's eye (APPROXIMATE, from EC97-44295-29 and Figure 1-1)
-CG = (20.0, 0.0, 1.90)                    # centre of gravity, about 25 % of the reference chord (APPROXIMATE)
-NACELLE_Y, NACELLE_Z = 4.24, 2.05          # nacelle centre line (EC91-0365-7, perspective-corrected)
-SPIKE_TIP, LIP, NOZZLE = 13.4, 15.6, 29.9  # inlet spike tip, cowl lip, ejector exit (APPROXIMATE)
-FIN_CANT = math.radians(15)                # fins canted inward (APPROXIMATE, EC91-0365-7 shows 15-20)
-MAIN_X, NOSE_X = 21.0, 9.5                 # gear stations (wheelbase 11.5 m, APPROXIMATE)
-MAIN_R, NOSE_R = 0.42, 0.33                # tyre radii (APPROXIMATE)
-
-
-def interp(table, x, col):
-    xs = [r[0] for r in table]
-    return float(np.interp(x, xs, [r[col] for r in table]))
-
-
-# Fuselage stations: X, core half width, top above chine, depth below chine, chine half span, top exponent.
-FUSE = [
-    (PITOT, 0.00, 0.00, 0.00, 0.00, 2.0), (2.3, 0.15, 0.17, 0.14, 0.26, 2.0), (3.4, 0.34, 0.40, 0.30, 0.58, 2.0),
-    (4.6, 0.50, 0.68, 0.44, 0.90, 1.8), (5.15, 0.56, 1.00, 0.50, 1.02, 1.05), (5.75, 0.60, 1.20, 0.55, 1.14, 1.35),
-    (6.8, 0.64, 1.24, 0.58, 1.30, 1.9), (7.7, 0.66, 1.20, 0.60, 1.42, 1.6), (8.6, 0.68, 1.10, 0.62, 1.52, 1.9),
-    (10.5, 0.72, 1.00, 0.66, 1.72, 2.2), (12.5, 0.75, 0.94, 0.68, 2.02, 2.2), (14.5, 0.76, 0.90, 0.68, 2.55, 2.2),
-    (16.6, 0.77, 0.86, 0.66, 3.20, 2.2), (17.5, 0.77, 0.84, 0.64, 3.35, 2.2), (28.9, 0.74, 0.70, 0.58, 3.35, 2.2),
-    (29.6, 0.70, 0.64, 0.54, 0.80, 2.2), (31.2, 0.46, 0.42, 0.36, 0.50, 2.2), (L_TOTAL, 0.12, 0.10, 0.10, 0.14, 2.0),
-]
-INNER_TE, ELEVON_CHORD = 29.1, 1.0
-
-
-def chine_z(x):
-    """Height of the chine above the ground: the nose is cambered down (APPROXIMATE)."""
-    return 1.98 - 0.38 * max(0.0, (8.0 - x) / 6.5) ** 1.5
-
-
-def section_curve(x, ys):
-    """Upper and lower surface heights at lateral positions ys for fuselage station x (chine edge sharp)."""
-    rb, ht, hb, c, p = (interp(FUSE, x, k) for k in (1, 2, 3, 4, 5))
-    zc = chine_z(x)
-    a = np.abs(ys)
-    t = np.clip(a / max(rb, 1e-4), 0, 1)
-    body_u = ht * np.clip(1 - t ** p, 0, 1) ** (1 / p)
-    body_l = hb * np.clip(1 - t ** 2.2, 0, 1) ** (1 / 2.2)
-    # The chine and inboard wing: a thin wedge to the edge, about 4 % thick at the body, smoothly merged (softmax, 8 cm).
-    w = np.clip((c - a) / max(c - rb, 1e-3), 0, 1)
-    skirt_u = (0.04 * c + 0.06) * w ** 1.3
-    skirt_l = (0.03 * c + 0.05) * w ** 1.3
-    k = 0.08
-    up = k * np.log(np.exp(body_u / k) + np.exp(skirt_u / k) - 1.0 + 1e-12)
-    lo = k * np.log(np.exp(body_l / k) + np.exp(skirt_l / k) - 1.0 + 1e-12)
-    up = np.where(a >= c, 0.0, up); lo = np.where(a >= c, 0.0, lo)
-    return zc + up, zc - lo, c
-
-
-def fuselage(m):
-    xs = list(np.unique(np.concatenate([np.linspace(PITOT, 5.0, 16), np.linspace(5.0, 9.0, 18), np.linspace(9.0, 28.9, 42),
-                                         [INNER_TE - ELEVON_CHORD, INNER_TE, 29.25, 29.6], np.linspace(29.6, L_TOTAL, 8)])))
-    N = 22
-    s = np.linspace(-1, 1, 2 * N + 1)
-    u = np.sign(s) * np.abs(s) ** 0.75                   # denser near the chine edges
-    hinge = INNER_TE - ELEVON_CHORD
-    # The fuselage forward of the inboard elevons' hinge line, then the aft part in three pieces: body centre and the two
-    # inboard elevons (cut along the line where the elevon meets the body, so it can move).
-    def rows_for(xlist, lo_frac=-1.0, hi_frac=1.0, ybreak=None):
-        rows = []
-        for x in xlist:
-            _, _, c = section_curve(x, np.zeros(1))
-            c = max(c, 1e-3)
-            if ybreak is None: ys = u * c
-            else:
-                a, b = ybreak
-                ys = np.linspace(a, b, 2 * N + 1) if True else None
-            zu, zl, _ = section_curve(x, ys)
-            ring = [(x, float(y), float(z)) for y, z in zip(ys[::-1], zu[::-1])] + [(x, float(y), float(z)) for y, z in zip(ys[1:-1], zl[1:-1])]
-            rows.append(ring)
-        return rows
-    fwd = [x for x in xs if x <= hinge + 1e-9]
-    rows = rows_for(fwd)
-    rows[0] = [(PITOT, 0.0, chine_z(PITOT))] * len(rows[0])
-    m.loft(rows, M["paint"], P["body"])
-    aft = [x for x in xs if hinge - 1e-9 <= x <= INNER_TE + 1e-9]
-    rb_e = 0.86                                           # elevon inner edge (APPROXIMATE)
-    for part, (a, b) in ((P["body"], (-rb_e, rb_e)), (P["elevonLI"], (-3.35, -rb_e)), (P["elevonRI"], (rb_e, 3.35))):
-        rows = []
-        for x in aft:
-            ys = np.linspace(a, b, 2 * N + 1 if part == P["body"] else 12)
-            ys = np.clip(ys, -max(section_curve(x, np.zeros(1))[2], 1e-3), max(section_curve(x, np.zeros(1))[2], 1e-3))
-            zu, zl, _ = section_curve(x, ys)
-            ring = [(x, float(y), float(z)) for y, z in zip(ys[::-1], zu[::-1])] + [(x, float(y), float(z)) for y, z in zip(ys, zl)]
-            rows.append(ring)
-        m.loft(rows, M["paint"], part, closed=True)
-    rows = rows_for([x for x in xs if x >= INNER_TE - 1e-9])
-    m.loft(rows, M["paint"], P["body"], cap1=True)
-    # Pitot boom (metal).
-    ring = lambda x, r: [(x, r * math.cos(2 * math.pi * k / 8), chine_z(PITOT) + 0.02 + r * math.sin(2 * math.pi * k / 8)) for k in range(8)]
-    m.loft([ring(0.0, 0.012), ring(0.8, 0.03), ring(PITOT + 0.3, 0.06)], M["metal"], P["body"], cap0=True)
-
-
-def nacelle_radius(x):
-    """Nacelle outer radius along the station (APPROXIMATE): cowl lip, bulge over the engine, ejector."""
-    t = [(LIP, 0.80), (16.5, 0.90), (18.5, 0.99), (24.0, 1.02), (27.5, 0.96), (29.0, 0.90), (NOZZLE, 0.84)]
-    return interp(t, x, 1)
-
-
-def nacelles(m):
-    K = 36
-    for side in (-1, 1):
-        yc = side * NACELLE_Y
-        ring = lambda x, r, dz=0.0: [(x, yc + r * math.cos(2 * math.pi * k / K), NACELLE_Z + dz + r * math.sin(2 * math.pi * k / K)) for k in range(K)]
-        xs = list(np.linspace(LIP, 28.9, 34))
-        m.loft([ring(x, nacelle_radius(x)) for x in xs], M["paint"], P["body"])
-        # Ejector (titanium, bare), with the nozzle's inner wall and a dark cavity (the afterburner glows there).
-        m.loft([ring(x, nacelle_radius(x)) for x in np.linspace(28.9, NOZZLE, 5)], M["titanium"], P["body"])
-        m.loft([ring(NOZZLE, 0.84), ring(NOZZLE - 0.05, 0.78), ring(NOZZLE - 1.4, 0.62)], M["titanium"], P["body"])
-        m.loft([ring(NOZZLE - 1.4, 0.62), ring(NOZZLE - 1.6, 0.30)], M["nozzle"], P["body"], cap1=True)
-        # The inlet: the cowl's inner lip and duct wall, dark inside.
-        m.loft([ring(LIP, 0.80), ring(LIP + 0.08, 0.74), ring(LIP + 1.6, 0.70)], M["paint"], P["body"])
-        m.loft([ring(LIP + 1.6, 0.70), ring(LIP + 2.0, 0.40)], M["well"], P["body"], cap1=True)
-        # The spike: a cone from its tip to the throat, then back into the duct (moves aft with Mach).
-        sp = [(SPIKE_TIP, 0.004), (LIP - 0.4, 0.40), (LIP + 0.6, 0.52), (LIP + 2.2, 0.36)]
-        m.loft([ring(x, r) for x, r in sp], M["paint"], P["spikeL" if side < 0 else "spikeR"], cap1=True)
-        # Fin: all-moving, root on the nacelle's top, canted inward; NACA 0005-like section (APPROXIMATE).
-        root_le, root_c, tip_le, tip_c, span = 25.3, 5.0, 27.9, 2.4, 2.76
-        rows = []
-        for h in np.linspace(0, 1, 6):
-            le = root_le + (tip_le - root_le) * h; c = root_c + (tip_c - root_c) * h
-            base = np.array([0.0, yc, NACELLE_Z + 0.92])
-            up = np.array([0.0, -side * math.sin(FIN_CANT), math.cos(FIN_CANT)])
-            nrm = np.array([0.0, math.cos(FIN_CANT), side * math.sin(FIN_CANT)]) * side
-            pts = []
-            ts = [0, 0.02, 0.08, 0.2, 0.4, 0.6, 0.8, 0.95, 1.0]
-            for tt in ts: pts.append(base + up * span * h + np.array([le + c * tt, 0, 0]) + nrm * thick(tt) * c * 0.05)
-            for tt in ts[-2:0:-1]: pts.append(base + up * span * h + np.array([le + c * tt, 0, 0]) - nrm * thick(tt) * c * 0.05)
-            rows.append([tuple(p) for p in pts])
-        m.loft(rows, M["paint"], P["finL" if side < 0 else "finR"], cap1=True)
-
-
-def thick(t):
-    """NACA 4-digit thickness distribution (half thickness over chord, for 100 % thickness)."""
-    return 5 * (0.2969 * math.sqrt(t) - 0.126 * t - 0.3516 * t * t + 0.2843 * t ** 3 - 0.1036 * t ** 4)
-
-
-def outer_wings(m):
-    """Outboard wings from the nacelle's side to the tips: leading edge swept 52.6 degrees (APPROXIMATE), thin biconvex
-    section (about 3 %), the aft 1.0 m an elevon."""
-    y0, y1 = NACELLE_Y + 0.85, HALF_SPAN
-    le = lambda y: 22.6 + (y - y0) * math.tan(math.radians(52.6))
-    te = lambda y: 30.0 - (y - y0) * 0.30
-    for side in (-1, 1):
-        for part, a, b in ((P["body"], 0.0, None), (P["elevonLO"] if side < 0 else P["elevonRO"], None, 1.0)):
-            rows = []
-            for y in np.linspace(y0, y1, 7):
-                L, T = le(y), te(y)
-                hinge = T - ELEVON_CHORD
-                xa = L if a is not None else hinge
-                xb = hinge if b is None else T
-                n = 9
-                xs_ = np.linspace(xa, xb, n)
-                zc = NACELLE_Z - 0.05 - (y - y0) * 0.03
-                half = lambda x: 0.03 * (T - L) * 2 * ((x - L) / (T - L)) * (1 - (x - L) / (T - L)) + 0.004
-                ring = [(float(x), side * y, zc + half(x)) for x in xs_[::-1]] + [(float(x), side * y, zc - half(x)) for x in xs_[1:-1]]
-                rows.append(ring)
-            m.loft(rows, M["paint"], part, cap1=True)
-
-
-def gear(m):
-    """Nose gear (two wheels) and main gear (three wheels each side, the middle ones 16.67 ft apart), legs and doors."""
-    def wheel(cx, cy, r, w, part):
-        K = 16
-        rows = []
-        for dy, rr in ((-w / 2, r * 0.62), (-w / 2 + 0.02, r * 0.94), (-w / 2 + 0.05, r), (w / 2 - 0.05, r), (w / 2 - 0.02, r * 0.94), (w / 2, r * 0.62)):
-            rows.append([(cx + rr * math.cos(2 * math.pi * k / K), cy + dy, r + rr * math.sin(2 * math.pi * k / K)) for k in range(K)])
-        m.loft(rows, M["tyre"], part, cap0=True, cap1=True)
-    def leg(a, b, r, part, mat=M["gear"]):
-        a, b = np.array(a), np.array(b)
-        d = (b - a) / np.linalg.norm(b - a); p = np.cross(d, [1, 0, 0]); p /= np.linalg.norm(p); q = np.cross(d, p)
-        ring = lambda c: [tuple(c + r * (math.cos(2 * math.pi * k / 8) * p + math.sin(2 * math.pi * k / 8) * q)) for k in range(8)]
-        m.loft([ring(a), ring(b)], mat, part, cap0=True, cap1=True)
-    def door(x0, x1, y0, y1, z, part):
-        m.add([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)], M["paint"], part)
-    # Nose gear: two wheels side by side under the forward fuselage; leg up into the bay.
-    for dy in (-0.2, 0.2): wheel(NOSE_X, dy, NOSE_R, 0.2, P["noseGear"])
-    leg((NOSE_X, 0, NOSE_R), (NOSE_X - 0.15, 0, chine_z(NOSE_X) - 0.3), 0.07, P["noseGear"])
-    leg((NOSE_X, -0.32, NOSE_R), (NOSE_X, 0.32, NOSE_R), 0.035, P["noseGear"])
-    zb = chine_z(NOSE_X) - interp(FUSE, NOSE_X, 3)
-    for s in (-1, 1): door(NOSE_X - 0.9, NOSE_X + 0.6, s * 0.02, s * 0.30, zb + 0.01, P["noseDoors"])
-    # Main gear: three wheels abreast (APPROXIMATE spacing 0.42 m), the middle at the published tread.
-    for side, part, dpart in ((-1, P["mainGearL"], P["mainDoorL"]), (1, P["mainGearR"], P["mainDoorR"])):
-        yc = side * PUBLISHED["tread_m"] / 2
-        for dy in (-0.42, 0.0, 0.42): wheel(MAIN_X, yc + dy, MAIN_R, 0.28, part)
-        leg((MAIN_X, yc, MAIN_R), (MAIN_X - 0.2, yc, NACELLE_Z - 0.25), 0.11, part)
-        leg((MAIN_X, yc - 0.62, MAIN_R), (MAIN_X, yc + 0.62, MAIN_R), 0.05, part)
-        leg((MAIN_X + 0.9, yc, NACELLE_Z - 0.3), (MAIN_X - 0.1, yc, MAIN_R + 0.9), 0.05, part)
-        door(MAIN_X - 1.2, MAIN_X + 1.4, yc - side * 0.9, yc + side * 0.75, NACELLE_Z - 0.32, dpart)
-        # The bay seen past the open doors (dark).
-        door(MAIN_X - 1.1, MAIN_X + 1.3, yc - side * 0.85, yc + side * 0.7, NACELLE_Z - 0.12, P["body"])
-        m.mat[-4:] = [M["well"]] * 4
-
-
-def chute(m):
-    """The drag chute deployed (ILLUSTRATIVE size and colour: a ribbon canopy about 9 m across, 22 m behind its
-    compartment on the upper aft fuselage, Figure 1-1 item 27). Collapsed to a point when stowed."""
-    x0, z0 = 22.0, chine_z(22.0) + 0.70
-    xc, zc, R = x0 + 24.0, z0 + 0.6, 4.5
-    K = 24
-    rows = []
-    for t, r, dx in ((0.0, R * 0.98, 0.0), (0.35, R * 0.94, 1.4), (0.65, R * 0.76, 2.8), (0.9, R * 0.40, 3.9), (1.0, 0.05, 4.2)):
-        rows.append([(xc + dx, r * math.cos(2 * math.pi * k / K), zc + r * math.sin(2 * math.pi * k / K)) for k in range(K)])
-    m.loft(rows, M["chute"], P["chute"], closed=True)
-    # Rigging lines from the canopy's skirt to the riser (thin quads).
-    for k in range(0, K, 3):
-        a = np.array((xc, R * 0.98 * math.cos(2 * math.pi * k / K), zc + R * 0.98 * math.sin(2 * math.pi * k / K)))
-        b = np.array((x0 + 6.0, 0.0, z0 + 0.3))
-        e = np.array((0, 0.02, 0.02))
-        m.add([tuple(a - e), tuple(a + e), tuple(b + e), tuple(b - e)], [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)], M["chute"], P["chute"])
-    m.add([(x0, -0.03, z0), (x0, 0.03, z0), (x0 + 6.0, 0.03, z0 + 0.3), (x0 + 6.0, -0.03, z0 + 0.3)], [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)], M["chute"], P["chute"])
-
-
-def sr71():
-    m = Mesh()
-    fuselage(m); nacelles(m); outer_wings(m); gear(m); chute(m)
-    return m
+def sr71(detail=0.05):
+    """bake/sr71-mesh.mjs's mesh, turned to X aft, Y right, Z up about the same origin: (header, V, mat, part, F)."""
+    import subprocess, tempfile
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "mesh.bin")
+        subprocess.run(["node", "bake/sr71-mesh.mjs", path, str(detail)], cwd=root, check=True, stdout=subprocess.DEVNULL)
+        data = open(path, "rb").read()
+    n = struct.unpack_from("<I", data)[0]; h = json.loads(data[4:4 + n]); at = 4 + n; nv = h["vertices"]
+    V = np.frombuffer(data, "<f4", nv * 3, at).reshape(-1, 3).astype(float) * [-1, 1, -1]; at += nv * 12
+    mat = np.frombuffer(data, np.uint8, nv, at); part = np.frombuffer(data, np.uint8, nv, at + nv); at += (2 * nv + 3) // 4 * 4
+    return h, V, mat, part, np.frombuffer(data, "<u4", h["triangles"] * 3, at).reshape(-1, 3).astype(np.int64)
 
 
 # ---- Mesh processing ----------------------------------------------------------------------------------------------
@@ -325,8 +74,9 @@ def weld(v, mat, part, f, eps=1e-5):
 
 
 def simplify(V, F, mat, part, target):
-    """Edge collapse by quadric error (Garland and Heckbert 1997) to about `target` triangles. Vertices on an open
-    boundary or where materials or parts meet are locked (never moved); a collapse that would flip a face is refused."""
+    """Edge collapse by quadric error (Garland and Heckbert 1997) to about `target` triangles. An open boundary, or one where
+    materials or parts meet, is held to its line by planes set across it along each of its edges; an edge that more than two
+    faces share is locked (never moved); a collapse that would flip a face is refused."""
     V = V.copy(); F = F.copy()
     nv = len(V)
     n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
@@ -344,7 +94,12 @@ def simplify(V, F, mat, part, target):
             e = (min(u, w), max(u, w)); edges.setdefault(e, []).append(fi)
     locked = np.zeros(nv, bool)
     for (u, w), fs in edges.items():
-        if len(fs) != 2: locked[u] = locked[w] = True
+        if len(fs) > 2: locked[u] = locked[w] = True
+        if len(fs) == 1:
+            e = V[w] - V[u]; q = np.cross(e, nn[fs[0]]); L = np.linalg.norm(q)
+            if L > 1e-12:
+                q = np.append(q / L, -np.dot(q / L, V[u])); k = np.outer(q, q) * 20.0 * L * L
+                Q[u] += k; Q[w] += k
     vf = [[] for _ in range(nv)]
     for fi, tri in enumerate(F):
         for x in tri: vf[x].append(fi)
@@ -498,42 +253,39 @@ def octahedral(n):
 
 
 def to_body(V):
-    """Station frame (X aft, Y right, Z up) to body axes (x forward, y right, z down) about the centre of gravity."""
-    return np.stack([CG[0] - V[:, 0], V[:, 1], -(V[:, 2] - CG[2])], 1)
+    """X aft, Y right, Z up to body axes (x forward, y right, z down) about the same origin."""
+    return V * [-1, 1, -1]
 
 
-def measure(V, mat, part):
-    """Dimensions of the model as built, gear down, chute stowed (the station frame)."""
-    keep = part != P["chute"]
-    W = V[keep]
+def measure(V, part, chute, tread):
+    """Dimensions of the model as built, gear down, chute stowed."""
+    W = V[part != chute]
     return {"length_m": float(W[:, 0].max() - W[:, 0].min()), "span_m": float(W[:, 1].max() - W[:, 1].min()),
-            "height_m": float(W[:, 2].max() - min(0.0, W[:, 2].min())), "tread_m": PUBLISHED["tread_m"]}
+            "height_m": float(W[:, 2].max() + CONTACT_Z), "tread_m": tread}
 
 
 def build(out_dir, lods=(30000, 9000, 2500)):
     rng = np.random.default_rng(71)
-    m = sr71()
-    V, mat, part, F = weld(m.v, m.mat, m.part, m.f)
-    dims = measure(V, mat, part)
-    samples = sample_surface(V, F[part[F[:, 0]] != P["chute"]], 400000, rng)
+    mesh, V, mat, part, F = sr71()
+    V, mat, part, F = weld(V, mat, part, F)
+    chute, up = mesh["parts"].index("chute"), mesh["parts"].index("gearUp")
+    dims = measure(V, part, chute, 2 * mesh["gear"]["main"][1])
+    samples = sample_surface(V, F[(part[F[:, 0]] != chute) & (part[F[:, 0]] != up)], 400000, rng)
     levels, blobs = [], []
     for target in lods:
         Vs, Fs, ms, ps = simplify(V, F, mat, part, target) if len(F) > target else (V, F, mat, part)
         Vn, N, mm, pp, Fn = split_normals(Vs, Fs, ms, ps)
         if not levels: ao = occlusion(samples, Vn, N)
         else: ao = transfer_occlusion(levels[0], Vn, N)
-        ao[pp == P["chute"]] = 1.0
+        ao[pp == chute] = 1.0
         B = to_body(Vn); Nb = np.stack([-N[:, 0], N[:, 1], -N[:, 2]], 1)
         levels.append((B, Nb, ao, mm, pp, Fn))
     lo = np.min([l[0].min(0) for l in levels], 0); hi = np.max([l[0].max(0) for l in levels], 0)
     centre, half = (lo + hi) / 2, (hi - lo) / 2 * 1.0001
-    header = {"format": "SIMACM1", "aircraft": "sr71", "axes": "body: x forward, y right, z down, metres from the centre of gravity",
-              "centre": centre.round(6).tolist(), "half": half.round(6).tolist(), "materials": MATERIALS, "parts": PARTS,
-              "cg_station": list(CG), "eye_body": to_body(np.array([EYE]))[0].round(4).tolist(),
-              "gear_contact_body": {"nose": to_body(np.array([[NOSE_X, 0, 0]]))[0].round(4).tolist(),
-                                    "main": to_body(np.array([[MAIN_X, PUBLISHED["tread_m"] / 2, 0]]))[0].round(4).tolist()},
-              "hinges": hinges(), "nozzles": [to_body(np.array([[NOZZLE, s * NACELLE_Y, NACELLE_Z]]))[0].round(4).tolist() for s in (-1, 1)],
-              "nozzle_radius": 0.78, "spike_travel_m": 0.66, "levels": []}
+    header = {"format": "SIMACM1", "aircraft": "sr71", "axes": "body: x forward, y right, z down, metres from fuselage station 900 on the centre of gravity's water line",
+              "centre": centre.round(6).tolist(), "half": half.round(6).tolist(), "materials": mesh["materials"], "parts": mesh["parts"],
+              "gear_contact_body": mesh["gear"], "hinges": mesh["hinges"], "nozzles": mesh["nozzles"],
+              "nozzle_radius": mesh["nozzle_radius"], "spike_travel_m": mesh["spike_travel_m"], "levels": []}
     offset = 0
     for B, Nb, ao, mm, pp, Fn in levels:
         q = np.clip(np.round((B - centre) / half * 32767), -32767, 32767).astype("<i2")
@@ -562,12 +314,12 @@ def build(out_dir, lods=(30000, 9000, 2500)):
     manifest = {
         "format": 1,
         "sr71": {"file": name, "sha256": sha, "bytes": len(data), "levels": header["levels"],
-                 "built": "in code (bake/aircraft.py sr71()): no public-domain SR-71 model was found (see bake/aircraft.py header)",
+                 "built": "in code (bake/sr71-mesh.mjs from web/lab/hero/aircraft/sr71/): measured from photographs of 61-7976 (docs/sr71-photogrammetry.md)",
                  "sources": [
                      {"what": "dimensions", "source": "SR-71A-1 Flight Manual, section I 'Dimensions' (USAF, 31 Oct 1989, declassified)",
                       "where": "https://archive.org/details/0003756-lockheed-sr-71-03", "terms": "Public Domain Mark 1.0 (archive.org item metadata); a work of the U.S. Government"},
-                     {"what": "proportions (APPROXIMATE)", "source": "NASA photographs EC91-0365-7, EC97-44295-84, EC97-44295-29, EC97-44295-100 (NASA Image and Video Library)",
-                      "where": "https://images.nasa.gov", "terms": "NASA media usage guidelines: NASA content is generally not subject to copyright in the United States"},
+                     {"what": "shape and stations", "source": "measurements of photographs of SR-71A 61-7976, National Museum of the US Air Force (no pixel of them is stored)",
+                      "where": "docs/sr71-photogrammetry.md", "terms": "each photograph's licence is listed there"},
                      {"what": "panel layout", "source": "SR-71A-1 Flight Manual Figure 1-12 'Center instrument panel - forward cockpit' and Figure 1-13 'Instrument side panels'",
                       "where": "https://archive.org/details/0003756-lockheed-sr-71-03", "terms": "as above"}],
                  "published": {k: round(v, 3) for k, v in PUBLISHED.items()}, "measured": {k: round(v, 3) for k, v in dims.items()},
@@ -580,32 +332,6 @@ def build(out_dir, lods=(30000, 9000, 2500)):
     print(f"{name}: {len(data)} bytes; " + "; ".join(f"level {i}: {l['vertices']} vertices, {l['triangles']} triangles, mean occlusion {l['meanOcclusion']}" for i, l in enumerate(header["levels"])))
     print("dimensions as built (m):", {k: round(v, 3) for k, v in dims.items()}, "against published:", {k: round(v, 3) for k, v in PUBLISHED.items()}, "error:", err)
     return manifest
-
-
-def hinges():
-    """Hinge lines of the moving parts in body axes: point and unit axis (the runtime turns parts about them)."""
-    b = lambda p: to_body(np.array([p]))[0]
-    out = {}
-    y0 = NACELLE_Y + 0.85
-    for side, name in ((-1, "elevonLO"), (1, "elevonRO")):
-        a = b((30.0 - ELEVON_CHORD, side * y0, NACELLE_Z - 0.05)); c = b((30.0 - 0.3 * (HALF_SPAN - y0) - ELEVON_CHORD, side * HALF_SPAN, NACELLE_Z - 0.05 - 0.03 * (HALF_SPAN - y0)))
-        out[name] = {"point": a.round(4).tolist(), "axis": ((c - a) / np.linalg.norm(c - a)).round(5).tolist()}
-    for side, name in ((-1, "elevonLI"), (1, "elevonRI")):
-        a = b((INNER_TE - ELEVON_CHORD, 0, chine_z(28.0))); c = b((INNER_TE - ELEVON_CHORD, side, chine_z(28.0)))
-        out[name] = {"point": a.round(4).tolist(), "axis": ((c - a) / np.linalg.norm(c - a)).round(5).tolist()}
-    for side, name in ((-1, "finL"), (1, "finR")):
-        base = np.array([27.0, side * NACELLE_Y, NACELLE_Z + 0.92])
-        up = np.array([0.0, -side * math.sin(FIN_CANT), math.cos(FIN_CANT)])
-        a = b(base); c = b(base + up)
-        out[name] = {"point": a.round(4).tolist(), "axis": ((c - a) / np.linalg.norm(c - a)).round(5).tolist()}
-    # Gear: the nose leg swings forward into its bay; the main legs swing inboard (APPROXIMATE).
-    out["noseGear"] = {"point": b((NOSE_X - 0.15, 0, chine_z(NOSE_X) - 0.3)).round(4).tolist(), "axis": [0, 1, 0]}
-    for side, name in ((-1, "mainGearL"), (1, "mainGearR")):
-        out[name] = {"point": b((MAIN_X - 0.2, side * PUBLISHED["tread_m"] / 2, NACELLE_Z - 0.25)).round(4).tolist(), "axis": [1, 0, 0]}
-        out["mainDoor" + name[-1]] = {"point": b((MAIN_X, side * (PUBLISHED["tread_m"] / 2 + 0.75), NACELLE_Z - 0.32)).round(4).tolist(), "axis": [1, 0, 0]}
-    out["noseDoors"] = {"point": b((NOSE_X, 0, chine_z(NOSE_X) - interp(FUSE, NOSE_X, 3))).round(4).tolist(), "axis": [1, 0, 0]}
-    out["chute"] = {"point": b((22.0, 0, chine_z(22.0) + 0.70)).round(4).tolist(), "axis": [0, 1, 0]}
-    return out
 
 
 # ---- The Cessna's per-vertex occlusion ----------------------------------------------------------------------------
@@ -719,7 +445,7 @@ def write_glb(path, V, F):
 if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] == "--selftest":
         import tempfile
-        m = sr71(); V, mat, part, F = weld(m.v, m.mat, m.part, m.f)
+        _, V, mat, part, F = sr71(); V, mat, part, F = weld(V, mat, part, F)
         path = os.path.join(tempfile.mkdtemp(), "t.glb"); write_glb(path, V, F)
         g = read_glb(path)
         assert np.allclose(g["vertices"], V + [1.0, 2.0, 3.0], atol=1e-4) and (g["faces"] == F).all()

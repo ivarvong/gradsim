@@ -38,6 +38,7 @@
 //   [D]       derived here from cited numbers (the derivation is written beside it).
 //   [E]       estimated from public-domain NASA Dryden photographs of NASA 844 / 61-7980 and 61-7967 (ramp and flight
 //             photographs, EC9x series), proportions read off near-orthographic views; to be refined by eye.
+import { DOORS } from "../../../../aircraft/sr71-marks.js";
 import { clamp, spline1, smooth, DEG, FT, IN } from "../geom/kernel.js";
 export { DEG, FT, IN, clamp };
 
@@ -49,7 +50,7 @@ export const HALF_SPAN = SPAN / 2;
 export const FS_NOSE = 102, FS_TAIL = 1355;        // [SRC: TM4749 Fig. 5 p. 7]
 export const LENGTH = (FS_TAIL - FS_NOSE) * IN;    // 31.83 m, nose cone tip to tailcone end [D]
 /** The nose boom: the rest of the overall length ahead of F.S. 102 [D: 107.4 ft - (1355 - 102) in = 35 in]. */
-export const BOOM = { fs0: FS_NOSE - (OVERALL_LENGTH - LENGTH) / IN, r0: 0.022, r1: 0.05 };
+export const BOOM = { fs0: FS_NOSE - (OVERALL_LENGTH - LENGTH) / IN, r0: 0.018, r1: 0.042, h0: 0.286, h1: 0.309 };   // bare metal, level [P976: its end from ahead, its line from the side]
 
 /** Station s (m aft of the nose tip) of a fuselage station (in). */
 export const S = (fs) => (fs - FS_NOSE) * IN;
@@ -79,11 +80,12 @@ export const teZ = (s) => Math.max(0, (s - TE_ROOT) / TAN_TE);
 /** The real tip: the delta cut at the half span. */
 export const TIP = { z: HALF_SPAN, le: leS(HALF_SPAN), te: teS(HALF_SPAN) };
 
-// The chine's edge ahead of the wing [P976: both edges, traced in the photograph from above and ahead; the two sides agree to
-// 3 cm]: [s, half-breadth]. From s = 9 m it runs parallel; at 15.4 m it meets the wing's leading edge in a crank.
+// The chine's edge ahead of the wing [P976: its outline on both sides in two photographs from above, solved together for breadth
+// and height every half metre; the four sightings agree to 2 px, 2 cm. Ahead of 2.5 m one of the two with the low head-on
+// photograph, both sides, to 1 cm]: [s, half-breadth]. From s = 9 m it runs parallel; at 15.4 m it meets the wing's leading edge.
 export const CHINE = [
-  [0, 0.000], [0.21, 0.056], [0.66, 0.261], [1.18, 0.438], [1.72, 0.665], [2.29, 0.892], [2.88, 1.053], [3.50, 1.198], [4.15, 1.323],
-  [4.84, 1.443], [5.56, 1.563], [6.31, 1.656], [7.12, 1.738], [7.96, 1.800], [8.85, 1.847], [9.80, 1.870], [10.8, 1.875], [13.0, 1.880], [20.0, 1.880],
+  [0, 0.000], [0.04, 0.042], [0.165, 0.079], [0.33, 0.149], [0.47, 0.227], [0.585, 0.268], [1.134, 0.552], [1.28, 0.601], [1.5, 0.682], [1.72, 0.760], [1.92, 0.830],
+  [2.325, 0.955], [2.5, 1.012], [3.0, 1.139], [3.5, 1.250], [4.0, 1.346], [4.5, 1.435], [5.0, 1.516], [5.5, 1.588], [6.0, 1.649], [7.0, 1.746], [8.0, 1.803], [9.0, 1.838], [10, 1.842], [12, 1.843], [20, 1.844],
 ];
 const chineF = spline1(CHINE.map((r) => r[0]), CHINE.map((r) => r[1]), "mono");
 const smaxk = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; };
@@ -148,12 +150,14 @@ export const LAMP = { get tip() { const s = TIP.le + 0.78; return [s, hRef(s) - 
 export const FUS_D = 1.626;
 const REF_SLOPE = 0.0201, S_CRANK = 15.45;
 export const hRef = (s) => REF_SLOPE * (S_CRANK - s);
+/** Ahead of the wing the chine's edge bows up out of that plane, 10 cm at the most [P976: solved with its breadth, CHINE]. */
+export const edgeRise = spline1([0, 0.165, 0.33, 0.585, 1.134, 1.5, 1.92, 2.5, 3.5, 4.5, 5.3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15.2, LENGTH], [0, 0.009, 0.017, 0.027, 0.036, 0.0475, 0.0565, 0.062, 0.074, 0.096, 0.100, 0.096, 0.090, 0.087, 0.077, 0.068, 0.056, 0.043, 0.033, 0.018, 0, 0], "mono");
 // [s, half-breadth, crown of the round body, keel], heights above the frame's level [P976: ahead of 6.2 m the side photograph;
 // the keel from the low head-on photograph and from behind and the left; the half-breadths between 7 and 28 m are Kock's
 // diameter and E: PHOTO]. The spine (CANOPY) stands on it.
 export const BODY = [
-  [0.000, 0.000, 0.311, 0.311], [0.429, 0.071, 0.390, 0.248], [1.031, 0.188, 0.512, 0.136], [1.669, 0.306, 0.632, 0.020], [2.329, 0.408, 0.744, -0.072],
-  [3.030, 0.491, 0.835, -0.147], [3.401, 0.521, 0.867, -0.175], [4.559, 0.575, 0.941, -0.209], [5.349, 0.590, 0.953, -0.227], [6.180, 0.605, 0.952, -0.258],
+  [0.000, 0.000, 0.311, 0.311], [0.429, 0.071, 0.390, 0.268], [1.031, 0.188, 0.512, 0.160], [1.669, 0.306, 0.632, 0.048], [2.329, 0.408, 0.744, -0.049],
+  [3.030, 0.491, 0.835, -0.132], [3.401, 0.521, 0.867, -0.165], [4.559, 0.575, 0.941, -0.209], [5.349, 0.590, 0.953, -0.227], [6.180, 0.605, 0.952, -0.258],
   [8.33, 0.640, 0.945, -0.335], [10.1, 0.700, 0.985, -0.400], [12.65, 0.750, 1.000, -0.485], [15.2, 0.795, 0.990, -0.570], [17.7, 0.813, 0.930, -0.655],
   [21.5, 0.813, 0.800, -0.785], [24.0, 0.800, 0.670, -0.870], [26.1, 0.770, 0.540, -0.935], [27.9, 0.725, 0.400, -0.985], [28.7, 0.705, 0.310, -0.940],
   [29.5, 0.665, 0.190, -0.860], [30.1, 0.590, 0.090, -0.750], [30.65, 0.460, 0.000, -0.610], [31.2, 0.285, -0.080, -0.400], [31.6, 0.130, -0.130, -0.230], [LENGTH, 0.001, -0.150, -0.152],
@@ -164,18 +168,21 @@ const bodyCache = new Map();
 export const bodyAt = (s) => { const c0 = bodyCache.get(s); if (c0) return c0; if (bodyCache.size > 4096) bodyCache.clear(); const v = bodyAt0(s); bodyCache.set(s, v); return v; };
 const bodyAt0 = (s0) => { const s = clamp(s0, 0, LENGTH), h = hRef(s); return { bw: Math.max(0, bodyF[0](s)), crown: Math.max(0, bodyF[1](s) - h), keel: Math.max(0, h - bodyF[2](s)) }; };
 
-// The canopies and the spine behind them [P976: the crown in the side photograph; the section from the windows' and the open
-// canopy's corners]: [s, top above the wing plane, rho, m]. Across, the hump falls as sqrt(rho^2 + (m z)^2) - rho: round on
-// top, then straight sides. Ahead it is cut down to the V windscreen's plane (COCKPITS.vee).
+// The canopies and the spine behind them: [s, top above the wing plane, rho, m, k]. Across, the hump falls as
+// sqrt(rho^2 + (m z)^2) - rho: round on top, then straight sides, which run out into the chines over a hollow of blend k. [P976]:
+// the crown from the side photograph; the section at 4.85 m from the low head-on photograph's outline, both sides; from 9 to 27 m
+// from points two photographs share: marks on the skin, and the red walkway line. It passes within 3 cm of all but three of
+// 31 of them, 5 cm the middle error of the shape it had. Ahead it is cut down to the V windscreen's plane (COCKPITS.vee).
 export const CANOPY = [
-  [3.30, 1.340, 0.25, 1.35], [4.20, 1.340, 0.25, 1.35], [4.53, 1.360, 0.25, 1.35], [4.92, 1.394, 0.25, 1.35], [5.40, 1.403, 0.25, 1.35], [6.20, 1.402, 0.25, 1.33],
-  [7.02, 1.370, 0.26, 1.28], [7.93, 1.323, 0.28, 1.20], [8.90, 1.275, 0.30, 1.12], [10.4, 1.235, 0.33, 1.00], [12.1, 1.187, 0.36, 0.92], [14.0, 1.124, 0.40, 0.85],
-  [16.0, 1.045, 0.45, 0.80], [17.5, 1.000, 0.50, 0.80], [19.0, 0.940, 0.50, 0.82], [20.8, 0.860, 0.48, 0.86], [22.6, 0.780, 0.45, 0.92], [24.5, 0.670, 0.40, 1.02],
-  [25.9, 0.590, 0.36, 1.12], [27.7, 0.440, 0.33, 1.26], [28.4, 0.390, 0.31, 1.32], [29.2, 0.330, 0.29, 1.34], [30.1, 0.215, 0.24, 1.36], [31.2, 0.040, 0.13, 1.40], [31.7, -0.070, 0.05, 1.5], [LENGTH, -0.105, 0.02, 1.6],
+  [3.30, 1.340, 0.25, 1.42, 0.24], [4.20, 1.340, 0.25, 1.45, 0.32], [4.53, 1.360, 0.25, 1.45, 0.35], [4.92, 1.394, 0.25, 1.46, 0.37], [5.40, 1.403, 0.26, 1.43, 0.41],
+  [6.20, 1.402, 0.26, 1.37, 0.46], [7.02, 1.370, 0.28, 1.29, 0.49], [7.93, 1.323, 0.30, 1.17, 0.50], [8.90, 1.275, 0.32, 1.06, 0.52], [10.40, 1.235, 0.34, 0.97, 0.49],
+  [12.10, 1.187, 0.35, 0.97, 0.43], [14.00, 1.124, 0.36, 0.98, 0.37], [16.00, 1.045, 0.39, 1.07, 0.38], [17.50, 1.000, 0.48, 0.96, 0.32], [19.00, 0.940, 0.48, 1.05, 0.28],
+  [20.80, 0.860, 0.47, 1.02, 0.26], [22.60, 0.780, 0.45, 0.97, 0.25], [24.50, 0.670, 0.41, 0.96, 0.26], [25.90, 0.590, 0.36, 1.05, 0.26], [27.70, 0.440, 0.33, 1.19, 0.26],
+  [28.40, 0.390, 0.31, 1.25, 0.26], [29.20, 0.330, 0.29, 1.27, 0.26], [30.10, 0.215, 0.24, 1.29, 0.26], [31.20, 0.040, 0.13, 1.33, 0.26], [31.70, -0.070, 0.05, 1.43, 0.26],
 ];
-const canF = [1, 2, 3].map((j) => spline1(CANOPY.map((r) => r[0]), CANOPY.map((r) => r[j]), "mono")), CAN_END = CANOPY[CANOPY.length - 1][0];
+const canF = [1, 2, 3, 4].map((j) => spline1(CANOPY.map((r) => r[0]), CANOPY.map((r) => r[j]), "mono")), CAN_END = CANOPY[CANOPY.length - 1][0];
 const canCache = new Map();
-export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; if (canCache.size > 4096) canCache.clear(); const v = s < CANOPY[0][0] || s > CAN_END ? null : { top: canF[0](Math.min(s, CAN_END)) - 0.10 * Math.max(0, s - CAN_END), rho: canF[1](Math.min(s, CAN_END)), m: canF[2](Math.min(s, CAN_END)) }; canCache.set(s, v); return v; };
+export const canopyAt = (s) => { const c0 = canCache.get(s); if (c0) return c0; if (canCache.size > 4096) canCache.clear(); const v = s < CANOPY[0][0] || s > CAN_END ? null : { top: canF[0](Math.min(s, CAN_END)) - 0.10 * Math.max(0, s - CAN_END), rho: canF[1](Math.min(s, CAN_END)), m: canF[2](Math.min(s, CAN_END)), k: canF[3](Math.min(s, CAN_END)) }; canCache.set(s, v); return v; };
 /** The cockpits [SRC: Merlin p. 9, 18: a V windscreen, aft-hinged clamshell canopies for the pilot and the RSO; P976 for the
  *  stations, corners and slopes]. The windscreen is two flat panes either side of a centre post: the hump is cut down to the
  *  plane h = h0 + rise (s - s0) - fall |z|, and between the panes the post stands proud of them, up to 9 cm at its top, and runs
@@ -199,7 +206,7 @@ export const NAC = {
   z: 170 * IN, h: 0.0, rMax: 36 * IN,
   lip: 17.51, rLip: 0.7462, exit: 29.00, rExit: 0.729,
   seam: 27.95,                                   // the ejector's joint with the barrel [P976]
-  blowIn: { s0: 26.36, s1: 26.87 },              // the row of blow-in doors ahead of it [P976]
+  blowIn: { s0: DOORS.s[0], s1: DOORS.s[1] },              // the row of blow-in doors ahead of it [P976]
   spike: { tip: [15.07, -0.163, 4.027], through: [17.51, 0.020, 4.172] },   // [s, h, z] of its tip, forward, and a point on its axis
   spikeTip: 15.07, spikeTravel: 0.862 * 0.7462, spikeRMax: 0.606,
 };

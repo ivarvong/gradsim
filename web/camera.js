@@ -247,19 +247,19 @@ export function pilotFraming(height = null, sitting = null) {
  * gravity's water line; its main wheels are at FS 920 and stand 2.05 m under that line at rest (core/src/sr71/mod.rs EYE, struts,
  * REST_HEIGHT; test/eye-chain.test.mjs reads all three from the flying core). FS 230 is 3 m ahead of the pilot: only a label for a
  * point of the airframe. Each drawn model is put on the physics by that point, and the view is taken from the model's own seat.
- *   SR71_EYE_BODY   the core's point in the baked WebGL model's axes: 690 in ahead of its main wheels, 2.95 m above the ground.
- *   SR71_PILOT      that model's pilot (bake/aircraft.py header `eye_body`), and SR71_SHIFT from the one to the other.
- *   SR71_HERO_EYE   the core's point in the WebGPU model's axes, whose origin is at FS 900 (lab/hero/aircraft/sr71/lines.js); that
- *                   renderer moves the camera to its own seat (renderer.js viewOf).
- * Both pilots then sit at FS 350 to 351. SR71_CONTACT_Z: the drawn wheels under either model's origin.
+ * Both renderers draw one airframe, measured from photographs of 61-7976 (lab/hero/aircraft/sr71/, from which bake/aircraft.py makes
+ * the WebGL2 one), its origin at FS 900 on the core's centre of gravity's water line, hung by rig.js so that its wheels stand level.
+ *   SR71_HERO_EYE, SR71_EYE_BODY   the core's point in its axes.
+ *   SR71_PILOT      the drawn pilot's eye (lab/hero/aircraft/sr71/cockpit.js EYE as rig.js hangs it), and SR71_SHIFT from the core's
+ *                   point to it; the WebGPU renderer makes that move itself (renderer.js viewOf). It is 61 in aft of FS 230.
+ * SR71_CONTACT_Z, SR71_MAINS_X: the drawn wheels. The mains stand at FS 939 [measured], the core's at FS 920 [its estimate].
  */
 export const SR71_CORE = Object.freeze({ eye: 230, mains: 920, up: 0.9, rest: 2.05 });
-export const SR71_CONTACT_Z = 1.9, SR71_MAINS_X = -1.0;
-export const SR71_PILOT = [13.45, 0.0, -0.9];
+export const SR71_CONTACT_Z = 1.9, SR71_MAINS_X = -1.0065;
+export const SR71_PILOT = [15.421, 0.0, -0.892];
 const SR71_CORE_Z = SR71_CONTACT_Z - SR71_CORE.rest - SR71_CORE.up;
-export const SR71_EYE_BODY = [SR71_MAINS_X + (SR71_CORE.mains - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z];
+export const SR71_HERO_EYE = [(900 - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z], SR71_EYE_BODY = SR71_HERO_EYE;
 export const SR71_SHIFT = SR71_PILOT.map((v, i) => v - SR71_EYE_BODY[i]);
-export const SR71_HERO_EYE = [(900 - SR71_CORE.eye) * IN, 0.0, SR71_CORE_Z];
 /** The Cessna's (core/src/c172/airframe.rs eye; the drawn main wheels). */
 export const C172_EYE_BODY = CORE_EYE, C172_CONTACT_Z = GEAR_BODY.main[2];
 

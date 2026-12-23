@@ -14,7 +14,7 @@
 import { MATERIALS } from "./materials.js";
 import { MODULES } from "./build.js";
 import { S_CG, TIP, DELTA, NAC, ELEVONS, FIN, edgeZ, hingeS, teS } from "./lines.js";
-import { VENTS } from "./nacelle.js";
+import { VENTS } from "../../../../aircraft/sr71-marks.js";
 import { spline1 } from "../geom/kernel.js";
 import { ATLAS, PLACE } from "./livery.js";
 
@@ -27,7 +27,7 @@ const v3 = (a) => `vec3f(${a.map(f).join(", ")})`;
 // Deterministic jitter for the seam layout (no Math.random).
 const jit = (k) => { const x = Math.sin(k * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
-const longSeam = spline1([0, 4.1, 5.5, 7, 10, 13, 16, 19, 22, 32], [0.30, 0.50, 0.60, 0.62, 0.64, 0.65, 0.68, 0.70, 0.70, 0.70], "mono");
+const longSeam = spline1(PLACE.seam.map((r) => r[0]), PLACE.seam.map((r) => r[1]), "mono");
 
 /** The SR-71's surface function as WGSL: fn sr71(ids, p (body), uv, N0 (body normal), fw) -> SR. It reads the host's
  *  material table `M.m` and the markings' atlas `artT` through the host's sampler `sampler`. The aircraft lab
@@ -126,14 +126,13 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
     let cell = vec2f(sq.y + f32(zone) * 61.0 + under * 131.0, rowKey);
     let h1 = srHash(cell); let h2 = srHash(cell + 17.3); let h3 = srHash(cell + 41.9);
     let mott = srFbm(vec2f(p.x, p.z) * 0.45 + under * 7.0) - 0.5;
-    var tone = 1.0 + 0.13 * (h1 - 0.5) + 0.10 * mott;
-    // A few panels replaced or touched up: a fresher, slightly bluer black, glossier [E: PHOTO, patchwork on the
-    // chines and the wing].
-    let fresh = step(0.90, h2);
-    r.albedo = m.base.rgb * tone * mix(vec3f(1.0), vec3f(0.95, 0.98, 1.05), fresh);
-    r.rough = clamp(m.surf.x + 0.07 * (h3 - 0.5) + 0.05 * mott - 0.06 * fresh, 0.25, 0.85);
-    r.coat = m.surf.y * (0.75 + 0.5 * h2) * (1.0 + 0.5 * fresh);
-    r.sheen = 0.07 + 0.08 * h3;
+    // On 61-7976 the panels are all but one shade, over a soft mottle [P976: the skin projected flat from three photographs shows
+    // no patchwork; it was drawn 13 % from panel to panel, with odd bluer ones].
+    let tone = 1.0 + 0.03 * (h1 - 0.5) + 0.10 * mott;
+    r.albedo = m.base.rgb * tone;
+    r.rough = clamp(m.surf.x + 0.02 * (h3 - 0.5) + 0.05 * mott, 0.25, 0.85);
+    r.coat = m.surf.y * (0.95 + 0.10 * h2);
+    r.sheen = 0.10 + 0.02 * h3;
     // Each panel's skin is not flat: a slow waviness breaks the reflections (thermal; [E: PHOTO]).
     let wv = vec2f(srNoise(vec2f(p.x, p.z) * 1.7 + cell * 3.1), srNoise(vec2f(p.z, p.x) * 1.7 + cell * 5.7)) - 0.5;
     r.n = normalize(r.n + (vec3f(wv.x, 0.0, wv.y) - N0 * dot(vec3f(wv.x, 0.0, wv.y), N0)) * 0.035);
@@ -153,7 +152,9 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
       rseam = srLine(abs(bd), fw, 0.0010);
     }
     if (mi == ${MI("ramEdge")}) { ram = 1.0; }
-    // The plastic panels: browner, flatter, without the clear sheen [E: PHOTO].
+    // The plastic panels: browner, flatter, without the clear sheen [E: PHOTO], but only just: under 61-7976's paint no
+    // photograph shows a step in tone along the edges.
+    ram = ram * 0.2; rseam = rseam * 0.5;
     r.albedo = mix(r.albedo, vec3f(0.031, 0.027, 0.025) * (0.9 + 0.2 * h3), ram);
     r.rough = mix(r.rough, 0.58, ram); r.coat = r.coat * (1.0 - 0.6 * ram); r.sheen = mix(r.sheen, 0.06, ram);
     let lines = max(seam, rseam);
@@ -162,7 +163,7 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
     // 1.6 mm high [E: PHOTO; SRC: Merlin p. 17], fading
     // out 60 mm short of each panel's station seams.
     if (mi == ${MI("ironBallCorr")}) {
-      let P = 0.074; let u = az / P; let q = fract(u) - 0.5;
+      let P = ${f(PLACE.beads)}; let u = az / P; let q = fract(u) - 0.5;
       let w = 0.27; let k = clamp(q / w, -1.0, 1.0);
       let A = 0.0016 * smoothstep(0.015, 0.06, sq.x) * clamp(1.5 - fw * 3.0 / P, 0.0, 1.0);
       // h = A cos^2(pi k / 2) inside the bead, 0 between: dh/dz = -A pi/(2 w P) sin(pi k).
@@ -226,11 +227,11 @@ fn sr71(ids: vec4u, p: vec3f, uv: vec2f, N0: vec3f, fw: f32) -> SR {
     } else if (zone == 2u && uv.x > 17.0 && s < 21.4) {
       // The nacelle's openings, louvred and dark [P976, nacelle.js VENTS].
       let d = uv.y * 0.81; var v = 0.0;   // along the barrel (m)
-${VENTS.flatMap(({ s, at }) => s.flatMap(([a, b]) => at.map(([c, d]) => `      v = max(v, srBox(vec2f(s, d), vec4f(${[a, b, c * DEG * 0.81, d * DEG * 0.81].map(f).join(", ")}), fw));`))).join("
-")}
+${VENTS.flatMap(({ s, at }) => s.flatMap(([a, b]) => at.map(([c, d]) => `      v = max(v, srBox(vec2f(s, d), vec4f(${[a, b, c * DEG * 0.81, d * DEG * 0.81].map(f).join(", ")}), fw));`))).join("\n")}
       r.albedo = r.albedo * (1.0 - 0.72 * v); r.rough = mix(r.rough, 0.8, v); r.coat = r.coat * (1.0 - v); r.occ = r.occ * (1.0 - 0.45 * v);
-    } else if ((zone == 0u || zone == 1u) && N0.y > 0.05 && s > 4.6 && s < 28.6) {
-      if (s < 5.4) {
+    } else if ((zone == 0u || zone == 1u) && N0.y > 0.05 && s > 1.2 && s < 28.6) {
+      if (s < 2.0) { cov = srLine(abs(max(abs(s - ${f((PLACE.nose.s[0] + PLACE.nose.s[1]) / 2)}) - ${f((PLACE.nose.s[1] - PLACE.nose.s[0]) / 2)}, az - ${f(PLACE.nose.z)})), fw, 0.004); }
+      else if (s < 5.4) {
         // The rescue arrow: its box points forward on both sides, its letters read from outside.
         let t = (s - ${f(PLACE.rescue.s[0])}) / ${f(PLACE.rescue.s[1] - PLACE.rescue.s[0])}; let v = (az - ${f(PLACE.rescue.z[0])}) / ${f(PLACE.rescue.z[1] - PLACE.rescue.z[0])};
         if (t > 0.0 && t < 1.0 && v > 0.0 && v < 1.0) {
@@ -256,7 +257,7 @@ ${VENTS.flatMap(({ s, at }) => s.flatMap(([a, b]) => at.map(([c, d]) => `      v
             d = min(d, length(q - e * clamp(dot(q, e) / dot(e, e), 0.0, 1.0)));
           }
           let w = select(0.025, 0.010, s < ${f(PLACE.thin)}); cov = smoothstep(fw * 0.5, -fw * 0.5, d - w) * min(1.0, 2.0 * w / fw);
-        } else if (az < 4.0) { cov = srBox(vec2f(s, az), vec4f(${[...PLACE.root.s, PLACE.root.z - 0.025, PLACE.root.z + 0.025].map(f).join(", ")}), fw); }
+        } else if (az < 4.0) { cov = srBox(vec2f(s, az), vec4f(${[...PLACE.root.s, PLACE.root.z - 0.025, PLACE.root.z + 0.025].map(f).join(", ")}), fw) * step(0.8, N0.y); }
         else { cov = srBox(vec2f(s, az), vec4f(${[PLACE.cross.s - 0.02, PLACE.cross.s + 0.02, ...PLACE.cross.z].map(f).join(", ")}), fw); }
       }
     }
