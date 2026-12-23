@@ -48,6 +48,28 @@ test("overlapping outlines are pavement where they overlap: the field is of thei
   assert.ok(at(5, 5) < 0 && at(15, 5) < 0 && at(15, 10) > 0 && Math.abs(at(22, 5) - 2) < 1e-6);
 });
 
+test("the seam between two outlines that touch is as deep as the pavement around it, and the outer edge stays put", () => {
+  const A = [[[0, 0], [10, 0], [10, 20], [0, 20]]], at = (g, d, x, z) => d[Math.round((z - g.z0) / g.texel) * g.w + Math.round((x - g.x0) / g.texel)];
+  for (const gap of [0, 0.8]) {
+    const B = [[[10 + gap, 0], [20, 0], [20, 20], [10 + gap, 20]]], g = fieldGrid([...A, ...B], 1, 9), d = unionDistance([A, B], g, 8);
+    assert.ok(Math.abs(at(g, d, 10, 10) + 8) < 0.01, `mid seam, gap ${gap}: ${at(g, d, 10, 10)}`);
+    assert.ok(Math.abs(at(g, d, 10, 3) + 3) < 0.05, `3 m from the end of the seam: ${at(g, d, 10, 3)}`);
+    for (let z = 1; z < 20; z++) assert.ok(Math.abs(at(g, d, 1, z) + 1) < 1e-6, "1 m inside the outer edge");
+  }
+});
+
+test("no seam between HPN's outlines is left as shallow as an edge: runway 16's start was cut by one", () => {
+  const { grid: g, band, bytes } = pavementField(outline), D = (k) => (bytes[k] / 255 - 0.5) * 2 * band;
+  let shallow = 0;
+  for (let r = 4; r < g.h - 4; r++) for (let c = 4; c < g.w - 4; c++) {
+    const v = D(r * g.w + c); if (!(v < 0 && v > -0.7)) continue;   // the depth the WebGPU pavement breaks up (airport-pavement.js s.edge)
+    let ground = false;
+    for (let b = -4; b <= 4 && !ground; b++) for (let a = -4; a <= 4; a++) if (D((r + b) * g.w + c + a) >= 0) { ground = true; break; }
+    if (!ground) shallow++;
+  }
+  assert.equal(shallow, 0);
+});
+
 test("a joint between two abutting outlines is pavement; a strip of grass between two taxiways is not", () => {
   const A = [[[0, 0], [10, 0], [10, 20], [0, 20]]], near = [[[10.8, 0], [20, 0], [20, 20], [10.8, 20]]], far = [[[16, 0], [26, 0], [26, 20], [16, 20]]];
   for (const [B, paved] of [[near, true], [far, false]]) {
