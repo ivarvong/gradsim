@@ -38,6 +38,9 @@ const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 /** Tool flags the page already understands. They ride along; they do not choose a kind by themselves
  *  except that a query of only these (no scene key) is the flight page, as those URLs always were. */
 export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", "gpuTrace", "telemetry", "governor", "pace", "present", "benchTiers", "benchFrames", "visual", "ab", "gear", "chute", "annhold", "globe", "clouds", "tiles", "ldr", "mission", "pilot", "r", "q", "worlddata", "veg", "world", "noworld", "wdbg", "mats", "photo06", "plk", "plamp", "srcoat", "srrough", "ltm", "ltmt", "ltmk", "ground"];
+/** Flags for measuring in this tab only (gfx/recorder.js, tools/baseline.py): accepted, never part of the scene, so a
+ *  shared or rewritten link does not carry them. Like the tool flags, a query of only these is the flight page. */
+export const MEASURE_KEYS = ["rec", "hz", "split", "budget", "burn", "otlp", "plant"];
 /** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids of web/render.js's registry. */
 export const LAYERS = ["sky", "globe", "horizon", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects", "skyline"];
 const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
@@ -253,7 +256,7 @@ function stateFor(scene, text, catalog) {
 function parseQuery(search, catalog) {
   const q = new URLSearchParams(String(search ?? "").replace(/^\?/, ""));
   for (const k of q.keys()) {
-    if (k !== "v" && !SCENE_KEYS.includes(k) && !TOOL_KEYS.includes(k)) return fail("unknown-parameter", `Unknown parameter “${k}”.`);
+    if (k !== "v" && !SCENE_KEYS.includes(k) && !TOOL_KEYS.includes(k) && !MEASURE_KEYS.includes(k)) return fail("unknown-parameter", `Unknown parameter “${k}”.`);
   }
   if (q.has("v") && q.get("v") !== String(URL_VERSION)) {
     return fail("bad-version", `This link says scene version “${q.get("v")}”. This page reads version ${URL_VERSION}; a link from a later version may mean something else, so it was not opened.`);
@@ -261,7 +264,7 @@ function parseQuery(search, catalog) {
   for (const [k, ok] of Object.entries(ENUM_TOOLS)) {
     if (q.has(k) && !ok.includes(q.get(k))) return fail("bad-parameter", `${k} must be ${ok.join(", ")}.`);
   }
-  for (const k of TOOL_KEYS) {
+  for (const k of [...TOOL_KEYS, ...MEASURE_KEYS]) {
     if (!q.has(k)) continue;
     const v = q.get(k);
     if (v === "" || !TOKEN.test(v)) return fail("bad-parameter", `${k} has an empty or illegal value.`);
@@ -273,7 +276,7 @@ function parseQuery(search, catalog) {
   if (mode === "") return fail("bad-mode", "mode is empty.");
   if (mode !== null && !catalog.modes.includes(mode)) return fail("bad-mode", `Unknown mode “${q.get("mode")}”. Modes: ${catalog.modes.join(", ")}.`);
   if (!sceneKey) {
-    if (!Object.keys(tools).length) return { ok: true, scene: { kind: "home", tools } };
+    if (!Object.keys(tools).length && !MEASURE_KEYS.some((k) => q.has(k))) return { ok: true, scene: { kind: "home", tools } };
     return { ok: true, scene: { kind: "flight", vehicle: "c172", place: catalog.defaultPlace, start: "runway", scenario: "calm", wet: null, view: null, time: null, lat: null, lon: null, h: null, ref: "ellipsoid", tools, hide: [], show: [] } };
   }
   if (mode === null) {

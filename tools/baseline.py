@@ -13,7 +13,9 @@ the power in, and close other things that draw. In turn:
      profiling does not count against the flights;
   4. a self-check: 6 ms planted in one feature on the GPU and in another on the main thread. The recorder must name them.
 Everything goes to out/baseline/<time>.json, with the profiles beside it (.cpuprofile and .heapprofile open in DevTools,
-the trace in Perfetto, the OpenTelemetry files in anything that reads OTLP/JSON). Nothing leaves this machine."""
+the trace in Perfetto, the OpenTelemetry files in anything that reads OTLP/JSON). It is saved after every step, so a step
+that fails loses only itself: the screen says which, and the exit is 2. Nothing leaves this machine.
+test/baseline.test.mjs runs all of this file against a stand-in browser and opens its addresses with the page's own parser."""
 import argparse, asyncio, functools, http.server, json, pathlib, subprocess, sys, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -22,6 +24,14 @@ from browser_hardware import HERO_ARGS
 import budget
 
 T = "2026-12-20T18:54:52Z"
+FLIGHT = "/?mode=flight&pilot=dual&t={t}&r=2&start=final&quality=high&pace=1&split=sample&hz={hz}{extra}"
+# "ready", or why the page will never be, so that a refused address fails at once and says so; null while it loads.
+READY = """() => {
+  if (window.sim?.launcher) return "the game refused the address: " + (document.querySelector("#launcher .lede")?.textContent ?? sim.error);
+  const said = document.getElementById("msg")?.textContent ?? "";
+  if (/^Could not start/.test(said)) return said;
+  return window.flightDeck?.read().panel && window.sim?.meter ? "ready" : null;
+}"""
 # A flight on final, recorder on: `seconds` of frames after the world is in and the pilot has the aircraft.
 FLY = """async ({seconds, heap}) => {
   const next = () => new Promise(requestAnimationFrame);
@@ -55,12 +65,19 @@ async def flight(browser, base, size, hz, seconds, extra="", during=None):
     ctx = await browser.new_context(viewport={"width": size[0], "height": size[1]}, device_scale_factor=1)
     try:
         page = await ctx.new_page()
-        await page.goto(f"{base}/?mode=flight&pilot=dual&t={T}&r=2&start=final&quality=high&pace=1&split=sample&hz={hz}{extra}", wait_until="commit")
-        await page.wait_for_function("window.flightDeck?.read().panel && window.sim?.meter", timeout=180000)
+        await page.goto(base + FLIGHT.format(t=T, hz=hz, extra=extra), wait_until="commit")
+        state = await (await page.wait_for_function(READY, timeout=180000)).json_value()
+        if state != "ready": raise RuntimeError(state)
         if during: return await during(ctx, page)
         return await page.evaluate(FLY, {"seconds": seconds, "heap": False})
     finally:
         await ctx.close()   # the context holds the GPU device
+
+
+def on_battery():
+    """True on a Mac that is not plugged in (it may draw fewer pictures to save power), None where that cannot be told."""
+    try: return "Battery Power" in subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout.split("\n")[0]
+    except OSError: return None
 
 
 async def main():
@@ -77,7 +94,9 @@ async def main():
     a.out.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y-%m-%dT%H%M%S"); stem = a.out / stamp
     git = lambda *c: subprocess.run(["git", "-C", str(ROOT), *c], capture_output=True, text=True).stdout.strip()
-    run = {"date": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "commit": git("rev-parse", "--short", "HEAD") + ("+changes" if git("status", "--porcelain", "-uno") else ""), "size": size, "vehicle": a.vehicle, "views": {}, "flights": {}, "plants": []}
+    run = {"date": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "commit": git("rev-parse", "--short", "HEAD") + ("+changes" if git("status", "--porcelain", "-uno") else ""), "size": size, "vehicle": a.vehicle, "battery": on_battery(), "views": {}, "flights": {}, "plants": [], "failed": {}}
+    out = pathlib.Path(f"{stem}.json"); save = lambda: out.write_text(json.dumps(run))
+    def failed(step, e): run["failed"][step] = (str(e).strip() or type(e).__name__).splitlines()[0][:400]; save(); say(f"FAILED: {step}: {run['failed'][step]}")
     say = lambda s: print(f"  {s}", file=sys.stderr, flush=True)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Files, directory=str(ROOT / "web")))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -98,16 +117,17 @@ async def main():
             run["gpu"] = " ".join(x for x in (r["adapter"].get("vendor"), r["adapter"].get("architecture"), r["adapter"].get("description")) if x) or "unnamed GPU"
             run["views"][view] = {"features": r["features"], "busy": r["quietBusy"], "unclocked": r["unclocked"], "unowned": r["unowned"], "addsUp": ok, "passes": {k: v["exclusive"] for k, v in r["passes"].items()}}
             if not ok: run.setdefault("contended", []).append(view)
-            say(f"{view}: {r['quietBusy']:.1f} ms of GPU")
+            save(); say(f"{view}: {r['quietBusy']:.1f} ms of GPU")
         if any(s in run["gpu"].lower() for s in ("llvmpipe", "swiftshader")): fail("this is a software GPU; its times say nothing about a frame")
         # 2. delivery
         for hz in (60, 120):
-            f = run["flights"][hz] = await flight(browser, base, size, hz, a.seconds, craft)
-            otlp = f.pop("otlp"); run["display"] = max(run.get("display", 0), f["refresh"] or 0)
+            try: f = await flight(browser, base, size, hz, a.seconds, craft)
+            except Exception as e: failed(f"the flight at {hz}", e); continue
+            otlp = f.pop("otlp"); run["flights"][hz] = f; run["display"] = max(run.get("display", 0), f["refresh"] or 0)
             for kind in ("traces", "metrics"): pathlib.Path(f"{stem}-{hz}.otlp-{kind}.json").write_text(json.dumps(otlp[kind]))
-            if f["render"] != f["out"]: fail(f"the scene was drawn at {f['render']}, not {f['out']}")
-            say(f"flight at {hz}: {100 * (f['slo']['onTime'] or 0):.1f} % on time, {f['samples']} GPU samples")
-        run["gpuBytes"] = {r["id"]: r["memory"]["bytes"] for r in run["flights"][60]["rows"]}; run["memory"] = run["flights"][60]["memory"]
+            if "gpuBytes" not in run: run["gpuBytes"] = {r["id"]: r["memory"]["bytes"] for r in f["rows"]}; run["memory"] = f["memory"]
+            if f["render"] != f["out"]: failed(f"the flight at {hz}", f"the scene was drawn at {f['render']}, not {f['out']}")
+            save(); say(f"flight at {hz}: {100 * (f['slo']['onTime'] or 0):.1f} % on time, {f['samples']} GPU samples")
         # 3. where the main thread and the garbage come from
         async def profiled(ctx, page):
             await page.evaluate(FLY, {"seconds": 2, "heap": True})
@@ -123,20 +143,22 @@ async def main():
             return {"seconds": seconds, "cpu": cpu, "heap": heap, "gc": {"count": len(gc), "totalMs": sum(gc), "longestMs": max(gc, default=0)}}
         if not a.quick:
             try: run["profile"] = await flight(browser, base, size, 60, 0, craft, during=profiled); say("CPU, allocation and collection profiles taken")
-            except Exception as e: say(f"no profiles: {str(e).splitlines()[0]}")
+            except Exception as e: failed("the profiles", e)
+            save()
         # 4. does it name what is planted?
-        for plant in ("water:gpu:6", "lights:cpu:6"):
+        for plant in ("water:gpu:6", "lights:cpu:6") if 60 in run["flights"] else ():
             id, side, _ = plant.split(":")
             of = lambda f: next(r[side]["p50"] for r in f["rows"] if r["id"] == id)
-            f = await flight(browser, base, size, 60, 8, f"&plant={plant}{craft}")
-            run["plants"].append({"plant": plant, "before": of(run["flights"][60]), "after": of(f)}); say(f"planted {plant}")
+            try: f = await flight(browser, base, size, 60, 8, f"&plant={plant}{craft}")
+            except Exception as e: failed(f"the self-check, {plant}", e); continue
+            run["plants"].append({"plant": plant, "before": of(run["flights"][60]), "after": of(f)}); save(); say(f"planted {plant}")
         await browser.close()
     server.shutdown()
-    out = pathlib.Path(f"{stem}.json"); out.write_text(json.dumps(run)); (a.out / "latest.json").write_text(json.dumps(run))
+    save(); (a.out / "latest.json").write_text(json.dumps(run))
     print(file=sys.stderr)
     code = subprocess.run(["node", str(ROOT / "tools/baseline-report.mjs"), str(out), *(["--against", str(a.against)] if a.against else [])]).returncode
     print(f"\nSaved {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
-    sys.exit(code)
+    sys.exit(2 if run["failed"] else code)
 
 
 if __name__ == "__main__":

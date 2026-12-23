@@ -25,6 +25,7 @@ export function verdict(rate, { views, flight, display, tier = "high", vehicle =
   if (worst) why.push(`the costliest view (${worst.view}) needs ${n1(worst.busy)} ms of GPU and the frame has ${n1(B.gpuMs)}`); else why.push("no GPU time was measured");
   if (cpuFits === false) why.push(`the main thread takes ${n1(flight.main.p95)} ms in its slowest twentieth and has ${n1(B.cpuMs)}`);
   if (shown !== null) why.push(`${(onTime * 100).toFixed(1)} % of pictures were on time (${(SLO.objective * 100).toFixed(0)} % wanted)`);
+  else if (display === undefined) why.push("no flight was recorded, so nothing is known of pictures on time");
   else if (!canShow) why.push(`this display runs at ${Math.round(display)} Hz, so ${rate} could not be shown`);
   const over = [];
   for (const id of FEATURES) {
@@ -48,6 +49,9 @@ export function screen(run) {
   const L = [], q = [120, 60].map((r) => verdict(r, { views: run.views, flight: run.flights[r], display: run.display, vehicle: run.vehicle })), [v120, v60] = q;
   L.push(`gradsim frame baseline, ${run.date.slice(0, 10)}, ${run.commit}, ${run.gpu}, ${run.size.join("x")}, high tier`, "");
   for (const v of [v60, v120]) L.push(`${String(v.rate).padStart(3)} fps: ${v.answer}. ${v.why.join("; ").replace(/^./, (c) => c.toUpperCase())}.`);
+  const failed = Object.entries(run.failed ?? {});
+  if (failed.length) L.push("", ...failed.map(([step, why]) => `DID NOT RUN: ${step}: ${why}`));
+  if (run.battery) L.push("", "This was on battery, where the Mac may slow down or show fewer pictures. Plug it in and run again before believing a NO.");
   if (run.contended) L.push("", "TREAT AS A CEILING: something else was using the GPU in " + run.contended.join(", ") + ". Close it and run again.");
   const w = [34, 12, 8, 8, 8, 8];
   const line = (...c) => c.map((x, i) => (i ? String(x).padStart(w[i]) : String(x).padEnd(w[i]))).join(" ").trimEnd();
@@ -56,7 +60,7 @@ export function screen(run) {
   for (const o of rows.slice(0, 12)) L.push(line(labelOf(o.id), o.side, n1(o.value), n1(o.at60) + (o.value > o.at60 ? "!" : ""), n1(o.budget) + "!", (o.value / o.budget).toFixed(1) + "x") + `  ${o.where}`);
   const mem = memoryOver(run.gpuBytes);
   const total = Object.values(run.gpuBytes ?? {}).reduce((a, b) => a + b, 0) / 1e6;
-  L.push("", `GPU memory: ${total.toFixed(0)} MB${mem.length ? "; over: " + mem.map((m) => `${labelOf(m.id)} ${m.value.toFixed(0)} of ${m.budget} MB`).join(", ") : ", every feature inside its budget"}.` + (run.memory ? ` JS heap ${(run.memory.heap / 1e6).toFixed(0)} MB, flight core ${(run.memory.wasm / 1e6).toFixed(0)} MB.` : ""));
+  L.push("", !run.gpuBytes ? "GPU memory: not counted." : `GPU memory: ${total.toFixed(0)} MB${mem.length ? "; over: " + mem.map((m) => `${labelOf(m.id)} ${m.value.toFixed(0)} of ${m.budget} MB`).join(", ") : ", every feature inside its budget"}.` + (run.memory ? ` JS heap ${(run.memory.heap / 1e6).toFixed(0)} MB, flight core ${(run.memory.wasm / 1e6).toFixed(0)} MB.` : ""));
   const f = run.flights[60] ?? run.flights[120];
   if (f) {
     const blamed = f.rows.map((r) => [labelOf(r.id), r.late]).concat([["outside the game", f.outside], ["not measured", f.unmeasured]]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]), all = blamed.reduce((s, [, n]) => s + n, 0);
