@@ -7,6 +7,7 @@ import { buildUrl } from "./scene.js";
 import { buildId } from "./sim-host.js";
 import { encodeOrbit, decodeOrbit, orbitSummary, playOrbit } from "./orbit-link.js";
 import { corePath } from "./core-archive.js";
+import { usageSwitch } from "./usage.js";
 
 const VS = `#version 300 es
 layout(location=0) in vec3 a_pos;
@@ -31,6 +32,7 @@ const STYLE = `
     bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); flex-wrap: wrap; }
   #orbBar button, #orbHud a { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
   #orbBar .seg { display: flex; }
+  #orbUsage.on { color: var(--ink); background: var(--surface); border-color: var(--hair); }
   #fp { font: 600 12px/1.3 var(--mono); color: var(--dim); }
   #orbNote { color: var(--green); }
 `;
@@ -82,8 +84,10 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
     <div class="seg" role="group" aria-label="Thrust axis">${axes.map(([n, a]) => `<button data-axis="${a}">${n}</button>`).join("")}</div>
     <button id="orbHohmann">Hohmann</button>
     <button id="orbReplay">Replay</button>
-    <button id="orbCopy">Copy link</button>`;
+    <button id="orbCopy">Copy link</button>
+    <button id="orbUsage">Usage data</button>`;
   document.body.append(hud, bar);
+  usageSwitch(document.getElementById("orbUsage"));
   const $ = (id) => document.getElementById(id);
 
   const bytes = await (await fetch("sim.wasm")).arrayBuffer();

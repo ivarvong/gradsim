@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1016">
+<meta name="description" content="What gradsim measures while you use it, who gets it, how long it is kept, and how to switch it off.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1420'/%3E%3Cpath d='M4 17h8l4 4 4-4h8' fill='none' stroke='%233fd0ff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='9' r='2' fill='%23f4f6f8'/%3E%3C/svg%3E">
+<title>gradsim: usage data</title>
+<style>
+  :root { --bg: #0b1016; --ink: #f4f6f8; --dim: rgba(244,246,248,.7); --cyan: #3fd0ff; --surface: #121821; --hair: rgba(255,255,255,.14);
+    --font: -apple-system, system-ui, "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif; color-scheme: dark; }
+  @media (prefers-color-scheme: light) { :root { --bg: #f5f6f8; --ink: #121820; --dim: rgba(18,24,32,.7); --cyan: #0a6fa8; --surface: #fff; --hair: rgba(18,24,32,.16); color-scheme: light; } }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0 auto; max-width: 760px; padding: 36px max(20px, env(safe-area-inset-left)) 64px; color: var(--ink); font: 400 16px/1.55 var(--font); -webkit-text-size-adjust: 100%; }
+  a { color: var(--cyan); }
+  h1 { font-size: clamp(28px, 6vw, 40px); line-height: 1.1; letter-spacing: -.02em; margin: 18px 0 12px; }
+  h2 { font-size: 20px; margin: 36px 0 8px; }
+  p { margin: 0 0 12px; }
+  .crumb { font-size: 14px; } .crumb a { color: var(--dim); text-decoration: none; }
+  .switch { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 20px 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; }
+  .switch p { margin: 0; flex: 1 1 260px; color: var(--dim); font-size: 15px; }
+  button { font: 600 15px/1 var(--font); min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--hair); color: var(--ink); background: transparent; cursor: pointer; }
+  button.on { background: var(--cyan); color: #071018; border-color: var(--cyan); } button:disabled { opacity: .6; cursor: default; }
+  @media (prefers-color-scheme: light) { button.on { color: #fff; } }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  dl { margin: 0; border-top: 1px solid var(--hair); }
+  dl div { padding: 12px 0; border-bottom: 1px solid var(--hair); }
+  dt { font-weight: 650; } dd { margin: 2px 0 0; color: var(--dim); }
+</style>
+</head>
+<body>
+<nav class="crumb"><a href="/">gradsim</a></nav>
+<h1>Usage data</h1>
+<p>gradsim measures how well it runs for the people who use it, so that we fix what is slow or broken first. It is on unless you switch it off. There are no accounts, no cookies, no ads, and nothing is sold.</p>
+<div class="switch"><button id="switch" type="button">Usage data</button><p id="note" aria-live="polite"></p></div>
+<noscript><p>With JavaScript off, gradsim does not run and none of this is sent.</p></noscript>
+
+<h2>What is sent</h2>
+<!-- data-f names the fields each line covers, as web/telemetry.js sends them and worker/telemetry.js stores them.
+     test/telemetry.test.mjs fails when a field is sent and not listed here, or listed and not sent. -->
+<dl>
+  <div data-f="s c.mode c.craft c.region"><dt>Which part you opened</dt><dd>Flight, sky, orbit or the start page, which aircraft, and which place in gradsim, never where you are. A random number ties the messages of one visit together. It is made new each time a page opens, and it is never stored in your browser.</dd></div>
+  <div data-f="load.ttfb load.dcl load.loadev load.frame1 load.ready load.world load.navBytes load.navBody load.bytes load.reqs load.fromCache load.reval load.cache load.nav load.tier"><dt>How it loaded</dt><dd>How long each step took, how much was downloaded, and how much your browser already had.</dd></div>
+  <div data-f="perf.frames perf.p50 perf.p95 perf.p99 perf.over33 perf.over50 perf.fps perf.max perf.secs perf.seq perf.heap perf.heapLimit perf.hz perf.due perf.late perf.minutes perf.goodMin perf.gaps250 perf.tier perf.view perf.renderer"><dt>How smoothly it ran</dt><dd>Every 30 seconds: how many pictures were drawn, how many were late, the longest wait, the memory in use, the graphics quality, and the view, such as cockpit or chase.</dd></div>
+  <div data-f="c.dev c.gpu env.gpuVendor env.dpr env.cores env.mem env.maxTex env.maxRb env.maxSamples env.max3d env.maxUnits env.floatRt env.touch env.vp env.motion env.input"><dt>What kind of device it is</dt><dd>Phone, tablet or desktop, the graphics chip and its limits, processor cores, roughly how much memory, the window's size to the nearest 200 pixels, whether it has touch, a mouse or a controller, and whether you ask for reduced motion.</dd></div>
+  <div data-f="error.kind error.msg error.src error.n error.at"><dt>What went wrong</dt><dd>The error's message, the place in gradsim's code it came from, and when it happened. At most eight a visit. The part of an address that could hold your flight is cut out.</dd></div>
+  <div data-f="session.end session.dur session.visible session.live session.flying"><dt>How long you stayed</dt><dd>Seconds the page was open, in view, flying and airborne.</dd></div>
+</dl>
+
+<h2>What the server adds</h2>
+<p data-server="country colo proto browser os version">The time, your country, the Cloudflare data center that answered, the kind of connection, your browser and operating system by name, such as Safari on iOS, and the version of gradsim. Your IP address is used to answer you, as on any website. gradsim doesn't store it with this data or keep it in its own request logs.</p>
+
+<h2>Who has it, and for how long</h2>
+<p>It is stored in gradsim's own account at Cloudflare, which hosts the site, and deleted after three months. Nobody else gets it.</p>
+<!-- cloudflare-web-analytics: true while the zone injects it (docs/deploy.md, "Privacy guarantees"). Remove with it. -->
+<p id="cloudflare">Cloudflare also adds its own page counter, <a href="https://developers.cloudflare.com/web-analytics/data-metrics/">Web Analytics</a>, to gradsim.com for visitors outside Europe. It reports page views, load times, the page that linked here, country and browser, and uses no cookies. The switch on this page does not stop it, because it isn't part of gradsim's code. A content blocker does.</p>
+
+<h2>Switching it off</h2>
+<p>Use the switch above, or the one in gradsim's menu. It stops at once, in every open gradsim tab, and what was measured but not yet sent is thrown away. Your browser keeps the choice, on or off, until you clear its site data.</p>
+<p>It is also off, with nothing to press, when your browser sends Do Not Track or Global Privacy Control, and for any address with <code>?telemetry=off</code> in it.</p>
+<p>All of this can be read in <a href="https://github.com/ivarvong/gradsim">gradsim's source</a>: <code>web/telemetry.js</code> and <code>worker/telemetry.js</code>. Questions are welcome there too.</p>
+
+<script type="module">
+import "/telemetry-choice.js";
+</script>
+</body>
+</html>

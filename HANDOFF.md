@@ -347,7 +347,7 @@ python3 -m http.server -d web 8000        # open http://localhost:8000/
 ## 2. Deploy it
 
 Deployed at https://gradsim.com since 29 November 2026: `web/` as Cloudflare Workers static assets (JS and wasm
-content-hashed at deploy time by `scripts/build.mjs`) plus one small Worker, `worker/index.js`, the telemetry sink.
+content-hashed at deploy time by `scripts/build.mjs`) plus one small Worker, `worker/index.js`, with the telemetry sink in `worker/telemetry.js`.
 `docs/deploy.md` has the build, the caching rules, the deploy steps and the telemetry layout and privacy rules.
 
 - `web/` at HEAD is the deployable tree: about 103 MB, 4,000 files. Serve it from any static host with
@@ -357,8 +357,8 @@ content-hashed at deploy time by `scripts/build.mjs`) plus one small Worker, `wo
 - Cloudflare: Workers static assets or Pages takes the tree as is (largest file is under the 25 MiB asset limit;
   check with `find web -size +25M`). `docs/serving.md` has the tile-host layout for R2 when the world outgrows
   one deployment.
-- No secrets and no data services: all data is baked. The only server code is the telemetry sink (opt-out honoured:
-  Do Not Track, Global Privacy Control, `?telemetry=off`). On gradsim.com the edge also injects Cloudflare Web
+- No secrets and no data services: all data is baked. The only server code is the telemetry sink (on by
+  default and disclosed at `/privacy`, with an off switch; Do Not Track, Global Privacy Control and `?telemetry=off` too). On gradsim.com the edge also injects Cloudflare Web
   Analytics.
 - Hosts that serve few file types: `python3 -I bake/pack_text.py web out/publish` (binaries as base64 JSON,
   imagery tiles in packs; the loader handles both forms).

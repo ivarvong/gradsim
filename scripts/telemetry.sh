@@ -2,7 +2,7 @@
 # Canned queries over the gradsim real-user telemetry (Analytics Engine dataset gradsim_telemetry; row layout in
 # docs/deploy.md, "Telemetry"). Runs through cf's own OAuth login: no API token is created or needed.
 #
-#   scripts/telemetry.sh [load|frames|errors|sessions|recent|all] [days=7] [--headless]
+#   scripts/telemetry.sh [load|frames|burn|errors|sessions|recent|all] [days=7] [--headless]
 #
 # Headless browsers (blob6 = 'headless': our own smoke runs, bots) are left out unless --headless is given; curl smoke
 # rows (tab id smoketest*) always are.
@@ -32,6 +32,11 @@ load() {   # ready-to-fly and world-loaded (ms after navigation start) by countr
     round(avg(double8) / 1000000, 2) AS mb_avg
   FROM gradsim_telemetry WHERE blob2 = 'load' AND double5 > 0 AND $W
   GROUP BY country, device, cache ORDER BY loads DESC LIMIT 50"
+  # Only flight marks ready (double5); the other pages count as loaded at their first picture (double4).
+  q "load: tabs that got to a first picture, by mode and device" "
+  SELECT blob12 AS version, blob9 AS mode, blob8 AS device, SUM(_sample_interval) AS loads,
+    SUM(if(double4 > 0, _sample_interval, 0)) AS drew, SUM(if(double5 > 0, _sample_interval, 0)) AS ready
+  FROM gradsim_telemetry WHERE blob2 = 'load' AND $W GROUP BY version, mode, device ORDER BY loads DESC LIMIT 50"
 }
 frames() { # frame-time summary by GPU (each perf row is a 30 s window; percentiles here are of window percentiles)
   q "frames: per-window frame time (ms) by GPU and tier" "
@@ -39,8 +44,16 @@ frames() { # frame-time summary by GPU (each perf row is a 30 s window; percenti
     round(quantileWeighted(0.5)(double2, _sample_interval), 2) AS p50_median, round(quantileWeighted(0.5)(double3, _sample_interval), 2) AS p95_median,
     round(quantileWeighted(0.9)(double4, _sample_interval), 2) AS p99_p90, round(SUM(double5 * _sample_interval) / SUM(double1 * _sample_interval) * 100, 2) AS pct_over33,
     round(SUM(double6 * _sample_interval) / SUM(double1 * _sample_interval) * 100, 2) AS pct_over50, round(quantileWeighted(0.5)(double7, _sample_interval), 1) AS fps_median
-  FROM gradsim_telemetry WHERE blob2 = 'perf' AND blob9 != 'bench' AND $W
+  FROM gradsim_telemetry WHERE blob2 = 'perf' AND double1 > 0 AND blob9 != 'bench' AND $W
   GROUP BY gpu, tier ORDER BY frames DESC LIMIT 40"
+}
+burn() { # late pictures against the 1 % allowed (docs/frame-slo.md): 1 spends the budget exactly. Only sums, so it adds up.
+  q "burn: late / due / 1 %, by version, renderer, GPU and rate (fewer than 24 sessions is too few to compare)" "
+  SELECT blob12 AS version, blob16 AS renderer, blob13 AS gpu, blob8 AS device, double13 AS hz, COUNT(DISTINCT index1) AS sessions,
+    SUM(double14 * _sample_interval) AS due, round(SUM(double15 * _sample_interval) / SUM(double14 * _sample_interval) / 0.01, 2) AS burn,
+    round(SUM(double17 * _sample_interval) / SUM(double16 * _sample_interval) * 100, 1) AS pct_good_minutes, SUM(double18 * _sample_interval) AS gaps250
+  FROM gradsim_telemetry WHERE blob2 = 'perf' AND double14 > 0 AND blob9 != 'bench' AND $W
+  GROUP BY version, renderer, gpu, device, hz ORDER BY sessions DESC LIMIT 60"
 }
 errors() { # top errors
   q "errors: top 25" "
@@ -66,7 +79,7 @@ recent() { # the last 30 rows, raw, for checking a deploy
   FROM gradsim_telemetry WHERE blob1 = '1' AND timestamp > NOW() - INTERVAL '$days' DAY ORDER BY timestamp DESC LIMIT 30"
 }
 case "$what" in
-  load|frames|errors|sessions|recent) "$what" ;;
-  all) load; frames; errors; sessions ;;
-  *) echo "usage: $0 [load|frames|errors|sessions|recent|all] [days] [--headless]" >&2; exit 2 ;;
+  load|frames|burn|errors|sessions|recent) "$what" ;;
+  all) load; frames; burn; errors; sessions ;;
+  *) echo "usage: $0 [load|frames|burn|errors|sessions|recent|all] [days] [--headless]" >&2; exit 2 ;;
 esac
