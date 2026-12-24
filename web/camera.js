@@ -228,7 +228,8 @@ export function cockpitFocal(W, H, zoom = 1, bottom = 0, station = EYE_STATION) 
   // Portrait is width-limited. The outer bezel lies about 0.18 focal
   // lengths from centre. Allow 72 px on the right for the throttle.
   if (H > W) return Math.max(1, Math.min((W / 2 - 72) / 0.18, (0.8 * H - bottom - 128) / down)) * zoom;
-  return Math.max(0.75 * H / down, 0.40 * Math.hypot(W, H)) * zoom;
+  // A phone on its side: 0.45, where the airspeed's figures reach the 5 arc minutes that 20/20 reads at 32 cm (docs/phone-picture.md).
+  return Math.max(0.75 * H / down, (H < 500 ? 0.45 : 0.40) * Math.hypot(W, H)) * zoom;
 }
 
 /**
