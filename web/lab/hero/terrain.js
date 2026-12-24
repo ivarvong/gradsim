@@ -17,6 +17,7 @@
 //                                            Lagarde and de Rousiers, "Moving Frostbite to PBR", SIGGRAPH 2014 course (wet materials)
 //   de-lighting                              the relight gain is baked (bake/world_materials.py, after the shadow detection
 //                                            and relighting literature it cites); here it is applied and the skylight hue removed
+import { EARTH_R } from "./data/frame.js";
 import { shader, tex, fullscreenPipeline } from "./gpu.js";
 import { FRAME_WGSL } from "./shaders/common.js";
 import { MAT } from "./lighting.js";
@@ -1142,7 +1143,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       updates++;
       // A post every 1.5 thousandths of the height (a pixel and a half straight down at 1080 lines), from 1,500 m up.
       const up = cam[1] - 1500; skipped = Math.max(0, Math.floor(Math.log2(Math.max(1, up * 0.0015 / CLIP_S0))));
-      const horizon = Math.sqrt(2 * 6371e3 * Math.max(cam[1], 1));
+      const horizon = Math.sqrt(2 * EARTH_R * Math.max(cam[1], 1));
       nLevels = Math.min(CLIP_LEVELS, CLIP_LEVELS - skipped + (horizon > 480e3 ? 1 : 0));
       if (far.update) {
         const { lat0, lon0, mNorth, mEast } = world.frame;

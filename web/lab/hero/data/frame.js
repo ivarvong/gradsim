@@ -8,7 +8,13 @@ export let LAT0 = 41.06695305, LON0 = -73.70756611;
 const A = 6378137.0, F = 1 / 298.257223563, E2 = F * (2 - F), RAD = Math.PI / 180;
 /** Metres per degree of latitude and of longitude at the origin. */
 export let M_NORTH, M_EAST;
-export const EARTH_R = 6371000;
+/**
+ * The Earth's radius as the eye finds it. For the sky page the light's bending is in it: a ray along the ground curves down with the
+ * Earth by k = 0.13 of its curvature (observer.js TERRESTRIAL_K, Young 2006), so the ground falls away as on a globe of R / (1 - k),
+ * the sea horizon stands where it is seen and a far tower shows as much of itself as it does. Flight leaves k at 0. Read once, when the
+ * shaders are written: observer-page.js says it before it asks for the renderer.
+ */
+export const EARTH_R = 6371000 / (1 - (globalThis.gradsimRefraction ?? 0));
 /** Move the origin to `frame` (makeFrame). Once per page, before anything is placed: loadHeroWorld calls it with the
  *  region's airport. These exports are live, so every module sees the new origin; a worker has its own copy, and is
  *  handed what it needs already in W. */

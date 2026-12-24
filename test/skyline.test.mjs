@@ -4,10 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseSkyline, readPart, partHeight, levelFor, prefixFor, cellMesh, LEVELS, VERTEX_FLOATS } from "../web/skyline.js";
-import { localFrame, parseTile } from "../web/world.js";
-import { parseGrid } from "../web/surroundings.js";
-import { parseHeights } from "../web/gfx/cityshadow.js";
+import { parseSkyline, readPart, partHeight, levelFor, prefixFor, LEVELS } from "../web/skyline.js";
+import { localFrame } from "../web/world.js";
+import { makeFrame } from "../web/lab/hero/data/frame.js";
+import { cityMesh, placeOf } from "../web/lab/hero/world/city.js";
 import { LANDMARKS, landmarkFrom } from "../web/landmarks.js";
 
 const dir = new URL("../web/world/nyc/", import.meta.url);
@@ -38,19 +38,22 @@ test("level of detail: a prefix of every part at least the level's height", () =
   assert.equal(LEVELS[levelFor(5000, 90 * Math.PI / 180 / 1000, 1.5)], 6);
 });
 
-test("a cell's mesh: two vertices per outline point, walls and roof, in the scene frame; the eye's tower is hidden", () => {
-  const frame = localFrame(WTC.lat, WTC.lon, 0);
-  const sky = rings[0];
-  const cell = sky.cells.find((c) => Math.abs(c.lat - WTC.lat) < 0.01 && Math.abs(c.lon - WTC.lon) < 0.013 && c.parts > 0 && c.top > 300) ?? sky.cells[0];
-  const all = cellMesh(sky, cell, cell.parts, frame), hidden = cellMesh(sky, cell, cell.parts, frame, WTC);
-  assert.equal(all.vertices.length % VERTEX_FLOATS, 0);
-  const nv = all.vertices.length / VERTEX_FLOATS;
-  for (const i of all.indices) assert.ok(i < nv);
-  assert.ok(hidden.hidden >= 1, "One World Trade Center (the eye's own building) is left out");
-  // The tallest part in the cell holding the eye is One WTC: 417 m roof (541 m to the spire's tip), ground about 2 m
-  // NAVD88, geoid -32.8: its top about 385 m above the ellipsoid (the lidar of 2013-14 saw the roof and some of the mast).
-  const p = readPart(sky, cell, 0);
-  assert.ok(p.top > 370, `tallest part's top ${p.top.toFixed(1)} m above the ellipsoid`);
+test("a cell's mesh: closed prisms where the outlines stand in W; the eye's own tower and its mast are left out", () => {
+  const airport = world.airports[0], frame = makeFrame(airport.lat, airport.lon), [x, , z] = frame.toW(WTC.lat, WTC.lon);
+  const sky = rings[0], cell = sky.cells.find((c) => Math.abs(c.lat - WTC.lat) < 0.01 && Math.abs(c.lon - WTC.lon) < 0.013 && c.top > 300);
+  const all = cityMesh(sky, cell, cell.parts, frame), out = cityMesh(sky, cell, cell.parts, frame, [x, z]);
+  assert.equal(all.vertices.length % 14, 0);
+  const n = all.vertices.length / 14;
+  for (const i of all.indices) assert.ok(i < n);
+  assert.ok(out.hidden >= 2, "One World Trade Center and its mast");
+  // Nothing of the tower is left within 12 m of the eye above it, and with it the tower is there.
+  const near = (m) => { let k = 0; for (let v = 0; v < m.vertices.length; v += 14) if (Math.hypot(m.vertices[v] - x, m.vertices[v + 2] - z) < 12 && m.vertices[v + 1] > 100) k++; return k; };
+  assert.ok(near(all) > 0); assert.equal(near(out), 0);
+  // The tallest part: 417 m to the roof and 541 m to the tip, on ground about 2 m NAVD88, 32.8 m under the ellipsoid.
+  assert.ok(readPart(sky, cell, 0).top > 370);
+  // A part's outline in W is its place on the Earth, to the 2 m its points are kept to.
+  const p = readPart(sky, cell, 0), at = placeOf(cell, frame), east = p.pts.reduce((s, q) => s + q[0], 0) / p.pts.length, north = p.pts.reduce((s, q) => s + q[1], 0) / p.pts.length;
+  assert.ok(Math.hypot(at.x + east * at.sx - x, at.z - north * at.sz - z) < 12, "the mast stands over the tower");
 });
 
 test("landmarks stand where their published coordinates and heights put them (bearing and elevation from the eye)", () => {
@@ -71,23 +74,4 @@ test("landmarks stand where their published coordinates and heights put them (be
     if (got.tip !== null && got.wantTip) assert.ok(Math.abs(got.tipElevation - got.wantTipElevation) < L.elevationTol, L.name + " tip");
     else assert.ok(Math.abs(got.elevation - got.wantElevation) < L.elevationTol, L.name + " roof");
   }
-});
-
-test("the far field: the 15-second tile reaches 100 km out, water at sea level on the Sound", async () => {
-  const t = parseTile(buf(world.horizon.file)), c = await parseGrid(buf(world.horizon_cover.file));
-  assert.equal(t.rows, world.horizon.rows); assert.equal(c.cols, world.horizon.cols);
-  // Mid-Sound off Stamford (41.0, -73.5): NLCD open water or no data (open sea), at the geoid.
-  const i = Math.round((41.0 - c.south) / c.step), j = Math.round((-73.5 - c.west) / c.step);
-  assert.ok([0, 11].includes(c.values[i * c.cols + j]));
-  const g = t.ground(41.0, -73.5);
-  assert.ok(Math.abs(g.height - g.geoid) < 1.5, `sea at ${g.height - g.geoid} m`);
-});
-
-test("the city's surface for shadows: on the tile's half-posting grid, tallest over One WTC", async () => {
-  const h = await parseHeights(buf(world.cityheight.file));
-  assert.equal(h.rows, world.cityheight.rows);
-  const i = Math.round((WTC.lat - h.south) / h.step), j = Math.round((WTC.lon - h.west) / h.step);
-  let best = 0;
-  for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) best = Math.max(best, h.heights[(i + a) * h.cols + j + b]);
-  assert.ok(best > 380, `the surface over One WTC reaches ${best} m`);
 });

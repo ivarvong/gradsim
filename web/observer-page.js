@@ -110,6 +110,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
   // Meteorological visibility (km): the URL's `vis`, else the preset's, else the renderer's clear air.
   const preset = presets.find((p) => p.id === want.preset);
   const visibility = Number(params.get("vis")) || preset?.visibility || undefined;
+  globalThis.gradsimRefraction = TERRESTRIAL_K;   // before the shaders are written (lab/hero/data/frame.js EARTH_R)
   const [hero, surface, veg] = await Promise.all([import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"), import("./lab/hero/veg/index.js")]);
   const url = (path) => new URL(path, location.href).href;
   const renderer = await hero.createHeroRenderer(sceneCanvas, {
@@ -155,7 +156,7 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
   const nowMs = () => (paused ? pausedAt : clock.now(Date.now()));
   const setRate = (r) => { if (paused) { paused = false; clock.set(pausedAt, Date.now()); } clock.setRate(r, Date.now()); ui(); publish(); };
   const setPaused = (on) => { if (on && !paused) { pausedAt = clock.now(Date.now()); paused = true; } else if (!on && paused) { clock.set(pausedAt, Date.now()); paused = false; } ui(); publish(); };
-  const setTime = (ms) => { ms = Math.min(spanTo, Math.max(spanFrom, ms)); if (paused) pausedAt = ms; else clock.set(ms, Date.now()); renderer.jumped(); publish(); };
+  const setTime = (ms) => { ms = Math.min(spanTo, Math.max(spanFrom, ms)); if (paused) pausedAt = ms; else clock.set(ms, Date.now()); renderer.jumped(); renderer.snap(); publish(); };   // the eye has had the time it takes
   const round = (n, d) => { const p = 10 ** d; return Math.round(n * p) / p; };
   const stamp = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
   /** `now`: Copy link. The link is then the instant on the clock, not the one the page was opened with. */

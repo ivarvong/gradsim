@@ -2,6 +2,7 @@
 // Units: world metres in frame W (x east, y up, z south); the atmosphere works in kilometres.
 // Light: the sun's illuminance at the top of the atmosphere is F.sunE.rgb (lux); every LUT is stored per unit sun
 // illuminance, so luminance (cd/m^2) = lut * F.sunE.rgb. F.sunE.w is the pre-exposure every HDR write is scaled by.
+import { EARTH_R } from "../data/frame.js";
 
 export const FRAME_FLOATS = 140;
 
@@ -28,7 +29,7 @@ struct Frame {
   pad2: vec4f, pad3: vec4f,
 }
 const PI: f32 = 3.14159265358979;
-const EARTH_R: f32 = 6371000.0;
+const EARTH_R: f32 = ${EARTH_R.toFixed(1)};
 
 /** Earth curvature about the camera: a point at horizontal distance d sits d^2/2R lower. rel is camera-relative. */
 fn curve(rel: vec3f) -> vec3f { return vec3f(rel.x, rel.y - dot(rel.xz, rel.xz) / (2.0 * EARTH_R), rel.z); }

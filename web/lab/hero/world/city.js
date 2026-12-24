@@ -8,7 +8,7 @@
 // nearest first, and the least recently seen go when they pass the memory budget. A telescope draws every house in its narrow
 // wedge; a wide view only the towers far off.
 import { shader } from "../gpu.js";
-import { makeFrame } from "../data/frame.js";
+import { EARTH_R, makeFrame } from "../data/frame.js";
 import { parseSkyline, levelFor, prefixFor, readPart, LEVELS } from "../../../skyline.js";
 import { triangulate } from "../../../triangulate.js";
 import { BUILDING_WGSL, KIND } from "./buildings-wgsl.js";
@@ -27,7 +27,7 @@ export function placeOf(cell, frame) {
 
 /**
  * The first `count` parts of a cell as buildings-wgsl.js vsMesh wants them: { vertices (Float32Array, the last two of each 14 as
- * Uint32), indices, records, hidden }. `hide`: [x, z] of an eye that stands inside a building: that building is left out.
+ * Uint32), indices, records, hidden }. `hide`: [x, z] of an eye that stands inside a building: that building is left out, and the mast it carries.
  */
 export function cityMesh(sky, cell, count, frame, hide = null) {
   const at = placeOf(cell, frame), V = [], I = [], records = new Float32Array(Math.max(1, count) * REC_FLOATS);
@@ -37,7 +37,7 @@ export function cityMesh(sky, cell, count, frame, hide = null) {
     let ring = part.pts.map(([e, n]) => [at.x + e * at.sx, at.z - n * at.sz]), area = 0;
     for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; }
     if (area < 0) { ring.reverse(); area = -area; }
-    if (hide && inside(ring, hide[0], hide[1])) { hidden++; continue; }
+    if (hide && (inside(ring, hide[0], hide[1]) || (part.kind === 1 && ring.some((q) => Math.hypot(q[0] - hide[0], q[1] - hide[1]) < 12)))) { hidden++; continue; }
     const xs = ring.map((q) => q[0]), zs = ring.map((q) => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), h = part.top - part.base;
     // A tower's setbacks are parts of their own, one inside the other: a seed from the block of 24 m they share keeps most of them in one cladding.
     const seed = hash(Math.round((x0 + x1) / 48) * 73856093 ^ Math.round((z0 + z1) / 48) * 19349663);
@@ -117,7 +117,7 @@ export default async function city(ctx, shared) {
       for (const c of cells) {
         const d = Math.hypot(c.centre[0] - eye[0], c.centre[2] - eye[2]);
         c.near = Math.max(1, d - 0.71 * CELL);
-        const x = c.centre[0] - eye[0], y = c.centre[1] - eye[1] - d * d / 12742000, z = c.centre[2] - eye[2];   // from the eye, the Earth's curve with it
+        const x = c.centre[0] - eye[0], y = c.centre[1] - eye[1] - d * d / (2 * EARTH_R), z = c.centre[2] - eye[2];   // from the eye, the Earth's curve with it
         c.inView = st.planes.every((p) => p[0] * x + p[1] * y + p[2] * z + p[3] > -c.radius);
         // Out of view, only what may throw a shadow into it: the towers close by.
         if (!c.inView && c.near > 3000) continue;

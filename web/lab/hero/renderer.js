@@ -99,6 +99,7 @@ import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
 import { surfaceAngles } from "./data/aircraft.js";
+import { EARTH_R } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { cameraIn, matricesOf, placed, sceneToW } from "./view.js";
 import { airframeIn, withGateHooks } from "./gate-hooks.js";
@@ -423,7 +424,6 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const AC_LAYER_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("acl") : null) !== "0";
   const CONTACT = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("cs") : null) !== "0";
   const SH_CACHE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shcache") : null) !== "0";
-  const EARTH_R = 6371000;
   const cached = [null, null, null, null];
   let shadowRefresh = [true, true, true, true];
   function motionMatrix(dEye) {

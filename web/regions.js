@@ -7,17 +7,13 @@
 //
 // Terrestrial refraction in the scene: a ray grazing the ground curves down with the Earth, about k = 0.13 times as
 // much (A. T. Young 2006, "Understanding astronomical refraction", The Observatory 126; k as the ephem API's sea
-// horizon). The scene keeps the true geometry and lifts every vertex by k d^2 / 2R, d its horizontal distance from the
-// eye: the apparent shape of the curved Earth, the dip of the sea horizon included (test/observer.test.mjs). Flight
+// horizon). The scene keeps the true heights and falls away from the eye as a globe of R / (1 - k) would (lab/hero/data/frame.js
+// EARTH_R): the apparent shape of the curved Earth, the dip of the sea horizon included (test/observer.test.mjs). Flight
 // mode leaves k at 0, as before.
 
 export const EARTH_RADIUS = 6371000;
-/** The apparent lift (m) of a point d metres from the eye by terrestrial refraction k (the shaders' BEND_GLSL). */
+/** The apparent lift (m) of a point d metres from the eye by terrestrial refraction k (lab/hero/data/frame.js EARTH_R draws by it). */
 export const bendDrop = (d, k) => k * d * d / (2 * EARTH_RADIUS);
-export const BEND_GLSL = `
-/** Terrestrial refraction (regions.js bendDrop): lift a scene point by k d^2 / 2R, d its horizontal distance from the eye. */
-vec3 bend(vec3 p) { vec2 d = p.xz - eyeT.xz; return vec3(p.x, p.y + observer.x * dot(d, d) / (2.0 * 6371000.0), p.z); }
-`;
 
 /** The region with `id`, or the default one. */
 export function regionOf(regions, id) {

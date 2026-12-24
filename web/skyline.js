@@ -1,17 +1,13 @@
 // A city's buildings and bridges as the observer sees them (bake/skyline.py): parsing the SIMSKY1 rings, choosing how
-// much of each 1 km cell to draw, and building a cell's mesh. Pure (no WebGL); test/skyline.test.mjs.
+// much of each 1 km cell to draw (lab/hero/world/city.js makes the meshes). Pure; test/skyline.test.mjs.
 //
 // Level of detail: a part is drawn when its height subtends at least PIXELS scene pixels at the cell's distance
 // (h >= PIXELS x distance x radians-per-pixel). Parts are stored tallest first, so a cell's mesh at a threshold is a
 // prefix of its parts; thresholds are quantised to LEVELS so a few meshes per cell serve every view. A telephoto view
 // therefore draws every house in its narrow wedge, a wide one only the towers far away.
-import { localFrame, relate } from "./world.js";
-import { triangulate } from "./triangulate.js";
 
 export const LEVELS = [0, 3, 6, 12, 24, 48, 96, 192];
 export const KINDS = ["building", "spire", "bridge_deck", "bridge_tower"];
-/** Floats per vertex: position (3), the scene height of the part's base, a seeded hash, the kind. */
-export const VERTEX_FLOATS = 6;
 
 /** Parse one SIMSKY1 ring file. Returns { header, cells: [{ lat, lon, first, parts, top, d, offsets: Uint32Array }], dv }. */
 export function parseSkyline(buffer) {
@@ -59,54 +55,4 @@ export function prefixFor(sky, cell, level) {
   let lo = 0, hi = cell.parts;                 // heights are non-increasing: binary search
   while (lo < hi) { const m = (lo + hi) >> 1; if (partHeight(sky, cell, m) >= h) lo = m + 1; else hi = m; }
   return lo;
-}
-
-const hash = (x) => { x = Math.imul(x ^ (x >>> 16), 0x45d9f3b); x = Math.imul(x ^ (x >>> 16), 0x45d9f3b); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
-const inside = (pts, x, y) => {
-  let c = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const [xi, yi] = pts[i], [xj, yj] = pts[j];
-    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
-  }
-  return c;
-};
-
-/**
- * The mesh of a cell's first `count` parts in the scene frame `frame` (world.js localFrame of the scene anchor): walls
- * from the base to the top along every edge, the roof triangulated. `hide`: { lat, lon } of an eye inside a building
- * (observer mode: the tower the observer stands in is not drawn). Returns { vertices: Float32Array, indices:
- * Uint32Array, parts, hidden }.
- */
-export function cellMesh(sky, cell, count, frame, hide = null) {
-  const cf = localFrame(cell.lat, cell.lon, 0), rel = relate(cf, frame), R = rel.rotation, O = rel.offset;
-  const toScene = (n, e, h, out, at) => {
-    const x = R[0] * n + R[1] * e - R[2] * h + O[0], y = R[3] * n + R[4] * e - R[5] * h + O[1], z = R[6] * n + R[7] * e - R[8] * h + O[2];
-    out[at] = y; out[at + 1] = -z; out[at + 2] = -x;               // north-east-down to scene (x east, y up, z south)
-  };
-  let hx = null, hy = null;
-  if (hide) { const [n, e] = cf.toNed(hide.lat, hide.lon, 0); hx = e; hy = n; }
-  let nv = 0, ni = 0;
-  for (let k = 0; k < count; k++) { const n = sky.bytes[cell.offsets[k] + 1]; nv += 2 * n; ni += 6 * n + 3 * (n - 2); }
-  const V = new Float32Array(nv * VERTEX_FLOATS), I = new Uint32Array(ni);
-  let v = 0, i = 0, hidden = 0;
-  const tmp = new Float32Array(3);
-  for (let k = 0; k < count; k++) {
-    const p = readPart(sky, cell, k), n = p.pts.length;
-    if (hide && Math.hypot(p.pts[0][0] - hx, p.pts[0][1] - hy) < 400 && inside(p.pts, hx, hy)) { hidden++; continue; }
-    const seed = hash((cell.first + k) * 2654435761 + Math.round(p.pts[0][0] * 20)), first = v;
-    for (let a = 0; a < n; a++) {
-      const [e, nn] = p.pts[a];
-      toScene(nn, e, p.base, tmp, 0); const baseY = tmp[1];
-      V.set([tmp[0], tmp[1], tmp[2], baseY, seed, p.kind], v * VERTEX_FLOATS); v++;
-      toScene(nn, e, p.top, tmp, 0);
-      V.set([tmp[0], tmp[1], tmp[2], baseY, seed, p.kind], v * VERTEX_FLOATS); v++;
-    }
-    for (let a = 0; a < n; a++) {
-      const b0 = first + 2 * a, t0 = b0 + 1, b1 = first + 2 * ((a + 1) % n), t1 = b1 + 1;
-      I[i++] = b0; I[i++] = b1; I[i++] = t1; I[i++] = b0; I[i++] = t1; I[i++] = t0;
-    }
-    const tri = triangulate([p.pts]).triangles;
-    for (let t = 0; t < tri.length; t++) I[i++] = first + 2 * tri[t] + 1;
-  }
-  return { vertices: V.subarray(0, v * VERTEX_FLOATS), indices: I.subarray(0, i), parts: count - hidden, hidden };
 }

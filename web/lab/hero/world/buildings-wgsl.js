@@ -501,7 +501,6 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   let cov = sat(ww * wh / (bw * fh)) * (1.0 - A.c.y);
   let share = litShare(arch, seed);
   var far = w0;
-  far.alb = mix(w0.alb, vec3f(0.03), cov); far.rough = mix(w0.rough, 0.15, cov * 0.8);
   // Lit windows past the detail's fade (night lights round, world notebook nl02): the face's mean (every room at the
   // archetype's lit share) is right only where a pixel spans many bays. Nearer, a pixel spans one bay or less, and
   // the room behind it is either lit or not: the window group is box-filtered against the pixel's footprint (the
@@ -512,7 +511,11 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   let ox = max(0.0, min(s + px * 0.5, gx0 + wg) - max(s - px * 0.5, gx0));
   let oy = max(0.0, min(cy + px * 0.5, sill + wh) - max(cy - px * 0.5, sill));
   let cellE = roomLit(arch, seed, rs, fl).rgb * 0.5 * (ox * oy / (px * px)) * select(0.0, 1.0, isWin);
-  far.emis = mix(cellE, meanE, smoothstep(0.8, 2.5, px / min(bw, fh)));
+  let spread = smoothstep(0.8, 2.5, px / min(bw, fh));   // 1: a pixel holds whole bays
+  far.emis = mix(cellE, meanE, spread);
+  // By day the same: the share of this pixel that is window, so that a tower kilometres off keeps its rows and columns.
+  let dark = mix(select(0.0, ox * oy / (px * px), isWin), cov, spread);
+  far.alb = mix(w0.alb, vec3f(0.03), dark); far.rough = mix(w0.rough, 0.15, dark * 0.8);
   let wd = 1.0 - smoothstep(0.25, 0.7, px / min(ww, 1.2));
   if (U.occ.w > 0.5) { o.alb = vec3f(0.0); o.emis = vec3f(wd, select(0.0, 1.0, isWin), sat(px / 2.0)) * 8.0; return o; }   // ?bdbg=1: window fade, window, footprint
   if (wd <= 0.0) { return far; }
