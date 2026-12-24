@@ -459,9 +459,11 @@ function solids(P, M, cells, { sheet, uvOf, screw, ccw }) {
   for (const sd of [-1, 1]) P("ckPedal" + (sd < 0 ? "L" : "R"), { anim: { slide: { axis: [1, 0, 0] }, input: "controls.yaw", gain: sd * 0.05 } }).rbox([EYE[0] + 0.80, FLOOR + 0.12, sd * 0.15], [0.012, 0.07, 0.055], 0.008, { mat: M("ckSteel"), segs: 2 });
 }
 
-/** Panel lamps (render.js defaultLamps, red at night): two floods under the glareshield and one over each console. */
+/** Panel lamps (render.js defaultLamps, red at night): two floods under the glareshield and one over each console.
+ *  Dim (CHOSEN): they stand a hand's breadth from the canopy's frame, which a brighter red floods across the view once the
+ *  eye is dark-adapted. The faces are read by the instrument lighting (lighting.js, F.craft.w), which follows the exposure. */
 export function lights() {
-  return { panelFlood: [[0.36, 0.02, -0.26], [0.36, 0.02, 0.26], [-0.02, 0.05, -0.33], [-0.02, 0.05, 0.33]].map((d) => ({ position: add(EYE, d), candela: 0.10 })) };
+  return { panelFlood: [[0.36, 0.02, -0.26], [0.36, 0.02, 0.26], [-0.02, 0.05, -0.33], [-0.02, 0.05, 0.33]].map((d) => ({ position: add(EYE, d), candela: 0.012 })) };
 }
 /** The box the cabin's lamps light and are kept to (B, lines' frame): [min, max]. */
 export const BOX = [[EYE[0] - 1.08, FLOOR - 0.02, -0.55], [EYE[0] + 1.18, EYE[1] + 0.22, 0.55]];

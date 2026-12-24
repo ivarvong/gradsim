@@ -165,6 +165,16 @@ export function lightOf(S, N = NIGHT) {
   return { source: "glow", dir: dirOf(N.glowAz, N.glowEl), E: [e * c[0], e * c[1], e * c[2]], disc: 2 };
 }
 
+/**
+ * The aircraft's own lamps (render.js defaultLamps' state.lights): out when the main bus is dead. Only the Cessna has
+ * an electrical model; the core reports 0 V for every other type (core/src/snapshot.rs), which is no reading, not a
+ * dead bus. The panel: an automatic dimmer over civil twilight, until there is a rheostat.
+ */
+export function aircraftLights(type, bus, sunEl, landing) {
+  if (type === "c172" && (bus ?? 28) < 18) return { landing: false, nav: false, strobe: false, beacon: false, panel: 0 };
+  return { landing, panel: Math.max(0, Math.min(1, (2 - sunEl) / 8)) };
+}
+
 /** The auto-exposure's target for a scene of log-average luminance `scene` cd/m^2: middle grey by day, darker by night. */
 export function exposureFor(scene, ev = 0, N = NIGHT) {
   const L = Math.max(scene, N.minScene);
@@ -833,11 +843,7 @@ function pageSide(core, canvas, opts, inner) {
       lat: cg.lat, lon: cg.lon, h: cg.h, agl, rpm, propAngle: prop.angle, onGround: !!vehicle.onGround,
       ...c172State(vehicle, S.landingLight, date),
       aileron: surf.aileronR, aileronL: surf.aileronL, aileronR: surf.aileronR, elevator: surf.elevator, rudder: surf.rudder,
-      lights: (s.bus_voltage ?? 28) < 18 ? { landing: false, nav: false, strobe: false, beacon: false, panel: 0 } : {
-        landing: S.landingLight,
-        // Automatic panel dimmer over civil twilight, until the panel has a rheostat.
-        panel: Math.max(0, Math.min(1, (2 - S.sunEl) / 8)),
-      },
+      lights: aircraftLights(core.aircraftType(), s.bus_voltage, S.sunEl, S.landingLight),
       gearCompression: null,
       ...(core.aircraftType() === "sr71" ? sr71State(vehicle, s, seconds, date) : {}),
     };
