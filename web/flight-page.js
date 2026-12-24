@@ -1182,7 +1182,8 @@ function reset(old = null) {
   // itself; the flight then starts further out and flies its first seconds, recorded like any others, before a frame.
   // The solve depends on nothing but the place and the scenario, so a link to such a flight finds the same start.
   let approach = null;
-  const entry = PLACE?.downwind ? (old === "dec-24" ? DOWNWIND_DEC_24 : DOWNWIND) : old === "dec-9" ? APPROACH_DEC_9 : old === "dec-24" ? APPROACH_DEC_24 : APPROACH;
+  const downwind = !!PLACE?.downwind;   // asked now: the solved place below no longer says it
+  const entry = downwind ? (old === "dec-24" ? DOWNWIND_DEC_24 : DOWNWIND) : old === "dec-9" ? APPROACH_DEC_9 : old === "dec-24" ? APPROACH_DEC_24 : APPROACH;
   if (!mission && PLACE.downwind) {
     core.setScenario(trimAir(scenarioText(scenarioId)));
     const solve = () => ({ ...establishDownwind(core, landing, (lat, lon) => world.tile.ground(lat, lon).height, entry), scenario: scenarioId });
@@ -1190,7 +1191,7 @@ function reset(old = null) {
     approach = old ? solve() : PLACE.established;
     PLACE = approach.place;
   }
-  if (PLACE?.downwind) {
+  if (downwind) {
     view.pinned = false;
     if (view.mode === "cockpit") Object.assign(view, FRAMING[VISUAL].rest);
   }
