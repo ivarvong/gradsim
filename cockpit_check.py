@@ -111,6 +111,13 @@ DASH = """async () => {
   // The compass's case on the glareshield (layers/aircraft.js inspect, NDC): its card has white graduations of its own.
   const cb = sim.inspect("aircraft").compass;
   const behindCompass = (u) => { if (!cb) return false; const nx = u.x / innerWidth * 2 - 1, ny = 1 - u.y / innerHeight * 2, m = 32 / innerHeight; return nx > cb.x0 - m && nx < cb.x1 + m && ny > cb.y0 - m && ny < cb.y1 + m; };
+  // Under hero the airframe's own outline (inspect's edge: the glareshield's lip or the cowl, NDC) says whether a unit is
+  // behind it. The ring's colour cannot: that renderer's winter grass is the lit pad's warm grey (three units out in the
+  // world, 90 px above the glareshield, were taken for units on it).
+  const edge = sim.renderer() === "hero" ? sim.inspect("aircraft").edge ?? [] : null;
+  const behindEdge = (u) => { const nx = u.x / innerWidth * 2 - 1, ny = 1 - u.y / innerHeight * 2;
+    return edge.some((a, i) => { const b = edge[i + 1]; if (!b || nx < Math.min(a.x, b.x) || nx > Math.max(a.x, b.x) || a.x === b.x) return false;
+      return ny <= a.y + (b.y - a.y) * (nx - a.x) / (b.x - a.x); }); };
   const median = (a) => a.sort((p, q) => p - q)[a.length >> 1] ?? 0;
   for (const u of sim.papi().filter((u) => u.end === "16" && u.x !== null)) {
     const x = Math.round(u.x * k), y = Math.round(u.y * k);
@@ -134,7 +141,7 @@ DASH = """async () => {
       if (rad >= 9 && rad <= 16 && lit) ringHot++;
       if (rad <= 3) { peak = Math.max(peak, 0.2126 * r + 0.7152 * gc + 0.0722 * b); red = Math.max(red, r - Math.max(gc, b)); }
     }
-    out.push({ x: u.x, y: u.y, colour: u.colour, cd: Math.round(u.cd), distance: Math.round(u.distance), onDash: ringN > 20 && ring / ringN > 0.75,
+    out.push({ x: u.x, y: u.y, colour: u.colour, cd: Math.round(u.cd), distance: Math.round(u.distance), onDash: edge ? behindEdge(u) : ringN > 20 && ring / ringN > 0.75,
       hot: ringHot > 0 ? 0 : hot, core: hot, ringHot, compass: behindCompass(u), peak: Math.round(peak - median(ringL)), red: Math.round(red - median(ringR)) });
   }
   return JSON.stringify({ view: sim.camera().mode, units: out });

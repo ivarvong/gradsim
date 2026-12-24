@@ -377,6 +377,20 @@ test("put me on final, put me on the runway, pause and reset: keys and the menu'
 // The pilot here only keeps the wings level, with taps of the left and right arrows: nothing in this aircraft does that
 // for him (the engine's torque rolls it left at most of a degree a second from any start, and the auto-rudder, which
 // keeps the ball centred, flies the turn that follows as a coordinated one). Pitch, power and trim are not touched.
+test("paused, the head still gets back to looking ahead when the cockpit view is chosen from a turned outside view", { skip }, () => {
+  const was = sim.camera();
+  sim.start("runway"); sim.pause(true);
+  sim.camera({ mode: "chase", yaw: 1.2 });
+  sim.camera({ mode: "cockpit" });
+  frames(120);
+  assert.ok(sim.paused());
+  const rest = sim.camera();
+  assert.ok(Math.abs(rest.yaw - 1.2) > 1, `the view stopped turned by ${rest.yaw} rad`);
+  frames(30);
+  assert.equal(sim.camera().yaw, rest.yaw, "the view has come to rest");
+  sim.camera({ ...was, yaw: was.yaw, pitch: was.pitch }); sim.pause(false);
+});
+
 test("from six kilometres out the start on final stays on the glide path for a minute with the wings kept level, and replays", { skip }, () => {
   sim.start("final", 6000); frames(1);
   assert.equal(controls().assist.on, true);

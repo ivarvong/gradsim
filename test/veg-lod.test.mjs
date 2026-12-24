@@ -4,6 +4,7 @@ import { growTree, supports, VERTEX_BYTES } from "../web/lab/hero/veg/grow.js";
 import { formsFor } from "../web/lab/hero/veg/forest.js";
 import { SPECIES } from "../web/lab/hero/veg/species.js";
 import { mortonOrder, createBlocks } from "../web/lab/hero/veg/blocks.js";
+import { createLive } from "../web/lab/hero/veg/live.js";
 
 const forms = formsFor("ne-oak-hardwood").map((f) => ({ ...f, mesh: growTree(SPECIES[f.species], f.seed, { open: f.open, clump: 1 }) }));
 
@@ -97,4 +98,47 @@ test("the cull's blocks: every tree once, neighbours together, none missed that 
   lean.set(n, 300); blocks.set(n, 300);
   assert.equal(lean.pick(eye, reach, planes, [null, c], sun), m);
   assert.deepEqual([...written.get("veg blocks")], [...list]);
+});
+
+test("a vegetation draw is skipped only when the cull puts no tree in it", () => {
+  globalThis.GPUBufferUsage ??= { STORAGE: 128, COPY_DST: 8 };
+  const NF = 21, LODS = 5, BINS = 12, PER = LODS * NF + BINS, F = 12, n = 9000, inst = new Float32Array(n * F), R = [70, 300, 0.14, 150, 0.14], reach = 3000;
+  let seed = 11; const rnd = () => ((seed = Math.imul(seed, 1103515245) + 12345 >>> 0) / 2 ** 32);
+  // Woods in clumps, a third of it brush, and clearings between.
+  for (let k = 0; k < n; k++) { const a = Math.floor(k / 300) * 2.4, d = 60 * Math.floor(k / 300); inst.set([Math.cos(a) * d + rnd() * 160 - 80, rnd() * 60, Math.sin(a) * d + rnd() * 160 - 80, k % 3 ? 8 + rnd() * 22 : 1 + rnd() * 7, 1 + rnd() * 6, rnd() * 6.28, rnd(), Math.floor(rnd() * NF)], k * F); }
+  const device = { createBuffer: (d) => d, queue: { writeBuffer() {} } }, blocks = createBlocks(device, { instData: inst, stride: F, nLidar: n, count: n });
+  const live = createLive({ views: 5, forms: NF, lods: LODS, bins: BINS }), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  assert.ok(live.on.every((v) => v === 1), "everything is drawn before the first cull");
+  let used = 0, drawn = 0, frames = 0;
+  for (let t = 0; t < 40; t++) {
+    const eye = [rnd() * 1600 - 800, 20 + rnd() * 150, rnd() * 1600 - 800], a = rnd() * 6.28, q = Math.SQRT1_2, sun = [0.6, 0.3 + 0.5 * rnd(), 0.4]; const l = Math.hypot(...sun); sun.forEach((v, k) => { sun[k] = v / l; });
+    const planes = [1, -1].map((s) => { const p = [q * (Math.cos(a) - s * Math.sin(a)), 0, q * (Math.sin(a) + s * Math.cos(a))]; return [...p, -dot(p, eye)]; });
+    const cascades = [70, 260, 900, null].map((r) => r && { centre: [eye[0] + r / 2, eye[1], eye[2]], r, texel: 2 * r / 2048, reach: r * 2 });
+    const slice = t % 2 ? { k: 1, i: t % 4, n: 4 } : null;
+    live.begin({ eye, sun, planes, range: R, cascades, slice }); blocks.pick(eye, reach, planes, cascades, sun, live);
+    // shaders.js cull, with each root moved to a ground up to 15 m away.
+    const got = new Uint32Array(5 * PER);
+    for (let i = 0; i < n; i++) {
+      const [x, y0, z, H, C, , rand, form] = inst.subarray(i * F), y = y0 + (rnd() * 30 - 15), small = clamp(H / 14, 0.3, 1);
+      if (Math.hypot(x - eye[0], z - eye[2]) / small >= reach) continue;
+      const rad = Math.max(H * 0.62, C * 1.5) + 1, c = [x, y + H * 0.5, z], far = Math.hypot(c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]);
+      const d = Math.hypot(x - eye[0], y - eye[1], z - eye[2]) * (0.92 + 0.16 * (rand * 13.7 % 1)) / small, push = (v, b) => got[v * PER + b]++;
+      if (planes.every((p) => dot(p, c) + p[3] >= -rad)) {
+        if (d < R[0]) push(0, form * LODS); else if (d < R[3]) push(0, form * LODS + 1);
+        if (d >= R[3] * (1 - R[4]) && d < R[1]) push(0, form * LODS + 2);
+        if (d >= R[1] * (1 - R[2])) push(0, LODS * NF + Math.floor(clamp(Math.log2(far / 60) * BINS / 5.25, 0, BINS - 1)));
+      }
+      cascades.forEach((s, k) => {
+        if (!s || (slice?.k === k && i % slice.n !== slice.i)) return;
+        const rel = c.map((v, j) => v - s.centre[j]), along = dot(rel, sun);
+        if (!(Math.hypot(...rel.map((v, j) => v - sun[j] * along)) < s.r + rad && along > -s.r - rad)) return;
+        const lit = far < s.reach + rad;
+        if (lit && (s.texel < 0.35 || (d < R[1] && s.texel < 1.2)) && (H >= 8 || d < R[0] * 1.5)) push(k + 1, form * LODS + (s.texel >= 0.15 ? 4 : d < R[0] ? 1 : 3));
+        else { const end = (s.r + 30) / Math.max(sun[1], 0.08); push(k + 1, LODS * NF + Math.floor(clamp((end - along) / (end + s.r) * BINS, 0, BINS - 1))); }
+      });
+    }
+    got.forEach((c, k) => { if (c) { used++; assert.equal(live.on[k], 1, `frame ${t}: view ${k / PER | 0} bucket ${k % PER} holds ${c} trees and is not drawn`); } });
+    drawn += live.on.reduce((a, b) => a + b, 0); frames++;
+  }
+  assert.ok(used > 1000 && drawn < used * 1.5, `${used} buckets used, ${drawn} drawn in ${frames} frames`);
 });

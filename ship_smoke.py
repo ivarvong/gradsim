@@ -100,7 +100,7 @@ async def scene(context, base, shots, name, query, ready, draws, timeout, gone=N
         lit, levels = lit_fraction(png)
         notes += ("; " if notes else "") + f"page {lit * 100:.0f} % lit"
         if lit < (0.02 if draws else 0.003) or levels < 4: faults.append(f"the page is black or flat ({lit * 100:.1f} % lit, {levels} grey levels)")
-        if await page.evaluate("getComputedStyle(document.getElementById('msg')).display !== 'none' && /Could not start/.test(document.getElementById('msg').textContent)"):
+        if await page.evaluate("!!document.getElementById('msg') && getComputedStyle(document.getElementById('msg')).display !== 'none' && /Could not start/.test(document.getElementById('msg').textContent)"):
             faults.append("the page says: " + await page.evaluate("document.getElementById('msg').textContent"))
     except Exception as err:
         took = time.monotonic() - started

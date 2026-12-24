@@ -80,9 +80,16 @@ async def main():
         await page.evaluate("sim.camera({mode: 'eye'})")
         async def capture(name, hours=0, papi=False):
             await page.evaluate(f"sim.shiftHours({hours})")
+            # The hero's picture converges over frames (its targets are rebuilt after a resize, then the exposure and the
+            # temporal antialiasing settle): the first frame after a change of size and hour is not the one a pilot sees.
+            # So the frames that are measured are drawn until settled, the flight held still (as cockpit_check.py does).
+            if R.HERO and papi:
+                await page.evaluate("sim.pause(true); sim.scene(true); sim.settle(20000)")
+                await page.wait_for_timeout(1500)
             url = await page.evaluate("sim.capture()")
             R.save_png(url, R.out(name))
             seen = json.loads(await page.evaluate(PAPI_FRAME, url)) if papi else None
+            if R.HERO and papi: await page.evaluate("sim.scene(false); sim.pause(false)")
             await page.evaluate("sim.shiftHours(0)")
             return seen
         await page.evaluate("sim.scene(false)")

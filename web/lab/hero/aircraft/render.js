@@ -529,7 +529,10 @@ fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + v
       let th = P.flags.w + k * 2.0 * PI / n;
       let rel = fract((th - a) / (2.0 * PI)) * 2.0 * PI;   // 0..2pi: how far the blade has gone past a
       let e = max(w, 0.02);
-      let inSweep = smoothstep(-e, e * 0.5, rel) * smoothstep(S + e, S - e * 0.5, rel) + smoothstep(2.0 * PI - e, 2.0 * PI, rel);
+      // The smear's soft edges reach past both ends of rel's turn, so the same smear is added from one turn back. Without
+      // that the two sides of a = th differ, a line down the disc at the blade's angle while the blades stand still (paused).
+      let back = rel - 2.0 * PI;
+      let inSweep = smoothstep(-e, e * 0.5, rel) * smoothstep(S + e, S - e * 0.5, rel) + smoothstep(-e, e * 0.5, back) * smoothstep(S + e, S - e * 0.5, back);
       cover += sat(inSweep) * sat(w / max(S, w));
     }
   }

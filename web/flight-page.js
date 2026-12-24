@@ -1907,6 +1907,8 @@ function ensureFrame(converge = true) {
 }
 let liveRun = null;                  // a frame's ticks still to fly, while the SR-71's law answers (flyRun)
 let frameTicks = 0;                  // the ticks this frame flies (for the frame log)
+/** Whether the head is still on its way back to looking ahead. Paused too it gets there: the loop runs until it has. */
+const recentring = () => !focusName && !head.held && view.mode === "cockpit" && !view.pinned && (view.yaw !== FRAMING[VISUAL].rest.yaw || view.pitch !== FRAMING[VISUAL].rest.pitch);
 let paintSpan = null;                // the span (s) the frame being painted stands for, from the loop; null outside it
 // THE LOOP AND THE RENDERER. The loop below owns time; a renderer owns pixels. What passes between them, and all that
 // does (so another renderer can be mounted in its place without touching the loop, the pacer or the flight):
@@ -1992,7 +1994,7 @@ function frame(now) {
     else { view.yaw = Math.max(-2.36, Math.min(2.36, rest.yaw + turned.yaw)); view.pitch = Math.max(-0.96, Math.min(1.05, rest.pitch + turned.pitch)); }
     if (view.mode === "cockpit") relayout();
   }
-  if (!focusName && !head.held && view.mode === "cockpit" && (view.yaw !== FRAMING[VISUAL].rest.yaw || view.pitch !== FRAMING[VISUAL].rest.pitch) && !view.pinned) Object.assign(view, recentre(view, FRAMING[VISUAL].rest, dt));
+  if (recentring()) Object.assign(view, recentre(view, FRAMING[VISUAL].rest, dt));
   if (pacing) {
     const step = pacing.drawn(now);
     if (!governor && step !== paceStep && pacing.targetMs !== null) applyPace(step);
@@ -2084,7 +2086,7 @@ function endFrame(now, t0) {
     countsBefore = c;
   }
   // A flight opened paused from a link keeps drawing until the world it shows has streamed in.
-  if (!paused || gyro.on || head.held || (now < settleUntil && !renderer.settled())) ensureFrame(false);
+  if (!paused || gyro.on || head.held || recentring() || (now < settleUntil && !renderer.settled())) ensureFrame(false);
 }
 
 /** Benchmark mode (bench.js): runs every scenario at every tier, then shows the report; Close resumes flying. */

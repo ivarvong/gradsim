@@ -502,6 +502,9 @@ lights.
 
 - **Which trees are looked at.** The instances (827,061 with the pools) lie in blocks of 64, the measured trees in Morton
   order; `blocks.js` tests the blocks' boxes on the CPU against the view and the cascades and the cull runs on what is left.
+- **Which buckets are drawn.** `live.js` repeats the cull's tests on the same blocks' bounds, and tree by tree where a block could
+  light a bucket no other has, and the draws of buckets no tree can reach are left out (`?vegLive=0` draws them all, and so does a phone, which lets the measured trees go). It must
+  follow any change to `shaders.js` cull(); test/veg-lod.test.mjs holds the two together.
 - **Meshes.** L0 is the grown tree and L1 its first reduction, as before. L2 has every leaf card of L1 as two triangles in
   place of four, on a plainer trunk and limbs (2.4 times fewer triangles, the same cover); it draws from `treeL2` (90 m at
   high, 150 m at ultra) to the impostors. L3 and L4 cast shadows and are never seen: every 3rd and 9th card, enlarged so

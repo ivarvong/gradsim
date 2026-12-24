@@ -56,7 +56,8 @@ function mountBriefing(container, weather, win) {
   const doc = container.ownerDocument ?? win.document;
   const wrap = doc.createElement("div");
   wrap.id = "wxBrief";
-  wrap.style.cssText = "position:fixed; right:calc(env(safe-area-inset-right, 0px) + 8px); top:calc(env(safe-area-inset-top, 0px) + 60px); z-index:30; max-width:min(440px, 92vw); max-height:70vh; overflow:auto; font:13px system-ui, sans-serif";
+  // Under the sheets (index.html .sheet, 10): the menu and the briefing open over it.
+  wrap.style.cssText = "position:fixed; right:calc(env(safe-area-inset-right, 0px) + 8px); top:calc(env(safe-area-inset-top, 0px) + 60px); z-index:9; max-width:min(440px, 92vw); max-height:70vh; overflow:auto; font:13px system-ui, sans-serif";
   // The page's own button, in the group at the top right (panel.js controlRects), lit while a report is flown.
   const button = doc.getElementById("wxToggle");
   button.hidden = false;

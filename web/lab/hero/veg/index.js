@@ -11,6 +11,7 @@ import { prepareAsset } from "../../../gfx/jobs.js";
 import { cullWGSL, meshWGSL } from "./shaders.js";
 import { createImpostors, OUTLINE } from "./impostor.js";
 import { createBlocks } from "./blocks.js";
+import { createLive } from "./live.js";
 import { createCanopy } from "./canopy.js";
 import { placeLidarTrees, makeTileSource, makeUnderSource, TILE_CAP, INST_FLOATS } from "./place.js";
 import { loadVegMap } from "./vegmap.js";
@@ -183,7 +184,9 @@ export async function createVegetation(ctx, prepared = null) {
   const blocks = createBlocks(device, { instData, stride: INST_FLOATS, nLidar, count });
   // The measured trees never change: once they are on the GPU and in their blocks, the page keeps only the streamed pools' part.
   let pool = instData, base = 0;
-  if (!keepForms) { pool = instData.slice(nLidar * INST_FLOATS); base = nLidar; blocks.keepFrom(pool, nLidar); instData = null; }
+  // A computer keeps them (8 MB): live.js reads them to leave out the draws that no tree is in. A phone makes every draw instead.
+  const keepTrees = keepForms || FIT.scale === null;
+  if (!keepTrees) { pool = instData.slice(nLidar * INST_FLOATS); base = nLidar; blocks.keepFrom(pool, nLidar); instData = null; }
   const ground = groundGroup(device, ctx.terrain);
   const clayout = device.createPipelineLayout({ bindGroupLayouts: [cbgl, ground.layout] });
   const cullP = device.createComputePipeline({ label: "veg cull", layout: clayout, compute: { module: cullMod, entryPoint: "cull" } });
@@ -255,8 +258,11 @@ export async function createVegetation(ctx, prepared = null) {
     VU.set([state.day, state.time, state.prevTime, impostors?.views ?? 0, Math.sin(a), -Math.cos(a), speed, gust ?? 0.6, R[0] * tier[0], R[1] * tier[0], 0.14, R[2] * tier[1], 500 * tier[1], R12 * tier[0], 0.14, 0]);
     device.queue.writeBuffer(vegB, 0, VU);
   };
+  // ?vegLive=0 draws every bucket, the empty ones too (to compare).
+  const live = Q.get("vegLive") === "0" || !keepTrees ? null : createLive({ views: VIEWS, forms: NF, lods: LODS, bins: BINS });
   const drawBucket = (pass, v, b) => {
     const k = v * PER + b;
+    if (live && !live.on[k]) return;
     pass.setBindGroup(2, g2, [k * 256]);
     pass.drawIndexedIndirect(indB, k * 20);
   };
@@ -338,7 +344,8 @@ export async function createVegetation(ctx, prepared = null) {
       const sl = st.shadowSlice;
       CU.set([...st.sun, NB, 0, 0, 0, 0], 44); CU.set(sl ? [sl.k, sl.i, sl.n, 0] : [0, 0, 0, 0], 52); for (let i = 0; i < 4; i++) { CU[48 + i] = texelOf[i]; CU[56 + i] = st.shadowDraws[i]?.far ?? 1e9; }
       device.queue.writeBuffer(cullB, 0, CU);
-      const groups = blocks.pick(st.eye, R[2] * tier[1], planes, st.shadowDraws, st.sun);
+      live?.begin({ eye: st.eye, sun: st.sun, planes, slice: sl ?? null, cascades: st.shadowDraws.map((c, i) => c && { centre: c.centre, r: c.r, texel: texelOf[i], reach: c.far ?? 1e9 }), range: [VU[8], VU[9], VU[10], VU[13], VU[14]] });
+      const groups = blocks.pick(st.eye, R[2] * tier[1], planes, st.shadowDraws, st.sun, live);
       stats.blocks = groups;
       const cp = enc.beginComputePass({ timestampWrites: ctx.prof?.writes("tree-cull") });
       cp.setBindGroup(0, cg); cp.setBindGroup(1, ground.group);
