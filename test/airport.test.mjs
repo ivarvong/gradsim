@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { localFrame, parseTile, runwayEnd } from "../web/world.js";
 import { parseRunway, runwayMarkings } from "../web/aids.js";
-import { parseAirport, sceneXZ, latLonOf, pavementField, runwayGroups, wheelCells, wheelFieldGrid, groundMesh, measureGap, runwayPaint, runwayPaints, paintGrid, taxiwayLines, inside, signedDistance, unionDistance, fieldGrid, subdivisions, PAVEMENT_FIELD, PAINT_FIELD, FIELD_MAX_TEXELS, WHEEL_GRID_MAX, WHEEL_REACH } from "../web/airport.js";
+import { parseAirport, sceneXZ, pavementField, wheelFieldGrid, runwayPaint, taxiwayLines, inside, signedDistance, unionDistance, fieldGrid, PAVEMENT_FIELD, WHEEL_GRID_MAX, WHEEL_REACH } from "../web/airport.js";
 
 const dir = new URL("../web/world/", import.meta.url);
 const world = JSON.parse(readFileSync(new URL("world.json", dir), "utf8"));
@@ -109,25 +109,6 @@ test("the pavement field says paved at the runway's centre and grass 30 m outsid
   assert.ok(edge !== null && Math.abs(edge - 22.86) < 1.5, `edge at ${edge}`);
 });
 
-test("where the wheels can touch, the drawn ground is the physics surface to within a centimetre and a half", () => {
-  const cells = wheelCells(tile, frame, outline);
-  const mesh = groundMesh(tile, frame, cells, { tol: 0.005, tolGrass: 0.01 });
-  assert.ok(mesh.cells > 1000 && mesh.cells < 6000, `${mesh.cells} cells`);
-  assert.ok(mesh.maxDeparture <= 0.0101, `analytic ${mesh.maxDeparture}`);
-  assert.ok(mesh.maxPavedDeparture <= 0.0051, `analytic on pavement ${mesh.maxPavedDeparture}`);
-  const gap = measureGap(tile, frame, mesh, 3);
-  assert.ok(gap.worst < 0.015, `measured ${gap.worst} m at ${gap.where}`);
-  // Every runway end is in a drawn cell.
-  for (const r of world.airports[0].runways) for (const e of r.ends) {
-    const i = Math.floor((e.lat - tile.south) / tile.step), j = Math.floor((e.lon - tile.west) / tile.step);
-    assert.equal(cells[i * (tile.cols - 1) + j], 2, `runway ${e.id}`);
-  }
-});
-
-test("sub-cells per side keep the bilinear surface within tolerance", () => {
-  for (const tw of [0, 0.04, 0.3, 2, 5.7]) { const n = subdivisions(tw, 0.01); assert.ok(Math.abs(tw) / (4 * n * n) <= 0.01 + 1e-12, `${tw} -> ${n}`); }
-});
-
 test("runway paint: coverage 1 inside a threshold stripe, 0 between, and the distance field's edge where AC 150/5340-1M puts it", () => {
   const raw = world.airports[0].runways.find((r) => r.id === "16/34"), rw = parseRunway(raw);
   const p = runwayPaint(runwayMarkings(rw), rw.length, rw.width);
@@ -160,31 +141,6 @@ test("a pavement field fits in the texture limit: two outlines 30 km apart do no
   assert.ok(capped.bytes.length <= 128 * 128);
 });
 
-test("New York's three airports are three pavement fields, each at 1 m and together under 32 MB", () => {
-  const nyc = JSON.parse(readFileSync(new URL("nyc/world.json", dir), "utf8"));
-  const end = nyc.airports[0].runways[0].ends[0];
-  const nycFrame = localFrame(end.lat, end.lon, 0);
-  const groups = runwayGroups(nyc.airports, nycFrame);
-  assert.deepEqual(groups.map((g) => g.length), nyc.airports.map((a) => a.runways.length));
-  const fields = groups.map((g) => pavementField(g));
-  let bytes = 0;
-  for (const f of fields) {
-    bytes += f.bytes.length;
-    assert.equal(f.grid.texel, 1, f.grid.texel);
-    assert.ok(f.grid.w <= FIELD_MAX_TEXELS && f.grid.h <= FIELD_MAX_TEXELS, `${f.grid.w}x${f.grid.h}`);
-  }
-  assert.ok(bytes < 32 * 1048576, bytes);
-  // One grid over every runway is the empty city between JFK, LGA and TEB: the allocation that killed the phone.
-  const union = fieldGrid(groups.flat(2), 1, PAVEMENT_FIELD.margin);
-  assert.ok(union.w * union.h > 100_000_000, `${union.w}x${union.h} = ${union.w * union.h}`);
-  // Each airport's wheel-cell grid still fits at 5 m, so the page does not coarsen it.
-  for (const g of groups) {
-    const cells = fieldGrid(g.flat(), 5, WHEEL_REACH + 40);
-    assert.equal(cells.texel, 5);
-    assert.ok(cells.w * cells.h <= WHEEL_GRID_MAX, `${cells.w}x${cells.h}`);
-  }
-});
-
 test("a wheel distance grid stays inside its float cap when one outline spans the city", () => {
   const city = [[[0, 0], [40000, 0], [40000, 40000], [0, 40000]]];
   const open = fieldGrid(city, 5, WHEEL_REACH + 40);
@@ -194,23 +150,3 @@ test("a wheel distance grid stays inside its float cap when one outline spans th
   assert.ok(fit.texel > 5);
 });
 
-test("runway paint and the stacked atlas fit in the texture limit", () => {
-  const open = paintGrid(20000, 45);
-  assert.ok(open.w > FIELD_MAX_TEXELS, open.w);
-  const capped = runwayPaint([], 20000, 45, PAINT_FIELD, 4096);
-  assert.ok(capped.w <= 4096 && capped.h <= 4096, `${capped.w}x${capped.h}`);
-  assert.equal(capped.bytes.length, capped.w * capped.h * 2);
-  assert.ok(capped.ds > PAINT_FIELD.along);
-  // New York's longest runway (JFK 13R/31L, 14,511 ft) is wider than 8192 at 0.5 m. The two longest share one atlas.
-  const nyc = JSON.parse(readFileSync(new URL("nyc/world.json", dir), "utf8"));
-  const longest = nyc.airports.flatMap((a) => a.runways).map(parseRunway).sort((a, b) => b.length - a.length).slice(0, 2);
-  assert.ok(paintGrid(longest[0].length, longest[0].width).w > FIELD_MAX_TEXELS);
-  const laid = runwayPaints(longest.map((rw) => ({ markings: [], length: rw.length, width: rw.width })));
-  assert.ok(laid.atlasW <= FIELD_MAX_TEXELS && laid.atlasH <= FIELD_MAX_TEXELS, `${laid.atlasW}x${laid.atlasH}`);
-  assert.ok(laid.paints.every((p) => p.w <= FIELD_MAX_TEXELS && p.h <= FIELD_MAX_TEXELS && p.bytes.length === p.w * p.h * 2));
-  // Two runways too wide to stack: the shared across-texel grows until the atlas height fits.
-  const wide = [{ markings: [], length: 100, width: 4000 }, { markings: [], length: 100, width: 4000 }];
-  const stacked = runwayPaints(wide, PAINT_FIELD, 512);
-  assert.ok(stacked.atlasW <= 512 && stacked.atlasH <= 512, `${stacked.atlasW}x${stacked.atlasH}`);
-  assert.ok(paintGrid(100, 4000).h > 512);
-});

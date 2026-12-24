@@ -1,5 +1,5 @@
 // The stars: the Yale Bright Star Catalogue (bake/night.py) turned to the sky over the airport at the sim's date.
-// Pure (no WebGL); layers/sky.js draws them as point sources with the eye's point-spread function (gfx/glare.js).
+// Pure (no GPU); lab/hero/stars.js draws them.
 //
 // Sources:
 //   [M98]  J. Meeus, Astronomical Algorithms, 2nd ed. (1998): eq. 12.4, Greenwich mean sidereal time; eq. 21.2-21.4,
@@ -55,7 +55,7 @@ export function precess(raDeg, decDeg, jd) {
 }
 
 /**
- * The 3 x 3 matrix (column-major, for GLSL) that takes a J2000 equatorial unit vector (x to the equinox, z to the
+ * The 3 x 3 matrix (column-major, as WGSL takes it) that takes a J2000 equatorial unit vector (x to the equinox, z to the
  * pole) to scene axes (x east, y up, z south) at latitude and east longitude (degrees) at `jd`: precession [M98] 21,
  * then the hour angle from the local sidereal time and the latitude [M98] 13.
  */

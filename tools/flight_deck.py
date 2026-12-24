@@ -63,7 +63,6 @@ def main():
     parser.add_argument("--place", choices=["hpn", "kjac", "kbab", "bkl"], default="hpn")
     parser.add_argument("--wx", choices=["cavu", "marine-layer", "cold-front-gusty", "summer-thermals", "inversion-haze", "microburst"])
     parser.add_argument("--show", choices=["approach", "ils", "energy", "pattern"], action="append", help="Opt in to a training layer. Repeat for more.")
-    parser.add_argument("--webgl", action="store_true")
     args = parser.parse_args()
     if args.vehicle != "c172" and (args.wx or args.start not in ("runway", "final")):
         parser.error("Weather and practice starts require the C172.")
@@ -81,7 +80,7 @@ def main():
                 url += "&wx=" + args.wx
             if args.show:
                 url += "&show=" + ",".join(dict.fromkeys(args.show))
-            page.goto(url + ("&r=1" if args.webgl else ""))
+            page.goto(url)
             fly(page, args.frames)
             browser.close()
         server.shutdown()

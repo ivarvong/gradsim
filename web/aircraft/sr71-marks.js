@@ -1,7 +1,7 @@
 // What is painted and cut on the outside of SR-71A 61-7976, and where: measured from photographs of it by projecting them onto
 // the airframe those photographs also gave (web/lab/hero/aircraft/sr71/lines.js; docs/sr71-photogrammetry.md). Metres; stations s
 // aft of the nose's joint with its boom, half-breadths z, heights h; angles round a nacelle in degrees up from its outboard side.
-// Both renderers draw from this one list: sr71.js (WebGL2) and lab/hero/aircraft/sr71/ (WebGPU).
+// Drawn by lab/hero/aircraft/sr71/.
 //   There: the serial "17976" in 157 mm figures on the rudders; the red line round the spine and along the inner wing that says
 //   where to walk; a rescue arrow beside the pilot's sill, on the left, a framed warning and the ejection seats' triangle on the right; the refuelling receptacle's red edges; a yellow disc on the left chine.
 //   Not there: "U.S. AIR FORCE" and the star and bars, which both drawings used to have.

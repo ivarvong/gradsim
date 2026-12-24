@@ -3,16 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSky } from "../web/sky.js";
-import {
-  catalogFromWorld, parseScene, buildUrl, describeScene, usableWindow, ohioEclipse, solarDiscCovered, eclipseKind,
-  angularSeparation, findSolarEclipse, weatherOf, SCENARIOS,
-} from "../web/scene.js";
+import { catalogFromWorld, parseScene, buildUrl, describeScene, usableWindow, ohioEclipse, angularSeparation, findSolarEclipse, weatherOf, SCENARIOS } from "../web/scene.js";
 import { encodeWx } from "../web/wx/blob.js";
 import { wxScenarioText } from "../web/wx/map.js";
 import { presetWeather } from "../web/wx/presets.js";
 import { checkContract } from "./support/wxcontract.mjs";
-import { direction } from "../web/gfx/light.js";
-import { elongation } from "../web/gfx/moon.js";
 
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 const regions = read("../web/world/regions.json");
@@ -85,7 +80,7 @@ test("Ohio totality is a sky URL, and flying it is refused in words", () => {
   const fly = parseScene("?mode=flight&vehicle=c172&place=conus&lat=41.4993&lon=-81.6944&h=1500&t=2024-04-08T19:14:00Z", catalog);
   assert.equal(fly.ok, false);
   assert.equal(fly.error.code, "flight-not-baked");
-  assert.match(fly.error.message, /not flown/);
+  assert.match(fly.error.message, /cannot be flown/);
   assert.match(fly.error.message, /hpn/);
   assert.match(fly.error.hint, /mode=observe/);
   const pair = ohioEclipse(catalog);
@@ -134,20 +129,6 @@ test("the orbit URL round-trips, and a Hohmann setup is not a place", () => {
   const burn = roundTrip("?mode=orbit&setup=hohmann&warp=60");
   assert.equal(burn.setup, "hohmann");
   assert.equal(burn.warp, 60);
-});
-
-test("two discs: clear, partial, total, and the angle matches the light model", () => {
-  assert.equal(solarDiscCovered(1, 0.266, 0.28), 0);
-  assert.equal(eclipseKind(1, 0.266, 0.28), "none");
-  const partial = solarDiscCovered(0.2, 0.266, 0.28);
-  assert.ok(partial > 0.5 && partial < 1, partial);
-  assert.equal(eclipseKind(0.2, 0.266, 0.28), "partial");
-  assert.equal(solarDiscCovered(0.003, 0.266, 0.28), 1);
-  assert.equal(eclipseKind(0.003, 0.266, 0.28), "total");
-  const a = { azimuth: 10, altitude: 40 }, b = { azimuth: 12, altitude: 41 };
-  const via = angularSeparation(a, b);
-  const viaLight = elongation(direction(a), direction(b));
-  assert.ok(Math.abs(via - viaLight) < 1e-9, `${via} ${viaLight}`);
 });
 
 test("Cleveland sees a total eclipse on 8 Apr 2024, inside the widened ephemeris", () => {

@@ -9,7 +9,7 @@ import { ATLAS } from "../web/lab/hero/aircraft/sr71/livery.js";
 import { S_CG } from "../web/lab/hero/aircraft/sr71/lines.js";
 import { skinAt } from "../web/lab/hero/aircraft/sr71/shape.js";
 import { SR71_PANEL, GAUGES, PANEL_976 } from "../web/aircraft/sr71-faces.js";
-import { cockpitReadings, readSr71 } from "../web/aircraft/sr71.js";
+import { cockpitReadings, readSr71 } from "../web/aircraft/sr71-state.js";
 import { boxAbout, covers, albedoOf, HALF } from "../web/lab/hero/data/fartravel.js";
 
 const cockpit = buildData({ only: "cockpit" }), part = (name) => cockpit.parts.find((p) => p.name === name);

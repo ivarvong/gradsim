@@ -1,20 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createGpuTimer } from "../web/gfx/gputime.js";
 import { startLiveTrace } from "../web/gfx/live-trace.js";
-
-test("a WebGL fence belongs to the draw that issued it, even after another draw starts", () => {
-  let now = 0;
-  const samples = [];
-  const gl = { fenceSync: () => ({}), flush() {}, SIGNALED: 1, getSyncParameter: () => 1, deleteSync() {} };
-  const timer = createGpuTimer(gl, (...sample) => samples.push(sample), { clock: () => now, timer() {} });
-  timer.begin(17);
-  timer.end();
-  now = 20;
-  timer.begin(18);
-  timer.poll();
-  assert.deepEqual(samples, [[20, 17]]);
-});
 
 test("local capture keeps skipped callbacks and delayed queue results on their own draws", async t => {
   const batches = [];

@@ -43,13 +43,14 @@ export function phoneWaits({ nav = navigator, search = location.search, coarse =
 const SAY = {
   none: ["This browser can’t draw gradsim", "It needs WebGPU, the newer way for a page to use the graphics processor, and this browser doesn’t have it yet."],
   adapter: ["This browser can’t reach the graphics processor", "It has WebGPU, but it offered no graphics processor to draw with. Turning on hardware acceleration in the browser’s settings, or updating the graphics driver, usually brings it back. Virtual machines and remote desktops often have none."],
+  sky: ["The sky view is away for now", "gradsim draws with WebGPU only since December 2026, and New York and the other places to watch the sky from haven’t been rebuilt on it. This address keeps its place, time and view, and will open them when they are."],
   phone: ["Phones are next", "gradsim now draws with WebGPU only, and the phone version isn’t finished. It flies today in a computer’s browser, from this same address."],
 };
 SAY.software = SAY.adapter;
 
 /** What the page says for `why` on `platform`: { title, text, rows: [{ device, need, here }] }, this device's row first. */
 export function unsupported(why, platform) {
-  const [title, text] = SAY[why], rows = why === "phone" ? [] : BROWSERS.map(({ on, device, need }) => ({ device, need, here: on === platform }));
+  const [title, text] = SAY[why], rows = why === "phone" || why === "sky" ? [] : BROWSERS.map(({ on, device, need }) => ({ device, need, here: on === platform }));
   return { title, text, rows: rows.sort((a, b) => b.here - a.here) };
 }
 
@@ -61,6 +62,7 @@ export function showUnsupported(why, doc = document, nav = navigator) {
   box.id = "unsupported";
   for (const r of rows) { const dt = el("dt", r.here ? "here" : "", r.device), dd = el("dd", r.here ? "here" : "", r.need); list.append(dt, dd); }
   card.append(el("h1", "", title), el("p", "", text));
+  if (why === "sky") { const a = el("a", "", "Fly instead"); a.href = "?mode=flight"; card.append(a); }
   if (rows.length) card.append(el("h2", "", "Any of these, or newer"), list);
   box.append(card);
   doc.getElementById("boot")?.remove();

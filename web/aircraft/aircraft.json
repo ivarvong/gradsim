@@ -1,79 +1,12 @@
 {
  "format": 1,
- "sr71": {
-  "file": "sr71-63985413072a.simacm.bin",
-  "sha256": "63985413072afb316a14805119a0db21ea09520500781ac82bb4f0389f80c7c4",
-  "bytes": 621332,
-  "levels": [
-   {
-    "vertices": 19427,
-    "triangles": 29999,
-    "vertexOffset": 0,
-    "indexOffset": 233124,
-    "meanOcclusion": 0.649
-   },
-   {
-    "vertices": 6804,
-    "triangles": 9000,
-    "vertexOffset": 413120,
-    "indexOffset": 494768,
-    "meanOcclusion": 0.518
-   },
-   {
-    "vertices": 3350,
-    "triangles": 5108,
-    "vertexOffset": 548768,
-    "indexOffset": 588968,
-    "meanOcclusion": 0.441
-   }
-  ],
-  "built": "in code (bake/sr71-mesh.mjs from web/lab/hero/aircraft/sr71/): measured from photographs of 61-7976 (docs/sr71-photogrammetry.md)",
-  "sources": [
-   {
-    "what": "dimensions",
-    "source": "SR-71A-1 Flight Manual, section I 'Dimensions' (USAF, 31 Oct 1989, declassified)",
-    "where": "https://archive.org/details/0003756-lockheed-sr-71-03",
-    "terms": "Public Domain Mark 1.0 (archive.org item metadata); a work of the U.S. Government"
-   },
-   {
-    "what": "shape and stations",
-    "source": "measurements of photographs of SR-71A 61-7976, National Museum of the US Air Force (no pixel of them is stored)",
-    "where": "docs/sr71-photogrammetry.md",
-    "terms": "each photograph's licence is listed there"
-   },
-   {
-    "what": "panel layout",
-    "source": "SR-71A-1 Flight Manual Figure 1-12 'Center instrument panel - forward cockpit' and Figure 1-13 'Instrument side panels'",
-    "where": "https://archive.org/details/0003756-lockheed-sr-71-03",
-    "terms": "as above"
-   }
-  ],
-  "published": {
-   "length_m": 32.736,
-   "span_m": 16.947,
-   "height_m": 5.639,
-   "tread_m": 5.081,
-   "wing_area_m2": 149.109
-  },
-  "measured": {
-   "length_m": 32.741,
-   "span_m": 16.942,
-   "height_m": 5.735,
-   "tread_m": 5.112
-  },
-  "error_m": {
-   "length_m": 0.005,
-   "span_m": -0.005,
-   "height_m": 0.096
-  }
- },
  "c172_ao": {
   "file": "c172-ao-ea7ca74f017c.bin",
   "sha256": "ea7ca74f017c7d8b62fccfd7521304358144459cdbcc539b3f774f782ddaf302",
   "bytes": 3451,
   "vertices": 3451,
   "positions_sha256": "29570e6e1a0379a3100d7db445762489965e6326723d7ec3eff1005a3c499b88",
-  "built": "occlusion of layers/aircraft.js c172Mesh (built in code), 128 directions, 2 cm texels",
+  "built": "occlusion of the first Cessna mesh (web/lab/hero/data/aircraft.js legacyC172Mesh), 128 directions, 2 cm texels; baked by bake/aircraft.py, which is in the history up to 3744ce2",
   "mean": 0.844
  }
 }

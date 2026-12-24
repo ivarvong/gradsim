@@ -1,6 +1,6 @@
 // Polygon triangulation for the water layer: ear clipping with holes, after the algorithm of
 // Mapbox's earcut (Agafonkin, ISC licence, github.com/mapbox/earcut), written again here without its
-// z-order hashing because our polygons are at most a few thousand points. Pure; no WebGL.
+// z-order hashing because our polygons are at most a few thousand points. Pure; no GPU.
 
 /**
  * Triangulate one polygon. `rings` is [outer, ...holes], each an array of [x, y] without a closing point.

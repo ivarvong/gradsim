@@ -1,4 +1,4 @@
-// The airport as surfaces, pure (no WebGL): the paved outline, the ground the wheels can touch, and the paint.
+// The airport as surfaces, pure (no GPU): the paved outline, the ground the wheels can touch, and the paint.
 //
 // Data: bake/airport.py's product (FAA AIS Airport Mapping polygons; taxiway centrelines and holding positions
 // derived from them and the NAIP photo) and FAA NASR's runways (world.json). Everything here is geometry in the
@@ -114,7 +114,7 @@ export function encodeField(d, band) {
 export const PAVEMENT_FIELD = { texel: 1.0, band: 8, margin: 40 };
 /**
  * The most texels on a side a field may have. The page passes the device's MAX_TEXTURE_SIZE when that is smaller
- * (layers/airport.js). The texel grows from `PAVEMENT_FIELD.texel` until both sides fit, so the bytes allocated are
+ * (lab/hero/data/objects.js). The texel grows from `PAVEMENT_FIELD.texel` until both sides fit, so the bytes allocated are
  * the bytes of a texture the device can hold.
  */
 export const FIELD_MAX_TEXELS = 8192;
@@ -224,18 +224,6 @@ export function pavementField(outlineXZ, spec = PAVEMENT_FIELD, maxTexels = FIEL
   return { grid, band: spec.band, bytes: encodeField(unionDistance(outlineXZ, grid, spec.band), spec.band) };
 }
 
-/**
- * One group of polygons per airport: each runway as its NASR rectangle (no airport-mapping product).
- * The renderer builds one pavement field per group (web/layers/airport.js).
- */
-export function runwayGroups(airports, frame) {
-  return airports.map((a) => a.runways.map((rw) => {
-    const [A, B] = rw.ends.map((e) => sceneXZ(frame, [e.lat, e.lon]));
-    const L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, u = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], h = rw.width_ft * 0.3048 / 2, n = [-u[1] * h, u[0] * h];
-    return [[[A[0] - n[0], A[1] - n[1]], [B[0] - n[0], B[1] - n[1]], [B[0] + n[0], B[1] + n[1]], [A[0] + n[0], A[1] + n[1]]]];
-  }));
-}
-
 // ---- The ground the wheels touch -----------------------------------------------------------------------
 
 /**
@@ -298,67 +286,6 @@ export function wheelCells(tile, frame, outlineXZ, reach = WHEEL_REACH) {
 
 /** The cell's twist: how far its bilinear surface departs from a plane (m). */
 export const twist = (tile, i, j) => tile.height(i, j) - tile.height(i + 1, j) - tile.height(i, j + 1) + tile.height(i + 1, j + 1);
-
-/** Sub-cells per side for a cell so that two triangles per sub-cell stay within `tol` of the bilinear surface. */
-export const subdivisions = (tw, tol, max = 16) => Math.min(max, Math.max(1, Math.ceil(Math.sqrt(Math.abs(tw) / (4 * tol)))));
-
-/**
- * The wheel cells as one mesh on the physics surface. Vertices: scene x, y, z and grid j, i (5 floats).
- * Each cell is cut into n x n sub-cells (`subdivisions`, `tol` on cells with pavement, `tolGrass` elsewhere; CHOSEN 5 mm
- * and 1 cm); a vertex on
- * an edge shared with a coarser neighbour lies on that neighbour's straight edge (the bilinear surface is linear along
- * a cell edge), so the mesh has T-junctions but no gaps beyond float rounding.
- * Returns { vertices, indices, cells, maxDeparture (m, analytic), histogram of n }.
- */
-export function groundMesh(tile, frame, cells, { tol = 0.005, tolGrass = 0.01 } = {}) {
-  const C = tile.cols - 1, verts = [], idx = [], hist = {};
-  let maxDeparture = 0, maxPavedDeparture = 0, count = 0;
-  const node = (i, j) => {
-    const lat = tile.south + i * tile.step, lon = tile.west + j * tile.step;
-    return gl3(frame.toNed(lat, lon, tile.ground(lat, lon).height));
-  };
-  for (let k = 0; k < cells.length; k++) {
-    if (!cells[k]) continue;
-    const i = Math.floor(k / C), j = k % C;
-    const tw = twist(tile, i, j), n = subdivisions(tw, cells[k] === 2 ? tol : tolGrass);
-    hist[n] = (hist[n] ?? 0) + 1; count++;
-    maxDeparture = Math.max(maxDeparture, Math.abs(tw) / (4 * n * n));
-    if (cells[k] === 2) maxPavedDeparture = Math.max(maxPavedDeparture, Math.abs(tw) / (4 * n * n));
-    const first = verts.length / 5;
-    for (let a = 0; a <= n; a++) for (let b = 0; b <= n; b++) {
-      const p = node(i + a / n, j + b / n);
-      verts.push(p[0], p[1], p[2], j + b / n, i + a / n);
-    }
-    // The same diagonal as the terrain pass (terrain.js: (row, col + 1) to (row + 1, col)).
-    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
-      const v = first + a * (n + 1) + b, e = v + 1, d = v + n + 1, f = d + 1;
-      idx.push(v, e, d, e, f, d);
-    }
-  }
-  return { vertices: new Float32Array(verts), indices: new Uint32Array(idx), cells: count, maxDeparture, maxPavedDeparture, histogram: hist };
-}
-
-/**
- * The drawn ground mesh against the physics surface, measured: at `per` points inside every triangle (barycentric
- * lattice), the triangle's height against the core's bilinear height at that point's latitude and longitude.
- * Returns the largest |difference| in metres and where.
- */
-export function measureGap(tile, frame, mesh, per = 4) {
-  const V = mesh.vertices, I = mesh.indices;
-  let worst = 0, where = null;
-  for (let t = 0; t < I.length; t += 3) {
-    const a = I[t] * 5, b = I[t + 1] * 5, c = I[t + 2] * 5;
-    for (let u = 0; u <= per; u++) for (let v = 0; v + u <= per; v++) {
-      const wa = 1 - (u + v) / per, wb = u / per, wc = v / per;
-      const x = V[a] * wa + V[b] * wb + V[c] * wc, y = V[a + 1] * wa + V[b + 1] * wb + V[c + 1] * wc, z = V[a + 2] * wa + V[b + 2] * wb + V[c + 2] * wc;
-      const [lat, lon] = latLonOf(frame, x, z);
-      // The physics surface's point at this latitude and longitude, in the scene: the vertical gap to the drawn one.
-      const gap = Math.abs(gl3(frame.toNed(lat, lon, tile.ground(lat, lon).height))[1] - y);
-      if (gap > worst) { worst = gap; where = [lat, lon]; }
-    }
-  }
-  return { worst, where };
-}
 
 // ---- Runway paint as a texture in the runway frame -----------------------------------------------------
 
@@ -432,25 +359,6 @@ export function runwayPaint(markings, length, width, spec = PAINT_FIELD, maxTexe
     bytes[2 * k + 1] = Math.round(255 * cover[k]);
   }
   return { w, h, s0, c0, ds, dc, band, bytes };
-}
-
-/**
- * Paint for every runway, coarsened together so the atlas they stack into (each row `pad` texels below the last)
- * fits in `maxTexels` on both sides. Each paint is also capped on its own (`runwayPaint`).
- */
-export function runwayPaints(runways, spec = PAINT_FIELD, maxTexels = FIELD_MAX_TEXELS, pad = 8) {
-  if (!runways.length) return { paints: [], atlasW: 1, atlasH: 1 };
-  let along = spec.along, across = spec.across;
-  for (let n = 0; n < 12; n++) {
-    const s = { ...spec, along, across };
-    const paints = runways.map((r) => runwayPaint(r.markings, r.length, r.width, s, maxTexels));
-    const atlasW = Math.max(...paints.map((p) => p.w));
-    const atlasH = paints.reduce((sum, p) => sum + p.h + pad, 0);
-    if (atlasW <= maxTexels && atlasH <= maxTexels) return { paints, atlasW, atlasH };
-    if (atlasW > maxTexels) along *= (atlasW / maxTexels) * 1.001;
-    if (atlasH > maxTexels) across *= (atlasH / maxTexels) * 1.001;
-  }
-  throw new Error(`paint atlas does not fit in ${maxTexels}`);
 }
 
 // ---- Taxiway paint ([M] AC 150/5340-1M Change 1) --------------------------------------------------------
@@ -547,105 +455,6 @@ export function toneInto(atlas, atlasW, r0, paint, px, sheetW, t) {
 
 // ---- Everything the airport's layers need, computed off the page's main thread ------------------------------------
 
-/** At most this many runways get paint (the ground shader's uniform arrays, layers/airport.js). */
-export const MAX_RUNWAYS = 2;
-/** Floats per taxiway-line vertex: position 3, side 2, half width (m), across (-1 or 1), along (m), dash code. */
-export const LINE_FLOATS = 9;
-/** Rows between runways in the paint atlas, in texels. */
-export const ATLAS_PAD = 8;
-
-/** Ribbon vertices for taxiway lines, every vertex on the physics surface; long segments cut to 3 m. */
-export function lineRibbons(lines, tile, frame) {
-  const verts = [], idx = [];
-  const place = (x, z) => { const [lat, lon] = latLonOf(frame, x, z); return gl3(frame.toNed(lat, lon, tile.ground(lat, lon).height)); };
-  for (const l of lines) {
-    // Resample: pieces of at most 3 m, offset to the side by l.offset.
-    const P = [];
-    for (let k = 0; k + 1 < l.points.length; k++) {
-      const [a, b] = [l.points[k], l.points[k + 1]], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3));
-      for (let t = 0; t < n; t++) P.push([a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n]);
-    }
-    P.push(l.points[l.points.length - 1]);
-    if (P.length < 2) continue;
-    const dash = l.dash ? Math.round(l.dash[1] * 100) * 1000 + Math.round(l.dash[0] * 100) : 0;
-    const first = verts.length / LINE_FLOATS;
-    let along = 0;
-    for (let k = 0; k < P.length; k++) {
-      const a = P[Math.max(k - 1, 0)], b = P[Math.min(k + 1, P.length - 1)];
-      let tx = b[0] - a[0], tz = b[1] - a[1]; const len = Math.hypot(tx, tz) || 1; tx /= len; tz /= len;
-      const side = [-tz, tx];
-      const cx = P[k][0] + side[0] * l.offset, cz = P[k][1] + side[1] * l.offset;
-      const pos = place(cx, cz);
-      for (const s of [-1, 1]) verts.push(...pos, side[0], side[1], l.width / 2, s, along, dash);
-      if (k + 1 < P.length) along += Math.hypot(P[k + 1][0] - P[k][0], P[k + 1][1] - P[k][1]);
-    }
-    for (let k = 0; k + 1 < P.length; k++) { const v = first + 2 * k; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
-  }
-  return [new Float32Array(verts), new Uint32Array(idx)];
-}
-
-/**
- * The airport's geometry for its layers (layers/airport.js), with no WebGL: per airport the wheel cells, the ground
- * mesh and the pavement field; the runways' paint atlas and uniforms; the taxiway-line ribbons. `airports` is the
- * manifest's; `product` the parsed airport product or null (NASR runways only); `maxTex` the GPU's texture limit. Every
- * array is a typed array, so the result moves from a worker without a copy (gfx/jobs.js: 0.35 s of the boot's main
- * thread, gradsim-pacing-2026-12-12).
- */
-export function airportGeometry({ frame, tile, airports, product, maxTex }) {
-  const model = product ? parseAirport(product) : null;
-  // One group per airport. A product is one airport; NASR runways are grouped so each field covers that airport
-  // and not the ground between airports (New York's three fields are a few kilometres each, not 26 km square).
-  const groups = model ? [model.outline.map((poly) => poly.map((r) => r.map((ll) => sceneXZ(frame, ll))))] : runwayGroups(airports, frame);
-  const built = groups.filter((g) => g.length).map((group) => {
-    const cells = wheelCells(tile, frame, group, WHEEL_REACH);
-    return { cells, mesh: groundMesh(tile, frame, cells), field: pavementField(group, PAVEMENT_FIELD, maxTex) };
-  });
-  const cells = new Uint8Array(built[0].cells.length);
-  for (const b of built) for (let k = 0; k < cells.length; k++) if (b.cells[k] > cells[k]) cells[k] = b.cells[k];
-
-  // Runways, longest first (it owns an intersection), each with its paint laid out into one atlas.
-  const raws = airports.flatMap((a) => a.runways).map((raw) => ({ raw, rw: parseRunway(raw) })).sort((a, b) => b.rw.length - a.rw.length).slice(0, MAX_RUNWAYS);
-  const laid = runwayPaints(raws.map(({ rw }) => ({ markings: runwayMarkings(rw), length: rw.length, width: rw.width })), PAINT_FIELD, maxTex, ATLAS_PAD);
-  const { paints, atlasW, atlasH } = laid;
-  // RGBA: R the paint's distance field, G its coverage, B the runway's photographed tone (128 = its median), A unused.
-  const atlas = new Uint8Array(atlasW * atlasH * 4);
-  for (let k = 0; k < atlas.length; k += 4) { atlas[k] = 255; atlas[k + 2] = 128; atlas[k + 3] = 255; }
-  let row = 0;
-  const rows = paints.map((p) => {
-    const r0 = row;
-    for (let r = 0; r < p.h; r++) for (let c = 0; c < p.w; c++) {
-      const a = ((r0 + r) * atlasW + c) * 4, b = (r * p.w + c) * 2;
-      atlas[a] = p.bytes[b]; atlas[a + 1] = p.bytes[b + 1];
-    }
-    row += p.h + ATLAS_PAD;
-    return r0;
-  });
-  const rwUniforms = raws.map(({ raw, rw }, k) => {
-    const [A, B] = raw.ends.map((e) => sceneXZ(frame, [e.lat, e.lon]));
-    const L = Math.hypot(B[0] - A[0], B[1] - A[1]);
-    const p = paints[k];
-    return {
-      A: [A[0], A[1], (B[0] - A[0]) / L, (B[1] - A[1]) / L],
-      B: [rw.length, rw.width / 2, rw.ends[0].threshold, rw.ends[1].threshold],
-      P: [p.s0 - p.ds / 2, p.c0 - p.dc / 2, 1 / (atlasW * p.ds), 1 / (atlasH * p.dc)],
-      R: [rows[k], 0],
-    };
-  });
-  const lines = model ? taxiwayLines(model, frame) : [];
-  const [lineVerts, lineIdx] = lineRibbons(lines, tile, frame);
-  return {
-    outlinePolygons: groups.reduce((n, g) => n + g.length, 0), built, cells,
-    // The paint's layout only (its bytes are in the atlas): what the runway tone is resampled into (`runwayTone`).
-    paints: paints.map(({ w, h, s0, ds, c0, dc }) => ({ w, h, s0, ds, c0, dc })), runwayIds: raws.map(({ raw }) => raw.id),
-    atlas, atlasW, atlasH, rows, rwUniforms, lineCount: lines.length, holds: model?.holds.length ?? 0, lineVerts, lineIdx,
-  };
-}
-
-/** `airportGeometry` from the terrain tile's bytes and the scene's anchor, as a worker gets them (gfx/jobs-worker.js). */
-export function airportGeometryFrom({ tileBytes, anchor, ...rest }) {
-  return airportGeometry({ ...rest, tile: parseTile(tileBytes), frame: localFrame(anchor.lat, anchor.lon, anchor.elevation) });
-}
-
 /**
  * The runways' photographed tone (the bake's tone sheet, RGBA `px` `sheetW` wide; `tone` the product's runway_tone)
  * resampled into the paint atlas's B channel, for each runway `runwayIds[k]` laid out as `paints[k]` from row
@@ -657,12 +466,4 @@ export function runwayTone({ atlas, atlasW, rows, paints, runwayIds, px, sheetW,
     if (t) toneInto(atlas, atlasW, rows[k], paints[k], px, sheetW, t);
   });
   return atlas;
-}
-
-/** `runwayTone` from the tone sheet's encoded bytes (a worker's or the page's own image decoder). */
-export async function runwayToneFrom({ bytes, ...rest }) {
-  const bmp = await createImageBitmap(new Blob([bytes], { type: "image/webp" }), { colorSpaceConversion: "none" });
-  const cv = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement("canvas"), { width: bmp.width, height: bmp.height });
-  const g = cv.getContext("2d"); g.drawImage(bmp, 0, 0);
-  return runwayTone({ ...rest, px: g.getImageData(0, 0, bmp.width, bmp.height).data, sheetW: bmp.width });
 }

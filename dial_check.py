@@ -1,4 +1,4 @@
-"""Seat-view regression gate. Run with .venv/bin/python -I dial_check.py --renderer both.
+"""Seat-view regression gate. Run with .venv/bin/python -I dial_check.py.
 
 Measure lossless compositor pixels, including upscaling, lighting and overlays.
 Keep the reference and test crops, even on failure. Fixed framing is deliberate:
@@ -124,7 +124,7 @@ async def capture(browser, base, dpr, failures):
     page = await browser.new_page(viewport=dict(width=1440, height=900), device_scale_factor=dpr)
     page.on("pageerror", lambda err: failures.append(str(err)))
     page.on("console", lambda msg: failures.append(msg.text) if msg.type == "error" else None)
-    await page.goto(base + "/?mode=flight&start=final&pilot=dual&t=2026-12-20T18:54:52Z&r=" + ("2" if R.HERO else "1"),
+    await page.goto(base + "/?mode=flight&start=final&pilot=dual&t=2026-12-20T18:54:52Z",
                     wait_until="commit")
     await page.wait_for_function("window.flightDeck?.read().panel", timeout=90000)
     await R.require(page)
@@ -146,30 +146,24 @@ async def capture(browser, base, dpr, failures):
         }""", [scale, hour, label == "downwind"])
         # Rebuilds are asynchronous. A read before allocation can silently
         # measure the previous configuration (and pass the reduced case).
-        if R.HERO:
-            await page.wait_for_function("""scale => {
-              const {out, render} = sim.inspect('hero');
-              const cap = Math.min(1, Math.sqrt(4096000 / (out[0]*out[1])));
-              return render.every((n,i) => Math.abs(n - out[i]*cap*scale) < 1);
-            }""", arg=scale, timeout=60000)
-            await page.evaluate("""async () => {
-              const deadline = performance.now() + 25000;
-              let steadyFrames = 0;
-              while (steadyFrames < 18 && performance.now() < deadline) {
-                await new Promise(requestAnimationFrame);
-                await sim.settle(0);
-                steadyFrames = sim.inspect('hero').exposureSteady ? steadyFrames + 1 : 0;
-              }
-            }""")
-            info = await page.evaluate("sim.inspect('hero')")
-            print(info["exposure"], info["sun"], info["light"], flush=True)
-            if not info["exposureSteady"] or info["errors"] or info["failed"] or (info["sun"][1] < -6) != (label == "night"):
-                failures.append(f"{label}: renderer or light failure {info}")
-        else:
-            await page.evaluate("sim.settle(1800)")
-            pipeline = await page.evaluate("sim.inspect('pipeline')")
-            if any(abs(n - scale * full) > 1 for n, full in zip(pipeline["scene"], pipeline["canvas"])):
-                failures.append(f"{label}: WebGL scene size {pipeline['scene']} at {scale}")
+        await page.wait_for_function("""scale => {
+          const {out, render} = sim.inspect('hero');
+          const cap = Math.min(1, Math.sqrt(4096000 / (out[0]*out[1])));
+          return render.every((n,i) => Math.abs(n - out[i]*cap*scale) < 1);
+        }""", arg=scale, timeout=60000)
+        await page.evaluate("""async () => {
+          const deadline = performance.now() + 25000;
+          let steadyFrames = 0;
+          while (steadyFrames < 18 && performance.now() < deadline) {
+            await new Promise(requestAnimationFrame);
+            await sim.settle(0);
+            steadyFrames = sim.inspect('hero').exposureSteady ? steadyFrames + 1 : 0;
+          }
+        }""")
+        info = await page.evaluate("sim.inspect('hero')")
+        print(info["exposure"], info["sun"], info["light"], flush=True)
+        if not info["exposureSteady"] or info["errors"] or info["failed"] or (info["sun"][1] < -6) != (label == "night"):
+            failures.append(f"{label}: renderer or light failure {info}")
         actual = await page.evaluate("sim.renderScale()")
         if label == "downwind":
             # Exercise input handoff, overlays and a live, changing frame.
@@ -221,8 +215,7 @@ async def main():
             browser = await pw.chromium.launch(channel="chrome", headless=True, args=R.HERO_ARGS)
             for dpr in [1, 2]:
                 report.update(await capture(browser, f"http://127.0.0.1:{server.server_port}", dpr, failures))
-            if not R.HERO:
-                await check_weather(browser, f"http://127.0.0.1:{server.server_port}", failures)
+            await check_weather(browser, f"http://127.0.0.1:{server.server_port}", failures)
             await browser.close()
         server.shutdown()
     # One row per capture, 1x next to 2x without resizing either image.

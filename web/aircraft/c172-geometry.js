@@ -1,6 +1,6 @@
 // The Cessna 172's geometry that the pilot's sight picture depends on, in one place and in true scale: where the eye
 // is, and where the cowling, glareshield, panel, windscreen, door posts and wing are around it. The exterior mesh
-// (layers/aircraft.js), the cabin mesh (aircraft/c172-cabin.js), the camera (camera.js) and the cabin's lighting
+// (lab/hero/aircraft/c172/), the cabin mesh (aircraft/c172-cabin.js), the camera (camera.js) and the cabin's lighting
 // (aircraft/c172-cockpit.js) all read these numbers; test/cockpit.test.mjs holds the eye-to-cowling geometry.
 //
 // Coordinates are Cessna's: fuselage station FS (inches aft of the lower front face of the firewall, the type's datum:
@@ -104,7 +104,7 @@ export const SECTIONS = [
 ];
 export const FIREWALL_FS = 0, SCREEN_BASE_FS = 7;
 
-/** The section at a station, as the mesh is lofted (layers/aircraft.js uses this function). Inches. */
+/** The section at a station, as the mesh is lofted. Inches. */
 export function sectionAt(station) {
   const S = SECTIONS;
   if (station <= S[0][0]) return S[0].slice();
@@ -301,11 +301,6 @@ export const WINDOWS = [
 ];
 /** What stops the Sun on its way to a window: the glareshield's shelf, and each wing's lower surface. */
 export const GLARESHIELD_TOP = [[GLARE.lipFS, -19, GLARE.lipWL], [GLARE.lipFS, 19, GLARE.lipWL], [9, 14, GLARE.baseWL], [9, -14, GLARE.baseWL]].map((c) => at(...c));
-export const BLOCKERS = [
-  { name: "glareshield", quad: GLARESHIELD_TOP },
-  { name: "left wing", quad: [[WING_STATION.le, -20.5, WING_STATION.lower], [WING_STATION.le + 64, -20.5, WING_STATION.lower], [WING_STATION.le + 60, -215, WING_STATION.lower + 6], [WING_STATION.le, -215, WING_STATION.lower + 6]].map((c) => at(...c)) },
-  { name: "right wing", quad: [[WING_STATION.le + 64, 20.5, WING_STATION.lower], [WING_STATION.le, 20.5, WING_STATION.lower], [WING_STATION.le, 215, WING_STATION.lower + 6], [WING_STATION.le + 60, 215, WING_STATION.lower + 6]].map((c) => at(...c)) },
-];
 /**
  * Lamps. The panel flood: small lamps under the glareshield's lip (the 172's glareshield-mounted flood), each
  * `floodCd` candela at full: 0.12 cd puts 2 to 4 lux on the faces 0.2 m below, the order of an instrument flood

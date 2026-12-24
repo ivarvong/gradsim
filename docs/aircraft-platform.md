@@ -14,7 +14,7 @@ For example, a G1000 implementation should be reusable across compatible install
 | Selection | The Worker and browser use `web/aircraft/fleet.js`. Flight URLs accept `vehicle` and `installation`. Explicit mismatches fail. | One installation and one controllable station per aircraft. The ID travels in a URL, outside the saved core state. |
 | Controls | `web/aircraft/runtime.js` binds named actions and validates the ordered control schema before flight. Both pilots enter the flight page's input path. | Keyboard aliases still sit underneath named commands. Cessna engine controls and the SR-71 law have different positional arrays. The page still owns much of the aircraft lifecycle. |
 | Instruments | `web/aircraft/avionics.js` projects readings from the rendered six-pack or SR-71 text readout for the model. | These are readout adapters. Several instruments still update during browser paint. Display state, power, sensors and failure propagation need a simulation clock. |
-| Graphics | The installation declares WebGPU support. Cessna glass and cabin use the same opening. | The high-detail renderer is still Cessna-specific. WebGL uses a separate cockpit. The SR-71 uses its existing WebGL model and text indications. |
+| Graphics | One WebGPU renderer (`web/lab/hero/`). Each aircraft is a module under `web/lab/hero/aircraft/` with its own build, rig, materials and animation; `web/camera.js` holds its eye and contact heights. | `web/lab/hero/aircraft/index.js` and `renderer.js` still branch on the two aircraft for lamps, plumes and shading. A new aircraft needs both. |
 
 The current browser catalog has two aircraft. The other aircraft and the G1000 are design cases. No placeholder entries are selectable.
 

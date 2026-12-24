@@ -2,8 +2,7 @@
 
 The model, inside and out, is one real aircraft, **SR-71A 61-7976**, as it stands in the National Museum of the U.S. Air Force in
 Dayton, Ohio. This page says how it was measured, how far the drawing lies from the photographs, and what no photograph shows.
-Both renderers draw it: WebGPU from `web/lab/hero/aircraft/sr71/`, WebGL2 from that same geometry thinned to 30,000 triangles
-(`bake/sr71-mesh.mjs`, `bake/aircraft.py`), and both paint it from one list, `web/aircraft/sr71-marks.js`.
+It is drawn from `web/lab/hero/aircraft/sr71/` and painted from one list, `web/aircraft/sr71-marks.js`.
 
 ## Why 61-7976
 It is the only SR-71 for which the pictures at hand cover the whole forward panel, both side panels and both consoles from one

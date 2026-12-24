@@ -42,10 +42,6 @@ export function job(kind, args, { key = null, transfer = [] } = {}) {
   if (key !== null) shared.set(key, p);
   return p;
 }
-/** The bytes of procedural texture `kind` ("micro": size; "shape": n, cells, seed), one job per set of arguments. */
-export const texgen = (kind, ...args) => job(kind, args, { key: kind + ":" + args.join(",") });
-/** Every shared job (the textures) asked for so far, settled (for the renderer's warm-up). */
-export const texturesSettled = () => Promise.allSettled([...shared.values()]);
 
 // Startup jobs have large, temporary working sets (notably the aircraft's
 // cross-section tables). Use the same protocol, but release each worker as

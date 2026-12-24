@@ -1,11 +1,8 @@
-// The Cessna 172P's instrument faces for the 3D cockpit (aircraft/c172-cockpit.js).
+// The Cessna 172P's instrument faces for the 3D cockpit (lab/hero/aircraft/c172/cockpit/).
 //
-// What is printed on a dial (ticks, figures, legends) is drawn once, white on black, into one single-channel atlas with
-// a full mip chain, and never touched again. Everything that moves (pointers, the horizon, the heading card's turn, the
-// ball, flags, the Kollsman drum) and everything coloured (range arcs, red lines) is evaluated per fragment in the
-// shader from the numbers `instrumentState` packs here, so a needle is exact at any size and nothing is uploaded in
-// flight. The mapping from a reading to a pointer angle is the 2D panel's own (panel.js asiAngle, vsiAngle, tachAngle,
-// tcTilt), so both panels agree, and test/cockpit.test.mjs checks them against the readings.
+// What is printed on a dial (ticks, figures, legends) is drawn once, white on black, at the atlas's cell size. The
+// mapping from a reading to a pointer angle is the 2D panel's own (panel.js asiAngle, vsiAngle, tachAngle, tcTilt), so
+// both panels agree.
 //
 // Angles are clock angles: radians clockwise from 12 o'clock, seen from the pilot. Face coordinates: the unit disc,
 // x right, y up.
@@ -16,6 +13,9 @@ const RAD = Math.PI / 180;
 
 /** Atlas cells, 4 x 4. A face's unit radius is MARGIN of the half cell, so filtering never reaches a neighbour. */
 export const CELLS = { asi: 0, alt: 1, tc: 2, card: 3, vsi: 4, tach: 5, fuel: 6, oil: 7, amm: 8, suction: 9, clock: 10, cdi: 11, strips: 12, labels: 13, radio: 14 };
+/** Instrument ids (the mesh's face attribute). */
+export const INST = { asi: 0, attitude: 1, alt: 2, tc: 3, dg: 4, vsi: 5, tach: 6, fuel: 7, oil: 8, amm: 9, suction: 10, clock: 11, cdi: 12, compass: 13, cdi2: 14 };
+
 export const GRID = 4, MARGIN = 0.94;
 
 // ---- Scales that only the 3D faces have -------------------------------------------------------------------------
@@ -63,48 +63,6 @@ export function navFlag(nav) {
 export function altimeterAngles(ft) {
   const turn = 2 * Math.PI;
   return [ft / 1000 % 1 * turn, ft / 10000 % 1 * turn, ft / 100000 * turn].map((a) => (a % turn + turn) % turn);
-}
-
-/** Uniform layout: STATE_VEC4 vec4s (see the shader's names in c172-cockpit.js). */
-export const STATE_VEC4 = 7;
-/**
- * Everything the faces show, from the panel's readings (instruments.js readPanel), the systems' (readSystems, or
- * null), the nav reading (nav.js, or null) and the clock (a Date, UTC shown). Writes `out` (Float32Array 4 * STATE_VEC4).
- */
-export function instrumentState(r, sys, date, out = new Float32Array(4 * STATE_VEC4)) {
-  const rd = r ?? {};
-  const powered = sys ? sys.volts >= 18 : true;
-  out[0] = asiAngle(rd.airspeed ?? 0) * RAD;
-  out[1] = rd.pitch ?? 0;                                  // degrees, nose up positive
-  out[2] = (rd.bank ?? 0) * RAD;                           // right wing down positive
-  out[3] = rd.altitude ?? 0;                               // feet
-  out[4] = rd.setting ?? SETTING.standard / 100;           // in. Hg
-  out[5] = tcTilt(rd.turnRate ?? 0) * RAD;
-  out[6] = ballTravel(rd.ball ?? 0);
-  out[7] = (rd.heading ?? 0) * RAD;
-  out[8] = vsiAngle(rd.vsi ?? 0) * RAD;
-  out[9] = tachAngle(rd.rpm ?? 0) * RAD;
-  // The fuel gauges and the oil temperature gauge are electric: they fall to the bottom of the scale with a dead bus.
-  out[10] = powered && sys ? fuelFraction(sys.fuelGal[0]) : -0.04;
-  out[11] = powered && sys ? fuelFraction(sys.fuelGal[1]) : -0.04;
-  out[12] = powered && sys ? oilTFraction(sys.oilF) : -0.04;
-  out[13] = sys ? oilPFraction(sys.oilPsi) : -0.04;
-  out[14] = ammAngle(sys ? sys.amps : 0);
-  out[15] = suctionAngle(suctionEstimate(rd.rpm ?? 0, sys ? sys.failed.includes("vacuum") : false));
-  const t = date instanceof Date && Number.isFinite(date.getTime()) ? date : new Date(0);
-  const sec = t.getUTCSeconds() + t.getUTCMilliseconds() / 1000, min = t.getUTCMinutes() + sec / 60, hr = t.getUTCHours() % 12 + min / 60;
-  out[16] = hr / 12 * 2 * Math.PI; out[17] = min / 60 * 2 * Math.PI; out[18] = Math.floor(sec) / 60 * 2 * Math.PI;
-  out[19] = (rd.compass ?? rd.heading ?? 0) * RAD;
-  const nav = rd.nav ?? null;
-  out[20] = nav && nav.valid ? Math.max(-1.2, Math.min(1.2, nav.needle)) : 0;      // fraction of full scale, right positive
-  out[21] = navFlag(nav);
-  out[22] = (nav?.obs ?? 0) * RAD;
-  out[23] = nav && nav.glideslopeValid ? Math.max(-1.2, Math.min(1.2, nav.glideslope)) : 9;   // 9: needle parked out of view
-  out[24] = rd.flaps ?? 0;                                 // degrees, for the flap indicator
-  out[25] = rd.trim ?? 0;                                  // -1..1, for the trim indicator
-  out[26] = powered ? 1 : 0;
-  out[27] = 0;
-  return out;
 }
 
 // ---- The printed faces ------------------------------------------------------------------------------------------
@@ -256,17 +214,5 @@ export function drawFaces(c, S) {
 /** The compass card's wrapped margin, as a fraction of the cell, and the Kollsman drum's rows (in. Hg). */
 export const STRIP_PAD = 30 / 420;
 export const KOLLSMAN = { start: 28.0, step: 0.3875, over: 0.15, rows: 8 };
-
-/** The atlas as one channel: Uint8Array of (GRID * S)^2, or null where there is no 2D canvas (node). */
-export function buildAtlas(S) {
-  const N = GRID * S;
-  const cv = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(N, N) : typeof document !== "undefined" ? Object.assign(document.createElement("canvas"), { width: N, height: N }) : null;
-  if (!cv) return null;
-  const c = cv.getContext("2d", { willReadFrequently: true });
-  drawFaces(c, S);
-  const rgba = c.getImageData(0, 0, N, N).data, out = new Uint8Array(N * N);
-  for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4 + 1];
-  return out;
-}
 
 export { C172P, ENGINE };

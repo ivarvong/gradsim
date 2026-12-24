@@ -16,23 +16,20 @@ from browser_hardware import HERO_ARGS
 
 FLY = """async start => {
   const ils = start === 'ils', idle = start === 'power180', pilot = practicePilot(ils, idle);
-  const renderer = sim.renderer(), hero = renderer === 'hero', deck = flightDeck;
-  if (hero === ils || !await sim.settle(60000)) throw Error('Unexpected renderer or unsettled scene');
+  const renderer = sim.renderer(), deck = flightDeck;
+  if (renderer !== 'hero' || !await sim.settle(60000)) throw Error('Unexpected renderer or unsettled scene');
   const scene = document.querySelector('#scene'), next = () => new Promise(requestAnimationFrame);
   for (let i=0;i<12;i++) await next();
   const gpu = [], changes = [], track = [], wheel = [], commands = [], phases = [], callbacks = [];
   function inspect() {
-    const s = sim.inspect(hero ? 'hero' : 'pipeline');
-    const size = hero ? s.render : s.scene;
-    if (!hero && (s.samples!==4 || !s.hdr || sim.inspect("clouds")?.mode!=="volume"))
-      throw Error("Lost MSAA, HDR or volumetric clouds");
+    const s = sim.inspect('hero'), size = s.render;
     if (s.failed || s.errors?.length || sim.tier() !== 'high' || sim.renderScale() !== 1 ||
         scene.width !== 2560 || scene.height !== 1600 || size[0] !== 2560 || size[1] !== 1600)
       throw Error('Rendering failure or quality change '+JSON.stringify(s));
     return s;
   }
   const initial = inspect(), first = sim.core.get('tick'), shown = sim.shown();
-  let lastDraw = performance.now(), lastFrame = 0, measured = sim.pacing()?.gpu?.measured ?? 0, hornHeight = 0;
+  let lastDraw = performance.now(), lastFrame = 0, hornHeight = 0;
   let running = true, error, id=initial.gpuSample?.sample, wx=initial.weatherRedraws;
   function observe(t) {
     if (!running) return;
@@ -41,13 +38,6 @@ FLY = """async start => {
       callbacks.push([frame,t-t0,performance.now()-t]);
       if (frame !== lastFrame) { lastFrame = frame; lastDraw = performance.now(); }
       if (performance.now() - lastDraw > 3000) throw Error("Rendering stalled");
-      if (!hero) {
-        const g=sim.pacing()?.gpu;
-        if (g && g.measured !== measured) {
-          measured = g.measured;
-          gpu.push([frame,g.last,[]]);
-        }
-      }
       if (s.gpuSample && id!==s.gpuSample.sample) {
         id=s.gpuSample.sample;
         gpu.push([frame,s.gpuSample.spanMs,s.gpuSample.intervals]);
@@ -93,7 +83,7 @@ FLY = """async start => {
   const intervals=log.t.map((t,i)=>t-(i?log.t[i-1]:t0));
   return {start,renderer,size:[scene.width,scene.height],tier:sim.tier(),first,
     fingerprint:sim.core.fingerprint(),ticks:sim.core.get('tick')-first,frames,ms:log.t.at(-1)-t0,
-    intervals,log,callbacks,gpu,hornHeight,gpuMethod:hero?"WebGPU timestamps":"WebGL fence latency",changes,track,wheel,commands,phases,maxLoc,maxGs,landings:r.landings,
+    intervals,log,callbacks,gpu,hornHeight,gpuMethod:"WebGPU timestamps",changes,track,wheel,commands,phases,maxLoc,maxGs,landings:r.landings,
     touchdown:r.history[0],stop:[obs.hud.height,obs.panel.kias,r.alongFt,r.rightFt],pacing:sim.pacing()};
 }"""
 

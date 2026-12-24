@@ -78,7 +78,6 @@ def main():
     args = parser.parse_args()
     if min(args.width, args.height, args.seconds) < 1:
         parser.error("width, height and seconds must be positive")
-    os.environ["GRADSIM_RENDERER"] = "hero"
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # also allow python -I
     from gate_renderer import HERO_ARGS
     handler = functools.partial(Handler, directory=str(args.assets))

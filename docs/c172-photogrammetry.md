@@ -272,4 +272,3 @@ mushes, nose high, at 14 degrees. How gentle an entry still spins a real 172 is 
 The right third of a 172P's panel, the trim wheel of a 172P, side panels, pedals, headliner and seat upholstery of a 172P; the cowl's openings and lamps from in front; wing tips; wheel fairings; the belly.
 
 `test/c172-panel.test.mjs` holds the panel, the wing and the roof; `test/c172-measured.test.mjs` the side view, the door sill and the seats to the points in `test/fixtures/c172-nasa.json`, and the triangles to `budgets.json`.
-The lighter model that WebGL draws from outside (`web/layers/aircraft.js`) takes its outline, tail and windows from the same numbers.

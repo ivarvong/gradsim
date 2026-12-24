@@ -1,6 +1,6 @@
-// The SR-71's instrument faces, drawn with the same toolkit as the Cessna's (panel.js). Both renderers use them: WebGL
-// draws face, needles and counters into its panel atlas (aircraft/cockpit.js); WebGPU prints the face, moves modelled
-// needles by the same scales and redraws the counters (lab/hero/aircraft/sr71/cockpit.js). No WebGL here: a worker loads it.
+// The SR-71's instrument faces, drawn with the same toolkit as the Cessna's (panel.js). The cockpit
+// prints the face, moves modelled needles by the same scales and redraws the counters (lab/hero/aircraft/sr71/cockpit.js).
+// No GPU here: a worker loads it.
 //
 // They are the faces of ONE aircraft, 61-7976, read off the photographs that sr71-976.js was measured from (docs/
 // sr71-photogrammetry.md): each scale is a table [value, clock angle] of what could be read, to about 2 degrees; figures
@@ -227,7 +227,7 @@ export const FACES = {}, LIVE = {}, KEYS = {};
 for (const [id, g] of Object.entries(GAUGES)) { FACES[id] = g.face; LIVE[id] = g.live; KEYS[id] = g.key; }
 
 // ---- The two attitude indicators ----------------------------------------------------------------------------------------
-/** The main ball's surface at (longitude, latitude), light above and black below with lines converging on the pilot. For WebGL's flat ball. */
+/** The main ball's surface at (longitude, latitude), light above and black below with lines converging on the pilot. */
 const SKY = "#c3c8c1", GROUND = "#101112";
 FACES.adi = (c, r) => rim(c, r, "#1a1b1c");
 LIVE.adi = (c, r, p, v) => {
@@ -295,6 +295,6 @@ export const PANEL_976 = Object.fromEntries(PLACES.map(([id, plane, x, y, w, h, 
  *  view of the panel slid against this model's drawing, the forward view agreeing to 0.3 mm (scripts/photogrammetry/rims.py).
  *  Mostly the dials' depth behind their rims, which is not measured one by one. */
 export const SHIFT = { cit: [-0.5, -0.1], cip: [-0.9, 0.0], asi: [1.1, 0.6], altimeter: [-1.0, -0.2], clock: [-2.4, 1.2], ivsi: [-2.0, -0.7], hsi: [-0.6, 0.9], accel: [-0.3, -0.7], spike: [0.8, 1.3], byp: [-1.2, -0.2], trimP: [-1.3, 0.4], trimR: [0.0, 0.1], trimY: [0.3, -0.0], ckptTemp: [-3.4, -0.8], rpmL: [-0.7, 0.4], rpmR: [0.9, 0.2], egtL: [0.5, 0.9], egtR: [1.7, 1.1], nozL: [4.5, 0.9], nozR: [3.6, 0.7], ffL: [1.8, 1.7], ffR: [0.3, 1.8], oilL: [-0.4, 2.6], oilR: [-1.4, 2.6], hydA: [-0.7, 2.2], hydL: [-0.4, 2.5], fuel: [2.1, 0.0], cg: [-0.1, 1.0], tankPress: [0.1, -0.8], ln2S: [1.5, 0.1], ln2B: [0.3, -0.1], cabinAlt: [2.0, -1.2], lox: [-0.8, 0.7] };
-/** The ones both renderers draw: [id, WebGL's atlas cell]. The two console oxygen gauges have no readable face. */
+/** The ones drawn: [id, atlas cell]. The two console oxygen gauges have no readable face. */
 export const SR71_PANEL = [["adi", 256], ["asi", 256], ["tdi", 256], ["hsi", 256], ["altimeter", 192], ["ivsi", 192], ["fuel", 192], ["stby", 192],
   ...["aoa", "clock", "cit", "cip", "accel", "spike", "byp", "trimP", "trimR", "trimY", "ckptTemp", "rpmL", "rpmR", "egtL", "egtR", "nozL", "nozR", "ffL", "ffR", "oilL", "oilR", "hydA", "hydL", "cg", "tankPress", "ln2S", "ln2B", "cabinAlt", "lox"].map((id) => [id, 128])];

@@ -1,5 +1,5 @@
 // What the gates (browser_check.py, cockpit_check.py, budget_check.py, ship_smoke.py, sr71_browser_check.py) read from
-// the flight page's renderer, answered by the hero renderer as web/render.js answers them under WebGL. Two parts:
+// the flight page's renderer. Two parts:
 //
 // 1. installGpuCounters(): the WebGPU counterpart of bench.js installGlCounters (the page's own accounting of GPU work,
 //    `sim.count()` with ?count=1). It wraps the WebGPU prototypes once, before the device exists, and counts:
@@ -9,17 +9,17 @@
 //      (all bind groups set, every stage: the WebGPU counterpart of "the most samplers any one linked program uses");
 //      memory (now): bytes of every GPUBuffer and GPUTexture created and not yet destroyed or collected, textures by
 //      format x size x layers x mip chain x samples (compressed formats by block). What the browser and driver add
-//      (the canvas's swap chain, alignment, Dawn's internal copies) is not in it, as under WebGL.
+//      (the canvas's swap chain, alignment, Dawn's internal copies) is not in it.
 //    Counting never breaks drawing: every hook is wrapped in try/catch and the original call is made first.
 //
 // 2. withGateHooks(api, ctx): the renderer's inspect(id) for the ids the gates read, computed from what the hero drew in
 //    its last frame:
 //      "aircraft"  what was drawn, the cockpit's sill and the runway threshold on screen, the world's share of the
-//                  viewport, the glareshield's edge and the compass's box (layers/aircraft.js inspect's fields, from the
+//                  viewport, the glareshield's edge and the compass's box (from the
 //                  same c172-geometry.js lines the hero's cabin is built from), triangles and draw calls.
 //      "lights"    the PAPI as world/airport-lights.js decided it for the eye, unit by unit, projected to CSS pixels
-//                  (layers/lights.js inspect's fields).
-//      "pipeline"  the hero's targets and what it renders with (not WebGL's MSAA/bloom facts: it has neither).
+//                  (sim.papi's fields).
+//      "pipeline"  the hero's targets and what it renders with.
 //      "shadows"   the hero's cascades and light.
 //    Anything else is the renderer's own inspect.
 import { at as stationAt, GLARE, COMPASS, glareWL, screenBaseFS, topWL, EYE_STATION } from "../../aircraft/c172-geometry.js";
@@ -27,8 +27,7 @@ import { papiColour } from "../../aids.js";
 import { formatBlock, textureBytes } from "../../gfx/gpu-ledger.js";
 export { formatBlock, textureBytes };
 
-/** Whether a view has the airframe in it: "eye" is the pilot's eye with no airplane round it, in both renderers (render.js
- *  too). The eye sits inside the cabin there, so whatever was drawn showed as slabs of it cut by the near plane. */
+/** Whether a view has the airframe in it: "eye" is the pilot's eye with no airplane round it. The eye sits inside the cabin there, so whatever was drawn showed as slabs of it cut by the near plane. */
 export const airframeIn = (mode, fs) => !!fs && mode !== "eye";
 
 const EARTH_R = 6371000;   // shaders/common.js EARTH_R: curve()
@@ -141,7 +140,7 @@ const bodyToWorld = (fs) => (b) => {
   return [P[0] + B[0] * h[0] + B[1] * h[1] + B[2] * h[2], P[1] + B[3] * h[0] + B[4] * h[1] + B[5] * h[2], P[2] + B[6] * h[0] + B[7] * h[1] + B[8] * h[2]];
 };
 
-/** layers/aircraft.js inspect's cockpit fields, from the hero's last frame (the same c172-geometry.js lines). */
+/** The cockpit's lines on the screen, from the last frame and c172-geometry.js. */
 function cockpitGeometry(v, canvas, threshold) {
   const pr = projector(v.cam, canvas), world = bodyToWorld(v.fs);
   const ndcY = (p) => pr.ndc(p).y, ndcX = (p) => { const q = pr.ndc(p); return q.w > 0.05 ? q.x : null; };
@@ -189,7 +188,7 @@ export function withGateHooks(api, ctx) {
       const type = ctx.vehicle();
       const supported = type === "c172" || (type === "sr71" && api.aircraftType() === type);
       // renderer.js render(): the airframe is drawn when there is a flight state and the layer is on, in every view but
-      // "eye" (as render.js); from the seat the sill and the world's share are measured.
+      // "eye"; from the seat the sill and the world's share are measured.
       const drawn = airframeIn(v?.mode, v?.fs) && !ctx.SKIP.has("aircraft");
       const f = counts()?.frame;
       const drawCalls = f ? Object.entries(f.byPipeline).filter(([k]) => /^aircraft/.test(k)).reduce((n, [, x]) => n + x, 0) : null;

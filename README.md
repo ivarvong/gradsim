@@ -1,11 +1,10 @@
 # gradsim
 
 A physics simulator in the browser. The kernel is a deterministic rigid body. Airplane mode is one vehicle on it:
-a Cessna 172P or an SR-71A out of Westchester County (HPN) or Beale (KBAB). Sky mode is an eye, a bearing and a
-clock, over the same baked ground, including the 8 April 2024 total eclipse from Ohio. Orbit mode is the kernel
+a Cessna 172P or an SR-71A out of Westchester County (HPN) or Beale (KBAB). Orbit mode is the kernel
 with a point-mass planet and nothing else, the same sandbox the kernel tests fly. The world is public data. The
 sky is JPL DE440. The same inputs give the same bits in the browser and natively, and every flight can be replayed.
-The page uses ES modules, WebGPU and WebGL2. Serving the source tree requires no build step.
+The page uses ES modules and draws with WebGPU only. Serving the source tree requires no build step.
 
 The empty URL is the launcher. A scene is a URL: mode, place or lat/lon/height, time, camera, vehicle and start,
 time rate. The contract, the examples (Ohio, and why a Cessna cannot fly that shadow), and the limits of the bake
@@ -15,17 +14,17 @@ are `docs/deeplinks.md`. `POST /mcp` on the Worker builds and reads those URLs. 
 
 ![Final approach to runway 16 at Westchester County](docs/hpn-chase.jpg)
 
-**Flight graphics.** Calm desktop C172 flights at Westchester try WebGPU by default. If it cannot start, the page uses WebGL2. Phones, tablets, explicit low and medium tiers, checkrides, weather links, other regions and the SR-71 default to WebGL2. Add `&r=1` to force WebGL2 or `&r=2` to try WebGPU. In the console, `sim.renderer()` reports `hero` or `webgl`. The WebGPU quality buttons adjust internal resolution. Volumetric weather and checkride ghosts are still absent from the WebGPU flight view.
+**Graphics.** Everything is drawn with WebGPU; there is no other renderer. A browser without it, or whose graphics chip is refused, gets a page that says which browser and version has it (`web/webgpu.js`), before anything large is downloaded. The flight's renderer is `web/lab/hero/` ([its README](web/lab/hero/README.md)); orbit and the launcher's cards use the small helper `web/gfx/simple-gpu.js`. The Graphics buttons set the internal resolution. The WebGL2 renderer that came before is in the history up to 3744ce2, with its documentation in this file there.
 
 **Watch a training flight.** Run `./check.sh --practice` and then `python3 tools/watch_practice.py`. Open the printed local address to watch the C172 fly a Westchester circuit, a power-off 180 or the Jackson Hole ILS 19 final in synthetic weather. The player sends recorded pilot commands through the dual controls. Use **Panel**, **Power** or **Radios** to look closer while the recording runs. Click the same button again to return. Use **Take over** to fly from that instant. Training layers are opt-in. See the [flight checks and limitations](docs/cockpit-quality.md#practice-flights).
 
-**C172 cockpit.** WebGPU and WebGL use the same C172P geometry, dial and radio artwork, and control animations, including on weather flights at Jackson Hole. Desktop world quality changes leave the cockpit in place. Mobile uses a lower tessellation of the same model.
+**C172 cockpit.** One geometry, one set of dial and radio artwork and one set of control animations (`web/lab/hero/aircraft/c172/`), in every region and any weather.
 
 **Cockpit checks.** Run `./check.sh --dials` before reviewing changes to the seat, panel, lighting or resolution. Inspect both [cockpit contact sheets and the acceptance checklist](docs/cockpit-quality.md). This check runs first in the GPU browser suite.
 
 **Flight startup.** Run `.venv/bin/python tools/flight_startup.py --compare` with Chrome, WebGPU and Playwright. It loads the Westchester final in fresh browser contexts, flies a 200 ms model turn, then hands the throttle to the keyboard. The physics fingerprints must match with training layers off and with workers unavailable. The JSON output reports milliseconds. In the browser performance timeline, `sim:frame1` marks submission and `sim:hero-frame1-gpu` marks completion of the first WebGPU submission for the view. Neither measures display presentation. The `sim:prepare-*` jobs overlap, so their durations do not add up to load time.
 
-Compare the [WebGPU cockpit](docs/hpn-cockpit.jpg), [panel scan](docs/hpn-panel.jpg) and [WebGL cockpit](docs/hpn-webgl.jpg) at 1440 × 900. To reproduce the two forward views, open `/?mode=flight&start=final&pilot=dual&t=2026-12-20T18:54:52Z` on the local server with `&r=2` for WebGPU or `&r=1` for WebGL. Add `&view=chase` for the exterior. The optional high-resolution world bake requires a server that maps `/lab/hero/world/data/` to the external data directory and `&worlddata=1` in the URL.
+The [cockpit](docs/hpn-cockpit.jpg) and a [panel scan](docs/hpn-panel.jpg) at 1440 × 900. To reproduce the forward view, open `/?mode=flight&start=final&pilot=dual&t=2026-12-20T18:54:52Z` on the local server. Add `&view=chase` for the exterior. The optional high-resolution world bake requires a server that maps `/lab/hero/world/data/` to the external data directory and `&worlddata=1` in the URL.
 
 **Aircraft and pilots.** See [the platform review and migration plan](docs/aircraft-platform.md). The current installations are `?vehicle=c172&installation=analog` and `?vehicle=sr71&installation=tdi`. Add `&start=final&pilot=dual` for turn-based model control outside checkrides. A human can take over with the button or flight inputs. Use the button to hand back. Losing focus pauses and returns control to the human.
 
@@ -48,13 +47,13 @@ For a continuous yoke, trim rocker and power lever, send `await flightDeck.step(
 
 A model can tap `look.panel`, `look.power` or `look.radios` and read `flightDeck.read().focus`. Looking with these keys during a model turn leaves the model flying. Manipulating hardware takes over. A close view changes only the camera and pointer targets. For WebGPU performance investigation, add `gpuTrace=1` to a flight URL and inspect `sim.inspect("hero").gpuSample`. With timestamp queries available this reports the GPU span and each pass’s start and end time in milliseconds. Passes may overlap.
 
-Run `.venv/bin/python tools/trace_practice.py` for all three live flights through rollout, or append `runway`, `power180` or `ils` to isolate one. It starts installed Chrome on Metal with the high tier and native 2560×1600 scene and canvas. KHPN uses WebGPU and KJAC uses WebGL 2 with HDR, 4× MSAA and volumetric weather. The training instruments are enabled explicitly. The trace checks new canvas submissions on every frame from control release through stop, including any pacing changes. It exits nonzero for a missed refresh, a gap over 17 ms, loss of quality or a failed landing check. JSON traces and stopped cockpit images go to `out/flights/native/`. WebGPU pass timings overlap. WebGL fence latency includes queueing and polling. These timings measure browser rendering. Display scanout is outside the trace.
+Run `.venv/bin/python tools/trace_practice.py` for all three live flights through rollout, or append `runway`, `power180` or `ils` to isolate one. It starts installed Chrome on Metal with the high tier and native 2560×1600 scene and canvas. The training instruments are enabled explicitly. The trace checks new canvas submissions on every frame from control release through stop, including any pacing changes. It exits nonzero for a missed refresh, a gap over 17 ms, loss of quality or a failed landing check. JSON traces and stopped cockpit images go to `out/flights/native/`. WebGPU pass timings overlap. WebGL fence latency includes queueing and polling. These timings measure browser rendering. Display scanout is outside the trace.
 
 Run `.venv/bin/python tools/flight_report.py out/flights/native/{runway,power180,ils}.json` to build `out/flights/report.html`. Pick a flight and click either plot to line up a missed frame with the pilot’s inputs.
 
-To test a moving C172 on final, run `.venv/bin/python gpu_trace.py --pace --min-fps 59 --output out/hero/flight.json`. This uses installed Chrome, checks native resolution and counts new pictures over ten seconds after loading. The default viewport is 1440×900. Change it with `--width` and `--height`. The WebGPU pacer samples GPU timestamps even when tracing is off.
+To test a moving C172 on final, run `.venv/bin/python gpu_trace.py --pace --min-fps 59 --output out/flight.json`. This uses installed Chrome, checks native resolution and counts new pictures over ten seconds after loading. The default viewport is 1440×900. Change it with `--width` and `--height`. The WebGPU pacer samples GPU timestamps even when tracing is off.
 
-For the native 2560×1600 WebGPU check, run `.venv/bin/python gpu_trace.py --width 2560 --height 1600 --pace --seconds 20 --min-fps 59 --max-p95-ms 17 --output out/hero/native.json`. This pins the high tier and checks the output canvas and internal targets on every refresh. The trace counts new frames submitted by the page. GPU passes can overlap, so use the first-to-last timestamp span for the whole frame. In an interactive flight, `?mode=flight&r=2&quality=high&start=final&fps=1` keeps the full scale up to the pixel cap.
+For the native 2560×1600 WebGPU check, run `.venv/bin/python gpu_trace.py --width 2560 --height 1600 --pace --seconds 20 --min-fps 59 --max-p95-ms 17 --output out/native.json`. This pins the high tier and checks the output canvas and internal targets on every refresh. The trace counts new frames submitted by the page. GPU passes can overlap, so use the first-to-last timestamp span for the whole frame. In an interactive flight, `?mode=flight&quality=high&start=final&fps=1` keeps the full scale up to the pixel cap.
 
 **Practice flights.** For the C172, choose Downwind, Power-off 180° or ILS final in the flight menu. Press R to repeat. Downwind begins abeam the 1,000 ft target at 85 KIAS, clean and 1,000 ft above threshold elevation. The power-off exercise closes the throttle at handoff. Both starts use an illustrative left pattern 0.55 NM from centreline. Power remains available for a go-around or another lap.
 
@@ -74,8 +73,8 @@ own authority, all of it at rotation speed and less as dynamic pressure grows; i
 brake or trim rocker stays held when the page is hidden or loses the window. Keyboard:
 arrows stick, W/S throttle, A/D rudder, B brake, `[` `]` trim, G/Y flaps, Space pause, C view, F runway or final,
 Q autopilot, P replay, M menu. The Menu has everything else (aircraft, place, time of day, the sky, layers,
-quality, benchmark), the full key list and the data credits. On the launcher, 1, 2 and 3 open Airplane, Sky and
-Orbit. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|bkl|nyc|conus`, `?mode=observe`, `?mode=orbit`,
+quality, benchmark), the full key list and the data credits. On the launcher, 1 and 2 open Airplane and
+Orbit. URL parameters: `?mode=flight`, `?vehicle=sr71`, `?place=kbab|bkl|kjac`, `?mode=orbit`,
 `?tier=low|medium|high`. A query of only a tool flag still opens the airplane.
 
 **Run it locally.** The page needs no build:
@@ -90,9 +89,9 @@ python3 -m http.server -d web 8000     # then open http://localhost:8000/
 Any static host can serve `web/` as it is (`docs/serving.md`).
 
 **Run the gate.** `./check.sh` runs formatting, lints, the Rust and Node tests, the WebAssembly build and the
-cross-target replay fingerprints (minutes). `./check.sh --browser` adds the headless-Chromium flights, layout,
-budget and observer checks (25 to 40 minutes). Needs Rust with `wasm32-unknown-unknown`, Node 22 or newer, and for
-`--browser` Python 3 with Playwright, numpy and Pillow. The Tape extensions run too when `TAPE_DIR` (a checkout of
+cross-target replay fingerprints (minutes). `./check.sh --browser` adds the headless-Chrome flights, layout,
+budget and page checks on this machine's GPU (25 to 40 minutes). Needs Rust with `wasm32-unknown-unknown`, Node 22 or newer, and for
+`--browser` the installed Chrome and Python 3 with Playwright, numpy and Pillow. The Tape extensions run too when `TAPE_DIR` (a checkout of
 [ivarvong/tape](https://github.com/ivarvong/tape) at `5c36a87`) and `NODE25` (a Node 25 binary) are set.
 `HANDOFF.md` is the current state: what is verified, what is wrong, what is next.
 
@@ -153,36 +152,10 @@ Each layer depends only on the ones above it.
 | A flight | `session.rs`, `log.rs` | One vehicle in one world; the self-describing flight log and replay |
 | Boundary | `ffi.rs` | WebAssembly exports |
 | Data | `earth.rs`, `terrain.rs`, `c172/` | WGS84 rotating Earth with J2; baked terrain tiles; the Cessna 172P ("The Cessna 172P") |
-| Host | `web/sim-host.js`, `world.js`, `sky.js`, `aids.js`, `render.js`, `layers/`, `index.html` | Core loading, recording, replay; the baked world and its geodesy; live Sun and Moon; what a pilot sees of an airport; the WebGL scene as layers; input |
+| Host | `web/sim-host.js`, `world.js`, `sky.js`, `aids.js`, `lab/hero/`, `index.html` | Core loading, recording, replay; the baked world and its geodesy; live Sun and Moon; what a pilot sees of an airport; the WebGPU scene; input |
 | Bake | `bake/bake.py`, `bake/verify.py`, `bake/vendor_ephem.sh` | Public source data in, immutable world files out |
 
-## Scene layers
-
-The scene is a stack of layers ordered by what a VFR pilot needs. Every layer keeps the same contract:
-
-1. **One public source and one bake product**, recorded with its provenance in `world.json`.
-2. **One render pass** (`web/layers/<id>.js`) behind one interface, `{ id, label, source, draw(frame) }`,
-   that can be switched off without affecting the others. Passes allocate when created, not per frame.
-3. **At least one test phrased as a pilot task**, headless where possible.
-
-`render.js` keeps the registry: the page lists and toggles it (the Layers button, keys 1 to 9, and
-`sim.layers()` / `sim.layer(id, on)` for checks).
-
-| Layer | Source | Bake product | Pass | Pilot-task tests |
-|---|---|---|---|---|
-| Sky | JPL DE440 via `@ephem/core`; atmosphere after Hillaire (2020) | `de440-*.bin` | `layers/sky.js` | `smoke.mjs`: the Sun and Moon agree with the live ephem API. `test/gfx.test.mjs`: zenith bluer than the horizon, the Sun reddens as it sets, the Moon's phase from the geometry matches the ephemeris |
-| Terrain | USGS 3DEP 1/3", NOAA GEOID18; for drawing near the airport, USGS 3DEP 1 m | `*.simtile.bin`; `finedem-*.webp` | `layers/terrain.js`, `layers/terrain-fine.js` | `tests/terrain.rs`: the tile reproduces FAA runway elevations; take off from 16 over real terrain. `test/cdlod.test.mjs`: the quadtree tiles its region, neighbours differ by one level, the scene map within 1 cm. `bake/verify.py`: the 1 m DEM at the 16 threshold within 0.5 m of NASR's elevation |
-| Aerial imagery | USDA NAIP (NY 2019, CT 2023) via USGS The National Map | `imagery-*.json` + `imagery-*/` WebP tiles | the terrain pass's albedo (`layers/imagery.js` streams) | `test/real.test.mjs`: pyramid addressing, level blending, streaming order, page tables; the photo's grid is the scene's at the 16 threshold. `bake/verify.py`: the painted threshold in the photo within 1.0 m of NASR's (level 7). `browser_check.py`: the photo changes the ground, streams to level 7 on final, and its paint lies under ours 400 m out |
-| Runways (the airport's pavement) | FAA AIS Airport Mapping outlines; FAA NASR runway ends, widths, surface and treatment | `airport-*.json`, `runwaytone-*.webp` | `layers/airport.js` (the ground is drawn by the terrain pass; this switch is its pavement) | `test/runways.test.mjs`: the runway a pilot lands on runs from the FAA's 16 threshold to 34's, on the ground. `test/airport.test.mjs`: the outline holds every runway end and not the infield; the drawn ground is the physics surface within 1.5 cm. `bake/verify.py`: the FAA's runway polygons against NASR's ends and widths |
-| Markings | FAA NASR marking codes; AC 150/5340-1M; taxiway lines from the FAA outlines and the photo | `world.json` runway ends, `airport-*.json` | `layers/airport.js` | `test/aids.test.mjs`: on final to 16 the pilot sees the Figure A-1 markings; 29's displaced threshold. `test/airport.test.mjs`: paint coverage and edges where the AC puts them; four lines at each holding position. `bake/verify.py`: holding positions found in the photo at AC 150/5300-13B's 250 ft |
-| Lights | FAA NASR lighting and VGSI codes; AC 150/5340-30J, AC 150/5345-28H; photometry AC 150/5345-46F, steps JO 7110.65 | `world.json` runway ends | `layers/lights.js` | `test/aids.test.mjs`: two red and two white on the glide path, all white high, all red low; light colours from the codes. `browser_check.py`: the page's PAPI shows two red, two white from the final-approach start. `test/light.test.mjs`: beams 1 in the main beam and 0.1 on the 10 % curve, night steps for clear weather, RAIL 1,600 to 2,400 ft out |
-| Land cover | MRLC Annual NLCD Collection 1.2 (2025) | `landcover-*.simgrid.bin` | the terrain pass: the photo's season, the fallback's materials | `test/surroundings.test.mjs`: Kensico is open water, the runway developed land, the histogram is a suburban county's. `browser_check.py`: it changes the ground (trees off) |
-| Water | USGS NHD waterbodies and areas | `water-*.simvec.bin` | `layers/water.js` | `test/surroundings.test.mjs`: over Kensico Reservoir a pilot is over water at its published level. `browser_check.py`: Rye Lake's pixel is water-coloured by day |
-| Roads | Census TIGER/Line 2025 primary and secondary roads | `roads-*.simvec.bin` | `layers/roads.js` | `test/surroundings.test.mjs`: I-684, I-287, I-95 and the Merritt pass within 30 m of FHWA bridge records that carry them; every road piece lies on the drawn mesh |
-| Night lights | TIGER/Line 2025 local streets (S1400) and roads, NLCD developed classes | `streets-*.simvec.bin` (placed at load) | `layers/night.js` | `test/surroundings.test.mjs`: on after civil twilight, denser over more built-up land, the same every run. `browser_check.py`: lights appear at night and not by day. `test/light.test.mjs`: about 3 lux along a lit residential street (IES RP-8), nothing above the horizontal from a full-cutoff head. `bake/verify.py`: street length, none at the runway |
-| Stars | Yale Bright Star Catalogue, 5th ed. (NASA HEASARC) | `stars-*.simstar.bin` | `layers/sky.js` | `test/light.test.mjs`: Meeus's sidereal-time and precession examples; Polaris at the latitude, Sirius rising in the east-south-east. `bake/verify.py`: Sirius the brightest, Polaris nearest the pole |
-| Clouds | none yet (procedural fair-weather cumulus; parameters for a METAR) | (noise built at load) | `layers/clouds.js` | `test/real.test.mjs`: phase functions integrate to 1, steps conserve energy, the noise is the same every run and tiles. `browser_check.py`: the layer draws and switches off, soft edges (no neighbouring sky pixels more than 40 levels apart in a thousand), the tiers' march targets |
-| Trees and buildings | USGS 3DEP lidar (NY 2018 project, flown 2019; CT 2016); FEMA/ORNL USA Structures | `objects-*.simobj.bin`, `buildings-*.simbld.bin`, `canopy-*.simgrid.bin` | `layers/objects.js`, `layers/buildings.js`, `gfx/forest.js`, `gfx/canopy.js` | `test/real.test.mjs`: decoded exactly, denser on NLCD forest than downtown, none within 50 m of a runway, under 1 % of crowns over NHD water; the crown mesh is closed. `test/things.test.mjs`: tree forms, impostor directions, the forest's index, roof template, derived trees. `bake/verify.py`: median height and runway clearance; buildings' ridges, runway clearance; canopy against the window's 1 m analysis and NLCD. `browser_check.py`: drawn only from the products |
+## The world's data
 
 ### The airport environment
 
@@ -193,7 +166,7 @@ approach lights, REIL, centreline and touchdown-zone lights, the visual glide sl
 threshold crossing height, displaced thresholds, the beacon's colour and schedule, and remarks verbatim.
 A code the layout does not define keeps `"meaning": null`.
 
-`web/aids.js` is the pure model of what the pilot sees (no WebGL): markings as polygons, lights with the colour
+`web/aids.js` is the pure model of what the pilot sees (no GPU): markings as polygons, lights with the colour
 seen from each end, and the PAPI. Every figure in it cites its paragraph; values read off a drawing are marked
 APPROXIMATE, values picked inside a published range CHOSEN, and display-only values CALIBRATED.
 `node --test test/` runs its tests against the real baked HPN data.
@@ -265,664 +238,10 @@ leaf-off returns reached the ground. Median tree 22.0 m (95th percentile 31.5 m;
 bare-earth tile. Buildings under dense trees are often missed (their roofs return too few single returns): 4,352 is
 fewer than the area has.
 
-- **Water** (`layers/water.js`). Lakes and the Sound are what a pilot finds first from the air, and Kensico Reservoir and Rye Lake lie
-  under the final approach to runway 16. Each body is a flat surface at its own level on the curved Earth (triangulated with holes, then
-  cut to edges under 1 km so a chord never sags more than 2 cm below it). Levels come from the 3DEP tile, which is hydro-flattened: the
-  90th percentile of the nodes two posts inside the shore. Kensico and Rye Lake come out at 108.1 and 108.0 m above sea level against a
-  published 354 ft (107.9 m), the Sound at -0.04 m. Its shading is described under Rendering (Cox and Munk glint as a microfacet BRDF
-  for a CHOSEN 2 m/s breeze, Fresnel reflection of the sky and clouds, filtered ripples). Under the water, the drawn lake bed is lowered 4 m
-  (`drawnTile`): the hydro-flattened DEM is at the water's level and shore triangles would otherwise poke through in a staircase. Since
-  slice 6 the bank nodes next to water are lowered too (0.5 m below the level, within one node of water in the fine mesh, one coarse cell
-  outside it), because a bank node at the level raised whole shore triangles over the water; that strip is drawn as wet ground. Physics
-  never sees this. Against the ground it lies on, the water moves towards the eye along each line of sight by more than the 24-bit depth
-  buffer resolves there, so it never fights the terrain and stays where it is on screen.
-- **Roads** (`layers/roads.js`). The highways are the lines a pilot follows and reports by. Ribbons 14 m wide for S1100 (one carriageway
-  of a divided highway: three 3.7 m lanes and a shoulder) and 8.5 m for S1200, never thinner than 1.5 pixels (thinner roads are drawn
-  fainter instead of thinner), fading out by class beyond 7 to 13 km (secondary) and 16 to 24 km (primary) so far roads do not shimmer.
-  Each line is cut wherever it crosses an edge of the terrain mesh as drawn (rows, columns and the cells' diagonals, of the fine or the
-  coarse mesh) and given that mesh's height there, so it lies exactly on the ground it is drawn over.
-- **Land cover** (tints the terrain pass). Woods, towns and open land are how a pilot reads the ground between the lines. The terrain
-  shader reads one filtered RGBA texel per fragment: the class's display colour and its impervious fraction. There is no extra pass;
-  the layer switch tells the terrain pass whether to use them. Since slice 6 the texel holds materials, not colours (see Rendering).
-- **Night** (`layers/night.js` and the terrain pass). After civil twilight (Sun below -6 degrees; a ramp from -5 to -7) roads and towns
-  light up: points every 110 m along primary roads that are not parkways and every 140 m along secondary roads, and points scattered over
-  developed land at 0.16 per node times the class's impervious fraction (NLCD: 10, 35, 65 and 90 per cent for classes 21 to 24); developed
-  land also glows faintly in proportion to the same fraction. All of it is illustrative, labelled so in the code: no public inventory of
-  luminaires exists. The Westchester and Connecticut parkways are left dark, as they are largely unlit.
-
-Slice 5's draw cost of these layers, before the rendering foundation (slice 6 replaced the shading; its counts are under Rendering):
-
-| Layer | Draw calls | Vertices | Triangles or points | Per-fragment work |
-|---|---|---|---|---|
-| Terrain (before) | 2 | 110,117 | 218,370 triangles | lighting, haze |
-| Land cover | 0 (in the terrain pass) | 0 | 0 | one filtered texture read (901 by 901 RGBA, 3.2 MB) |
-| Water | 1 | 7,732 | 7,883 triangles | Fresnel, two Cox-Munk lobes (`exp`, a few `pow`), three ripple cosines near the eye, haze |
-| Roads | 1 | 65,044 | 64,342 triangles, blended | lighting, edge antialiasing, haze |
-| Night lights | 1, at night only | 27,158 | 6,973 road and 20,185 town points, additive | a disc falloff (`exp`) |
-
-Slice 5's timing (before slice 6, which has not been timed this way). Timing here is only possible on SwiftShader, Chromium's CPU renderer, which says little about a phone's GPU.
-`SIM_FRAME_COST=5 python3 -I browser_check.py` measures the median interval between animation frames with the camera still,
-alternating each layer on and off five times at 1280 by 800: about 220 ms a frame with everything on, by day and by night.
-Each layer's cost (median, and range over the five) was within the noise or close to it: by day land cover +0 ms (-7 to +39),
-water +17 ms (+9 to +25), roads +14 ms (-5 to +17), night lights (not drawn by day) -11 ms (-22 to -1); by night land cover
-+11 ms (-46 to +17), water +0 ms (-58 to +45), roads +27 ms (+14 to +50), night lights -3 ms (-39 to +33). Summed, the medians
-are about +20 ms by day and +35 ms by night, 10 to 15 per cent of a frame, with noise of the same size. No claim about 60 fps on an
-iPhone or an M3 Mac follows from this, and none has been measured on one.
-
-### The ground and the airport (slice 8)
-
-What the pilot stares at for the last minute of every flight. Three products are new, one changed; each is
-content-addressed, listed in `world.json` with source, date, terms and bounds, checked by `bake/verify.py` against
-facts independent of it, and rebaked from cached inputs (`python3 -I bake/airport.py web/world`, then
-`bake/imagery.py`, then `bake/terrain_fine.py`; inputs under `bake/inputs/`, not in git; `airport.py` needs `shapely`
-at bake time only).
-
-| Product | Source, date, terms | Contents | Size |
-|---|---|---|---|
-| `airport-<sha12>.json` | FAA Aeronautical Information Services, Airport Mapping feature services `AM_Runway`, `AM_Taxiway`, `AM_Apron`, `AM_Stopway`, `AM_Building`, `AM_Wind_Indicator`, `AM_Beacon` (ArcGIS Online, owner AeronauticalInformationServices_FAA; "Current Effective Date: 0901Z 07 Aug 2025 to 0901Z 02 Oct 2025" as the services state it). Terms, verbatim: "The data provided is for public use. See FAA DATA DISCLAIMER." (U.S. Government work) | 109 paved polygons with their designators (2 runways, 82 taxiway pieces, 23 aprons, 2 blast pads); the paved outline (NASR's runway rectangles and every AM polygon, unioned, gaps under 0.3 m closed, 5 cm simplification: 0.62 km2); **derived**: 62 taxiway centrelines (medial axis of the taxiways' union, Blum 1967, rasterised at 0.25 m, spurs pruned, smoothed, carried to the runway edge where fillets split them) and 21 runway holding positions (each where the yellow band of AC 150/5340-1M Figure A-18 peaks in the NAIP photo along the centreline, 30 to 110 m from the runway's centreline: all 21 found in the photo, median 76.5 m against AC 150/5300-13B Table 3-8's 76.2 m); 42 airport buildings, 4 wind cones, the beacon (carried, not drawn) | 84 KB (first frame) |
-| `runwaytone-<sha12>.webp` | USDA NAIP NY 2019 (0.6 m) at level 8, resampled into each runway's own frame every 0.5 m | Each runway as photographed, its paint taken out: a morphological top-hat (Serra 1982) finds paint narrower than 12.5 m across or along, yellow lead-off lines by relative yellowness, aircraft as compact dark blobs; filled by Telea (2004) inpainting. What remains is measured: rubber, patches, paving lanes, weathering. Median linear luminance recorded per runway (the albedo scale) | 37 KB |
-| `finedem-<sha12>.webp` | USGS 3DEP 1 meter DEM: NY_FEMAR2_Central_2018_D19 (published 2024-01-04) and, where New York has no data, CT_Statewide_C16 (2021-11-17), COGs read by range request; NAVD88 to ellipsoidal with the tile's own GEOID18 lattice. Public domain | The 1 m surface averaged onto the tile's grid at 1/12 of its node spacing (2.57 x 1.94 m) over 192 x 192 nodes (5.9 x 4.5 km, airport-centred), stored as its difference from the tile's bilinear height in 0.1 m steps (std 0.70 m, 1st-99th percentile -2.1 to +2.2 m, none clipped), lossy WebP q95 (encoding error 0.08 m rms, 0.74 m worst). At NASR's 16 threshold: 133.74 m NAVD88 against NASR's 133.81 m | 325 KB (after the first frame) |
-| `imagery-<sha12>` (changed) | as slice 7, plus NAIP NY 2019 at level 8 | Level 8 (0.45 x 0.34 m, the photo's own 0.6 m) within 110 m of each runway centreline and 150 m past each end: 153 tiles. On the FAA taxiway, apron and stopway polygons (never the runways, whose paint the registration check measures) at levels 5 to 8, parked aircraft, vehicles and their shadows are taken out (pixels more than 24 grey levels from the pavement's 20 m median, connected, 4 m2 or more and not thin paint), and the yellow taxiway lines (the scene paints its own); Telea inpainting. Apron paint stays: it is real and the scene has no other source for it | +0.53 MB of tiles |
-
-New York State's 2023 Westchester orthoimagery (orthos.its.ny.gov, leaf-off, 15-30 cm) was reachable, but its
-`licenseInfo` is a warranty disclaimer ("The State of New York ... makes no representations or warranties ... The User
-accepts the Data provided "as is" ...") with Westchester County GIS named as a source, not a public-domain dedication
-or an open government licence: it is not used.
-
-**The ground the wheels touch, on the physics surface.** The core's ground is the bilinear interpolation of the 1"
-heights (`core/src/terrain.rs`), which no triangle mesh of the grid reproduces: two triangles per cell depart from it
-by a quarter of the cell's twist (h00 - h10 - h01 + h11: median 0.2 m, up to 5.7 m around the airport). Every cell
-within 45 m of pavement (2,505 cells; CHOSEN: past the edge of a 150-ft runway's graded safety area) is drawn by
-`layers/airport.js` instead of the terrain mesh, cut into n x n sub-cells at the core's own bilinear heights with n
-chosen per cell so that the departure |twist| / 4n^2 stays under 5 mm on cells with pavement and 1 cm on grass
-(`web/airport.js groundMesh`; 51,805 vertices, 66,344 triangles). Measured (`test/airport.test.mjs`, 3 x 3 points in
-every triangle against `tile.ground` at the same latitude and longitude): **worst gap 1.03 cm (on grass), under 5.4 mm
-on any cell with pavement**. Physics is unchanged; the trade is that the drawn airport is the 1" surface's shape: real
-1 m relief (crowned runways, ditches, swales) is not drawn where wheels can touch. **A later slice should move physics
-to the finer surface** and draw that instead.
-
-**Pavement** (`gfx/pavement.js`, every number cited or CHOSEN in the code). The edge: a signed distance field of the
-outline (1 m texels, built at load; Green 2007), antialiased over its own screen derivative, so edges stay crisp from
-the threshold to five miles. The shade, measured: on a runway its tone image (above), elsewhere the cleaned photo;
-with the markings layer off, the runways show the photo itself (its paint included, for checking registration); all
-scaled so that the runways' median is aged asphalt's albedo 0.12 (Oke 1987's 0.05-0.20), concrete where the photo is
-1.45-2 times that. Detail, ILLUSTRATIVE: aggregate stones and grit (a code-generated 512 x 512 cellular texture over
-0.4 m, two rotations), mottling at 0.2-1 m, stains at 38 m, crack sealant on some cell borders of a 7 m network,
-longitudinal paving joints every 25 ft, transverse saw-cut grooves (FAA Item P-621: 1/4 x 1/4 in at 1-1/2 in, to
-within 10 ft of the edges; NASR treatment GRVD), rubber streaks in each touchdown zone along the gear tracks and
-single tyre marks near the eye, concrete slab joints at 20 ft on concrete aprons. A GGX lobe for the Sun and the sky's
-Fresnel reflection (roughness 0.9 asphalt, 0.6 paint). `u_wet` (0 now) darkens and smooths it for weather later.
-Every periodic or thin feature is evaluated as its exact coverage of the pixel's footprint along its own coordinate
-(a box filter of a pulse train, Heckbert 1989), faded to its mean as the footprint nears a period (a box filter's
-sidelobes beat into moire there); the runway at a grazing angle does not shimmer.
-
-**Paint** (`web/airport.js`, `layers/airport.js`). Runway markings are `aids.js runwayMarkings` unchanged (AC
-150/5340-1M), laid into one atlas in each runway's frame (0.5 m along by 0.25 m across): R the paint's signed distance
-(sharp near the eye at any magnification), G its exact coverage (4 x 4 samples a texel, mipmapped, anisotropically
-filtered, used once a pixel spans more than about 0.3 m), B the runway's tone. Paint is a thin film: the aggregate
-shows through, edges are ragged by 1.5 cm, it greys with dirt and wears under rubber (albedo 0.55, weathered). At an
-intersection the longer runway's paint wins (CHOSEN; the crossing runway's markings stop at its edge). Taxiway lines
-(AC 150/5340-1M 4.2) are ribbons over the ground with their exact coverage across and their dashes along: centrelines
-6 in wide on the derived centrelines; at each holding position four 12-in lines with 12-in spaces, the runway-side
-pair dashed 3 ft on, 3 ft off (Figure A-18); enhanced centrelines for 150 ft before it (6-in dashed lines 6 in either
-side, 9 ft on, 3 ft off: APPROXIMATE, read off Figure A-17); clipped by the outline. No taxiway edge lines or
-signs: no public data says where they are (AC 150/5340-18 signs need positions).
-
-**Fine terrain** (`gfx/cdlod.js`, `layers/terrain-fine.js`): a CDLOD quadtree (Strugar 2009) over the 1 m product's
-region, 8 levels from 1.5-node leaves of 18 x 18 quads (one vertex per sample) to the whole region, one instanced
-draw (two: nodes that overlap the wheel cells use a variant that discards them per cell); vertices morph towards the
-coarser grid over the last 30 % of each level's range (150 m doubling on high, 90 m on medium; off on low), so there
-are no cracks or pops between levels. Height: the tile's bilinear height plus the residual, whose weight is 0 on the
-wheel cells' nodes, on water and lowered banks and within 4 nodes of the region's edge (rising over 3 nodes), so the
-fine terrain meets the airport's ground and the 1" mesh outside exactly at their nodes (skirts cover what the coarse
-levels leave). The residual is read at the vertex spacing's mip, normals by central differences at that spacing.
-The 1" mesh's cells inside the region are drawn only until the product has arrived. Roads lie on it (their vertex
-shader reads the same height, `FINE_HEIGHT_GLSL`). Terrain shadows are still the 1" horizon map.
-
-**The photo's season** (`layers/terrain.js`, `gfx/season.js`): bare broadleaf woods keep each crown's own light and
-shade against its neighbourhood at a mean albedo of 0.075 (slice 7 clipped it flat); grass goes dormant from mid
-October to mid December (0.41 green on 26 November, was 0.6). Turf detail for grass at every distance, each octave
-fading through its own mipmaps: clumps of about 25 cm, blades and stems at 3-15 cm, patches at 17, 61 and 233 m, some
-greener and some straw (ILLUSTRATIVE). Just outside the pavement's edge the grass reads the photo 2.5 m further out,
-so the photo's own pavement edge (a metre off, blurred) does not show as a grey fringe.
-
-**Not done.** The photo's own shadows are not removed with the lidar surface model (NAIP records the date, not the
-time; the slice-7 lift remains); New York and Connecticut still differ in texture (the colour match of slice 7
-stands); no 3D grass; no taxiway edge lines, signs or apron markings beyond the photo's.
-
-**Hooks for other layers.** Every ground surface (terrain, fine terrain, the airport's ground and paint, roads) is lit
-by `surfaceLight` / `surfaceSpecular` in `gfx/surface.js`; object shadows go in `sunVisibility` there (one line, marked).
-`terrain.heightAt(i, j)` gives the drawn height including the fine terrain (for placing objects); `FINE_HEIGHT_GLSL`
-and `fineTerrain.bind` give it to a vertex shader.
-
-**Cost** (`sim.inspect`, desktop, numbers16 and final300 views; the phone's medium tier in brackets).
-
-| | low | medium | high |
-|---|---|---|---|
-| Airport ground: draw calls, vertices, triangles | 1; 51,805; 66,344 | same | same |
-| Taxiway lines | 1 draw; 10,148 vertices | same | same |
-| Fine terrain | not drawn (the 1" mesh is) | 1-2 instanced draws, 102-115 nodes x 433 vertices / 792 triangles: 44-50 K vertices, 81-91 K triangles | 192-250 nodes: 83-108 K vertices, 152-198 K triangles |
-| Roads | 78,202 vertices (was 65,044: pieces of 4 m inside the fine region) | same | same |
-| Texture reads, a pavement fragment | about 26: field 1, paint atlas 2, micro-texture 12, detail 2, photo 5 off the runways, lighting 4 | about 29 with the specular sky | same |
-| Texture reads, a grass fragment | about 19 as slice 7 | about 28 (turf detail 7, near grain 2) | same |
-| Fine terrain, a vertex | | 5 heights x (4 texelFetch + 2 reads) = 30 | same |
-
-GPU memory added (exact, from the formats, all tiers): the airport's ground 1.04 MB vertices + 0.80 MB indices; the
-pavement field 1620 x 2128 R8 = 3.45 MB; the paint atlas 4001 x 416 RGBA8 with mips = 8.88 MB; the micro-texture
-512 x 512 RGBA8 with mips = 1.40 MB; taxiway lines 0.49 MB; fine terrain 2305 x 2305 R8 with mips = 7.08 MB, weights
-0.07 MB, node grid and instances 0.03 MB; the imagery page tables grow from 60 KB to 240 KB (level 8). In all about
-**23 MB**, the same on the phone (the largest, the paint atlas, could drop to 2 channels and a separate tone at 0.5 m
-for 3.4 MB less). Physics memory and the 1" tile are unchanged.
-
-**Downloads.** First frame: + the airport product, 84 KB. After it: the runway tone 37 KB, the fine terrain 325 KB, level-8
-tiles 0.53 MB (streamed on demand near the runways). In all **0.98 MB added** (28.64 MB published against 27.69 MB),
-111 published files (was 94: 10 level-8 packs, 3 new products, the packs table unchanged in count).
-
-Screenshots (not in the gate): `python3 -I shots_ground.py <dir>` places the camera directly (`sim.pose`) at pilot eye
-height on 16's numbers, 20 ft in the flare, taxiing towards a holding position, 300 ft on final to 16 and to 34, three
-miles out, straight down over the ramp from 1,000 ft and over the state line from 2,000 ft, at noon, low Sun and dusk,
-desktop and phone; `SEQ=1` flies eight frames from two miles to touchdown with half a second of streaming between.
-### Objects everywhere, their shadows and the aircraft (slice 8)
-
-Two more products, made by `python3 -I bake/wide.py web/world --ro-cache <another bake/inputs>` (its header cites each step):
-
-| Product | Source, vintage, terms | Contents | Size |
-|---|---|---|---|
-| `buildings-<sha12>.simbld.bin` | FEMA / Oak Ridge National Laboratory USA Structures (FEMA's `USA_Structures_View` feature service, update of 13 September 2026; licence U.S. Government Works, per data.gov), with heights and roofs from the same 3DEP lidar | 113,028 footprints over the whole tile (112,265 USA Structures, 763 more found only by the lidar window's analysis), regularised into 137,172 oriented rectangles and 2,631 flat-roofed polygons. Roofs: 101,314 gable, 32,649 flat, 2,337 shed, 872 hip parts. Of the parts: 25,596 have height and roof form fitted to lidar points, 38,102 a measured height under a DERIVED form, 76,105 a DERIVED height (too few points, or a roof under trees); each part carries the flag. Roof colour from the NAIP tiles | 1.91 MB (2.55 MB as base64 JSON) |
-| `canopy-<sha12>.simgrid.bin` | USGS 3DEP lidar (the two projects above), EPT depth 9 (NY) and 7 (CT) over the tile, one level more in the window: 84.0 million points, 773 MB of LAZ read | 1,850 x 1,399 cells of 15 m: canopy height (MEASURED: highest first return above the ground returns; its median ratio to the tallest crown the 1 m analysis found in the same cells is 1.01, correlation 0.87), crown cover (DERIVED: the share of first returns off the ground, calibrated per 0.05 to the measured crowns' cover in the window) and the leaf-off ground share (the window's evergreen test calibrated the same way); from `bake/treemask.py` a third plane, the quarters of each cell closed to trees (u16 per cell) | 3.54 MB (4.72 MB), of which the third plane 1.07 MB |
-
-The USA Structures HEIGHT attribute is empty here, so every height is the lidar's or derived. The lidar points used outside
-the window are about 3.8 m apart: a typical house gets 5 to 15 points, enough for its height but not its roof's form.
-
-**Trees** (`gfx/trees.js`, `gfx/forest.js`, `layers/objects.js`). Eight forms generated at load by Weber and Penn's (1995)
-recursion: red and white oak (two: forest-grown and spreading), maple, tulip poplar, beech and birch, eastern white pine,
-eastern hemlock, spruce. 1,661 to 2,331 vertices each; trunk, limbs and branches as tapered tubes, twigs, leaves and needles
-as cards whose textures (twig sprays with buds, a leaf cluster, flat conifer sprays, pine tufts) are painted in code. The
-forms and their proportions are ILLUSTRATIVE; which form a tree gets is DERIVED: evergreen from the lidar's leaf-off test
-(and NLCD evergreen forest where it is borderline), then the form nearest its measured crown proportions, mixed after the
-FIA forest types for the county. Every tree is scaled to its measured height and crown radius. In the window: oak 64,313,
-spreading oak 17,704, maple 86,854, tulip poplar 38,817, beech and birch 47,656, white pine 6,270, hemlock 6,978, spruce
-4,639. Season: late November shows bare crowns (the twig cards) with oaks and beech keeping a share of brown, marcescent
-leaves; summer shows leaf clusters; the photo's crown colour tints foliage. Beyond the window, trees are DERIVED per 1 km
-cell from the canopy grid as the eye comes near (crowns of the window's own height-to-radius allometry filling the
-calibrated cover, the tallest at the cell's measured height), and dropped far behind. Within the tier's mesh distance a tree
-is its mesh; beyond, an octahedral impostor (Brucks 2018): each form rendered from 64 directions of the upper hemisphere
-into an atlas at 4 x 4 supersampling, holding premultiplied albedo, coverage, an octahedral normal, depth and the foliage
-fraction, re-rendered when the season moves; three frames blended per pixel, lit, shadowed and self-shadowed at runtime.
-Mesh-to-impostor and impostor-to-shell hand-overs use complementary thresholds of the same screen-space noise (no double
-density, no gap; checked frame to frame in `shots_things.py` SEQUENCE=1). Beyond the impostors the canopy is a surface
-(`gfx/canopy.js`): a 75 m height field raised by the measured canopy height where the cover is over 25 %, lit by its own
-slopes, coloured by the photo moved to the season. A light breeze sways near trees (illustrative).
-
-**No tree in water, on pavement or in a building** (`python -I bake/treemask.py web/world`, after `bake/lidar.py` and
-`bake/wide.py`; its header gives each rule). The lidar bake masks only the runways, and the canopy grid counts every
-first return off the ground, roofs included, in 15 m cells that straddle shores and walls. So the products are tested
-against the polygons the scene draws: NHD water, the FAA's runway, taxiway and apron polygons, the building footprints
-(USA Structures as drawn, the FAA's airport buildings, the lidar's own roofs) and the roads at their drawn width. A
-measured tree whose stem is within 1 m of one is dropped (9,370 of 273,231: 2,655 stood in water, 120 on airport
-pavement, 4,109 in footprints, 699 on drawn roads). The canopy grid gets a third plane, a u16 per cell with one bit per
-3.75 m quarter-of-a-side sub-cell that touches a polygon (or a local street, 3.5 m each side of TIGER's centreline):
-`deriveTrees` places nothing there, so derived trees reach within 3.75 m of a shore, and the far canopy weights each cell by
-its open share and ends where under half of the 75 m about a point is open canopy (at a straight shore, the shore). In
-cells a footprint touches, the roof's share is taken out of the cover and the height is capped by the footprint-free
-cells around (DERIVED). Derived trees over the whole tile: 2,782,330 before, of which 25,263 in water, 201,299 in
-footprints, 18,780 on drawn roads and 97,491 on streets; 2,144,505 after, none in any. The counts are in `world.json`
-(`treemask`), and `test/treemask.test.mjs` recomputes the zeros from the shipped files with the page's own placement.
-`--veg <npz>` adds a vegetation raster (NDVI from NAIP's near-infrared band): derived trees only where most of the
-sub-cell is vegetation, measured trees dropped where nothing under the crown is. Not yet baked with it.
-
-**Buildings** (`layers/buildings.js`). Footprints regularised to right angles after Sampath and Shan (2007): the minimum-area
-rectangle's orientation, then a cover by up to four largest rectangles of the outline rasterised at 0.5 m in that frame, or
-a polygon simplified to 2.5 m when rectangles cover under 80 %. Roof forms by least squares on the lidar points in each part
-(flat, shed, gable, hip; the simplest whose error is not much worse; Vosselman and Dijkman 2001); eave and ridge measured.
-Drawn as one instanced 36-vertex template per part, shaped in the vertex shader, with 0.35 m eaves on houses. Facades are
-ILLUSTRATIVE and painted in the fragment shader: storeys (2.9 m houses, 3.8 m others), windows with trim and a door on
-houses, ribbon windows on other buildings, rolling doors and corrugated cladding on airport buildings (within 450 m of a
-runway and over 500 m2), glass reflecting the sky by Fresnel, a seeded share of windows lit after dusk; filtered by their
-screen footprint. Roof colour from the photo, except where the summer photo shows a crown over the roof (green), which
-gets a shingle colour (DERIVED).
-
-**Shadows** (`gfx/shadow.js`). Cascaded shadow maps of the Sun, or of the Moon when the Sun is below -4 degrees and the
-Moon over 1 degree and 15 % lit, cast by trees (near meshes as they are; impostors as quads facing the light reading the
-frame nearest the light's direction, so a bare crown casts a dappled partial shadow), buildings and the aircraft, received
-by every surface: the shared `terrainShadow()` multiplies the terrain's horizon shadow by `objectShadow()`. Splits by the
-practical scheme from the ground's nearest distance to the tier's shadow distance; one depth atlas.
-
-**The aircraft** (`layers/aircraft.js`, `camera.js`). A Cessna 172P built in code from the TCDS 3A12 and POH dimensions
-(span 10.92 m, length 8.2 m, wheel track 2.54 m, propeller 1.905 m; tested), with the core's gear and eye positions.
-Views (key C, or the menu's View button; `sim.camera()` for checks): **cockpit** (the airframe around the pilot's eye:
-cowl, glareshield and panel, windshield frame, doors, the high wing and its struts through the side windows; the glass is
-not drawn from inside), **chase** (behind and above, following the heading) and **eye** (no airframe). The airframe in the
-cockpit view is drawn with its own 5 cm near plane and its depth squeezed in front of the world. Over the glareshield the
-view is 9.5 degrees down (the seat raised; the core's eye point sits about 0.25 m lower above the ground than a real 172
-pilot's, so the model's propeller clears the ground by 9 cm instead of 28). Elevator, ailerons and rudder deflect with the
-controls the core was given (schema names, TCDS travel); the propeller is a disc whose two blades are drawn analytically
-and blurred over a 1/60 s shutter at the estimated RPM (sharp smears at idle, a faint disc at cruise). Its shadow
-converges on its wheels in the flare. After dusk a landing light (100,000 cd, 14 degrees, CHOSEN) lights the ground
-ahead through the same shared shading function. `browser_check.py` checks, on a phone held upright on final, that the
-runway threshold stands above the sill.
-
-**Per frame, counted** (`sim.inspect('objects' | 'shadows' | 'aircraft')`, on final 1,460 m out by day, cockpit view;
-headless measurement on this machine, not a device):
-
-| | low | medium (desktop / phone 393 x 852) | high |
-|---|---|---|---|
-| Trees as meshes (within) | none | 166 (90 m) | 511 (170 m) |
-| Trees as impostors (within) | none | 32,881 / 25,691 (2.1 km) | 80,298 (3.5 km) |
-| Tree vertices (mesh + 4 per impostor) | 0 | 449,956 / 421,196 | 1,291,168 |
-| Buildings drawn (within, draw calls) | 886 (2.5 km, 14) | 3,552 / 2,035 (4.5 km, 30 / 21) | 8,900 (7 km, 55) |
-| Objects' draw calls, scene / shadow pass | 14 / 5 | 48 / 48 (phone 37 / 48) | 83 / 94 |
-| Shadow maps | 1 x 1024, to 400 m | 2 x 1536, to 1.2 km | 3 x 2048, to 2 km |
-| Canopy shell | not drawn | 169,620 triangles beyond 1.7 km | the same beyond 2.8 km |
-| Aircraft | 6,488 triangles, 2 draw calls | same | same |
-
-Slice 7's medium tier drew 1.70 million crown vertices plus 0.30 million contact-shadow vertices and high 3.16 + 0.55
-million; now medium draws 0.45 million tree vertices and high 1.29 million, with real branches near the eye.
-
-**GPU memory added** (exact from the formats): impostor atlas (two RGBA8 textures with mips) 22.3 MB high, 12.6 MB medium;
-the forms' meshes 0.85 MB; measured tree instances 9.50 MB (36 bytes each, replacing slice 7's 12.0 MB); derived tree
-instances 36 bytes each, generated as needed (3.4 MB for 94,201 trees on medium, up to 11.6 MB for 321,896 on high, around the airport);
-buildings 6.58 MB of instances and 7.95 MB of polygon mesh (replacing slice 7's 15.5 MB); canopy shell 4.52 MB; shadow
-atlas 2.1 MB low, 9.4 MB medium, 25.2 MB high. On the phone's medium tier: about 56 MB against slice 7's 27.5 MB for trees
-and buildings.
-
-**Downloads.** 4.41 MB of binary added (5.89 MB as base64 JSON), all after the first frame (`world.later`).
-
-**Known limits.** Device frame rates are unmeasured (SwiftShader only). The derived trees' positions are seeded, not
-measured. Species are a plausible mix, not an inventory. Facades, colours of walls and lit windows are illustrative. The
-cockpit's instruments are drawn into a 3D panel since slice 10 (Aircraft, cockpits and benchmark mode). The cockpit's sill covers the lower part
-of the frame as in a 172; the eye view removes the airframe. Footprint regularisation is greedy; curved buildings stay
-polygons. Low tier loads the tree and canopy data but draws no trees. Trees are alpha-blended (since the phone pass; see
-"The phone"), unsorted within a cell: where two translucent crowns overlap the farther one drawn second can be hidden
-behind the nearer one's haze.
-
 ## Rendering
 
-The scene is rendered in physical units (illuminance in lux, luminance in cd/m2), each pass writing luminance
-multiplied by the frame's exposure ("pre-exposed", Lagarde and de Rousiers 2014, so values stay in half-float range),
-into a linear HDR target that is tone-mapped once. Code: `web/render.js` (frame, uniform block), `web/gfx/` (pure
-models and the GPU passes), `web/layers/` (what is drawn). Every constant is either cited or marked CHOSEN in the code.
-
-### The frame, in order
-
-| # | Pass | Target, format, size | When |
-|---|---|---|---|
-| 0 | Transmittance table (40 steps per texel) | RGBA16F 256 x 64 | once at load |
-| 0 | Multiple-scattering table (64 directions x 20 steps) | RGBA16F 32 x 32 | once at load |
-| 1 | Sky-view table: 30 steps per texel, Sun and (when up) Moon | 192 x 108 (+2 wrap columns) of the shared RGBA16F 800 x 142 sky texture (`u_sky`) | every frame |
-| 2 | Aerial-perspective table: 48 azimuths (+2 wrap columns) x 32 elevations x 16 distances to 90 km, 12 steps | 800 x 32 of the same texture | every frame |
-| 3 | Terrain shadows: horizon test towards the Sun and the Moon, up to 32 height fetches each | layer 0 of the RGBA8 901 x 901 x 3 ground array (`u_ground`; layers 1 and 2: the terrain's normal, the land cover) | when either has moved 0.1 degrees (about every 24 s for the Sun) |
-| 3a | Imagery tiles arriving: decode (createImageBitmap), upload to a scratch 256 x 256 sRGB texture, mipmaps, 4 copies into a cache layer; page tables rewritten | SRGB8_ALPHA8 array, R16UI mip chain (its finest level also carries the finest resident level per cell) | at most 4 (high), 3 (medium), 2 (low) tiles a frame, only while tiles arrive |
-| 3b | Clouds: ray march (2 targets) then temporal resolve | RGBA16F + RG16F, then RGBA16F ping-pong; march at scene x 0.5 (high), x 0.25 (medium); history at scene x 0.5 on both (medium upsamples 2 x 2 over four frames) | every frame, medium and high |
-| 4 | Scene: opaque layers (terrain with the photo, water, roads, runways, paint, buildings, tree shadows, trees), then the sky where nothing was drawn, then lights and the clouds' composite | RGBA16F + DEPTH24, 4x MSAA (low: none), scene scale x canvas | every frame |
-| 4a | Depth resolve (blitFramebuffer), then screen-space occlusion for the next frame's surfaces: linear depth, ambient occlusion and contact shadows, filter and accumulation over frames (`gfx/occlusion.js`, `docs/render-buffers.md`) | DEPTH24 texture, scene size; R32F, RG8 and RGBA8 ping-pong at scene x 0.5 | every frame, high |
-| 5 | MSAA resolve (blitFramebuffer) | RGBA16F, scene size | medium, high |
-| 6 | Bloom: n downsamples (13 taps, the first Karis-weighted) and n - 1 tent upsamples added upwards | RGBA16F, 1/2 to 1/2^n | n = 4 medium, 6 high |
-| 7 | Composite to the canvas: bloom (3 %), scotopic shift, chromatic adaptation, tone curve, sRGB, dither | canvas (RGBA8) | every frame |
-
-**Samplers.** No program uses more than 12 (`gfx/gl.js SAMPLER_LIMIT`; a WebGL 2 fragment shader is sure of 16, and a
-phone has exactly that). The ground's programs were at 15 and 16 until 6 December; three merges brought them to 12:
-the terrain's shadow, normal and land cover as layers of one array, the sky-view and aerial tables in one texture, and
-the photo's finest-level map in the page table's spare bits. The gate counts every linked program
-(`budget_check.py`, "samplers"), and `test/samplers.test.mjs` holds the shared GLSL's own count. What a new pass may
-add: `docs/render-buffers.md`, "Samplers".
-
-Without float colour buffers (neither `EXT_color_buffer_float` nor `EXT_color_buffer_half_float`, or a format that
-does not complete a framebuffer), the same passes write RGBA8: every scene pass applies the display transform itself
-(`#define LDR`), the tables are packed x / (1 + x), and there is no bloom. The canvas itself is created without
-antialiasing or depth; MSAA is on the scene target (`gl.getInternalformatParameter` gives the sample counts).
-`?ldr=1` forces this path on a device that has float targets.
-
-### Units and exposure
-
-- **Sun**: 133.8 klx above the atmosphere (Darula, Kittler and Gueymard 2005), attenuated by the model's transmittance to
-  the eye. **Sky**: its illuminance on a horizontal surface integrated on the CPU from the same model (`gfx/light.js`,
-  tabulated every 0.25 degrees of altitude). **Moon**: Krisciunas and Schaefer (1991) eq. 8 for the illuminance at the
-  phase angle (0.31 lux full), scaled by its distance; phase angle 180 degrees minus the Sun-Moon elongation (Meeus ch. 48),
-  checked against the vendored ephemeris to 0.01 in illuminated fraction. **Sky glow**: 0.002 cd/m2 at the zenith, five
-  times that at the horizon (CHOSEN, see `gfx/light.js`), when the street lights are on.
-- **Twilight** is calibrated to measurement (slice 7): the model's isotropic multiple scattering kept 985 lux at
-  sunset and 12.8 lux at the end of civil twilight; the AMS Glossary of Meteorology ("civil twilight") gives 585-410
-  and 3.5-2 lux for a clear evening. The Sun's light into the sky (its tables and its illuminance together, so sky and
-  ground agree) is scaled to 500 lux at 0 degrees, 3 at -6 and 0.008 at -12 (log-linear; `gfx/light.js TWILIGHT`),
-  untouched above +5 degrees: now 500.5 lux at sunset and 2.97 lux at civil dusk (test/real.test.mjs).
-- **Twilight colour**: the degree of chromatic adaptation falls with the light. It is 0.7 in daylight (CHOSEN) and
-  never more; under about 100 cd/m2 of adapting luminance (the Sun 4 degrees up) it is Hunt's luminance term
-  (Hunt 1991; Fairchild 1991), LA^(1/3) / (2 + LA^(1/3)): 0.58 at sunset, 0.31 with the Sun 4 degrees down, 0.2 at civil
-  dusk, a few hundredths at night (`gfx/light.js adaptationDegree`). Twilight is shown blue, as it looks, and a lamp
-  keeps its own colour against it: aviation white is warm white at every hour and red is red (test/light.test.mjs).
-  Before 6 December 2026 the degree rose in twilight (to CIECAM02's 0.82) to hide a mauve sky, and its gains at -4
-  degrees (0.75, 1.12, 0.58) turned every white light yellow-green and a lamp-lit cabin olive.
-- **Ozone**: the Chappuis band's absorption per channel is its mean over the display primary's band (cross-sections
-  of Serdyuchenko, Gorshelev et al. 2014 in 10 nm bins, weighted by the solar spectrum and the positive lobe of the
-  primary's CIE 1931 colour-matching function): 2.107, 1.554 and 0.158 e-3 per km at the layer's peak, where
-  Hillaire's single-wavelength values (680, 550, 440 nm) are 0.650, 1.881 and 0.085. The band peaks at 600 nm, and
-  680 nm sees a quarter of it; with those the twilight zenith was purple (CIE x, y 0.286, 0.237 with the Sun 4 degrees
-  down), and with the means it is blue (0.254, 0.245), which is what ozone does to twilight (Hulburt 1953). By day the
-  Sun's light is 3 to 5 per cent less red: a white card in the open at noon moves from sRGB 217, 210, 204 to
-  214, 211, 204 (`gfx/atmosphere.js OZONE`; test/light.test.mjs).
-- **Aerosol phase** g = 0.7 (OPAC's continental aerosols; was 0.8). Against the CIE standard clear sky (ISO 15469,
-  type 12), the sky's luminance relative to its zenith is now within 1.2-1.6 times 4 to 10 degrees from the Sun and
-  within about 30 % from 20 degrees out, for the Sun at 26 degrees (noon) and 7 degrees (an hour before sunset); with
-  0.8 the circumsolar sky was 2.3 to 2.9 times too bright, the "blown-out cream" towards the Sun.
-- **Exposure** is incident metering (ISO 2720), from the illuminance at the eye computed from the Sun's and Moon's
-  positions, not from the image: deterministic, no GPU read-back (which stalls a tiled mobile GPU), and the pilot's eye
-  adapts to the light around it. Since slice 7 it is lowered towards what the view shows: the log-average luminance of
-  35 directions over the frame (sky from the same atmosphere model on the CPU, cached; ground at the meter's assumed
-  reflectance), the eye's adapting luminance in Reinhard et al. (2002). Only the excess beyond 1.2 stops (an ordinary
-  sky's over the landscape) counts, at 70 %, at most 2 stops, never upwards (CHOSEN; `tone.js viewExposure`). Looking
-  into a Sun 7 degrees up this lowers the exposure 1.16 stops; looking away, 0.44; at noon, under 0.3. A surface of the landscape's assumed mean reflectance (0.13,
-  CHOSEN: +0.47 EV against an 18 % card for this dark late-autumn ground) is shown at the display key: 0.18 in photopic
-  light, falling log-linearly through the mesopic range (CIE 191:2010: 5 to 0.005 cd/m2) to 0.03, and never more than
-  4.5 display units per cd/m2 (the dark-adaptation limit, CHOSEN). It adapts exponentially in log space with the rod-cone
-  time constants of Krawczyk, Myszkowski and Seidel (2005), 0.1 to 0.4 s, and at once after a jump of 4 stops.
-- **Display**: the Khronos PBR Neutral tone curve (2024): identity to 0.76 and a soft shoulder, hue kept; scene mid-grey
-  0.18 shows as 0.14 (sRGB 105/255); nothing below 8 (44 x mid-grey) reaches the last 8-bit code. sRGB encoding
-  (IEC 61966-2-1); one 8-bit step of interleaved-gradient-noise dither (Jimenez 2014) against banding. Scotopic blue shift
-  (Krawczyk et al. 2005) at half strength, and von Kries chromatic adaptation towards high-Sun daylight, of degree 0.7 by day
-  (CHOSEN: incomplete, so a low Sun stays golden) and less as the light goes (Twilight colour, above).
-
-### Techniques
-
-| What | Technique | Source |
-|---|---|---|
-| Clear sky, aerial perspective | Rayleigh, Mie and ozone over a spherical Earth with look-up tables; multiple scattering by the isotropic Psi_ms approximation; aerial perspective as a table of in-scattering and transmittance, laid out by world direction and distance instead of [H20]'s camera froxels (no 3D texture, valid for reflections and clouds) | Hillaire 2020 [H20]; Bruneton 2017 (transmittance parameterisation, Cornette-Shanks phase) |
-| Haze | Aerosol extinction from a meteorological visibility (60 km, CHOSEN for a clear November day; a METAR can set it), single-scattering albedo 0.9, scale height 1.2 km | Koschmieder 1924; Hess et al. 1998 (OPAC) |
-| Sun | Disc of its true size, illuminance at the eye spread over it with linear limb darkening u = 0.6; bloom from the HDR chain | Neckel and Labs 1994 |
-| Moon | Lit sphere from the Sun's direction, three times true size (legibility), surface luminance from its illuminance | Krisciunas and Schaefer 1991 |
-| Stars | Since slice 8 the Yale Bright Star Catalogue to V = 6 turned by sidereal time (Light, below); the hashed field only until it has loaded | Schaefer 1990; Meeus 1998 |
-| Terrain normals | One texel per node from central differences, mipmapped: shading no longer shows mesh facets | |
-| Terrain shadows | Horizon test over the height field towards the light, with the Earth's curvature, penumbra of the Sun's radius widened to the 30 m sampling | Max 1988 (horizon mapping) |
-| Land cover | Per-node material fractions (deciduous, evergreen, impervious, wet) read through noise-warped coordinates, so classes meet in irregular edges, not 30 m squares | Quilez (domain warping) |
-| Materials | Visible albedos CHOSEN inside Oke (1987) Table 1.1; tree crowns (10 m cells, lit from the Sun's side), roofs and paving (25 m cells), field patches, stand-scale variation; all from one mipmapped, anisotropically filtered noise texture, so detail fades by its own filtering instead of shimmering | Perlin 1985; Worley 1996; Williams 1983 |
-| Season | Deciduous leaf, autumn colour and grass greenness as smooth ramps between CHOSEN day-of-year dates for the lower Hudson Valley; 26 November: bare trees, grass going dormant | `gfx/season.js` |
-| Water | Since slice 8 a rough mirror of what is there (Light, below): JONSWAP wave trains, height-field reflections from the previous frame, glitter paths of every light by the water; Sun and Moon glint as a microfacet BRDF (Cox-Munk slopes, U = 2 m/s CHOSEN, Smith-Beckmann masking), resolved slope variance taken out of the Cox-Munk variance (LEAN mapping's principle) | Cox and Munk 1954; Hasselmann et al. 1973; Walter et al. 2007; Olano and Baker 2010 |
-| Roads | Aged asphalt; MUTCD lane lines (0.15 m, broken 3.05 m in 12.19 m, double yellow centre on two-lane roads); every stripe and edge by its exact coverage of the pixel's footprint (a box filter) | MUTCD 2009 3A.05, 3A.06 |
-| Lights | Since slice 8 point sources drawn with the eye's point-spread function (CIE 135), fixtures' intensities and beams from AC 150/5345-46F at the JO 7110.65 step (Light, below) | CIE 135/1 (1999); FAA AC 150/5345-46F; JO 7110.65 |
-| Ground albedo | The NAIP photo through a virtual texture: a texture array of resident 256-pixel tiles (4 mips each, the gutter keeps them seam-free), a page table as an R16UI mip chain (one texelFetch per level), the finest resident level per cell minimised over its neighbours and bilinearly filtered so the usable level changes smoothly where finer coverage ends; the fragment's level from its footprint (anisotropy up to 8 resolved), two levels blended. Linear values scaled so the tile's mean luminance is 0.10 (CHOSEN, Oke's ranges); its own shadows lifted 35 % towards half the local mean where darker (the photo was flown near midday in August); 30 m terrain normals at 80 %; season: vegetation (NLCD canopy, greenness, brightness for lawns) moved to the date's colour at the photo's brightness, bare broadleaf woods twice as bright as in leaf (litter and branches); grain where the photo is magnified (a texel over more than two pixels) and, under 0.6 m a pixel, class-aware lawn and asphalt grain | Barrett 2008; van Waveren 2009 (virtual texturing); Williams 1983 |
-| Clouds (medium, high) | Ray march between the base and top spheres: coverage plan (3 octaves of 2D noise, bilinear, read through a warp from the shape noise growing to 350 m at the tops so sides lean and bulge) x cumulus height profile carving a 48^3 tileable Perlin-Worley texture (3.1 km) with Worley erosion; per sample a 3 to 5 step cone towards the light; dual-lobe Henyey-Greenstein (0.8 / -0.3, 70 % forward), 3 multiple-scattering octaves (a = b = c = 0.5), half-strength powder on the first; sky and ground ambient; analytic step integration; aerial perspective at the transmittance-weighted depth; interleaved-gradient-noise step offsets; a second, finer erosion octave within 5 km; temporal reprojection through the clouds' depth with 3 x 3 neighbourhood clamping (high: 85 % history, Halton jitter; medium: temporal upsampling, see "The phone"); composited with a 5-tap Catmull-Rom filter, clamped against ringing, only on the sky when the eye is below the base | Schneider and Vos 2015; Schneider 2017; Hillaire 2016; Wrenninge et al. 2013; Jimenez 2014, 2016; Karis 2014 |
-| Clouds (low) | One 2.5D sheet at mid-layer on the curved Earth, soft-edged from the same coverage plan, two-stream slab light (g = 0.85) and a forward lobe | Bohren 1987 |
-| Trees (slice 8) | Eight procedural forms (trunk, limbs, branches as tubes; twig, leaf and needle cards) by Weber and Penn's recursion; meshes near the eye, octahedral impostors of the same meshes (8 x 8 hemi-octahedral frames, three blended, normal and depth per texel) beyond, cross-faded by complementary screen-space noise; canopy shell beyond the impostors. See "Objects everywhere" below | Weber and Penn 1995; Brucks 2018; Engelhardt and Dachsbacher 2008; Sousa 2007; Golus 2017; Popescu and Wynne 2004 (treetops) |
-| Buildings (slice 8) | Oriented rectangles with fitted flat, shed, gable or hip roofs, one instanced 36-vertex template; flat-roofed polygons; facades painted in the shader (storeys, windows, doors, airport cladding), box-filtered; lit windows at night | Sampath and Shan 2007; Vosselman and Dijkman 2001; Alharthy and Bethel 2002 |
-| Object shadows (slice 8) | Cascaded shadow maps of the Sun or Moon (1-3 cascades by tier), stable (fixed spheres, texel snapping), 4 rotated 2 x 2 PCF taps, received by every surface through the shared shading function | Zhang et al. 2006; Dimitrov 2007; Valient 2008; Reeves et al. 1987 |
-| Roads (with the photo) | By day the ribbon's surface at 50 % and its paint within 400-900 m (the photo shows the road; TIGER is within metres, not exact); in full at night | |
-| Anti-aliasing | MSAA on the HDR target (4x high, 2x medium), Catmull-Rom upscale to a denser canvas; roads, lane lines and edges by analytic coverage; noise detail by mipmaps; light splats never under 0.6 px sigma; tree alpha by coverage | |
-
-### Light (slice 8): lights, night, water, sky and post
-
-What a pilot sees on approach and in the pattern, especially at night. Code: `web/gfx/{glare,photometry,streetlights,stars,
-skyglow,watermap,glitter}.js` (pure models, tested in `test/light.test.mjs`) and the passes in `web/layers/{lights,night,
-water,sky,clouds}.js`, `web/gfx/{pipeline,tone,atmosphere,sky-luts}.js`. Data: `bake/night.py` (below). Screenshots:
-`python3 -I shots_light.py <dir>` (19 views by place and time, desktop and phone; `ONLY=`, `VIEWPORTS=`, `WAIT=` ms for
-temporal history), not in the gate.
-
-| What | Technique | Source |
-|---|---|---|
-| A point light | Its illuminance at the eye, E = I T / d^2 (T the air's transmittance from the aerial table), exposed for the luminance the light's own patch of retina adapts to (the frame's adapted luminance plus E times the mean of the eye's point-spread function over a disc of 0.1 degrees, the wander of the eye during fixation, by the frame's own exposure rule: a dim light keeps the frame's exposure, a bright one's E k tends to a limit, so a light at night is a point with a soft halo and not a disc; `gfx/glare.js pointExposure`), and spread by the eye's point-spread function: the CIE general glare equation for a 40-year-old with brown eyes (both CHOSEN). The PSF's sub-pixel core term (37 % of the light) is a Gaussian of 0.42 CSS pixels (never under 0.6 scene pixels), so a light is the same size on a phone at 3x as on a desktop; its peak is held at 4 display units by scaling its colour (a red light stays red). The rest of the PSF is evaluated per fragment at the fragment's angle from the light. Past one pixel's value of 0.5 the halo keeps that value and is stretched in angle as (excess)^(1/6): its far field then grows as the square root of E, Stevens's exponent for a point source, so a bright light reads brighter by a steeper, larger glow, never a flat disc. Sprites end where the halo falls under 0.004 display units, at most 24 px | CIE 135/1 (Vos and van den Berg 1999); Stevens 1961; CSS Values 4 (reference pixel) |
-| Airport fixtures | Intensity by colour at full brightness and the beam: main region and 10 % curve per fixture (L-862 HIRL 10,000 cd white, L-862E threshold, L-850A centreline 5,000 cd, L-850B touchdown zone, L-861/L-860 omnidirectional), as two ellipses with a decade's fall between them, toe-in towards the centreline; seen from the side of the runway the eye is on. Brightness steps: HIRL, centreline and touchdown zone step 1 of 5 (0.16 %), MIRL, MALS and REIL setting 1 of 3 (10 %), PAPI step 3 (4 %) at night in visibility over 5 miles; the top step by day (CHOSEN); log-interpolated through twilight. MALS bars 10,000 cd, flashers 20,000 cd, PAPI 20,000 / 4,000 cd: CHOSEN (no AC figure read). The MALSR's RAIL: five sequenced flashers 1,600 to 2,400 ft out, flashing towards the threshold twice a second | FAA AC 150/5345-46F Tables 3-1 to 3-3; UFC 3-535-01 Table 12-2 and 3-5.3.3; FAA JO 7110.65 TBL 3-4-1, -4, -7, -8, -10 |
-| Street and building lights | On the real streets: TIGER/Line 2025 local streets and the primary and secondary roads, a luminaire every 70 m (streets) or 50 m (arterials), lit with a probability rising with the NLCD impervious share (streets through woods, the reservoir roads and the parkways stay dark); 60 % LED 3000 K, 15 % 4000 K, 25 % sodium (old drop-lens heads that show a little light above the horizontal). Cobra-head Type II distribution (peak at 70 degrees from nadir, full cutoff at 90), 1,500 cd peak at 9 m on streets (3 lux on average along the street, inside IES RP-8's 3-4), 5,000 cd at 12 m on arterials. Each is drawn twice: its lamp, where the eye is inside its distribution (from an aircraft above a full-cutoff head, not at all), and its pool on the ground, I cos^3 / h^2 at 9 % reflectance, out to 3.5 heights, left to the terrain's average glow once under 2 pixels. Porch, window and yard lights: the NLCD scatter of before, 12 cd each. All placement and photometry is illustrative (no public luminaire inventory) | IES RP-8-21; IES Lighting Handbook ch. 26; NYSERDA LED conversions (lamp mix) |
-| Light on water | Every light within 2.5 km of water draws its glitter path: over the patch of water where the slope needed to reflect it to the eye is within the display's floor of the Cox-Munk distribution (found per light in the vertex shader), each fragment evaluates the microfacet BRDF with the light's own illuminance at that point and the luminaire's intensity towards it; cut at the shore by the water mask; a moving cell sparkle (illustrative, mean 1) where a pixel covers few waves | Cox and Munk 1954; Walter et al. 2007 |
-| Reflections | The reflected ray is marched (14 steps growing by 1.55 from 4 m, to about 3 km) over a height field of the ground plus what stands on it (3DEP, NLCD canopy and buildings at the lidar's median heights); what it hits, or the sky in its direction, is read from the previous frame's image where that was on screen (the photo, the trees, the clouds, the lights as drawn), blurred along the direction the unresolved slopes spread it (the sharp image under 1.5 px of spread, the bloom chain's quarter-resolution blur above 6 px); off screen, a dark land estimate or the sky table and cloud plan | Sousa, Kasyan and Schulz 2011; McGuire and Mara 2014 |
-| Waves | Eight trains from the fetch-limited JONSWAP spectrum for 2 m/s over 2 km (peak wavelength 1.4 m), +-40 degrees about the wind, deep-water dispersion; their slope variance held to 70 % of Cox-Munk's measured total; each fades as the footprint stops resolving it and its variance goes to the glint and the reflection's blur | Hasselmann et al. 1973; Cox and Munk 1954; Olano and Baker 2010 |
-| Shallows | Within about 20-40 m of the shore (the mask's coarse mips) the water's body is lighter and greener: illustrative (no bathymetry) | |
-| Stars | The Yale Bright Star Catalogue to V = 6 (5,080 stars), precessed to the date and turned by Greenwich mean sidereal time over the airport; each a point source of 10^(-0.4 (m + 14.18)) lux times the transmittance along its line of sight, in its black-body colour from B-V; which show through the sky glow, the twilight and the moonlit sky follows from contrast | Hoffleit and Warren 1991; Meeus 1998 ch. 12, 13, 21; Schaefer 1990; Ballesteros 2012; Wyman, Sloan and Shirley 2013 |
-| Sky glow | The zenith's 0.002 cd/m2 (as before) with a horizon dome brighter towards the towns and New York City: built-up land in the tile (NLCD impervious area) and the city and Nassau County (2020 Census populations, at 4,500 residents per km2 of impervious surface, Westchester's ratio) weighted by distance^-2.5; a 35 % floor everywhere; mean 1 over azimuth, so its illuminance is unchanged | Walker 1977; Garstang 1986; US Census 2020 |
-| Clouds at night | Moonlight through the same march; light from the lit towns below on their bases: the upward illuminance of the region's mean night luminance (0.012 cd/m2, CHOSEN) in the lamps' warm colour | |
-| Cloud light | The Sun's (or Moon's) beam is taken through the air above each sample (the transmittance table from the sample's height), not at the eye: a cloud keeps its sunlight when the eye below is in sunset haze, and is lit after the Sun has set for the ground; steps grow with distance (sample k at len (k / n)^2) instead of 1 km steps on grazing paths; bases rounded (coverage 55 % at the base, full by a quarter of the layer; the plan's warp no longer zero there), which removed the vertical streaks under the bases; in and above the layer the composite is depth-tested at the clouds' own depth | Schneider and Vos 2015; Hillaire 2016 |
-| Haze colour | Aerosol extinction goes as wavelength^-1.3 (Angstrom; OPAC continental 1.1-1.4) instead of grey: the haze round a low Sun is white-blue, not cream | Angstrom 1929; Hess et al. 1998 |
-| Night tone | The PBR Neutral toe (which maps the night key 0.03 to 0.006: moonlit ground black) scaled by cone dominance, 1 - rod sensitivity at the night key's luminance: the full curve by day, 14 % of it dark-adapted | Khronos PBR Neutral; Krawczyk et al. 2005; Thompson, Shirley and Ferwerda 2002 |
-| Local adaptation | Where the bloom chain's blur at 1/8 of the scene (the surround) is brighter than 0.45 display units, the image is scaled by (0.45 / L)^0.45: lit streets at night and the sky round the Sun compressed towards the frame's key as an eye's local adaptation would, lit ground by day untouched | Reinhard et al. 2002; Ledda, Santos and Chalmers 2004 |
-
-**Data added** (`python3 -I bake/night.py web/world`; inputs cached under `bake/inputs/night/`, not in git):
-
-| Product | Source, vintage, terms | Contents | Size (binary / as base64 JSON) |
-|---|---|---|---|
-| `streets-<sha12>.simvec.bin` | US Census Bureau TIGER/Line 2025 All Roads, county files for Westchester County (36119) and the Western Connecticut planning region (09190), MTFCC S1400. Public domain | 8,279 local streets clipped to the tile, simplified to 4 m: 2,922 km, 41,340 points; no names | 346 KB / 461 KB |
-| `stars-<sha12>.simstar.bin` | Yale Bright Star Catalogue, 5th revised ed. (Hoffleit and Warren 1991), NASA HEASARC table `heasarc_bsc5p` (from CDS V/50). Public domain, distributed without restriction | 5,080 stars to V = 6.0: RA, Dec (J2000, 20" and 10"), V, B-V; 6 bytes each | 30 KB / 41 KB |
-
-Both load after the first frame (`world.later`), are listed in `world.json` with their sources, packed by `bake/pack_text.py` and
-checked by `bake/verify.py` (street length; no street at the runway; Sirius the brightest at its SIMBAD position; Polaris).
-
-**Work and memory added, counted** (from `sim.inspect`, `shots_light.py` places; SwiftShader, so no times):
-
-| | low | medium | high |
-|---|---|---|---|
-| New render targets | none | none | none (local adaptation reads the bloom chain; reflections read the MSAA resolve of the last frame) |
-| GPU memory added | water mask 1024^2 R8 with mips 1.40 MB; reflector heights 901^2 R16F 1.62 MB; night lights 57,209 x 40 B = 2.29 MB and their reflections 51,456 x 36 B = 1.85 MB; airport lights and their reflections 0.06 MB; stars 5,080 x 28 B = 0.14 MB: **7.4 MB, every tier** | same | same |
-| Draw calls added | stars 1; night lights 3 per part (pools, reflections, lamps; 2 parts once the streets load) instead of 1; airport lights' reflections 1 | same | same |
-| Night sprite fragments (upper bound: every light in the frustum at its full square, no air) | as medium | owner's view on final at 357 ft, phone 786 x 1704: 6,006 sprites, 0.30 M fragments; pools 7,891, 1.03 M fragments | desktop 1280 x 800: 9,367 sprites, 0.28 M fragments; pools 11,643, 1.05 M fragments |
-| Water fragment | Fresnel, 8 wave cosines, mask (1, mip), glint x 2, sky table; no previous frame (no resolve): sky and cloud plan | + height field up to 14 reads, previous frame 1 (sharp) or 4 (blurred) reads, 2 projections | same |
-| Composite | unchanged | + 1 read (the surround) | same |
-| Glitter vertex work | 51,963 instances x 4 vertices: the patch (2 x 8 halvings of a slope evaluation) only for lights whose mirror point is on water and bright enough; the rest leave after one mask read | same | same |
-
-At load, on the main thread: the water raster and its distance transform (1024^2, about 0.1 s in V8 here), placing about
-57,000 luminaires along the streets, and the star vertices; none of it repeats. **Frame rate on an iPhone or an M3 is
-unverified**: the counts above are what to reason from. The largest new cost is the pools' fill on a low final over
-lit roads (about one screen of additive fragments at 4x MSAA): if a phone struggles, raise their minimum size or drop them
-on the medium tier.
-
-**Known limits of the light.** Taxiway lights are not drawn (no taxiway geometry in this world yet; `gfx/photometry.js` has
-L-861T and L-852 ready). Building windows are not lit (the buildings belong to the objects layer). Car lights, the
-airport beacon and apron floodlights are not drawn. Reflections read the previous frame: what was off screen or hidden
-is estimated (dark land, the sky table), a fast turn shows it for a frame, and the low tier (no MSAA resolve) reflects only
-the sky. Glitter treats each runway light's beam below the horizontal as 30 % of its main beam (CHOSEN). The night key,
-the dark-adaptation limit and the local adaptation are CHOSEN models of the eye, not measured; there is no slow (minutes)
-dark adaptation. Clouds seen from inside or just above the layer still show coarse noise and streaky texture (the 48^3
-noise is 65 m a voxel); below the base, where the pattern is flown, the streaks are gone. Stars ignore nutation, aberration,
-refraction and proper motion (all under a scene pixel except refraction near the horizon); no planets.
-
-### What is measured, what is derived and what is procedural
-
-- **Measured** (a public dataset says it): terrain heights; the ground's appearance (NAIP photo, summer 2019 NY and
-  2023 CT); every tree's position, height and crown width and every building's footprint and height (3DEP lidar);
-  water outlines and levels; roads; land-cover classes; the airport and its aids; the Sun and the Moon; twilight
-  illuminance (AMS Glossary, as a calibration).
-- **Derived** (a documented model applied to measurements): the photo's albedo scale and shadow lift; the season's
-  colours on the photo and on the crowns (from the date, `gfx/season.js`, and NLCD); evergreen or not (leaf-off
-  penetration); gable or flat roofs; crown shapes (an ellipsoid or a cone of the measured size); wall colour.
-- **Procedural** (detail, not fact): grain where the photo runs out of resolution; twig and whorl patterns; the
-  clouds (where they are; coverage, base, tops and drift are parameters, `CLOUDS` in `render.js`); ripples; stars (only until the catalogue has loaded);
-  night lights' placement and photometry (on real streets); the water's sparkle and shallows; and, only when the imagery is off or not yet in, the old procedural ground.
-
-### Quality tiers
-
-Chosen by `?quality=low|medium|high` or the menu (Graphics); otherwise low without float render targets, medium on a
-phone or tablet, high elsewhere (`gfx/quality.js`; how a phone is recognised and the frame-rate governor: "The phone", below).
-
-| Tier | MSAA | Bloom | Scene scale | Imagery cache (layers, LOD bias, uploads a frame) | Clouds | Measured trees drawn within | Buildings |
-|---|---|---|---|---|---|---|---|
-| high | 4x | 6 levels | 1 | 256, 1 texel a pixel, 4 | volumetric, 1/2 x 1/2 of the scene, 48 steps, 5 light steps | 3.5 km | all |
-| medium | 2x | 4 levels | 1 of 2x (the governor may lower it on a phone) | 160, 1.5, 3 | volumetric, march 1/4 x 1/4 upsampled to 1/2 x 1/2 over 4 frames, 24 steps, 3 light steps | 2.1 km | all |
-| low | none | none | 0.75 | 64, 2.5, 2 | 2.5D sheet | none | all |
-
-A frame after a jump (start, reset, capture) marches twice the steps, having no history to average with.
-
-The high tier also has screen-space ambient occlusion and contact shadows (`TIERS.high.ao`: half resolution, 3 slices
-of 4 steps, 10 contact steps). They are read one frame late through `irradiance()`, so they darken the sky's light and
-the casting light's beam and never the finished picture. The medium tier has none: it would pass the tier's memory
-limit, and its cost on a phone is not measured (`docs/render-buffers.md`, "Cost").
-
-**Per-frame work, counted** (`sim.inspect`; on final to 16 by day at 1280 x 800, high tier, measured in `browser_check.py`):
-
-| | low | medium | high |
-|---|---|---|---|
-| Draw calls, scene | 13 + 1 buildings | 15 + 1 buildings + 2 a tree cell | same (65 for trees and buildings on final: 32 cells) |
-| Vertices: terrain 110,117; water 7,732; roads 65,044; runways and paint 2,219; lights 511 + PAPI; night points 27,158 (night only) | 212,000 | same | same |
-| Vertices: buildings | 329,925 (189,149 triangles) | same | same |
-| Vertices: tree crowns (23 each) and contact shadows (4 each) | 0 | 1,703,886 + 296,328 (74,082 trees, 35 draw calls) | 3,164,708 + 550,384 (137,596 trees) |
-| Clouds | sheet: 1,681 vertices, plan 3 reads a fragment | 320 x 200 = 64,000 pixels (desktop; 197 x 426 on an iPhone) x up to 32 steps x (1 + 3) samples, resolve, composite | 640 x 400 = 256,000 pixels x up to 48 steps x (1 + 5) density samples (2-3 reads each), then a 10-read resolve; composite 1 read a pixel |
-| Terrain fragment reads (photo resident) | normal, cover, shadow, aerial 2, transmittance; photo 5 (finest level, 2 pages, 2 tiles), magnification grain 2, close grain 2: about 14 | + shadow lift 5: about 19 | same |
-
-**GPU memory added by slice 7** (exact, from the formats): imagery cache 256 x 256 x 4 bytes x (1 + 1/4 + 1/16 + 1/64)
-= 348,160 bytes a layer: **89.1 MB high, 33.4 MB medium, 22.3 MB low**, plus page tables 60 KB and a 348 KB scratch tile.
-Measured trees: one instance buffer of 273,231 x 44 bytes = **12.0 MB** (all tiers that load it). Buildings: 329,925 vertices
-x 40 bytes + 567,447 indices x 4 = **15.5 MB**. Cloud noise 48^3 RGBA8 with mips: 0.5 MB. Cloud targets: march RGBA16F + RG16F
-and two RGBA16F histories, 28 bytes a pixel: 7.2 MB at 1280 x 800 high, 1.8 MB medium; on an iPhone at 393 x 852 pt (scene
-786 x 1704) medium **197 x 426 = 2.35 MB**. The phone's medium tier therefore adds about 64 MB (33.4 + 12.0 + 15.5 + 2.4 + 0.5)
-to slice 6's 64 MB MSAA target and 10.7 MB resolve. The MSAA target was not reduced (the tier's 4 samples are a checked
-fact; going to 2 was not tried on a device). The trees' and buildings' vertex formats are plain floats and could be packed
-to about half.
-
-**Downloads.** Unchanged first-frame products: terrain 1.62 MB, ephemeris 114 KB, water, roads and land cover 239 KB,
-`world.json` 20 KB, `sim.wasm` 105 KB. The imagery index (48 KB) and the first three levels (21 tiles, 0.34 MB) follow the
-first frame; nothing waits for them (the procedural ground shows until a tile is resident, then the photo fades in per
-tile). A view on final wants about 250 tiles at high tier (**5.2 MB** fetched in `browser_check.py`'s flight) and 92 at medium (1.4 MB); the whole
-set is 20.9 MB, the lidar objects 2.95 MB (loaded after the first frame), so **23.9 MB added in all** (about 32 MB as
-published: WebP tiles are served as files, the objects as base64 JSON).
-
-**Static hosting.** `bake/pack_text.py` copies everything but `*.bin` and wraps the binaries in base64 JSON (the host
-refused raw `.bin`). The `.webp` tiles and the `.json` index are copied as files: I assumed, without testing the
-published host, that it serves `.webp` (it serves images); if it does not, the tiles would need the same wrapper.
-
-Screenshots (not in the gate): `python3 -I shots.py <dir>` (four places, four times, desktop and phone; each frame waits
-for its imagery) and `python3 -I shots_approach.py <dir>` (five frames 40 m apart on final with half a second of
-streaming between them, for popping and tile seams).
-
-### The phone (portrait composition, clouds, trees, frame rate)
-
-What an iPhone held upright showed (the owner's screenshots, 27 November): the cockpit view filled the lower 46 % of the
-screen with a blank panel, the clouds were blocky smears, bare crowns were grey speckle, and the phone ran the high
-tier at 22 ms a frame (medium 17 ms, p99 59 ms).
-
-**Views per layout** (`camera.js defaultView`, until the pilot picks one). Portrait: **eye** (no airframe), the world
-to the bottom edge with the instruments over it. A portrait screen's vertical field is wide (88 degrees on a 440 x 835
-page), and a 172's glareshield is 9.5 degrees under the boresight, so the airframe would cover the lower 46 %, exactly
-where the phone's 2D instruments already are. Landscape and desktop: **cockpit** (49 to 60 degrees of vertical field;
-the panel takes the lower 37-40 %, under the instrument row). Cockpit, chase and eye stay selectable; the portrait cockpit
-view puts the six instruments on the airframe's panel (two rows) and the glareshield and panel have a crinkle finish,
-a lip and some light (ILLUSTRATIVE). `cockpit_check.py` asserts the default per layout and that, in portrait by day, at
-least 97 % of the pixel rows down to the buttons show the world (`sim.coverage()` is the airframe's share).
-
-**Which tier.** `gfx/quality.js deviceClass`: a phone is a touch device ((pointer: coarse), (any-pointer: coarse),
-`maxTouchPoints`, or a phone or tablet user agent) with a screen under 600 CSS pixels on its short side, or any
-"iPhone" / "Android ... Mobile" user agent; it gets medium. Before, only (pointer: coarse) was read, and the owner's
-iPhone (in an app's embedded web view) ran high: that query did not match there, or the tier was picked in the menu
-(no `?quality=` and nothing stored can choose high otherwise; which of the two is not known from here).
-
-**Governor** (`gfx/governor.js`, tested): on phones and tablets unless a tier was asked for. When the median frame
-interval over the readout's 4 s is over 19.5 ms on at least 90 frames, after a 6 s warm-up and 4.5 s after the last
-change, it steps down one rung: medium at full scene resolution, 85 %, 72 % (72 % and 52 % of the fragments), then
-low. It never steps up (under vsync a frame with headroom still takes 16.7 ms, so headroom cannot be seen without trying,
-and trying is what oscillates), so it settles in at most three steps. The readout shows the step.
-
-**Frame pacer** (`gfx/pacer.js`, tested in `test/pacer.test.mjs`): everywhere, unless `?pace=0` or the page is driven
-by automation (`navigator.webdriver`: the checks and captures draw every frame at scale 1; `?governor=1` or `?pace=1`
-turns it on there). It has two jobs.
-
-*One even rate.* A display shows a new picture only on its refresh, so a page that draws whenever it can, on frames
-that cost between one and two refreshes, is shown for one refresh, then two, by turns. The pacer measures the display's
-refresh from the animation frames (`createRefresh`: from the page's first frames, and again whenever the window moves
-to another display), picks one interval that is a whole number of refreshes (120 Hz: 8.3, 16.7, 25 or 33.3 ms), draws
-on exactly those refreshes and lets the others pass. The base rate is the refresh divided by the largest whole number
-that leaves 50 Hz (120 Hz: 60; 60: 60; 144: 72). A rate above it is taken only at full scale and only when the GPU
-finishes a frame well inside the shorter interval; a rate below it (40, 30) only when nothing else holds the base rate.
-
-*The scale that holds it.* On a desktop on the high or medium tier, unless a tier was asked for (`?quality=`, the menu,
-`sim.tier`: then the tier and scale are kept and only the rate is paced) or `?governor=0`, it scales the scene target
-(the canvas, HUD and page keep their size; the composite's Catmull-Rom upscales, MSAA resolves at the scene's size)
-through 100, 85, 75, 67 and 60 %. It goes by late frames and by the time from the start of a frame to the GPU having
-finished it (`gfx/gputime.js`: a fence after one frame in three, polled from timers): one step down after four one-second
-windows running in which that time is a refresh past the interval, or over 12 % of frames are late and the GPU is the reason
-(when the GPU finishes inside the interval and frames are late anyway, nothing is given up: a smaller picture would not
-bring them back); one step up after 6 s of clean frames if that time is under 92 % of the interval. A step up that
-fails is undone within half a second and the wait doubles (to 2 minutes). When 60 % fails three times running, high
-becomes medium (never low, never back). Every change of scale reallocates the renderer's targets, a frame of 33 to
-108 ms, so the gates are set for few changes. A scene target over 4 million pixels starts at 75 %. Nothing is judged
-until the world has loaded. On phones the governor above still chooses the tier and the pacer holds the rate, lowering
-it only when the governor's ladder is spent.
-
-*The flight between frames.* The flight is stepped until it has reached the frame's time and the picture is drawn
-between the last two ticks (`flight-page.js` `poseAt`: eye position and view attitude only; the flight, the replay and
-its fingerprints are untouched). A frame that spans a whole number of refreshes is advanced by exactly that, which at
-120, 60, 40 and 30 Hz is a whole number of 120 Hz ticks: the same number every frame, drawn on the newest tick.
-
-`sim.renderScale(1)` pins a scale by hand; `sim.pacing()` and the frame-time readout show the scale and the rate held;
-`sim.pace(refreshes, scaleStep)` holds a configuration for measuring, and `sim.frameLog()` gives what each drawn frame
-showed.
-
-**Clouds on medium.** The march stays at a quarter of the scene in each axis (on a 440 x 835 phone 220 x 418 =
-92 K rays) but now 24 steps instead of 32, with a finer second erosion octave within 5 km (texture inside the outline,
-not resolution). The history is at half resolution (440 x 836): each frame the rays go through one of the 2 x 2 history
-pixels under each march pixel and a quarter-pixel inside it, cycling, so in 16 frames they visit every one of the 4 x 4
-scene pixels; that history pixel takes 20 % of the new sample, the others are reprojected through the clouds' depth and
-clamped to the march's 3 x 3 range. Composite: Catmull-Rom (5 bilinear taps) clamped to the 2 x 2 range, discarding
-clear sky after one tap; below the base without writing depth, so the GPU's early depth test skips the ground (it ran
-the composite shader on every pixel before). Counted (440 x 835): primary samples a frame 92 K x 24 (was x 32; high on
-the same phone 368 K x 48, 8 times as many); density reads per ray at most 24 x (1 + 3 light) = 96 (was 128); resolve
-368 K pixels x 13 reads (was 92 K x 11); composite 10 reads on cloudy pixels (was 1).
-
-**Trees** are alpha-blended instead of alpha-to-coverage (objects.js `drawTrees`): partial coverage came out as the GPU's
-dither pattern, grey dots over houses and water; now a bare crown is a soft haze. They are drawn after the sky (and the
-clouds, below the base), impostors before the near meshes, still writing depth. Same draws and fragments.
-
-**Long frames.** Measured causes and fixes (headless Chromium on this machine, main thread only, a phone at 393 x 852
-flown down the final in 120 m steps; device times unknown): the imagery page tables were rebuilt on every frame that
-uploaded a tile, 3.8 ms in V8 here, now 0.9 ms (built level by level; identical output, checked on 30 random tile sets),
-and were then uploaded whole, up to 14.3 ms of main thread (the texture was in use), now only the rows that changed (up
-to 3.2 ms); a derived-tree cell (a few thousand trees) was generated whole in one frame, 2 to 39 ms here, now a
-generator run for at most 2 ms a frame (`DERIVE_BUDGET_MS`; one step can overrun it, 5.3 ms the worst seen); tile uploads stop after 2 ms a frame (`UPLOAD_BUDGET_MS`)
-after the first; the terrain's horizon shadows are redone in four bands of rows over four frames (a jump of more than
-2 degrees at once). Not fixed: replanning which tiles to want, up to 2.4-7 ms on the frame after 30 m of movement. The
-Tape autopilot's call costs 34 microseconds of main thread in Node; the "3000 us" on the phone
-was the time until its answer's microtask ran, after the rest of the frame (Safari's clock is 1 ms coarse), so the HUD
-now shows the call's own time, averaged over calls.
-
-**GPU memory, the phone's medium tier** (exact from the formats; 393 x 852 / 440 x 835): the clouds' history at half
-resolution +4.0 / +4.4 MB (2.35 / 2.57 MB before, 6.38 / 6.99 MB now); the HUD's own full-screen 2D canvas at 2x is gone
-(it draws on the instruments' canvas, 3x, redrawing what it covers), -5.36 / -5.88 MB, and one fewer full-screen layer
-for the browser to composite each frame. Net -1.3 / -1.5 MB. Everything else unchanged.
-
-**Unverified on a device**: every frame time; whether Safari dithered alpha-to-coverage as SwiftShader does; where the
-governor settles; the memory as the browser accounts it.
-
-### The phone's picture (29 November)
-
-What the owner's iPhone showed (1320 x 2868 screenshots, a 440 x 956 pt screen at 3x, about 440 x 840 pt of page in
-the app's web view) and why, from captures at that size with the page's own iPhone path (`?quality` unset, an iPhone
-user agent), each governor rung held (`sim.governStep(i)`), judged at 1:1:
-
-| Fault | Cause | Change |
-|---|---|---|
-| Every silhouette stair-stepped, struts dotted | The governor's last rung was the low tier: scene 0.75 of a canvas capped at 2x, no MSAA, so 660 x 1253 pixels stretched 2x by the browser. The phone screenshots also show its other marks: no trees, the 2.5D cloud sheet | The canvas is at the screen's own density (3x); the scene at 2x with MSAA, upscaled in the composite by Catmull-Rom (Keys 1981; 5 taps, Jimenez 2016) clamped to the 2 x 2 range; the ladder never reaches the low tier on a device with float targets |
-| Clouds: veils with hard-edged blue "holes" | The sheet's (and the far deck's) light from the far side was `skyE (1 - R)`, which does not vanish with the optical depth: every pixel with any coverage got the sky's luminance added, cut off where the coverage test discards | The far side's light by the slab's diffuse transmission, 1 - R - exp(-tau / mu); LDR output premultiplied |
-| Panel "crinkle" in coarse squares | A per-cell `sin()` hash of 4 mm cells, faded only once a cell is under a pixel; `sin` of large arguments is imprecise on mobile GPUs | The mipmapped, anisotropic detail texture (1.6 mm and 5 cm scales) |
-| Navy glareshield and panel | Cabin light made colourless, then the display's chromatic adaptation (tuned for a yellow low Sun) turned it blue | Cabin light in the frame's illuminant colour |
-| Dials small and unreadable | The 3D panel's dials at the seat's true distance are 57 pt on that phone | Portrait cockpit view fits the 3D six-pack beside the throttle. Use landscape for more of the panel |
-| Propeller ring and a sliver in the cockpit | The disc's painted tips; the overlay's PAPI drawn with no occlusion | No propeller from the seat over 900 rpm; the PAPI overlay is gone (the units are in the scene, behind whatever stands in front of them) |
-| Mid-ground mush | The photo cache: 72 tiles usable on medium (96 less 24 for the continental base), the plan capped to it: at 1,222 ft the view wants 174 tiles to level 5 (3.6 m) and had 22 of the 65 level-5 tiles | 160 layers on medium (152 usable after the base's 8); the plan discounts ground outside the view's cone (that view now wants 115) |
-| Houses as toy blocks | No darkening at their foot; no shadow on the ground beyond the cascades' reach | Wall-base occlusion; an analytic ground shadow per house beyond the cascades (one quad, a slab test towards the Sun) |
-| Stray white dot in the sky | The Sun, at its true size, with only the bloom's 3 % as glare | The CIE 135 glare (gfx/glare.js's PSF) added in the composite, occlusion measured on the disc |
-| Horizontal banding on the runway (device only) | Not reproduced here. Suspects: `fract(sin(x) * 43758)` hashes (dither fades, seeds) whose `sin` degenerates on mobile GPUs; undeclared `sampler2D` precision (lowp by default in GLSL ES 3.00) | Every program now declares highp for floats, ints and every sampler type (gfx/gl.js PRECISION); one integer hash replaces every sin hash (gfx/gl.js HASH) |
-
-**Resolution and anti-aliasing, counted** (a 440 x 835 pt page at 3x; page accounting, MiB):
-
-| | before (medium, rung 1) | before (the owner's: low rung) | now (medium, rung 1) |
-|---|---|---|---|
-| Canvas | 880 x 1670, stretched by the browser | 880 x 1670 | 1320 x 2505 (+7.3 MB the browser holds, outside the page's accounting) |
-| Scene | 880 x 1670 RGBA16F, 4x MSAA | 660 x 1253 RGBA16F, none | 880 x 1670 RGBA16F, 2x MSAA |
-| Scene memory (colour, depth, resolve) | 44.9 + 22.4 + 11.2 | 6.3 + 3.2 | 22.4 + 11.2 + 11.2 |
-| Photo cache | 88 layers, 29.2 | 56 layers | 152 layers, 50.5 |
-| GPU memory, all | 247.8 | | 235.2 |
-| Composite reads per canvas pixel | 3 | 1 | 3 + 9 (upscale) + 5 (glare, only with the Sun on screen) |
-
-The trade: 3x without MSAA would shade 3.3 M pixels (2.25 times the 2x scene's 1.47 M) and leave every geometric edge to a
-post filter; 2x with 4x MSAA costs 67 MB of samples. At 1:1 on the owner's view 2x MSAA and 4x differ only on the struts;
-the 33.6 MB saved pays for the photo the views need (shots/crop-msaa4-i96-vs-msaa2-i160.png). On a desktop nothing
-changes (high tier: 4x MSAA, canvas = scene).
-
-**Governor** (`gfx/governor.js ladder`, medium): 1 the tier; 2 clouds 16 steps and 2 light steps, bloom 3 levels; 3 also
-one shadow cascade to 700 m, tree meshes to 60 m and impostors to 1.4 km, houses to 3 km, trees at 45 % of their distance;
-4 the scene at 85 %; 5 at 72 %. MSAA and the upscale stay on every rung; the low tier is reached only without float targets.
-
-**Device report** (Menu, Graphics, "Device report"; or `?report=1`): a panel drawn into the page's own canvas, so a
-screenshot carries it: device and browser (an app's web view says so), GPU string, density, canvas and scene sizes,
-the scene's format, MSAA asked and obtained (`RENDERBUFFER_SAMPLES`), float colour buffers, float filtering,
-anisotropy, largest texture and sample count, fragment and vertex shader precision (`getShaderPrecisionFormat`), tier,
-governor rung and why (the median it stepped at), cloud targets, shadow cascades, bloom levels, photo tiles resident /
-layers / wanted / finest level, frame interval median, p95 and p99, GPU memory and draw calls by the page's accounting;
-and three patches rendered through the real pipeline: a 1-pixel checker and line fan (upscaling, filtering), a ramp with
-its darkest tenth stretched (banding), and precision bars for highp, mediump and lowp (bars lit = mantissa bits).
-Pure parts tested (test/report.test.mjs).
+`web/lab/hero/README.md` is the renderer's own document: frame, units, passes, budgets, the world and aircraft modules.
+`docs/frame-slo.md` is what the page promises about frames and how that is measured.
 
 ## The interface
 
@@ -950,326 +269,22 @@ pixels.
 ### Frame time
 
 Menu, Graphics, "Frame time", or `?fps=1`: the median, 95th and 99th percentile of the interval between animation
-frames over the last 4 s (from requestAnimationFrame timestamps, `gfx/frametime.js`), with the tier; a second line with
+frames over the last 4 s (from requestAnimationFrame timestamps, `web/gfx/frametime.js`), with the tier; a second line with
 the scene target's size, its scale against the tier's and the governor's state; a third with the longest frame of the
-last 4 s and the three largest parts of the main-thread work of the callback before it (physics `step`, the
-`autopilot` call, each layer's `prepare` by id, `shadows`, `scene` submit, `post`, `panel`, `hud`) and the tiles
-uploaded and tree cells finished in it. GPU time is not in the parts. **Frame rates on an
-iPhone or an M3 Mac have not been measured**: this build machine only has SwiftShader, Chromium's CPU renderer. The counts
-above are what to reason from; read the real numbers off the readout on each device and tier.
+last 4 s and the three largest parts of the main-thread work of the callback before it. GPU time is not in the parts:
+the frame budget (`?budget=1`, `docs/frame-slo.md`) has it, feature by feature.
 
-### Known limits
+## Regions
 
-- **Device performance and phone memory are unverified.** This machine has only SwiftShader (about 1 s a frame at
-  1280 x 800 now). The counts above are what to reason from; read the frame time off `?fps=1` on each device and tier.
-  The medium tier's added 64 MB of GPU memory and 1-1.5 million crown vertices are the first things to cut if a phone
-  struggles (smaller imagery cache, shorter tree distance, packed vertex formats).
-- The photo is summer (leaf-on, August 2019 and July-September 2023): the season is modelled onto it (bare broadleaf
-  woods, dormant lawns), not photographed; NAIP's own shadows point north-north-west from near midday. New York 2019 and
-  Connecticut 2023 differ in texture across the state line even after the colour match.
-- Outside 8 km of the airport the photo is 7.2 m a pixel (level 4): from low altitude it is soft there.
-- Trees are measured one by one only in the 7.4 x 7.5 km lidar window; beyond it they are DERIVED from a 15 m canopy grid
-  (positions seeded, heights and cover measured). Tree species and branch structure are illustrative forms, not the trees'
-  measured shapes. Building facades are illustrative. Trees, buildings and the aircraft are not collidable. See "Objects
-  everywhere", known limits.
-- Clouds are not weather (no METAR yet); they do not shadow each other's sides beyond the light march; the composite
-  has no depth test against objects when the eye is in or above the layer.
-- Exposure follows the light and, since slice 7, part of the view; the view's sky luminance ignores clouds.
-- Twilight is calibrated to three published points, not modelled better: its colour is still the three-wavelength
-  model's (violet; chromatic adaptation hides most of it).
-- The aerial table resolves 7.5 degrees of azimuth: haze near the Sun is slightly smoothed.
-- The atmosphere's constants are compiled into the shaders: a new visibility needs a recompile.
-- The LDR fallback blends lights in display space; it has not been seen on a device without float targets.
+The world is a set of named regions (`web/world/regions.json`), each data plus a manifest (`world.json` format 3).
+Westchester (`hpn`), Beale (`kbab`), Cleveland (`bkl`) and Jackson Hole (`kjac`) can be flown; the renderer draws what a
+region's manifest lists and derives the rest from its terrain, photograph and land cover (`web/lab/hero/data/region.js`).
+Outside a region the ground is the continental base (`web/world/conus/`). Products shared by regions (the DE440 blocks, the
+star catalogue) are kept once, in `web/world/`, and referenced as `../`.
 
-## Regions and observer mode (slice 9)
-
-The world is a set of named **regions** (`web/world/regions.json`), each data plus a manifest, and the page has a second
-mode, the **observer**: an eye at a place under the sky of an exact instant, with no aircraft and no physics. The
-acceptance scene: the full Moon rising on 24 November 2026 from the 88th floor of One World Trade Center.
-
-| Open | URL |
-|---|---|
-| The flight sim, Westchester, exactly as before | `index.html` (no parameters) |
-| One WTC, 88th floor, moonrise 24 Nov 2026 (opens a minute before first limb, 10x) | `index.html?preset=wtc-moonrise-2026-11-24` |
-| The same window, moonrise 23 Dec 2026 | `index.html?preset=wtc-moonrise-2026-12-23` |
-| The same window, sunset over New Jersey 24 Nov 2026 | `index.html?preset=wtc-sunset-2026-11-24` |
-| HPN runway 16 threshold, the same moonrise | `index.html?preset=hpn-16-moonrise-2026-11-24` |
-| Any eye in a region | `index.html?place=nyc&lat=40.713&lon=-74.0132&h=320&ref=ellipsoid&bearing=54.9&el=-0.2&fov=20&t=2026-11-24T21:10:04Z&rate=10` (`ref` ellipsoid, msl or ground; without `t`, now in real time; `vis=` meteorological visibility in km; `quality=`, `fps=1`, `clouds=1` as in flight) |
-
-### Regions
-
-`regions.json` lists each region (id, name, bounds, the modes it supports, its manifest, time zone, its focus: the default
-eye), the presets (place, eye, bearing, elevation, field of view, start instant, rate; each with a note of where its time
-comes from) and the shared sky products (the Moon's map). A region's manifest is the same `world.json` format 3; it
-lists what it has, and every layer draws what its manifest lists and nothing otherwise: New York has no fine terrain,
-airport surfaces, trees or lidar objects; Westchester has no far field, skyline or city heights. Products shared by
-both (the DE440 blocks and the star catalogue) are kept once, in `web/world/`, and referenced as `../`. With no place in
-the URL, nothing changes for Westchester: `regions.json` is fetched 1.5 s after the first frame, for the menu's new "Look
-(observer mode)" list. The flight stack is `web/flight-page.js`, loaded only for a flight, so an observer URL does not
-download it and the observer module is not loaded for the default page.
-
-| Region | Bounds | Modes | Products |
-|---|---|---|---|
-| `hpn` Westchester County Airport | N40.95-41.20, W73.85-73.60 | flight, observe | as before |
-| `nyc` New York City from One World Trade Center | N40.60-40.95, W74.10-73.75 (tile), far field N39.95-41.75, W75.05-72.55 | observe | terrain (1.5"), water, roads, land cover, streets, imagery, far field, skyline (4 rings), city heights |
-
-New York is **observation only**: its terrain tile is in the physics format (SIMTILE1, the core could load it) and the
-manifest carries NASR's JFK, LGA and TEB, but no aircraft start is defined there and no flight was tried.
-
-### Observer mode
-
-`web/observer-page.js` (`index.html` loads it, and not the flight page, when the URL names a place, a preset or
-`mode=observe`; the core is not loaded: physics, replay and both fingerprints are untouched), `web/observer.js`
-(pure, `test/observer.test.mjs`).
-
-- **Eye**: latitude, longitude, height above the ellipsoid, sea level or the ground. The scene is anchored on the ground
-  under the eye, so its tangent plane is the eye's horizontal (camera-relative: positions stay small near the eye).
-- **View**: bearing (true) and elevation; vertical field of view 100 to 1.5 degrees (the Moon's 0.55 degrees fills a third
-  of the frame). Touch: drag to look (the drag moves the view by the angle it covers), pinch to zoom; desktop: drag, wheel,
-  arrows, +/-. Near plane 20 m, far plane 170 km (24-bit depth: 0.4 m of depth resolution at 5 km, 58 m at 70 km, where
-  only water and far terrain are).
-- **Clock**: an instant, "Now" (real time) or time-lapse at -600, -60, -10, -1, 0, 1, 10, 60, 600x; a scrubber of three
-  hours either side of the start, clipped to the baked ephemeris (16 Oct 2026 00:00 UTC through 5 Jan 2028 00:00 UTC).
-  An instant outside that span is not representable: the clock, the scrubber and the flight Time button stop at the
-  nearest endpoint, and a URL that asks for one says so. Space pauses, [ ] slower and faster.
-- **Readout** (top): the local time in large type, then the zone, the date and UTC; Sun and Moon azimuth and apparent
-  altitude, and the Moon's illuminated fraction; bearing, elevation, field of view and visibility. With `?fps=1` the
-  frame-time line (tier, median, p95, p99, scene size, governor). Quality tiers, the governor and the menu (scenes,
-  places, graphics, layers) as in flight.
-  No 2D instruments.
-- Clouds are off by default (`clouds=1` turns them on): they are procedural, not weather, and would hide the event.
-- **Visibility** (`vis=`, km, or a preset's `visibility`): the haze the sky's tables are built for (Koschmieder; default
-  60 km as in flight). The two moonrise presets set 150 km (CHOSEN: a clear evening after a cold front; the evening's real
-  visibility is not in the data). It changes the tables (transmittance, sky view, aerial perspective) and the light; the
-  few constants compiled into the scene shaders (the clouds' and water's own scattering) keep the default.
-
-### The sky to almanac accuracy
-
-| What | How | Source |
-|---|---|---|
-| Sun and Moon positions | The vendored `@ephem/core` (DE440) for the eye's own latitude, longitude and ellipsoidal height: topocentric (parallax), light time, aberration, nutation | `web/vendor/ephem-core.js`; checked against the live ephem API (`smoke.mjs`, and the values below) |
-| Refraction | The core's own model, Bennett (1982) normalised to 34' at the horizon at 10 C, 1010 hPa, applied down to its floor (-1.6963 degrees: `sky.at(..., horizon)`), so a body below the level but above the dipped sea horizon is refracted. The same function in `web/observer.js` (tested to agree to 1e-7 degrees) | Bennett 1982; the ephem API's `conventions.refraction` |
-| The squashed disc | Each limb refracted at its own altitude: the Sun and Moon are drawn as ellipses, the vertical semi-axis (upper - lower apparent limb) / 2 (6.0' of squash at apparent altitude 0) | `refractedDisc` |
-| Extinction | Each pixel of the disc gets the atmosphere's transmittance along its own line of sight relative to the centre's (the beam's colour and illuminance are already the transmittance-weighted ones): the lower limb redder and dimmer | the sky model's transmittance table (Hillaire 2020; Bruneton 2017) |
-| The Moon's face | Clementine UVVIS 750 nm albedo map (USGS Astrogeology, public domain), oriented by the IAU WGCCRE 2009 rotation model of the Moon (pole, prime meridian and the 13 periodic terms), so libration and the tilt of the axis as the observer sees it follow from the geometry; Lommel-Seeliger reflectance mu0 / (mu0 + mu) (no limb darkening at full Moon), normalised so the disc integrates to Krisciunas and Schaefer's illuminance (whose phase law holds the opposition surge); true angular size from the topocentric distance | Archinal et al. 2011 Table 2; Meeus 1998 ch. 53 (cross-check); Hapke 1981; Krisciunas and Schaefer 1991 |
-| The dip of the horizon | The Earth's curvature is in the geometry (every vertex placed by its geodetic coordinates); terrestrial refraction (k = 0.13, the ephem API's) lifts every vertex by k d^2 / 2R in the vertex shaders (`bend`, regions.js), so the drawn sea horizon is at sqrt(2 h (1 - k) / R): 0.5624 degrees down from 352.8 m, 71.9 km away | Young 2006; test/observer.test.mjs |
-| Stars | As before, turned for the eye's own latitude and longitude (the scene is anchored there), and now lifted by Bennett's refraction | Meeus 1998; Schaefer 1990 |
-| Bright limb | The illuminated side follows from the Sun's direction on the sphere (the phase geometry); the ephemeris's bright-limb angle from the vertical is in `sim.sky()` for checking | `@ephem/core` |
-
-Not modelled: seeing shimmer (not done), the Moon's colour (the map is one band, 750 nm, grey; the colour is the
-model's sunlight tint and the air's), earthshine, refraction's effect on the disc's horizontal width (under 0.1').
-
-**Errors against the ephemeris** (`test/observer.test.mjs`, `observer_check.py`):
-
-| | Result |
-|---|---|
-| Moon's direction as the renderer gets it, every 30 s from true altitude -1.5 to +10 degrees (21:00-22:30Z) | azimuth and apparent altitude equal the ephemeris's to under 1e-9 degrees (the same function) |
-| The drawn disc's centre, found in the picture (two captures, with and without the Moon) | New York 22:20Z (altitude 9.3): -0.0011 in azimuth, 0.0000 in altitude; New York 21:22:30Z (0.6 degrees, through the haze): -0.0008, +0.0002; Westchester 22:20Z: -0.0009, +0.0001 (degrees; tolerance 0.05) |
-| First limb over an unobstructed sea horizon, same refraction model | 21:11:03.69Z against the ephem API's 21:11:03.70Z (0.01 s) |
-| The second preset's first limb (23 December) | 20:53:24.73Z against the API's 20:53:24.74Z |
-| The drawn sea horizon (sphere + bend) against the dip formula | under 0.0005 degrees |
-
-**The Earth's shadow and the Belt of Venus** come out of the sky model unaided (Hillaire's single and multiple
-scattering over a spherical Earth: rays towards the east pass through air the Sun no longer reaches). At 21:42Z (Sun
-1.6 degrees below the horizon) the eastern sky in `shots_observer.py`'s frame 03 shows a grey-blue band from the horizon
-to about 3 degrees and a pink band above it, fading into the blue by about 15 degrees, with the Moon 3.4 degrees up at
-the band's lower edge; by 21:52Z (Sun -4.3) the shadow has risen and the pink has gone mauve. The pink is a little
-salmon and uniform (the model's three wavelengths); no measurement of that evening's sky exists to compare with.
-
-At 21:18:04Z the Moon's libration is -1.40 degrees in longitude and -5.54 in latitude (its south pole tipped towards
-us) and its north pole is 33.1 degrees to the left of the observer's vertical: the "man in the Moon" is tilted that way
-at moonrise in New York.
-
-### The New York region
-
-Every product is content-addressed, listed in `web/world/nyc/world.json` with source, vintage, terms and bounds, and
-checked by `bake/verify.py` (now also over every region in `regions.json`). Rebake (inputs cached under
-`bake/inputs/`, not in git):
-`python3 -I bake/bake.py --out web/world/nyc --south 40.60 --west -74.10 --size 0.35 --step 1.5`, then
-`bake/horizon.py web/world/nyc --south 39.95 --west -75.05 --north 41.75 --east -72.55`, `bake/imagery.py web/world/nyc`,
-`bake/night.py web/world/nyc`, `bake/skyline.py web/world/nyc`; the Moon's map `bake/moon.py web/world`.
-
-| Product | Source, vintage, terms | Contents | Size |
-|---|---|---|---|
-| terrain `N40.60W074.10-1.5s-*.simtile.bin` | USGS 3DEP 1/3", NOAA GEOID18. Public domain | 841 x 841 nodes at 1.5" (46 x 35 m) | 1.41 MB |
-| water, roads, land cover | USGS NHD (October 2026 service), TIGER/Line 2025 (NY and NJ), NLCD 2025. Public domain | as Westchester's | 128 + 105 + 118 KB |
-| streets | TIGER/Line 2025 All Roads, 12 counties (the five boroughs, Nassau, Westchester; Hudson, Bergen, Essex, Union, Passaic) | 11,515 km of local streets | 802 KB |
-| imagery | USDA NAIP via USGS The National Map: NY 2019 (0.6 m, 9 and 30 August 2019), NJ 2023 (0.3 m, 9 August to 1 September 2023). Public domain. No colour match (the two states differ) | 561 tiles: levels 0-4 everywhere (10 m), 5 within 6 km of the focus (5 m), 6 within 2.5 km (2.5 m) | 10.1 MB |
-| far field `horizon-*`, `horizoncover-*` | USGS 3DEP 1" (COG overview 1, 4"), 10 of 12 one-degree cells (two are open sea: no tile, set to 0 m); GEOID18; NLCD 2025 via WCS at 120 m. Public domain | 433 x 601 nodes at 15" (460 x 350 m) to about 100 km from the city in every direction; NLCD class per node | 521 + 71 KB |
-| skyline `skyline-*-0..3.simsky.bin` | FEMA/ORNL USA Structures footprints (NGA's in New York City; licence U.S. Government Works); USGS 3DEP lidar NY_NewYorkCity (EPT on AWS; GPS times 2013-08-05 to 2014-04-21), depth 7 (1.5 m spacing, 82 M points) over the near box N40.695-40.770, W74.030-73.925 and depth 5 (5.8 m, 55 M points) over the rest. Public domain | 549,945 footprints: 337,343 with lidar heights, 87,344 with NGA's HEIGHT (New Jersey, no points), 125,197 DERIVED (9 m); 5,867 setback tiers, 104 masts/spires; 4,829 bridge parts (4,718 deck blocks, 111 towers); 4 rings from the focus (0-3, 3-8, 8-15, 15+ km) | 0.31 + 2.13 + 4.99 + 8.81 MB |
-| city heights `cityheight-*` | the same lidar and parts | the highest of ground, lidar surface and every part on a 0.75" grid (1681 x 1681), for shadows | 2.33 MB |
-| Moon `web/world/moon-*.webp` (shared) | USGS Astrogeology Clementine UVVIS 750 nm Global Mosaic 118 m v2.1 (asc-pds-services bucket, posted 2022-11-08). Public domain | 1024 x 512, block means of 90 x 90 pixels | 104 KB |
-
-New York City's own open data (building footprints with roof heights, which include buildings since 2014) was not used:
-its portal's terms page refused this machine (HTTP 403) and the dataset's metadata has no licence, so no open licence
-could be quoted verbatim. NASA SVS's CGI Moon Kit refused downloads from here (HTTP 403); the USGS Clementine mosaic
-was used instead. NAIP's own USDA service was not tried (USGS's copy of the same imagery, as for Westchester).
-
-**Measured, derived, illustrative.** Measured: terrain, water outlines, streets, the photo, footprints, every lidar height
-(roofs, setback tiers where the points show them, masts, bridge decks and towers), the far field. Derived: heights from
-NGA's attribute (New Jersey) or 9 m (125,197 parts with neither); setback tiers' outlines (k-means on 2 m cells,
-polygonised); bridge decks as 30 m blocks 3 m thick; city heights max-pooled on a 23 m grid. Illustrative: facades
-(storeys of 3.5 m, bays of 1.6 m, glass, brick and stone by seed), roof colour, lit windows, the far field's town glow,
-water body colour.
-
-**What the data cannot show.** The lidar was flown in 2013-14 and the footprints are mostly NGA's of 2013: nothing built
-since is here: not Hudson Yards, 432 Park Avenue, One Vanderbilt, Central Park Tower, the Long Island City towers of
-2015-2025 (Skyline Tower, Court Square City View), the Brooklyn Tower, 56 Leonard's neighbours... One WTC is (topped out
-2013). The Chrysler's needle is too thin for 2 m cells (drawn to the crown, 291 m of 319); the Empire State's tower above
-the 86th-floor setback is lost into the setback tier (drawn at 320 m) but its mast is found (442 m against 443.2).
-Bridge decks are found only over water (the dataset's class 17 is flight-line overlap, not bridge decks: approaches
-over land are not drawn); towers where they stand 25 m above the nearest deck, outside every footprint; no cables.
-
-**On the 54.9 degree bearing from the tower** (Vincenty along the WGS-84 ellipsoid; land and water from the region's
-NLCD and the far field's, every 100 m): 0.5-1.5 km Tribeca and the Civic Center; 1.5-2.5 km Chinatown and the Lower East
-Side; 2.5-4.1 km the East Village and Stuyvesant Town; **the East River 4.1-5.3 km** (off East 23rd Street); 5.3-8 km Hunters
-Point and Long Island City (the line passes about 200 m north-west of One Court Square at 7 km); 8-12.7 km Sunnyside,
-Woodside and Astoria / Jackson Heights; 12.7-14.1 km Bowery Bay, 14.1-14.7 km the west end of LaGuardia, 14.7-18.1 km
-Flushing Bay and the East River off College Point; 18.1-18.8 km Ferry Point Park in the Bronx, just west of the
-Bronx-Whitestone Bridge (its towers at bearing 57.7, 18.4 km); 19.1-21.4 km the Throgs Neck; from 21.4 km water: Little
-Neck Bay and the Sound, past Sands Point (the tip of the Port Washington peninsula, Long Island, 29.1-29.4 km), then open
-Long Island Sound **from 29.4 km to the Connecticut shore at Stratford, 86.7 km** — beyond the sea horizon (71.9 km). On
-the Moon's rising azimuth, 53.8 degrees, the line crosses Hart Island (25.5 km) and reaches the Norwalk Islands at 65 km
-and the Westport-Fairfield shore at 77-82 km: the highest land beyond 25 km on either bearing stands 0.001-0.004 degrees
-above the sea horizon (13 m of shore 81.5 km out), i.e. not visibly. **The Moon rises out of the open sea horizon of Long
-Island Sound**, not over a building or a shore: from 353 m everything in the city on that bearing is below the eye (a
-building 1 km out would have to stand 340 m to reach the horizon).
-
-### What the city costs
-
-Representation: per 1 km cell, a mesh built on demand of every part whose height spans at least `pixels` scene pixels at
-the cell's distance (high 1.0, medium 1.5, low 2.5): parts are stored tallest first, so a cell's mesh at a level is a
-prefix; levels 0, 3, 6 ... 192 m. Two vertices per outline point (24 bytes: position, base height, seed, kind), walls
-and a triangulated roof, normals from screen derivatives. Meshes are built within 6 ms a frame (more in `sim.settle`) and
-kept under a memory budget per tier (high 96 MB, medium 32 MB, low 24 MB), least recently drawn out. The far field: one
-polar mesh round the eye (1,080 azimuths by 180 rings, 1.5 to 170 km). City shadows: a march of 24 samples towards the
-Sun over the city heights in the shared shading function (observer regions with a city only), starting 35 m out.
-
-Counted with `sim.inspect` in headless Chromium (no times: SwiftShader), at the first-limb wide view (bearing 54, 4
-degrees down; vertical field 80 degrees on the phone, 45 on the desktop) and a 2-degree telephoto on the Moon at 21:17Z:
-
-| | low (desktop 1280 x 800) | medium (phone 393 x 852, scene 786 x 1704) | high (desktop 1280 x 800) |
-|---|---|---|---|
-| City, wide: draw calls, parts, vertices, triangles | 220; 13,290; 442 K; 637 K | 231; 22,494; 543 K; 770 K | 362; 62,528; 1.08 M; 1.50 M |
-| City, telephoto | 54; 16,953; 241 K; 327 K | 40; 12,033; 194 K; 267 K | 54; 16,965; 241 K; 327 K |
-| City meshes resident (cap) | 18-22 MB (24) | 22-28 MB (32) | 44-51 MB (96) |
-| Far field | 1 draw, 194,400 vertices, 196,136 triangles (same on every tier) | same | same |
-| Terrain (1.5" tile), water | 3 draws, 137,899 vertices, 243,130 triangles; water 1 draw, 36,758 vertices | same | same |
-| City shadows | 24 texture reads a fragment for every lit surface (observer regions with a city only) | same | same |
-| Facade fragment | about 10 reads (shadow march aside): aerial 2, shadow 1, sky 1 for glass, transmittance | same | same |
-
-GPU memory, New York (exact from formats; the phone's medium tier): the scene's MSAA target and resolve as before (64.3 + 10.7 MB at 786 x 1704); imagery cache 33.4 MB (96 layers);
-city meshes at most 32 MB (measured 22-28 MB); far field 8.6 MB (194,400 vertices x 32 bytes + indices); city heights
-R16F 1681 x 1681 = 5.7 MB; terrain mesh and its textures about 15 MB (137,899 vertices x 44 bytes, indices, cover,
-normals, shadows at 841 x 841); the Moon's map with mips 2.8 MB; water masks 2.8 MB; night lights 18.1 MB (247,104 points x 40 bytes on 11,515 km of real streets, 227,508 reflections x 36 bytes); bloom chain and sky tables about 5 MB. No trees,
-lidar objects or fine terrain. In all about 199 MB on the phone's medium tier with the city at its cap (about 190 MB at the views measured),
-against Westchester's medium tier near 200 MB, before the airport fields below.
-
-**Airport pavement (30 November 2026).** The manifest's airports are JFK, LGA and TEB, as NASR runway rectangles (no airport-mapping product). Each airport is one signed-distance field at 1 m (`web/airport.js` `pavementField`). A field is at most `FIELD_MAX_TEXELS` (8192) on a side, or the device's `MAX_TEXTURE_SIZE` when that is smaller: the texel grows until the grid fits, so a field that cannot be a texture is not built. Measured from the runway ends: JFK 5,355 x 4,093 (20.9 MB), LGA 2,394 x 1,912 (4.4 MB), TEB 1,482 x 2,215 (3.1 MB), **28.4 MB** of R8. On the running page `sim.inspect("terrain").airportGround` reports the same three grids (5,356 x 4,092, 2,393 x 1,915, 1,479 x 2,216) and `gpuBytes` 45.0 MB, which adds the wheel meshes, the paint atlas and the 512² micro texture. One grid over all three runways is the empty ground between them: 26,778 x 26,277 texels (`test/airport.test.mjs` asserts that product is over 100 million). Encoding it allocated a Float32 of 2.8 GB and retained 671 MB of bytes, which the page then uploaded. Headless Chromium, the Tudor City URL (`lat=40.7490&lon=-73.9702&h=12&ref=ground&bearing=299&el=0.8&fov=10&t=2027-07-13T00:20:00Z&vis=150`), phone viewport 393 x 852 at 3x, iPhone Safari user agent, sampled about 2 s after `sim.observer` existed and before any skyline mesh was uploaded: JS heap (`performance.memory.usedJSHeapSize`) **913 MB before** the split and **159 MB after** on the medium tier, **231 MB** with `quality=low` (the fields do not depend on the tier). The skyline of that camera is 28 cells and 6.4 MB, under the 32 MB cap. `vis` changes the haze tables only; the far plane stays 170 km. Chrome's process RSS on this machine went from 2.3 GB to 1.6 GB. The iPhone was not run; 913 MB of heap plus a 671 MB texture is over a WebContent jetsam limit, and 159 MB plus 28 MB of fields is not. Desktop Chromium at 1280 x 800 rendered the same scene and once died with "Aw, Snap! Error code 9" during the old allocation. Buildings still stream: at `quality=low` this view wants 40 imagery tiles, 136 on medium, 232 on high, a few uploads a frame.
-
-The same bound covers the other two grids this page sizes from geometry. The wheel-cell distance grid is at most `WHEEL_GRID_MAX` (1500²) floats: several polygons are solved one at a time, and one outline that still does not fit coarsens its 5 m texel. Runway paint grows its texel until the texture fits, and `runwayPaints` grows it again until the stacked atlas fits. JFK 13R/31L is 14,511 ft, which at 0.5 m is 8,855 texels, over 8192; the atlas of the two longest runways is capped. Westchester's longest runway stays at 0.5 m by 0.25 m (it fits). The baked grids are fixed by their files and sit under the WebGL2 minimum of 4096: terrain up to 1,180 on a side, land cover the same, city heights 1,681, the water mask 1,024. Imagery page tables, shadow maps and the micro texture are tier constants. `observer_check.py` loads this URL at 393 x 852 at 3x and checks the peak JS heap and `airportGround.gpuBytes` against `budgets.json` `observerPhone` (512 MiB and 64 MiB). On Playwright Chromium the peak was 405 MB, 229 MB still in use three seconds later, and `gpuBytes` 44.1 MB; the paint atlas of the two longest runways was 8,184 x 538.
-
-**Downloads.** Before the first frame (binary): `world.json` 46 KB, `regions.json` 4 KB, terrain 1.41 MB, water, roads
-and land cover 0.35 MB, ephemeris 0.11 MB: **1.93 MB**. The first usable moonrise frame adds the far field (0.59 MB),
-the Moon's map (0.10 MB) and the near skyline ring (0.31 MB): **2.94 MB**; the rest streams after (skyline rings 1-3
-15.9 MB, city heights 2.33 MB, streets 0.80 MB, imagery 10.1 MB as viewed): **31.4 MB in all** for New York. As
-published (`bake/pack_text.py` wraps binaries in base64 JSON): first frame 2.56 MB, first usable moonrise frame 3.87 MB, New York in all 39.1 MB (its directory; the Moon map and shared files aside). The published site: 169 (was 130) files.
-
-**Device frame rates are unverified**: this machine has only SwiftShader. The counts above are what to reason from.
-
-### Checks
-
-- `test/observer.test.mjs` (node, in the gate): refraction, dip, squash, the Moon through the rise, first limb (24
-  November and 23 December), Meeus example 53.a and the IAU frame against it, the clock, the URL and presets.
-- `test/skyline.test.mjs` (node, in the gate): the rings decode, tallest-first prefixes, meshes, the eye's tower hidden,
-  landmarks against published coordinates and heights, the far field's Sound at sea level, the city heights.
-- `test/airport.test.mjs` (node, in the gate): the HPN pavement, wheel mesh and paint as before, and New York's three
-  airports as three fields at 1 m whose bytes stay under 32 MB. The union of those runways at 1 m is over 100 million
-  texels; a field is not allowed to allocate it. A wheel grid over a 40 km outline stays under 1500² floats. JFK 13R/31L
-  at 0.5 m is wider than 8192; the paint and the stacked atlas are not.
-- `observer_check.py` (in `check.sh --browser`): the drawn Moon's centre against the ephemeris in each region, the menu,
-  and back to the flight page. The Manhattanhenge URL at 393 x 852 at 3x stays under `budgets.json` `observerPhone`.
-- `bake/verify.py`: every region's products as hashed; New York's water near sea level, the Sound in the far field, One
-  WTC and the Empire State Building drawn within their published roof-to-tip heights.
-- `shots_observer.py <dir>` (not in the gate): the headline frames, a 12-frame time-lapse 21:14-21:40Z, the other presets
-  and the landmarks at telephoto, phone (393 x 852 at 3x) and desktop (1280 x 800).
-
-**The headline frames** (`shots_observer.py`, phone 393 x 852 at 3x on the medium tier, desktop 1280 x 800 on high; looked
-at, not measured; the moonrise preset's 150 km visibility): at first limb (21:11:04Z) the wide view shows the city below
-the eye lit warm on its west faces with long shadows, the East River, Queens and the hazy Sound; at that scale the first
-limb is not visible. **Half-risen** (21:13:20Z, a 1.6-degree field centred on the Moon): the upper half of the
-disc stands on the sea horizon of Long Island Sound, pale orange through 70 km of air, the maria faint; under it, 15-25
-km out, the shores of Flushing Bay, College Point and the Bronx (Ferry Point, Throgs Neck) as rows of low buildings seen
-almost edge-on. Behind the half-risen Moon there is nothing but the Sound's sea horizon (71.9 km): the Connecticut shore
-on that azimuth (53.8-54.2 degrees: the Norwalk Islands at 65 km, Westport-Fairfield at 77-82 km) stands at most 0.004
-degrees above it. At 21:17Z (3 degrees) the disc is clear of the horizon; in the 12-frame time-lapse (21:14-21:40Z,
-8-degree field, bearing 56) it climbs beside One Court Square while the Earth's shadow rises under the pink band and the
-city loses the Sun. At 21:42Z the Belt of Venus frame; at 21:52Z dusk with lit windows (street lights follow from about
-21:57Z, when the Sun passes -5 degrees). With `&vis=60` (the default haze) the Moon is invisible until about 21:19Z
-and clear only by 21:23Z: through 60 km haze a Moon at the horizon is about 10^-4 of its brightness overhead against a
-bright sky. The 23 December preset, the sunset over New Jersey (the Sun's flattened disc and its glitter on the Upper
-Bay over Liberty and Ellis Islands) and the HPN runway 16 observer (the Moon is behind the airport's north-east woods at
-21:25Z) render as their presets say.
-
-At telephoto the buildings far away are the real footprints and heights, not a shell: the level of detail is chosen by
-screen size, `levelFor(distance, radians per pixel, pixels)`, and the radians per pixel are the view's (field of view
-over the scene's height), so at a 1.6-degree field every part of every cell in view is drawn (level 0, measured: 12,033
-parts in 40 cells on the phone). What makes them look like flat slabs is the angle: from 353 m, buildings 15-25 km away
-are seen 0.8-1.3 degrees below the horizontal, so their roofs are foreshortened 50-fold and rows of attached houses read
-as long blocks; the land and water strips between them are the bays and shores on that line. The composite dithers by
-one 8-bit step after tone mapping (as in flight) at every magnification. No z-fighting was seen in the 1.5-3 degree
-frames (water against shore, buildings against the ground at 3-20 km); depth resolution is computed above, not measured.
-
-**Landmarks** (`test/skyline.test.mjs`; from the eye at 40.7130 N, 74.0132 W, 320 m above the ellipsoid; apparent
-elevations with curvature and k = 0.13):
-
-| Landmark (published: source) | Distance | Bearing drawn / published | Top drawn / published (elevation, degrees) |
-|---|---|---|---|
-| Empire State Building (40.7484333 N, 73.9856556 W; roof 381.0 m, tip 443.2 m: Wikipedia, CTBUH) | 4.57 km | 30.670 / 30.589 (+0.081: the drawn footprint's centroid against the published point) | mast 442 m / 443.2 m (1.282 / 1.302); roof drawn at the 86th-floor setback, 320 m (the floors above are lost into it) |
-| Chrysler Building (40.75167 N, 73.97528 W; roof 282 m, spire 319 m: Wikipedia) | 5.36 km | 36.680 / 36.709 (-0.029) | crown 291 m / spire 319 m (-0.562 / -0.259: the needle is thinner than the lidar's 2 m cells); roof tier 233 m / 282 m |
-| One Court Square (40.747083 N, 73.94389 W; roof 205 m: Wikipedia) | 6.97 km | 57.177 / 57.098 (+0.079) | 200 m / 205 m (-1.237 / -1.197: 0.040) |
-| Williamsburg Bridge (centre 40.71356 N, 73.97197 W: Wikipedia; towers 310 ft = 94.5 m above MHW: NYC DOT) | 3.48 km | 89.347 / 88.964 (+0.383: the mean of 10 tower parts against the span's centre) | 103 m / 94.5 m (-4.051 / -4.242: 0.19) |
-| Bronx-Whitestone Bridge (centre 40.80111 N, 73.82917 W: Wikipedia; towers 377 ft = 115 m above MHW: MTA) | 18.36 km | 57.435 / 57.744 (-0.309: the mean of 14 tower parts against the span's centre) | 102 m / 115 m (-0.851 / -0.812: 0.039; the tips despiked) |
-
-Bearings of the buildings agree to 0.03-0.08 degrees (the drawn footprint's centroid against a published point inside a
-building 60 to 130 m across); the bridges' "bearing" compares the mean of the tower parts found with the published centre
-of the bridge, so it measures which towers were found more than where. Elevations agree to 0.02-0.04 degrees where the
-lidar has the top (Empire State mast, One Court Square, Whitestone) and miss by 0.19-0.30 degrees where it does not
-(Williamsburg's towers drawn 8.5 m high, Chrysler's needle).
-
-### Known limits of observer mode and the New York region
-
-- **Device frame rates are unverified** (SwiftShader only, about a second a frame here). The JS heap of the Tudor City
-  observer URL was measured in headless Chromium on 30 November 2026 (159 MB on the phone's medium tier after the
-  airport fields were split; see above). An iPhone has not run this build.
-- **The data are of 2013-14**: nothing built since stands in the city (see above). The skyline the owner saw on 24 November
-  2026 has more towers than this one, especially in Long Island City, Brooklyn and Hudson Yards.
-- **Haze is a parameter, not that evening's weather**: the moonrise presets use 150 km (CHOSEN), the default 60 km. At 60
-  km the Moon at the horizon is about 10^-4 of its brightness overhead and shows only once 1-2 degrees up. No METAR drives
-  it; the half-risen disc stays pale and low in contrast against the bright sky before sunset either way.
-- Terrestrial refraction is fixed at k = 0.13; over cold water at dusk it varies (looming, sinking) and with it the sea
-  horizon's place by a few arcminutes.
-- City shadows are marched over a 23 m grid: their edges on facades are stepped at that size, and shadows of anything
-  within 35 m (across a narrow street) are missed. The cascaded shadow maps do not cover the city (their reach is 2 km
-  at most; at 1.5 degrees of Sun a 100 m tower's shadow is 3.8 km long).
-- Bridges: spans over water only, decks as 3 m slabs in 30 m blocks, towers where the lidar shows them 25 m over the
-  deck and outside every footprint (on the 5 m raster the despiking takes their tips: the Whitestone's towers are drawn
-  at 102 m of 115); no cables, trusses or approaches over land.
-- 125,203 footprints (23 %) have neither lidar nor NGA heights and are drawn 9 m tall; New Jersey's towers have NGA's
-  heights, which are wrong for towers (NGA gives One WTC 183.7 m).
-- The despiking (step 1b in bake/skyline.py) drops 14,441 lone 5 m cells 60 m or more above their neighbourhood
-  (aircraft on approach to LaGuardia among them) and thin masts and stacks with them outside the 2 m box.
-- Facades are one illustrative pattern; no real materials, colours or window layouts; no setbacks finer than the 2 m
-  cells and the k-means tiers show (the Empire State's top floors above the 86th are merged into its setback).
-- The far field is terrain and land cover only (no buildings beyond the tile: Long Island's and Connecticut's towns are
-  their NLCD colour); at 15" its shores are 460 m steps.
-- The imagery is summer (NY 2019, NJ 2023) and the two states differ in tone; over the city it shows mostly as streets
-  between drawn buildings.
-- The Moon's map is one grey band (Clementine 750 nm); the Moon's colour is the model's. Polar rows of the map are noisy
-  (no Clementine coverage); they are at the limb only at extreme librations.
-- The observer's own building is hidden whole (the part holding the eye); no mullions are drawn.
-- LOD changes pop (no blending between levels).
-
+Watching the sky from a place, with New York's city and the Moon over it, was drawn by the WebGL2 renderer and went with
+it: a `?mode=observe` link says so and keeps its place, time and view (`web/webgpu.js`). `web/scene.js` still reads and
+writes those links. The Sun's, Moon's and stars' places are the vendored DE440 ephemeris's (`docs/almanac.md`).
 
 ## Aircraft, cockpits and benchmark mode (slice 10, "assets")
 
@@ -1305,89 +320,6 @@ dimensions and photographs, like the Cessna, and baked through the asset pipelin
 `python3 -I bake/aircraft.py --import model.glb` reads it (own glTF 2.0 reader, tested by a round trip) and the same
 simplification, occlusion and format apply.
 
-### The model format and the bake (`bake/aircraft.py`, `web/gfx/model.js`)
-
-| Step | Method |
-|---|---|
-| Geometry | Lofted sections: fuselage with sharp chines (a soft-max of a superellipse body and a thin wedge), the inboard wing as the chine's extension to the nacelles, nacelles with movable spikes, outboard wings (52.6 degree sweep, biconvex about 3 %), all-moving fins canted 15 degrees inward, gear (nose two wheels, mains three abreast at the published tread) and doors, drag chute. Stations APPROXIMATE (photographs, by eye, within about 0.3 m), marked so in the manifest |
-| Moving parts | 16: body, four elevons (cut on a 1.0 m-chord hinge line, CHOSEN), two fins, two spikes, three gear legs, nose and main doors, chute. Hinge lines in the header; the page turns parts about them (Rodrigues) |
-| Levels of detail | Edge collapse by quadric error metrics (Garland and Heckbert 1997), never across part or material seams or open boundaries, flips refused: 25,168 / 9,000 / 2,500 triangles; chosen by on-screen size (over 260 px long: level 0, over 90: level 1) |
-| Normals | Area-weighted, split at 35 degrees (chines and edges stay sharp) |
-| Ambient occlusion | Per vertex, cosine-weighted visibility over 128 directions, each an orthographic height map of 400,000 surface samples (4.4 cm texels); coarser levels take it from the finest level's nearest vertices. Gear down, chute stowed |
-| Format SIMACM1 | Header JSON (box, parts, materials, hinges, eye, nozzles), then per level 12-byte vertices (i16 x 3 position, octahedral i8 x 2 normal (Cigolle et al. 2014), u8 occlusion, material, part) and u16 indices |
-| Files | `web/aircraft/sr71-8deb6e882301.simacm.bin` 522,852 bytes (697 KB as base64 JSON), `c172-ao-*.bin` 3,728 bytes, `aircraft.json` (sources, terms, dimensions, errors); content-fingerprinted, loaded only when the SR-71 is drawn |
-
-**Dimensions as built against the manual**: length 32.736 m (published 32.736), span 16.947 m (16.947), height to the
-fin tips over the wheels' contact 5.651 m (5.639: +1.2 cm), tread 5.081 m (5.081). Length, span and tread match by
-construction (they were the inputs), so these errors check the bake, not the shape; the shape's accuracy is the
-APPROXIMATE stations' (no three-view with stations was available).
-
-The **Cessna** stays built in code (`layers/aircraft.js`), now with per-vertex occlusion baked by the same method (the
-mesh is read from `c172Mesh` through node; the page uses it only if the positions' SHA-256 still matches) and its outside
-on the material model below (white paint under a glossy clear coat, aluminium struts).
-
-### Materials (`web/gfx/model.js`, materials section)
-
-A metallic-roughness model in the HDR pipeline's units: GGX distribution (Walter et al. 2007), height-correlated Smith
-visibility (Heitz 2014, in Filament's form), Schlick's Fresnel; a clear coat as a second fixed lobe with Kelemen
-visibility (Filament 4.9); the environment by split sum with Karis's analytic pre-integrated BRDF (2014) over the sky-view
-table above the horizon and the ground at the scene's albedo below, blurred with roughness; specular occlusion from the
-baked occlusion (Lagarde and de Rousiers 2014, eq. 9). Sun and Moon are lights through the shared `terrainShadow()`, so
-both aircraft receive the cascaded shadows and cast into them. Measured metal F0 (Hoffman 2015): titanium at the SR-71's
-ejectors (with ILLUSTRATIVE heat tint), aluminium on gear and struts. Tested in node: GGX integrates to 1, the visibility
-term keeps G <= 1, the environment BRDF's scale and bias stay within 1.
-
-The SR-71's look (ILLUSTRATIVE, `aircraft/sr71.js`): black paint (albedo 0.025, roughness 0.52-0.68, a thin rough clear
-coat), panel lines every 1.22 m, chordwise corrugation of the inboard wing's upper skin as a normal ripple, red no-step
-outlines, the serial 17972 in red on both fins (61-7972, the record aircraft), a white national insignia on the nacelles,
-glazing by Fresnel with the V windscreen's centre post and frames. **Afterburner plumes**: a cylinder per engine drawn
-additively, each fragment integrating 10 steps through it: an orange core narrowing downstream and shock diamonds spaced by
-Prandtl and Pack's relation L = 1.306 D_j sqrt(M_j^2 - 1), with M_j from the nozzle pressure ratio by the isentropic
-relation (gamma 1.3); none when the jet is subsonic; 2 + 3 x afterburner cells; brightness falls with the square root of
-the air's density (ILLUSTRATIVE; peak about 1,500 cd/m2). The nozzle pressure ratio is a stub (`npr_left`/`npr_right` read
-by name when the core has them). Not done: heat distortion, contrails. No glow at Mach 3 (none is visible by day).
-
-### Cockpits (`web/aircraft/cockpit.js`, `panel.js createInstrumentAtlas`)
-
-**One instrument implementation**: the 2D panel's face and needle functions draw each instrument into its own cell of an
-atlas texture (sRGB), redrawn and uploaded (`texSubImage2D`) only when its quantised value changes, exactly as the screen
-panel redraws. The 3D panel puts each face on a disc 2 mm proud of the panel behind a bezel ring whose lip stands 12 mm
-out, under a cover glass that adds the environment by Fresnel (dimmed: the canopy and the pilot hide most of the sky).
-Lit by the cockpit's light (a CHOSEN share of the sky and of the Sun's beam, made grey) and at night a dim flood (0.8 lux
-on the faces; warm white in the Cessna, red in the SR-71; ILLUSTRATIVE).
-
-- **Cessna 172P**: the six flight instruments, the tachometer and the trim indicator on the airframe's panel face (79 mm
-  faces, 95 mm apart), yokes (ILLUSTRATIVE). The core's eye is on the centreline, so the six-pack is centred in front of
-  it (in the aircraft it is 0.28 m left, in front of the left seat). 1,292 triangles, 2 draw calls, atlas 1024 x 512
-  (2.1 MB, no mipmaps).
-- **SR-71**: the centre panel laid out from Figure 1-12 at 0.6 mm per pixel of the 110 dpi scan (0.70 m wide), 0.72 m
-  ahead of the eye with its top 0.16 m below it, leaning back 15 degrees; 30 instruments in their figure positions (ADI,
-  HSI, triple display indicator, airspeed-Mach, altimeter, IVSI, angle of attack, clock, CIT, CIP, accelerometer, spike
-  and forward bypass L/R, trims, RPM, EGT, nozzle, fuel flow and oil L/R, hydraulics), the right side panel (Figure 1-13)
-  with fuel quantity and centre of gravity, the glareshield coaming, consoles, the stick. The V windscreen's frames come
-  from the exterior model. The view rests 10 degrees down (its instruments are 25 to 45 degrees under the eye line).
-  4,542 triangles, 2 draw calls, atlas 1024 x 1024 (4.2 MB).
-
-**Per layout** (unchanged defaults): portrait opens in the eye view with the 2D instruments over the world; cockpit,
-chase and eye stay selectable (key C, Menu, View). In the cockpit view the instruments are drawn only in 3D (the
-portrait cockpit layout keeps its rectangles, `items3d`), and the runway still stands above the sill on final
-(`browser_check.py`). Landscape and desktop keep the 2D row along the bottom (Menu, Instruments off shows the 3D panel
-alone). **Look-around**: drag the upper part of the screen (above the boresight) or with the right mouse button: the
-head turns up to 135 degrees either way and 55 down to 60 up, and recentres when released; in the chase view the same
-drag orbits the aircraft (any azimuth, -5 to 80 degrees up); a double tap recentres. Chase framing per airframe
-(`camera.js FRAMING`: 16 m behind the Cessna, 46 m behind the SR-71).
-
-**What the SR-71's faces and effects read** (`aircraft/sr71.js SR71_FIELDS`, by name with fallbacks; each value reports
-"snapshot", "derived" or "stub"): `mach`, `keas`, `cit`, `fuel`, `cg`, `gear`, `chute`, and per engine `rpm_`, `egt_`,
-`nozzle_`, `afterburner_`, `spike_`, `forward_bypass_`, `npr_`, `fuel_flow_`, `unstart_` with `left` and `right`.
-Derived until then: Mach from true airspeed and the ISA speed of sound, KEAS = TAS sqrt(sigma), CIT the stagnation
-temperature, spike position from the manual's schedule; the rest are stubs. The faces also use the panel model's
-readings (airspeed, altitude, setting, VSI, pitch, bank, heading, trim) and the snapshot's `alpha` and `specific_force_z`.
-
-**TEMPORARY (remove at merge)**: `?visual=sr71` draws the SR-71 on the Cessna's physics (`camera.js scaffoldBody` moves
-the eye to the SR-71's pilot and its wheels to the Cessna's contact plane); `?ab=`, `?gear=`, `?chute=` and
-`sim.visualStub()` stand in for the physics' afterburner, gear and chute. With `?vehicle=sr71` nothing is moved.
-
 ### Benchmark mode (`web/bench.js`, `tools/bench_compare.mjs`)
 
 `?bench=1` or Menu, Graphics, Benchmark. For each tier (low, medium, high) with the governor off, each scenario starts
@@ -1400,56 +332,18 @@ vehicle, still, until the SR-71 can climb there). About three minutes on a devic
 
 Per frame: the animation-frame interval; main-thread parts (`step`, `streaming` (imagery and objects' prepare), `prepare`
 (sky, terrain, clouds, water), `shadows`, `submit` (scene), `post`, `panel`, `hud`; `extension` is not exercised: the
-Tape autopilot is not flown in the benchmark); GPU time from `EXT_disjoint_timer_query_webgl2` when the browser has it
-(desktop Chrome; **iOS Safari does not**: the report says `gpuTimer: false`); draw calls and vertices from the page's own
+Tape autopilot is not flown in the benchmark); GPU time from WebGPU timestamp queries when the browser has them
+(else the report says `gpuTimer: false`); draw calls and vertices from the page's own
 counters. Per tier and scenario: median, p95, p99, max, frames over 16.7 ms and over 33.3 ms (+1 ms tolerance), the five
 worst frames with their three largest parts. Device facts: user agent, devicePixelRatio, screen, canvas and scene size,
-MAX_TEXTURE_SIZE, the unmasked renderer string when exposed, float targets, MSAA, cores, memory hint, and GPU memory by
-the page's own accounting (textures, renderbuffers, buffers from the formats it asked for; not what the driver adds).
+the adapter's name and limits, cores, memory hint, and GPU memory by
+the page's own accounting (textures and buffers from the formats it asked for; not what the driver adds).
 
 Output: the summary on screen (portrait-friendly, for a screenshot), the JSON (schema `sim-bench/1`) copied to the
 clipboard (or with Copy JSON) and offered as a download, and a one-line verdict per tier: "holds 60 fps" (every
 scenario's p95 within 16.7 ms + 1), "near 60 fps" (medians within, p95 under 25 ms), "about 30 fps", "under 30 fps".
 `node tools/bench_compare.mjs before.json after.json` prints each statistic's change, warning when the devices or the
 flights differ. Quick runs: `&benchTiers=low,high&benchFrames=20`.
-
-**Sample from this machine (software rendered: ANGLE on Mesa llvmpipe, headless Chromium, 393 x 852 at DPR 3, 20
-measured frames per scenario: not a device)**: low tier median 417-633 ms, high 933-6,583 ms; GPU timer present;
-134 MB (low) and 318-321 MB (high) of GPU memory by the page's accounting; high on final 197 draw calls, 19.0 million
-vertices a frame. **Device frame rates remain unmeasured**: this mode is how they get measured.
-
-### Budgets in the gate (`budget_check.py`, `budgets.json`)
-
-Without a GPU the gate checks counts: on final 1,460 m out by day at 1280 x 800, for the Cessna in the cockpit view and
-the SR-71 in the chase view (TEMPORARY `?visual=sr71`), per tier, after streaming settles: draw calls and vertices of
-one frame, GPU memory by the page's accounting, the aircraft's triangles and draw calls. Limits are the counts recorded
-on 28 November 2026 plus 3 % (CHOSEN for streaming's run-to-run differences); a count over its limit fails the gate with
-its name. First limits (measured): Cessna cockpit low 37 draw calls, 1.81 M vertices, 138.8 MB; medium 126, 6.55 M,
-229.3 MB; high 212, 18.07 M, 316.5 MB; aircraft 7,780 triangles, 4 draw calls. SR-71 chase low 34, 1.86 M, 137.2 MB;
-medium 127, 7.22 M, 227.7 MB; high 221, 19.14 M, 314.9 MB; aircraft 25,168 triangles, 1 draw call.
-
-### What the aircraft cost (counted)
-
-| | triangles (levels) | draw calls | GPU memory |
-|---|---|---|---|
-| Cessna exterior | 6,488 | 2 (+1 per shadow cascade) | 0.16 MB vertices + 3.7 KB occlusion |
-| Cessna cockpit, WebGL desktop | 875,071 including shell | 2 (opaque, glass) | atlas 139.8 MB, geometry and uniform buffers 28.2 MB |
-| SR-71 exterior | 25,168 / 9,000 / 2,500 by screen size; shadow pass level 1 | 1, plumes +1 each with afterburner, +1 per shadow cascade | 0.52 MB (all levels) |
-| SR-71 cockpit | 4,542 | 2 | atlas 4.2 MB, 0.19 MB geometry |
-
-The desktop C172 keeps the same model across world tiers. The 1280 × 800 WebGL budget run with the detailed cockpit measured 366 / 453 / 551 MB for the whole scene on low / medium / high. The cockpit has a separate depth buffer, with MSAA up to 2.1 million pixels on supported desktop hardware. The atlas redraws only changed cells.
-
-### Known limits of this slice
-
-- The SR-71's shape is APPROXIMATE (photographs, no three-view with stations); the inboard wing is the chine's extension,
-  not a separate surface; the elevon and fin travel are CHOSEN; there is no landing light, no navigation lights.
-- No heat distortion or contrails; the plume's NPR and colour are stubs; the paint has no decals beyond the serial,
-  insignia and no-step lines; panel lines are a regular grid, not the aircraft's.
-- Cockpits: switches, levers and placards are not modelled; the Cessna has no seats, doors' handles or compass; the SR-71
-  has no canopy rails or mirrors; no shadows inside the cockpit (the light is a share of outside light).
-- The 2D strip in portrait (eye view) shows the Cessna's airspeed arcs on the speed tape whatever the airframe.
-- Benchmark: the Tape autopilot (the "extension" part) is not exercised; observer mode is not benchmarked; GPU time is
-  absent on iOS Safari.
 
 ## The continental world (slice 11, "conus")
 
@@ -1501,128 +395,6 @@ edcintl.cr.usgs.gov (HTTP 403; ETOPO 2022 used instead); neo.gsfc.nasa.gov and v
 science.nasa.gov; the Blue Marble files came from assets.science.nasa.gov, the links NASA's own page gives); LAADS
 VNP46A4 downloads (303 to an Earthdata login; GIBS's published layer used); the usgs-landsat S3 bucket (403; no Landsat
 level); the NAIP ImageServer answered 502 at times (retried). FAA Airport Mapping has no surfaces for BAB.
-
-### Light and colour
-
-Blue Marble's sRGB decoded to linear is taken as visible reflectance and mapped 2c / (1 + c) (CHOSEN; bake/conus.py
-bmng_albedo). Near a region the base's colour is matched to the region's photo at its edge (bake/conus.py
-seam_correction: per channel, NAIP albedo over the region's outer 6 km against Blue Marble August there), split as a
-square root on each side: the base fades the match out over 60 km outside, the photo takes the inverse within 6 km
-inside. The ground of the base is lit by its own Sun (the transmittance table at its own height and Sun angle) and the
-sky of its own Sun altitude at sea level (the light model tabulated by Sun altitude), not by the eye's light: from 24 km
-the eye's Sun is nearly the one above the atmosphere. Night: VIIRS DNB band radiance to luminance with CIE illuminant A in
-a 505-890 nm band and a 0.90 transmittance: 1 nW cm-2 sr-1 = 1.14e-3 cd/m2 (DERIVED, world/nightlights.js, tested), the
-same scale as the regions' photometric lights; GIBS's colour map saturates at 38.2 nW cm-2 sr-1 (0.043 cd/m2), so city
-cores are flat. Months: of the two composites around the date (each stands for mid-month) the one published deeper.
-Where a colour texel is magnified, fields and woods at a third and a ninth of a texel are ILLUSTRATIVE noise.
-
-### Streaming
-
-One scheduler (world/stream.js) for the base's tiles and the regions' NAIP tiles: `want(id, priority, job)` every
-frame; stale wants cancelled (fetch aborted, decoded data dropped); loads started by priority up to a cap in flight;
-decode off the main thread (fetch, SHA-256 check, createImageBitmap); uploads by priority within a per-frame budget (at
-least one); worst upload over the last 240 frames shown in `?fps=1` with in-flight, decoded, uploaded and cache fill.
-Priorities: the level 0-1 roots always, then the view's missing tiles by need (parent's texel over the pixel footprint),
-then the selection for the eye 4 s and 15 s ahead along its velocity (at Mach 3.2: 4 and 15 km of track). Level of
-detail: CDLOD (Strugar 2009) with ranges from screen-space error at the frame's own field of view (a 2-degree telephoto
-refines 30 times farther), morph over 1.4-2 ranges, neighbours within one level, skirts, newly refined nodes fade in over
-350 ms; horizon culling (Ring 2013) and frustum culling; a node cap per tier (tau grows until the selection fits). What
-is not in is drawn from the nearest resident ancestor: no holes (MEASURED below). Caches bounded: CPU pack cache 16/24/48 MB
-(low/medium/high), GPU arrays in the table below, least recently used out, never one used this frame.
-
-### Frames, precision and depth
-
-Positions are camera-relative: node vertex positions relative to the node centre in an RGBA32F texture, the centre
-minus the eye in double precision on the CPU (MEASURED in test: under 1 cm). Near a region (150 km, 10 km hysteresis)
-the scene stays in the region's frame (everything before this slice unchanged); elsewhere a floating frame re-anchored
-every 30 km. Depth (CHOSEN after the numbers, test/conus.test.mjs): two frusta with 24-bit depth, a far pass for the base
-and the far cloud deck from 0.97 of the split to the horizon, then the near pass as before; above 1,500 m AGL the near
-plane moves out to min(10 km, 0.35 (AGL - 600 m)) and the aircraft is drawn with its own near-1 m projection in front.
-DERIVED resolution: far pass 0.24 m at 600 km from 87 km; near pass 2 cm at 50 km with the near plane at 8.9 km; a
-single 1 m to 900 km frustum would resolve 48 km at 900 km and 150 m at 50 km. Logarithmic depth was not used (it
-disables early depth on the tile-heavy far pass and needs every shader to write depth). Seen from 85,000 ft and in a
-2-degree telephoto at the horizon: no depth fighting seen (shots, below).
-
-### Sky from altitude
-
-The Rayleigh density follows the 1976 standard atmosphere above 15.9 km (0.0383 of sea level at 24 km); the sky and
-aerial tables are centred on the eye's own horizon (Hillaire 2020): the bright limb is resolved and the zenith darkens
-(MODEL, tested against an analytic single-scattering estimate: 34 cd/m2 at the zenith from 24 km with the Sun 45 degrees
-up, under 3 % of sea level's). Aerial perspective reaches 2,500 km from 8 km up (to the horizon at 570 km and beyond);
-its slices stop at the sea-level sphere (a slice marching through it washed the far ground white). The exposure meter
-counts the air's own light below the horizon from above 3 km.
-
-### Clouds from above
-
-A far cloud deck beyond the volumetric clouds' 60 km, out to the horizon, driven by the same parameters (coverage,
-base, top), lit as a two-stream slab, casting the shadows the ground reads from the same plan. Design note, not built:
-NOAA GOES-East/West ABI level-2 cloud products (the clear-sky mask and cloud-top height; their resolution, cadence and
-distribution were not checked here) could set the deck's coverage map and tops per tile; the deck's plan is already a texture
-lookup, so the change is its source.
-
-### Budgets (MEASURED, 2026-11-28)
-
-| | before (master) | after |
-|---|---|---|
-| GPU memory, Cessna on final, page's own accounting (budget_check.py): low / medium / high | 138.84 / 229.34 / 316.53 MB | 138.80 / 228.95 / 315.79 MB |
-| Draw calls, same views | 37 / 126 / 212 | 39 / 128 / 214 |
-| Vertices, same views | 1.81 / 6.55 / 18.07 M | 1.82 / 6.57 / 18.08 M |
-| Site published (pack_text.py): files, bytes | 169, 75,346,421 | 239, 109,622,797 (+34.3 MB) |
-
-How memory is not raised: the photo array the regions' NAIP tiles and the base's colour share is the tier's imagery
-layers less 8; in a region's frame the base holds at most 12 of them and the regions' photo plan leaves those 12 free,
-so the photos' budget is the tier's imagery layers less 24 (high 232, medium 72, low 40 planned tiles, against 252, 92
-and 60 before: the cost of not raising GPU memory, paid by the photo cache), and the base keeps small arrays of its own (44 nodes, 48 terrain, 16 night; night tiles are fetched only when the lights are on);
-away from regions its arrays are made again at the tier's size (low 128 nodes / 128 terrain / 48 night, medium the
-same, high 384 / 384 / 192), and it may use the whole photo array (the region's photos are not drawn there). At 80,000
-ft on the high tier the base holds 6.7 MB of node positions, 13.0 MB of heights and normals, 4.1 MB of night tiles and
-up to the photo array's 248 layers (86 MB, the same array as before). Frame times on devices: not measured (the
-counts above are from SwiftShader).
-
-Downloads (MEASURED in headless Chromium): Westchester's first frame needs what it needed before (the region's 1.93
-MB of data) plus the code; the base's manifest (65 KB) and its first packs follow asynchronously (+1.0 MB over the
-settled final view). The base-only place (`?place=conus`): 217 KB of data before its first frame (the 600" place tile,
-the manifests) and 1.05 MB of code; its first ground needs the manifest, three indexes and three level 0-3 packs, 1.06
-MB more.
-
-### Checks (MEASURED; not in the gate unless said)
-
-- Gate: node tests (test/conus.test.mjs: addressing round trips, distortion, ECEF round trips under 1 mm to 600 km,
-  node positions under 1 cm, LOD wide and telephoto, culled children never hold up refinement, no level jumps between
-  neighbours, scheduler order for a Mach 3.2 track, upload budget, cancellation, bounded caches, frame chooser, aerial
-  range, horizon dip, depth resolution, night-light conversion, the 24 km zenith, the geoid, and the SR-71's ground from
-  the coarse physics tile at Denver and Salina) and `bake/verify_conus.py`.
-- Horizon dip from 85,000 ft over Beale, sea horizon to the west (landmarks_conus.py): drawn 4.8083 degrees against
-  4.8087 from WGS-84 geometry with the page's refraction k = 0.13 (the sphere's formula: 5.159 geometric, 4.813 with k);
-  error under one pixel of a 2-degree view (0.0025 degrees).
-- Ten (eleven) lakes from 85,000 ft over Beale, the base's water drawn alone against their centroids from the baked mask
-  by independent geodesy (landmarks_conus.py): across the line of sight 63 to 878 m (median 246 m, under one 650 m colour
-  texel) for ten; Walker Lake 1,511 m (the Wassuk Range hides its western shore from this eye: the drawn blob is cut).
-- No holes (holes_conus.py, the base drawn flat green, every pixel below the sea horizon checked): 8 random views from 300 m to
-  26 km, 2 to 90 degree fields: none uncovered 0.4 s after a move or settled, except the page's first view before the base's
-  manifest and roots had arrived (whole frame, 0.4 s after load).
-- Beale (verify_conus.py): runway 15/33 12,001 ft between NASR's ends against NASR's 12,001 ft; true course 161.35 deg
-  against NASR's alignment 161; thresholds 115.2 and 107.2 ft in the 3DEP tile against NASR's 112.7 and 105.1 ft; photo
-  registration at threshold 33: 3.29 m (0.53 across, -3.25 along).
-- Westchester on final at noon (shots_approach.py's frame), this branch against master's code before the merge: mean
-  absolute difference 0.44 of 255, 0.45 % of pixels over 8, all on the horizon line (the base now fills it).
-
-### Known limits
-
-- Colour is 650 m (November) to 5 km (other months but December): blurry below about 30 km; terrain posts 2.4 km
-  (level 7). The tile tree goes no deeper than the published copy except by month (a deeper tree for `?tiles=` needs a
-  higher-resolution source than ETOPO's 30" and Blue Marble's 500 m).
-- City lights saturate at 38.2 nW cm-2 sr-1 (GIBS's colour map): metropolitan areas are flat; at night they read grey
-  (the eye's rod shift at 0.04 cd/m2).
-- Low Sun from altitude: the air's light outshines the ground (physically so in the model: 1,456 cd/m2 of path light
-  against 52 cd/m2 of ground at 20 degrees down from 24 km with the Sun 0.4 degrees up), so the ground is a pale veil.
-  Pre-dawn from 26 km the sky reads grey (the exposure follows the twilight light at the level; NOT fixed).
-- The water mask's coastlines step at 650 m texels in the colour tile's alpha (blocky at 30 km and below).
-- The base's first view (a fresh page at `?place=conus`) has no ground until its manifest and roots arrive.
-- Region's colours against the base: the hand-off is matched in the mean only; NAIP's July California is golden where
-  Blue Marble's November is green.
-- Frame times on a phone: not measured.
-
 
 ## Starting on final
 
@@ -2676,33 +1448,19 @@ a reload. Night palette from the end of civil twilight (Sun below -6 degrees, 14
 **The PAPI.** Four light housing assemblies per runway end that has one, in the scene and nowhere else: there is no
 overlay and no minimum size. Siting is AC 150/5340-30J (`aids.js papiUnits`: inboard unit 50 ft from the runway edge,
 25 ft apart, at the distance the published angle and threshold crossing height give; the angle, height and side are
-the baked FAA data's). Each unit is a modelled box on three frangible legs (`gfx/lha.js`, AC 150/5345-28H 3.2.2 and
+the baked FAA data's). Each unit is a modelled box on three frangible legs (AC 150/5345-28H 3.2.2 and
 3.2.3.1: at most 40 in high, International Orange), lit by the scene and in the shadow cascades. Photometry is that
 AC's: aimed 2 deg 30', 2 deg 50', 3 deg 10', 3 deg 30' for a 3 degree path; white above the unit's angle and red
 below, the change taking 3' of arc at the beam's centre and 5' at its edges (3.2.1); 15,000 cd red and 30,000 cd
 white at the centre falling along Figure 3-1's isocandela contours (`gfx/photometry.js papiIntensity`; white over red
 is the figure's minimum of 2); all of it by day, 5 per cent at night (3.3.6, 3.3.8). It is drawn as every other point
-light: illuminance at the eye through the air, a core and the CIE glare of what the display cannot show
-(`gfx/glare.js`). The core is laid over the angle a pixel subtends at the viewer's eye (the W3C reference pixel,
-0.0213 degrees per CSS pixel) where that is smaller than the scene's pixel, because a wide field shown small would
-otherwise spread a point over many times the solid angle the viewer's eye gives it; that is what makes the lights
-readable at 4 NM by day. A unit inside 2 NM is several times brighter than the display's white: its core then widens
-with its light conserved, as far as the eye's own blur disc (0.045 degrees, the narrow term of the CIE glare
-function, in the scene's angles), instead of clipping in one pixel, and it takes the place of what is behind it by
-the share the true sum gives it, so red stays red over sunlit grass. A white's widened core is drawn with its light
-conserved (it was driven eight times over until 7 December 2026, which joined the white pair at night); a signal
-colour keeps its hue. A light is exposed for the retina it lights, not for the dark round it (the table above), so
-at night, when a unit a mile off is 13,000 times the frame's white, the four units are still four lights with soft
-halos. The four units are four lights at 1 NM, merging pairs at 2 NM and one bar at 4 NM. Runway
+light (`web/lab/hero/lights.js`), so red stays red over sunlit grass and a light is exposed for the retina it lights.
+The four units are four lights at 1 NM, merging pairs at 2 NM and one bar at 4 NM. Runway
 edge, approach and REIL lights are off by day in clear weather (JO 7110.65 3-4-10) unless the Menu's "Runway lights
 by day" asks for them (kept on the device; `renderer.runwayLightsByDay`); the PAPI is always on.
 
-**Cost.** One 2D canvas over the scene, backed at up to 3x (the scene stays at 2x). Faces are rendered once per size
-and palette; each frame the model runs and only the elements whose value changed, quantised below half a pixel of
-needle travel, are cleared and redrawn. Measured by `cockpit_check.py` in headless Chromium with software rendering
-on this build machine (not an iPhone or an M3): on a steady final 0.4 elements redrawn a frame, 0.09-0.13 ms a frame
-for model plus drawing; everything redrawn 0.15-0.30 ms; nothing changed 0.003-0.007 ms. These times are JavaScript
-and command recording; rasterising and compositing happen on the GPU and are not in them. SVG was not built to compare.
+**Cost.** One 2D canvas over the scene, backed at up to 3x. Faces are rendered once per size and palette; each frame the model
+runs and only the elements whose value changed are cleared and redrawn.
 
 **Known limits.** The core's standard atmosphere is a function of height above the ellipsoid, not sea level, so at
 29.92 the altimeter reads about 105 ft below the field elevation at HPN (geoid -32 m); QNH (30.03 here) corrects it, as
@@ -2723,8 +1481,8 @@ effect, the slipstream, torque, a blade-element propeller, static friction and w
 modelled for weeks ("The Cessna 172P", "What is modelled"), so those lines are gone. What is left was checked one by
 one. The per-row evidence is the validation table (gradsim.com/validation).
 
-- **World:** flight in three regions (Westchester, Republic and Brooklyn: `web/world/regions.json`, mode `flight`);
-  New York City and the CONUS layer are observation only (see "Regions and observer mode"). NAD83 is treated as WGS84
+- **World:** flight in four regions (Westchester, Beale, Cleveland and Jackson Hole: `web/world/regions.json`, mode `flight`);
+  New York City and the CONUS layer cannot be flown from or watched (see "Regions"). NAD83 is treated as WGS84
   (about 1 m). Surface depth is measured vertically, not along the normal. No CIFP procedures yet.
 - **Approach start:** the core can only start an airborne aircraft level with zero pitch, so the Cessna's start on
   final is flown to its trimmed state in the flight's first twelve seconds ("Starting on final"). Hands off after
@@ -2735,8 +1493,7 @@ one. The per-row evidence is the validation table (gradsim.com/validation).
   is diagonal (no product Ixz; the SR-71's has one).
 - **Time:** gear springs bound the timestep, so time warp needs an on-rails mode. The log records the UTC
   epoch, but physics does not use it yet.
-- **Renderer:** clouds are procedural. In flight the Moon is drawn three times true size (in observer mode at its true size, from its albedo map). See Rendering, Known limits, and The ground and the airport (slice 8), Known limits.
-  The surface lighting still allocates a few small arrays per frame (`lighting()` in `render.js`, the snapshot object).
+- **Renderer:** clouds are procedural. A solar eclipse is not drawn in flight. `web/lab/hero/README.md` lists the renderer's own open findings.
 - **Airport environment:**
   - Not drawn: the airport beacon (NASR gives its colour and schedule but no position), ALSF and other approach light types, VASI and other
     non-PAPI glide slope indicators, taxiways and their lights, signs, wind indicators. `parseRunway` lists what it skips.
@@ -2753,13 +1510,10 @@ one. The per-row evidence is the validation table (gradsim.com/validation).
 - **Platform:** no Durable Object yet.
 - **World around the airport:**
   - Only the terrain tile's extent: the Hudson (west of W73.85 here) and Long Island are outside it.
-  - Bridges are not modelled: 3DEP is bare earth, so a road is draped on the valley or the water under its bridge and stays visible
-    only because roads are drawn towards the eye. That depth bias grows to 0.5 m plus 2.5e-7 times the distance squared (25 m at 10 km),
-    so at long range a road just behind a ridge can show through it.
+  - Bridges are not modelled: 3DEP is bare earth, so a road is draped on the valley or the water under its bridge.
   - A divided highway is two TIGER lines, one per carriageway. Ramps (S1630) and local streets (S1400) are not drawn.
-  - Water levels are the DEM's, not a gauge's; no tides. A shore triangle of the coarse mesh can leave a strip up to one coarse cell
-    (about 100 m) wide outside the NHD polygon where the lowered bed shows. Islands cut by the tile edge would be dropped (none here).
-  - Land cover is 30 m NLCD resampled to the 1" nodes; the season is a simple model of the date (gfx/season.js), applied to a summer photo.
+  - Water levels are the DEM's, not a gauge's; no tides.
+  - Land cover is 30 m NLCD resampled to the 1" nodes; the season is a simple model of the date applied to a summer photo.
   - The water's waves and glint assume a CHOSEN 2 m/s breeze; they do not follow the scenario's wind, which the
     flight model does fly in. Night lights are illustrative; there are no car lights.
   - MRLC's WCS 2.0 time subsetting failed with a server error; the bake asks WCS 1.0.0 for the 2025 coverage with `time=`.

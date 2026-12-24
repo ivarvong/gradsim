@@ -18,7 +18,6 @@ export const KINDS = {
     const placeAt = approachPlacement(path, (lat, lon) => tile.ground(lat, lon).height);
     return establishFinal(core, placeAt, path.angle);
   },
-  cockpit: async (detail) => (await import("../aircraft/c172-batches.js")).buildCockpitBatches(detail),
   c172: async (tiers) => {
     const { buildData } = await import("../lab/hero/aircraft/c172/build.js");
     return tiers.map(buildData);
@@ -31,25 +30,6 @@ export const KINDS = {
   farbox: async (input) => (await import("../lab/hero/data/fartravel.js")).buildBox(input),
   water: async (world) => (await import("../lab/hero/world/water-data.js")).waterData(world),
   vegetation: async (options) => (await import("../lab/hero/veg/forest.js")).growForest(options),
-
-  /** The pavement's micro-texture (gfx/pavement.js). */
-  micro: async (size) => (await import("./pavement.js")).microTexture(size),
-  /** The clouds' shape noise (gfx/cloudnoise.js). */
-  shape: async (n, cells, seed) => (await import("./cloudnoise.js")).shapeNoise(n, cells, seed),
-  /** The sky model's tables for a visibility (gfx/atmosphere.js `skyTables`). */
-  sky: async (visibilityKm) => { const m = await import("./atmosphere.js"); return m.skyTables(m.atmosphere(visibilityKm)); },
-  /** The shared detail noise texture (gfx/noise.js `detailTexture`). */
-  detail: async (size) => (await import("./noise.js")).detailTexture(size),
-  /** The airport's ground, pavement field, paint atlas and taxiway lines (airport.js `airportGeometry`). */
-  airport: async (args) => (await import("../airport.js")).airportGeometryFrom(args),
-  /** The runways' photographed tone into the paint atlas (airport.js `runwayTone`). */
-  tone: async (args) => (await import("../airport.js")).runwayToneFrom(args),
-  /** The lidar window's trees and buildings (objectgeom.js `lidarGeometry`). */
-  lidar: async (args) => (await import("../objectgeom.js")).lidarGeometryFrom(args),
-  /** The tile-wide buildings (objectgeom.js `wideBuildingsGeometry`). */
-  buildings: async (args) => (await import("../objectgeom.js")).wideBuildingsGeometryFrom(args),
-  /** The tile-wide canopy grid and its far shell's mesh (objectgeom.js `canopyShellGeometry`). */
-  canopy: async (args) => (await import("../objectgeom.js")).canopyFrom(args),
 };
 
 /** The ArrayBuffers under every typed array in `value` (to move them between threads, not copy them). */

@@ -22,7 +22,7 @@ def compact(path):
     return dict(
         skipped=sorted(skipped),
         name={"runway": "KHPN circuit", "power180": "Power-off 180°", "ils": "KJAC ILS 19"}[flight["start"]],
-        backend="WebGPU" if flight["renderer"] == "hero" else "WebGL 2 · marine layer",
+        backend="WebGPU",
         size=" × ".join(map(str, flight["size"])), tier=flight["tier"],
         fingerprint=flight["fingerprint"], seconds=len(commands) / 10,
         frames=flight["frames"], ms=flight["ms"], phases=flight["phases"],
@@ -79,7 +79,7 @@ canvas{display:block;width:100%;height:160px}#readout{font:14px/1.5 ui-monospace
 <div id=passes></div></details>
 <p>Use the slider or click either chart to inspect a frame. The orange line measures intervals between new canvas submissions.
 The dashed line marks 16.67 ms. The hitch buttons step through intervals over 17 ms. GPU samples are plotted when received and can lag the frame that generated them.
-The WebGPU trace spans overlapping passes. WebGL fence latency includes queueing and polling. The plot clips at 50 ms.
+The WebGPU trace spans overlapping passes. The plot clips at 50 ms.
 Control inputs are sampled every 100 ms of simulated time. Positive pitch pulls back and positive trim moves the wheel nose up. Wheel position is measured at the start of each command.</p>
 <script>
 const flights=FLIGHT_DATA, $=s=>document.querySelector(s), slider=$('#slider');

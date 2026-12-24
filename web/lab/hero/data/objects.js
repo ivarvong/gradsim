@@ -41,7 +41,10 @@ import { parseAirport, sceneXZ, pavementField, runwayPaint, taxiwayLines, PAVEME
 import { parseRunway, runwayMarkings, runwayLights, papiUnits, papiTransition, BRIGHTNESS, PAPI_UNIT, PAPI_TRANSITION_DEG } from "../../../aids.js";
 import { triangulate, refine } from "../../../triangulate.js";
 import { BEAMS, BEAM_ORDER, SYSTEMS, STEPS, FIXTURES, fixtureFor, PAPI_CONTOURS, PAPI_WHITE_OVER_RED } from "../../../gfx/photometry.js";
-import { ALBEDO } from "../../../gfx/pavement.js";
+
+/** Linear albedos: aged asphalt (0.05-0.20), concrete (0.10-0.35) (Oke 1987, Boundary Layer Climates, Table 1.1), rubber, white traffic
+ * paint (fresh reflects 0.6-0.8 of visible light; weathered) and FAA yellow (FED-STD-595 33538). CHOSEN inside the ranges. */
+const ALBEDO = { asphalt: 0.12, concrete: 0.30, rubber: 0.035, white: 0.55, yellow: [0.42, 0.31, 0.07] };
 
 const FT = 0.3048;
 

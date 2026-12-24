@@ -5,7 +5,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { build, buildData } from "../web/lab/hero/aircraft/c172/build.js";
-import { packCockpit } from "../web/aircraft/c172-batches.js";
 import { FS, WL, BL } from "../web/lab/hero/aircraft/c172/lines.js";
 import { FAIRING_LINE } from "../web/lab/hero/aircraft/c172/livery.js";
 
@@ -73,14 +72,6 @@ test("the door sill, the front seats and their rails are where NASA's photograph
   assert.ok(rail.length, "seat rails");
   near(Math.max(...rail.map((p) => p[0])), C.railEndFS, "rails' aft end FS");
   near(Math.max(...rail.map((p) => p[1])) - Math.min(...rail.map((p) => p[1])) - 1.24, C.railSpacing, "rail spacing");
-});
-
-test("the detailed Cessna stays inside both renderers' triangle budgets", () => {
-  const data = buildData({}), limits = Object.entries(budgets.hero.limits).filter(([k]) => k.startsWith("c172"));
-  assert.ok(limits.length);
-  for (const [view, limit] of limits) assert.ok(data.stats.triangles <= limit.aircraftTriangles, `${view}: ${data.stats.triangles} over ${limit.aircraftTriangles}`);
-  const cockpit = packCockpit(data).indices.length / 3, webgl = Math.min(...Object.values(budgets.limits).map((l) => l.aircraftTriangles).filter((n) => n > 500000));
-  assert.ok(cockpit + 2500 <= webgl, `WebGL cockpit ${cockpit} over ${webgl}`);   // + the propeller and lamps it draws besides
 });
 
 test("the paint's line crosses every wheel fairing, wherever the wheels stand", () => {

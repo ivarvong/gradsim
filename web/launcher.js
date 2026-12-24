@@ -10,7 +10,6 @@ struct Card { res: vec2f, t: f32, light: f32, mode: f32 }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);   // one triangle larger than the picture
 }
-fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
 fn fly(p: vec2f) -> vec3f {
   let zen = mix(vec3f(0.05, 0.10, 0.18), vec3f(0.55, 0.72, 0.86), c.light);
   let hor = mix(vec3f(0.55, 0.32, 0.18), vec3f(0.85, 0.90, 0.93), c.light);
@@ -21,17 +20,6 @@ fn fly(p: vec2f) -> vec3f {
   let wing = ramp(0.02, 0.0, abs(q.y) - 0.012) * ramp(0.22, 0.0, abs(q.x));
   let body = ramp(0.018, 0.0, length(q * vec2f(0.45, 1.6)));
   return mix(col, vec3f(0.93, 0.95, 0.97), clamp(wing + body, 0.0, 1.0));
-}
-fn watch(p: vec2f) -> vec3f {
-  var col = mix(vec3f(0.10, 0.05, 0.08), vec3f(0.02, 0.03, 0.08), ramp(-0.4, 0.6, p.y));
-  col += vec3f(0.85, 0.45, 0.25) * exp(-8.0 * max(p.y + 0.35, 0.0));
-  for (var i = 0; i < 40; i++) {
-    var s = vec2f(hash(vec2f(f32(i), 1.3)), hash(vec2f(f32(i), 2.7))) * 2.0 - 1.0;
-    s.x *= c.res.x / c.res.y;
-    col += vec3f(0.9) * ramp(0.012, 0.0, length(p - s * 0.85)) * (0.4 + 0.6 * hash(s));
-  }
-  let m = p - vec2f(0.28, 0.22);
-  return mix(col, vec3f(0.93, 0.92, 0.88), ramp(0.09, 0.07, length(m)) * ramp(0.0, 0.02, m.x + 0.02));
 }
 fn coast(p: vec2f) -> vec3f {
   let r = length(p);
@@ -45,7 +33,6 @@ fn coast(p: vec2f) -> vec3f {
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let p = (vec2f(at.x, c.res.y - at.y) - 0.5 * c.res) / c.res.y;
   if (c.mode < 0.5) { return vec4f(fly(p), 1.0); }
-  if (c.mode < 1.5) { return vec4f(watch(p), 1.0); }
   return vec4f(coast(p), 1.0);
 }`;
 
@@ -77,7 +64,7 @@ const STYLE = `
   #launcher .mark { display: flex; align-items: center; gap: 10px; font: 700 13px/1 var(--font); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
   #launcher h1 { font: 700 40px/1.05 var(--font); margin: 0; letter-spacing: -0.03em; }
   #launcher .lede { margin: 0; max-width: 38em; color: var(--dim); font: 500 17px/1.45 var(--font); }
-  #launcher .cards { max-width: 1080px; width: 100%; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  #launcher .cards { max-width: 1080px; width: 100%; margin: 0 auto; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
   #launcher article.card { display: flex; flex-direction: column; gap: 12px; min-height: 44px;
     background: var(--surface); border: 1px solid var(--hair); border-radius: 18px; padding: 10px; overflow: hidden;
     -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
@@ -119,12 +106,11 @@ export async function runLauncher({ catalog }) {
   document.head.append(style);
   const root = document.createElement("div");
   root.id = "launcher";
-  const ohio = "?mode=observe&place=conus&lat=41.4993&lon=-81.6944&h=200&bearing=222&el=48.5&fov=2&t=2024-04-08T19:12:00Z&rate=20";
   root.innerHTML = `
     <header>
       <div class="mark">${ICON}<span>gradsim</span></div>
       <h1>A physics simulator.</h1>
-      <p class="lede">One deterministic kernel. Airplane mode is a vehicle on it. The sky is a place and a time. Orbit is the kernel with nothing else in the way.</p>
+      <p class="lede">One deterministic kernel. Airplane mode is a vehicle on it. Orbit is the kernel with nothing else in the way.</p>
     </header>
     <div class="cards"></div>
     <footer>Integer ticks. The same inputs, the same bits. Ephemeris ${catalog.ephemeris.usable[0].slice(0, 10)} to ${catalog.ephemeris.usable[1].slice(0, 10)}. Public data.
@@ -134,10 +120,7 @@ export async function runLauncher({ catalog }) {
     { mode: 0, light: 0.15, kicker: "Airplane", title: "Fly", href: "?mode=flight",
       text: "Cessna 172P at Westchester, or the SR-71A at Beale. The flight model is unchanged.",
       chips: [["?mode=flight&place=hpn", "Westchester"], ["?mode=flight&place=kbab", "Beale"], ["?mode=flight&vehicle=sr71&place=kbab", "SR-71A"]] },
-    { mode: 1, light: 0, kicker: "Sky", title: "Watch", href: "?place=nyc",
-      text: "An eye, a bearing, a clock. New York from One World Trade Center, or the 8 April 2024 eclipse over Ohio.",
-      chips: [["?place=nyc", "New York"], ["?place=hpn", "Westchester"], [ohio, "Ohio eclipse"]] },
-    { mode: 2, light: 0, kicker: "Orbit", title: "Coast", href: "?mode=orbit",
+    { mode: 1, light: 0, kicker: "Orbit", title: "Coast", href: "?mode=orbit",
       text: "Place a craft, set a velocity, watch the orbit. A Hohmann burn raises the far side. Replay is bit-exact.",
       chips: [["?mode=orbit", "400 km"], ["?mode=orbit&setup=hohmann", "Hohmann"]] },
   ];
@@ -166,7 +149,7 @@ export async function runLauncher({ catalog }) {
   document.body.append(root);
   drawCards(pictures).catch((err) => console.warn("The cards' pictures were not drawn:", err));   // the cards work without
   const links = [...root.querySelectorAll("a.hit")];
-  const keys = { Digit1: cards[0].href, Digit2: cards[1].href, Digit3: cards[2].href };
+  const keys = Object.fromEntries(cards.map((c, k) => [`Digit${k + 1}`, c.href]));
   // On the document, not the launcher's own element: a key works before anything has been clicked or focused.
   document.addEventListener("keydown", (e) => {
     if (!root.isConnected || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -194,7 +177,6 @@ export function showRejection(error) {
   const row = document.createElement("div");
   row.className = "chips";
   row.append(chip("?", "All modes"));
-  if (error.hint) row.append(chip(error.hint, "Open the sky instead"));
   root.append(h, p, row);
   document.body.append(root);
   window.sim = { launcher: true, error: error.code };

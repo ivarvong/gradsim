@@ -270,7 +270,7 @@ async function dispatch(msg, ctx) {
       protocolVersion: version,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "gradsim", version: "1" },
-      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake or, with id, date, kind, types or over, the eclipse catalogue 1550-2650 (DE440, checked against NASA GSFC). Ohio on 8 Apr 2024 can be watched from conus and flown from bkl. Nothing here is stored.",
+      instructions: "Scenes are URLs. build_url validates a scene, describe_url reads one, list_places is the bake (regions and the ephemeris window), find_event is the next solar eclipse at a point inside that bake or, with id, date, kind, types or over, the eclipse catalogue 1550-2650 (DE440, checked against NASA GSFC). Ohio on 8 Apr 2024 can be flown from bkl. Sky links (kind observe) are valid and keep their place, time and view, but the page does not draw them yet: it says so and offers a flight. Nothing here is stored.",
     });
   }
   if (msg.method === "tools/list") return rpc(id, { tools: TOOLS });
