@@ -500,7 +500,7 @@ const showMsg = (t) => { const m = document.getElementById("msg"); m.textContent
 // One URL names the whole scene. A sky or orbit address never downloads the aircraft; an address that names nothing is the launcher.
 window.gradsimBoot?.working("modules");
 // Everything is drawn with WebGPU. Without it: what is needed, before anything large is asked for (webgpu.js).
-const turnAway = (why) => { showUnsupported(why); showNotice(); dispatchEvent(new CustomEvent("sim:fatal", { detail: new Error("No WebGPU: " + why) })); };
+const turnAway = (why) => { showUnsupported(why); showNotice(); dispatchEvent(new CustomEvent("sim:fatal", { detail: new Error("Turned away: " + why) })); };
 const missing = await webgpuMissing();
 if (missing) turnAway(missing);
 else try {
