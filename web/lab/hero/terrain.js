@@ -1162,9 +1162,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
         const view = { eye: S.view?.eye ?? cam, pixel: S.view?.pixel ?? 0.0005, planes: S.view?.planes, ground: groundAt(cam[0], cam[2]) };
         for (const c of [S.photo, S.mats]) {
           if (!c) continue;
-          let sharp = 1, keys;
-          do { keys = wantedTiles(view, c.grid, bounds, { sharp, budget: c.layers }); sharp *= 0.8; } while (keys.length > c.layers && sharp > 0.1);
-          c.want(keys);
+          c.want(wantedTiles(view, c.grid, bounds, { budget: c.layers, has: (key) => c.source.keys.has(key) }));
         }
         S.pages?.update();
       }

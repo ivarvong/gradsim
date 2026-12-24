@@ -307,7 +307,8 @@ fn cloudDensity(q: vec2f, h: f32, w: vec4f, spacing: f32, fine: bool) -> f32 {
  *  the shell, base and span in on.zw). A receiver at height h takes the part of the cloud above it, the cloud taken
  *  as evenly spread over mean +- sqrt(3) sd: an aircraft on top of a deck is in the sun, one under it is not, one
  *  inside is in between. (Moments, not the first and last heights in cloud: those jumped between the map's 128
- *  sample heights from texel to texel and striped a tower in another's shadow, r38.) */
+ *  sample heights from texel to texel and striped a tower in another's shadow, r38.) a: (1 - g) 3/4 times the vertical optical
+ *  depth, uncapped: a conservative cloud lets 1 / (1 + a) of what falls on it through (the two-stream limit; g = 0.85, droplets). */
 export function cloudShadowWGSL({ group = 0, uniform, texture, sampler }) {
   return /* wgsl */`
 struct CloudShadowU { sh: array<vec4f, 2>, sun: vec4f, on: vec4f }
@@ -329,8 +330,38 @@ fn cloudShadowTau(xz: vec2f, h: f32) -> f32 {
   let u = (h - CSU.on.z) / CSU.on.w;
   return v.r * clamp((m + w - u) / (2.0 * w), 0.0, 1.0);
 }
+/** The outer map at g: (scattered sunlight, all light) let through by the cloud above height h. */
+fn cloudAbove(g: vec2f, L: i32, h: f32) -> vec2f {
+  let v = textureSampleLevel(cloudShadowT, ${sampler}, g, L, 0.0);
+  if (v.r < 1e-4) { return vec2f(0.0, 1.0); }
+  let m = v.g / v.r; let w = max(1.732 * sqrt(max(v.b / v.r - m * m, 0.0)), 15.0 / CSU.on.w);
+  let part = clamp((m + w - (h - CSU.on.z) / CSU.on.w) / (2.0 * w), 0.0, 1.0);
+  let through = 1.0 / (1.0 + v.a * part);
+  return vec2f(max(through - exp(-0.5 * v.r * part), 0.0), through);
+}
 /** Fraction of direct sunlight reaching world xz at height h (m above sea level) through the clouds. */
 fn cloudShadow(xz: vec2f, h: f32) -> f32 { if (CSU.on.x < 0.5) { return 1.0; } return exp(-cloudShadowTau(xz, h)); }
+
+/** What clouds do to the light on a surface at xz, height h. x: the share of the sun that still comes from about the sun's
+ *  direction. Half of what a droplet scatters is diffraction, within a few degrees (van de Hulst 1957: the extinction paradox):
+ *  it lights the ground as the beam does, so the beam dies with half the optical depth. y: the sunlight that arrives scattered
+ *  down through the clouds round about, as a share of the clear sun's on level ground; z: the share of the sky's light they let past.
+ *  Without y and z a cloud's shadow was lit by the clear blue sky alone: near black, blue and hard at its edge. Pyranometers under
+ *  fair-weather cumulus read about a quarter to a third of the clear value. */
+fn cloudLight(xz: vec2f, h: f32) -> vec3f {
+  if (CSU.on.x < 0.5) { return vec3f(1.0, 0.0, 1.0); }
+  let beam = exp(-0.5 * cloudShadowTau(xz, h));
+  // A cloud's base shines evenly in all directions: from height H the light at distance r goes as H^2 / (H^2 + r^2)^2, whose share
+  // within r is r^2 / (H^2 + r^2). Eight looks of an eighth each: the middle one, three at 0.67 H and four at 1.73 H. The outer map's
+  // 195 m texels are fine enough for light spread this wide.
+  let H = max(CSU.on.z - h, 250.0);
+  let g = (xz - CSU.sun.xy * max(h, 0.0) - CSU.sh[1].xy) * CSU.sh[1].z; let s = H * CSU.sh[1].z;
+  let L = i32(CSU.on.y) + 1;
+  let v = cloudAbove(g, L, h) + cloudAbove(g + s * vec2f(0.67, 0.0), L, h) + cloudAbove(g + s * vec2f(-0.335, 0.58), L, h) + cloudAbove(g + s * vec2f(-0.335, -0.58), L, h)
+    + cloudAbove(g + s * vec2f(1.22, 1.22), L, h) + cloudAbove(g + s * vec2f(-1.22, 1.22), L, h) + cloudAbove(g + s * vec2f(1.22, -1.22), L, h) + cloudAbove(g + s * vec2f(-1.22, -1.22), L, h);
+  let far = smoothstep(0.94, 1.0, max(abs(g.x - 0.5), abs(g.y - 0.5)) * 2.0);
+  return vec3f(beam, v.x * 0.125 * (1.0 - far), mix(v.y * 0.125, 1.0, far));
+}
 `;
 }
 
@@ -543,7 +574,7 @@ struct Strip { row: vec4i, shift: vec4i }
   }
   let tau = min(sum * CU.dens.x, 8.0);
   var value = vec4f(0.0);
-  if (sum > 0.0) { value = vec4f(tau, tau * m1 / sum, tau * m2 / sum, 1.0); }
+  if (sum > 0.0) { value = vec4f(tau, tau * m1 / sum, tau * m2 / sum, 0.1125 * sum * CU.dens.x * sy); }
   textureStore(mapOut, px, k, value);
 }`;
 
