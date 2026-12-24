@@ -101,7 +101,7 @@ import { surfaceAngles } from "./data/aircraft.js";
 import { localFrame } from "../../world.js";
 import { cameraIn, matricesOf, placed, sceneToW } from "./view.js";
 import { airframeIn, withGateHooks } from "./gate-hooks.js";
-import { createLedger } from "../../gfx/gpu-ledger.js";
+import { collected, createLedger } from "../../gfx/gpu-ledger.js";
 import { createHiZ } from "./hiz.js";
 
 const RAD = Math.PI / 180;
@@ -347,9 +347,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const g = { w: rw, h: rh, albedoView: gAlbedo.createView(), normalView: gNormal.createView(), matView: gMat.createView(), motionView: gMotion.createView(), depthView: depth.createView() };
     hiz.resize(rw, rh, g.depthView);   // before setTargets: a module rebinds ctx.hiz.view there
     acTargets = g; aircraft.setTargets?.(g);   // aircraft/render.js: its lamps' pass reads the G-buffer
-    const lighting = await createLighting(own("lighting"), frameBuffer, shadowBuffer, atmo, g, clouds);
+    const made = [];   // everything the lighting pass and the post chain create at this size: resize destroys it
+    const lighting = await createLighting(collected(own("lighting"), made), frameBuffer, shadowBuffer, atmo, g, clouds);
     lighting.bind(shadowT.createView({ dimension: "2d-array" }), terrain.farShadowT.createView(), skyVis.view, terrain.farShadow2T.createView());
-    const post = await createPost(own("post"), frameBuffer, { ow, oh, atmo, clouds, state: () => S });   // S: the look and S.camera (camera.js); read per frame
+    const post = await createPost(collected(own("post"), made), frameBuffer, { ow, oh, atmo, clouds, state: () => S });   // S: the look and S.camera (camera.js); read per frame
     spans(lighting, "lighting", "encode"); spans(post, "post", "encode", "meter");
     post.setInputs(lighting.hdrView, g.motionView, g.depthView);
     // Modules that read the frame's own targets (README "Modules": setTargets) get them whenever they are rebuilt.
@@ -357,7 +358,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     const opaqueView = MODS.find(m => m.lightingTarget)?.lightingTarget ?? lighting.hdrView;
     pt?.setTargets(g, opaqueView);
     clouds.resize({ depthView: g.depthView, hdrView: lighting.hdrView, width: rw, height: rh });
-    return { ow, oh, scale, rw, rh, g, lighting, opaqueView, post, textures: [gAlbedo, gNormal, gMat, gMotion, depth] };
+    return { ow, oh, scale, rw, rh, g, lighting, opaqueView, post, made, textures: [gAlbedo, gNormal, gMat, gMotion, depth] };
   }
   const ow0 = opts.width ?? canvas.width, oh0 = opts.height ?? canvas.height;
   const glass = opts.page?.controlGlass ? await createControlGlass(own("panel"), canvas) : null;
@@ -759,8 +760,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
       const next = await buildTargets(width, height, scaleFor(width, height, scale)), old = T;
       T = next; prev = null; sinceCut = 0;
       await device.queue.onSubmittedWorkDone();
-      for (const t of [...old.textures, old.lighting.hdr, ...old.post.hist]) t.destroy();
       old.post.dof?.destroy();
+      for (const t of [...old.textures, ...old.made]) t.destroy();   // a second destroy() does nothing
     } finally { rebuilding = false; }
     return true;
   }

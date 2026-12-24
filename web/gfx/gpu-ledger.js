@@ -37,6 +37,14 @@ export function textureBytes(desc) {
   return s * samples;
 }
 
+/** `gpu` whose device also puts every buffer and texture it creates into `made`, for whoever has to destroy them together. Not the
+ *  small buffers the page reads back (MAP_READ): destroying one in the middle of a reading makes the reading fail. */
+export function collected(gpu, made) {
+  const device = Object.create(gpu.device);
+  for (const k of ["createBuffer", "createTexture"]) device[k] = (desc) => { const o = gpu.device[k](desc); if (k === "createTexture" || !(desc.usage & 1)) made.push(o); return o; };
+  return Object.create(gpu, { device: { value: device, enumerable: true } });
+}
+
 export function createLedger(device) {
   const lines = new Map();     // feature -> { bytes, peak, objects }
   const line = (id) => { let l = lines.get(id); if (!l) lines.set(id, l = { bytes: 0, peak: 0, objects: 0 }); return l; };

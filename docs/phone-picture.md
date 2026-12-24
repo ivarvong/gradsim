@@ -30,7 +30,7 @@ now, where each limit comes from, and what only a real phone can say.
 
 | Fault | Measured as | Limit | Why there |
 |---|---|---|---|
-| dots | patches of the window whose strongest period under 5 pixels stands out from its neighbours | 3 patches; chance under 1 in 100,000 a patch (Fisher 1929), contrast over 3 % | a sharp eye sees 1 % (Campbell and Robson 1968) |
+| dots | patches of the window whose strongest period under 5 pixels stands out from its neighbours | 3 patches; chance under 1 in 100,000 a patch (Fisher 1929), contrast over 3 %, repeating in two directions (the second at least half as strong) | a sharp eye sees 1 % (Campbell and Robson 1968); runway stripes and rows of trunks are real and repeat one way: they are counted apart, as stripes |
 | edges | how far a dial's rim wanders from a smooth curve, the middle one of the six | 0.15 pixel rms | unsmoothed steps leave 0.29, four samples a pixel 0.07; the eye lines edges up to 5 arc seconds (Westheimer 1979), about 0.15 of a phone's pixel at 32 cm |
 | small words | the height of the instruments' names at reading distance (on a laptop, at 60 cm, the flight instruments' figures: the names have the close look) | 5 arc minutes | 20/20 vision (ISO 8596); 32.2 cm from Bababekova 2011; 460 pixels an inch |
 | faint words | the names' contrast against the dial's own figures | half | the resolution limit of ISO 12233 |
@@ -40,7 +40,7 @@ now, where each limit comes from, and what only a real phone can say.
 | missing, empty, errors | dials that can't be found, a window with nothing in it, errors while drawing | none | a black picture has no dots and no stair-steps: without these it passed |
 
 Proof that they tell good from bad: all four of the iPhone's screenshots and all 20 pictures drawn from the live build (four views at
-five steps) fail; the eight drawings of `selftest.py` come out as they should.
+five steps) fail; the nine drawings of `selftest.py` come out as they should.
 
 ## What was changed
 

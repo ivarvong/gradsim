@@ -21,6 +21,9 @@ LIMITS = {
     # One false alarm in 1,000 pictures of 100 patches, and strong enough to see: the pattern's swing against its patch.
     # 1 % is the contrast a sharp eye sees at its best frequency (Campbell and Robson 1968); 3 % is a plain sight.
     "dots_p": 1e-5, "dots_contrast": 0.03,
+    # A screen of dots repeats in two directions, equally strongly (1.0 on the planted one); a runway's threshold stripes and a row of tree
+    # trunks, both real, in one (0.01 to 0.3 on the pictures of 24 December 2026). CHOSEN between them.
+    "dots_two_ways": 0.5,
     "specks_step": 0.05,
     # A window with a world in it: the haziest view here varies by several times this, a blank one by nothing.
     "world_spread": 0.02,
@@ -59,6 +62,11 @@ def apply(H, x, y):
     return (H[0, 0] * x + H[0, 1] * y + H[0, 2]) / w, (H[1, 0] * x + H[1, 1] * y + H[1, 2]) / w
 
 # ---- Dots ---------------------------------------------------------------------------------------------------------
+def second_way(P, band, k, fx, fy):
+    """The strongest period more than 30 degrees away from the strongest one (`k`), as a share of its power."""
+    cos = np.abs(fx * fx[k] + fy * fy[k]) / np.maximum(np.hypot(fx, fy) * np.hypot(fx[k], fy[k]), 1e-9)
+    return float(np.where(band & (cos < math.cos(math.radians(30))), P, 0).max() / P[k])
+
 def dots(a, region, avoid=(), size=40, step=10):
     """Patches of `region` (x0, y0, x1, y1, pixels) with a hidden period: [{x, y, contrast, period, p}], the strongest first."""
     g = grey(a); x0, y0, x1, y1 = [int(v) for v in region]
@@ -83,7 +91,7 @@ def dots(a, region, avoid=(), size=40, step=10):
             if P[k] < 2 * P[half_way].max(): continue
             share = P[k] / (P[k] + v.mean() * n); prob = min(1.0, n * (1 - share) ** (n - 1))
             contrast = 2 * math.sqrt(P[k]) / win.sum() * 2 / max(2 * p.mean(), 0.1)
-            if prob < LIMITS["dots_p"] and contrast > LIMITS["dots_contrast"]: out.append({"x": x, "y": y, "contrast": round(float(contrast), 3), "period": round(float(1 / f), 2), "p": float(prob)})
+            if prob < LIMITS["dots_p"] and contrast > LIMITS["dots_contrast"]: out.append({"x": x, "y": y, "contrast": round(float(contrast), 3), "period": round(float(1 / f), 2), "p": float(prob), "two_ways": round(second_way(P, band.ravel(), k, fx.ravel(), fy.ravel()), 2)})
     return sorted(out, key=lambda d: -d["contrast"]), patches
 
 def specks(a, region, avoid=()):

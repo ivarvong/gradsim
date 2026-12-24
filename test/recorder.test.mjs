@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRecorder, watchLongTasks } from "../web/gfx/recorder.js";
 import { DATA } from "../web/gfx/frame-budget.js";
-import { createLedger, textureBytes } from "../web/gfx/gpu-ledger.js";
+import { collected, createLedger, textureBytes } from "../web/gfx/gpu-ledger.js";
 import { budgetLines, drawBudget } from "../web/gfx/budget-view.js";
 
 const T = 1000 / 60, near = (a, b, tol = 1e-3) => assert.ok(Math.abs(a - b) <= tol, `${a} is not within ${tol} of ${b}`);
@@ -172,4 +172,13 @@ test("long animation frames are noted with the script that ran, where the browse
   const { rec } = bench(); watchLongTasks(rec); assert.equal(type, "long-animation-frame");
   cb({ getEntries: () => [{ duration: 80, startTime: 5, scripts: [{ duration: 10, sourceURL: "a.js" }, { duration: 60, sourceFunctionName: "frame", sourceURL: "https://x/code/flight-page.js" }] }] });
   assert.deepEqual(rec.tasks(), [{ t: 5, ms: 80, source: "frame flight-page.js" }]);
+});
+
+test("what was made at one size can be destroyed together, except what the page may be reading", () => {
+  const device = { createBuffer: (d) => ({ d, destroy() {} }), createTexture: (d) => ({ d, destroy() {} }) }, ledger = createLedger(device), made = [];
+  const gpu = collected(ledger.gpu({ device }, "post"), made);
+  gpu.device.createTexture({ size: [10, 10], format: "rgba16float" }); gpu.device.createBuffer({ size: 64, usage: 0x80 }); gpu.device.createBuffer({ size: 16, usage: 0x1 | 0x8 });
+  assert.equal(made.length, 2); assert.equal(ledger.bytes("post"), 800 + 64 + 16);
+  for (const o of made) o.destroy();
+  assert.equal(ledger.bytes("post"), 16);
 });

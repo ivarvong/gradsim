@@ -29,7 +29,7 @@ def judge(a, meta, geo, art, name):
     compass = [(geo["compass"][0]) * dpr, geo["compass"][1] * dpr, geo["compass"][2] * dpr, geo["compass"][3] * dpr] if "compass" in geo else []
     # On a wide window the door post stands at the left: the world starts to the right of it.
     region = (0.22 * W if W > H else 0, 0.12 * H, W, (geo["glare"] if "glare" in geo else sill) * dpr); avoid = boxes + ([compass] if compass else [])
-    dots, patches = J.dots(a, region, avoid); specks = J.specks(a, region, avoid)
+    regular, patches = J.dots(a, region, avoid); dots = [d for d in regular if d["two_ways"] >= J.LIMITS["dots_two_ways"]]; specks = J.specks(a, region, avoid)
     rims = J.rims(a, geo, dpr, boxes); words = J.words(a, geo, art, dpr, ARCMIN["phone" if meta["device"] == "phone" else "desktop"], boxes); cov = J.covered(geo, over)
     L = J.LIMITS; bad = []
     # A screen of dots is many patches side by side, not one.
@@ -56,7 +56,7 @@ def judge(a, meta, geo, art, name):
     hid = {k: c for k, c in cov.items() if c["share"] > (L["covered"] if c["primary"] else L["covered_other"])}
     if hid: bad.append(("covered", "controls lie over " + ", ".join(f"{k} {int(c['share'] * 100)} %" for k, c in hid.items())))
     if meta.get("crowded"): bad.append(("crowded", "two controls in one place: " + ", ".join(meta["crowded"])))
-    return {"picture": name, "label": meta.get("label"), "bad": bad, "dots": len(dots), "patches": patches, "specks": len(specks), "edges": e, "edge": mid_e, "sparkle": s,
+    return {"picture": name, "label": meta.get("label"), "bad": bad, "dots": len(dots), "stripes": len(regular) - len(dots), "patches": patches, "specks": len(specks), "edges": e, "edge": mid_e, "sparkle": s,
             "names": {w["face"] + " " + w["text"]: [w["contrast"], w["match"], w["arcmin"]] for w in named}, "covered": {k: c["share"] for k, c in cov.items() if c["share"] > 0}}
 
 def main():
@@ -71,7 +71,7 @@ def main():
             if f.endswith(".json") and f != "geometry.json" and os.path.exists(os.path.join(o.folder, f[:-5] + ".png")): jobs.append((os.path.join(o.folder, f[:-5] + ".png"), None, json.load(open(os.path.join(o.folder, f))), o.folder))
     with ProcessPoolExecutor(min(4, len(jobs) or 1)) as e: out = list(e.map(one, jobs))
     for r in out:
-        print(f"{'FAIL' if r['bad'] else 'ok  '} {r['picture']} ({r['label']})  dots {r['dots']}/{r['patches']}  specks {r['specks']}  rims {r['edge']:.2f} px")
+        print(f"{'FAIL' if r['bad'] else 'ok  '} {r['picture']} ({r['label']})  dots {r['dots']}/{r['patches']}  stripes {r['stripes']}  specks {r['specks']}  rims {r['edge']:.2f} px")
         if not o.q:
             for k, t in r["bad"]: print(f"       {k}: {t}")
     if o.json: json.dump(out, open(o.json, "w"), indent=1, default=float)
