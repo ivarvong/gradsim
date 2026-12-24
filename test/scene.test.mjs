@@ -125,6 +125,13 @@ test("a point or a time the bake does not have is an error, not a guess", () => 
   assert.equal(unknown.error.code, "unknown-parameter");
 });
 
+test("every parameter the flight page reads is one a link may carry", () => {
+  const page = readFileSync(new URL("../web/flight-page.js", import.meta.url), "utf8");
+  const keys = new Set([...page.matchAll(/\bparams\.(?:get|has)\("(\w+)"\)/g)].map((m) => m[1]));
+  assert.ok(keys.size > 15, `${keys.size} found`);
+  for (const k of keys) assert.notEqual(parseScene(`?${k}=1`, catalog).error?.code, "unknown-parameter", k);
+});
+
 test("the orbit URL round-trips, and a Hohmann setup is not a place", () => {
   const leo = roundTrip("?mode=orbit");
   assert.equal(leo.kind, "orbit");
