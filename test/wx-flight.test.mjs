@@ -72,4 +72,7 @@ test("the menu and the briefing open over the Weather button, which stays clear 
   const sheet = readFileSync(new URL("../web/index.html", import.meta.url), "utf8").match(/\.sheet \{[^}]*z-index: (\d+)/)[1];
   assert.ok(+css.match(/z-index:(\d+)/)[1] < +sheet, "under .sheet");
   assert.match(css, /right:calc\(env\(safe-area-inset-right/);
+  assert.match(css, /var\(--wx-right, 8px\)/);
+  const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  assert.ok(+html.match(/orientation: landscape\) \{ :root \{ --wx-right: (\d+)px/)[1] >= 8 + 56, "left of the throttle when the screen is wide");
 });

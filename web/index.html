@@ -95,6 +95,8 @@
   html[data-theme="light"] .usageLine button, html[data-theme="light"] .usageLine a, html[data-theme="light"] #launcher footer a { color: #0a6fa8; }
   #brief { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
   #brief .primary { min-height: 52px; font-size: 17px; }
+  /* The Weather button (wx/flight.js) stands left of the throttle, 56 px wide and 8 px in from the edge. */
+  @media (orientation: landscape) { :root { --wx-right: 72px; } }
   /* A phone on its side: wider, so that Fly and the usage-data line are on the screen together. */
   @media (orientation: landscape) and (max-height: 400px) { #brief { width: min(640px, calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); gap: 8px; padding: 12px 16px; } #brief .primary { min-height: 44px; } }
   #menu { position: fixed; z-index: 10; }
