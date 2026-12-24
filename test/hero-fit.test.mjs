@@ -30,6 +30,10 @@ test("tableOf gives back what was put in: numbers, flags, blanks and short array
     assert.ok(Math.abs(back.x - r.x) < 0.004); assert.equal(back.on, r.on); assert.deepEqual(back.c, r.c); assert.equal(back.id, r.id);
   });
   assert.equal(t.row(1).front, null);
+  // One value for all is kept once; small whole numbers take a byte; and both come back as they were.
+  const many = Array.from({ length: 100 }, (_, k) => ({ kind: k % 7, same: -3.7, flag: k % 2 === 0, seed: 0.1 * k })), m = tableOf(many);
+  assert.ok(m.bytes <= 100 + 8 + 100 + 800, String(m.bytes));
+  many.forEach((r, k) => { const b = m.row(k); assert.equal(b.kind, r.kind); assert.equal(b.same, r.same); assert.equal(b.flag, r.flag); assert.ok(Math.abs(b.seed - r.seed) < 1e-5); });
   assert.throws(() => tableOf([{ s: "text" }]), /holds a string/);
   assert.throws(() => tableOf([{ a: [1] }, { a: [1, 2] }]), /one length/);
 });

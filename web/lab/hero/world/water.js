@@ -632,11 +632,10 @@ export default async function water(ctx, shared, prepared = null) {
   // Beyond level zero, omit only cells with all four vertices folded behind the
   // far plane. Allow a post for the snap between centres and one for the boundary.
   const fullGrid = clipGrid(CN), ringGrid = clipGrid(CN, Math.max(0, Math.floor(CN / 2) - 2));
-  const full = fullGrid.indices, ring = ringGrid.indices;
-  const idx = new Uint32Array(full.length + ring.length);
-  idx.set(full); idx.set(ring, full.length);
+  let idx = new Uint32Array(fullGrid.count + ringGrid.count);
+  idx.set(fullGrid.indices); idx.set(ringGrid.indices, fullGrid.count); fullGrid.indices = ringGrid.indices = null;
   const vbuf = device.createBuffer({ size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(vbuf, 0, verts);
-  const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(ibuf, 0, idx);
+  const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(ibuf, 0, idx); idx = null;
 
   const WU = new Float32Array(UF), wbuf = device.createBuffer({ size: WU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const far = field.far;
@@ -753,7 +752,7 @@ export default async function water(ctx, shared, prepared = null) {
       for (let k = 0; k < CLIP_LEVELS - skipped; k++) {
         const i = 68 + k * 4, step = WU[i + 2];
         drawGrid(pass, k ? ringGrid : fullGrid, st.footprint, WU[i], WU[i + 1], step,
-          5 + excursion / step, k ? full.length : 0, k);
+          5 + excursion / step, k ? fullGrid.count : 0, k);
       }
       pass.setPipeline(pCopy); pass.setBindGroup(0, Tg.gCopy); pass.draw(3);
       pass.end();

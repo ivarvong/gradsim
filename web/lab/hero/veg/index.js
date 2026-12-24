@@ -95,7 +95,8 @@ export async function createVegetation(ctx, prepared = null) {
   const TILES_MAX = src ? Math.ceil(Math.PI * (R[2] + 2.5 * src.size) ** 2 / (src.size * src.size)) : 0;
   const UNDER_MAX = under ? Math.ceil(Math.PI * (UNDER_REACH + 2.5 * under.size) ** 2 / (under.size * under.size)) : 0;
   const CAP = nLidar + (TILES_MAX + UNDER_MAX) * TILE_CAP;
-  const instData = new Float32Array(Math.max(1, CAP) * INST_FLOATS);
+  const keepForms = Q.has("pt") || typeof location === "undefined" || /\/lab\//.test(location.pathname);
+  let instData = new Float32Array(Math.max(1, CAP) * INST_FLOATS);
   const placed = placeLidarTrees(objects.trees, forms, { world, biome, groundAt, out: instData });
   const count = CAP;
   const instB = device.createBuffer({ label: "veg instances", size: instData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -180,6 +181,9 @@ export async function createVegetation(ctx, prepared = null) {
     { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } }, { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
     { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } }] });
   const blocks = createBlocks(device, { instData, stride: INST_FLOATS, nLidar, count });
+  // The measured trees never change: once they are on the GPU and in their blocks, the page keeps only the streamed pools' part.
+  let pool = instData, base = 0;
+  if (!keepForms) { pool = instData.slice(nLidar * INST_FLOATS); base = nLidar; blocks.keepFrom(pool, nLidar); instData = null; }
   const ground = groundGroup(device, ctx.terrain);
   const clayout = device.createPipelineLayout({ bindGroupLayouts: [cbgl, ground.layout] });
   const cullP = device.createComputePipeline({ label: "veg cull", layout: clayout, compute: { module: cullMod, entryPoint: "cull" } });
@@ -202,8 +206,8 @@ export async function createVegetation(ctx, prepared = null) {
       // A free slot always has zero height on both CPU and GPU. Empty
       // tiles can enter or leave the pool without rebuilding the stand.
       if (t.n) {
-        for (let q = 0; q < t.n; q++) instData[(o + q) * INST_FLOATS + 3] = 0;
-        device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, t.n * INST_FLOATS);
+        for (let q = 0; q < t.n; q++) pool[(o - base + q) * INST_FLOATS + 3] = 0;
+        device.queue.writeBuffer(instB, o * INST_FLOATS * 4, pool, (o - base) * INST_FLOATS, t.n * INST_FLOATS);
         standVersion++;
       }
       blocks.set(o, 0);
@@ -219,14 +223,14 @@ export async function createVegetation(ctx, prepared = null) {
     let done = 0;
     for (const [, ti, tj] of want) {
       if (!P.free.length || performance.now() - t0 > budgetMs) break;
-      const slot = P.free.pop(), o = nLidar + (P.first + slot) * TILE_CAP, n = S.tile(ti, tj, instData, o);
+      const slot = P.free.pop(), o = nLidar + (P.first + slot) * TILE_CAP, n = S.tile(ti, tj, pool, o - base);
       if (n) {
-        device.queue.writeBuffer(instB, o * INST_FLOATS * 4, instData, o * INST_FLOATS, n * INST_FLOATS);
+        device.queue.writeBuffer(instB, o * INST_FLOATS * 4, pool, (o - base) * INST_FLOATS, n * INST_FLOATS);
         standVersion++;
       }
       blocks.set(o, n);
       tiles.set(ti * 4096 + tj, { ti, tj, slot, n }); P.n += n; done++;
-      for (let q = 0; q < n; q++) maxTop = Math.max(maxTop, instData[(o + q) * INST_FLOATS + 1] + instData[(o + q) * INST_FLOATS + 3]);
+      for (let q = 0; q < n; q++) maxTop = Math.max(maxTop, pool[(o - base + q) * INST_FLOATS + 1] + pool[(o - base + q) * INST_FLOATS + 3]);
     }
     return want.length - done;
   }
@@ -242,7 +246,7 @@ export async function createVegetation(ctx, prepared = null) {
   const grass = await createGrass(ctx, { vegB, vegmap }).catch((e) => { console.warn("veg: grass failed:", e); return null; });
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
   const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, far: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs, atlasMs, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null, canopyMask: canopy?.mask ?? null,
-    bytes: { meshVertices: meshBytes[0], meshIndices: meshBytes[1], atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0, stand: stand.bytes } };
+    bytes: { meshVertices: meshBytes[0], meshIndices: meshBytes[1], atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: CAP * INST_FLOATS * 4, visible: total * 4, impostors: impostors?.bytes ?? 0, stand: stand.bytes } };
   let reading = false, frameNo = 0, host = null;
   const texelOf = [1e9, 1e9, 1e9, 1e9];
   let traced = false;   // the reference (pt.js) traces the trees: the near field's top-down capture leaves them out
@@ -273,7 +277,6 @@ export async function createVegetation(ctx, prepared = null) {
   }
   stats.startMs = performance.now() - t0;
   // Grown, painted and on the GPU: placing a tree needs a form's figures, not its leaves. Only the reference mode reads them again.
-  const keepForms = Q.has("pt") || typeof location === "undefined" || /\/lab\//.test(location.pathname);
   if (!keepForms) { for (const f of forms) f.mesh = { ...f.mesh, vertices: null, density: null, supports: null, indices0: null, indices1: null, indices2: null, indices3: null, indices4: null }; atlas = null; }
 
   return {

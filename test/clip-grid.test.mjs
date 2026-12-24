@@ -25,6 +25,12 @@ test("clipmap patches preserve every triangle outside the ring hole, including p
   }
 });
 
+test("the whole grid is drawn after its indices were let go", () => {
+  const grid = clipGrid(16), n = grid.indices.length, drawn = []; grid.indices = null;
+  drawGrid({ drawIndexed: (...a) => drawn.push(a) }, grid, null, 0, 0, 2, 0, 12, 5);
+  assert.deepEqual(drawn, [[n, 1, 12, 0, 5]]);
+});
+
 test("pitched, banked and off-axis views keep every patch that can project on screen", () => {
   const grid = clipGrid(128, 63), eye = [151, 210, -62], step = 2;
   const projection = m4.perspective(0.85, 1.6, 0.08);

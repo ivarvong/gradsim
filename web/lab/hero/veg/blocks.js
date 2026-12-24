@@ -23,16 +23,19 @@ export function createBlocks(device, { instData, stride, nLidar, count }) {
   const order = mortonOrder(instData, stride, nLidar);
   // Bounds of a block: x, y, z of the middle, radius (of the trees whole, about their middles).
   const bounds = new Float32Array(n * 4), picked = new Uint32Array(n);
-  const at = (k) => (k < nLidar ? order[k] : k);
+  // Where instance k is read: the caller's array, or after keepFrom() the pools' part of it and the few measured trees that share a
+  // block with the first pool.
+  let data = instData, base = 0, shared = null;
+  const first = Math.floor(nLidar / B) * B;
   function bound(b) {
     let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], any = false;
     for (let k = b * B; k < Math.min(count, (b + 1) * B); k++) {
-      const o = at(k) * stride, H = instData[o + 3];
+      const I = shared && k < nLidar ? shared : data, o = (k >= nLidar ? k - base : shared ? k - first : order[k]) * stride, H = I[o + 3];
       if (!(H > 0)) continue;
-      const r = Math.max(H * 0.62, instData[o + 4] * 1.5) + 1, y = instData[o + 1] + H / 2;   // shaders.js cull: rad
+      const r = Math.max(H * 0.62, I[o + 4] * 1.5) + 1, y = I[o + 1] + H / 2;   // shaders.js cull: rad
       any = true;
       // (The root moves to the ground as drawn: some metres either way.)
-      [instData[o], y, instData[o + 2]].forEach((v, a) => { lo[a] = Math.min(lo[a], v - r - (a === 1 ? 15 : 0)); hi[a] = Math.max(hi[a], v + r + (a === 1 ? 15 : 0)); });
+      [I[o], y, I[o + 2]].forEach((v, a) => { lo[a] = Math.min(lo[a], v - r - (a === 1 ? 15 : 0)); hi[a] = Math.max(hi[a], v + r + (a === 1 ? 15 : 0)); });
     }
     if (!any) { bounds[b * 4 + 3] = -1; return; }
     for (let a = 0; a < 3; a++) bounds[b * 4 + a] = (lo[a] + hi[a]) / 2;
@@ -45,6 +48,12 @@ export function createBlocks(device, { instData, stride, nLidar, count }) {
   const list = device.createBuffer({ label: "veg blocks", size: n * 4, usage: S });
   return {
     order: orderB, list, bounds,
+    /** From now on `pool` holds the instances from number `from` (= nLidar) up; the measured trees before it are not read again. */
+    keepFrom(pool, from) {
+      shared = new Float32Array((nLidar - first) * stride);
+      for (let k = first; k < nLidar; k++) shared.set(data.subarray(order[k] * stride, (order[k] + 1) * stride), (k - first) * stride);
+      data = pool; base = from;
+    },
     /** The instances from `first` on (a pool slot) now hold m trees. */
     set(first, m, slot = 1024) { for (let b = Math.floor(first / B); b <= Math.floor((first + slot - 1) / B); b++) if (b * B < first + m || bounds[b * 4 + 3] >= 0) bound(b); },
     /** List the blocks within `reach` m of the eye that the camera (planes, W) or a cascade ({ centre, r }) can see; returns how many. */
