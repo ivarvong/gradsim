@@ -74,6 +74,14 @@ export const APPROACH = {
 };
 
 /**
+ * The start on final as the site set it up from 9 to 21 December 2026 (cores d427253a, a21aadbe, 2433abc8 and 16ac0949):
+ * the rudder's gain as it then was, solved in the scenario's air as written, gusts and all (trimAir came later). The
+ * point it starts from differs by a centimetre, and a saved state fits only the very start it was flown from: a link
+ * shared then is opened from this one (flight-page.js restoreState). Never the start of a new flight.
+ */
+export const APPROACH_DEC_9 = { ...APPROACH, gains: { ...APPROACH.gains, slip: 2 } };
+
+/**
  * Fly the settle from `place` with the attitude held at `pitch` and the throttle at `throttle`. `rows`, when given,
  * is called with (tick, wire, snapshot) before each step, as a recorder's `note`. Returns how it ended: the indicated airspeed,
  * the flight path angle (mean of the last second), the true airspeed's rate over the last two, the trim and the

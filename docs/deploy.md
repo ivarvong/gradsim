@@ -1,7 +1,7 @@
 # Deploying gradsim
 
 gradsim is served as a Cloudflare Worker: the files under `web/` as Workers static assets, plus `worker/index.js`.
-That module is the telemetry sink at `POST /t`, a stateless MCP endpoint at `POST /mcp` (`docs/deeplinks.md`),
+That module is the telemetry sink at `/t`, a stateless MCP endpoint at `POST /mcp` (`docs/deeplinks.md`),
 the weather route at `GET /wx`, and the immutable blob store at `/blobs/<key>`. Telemetry and MCP keep no durable
 state. Blob bytes live in the SQLite Durable Object below. `web/` itself is a complete static site
 (`python3 -m http.server -d web 8000`); everything below is about the hosted build. For a generic static host,
@@ -241,7 +241,7 @@ host), `?ground=0` switches the pyramid off.
 
 Worker routes (`runWorkerFirst`) go through [Workers Cache](https://developers.cloudflare.com/workers/cache/).
 A cacheable `GET`/`HEAD` is stored from the response's `Cache-Control`. Dynamic and error responses set
-`no-store` so they are never stored: `POST /t`, `POST /mcp`, `PUT`/`DELETE /blobs/<key>`, 4xx/5xx, a hashed
+`no-store` so they are never stored: `/t`, `POST /mcp`, `PUT`/`DELETE /blobs/<key>`, 4xx/5xx, a hashed
 `/code/` stand-in, and a Worker 404.
 
 | Worker path | Cache-Control | Why |
@@ -286,7 +286,8 @@ Gotchas, each found by measurement:
 - `curl -sI -H 'Accept-Encoding: br'` on `/` (200, `text/html`, `no-cache`, br), a `/code/sim.<hash>.wasm`
   (`application/wasm`, immutable, compressed), a `/code/...js` (immutable, one value, not joined), `/world/world.json`
   (`no-cache`), an imagery `.webp` and a `*.simtile.bin` (immutable; the bin as `application/x-protobuf`, compressed).
-- `POST /t` with a valid body gives 204; junk 400; a 9 KB body 413; a foreign `Origin` 403; `GET` 405.
+- `POST /t` with a valid body gives 204; junk 400; a 9 KB body 413; a foreign `Origin` 403;
+  `GET` 200 with `{"off":null}` from the US and `{"off":"europe"}` from Europe, `no-store`.
 - Load the page in a real browser with a fresh profile, then reload: `window.sim.core` ready, a WebGL2 canvas, no
   console errors. Headless Chrome renders in software and is not a judge of picture quality.
 
@@ -294,27 +295,46 @@ Gotchas, each found by measurement:
 
 The page sends a few small real-user measurements so that load time, frame times and errors can be seen across
 devices. Client: `web/telemetry.js` (a `<script async>` in the head, no dependencies). It POSTs to `/t`
-(`navigator.sendBeacon`, `fetch` with `keepalive` as the fallback); `worker/index.js` validates each event and writes it
-to the Analytics Engine dataset bound as `TELEMETRY`. `scripts/telemetry.sh [load|frames|errors|sessions|recent|all]
+(`navigator.sendBeacon`, `fetch` with `keepalive` as the fallback); `worker/telemetry.js` validates each event and writes
+it to the Analytics Engine dataset bound as `TELEMETRY`, which keeps rows for three months. `scripts/telemetry.sh [load|frames|burn|errors|sessions|recent|all]
 [days] [--headless]` runs canned SQL queries over it through `cf`.
 
 ### Privacy guarantees
 
+- Collection starts off in Europe and is on by default, and disclosed, everywhere else (Ivar's choice, Dec 24 2026).
+  `worker/usage-region.js` is the one place that decides, from `request.cf.country`: the EU, Iceland, Liechtenstein,
+  Norway, Switzerland and the UK, and any country that can't be told (`XX`, Tor). The page asks with `GET /t`, which stores
+  nothing, and sends nothing before the answer; no answer counts as off. A visitor who has already chosen isn't asked about.
+- The sink keeps nothing from those places unless the visitor switched it on (`o: 1` in the body), so a tab from an older
+  version that doesn't know the rule is dropped too. `o` itself is not stored.
+- Where it is on, a visitor is told on the first page they open (`web/usage.js`: a line in the
+  flight briefing, a small card elsewhere) and can read every field at `/privacy` (`web/privacy.html`).
+- It has an off switch: in that notice, in each page's menu or footer, and on `/privacy`. Off stops sending at once,
+  drops what was not sent yet, holds in every open tab, and is remembered in that browser.
 - Nothing is sent when `navigator.doNotTrack` or `window.doNotTrack` is `"1"`, when `navigator.globalPrivacyControl`
   is set, with `?telemetry=off`, or from a loopback or `file:` origin.
-- No cookies and no storage. The only identifier is a random per-tab id (12 characters of `[0-9a-z]`) held in memory
-  and gone when the tab closes.
+- No cookies. The only identifier is a random per-tab id (12 characters of `[0-9a-z]`) held in memory and gone when the
+  tab closes. `localStorage` holds two things: `gradsim.telemetry.v1` (the visitor's choice, sent only as `o` when it is on)
+  and `gradsim.usage-notice.v1` (the notice has been seen, never sent).
+- The Worker's own invocation logs would keep each visitor's IP address, city and full URL for up to seven days, whatever
+  this code does. `cloudflare.config.ts` turns them off (`invocationLogs: false`); errors are still logged.
+- Cloudflare Web Analytics is a second collector, injected by the edge on gradsim.com and set in the account, not here.
+  Our switch cannot stop it, and `/privacy` says so. If it is turned off in the account, delete the `id="cloudflare"`
+  paragraph in `web/privacy.html`. After each deploy, look for `static.cloudflareinsights.com` in the served page.
+- `test/telemetry.test.mjs` holds the page to this: every off state sends nothing, and `/privacy` names every field that
+  `LAYOUT` (`worker/telemetry.js`) stores. A new field fails that test until the page lists it.
 - The Worker stores no IP address, no User-Agent string and no request headers. It derives a coarse browser and OS
   family from the User-Agent (headless browsers and bots become `headless`) and adds country, colo and HTTP protocol
   from `request.cf`.
 - Limits: a body over 8,192 bytes is refused (413); anything but JSON
-  `{v:1, s:<id>, c:{dev,mode,craft,region,gpu}, e:[1..8 events]}` gets 400; a foreign `Origin` 403; a non-POST 405.
+  `{v:1, s:<id>, o:<1 if switched on>, c:{dev,mode,craft,region,gpu}, e:[1..8 events]}` gets 400; a foreign `Origin` 403; anything but GET and POST 405.
   Strings are forced to printable ASCII and truncated; numbers are clamped to finite values.
 - The sim is touched only through instrumentation hooks in `web/index.html`: `performance.mark("sim:ready")` once
   `window.sim` is set, `sim:frame1` after the first painted frame, `sim:world` the first time the renderer reports the
   world settled (checked every 32nd frame), and a `sim:fatal` event in both boot error paths. Frame times come from
   the script's own passive `requestAnimationFrame` observer (0.25 ms histogram, no per-frame allocation; intervals of
-  250 ms or more are dropped).
+  250 ms or more are left out of the percentiles and counted in `gaps250`). Due, late and good minutes come from the
+  frame recorder in flight (`sim.meter`, docs/frame-slo.md) and from that observer elsewhere.
 
 ### Row layout, schema "1"
 
@@ -329,9 +349,13 @@ characters, empty until ready). Then, per type:
   d3 load event end, d4 first frame, d5 ready to fly, d6 world loaded (0 = not yet), d7 document transfer size, d8 bytes
   transferred (document and all resources so far), d9 requests, d10 resources from cache, d11 revalidated, d12
   document encoded body size. Times are ms after navigation start.
-- `perf` (every 30 s and when hidden): blob14 tier, blob15 view (cockpit, chase, ...); d1 frames, d2 p50, d3 p95,
+- `perf` (every 30 s and when hidden): blob14 tier, blob15 view (cockpit, chase, ...), blob16 renderer (`webgpu`,
+  `webgl`); d1 frames, d2 p50, d3 p95,
   d4 p99 (ms, 0.25 ms buckets, midpoint), d5 frames over 33 ms, d6 frames over 50 ms, d7 mean fps, d8 longest interval
-  ms, d9 JS heap used MB, d10 heap limit MB (Chrome only, else 0), d11 seconds of frames covered, d12 window sequence.
+  ms, d9 JS heap used MB, d10 heap limit MB (Chrome only, else 0), d11 seconds of frames covered, d12 window sequence,
+  d13 the frame rate held to (60 or 120), d14 pictures due, d15 pictures late, d16 minutes counted, d17 good minutes, d18
+  gaps of 250 ms or more. d13 to d18 and blob16 are 0 or empty in rows from versions before them. d14 to d18 add up across
+  rows; percentiles (d2 to d4) never do.
 - `env` (once, after ready, from the page's own WebGL2 context): blob14 GPU vendor, blob15 input (touch, mouse, pad),
   blob16 viewport bucket (CSS px, rounded to 200), blob17 prefers-reduced-motion; d1 devicePixelRatio, d2
   hardwareConcurrency, d3 deviceMemory, d4 MAX_TEXTURE_SIZE, d5 MAX_RENDERBUFFER_SIZE, d6 MAX_SAMPLES, d7
@@ -343,5 +367,5 @@ characters, empty until ready). Then, per type:
   largest per `index1`): blob14 end (`hidden`/`pagehide`); d1 seconds since navigation, d2 seconds airborne (live,
   unpaused, visible, no ground contact), d3 seconds live and unpaused, d4 seconds visible.
 
-Changing a field's meaning means bumping the schema (blob1) in `worker/index.js` and here. Analytics Engine ingestion
+Changing a field's meaning means bumping the schema (blob1) in `worker/telemetry.js` and here; appending one does not. Analytics Engine ingestion
 lags about a minute.

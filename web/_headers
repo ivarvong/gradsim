@@ -45,6 +45,9 @@
   Cache-Control: no-cache
 /validation/*
   Cache-Control: no-cache
+# What is collected, and the switch (web/privacy.html): a change must show at once.
+/privacy
+  Cache-Control: no-cache
 /world/world.json
   ! Cache-Control
   Cache-Control: no-cache

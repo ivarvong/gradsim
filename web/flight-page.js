@@ -27,13 +27,14 @@ import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { createRecorder, watchLongTasks } from "./gfx/recorder.js";
+import { usageSwitch, noticeLine, noticeSeen, showNotice } from "./usage.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, SR71_SHIFT, C172_EYE_BODY, cockpitBoresight, cockpitFocal, pilotFraming, seatViewStep } from "./camera.js";
 import { pilotEye, parseHeight, parseSitting } from "./aircraft/pilot-eye.js";
 import { at as stationAt } from "./aircraft/c172-geometry.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { prepareFlightWeather, flightSky } from "./wx/flight.js";
-import { trimCruise, trimAir, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
+import { trimCruise, trimAir, establishFinal, flySettle, APPROACH, APPROACH_DEC_9 } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
@@ -738,7 +739,9 @@ function openBrief(title, lines) {
   $("briefLines").replaceChildren(...lines.map((l) => { const line = document.createElement("span"); line.style.cssText = "display:block; margin-top:6px"; line.textContent = l; return line; }));
   sheetOpen("brief", true); briefShown = true; holdForBrief();
 }
-function closeBrief() { sheetOpen("brief", false); briefShown = false; if (briefHeld) { briefHeld = false; setPaused(false); } }
+// The usage-data notice stands on it until the first flight, and its switch in the menu for good (usage.js).
+$("briefUsage").replaceChildren(noticeLine()); usageSwitch($("usageBtn"), $("usageNote"));
+function closeBrief() { if (briefShown) { noticeSeen(); $("briefUsage").replaceChildren(); } sheetOpen("brief", false); briefShown = false; if (briefHeld) { briefHeld = false; setPaused(false); } }
 // The flight waits while the briefing is up: reading it does not cost the take-off roll or the approach. Not under
 // automation (navigator.webdriver): the checks load the page and fly without dismissing anything.
 let briefHeld = false;
@@ -1165,8 +1168,11 @@ function useCoreAnchor(place) {
   }
   toRunway = landing ? runwayTerms(place, landing.threshold, landing.bearing) : null;
 }
-/** Start the flight again from PLACES[where]. `level`: a start on final as it was before it was established (old links). */
-function reset(level = false) {
+/**
+ * Start the flight again from PLACES[where]. `old` is for links to flights that began on final before: "level", as it
+ * was before the start was established, or "dec-9", established by that day's rule (spawn-trim.js APPROACH_DEC_9).
+ */
+function reset(old = null) {
   liveTrace?.cut("reset"); meter?.cut();
   if (focusName) selectLook(null);
   humanSeat(true);
@@ -1182,7 +1188,7 @@ function reset(level = false) {
   // itself; the flight then starts further out and flies its first seconds, recorded like any others, before a frame.
   // The solve depends on nothing but the place and the scenario, so a link to such a flight finds the same start.
   let approach = null;
-  const entry = PLACE?.downwind ? DOWNWIND : APPROACH;
+  const entry = PLACE?.downwind ? DOWNWIND : old === "dec-9" ? APPROACH_DEC_9 : APPROACH;
   if (!mission && PLACE.downwind) {
     core.setScenario(trimAir(scenarioText(scenarioId)));
     if (PLACE.established?.scenario !== scenarioId) PLACE.established = {
@@ -1198,7 +1204,11 @@ function reset(level = false) {
     const index = APPROACHES.findIndex(a => a.runway === landing.name);
     Object.assign(radio.state, { mode: 1, approach: index, obs: Math.round((landing.bearing - (panelCfg.variationEast ?? 0) + 360) % 360) });
   }
-  if (!sr71 && PLACE.approach && !level && !mission) {
+  if (!sr71 && PLACE.approach && old === "dec-9" && !mission) {
+    core.setScenario?.(scenarioText(scenarioId));
+    approach = establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle, entry);
+    PLACE = approach.place;
+  } else if (!sr71 && PLACE.approach && old !== "level" && !mission) {
     if (core.setScenario) core.setScenario(trimAir(scenarioText(scenarioId)));
     if (PLACE.established?.scenario !== scenarioId) PLACE.established = { ...establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle), scenario: scenarioId };
     approach = PLACE.established;
@@ -1317,12 +1327,14 @@ function restoreState(saved) {
   if (!decoded.ok) return refuse(decoded.error);
   const st = decoded.state;
   let here = readHeader(core.saveState()), what = headerMismatch(st.words, here.words);
-  // A link made before starts on final were established began level at the point itself: start there, as it did, and
-  // its state and its log are that flight's exactly. (Anything else that differs: the established start again.)
+  // A link to a flight that began on final by an earlier rule: start as it did, and its state and its log are that
+  // flight's exactly. (None of them fits: the start as it is now, again.)
   if (what === "anchor" && !sr71 && PLACES[where]?.approach) {
-    reset(true);
-    here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words);
-    if (what) { reset(); here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words); }
+    for (const old of ["dec-9", "level", null]) {
+      reset(old);
+      here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words);
+      if (!what) break;
+    }
   }
   if (what === "vehicle") return refuse(mismatchError(what, st.header, here.header).error);
   const w = heldControls(st.blob, core.controls.length), scale = core.schema.control_scale;
@@ -2371,6 +2383,7 @@ export async function bootFlight(scene, catalog = null) {
         briefFor({ device: deviceNow(), start: kind, vehicle: "c172", assist: assistIsOn(), elevationFt: airport.elevation_ft, runway: end.id, finalKt: kind === "final" ? APPROACH.kias : Math.round(FINAL.speed / KT), flapsDeg: kind === "final" ? [0, 10, 20, 30][APPROACH.flaps] : 0 }));
       if (sr71) openBrief("SR-71A", [...sr71.welcome.split("\n").filter(Boolean), "? or F1 lists every key. The rudder holds the centreline for you on the ground (\\ turns that off)."]);
     }
+    if (!briefShown) showNotice({ above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
     if (stateNote) showMsg(stateNote.text);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
     else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
@@ -2505,6 +2518,8 @@ export async function bootFlight(scene, catalog = null) {
       count: () => { const c = renderer.hero ? gpuCounts : glCounts; if (!c) return null; const was = sceneOn; sceneOn = true; c.beginFrame(); paint(); sceneOn = was; return { ...c.frame, memory: c.memory() }; },
       /** Which renderer draws the scene: "webgl" (render.js) or "hero" (lab/hero, ?r=2 where WebGPU starts). */
       renderer: () => (renderer.hero ? "hero" : "webgl"),
+      /** The GPU's family as WebGPU names it ({ vendor, architecture }: "apple", "metal-3"); null under WebGL. */
+      adapter: () => (renderer.hero ? { vendor: renderer.gpu?.info?.vendor ?? "", architecture: renderer.gpu?.info?.architecture ?? "" } : null),
       benchReport: () => window.__benchReport ?? null, visualStub: (o) => { if (o) Object.assign(visualStub, o); return { ...visualStub }; },
       /** For measuring: `n` frames of the panel redrawing everything, then `n` of it redrawing what changed. ms per frame. */
       benchPanel: (n) => {

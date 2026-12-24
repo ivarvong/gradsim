@@ -13,6 +13,7 @@ import {
 import { direction } from "./gfx/light.js";
 import { phaseAngle, lommelSeeligerDiscMean } from "./gfx/moon.js";
 import { frameTimes, frameProfile } from "./gfx/frametime.js";
+import { usageSwitch } from "./usage.js";
 import { createGyro } from "./gyro.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
@@ -274,6 +275,8 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
       box.addEventListener("change", () => { renderer.setLayer(l.id, box.checked); publish(); });
       label.append(box, l.label); items.push(label);
     }
+    const usage = document.createElement("button"), note = document.createElement("p"); note.className = "usageNote";
+    usageSwitch(usage, note); items.push(h("Privacy"), row(usage), note);
     const keys = document.createElement("div"); keys.id = "obsKeys";
     keys.textContent = "Drag or arrows: look - wheel or +/-: zoom - [ ]: slower/faster - Space: pause - N: now - M: menu";
     items.push(keys);

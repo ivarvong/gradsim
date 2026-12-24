@@ -1,6 +1,8 @@
 // The launcher: gradsim as a physics simulator, with one card per mode. A scene URL never comes here.
 // Previews are a single WebGL2 shader each (no world, no wasm). Reduced motion draws one still frame.
 
+import { usageSwitch } from "./usage.js";
+
 const PREVIEW_FS = `#version 300 es
 precision highp float;
 uniform vec2 u_res;
@@ -114,6 +116,9 @@ const STYLE = `
     border: 1px solid var(--hair); color: var(--ink); text-decoration: none; font: 600 13px/1 var(--font); background: transparent; }
   #launcher .chips a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
   #launcher footer { max-width: 1080px; width: 100%; margin: 0 auto; color: var(--faint); font: 600 12px/1.4 var(--font); }
+  #launcher footer .usage { display: flex; align-items: center; gap: 12px; margin-top: 12px; color: var(--dim); }
+  #launcher footer .usage button { flex: 0 0 auto; font-size: 13px; }
+  #launcher footer .usage button.on { color: var(--ink); background: var(--surface); border-color: var(--hair); }
   @media (max-width: 860px) { #launcher .cards { grid-template-columns: 1fr; } #launcher h1 { font-size: 34px; } #launcher canvas { height: 200px; } }
   @media (prefers-reduced-motion: reduce) { #launcher article.card { transition: none; } #launcher article.card:hover { transform: none; } }
 `;
@@ -143,7 +148,9 @@ export async function runLauncher({ catalog }) {
       <p class="lede">One deterministic kernel. Airplane mode is a vehicle on it. The sky is a place and a time. Orbit is the kernel with nothing else in the way.</p>
     </header>
     <div class="cards"></div>
-    <footer>Integer ticks. The same inputs, the same bits. Ephemeris ${catalog.ephemeris.usable[0].slice(0, 10)} to ${catalog.ephemeris.usable[1].slice(0, 10)}. Public data.</footer>`;
+    <footer>Integer ticks. The same inputs, the same bits. Ephemeris ${catalog.ephemeris.usable[0].slice(0, 10)} to ${catalog.ephemeris.usable[1].slice(0, 10)}. Public data.
+      <div class="usage"><button type="button"></button><span></span></div></footer>`;
+  usageSwitch(root.querySelector(".usage button"), root.querySelector(".usage span"));
   const cards = [
     { mode: 0, light: 0.15, kicker: "Airplane", title: "Fly", href: "?mode=flight",
       text: "Cessna 172P at Westchester, or the SR-71A at Beale. The flight model is unchanged.",

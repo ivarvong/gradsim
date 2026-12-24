@@ -53,7 +53,10 @@ export default defineConfig({
     observability: {
       enabled: true,
       headSamplingRate: 1,
-      logs: { enabled: true, invocationLogs: true },
+      // No log line per request: it would hold the visitor's IP address, city, full address and headers for up to seven
+      // days (https://developers.cloudflare.com/workers/observability/logs/workers-logs/), and web/privacy.html says we
+      // don't keep them. What worker/ logs itself (console.error) and uncaught exceptions still arrive.
+      logs: { enabled: true, invocationLogs: false },
     },
   },
 });

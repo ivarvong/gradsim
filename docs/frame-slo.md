@@ -95,7 +95,7 @@ it moves the end of the frame, and the charges add up to the GPU's busy time.
 2. **In the checks.** `tools/baseline.py --against` fails a build that burns faster than the last, or whose feature went
    over its line. Main's own overruns are listed, not hidden.
 3. **For a release.** Compare the new version's burn with the old one's over the same kinds of machine, and roll back on
-   the fast window. This needs the telemetry change below.
+   the fast window. the fast window. `scripts/telemetry.sh burn` prints it.
 
 ## What records all the time, and what cannot
 
@@ -120,25 +120,26 @@ page API in any browser, so it is local only. Long tasks come from
 Nothing recorded leaves the tab. `?otlp=1` posts OpenTelemetry JSON to a collector on 127.0.0.1 and nowhere else;
 `python3 tools/live_trace.py --otlp` is one.
 
-## Proposed changes to visitors' telemetry (Ivar's decision; none is made)
+## What visitors' browsers send
 
-`web/telemetry.js` sends percentiles for each 30 s, which cannot be added up, and drops every gap of 250 ms or more,
-which are the worst ones. Proposed additions to the `perf` event, about 120 bytes each 30 s, no new identifiers:
+Each `perf` event (every 30 s) carries the indicator itself, so it adds up across sessions, with no new identifier:
 
-| Field | Why |
+| Field | What it is |
 |---|---|
-| `hz`, `due`, `late` | the indicator itself, which adds up across sessions |
-| `goodMin`, `minutes` | good minutes |
-| `gaps250` | how many gaps of 250 ms or more, with the tab in view |
-| `blame`, `blameLate` | the feature charged with most of the late pictures, and how many |
-| `gpuMs`, `cpuMs`, `gpuMB` | the medians of the whole frame, and what we allocated |
-| `renderer`, `adapter` | WebGPU or WebGL, and the GPU family WebGPU gives (`apple`, `metal-3`): the current field reads WebGL only |
+| `hz`, `due`, `late` | the rate held to, the pictures due and the pictures late in this window |
+| `minutes`, `goodMin` | minutes counted, and good ones |
+| `gaps250` | gaps of 250 ms or more with the tab in view, which the percentiles leave out |
+| `renderer` | `webgpu` or `webgl`; the GPU name is now WebGPU's family (such as `apple metal-3`) where WebGPU draws |
+
+Not sent, and Ivar's decision: `blame`, `blameLate` (the feature charged with most of the late pictures, and how many) and
+`gpuMs`, `cpuMs`, `gpuMB` (the medians of the whole frame, and what we allocated). Each would also need its line on
+`/privacy`.
 
 With them, burn by release is two sums, never a mean of percentiles:
 
 ```sql
-SELECT version, gpu_family, SUM(late) / SUM(due) / 0.01 AS burn, COUNT(DISTINCT session) AS sessions
-FROM perf WHERE renderer = 'webgpu' AND hz = 60 GROUP BY version, gpu_family HAVING sessions >= 24
+SELECT version, gpu, SUM(late) / SUM(due) / 0.01 AS burn, COUNT(DISTINCT session) AS sessions
+FROM perf WHERE renderer = 'webgpu' AND hz = 60 GROUP BY version, gpu HAVING sessions >= 24
 ```
 
 (Column names are for reading; Analytics Engine stores them as numbered blobs and doubles, and samples, so each sum
