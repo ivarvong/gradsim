@@ -34,7 +34,7 @@ import { pilotEye, parseHeight, parseSitting } from "./aircraft/pilot-eye.js";
 import { at as stationAt } from "./aircraft/c172-geometry.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { prepareFlightWeather, flightSky } from "./wx/flight.js";
-import { trimCruise, trimAir, establishFinal, flySettle, APPROACH } from "./spawn-trim.js";
+import { trimCruise, trimAir, establishFinal, flySettle, APPROACH, APPROACH_DEC_9 } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
@@ -1168,8 +1168,11 @@ function useCoreAnchor(place) {
   }
   toRunway = landing ? runwayTerms(place, landing.threshold, landing.bearing) : null;
 }
-/** Start the flight again from PLACES[where]. `level`: a start on final as it was before it was established (old links). */
-function reset(level = false) {
+/**
+ * Start the flight again from PLACES[where]. `old` is for links to flights that began on final before: "level", as it
+ * was before the start was established, or "dec-9", established by that day's rule (spawn-trim.js APPROACH_DEC_9).
+ */
+function reset(old = null) {
   liveTrace?.cut("reset"); meter?.cut();
   if (focusName) selectLook(null);
   humanSeat(true);
@@ -1185,7 +1188,7 @@ function reset(level = false) {
   // itself; the flight then starts further out and flies its first seconds, recorded like any others, before a frame.
   // The solve depends on nothing but the place and the scenario, so a link to such a flight finds the same start.
   let approach = null;
-  const entry = PLACE?.downwind ? DOWNWIND : APPROACH;
+  const entry = PLACE?.downwind ? DOWNWIND : old === "dec-9" ? APPROACH_DEC_9 : APPROACH;
   if (!mission && PLACE.downwind) {
     core.setScenario(trimAir(scenarioText(scenarioId)));
     if (PLACE.established?.scenario !== scenarioId) PLACE.established = {
@@ -1201,7 +1204,11 @@ function reset(level = false) {
     const index = APPROACHES.findIndex(a => a.runway === landing.name);
     Object.assign(radio.state, { mode: 1, approach: index, obs: Math.round((landing.bearing - (panelCfg.variationEast ?? 0) + 360) % 360) });
   }
-  if (!sr71 && PLACE.approach && !level && !mission) {
+  if (!sr71 && PLACE.approach && old === "dec-9" && !mission) {
+    core.setScenario?.(scenarioText(scenarioId));
+    approach = establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle, entry);
+    PLACE = approach.place;
+  } else if (!sr71 && PLACE.approach && old !== "level" && !mission) {
     if (core.setScenario) core.setScenario(trimAir(scenarioText(scenarioId)));
     if (PLACE.established?.scenario !== scenarioId) PLACE.established = { ...establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle), scenario: scenarioId };
     approach = PLACE.established;
@@ -1320,12 +1327,14 @@ function restoreState(saved) {
   if (!decoded.ok) return refuse(decoded.error);
   const st = decoded.state;
   let here = readHeader(core.saveState()), what = headerMismatch(st.words, here.words);
-  // A link made before starts on final were established began level at the point itself: start there, as it did, and
-  // its state and its log are that flight's exactly. (Anything else that differs: the established start again.)
+  // A link to a flight that began on final by an earlier rule: start as it did, and its state and its log are that
+  // flight's exactly. (None of them fits: the start as it is now, again.)
   if (what === "anchor" && !sr71 && PLACES[where]?.approach) {
-    reset(true);
-    here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words);
-    if (what) { reset(); here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words); }
+    for (const old of ["dec-9", "level", null]) {
+      reset(old);
+      here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words);
+      if (!what) break;
+    }
   }
   if (what === "vehicle") return refuse(mismatchError(what, st.header, here.header).error);
   const w = heldControls(st.blob, core.controls.length), scale = core.schema.control_scale;
