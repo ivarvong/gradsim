@@ -24,7 +24,8 @@
 //               nothing is wrapped. GPU bytes by feature are counted either way (r.ledger, gfx/gpu-ledger.js).
 //   status(s)   progress text.   strict: see above.   night: overrides for NIGHT (below).
 //   worldData   URL of the world module's out-of-git products (DATA.md; default world/data/ beside world/index.js).
-//   aircraft    the airframe built at start: "c172" (default) or "sr71".
+//   aircraft    the airframe built at start: "c172" (default) or "sr71"; null for a page that flies nothing (observer-page.js).
+//   observer    { hide: { lat, lon } }: the eye stands inside a building there, which is not drawn (world/city.js).
 //   page        { world, anchor, controlGlass? } for the flight page's side (draw and the rest of B below): `world` is web/world.js
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
 //               origin (the page's cameras arrive in north-east-down about it).
@@ -173,6 +174,10 @@ export function exposureFor(scene, ev = 0, N = NIGHT) {
   return 0.16 * (1 + (N.keyLo - 1) * t) / L * 2 ** ev;
 }
 
+/** What stands in for the airframe where nothing flies (opts.aircraft: null). */
+const NO_MODEL = { parts: [], lods: [], lights: {}, reach: 4 };
+const NO_AIRCRAFT = { update() {}, draw() {}, drawShadow() {}, drawForward() {} };
+
 export async function createHeroRenderer(canvas, opts = {}) {
   const status = opts.status ?? (() => {});
   const SKIP = opts.skip ?? new Set(), HIDDEN = new Set();   // HIDDEN: the layers the page has turned off (pageSide LAYERS), for the modules' parts
@@ -189,8 +194,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // the join so the page can fall back before the canvas has been attached.
   // Only the airframe the page flies is built (opts.aircraft, "c172" by default): the other's meshes and baked
   // occlusion are never made for a flight that does not draw it.
-  const firstType = opts.aircraft ?? "c172";
-  const aircraftData = (firstType === "sr71" ? prepareSR71() : prepareC172()).then(model => ({ model }), error => ({ error }));
+  // `null`: the page flies nothing (observer-page.js), and no airframe is built at all.
+  const firstType = opts.aircraft === null ? null : opts.aircraft ?? "c172";
+  const aircraftData = (firstType === null ? Promise.resolve(NO_MODEL) : firstType === "sr71" ? prepareSR71() : prepareC172()).then(model => ({ model }), error => ({ error }));
   const { device } = gpu;
   const t0 = performance.now();
   const mipper = await makeMipper(gpu);
@@ -252,6 +258,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   async function startAircraft() {
     const { model, error } = await aircraftData;
     if (error) throw error;
+    if (firstType === null) return { model, aircraft: NO_AIRCRAFT };
     const aircraft = recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, model, GB, atmo, acOpts(firstType)));
     mark("aircraft");
     status("aircraft");
@@ -261,14 +268,17 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const stars = opts.page ? await createStars(own("sky"), frameBuffer, atmo, async () => {
     const root = opts.root ?? base, { stars: file } = await (await fetch(new URL("world.json", root))).json();
     return (await fetch(new URL(file.file, root))).arrayBuffer();
-  }) : null;
+  }, async () => {
+    const root = opts.root ?? base, map = (await (await fetch(new URL("regions.json", root))).json()).sky?.moon_albedo;
+    return map && { bytes: await (await fetch(new URL(map.file, root))).arrayBuffer(), mean: map.near_side_mean };
+  }, mipper) : null;
   const hiz = createHiZ(own("lighting"), { onDemand: !!opts.page });
   spans(atmo, "sky", "buildStatic", "update"); spans(terrain, "terrain", "update", "draw", "drawShadow"); spans(skyVis, "terrain", "update");
   spans(scenery, "scenery", "draw", "drawShadow"); spans(lights, "lights", "setDynamic", "update", "draw"); spans(hiz, "lighting", "encode");
   // A module's feature: the job's (the flight page names them), else its own `feature`, else by what it is.
   const MODULE_METHODS = ["update", "encodeCull", "encodeBeforeGeometry", "drawShadow", "drawGBuffer", "encodeAfterLighting", "drawForward", "encodeAfterClouds"];
   const recordModule = (m, feature) => m && spans(m, m.feature ?? feature ?? (m.name === "veg" ? "vegetation" : "surface"), ...MODULE_METHODS);
-  const sceneryCtx = { own, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q };
+  const sceneryCtx = { own, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, observer: opts.observer ?? null };
   async function startScenery(job) {
     try {
       const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name) }, await job.data), job.name);
@@ -924,7 +934,7 @@ function pageSide(core, canvas, opts, inner) {
       S.sunAz = stepped(sky.sun.azimuth); S.sunEl = stepped(sky.sun.altitude);
       S.moon = sky.moon ? { az: stepped(sky.moon.azimuth), el: stepped(sky.moon.altitude), illuminated: sky.illuminated ?? 1 } : null;
       const under = toHero(camera.eye);
-      core.stars.update({ date, lat: under.lat, lon: under.lon, sun: sky.sun, moon: sky.moon }, dirOf);
+      core.stars.update({ date, lat: under.lat, lon: under.lon, sun: sky.sun, moon: sky.moon, moonRadius: sky.moonRadius }, dirOf);
       S.sunTime = date; S.time = seconds; S.landingLight = S.sunEl < 0;
       const day = Math.floor(date.getTime() / 86400000);
       if (day !== lastDay) { vegetation?.setDate(date); lastDay = day; }
@@ -947,7 +957,7 @@ function pageSide(core, canvas, opts, inner) {
     },
     jumped() { core.cut(); prop.seconds = null; srGear = srGearT = null; srChute = 0; },
     snap() { inner.snap(); },
-    unsettled: () => [["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
+    unsettled: () => [["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["skyline", surface?.shared.parts.city?.settled() ?? true], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
     settled: () => api.unsettled().length === 0,
     // Let the resize fence drain instead of filling the queue with redraws
     // at the previous resolution while a paused view settles.

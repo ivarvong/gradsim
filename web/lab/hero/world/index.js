@@ -26,6 +26,7 @@ const PARTS = [
   ["airport", () => import("./airport.js")],
   ["buildings", () => import("./buildings.js")],
   ["roads", () => import("./roads.js")],
+  ["city", () => import("./city.js")],
   // "life" (boats, traffic) is not written yet: no entry, so no request for a file that is not there.
 ];
 
@@ -71,7 +72,7 @@ export async function worldModule(ctx, prepared = null) {
   }
   const dead = new Set();
   // The page's layer (renderer.js pageSide LAYERS) that turns each part's drawing off; the ground is the terrain's own.
-  const LAYER = { water: "water", roads: "roads", airport: "runways", buildings: "scenery", lamps: "lights" }, off = (p) => ctx.hidden?.has(LAYER[p.name]);
+  const LAYER = { water: "water", roads: "roads", airport: "runways", buildings: "scenery", city: "scenery", lamps: "lights" }, off = (p) => ctx.hidden?.has(LAYER[p.name]);
   const each = (method) => (...args) => {
     for (const p of parts) {
       if (!p[method] || dead.has(p) || off(p)) continue;

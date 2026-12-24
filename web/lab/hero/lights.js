@@ -41,7 +41,7 @@ export const WGSL = { lights: LIGHT_WGSL };
 
 export async function createLights(gpu, frameBuffer, data, atmo) {
   const { device } = gpu;
-  const n = data.count, EXTRA = 8;
+  const n = data.count, EXTRA = 8, L = data.lights;   // held: the page lets go of large arrays once it has started (renderer.js lean)
   const buf = new Float32Array((n + EXTRA) * 16);
   let extra = 0;
   for (let k = 0; k < n; k++) { buf.set(data.lights.subarray(k * 8, k * 8 + 8), k * 16); buf.set(data.aim.subarray(k * 8, k * 8 + 8), k * 16 + 8); buf[k * 16 + 1] += 0.4; }
@@ -59,16 +59,16 @@ export async function createLights(gpu, frameBuffer, data, atmo) {
   const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: atmo.ap.createView() }, { binding: 2, resource: atmo.lin }] });
   // PAPI units: white above the unit's aim angle, red below, decided for the eye each frame.
   const papiIndex = [];
-  for (let k = 0; k < n; k++) if (data.lights[k * 8 + 7] === 10) papiIndex.push(k);
+  for (let k = 0; k < n; k++) if (L[k * 8 + 7] === 10) papiIndex.push(k);
   const units = (data.papi ?? []).flatMap((p) => p.units ?? p);
   let scale = 1;
   return {
     count: n,
     /** step: the circuit's brightness step as a fraction of full intensity. */
     update(eye, step = 0.3) {
-      if (step !== scale) { scale = step; for (let k = 0; k < n; k++) buf[k * 16 + 6] = data.lights[k * 8 + 6] * step; }
+      if (step !== scale) { scale = step; for (let k = 0; k < n; k++) buf[k * 16 + 6] = L[k * 8 + 6] * step; }
       for (const k of papiIndex) {
-        const p = [data.lights[k * 8], data.lights[k * 8 + 1], data.lights[k * 8 + 2]];
+        const p = [L[k * 8], L[k * 8 + 1], L[k * 8 + 2]];
         let best = null, bd = 1e9;
         for (const u of units) { if (!u?.pos) continue; const d = Math.hypot(u.pos[0] - p[0], u.pos[1] - p[1], u.pos[2] - p[2]); if (d < bd) { bd = d; best = u; } }
         if (!best || bd > 3) continue;

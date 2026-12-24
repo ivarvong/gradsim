@@ -529,7 +529,12 @@ else try {
     const { runOrbit } = await import("./orbit-page.js");
     await runOrbit({ scene, sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c") });
     showNotice({ above: document.getElementById("orbBar") });
-  } else if (scene.kind === "observe") turnAway("sky");
+  } else if (scene.kind === "observe") {
+    document.documentElement.dataset.theme = "dark";
+    const { runObserver } = await import("./observer-page.js");
+    await runObserver({ params: new URLSearchParams(location.search), scene, sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c"), showMsg });
+    showNotice({ above: document.getElementById("obsBar") });
+  }
   else {
     document.documentElement.dataset.theme = "dark";
     const { bootFlight } = await import("./flight-page.js");

@@ -94,7 +94,26 @@ const CARIBBEAN = { ...NORTHEAST, name: "caribbean", note: "Painted concrete blo
   roofing: { ...NORTHEAST.roofing, pitched: [{ w: 8, mat: "sheet", photo: 1, lum: [0.1, 0.6], colours: [[0.4, 0.12, 0.08], [0.55, 0.56, 0.56], [0.15, 0.3, 0.2]] }, { w: 2, mat: "tile", photo: 0, colours: [[0.42, 0.18, 0.1]] }] },
   derivedHouse: { kind: 2, pitch: 0.5 }, overhang: { ...NORTHEAST.overhang, house: 0.6 }, chimney: 0, shutters: 0.6, colonialPanes: 0, dormer: 0, porch: 0.7 };
 
-export const STYLES = { [NORTHEAST.name]: NORTHEAST, [MOUNTAIN_WEST.name]: MOUNTAIN_WEST, [CALIFORNIA.name]: CALIFORNIA, [CARIBBEAN.name]: CARIBBEAN };
+/** New York (world/city.js): masonry blocks and glass towers under flat roofs. Heights decide what a part is; the mixes are CHOSEN. */
+export const NEW_YORK = { ...NORTHEAST, name: "new-york", note: "Brick walk-ups and row houses, brick and limestone apartment blocks, stone and curtain-wall towers; flat roofs.",
+  rules: [
+    { arch: "office", h: [150, 999], p: 0.72 }, { arch: "apartment", h: [150, 999] },
+    { arch: "office", h: [45, 150], p: 0.45 }, { arch: "apartment", h: [45, 150] },
+    { arch: "office", h: [24, 45], area: [900, 1e9], p: 0.4 }, { arch: "apartment", h: [13, 45] },
+    { arch: "industrial", h: [0, 13], area: [2500, 1e9], p: 0.7 }, { arch: "retail", h: [0, 8], area: [450, 1e9], p: 0.7 }, { arch: "institutional", h: [0, 13], area: [1200, 1e9] },
+    { arch: "house", area: [0, 260] }, { arch: "apartment" } ],
+  facade: { ...FACADE,
+    house: { ...FACADE.house, floorH: 3.0, bay: 2.1, blank: 0.04 },
+    apartment: { ...FACADE.apartment, bay: 2.7, win: [1.3, 0.5, 0.28], blank: 0.03 },
+    office: { ...FACADE.office, win: [9, 0.66, 0.16] } },
+  cladding: { ...NORTHEAST.cladding,
+    house: [{ w: 6, mat: "brick", colours: [BRICK, BRICK2, [0.3, 0.19, 0.14], BUFF] }, { w: 2, mat: "stucco", colours: [CREAM, [0.45, 0.42, 0.38]] }, { w: 3, mat: "lap", colours: [WHITE, CREAM, GREY, TAN] }],
+    apartment: [{ w: 9, mat: "brick", colours: [BRICK, BRICK2, BUFF, [0.42, 0.33, 0.25], [0.5, 0.47, 0.42]] }, { w: 3, mat: "panel", colours: [[0.52, 0.49, 0.43], [0.44, 0.42, 0.39]] }],
+    office: [{ w: 5, mat: "curtain", colours: [DARKGLASS, [0.07, 0.09, 0.11], [0.1, 0.12, 0.13], [0.06, 0.08, 0.08]] }, { w: 4, mat: "panel", colours: [[0.55, 0.52, 0.45], [0.5, 0.48, 0.44], [0.36, 0.33, 0.3]] }, { w: 1, mat: "brick", colours: [BRICK2, BUFF] }] },
+  roofing: { ...NORTHEAST.roofing, flat: [{ w: 5, mat: "membrane", photo: 0, colours: [[0.12, 0.12, 0.12], [0.2, 0.2, 0.19], [0.34, 0.33, 0.31], [0.55, 0.55, 0.53]] }, { w: 3, mat: "ballast", photo: 0, colours: [[0.24, 0.23, 0.21], [0.3, 0.28, 0.25]] }],
+    industrial: [{ w: 1, mat: "membrane", photo: 0, colours: [[0.15, 0.15, 0.15], [0.4, 0.4, 0.38], [0.6, 0.6, 0.58]] }] } };
+
+export const STYLES = { [NORTHEAST.name]: NORTHEAST, [MOUNTAIN_WEST.name]: MOUNTAIN_WEST, [CALIFORNIA.name]: CALIFORNIA, [CARIBBEAN.name]: CARIBBEAN, [NEW_YORK.name]: NEW_YORK };
 
 /** The region's record: `?bstyle=name`, else what the world manifest names (`world.region.buildingStyle`), else the first. */
 export function styleFor(ctx) {
