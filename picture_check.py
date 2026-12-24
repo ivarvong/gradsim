@@ -3,7 +3,7 @@ laptop's, from the four places of tools/picture/views.mjs; each picture judged f
 stair-steps on the dials, names too small or out of focus, a control over an instrument, a blank or broken picture), and what the page
 holds against its memory lines (web/lab/hero/fit.js). docs/phone-picture.md says why each limit is where it is.
 
-  python3 -I picture_check.py --renderer hero [--size phone|sideways|laptop] [--views runway,climb] [--steps 0,3]
+  python3 -I picture_check.py --renderer hero [--size phone|laptop] [--views runway,climb] [--steps 0,3]
 
 What it can't say: how fast a phone draws this, how its screen shows it, or what iOS does when memory runs out."""
 import argparse, asyncio, base64, json, os, socket, subprocess, sys, time

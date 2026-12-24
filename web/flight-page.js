@@ -27,7 +27,7 @@ import { createGyro } from "./gyro.js";
 import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { createRecorder, watchLongTasks } from "./gfx/recorder.js";
-import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
+import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawLeverFigure, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, SR71_SHIFT, C172_EYE_BODY, cockpitBoresight, cockpitFocal, pilotFraming, seatViewStep } from "./camera.js";
 import { pilotEye, parseHeight, parseSitting } from "./aircraft/pilot-eye.js";
 import { at as stationAt } from "./aircraft/c172-geometry.js";
@@ -42,7 +42,6 @@ import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gam
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
   dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls, leverDrag, leverFigure } from "./fly.js";
-import { drawLeverFigure } from "./hud-status.js";
 import { checkCockpitSight, primaryBounds, dialsOnScreen } from "./aircraft/c172-sight.js";
 import { createHead, stepHead, headTouchdown, headCrash, applyHead, createChase, stepChase, gradeLanding } from "./feel.js";
 import { createCheckride } from "./checkride/page.js";
