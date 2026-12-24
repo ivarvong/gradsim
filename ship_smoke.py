@@ -19,17 +19,26 @@ import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py)
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NOON = "t=2026-06-21T16:00:00Z"   # midday in New York, so a dark frame is a fault and not the hour the smoke ran at
 # name, query, ready when (a JavaScript expression), draws on #scene. Under --renderer hero the flight scenes get ?r=2
-# (R.url) and must draw with the hero renderer; observe and orbit have no hero renderer yet (HERO_NOT_YET).
+# (R.url) and must draw with the hero renderer; observe and orbit have no hero renderer yet (HERO_NOT_YET). Without it each
+# scene opens as a visitor's does, so the Cessna draws with WebGPU where the browser has it (visitor_context).
 SCENES = [
     ("launcher", "", "window.sim && sim.launcher === true && !sim.error && document.querySelectorAll('#launcher a.hit').length >= 3", False),
     ("flight, Cessna 172", "?mode=flight&" + NOON, "window.sim && sim.core && sim.sr71() === null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),
     ("flight, SR-71", "?mode=flight&vehicle=sr71&" + NOON, "window.sim && sim.core && sim.sr71() !== null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),
     ("sky, New York", "?mode=observe&place=nyc&" + NOON, "window.sim && sim.observer === true && sim.sky().sun.altitude > 0", True),
     ("orbit", "?mode=orbit", "window.sim && sim.orbit === true && !!sim.state()", True),
+    ("what the site says it sends", "privacy.html", "document.querySelectorAll('dl [data-f]').length >= 6 && /^Usage data o/.test(document.getElementById('switch').textContent)", False),
     ("a link that cannot be opened", "?mode=bogus", "window.sim && sim.launcher === true && sim.error === 'bad-mode'", False),
 ]
 HERO_NOT_YET = {"sky, New York": "observe mode has no hero renderer (?r=2 is the flight page's only)",
                 "orbit": "orbit mode has no hero renderer (?r=2 is the flight page's only)"}
+def visitor_context(query, hero, adapter):
+    """The context #scene must have. A visitor on a desktop flies the Cessna with WebGPU when the browser has an adapter
+    (web/aircraft/fleet.js webgpuDefault); the SR-71, the sky and orbit are WebGL 2, and so is everything without one."""
+    if not query.startswith("?mode=flight"): return "webgl2"
+    return "webgpu" if hero or (adapter and "vehicle=sr71" not in query) else "webgl2"
+# A software adapter is refused by the page (web/lab/hero/gpu.js), which then draws with WebGL 2.
+ADAPTER = "navigator.gpu ? navigator.gpu.requestAdapter().then((a) => !!a && !a.info?.isFallbackAdapter, () => false) : false"
 # The scene canvas, read in the frame it was drawn in (the drawing buffer is not preserved): a requestAnimationFrame
 # callback registered between frames runs after the page's own, which registered during the previous frame.
 SAMPLE = """() => new Promise((done) => requestAnimationFrame(() => {
@@ -89,14 +98,16 @@ async def scene(context, base, shots, name, query, ready, draws, timeout):
         await page.wait_for_function(ready, timeout=timeout, polling=100)
         took = time.monotonic() - started
         flight = query.startswith("?mode=flight")
-        if flight: await R.require(page)
+        want = visitor_context(query, R.HERO, await page.evaluate(ADAPTER))
+        if flight:
+            got = await page.evaluate("sim.renderer()")
+            assert got == ("hero" if want == "webgpu" else "webgl"), f"the page draws with {got}, and {want} was expected (see the console's 'r=2' warning)"
         if flight and R.HERO and not await page.evaluate("sim.inspect('aircraft').supported !== false"):
             R.not_yet(f"{name}: the hero renderer does not draw this aircraft ({await page.evaluate('sim.inspect(\"aircraft\").aircraft')}); the scene around it is checked")
         if draws:
             best = {"lit": 0, "colours": 0}
             for _ in range(20):   # a few frames: the first ones can be the clear colour while tiles arrive
                 got = await page.evaluate(SAMPLE)
-                want = "webgpu" if R.HERO and query.startswith("?mode=flight") else "webgl2"
                 if got["context"] != want: faults.append(f"#scene has a {got['context']} context, not {want}"); break
                 if got["lit"] >= best["lit"]: best = got
                 if best["lit"] >= 0.02 and best["colours"] >= 8: break
