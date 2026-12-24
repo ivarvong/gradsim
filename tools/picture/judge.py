@@ -1,0 +1,204 @@
+"""Judge a picture of the Cessna's cockpit by the picture alone. check.py takes the pictures; this says what is wrong with them.
+
+Four measurements, each of a fault seen on a real phone on 24 December 2026 (docs/phone-picture.md has the pictures and the sources):
+
+  dots      A repeating pattern of single pixels over trees, hills or water (a dithered fade that nothing averages). Fisher's test
+            for a hidden period (Proc. R. Soc. A 125, 1929): in a patch without one, the powers of its frequencies are spread
+            exponentially, so the largest of n stands over g = 1 - (p / n)^(1 / (n - 1)) of their sum with probability p.
+  edges     Stair-steps on an instrument's round rim, whose true shape is known. The rim is found to a fraction of a pixel along
+            many radii and compared with a smooth curve. A pixel-quantised edge is out by q / sqrt(12) for steps of q.
+  sparkle   Broken bright pixels along a rim: light along a turned ring changes slowly, so what changes from pixel to pixel is an error.
+  words     Each printed word against the artwork, averaged over the same pixels: how much of the letters' contrast survives, and
+            whether it is large enough to be read at all.
+  covered   How much of each flight instrument a control lies over.
+
+numpy and Pillow only. Every limit is in LIMITS with its reason."""
+import json, math, os, sys
+import numpy as np
+from PIL import Image
+
+LIMITS = {
+    # One false alarm in 1,000 pictures of 100 patches, and strong enough to see: the pattern's swing against its patch.
+    # 1 % is the contrast a sharp eye sees at its best frequency (Campbell and Robson 1968); 3 % is a plain sight.
+    "dots_p": 1e-5, "dots_contrast": 0.03,
+    "specks_step": 0.05,
+    # Vernier acuity is 5 arc seconds (Westheimer 1979); a phone's pixel at 32 cm is 35 arc seconds, a laptop's at 60 cm about 40.
+    # A step of 1 pixel leaves 0.29 of a pixel. Four samples a pixel leave 0.07. The limit is between: about 5 arc seconds.
+    "edges_px": 0.15,
+    # As a share of the rim's surroundings; 5 % is a plainly visible step (the threshold for a thin line is 1 to 2 %).
+    "sparkle": 0.05,
+    # ISO 12233 calls a picture's resolution the frequency at which half of the contrast is left.
+    "words_contrast": 0.5,
+    # 20/20 is a letter of 5 arc minutes (Snellen; ISO 8596).
+    "words_arcmin": 5.0,
+    # 14 CFR 23.1321 as the 172P was certified: each flight instrument plainly visible to the pilot.
+    "covered": 0.0, "covered_other": 0.1,
+}
+LUMA = np.array([0.2126, 0.7152, 0.0722])
+
+def load(path, crop=None):
+    im = Image.open(path).convert("RGB")
+    return np.asarray(im.crop(crop) if crop else im, dtype=np.float64) / 255
+def linear(v): return np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+def grey(a): return a @ LUMA                      # as displayed: about even steps to the eye
+def sample(g, x, y):
+    """Bilinear at pixel coordinates (centres at .5)."""
+    x, y = np.asarray(x) - 0.5, np.asarray(y) - 0.5
+    h, w = g.shape; i = np.clip(np.floor(x).astype(int), 0, w - 2); j = np.clip(np.floor(y).astype(int), 0, h - 2)
+    f, k = np.clip(x - i, 0, 1), np.clip(y - j, 0, 1)
+    return (g[j, i] * (1 - f) + g[j, i + 1] * f) * (1 - k) + (g[j + 1, i] * (1 - f) + g[j + 1, i + 1] * f) * k
+def apply(H, x, y):
+    H = np.asarray(H).reshape(3, 3); w = H[2, 0] * x + H[2, 1] * y + H[2, 2]
+    return (H[0, 0] * x + H[0, 1] * y + H[0, 2]) / w, (H[1, 0] * x + H[1, 1] * y + H[1, 2]) / w
+
+# ---- Dots ---------------------------------------------------------------------------------------------------------
+def dots(a, region, avoid=(), size=40, step=10):
+    """Patches of `region` (x0, y0, x1, y1, pixels) with a hidden period: [{x, y, contrast, period, p}], the strongest first."""
+    g = grey(a); x0, y0, x1, y1 = [int(v) for v in region]
+    win = np.outer(np.hanning(size), np.hanning(size)); fy, fx = np.meshgrid(np.fft.fftfreq(size), np.fft.fftfreq(size), indexing="ij")
+    r = np.hypot(fx, fy); half = (fy > 0) | ((fy == 0) & (fx > 0))
+    # Periods from 5 pixels down to 1.8: what is coarser is the trees' own size, what is finer is the last pixel's noise.
+    # Level lines and upright ones (a runway's edges, a hangar's doors) lie on the axes: a screen of dots does not.
+    band = (r >= 0.2) & (r <= 0.55) & half & (np.abs(fx) > 1.5 / size) & (np.abs(fy) > 1.5 / size); out = []; patches = 0
+    # The nearest frequencies share the peak's power under the window: its 3 x 3 is one frequency, and the window makes every
+    # frequency worth 4 of the grid's.
+    near = {k: (np.abs((fy.ravel() - fy.ravel()[k])) < 1.5 / size) & (np.abs((fx.ravel() - fx.ravel()[k])) < 1.5 / size) for k in np.flatnonzero(band)}
+    for y in range(y0, y1 - size + 1, step):
+        for x in range(x0, x1 - size + 1, step):
+            if any(x < b[2] and b[0] < x + size and y < b[3] and b[1] < y + size for b in avoid): continue
+            p = g[y:y + size, x:x + size]; patches += 1
+            if np.ptp(p) < 0.02: continue
+            P = (np.abs(np.fft.fft2((p - p.mean()) * win)) ** 2).ravel(); k = int(np.argmax(np.where(band.ravel(), P, 0)))
+            # A straight edge is a line through the middle of the spectrum, strong at every multiple of its frequency; a period
+            # stands alone. Its own ring, and the same direction half as far out, are what it is compared with.
+            f = r.ravel()[k]; ring = band.ravel() & (np.abs(r.ravel() - f) < 0.05) & ~near[k]; v = P[ring]; n = max(8, v.size // 4)
+            half_way = np.abs(fy.ravel() - fy.ravel()[k] * 0.6) + np.abs(fx.ravel() - fx.ravel()[k] * 0.6) < 1.1 / size
+            if P[k] < 2 * P[half_way].max(): continue
+            share = P[k] / (P[k] + v.mean() * n); prob = min(1.0, n * (1 - share) ** (n - 1))
+            contrast = 2 * math.sqrt(P[k]) / win.sum() * 2 / max(2 * p.mean(), 0.1)
+            if prob < LIMITS["dots_p"] and contrast > LIMITS["dots_contrast"]: out.append({"x": x, "y": y, "contrast": round(float(contrast), 3), "period": round(float(1 / f), 2), "p": float(prob)})
+    return sorted(out, key=lambda d: -d["contrast"]), patches
+
+def specks(a, region, avoid=()):
+    """Single pixels that stand out from everything round them, lighter or darker: [(x, y, step)]."""
+    g = grey(a); h, w = g.shape; x0, y0, x1, y1 = [int(v) for v in region]
+    y, x = np.mgrid[max(y0, 6):min(y1, h - 6), max(x0, 6):min(x1, w - 6)]
+    ring = np.stack([sample(g, x + 3.5 * math.cos(k * math.pi / 4), y + 3.5 * math.sin(k * math.pi / 4)) for k in range(8)]); c = sample(g, x, y)
+    step = np.maximum(c - ring.max(0), ring.min(0) - c); step[covered_mask((x, y), avoid, 4)] = 0
+    hit = step > LIMITS["specks_step"]
+    for dy in range(-3, 4):          # the strongest of its neighbourhood only
+        for dx in range(-3, 4): hit[3:-3, 3:-3] &= (step[3:-3, 3:-3] >= step[3 + dy:step.shape[0] - 3 + dy, 3 + dx:step.shape[1] - 3 + dx])
+    hit[:3] = hit[-3:] = False; hit[:, :3] = hit[:, -3:] = False
+    return [(int(X), int(Y), round(float(s), 3)) for X, Y, s in zip(x[hit], y[hit], step[hit])]
+
+# ---- Rims ---------------------------------------------------------------------------------------------------------
+def covered_mask(pts, boxes, pad=2):
+    x, y = pts; m = np.zeros(x.shape, bool)
+    for b in boxes: m |= (x > b[0] - pad) & (x < b[2] + pad) & (y > b[1] - pad) & (y < b[3] + pad)
+    return m
+def rims(a, geo, dpr, boxes=(), names=("asi", "tc", "vsi", "dg", "alt", "attitude")):
+    """Each instrument's outer rim: { name: { edge (px, rms), sparkle (share), n } }."""
+    g = grey(a); h, w = g.shape; out = {}
+    for f in geo["faces"]:
+        if f["name"] not in names: continue
+        B = np.asarray(f["bezel"]); r = 1.0
+        big = max(abs(apply(B, 1.0, 0.0)[0] - apply(B, 0.0, 0.0)[0]) * dpr, 1)
+        n = int(2 * math.pi * big / 0.75); t = np.arange(n) * 2 * math.pi / n
+        # Across the rim: 0.86 to 1.06 of the bezel's radius, four samples a pixel.
+        rad = np.arange(0.86, 1.06, 0.25 / big); T, R = np.meshgrid(t, rad, indexing="ij")
+        X, Y = apply(B, R * np.sin(T), R * np.cos(T)); X, Y = X * dpr, Y * dpr
+        ok = (X > 2) & (Y > 2) & (X < w - 2) & (Y < h - 2) & ~covered_mask((X, Y), boxes)
+        V = sample(g, np.clip(X, 1, w - 2), np.clip(Y, 1, h - 2))
+        # The rim against the panel's plate: the strongest rise going out, near the drawn radius, found to a fraction of a pixel
+        # as the middle of the gradient round its peak.
+        D = np.diff(V, axis=1); zone = (rad[:-1] > 0.95) & (rad[:-1] < 1.05); idx = np.where(zone)[0]
+        Dz = np.maximum(D[:, idx], 0); peak = np.argmax(Dz, axis=1); half = int(round(1.5 / 0.25))
+        pos = np.full(n, np.nan)
+        for k in range(n):
+            lo, hi = max(0, peak[k] - half), min(len(idx), peak[k] + half + 1); s = Dz[k, lo:hi].sum()
+            if ok[k].all() and s > 0.03: pos[k] = (np.arange(lo, hi) * Dz[k, lo:hi]).sum() / s * 0.25
+        # The smooth curve: the drawn ellipse with slow departures from it (up to 6 waves round), fitted without the outliers a
+        # knob or a shadow makes.
+        good = np.isfinite(pos); base = np.stack([np.ones(n)] + [fn(k * t) for k in range(1, 7) for fn in (np.sin, np.cos)], axis=1); res = None
+        for _ in range(6):
+            if good.sum() < n * 0.25: break
+            c = np.linalg.lstsq(base[good], pos[good], rcond=None)[0]; res = pos - base @ c
+            lim = max(3 * 1.4826 * np.nanmedian(np.abs(res[good] - np.nanmedian(res[good]))), 0.75); good = np.isfinite(pos) & (np.abs(res) < lim)
+        edge = float(np.sqrt(np.mean(res[good] ** 2))) if res is not None and good.sum() > n * 0.25 else None
+        # Sparkle: along the ring at each radius of the bezel, what is left after an average over 9 pixels of arc.
+        kern = int(round(9 / 0.75)) | 1; ring = (rad > 0.87) & (rad < 0.985); worst = []
+        for j in np.where(ring)[0][::2]:
+            v = np.where(ok[:, j], V[:, j], np.nan)
+            pad = np.concatenate([v[-kern:], v, v[:kern]]); c = np.nan_to_num(pad); m = np.isfinite(pad).astype(float); box = np.ones(kern)
+            smooth = np.convolve(c, box, "same") / np.maximum(np.convolve(m, box, "same"), 1)
+            d = (pad - smooth)[kern:-kern]; worst.append(np.sqrt(np.nanmean(d ** 2)))
+        out[f["name"]] = {"edge": None if edge is None else round(edge, 3), "sparkle": round(float(max(worst)), 4), "n": int(good.sum())}
+    return out
+
+# ---- Words --------------------------------------------------------------------------------------------------------
+def words(a, geo, art, dpr, arcmin_px, boxes=(), sub=4):
+    """Every printed word on the round instruments: its contrast against the artwork seen through the same pixels, and its size."""
+    lin = linear(a) @ LUMA; H_, W_ = lin.shape; out = []
+    for f in geo["faces"]:
+        if "cell" not in f: continue
+        cell = art[f["cell"]]; M = np.asarray(f["toScreen"]).reshape(3, 3); inv = np.linalg.inv(M).ravel()
+        ch, cw = cell.shape
+        cx, cy = apply(f["toScreen"], np.array([0., cw, cw, 0.]), np.array([0., 0., ch, ch])); cx, cy = cx * dpr, cy * dpr
+        x0, x1, y0, y1 = [int(v) for v in (max(0, cx.min()), min(W_, cx.max() + 1), max(0, cy.min()), min(H_, cy.max() + 1))]
+        if x1 - x0 < 20 or y1 - y0 < 20: continue
+        # The artwork averaged over each device pixel.
+        o = (np.arange(sub) + 0.5) / sub; T = np.zeros((y1 - y0, x1 - x0)); yy, xx = np.mgrid[y0:y1, x0:x1]
+        for dy in o:
+            for dx in o:
+                u, v = apply(inv, (xx + dx) / dpr, (yy + dy) / dpr); T += sample(cell, np.clip(u, 1, cw - 1), np.clip(v, 1, ch - 1))
+        T /= sub * sub; I = lin[y0:y1, x0:x1]
+        def box_of(quad, grow):
+            qx, qy = apply(f["toScreen"], np.array([q[0] for q in quad]), np.array([q[1] for q in quad])); qx, qy = qx * dpr, qy * dpr
+            return [qx.min() - grow, qy.min() - grow, qx.max() + grow, qy.max() + grow]
+        def slope(b, dx=0, dy=0):
+            X0, Y0, X1, Y1 = [int(round(v)) for v in b]
+            if X0 - 11 < x0 or Y0 - 11 < y0 or X1 + 11 > x1 or Y1 + 11 > y1: return None
+            t = T[Y0 - y0:Y1 - y0, X0 - x0:X1 - x0]; i = I[Y0 + dy - y0:Y1 + dy - y0, X0 + dx - x0:X1 + dx - x0]
+            t, i = t - t.mean(), i - i.mean(); e = (t * t).sum()
+            return ((t * i).sum() / e, (t * i).sum() / math.sqrt(e * (i * i).sum() + 1e-12)) if e > 1e-6 else None
+        items = []
+        for wd in f["words"]:
+            b = box_of(wd["quad"], 1); q = [apply(f["toScreen"], np.array([p[0]]), np.array([p[1]])) for p in wd["quad"]]
+            cap = math.hypot(q[3][0][0] - q[0][0][0], q[3][1][0] - q[0][1][0]) * dpr
+            c = (np.array([b[0], (b[0] + b[2]) / 2, b[2]]), np.array([b[1], (b[1] + b[3]) / 2, b[3]]))
+            items.append((wd["text"], b, cap, bool(covered_mask(np.meshgrid(*c), boxes, 0).any())))
+        # The scale: the dial's own large figures (their middle value: a pointer crosses one or two).
+        shifts = [(dx, dy) for dx in range(-10, 11) for dy in range(-10, 11)]
+        big = sorted([i for i in items if not i[3]], key=lambda i: -i[2])[:8]
+        if len(big) < 3: continue
+        def med(s): v = [slope(b, *s) for _, b, _, _ in big]; v = [q[0] for q in v if q]; return float(np.median(v)) if v else 0
+        coarse = max(shifts[::3], key=med); shift = max((s for s in shifts if abs(s[0] - coarse[0]) < 4 and abs(s[1] - coarse[1]) < 4), key=med); ref = med(shift)
+        if ref <= 0: continue
+        for text, b, cap, hid in items:
+            if hid: continue
+            got = max((q for q in (slope(b, shift[0] + dx, shift[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)) if q), key=lambda q: q[1], default=None)
+            if got: out.append({"face": f["name"], "text": text, "contrast": round(got[0] / ref, 2), "match": round(got[1], 2), "cap_px": round(cap, 1), "arcmin": round(cap * arcmin_px, 1)})
+    return out
+
+# ---- Covered ------------------------------------------------------------------------------------------------------
+def covered(geo, overlays):
+    """The share of each instrument's face, inside the window, under each control: { face: { share, by: { control: share } } }."""
+    out = {}
+    for f in geo["faces"]:
+        u, v = np.meshgrid(np.linspace(-0.9, 0.9, 61), np.linspace(-0.9, 0.9, 61)); m = u * u + v * v <= 0.81
+        x, y = apply(f["bezel"], u[m], v[m]); inside = (x >= 0) & (x < geo["W"]) & (y >= 0) & (y < geo["H"])
+        any_ = np.zeros(x.shape, bool); by = {}
+        for name, b in overlays.items():
+            hit = (x > b["x"]) & (x < b["x"] + b["w"]) & (y > b["y"]) & (y < b["y"] + b["h"])
+            if hit.any(): by[name] = round(float(hit.mean()), 3); any_ |= hit
+        # Of what the window shows of the instrument, not of what lies past the screen's edge.
+        seen = max(inside.mean(), 1e-9)
+        out[f["name"]] = {"share": round(float((any_ & inside).mean() / seen), 3), "off": round(float((~inside).mean()), 3), "by": by, "primary": f["primary"]}
+    if "compass" in geo:
+        c = geo["compass"]; x, y = np.meshgrid(np.linspace(c[0], min(c[2], geo["W"]), 41), np.linspace(c[1], c[3], 41)); hit = np.zeros(x.shape, bool)
+        for b in overlays.values(): hit |= (x > b["x"]) & (x < b["x"] + b["w"]) & (y > b["y"]) & (y < b["y"] + b["h"])
+        out["compass"] = {"share": round(float(hit.mean()), 3), "off": 0.0, "by": {}, "primary": True}
+    return out
+
+def load_art(folder, geo):
+    return {k: linear(np.asarray(Image.open(os.path.join(folder, k + ".png")).convert("RGB"), dtype=np.float64) / 255) @ LUMA for k in geo["cells"]}
