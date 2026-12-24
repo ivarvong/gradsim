@@ -23,7 +23,6 @@ import { MAT } from "./lighting.js";
 import { createTileCache, createPageTable, webpSource, wantedTiles } from "./world/ground-tiles.js";
 import { SLOPE_RANGE } from "./world/ground-detail.js";
 import { clipGrid, drawGrid, groundFootprint } from "./clip-grid.js";
-import { FRAME_HPN } from "./data/frame.js";
 import { GEO_BLEND, GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
 
 // 12 levels: the last ring (4,096 m posts) reaches 524 km, past the horizon from 45,000 ft (globe.js).
@@ -1128,7 +1127,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       const horizon = Math.sqrt(2 * 6371e3 * Math.max(cam[1], 1));
       nLevels = Math.min(CLIP_LEVELS, CLIP_LEVELS - skipped + (horizon > 480e3 ? 1 : 0));
       if (far.update) {
-        const { lat0, lon0, mNorth, mEast } = world.frame ?? FRAME_HPN;
+        const { lat0, lon0, mNorth, mEast } = world.frame;
         if (far.update(lat0 - cam[2] / mNorth, lon0 + cam[0] / mEast, Math.max(60e3, horizon + 40e3))) far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
         // Away from the region nothing stands on W's flat chart, whose metres are the airport's: the true ellipsoid from
         // under the eye on, not from 20 km out.

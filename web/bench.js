@@ -6,9 +6,9 @@
 // ticks under a fixed control law from a fixed start, so the flight (and every frame drawn) is the same on every device,
 // whatever its frame rate. The flight's final state fingerprint goes in the report: equal fingerprints, same frames.
 // Per frame: the interval between animation frames (what a viewer sees), the main thread's parts (physics step,
-// streaming and uploads, the scene's submission, the instruments; gfx/frametime.js's attribution), the GPU time when
-// EXT_disjoint_timer_query_webgl2 exists (desktop Chrome; not iOS Safari), and the page's own counts of draw calls,
-// vertices and GPU memory (installGlCounters, below).
+// the scene's submission, the instruments; gfx/frametime.js's attribution), the GPU time of one frame in four where the
+// device has timestamp queries, and the page's own counts of draw calls, vertices and GPU memory
+// (lab/hero/gate-hooks.js installGpuCounters).
 import { quantise } from "./sim-host.js";
 
 const KT = 0.514444, D = Math.PI / 180;
@@ -47,29 +47,25 @@ export const LAWS = {
 };
 
 /** Device facts that matter for reading the numbers. */
-export function deviceFacts(gl, renderer, canvas) {
-  const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-  const pipe = renderer.inspect("pipeline");
+export function deviceFacts(renderer, canvas) {
+  const { info, features, device } = renderer.gpu;
   return {
     ua: navigator.userAgent, dpr: devicePixelRatio, screen: [screen.width, screen.height], viewport: [innerWidth, innerHeight],
-    canvas: [canvas.width, canvas.height], scene: renderer.sceneSize().size, maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE),
-    gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null, vendor: dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : null,
-    floatTargets: pipe?.caps?.hdr ?? null, msaa: pipe?.caps?.msaa ?? null,
-    gpuTimer: !!gl.getExtension("EXT_disjoint_timer_query_webgl2"),
+    canvas: [canvas.width, canvas.height], scene: renderer.sceneSize().size, maxTexture: device.limits.maxTextureDimension2D,
+    gpu: [info.vendor, info.architecture].filter(Boolean).join(" ") || null, vendor: info.vendor || null, gpuTimer: features.has("timestamp-query"),
     cores: navigator.hardwareConcurrency ?? null, deviceMemoryGB: navigator.deviceMemory ?? null,
   };
 }
 
 /**
  * Run the benchmark. `host` (index.html): { core, renderer, canvas, paint(), work, setTier(name), governorOff(),
- * startAt(start), setView(mode), setTime(iso), pause(on), counts (installGlCounters() or null), done() }.
+ * startAt(start), setView(mode), setTime(iso), pause(on), counts (installGpuCounters() or null) }. It takes the renderer's one GPU
+ * timer: the page asks for its own again afterwards.
  */
 export async function runBench(host, { tiers = ["low", "medium", "high"], scenarios = SCENARIOS, onProgress = () => {} } = {}) {
-  const gl = host.canvas.getContext("webgl2");
-  const timerExt = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+  const timer = host.renderer.gpuTimer?.((ms, rec) => { if (rec) rec.gpu = ms; }) ?? null;
   host.governorOff();
   const runs = {}, raf = () => new Promise((r) => requestAnimationFrame(r));
-  const pending = [];
   for (const tier of tiers) {
     host.setTier(tier);
     runs[tier] = {};
@@ -93,25 +89,12 @@ export async function runBench(host, { tiers = ["low", "medium", "high"], scenar
           t += sc.ticksPerFrame / hz;
         }
         rec.parts.step = performance.now() - t0;
-        let q = null;
-        if (timerExt) { q = gl.createQuery(); gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q); }
-        host.paint();
-        if (q) { gl.endQuery(timerExt.TIME_ELAPSED_EXT); pending.push({ q, rec }); }
-        const tm = host.renderer.timing();
-        rec.parts.streaming = (tm.imagery ?? 0) + (tm.objects ?? 0) + (tm.skyline ?? 0) + (tm.horizon ?? 0);
-        rec.parts.prepare = (tm.sky ?? 0) + (tm.terrain ?? 0) + (tm.clouds ?? 0) + (tm.water ?? 0);
-        rec.parts.shadows = tm.shadows ?? 0; rec.parts.submit = tm.scene ?? 0; rec.parts.post = tm.post ?? 0;
+        const t1 = performance.now();
+        timer?.begin(rec); host.paint(); timer?.end();
+        rec.parts.submit = performance.now() - t1 - (host.work.panel ?? 0) - (host.work.hud ?? 0);
         rec.parts.panel = host.work.panel ?? 0; rec.parts.hud = host.work.hud ?? 0;
         if (host.counts) rec.counts = { drawCalls: host.counts.frame.drawCalls, vertices: host.counts.frame.vertices };
         frames.push(rec);
-        // Collect finished GPU timings (they arrive a few frames late); a disjoint event invalidates them.
-        for (let k = pending.length - 1; k >= 0; k--) {
-          const p = pending[k];
-          if (gl.getQueryParameter(p.q, gl.QUERY_RESULT_AVAILABLE)) {
-            if (!gl.getParameter(timerExt.GPU_DISJOINT_EXT)) p.rec.gpu = gl.getQueryParameter(p.q, gl.QUERY_RESULT) / 1e6;
-            gl.deleteQuery(p.q); pending.splice(k, 1);
-          }
-        }
       }
       const last1 = frames.at(-1)?.counts;
       runs[tier][sc.id] = { frames, fingerprint: host.core.fingerprint(),
@@ -120,11 +103,8 @@ export async function runBench(host, { tiers = ["low", "medium", "high"], scenar
     }
   }
   // Let the last GPU timings land.
-  for (let k = 0; k < 10 && pending.length; k++) {
-    await raf();
-    for (let j = pending.length - 1; j >= 0; j--) { const p = pending[j]; if (gl.getQueryParameter(p.q, gl.QUERY_RESULT_AVAILABLE)) { p.rec.gpu = gl.getQueryParameter(p.q, gl.QUERY_RESULT) / 1e6; gl.deleteQuery(p.q); pending.splice(j, 1); } }
-  }
-  const doc = report(runs, deviceFacts(gl, host.renderer, host.canvas), {
+  for (let k = 0; k < 10; k++) await raf();
+  const doc = report(runs, deviceFacts(host.renderer, host.canvas), {
     created: new Date().toISOString(), build: host.core.build, settings: { vehicle: host.vehicle ?? "c172", governor: "off" },
     scenarios: scenarios.map(({ id, what, frames, warmup, ticksPerFrame, view }) => ({ id, what, frames, warmup, ticksPerFrame, view })),
   });
@@ -250,7 +230,7 @@ export function screenLines(doc) {
   out.push(`BENCHMARK ${doc.schema}  ${doc.created ?? ""}`.trim());
   out.push(`${d.gpu ?? "GPU not exposed"}`.slice(0, 44));
   out.push(`dpr ${d.dpr}  canvas ${d.canvas?.join("x")}  scene ${d.scene?.join("x") ?? "-"}`);
-  out.push(`gpu timer ${d.gpuTimer ? "yes" : "no (not exposed)"}  float ${d.floatTargets ? "yes" : "no"}`);
+  out.push(`gpu timer ${d.gpuTimer ? "yes" : "no (not exposed)"}  max texture ${d.maxTexture ?? "?"}`);
   for (const [tier, t] of Object.entries(doc.tiers)) {
     out.push("");
     out.push(`${tier.toUpperCase()}: ${t.verdict.words ?? t.verdict.text}`);
@@ -288,96 +268,4 @@ export function compare(a, b) {
     }
   }
   return lines;
-}
-
-
-// ==== The page's own GPU accounting =========================================================================
-// The page's own accounting of GPU work and memory: draw calls and vertices submitted per frame, and the bytes of
-// textures, renderbuffers and buffers it has allocated, from the sizes and formats it asked for. Installed only when
-// asked (?bench=1, ?count=1): it wraps WebGL2RenderingContext's methods, which costs a little on every call.
-//
-// Memory is an estimate by format (bytesPerTexel below; RGB formats counted as 4 bytes, as GPUs pad them), mip chains
-// as allocated (texStorage levels, or a third more after generateMipmap), multisampled renderbuffers x samples. What the
-// browser and driver add (the canvas's own buffers, compositor copies, alignment) is not in it.
-
-/** Bytes per texel of the internal formats the page uses (WebGL 2 / OpenGL ES 3.0 tables). Pure. */
-export function bytesPerTexel(gl, internal, type) {
-  const T = {
-    [gl.RGBA8]: 4, [gl.SRGB8_ALPHA8]: 4, [gl.RGB8]: 4, [gl.RGBA16F]: 8, [gl.RGB16F]: 8, [gl.RG16F]: 4, [gl.R16F]: 2, [gl.RGBA32F]: 16,
-    [gl.RG32F]: 8, [gl.R32F]: 4, [gl.R8]: 1, [gl.RG8]: 2, [gl.R16UI]: 2, [gl.R32UI]: 4, [gl.RG16UI]: 4, [gl.RGBA16UI]: 8, [gl.R8UI]: 1,
-    [gl.DEPTH_COMPONENT16]: 2, [gl.DEPTH_COMPONENT24]: 4, [gl.DEPTH_COMPONENT32F]: 4, [gl.DEPTH24_STENCIL8]: 4, [gl.DEPTH32F_STENCIL8]: 8,
-    [gl.RGB10_A2]: 4, [gl.R11F_G11F_B10F]: 4,
-  };
-  if (T[internal]) return T[internal];
-  // Unsized formats (texImage2D(..., gl.RGBA, ..., gl.UNSIGNED_BYTE)): by channels x type size.
-  const ch = { [gl.RGBA]: 4, [gl.RGB]: 4, [gl.LUMINANCE_ALPHA]: 2, [gl.LUMINANCE]: 1, [gl.ALPHA]: 1 }[internal] ?? 4;
-  const size = { [gl.FLOAT]: 4, [gl.HALF_FLOAT]: 2, [gl.UNSIGNED_SHORT]: 2 }[type] ?? 1;
-  return ch * size;
-}
-
-/** Bytes of a mip chain of `levels` levels from w x h x depth (each level halved, at least 1). Pure. */
-export function chainBytes(w, h, depth, levels, bpt, arrayLayers = false) {
-  let s = 0;
-  for (let l = 0; l < levels; l++) s += Math.max(1, w >> l) * Math.max(1, h >> l) * (arrayLayers ? depth : Math.max(1, depth >> l)) * bpt;
-  return s;
-}
-
-/** Install the counters on the WebGL 2 prototype; returns the counter object (also at globalThis.__glcount). */
-export function installGlCounters() {
-  if (globalThis.__glcount) return globalThis.__glcount;
-  const P = globalThis.WebGL2RenderingContext?.prototype;
-  if (!P) return null;
-  const c = {
-    frame: { drawCalls: 0, vertices: 0, instances: 0 },
-    textures: new Map(), renderbuffers: new Map(), buffers: new Map(),
-    bound: new Map(),
-    /** Start a frame's counts. */
-    beginFrame() { this.frame = { drawCalls: 0, vertices: 0, instances: 0 }; },
-    /** Bytes now allocated, by kind. */
-    memory() {
-      const sum = (m) => { let s = 0; for (const v of m.values()) s += typeof v === "number" ? v : [...v.values()].reduce((a, b) => a + b, 0); return s; };
-      return { textures: sum(this.textures), renderbuffers: sum(this.renderbuffers), buffers: sum(this.buffers) };
-    },
-  };
-  let unit = 0;
-  const key = (gl, target) => `${unit}:${target}`;
-  const wrap = (name, after) => {
-    const f = P[name];
-    if (!f) return;
-    P[name] = function (...a) { const r = f.apply(this, a); try { after.call(this, a, r); } catch { /* counting never breaks drawing */ } return r; };
-  };
-  wrap("activeTexture", function ([u]) { unit = u - this.TEXTURE0; });
-  wrap("bindTexture", function ([target, tex]) { c.bound.set(key(this, target), tex); });
-  const texOf = (gl, target) => c.bound.get(key(gl, target === gl.TEXTURE_2D || target === gl.TEXTURE_2D_ARRAY || target === gl.TEXTURE_3D ? target : gl.TEXTURE_CUBE_MAP));
-  const setLevel = (tex, level, bytes) => { if (!tex) return; if (!c.textures.has(tex) || typeof c.textures.get(tex) === "number") c.textures.set(tex, new Map()); c.textures.get(tex).set(level, bytes); };
-  wrap("texStorage2D", function ([target, levels, internal, w, h]) { const t = texOf(this, target); if (t) c.textures.set(t, chainBytes(w, h, 1, levels, bytesPerTexel(this, internal))); });
-  wrap("texStorage3D", function ([target, levels, internal, w, h, d]) { const t = texOf(this, target); if (t) c.textures.set(t, chainBytes(w, h, d, levels, bytesPerTexel(this, internal), target === this.TEXTURE_2D_ARRAY)); });
-  wrap("texImage2D", function (a) {
-    const [target, level, internal] = a;
-    let w, h, type;
-    if (a.length >= 8) { w = a[3]; h = a[4]; type = a[7]; } else { const src = a[5]; w = src.width ?? src.videoWidth; h = src.height ?? src.videoHeight; type = a[4]; }
-    setLevel(texOf(this, target), level, w * h * bytesPerTexel(this, internal, type));
-  });
-  wrap("texImage3D", function ([target, level, internal, w, h, d, , , type]) { setLevel(texOf(this, target), level, w * h * d * bytesPerTexel(this, internal, type)); });
-  wrap("generateMipmap", function ([target]) {
-    const t = texOf(this, target), m = c.textures.get(t);
-    if (m instanceof Map && m.has(0)) { const b = m.get(0); m.clear(); m.set(0, b); m.set(1, Math.round(b / 3)); }
-  });
-  wrap("deleteTexture", function ([t]) { c.textures.delete(t); });
-  let rb = null;
-  wrap("bindRenderbuffer", function ([, r]) { rb = r; });
-  wrap("renderbufferStorage", function ([, internal, w, h]) { if (rb) c.renderbuffers.set(rb, w * h * bytesPerTexel(this, internal)); });
-  wrap("renderbufferStorageMultisample", function ([, samples, internal, w, h]) { if (rb) c.renderbuffers.set(rb, w * h * Math.max(1, samples) * bytesPerTexel(this, internal)); });
-  wrap("deleteRenderbuffer", function ([r]) { c.renderbuffers.delete(r); });
-  const buf = new Map();
-  wrap("bindBuffer", function ([target, b]) { buf.set(target, b); });
-  wrap("bufferData", function ([target, data]) { const b = buf.get(target); if (b) c.buffers.set(b, typeof data === "number" ? data : data?.byteLength ?? 0); });
-  wrap("deleteBuffer", function ([b]) { c.buffers.delete(b); });
-  wrap("drawArrays", function ([, , count]) { c.frame.drawCalls++; c.frame.vertices += count; });
-  wrap("drawElements", function ([, count]) { c.frame.drawCalls++; c.frame.vertices += count; });
-  wrap("drawRangeElements", function ([, , , count]) { c.frame.drawCalls++; c.frame.vertices += count; });
-  wrap("drawArraysInstanced", function ([, , count, n]) { c.frame.drawCalls++; c.frame.vertices += count * n; c.frame.instances += n; });
-  wrap("drawElementsInstanced", function ([, count, , , n]) { c.frame.drawCalls++; c.frame.vertices += count * n; c.frame.instances += n; });
-  globalThis.__glcount = c;
-  return c;
 }

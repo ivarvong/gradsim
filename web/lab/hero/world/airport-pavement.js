@@ -687,7 +687,7 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   const aprons = data.pavements.filter((p) => p.kind === "apron");
   const apronD = aprons.length ? encodeField(unionDistance(aprons.map((p) => p.rings), G, band), band) : new Uint8Array(n).fill(255);
   for (let k = 0; k < n; k++) { mapA[k * 4] = PV.field[k]; mapA[k * 4 + 1] = apronD[k]; mapB[k * 4] = 128; mapB[k * 4 + 1] = 255; mapB[k * 4 + 3] = 90; }
-  const photo = await loadApronPhoto(G);
+  const photo = ctx.world?.surveyed === false ? null : await loadApronPhoto(G);
   const mapC = photo?.rgba ?? new Uint8Array(n * 4).fill(128);
   if (photo) for (let k = 0; k < n; k++) mapC[k * 4 + 3] = 0;            // a: the wheel tracks' direction, laid below
   // The slab table: per polygon, joint direction, spacing and phase. MEASURED (the photograph's joints) where the bake

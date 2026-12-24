@@ -4,8 +4,8 @@
 // What is real: every module of the page but the renderer, the core (web/sim.wasm), the world's files (read from
 // disk through a `fetch` that serves web/), the page's own handlers, input code, HUD drawing calls and debug API.
 // What is not: the DOM (elements are records with a class list, a style and listeners; index.html is not parsed),
-// the 2D canvas (calls are accepted and text is recorded), WebGL (render.js is replaced by support/render-stub.mjs
-// for the page alone), time (frames are stepped by hand, 1/60 s each).
+// the 2D canvas (calls are accepted and text is recorded), WebGPU (lab/hero/renderer.js and its scenery are replaced by
+// support/render-stub.mjs for the page alone), time (frames are stepped by hand, 1/60 s each).
 //
 // One page per process: the page keeps its flight in module state, as it does in a tab. `node --test` runs each test
 // file in its own process.
@@ -14,7 +14,9 @@ import * as nodeModule from "node:module";
 
 const WEB = new URL("../../web/", import.meta.url), STUB = new URL("./render-stub.mjs", import.meta.url).href;
 
-/** Set `real` before boot() to have the page's own WebGL renderer (with support/fake-gl.mjs for its context) and not the stub. */
+const PAGE = new URL("flight-page.js", WEB).href, DRAWN = new Set(["renderer.js", "world/index.js", "veg/index.js"].map((f) => new URL("lab/hero/" + f, WEB).href));
+
+/** Set `real` before boot() to have the page's own renderer and not the stub (scripts/webgpu-node: a real device in node). */
 export const drawing = { real: false };
 
 /** False where this node cannot replace a module (module.registerHooks, node 22.15 and later): the tests then skip. */
@@ -23,7 +25,7 @@ if (supported) {
   nodeModule.registerHooks({
     resolve(specifier, context, next) {
       const r = next(specifier, context);
-      return !drawing.real && r.url === new URL("render.js", WEB).href && context.parentURL === new URL("flight-page.js", WEB).href ? { ...r, url: STUB } : r;
+      return !drawing.real && DRAWN.has(r.url) && context.parentURL === PAGE ? { ...r, url: STUB } : r;
     },
   });
 }

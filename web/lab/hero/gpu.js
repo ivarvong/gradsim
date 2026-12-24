@@ -21,7 +21,7 @@ export async function initGPU(canvas = null) {
   });
   const errors = [];
   device.addEventListener("uncapturederror", (e) => { errors.push(e.error.message); console.error("GPU:", e.error.message); });
-  device.lost.then((i) => { errors.push("device lost: " + i.message); });
+  device.lost.then((i) => { errors.push("device lost: " + i.message); if (i.reason !== "destroyed") globalThis.dispatchEvent?.(new CustomEvent("sim:gpulost", { detail: i.message })); });
   const format = navigator.gpu.getPreferredCanvasFormat();
   const info = adapter.info ?? {};
   const gpu = { adapter, device, context: null, format, errors, features: new Set(requiredFeatures), info: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description },

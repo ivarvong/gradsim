@@ -1,13 +1,14 @@
 // The hero prototype's ground data: every baked product of web/world/ as plain CPU arrays in the world frame W
-// (frame.js: x east m, y ellipsoidal m, z = -north m, affine in lat/lon about HPN; no curvature baked in).
+// (frame.js: x east m, y ellipsoidal m, z = -north m, affine in lat/lon about the airport; no curvature baked in).
 // Conventions for every raster returned here: row 0 = SOUTH unless said otherwise, index = row * cols + col, and
 // (x0, z0) is the W position of the CENTRE of sample (0, 0); sample (i, j) is at x = x0 + j dx, z = z0 + i dz (dz < 0).
 // WORLD.md beside this file has sources, true resolutions and caveats. No GPU objects; no hash checks (the flight
 // page's loaders do those).
-import { LAT0, LON0, M_NORTH, M_EAST, toGeo } from "./frame.js";
+import { LAT0, LON0, M_NORTH, M_EAST, toGeo, makeFrame, setOrigin } from "./frame.js";
 import { parseTile } from "../../../world.js";
 import { parseVectors, parseGrid, waterMask, NLCD } from "../../../surroundings.js";
 import { loadFarField } from "./farfield.js";
+import { noFine, canopyFromCover, oneCover, noWater } from "./region.js";
 
 const text = (buf) => new TextDecoder().decode(buf);
 const X = (lon) => (lon - LON0) * M_EAST, Z = (lat) => -(lat - LAT0) * M_NORTH;
@@ -234,26 +235,33 @@ function imageryOf(base, entry, index, fetchBytes) {
 
 /**
  * Everything the hero renderer draws the ground from. `base`: URL of web/world/ (with its trailing slash).
- * opts: month (1-12, Blue Marble month, default 10), waterSize (4096), nlcdWater (true), far (true: data/farfield.js),
+ * The region's first airport is the origin of W. A region without a fine DEM, lidar canopy, land cover or water of its
+ * own is drawn with data/region.js's stand-ins.
+ * opts: month (1-12, Blue Marble month, default the far field's own), root (the site's web/world/, for the continental
+ * base, when `base` is a region's directory), waterSize (4096), nlcdWater (true), far (true: data/farfield.js),
  * fetchBytes(url) -> ArrayBuffer and decodeRGBA(bytes) -> { width, height, data } (tests replace these).
  */
 export async function loadHeroWorld(base, opts = {}) {
   const fetchBytes = opts.fetchBytes ?? (async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.arrayBuffer(); });
   const decode = opts.decodeRGBA ?? decodeRGBA;
   const manifest = JSON.parse(text(await fetchBytes(base + "world.json")));
-  const file = (kind) => fetchBytes(base + manifest[kind].file);
+  const file = (kind) => (manifest[kind] ? fetchBytes(base + manifest[kind].file) : null), site = manifest.airports[0];
+  const frame = setOrigin(makeFrame(site.lat, site.lon));
   const [tileB, fineB, coverB, canopyB, waterB, indexB] = await Promise.all(["terrain", "fine_terrain", "landcover", "canopy", "water", "imagery"].map(file));
   const tile = parseTile(tileB), terrain = terrainOf(tile);
-  const cover = await parseGrid(coverB), vectors = parseVectors(waterB);
+  const cover = coverB ? await parseGrid(coverB) : oneCover(terrain), { south, west, north, east } = manifest.terrain;
+  const vectors = waterB ? parseVectors(waterB) : noWater({ south, west, north, east });
   const [fine, canopy, far] = await Promise.all([
-    fineOf(manifest.fine_terrain, fineB, decode), canopyOf(canopyB),
-    opts.far === false ? null : loadFarField(base, { fetchBytes, decode, month: opts.month ?? 10 }),
+    fineB ? fineOf(manifest.fine_terrain, fineB, decode) : noFine(terrain), canopyB ? canopyOf(canopyB) : canopyFromCover(terrain, coverB && cover.values),
+    opts.far === false ? null : loadFarField(base, { fetchBytes, decode, month: opts.month, root: opts.root }),
   ]);
   return {
-    manifest, terrain, fine,
-    landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover.classes },
+    manifest, terrain, fine, frame,
+    /** Whether the maps baked from this airport's own 0.6 m photograph (world/baked/) belong to it. */
+    surveyed: !!manifest.airport_surfaces,
+    landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover?.classes ?? {} },
     canopy,
-    water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false), opts.waterRefine === false ? null : await loadWaterRefine(opts.waterRefine)),
+    water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false), opts.waterRefine === false || !manifest.airport_surfaces ? null : await loadWaterRefine(opts.waterRefine)),
     imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes),
     farfield: far,
   };

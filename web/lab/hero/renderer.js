@@ -15,8 +15,9 @@
 //   base        the baked world's directory with its trailing slash (web/world/). REQUIRED.
 //   width, height, scale   output size in pixels (default: the canvas's own) and internal render scale (default: 1 up to
 //               opts.maxPixels internal pixels, 2560 x 1600, then less: TAA upsamples).
-//   month       1..12, the far field's Blue Marble month (default 10 whatever the date: the region itself is drawn
-//               in October, its trees in autumn colour, and the far field has to meet it).
+//   month       1..12, the far field's Blue Marble month (default the one the region's far field was baked in, whatever
+//               the date: Westchester is drawn in October, the others in the month of their photograph).
+//   root        web/world/ itself, when `base` is a region's directory in it (the continental base is there).
 //   shadow      cascade resolution (2048).  skip: a Set of "terrain" | "scenery" | "aircraft" | "lights" | "shadow".
 //   imagery     false: do not load the airport's fine imagery.  state: initial values for r.S (below).
 //   recorder    gfx/recorder.js createRecorder(): each part's main-thread time goes on its feature's line. Without one
@@ -95,7 +96,7 @@ import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
 import { surfaceAngles } from "./data/aircraft.js";
-import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
+import { toW } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
 import { airframeIn, withGateHooks } from "./gate-hooks.js";
@@ -201,7 +202,7 @@ export function sceneToW(frame) {
 
 export async function createHeroRenderer(canvas, opts = {}) {
   const status = opts.status ?? (() => {});
-  const SKIP = opts.skip ?? new Set();
+  const SKIP = opts.skip ?? new Set(), HIDDEN = new Set();   // HIDDEN: the layers the page has turned off (pageSide LAYERS), for the modules' parts
   const N = { ...NIGHT, ...(opts.night ?? {}) };
   if (!opts.base) throw new Error("createHeroRenderer: opts.base (the world's directory) is required");
   const mark = name => performance.mark("sim:hero-" + name);
@@ -237,9 +238,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // ---- data ----
   status("loading world");
   const base = opts.base;
-  const world = await loadHeroWorld(base, { month: opts.month ?? 10 });
+  const world = await loadHeroWorld(base, { month: opts.month, root: opts.root });
   mark("world");
-  const frame = world.frame ?? FRAME_HPN;
+  const { frame } = world;
   const Q = new URLSearchParams(globalThis.location?.search ?? "");
   if (opts.page && !Q.has("q")) Q.set("q", "high");
   // These modules depend on the world, but never on a particular aircraft.
@@ -251,7 +252,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   status("loading objects");
   // A building whose centre the water mask (NHD, shrunk where the 0.6 m photograph shows land) calls open water is not drawn.
   const WM = world.water, isWater = WM ? (x, z) => { const c = Math.round((x - WM.x0) / WM.dx), r = Math.round((z - WM.z0) / WM.dz); return c >= 0 && r >= 0 && c < WM.size && r < WM.size && WM.mask[r * WM.size + c] >= 160; } : null;
-  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => groundAt((lon - LON0) * M_EAST, -(lat - LAT0) * M_NORTH), isWater });
+  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => { const [x, , z] = frame.toW(lat, lon); return groundAt(x, z); }, isWater });
   mark("objects");
 
   // ---- targets that do not depend on the output's size ----
@@ -290,10 +291,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // A module's feature: the job's (the flight page names them), else its own `feature`, else by what it is.
   const MODULE_METHODS = ["update", "encodeCull", "encodeBeforeGeometry", "drawShadow", "drawGBuffer", "encodeAfterLighting", "drawForward", "encodeAfterClouds"];
   const recordModule = (m, feature) => m && spans(m, m.feature ?? feature ?? (m.name === "veg" ? "vegetation" : "surface"), ...MODULE_METHODS);
-  const sceneryCtx = { own, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q };
+  const sceneryCtx = { own, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q };
   async function startScenery(job) {
     try {
       const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name) }, await job.data), job.name);
+      if (m && job.name === "vegetation") for (const k of ["drawShadow", "drawGBuffer"]) { const f = m[k]; m[k] = function (...a) { if (!HIDDEN.has("scenery")) return f.apply(this, a); }; }
       mark(job.name);
       return m;
     } catch (e) { console.warn(job.name + " failed to start:", e); return null; }
@@ -311,15 +313,15 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const MODS = sceneryModules.filter(Boolean);
   let { model, aircraft } = initial;
   // The fleet: the vehicle's type (the page's vehicle.type) picks the aircraft drawn. opts.aircraft is built at start;
-  // the other the first time a frame asks for it, in the background: until it is ready no aircraft is drawn. web/aircraft/sr71.js gives its engines' state (readSr71) and the flames' shock cells (plume).
+  // the other the first time a frame asks for it, in the background: until it is ready no aircraft is drawn. web/aircraft/sr71-state.js gives its engines' state (readSr71) and the flames' shock cells (plume).
   const fleet = { [firstType]: { model, aircraft } };
-  let acType = firstType, acLoading = null, acTargets = null, sr71Fns = firstType === "sr71" ? await import("../../aircraft/sr71.js") : null;
+  let acType = firstType, acLoading = null, acTargets = null, sr71Fns = firstType === "sr71" ? await import("../../aircraft/sr71-state.js") : null;
   function useAircraft(type) {
     if (type === acType) return true;
     const f = fleet[type];
     if (f) { ({ model, aircraft } = f); acType = type; AC_R = radiusOf(model); if (acTargets) aircraft.setTargets?.(acTargets); prev = null; return true; }
     if ((type === "sr71" || type === "c172") && !acLoading) acLoading = (async () => {
-      if (type === "sr71") sr71Fns = await import("../../aircraft/sr71.js");
+      if (type === "sr71") sr71Fns = await import("../../aircraft/sr71-state.js");
       const m = await (type === "sr71" ? prepareSR71() : prepareC172());
       fleet[type] = { model: m, aircraft: recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, m, GB, atmo, acOpts(type))) };
     })().catch((e) => { console.error("hero renderer: the " + type + " could not be built:", e); fleet[type] = null; });
@@ -583,6 +585,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     if (fs) {
       if (fs.night === undefined) fs.night = S.sunEl < -4 ? 1 : S.sunEl < 2 ? (2 - S.sunEl) / 6 : 0;   // for the aircraft's cabin lamps
       aircraft.update(fs, prev?.fs ?? fs, S.time, { eye: cam.eye, prevEye: prev?.eye, tanY, height: OH, mode: v.mode });   // view: the aircraft's LOD tier by projected size
+      aircraft.setGhost?.(v.ghost ?? null, v.ghost?.alpha);
       // The aircraft's own lamps, from the model's positions (body frame) through the flight's attitude.
       const B = fs.bodyToW, P = fs.posW, L = model.lights;
       const w = (b) => [P[0] + B[0] * b[0] + B[1] * b[1] + B[2] * b[2], P[1] + B[3] * b[0] + B[4] * b[1] + B[5] * b[2], P[2] + B[6] * b[0] + B[7] * b[1] + B[8] * b[2]];
@@ -786,7 +789,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     useAircraft, aircraftType: () => acType, aircraftDrawn: (mode) => fleet[acType]?.aircraft.drawn?.(mode) ?? null, sr71: () => sr71Fns,
     async loadAircraft(type) { if (useAircraft(type)) return true; await acLoading; return useAircraft(type); },
   };
-  return opts.page ? pageSide(core, canvas, opts, { SKIP, steady: () => exposureSteady, sinceCut: () => sinceCut, rebuilding: () => rebuilding, imageryDone: () => imageryDone, snap() { meterEpoch++; exposureSteady = false; snapExposure = true; } }) : core;
+  return opts.page ? pageSide(core, canvas, opts, { SKIP, HIDDEN, steady: () => exposureSteady, sinceCut: () => sinceCut, rebuilding: () => rebuilding, imageryDone: () => imageryDone, snap() { meterEpoch++; exposureSteady = false; snapExposure = true; } }) : core;
 }
 
 /**
@@ -809,7 +812,9 @@ function pageSide(core, canvas, opts, inner) {
   // Near the ground the aircraft is drawn on the ground that is DRAWN (fly.js LIFT: the renderer's height field and the
   // core's tile differ by a step here and there).
   const LIFT = { full: 3, none: 30 };
-  const LAYERS = [["clouds", "Clouds"], ["terrain", "Terrain"], ["scenery", "Trees and buildings"], ["aircraft", "Aircraft"], ["lights", "Airport lights"], ["shadow", "Shadows"]];
+  const LAYERS = [["clouds", "Clouds"], ["terrain", "Terrain"], ["scenery", "Trees and buildings"], ["water", "Water"], ["roads", "Roads"], ["runways", "Airport"], ["lights", "Lights"], ["aircraft", "Aircraft"], ["shadow", "Shadows"]];
+  // The names links saved before WebGPU use for the same things (web/scene.js `hide`, `show`).
+  const LAYER_ALIAS = { objects: "scenery", skyline: "scenery", night: "lights", markings: "runways" };
   // The baked region (data/WORLD.md): W x east-west and z north-south bounds of the 1" tile.
   const heroT = core.world.terrain, X0 = heroT.x0, X1 = heroT.x0 + (heroT.cols - 1) * heroT.dx, Z0 = heroT.z0, Z1 = heroT.z0 + (heroT.rows - 1) * heroT.dz;
   const inRegion = (p) => p[0] >= Math.min(X0, X1) && p[0] <= Math.max(X0, X1) && p[2] >= Math.min(Z0, Z1) && p[2] <= Math.max(Z0, Z1);
@@ -860,6 +865,14 @@ function pageSide(core, canvas, opts, inner) {
       // The instruments' readings, only while the panel is in view (aircraft/sr71/cockpit.js).
       dials: vehicle.view === "cockpit" && vehicle.readings ? F.cockpitReadings(s, vehicle.readings, sr, date) : null,
     };
+  }
+
+  /** The coach's corrected flight (checkride/ghost.js) as a flight state: its place and its control surfaces. */
+  function ghostState(g, seconds) {
+    const b = g.body, cg = toHero([0, 1, 2].map((i) => b.eye[i] - (b.fwd[i] * CORE_EYE[0] + b.right[i] * CORE_EYE[1] + b.down[i] * CORE_EYE[2])));
+    const fwd = cg.vec(b.fwd), right = cg.vec(b.right), up = neg(cg.vec(b.down)), s = surfaceAngles(g.pitch ?? 0, g.roll ?? 0, g.yaw ?? 0);
+    return { alpha: g.alpha, t: seconds, posW: cg.w, bodyToW: new Float32Array([fwd[0], up[0], right[0], fwd[1], up[1], right[1], fwd[2], up[2], right[2]]), propAngle: 0,
+      aileron: s.aileronR, aileronL: s.aileronL, aileronR: s.aileronR, elevator: s.elevator, rudder: s.rudder, flapL: (g.snapshot?.flap_left ?? 0) * D2R, flapR: (g.snapshot?.flap_right ?? 0) * D2R };
   }
 
   function viewOf(camera, width, height, focal, cy, sky, seconds, date, vehicle) {
@@ -954,6 +967,7 @@ function pageSide(core, canvas, opts, inner) {
       S.cloud = core.clouds.quality.on ? core.clouds.cover() : 0;
       const v = viewOf(camera, width, height, focal, cy, sky, seconds, date, vehicle);
       lastType = vehicle ? vehicle.type ?? "c172" : null;
+      v.ghost = vehicle?.ghost && v.fs && core.aircraftType() === "c172" ? ghostState(vehicle.ghost, seconds) : null;
       // Discard temporal history on a close look or sudden head turn, too.
       if (last && (Math.abs(v.cam.tanX / last.cam.tanX - 1) > 0.2 || v3.dot(last.cam.dir, v.cam.dir) < 0.9)) core.cut();
       if (last && Math.hypot(v.cam.eye[0] - last.cam.eye[0], v.cam.eye[1] - last.cam.eye[1], v.cam.eye[2] - last.cam.eye[2]) > 300) core.cut();
@@ -970,9 +984,13 @@ function pageSide(core, canvas, opts, inner) {
     tier: () => tierName, tiers: () => ["low", "medium", "high"],
     setTier(name, step = govStep) { if (name && name !== tierName) { tierName = name; core.setTier(name); } govStep = step ?? null; },
     sceneSize: () => ({ size: core.size().render, factor: core.size().scale, step: govStep?.label ?? null }),
-    layers: () => LAYERS.map(([id, label]) => ({ id, label, source: "hero renderer (lab/hero)", on: !inner.SKIP.has(id) })),
-    setLayer(id, on) {
-      if (on) inner.SKIP.delete(id); else inner.SKIP.add(id);
+    layers: () => LAYERS.map(([id, label]) => ({ id, label, source: "lab/hero", on: !inner.HIDDEN.has(id) })),
+    layerNamed: (id) => LAYER_ALIAS[id] ?? id,
+    setLayer(name, on) {
+      const id = LAYER_ALIAS[name] ?? name;
+      if (on) inner.HIDDEN.delete(id); else inner.HIDDEN.add(id);
+      // The lights have been the lamps' (world/lamps.js) since the airport part started; the sprites stay off.
+      if (id !== "lights") { if (on) inner.SKIP.delete(id); else inner.SKIP.add(id); }
       if (id === "clouds") {
         core.clouds.quality.on = on;
         if (on) core.clouds.resetHistory();
@@ -982,7 +1000,15 @@ function pageSide(core, canvas, opts, inner) {
       if (on !== undefined) { byDay = !!on; S.lightStep = byDay ? 0.3 : 0; }
       return byDay;
     },
-    setReport() {}, wet: () => 0, debug: () => null,
+    setReport() {}, debug: () => null,
+    /** Rain on the ground, 0 dry to 1 soaked; without an argument, what it is. Water stands in the low places from half of that. */
+    wet(w) {
+      const env = surface?.shared.env;
+      if (env && w !== undefined) { env.set({ wet: w, puddles: Math.max(0, 2 * w - 1) }); core.cut(); }
+      return env?.wet ?? 0;
+    },
+    /** The sky of a report (gfx/flight-renderer.js heroSky): the clouds' state and the haze. */
+    setSky({ clouds, mie }) { if (clouds) core.clouds.setWeather(clouds); if (mie !== undefined) S.mie = mie; inner.snap(); },
     /** "hero": this renderer's own state (exposure, the light in use, sizes, GPU errors), for checks. */
     inspect: (id) => (id === "pipeline" ? { scene: core.size().render, hero: true } : id === "lights" ? { papiUnits: [] }
       : id === "hero" ? { gpuSample, weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,

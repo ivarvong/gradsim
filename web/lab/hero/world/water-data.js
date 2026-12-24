@@ -12,7 +12,7 @@
 //     sampleLevel(x, z), sampleDepth(x, z), sampleShore(x, z), typeAt(x, z) }
 //
 // Everything here is plain arrays (it runs in node for checks); uploadWaterField makes the textures.
-import { toW } from "../data/frame.js";
+import { toW, makeFrame, setOrigin } from "../data/frame.js";
 
 /**
  * Optical water types. Per channel (R, G, B ~ 620, 540, 460 nm), per metre:
@@ -132,7 +132,9 @@ export function buildWaterField(world, opts = {}) {
 }
 
 // Array storage can be transferred out of a worker. Samplers stay local.
+// `world.origin`: the region's [lat, lon], for a worker, whose copy of data/frame.js nobody has moved.
 export function waterData(world, opts = {}) {
+  if (world.origin) setOrigin(makeFrame(...world.origin));
   const t0 = performance.now();
   const W = world.water, R = world.terrain, n = W.size, { x0, z0, dx, dz } = W, cols = R.cols, rows = R.rows, nn = cols * rows;
   const optics = W.optics ?? opts.optics ?? {};

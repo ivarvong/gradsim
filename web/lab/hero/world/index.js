@@ -37,11 +37,11 @@ function enabledParts(ctx) {
 }
 
 export function prepareWorld(ctx) {
-  const { water, terrain, farfield } = ctx.world;
+  const { water, terrain, farfield, frame } = ctx.world;
   if (!water || !enabledParts(ctx).some(([name]) => name === "water")) return null;
   const { geoidAt, ...grid } = terrain;
   const inner = farfield?.tiers?.inner;
-  return prepareAsset("water", { water, terrain: grid, farfield: { tiers: { inner } } });
+  return prepareAsset("water", { water, terrain: grid, farfield: { tiers: { inner } }, origin: [frame.lat0, frame.lon0] });
 }
 
 export async function worldModule(ctx, prepared = null) {
@@ -70,16 +70,18 @@ export async function worldModule(ctx, prepared = null) {
     } finally { performance.measure("sim:world-" + name, { start }); }
   }
   const dead = new Set();
+  // The page's layer (renderer.js pageSide LAYERS) that turns each part's drawing off; the ground is the terrain's own.
+  const LAYER = { water: "water", roads: "roads", airport: "runways", buildings: "scenery", lamps: "lights" }, off = (p) => ctx.hidden?.has(LAYER[p.name]);
   const each = (method) => (...args) => {
     for (const p of parts) {
-      if (!p[method] || dead.has(p)) continue;
+      if (!p[method] || dead.has(p) || off(p)) continue;
       try { p[method](...args); } catch (e) { dead.add(p); console.error(`world/${p.name}.${method} threw; the part is off:`, e); }
     }
   };
   return {
     shared, parts,
     get lightingTarget() { return shared.parts.water?.lightingTarget; },
-    update(st) { shared.env.update(st); each("update")(st); },
+    update(st) { shared.env.update(st); for (const p of parts) if (p.update && !dead.has(p)) try { p.update(st); } catch (e) { dead.add(p); console.error(`world/${p.name}.update threw; the part is off:`, e); } },
     encodeBeforeGeometry: each("encodeBeforeGeometry"),
     drawShadow: each("drawShadow"), drawGBuffer: each("drawGBuffer"), encodeAfterLighting: each("encodeAfterLighting"), encodeAfterClouds: each("encodeAfterClouds"), drawForward: each("drawForward"),
     async setTargets(t) { shared.targets = t; for (const p of parts) await p.setTargets?.(t); },

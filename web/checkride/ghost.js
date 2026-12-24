@@ -3,14 +3,13 @@
 // The interface to a renderer is one field: the frame's vehicle carries `ghost`, a vehicle-shaped pose
 //   { body: { eye, fwd, right, down } (render.js cameraFromSnapshot, the scene frame), pitch, roll, yaw (the
 //     controls, -1..1: the control surfaces), snapshot, alpha (0..1), tick }
-// or nothing. The WebGL renderer draws it translucent (layers/aircraft.js drawGhost); any renderer that can draw the
-// vehicle from `vehicle.body` can draw the ghost from `vehicle.ghost.body` the same way. Nothing else changes.
+// or nothing. The renderer draws it translucent (lab/hero/renderer.js ghostState, aircraft/render.js setGhost).
 //
 // The ghost has its own core (a second instance of the same build), replaying the corrected log. It starts from the
 // saved state at the corrected stretch's start (the coach returns it): before that tick the two flights are one, and
 // the ghost is not shown; after the corrected log's end there is nothing more to show either.
 import { Replay, parseLog } from "../sim-host.js";
-import { cameraFromSnapshot, newCamera } from "../render.js";
+import { cameraFromSnapshot, newCamera } from "../camera.js";
 
 /** `makeCore()`: a promise of a fresh core of the current build with the terrain set (the page's). */
 export function createGhost(makeCore) {

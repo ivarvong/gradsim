@@ -303,3 +303,22 @@ export function seatViewStep(what, value, dir) {
   const snapped = r.factor ? Math.pow(r.factor, Math.round(Math.log(next) / Math.log(r.factor))) : Math.round(next / r.step) * r.step;
   return Math.min(r.max, Math.max(r.min, +snapped.toFixed(6)));
 }
+
+/**
+ * The camera in the scene's north-east-down frame from a snapshot. `rel` relates the core's anchor frame to the
+ * scene frame (world.js `relate`). Writes into `out` = { eye, fwd, right, down }, each a Float64Array(3).
+ */
+export function cameraFromSnapshot(s, rel, out) {
+  const w = s.view_w, x = s.view_x, y = s.view_y, z = s.view_z, m = rel.rotation;
+  // Columns of the body-to-anchor rotation are the body axes in the anchor frame.
+  rotateInto(out.fwd, m, 1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y));
+  rotateInto(out.right, m, 2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x));
+  rotateInto(out.down, m, 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y));
+  rotateInto(out.eye, m, s.eye_north, s.eye_east, s.eye_down);
+  for (let i = 0; i < 3; i++) out.eye[i] += rel.offset[i];
+  return out;
+}
+function rotateInto(target, m, c0, c1, c2) {
+  for (let i = 0; i < 3; i++) target[i] = m[i * 3] * c0 + m[i * 3 + 1] * c1 + m[i * 3 + 2] * c2;
+}
+export const newCamera = () => ({ eye: new Float64Array(3), fwd: new Float64Array(3), right: new Float64Array(3), down: new Float64Array(3) });

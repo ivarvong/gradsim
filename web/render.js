@@ -44,7 +44,6 @@ import { createTileArray } from "./world/texpool.js";
 import * as streamModule from "./world/stream.js";
 import { createFrameChooser, sceneToEcef, localAxes, modelHorizon, aerialRange } from "./world/frame.js";
 import { createSr71 } from "./aircraft/sr71.js";
-import { createPatches } from "./gfx/report.js";
 
 const RAD = Math.PI / 180;
 /** The Moon is drawn this many times its true angular size, so its phase reads on a phone (as before this slice). */
@@ -157,25 +156,7 @@ export function drape(placer, polys, lift, piece = 20) {
 
 export const smooth = (lo, hi, x) => { const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo))); return t * t * (3 - 2 * t); };
 
-/**
- * The camera in the scene's north-east-down frame from a snapshot. `rel` relates the core's anchor frame to the
- * scene frame (world.js `relate`). Writes into `out` = { eye, fwd, right, down }, each a Float64Array(3).
- */
-export function cameraFromSnapshot(s, rel, out) {
-  const w = s.view_w, x = s.view_x, y = s.view_y, z = s.view_z, m = rel.rotation;
-  // Columns of the body-to-anchor rotation are the body axes in the anchor frame.
-  rotateInto(out.fwd, m, 1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y));
-  rotateInto(out.right, m, 2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x));
-  rotateInto(out.down, m, 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y));
-  rotateInto(out.eye, m, s.eye_north, s.eye_east, s.eye_down);
-  for (let i = 0; i < 3; i++) out.eye[i] += rel.offset[i];
-  return out;
-}
-function rotateInto(target, m, c0, c1, c2) {
-  for (let i = 0; i < 3; i++) target[i] = m[i * 3] * c0 + m[i * 3 + 1] * c1 + m[i * 3 + 2] * c2;
-}
-export const newCamera = () => ({ eye: new Float64Array(3), fwd: new Float64Array(3), right: new Float64Array(3), down: new Float64Array(3) });
-
+export { cameraFromSnapshot, newCamera } from "./camera.js";
 
 /**
  * A quadratic map from scene (x, z) to terrain grid (column, row), fitted by least squares to the grid's nodes:
@@ -420,7 +401,7 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
   const timing = { sky: 0, imagery: 0, objects: 0, terrain: 0, clouds: 0, shadows: 0, scene: 0, post: 0 };
   const meterDirs = Array.from({ length: 35 }, () => [0, 0, 0]);
   const toGl = (out, v) => { out[0] = v[1]; out[1] = -v[2]; out[2] = -v[0]; };
-  let exposure = null, lastTime = null, lastEyeMsl = 0, groundLight = null, reportTop = null, patches = null;
+  let exposure = null, lastTime = null, lastEyeMsl = 0, groundLight = null;
   // Last frame's view-projection for what this frame reads from last frame (gfx/occlusion.js); null after a cut.
   const prevViewProj = new Float32Array(16);
   let prevValid = false, classIds = null;
@@ -523,8 +504,6 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
      * context cannot tell.
      */
     gpuTimer(sample) { const t = createGpuTimer(gl, sample); return t.supported ? t : null; },
-    /** The device report's patches: drawn `top` CSS pixels from the top of the screen, or not (null). */
-    setReport(top) { reportTop = top; },
     /** Adapt the exposure at once on the next frame (a capture, a reset). */
     snap() { exposure = null; },
     /** The last frame's picture to the canvas again, nothing else drawn (gfx/pipeline.js again): false before the first frame. */
@@ -780,8 +759,6 @@ function* buildRenderer(canvas, world, anchor, detail, options = {}, offload = (
       }
       withAircraftDepth(f, () => airframe().drawLate(f));
       if (cls) { mark("aircraft"); classIds.data = cls.read(); classIds.names = ["none", ...classNames]; }
-      // The device report's test patches (gfx/report.js), into the scene target so they go through the whole pipeline.
-      if (reportTop !== null) { patches ??= createPatches(gl, program, !caps.hdr); patches.draw(scene.w, scene.h, scene.w / width, reportTop); }
       gl.bindVertexArray(null);
       timing.scene = clock() - t0; t0 = clock();
       // The Sun's glare (gfx/pipeline.js sunGlare): its direction in camera axes, its screen position, its illuminance.

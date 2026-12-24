@@ -10,6 +10,7 @@ import { localFrame, runwayEnd, loadWorld } from "../../web/world.js";
 import { FRAME_FLOATS } from "../../web/lab/hero/shaders/common.js";
 
 const type = process.argv[2] ?? "c172", W = 640, H = 400, realTimeout = setTimeout, alive = setInterval(() => {}, 500);
+page.drawing.real = true;
 let $;
 const sim = await page.boot(`?mode=flight&r=2&vehicle=${type}`, { width: W, height: H, extra: "&acaodirs=16&veg=0", setup(q) { installGpu(q); $ = q; globalThis.gradsimBoot = { mark() {}, working() {}, frame() {}, watch() {} }; } });
 const device = $("scene").gpuContext?.d.device;

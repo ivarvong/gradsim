@@ -15,6 +15,7 @@ const plan = what.endsWith(".mjs") ? (await import(pathToFileURL(resolve(what)).
 const [W, H] = process.env.SIZE?.split("x").map(Number) ?? [plan.width ?? 960, plan.height ?? 600], only = process.env.ONLY?.split(",");
 const FRAMES = Number(process.env.FRAMES ?? 0);
 const alive = setInterval(() => {}, 1000), T0 = Date.now(), log = (...a) => console.log(((Date.now() - T0) / 1000).toFixed(1).padStart(7), ...a);
+page.drawing.real = true;
 let $, unsettled = () => [];
 const sim = await page.boot(plan.address, { width: W, height: H, extra: (plan.extra ?? "&acaodirs=16") + (process.env.EXTRA ?? ""), setup(q) { installGpu(q); $ = q; globalThis.gradsimBoot = { mark() {}, working() {}, frame() {}, watch(f) { unsettled = f; } }; } });
 const gpu = $("scene").gpuContext?.d.device;

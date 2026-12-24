@@ -241,6 +241,41 @@ def gauss_blur(a, sigma):
     return conv(conv(a, 0), 1)
 
 
+def albedo_gain(naip, bm, water, LA, LO, nb, lat0):
+    """Blue Marble linear -> the shader's NAIP albedo: means over the land of the region's outer 6 km, per channel."""
+    mlat = 111000.0; mlon = 111000.0 * math.cos(math.radians(lat0))
+    edge = np.minimum(np.minimum(LA - nb["south"], nb["north"] - LA) * mlat, np.minimum(LO - nb["west"], nb["east"] - LO) * mlon)
+    land = (edge < 6000) & (water < 0.05)
+    n, b, Y = naip[land].mean(axis=0), bm[land].mean(axis=0), np.array([0.2126, 0.7152, 0.0722])
+    return {"basis": "NAIP shader albedo (linear x albedoScale) / Blue Marble linear, mean over land in the region's outer 6 km band",
+            "naip_rgb": [round(float(v), 5) for v in n], "bmng_rgb": [round(float(v), 5) for v in b],
+            "ratio_rgb": [round(float(v), 4) for v in n / b], "ratio_luminance": round(float(n @ Y / (b @ Y)), 4)}
+
+
+def detail_tile(naip, water, nb, lat0):
+    """High-pass of the photograph (log2 ratio to its 360 m mean): a DETAIL^2 square of square metres. (facts, WebP bytes)"""
+    from PIL import Image
+    N = naip.shape[0]
+    # Level 4 pixels are 7.2 m x 5.5 m at Westchester: resampled to square ones, 1024 px = 7.4 km.
+    want = (nb["north"] - nb["south"]) * 111000.0 / N; mpx_x = (nb["east"] - nb["west"]) * 111000.0 * math.cos(math.radians(lat0)) / N
+    nw = int(N * mpx_x / want)
+    big = np.stack([np.asarray(Image.fromarray(naip[..., c].astype(np.float32), "F").resize((nw, N), Image.Resampling.BOX)) for c in range(3)], axis=-1).astype(np.float64)
+    wsq = np.asarray(Image.fromarray((np.clip(water, 0, 1) * 255).astype(np.uint8)).resize((big.shape[1], N), Image.Resampling.BOX)).astype(np.float64) / 255
+    # The square with the least water (ponds and reservoirs would repeat), searched on a coarse grid.
+    best = None
+    for y in range(0, N - DETAIL, 64):
+        for x in range(0, big.shape[1] - DETAIL, 64):
+            wv = wsq[y:y + DETAIL, x:x + DETAIL].mean()
+            if best is None or wv < best[0]: best = (wv, y, x)
+    _, y, x = best
+    sq = big[y:y + DETAIL, x:x + DETAIL]
+    mean = gauss_blur(sq, 360 / want / 2.0)
+    d = np.clip(np.log2(np.maximum(sq, 1e-4) / np.maximum(mean, 1e-4)), -2, 2)
+    buf = io.BytesIO(); Image.fromarray(np.round((d + 2) / 4 * 255).astype(np.uint8)).save(buf, "WEBP", quality=92, method=6)
+    return {"metres_per_pixel": round(want, 3), "size": DETAIL, "origin_px": [int(y), int(x)], "water_fraction": round(float(best[0]), 4),
+            "sigma_m": 360, "encoding": "rgb = (log2(photo / gaussian mean) + 2) / 4"}, buf.getvalue()
+
+
 def main():
     world_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "web", "world")
     from PIL import Image
@@ -280,48 +315,18 @@ def main():
         blobs[f"c-{name}.webp"] = buf.getvalue()
         print(f"colour {name}: water {wf.mean() * 100:.1f} %, {len(buf.getvalue())} bytes", flush=True)
 
-    # Albedo gain at the region's edge: NAIP (shader albedo) over the outer 6 km band vs Blue Marble October there.
+    # Albedo gain at the region's edge, and the detail tile, from the region's own photograph.
     naip, nb, scale = region_naip(world_dir, w)
     N = naip.shape[0]
     rl = nb["north"] - (np.arange(N) + 0.5) * (nb["north"] - nb["south"]) / N
     cl = nb["west"] + (np.arange(N) + 0.5) * (nb["east"] - nb["west"]) / N
-    mlat = 111000.0; mlon = 111000.0 * math.cos(math.radians(lat0))
     LA, LO = np.meshgrid(rl, cl, indexing="ij")
-    edge = np.minimum(np.minimum(LA - nb["south"], nb["north"] - LA) * mlat, np.minimum(LO - nb["west"], nb["east"] - LO) * mlon)
-    band = edge < 6000
     bi = B["inner"]; px = 1 / 240
     bm = bilinear(inner_lin, (LA - bi["south"]) / px - 0.5, (LO - bi["west"]) / px - 0.5)
     wreg = water_tier(wm, winfo, {"south": nb["south"], "north": nb["north"], "west": nb["west"], "east": nb["east"]}, N, N)[::-1]
-    land = band & (wreg < 0.05)
-    ratio = naip[land].mean(axis=0) / bm[land].mean(axis=0)
-    Y = np.array([0.2126, 0.7152, 0.0722])
-    lum = float(naip[land].mean(axis=0) @ Y / (bm[land].mean(axis=0) @ Y))
-    print("albedo: NAIP", naip[land].mean(axis=0), "BM", bm[land].mean(axis=0), "ratio", ratio, "lum", lum, flush=True)
-
-    # Detail: high-pass of the photograph (log2 ratio to its 360 m mean), a square of ground resampled to square metres.
-    # Level 4 pixels are 7.2 m x 5.5 m: resample to 7.2 m square over 1024 px = 7.4 km.
-    mpx_y = (nb["north"] - nb["south"]) * mlat / N; mpx_x = (nb["east"] - nb["west"]) * mlon / N
-    want = mpx_y
-    nw = int(N * mpx_x / want)
-    big = np.stack([np.asarray(Image.fromarray(naip[..., c].astype(np.float32), "F").resize((nw, N), Image.Resampling.BOX)) for c in range(3)], axis=-1).astype(np.float64)
-    wsq = np.asarray(Image.fromarray((wreg * 255).astype(np.uint8)).resize((big.shape[1], N), Image.Resampling.BOX)).astype(np.float64) / 255
-    # The square with the least water (ponds and reservoirs would repeat), searched on a coarse grid.
-    best = None
-    for y in range(0, N - DETAIL, 64):
-        for x in range(0, big.shape[1] - DETAIL, 64):
-            wv = wsq[y:y + DETAIL, x:x + DETAIL].mean()
-            if best is None or wv < best[0]: best = (wv, y, x)
-    _, y, x = best
-    sq = big[y:y + DETAIL, x:x + DETAIL]
-    sigma = 360 / want / 2.0
-    mean = gauss_blur(sq, sigma)
-    d = np.log2(np.maximum(sq, 1e-4) / np.maximum(mean, 1e-4))
-    d = np.clip(d, -2, 2)
-    enc = np.round((d + 2) / 4 * 255).astype(np.uint8)
-    buf = io.BytesIO(); Image.fromarray(enc).save(buf, "WEBP", quality=92, method=6)
-    blobs["detail.webp"] = buf.getvalue()
-    det = {"metres_per_pixel": round(want, 3), "size": DETAIL, "origin_px": [int(y), int(x)], "water_fraction": round(float(best[0]), 4),
-           "sigma_m": 360, "encoding": "rgb = (log2(photo / gaussian mean) + 2) / 4"}
+    gain = albedo_gain(naip, bm, wreg, LA, LO, nb, lat0)
+    print("albedo:", gain, flush=True)
+    det, blobs["detail.webp"] = detail_tile(naip, wreg, nb, lat0)
     print("detail:", det, flush=True)
 
     h = hashlib.sha256()
@@ -338,9 +343,7 @@ def main():
         "heights": {"size": HSIZE, "rows": "row 0 north in the file (the loader flips)", "encoding": "rgb v = R * 65536 + G * 256 + B; h = v / 4 - 1000 (m above WGS-84)", **HEIGHT_CODE},
         "colour": {"size": list(CSIZE), "month": 10, "rgb": "Blue Marble sRGB, October 2004", "a": "MOD44W water fraction x 255"},
         "detail": {"file": "detail.webp", **det},
-        "albedo": {"basis": "NAIP shader albedo (linear x albedoScale) / Blue Marble October linear, mean over land in the region's outer 6 km band",
-                   "naip_rgb": [round(float(v), 5) for v in naip[land].mean(axis=0)], "bmng_rgb": [round(float(v), 5) for v in bm[land].mean(axis=0)],
-                   "ratio_rgb": [round(float(v), 4) for v in ratio], "ratio_luminance": round(lum, 4), "albedo_scale": scale},
+        "albedo": {**gain, "albedo_scale": scale},
         "sources": {
             "3dep": {"product": "USGS 3D Elevation Program (3DEP), 3DEPElevation ImageServer (bilinear), NAVD88", "publisher": "U.S. Geological Survey, The National Map",
                      "url": DEM, "terms": "U.S. Government work, public domain (USGS: 'USGS-authored or produced data and information are in the public domain')"},

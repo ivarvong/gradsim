@@ -18,7 +18,6 @@
 // Depth: the projection is reversed-Z with an infinite far plane (renderer.js updateUniforms: proj [.., 0, -1, 0, 0,
 // near, 0]) into depth32float: depth = near / z, relative precision 2^-24 at any distance (5 cm at 500 km).
 import { tex, mipCount } from "./gpu.js";
-import { FRAME_HPN } from "./data/frame.js";
 import { boxAbout, covers, HOME_FADE } from "./data/fartravel.js";
 import { job } from "../../gfx/jobs.js";
 import { SPECIES, BIOMES, SPECIES_INDEX, seasonDay } from "./veg/species.js";
@@ -267,7 +266,7 @@ fn farSurface(xz: vec2f, gx: vec2f, gy: vec2f, hgt: f32) -> FarS {
  * which has the next box built in a worker (data/fartravel.js) before the horizon reaches this one's edge, writes it to the
  * layer not in use a few rows a frame, and cross-fades to it. Without it the textures and the picture are as they were.
  */
-export async function createFarField(gpu, mipper, far, frame = FRAME_HPN, { travel = false } = {}) {
+export async function createFarField(gpu, mipper, far, frame, { travel = false } = {}) {
   const { device } = gpu;
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
   const { lat0, lon0, mNorth, mEast } = frame;

@@ -291,7 +291,7 @@ export default async function roadsPart(ctx, shared) {
   const want = new Set((Q.get("roads") ?? "decal,decks,furniture,lamps,infra,rails").split(","));
   const net = await loadRoadNet(ctx, shared, style);
   let infra = null;
-  try {
+  if (ctx.world?.surveyed !== false) try {
     const m = await (await fetch(new URL("./baked/infra.json", import.meta.url))).json();
     infra = await (await fetch(new URL("./baked/" + m.file, import.meta.url))).json();
   } catch (e) { /* no infrastructure product: roads only */ }
@@ -492,7 +492,7 @@ export default async function roadsPart(ctx, shared) {
   // 4,000 K shoeboxes, or 400 W metal halide where the lot is old (the product's age > 0.65). The share of lots that are
   // lit at all (CHOSEN 0.85) and the spacing are practice, not data. ?roads= without "lots" skips them.
   const lotStats = { lots: 0, poles: 0, lm: 0 };
-  if (want.has("lots") || !Q.has("roads")) {
+  if ((want.has("lots") || !Q.has("roads")) && ctx.world?.surveyed !== false) {
     try {
       const base = new URL("./baked/", import.meta.url), ptr = await (await fetch(new URL("parking.json", base))).json();
       const meta = await (await fetch(new URL(ptr.file, base))).json(), MOD = meta.module ?? 18;

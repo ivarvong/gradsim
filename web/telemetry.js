@@ -99,7 +99,7 @@
     const e = { t: "perf", frames: fn, p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), over33: o33, over50: o50, fps: fsum ? r1(fn * 1000 / fsum) : 0, max: r1(fmax),
       secs: r1(fsum / 1000), seq: ++seq, heap: m ? r1(m.usedJSHeapSize / 1e6) : 0, heapLimit: m ? r1(m.jsHeapSizeLimit / 1e6) : 0,
       hz: o.hz, due: o.due, late: o.late, minutes: o.minutes, goodMin: o.good, gaps250: gaps,
-      tier: tryv(() => s.tier(), ""), view: tryv(() => s.camera().mode, ""), renderer: tryv(() => s.renderer(), mode === "observe" ? "webgl" : "") };
+      tier: tryv(() => s.tier(), ""), view: tryv(() => s.camera().mode, ""), renderer: tryv(() => s.renderer(), "") };
     H.fill(0); fn = fsum = fmax = o33 = o50 = gaps = 0;
     return e;
   }
@@ -121,25 +121,12 @@
       fromCache: hit, reval, cache, nav: n.type || "", tier: tryv(() => sim().tier(), "") };
   }
 
-  // Device facts, once, from the page's own WebGL2 context (getContext returns the existing one; nothing is created). A
-  // WebGPU picture has no such context (getContext answers null): the GPU's family is what WebGPU says of its adapter.
+  // Device facts, once. The GPU's family is what WebGPU says of its adapter ("apple", "metal-3"), with the limits it gives.
   function env() {
-    let gl = tryv(() => D.getElementById("scene").getContext("webgl2"), null);
-    if (gl && gl.isContextLost()) gl = null;
-    const mm = (x) => matchMedia(x).matches;
-    let gpu = "", vendor = "";
-    if (gl) {
-      gpu = gl.getParameter(gl.RENDERER); vendor = gl.getParameter(gl.VENDOR);
-      const x = /^WebKit/.test(gpu) && gl.getExtension("WEBGL_debug_renderer_info");
-      if (x) { gpu = gl.getParameter(x.UNMASKED_RENDERER_WEBGL); vendor = gl.getParameter(x.UNMASKED_VENDOR_WEBGL); }
-    }
-    const a = gl ? null : tryv(() => sim().adapter(), null);
-    if (a) { vendor = a.vendor; gpu = ("WebGPU " + [a.vendor, a.architecture].filter(Boolean).join(" ")).trim(); }
-    const g = (k) => (gl ? gl.getParameter(gl[k]) : 0), b = (v) => Math.round(v / 200) * 200;
-    common.gpu = String(gpu || "").slice(0, 96);
-    return { t: "env", gpuVendor: String(vendor || "").slice(0, 48), dpr: W.devicePixelRatio || 1, cores: N.hardwareConcurrency || 0,
-      mem: N.deviceMemory || 0, maxTex: g("MAX_TEXTURE_SIZE"), maxRb: g("MAX_RENDERBUFFER_SIZE"), maxSamples: g("MAX_SAMPLES"), max3d: g("MAX_3D_TEXTURE_SIZE"),
-      maxUnits: g("MAX_TEXTURE_IMAGE_UNITS"), floatRt: gl && (gl.getSupportedExtensions() || []).includes("EXT_color_buffer_float") ? 1 : 0, touch: N.maxTouchPoints || 0,
+    const mm = (x) => matchMedia(x).matches, a = tryv(() => sim().adapter(), null) ?? {}, b = (v) => Math.round(v / 200) * 200;
+    common.gpu = ("WebGPU " + [a.vendor, a.architecture].filter(Boolean).join(" ")).trim().slice(0, 96);
+    return { t: "env", gpuVendor: String(a.vendor || "").slice(0, 48), dpr: W.devicePixelRatio || 1, cores: N.hardwareConcurrency || 0,
+      mem: N.deviceMemory || 0, maxTex: a.maxTexture || 0, max3d: a.max3d || 0, touch: N.maxTouchPoints || 0,
       vp: b(innerWidth) + "x" + b(innerHeight), motion: mm("(prefers-reduced-motion: reduce)") ? "reduce" : "no",
       input: (mm("(any-pointer: coarse)") ? "touch" : "") + (mm("(any-pointer: fine)") ? "mouse" : "") + (tryv(() => [...N.getGamepads()].some(Boolean), false) ? "pad" : "") };
   }
@@ -160,7 +147,7 @@
   const at = (stack) => (/([^\/\s()]+:\d+:\d+)/.exec(String(stack || "")) || [])[1];
   addEventListener("error", (e) => { if (e instanceof ErrorEvent) err("error", e.message, e.filename && e.filename + ":" + e.lineno + ":" + e.colno); });
   addEventListener("unhandledrejection", (e) => err("rejection", e.reason?.message ?? e.reason, at(e.reason?.stack)));
-  D.addEventListener("webglcontextlost", (e) => err("contextlost", e.target.id, ""), true);
+  addEventListener("sim:gpulost", (e) => err("contextlost", String(e.detail || ""), ""));
   addEventListener("sim:fatal", (e) => { const x = e.detail, w = W.WebAssembly; err(w && (x instanceof w.CompileError || x instanceof w.LinkError || x instanceof w.RuntimeError) ? "wasm" : "fatal", x?.message ?? x, at(x?.stack)); });
 
   // Session: seconds visible, live (flying mode, not paused) and airborne (no ground contacts), sampled each second.

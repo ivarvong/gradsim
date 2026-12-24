@@ -10,30 +10,28 @@ import { flightRuntime } from "./aircraft/runtime.js";
 import { trainingLayers, approachGeometry, ilsMonitor, displayTraining } from "./training.js";
 import { pilotCommand } from "./flight-deck.js";
 import { prepareAsset } from "./gfx/jobs.js";
-import { wantsHero, sceneryWind } from "./gfx/flight-renderer.js";
-import { createRendererAsync, prestartRenderer, cameraFromSnapshot, newCamera } from "./render.js";
+import { heroSky, sceneryWind } from "./gfx/flight-renderer.js";
 import { readPanel, readSystems, panelConfig, panelState, parseSetting, settingFor, SETTING } from "./instruments.js";
 import { DOWNWIND, establishDownwind, energyMeter, patternLog, TARGET_FT } from "./practice.js";
 import { createRadio, APPROACHES, VORS } from "./nav.js";
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
 
 import { frameTimes, frameProfile } from "./gfx/frametime.js";
-import { VIEWS, viewCamera, defaultView, look, recentre, looksAround, placeTower } from "./camera.js";
+import { VIEWS, viewCamera, defaultView, look, recentre, looksAround, placeTower, cameraFromSnapshot, newCamera } from "./camera.js";
 import { createSound } from "./sound.js";
 import { deviceClass } from "./gfx/quality.js";
 import { createGovernor } from "./gfx/governor.js";
 import { createPacer, createRefresh } from "./gfx/pacer.js";
 import { createGyro } from "./gyro.js";
-import { installGlCounters } from "./bench.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { createRecorder, watchLongTasks } from "./gfx/recorder.js";
 import { usageSwitch, noticeLine, noticeSeen, showNotice } from "./usage.js";
 import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
-import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, SR71_SHIFT, C172_EYE_BODY, cockpitBoresight, cockpitFocal, pilotFraming, seatViewStep } from "./camera.js";
+import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal, pilotFraming, seatViewStep } from "./camera.js";
 import { pilotEye, parseHeight, parseSitting } from "./aircraft/pilot-eye.js";
 import { at as stationAt } from "./aircraft/c172-geometry.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
-import { prepareFlightWeather, flightSky } from "./wx/flight.js";
+import { prepareFlightWeather } from "./wx/flight.js";
 import { trimCruise, trimAir, establishFinal, flySettle, APPROACH, APPROACH_DEC_9 } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
@@ -272,7 +270,7 @@ function toggleAssist() {
   assistSet.session = null; assistSet.stored = on; saveChoice(store, SETTING_KEYS.assist, on);
   assistSay = ++assistSeq; paintControls(); ensureFrame();
 }
-// The runway's lights by day (render.js runwayLightsByDay): off, as an airport has them in good visibility, unless the
+// The runway's lights by day (lab/hero/renderer.js runwayLightsByDay): off, as an airport has them in good visibility, unless the
 // pilot asks for them. The pilot's choice is kept on this device; sim.runwayLights is for this page load only.
 let runwayLights = loadChoice(store, SETTING_KEYS.runwayLights) === true;
 function setRunwayLights(on, keep) {
@@ -806,7 +804,7 @@ async function plant(text) {
   const P = await import("./gfx/plant.js"), p = P.parsePlant(text);
   if (!p) throw new Error("not a plant: " + text);
   planted = { feature: p.feature, cpu: p.side === "cpu" ? () => P.spin(p.ms) : null, named: (iv) => iv };
-  if (p.side === "cpu" || !renderer.hero) return;
+  if (p.side === "cpu") return;
   const g = P.createGpuPlant(renderer.gpu.device, p.ms), as = P.passFor(p.feature);
   renderer.onTail((enc, prof) => g.encode(enc, prof));
   planted.named = (iv) => g.named(iv, as);
@@ -822,14 +820,11 @@ let VISUAL;
 const visualStub = {};
 // Benchmark mode (bench.js): the page's own GPU accounting (bench.js installGlCounters) is installed before the renderer's context
 // exists, also for ?count=1 (the gate's budget check); the page's own loop stands still while the benchmark runs.
-// Installed on every page since the device report (gfx/report.js) shows GPU memory by this accounting (a few map
-// updates per GL call).
-const glCounts = installGlCounters();
-let gpuCounts = null;   // ?r=2: the hero renderer's (lab/hero/gate-hooks.js installGpuCounters)
+let gpuCounts = null;
 let benchActive = false;
 for (const [k, name] of [["ab", "afterburner"], ["gear", "gear"], ["chute", "chute"]]) if (params.has(k)) visualStub[name] = Number(params.get(k));
 // This frame's main-thread work by part (ms), for the readout's worst-frame line: physics, the autopilot's call, the
-// scene (by part, render.js timing), the instruments and the HUD.
+// scene, the instruments and the HUD.
 const work = { step: 0, autopilot: 0, panel: 0, hud: 0 };
 let countsBefore = { tiles: 0, cells: 0 };
 let fpsOn = params.get("fps") === "1";
@@ -843,6 +838,17 @@ function setFps(on) { fpsOn = on; $("fpsBtn").textContent = on ? "Frame time on"
 // scale 1, and headless timing means nothing) there is no pacer unless ?governor=1 (all of it) or ?pace=1 (the rate
 // only); ?pace=0 turns it off for a pilot too. sim.renderScale(1) pins the scale by hand.
 let governor = null, govStep = null, pacing = null, paceStep = null, gpuTimer = null;
+/** The renderer's one GPU timer, for the pacer, the live trace and the recorder. */
+function startGpuTimer() {
+  if (pacing || liveTrace || meter) {
+    gpuTimer = renderer.gpuTimer?.((ms, token, intervals) => {
+      pacing?.gpu(ms);
+      if (token?.trace) liveTrace.gpu(token.trace, ms, intervals);
+      if (intervals && token && token.frame !== null) meter?.gpu(token.frame, planted ? planted.named(intervals) : intervals, token.split);
+    }) ?? null;
+    if (!gpuTimer && liveTrace) { const queue = liveTrace.queueTimer(renderer.gpu.device.queue); gpuTimer = { ...queue, begin(token) { queue.begin(token.trace); } }; }
+  }
+}
 /** The pacer's step to the renderer: its tier if that changed, and its render scale (the seam: "The loop and the renderer"). */
 function applyPace(step) {
   paceStep = step;
@@ -866,29 +872,16 @@ function setTier(name, byHand = true) {
 setFps(fpsOn);
 // The device report (gfx/report.js): Menu, Graphics, "Device report", or ?report=1. Facts refreshed twice a second.
 let reportOn = params.get("report") === "1", reportFacts = null, reportAt = 0;
-function setReport(on) { reportOn = on; $("reportBtn").textContent = on ? "Device report on" : "Device report off"; $("reportBtn").classList.toggle("on", on); if (!on) renderer?.setReport(null); hudClear = true; }
+function setReport(on) { reportOn = on; $("reportBtn").textContent = on ? "Device report on" : "Device report off"; $("reportBtn").classList.toggle("on", on); hudClear = true; }
 function drawDeviceReport(now) {
-  if (renderer.hero) {
-    const { render, out, errors } = renderer.inspect("hero");
-    const lines = ["WebGPU · " + renderer.tier(), "Scene " + render.join(" × "), "Output " + out.join(" × "),
-      "GPU errors " + errors.length, "Frame p95 " + frameClock.stats().p95.toFixed(1) + " ms"];
-    const r = drawReportPanel(ctx, 8, Math.max(insets().top, 4), 240, lines);
-    mark(r.x, r.y, r.w, r.h, 1);
-    return;
-  }
   if (!reportAt || now - reportAt > 500) {
     reportAt = now;
     const gov = governor ?? pacing, g = gov ? { ...gov.state, steps: gov.steps.length, label: gov.step().label ?? "" } : null;
-    reportFacts = gatherFacts(sceneCanvas.getContext("webgl2"), renderer, sceneCanvas, { device: deviceKind, governor: g, frame: frameClock.stats(), counts: glCounts });
+    reportFacts = gatherFacts(renderer, sceneCanvas, { device: deviceKind, governor: g, frame: frameClock.stats(), counts: gpuCounts });
   }
   const lines = reportLines(reportFacts), x = (layout.status?.x ?? 8) - 4, w = Math.min(W - 2 * x, 300);
   const r = drawReportPanel(ctx, x, Math.max(insets().top, 4), w, lines);
   mark(r.x, r.y, r.w, r.h, 1);
-  // Patches under the panel (drawn in the scene: render.js setReport), labelled here.
-  renderer.setReport(r.y + r.h + 6);
-  ctx.font = "600 10px system-ui, sans-serif"; ctx.fillStyle = "#fff"; ctx.textBaseline = "top";
-  for (const [t, xx, yy] of [["A", 10, 98], ["B", 114, 48], ["C hi/med/lo", 114, 98]]) { ctx.fillText(t, xx, r.y + r.h + 6 + yy); mark(xx, r.y + r.h + 6 + yy, 70, 12, 1); }
-  mark(0, r.y + r.h + 4, 310, 116, 0);
 }
 // A desktop split pane is still a cockpit. Only upright touch devices
 // default to the unobstructed phone view with instrument tapes.
@@ -1588,7 +1581,7 @@ function stepReplay(ticks) {
   showMsg(`${headline}\n${replay.log.rows.length} input changes, ${replay.log.end.tick} ticks\nstate ${core.fingerprint()}\nReset to fly again.`);
 }
 
-// ---- Display: the 3D scene (render.js), the instruments (panel.js), and this canvas for the HUD and touch ----
+// ---- Display: the 3D scene (lab/hero/renderer.js), the instruments (panel.js), and this canvas for the HUD and touch ----
 const sceneCanvas = document.getElementById("scene"), instCanvas = document.getElementById("inst");
 const panel = createPanel(instCanvas);
 
@@ -1605,7 +1598,7 @@ function place(el, r) {
 }
 function resize() {
   // The scene canvas at the screen's own density (up to 3x), so the browser never stretches it: the scene itself is drawn
-  // at up to 2x (render.js SCENE_DENSITY) and upscaled into it by the composite's Catmull-Rom (gfx/pipeline.js).
+  // at up to 2x and brought up to it by the temporal filter (lab/hero/post.js).
   DPR = Math.min(3, devicePixelRatio || 1);
   W = innerWidth; H = innerHeight;
   // Even assigning the current width discards the canvas. Window and
@@ -1723,7 +1716,7 @@ function hud(s, ys) {
     }
     if (fpsOn) {
       const t = frameClock.stats(), sc = renderer.sceneSize();
-      cap(`${frameClock.fps().toFixed(1)} fps  ${renderer.hero ? "WebGPU" : "WebGL"} ${renderer.tier()}  ${t.median.toFixed(1)} ms p95 ${t.p95.toFixed(1)} p99 ${t.p99.toFixed(1)}`);
+      cap(`${frameClock.fps().toFixed(1)} fps  WebGPU ${renderer.tier()}  ${t.median.toFixed(1)} ms p95 ${t.p95.toFixed(1)} p99 ${t.p99.toFixed(1)}`);
       cap(`scene ${sc.size ? sc.size.join("x") : "-"} ${governor ? governor.label() + " " + (sc.step ?? "") + " " : ""}${pacing ? pacing.label() : "pacer off"}`);
       const w = profile.worst();
       if (w) cap(`worst ${w.interval.toFixed(0)} ms: ` + w.parts.slice(0, 3).map(([k, ms]) => `${k} ${ms.toFixed(1)}`).join(" ") + (w.counts.tiles ? ` +${w.counts.tiles} tiles` : "") + (w.counts.cells ? ` +${w.counts.cells} cells` : ""));
@@ -1839,8 +1832,6 @@ function paint(a = 1) {
       readings, systems, date: simDate(s), palette: paletteFor(seen.sun.altitude), panel3d: !(layout.kind === "cockpit" && !layout.items3d) };
     // The checkride coach's corrected flight, a second aircraft in step with the replay (checkride/ghost.js).
     if (checkride) vehicle.ghost = checkride.ghost(s.tick, toScene);
-    // The WebGPU renderer moves the camera to its own SR-71 seat (lab/hero/renderer.js viewOf); WebGL draws the baked model's.
-    view.eyeShift = VISUAL === "sr71" && !renderer.hero ? SR71_SHIFT : null;
     const cam = viewCamera(body, focusPose ? { ...view, ...focusPose } : view, viewCam);
     // The pilot's head rides in the airframe (feel.js stepHead): in the seat and at the bare eye, not outside.
     if (!pose && (view.mode === "cockpit" || view.mode === "eye")) applyHead(cam, body, feel.head.out);
@@ -1905,9 +1896,9 @@ function capture() {
 // not waiting on a software renderer that never goes idle. Looking around, or the gyro, keeps the frames coming.
 let frameQueued = false;
 function ensureFrame(converge = true) {
-  // ?r=2: the hero renderer's picture converges over frames (temporal AA, auto exposure). A frame asked for while paused
+  // The renderer's picture converges over frames (temporal AA, auto exposure). A frame asked for while paused
   // (a new time, view or layer) keeps frames coming until the renderer is settled, for at most 10 s, as a link does.
-  if (converge && renderer?.hero) settleUntil = Math.max(settleUntil, performance.now() + 10000);
+  if (converge && renderer) settleUntil = Math.max(settleUntil, performance.now() + 10000);
   if (frameQueued) return;
   frameQueued = true;
   requestAnimationFrame((t) => { frameQueued = false; frame(t); });
@@ -1916,7 +1907,7 @@ let liveRun = null;                  // a frame's ticks still to fly, while the 
 let frameTicks = 0;                  // the ticks this frame flies (for the frame log)
 let paintSpan = null;                // the span (s) the frame being painted stands for, from the loop; null outside it
 // THE LOOP AND THE RENDERER. The loop below owns time; a renderer owns pixels. What passes between them, and all that
-// does (so another renderer can be mounted in place of render.js without touching the loop, the pacer or the flight):
+// does (so another renderer can be mounted in its place without touching the loop, the pacer or the flight):
 //
 //   the picture   paint(alpha) gives renderer.draw a camera and `seconds`. The camera is the flight's eye at the
 //                 frame's presentation time: its position and attitude between the last two ticks (poseAt; `alpha`
@@ -1934,14 +1925,14 @@ let paintSpan = null;                // the span (s) the frame being painted sta
 //   the cost      renderer.gpuTimer(sample), optional: an object with begin() (a frame's drawing starts), end(giveUp)
 //                 (its last command is issued; giveUp: ms after which the measurement is dropped) and poll() (called
 //                 every animation frame), which calls sample(ms) with the time from begin() to the GPU having finished
-//                 the frame. gfx/gputime.js does it with a WebGL fence; WebGPU has queue.onSubmittedWorkDone(). Without
+//                 the frame. timestamp queries, one frame in four. Without
 //                 it the pacer goes by late frames alone.
 //   loading       renderer.settled(): the world for this view is in. The pacer judges nothing before it.
 //   optional      renderer.hold(on) and renderer.again(): finish a frame without showing it, and show it (?present=late,
 //                 for measuring). A renderer without them is always presented in the frame that drew it.
 //
 // How a frame reaches the canvas when the pacer draws on every second (or third) refresh: in the frame that drew it
-// ("now"), or on the refresh after, the composite pass alone (?present=late: render.js hold, again). The browser shows
+// ("now"), or on the refresh after, the composite pass alone (?present=late: hold, again). The browser shows
 // a canvas frame on the first refresh after the GPU has finished it, so a frame that takes about one refresh to finish
 // is shown early one time and late the next; "late" was built to take that out. Measured three times over on a busy
 // machine it was no steadier than "now" (lab notebook, gradsim-pacing-2026-12-12), so "now" is what ships and "late"
@@ -2098,14 +2089,17 @@ function endFrame(now, t0) {
 async function startBench() {
   benchActive = true; openMenu(false);
   const { runBench, showReport, SCENARIOS } = await import("./bench.js");
+  gpuCounts ??= (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
   // For quick runs (and this machine's checks): ?benchTiers=low,high, ?benchFrames=n (measured frames per scenario).
   const n = Number(params.get("benchFrames")) || 0;
   const opts = { tiers: params.get("benchTiers")?.split(",") ?? undefined, scenarios: n ? SCENARIOS.map((sc) => ({ ...sc, frames: n, warmup: Math.min(sc.warmup, n) })) : undefined };
-  const host = { core, renderer, canvas: sceneCanvas, paint, work, vehicle: VISUAL, counts: glCounts,
+  const host = { core, renderer, canvas: sceneCanvas, paint, work, vehicle: VISUAL,
+    counts: gpuCounts && { get frame() { return gpuCounts.frame; }, beginFrame: () => gpuCounts.beginFrame(), memory: () => ({ all: renderer.ledger.total() }) },
     setTier: (n) => setTier(n), governorOff: () => { governor?.disable(); pacing?.disable(); },
     startAt: (st) => { if (st === "runway") window.sim.start("runway"); else if (st.final) window.sim.start("final", st.final); else window.sim.view(st.view); },
     setView: (m) => setView(m), setTime: (iso) => window.sim.setTime(iso), pause: (on) => setPaused(on) };
   const doc = await runBench(host, { ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v)), onProgress: (t) => showMsg("Benchmark: " + t + "\nThe same frames on every device.") });
+  startGpuTimer();
   showMsg(""); window.__benchReport = doc;
   showReport(doc, { again: startBench, close: () => { benchActive = false; setPaused(false); last = performance.now(); ensureFrame(); } });
 }
@@ -2120,12 +2114,7 @@ export async function bootFlight(scene, catalog = null) {
   const device = deviceClass({ coarse: matchMedia("(pointer: coarse)").matches, anyCoarse: matchMedia("(any-pointer: coarse)").matches,
     touchPoints: navigator.maxTouchPoints ?? 0, ua: navigator.userAgent, shortSide: Math.min(screen.width || Infinity, screen.height || Infinity) });
   deviceKind = device;
-  const heroWanted = navigator.gpu && wantsHero(scene, device, params, location.hash);
   resize();
-  const prepareCabin = () => VISUAL === "c172" && view.mode === "cockpit"
-    ? prepareAsset("cockpit", device === "desktop" ? 1 : 0.5) : null;
-  let cabin;
-  if (!heroWanted) { prestartRenderer(); cabin = prepareCabin(); }
   // Observer mode is started by index.html, which loads this module only for a flight. The splash (gradsimBoot) is already painted.
   window.gradsimBoot?.mark("modules");
   try {
@@ -2233,88 +2222,73 @@ export async function bootFlight(scene, catalog = null) {
         path: initialPlace.approach?.path ?? path, downwind: initialPlace.downwind ? landing : null }) : null;
     const anchor = { lat: end.lat, lon: end.lon, elevation: ground(end.lat, end.lon) };
     window.gradsimBoot?.working("cockpit");
-    // >>> ?r=2: the WebGPU renderer (lab/hero/renderer.js: the same interface as render.js's) where the browser has WebGPU.
-    // It takes the scene canvas only once everything else of it has started; on any failure the line after is as before.
+    // The renderer (lab/hero/renderer.js). It takes the scene canvas only once everything else of it has started.
     startRecorder();
-    if (heroWanted) {
-      try {
-        window.gradsimBoot?.working("buildings");
-        const vegetationModule = params.get("veg") !== "0";
-        const [hero, surface, veg] = await Promise.all([
-          import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"),
-          vegetationModule ? import("./lab/hero/veg/index.js") : null,
-        ]);
-        const sceneryModules = [{ name: "surface", prepare: surface.prepareWorld, create: surface.worldModule }];
-        if (veg) sceneryModules.push({ name: "vegetation", prepare: veg.prepareVegetation, create: veg.createVegetation });
-        // The page's own count of GPU work (sim.count(), budget_check.py): WebGPU's counterpart of glCounts, on before the device exists.
-        if (params.has("count") || params.has("bench")) gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
-        renderer = await hero.createHeroRenderer(sceneCanvas, {
-          base: new URL(worldBase, location.href).href, strict: true, aircraft: VISUAL, page: { world, anchor,
-            controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
-          sceneryModules, vegetationModule, recorder: meter,
-          clouds: { weather: "scattered", quality: { tier: "high" } },
-          status: phase => {
-            if (phase === "scenery") window.gradsimBoot?.mark("buildings");
-            if (phase === "aircraft") window.gradsimBoot?.mark("cockpit");
-          },
-        });
-      }
-      catch (err) { renderer = null; prestartRenderer(); cabin = prepareCabin(); console.warn("r=2: the WebGPU renderer did not start, WebGL2 instead: " + (err?.stack ?? err)); }
-    }
-    // <<< ?r=2
-    renderer ??= await createRendererAsync(sceneCanvas, world, anchor, airport, { tier: params.get("quality"), device, base: worldBase, ...flightSky(wxFlight?.record, airport.elevation_ft * FT) });
+    window.gradsimBoot?.working("buildings");
+    const vegetationModule = params.get("veg") !== "0";
+    const [hero, surface, veg] = await Promise.all([
+      import("./lab/hero/renderer.js"), import("./lab/hero/world/index.js"),
+      vegetationModule ? import("./lab/hero/veg/index.js") : null,
+    ]);
+    const sceneryModules = [{ name: "surface", prepare: surface.prepareWorld, create: surface.worldModule }];
+    if (veg) sceneryModules.push({ name: "vegetation", prepare: veg.prepareVegetation, create: veg.createVegetation });
+    // The page's own count of GPU work (sim.count(), budget_check.py), on before the device exists.
+    if (params.has("count") || params.has("bench")) gpuCounts = (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
+    renderer = await hero.createHeroRenderer(sceneCanvas, {
+      base: new URL(worldBase, location.href).href, root: new URL("world/", location.href).href, strict: true, aircraft: VISUAL,
+      page: { world, anchor, controlGlass: device === "desktop" ? () => !capturing && hands === "keys" : null },
+      sceneryModules, vegetationModule, recorder: meter,
+      clouds: { weather: "scattered", quality: { tier: "high" } },
+      status: phase => {
+        if (phase === "scenery") window.gradsimBoot?.mark("buildings");
+        if (phase === "aircraft") window.gradsimBoot?.mark("cockpit");
+      },
+    });
+    renderer.setSky(heroSky(wxFlight?.record, airport.elevation_ft * FT));
     // The renderer's programs compile in the driver while the page waits here, not in its first frames (gfx/gl.js).
     // Each its own task (scheduler.yield, where there is one): what the first view draws, and the audio context
     // (sound.js prepare: a key's handler no longer makes it), while the driver compiles.
     await globalThis.scheduler?.yield?.();
     // A paused first frame may be redrawn repeatedly without another camera
     // update. Finish the selected model before taking that first snapshot.
-    if (renderer.hero && !await renderer.loadAircraft(VISUAL)) throw new Error("Could not load " + VISUAL);
-    renderer.prepareView?.({ type: VISUAL, view: view.mode, cabin: await cabin });
-    cabin = null;
+    if (!await renderer.loadAircraft(VISUAL)) throw new Error("Could not load " + VISUAL);
     await globalThis.scheduler?.yield?.();
     window.gradsimBoot?.mark("cockpit");
     sound.prepare();
     performance.mark("sim:warm0"); await renderer.warm?.(); performance.mark("sim:warm1");
     if (params.get("gpuTrace") === "live" && location.hostname === "127.0.0.1") {
       const { startLiveTrace } = await import("./gfx/live-trace.js");
-      liveTrace = startLiveTrace(renderer.hero ? "WebGPU" : "WebGL2");
+      liveTrace = startLiveTrace("WebGPU");
     }
     const chosen = !!params.get("quality") || params.get("governor") === "0";
     if (device !== "desktop" && !chosen) { governor = createGovernor(renderer.tier()); govStep = governor.step(); }
     if (params.get("pace") !== "0" && (!navigator.webdriver || params.get("governor") === "1" || params.get("pace") === "1")) {
-      const density = Math.min(devicePixelRatio || 1, 2);   // render.js SCENE_DENSITY
+      const density = Math.min(devicePixelRatio || 1, 2);
       const auto = device === "desktop" && renderer.tier() !== "low" && !chosen && params.get("pace") !== "1";
       pacing = createPacer({ tier: renderer.tier(), pixels: sceneCanvas.clientWidth * sceneCanvas.clientHeight * density * density,
-        startNative: !!renderer.hero, refresh, quality: auto ? "auto" : "fixed",
+        startNative: true, refresh, quality: auto ? "auto" : "fixed",
         // ?hz=120: the pacer gives up resolution to hold 120 as it does to hold 60. ?burn=1: it steps down on a fast burn
         // of the error budget (gfx/slo.js) in place of its count of bad seconds: under trial, off by default.
         ...(targetHz === 120 ? { holdHz: 100 } : {}), burn: params.get("burn") === "1" && meter ? () => meter.slo.firing(meter.slo.S.windows[0]) : null,
         spend: governor ? () => { const g = governor.state; return g.enabled && g.index < governor.steps.length - 1; } : null });
       if (auto) paceStep = pacing.step();
     }
-    if (pacing || liveTrace || (meter && renderer.hero)) {
-      gpuTimer = renderer.gpuTimer?.((ms, token, intervals) => {
-        pacing?.gpu(ms);
-        if (token?.trace) liveTrace.gpu(token.trace, ms, intervals);
-        if (intervals && token && token.frame !== null) meter?.gpu(token.frame, planted ? planted.named(intervals) : intervals, token.split);
-      }) ?? null;
-      if (!gpuTimer && liveTrace && renderer.hero) { const queue = liveTrace.queueTimer(renderer.gpu.device.queue); gpuTimer = { ...queue, begin(token) { queue.begin(token.trace); } }; }
-    }
+    startGpuTimer();
     setTier(renderer.tier(), false);
     setReport(reportOn);
     if (meter && params.has("plant") && location.hostname === "127.0.0.1") await plant(params.get("plant"));
-    if (meter && params.get("otlp") === "1" && location.hostname === "127.0.0.1") (await import("./gfx/otlp.js")).postOtlp(meter, { memory: pageMemory, resource: { "gradsim.renderer": renderer.hero ? "webgpu" : "webgl", "gradsim.vehicle": VISUAL } });
+    if (meter && params.get("otlp") === "1" && location.hostname === "127.0.0.1") (await import("./gfx/otlp.js")).postOtlp(meter, { memory: pageMemory, resource: { "gradsim.renderer": "webgpu", "gradsim.vehicle": VISUAL } });
     if (params.get("budget") === "1" || params.get("split") === "sample") setBudgetView(params.get("budget") === "1");
     setRunwayLights(runwayLights, false);
 
     // The heading indicator is magnetic with the airport's NASR variation; without one it is labelled true.
     panelCfg = panelConfig(airport.magnetic_variation, panelCfg.hundredths);
     // Layers the link switches (`hide`, `show`), against the renderer's defaults; the menu's toggles are written back the same way.
+    const known = (id) => renderer.layerNamed(id);   // a link saved with the old renderer's name for a layer
     layerDefault = Object.fromEntries(flightLayers().map((l) => [l.id, l.on]));
-    const noLayer = [...(scene.hide ?? []), ...(scene.show ?? [])].filter((id) => !(id in layerDefault));
-    for (const id of scene.hide ?? []) if (id in layerDefault) setFlightLayer(id, false);
-    for (const id of scene.show ?? []) if (id in layerDefault) setFlightLayer(id, true);
+    const noLayer = [...(scene.hide ?? []), ...(scene.show ?? [])].filter((id) => !(known(id) in layerDefault));
+    for (const id of scene.hide ?? []) if (known(id) in layerDefault) setFlightLayer(known(id), false);
+    for (const id of scene.show ?? []) if (known(id) in layerDefault) setFlightLayer(known(id), true);
     buildLayerMenu();
     if (!sr71 && core.schema.c172_systems) buildScenarioMenu(); else $("scenarios").previousElementSibling.style.display = "none";
     relayout();
@@ -2513,11 +2487,11 @@ export async function bootFlight(scene, catalog = null) {
       /** One frame drawn now with the page's own counts (?count=1 or ?bench=1): draw calls, vertices, GPU memory by kind. */
       /** The checkride (checkride/page.js), when the page has one. */
       checkride: () => checkride,
-      count: () => { const c = renderer.hero ? gpuCounts : glCounts; if (!c) return null; const was = sceneOn; sceneOn = true; c.beginFrame(); paint(); sceneOn = was; return { ...c.frame, memory: c.memory() }; },
-      /** Which renderer draws the scene: "webgl" (render.js) or "hero" (lab/hero, ?r=2 where WebGPU starts). */
-      renderer: () => (renderer.hero ? "hero" : "webgl"),
-      /** The GPU's family as WebGPU names it ({ vendor, architecture }: "apple", "metal-3"); null under WebGL. */
-      adapter: () => (renderer.hero ? { vendor: renderer.gpu?.info?.vendor ?? "", architecture: renderer.gpu?.info?.architecture ?? "" } : null),
+      count: () => { const c = gpuCounts; if (!c) return null; const was = sceneOn; sceneOn = true; c.beginFrame(); paint(); sceneOn = was; return { ...c.frame, memory: c.memory() }; },
+      /** What draws the scene: always "hero" (lab/hero). Kept for the checks and the telemetry that ask. */
+      renderer: () => "hero",
+      /** The GPU's family as WebGPU names it ({ vendor, architecture }: "apple", "metal-3"). */
+      adapter: () => ({ vendor: renderer.gpu?.info?.vendor ?? "", architecture: renderer.gpu?.info?.architecture ?? "", maxTexture: renderer.gpu?.adapter?.limits.maxTextureDimension2D, max3d: renderer.gpu?.adapter?.limits.maxTextureDimension3D }),
       benchReport: () => window.__benchReport ?? null, visualStub: (o) => { if (o) Object.assign(visualStub, o); return { ...visualStub }; },
       /** For measuring: `n` frames of the panel redrawing everything, then `n` of it redrawing what changed. ms per frame. */
       benchPanel: (n) => {

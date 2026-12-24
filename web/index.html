@@ -208,6 +208,17 @@
   html.mode-orbit #quick, html.mode-orbit #topright, html.mode-orbit #thumbs, html.mode-orbit #trims,
   html.mode-orbit #menu, html.mode-orbit #systems, html.mode-orbit #brief, html.mode-orbit #help, html.mode-orbit #inst { display: none !important; }
   html.mode-home #boot { display: none; }
+  /* The page for a browser without WebGPU (webgpu.js). */
+  #unsupported { position: fixed; inset: 0; overflow-y: auto; touch-action: pan-y; display: grid; place-items: center; background: var(--bg);
+    padding: calc(env(safe-area-inset-top, 0px) + 24px) calc(env(safe-area-inset-right, 0px) + 20px) calc(env(safe-area-inset-bottom, 0px) + 24px) calc(env(safe-area-inset-left, 0px) + 20px); }
+  #unsupported .card { width: min(560px, 100%); -webkit-user-select: text; user-select: text; }
+  #unsupported h1 { font: 700 28px/1.2 var(--font); letter-spacing: -.02em; margin: 0 0 10px; }
+  #unsupported p { margin: 0; color: var(--dim); font: 500 16px/1.5 var(--font); }
+  #unsupported h2 { font: 700 13px/1 var(--font); color: var(--ink); margin: 28px 0 12px; }
+  #unsupported dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; }
+  #unsupported dt, #unsupported dd { margin: 0; padding: 11px 0; border-top: 1px solid var(--hair); font: 500 15px/1.4 var(--font); color: var(--dim); }
+  #unsupported dt { padding-right: 20px; font-weight: 600; } #unsupported .here { color: var(--ink); }
+  @media (max-width: 460px) { #unsupported dl { display: block; } #unsupported dt { padding-bottom: 0; } #unsupported dd { border-top: 0; padding-top: 2px; } }
   /* The first paint: a designed sky, before any module has loaded. The scene crossfades in over it. */
   #boot { position: fixed; inset: 0; z-index: 40; display: grid; place-items: end center;
     padding: calc(env(safe-area-inset-top, 0px) + 28px) 22px calc(env(safe-area-inset-bottom, 0px) + 28px);
@@ -482,12 +493,17 @@
 <script type="module">
 import { catalogFromWorld, parseScene } from "./scene.js";
 import { showNotice } from "./usage.js";
+import { webgpuMissing, phoneWaits, showUnsupported } from "./webgpu.js";
 
 const showMsg = (t) => { const m = document.getElementById("msg"); m.textContent = t; m.style.display = t ? "block" : "none"; };
 
 // One URL names the whole scene. A sky or orbit address never downloads the aircraft; an address that names nothing is the launcher.
 window.gradsimBoot?.working("modules");
-try {
+// Everything is drawn with WebGPU. Without it: what is needed, before anything large is asked for (webgpu.js).
+const turnAway = (why) => { showUnsupported(why); showNotice(); dispatchEvent(new CustomEvent("sim:fatal", { detail: new Error("No WebGPU: " + why) })); };
+const missing = await webgpuMissing();
+if (missing) turnAway(missing);
+else try {
   const [regions, world] = await Promise.all([
     fetch("world/regions.json").then((r) => r.json()),
     fetch("world/world.json").then((r) => r.json()),
@@ -517,7 +533,8 @@ try {
       sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c"), showMsg,
     });
     showNotice({ above: document.getElementById("obsBar") });
-  } else {
+  } else if (phoneWaits()) turnAway("phone");
+  else {
     document.documentElement.dataset.theme = "dark";
     const { bootFlight } = await import("./flight-page.js");
     await bootFlight(scene, catalog);

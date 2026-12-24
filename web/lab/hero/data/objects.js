@@ -34,6 +34,7 @@
 // nodes, split into triangles) and NOT on the fine 1 m DEM it draws the ground with near the airport; a renderer
 // that draws the fine DEM should pass its own `opts.groundAt` so objects meet the ground it draws.
 import { toW, toGeo } from "./frame.js";
+import { airportFromRunways, NO_TREES } from "./region.js";
 import { parseTile } from "../../../world.js";
 import { parseObjects, parseVectors, ROAD_CLASSES } from "../../../surroundings.js";
 import { parseAirport, sceneXZ, pavementField, runwayPaint, taxiwayLines, PAVEMENT_FIELD, PAINT_FIELD, FIELD_MAX_TEXELS } from "../../../airport.js";
@@ -508,7 +509,7 @@ export async function loadHeroObjects(base, opts = {}) {
     need("airport_surfaces", want("airport")), need("roads", want("roads"))]);
   const tile = opts.tile ?? (tileBytes ? parseTile(tileBytes) : null);
   const groundAt = opts.groundAt ?? ((lat, lon) => tile.ground(lat, lon).height);
-  const out = { frame: "W (./frame.js): x east m, y m above the WGS-84 ellipsoid, z = -north m, flat about the HPN reference point",
+  const out = { frame: "W (./frame.js): x east m, y m above the WGS-84 ellipsoid, z = -north m, flat about the airport's reference point",
     ground: opts.groundAt ? "opts.groundAt" : "1 arc-second terrain tile, bilinear (the physics surface)", trees: null, buildings: null, airport: null, roads: null };
 
   const objects = objBytes ? parseObjects(objBytes) : null;
@@ -516,8 +517,10 @@ export async function loadHeroObjects(base, opts = {}) {
     out.trees = buildTrees(objects.trees, groundAt, opts.treeChunk ?? 256);
     out.trees.window = manifest.objects.bounds;
   }
+  if (want("trees")) out.trees ??= NO_TREES;
   if (want("buildings")) {
-    if (bldBytes) {
+    if (!bldBytes && !objects) out.buildings = buildBuildings({ header: {}, rects: [], polygons: [] }, groundAt);
+    else if (bldBytes) {
       const parsed = await parseBuildings(bldBytes);
       // opts.isWater(x, z) (W): parts whose centre is in open water are dropped. The wide product has some in Rye
       // Lake's channel where the 0.6 m photograph shows only water (world notebook rounds W08 cluster2.jpg).
@@ -532,12 +535,12 @@ export async function loadHeroObjects(base, opts = {}) {
   if (want("airport") && manifest.airports?.length) {
     const product = airBytes ? JSON.parse(new TextDecoder().decode(airBytes)) : null;
     const airport = manifest.airports.find((a) => a.id === product?.airport) ?? manifest.airports[0];
-    const model = product ? parseAirport(product) : null;
+    const model = product ? parseAirport(product) : airportFromRunways(airport, { toW, toGeo });
     const maxTexels = opts.maxTexels ?? FIELD_MAX_TEXELS;
     out.airport = {
       id: airport.id, name: airport.name, referenceW: toW(airport.lat, airport.lon, groundAt(airport.lat, airport.lon)),
-      pavements: model ? buildPavements(model, airport.runways, groundAt, { maxTexels, meshEdge: opts.pavementMeshEdge ?? 12 }) : null,
-      markings: buildMarkings(model ?? { centrelines: [], holds: [] }, airport.runways, groundAt, { maxTexels, paintSpec: { ...PAINT_FIELD, ...opts.paintSpec } }),
+      pavements: buildPavements(model, airport.runways, groundAt, { maxTexels, meshEdge: opts.pavementMeshEdge ?? 12 }),
+      markings: buildMarkings(model, airport.runways, groundAt, { maxTexels, paintSpec: { ...PAINT_FIELD, ...opts.paintSpec } }),
       lights: buildLights(airport, airport.runways, groundAt, product, opts.beacon !== false),
       footprints: product ? airportFootprints(product, groundAt) : [],
       windIndicators: (product?.wind_indicators ?? []).map(([dlon, dlat, lighted]) => { const lat = product.origin.lat + dlat * product.unit_deg, lon = product.origin.lon + dlon * product.unit_deg; return { posW: toW(lat, lon, groundAt(lat, lon)), lighted }; }),

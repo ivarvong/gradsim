@@ -1,17 +1,6 @@
-import { trainingLayers } from "../training.js";
-import { aircraftFor } from "../aircraft/fleet.js";
-// The WebGPU world is authored for Westchester. Keep scenes that need WebGL-only
-// features (including the checkride ghost) on the renderer that implements them.
-export function wantsHero(scene, device, query, hash = "") {
-  const { webgpu, webgpuDefault } = aircraftFor(scene.vehicle, scene.installation).cockpit;
-  if (!webgpu) return false;
-  if (query.has("r")) return query.get("r") === "2";
-  if (!webgpuDefault) return false;
-  if (device !== "desktop" || scene.place !== "hpn") return false;
-  if (scene.wx || scene.wxs || scene.wet || !["calm", "xwind", "gusty"].includes(scene.scenario) || [...scene.hide, ...scene.show].some(id => id !== "clouds" && !trainingLayers.some(l => l.id === id))) return false;
-  if (/[#&]c=/.test(hash) || ["mission", "report", "bench", "count", "ldr", "clouds"].some(k => query.has(k))) return false;
-  return ["quality", "tier"].every(k => !query.has(k) || query.get(k) === "high");
-}
+// The flight's weather in the renderer's terms: the wind it moves by, the clouds and the haze.
+import { cloudState } from "../wx/map.js";
+import { flightSky } from "../wx/flight.js";
 
 // Authored presets use a surface wind and at most one upper level. The scenery
 // takes m/s and a fractional gust strength. Cloud drift follows the upper wind.
@@ -27,4 +16,22 @@ export function sceneryWind(text) {
   }
   return { surface: { dir, speed: speed * knots, gust: Math.max(0, (peak - speed) / Math.max(1, peak)) },
     aloft: upper ?? [dir, speed * knots] };
+}
+
+// Aerosol extinction at sea level per unit of the atmosphere's haze (lab/hero/shaders/common.js medium: 4.44e-3 / km) and
+// the air's own (Rayleigh and what flightSky takes with it), per km.
+const HAZE_UNIT = 4.44e-3, AIR = 0.013558, HAZE_CLEAR = 5;
+/** Metres above sea level Westchester's authored fair-weather clouds were set for; elsewhere they ride with the field. */
+const HOME_ELEVATION = 134, HIGHEST = 13000;
+/**
+ * What lab/hero/renderer.js setSky takes. `record` (web/wx): the report flown, or null for the authored fair weather;
+ * `elevation`: the field's, metres above sea level.
+ */
+export function heroSky(record, elevation) {
+  if (!record) {
+    const up = Math.max(0, Math.round(elevation - HOME_ELEVATION));
+    return { clouds: up ? { base: 1500 + up, deckBase: 1700 + up, cirrusAlt: Math.min(HIGHEST, 9800 + up) } : null, mie: HAZE_CLEAR };
+  }
+  const { visibility } = flightSky(record, elevation);
+  return { clouds: cloudState(record), mie: Math.min(400, Math.max(1, (3.912 / visibility - AIR) / HAZE_UNIT)) };
 }

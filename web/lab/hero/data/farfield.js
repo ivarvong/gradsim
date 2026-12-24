@@ -37,7 +37,7 @@ export function slopes(h, size, box) {
 
 /**
  * Load the far field. base: web/world/ URL with its trailing slash. Returns null when there is no farfield.json
- * (the caller keeps its own far ground). { manifest, tiers: { inner, outer }: { box, size, heights (Float32, row 0
+ * (the caller keeps its own far ground). root: web/world/ itself, when base is a region's directory in it. { manifest, tiers: { inner, outer }: { box, size, heights (Float32, row 0
  * south), slopes, colour: { width, height, data (RGBA bytes, row 0 south) } }, detail: { size, data, mpp } }.
  */
 export async function loadFarField(base, opts = {}) {
@@ -65,9 +65,9 @@ export async function loadFarField(base, opts = {}) {
     const ci = await decodeRGBA(cb);
     return { name, box: t.box, size: S, heights, slopes: slopes(heights, S, t.box), colour: { width: ci.width, height: ci.height, data: flip(ci, 4) } };
   };
-  const month = opts.month ?? 10;
+  const month = opts.month ?? man.colour.month;
   const [inner, outer, det, ratio] = await Promise.all([tier("inner"), tier("outer"), file(man.detail.file).then(decodeRGBA),
-    month === man.colour.month ? null : monthRatio(base, month, man.colour.month, man.tiers.outer.box, fetchBytes, decodeRGBA).catch((e) => { console.warn("far field: no monthly colour, October is drawn:", e); return null; })]);
+    month === man.colour.month ? null : monthRatio(opts.root ?? base, month, man.colour.month, man.tiers.outer.box, fetchBytes, decodeRGBA).catch((e) => { console.warn("far field: no monthly colour, October is drawn:", e); return null; })]);
   if (ratio) for (const t of [inner, outer]) applyRatio(t, ratio);
   return { manifest: man, month: ratio ? month : man.colour.month, tiers: { inner, outer }, detail: { size: det.width, data: flip(det, 4), mpp: man.detail.metres_per_pixel } };
 }

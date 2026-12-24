@@ -1,0 +1,282 @@
+{
+ "format": "farfield-1",
+ "version": 1,
+ "dir": "farfield-6d3dd3ca5380",
+ "files": {
+  "h-inner.webp": {
+   "bytes": 3639700,
+   "sha256": "611a7df75a04fb7985b5f94cc2fd985945c99118fb339541413c16b059c18675"
+  },
+  "c-inner.webp": {
+   "bytes": 226092,
+   "sha256": "348cc0fc2ae3d836c77d90727f0037e572da4b36683a14e45ee8a2391aa27978"
+  },
+  "h-outer.webp": {
+   "bytes": 2715126,
+   "sha256": "438237a637b1b3688be899437b14e2ea514196ce29fa4e57daa643160a900a6d"
+  },
+  "c-outer.webp": {
+   "bytes": 367690,
+   "sha256": "8e8ac55de910dac35a091b73bad6ff2503f69d1da57206770f79ff82d7588ae7"
+  },
+  "detail.webp": {
+   "bytes": 426192,
+   "sha256": "6cc6f62af0221524c06addb14a13cc949edc2ce968e5272aeb738d31d4637ffd"
+  }
+ },
+ "tiers": {
+  "inner": {
+   "box": {
+    "south": 37.75,
+    "north": 40.75,
+    "west": -123.5,
+    "east": -119.5
+   },
+   "heights": "h-inner.webp",
+   "colour": "c-inner.webp"
+  },
+  "outer": {
+   "box": {
+    "south": 33.25,
+    "north": 45.25,
+    "west": -129.5,
+    "east": -113.5
+   },
+   "heights": "h-outer.webp",
+   "colour": "c-outer.webp"
+  }
+ },
+ "heights": {
+  "size": 2048,
+  "rows": "row 0 north in the file (the loader flips)",
+  "encoding": "rgb v = R * 65536 + G * 256 + B; h = v / 4 - 1000 (m above WGS-84)",
+  "scale": 4.0,
+  "offset": -1000.0
+ },
+ "colour": {
+  "size": [
+   1920,
+   1440
+  ],
+  "month": 7,
+  "rgb": "Blue Marble sRGB, month 7 in November's detail",
+  "a": "MODIS water fraction x 255"
+ },
+ "detail": {
+  "file": "detail.webp",
+  "metres_per_pixel": 7.227,
+  "size": 1024,
+  "origin_px": [
+   0,
+   960
+  ],
+  "water_fraction": 0.0,
+  "sigma_m": 360,
+  "encoding": "rgb = (log2(photo / gaussian mean) + 2) / 4"
+ },
+ "albedo": {
+  "basis": "NAIP shader albedo (linear x albedoScale) / Blue Marble linear, mean over land in the region's outer 6 km band",
+  "naip_rgb": [
+   0.10093,
+   0.09722,
+   0.08425
+  ],
+  "bmng_rgb": [
+   0.12036,
+   0.09168,
+   0.03121
+  ],
+  "ratio_rgb": [
+   0.8386,
+   1.0605,
+   2.6993
+  ],
+  "ratio_luminance": 1.0392,
+  "albedo_scale": 0.291264963737512
+ },
+ "sources": {
+  "3dep": {
+   "product": "USGS 3D Elevation Program, 1 arc-second, NAVD88",
+   "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/{t}/USGS_1_{t}.tif",
+   "terms": "U.S. Government work, public domain"
+  },
+  "etopo2022": "web/world/conus manifest: sources.etopo2022",
+  "geoid": "EGM2008 from web/world/conus manifest geoid grid",
+  "bmng": "web/world/conus manifest: sources.bmng",
+  "detail": "the region's NAIP imagery (imagery-d2cbb5a4c610, public domain)"
+ },
+ "provenance": {
+  "h-inner": {
+   "3dep_tiles": [
+    "n38w120",
+    "n38w121",
+    "n38w122",
+    "n38w123",
+    "n38w124",
+    "n39w120",
+    "n39w121",
+    "n39w122",
+    "n39w123",
+    "n39w124",
+    "n40w120",
+    "n40w121",
+    "n40w122",
+    "n40w123",
+    "n40w124",
+    "n41w120",
+    "n41w121",
+    "n41w122",
+    "n41w123",
+    "n41w124"
+   ],
+   "etopo_fill_fraction": 0.0
+  },
+  "h-outer": {
+   "3dep_tiles": [
+    "n34w114",
+    "n34w115",
+    "n34w116",
+    "n34w117",
+    "n34w118",
+    "n34w119",
+    "n34w120",
+    "n34w121",
+    "n35w114",
+    "n35w115",
+    "n35w116",
+    "n35w117",
+    "n35w118",
+    "n35w119",
+    "n35w120",
+    "n35w121",
+    "n36w114",
+    "n36w115",
+    "n36w116",
+    "n36w117",
+    "n36w118",
+    "n36w119",
+    "n36w120",
+    "n36w121",
+    "n36w122",
+    "n37w114",
+    "n37w115",
+    "n37w116",
+    "n37w117",
+    "n37w118",
+    "n37w119",
+    "n37w120",
+    "n37w121",
+    "n37w122",
+    "n37w123",
+    "n38w114",
+    "n38w115",
+    "n38w116",
+    "n38w117",
+    "n38w118",
+    "n38w119",
+    "n38w120",
+    "n38w121",
+    "n38w122",
+    "n38w123",
+    "n38w124",
+    "n39w114",
+    "n39w115",
+    "n39w116",
+    "n39w117",
+    "n39w118",
+    "n39w119",
+    "n39w120",
+    "n39w121",
+    "n39w122",
+    "n39w123",
+    "n39w124",
+    "n40w114",
+    "n40w115",
+    "n40w116",
+    "n40w117",
+    "n40w118",
+    "n40w119",
+    "n40w120",
+    "n40w121",
+    "n40w122",
+    "n40w123",
+    "n40w124",
+    "n40w125",
+    "n41w114",
+    "n41w115",
+    "n41w116",
+    "n41w117",
+    "n41w118",
+    "n41w119",
+    "n41w120",
+    "n41w121",
+    "n41w122",
+    "n41w123",
+    "n41w124",
+    "n41w125",
+    "n42w114",
+    "n42w115",
+    "n42w116",
+    "n42w117",
+    "n42w118",
+    "n42w119",
+    "n42w120",
+    "n42w121",
+    "n42w122",
+    "n42w123",
+    "n42w124",
+    "n42w125",
+    "n43w114",
+    "n43w115",
+    "n43w116",
+    "n43w117",
+    "n43w118",
+    "n43w119",
+    "n43w120",
+    "n43w121",
+    "n43w122",
+    "n43w123",
+    "n43w124",
+    "n43w125",
+    "n44w114",
+    "n44w115",
+    "n44w116",
+    "n44w117",
+    "n44w118",
+    "n44w119",
+    "n44w120",
+    "n44w121",
+    "n44w122",
+    "n44w123",
+    "n44w124",
+    "n44w125",
+    "n45w114",
+    "n45w115",
+    "n45w116",
+    "n45w117",
+    "n45w118",
+    "n45w119",
+    "n45w120",
+    "n45w121",
+    "n45w122",
+    "n45w123",
+    "n45w124",
+    "n45w125",
+    "n46w114",
+    "n46w115",
+    "n46w116",
+    "n46w117",
+    "n46w118",
+    "n46w119",
+    "n46w120",
+    "n46w121",
+    "n46w122",
+    "n46w123",
+    "n46w124",
+    "n46w125"
+   ],
+   "etopo_fill_fraction": 0.3566
+  }
+ },
+ "bake": "bake/farfield_region.py"
+}

@@ -427,6 +427,19 @@ fn sunAt(rel: vec3f) -> vec3f {
   return F.sunE.rgb * sunTrans(transT, lin, h, F.sunDir.y);
 }
 fn noise3g(p: vec3f) -> f32 { return (vnoise(p.xy + p.z * vec2f(0.37, 0.71)) + vnoise(p.yz * 1.03 + p.x * vec2f(0.53, 0.29) + 7.0) + vnoise(p.zx * 0.97 + p.y * vec2f(0.61, 0.43) + 3.0)) / 3.0; }
+/** A second aircraft shown through (setGhost): its paint in the sun and the sky, blended by P.flags.x, brighter at its outline so that it reads against ground and cloud alike. */
+@fragment fn fsGhost(i: VOut) -> @location(0) vec4f {
+  let m = M.m[min(i.ids.x, ${MAX_MATERIALS - 1}u)];
+  let N = normalize(i.normal);
+  let V = normalize(-i.rel);
+  let sky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * F.sunE.rgb;
+  let paint = mix(m.base.rgb, vec3f(luma(m.base.rgb)), 0.5) * vec3f(0.78, 0.92, 1.12);
+  let lit = paint / PI * (sky + sunAt(i.rel) * sat(dot(N, F.sunDir.xyz)));
+  let rim = pow(1.0 - sat(dot(N, V)), 2.0);
+  let c = lit * F.sunE.w + vec3f(0.10, 0.16, 0.24) * rim;
+  let a = P.flags.x * mix(0.8, 1.0, rim);
+  return vec4f(min(c, vec3f(300.0)) * a, a);
+}
 // Glazing: cast acrylic. Mostly transmits; reflects the sky by Fresnel and the sun as a tight highlight that the
 // sheet's slow waviness breaks up; a film of dust and fine scratches that only shows against the light.
 @fragment fn fsGlass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
@@ -706,7 +719,7 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   const fwd = (entry) => device.createRenderPipeline({
     label: entry, layout: flayout, vertex: { module: fmod, entryPoint: "vs", buffers },
     fragment: { module: fmod, entryPoint: entry, targets: [{ format: "rgba16float", blend }] },
-    primitive: { topology: "triangle-list", cullMode: entry === "fsGlass" ? "back" : "none", frontFace: "ccw" },
+    primitive: { topology: "triangle-list", cullMode: entry === "fsProp" ? "none" : "back", frontFace: "ccw" },
     depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" },
   });
   const glassPipe = fwd("fsGlass"), propPipe = fwd("fsProp");
@@ -840,6 +853,22 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const fg0 = device.createBindGroup({ layout: fbgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: atmo.env.createView() }, { binding: 2, resource: atmo.linWrapU }, { binding: 3, resource: atmo.trans.createView() }, { binding: 4, resource: atmo.lin }, { binding: 5, resource: atmo.irr.createView() }] });
   const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }] });
 
+  // The ghost (the checkride coach's corrected flight, checkride/ghost.js): the coarsest tier's opaque outside at a second
+  // pose, blended in the forward pass. Nothing of it exists until it is first asked for.
+  let ghost = null, ghostOn = false;
+  const setGhost = (s, alpha = 0.42) => {
+    ghostOn = !!s;
+    if (!s) return;
+    if (!ghost) {
+      const list = parts.filter((p) => p.tier === tiers.length - 1 && !p.transparent && p.group !== "interior" && p.name !== "pilot");
+      const data = new Float32Array(list.length * PART_BYTES / 4), buffer = device.createBuffer({ label: "ghost parts", size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      ghost = { list, data, buffer, pipe: fwd("fsGhost"), group: device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }] }) };
+    }
+    const pose = model.pose(s), b = bodyMatrix(s, eyeNow);
+    ghost.list.forEach((p, k) => { const a = pose[p.name]; ghost.data.set(a ? mul(b, a) : b, k * PART_BYTES / 4); ghost.data[k * PART_BYTES / 4 + 32] = alpha; });
+    device.queue.writeBuffer(ghost.buffer, 0, ghost.data);
+  };
+
   /** Body -> the world's axes about an eye (W, double precision) as a column-major mat4, from the flight state. */
   let eyeNow = [0, 0, 0], eyePrev = [0, 0, 0];
   const bodyMatrix = (s, eye) => { const B = s.bodyToW, p = s.posW.map((x, k) => x - eye[k]); return new Float32Array([B[0], B[3], B[6], 0, B[1], B[4], B[7], 0, B[2], B[5], B[8], 0, p[0], p[1], p[2], 1]); };
@@ -916,6 +945,8 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
      * Called by update() with lampsOf(state); a page may replace `lampsOf`.
      */
     lampsOf: (s, time) => defaultLamps(model, s, time),
+    /** A second aircraft of this type at the state `s`, drawn through at `alpha`; null: none. After update(). */
+    setGhost,
     /** Re-read the materials table (after a change to emissive levels). */
     refreshMaterials: writeMaterials,
     update(s, sPrev, time = 0, view = null) {
@@ -1010,6 +1041,10 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       parts.forEach((p, k) => { if (isGlass(p) || hidden(p) || p.shadow === false || (p.tier !== solidTier() && p.tier !== COCKPIT)) return; pass.setBindGroup(1, g1s, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
     },
     drawForward(pass, mode) {
+      if (ghostOn) {
+        pass.setPipeline(ghost.pipe); pass.setBindGroup(0, fg0);
+        ghost.list.forEach((p, k) => { pass.setBindGroup(1, ghost.group, [k * PART_BYTES]); pass.setVertexBuffer(0, p.vb); pass.setIndexBuffer(p.ib, "uint32"); pass.drawIndexed(p.count); });
+      }
       if (lampGroup && lampCount) { pass.setPipeline(lampPipe); pass.setBindGroup(0, lampGroup); pass.draw(3); }
       pass.setBindGroup(0, fg0);
       if (jets.length) {

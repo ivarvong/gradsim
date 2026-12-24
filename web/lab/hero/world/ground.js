@@ -35,7 +35,7 @@ export default async function ground(ctx, shared) {
   if (mp) { try { att.materials = await pngSource(data + mp.index, data + mp.dir); index = att.materials.index; info.materials = mp.dir; reader = createCoverReader(index, data + mp.dir, terrain.bounds, classes); } catch (e) { console.warn("world/ground: no material map:", e); } }
   att.table = materialTable(classes, index?.class_stats ?? null);
   // Painted parking stalls (parking.js; ?parking=0 leaves them out). They sit on the material map's asphalt.
-  if (Q.get("parking") !== "0" && ctx.frame) {
+  if (Q.get("parking") !== "0" && ctx.frame && ctx.world?.surveyed !== false) {
     try { att.parking = await loadParking(gpu, ctx.frame, terrain.bounds); info.parking = att.parking?.stats ?? "none"; } catch (e) { console.warn("world/ground: no parking:", e); }
   }
   terrain.attach(att);
