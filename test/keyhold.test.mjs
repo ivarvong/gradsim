@@ -61,3 +61,21 @@ test("hands off after a roll input, no spiral: thirty seconds later the bank is 
   assert.ok(r.maxBank < r.bankAtUp + 3, `and never grew (${r.maxBank})`);
   for (const [s, , pitch] of r.samples) assert.ok(Math.abs(pitch - r.samples[0][2]) < 3, `the nose did not drop (${pitch} deg at ${s} s)`);
 });
+
+test("the down arrow held stalls the aircraft, at idle and with power, and letting go recovers it", { skip }, () => {
+  const idle = K.stall(0, 8), power = K.stall(1, 3);
+  console.log(`keys, a stall held 8 s at idle ${JSON.stringify(idle)}; 3 s at full power ${JSON.stringify(power)}`);
+  assert.ok(idle.most.stick > 0.99, `the yoke goes to its stop (${idle.most.stick})`);
+  for (const r of [idle, power]) {
+    assert.ok(r.most.alpha > 17, `past the angle the wing holds (${r.most.alpha})`);
+    assert.ok(r.most.bank < 10, `with the feet on the ball no wing drops at the break (${r.most.bank})`);
+    assert.ok(r.breaks !== null && r.breaks < 6, `flying again within seconds of letting go (${r.breaks} s)`);
+    assert.ok(!r.after.warning && r.after.lostFt < 350, `and out of it (${r.after.lostFt} ft)`);
+  }
+});
+
+test("a commercial pilot's steep turn: 50 degrees of bank stays when the key is let go", { skip }, () => {
+  const r = K.steepTurn(50);
+  console.log(`keys, right to 50 deg then hands off: ${r.lo} to ${r.hi} deg over ten seconds`);
+  assert.ok(r.lo > 48 && r.hi < 55, `held within the standard's 5 degrees (${r.lo} to ${r.hi})`);
+});

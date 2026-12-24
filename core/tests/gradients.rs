@@ -1759,10 +1759,11 @@ fn the_f64_step_is_the_recorded_one() {
     // (bodies unchanged) when the radios' state (the DME, the ADF needle, IDENT), the DME's panel items and a heat for
     // every breaker joined them. The convected slipstream and revised high-angle aerodynamics
     // move both the body and full-state fingerprints on the integrated systems model. Both moved again with the elevator's
-    // own travel and the stalled airframe's refit (`tests/model_b.rs`).
+    // own travel and the stalled airframe's refit (`tests/model_b.rs`), and with the stall, the jet and the inertia of the
+    // 172 NASA flew (`tests/flight_172.rs`).
     let (calm, wind) = (bench(&[]), bench(&WIND));
     let got = [calm.1, wind.1, calm.0, wind.0].map(|h| format!("{h:016x}"));
-    assert_eq!(got, ["6cfafc0f591d8f72", "483265e50683eda9", "69c11230d5bd632d", "40a58225d29a6723"]);
+    assert_eq!(got, ["38d5c1243607e1c8", "ecaa9a72b106ec84", "dc998df478dfce8b", "2cbe6f760e7d20af"]);
 }
 
 // ---- cost --------------------------------------------------------------------------------------------------------

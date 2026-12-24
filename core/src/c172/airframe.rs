@@ -14,7 +14,9 @@
 //! datum (+1 deg), fuselage `drag_area.x`, propeller curve. Identified from flight (NASA CR-168912, TM-80163;
 //! `tests/ident.rs`): the tail's efficiency, the elevator's effect, the fuselage's side force and Munk volumes.
 use super::aero::{helmbold, Fuselage, Hinge, Plane, Section, Side, Slice, Strip, Wash};
-use super::aero::{ELEVATOR_HELD_LOADING, ELEVATOR_HELD_UNLOADING, POST_STALL_LIFT, POST_STALL_LIFT_TAIL, WING_PLATE};
+use super::aero::{
+    ELEVATOR_HELD_LOADING, ELEVATOR_HELD_UNLOADING, POST_STALL_LIFT, POST_STALL_LIFT_TAIL, WING_PLATE, WING_STALL_SHARPNESS,
+};
 use crate::frames::{v, Body, V};
 use crate::num::{self, Angle};
 use crate::vehicle::{Braking, GearLeg, Part, Steering, Tread, Tyre};
@@ -127,9 +129,11 @@ fn wing() -> Vec<Strip> {
         aspect,
         slope_factor: 1.0,
         zero_lift_alpha: Angle::from_degrees(-2.1).radians(),
-        cl_max: 1.86,
-        max_alpha: 0.40,
-        stall_sharpness: 120.0,
+        // A strip's own maximum, where it is half separated. CALIBRATED with the sharpness to the least speeds flown at idle:
+        // NASA TP-1636 fig. 23(b), 47.5 KCAS at 950 kg, and the handbook's figure 5-3. The angle limit stands clear of it.
+        cl_max: 2.00,
+        max_alpha: 0.48,
+        stall_sharpness: WING_STALL_SHARPNESS,
         drag_min: 0.008,
         induced: 1.0 / (PI * 0.8 * aspect),
         moment: -0.05,

@@ -121,11 +121,14 @@ fn trim_is_continuous_across_the_old_failure_bands() {
     let s = spawn(&veh, &env, &anchor, simcore::world::Spawn::Airborne { height: 900.0, speed: 30.0 });
     let mut failures = Vec::new();
     let mut elevators = Vec::new();
-    // Below 29 m/s at idle (and 25 with power) the trim needs more lift than the wing has: past the stall the
-    // trim is not expected to solve.
+    // Below 29.5 m/s at idle (and 25 with power) the trim needs more lift than the wing has: past the stall the
+    // trim is not expected to solve. It was 29 while the wing let go two degrees later than NASA's flights show.
     let mut v = 29.0;
     while v <= 60.0 + 1e-9 {
         for (name, cond) in [("level", Condition::level(v)), ("idle", Condition::glide(v)), ("full", Condition::climb(v, 1.0))] {
+            if name == "idle" && v < 29.5 {
+                continue;
+            }
             match trim(&veh, &env, &s, &simcore::controls::Controls::NEUTRAL, &cond, dt()) {
                 Ok(t) => elevators.push((name, v, t.inputs.trim)),
                 Err(e) => failures.push(format!("{name} {v:.3}: {e:?}")),

@@ -50,8 +50,10 @@ const DEG = Math.PI / 180;
  * most `bank`, rad) that turns back to the heading it started on; sideslip to the rudder.
  * `slip` was re-chosen on core b9b5e862 (fd-highalpha ecbc82c, 2026-12-13), with scripts/fd/lateral-gains.mjs. At 2, the
  * gain chosen on the first core, the pedal integrator drove the flight-matched Dutch roll unstable: a +-6 deg heading
- * limit cycle. At 0.5 the loop's damping is 0.23 light and still 0.17 heavy with the gain doubled, and the settle ends
- * 0.36 deg off heading with 0.08 deg of bank.
+ * limit cycle. Re-chosen 2026-12-24 (roll and yaw inertia as NASA measured them, the jet's air no longer glued to the
+ * fin), with the same script: at 0.3 the loop's damping is 0.21 light and still 0.21 heavy with the gain doubled, and
+ * the settle ends 0.14 deg off heading with 0.22 deg of bank (at 0.5: 0.09 and 0.52 deg).
+ * `guess` and `correct` are printed by scripts/fd/settle-guess.mjs for the core that is built.
  * `guess`: where the solve starts (the answer at 400 ft at the Cessna's default weight), so it usually takes one or
  * two trials: the spawn speed (the aircraft gains about 10 kt falling into its glide), pitch and throttle.
  * `correct`: how to change those three for an error at the settle's end, one row each, by the error in speed (m/s),
@@ -61,9 +63,9 @@ const DEG = Math.PI / 180;
  */
 export const APPROACH = {
   kias: 65, flaps: 2, settle: 12, every: 12,
-  gains: { pitch: 4, pitchRate: 1.5, trim: 2, roll: 2, rollRate: 0.5, slip: 0.5, heading: 1.5, bank: 0.15 },
-  guess: { speed: 60.67 * KT, pitch: 0.434 * DEG, throttle: 0.293, trim: 0.03 },
-  correct: [[0.9931, -2.487, 22.47], [-0.009159, 0.8461, 0.007833], [0.004745, 2.458, -0.2406]],
+  gains: { pitch: 4, pitchRate: 1.5, trim: 2, roll: 2, rollRate: 0.5, slip: 0.3, heading: 1.5, bank: 0.15 },
+  guess: { speed: 60.45 * KT, pitch: 0.664 * DEG, throttle: 0.259, trim: -0.18 },
+  correct: [[0.9585, -0.8952, 22.15], [-0.00951, 0.9527, -0.002851], [0.003207, 2.437, -0.2407]],
   // The solve stops when the settle ends within these of the approach speed (m/s), the glide path's angle (rad) and
   // a steady speed (m/s^2), or after `trials`.
   close: { speed: 0.25 * KT, angle: 0.1 * DEG, steady: 0.012 }, trials: 6,

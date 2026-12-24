@@ -149,7 +149,7 @@ fn tail_effectiveness_with_power(veh: &simcore::c172::C172, tc: f64) -> f64 {
         height: 1.0e6,
         slipstream: None,
     };
-    let jet = Slipstream::behind(veh.propeller.hub, propeller::slipstream(thrust, 0.0, RHO, speed), speed);
+    let jet = Slipstream::behind(veh.propeller.hub, propeller::slipstream(thrust, 0.0, RHO, speed), v(speed, 0.0, 0.0));
     let powered = Flow { slipstream: Some(jet), ..still };
     let moment = |flow: &Flow, pitch: f64| veh.airframe_wrench(flow, &analog(pitch, 0.0, 0.0, 0.0), [0.0; 2]).0.moment.y;
     let power = |flow: &Flow| moment(flow, 0.1) - moment(flow, -0.1);

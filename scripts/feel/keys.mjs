@@ -64,10 +64,41 @@ export function handsOff(seconds = 30, holdMs = 1100) {
   return out;
 }
 
+/** The nose held up with the down arrow from 70 KIAS at `throttle` until `seconds` after the warning, then the key let go. */
+export function stall(throttle = 0, seconds = 8) {
+  sim.view({ lat: 41.067, lon: -73.708, heading: 160, agl: 1000, speed: 36 }); sim.keyHold(holdOn); if (sim.paused()) page.press("Space");
+  sim.input.throttle = 0.5; tick(240); sim.input.throttle = throttle; tick(120);
+  page.keyDown("ArrowDown");
+  const out = { throttle, warned: null, most: { alpha: 0, pitch: 0, stick: 0, bank: 0 }, least: 999, breaks: null };
+  let k = 0, warned = null;
+  for (; k < 60 * 120 && (warned === null || k - warned < seconds * 120); k++) {
+    tick(); if (warned === null && g("stall_warning") > 0.5) { warned = k; out.warned = +(g("indicated_airspeed") / KT).toFixed(0); }
+    const m = out.most; m.alpha = Math.max(m.alpha, g("alpha") / DEG); m.pitch = Math.max(m.pitch, g("pitch") / DEG); m.stick = Math.max(m.stick, sim.controls().flown.pitch); m.bank = Math.max(m.bank, Math.abs(g("roll")) / DEG);
+    out.least = Math.min(out.least, g("indicated_airspeed") / KT);
+  }
+  const height = g("altitude_msl"); page.keyUp("ArrowDown");
+  for (let j = 1; j <= 8 * 120; j++) { tick(); if (out.breaks === null && g("alpha") / DEG < 12) out.breaks = +(j * MS / 1000).toFixed(2); }
+  out.after = { alpha: +(g("alpha") / DEG).toFixed(1), kias: +(g("indicated_airspeed") / KT).toFixed(0), bank: +(g("roll") / DEG).toFixed(1), lostFt: +((height - g("altitude_msl")) / 0.3048).toFixed(0), warning: g("stall_warning") > 0.5 };
+  for (const n in out.most) out.most[n] = +out.most[n].toFixed(2);
+  out.least = +out.least.toFixed(0);
+  return out;
+}
+
+/** The right arrow held until `bank` degrees, then let go for `seconds`: the bank that stays. */
+export function steepTurn(bank = 50, seconds = 10) {
+  fresh("air"); sim.input.throttle = 0.75; tick(360);
+  page.keyDown("ArrowRight"); let k = 0; while (g("roll") / DEG < bank && k++ < 1200) tick(); page.keyUp("ArrowRight");
+  tick(120); let [lo, hi] = [999, -999];
+  for (let j = 0; j < seconds * 120; j++) { tick(); const b = g("roll") / DEG; lo = Math.min(lo, b); hi = Math.max(hi, b); }
+  return { bank, lo: +lo.toFixed(1), hi: +hi.toFixed(1) };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`attitude hold ${holdOn ? "on" : "off"}, core ${sim.core.build}`);
   for (const code of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"]) console.log(JSON.stringify(trial(code, 700)));
   for (const code of ["ArrowRight", "ArrowDown"]) for (const ms of [70, 150, 300]) console.log("tap", JSON.stringify(trial(code, ms)));
   console.log("reversal", JSON.stringify(reversal()));
   console.log("hands off", JSON.stringify(handsOff()));
+  for (const throttle of [0, 1]) console.log("stall", JSON.stringify(stall(throttle)));
+  console.log("steep turn", JSON.stringify(steepTurn()));
 }

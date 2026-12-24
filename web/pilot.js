@@ -82,18 +82,22 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
 // for the arrow keys. It is a handling aid in the page: it reads the attitude and rates the instruments show, and what
 // it commands is a yoke position like any other, flown and recorded as one. The aircraft's own dynamics are the core's.
 //
-//   Roll key down: the aileron goes to `bite` of its throw at once and to all of it over `ramp` seconds; a reversal is
+//   Roll key down: the aileron goes to `bite` of its `throw` at once and to all of it over `ramp` seconds (0.92 of the
+//     travel, so that full opposite aileron stops the roll inside a degree with the roll inertia NASA measured); a reversal is
 //     a new press and starts as fast. The throw falls as V_ref / V (the roll rate a given aileron gives grows with
 //     speed), so a held key is about the same roll rate at any speed.
 //   Roll key up: the hand stops the roll (opposite aileron against the roll rate) and holds the bank it has then;
-//     within `level` of wings level it levels the wings, and beyond `limit` it comes back to `limit`.
+//     within `level` of wings level it levels the wings, and beyond `limit` it comes back to `limit`: 55 degrees, the most
+//     bank a commercial pilot's steep turn may reach (FAA-S-ACS-7B, CA.V.A: 50 degrees within 5). It was 45.
 //   Pitch key down: the nose moves at a rate that grows from `rate[0]` to `rate[1]` over `ramp` seconds (a tap is a
 //     fraction of a degree); the elevator is whatever that takes, so the same key is the same pitch rate at 55 kt and
 //     at 120. On the ground a held pull rotates to `rotate` and no further; in the air to `limit` up or down.
 //   Pitch key up: the hand stops the pitch rate and holds the attitude, with a slow integral for the steady elevator
 //     that takes (which is what trimming would give). With the stall warning sounding, above `stallAgl`, it lets the
-//     nose down, and a pull is not followed (below that height the warning is the flare's). On the ground with the
-//     power back it lowers the nose wheel.
+//     nose down (below that height the warning is the flare's). On the ground with the power back it lowers the nose wheel.
+//   Pitch key held into the stall warning: the yoke goes on back to its stop at `stallPull` of its travel a second, so
+//     the aircraft stalls as it does with a yoke. Until 24 December 2026 the key was refused there, and no pilot could
+//     fly a stall from the keyboard.
 // Gains are CHOSEN on the core (scripts/feel/keys.mjs measures them; test/keyhold.test.mjs seals the response).
 // `pitch.bleed` (s), CHOSEN 2026-12-13 on core b9b5e862 (fd-highalpha ecbc82c, scripts/fd/keyhold-lead.sh):
 //   - The integral learnt on the ground (the nose wheel's lift) bleeds on this time constant after lift-off while a key
@@ -105,13 +109,13 @@ export function stepYoke(y, keys, dt, q = 0, qRef = 1, law = YOKE) {
 //   - The key feel (test/keyhold.test.mjs) is unchanged to the millisecond and the hundredth of a degree.
 const RAD = Math.PI / 180;
 export const KEYHOLD = {
-  roll: { slew: 120, bite: 0.6, ramp: 0.25, kAngle: 0.4 / RAD, kRate: 0.1 / RAD, stop: 0, level: 1.5 * RAD, limit: 45 * RAD },
+  roll: { slew: 120, throw: 0.92, bite: 0.6, ramp: 0.25, kAngle: 0.4 / RAD, kRate: 0.12 / RAD, stop: 0, level: 1.5 * RAD, limit: 55 * RAD },
   pitch: { slew: 10, rate: [4 * RAD, 9 * RAD], ramp: 0.4, lead: 3 * RAD, kAngle: 0.08 / RAD, kRate: 0.03 / RAD, kIntegral: 0.1 / RAD, integralLimit: 0.7,
-    stop: 0.04, rotate: 9 * RAD, limit: 20 * RAD, stallRate: 3 * RAD, stallAgl: 10, lower: 2 * RAD, groundPower: 0.5, bleed: 1.0 },
+    stop: 0.04, rotate: 9 * RAD, limit: 20 * RAD, stallRate: 3 * RAD, stallPull: 0.35, stallAgl: 10, lower: 2 * RAD, groundPower: 0.5, bleed: 1.0 },
 };
 
 /** A hand that has not flown yet: no attitude held. */
-export const createKeyHold = () => ({ pitch: 0, roll: 0, p: { dir: 0, held: 0, target: null, integral: 0 }, r: { dir: 0, held: 0, target: null, from: null } });
+export const createKeyHold = () => ({ pitch: 0, roll: 0, p: { dir: 0, held: 0, target: null, integral: 0, before: null }, r: { dir: 0, held: 0, target: null, from: null } });
 
 /**
  * One step of the keys' hand. `keys`: { pitch, roll } each -1, 0 or 1. `s`: { pitch, roll (rad), pitchRate, rollRate,
@@ -128,7 +132,7 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
       if (dir !== st.dir) { st.held = 0; if (st.dir === 0) st.from = s.roll; }
       st.held += dt; st.target = null;
       // Against a roll already under way (a reversal) the whole throw at once: the hand checks the roll and goes on.
-      want = dir * Math.min(1, sr) * (s.rollRate * dir < -0.05 ? 1 : R.bite + (1 - R.bite) * Math.min(1, st.held / R.ramp));
+      want = dir * Math.min(1, sr) * (s.rollRate * dir < -0.05 ? 1 : R.throw * (R.bite + (1 - R.bite) * Math.min(1, st.held / R.ramp)));
     } else {
       if (st.target === null || s.onGround) {
         const t = s.onGround ? 0 : s.roll + s.rollRate * R.stop;
@@ -152,8 +156,9 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
       if (dir !== st.dir || st.target === null) { st.held = 0; st.target = s.pitch; }
       st.held += dt;
       command = dir * (P.rate[0] + (P.rate[1] - P.rate[0]) * Math.min(1, st.held / P.ramp));
-      // The warning sounding, clear of the ground: a pull is not followed; the nose comes down as it does hands off.
-      if (dir > 0 && stalling) command = -P.stallRate;
+      // The warning sounding and the key still held: the pilot means it. The hand walks the yoke back to its stop, as
+      // one does through a stall, and forgets that the moment the key is up.
+      if (dir > 0 && stalling) { st.before ??= st.integral; st.integral = Math.min(1, st.integral + P.stallPull * dt); }
       st.target = clamp(st.target + command * dt, s.pitch - P.lead, s.pitch + P.lead);
       const was = st.target;
       if (s.onGround) st.target = Math.min(st.target, Math.max(P.rotate, s.pitch));
@@ -162,6 +167,7 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
       if (st.target !== was) command = 0;
     } else {
       if (st.dir !== 0) st.target = s.pitch + rate * P.stop;
+      if (st.before !== null) { st.integral = st.before; st.before = null; }
       if (s.onGround) {
         // Nothing asked for on the ground: the yoke is left alone. A nose the pilot raised is held while the power
         // is on (the take-off), and lowered gently when it is back (the landing).
@@ -178,7 +184,7 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
       const err = (st.target - s.pitch) * level;
       // The steady elevator is learnt while the attitude is held, not while a key moves it (a long pull would wind it
       // up); on the ground it is what lifts the nose wheel, and it is learnt only once there is the speed to rotate.
-      if (s.onGround ? ratio < 1.6 : dir === 0) st.integral = clamp(st.integral + P.kIntegral * err * dt, -P.integralLimit, P.integralLimit);
+      if (s.onGround ? ratio < 1.6 : dir === 0 && !stalling) st.integral = clamp(st.integral + P.kIntegral * err * dt, -P.integralLimit, P.integralLimit);
       // What was learnt on the ground is the nose wheel's lift, not the air's steady elevator. Carried into the air under
       // a held key (where nothing is learnt) it would stand in for a pull at the limit; it bleeds away over `bleed`
       // seconds from lift-off, smoothly, until the key is let go and the air's own value is learnt.
@@ -186,6 +192,9 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
       else if (dir === 0) st.ground = false;
       else if (st.ground) st.integral *= Math.exp(-dt / P.bleed);
       want = clamp(st.integral + sp * (P.kAngle * err + P.kRate * (command - rate)), -1, 1);
+      // Let go in a stall, the hand gives the back pressure away: the yoke stands no further aft than trimmed until the
+      // warning stops, whatever the attitude was, and the wing flies again.
+      if (stalling && dir === 0) want = Math.min(want, 0);
     }
     h.pitch = clamp(h.pitch + clamp(want - h.pitch, -P.slew * dt, P.slew * dt), -1, 1);
   }
@@ -244,7 +253,16 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
  *   - 0.50 under-flares: half the circle from 10 ft arrives at 2.1 m/s, and a full pull at 65 kt is only 0.355 of the
  *     stick.
  * `centre.pitch` stays 1.0: at 0.7 s and below, "it relaxes over a second" fails.
- * The whole circle is 0.62 of the elevator at rotation speed.
+ * RE-MEASURED 2026-12-24 (the downwash of the flaps on the tail, and the wing's lift in the jet, as measured), NOW 0.64:
+ * flaps down the nose needs more pull than it did. Half the circle, from 10 and from 15 ft:
+ *   - 0.62: 1.84 and 2.15 m/s, over the test's bound from 10 ft.
+ *   - 0.64: 1.79 and 2.28 m/s, no balloon; let go in the flare from 15 ft, 2.26 to 2.32 with the nose near level (held, the
+ *     stick now goes on opening as the speed falls, as it does under the thumb).
+ *   - 0.70: 1.52 and 2.75 m/s: from 15 ft it runs out of speed and drops.
+ * The whole circle is 0.64 of the elevator at rotation speed.
+ * `edge`: below rotation speed the circle from here out opens toward the stop as the pressure falls, reaching it at the
+ * rim near 45 KIAS and standing still. Without it a thumb had two thirds of the elevator at most, and could neither
+ * stall the aircraft at idle nor hold the nose wheel off a soft field.
  * `centre.pitch`: the time constant (s) of the pitch stick's return when the finger lifts, CHOSEN 1.0 from the same
  * flare with the thumb lifted 1, 2 and 3 s into it (a phone pilot does), so that the stick relaxes and does not jump.
  * RE-MEASURED with the above: from 10 ft, half the circle let go lands at 2.1, 1.7 and 1.2 m/s (at the yoke's 0.16 s:
@@ -273,7 +291,7 @@ export function stepKeyHold(h, keys, s, dt, q = 0, qRef = 1) {
  * seconds later 0.007, then zero; the climb is the same as with no pull before the power (test: a go-around). At
  * throw 0.70 on a21aadbe: 0.126, 0.046, 0.006, zero.
  */
-export const HAND = { follow: 0.06, soft: 0.45, throw: { pitch: 0.62, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
+export const HAND = { follow: 0.06, soft: 0.45, edge: 0.7, throw: { pitch: 0.64, roll: 1 }, centre: { pitch: 1.0 }, hold: { agl: 10, throttle: 0.1, centre: Infinity } };
 
 /** The circle's curve: travel u (0..1 past the dead centre) to the share of the throw, u (soft + (1 - soft) u^2). */
 export const handCurve = (x, soft = HAND.soft) => { const u = Math.min(1, Math.abs(x)); return Math.sign(x) * u * (soft + (1 - soft) * u * u); };
@@ -294,17 +312,24 @@ export const createHand = () => ({ pitch: 0, roll: 0 });
  */
 export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE, near = null) {
   for (const axis of ["pitch", "roll"]) {
-    const p = law[axis];
+    const p = law[axis], air = Math.max(p.floor, (p.throw ?? 1) * authority(q, qRef, 0));
     if (!finger) {
       // In the flare (handHolds) a pull let go stays where it was; anywhere else it relaxes. Leaving the flare (the
       // wheels down, power added, a climb away) the relaxing starts from the held position: nothing jumps.
-      const centre = axis === "pitch" && handHolds(h, near) ? HAND.hold.centre : HAND.centre[axis] ?? p.centre;
+      const holds = axis === "pitch" && handHolds(h, near), centre = holds ? HAND.hold.centre : HAND.centre[axis] ?? p.centre;
+      // Held, it goes on opening as the speed falls, as it would under the thumb.
+      if (holds && h.air) { h.pitch *= air / h.air; h.air = air; }
       h[axis] *= Math.exp(-dt / centre);
       if (Math.abs(h[axis]) < 1e-4) h[axis] = 0;
       continue;
     }
-    const a = (HAND.throw[axis] ?? 1) * Math.max(p.floor, (p.throw ?? 1) * authority(q, qRef, 0));
-    const want = handCurve(finger[axis] ?? 0) * a;
+    const top = HAND.throw[axis] ?? 1, u = Math.min(1, Math.abs(finger[axis] ?? 0));
+    // Below rotation speed the last of the circle (from `edge` out) opens toward the stop as the air thins, so that the
+    // rim is about the same moment and a thumb held there stalls the aircraft, as a yoke held back does.
+    const open = q < qRef ? Math.min(1, top * qRef / Math.max(q, 1e-9)) : top;
+    const share = top + (open - top) * Math.max(0, (u - HAND.edge) / (1 - HAND.edge));
+    const want = handCurve(finger[axis] ?? 0) * share * air;
+    if (axis === "pitch") h.air = air;
     h[axis] += (want - h[axis]) * (1 - Math.exp(-dt / HAND.follow));
   }
   return h;
@@ -330,6 +355,9 @@ export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE, near = null
  * the same criterion. At 6 and 9, chosen on the first core, the ball loop left the flight-matched Dutch roll at about
  * 0.01-0.04 damping, and 0.094 g in the climb. At 3 and 2: 0.020 g, and the damping after a pedal pulse is at least
  * 0.10 at Vref, cruise, Vy and a glide, light and heavy, and at least 0.054 with both gains doubled.
+ * Re-chosen 2026-12-24 (roll and yaw inertia as NASA measured them, the jet's air no longer glued to the fin), same
+ * script and criterion: at 3 and 2 the damping at Vref, heavy, had fallen to 0.035. At 5 and 3 it is at least 0.13
+ * everywhere, also with both gains doubled, and the ball stays inside 0.005 g in the climb.
  */
 export const ASSIST = {
   // Ground. Look-ahead in seconds and metres: the heading asked for is the line's, turned towards the line by the
@@ -337,7 +365,7 @@ export const ASSIST = {
   lead: 2.5, leadMin: 25, capture: 0.26,
   kHeading: 3.2, kRate: 0.9, kIntegral: 1.6, integralLimit: 0.8,
   // Air. Rudder per g of the ball's displacement and its integral per second; never more than `airLimit` of the pedal.
-  kBall: 3.0, kBallIntegral: 2.0, airLimit: 0.6,
+  kBall: 5.0, kBallIntegral: 3.0, airLimit: 0.6,
   // Wash out the steady rate in a turn. A ball-only loop chased gusts
   // into alternating full pedal deflections on short final in light turbulence.
   yawTau: 1.5, yawDamping: 1.4,

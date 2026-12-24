@@ -11,7 +11,7 @@
 //! seats +73, baggage 120 lb at +95; datum the lower front face of the firewall. FROM MEMORY, UNVERIFIED (the
 //! handbook's section 6 was not obtained): baggage area 2 at 123 in (50 lb);
 //! ESTIMATES: empty weight 1,474 lb at 39.0 in without fuel, the tanks' lateral centroid 1.8 m from the centreline,
-//! seats 0.3 m either side, the airframe's own inertia (the reference loading's 1,285 / 1,825 / 2,667 kg m^2 less its
+//! seats 0.3 m either side, the airframe's own inertia (the reference loading's 1,562 / 1,950 / 2,750 kg m^2 less its
 //! point masses).
 use super::Params;
 use crate::frames::{v, Body, V};
@@ -93,8 +93,12 @@ fn body(station: f64, y: f64, z: f64, reference: f64) -> V<Body> {
     v(-(station - reference) * IN, y, z)
 }
 
-/// The reference loading's inertia, kg m^2 (the model's 1,285 / 1,825 / 2,667, from JSBSim's c172p geometry).
-const REFERENCE_INERTIA: [f64; 3] = [1285.0, 1825.0, 2667.0];
+/// The reference loading's inertia, kg m^2. MEASURED on NASA's 172: TP-1927 (NTRS 19820008195) table I gives 1,929 / 1,971 /
+/// 3,121 at 894 kg with wing-tip booms and cameras, and p. 4 what those added, 23.5 %, almost 1 % and 13.5 %. Without them:
+/// 1,562 / 1,950 / 2,750. The report does not give the fuel aboard; taken here as this loading's, which is right to about
+/// 200 in roll. It was 1,285 / 1,825 / 2,667, JSBSim's c172p, not measured; `tests/ident.rs` had found Langley's airplane at
+/// 1.45 +- 0.10 times that in roll without knowing why.
+const REFERENCE_INERTIA: [f64; 3] = [1562.0, 1950.0, 2750.0];
 
 /// The mass properties for a loading and fuel, and the centre of mass's offset from the reference one (body axes):
 /// every lever arm measured from the reference centre of mass is shifted by minus this offset.

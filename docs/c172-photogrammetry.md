@@ -255,6 +255,9 @@ A stalled wing also kept its leading edge's pull, the tailplane hid nothing from
 The take-off row is mostly the test pilot's: it now holds the nose slightly tail low until lift-off speed, as the figure says, and leaves the ground at 50 kt (the handbook's 51) instead of 47. The grass's rolling resistance was calibrated
 again to the PHAK's +15 % with that pilot (0.048 to 0.064), and the short-field landing pilot flares from 7.5 m (6.5).
 
+**Superseded in part, 24 December 2026.** NASA flew a 172 through stalls and 128 spins (TP-1636, TP-1927), found after this was written. The wing's stall, the constant below (now 0.8) and the inertia follow those flights: `docs/c172-pilot-physics.md`.
+The "Now" column above is the state before that.
+
 **What stays uncertain.** The tunnel's Reynolds number was 120,000, a thirtieth of the airplane's. Below the stall the airplane's own flight data stand. Past it, the report on the series' next model (CR-3248, table V) found the airplane
 spinning flatter and faster than the small models said (44 degrees against 29). One constant, how much leading-edge pull the rising half of a spinning wing loses, is therefore set halfway between the tunnel's best fit and none
 (`aero::SUCTION_LOST`, 0.5). At the tunnel's fit (0.8) the spin is steeper and slower: 20 degrees, 158 deg/s. At a quarter or none, the test's gentle entry (stick and rudder at the buffet, power off) no longer spins: the airplane

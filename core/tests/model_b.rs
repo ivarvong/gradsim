@@ -24,6 +24,14 @@ const STATIC: [[f64; 7]; 7] = [
     [45.0, -0.712, -0.155, -0.165, 0.33, 1.26, 0.13],
     [50.0, -0.809, -0.195, -0.155, 0.345, 1.33, 0.12],
 ];
+/// Up to 25 deg the small model's normal and axial force are not the airplane's: at a Reynolds number of 120,000 it has lost
+/// its lift (CL 0.79 at 20 deg) where a full-scale high-wing single of the same proportions still holds its maximum. NASA TN
+/// D-7149 (NTRS 19730016341) fig. 44(a), propeller at no thrust, flaps up, in the 30 by 60 ft tunnel: alpha, CL, CD. Those are
+/// compared instead; from 30 deg on, where a separated wing no longer minds, CR-3097's.
+const FULL_SCALE: [[f64; 3]; 4] = [[16.0, 1.51, 0.19], [18.0, 1.52, 0.25], [20.0, 1.53, 0.32], [24.0, 1.18, 0.53]];
+/// With 10 deg of sideslip, the change of the rolling moment from none (figs. A8 less A2) and of the yawing moment (A7 less A1).
+const SLIPPED: [[f64; 3]; 5] =
+    [[18.0, -0.015, 0.011], [20.0, -0.015, 0.011], [25.0, -0.013, 0.010], [30.0, -0.012, 0.010], [35.0, -0.012, 0.011]];
 /// The same elevator below the stall, 8 to 14 deg, where neither changes with angle of attack: 23 down, 28 up.
 const ATTACHED: (f64, f64) = (-0.355, 0.37);
 
@@ -54,13 +62,23 @@ struct Six {
     yaw: f64,
 }
 
+/// The airframe at rest on the balance with the wind `beta` deg from the right.
+fn slipped(veh: &C172, alpha: f64, beta: f64) -> Six {
+    let (b, (s, c)) = (beta.to_radians(), alpha.to_radians().sin_cos());
+    on_balance(veh, v(SPEED * c * b.cos(), SPEED * b.sin(), SPEED * s * b.cos()), V::ZERO, &Controls::NEUTRAL)
+}
+
 /// The airframe turning at `turn` = Omega b / 2V about the wind, no sideslip, as on the balance.
 fn balance(veh: &C172, alpha: f64, turn: f64, u: &Controls) -> Six {
     let (s, c) = alpha.to_radians().sin_cos();
     let omega: V<Body> = v(c, 0.0, s) * (turn * 2.0 * SPEED / B);
+    on_balance(veh, v(SPEED * c, 0.0, SPEED * s), omega, u)
+}
+
+fn on_balance(veh: &C172, velocity: V<Body>, omega: V<Body>, u: &Controls) -> Six {
     let flow = Flow {
         density: RHO,
-        velocity: v(SPEED * c, 0.0, SPEED * s),
+        velocity,
         omega,
         up: v(0.0, 0.0, -1.0),
         shear: V::ZERO,
@@ -109,8 +127,10 @@ fn the_stalled_airframe_at_rest() {
             "{a:>4} | {:+.3} {cm:+.3} | {:+.3} {off:+.3} | {cd:+.3} {d:+.3} | {cu:+.3} {u:+.3} | {:.2} {cn:.2} | {:+.2} {ca:+.2}",
             c.pitch, t.pitch, c.normal, c.axial
         );
-        for (e, x) in errors.iter_mut().zip([c.pitch - cm, t.pitch - off, cd - d, cu - u, c.normal - cn, c.axial - ca]) {
-            e.push(x);
+        for (k, x) in [c.pitch - cm, t.pitch - off, cd - d, cu - u, c.normal - cn, c.axial - ca].into_iter().enumerate() {
+            if k < 4 || a >= 30.0 {
+                errors[k].push(x);
+            }
         }
         if a == 20.0 || a == 30.0 || a == 40.0 {
             let src = |fig: &str| format!("{CR3097}, {fig}");
@@ -133,6 +153,50 @@ fn the_stalled_airframe_at_rest() {
         [("Cm", r[0], 0.06), ("tail off", r[1], 0.04), ("down", r[2], 0.07), ("up", r[3], 0.05), ("CN", r[4], 0.16), ("CA", r[5], 0.12)]
     {
         assert!(got < limit, "{what}: rms {got}");
+    }
+}
+
+/// The wing's lift over the top and past it, full scale: the maximum is flat for several degrees and then falls by a quarter.
+#[test]
+fn the_top_of_the_lift_curve_is_the_full_scale_tunnels() {
+    let veh = vehicle();
+    for [a, cl, cd] in FULL_SCALE {
+        let b = balance(&veh, a, 0.0, &Controls::NEUTRAL);
+        let (s, c) = a.to_radians().sin_cos();
+        let (lift, drag) = (b.normal * c - b.axial * s, b.normal * s + b.axial * c);
+        let src = "NASA TN D-7149 (NTRS 19730016341), full-scale tunnel, a high-wing single of the 172's proportions, fig. 44(a)";
+        calibrated(&format!("Lift coefficient at {a:.0} deg, full scale"), cl, lift, 0.20, src);
+        // Not fitted, and high through the stall: the spins need the share of suction the stalled wing loses.
+        let item = format!("Drag coefficient at {a:.0} deg, full scale");
+        let word = if (drag - cd).abs() <= 0.06 { "PASS" } else { "MISS" };
+        println!("VALIDATION | {item} | {cd:.3} | {drag:.3} | 0.06 | {word} | {src} | @ {}:{}", file!(), line!());
+        assert!((drag - cd).abs() <= 0.15, "{item}: {drag} against {cd}");
+    }
+}
+
+/// Past the stall a sideslip still lifts the low wing and still turns the nose into the wind.
+#[test]
+fn the_stalled_airframe_in_a_sideslip() {
+    let veh = vehicle();
+    for [a, roll, yaw] in SLIPPED {
+        let side = |b: f64| slipped(&veh, a, b);
+        let (hi, lo) = (side(10.0), side(-10.0));
+        let (cl, cn) = ((hi.roll - lo.roll) / 2.0, (hi.yaw - lo.yaw) / 2.0);
+        println!("RESULT slipped 10 deg at {a:.0}: Cl {cl:+.4} ({roll:+.3}), Cn {cn:+.4} ({yaw:+.3})");
+        calibrated(
+            &format!("Stalled, {a:.0} deg, 10 deg of sideslip: rolling moment"),
+            roll,
+            cl,
+            0.006,
+            &format!("{CR3097}, figs. A8 less A2"),
+        );
+        calibrated(
+            &format!("Stalled, {a:.0} deg, 10 deg of sideslip: yawing moment"),
+            yaw,
+            cn,
+            0.006,
+            &format!("{CR3097}, figs. A7 less A1"),
+        );
     }
 }
 
