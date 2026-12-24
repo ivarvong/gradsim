@@ -98,6 +98,8 @@ if [ "${1:-}" = "--browser" ]; then
   echo "native x86-64 replay of the browser SR-71 cruise: $(core/target/release/replay out/sr71-browser-cruise.simlog "${sr71_tiles[@]}")"
   echo "== the cockpit at phone and desktop sizes"
   gate cockpit_check.py
+  echo "== the picture itself, at a phone's size on every quality step and at a laptop's (docs/phone-picture.md)"
+  gate picture_check.py
   echo "== budgets: work counted per quality tier (budgets.json)"
   gate budget_check.py
   echo "== the ship smoke: every page opens, and a browser without WebGPU is told what it needs"

@@ -19,10 +19,11 @@ import { createAircraft as createNew } from "./render.js";
 import { EYE_B, fromPage, PROP, wingAt, X, Y, Z, skin, TAIL, COWL, noseLean } from "./c172/lines.js";
 import { CORE_EYE, LAMPS } from "../../../aircraft/c172-geometry.js";
 import { SR71_HERO_EYE } from "../../../camera.js";
+import { FIT, FIT_NAME } from "../fit.js";
 
 const QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : new Map();
 const PHONE = QS.get("acphone") === "1";
-const OLD = QS.get("ac") === "old", DETAIL = Number(QS.get("acd") ?? (PHONE ? 0.1 : 1)), ONLY = QS.get("aconly") ?? null;
+const OLD = QS.get("ac") === "old", DETAIL = Number(QS.get("acd") ?? (PHONE ? 0.1 : FIT.airframe)), ONLY = QS.get("aconly") ?? null;
 const INTERIOR = QS.get("acint") ?? (PHONE ? "shell" : "full");
 /** The LOD chain below the top tier (desktop), and the phone's whole chain. */
 /** Set when the deploy runs bake/pack.mjs and serves data/c172-lods-*.bin (not committed). */
@@ -44,7 +45,7 @@ export async function loadC172Ao() {
 }
 
 const ZONES = [[/^(wing|flap|aileron|strut|lens[LR])/, 1], [/^(tail|elevator|rudder|trimTab)/, 2], [/^(gear|wheel|nose(Wheel|Fork|Gear))/, 3]];
-const lowerTiers = PHONE ? LOD_PHONE.slice(1) : LOD_DESKTOP;
+const lowerTiers = PHONE ? LOD_PHONE.slice(1) : FIT_NAME === "phone" ? LOD_PHONE : LOD_DESKTOP;
 
 // Prepare the full aircraft and the smaller meshes alongside the world. Keep
 // the file-baked and legacy paths intact, including their geometry checks.

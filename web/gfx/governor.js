@@ -16,32 +16,19 @@
 export const GOVERNOR = { late: 19.5, samples: 90, settle: 4500, warmup: 6000 };
 
 /**
- * The steps from a tier down. Each sheds work the eye misses least first, and sharpness last (README, "The phone's
- * picture"): `shed` is merged over the tier (quality.js effectiveTier), `scale` multiplies its scene scale.
- *   medium: 0 as the tier; 1 cloud march 24 -> 16 steps and 3 -> 2 light steps, bloom 4 -> 3 levels; 2 one shadow cascade
- *   to 700 m, measured-tree meshes to 60 m and impostors to 1.4 km, houses to 3 km; 3 the scene at 85 % (1.7 device
- *   pixels a CSS pixel on a 3x phone); 4 the scene at 72 %. MSAA (2x on medium) and the Catmull-Rom upscale stay on all.
- * It never goes to the low tier on a device with float targets: low is the 2.5D cloud sheet, no trees and no MSAA (the
- * stair-stepped, treeless picture of the owner's screenshots of 29 November, where the old ladder ended).
- * high: high at full scale, high at 85 %, then medium's ladder. low (no float targets): low only.
+ * The steps down. The tiers are the renderer's modules' own (lab/hero: clouds/index.js CLOUD_TIERS, veg/index.js). A frame
+ * goes mostly to the clouds' march and then to the scene's pixels, so the clouds step first and the scene's scale after; no step takes
+ * anything out of the picture. `scale` undoes the renderer's own scale for the tier (medium 0.8, low 0.55), so that a label's figure is
+ * the share of the first step's. At the last a 3x phone draws 0.36 of its pixels each way, and 64 frames of jitter still give the
+ * dials the screen's own sharpness (docs/phone-picture.md).
  */
-export const SHED = {
-  clouds: { clouds: { scale: 0.25, steps: 16, light: 2, up: 2, shadow: { size: 512, texel: 64, steps: 12 } }, bloom: 3 },
-  objects: { shadow: { cascades: 1, size: 1536, distance: 700 }, forest: { mesh: 60, fade: 15, impostor: 1400, grid: 8, frame: 48 }, houses: 3000, trees: 0.45, ao: null },
-};
-export function ladder(tier) {
-  const both = { ...SHED.clouds, ...SHED.objects };
-  const medium = [
-    { tier: "medium", scale: 1, label: "full" },
-    { tier: "medium", scale: 1, shed: SHED.clouds, label: "lighter clouds, bloom" },
-    { tier: "medium", scale: 1, shed: both, label: "+ fewer shadows, trees, houses" },
-    { tier: "medium", scale: 0.85, shed: both, label: "+ scene 85%" },
-    { tier: "medium", scale: 0.72, shed: both, label: "+ scene 72%" },
-  ];
-  if (tier === "low") return [{ tier: "low", scale: 1, label: "low" }];
-  if (tier === "high") return [{ tier: "high", scale: 1, label: "full" }, { tier: "high", scale: 0.85, label: "scene 85%" }, ...medium];
-  return medium;
-}
+export const LADDER = [
+  { tier: "high", scale: 1, label: "full" },
+  { tier: "medium", scale: 1 / 0.8, label: "lighter clouds" },
+  { tier: "medium", scale: 0.85 / 0.8, label: "+ scene 85%" },
+  { tier: "low", scale: 0.72 / 0.55, label: "+ fewer cloud steps, scene 72%" },
+];
+export const ladder = (tier) => LADDER.slice(Math.max(0, LADDER.findIndex((s) => s.tier === tier)));
 
 /** A governor starting at `tier`; `enabled` false keeps it at the first step. */
 export function createGovernor(tier, enabled = true) {

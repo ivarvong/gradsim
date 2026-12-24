@@ -20,9 +20,10 @@
 // (pt.js) gives the true multi-bounce value to compare against.
 import { FRAME_WGSL } from "./shaders/common.js";
 import { fullscreenPipeline, tex } from "./gpu.js";
+import { FIT } from "./fit.js";
 import { TERRAIN_UNIFORM_WGSL, HEIGHT_WGSL, drawMapStrip } from "./terrain.js";
 
-export const SKYVIS_N = 2048;
+export const SKYVIS_N = FIT.skyVisibility;
 const AZ = 16, STEPS = 40;
 
 const SKYVIS_FS = FRAME_WGSL + TERRAIN_UNIFORM_WGSL + /* wgsl */`

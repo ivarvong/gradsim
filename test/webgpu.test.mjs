@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BROWSERS, PHONES, phoneWaits, platformOf, unsupported, webgpuMissing } from "../web/webgpu.js";
+import { BROWSERS, platformOf, unsupported, webgpuMissing } from "../web/webgpu.js";
 
 const UA = {
   mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15",
@@ -33,13 +33,6 @@ test("the visitor's own device comes first, with a browser that has it", () => {
   assert.equal(platformOf({ userAgent: UA.mac, maxTouchPoints: 5 }), "ios", "an iPad asks as a Mac");
   assert.equal(platformOf({ userAgent: "" }), null);
   assert.ok(unsupported("adapter", null).rows.every((r) => !r.here));
-});
-
-test("a phone waits until its picture is known to fit, unless asked to fly anyway", () => {
-  const phone = { nav: { userAgent: UA.ios, maxTouchPoints: 5 }, coarse: true, anyCoarse: true, shortSide: 390 };
-  assert.equal(phoneWaits({ ...phone, search: "" }), !PHONES);
-  assert.equal(phoneWaits({ ...phone, search: "?r=2" }), false);
-  assert.equal(phoneWaits({ nav: { userAgent: UA.mac, maxTouchPoints: 0 }, coarse: false, anyCoarse: false, shortSide: 982, search: "" }), false);
 });
 
 test("nothing large is asked for before the check", () => {

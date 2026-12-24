@@ -241,7 +241,8 @@ fewer than the area has.
 ## Rendering
 
 `web/lab/hero/README.md` is the renderer's own document: frame, units, passes, budgets, the world and aircraft modules.
-`docs/frame-slo.md` is what the page promises about frames and how that is measured.
+`docs/frame-slo.md` is what the page promises about frames and how that is measured. `docs/phone-picture.md` is the phone's
+sizes and the checks that judge the finished picture.
 
 ## The interface
 

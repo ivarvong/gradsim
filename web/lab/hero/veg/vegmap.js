@@ -19,6 +19,7 @@
 // (bake/vegmap.py --register), else the name below, which the bake prints. The JSON manifest names the WebP.
 // The WebP is lossless RGB with no alpha, so the canvas's premultiplied storage cannot change a byte; the decode asks
 // for no colour conversion.
+import { FIT, thin } from "../fit.js";
 import { LAT0, LON0, M_NORTH, M_EAST } from "../data/frame.js";
 
 /** The manifest of the last bake (bake/vegmap.py prints it). Used when world.json has no `vegmap` entry. */
@@ -54,10 +55,11 @@ export async function loadVegMap(base, opts = {}) {
   // full RGB product (`opts.full`; 20 MB, rebuilt by bake/vegmap.py, not in git). channels = 1 or 4.
   const full = opts.full || !manifest.runtime;
   const img = await decode(await fetchBytes(base + (full ? manifest.file : manifest.runtime.file)));
-  const { cols, rows } = manifest.grid;
+  let { cols, rows } = manifest.grid;
   if (img.width !== cols || img.height !== rows) throw new Error(`vegmap: image is ${img.width} x ${img.height}, manifest says ${cols} x ${rows}`);
   // The image's row 0 is north; ours is south.
-  const channels = full ? 4 : 1, src = img.data, data = new Uint8Array(cols * rows * channels), line = cols * 4;
+  const channels = full ? 4 : 1, src = img.data, line = cols * 4;
+  let data = new Uint8Array(cols * rows * channels);
   if (full) for (let r = 0; r < rows; r++) data.set(src.subarray((rows - 1 - r) * line, (rows - r) * line), r * line);
   else for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) data[d0 + c] = src[s0 + 4 * c]; }
   const G = full ? 1 : 0;
@@ -68,6 +70,8 @@ export async function loadVegMap(base, opts = {}) {
     ndvi = new Uint8Array(cols * rows);
     for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) ndvi[d0 + c] = s2[s0 + 4 * c]; }
   } else if (full) { ndvi = new Uint8Array(cols * rows); for (let k = 0; k < cols * rows; k++) ndvi[k] = data[4 * k]; }
+  // A phone keeps one pixel of every FIT.vegmap squared (fit.js): the grid below is then the smaller one's.
+  if (FIT.vegmap > 1) { const k = FIT.vegmap; data = thin(data, cols, rows, channels, k).data; if (ndvi) ndvi = thin(ndvi, cols, rows, 1, k).data; cols = cols / k | 0; rows = rows / k | 0; }
   const b = manifest.bounds, dLon = (b.east - b.west) / cols, dLat = (b.north - b.south) / rows;
   // The world frame (README "World interface": ctx.frame) when given; the HPN constants only as a fallback.
   const fr = opts.frame ?? { lat0: LAT0, lon0: LON0, mNorth: M_NORTH, mEast: M_EAST };

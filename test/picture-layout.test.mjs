@@ -1,0 +1,28 @@
+// On every phone held upright, no control on the screen hides an instrument or the compass: the picture check's
+// "covered" (tools/picture), at every size and with no GPU.
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as nodeModule from "node:module";
+import { boot, frames } from "./support/page.mjs";
+import { facts } from "../tools/picture/views.mjs";
+
+const WEB = new URL("../web", import.meta.url).href;
+nodeModule.registerHooks?.({ resolve: (s, c, next) => next(/^\/(lab|aircraft|gfx|[a-z-]+\.js$)/.test(s) ? WEB + s : s, c) });
+
+// Width, height in points: the window Safari leaves with its bars shown, and the whole screen of an app.
+const PHONES = [[440, 796], [440, 956], [430, 739], [402, 681], [402, 874], [393, 659], [390, 664], [390, 844], [375, 667], [375, 553], [360, 640], [412, 785]];
+for (const [W, H] of PHONES) test(`${W} x ${H}: nothing over a dial or the compass`, { skip: !nodeModule.registerHooks }, async () => {
+  const { describe } = await import("../tools/picture/page.js");
+  const sim = await boot("?mode=flight&vehicle=c172", { width: W, height: H, coarse: true });
+  sim.camera({ mode: "cockpit", yaw: 0, pitch: 0 }); frames(2);
+  assert.equal(sim.layout().kind, "cockpit");
+  const { overlays } = await facts(sim, W, H), { faces, compass } = describe(null, { W, H });
+  for (const [name, r] of Object.entries(overlays)) {
+    for (const f of faces) {
+      const xs = f.outline.map((p) => p[0]), ys = f.outline.map((p) => p[1]), x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2, radius = (Math.max(...xs) - Math.min(...xs)) / 2 * 0.9;
+      const dx = Math.max(r.x - x, 0, x - r.x - r.w), dy = Math.max(r.y - y, 0, y - r.y - r.h);
+      assert.ok(Math.hypot(dx, dy) >= radius, `${name} lies over ${f.name}`);
+    }
+    assert.ok(r.x >= compass[2] || r.x + r.w <= compass[0] || r.y >= compass[3] || r.y + r.h <= compass[1], `${name} lies over the compass`);
+  }
+});

@@ -236,10 +236,11 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   // The fragment test rejects the interior of the previous level.
   // Keep a full cell along its boundary for interpolation roundoff.
   const full = clipGrid(N / 2), ring = clipGrid(N / 2, N / 4 - 5);
-  const idx = new Uint32Array(full.indices.length + ring.indices.length);
+  let idx = new Uint32Array(full.indices.length + ring.indices.length);
   idx.set(full.indices); idx.set(ring.indices, full.indices.length);
   const ib = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
-  device.queue.writeBuffer(ib, 0, idx);
+  const indexBytes = idx.byteLength;
+  device.queue.writeBuffer(ib, 0, idx); full.indices = ring.indices = null; idx = null;
 
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
   const bgl1 = device.createBindGroupLayout({ entries: [
@@ -255,7 +256,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
     vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   return {
-    bytes: can.byteLength + T.heights.byteLength + idx.byteLength + (M ? M.bytes : 0),
+    bytes: can.byteLength + T.heights.byteLength + indexBytes + (M ? M.bytes : 0),
     mask: M ? { ms: Math.round(M.ms), size: [M.W, M.H], lines: M.lines, buildings: M.buildings, triangles: M.triangles } : null,
     update(eye) {
       LEVELS.forEach((s, k) => {
@@ -269,7 +270,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
       pass.setPipeline(pipe); pass.setBindGroup(0, g0); pass.setBindGroup(1, g1); pass.setBindGroup(3, ground.group); pass.setIndexBuffer(ib, "uint32");
       for (let k = 0; k < LEVELS.length; k++) {
         pass.setBindGroup(2, g2, [k * 256]);
-        drawGrid(pass, k ? ring : full, view, lvlU[k * 64], lvlU[k * 64 + 1], LEVELS[k], 0, k ? full.indices.length : 0);
+        drawGrid(pass, k ? ring : full, view, lvlU[k * 64], lvlU[k * 64 + 1], LEVELS[k], 0, k ? full.count : 0);
       }
     },
   };

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { intervalStats, frameTimes, frameProfile } from "../web/gfx/frametime.js";
 import { deviceClass } from "../web/gfx/quality.js";
-import { createGovernor, ladder, GOVERNOR } from "../web/gfx/governor.js";
+import { createGovernor, GOVERNOR } from "../web/gfx/governor.js";
 import { defaultView } from "../web/camera.js";
 
 const dir = new URL("../web/world/", import.meta.url);
@@ -40,12 +40,7 @@ test("device class: an iPhone is a phone even when (pointer: coarse) does not ma
 });
 
 test("governor: steps down one rung at a time on sustained late frames, never up, never during warm-up or settling", () => {
-  // Work the eye misses least goes first, sharpness last; never the low tier from medium or high.
-  assert.deepEqual(ladder("medium").map((s) => [s.tier, s.scale]), [["medium", 1], ["medium", 1], ["medium", 1], ["medium", 0.85], ["medium", 0.72]]);
-  assert.deepEqual(ladder("high").map((s) => [s.tier, s.scale]).slice(0, 3), [["high", 1], ["high", 0.85], ["medium", 1]]);
-  assert.ok(ladder("high").every((s) => s.tier !== "low") && ladder("medium").every((s) => s.tier !== "low"));
-  assert.deepEqual(ladder("low").map((s) => s.tier), ["low"]);
-  const g = createGovernor("medium");
+  const g = createGovernor("high");
   const late = { n: 200, median: 25 }, fine = { n: 200, median: 16.7 };
   assert.equal(g.update(0, late), g.steps[0]);                          // warm-up
   assert.equal(g.update(GOVERNOR.warmup - 1, late), g.steps[0]);
@@ -63,8 +58,8 @@ test("governor: steps down one rung at a time on sustained late frames, never up
   const h = createGovernor("high"), seen = [];
   for (let k = 0, now = 0; k < 400; k++, now += 250) seen.push(h.steps.indexOf(h.update(now, { n: 120, median: k % 7 < 3 ? 30 : 15 })));
   for (let k = 1; k < seen.length; k++) assert.ok(seen[k] >= seen[k - 1]);
-  const off = createGovernor("medium", false);
-  assert.equal(off.update(1e6, late).scale, 1); assert.equal(off.label(), "off");
+  const off = createGovernor("high", false);
+  assert.equal(off.update(1e6, late), off.steps[0]); assert.equal(off.label(), "off");
 });
 
 test("frame profile: the longest interval is charged to the frame before it, its parts largest first", () => {

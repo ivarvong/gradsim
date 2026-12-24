@@ -17,8 +17,9 @@ import { shader } from "../gpu.js";
 import { toGeo } from "../data/frame.js";
 import { BUILDING_WGSL, KIND } from "./buildings-wgsl.js";
 import { styleFor, facadeRows, ARCH } from "./buildings-style.js";
+import { tableOf } from "./table.js";
 import { loadRoofs, loadRoofMat, loadStreets } from "./buildings-data.js";
-import { INST_FLOATS, REC_FLOATS, BOX_FLOATS, shellTemplate, boxTemplate, groupParts, styleBuilding, writeInstance, writeRecord, propsFor, polyMesh, polyProps } from "./buildings-gen.js";
+import { INST_FLOATS, REC_FLOATS, BOX_FLOATS, shellTemplate, boxTemplate, groupParts, styleBuilding, writeInstance, writeRecord, propsFor, polyMesh, polyProps, cellsOf } from "./buildings-gen.js";
 
 export { WGSL } from "./buildings-wgsl.js";
 
@@ -82,10 +83,10 @@ export default async function buildings(ctx, shared) {
   const nlcdAt = LC ? (x, z) => { const j = Math.round((x - T.x0) / T.dx), i = Math.round((z - T.z0) / T.dz); return i >= 0 && i < LC.rows && j >= 0 && j < LC.cols ? LC.classes[i * LC.cols + j] : 22; } : null;
   const env = { nlcdAt, streets, roofMat: roofs && roofMat ? roofMat : null, albedoScale: ctx.world.imagery?.albedoScale ?? 0.77 };
   const R = B.rects, n = R.count;
-  const { parts, refit } = partsOf(R, roofs);
-  const groups = groupParts(parts);
+  let { parts, refit } = partsOf(R, roofs), groups = groupParts(parts);
+  const buildingCount = groups.length;
   for (const g of groups) styleBuilding(g, style, env);
-  const polys = B.polygons ? polygonsOf(B.polygons) : [];
+  let polys = B.polygons ? polygonsOf(B.polygons) : [];
   polys.forEach((poly, k) => {
     const xs = poly.ring.map((q) => q[0]), zs = poly.ring.map((q) => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
     let clutter = 0, roofI;
@@ -99,10 +100,10 @@ export default async function buildings(ctx, shared) {
     poly.p = p;
   });
 
-  const inst = new Float32Array(n * INST_FLOATS), recs = new Float32Array((n + polys.length) * REC_FLOATS);
+  let inst = new Float32Array(n * INST_FLOATS), recs = new Float32Array((n + polys.length) * REC_FLOATS);
   const airportOwned = [];
   parts.forEach((p, k) => { writeInstance(p, k, inst, k * INST_FLOATS); writeRecord(p, recs, k * REC_FLOATS); if (p.klass === 2) airportOwned.push(k); });
-  const MV = [], MI = [], polyBoxes = [];
+  let MV = [], MI = [], polyBoxes = [];
   polys.forEach((poly, k) => { writeRecord(poly.p, recs, (n + k) * REC_FLOATS); polyMesh(poly, n + k, MV, MI); if (Q.get("bprops") !== "0") polyProps(poly, n + k, style, polyBoxes); });
   const meshV = new Float32Array(MV), meshU = new Uint32Array(meshV.buffer);
   for (let v = 0; v < MV.length / 14; v++) { meshU[v * 14 + 12] = MV[v * 14 + 12]; meshU[v * 14 + 13] = MV[v * 14 + 13]; }
@@ -115,14 +116,21 @@ export default async function buildings(ctx, shared) {
     return { first: c.first, count: c.count, centre, radius: Math.hypot(b[3] - b[0], top - bot, b[5] - b[2]) / 2 + 30, props: null, lamps: null };
   });
 
+  // All that is asked of a part from here on is its props, when the flight first comes near: keep its numbers, not the object.
+  for (const p of parts) { p.main = p.g.main === p; p.seed = p.g.seed; }
+  const table = tableOf(parts, ["g"]);
+  const partAt = (k) => { const p = table.row(k); p.g = { seed: p.seed, main: p.main ? p : null }; return p; };
+
   // ---- GPU ----
   const VB = GPUBufferUsage.VERTEX, IB = GPUBufferUsage.INDEX;
   const buf = (data, usage) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const rich = shellTemplate(true), simple = shellTemplate(false), cube = boxTemplate();
   const tpl = { rich: { v: buf(rich.vertices, VB), i: buf(rich.indices, IB), n: rich.indices.length }, simple: { v: buf(simple.vertices, VB), i: buf(simple.indices, IB), n: simple.indices.length }, box: { v: buf(cube.vertices, VB), i: buf(cube.indices, IB), n: cube.indices.length } };
   const instBuf = buf(inst, VB), recBuf = buf(recs, GPUBufferUsage.STORAGE);
+  const ownedInst = airportOwned.map((k) => inst.slice(k * INST_FLOATS, (k + 1) * INST_FLOATS));
+  inst = recs = null;
   const meshBuf = MI.length ? { v: buf(meshV, VB), i: buf(new Uint32Array(MI), IB), n: MI.length } : null;
-  const polyBoxBuf = polyBoxes.length ? { v: buf(new Float32Array(polyBoxes), VB), n: polyBoxes.length / BOX_FLOATS } : null;
+  const polyBox = cellsOf(polyBoxes, BOX_FLOATS), polyBoxBuf = polyBoxes.length ? { v: buf(polyBox.data, VB), cells: polyBox.cells } : null;
   const UD = new Float32Array(8 + 8 * 16); UD.set(facadeRows(style), 8);
   const uBuf = device.createBuffer({ size: UD.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   // The facade table once (the per-frame write below covers only the first 8 floats: occupancy and north). Without this
@@ -153,15 +161,15 @@ export default async function buildings(ctx, shared) {
   let hidden = false;
   const hideAirport = (on) => {
     hidden = on;
-    for (const k of airportOwned) { const a = inst.slice(k * INST_FLOATS, (k + 1) * INST_FLOATS); if (on) { a[3] = 0; a[4] = 0; a[5] = -1e4; a[6] = -1e4; } device.queue.writeBuffer(instBuf, k * INST_FLOATS * 4, a); }
+    for (const [q, k] of airportOwned.entries()) { const a = ownedInst[q].slice(); if (on) { a[3] = 0; a[4] = 0; a[5] = -1e4; a[6] = -1e4; } device.queue.writeBuffer(instBuf, k * INST_FLOATS * 4, a); }
   };
 
   // ---- props, chunk by chunk ----
   const wantProps = Q.get("bprops") !== "0";
-  const stats = { parts: n, polygons: polys.length, buildings: groups.length, refit, style: style.name, streets: streets?.count ?? 0, propChunks: 0, props: polyBoxes.length / BOX_FLOATS, lamps: 0, drawn: 0, rich: 0, propsDrawn: 0, archetypes: Object.fromEntries(ARCH.map((a, k) => [a, groups.filter((g) => g.arch === k).length])) };
+  const stats = { parts: n, polygons: polys.length, buildings: buildingCount, refit, style: style.name, streets: streets?.count ?? 0, propChunks: 0, props: polyBoxes.length / BOX_FLOATS, lamps: 0, drawn: 0, rich: 0, propsDrawn: 0, archetypes: Object.fromEntries(ARCH.map((a, k) => [a, groups.filter((g) => g.arch === k).length])) };
   function buildProps(c, k) {
     const out = [], lamps = [];
-    for (let i = c.first; i < c.first + c.count; i++) { const p = parts[i]; if (p.klass === 2 && hidden) continue; propsFor(p, i, style, ctx.groundAt, out, lamps); }
+    for (let i = c.first; i < c.first + c.count; i++) { const p = partAt(i); if (p.klass === 2 && hidden) continue; propsFor(p, i, style, ctx.groundAt, out, lamps); }
     c.props = out.length ? { v: buf(new Float32Array(out), VB), n: out.length / BOX_FLOATS } : { v: null, n: 0 };
     stats.propChunks++; stats.props += c.props.n;
     if (lamps.length && shared.lamps?.add) { try { c.lamps = shared.lamps.add("buildings-porch-" + k, new Float32Array(lamps)); stats.lamps += lamps.length / 16; } catch (e) { console.warn("world/buildings: lamps.add failed", e); } }
@@ -170,6 +178,18 @@ export default async function buildings(ctx, shared) {
   let eye = [0, 0, 0], planes = [], pxAngle = 4e-4, richR = 2500, propR = 5000, frames = 0, lastEye = null;
   const outside = (c) => { for (const p of planes) if (p[0] * c.centre[0] + p[1] * c.centre[1] + p[2] * c.centre[2] + p[3] < -c.radius) return true; return false; };
   const distTo = (c) => Math.max(0, Math.hypot(c.centre[0] - eye[0], c.centre[1] - eye[1], c.centre[2] - eye[2]) - c.radius);
+
+  // The outlined buildings' parapets and roof plant, 71,000 boxes over the whole region: only the cells that can be seen.
+  function drawCells(pass, seen) {
+    let first = 0, count = 0;
+    for (const c of polyBoxBuf.cells) {
+      if (!seen(c)) continue;
+      if (count && first + count !== c.first) { pass.drawIndexed(tpl.box.n, count, 0, 0, first); count = 0; }
+      if (!count) first = c.first;
+      count += c.count;
+    }
+    if (count) pass.drawIndexed(tpl.box.n, count, 0, 0, first);
+  }
 
   // Neighbouring visible chunks with the same template occupy consecutive
   // instances. Preserve their order and split only at a gap or a LOD boundary.
@@ -189,9 +209,10 @@ export default async function buildings(ctx, shared) {
     return total;
   }
 
+  parts = groups = polys = MV = MI = polyBoxes = null;   // the closures below would keep them for as long as the flight
   if (ctx.scenery) ctx.scenery.buildingsOff = true;       // the grey boxes of scenery.js go; its trees stay
   return {
-    stats, style, parts, groups, chunks,
+    stats, style, partAt, chunks,
     update(st) {
       eye = st.eye;
       planes = st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * eye[0] + p[1] * eye[1] + p[2] * eye[2])]);
@@ -229,7 +250,7 @@ export default async function buildings(ctx, shared) {
       }
       if (meshBuf) { pass.setPipeline(meshP.main); pass.setVertexBuffer(0, meshBuf.v); pass.setIndexBuffer(meshBuf.i, "uint32"); pass.drawIndexed(meshBuf.n); }
       pass.setPipeline(boxP.main); pass.setVertexBuffer(0, tpl.box.v); pass.setIndexBuffer(tpl.box.i, "uint16");
-      if (polyBoxBuf) { pass.setVertexBuffer(1, polyBoxBuf.v); pass.drawIndexed(tpl.box.n, polyBoxBuf.n); }
+      if (polyBoxBuf) { pass.setVertexBuffer(1, polyBoxBuf.v); drawCells(pass, (c) => !outside(c) && distTo(c) <= propR); }
       for (const c of vis) { if (!c.props?.n || distTo(c) > propR) continue; pass.setVertexBuffer(1, c.props.v); pass.drawIndexed(tpl.box.n, c.props.n); stats.propsDrawn += c.props.n; }
     },
     drawShadow(pass, k, cascade, st) {
@@ -249,7 +270,7 @@ export default async function buildings(ctx, shared) {
       if (meshBuf) { pass.setPipeline(meshP.shadow); pass.setVertexBuffer(0, meshBuf.v); pass.setIndexBuffer(meshBuf.i, "uint32"); pass.drawIndexed(meshBuf.n); }
       if (texel < 0.7) {
         pass.setPipeline(boxP.shadow); pass.setVertexBuffer(0, tpl.box.v); pass.setIndexBuffer(tpl.box.i, "uint16");
-        if (polyBoxBuf) { pass.setVertexBuffer(1, polyBoxBuf.v); pass.drawIndexed(tpl.box.n, polyBoxBuf.n); }
+        if (polyBoxBuf) { pass.setVertexBuffer(1, polyBoxBuf.v); drawCells(pass, reach); }
         for (const c of vis) { if (!c.props?.n) continue; pass.setVertexBuffer(1, c.props.v); pass.drawIndexed(tpl.box.n, c.props.n); }
       }
     },

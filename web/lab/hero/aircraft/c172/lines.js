@@ -118,6 +118,8 @@ export const noseLean = (x, y) => {
   return 0.60 * (d < toe ? d * d / (2 * toe) : d - toe / 2) * smooth(X(-21), X(-36), x);
 };
 const girthCache = new Map();
+/** Let go of the sections worked out so far (70 MB after a full build). They are only for speed: any is worked out again when asked for. */
+export const forgetSections = () => girthCache.clear();
 function girthOf(x) {
   const key = Math.round(x * 1e6);
   let g = girthCache.get(key);

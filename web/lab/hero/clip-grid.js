@@ -33,14 +33,14 @@ export function clipGrid(radius, hole = 0) {
     }
     if (i > first) patches.push({ x: x + 16, z: z + 16, first, end: i });
   }
-  return { indices, patches };
+  return { indices, count: indices.length, patches };       // the indices may be let go once they are on the GPU: drawing needs the rest
 }
 
 // Coalesce adjacent visible patches. The margin includes any horizontal vertex
 // displacement in grid cells, plus a metre for rounding at the clipping planes.
 export function drawGrid(pass, grid, view, x, z, step, margin = 0, offset = 0, instance = 0) {
   if (!view?.planes.length) {
-    pass.drawIndexed(grid.indices.length, 1, offset, 0, instance);
+    pass.drawIndexed(grid.count, 1, offset, 0, instance);
     return;
   }
   const r = (16 + margin) * step + 1;

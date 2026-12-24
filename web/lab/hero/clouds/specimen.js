@@ -15,9 +15,10 @@
 //   g  sky visibility: the share of the upper hemisphere's light that reaches this point through the cloud itself
 //   b  the same toward the lower hemisphere (the ground's light on the base);  a  unused (1)
 // The atlas stacks the specimens along z.
+import { FIT } from "../fit.js";
 import { shader } from "../gpu.js";
 
-export const VOX = 96;
+export const VOX = FIT.voxels;
 /** The atlas tiles slots TILE_X across and stacks rows along z (a 3D texture is at most 2048 deep). */
 export const TILE_X = 4;
 export const ATLAS_FMT = "rgba8unorm";

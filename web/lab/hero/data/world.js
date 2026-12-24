@@ -9,6 +9,7 @@ import { parseTile } from "../../../world.js";
 import { parseVectors, parseGrid, waterMask, NLCD } from "../../../surroundings.js";
 import { loadFarField } from "./farfield.js";
 import { noFine, canopyFromCover, oneCover, noWater } from "./region.js";
+import { FIT } from "../fit.js";
 
 const text = (buf) => new TextDecoder().decode(buf);
 const X = (lon) => (lon - LON0) * M_EAST, Z = (lat) => -(lat - LAT0) * M_NORTH;
@@ -66,12 +67,14 @@ function terrainOf(tile) {
 }
 
 // ---- 2. Fine DEM residual ---------------------------------------------------------------------------------------
+const FINE_STEP = 0.1;
 async function fineOf(info, bytes, decode) {
   const img = await decode(bytes), { rows, cols } = info;
   if (img.width !== cols || img.height !== rows) throw new Error("fine DEM: unexpected size");
-  const residual = new Float32Array(rows * cols);
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) residual[(rows - 1 - r) * cols + c] = (img.data[4 * (r * cols + c)] - 128) * 0.1;
-  return { rows, cols, residual, perNode: info.per_node, nodes: info.region_nodes, x0: X(info.west), z0: Z(info.south), dx: info.step_deg * M_EAST, dz: -info.step_deg * M_NORTH };
+  // Kept as the product has it: a byte a post, in steps of 0.1 m (FINE_STEP).
+  const residual = new Int8Array(rows * cols);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) residual[(rows - 1 - r) * cols + c] = img.data[4 * (r * cols + c)] - 128;
+  return { rows, cols, residual, step: FINE_STEP, perNode: info.per_node, nodes: info.region_nodes, x0: X(info.west), z0: Z(info.south), dx: info.step_deg * M_EAST, dz: -info.step_deg * M_NORTH };
 }
 
 // ---- 4. Canopy (SIMCAN1, bake/wide.py; web/layers/objects.js parseCanopy) ----------------------------------------
@@ -81,8 +84,8 @@ async function canopyOf(buffer) {
   const hl = dv.getUint32(8, true), h = JSON.parse(text(bytes.subarray(16, 16 + hl))), n = h.rows * h.cols;
   const body = await inflate(bytes.subarray(16 + hl));
   if (body.length !== 2 * n && body.length !== 4 * n) throw new Error("canopy product: body has the wrong length");
-  const height = new Float32Array(n), cover = new Float32Array(n), groundShare = new Uint8Array(n);
-  for (let k = 0; k < n; k++) { const p = body[n + k]; height[k] = body[k]; cover[k] = ((p >> 2) & 7) / 7; groundShare[k] = p & 3; }
+  const height = body.slice(0, n), cover = new Float32Array(n), groundShare = new Uint8Array(n);
+  for (let k = 0; k < n; k++) { const p = body[n + k]; cover[k] = ((p >> 2) & 7) / 7; groundShare[k] = p & 3; }
   // Format 2 stores a bit for each closed quarter-cell after the canopy arrays.
   if (body.length === 4 * n) {
     const mask = new DataView(body.buffer, body.byteOffset + 2 * n);
@@ -184,12 +187,15 @@ async function loadWaterRefine(url) {
 }
 
 function refineWater(water, ref) {
-  if (!ref || ref.size !== water.size) return water;
-  const { mask } = water, land = ref.land, ch = land.length / mask.length;
+  // The refinement is baked at 4096: a smaller mask (fit.js) takes the middle texel of each of its own.
+  const step = ref ? ref.size / water.size : 0;
+  if (!Number.isInteger(step) || step < 1) return water;
+  const { mask, size } = water, land = ref.land, ch = land.length / ref.size ** 2;
+  const at = (k) => (((k / size | 0) * step + (step >> 1)) * ref.size + (k % size) * step + (step >> 1)) * ch;
   let cleared = 0;
   for (let k = 0; k < mask.length; k++) {
     if (!mask[k]) continue;
-    const l = land[Math.floor(k * ch)] / 255, t = Math.min(1, Math.max(0, (l - 0.5) / 0.3)), keep = 1 - t * t * (3 - 2 * t);
+    const l = land[Math.floor(at(k))] / 255, t = Math.min(1, Math.max(0, (l - 0.5) / 0.3)), keep = 1 - t * t * (3 - 2 * t);
     if (keep < 1) { const v = Math.round(mask[k] * keep); if (mask[k] >= 128 && v < 128) cleared++; mask[k] = v; }
   }
   water.refined = { file: ref.file, cleared, m2: Math.round(cleared * Math.abs(water.dx * water.dz)) };
@@ -264,7 +270,7 @@ export async function loadHeroWorld(base, opts = {}) {
     surveyed: !!manifest.airport_surfaces,
     landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover?.classes ?? {} },
     canopy,
-    water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false), opts.waterRefine === false || !manifest.airport_surfaces ? null : await loadWaterRefine(opts.waterRefine)),
+    water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? FIT.water, opts.nlcdWater !== false), opts.waterRefine === false || !manifest.airport_surfaces ? null : await loadWaterRefine(opts.waterRefine)),
     imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes, far?.manifest.photo),
     farfield: far,
   };

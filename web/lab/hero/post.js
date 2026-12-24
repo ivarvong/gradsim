@@ -18,6 +18,7 @@
 //     desaturate toward the peak). Grades: ASC CDL in camera.js, applied as a 32^3 LUT.
 //   grain: photon shot noise, Poisson ~ Normal(n, sqrt(n)) per output pixel, with the electron count from ISO.
 import { fullscreenPipeline, tex, shader } from "./gpu.js";
+import { FIT } from "./fit.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "./shaders/common.js";
 import { createDof, lensCoc } from "./dof.js";
 import { cloudShadowWGSL } from "./clouds/index.js";
@@ -109,13 +110,24 @@ fn histCR(uv: vec2f) -> vec3f {
   // Less history where the centre sample is well covered this frame (keeps upsampled detail crisp).
   // In the seat at reduced scale, prefer a jitter phase that actually
   // sampled this output pixel. Keep moving needles responsive and cuts exact.
-  if (panel && blend < 1.0) {
-    let confidence = clamp(wsum * kernel / PI, 0.18, 2.5);
-    let stationary = 1.0 - smoothstep(0.05, 0.8, length(mv * F.outRes.xy));
-    blend *= mix(1.0, confidence, stationary * (1.0 - smoothstep(0.6, 1.0, F.proj.z)));
+  var held = 1.0;
+  let near = clamp(wsum * kernel / PI, 0.18, 2.5);
+  let still = select(0.0, 1.0, panel) * (1.0 - smoothstep(0.05, 0.8, length(mv * F.outRes.xy)));
+  // Below two thirds of the size (a phone) a pixel's own sample comes every fourth to eighth frame: blended by a fixed share, the last two
+  // or three are all it holds, and an edge at rest comes out as a row of teeth. There the history's alpha counts the samples it holds, each
+  // by how near it fell, up to one whole round of the jitter (renderer.js), and a new one is weighed against them.
+  let low = still * (1.0 - smoothstep(0.55, 0.75, F.proj.z));
+  if (blend < 1.0) {
+    blend *= mix(1.0, near, still * (1.0 - smoothstep(0.6, 1.0, F.proj.z)));
+    if (low > 0.0) {
+      let fresh = clamp(wsum * kernel / PI, 0.02, 4.0);
+      let before = min(textureSampleLevel(histT, lin, huv, 0.0).a, min(64.0, 8.0 / (F.proj.z * F.proj.z)));
+      blend = mix(blend, fresh / (before + fresh), low);
+      held = mix(1.0, before + fresh, low);
+    }
   }
   let outc = mix(h, cur, blend);
-  return vec4f(max(itm(outc), vec3f(0.0)), 1.0);
+  return vec4f(max(itm(outc), vec3f(0.0)), held);
 }`;
 
 // ---- the camera's own uniform (post.js writes it every frame from S.camera) ----
@@ -764,7 +776,8 @@ export async function createPost(gpu, frameBuffer, sizes) {
   const down = [], up = [];
   for (let k = 0; k < levels; k++) { const [w, h] = dim(k); down.push(tex(gpu, "bloomD" + k, F16, w, h, k === levels - 1 ? "rso" : "rs")); up.push(tex(gpu, "bloomU" + k, F16, w, h, "rs")); }
   const tw = Math.ceil(ow / MB_TILE), th = Math.ceil(oh / MB_TILE);
-  const mbT = { vel: tex(gpu, "mb vel", F16, ow, oh, "rs"), tile: tex(gpu, "mb tile", F16, tw, th, "rs"), nb: tex(gpu, "mb neighbour", F16, tw, th, "rs"), out: tex(gpu, "mb out", F16, ow, oh, "rs") };
+  const [bw, bh] = FIT.motionBlur ? [ow, oh] : [1, 1];   // no blur, no targets
+  const mbT = { vel: tex(gpu, "mb vel", F16, bw, bh, "rs"), tile: tex(gpu, "mb tile", F16, tw, th, "rs"), nb: tex(gpu, "mb neighbour", F16, tw, th, "rs"), out: tex(gpu, "mb out", F16, bw, bh, "rs") };
   // The lens's state: 3 texels, f32 (texel 2 holds illuminance in lux, past fp16's range by day).
   const lensTex = tex(gpu, "lens", "rgba32float", 3, 1, "rso");
   const incBuf = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -970,7 +983,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
       };
       run(pTaa, taaGroups[flip], views.hist[flip], "taa");
       let src = flip;
-      if (cam.motionBlur) {
+      if (cam.motionBlur && FIT.motionBlur) {
         run(pMbVel, mbGroups.vel, views.mb.vel, "mb<");
         run(pMbTile, mbGroups.tile, views.mb.tile);
         run(pMbNb, mbGroups.nb, views.mb.nb);

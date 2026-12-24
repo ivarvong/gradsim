@@ -3,7 +3,6 @@
 //
 // Versions: the WebGPU group's own table, https://github.com/gpuweb/gpuweb/wiki/Implementation-Status (the copy of
 // 2026-11-13), "shipped by default" rows only. Check it again before changing a line here.
-import { deviceClass } from "./gfx/quality.js";
 
 export const BROWSERS = [
   { on: "mac", device: "Mac", need: "Safari 26, Chrome or Edge 113, or Firefox 147 on Apple silicon" },
@@ -31,26 +30,16 @@ export async function webgpuMissing(nav = navigator) {
   return !adapter ? "adapter" : adapter.info?.isFallbackAdapter ? "software" : null;
 }
 
-/**
- * Whether phones and tablets fly yet. Until the WebGPU picture is known to fit their memory they are told so instead of being
- * left with a page that dies half way; ?r=2 flies anyway (that is how it is measured).
- */
-export const PHONES = false;
-export function phoneWaits({ nav = navigator, search = location.search, coarse = matchMedia("(pointer: coarse)").matches, anyCoarse = matchMedia("(any-pointer: coarse)").matches, shortSide = Math.min(screen.width || Infinity, screen.height || Infinity) } = {}) {
-  return !PHONES && new URLSearchParams(search).get("r") !== "2" && deviceClass({ coarse, anyCoarse, shortSide, touchPoints: nav.maxTouchPoints ?? 0, ua: nav.userAgent }) !== "desktop";
-}
-
 const SAY = {
   none: ["This browser can’t draw gradsim", "It needs WebGPU, the newer way for a page to use the graphics processor, and this browser doesn’t have it yet."],
   adapter: ["This browser can’t reach the graphics processor", "It has WebGPU, but it offered no graphics processor to draw with. Turning on hardware acceleration in the browser’s settings, or updating the graphics driver, usually brings it back. Virtual machines and remote desktops often have none."],
   sky: ["The sky view is away for now", "gradsim draws with WebGPU only since December 2026, and New York and the other places to watch the sky from haven’t been rebuilt on it. This address keeps its place, time and view, and will open them when they are."],
-  phone: ["Phones are next", "gradsim now draws with WebGPU only, and the phone version isn’t finished. It flies today in a computer’s browser, from this same address."],
 };
 SAY.software = SAY.adapter;
 
 /** What the page says for `why` on `platform`: { title, text, rows: [{ device, need, here }] }, this device's row first. */
 export function unsupported(why, platform) {
-  const [title, text] = SAY[why], rows = why === "phone" || why === "sky" ? [] : BROWSERS.map(({ on, device, need }) => ({ device, need, here: on === platform }));
+  const [title, text] = SAY[why], rows = why === "sky" ? [] : BROWSERS.map(({ on, device, need }) => ({ device, need, here: on === platform }));
   return { title, text, rows: rows.sort((a, b) => b.here - a.here) };
 }
 

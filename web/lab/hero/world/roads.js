@@ -204,6 +204,7 @@ function instanceBatch(floats) {
         chunks.push({ first: at, count: c.a.length / floats, cx: c.cx, cz: c.cz, cy: y / (c.a.length / floats), far: c.far });
         at += c.a.length / floats;
       }
+      cells.clear();   // the arrays they were gathered in are four times the packed data
       return { data, chunks };
     },
   };
@@ -264,7 +265,8 @@ function meshBatch() {
         chunks.push({ first: i0, count: c.i.length, cx: c.cx, cz: c.cz, cy: c.ysum / Math.max(1, n), far: c.far });
         v0 += n; i0 += c.i.length;
       }
-      return { vertex: buf, index, chunks, verts: nv };
+      cells.clear(); cur = null;
+      return { vertex: buf, index, count: ni, chunks, verts: nv };
     },
   };
   return api;
@@ -643,12 +645,14 @@ export default async function roadsPart(ctx, shared) {
   const solidPipe = device.createRenderPipeline({ label: "road solids", layout: solidLayout, vertex: { module: solidMod, entryPoint: "vs", buffers: solidBuffers }, fragment: { module: solidMod, entryPoint: "fs", targets: gbTargets }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil });
   const solidShadow = device.createRenderPipeline({ label: "road solids shadow", layout: solidLayout, vertex: { module: solidMod, entryPoint: "vs", buffers: solidBuffers }, primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: shadowDepth });
   const mv = vbuf(new Uint8Array(M.vertex)), mi = ibuf(M.index);
+  M.vertex = M.index = null;
 
   const Bm = beams.finish(), beamMod = await shader(gpu, "road beams", BEAM_WGSL);
   const beamLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl0] });
   const beamPipe = device.createRenderPipeline({ label: "road beams", layout: beamLayout, vertex: { module: beamMod, entryPoint: "vs", buffers: [inst(3)] }, fragment: { module: beamMod, entryPoint: "fs", targets: gbTargets }, primitive: { topology: "triangle-strip", cullMode: "none" }, depthStencil });
   const beamShadow = device.createRenderPipeline({ label: "road beams shadow", layout: beamLayout, vertex: { module: beamMod, entryPoint: "vsShadow", buffers: [inst(3)] }, primitive: { topology: "triangle-strip", cullMode: "none", ...unclipped }, depthStencil: shadowDepth });
   const bb = vbuf(Bm.data);
+  segs.data = Bm.data = null;
 
   // ---- lamps ----
   const lampArr = new Float32Array(lampData);
@@ -697,7 +701,7 @@ export default async function roadsPart(ctx, shared) {
   const late = [];      // (pass, st) => draws into the g-buffer after the decals (life.js: vehicles)
   function drawOwn(pass, s) {
     pass.setBindGroup(0, g0);
-    if (M.index.length) {
+    if (M.count) {
       pass.setPipeline(solidPipe); pass.setBindGroup(1, gU); pass.setVertexBuffer(0, mv); pass.setIndexBuffer(mi, "uint32");
       for (const c of M.chunks) if (visible(c, s.eye, s.planes)) pass.drawIndexed(c.count, 1, c.first);
     }
@@ -743,7 +747,7 @@ export default async function roadsPart(ctx, shared) {
     drawShadow(pass, k, cascade, s) {
       const near = (c, r) => Math.hypot(c.cx - cascade.centre[0], c.cz - cascade.centre[2]) < cascade.r + r + 300;
       pass.setBindGroup(0, g0s[k]);
-      if (M.index.length) {
+      if (M.count) {
         pass.setPipeline(solidShadow); pass.setBindGroup(1, gU); pass.setVertexBuffer(0, mv); pass.setIndexBuffer(mi, "uint32");
         for (const c of M.chunks) if (near(c, CELL)) pass.drawIndexed(c.count, 1, c.first);
       }

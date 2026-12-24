@@ -90,4 +90,11 @@ test("the cull's blocks: every tree once, neighbours together, none missed that 
   }
   assert.ok(wanted > 300 && seen.size < count * 0.6, `${wanted} wanted, ${seen.size} looked at of ${count}`);
   blocks.set(n, 0);
+  // With only the pools' part kept, the same bounds: over a block the measured trees share with the first pool too.
+  const lean = createBlocks(device, { instData: inst, stride: F, nLidar: n, count }), pool = inst.slice(n * F);
+  lean.keepFrom(pool, n); inst.fill(NaN, 0, n * F);
+  assert.ok(n % 64, "the case needs a shared block");
+  lean.set(n, 300); blocks.set(n, 300);
+  assert.equal(lean.pick(eye, reach, planes, [null, c], sun), m);
+  assert.deepEqual([...written.get("veg blocks")], [...list]);
 });

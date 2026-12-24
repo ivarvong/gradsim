@@ -22,6 +22,7 @@ import * as prop from "./prop.js";
 import * as engine from "./engine.js";
 import * as fittings from "./fittings.js";
 import * as panel from "./cockpit/panel.js";
+import { forgetSections } from "./lines.js";
 import * as controls from "./cockpit/controls.js";
 import * as cabin from "./cockpit/cabin.js";
 
@@ -87,5 +88,6 @@ export function buildData(o = {}) {
     parts = parts.filter((p) => p.group !== "interior" || (interior === "shell" && SHELL.test(p.name)));
   }
   const { art, ...meta } = model.meta;
+  forgetSections();
   return { parts, materials, charts: model.charts, lights, meta, hasArt: !!art, stats: { ...model.stats(), parts: parts.length, triangles: parts.reduce((n, p) => n + p.indices.length / 3, 0), interior, timing } };
 }

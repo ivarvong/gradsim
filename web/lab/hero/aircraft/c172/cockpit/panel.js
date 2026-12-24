@@ -32,6 +32,7 @@ import { AI_PITCH, CDI_FULL, navFlag, fuelFraction, oilTFraction, oilPFraction, 
 import { ALL_INSTRUMENTS, instrument, R3, FLIGHT_PLATE, RADIO_BL, RADIO_HALF, RADIOS, SWITCHES, BREAKER_ROWS, BLANK, IGNITION, PRIMER, DIMMER, FLAP, CABIN_KNOBS, ALT_STATIC,
   JACKS, SOCKET, MAP_DOOR, HOUR_METER, ANNUNCIATOR, ELT, knobMount, POST_LIGHTS, PLATES, ATLAS, cellUV, FACE_MARGIN, KOLLSMAN_DIAL, TWIN, AI, CDI_FLAG, YOKE, KNOBS } from "./panel-layout.js";
 import { radioWindows, radioFurniture, drawArt } from "./art.js";
+import { FIT } from "../../../fit.js";
 
 export const MATERIALS = [
   { name: "panelPaint", baseColor: [0.060, 0.061, 0.065], metallic: 0, roughness: 0.62, coat: 0, kind: "plain", grain: "wrinkle" },
@@ -113,7 +114,7 @@ export function lights() {
   };
 }
 
-export const art = (opts) => drawArt(null, opts);
+export const art = (opts) => drawArt(null, { scale: FIT.art, ...opts });
 
 export function generate(model) {
   const M = (n) => model.mat(n), d = model.detail, sq = Math.sqrt(d);

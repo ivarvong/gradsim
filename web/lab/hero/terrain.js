@@ -23,6 +23,7 @@ import { MAT } from "./lighting.js";
 import { createTileCache, createPageTable, webpSource, wantedTiles } from "./world/ground-tiles.js";
 import { SLOPE_RANGE } from "./world/ground-detail.js";
 import { clipGrid, drawGrid, groundFootprint } from "./clip-grid.js";
+import { FIT } from "./fit.js";
 import { GEO_BLEND, GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
 
 // 12 levels: the last ring (4,096 m posts) reaches 524 km, past the horizon from 45,000 ft (globe.js).
@@ -895,7 +896,7 @@ export function makeGroundAt(world) {
     if (qj >= 0 && qi >= 0 && qj <= Fi.cols - 1 && qi <= Fi.rows - 1) {
       const jj = Math.min(Math.floor(qj), Fi.cols - 2), ii = Math.min(Math.floor(qi), Fi.rows - 2), gx = qj - jj, gy = qi - ii, b = ii * Fi.cols + jj;
       const edge = Math.min(qj * Math.abs(Fi.dx), qi * Math.abs(Fi.dz), (Fi.cols - 1 - qj) * Math.abs(Fi.dx), (Fi.rows - 1 - qi) * Math.abs(Fi.dz));
-      h += ((Fi.residual[b] * (1 - gx) + Fi.residual[b + 1] * gx) * (1 - gy) + (Fi.residual[b + Fi.cols] * (1 - gx) + Fi.residual[b + Fi.cols + 1] * gx) * gy) * sm(0, 60, edge);
+      h += ((Fi.residual[b] * (1 - gx) + Fi.residual[b + 1] * gx) * (1 - gy) + (Fi.residual[b + Fi.cols] * (1 - gx) + Fi.residual[b + Fi.cols + 1] * gx) * gy) * Fi.step * sm(0, 60, edge);
     }
     return h;
   };
@@ -916,7 +917,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   };
   // Heights. Row 0 of every raster is south; textures keep that order (v grows north) and the shader maps to it.
   const regionT = up("h region", "r32float", R.cols, R.rows, R.heights, 4);
-  const fineT = up("h fine", "r16float", Fi.cols, Fi.rows, f16(Fi.residual), 2);
+  const fineT = up("h fine", "r16float", Fi.cols, Fi.rows, f16(Float32Array.from(Fi.residual, (v) => v * Fi.step)), 2);
   const can = new Uint8Array(C.cols * C.rows * 4);
   const shell = new Float32Array(C.cols * C.rows);
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -942,7 +943,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       for (let j = 0; j < Fi.cols; j++) { const tj = Math.min(Math.floor(j / per), (Fi.cols - 1) / per - 1), fx = j / per - tj;
         const a = (i0 + ti) * R.cols + j0 + tj;
         const b = (R.heights[a] * (1 - fx) + R.heights[a + 1] * fx) * (1 - fy) + (R.heights[a + R.cols] * (1 - fx) + R.heights[a + R.cols + 1] * fx) * fy;
-        fineH[i * Fi.cols + j] = b + Fi.residual[i * Fi.cols + j]; } } }
+        fineH[i * Fi.cols + j] = b + Fi.residual[i * Fi.cols + j] * Fi.step; } } }
   const derFineT = up("der fine", "rg16float", Fi.cols, Fi.rows, f16(derivatives(fineH, Fi.cols, Fi.rows, Fi.dx, Fi.dz)), 4);
   const derShellT = up("der shell", "rg16float", C.cols, C.rows, f16(derivatives(shell, C.cols, C.rows, C.dx, C.dz)), 4);
 
@@ -983,8 +984,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // cells -63..62 from the centre are always under it; the 1-cell margin is still collapsed by the vertex shader.
   const full = clipGrid(N), ring = clipGrid(N, N / 2 - 1);
   const FULL_N = full.indices.length, RING_N = ring.indices.length;
-  const idx = new Uint32Array(FULL_N + RING_N);
-  idx.set(full.indices); idx.set(ring.indices, FULL_N);
+  let idx = new Uint32Array(FULL_N + RING_N);
+  idx.set(full.indices); idx.set(ring.indices, FULL_N); full.indices = ring.indices = null;
   let footprint;
   // From high up the finest grids are finer than a pixel: the clipmap starts at the first spacing that is not (update()),
   // and its last level still reaches 524 km, or twice that where the horizon is past 480.
@@ -1007,7 +1008,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const vbuf = device.createBuffer({ size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(vbuf, 0, verts);
   const ibuf = device.createBuffer({ size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
-  device.queue.writeBuffer(ibuf, 0, idx);
+  device.queue.writeBuffer(ibuf, 0, idx); idx = null;
 
   // How far veg/ draws mown blades (veg/grass.js: ?grassMown=lean,width,reach, reach 50 m by default); 0 without veg/.
   const grassReach = opts.vegetation ? Number((new URLSearchParams(globalThis.location?.search ?? "").get("grassMown") ?? "0.7,0.035,50").split(",")[2] ?? 50) : 0;
@@ -1101,7 +1102,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     farShadowDone: () => farTile >= 64 && far.settled() && (settled() || ++waited > 1500),
     /** The photograph's pyramid: the 0.6 m KTX2 pyramid when a source was attached (world/ground.js), else the old WebP imagery. Resolves when the first view's tiles are in. */
     async loadImagery() {
-      if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: 320, label: "photo (webp)" }); setPyramids(); }
+      if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: FIT.photo, label: "photo (webp)" }); setPyramids(); }
       const t0 = performance.now();
       while ((updates < 2 || !settled()) && performance.now() - t0 < 90000) await new Promise((r) => setTimeout(r, 50));
       onProgress(`imagery ${JSON.stringify(S.photo.stats())}`);
@@ -1114,8 +1115,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
      */
     attach({ photo, materials, detail, table, cracksLayer, tier, parking } = {}) {
       if (parking) { S.park = parking; const g = parking.grid; set(2, [g[0], g[1], 1 / g[2], 1]); set(4, [g[3], g[4], 0, 0]); }
-      if (photo) S.photo = createTileCache(gpu, photo, { layers: photo.block ? 448 : 320, label: "photo" });
-      if (materials) S.mats = createTileCache(gpu, materials, { layers: 224, label: "materials" });
+      if (photo) S.photo = createTileCache(gpu, photo, { layers: photo.block ? 448 : FIT.photo, label: "photo" });
+      if (materials) S.mats = createTileCache(gpu, materials, { layers: FIT.materials, label: "materials" });
       if (detail) { S.detailView = detail.view; TU[U.rinv * 4 + 2] = detail.size; }
       if (cracksLayer !== undefined) TU[U.rinv * 4 + 3] = cracksLayer;
       if (table) { MU.set(table.subarray(0, MU.length)); device.queue.writeBuffer(mbuf, 0, MU); }

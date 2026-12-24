@@ -11,6 +11,7 @@
 //     fabric, carpet as procedural grains; wear where it occurs.
 import { uploadCellMips } from "../../../aircraft/c172-mips.js";
 import { shader } from "../gpu.js";
+import { FIT } from "../fit.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { MAT } from "../lighting.js";
@@ -770,7 +771,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const COCKPIT = -1;
   const parts = tiers.flatMap((m, t) => m.parts.map((p) => ({ ...p, tier: p.only === "cockpit" ? COCKPIT : t }))).map((p) => {
     const raw = p.packed ?? packVertices(p.positions, p.normals, p.uvs, p.ids), n = p.verts ?? p.positions.length / 3;
-    return { ...p, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
+    return { ...p, positions: null, normals: null, uvs: null, ids: null, indices: null, packed: null, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
   // The propeller disc: a unit disc in the local yz plane.
   const SEG = 64, dp = new Float32Array((SEG + 2) * 3), dn = new Float32Array((SEG + 2) * 3), di = new Uint32Array(SEG * 3);
@@ -890,12 +891,12 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       // Each tier on its own (a tier must not occlude another).
       let r = null;
       for (let t = 0; t < tiers.length; t++) {
-        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t && !p.loose).map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? (t ? 2048 : 3072)) });
+        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t && !p.loose).map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? FIT.occlusion.directions), size: Number(AQ.get("acaosize") ?? (t ? Math.min(2048, FIT.occlusion.size) : FIT.occlusion.size)) });
         r ??= q;
       }
       // The cockpit's own set, on its own (a tenth of the airframe's size: the same map resolves its instruments).
       const cabin = parts.filter((p) => p.tier === COCKPIT);
-      if (cabin.length) await bakeOcclusion(device, cabin.map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? 160), size: 2048 });
+      if (cabin.length) await bakeOcclusion(device, cabin.map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? FIT.occlusion.directions), size: FIT.occlusion.cabin });
       hasBake = true; model.aoBake = r;
       console.log(`[aircraft] occlusion baked on the GPU: ${r.directions} directions, ${r.size}^2 (${r.texelMm.toFixed(1)} mm texels), ${r.ms.toFixed(0)} ms`);
     } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }

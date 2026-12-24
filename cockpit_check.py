@@ -208,8 +208,7 @@ async def main():
             errors = []
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
-            # r=2: phones are told they wait (web/webgpu.js PHONES) unless asked to fly for a measurement, as here.
-            await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight&r=2")
+            await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight")
             await page.wait_for_function("window.sim !== undefined", timeout=180000)
             await R.require(page)
             # A phone's pointer is coarse (has_touch, is_mobile): a finger's controls. The desktop has the keys.

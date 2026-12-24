@@ -583,35 +583,6 @@ the magenta twilight (f8faed9).
 Total: about 9-11 agent-days, of which hosting (1) needs approval. Without hosting, a corridor bake (a 200 km-wide
 strip along a fixed SR-71 route, about 1 GB in git-lfs or the static assets' limits) is the fallback.
 
-## Path to the hero renderer as the flight page's default (lead's estimate, 2026-12-12)
-
-What `?r=2` lacks before it can replace `render.js` (WebGL2 stays the fallback without WebGPU). Times are one agent's
-focused work.
-1. **The default tier at 60 fps** (blocker): chase is 22.9 ms against 16.7. Veg 14.3 ms against 3.5 (G-buffer 11,
-   cascade 1 2-7 ms) and clouds 58 ms against 2.5 with weather on. Veg 2-3 days, clouds 3-5 days (both owners have it
-   as top priority). Everything else fits.
-2. **Fallback water retired**: world/'s water everywhere, the terrain's own water removed. Waits on world/'s reservoir
-   flooding fix; then 0.5 day (lead merges, A/B stills, removes the terrain path).
-3. **SR-71**: draws, with its cockpit, flames and drag chute, when the address says `r=2` (`fleet.js` `webgpuDefault`
-   keeps the visitor's default on WebGL). To become the default: 60 fps sustained on a real GPU at the runway, in the
-   climb and at cruise, and `sr71_browser_check.py` with `&r=2` (item 5).
-4. **Frame pacing integration**: frame-pacing owns the page's loop and governor (19 commits not on lookdev-hero).
-   The hero renderer exposes one tier (`tiers()` = ["high"]) and ignores the governor's steps. It needs real tiers
-   (ultra / high / a low with a resolution scale, temporal upscaling) wired to `setTier` and the governor. 1-1.5 days
-   once item 1 lands (pacing measures against it).
-5. **The browser gates on r=2**: `browser_check.py`, `cockpit_check.py`, `sr71_browser_check.py`,
-   `observer_check.py`, `ship_smoke.py` and `budget_check.py` all drive `render.js`. Each needs a pass with `&r=2`
-   and the page hooks they call (`inspect()`, `?count=1`'s GL counters: budget_check needs a WebGPU equivalent,
-   with draw calls, vertices and GPU memory from our own accounting). `tools/budget.py --check` joins them as the
-   GPU-time gate. 2 days.
-6. **Hosting the out-of-git world data** (DATA.md: 1.12 GB in 18,603 files, beyond a static-assets version). An
-   R2-style bucket or packed bundles is a new Cloudflare resource, so it needs Ivar's approval. 0.5 day after
-   that. Without it the page runs on the in-git imagery and wide roof forms.
-7. **Phones and tablets with WebGPU** (Safari 26, Chrome Android): memory and a low tier are unmeasured. 1-2 days
-   with item 4.
-Critical path: veg + clouds (1), then pacing (4) and gates (5) in parallel; SR-71 (3), water (2) and hosting (6) run
-alongside. About 6-8 working days of the slowest owner (clouds) if nothing else slips.
-
 ## Capturing frames (rule for every visual agent)
 
 Stills do not wait for the shared Chrome lock. Capture in your own headless Chrome: one browser at a time per agent,
@@ -622,9 +593,7 @@ phase are understood to be noisy and are re-taken later on a quiet machine, so m
 ## Running
 
 The render core is `renderer.js` (`createHeroRenderer`; the interface is written at its top). Two pages use it: this
-lab page (`main.js`: URL parameters, cameras, `window.hero`) and the flight page behind `?r=2`
-(`/?mode=flight&r=2`: `flight-page.js` asks for it where it would create `render.js`'s renderer, and falls back to
-that one without WebGPU or if the start fails). Night: `renderer.js` `NIGHT`; `?el=-30&moon=140,40,1` on this page.
+lab page (`main.js`: URL parameters, cameras, `window.hero`) and the flight page (`flight-page.js`). Night: `renderer.js` `NIGHT`; `?el=-30&moon=140,40,1` on this page.
 
 Serve `web/` (`python3 -m http.server 18417 --directory web`), open `/lab/hero/index.html`. `?cam=chase|cockpit`,
 `?fly=1` to fly (flight page key bindings; C camera, P pause, H HUD, Q approach autopilot, R reset), `?loop=0` for

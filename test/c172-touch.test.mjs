@@ -23,3 +23,18 @@ test("phone close views clear the thumb throttle and return to the portrait eye"
   $("returnLook").fire("click"); frames(2);
   assert.equal(sim.camera().mode, "eye");
 });
+
+test("the upright phone's throttle: a touch on it changes nothing, a drag moves the power by what the finger moves", async () => {
+  const sim = await boot("?mode=flight&vehicle=c172&place=kjac&start=ils", { width: 440, height: 796, coarse: true });
+  sim.camera({ mode: "cockpit", yaw: 0, pitch: 0 }); frames(2);
+  const { lever, leverHeld } = sim.layout(), travel = leverHeld.h - 52;
+  assert.ok(leverHeld.h > 2 * lever.h && leverHeld.y + leverHeld.h === lever.y + lever.h);
+  const finger = { pointerId: 5, pointerType: "touch", button: 0, clientX: lever.x + 28, clientY: lever.y + 8 }, before = sim.controls().flown.throttle;
+  windowEvent("pointerdown", finger); $("c").fire("pointerdown", finger); frames(3);
+  assert.ok(Math.abs(sim.controls().flown.throttle - before) < 1e-6);
+  const down = before > 0.5 ? 1 : -1;
+  $("c").fire("pointermove", { ...finger, clientY: finger.clientY + down * travel / 4 }); frames(3);
+  assert.ok(Math.abs(sim.controls().flown.throttle - (before - down / 4)) < 0.01);
+  $("c").fire("pointerup", finger); frames(2);
+  assert.ok(Math.abs(sim.controls().flown.throttle - (before - down / 4)) < 0.01);
+});

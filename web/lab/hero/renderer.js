@@ -81,6 +81,7 @@ import { c172State } from "../../aircraft/c172-state.js";
 import { createControlGlass } from "./control-glass.js";
 import { initGPU, tex, makeMipper, makeProfiler, m4, v3 } from "./gpu.js";
 import { FRAME_FLOATS } from "./shaders/common.js";
+import { FIT, FIT_NAME } from "./fit.js";
 import { createAtmosphere } from "./atmosphere.js";
 import { createPathTracer, treesAsModuleTrace } from "./pt.js";
 import { createSkyVis } from "./skyvis.js";
@@ -194,8 +195,8 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const t0 = performance.now();
   const mipper = await makeMipper(gpu);
   const prof = makeProfiler(gpu, PASSES);
-  const MAX_PIXELS = opts.maxPixels ?? 2560 * 1600;
-  const scaleFor = (w, h, s) => s ?? opts.scale ?? Math.min(1, Math.sqrt(MAX_PIXELS / Math.max(1, w * h)));
+  const MAX_PIXELS = opts.maxPixels ?? FIT.maxPixels;
+  const scaleFor = (w, h, s) => s ?? opts.scale ?? Math.min(FIT.scale ?? 1, Math.sqrt(MAX_PIXELS / Math.max(1, w * h)));
 
   // ---- uniforms ----
   const FU = new Float32Array(FRAME_FLOATS);
@@ -229,7 +230,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
 
   // ---- targets that do not depend on the output's size ----
   const GB = ["rgba8unorm-srgb", "rgba16float", "rgba8unorm", "rg16float"];
-  const SHADOW = opts.shadow ?? 2048;
+  const SHADOW = opts.shadow ?? FIT.shadow;
   // Layers: cascades 0-3, the aircraft's (AC_LAYER), the back cascade a time-sliced refresh is built in (BACK_LAYER).
   const shadowT = tex(gpu, "shadow", "depth32float", SHADOW, SHADOW, "rsco", { layers: 6 });
   const shadowViews = [0, 1, 2, 3, 4, 5].map((k) => shadowT.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1 }));
@@ -300,6 +301,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       if (type === "sr71") sr71Fns = await import("../../aircraft/sr71-state.js");
       const m = await (type === "sr71" ? prepareSR71() : prepareC172());
       fleet[type] = { model: m, aircraft: recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, m, GB, atmo, acOpts(type))) };
+      releaseMeshes(m);
     })().catch((e) => { console.error("hero renderer: the " + type + " could not be built:", e); fleet[type] = null; });
     return false;
   }
@@ -374,7 +376,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   let meterEpoch = 0;
   let drawnKey = "", drawnMode = null;   // the view of the last frame when the aircraft was drawn in it ("cockpit": the panel is in view)
   let prev = null, cascades = [], light = lightOf(S, N), exposureSteady = false, snapExposure = false, sinceCut = 0;
-  const HALTON = Array.from({ length: 16 }, (_, i) => { const h = (b) => { let f = 1, r = 0, k = i + 1; while (k > 0) { f /= b; r += f * (k % b); k = Math.floor(k / b); } return r; }; return [h(2) - 0.5, h(3) - 0.5]; });
+  const HALTON = Array.from({ length: 64 }, (_, i) => { const h = (b) => { let f = 1, r = 0, k = i + 1; while (k > 0) { f /= b; r += f * (k % b); k = Math.floor(k / b); } return r; }; return [h(2) - 0.5, h(3) - 0.5]; });
 
   function cascadeMatrix(cam, n, f, tanD, sun, k, res, slack = 1.02) {
     let c = Math.min((f + n) * (1 + tanD * tanD) / 2, f);
@@ -473,11 +475,23 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
   /** The aircraft's shadow layer: an orthographic map along the light over the aircraft's bounding sphere. */
   function radiusOf(m) {
+    if (m.reach) return m.reach;
     let r = 0;
     for (const p of m.parts ?? []) { const P = p.loose ? null : p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); }
-    return Math.max(4, r + 0.3);
+    return m.reach = Math.max(4, r + 0.3);
   }
   let AC_R = radiusOf(model);
+  // What has gone to the GPU is not kept on the flight page: a phone's page has a third of what these arrays held (fit.js
+  // PAGE_MB). The lab page and the reference mode (pt.js) read the meshes again.
+  const lean = !!opts.page && !Q.has("pt");
+  function releaseMeshes(m) { if (!lean) return; radiusOf(m); for (const t of [m, ...(m.lods ?? [])]) for (const p of t.parts) p.positions = p.normals = p.uvs = p.ids = p.indices = p.packed = null; }
+  releaseMeshes(model);
+  if (lean && firstType !== "sr71") { const f = world.farfield; for (const t of [f.tiers.inner, f.tiers.outer]) { t.heights = t.slopes = null; t.colour.data = null; } f.detail.data = null; }
+  // The objects' arrays, once the trees, the buildings and the airport are on the GPU. A reader that comes later is told so.
+  if (lean) for (const o of [objects.trees, objects.buildings, ...Object.values(objects.buildings ?? {}), ...Object.values(objects.airport ?? {}), objects.airport?.pavement?.mesh]) {
+    if (!o || typeof o !== "object" || ArrayBuffer.isView(o)) continue;
+    for (const [k, v] of Object.entries(o)) if (ArrayBuffer.isView(v) && v.byteLength > 1e5) Object.defineProperty(o, k, { configurable: true, get() { throw new Error(`objects: "${k}" was released once it was on the GPU (ask with ?pt=1)`); } });
+  }
   function aircraftLayerMatrix(fs, eye, sun) {
     const right = v3.norm(v3.cross(Math.abs(sun[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0], sun)), up = v3.cross(sun, right);
     const off = v3.sub(fs.posW, eye);
@@ -498,8 +512,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
   function updateUniforms(v) {
     const { cam, fs } = v, { ow: OW, oh: OH, rw: RW, rh: RH, scale: SCALE } = T;
     const aspect = OW / OH;
+    // Eight places in the pixel at full size; smaller pictures need every OUTPUT pixel visited as often: 8 / scale^2.
+    const jitters = Math.min(HALTON.length, Math.ceil(8 / (SCALE * SCALE)));
     // Reference mode: a new sub-pixel offset every sample (the R2 sequence), accumulated by pt.js, no temporal filter.
-    const jit = S.pt ? [(S.frame * 0.7548776662466927) % 1 - 0.5, (S.frame * 0.5698402909980532) % 1 - 0.5] : S.taa ? HALTON[S.frame % 8] : [0, 0];
+    const jit = S.pt ? [(S.frame * 0.7548776662466927) % 1 - 0.5, (S.frame * 0.5698402909980532) % 1 - 0.5] : S.taa ? HALTON[S.frame % jitters] : [0, 0];
     const jx = jit[0] * 2 / RW, jy = jit[1] * 2 / RH;
     const { tanX, tanY, cx, cy, proj, view, viewProj: vpNJ, right, up, back } = matricesOf(cam, aspect);
     const projJ = new Float32Array(proj); projJ[8] = -cx - jx; projJ[9] = -cy - jy;
@@ -899,9 +915,9 @@ function pageSide(core, canvas, opts, inner) {
       const w = canvas.width, h = canvas.height;
       // Keep the output at device resolution while reducing the internal targets.
       // Coalesce changes while the previous allocation is still outstanding.
-      const cap = opts.maxPixels ?? 2560 * 1600;
+      const cap = opts.maxPixels ?? FIT.maxPixels;
       const tierScale = tierName === "low" ? 0.55 : tierName === "medium" ? 0.8 : 1;
-      const next = Math.min(1, Math.sqrt(cap / Math.max(1, w * h))) * tierScale * renderScale * (govStep?.scale ?? 1);
+      const next = Math.min(FIT.scale ?? 1, Math.sqrt(cap / Math.max(1, w * h))) * tierScale * renderScale * (govStep?.scale ?? 1);
       if (w > 0 && h > 0 && !inner.rebuilding() && (w !== out[0] || h !== out[1] || Math.abs(scale - next) > 0.0001)) {
         core.resize(w, h, next).catch((err) => console.error("hero renderer: resize failed:", err));
       }
@@ -966,7 +982,7 @@ function pageSide(core, canvas, opts, inner) {
     setSky({ clouds, mie }) { if (clouds) core.clouds.setWeather(clouds); if (mie !== undefined) S.mie = mie; inner.snap(); },
     /** "hero": this renderer's own state (exposure, the light in use, sizes, GPU errors), for checks. */
     inspect: (id) => (id === "pipeline" ? { scene: core.size().render, hero: true } : id === "lights" ? { papiUnits: [] }
-      : id === "hero" ? { gpuSample, ground: terrain.stats(), weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,
+      : id === "hero" ? { gpuSample, fit: FIT_NAME, ground: terrain.stats(), bytes: Object.fromEntries(Object.entries(core.ledger.read()).map(([k, l]) => [k, l.bytes])), weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,
         eye: last?.cam.eye ?? null, dir: last?.cam.dir ?? null, pos: last?.fs?.posW ?? null, bodyToW: last?.fs ? [...last.fs.bodyToW] : null, mode: last?.mode ?? null, lift: last?.fs?.lift ?? null, inRegion: last ? inRegion(last.cam.eye) : null } : {}),
     counters: () => ({ tiles: 0, cells: 0, inFlight: 0, decoded: 0, uploaded: 0, worstUploadMs: 0 }),
     timing: () => ({}),

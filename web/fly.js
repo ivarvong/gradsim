@@ -358,7 +358,8 @@ export function hudRects(layout, W, H, hands = "touch") {
 /**
  * Where the indicator goes in a layout of panel.js (`layout`, with the screen's `W` and `H`): a square for the yoke
  * with the trim's scale on its left and the rudder's bar under it, and room for two short words. Small on a phone.
- *   portrait cockpit view   at the right edge just above the glareshield, the words above it
+ *   portrait cockpit view   on the yoke's hub, which hides nothing the pilot reads (`layout.hub`); with no hub, at the right edge just
+ *                           above the glareshield, the words above it
  *   any landscape layout    at the bottom, left of the trim rocker's own scale, the words to its left
  *   any other portrait      left of the throttle lever, above the engine strip, the words to its left
  * With a finger's controls on the screen (`hands` "touch") in the landscape cockpit view, they have the bottom right
@@ -370,6 +371,11 @@ export function indicatorRect(layout, W, H, hands = "keys") {
   // Under the square: a gap of 4 and the rudder's bar of 6.
   const under = 10;
   if (layout.kind === "panel3d" && hands === "touch") return { x: layout.quick.x + 2 + 74 - size, y: layout.trim.y + layout.trim.h - under - size, size, words: "above" };
+  if (layout.kind === "cockpit" && layout.hub) {
+    const [x, y] = layout.hub, tall = size + under;
+    // The words are wider than the square and end where it ends: the two together stand in the hub's middle, clear of the tachometer.
+    return { x: x - 3, y: Math.min(y - (tall - WORD_H) / 2, (layout.items.engine?.y ?? H) - 4 - tall), size, words: "above" };
+  }
   if (layout.kind === "cockpit") return { x: layout.lever.x + layout.lever.w - size, y: layout.lever.y - 10 - 8 - under - size, size, words: "above" };
   // On a narrow desktop the space reserved for touch trim is free. Keep
   // the yoke cue there, clear of the installed instruments.

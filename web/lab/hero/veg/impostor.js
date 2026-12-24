@@ -375,13 +375,15 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
   const view = (t, layer, mip) => t.createView({ dimension: "2d", baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
   const tAv = tA.createView(), tNv = tN.createView(), tDv = tD.createView();
   const hemi = (u, v) => { const px = u * 2 - 1, py = v * 2 - 1, tx = (px + py) / 2, tz = (px - py) / 2, y = 1 - Math.abs(tx) - Math.abs(tz), l = Math.hypot(tx, y, tz); return [tx / l, y / l, tz / l]; };
+  // What a later bake (another day's leaves) asks of each form: the meshes themselves may be gone from the page's memory by then.
+  const drawn = forms.map((f) => ({ top: f.mesh.top, count: f.mesh.indices0.length }));
   let bakedDay = -1e9;
   function bake(day) {
     bakedDay = day;
     forms.forEach((f, k) => {
       for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
         const d = hemi(i / (V - 1), j / (V - 1));
-        bakeU.set([...d, 0, 0, f.mesh.top / 2, 0, f.bound, day, k, -8, 0], (k * V * V + j * V + i) * 64);
+        bakeU.set([...d, 0, 0, drawn[k].top / 2, 0, f.bound, day, k, -8, 0], (k * V * V + j * V + i) * 64);
       }
     });
     device.queue.writeBuffer(bakeB, 0, bakeU);
@@ -392,7 +394,7 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
       for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
         pass.setViewport(i * 2 * CELL, j * 2 * CELL, 2 * CELL, 2 * CELL, 0, 1);
         pass.setBindGroup(0, gB, [(k * V * V + j * V + i) * 256]);
-        pass.drawIndexed(f.mesh.indices0.length, 1, f.first0, f.base, 0);
+        pass.drawIndexed(drawn[k].count, 1, f.first0, f.base, 0);
       }
       pass.end();
       for (let m = 0; m < MIPS; m++) {
