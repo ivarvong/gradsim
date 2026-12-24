@@ -27,8 +27,12 @@ function fresh(where = "final") {
 
 test("the hand's law: a finger's throw falls with airspeed, the stick follows it and centres when it lifts", () => {
   const run = (h, f, s, q = 0, dt = 1 / 120) => { for (let t = 0; t < s - 1e-9; t += dt) stepHand(h, f, dt, q, 1); return h; };
-  const slow = run(createHand(), { pitch: 1, roll: 1 }, 1);
-  assert.ok(Math.abs(slow.pitch - P) < 0.001 && slow.roll > 0.999, "at and below rotation speed the whole circle is the hand's whole throw");
+  const slow = run(createHand(), { pitch: 1, roll: 1 }, 1, 1);
+  assert.ok(Math.abs(slow.pitch - P) < 0.001 && slow.roll > 0.999, "at rotation speed the whole circle is the hand's whole throw");
+  // Slower, the rim opens toward the stop and the inner circle, where a flare is flown, stays as it was.
+  const slower = run(createHand(), { pitch: 1 }, 1, 0.8), stalled = run(createHand(), { pitch: 1 }, 1, 0.6);
+  assert.ok(Math.abs(slower.pitch - P / 0.8) < 0.001 && stalled.pitch > 0.999, `the rim is the same moment until it is the stop: ${slower.pitch}, ${stalled.pitch}`);
+  assert.equal(run(createHand(), { pitch: HAND.edge }, 1, 0.6).pitch, run(createHand(), { pitch: HAND.edge }, 1, 1).pitch, "inside the edge nothing changes");
   const fast = run(createHand(), { pitch: 1, roll: 1 }, 1, 3);
   assert.ok(Math.abs(fast.pitch - P / 3) < 0.001 && Math.abs(fast.roll - Math.max(YOKE.roll.floor, 1 / 3)) < 0.001, `at three times that pressure: ${fast.pitch}, ${fast.roll}`);
   const floor = run(createHand(), { pitch: 1 }, 1, 100);
@@ -37,10 +41,10 @@ test("the hand's law: a finger's throw falls with airspeed, the stick follows it
   assert.ok(handCurve(0.25) < 0.13 && handCurve(1) === 1 && handCurve(-0.5) === -handCurve(0.5));
   // Following: 63 per cent after one time constant, whatever the step.
   for (const dt of [1 / 120, 1 / 60, 1 / 30]) {
-    const h = run(createHand(), { pitch: 1 }, 0.1, 0, dt);
+    const h = run(createHand(), { pitch: 1 }, 0.1, 1, dt);
     assert.ok(Math.abs(h.pitch - P * (1 - Math.exp(-0.1 / HAND.follow))) < 1e-9, `after a tenth of a second at dt ${dt}: ${h.pitch}`);
   }
-  const let_go = run(run(createHand(), { pitch: 1, roll: -1 }, 1), null, HAND.centre.pitch);
+  const let_go = run(run(createHand(), { pitch: 1, roll: -1 }, 1, 1), null, HAND.centre.pitch);
   assert.ok(Math.abs(let_go.pitch - P * Math.exp(-1)) < 0.02, "lifted, the pitch stick relaxes over a second");
   assert.ok(Math.abs(let_go.roll) < 0.01, "and the roll stick centres as the yoke does");
   const rest = run(let_go, null, 12);
@@ -209,8 +213,8 @@ const feeling = () => {
   return (agl, sink, pitch) => {
     if (want === null) { want = pitch; was = pitch; }
     const rate = (pitch - was) * 60; was = pitch;
-    want = Math.max(-5, Math.min(6.5, want + 3 / 60 * (sink - 0.35 * Math.max(agl, 0) - 0.25)));
-    if (agl < 1.5) want = Math.max(want, Math.min(5.5, pitch + 1));
+    want = Math.max(-5, Math.min(6.5, want + 5 / 60 * (sink - 0.35 * Math.max(agl, 0) - 0.25)));
+    if (agl < 1.5 && sink > 0.1) want = Math.max(want, Math.min(5.5, pitch + 1));
     return Math.max(0, Math.min(1, 0.3 + 0.03 * want + 0.12 * (want - pitch) - 0.08 * rate));
   };
 };
@@ -261,6 +265,10 @@ function goAround(frac = 0.5, wheels = 4.7) {
 // figures beside the bounds are that core's at 0.70 (lab notebook gradsim-aft-stick-2026-12-12, "Touch flare"):
 //   no flare 3.14 and 3.71 m/s; a third of the circle 2.31 and 2.59; 0.4 at 1.84 and 2.12; half at 1.08 and 2.12 on
 //   the main wheels. Lifted at 1, 2, 3 s: 1.19, 1.13, 1.08 and 2.23, 2.33, 2.30. No bound was changed.
+// MEASURED AGAIN 2026-12-24 (the flaps' downwash on the tail), HAND.throw.pitch 0.64: no flare 3.34 and 3.71 m/s; a third
+// of the circle 2.69 and 2.67; half at 1.79 and 2.28. Flaps down the nose now wants more pull, so the thumb that feels
+// for the runway raises it 5 degrees a second per m/s of sink (it was 3: from 20 ft it touched flat at 61 kt and skipped),
+// and only while it is still sinking. No bound was changed.
 // TO MEASURE AGAIN (a new core): SHOW=1 node --test test/flight-page-touch.test.mjs prints every row below; the
 // bounds are the numbers in BOUND. The sweeps the values were chosen from are the notebook's flare.mjs.
 const BOUND = {

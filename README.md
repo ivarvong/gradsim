@@ -1888,7 +1888,8 @@ Obtained (official hosts; kept outside git, read as untrusted data, except the t
 - FAA-H-8083-3, Airplane Flying Handbook: flap behaviour (balloon, pitch change), stalls, spins and PARE recovery,
   crosswind landings, engine failures.
   `https://www.faa.gov/sites/faa.gov/files/regulations_policies/handbooks_manuals/aviation/airplane_handbook/00_afh_full.pdf`
-- NASA NTRS: 19830010962 (Viterna and Corrigan, post-stall), 19930091739 (NACA Report 664, slotted-flap increments),
+- NASA NTRS: 19800016850 and 19820008195 (TP-1636 and TP-1927: a 172 in flight, stalls, spins, modes and inertia), 19730016341
+  (TN D-7149: a high-wing single in the full-scale tunnel with power), 19830010962 (Viterna and Corrigan, post-stall), 19930091739 (NACA Report 664, slotted-flap increments),
   19930081293 (Wieselsberger, ground effect), 19930084870 (Smiley and Horne, NACA TN 4110, tyre side force),
   20190000875 (Dryden model verification), 19870012922 (Moorhouse and Heffley, the MIL-F-8785C turbulence and wind
   models as NASA documents them), 19930091715 (NACA Report 640, full-scale propeller C_T, C_P and static thrust:
@@ -2163,7 +2164,9 @@ fingerprints fcd9e427a0e6e894 / 60ff16a9b36eb28f).
 | Full-rich equivalence ratio 1.36 (was 1.45, CHOSEN) | the mean of the 172P handbook's cruise fuel flows (fig. 5-8 p. 5-18, the 83 of 92 cells the engine can make), leaned 50 F rich of peak EGT |
 | Carburettor: evaporative drop 46 K at phi 1.3, warmth onset 255.4 K over 55 K, plate 12 K below the bulk air, 30 % of the condensate's latent heat kept, 0.3 g/kg condensate threshold | FAA SAIB CE-09-35 icing chart, glide line: 3.0 F rms over 14 dew points |
 | Head cooling 23.6, oil cooling 12.5 (W/K per (kg/(m^2 s))^0.6) | CHT 380 F and oil 190 F at 75 % cruise, 8,000 ft, phi 1.10 (ESTIMATES of O-320 practice) |
-| Wing section cl_max 1.86 | clean power-off stall 51 KCAS (1981 Information Manual p. ii, NTSB docket item 40175286) / 44 KIAS (recalled) |
+| Wing section cl_max 2.00 and stall sharpness 30 | least speeds held at idle: 47.5 KCAS at 950 kg (NASA TP-1636 fig. 23(b)) and the handbook's fig. 5-3, 51 KCAS |
+| Share of the jet's rise that the wing's lift feels, 0.28 | maximum lift with power, NASA TN D-7149 fig. 45 |
+| Stalled sideslip's roll 0.10 | NASA CR-3097 figs. A8 less A2 |
 | Stall-warning ratio 0.75 of the stall angle | 5-10 kt warning, flaps up (recalled) |
 | Rudder tab and aileron rig | zero controls at 2450 rpm, 106 KIAS, sea level |
 | Engine power constant a0 = 11.64 (gross IMEP over manifold pressure) | 160 hp at 2700 rpm, full throttle, sea level (TCDS 3A12) |
@@ -2226,20 +2229,16 @@ accounting, drag polar, propeller coefficients, elevator authority) and the flow
    8,000 ft: 112.0 KTAS at 2,484 rpm against 112 at 2,500). The old -1 deg datum absorbed 17 % too much power, which
    held the rpm and the power down in the climb. The handbook's 77 % at 8,000 ft is out of the engine model's
    reach (115.7 bhp at full throttle there: item 7).
-3. **The spin: steep, and fitted to a wind-tunnel model, not to a flown 172.** Held pro-spin controls from a power-off
-   stall (Utility loading) give 7 turns in 20 s at 176 deg/s, mean alpha 24 deg over the last turn and about 8,200 ft/min
-   down; NASA's light airplanes turned at 145-208 deg/s (NTRS 19870007382, a low-wing) and the 172P handbook calls its
-   spin steep. The stalled wing, tail and elevator are fitted to rotary-balance tests of a 1/6.5-scale model with the
-   172's own shape (NASA CR-3097 and CR-3098; `core/tests/model_b.rs`, `docs/c172-photogrammetry.md`). Left: PARE takes
-   0.96 of a turn to stop it, where the handbook promises a quarter turn after one or two turns; and those tests ran at a
-   thirtieth of the airplane's Reynolds number, which the report on the series' next model (CR-3248) says makes a spin
-   steeper and slower than in flight.
-4. **Stall characteristics, what is left.** The nose now drops, flaps up and flaps 30, and the height lost in the
-   textbook recovery is inside the recalled "up to 230 ft". Still wrong: the warning horn about 12 kt early with
-   flaps 30 (the reed's strip is flapped and the warning is a fixed fraction of its stall angle); a skidded stall
-   does not drop the wing past 15 deg; a power-on stall with the ball centred and the stick held rolls about 63
-   deg (P-factor and the slipstream on a wing at the stall); 112 deg since the stalled airframe's refit, which breaks
-   harder.
+3. **The spin: steep, as NASA's own 172 flew it.** At full power the sixth turn is at 25 degrees angle of attack and about
+   200 deg/s (NASA TP-1927, 128 spins of a 172: about 20 degrees, 200 deg/s), and recovery takes 0.6 of a turn and 1.1 s (half a
+   turn, 1 s). At idle it does not spin, as theirs did not. The stalled wing, tail and elevator are fitted to rotary-balance
+   tests of a 1/6.5-scale model (NASA CR-3097 and CR-3098; `core/tests/model_b.rs`), none of it to the spins. Left: the
+   angle of attack is a few degrees high.
+4. **Stall characteristics, what is left** (`docs/c172-pilot-physics.md`, `core/tests/flight_172.rs`). Held with the elevator
+   up, the airplane now rolls off slowly and wallows as NASA's did; it used to roll inverted. Still wrong: at full power it
+   reaches 59 and 78 degrees of bank where NASA's reached 38 and 40; drag at the stall is 0.1 high; the warning horn
+   sounds about 12 kt early with flaps 30 (the reed's strip is flapped and the warning is a fixed fraction of its stall
+   angle); a skidded stall does not drop the wing past 15 deg.
 5. **The glide and the stopped propeller: resolved.** Engine out at 65 KIAS the glide is 9.6:1 (the recalled 9:1,
    within 1) and a stopped propeller glides farther than a windmilling one (9.9 against 9.6), as the AFH has it.
    Neither was fitted: the fuselage drag is now set by the handbook's cruise speed and the stalled blade by NACA
@@ -2298,153 +2297,180 @@ this table from that file after a run that changes a figure.
 
 | Item | Published | Modelled | Tolerance | Outcome | Source; test |
 |---|---|---|---|---|---|
-| Tailplane effectiveness with power over without, T_c 0.1 | 1.098 | 1.104 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
-| Tailplane effectiveness with power over without, T_c 0.2 | 1.195 | 1.203 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
-| Tailplane effectiveness with power over without, T_c 0.4 | 1.391 | 1.393 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
-| Tailplane effectiveness with power over without, T_c 0.7 | 1.684 | 1.664 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
-| Tailplane effectiveness with power over without, T_c 1.0 | 1.977 | 1.924 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:158` |
-| Cruise at 66 % power (105.6 bhp), 8,000 ft standard (KTAS; fuselage drag fitted) | 112.00 kt | 112.05 kt | 1.5 % | CALIBRATION | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `c172_power.rs:275` |
-| The same cruise: rpm | 2500.00 rpm | 2484.71 rpm | 2 % | PASS | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `c172_power.rs:277` |
-| Pro-spin controls give a developed spin (mean alpha above 20 deg over the last turn) | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled); `c172_validation.rs:1096` |
-| Turn rate in the last held turn | 170.00 deg/s | 176.16 deg/s | 40 deg/s | PASS | NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382); `c172_validation.rs:1106` |
-| PARE recovery stops the rotation within one turn | 1.00 | 1.00 | 0 | PASS | AFH ch. 5; POH sec. 4 spin recovery (recalled); `c172_validation.rs:1116` |
-| Height lost from the entry, through a 20 s hold, to level flight | 2500.00 ft | 3132.21 ft | 1200 ft | PASS | the 20 s hold in this test; the POH does not publish a height for that long a spin; `c172_validation.rs:1126` |
-| Altimeter at 29.92, standard day, parked on HPN 16, less the c.g. height | 439.00 ft | 438.43 ft | 3 ft | PASS | FAA NASR (HPN 16 threshold elevation); `c172_validation.rs:84` |
-| Altimeter set to QNH 30.30 on a 30.30 day | 439.00 ft | 438.43 ft | 3 ft | PASS | FAA NASR; definition of QNH; `c172_validation.rs:99` |
-| Same day, altimeter left at 29.92: reads low by | -347.00 ft | -349.07 ft | 10 ft | PASS | PHAK FAA-H-8083-25C ch. 8 (about 1 in. Hg per 1,000 ft); 29.92-30.30 by the standard relation; `c172_validation.rs:101` |
-| Density altitude, 5,048 ft pressure altitude at 30 C | 7855.00 ft | 7857.34 ft | 2 % | PASS | PHAK ch. 8; `c172_validation.rs:120` |
-| Density altitude, 5,048 ft pressure altitude at -25 C | 1232.00 ft | 1230.79 ft | 5 % | PASS | PHAK ch. 8; `c172_validation.rs:121` |
-| Density altitude, 5,718 ft pressure altitude at 70 F (chart reading) | 7700.00 ft | 7707.55 ft | 3 % | PASS | PHAK fig. 11-22, sample problem 1; `c172_validation.rs:131` |
-| Core density altitude, HPN at ISA+25 (against the same relation) | 3222.10 ft | 3222.11 ft | 1 ft | PASS | consistency; `c172_validation.rs:145` |
+| Tailplane effectiveness with power over without, T_c 0.1 | 1.098 | 1.100 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:177` |
+| Tailplane effectiveness with power over without, T_c 0.2 | 1.195 | 1.195 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:177` |
+| Tailplane effectiveness with power over without, T_c 0.4 | 1.391 | 1.378 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:177` |
+| Tailplane effectiveness with power over without, T_c 0.7 | 1.684 | 1.640 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:177` |
+| Tailplane effectiveness with power over without, T_c 1.0 | 1.977 | 1.893 | 0.1 | CALIBRATION | NACA Report 941 eq. 5, fig. 10; `aero.rs:177` |
+| Cruise at 66 % power (105.6 bhp), 8,000 ft standard (KTAS; fuselage drag fitted) | 112.00 kt | 111.73 kt | 1.5 % | CALIBRATION | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `c172_power.rs:307` |
+| The same cruise: rpm | 2500.00 rpm | 2482.10 rpm | 2 % | PASS | C172P POH fig. 5-8, p. 5-18 (NTSB docket item 40478291); `c172_power.rs:309` |
+| Pro-spin controls give a developed spin (mean alpha above 20 deg over the last turn) | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (spin phases); POH sec. 4: spins approved, Utility category (recalled); `c172_validation.rs:1134` |
+| Turn rate in the last held turn | 200.00 deg/s | 208.73 deg/s | 40 deg/s | PASS | NASA TP-1927 (NTRS 19820008195), a 172's spins at full power; `c172_validation.rs:1144` |
+| PARE recovery stops the rotation within one turn | 1.00 | 1.00 | 0 | PASS | AFH ch. 5; POH sec. 4 spin recovery (recalled); `c172_validation.rs:1154` |
+| Height lost from the entry, through a 20 s hold, to level flight | 2500.00 ft | 2807.76 ft | 1200 ft | PASS | the 20 s hold in this test; the POH does not publish a height for that long a spin; `c172_validation.rs:1164` |
+| Altimeter at 29.92, standard day, parked on HPN 16, less the c.g. height | 439.00 ft | 438.51 ft | 3 ft | PASS | FAA NASR (HPN 16 threshold elevation); `c172_validation.rs:86` |
+| Altimeter set to QNH 30.30 on a 30.30 day | 439.00 ft | 438.51 ft | 3 ft | PASS | FAA NASR; definition of QNH; `c172_validation.rs:101` |
+| Same day, altimeter left at 29.92: reads low by | -347.00 ft | -348.99 ft | 10 ft | PASS | PHAK FAA-H-8083-25C ch. 8 (about 1 in. Hg per 1,000 ft); 29.92-30.30 by the standard relation; `c172_validation.rs:103` |
+| Density altitude, 5,048 ft pressure altitude at 30 C | 7855.00 ft | 7857.34 ft | 2 % | PASS | PHAK ch. 8; `c172_validation.rs:122` |
+| Density altitude, 5,048 ft pressure altitude at -25 C | 1232.00 ft | 1230.79 ft | 5 % | PASS | PHAK ch. 8; `c172_validation.rs:123` |
+| Density altitude, 5,718 ft pressure altitude at 70 F (chart reading) | 7700.00 ft | 7707.55 ft | 3 % | PASS | PHAK fig. 11-22, sample problem 1; `c172_validation.rs:133` |
+| Core density altitude, HPN at ISA+25 (against the same relation) | 3222.17 ft | 3222.18 ft | 1 ft | PASS | consistency; `c172_validation.rs:147` |
 | Rated power, 2700 rpm, full throttle, best-power mixture, sea level static | 160.00 hp | 159.99 hp | 0.5 hp | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: O-320-D2J, 2700 rpm (160 hp); `c172_validation.rs:561` |
-| Mechanical efficiency at rated power (brake over indicated) | 0.90 | 0.90 | 0.005 | CALIBRATION | FAA-H-8083-32B ch. 1: approaches 90 percent (sets the friction scale); `c172_validation.rs:575` |
-| Full-throttle power lapse, 2700 rpm, 4,000 to 12,000 ft standard, worst of 3, of sea-level power | 0.00 % | -2.76 % | 4 % | PASS | Gagg and Farrar, SAE 340096 (1934): (sigma - 0.117) / 0.883; `c172_validation.rs:601` |
-| Full-throttle manifold pressure, 2700 rpm, sea level static | 28.92 in. Hg | 28.64 in. Hg | 0.4 in. Hg | CALIBRATION | PHAK ch. 7 (below ambient when running); a loss of about 1 in. Hg (ESTIMATE, throttle bore); `c172_validation.rs:612` |
+| Mechanical efficiency at rated power (brake over indicated) | 0.90 | 0.90 | 0.005 | CALIBRATION | FAA-H-8083-32B ch. 1: approaches 90 percent (sets the friction scale); `c172_validation.rs:586` |
+| Full-throttle power lapse, 2700 rpm, 4,000 to 12,000 ft standard, worst of 3, of sea-level power | 0.00 % | -2.37 % | 4 % | PASS | Gagg and Farrar, SAE 340096 (1934): (sigma - 0.117) / 0.883; `c172_validation.rs:620` |
+| Full-throttle manifold pressure, 2700 rpm, sea level static | 28.92 in. Hg | 28.94 in. Hg | 0.4 in. Hg | CALIBRATION | PHAK ch. 7 (below ambient when running); a loss of about 1 in. Hg (ESTIMATE, throttle bore); `c172_validation.rs:631` |
 | Fuel flow at 100 % power, best-power mixture | 13.70 gal/h | 13.73 gal/h | 0.2 gal/h | CALIBRATION | Lycoming 60297-30 fig. 3-10; `c172_validation.rs:626` |
 | Minimum fuel flow at 75 % power, 2500 rpm | 8.80 gal/h | 8.54 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10; `c172_validation.rs:642` |
 | Minimum fuel flow at 60 % power, 2500 rpm | 7.00 gal/h | 7.24 gal/h | 10 % | PASS | Lycoming 60297-30 fig. 3-10; `c172_validation.rs:642` |
-| Lift increase on lowering 10 deg of flap (the balloon), CL | 0.25 | 0.19 | 0.25 | PASS | AFH ch. 9: initial flap balloons (sign; magnitude not published); `c172_validation.rs:451` |
-| Pitch attitude rises when 30 deg of flap runs out, controls held | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (balloon, pitch up); `c172_validation.rs:488` |
-| The aircraft climbs (balloons) as the flaps run out | 1.00 | 1.00 | 0 | PASS | AFH ch. 9; `c172_validation.rs:498` |
-| Induced drag reduction, wing at h = b x 1 | 1.40 % | 0.00 % | 1.5 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect); `c172_validation.rs:190` |
-| Induced drag reduction, wing at h = b x 0.25 | 23.50 % | 23.10 % | 2 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect); `c172_validation.rs:190` |
-| Induced drag reduction, wing at h = b x 0.1 | 47.60 % | 48.49 % | 2 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect); `c172_validation.rs:190` |
-| Airframe induced-drag reduction at CL 0.8, wing at b x 0.25 | 23.50 % | 23.14 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included; `c172_validation.rs:235` |
-| Airframe induced-drag reduction at CL 0.8, wing at b x 0.1 | 47.60 % | 47.91 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included; `c172_validation.rs:235` |
+| Lift increase on lowering 10 deg of flap (the balloon), CL | 0.25 | 0.18 | 0.25 | PASS | AFH ch. 9: initial flap balloons (sign; magnitude not published); `c172_validation.rs:453` |
+| Pitch attitude rises when 30 deg of flap runs out, controls held | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (balloon, pitch up); `c172_validation.rs:490` |
+| The aircraft climbs (balloons) as the flaps run out | 1.00 | 1.00 | 0 | PASS | AFH ch. 9; `c172_validation.rs:500` |
+| Induced drag reduction, wing at h = b x 1 | 1.40 % | 0.00 % | 1.5 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect); `c172_validation.rs:192` |
+| Induced drag reduction, wing at h = b x 0.25 | 23.50 % | 23.10 % | 2 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect); `c172_validation.rs:192` |
+| Induced drag reduction, wing at h = b x 0.1 | 47.60 % | 48.49 % | 2 % | PASS | PHAK FAA-H-8083-25C ch. 5 (ground effect); `c172_validation.rs:192` |
+| Airframe induced-drag reduction at CL 0.8, wing at b x 0.25 | 23.50 % | 22.69 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included; `c172_validation.rs:237` |
+| Airframe induced-drag reduction at CL 0.8, wing at b x 0.1 | 47.60 % | 46.72 % | 6 % | PASS | PHAK ch. 5; tail and fuselage included; `c172_validation.rs:237` |
 | Landing ground roll, flaps 30, maximum braking, S.L. 15 C | 520.00 ft | 573.23 ft | 15 % | PASS | POH fig. 5-10 (recalled); the Information Manual p. ii prints 540 ft, sea level, standard day (NTSB docket item 40175286); `c172_validation.rs:1322` |
-| Wet runway lengthens the landing roll (ratio above 1.2) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (wet runways, reduced braking); `c172_validation.rs:1332` |
-| Landing, calm: the flight continues (no crash) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1288` |
-| Landing, calm: no strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1289` |
-| Landing, calm: sink rate at touchdown under 400 ft/min | 0.00 ft/min | 119.15 ft/min | 400 ft/min | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1291` |
-| Landing, calm: on the centreline within 3 m | 0.00 m | 0.19 m | 3 m | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1301` |
-| Landing, calm: crab at touchdown within 3 deg | 0.00 deg | 0.21 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1302` |
-| Landing, calm: drift at touchdown within 1 m/s | 0.00 m/s | 0.01 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1303` |
-| Landing, 15 kt crosswind from the right: the flight continues (no crash) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1288` |
-| Landing, 15 kt crosswind from the right: no strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1289` |
-| Landing, 15 kt crosswind from the right: sink rate at touchdown under 400 ft/min | 0.00 ft/min | 116.56 ft/min | 400 ft/min | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1291` |
-| Landing, 15 kt crosswind from the right: on the centreline within 3 m | 0.00 m | 0.73 m | 3 m | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1301` |
-| Landing, 15 kt crosswind from the right: crab at touchdown within 3 deg | 0.00 deg | -1.50 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1302` |
-| Landing, 15 kt crosswind from the right: drift at touchdown within 1 m/s | 0.00 m/s | 0.47 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1303` |
-| Wing-low crosswind landing: the upwind main touches first | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1306` |
-| Static rpm, full throttle, sea level standard | 2360.00 rpm | 2336.09 rpm | 30 rpm | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: 2300-2420; `c172_validation.rs:669` |
-| Idle rpm, throttle closed, full rich | 650.00 rpm | 604.39 rpm | 50 rpm | CALIBRATION | POH (recalled, about 600-700); `c172_validation.rs:686` |
+| Wet runway lengthens the landing roll (ratio above 1.2) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (wet runways, reduced braking); `c172_validation.rs:1371` |
+| Landing, calm: the flight continues (no crash) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1335` |
+| Landing, calm: no strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1336` |
+| Landing, calm: sink rate at touchdown under 400 ft/min | 0.00 ft/min | 95.15 ft/min | 400 ft/min | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1338` |
+| Landing, calm: on the centreline within 3 m | 0.00 m | 2.15 m | 3 m | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1348` |
+| Landing, calm: crab at touchdown within 3 deg | 0.00 deg | -0.14 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1349` |
+| Landing, calm: drift at touchdown within 1 m/s | 0.00 m/s | 0.50 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1350` |
+| Landing, 15 kt crosswind from the right: the flight continues (no crash) | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1335` |
+| Landing, 15 kt crosswind from the right: no strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1336` |
+| Landing, 15 kt crosswind from the right: sink rate at touchdown under 400 ft/min | 0.00 ft/min | 181.37 ft/min | 400 ft/min | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1338` |
+| Landing, 15 kt crosswind from the right: on the centreline within 3 m | 0.00 m | 0.85 m | 3 m | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1348` |
+| Landing, 15 kt crosswind from the right: crab at touchdown within 3 deg | 0.00 deg | -0.88 deg | 3 deg | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1349` |
+| Landing, 15 kt crosswind from the right: drift at touchdown within 1 m/s | 0.00 m/s | 0.38 m/s | 1 m/s | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1350` |
+| Wing-low crosswind landing: the upwind main touches first | 1.00 | 1.00 | 0 | PASS | AFH ch. 9 (crosswind landing); 1981 Model 172P Information Manual p. 4-20: direct crosswinds of 15 knots demonstrated (NTSB docket item 40175286); `c172_validation.rs:1353` |
+| Static rpm, full throttle, sea level standard | 2360.00 rpm | 2369.24 rpm | 30 rpm | CALIBRATION | TCDS 3A12 Rev. 89 p. 14: 2300-2420; `c172_validation.rs:692` |
+| Idle rpm, throttle closed, full rich | 650.00 rpm | 662.58 rpm | 50 rpm | CALIBRATION | POH (recalled, about 600-700); `c172_validation.rs:709` |
 | Magneto drop at an 1800 rpm run-up (within the 125 rpm limit) | 75.00 rpm | 69.04 rpm | 50 rpm | CALIBRATION | POH p. 4-13, Magneto Check: drop not to exceed 125 RPM (NTSB docket item 7890077); 75 rpm is a CHOSEN target inside it; `c172_validation.rs:719` |
-| Carburettor heat at the run-up: rpm drops | 1.00 | 1.00 | 0 | PASS | PHAK ch. 7 (carburetor heat decreases power); AFH ch. 2; `c172_validation.rs:731` |
-| Normal rotation (to 8 deg at 55 KIAS): no tail strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 5 (normal take-off); `c172_validation.rs:2029` |
-| Half stick held through lift-off: the tail strikes (event recorded) | 1.00 | 1.00 | 0 | PASS | what the model does; `c172_validation.rs:2039` |
-| Engine failure armed at 400 ft: runs below, stops above | 1.00 | 1.00 | 0 | PASS | scenario semantics; `c172_validation.rs:1515` |
-| Failed engine at about 65 KIAS: the propeller windmills | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (engine failure; the propeller windmills); `c172_validation.rs:1525` |
-| The failure is reported | 1.00 | 1.00 | 0 | PASS | snapshot failed_systems; `c172_validation.rs:1535` |
-| Pitot blocked, drain open: the airspeed reads zero | 0.00 kt | 0.00 kt | 1 kt | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1560` |
-| Pitot and drain blocked: the airspeed rises in a climb (acts as an altimeter) | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1577` |
-| Static blocked: the altimeter freezes | 0.00 ft | 0.00 ft | 1 ft | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1598` |
-| Static blocked: the VSI reads zero | 0.00 ft/min | 0.00 ft/min | 20 ft/min | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1599` |
-| Static blocked: the airspeed reads low in a climb | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1600` |
-| Vacuum failed 5 min ago: the attitude indicator's bank is off by more than 5 deg | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1622` |
-| Alternator failed: the ammeter shows a discharge | 1.00 | 1.00 | 0 | PASS | POH pp. 3-16, 3-17, Electrical Power Supply System Malfunctions: low-voltage light and ammeter discharge (NTSB docket item 40423206); `c172_validation.rs:1637` |
-| Left flap jammed, 30 selected: the left stays up, the aircraft rolls left | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (asymmetric flaps); `c172_validation.rs:1656` |
-| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 760.78 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1503` |
-| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1706.38 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1504` |
-| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1437.77 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1505` |
-| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2737.63 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1506` |
-| Hot and high over sea level, ground roll ratio | 1.82 | 1.89 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1507` |
-| Dry grass over paved, ground roll ratio | 1.15 | 1.15 | 0.02 | CALIBRATION | PHAK fig. 11-24 note 3: +15 %; `c172_validation.rs:1483` |
-| 9 kt headwind over calm, ground roll ratio | 0.90 | 0.76 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt; `c172_validation.rs:1518` |
-| Stall, flaps 0, 2400 lb, static CLmax 1.50: KCAS | 51.00 kt | 52.06 kt | 2.5 kt | CALIBRATION | 1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286); `c172_validation.rs:398` |
-| Stall, flaps 0: indicated, through the airspeed calibration | 44.00 kt | 45.59 kt | 3 kt | CALIBRATION | POH fig. 5-3, 5-1 (recalled); `c172_validation.rs:408` |
-| Stall, flaps 10, 2400 lb, static CLmax 1.56: KCAS | 48.00 kt | 51.08 kt | 2.5 kt | **MISS** | POH fig. 5-3 (recalled); `c172_validation.rs:398` |
-| Stall, flaps 10: indicated, through the airspeed calibration | 35.00 kt | 43.46 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled); `c172_validation.rs:408` |
-| Stall, flaps 30, 2400 lb, static CLmax 1.72: KCAS | 46.00 kt | 48.70 kt | 2.5 kt | **MISS** | 1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286); `c172_validation.rs:398` |
-| Stall, flaps 30: indicated, through the airspeed calibration | 33.00 kt | 42.43 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled); `c172_validation.rs:408` |
-| Track minus air-relative course, 20 kt direct crosswind | 9.97 deg | 9.81 deg | 0.5 deg | PASS | wind triangle (asin Vw / TAS); `c172_validation.rs:289` |
-| Altimeter reading at 5,000 ft true, ISA+20, set to QNH | 4629.63 ft | 4669.39 ft | 1 % | PASS | 4 % per 10 C rule (ICAO cold-temperature correction, used warm); `c172_validation.rs:166` |
-| Rate of climb at Vy, 500 ft standard, 2,400 lb | 677.50 ft/min | 653.62 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291); `c172_validation.rs:1858` |
-| Rate of climb at Vy, 4000 ft standard, 2,400 lb | 515.00 ft/min | 510.18 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291); `c172_validation.rs:1858` |
-| Rate of climb at Vy, 8000 ft standard, 2,400 lb | 330.00 ft/min | 294.80 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291); `c172_validation.rs:1858` |
-| Rate of climb at Vy, 12000 ft standard, 2,400 lb | 145.00 ft/min | 90.98 ft/min | 15 % | **MISS** | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291); `c172_validation.rs:1858` |
-| Same throttle: rpm higher at 110 KIAS than at 70 | 1.00 | 1.00 | 0 | PASS | AFH ch. 2 (fixed-pitch propeller); `c172_validation.rs:1877` |
-| Full-power climb at Vy: right rudder centres the ball | 1.00 | 1.00 | 0 | PASS | AFH ch. 3 (left-turning tendencies); `c172_validation.rs:1895` |
-| Torque reaction rolls left | 1.00 | 1.00 | 0 | PASS | PHAK ch. 5 (torque reaction); `c172_validation.rs:1905` |
-| P-factor yaws left at climb angle of attack | 1.00 | 1.00 | 0 | PASS | PHAK ch. 5 (asymmetric loading); `c172_validation.rs:1915` |
-| Left tank dry and selected: the engine stops | 0.00 | 0.00 | 0 | PASS | POH sec. 3 (recalled): fuel starvation; `c172_validation.rs:1929` |
-| Selector to BOTH: it restarts windmilling at 80 KIAS | 1.00 | 1.00 | 0 | PASS | POH p. 3-4, Engine Failure During Flight: fuel selector BOTH, mixture RICH, ignition BOTH (NTSB docket item 7890077); `c172_validation.rs:1939` |
-| Glide ratio at 65 KIAS, propeller windmilling | 9.00 :1 | 9.56 :1 | 1 :1 | PASS | POH p. 3-4: 65 KIAS (NTSB docket item 7890077); the ratio about 9:1 from POH fig. 3-1 (recalled); AFH ch. 17; `c172_validation.rs:1959` |
-| A stopped propeller glides farther than a windmilling one | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (windmilling drag); `c172_validation.rs:1969` |
-| Stall flaps up, power off, forward c.g.: KCAS | 51.00 kt | 50.60 kt | 3 kt | PASS | 1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286); `c172_validation.rs:897` |
-| Stall flaps up: KIAS | 44.00 kt | 43.65 kt | 4 kt | PASS | POH fig. 5-3 (recalled); `c172_validation.rs:898` |
-| Stall warning margin, flaps up | 7.50 kt | 8.09 kt | 2.5 kt | CALIBRATION | POH sec. 7: 5 to 10 kt (recalled); `c172_validation.rs:899` |
-| The nose drops at the break, flaps up | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics); `c172_validation.rs:909` |
-| Height lost in the textbook recovery, flaps up | 230.00 ft | 194.00 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled); `c172_validation.rs:919` |
-| Stall flaps 30, power off, forward c.g.: KCAS | 46.00 kt | 47.57 kt | 3 kt | PASS | 1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286); `c172_validation.rs:897` |
-| Stall flaps 30: KIAS | 33.00 kt | 40.81 kt | 4 kt | **MISS** | POH fig. 5-3 (recalled); `c172_validation.rs:898` |
-| Stall warning margin, flaps 30 | 7.50 kt | 8.73 kt | 2.5 kt | PASS | POH sec. 7: 5 to 10 kt (recalled); `c172_validation.rs:899` |
-| The nose drops at the break, flaps 30 | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (stall characteristics); `c172_validation.rs:909` |
-| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 131.97 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled); `c172_validation.rs:919` |
-| Coordinated stall: wing drop small | 0.00 deg | 3.06 deg | 10 deg | PASS | AFH ch. 5; `c172_validation.rs:930` |
-| Uncoordinated (right rudder) stall: the right wing drops past 15 deg | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (cross-control stall); `c172_validation.rs:931` |
-| Power-on stall speed below power-off | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (power-on stalls); `c172_validation.rs:941` |
-| Power-on stall, ball centred: wing drop within 30 deg | 0.00 deg | -111.91 deg | 30 deg | **MISS** | POH: conventional stall characteristics (recalled); `c172_validation.rs:951` |
-| Turbulence RMS u, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:316` |
-| Turbulence RMS v, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:316` |
-| Turbulence RMS w, moderate, 300 ft | 1.54 m/s | 1.56 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:316` |
-| Turbulence spectrum of w at 0.05 Hz | 1.92 m^2/s^2 per rad/s | 1.87 m^2/s^2 per rad/s | 25 % | PASS | Dryden (NTRS 20190000875 eq. 3); `c172_validation.rs:351` |
-| Turbulence spectrum of w at 0.3 Hz | 0.26 m^2/s^2 per rad/s | 0.25 m^2/s^2 per rad/s | 25 % | PASS | Dryden (NTRS 20190000875 eq. 3); `c172_validation.rs:351` |
-| Turbulence spectrum of w at 1.5 Hz | 0.01 m^2/s^2 per rad/s | 0.01 m^2/s^2 per rad/s | 25 % | PASS | Dryden (NTRS 20190000875 eq. 3); `c172_validation.rs:351` |
-| Category: Reference loading (two front, two rear, 28 lb bags, full fuel) | 1.00 | 1.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories; `c172_validation.rs:1741` |
-| Category: Pilot only, 15 gal a side | 0.00 | 0.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories; `c172_validation.rs:1741` |
-| Category: Four adults and full baggage: overweight | 2.00 | 2.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories; `c172_validation.rs:1741` |
-| Category: Two in the back, full baggage, little fuel: aft of the envelope | 2.00 | 2.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories; `c172_validation.rs:1741` |
-| Overweight shows the weight limit | 16.00 | 16.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: 2,400 lb; `c172_validation.rs:1753` |
-| Aft of the envelope shows the c.g. limit | 32.00 | 32.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15; `c172_validation.rs:1764` |
-| Forward c.g. needs more nose-up elevator than aft at 70 KIAS | 1.00 | 1.00 | 0 | PASS | PHAK ch. 10 (effects of c.g. position); `c172_validation.rs:1778` |
+| Carburettor heat at the run-up: rpm drops | 1.00 | 1.00 | 0 | PASS | PHAK ch. 7 (carburetor heat decreases power); AFH ch. 2; `c172_validation.rs:755` |
+| Normal rotation (to 8 deg at 55 KIAS): no tail strike | 0.00 | 0.00 | 0 | PASS | AFH ch. 5 (normal take-off); `c172_validation.rs:2078` |
+| Half stick held through lift-off: the tail strikes (event recorded) | 1.00 | 1.00 | 0 | PASS | what the model does; `c172_validation.rs:2088` |
+| Engine failure armed at 400 ft: runs below, stops above | 1.00 | 1.00 | 0 | PASS | scenario semantics; `c172_validation.rs:1555` |
+| Failed engine at about 65 KIAS: the propeller windmills | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (engine failure; the propeller windmills); `c172_validation.rs:1565` |
+| The failure is reported | 1.00 | 1.00 | 0 | PASS | snapshot failed_systems; `c172_validation.rs:1575` |
+| Pitot blocked, drain open: the airspeed reads zero | 0.00 kt | 0.00 kt | 1 kt | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1600` |
+| Pitot and drain blocked: the airspeed rises in a climb (acts as an altimeter) | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1617` |
+| Static blocked: the altimeter freezes | 0.00 ft | 0.00 ft | 1 ft | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1638` |
+| Static blocked: the VSI reads zero | 0.00 ft/min | 0.00 ft/min | 20 ft/min | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1639` |
+| Static blocked: the airspeed reads low in a climb | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1640` |
+| Vacuum failed 5 min ago: the attitude indicator's bank is off by more than 5 deg | 1.00 | 1.00 | 0 | PASS | PHAK ch. 8 (blocked pitot-static systems; gyros); `c172_validation.rs:1662` |
+| Alternator failed: the ammeter shows a discharge | 1.00 | 1.00 | 0 | PASS | POH pp. 3-16, 3-17, Electrical Power Supply System Malfunctions: low-voltage light and ammeter discharge (NTSB docket item 40423206); `c172_validation.rs:1681` |
+| Left flap jammed, 30 selected: the left stays up, the aircraft rolls left | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (asymmetric flaps); `c172_validation.rs:1700` |
+| Short-field take-off ground roll, S.L. 15 C | 892.50 ft | 888.91 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1518` |
+| Short-field take-off over 50 ft, S.L. 15 C | 1627.50 ft | 1611.89 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1519` |
+| Short-field take-off ground roll, 5,000 ft 30 C | 1620.00 ft | 1491.81 ft | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1520` |
+| Short-field take-off over 50 ft, 5,000 ft 30 C | 3160.00 ft | 2680.75 ft | 15 % | **MISS** | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1521` |
+| Hot and high over sea level, ground roll ratio | 1.82 | 1.68 | 15 % | PASS | PHAK FAA-H-8083-25C fig. 11-24 (short field, flaps 10, 2,400 lb); `c172_validation.rs:1522` |
+| Dry grass over paved, ground roll ratio | 1.15 | 1.17 | 0.02 | CALIBRATION | PHAK fig. 11-24 note 3: +15 %; `c172_validation.rs:1523` |
+| 9 kt headwind over calm, ground roll ratio | 0.90 | 0.81 | 0.04 | **MISS** | PHAK fig. 11-24 note 2: -10 % per 9 kt; `c172_validation.rs:1533` |
+| Stall, flaps 0, 2400 lb, static CLmax 1.49: KCAS | 51.00 kt | 52.27 kt | 2.5 kt | CALIBRATION | 1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286); `c172_validation.rs:400` |
+| Stall, flaps 0: indicated, through the airspeed calibration | 44.00 kt | 45.91 kt | 3 kt | CALIBRATION | POH fig. 5-3, 5-1 (recalled); `c172_validation.rs:410` |
+| Stall, flaps 10, 2400 lb, static CLmax 1.54: KCAS | 48.00 kt | 51.45 kt | 2.5 kt | **MISS** | POH fig. 5-3 (recalled); `c172_validation.rs:400` |
+| Stall, flaps 10: indicated, through the airspeed calibration | 35.00 kt | 44.08 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled); `c172_validation.rs:410` |
+| Stall, flaps 30, 2400 lb, static CLmax 1.73: KCAS | 46.00 kt | 48.48 kt | 2.5 kt | PASS | 1981 Model 172P Information Manual p. ii, Performance - Specifications: stall speed (KCAS), power off, flaps up 51 kt, flaps down 46 kt (NTSB docket item 40175286); `c172_validation.rs:400` |
+| Stall, flaps 30: indicated, through the airspeed calibration | 33.00 kt | 42.12 kt | 3 kt | **MISS** | POH fig. 5-3, 5-1 (recalled); `c172_validation.rs:410` |
+| Track minus air-relative course, 20 kt direct crosswind | 9.73 deg | 9.59 deg | 0.5 deg | PASS | wind triangle (asin Vw / TAS); `c172_validation.rs:291` |
+| Altimeter reading at 5,000 ft true, ISA+20, set to QNH | 4629.63 ft | 4669.39 ft | 1 % | PASS | 4 % per 10 C rule (ICAO cold-temperature correction, used warm); `c172_validation.rs:168` |
+| Rate of climb at Vy, 500 ft standard, 2,400 lb | 677.50 ft/min | 663.34 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291); `c172_validation.rs:1906` |
+| Rate of climb at Vy, 4000 ft standard, 2,400 lb | 515.00 ft/min | 531.58 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291); `c172_validation.rs:1906` |
+| Rate of climb at Vy, 8000 ft standard, 2,400 lb | 330.00 ft/min | 359.18 ft/min | 15 % | PASS | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291); `c172_validation.rs:1906` |
+| Rate of climb at Vy, 12000 ft standard, 2,400 lb | 145.00 ft/min | 193.63 ft/min | 15 % | **MISS** | C172P POH fig. 5-7, p. 5-17 (NTSB docket item 40478291); `c172_validation.rs:1906` |
+| Same throttle: rpm higher at 110 KIAS than at 70 | 1.00 | 1.00 | 0 | PASS | AFH ch. 2 (fixed-pitch propeller); `c172_validation.rs:1926` |
+| Full-power climb at Vy: right rudder centres the ball | 1.00 | 1.00 | 0 | PASS | AFH ch. 3 (left-turning tendencies); `c172_validation.rs:1944` |
+| Torque reaction rolls left | 1.00 | 1.00 | 0 | PASS | PHAK ch. 5 (torque reaction); `c172_validation.rs:1954` |
+| P-factor yaws left at climb angle of attack | 1.00 | 1.00 | 0 | PASS | PHAK ch. 5 (asymmetric loading); `c172_validation.rs:1964` |
+| Left tank dry and selected: the engine stops | 0.00 | 0.00 | 0 | PASS | POH sec. 3 (recalled): fuel starvation; `c172_validation.rs:1978` |
+| Selector to BOTH: it restarts windmilling at 80 KIAS | 1.00 | 1.00 | 0 | PASS | POH p. 3-4, Engine Failure During Flight: fuel selector BOTH, mixture RICH, ignition BOTH (NTSB docket item 7890077); `c172_validation.rs:1988` |
+| Glide ratio at 65 KIAS, propeller windmilling | 9.11 :1 | 9.48 :1 | 1 :1 | PASS | POH p. 3-4: 65 KIAS (NTSB docket item 7890077); the ratio about 9:1 from POH fig. 3-1 (recalled); AFH ch. 17; `c172_validation.rs:2008` |
+| A stopped propeller glides farther than a windmilling one | 1.00 | 1.00 | 0 | PASS | AFH ch. 17 (windmilling drag); `c172_validation.rs:2018` |
+| Stall warning margin, flaps up | 7.50 kt | 5.88 kt | 2.5 kt | CALIBRATION | POH sec. 7: 5 to 10 kt (recalled); `c172_validation.rs:924` |
+| Height lost in the textbook recovery, flaps up | 230.00 ft | 173.27 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled); `c172_validation.rs:934` |
+| Stall warning margin, flaps 30 | 7.50 kt | 9.76 kt | 2.5 kt | PASS | POH sec. 7: 5 to 10 kt (recalled); `c172_validation.rs:924` |
+| Forward c.g., idle, wheel on its stop: it mushes, the nose does not break | 0.00 deg | 0.00 deg | 3 deg | PASS | NASA TP-1927 (NTRS 19820008195) p. 12 and fig. 13: no stall at idle at 22.7 % chord; `c172_validation.rs:949` |
+| Maximum lift that the jet adds, flaps up, thrust 0.14 q S | 0.0991 | 0.0791 | 0.05 | CALIBRATION | NASA TN D-7149 (NTRS 19730016341) fig. 45, p. 138, less the thrust's own lift; `flight_172.rs:452` |
+| Maximum lift that the jet adds, flaps up, thrust 0.3 q S | 0.1323 | 0.1448 | 0.05 | CALIBRATION | NASA TN D-7149 (NTRS 19730016341) fig. 45, p. 138, less the thrust's own lift; `flight_172.rs:452` |
+| Directional stability that power adds, 8 deg, thrust 0.3 q S | 0.0000 1/deg | 0.0002 1/deg | 0.0005 1/deg | PASS | NASA TN D-7149 (NTRS 19730016341) figs. 54 and 55, p. 148-149: power did not raise it; `flight_172.rs:472` |
+| Right rudder that full power asks for, flaps up, 52 kt | 4.3000 deg | 4.9581 deg | 1 deg | PASS | NASA TP-1636 (NTRS 19800016850) fig. 21(b), p. 67 (150 hp); `flight_172.rs:288` |
+| Dutch roll period, 105 kt, controls fixed | 2.7500 s | 2.9553 s | 15 % | PASS | NASA TP-1636 (NTRS 19800016850) table VI, p. 26; `flight_172.rs:406` |
+| Dutch roll damping ratio, 105 kt, controls fixed | 0.3450 | 0.2820 | 0.08 | PASS | NASA TP-1636 (NTRS 19800016850) table VI, p. 26; `flight_172.rs:407` |
+| Spiral, 105 kt: growth of a bank left alone (nearly neutral: half or double in 20 s or more) | -0.0310 1/s | -0.0209 1/s | 0.04 1/s | PASS | NASA TP-1636 (NTRS 19800016850) fig. 20(a), p. 62; `flight_172.rs:419` |
+| Right rudder that full power asks for, flaps up, 74 kt | 3.3000 deg | 3.5369 deg | 1 deg | PASS | NASA TP-1636 (NTRS 19800016850) fig. 21(b), p. 67 (150 hp); `flight_172.rs:288` |
+| Dutch roll period, 70 kt, controls fixed | 4.0000 s | 3.9505 s | 15 % | PASS | NASA TP-1636 (NTRS 19800016850) table VI, p. 26; `flight_172.rs:406` |
+| Dutch roll damping ratio, 70 kt, controls fixed | 0.3000 | 0.3158 | 0.08 | PASS | NASA TP-1636 (NTRS 19800016850) table VI, p. 26; `flight_172.rs:407` |
+| Spiral, 70 kt: growth of a bank left alone (nearly neutral: half or double in 20 s or more) | 0.0380 1/s | 0.0034 1/s | 0.04 1/s | PASS | NASA TP-1636 (NTRS 19800016850) fig. 20(c), p. 64; `flight_172.rs:419` |
+| Right rudder that full power asks for, flaps up, 90 kt | 1.9000 deg | 2.6690 deg | 1 deg | PASS | NASA TP-1636 (NTRS 19800016850) fig. 21(b), p. 67 (150 hp); `flight_172.rs:288` |
+| Sideslip at 99 kt: bank per degree | 1.3500 deg/deg | 1.2679 deg/deg | 25 % | PASS | NASA TP-1636 (NTRS 19800016850) fig. 18(a), p. 53; `flight_172.rs:381` |
+| Sideslip at 99 kt: aileron per degree, both sides together | 0.7800 deg/deg | 0.7774 deg/deg | 25 % | PASS | NASA TP-1636 (NTRS 19800016850) fig. 18(a), p. 53; `flight_172.rs:382` |
+| Sideslip at 99 kt: rudder per degree | 1.0000 deg/deg | 0.7423 deg/deg | 30 % | PASS | NASA TP-1636 (NTRS 19800016850) fig. 18(a), p. 53; `flight_172.rs:392` |
+| Sideslip at 63 kt: bank per degree | 0.6000 deg/deg | 0.5472 deg/deg | 25 % | PASS | NASA TP-1636 (NTRS 19800016850) fig. 18(a), p. 53; `flight_172.rs:381` |
+| Sideslip at 63 kt: aileron per degree, both sides together | 0.7000 deg/deg | 0.8004 deg/deg | 25 % | PASS | NASA TP-1636 (NTRS 19800016850) fig. 18(a), p. 53; `flight_172.rs:382` |
+| Sideslip at 63 kt: rudder per degree | 0.7500 deg/deg | 0.6591 deg/deg | 30 % | PASS | NASA TP-1636 (NTRS 19800016850) fig. 18(a), p. 53; `flight_172.rs:392` |
+| Down elevator that full flap asks for at the same lift, level flight | 10.9060 deg | 7.2461 deg | 4 deg | PASS | NASA TP-1636 (NTRS 19800016850) fig. 11, p. 41-42, c.g. at 28.8 %: 13.3 deg for 40 deg of flap, scaled by NACA Report 664's shift of zero lift to 30; `flight_172.rs:305` |
+| Stall held 8 s, idle, 950 kg: least speed | 47.5000 KCAS | 46.7286 KCAS | 2 KCAS | CALIBRATION | NASA TP-1636 (NTRS 19800016850) fig. 23(b), p. 74; `flight_172.rs:203` |
+| Stall held 8 s, idle: greatest angle of attack | 18.0000 deg | 19.6017 deg | 3 deg | PASS | NASA TP-1636 (NTRS 19800016850) fig. 23(b), p. 74; `flight_172.rs:204` |
+| Stall held 8 s, idle: bank reached, controls still | 48.0000 deg | 54.0161 deg | 20 deg | PASS | NASA TP-1636 (NTRS 19800016850) fig. 23(b), p. 74; `flight_172.rs:205` |
+| Stall held 8 s, idle: greatest roll rate | 10.0000 deg/s | 11.1584 deg/s | 6 deg/s | PASS | NASA TP-1636 (NTRS 19800016850) fig. 23(b), p. 74; `flight_172.rs:206` |
+| Stall held 8 s, full power, 950 kg: least speed | 41.5000 KCAS | 42.3792 KCAS | 2 KCAS | PASS | NASA TP-1636 (NTRS 19800016850) fig. 23(c), p. 75; `flight_172.rs:208` |
+| Stall held 8 s, full power: greatest angle of attack | 20.0000 deg | 19.3298 deg | 3 deg | PASS | NASA TP-1636 (NTRS 19800016850) fig. 23(c), p. 75; `flight_172.rs:209` |
+| Stall held 8 s, full power: bank reached, controls still | 38.0000 deg | 59.0107 deg | 20 deg | **MISS** | NASA TP-1636 (NTRS 19800016850) fig. 23(c), p. 75; `flight_172.rs:210` |
+| Stall held 8 s, full power: greatest roll rate | 19.0000 deg/s | 6.4107 deg/s | 10 deg/s | **MISS** | NASA TP-1636 (NTRS 19800016850) fig. 23(c), p. 75; `flight_172.rs:211` |
+| Idle, c.g. forward, 24 deg of up elevator held 15 s: greatest angle of attack (it does not stall) | 17.0000 deg | 15.7919 deg | 2 deg | PASS | NASA TP-1927 (NTRS 19820008195) fig. 6, p. 7-8; `flight_172.rs:213` |
+| Idle, c.g. forward, 24 deg of up elevator held 15 s: bank | 0.0000 deg | 0.3302 deg | 5 deg | PASS | NASA TP-1927 (NTRS 19820008195) fig. 6, p. 7-8; `flight_172.rs:223` |
+| Full power, elevator pulled up 25 deg and held: greatest angle of attack | 21.0000 deg | 22.6366 deg | 3 deg | PASS | NASA TP-1927 (NTRS 19820008195) fig. 7, p. 7-8; `flight_172.rs:225` |
+| Full power, elevator pulled up 25 deg and held: greatest roll rate | 31.0000 deg/s | 45.8988 deg/s | 15 deg/s | PASS | NASA TP-1927 (NTRS 19820008195) fig. 7, p. 7-8; `flight_172.rs:235` |
+| Full power, elevator pulled up 25 deg and held: bank reached | 40.0000 deg | 77.9087 deg | 20 deg | **MISS** | NASA TP-1927 (NTRS 19820008195) fig. 7, p. 7-8; `flight_172.rs:245` |
+| Height lost in the textbook recovery, flaps 30 | 230.00 ft | 97.16 ft | 150 ft | PASS | POH fig. 5-3 note: up to 230 ft (recalled); `c172_validation.rs:934` |
+| Coordinated stall: wing drop small | 0.00 deg | 1.78 deg | 10 deg | PASS | AFH ch. 5; `c172_validation.rs:964` |
+| Uncoordinated (right rudder) stall: the right wing drops past 15 deg | 1.00 | 0.00 | 0 | **MISS** | AFH ch. 5 (cross-control stall); `c172_validation.rs:965` |
+| Power-on stall speed below power-off | 1.00 | 1.00 | 0 | PASS | AFH ch. 5 (power-on stalls); `c172_validation.rs:975` |
+| Power-on stall, ball centred: wing drop within 30 deg | 0.00 deg | -33.96 deg | 30 deg | **MISS** | POH: conventional stall characteristics (recalled); `c172_validation.rs:985` |
+| Turbulence RMS u, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:318` |
+| Turbulence RMS v, moderate, 300 ft | 2.18 m/s | 2.19 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:318` |
+| Turbulence RMS w, moderate, 300 ft | 1.54 m/s | 1.56 m/s | 8 % | PASS | MIL-F-8785C low-altitude intensity (as modelled); `c172_validation.rs:318` |
+| Turbulence spectrum of w at 0.05 Hz | 1.92 m^2/s^2 per rad/s | 1.87 m^2/s^2 per rad/s | 25 % | PASS | Dryden (NTRS 20190000875 eq. 3); `c172_validation.rs:353` |
+| Turbulence spectrum of w at 0.3 Hz | 0.26 m^2/s^2 per rad/s | 0.25 m^2/s^2 per rad/s | 25 % | PASS | Dryden (NTRS 20190000875 eq. 3); `c172_validation.rs:353` |
+| Turbulence spectrum of w at 1.5 Hz | 0.01 m^2/s^2 per rad/s | 0.01 m^2/s^2 per rad/s | 25 % | PASS | Dryden (NTRS 20190000875 eq. 3); `c172_validation.rs:353` |
+| Category: Reference loading (two front, two rear, 28 lb bags, full fuel) | 1.00 | 1.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories; `c172_validation.rs:1785` |
+| Category: Pilot only, 15 gal a side | 0.00 | 0.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories; `c172_validation.rs:1785` |
+| Category: Four adults and full baggage: overweight | 2.00 | 2.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories; `c172_validation.rs:1785` |
+| Category: Two in the back, full baggage, little fuel: aft of the envelope | 2.00 | 2.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: c.g. range and maximum weights, Normal and Utility categories; `c172_validation.rs:1785` |
+| Overweight shows the weight limit | 16.00 | 16.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15: 2,400 lb; `c172_validation.rs:1797` |
+| Aft of the envelope shows the c.g. limit | 32.00 | 32.00 | 0 | PASS | TCDS 3A12 Rev. 89 p. 15; `c172_validation.rs:1808` |
+| Forward c.g. needs more nose-up elevator than aft at 70 KIAS | 1.00 | 1.00 | 0 | PASS | PHAK ch. 10 (effects of c.g. position); `c172_validation.rs:1822` |
 | 12 kt crosswind take-off roll, steered: stays within 2 m of the centreline | 1.0000 | 1.0000 | 0 | PASS | AFH ch. 6 (crosswind take-off); `ground.rs:214` |
 | 12 kt crosswind take-off roll, steered: heading within 3 deg at 50 KIAS | 1.0000 | 1.0000 | 0 | PASS | AFH ch. 6; `ground.rs:222` |
 | 12 kt crosswind take-off roll: the rudder is needed | 1.0000 | 1.0000 | 0 | PASS | AFH ch. 6; `ground.rs:232` |
 | 12 kt crosswind take-off roll, feet off: leaves the centreline by more than 5 m or 10 deg | 1.0000 | 1.0000 | 0 | PASS | AFH ch. 6 (weathervaning); `ground.rs:233` |
-| Soft-field take-off, flaps 10, 2,400 lb at 44.6 in: off the runway below 55 KIAS | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:554` |
-| Soft-field take-off, flaps 10, 2,400 lb at 44.6 in: the tail stays clear and it climbs through 50 ft | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:562` |
-| Soft-field take-off, flaps 10, two aboard, 2,070 lb: off the runway below 55 KIAS | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:554` |
-| Soft-field take-off, flaps 10, two aboard, 2,070 lb: the tail stays clear and it climbs through 50 ft | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:562` |
-| Full aft stick at idle, flaps 30, at 20 KIAS: the nose wheel stays down | 1.0000 | 1.0000 | 0 | PASS | the elevator's moment against the weight ahead of the main wheels (experience: nose wheel held off to 30-35 KIAS); `ground.rs:415` |
-| Full aft stick at idle, flaps 30, at 40 KIAS: the nose wheel comes up | 1.0000 | 1.0000 | 0 | PASS | the elevator's moment against the weight ahead of the main wheels (experience: nose wheel held off to 30-35 KIAS); `ground.rs:416` |
+| Soft-field take-off, flaps 10, 2,400 lb at 44.6 in: off the runway below 55 KIAS | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:588` |
+| Soft-field take-off, flaps 10, 2,400 lb at 44.6 in: the tail stays clear and it climbs through 50 ft | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:596` |
+| Soft-field take-off, flaps 10, two aboard, 2,070 lb: off the runway below 55 KIAS | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:588` |
+| Soft-field take-off, flaps 10, two aboard, 2,070 lb: the tail stays clear and it climbs through 50 ft | 1.0000 | 1.0000 | 0 | PASS | 172P handbook p. 4-14 and checklist (normal take-off: lift nose wheel at 55 KIAS); FAA-H-8083-3C p. 6-13; `ground.rs:596` |
+| Full aft stick at idle, flaps 30, at 20 KIAS: the nose wheel stays down | 1.0000 | 1.0000 | 0 | PASS | the elevator's moment against the weight ahead of the main wheels (experience: nose wheel held off to 30-35 KIAS); `ground.rs:434` |
+| Full aft stick at idle, flaps 30, at 40 KIAS: the nose wheel comes up | 1.0000 | 1.0000 | 0 | PASS | the elevator's moment against the weight ahead of the main wheels (experience: nose wheel held off to 30-35 KIAS); `ground.rs:442` |
 | Nose wheel's share of the weight at rest, 2,400 lb at 44.59 in | 0.1463 | 0.1476 | 0.012 | PASS | statics at the attitude it stands at, the nose tyre 5.3 in below the main ones along the body; wheel base 65 in (172P handbook fig. 1-1), main wheels at 58.2 in (weighing records, UNVERIFIED); `ground.rs:375` |
 | Standing on three wheels, 2,400 lb at 44.59 in: nose up | 5.0000 deg | 4.9866 deg | 0.7 deg | PASS | NASA TP-1927 (NTRS 19820008195) fig. 1; `ground.rs:255` |
-| Full throttle on the brakes, stick full aft: the nose wheel stays on the ground | 1.0000 | 1.0000 | 0 | PASS | statics: weight and thrust line about the main wheels against the slipstream on the tail; `ground.rs:375` |
-| Full throttle, stick full aft from rest, 2,400 lb at 44.6 in: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:526` |
+| Full throttle on the brakes, stick full aft: the nose wheel stays on the ground | 1.0000 | 1.0000 | 0 | PASS | statics: weight and thrust line about the main wheels against the slipstream on the tail; `ground.rs:394` |
+| Full throttle, stick full aft from rest, 2,400 lb at 44.6 in: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:560` |
 | Full throttle, stick full aft from rest, two aboard, 2,070 lb: nose wheel still down at 3 kt | 1.0000 | 1.0000 | 0 | PASS | statics about the main wheels with the tailplane's share of the jet from NACA Report 941 eq. 5; `ground.rs:551` |
-| Full throttle, stick full aft from rest, two aboard, 2,070 lb: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:526` |
-| Full throttle, stick full aft from rest, aft limit, 2,382 lb at 47.25 in: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:526` |
-| Let go on the tail skid, engine stopped, reference loading, 44.6 in: stands on three wheels | 1.0000 | 1.0000 | 0 | PASS | statics: c.g. ahead of the main wheels at the tail-down angle; TCDS 3A12 Rev. 89 p. 15 (aft limit 47.3 in); `ground.rs:315` |
-| Let go on the tail skid, engine stopped, aft limit, 47.25 in: stands on three wheels | 1.0000 | 1.0000 | 0 | PASS | statics: c.g. ahead of the main wheels at the tail-down angle; TCDS 3A12 Rev. 89 p. 15 (aft limit 47.3 in); `ground.rs:315` |
+| Full throttle, stick full aft from rest, two aboard, 2,070 lb: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:560` |
+| Full throttle, stick full aft from rest, aft limit, 2,382 lb at 47.25 in: the nose wheel leaves before the main wheels, below 40 KIAS | 1.0000 | 1.0000 | 0 | PASS | FAA-H-8083-3C p. 6-13 (soft-field take-off: back pressure lifts the nose wheel during the roll); `ground.rs:560` |
+| Let go on the tail skid, engine stopped, reference loading, 44.6 in: stands on three wheels | 1.0000 | 1.0000 | 0 | PASS | statics: c.g. ahead of the main wheels at the tail-down angle; TCDS 3A12 Rev. 89 p. 15 (aft limit 47.3 in); `ground.rs:332` |
+| Let go on the tail skid, engine stopped, aft limit, 47.25 in: stands on three wheels | 1.0000 | 1.0000 | 0 | PASS | statics: c.g. ahead of the main wheels at the tail-down angle; TCDS 3A12 Rev. 89 p. 15 (aft limit 47.3 in); `ground.rs:332` |
 | Parked in a 25 kt crosswind, brakes off: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | statics: friction holds below its limit; `ground.rs:161` |
 | Parked in a 25 kt crosswind: the nose swings | 0.0000 deg | 0.0000 deg | 0.0001 deg | PASS | statics; `ground.rs:169` |
 | Brakes set on a 2 % slope, nose downhill: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | statics: friction holds below its limit; `ground.rs:126` |
 | Brakes set on a 2 % slope, nose uphill: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | statics: friction holds below its limit; `ground.rs:126` |
 | Brakes set on a 2 % slope, across the slope: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | statics: friction holds below its limit; `ground.rs:126` |
 | Brakes off on a 1.5 % slope: movement from 20 s to 120 s | 0.0000 mm | 0.0000 mm | 0.001 mm | PASS | rolling resistance 0.02 exceeds the slope; `ground.rs:140` |
-| Brakes off on a 3 % slope: distance rolled in 20 s | 19.6000 m | 20.3921 m | 2 m | PASS | g (slope - rolling resistance) t^2 / 2; `ground.rs:151` |
-| Full aft stick at idle, flaps 30, decelerating: nose wheel on the runway at 15 KIAS | 1.0000 | 1.0000 | 0 | PASS | statics: on the tail skid the weight is ahead of the main wheels; the elevator's moment falls with q; `ground.rs:286` |
-| Full aft stick at idle, flaps 30, decelerating: nose wheel on the runway at 11 KIAS | 1.0000 | 1.0000 | 0 | PASS | statics: on the tail skid the weight is ahead of the main wheels; the elevator's moment falls with q; `ground.rs:287` |
+| Brakes off on a 3 % slope: distance rolled in 20 s | 19.6000 m | 19.7383 m | 2 m | PASS | g (slope - rolling resistance) t^2 / 2; `ground.rs:151` |
+| Full aft stick at idle, flaps 30, decelerating: nose wheel on the runway at 15 KIAS | 1.0000 | 1.0000 | 0 | PASS | statics: on the tail skid the weight is ahead of the main wheels; the elevator's moment falls with q; `ground.rs:302` |
+| Full aft stick at idle, flaps 30, decelerating: nose wheel on the runway at 11 KIAS | 1.0000 | 1.0000 | 0 | PASS | statics: on the tail skid the weight is ahead of the main wheels; the elevator's moment falls with q; `ground.rs:303` |
 | 6.00-6 at 28 psi: eq. 23 returns the load from the solved deflection | 4366.0000 N | 4366.0000 N | 1 N | PASS | NACA TN 4110 eq. 23; `ground.rs:63` |
 | Cornering power, (L_y + h) K_lambda against the empirical formula | 20.3924 kN/rad | 20.4971 kN/rad | 4.078478600390549 kN/rad | PASS | NACA TN 4110 eqs. 82 and 83; `ground.rs:79` |
 | Side force over mu F_z, rolling at 1 deg yaw | 0.1168 | 0.1168 | 0.005 | PASS | NACA TN 4110 eqs. 79, 80; `ground.rs:103` |
@@ -2462,33 +2488,33 @@ this table from that file after a run that changes a figure.
 | Roll subsidence: time constant | 0.0805 s | 0.0709 s | 25 % | PASS | Roskam's Cessna 172 cruise table (RECALLED, UNVERIFIED: the book was not obtained; reproduced from its derivatives as quoted by Lednicer, sci.aeronautics, 2000); `linear.rs:249` |
 | Spiral: root (negative is stable) | -0.0109 1/s | -0.0208 1/s | 100 % | PASS | Roskam's Cessna 172 cruise table (RECALLED, UNVERIFIED: the book was not obtained; reproduced from its derivatives as quoted by Lednicer, sci.aeronautics, 2000); `linear.rs:250` |
 | Phugoid: natural frequency, Lanchester's sqrt(2) g / V | 0.2078 rad/s | 0.1656 rad/s | 30 % | PASS | Etkin and Reid, Dynamics of Flight, 3rd ed., sec. 6.3; `linear.rs:254` |
-| Short period, 31.6 m/s trim power: period (table VI: 1.8 and 1.82) | 1.8100 s | 1.7355 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:342` |
-| Short period, 31.6 m/s trim power: time to half (table VI: 0.295 and 0.268) | 0.2815 s | 0.3680 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:350` |
-| Short period, 40.7 m/s trim power: period (table VI: 1.58 and 1.64) | 1.6100 s | 1.4626 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:342` |
-| Short period, 40.7 m/s trim power: time to half (table VI: 0.235 and 0.217) | 0.2260 s | 0.2910 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:350` |
-| Short period, 54.2 m/s full power: period (table VI: 1.26 and 1.33) | 1.2950 s | 1.1741 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:342` |
-| Short period, 54.2 m/s full power: time to half (table VI: 0.174 and 0.16) | 0.1670 s | 0.2204 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:350` |
-| Short period, 31.6 m/s full power: period (table VI: 1.94 and 1.9) | 1.9200 s | 1.7151 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:342` |
-| Short period, 31.6 m/s full power: time to half (table VI: 0.262 and 0.241) | 0.2515 s | 0.3461 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:350` |
+| Short period, 31.6 m/s trim power: period (table VI: 1.8 and 1.82) | 1.8100 s | 2.0250 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:408` |
+| Short period, 31.6 m/s trim power: time to half (table VI: 0.295 and 0.268) | 0.2815 s | 0.2986 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:416` |
+| Short period, 40.7 m/s trim power: period (table VI: 1.58 and 1.64) | 1.6100 s | 1.8045 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:408` |
+| Short period, 40.7 m/s trim power: time to half (table VI: 0.235 and 0.217) | 0.2260 s | 0.2458 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:416` |
+| Short period, 54.2 m/s full power: period (table VI: 1.26 and 1.33) | 1.2950 s | 1.5082 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:408` |
+| Short period, 54.2 m/s full power: time to half (table VI: 0.174 and 0.16) | 0.1670 s | 0.1886 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:416` |
+| Short period, 31.6 m/s full power: period (table VI: 1.94 and 1.9) | 1.9200 s | 2.0447 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:408` |
+| Short period, 31.6 m/s full power: time to half (table VI: 0.262 and 0.241) | 0.2515 s | 0.2746 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:416` |
 | Short period, 31.6 m/s idle power | 1.9250 s | the model did not trim: NotConverged { residual: Residual { linear: 0.0008939262186560912, angular: 0.002507921168655655, attitude: 7.624349737684459e-21, engine: 3.9388782091049033e-14, lateral: 0.004739283965285626 } } | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:335` |
-| Short period, 54.2 m/s idle power: period (table VI: 1.29 and 1.36) | 1.3250 s | 1.1873 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:342` |
-| Short period, 54.2 m/s idle power: time to half (table VI: 0.197 and 0.173) | 0.1850 s | 0.2300 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:350` |
-| Dutch roll, CL 1 (31.6 m/s): period (table IX: 4.263 and 4.37) | 4.3165 s | 3.5599 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:379` |
-| Dutch roll, CL 1 (31.6 m/s): time to half (table IX: 1.495 and 1.6) | 1.5475 s | 1.3927 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:380` |
-| Roll, CL 1 (31.6 m/s): time to half (table IX: 0.162 and 0.174) | 0.1680 s | 0.0853 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:388` |
-| Spiral, CL 1 (31.6 m/s): root (table IX: 43.95 s to double and 57.98 s) | 0.0139 1/s | 0.0309 1/s | 100 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:392` |
-| Dutch roll, CL 0.6 (40.7 m/s): period (table IX: 3.402 and 3.416) | 3.4090 s | 2.9359 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:379` |
-| Dutch roll, CL 0.6 (40.7 m/s): time to half (table IX: 1.497 and 1.522) | 1.5095 s | 1.4002 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:380` |
-| Roll, CL 0.6 (40.7 m/s): time to half (table IX: 0.122 and 0.126) | 0.1240 s | 0.0659 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:388` |
-| Spiral, CL 0.6 (40.7 m/s): root (table IX: 81.27 s to half and 254.85 s) | -0.0056 1/s | 0.0006 1/s | 100 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:392` |
-| Dutch roll, CL 0.35 (54.2 m/s): period (table IX: 2.598 and 2.611) | 2.6045 s | 2.2997 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:379` |
-| Dutch roll, CL 0.35 (54.2 m/s): time to half (table IX: 1.337 and 1.382) | 1.3595 s | 1.1890 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:380` |
-| Roll, CL 0.35 (54.2 m/s): time to half (table IX: 0.092 and 0.092) | 0.0920 s | 0.0494 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:388` |
-| Spiral, CL 0.35 (54.2 m/s): root (table IX: 41.7 s to half and 46 s) | -0.0158 1/s | -0.0153 1/s | 100 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:392` |
-| Best glide, throttle closed and engine idling | 9.00 :1 | 10.35 :1 | 1 :1 | **MISS** | POH sec. 3 fig. 3-1 (recalled); at 68 kt; `performance.rs:129` |
-| Maximum level speed, sea level, full throttle (KTAS) | 123.00 kt | 123.56 kt | 5 % | PASS | 1981 Model 172P Information Manual p. ii, Performance - Specifications: maximum at sea level 123 knots (NTSB docket item 40175286); `performance.rs:94` |
-| Take-off ground roll, flaps up, rotate at 55 KIAS, sea level, 2,400 lb | 890.00 ft | 926.28 ft | 20 % | PASS | 1981 Model 172P Information Manual p. ii, Performance - Specifications: take-off ground roll 890 ft (NTSB docket item 40175286); `performance.rs:64` |
-| Rate of climb at Vy, sea level, flaps up, 2,400 lb | 700.00 ft/min | 675.73 ft/min | 15 % | PASS | POH fig. 5-7, p. 5-17: 700 FPM at S.L., 15 C, 2,400 lb, 76 KIAS (NTSB docket item 40478291); 1981 Model 172P Information Manual p. ii, Performance - Specifications: 700 FPM (item 40175286); `performance.rs:73` |
+| Short period, 54.2 m/s idle power: period (table VI: 1.29 and 1.36) | 1.3250 s | 1.5041 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:408` |
+| Short period, 54.2 m/s idle power: time to half (table VI: 0.197 and 0.173) | 0.1850 s | 0.2021 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:416` |
+| Dutch roll, CL 1 (31.6 m/s): period (table IX: 4.263 and 4.37) | 4.3165 s | 4.1850 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:445` |
+| Dutch roll, CL 1 (31.6 m/s): time to half (table IX: 1.495 and 1.6) | 1.5475 s | 1.2185 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:446` |
+| Roll, CL 1 (31.6 m/s): time to half (table IX: 0.162 and 0.174) | 0.1680 s | 0.1171 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:454` |
+| Spiral, CL 1 (31.6 m/s): root (table IX: 43.95 s to double and 57.98 s) | 0.0139 1/s | 0.0265 1/s | 100 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:458` |
+| Dutch roll, CL 0.6 (40.7 m/s): period (table IX: 3.402 and 3.416) | 3.4090 s | 3.6291 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:445` |
+| Dutch roll, CL 0.6 (40.7 m/s): time to half (table IX: 1.497 and 1.522) | 1.5095 s | 1.2894 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:446` |
+| Roll, CL 0.6 (40.7 m/s): time to half (table IX: 0.122 and 0.126) | 0.1240 s | 0.0898 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:454` |
+| Spiral, CL 0.6 (40.7 m/s): root (table IX: 81.27 s to half and 254.85 s) | -0.0056 1/s | -0.0030 1/s | 100 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:458` |
+| Dutch roll, CL 0.35 (54.2 m/s): period (table IX: 2.598 and 2.611) | 2.6045 s | 2.9466 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:445` |
+| Dutch roll, CL 0.35 (54.2 m/s): time to half (table IX: 1.337 and 1.382) | 1.3595 s | 1.1323 s | 25 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:446` |
+| Roll, CL 0.35 (54.2 m/s): time to half (table IX: 0.092 and 0.092) | 0.0920 s | 0.0672 s | 25 % | **MISS** | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:454` |
+| Spiral, CL 0.35 (54.2 m/s): root (table IX: 41.7 s to half and 46 s) | -0.0158 1/s | -0.0185 1/s | 100 % | PASS | NASA TM-80163 (Suit and Cannaday, 1979), flight-estimated; airplane not named in the report; docs/sources/nasa-tm-80163.pdf; `linear.rs:458` |
+| Best glide, throttle closed and engine idling | 9.00 :1 | 10.75 :1 | 1 :1 | **MISS** | POH sec. 3 fig. 3-1 (recalled); at 68 kt; `performance.rs:130` |
+| Maximum level speed, sea level, full throttle (KTAS) | 123.00 kt | 125.21 kt | 5 % | PASS | 1981 Model 172P Information Manual p. ii, Performance - Specifications: maximum at sea level 123 knots (NTSB docket item 40175286); `performance.rs:94` |
+| Take-off ground roll, flaps up, rotate at 55 KIAS, sea level, 2,400 lb | 890.00 ft | 984.08 ft | 20 % | PASS | 1981 Model 172P Information Manual p. ii, Performance - Specifications: take-off ground roll 890 ft (NTSB docket item 40175286); `performance.rs:64` |
+| Rate of climb at Vy, sea level, flaps up, 2,400 lb | 700.00 ft/min | 666.94 ft/min | 15 % | PASS | POH fig. 5-7, p. 5-17: 700 FPM at S.L., 15 C, 2,400 lb, 76 KIAS (NTSB docket item 40478291); 1981 Model 172P Information Manual p. ii, Performance - Specifications: 700 FPM (item 40175286); `performance.rs:73` |
 | Static thrust at 2,360 rpm, sea level, lbf | 465.0000 | 526.2045 | 70 | PASS | Chen's static pull on a 172 (ZS-MWL, O-320, McCauley 1C160), as cited in propeller.rs; unverified here; `propeller.rs:170` |
 | TR 640 propeller at 15, 20, 25 deg, blades attached: worst error in C_T (nothing fitted) | 0.0000 | 0.0019 | 0.005 | PASS | NACA TR 640 figs 2, 6, 8 (propeller 5868-9, Clark Y, 2 blades; charts read to about 0.002); `propeller.rs:153` |
 | The same: worst error in C_P, as a fraction (nothing fitted) | 0.0000 | 0.0774 | 0.1 | PASS | NACA TR 640 figs 2, 6, 8 (propeller 5868-9, Clark Y, 2 blades; charts read to about 0.002); `propeller.rs:154` |

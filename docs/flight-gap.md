@@ -153,9 +153,9 @@ Two aircraft, the baked places, runway or final, time by the hour, the scenario 
 | Flaps-10 stall, indicated | 40.7 KIAS against a recalled 35; KCAS is 49.4 against 48 | Likely the recalled indicated figure or the calibration table. Low. |
 | Stopped propeller glides worse than a windmilling one | 9.5 against 9.8 : 1, declared miss | Subtle, and the stopped blade is modelled too dirty. |
 | Carburettor heat at run-up | Passes by about 1 rpm | Does not feel like "up to 15%" of power. |
-| Roll mode | Time to half amplitude 0.049 s at 54.2 m/s against 0.092 s flight-estimated (0.066 against 0.124 at 40.7 m/s, 0.085 against 0.168 at 31.6 m/s): NASA TM-80163 table IX, `core/tests/linear.rs`. Declared miss, tolerance 25%. The report does not name its airplane; the geometry is the 172's | The roll starts and stops about twice as crisply as the flight data. Not tuned: the strips' roll damping is the place to look, and the report's roll inertia is only 8% above the model's. |
-| Short-period damping | Time to half amplitude 24 to 35% longer than TM-80163 table VI at the five conditions that trim, four of them outside 25% (periods 5 to 11% short). Declared miss, tolerance 25% | Slightly less pitch damping than flight. Low. |
-| Spiral at low speed | Unstable at CL 1.0 as in flight but twice as fast (23 s to double against 44 to 58); neutral at CL 0.6 where flight is stable (81 to 255 s to half); matches at CL 0.35 | Low: a slow mode the pilot corrects without noticing. |
+| Roll mode | **24 December 2026: with the roll inertia NASA measured (docs/c172-pilot-physics.md) 0.067 s at 54.2 m/s against 0.092, 0.090 against 0.124 and 0.117 against 0.168; still a miss, about 28 %.** Before: time to half amplitude 0.049 s at 54.2 m/s against 0.092 s flight-estimated (0.066 against 0.124 at 40.7 m/s, 0.085 against 0.168 at 31.6 m/s): NASA TM-80163 table IX, `core/tests/linear.rs`. Declared miss, tolerance 25%. The report does not name its airplane; the geometry is the 172's | The roll starts and stops about twice as crisply as the flight data. Not tuned: the strips' roll damping is the place to look, and the report's roll inertia is only 8% above the model's. |
+| Short-period damping | **Closed: all six conditions pass (24 December 2026, 6 to 13 % long).** Before: time to half amplitude 24 to 35% longer than TM-80163 table VI at the five conditions that trim, four of them outside 25% (periods 5 to 11% short). Declared miss, tolerance 25% | Slightly less pitch damping than flight. Low. |
+| Spiral at low speed | **Closed 24 December 2026: all three roots pass, 26 s to double at CL 1.0.** Before: unstable at CL 1.0 as in flight but twice as fast (23 s to double against 44 to 58); neutral at CL 0.6 where flight is stable (81 to 255 s to half); matches at CL 0.35 | Low: a slow mode the pilot corrects without noticing. |
 | Trim: idle glide near the stall | `trim glide` at 31.6 m/s indicated and 1,025 kg does not converge (residual 1e-3 m/s2, 4e-3 rad/s2); the same glide at the reference loading and 33 m/s does | Not traced for the glide; the level-flight bands nearby are a step in the tailplane's lift at zero angle (known defect 5). The session starts untrimmed and the manifest says so. |
 | Touch stick | 70 px to full elevator | Owner's call; the input curve in gap 4 is the place to revisit it. |
 | SR-71 misses | Unstart lateral response, hot-day fuel flow, approach alpha, transonic acceleration | Real, and not what a 172 circuit teaches. Leave the SR-71 laws alone while the 172's roll is being fixed. |
@@ -182,11 +182,11 @@ What a pilot would notice first, in order. Each names the evidence in hand and w
    at 8,000 ft where the handbook's cruise table has 77 % (123 bhp) at 2,650 rpm, and about 6 % less than its 64 % at
    12,000 ft. The hot-and-high take-off rows (1,376 ft against 1,620) are the same defect. Lycoming's altitude
    performance chart for the O-320-D would say which term (friction, charge temperature) is off.
-2. **The roll mode is about twice as fast as flight** (NASA TM-80163 table IX, `tests/linear.rs`: time to half 0.049 s
+2. **The roll mode is about twice as fast as flight** (24 December 2026: a quarter faster since the measured inertia) (NASA TM-80163 table IX, `tests/linear.rs`: time to half 0.049 s
    against 0.092 s at 54.2 m/s). Suspects: Ixx (948 slug ft2, from JSBSim; TM-80163 and NASA CR-168912 both give 1,029
    from the manufacturer), the strip model's Clp (TM-80163 table X: -0.47 to -0.41). TM-80163's table X also replaces
    the JSBSim references in `tests/aero.rs`, which still stand at 25-40 %.
-3. **Short-period damping is 24-35 % low and the spiral is wrong at CL 0.6 and 1.0** (same source): Cmq, tail downwash
+3. **Closed: both pass since 24 December 2026.** Short-period damping is 24-35 % low and the spiral is wrong at CL 0.6 and 1.0 (same source): Cmq, tail downwash
    lag, Iyy; Clbeta against Cnr.
 4. **Done on 23 December 2026** (`core/tests/model_b.rs`; 176 deg/s now). It read: the spin turns at 64 deg/s and the
    row's 170 deg/s reference is from low-wing aircraft (NASA TP-2644, TP-2427). NASA CR-3097 is rotary-balance data for a 172-like high-wing model: with pro-spin rudder its yawing moment crosses

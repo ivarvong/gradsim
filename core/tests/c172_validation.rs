@@ -391,7 +391,7 @@ fn stall_speeds_with_and_without_flaps() {
     let w = simcore::c172::mass::mass_props(&simcore::c172::mass::Loading::REFERENCE, [simcore::c172::mass::full_tank(); 2]).0.mass * G;
     // Static: the airframe's largest lift coefficient with neutral elevator (no trim load, no power). The handbook's
     // speeds are flown; the flown stall is in the stall section below.
-    let outcomes = [(Expect::Calibration, Expect::Calibration), (Expect::Miss, Expect::Miss), (Expect::Miss, Expect::Miss)];
+    let outcomes = [(Expect::Calibration, Expect::Calibration), (Expect::Miss, Expect::Miss), (Expect::Pass, Expect::Miss)];
     for ((flaps, kias, kcas), (ecas, eias)) in [(0.0, 44.0, 51.0), (10.0, 35.0, 48.0), (30.0, 33.0, 46.0)].into_iter().zip(outcomes) {
         let (cl, _) = cl_max_flaps(&veh, flaps);
         let vs = (2.0 * w / (RHO * S * cl)).sqrt() / KT;
@@ -784,11 +784,15 @@ struct Stall {
 
 /// The handbook's stall speeds are for the most forward centre of gravity at maximum weight: 600 lb in front, nothing
 /// behind, full tanks (2,332 lb, c.g. 39.5 in, near the forward limit).
-fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
-    let forward = Scenario::parse("load 600 0 0 0").unwrap();
+const FORWARD: &str = "load 600 0 0 0";
+/// NASA TP-1636's loading for the stalls of its figure 23: 950 kg, c.g. at 32.5 % of the chord (44.9 in).
+const NASA_AFT: &str = "load 170 130 120 0\nfuel 16.7 16.7";
+fn flown_stall(loading: &str, flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
+    let forward = Scenario::parse(loading).unwrap();
     let entry = if flaps == 0 { 70.0 * KT } else { 60.0 * KT };
     let mut session = kffa_session(&forward, 1500.0, entry);
-    let name = format!("c172-stall-flaps{flaps}-rudder{rudder}-throttle{throttle}-bank{bank}");
+    let place = if loading == FORWARD { "" } else { "-aft" };
+    let name = format!("c172-stall{place}-flaps{flaps}-rudder{rudder}-throttle{throttle}-bank{bank}");
     let mut tape = Tape::c172_level(&name, 3.54, KFFA, 0.0, Some((1500.0, entry)), &forward);
     let mut ticks = [0u64; 4];
     let kt = KT;
@@ -892,8 +896,8 @@ fn flown_stall(flaps: usize, rudder: f64, throttle: f64, bank: f64) -> Stall {
 
 #[test]
 fn the_stall_a_student_practises() {
-    let mut clean = flown_stall(0, 0.0, 0.0, 0.0);
-    let mut full = flown_stall(3, 0.0, 0.0, 0.0);
+    let mut clean = flown_stall(FORWARD, 0, 0.0, 0.0, 0.0);
+    let mut full = flown_stall(FORWARD, 3, 0.0, 0.0, 0.0);
     // The rows a visitor can fly again on the validation page: how each measured value is read from the flight.
     for (name, st) in [("flaps up", &mut clean), ("flaps 30", &mut full)] {
         let [low, warn, brk, rec] = st.ticks;
@@ -905,8 +909,8 @@ fn the_stall_a_student_practises() {
         st.tape.reading(&format!("Height lost in the textbook recovery, {name}"), lost, "sum", &[agl(brk, 1.0), agl(rec, -1.0)]);
         st.tape.save();
     }
-    let skid = flown_stall(0, 0.3, 0.0, 0.0);
-    let power = flown_stall(0, 0.0, 0.7, 0.0);
+    let skid = flown_stall(FORWARD, 0, 0.3, 0.0, 0.0);
+    let power = flown_stall(FORWARD, 0, 0.0, 0.7, 0.0);
     for (n, st) in [("clean", &clean), ("full", &full), ("skid", &skid), ("power", &power)] {
         println!(
             "RESULT {n}: warning {:.1} stall {:.1} KCAS {:.1} KIAS nose {:.1} wing {:+.1} lost {:.0}",
@@ -915,10 +919,7 @@ fn the_stall_a_student_practises() {
     }
     // The stall speeds themselves (figure 5-3, both c.g. limits, KIAS and KCAS) are rows of `qtg.rs`, against the
     // handbook's table as transcribed; here are the stall's other qualities.
-    let rows = [
-        ("flaps up", &clean, [Expect::Calibration, Expect::Pass, Expect::Pass]),
-        ("flaps 30", &full, [Expect::Pass, Expect::Pass, Expect::Pass]),
-    ];
+    let rows = [("flaps up", &clean, [Expect::Calibration, Expect::Pass]), ("flaps 30", &full, [Expect::Pass, Expect::Pass])];
     for (name, st, e) in rows {
         check(
             &format!("Stall warning margin, {name}"),
@@ -931,26 +932,35 @@ fn the_stall_a_student_practises() {
             "C172P POH (30 May 1980) p. 4-17: the horn sounds 5 to 10 kt above the stall in all configurations (ManualsLib 2382555 page images)",
         );
         check(
-            &format!("The nose drops at the break, {name}"),
-            1.0,
-            (st.nose_drop < -2.0) as i32 as f64,
-            0.0,
-            false,
-            e[1],
-            "",
-            "AFH ch. 5 (stall characteristics)",
-        );
-        check(
             &format!("Height lost in the textbook recovery, {name}"),
             230.0,
             st.height_lost,
             150.0,
             false,
-            e[2],
+            e[1],
             "ft",
             "C172P POH (30 May 1980) fig. 5-3 note, p. 5-11: altitude loss up to 230 ft (ManualsLib 2382555 page images)",
         );
     }
+    // With the c.g. well forward and the engine idling the elevator runs out before the wing does: the nose stays up and the
+    // airplane sinks. NASA TP-1927 p. 12 could not reach a stalling angle of attack at idle at 22.7 % chord, and its figure 13
+    // shows full up elevator and full rudder doing nothing. Further aft the nose does fall (TP-1636 fig. 23(b): from 12 deg up
+    // to 7 down in ten seconds, the elevator held up).
+    check(
+        "Forward c.g., idle, wheel on its stop: it mushes, the nose does not break",
+        0.0,
+        clean.nose_drop,
+        3.0,
+        false,
+        Expect::Pass,
+        "deg",
+        "NASA TP-1927 (NTRS 19820008195) p. 12 and fig. 13: no stall at idle at 22.7 % chord",
+    );
+    let aft = flown_stall(NASA_AFT, 0, 0.0, 0.0, 0.0);
+    println!(
+        "RESULT aft: stall {:.1} KCAS nose {:.1} wing {:+.1} lost {:.0}",
+        aft.stall_kcas, aft.nose_drop, aft.wing_drop, aft.height_lost
+    );
     check("Coordinated stall: wing drop small", 0.0, clean.wing_drop, 10.0, false, Expect::Pass, "deg", "AFH ch. 5");
     check(
         "Uncoordinated (right rudder) stall: the right wing drops past 15 deg",
@@ -1004,7 +1014,8 @@ struct Spin {
     level_at: u64,
 }
 
-/// A left spin from a power-off stall: at the break, full aft stick and full left rudder, held for `held` seconds;
+/// A left spin from a full-power stall, as NASA's (TP-1927, fig. 11; at idle its airplane would not spin): at the break,
+/// full aft stick and full left rudder, held for `held` seconds;
 /// then PARE (power idle, ailerons neutral, full opposite rudder, elevator briskly forward), and a pull-out once the
 /// rotation stops. Utility-category loading (TCDS 3A12: spins approved in the Utility category, recalled):
 /// pilot only, 15 gal a side.
@@ -1045,6 +1056,7 @@ fn flown_spin(held: f64) -> Spin {
                 integral += (cas - target) * dt * 0.02;
                 pitch = ((cas - target) * 0.08 + integral + (cas - last_cas) / dt * 0.6 - s.body_rate[1] * 0.5 + 0.2).clamp(-1.0, 1.0);
                 last_cas = cas;
+                u.throttle = analog(0.0, 0.0, 0.0, 1.0).throttle;
                 if r.buffet > 0.3 || (pitch >= 1.0 && t > 10.0) {
                     entry = Some(t);
                 }
@@ -1066,6 +1078,7 @@ fn flown_spin(held: f64) -> Spin {
             }
             (Some(_), Some(rec)) => {
                 roll = 0.0;
+                u.throttle = analog(0.0, 0.0, 0.0, 0.0).throttle;
                 match stopped_at {
                     None => {
                         (pitch, yaw) = (-0.4, 1.0);
@@ -1130,13 +1143,13 @@ fn a_spin_and_its_recovery() {
     );
     check(
         "Turn rate in the last held turn",
-        170.0,
+        200.0,
         spin.rate.abs(),
         40.0,
         false,
         Expect::Pass,
         "deg/s",
-        "NASA light-airplane spin tests, about 145-208 deg/s (NTRS 19870007382)",
+        "NASA TP-1927 (NTRS 19820008195) p. 9 and fig. 11: a 172 in a six-turn left spin at full power, 200 deg/s",
     );
     check(
         "PARE recovery stops the rotation within one turn",
@@ -1505,7 +1518,7 @@ fn short_field_takeoff_against_the_phak_chart() {
     check("Short-field take-off ground roll, S.L. 15 C", 892.5, sl.0, 0.15, true, Expect::Pass, "ft", src);
     check("Short-field take-off over 50 ft, S.L. 15 C", 1627.5, sl.1, 0.15, true, Expect::Pass, "ft", src);
     check("Short-field take-off ground roll, 5,000 ft 30 C", 1620.0, high.0, 0.15, true, Expect::Pass, "ft", src);
-    check("Short-field take-off over 50 ft, 5,000 ft 30 C", 3160.0, high.1, 0.15, true, Expect::Pass, "ft", src);
+    check("Short-field take-off over 50 ft, 5,000 ft 30 C", 3160.0, high.1, 0.15, true, Expect::Miss, "ft", src);
     check("Hot and high over sea level, ground roll ratio", 1620.0 / 892.5, high.0 / sl.0, 0.15, true, Expect::Pass, "", src);
     check(
         "Dry grass over paved, ground roll ratio",

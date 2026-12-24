@@ -286,7 +286,7 @@ test("what would have fixed it: a steep turn that sagged 179 ft (the pitch held 
 });
 
 test("what would have fixed it: a stall recovered in 4 s, said as the nose lowered first", async () => {
-  const flight = flyAirwork(core, MISSIONS.airwork, { recoverStick: 0.5, recoverHold: 3.6 });
+  const flight = flyAirwork(core, MISSIONS.airwork, { recoverStick: 0.7, recoverHold: 3.6 });
   const fix = await coached(flight.text, MISSIONS.airwork, "powerOffStall/promptly");
   assert.ok(fix.before.value > 3 && fix.after.value <= 3);
   assert.equal(fix.fixed, true);

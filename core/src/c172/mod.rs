@@ -618,6 +618,8 @@ impl C172 {
         let mut wing_area = T::ZERO;
         let mut slope_area = T::ZERO;
         let mut plain_area = T::ZERO;
+        // What the flaps add to the wing's lift, over the free stream's dynamic pressure (`aero::FLAP_DOWNWASH`).
+        let mut flap_lift = T::ZERO;
         // The wing's leading-edge thrust, and the wing's separated fraction as the airframe behind it feels it.
         let mut thrust = Wrench::ZERO;
         let mut separated = T::ZERO;
@@ -646,7 +648,8 @@ impl C172 {
                 } else {
                     -(slope_area / plain_area) * (T::ONE - separated) * alpha_lag
                 };
-                wing.downwash_cl = cl / (separated * aero::DOWNWASH_SHED + 1.0) + lag;
+                wing.downwash_cl =
+                    cl / (separated * aero::DOWNWASH_SHED + 1.0) + lag + flap_lift * (1.0 / airframe::WING_AREA) * aero::FLAP_DOWNWASH;
                 if let Some(p) = params {
                     wing.downwash_cl = wing.downwash_cl * p.downwash;
                 }
@@ -665,6 +668,7 @@ impl C172 {
                 slope_area += here.section.lift_slope * here.area;
                 plain_area += here.area;
                 sep_area += state.separated * here.area * influence;
+                flap_lift += here.section.lift_slope * here.loading * -flap.alpha0 * (T::ONE - state.separated) * here.area;
             }
             w = w.plus(Wrench { force, moment });
             states.push(state);
@@ -686,8 +690,10 @@ impl C172 {
         let (p_hat, r_hat) = (flow.omega.x * half, flow.omega.z * half);
         let cl = p_hat * (p_hat * p_hat * aero::STALLED_ROLL_CUBIC + aero::STALLED_ROLL_DAMPING);
         let qs = -flow.qbar() * airframe::WING_AREA * separated;
+        // A separated wing's lift gathers toward its windward tip (`aero::STALLED_SIDESLIP`).
+        let windward = qs * span * wing.lift_coefficient * flow.velocity.y * flow.speed().max(1.0).recip() * aero::STALLED_SIDESLIP;
         // Nose down in a spin either way (`aero::ROTARY_PITCH`).
-        let rotary = v(qs * span * cl, qs * airframe::MEAN_CHORD * p_hat * r_hat * aero::ROTARY_PITCH, T::ZERO);
+        let rotary = v(qs * span * cl + windward, qs * airframe::MEAN_CHORD * p_hat * r_hat * aero::ROTARY_PITCH, T::ZERO);
         (w.plus(Wrench { force, moment: moment + rotary }), states, wing)
     }
 
@@ -790,7 +796,7 @@ impl C172 {
                 let p = self.propulsion(t, m, s, u, d, &f, env, feeds);
                 let jet = propeller::slipstream(p.propeller.thrust, p.propeller.torque, f.density, f.velocity.x);
                 let turning = p.propeller.thrust > 0.0;
-                let wash = Flow { slipstream: turning.then_some(Slipstream::behind(self.propeller.hub.lift(), jet, f.velocity.x)), ..f };
+                let wash = Flow { slipstream: turning.then_some(Slipstream::behind(self.propeller.hub.lift(), jet, f.velocity)), ..f };
                 let (a, strips, wing) = self.airframe_wrench_with(&wash, u, d.flaps, cg, params, T::ZERO);
                 (a, strips, wing, p, Some(wash))
             }

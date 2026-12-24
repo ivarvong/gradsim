@@ -157,13 +157,16 @@ fn the_motion_through_the_systems_flights() {
     //   rotary-balance tests of its shape (`tests/model_b.rs`): the wheel's gearing is a little finer or coarser at any
     //   deflection. Before it: b57de49e80e98ea5, 49edd338205651ea, 18401bc5c79ca11e, 2a7dd7c7c6367b24, 4a51a9db8d977e4d,
     //   4cf95e1317caffea.
+    // - every flight, since the stall, the propeller's jet and the inertia follow the 172 NASA flew (`tests/flight_172.rs`,
+    //   docs/c172-pilot-physics.md). Before it: e82bd3270d851797, 1a775f49d82bc602, 6375e3508b6c6fe3,
+    //   f13b614b7fedd2d4, 257b6ebaf7af35ab, 14e475bbb80e60b1.
     let now = [
-        0xe82b_d327_0d85_1797_u64,
-        0x1a77_5f49_d82b_c602,
-        0x6375_e350_8b6c_6fe3,
-        0xf13b_614b_7fed_d2d4,
-        0x257b_6eba_f7af_35ab,
-        0x14e4_75bb_b80e_60b1,
+        0x3728_74a3_c44b_f9d4_u64,
+        0x1035_1dc2_d334_db4a,
+        0x0061_158f_80f9_86da,
+        0xd177_660b_eeda_065d,
+        0x957b_39d2_d3df_e17c,
+        0xcebf_e89e_ebd4_27ef,
     ];
     assert_eq!(got.map(|g| g.1), now);
 }

@@ -33,10 +33,25 @@ use core::f64::consts::PI;
 // stalled wing is said where it matters.
 
 /// The separated branch's lift at the stall angle as a fraction of the attached maximum: the wing's, fitted to CR-3097's
-/// normal force from 25 to 50 deg (fig. A4: within 0.14 of the airplane's 0.96 to 1.33), and that of the thin tailplane
+/// normal force from 30 to 50 deg (fig. A4: within 0.16 of the airplane's 1.03 to 1.33) and the full-scale tunnel's lift
+/// at 24 deg (NASA TN D-7149 fig. 44(a): 1.18), and that of the thin tailplane
 /// and fin of low aspect ratio, which lose less (figs. A3 and A63).
-pub const POST_STALL_LIFT: f64 = 0.45;
+pub const POST_STALL_LIFT: f64 = 0.40;
 pub const POST_STALL_LIFT_TAIL: f64 = 0.75;
+
+/// How suddenly a wing strip separates, per rad past its stall angle. The 172's NACA 2412 wing, washed out 3 deg, stalls
+/// from the trailing edge at the root and the stall spreads out over several degrees: NASA TP-1636 fig. 23 flies on to 16
+/// to 18 deg before the least speed, CR-3097 (figs. A2, A4) finds next to no autorotation at 18 to 20 deg, and TN D-7149's
+/// full-scale high-wing model rounds its lift curve from 12 to 18 deg. It was 120 (a strip gone within 2 deg), which gave the
+/// stalled wing three times the measured autorotation and rolled a held stall inverted.
+pub const WING_STALL_SHARPNESS: f64 = 30.0;
+
+/// Rolling moment of the separated wing in a sideslip: Cl = -STALLED_SIDESLIP CL v / V times the separated fraction (the
+/// lift of a separated wing gathers toward its windward tip). Dihedral works through the lift slope, so in strips it is gone
+/// once the wing stalls; the airplane's is not. CR-3097 figs. A8 less A2, sideslip 10 deg: Cl -0.015 at 18, 20 and 25 deg and
+/// -0.012 at 30 and 35, -0.07 to -0.09 per rad, and TN D-7149 fig. 53 has the full-scale model's whole effective dihedral
+/// still there at 16 deg with and without power. Exactly zero while the wing is attached.
+pub const STALLED_SIDESLIP: f64 = 0.10;
 
 /// Axial force coefficient of a separated section along its chord, rearward. A separated section has lost its leading
 /// edge's suction, so its force stands square to the chord but for this. CR-3097 fig. A6: the airplane's axial force goes
@@ -60,10 +75,11 @@ pub const DOWNWASH_SHED: f64 = 0.5;
 /// The share of the leading edge's thrust that the still attached part of a stalled wing goes without. In rotation the
 /// rising half of the wing comes back below the stall; strips alone then pull it forward and drive the spin's yaw. In
 /// CR-3097 (fig. A6) the axial force never falls below +0.05 in rotation and the yawing moment (fig. A1) damps from the
-/// start. All of it lost (0.8) fits those charts best; half is kept because the report on the next model of the series
-/// (CR-3248, table V) found the airplane's spin flatter and faster in flight than these small models give, 44 deg against
-/// 29, and laid it to their Reynolds number. ESTIMATE between the two.
-pub const SUCTION_LOST: f64 = 0.5;
+/// start: 0.8 fits those charts best. It was held at 0.5 on the word of CR-3248 (table V), whose airplane, another one, spun
+/// flatter in flight than its small model. The 172 itself has been spun: NASA TP-1927 (128 spins, table V and p. 9-12) found
+/// it steep, a degree or two past the stall, 200 deg/s in the sixth turn, 10 to 11 deg of sideslip, the speed building, and
+/// out in half a turn or one second. With 0.8 the model does nearly the same (`tests/c172_validation.rs`); with 0.5 it settled at 36 deg.
+pub const SUCTION_LOST: f64 = 0.8;
 /// Half-width, in the strip's force coefficient, of the rounding where its chordwise force turns forward.
 pub const SUCTION_ROUNDING: f64 = 0.02;
 
@@ -192,6 +208,9 @@ pub fn ground_effect<T: Scalar>(h_over_b: T) -> T {
 pub const STALL_ROUNDING: f64 = 0.01;
 /// Half-width of the rounding at which the separated branch is held at its value at the stall below the stall, rad.
 pub const POST_STALL_ROUNDING: f64 = 0.02;
+/// Half-width of the rounding, in the drag coefficient, at which the separated branch's drag is held at the profile drag in
+/// reversed flow.
+const REVERSED_DRAG_ROUNDING: f64 = 0.05;
 /// The separated fraction below which the wake and the post-stall centre of pressure are
 /// exactly zero (`onset`): below it the logistic tail of the stall gate is numerical noise.
 pub const SEPARATION_ONSET: f64 = 1.0e-3;
@@ -251,8 +270,10 @@ impl<T: Scalar> Section<T> {
     /// angle (NACA Report 664, figure 34), so measured from its own zero lift it stalls later.
     /// `hinge` is the control surface's equivalent angle of attack (rad); `stall` is measured from zero lift without
     /// it, for the separation test `rel - HINGE_STALL_SHARE * hinge` against `+/- stall`.
+    /// The flap's increment of maximum lift is a whole wing's (Report 664's rectangular one), as its shift of zero lift is;
+    /// a strip carries `loading` times the mean of either.
     pub fn stall(&self, loading: T, flap: &FlapIncrement) -> T {
-        Self::stall_angle(self.cl_max + flap.cl_max, self.lift_slope * loading, self.max_alpha - flap.alpha0)
+        Self::stall_angle(self.cl_max + loading * flap.cl_max, self.lift_slope * loading, self.max_alpha - flap.alpha0)
     }
 
     /// The separation angle from zero lift: the lift-limited angle `cl_max / slope`, or the angle limit if that is
@@ -283,9 +304,8 @@ impl<T: Scalar> Section<T> {
         } else {
             cd_max * 0.5 * num::sin(a * 2.0)
         };
-        // Viterna's drag is smooth through 90 degrees; held at the profile drag in reversed flow (a corner, but only
-        // there).
-        let cd = (cd_max * sa * sa + b2 * ca).max(cd0);
+        // Viterna's drag is smooth through 90 degrees; held at the profile drag in reversed flow, rounded where they meet.
+        let cd = smooth_max(cd_max * sa * sa + b2 * ca, cd0, REVERSED_DRAG_ROUNDING);
         (cl, cd)
     }
 
@@ -303,7 +323,7 @@ impl<T: Scalar> Section<T> {
         let slope = slope_free * loading;
         let alpha0 = self.zero_lift_alpha + flap.alpha0;
         let rel = alpha - alpha0;
-        let stall = Self::stall_angle(self.cl_max + flap.cl_max, slope, self.max_alpha - flap.alpha0);
+        let stall = Self::stall_angle(self.cl_max + loading * flap.cl_max, slope, self.max_alpha - flap.alpha0);
         let gate = |x: T| (num::exp(-self.stall_sharpness * x) + 1.0).recip();
         let rel_separation = rel - hinge * HINGE_STALL_SHARE;
         // Each side of zero lift has its own gate (their sum is below one: the arguments add to minus twice the stall).
@@ -504,6 +524,10 @@ pub struct Slipstream<T = f64> {
     /// most of its speed-up within a radius of the disc). A strip a distance d behind the disc meets air that left
     /// it d / speed ago (`Slipstream::lag`).
     pub speed: T,
+    /// How far the jet has moved across the axis for each metre aft (body y, z): it goes with the air, not with the
+    /// airframe. At an angle of attack the air comes from below and carries it up past the tail; in a sideslip it
+    /// carries it to the lee side.
+    pub drift: [T; 2],
 }
 
 /// Growth of a turbulent mixing layer between two streams of the same density: its vorticity thickness (the
@@ -521,15 +545,37 @@ pub const SHEAR_GROWTH: f64 = 0.181;
 /// The fin keeps the whole jet: the report measured the horizontal tail only.
 pub const TAIL_JET_RECOVERY: f64 = 0.68;
 
+/// The part of the jet's rise in dynamic pressure that turns into lift on the wing strips. A jet narrower than the wing
+/// cannot carry the lift its own dynamic pressure asks for: the still air outside relieves it (Smelt and Davies, ARC R&M
+/// 1788, 1937, is the classical account). CALIBRATED to the full-scale tunnel's power runs on a high-wing single, NASA TN
+/// D-7149 fig. 45, flaps up: maximum lift 1.53, 1.67 and 1.75 at T / q S of 0, 0.14 and 0.30, of which the thrust's own
+/// share is 0.04 and 0.09. With nothing lost the strips gave 0.22 and 0.39 where 0.10 and 0.13 were measured; this gives
+/// 0.07 and 0.13.
+pub const WING_JET_RECOVERY: f64 = 0.28;
+
+/// From the propeller to the wing's quarter chord, m (`super::HUB` and `airframe`'s wing): where the jet starts to sink
+/// with the wing's downwash.
+pub const HUB_TO_WING: f64 = 2.156;
+
+/// How much more downwash the flaps' lift leaves at the tail than the same lift spread over the whole wing, less one. The
+/// flaps cover the wing from 0.60 to 2.51 m either side, and the tailplane (1.73 m either side) sits behind them. A vortex
+/// lattice of the 172's planform with that flap (`docs/c172-pilot-physics.md`) gives 8.6 deg of downwash per unit of the flap's lift
+/// coefficient, averaged over the tailplane 0.6 m off the wake, against 4.7 for the plain wing: 1.83 times, 1.95 at 0.3 m
+/// and 1.73 at 0.9. It is why a 172 pitches up as the flaps go down: NASA TP-1636 figs. 11 and 16 need 11 to 15 deg more
+/// down elevator with full flap (40 deg) at the same lift.
+pub const FLAP_DOWNWASH: f64 = 0.85;
+
 impl<T: Scalar> Slipstream<T> {
     /// The jet behind a disc at `hub` from momentum theory's far wake (`propeller::slipstream`), with the air
     /// outside it passing at `outside` m/s. Standing still is not a corner of these expressions: a little air from
     /// behind (down to a tenth of the speed-up against the jet) is taken as it comes, and thickens the layer.
-    pub fn behind(hub: V<Body, T>, (increase, radius, swirl): (T, T, T), outside: T) -> Slipstream<T> {
-        let outside = outside.max(increase * -0.1);
+    pub fn behind(hub: V<Body, T>, (increase, radius, swirl): (T, T, T), velocity: V<Body, T>) -> Slipstream<T> {
+        let outside = velocity.x.max(increase * -0.1);
+        let speed = (outside + increase).max(1.0);
+        let across = -speed.recip();
         let spread = increase / (outside * 2.0 + increase).max(1.0e-6) * SHEAR_GROWTH;
         let share = increase / (outside + increase).max(1.0e-6);
-        Slipstream { hub, increase, radius, swirl, spread, share, speed: (outside + increase).max(1.0) }
+        Slipstream { hub, increase, radius, swirl, spread, share, speed, drift: [velocity.y * across, velocity.z * across] }
     }
 
     /// The jet is carried by the air, not fixed to the airframe: the air reaching a strip at `at` left the disc
@@ -561,11 +607,13 @@ impl<T: Scalar> Slipstream<T> {
     /// r_c^2 - (share) b r_c / 3 + b^2/12 = R^2. With no layer (b = 0) this is the tube with a sharp edge. Once the
     /// layer has eaten through to the axis (b > 2 r_c: more than about 11 radii behind a disc standing still) the
     /// ramp is kept and the speed on the axis falls below the full speed-up; the placing is then no longer exact.
-    pub fn on(&self, at: V<Body, T>, width: T, vertical: bool) -> (T, T, V<Body, T>) {
+    pub fn on(&self, at: V<Body, T>, width: T, vertical: bool, sunk: T) -> (T, T, V<Body, T>) {
         if at.x > self.hub.x || width <= 0.0 {
             return (T::ZERO, T::ZERO, V::ZERO);
         }
-        let d = v(T::ZERO, at.y - self.hub.y, at.z - self.hub.z);
+        let aft = self.hub.x - at.x;
+        let rise = if vertical { T::ZERO } else { self.drift[1] * aft + sunk };
+        let d = v(T::ZERO, at.y - self.hub.y - self.drift[0] * aft, at.z - self.hub.z - rise);
         let r = self.radius;
         let (along, off) = if vertical { (d.z, d.y) } else { (d.y, d.z) };
         let b = (self.hub.x - at.x) * self.spread;
@@ -589,9 +637,13 @@ impl<T: Scalar> Slipstream<T> {
             };
             // The profile and its square integrated from the nearest point out to `a` along the strip (odd in `a`).
             let to = |a: T| {
-                let m = a.abs();
-                let (far, near) = (ramp(m.min(s_out)), ramp(m.min(s_in)));
-                let part = (m.min(s_in) + far.0 - near.0, m.min(s_in) + far.1 - near.1);
+                // Not `abs`, whose derivative is none at zero: the inner strips' edges lie on the centre line.
+                let m = if a < 0.0 { -a } else { a };
+                // Outside the full-speed core `s_in` is zero, and a strip's edge on the centre line has `m` zero too: `s_in`
+                // goes first so that the tie takes its derivative (none), not the edge's.
+                let core = s_in.min(m);
+                let (far, near) = (ramp(m.min(s_out)), ramp(core));
+                let part = (core + far.0 - near.0, core + far.1 - near.1);
                 if a < 0.0 {
                     (-part.0, -part.1)
                 } else {
@@ -705,9 +757,21 @@ impl<T: Scalar> Strip<T> {
         let mut u = flow.at(self.at, self.roll_relief);
         if let Some(ss) = flow.slipstream {
             let fin = matches!(self.plane, Plane::Fin);
-            let (mean, square, air) = ss.on(self.at, self.area / self.chord, fin);
+            // Behind the wing the jet sinks with the wing's downwash on its way to the tail.
+            let sunk = match self.wash {
+                Wash::Free => T::ZERO,
+                Wash::BehindWing { per_cl } => {
+                    let eps = wing.downwash_cl * per_cl * (T::ONE - wing.ground_effect);
+                    eps * flow.speed() * (ss.hub.x - self.at.x - HUB_TO_WING) / ss.speed
+                }
+            };
+            let (mean, square, air) = ss.on(self.at, self.area / self.chord, fin, sunk);
             if mean > 0.0 {
-                let recovery = if matches!(self.plane, Plane::Tailplane { .. }) { TAIL_JET_RECOVERY } else { 1.0 };
+                let recovery = match self.plane {
+                    Plane::Wing { .. } => WING_JET_RECOVERY,
+                    Plane::Tailplane { .. } => TAIL_JET_RECOVERY,
+                    Plane::Fin => 1.0,
+                };
                 let fraction = ss.share_of(u.x, mean, square, recovery);
                 // The swirl acts on the fin (the spiralling slipstream); at the wing root and tailplane the cowling,
                 // cabin and fuselage shield the strips from it (CHOSEN), so they see only the axial speed-up.
@@ -833,6 +897,12 @@ impl Fuselage {
         let my = flow.density * munk_yaw * self.munk_yaw;
         let mut force = v(k * drag * self.drag_area.x * u.x, k * self.drag_area.y * u.y, k * self.drag_area.z * u.z);
         let mut moment = v(T::ZERO, mp * u.x * u.z, -my * u.x * u.y);
+        if let Some(ss) = flow.slipstream {
+            // The body stands in the jet, so its yawing moment (density, volume, u and v) has the jet's u. With the fin's
+            // gain from the jet that leaves the airplane's directional stability about as it was, as TN D-7149 (figs. 54 and
+            // 55) measured: Cn_beta 0.0013 to 0.0008 per deg idle, no more with power.
+            moment.z -= my * ss.increase * SCRUB_DEVELOPMENT * u.y;
+        }
         if let Some(ss) = flow.slipstream {
             if self.scrub_area != 0.0 {
                 // (u + d)^2 - u^2 over the immersed area, along the axis.
