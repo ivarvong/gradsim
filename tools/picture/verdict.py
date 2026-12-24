@@ -14,6 +14,8 @@ import judge as J
 ARCMIN = {"phone": 25.4 / 460 / 322 * 3437.75, "desktop": 25.4 / 254 / 600 * 3437.75}
 # The words that say which instrument it is. The maker's small print round them is not asked of a screen this size.
 NAMES = {"AIRSPEED", "KNOTS", "ALT", "TURN COORDINATOR", "TURN", "COORDINATOR", "VERTICAL SPEED", "VERTICAL", "SPEED", "RPM", "L", "R"}
+# Under this match nothing of the name is in the picture: in a turn the yoke lies over it, as in the airplane. (Two pixels of blur still match 0.54.)
+HIDDEN = 0.1
 RIMS = ("asi", "attitude", "alt", "tc", "dg", "vsi"); NAMED = ("asi", "alt", "tc", "vsi", "tach")
 
 def one(job):
@@ -47,8 +49,9 @@ def judge(a, meta, geo, art, name):
     if meta.get("errors"): bad.append(("errors", f"{len(meta['errors'])} errors while drawing, the first: {meta['errors'][0][:160]}"))
     # A laptop's window takes in the whole panel, with each dial 19 mm across: there the flight instruments' figures must read, and the
     # names have the close look (F3 and on). A phone's window is most of the panel, and its names must read too.
-    sized = named if meta["device"] == "phone" else [w for w in words if w["face"] in ("asi", "alt", "vsi") and w["text"].isdigit()]
-    small = [w for w in sized if w["arcmin"] < L["words_arcmin"]]; faint = [w for w in named if w["contrast"] < L["words_contrast"]]
+    # A phone on its side shows the panel as a laptop does, smaller.
+    sized = named if meta["device"] == "phone" and H > W else [w for w in words if w["face"] in ("asi", "alt", "vsi") and w["text"].isdigit()]
+    small = [w for w in sized if w["arcmin"] < L["words_arcmin"]]; faint = [w for w in named if w["contrast"] < L["words_contrast"] and w["match"] >= HIDDEN]
     if small: w = min(small, key=lambda w: w["arcmin"]); bad.append(("small words", f"{len(small)} of {len(sized)} {'instrument names' if sized is named else 'flight instrument figures'} too small to read, worst {w['text']} {w['arcmin']}' (20/20 reads {L['words_arcmin']:.0f}')"))
     if faint: w = min(faint, key=lambda w: w["contrast"]); bad.append(("faint words", f"{len(faint)} of {len(named)} instrument names lose over half their contrast, worst {w['text']} {w['contrast']}"))
     if named and (mid := float(np.median([w["match"] for w in named]))) < L["words_match"]: bad.append(("blurred", f"the instrument names are {mid:.2f} like the artwork (limit {L['words_match']}): out of focus"))

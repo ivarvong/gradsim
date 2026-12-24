@@ -12,7 +12,7 @@ import { pilotCommand } from "./flight-deck.js";
 import { prepareAsset } from "./gfx/jobs.js";
 import { heroSky, sceneryWind } from "./gfx/flight-renderer.js";
 import { readPanel, readSystems, panelConfig, panelState, parseSetting, settingFor, SETTING } from "./instruments.js";
-import { DOWNWIND, establishDownwind, energyMeter, patternLog, TARGET_FT } from "./practice.js";
+import { DOWNWIND_DEC_24, DOWNWIND, establishDownwind, energyMeter, patternLog, TARGET_FT } from "./practice.js";
 import { createRadio, APPROACHES, VORS } from "./nav.js";
 import { layoutPanel, createPanel, paletteFor } from "./panel.js";
 
@@ -32,7 +32,7 @@ import { pilotEye, parseHeight, parseSitting } from "./aircraft/pilot-eye.js";
 import { at as stationAt } from "./aircraft/c172-geometry.js";
 import { buildUrl, SCENARIOS } from "./scene.js";
 import { prepareFlightWeather } from "./wx/flight.js";
-import { trimCruise, trimAir, establishFinal, flySettle, APPROACH, APPROACH_DEC_9 } from "./spawn-trim.js";
+import { trimCruise, trimAir, establishFinal, flySettle, APPROACH, APPROACH_DEC_9, APPROACH_DEC_24 } from "./spawn-trim.js";
 import { chooseCore, wantsCurrentCore, kinematicNote } from "./core-archive.js";
 import { encodeState, decodeState, readHeader, headerMismatch, mismatchError, packPanel, unpackPanel, heldControls, encodeLog, decodeLog, URL_LIMIT } from "./state-url.js";
 import { createKeyTimeline, keyEvent, advanceKeys, settleKeys, clearKeys, tickTime } from "./keytime.js";
@@ -1163,7 +1163,8 @@ function useCoreAnchor(place) {
 }
 /**
  * Start the flight again from PLACES[where]. `old` is for links to flights that began on final before: "level", as it
- * was before the start was established, or "dec-9", established by that day's rule (spawn-trim.js APPROACH_DEC_9).
+ * was before the start was established, or "dec-9" and "dec-24", established by that day's rule (spawn-trim.js
+ * APPROACH_DEC_9 and APPROACH_DEC_24; the downwind entry has only the second).
  */
 function reset(old = null) {
   liveTrace?.cut("reset"); meter?.cut();
@@ -1181,15 +1182,16 @@ function reset(old = null) {
   // itself; the flight then starts further out and flies its first seconds, recorded like any others, before a frame.
   // The solve depends on nothing but the place and the scenario, so a link to such a flight finds the same start.
   let approach = null;
-  const entry = PLACE?.downwind ? DOWNWIND : old === "dec-9" ? APPROACH_DEC_9 : APPROACH;
+  const downwind = !!PLACE?.downwind;   // asked now: the solved place below no longer says it
+  const entry = downwind ? (old === "dec-24" ? DOWNWIND_DEC_24 : DOWNWIND) : old === "dec-9" ? APPROACH_DEC_9 : old === "dec-24" ? APPROACH_DEC_24 : APPROACH;
   if (!mission && PLACE.downwind) {
     core.setScenario(trimAir(scenarioText(scenarioId)));
-    if (PLACE.established?.scenario !== scenarioId) PLACE.established = {
-      ...establishDownwind(core, landing, (lat, lon) => world.tile.ground(lat, lon).height), scenario: scenarioId };
-    approach = PLACE.established;
+    const solve = () => ({ ...establishDownwind(core, landing, (lat, lon) => world.tile.ground(lat, lon).height, entry), scenario: scenarioId });
+    if (!old && PLACE.established?.scenario !== scenarioId) PLACE.established = solve();
+    approach = old ? solve() : PLACE.established;
     PLACE = approach.place;
   }
-  if (entry === DOWNWIND) {
+  if (downwind) {
     view.pinned = false;
     if (view.mode === "cockpit") Object.assign(view, FRAMING[VISUAL].rest);
   }
@@ -1203,8 +1205,9 @@ function reset(old = null) {
     PLACE = approach.place;
   } else if (!sr71 && PLACE.approach && old !== "level" && !mission) {
     if (core.setScenario) core.setScenario(trimAir(scenarioText(scenarioId)));
-    if (PLACE.established?.scenario !== scenarioId) PLACE.established = { ...establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle), scenario: scenarioId };
-    approach = PLACE.established;
+    const solve = () => ({ ...establishFinal(core, PLACE.approach.placeAt, PLACE.approach.angle, entry), scenario: scenarioId });
+    if (!old && PLACE.established?.scenario !== scenarioId) PLACE.established = solve();
+    approach = old ? solve() : PLACE.established;
     PLACE = approach.place;
   }
   // A cruise spawn starts in trim (spawn-trim.js): solved once per place, in calm air, with the core itself.
@@ -1320,10 +1323,11 @@ function restoreState(saved) {
   if (!decoded.ok) return refuse(decoded.error);
   const st = decoded.state;
   let here = readHeader(core.saveState()), what = headerMismatch(st.words, here.words);
-  // A link to a flight that began on final by an earlier rule: start as it did, and its state and its log are that
+  // A link to a flight that began on final or downwind by an earlier rule: start as it did, and its state and its log are that
   // flight's exactly. (None of them fits: the start as it is now, again.)
-  if (what === "anchor" && !sr71 && PLACES[where]?.approach) {
-    for (const old of ["dec-9", "level", null]) {
+  const rules = sr71 ? null : PLACES[where]?.approach ? ["dec-24", "dec-9", "level", null] : PLACES[where]?.downwind ? ["dec-24", null] : null;
+  if (what === "anchor" && rules) {
+    for (const old of rules) {
       reset(old);
       here = readHeader(core.saveState()); what = headerMismatch(st.words, here.words);
       if (!what) break;

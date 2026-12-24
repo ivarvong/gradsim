@@ -305,11 +305,11 @@ export const handsAfter = (hands, kind) => (kind === "touch" ? "touch" : kind ==
  * depends on the eye's distance from the panel, which this module does not know: CHOSEN, the block starts no nearer
  * the middle than 0.27 of the focal length (the page's F, 0.46 of the diagonal), which is that edge seen from 0.5 m.
  * On a screen too narrow for that the brake goes over the selector instead (narrower, 144 pt tall). Every other
- * layout's row under the left thumb is kept. CHOSEN sizes: 48 pt cells, 44 pt rows.
+ * layout's row under the left thumb is kept. CHOSEN sizes: 44 pt cells and rows (at 48 the brake lay over a fifth of the ADF on a 6.1 in phone).
  */
 export function touchControls(layout, W, H) {
   if (layout.kind !== "panel3d") return { brake: layout.brake, flaps: layout.flaps, thumbs: layout.thumbs };
-  const cell = 48, right = layout.trim.x - 18 - 4, bottom = layout.trim.y + layout.trim.h, clear = W / 2 + TOUCH_CLEAR * 0.46 * Math.hypot(W, H);
+  const cell = 44, right = layout.trim.x - 18 - 4, bottom = layout.trim.y + layout.trim.h, clear = W / 2 + TOUCH_CLEAR * 0.46 * Math.hypot(W, H);
   // The brake's word needs 64 pt (seen in a browser at 844 x 390: at 48 pt "BRAKE" ran under the flap selector).
   const wide = 64;
   if (right - (2 * cell + 4 + wide) >= clear) {

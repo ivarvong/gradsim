@@ -1,17 +1,20 @@
 // Practice geometry is relative to the landing threshold, never the spawn anchor.
 import { localFrame, runwayTerms } from "./world.js";
-import { APPROACH, establishFinal, flySettle } from "./spawn-trim.js";
+import { APPROACH, APPROACH_DEC_24, establishFinal, flySettle } from "./spawn-trim.js";
 
 const FT = 0.3048, KT = 1852 / 3600, DEG = Math.PI / 180;
-export const DOWNWIND = {
-  ...APPROACH, kias: 85, flaps: 0,
+const downwind = (approach) => ({
+  ...approach, kias: 85, flaps: 0,
   guess: { speed: 84 * KT, pitch: 3 * DEG, throttle: 0.52, trim: 0 },
   lead: { back: 525, up: 10 },
-};
+});
+export const DOWNWIND = downwind(APPROACH);
+/** The entry as it was on 24 December 2026, for links shared then (spawn-trim.js APPROACH_DEC_24). */
+export const DOWNWIND_DEC_24 = downwind(APPROACH_DEC_24);
 
 // Chosen exercise, not a published traffic pattern. Left traffic, clean, level,
 // abeam the thousand-foot point. The core flies the entry in the selected air.
-export function establishDownwind(core, runway, ground) {
+export function establishDownwind(core, runway, ground, entry = DOWNWIND) {
   const { threshold, bearing, elevation } = runway;
   const frame = localFrame(threshold.lat, threshold.lon, 0), b = bearing * DEG;
   const placeAt = (back, up, speed, right = 0) => {
@@ -20,11 +23,11 @@ export function establishDownwind(core, runway, ground) {
     return { lat, lon, heading: (bearing + 180) % 360,
       spawn: { kind: "airborne", height: elevation + 1000 * FT + up - ground(lat, lon), speed } };
   };
-  const result = establishFinal(core, placeAt, 0, DOWNWIND);
+  const result = establishFinal(core, placeAt, 0, entry);
   // Remove the crosswind displacement during the recorded lead-in. The
   // pilot takes over with the actual drift, rates and power from the solve.
   const { place, hold } = result;
-  const end = flySettle(core, place, hold, DOWNWIND);
+  const end = flySettle(core, place, hold, entry);
   const terms = runwayTerms(place, threshold, bearing);
   const [along, across] = terms(core.get("runway_along"), core.get("runway_across"));
   result.place = placeAt(result.end.covered + 1000 * FT - along, end.lost, place.spawn.speed, -0.55 * 1852 - across);

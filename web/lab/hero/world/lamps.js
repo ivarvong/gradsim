@@ -40,6 +40,7 @@
 // at the walls and trunks that are on screen (VOLUME fs); the g-buffer's baked occlusion is applied.
 import { shader } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "../shaders/common.js";
+import { MAT } from "../lighting.js";
 import { BEAMS, BEAM_ORDER } from "../../../gfx/photometry.js";
 import { KIND0, OPTICS, opticsWGSL } from "./luminaires.js";
 
@@ -307,6 +308,10 @@ struct VOut {
   let g1 = textureLoad(normalT, px, 0);
   let g2 = textureLoad(matT, px, 0);
   let matId = i32(g1.w + 0.5);
+  // The inside of an aircraft (MAT.cabin): lamps outside are not let through its walls (they cast no shadow maps, and
+  // the green lamp on the right wing tip lit the pilot's door by night). Its own lamps are aircraft/render.js's. The
+  // radios' lit windows carry MAT.emissive: known by being near.
+  if (matId == ${MAT.cabin} || (matId == ${MAT.emissive} && length(rel) < 2.5)) { discard; }
   var albedo = g0.rgb; var rough = max(g0.a, 0.03);
   let N = normalize(g1.xyz);
   let dist = length(rel);
