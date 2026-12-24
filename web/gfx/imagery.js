@@ -230,7 +230,7 @@ export function createPageTables() {
 /**
  * A Map of the resident tiles that remembers which keys were set or deleted since `taken()` (for createPageTables).
  */
-class TrackedMap extends Map {
+export class TrackedMap extends Map {
   constructor() { super(); this.changed = new Set(); }
   set(k, v) { super.set(k, v); this.changed?.add(k); return this; }
   delete(k) { const r = super.delete(k); if (r) this.changed.add(k); return r; }
@@ -300,7 +300,8 @@ export function createPageTable(gl, levels) {
       }
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
       gl.bindTexture(gl.TEXTURE_2D, null);
-      written = tables.pages.map((p, k) => (k === levels - 1 ? top.slice() : p));
+      // Copies: createPageTables changes its arrays in place, and one compared with itself never has a row to upload.
+      written = tables.pages.map((p, k) => (k === levels - 1 ? top : p).slice());
     },
     /** The usable level at a finest-level cell now (for checks). */
     usable: (i) => anim[i],

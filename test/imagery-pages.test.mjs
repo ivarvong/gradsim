@@ -38,3 +38,13 @@ test("incremental page tables equal the whole computation through random uploads
     }
   }
 });
+
+test("the page table on the GPU holds every tile that arrives after the first write, at every level", async () => {
+  const { createPageTable, TrackedMap, tileKey, LEVELS } = await import("../web/gfx/imagery.js");
+  const mips = Array.from({ length: LEVELS }, (_, m) => new Uint32Array((1 << (LEVELS - 1 - m)) ** 2));
+  const gl = new Proxy({ texSubImage2D: (_t, m, x, y, w, h, _f, _y, src) => mips[m].set(src.subarray(0, w * h), y * w) }, { get: (o, k) => o[k] ?? (/^[A-Z0-9_]+$/.test(String(k)) ? 0 : () => ({})) });
+  const table = createPageTable(gl, LEVELS), resident = new TrackedMap();
+  const tiles = [[0, 0, 0], [1, 0, 1], [2, 1, 3], [3, 2, 6]];
+  tiles.forEach(([k, x, y], i) => { resident.set(tileKey(k, x, y), i); table.write(resident, true, 0.016); });
+  tiles.forEach(([k, x, y], i) => assert.equal(mips[LEVELS - 1 - k][y * (1 << k) + x], i + 1, `level ${k}`));
+});
