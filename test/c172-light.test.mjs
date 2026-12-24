@@ -27,3 +27,8 @@ test("a nearby fitting masks diffuse light, on either wall, without shadowing a 
   }
 });
 
+
+test("a lamp outside does not light the cabin through its walls", async () => {
+  const { WGSL } = await import("../web/lab/hero/world/lamps.js"), { MAT } = await import("../web/lab/hero/lighting.js");
+  assert.match(WGSL.volume, new RegExp(`matId == ${MAT.cabin} \\|\\| .*matId == ${MAT.emissive} && length\\(rel\\) < 2\\.5.*discard; \\}`));
+});
