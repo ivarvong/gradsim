@@ -14,7 +14,7 @@ const WEB = new URL("../../web/", import.meta.url);
 const root = pathToFileURL(resolve(process.env.GPU_NODE ?? ".") + "/");
 const req = createRequire(root);
 const { create, globals } = await import(pathToFileURL(req.resolve("webgpu")).href);
-const { createCanvas, loadImage } = await import(pathToFileURL(req.resolve("@napi-rs/canvas")).href);
+export const { createCanvas, loadImage, Path2D } = await import(pathToFileURL(req.resolve("@napi-rs/canvas")).href);
 Object.assign(globalThis, globals);
 
 /** Requests that found no file, by path (what the page asked for and the repo does not hold). */

@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as nodeModule from "node:module";
 import { boot, frames } from "./support/page.mjs";
-import { facts } from "../tools/picture/views.mjs";
+import { facts, crowded } from "../tools/picture/views.mjs";
 
 const WEB = new URL("../web", import.meta.url).href;
 nodeModule.registerHooks?.({ resolve: (s, c, next) => next(/^\/(lab|aircraft|gfx|[a-z-]+\.js$)/.test(s) ? WEB + s : s, c) });
@@ -25,4 +25,18 @@ for (const [W, H] of PHONES) test(`${W} x ${H}: nothing over a dial or the compa
     }
     assert.ok(r.x >= compass[2] || r.x + r.w <= compass[0] || r.y >= compass[3] || r.y + r.h <= compass[1], `${name} lies over the compass`);
   }
+});
+
+// No control over another control, the mode line, the caption, the trim's scale or the throttle's figure: from the seat however the
+// phone is held, and outside. (The Weather button stood over the throttle of a phone on its side, and the flaps over the trim's scale.)
+for (const [W, H] of [...PHONES, [956, 392], [874, 354], [844, 390], [667, 375], [1440, 813]]) test(`${W} x ${H}: no two controls in one place`, { skip: !nodeModule.registerHooks }, async () => {
+  const sim = await boot("?mode=flight&vehicle=c172", { width: W, height: H, coarse: W < 1000 });
+  // Outside, on the smallest phones, the flight display's own parts still meet, as they did.
+  for (const mode of Math.min(W, H) < 390 && Math.max(W, H) < 900 ? ["cockpit"] : ["cockpit", "chase"]) {
+    sim.camera({ mode, yaw: 0, pitch: 0 }); frames(2);
+    assert.deepEqual((await facts(sim, W, H)).crowded, [], mode);
+  }
+});
+test("two in one place are named", () => {
+  assert.deepEqual(crowded({ a: { x: 0, y: 0, w: 50, h: 50 }, b: { x: 40, y: 40, w: 50, h: 50 }, c: { x: 90, y: 0, w: 9, h: 9 } }), ["a and b"]);
 });

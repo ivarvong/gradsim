@@ -17,13 +17,14 @@ now, where each limit comes from, and what only a real phone can say.
 
 | | What it needs | What it judges |
 |---|---|---|
-| `test/picture-layout.test.mjs` | node | no control over any dial or the compass, at 12 phone sizes |
+| `test/picture-layout.test.mjs` | node | no control over any dial or the compass, at 12 phone sizes; no two controls in one place, upright, on its side and outside |
+| `test/lever.test.mjs`, `test/c172-touch.test.mjs` | node | the throttle under a thumb: revolutions a millimetre on final, full and idle in one stroke |
 | `test/hero-fit.test.mjs` | node | a phone's sizes, the packed arrays, the steps down |
 | `picture_check.py` | Chrome and a graphics chip | four views, at every step on a phone and at a laptop's size, by the limits below; graphics and page memory |
 | `tools/picture/selftest.py` | any folder of pictures | the judge itself: a drawing made at sixteen samples a pixel must pass, and the same drawing with one fault put in must fail by that fault |
 | `tools/picture/shoot.mjs` | node with Dawn (no browser) | nothing: it draws the real page's pictures for `verdict.py`, on a software GPU |
 
-`check.sh --browser` runs the first four. `tools/picture/verdict.py` also judges a screenshot from a real phone (`--screenshot`).
+`check.sh --browser` runs all but the last. `tools/picture/verdict.py` also judges a screenshot from a real phone (`--screenshot`).
 
 ## The limits (`tools/picture/judge.py`)
 
@@ -35,18 +36,24 @@ now, where each limit comes from, and what only a real phone can say.
 | faint words | the names' contrast against the dial's own figures | half | the resolution limit of ISO 12233 |
 | blurred | how like the artwork the names are | 0.68 | CHOSEN: a sharp drawing gives 0.84, a blur of two pixels 0.54 |
 | covered | share of an instrument under a control | none; 10 % for the radios' dials | 14 CFR 23.1321: plainly visible to the pilot |
+| crowded | two controls, or a control and a figure, in one place; in a browser every button on the page counts, listed or not | none | the Weather button was in no list: it covered the throttle of a phone on its side |
 | missing, empty, errors | dials that can't be found, a window with nothing in it, errors while drawing | none | a black picture has no dots and no stair-steps: without these it passed |
 
 Proof that they tell good from bad: all four of the iPhone's screenshots and all 20 pictures drawn from the live build (four views at
-five steps) fail; the seven drawings of `selftest.py` come out as they should.
+five steps) fail; the eight drawings of `selftest.py` come out as they should.
 
 ## What was changed
 
 - **Sizes** (`web/lab/hero/fit.js`): one table of what a phone holds. The scene is lit at half the screen's pixels each way and put
   together at full size over 32 frames, so the still cockpit comes out at the screen's own sharpness.
-- **Layout** (`web/panel.js`, `web/fly.js`): the throttle rests under the dials and opens to its full height while a finger moves it. It
-  now moves by as much as the finger does, so a touch on it no longer jumps the power. The stick and rudder marker stands on the
-  yoke's hub.
+- **Layout** (`web/panel.js`, `web/fly.js`): the throttle stands under the dials. The stick and rudder marker stands on the yoke's hub.
+  Weather is one of the buttons at the top right; it stood in a row of its own, over the throttle of a phone on its side and under
+  the notch's inset. The flap selector ends where the trim's scale begins; it hid the scale.
+- **The throttle** (`web/fly.js` leverDrag): a touch changes nothing and the power moves with the finger, 480 points for the whole range
+  at first. On final at 65 kt that is 27 to 35 rpm a millimetre of thumb on the real core, so a 100 rpm correction is about 3 mm. Past the
+  first stretch it quickens: full and idle are each within 40 mm, or within what the glass has left, from wherever the thumb came down.
+  The old lever put the power where the thumb landed (0.27 % a point): touching its knob 10 points off centre was 70 rpm. The percentage
+  stands beside the thumb while it moves.
 - **Names on the dials** (`cockpit/art.js`): 0.12 of the dial's radius, larger than the real ones (0.07 to 0.10). At the real size they
   are 3 to 4 arc minutes on a phone.
 - **Edges at rest** (`post.js`): at half size a pixel's own sample comes every fourth to eighth frame. The history now counts the samples it

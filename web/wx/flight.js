@@ -56,15 +56,16 @@ function mountBriefing(container, weather, win) {
   const doc = container.ownerDocument ?? win.document;
   const wrap = doc.createElement("div");
   wrap.id = "wxBrief";
-  wrap.style.cssText = "position:fixed; right:8px; top:56px; z-index:30; max-width:min(440px, 92vw); max-height:70vh; overflow:auto; font:13px system-ui, sans-serif";
-  const button = doc.createElement("button");
-  button.id = "wxToggle";
-  button.textContent = weather.record ? `Weather: ${weather.record.station === "ZZZZ" ? "preset" : weather.record.station}` : "Weather";
-  button.style.cssText = "display:block; margin-left:auto";
+  wrap.style.cssText = "position:fixed; right:calc(env(safe-area-inset-right, 0px) + 8px); top:calc(env(safe-area-inset-top, 0px) + 60px); z-index:30; max-width:min(440px, 92vw); max-height:70vh; overflow:auto; font:13px system-ui, sans-serif";
+  // The page's own button, in the group at the top right (panel.js controlRects), lit while a report is flown.
+  const button = doc.getElementById("wxToggle");
+  button.hidden = false;
+  button.classList.toggle("on", !!weather.record);
+  if (weather.record) button.title = `Weather: ${weather.record.station === "ZZZZ" ? "preset" : weather.record.station}`;
   const body = doc.createElement("div");
   body.hidden = true;
-  button.addEventListener("click", (e) => { e.preventDefault(); body.hidden = !body.hidden; });
-  wrap.append(button, body);
+  button.addEventListener("click", (e) => { e.preventDefault(); body.hidden = !body.hidden; button.setAttribute("aria-expanded", String(!body.hidden)); });
+  wrap.append(body);
   if (weather.error) {
     const p = doc.createElement("p");
     p.textContent = weather.error;

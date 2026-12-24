@@ -26,7 +26,7 @@ import { createGyro } from "./gyro.js";
 import { gatherFacts, reportLines, drawReportPanel } from "./gfx/report.js";
 import { createRecorder, watchLongTasks } from "./gfx/recorder.js";
 import { usageSwitch, noticeLine, noticeSeen, showNotice } from "./usage.js";
-import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawTrimScale } from "./hud-status.js";
+import { annunciator, systemAlerts, drawModes, drawAnnunciationLine, drawCaption, drawLever, drawLeverFigure, drawTrimScale } from "./hud-status.js";
 import { visualAircraft, scaffolded, scaffoldBody, FRAMING, SR71_EYE_BODY, C172_EYE_BODY, cockpitBoresight, cockpitFocal, pilotFraming, seatViewStep } from "./camera.js";
 import { pilotEye, parseHeight, parseSitting } from "./aircraft/pilot-eye.js";
 import { at as stationAt } from "./aircraft/c172-geometry.js";
@@ -40,7 +40,7 @@ import { createYoke, stepYoke, YOKES, createHand, stepHand, createAssist, stepAs
 import { readPads, bindingsFor, connectedPads, createBindingScreen } from "./gamepad.js";
 import { pressFor, isHoldKey, holdPairs, heldValues, helpGroups } from "./keys.js";
 import { qRefFor, TRIM, createTrimKey, stepTrimKey, trimTap, runwayList, localRunways, assistWanted, SETTING_KEYS, loadChoice, saveChoice, MOUSE,
-  dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls } from "./fly.js";
+  dragTravel, lockTravel, travelToYoke, travelToHand, deviceOf, briefFor, startHint, indicatorRect, drawControls, hudItems, annunciationSlot, handsDefault, handsAfter, touchControls, leverDrag, leverFigure } from "./fly.js";
 import { checkCockpitSight, primaryBounds, dialsOnScreen } from "./aircraft/c172-sight.js";
 import { createHead, stepHead, headTouchdown, headCrash, applyHead, createChase, stepChase, gradeLanding } from "./feel.js";
 import { createCheckride } from "./checkride/page.js";
@@ -313,7 +313,7 @@ document.addEventListener("mousemove", (e) => { if (mouse.locked) mouse.pos = lo
 // Look-around (cockpit) and orbit (chase) by dragging the upper part of the screen or with the right mouse button;
 // the head recentres on release, a double tap recentres the orbit too (camera.js look, recentre, looksAround).
 const head = { id: null, x: 0, y: 0, lastTap: 0, held: false };
-const lever = { id: null, y0: 0, from: 0 };
+const lever = { id: null, y0: 0, y: 0, from: 0 };
 let brakeHeld = false, brakeTap = false;   // brakeTap: touched since the last tick flown, so a tap between two slow frames still brakes for a tick
 const nudgeTrim = (d) => { input.trim = Math.max(-1, Math.min(1, input.trim + d)); };
 // The Cessna's cockpit controls beyond stick, rudder, throttle and trim (schema 7 controls, by name): the flap lever's
@@ -547,11 +547,7 @@ canvas.addEventListener("wheel", e => {
 }, { passive: false });
 
 const leverRect = () => layout.lever;
-const setLever = (y) => {
-  // A lever that opens under the finger (panel.js leverHeld) moves by what the finger moves; any other stands where the finger is.
-  const r = layout.leverHeld ?? leverRect(), to = layout.leverHeld ? lever.from - (y - lever.y0) / (r.h - 52) : 1 - (y - r.y) / r.h;
-  input.throttle = Math.min(1, Math.max(0, to));
-};
+const setLever = (y) => { lever.y = y; input.throttle = leverDrag(lever.from, lever.y0, y, 24, H - 24); ensureFrame(); };
 /** The lever's touch zone: its rectangle widened for a thumb, to the screen edge on the right. */
 const onLever = (x, y) => { const r = leverRect(); return hands === "touch" && x >= r.x - 20 && y >= r.y - 16 && y <= r.y + r.h + 16; };
 canvas.addEventListener("pointerdown", (e) => {
@@ -592,7 +588,7 @@ const release = (e) => {
     releaseGrip();
     ensureFrame();
   }
-  if (e.pointerId === lever.id) lever.id = null;
+  if (e.pointerId === lever.id) { lever.id = null; ensureFrame(); }
   if (e.pointerId === head.id) { head.id = null; head.held = false; }
   if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; }
 };
@@ -1633,14 +1629,14 @@ function relayout() {
   // Keep the portrait thumb controls and engine strip, with the six
   // installed instruments filling the space between the stick and throttle.
   const eye = seat && H > W ? stationAt(pilotSeat.station.fs, pilotSeat.station.bl, pilotSeat.station.wl) : null;
-  layout = layoutPanel({ width: W, height: H, inset, instruments: instrumentsOn, sill, cy,
+  layout = layoutPanel({ width: W, height: H, inset, instruments: instrumentsOn, sill, cy, weather: !!runtime?.aircraft?.weather,
     panel3d: view.mode === "cockpit" && (W >= H || (seat && hands !== "touch")), primary: eye && primaryBounds(W, cy, F, eye), dials: eye && dialsOnScreen(W, cy, F, eye) });
   layout.sill = sill;
   if (focusPose && H > W) {
     // Keep the controls and status in the margins, clear of NAV 1 and the flap gate.
     layout.status = { ...layout.status, y: inset.top + 126 };
-    const lever = layout.leverHeld ?? layout.lever, top = Math.min(lever.y + lever.h - 104, Math.max(lever.y, 0.62 * H));
-    layout.lever = { ...lever, y: top, h: lever.y + lever.h - top }; layout.leverHeld = layout.hub = null;
+    const lever = layout.lever, foot = lever.y + lever.h, top = Math.min(foot - 104, Math.max(layout.kind === "cockpit" ? sill + 10 : lever.y, 0.62 * H));
+    layout.lever = { ...lever, y: top, h: foot - top }; layout.hub = null;
   }
   // Reserve the speed tape and heading strip in external views. The flight
   // instruments and alert row must remain readable with dual controls on.
@@ -1737,7 +1733,8 @@ function hud(s, ys) {
   // The headset: the stations' idents as the audio panel selects them (a core before schema 9 has no audio fields).
   if (s.audio_nav1 !== undefined) sound.radios(s.tick / core.schema.tick_hz, s.audio_nav1, s.audio_nav2, s.audio_adf, s.audio_dme, s.audio_marker);
 
-  if (hands === "touch") { const r = drawLever(ctx, lever.id !== null ? layout.leverHeld ?? leverRect() : leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
+  if (hands === "touch") { const r = drawLever(ctx, leverRect(), input.throttle); mark(r.x, r.y, r.w, r.h, 0); }
+  if (hands === "touch" && lever.id !== null) { const r = drawLeverFigure(ctx, leverFigure(leverRect(), lever.y), input.throttle); mark(r.x, r.y, r.w, r.h, 1); }
   // The trim rocker and its scale are a finger's too: with the keys the trim's mark is on the control indicator.
   if (layout.trim && hands === "touch") { const r = drawTrimScale(ctx, layout.trim, input.trim); mark(r.x, r.y, r.w, r.h, 1); }
   // The controls as flown, whatever the device (fly.js drawControls): the yoke's dot, the rudder's bar (cyan while the

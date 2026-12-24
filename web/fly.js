@@ -324,12 +324,37 @@ export function touchControls(layout, W, H) {
 export const TOUCH_CLEAR = 0.27;
 
 /**
+ * The throttle under a finger, in points (6 to the millimetre on a 460 ppi phone). On a 65 kt approach a tenth of the throttle is
+ * 260 rpm (test/lever.test.mjs), so at LEVER_TRAVEL a 100 rpm correction is 3 mm of thumb. Full travel at that rate would be 80 mm,
+ * more than a thumb has: past the first stretch it quickens, and LEVER_STROKE, 40 mm, is always enough for full or idle.
+ */
+export const LEVER_TRAVEL = 480, LEVER_STROKE = 240;
+/**
+ * The throttle (0..1) for a finger that came down on the lever at `y0` with the throttle at `from` and is now at `y`. A touch changes
+ * nothing. `top`, `bottom`: how far the finger can go on this glass; where that is less than a stroke, the stroke is that much.
+ */
+export function leverDrag(from, y0, y, top, bottom) {
+  const up = y0 - y, left = up > 0 ? 1 - from : from, room = clamp(up > 0 ? y0 - top : bottom - y0, 1, LEVER_STROKE), d = Math.min(room, Math.abs(up));
+  return clamp(from + Math.sign(up) * (d / LEVER_TRAVEL + Math.max(0, left - room / LEVER_TRAVEL) * (d / room) ** 3), 0, 1);
+}
+const SHORT = 140;
+/**
+ * Where the power is written while the thumb at `y` hides the lever's own figure: in the end of a long lever that the thumb is not
+ * on, and left of a short one's head.
+ */
+export const leverFigure = ({ x, y: top, w, h }, y) => (h < SHORT ? { x: x - 8 - 48, y: top, w: 48, h: 30 }
+  : { x: x + 4, y: y > top + h / 2 ? top + 18 : top + h - 32, w: w - 8, h: 30 });
+
+/** The right end of the mode line's row: the screen's margin, or the throttle where it stands that high. */
+const modeRowEnd = ({ topright, lever, fma }) => (lever.y < fma.y + 25 ? lever.x - 8 : topright.x + topright.w);
+
+/**
  * Where the one annunciation goes: on the mode line's row at the top (panel.js `fma`), to the right of whatever
  * mode pills are showing (`pillsRight`: the right edge of the last, or nothing), centred on the screen when there
  * is room. Returns { x (the pill's centre), y, maxW }. The stall warning uses the same place.
  */
 export function annunciationSlot(layout, W, pillsRight = null) {
-  const left = pillsRight === null ? layout.fma.x : pillsRight + 8, right = layout.topright.x + layout.topright.w;
+  const left = pillsRight === null ? layout.fma.x : pillsRight + 8, right = modeRowEnd(layout);
   const maxW = Math.max(60, Math.min(340, right - left));
   return { x: clamp(W / 2, left + maxW / 2, Math.max(left + maxW / 2, right - maxW / 2)), y: layout.fma.y - 1, maxW };
 }
@@ -344,10 +369,11 @@ export function hudRects(layout, W, H, hands = "touch") {
   // gave way to it, and the throttle's percent when no lever is drawn.
   const cleared = hudItems(layout, W, H), lines = (H > W ? 2 : 1) + (cleared.rpmCaption ? 1 : 0) + (hands === "keys" ? 1 : 0);
   const out = { ...cleared.items, quick: layout.quick, topright: layout.topright, indicator: indicatorBox(indicatorRect(layout, W, H, hands)),
-    modeRow: { x: layout.fma.x, y: layout.fma.y - 1, w: layout.topright.x + layout.topright.w - layout.fma.x, h: 26 },
+    modeRow: { x: layout.fma.x, y: layout.fma.y - 1, w: modeRowEnd(layout) - layout.fma.x, h: 26 },
     caption: { x: layout.status.x - 2, y: layout.status.y - 8, w: H > W ? 100 : 180, h: 16 * lines } };
   if (hands === "touch") {
     const t = touchControls(layout, W, H);
+    if (layout.lever.h < SHORT) out.leverFigure = leverFigure(layout.lever, 0);
     Object.assign(out, { brake: t.brake, flaps: t.flaps, lever: layout.lever, trim: layout.trim, trimScale: { x: layout.trim.x - 18, y: layout.trim.y, w: 14, h: layout.trim.h } });
   }
   return out;

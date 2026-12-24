@@ -211,6 +211,17 @@ export function drawLever(ctx, r, throttle) {
   return { x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 4 };
 }
 
+/** The power beside the lever, at `r` (fly.js leverFigure), while a thumb hides the lever's own figure. */
+export function drawLeverFigure(ctx, r, throttle) {
+  ctx.save();
+  ctx.fillStyle = "#0c0f13"; rr(ctx, r.x, r.y, r.w, r.h, 8); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1; rr(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 8); ctx.stroke();
+  ctx.fillStyle = UI.white; ctx.font = "700 16px " + UI.mono; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(`${Math.round(throttle * 100)}%`, r.x + r.w / 2, r.y + r.h / 2 + 1);
+  ctx.restore();
+  return { x: r.x - 1, y: r.y - 1, w: r.w + 2, h: r.h + 2 };
+}
+
 /** The trim indicator beside the rocker: a slot, nose up at the top, the take-off mark (0) and the setting. */
 export function drawTrimScale(ctx, r, trim) {
   const x = r.x - 14, top = r.y + 8, bot = r.y + r.h - 8, mid = (top + bot) / 2;
