@@ -56,7 +56,8 @@ function mountBriefing(container, weather, win) {
   const doc = container.ownerDocument ?? win.document;
   const wrap = doc.createElement("div");
   wrap.id = "wxBrief";
-  wrap.style.cssText = "position:fixed; right:8px; top:56px; z-index:30; max-width:min(440px, 92vw); max-height:70vh; overflow:auto; font:13px system-ui, sans-serif";
+  // Under the sheets (index.html .sheet, 10): on a phone the menu opens over it. In from the screen's edges as #topright is.
+  wrap.style.cssText = "position:fixed; right:calc(env(safe-area-inset-right,0px) + 8px); top:calc(env(safe-area-inset-top,0px) + 56px); z-index:9; max-width:min(440px, 92vw); max-height:70vh; overflow:auto; font:13px system-ui, sans-serif";
   const button = doc.createElement("button");
   button.id = "wxToggle";
   button.textContent = weather.record ? `Weather: ${weather.record.station === "ZZZZ" ? "preset" : weather.record.station}` : "Weather";

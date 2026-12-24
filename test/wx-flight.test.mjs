@@ -66,3 +66,10 @@ test("started publishes the core's thermals for the renderer", async () => {
   w.started({ wxConvection: () => null });
   assert.equal(win.gradsimWx.convection, null);
 });
+
+test("the menu and the briefing open over the Weather button, which stays clear of a phone's notch", () => {
+  const css = readFileSync(new URL("../web/wx/flight.js", import.meta.url), "utf8").match(/wrap\.style\.cssText = "([^"]+)"/)[1];
+  const sheet = readFileSync(new URL("../web/index.html", import.meta.url), "utf8").match(/\.sheet \{[^}]*z-index: (\d+)/)[1];
+  assert.ok(+css.match(/z-index:(\d+)/)[1] < +sheet, "under .sheet");
+  assert.match(css, /right:calc\(env\(safe-area-inset-right/);
+});
