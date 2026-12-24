@@ -31,7 +31,7 @@ now, where each limit comes from, and what only a real phone can say.
 |---|---|---|---|
 | dots | patches of the window whose strongest period under 5 pixels stands out from its neighbours | 3 patches; chance under 1 in 100,000 a patch (Fisher 1929), contrast over 3 % | a sharp eye sees 1 % (Campbell and Robson 1968) |
 | edges | how far a dial's rim wanders from a smooth curve, the middle one of the six | 0.15 pixel rms | unsmoothed steps leave 0.29, four samples a pixel 0.07; the eye lines edges up to 5 arc seconds (Westheimer 1979), about 0.15 of a phone's pixel at 32 cm |
-| small words | the height of the instruments' names at reading distance | 5 arc minutes | 20/20 vision (ISO 8596); 32.2 cm from Bababekova 2011; 460 pixels an inch |
+| small words | the height of the instruments' names at reading distance (on a laptop, at 60 cm, the flight instruments' figures: the names have the close look) | 5 arc minutes | 20/20 vision (ISO 8596); 32.2 cm from Bababekova 2011; 460 pixels an inch |
 | faint words | the names' contrast against the dial's own figures | half | the resolution limit of ISO 12233 |
 | blurred | how like the artwork the names are | 0.68 | CHOSEN: a sharp drawing gives 0.84, a blur of two pixels 0.54 |
 | covered | share of an instrument under a control | none; 10 % for the radios' dials | 14 CFR 23.1321: plainly visible to the pilot |

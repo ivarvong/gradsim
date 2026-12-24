@@ -7,11 +7,14 @@
 // page's own arrays and objects, and 100 that come and go while it loads (that the two share one limit is assumed). An older phone
 // has less, and none has been measured. tools/picture/shoot.mjs writes what a flight holds against both (gfx/gpu-ledger.js).
 //
+// A computer's line is what the same picture takes at 2880 x 1626 (2,006 MB) with room for 2560 x 1600 lit in full. It read 1,650 until the
+// count was mended (gpu-ledger.js); nothing was added.
+//
 // Chosen once, when this module is read: the sizes are written into shaders. ?fit=phone or ?fit=full says which, for
 // checks and for comparing the two on one machine.
 import { deviceClass } from "../../gfx/quality.js";
 
-export const GRAPHICS_MB = { full: 1700, phone: 950 }, PAGE_MB = { full: 1400, phone: 350 };
+export const GRAPHICS_MB = { full: 2100, phone: 950 }, PAGE_MB = { full: 1400, phone: 350 };
 
 export const FITS = {
   full: {

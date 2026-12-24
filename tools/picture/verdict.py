@@ -27,7 +27,8 @@ def judge(a, meta, geo, art, name):
     boxes = [[b["x"] * dpr, b["y"] * dpr, (b["x"] + b["w"]) * dpr, (b["y"] + b["h"]) * dpr] for b in over.values()]
     # The world's part of the window: from under the buttons to the glareshield, without what stands in it (the compass on its post).
     compass = [(geo["compass"][0]) * dpr, geo["compass"][1] * dpr, geo["compass"][2] * dpr, geo["compass"][3] * dpr] if "compass" in geo else []
-    region = (0, 0.12 * H, W, (geo["glare"] if "glare" in geo else sill) * dpr); avoid = boxes + ([compass] if compass else [])
+    # On a wide window the door post stands at the left: the world starts to the right of it.
+    region = (0.22 * W if W > H else 0, 0.12 * H, W, (geo["glare"] if "glare" in geo else sill) * dpr); avoid = boxes + ([compass] if compass else [])
     dots, patches = J.dots(a, region, avoid); specks = J.specks(a, region, avoid)
     rims = J.rims(a, geo, dpr, boxes); words = J.words(a, geo, art, dpr, ARCMIN["phone" if meta["device"] == "phone" else "desktop"], boxes); cov = J.covered(geo, over)
     L = J.LIMITS; bad = []
@@ -44,8 +45,11 @@ def judge(a, meta, geo, art, name):
     x0, y0, x1, y1 = [int(v) for v in region]; spread = float(J.grey(a)[y0:y1, x0:x1].std())
     if spread < L["world_spread"]: bad.append(("empty", f"nothing outside the window: the view's brightness varies by {spread:.3f} (limit {L['world_spread']})"))
     if meta.get("errors"): bad.append(("errors", f"{len(meta['errors'])} errors while drawing, the first: {meta['errors'][0][:160]}"))
-    small = [w for w in named if w["arcmin"] < L["words_arcmin"]]; faint = [w for w in named if w["contrast"] < L["words_contrast"]]
-    if small: w = min(small, key=lambda w: w["arcmin"]); bad.append(("small words", f"{len(small)} of {len(named)} instrument names too small to read, worst {w['text']} {w['arcmin']}' (20/20 reads {L['words_arcmin']:.0f}')"))
+    # A laptop's window takes in the whole panel, with each dial 19 mm across: there the flight instruments' figures must read, and the
+    # names have the close look (F3 and on). A phone's window is most of the panel, and its names must read too.
+    sized = named if meta["device"] == "phone" else [w for w in words if w["face"] in ("asi", "alt", "vsi") and w["text"].isdigit()]
+    small = [w for w in sized if w["arcmin"] < L["words_arcmin"]]; faint = [w for w in named if w["contrast"] < L["words_contrast"]]
+    if small: w = min(small, key=lambda w: w["arcmin"]); bad.append(("small words", f"{len(small)} of {len(sized)} {'instrument names' if sized is named else 'flight instrument figures'} too small to read, worst {w['text']} {w['arcmin']}' (20/20 reads {L['words_arcmin']:.0f}')"))
     if faint: w = min(faint, key=lambda w: w["contrast"]); bad.append(("faint words", f"{len(faint)} of {len(named)} instrument names lose over half their contrast, worst {w['text']} {w['contrast']}"))
     if named and (mid := float(np.median([w["match"] for w in named]))) < L["words_match"]: bad.append(("blurred", f"the instrument names are {mid:.2f} like the artwork (limit {L['words_match']}): out of focus"))
     # The radios' dials are not flight instruments, and a sliver of one under a control still reads.
