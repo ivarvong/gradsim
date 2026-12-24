@@ -1,4 +1,7 @@
-// GPU bytes by feature, counted when a buffer or texture is made and taken off when it is destroyed or collected.
+// GPU bytes by feature, counted when a buffer or texture is made and taken off when it is destroyed. Not when its JavaScript object is
+// collected: a bind group or a view goes on holding the memory after the page has let go of its handle, and the page can't tell (the
+// ledger took such objects off until 24 December 2026 and read 190 MB low on a phone: the pavement's maps, the trees' lists). So a
+// texture that really is finished with has to be destroyed by hand, which also gives its memory back at once.
 // Each part of the renderer is handed `ledger.gpu(gpu, feature)`: the same gpu, with a device that writes what it
 // creates in that feature's line. Nothing happens per frame. What the browser and the driver add (the swap chain,
 // alignment, copies) is not in it.
@@ -38,12 +41,9 @@ export function createLedger(device) {
   const lines = new Map();     // feature -> { bytes, peak, objects }
   const line = (id) => { let l = lines.get(id); if (!l) lines.set(id, l = { bytes: 0, peak: 0, objects: 0 }); return l; };
   const off = (e) => { if (!e.live) return; e.live = false; e.line.bytes -= e.bytes; e.line.objects--; };
-  // An object dropped without destroy() comes off when it is collected.
-  const registry = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(off) : null;
   function add(object, l, bytes) {
     const e = { line: l, bytes, live: true }, destroy = object.destroy;
     l.bytes += bytes; l.objects++; if (l.bytes > l.peak) l.peak = l.bytes;
-    registry?.register(object, e);
     object.destroy = function () { off(e); return destroy.call(this); };
     return object;
   }

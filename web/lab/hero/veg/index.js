@@ -18,6 +18,7 @@ import { createGrass } from "./grass.js";
 import { groundGroup } from "./ground.js";
 import { traceVeg } from "./trace.js";
 import { createStand } from "./stand.js";
+import { FIT } from "../fit.js";
 
 export const WGSL = {};   // filled at start (the shaders are specialised by species and form counts)
 
@@ -73,9 +74,9 @@ export async function createVegetation(ctx, prepared = null) {
 
   // ---- instances ----
   // Measured trees first (static); then a pool of tile blocks for the trees derived from the canopy grid around the camera.
-  const R = (Q.get("treeR") ?? (high ? "45,190,2200" : "70,300,3000")).split(",").map(Number);
+  const T = FIT.trees, R = Q.has("treeR") ? Q.get("treeR").split(",").map(Number) : (high ? [45, 190, 2200] : [70, 300, 3000]).map((r, k) => r * (k < 2 ? T.levels : T.reach));
   // Where L2 (flat cards) takes over from L1 (m): there a leaf card of L1 is about two pixels a triangle at 1,600 lines.
-  const R12 = Number(Q.get("treeL2") ?? (high ? 90 : 150));
+  const R12 = Number(Q.get("treeL2") ?? (high ? 90 : 150) * T.levels);
   // The quality tiers, live (setTier): the levels of detail change where a crown is as many pixels tall as at full scale,
   // and on the low tier the canopy (canopy.js) stands for the trees from nearer.
   const reachOf = { ultra: [1, 1], high: [1, 1], medium: [0.8, 1], low: [0.55, 0.7] };
@@ -90,7 +91,7 @@ export async function createVegetation(ctx, prepared = null) {
   const src = Q.get("vegTiles") === "0" ? null : makeTileSource(forms, { world, biome, groundAt, skipBox: tb ? [tb[0], tb[2], tb[3], tb[5]] : null, vegmap });
   // Understory and edge mantle: its own source and slots, streamed only as far as small plants are drawn.
   const under = Q.get("vegUnder") === "0" ? null : makeUnderSource(forms, { world, biome, groundAt, vegmap });
-  const UNDER_REACH = Number(Q.get("underR") ?? 900);
+  const UNDER_REACH = Number(Q.get("underR") ?? 900 * T.under);
   const TILES_MAX = src ? Math.ceil(Math.PI * (R[2] + 2.5 * src.size) ** 2 / (src.size * src.size)) : 0;
   const UNDER_MAX = under ? Math.ceil(Math.PI * (UNDER_REACH + 2.5 * under.size) ** 2 / (under.size * under.size)) : 0;
   const CAP = nLidar + (TILES_MAX + UNDER_MAX) * TILE_CAP;
@@ -106,7 +107,7 @@ export async function createVegetation(ctx, prepared = null) {
   const VIEWS = 5, BINS = 12, IMP = LODS * NF, PER = IMP + BINS, NB = VIEWS * PER;
   const bucket = new Uint32Array(NB * 2), template = new Uint32Array(NB * 5);
   // Entries a bucket holds. The camera's impostors and L0 are the ones seen at once; the rest are bounded by their range.
-  const capOf = (v, b) => (b >= IMP ? 1 << 16 : v === 0 ? [2048, 16384, 32768, 0, 0][b % LODS] : [0, 2048, 0, 16384, 16384][b % LODS]);
+  const capOf = (v, b) => (b >= IMP ? (v ? T.lists : 1) * (1 << 16) : T.lists * (v === 0 ? [2048, 16384, 32768, 0, 0][b % LODS] : [0, 2048, 0, 16384, 16384][b % LODS]));
   let total = 0;
   for (let v = 0; v < VIEWS; v++) for (let b = 0; b < PER; b++) {
     const k = v * PER + b, l = b % LODS, f = forms[Math.floor(b / LODS)], cap = Math.min(capOf(v, b), CAP);

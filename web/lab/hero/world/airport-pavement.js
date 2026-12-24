@@ -21,6 +21,7 @@ import { FRAME_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL, CLIP_S0 } from "../terrain.js";
 import { unionDistance, signedDistance, encodeField, runwayPaint } from "../../../airport.js";
 import { rnd } from "./airport-data.js";
+import { FIT } from "../fit.js";
 
 const FT = 0.3048;
 export const MAX_RUNWAYS = 4, MAX_POLY = 254;
@@ -778,7 +779,7 @@ export async function createPavement(ctx, shared, data, opts = {}) {
 
   // ---- runway paint: signed distance and coverage, one array layer per runway ----
   const RW = data.runways.slice().sort((a, b) => b.length - a.length).slice(0, MAX_RUNWAYS);
-  const spec = { along: 0.25, across: 0.125, band: 1.0, margin: 2 };
+  const spec = { along: FIT.paint, across: 0.125, band: 1.0, margin: 2 };
   const maxT = Math.min(8192, device.limits.maxTextureDimension2D);
   let paints = RW.map((r) => runwayPaint(r.polygons, r.length, r.width, spec, maxT));
   const pw = Math.max(1, ...paints.map((p) => p.w)), ph = Math.max(1, ...paints.map((p) => p.h));

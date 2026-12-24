@@ -37,7 +37,7 @@ def judge(a, meta, geo, art, name):
     if e and max(e.values()) > L["edges_px"]: k = max(e, key=e.get); bad.append(("edges", f"stair-steps on {sum(v > L['edges_px'] for v in e.values())} of {len(e)} rims, worst {k} {e[k]} px (limit {L['edges_px']})"))
     # A dial that can't be measured isn't there: a black picture, a renderer that gave up, a cover over all of it.
     named = [w for w in words if w["text"] in NAMES];
-    gone = sorted({k for k in RIMS if e.get(k) is None} | {k for k in NAMED if not any(w["face"] == k for w in named)})
+    gone = sorted({k for k in RIMS if not rims.get(k, {}).get("seen")} | {k for k in NAMED if not any(w["face"] == k for w in named)})
     if gone: bad.append(("missing", f"{len(gone)} instruments can't be found in the picture: {', '.join(gone)}"))
     x0, y0, x1, y1 = [int(v) for v in region]; spread = float(J.grey(a)[y0:y1, x0:x1].std())
     if spread < L["world_spread"]: bad.append(("empty", f"nothing outside the window: the view's brightness varies by {spread:.3f} (limit {L['world_spread']})"))

@@ -104,7 +104,7 @@ def covered_mask(pts, boxes, pad=2):
     for b in boxes: m |= (x > b[0] - pad) & (x < b[2] + pad) & (y > b[1] - pad) & (y < b[3] + pad)
     return m
 def rims(a, geo, dpr, boxes=(), names=("asi", "tc", "vsi", "dg", "alt", "attitude")):
-    """Each instrument's outer rim: { name: { edge (px, rms), sparkle (share), n } }."""
+    """Each instrument's outer rim: { name: { edge (px, rms; none where too little of it stands out), sparkle (share), n, seen } }."""
     g = grey(a); h, w = g.shape; out = {}
     for f in geo["faces"]:
         if f["name"] not in names: continue
@@ -120,9 +120,10 @@ def rims(a, geo, dpr, boxes=(), names=("asi", "tc", "vsi", "dg", "alt", "attitud
         # as the middle of the gradient round its peak.
         D = np.diff(V, axis=1); zone = (rad[:-1] > 0.95) & (rad[:-1] < 1.05); idx = np.where(zone)[0]
         Dz = np.maximum(D[:, idx], 0); peak = np.argmax(Dz, axis=1); half = int(round(1.5 / 0.25))
-        pos = np.full(n, np.nan)
+        pos = np.full(n, np.nan); seen = 0
         for k in range(n):
             lo, hi = max(0, peak[k] - half), min(len(idx), peak[k] + half + 1); s = Dz[k, lo:hi].sum()
+            seen += ok[k].all() and s > 0.03
             if ok[k].all() and s > LIMITS["edges_step"]: pos[k] = (np.arange(lo, hi) * Dz[k, lo:hi]).sum() / s * 0.25
         # The smooth curve: the drawn ellipse with slow departures from it (up to 6 waves round), fitted without the outliers a
         # knob or a shadow makes.
@@ -142,7 +143,7 @@ def rims(a, geo, dpr, boxes=(), names=("asi", "tc", "vsi", "dg", "alt", "attitud
             # The heading dial has eight painted marks on its ring, the others an index: the strongest tenth is left out. Broken
             # light is not in a few places but all along the rim.
             if d.size > n * 0.25: worst.append(np.sqrt(d[:int(d.size * 0.9)].mean()))
-        out[f["name"]] = {"edge": None if edge is None else round(edge, 3), "sparkle": round(float(max(worst, default=0)), 4), "n": int(good.sum())}
+        out[f["name"]] = {"edge": None if edge is None else round(edge, 3), "sparkle": round(float(max(worst, default=0)), 4), "n": int(good.sum()), "seen": seen > n * 0.25}
     return out
 
 # ---- Words --------------------------------------------------------------------------------------------------------

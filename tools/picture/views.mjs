@@ -11,14 +11,14 @@ export const VIEWS = {
   woods: { view: { lat: 41.0585, lon: -73.7165, heading: 26, agl: 226 * FT, speed: 105 * KT } },
 };
 /** Put the flight there and pause it, looking straight ahead from the seat. */
-export async function place(sim, name, { hold, fly, finger = false }) {
+export async function place(sim, name, { hold, fly, finger = null }) {
   const v = VIEWS[name];
   sim.scene(false);
   if (v.start) sim.start(v.start); else sim.view(v.view);
   sim.pause(false);
   if (v.full) await hold("KeyW", v.full); else if (v.bank) await hold(v.bank, v.held); else await fly(0.1);
   // The page shows a finger's controls to whoever touched it last, and the keys above were not a finger.
-  if (finger) globalThis.dispatchEvent(Object.assign(new Event("pointerdown"), { pointerType: "touch" }));
+  if (finger) finger();
   sim.pause(true); sim.camera({ mode: "cockpit", yaw: 0, pitch: 0 });
 }
 /** What is laid over the picture, in CSS pixels, and what the flight says of itself. */

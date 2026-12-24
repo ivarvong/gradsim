@@ -39,7 +39,7 @@ def blur(a, r):
 
 def main(folder):
     geo = json.load(open(os.path.join(folder, "geometry.json"))); art = J.load_art(folder, geo)
-    name = sorted(f for f in os.listdir(folder) if f.endswith("-0.json"))[0]; meta = {**json.load(open(os.path.join(folder, name))), "overlays": {}, "errors": []}; dpr = meta["dpr"]
+    name = sorted(f for f in os.listdir(folder) if f.endswith(".json") and f[-7:-5] in ("-0", "-1", "-2", "-3"))[0]; meta = {**json.load(open(os.path.join(folder, name))), "overlays": {}, "errors": []}; dpr = meta["dpr"]
     good = drawing(geo, art, dpr); H, W = good.shape; yy, xx = np.mgrid[0:H, 0:W]; glare = geo["glare"] * dpr
     screen = good.copy(); m = (yy > 0.2 * H) & (yy < glare - 20); screen[m] *= 1 + 0.35 * np.sign(np.sin(xx[m] * 2.4) * np.sin(yy[m] * 2.4))
     asi = next(f for f in geo["faces"] if f["name"] == "asi"); xs = [p[0] for p in asi["outline"]]; ys = [p[1] for p in asi["outline"]]

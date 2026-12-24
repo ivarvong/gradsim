@@ -31,7 +31,7 @@ log("booted", sim.renderer(), sim.device(), sim.tier());
 const errors = [], say = console.error; console.error = (...a) => { errors.push(a.map((v) => v?.message ?? String(v)).join(" ")); say(...a); };
 sim.motion(0); sim.pause(true); await page.idle(1);
 for (const name of views) {
-  await place(sim, name, { hold: page.hold, fly: page.fly, finger: phone }); log(name, "placed");
+  await place(sim, name, { hold: page.hold, fly: page.fly, finger: phone && (() => page.windowEvent("pointerdown", { pointerId: 9, pointerType: "touch", button: 0 })) }); log(name, "placed");
   for (const step of steps) {
     const was = phone ? sim.governStep(step) : { label: sim.tier() };
     // The streamed photo first, with nothing drawn; then the frames that the clouds and the exposure need to come to rest.

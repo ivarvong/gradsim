@@ -9,7 +9,7 @@ import { HERO_LADDER, ladder, createGovernor, GOVERNOR } from "../web/gfx/govern
 test("a phone's sizes are each no larger than a computer's, and its two memory lines leave 100 MB of 1,400 to load with", () => {
   for (const [k, v] of Object.entries(FITS.phone)) {
     const f = FITS.full[k];
-    if (typeof v === "number" && typeof f === "number" && k !== "far" && k !== "canopyMask" && k !== "vegmap") assert.ok(v <= f, `${k}: ${v} over ${f}`);
+    if (typeof v === "number" && typeof f === "number" && k !== "far" && k !== "canopyMask" && k !== "vegmap" && k !== "paint") assert.ok(v <= f, `${k}: ${v} over ${f}`);
   }
   assert.ok(GRAPHICS_MB.phone + PAGE_MB.phone <= 1300);
   assert.ok(["phone", "full"].includes(fitName()));

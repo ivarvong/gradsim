@@ -1,0 +1,65 @@
+# The phone's picture, and the checks that judge it
+
+On 24 December 2026 four screenshots from an iPhone showed the live Cessna with dotted trees, stair-stepped dials, names too small to
+read, and the throttle lying over three instruments. Every check had passed that build. This page says why, what checks the picture
+now, where each limit comes from, and what only a real phone can say.
+
+## Why the old checks passed it
+
+- They judged facts about the page, never the finished picture: that the dials read what the snapshot says, that buttons are thumb
+  sized, that rows of the screen have some texture. A picture can be all of that and look broken.
+- `cockpit_check.py` drew one quality step. A phone steps down when frames run late, and the governor is off under automation, so the
+  steps a phone actually shows were never drawn by any check.
+- The capture script for phones was not part of the gate, and nothing judged what it wrote.
+- The lever was tested against the six flight instruments only, so it was free to cover the navigation dials and the compass.
+
+## What runs now
+
+| | What it needs | What it judges |
+|---|---|---|
+| `test/picture-layout.test.mjs` | node | no control over any dial or the compass, at 12 phone sizes |
+| `test/hero-fit.test.mjs` | node | a phone's sizes, the packed arrays, the steps down |
+| `picture_check.py --renderer hero` | Chrome and a graphics chip | four views, at every step on a phone and at a laptop's size, by the limits below; graphics and page memory |
+| `tools/picture/selftest.py` | any folder of pictures | the judge itself: a drawing made at sixteen samples a pixel must pass, and the same drawing with one fault put in must fail by that fault |
+| `tools/picture/shoot.mjs` | node with Dawn or OpenGL ES (no browser) | nothing: it draws the real page's pictures for `verdict.py`, on a software GPU |
+
+`check.sh --browser-hero` runs the first four. `tools/picture/verdict.py` also judges a screenshot from a real phone (`--screenshot`).
+
+## The limits (`tools/picture/judge.py`)
+
+| Fault | Measured as | Limit | Why there |
+|---|---|---|---|
+| dots | patches of the window whose strongest period under 5 pixels stands out from its neighbours | 3 patches; chance under 1 in 100,000 a patch (Fisher 1929), contrast over 3 % | a sharp eye sees 1 % (Campbell and Robson 1968) |
+| edges | how far each dial's rim wanders from a smooth curve | 0.15 pixel rms | unsmoothed steps leave 0.29, four samples a pixel 0.07; the eye lines edges up to 5 arc seconds (Westheimer 1979), about 0.15 of a phone's pixel at 32 cm |
+| small words | the height of the instruments' names at reading distance | 5 arc minutes | 20/20 vision (ISO 8596); 32.2 cm from Bababekova 2011; 460 pixels an inch |
+| faint words | the names' contrast against the dial's own figures | half | the resolution limit of ISO 12233 |
+| blurred | how like the artwork the names are | 0.68 | CHOSEN: a sharp drawing gives 0.84, a blur of two pixels 0.54 |
+| covered | share of an instrument under a control | none; 10 % for the radios' dials | 14 CFR 23.1321: plainly visible to the pilot |
+| missing, empty, errors | dials that can't be found, a window with nothing in it, errors while drawing | none | a black picture has no dots and no stair-steps: without these it passed |
+
+Proof that they tell good from bad: all four of the iPhone's screenshots and all 20 pictures drawn from the live build (four views at
+five steps) fail; the seven drawings of `selftest.py` come out as they should.
+
+## What was changed
+
+- **Sizes** (`web/lab/hero/fit.js`): one table of what a phone holds. The scene is lit at half the screen's pixels each way and put
+  together at full size over 32 frames, so the still cockpit comes out at the screen's own sharpness.
+- **Layout** (`web/panel.js`, `web/fly.js`): the throttle rests under the dials and opens to its full height while a finger moves it. It
+  now moves by as much as the finger does, so a touch on it no longer jumps the power. The stick and rudder marker stands on the
+  yoke's hub.
+- **Names on the dials** (`cockpit/art.js`): 0.12 of the dial's radius, larger than the real ones (0.07 to 0.10). At the real size they
+  are 3 to 4 arc minutes on a phone.
+- **Steps down** (`web/gfx/governor.js` HERO_LADDER): lighter clouds, then 85 % and 72 % of the scene's size. Nothing is taken out of
+  the picture at any step.
+- **The count itself** (`web/gfx/gpu-ledger.js`): a texture whose JavaScript object had been collected was taken off the count while the
+  graphics chip still held it. It read about 190 MB low on a phone. Now only a destroyed one comes off.
+- **Page memory**: arrays are dropped or packed once the GPU has them. A reader that comes too late gets an error that says so;
+  `?pt=1` keeps them for the path tracer.
+
+## What still needs a real iPhone
+
+- The frame rate, and whether it holds once the phone is warm. The software GPU proves pictures, never speed.
+- That graphics and page memory share one limit. The 1,400 MB line assumes it; the one measurement held 1,035 MB of graphics and 300 MB
+  of page memory for three minutes.
+- Any phone but the one measured. An older one has less memory, and its limit isn't known.
+- How the screen shows it: brightness, True Tone, motion while a hand holds it.

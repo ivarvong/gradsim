@@ -29,7 +29,7 @@ PLACE = """async ([name, phone]) => {
   const { place, facts } = await import("/__picture/views.mjs"), wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
   const key = (type, code) => dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true }));
   const hold = async (code, s) => { key("keydown", code); await wait(s); key("keyup", code); };
-  await place(sim, name, { hold, fly: wait, finger: phone });
+  await place(sim, name, { hold, fly: wait, finger: phone && (() => dispatchEvent(new PointerEvent("pointerdown", { pointerId: 9, pointerType: "touch" }))) });
 }"""
 FACTS = """async () => { const { facts } = await import("/__picture/views.mjs"); return { renderer: sim.renderer(), device: sim.device(), ...await facts(sim, innerWidth, innerHeight) }; }"""
 DRAWN = """(n) => new Promise((done) => { sim.scene(true); const from = sim.shown(); const look = () => (sim.shown() - from >= n && (!sim.ready || sim.ready()) ? done(true) : setTimeout(look, 100)); look(); })"""

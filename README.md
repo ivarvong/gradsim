@@ -877,6 +877,8 @@ governor settles; the memory as the browser accounts it.
 
 ### The phone's picture (29 November)
 
+(For the WebGPU renderer, and the checks that judge the finished picture: `docs/phone-picture.md`.)
+
 What the owner's iPhone showed (1320 x 2868 screenshots, a 440 x 956 pt screen at 3x, about 440 x 840 pt of page in
 the app's web view) and why, from captures at that size with the page's own iPhone path (`?quality` unset, an iPhone
 user agent), each governor rung held (`sim.governStep(i)`), judged at 1:1:
