@@ -32,7 +32,8 @@ PLACE = """async ([name, phone]) => {
   await place(sim, name, { hold, fly: wait, finger: phone && (() => dispatchEvent(new PointerEvent("pointerdown", { pointerId: 9, pointerType: "touch" }))) });
 }"""
 FACTS = """async () => { const { facts } = await import("/__picture/views.mjs"); return { renderer: sim.renderer(), device: sim.device(), ...await facts(sim, innerWidth, innerHeight) }; }"""
-DRAWN = """(n) => new Promise((done) => { sim.scene(true); const from = sim.shown(); const look = () => (sim.shown() - from >= n && (!sim.ready || sim.ready()) ? done(true) : setTimeout(look, 100)); look(); })"""
+# (A paused page stops drawing once its picture has settled: each look asks it for more.)
+DRAWN = """(n) => new Promise((done) => { const from = sim.shown(); const look = () => { sim.scene(true); return sim.shown() - from >= n && (!sim.ready || sim.ready()) ? done(true) : setTimeout(look, 100); }; look(); })"""
 GEOMETRY = """async () => {
   const { describe } = await import("/__picture/page.js"), d = describe((w, h) => new OffscreenCanvas(w, h), { W: innerWidth, H: innerHeight }), art = {};
   for (const [k, c] of Object.entries(d.cells)) { const b = new Uint8Array(await (await c.canvas.convertToBlob()).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); art[k] = btoa(s); delete c.canvas; }

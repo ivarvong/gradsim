@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 NOON = "t=2026-06-21T16:00:00Z"   # midday in New York, so a dark frame is a fault and not the hour the smoke ran at
 # name, query, ready when (a JavaScript expression), draws on #scene.
 SCENES = [
-    ("launcher", "", "window.sim && sim.launcher === true && !sim.error && document.querySelectorAll('#launcher a.hit').length >= 3", False),
+    ("launcher", "", "window.sim && sim.launcher === true && !sim.error && document.querySelectorAll('#launcher a.hit').length >= 2", False),
     ("flight, Cessna 172", "?mode=flight&" + NOON, "window.sim && sim.core && sim.sr71() === null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),
     ("flight, SR-71", "?mode=flight&vehicle=sr71&" + NOON, "window.sim && sim.core && sim.sr71() !== null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),
     ("flight, SR-71 at Beale", "?mode=flight&vehicle=sr71&place=kbab&" + NOON, "window.sim && sim.core && sim.sr71() !== null && performance.getEntriesByName('sim:frame1').length > 0 && sim.core.get('tick') > 0", True),

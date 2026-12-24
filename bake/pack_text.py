@@ -2,7 +2,7 @@
 a JSON wrapper holding the same bytes in base64. The loader checks the SHA-256 after decoding, so
 the transport cannot change the data. The canonical files stay binary and content-addressed.
 Run: python3 -I bake/pack_text.py web out/publish"""
-import base64, json, os, shutil, sys
+import base64, hashlib, json, os, shutil, sys
 
 src, dst = sys.argv[1], sys.argv[2]
 shutil.rmtree(dst, ignore_errors=True)
@@ -92,3 +92,33 @@ for root, _, files in os.walk(dst):
     for f in sorted(files):
         path = os.path.join(root, f)
         print(f"{os.path.getsize(path):>9}  {os.path.relpath(path, dst)}")
+# The renderer asks for many of its files by their own names (web/lab/hero). Every binary not yet wrapped is wrapped the
+# same way, and the packed page gets a script that answers those names from the wrappers and the photo packs.
+for folder, _dirs, files in os.walk(src):
+    out = os.path.join(dst, os.path.relpath(folder, src))
+    for name in files:
+        if not name.endswith(".bin") or os.path.exists(os.path.join(out, name + ".b64.json")): continue
+        data = open(os.path.join(folder, name), "rb").read()
+        json.dump({"encoding": "base64", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "data": base64.b64encode(data).decode()}, open(os.path.join(out, name + ".b64.json"), "w"))
+TRANSPORT = """// Written by bake/pack_text.py: this host serves no binary files.
+{ const ask = globalThis.fetch.bind(globalThis), held = new Map();
+  const once = (url, read) => { if (!held.has(url)) held.set(url, ask(url).then((r) => { if (!r.ok) throw new Error(url + ": HTTP " + r.status); return read(r); })); return held.get(url); };
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input.url ?? input, location.href), at = url.origin + url.pathname, tile = at.match(/^(.*\\/imagery-[0-9a-f]+)\\/(\\d+-\\d+-\\d+)\\.webp$/);
+    if (at.endsWith(".bin")) {
+      const r = await ask(at + ".b64.json"); if (!r.ok) return r;
+      return new Response(Uint8Array.from(atob((await r.json()).data), (c) => c.charCodeAt(0)));
+    }
+    if (tile) {
+      const packs = await once(tile[1] + ".packs.json", (r) => r.json()), where = packs.where[tile[2]];
+      if (!where) return new Response(null, { status: 404 });
+      return new Response((await once(tile[1] + "/" + packs.packs[where[0]], (r) => r.arrayBuffer())).slice(where[1], where[1] + where[2]), { headers: { "content-type": "image/webp" } });
+    }
+    return ask(input, init);
+  };
+}
+"""
+open(os.path.join(dst, "text-transport.js"), "w").write(TRANSPORT.replace("\\\\", "\\"))
+page = os.path.join(dst, "index.html"); html = open(page).read()
+at = html.index("<script")
+open(page, "w").write(html[:at] + '<script src="text-transport.js"></script>\n' + html[at:])

@@ -24,8 +24,9 @@ import gate_renderer as R
 # CSS pixels at the rest eye. Sample the tick and numeral annulus, excluding
 # the needle pivot, bezel, screws and background. A blank face must fail even
 # when its chrome rim is crisp.
-FACES = {"airspeed": (607, 681), "altitude": (833, 682), "heading": (720, 812), "vsi": (833, 812)}
-CLIP = dict(x=520, y=600, width=720, height=288)
+# The seat is where a pilot measured in real 172s sits (docs/pilot-eye.md).
+FACES = {"airspeed": (607, 505), "altitude": (833, 505), "heading": (720, 619), "vsi": (833, 619)}
+CLIP = dict(x=520, y=424, width=720, height=288)
 OUT = Path(R.out("dials"))
 
 
@@ -84,8 +85,8 @@ def detail(image, dpr):
 def check_stack(image, dpr, label, failures):
     # Use the installed instruments, not the surrounding screws and bezel.
     # A painted blanking plate used to pass the primary dial tests.
-    for name, box in [("NAV 2 head", (392, 170, 463, 251)), ("COM/NAV 1", (523, 66, 696, 118)),
-                      ("COM/NAV 2", (523, 147, 696, 204))]:
+    for name, box in [("NAV 2 head", (392, 155, 463, 236)), ("COM/NAV 1", (523, 73, 696, 125)),
+                      ("COM/NAV 2", (523, 152, 696, 209))]:
         crop = image.crop(tuple(x * dpr for x in box))
         pixels = crop.getcolors(maxcolors=crop.width * crop.height)
         if name == "NAV 2 head":
@@ -106,7 +107,7 @@ async def check_weather(browser, base, failures):
     nav = await page.evaluate("flightDeck.read().panel.nav")
     assert nav["frequencyMHz"] == 109.1 and nav["mode"] == "ILS"
     shot = await page.screenshot(path=OUT / "kjac.png")
-    check_stack(Image.open(io.BytesIO(shot)).convert("RGB").crop((520, 600, 1240, 888)), 1, "KJAC", failures)
+    check_stack(Image.open(io.BytesIO(shot)).convert("RGB").crop((CLIP["x"], CLIP["y"], CLIP["x"] + CLIP["width"], CLIP["y"] + CLIP["height"])), 1, "KJAC", failures)
     for width, height in [(1440, 900), (1280, 720)]:
         await page.set_viewport_size(dict(width=width, height=height))
         await page.evaluate("sim.camera({mode:'chase'}); sim.settle(800)")

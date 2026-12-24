@@ -13,7 +13,7 @@ import gate_renderer as R
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "web")
 # The layers the renderer lists (lab/hero/renderer.js pageSide LAYERS), and the one switched off and on.
-LAYERS, SWITCHED = ["clouds", "terrain", "scenery", "aircraft", "lights", "shadow"], "scenery"
+LAYERS, SWITCHED = ["clouds", "terrain", "scenery", "water", "roads", "runways", "lights", "aircraft", "shadow"], "scenery"
 # The instant the page's Date reads (see main): the checks' light no longer depends on the day they run.
 CLOCK = "2026-11-29T12:00:00Z"   # inside the baked ephemeris (world.json covers 2024-02-28 to 2028-01-06; usable 2024-02-29 to 2028-01-05)
 
@@ -83,13 +83,13 @@ async def main():
             # The hero's picture converges over frames (its targets are rebuilt after a resize, then the exposure and the
             # temporal antialiasing settle): the first frame after a change of size and hour is not the one a pilot sees.
             # So the frames that are measured are drawn until settled, the flight held still (as cockpit_check.py does).
-            if R.HERO and papi:
+            if papi:
                 await page.evaluate("sim.pause(true); sim.scene(true); sim.settle(20000)")
                 await page.wait_for_timeout(1500)
             url = await page.evaluate("sim.capture()")
             R.save_png(url, R.out(name))
             seen = json.loads(await page.evaluate(PAPI_FRAME, url)) if papi else None
-            if R.HERO and papi: await page.evaluate("sim.scene(false); sim.pause(false)")
+            if papi: await page.evaluate("sim.scene(false); sim.pause(false)")
             await page.evaluate("sim.shiftHours(0)")
             return seen
         await page.evaluate("sim.scene(false)")
@@ -248,7 +248,7 @@ async def main():
     assert not errors, errors
     assert flight["status"] == 0 and flight["contacts"] == 0, "expected to be flying"
     assert verdict.startswith("Replay matched"), verdict
-    training = ["approach", "ils"]
+    training = ["energy", "pattern", "approach", "ils"]   # web/training.js TRAINING_LAYERS, off until asked for
     assert [l["id"] for l in layers] == LAYERS + training, layers
     assert [l["on"] for l in layers] == [True] * len(LAYERS) + [False] * len(training), layers
     assert [l["on"] for l in off] == [l != SWITCHED for l in LAYERS] + [False] * len(training), off
