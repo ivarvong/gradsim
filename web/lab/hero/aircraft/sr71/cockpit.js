@@ -133,7 +133,7 @@ export function generate(model) {
     bezels.within(f, (p) => { const ix = angles.map((a) => { const t = reach(a), c = Math.cos(a), s = Math.sin(a); return [p.v([r * c, r * s, z], [0, 0, 1], M("ckBezel")), p.v([t * c, t * s, z], [0, 0, 1], M("ckBezel"))]; }); for (let k = 0; k + 1 < ix.length; k++) p.quad(ix[k][0], ix[k][1], ix[k + 1][1], ix[k + 1][0]); });
   };
   /** A black Phillips head [the photographs']. */
-  const screw = (f, x, y, r = 0.0032, mat = "ckScrew") => { const q = on(f, x, y); bits.lathe([[r, 0], [r * 0.9, 0.0010], [0, 0.0013]], { origin: q.o, axis: q.z, segs: 10, mat: M(mat) }); for (const [u, v] of [[0.55, 0.10], [0.10, 0.55]]) bits.rbox([0, 0, 0.00125], [r * u, r * v, 0.0002], 0.0001, { frame: { ...q, x: unit(add(q.x, mul(q.y, 0.4))), y: unit(sub(q.y, mul(q.x, 0.4))) }, mat: M("ckBlack"), segs: 1 }); };
+  const screw = (f, x, y, r = 0.0032, mat = "ckScrew") => { const q = on(f, x, y); bits.lathe([[r, 0], [r * 0.9, 0.0010], [0, 0.0013]], { origin: q.o, axis: q.z, segs: 10, mat: M(mat) }); for (const [u, v] of [[0.55, 0.10], [0.10, 0.55]]) bits.prism([[-u, -v], [u, -v], [u, v], [-u, v]].map(([a, b]) => [a * r, b * r]), { frame: { ...q, x: unit(add(q.x, mul(q.y, 0.4))), y: unit(sub(q.y, mul(q.x, 0.4))) }, z0: 0.00105, z1: 0.00145, mat: M("ckBlack"), bottom: false }); }   // 0.6 mm wide: nobody sees its corners' rounding;
   const moving = (name, f, key) => P(name, { anim: { hinge: { point: f.o, axis: mul(f.z, -1) }, input: "dial." + key } });
   const pointer = (id, n, f, r, z) => moving("ckN_" + needleKey(id, n), f, needleKey(id, n)).within(f, (p) => {
     const L = r * n.len, t = r * n.tail, hw = r * n.width / 2, mat = M(n.colour === "#77777a" ? "ckSteel" : "ckNeedle");

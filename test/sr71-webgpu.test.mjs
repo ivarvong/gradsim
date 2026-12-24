@@ -7,6 +7,7 @@ import { poseMatrices } from "../web/lab/hero/aircraft/geom/pose.js";
 import { artLayout, dialAngles, EYE, FRAMES, needleKey, PANEL } from "../web/lab/hero/aircraft/sr71/cockpit.js";
 import { ATLAS } from "../web/lab/hero/aircraft/sr71/livery.js";
 import { S_CG } from "../web/lab/hero/aircraft/sr71/lines.js";
+import { straight, zOf } from "../web/lab/hero/aircraft/sr71/body.js";
 import { skinAt } from "../web/lab/hero/aircraft/sr71/shape.js";
 import { SR71_PANEL, GAUGES, PANEL_976 } from "../web/aircraft/sr71-faces.js";
 import { cockpitReadings, readSr71 } from "../web/aircraft/sr71.js";
@@ -27,6 +28,17 @@ test("the whole jet crosses from the worker that builds it: no function in its d
   // prepareSR71 (aircraft/index.js) builds every tier in a worker. A function anywhere in the data refuses the crossing,
   // and the page then builds the jet again on its main thread while the pilot waits (body.js had put one in `meta`).
   for (const detail of [1, 0.05]) structuredClone(buildData({ detail }));
+});
+
+test("the skin's wider rows on the forebody stay within 0.15 mm of its shape", () => {
+  for (const [upper, side] of [[true, "top"], [false, "bot"]]) for (const [a, b] of straight(upper)) {
+    let worst = 0;
+    for (let s = a - 0.05; s < b; s += 0.031) for (let v = 0; v < 1; v += 0.02) {
+      const [p, q, r] = [s, s + 0.05, s + 0.1].map((t) => skinAt(t, zOf(t, v)));
+      if (Math.min(p.d, q.d, r.d) > 0) worst = Math.max(worst, Math.abs(q[side] - (p[side] + r[side]) / 2));
+    }
+    assert.ok(worst < 0.15e-3, `${side} ${a}-${b}: ${worst * 1000} mm`);
+  }
 });
 
 test("the cockpit fits inside the skin, and its faces look the way their normals say", () => {

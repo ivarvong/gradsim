@@ -9,6 +9,8 @@ import { skinClip, sdWindscreen, FINE } from "./canopy.js";
 import { wellClip, WELLS } from "./gear.js";
 
 const GAP = 0.010;   // the elevons' gaps (m) [E]
+/** Where the skin's rows stand 10 cm apart, not 5: ahead of the wing, but not at the cockpits or the nose gear's well. */
+export const straight = (upper) => (upper ? [[FINE[1], 13.9]] : [[FINE[0], WELLS.nose.s0 - 0.2], [WELLS.nose.s1 + 0.2, 13.9]]);
 /** Half-breadth of grid line v (-1..1) at station s: half the lines on the body (where the cross-section turns), half
  *  across the chine and the wing out to a little beyond the planform's edge there. */
 export function zOf(s, v) {
@@ -38,7 +40,12 @@ export function generate(model) {
   const ch = model.chart("skin", { kind: "sr71skin" });
   const ds = 0.05 / D;
   const feats = [NAC.lip, TIP.le, TIP.te, LENGTH, NAC.exit, ...ELEVONS.flatMap((e) => [hingeS(e, e.z0), hingeS(e, Math.min(e.z1, HALF_SPAN)), teS(e.te[0]), teS(Math.min(e.te[1], HALF_SPAN))])];
-  const us = merge([cosspace(0, 1.0, Math.round(24 * D)), linspace(1.0, LENGTH, Math.round((LENGTH - 1.0) / ds)), linspace(FINE[0], FINE[1], Math.round((FINE[1] - FINE[0]) / (0.02 / D))), feats], 2e-3);
+  // The forebody is nearly straight along its length: there every other row will do, to 0.1 mm (test/sr71-webgpu.test.mjs).
+  // Only the upper sheet has the cockpits cut out of it, and only it carries their fine rows.
+  const even = linspace(1.0, LENGTH, Math.round((LENGTH - 1.0) / ds));
+  const rows = (upper) => merge([cosspace(0, 1.0, Math.round(24 * D)), even.filter((s, k) => k % 2 === 0 || ds > 0.06 || !straight(upper).some(([a, b]) => s > a && s < b)),
+    upper ? linspace(FINE[0], FINE[1], Math.round((FINE[1] - FINE[0]) / (0.02 / D))) : [], feats], 2e-3);
+  const us = rows(true), under = rows(false);
   const vs = linspace(-1, 1, 2 * Math.round(150 * D));
   const surfAt = (upper) => (s, v) => { const z = zOf(s, v), k = skinAt(s, z); return B(s, upper ? k.top : k.bot, z); };
   const top = surfAt(true), bot = surfAt(false);
@@ -57,7 +64,7 @@ export function generate(model) {
   const matOf = (s, v) => M(isCorrugated(s, Math.abs(zOf(s, v))) ? "ironBallCorr" : "ironBall");
   const uv = (s, v) => [s, v];
   const rTop = skin.surface(top, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(top, true) });
-  skin.surface(bot, us, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(bot, false), flip: true });
+  skin.surface(bot, under, vs, { mat: matOf, chart: ch.id, uv, clip: clipOf(bot, false), flip: true });
   // ---- The antenna fairings: the chine's edge swells into a rounded pod either side of the nose [P976: from ahead, low and high;
   // its rings at 1.1 and 1.45 m].
   for (const side of [-1, 1]) {
@@ -75,7 +82,7 @@ export function generate(model) {
   // the legs while the gear is retracted (index.js showIf). The doors are flush with the skin when shut [E: PHOTO].
   {
     const s0 = Math.min(...Object.values(WELLS).map((w) => w.s0)) - 0.1, s1 = Math.max(...Object.values(WELLS).map((w) => w.s1)) + 0.1;
-    model.part("gearDoorsUp").surface(bot, us.filter((s) => s > s0 && s < s1), vs, { mat: M("ironBall"), chart: ch.id, uv, clip: (s, v) => -wellClip(s, Math.abs(zOf(s, v))), flip: true });
+    model.part("gearDoorsUp").surface(bot, under.filter((s) => s > s0 && s < s1), vs, { mat: M("ironBall"), chart: ch.id, uv, clip: (s, v) => -wellClip(s, Math.abs(zOf(s, v))), flip: true });
   }
   // The cockpits' openings: the windscreen's frame gets a seal at each pane, the canopies' gaps the skin's edge turned
   // down and a dark floor.
