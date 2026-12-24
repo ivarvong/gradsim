@@ -512,7 +512,9 @@ fn facade(rec: Rec, face: i32, s: f32, h: f32, len: f32, H: f32, T: vec3f, N: ve
   let oy = max(0.0, min(cy + px * 0.5, sill + wh) - max(cy - px * 0.5, sill));
   let cellE = roomLit(arch, seed, rs, fl).rgb * 0.5 * (ox * oy / (px * px)) * select(0.0, 1.0, isWin);
   let spread = smoothstep(0.8, 2.5, px / min(bw, fh));   // 1: a pixel holds whole bays
-  far.emis = mix(cellE, meanE, spread);
+  // A pixel of many rooms is their mean, and no two such pixels alike: some floors are up late. Clusters of a pixel or two, doubling with the distance.
+  let lump = exp2(ceil(log2(max(px * 1.3, 0.5)))); let u = h2(floor(s / lump) * 7.13 + seed * 91.0, floor(h / lump) * 3.71 + seed * 17.0);
+  far.emis = mix(cellE, meanE * (0.15 + 3.4 * u * u * u), spread);   // the factor's mean is 1
   // By day the same: the share of this pixel that is window, so that a tower kilometres off keeps its rows and columns.
   let dark = mix(select(0.0, ox * oy / (px * px), isWin), cov, spread);
   far.alb = mix(w0.alb, vec3f(0.03), dark); far.rough = mix(w0.rough, 0.15, dark * 0.8);
