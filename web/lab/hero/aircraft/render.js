@@ -758,7 +758,7 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const COCKPIT = -1;
   const parts = tiers.flatMap((m, t) => m.parts.map((p) => ({ ...p, tier: p.only === "cockpit" ? COCKPIT : t }))).map((p) => {
     const raw = p.packed ?? packVertices(p.positions, p.normals, p.uvs, p.ids), n = p.verts ?? p.positions.length / 3;
-    return { ...p, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
+    return { ...p, positions: null, normals: null, uvs: null, ids: null, indices: null, packed: null, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
   // The propeller disc: a unit disc in the local yz plane.
   const SEG = 64, dp = new Float32Array((SEG + 2) * 3), dn = new Float32Array((SEG + 2) * 3), di = new Uint32Array(SEG * 3);

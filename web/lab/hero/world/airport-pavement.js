@@ -683,12 +683,12 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   };
 
   // ---- maps ----
-  const mapA = new Uint8Array(n * 4), mapB = new Uint8Array(n * 4);
+  let mapA = new Uint8Array(n * 4), mapB = new Uint8Array(n * 4);
   const aprons = data.pavements.filter((p) => p.kind === "apron");
   const apronD = aprons.length ? encodeField(unionDistance(aprons.map((p) => p.rings), G, band), band) : new Uint8Array(n).fill(255);
   for (let k = 0; k < n; k++) { mapA[k * 4] = PV.field[k]; mapA[k * 4 + 1] = apronD[k]; mapB[k * 4] = 128; mapB[k * 4 + 1] = 255; mapB[k * 4 + 3] = 90; }
   const photo = await loadApronPhoto(G);
-  const mapC = photo?.rgba ?? new Uint8Array(n * 4).fill(128);
+  let mapC = photo?.rgba ?? new Uint8Array(n * 4).fill(128);
   if (photo) for (let k = 0; k < n; k++) mapC[k * 4 + 3] = 0;            // a: the wheel tracks' direction, laid below
   // The slab table: per polygon, joint direction, spacing and phase. MEASURED (the photograph's joints) where the bake
   // found a grid; else the polygon's longest edge with the joints from its first corner, at FAA AC 150/5320-6G's
@@ -774,6 +774,7 @@ export async function createPavement(ctx, shared, data, opts = {}) {
   for (const s of opts.stains ?? []) splat(s.x, s.z, s.r, s.k ?? 0.9, 3, mapA);
   const up = (label, data8, format = "rgba8unorm") => { const t = tex(gpu, label, format, G.w, G.h, "sc"); device.queue.writeTexture({ texture: t }, data8, { bytesPerRow: G.w * 4 }, [G.w, G.h]); return t; };
   const mapAT = up("pavement map a", mapA), mapBT = up("pavement map b", mapB), mapCT = up("pavement map c", mapC);
+  mapA = mapB = mapC = null; if (photo) photo.rgba = null;   // on the GPU now
 
   // ---- runway paint: signed distance and coverage, one array layer per runway ----
   const RW = data.runways.slice().sort((a, b) => b.length - a.length).slice(0, MAX_RUNWAYS);
@@ -788,6 +789,7 @@ export async function createPavement(ctx, shared, data, opts = {}) {
     for (let r = 0; r < p.h; r++) full.set(p.bytes.subarray(r * p.w * 2, (r + 1) * p.w * 2), r * pw * 2);
     device.queue.writeTexture({ texture: paintT, origin: [0, 0, k] }, full, { bytesPerRow: pw * 2 }, [pw, ph, 1]);
   });
+  for (const p of paints) p.bytes = null;
   await mipper.prepare("rg8unorm");
   for (let k = 0; k < RW.length; k++) await mipper.generate(paintT, k);
 

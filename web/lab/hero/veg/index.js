@@ -37,15 +37,16 @@ export async function createVegetation(ctx, prepared = null) {
   const high = Q.get("q") === "high";
   const t0 = performance.now();
   const options = forestOptions(ctx), { site, biome, size } = options;
-  const { forms, atlas, growMs, atlasMs } = prepared ?? growForest(options);
+  let { forms, atlas, growMs, atlasMs } = prepared ?? growForest(options);
   const NF = forms.length, NS = SPECIES.length;
   let nv = 0, ni = 0;
   const indicesOf = (f) => [f.mesh.indices0, f.mesh.indices1, f.mesh.indices2, f.mesh.indices3, f.mesh.indices4], LODS = 5;
   for (const f of forms) { f.base = nv; f.first = indicesOf(f).map((I) => { const at = ni; ni += I.length; return at; }); f.first0 = f.first[0]; nv += f.mesh.count; }
-  const VB = new Uint8Array(nv * VERTEX_BYTES), IB = new Uint32Array(ni);
+  let VB = new Uint8Array(nv * VERTEX_BYTES), IB = new Uint32Array(ni);
   for (const f of forms) { VB.set(new Uint8Array(f.mesh.vertices), f.base * VERTEX_BYTES); indicesOf(f).forEach((I, l) => IB.set(I, f.first[l])); }
   const mk = (data, usage) => { const b = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
-  const meshV = mk(VB, GPUBufferUsage.VERTEX), meshI = mk(IB, GPUBufferUsage.INDEX);
+  const meshV = mk(VB, GPUBufferUsage.VERTEX), meshI = mk(IB, GPUBufferUsage.INDEX), meshBytes = [VB.byteLength, IB.byteLength];
+  VB = IB = null;
   const G = DENSITY_GRID, dens = new Uint8Array(G * G * G * NF);
   forms.forEach((f, k) => dens.set(f.mesh.density, k * G * G * G));
   const densT = device.createTexture({ label: "veg crown density", format: "r8unorm", dimension: "3d", size: [G, G, G * NF], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -240,7 +241,7 @@ export async function createVegetation(ctx, prepared = null) {
   const grass = await createGrass(ctx, { vegB, vegmap }).catch((e) => { console.warn("veg: grass failed:", e); return null; });
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
   const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, far: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs, atlasMs, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null, canopyMask: canopy?.mask ?? null,
-    bytes: { meshVertices: VB.byteLength, meshIndices: IB.byteLength, atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0, stand: stand.bytes } };
+    bytes: { meshVertices: meshBytes[0], meshIndices: meshBytes[1], atlas: 2 * used.size * TILES * size * size * 4 * 4 / 3, instances: instData.byteLength, visible: total * 4, impostors: impostors?.bytes ?? 0, stand: stand.bytes } };
   let reading = false, frameNo = 0, host = null;
   const texelOf = [1e9, 1e9, 1e9, 1e9];
   let traced = false;   // the reference (pt.js) traces the trees: the near field's top-down capture leaves them out
@@ -270,6 +271,9 @@ export async function createVegetation(ctx, prepared = null) {
     }).catch(() => { reading = false; });
   }
   stats.startMs = performance.now() - t0;
+  // Grown, painted and on the GPU: placing a tree needs a form's figures, not its leaves. Only the reference mode reads them again.
+  const keepForms = Q.has("pt") || typeof location === "undefined" || /\/lab\//.test(location.pathname);
+  if (!keepForms) { for (const f of forms) f.mesh = { ...f.mesh, vertices: null, density: null, supports: null, indices0: null, indices1: null, indices2: null, indices3: null, indices4: null }; atlas = null; }
 
   return {
     name: "veg", stats, state, forms, impostors, grass,
@@ -278,6 +282,7 @@ export async function createVegetation(ctx, prepared = null) {
     setDate(iso) { state.day = seasonDay(iso, site.lat); },
     /** The trees for the reference path tracer (README "Reference mode", trace(); veg/trace.js). ?vegPtLod=0 traces L0. */
     trace() {
+      if (!keepForms) throw new Error("the trees' meshes were released after they went to the GPU (ask with ?pt=1)");
       const t = traceVeg({ forms, atlas, layerOfSpecies, TILES, instData, count, day: state.day, site, lod: Q.get("vegPtLod") === "0" ? 0 : 1 });
       traced = true; stats.trace = t.info;
       return t;

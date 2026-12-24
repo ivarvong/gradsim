@@ -118,6 +118,8 @@ if [ "${1:-}" = "--browser-hero" ]; then
   for f in sr71-browser sr71-browser-cruise; do echo "native x86-64 replay of the hero-renderer $f flight: $(core/target/release/replay out/hero/$f.simlog "${sr71_tiles[@]}")"; done
   echo "== hero renderer: the cockpit at phone and desktop sizes"
   hero cockpit_check.py
+  echo "== hero renderer: the picture itself, at a phone's size on every quality step and at a laptop's (docs/phone-picture.md)"
+  hero picture_check.py
   echo "== hero renderer: budgets (budgets.json hero)"
   hero budget_check.py
   echo "== hero renderer: observer mode"

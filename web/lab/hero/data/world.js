@@ -66,12 +66,14 @@ function terrainOf(tile) {
 }
 
 // ---- 2. Fine DEM residual ---------------------------------------------------------------------------------------
+const FINE_STEP = 0.1;
 async function fineOf(info, bytes, decode) {
   const img = await decode(bytes), { rows, cols } = info;
   if (img.width !== cols || img.height !== rows) throw new Error("fine DEM: unexpected size");
-  const residual = new Float32Array(rows * cols);
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) residual[(rows - 1 - r) * cols + c] = (img.data[4 * (r * cols + c)] - 128) * 0.1;
-  return { rows, cols, residual, perNode: info.per_node, nodes: info.region_nodes, x0: X(info.west), z0: Z(info.south), dx: info.step_deg * M_EAST, dz: -info.step_deg * M_NORTH };
+  // Kept as the product has it: a byte a post, in steps of 0.1 m (FINE_STEP).
+  const residual = new Int8Array(rows * cols);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) residual[(rows - 1 - r) * cols + c] = img.data[4 * (r * cols + c)] - 128;
+  return { rows, cols, residual, step: FINE_STEP, perNode: info.per_node, nodes: info.region_nodes, x0: X(info.west), z0: Z(info.south), dx: info.step_deg * M_EAST, dz: -info.step_deg * M_NORTH };
 }
 
 // ---- 4. Canopy (SIMCAN1, bake/wide.py; web/layers/objects.js parseCanopy) ----------------------------------------
@@ -81,8 +83,8 @@ async function canopyOf(buffer) {
   const hl = dv.getUint32(8, true), h = JSON.parse(text(bytes.subarray(16, 16 + hl))), n = h.rows * h.cols;
   const body = await inflate(bytes.subarray(16 + hl));
   if (body.length !== 2 * n && body.length !== 4 * n) throw new Error("canopy product: body has the wrong length");
-  const height = new Float32Array(n), cover = new Float32Array(n), groundShare = new Uint8Array(n);
-  for (let k = 0; k < n; k++) { const p = body[n + k]; height[k] = body[k]; cover[k] = ((p >> 2) & 7) / 7; groundShare[k] = p & 3; }
+  const height = body.slice(0, n), cover = new Float32Array(n), groundShare = new Uint8Array(n);
+  for (let k = 0; k < n; k++) { const p = body[n + k]; cover[k] = ((p >> 2) & 7) / 7; groundShare[k] = p & 3; }
   // Format 2 stores a bit for each closed quarter-cell after the canopy arrays.
   if (body.length === 4 * n) {
     const mask = new DataView(body.buffer, body.byteOffset + 2 * n);

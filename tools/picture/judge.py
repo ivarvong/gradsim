@@ -22,13 +22,20 @@ LIMITS = {
     # 1 % is the contrast a sharp eye sees at its best frequency (Campbell and Robson 1968); 3 % is a plain sight.
     "dots_p": 1e-5, "dots_contrast": 0.03,
     "specks_step": 0.05,
+    # A window with a world in it: the haziest view here varies by several times this, a blank one by nothing.
+    "world_spread": 0.02,
     # Vernier acuity is 5 arc seconds (Westheimer 1979); a phone's pixel at 32 cm is 35 arc seconds, a laptop's at 60 cm about 40.
     # A step of 1 pixel leaves 0.29 of a pixel. Four samples a pixel leave 0.07. The limit is between: about 5 arc seconds.
-    "edges_px": 0.15,
+    # Only where the rim stands out from the plate by a tenth of the screen's range: along a fainter one the plate's own grain moves
+    # the edge by more than a stair-step does (0.18 px on a picture lit at every pixel), and nobody sees either.
+    "edges_px": 0.15, "edges_step": 0.09,
     # As a share of the rim's surroundings; 5 % is a plainly visible step (the threshold for a thin line is 1 to 2 %).
     "sparkle": 0.05,
     # ISO 12233 calls a picture's resolution the frequency at which half of the contrast is left.
     "words_contrast": 0.5,
+    # How like the artwork the printed names are (correlation, the middle one of them). CHOSEN between a drawing at sixteen samples a pixel
+    # (0.84, and 0.83 with a blur of 1 pixel) and the same with a blur of 2 (0.54): selftest.py.
+    "words_match": 0.68,
     # 20/20 is a letter of 5 arc minutes (Snellen; ISO 8596).
     "words_arcmin": 5.0,
     # 14 CFR 23.1321 as the 172P was certified: each flight instrument plainly visible to the pilot.
@@ -116,7 +123,7 @@ def rims(a, geo, dpr, boxes=(), names=("asi", "tc", "vsi", "dg", "alt", "attitud
         pos = np.full(n, np.nan)
         for k in range(n):
             lo, hi = max(0, peak[k] - half), min(len(idx), peak[k] + half + 1); s = Dz[k, lo:hi].sum()
-            if ok[k].all() and s > 0.03: pos[k] = (np.arange(lo, hi) * Dz[k, lo:hi]).sum() / s * 0.25
+            if ok[k].all() and s > LIMITS["edges_step"]: pos[k] = (np.arange(lo, hi) * Dz[k, lo:hi]).sum() / s * 0.25
         # The smooth curve: the drawn ellipse with slow departures from it (up to 6 waves round), fitted without the outliers a
         # knob or a shadow makes.
         good = np.isfinite(pos); base = np.stack([np.ones(n)] + [fn(k * t) for k in range(1, 7) for fn in (np.sin, np.cos)], axis=1); res = None
@@ -131,8 +138,11 @@ def rims(a, geo, dpr, boxes=(), names=("asi", "tc", "vsi", "dg", "alt", "attitud
             v = np.where(ok[:, j], V[:, j], np.nan)
             pad = np.concatenate([v[-kern:], v, v[:kern]]); c = np.nan_to_num(pad); m = np.isfinite(pad).astype(float); box = np.ones(kern)
             smooth = np.convolve(c, box, "same") / np.maximum(np.convolve(m, box, "same"), 1)
-            d = (pad - smooth)[kern:-kern]; worst.append(np.sqrt(np.nanmean(d ** 2)))
-        out[f["name"]] = {"edge": None if edge is None else round(edge, 3), "sparkle": round(float(max(worst)), 4), "n": int(good.sum())}
+            d = np.sort((pad - smooth)[kern:-kern] ** 2); d = d[np.isfinite(d)]
+            # The heading dial has eight painted marks on its ring, the others an index: the strongest tenth is left out. Broken
+            # light is not in a few places but all along the rim.
+            if d.size > n * 0.25: worst.append(np.sqrt(d[:int(d.size * 0.9)].mean()))
+        out[f["name"]] = {"edge": None if edge is None else round(edge, 3), "sparkle": round(float(max(worst, default=0)), 4), "n": int(good.sum())}
     return out
 
 # ---- Words --------------------------------------------------------------------------------------------------------

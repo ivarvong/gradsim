@@ -27,15 +27,17 @@ const sim = await page.boot(`?mode=flight&vehicle=c172&t=2026-12-24T19:02:00Z${k
 } });
 const wait = (ms) => new Promise((r) => { realTimeout(r, ms); }), scene = $("scene");
 log("booted", sim.renderer(), sim.device(), sim.tier());
+// A renderer that gives up says so once and leaves the canvas as it was: that is a fault in the picture, whatever is on it.
+const errors = [], say = console.error; console.error = (...a) => { errors.push(a.map((v) => v?.message ?? String(v)).join(" ")); say(...a); };
 sim.motion(0); sim.pause(true); await page.idle(1);
 for (const name of views) {
   await place(sim, name, { hold: page.hold, fly: page.fly, finger: phone }); log(name, "placed");
   for (const step of steps) {
-    const was = kind === "webgl" && phone ? sim.governStep(step) : { label: sim.tier() };
+    const was = phone ? sim.governStep(step) : { label: sim.tier() };
     // The streamed photo first, with nothing drawn; then the frames that the clouds and the exposure need to come to rest.
     // The page's clock stands still between frames here: move it on, or a tile's fade never ends.
     if (kind === "webgl") { const tick = setInterval(() => page.clock(100), 20); if (!await Promise.race([sim.settle(1e9), wait(40000)])) log("  gave up on", unsettled().join()); clearInterval(tick); }
-    sim.scene(true); let n = 0; const least = frames || (kind === "webgpu" ? 24 : 6), most = frames || (kind === "webgpu" ? 60 : 6);
+    sim.scene(true); let n = 0; const least = frames || (kind === "webgpu" ? 64 : 6), most = frames || (kind === "webgpu" ? 80 : 6);
     for (; n < most; n++) {
       sim.scene(true); page.frames(1, 16.7);
       if (kind === "webgpu") await scene.gpuContext.d.device.queue.onSubmittedWorkDone();
@@ -46,7 +48,7 @@ for (const name of views) {
     const picture = kind === "webgpu" ? await host.readTexture(scene.gpuContext.d.device, scene.gpuContext.getCurrentTexture()) : scene.gl.picture();
     const id = `${name}-${step}`;
     host.writePng(`${out}/${id}.png`, picture, [$("inst").real, $("c").real]);
-    writeFileSync(`${out}/${id}.json`, JSON.stringify({ view: name, step, label: was.label, renderer: sim.renderer(), device: sim.device(), dpr, ...await facts(sim, W, H) }));
+    writeFileSync(`${out}/${id}.json`, JSON.stringify({ view: name, step, label: was.label, renderer: sim.renderer(), device: sim.device(), dpr, errors, ...await facts(sim, W, H) }));
     log(id, was.label, "frames", n + 1, unsettled().join() || "settled");
   }
 }
@@ -54,9 +56,10 @@ if (kind === "webgpu") {
   // Its memory, by the renderer's own ledger (gfx/gpu-ledger.js), against the line it was sized for (lab/hero/fit.js).
   const { GRAPHICS_MB } = await import("../../web/lab/hero/fit.js"), h = sim.inspect("hero"), mb = Object.fromEntries(Object.entries(h.bytes).map(([k, b]) => [k, +(b / 1e6).toFixed(1)])), total = Object.values(mb).reduce((a, b) => a + b, 0);
   writeFileSync(`${out}/memory.json`, JSON.stringify({ fit: h.fit, scene: h.render, output: h.out, total: +total.toFixed(0), limit: GRAPHICS_MB[h.fit], features: mb }, null, 1));
+  if (globalThis.__pagemem) { const p = await globalThis.__pagemem(); writeFileSync(`${out}/pagemem.json`, JSON.stringify(p, null, 1)); log("page memory: heap", p.heapMB, "typed arrays", p.typedMB, "MB"); }
   log("graphics memory", total.toFixed(0), "MB of", GRAPHICS_MB[h.fit], JSON.stringify(mb));
 }
 const { describe } = await import("./page.js"), d = describe((w, h) => new OffscreenCanvas(w, h), { W, H });
 for (const [k, c] of Object.entries(d.cells)) { writeFileSync(`${out}/${k}.png`, c.canvas.toBuffer("image/png")); delete c.canvas; }
 writeFileSync(`${out}/geometry.json`, JSON.stringify(d));
-clearInterval(alive); process.exit(0);
+clearInterval(alive); process.exit(errors.length ? 1 : 0);

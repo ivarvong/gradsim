@@ -111,7 +111,9 @@ fn histCR(uv: vec2f) -> vec3f {
   // In the seat at reduced scale, prefer a jitter phase that actually
   // sampled this output pixel. Keep moving needles responsive and cuts exact.
   if (panel && blend < 1.0) {
-    let confidence = clamp(wsum * kernel / PI, 0.18, 2.5);
+    // Below two thirds of the size a pixel's own sample comes every fourth frame or later: weighed as at full size, the last
+    // two or three would be all it holds, and an edge at rest comes out as a row of teeth. Weigh each less, keep more of them.
+    let confidence = clamp(wsum * kernel / PI, 0.18, 2.5) * mix(0.35, 1.0, smoothstep(0.45, 0.75, F.proj.z));
     let stationary = 1.0 - smoothstep(0.05, 0.8, length(mv * F.outRes.xy));
     blend *= mix(1.0, confidence, stationary * (1.0 - smoothstep(0.6, 1.0, F.proj.z)));
   }

@@ -41,6 +41,9 @@ function dial(c, w) {
   };
 }
 
+/** The instruments' names, in dial radii. CHOSEN, larger than the real dials' (0.07 to 0.10): on a 6.9-inch phone held at 32 cm the
+ *  dial is 11 mm across, and at the real size its name is 3 arc minutes tall; 20/20 reads 5 (tools/picture/judge.py). */
+const NAME = 0.12;
 // ---- The cells' drawings: each (c, w, h, text) with the origin at the cell's centre ---------------------------------
 const DRAW = {
   asi(c, w) {
@@ -51,13 +54,13 @@ const DRAW = {
     for (let v = 40; v <= 200; v += 5) d.tick(asiAngle(v), v % 10 ? 0.80 : 0.74, 0.885, v % 10 ? 0.016 : 0.026);
     d.tick(asiAngle(C172P.vne), 0.74, 0.995, 0.028, RED);
     for (let v = 40; v <= 200; v += 20) d.at(String(v), asiAngle(v), 0.57, v >= 100 ? 0.175 : 0.195);
-    d.text("AIRSPEED", 0, 0.30, 0.085, 600); d.text("KNOTS", 0, -0.34, 0.085, 600);
+    d.text("AIRSPEED", 0, 0.30, NAME, 600); d.text("KNOTS", 0, -0.34, NAME, 600);
   },
   alt(c, w) {
     const d = dial(c, w), K = KOLLSMAN_DIAL.window; d.bg();
     for (let k = 0; k < 50; k++) d.tick(k * 7.2, k % 5 ? 0.86 : 0.78, 0.96, k % 5 ? 0.016 : 0.028);
     for (let k = 0; k < 10; k++) d.at(String(k), k * 36, 0.62, 0.22);
-    d.text("ALT", -0.26, 0.10, 0.10, 600); d.text("100 FEET", 0, 0.36, 0.062, 600);
+    d.text("ALT", -0.26, 0.10, NAME, 600); d.text("100 FEET", 0, 0.36, 0.062, 600);
     d.text("CALIBRATED\nTO\n20,000 FEET", -0.24, -0.26, 0.045, 500);
     d.text("IN.\nHG", K.x - K.hw - 0.11, 0, 0.045, 500);
     // The Kollsman window's frame (the window itself is cut in the face's geometry) and its index.
@@ -77,9 +80,9 @@ const DRAW = {
     const d = dial(c, w); d.bg();
     for (const s of [-1, 1]) { d.tick(s * 90, 0.76, 0.93, 0.07); d.tick(s * (90 + tcTilt(3)), 0.76, 0.93, 0.07); }
     d.text("L", -0.80, -0.50, 0.15, 700); d.text("R", 0.80, -0.50, 0.15, 700);
-    d.text("TURN COORDINATOR", 0, 0.66, 0.072, 600);
+    d.text("TURN\nCOORDINATOR", 0, 0.68, NAME, 600);
     d.text("2 MIN", 0, -0.72, 0.085, 700); d.text("NO PITCH\nINFORMATION", 0, -0.85, 0.05, 500);
-    d.text("D.C.\nELEC.", 0, 0.47, 0.055, 500);
+    d.text("D.C.\nELEC.", 0, 0.44, 0.055, 500);
   },
   card(c, w) {
     const d = dial(c, w); d.bg("#0c0c0d");
@@ -101,7 +104,7 @@ const DRAW = {
       for (const v of [500, 1000, 1500]) d.at(String(v / 100), vsiAngle(s * v), 0.62, 0.19);
     }
     d.tick(270, 0.74, 0.96, 0.03); d.at("0", 270, 0.60, 0.19); d.at("20", 90, 0.62, 0.19);
-    d.text("VERTICAL SPEED", 0.12, 0.20, 0.068, 600); d.text("100 FEET PER MIN", 0.12, -0.20, 0.058, 500);
+    d.text("VERTICAL\nSPEED", 0.10, 0.27, NAME, 600); d.text("100 FEET\nPER MIN", 0.12, -0.25, 0.07, 500);
     d.text("UP", -0.34, 0.26, 0.085, 700); d.text("DN", -0.34, -0.26, 0.085, 700);
   },
   tach(c, w, h, T) {

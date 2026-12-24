@@ -29,7 +29,21 @@ export const SHED = {
   clouds: { clouds: { scale: 0.25, steps: 16, light: 2, up: 2, shadow: { size: 512, texel: 64, steps: 12 } }, bloom: 3 },
   objects: { shadow: { cascades: 1, size: 1536, distance: 700 }, forest: { mesh: 60, fade: 15, impostor: 1400, grid: 8, frame: 48 }, houses: 3000, trees: 0.45, ao: null },
 };
-export function ladder(tier) {
+/**
+ * The same for the WebGPU renderer (lab/hero), whose tiers are the modules' own: clouds/index.js CLOUD_TIERS, veg/index.js. Its frame
+ * goes mostly to the clouds' march and then to the scene's pixels, so the clouds step first and the scene's scale after; no step takes
+ * anything out of the picture. `scale` undoes the renderer's own scale for the tier (medium 0.8, low 0.55), so that a label's figure is
+ * the share of the first step's. At the last a 3x phone draws 0.36 of its pixels each way, and 64 frames of jitter still give the
+ * dials the screen's own sharpness (docs/phone-picture.md).
+ */
+export const HERO_LADDER = [
+  { tier: "high", scale: 1, label: "full" },
+  { tier: "medium", scale: 1 / 0.8, label: "lighter clouds" },
+  { tier: "medium", scale: 0.85 / 0.8, label: "+ scene 85%" },
+  { tier: "low", scale: 0.72 / 0.55, label: "+ fewer cloud steps, scene 72%" },
+];
+export function ladder(tier, hero = false) {
+  if (hero) return HERO_LADDER.slice(Math.max(0, HERO_LADDER.findIndex((s) => s.tier === tier)));
   const both = { ...SHED.clouds, ...SHED.objects };
   const medium = [
     { tier: "medium", scale: 1, label: "full" },
@@ -43,9 +57,9 @@ export function ladder(tier) {
   return medium;
 }
 
-/** A governor starting at `tier`; `enabled` false keeps it at the first step. */
-export function createGovernor(tier, enabled = true) {
-  const steps = ladder(tier);
+/** A governor starting at `tier`; `enabled` false keeps it at the first step; `hero`: the WebGPU renderer's ladder. */
+export function createGovernor(tier, enabled = true, hero = false) {
+  const steps = ladder(tier, hero);
   const state = { enabled, index: 0, changedAt: null, started: null, decisions: 0, lastMedian: null };
   return {
     steps,

@@ -4,7 +4,7 @@ import { buildData } from "../lab/hero/aircraft/c172/build.js";
 import { ALL_INSTRUMENTS, TWIN } from "../lab/hero/aircraft/c172/cockpit/panel-layout.js";
 import { EYE_B, fromPage } from "../lab/hero/aircraft/c172/lines.js";
 import { sub, cross, dot } from "../lab/hero/aircraft/geom/kernel.js";
-import { onPanel } from "./c172-cabin.js";
+import { onPanel, YOKE } from "./c172-cabin.js";
 
 export function blockedInstruments(parts, eye = EYE_B) {
   // A round face at its middle and 0.6 of the way out; the fuel and oil windows at the middle and the ends of each gauge.
@@ -57,4 +57,13 @@ export function primaryBounds(width, cy, focal, eye = null) {
     bounds[names[name]] = { x: width / 2 + right * scale - radius, y: cy - up * scale - radius, w: 2 * radius, h: 2 * radius };
   }
   return bounds;
+}
+
+/** Where the panel ends for the page's own controls, in the same pixels: `bottom`, the lowest edge of any round dial, and `hub`, the
+ *  middle of the pilot's yoke hub: [x, y], with nothing on it to read. */
+export function dialsOnScreen(width, cy, focal, eye = null) {
+  const from = eye ? fromPage(eye) : EYE_B;
+  const at = (p) => { const [forward, up, right] = sub(fromPage(p), from), k = focal / forward; return [width / 2 + right * k, cy - up * k, 0.0254 * k]; };
+  const bottom = Math.max(...ALL_INSTRUMENTS.map(([, b, w, r]) => { const [, y, inch] = at(onPanel(b, w)); return y + r * inch; }));
+  return { bottom, hub: at(onPanel(-YOKE.bl, YOKE.wl, YOKE.out)).slice(0, 2) };
 }

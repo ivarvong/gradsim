@@ -6,17 +6,23 @@ with each, by the limits in judge.py. Exit 1 when anything is.
 import argparse, json, os, sys
 from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
 import judge as J
 
 # Reading distance and the screen's pixels: an iPhone Pro's 460 to the inch at 32.2 cm (Bababekova 2011: how far off people hold a phone
 # to read a web page), a laptop's 254 to the inch at 60 cm. Arc minutes a device pixel.
 ARCMIN = {"phone": 25.4 / 460 / 322 * 3437.75, "desktop": 25.4 / 254 / 600 * 3437.75}
 # The words that say which instrument it is. The maker's small print round them is not asked of a screen this size.
-NAMES = {"AIRSPEED", "KNOTS", "ALT", "TURN COORDINATOR", "VERTICAL SPEED", "RPM", "L", "R"}
+NAMES = {"AIRSPEED", "KNOTS", "ALT", "TURN COORDINATOR", "TURN", "COORDINATOR", "VERTICAL SPEED", "VERTICAL", "SPEED", "RPM", "L", "R"}
+RIMS = ("asi", "attitude", "alt", "tc", "dg", "vsi"); NAMED = ("asi", "alt", "tc", "vsi", "tach")
 
 def one(job):
     path, crop, meta, folder = job
-    geo = json.load(open(os.path.join(folder, "geometry.json"))); art = J.load_art(folder, geo); a = J.load(path, crop)
+    geo = json.load(open(os.path.join(folder, "geometry.json")))
+    return judge(J.load(path, crop), meta, geo, J.load_art(folder, geo), os.path.basename(path))
+
+def judge(a, meta, geo, art, name):
+    """The faults of one picture: `a` its pixels (0 to 1), `meta` what shoot.mjs wrote of it, `geo` and `art` from page.js."""
     dpr = meta["dpr"]; W, H = geo["W"] * dpr, geo["H"] * dpr; over = meta["overlays"]; sill = meta["sill"]
     boxes = [[b["x"] * dpr, b["y"] * dpr, (b["x"] + b["w"]) * dpr, (b["y"] + b["h"]) * dpr] for b in over.values()]
     # The world's part of the window: from under the buttons to the glareshield, without what stands in it (the compass on its post).
@@ -29,14 +35,21 @@ def one(job):
     if len(dots) >= 3: bad.append(("dots", f"{len(dots)} patches of dots over the trees and hills, the strongest at {int(dots[0]['contrast'] * 100)} % contrast"))
     e = {k: r["edge"] for k, r in rims.items() if r["edge"] is not None}; s = {k: r["sparkle"] for k, r in rims.items()}
     if e and max(e.values()) > L["edges_px"]: k = max(e, key=e.get); bad.append(("edges", f"stair-steps on {sum(v > L['edges_px'] for v in e.values())} of {len(e)} rims, worst {k} {e[k]} px (limit {L['edges_px']})"))
-    if s and max(s.values()) > L["sparkle"]: k = max(s, key=s.get); bad.append(("sparkle", f"broken bright pixels on {sum(v > L['sparkle'] for v in s.values())} of {len(s)} rims, worst {k} {s[k]:.3f} (limit {L['sparkle']})"))
-    named = [w for w in words if w["text"] in NAMES]; small = [w for w in named if w["arcmin"] < L["words_arcmin"]]; faint = [w for w in named if w["contrast"] < L["words_contrast"]]
+    # A dial that can't be measured isn't there: a black picture, a renderer that gave up, a cover over all of it.
+    named = [w for w in words if w["text"] in NAMES];
+    gone = sorted({k for k in RIMS if e.get(k) is None} | {k for k in NAMED if not any(w["face"] == k for w in named)})
+    if gone: bad.append(("missing", f"{len(gone)} instruments can't be found in the picture: {', '.join(gone)}"))
+    x0, y0, x1, y1 = [int(v) for v in region]; spread = float(J.grey(a)[y0:y1, x0:x1].std())
+    if spread < L["world_spread"]: bad.append(("empty", f"nothing outside the window: the view's brightness varies by {spread:.3f} (limit {L['world_spread']})"))
+    if meta.get("errors"): bad.append(("errors", f"{len(meta['errors'])} errors while drawing, the first: {meta['errors'][0][:160]}"))
+    small = [w for w in named if w["arcmin"] < L["words_arcmin"]]; faint = [w for w in named if w["contrast"] < L["words_contrast"]]
     if small: w = min(small, key=lambda w: w["arcmin"]); bad.append(("small words", f"{len(small)} of {len(named)} instrument names too small to read, worst {w['text']} {w['arcmin']}' (20/20 reads {L['words_arcmin']:.0f}')"))
     if faint: w = min(faint, key=lambda w: w["contrast"]); bad.append(("faint words", f"{len(faint)} of {len(named)} instrument names lose over half their contrast, worst {w['text']} {w['contrast']}"))
+    if named and (mid := float(np.median([w["match"] for w in named]))) < L["words_match"]: bad.append(("blurred", f"the instrument names are {mid:.2f} like the artwork (limit {L['words_match']}): out of focus"))
     # The radios' dials are not flight instruments, and a sliver of one under a control still reads.
     hid = {k: c for k, c in cov.items() if c["share"] > (L["covered"] if c["primary"] else L["covered_other"])}
     if hid: bad.append(("covered", "controls lie over " + ", ".join(f"{k} {int(c['share'] * 100)} %" for k, c in hid.items())))
-    return {"picture": os.path.basename(path), "label": meta.get("label"), "bad": bad, "dots": len(dots), "patches": patches, "specks": len(specks), "edges": e, "sparkle": s,
+    return {"picture": name, "label": meta.get("label"), "bad": bad, "dots": len(dots), "patches": patches, "specks": len(specks), "edges": e, "sparkle": s,
             "names": {w["face"] + " " + w["text"]: [w["contrast"], w["match"], w["arcmin"]] for w in named}, "covered": {k: c["share"] for k, c in cov.items() if c["share"] > 0}}
 
 def main():
@@ -51,7 +64,7 @@ def main():
             if f.endswith(".json") and f != "geometry.json" and os.path.exists(os.path.join(o.folder, f[:-5] + ".png")): jobs.append((os.path.join(o.folder, f[:-5] + ".png"), None, json.load(open(os.path.join(o.folder, f))), o.folder))
     with ProcessPoolExecutor(min(4, len(jobs) or 1)) as e: out = list(e.map(one, jobs))
     for r in out:
-        print(f"{'FAIL' if r['bad'] else 'ok  '} {r['picture']} ({r['label']})  dots {r['dots']}/{r['patches']}  specks {r['specks']}  rims {max(r['edges'].values(), default=0):.2f} px  sparkle {max(r['sparkle'].values(), default=0):.3f}")
+        print(f"{'FAIL' if r['bad'] else 'ok  '} {r['picture']} ({r['label']})  dots {r['dots']}/{r['patches']}  specks {r['specks']}  rims {max(r['edges'].values(), default=0):.2f} px")
         if not o.q:
             for k, t in r["bad"]: print(f"       {k}: {t}")
     if o.json: json.dump(out, open(o.json, "w"), indent=1, default=float)

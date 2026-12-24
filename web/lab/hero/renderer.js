@@ -323,6 +323,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       if (type === "sr71") sr71Fns = await import("../../aircraft/sr71.js");
       const m = await (type === "sr71" ? prepareSR71() : prepareC172());
       fleet[type] = { model: m, aircraft: recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, m, GB, atmo, acOpts(type))) };
+      releaseMeshes(m);
     })().catch((e) => { console.error("hero renderer: the " + type + " could not be built:", e); fleet[type] = null; });
     return false;
   }
@@ -496,11 +497,23 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
   /** The aircraft's shadow layer: an orthographic map along the light over the aircraft's bounding sphere. */
   function radiusOf(m) {
+    if (m.reach) return m.reach;
     let r = 0;
     for (const p of m.parts ?? []) { const P = p.loose ? null : p.positions; if (P) for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2])); }
-    return Math.max(4, r + 0.3);
+    return m.reach = Math.max(4, r + 0.3);
   }
   let AC_R = radiusOf(model);
+  // What has gone to the GPU is not kept on the flight page: a phone's page has a third of what these arrays held (fit.js
+  // PAGE_MB). The lab page and the reference mode (pt.js) read the meshes again.
+  const lean = !!opts.page && !Q.has("pt");
+  function releaseMeshes(m) { if (!lean) return; radiusOf(m); for (const t of [m, ...(m.lods ?? [])]) for (const p of t.parts) p.positions = p.normals = p.uvs = p.ids = p.indices = p.packed = null; }
+  releaseMeshes(model);
+  if (lean && firstType !== "sr71") { const f = world.farfield; for (const t of [f.tiers.inner, f.tiers.outer]) { t.heights = t.slopes = null; t.colour.data = null; } f.detail.data = null; }
+  // The objects' arrays, once the trees, the buildings and the airport are on the GPU. A reader that comes later is told so.
+  if (lean) for (const o of [objects.trees, objects.buildings, ...Object.values(objects.buildings ?? {}), ...Object.values(objects.airport ?? {}), objects.airport?.pavement?.mesh]) {
+    if (!o || typeof o !== "object" || ArrayBuffer.isView(o)) continue;
+    for (const [k, v] of Object.entries(o)) if (ArrayBuffer.isView(v) && v.byteLength > 1e5) Object.defineProperty(o, k, { configurable: true, get() { throw new Error(`objects: "${k}" was released once it was on the GPU (ask with ?pt=1)`); } });
+  }
   function aircraftLayerMatrix(fs, eye, sun) {
     const right = v3.norm(v3.cross(Math.abs(sun[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0], sun)), up = v3.cross(sun, right);
     const off = v3.sub(fs.posW, eye);

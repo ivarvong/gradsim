@@ -1,0 +1,60 @@
+"""Do the checks tell a good picture from each bad one? A drawing of the panel made here, from the page's own geometry and artwork,
+at sixteen samples a pixel: nothing in it is wrong, so every check must pass it. Then one fault at a time is put in, and the check
+for that fault, and no other, must fail it. Run on any folder shoot.mjs or picture_check.py wrote:
+
+  python3 -I tools/picture/selftest.py out/picture"""
+import json, os, sys
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import judge as J, verdict as V
+
+def drawing(geo, art, dpr, sub=4):
+    """The window's world as soft hills, the panel's plate, each bezel a dark ring, each face its artwork. `sub` samples a pixel each way."""
+    W, H = int(round(geo["W"] * dpr)), int(round(geo["H"] * dpr)); out = np.zeros((H, W)); rng = np.random.default_rng(7); o = (np.arange(sub) + 0.5) / sub
+    glare = (geo["glare"] + 4) * dpr
+    yy, xx = np.mgrid[0:H, 0:W]
+    hills = 0.45 - 0.25 * (yy / glare)
+    for _ in range(14): k = rng.uniform(0.004, 0.05, 2) * 3 / dpr; hills += 0.02 * np.sin(xx * k[0] + rng.uniform(0, 6)) * np.sin(yy * k[1] + rng.uniform(0, 6))
+    base = np.where(yy < glare, hills, 0.10); out[:] = base
+    for f in geo["faces"]:
+        B = np.asarray(f["bezel"]); inv = np.linalg.inv(B.reshape(3, 3)).ravel(); xs, ys = [np.array([p[k] for p in f["outline"]]) * dpr for k in (0, 1)]
+        x0, x1, y0, y1 = max(0, int(xs.min()) - 3), min(W, int(xs.max()) + 4), max(0, int(ys.min()) - 3), min(H, int(ys.max()) + 4)
+        if x1 - x0 < 4 or y1 - y0 < 4: continue
+        gy, gx = np.mgrid[y0:y1, x0:x1]; acc = np.zeros(gy.shape)
+        cell = art.get(f.get("cell")); to = np.linalg.inv(np.asarray(f["toScreen"]).reshape(3, 3)).ravel() if cell is not None else None
+        for dy in o:
+            for dx in o:
+                X, Y = (gx + dx) / dpr, (gy + dy) / dpr; u, v = J.apply(inv, X, Y); r = np.hypot(u, v); s = np.where(r < 1, 0.012, base[y0:y1, x0:x1])
+                if cell is not None:
+                    a, b = J.apply(to, X, Y); ch, cw = cell.shape; s = np.where(r < 0.88, J.sample(cell, np.clip(a, 1, cw - 1), np.clip(b, 1, ch - 1)), s)
+                acc += s
+        out[y0:y1, x0:x1] = acc / sub ** 2
+    return out                                      # linear light
+
+def shown(lin): v = np.clip(lin, 0, 1); return np.repeat(np.where(v <= 0.0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - 0.055)[..., None], 3, axis=2)
+def blur(a, r):
+    n = int(np.ceil(3 * r)); k = np.exp(-0.5 * (np.arange(-n, n + 1) / r) ** 2); k /= k.sum()
+    for ax in (0, 1): a = np.apply_along_axis(lambda v: np.convolve(np.pad(v, n, "edge"), k, "valid"), ax, a)
+    return a
+
+def main(folder):
+    geo = json.load(open(os.path.join(folder, "geometry.json"))); art = J.load_art(folder, geo)
+    name = sorted(f for f in os.listdir(folder) if f.endswith("-0.json"))[0]; meta = {**json.load(open(os.path.join(folder, name))), "overlays": {}, "errors": []}; dpr = meta["dpr"]
+    good = drawing(geo, art, dpr); H, W = good.shape; yy, xx = np.mgrid[0:H, 0:W]; glare = geo["glare"] * dpr
+    screen = good.copy(); m = (yy > 0.2 * H) & (yy < glare - 20); screen[m] *= 1 + 0.35 * np.sign(np.sin(xx[m] * 2.4) * np.sin(yy[m] * 2.4))
+    asi = next(f for f in geo["faces"] if f["name"] == "asi"); xs = [p[0] for p in asi["outline"]]; ys = [p[1] for p in asi["outline"]]
+    lever = {"lever": {"x": max(xs) - 12, "y": min(ys), "w": 40, "h": max(ys) - min(ys)}}
+    # A picture half the size put up without smoothing: its stair-steps, and none of its blur.
+    coarse = drawing(geo, art, dpr * 0.5, sub=1); steps = coarse[np.minimum(yy // 2, coarse.shape[0] - 1), np.minimum(xx // 2, coarse.shape[1] - 1)]
+    cases = [("a good drawing", good, meta, geo, set()), ("a screen of dots over the hills", screen, meta, geo, {"dots"}), ("no smoothing", steps, meta, geo, {"edges"}),
+             ("out of focus", blur(good, 2 * dpr / 3), meta, geo, {"blurred"}), ("a lever over a dial", good, {**meta, "overlays": lever}, geo, {"covered"}),
+             ("a black picture", good * 0, meta, geo, {"missing", "empty"}), ("the renderer gave up", good, {**meta, "errors": ["draw failed"]}, geo, {"errors"})]
+    failed = 0
+    for title, lin, m, g, want in cases:
+        r = V.judge(shown(lin), m, g, art, title); got = {k for k, _ in r["bad"]}; ok = want <= got if want else not got; failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {title}: wanted {sorted(want) or 'nothing'}, found {sorted(got) or 'nothing'}")
+        if not ok:
+            for k, t in r["bad"]: print("      ", k + ":", t)
+    print(f"{len(cases) - failed} of {len(cases)} as they should be"); return 1 if failed else 0
+
+if __name__ == "__main__": sys.exit(main(sys.argv[1]))

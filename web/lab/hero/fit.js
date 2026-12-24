@@ -3,9 +3,9 @@
 //
 // The budget is GRAPHICS_MB. A page that takes more is ended by iOS without a word: on an iPhone with 12 GB (440 x 956
 // points at 3x, 24 December 2026) a test page held 1,472 MB beside 300 MB of its own and was ended on the way to 1,536,
-// and drew for three minutes at 60 frames a second with 1,035 held. The phone's line is under the second, with what is
-// left for the canvas's own buffers (three of 12.6 MB) and for older phones, which have less and are not measured.
-// tools/picture/memory.mjs counts what a flight allocates against it (the renderer's own ledger, gfx/gpu-ledger.js).
+// and drew for three minutes at 60 frames a second with 1,035 held. The phone's 1,400 MB are 950 of graphics memory, PAGE_MB of the
+// page's own arrays and objects, and 100 that come and go while it loads (that the two share one limit is assumed). An older phone
+// has less, and none has been measured. tools/picture/shoot.mjs writes what a flight holds against both (gfx/gpu-ledger.js).
 //
 // Chosen once, when this module is read: the sizes are written into shaders. ?fit=phone or ?fit=full says which, for
 // checks and for comparing the two on one machine.
@@ -28,6 +28,7 @@ export const FITS = {
     skyVisibility: 2048,
     photo: 320, materials: 224,      // tiles of the ground's photograph and its material map held at once
     canopyMask: 4,                   // metres a texel
+    vegmap: 1,                       // the photograph's vegetation raster, read by the page: every k-th pixel
     motionBlur: true,
     occlusion: { directions: 160, size: 3072, cabin: 2048 },   // the airframe's baked ambient occlusion
   },
@@ -39,7 +40,7 @@ export const FITS = {
     maxPixels: 1.6e6,
     shadow: 1536, art: 0.5, registration: 1024,
     voxels: 64, cloudMap: [512, 512, 256], cloudShadow: 512,
-    water: 2048, far: 2, skyVisibility: 1024, photo: 192, materials: 128, canopyMask: 8,
+    water: 2048, far: 2, skyVisibility: 1024, photo: 192, materials: 128, canopyMask: 8, vegmap: 2,
     motionBlur: false,
     occlusion: { directions: 64, size: 2048, cabin: 1536 },
   },

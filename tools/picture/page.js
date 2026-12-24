@@ -26,7 +26,7 @@ function homography(from, to) {
   return [...A.map((row, i) => row[8] / row[i]), 1];
 }
 
-/** `makeCanvas(w, h)`; `view`: { W, H, bottom, zoom } in CSS pixels; `shrink`: the artwork's scale here (1: as drawn). */
+/** `makeCanvas(w, h)`, or null for where things stand without the artwork and its words; `view`: { W, H, bottom, zoom } in CSS pixels; `shrink`: the artwork's scale here (1: as drawn). */
 export function describe(makeCanvas, { W, H, bottom = 0, zoom = 1 }) {
   const F = cockpitFocal(W, H, zoom, bottom), cy = cockpitBoresight(W, H, F, bottom);
   const project = (p) => { const f = p[0] - EYE[0]; return [W / 2 - F * (p[1] - EYE[1]) / f * -1, cy + F * (p[2] - EYE[2]) / f]; };
@@ -38,7 +38,7 @@ export function describe(makeCanvas, { W, H, bottom = 0, zoom = 1 }) {
     const bezel = homography([[-1, -1], [1, -1], [1, 1], [-1, 1]], [[-r, -r], [r, -r], [r, r], [-r, r]].map(([x, y]) => at(x, y, 3 * MM)));
     const face = { name, bezel, outline: ring(r, 3 * MM), primary: ["asi", "attitude", "alt", "tc", "dg", "vsi", "tach"].includes(name) };
     faces.push(face);
-    if (!cell) continue;
+    if (!cell || !makeCanvas) continue;
     const { w, h } = ATLAS.cells[cell], half = r * FACE_R / FACE_MARGIN;   // inches from the centre to the cell's edge
     // From the cell's pixels (x right, y down) to the screen's CSS pixels.
     face.cell = cell;

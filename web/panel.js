@@ -47,7 +47,7 @@ const GAP2 = 8;
  * clear for the runway on final, `cy` the boresight's height (45 % down), where the status caption, the mode line (FMA)
  * and the annunciation go.
  */
-export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, cy: cyIn = null }) {
+export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, dials = null, cy: cyIn = null }) {
   const { top: T, right: R, bottom: B, left: L } = inset;
   const cy = cyIn ?? H * 0.45, cx = W / 2, portrait = H > W;
   const half = Math.min(90, W * 0.22);
@@ -60,7 +60,11 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
   if (portrait && instruments && sillIn !== null && !panel3d) {
     // Portrait cockpit view: the dials on the airframe's panel under the sill, two rows of three; the engine strip under them.
     const sill = Math.max(sillIn, cy + 20);
-    const lever = { x: C.trim.x, y: sill + 10, w: 56, h: Math.max(44, C.trim.y - GAP2 - (sill + 10)) };
+    const held = { x: C.trim.x, y: sill + 10, w: 56, h: Math.max(44, C.trim.y - GAP2 - (sill + 10)) };
+    // Over the airplane's own panel the lever stands under the dials, so that it hides none of them; while a finger moves it, it has
+    // the whole height (`leverHeld`), and the finger moves it by as much as it travels, wherever on it the finger came down.
+    const foot = held.y + held.h, y = dials ? Math.min(Math.max(held.y, dials.bottom + GAP2), Math.max(held.y, foot - 72)) : held.y;
+    const lever = { ...held, y, h: foot - y };
     const engine = engineAbove(lever.x - GAP2);
     const top = sill + 10, x0 = L + GAP2, x1 = lever.x - 10;
     const d = Math.max(40, Math.min(132, (x1 - x0 - 2 * GAP2) / 3, (engine.y - GAP2 - top - GAP2) / 2));
@@ -68,7 +72,7 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
     const dial = (i, row) => ({ x: left + i * (d + GAP2), y: top + row * (d + GAP2), w: d, h: d });
     const items = primary ? { ...primary, engine } : { airspeed: dial(0, 0), attitude: dial(1, 0), altimeter: dial(2, 0), turn: dial(0, 1), heading: dial(1, 1), vsi: dial(2, 1), engine };
     const clear = { x: runway.x, y: runway.y, w: runway.w, h: Math.max(10, sill - runway.y) };
-    return { ...base, kind: "cockpit", runway: clear, lever, items, items3d: !!primary, fma, annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: L + GAP2 + 2, y: sill - 12 } };
+    return { ...base, kind: "cockpit", runway: clear, lever, leverHeld: dials ? held : null, hub: dials?.hub ?? null, items, items3d: !!primary, fma, annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: L + GAP2 + 2, y: sill - 12 } };
   }
   // The throttle: on the right edge, above the trim rocker; in portrait below the altitude tape, in landscape the full
   // height from the top bar.
