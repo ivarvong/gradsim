@@ -939,6 +939,8 @@ export async function createPost(gpu, frameBuffer, sizes) {
 
   return {
     hist, levels, dof,
+    /** Everything sized by the picture, for whoever makes the next chain (renderer.js resize): only a destroyed texture gives its memory back. */
+    textures: [...hist, ...down, ...up, ...Object.values(mbT)],
     /**
      * The lens for depth of field, or null for none (the passes are then skipped: no cost). p: { focalMm, N, focus (m,
      * Infinity allowed), sensorH (mm), near (m, the frame's near plane), blades (0 round, else the count; hex: true = 6),

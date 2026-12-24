@@ -1,4 +1,4 @@
-"""Is the picture itself good? The real page in the installed Chrome (WebGPU), at an iPhone's size at every quality step and at a
+"""Is the picture itself good? The real page in the installed Chrome (WebGPU), at an iPhone's size at every quality step, on its side, and at a
 laptop's, from the four places of tools/picture/views.mjs; each picture judged for what a pilot would complain of (dots over the trees,
 stair-steps on the dials, names too small or out of focus, a control over an instrument, a blank or broken picture), and what the page
 holds against its memory lines (web/lab/hero/fit.js). docs/phone-picture.md says why each limit is where it is.
@@ -22,8 +22,9 @@ def serve():
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1"
 SIZES = {"phone": dict(viewport={"width": 440, "height": 796}, device_scale_factor=3, has_touch=True, is_mobile=True, user_agent=IPHONE),
+         "sideways": dict(viewport={"width": 956, "height": 392}, device_scale_factor=3, has_touch=True, is_mobile=True, user_agent=IPHONE),
          "laptop": dict(viewport={"width": 1440, "height": 813}, device_scale_factor=2)}
-STEPS = {"phone": [0, 1, 2, 3], "laptop": [0]}
+STEPS = {"phone": [0, 1, 2, 3], "sideways": [0], "laptop": [0]}
 
 PLACE = """async ([name, phone]) => {
   const { place, facts } = await import("/__picture/views.mjs"), wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
@@ -64,11 +65,11 @@ async def shoot(p, port, size, views, steps):
     await page.goto(f"http://127.0.0.1:{port}/?mode=flight&vehicle=c172&t=2026-12-24T19:02:00Z")
     await page.wait_for_function("window.sim?.renderer?.() && window.sim.shown() > 0", timeout=240000)
     assert await page.evaluate("sim.renderer()") == "hero", "the page did not start WebGPU"
-    if size == "phone": assert (await page.evaluate("sim.inspect('hero').fit")) == "phone", "the page did not take this for a phone"
+    if size != "laptop": assert (await page.evaluate("sim.inspect('hero').fit")) == "phone", "the page did not take this for a phone"
     for view in views:
-        await page.evaluate(PLACE, [view, size == "phone"])
+        await page.evaluate(PLACE, [view, size != "laptop"])
         for step in steps:
-            label = (await page.evaluate("(i) => sim.governStep(i)", step))["label"] if size == "phone" else "high"
+            label = (await page.evaluate("(i) => sim.governStep(i)", step))["label"] if size != "laptop" else "high"
             await asyncio.wait_for(page.evaluate(DRAWN, 70), 180)
             await page.screenshot(path=os.path.join(folder, f"{view}-{step}.png"))
             json.dump({"view": view, "step": step, "label": label, "dpr": SIZES[size]["device_scale_factor"], "errors": list(errors), **await page.evaluate(FACTS)}, open(os.path.join(folder, f"{view}-{step}.json"), "w"))

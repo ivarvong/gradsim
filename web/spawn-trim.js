@@ -76,12 +76,23 @@ export const APPROACH = {
 };
 
 /**
- * The start on final as the site set it up from 9 to 21 December 2026 (cores d427253a, a21aadbe, 2433abc8 and 16ac0949):
- * the rudder's gain as it then was, solved in the scenario's air as written, gusts and all (trimAir came later). The
- * point it starts from differs by a centimetre, and a saved state fits only the very start it was flown from: a link
- * shared then is opened from this one (flight-page.js restoreState). Never the start of a new flight.
+ * The start as the site set it up on 24 December 2026, before the Cessna's stalls, inertia and flap trim were matched to
+ * NASA's (core e5362b2e): the rudder's gain and the solve's first guess and correction as they then were. The point it
+ * starts from differs, and a saved state fits only the very start it was flown from: a link shared then is opened from
+ * this one (flight-page.js restoreState). Never the start of a new flight, and never edited: links depend on every digit.
  */
-export const APPROACH_DEC_9 = { ...APPROACH, gains: { ...APPROACH.gains, slip: 2 } };
+export const APPROACH_DEC_24 = {
+  ...APPROACH, gains: { pitch: 4, pitchRate: 1.5, trim: 2, roll: 2, rollRate: 0.5, slip: 0.5, heading: 1.5, bank: 0.15 },
+  guess: { speed: 60.67 * KT, pitch: 0.434 * DEG, throttle: 0.293, trim: 0.03 },
+  correct: [[0.9931, -2.487, 22.47], [-0.009159, 0.8461, 0.007833], [0.004745, 2.458, -0.2406]],
+};
+
+/**
+ * The start on final as the site set it up from 9 to 21 December 2026 (cores d427253a, a21aadbe, 2433abc8 and 16ac0949):
+ * the rudder's gain as it then was, solved in the scenario's air as written, gusts and all (trimAir came later). For
+ * links alone, as APPROACH_DEC_24 is.
+ */
+export const APPROACH_DEC_9 = { ...APPROACH_DEC_24, gains: { ...APPROACH_DEC_24.gains, slip: 2 } };
 
 /**
  * Fly the settle from `place` with the attitude held at `pitch` and the throttle at `throttle`. `rows`, when given,
