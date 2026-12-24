@@ -197,7 +197,7 @@ function refineWater(water, ref) {
 }
 
 // ---- 6. Imagery: a description of the NAIP pyramid ---------------------------------------------------------------
-function imageryOf(base, entry, index, fetchBytes) {
+function imageryOf(base, entry, index, fetchBytes, match) {
   const b = index.bounds, T = index.tile, G = index.gutter, C = T - 2 * G, dir = base + entry.dir + "/";
   const levels = Array.from({ length: index.levels }, (_, level) => {
     const n = 1 << level;
@@ -215,6 +215,8 @@ function imageryOf(base, entry, index, fetchBytes) {
     bounds: { x0: X(b.west), z0: Z(b.south), x1: X(b.east), z1: Z(b.north) },     // SW corner (x0, z0), NE corner (x1, z1): z1 < z0
     tile: T, gutter: G, payload: C, levels, url, has, hash: (level, x, y) => hashes.get(`${level}-${x}-${y}`) ?? null,
     encoding: "sRGB", meanLinearLuminance: index.mean_linear_luminance, albedoScale: 0.10 / index.mean_linear_luminance,
+    /** What takes a region's own photograph from its haze and pale print to albedo (bake/farfield_region.py photo_match): (linear - haze) x gain, then saturation. */
+    match: match ?? { haze: [0, 0, 0], gain: Array(3).fill(0.10 / index.mean_linear_luminance), saturation: 1 },
     ctMatch: index.ct_match, pavementCleaned: index.pavement_cleaned,
     /** W rectangle of a tile's payload: { x0, z0 } its SW corner, { x1, z1 } its NE corner. */
     tileBounds(level, x, y) { const n = 1 << level, w = (b.east - b.west) / n, h = (b.north - b.south) / n; return { x0: X(b.west + x * w), z0: Z(b.south + y * h), x1: X(b.west + (x + 1) * w), z1: Z(b.south + (y + 1) * h) }; },
@@ -262,7 +264,7 @@ export async function loadHeroWorld(base, opts = {}) {
     landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover?.classes ?? {} },
     canopy,
     water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false), opts.waterRefine === false || !manifest.airport_surfaces ? null : await loadWaterRefine(opts.waterRefine)),
-    imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes),
+    imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes, far?.manifest.photo),
     farfield: far,
   };
 }

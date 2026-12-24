@@ -79,7 +79,7 @@ export const standardPad = ({ axes = [0, 0, 0, 0], down = [], id = "Standard Pad
 let raf = null, now = 1000;
 const realTimeout = setTimeout;
 const quiet = (real) => (...a) => { const t = real(...a); t.unref?.(); return t; };
-function install(width, height, coarse) {
+export function install(width, height, coarse) {
   const set = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
   set("window", globalThis);
   set("Element", Element); set("HTMLTextAreaElement", class extends Element {}); set("HTMLInputElement", class extends Element {});

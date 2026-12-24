@@ -290,7 +290,7 @@ export async function createFarField(gpu, mipper, far, frame, { travel = false }
   const al = far.manifest.albedo;
   // Look-dev knobs (lab page): ?fds= detail strength, ?fg=r,g,b a factor on the albedo gain.
   const Q = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("");
-  const fg = Q.has("fg") ? Q.get("fg").split(",").map(Number) : SEAM_MATCH;
+  const fg = Q.has("fg") ? Q.get("fg").split(",").map(Number) : far.manifest.photo ? [1, 1, 1] : SEAM_MATCH;   // (a region whose photograph is matched to Blue Marble in the bake has its seam closed there)
   const gain = al.ratio_rgb.map((v, k) => v * (fg[k] ?? 1));
   const strength = Q.has("fds") ? Number(Q.get("fds")) : DETAIL_STRENGTH;
   const texel = (t) => ((t.box.north - t.box.south) * mNorth / t.size);

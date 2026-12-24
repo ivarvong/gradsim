@@ -1,93 +1,72 @@
 // The launcher: gradsim as a physics simulator, with one card per mode. A scene URL never comes here.
-// Previews are a single WebGL2 shader each (no world, no wasm). Reduced motion draws one still frame.
+// Previews are one WebGPU shader (no world, no wasm). Reduced motion draws one still frame.
 
 import { usageSwitch } from "./usage.js";
+import { contextOf, fit, simpleDevice, smoothstep } from "./gfx/simple-gpu.js";
 
-const PREVIEW_FS = `#version 300 es
-precision highp float;
-uniform vec2 u_res;
-uniform float u_t;
-uniform int u_mode;
-uniform float u_light;
-out vec4 o;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-void main() {
-  vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / u_res.y;
-  vec3 col;
-  if (u_mode == 0) {
-    float h = p.y + 0.15;
-    vec3 zen = mix(vec3(0.05, 0.10, 0.18), vec3(0.55, 0.72, 0.86), u_light);
-    vec3 hor = mix(vec3(0.55, 0.32, 0.18), vec3(0.85, 0.90, 0.93), u_light);
-    col = mix(hor, zen, smoothstep(-0.2, 0.55, h));
-    float rw = smoothstep(0.08, 0.0, abs(p.x) - (-p.y) * 0.35);
-    if (p.y < -0.05) col = mix(col, mix(vec3(0.12), vec3(0.55), u_light), rw);
-    vec2 q = p - vec2(0.0, 0.02 + 0.012 * sin(u_t * 0.7));
-    float wing = smoothstep(0.02, 0.0, abs(q.y) - 0.012) * smoothstep(0.22, 0.0, abs(q.x));
-    float fuse = smoothstep(0.018, 0.0, length(q * vec2(0.45, 1.6)));
-    col = mix(col, vec3(0.93, 0.95, 0.97), clamp(wing + fuse, 0.0, 1.0));
-  } else if (u_mode == 1) {
-    float h = p.y;
-    col = mix(vec3(0.10, 0.05, 0.08), vec3(0.02, 0.03, 0.08), smoothstep(-0.4, 0.6, h));
-    col += vec3(0.85, 0.45, 0.25) * exp(-8.0 * max(h + 0.35, 0.0));
-    for (int i = 0; i < 40; i++) {
-      vec2 s = vec2(hash(vec2(float(i), 1.3)), hash(vec2(float(i), 2.7))) * 2.0 - 1.0;
-      s.x *= u_res.x / u_res.y;
-      float d = length(p - s * 0.85);
-      col += vec3(0.9) * smoothstep(0.012, 0.0, d) * (0.4 + 0.6 * hash(s));
-    }
-    vec2 m = p - vec2(0.28, 0.22);
-    float disc = smoothstep(0.09, 0.07, length(m));
-    float phase = smoothstep(0.0, 0.02, m.x + 0.02);
-    col = mix(col, vec3(0.93, 0.92, 0.88), disc * phase);
-  } else {
-    col = mix(vec3(0.02, 0.03, 0.06), vec3(0.01, 0.01, 0.02), length(p));
-    float planet = length(p);
-    vec3 ground = mix(vec3(0.05, 0.18, 0.28), vec3(0.02, 0.05, 0.10), smoothstep(-0.1, 0.35, p.x * 0.6 + p.y));
-    col = mix(col, ground, smoothstep(0.20, 0.185, planet));
-    float ring = abs(length(p) - 0.42);
-    col += vec3(0.25, 0.75, 0.95) * smoothstep(0.012, 0.0, ring) * 0.85;
-    float a = u_t * 0.6;
-    vec2 craft = vec2(cos(a), sin(a)) * 0.42;
-    col += vec3(0.95, 0.97, 1.0) * smoothstep(0.025, 0.0, length(p - craft));
-    vec2 trail = vec2(cos(a - 0.35), sin(a - 0.35)) * 0.42;
-    col += vec3(0.25, 0.75, 0.95) * smoothstep(0.02, 0.0, length(p - trail)) * 0.5;
+const PREVIEW = /* wgsl */`${smoothstep}
+struct Card { res: vec2f, t: f32, light: f32, mode: f32 }
+@group(0) @binding(0) var<uniform> c: Card;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);   // one triangle larger than the picture
+}
+fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn fly(p: vec2f) -> vec3f {
+  let zen = mix(vec3f(0.05, 0.10, 0.18), vec3f(0.55, 0.72, 0.86), c.light);
+  let hor = mix(vec3f(0.55, 0.32, 0.18), vec3f(0.85, 0.90, 0.93), c.light);
+  var col = mix(hor, zen, ramp(-0.2, 0.55, p.y + 0.15));
+  let runway = ramp(0.08, 0.0, abs(p.x) + p.y * 0.35);
+  if (p.y < -0.05) { col = mix(col, mix(vec3f(0.12), vec3f(0.55), c.light), runway); }
+  let q = p - vec2f(0.0, 0.02 + 0.012 * sin(c.t * 0.7));
+  let wing = ramp(0.02, 0.0, abs(q.y) - 0.012) * ramp(0.22, 0.0, abs(q.x));
+  let body = ramp(0.018, 0.0, length(q * vec2f(0.45, 1.6)));
+  return mix(col, vec3f(0.93, 0.95, 0.97), clamp(wing + body, 0.0, 1.0));
+}
+fn watch(p: vec2f) -> vec3f {
+  var col = mix(vec3f(0.10, 0.05, 0.08), vec3f(0.02, 0.03, 0.08), ramp(-0.4, 0.6, p.y));
+  col += vec3f(0.85, 0.45, 0.25) * exp(-8.0 * max(p.y + 0.35, 0.0));
+  for (var i = 0; i < 40; i++) {
+    var s = vec2f(hash(vec2f(f32(i), 1.3)), hash(vec2f(f32(i), 2.7))) * 2.0 - 1.0;
+    s.x *= c.res.x / c.res.y;
+    col += vec3f(0.9) * ramp(0.012, 0.0, length(p - s * 0.85)) * (0.4 + 0.6 * hash(s));
   }
-  o = vec4(col, 1.0);
+  let m = p - vec2f(0.28, 0.22);
+  return mix(col, vec3f(0.93, 0.92, 0.88), ramp(0.09, 0.07, length(m)) * ramp(0.0, 0.02, m.x + 0.02));
+}
+fn coast(p: vec2f) -> vec3f {
+  let r = length(p);
+  let ground = mix(vec3f(0.05, 0.18, 0.28), vec3f(0.02, 0.05, 0.10), ramp(-0.1, 0.35, p.x * 0.6 + p.y));
+  var col = mix(mix(vec3f(0.02, 0.03, 0.06), vec3f(0.01, 0.01, 0.02), r), ground, ramp(0.20, 0.185, r));
+  col += vec3f(0.25, 0.75, 0.95) * ramp(0.012, 0.0, abs(r - 0.42)) * 0.85;
+  let a = c.t * 0.6;
+  col += vec3f(0.95, 0.97, 1.0) * ramp(0.025, 0.0, length(p - vec2f(cos(a), sin(a)) * 0.42));
+  return col + vec3f(0.25, 0.75, 0.95) * ramp(0.02, 0.0, length(p - vec2f(cos(a - 0.35), sin(a - 0.35)) * 0.42)) * 0.5;
+}
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let p = (vec2f(at.x, c.res.y - at.y) - 0.5 * c.res) / c.res.y;
+  if (c.mode < 0.5) { return vec4f(fly(p), 1.0); }
+  if (c.mode < 1.5) { return vec4f(watch(p), 1.0); }
+  return vec4f(coast(p), 1.0);
 }`;
 
-const PREVIEW_VS = `#version 300 es
-void main() {
-  // One triangle larger than the clip square (the same construction as web/layers/sky.js).
-  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}`;
-
-function preview(canvas, mode, light) {
-  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "low-power" });
-  if (!gl) return null;
-  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
-  const p = gl.createProgram();
-  gl.attachShader(p, sh(gl.VERTEX_SHADER, PREVIEW_VS));
-  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, PREVIEW_FS));
-  gl.linkProgram(p);
-  const loc = { res: gl.getUniformLocation(p, "u_res"), t: gl.getUniformLocation(p, "u_t"), mode: gl.getUniformLocation(p, "u_mode"), light: gl.getUniformLocation(p, "u_light") };
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let raf = 0;
+/** Draw the cards' pictures, [{ canvas, mode, light }], until the page goes; still, where the visitor asks for less motion. */
+export async function drawCards(cards) {
+  const device = await simpleDevice(), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const module = device.createShaderModule({ code: PREVIEW });
+  const views = cards.map(({ canvas, mode, light }) => ({ canvas, mode, light, ...contextOf(canvas, device), uniform: device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) }));
+  const pipeline = await device.createRenderPipelineAsync({ layout: "auto", vertex: { module }, fragment: { module, targets: [{ format: views[0].format }] } });
+  for (const v of views) v.group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: v.uniform } }] });
   const draw = (now) => {
-    const dpr = Math.min(2, devicePixelRatio || 1);
-    const w = Math.max(2, Math.round(canvas.clientWidth * dpr)), h = Math.max(2, Math.round(canvas.clientHeight * dpr));
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    gl.viewport(0, 0, w, h);
-    gl.useProgram(p);
-    gl.uniform2f(loc.res, w, h);
-    gl.uniform1f(loc.t, reduce ? 0 : now / 1000);
-    gl.uniform1i(loc.mode, mode);
-    gl.uniform1f(loc.light, light);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (!reduce) raf = requestAnimationFrame(draw);
+    const encoder = device.createCommandEncoder();
+    for (const v of views) {
+      device.queue.writeBuffer(v.uniform, 0, new Float32Array([...fit(v.canvas), still ? 0 : now / 1000, v.light, v.mode]));
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: v.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }] });
+      pass.setPipeline(pipeline); pass.setBindGroup(0, v.group); pass.draw(3); pass.end();
+    }
+    device.queue.submit([encoder.finish()]);
+    if (!still) requestAnimationFrame(draw);
   };
-  raf = requestAnimationFrame(draw);
-  return () => cancelAnimationFrame(raf);
+  requestAnimationFrame(draw);
 }
 
 const STYLE = `
@@ -163,7 +142,7 @@ export async function runLauncher({ catalog }) {
       chips: [["?mode=orbit", "400 km"], ["?mode=orbit&setup=hohmann", "Hohmann"]] },
   ];
   const grid = root.querySelector(".cards");
-  const stops = [];
+  const pictures = [];
   for (const c of cards) {
     const card = document.createElement("article");
     card.className = "card";
@@ -182,10 +161,10 @@ export async function runLauncher({ catalog }) {
     for (const [href, text] of c.chips) chips.append(chip(href, text));
     card.append(a, chips);
     grid.append(card);
-    const stop = preview(canvas, c.mode, c.light);
-    if (stop) stops.push(stop);
+    pictures.push({ canvas, mode: c.mode, light: c.light });
   }
   document.body.append(root);
+  drawCards(pictures).catch((err) => console.warn("The cards' pictures were not drawn:", err));   // the cards work without
   const links = [...root.querySelectorAll("a.hit")];
   const keys = { Digit1: cards[0].href, Digit2: cards[1].href, Digit3: cards[2].href };
   // On the document, not the launcher's own element: a key works before anything has been clicked or focused.

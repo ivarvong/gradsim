@@ -74,6 +74,8 @@ struct Terrain {
   wfield: vec4f,      // water field: x0, z0, 1/dx, 1/dz
   wfield2: vec4f,     // size, 1 if present, quality tier (1 = high: the 60 fps cuts), time
   seas: vec4f,        // lush (re-greened), dormant, autumn, snow: 0..1 each (world/ground-data.js seasonOf)
+  photo0: vec4f,      // the photograph's haze (linear rgb), saturation (data/world.js photoMatch)
+  photo1: vec4f,      // its gain to albedo, rgb
   farGain: vec4f,     // far colour gain rgb; a = albedo scale of the material table's measured colours
   rinv: vec4f,        // 1 / region width, 1 / region depth, detail tile size (texels), cracks layer
   clip: array<vec4f, 12>,   // level centre x, z, spacing, 0
@@ -541,7 +543,8 @@ struct VOut {
     let soft = max(1.0, 1.1 * vegA / fpMin);
     ph = photoAt(uvR, gx * T.rinv.xy * soft, gy * T.rinv.xy * soft, fpMin * soft);
   }
-  var albedo = ph.rgb * T.sizes2.w;
+  var albedo = max(ph.rgb - T.photo0.rgb, vec3f(0.0)) * T.photo1.rgb;
+  albedo = max(mix(vec3f(luma(albedo)), albedo, T.photo0.w), vec3f(0.0));
   var shade = 0.0;
   if (cov.has > 0.5) {
     // The bake's relight gain takes the photograph's own shadow out; a shadow's hue is the sky's, not the surface's,
@@ -596,10 +599,17 @@ struct VOut {
   let ground = 1.0 - fol;
   if (ground > 0.0) {
     var a = cov.a; var b = cov.b; var wb = cov.wb;
+    // How much of the ground's look follows the season: all of a mapped material's, else what the photograph shows green.
+    var alive = 1.0;
     if (cov.has < 0.5) {
-      // No map here (or no bake at all): living ground where the photograph is green, soil otherwise; beyond the region, by relief.
-      let green = sat((albedo.g - max(albedo.r, albedo.b)) * 14.0 + 0.35);
-      a = 2u; b = 0u; wb = 1.0 - green;
+      // No map here (or no bake at all): meadow where the photograph is green, pavement where it has next to no colour of
+      // its own, dry grass and soil otherwise; beyond the region, by relief.
+      let green = sat((albedo.g - max(albedo.r, albedo.b)) * 14.0 + 0.35 * (1.0 - havePhoto));
+      let hi = max(albedo.r, max(albedo.g, albedo.b)); let grey = 1.0 - smoothstep(0.14, 0.28, (hi - min(albedo.r, min(albedo.g, albedo.b))) / max(hi, 1e-3));
+      let paved = grey * smoothstep(0.045, 0.08, hi) * havePhoto;
+      a = select(3u, 2u, green > 0.4); b = select(5u, select(8u, 9u, hi > 0.14), paved > 0.3); wb = select(0.35 * (1.0 - green), paved, paved > 0.3);
+      if (havePhoto <= 0.0) { a = 2u; b = 0u; wb = 1.0 - green; }
+      alive = green;
       if (steep > 0.9) { b = 13u; wb = smoothstep(0.9, 1.3, steep); }
     }
     // Under water the bed: sand in the shallows, mud below, rock where it is steep.
@@ -643,10 +653,10 @@ struct VOut {
     var trust = row2.x * havePhoto * (1.0 - hidden);
     // Beyond the photograph the far field (globe.js farSurface) is the colour: the no-map material only adds its detail. (It
     // replaced it with the meadow's own colour, an even flat plain to the horizon: rounds f01-f03.)
-    if (cov.has < 0.5) { trust = mix(1.0, trust, havePhoto); }
+    if (cov.has < 0.5) { trust = 1.0 - hidden * havePhoto; }
     var base = mix(own * (0.8 + 0.4 * fbm(xz / 4.1)), albedo, trust);
     // Season: the photograph is high summer. Living cover re-greens (spring, autumn rain), goes dormant (winter).
-    let live = row2.y * (1.0 - inWater);
+    let live = row2.y * (1.0 - inWater) * alive;
     if (live > 0.0) {
       let green = ra.c0.rgb * (luma(base) / max(luma(ra.c0.rgb), 1e-3));
       base = mix(base, green, live * T.seas.x * 0.65);
@@ -886,7 +896,7 @@ export function makeGroundAt(world) {
 }
 
 // Uniform slots (vec4 index).
-const U = { vt: 10, vt2: 11, vm: 12, vm2: 13, env: 14, wfield: 15, wfield2: 16, seas: 17, farGain: 18, rinv: 19, clip: 20 };
+const U = { vt: 10, vt2: 11, vm: 12, vm2: 13, env: 14, wfield: 15, wfield2: 16, seas: 17, photo0: 18, photo1: 19, farGain: 20, rinv: 21, clip: 22 };
 
 export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world, objects, mipper, gbufFormats, onProgress = () => {}, opts = {}) {
   const { device } = gpu;
@@ -945,6 +955,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // The far colour's gain to the photograph's level: the region's own seam record where it has one (data/world.js far.seam).
   const mg = [2.63, 2.27, 4.13];   // (rgb unused since the far field moved to globe.js)
   set(U.farGain, [mg[0] * 0.55, mg[1] * 0.55, mg[2] * 0.55, I.albedoScale]);
+  set(U.photo0, [...I.match.haze, I.match.saturation]); set(U.photo1, [...I.match.gain, 0]);
   far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
   set(U.seas, [0, 0, 0, 0]); set(U.env, [0, 0, 0, 0]); set(U.wfield2, [1, 0, 0, 0]);
   const tbuf = device.createBuffer({ size: TU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });

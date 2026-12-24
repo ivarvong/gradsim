@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { approachGeometry, ilsMonitor } from "../web/training.js";
 import { parseScene, buildUrl, catalogFromWorld } from "../web/scene.js";
-import { wantsHero } from "../web/gfx/flight-renderer.js";
 import { readFileSync } from "node:fs";
 import { boot, frames, $ } from "./support/page.mjs";
 
@@ -43,7 +42,6 @@ test("ILS monitor flags missing signals and shared-frequency reciprocal runways"
 test("training layers are flight-only and preserve WebGPU selection", () => {
   const q = "?mode=flight&show=approach,ils";
   const {scene} = parseScene(q, catalog);
-  assert.equal(wantsHero(scene, "desktop", new URLSearchParams(q)), true);
   assert.deepEqual(parseScene(buildUrl(scene, catalog), catalog).scene.show, ["approach", "ils"]);
   assert.equal(parseScene("?mode=observe&show=approach", catalog).ok, false);
 });

@@ -96,13 +96,11 @@ import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
 import { surfaceAngles } from "./data/aircraft.js";
-import { toW } from "./data/frame.js";
 import { localFrame } from "../../world.js";
-import { CORE_EYE } from "../../aircraft/c172-geometry.js";
+import { cameraIn, matricesOf, placed, sceneToW } from "./view.js";
 import { airframeIn, withGateHooks } from "./gate-hooks.js";
 import { createLedger } from "../../gfx/gpu-ledger.js";
 import { createHiZ } from "./hiz.js";
-import { SR71_HERO_EYE as SR71_EYE } from "../../camera.js";   // the point the core calls the SR-71's eye, in this model's axes (fwd, right, down)
 
 const RAD = Math.PI / 180;
 // ?split=1 (the frame budget's per-module mode, tools/budget.py): the G-buffer and every shadow cascade are split into
@@ -171,33 +169,6 @@ export function exposureFor(scene, ev = 0, N = NIGHT) {
   const L = Math.max(scene, N.minScene);
   const t = Math.min(1, Math.max(0, Math.log(N.keyHi / L) / Math.log(N.keyHi / N.keyAt)));
   return 0.16 * (1 + (N.keyLo - 1) * t) / L * 2 ** ev;
-}
-
-/** Earth-centred metres -> [latitude, longitude (degrees), height above the WGS-84 ellipsoid (m)]. */
-export function geodeticOf(p) {
-  const a = 6378137, f = 1 / 298.257223563, e2 = f * (2 - f), r = Math.hypot(p[0], p[1]);
-  let lat = Math.atan2(p[2], r * (1 - e2)), h = 0;
-  for (let k = 0; k < 6; k++) { const s = Math.sin(lat), n = a / Math.sqrt(1 - e2 * s * s); h = r / Math.cos(lat) - n; lat = Math.atan2(p[2], r * (1 - e2 * n / (n + h))); }
-  return [lat / RAD, Math.atan2(p[1], p[0]) / RAD, h];
-}
-
-/**
- * The page's scene frame (world.js localFrame: north-east-down about an anchor) into W. point(p) -> { w, lat, lon, h,
- * vec }: the point's place in W and `vec(v)`, a scene-frame direction as a W direction there (through north-east-down
- * at the point itself: W's axes are east, up and south of the chart of latitude and longitude).
- */
-export function sceneToW(frame) {
-  const O = frame.origin, [N, E, D] = frame.axes;
-  return (p) => {
-    const [lat, lon, h] = geodeticOf([0, 1, 2].map((i) => O[i] + N[i] * p[0] + E[i] * p[1] + D[i] * p[2]));
-    const sl = Math.sin(lat * RAD), cl = Math.cos(lat * RAD), so = Math.sin(lon * RAD), co = Math.cos(lon * RAD);
-    const n = [-sl * co, -sl * so, cl], e = [-so, co, 0], d = [-cl * co, -cl * so, -sl];
-    const vec = (v) => {
-      const x = [0, 1, 2].map((i) => N[i] * v[0] + E[i] * v[1] + D[i] * v[2]);
-      return [v3.dot(e, x), -v3.dot(d, x), -v3.dot(n, x)];
-    };
-    return { w: toW(lat, lon, h), lat, lon, h, vec };
-  };
 }
 
 export async function createHeroRenderer(canvas, opts = {}) {
@@ -525,14 +496,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // Reference mode: a new sub-pixel offset every sample (the R2 sequence), accumulated by pt.js, no temporal filter.
     const jit = S.pt ? [(S.frame * 0.7548776662466927) % 1 - 0.5, (S.frame * 0.5698402909980532) % 1 - 0.5] : S.taa ? HALTON[S.frame % 8] : [0, 0];
     const jx = jit[0] * 2 / RW, jy = jit[1] * 2 / RH;
-    // The projection: symmetric from a field of view, or the page's (its own tangents, the boresight off the centre).
-    const tanY = cam.tanY ?? Math.tan(cam.fov / 2), tanX = cam.tanX ?? tanY * aspect, cx = cam.centre?.[0] ?? 0, cy = cam.centre?.[1] ?? 0;
-    const proj = cam.tanY === undefined ? m4.perspective(cam.fov, aspect, cam.near) : new Float32Array([1 / tanX, 0, 0, 0, 0, 1 / tanY, 0, 0, 0, 0, 0, -1, 0, 0, cam.near, 0]);
-    proj[8] = -cx; proj[9] = -cy;
+    const { tanX, tanY, cx, cy, proj, view, viewProj: vpNJ, right, up, back } = matricesOf(cam, aspect);
     const projJ = new Float32Array(proj); projJ[8] = -cx - jx; projJ[9] = -cy - jy;
-    const back = v3.scale(cam.dir, -1), right = v3.norm(v3.cross(cam.dir, cam.up)), up = v3.cross(right, cam.dir);
-    const view = m4.viewFromBasis(right, up, back);
-    const vp = m4.mul(projJ, view), vpNJ = m4.mul(proj, view);
+    const vp = m4.mul(projJ, view);
     light = lightOf(S, N);
     const sun = light.dir;
     FU.set(vp, 0); FU.set(m4.invert(vp), 16); FU.set(prev ? prev.vpNJ : vpNJ, 32); FU.set(vpNJ, 48); FU.set(view, 64);
@@ -804,7 +770,7 @@ function pageSide(core, canvas, opts, inner) {
   S.camera = cameraFromQuery(query);
   if (!query.has("grain")) S.camera.grain = false;
   const frame = localFrame(anchor.lat, anchor.lon, anchor.elevation), toHero = sceneToW(frame);
-  const D2R = RAD, neg = (a) => [-a[0], -a[1], -a[2]];
+  const D2R = RAD;
   // The Sun's direction is taken in steps (terrain.js restarts its far shadow march, 64 frames, whenever the light's
   // direction changes in the fourth decimal: the live Sun would restart it every second or so).
   const SUN_STEP = 0.25;
@@ -821,9 +787,7 @@ function pageSide(core, canvas, opts, inner) {
   let last = null, lastType = null, prop = { angle: 0, seconds: null }, tierName = "high", govStep = null, warned = new Set(), failed = false, byDay = true;
 
   function flightState(vehicle, seconds, date) {
-    const b = vehicle.body, s = vehicle.snapshot ?? {}, E = core.aircraftType() === "sr71" ? SR71_EYE : CORE_EYE;
-    const cg = toHero([0, 1, 2].map((i) => b.eye[i] - (b.fwd[i] * E[0] + b.right[i] * E[1] + b.down[i] * E[2])));
-    const fwd = cg.vec(b.fwd), right = cg.vec(b.right), up = neg(cg.vec(b.down));
+    const s = vehicle.snapshot ?? {}, { cg, bodyToW } = placed(vehicle.body, core.aircraftType(), toHero);
     const rpm = s.engine_rpm ?? vehicle.rpm ?? 0;
     const dt = prop.seconds === null ? 0 : Math.min(0.1, Math.max(0, seconds - prop.seconds));
     prop = { angle: (prop.angle + rpm * 2 * Math.PI / 60 * dt) % (2 * Math.PI), seconds };
@@ -834,8 +798,7 @@ function pageSide(core, canvas, opts, inner) {
     const surf = surfaceAngles(vehicle.pitch ?? 0, vehicle.roll ?? 0, vehicle.yaw ?? 0);
     return {
       t: seconds, posW: [cg.w[0], cg.w[1] + lift, cg.w[2]], lift,
-      bodyToW: new Float32Array([fwd[0], up[0], right[0], fwd[1], up[1], right[1], fwd[2], up[2], right[2]]),
-      lat: cg.lat, lon: cg.lon, h: cg.h, agl, rpm, propAngle: prop.angle, onGround: !!vehicle.onGround,
+      bodyToW, lat: cg.lat, lon: cg.lon, h: cg.h, agl, rpm, propAngle: prop.angle, onGround: !!vehicle.onGround,
       ...c172State(vehicle, S.landingLight, date),
       aileron: surf.aileronR, aileronL: surf.aileronL, aileronR: surf.aileronR, elevator: surf.elevator, rudder: surf.rudder,
       lights: (s.bus_voltage ?? 28) < 18 ? { landing: false, nav: false, strobe: false, beacon: false, panel: 0 } : {
@@ -869,34 +832,17 @@ function pageSide(core, canvas, opts, inner) {
 
   /** The coach's corrected flight (checkride/ghost.js) as a flight state: its place and its control surfaces. */
   function ghostState(g, seconds) {
-    const b = g.body, cg = toHero([0, 1, 2].map((i) => b.eye[i] - (b.fwd[i] * CORE_EYE[0] + b.right[i] * CORE_EYE[1] + b.down[i] * CORE_EYE[2])));
-    const fwd = cg.vec(b.fwd), right = cg.vec(b.right), up = neg(cg.vec(b.down)), s = surfaceAngles(g.pitch ?? 0, g.roll ?? 0, g.yaw ?? 0);
-    return { alpha: g.alpha, t: seconds, posW: cg.w, bodyToW: new Float32Array([fwd[0], up[0], right[0], fwd[1], up[1], right[1], fwd[2], up[2], right[2]]), propAngle: 0,
+    const { cg, bodyToW } = placed(g.body, "c172", toHero), s = surfaceAngles(g.pitch ?? 0, g.roll ?? 0, g.yaw ?? 0);
+    return { alpha: g.alpha, t: seconds, posW: cg.w, bodyToW, propAngle: 0,
       aileron: s.aileronR, aileronL: s.aileronL, aileronR: s.aileronR, elevator: s.elevator, rudder: s.rudder, flapL: (g.snapshot?.flap_left ?? 0) * D2R, flapR: (g.snapshot?.flap_right ?? 0) * D2R };
   }
 
   function viewOf(camera, width, height, focal, cy, sky, seconds, date, vehicle) {
     const type = vehicle?.type ?? "c172";
     const fs = vehicle && (type === "c172" || type === "sr71") && vehicle.body && core.useAircraft(type) ? flightState(vehicle, seconds, date) : null;
-    const e = toHero(camera.eye), eye = e.w.slice(), mode = vehicle?.view ?? "chase";
-    // Near the aircraft the eye is placed from it by the true offset. W's metres are exact only at the airport's latitude
-    // (a degree of longitude is 15 % longer at 30 N): between two positions taken there separately the seat, 14 m ahead of
-    // the SR-71's centre, slid by half a metre 350 km to the south.
-    if (fs) {
-      const E = type === "sr71" ? SR71_EYE : CORE_EYE, b = vehicle.body;
-      const d = e.vec([0, 1, 2].map((i) => camera.eye[i] - (b.eye[i] - (b.fwd[i] * E[0] + b.right[i] * E[1] + b.down[i] * E[2]))));
-      if (Math.hypot(...d) < 400) for (let k = 0; k < 3; k++) eye[k] = fs.posW[k] - (k === 1 ? fs.lift : 0) + d[k];
-    }
-    // The eye rides with the aircraft's lift when it is the aircraft's (the seat, the chase); never under the ground drawn.
-    if (fs && Math.hypot(eye[0] - fs.posW[0], eye[2] - fs.posW[2]) < 60) eye[1] += fs.lift;
-    // The seat drawn is not where the core's eye is on the SR-71 (index.js eye, coreEye): move the camera, in body axes.
-    if (fs && (mode === "cockpit" || mode === "eye") && type === "sr71") {
-      const m = core.model, d = [0, 1, 2].map((k) => m.eye[k] - m.coreEye[k]), R = fs.bodyToW;
-      for (let k = 0; k < 3; k++) eye[k] += R[k * 3] * d[0] + R[k * 3 + 1] * d[1] + R[k * 3 + 2] * d[2];
-    }
-    if (mode !== "cockpit" && inRegion(eye)) eye[1] = Math.max(eye[1], groundAt(eye[0], eye[2]) + 0.6);
-    const cam = { eye, dir: v3.norm(e.vec(camera.fwd)), up: v3.norm(neg(e.vec(camera.down))), near: mode === "cockpit" && fs ? 0.08 : 0.3,
-      tanX: width / 2 / focal, tanY: height / 2 / focal, centre: [0, 1 - 2 * cy / height] };
+    const mode = vehicle?.view ?? "chase";
+    const cam = cameraIn(camera, mode, { width, height, focal, cy }, toHero, fs && { ...fs, body: vehicle.body, type },
+      (eye) => (inRegion(eye) ? groundAt(eye[0], eye[2]) + 0.6 : -Infinity));
     return { cam, fs, mode };
   }
 
@@ -1011,7 +957,7 @@ function pageSide(core, canvas, opts, inner) {
     setSky({ clouds, mie }) { if (clouds) core.clouds.setWeather(clouds); if (mie !== undefined) S.mie = mie; inner.snap(); },
     /** "hero": this renderer's own state (exposure, the light in use, sizes, GPU errors), for checks. */
     inspect: (id) => (id === "pipeline" ? { scene: core.size().render, hero: true } : id === "lights" ? { papiUnits: [] }
-      : id === "hero" ? { gpuSample, weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,
+      : id === "hero" ? { gpuSample, ground: terrain.stats(), weatherRedraws: core.clouds.info().weatherRedraws, ...core.size(), exposure: S.exposure, exposureSteady: inner.steady(), light: core.light().source, sun: [S.sunAz, S.sunEl], moon: S.moon, frame: S.frame, errors: core.gpu.errors.slice(0, 8), failed,
         eye: last?.cam.eye ?? null, dir: last?.cam.dir ?? null, pos: last?.fs?.posW ?? null, bodyToW: last?.fs ? [...last.fs.bodyToW] : null, mode: last?.mode ?? null, lift: last?.fs?.lift ?? null, inRegion: last ? inRegion(last.cam.eye) : null } : {}),
     counters: () => ({ tiles: 0, cells: 0, inFlight: 0, decoded: 0, uploaded: 0, worstUploadMs: 0 }),
     timing: () => ({}),

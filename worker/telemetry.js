@@ -15,10 +15,11 @@ const ORIGINS = new Set(["https://gradsim.com", "https://gradsim.ivar.workers.de
 const TYPES = new Set(["load", "perf", "env", "error", "session"]);
 
 // Per event type: the client's field names, in order, for blobs 14..20 and doubles 1..20 (docs/deploy.md, "Telemetry").
+// A null is a column that held a WebGL2 fact until the page drew with WebGPU only: it stays, as 0, so old rows read the same.
 export const LAYOUT = {
   load: { b: ["cache", "nav", "tier"], d: ["ttfb", "dcl", "loadev", "frame1", "ready", "world", "navBytes", "bytes", "reqs", "fromCache", "reval", "navBody"] },
   perf: { b: ["tier", "view", "renderer"], d: ["frames", "p50", "p95", "p99", "over33", "over50", "fps", "max", "heap", "heapLimit", "secs", "seq", "hz", "due", "late", "minutes", "goodMin", "gaps250"] },
-  env: { b: ["gpuVendor", "input", "vp", "motion"], d: ["dpr", "cores", "mem", "maxTex", "maxRb", "maxSamples", "max3d", "maxUnits", "floatRt", "touch"] },
+  env: { b: ["gpuVendor", "input", "vp", "motion"], d: ["dpr", "cores", "mem", "maxTex", null, null, "max3d", null, null, "touch"] },
   error: { b: ["kind", "msg", "src"], d: ["n", "at"] },
   session: { b: ["end"], d: ["dur", "flying", "live", "visible"] },
 };
@@ -101,7 +102,7 @@ export async function sink(request, env) {
   for (const ev of events) {
     const layout = LAYOUT[ev.t];
     const blobs = [SCHEMA, ev.t, ...server, ...COMMON.map((k) => str(common[k], 16)), version, str(common.gpu, 96), ...layout.b.map((k) => str(ev[k], k === "msg" ? 200 : 96))];
-    const doubles = layout.d.map((k) => num(ev[k]));
+    const doubles = layout.d.map((k) => (k ? num(ev[k]) : 0));
     env.TELEMETRY.writeDataPoint({ indexes: [body.s], blobs, doubles });
   }
   return empty(204);

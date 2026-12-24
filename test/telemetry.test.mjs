@@ -17,7 +17,7 @@ const KEY = "gradsim.telemetry.v1";
 const now = (value, bad = false) => ({ then(ok, fail) { const f = bad ? fail : ok; if (!f) return this; const v = f(value); return v?.then ? v : now(v); }, catch(f) { return this.then(undefined, f); } });
 /** A tab: the script loaded in it, a clock moved by hand, and every body it sent. `disk` is the browser's localStorage.
  *  `country` is what the server sees; "held" keeps its answer until t.answer(country); "down" is a server that fails. */
-function tab({ search = "?mode=flight", host = "gradsim.com", dnt = null, gpc = false, disk = new Map(), storage = "ok", sim = {}, webgl = true, country = "US" } = {}) {
+function tab({ search = "?mode=flight", host = "gradsim.com", dnt = null, gpc = false, disk = new Map(), storage = "ok", sim = {}, country = "US" } = {}) {
   let clock = 1000, id = 0, raf = null;
   const timers = new Map(), bag = {}, sent = [], marks = [], observers = [], asked = [];
   let waiting = null;
@@ -26,8 +26,7 @@ function tab({ search = "?mode=flight", host = "gradsim.com", dnt = null, gpc = 
   const fire = (type, e = {}) => { for (const f of bag[type] ?? []) f({ type, ...e }); };
   const store = { getItem: (k) => { if (storage === "none") throw new Error("SecurityError"); return disk.get(k) ?? null; },
     setItem: (k, v) => { if (storage === "none") throw new Error("SecurityError"); if (storage === "ok") disk.set(k, String(v)); } };
-  const gl = { isContextLost: () => false, RENDERER: 1, VENDOR: 2, getParameter: (k) => (k === 1 ? "ANGLE (Apple, Apple M3 Max)" : k === 2 ? "Google Inc. (Apple)" : 4096), getExtension: () => null, getSupportedExtensions: () => ["EXT_color_buffer_float"] };
-  const document = { visibilityState: "visible", hidden: false, addEventListener: on, getElementById: () => ({ getContext: () => (webgl ? gl : null) }) };
+  const document = { visibilityState: "visible", hidden: false, addEventListener: on, getElementById: () => ({ getContext: () => null }) };
   const g = {
     navigator: { doNotTrack: dnt, globalPrivacyControl: gpc, sendBeacon: (url, body) => { sent.push({ url, body: JSON.parse(body), raw: body }); return true; }, getGamepads: () => [], hardwareConcurrency: 16, maxTouchPoints: 0 },
     fetch: (url, o = {}) => { assert.equal(url, "/t"); assert.ok(!o.method && !o.body, "the question carries nothing"); asked.push(o); return country === "down" ? now(new Error("down"), true) : country === "held" ? { then(ok) { let next; waiting = (c) => next(ok({ ok: true, json: () => now({ off: startsOff(c) }) })); return { then(f) { next = (r) => r.then(f); } }; } } : reply(country); },
@@ -39,7 +38,7 @@ function tab({ search = "?mode=flight", host = "gradsim.com", dnt = null, gpc = 
     setTimeout: (f, ms) => { timers.set(++id, { f, at: clock + ms }); return id; }, setInterval: (f, ms) => { timers.set(++id, { f, at: clock + ms, every: ms }); return id; },
     clearTimeout: (i) => timers.delete(i), clearInterval: (i) => timers.delete(i),
     requestAnimationFrame: (f) => { raf = f; return ++id; }, cancelAnimationFrame: () => { raf = null; },
-    sim: { device: () => "desktop", tier: () => "high", renderer: () => (webgl ? "webgl" : "hero"), adapter: () => (webgl ? null : { vendor: "apple", architecture: "metal-3" }), camera: () => ({ mode: "chase" }), mode: () => "live", paused: () => false, core: { get: () => 0 }, ...sim },
+    sim: { device: () => "desktop", tier: () => "high", renderer: () => "hero", adapter: () => ({ vendor: "apple", architecture: "metal-3", maxTexture: 16384, max3d: 2048 }), camera: () => ({ mode: "chase" }), mode: () => "live", paused: () => false, core: { get: () => 0 }, ...sim },
   };
   g.window = g; g.globalThis = g;
   vm.runInNewContext(SCRIPT, g);
@@ -189,10 +188,10 @@ test("pictures due and late add up: windows to a flight, and flights to a releas
 });
 
 test("the sky has no recorder: its counts come from the animation frames, by the same rule", () => {
-  const t = tab({ search: "?place=nyc", sim: { meter: undefined, renderer: undefined } });
+  const t = tab({ search: "?place=nyc", sim: { meter: undefined } });
   t.mark("sim:frame1"); t.fire("load"); t.run(10); t.run(20000, 1000 / 30); t.hide();
   const e = t.of("perf")[0];
-  assert.equal(e.renderer, "webgl");
+  assert.equal(e.renderer, "hero");
   assert.ok(e.due > 1100 && Math.abs(e.late / e.due - 0.5) < 0.02, JSON.stringify(e));
 });
 
@@ -203,8 +202,8 @@ test("a stall of 250 ms or more is counted, not dropped; a tab put away is neith
   assert.equal(t.of("perf").reduce((a, e) => a + e.gaps250, 0), 1);
 });
 
-test("a WebGPU flight names its GPU's family", () => {
-  const t = fly({ webgl: false }); t.run(100);
+test("a flight names its GPU's family", () => {
+  const t = fly(); t.run(100);
   const s = t.sent.find((x) => x.body.e[0].t === "env");
   assert.equal(s.body.c.gpu, "WebGPU apple metal-3"); assert.equal(s.body.e[0].gpuVendor, "apple");
 });
@@ -218,7 +217,7 @@ test("an error's message loses the query and fragment of any address in it", () 
 // ---- the notice against what is sent ------------------------------------------------------------------------------------
 
 const listed = [...PRIVACY.matchAll(/data-f="([^"]+)"/g)].flatMap((m) => m[1].split(" "));
-const stored = [...COMMON, "gpu"].map((k) => "c." + k).concat("s", Object.entries(LAYOUT).flatMap(([type, l]) => [...l.b, ...l.d].map((k) => type + "." + k)));
+const stored = [...COMMON, "gpu"].map((k) => "c." + k).concat("s", Object.entries(LAYOUT).flatMap(([type, l]) => [...l.b, ...l.d].filter(Boolean).map((k) => type + "." + k)));
 
 test("/privacy lists every field the server stores, once, and nothing it does not", () => {
   assert.equal(new Set(listed).size, listed.length);
@@ -227,8 +226,8 @@ test("/privacy lists every field the server stores, once, and nothing it does no
 
 test("the page sends the fields /privacy lists and no other", () => {
   const got = new Set();
-  for (const o of [{}, { webgl: false }]) {
-    const t = fly({ ...o, sim: { meter: recorder() } });
+  {
+    const t = fly({ sim: { meter: recorder() } });
     t.fire("unhandledrejection", { reason: new Error("x") }); t.run(31000); t.hide();
     for (const { body } of t.sent) {
       assert.deepEqual(Object.keys(body).sort(), ["c", "e", "s", "v"]);

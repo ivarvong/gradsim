@@ -8,17 +8,27 @@ import { buildId } from "./sim-host.js";
 import { encodeOrbit, decodeOrbit, orbitSummary, playOrbit } from "./orbit-link.js";
 import { corePath } from "./core-archive.js";
 import { usageSwitch } from "./usage.js";
+import { contextOf, fit, simpleDevice } from "./gfx/simple-gpu.js";
 
-const VS = `#version 300 es
-layout(location=0) in vec3 a_pos;
-uniform mat4 u_mvp;
-uniform float u_size;
-void main() { gl_Position = u_mvp * vec4(a_pos, 1.0); gl_PointSize = u_size; }`;
-const FS = `#version 300 es
-precision highp float;
-uniform vec4 u_color;
-out vec4 o;
-void main() { o = u_color; }`;
+const WGSL = /* wgsl */`
+struct View { mvp: mat4x4f, color: vec4f, eye: vec4f, res: vec4f }
+@group(0) @binding(0) var<uniform> u: View;
+struct Out { @builtin(position) at: vec4f, @location(0) p: vec3f }
+@vertex fn vs(@location(0) p: vec3f) -> Out { return Out(u.mvp * vec4f(p, 1.0), p); }
+/** The planet: its lit side towards the upper left of the view, and a thin bright limb. */
+@fragment fn globe(v: Out) -> @location(0) vec4f {
+  let n = normalize(v.p); let e = normalize(u.eye.xyz - v.p);
+  let side = normalize(cross(vec3f(0.0, 1.0, 0.0), u.eye.xyz)); let sun = normalize(normalize(u.eye.xyz) - side * 0.9 + vec3f(0.0, 0.7, 0.0));
+  let day = 0.12 + 0.88 * smoothstep(-0.15, 0.75, dot(n, sun)); let limb = pow(1.0 - max(dot(n, e), 0.0), 3.0);
+  return vec4f(u.color.rgb * day + vec3f(0.25, 0.55, 0.75) * limb * day, 1.0);
+}
+@fragment fn flat(v: Out) -> @location(0) vec4f { return u.color; }
+// The craft: a disc 8 pixels across (WebGPU's own points are one).
+@vertex fn dot8(@builtin(vertex_index) i: u32, @location(0) p: vec3f) -> Out {
+  let corner = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0; let c = u.mvp * vec4f(p, 1.0);
+  return Out(vec4f(c.xy + corner * 4.0 * u.res.z / u.res.xy * 2.0 * c.w, c.zw), vec3f(corner, 0.0));
+}
+@fragment fn disc(v: Out) -> @location(0) vec4f { if (length(v.p.xy) > 1.0) { discard; } return u.color; }`;
 
 const STYLE = `
   #orbHud, #orbBar { position: fixed; z-index: 6; display: flex; gap: 8px; align-items: center; }
@@ -50,20 +60,50 @@ function lookAt(eye, target) {
 }
 function perspective(fovy, aspect, near, far) {
   const t = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
-  return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+  return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, far * nf, -1, 0, 0, far * near * nf, 0]);   // depth 0 to 1
 }
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 function norm(a) { const n = Math.hypot(...a) || 1; return a.map((v) => v / n); }
 
-function program(gl) {
-  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-  const p = gl.createProgram();
-  gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
-  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
-  gl.linkProgram(p);
-  return { p, mvp: gl.getUniformLocation(p, "u_mvp"), color: gl.getUniformLocation(p, "u_color"), size: gl.getUniformLocation(p, "u_size") };
+const TRAIL = 6000, SAMPLES = 4, BLOCK = 256;
+/** The orbit's drawing: draw({ mvp, eye, trail (positions, km), craft }) on the canvas. */
+export async function orbitScene(canvas) {
+  const device = await simpleDevice(), { context, format } = contextOf(canvas, device), module = device.createShaderModule({ code: WGSL });
+  const layout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { hasDynamicOffset: true, minBindingSize: 112 } }] });
+  const make = (vertex, fragment, topology, stepMode = "vertex") => device.createRenderPipelineAsync({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), primitive: { topology }, multisample: { count: SAMPLES },
+    vertex: { module, entryPoint: vertex, buffers: [{ arrayStride: 12, stepMode, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }] },
+    fragment: { module, entryPoint: fragment, targets: [{ format }] }, depthStencil: { format: "depth24plus", depthCompare: "less", depthWriteEnabled: true } });
+  const [globe, path, craftDisc] = await Promise.all([make("vs", "globe", "triangle-list"), make("vs", "flat", "line-strip"), make("dot8", "disc", "triangle-strip", "instance")]);
+  const { VERTEX, UNIFORM, COPY_DST } = GPUBufferUsage, buffer = (size, usage) => device.createBuffer({ size, usage: usage | COPY_DST });
+  const planet = sphere(), shape = buffer(planet.byteLength, VERTEX), line = buffer((TRAIL + 1) * 12, VERTEX), blocks = buffer(BLOCK * 3, UNIFORM);
+  device.queue.writeBuffer(shape, 0, planet);
+  const group = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: blocks, size: 112 } }] });
+  let targets = null;
+  return function draw({ mvp, eye, trail, craft }) {
+    const [w, h] = fit(canvas), texture = (f) => device.createTexture({ size: [w, h], format: f, sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    if (targets?.w !== w || targets?.h !== h) { targets?.colour.destroy(); targets?.depth.destroy(); targets = { w, h, colour: texture(format), depth: texture("depth24plus") }; }
+    [[0.16, 0.45, 0.58, 1], [0.25, 0.78, 0.95, 1], [0.96, 0.97, 1, 1]].forEach((colour, k) => device.queue.writeBuffer(blocks, k * BLOCK, new Float32Array([...mvp, ...colour, ...eye, 0, w, h, w / canvas.clientWidth, 0])));
+    device.queue.writeBuffer(line, 0, new Float32Array([...craft, ...trail]));
+    const encoder = device.createCommandEncoder(), pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: targets.colour.createView(), resolveTarget: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "discard", clearValue: [0.015, 0.02, 0.035, 1] }],
+      depthStencilAttachment: { view: targets.depth.createView(), depthLoadOp: "clear", depthStoreOp: "discard", depthClearValue: 1 } });
+    const part = (k, pipeline, vertices, offset, ...count) => { pass.setPipeline(pipeline); pass.setBindGroup(0, group, [k * BLOCK]); pass.setVertexBuffer(0, vertices, offset); pass.draw(...count); };
+    part(0, globe, shape, 0, planet.length / 3);
+    if (trail.length > 3) part(1, path, line, 12, trail.length / 3);
+    part(2, craftDisc, line, 0, 4, 1);
+    pass.end(); device.queue.submit([encoder.finish()]);
+  };
+}
+
+/** What orbitScene draws, seen from `cam` (azimuth, elevation) far enough out to hold the trail. The kernel's axes in metres, its z up here in kilometres. */
+export function orbitView(cam, aspect, trail, craft) {
+  const km = (p) => [p[0] / 1000, p[2] / 1000, p[1] / 1000];
+  const reach = trail.reduce((far, p) => Math.max(far, Math.hypot(...p)), ORBIT_RADIUS * 1.15) * 2.4 / 1000;
+  const eye = [Math.cos(cam.el) * Math.sin(cam.az) * reach, Math.sin(cam.el) * reach, Math.cos(cam.el) * Math.cos(cam.az) * reach];
+  return { mvp: mul(perspective(0.9, aspect, reach / 100, reach * 8), lookAt(eye, [0, 0, 0])), eye, trail: trail.flatMap(km), craft: km(craft) };
 }
 
 export async function runOrbit({ scene, sceneCanvas, touch }) {
@@ -129,7 +169,7 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
     try {
       const played = playOrbit(orbit, { alt, speed, fpa, prop }, linked.orbit);
       state = played.state; log = linked.orbit.log.map((seg) => ({ ...seg }));
-      trail.length = 0; trail.push(...played.trail.slice(-6000));
+      trail.length = 0; trail.push(...played.trail.slice(-TRAIL));
       if (!hohmannUntil) burn = { ...linked.orbit.held };
       paused = true; restored = played.exact ? "exact" : "approximate";
       note = played.exact ? `The linked orbit, ${state.tick} s after its spawn. Bit-exact. Paused.`
@@ -137,10 +177,7 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
     } catch (err) { state = spawnNow(); trail.push(state.pos.slice()); note = `The orbit in this link could not be played (${err.message}). The starting orbit was opened.`; restored = "refused"; }
   }
 
-  const gl = sceneCanvas.getContext("webgl2", { antialias: true, alpha: false });
-  const prog = program(gl);
-  const buf = gl.createBuffer();
-  const planet = sphere();
+  const drawScene = await orbitScene(sceneCanvas);
   let cam = { az: 0.5, el: 0.4, dragging: null };
   touch.addEventListener("pointerdown", (e) => { if (e.target.closest("button, a")) return; cam.dragging = { x: e.clientX, y: e.clientY, az: cam.az, el: cam.el }; });
   touch.addEventListener("pointermove", (e) => { if (!cam.dragging) return; cam.az = cam.dragging.az - (e.clientX - cam.dragging.x) * 0.005; cam.el = Math.max(-1.2, Math.min(1.2, cam.dragging.el + (e.clientY - cam.dragging.y) * 0.005)); });
@@ -168,7 +205,7 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
       left -= n;
     }
     trail.push(state.pos.slice());
-    if (trail.length > 6000) trail.shift();
+    if (trail.length > TRAIL) trail.shift();
   }
   function locate(tick) {
     let n = 0;
@@ -245,38 +282,7 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
     if (e.code === "KeyR") { if (log.length) startReplay(); }
   });
 
-  function draw() {
-    const w = sceneCanvas.clientWidth, h = sceneCanvas.clientHeight;
-    const dpr = Math.min(2, devicePixelRatio || 1);
-    const W = Math.max(2, Math.round(w * dpr)), H = Math.max(2, Math.round(h * dpr));
-    if (sceneCanvas.width !== W || sceneCanvas.height !== H) { sceneCanvas.width = W; sceneCanvas.height = H; }
-    gl.viewport(0, 0, W, H);
-    gl.clearColor(0.015, 0.02, 0.035, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST);
-    const reach = Math.max(ORBIT_RADIUS * 1.15, ...trail.map((p) => Math.hypot(...p))) * 2.4 / 1000;
-    const eye = [Math.cos(cam.el) * Math.sin(cam.az) * reach, Math.sin(cam.el) * reach, Math.cos(cam.el) * Math.cos(cam.az) * reach];
-    const vp = mul(perspective(0.9, W / H, reach / 100, reach * 8), lookAt(eye, [0, 0, 0]));
-    gl.useProgram(prog.p);
-    gl.uniformMatrix4fv(prog.mvp, false, vp);
-    const drawArrays = (mode, data, color, size, kind) => {
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-      gl.uniform4fv(prog.color, color);
-      gl.uniform1f(prog.size, size);
-      gl.drawArrays(kind, 0, data.length / 3);
-    };
-    drawArrays(0, planet, [0.16, 0.45, 0.58, 1], 1, gl.TRIANGLES);
-    if (trail.length > 1) {
-      const line = new Float32Array(trail.length * 3);
-      trail.forEach((p, i) => { line[i * 3] = p[0] / 1000; line[i * 3 + 1] = p[2] / 1000; line[i * 3 + 2] = p[1] / 1000; });
-      drawArrays(0, line, [0.25, 0.78, 0.95, 0.9], 1, gl.LINE_STRIP);
-    }
-    const c = state.pos;
-    drawArrays(0, new Float32Array([c[0] / 1000, c[2] / 1000, c[1] / 1000]), [0.96, 0.97, 1, 1], 8, gl.POINTS);
-  }
+  const draw = () => drawScene(orbitView(cam, sceneCanvas.clientWidth / Math.max(1, sceneCanvas.clientHeight), trail, state.pos));
   let drew = false;
   function frame() {
     if (!paused) { if (phase === "replay") stepReplay(); else stepLive(); }
@@ -303,7 +309,7 @@ export async function runOrbit({ scene, sceneCanvas, touch }) {
 }
 
 function sphere() {
-  const lat = 18, lon = 28, r = ORBIT_RADIUS / 1000, out = [];
+  const lat = 48, lon = 72, r = ORBIT_RADIUS / 1000, out = [];
   for (let i = 0; i < lat; i++) for (let j = 0; j < lon; j++) {
     const v = (a, b) => {
       const th = a / lat * Math.PI, ph = b / lon * Math.PI * 2;

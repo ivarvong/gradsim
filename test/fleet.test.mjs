@@ -6,7 +6,6 @@ import { flightRuntime } from "../web/aircraft/runtime.js";
 import { buildUrl, catalogFromWorld, parseScene } from "../web/scene.js";
 import { pilotCommand } from "../web/flight-deck.js";
 import { loadCore } from "../web/sim-host.js";
-import { wantsHero } from "../web/gfx/flight-renderer.js";
 import { boot, frames } from "./support/page.mjs";
 
 const read = path => readFileSync(new URL("../web/" + path, import.meta.url));
@@ -30,9 +29,6 @@ test("each registered installation round trips and validates against the actual 
   }
   assert.equal(parseScene("?vehicle=c172&installation=tdi", catalog).ok, false);
   assert.equal(parseScene("?vehicle=sr71&installation=analog", catalog).ok, false);
-  // Both aircraft can fly in WebGPU; the SR-71 only when the address asks for it.
-  assert.equal(wantsHero({vehicle:"sr71"}, "desktop", new URLSearchParams("r=2")), true);
-  assert.equal(wantsHero({vehicle:"sr71"}, "desktop", new URLSearchParams("")), false);
 });
 
 test("the same keys operate the installed aircraft, and other switches fail closed", () => {

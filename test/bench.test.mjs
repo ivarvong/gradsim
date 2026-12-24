@@ -1,8 +1,8 @@
 // Benchmark mode's pure parts: percentiles, summaries, verdicts against the 60 fps budget, the report's schema and the
-// comparison of two reports; the page's GPU memory accounting by format.
+// comparison of two reports.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { percentile, summarise, verdict, report, validate, compare, screenLines, SCHEMA, BUDGET_MS, bytesPerTexel, chainBytes, SCENARIOS, LAWS } from "../web/bench.js";
+import { percentile, summarise, verdict, report, validate, compare, screenLines, SCHEMA, BUDGET_MS, SCENARIOS, LAWS } from "../web/bench.js";
 
 const frames = (ms) => ms.map((interval, frame) => ({ frame, interval, parts: { step: 0.5, submit: interval / 4 }, gpu: interval / 2 }));
 
@@ -41,13 +41,6 @@ test("the report validates against its schema, prints for a phone, and two repor
   assert.ok(validate({ schema: "other" }).length >= 2);
   const c = report({ medium: { final: { frames: frames(Array(50).fill(15)), fingerprint: "zzz" } } }, a.device, {});
   assert.ok(compare(a, c).some((l) => /flights differ/.test(l)));
-});
-
-test("GPU memory by format, mip chains", () => {
-  const gl = { RGBA8: 1, SRGB8_ALPHA8: 2, RGBA16F: 3, R16UI: 4, DEPTH_COMPONENT24: 5, RGBA: 6, UNSIGNED_BYTE: 7, HALF_FLOAT: 8, FLOAT: 9, RGB: 10 };
-  assert.equal(bytesPerTexel(gl, gl.RGBA16F), 8); assert.equal(bytesPerTexel(gl, gl.SRGB8_ALPHA8), 4); assert.equal(bytesPerTexel(gl, gl.RGBA, gl.HALF_FLOAT), 8);
-  assert.equal(chainBytes(256, 256, 1, 4, 4), 256 * 256 * 4 * (1 + 1 / 4 + 1 / 16 + 1 / 64));
-  assert.equal(chainBytes(256, 256, 10, 1, 4, true), 256 * 256 * 10 * 4);
 });
 
 test("scenarios are data a person can read, and the control laws are deterministic", () => {

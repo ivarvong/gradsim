@@ -2,7 +2,7 @@
 // layouts' engine block (web/panel.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { uaClass, reportLines, precisionBits } from "../web/gfx/report.js";
+import { uaClass, reportLines } from "../web/gfx/report.js";
 import { annunciator, engineRows, systemAlerts, statusText, drawAnnunciationLine, ANNUNCIATE_MS } from "../web/hud-status.js";
 import { layoutPanel, overlaps } from "../web/panel.js";
 
@@ -17,20 +17,15 @@ test("device report: the user agent says device, OS and browser, and whether it 
 
 test("device report: every line fits a phone held upright, and the facts that explain a picture are there", () => {
   const F = {
-    when: "2026-11-29T09:00Z", ua: "iPhone iOS 18.1 app web view", device: "phone", gpu: "Apple GPU", dpr: 3, css: [440, 835], canvas: [1320, 2505],
-    scene: { size: [880, 1670], format: "RGBA16F", density: 2, asked: 4, obtained: 4, upscale: "catmull-rom" }, maxSamples: 4, maxTexture: 16384, hdr: true,
-    ext: { cbf: true, cbh: true, ftl: false, aniso: 16, timer: false },
-    precision: { fsHigh: { rangeMin: 127, rangeMax: 127, precision: 23 }, fsMed: { rangeMin: 15, rangeMax: 15, precision: 10 }, fsLow: { rangeMin: 15, rangeMax: 15, precision: 10 }, vsMed: { rangeMin: 127, rangeMax: 127, precision: 23 } },
-    tier: "medium", governor: { index: 2, steps: 5, label: "+ fewer shadows, trees, houses", decisions: 2, lastMedian: 24.3 },
-    clouds: { mode: "volume", target: [220, 418], history: [440, 836], steps: 24, lightSteps: 3 }, shadows: { cascades: 2, size: 1536 }, bloom: 4,
-    imagery: { resident: 70, layers: 72, wanted: 90, finestResident: 8 }, frame: { median: 16.7, p95: 18.2, p99: 33.1, n: 240 },
-    memory: { textures: 1e8, renderbuffers: 7e7, buffers: 3e7, total: 2e8 }, draws: { drawCalls: 120, vertices: 900000 },
+    when: "2026-12-24T09:00Z", ua: "iPhone iOS 26.1 app web view", device: "phone", adapter: { vendor: "apple", architecture: "metal-3" }, format: "bgra8unorm", dpr: 3, css: [440, 835], canvas: [1320, 2505],
+    scene: { size: [880, 1670], density: 2 }, light: "sun", errors: ["a bind group that does not match its layout, at some length"], features: { timer: true, float32: false, clip: true },
+    maxTexture: 16384, maxLayers: 2048, maxBuffer: 4294967296, tier: "medium", governor: { index: 2, steps: 5, label: "+ fewer shadows, trees, houses", decisions: 2, lastMedian: 24.3 },
+    shadows: { cascades: 4, size: 2048 }, frame: { median: 16.7, p95: 18.2, p99: 33.1, n: 240 }, memory: 2e8, draws: { drawCalls: 120, renderPasses: 31, dispatches: 24 },
   };
   const L = reportLines(F);
   for (const l of L) assert.ok(l.length <= 50, l);
   const all = L.join("\n");
-  for (const want of ["app web view", "dpr 3", "1320x2505", "880x1670 RGBA16F", "asked 4 got 4", "catmull-rom", "fLinear no", "med 10b", "rung 3/5", "24.3", "220x418", "finest L8", "16.7", "p99 33.1"]) assert.ok(all.includes(want), want);
-  assert.equal(precisionBits(null), "?");
+  for (const want of ["app web view", "WebGPU apple metal-3", "dpr 3", "1320x2505", "880x1670", "f32 filter no", "rung 3/5", "24.3", "4 casc 2048px", "16.7", "p99 33.1", "190.7 MB", "draws 120", "GPU errors 1"]) assert.ok(all.includes(want), want + "\n" + all);
   assert.ok(reportLines({}).length > 10, "missing facts do not throw");
 });
 

@@ -34,7 +34,6 @@ def dem_tier(box, geoid, etopo):
     h = np.full((n, n), np.nan)
     def tile(la, lo):                   # the 1 degree cell whose south-west corner is (la, lo)
         name = f"n{la + 1:02d}w{-lo:03d}"
-        k = max(16, int(round(1 / dy))), max(16, int(round(1 / dx)))
         try:
             with rasterio.open("/vsicurl/" + DEM1.format(t=name)) as d:
                 b = d.bounds
@@ -43,7 +42,6 @@ def dem_tier(box, geoid, etopo):
         except rasterio.errors.RasterioIOError as e:
             if "404" in str(e) or "does not exist" in str(e) or "not recognized" in str(e): return name, la, lo, None, None
             raise
-        finally: del k
     cells = [(la, lo) for la in range(math.floor(box["south"]), math.ceil(box["north"])) for lo in range(math.floor(box["west"]), math.ceil(box["east"]))]
     used = []
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_HTTP_MAX_RETRY="5", GDAL_HTTP_RETRY_DELAY="2"), concurrent.futures.ThreadPoolExecutor(12) as ex:
@@ -98,6 +96,30 @@ def colour_tier(world, man, month, box):
     return fine
 
 
+def photo_match(naip, scale, land, bm):
+    """The region's photograph to albedo. NAIP outside New York is as its state's contractor printed it: haze lifts the blacks
+    (most in blue) and the colours are pale. Per channel in linear light: the haze is the darkest 0.1 %, taken off, and the gain
+    gives the whitest 1 % (concrete, pale roofs) concrete's colour (web/lab/hero/world/baked/ground-classes.json); then one saturation, which leaves neutrals alone, brings the mean
+    blue over red half way (in log) from the photograph's to Blue Marble's, but no further than 1.5 (beyond it a pale print
+    turns to paint); then the mean luminance to the renderer's 0.10."""
+    Y = np.array([0.2126, 0.7152, 0.0722]); bm = bm[land].mean(axis=0)
+    p = naip[land][::7] / scale; p = p[p.sum(axis=1) > 0.004]           # (without the photograph's blank edge)
+    haze, white = np.percentile(p, 0.1, axis=0), np.percentile(p, 99, axis=0)
+    concrete = np.array([0.30, 0.29, 0.26]); g = float(white @ Y) / (white - haze) * concrete / float(concrete @ Y); c = np.maximum(p - haze, 0) * g; lum = (c @ Y)[:, None]
+    want = math.sqrt(c[:, 2].mean() / c[:, 0].mean() * bm[2] / bm[0])
+    sat = lambda s: np.maximum(lum + s * (c - lum), 0)
+    s = min(np.arange(1.0, 1.51, 0.05), key=lambda s: abs(sat(s)[:, 2].mean() / sat(s)[:, 0].mean() - want))
+    k = 0.10 / float(sat(s).mean(axis=0) @ Y)
+    r = lambda a, n: [round(float(v), n) for v in a]
+    return {"haze": r(haze, 4), "gain": r(g * k, 4), "saturation": round(float(s), 2)}
+
+
+def matched(naip, scale, m):
+    """What web/lab/hero/terrain.js makes of the photograph with photo_match's numbers."""
+    c = np.maximum(naip / scale - np.array(m["haze"]), 0) * np.array(m["gain"]); lum = (c @ np.array([0.2126, 0.7152, 0.0722]))[..., None]
+    return np.maximum(lum + m["saturation"] * (c - lum), 0)
+
+
 def bake(region, world):
     from PIL import Image
     w = json.load(open(os.path.join(region, "world.json"))); man = json.load(open(os.path.join(world, "conus", "manifest.json")))
@@ -120,6 +142,8 @@ def bake(region, world):
     la = nb["north"] - (np.arange(N) + 0.5) * (nb["north"] - nb["south"]) / N; lo = nb["west"] + (np.arange(N) + 0.5) * (nb["east"] - nb["west"]) / N
     LA, LO = np.meshgrid(la, lo, indexing="ij")
     under = F.bilinear(ci, (LA - bi["south"]) / (bi["north"] - bi["south"]) * ci.shape[0] - 0.5, (LO - bi["west"]) / (bi["east"] - bi["west"]) * ci.shape[1] - 0.5)
+    match = photo_match(naip, scale, under[..., 3] < 0.05, under[..., :3]); naip = matched(naip, scale, match)
+    print("photo", match, flush=True)
     gain = F.albedo_gain(naip, under[..., :3], under[..., 3], LA, LO, nb, lat0)
     print("albedo", gain, flush=True)
     det, blobs["detail.webp"] = F.detail_tile(naip, under[..., 3], nb, lat0)
@@ -134,7 +158,7 @@ def bake(region, world):
         "tiers": {k: {"box": B[k], "heights": f"h-{k}.webp", "colour": f"c-{k}.webp"} for k in B},
         "heights": {"size": F.HSIZE, "rows": "row 0 north in the file (the loader flips)", "encoding": "rgb v = R * 65536 + G * 256 + B; h = v / 4 - 1000 (m above WGS-84)", **F.HEIGHT_CODE},
         "colour": {"size": list(F.CSIZE), "month": month, "rgb": f"Blue Marble sRGB, month {month} in November's detail", "a": "MODIS water fraction x 255"},
-        "detail": {"file": "detail.webp", **det}, "albedo": {**gain, "albedo_scale": scale},
+        "detail": {"file": "detail.webp", **det}, "albedo": {**gain, "albedo_scale": scale}, "photo": match,
         "sources": {"3dep": {"product": "USGS 3D Elevation Program, 1 arc-second, NAVD88", "url": DEM1, "terms": "U.S. Government work, public domain"},
                     "etopo2022": "web/world/conus manifest: sources.etopo2022", "geoid": "EGM2008 from web/world/conus manifest geoid grid",
                     "bmng": "web/world/conus manifest: sources.bmng", "detail": "the region's NAIP imagery (" + w["imagery"]["dir"] + ", public domain)"},
