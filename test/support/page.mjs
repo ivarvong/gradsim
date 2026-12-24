@@ -84,7 +84,7 @@ export function install(width, height, coarse) {
   set("window", globalThis);
   set("Element", Element); set("HTMLTextAreaElement", class extends Element {}); set("HTMLInputElement", class extends Element {});
   set("document", { getElementById: $, createElement: (tag) => new Element(tag), addEventListener: listen(handlers.document), querySelectorAll: () => [],
-    body: new Element("body"), documentElement: new Element("html"), visibilityState: "visible", pointerLockElement: null, title: "",
+    head: new Element("head"), body: new Element("body"), documentElement: new Element("html"), visibilityState: "visible", pointerLockElement: null, title: "",
     exitPointerLock() { document.pointerLockElement = null; fire(handlers.document, "pointerlockchange", {}); } });
   set("addEventListener", listen(handlers.window)); set("dispatchEvent", () => true);
   set("CustomEvent", class { constructor(type, init) { this.type = type; Object.assign(this, init); } });
