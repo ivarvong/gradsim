@@ -27,6 +27,10 @@ import { papiColour } from "../../aids.js";
 import { formatBlock, textureBytes } from "../../gfx/gpu-ledger.js";
 export { formatBlock, textureBytes };
 
+/** Whether a view has the airframe in it: "eye" is the pilot's eye with no airplane round it, in both renderers (render.js
+ *  too). The eye sits inside the cabin there, so whatever was drawn showed as slabs of it cut by the near plane. */
+export const airframeIn = (mode, fs) => !!fs && mode !== "eye";
+
 const EARTH_R = 6371000;   // shaders/common.js EARTH_R: curve()
 
 // ---- 1. GPU counters -------------------------------------------------------------------------------------------------
@@ -184,16 +188,15 @@ export function withGateHooks(api, ctx) {
     if (id === "aircraft") {
       const type = ctx.vehicle();
       const supported = type === "c172" || (type === "sr71" && api.aircraftType() === type);
-      // renderer.js render(): the airframe is drawn whenever there is a flight state and the layer is on, in every view
-      // (render.js draws none in the "eye" view); from the seat ("cockpit", and "eye", whose eye is the same) the sill
-      // and the world's share are measured.
-      const drawn = !!v?.fs && !ctx.SKIP.has("aircraft");
+      // renderer.js render(): the airframe is drawn when there is a flight state and the layer is on, in every view but
+      // "eye" (as render.js); from the seat the sill and the world's share are measured.
+      const drawn = airframeIn(v?.mode, v?.fs) && !ctx.SKIP.has("aircraft");
       const f = counts()?.frame;
       const drawCalls = f ? Object.entries(f.byPipeline).filter(([k]) => /^aircraft/.test(k)).reduce((n, [, x]) => n + x, 0) : null;
       const out = { aircraft: type, supported, drawn, view: v?.mode ?? null, triangles: supported ? api.model?.triangles ?? 0 : 0, vertices: supported ? api.model?.vertices ?? 0 : 0, drawCalls,
         inView: drawn && supported ? api.aircraftDrawn?.() ?? null : null,   // the tier drawn at this distance: { tier, parts, triangles }
         sillY: null, thresholdY: null, worldFraction: 1, edge: null, compass: null, cockpit: null };
-      if (drawn && (v.mode === "cockpit" || v.mode === "eye")) Object.assign(out, cockpitGeometry(v, ctx.canvas, threshold()));
+      if (drawn && v.mode === "cockpit") Object.assign(out, cockpitGeometry(v, ctx.canvas, threshold()));
       return out;
     }
     if (id === "lights") {

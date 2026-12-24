@@ -98,7 +98,7 @@ import { surfaceAngles } from "./data/aircraft.js";
 import { toW, LAT0, LON0, M_EAST, M_NORTH, FRAME_HPN } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { CORE_EYE } from "../../aircraft/c172-geometry.js";
-import { withGateHooks } from "./gate-hooks.js";
+import { airframeIn, withGateHooks } from "./gate-hooks.js";
 import { createLedger } from "../../gfx/gpu-ledger.js";
 import { createHiZ } from "./hiz.js";
 import { SR71_HERO_EYE as SR71_EYE } from "../../camera.js";   // the point the core calls the SR-71's eye, in this model's axes (fwd, right, down)
@@ -604,7 +604,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   let splitNow = false, tail = null;
   /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
   function render(v) {
-    const st = updateUniforms(v), { g, lighting, post } = T, ac = !!st.fs && !SKIP.has("aircraft");
+    const st = updateUniforms(v), { g, lighting, post } = T, ac = airframeIn(v.mode, st.fs) && !SKIP.has("aircraft");
     st.S = S; st.light = light; st.mode = v.mode; st.cascades = cascades;
     for (const m of MODS) m.update?.(st);
     atmo.buildStatic(S.mie);
