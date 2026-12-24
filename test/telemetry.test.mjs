@@ -6,16 +6,22 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { LAYOUT, COMMON, sink } from "../worker/telemetry.js";
+import { EUROPE, startsOff } from "../worker/usage-region.js";
 import { due, createSlo } from "../web/gfx/slo.js";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 const SCRIPT = read("web/telemetry.js"), PRIVACY = read("web/privacy.html"), CONFIG = read("cloudflare.config.ts");
 const KEY = "gradsim.telemetry.v1";
 
-/** A tab: the script loaded in it, a clock moved by hand, and every body it sent. `disk` is the browser's localStorage. */
-function tab({ search = "?mode=flight", host = "gradsim.com", dnt = null, gpc = false, disk = new Map(), storage = "ok", sim = {}, webgl = true } = {}) {
-  let now = 1000, id = 0, raf = null;
-  const timers = new Map(), bag = {}, sent = [], marks = [], observers = [];
+/** A promise that settles in the same breath, so that the stub needs no waiting: enough for fetch().then().then(). */
+const now = (value, bad = false) => ({ then(ok, fail) { const f = bad ? fail : ok; if (!f) return this; const v = f(value); return v?.then ? v : now(v); }, catch(f) { return this.then(undefined, f); } });
+/** A tab: the script loaded in it, a clock moved by hand, and every body it sent. `disk` is the browser's localStorage.
+ *  `country` is what the server sees; "held" keeps its answer until t.answer(country); "down" is a server that fails. */
+function tab({ search = "?mode=flight", host = "gradsim.com", dnt = null, gpc = false, disk = new Map(), storage = "ok", sim = {}, webgl = true, country = "US" } = {}) {
+  let clock = 1000, id = 0, raf = null;
+  const timers = new Map(), bag = {}, sent = [], marks = [], observers = [], asked = [];
+  let waiting = null;
+  const reply = (c) => now({ ok: true, json: () => now({ off: startsOff(c) }) });
   const on = (type, f) => (bag[type] ??= []).push(f);
   const fire = (type, e = {}) => { for (const f of bag[type] ?? []) f({ type, ...e }); };
   const store = { getItem: (k) => { if (storage === "none") throw new Error("SecurityError"); return disk.get(k) ?? null; },
@@ -24,12 +30,13 @@ function tab({ search = "?mode=flight", host = "gradsim.com", dnt = null, gpc = 
   const document = { visibilityState: "visible", hidden: false, addEventListener: on, getElementById: () => ({ getContext: () => (webgl ? gl : null) }) };
   const g = {
     navigator: { doNotTrack: dnt, globalPrivacyControl: gpc, sendBeacon: (url, body) => { sent.push({ url, body: JSON.parse(body), raw: body }); return true; }, getGamepads: () => [], hardwareConcurrency: 16, maxTouchPoints: 0 },
-    performance: { now: () => now, getEntriesByName: (n) => marks.filter((m) => m.name === n), getEntriesByType: () => [], setResourceTimingBufferSize() {} },
+    fetch: (url, o = {}) => { assert.equal(url, "/t"); assert.ok(!o.method && !o.body, "the question carries nothing"); asked.push(o); return country === "down" ? now(new Error("down"), true) : country === "held" ? { then(ok) { let next; waiting = (c) => next(ok({ ok: true, json: () => now({ off: startsOff(c) }) })); return { then(f) { next = (r) => r.then(f); } }; } } : reply(country); },
+    AbortSignal: {}, performance: { now: () => clock, getEntriesByName: (n) => marks.filter((m) => m.name === n), getEntriesByType: () => [], setResourceTimingBufferSize() {} },
     location: { search, hostname: host, protocol: "https:" }, document, localStorage: store, crypto, URLSearchParams, JSON, Math, Uint8Array, Uint32Array, String, Set, Array,
     addEventListener: on, dispatchEvent: (e) => { fire(e.type, e); return true; }, CustomEvent: class { constructor(type, o) { this.type = type; this.detail = o?.detail; } }, ErrorEvent: class {},
     matchMedia: () => ({ matches: false }), innerWidth: 1433, innerHeight: 871, devicePixelRatio: 2, console,
     PerformanceObserver: class { constructor(f) { observers.push(f); } observe() { if (marks.length) observers.at(-1)({ getEntries: () => marks }); } },
-    setTimeout: (f, ms) => { timers.set(++id, { f, at: now + ms }); return id; }, setInterval: (f, ms) => { timers.set(++id, { f, at: now + ms, every: ms }); return id; },
+    setTimeout: (f, ms) => { timers.set(++id, { f, at: clock + ms }); return id; }, setInterval: (f, ms) => { timers.set(++id, { f, at: clock + ms, every: ms }); return id; },
     clearTimeout: (i) => timers.delete(i), clearInterval: (i) => timers.delete(i),
     requestAnimationFrame: (f) => { raf = f; return ++id; }, cancelAnimationFrame: () => { raf = null; },
     sim: { device: () => "desktop", tier: () => "high", renderer: () => (webgl ? "webgl" : "hero"), adapter: () => (webgl ? null : { vendor: "apple", architecture: "metal-3" }), camera: () => ({ mode: "chase" }), mode: () => "live", paused: () => false, core: { get: () => 0 }, ...sim },
@@ -37,16 +44,16 @@ function tab({ search = "?mode=flight", host = "gradsim.com", dnt = null, gpc = 
   g.window = g; g.globalThis = g;
   vm.runInNewContext(SCRIPT, g);
   const t = {
-    g, sent, disk, fire, timers, get raf() { return raf; },
+    g, sent, asked, answer: (c) => waiting(c), disk, fire, timers, get raf() { return raf; },
     events: () => sent.flatMap((s) => s.body.e), of: (type) => sent.flatMap((s) => s.body.e).filter((e) => e.t === type),
-    mark(name) { const m = { name, startTime: now }; marks.push(m); for (const f of observers) f({ getEntries: () => [m] }); },
+    mark(name) { const m = { name, startTime: clock }; marks.push(m); for (const f of observers) f({ getEntries: () => [m] }); },
     /** Let `ms` pass: a frame every `step` ms, and the timers as they come due. */
     run(ms, step = 1000 / 60) {
-      const end = now + ms;
-      while (now < end) {
-        now = Math.min(end, now + step);
-        for (const [i, x] of [...timers]) if (timers.has(i) && x.at <= now) { if (x.every) x.at += x.every; else timers.delete(i); x.f(); }
-        const f = raf; raf = null; f?.(now);
+      const end = clock + ms;
+      while (clock < end) {
+        clock = Math.min(end, clock + step);
+        for (const [i, x] of [...timers]) if (timers.has(i) && x.at <= clock) { if (x.every) x.at += x.every; else timers.delete(i); x.f(); }
+        const f = raf; raf = null; f?.(clock);
       }
     },
     hide() { document.visibilityState = "hidden"; document.hidden = true; fire("visibilitychange"); fire("pagehide"); },
@@ -80,6 +87,45 @@ for (const [name, o, why] of [["Do Not Track", { dnt: "1" }, "browser"], ["Globa
     assert.equal(t.sent.length > 0, why === "choice");
   });
 }
+
+for (const [name, country, why] of [["Germany", "DE", "europe"], ["the UK", "GB", "europe"], ["Tor", "T1", "unknown"], ["no country", null, "unknown"], ["a server that does not answer", "down", "unknown"]]) {
+  test(`it starts off, and nothing is sent or measured: ${name}`, () => {
+    const t = fly({ country }); t.fire("unhandledrejection", { reason: new Error("while it waits") });
+    t.run(95000); t.hide(); t.show(); t.run(5000); t.hide();
+    assert.equal(t.sent.length, 0); assert.equal(t.raf, null); assert.equal(t.timers.size, 0);
+    assert.equal(t.g.gradsimUsage.state().why, why); assert.equal(t.disk.size, 0);
+  });
+}
+
+test("turned on in Europe: only what happens from then on, marked as chosen; the next visit is on without asking", () => {
+  const m = recorder(), t = fly({ country: "FR", sim: { meter: m } });
+  t.fire("unhandledrejection", { reason: new Error("before") }); for (let i = 0; i < 3600; i++) m.frame(1000 / 30); t.run(60000);
+  t.show(); t.g.gradsimUsage.set(true); for (let i = 0; i < 600; i++) m.frame(1000 / 60); t.run(10000); t.hide();
+  assert.ok(t.sent.length && t.sent.every((s) => s.body.o === 1));
+  assert.equal(t.of("error").length, 0); assert.ok(t.of("session")[0].dur <= 11); assert.equal(t.of("perf")[0].due, 600); assert.equal(t.of("perf")[0].late, 0);
+  const next = fly({ country: "FR", disk: t.disk }); next.run(31000); next.hide();
+  assert.equal(next.asked.length, 0); assert.ok(next.sent.length > 0 && next.sent.every((s) => s.body.o === 1));
+  next.show(); const n = next.sent.length; next.g.gradsimUsage.set(false); next.run(65000); next.hide(); assert.equal(next.sent.length, n);
+});
+
+test("nothing goes before the server has said which country's rule holds; what waited goes then, or is dropped", () => {
+  for (const [country, sends] of [["US", true], ["DE", false]]) {
+    const t = fly({ country: "held" }); t.fire("unhandledrejection", { reason: new Error("at boot") });
+    t.run(5000); assert.equal(t.sent.length, 0); assert.equal(t.g.gradsimUsage.state().why, "pending"); assert.equal(t.raf, null);
+    t.answer(country); t.run(1200);
+    assert.equal(t.sent.length > 0, sends); t.hide();
+    assert.equal(t.of("error").length, sends ? 1 : 0); assert.equal(t.of("load").length, sends ? 1 : 0); assert.equal(t.of("env").length, sends ? 1 : 0);
+    assert.ok(t.sent.every((s) => !("o" in s.body)), "nobody chose anything");
+  }
+  const left = fly({ country: "held" }); left.run(500); left.hide(); assert.equal(left.sent.length, 0);
+});
+
+test("a visitor who had already chosen is not asked about, wherever they are", () => {
+  for (const country of ["US", "DE", null]) for (const c of ["on", "off"]) {
+    const t = fly({ country, disk: new Map([[KEY, c]]) }); t.run(31000); t.hide();
+    assert.equal(t.asked.length, 0); assert.equal(t.sent.length > 0, c === "on", `${country} ${c}`);
+  }
+});
 
 test("switched off mid-flight: it stops at once, what was not sent is thrown away, and the next visit is off too", () => {
   const t = fly();
@@ -209,6 +255,28 @@ test("the sink keeps no address, no header, no more than /privacy says the serve
   assert.equal(/data-server="([^"]+)"/.exec(PRIVACY)[1], "country colo proto browser os version");
   // The Worker's own request logs would keep all of the above for days.
   assert.match(CONFIG, /invocationLogs: false/);
+});
+
+test("the sink: the page's question answered by country, and nothing kept from Europe unless it was switched on", async () => {
+  const points = [], env = { VERSION: { id: "0123456789" }, TELEMETRY: { writeDataPoint: (p) => points.push(p) } };
+  const ask = async (country, body = null) => {
+    const request = new Request("https://gradsim.com/t", body ? { method: "POST", body: JSON.stringify(body) } : {});
+    if (country !== undefined) Object.defineProperty(request, "cf", { value: { country } });
+    points.length = 0; return sink(request, env);
+  };
+  const batch = { v: 1, s: "abcdefghijkl", c: {}, e: [{ t: "session", dur: 3 }] };
+  for (const [country, off] of [["US", null], ["CA", null], ["BR", null], ...[...EUROPE].map((c) => [c, "europe"]), ["XX", "unknown"], ["T1", "unknown"], [undefined, "unknown"]]) {
+    const a = await ask(country);
+    assert.equal(a.status, 200); assert.equal(a.headers.get("cache-control"), "no-store"); assert.deepEqual(await a.json(), { off }, country); assert.equal(points.length, 0);
+    assert.equal((await ask(country, batch)).status, 204); assert.equal(points.length, off ? 0 : 1, `${country}, not chosen`);
+    for (const o of [0, true, "1"]) { await ask(country, { ...batch, o }); assert.equal(points.length, off ? 0 : 1, `${country}, ${JSON.stringify(o)} is no choice`); }
+    assert.equal((await ask(country, { ...batch, o: 1 })).status, 204); assert.equal(points.length, 1, `${country}, switched on`);
+  }
+  assert.equal(EUROPE.size, 27 + 7 + 3 + 2);
+});
+
+test("/privacy says where it starts off, in the terms of the list", () => {
+  for (const say of ["European Union", "Iceland", "Liechtenstein", "Norway", "Switzerland", "United Kingdom", "can't tell which country", "off unless you switch it on"]) assert.ok(PRIVACY.includes(say), say);
 });
 
 test("/privacy loads no telemetry and says what stops it and what does not", () => {

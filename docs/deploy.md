@@ -1,7 +1,7 @@
 # Deploying gradsim
 
 gradsim is served as a Cloudflare Worker: the files under `web/` as Workers static assets, plus `worker/index.js`.
-That module is the telemetry sink at `POST /t`, a stateless MCP endpoint at `POST /mcp` (`docs/deeplinks.md`),
+That module is the telemetry sink at `/t`, a stateless MCP endpoint at `POST /mcp` (`docs/deeplinks.md`),
 the weather route at `GET /wx`, and the immutable blob store at `/blobs/<key>`. Telemetry and MCP keep no durable
 state. Blob bytes live in the SQLite Durable Object below. `web/` itself is a complete static site
 (`python3 -m http.server -d web 8000`); everything below is about the hosted build. For a generic static host,
@@ -241,7 +241,7 @@ host), `?ground=0` switches the pyramid off.
 
 Worker routes (`runWorkerFirst`) go through [Workers Cache](https://developers.cloudflare.com/workers/cache/).
 A cacheable `GET`/`HEAD` is stored from the response's `Cache-Control`. Dynamic and error responses set
-`no-store` so they are never stored: `POST /t`, `POST /mcp`, `PUT`/`DELETE /blobs/<key>`, 4xx/5xx, a hashed
+`no-store` so they are never stored: `/t`, `POST /mcp`, `PUT`/`DELETE /blobs/<key>`, 4xx/5xx, a hashed
 `/code/` stand-in, and a Worker 404.
 
 | Worker path | Cache-Control | Why |
@@ -286,7 +286,8 @@ Gotchas, each found by measurement:
 - `curl -sI -H 'Accept-Encoding: br'` on `/` (200, `text/html`, `no-cache`, br), a `/code/sim.<hash>.wasm`
   (`application/wasm`, immutable, compressed), a `/code/...js` (immutable, one value, not joined), `/world/world.json`
   (`no-cache`), an imagery `.webp` and a `*.simtile.bin` (immutable; the bin as `application/x-protobuf`, compressed).
-- `POST /t` with a valid body gives 204; junk 400; a 9 KB body 413; a foreign `Origin` 403; `GET` 405.
+- `POST /t` with a valid body gives 204; junk 400; a 9 KB body 413; a foreign `Origin` 403;
+  `GET` 200 with `{"off":null}` from the US and `{"off":"europe"}` from Europe, `no-store`.
 - Load the page in a real browser with a fresh profile, then reload: `window.sim.core` ready, a WebGL2 canvas, no
   console errors. Headless Chrome renders in software and is not a judge of picture quality.
 
@@ -300,15 +301,21 @@ it to the Analytics Engine dataset bound as `TELEMETRY`, which keeps rows for th
 
 ### Privacy guarantees
 
-- Collection is on by default and disclosed. A visitor is told on the first page they open (`web/usage.js`: a line in the
+- Collection starts off in Europe and is on by default, and disclosed, everywhere else (Ivar's choice, Dec 24 2026).
+  `worker/usage-region.js` is the one place that decides, from `request.cf.country`: the EU, Iceland, Liechtenstein,
+  Norway, Switzerland and the UK, and any country that can't be told (`XX`, Tor). The page asks with `GET /t`, which stores
+  nothing, and sends nothing before the answer; no answer counts as off. A visitor who has already chosen isn't asked about.
+- The sink keeps nothing from those places unless the visitor switched it on (`o: 1` in the body), so a tab from an older
+  version that doesn't know the rule is dropped too. `o` itself is not stored.
+- Where it is on, a visitor is told on the first page they open (`web/usage.js`: a line in the
   flight briefing, a small card elsewhere) and can read every field at `/privacy` (`web/privacy.html`).
 - It has an off switch: in that notice, in each page's menu or footer, and on `/privacy`. Off stops sending at once,
   drops what was not sent yet, holds in every open tab, and is remembered in that browser.
 - Nothing is sent when `navigator.doNotTrack` or `window.doNotTrack` is `"1"`, when `navigator.globalPrivacyControl`
   is set, with `?telemetry=off`, or from a loopback or `file:` origin.
 - No cookies. The only identifier is a random per-tab id (12 characters of `[0-9a-z]`) held in memory and gone when the
-  tab closes. `localStorage` holds two things, neither ever sent: `gradsim.telemetry.v1` (the visitor's choice) and
-  `gradsim.usage-notice.v1` (the notice has been seen).
+  tab closes. `localStorage` holds two things: `gradsim.telemetry.v1` (the visitor's choice, sent only as `o` when it is on)
+  and `gradsim.usage-notice.v1` (the notice has been seen, never sent).
 - The Worker's own invocation logs would keep each visitor's IP address, city and full URL for up to seven days, whatever
   this code does. `cloudflare.config.ts` turns them off (`invocationLogs: false`); errors are still logged.
 - Cloudflare Web Analytics is a second collector, injected by the edge on gradsim.com and set in the account, not here.
@@ -320,7 +327,7 @@ it to the Analytics Engine dataset bound as `TELEMETRY`, which keeps rows for th
   family from the User-Agent (headless browsers and bots become `headless`) and adds country, colo and HTTP protocol
   from `request.cf`.
 - Limits: a body over 8,192 bytes is refused (413); anything but JSON
-  `{v:1, s:<id>, c:{dev,mode,craft,region,gpu}, e:[1..8 events]}` gets 400; a foreign `Origin` 403; a non-POST 405.
+  `{v:1, s:<id>, o:<1 if switched on>, c:{dev,mode,craft,region,gpu}, e:[1..8 events]}` gets 400; a foreign `Origin` 403; anything but GET and POST 405.
   Strings are forced to printable ASCII and truncated; numbers are clamped to finite values.
 - The sim is touched only through instrumentation hooks in `web/index.html`: `performance.mark("sim:ready")` once
   `window.sim` is set, `sim:frame1` after the first painted frame, `sim:world` the first time the renderer reports the

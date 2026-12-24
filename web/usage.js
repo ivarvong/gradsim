@@ -16,9 +16,9 @@ const link = () => { const a = el("a", "What is sent"); a.href = PRIVACY; a.targ
 export function describe(s) {
   if (!s) return { label: "Usage data off", note: "Your browser blocked it, so nothing is sent.", fixed: true };
   if (s.on) return { label: "Usage data on", note: "Load times, frame rates, errors, the kind of device, and how long you stay. No cookies, no account, no name.", fixed: false };
-  const note = { browser: "Off, because your browser asks sites not to track you.", address: "Off for this visit, by this address.", local: "Off: this is a local copy.",
+  const note = { pending: "Nothing is sent yet.", europe: "Off in Europe unless you turn it on.", unknown: "Off unless you turn it on, because we can't tell which country you're in.", browser: "Off, because your browser asks sites not to track you.", address: "Off for this visit, by this address.", local: "Off: this is a local copy.",
     choice: s.kept ? "Off. Nothing is sent, and this browser remembers." : "Off for this page. This browser won't keep the choice, so turn it off again next time." }[s.why];
-  return { label: "Usage data off", note, fixed: s.why !== "choice" };
+  return { label: "Usage data off", note, fixed: !["choice", "europe", "unknown"].includes(s.why) };
 }
 
 /** Make `button` the switch and `note` (optional) the sentence under it, with the link to the full text. */
@@ -29,7 +29,7 @@ export function usageSwitch(button, note = null) {
     button.setAttribute("aria-pressed", String(!!s?.on));
     note?.replaceChildren(d.note + " ", link());
   };
-  button.addEventListener("click", (e) => { e.preventDefault(); const u = api(); if (u) { u.set(!u.state().on); see(); } });
+  button.addEventListener("click", (e) => { e.preventDefault(); const u = api(); if (u) { see(); u.set(!u.state().on); } });
   // A menu that is built again on each opening leaves its old buttons behind: those stop listening.
   addEventListener("gradsim:usage", function follow() { if (button.isConnected === false) removeEventListener("gradsim:usage", follow); else paint(); });
   paint();
@@ -41,12 +41,15 @@ export function noticeSeen() { if (api()?.state().on) see(); }
 /** One line for a sheet that is read before the flight (the briefing): what is measured, and off in one press. */
 export function noticeLine() {
   const line = el("p", "", "usageLine"), off = el("button", "Turn off"), text = el("span"), read = seen();
+  let shown = false;
   off.type = "button";
   off.addEventListener("click", (e) => { e.preventDefault(); api()?.set(false); see(); });
   const paint = () => {
     const s = api()?.state() ?? null;
-    // Nothing to announce where nothing is sent, unless it was just switched off here: then say it worked.
-    line.hidden = read || !s || (!s.on && s.why !== "choice");
+    // Nothing to announce where nothing is sent (it starts off in Europe), nor to someone who switched it on themselves.
+    // Switched off while this was up: then say it worked.
+    line.hidden = read || !s || (s.on ? seen() : s.why !== "choice" || !shown);
+    if (!line.hidden) shown = true;
     text.textContent = s?.on ? "gradsim collects usage data to see how well it runs. No cookies, no account." : describe(s).note;
     off.hidden = !s?.on;
   };

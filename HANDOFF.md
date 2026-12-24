@@ -358,7 +358,7 @@ content-hashed at deploy time by `scripts/build.mjs`) plus one small Worker, `wo
   check with `find web -size +25M`). `docs/serving.md` has the tile-host layout for R2 when the world outgrows
   one deployment.
 - No secrets and no data services: all data is baked. The only server code is the telemetry sink (on by
-  default and disclosed at `/privacy`, with an off switch; Do Not Track, Global Privacy Control and `?telemetry=off` too). On gradsim.com the edge also injects Cloudflare Web
+  default except in Europe, disclosed at `/privacy`, with a switch; Do Not Track, Global Privacy Control and `?telemetry=off` too). On gradsim.com the edge also injects Cloudflare Web
   Analytics.
 - Hosts that serve few file types: `python3 -I bake/pack_text.py web out/publish` (binaries as base64 JSON,
   imagery tiles in packs; the loader handles both forms).

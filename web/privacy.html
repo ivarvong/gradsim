@@ -33,7 +33,7 @@
 <body>
 <nav class="crumb"><a href="/">gradsim</a></nav>
 <h1>Usage data</h1>
-<p>gradsim measures how well it runs for the people who use it, so that we fix what is slow or broken first. It is on unless you switch it off. There are no accounts, no cookies, no ads, and nothing is sold.</p>
+<p>gradsim measures how well it runs for the people who use it, so that we fix what is slow or broken first. It is on unless you switch it off, except in Europe, where it is off unless you switch it on. There are no accounts, no cookies, no ads, and nothing is sold.</p>
 <div class="switch"><button id="switch" type="button">Usage data</button><p id="note" aria-live="polite"></p></div>
 <noscript><p>With JavaScript off, gradsim does not run and none of this is sent.</p></noscript>
 
@@ -57,8 +57,13 @@
 <!-- cloudflare-web-analytics: true while the zone injects it (docs/deploy.md, "Privacy guarantees"). Remove with it. -->
 <p id="cloudflare">Cloudflare also adds its own page counter, <a href="https://developers.cloudflare.com/web-analytics/data-metrics/">Web Analytics</a>, to gradsim.com for visitors outside Europe. It reports page views, load times, the page that linked here, country and browser, and uses no cookies. The switch on this page does not stop it, because it isn't part of gradsim's code. A content blocker does.</p>
 
-<h2>Switching it off</h2>
-<p>Use the switch above, or the one in gradsim's menu. It stops at once, in every open gradsim tab, and what was measured but not yet sent is thrown away. Your browser keeps the choice, on or off, until you clear its site data.</p>
+<h2>Where it starts off</h2>
+<!-- The list is worker/usage-region.js. -->
+<p>In the European Union, Iceland, Liechtenstein, Norway, Switzerland and the United Kingdom, usage data is off unless you switch it on. It is the same when we can't tell which country you're in. Everywhere else it is on unless you switch it off.</p>
+<p>Before anything is sent, the page asks gradsim's server which of the two holds. The server goes by the country your connection comes from, and keeps no record of the question. If you have already chosen, your choice holds wherever you are, and the page doesn't ask. When you have switched it on yourself, each message says so, and the server doesn't store that.</p>
+
+<h2>Switching it on or off</h2>
+<p>Use the switch above, or the one in gradsim's menu. Off stops it at once, in every open gradsim tab, and what was measured but not yet sent is thrown away. Your browser keeps the choice, on or off, until you clear its site data.</p>
 <p>It is also off, with nothing to press, when your browser sends Do Not Track or Global Privacy Control, and for any address with <code>?telemetry=off</code> in it.</p>
 <p>All of this can be read in <a href="https://github.com/ivarvong/gradsim">gradsim's source</a>: <code>web/telemetry.js</code> and <code>worker/telemetry.js</code>. Questions are welcome there too.</p>
 

@@ -1,5 +1,6 @@
 // Real-user telemetry for gradsim: load timing, frame times, device facts, errors, session length, sent to POST /t
-// (worker/telemetry.js). On by default and said so: web/usage.js draws the notice and the switch, web/privacy.html lists every
+// (worker/telemetry.js). On by default and said so, except where it starts off until the visitor turns it on (Europe, or a
+// country nobody can tell: worker/usage-region.js decides, and GET /t says, before anything is sent): web/usage.js draws the notice and the switch, web/privacy.html lists every
 // field below (test/telemetry.test.mjs holds the two together). No cookies and no ids beyond a random per-tab one held in
 // memory; the one thing kept in the browser is the visitor's own choice, on or off. Nothing is sent, and nothing is
 // measured, when the visitor switched it off (here or in another tab, at once), under Do Not Track, Global Privacy Control
@@ -15,12 +16,21 @@
     : location.protocol === "file:" || /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/.test(location.hostname) ? "local" : null;
   // The choice lasts in localStorage. A browser may refuse it: then it holds for this page (`page`), and state() says so.
   let page = null, kept = true;
-  const choice = () => { try { return localStorage.getItem(KEY) ?? page; } catch { return page; } };
-  const on = () => !blocked && choice() !== "off";
-  let start = null, running = false, stop = () => {};
-  const state = () => ({ on: on(), why: blocked ?? (on() ? null : "choice"), kept });
+  const choice = () => { let c = page; try { c = localStorage.getItem(KEY) ?? page; } catch {} return c === "on" || c === "off" ? c : null; };
+  // Without a choice it is what the server says for the visitor's country: "on", "europe" or "unknown"; null: not said yet.
+  let region = null, asking = false;
+  const on = () => !blocked && (choice() ?? (region === "on" ? "on" : "off")) === "on";
+  const pending = () => !blocked && !choice() && !region;
+  function ask(again = 1) {
+    const fail = () => { if (again) setTimeout(() => ask(0), 3000); else { region = "unknown"; apply(); } };
+    fetch("/t", { cache: "no-store", signal: AbortSignal.timeout?.(8000) }).then((r) => (r.ok ? r.json() : null))
+      .then((a) => { if (a && "off" in a) { region = a.off === null ? "on" : a.off === "europe" ? "europe" : "unknown"; apply(); } else fail(); }, fail);
+  }
+  let start = null, running = false, stop = () => {}, never = () => {};
+  const state = () => ({ on: on(), why: blocked ?? (on() ? null : choice() ? "choice" : region ?? "pending"), kept });
   function apply() {
-    if (on()) { if (!running && start) { running = true; start(); } } else if (running) { running = false; stop(); }
+    if (on()) { if (!running && start) { running = true; start(); } } else if (running) { running = false; stop(); } else if (!pending()) never();
+    if (pending() && !asking) { asking = true; ask(); }
     dispatchEvent(new CustomEvent("gradsim:usage", { detail: state() }));
   }
   /** The switch (web/usage.js): state() is { on, why, kept }; set(true or false) keeps the choice and acts on it now. */
@@ -30,7 +40,7 @@
     apply();
     return state();
   } };
-  addEventListener("storage", (e) => { if (e.key === KEY || e.key === null) { if (e.newValue) page = e.newValue; apply(); } });
+  addEventListener("storage", (e) => { if (e.key === KEY || e.key === null) { if (e.newValue) page = e.newValue; else if (page === "on") page = null; apply(); } });
   if (blocked) return apply();
   const sid = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
   const empty = [...q.keys()].length === 0;
@@ -43,7 +53,7 @@
   function send(e) {
     if (!e.length || !running) return;
     if (!on()) return apply();
-    const body = JSON.stringify({ v: 1, s: sid, c: common, e });
+    const body = JSON.stringify({ v: 1, s: sid, o: choice() === "on" ? 1 : undefined, c: common, e });   // o: the visitor switched it on
     if (!(N.sendBeacon && tryv(() => N.sendBeacon("/t", body), false))) fetch("/t", { method: "POST", body, keepalive: true }).catch(() => {});
   }
 
@@ -137,14 +147,15 @@
   // Errors: message and file:line:col (file name only), deduplicated, at most 8 per tab, sent a second after the first.
   let errs = [], nErr = 0, errTimer = 0;
   const seen = new Set();
+  const sendErrs = () => { errTimer ||= setTimeout(() => { errTimer = 0; send(errs.splice(0)); }, 1000); };
   function err(kind, msg, src) {
-    if (!running) return;
+    if (!running && !pending()) return;   // one that comes before the answer waits for it, here in the page
     // An address in a message loses its query and fragment: they can carry a place or a whole flight.
     msg = String(msg || "").replace(/(https?:\/\/[^\s?#'")]*)[?#][^\s'")]*/g, "$1").slice(0, 200); src = String(src || "").replace(/^.*\//, "").slice(0, 96);
     if (nErr >= 8 || seen.has(kind + msg + src)) return;
     seen.add(kind + msg + src);
     errs.push({ t: "error", kind, msg, src, n: ++nErr, at: r1(P.now() / 1000) });
-    errTimer ||= setTimeout(() => { errTimer = 0; send(errs.splice(0)); }, 1000);
+    if (running) sendErrs();
   }
   const at = (stack) => (/([^\/\s()]+:\d+:\d+)/.exec(String(stack || "")) || [])[1];
   addEventListener("error", (e) => { if (e instanceof ErrorEvent) err("error", e.message, e.filename && e.filename + ":" + e.lineno + ":" + e.colno); });
@@ -181,11 +192,14 @@
   // The timers run only while it is on. Off throws away what was measured and not sent; on again measures from then.
   let timers = [], since = 0, offAt = 0;   // since: when this stretch began (0: the navigation), so time spent off is not counted
   start = () => {
-    if (offAt) since = P.now();
+    if (offAt) { since = P.now(); onTime(); offAt = 0; }
     tick = P.now(); lastT = 0;
     timers = [setTimeout(() => send([load()].filter(Boolean)), 60000), setInterval(second, 1000), setInterval(() => { const e = perf(); if (e) send([e]); }, 30000)];
+    if (errs.length) sendErrs();
     if (ready) onReady();
+    if (mark("sim:world")) setTimeout(() => send([load()].filter(Boolean)), 0);
   };
+  never = () => { offAt ||= P.now(); errs = []; };   // off from the start: what waited for the answer is dropped
   stop = () => {
     offAt = P.now();
     for (const t of timers) clearTimeout(t);   // clears intervals too: one list of ids

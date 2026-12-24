@@ -1,9 +1,12 @@
-// The telemetry sink, POST /t: validates what web/telemetry.js sends and writes it to Analytics Engine.
+// The telemetry sink, POST /t: validates what web/telemetry.js sends and writes it to Analytics Engine. GET /t answers the
+// page's one question before it sends anything: does usage data start off where this visitor is (usage-region.js)?
 //
 // Privacy: no IP, no User-Agent string, no cookies, no request headers are stored. The server adds country, colo and
 // HTTP protocol from request.cf and a coarse browser and OS family parsed here. Row layout: docs/deploy.md, "Telemetry".
 // What visitors are told: web/privacy.html, held to LAYOUT by test/telemetry.test.mjs. The Worker's own request logs
 // would keep the IP and every header: cloudflare.config.ts turns them off (invocationLogs).
+
+import { startsOff } from "./usage-region.js";
 
 const SCHEMA = "1";
 const MAX_BODY = 8192;          // bytes; a larger body is refused (413)
@@ -54,7 +57,9 @@ function osOf(ua) {
 }
 
 export async function sink(request, env) {
-  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST", "cache-control": "no-store" } });
+  const off = startsOff(request.cf?.country);
+  if (request.method === "GET") return Response.json({ off }, { headers: { "cache-control": "no-store" } });
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST", "cache-control": "no-store" } });
   const origin = request.headers.get("origin");
   if (origin && !ORIGINS.has(origin)) return empty(403);
   const declared = Number(request.headers.get("content-length") ?? "0");
@@ -84,6 +89,9 @@ export async function sink(request, env) {
   const events = body.e;
   if (!Array.isArray(events) || events.length === 0 || events.length > MAX_EVENTS) return empty(400);
   if (!events.every((ev) => ev && typeof ev === "object" && TYPES.has(ev.t))) return empty(400);
+  // `o` is 1 when the visitor switched it on. Without it nothing is kept from where it starts off: not from a page that
+  // was open before this rule, nor from one that asked in another country.
+  if (off && body.o !== 1) return empty(204);
 
   const cf = request.cf ?? {};
   const ua = request.headers.get("user-agent") ?? "";

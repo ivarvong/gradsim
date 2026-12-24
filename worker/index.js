@@ -1,4 +1,4 @@
-// The gradsim Worker: the telemetry sink at POST /t (worker/telemetry.js, from web/telemetry.js), a stateless MCP endpoint at POST /mcp
+// The gradsim Worker: the telemetry sink at /t (worker/telemetry.js, from web/telemetry.js), a stateless MCP endpoint at POST /mcp
 // (worker/mcp.js), real weather at GET /wx (worker/wx.js), immutable blobs at /blobs/<key> (worker/blobs.js), and the
 // /code/ assets (cloudflare.config.ts: assets.runWorkerFirst). A hashed /code/ name the
 // selected version does not have is answered from the unhashed copy of that file, no-store. Anything else that

@@ -45,6 +45,16 @@ test("no card where nothing is sent, and it is still owed there", () => {
     usage.noticeSeen(); assert.equal(d.store.has("gradsim.usage-notice.v1"), !!s.seen, "an unseen notice is not marked as read");
   }
 });
+test("in Europe there is no card, the switch says why, and turning it on there brings no card up", () => {
+  for (const [why, says] of [["europe", /Off in Europe unless you turn it on/], ["unknown", /can't tell which country/]]) {
+    const d = dom({ on: false, why }), card = usage.showNotice(), b = new d.El("button"), n = new d.El("p"); usage.usageSwitch(b, n);
+    assert.equal(card.hidden, true); assert.equal(b.disabled, false); assert.equal(b.textContent, "Usage data off"); assert.match(n.kids[0], says);
+    b.click(); assert.deepEqual(d.sets, [true]); assert.equal(b.textContent, "Usage data on"); assert.equal(card.hidden, true);
+    b.click(); assert.deepEqual(d.sets, [true, false]); assert.equal(card.hidden, true); assert.match(n.kids[0], /remembers/);
+  }
+  const d = dom({ on: false, why: "pending" }), card = usage.showNotice(), b = new d.El("button"); usage.usageSwitch(b);
+  assert.equal(card.hidden, true); assert.equal(b.disabled, true); d.state.on = true; d.state.why = null; d.fire(); assert.equal(card.hidden, false); assert.equal(b.disabled, false);
+});
 test("a card drawn before telemetry.js loads appears when it does", () => {
   const d = dom({ blocked: true }), card = usage.showNotice(); assert.equal(card.hidden, true);
   globalThis.gradsimUsage = { state: () => ({ on: true, why: null, kept: true }), set() {} }; d.fire(); assert.equal(card.hidden, false);

@@ -103,6 +103,6 @@ test("only GET and HEAD read /code/, and a non-asset path stays a 404", async ()
   assert.equal(other.headers.get("cache-control"), "no-store");
   assert.deepEqual(env.ASSETS.seen, [`/code/nope.${HASH}.js`, "/code/nope.js"]);
   const beacon = await get("/t", env);
-  assert.equal(beacon.status, 405);
+  assert.equal(beacon.status, 200); assert.equal(beacon.headers.get("cache-control"), "no-store");   // the page asks whether usage data starts off
   assert.equal(beacon.headers.get("cache-control"), "no-store");
 });
