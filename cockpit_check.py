@@ -227,7 +227,9 @@ async def main():
             check_geometry(name, g, h > w)
             assert g["inst"]["w"] == round(w * min(3, dpr)), (name, g["inst"])
             # A frame of the scene so the PAPI is drawn, then the screenshot with the page's own controls on it.
-            await page.evaluate("sim.scene(true)")
+            # settle() draws one itself: on a slow renderer 1.5 s can pass without a frame, and papi() then answers for the
+            # last one drawn, on the runway (416 m from the units, all four red).
+            await page.evaluate("sim.scene(true); sim.settle(20000)")
             await page.wait_for_timeout(1500)
             papi = json.loads(await page.evaluate("JSON.stringify(sim.papi())"))
             sixteen = [u for u in papi if u["end"] == "16"]
