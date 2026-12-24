@@ -44,9 +44,9 @@ for (const name of views) {
     }
     const picture = await host.readTexture(scene.gpuContext.d.device, scene.gpuContext.getCurrentTexture());
     const id = `${name}-${step}`;
-    // With the page's buttons on it, as a visitor has it. (The WebGL pictures are the record of the old page: without.)
-    const buttons = host.Path2D && new OffscreenCanvas(W * dpr, H * dpr);
-    if (buttons) { const g = buttons.getContext("2d"); g.scale(dpr, dpr); paintButtons(g, sim.layout(), { W, H, hands: sim.hands(), make: (p) => new host.Path2D(p), flaps: Math.round(sim.controls().flown.flaps / 10) || 0 }); }
+    // With the page's buttons on it, as a visitor has it.
+    const buttons = new OffscreenCanvas(W * dpr, H * dpr);
+    { const g = buttons.getContext("2d"); g.scale(dpr, dpr); paintButtons(g, sim.layout(), { W, H, hands: sim.hands(), make: (p) => new host.Path2D(p), flaps: Math.round(sim.controls().flown.flaps / 10) || 0 }); }
     host.writePng(`${out}/${id}.png`, picture, [$("inst").real, $("c").real, buttons]);
     writeFileSync(`${out}/${id}.json`, JSON.stringify({ view: name, step, label: was.label, renderer: sim.renderer(), device: sim.device(), dpr, errors, ...await facts(sim, W, H) }));
     log(id, was.label, "frames", n + 1, unsettled().join() || "settled");
