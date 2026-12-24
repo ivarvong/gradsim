@@ -4,6 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as nodeModule from "node:module";
 import { boot, frames } from "./support/page.mjs";
+import { hudRects } from "../web/fly.js";
+import { layoutPanel } from "../web/panel.js";
 import { facts, crowded } from "../tools/picture/views.mjs";
 
 const WEB = new URL("../web", import.meta.url).href;
@@ -39,4 +41,23 @@ for (const [W, H] of [...PHONES, [956, 392], [874, 354], [844, 390], [667, 375],
 });
 test("two in one place are named", () => {
   assert.deepEqual(crowded({ a: { x: 0, y: 0, w: 50, h: 50 }, b: { x: 40, y: 40, w: 50, h: 50 }, c: { x: 90, y: 0, w: 9, h: 9 } }), ["a and b"]);
+});
+
+// On its side, inside the notch's insets: nothing over a flight instrument, and no more than a tenth of a navigation dial.
+test("a phone on its side: the thumb's controls stand clear of the dials", { skip: !nodeModule.registerHooks }, async () => {
+  const { describe } = await import("../tools/picture/page.js");
+  for (const [W, H, side] of [[956, 392, 59], [956, 440, 62], [932, 381, 59], [874, 402, 62], [874, 354, 62], [852, 393, 59], [844, 390, 47], [844, 340, 47], [667, 375, 0]]) {
+    const inset = { top: 0, right: side, bottom: side ? 21 : 0, left: side }, d = describe(null, { W, H, bottom: inset.bottom });
+    const rects = Object.values(hudRects(layoutPanel({ width: W, height: H, inset, sill: d.glare, panel3d: true, weather: true }), W, H, "touch"));
+    for (const f of d.faces) {
+      const xs = f.outline.map((p) => p[0]), ys = f.outline.map((p) => p[1]), x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2, R = (Math.max(...xs) - Math.min(...xs)) / 2;
+      let n = 0, hid = 0;
+      for (let a = -20; a <= 20; a++) for (let b = -20; b <= 20; b++) {
+        if (a * a + b * b > 400) continue;
+        const X = x + a / 20 * R, Y = y + b / 20 * R; n++;
+        hid += Y > H || rects.some((r) => X > r.x && X < r.x + r.w && Y > r.y && Y < r.y + r.h);
+      }
+      assert.ok(hid / n <= (f.primary ? 0 : 0.1), `${W} x ${H}: ${f.name} ${(100 * hid / n).toFixed(0)} % hidden`);
+    }
+  }
 });
