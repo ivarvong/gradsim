@@ -88,7 +88,7 @@ export function createAirportLights(ctx, shared, data) {
         const c = cd > 0 ? [0, 1, 2].map((j) => (R[j] * cr + W[j] * cw) / cd) : R;
         night = shared.env.night; seen[i] = { whiteness: w, cd: cd * (night > 0.5 ? 0.05 : 1) };
         // By day the photocell holds full intensity; by night about 5 % (photometry.js PAPI_NIGHT).
-        pd.set([u.pos[0], u.pos[1], u.pos[2], 0, c[0], c[1], c[2], cd * (shared.env.night > 0.5 ? 0.05 : 1), 0, 0, 0, -1, KIND.sprite, 0, 0, 0], i * 16);
+        pd.set([u.pos[0], u.pos[1], u.pos[2], 0, c[0], c[1], c[2], cd * (shared.env.night > 0.5 ? 0.05 : 1), 0, 0, 0, -1, KIND.signal, 0, 0, 0], i * 16);
       });
       gPapi.update(pd);
     },

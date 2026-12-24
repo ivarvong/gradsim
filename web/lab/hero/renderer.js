@@ -290,7 +290,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // A module's feature: the job's (the flight page names them), else its own `feature`, else by what it is.
   const MODULE_METHODS = ["update", "encodeCull", "encodeBeforeGeometry", "drawShadow", "drawGBuffer", "encodeAfterLighting", "drawForward", "encodeAfterClouds"];
   const recordModule = (m, feature) => m && spans(m, m.feature ?? feature ?? (m.name === "veg" ? "vegetation" : "surface"), ...MODULE_METHODS);
-  const sceneryCtx = { own, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q };
+  const sceneryCtx = { own, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, canvas };
   async function startScenery(job) {
     try {
       const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name) }, await job.data), job.name);
@@ -702,7 +702,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     for (const m of MODS) m.encodeAfterLighting?.(enc, st, prof);
     {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
-      if (!SKIP.has("lights")) lights.draw(pass);
+      if (!SKIP.has("lights") && !SKIP.has("light sprites")) lights.draw(pass);
       if (ac) aircraft.drawForward(pass, v.mode);
       for (const m of MODS) m.drawForward?.(pass, st);
       pass.end();
