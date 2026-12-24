@@ -23,6 +23,12 @@ test("the cockpit is drawn only from the seat, once, and crosses to the page as 
   structuredClone(cockpit);
 });
 
+test("the whole jet crosses from the worker that builds it: no function in its data", () => {
+  // prepareSR71 (aircraft/index.js) builds every tier in a worker. A function anywhere in the data refuses the crossing,
+  // and the page then builds the jet again on its main thread while the pilot waits (body.js had put one in `meta`).
+  for (const detail of [1, 0.05]) structuredClone(buildData({ detail }));
+});
+
 test("the cockpit fits inside the skin, and its faces look the way their normals say", () => {
   let wrong = 0, total = 0;
   for (const { name, positions: P, normals: N, indices: I } of cockpit.parts) {
