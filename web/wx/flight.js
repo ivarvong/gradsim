@@ -12,7 +12,7 @@
 //   weather.started(core)        -> after each init: publishes window.gradsimWx.convection (the core's thermals for
 //                                   the renderer, web/wx/thermals.js) and window.gradsimWx.field.
 import { weatherOf } from "../scene.js";
-import { wxScenarioText, cloudState, atmosphereState, ceilingOf } from "./map.js";
+import { wxScenarioText, atmosphereState } from "./map.js";
 import { createWxPanel, exposeWxDebug } from "./panel.js";
 import { convectionFromCore, createThermals, cumulus } from "./thermals.js";
 
@@ -103,22 +103,10 @@ function mountBriefing(container, weather, win) {
   return { element: wrap, panel, open() { body.hidden = false; }, close() { body.hidden = true; } };
 }
 
-// WebGL has a single volumetric layer. Use the reported ceiling where one
-// exists, otherwise the lowest reported cloud. Bases are feet above station.
-// Atmospheric extinction decays from sea level, so solve for the equivalent
-// sea-level visibility that gives the reported extinction at the field.
-export function flightSky(record, elevation) {
-  if (!record) return { clouds: { base: elevation + 1700, top: elevation + 2370 } };
+/** The sea-level visibility, km, whose extinction at the field's height is the one reported there: aerosol thins with height
+ * (1.2 km scale), air's own scattering more slowly (8 km). */
+export function seaLevelVisibility(record) {
   const v = atmosphereState(record).visibility / 1000, h = record.elevation / 1000;
   const aerosol = Math.max(0, 3.912 / v - 0.013558 * Math.exp(-h / 8)) * Math.exp(h / 1.2);
-  const visibility = 3.912 / (aerosol + 0.013558);
-  const layers = [...record.clouds].sort((a, b) => a.base - b.base);
-  const ceiling = ceilingOf(layers), layer = layers.find(l => l.base === ceiling) ?? layers[0];
-  if (!layer) return { visibility, clouds: { coverage: 0 } };
-  const base = record.elevation + layer.base * 0.3048;
-  const state = cloudState(record), [dir, speed] = state.wind;
-  const theta = dir * Math.PI / 180;
-  return { visibility, clouds: { base, top: base + Math.max(300, state.deckThick),
-    coverage: ({ FEW: 0.18, SCT: 0.44, BKN: 0.8, OVC: 1, VV: 1 })[layer.cover] ?? 0.5,
-    wind: [-Math.sin(theta) * speed, -Math.cos(theta) * speed] } };
+  return 3.912 / (aerosol + 0.013558);
 }

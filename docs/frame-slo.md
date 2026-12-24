@@ -129,7 +129,7 @@ Each `perf` event (every 30 s) carries the indicator itself, so it adds up acros
 | `hz`, `due`, `late` | the rate held to, the pictures due and the pictures late in this window |
 | `minutes`, `goodMin` | minutes counted, and good ones |
 | `gaps250` | gaps of 250 ms or more with the tab in view, which the percentiles leave out |
-| `renderer` | `webgpu` or `webgl`; the GPU name is now WebGPU's family (such as `apple metal-3`) where WebGPU draws |
+| `renderer` | `webgpu` (`webgl` in rows from before it was the only one); the GPU name is WebGPU's family (such as `apple metal-3`) |
 
 Not sent, and Ivar's decision: `blame`, `blameLate` (the feature charged with most of the late pictures, and how many) and
 `gpuMs`, `cpuMs`, `gpuMB` (the medians of the whole frame, and what we allocated). Each would also need its line on

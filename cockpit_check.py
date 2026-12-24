@@ -1,14 +1,14 @@
-"""The cockpit in headless Chromium at phone and desktop sizes: the instruments read what the snapshot says, the
+"""The cockpit in headless Chrome at phone and desktop sizes: the instruments read what the snapshot says, the
 controls are thumb-sized and uncovered, the runway is clear in portrait, orientation changes without a reload, and
 the panel's drawing cost. Saves screenshots to shots/. Run from the repository root: python3 -I cockpit_check.py"""
 import asyncio, json, math, os, socket, subprocess, sys, time
 from playwright.async_api import async_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the script's directory off the path
-import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py): the same checks under either renderer
+import gate_renderer as R 
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
-SHOTS = os.path.join(ROOT, "shots", "hero") if R.HERO else os.path.join(ROOT, "shots")
+SHOTS = os.path.join(ROOT, "shots")
 KT, FT = 1852 / 3600, 0.3048
 
 def serve():
@@ -208,8 +208,8 @@ async def main():
             errors = []
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
-            await page.goto(R.url(f"http://127.0.0.1:{port}/index.html?mode=flight"))
-            await page.wait_for_function("window.sim !== undefined", timeout=180000 if R.HERO else 60000)
+            await page.goto(f"http://127.0.0.1:{port}/index.html?mode=flight")
+            await page.wait_for_function("window.sim !== undefined", timeout=180000)
             await R.require(page)
             # A phone's pointer is coarse (has_touch, is_mobile): a finger's controls. The desktop has the keys.
             hands = await page.evaluate("sim.hands()")
@@ -307,7 +307,7 @@ async def main():
         print(f"cockpit {name}: {bench['elements']} elements; in flight {stats['redrawn'] / max(1, stats['frames']):.1f} redrawn per frame, "
               f"{stats['paintPanelMs'] / frames:.2f} ms per frame (model and drawing) over {frames} frames; "
               f"bench: all redrawn {bench['full']:.2f} ms, manoeuvring {bench['moving']:.2f} ms, steady {bench['still']:.3f} ms "
-              "(headless Chromium, software rendering, this machine's CPU)")
+              "(headless Chrome, software rendering, this machine's CPU)")
     for name, faces in report.get("faces", {}).items():
         print(f"faces {name}: {'clear' if faces['ok'] else 'blocked ' + ','.join(faces['blocked'])}")
     for name, c in report["composition"].items():

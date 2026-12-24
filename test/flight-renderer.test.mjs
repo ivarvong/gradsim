@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SCENARIOS } from "../web/scene.js";
 import { PRESET_IDS, presetWeather } from "../web/wx/presets.js";
-import { flightSky } from "../web/wx/flight.js";
+import { seaLevelVisibility } from "../web/wx/flight.js";
 import { heroSky, sceneryWind } from "../web/gfx/flight-renderer.js";
 
 test("scenery follows the same preset wind as the aircraft, including a reset to calm", () => {
@@ -19,7 +19,7 @@ test("the sky a report asks for: its clouds, and haze that hides the ground at i
   for (const id of PRESET_IDS) {
     const record = presetWeather(id), { clouds, mie } = heroSky(record, record.elevation), km = 3.912 / (mie * MIE_KM + AIR);
     assert.ok(clouds && mie >= 1 && mie <= 400, id);
-    if (mie > 1 && mie < 400) assert.ok(Math.abs(km / flightSky(record, record.elevation).visibility - 1) < 0.02, `${id}: ${km} km`);
+    if (mie > 1 && mie < 400) assert.ok(Math.abs(km / seaLevelVisibility(record) - 1) < 0.02, `${id}: ${km} km`);
   }
   assert.equal(heroSky(null, 134).clouds, null, "fair weather at Westchester is the renderer's own");
   assert.equal(heroSky(null, 1964).clouds.base, 1500 + 1964 - 134, "and rides with the field elsewhere");

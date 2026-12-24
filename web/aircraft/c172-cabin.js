@@ -8,7 +8,7 @@
 // Every surface is wound so its front faces the way its normal points (checked in test/cockpit.test.mjs).
 import { IN, at, EYE, PANEL, panelFS, GLARE, glareProfile, panelTopWL, COMPASS, glareWL, topWL, screenBaseFS, screenPoint, SCREEN, CABIN, LAMPS } from "./c172-geometry.js";
 import { RADIO_BL, RADIO_HALF, RADIOS, radioFurniture } from "./c172-radios.js";
-import { INST } from "./c172-faces-glsl.js";
+import { INST } from "./c172-faces.js";
 
 export const MAT = { face: 0, panel: 1, bezel: 2, glare: 3, trim: 4, liner: 5, seat: 6, carpet: 7, black: 8, metal: 9, red: 10, white: 11, rubber: 12, label: 13, screen: 14, lens: 15, glass: 16, window: 17, post: 18, vent: 19 };
 export const PARTS = { count: 16, fixed: 0, yokeL: 1, yokeR: 2, throttle: 3, mixture: 4, carbHeat: 5, flapLever: 6, flapPointer: 7, trimWheel: 8, trimPointer: 9, fuelSelector: 10, pedalLL: 11, pedalLR: 12, pedalRL: 13, pedalRR: 14 };

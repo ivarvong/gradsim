@@ -1,6 +1,6 @@
 // The hero prototype's world frame W, shared by every data module and the renderer.
 // W is an AFFINE map of (lat, lon, ellipsoidal height): x = east metres, y = height above the WGS-84 ellipsoid (m),
-// z = -north metres, about the reference point of the region's airport (setOrigin; Westchester's until then). Right-handed, y up; the same axes as web/render.js gl3.
+// z = -north metres, about the reference point of the region's airport (setOrigin; Westchester's until then). Right-handed, y up.
 // It is deliberately flat: the renderer applies earth curvature itself (y -= d^2 / 2R about the camera) to everything,
 // so no data module bakes curvature or meridian convergence in. Error of the flat map over the 28 km region: < 25 m at
 // the far corners in x, identical for every dataset, so nothing misregisters.

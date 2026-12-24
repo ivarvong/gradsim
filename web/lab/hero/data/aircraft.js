@@ -19,9 +19,8 @@ import { IN, fs, wl, at as stationAt, SECTIONS, sectionAt, THRUST_WL, PROP_FS, S
   EYE, CORE_EYE, LAMPS, PANEL, SCREEN, screenPoint, topWL, GLARE, glareWL } from "../../../aircraft/c172-geometry.js";
 import { buildCabin, MAT as CAB, PARTS as CABPART, partTransforms, HOLES, INSTRUMENTS, YOKE, PANEL_N, PANEL_R, PANEL_U, onPanel, panelTopWL } from "../../../aircraft/c172-cabin.js";
 import { RADIOS } from "../../../aircraft/c172-radios.js";
-import { INST } from "../../../aircraft/c172-faces-glsl.js";
 import { drawFaces, CELLS, GRID as INK_GRID, DUAL, fuelFraction, oilTFraction, oilPFraction, OIL_T, OIL_P, ammAngle, SUCTION, suctionAngle,
-  suctionEstimate, ballTravel, AI_PITCH, CDI_FULL, altimeterAngles } from "../../../aircraft/c172-faces.js";
+  suctionEstimate, ballTravel, AI_PITCH, CDI_FULL, altimeterAngles, INST } from "../../../aircraft/c172-faces.js";
 import { asiAngle, vsiAngle, tachAngle, tcTilt } from "../../../panel.js";
 import { C172P, ENGINE, readPanel, panelState, panelConfig, readSystems } from "../../../instruments.js";
 import { loadCore, quantise } from "../../../sim-host.js";
@@ -530,8 +529,7 @@ function legacyC172Mesh() {
 }
 
 /**
- * The baked per-vertex occlusion of the page's own airframe mesh (bake/aircraft.py c172_occlusion; aircraft/aircraft.json
- * c172_ao), for buildC172({ ao }). It was baked for the page's 3,759-vertex mesh, so it is checked against a copy of
+ * The baked per-vertex occlusion of the page's own airframe mesh (aircraft/aircraft.json c172_ao), for buildC172({ ao }). It was baked for the page's 3,759-vertex mesh, so it is checked against a copy of
  * that mesh's positions (SHA-256) and carried over to this module's finer mesh by buildC172. Returns a Uint8Array, or
  * null (with a warning) when the file is not the one the manifest names or was baked from another mesh.
  * `base`: the directory of aircraft.json (default: web/aircraft/ beside this module).
@@ -1207,7 +1205,7 @@ export function cabinPose(c = {}, flapsDeg = null) {
 
 // ---- The instruments' faces as a 2D canvas ------------------------------------------------------------------------------
 
-/** The atlas: a 4 x 4 grid of square cells, cell k for instrument id k (aircraft/c172-faces-glsl.js INST). A face's
+/** The atlas: a 4 x 4 grid of square cells, cell k for instrument id k (aircraft/c172-faces.js INST). A face's
  *  unit radius is 0.94 of the half cell. uv 0..1, v DOWN (the canvas's rows, a WebGPU texture's). */
 /** The radio stack's trays as aircraft/c172-cabin.js builds them: [WL of the centre, height], inches, at BL 3.6; and the
  *  face drawn on each (half extents: inches across, and a fraction of the tray's height). Top to bottom: audio panel,
@@ -1220,7 +1218,7 @@ export const REGISTRATION = { text: "N172GS", x0: -1.80, x1: -3.02, yc0: 0.115, 
 
 /**
  * The atlas: 16 x 8 cells' worth of canvas (4096 x 2048 at the default 256 px cell). uv 0..1, v DOWN.
- *   dials: a 4 x 4 grid of square cells in the top left corner, cell k for instrument id k (c172-faces-glsl.js INST);
+ *   dials: a 4 x 4 grid of square cells in the top left corner, cell k for instrument id k (c172-faces.js INST);
  *     a face's unit radius is 0.94 of the half cell (cells[id]: cx, cy, and the radius ru along u, rv along v). The only
  *     part that changes: `dial` is its size in pixels, for a partial upload.
  *   sheet: the instrument panel's sheet, 77 px per inch at the default cell: sheetUv(BL, WL) (inches) -> uv.
@@ -1249,7 +1247,7 @@ const COL = { ink: [0.82, 0.81, 0.77], dial: [0.012, 0.012, 0.013], green: [0.04
 /**
  * Draw every instrument's face for `readings` into the 2D context `c` (a canvas of layout.width square).
  * `ink`: a canvas holding aircraft/c172-faces.js drawFaces' printed marks at cell size `layout.cell` (white on black).
- * A port to canvas of the page's per-fragment faces (aircraft/c172-faces-glsl.js): the same scales, pointer shapes and
+ * A port to canvas of the page's per-fragment faces (aircraft/c172-faces.js): the same scales, pointer shapes and
  * colours; simplified where noted (no Kollsman drum: the setting is written in its window; no glideslope needle).
  * Exported so it can be exercised without a browser.
  */

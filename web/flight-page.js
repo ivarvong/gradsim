@@ -1670,7 +1670,7 @@ function hud(s, ys) {
   // Nothing is drawn over the middle of the view (fly.js keepOut; test/fly.test.mjs): no boresight mark, no bank scale,
   // no warning text, no message. In a cockpit view the panel has the attitude; outside, the horizon itself is the pitch
   // reference and the bank scale is at the bottom edge. A boresight mark on the glareshield told nothing they do not.
-  // The PAPI is in the scene and nowhere else (layers/lights.js): each unit a photometric point source where its
+  // The PAPI is in the scene and nowhere else (lab/hero/lights.js): each unit a photometric point source where its
   // housing stands, in every view. Nothing of it is drawn on this canvas.
 
   // The readout (hud-status.js, in the design system of pfd.js): the mode line (autopilot, pause, replay), one
@@ -1807,7 +1807,7 @@ function paint(a = 1) {
   if (navReading) readings.nav = navReading;
   panelCfg.cageDg = false;
   if (sceneOn) {
-    // The aircraft as drawn (layers/aircraft.js): its pose is the pilot's eye and the body axes; controls by schema name.
+    // The aircraft as drawn (lab/hero/aircraft/): its pose is the pilot's eye and the body axes; controls by schema name.
     const between = poseAt(a), seconds = (s.tick - (between ? 1 - a : 0)) / core.schema.tick_hz;
     let body = cameraFromSnapshot(between ?? s, toScene, camera);
     if (SCAFFOLD) body = scaffoldBody(body, scaffoldCam);
@@ -2476,7 +2476,7 @@ export async function bootFlight(scene, catalog = null) {
       /** The instruments: last readings, the layout, what the panel redrew, and the PAPI as drawn on screen. */
       readings: () => readings, layout: () => layout, hands: () => hands, panelStats: () => ({ ...panel.stats, paintPanelMs: cost.panelMs, paintFrames: cost.frames }),
       resetStats: () => { Object.assign(panel.stats, { frames: 0, redrawn: 0, ms: 0, worstMs: 0 }); cost.panelMs = 0; cost.frames = 0; },
-      /** The PAPI's units as the scene drew them in the last frame (layers/lights.js inspect: colour, cd, distance, CSS x and y). */
+      /** The PAPI's units as the scene drew them in the last frame (lab/hero/gate-hooks.js: colour, cd, distance, CSS x and y). */
       papi: () => renderer.inspect("lights").papiUnits, instruments: (on) => { setInstruments(on); ensureFrame(); }, setting: (hundredths) => setSetting(hundredths),
       localSetting: () => localSetting(), pause: (on) => setPaused(on), paused: () => paused, menu: (open) => openMenu(open),
       config: () => ({ ...panelCfg }),
@@ -2506,8 +2506,8 @@ export async function bootFlight(scene, catalog = null) {
     performance.mark("sim:ready");
     last = performance.now();
     if (params.get("bench")) startBench(); else ensureFrame();
-    // The places and scenes of observer mode (web/world/regions.json), fetched after the first frame for the menu.
-    setTimeout(() => fetch("world/regions.json").then((r) => r.json()).then((regions) => {
+    // The menu's other flights.
+    {
       const go = (q, text) => { const b = document.createElement("button"); b.textContent = text; b.addEventListener("click", (e) => { e.preventDefault(); location.search = q; }); return b; };
       const aircraft = fleet.flatMap(({ id, starts }) => Object.entries(starts)
         .filter(([start]) => id !== runtime.vehicle || start !== "runway")
@@ -2515,9 +2515,8 @@ export async function bootFlight(scene, catalog = null) {
       $("places").replaceChildren(
         go("?mode=flight&place=kjac&start=ils&wx=marine-layer", "KJAC · ILS 19 in cloud"),
         go("?mode=flight&place=kjac&start=ils", "KJAC · ILS 19"),
-        ...aircraft, ...regions.regions.filter((r) => r.modes.includes("observe")).map((r) => go("?place=" + r.id, "Look from " + r.name)),
-        ...(regions.presets ?? []).map((p) => go("?preset=" + encodeURIComponent(p.id), p.name)));
-    }).catch(() => {}), 1500);
+        ...aircraft);
+    }
   } catch (err) {
     showMsg("Could not start.\n" + err);
     document.getElementById("boot")?.classList.add("is-done");

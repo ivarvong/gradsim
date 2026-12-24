@@ -13,10 +13,13 @@ if [ "${1:-}" = "--practice" ]; then
   node tools/practice-flight.mjs
   exit 0
 fi
-# A fast visual pass during cockpit iteration. Also run first on the GPU
-# browser gate so a bad seat view fails before long replay and scoring tests.
-if [ "${1:-}" = "--dials" ] || [ "${1:-}" = "--browser-hero" ]; then
-  python3 -I dial_check.py --renderer both
+# A browser gate. Exit 3 is "passed, with checks the renderer cannot be asked yet" (each named on a NOT YET SUPPORTED
+# line, gate_renderer.py): it does not fail this gate; any other non-zero status does.
+gate() { local s=0; python3 -I "$@" || s=$?; [ $s -eq 0 ] || [ $s -eq 3 ] || { echo "$1: exit $s"; exit 1; }; }
+# A fast visual pass during cockpit iteration. Also run first on the browser
+# gate so a bad seat view fails before long replay and scoring tests.
+if [ "${1:-}" = "--dials" ] || [ "${1:-}" = "--browser" ]; then
+  gate dial_check.py
   if [ "$1" = "--dials" ]; then exit 0; fi
 fi
 echo "== baked world"
@@ -81,49 +84,29 @@ echo "== the validation table (web/validation/validation.json, history.json, fli
 node scripts/validation.mjs
 
 if [ "${1:-}" = "--browser" ]; then
+  # The installed Chrome on this machine's GPU: the page draws with WebGPU or not at all (gate_renderer.py).
   echo "== fly in a headless browser, replay natively"
-  python3 -I browser_check.py
+  gate browser_check.py
   echo "native x86-64 replay of the browser flight: $(core/target/release/replay out/browser.simlog web/world/*.simtile.bin)"
   echo "native x86-64 replay of the browser approach: $(core/target/release/replay out/approach.simlog web/world/*.simtile.bin)"
   echo "native x86-64 replay of the browser flight flown by the Tape autopilot: $(core/target/release/replay out/autopilot-browser.simlog web/world/*.simtile.bin)"
   echo "== the SR-71A in the page (?vehicle=sr71): take-off and Mach 3 with its Tape SAS and autopilot, replay natively"
-  python3 -I sr71_browser_check.py
+  gate sr71_browser_check.py
   # The page flies the SR-71 on the layered chain (the region tile and the CONUS coarse tile). Both have to be handed to the replay.
   sr71_tiles=(web/world/*.simtile.bin web/world/conus/conus-180s-*.simtile.bin)
   echo "native x86-64 replay of the browser SR-71 take-off: $(core/target/release/replay out/sr71-browser.simlog "${sr71_tiles[@]}")"
   echo "native x86-64 replay of the browser SR-71 cruise: $(core/target/release/replay out/sr71-browser-cruise.simlog "${sr71_tiles[@]}")"
   echo "== the cockpit at phone and desktop sizes"
-  python3 -I cockpit_check.py
+  gate cockpit_check.py
   echo "== budgets: work counted per quality tier (budgets.json)"
-  python3 -I budget_check.py
-  echo "== observer mode: the Moon where the ephemeris puts it, in each region"
-  python3 -I observer_check.py
+  gate budget_check.py
+  echo "== the ship smoke: every page opens, and a browser without WebGPU is told what it needs"
+  gate ship_smoke.py
   echo "== the same flight from the text-only packaging used for publishing"
   python3 -I bake/pack_text.py web out/publish > /dev/null
-  python3 -I browser_check.py out/publish
+  gate browser_check.py out/publish
   echo "native x86-64 replay: $(core/target/release/replay out/browser.simlog web/world/*.simtile.bin)"
   echo "native x86-64 replay of the approach: $(core/target/release/replay out/approach.simlog web/world/*.simtile.bin)"
-fi
-if [ "${1:-}" = "--browser-hero" ]; then
-  # The same browser gates with the WebGPU renderer (?r=2, gate_renderer.py): the installed Chrome on this machine's GPU.
-  # Exit 3 is "passed, with checks the hero renderer does not support yet" (each named on a NOT YET SUPPORTED line): it
-  # does not fail this gate; any other non-zero status does. The flights flown under it are replayed natively too.
-  hero() { local s=0; python3 -I "$@" --renderer hero || s=$?; [ $s -eq 0 ] || [ $s -eq 3 ] || { echo "$1 --renderer hero: exit $s"; exit 1; }; }
-  echo "== hero renderer: fly in a headless browser (WebGPU), replay natively"
-  hero browser_check.py
-  for f in browser approach autopilot-browser; do echo "native x86-64 replay of the hero-renderer $f flight: $(core/target/release/replay out/hero/$f.simlog web/world/*.simtile.bin)"; done
-  echo "== hero renderer: the SR-71A in the page"
-  hero sr71_browser_check.py
-  sr71_tiles=(web/world/*.simtile.bin web/world/conus/conus-180s-*.simtile.bin)
-  for f in sr71-browser sr71-browser-cruise; do echo "native x86-64 replay of the hero-renderer $f flight: $(core/target/release/replay out/hero/$f.simlog "${sr71_tiles[@]}")"; done
-  echo "== hero renderer: the cockpit at phone and desktop sizes"
-  hero cockpit_check.py
-  echo "== hero renderer: budgets (budgets.json hero)"
-  hero budget_check.py
-  echo "== hero renderer: observer mode"
-  hero observer_check.py
-  echo "== hero renderer: the ship smoke"
-  hero ship_smoke.py
 fi
 if [ -n "${TAPE_DIR:-}" ]; then
   # Optional: extensions written in Tape (github.com/ivarvong/tape), run locally. Needs Node 25 as NODE25.

@@ -1,4 +1,4 @@
-"""C172 visual review. Run .venv/bin/python -I cabin_check.py --renderer both."""
+"""C172 visual review. Run .venv/bin/python -I cabin_check.py."""
 import argparse
 import asyncio
 from functools import partial
@@ -66,8 +66,8 @@ async def capture(browser, base, lighting):
     errors = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-    url = "/?mode=flight&pilot=dual&start=power180&quality=high&t=2026-12-20T18:54:52Z&r="
-    await page.goto(base + url + ("2" if R.HERO else "1"), wait_until="commit")
+    url = "/?mode=flight&pilot=dual&start=power180&quality=high&t=2026-12-20T18:54:52Z"
+    await page.goto(base + url, wait_until="commit")
     await page.wait_for_function("window.flightDeck?.read().panel", timeout=90000)
     await R.require(page)
     ready = await page.evaluate("sim.pause(true); sim.renderScale(1); sim.settle(30000)")
@@ -79,7 +79,7 @@ async def capture(browser, base, lighting):
         ready = await page.evaluate("""async ([view, utc]) => {
             if (utc) sim.setTime("2026-12-20T" + utc + ":52Z");
             sim.camera(view);
-            if (utc && sim.renderer() === "hero") {
+            if (utc) {
                 // As in dial_check, wait for actual meter samples across
                 // multiple frames after the large jump from dusk to dark.
                 const deadline = performance.now() + 25000;
@@ -90,26 +90,16 @@ async def capture(browser, base, lighting):
                     await sim.settle(0);
                     steady = sim.inspect("hero").exposureSteady ? steady + 1 : 0;
                 }
-            } else {
-                if (!await sim.settle(10000)) return false;
-                if (utc) for (let n = 0; n < 25; n++) {
-                    await new Promise(requestAnimationFrame);
-                    await sim.settle(0);
-                }
-            }
+            } else if (!await sim.settle(10000)) return false;
             return sim.paused() && sim.tier() === "high" && sim.renderScale() === 1;
         }""", [pose, utc])
         assert ready, name
         view = await page.evaluate("sim.camera()")
         assert view["mode"] == "cockpit" and all(abs(view[k] - v) < 1e-5 for k, v in pose.items()), (name, view)
-        if R.HERO:
-            info = await page.evaluate("sim.inspect('hero')")
-            assert info["out"] == info["render"] == SIZE and not info["errors"] and not info["failed"], info
-            if lighting:
-                assert info["exposureSteady"] and (info["sun"][1] < -6) == (name == "night"), (name, info["exposure"], info["sun"])
-        else:
-            info = await page.evaluate("sim.inspect('pipeline')")
-            assert info["canvas"] == info["scene"] == SIZE, info
+        info = await page.evaluate("sim.inspect('hero')")
+        assert info["out"] == info["render"] == SIZE and not info["errors"] and not info["failed"], info
+        if lighting:
+            assert info["exposureSteady"] and (info["sun"][1] < -6) == (name == "night"), (name, info["exposure"], info["sun"])
         path = out / (name + ".png")
         await page.screenshot(path=path)
         with Image.open(path) as im:

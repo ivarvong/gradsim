@@ -1,5 +1,5 @@
 // Tree forms for the forest of southern New York, generated in code (no downloaded models or textures). Pure
-// functions only (no WebGL): tested in node by test/things.test.mjs.
+// functions only (no GPU): tested in node by test/things.test.mjs.
 //
 // Method: the stem recursion of Weber and Penn (1995), "Creation and rendering of realistic trees", SIGGRAPH '95:
 // a trunk, then limbs (level 1) placed along it by phyllotaxis (successive limbs turned about the parent by about
@@ -275,11 +275,6 @@ export function generateTree(species, seed = 1) {
   };
 }
 
-/** All the forms, one mesh each (seeded by their place in SPECIES). */
-export function forestForms() {
-  return SPECIES.map((s, k) => ({ species: s, mesh: generateTree(s, k + 1) }));
-}
-
 /**
  * Which form a measured tree gets (see the header; DERIVED). height and radius in metres; evergreen from the lidar;
  * `nlcd` the land-cover class under it (42 evergreen forest, 43 mixed) or 0; `hash` uniform in [0, 1).
@@ -309,44 +304,7 @@ export function assignForm(height, radius, evergreen, nlcd, hash, forms) {
   return scores.findLastIndex((s) => s > 0);
 }
 
-/**
- * The horizontal and vertical scale for a form to stand `height` m tall with a crown `radius` m wide: the height
- * exactly; the width as measured, but kept within 0.7 to 1.45 of the form's own proportions (beyond that the form is
- * stretched past what it is). Returns [xz scale, y scale].
- */
-export function formScale(form, height, radius) {
-  const want = radius / (form.mesh.radius * height);
-  return [height * form.mesh.radius * Math.min(1.45, Math.max(0.7, want)) / form.mesh.radius, height];
-}
-
 // ---- Hemi-octahedral directions (upper hemisphere, y up) -----------------------------------------------------
-
-/** Unit direction (y >= 0) to [u, v] in [0, 1]^2. Below the horizon is folded to it. */
-export function hemiOctEncode(d) {
-  const y = Math.max(d[1], 0), s = Math.abs(d[0]) + y + Math.abs(d[2]) || 1;
-  const x = d[0] / s, z = d[2] / s;
-  return [(x + z) * 0.5 + 0.5, (x - z) * 0.5 + 0.5];
-}
-/** [u, v] in [0, 1]^2 to a unit direction with y >= 0. */
-export function hemiOctDecode(u, v) {
-  const a = u * 2 - 1, b = v * 2 - 1;
-  const x = (a + b) * 0.5, z = (a - b) * 0.5, y = 1 - Math.abs(x) - Math.abs(z);
-  const k = Math.hypot(x, y, z);
-  return [x / k, y / k, z / k];
-}
-/** The direction a frame (i, j) of a grid x grid atlas was rendered from (its centre). */
-export const frameDirection = (i, j, grid) => hemiOctDecode((i + 0.5) / grid, (j + 0.5) / grid);
-/**
- * The three frames to blend for direction d and their weights (barycentric in the grid's triangle), as Brucks (2018)
- * blends frames. Returns { frames: [[i, j] x 3], weights: [w x 3] }; weights sum to 1.
- */
-export function frameBlend(d, grid) {
-  const [u, v] = hemiOctEncode(d);
-  const gx = Math.min(grid - 1.0001, Math.max(0, u * grid - 0.5)), gy = Math.min(grid - 1.0001, Math.max(0, v * grid - 0.5));
-  const bx = Math.floor(gx), by = Math.floor(gy), fx = gx - bx, fy = gy - by;
-  if (fx + fy < 1) return { frames: [[bx, by], [bx + 1, by], [bx, by + 1]], weights: [1 - fx - fy, fx, fy] };
-  return { frames: [[bx + 1, by + 1], [bx, by + 1], [bx + 1, by]], weights: [fx + fy - 1, 1 - fx, 1 - fy] };
-}
 
 // ---- Card textures --------------------------------------------------------------------------------------------
 

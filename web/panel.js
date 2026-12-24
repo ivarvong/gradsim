@@ -1,5 +1,5 @@
 // The instrument panel on screen: where things go (layoutPanel, pure and tested in node) and how the instruments
-// are drawn (createPanel, Canvas 2D over the WebGL scene). It draws readings from instruments.js and decides nothing
+// are drawn (createPanel, Canvas 2D over the scene). It draws readings from instruments.js and decides nothing
 // about what an instrument shows.
 //
 // Two layouts from one model:
@@ -464,55 +464,6 @@ export { FACES as INSTRUMENT_FACES };
 export const TOOLKIT = { tick, label, arc, bezel, needle, hub, polar, roundRect, aircraftSymbol, FONT, RAD };
 
 // ---- The instruments as a texture (the 3D panel: aircraft/cockpit.js) ----------------------------------------------
-
-/**
- * Instruments drawn into square cells of an atlas for the 3D cockpit's panel, by the same face and needle functions as
- * the panel on screen (one implementation). `cells`: [{ id, x, y, size }] in atlas pixels; `sets`: extra instrument
- * definitions { FACES, LIVE, KEYS } (the SR-71's). Each cell has its own small canvas; `draw(readings, palette)` redraws
- * the cells whose quantised value changed and returns them, for the caller to upload (texSubImage2D) at their x, y.
- */
-export function createInstrumentAtlas(cells, sets = []) {
-  const faces = { ...FACES }, live = { ...LIVE }, keys = { ...KEYS };
-  for (const set of sets) { Object.assign(faces, set.FACES); Object.assign(live, set.LIVE); Object.assign(keys, set.KEYS); }
-  const make = (w, h) => (typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(w, h) : Object.assign(document.createElement("canvas"), { width: w, height: h }));
-  const items = cells.map((c) => ({ ...c, canvas: make(c.size, c.size), face: null, key: undefined }));
-  let palette = null;
-  const stats = { frames: 0, redrawn: 0, ms: 0 };
-  return {
-    items, stats,
-    /** Redraw what changed; returns the redrawn items ({ id, x, y, size, canvas }). */
-    draw(readingsIn, paletteName, extra = {}) {
-      const t0 = performance.now();
-      // The flight display's extras (pfd.js): trends, the engine's values, the autopilot's heading target.
-      const readings = withTrends({ ...readingsIn, sys: extra.sys ?? null, apHeading: extra.apHeading ?? null }, t0 / 1000);
-      if (paletteName !== palette) { palette = paletteName; for (const it of items) { it.face = null; it.key = undefined; } }
-      const p = PALETTES[palette], out = [];
-      for (const it of items) {
-        const key = keys[it.id] ? keys[it.id](readings) : 0;
-        if (key === it.key) continue;
-        it.key = key;
-        const r = it.size / 2;
-        if (!it.face) {
-          it.face = make(it.size, it.size);
-          const fc = it.face.getContext("2d");
-          fc.setTransform(1, 0, 0, 1, r, r);
-          if (it.id === "trim") faces.trim(fc, it.size * 0.32, it.size, p); else faces[it.id]?.(fc, r, p);
-        }
-        const c = it.canvas.getContext("2d");
-        c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, it.size, it.size);
-        c.fillStyle = p.face; c.fillRect(0, 0, it.size, it.size);
-        c.drawImage(it.face, 0, 0);
-        c.save(); c.translate(r, r);
-        if (it.id === "trim") live.trim(c, it.size * 0.32, it.size, p, readings); else live[it.id]?.(c, r, p, readings);
-        c.restore();
-        out.push(it);
-      }
-      stats.frames++; stats.redrawn += out.length; stats.ms += performance.now() - t0;
-      return out;
-    },
-    invalidate() { for (const it of items) it.key = undefined; },
-  };
-}
 
 /** What an element may paint, as rectangles including labels just outside its box: cleared before it is redrawn. */
 export function dirtyBoxes(id, b) {

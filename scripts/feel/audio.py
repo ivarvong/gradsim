@@ -101,7 +101,7 @@ async def main():
     server, port = serve()
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+            browser = await p.chromium.launch()
             page = await browser.new_page()
             await page.goto(f"http://127.0.0.1:{port}/vendor/", wait_until="commit")   # any page of the origin: only the module is needed
             res = await page.evaluate(RENDER, CASES)

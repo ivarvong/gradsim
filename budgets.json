@@ -1,241 +1,127 @@
 {
- "about": "WebGL work per tier at 1280 by 800, measured by budget_check.py. On 2026-12-20 the C172 adopted the detailed WebGPU model at every desktop world tier. The shared cockpit has 875071 triangles, a 4096 by 6400 sRGB atlas with mips and its own depth and MSAA. Rebased only C172 memory, aircraft triangles and low/medium submitted vertices on the installed Chrome measurements plus 3% headroom. Draw, sampler, high vertex and other aircraft limits are unchanged.",
+ "about": "Limits on counted work per view and tier (budget_check.py; lab/hero/gate-hooks.js installGpuCounters), per view and tier: the worst of 120 frames recorded on 2026-12-20 plus 3 % headroom. Vertices count direct draws only (indirect draws' counts are on the GPU); gpuMemoryBytes is every live GPUBuffer and GPUTexture after a garbage collection; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. 2026-12-20 covers low, medium and high with the active aircraft. The old SR-71 entry counted zero aircraft. Both original and updated worlds bind 22 textures. The longer sample includes staggered shadow draws and grass uses one indirect draw. Direct vertex counts exclude compacted grass.",
  "measured": {
   "c172-final-cockpit/low": {
-   "drawCalls": 34,
-   "vertices": 4432306,
-   "gpuMemoryBytes": 366319824,
-   "aircraftTriangles": 876891,
-   "aircraftDrawCalls": 4,
-   "samplers": 12
+   "drawCalls": 956,
+   "indirectDraws": 71,
+   "dispatches": 33,
+   "vertices": 26635239,
+   "gpuMemoryBytes": 1279489890,
+   "aircraftTriangles": 1412085,
+   "aircraftDrawCalls": 174,
+   "texturesPerDraw": 22
   },
   "c172-final-cockpit/medium": {
-   "drawCalls": 93,
-   "vertices": 8068637,
-   "gpuMemoryBytes": 453135308,
-   "aircraftTriangles": 876891,
-   "aircraftDrawCalls": 4,
-   "samplers": 12
+   "drawCalls": 965,
+   "indirectDraws": 71,
+   "dispatches": 33,
+   "vertices": 26666331,
+   "gpuMemoryBytes": 1300507702,
+   "aircraftTriangles": 1412085,
+   "aircraftDrawCalls": 174,
+   "texturesPerDraw": 22
   },
   "c172-final-cockpit/high": {
-   "drawCalls": 109,
-   "vertices": 13120664,
-   "gpuMemoryBytes": 550992580,
-   "aircraftTriangles": 876891,
-   "aircraftDrawCalls": 4,
-   "samplers": 12
+   "drawCalls": 973,
+   "indirectDraws": 71,
+   "dispatches": 33,
+   "vertices": 26731959,
+   "gpuMemoryBytes": 1322882050,
+   "aircraftTriangles": 1412085,
+   "aircraftDrawCalls": 174,
+   "texturesPerDraw": 22
   },
   "sr71-final-chase/low": {
-   "drawCalls": 30,
-   "vertices": 1877145,
-   "gpuMemoryBytes": 137428104,
-   "aircraftTriangles": 25168,
-   "aircraftDrawCalls": 1,
-   "samplers": 12
+   "drawCalls": 889,
+   "indirectDraws": 71,
+   "dispatches": 33,
+   "vertices": 28221123,
+   "gpuMemoryBytes": 1394554098,
+   "aircraftTriangles": 1243284,
+   "aircraftDrawCalls": 36,
+   "texturesPerDraw": 22
   },
   "sr71-final-chase/medium": {
-   "drawCalls": 100,
-   "vertices": 7251889,
-   "gpuMemoryBytes": 225292956,
-   "aircraftTriangles": 25168,
-   "aircraftDrawCalls": 1,
-   "samplers": 12
+   "drawCalls": 892,
+   "indirectDraws": 71,
+   "dispatches": 33,
+   "vertices": 28226991,
+   "gpuMemoryBytes": 1415571910,
+   "aircraftTriangles": 1243284,
+   "aircraftDrawCalls": 36,
+   "texturesPerDraw": 22
   },
   "sr71-final-chase/high": {
-   "drawCalls": 157,
-   "vertices": 19200439,
-   "gpuMemoryBytes": 321757993,
-   "aircraftTriangles": 25168,
-   "aircraftDrawCalls": 1,
-   "samplers": 12
+   "drawCalls": 901,
+   "indirectDraws": 71,
+   "dispatches": 33,
+   "vertices": 28291203,
+   "gpuMemoryBytes": 1437946258,
+   "aircraftTriangles": 1243284,
+   "aircraftDrawCalls": 36,
+   "texturesPerDraw": 22
   }
  },
  "limits": {
   "c172-final-cockpit/low": {
-   "drawCalls": 36,
-   "vertices": 4565276,
-   "gpuMemoryBytes": 377309419,
-   "aircraftTriangles": 903198,
-   "aircraftDrawCalls": 5,
-   "samplers": 12
+   "drawCalls": 985,
+   "indirectDraws": 74,
+   "dispatches": 34,
+   "vertices": 27434297,
+   "gpuMemoryBytes": 1317874587,
+   "aircraftTriangles": 1454448,
+   "aircraftDrawCalls": 180,
+   "texturesPerDraw": 23
   },
   "c172-final-cockpit/medium": {
-   "drawCalls": 103,
-   "vertices": 8310697,
-   "gpuMemoryBytes": 466729368,
-   "aircraftTriangles": 903198,
-   "aircraftDrawCalls": 5,
-   "samplers": 12
+   "drawCalls": 994,
+   "indirectDraws": 74,
+   "dispatches": 34,
+   "vertices": 27466321,
+   "gpuMemoryBytes": 1339522934,
+   "aircraftTriangles": 1454448,
+   "aircraftDrawCalls": 180,
+   "texturesPerDraw": 23
   },
   "c172-final-cockpit/high": {
-   "drawCalls": 155,
-   "vertices": 19614384,
-   "gpuMemoryBytes": 567522358,
-   "aircraftTriangles": 903198,
-   "aircraftDrawCalls": 5,
-   "samplers": 12
+   "drawCalls": 1003,
+   "indirectDraws": 74,
+   "dispatches": 34,
+   "vertices": 27533918,
+   "gpuMemoryBytes": 1362568512,
+   "aircraftTriangles": 1454448,
+   "aircraftDrawCalls": 180,
+   "texturesPerDraw": 23
   },
   "sr71-final-chase/low": {
-   "drawCalls": 31,
-   "vertices": 1933460,
-   "gpuMemoryBytes": 141550948,
-   "aircraftTriangles": 25924,
-   "aircraftDrawCalls": 2,
-   "samplers": 12
+   "drawCalls": 916,
+   "indirectDraws": 74,
+   "dispatches": 34,
+   "vertices": 29067757,
+   "gpuMemoryBytes": 1436390721,
+   "aircraftTriangles": 1280583,
+   "aircraftDrawCalls": 38,
+   "texturesPerDraw": 23
   },
   "sr71-final-chase/medium": {
-   "drawCalls": 103,
-   "vertices": 7469446,
-   "gpuMemoryBytes": 232051745,
-   "aircraftTriangles": 25924,
-   "aircraftDrawCalls": 2,
-   "samplers": 12
+   "drawCalls": 919,
+   "indirectDraws": 74,
+   "dispatches": 34,
+   "vertices": 29073801,
+   "gpuMemoryBytes": 1458039068,
+   "aircraftTriangles": 1280583,
+   "aircraftDrawCalls": 38,
+   "texturesPerDraw": 23
   },
   "sr71-final-chase/high": {
-   "drawCalls": 162,
-   "vertices": 19776453,
-   "gpuMemoryBytes": 331410733,
-   "aircraftTriangles": 25924,
-   "aircraftDrawCalls": 2,
-   "samplers": 12
-  }
- },
- "observerPhone": {
-  "about": "Manhattanhenge observer URL at an iPhone viewport, enforced by observer_check.py. jsHeapBytes is the peak performance.memory.usedJSHeapSize sampled every 20 ms from navigation until 3 s after sim.observer (--enable-precise-memory-info). airportGpuBytes is sim.inspect('terrain').airportGround.gpuBytes. Before the split the retained heap was about 913 MB and one pavement texture was 719 MB. After it, on this Playwright Chromium: peak 405 MB, 229 MB still in use, gpuBytes 44.1 MB, three 1 m fields, paint atlas 8184 x 538. The limits sit above that peak and below the failure.",
-  "path": "/index.html?mode=observe&place=nyc&lat=40.7490&lon=-73.9702&h=12&ref=ground&bearing=299&el=0.8&fov=10&t=2027-07-13T00:20:00Z&rate=0&vis=150",
-  "viewport": [
-   393,
-   852
-  ],
-  "deviceScaleFactor": 3,
-  "jsHeapBytes": 536870912,
-  "airportGpuBytes": 67108864
- },
- "hero": {
-  "about": "Limits on the hero renderer's counted work (budget_check.py --renderer hero; lab/hero/gate-hooks.js installGpuCounters), per view and tier: the worst of 120 frames recorded on 2026-12-20 plus 3 % headroom. Vertices count direct draws only (indirect draws' counts are on the GPU); gpuMemoryBytes is every live GPUBuffer and GPUTexture after a garbage collection; texturesPerDraw is the most textures bound (all groups, all stages) at one draw or dispatch. 2026-12-20 covers low, medium and high with the active aircraft. The old SR-71 entry counted zero aircraft. Both original and updated worlds bind 22 textures. The longer sample includes staggered shadow draws and grass uses one indirect draw. Direct vertex counts exclude compacted grass.",
-  "measured": {
-   "c172-final-cockpit/low": {
-    "drawCalls": 956,
-    "indirectDraws": 71,
-    "dispatches": 33,
-    "vertices": 26635239,
-    "gpuMemoryBytes": 1279489890,
-    "aircraftTriangles": 1412085,
-    "aircraftDrawCalls": 174,
-    "texturesPerDraw": 22
-   },
-   "c172-final-cockpit/medium": {
-    "drawCalls": 965,
-    "indirectDraws": 71,
-    "dispatches": 33,
-    "vertices": 26666331,
-    "gpuMemoryBytes": 1300507702,
-    "aircraftTriangles": 1412085,
-    "aircraftDrawCalls": 174,
-    "texturesPerDraw": 22
-   },
-   "c172-final-cockpit/high": {
-    "drawCalls": 973,
-    "indirectDraws": 71,
-    "dispatches": 33,
-    "vertices": 26731959,
-    "gpuMemoryBytes": 1322882050,
-    "aircraftTriangles": 1412085,
-    "aircraftDrawCalls": 174,
-    "texturesPerDraw": 22
-   },
-   "sr71-final-chase/low": {
-    "drawCalls": 889,
-    "indirectDraws": 71,
-    "dispatches": 33,
-    "vertices": 28221123,
-    "gpuMemoryBytes": 1394554098,
-    "aircraftTriangles": 1243284,
-    "aircraftDrawCalls": 36,
-    "texturesPerDraw": 22
-   },
-   "sr71-final-chase/medium": {
-    "drawCalls": 892,
-    "indirectDraws": 71,
-    "dispatches": 33,
-    "vertices": 28226991,
-    "gpuMemoryBytes": 1415571910,
-    "aircraftTriangles": 1243284,
-    "aircraftDrawCalls": 36,
-    "texturesPerDraw": 22
-   },
-   "sr71-final-chase/high": {
-    "drawCalls": 901,
-    "indirectDraws": 71,
-    "dispatches": 33,
-    "vertices": 28291203,
-    "gpuMemoryBytes": 1437946258,
-    "aircraftTriangles": 1243284,
-    "aircraftDrawCalls": 36,
-    "texturesPerDraw": 22
-   }
-  },
-  "limits": {
-   "c172-final-cockpit/low": {
-    "drawCalls": 985,
-    "indirectDraws": 74,
-    "dispatches": 34,
-    "vertices": 27434297,
-    "gpuMemoryBytes": 1317874587,
-    "aircraftTriangles": 1454448,
-    "aircraftDrawCalls": 180,
-    "texturesPerDraw": 23
-   },
-   "c172-final-cockpit/medium": {
-    "drawCalls": 994,
-    "indirectDraws": 74,
-    "dispatches": 34,
-    "vertices": 27466321,
-    "gpuMemoryBytes": 1339522934,
-    "aircraftTriangles": 1454448,
-    "aircraftDrawCalls": 180,
-    "texturesPerDraw": 23
-   },
-   "c172-final-cockpit/high": {
-    "drawCalls": 1003,
-    "indirectDraws": 74,
-    "dispatches": 34,
-    "vertices": 27533918,
-    "gpuMemoryBytes": 1362568512,
-    "aircraftTriangles": 1454448,
-    "aircraftDrawCalls": 180,
-    "texturesPerDraw": 23
-   },
-   "sr71-final-chase/low": {
-    "drawCalls": 916,
-    "indirectDraws": 74,
-    "dispatches": 34,
-    "vertices": 29067757,
-    "gpuMemoryBytes": 1436390721,
-    "aircraftTriangles": 1280583,
-    "aircraftDrawCalls": 38,
-    "texturesPerDraw": 23
-   },
-   "sr71-final-chase/medium": {
-    "drawCalls": 919,
-    "indirectDraws": 74,
-    "dispatches": 34,
-    "vertices": 29073801,
-    "gpuMemoryBytes": 1458039068,
-    "aircraftTriangles": 1280583,
-    "aircraftDrawCalls": 38,
-    "texturesPerDraw": 23
-   },
-   "sr71-final-chase/high": {
-    "drawCalls": 929,
-    "indirectDraws": 74,
-    "dispatches": 34,
-    "vertices": 29139940,
-    "gpuMemoryBytes": 1481084646,
-    "aircraftTriangles": 1280583,
-    "aircraftDrawCalls": 38,
-    "texturesPerDraw": 23
-   }
+   "drawCalls": 929,
+   "indirectDraws": 74,
+   "dispatches": 34,
+   "vertices": 29139940,
+   "gpuMemoryBytes": 1481084646,
+   "aircraftTriangles": 1280583,
+   "aircraftDrawCalls": 38,
+   "texturesPerDraw": 23
   }
  }
 }

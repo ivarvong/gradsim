@@ -1,5 +1,5 @@
 // What a pilot sees of a runway's visual aids: markings, lights and the PAPI, decided from the baked
-// FAA NASR data and the FAA's published standards. Pure functions; nothing here touches WebGL.
+// FAA NASR data and the FAA's published standards. Pure functions; nothing here touches the GPU.
 //
 // Geometry is in a runway frame, in metres: `s` along the runway from the physical end of its first
 // end (ends[0]) towards the second, `c` to the right of the centreline when facing along +s.

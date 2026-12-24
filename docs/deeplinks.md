@@ -8,6 +8,8 @@ The same module answers `POST /mcp`. An illegal combination is an error with a c
 
 The launcher is the empty query. A query that is only a tool flag (`quality`, `count`, `fps`, `report`, `bench`, and the rest listed as `TOOL_KEYS` in `web/scene.js`) opens Airplane mode, which is what those URLs always did.
 
+**Sky links.** `mode=observe` is still part of the contract, is parsed and built as below, and is not drawn: the page says so in words (`web/webgpu.js`) and offers a flight, since the sky view belonged to the WebGL2 renderer and has not been rebuilt on WebGPU.
+
 ## What a query may say
 
 | Key | Meaning |

@@ -2,7 +2,7 @@
 // page (flight-page.js behind ?r=2). README.md beside this file has the frame layout and the pass order.
 //
 // ====================================================================================================================
-// THE CONTRACT: what a page needs of its renderer. This is the interface for replacing web/render.js later.
+// THE CONTRACT: what a page needs of its renderer.
 // ====================================================================================================================
 //
 //   const r = await createHeroRenderer(canvas, opts)
@@ -29,7 +29,7 @@
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
 //               origin (the page's cameras arrive in north-east-down about it).
 //
-// A. The page's renderer interface (the flight page calls exactly these; same names and arguments as web/render.js):
+// A. The page's renderer interface (the flight page calls exactly these):
 //
 //   r.frame                 world.js localFrame(anchor): the scene frame the page's cameras are in.
 //   r.draw(camera, width, height, focal, cy, sky, seconds, date, vehicle)      one frame, now.
@@ -43,7 +43,7 @@
 //       seconds  flight time, s (animation: flashing lights, water, the propeller's turn between frames).
 //       date     the instant drawn (a Date); passed to the instrument faces (the clock).
 //       vehicle  the aircraft as the page has it, or null for none:
-//                body { eye, fwd, right, down } (render.js cameraFromSnapshot: the CORE's eye and the body axes, in
+//                body { eye, fwd, right, down } (camera.js cameraFromSnapshot: the CORE's eye and the body axes, in
 //                  r.frame, as interpolated by the page; the centre of gravity is derived from it, camera.js centreOfGravity),
 //                view "cockpit" | "chase" | "tower" (near plane and shadow cascades), type ("c172" | "sr71"; any other type is
 //                  not drawn; the SR-71 is built on its first frame),
@@ -971,7 +971,7 @@ function pageSide(core, canvas, opts, inner) {
     counters: () => ({ tiles: 0, cells: 0, inFlight: 0, decoded: 0, uploaded: 0, worstUploadMs: 0 }),
     timing: () => ({}),
   };
-  // Anything else the page asks of its renderer (a method added to web/render.js since) is answered by a no-op.
+  // Anything else the page asks of its renderer is answered by a no-op.
   // The gates' inspect ids (gate-hooks.js: aircraft, lights, pipeline, shadows, counts) from the last frame drawn.
   return withGateHooks(new Proxy(api, { get(t, name) {
     if (name in t || typeof name !== "string" || ["then", "prepareView", "warm", "hold", "again", "gpuTimer"].includes(name)) return t[name];

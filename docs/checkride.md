@@ -185,14 +185,13 @@ searched open-loop stick and throttle hats: the 114 ft sag took 66 to 100 s in N
 ticks from a saved state (0.1 s); a flight's saved states and samples cost one replay when the worker has neither
 (7 to 24 s here for a 3 to 6 minute flight; a live flight has them already).
 
-The ghost, checked in headless Chromium (SwiftShader) on the 179 ft sag's corrected flight: drawn on every frame
+The ghost, checked with the first renderer on the 179 ft sag's corrected flight: drawn on every frame
 (`sim.inspect("aircraft").ghost`), no page errors, the pilot's aircraft sinking below it and the split timeline under
 both.
 
 The ghost's interface to a renderer is one field, `vehicle.ghost`: a vehicle-shaped pose `{ body, pitch, roll, yaw,
-snapshot, alpha, tick }` (`web/checkride/ghost.js`); the WebGL renderer draws it translucent at constant alpha
-(`web/layers/aircraft.js drawGhost`), and any renderer that draws the vehicle from `vehicle.body` (the WebGPU one
-reads `vehicle.body` and `vehicle.snapshot` the same way) can draw it from `vehicle.ghost.body`.
+snapshot, alpha, tick }` (`web/checkride/ghost.js`); the renderer draws it translucent at constant alpha
+(`web/lab/hero/renderer.js ghostState`, `web/lab/hero/aircraft/render.js setGhost`).
 
 What it does not do yet: the pattern's stretch is the whole downwind (95 s), so each rollout costs several seconds and
 the search there takes minutes; the coach works on one criterion at a time; its advice is a target profile at three

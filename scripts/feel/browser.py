@@ -43,7 +43,7 @@ async def main():
     base = f"http://127.0.0.1:{port}/"
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(channel="chrome", headless=True, args=["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal", "--autoplay-policy=no-user-gesture-required"])
+            browser = await p.chromium.launch(channel="chrome", headless=True, args=["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal", "--enable-unsafe-webgpu", "--enable-features=WebGPU", "--autoplay-policy=no-user-gesture-required"])
             page = await browser.new_page(viewport={"width": 1480, "height": 873}, device_scale_factor=1)
             page.set_default_timeout(120000)
             errors = []
@@ -64,7 +64,7 @@ async def main():
 
             if "takeoff" in what:
                 await go(f"?mode=flight&t={NOON}")
-                res["renderer"] = await ev("(() => { const g = document.getElementById('scene').getContext('webgl2'); const e = g.getExtension('WEBGL_debug_renderer_info'); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown'; })()")
+                res["renderer"] = await ev("sim.renderer()")
                 res["build"] = await ev("sim.core.build")
                 s0 = await ev(STATE)
                 await page.keyboard.down("KeyW")

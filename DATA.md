@@ -16,7 +16,7 @@ public domain or published for unrestricted use; credits are given as the publis
 
 | Data | Source | Terms |
 |---|---|---|
-| Sky per-channel coefficients (hero `shaders/common.js`, WebGL `web/gfx/atmosphere.js` medium(): Rayleigh and ozone per sRGB channel) | fitted offline to a spectral model built from the tables in E. Bruneton, precomputed_atmospheric_scattering `atmosphere/demo/demo.cc` (ASTM G-173 solar spectrum binned; Serdyuchenko et al. 2014 ozone cross sections at 233 K, binned) and the CIE 1931 2 degree observer (via the colour-science package); only the six fitted numbers are in the repository (the fit: lead notebook `spec/fit2.py`) | BSD-3-Clause (Bruneton demo); ASTM G-173 and the ozone data are published reference spectra; CIE 1931 CMFs freely usable |
+| Sky per-channel coefficients (`web/lab/hero/shaders/common.js` medium(): Rayleigh and ozone per sRGB channel) | fitted offline to a spectral model built from the tables in E. Bruneton, precomputed_atmospheric_scattering `atmosphere/demo/demo.cc` (ASTM G-173 solar spectrum binned; Serdyuchenko et al. 2014 ozone cross sections at 233 K, binned) and the CIE 1931 2 degree observer (via the colour-science package); only the six fitted numbers are in the repository (the fit: lead notebook `spec/fit2.py`) | BSD-3-Clause (Bruneton demo); ASTM G-173 and the ozone data are published reference spectra; CIE 1931 CMFs freely usable |
 | Terrain (regions) | USGS 3D Elevation Program (3DEP): 1/3", 1" and 1 m DEMs; NOAA NGS GEOID18 | public domain |
 | Trees and canopy | USGS 3DEP lidar point clouds (Entwine Point Tiles, AWS Open Data `usgs-lidar-public`) | public domain |
 | Aerial imagery (in the repository: the fallback) | USDA National Agriculture Imagery Program (NAIP), NY 2019 and CT 2023, through USGS The National Map | public domain |
@@ -174,7 +174,7 @@ the authors' `prospect` R package is GPL-3, `prosail` GPL-3, `ccrtm` GPL >= 2).
   (the catalogue's 16:00Z is a placeholder). Shadows in the New York frames fall to the north-west: a morning Sun
   in the south-east [seen in the frames; the azimuth was not measured]. Under the simulator's Sun at any other
   hour the photographed shadows of trees and buildings point the wrong way, and at night they are still there.
-  The shader lifts photographed shadow a little (`layers/terrain.js`); it does not remove it.
+  Photographed shadow is not removed.
 - **It is not reflectance.** NAIP pixels are display values. The mean is set (0.10 albedo after the page's scale);
   colour ratios are the camera's.
 - **Trees and buildings are in the photograph** as flat images (and lean: NAIP is not a true orthophoto). The 3D

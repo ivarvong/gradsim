@@ -1,5 +1,5 @@
 // Airport light fixtures as photometric sources: luminous intensity (cd) by colour at full brightness, beam shape,
-// and the brightness step a tower sets. Pure (no WebGL); lights.js draws from it.
+// and the brightness step a tower sets. Pure (no GPU); lab/hero/lights.js draws from it.
 //
 // Sources:
 //   [46F]   FAA AC 150/5345-46F (2024), Specification for Runway and Taxiway Light Fixtures: Table 3-1 (in-pavement),
@@ -141,21 +141,6 @@ export function beamFactor(h, v, beam) {
   const k10 = Math.max(lo, 1 + 1e-3);
   return Math.max(Math.pow(10, -(r - 1) / (k10 - 1)), beam.omni);
 }
-
-/** GLSL twin of beamFactor with the bisection replaced by its closed form (two centred ellipses along a ray). */
-export const BEAM_GLSL = `
-float beamFactor(float h, float v, vec4 mainB, vec4 tenB, float omni) {
-  vec2 c = 0.5 * (mainB.xz + mainB.yw), w = 0.5 * (mainB.yw - mainB.xz);
-  vec2 d = vec2(h, v) - c;
-  float r = length(d / w);
-  if (r <= 1.0) return 1.0;
-  vec2 tc = 0.5 * (tenB.xz + tenB.yw), tw = 0.5 * (tenB.yw - tenB.xz);
-  // Where the ray c + (d / r) k leaves the 10 % ellipse: |(c - tc + e k) / tw| = 1, a quadratic in k.
-  vec2 e = d / r / tw, o = (c - tc) / tw;
-  float A = dot(e, e), B = dot(o, e), C = dot(o, o) - 1.0;
-  float k10 = max((-B + sqrt(max(B * B - A * C, 0.0))) / A, 1.001);
-  return max(pow(10.0, -(r - 1.0) / (k10 - 1.0)), omni);
-}`;
 
 /**
  * [28H] Figure 3-1, the isocandela contours of one PAPI light unit: each is a rectangle `az` degrees either side of

@@ -1,10 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bakeContact } from "../web/lab/hero/aircraft/geom/contact.js";
-import { buildData } from "../web/lab/hero/aircraft/c172/build.js";
-import { packCockpit, FINISH } from "../web/aircraft/c172-batches.js";
-import { packVertices, VERT_BYTES } from "../web/lab/hero/aircraft/geom/pack.js";
-import { WL } from "../web/lab/hero/aircraft/c172/lines.js";
 
 test("a nearby fitting masks diffuse light, on either wall, without shadowing a coplanar receiver", () => {
   for (const sign of [-1, 1]) {
@@ -31,34 +27,3 @@ test("a nearby fitting masks diffuse light, on either wall, without shadowing a 
   }
 });
 
-test("both renderers receive the same contact data, while glass, dial artwork and controls stay independent", () => {
-  const data = buildData({ detail: 0.25, only: "^(panel|cabin|controls)$" });
-  const packed = packCockpit(data);
-  const byName = name => data.parts.find(p => p.name === name);
-  const material = name => data.materials.findIndex(m => m.name === name);
-  assert.equal(packed.materials[material("ctlGrip") * 8 + 6], FINISH.grip);
-  let base = 0;
-  for (const part of data.parts) {
-    const gpu = new Uint8Array(packVertices(part.positions, part.normals, part.uvs, part.ids));
-    let peak = 0;
-    for (let i = VERT_BYTES - 4; i < gpu.length; i += VERT_BYTES) {
-      const k = gpu[i + 3];
-      assert.equal(packed.vertices[base + i + 1], 255 - k);
-      if (part.transparent || data.materials[gpu[i]].kind === "art") assert.equal(k, 0);
-      peak = Math.max(peak, k);
-    }
-    if (["panel", "cabin", "doorLTrim", "doorRTrim"].includes(part.name)) assert.ok(peak > 40, part.name);
-    if (part.anim && !part.name.endsWith("Trim")) assert.equal(peak, 0);
-    base += gpu.length;
-  }
-  // The pull is above the cushion on both doors. Inward and forward define
-  // opposite local vertical directions on the left and right wall frames.
-  for (const name of ["doorLTrim", "doorRTrim"]) {
-    const p = byName(name);
-    let top = -Infinity;
-    for (let i = 0; i < p.positions.length / 3; i++) {
-      if (p.ids[i * 4] === material("cabVinyl")) top = Math.max(top, WL(p.positions[i * 3 + 1]));
-    }
-    assert.ok(top > 5.5 && top < 6.8, name + " pull height " + top);
-  }
-});

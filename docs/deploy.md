@@ -288,8 +288,8 @@ Gotchas, each found by measurement:
   (`no-cache`), an imagery `.webp` and a `*.simtile.bin` (immutable; the bin as `application/x-protobuf`, compressed).
 - `POST /t` with a valid body gives 204; junk 400; a 9 KB body 413; a foreign `Origin` 403;
   `GET` 200 with `{"off":null}` from the US and `{"off":"europe"}` from Europe, `no-store`.
-- Load the page in a real browser with a fresh profile, then reload: `window.sim.core` ready, a WebGL2 canvas, no
-  console errors. Headless Chrome renders in software and is not a judge of picture quality.
+- Load the page in a real browser with a fresh profile, then reload: `window.sim.core` ready, a WebGPU canvas, no
+  console errors.
 
 ## Telemetry
 
@@ -349,17 +349,17 @@ characters, empty until ready). Then, per type:
   d3 load event end, d4 first frame, d5 ready to fly, d6 world loaded (0 = not yet), d7 document transfer size, d8 bytes
   transferred (document and all resources so far), d9 requests, d10 resources from cache, d11 revalidated, d12
   document encoded body size. Times are ms after navigation start.
-- `perf` (every 30 s and when hidden): blob14 tier, blob15 view (cockpit, chase, ...), blob16 renderer (`webgpu`,
-  `webgl`); d1 frames, d2 p50, d3 p95,
+- `perf` (every 30 s and when hidden): blob14 tier, blob15 view (cockpit, chase, ...), blob16 renderer (`webgpu`; `webgl` in
+  rows from before WebGPU was the only one); d1 frames, d2 p50, d3 p95,
   d4 p99 (ms, 0.25 ms buckets, midpoint), d5 frames over 33 ms, d6 frames over 50 ms, d7 mean fps, d8 longest interval
   ms, d9 JS heap used MB, d10 heap limit MB (Chrome only, else 0), d11 seconds of frames covered, d12 window sequence,
   d13 the frame rate held to (60 or 120), d14 pictures due, d15 pictures late, d16 minutes counted, d17 good minutes, d18
   gaps of 250 ms or more. d13 to d18 and blob16 are 0 or empty in rows from versions before them. d14 to d18 add up across
   rows; percentiles (d2 to d4) never do.
-- `env` (once, after ready, from the page's own WebGL2 context): blob14 GPU vendor, blob15 input (touch, mouse, pad),
+- `env` (once, after ready, from the page's WebGPU adapter): blob14 GPU vendor, blob15 input (touch, mouse, pad),
   blob16 viewport bucket (CSS px, rounded to 200), blob17 prefers-reduced-motion; d1 devicePixelRatio, d2
-  hardwareConcurrency, d3 deviceMemory, d4 MAX_TEXTURE_SIZE, d5 MAX_RENDERBUFFER_SIZE, d6 MAX_SAMPLES, d7
-  MAX_3D_TEXTURE_SIZE, d8 MAX_TEXTURE_IMAGE_UNITS, d9 EXT_color_buffer_float (1/0), d10 maxTouchPoints.
+  hardwareConcurrency, d3 deviceMemory, d4 MAX_TEXTURE_SIZE, d5 MAX_RENDERBUFFER_SIZE, d6 to d9 0 (they held
+  WebGL2 limits until WebGPU was the only renderer), d10 maxTouchPoints.
 - `error` (at most 8 per tab, deduplicated, batched over 1 s): blob14 kind (`error`, `rejection`, `contextlost`,
   `wasm` = boot failed in WebAssembly compile/link/run, `fatal` = another boot failure), blob15 message (at most 200
   characters), blob16 `file:line:col` (file name only); d1 ordinal in the tab, d2 seconds after navigation.

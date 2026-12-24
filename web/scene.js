@@ -41,7 +41,7 @@ export const TOOL_KEYS = ["quality", "tier", "fps", "report", "bench", "count", 
 /** Flags for measuring in this tab only (gfx/recorder.js, tools/baseline.py): accepted, never part of the scene, so a
  *  shared or rewritten link does not carry them. Like the tool flags, a query of only these is the flight page. */
 export const MEASURE_KEYS = ["rec", "hz", "split", "budget", "burn", "otlp", "plant"];
-/** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids of web/render.js's registry. */
+/** The scene layers a link may switch (`hide`, `show`: against each mode's own defaults). The ids links have carried since the first renderer; lab/hero/renderer.js knows which of its own each one is. */
 export const LAYERS = ["sky", "globe", "horizon", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects", "skyline"];
 const SCENE_KEYS = ["mode", "place", "preset", "vehicle", "installation", "start", "scenario", "wx", "wxs", "wet", "hide", "show", "paused", "lat", "lon", "h", "ref", "bearing", "el", "fov", "vis", "view", "t", "rate", "live", "alt", "spd", "fpa", "prop", "warp", "setup"];
 const ENUM_TOOLS = { quality: ["low", "medium", "high"], tier: ["low", "medium", "high"] };
@@ -210,7 +210,7 @@ function flightRefused(catalog, place) {
   const where = ohio.ok
     ? " The 8 Apr 2024 eclipse can be flown from bkl."
     : " Ohio is inside conus, so the 8 Apr 2024 eclipse can be watched from there and not flown.";
-  return fail("flight-not-baked", `${place.name} (${place.id}) can be watched, not flown: airplane mode needs a runway, and this region has none. Flyable regions: ${flyable}.${where}`, watch);
+  return fail("flight-not-baked", `${place.name} (${place.id}) cannot be flown: airplane mode needs a runway, and this region has none. Flyable regions: ${flyable}.${where}`, watch);
 }
 
 /**

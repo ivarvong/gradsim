@@ -4,15 +4,15 @@ Start with the pilot's task. Can someone holding the runway in sight read airspe
 
 ## Shared C172 model
 
-Both renderers use the generators in `web/lab/hero/aircraft/c172/`. Change the physical installation there. WebGL batches the seated view in `web/aircraft/c172-batches.js` and uses its own lighting. The pilot sees the same fuselage, windshield, panel, instruments, cabin and moving controls. The wing and gear outside the window still use the WebGL exterior.
+The generators in `web/lab/hero/aircraft/c172/` build the airframe, windshield, panel, instruments, cabin and moving controls. Change the physical installation there.
 
-`node --test test/flight-startup.test.mjs` verifies the transferred vertex data, indices, artwork function and pose matrices against the C172 builder. In the browser, `sim.facesClear()` traces rays from the design eye to the instruments against the fixed geometry at both detail levels. The pixel checks use a single set of dial locations for both renderers.
+`node --test test/flight-startup.test.mjs` verifies the transferred vertex data, indices, artwork function and pose matrices against the C172 builder. In the browser, `sim.facesClear()` traces rays from the design eye to the instruments against the fixed geometry at both detail levels. The pixel checks use a single set of dial locations.
 
 ## Cabin geometry and shoulder checks
 
 Run `node --test test/c172-cabin.test.mjs` for a direct mesh check. It samples the vent backing, vent throat, door seals and rear posts, tests wing penetration and reversed faces at three detail settings, and checks pilot-seat clearance at the camera height stops.
 
-For visual review run `.venv/bin/python -I cabin_check.py --renderer both`. The script holds the power-off entry, moves the same pilot camera through 12 views and verifies the renderer, pose and 2560 × 1600 render size. Compare `out/cabin/review.jpg` with `out/hero/cabin/review.jpg`. Open the adjacent PNGs at native size to inspect these areas.
+For visual review run `.venv/bin/python -I cabin_check.py`. The script holds the power-off entry, moves the same pilot camera through 12 views and verifies the renderer, pose and 2560 × 1600 render size. Look at `out/cabin/review.jpg`. Open the adjacent PNGs at native size to inspect these areas.
 
 - Follow the seal continuously around each pillar. Look for daylight through the jamb, white lines from the folded exterior metal and loose edges over the side glass.
 - Check both vent mounts against the headliner. Look through each throat for lining or sky. Check for a wing edge crossing the ceiling.
@@ -25,11 +25,11 @@ The script verifies capture conditions. Image review still requires looking at t
 
 Run `node --test test/c172-light.test.mjs` to check the local shadows on a flat surface, the same fitting on opposite walls and the actual C172 meshes. A worker projects the fixed fittings onto local height fields. Each field sees only the top surface along its projection axis. The resulting obstruction estimate belongs to the fitting and moves with its assembly. It is an approximation for nearby diffuse shadows. It cannot predict the moving shadow of a yoke. WebGPU combines it with screen-space occlusion and uses a separate sky visibility bake.
 
-Use `.venv/bin/python -I cabin_check.py --lighting --renderer both` before and after a lighting change. Save the first set from `out/cabin-light/` and `out/hero/cabin-light/` before running it again. The cameras use the same paused power-off entry and native 2560 × 1600 targets as the geometry review. The three lighting conditions use UTC on 20 December 2026.
+Use `.venv/bin/python -I cabin_check.py --lighting` before and after a lighting change. Save the first set from `out/cabin-light/` before running it again. The cameras use the same paused power-off entry and native 2560 × 1600 targets as the geometry review. The three lighting conditions use UTC on 20 December 2026.
 
 - At 18:54 inspect the vent socket, visor mounts, door pull and instrument recesses. Check for light leaks, false shadows on the lettering and reflections that run across multiple panes.
 - At 21:00 compare the forward and right views. Follow the compass shadow on the glare shield and inspect the seat, grip and dash for aliasing.
-- At 04:00 check the red overhead flood, shaded instruments, hooded post lights and radio numerals. Inspect the outside view at the same exposure. WebGL and WebGPU use different exposure and colour pipelines.
+- At 04:00 check the red overhead flood, shaded instruments, hooded post lights and radio numerals. Inspect the outside view at the same exposure.
 
 The lighting check compares two pairs of headliner patches. The patches above the visor edges must retain 25–82% of the nearby open headliner's median display value. On the ASI, altimeter and upper CDI the 95th percentile must exceed the median by at least 75 display levels across all three lighting conditions. These are regression limits for the fixed cameras. Recheck the sampled areas if the model or field of view changes.
 
@@ -37,9 +37,9 @@ To check motion run `.venv/bin/python tools/trace_practice.py power180 runway il
 
 ## During development
 
-Run `./check.sh --dials` in the project Python environment with Chrome, Playwright and Pillow. This also runs first in `./check.sh --browser-hero`. It exercises the C172 analog installation on the local GPU in Chrome at 1440 × 900 CSS pixels, at 1× and 2× device density. It requires the requested renderer to start. The dual pilot holds the aircraft still for matched views, then a live power-off entry exercises the second indicated speed.
+Run `./check.sh --dials` in the project Python environment with Chrome, Playwright and Pillow. This also runs first in `./check.sh --browser`. It exercises the C172 analog installation on the local GPU in Chrome at 1440 × 900 CSS pixels, at 1× and 2× device density. It requires WebGPU to start. The dual pilot holds the aircraft still for matched views, then a live power-off entry exercises the second indicated speed.
 
-Open `out/dials/review.png` for WebGL and `out/hero/dials/review.png` for WebGPU. Each sheet pairs 1× and 2× pixels at their original sizes. From top to bottom the rows show daytime final, the same final at the pacer's 60% setting, night final and the moving downwind entry. The adjacent JSON records actual render scales, measured airspeeds and individual face measurements.
+Open `out/dials/review.png`. Each sheet pairs 1× and 2× pixels at their original sizes. From top to bottom the rows show daytime final, the same final at the pacer's 60% setting, night final and the moving downwind entry. The adjacent JSON records actual render scales, measured airspeeds and individual face measurements.
 
 - The test measures luminance across one CSS pixel in each printed ring. It excludes the hub and the bezel. The reference must clear a fixed floor. Reduced rendering and motion must retain at least 84% of reference edge strength. Night allows 65% with an independent minimum contrast. A deliberately blurred image tests the sensitivity of this measurement.
 - The test fits a line through the visible airspeed pointer and counterweight. It checks the resulting speed against the indicated value within 2.5 knots, allowing for elapsed simulation time while taking the image. The tolerance belongs to the image measurement. The instrument model has separate numeric tests.

@@ -1,5 +1,5 @@
 // Where the view is taken from: the pilot's eye (cockpit), or outside the aircraft (chase). Pure functions on the
-// camera that render.js's cameraFromSnapshot fills: { eye, fwd, right, down }, Float64Array(3) each, in the scene's
+// camera that cameraFromSnapshot fills: { eye, fwd, right, down }, Float64Array(3) each, in the scene's
 // north-east-down frame. Physics never sees any of this.
 import { SEAT, SEAT_TRAVEL, EYE_STATION, CORE_EYE, PANEL, GEAR_DRAWN, cutoff, IN } from "./aircraft/c172-geometry.js";
 import { pilotEye } from "./aircraft/pilot-eye.js";

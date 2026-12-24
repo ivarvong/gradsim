@@ -77,7 +77,7 @@ if os.path.exists(conus_manifest):
         wrap(os.path.join(src, "world", "conus"), os.path.join(dst, "world", "conus"), base["physics"])
         base["transport"] = "base64-json"
         json.dump(base, open(os.path.join(dst, "world", "conus", "manifest.json"), "w"), indent=1)
-# Aircraft assets (bake/aircraft.py): each binary entry of web/aircraft/aircraft.json wrapped the same way.
+# Aircraft assets: each binary entry of web/aircraft/aircraft.json wrapped the same way.
 aircraft_manifest = os.path.join(src, "aircraft", "aircraft.json")
 if os.path.exists(aircraft_manifest):
     planes = json.load(open(aircraft_manifest))

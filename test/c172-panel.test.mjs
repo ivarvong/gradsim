@@ -85,12 +85,3 @@ test("every dial is large enough to read from the seat, on a desktop and on a ph
   for (const n of ["asi", "attitude", "alt", "tc", "dg", "vsi", "tach"]) { assert.ok(px(n, 1440, 900) > 85, n + " on a desktop"); assert.ok(px(n, 390, 844, 34) > 55, n + " on a phone held upright"); }
 });
 
-test("the phone's lighter model has the same tail and its own baked shading", async () => {
-  const { c172Mesh, PART } = await import("../web/layers/aircraft.js"), { createHash } = await import("node:crypto");
-  const { vertices: v } = c172Mesh(), n = v.length / 11, pos = new Float32Array(n * 3);
-  let top = -Infinity, aft = -Infinity;
-  for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) pos[i * 3 + k] = v[i * 11 + k]; if (v[i * 11 + 10] === PART.rudder) { top = Math.max(top, G.REF_WL - v[i * 11 + 2] / G.IN); aft = Math.max(aft, G.REF_FS - v[i * 11] / G.IN); } }
-  assert.ok(Math.abs(top - G.TAIL.finTipWL) < 0.1 && Math.abs(aft - G.TAIL.rudderTe[1]) < 0.1, `rudder to WL ${top}, FS ${aft}`);
-  const ao = JSON.parse(readFileSync(new URL("../web/aircraft/aircraft.json", import.meta.url), "utf8")).c172_ao;
-  assert.equal(ao.vertices, n); assert.equal(createHash("sha256").update(Buffer.from(pos.buffer)).digest("hex"), ao.positions_sha256, "rerun bake/aircraft.py");
-});

@@ -80,7 +80,7 @@ test("build_url and describe_url round-trip, and an illegal flight is the error"
   const refused = JSON.parse(fly.body.result.content[0].text);
   assert.equal(fly.body.result.isError, true);
   assert.equal(refused.error.code, "flight-not-baked");
-  assert.match(refused.error.message, /not flown/);
+  assert.match(refused.error.message, /cannot be flown/);
 });
 
 test("list_places is the bake, and find_event sees Cleveland and refuses Iceland", async () => {

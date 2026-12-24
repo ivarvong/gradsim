@@ -1,11 +1,11 @@
-"""Fly the SR-71A in the real page (index.html?vehicle=sr71) in headless Chromium: a take-off on the keys with the
+"""Fly the SR-71A in the real page (index.html?vehicle=sr71) in headless Chrome: a take-off on the keys with the
 SAS (tape/sr71.tape) running in the page, then cruise at Mach 3 on its autopilot through an inlet unstart. Each
 flight is replayed in the page and written to out/ for the native replay tool.
 Run from the repository root: python3 -I sr71_browser_check.py"""
 import asyncio, base64, json, math, os, socket, subprocess, sys, time
 from playwright.async_api import async_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the script's directory off the path
-import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py): the same flights under either renderer
+import gate_renderer as R 
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
@@ -37,14 +37,12 @@ async def main():
             page = await browser.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=1)
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-            await page.goto(R.url(f"http://127.0.0.1:{port}/index.html?vehicle=sr71"))
-            await page.wait_for_function("window.sim !== undefined", timeout=180000 if R.HERO else 60000)
+            await page.goto(f"http://127.0.0.1:{port}/index.html?vehicle=sr71")
+            await page.wait_for_function("window.sim !== undefined", timeout=180000)
             await R.require(page)
-            # The physics, the SAS and the replays below do not depend on the renderer; the airframe drawn does.
-            if not await page.evaluate("sim.inspect('aircraft').supported !== false"):
-                R.not_yet("the SR-71's airframe: the hero renderer draws the Cessna only (the SR-71 is being ported on lookdev-aircraft); the flight, SAS, autopilot and replays are checked")
+            assert await page.evaluate("sim.inspect('aircraft').aircraft") == 'sr71'
             snap = lambda: page.evaluate("JSON.stringify(sim.core.snapshot())")
-            # The scene off: the physics runs at real time whatever swiftshader manages.
+            # The scene off: the physics runs at real time whatever the renderer manages.
             await page.evaluate("sim.scene(false)")
             parked = json.loads(await snap())
             assert parked["vehicle"] == 1 and parked["contacts"] > 0 and parked["gear"] == 0, parked

@@ -433,7 +433,7 @@
   </div>
   <div class="row"><button id="gyroBtn" aria-label="Look around by turning the phone; double tap to recentre">Gyro look off</button></div>
   <div class="row"><button id="benchBtn" aria-label="Measure this device: the same frames at each quality tier, about three minutes">Benchmark</button></div>
-  <h2>Look (observer mode)</h2>
+  <h2>Other flights</h2>
   <div id="places" style="display:flex; flex-direction:column; gap:6px"></div>
   <h2>Layers</h2>
   <div id="layers" role="group" aria-label="Scene layers"></div>
@@ -525,15 +525,8 @@ else try {
     const { runOrbit } = await import("./orbit-page.js");
     await runOrbit({ scene, sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c") });
     showNotice({ above: document.getElementById("orbBar") });
-  } else if (scene.kind === "observe") {
-    document.documentElement.dataset.theme = "dark";
-    const { runObserver } = await import("./observer-page.js");
-    await runObserver({
-      params: new URLSearchParams(location.search), scene, catalog,
-      sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c"), showMsg,
-    });
-    showNotice({ above: document.getElementById("obsBar") });
-  } else if (phoneWaits()) turnAway("phone");
+  } else if (scene.kind === "observe") turnAway("sky");
+  else if (phoneWaits()) turnAway("phone");
   else {
     document.documentElement.dataset.theme = "dark";
     const { bootFlight } = await import("./flight-page.js");

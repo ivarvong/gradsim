@@ -30,9 +30,9 @@ the page. What it is compared with is what the renderer hands the graphics card.
 
 | Check | Where | Worst disagreement |
 |---|---|---|
-| Nine airframe points, six head turns, three windows and zooms, two pilots, WebGL | `test/eye-page-c172.test.mjs` | 0.17 px of 1440 |
-| The runway's threshold, banked 21 right to 28 left, WebGL | same | 0.02 px |
-| SR-71: airframe and threshold, WebGL | `test/eye-page-sr71.test.mjs` | 0.06 px |
+| Nine airframe points, six head turns, three windows and zooms, two pilots | `test/eye-page-c172.test.mjs` | 0.17 px of 1440 |
+| The runway's threshold, banked 21 right to 28 left | same | 0.02 px |
+| SR-71: airframe and threshold | `test/eye-page-sr71.test.mjs` | 0.06 px |
 | Cessna: 48 airframe points and the threshold, WebGPU on a software GPU | `scripts/webgpu-node/eye.mjs` | 0.04 px of 640 |
 | SR-71: threshold, WebGPU on a software GPU | same | 0.06 px |
 | The core's point fixed in the airframe at three fuel loads (Cessna), two (SR-71) | `test/eye-chain.test.mjs` | 0.01 in |
@@ -126,7 +126,7 @@ lower, one 2.5 cm lower loses as much, 6 cm fore or aft is 1 degree, and the til
 flies 11.7 degrees at 175 knots, a miss the validation page already lists, so in it the aim point is 0.8 degrees behind the hood at that speed.
 
 **Where the head rests.** The seat is nearer the panel and the panel hangs lower, so the WebGPU view rests 16.6 degrees down (chosen; it was 9.7). That keeps the panel in view down to the
-three digital readouts, as before. The WebGL cockpit hangs and rests the same way.
+three digital readouts, as before.
 
 **One eye.** The picture is drawn from one point midway between the eyes, and from there the windscreen's centre post, 5.6 cm wide and 0.65 m away, hides 2.4 degrees to each side of straight ahead: on a
 straight final, the runway. Two eyes 63 mm apart each see just past it. So a real pilot sees the runway there and the picture does not show it until the head turns or the jet crabs. The eye

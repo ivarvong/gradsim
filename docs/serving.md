@@ -1,6 +1,6 @@
 # Serving the continental base
 
-The continental base (layers/globe.js, world/conus.js) reads one tile scheme from two layouts made by the same bake
+The continental base (web/lab/hero/data/fartravel.js, web/world/conus.js) reads one tile scheme from two layouts made by the same bake
 (`python3 -I bake/pipeline.py conus`, bake/conus_pack.py). Nothing here is deployed by this repository; this note says
 what a host must do. No account, key or secret is needed or recorded.
 

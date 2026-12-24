@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { loadCore } from "../web/sim-host.js";
-import { cameraFromSnapshot, newCamera } from "../web/render.js";
+import { cameraFromSnapshot, newCamera } from "../web/camera.js";
 import { centreOfGravity, EYE_BODY, SR71_EYE_BODY, SR71_HERO_EYE, SR71_PILOT, SR71_SHIFT, SR71_CONTACT_Z, SR71_MAINS_X, SR71_TILT } from "../web/camera.js";
 import { B, GEAR } from "../web/lab/hero/aircraft/sr71/lines.js";
 import { EYE } from "../web/lab/hero/aircraft/sr71/cockpit.js";

@@ -1,7 +1,7 @@
 // The ghost: the coach's corrected flight flown alongside the pilot's replay, in step with it, as a second aircraft.
 //
 // The interface to a renderer is one field: the frame's vehicle carries `ghost`, a vehicle-shaped pose
-//   { body: { eye, fwd, right, down } (render.js cameraFromSnapshot, the scene frame), pitch, roll, yaw (the
+//   { body: { eye, fwd, right, down } (camera.js cameraFromSnapshot, the scene frame), pitch, roll, yaw (the
 //     controls, -1..1: the control surfaces), snapshot, alpha (0..1), tick }
 // or nothing. The renderer draws it translucent (lab/hero/renderer.js ghostState, aircraft/render.js setGhost).
 //
@@ -28,7 +28,7 @@ export function createGhost(makeCore) {
       rewind();
     },
     clear() { log = null; replay = null; },
-    /** The ghost at the pilot's tick `tick`, posed in the scene by `toScene` (render.js's relation), or null. */
+    /** The ghost at the pilot's tick `tick`, posed in the scene by `toScene` (the scene's frame), or null. */
     at(tick, toScene) {
       if (!log || tick < from || tick > end) return null;
       let now = core.get("tick");
