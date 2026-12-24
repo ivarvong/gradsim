@@ -366,9 +366,13 @@ struct Out { @location(0) color: vec4f }
   // Contact shadows on solid surfaces only (leaves are their own crown's business; water is shaded apart).
   if (shadow > 0.0 && nl > 0.0 && S.ac.w > 0.5 && (matId == ${MAT.default} || matId == ${MAT.cabin} || matId == ${MAT.clearcoat})) { shadow *= contactShadow(rel, N, dist, ign(i.pos.xy, F.misc.y + 17.0)); }
   let hKm = max((worldY - F.camPos.w) * 0.001, 0.0005);
-  let Esun = E0 * sunTrans(transT, lin, hKm, sun.y) * cloudShadow(xz, worldY - F.camPos.w);
+  let cloud = cloudLight(xz, worldY - F.camPos.w);
+  let clearSun = E0 * sunTrans(transT, lin, hKm, sun.y);
+  let Esun = clearSun * cloud.x;
+  // The sunlight that came down scattered through the clouds, from an evenly bright sky as seen by a surface facing N.
+  let Ecloud = clearSun * max(sun.y, 0.0) * cloud.y;
   let sunL = Esun * shadow;
-  let Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0;
+  let Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0 * mix(1.0, cloud.z, 0.5 + 0.5 * N.y) + Ecloud * (0.5 + 0.5 * N.y);
   // Large-scale sky visibility (skyvis.js: the terrain and canopy height field from 12 m out) with the screen-space AO:
   // disjoint ranges near the camera (GTAO's radius is ~1 m there) multiply; far away GTAO's radius grows to tens of
   // metres and sees the same occluders, so the two combine by min there instead of counting them twice.
@@ -426,7 +430,7 @@ struct Out { @location(0) color: vec4f }
     // transmittance = T0 * ((R - Rs) / R0)^KT, the Beer-Lambert pair of the reflectance in the albedo, constants fitted
     // to measured leaf spectra, veg notebook spectra/), and the sky lights the far side.
     let T = vec3f(0.367) * pow(max(albedo - 0.031, vec3f(1e-4)) / vec3f(0.552), vec3f(0.46, 0.50, 0.33)) * param;   // veg/species.js LEAF_T0, LEAF_RS, LEAF_R0, LEAF_KT
-    let EskyBack = textureSampleLevel(irrT, linWrap, envUv(-N), 0.0).rgb * E0;
+    let EskyBack = textureSampleLevel(irrT, linWrap, envUv(-N), 0.0).rgb * E0 * mix(1.0, cloud.z, 0.5 - 0.5 * N.y) + Ecloud * (0.5 - 0.5 * N.y);
     Lo += T / PI * (sunL * sat(-nlRaw) + EskyBack * aoM * backSky);
     // Light scattered leaf to leaf inside a sunlit crown: what makes a canopy glow rather than go black in its folds.
     // One further bounce of the beam off and through neighbouring leaves, isotropic (albedo + T is the leaf's single-

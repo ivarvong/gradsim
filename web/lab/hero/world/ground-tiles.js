@@ -193,11 +193,15 @@ export function createPageTable(gpu, caches) {
 }
 
 /**
- * The tiles a view needs, most needed first: every level's tiles within the distance at which that level's texel
- * subtends a pixel, in front of the camera. view = { eye [x, y, z], ground (height under the eye), pixel (radians a
- * pixel), planes (six, world space, optional) }; region = [minX, minZ, maxX, maxZ] in W; `sharp` < 1 asks for less.
+ * The tiles a view needs, most needed first. The shader draws a pixel of footprint fp from the level whose texel is no larger than
+ * fp (terrain.js photoAt), so a level is wanted from the eye out to where two of its texels fill a pixel; without its tile the
+ * ground there shows the next level up, twice as coarse. Needed most: where a texel looks largest, texel / distance, which puts a
+ * tile's ancestors before it and the ground under the nose before the horizon. (Until 24 December 2026 levels stopped at one texel a
+ * pixel, so the photograph was always drawn at half to a quarter of its detail; and a full list lost its nearest tiles first.)
+ * view = { eye [x, y, z], ground (height under the eye), pixel (radians a pixel), planes (six, world space, optional) };
+ * region = [minX, minZ, maxX, maxZ] in W; `has(key)`: whether the pyramid holds a tile (absent ones take no place in the list).
  */
-export function wantedTiles(view, grid, region, { sharp = 1, maxLevel = grid.levels - 1, budget = 256 } = {}) {
+export function wantedTiles(view, grid, region, { maxLevel = grid.levels - 1, budget = 256, has = null } = {}) {
   const out = [], W = region[2] - region[0], H = region[3] - region[1];
   const [ex, ey, ez] = view.eye, agl = Math.max(2, ey - (view.ground ?? 0));
   const inFront = (x0, z0, x1, z1) => {
@@ -211,22 +215,18 @@ export function wantedTiles(view, grid, region, { sharp = 1, maxLevel = grid.lev
   };
   for (let k = 0; k <= maxLevel; k++) {
     const n = 1 << k, tw = W / n, th = H / n, texel = tw / grid.contentW;
-    const reach = texel / (view.pixel * sharp);                  // slant distance at which a texel is a pixel
+    const reach = 2 * texel / view.pixel;                        // slant distance at which two texels fill a pixel
     if (reach <= agl && k > 2) break;
-    const R = k <= 2 ? Infinity : Math.sqrt(reach * reach - agl * agl) + 0.75 * Math.hypot(tw, th);
+    const R = k <= 2 ? Infinity : Math.sqrt(reach * reach - agl * agl);
     const cx = (ex - region[0]) / tw, cr = (ez - region[1]) / th;   // tile coordinates, row from the north
     const span = Number.isFinite(R) ? Math.ceil(R / Math.min(tw, th)) + 1 : n;
-    const level = [];
     for (let r = Math.max(0, Math.floor(cr) - span); r <= Math.min(n - 1, Math.floor(cr) + span); r++) for (let x = Math.max(0, Math.floor(cx) - span); x <= Math.min(n - 1, Math.floor(cx) + span); x++) {
+      const key = KEY(k, x, n - 1 - r); if (has && !has(key)) continue;
       const x0 = region[0] + x * tw, z0 = region[1] + r * th;
       const dx = Math.max(x0 - ex, 0, ex - (x0 + tw)), dz = Math.max(z0 - ez, 0, ez - (z0 + th)), d = Math.hypot(dx, dz);
       if (d > R || (k > 2 && !inFront(x0, z0, x0 + tw, z0 + th))) continue;
-      level.push([d, KEY(k, x, n - 1 - r)]);
+      out.push([k <= 2 ? Infinity : texel / Math.hypot(d, agl), k, key]);
     }
-    level.sort((a, b) => a[0] - b[0]);
-    for (const [, key] of level) out.push(key);
   }
-  if (out.length <= budget) return out;
-  // Over budget: keep the coarse levels whole and the nearest of the fine ones (level by level from the coarse end).
-  return out.slice(0, budget);
+  return out.sort((a, b) => (a[0] === b[0] ? a[1] - b[1] : b[0] - a[0])).slice(0, budget).map((t) => t[2]);
 }
