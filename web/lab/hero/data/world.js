@@ -8,6 +8,7 @@ import { LAT0, LON0, M_NORTH, M_EAST, toGeo } from "./frame.js";
 import { parseTile } from "../../../world.js";
 import { parseVectors, parseGrid, waterMask, NLCD } from "../../../surroundings.js";
 import { loadFarField } from "./farfield.js";
+import { FIT } from "../fit.js";
 
 const text = (buf) => new TextDecoder().decode(buf);
 const X = (lon) => (lon - LON0) * M_EAST, Z = (lat) => -(lat - LAT0) * M_NORTH;
@@ -183,12 +184,15 @@ async function loadWaterRefine(url) {
 }
 
 function refineWater(water, ref) {
-  if (!ref || ref.size !== water.size) return water;
-  const { mask } = water, land = ref.land, ch = land.length / mask.length;
+  // The refinement is baked at 4096: a smaller mask (fit.js) takes the middle texel of each of its own.
+  const step = ref ? ref.size / water.size : 0;
+  if (!Number.isInteger(step) || step < 1) return water;
+  const { mask, size } = water, land = ref.land, ch = land.length / ref.size ** 2;
+  const at = (k) => (((k / size | 0) * step + (step >> 1)) * ref.size + (k % size) * step + (step >> 1)) * ch;
   let cleared = 0;
   for (let k = 0; k < mask.length; k++) {
     if (!mask[k]) continue;
-    const l = land[Math.floor(k * ch)] / 255, t = Math.min(1, Math.max(0, (l - 0.5) / 0.3)), keep = 1 - t * t * (3 - 2 * t);
+    const l = land[Math.floor(at(k))] / 255, t = Math.min(1, Math.max(0, (l - 0.5) / 0.3)), keep = 1 - t * t * (3 - 2 * t);
     if (keep < 1) { const v = Math.round(mask[k] * keep); if (mask[k] >= 128 && v < 128) cleared++; mask[k] = v; }
   }
   water.refined = { file: ref.file, cleared, m2: Math.round(cleared * Math.abs(water.dx * water.dz)) };
@@ -253,7 +257,7 @@ export async function loadHeroWorld(base, opts = {}) {
     manifest, terrain, fine,
     landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover.classes },
     canopy,
-    water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? 4096, opts.nlcdWater !== false), opts.waterRefine === false ? null : await loadWaterRefine(opts.waterRefine)),
+    water: refineWater(waterOf(vectors, tile, cover, opts.waterSize ?? FIT.water, opts.nlcdWater !== false), opts.waterRefine === false ? null : await loadWaterRefine(opts.waterRefine)),
     imagery: imageryOf(base, manifest.imagery, JSON.parse(text(indexB)), fetchBytes),
     farfield: far,
   };

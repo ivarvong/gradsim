@@ -11,6 +11,7 @@
 //     fabric, carpet as procedural grains; wear where it occurs.
 import { uploadCellMips } from "../../../aircraft/c172-mips.js";
 import { shader } from "../gpu.js";
+import { FIT } from "../fit.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { MAT } from "../lighting.js";
@@ -861,12 +862,12 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
       // Each tier on its own (a tier must not occlude another).
       let r = null;
       for (let t = 0; t < tiers.length; t++) {
-        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t && !p.loose).map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? 160), size: Number(AQ.get("acaosize") ?? (t ? 2048 : 3072)) });
+        const q = await bakeOcclusion(device, parts.filter((p) => p.tier === t && !p.loose).map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? FIT.occlusion.directions), size: Number(AQ.get("acaosize") ?? (t ? Math.min(2048, FIT.occlusion.size) : FIT.occlusion.size)) });
         r ??= q;
       }
       // The cockpit's own set, on its own (a tenth of the airframe's size: the same map resolves its instruments).
       const cabin = parts.filter((p) => p.tier === COCKPIT);
-      if (cabin.length) await bakeOcclusion(device, cabin.map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? 160), size: 2048 });
+      if (cabin.length) await bakeOcclusion(device, cabin.map((p) => ({ ...p, opaque: !p.transparent })), { stride: VERT / 4, word: 7, normal: "oct16", directions: Number(AQ.get("acaodirs") ?? FIT.occlusion.directions), size: FIT.occlusion.cabin });
       hasBake = true; model.aoBake = r;
       console.log(`[aircraft] occlusion baked on the GPU: ${r.directions} directions, ${r.size}^2 (${r.texelMm.toFixed(1)} mm texels), ${r.ms.toFixed(0)} ms`);
     } catch (e) { console.warn("[aircraft] GPU occlusion bake failed; drawing without it", e); }

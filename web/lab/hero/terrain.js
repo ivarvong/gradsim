@@ -24,6 +24,7 @@ import { createTileCache, createPageTable, webpSource, wantedTiles } from "./wor
 import { SLOPE_RANGE } from "./world/ground-detail.js";
 import { clipGrid, drawGrid, groundFootprint } from "./clip-grid.js";
 import { FRAME_HPN } from "./data/frame.js";
+import { FIT } from "./fit.js";
 import { GEO_BLEND, GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
 
 // 12 levels: the last ring (4,096 m posts) reaches 524 km, past the horizon from 45,000 ft (globe.js).
@@ -1085,7 +1086,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     farShadowDone: () => farTile >= 64 && far.settled() && (settled() || ++waited > 1500),
     /** The photograph's pyramid: the 0.6 m KTX2 pyramid when a source was attached (world/ground.js), else the old WebP imagery. Resolves when the first view's tiles are in. */
     async loadImagery() {
-      if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: 320, label: "photo (webp)" }); setPyramids(); }
+      if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: FIT.photo, label: "photo (webp)" }); setPyramids(); }
       const t0 = performance.now();
       while ((updates < 2 || !settled()) && performance.now() - t0 < 90000) await new Promise((r) => setTimeout(r, 50));
       onProgress(`imagery ${JSON.stringify(S.photo.stats())}`);
@@ -1098,8 +1099,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
      */
     attach({ photo, materials, detail, table, cracksLayer, tier, parking } = {}) {
       if (parking) { S.park = parking; const g = parking.grid; set(2, [g[0], g[1], 1 / g[2], 1]); set(4, [g[3], g[4], 0, 0]); }
-      if (photo) S.photo = createTileCache(gpu, photo, { layers: photo.block ? 448 : 320, label: "photo" });
-      if (materials) S.mats = createTileCache(gpu, materials, { layers: 224, label: "materials" });
+      if (photo) S.photo = createTileCache(gpu, photo, { layers: photo.block ? 448 : FIT.photo, label: "photo" });
+      if (materials) S.mats = createTileCache(gpu, materials, { layers: FIT.materials, label: "materials" });
       if (detail) { S.detailView = detail.view; TU[U.rinv * 4 + 2] = detail.size; }
       if (cracksLayer !== undefined) TU[U.rinv * 4 + 3] = cracksLayer;
       if (table) { MU.set(table.subarray(0, MU.length)); device.queue.writeBuffer(mbuf, 0, MU); }

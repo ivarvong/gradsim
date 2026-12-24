@@ -7,8 +7,9 @@
 // A 2D canvas did the same in 3.5-12 s of main thread; this is one render pass.
 import { parseVectors } from "../../../surroundings.js";
 import { toW } from "../data/frame.js";
+import { FIT } from "../fit.js";
 
-const RES = 4;          // metres per mask texel
+const RES = FIT.canopyMask;          // metres per mask texel
 // Paved width plus a verge, metres, by TIGER MTFCC (CHOSEN from typical New York cross-sections: a primary road four
 // lanes with shoulders, secondary two lanes with shoulders, a local street ~8 m curb to curb). Paths and trails are
 // omitted: the crowns close over them.

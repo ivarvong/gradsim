@@ -40,6 +40,7 @@ for (const name of views) {
       sim.scene(true); page.frames(1, 16.7);
       if (kind === "webgpu") await scene.gpuContext.d.device.queue.onSubmittedWorkDone();
       await wait(kind === "webgpu" ? 1 : 30);
+      if (n % 8 === 0) log("  frame", n, unsettled().join());
       if (n + 1 >= least && !unsettled().length && (!sim.ready || sim.ready())) break;
     }
     const picture = kind === "webgpu" ? await host.readTexture(scene.gpuContext.d.device, scene.gpuContext.getCurrentTexture()) : scene.gl.picture();
@@ -48,6 +49,12 @@ for (const name of views) {
     writeFileSync(`${out}/${id}.json`, JSON.stringify({ view: name, step, label: was.label, renderer: sim.renderer(), device: sim.device(), dpr, ...await facts(sim, W, H) }));
     log(id, was.label, "frames", n + 1, unsettled().join() || "settled");
   }
+}
+if (kind === "webgpu") {
+  // Its memory, by the renderer's own ledger (gfx/gpu-ledger.js), against the line it was sized for (lab/hero/fit.js).
+  const { GRAPHICS_MB } = await import("../../web/lab/hero/fit.js"), h = sim.inspect("hero"), mb = Object.fromEntries(Object.entries(h.bytes).map(([k, b]) => [k, +(b / 1e6).toFixed(1)])), total = Object.values(mb).reduce((a, b) => a + b, 0);
+  writeFileSync(`${out}/memory.json`, JSON.stringify({ fit: h.fit, scene: h.render, output: h.out, total: +total.toFixed(0), limit: GRAPHICS_MB[h.fit], features: mb }, null, 1));
+  log("graphics memory", total.toFixed(0), "MB of", GRAPHICS_MB[h.fit], JSON.stringify(mb));
 }
 const { describe } = await import("./page.js"), d = describe((w, h) => new OffscreenCanvas(w, h), { W, H });
 for (const [k, c] of Object.entries(d.cells)) { writeFileSync(`${out}/${k}.png`, c.canvas.toBuffer("image/png")); delete c.canvas; }

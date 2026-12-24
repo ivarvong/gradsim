@@ -9,6 +9,7 @@
 // ailerons, struts; 2 tail surfaces; 3 landing gear fairings.
 
 import { GEAR_DRAWN } from "../../../../aircraft/c172-geometry.js";
+import { FIT } from "../../fit.js";
 
 /** The line round the wheel fairings, height (B) at the main and the nose wheel: so far over where each tyre stands. */
 export const FAIRING_LINE = { main: 0.215 - GEAR_DRAWN.main[2], nose: 0.186 - GEAR_DRAWN.nose[2] };
@@ -22,7 +23,7 @@ const v3 = (a) => `vec3f(${a.map(f).join(", ")})`;
 /** The registration as a canvas: white on black, the whole string fitted to a 4096 x 1024 rectangle (0.3 mm a texel on the airframe). Typeset in code
  *  from strokes (a plain block capital alphabet drawn here, so no font file or system font decides the look). */
 export function drawRegistration() {
-  const W = 4096, H = 1024, c = new OffscreenCanvas(W, H), x = c.getContext("2d");
+  const W = FIT.registration, H = W / 4, c = new OffscreenCanvas(W, H), x = c.getContext("2d");
   x.fillStyle = "#000"; x.fillRect(0, 0, W, H);
   x.strokeStyle = "#fff"; x.lineCap = "butt"; x.lineJoin = "miter"; x.miterLimit = 4;
   // 14 CFR 45.29: characters two-thirds as wide as high (except 1: one sixth; M, W: as wide as high), strokes one

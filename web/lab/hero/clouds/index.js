@@ -27,6 +27,7 @@
 // front of each full-resolution pixel (none before the front, 1 - exp(-(z - front) / (mean - front)) after: exact
 // for a uniform cloud about the camera). So the history never sees the aircraft, nothing ghosts when it crosses, and
 // thin geometry (struts, antennas) costs nothing. The limit of that model is stated in the lab notes.
+import { FIT } from "../fit.js";
 import { fullscreenPipeline, shader } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL } from "../shaders/common.js";
 import { createCloudNoise, WGSL as NOISE_WGSL } from "./noise.js";
@@ -41,7 +42,7 @@ import { createThermals } from "../../../wx/thermals.js";
 export { PRESETS };
 export { parseMetar, weatherFromMetar, weatherFromAir, lcl } from "./met.js";
 export const CU_FLOATS = 84;
-export const SHADOW_N = 1024, SHADOW_EXTENT = [24000, 200000], SHADOW_SLICES = 64;
+export const SHADOW_N = FIT.cloudShadow, SHADOW_EXTENT = [24000, 200000], SHADOW_SLICES = 64;
 
 const CLOUD_U_WGSL = /* wgsl */`
 struct CloudU {

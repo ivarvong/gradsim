@@ -8,11 +8,12 @@
 // Beside it, two instance maps read by nearest texel (rgba16float): the cloud whose column the texel is deepest in
 // and the next one, each an instance of a modelled specimen (specimen.js). The march evaluates those; the smooth
 // fields are the far field's stand-in bodies and the bounds everything is skipped by.
+import { FIT } from "../fit.js";
 import { fullscreenPipeline, shader } from "../gpu.js";
 import { KINDS, SLOT_BASE, SLOT_COUNT } from "./specimen.js";
 
 export const SDF_M = 8192;
-export const WX_N = [1024, 1024, 512];
+export const WX_N = FIT.cloudMap;
 
 /** Authored states. cover: cumulus sky fraction asked for; growth: vertical development (thickness / radius);
  *  towers: how much of the field is towering cumulus; deck: stratocumulus amount; cirrus: high thin cloud amount;

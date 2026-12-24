@@ -19,6 +19,7 @@
 // near, 0]) into depth32float: depth = near / z, relative precision 2^-24 at any distance (5 cm at 500 km).
 import { tex, mipCount } from "./gpu.js";
 import { FRAME_HPN } from "./data/frame.js";
+import { FIT, thin } from "./fit.js";
 import { boxAbout, covers, HOME_FADE } from "./data/fartravel.js";
 import { job } from "../../gfx/jobs.js";
 import { SPECIES, BIOMES, SPECIES_INDEX, seasonDay } from "./veg/species.js";
@@ -272,17 +273,17 @@ export async function createFarField(gpu, mipper, far, frame = FRAME_HPN, { trav
   // W rectangle of a lat-lon box as [west x, south z, 1/width, 1/height] (the world's frame: README "World interface").
   const { lat0, lon0, mNorth, mEast } = frame;
   const tierW = (b) => [(b.west - lon0) * mEast, -(b.south - lat0) * mNorth, 1 / ((b.east - b.west) * mEast), 1 / ((b.north - b.south) * mNorth)];
-  const { inner, outer } = far.tiers, S = inner.size;
+  const { inner, outer } = far.tiers, F = travel ? 1 : FIT.far, S = inner.size / F, less = (d, n, w = inner.size, h = w) => thin(d, w, h, n, F).data;
   const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
   const arr = (label, format, w, h, layers, bpp) => {
     const t = tex(gpu, label, format, w, h, "scr", { layers: travel ? 3 : 2, mips: mipCount(w, h) });   // travel: one more, for the outer tier's next box
     layers.forEach((data, z) => device.queue.writeTexture({ texture: t, origin: [0, 0, z] }, data, { bytesPerRow: w * bpp }, [w, h, 1]));
     return t;
   };
-  const heights = arr("far heights", "r16float", S, S, [f16(inner.heights), f16(outer.heights)], 2);
-  const slopes = arr("far slopes", "rg16float", S, S, [f16(inner.slopes), f16(outer.slopes)], 4);
+  const heights = arr("far heights", "r16float", S, S, [f16(less(inner.heights, 1)), f16(less(outer.heights, 1))], 2);
+  const slopes = arr("far slopes", "rg16float", S, S, [f16(less(inner.slopes, 2)), f16(less(outer.slopes, 2))], 4);
   const C = inner.colour;
-  const colour = arr("far colour", "rgba8unorm-srgb", C.width, C.height, [inner.colour.data, outer.colour.data], 4);
+  const colour = arr("far colour", "rgba8unorm-srgb", C.width / F, C.height / F, [less(C.data, 4, C.width, C.height), less(outer.colour.data, 4, C.width, C.height)], 4);
   const D = far.detail;
   const detail = tex(gpu, "far detail", "rgba8unorm", D.size, D.size, "scr", { mips: mipCount(D.size, D.size) });
   device.queue.writeTexture({ texture: detail }, D.data, { bytesPerRow: D.size * 4 }, [D.size, D.size]);

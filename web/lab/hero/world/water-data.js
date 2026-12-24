@@ -13,6 +13,7 @@
 //
 // Everything here is plain arrays (it runs in node for checks); uploadWaterField makes the textures.
 import { toW } from "../data/frame.js";
+import { FIT } from "../fit.js";
 
 /**
  * Optical water types. Per channel (R, G, B ~ 620, 540, 460 nm), per metre:
@@ -251,12 +252,12 @@ export function attachWater(field) {
  *  170 km) the terrain's far ground carries the water's colour itself. */
 function farField(world, sea) {
   const t = world.farfield?.tiers?.inner; if (!t) return null;
-  const S = t.size, b = t.box, dLat = (b.north - b.south) / S, dLon = (b.east - b.west) / S, C = t.colour;
+  const F = FIT.far, S = t.size / F, b = t.box, dLat = (b.north - b.south) / S, dLon = (b.east - b.west) / S, C = t.colour;
   const data = new Float32Array(S * S * 4);
   for (let i = 0; i < S; i++) {
     const ci = Math.min(C.height - 1, Math.floor((i + 0.5) / S * C.height));
     for (let j = 0; j < S; j++) {
-      const k = i * S + j, h = t.heights[k], cj = Math.min(C.width - 1, Math.floor((j + 0.5) / S * C.width));
+      const k = i * S + j, h = t.heights[(i * F + (F >> 1)) * t.size + j * F + (F >> 1)], cj = Math.min(C.width - 1, Math.floor((j + 0.5) / S * C.width));
       data[k * 4] = h > sea + 6 ? h : sea; data[k * 4 + 1] = C.data[(ci * C.width + cj) * 4 + 3] / 255;
     }
   }

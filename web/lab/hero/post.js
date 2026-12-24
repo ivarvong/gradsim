@@ -18,6 +18,7 @@
 //     desaturate toward the peak). Grades: ASC CDL in camera.js, applied as a 32^3 LUT.
 //   grain: photon shot noise, Poisson ~ Normal(n, sqrt(n)) per output pixel, with the electron count from ISO.
 import { fullscreenPipeline, tex, shader } from "./gpu.js";
+import { FIT } from "./fit.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL } from "./shaders/common.js";
 import { createDof, lensCoc } from "./dof.js";
 import { cloudShadowWGSL } from "./clouds/index.js";
@@ -764,7 +765,8 @@ export async function createPost(gpu, frameBuffer, sizes) {
   const down = [], up = [];
   for (let k = 0; k < levels; k++) { const [w, h] = dim(k); down.push(tex(gpu, "bloomD" + k, F16, w, h, k === levels - 1 ? "rso" : "rs")); up.push(tex(gpu, "bloomU" + k, F16, w, h, "rs")); }
   const tw = Math.ceil(ow / MB_TILE), th = Math.ceil(oh / MB_TILE);
-  const mbT = { vel: tex(gpu, "mb vel", F16, ow, oh, "rs"), tile: tex(gpu, "mb tile", F16, tw, th, "rs"), nb: tex(gpu, "mb neighbour", F16, tw, th, "rs"), out: tex(gpu, "mb out", F16, ow, oh, "rs") };
+  const [bw, bh] = FIT.motionBlur ? [ow, oh] : [1, 1];   // no blur, no targets
+  const mbT = { vel: tex(gpu, "mb vel", F16, bw, bh, "rs"), tile: tex(gpu, "mb tile", F16, tw, th, "rs"), nb: tex(gpu, "mb neighbour", F16, tw, th, "rs"), out: tex(gpu, "mb out", F16, bw, bh, "rs") };
   // The lens's state: 3 texels, f32 (texel 2 holds illuminance in lux, past fp16's range by day).
   const lensTex = tex(gpu, "lens", "rgba32float", 3, 1, "rso");
   const incBuf = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -970,7 +972,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
       };
       run(pTaa, taaGroups[flip], views.hist[flip], "taa");
       let src = flip;
-      if (cam.motionBlur) {
+      if (cam.motionBlur && FIT.motionBlur) {
         run(pMbVel, mbGroups.vel, views.mb.vel, "mb<");
         run(pMbTile, mbGroups.tile, views.mb.tile);
         run(pMbNb, mbGroups.nb, views.mb.nb);
