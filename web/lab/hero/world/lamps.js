@@ -45,6 +45,17 @@ import { EYE_CORE_DEG, VIEWER_PIXEL_DEG } from "../../../gfx/glare.js";
 import { KIND0, OPTICS, opticsWGSL } from "./luminaires.js";
 
 export const LAMP_FLOATS = 16;
+/**
+ * The gain on the light street, lot, wall and apron luminaires (the optic classes) throw on surfaces, for an exposure.
+ * The frame has one exposure, metered on the open sky's light (camera.js incidentExposure): at the end of twilight it
+ * rises past 1 per cd/m^2, where asphalt under 20 lx (IES RP-8 arterials; 0.10 x 20 / pi = 0.64 cd/m^2) is several
+ * times display white and every lit road is a white band. An eye adapts to the part of the scene it looks at, so
+ * lit asphalt is held to POOL.shown after exposure, as renderer.js holds lit faces (F.dbg.w), and the pools keep their shape and
+ * their ratios to each other. 1 until the exposure would pass it: nothing changes by day or early dusk. The lamps
+ * themselves (sprites), airfield fixtures and the aircraft's lamps are not touched. shown is CHOSEN.
+ */
+export const POOL = { luminance: 0.10 * 20 / Math.PI, shown: 0.10 };
+export const poolGain = (exposure) => Math.min(1, POOL.shown / (POOL.luminance * Math.max(exposure, 1e-9)));
 export const KIND = { lamp: 0, sprite: 1, surface: 2, rotating: 3, optic: KIND0, faa: 16, signal: 40, landing: 41 };
 /** kind for an FAA beam by name (photometry.js BEAM_ORDER: hirl, omni, threshold, end, centreline, touchdown, approach, flasher, given). */
 export const faaKind = (beam) => KIND.faa + Math.max(0, BEAM_ORDER.indexOf(beam));
@@ -62,7 +73,7 @@ const v4 = (a) => `vec4f(${a.map((x) => x.toFixed(2)).join(", ")})`;
 const NB = BEAM_ORDER.length;
 
 const COMMON = FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + /* wgsl */`
-struct LampU { p: vec4f, q: vec4f, r: vec4f }   // p: night 0..1, spill share, least pool radius px, surface gain; q: sprite gain, halo gain, show threshold, late 0..1; r: shadow steps, occluder thickness m, the canvas's height in CSS px (0 unknown), -
+struct LampU { p: vec4f, q: vec4f, r: vec4f }   // p: night 0..1, spill share, least pool radius px, surface gain; q: sprite gain, halo gain, show threshold, late 0..1; r: shadow steps, occluder thickness m, luminaires' surface gain (poolGain), the canvas's height in CSS px (0 unknown)
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<uniform> U: LampU;
 @group(0) @binding(2) var apT: texture_3d<f32>;
@@ -163,7 +174,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1)
   var Lc = E / (pxA * pxA * 2.0 * PI * sigma * sigma);             // cd/m^2 at the footprint's centre
   var sig = vec2f(0.0);                                            // a signal: 1, and what its core is limited to (display units)
   if (kind == ${KIND.signal}) {
-    let dpr = select(1.0, F.res.y / max(U.r.z, 1.0), U.r.z > 0.0);  // scene pixels a CSS pixel
+    let dpr = select(1.0, F.res.y / max(U.r.w, 1.0), U.r.w > 0.0);  // scene pixels a CSS pixel
     let pxV = min(pxA, ${(VIEWER_PIXEL_DEG * Math.PI / 180).toExponential(6)} / dpr);
     let s0 = max(0.65, 0.42 * dpr);
     let peak = ${SIGNAL_GAIN.toFixed(1)} * E / (pxV * pxV * 2.0 * PI * s0 * s0);
@@ -226,7 +237,7 @@ struct VOut {
   let kind = i32(fl.x + 0.5);
   let rel = curve(a.xyz - F.camPos.xyz);
   let d = length(rel);
-  let I = b.w * lampOn(a, fl) * U.p.w;
+  let I = b.w * lampOn(a, fl) * U.p.w * select(1.0, U.r.z, isOptic(kind));
   // Where the lamp's light on a 30 % surface (I / r^2 x 0.3 / pi, exposed) falls under the show threshold.
   var SM = OPT_SMAX;
   let boost = select(1.0, SM[clamp(kind - ${KIND0}, 0, OPT_N - 1)], isOptic(kind));
@@ -417,10 +428,10 @@ export default async function createLamps(ctx, shared) {
       targets = t;
       g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: t.g.depthView }, { binding: 1, resource: t.g.albedoView }, { binding: 2, resource: t.g.normalView }, { binding: 3, resource: t.g.matView }] });
     },
-    update() {
+    update(st) {
       UB.set([shared.env.night, num("lampspill", 0.03), high ? 2.5 : 1.0, mode === "sprite" ? 0 : num("lampgain", 1),
         mode === "surface" ? 0 : 1, num("lamphalo", 1), 0.003, shared.env.late ?? 0,
-        num("lampshadow", high ? 3 : 5), num("lampthick", 14), ctx.canvas?.clientHeight ?? 0, 0]);
+        num("lampshadow", high ? 3 : 5), num("lampthick", 14), Q.has("lamppool") ? num("lamppool", 1) : poolGain(st?.S?.exposure ?? 0), ctx.canvas?.clientHeight ?? 0]);
       device.queue.writeBuffer(ubuf, 0, UB);
     },
     encodeAfterLighting(enc, st, prof) {

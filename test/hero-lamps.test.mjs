@@ -34,3 +34,9 @@ test("on the path the PAPI goes to the shader as two red and two white signals, 
   shared.env.night = 1; airport.update({ eye });
   assert.deepEqual(read().map((u) => Math.round(u[7])), [750, 750, 1500, 1500]);
 });
+
+test("the road cap and the signal's pixel ratio have a uniform each, and the cap leaves the PAPI and landing lamp alone", () => {
+  assert.match(WGSL.sprite, /F\.res\.y \/ max\(U\.r\.w/); assert.doesNotMatch(WGSL.sprite, /U\.r\.z/);
+  assert.match(WGSL.volume, /select\(1\.0, U\.r\.z, isOptic\(kind\)\)/); assert.doesNotMatch(WGSL.volume, /U\.r\.w/);
+  for (const k of [KIND.signal, KIND.landing]) assert.ok(k >= KIND0 + OPTICS.length, "not a luminaire (isOptic)");
+});
