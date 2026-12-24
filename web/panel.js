@@ -18,21 +18,22 @@ const GAP = 6;
 
 /**
  * The controls, the same in every layout (README, "The interface"; 8-pt grid, every target at least 44 pt):
- *   quick     top left: Menu, autopilot          topright  top right: Systems sheet, pause
+ *   quick     top left: Menu, autopilot          topright  top right: (where the air can be chosen) weather, Systems sheet, pause
  *   brake, flaps (a 4-position selector: up, 10, 20, 30) along the bottom under the left thumb
  *   trim      a rocker (nose down above, nose up below) in the bottom right corner, under the right thumb
  *   lever     the throttle, a lever on the right edge above the trim rocker
  */
-export function controlRects(W, H, { top: T, right: R, bottom: B, left: L }) {
+export function controlRects(W, H, { top: T, right: R, bottom: B, left: L }, weather = false) {
   const top = T + GAP2;
   const quick = { x: L + GAP2, y: top, w: 44 + GAP2 + 52, h: 44, direction: "row" };
-  const topright = { x: W - R - GAP2 - (44 + GAP2 + 44), y: top, w: 44 + GAP2 + 44, h: 44, direction: "row" };
+  const tw = (weather ? 3 : 2) * (44 + GAP2) - GAP2, topright = { x: W - R - GAP2 - tw, y: top, w: tw, h: 44, direction: "row" };
   const rowH = 52, rowY = H - B - GAP2 - rowH;
   const trim = { x: W - R - GAP2 - 56, y: H - B - GAP2 - (2 * 44 + 4), w: 56, h: 2 * 44 + 4, direction: "column" };
   const brakeW = W - L - R < 360 ? 56 : 84;
   const brake = { x: L + GAP2, y: rowY, w: brakeW, h: rowH };
   // The flap selector: four cells of at most 72 pt (on a desktop it would otherwise stretch across the screen).
-  const flaps = { x: brake.x + brakeW + GAP2, y: rowY, w: Math.min(4 * 72, trim.x - GAP2 - (brake.x + brakeW + GAP2)), h: rowH };
+  // They end left of the trim's scale (18 pt, left of the rocker), and are never under a thumb's 44 pt.
+  const flaps = { x: brake.x + brakeW + GAP2, y: rowY, w: Math.min(4 * 72, Math.max(4 * 44, trim.x - 18 - 4 - (brake.x + brakeW + GAP2))), h: rowH };
   const thumbs = { x: brake.x, y: rowY, w: flaps.x + flaps.w - brake.x, h: rowH, direction: "row" };
   return { quick, topright, trim, brake, flaps, thumbs, top: top + 44 };
 }
@@ -47,12 +48,12 @@ const GAP2 = 8;
  * clear for the runway on final, `cy` the boresight's height (45 % down), where the status caption, the mode line (FMA)
  * and the annunciation go.
  */
-export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, dials = null, cy: cyIn = null }) {
+export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, bottom: 0, left: 0 }, instruments = true, sill: sillIn = null, panel3d = false, primary = null, dials = null, cy: cyIn = null, weather = false }) {
   const { top: T, right: R, bottom: B, left: L } = inset;
   const cy = cyIn ?? H * 0.45, cx = W / 2, portrait = H > W;
   const half = Math.min(90, W * 0.22);
   const runway = { x: cx - half, y: cy - 30, w: 2 * half, h: 30 + Math.min(140, H * 0.23) };
-  const C = controlRects(W, H, inset);
+  const C = controlRects(W, H, inset, weather);
   const base = { width: W, height: H, cy, runway, quick: C.quick, topright: C.topright, trim: C.trim, brake: C.brake, flaps: C.flaps, thumbs: C.thumbs, cockpit: null };
   // (14 pt short of its right edge: the trim rocker's scale stands left of the rocker, beside the strip's end.)
   const engineAbove = (rightEdge) => ({ x: L + GAP2, y: C.brake.y - GAP2 - 52, w: Math.min(rightEdge - 14 - (L + GAP2), 420), h: 52 });
@@ -61,8 +62,8 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
     // Portrait cockpit view: the dials on the airframe's panel under the sill, two rows of three; the engine strip under them.
     const sill = Math.max(sillIn, cy + 20);
     const held = { x: C.trim.x, y: sill + 10, w: 56, h: Math.max(44, C.trim.y - GAP2 - (sill + 10)) };
-    // Over the airplane's own panel the lever stands under the dials, so that it hides none of them; while a finger moves it, it has
-    // the whole height (`leverHeld`), and the finger moves it by as much as it travels, wherever on it the finger came down.
+    // Over the airplane's own panel the lever stands under the dials, so that it hides none of them, and stays there while a finger
+    // moves it: how far the finger goes for how much power is fly.js leverDrag's, not the strip's height.
     const foot = held.y + held.h, y = dials ? Math.min(Math.max(held.y, dials.bottom + GAP2), Math.max(held.y, foot - 72)) : held.y;
     const lever = { ...held, y, h: foot - y };
     const engine = engineAbove(lever.x - GAP2);
@@ -72,7 +73,7 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
     const dial = (i, row) => ({ x: left + i * (d + GAP2), y: top + row * (d + GAP2), w: d, h: d });
     const items = primary ? { ...primary, engine } : { airspeed: dial(0, 0), attitude: dial(1, 0), altimeter: dial(2, 0), turn: dial(0, 1), heading: dial(1, 1), vsi: dial(2, 1), engine };
     const clear = { x: runway.x, y: runway.y, w: runway.w, h: Math.max(10, sill - runway.y) };
-    return { ...base, kind: "cockpit", runway: clear, lever, leverHeld: dials ? held : null, hub: dials?.hub ?? null, items, items3d: !!primary, fma, annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: L + GAP2 + 2, y: sill - 12 } };
+    return { ...base, kind: "cockpit", runway: clear, lever, hub: dials?.hub ?? null, items, items3d: !!primary, fma, annunciate: { x: cx, y: C.top + GAP2 + 24 + GAP2 }, status: { x: L + GAP2 + 2, y: sill - 12 } };
   }
   // The throttle: on the right edge, above the trim rocker; in portrait below the altitude tape, in landscape the full
   // height from the top bar.
@@ -106,7 +107,9 @@ export function layoutPanel({ width: W, height: H, inset = { top: 0, right: 0, b
   const arcHalf = Math.max(40, Math.min(100, cx - (speedTape.x + speedTape.w + GAP2), altitudeTape.x - GAP2 - cx));
   const bankArc = { x: cx - arcHalf, y: runway.y - 4 - 78, w: 2 * arcHalf, h: 78 };
   const engineRight = portrait ? lever.x - GAP2 : runway.x - GAP2;
-  const engine = portrait ? engineAbove(engineRight) : { x: speedTape.x + speedTape.w + GAP2, y: C.brake.y - GAP2 - 52, w: Math.min(300, engineRight - (speedTape.x + speedTape.w + GAP2)), h: 52 };
+  // On its side: right of the speed tape, and of the caption under the tape (180 pt) where that comes down to the strip.
+  const low = C.brake.y - GAP2 - 52, engineLeft = tapeY + tapeH + 22 > low ? L + 2 * GAP2 + 180 : speedTape.x + speedTape.w + GAP2;
+  const engine = portrait ? engineAbove(engineRight) : { x: engineLeft, y: low, w: Math.min(300, engineRight - engineLeft), h: 52 };
   const items = { speedTape, altitudeTape, vsiScale: vsi, headingStrip: strip, bankArc, engine };
   if (bankArc.y < strip.y + strip.h + GAP2) delete items.bankArc;      // no room between the heading strip and the view
   // The annunciation line: its own row under the mode line (pills 24 pt) in portrait; in landscape above the thumb row.

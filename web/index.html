@@ -91,6 +91,8 @@
     top:calc(env(safe-area-inset-top,0px) + 145px); display:grid; gap:6px; width:210px; color:#f4f6f8; }
   #training.tapes:not(.jet) { left:calc(env(safe-area-inset-left,0px) + 90px); }
   #pilotSeat.tapes { left:calc(50% + 174px) !important; transform:none !important; }
+  /* Upright, between the two groups of buttons at the top; with the flight display, under its rows. */
+  .portrait #pilotSeat:not(.tapes) { left:calc(50% - 22px) !important; max-width:calc(100% - 276px); padding:0 6px; }
   @media (max-width:980px) {
     #pilotSeat.tapes { left:50% !important; top:calc(env(safe-area-inset-top,0px) + 54px) !important; transform:translateX(-50%) !important; }
   }
@@ -318,7 +320,8 @@
   <button id="menuBtn" class="icon" aria-label="Menu: time, start, view, graphics, layers, replay, log, reset" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <button id="ap" aria-label="Autopilot: a program written in Tape holds heading and pitch">AP</button>
 </div>
-<div id="topright" class="group" role="toolbar" aria-label="Systems and pause">
+<div id="topright" class="group" role="toolbar" aria-label="Weather, systems and pause">
+  <button id="wxToggle" class="icon" hidden aria-label="Weather: the day's reports, and flying a station's weather of today" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.8 5.8 0 0 0 6.5 9.6 4.5 4.5 0 0 0 7 18.5z"/></svg></button>
   <button id="sysBtn" class="icon" aria-label="Systems: mixture, carburettor heat, magnetos, fuel selector, starter, engine and electrical readings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M5.5 18.5l2.1-2.1M16.4 7.6l2.1-2.1"/></svg></button>
   <button id="pause" class="icon" aria-label="Pause or resume the flight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></button>
 </div>

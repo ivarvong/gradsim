@@ -943,8 +943,9 @@ pixels.
 - **Annunciations**: one line under the heading strip, colour-coded, shown for 7 s when a condition begins, announced again
   if it returns (hud-status.js annunciator; strikes are events with a time). The mode line (autopilot, PAUSED, REPLAY) in
   pills under the menu button.
-- **Controls**: Menu, AP, Systems and Pause at the top; brake and the flap lever's four detents under the left thumb; the
-  trim rocker (with its scale) and the throttle lever (detents each quarter, the percentage on the knob) under the right.
+- **Controls**: Menu, AP, weather, Systems and Pause at the top; brake and the flap lever's four detents under the left thumb; the
+  trim rocker (with its scale) and the throttle lever (detents each quarter, the percentage on the knob, and beside
+  the thumb while it moves; docs/phone-picture.md) under the right.
   The Systems sheet: mixture, carburettor heat, magnetos, starter (held), fuel selector, as switches with states, and the
   readings. The briefing is a sheet with a Fly button; the data's credits are under Menu, About.
 - The SR-71's switches take the flap selector's place in the thumb row; its own text readout is unchanged.

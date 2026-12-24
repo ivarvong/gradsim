@@ -25,6 +25,18 @@ export async function place(sim, name, { hold, fly, finger = null }) {
 export async function facts(sim, W, H) {
   const layout = sim.layout(), hands = sim.hands(), s = sim.core.snapshot(), rects = hudRects(layout, W, H, hands);
   for (const k of ["airspeed", "attitude", "altimeter", "turn", "heading", "vsi"]) delete rects[k];     // the instruments themselves
-  return { hands, overlays: { ...rects, indicatorSquare: { ...square(indicatorRect(layout, W, H, hands)) } }, sill: layout.sill, quick: layout.quick, state: { agl: s.agl / FT, roll: s.roll / D, heading: s.heading / D, kias: s.indicated_airspeed / KT } };
+  // A button the layout doesn't know of stands on the page all the same: in a browser every one that shows is asked where it is.
+  for (const el of document.querySelectorAll("button")) {
+    const b = el.getBoundingClientRect(), css = getComputedStyle(el);
+    if (!b.width || css.visibility === "hidden" || b.x >= W || b.y >= H || b.right <= 0 || b.bottom <= 0) continue;
+    if (!Object.values(rects).some((r) => r.x - 1 <= b.x && r.y - 1 <= b.y && r.x + r.w + 1 >= b.right && r.y + r.h + 1 >= b.bottom)) rects[`button ${el.id || el.textContent.trim()}`] = { x: b.x, y: b.y, w: b.width, h: b.height };
+  }
+  return { hands, overlays: { ...rects, indicatorSquare: square(indicatorRect(layout, W, H, hands)) }, crowded: crowded(rects), sill: layout.sill, quick: layout.quick, state: { agl: s.agl / FT, roll: s.roll / D, heading: s.heading / D, kias: s.indicated_airspeed / KT } };
 }
 const square = (r) => ({ x: r.x, y: r.y, w: r.size, h: r.size });
+/** Which of them lie over each other, by name: two controls in one place, or one over a figure. */
+export function crowded(rects) {
+  const all = Object.entries(rects), out = [];
+  all.forEach(([a, p], i) => { for (const [b, q] of all.slice(i + 1)) if (Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) > 1 && Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y) > 1) out.push(`${a} and ${b}`); });
+  return out;
+}

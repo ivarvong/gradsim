@@ -71,7 +71,8 @@ def check_geometry(name, g, portrait):
     # Whose hands (fly.js handsAfter; before any input a coarse pointer is a finger): a finger has all eleven buttons and
     # the lever; the keys have the four at the top and nothing over the panel. Was 11 everywhere.
     touch = g["hands"] == "touch"
-    assert len(g["buttons"]) == (11 if touch else 4), (name, g["hands"], g["buttons"])
+    # One more, the weather, for an airplane whose air can be chosen (panel.js controlRects: a group of three at the top right).
+    assert len(g["buttons"]) == (11 if touch else 4) + (l["topright"]["w"] > 100), (name, g["hands"], g["buttons"])
     for b in g["buttons"]:
         assert b["w"] >= 44 and b["h"] >= 44, f"{name}: button {b['id']} is {b['w']:.0f} x {b['h']:.0f}, under 44 pt"
         assert 0 <= b["x"] and b["x"] + b["w"] <= g["viewport"]["w"] and 0 <= b["y"] and b["y"] + b["h"] <= g["viewport"]["h"], (name, b)

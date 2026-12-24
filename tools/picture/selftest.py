@@ -39,7 +39,7 @@ def blur(a, r):
 
 def main(folder):
     geo = json.load(open(os.path.join(folder, "geometry.json"))); art = J.load_art(folder, geo)
-    name = sorted(f for f in os.listdir(folder) if f.endswith(".json") and f[-7:-5] in ("-0", "-1", "-2", "-3"))[0]; meta = {**json.load(open(os.path.join(folder, name))), "overlays": {}, "errors": []}; dpr = meta["dpr"]
+    name = sorted(f for f in os.listdir(folder) if f.endswith(".json") and f[-7:-5] in ("-0", "-1", "-2", "-3"))[0]; meta = {**json.load(open(os.path.join(folder, name))), "overlays": {}, "crowded": [], "errors": []}; dpr = meta["dpr"]
     good = drawing(geo, art, dpr); H, W = good.shape; yy, xx = np.mgrid[0:H, 0:W]; glare = geo["glare"] * dpr
     screen = good.copy(); m = (yy > 0.2 * H) & (yy < glare - 20); screen[m] *= 1 + 0.35 * np.sign(np.sin(xx[m] * 2.4) * np.sin(yy[m] * 2.4))
     asi = next(f for f in geo["faces"] if f["name"] == "asi"); xs = [p[0] for p in asi["outline"]]; ys = [p[1] for p in asi["outline"]]
@@ -48,6 +48,7 @@ def main(folder):
     coarse = drawing(geo, art, dpr * 0.5, sub=1); steps = coarse[np.minimum(yy // 2, coarse.shape[0] - 1), np.minimum(xx // 2, coarse.shape[1] - 1)]
     cases = [("a good drawing", good, meta, geo, set()), ("a screen of dots over the hills", screen, meta, geo, {"dots"}), ("no smoothing", steps, meta, geo, {"edges"}),
              ("out of focus", blur(good, 2 * dpr / 3), meta, geo, {"blurred"}), ("a lever over a dial", good, {**meta, "overlays": lever}, geo, {"covered"}),
+             ("a button over the throttle", good, {**meta, "crowded": ["button wxToggle and lever"]}, geo, {"crowded"}),
              ("a black picture", good * 0, meta, geo, {"missing", "empty"}), ("the renderer gave up", good, {**meta, "errors": ["draw failed"]}, geo, {"errors"})]
     failed = 0
     for title, lin, m, g, want in cases:

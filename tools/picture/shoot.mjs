@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import * as nodeModule from "node:module";
 import { VIEWS, place, facts } from "./views.mjs";
+import { paintButtons } from "./buttons.js";
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i < 0 ? d : process.argv[i + 1]; };
 const [W, H, dpr] = arg("size", "440x796x3").split("x").map(Number), out = arg("out", "out/picture"), kind = arg("renderer", "webgl"), phone = arg("device", W < 600 || H < 600 ? "phone" : "desktop") === "phone";
@@ -47,7 +48,10 @@ for (const name of views) {
     }
     const picture = kind === "webgpu" ? await host.readTexture(scene.gpuContext.d.device, scene.gpuContext.getCurrentTexture()) : scene.gl.picture();
     const id = `${name}-${step}`;
-    host.writePng(`${out}/${id}.png`, picture, [$("inst").real, $("c").real]);
+    // With the page's buttons on it, as a visitor has it. (The WebGL pictures are the record of the old page: without.)
+    const buttons = host.Path2D && new OffscreenCanvas(W * dpr, H * dpr);
+    if (buttons) { const g = buttons.getContext("2d"); g.scale(dpr, dpr); paintButtons(g, sim.layout(), { W, H, hands: sim.hands(), make: (p) => new host.Path2D(p), flaps: Math.round(sim.controls().flown.flaps / 10) || 0 }); }
+    host.writePng(`${out}/${id}.png`, picture, [$("inst").real, $("c").real, buttons]);
     writeFileSync(`${out}/${id}.json`, JSON.stringify({ view: name, step, label: was.label, renderer: sim.renderer(), device: sim.device(), dpr, errors, ...await facts(sim, W, H) }));
     log(id, was.label, "frames", n + 1, unsettled().join() || "settled");
   }
