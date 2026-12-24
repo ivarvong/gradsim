@@ -8,6 +8,8 @@
 //           Lommel-Seeliger over its lit part (no limb darkening at full, a soft terminator), so scaled that the disc sums to
 //           Krisciunas and Schaefer's illuminance at its phase (gfx/moon.js). By night the light the scene is lit by is the
 //           Moon's (renderer.js lightOf); its disc is this one's, not the lighting pass's round one (F.pad1.x).
+//           An eye settled on the night still sees the seas on a full Moon, which one exposure for the whole picture burns out: the
+//           disc is held to FACE of white where it is large enough to have a face, and to a glare of 4 where it is a lamp in the sky.
 import { shader } from "./gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL } from "./shaders/common.js";
 import { equatorialToScene, julianDay, parseStars, starVertices } from "../../gfx/stars.js";
@@ -35,6 +37,7 @@ fn through(dir: vec3f) -> vec3f { return transLut(transT, lin, max((F.camPos.y -
 /** A sprite's corner about a direction: the far plane (reversed depth: 0), so whatever stands in front hides it. */
 fn corner(vi: u32) -> vec2f { return vec2f(f32(vi & 1u), f32((vi >> 1u) & 1u)) * 2.0 - 1.0; }
 const RPX: f32 = 3.0;
+const FACE: f32 = 0.6;
 @vertex fn star(@builtin(vertex_index) vi: u32, @location(0) at: vec3f, @location(1) lux: f32, @location(2) rgb: vec3f) -> VOut {
   let dir = K.x.xyz * at.x + K.y.xyz * at.y + K.z.xyz * at.z;
   let clip = F.viewProj * vec4f(dir, 0.0); let q = corner(vi) * RPX;
@@ -49,7 +52,9 @@ const RPX: f32 = 3.0;
 @vertex fn moon(@builtin(vertex_index) vi: u32) -> VOut {
   let dir = K.moon.xyz; let right = normalize(cross(dir, vec3f(0.0, 1.0, 0.0))); let up = cross(right, dir); let grow = 1.0 + 2.0 * F.proj.y / F.res.y / K.moon.w;
   let q = corner(vi) * grow; let clip = F.viewProj * vec4f(dir + (right * q.x + up * q.y * K.mx.w) * K.moon.w, 0.0);
-  var o: VOut; o.pos = vec4f(clip.xy, 0.0, clip.w); o.q = q; o.color = through(dir) * K.sun.w * F.sunE.w;
+  let color = through(dir) * K.sun.w * F.sunE.w;
+  let most = mix(4.0, FACE, smoothstep(6.0, 40.0, K.moon.w * F.proj.y * F.res.y * 0.5));   // by its radius in pixels
+  var o: VOut; o.pos = vec4f(clip.xy, 0.0, clip.w); o.q = q; o.color = color * min(1.0, most / max(0.5 * dot(color, vec3f(0.2126, 0.7152, 0.0722)), 1e-9));
   return o;
 }
 @fragment fn moonlight(i: VOut) -> @location(0) vec4f {
@@ -113,6 +118,15 @@ export async function createStars(gpu, frameBuffer, atmo, catalogue, moonMap = n
         K.set([body[0], body[1], body[2], tall / radius, body[3], body[4], body[5], mean ? 1 / mean : 0, body[6], body[7], body[8], 0], 20);
       }
       if (night || moonUp) device.queue.writeBuffer(buffer, 0, K);
+    },
+    /** The exposure at which the Moon's face is just short of white, for a view { dir, tanY, height } that is about the Moon; Infinity for any other. */
+    faceExposure({ dir, tanY, height }) {
+      if (!moonUp) return Infinity;
+      const px = K[15] / tanY * height / 2, off = Math.acos(Math.min(1, K[12] * dir[0] + K[13] * dir[1] + K[14] * dir[2]));
+      const about = Math.min(1, Math.max(0, (px - 25) / 60)) * (off < Math.atan(tanY) ? 1 : 0);
+      if (!about) return Infinity;
+      const air = Math.exp(-0.15 / Math.max(K[13] + 0.025, 0.025));   // what the air leaves of it, roughly (the shader holds the rest)
+      return 0.6 / (0.5 * K[19] * air) / about ** 2;
     },
     draw(pass) {
       if (!moonUp && !(night && vertices)) return;

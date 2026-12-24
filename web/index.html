@@ -529,7 +529,8 @@ else try {
     const { runOrbit } = await import("./orbit-page.js");
     await runOrbit({ scene, sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c") });
     showNotice({ above: document.getElementById("orbBar") });
-  } else if (scene.kind === "observe") {
+  } else if (scene.kind === "observe" && scene.place === "conus") turnAway("sky");
+  else if (scene.kind === "observe") {
     document.documentElement.dataset.theme = "dark";
     const { runObserver } = await import("./observer-page.js");
     await runObserver({ params: new URLSearchParams(location.search), scene, sceneCanvas: document.getElementById("scene"), touch: document.getElementById("c"), showMsg });

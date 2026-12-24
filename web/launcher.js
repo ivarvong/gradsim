@@ -21,6 +21,22 @@ fn fly(p: vec2f) -> vec3f {
   let body = ramp(0.018, 0.0, length(q * vec2f(0.45, 1.6)));
   return mix(col, vec3f(0.93, 0.95, 0.97), clamp(wing + body, 0.0, 1.0));
 }
+fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn watch(p: vec2f) -> vec3f {
+  var col = mix(vec3f(0.10, 0.05, 0.08), vec3f(0.02, 0.03, 0.08), ramp(-0.4, 0.6, p.y)) + vec3f(0.55, 0.28, 0.15) * exp(-8.0 * max(p.y + 0.35, 0.0));
+  for (var i = 0; i < 40; i++) {
+    let s = (vec2f(hash(vec2f(f32(i), 1.3)), hash(vec2f(f32(i), 2.7))) * 2.0 - 1.0) * vec2f(c.res.x / c.res.y, 1.0);
+    col += vec3f(0.9) * ramp(0.012, 0.0, length(p - s * 0.85)) * (0.4 + 0.6 * hash(s));
+  }
+  let m = length(p - vec2f(0.28, 0.12)); col = mix(col, vec3f(0.95, 0.86, 0.70), ramp(0.09, 0.075, m)) + vec3f(0.25, 0.18, 0.10) * exp(-9.0 * m);
+  // Towers against it, a window lit here and there.
+  let k = floor((p.x + 2.0) * 13.0); let h = -0.42 + 0.34 * hash(vec2f(k, 7.0)) * hash(vec2f(k, 3.0));
+  if (p.y < h) {
+    let w = floor(p * vec2f(78.0, 60.0));
+    col = vec3f(0.015, 0.017, 0.03) + vec3f(1.0, 0.72, 0.38) * 0.75 * step(0.78, hash(w)) * step(0.3, fract((p.x + 2.0) * 78.0)) * step(0.4, fract((p.y + 2.0) * 60.0));
+  }
+  return col;
+}
 fn coast(p: vec2f) -> vec3f {
   let r = length(p);
   let ground = mix(vec3f(0.05, 0.18, 0.28), vec3f(0.02, 0.05, 0.10), ramp(-0.1, 0.35, p.x * 0.6 + p.y));
@@ -33,6 +49,7 @@ fn coast(p: vec2f) -> vec3f {
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let p = (vec2f(at.x, c.res.y - at.y) - 0.5 * c.res) / c.res.y;
   if (c.mode < 0.5) { return vec4f(fly(p), 1.0); }
+  if (c.mode < 1.5) { return vec4f(watch(p), 1.0); }
   return vec4f(coast(p), 1.0);
 }`;
 
@@ -64,7 +81,7 @@ const STYLE = `
   #launcher .mark { display: flex; align-items: center; gap: 10px; font: 700 13px/1 var(--font); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
   #launcher h1 { font: 700 40px/1.05 var(--font); margin: 0; letter-spacing: -0.03em; }
   #launcher .lede { margin: 0; max-width: 38em; color: var(--dim); font: 500 17px/1.45 var(--font); }
-  #launcher .cards { max-width: 1080px; width: 100%; margin: 0 auto; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  #launcher .cards { max-width: 1080px; width: 100%; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
   #launcher article.card { display: flex; flex-direction: column; gap: 12px; min-height: 44px;
     background: var(--surface); border: 1px solid var(--hair); border-radius: 18px; padding: 10px; overflow: hidden;
     -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
@@ -110,7 +127,7 @@ export async function runLauncher({ catalog }) {
     <header>
       <div class="mark">${ICON}<span>gradsim</span></div>
       <h1>A physics simulator.</h1>
-      <p class="lede">One deterministic kernel. Airplane mode is a vehicle on it. Orbit is the kernel with nothing else in the way.</p>
+      <p class="lede">One deterministic kernel. Airplane mode is a vehicle on it. The sky is a place and a time. Orbit is the kernel with nothing else in the way.</p>
     </header>
     <div class="cards"></div>
     <footer>Integer ticks. The same inputs, the same bits. Ephemeris ${catalog.ephemeris.usable[0].slice(0, 10)} to ${catalog.ephemeris.usable[1].slice(0, 10)}. Public data.
@@ -120,7 +137,10 @@ export async function runLauncher({ catalog }) {
     { mode: 0, light: 0.15, kicker: "Airplane", title: "Fly", href: "?mode=flight",
       text: "Cessna 172P at Westchester, or the SR-71A at Beale. The flight model is unchanged.",
       chips: [["?mode=flight&place=hpn", "Westchester"], ["?mode=flight&place=kbab", "Beale"], ["?mode=flight&vehicle=sr71&place=kbab", "SR-71A"]] },
-    { mode: 1, light: 0, kicker: "Orbit", title: "Coast", href: "?mode=orbit",
+    { mode: 1, light: 0, kicker: "Sky", title: "Watch", href: "?place=nyc",
+      text: "An eye, a bearing, a clock. New York from One World Trade Center, or the sky over an airport.",
+      chips: [["?place=nyc", "New York"], ["?preset=wtc-moonrise-2026-12-23", "A moonrise"], ["?place=kjac", "Jackson Hole"]] },
+    { mode: 2, light: 0, kicker: "Orbit", title: "Coast", href: "?mode=orbit",
       text: "Place a craft, set a velocity, watch the orbit. A Hohmann burn raises the far side. Replay is bit-exact.",
       chips: [["?mode=orbit", "400 km"], ["?mode=orbit&setup=hohmann", "Hohmann"]] },
   ];

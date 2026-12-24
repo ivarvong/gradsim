@@ -602,9 +602,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
     depthStencilAttachment: { view: g.depthView, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
   });
 
-  let splitNow = false, tail = null;
+  let splitNow = false, tail = null, lastCam = null;
   /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
   function render(v) {
+    lastCam = v.cam;
     const st = updateUniforms(v), { g, lighting, post } = T, ac = airframeIn(v.mode, st.fs) && !SKIP.has("aircraft");
     st.S = S; st.light = light; st.mode = v.mode; st.cascades = cascades;
     for (const m of MODS) m.update?.(st);
@@ -740,6 +741,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     // Incident-light metering (camera.js incidentExposure, ISO 2720 C = 250): keyed to the illuminance at the camera,
     // the reflected target above only corrects it (+-1 EV at most), so bright cumulus stays white. ?meter=hist: reflected only.
     if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev, N);
+    if (stars && lastCam) target = Math.min(target, stars.faceExposure({ dir: lastCam.dir, tanY: lastCam.tanY ?? Math.tan(lastCam.fov / 2), height: T.oh }));   // a telescope on the Moon
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
     if (snapExposure) { instant = true; snapExposure = false; }
     S.exposure = instant ? target : post.adapt ? post.adapt(S.exposure, target) : S.exposure * (target / S.exposure) ** 0.25;   // camera.js adapt: light and dark rates differ

@@ -106,7 +106,8 @@ export const NEW_YORK = { ...NORTHEAST, name: "new-york", note: "Brick walk-ups 
   facade: { ...FACADE,
     house: { ...FACADE.house, floorH: 3.0, bay: 2.1, blank: 0.04 },
     apartment: { ...FACADE.apartment, bay: 2.7, win: [1.3, 0.5, 0.28], blank: 0.03 },
-    office: { ...FACADE.office, win: [9, 0.66, 0.16] } },
+    office: { ...FACADE.office, win: [9, 0.66, 0.16], night: [0.32, 0.12, 0.42, 0] },   // lamps left on, floor by floor, warmer than daylight
+    retail: { ...FACADE.retail, night: [0.6, 0.1, 0.5, 0] }, industrial: { ...FACADE.industrial, night: [0.15, 0.06, 0.6, 0] }, institutional: { ...FACADE.institutional, night: [0.16, 0.04, 0.5, 0] } },
   cladding: { ...NORTHEAST.cladding,
     house: [{ w: 6, mat: "brick", colours: [RED, UMBER, UMBER, SAND] }, { w: 2, mat: "stucco", colours: [SAND, ASH] }, { w: 3, mat: "lap", colours: [CREAM, GREY, ASH, TAN] }],
     apartment: [{ w: 9, mat: "brick", colours: [RED, UMBER, SAND, SAND, STONE, ASH, SOOT] }, { w: 3, mat: "panel", colours: [STONE, ASH] }],
