@@ -16,8 +16,7 @@ export async function place(sim, name, { hold, fly, finger = null }) {
   sim.scene(false);
   if (v.start) sim.start(v.start); else sim.view(v.view);
   sim.pause(false);
-  if (v.full) await hold("KeyW", v.full); else if (v.bank) { await hold(v.bank, v.held); await fly(1); } else await fly(0.1);
-  // (A second after the bank for the yoke to come back: turned over, its arm stands in front of the dials.)
+  if (v.full) await hold("KeyW", v.full); else if (v.bank) await hold(v.bank, v.held); else await fly(0.1);
   // The page shows a finger's controls to whoever touched it last, and the keys above were not a finger.
   if (finger) finger();
   sim.pause(true); sim.camera({ mode: "cockpit", yaw: 0, pitch: 0 });
