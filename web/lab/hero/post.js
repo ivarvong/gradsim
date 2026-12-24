@@ -110,15 +110,24 @@ fn histCR(uv: vec2f) -> vec3f {
   // Less history where the centre sample is well covered this frame (keeps upsampled detail crisp).
   // In the seat at reduced scale, prefer a jitter phase that actually
   // sampled this output pixel. Keep moving needles responsive and cuts exact.
-  if (panel && blend < 1.0) {
-    // Below two thirds of the size a pixel's own sample comes every fourth frame or later: weighed as at full size, the last
-    // two or three would be all it holds, and an edge at rest comes out as a row of teeth. Weigh each less, keep more of them.
-    let confidence = clamp(wsum * kernel / PI, 0.18, 2.5) * mix(min(0.35, 1.4 * F.proj.z * F.proj.z), 1.0, smoothstep(0.45, 0.75, F.proj.z));
-    let stationary = 1.0 - smoothstep(0.05, 0.8, length(mv * F.outRes.xy));
-    blend *= mix(1.0, confidence, stationary * (1.0 - smoothstep(0.6, 1.0, F.proj.z)));
+  var held = 1.0;
+  let near = clamp(wsum * kernel / PI, 0.18, 2.5);
+  let still = select(0.0, 1.0, panel) * (1.0 - smoothstep(0.05, 0.8, length(mv * F.outRes.xy)));
+  // Below two thirds of the size (a phone) a pixel's own sample comes every fourth to eighth frame: blended by a fixed share, the last two
+  // or three are all it holds, and an edge at rest comes out as a row of teeth. There the history's alpha counts the samples it holds, each
+  // by how near it fell, up to one whole round of the jitter (renderer.js), and a new one is weighed against them.
+  let low = still * (1.0 - smoothstep(0.55, 0.75, F.proj.z));
+  if (blend < 1.0) {
+    blend *= mix(1.0, near, still * (1.0 - smoothstep(0.6, 1.0, F.proj.z)));
+    if (low > 0.0) {
+      let fresh = clamp(wsum * kernel / PI, 0.02, 4.0);
+      let before = min(textureSampleLevel(histT, lin, huv, 0.0).a, min(64.0, 8.0 / (F.proj.z * F.proj.z)));
+      blend = mix(blend, fresh / (before + fresh), low);
+      held = mix(1.0, before + fresh, low);
+    }
   }
   let outc = mix(h, cur, blend);
-  return vec4f(max(itm(outc), vec3f(0.0)), 1.0);
+  return vec4f(max(itm(outc), vec3f(0.0)), held);
 }`;
 
 // ---- the camera's own uniform (post.js writes it every frame from S.camera) ----

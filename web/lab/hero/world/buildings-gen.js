@@ -455,3 +455,26 @@ export function polyProps(poly, rec, style, out) {
   const e = [ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]];
   rooftop(out, pt, Math.atan2(-e[1], e[0]), area, name, poly.top - p.y0, rec, (k) => hash(p.rand, k), p.wall, p.clutter);
 }
+
+/** Boxes as polyProps wrote them (`n` numbers each: x, y, z, yaw, half sizes...), put in order of `size`-metre cells: { data, cells: [{ first,
+ *  count, centre, radius }] }. A box with nowhere to stand (y = -100 km) is left out. Pure. */
+export function cellsOf(boxes, n = BOX_FLOATS, size = 1024) {
+  const by = new Map();
+  for (let k = 0; k < boxes.length; k += n) {
+    if (boxes[k + 1] < -9e4) continue;
+    const key = Math.floor(boxes[k + 2] / size) * 4096 + Math.floor(boxes[k] / size), list = by.get(key);
+    if (list) list.push(k); else by.set(key, [k]);
+  }
+  let first = 0; const cells = [], count = [...by.values()].reduce((s, l) => s + l.length, 0), data = new Float32Array(count * n);
+  for (const key of [...by.keys()].sort((a, b) => a - b)) {
+    const list = by.get(key), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    list.forEach((k, i) => {
+      const reach = Math.hypot(boxes[k + 4], boxes[k + 5], boxes[k + 6]) * 2;
+      for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], boxes[k + a] - reach); hi[a] = Math.max(hi[a], boxes[k + a] + reach); }
+      for (let q = 0; q < n; q++) data[(first + i) * n + q] = boxes[k + q];
+    });
+    cells.push({ first, count: list.length, centre: lo.map((v, a) => (v + hi[a]) / 2), radius: Math.hypot(...lo.map((v, a) => hi[a] - v)) / 2 });
+    first += list.length;
+  }
+  return { data, cells };
+}

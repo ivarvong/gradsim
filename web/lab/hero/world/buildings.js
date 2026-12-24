@@ -19,7 +19,7 @@ import { BUILDING_WGSL, KIND } from "./buildings-wgsl.js";
 import { styleFor, facadeRows, ARCH } from "./buildings-style.js";
 import { tableOf } from "./table.js";
 import { loadRoofs, loadRoofMat, loadStreets } from "./buildings-data.js";
-import { INST_FLOATS, REC_FLOATS, BOX_FLOATS, shellTemplate, boxTemplate, groupParts, styleBuilding, writeInstance, writeRecord, propsFor, polyMesh, polyProps } from "./buildings-gen.js";
+import { INST_FLOATS, REC_FLOATS, BOX_FLOATS, shellTemplate, boxTemplate, groupParts, styleBuilding, writeInstance, writeRecord, propsFor, polyMesh, polyProps, cellsOf } from "./buildings-gen.js";
 
 export { WGSL } from "./buildings-wgsl.js";
 
@@ -130,7 +130,7 @@ export default async function buildings(ctx, shared) {
   const ownedInst = airportOwned.map((k) => inst.slice(k * INST_FLOATS, (k + 1) * INST_FLOATS));
   inst = recs = null;
   const meshBuf = MI.length ? { v: buf(meshV, VB), i: buf(new Uint32Array(MI), IB), n: MI.length } : null;
-  const polyBoxBuf = polyBoxes.length ? { v: buf(new Float32Array(polyBoxes), VB), n: polyBoxes.length / BOX_FLOATS } : null;
+  const polyBox = cellsOf(polyBoxes, BOX_FLOATS), polyBoxBuf = polyBoxes.length ? { v: buf(polyBox.data, VB), cells: polyBox.cells } : null;
   const UD = new Float32Array(8 + 8 * 16); UD.set(facadeRows(style), 8);
   const uBuf = device.createBuffer({ size: UD.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   // The facade table once (the per-frame write below covers only the first 8 floats: occupancy and north). Without this
@@ -178,6 +178,18 @@ export default async function buildings(ctx, shared) {
   let eye = [0, 0, 0], planes = [], pxAngle = 4e-4, richR = 2500, propR = 5000, frames = 0, lastEye = null;
   const outside = (c) => { for (const p of planes) if (p[0] * c.centre[0] + p[1] * c.centre[1] + p[2] * c.centre[2] + p[3] < -c.radius) return true; return false; };
   const distTo = (c) => Math.max(0, Math.hypot(c.centre[0] - eye[0], c.centre[1] - eye[1], c.centre[2] - eye[2]) - c.radius);
+
+  // The outlined buildings' parapets and roof plant, 71,000 boxes over the whole region: only the cells that can be seen.
+  function drawCells(pass, seen) {
+    let first = 0, count = 0;
+    for (const c of polyBoxBuf.cells) {
+      if (!seen(c)) continue;
+      if (count && first + count !== c.first) { pass.drawIndexed(tpl.box.n, count, 0, 0, first); count = 0; }
+      if (!count) first = c.first;
+      count += c.count;
+    }
+    if (count) pass.drawIndexed(tpl.box.n, count, 0, 0, first);
+  }
 
   // Neighbouring visible chunks with the same template occupy consecutive
   // instances. Preserve their order and split only at a gap or a LOD boundary.
@@ -238,7 +250,7 @@ export default async function buildings(ctx, shared) {
       }
       if (meshBuf) { pass.setPipeline(meshP.main); pass.setVertexBuffer(0, meshBuf.v); pass.setIndexBuffer(meshBuf.i, "uint32"); pass.drawIndexed(meshBuf.n); }
       pass.setPipeline(boxP.main); pass.setVertexBuffer(0, tpl.box.v); pass.setIndexBuffer(tpl.box.i, "uint16");
-      if (polyBoxBuf) { pass.setVertexBuffer(1, polyBoxBuf.v); pass.drawIndexed(tpl.box.n, polyBoxBuf.n); }
+      if (polyBoxBuf) { pass.setVertexBuffer(1, polyBoxBuf.v); drawCells(pass, (c) => !outside(c) && distTo(c) <= propR); }
       for (const c of vis) { if (!c.props?.n || distTo(c) > propR) continue; pass.setVertexBuffer(1, c.props.v); pass.drawIndexed(tpl.box.n, c.props.n); stats.propsDrawn += c.props.n; }
     },
     drawShadow(pass, k, cascade, st) {
@@ -258,7 +270,7 @@ export default async function buildings(ctx, shared) {
       if (meshBuf) { pass.setPipeline(meshP.shadow); pass.setVertexBuffer(0, meshBuf.v); pass.setIndexBuffer(meshBuf.i, "uint32"); pass.drawIndexed(meshBuf.n); }
       if (texel < 0.7) {
         pass.setPipeline(boxP.shadow); pass.setVertexBuffer(0, tpl.box.v); pass.setIndexBuffer(tpl.box.i, "uint16");
-        if (polyBoxBuf) { pass.setVertexBuffer(1, polyBoxBuf.v); pass.drawIndexed(tpl.box.n, polyBoxBuf.n); }
+        if (polyBoxBuf) { pass.setVertexBuffer(1, polyBoxBuf.v); drawCells(pass, reach); }
         for (const c of vis) { if (!c.props?.n) continue; pass.setVertexBuffer(1, c.props.v); pass.drawIndexed(tpl.box.n, c.props.n); }
       }
     },

@@ -27,7 +27,7 @@
 // front of each full-resolution pixel (none before the front, 1 - exp(-(z - front) / (mean - front)) after: exact
 // for a uniform cloud about the camera). So the history never sees the aircraft, nothing ghosts when it crosses, and
 // thin geometry (struts, antennas) costs nothing. The limit of that model is stated in the lab notes.
-import { FIT } from "../fit.js";
+import { FIT, FIT_NAME } from "../fit.js";
 import { fullscreenPipeline, shader } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL } from "../shaders/common.js";
 import { createCloudNoise, WGSL as NOISE_WGSL } from "./noise.js";
@@ -720,8 +720,13 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       let qc = camAdv + p.xz - CU.adv.xy * 1.6;
       let al = dot(qc, wdir); let ac = dot(qc, vec2f(-wdir.y, wdir.x));
       let warp = textureSampleLevel(baseT, linR, vec3f(qc.x / 61000.0, 0.31, qc.y / 61000.0), 1.0).bg - 0.5;
-      let s1 = textureSampleLevel(baseT, linR, vec3f(al / 47000.0 + warp.x * 0.35, 0.63, ac / 9000.0 + warp.y * 0.5), 0.0);
-      let s2 = textureSampleLevel(baseT, linR, vec3f(al / 9100.0 + warp.y * 0.6, 0.17, ac / 2300.0 + warp.x * 0.4), 0.0);
+      // Read at the size a marched texel has on the sheet, longer along the ray where it meets the sheet at a slant: read finer, a
+      // streak narrower than that is hit by some rays and missed by the next, and comes out as a row of dashes (a phone's 165 rays
+      // across the sky showed it plainly).
+      let up0 = normalize(vec3f(p.x, EARTH_R + alt + p.y, p.z));
+      let wide = 0.75 * tc * 2.0 * F.proj.y * CU.far.y / CU.res.y / sqrt(max(abs(dot(up0, dir)), 0.03));
+      let s1 = textureSampleLevel(baseT, linR, vec3f(al / 47000.0 + warp.x * 0.35, 0.63, ac / 9000.0 + warp.y * 0.5), clamp(log2(wide * 128.0 / 9000.0), 0.0, 5.0));
+      let s2 = textureSampleLevel(baseT, linR, vec3f(al / 9100.0 + warp.y * 0.6, 0.17, ac / 2300.0 + warp.x * 0.4), clamp(log2(wide * 128.0 / 2300.0), 0.0, 5.0));
       let patchy = textureSampleLevel(baseT, linR, vec3f(qc.x / 173000.0 + 0.4, 0.83, qc.y / 131000.0), 2.0).b
                  * 0.6 + textureSampleLevel(baseT, linR, vec3f(qc.y / 67000.0, 0.47, qc.x / 83000.0 + 0.2), 2.0).b * 0.4;
       let streak = s1.b * 0.65 + s2.b * 0.35;
@@ -1145,7 +1150,7 @@ export const CLOUD_TIERS = {
   ultra: { div: 4, hf: 4, steps: 384, lightSteps: 8, skin: 12, gCap: 0.95, ...FULL },
   high: { div: 4, hf: 2, steps: 160, lightSteps: 6, skin: 8, gCap: 0.9, ...FULL },
   medium: { div: 4, hf: 2, steps: 128, lightSteps: 5, skin: 6, gCap: 0.9, ...REUSE },
-  low: { div: 5, hf: 2, steps: 96, lightSteps: 4, skin: 4, gCap: 0.9, ...REUSE },
+  low: { div: FIT_NAME === "phone" ? 4 : 5, hf: 2, steps: 96, lightSteps: 4, skin: 4, gCap: 0.9, ...REUSE },
 };
 export const PASS_NAMES = ["cloud-shadow", "cloud-volume", "cloud-march", "cloud-resolve", "cloud-composite"];
 

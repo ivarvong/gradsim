@@ -49,6 +49,11 @@ five steps) fail; the seven drawings of `selftest.py` come out as they should.
   yoke's hub.
 - **Names on the dials** (`cockpit/art.js`): 0.12 of the dial's radius, larger than the real ones (0.07 to 0.10). At the real size they
   are 3 to 4 arc minutes on a phone.
+- **Edges at rest** (`post.js`): at half size a pixel's own sample comes every fourth to eighth frame. The history now counts the samples it
+  holds and weighs a new one against them, where a fixed share left the last two or three, a row of teeth.
+- **High thin cloud** (`clouds/index.js`): its streaks are read at the size a ray covers on the sheet. They came out as rows of dashes.
+- **What is drawn** (counts, not times): the airplane's mesh at 0.35 of a computer's detail; the outlined buildings' 71,000 rooftop boxes
+  only where they can be seen (on every device: they were all drawn, every frame).
 - **Steps down** (`web/gfx/governor.js` HERO_LADDER): lighter clouds, then 85 % and 72 % of the scene's size. Nothing is taken out of
   the picture at any step.
 - **The count itself** (`web/gfx/gpu-ledger.js`): a texture whose JavaScript object had been collected was taken off the count while the

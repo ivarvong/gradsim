@@ -51,3 +51,12 @@ test("the WebGPU ladder: clouds first, then the scene's scale, never more than t
   for (let k = 0; k < 10; k++) { now += GOVERNOR.warmup + GOVERNOR.settle; g.update(now, { n: 200, median: 33 }); }
   assert.equal(g.step(), HERO_LADDER.at(-1));
 });
+
+test("cellsOf: every box kept once with its numbers, in cells whose sphere holds it; boxes with nowhere to stand left out", async () => {
+  const { cellsOf, BOX_FLOATS: n } = await import("../web/lab/hero/world/buildings-gen.js"), boxes = [];
+  for (let k = 0; k < 300; k++) boxes.push((k * 977) % 9000 - 4500, k % 7 ? 100 + k % 13 : -1e5, (k * 613) % 7000 - 3500, 0, 5 + k % 9, 1, 0.14, ...Array(n - 7).fill(k));
+  const { data, cells } = cellsOf(boxes), want = [...Array(300).keys()].filter((k) => k % 7);
+  assert.deepEqual([...Array(data.length / n).keys()].map((i) => data[i * n + 7]).sort((a, b) => a - b), want);
+  assert.equal(cells.reduce((s, c) => s + c.count, 0), want.length);
+  for (const c of cells) for (let i = c.first; i < c.first + c.count; i++) assert.ok(Math.hypot(...[0, 1, 2].map((a) => data[i * n + a] - c.centre[a])) + data[i * n + 4] <= c.radius);
+});
