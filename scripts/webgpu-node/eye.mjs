@@ -1,11 +1,11 @@
 // Is the WebGPU flight page drawn from the pilot's eye? The page itself, its renderer on a software GPU (host.mjs), and a second
-// calculation by angles (test/support/sightline.mjs), as test/eye-page-*.test.mjs do for WebGL. What is compared is the matrix the
+// calculation by angles (test/support/sightline.mjs), as test/eye-page-*.test.mjs do without a GPU. What is compared is the matrix the
 // renderer writes for its shaders and the poses it draws the aircraft with.
 //   GPU_NODE=<dir with webgpu and @napi-rs/canvas> node scripts/webgpu-node/eye.mjs [c172 | sr71]
 import { installGpu } from "./host.mjs";
 import * as page from "../../test/support/page.mjs";
 import { D, from, pixel, intoAircraft, towards } from "../../test/support/sightline.mjs";
-import { sceneToW } from "../../web/lab/hero/renderer.js";
+import { sceneToW } from "../../web/lab/hero/view.js";
 import { localFrame, runwayEnd, loadWorld } from "../../web/world.js";
 import { FRAME_FLOATS } from "../../web/lab/hero/shaders/common.js";
 
