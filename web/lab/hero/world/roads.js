@@ -184,6 +184,10 @@ export const WGSL = { "decal.vsfs": DECAL_WGSL, "solid.vsfs": SOLID_WGSL, "beam.
 const CELL = 1024;
 const BOX_INDEX = new Uint16Array([1, 3, 7, 1, 7, 5, 0, 6, 2, 0, 4, 6, 2, 6, 7, 2, 7, 3, 0, 5, 4, 0, 1, 5, 4, 5, 7, 4, 7, 6, 0, 3, 1, 0, 2, 3]);
 
+/** Where the eye stands for good (the sky page), in W, or null: what is never drawn from there is not kept. New York's street furniture is 200 MB. */
+let stand = null;
+const kept = (cells) => [...cells.values()].filter((c) => !stand || Math.hypot(c.cx - stand[0], c.cz - stand[1]) <= c.far + CELL * 0.75);
+
 /** Instances sorted into square cells with a draw distance: push(x, z, far, floats...) -> finish() = { data, chunks }. */
 function instanceBatch(floats) {
   const cells = new Map();
@@ -196,9 +200,9 @@ function instanceBatch(floats) {
       this.count++;
     },
     finish(yOf = (a, k) => a[k + 1]) {
-      const data = new Float32Array(this.count * floats), chunks = [];
+      const all = kept(cells), data = new Float32Array(all.reduce((n, c) => n + c.a.length, 0)), chunks = [];
       let at = 0;
-      for (const c of cells.values()) {
+      for (const c of all) {
         let y = 0; for (let k = 0; k < c.a.length; k += floats) y += yOf(c.a, k);
         data.set(c.a, at * floats);
         chunks.push({ first: at, count: c.a.length / floats, cx: c.cx, cz: c.cz, cy: y / (c.a.length / floats), far: c.far });
@@ -255,10 +259,10 @@ function meshBatch() {
       for (let k = 1; k + 1 < n; k++) cur.i.push(top[0], top[k + 1], top[k]);
     },
     finish() {
-      let nv = 0, ni = 0; for (const c of cells.values()) { nv += c.f.length / 8; ni += c.i.length; }
+      const all = kept(cells); let nv = 0, ni = 0; for (const c of all) { nv += c.f.length / 8; ni += c.i.length; }
       const buf = new ArrayBuffer(nv * 40), f = new Float32Array(buf), u = new Uint32Array(buf), index = new Uint32Array(ni), chunks = [];
       let v0 = 0, i0 = 0;
-      for (const c of cells.values()) {
+      for (const c of all) {
         const n = c.f.length / 8;
         for (let k = 0; k < n; k++) { const o = (v0 + k) * 10; for (let q = 0; q < 8; q++) f[o + q] = c.f[k * 8 + q]; u[o + 8] = c.w[k * 2]; u[o + 9] = c.w[k * 2 + 1]; }
         for (let k = 0; k < c.i.length; k++) index[i0 + k] = c.i[k] + v0;
@@ -288,6 +292,7 @@ function afterGBuffer(device, isGBuffer, fn) {
 }
 
 export default async function roadsPart(ctx, shared) {
+  { const at = ctx.observer?.hide && ctx.frame.toW(ctx.observer.hide.lat, ctx.observer.hide.lon); stand = at ? [at[0], at[2]] : null; }
   const { gpu, Q, groundAt } = ctx, { device } = gpu;
   const style = roadStyle(ctx), C = style.classes;
   const want = new Set((Q.get("roads") ?? "decal,decks,furniture,lamps,infra,rails").split(","));
@@ -621,7 +626,7 @@ export default async function roadsPart(ctx, shared) {
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: ctx.frameBuffer } }] });
   const g0s = ctx.shadowFrames.map((b) => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: b } }] }));
   const gU = device.createBindGroup({ layout: bglU, entries: [{ binding: 0, resource: { buffer: ubuf } }] });
-  const vbuf = (data) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
+  const vbuf = (label, data) => { const b = device.createBuffer({ label, size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const ibuf = (data) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const inst = (n) => ({ arrayStride: n * 16, stepMode: "instance", attributes: Array.from({ length: n }, (_, k) => ({ shaderLocation: k, offset: k * 16, format: "float32x4" })) });
   const depthStencil = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
@@ -637,21 +642,21 @@ export default async function roadsPart(ctx, shared) {
     // The box's far faces only (its axes are a left-handed set, so its outward faces wind clockwise).
     primitive: { topology: "triangle-list", cullMode: Q.get("roadcull") ?? "back", frontFace: "ccw" },
   });
-  const segBuf = vbuf(segs.data), boxIndex = ibuf(BOX_INDEX);
+  const segBuf = vbuf("road decals", segs.data), boxIndex = ibuf(BOX_INDEX);
 
   const M = mesh.finish(), solidMod = await shader(gpu, "road solids", SOLID_WGSL);
   const solidBuffers = [{ arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x2" }, { shaderLocation: 3, offset: 32, format: "unorm8x4" }, { shaderLocation: 4, offset: 36, format: "unorm8x4" }] }];
   const solidLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bglU] });
   const solidPipe = device.createRenderPipeline({ label: "road solids", layout: solidLayout, vertex: { module: solidMod, entryPoint: "vs", buffers: solidBuffers }, fragment: { module: solidMod, entryPoint: "fs", targets: gbTargets }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil });
   const solidShadow = device.createRenderPipeline({ label: "road solids shadow", layout: solidLayout, vertex: { module: solidMod, entryPoint: "vs", buffers: solidBuffers }, primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: shadowDepth });
-  const mv = vbuf(new Uint8Array(M.vertex)), mi = ibuf(M.index);
+  const mv = vbuf("road solids", new Uint8Array(M.vertex)), mi = ibuf(M.index);
   M.vertex = M.index = null;
 
   const Bm = beams.finish(), beamMod = await shader(gpu, "road beams", BEAM_WGSL);
   const beamLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl0] });
   const beamPipe = device.createRenderPipeline({ label: "road beams", layout: beamLayout, vertex: { module: beamMod, entryPoint: "vs", buffers: [inst(3)] }, fragment: { module: beamMod, entryPoint: "fs", targets: gbTargets }, primitive: { topology: "triangle-strip", cullMode: "none" }, depthStencil });
   const beamShadow = device.createRenderPipeline({ label: "road beams shadow", layout: beamLayout, vertex: { module: beamMod, entryPoint: "vsShadow", buffers: [inst(3)] }, primitive: { topology: "triangle-strip", cullMode: "none", ...unclipped }, depthStencil: shadowDepth });
-  const bb = vbuf(Bm.data);
+  const bb = vbuf("road beams", Bm.data);
   segs.data = Bm.data = null;
 
   // ---- lamps ----

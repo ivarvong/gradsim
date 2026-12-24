@@ -17,17 +17,7 @@ const FRAMES = Number(process.env.FRAMES ?? 0);
 const alive = setInterval(() => {}, 1000), T0 = Date.now(), log = (...a) => console.log(((Date.now() - T0) / 1000).toFixed(1).padStart(7), ...a);
 page.drawing.real = true;
 let $, unsettled = () => [];
-/** The sky page (web/observer-page.js) in place of the flight page. */
-async function observer(address, { width, height, setup }) {
-  page.install(width, height, false); const $ = document.getElementById; setup($);
-  location.search = address; location.href = location.origin + location.pathname + address;
-  const { catalogFromWorld, parseScene } = await import("../../web/scene.js"), json = async (f) => (await fetch(f)).json();
-  const parsed = parseScene(address, catalogFromWorld(await json("world/regions.json"), (await json("world/world.json")).ephemeris), "");
-  if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
-  await (await import("../../web/observer-page.js")).runObserver({ params: new URLSearchParams(address), scene: parsed.scene, sceneCanvas: $("scene"), touch: $("c"), showMsg: log });
-  return globalThis.sim ?? window.sim;
-}
-const start = (address, o) => (/[?&](mode=observe|preset=)/.test(address) ? observer(address, o) : page.boot(address, o));
+const start = (address, o) => (/[?&](mode=observe|preset=)/.test(address) ? page.observe(address, o) : page.boot(address, o));
 const sim = await start(plan.address, { width: W, height: H, extra: (plan.extra ?? "&acaodirs=16") + (process.env.EXTRA ?? ""), setup(q) { installGpu(q); $ = q; globalThis.gradsimBoot = { mark() {}, working() {}, frame() {}, watch(f) { unsettled = f; } }; } });
 const gpu = $("scene").gpuContext?.d.device;
 log("booted:", sim.renderer(), "missing files:", missing.size);

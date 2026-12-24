@@ -14,7 +14,7 @@ import * as nodeModule from "node:module";
 
 const WEB = new URL("../../web/", import.meta.url), STUB = new URL("./render-stub.mjs", import.meta.url).href;
 
-const PAGE = new URL("flight-page.js", WEB).href, DRAWN = new Set(["renderer.js", "world/index.js", "veg/index.js"].map((f) => new URL("lab/hero/" + f, WEB).href));
+const PAGES = new Set(["flight-page.js", "observer-page.js"].map((f) => new URL(f, WEB).href)), DRAWN = new Set(["renderer.js", "world/index.js", "veg/index.js"].map((f) => new URL("lab/hero/" + f, WEB).href));
 
 /** Set `real` before boot() to have the page's own renderer and not the stub (scripts/webgpu-node: a real device in node). */
 export const drawing = { real: false };
@@ -25,7 +25,7 @@ if (supported) {
   nodeModule.registerHooks({
     resolve(specifier, context, next) {
       const r = next(specifier, context);
-      return !drawing.real && DRAWN.has(r.url) && context.parentURL === PAGE ? { ...r, url: STUB } : r;
+      return !drawing.real && DRAWN.has(r.url) && PAGES.has(context.parentURL) ? { ...r, url: STUB } : r;
     },
   });
 }
@@ -107,6 +107,18 @@ export function install(width, height, coarse) {
   set("performance", { now: () => now, mark() {}, measure() {}, getEntriesByName: () => [] });
   // The page's own timers (a message that clears, the menu's lists) must not keep a finished test's process alive.
   set("setTimeout", quiet(setTimeout)); set("setInterval", quiet(setInterval));
+}
+
+/** Start the sky page (web/observer-page.js) on an address and return its debug API (`window.sim`). `setup`: as boot's. */
+export async function observe(address, { width = 1280, height = 800, coarse = false, setup = null } = {}) {
+  install(width, height, coarse);
+  await setup?.($);
+  location.search = address; location.href = location.origin + location.pathname + address;
+  const { catalogFromWorld, parseScene } = await import(new URL("scene.js", WEB).href), json = async (f) => (await fetch(f)).json();
+  const parsed = parseScene(address, catalogFromWorld(await json("world/regions.json"), (await json("world/world.json")).ephemeris), "");
+  if (!parsed.ok) throw new Error("not a scene: " + JSON.stringify(parsed.error));
+  await (await import(new URL("observer-page.js", WEB).href)).runObserver({ params: new URLSearchParams(address), scene: parsed.scene, sceneCanvas: $("scene"), touch: $("c"), showMsg: () => {} });
+  return window.sim;
 }
 
 /**

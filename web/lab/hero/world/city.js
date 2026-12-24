@@ -8,8 +8,9 @@
 // nearest first, and the least recently seen go when they pass the memory budget. A telescope draws every house in its narrow
 // wedge; a wide view only the towers far off.
 import { shader } from "../gpu.js";
+import { FIT } from "../fit.js";
 import { EARTH_R, makeFrame } from "../data/frame.js";
-import { parseSkyline, levelFor, prefixFor, readPart, LEVELS } from "../../../skyline.js";
+import { parseSkyline, levelFor, prefixFor, readPart } from "../../../skyline.js";
 import { triangulate } from "../../../triangulate.js";
 import { BUILDING_WGSL, KIND } from "./buildings-wgsl.js";
 import { NEW_YORK, facadeRows } from "./buildings-style.js";
@@ -58,7 +59,7 @@ export function cityMesh(sky, cell, count, frame, hide = null) {
 export default async function city(ctx, shared) {
   const entry = ctx.world.manifest.skyline;
   if (!entry) return null;
-  const { gpu, frame } = ctx, { device } = gpu, budget = (ctx.cityMB ?? 220) * 1e6;
+  const { gpu, frame } = ctx, { device } = gpu, budget = FIT.city * 1e6;
   const hide = ctx.observer?.hide ? frame.toW(ctx.observer.hide.lat, ctx.observer.hide.lon) : null, hideXZ = hide && [hide[0], hide[2]];
   const { VERTEX, INDEX, STORAGE, UNIFORM, COPY_DST } = GPUBufferUsage, SS = GPUShaderStage;
   const buf = (data, usage) => { const b = device.createBuffer({ label: "city", size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: usage | COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
@@ -163,4 +164,3 @@ export default async function city(ctx, shared) {
     },
   };
 }
-export { LEVELS };

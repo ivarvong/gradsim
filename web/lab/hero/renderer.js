@@ -232,7 +232,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   status("loading objects");
   // A building whose centre the water mask (NHD, shrunk where the 0.6 m photograph shows land) calls open water is not drawn.
   const WM = world.water, isWater = WM ? (x, z) => { const c = Math.round((x - WM.x0) / WM.dx), r = Math.round((z - WM.z0) / WM.dz); return c >= 0 && r >= 0 && c < WM.size && r < WM.size && WM.mask[r * WM.size + c] >= 160; } : null;
-  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => { const [x, , z] = frame.toW(lat, lon); return groundAt(x, z); }, isWater });
+  // The sky page's eye stands where it stands: an airport more than 5 km off is drawn from a coarser map (JFK's is 260 MB at a runway's detail).
+  const standing = opts.observer?.hide && frame.toW(opts.observer.hide.lat, opts.observer.hide.lon), airportDetail = standing && Math.hypot(standing[0], standing[2]) > 5000 ? { maxTexels: 1024 } : {};
+  const objects = await loadHeroObjects(base, { groundAt: (lat, lon) => { const [x, , z] = frame.toW(lat, lon); return groundAt(x, z); }, isWater, ...airportDetail });
   mark("objects");
 
   // ---- targets that do not depend on the output's size ----
