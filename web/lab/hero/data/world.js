@@ -215,8 +215,8 @@ function imageryOf(base, entry, index, fetchBytes, match) {
     bounds: { x0: X(b.west), z0: Z(b.south), x1: X(b.east), z1: Z(b.north) },     // SW corner (x0, z0), NE corner (x1, z1): z1 < z0
     tile: T, gutter: G, payload: C, levels, url, has, hash: (level, x, y) => hashes.get(`${level}-${x}-${y}`) ?? null,
     encoding: "sRGB", meanLinearLuminance: index.mean_linear_luminance, albedoScale: 0.10 / index.mean_linear_luminance,
-    /** What takes a region's own photograph from its haze and pale print to albedo (bake/farfield_region.py photo_match): (linear - haze) x gain, then saturation. */
-    match: match ?? { haze: [0, 0, 0], gain: Array(3).fill(0.10 / index.mean_linear_luminance), saturation: 1 },
+    /** What takes a region's own photograph from its haze and pale print to albedo (bake/farfield_region.py photo_match): (linear - haze) x gain, saturation, then dry ground's hue. */
+    match: match ?? { haze: [0, 0, 0], gain: Array(3).fill(0.10 / index.mean_linear_luminance), saturation: 1, earth: 0 },
     ctMatch: index.ct_match, pavementCleaned: index.pavement_cleaned,
     /** W rectangle of a tile's payload: { x0, z0 } its SW corner, { x1, z1 } its NE corner. */
     tileBounds(level, x, y) { const n = 1 << level, w = (b.east - b.west) / n, h = (b.north - b.south) / n; return { x0: X(b.west + x * w), z0: Z(b.south + y * h), x1: X(b.west + (x + 1) * w), z1: Z(b.south + (y + 1) * h) }; },
@@ -254,7 +254,8 @@ export async function loadHeroWorld(base, opts = {}) {
   const cover = coverB ? await parseGrid(coverB) : oneCover(terrain), { south, west, north, east } = manifest.terrain;
   const vectors = waterB ? parseVectors(waterB) : noWater({ south, west, north, east });
   const [fine, canopy, far] = await Promise.all([
-    fineB ? fineOf(manifest.fine_terrain, fineB, decode) : noFine(terrain), canopyB ? canopyOf(canopyB) : canopyFromCover(terrain, coverB && cover.values),
+    fineB ? fineOf(manifest.fine_terrain, fineB, decode) : noFine(terrain), canopyB ? canopyOf(canopyB) : canopyFromCover(terrain, coverB && cover.values,
+      manifest.airports.flatMap((a) => a.runways.filter((r) => r.ends?.length === 2).map((r) => r.ends.map((e) => frame.toW(e.lat, e.lon))))),
     opts.far === false ? null : loadFarField(base, { fetchBytes, decode, month: opts.month, root: opts.root }),
   ]);
   return {

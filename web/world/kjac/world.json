@@ -372,5 +372,30 @@
    "edge_profiles_used": 19,
    "method": "bake/registration.py measure_edges: pavement edges' midpoint across, the overrun-to-runway edge along"
   }
+ },
+ "landcover": {
+  "file": "landcover-b50e937a1581.simgrid.bin",
+  "sha256": "b50e937a15812e34a7d78f76577b2ecbabd654cb3eb75a4e8f34ab5c2092ee0b",
+  "bytes": 96343,
+  "bounds": {
+   "south": 43.44,
+   "west": -110.91,
+   "north": 43.78,
+   "east": -110.57
+  },
+  "rows": 1225,
+  "cols": 1225,
+  "encoding": "u8 NLCD class per terrain node, row 0 south, zlib",
+  "classes": {
+   "11": "Open Water",
+   "42": "Evergreen Forest",
+   "71": "Grassland/Herbaceous"
+  },
+  "histogram": {
+   "11": 11238,
+   "42": 378561,
+   "71": 1110826
+  },
+  "derived": "from the region's NAIP photograph by bake/cover_from_photo.py, not NLCD"
  }
 }

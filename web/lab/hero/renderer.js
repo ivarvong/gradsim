@@ -92,6 +92,7 @@ import { createTerrain, makeGroundAt } from "./terrain.js";
 import { createScenery } from "./scenery.js";
 import { createAircraft, prepareC172, prepareSR71 } from "./aircraft/index.js";   // ?ac=old: the first procedural aircraft (aircraft.js, data/aircraft.js)
 import { createLights } from "./lights.js";
+import { createStars } from "./stars.js";
 import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects } from "./data/objects.js";
@@ -256,6 +257,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
     return { model, aircraft };
   }
   const lights = await createLights(own("lights"), frameBuffer, objects.airport.lights, atmo);
+  const stars = opts.page ? await createStars(own("sky"), frameBuffer, atmo, async () => {
+    const root = opts.root ?? base, { stars: file } = await (await fetch(new URL("world.json", root))).json();
+    return (await fetch(new URL(file.file, root))).arrayBuffer();
+  }) : null;
   const hiz = createHiZ(own("lighting"), { onDemand: !!opts.page });
   spans(atmo, "sky", "buildStatic", "update"); spans(terrain, "terrain", "update", "draw", "drawShadow"); spans(skyVis, "terrain", "update");
   spans(scenery, "scenery", "draw", "drawShadow"); spans(lights, "lights", "setDynamic", "update", "draw"); spans(hiz, "lighting", "encode");
@@ -514,6 +519,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116);
     // dbg.w dims every emissive surface with the eye's adaptation (panel post lights on a rheostat): full by day,
     // down to where a lit face sits near 0.3 after exposure by night, so the world outside stays visible.
+    FU[128] = light.source === "moon" && stars?.moonDrawn ? 1 : 0;
     FU.set([S.sharpen, S.debug, S.cloud, Math.min(1, 0.3 / (15.7 * S.exposure))], 120);
     {
       // The canopy shell's clearing about a low aircraft (terrain.js shellH): 250 m below 30 m, none above 80 m.
@@ -671,6 +677,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     for (const m of MODS) m.encodeAfterLighting?.(enc, st, prof);
     {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: lighting.hdrView, loadOp: "load", storeOp: "store" }], depthStencilAttachment: { view: g.depthView, depthReadOnly: true }, timestampWrites: prof.writes("forward") });
+      stars?.draw(pass);
       if (!SKIP.has("lights")) lights.draw(pass);
       if (ac) aircraft.drawForward(pass, v.mode);
       for (const m of MODS) m.drawForward?.(pass, st);
@@ -733,7 +740,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   const core = {
-    S, gpu, world, objects, get model() { return model; }, scenery, terrain, clouds, skyVis, hiz, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
+    S, gpu, world, objects, get model() { return model; }, scenery, terrain, clouds, stars, skyVis, hiz, prof, groundAt, imageryReady, PASSES, night: N, modules: MODS, moduleNames: () => MODS.map((m, i) => m.name ?? "m" + i),
     /** The reference mode: { state: off | building | on | failed, ...pt.js stats() }. */
     ptStats: () => ({ state: ptState, ...(pt?.stats() ?? {}) }),
     bootSeconds: (performance.now() - t0) / 1000,
@@ -900,6 +907,8 @@ function pageSide(core, canvas, opts, inner) {
       }
       S.sunAz = stepped(sky.sun.azimuth); S.sunEl = stepped(sky.sun.altitude);
       S.moon = sky.moon ? { az: stepped(sky.moon.azimuth), el: stepped(sky.moon.altitude), illuminated: sky.illuminated ?? 1 } : null;
+      const under = toHero(camera.eye);
+      core.stars.update({ date, lat: under.lat, lon: under.lon, sun: sky.sun, moon: sky.moon }, dirOf);
       S.sunTime = date; S.time = seconds; S.landingLight = S.sunEl < 0;
       const day = Math.floor(date.getTime() / 86400000);
       if (day !== lastDay) { vegetation?.setDate(date); lastDay = day; }

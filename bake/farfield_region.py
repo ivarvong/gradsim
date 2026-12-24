@@ -101,7 +101,8 @@ def photo_match(naip, scale, land, bm):
     (most in blue) and the colours are pale. Per channel in linear light: the haze is the darkest 0.1 %, taken off, and the gain
     gives the whitest 1 % (concrete, pale roofs) concrete's colour (web/lab/hero/world/baked/ground-classes.json); then one saturation, which leaves neutrals alone, brings the mean
     blue over red half way (in log) from the photograph's to Blue Marble's, but no further than 1.5 (beyond it a pale print
-    turns to paint); then the mean luminance to the renderer's 0.10."""
+    turns to paint). Dry ground, which such a print shows pink, goes 0.7 of the way to dry grass's hue. The mean luminance is
+    the renderer's 0.10 for green country and more for dry (by Blue Marble's red over green), as dry grass is to a wood."""
     Y = np.array([0.2126, 0.7152, 0.0722]); bm = bm[land].mean(axis=0)
     p = naip[land][::7] / scale; p = p[p.sum(axis=1) > 0.004]           # (without the photograph's blank edge)
     haze, white = np.percentile(p, 0.1, axis=0), np.percentile(p, 99, axis=0)
@@ -109,15 +110,20 @@ def photo_match(naip, scale, land, bm):
     want = math.sqrt(c[:, 2].mean() / c[:, 0].mean() * bm[2] / bm[0])
     sat = lambda s: np.maximum(lum + s * (c - lum), 0)
     s = min(np.arange(1.0, 1.51, 0.05), key=lambda s: abs(sat(s)[:, 2].mean() / sat(s)[:, 0].mean() - want))
-    k = 0.10 / float(sat(s).mean(axis=0) @ Y)
+    k = 0.10 * max(1.0, bm[0] / bm[1] / 0.93) ** 1.6 / float(sat(s).mean(axis=0) @ Y)
     r = lambda a, n: [round(float(v), n) for v in a]
-    return {"haze": r(haze, 4), "gain": r(g * k, 4), "saturation": round(float(s), 2)}
+    return {"haze": r(haze, 4), "gain": r(g * k, 4), "saturation": round(float(s), 2), "earth": 0.7}
 
 
 def matched(naip, scale, m):
     """What web/lab/hero/terrain.js makes of the photograph with photo_match's numbers."""
     c = np.maximum(naip / scale - np.array(m["haze"]), 0) * np.array(m["gain"]); lum = (c @ np.array([0.2126, 0.7152, 0.0722]))[..., None]
-    return np.maximum(lum + m["saturation"] * (c - lum), 0)
+    c = np.maximum(lum + m["saturation"] * (c - lum), 0)
+    step = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+    hi, lo = np.maximum(c.max(axis=-1), 1e-3), c.min(axis=-1)
+    w = m["earth"] * step(0.14, 0.28, (hi - lo) / hi) * (1 - step(-0.12, 0.02, (c[..., 1] - c[..., 0]) / hi))
+    lum = (c @ np.array([0.2126, 0.7152, 0.0722]))[..., None]
+    return c + w[..., None] * (np.array([1.115, 0.984, 0.525]) * lum - c)
 
 
 def bake(region, world):

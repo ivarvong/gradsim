@@ -1,7 +1,7 @@
 {
  "format": "farfield-1",
  "version": 1,
- "dir": "farfield-5a7f79316c3c",
+ "dir": "farfield-dfeb72425707",
  "files": {
   "h-inner.webp": {
    "bytes": 3823240,
@@ -20,8 +20,8 @@
    "sha256": "e8b8b385de75b75ddabb91ae9051d7120b16e7b8a950bf5f667b18592a8d630c"
   },
   "detail.webp": {
-   "bytes": 590380,
-   "sha256": "85c3033bc891060af7c935708c56464f4c41e216dc2799f4fafe056f997c097b"
+   "bytes": 589190,
+   "sha256": "7e62ca60c30c75b9b4a9a68cd3d0bc99612c5f7564bbe8dcb44e5a9f57bf189e"
   }
  },
  "tiers": {
@@ -77,9 +77,9 @@
  "albedo": {
   "basis": "NAIP shader albedo (linear x albedoScale) / Blue Marble linear, mean over land in the region's outer 6 km band",
   "naip_rgb": [
-   0.09795,
-   0.10304,
-   0.06886
+   0.10611,
+   0.111,
+   0.07124
   ],
   "bmng_rgb": [
    0.08474,
@@ -87,25 +87,26 @@
    0.06434
   ],
   "ratio_rgb": [
-   1.1559,
-   1.1403,
-   1.0702
+   1.2522,
+   1.2284,
+   1.1072
   ],
-  "ratio_luminance": 1.1398,
+  "ratio_luminance": 1.2269,
   "albedo_scale": 0.38720669093161936
  },
  "photo": {
   "haze": [
-   0.0123,
+   0.013,
    0.0222,
    0.0075
   ],
   "gain": [
-   0.4033,
-   0.4181,
-   0.4609
+   0.4507,
+   0.4464,
+   0.441
   ],
-  "saturation": 1.45
+  "saturation": 1.05,
+  "earth": 0.7
  },
  "sources": {
   "3dep": {

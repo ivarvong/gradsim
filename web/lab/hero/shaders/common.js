@@ -24,7 +24,8 @@ struct Frame {
   look: vec4f,            // tonemap id, exposure compensation (stops), bloom strength, vignette
   dbg: vec4f,
   craft: vec4f,   // the aircraft: world x, z; radius (m) inside which the canopy shell is pressed flat (0 = none); panel lamp level
-  pad1: vec4f, pad2: vec4f, pad3: vec4f,
+  pad1: vec4f,    // x: 1 when the light is the Moon and stars.js draws its disc
+  pad2: vec4f, pad3: vec4f,
 }
 const PI: f32 = 3.14159265358979;
 const EARTH_R: f32 = 6371000.0;

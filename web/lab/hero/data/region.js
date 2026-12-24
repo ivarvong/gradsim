@@ -13,8 +13,14 @@ const NLCD_TREES = { 21: [0.12, 9], 22: [0.10, 9], 23: [0.05, 8], 41: [0.72, 17]
 /** A fine DEM with nothing in it: 2 x 2 zeros, far outside the region (the terrain then is the 1" tile alone). */
 export const noFine = ({ x0, z0, dx, dz }) => ({ rows: 2, cols: 2, residual: new Float32Array(4), perNode: 1, nodes: { i0: 0, j0: 0 }, x0: x0 - 1e6, z0: z0 + 1e6, dx, dz });
 
-/** The canopy grid from land cover, one cell a terrain node: speckled by a hash so that a class is a wood and not a slab. */
-export function canopyFromCover({ rows, cols, x0, z0, dx, dz }, classes) {
+/** Half the width of a runway's object free area and how far it runs past the ends (FAA AC 150/5300-13B: 800 ft by 1,000 ft for the larger aircraft): no tree stands there. */
+const FREE = 400 * 0.3048, FREE_END = 1000 * 0.3048;
+
+/**
+ * The canopy grid from land cover, one cell a terrain node: speckled by a hash so that a class is a wood and not a slab.
+ * `runways`: [[a, b], ...], the ends in W, kept clear.
+ */
+export function canopyFromCover({ rows, cols, x0, z0, dx, dz }, classes, runways = []) {
   const n = rows * cols, height = new Float32Array(n), cover = new Float32Array(n), groundShare = new Uint8Array(n);
   for (let k = 0; k < n; k++) {
     const t = NLCD_TREES[classes?.[k]];
@@ -23,6 +29,14 @@ export function canopyFromCover({ rows, cols, x0, z0, dx, dz }, classes) {
     // Woods close; a suburb's trees stand in some cells and not in others.
     cover[k] = t[0] >= 0.5 ? Math.min(1, t[0] + (h - 0.5) * 0.3) : h < t[0] * 1.6 ? 0.6 : 0;
     height[k] = cover[k] ? t[1] * (0.8 + 0.4 * h) : 0;
+  }
+  for (const [a, b] of runways) {
+    const L = Math.hypot(b[0] - a[0], b[2] - a[2]), u = [(b[0] - a[0]) / L, (b[2] - a[2]) / L];
+    for (let k = 0; k < n; k++) {
+      if (!cover[k]) continue;
+      const x = x0 + (k % cols) * dx - a[0], z = z0 + Math.floor(k / cols) * dz - a[2], along = x * u[0] + z * u[1];
+      if (Math.abs(z * u[0] - x * u[1]) < FREE + Math.abs(dx) && along > -FREE_END && along < L + FREE_END) cover[k] = height[k] = 0;
+    }
   }
   return { rows, cols, height, cover, groundShare, row0: "south", calibration: null, x0, z0, dx, dz, assumed: "NLCD class" };
 }

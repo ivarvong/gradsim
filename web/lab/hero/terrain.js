@@ -75,7 +75,7 @@ struct Terrain {
   wfield2: vec4f,     // size, 1 if present, quality tier (1 = high: the 60 fps cuts), time
   seas: vec4f,        // lush (re-greened), dormant, autumn, snow: 0..1 each (world/ground-data.js seasonOf)
   photo0: vec4f,      // the photograph's haze (linear rgb), saturation (data/world.js photoMatch)
-  photo1: vec4f,      // its gain to albedo, rgb
+  photo1: vec4f,      // its gain to albedo, rgb; how far dry ground goes to dry grass's hue
   farGain: vec4f,     // far colour gain rgb; a = albedo scale of the material table's measured colours
   rinv: vec4f,        // 1 / region width, 1 / region depth, detail tile size (texels), cracks layer
   clip: array<vec4f, 12>,   // level centre x, z, spacing, 0
@@ -545,6 +545,12 @@ struct VOut {
   }
   var albedo = max(ph.rgb - T.photo0.rgb, vec3f(0.0)) * T.photo1.rgb;
   albedo = max(mix(vec3f(luma(albedo)), albedo, T.photo0.w), vec3f(0.0));
+  if (T.photo1.w > 0.0) {
+    // Bare and dry ground, which such a print shows pink: part of the way to dry grass's hue. What is green or grey stays.
+    let hi = max(albedo.r, max(albedo.g, albedo.b)); let lo = min(albedo.r, min(albedo.g, albedo.b));
+    let earth = smoothstep(0.14, 0.28, (hi - lo) / max(hi, 1e-3)) * (1.0 - smoothstep(-0.12, 0.02, (albedo.g - albedo.r) / max(hi, 1e-3)));
+    albedo = mix(albedo, vec3f(1.115, 0.984, 0.525) * luma(albedo), earth * T.photo1.w);
+  }
   var shade = 0.0;
   if (cov.has > 0.5) {
     // The bake's relight gain takes the photograph's own shadow out; a shadow's hue is the sky's, not the surface's,
@@ -955,7 +961,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   // The far colour's gain to the photograph's level: the region's own seam record where it has one (data/world.js far.seam).
   const mg = [2.63, 2.27, 4.13];   // (rgb unused since the far field moved to globe.js)
   set(U.farGain, [mg[0] * 0.55, mg[1] * 0.55, mg[2] * 0.55, I.albedoScale]);
-  set(U.photo0, [...I.match.haze, I.match.saturation]); set(U.photo1, [...I.match.gain, 0]);
+  set(U.photo0, [...I.match.haze, I.match.saturation]); set(U.photo1, [...I.match.gain, I.match.earth]);
   far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
   set(U.seas, [0, 0, 0, 0]); set(U.env, [0, 0, 0, 0]); set(U.wfield2, [1, 0, 0, 0]);
   const tbuf = device.createBuffer({ size: TU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });

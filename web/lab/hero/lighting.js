@@ -300,7 +300,7 @@ struct Out { @location(0) color: vec4f }
     // The sun's disc: its illuminance over its solid angle, dimmed by the air in the way, limb-darkened.
     let cs = dot(dir, sun);
     let cr = F.sunDir.w;
-    if (cs > cr) {
+    if (cs > cr && F.pad1.x < 0.5) {
       let r0 = RG + altKm;
       let horizon = -sqrt(max(0.0, 1.0 - (RG / r0) * (RG / r0)));
       if (dir.y > horizon) {
