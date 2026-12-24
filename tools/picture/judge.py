@@ -132,7 +132,12 @@ def rims(a, geo, dpr, boxes=(), names=("asi", "tc", "vsi", "dg", "alt", "attitud
             if good.sum() < n * 0.25: break
             c = np.linalg.lstsq(base[good], pos[good], rcond=None)[0]; res = pos - base @ c
             lim = max(3 * 1.4826 * np.nanmedian(np.abs(res[good] - np.nanmedian(res[good]))), 0.75); good = np.isfinite(pos) & (np.abs(res) < lim)
-        edge = float(np.sqrt(np.mean(res[good] ** 2))) if res is not None and good.sum() > n * 0.25 else None
+        edge = None
+        if res is not None and good.sum() > n * 0.25:
+            # By twelfths of the rim, without the worst quarter of them: a yoke or its shadow across the rim spoils the twelfth it crosses,
+            # stair-steps are all the way round.
+            part = np.arange(n) * 12 // n; ms = sorted(float(np.mean(res[good & (part == k)] ** 2)) for k in range(12) if (good & (part == k)).sum() > n / 48)
+            if len(ms) >= 3: edge = math.sqrt(float(np.mean(ms[:max(3, int(len(ms) * 0.75))])))
         # Sparkle: along the ring at each radius of the bezel, what is left after an average over 9 pixels of arc.
         kern = int(round(9 / 0.75)) | 1; ring = (rad > 0.87) & (rad < 0.985); worst = []
         for j in np.where(ring)[0][::2]:

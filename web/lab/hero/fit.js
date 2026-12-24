@@ -48,7 +48,7 @@ export const FITS = {
     // A crown is 0.4 as many pixels tall as on a 1,600-line screen (the window is taller and the scene half its size): the levels change
     // nearer by a little less than that, and past 1,650 m, where a crown is 3 pixels, the canopy sheet stands for the trees.
     trees: { levels: 0.6, reach: 0.75, under: 0.67, lists: 0.5 },
-    airframe: 0.35,
+    airframe: 0.5,
     motionBlur: false,
     occlusion: { directions: 64, size: 2048, cabin: 1536 },
   },

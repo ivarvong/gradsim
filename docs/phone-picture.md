@@ -30,7 +30,7 @@ now, where each limit comes from, and what only a real phone can say.
 | Fault | Measured as | Limit | Why there |
 |---|---|---|---|
 | dots | patches of the window whose strongest period under 5 pixels stands out from its neighbours | 3 patches; chance under 1 in 100,000 a patch (Fisher 1929), contrast over 3 % | a sharp eye sees 1 % (Campbell and Robson 1968) |
-| edges | how far each dial's rim wanders from a smooth curve | 0.15 pixel rms | unsmoothed steps leave 0.29, four samples a pixel 0.07; the eye lines edges up to 5 arc seconds (Westheimer 1979), about 0.15 of a phone's pixel at 32 cm |
+| edges | how far a dial's rim wanders from a smooth curve, the middle one of the six | 0.15 pixel rms | unsmoothed steps leave 0.29, four samples a pixel 0.07; the eye lines edges up to 5 arc seconds (Westheimer 1979), about 0.15 of a phone's pixel at 32 cm |
 | small words | the height of the instruments' names at reading distance | 5 arc minutes | 20/20 vision (ISO 8596); 32.2 cm from Bababekova 2011; 460 pixels an inch |
 | faint words | the names' contrast against the dial's own figures | half | the resolution limit of ISO 12233 |
 | blurred | how like the artwork the names are | 0.68 | CHOSEN: a sharp drawing gives 0.84, a blur of two pixels 0.54 |
@@ -52,7 +52,7 @@ five steps) fail; the seven drawings of `selftest.py` come out as they should.
 - **Edges at rest** (`post.js`): at half size a pixel's own sample comes every fourth to eighth frame. The history now counts the samples it
   holds and weighs a new one against them, where a fixed share left the last two or three, a row of teeth.
 - **High thin cloud** (`clouds/index.js`): its streaks are read at the size a ray covers on the sheet. They came out as rows of dashes.
-- **What is drawn** (counts, not times): the airplane's mesh at 0.35 of a computer's detail; the outlined buildings' 71,000 rooftop boxes
+- **What is drawn** (counts, not times): the airplane's mesh at half a computer's detail; the outlined buildings' 71,000 rooftop boxes
   only where they can be seen (on every device: they were all drawn, every frame).
 - **Steps down** (`web/gfx/governor.js` HERO_LADDER): lighter clouds, then 85 % and 72 % of the scene's size. Nothing is taken out of
   the picture at any step.

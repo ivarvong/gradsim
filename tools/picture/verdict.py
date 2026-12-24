@@ -34,7 +34,9 @@ def judge(a, meta, geo, art, name):
     # A screen of dots is many patches side by side, not one.
     if len(dots) >= 3: bad.append(("dots", f"{len(dots)} patches of dots over the trees and hills, the strongest at {int(dots[0]['contrast'] * 100)} % contrast"))
     e = {k: r["edge"] for k, r in rims.items() if r["edge"] is not None}; s = {k: r["sparkle"] for k, r in rims.items()}
-    if e and max(e.values()) > L["edges_px"]: k = max(e, key=e.get); bad.append(("edges", f"stair-steps on {sum(v > L['edges_px'] for v in e.values())} of {len(e)} rims, worst {k} {e[k]} px (limit {L['edges_px']})"))
+    # The middle rim, not the worst: missing smoothing shows on every dial at once, a yoke lying along one rim or its shadow only there.
+    mid_e = float(np.median(list(e.values()))) if e else 0.0
+    if mid_e > L["edges_px"]: k = max(e, key=e.get); bad.append(("edges", f"stair-steps: the middle rim wanders {mid_e:.2f} px (limit {L['edges_px']}), {sum(v > L['edges_px'] for v in e.values())} of {len(e)} over it, worst {k} {e[k]:.2f}"))
     # A dial that can't be measured isn't there: a black picture, a renderer that gave up, a cover over all of it.
     named = [w for w in words if w["text"] in NAMES];
     gone = sorted({k for k in RIMS if not rims.get(k, {}).get("seen")} | {k for k in NAMED if not any(w["face"] == k for w in named)})
@@ -49,7 +51,7 @@ def judge(a, meta, geo, art, name):
     # The radios' dials are not flight instruments, and a sliver of one under a control still reads.
     hid = {k: c for k, c in cov.items() if c["share"] > (L["covered"] if c["primary"] else L["covered_other"])}
     if hid: bad.append(("covered", "controls lie over " + ", ".join(f"{k} {int(c['share'] * 100)} %" for k, c in hid.items())))
-    return {"picture": name, "label": meta.get("label"), "bad": bad, "dots": len(dots), "patches": patches, "specks": len(specks), "edges": e, "sparkle": s,
+    return {"picture": name, "label": meta.get("label"), "bad": bad, "dots": len(dots), "patches": patches, "specks": len(specks), "edges": e, "edge": mid_e, "sparkle": s,
             "names": {w["face"] + " " + w["text"]: [w["contrast"], w["match"], w["arcmin"]] for w in named}, "covered": {k: c["share"] for k, c in cov.items() if c["share"] > 0}}
 
 def main():
@@ -64,7 +66,7 @@ def main():
             if f.endswith(".json") and f != "geometry.json" and os.path.exists(os.path.join(o.folder, f[:-5] + ".png")): jobs.append((os.path.join(o.folder, f[:-5] + ".png"), None, json.load(open(os.path.join(o.folder, f))), o.folder))
     with ProcessPoolExecutor(min(4, len(jobs) or 1)) as e: out = list(e.map(one, jobs))
     for r in out:
-        print(f"{'FAIL' if r['bad'] else 'ok  '} {r['picture']} ({r['label']})  dots {r['dots']}/{r['patches']}  specks {r['specks']}  rims {max(r['edges'].values(), default=0):.2f} px")
+        print(f"{'FAIL' if r['bad'] else 'ok  '} {r['picture']} ({r['label']})  dots {r['dots']}/{r['patches']}  specks {r['specks']}  rims {r['edge']:.2f} px")
         if not o.q:
             for k, t in r["bad"]: print(f"       {k}: {t}")
     if o.json: json.dump(out, open(o.json, "w"), indent=1, default=float)
