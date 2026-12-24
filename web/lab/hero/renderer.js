@@ -749,7 +749,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
       const next = await buildTargets(width, height, scaleFor(width, height, scale)), old = T;
       T = next; prev = null; sinceCut = 0;
       await device.queue.onSubmittedWorkDone();
-      for (const t of [...old.textures, old.lighting.hdr, ...old.post.hist]) t.destroy();
+      for (const t of [...old.textures, old.lighting.hdr, ...old.post.textures]) t.destroy();
       old.post.dof?.destroy();
     } finally { rebuilding = false; }
     return true;
