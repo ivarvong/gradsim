@@ -174,8 +174,15 @@ def check_papi(name, sixteen, probe):
         # each is either behind the airframe with no lamp painted on it, or in the world with a lit core.
         assert all((u["hot"] == 0 or u["compass"]) if u["onDash"] else u["core"] > 0 for u in probe["units"]), (name, probe["units"])
 
-def check_readings(name, s, r, variation_east):
+NASR_VARIATION = -13   # KHPN in the baked world (web/world/world.json, "13W"): whole degrees, from NASR's own epoch
+
+def check_readings(name, s, r):
     """The instruments against the snapshot, by independent arithmetic."""
+    # The heading indicator is set to the core's own field (WMM2025 at this place and date, core/src/c172/instruments.rs
+    # at_start), not to NASR's whole-degree figure, which here is a third of a degree away: hold the gyro to the field the
+    # core publishes, and hold that field to within a degree of NASR's, which this check does not take from the core.
+    variation_east = math.degrees(s["magnetic_variation"])
+    assert abs(variation_east - NASR_VARIATION) < 1, (name, variation_east, NASR_VARIATION)
     assert abs(r["airspeed"] - s["indicated_airspeed"] / KT) < 0.5, (name, r["airspeed"], s["indicated_airspeed"] / KT)
     # At 29.92 the altimeter reads the core's pressure altitude (the 1976 atmosphere referenced to mean sea level,
     # README "The Cessna 172P", Atmosphere): the panel's own barometric formula against the core's, a foot or so apart.
@@ -215,7 +222,7 @@ async def main():
             await page.wait_for_timeout(200)
             s = json.loads(await page.evaluate("JSON.stringify(sim.core.snapshot())"))
             r = json.loads(await page.evaluate("JSON.stringify(sim.readings())"))
-            check_readings(name, s, r, -13)
+            check_readings(name, s, r)
             g = json.loads(await page.evaluate(f"JSON.stringify(({GEOMETRY})())"))
             check_geometry(name, g, h > w)
             assert g["inst"]["w"] == round(w * min(3, dpr)), (name, g["inst"])

@@ -15,7 +15,7 @@ import gate_renderer as R   # --renderer webgl|hero|both (gate_renderer.py): the
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "web")
 # The layers each renderer lists (render.js; lab/hero/renderer.js pageSide LAYERS), and the one switched off and on.
-LAYERS = (["terrain", "scenery", "aircraft", "lights", "shadow"], "scenery") if R.HERO else \
+LAYERS = (["clouds", "terrain", "scenery", "aircraft", "lights", "shadow"], "scenery") if R.HERO else \
     (["sky", "globe", "terrain", "imagery", "landcover", "water", "roads", "runways", "markings", "lights", "night", "clouds", "objects"], "markings")
 # The instant the page's Date reads (see main): the checks' light no longer depends on the day they run.
 CLOCK = "2026-11-29T12:00:00Z"   # inside the baked ephemeris (world.json covers 2024-02-28 to 2028-01-06; usable 2024-02-29 to 2028-01-05)
@@ -269,7 +269,9 @@ async def main():
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
-        await page.goto(R.url(f"http://127.0.0.1:{port}/index.html?mode=flight"))
+        # Under hero the shadows' draw calls (checked below) come from the page's own GPU counters, which only ?count=1 installs
+        # (lab/hero/gate-hooks.js): without it inspect('shadows').drawCalls is null and the comparison raises.
+        await page.goto(R.url(f"http://127.0.0.1:{port}/index.html?mode=flight{'&count=1' if R.HERO else ''}"))
         await page.wait_for_function("window.sim !== undefined", timeout=180000 if R.HERO else 60000)
         await R.require(page)
         # The checks of the world's layers read pixels of the outside view: from the pilot's eye with no airframe drawn
