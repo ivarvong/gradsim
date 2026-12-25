@@ -52,7 +52,7 @@ burn() { # late pictures against the 1 % allowed (docs/frame-slo.md): 1 spends t
   SELECT blob12 AS version, blob16 AS renderer, blob13 AS gpu, blob8 AS device, double13 AS hz, COUNT(DISTINCT index1) AS sessions,
     SUM(double14 * _sample_interval) AS due, round(SUM(double15 * _sample_interval) / SUM(double14 * _sample_interval) / 0.01, 2) AS burn,
     round(SUM(double17 * _sample_interval) / SUM(double16 * _sample_interval) * 100, 1) AS pct_good_minutes, SUM(double18 * _sample_interval) AS gaps250
-  FROM gradsim_telemetry WHERE blob2 = 'perf' AND double14 > 0 AND blob9 != 'bench' AND $W
+  FROM gradsim_telemetry WHERE blob2 = 'perf' AND double14 > 0 AND blob16 != '' AND blob9 != 'bench' AND $W
   GROUP BY version, renderer, gpu, device, hz ORDER BY sessions DESC LIMIT 60"
 }
 errors() { # top errors

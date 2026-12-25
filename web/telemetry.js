@@ -61,7 +61,7 @@
   // overflow bucket. Intervals of 250 ms or more (a stall, a debugger) stay out of the histogram, as in gfx/frametime.js,
   // and are counted beside it: they are the worst ones. One over 5 s is a tab that was put away, and is dropped.
   const H = new Uint32Array(401);
-  let fn = 0, fsum = 0, fmax = 0, o33 = 0, o50 = 0, gaps = 0, lastT = 0, seq = 0, ready = false, rafId = 0;
+  let fn = 0, fsum = 0, fmax = 0, o33 = 0, o50 = 0, gaps = 0, lastT = 0, seq = 0, ready = false, dead = false, rafId = 0;
   function raf(t) {
     const d = t - lastT;
     if (lastT && d < 250) { H[d < 100 ? (d * 4) | 0 : 400]++; fn++; fsum += d; if (d > fmax) fmax = d; if (d > 33) o33++; if (d > 50) o50++; }
@@ -148,6 +148,8 @@
   addEventListener("error", (e) => { if (e instanceof ErrorEvent) err("error", e.message, e.filename && e.filename + ":" + e.lineno + ":" + e.colno); });
   addEventListener("unhandledrejection", (e) => err("rejection", e.reason?.message ?? e.reason, at(e.reason?.stack)));
   addEventListener("sim:gpulost", (e) => err("contextlost", String(e.detail || ""), ""));
+  // Turned away or failed to start: nothing is drawn, so its animation frames are not gradsim's pictures and none is counted.
+  addEventListener("sim:fatal", () => { dead = true; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } H.fill(0); fn = fsum = fmax = o33 = o50 = gaps = 0; });
   addEventListener("sim:fatal", (e) => { const x = e.detail, w = W.WebAssembly; err(w && (x instanceof w.CompileError || x instanceof w.LinkError || x instanceof w.RuntimeError) ? "wasm" : "fatal", x?.message ?? x, at(x?.stack)); });
 
   // Session: seconds visible, live (flying mode, not paused) and airborne (no ground contacts), sampled each second.
@@ -162,6 +164,7 @@
 
   let envSent = false;
   const onReady = () => {
+    if (dead) return;
     ready = true;
     common.dev = tryv(() => sim().device(), "?");
     startRaf();

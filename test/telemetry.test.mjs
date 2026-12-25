@@ -195,6 +195,15 @@ test("the sky has no recorder: its counts come from the animation frames, by the
   assert.ok(e.due > 1100 && Math.abs(e.late / e.due - 0.5) < 0.02, JSON.stringify(e));
 });
 
+test("a page that drew nothing sends no frames: turned away for want of WebGPU, or a sky link while the sky is away", () => {
+  for (const [search, why] of [["?place=nyc", "sky"], ["?mode=flight", "none"], ["", "none"]]) {
+    const t = tab({ search, sim: { meter: undefined, renderer: undefined, adapter: undefined } });
+    t.fire("sim:fatal", { detail: new Error("Turned away: " + why) }); t.fire("load"); t.run(40000); t.hide();
+    assert.equal(t.of("perf").length, 0); assert.equal(t.raf, null);
+    assert.equal(t.of("error")[0].msg, "Turned away: " + why); assert.equal(t.of("load").length, 1); assert.equal(t.of("session").length, 1);
+  }
+});
+
 test("a stall of 250 ms or more is counted, not dropped; a tab put away is neither", () => {
   const t = fly();
   t.run(5000); t.run(800, 800); t.run(5000); t.run(60 * 60000, 60 * 60000);
@@ -275,7 +284,7 @@ test("the sink: the page's question answered by country, and nothing kept from E
 });
 
 test("/privacy says where it starts off, in the terms of the list", () => {
-  for (const say of ["European Union", "Iceland", "Liechtenstein", "Norway", "Switzerland", "United Kingdom", "can't tell which country", "off unless you switch it on"]) assert.ok(PRIVACY.includes(say), say);
+  for (const say of ["European Union", "Iceland", "Liechtenstein", "Norway", "Switzerland", "United Kingdom", "can't tell which country", "before you have answered the notice", "off unless you switch it on"]) assert.ok(PRIVACY.includes(say), say);
 });
 
 test("/privacy loads no telemetry and says what stops it and what does not", () => {
