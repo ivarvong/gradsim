@@ -29,9 +29,10 @@ LIMITS = {
     "dots_two_ways": 0.35,
     "specks_step": 0.05,
     # Bare trees whose twigs fell between the pixels leave pieces of branch in the air: dark by this much of the screen's range against
-    # what is smooth round them, and joined to nothing. The treeline flown past, 24 December 2026: 28 of them, and one at most once the
-    # twigs were drawn by their share of the pixel. CHOSEN between.
-    "pieces_step": 0.13, "pieces": 6,
+    # what is smooth round them, joined to nothing, and with the water or the sky clear round them, less than this share as dark
+    # (in a whole crown the fine twigs between are half dark). The treeline flown past, 25 December 2026: 11 on a phone and 18 or
+    # more on a laptop, and 0 and at most 4 once the twigs were drawn by their share of the pixel. CHOSEN between, on those few pictures.
+    "pieces_step": 0.13, "pieces_round": 0.12, "pieces": 6,
     # A window with a world in it: the haziest view here varies by several times this, a blank one by nothing.
     "world_spread": 0.02,
     # Vernier acuity is 5 arc seconds (Westheimer 1979); a phone's pixel at 32 cm is 35 arc seconds, a laptop's at 60 cm about 40.
@@ -114,7 +115,7 @@ def specks(a, region, avoid=()):
     return [(int(X), int(Y), round(float(s), 3)) for X, Y, s in zip(x[hit], y[hit], step[hit])]
 
 def pieces(a, region, avoid=()):
-    """Small dark pieces with nothing round them but an even background: [(x, y, pixels)]."""
+    """Small dark pieces with nothing round them but clear water or sky: [(x, y, pixels)]."""
     x0, y0, x1, y1 = [int(v) for v in region]; g = grey(a)[y0:y1, x0:x1]; h, w = g.shape
     back = np.asarray(Image.fromarray((g * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(31)), float) / 255
     dark = back - g > LIMITS["pieces_step"]; ys, xs = np.nonzero(dark); at = {(y, x): i for i, (y, x) in enumerate(zip(ys.tolist(), xs.tolist()))}; seen = set(); out = []
@@ -129,7 +130,11 @@ def pieces(a, region, avoid=()):
         if not 4 <= len(group) <= 400 or l < 4 or t < 4 or r >= w - 4 or b >= h - 4: continue
         if any(x0 + l < c[2] and c[0] < x0 + r and y0 + t < c[3] and c[1] < y0 + b for c in avoid): continue
         m = np.zeros((b - t + 9, r - l + 9), bool); m[Y - t + 4, X - l + 4] = True; near = grown(m)
-        if g[t - 4:b + 5, l - 4:r + 5][grown(grown(near)) & ~near].std() < 0.035: out.append((int(x0 + l), int(y0 + t), len(group)))
+        if g[t - 4:b + 5, l - 4:r + 5][grown(grown(near)) & ~near].std() >= 0.035: continue
+        box = np.s_[max(0, t - 9):t + 15, max(0, l - 9):l + 15]; red, _, blue = np.median(a[y0:y1, x0:x1][box].reshape(-1, 3), 0)
+        if blue < red: continue                      # against the ground a dark bit may be a shadow, or a wheel chock
+        d = (back - g)[box]; on = d > LIMITS["pieces_step"]
+        if np.clip(d[~on], 0, 1).mean() < LIMITS["pieces_round"] * d[on].mean(): out.append((int(x0 + l), int(y0 + t), len(group)))
     return out
 
 # ---- Rims ---------------------------------------------------------------------------------------------------------
