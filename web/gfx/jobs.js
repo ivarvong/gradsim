@@ -6,6 +6,11 @@
 // the arguments' buffers to move to the worker instead of copying (the caller gives them up). Where there is no module
 // worker (node, an old browser), or it fails, the result is made here, a turn of the event loop later.
 import { KINDS } from "./jobkinds.js";
+import { FIT_NAME } from "../lab/hero/fit.js";
+
+// A worker can't see the screen or the page's address, so it is told the sizes the page chose (fit.js reads its own address): left to
+// itself it would make a tablet's maps at a computer's size.
+const FITTED = "?fit=" + FIT_NAME;
 
 const shared = new Map();
 // A few workers, each job to the one with the fewest waiting (CHOSEN: up to 3, one core left to the page): with one,
@@ -18,7 +23,7 @@ function start() {
     if (typeof Worker === "function" && typeof location !== "undefined") {
       const n = Math.min(3, Math.max(1, (globalThis.navigator?.hardwareConcurrency ?? 2) - 1));
       for (let k = 0; k < n; k++) {
-        const w = { worker: new Worker(new URL("./jobs-worker.js", import.meta.url), { type: "module" }), waiting: new Map() };
+        const w = { worker: new Worker(new URL("./jobs-worker.js" + FITTED, import.meta.url), { type: "module" }), waiting: new Map() };
         w.worker.onmessage = ({ data }) => { const j = w.waiting.get(data.id); w.waiting.delete(data.id); if (j) data.error ? j.reject(new Error(data.error)) : j.resolve(data.value); };
         w.worker.onerror = () => { for (const [, j] of w.waiting) j.fallback(); w.waiting.clear(); pool = pool.filter((x) => x !== w); };
         pool.push(w);
@@ -61,7 +66,7 @@ export async function prepareAsset(kind, input, name = kind, { patient = false }
   let worker, timer;
   const start = performance.now();
   try {
-    worker = new Worker(import.meta.resolve("./jobs-worker.js"), { type: "module", name });
+    worker = new Worker(import.meta.resolve("./jobs-worker.js") + FITTED, { type: "module", name });
     return await new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.value);
       worker.onerror = e => { e.preventDefault(); reject(new Error(e.message || "worker failed")); };

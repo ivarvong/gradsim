@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buffersOf, KINDS } from "../web/gfx/jobkinds.js";
 import { limitWorkers, prepareAsset } from "../web/gfx/jobs.js";
+import { fitName, FIT_NAME } from "../web/lab/hero/fit.js";
 import { turns, NEVER } from "../web/gfx/turns.js";
 import { attachModel, build, HALVES, joinHalves, MODULES } from "../web/lab/hero/aircraft/c172/build.js";
 import { formsFor, joinShares } from "../web/lab/hero/veg/forest.js";
@@ -39,7 +40,7 @@ test("long work stops for a frame when its slice is used up, and not before", as
 
 test("start-up's workers: no more at once than asked for, and a patient job leaves a place for the next", async (t) => {
   const was = globalThis.Worker, running = new Map(), order = [];
-  globalThis.Worker = class { constructor(url, { name }) { this.name = name; } postMessage() { order.push(this.name); running.set(this.name, () => this.onmessage({ data: { value: this.name } })); } terminate() { running.delete(this.name); } };
+  const urls = []; globalThis.Worker = class { constructor(url, { name }) { this.name = name; urls.push(String(url)); } postMessage() { order.push(this.name); running.set(this.name, () => this.onmessage({ data: { value: this.name } })); } terminate() { running.delete(this.name); } };
   Object.defineProperty(globalThis, "navigator", { value: { hardwareConcurrency: 16 }, configurable: true }); t.after(() => { globalThis.Worker = was; limitWorkers(3); });
   const settle = () => new Promise((r) => setImmediate(r)), end = async (name) => { running.get(name)(); await settle(); };
   limitWorkers(3);
@@ -50,4 +51,6 @@ test("start-up's workers: no more at once than asked for, and a patient job leav
   await end("ground"); assert.deepEqual(order.slice(4), ["lods"]);
   await end("airport"); await end("lods");
   assert.deepEqual(await Promise.all(all), ["frame", "cabin", "lods", "ground", "airport"]);
+  // A worker sees neither the screen nor the page's address: the sizes the page chose go with it, and fit.js reads them there.
+  for (const u of urls) assert.equal(fitName({ search: new URL(u).search }), FIT_NAME); assert.match(urls[0], /\?fit=(full|phone)$/);
 });
