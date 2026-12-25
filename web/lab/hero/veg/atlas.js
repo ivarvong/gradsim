@@ -12,7 +12,7 @@
 //      a opacity (mips keep the alpha-tested coverage: Castano 2010)
 //   N: r, g tangent-space normal x, y (each leaf tilted, folded along its midrib)
 //      b thinness (255 a single blade; lower on the midrib and where leaves overlap: less light comes through)
-//      a gloss mask
+//      a the share of the texel that is twig, leaves or no leaves over it: what is left when they fall (a plain mean in the mips)
 // Needs OffscreenCanvas (browser or worker). `paintAtlas(species[], size, tilesPerSpecies)`.
 import { rng } from "./grow.js";
 
@@ -73,9 +73,20 @@ export function leafOutline(leaf, R) {
 
 function tracePath(ctx, pts) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]); ctx.closePath(); }
 
+/**
+ * How much of a spray's card its bare twigs cover. A leafless crown's branch area index (half the wood's surface over the ground under the
+ * crown: trunk, limbs and twigs seen from one side) was measured at 0.5 to 1.8 for broadleaved trees, 1.0 for pedunculate oak (Deak
+ * Sjoman, Hirons and Sjoman 2015, J. Environ. Qual., doi 10.2134/jeq2015.02.0069). The stems of grow.js alone make 0.05 to 0.3.
+ */
+export const BARE = 0.15;
+
+/** What a twig reflects (red, green, blue): paler and browner than the furrowed bark of a trunk. Set so that bare woods stand to the grass
+ *  beside them as in a photograph from the air (Brookville, New York, 17 January 2014): 0.3 to 0.5 of its red, and 1.3 times as red as blue. */
+export const TWIG = [0.19, 0.165, 0.14];
+
 /** Paint one tile. Returns { A: Uint8ClampedArray, N: Uint8ClampedArray } (size^2 RGBA each). */
 function paintTile(sp, size, seed) {
-  const R = rng(seed), cA = new OffscreenCanvas(size, size), cN = new OffscreenCanvas(size, size);
+  const R = rng(seed), Rt = rng(seed + 77), cT = new OffscreenCanvas(size, size), b = cT.getContext("2d", { willReadFrequently: true }), cA = new OffscreenCanvas(size, size), cN = new OffscreenCanvas(size, size);
   const a = cA.getContext("2d", { willReadFrequently: true }), n = cN.getContext("2d", { willReadFrequently: true });
   const [L, asp] = sp.spray, ppmY = size / L, ppmX = size / (L * asp);   // pixels per metre down and across the tile
   const X = (x) => size / 2 + x * ppmX, Y = (y) => size - y * ppmY;     // spray metres (x across from the centre, y up from the twig) -> pixels
@@ -119,6 +130,21 @@ function paintTile(sp, size, seed) {
   for (const [x0, y0, x1, y1, order] of twigs) {
     const w = Math.max(1.2, (needle ? 0.006 : 0.008) * ppmY * (order === 0 ? 1 : 0.65) * (leaf.kind === "pine" ? 1.6 : 1));
     line(a, x0, y0, x1, y1, w, "rgb(120,128,0)"); line(n, x0, y0, x1, y1, w, nrm(0, 0, 0, 80));
+  }
+  // The bare spray: the same twigs, and the finer ones no one sees under the leaves, until they fill the share a real crown asks (below).
+  const share = () => { const d = b.getImageData(0, 0, size, size).data; let s = 0; for (let k = 3; k < d.length; k += 4) s += d[k]; return s / (255 * size * size); };
+  if (!needle) {
+    for (const [x0, y0, x1, y1, order] of twigs) line(b, x0, y0, x1, y1, Math.max(1, (order === 0 ? 0.008 : 0.005) * ppmY), "#fff");
+    const nodes = twigs.slice(), fine = Math.max(0.8, 0.003 * ppmY);
+    for (let round = 0; round < 60 && share() < BARE; round++) for (let q = 0; q < 24; q++) {
+      const [x0, y0, x1, y1] = nodes[Math.floor(Rt() * nodes.length)], t = Rt(), side = Rt() < 0.5 ? 1 : -1;
+      let px = x0 + (x1 - x0) * t, py = y0 + (y1 - y0) * t, ang = Math.atan2(x1 - x0, y1 - y0) + side * (0.5 + 0.6 * Rt()); const len = L * (0.06 + 0.12 * Rt());
+      for (let s = 0; s < 3; s++) {
+        const nx = px + Math.sin(ang) * len / 3, ny = py + Math.cos(ang) * len / 3;
+        if (Math.abs(nx) > L * asp * 0.48 || ny < 0.02 * L || ny > 0.97 * L) break;
+        line(b, px, py, nx, ny, fine, "#fff"); if (nodes.length < 400) nodes.push([px, py, nx, ny]); px = nx; py = ny; ang += (Rt() - 0.5) * 0.6 - ang * 0.08;
+      }
+    }
   }
   // ---- leaves ----
   // Draw order: random, so leaves overlap each other; the earlier ones lie deeper and are darker.
@@ -171,7 +197,7 @@ function paintTile(sp, size, seed) {
       ctx.restore();
     }
   });
-  return { A: a.getImageData(0, 0, size, size).data, N: n.getImageData(0, 0, size, size).data };
+  return { A: a.getImageData(0, 0, size, size).data, N: n.getImageData(0, 0, size, size).data, T: b.getImageData(0, 0, size, size).data };
 }
 const clamp8 = (x) => Math.min(255, Math.max(0, x));
 
@@ -206,9 +232,9 @@ function mips(A, N, size) {
     const na = new Uint8Array(s * s * 4), nn = new Uint8Array(s * s * 4), s2 = s * 2, al = new Float32Array(s * s);
     for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
       const o = 4 * (y * s + x); let w = 0, c0 = 0, c1 = 0, c2 = 0, n0 = 0, n1 = 0, n2 = 0, n3 = 0, as = 0;
-      for (let q = 0; q < 4; q++) { const j = 4 * ((2 * y + (q >> 1)) * s2 + 2 * x + (q & 1)), ww = pa[j + 3] + 1; w += ww; as += pa[j + 3]; c0 += pa[j] * ww; c1 += pa[j + 1] * ww; c2 += pa[j + 2] * ww; n0 += pn[j] * ww; n1 += pn[j + 1] * ww; n2 += pn[j + 2] * ww; n3 += pn[j + 3] * ww; }
+      for (let q = 0; q < 4; q++) { const j = 4 * ((2 * y + (q >> 1)) * s2 + 2 * x + (q & 1)), ww = pa[j + 3] + 1; w += ww; as += pa[j + 3]; c0 += pa[j] * ww; c1 += pa[j + 1] * ww; c2 += pa[j + 2] * ww; n0 += pn[j] * ww; n1 += pn[j + 1] * ww; n2 += pn[j + 2] * ww; n3 += pn[j + 3] / 4; }
       na[o] = c0 / w; na[o + 1] = c1 / w; na[o + 2] = c2 / w; al[y * s + x] = as / 4;
-      nn[o] = n0 / w; nn[o + 1] = n1 / w; nn[o + 2] = n2 / w; nn[o + 3] = n3 / w;
+      nn[o] = n0 / w; nn[o + 1] = n1 / w; nn[o + 2] = n2 / w; nn[o + 3] = n3 + 0.5;
     }
     let lo = 0.25, hi = 16;
     for (let it = 0; it < 16; it++) { const m = Math.sqrt(lo * hi); let c = 0; for (let k = 0; k < al.length; k++) if (al[k] * m >= 127.5) c++; if (c / al.length < cover) lo = m; else hi = m; }
@@ -228,6 +254,7 @@ export function paintAtlas(speciesList, size = 512, tiles = 2) {
     for (let t = 0; t < tiles; t++) {
       const tile = paintTile(sp, size, 1000 + s * 97 + t * 13);
       dilate(tile.A, size); dilate(tile.N, size, 3);
+      for (let k = 3; k < tile.N.length; k += 4) tile.N[k] = tile.T[k];
       const m = mips(tile.A, tile.N, size);
       A.push(m.A); N.push(m.N); cover.push(m.cover);
     }

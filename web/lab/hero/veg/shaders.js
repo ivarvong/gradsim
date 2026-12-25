@@ -3,13 +3,15 @@ import { FRAME_WGSL } from "../shaders/common.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { PIGMENT_WGSL } from "./species.js";
 import { LAD_MAX } from "./grow.js";
+import { BARE, TWIG } from "./atlas.js";
 import { groundWGSL } from "./ground.js";
 
 /** Material id of a leaf in the G-buffer (lighting.js LEAF block): see README "G-buffer encodings". */
 export const MAT_LEAF = 5;
 
 export const vegCommon = ({ NS, NF, TILES, LEAN = 0 }) => "diagnostic(off, derivative_uniformity);\n" + FRAME_WGSL + PIGMENT_WGSL + /* wgsl */`
-const NS = ${NS}u; const NF = ${NF}u; const TILES = ${TILES}.0; const LEAN: f32 = ${Number(LEAN).toFixed(3)};
+const NS = ${NS}u; const NF = ${NF}u; const TILES = ${TILES}.0; const LEAN: f32 = ${Number(LEAN).toFixed(3)}; const BARE: f32 = ${BARE.toFixed(3)};   // atlas.js: the twigs' share of a card whose leaves are down
+const TWIG = vec3f(${TWIG.join(", ")});
 struct VegU {
   season: vec4f,   // day of year, time (s), the previous frame's time, impostor views per side
   wind: vec4f,     // the direction the air moves toward (x, z), speed (m/s), gustiness 0..1
@@ -24,6 +26,23 @@ struct Form { a: vec4f, b: vec4f }
 struct Inst { a: vec4f, b: vec4f, c: vec4f }
 struct Draw { base: u32, form: u32, view: u32, lod: u32 }
 
+/** Whether any leaf of this tree can be missing on this day (leafPigments: present), whatever its own numbers. */
+fn mayShed(sp: Species, day: f32, late: f32) -> bool {
+  return sp.fall.w <= 0.5 && (day + late + 26.0 > sp.fall.y - 12.0 || day - abs(late) * 0.6 - 2.5 < sp.spring.y);
+}
+/** How bare the tree is on this day, 0 in leaf to 1: what shaded its wood in summer is on the ground. */
+fn bareness(sp: Species, day: f32, late: f32) -> f32 {
+  if (sp.fall.w > 0.5) { return 0.0; }
+  return max(smoothstep(sp.fall.y - 12.0, sp.fall.z, day + late), 1.0 - smoothstep(sp.spring.x, sp.spring.y, day - late * 0.6)) * (1.0 - 0.5 * sp.spring.z);
+}
+/** Where a twig thinner than a pixel faces. It is round, so its lit side shows by the angle between the sun and the eye: a matte cylinder's mean
+ *  over its width, whichever way the card it is painted on stands (a flat card with the sun behind it would take no sun at all). */
+fn twigFacing(toEye: vec3f, sun: vec3f) -> vec3f {
+  let c = clamp(dot(toEye, sun), -0.999, 0.999); let lit = 0.25 * (sqrt(1.0 - c * c) + (PI - acos(c)) * c);
+  return lit * sun + sqrt(1.0 - lit * lit) * normalize(toEye - c * sun);
+}
+/** The share of the sky open in a crown, of the share open under its leaves: bare wood shades with about a quarter of their area (atlas.js BARE). */
+fn openSky(leafed: f32, bare: f32) -> f32 { return pow(max(leafed, 1e-3), 1.0 - 0.75 * bare); }
 struct Placed { sxz: f32, sy: f32, cs: vec2f }   // scales of the form and the heading's cosine, sine
 fn place(I: Inst, Fm: Form) -> Placed {
   var p: Placed;
@@ -304,8 +323,13 @@ fn cardUv(i: VIn, Fm: Form) -> vec4f {
   let dn = ign(i.pos.xy, F.misc.y);
   if ((i.fade.y < 1.0 && dn > i.fade.y) || (i.fade.x > 0.0 && dn <= i.fade.x)) { discard; return; }
   if (i.uv.w > 0.5) {
-    if (A.a < 0.5) { discard; return; }
-    if (A.b > 0.5 && leafPigments(SP[i.species], V.season.x, i.tree.z, leafExposure(i.sunny, i.crown), leafRand(i.tree.w, A.g), i.tree.y, i.tree.x).present < 0.5) { discard; return; }
+    let dx = dpdx(i.uv.xy); let dy = dpdy(i.uv.xy);
+    if (A.a < 0.5 || (A.b > 0.5 && leafPigments(SP[i.species], V.season.x, i.tree.z, leafExposure(i.sunny, i.crown), leafRand(i.tree.w, A.g), i.tree.y, i.tree.x).present < 0.5)) {
+      // No leaf here: the spray's bare twigs, by their share of the pixel, each card at its own numbers so that crowns add up.
+      if (!mayShed(SP[i.species], V.season.x, i.tree.z)) { discard; return; }
+      let twig = textureSampleGrad(atlasN, atlasS, i.uv.xy, i32(i.uv.z + 0.5), dx, dy).a;
+      if (twig <= 0.04 + 0.92 * fract(dn + i.tree.w * 61.0)) { discard; return; }
+    }
   }
 }
 @vertex fn vs(i: VIn) -> MOut {
@@ -367,14 +391,16 @@ fn leafTex(uv: vec4f) -> LeafTex {
     o.albedo = vec4f(alb, 0.85);
     o.normal = vec4f(n, 0.0);
     // Stems stand inside the crown: its foliage occludes the sky and the sun as it does for the leaves.
-    o.mat = vec4f(0.0, mix(0.25, 1.0, i.misc.y) * (0.55 + 0.45 * h) * i.stand.x, 0.0, 0.3);
+    let bare = bareness(sp, V.season.x, i.tree.z);
+    o.mat = vec4f(0.0, mix(0.25, 1.0, openSky(i.misc.y, bare)) * (0.55 + 0.45 * h) * openSky(i.stand.x, bare), 0.0, 0.3);
     return o;
   }
-  let blade = tx.A.b > 0.5;
+  var blade = tx.A.b > 0.5 && tx.A.a >= 0.5;
   let lr = leafRand(i.misc.x, tx.A.g);
   let sunny = i.misc.y;
   let pg = leafPigments(sp, V.season.x, i.tree.z, leafExposure(sunny, i.crown), lr, i.tree.y, i.tree.x);
-  var alb = sp.bark.rgb * 1.3;
+  blade = blade && pg.present >= 0.5;
+  var alb = TWIG;
   if (blade) { alb = leafRefl(pg.load) * (tx.A.r * 1.9921875); }
   // The leaf's own normal: the card's frame from derivatives, the atlas normal in it. Two-sided: toward the eye.
   if (dot(n, Vv) < 0.0) { n = -n; }
@@ -386,18 +412,18 @@ fn leafTex(uv: vec4f) -> LeafTex {
   // Optionally lean the leaf's normal toward the crown's (lit as a mass). Default 0 (?vegLean=): with 0.38 the far
   // crowns were smooth domes; leaf by leaf, the impostor canopy at chase matched the reference's texture (veg notebook
   // r18: luma SD 0.033 -> 0.045, ref 0.046; whole-frame FLIP 0.125 -> 0.123). Shared with the impostor bake.
-  let N = normalize(mix(nl, normalize(i.crown), LEAN));
+  let N = select(twigFacing(Vv, F.sunDir.xyz), normalize(mix(nl, normalize(i.crown), LEAN)), blade);
   // Gloss: the cuticle's sheen where single leaves are resolved; the lobes of unresolved leaves add up to a rough surface.
   let wax = sp.spring.w;
   let rough = mix(mix(0.62, 0.36, wax), 0.82, smoothstep(0.01, 0.12, px));
   o.albedo = vec4f(alb, rough);
-  o.normal = vec4f(N, ${MAT_LEAF}.0);
+  o.normal = vec4f(N, select(0.0, ${MAT_LEAF}.0, blade));
   // r: the sun's beam through this crown; g: sky visibility in the crown; b: thinness (light through the blade).
-  let thin = select(0.0, tx.N.b, blade);
+  let thin = select(0.0, tx.N.b, blade); let bare = select(bareness(sp, V.season.x, i.tree.z), 0.0, blade);
   // The stand's sky share darkens what the neighbours hide; its sun share is not used here: the shadow cascades
   // resolve the neighbours' shadows at mesh range (it would count them twice).
   // a: 1 - the share of the sky behind the leaf that reaches its back through the crown (MAT.leaf: README encodings).
-  o.mat = vec4f(i.misc.z, mix(0.15, 1.0, pow(sunny, 1.5)) * i.stand.x, thin * 0.9, 1.0 - i.stand.z);   // impostor.js SKYV
+  o.mat = vec4f(select(0.0, i.misc.z, blade), mix(0.15, 1.0, pow(openSky(sunny, bare), 1.5)) * openSky(i.stand.x, bare), thin * 0.9, select(0.0, 1.0 - i.stand.z, blade));   // impostor.js SKYV
   return o;
 }
 struct SOut { @builtin(position) pos: vec4f, @location(0) uv: vec4f, @location(1) tree: vec4f, @location(2) @interpolate(flat) species: u32 }
@@ -416,8 +442,12 @@ struct SOut { @builtin(position) pos: vec4f, @location(0) uv: vec4f, @location(1
 @fragment fn fsShadow(i: SOut) {
   let A = textureSample(atlasA, atlasS, i.uv.xy, i32(i.uv.z + 0.5));
   if (i.uv.w > 0.5) {
-    if (A.a < 0.5) { discard; }
-    let pg = leafPigments(SP[i.species], V.season.x, i.tree.z, 0.7, leafRand(i.tree.w, A.g), i.tree.y, i.tree.x);
-    if (A.b > 0.5 && pg.present < 0.5) { discard; }
+    let dx = dpdx(i.uv.xy); let dy = dpdy(i.uv.xy);
+    if (A.a < 0.5 || (A.b > 0.5 && leafPigments(SP[i.species], V.season.x, i.tree.z, 0.7, leafRand(i.tree.w, A.g), i.tree.y, i.tree.x).present < 0.5)) {
+      if (!mayShed(SP[i.species], V.season.x, i.tree.z)) { discard; }
+      // Bare twigs shade by their share too; the numbers stay with the card, so the shadow holds still.
+      let twig = textureSampleGrad(atlasN, atlasS, i.uv.xy, i32(i.uv.z + 0.5), dx, dy).a;
+      if (twig <= 0.04 + 0.92 * hash21(floor(i.uv.xy * 24.0) + i.tree.w * 917.0)) { discard; }
+    }
   }
 }`;
