@@ -30,6 +30,7 @@ export const FITS = {
     far: 1,                          // the far ground's tiers: 1 = as baked, 2 = every second post
     skyVisibility: 2048,
     photo: 320, materials: 224,      // tiles of the ground's photograph and its material map held at once
+    cityPhoto: 512,                  // the same in a region with a city's photograph (0.6 m near its middle): a view down Manhattan asks for 500
     canopyMask: 4,                   // metres a texel
     vegmap: 1,                       // the photograph's vegetation raster, read by the page: every k-th pixel
     paint: 0.25,                     // the runway paint's map, metres a texel along the runway (0.125 across)
@@ -48,7 +49,7 @@ export const FITS = {
     maxPixels: 1.6e6,
     shadow: 1280, art: 0.4, registration: 1024,
     voxels: 64, cloudMap: [512, 512, 256], cloudShadow: 512,
-    water: 2048, far: 2, skyVisibility: 1024, photo: 144, materials: 128, canopyMask: 8, vegmap: 2, paint: 0.5,
+    water: 2048, far: 2, skyVisibility: 1024, photo: 144, cityPhoto: 176, materials: 128, canopyMask: 8, vegmap: 2, paint: 0.5,
     // A crown is 0.4 as many pixels tall as on a 1,600-line screen (the window is taller and the scene half its size): the levels change
     // nearer by a little less than that, and past 1,650 m, where a crown is 3 pixels, the canopy sheet stands for the trees.
     trees: { levels: 0.6, reach: 0.75, under: 0.67, lists: 0.5 },

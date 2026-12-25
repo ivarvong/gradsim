@@ -139,6 +139,7 @@ struct Cam {
   d: vec4f,   // sensor height (mm), PSF total (scattered share), flat veil weight, aperture blades
   e: vec4f,   // aperture rotation (rad), electrons at saturation per output pixel at ISO 100, read noise (e-), flare scale
   f: vec4f,   // blade roundness (0 polygon .. 1 circle), local tone mapping strength, its threshold (log2), its knee (EV)
+  h: vec4f,   // the film over a city (world/city.js FILM): contrast and colour about middle grey, both 1 elsewhere; how much warmer and greener its white, 0 elsewhere
   g: array<vec4f, ${2 * GHOSTS}>,   // per ghost: (axis position, radius (frame heights), roundness, 0), (rgb energy share, 0)
 }
 `;
@@ -441,6 +442,7 @@ const FINAL_FS = FRAME_WGSL + CAM_WGSL + /* wgsl */`
 @group(0) @binding(5) var lensT: texture_2d<f32>;
 @group(0) @binding(6) var lutT: texture_3d<f32>;
 @group(0) @binding(7) var<storage, read> ltmG: array<vec2f>;
+@group(0) @binding(8) var depthT: texture_depth_2d;
 
 // The bilateral grid sliced at (pixel, own log2 luminance ll): the base layer in log2 luminance (ll where empty).
 fn ltmBase(uv: vec2f, ll: f32, size: vec2f) -> f32 {
@@ -588,6 +590,11 @@ fn blade(a: f32, n: f32, rot: f32, r: f32) -> f32 {
   } else {
     c = mix(c, bloom, F.look.z);
   }
+  // A lit city's own air by night (world/city.js SCATTER), in the shape the lens has, which is much the same.
+  if (F.pad1.z > 0.0) {
+    let away = F.misc.z / max(textureLoad(depthT, vec2i(i.uv * vec2f(textureDimensions(depthT))), 0), 1e-6);          // m; the sky is as far as the air goes
+    c = mix(c, bloom / select(1.0, max(C.d.y, 1e-4), C.c.w > 0.5), F.pad1.z * (1.0 - exp(-away / 2500.0)));
+  }
 
   // ---- the sun through the lens: what the HDR target's 400 cap removed, added analytically ----
   let sunL = textureLoad(lensT, vec2i(1, 0), 0);
@@ -688,7 +695,7 @@ fn blade(a: f32, n: f32, rot: f32, r: f32) -> f32 {
 
   // Lens: natural cos^4-like falloff, gentle.
   let vig = 1.0 / pow(1.0 + dot(q, q) * F.look.w, 2.0);
-  c *= vig;
+  c *= pow(vig, 1.0 / C.h.x);          // (the film's contrast takes it to the same corners)
 
   // ---- sensor grain: photon shot noise (Poisson, as a Gaussian of variance n) and read noise ----
   // The HDR value 1.0 is the sensor's saturation (camera.js: saturation-based exposure). An output pixel gathers
@@ -717,8 +724,10 @@ fn blade(a: f32, n: f32, rot: f32, r: f32) -> f32 {
     c *= exp2(C.f.y * (d / (1.0 + d / C.f.w) - d));
   }
 
+  if (C.h.x != 1.0 || C.h.y != 1.0) { c *= vec3f(1.0 + max(C.h.z, 0.0), 1.0 + 0.333 * min(C.h.z, 0.0) + C.h.w, 1.0 - C.h.z); c = 0.18 * pow(max(c / 0.18, vec3f(1e-6)), vec3f(C.h.x)); let y = luma(c); c = max(y + (c - y) * C.h.y * mix(1.0, mix(0.5, 1.0, smoothstep(0.0, 0.2, y)), min(1.0, 4.0 * abs(C.h.x - 1.0))), vec3f(0.0)); }          // (and as every camera does, less colour in the shadows)
   var o: vec3f;
-  if (F.look.x < 0.5) { o = agxHue(c, C.b.w); } else if (F.look.x < 1.5) { o = aces(c * 0.6); } else { o = c / (1.0 + c); }
+  if (F.look.x < 0.5) { o = agxHue(c, C.b.w); } else if (F.look.x < 1.5) { o = aces(c * 0.6); } else if (F.look.x < 2.5) { o = c / (1.0 + c); }
+  else { return vec4f(clamp((log2(max(c, vec3f(1e-9))) + 12.0) / 16.0, vec3f(0.0), vec3f(1.0)), 1.0); }   // 3: what the lens hands the display transform, 16 stops from 2^-12, for tools/city/tone.py
   o = oetf(clamp(o, vec3f(0.0), vec3f(1.0)));
   if (C.c.x > 0.5) {
     // The grade (camera.js GRADES): a 32^3 LUT on the display-encoded value, texel centres at (i + 0.5) / 32.
@@ -809,10 +818,10 @@ export async function createPost(gpu, frameBuffer, sizes) {
   const pHist = device.createComputePipeline({ label: "histogram", layout: "auto", compute: { module: await shader(gpu, "histogram", HIST_CS), entryPoint: "main" } });
 
   // The camera uniform.
-  const CU = new Float32Array(24 + 8 * GHOSTS);
+  const CU = new Float32Array(28 + 8 * GHOSTS);
   const camBuf = device.createBuffer({ size: CU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const ghosts = lensGhosts();
-  ghosts.forEach((g, k) => { CU.set([g.pos, g.rad, g.round, 0, ...g.rgb, 0], 24 + 8 * k); });
+  ghosts.forEach((g, k) => { CU.set([g.pos, g.rad, g.round, 0, ...g.rgb, 0], 28 + 8 * k); });
   // Grade LUT (3D, 32^3), built when a grade is first asked for; a 1^3 placeholder otherwise.
   const lutDummy = device.createTexture({ label: "lut dummy", size: [1, 1, 1], dimension: "3d", format: F16, usage: GPUTextureUsage.TEXTURE_BINDING });
   let lutName = "neutral", lutTex = null;
@@ -846,7 +855,7 @@ export async function createPost(gpu, frameBuffer, sizes) {
   let finalGroups = null, dofFinal = null;
   const finalGroup = (i) => {
     finalGroups ??= new Map();
-    if (!finalGroups.has(i)) finalGroups.set(i, device.createBindGroup({ layout: pFinal.getBindGroupLayout(0), entries: [U, { binding: 1, resource: srcView(i) }, { binding: 2, resource: views.up[0] }, { binding: 3, resource: lin }, { binding: 4, ...CB }, { binding: 5, resource: views.lens }, { binding: 6, resource: (lutName !== "neutral" && lutTex ? lutTex : lutDummy).createView({ dimension: "3d" }) }, { binding: 7, resource: { buffer: ltmBlur } }] }));
+    if (!finalGroups.has(i)) finalGroups.set(i, device.createBindGroup({ layout: pFinal.getBindGroupLayout(0), entries: [U, { binding: 1, resource: srcView(i) }, { binding: 2, resource: views.up[0] }, { binding: 3, resource: lin }, { binding: 4, ...CB }, { binding: 5, resource: views.lens }, { binding: 6, resource: (lutName !== "neutral" && lutTex ? lutTex : lutDummy).createView({ dimension: "3d" }) }, { binding: 7, resource: { buffer: ltmBlur } }, { binding: 8, resource: inputs.depthView }] }));
     return finalGroups.get(i);
   };
   const histBuf = device.createBuffer({ size: HIST_BINS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
@@ -932,7 +941,8 @@ export async function createPost(gpu, frameBuffer, sizes) {
       lutName !== "neutral" ? 1 : 0, cam.flare ? 1 : 0, cam.sunPsf ? 1 : 0, cam.psf ? 1 : 0,
       sensorH, psf.total, psf.flat, blades,
       lens?.rotation ?? 0.3, fw, rn, cam.flareGain ?? 1,
-      Math.min(1, Math.max(0, (3 - Math.log2(N)) / 2.5)), cam.ltm, Math.log2(LTM_GREY) + cam.ltmT, cam.ltmK], 0);
+      Math.min(1, Math.max(0, (3 - Math.log2(N)) / 2.5)), cam.ltm, Math.log2(LTM_GREY) + cam.ltmT, cam.ltmK,
+      S?.film?.contrast ?? 1, S?.film?.colour ?? 1, S?.film?.warm ?? 0, S?.film?.green ?? 0], 0);
     device.queue.writeBuffer(camBuf, 0, CU);
     return cam;
   }

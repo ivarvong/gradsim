@@ -25,7 +25,7 @@ struct Frame {
   look: vec4f,            // tonemap id, exposure compensation (stops), bloom strength, vignette
   dbg: vec4f,
   craft: vec4f,   // the aircraft: world x, z; radius (m) inside which the canopy shell is pressed flat (0 = none); panel lamp level
-  pad1: vec4f,    // x: 1 when the light is the Moon and stars.js draws its disc
+  pad1: vec4f,    // x: 1 when the light is the Moon and stars.js draws its disc; y: a big city's air (cityAir); z: how much of its lights' light that air scatters (post.js)
   pad2: vec4f, pad3: vec4f,
 }
 const PI: f32 = 3.14159265358979;
@@ -127,6 +127,11 @@ fn airLight(ap: vec4f, t: texture_2d<f32>, s: sampler, dir: vec3f, altKm: f32, T
   if (high < 1.0) { L = skyLut(t, s, normalize(vec3f(dir.x, max(dir.y, 0.004), dir.z)), altKm) * (vec3f(1.0) - Tap) * (1.0 - high); }
   if (high > 0.0) { let own = skyLut4(t, s, dir, altKm); L += own.rgb * clamp((1.0 - luma(Tap)) / max(1.0 - own.a, 1e-3), 0.0, 1.0) * high; }
   return mix(ap.rgb, L, far);
+}
+/** Round a big city the far ground goes blue with distance. MEASURED on nine photographs from its towers by day and dusk (tools/city): CIE b* falls from 0 at 5 km to -14
+ *  at 20 km, where ours, blue at 6 km from the clear air alone, came back up to +3 in the horizon's whitish haze. w: how much of it, F.pad1.y. */
+fn cityAir(c: vec3f, dist: f32, w: f32) -> vec3f {
+  return mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), 0.65 * w) * mix(vec3f(1.0), vec3f(0.80, 0.97, 1.27), w * smoothstep(3000.0, 22000.0, dist));
 }
 /** Sun transmittance to a point at height h (km) with the planet's own shadow, softened over the sun's disc. */
 fn sunTrans(t: texture_2d<f32>, s: sampler, h: f32, mu: f32) -> vec3f {

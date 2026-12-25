@@ -120,7 +120,9 @@ export async function runObserver({ params, scene, sceneCanvas, touch, showMsg }
     sceneryModules: [{ name: "surface", prepare: surface.prepareWorld, create: surface.worldModule }, { name: "vegetation", prepare: veg.prepareVegetation, create: veg.createVegetation }],
     vegetationModule: true, clouds: { weather: "scattered", quality: { tier: "high" } },
   });
-  const air = heroSky(null, g.height - g.geoid); if (visibility) air.mie = hazeOf(visibility);
+  // A clear day over New York: the far shore of the photographs people take (docs/city-picture.md) is blue with the air's own scattering and not white with haze. CHOSEN, km.
+  const CITY_AIR = 170;
+  const air = heroSky(null, g.height - g.geoid); air.mie = visibility ? hazeOf(visibility) : world.manifest.citysky ? hazeOf(CITY_AIR) : air.mie;
   renderer.setSky(air);
   // A clear sky by default: the clouds are procedural (not weather) and would hide the event being watched.
   if (params.get("clouds") !== "1") renderer.setLayer("clouds", false);
@@ -475,6 +477,9 @@ document.body.append(top);
     tier: (name) => { if (name) { governor?.disable(); renderer.setTier(name); } return renderer.tier(); }, frameTimes: () => frameClock.stats(), fps: (on) => { fpsOn = on; },
     timing: () => renderer.timing(), menu: (open) => openMenu(open), device: () => device, unsettled: () => renderer.unsettled(),
     ephemeris: () => ({ from: sky.from.toISOString(), to: sky.to.toISOString(), outside }),
+    /** The sky of one hour, for drawing the view of a photograph: clouds (lab/hero/clouds/weather.js, null for none) and the visibility in km. */
+    weather: ({ clouds = null, vis = null } = {}) => { renderer.setLayer("clouds", !!clouds); renderer.setSky({ ...(clouds ? { clouds } : {}), mie: vis ? hazeOf(vis) : air.mie }); },
+    tonemap: (id) => renderer.setTonemap(id),
     /** For the check that finds the drawn disc by difference (observer_check.py): draw without the Moon. */
     hideMoon: (on) => { moonHidden = !!on; },
   };

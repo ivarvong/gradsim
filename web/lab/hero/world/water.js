@@ -231,7 +231,7 @@ fn project(q: vec3f) -> vec3f { let c4 = F.viewProj * vec4f(q, 1.0); if (c4.w <=
 /** The lit scene along the mirrored ray: a jittered geometric march in the depth buffer, refined by bisection. */
 fn ssr(rel: vec3f, R: vec3f, dist: f32, jit: f32, steps: i32) -> Hit {
   var o: Hit; o.c = vec3f(0.0); o.k = 0.0;
-  let ratio = pow(500.0, 1.0 / f32(steps));
+  let ratio = pow(mix(500.0, 9000.0, CITY_WATER), 1.0 / f32(steps));       // (a skyline stands a kilometre and more behind the water it is seen in)
   var t = max(dist * 0.005, 0.2) * mix(1.0, ratio, jit); var tp = 0.0;
   for (var k = 0; k < steps; k++) {
     let p = project(rel + R * t);
@@ -349,7 +349,7 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let wf = fieldAt(xz, gx, gy);
   let ti = typeIdx(xz, wf.reg);
   let T = W.types[ti];
-  let depthW = max(wf.depth + W.sim.y * T.a.w, 0.0);
+  let depthW = max(wf.depth + W.sim.y * T.a.w, 3.0 * CITY_WATER);          // (a harbour is dredged to its bulkheads: no beach shows through beside a pier)
   let foot = max(length(gx) + length(gy), 0.01);
   let alpha = sat(wf.shore / foot + 0.5);
 
@@ -400,17 +400,23 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let shadow = shadowAt(rel, xz, dist, jit);
   let Esun = E0 * sunTrans(transT, lin, hKm, sun.y);
   let Esky = textureSampleLevel(irrT, linWrap, envUv(vec3f(0.0, 1.0, 0.0)), 0.0).rgb * E0;
-  let nv = max(dot(Nw, V), 0.02);
+  // Waves too fine for a pixel still show off a city's shore as grains, some tilted to the eye and some away: a noise in the eye's own angles, as strong as their slopes.
+  let speck = max(F.proj.y * 3.0 / F.res.y, 1e-5); let eyeAt = vec2f(atan2(rel.x, rel.z) * 0.6, atan2(rel.y, length(rel.xz)) * 2.0) / speck;
+  let chop = CITY_WATER * smoothstep(60.0, 500.0, dist) * ((vnoise(eyeAt * 0.7 + vec2f(0.0, F.misc.x * 0.3)) - 0.5) * 0.2 + (vnoise(eyeAt * vec2f(0.08, 0.3) + 40.0) - 0.5) * 0.09);
+  let nv = max(dot(Nw, V) + chop * sig * 0.45, 0.02);
   let Fm = meanFresnel(nv, sig);
 
   // Reflection: the sky over the spread of slopes (rough water mirrors higher sky), the lit scene where the march finds it.
-  var R = reflect(-V, Nw); R.y = max(R.y, 0.004); R = normalize(R);
+  var R = reflect(-V, Nw); R.y = max(R.y + (chop * 1.6 + 0.8 * CITY_WATER * smoothstep(0.35, 0.05, R.y) * smoothstep(0.0, -0.07, F.sunDir.y)) * sig, 0.004);          // (the faces of waves turned away from a low eye are hidden: what is seen tilts toward it and shows a higher sky; by day the haze is as bright as that)
+  R = normalize(R);
   // The finished sky where it was on screen (with the volumetric clouds), the analytic sky elsewhere.
   var sky = skyTap(R, hKm, xz, sun) * 0.5 + skyTap(normalize(R + vec3f(0.0, sig * 1.6, 0.0)), hKm, xz, sun) * 0.3 + skyTap(normalize(R + vec3f(0.0, sig * 4.0, 0.0)), hKm, xz, sun) * 0.2;
   var refl = sky;
   let steps = i32(W.q.x);
   if (steps > 0 && sig < 0.45) {
-    let h = ssr(rel, R, dist, jit, steps);
+    // Off a city's shore the towers in the water are drawn out by the waves' slopes, not mirrored: each frame looks along another slope of them, and the frames are averaged.
+    let lift = CITY_WATER * sig * (0.2 + 2.6 * fract(jit * 7.31 + 0.37));
+    let h = ssr(rel, normalize(R + vec3f(0.0, lift, 0.0)), dist, jit, steps + i32(8.0 * CITY_WATER));
     refl = mix(sky, h.c, h.k * (1.0 - smoothstep(0.25, 0.45, sig)));
   }
 
@@ -435,7 +441,7 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let muS = sqrt(1.0 - (1.0 - sun.y * sun.y) / (N_WATER * N_WATER));
   let muV = sqrt(1.0 - (1.0 - nv * nv) / (N_WATER * N_WATER));
   let Fsun = R0 + (1.0 - R0) * pow(1.0 - sat(sun.y), 5.0);
-  let EdSun = Esun * max(sun.y, 0.0) * shadow * (1.0 - Fsun);
+  let EdSun = Esun * max(sun.y, 0.0) * mix(shadow, 1.0, 0.55 * CITY_WATER) * (1.0 - Fsun);
   let Ed = EdSun + Esky * 0.93;
   var dv = depthW; var path = depthW / muV;
   var bedPre = vec3f(0.0);
@@ -490,6 +496,12 @@ struct FOut { @location(0) color: vec4f, @location(1) motion: vec4f }
   let foamL = vec3f(0.62) / PI * (Esun * shadow * max(dot(Nw, sun), 0.0) + Esky);
 
   var Lo = (Lw + glit + mix(vec3f(0.0), foamL - Lw, fo)) * ex + bedPre * (1.0 - Fm) * (1.0 - fo) + refl * Fm * (1.0 - fo * 0.85);
+
+  // MEASURED: the rivers in seven photographs by day are L* 35 to 53 under a camera whose contrast fits the buildings beside them; ours came out 5 to 18 darker and twice as blue.
+  let dayW = CITY_WATER * smoothstep(-0.02, 0.09, sun.y) * (1.0 - F.dbg.z);
+  Lo = mix(Lo, mix(vec3f(luma(Lo)), Lo, 0.5) * vec3f(0.97, 1.0, 1.04) * 1.6, dayW);
+  // By dusk and night a harbour under a blue sky is slate, not royal blue: the haze over it and the city's light are in it (CHOSEN against five photographs).
+  Lo = mix(Lo, mix(vec3f(luma(Lo)), Lo, 0.5) * (1.1 + 0.8 * smoothstep(-0.2, -0.13, sun.y)), CITY_WATER * smoothstep(0.02, -0.05, sun.y));
 
   // ---- air: aerial perspective as the lighting pass applies it ------------------------------------------------------
   let ap = apLut(apT, lin, uv, dist);
@@ -600,7 +612,7 @@ const SKY_FS = /* wgsl */`
   return vec4f(c * 0.25, n * 0.25);
 }`;
 
-const SURFACE = OCT_WGSL + FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL + WATER_U + VS + FS;
+const SURFACE = "const CITY_WATER: f32 = 0.0;\n" + OCT_WGSL + FRAME_WGSL + ATMOS_WGSL + BRDF_WGSL + CLOUD_WGSL + SHADOW_WGSL + WATER_U + VS + FS;
 export const WGSL = { "surface.vf": SURFACE, copy: COPY_FS, sky: SKY_FS, probe: PROBE_FS };
 
 export default async function water(ctx, shared, prepared = null) {
@@ -646,9 +658,13 @@ export default async function water(ctx, shared, prepared = null) {
   // Water beyond the region is the sea the region's tidal water belongs to (or open ocean if it has none).
   const tidalType = field.featureType.find((t, k) => world.water.features[k].tidal);
   const farType = WATER_TYPES.findIndex((t) => t.name === (Q.get("fartype") ?? (tidalType !== undefined ? WATER_TYPES[tidalType].name : "ocean")));
-  WATER_TYPES.forEach((t, k) => { if (k < 8) { WU.set([...t.a, t.tidal], 116 + k * 12); WU.set([...t.bb, 0], 120 + k * 12); WU.set([...t.bed, 0], 124 + k * 12); } });
+  // A region may say what its own estuary holds (world.json water.estuary { a, bb }: absorption and backscatter, 1/m): the Hudson is no clear sound.
+  const own = ctx.world.manifest?.water?.estuary;
+  // And a big city's lakes and ponds are shallow and full of algae, olive and not the clear blue-green of a country lake: CHOSEN against a photograph of Central Park's.
+  const still = world.city ? { a: [0.70, 0.55, 1.30], bb: [0.040, 0.045, 0.020] } : null;
+  WATER_TYPES.map((t) => (t.name === "estuary" && own ? { ...t, ...own } : still && ["lake", "reservoir", "pond"].includes(t.name) ? { ...t, ...still } : t)).forEach((t, k) => { if (k < 8) { WU.set([...t.a, t.tidal], 116 + k * 12); WU.set([...t.bb, 0], 120 + k * 12); WU.set([...t.bed, 0], 124 + k * 12); } });
 
-  const module = await shader(gpu, "water surface", SURFACE);
+  const module = await shader(gpu, "water surface", world.city ? SURFACE.replace("CITY_WATER: f32 = 0.0", "CITY_WATER: f32 = 1.0") : SURFACE);
   const pipeline = device.createRenderPipeline({
     label: "water surface", layout: "auto",
     vertex: { module, entryPoint: "vs", buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }] },

@@ -258,3 +258,19 @@ Lockheed Martin, Lycoming Engines, or NASA. Product names are used only to ident
 The KJAC region uses USGS 3DEP terrain sampled at one arcsecond, GEOID18, FAA NASR airport and runway records and USDA NAIP imagery from Wyoming flown in July 2022. The [manifest](web/world/kjac/world.json) records the hashes and the measured 3.15 m imagery offset at the runway 19 end. The region was baked with `python bake/pipeline.py region KJAC --cycle 26_Nov_2026 --size 0.34 --skip-surroundings`. Vector surroundings and detailed airport pavement polygons were unavailable. Runway geometry comes from NASR.
 
 The simulated final uses the [FAA NASR ILS records](https://nfdc.faa.gov/webContent/28DaySub/extra/26_Nov_2026_ILS_CSV.zip) and [FAA ILS Z or LOC Z RWY 19 chart, cycle 2612](https://aeronav.faa.gov/d-tpp/2612/00504IZLZ19.PDF). The localizer course width is estimated at six degrees. The model applies a right-side sector restriction. The 50 ft ILS crossing height and the 53 ft visual crossing height are separate references. The exercise covers the final segment only. These are fixed simulation inputs for education and experimentation, unsuitable for navigation.
+
+## New York (`web/world/nyc/`, `bake/city*.py`, `bake/nyc_*.py`)
+
+| Data | Source | Terms |
+|---|---|---|
+| Buildings (`skyline-*.simsky.bin`), far shadows (`cityheight-*`), street-level sky (`citysky-*`), trees (`objects-*`, `canopy-*`), roofs and streets in the ground picture's light and dark | 2017 New York City Topobathymetric Lidar (New York City Office of Technology and Innovation, flown 3 May to 26 July 2017), as NOAA's Office for Coastal Management distributes it on AWS Open Data | public domain |
+| Which cells belong to which building; New Jersey's buildings | FEMA / ORNL USA Structures, NGA 2013 outlines and heights | US Government work |
+| The ground picture's colour (`imagery-*`) | USDA NAIP natural colour; over the New Jersey shore the New Jersey 2025 High Resolution Orthophotography. **Source: NJ Office of Information Technology, Office of GIS.** It was resampled, colour-matched and joined with the lidar's intensity (`bake/nyc_ground.py`): a derivative product, not NJOIT's own data | NAIP: US Government work. New Jersey: free for public and commercial use with that credit, derivatives named as such |
+| Streets, highways and their widths (`streetkind-*`) | US Census Bureau TIGER/Line 2025; widths measured on the lidar | public domain |
+| Known towers (`bake/nyc_towers.json`): heights, years, setbacks, what they are clad in, and the 127 that stand there since the lidar was flown or lie beyond its edge | written by hand from published facts; each entry names its source. Places come from the lidar, or from the lot on it, and were checked on photographs | facts; no geometry was copied |
+| The great bridges (`bake/nyc_bridges.json`) | drawn from published dimensions (spans, tower heights, cable sags), placed on the lidar | facts |
+| Windows, materials, lamps and traffic | inferred or CHOSEN, as `bake/city_style.py` and `web/lab/hero/world/city-streets.js` say, against the photographs below | |
+
+The photographs that the pictures are judged by (`docs/city-picture.md`) are not in the repository. What is there of them is a measurement of each: the directions
+of its edges in 8 pixel cells. OpenStreetMap ships nowhere here; some of the photographs' cameras were found with the help of its building outlines, and
+some hand-made towers were then moved by a few metres to agree with what those cameras see. No outline or height of it is in any file of this repository.

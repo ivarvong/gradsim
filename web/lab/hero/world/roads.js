@@ -292,6 +292,7 @@ function afterGBuffer(device, isGBuffer, fn) {
 }
 
 export default async function roadsPart(ctx, shared) {
+  if (ctx.world?.city) return null;      // a city's own photograph shows its streets, and city-streets.js lights them
   { const at = ctx.observer?.hide && ctx.frame.toW(ctx.observer.hide.lat, ctx.observer.hide.lon); stand = at ? [at[0], at[2]] : null; }
   const { gpu, Q, groundAt } = ctx, { device } = gpu;
   const style = roadStyle(ctx), C = style.classes;

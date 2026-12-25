@@ -142,6 +142,8 @@ const Q_SHADOW_ALL = typeof location !== "undefined" && new URLSearchParams(loca
 export const NIGHT = {
   twilight: [[0, 2.6], [-6, 0.53], [-12, -2.1], [-18, -3.2]], moonLux: 0.32, glowLux: 0.02, glowEl: 70, glowAz: 205, sunFloor: -7,
   keyHi: 10, keyAt: 0.01, keyLo: 0.22, minScene: 2e-4, lightStep: 0.02,
+  // Set by world/city.js over a city: the most the meter may ask for (it reads the sky, and does not see the city's own light), and stops added by day.
+  maxExposure: Infinity, ev: 0, contrast: 1, colour: 1, warm: 0, glowWarm: 1,
 };
 const SUN_E = [128000 * 1.03, 128000 * 1.0, 128000 * 0.955];   // above the atmosphere: 128 klx, slightly warm of D65
 const dirOf = (az, el) => [Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD)];
@@ -164,7 +166,7 @@ export function lightOf(S, N = NIGHT) {
   // the scene's level: only the light's direction and colour change in that frame.
   const skyH = Math.max(N.glowLux, tw);
   if (moonH >= skyH) return { source: "moon", dir: dirOf(m.az, m.el), E: [moonE * 1.0, moonE * 0.97, moonE * 0.90], disc: Math.cos(0.259 * RAD) };
-  const e = skyH / Math.sin(N.glowEl * RAD), k = N.glowLux / (N.glowLux + Math.max(0, tw - N.glowLux)), c = [0.72 + 0.28 * k, 0.84 + 0.02 * k, 1.0 - 0.32 * k];
+  const e = skyH / Math.sin(N.glowEl * RAD), k = N.glowLux / (N.glowLux + Math.max(0, tw - N.glowLux)), c = [0.72 + 0.28 * k, 0.84 + 0.02 * k, 1.0 - 0.32 * k].map((v, i) => v + (1 - N.glowWarm) * k * [-0.04, 0.02, 0.14][i]);   // over the city itself: white LED streets under a camera's balance
   return { source: "glow", dir: dirOf(N.glowAz, N.glowEl), E: [e * c[0], e * c[1], e * c[2]], disc: 2 };
 }
 
@@ -281,7 +283,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // A module's feature: the job's (the flight page names them), else its own `feature`, else by what it is.
   const MODULE_METHODS = ["update", "encodeCull", "encodeBeforeGeometry", "drawShadow", "drawGBuffer", "encodeAfterLighting", "drawForward", "encodeAfterClouds"];
   const recordModule = (m, feature) => m && spans(m, m.feature ?? feature ?? (m.name === "veg" ? "vegetation" : "surface"), ...MODULE_METHODS);
-  const sceneryCtx = { own, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, observer: opts.observer ?? null };
+  const sceneryCtx = { own, night: N, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, observer: opts.observer ?? null };
   async function startScenery(job) {
     try {
       const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name) }, await job.data), job.name);
@@ -544,9 +546,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
     FU.set([S.time, S.frame, cam.near, S.mie], 104);
     FU.set([tanX, tanY, SCALE, S.taa && prev ? 0.1 : 1], 108);   // (the temporal filter stays on in reference mode: it antialiases the forward pass's glass and sprites, which are drawn over the mean one sample a frame)
     FU.set([OW, OH, 1 / OW, 1 / OH], 112);
-    FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116);
+    FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116); S.film = N; N.deck = S.cloud;
     // dbg.w dims every emissive surface with the eye's adaptation (panel post lights on a rheostat): full by day,
     // down to where a lit face sits near 0.3 after exposure by night, so the world outside stays visible.
+    FU[129] = N.air ?? 0;                                       // how far the air's far light is a big city's (shaders/common.js cityAir)
+    FU[130] = N.scatter ?? 0;                                   // the share of the lights' light its air throws aside (post.js)
     FU[128] = light.source === "moon" && stars?.moonDrawn ? 1 : 0;
     FU.set([S.sharpen, S.debug, S.cloud, Math.min(1, 0.3 / (15.7 * S.exposure))], 120);
     {
@@ -577,7 +581,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     } else SU.set([AC_R, 1, 0, CONTACT ? 1 : 0], 96);
     SU.set(terrain.farMap, 88); SU.set(terrain.farShadow2Done() ? terrain.farMap2 : [1e9, 0, 0, 0], 100); SU.set([SHADOW, 1, 0, !SKYVIS_ON || !skyVis.done() ? 0 : SKYVIS_BOUNCE ? 2 : 1], 92);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
-    clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY }, prof);
+    clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY, under: N.contrast > 1 ? 1 : 0 }, prof);
     const footprint = groundFootprint(vp, cam.eye);
     terrain.update(cam.eye, sun, footprint);
     skyVis.update(sun.map((x) => x.toFixed(4)).join());
@@ -734,17 +738,21 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   // ---- exposure ----
+  let metEv = 0;
   async function meterAndAdapt(instant = false) {
     const post = T.post, epoch = meterEpoch, m = await post.meter();
     if (!m || !S.autoExposure || epoch !== meterEpoch || post !== T.post) return m;
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
-    let target = exposureFor(scene, S.ev, N);
+    let target = exposureFor(scene, S.ev + N.ev * (1 - 0.45 * S.cloud), N);
     // Incident-light metering (camera.js incidentExposure, ISO 2720 C = 250): keyed to the illuminance at the camera,
     // the reflected target above only corrects it (+-1 EV at most), so bright cumulus stays white. ?meter=hist: reflected only.
-    if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev, N);
+    if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev + N.ev * (1 - 0.45 * S.cloud), N);      // (an overcast fills a street's shade: less is asked for)
     if (stars && lastCam) target = Math.min(target, stars.faceExposure({ dir: lastCam.dir, tanY: lastCam.tanY ?? Math.tan(lastCam.fov / 2), height: T.oh }));   // a telescope on the Moon
+    target = Math.min(target, N.maxExposure);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
+    if (Math.abs(N.ev - metEv) > 0.25) snapExposure = true;       // a city has just come in: its film is put in at once, the eye does not get used to it
+    metEv = N.ev;
     if (snapExposure) { instant = true; snapExposure = false; }
     S.exposure = instant ? target : post.adapt ? post.adapt(S.exposure, target) : S.exposure * (target / S.exposure) ** 0.25;   // camera.js adapt: light and dark rates differ
     return m;
@@ -992,6 +1000,8 @@ function pageSide(core, canvas, opts, inner) {
       if (env && w !== undefined) { env.set({ wet: w, puddles: Math.max(0, 2 * w - 1) }); core.cut(); }
       return env?.wet ?? 0;
     },
+    /** The display transform (post.js): 0 the camera's, 3 the light before it, for tools/city/tone.py. */
+    setTonemap(id) { S.tonemap = id; },
     /** The sky of a report (gfx/flight-renderer.js heroSky): the clouds' state and the haze. */
     setSky({ clouds, mie }) { if (clouds) core.clouds.setWeather(clouds); if (mie !== undefined) S.mie = mie; inner.snap(); },
     /** "hero": this renderer's own state (exposure, the light in use, sizes, GPU errors), for checks. */

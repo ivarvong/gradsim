@@ -74,7 +74,8 @@ export async function createVegetation(ctx, prepared = null) {
 
   // ---- instances ----
   // Measured trees first (static); then a pool of tile blocks for the trees derived from the canopy grid around the camera.
-  const T = FIT.trees, R = Q.has("treeR") ? Q.get("treeR").split(",").map(Number) : (high ? [45, 190, 2200] : [70, 300, 3000]).map((r, k) => r * (k < 2 ? T.levels : T.reach));
+  // (A city has few trees to a tile, and an eye high over it looks at parks edge on two miles off, where only standing trees will do.)
+  const T = FIT.trees, R = Q.has("treeR") ? Q.get("treeR").split(",").map(Number) : (high ? [45, 190, world.city ? 3600 : 2200] : [70, 300, 3000]).map((r, k) => r * (k < 2 ? T.levels : T.reach));
   // Where L2 (flat cards) takes over from L1 (m): there a leaf card of L1 is about two pixels a triangle at 1,600 lines.
   const R12 = Number(Q.get("treeL2") ?? (high ? 90 : 150) * T.levels);
   // The quality tiers, live (setTier): the levels of detail change where a crown is as many pixels tall as at full scale,
@@ -126,7 +127,12 @@ export async function createVegetation(ctx, prepared = null) {
 
   // ---- uniforms ----
   const VU = new Float32Array(16), vegB = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const spB = mk(speciesTable(site.lat, site.elevation), GPUBufferUsage.UNIFORM), fmB = mk(formData, GPUBufferUsage.UNIFORM);
+  // A city keeps its leaves longer: the heat island puts its autumn some 8 to 15 days after the country's (Zhang et al. 2004, "The footprint of
+  // urban climates on vegetation phenology"), as two degrees of latitude do by Hopkins' rule.
+  const table = speciesTable(site.lat - (world.city ? 2 : 0), site.elevation);
+  // And its street trees are planes, honey locusts, lindens and pears, not the country's red maples and oaks: less red in spring and autumn, few dead leaves kept. CHOSEN.
+  if (world.city) for (let k = 0; k + SP_FLOATS <= table.length; k += SP_FLOATS) { table[k + 2] *= 0.4; table[k + 10] *= 0.2; }
+  const spB = mk(table, GPUBufferUsage.UNIFORM), fmB = mk(formData, GPUBufferUsage.UNIFORM);
   const CU = new Float32Array(4 + 24 + 16 + 4 + 4 + 4 + 4), cullB = device.createBuffer({ size: CU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const state = {
     day: Q.has("day") ? Number(Q.get("day")) : seasonDay(Q.get("date") ?? (Q.get("sun") === "evening" ? "2026-07-15" : "2026-10-18"), site.lat),

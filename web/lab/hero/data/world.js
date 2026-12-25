@@ -255,7 +255,7 @@ export async function loadHeroWorld(base, opts = {}) {
   const manifest = JSON.parse(text(await fetchBytes(base + "world.json")));
   const file = (kind) => (manifest[kind] ? fetchBytes(base + manifest[kind].file) : null), site = manifest.airports[0];
   const frame = setOrigin(makeFrame(site.lat, site.lon));
-  const [tileB, fineB, coverB, canopyB, waterB, indexB] = await Promise.all(["terrain", "fine_terrain", "landcover", "canopy", "water", "imagery"].map(file));
+  const [tileB, fineB, coverB, canopyB, waterB, indexB] = await Promise.all(["terrain", "fine_terrain", "landcover", "canopy", "water", "imagery"].map(file)), cityB = await file("citysky");
   const tile = parseTile(tileB), terrain = terrainOf(tile);
   const cover = coverB ? await parseGrid(coverB) : oneCover(terrain), { south, west, north, east } = manifest.terrain;
   const vectors = waterB ? parseVectors(waterB) : noWater({ south, west, north, east });
@@ -264,8 +264,11 @@ export async function loadHeroWorld(base, opts = {}) {
       manifest.airports.flatMap((a) => a.runways.filter((r) => r.ends?.length === 2).map((r) => r.ends.map((e) => frame.toW(e.lat, e.lon))))),
     opts.far === false ? null : loadFarField(base, { fetchBytes, decode, month: opts.month, root: opts.root }),
   ]);
+  // How much of the sky a city's streets see (bake/nyc_ground.py citysky): a byte a node, row 0 south.
+  const sky = cityB && await parseGrid(cityB);
+  const city = sky && { rows: sky.rows, cols: sky.cols, values: sky.values, x0: X(sky.west), z0: Z(sky.south), dx: sky.step * M_EAST, dz: -sky.step * M_NORTH };
   return {
-    manifest, terrain, fine, frame,
+    manifest, terrain, fine, frame, city,
     /** Whether the maps baked from this airport's own 0.6 m photograph (world/baked/) belong to it. */
     surveyed: !!manifest.airport_surfaces,
     landcover: { rows: cover.rows, cols: cover.cols, classes: cover.values, table: NLCD, names: manifest.landcover?.classes ?? {} },

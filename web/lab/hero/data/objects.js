@@ -522,7 +522,7 @@ export async function loadHeroObjects(base, opts = {}) {
   }
   if (want("trees")) out.trees ??= NO_TREES;
   if (want("buildings")) {
-    if (!bldBytes && !objects) out.buildings = buildBuildings({ header: {}, rects: [], polygons: [] }, groundAt);
+    if (!bldBytes && !objects?.buildings.length) out.buildings = buildBuildings({ header: {}, rects: [], polygons: [] }, groundAt);
     else if (bldBytes) {
       const parsed = await parseBuildings(bldBytes);
       // opts.isWater(x, z) (W): parts whose centre is in open water are dropped. The wide product has some in Rye
@@ -533,7 +533,7 @@ export async function loadHeroObjects(base, opts = {}) {
       out.buildings.droppedInWater = dropped;
     }
     else if (objects) out.buildings = { source: "objects (bake/lidar.py): the manifest has no wide product", rects: null, polygons: null };
-    if (out.buildings && objects && (opts.lidarBuildings || !bldBytes)) out.buildings.lidar = buildLidarBuildings(objects.buildings, groundAt);
+    if (out.buildings && objects?.buildings.length && (opts.lidarBuildings || !bldBytes)) out.buildings.lidar = buildLidarBuildings(objects.buildings, groundAt);
   }
   if (want("airport") && manifest.airports?.length) {
     const product = airBytes ? JSON.parse(new TextDecoder().decode(airBytes)) : null;
