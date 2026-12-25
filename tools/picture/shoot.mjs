@@ -29,11 +29,13 @@ log("booted", sim.renderer(), sim.device(), sim.tier());
 // A renderer that gives up says so once and leaves the canvas as it was: that is a fault in the picture, whatever is on it.
 const errors = [], say = console.error; console.error = (...a) => { errors.push(a.map((v) => v?.message ?? String(v)).join(" ")); say(...a); };
 sim.motion(0); sim.pause(true); await page.idle(1);
+const put = (name) => place(sim, name, { hold: page.hold, fly: page.fly, finger: phone && (() => page.windowEvent("pointerdown", { pointerId: 9, pointerType: "touch", button: 0 })) });
 for (const name of views) {
-  await place(sim, name, { hold: page.hold, fly: page.fly, finger: phone && (() => page.windowEvent("pointerdown", { pointerId: 9, pointerType: "touch", button: 0 })) }); log(name, "placed");
+  await put(name); log(name, "placed");
   for (const step of steps) {
     const was = phone ? sim.governStep(step) : { label: sim.tier() };
     // The frames that the clouds and the exposure need to come to rest.
+    if (VIEWS[name].moving && step !== steps[0]) await put(name);
     sim.scene(true); let n = 0; const least = frames || 64, most = frames || 80;
     for (; n < most; n++) {
       sim.scene(true); page.frames(1, 16.7);
@@ -42,13 +44,15 @@ for (const name of views) {
       if (n % 8 === 0) log("  frame", n, unsettled().join());
       if (n + 1 >= least && !unsettled().length && (!sim.ready || sim.ready())) break;
     }
+    // Then the flight goes on for two thirds of a second, where a view is of what moves.
+    if (VIEWS[name].moving) { sim.pause(false); for (let k = 0; k < 40; k++) { page.frames(1, 16.7); await scene.gpuContext.d.device.queue.onSubmittedWorkDone(); await wait(1); } sim.pause(true); }
     const picture = await host.readTexture(scene.gpuContext.d.device, scene.gpuContext.getCurrentTexture());
     const id = `${name}-${step}`;
     // With the page's buttons on it, as a visitor has it.
     const buttons = new OffscreenCanvas(W * dpr, H * dpr);
     { const g = buttons.getContext("2d"); g.scale(dpr, dpr); paintButtons(g, sim.layout(), { W, H, hands: sim.hands(), make: (p) => new host.Path2D(p), flaps: Math.round(sim.controls().flown.flaps / 10) || 0 }); }
     host.writePng(`${out}/${id}.png`, picture, [$("inst").real, $("c").real, buttons]);
-    writeFileSync(`${out}/${id}.json`, JSON.stringify({ view: name, step, label: was.label, renderer: sim.renderer(), device: sim.device(), dpr, errors, ...await facts(sim, W, H) }));
+    writeFileSync(`${out}/${id}.json`, JSON.stringify({ view: name, moving: !!VIEWS[name].moving, step, label: was.label, renderer: sim.renderer(), device: sim.device(), dpr, errors, ...await facts(sim, W, H) }));
     log(id, was.label, "frames", n + 1, unsettled().join() || "settled");
   }
 }

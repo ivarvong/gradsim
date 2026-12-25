@@ -257,18 +257,18 @@ fn tapUv(cell: u32, x0: vec3f, ray: vec3f, rb: f32) -> vec2f {
 }
 struct Surf { A: vec4f, N: vec4f }
 struct Cover { A: vec4f, a: vec2f, b: vec2f, c: vec2f }   // the blended A (alpha < 0.5: nothing here) and where each view was read
-fn cover(i: IOut) -> Cover {
+fn cover(i: IOut, least: f32) -> Cover {
   let form = i.cells.w & 255u; let rb = FM[form].b.z; let layer = i32(form); let lod = i.frames.w;
   var ray = i.ray;
   if (i.eye.w > 0.5) { ray = normalize(i.x0 - i.eye.xyz); }
-  // The test is on the sum: once what is left to read cannot lift it to a half, the pixel is empty.
+  // The test is on the sum: once what is left to read cannot lift it to the least that counts, the pixel is empty.
   var o: Cover;
   o.a = tapUv(i.cells.x, i.x0, ray, rb);
   if (o.a.x >= 0.0) { o.A = textureSampleLevel(impA, impS, o.a, layer, lod) * i.frames.x; }
-  if (o.A.a + i.frames.y + i.frames.z < 0.5) { return o; }
+  if (o.A.a + i.frames.y + i.frames.z < least) { return o; }
   o.b = tapUv(i.cells.y, i.x0, ray, rb);
   if (o.b.x >= 0.0) { o.A += textureSampleLevel(impA, impS, o.b, layer, lod) * i.frames.y; }
-  if (o.A.a + i.frames.z < 0.5) { return o; }
+  if (o.A.a + i.frames.z < least) { return o; }
   o.c = tapUv(i.cells.z, i.x0, ray, rb);
   if (o.c.x >= 0.0) { o.A += textureSampleLevel(impA, impS, o.c, layer, lod) * i.frames.z; }
   return o;
@@ -291,18 +291,27 @@ fn pigments(i: IOut, Fm: Form, at: vec3f, sky: f32, lr: f32) -> Pig {
 // Two draws of the same corners. The first writes depth where the crowns are (fsDepth: the cut-out alone); the second
 // shades what is left at exactly that depth (fs, compare equal, no discard), so each pixel is shaded once whatever
 // stands behind it, and a tile-based GPU can drop hidden fragments before shading.
+// Where the cut falls for wood, this frame at this pixel: ign turned a quarter or mirrored from one frame to the next, so that the rows
+// it is made of do not add up to stripes where the filter has few frames to go on. Plain random numbers left dark specks.
+fn wood(p: vec2f, f: f32) -> f32 {
+  let k = u32(f) & 3u; let q = select(p.yx, p, k > 1u) + vec2f(37.0, 17.0);
+  return ign(vec2f(select(q.x, 8192.0 - q.x, (k & 1u) == 1u), q.y), floor(f * 0.25));
+}
 @fragment fn fsDepth(i: IOut) {
   let dn = ign(i.pos.xy, F.misc.y);
   if ((i.fade > 0.0 && dn <= i.fade) || dn <= i.tree.w) { discard; return; }
-  let t = cover(i);
-  if (t.A.a < 0.5) { discard; return; }
+  // Twigs are thinner than a texel, and cut at a half they fall into pieces that hang in the air. So wood is drawn by its share of
+  // the pixel, over the frames the temporal filter holds; leaves keep the half.
+  let share = 0.04 + 0.92 * wood(i.pos.xy, F.misc.y); let least = min(share, 0.5);
+  let t = cover(i, least);
+  if (t.A.a < select(share, 0.5, t.A.b > 0.5 * t.A.a)) { discard; return; }
   if ((i.cells.w & 256u) != 0u && t.A.b > 0.5 * t.A.a) {
     let N = normals(i, t) / t.A.a; let Fm = FM[i.cells.w & 255u];
     if (pigments(i, Fm, placeIn(i, Fm, N.b), N.a, t.A.g / t.A.a).present < 0.5) { discard; return; }
   }
 }
 @fragment fn fs(i: IOut) -> GOut {
-  let t = cover(i);
+  let t = cover(i, 0.0);
   let s = Surf(t.A, normals(i, t));
   let form = i.cells.w & 255u; let Fm = FM[form];
   let inv = 1.0 / s.A.a;

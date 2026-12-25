@@ -58,6 +58,8 @@ def judge(a, meta, geo, art, name):
     # The radios' dials are not flight instruments, and a sliver of one under a control still reads.
     hid = {k: c for k, c in cov.items() if c["share"] > (L["covered"] if c["primary"] else L["covered_other"])}
     if hid: bad.append(("covered", "controls lie over " + ", ".join(f"{k} {int(c['share'] * 100)} %" for k, c in hid.items())))
+    loose = J.pieces(a, region, avoid) if meta.get("moving") else []
+    if len(loose) > L["pieces"]: bad.append(("pieces", f"{len(loose)} pieces of branch hang in the air (limit {L['pieces']}), the first at {loose[0][0]}, {loose[0][1]}"))
     if meta.get("crowded"): bad.append(("crowded", "two controls in one place: " + ", ".join(meta["crowded"])))
     return {"picture": name, "label": meta.get("label"), "bad": bad, "dots": len(dots), "stripes": len(regular) - len(dots), "patches": patches, "specks": len(specks), "edges": e, "edge": mid_e, "sparkle": s,
             "names": {w["face"] + " " + w["text"]: [w["contrast"], w["match"], w["arcmin"]] for w in named}, "covered": {k: c["share"] for k, c in cov.items() if c["share"] > 0}}

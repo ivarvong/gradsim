@@ -20,7 +20,7 @@ now, where each limit comes from, and what only a real phone can say.
 | `test/picture-layout.test.mjs` | node | no control over any dial or the compass, at 12 phone sizes; no two controls in one place, upright, on its side and outside |
 | `test/lever.test.mjs`, `test/c172-touch.test.mjs` | node | the throttle under a thumb: revolutions a millimetre on final, full and idle in one stroke |
 | `test/hero-fit.test.mjs` | node | a phone's sizes, the packed arrays, the steps down |
-| `picture_check.py` | Chrome and a graphics chip | four views, at every step on a phone, on its side, and at a laptop's size, by the limits below; graphics and page memory |
+| `picture_check.py` | Chrome and a graphics chip | five views (one drawn in flight), at every step on a phone, on its side, and at a laptop's size, by the limits below; graphics and page memory |
 | `tools/picture/selftest.py` | any folder of pictures | the judge itself: a drawing made at sixteen samples a pixel must pass, and the same drawing with one fault put in must fail by that fault |
 | `tools/picture/shoot.mjs` | node with Dawn (no browser) | nothing: it draws the real page's pictures for `verdict.py`, on a software GPU |
 
@@ -30,7 +30,8 @@ now, where each limit comes from, and what only a real phone can say.
 
 | Fault | Measured as | Limit | Why there |
 |---|---|---|---|
-| dots | patches of the window whose strongest period under 5 pixels stands out from its neighbours | 3 patches; chance under 1 in 100,000 a patch (Fisher 1929), contrast over 3 %, repeating in two directions (the second at least half as strong) | a sharp eye sees 1 % (Campbell and Robson 1968); runway stripes and rows of trunks are real and repeat one way: they are counted apart, as stripes |
+| dots | patches of the window whose strongest period under 5 pixels stands out from its neighbours | 3 patches; chance under 1 in 100,000 a patch (Fisher 1929), contrast over 3 %, repeating in two directions (the second with at least 0.35 of the first's power) | a sharp eye sees 1 % (Campbell and Robson 1968); runway stripes and rows of trunks are real and repeat one way: they are counted apart, as stripes (0.3 at most). Half-faded trees whose dots run together reach 0.45 |
+| pieces | in the view drawn while the airplane flies: small dark bits with an even background all round | 6 | bare trees against water, flown past: 28 when their twigs were cut at half a texel, 0 or 1 once drawn by their share of the pixel |
 | edges | how far a dial's rim wanders from a smooth curve, the middle one of the six | 0.15 pixel rms | unsmoothed steps leave 0.29, four samples a pixel 0.07; the eye lines edges up to 5 arc seconds (Westheimer 1979), about 0.15 of a phone's pixel at 32 cm |
 | small words | the height of the instruments' names at reading distance (on a laptop, at 60 cm, and on a phone on its side, the flight instruments' figures: the names have the close look) | 5 arc minutes | 20/20 vision (ISO 8596); 32.2 cm from Bababekova 2011; 460 pixels an inch |
 | faint words | the names' contrast against the dial's own figures; a name the yoke lies over (less than 0.1 like the artwork) is not asked | half | the resolution limit of ISO 12233 |
@@ -40,7 +41,7 @@ now, where each limit comes from, and what only a real phone can say.
 | missing, empty, errors | dials that can't be found, a window with nothing in it, errors while drawing | none | a black picture has no dots and no stair-steps: without these it passed |
 
 Proof that they tell good from bad: all four of the iPhone's screenshots and all 20 pictures drawn from the live build (four views at
-five steps) fail; the nine drawings of `selftest.py` come out as they should.
+five steps) fail; the twelve drawings of `selftest.py` come out as they should.
 
 ## What was changed
 
@@ -58,6 +59,10 @@ five steps) fail; the nine drawings of `selftest.py` come out as they should.
   stands beside the thumb while it moves.
 - **Names on the dials** (`cockpit/art.js`): 0.12 of the dial's radius, larger than the real ones (0.07 to 0.10). At the real size they
   are 3 to 4 arc minutes on a phone.
+- **Bare trees** (`veg/impostor.js`): a twig is thinner than a texel of the tree's picture, and cut at half of one it fell into pieces that
+  hung in the air. Wood is now drawn by its share of the pixel, a different draw each frame, which the temporal filter averages into a
+  crown one can see through. Leaves keep the half. Same memory; the cost in time is not measured. A faint grain is left in the crowns, most at the lowest step.
+- **The SR-71 under a thumb** (`web/pilot.js` YOKES.sr71 `lift`): rolling at take-off power the pull is the key's (README, "Rotating with a thumb").
 - **Edges at rest** (`post.js`): at half size a pixel's own sample comes every fourth to eighth frame. The history now counts the samples it
   holds and weighs a new one against them, where a fixed share left the last two or three, a row of teeth.
 - **High thin cloud** (`clouds/index.js`): its streaks are read at the size a ray covers on the sheet. They came out as rows of dashes.

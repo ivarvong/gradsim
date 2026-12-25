@@ -1,5 +1,5 @@
 """Is the picture itself good? The real page in the installed Chrome (WebGPU), at an iPhone's size at every quality step, on its side, and at a
-laptop's, from the four places of tools/picture/views.mjs; each picture judged for what a pilot would complain of (dots over the trees,
+laptop's, from the places of tools/picture/views.mjs; each picture judged for what a pilot would complain of (dots over the trees,
 stair-steps on the dials, names too small or out of focus, a control over an instrument, a blank or broken picture), and what the page
 holds against its memory lines (web/lab/hero/fit.js). docs/phone-picture.md says why each limit is where it is.
 
@@ -34,6 +34,7 @@ PLACE = """async ([name, phone]) => {
 }"""
 FACTS = """async () => { const { facts } = await import("/__picture/views.mjs"); return { renderer: sim.renderer(), device: sim.device(), ...await facts(sim, innerWidth, innerHeight) }; }"""
 # (A paused page stops drawing once its picture has settled: each look asks it for more.)
+MOVING = """async (view) => !!(await import("/__picture/views.mjs")).VIEWS[view].moving"""
 DRAWN = """(n) => new Promise((done) => { const from = sim.shown(); const look = () => { sim.scene(true); return sim.shown() - from >= n && (!sim.ready || sim.ready()) ? done(true) : setTimeout(look, 100); }; look(); })"""
 GEOMETRY = """async () => {
   const { describe } = await import("/__picture/page.js"), d = describe((w, h) => new OffscreenCanvas(w, h), { W: innerWidth, H: innerHeight }), art = {};
@@ -68,19 +69,22 @@ async def shoot(p, port, size, views, steps):
     assert await page.evaluate("sim.renderer()") == "hero", "the page did not start WebGPU"
     if size != "laptop": assert (await page.evaluate("sim.inspect('hero').fit")) == "phone", "the page did not take this for a phone"
     for view in views:
-        await page.evaluate(PLACE, [view, size != "laptop"])
+        moving = await page.evaluate(MOVING, view); await page.evaluate(PLACE, [view, size != "laptop"])
         for step in steps:
             label = (await page.evaluate("(i) => sim.governStep(i)", step))["label"] if size != "laptop" else "high"
+            if moving and step != steps[0]: await page.evaluate(PLACE, [view, size != "laptop"])
             await asyncio.wait_for(page.evaluate(DRAWN, 70), 180)
+            if moving:                                   # the flight goes on for two thirds of a second, and is stopped for the picture
+                await page.evaluate("sim.pause(false)"); await asyncio.wait_for(page.evaluate(DRAWN, 40), 60); await page.evaluate("sim.pause(true)")
             await page.screenshot(path=os.path.join(folder, f"{view}-{step}.png"))
-            json.dump({"view": view, "step": step, "label": label, "dpr": SIZES[size]["device_scale_factor"], "errors": list(errors), **await page.evaluate(FACTS)}, open(os.path.join(folder, f"{view}-{step}.json"), "w"))
+            json.dump({"view": view, "moving": moving, "step": step, "label": label, "dpr": SIZES[size]["device_scale_factor"], "errors": list(errors), **await page.evaluate(FACTS)}, open(os.path.join(folder, f"{view}-{step}.json"), "w"))
     g = await page.evaluate(GEOMETRY); json.dump(g["geometry"], open(os.path.join(folder, "geometry.json"), "w"))
     for k, b in g["art"].items(): open(os.path.join(folder, k + ".png"), "wb").write(base64.b64decode(b))
     memory = await page.evaluate(MEMORY); await browser.close()
     return folder, memory
 
 async def main():
-    a = argparse.ArgumentParser(); a.add_argument("--size", choices=[*SIZES]); a.add_argument("--views", default="runway,roll,climb,woods"); a.add_argument("--steps"); o = a.parse_args()
+    a = argparse.ArgumentParser(); a.add_argument("--size", choices=[*SIZES]); a.add_argument("--views", default="runway,roll,climb,treeline,woods"); a.add_argument("--steps"); o = a.parse_args()
     server, port = serve(); bad = 0
     try:
         async with async_playwright() as p:
