@@ -34,7 +34,9 @@
 // nodes, split into triangles) and NOT on the fine 1 m DEM it draws the ground with near the airport; a renderer
 // that draws the fine DEM should pass its own `opts.groundAt` so objects meet the ground it draws.
 import { bytes as early, json as earlyJson } from "../../../files.js";
-import { toW, toGeo } from "./frame.js";
+import { toW, toGeo, setOrigin, makeFrame } from "./frame.js";
+import { makeGroundAt } from "../ground-at.js";
+import { prepareAsset } from "../../../gfx/jobs.js";
 import { airportFromRunways, NO_TREES } from "./region.js";
 import { parseTile } from "../../../world.js";
 import { parseObjects, parseVectors, ROAD_CLASSES } from "../../../surroundings.js";
@@ -346,15 +348,15 @@ function buildPavements(model, raws, groundAt, { maxTexels, meshEdge }) {
 function buildMarkings(model, raws, groundAt, { maxTexels, paintSpec }) {
   const runways = raws.map((raw) => {
     const rw = parseRunway(raw), fr = runwayFrame(raw, rw), polys = runwayMarkings(rw);
-    const p = runwayPaint(polys, rw.length, rw.width, paintSpec, maxTexels);
-    const paint = new Uint8Array(p.w * p.h), sdf = new Uint8Array(p.w * p.h);
-    for (let i = 0; i < paint.length; i++) { sdf[i] = p.bytes[2 * i]; paint[i] = p.bytes[2 * i + 1]; }
+    const p = paintSpec && runwayPaint(polys, rw.length, rw.width, paintSpec, maxTexels);   // null: the drawn pavement makes its own (world/airport-pavement-made.js)
+    const paint = p && new Uint8Array(p.w * p.h), sdf = p && new Uint8Array(p.w * p.h);
+    if (p) for (let i = 0; i < paint.length; i++) { sdf[i] = p.bytes[2 * i]; paint[i] = p.bytes[2 * i + 1]; }
     const at = (s, c) => { const [x, z] = fr.xz(s, c), [la, lo] = toGeo(x, z); return [x, groundAt(la, lo), z]; };
     const kinds = {};
     for (const m of polys) kinds[m.kind] = (kinds[m.kind] ?? 0) + 1;
     return {
       id: raw.id, centreW: at(rw.length / 2, 0), bearing: rw.bearing, length: rw.length, width: rw.width,
-      paint, sdf, w: p.w, h: p.h, metresPerTexelAlong: p.ds, metresPerTexelAcross: p.dc, s0: p.s0, c0: p.c0, sdfBand: p.band,
+      ...(p && { paint, sdf, w: p.w, h: p.h, metresPerTexelAlong: p.ds, metresPerTexelAcross: p.dc, s0: p.s0, c0: p.c0, sdfBand: p.band }),
       // Texel (col, row) is centred on runway-frame s = s0 + col * metresPerTexelAlong, c = c0 + row * metresPerTexelAcross;
       // W x, z = originW + axisW * s * scale + rightW * c.
       originW: at(0, 0), axisW: fr.axis, rightW: fr.right, scale: fr.k,
@@ -544,7 +546,7 @@ export async function loadHeroObjects(base, opts = {}) {
     out.airport = {
       id: airport.id, name: airport.name, referenceW: toW(airport.lat, airport.lon, groundAt(airport.lat, airport.lon)),
       pavements: buildPavements(model, airport.runways, groundAt, { maxTexels, meshEdge: opts.pavementMeshEdge ?? 12 }),
-      markings: buildMarkings(model, airport.runways, groundAt, { maxTexels, paintSpec: { ...PAINT_FIELD, ...opts.paintSpec } }),
+      markings: buildMarkings(model, airport.runways, groundAt, { maxTexels, paintSpec: opts.paintSpec === null ? null : { ...PAINT_FIELD, ...opts.paintSpec } }),
       lights: buildLights(airport, airport.runways, groundAt, product, opts.beacon !== false),
       footprints: product ? airportFootprints(product, groundAt) : [],
       windIndicators: (product?.wind_indicators ?? []).map(([dlon, dlat, lighted]) => { const lat = product.origin.lat + dlat * product.unit_deg, lon = product.origin.lon + dlon * product.unit_deg; return { posW: toW(lat, lon, groundAt(lat, lon)), lighted }; }),
@@ -553,4 +555,32 @@ export async function loadHeroObjects(base, opts = {}) {
   }
   if (roadBytes) out.roads = buildRoads(parseVectors(roadBytes), groundAt, opts.roadStep ?? 30);
   return out;
+}
+
+/** Is (x, z) in W open water? The water mask (NHD, shrunk where the 0.6 m photograph shows land); null without one. */
+export const openWater = (WM) => (WM ? (x, z) => { const c = Math.round((x - WM.x0) / WM.dx), r = Math.round((z - WM.z0) / WM.dz); return c >= 0 && r >= 0 && c < WM.size && r < WM.size && WM.mask[r * WM.size + c] >= 160; } : null);
+const PRODUCT = { trees: "objects", buildings: "buildings", roads: "roads", airport: "airport_surfaces" };
+/**
+ * Some of the region's objects (`only`: "trees", "buildings", "roads", "airport") made by a worker (gfx/jobkinds.js "objects") on the
+ * ground and the water of `world` (loadHeroWorld's); without one, here. The airport comes with its pavement worked out
+ * (world/airport-pavement-made.js); `maxTexture`: the graphics chip's largest.
+ */
+export async function loadPlaced(base, world, only, { maxTexture = 8192, ...opts }) {
+  const { geoidAt, ...terrain } = world.terrain, W = only.includes("buildings") ? world.water : null, { manifest, frame } = world;
+  const names = [...new Set(only.map((k) => PRODUCT[k]))].filter((k) => manifest[k]).map((k) => manifest[k].file);
+  const files = Object.fromEntries(await Promise.all(names.map(async (f) => [f, await early(base + f)])));
+  const input = { origin: [frame.lat0, frame.lon0], only, files, manifest, maxTexture, world: { terrain, fine: world.fine, water: W && { x0: W.x0, z0: W.z0, dx: W.dx, dz: W.dz, size: W.size, mask: W.mask } } };
+  return await prepareAsset("objects", input, only[0]) ?? await loadHeroObjects(base, { ...opts, only, fetchBytes: async (u) => files[u.slice(base.length)] });
+}
+export async function objectsFrom({ origin, only, files, manifest, world, maxTexture }) {
+  setOrigin(makeFrame(...origin));
+  const ground = makeGroundAt(world), out = await loadHeroObjects("", { only, manifest, fetchBytes: async (u) => files[u], isWater: openWater(world.water), paintSpec: null,
+    groundAt: (lat, lon) => { const [x, , z] = toW(lat, lon); return ground(x, z); } });
+  const made = Object.fromEntries(only.map((k) => [k, out[k]])), A = made.airport;
+  if (A?.pavements) {
+    const { loadAirportData } = await import("../world/airport-data.js"), { pavementNumbers } = await import("../world/airport-pavement-made.js"), entry = manifest.airport_surfaces;
+    const data = await loadAirportData({ objects: made, manifest, product: entry && JSON.parse(new TextDecoder().decode(files[entry.file])) });
+    A.pavements.made = pavementNumbers(A.pavements, data, ground, maxTexture);
+  }
+  return made;
 }

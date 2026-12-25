@@ -8,7 +8,7 @@
 // The generated aircraft: c172/build.js (generators on geom/kernel.js), drawn by render.js. `?acd=0.5` builds at a
 // lower tessellation (the LODs' own path).
 import { prepareAsset } from "../../../gfx/jobs.js";
-import { build, attachModel } from "./c172/build.js";
+import { build, attachModel, HALVES, joinHalves } from "./c172/build.js";
 import { build as buildSr71Parts, attachModel as attachSr71 } from "./sr71/build.js";
 import { SHADING as SR71_SHADING } from "./sr71/hero-shade.js";
 import { EYE as SR71_EYE, BOX as SR71_BOX } from "./sr71/cockpit.js";
@@ -47,18 +47,30 @@ export async function loadC172Ao() {
 const ZONES = [[/^(wing|flap|aileron|strut|lens[LR])/, 1], [/^(tail|elevator|rudder|trimTab)/, 2], [/^(gear|wheel|nose(Wheel|Fork|Gear))/, 3]];
 const lowerTiers = PHONE ? LOD_PHONE.slice(1) : FIT_NAME === "phone" ? LOD_PHONE : LOD_DESKTOP;
 
+/** The airplane you sit in, by two workers side by side: it is the longest wait for a first picture (a few seconds in one). */
+async function prepareTop() {
+  const tier = { detail: DETAIL, interior: INTERIOR };
+  if (ONLY || INTERIOR !== "full") return prepareAsset("c172", [{ ...tier, only: ONLY }], "aircraft");
+  const halves = await Promise.all(HALVES.map((only, k) => prepareAsset("c172", [{ ...tier, only }], k ? "cabin" : "airframe")));
+  return halves.every(Boolean) ? [joinHalves(halves.map((h) => h[0]))] : null;   // null: made here, whole (buildC172)
+}
+
 // Prepare the full aircraft and the smaller meshes alongside the world. Keep
 // the file-baked and legacy paths intact, including their geometry checks.
-export async function prepareC172() {
+// `lateLods`: the smaller meshes are not waited for but left as a promise, model.lodsLater, for render.js's finish(): from the seat and
+// from behind it is the full one that is seen, and they take a worker for seconds.
+export async function prepareC172({ lateLods = false } = {}) {
   const generate = !OLD && QS.get("acbin") !== "1" && !LODS_SHIPPED;
   const tiers = generate && QS.get("aclod") !== "0";
+  const airplane = generate && prepareTop(), smaller = tiers && prepareAsset("c172", lowerTiers.map(t => ({ ...t, only: ONLY })), "lods", { patient: true });
   const [ao, top, lower] = await Promise.all([
     loadC172Ao().catch(e => { console.warn("aircraft AO:", e); return null; }),
-    generate && prepareAsset("c172", [{ detail: DETAIL, interior: INTERIOR, only: ONLY }], "aircraft"),
-    tiers && prepareAsset("c172", lowerTiers.map(t => ({ ...t, only: ONLY })), "lods"),
+    airplane,
+    lateLods ? null : smaller,
   ]);
   const model = buildC172({ ao }, top?.[0]);
   if (lower) model.lods = lower.map(data => buildC172({}, data));
+  if (lateLods && smaller) model.lodsLater = smaller.then((data) => (data ? data.map((d) => buildC172({}, d)) : makeLods()));
   return model;
 }
 
@@ -66,7 +78,7 @@ export async function prepareC172() {
 export async function prepareSR71() {
   const [top, lower] = await Promise.all([
     prepareAsset("sr71", [DETAIL], "aircraft"),
-    QS.get("aclod") === "0" ? null : prepareAsset("sr71", SR71_LODS, "lods"),
+    QS.get("aclod") === "0" ? null : prepareAsset("sr71", SR71_LODS, "lods", { patient: true }),
   ]);
   const model = buildSR71({}, top?.[0]);
   if (QS.get("aclod") !== "0") model.lods = SR71_LODS.map((detail, k) => buildSR71({ detail }, lower?.[k]));
@@ -163,6 +175,13 @@ export function buildSR71(opts = {}, prepared = null) {
   return model;
 }
 
+/** The Cessna's smaller meshes made here, where there is no worker for them. */
+function makeLods() {
+  const t0 = performance.now(), lods = lowerTiers.map((t) => buildC172({ detail: t.detail, interior: t.interior }));
+  console.log(`[aircraft] LOD tiers built in ${(performance.now() - t0).toFixed(0)} ms: ${lods.map((m) => m.stats.triangles).join(", ")} triangles`);
+  return lods;
+}
+
 export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo, opts) {
   if (model.generation !== 2) return old.draw.createAircraft(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo);
   // LOD tiers (render.js picks one per frame by the aircraft's projected size and cross-fades between them): the same
@@ -171,12 +190,9 @@ export async function createAircraft(gpu, frameBuffer, shadowFrameBuffers, model
   if (model.type === "sr71" && !model.lods && QS.get("aclod") !== "0") model.lods = SR71_LODS.map((detail) => buildSR71({ detail }));
   // The prebuilt tiers (bake/pack.mjs) only when the deploy ships them (LODS_SHIPPED) or ?acbin=1: a missing file is a
   // 404 in the console.
-  if (!model.lods && QS.get("aclod") !== "0" && (LODS_SHIPPED || QS.get("acbin") === "1")) model.lods = await loadLods(model, PHONE ? "phone" : "desktop");
-  if (!model.lods && QS.get("aclod") !== "0") {
-    const t0 = performance.now();
-    model.lods = lowerTiers.map((t) => buildC172({ detail: t.detail, interior: t.interior }));
-    console.log(`[aircraft] LOD tiers built in ${(performance.now() - t0).toFixed(0)} ms: ${model.lods.map((m) => m.stats.triangles).join(", ")} triangles`);
-  }
+  if (!model.lods && !model.lodsLater && QS.get("aclod") !== "0" && (LODS_SHIPPED || QS.get("acbin") === "1")) model.lods = await loadLods(model, PHONE ? "phone" : "desktop");
+  if (!opts?.late && model.lodsLater) model.lods = await model.lodsLater;
+  if (!model.lods && !model.lodsLater && QS.get("aclod") !== "0") model.lods = makeLods();
   const ac = await createNew(gpu, frameBuffer, shadowFrameBuffers, model, gbufFormats, atmo, opts);
   // The cockpit's artwork, when the panel module has it.
   try { const art = model.meta.art?.(); if (art) ac.setArt(art.canvas ?? art, art.update); } catch (e) { console.warn("aircraft art:", e); }

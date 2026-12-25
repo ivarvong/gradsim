@@ -3,6 +3,7 @@
 // can use. The CPU tests blocks of 64 neighbours by their bounds and lists the ones to look at; the compute pass runs
 // one workgroup a listed block. The measured trees keep their places in the buffer (stand.js, the impostors' noise and
 // the path tracer count on them) and are visited through `order`, sorted along a Morton curve.
+import { NEVER } from "../../../gfx/turns.js";
 import { newBounds, clearBounds, growBounds } from "./live.js";
 
 const B = 64;
@@ -20,7 +21,7 @@ export function mortonOrder(inst, stride, n) {
   return Uint32Array.from(keys, (k) => k % 4194304);
 }
 
-export function createBlocks(device, { instData, stride, nLidar, count }) {
+export async function createBlocks(device, { instData, stride, nLidar, count, turn = NEVER }) {
   const n = Math.ceil(count / B), S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
   const order = mortonOrder(instData, stride, nLidar);
   // Bounds of a block: x, y, z of the middle, radius (of the trees whole, about their middles).
@@ -49,7 +50,7 @@ export function createBlocks(device, { instData, stride, nLidar, count }) {
     bounds[b * 4 + 3] = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2;
   }
   bounds.fill(-1);
-  for (let b = 0; b < Math.ceil(nLidar / B); b++) bound(b);
+  for (let b = 0; b < Math.ceil(nLidar / B); b++) { bound(b); if (!(b & 63)) { const pause = turn(); if (pause) await pause; } }
   const orderB = device.createBuffer({ label: "veg order", size: Math.max(4, nLidar * 4), usage: S });
   if (nLidar) device.queue.writeBuffer(orderB, 0, order);
   const list = device.createBuffer({ label: "veg blocks", size: n * 4, usage: S });

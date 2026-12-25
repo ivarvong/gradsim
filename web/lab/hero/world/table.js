@@ -1,12 +1,12 @@
 // Many small objects of the same shape, packed into columns: 40,000 buildings' parts as JavaScript objects hold 200 MB,
 // their numbers 15. A table keeps the numbers and makes an object again when one is asked for.
 //
-// tableOf(objects, skip) -> { count, bytes, row(k) }. A column is made for each key whose values are numbers, booleans,
+// columnsOf(objects, skip) -> { count, columns }: plain data, which a worker can hand over; tableOf(columns) -> { count, bytes, row(k) }. A column is made for each key whose values are numbers, booleans,
 // undefined or null, or short arrays of numbers of one length; keys in `skip` are left out (references to other tables).
 const MISSING = Math.fround(-3.1e38), NULL = Math.fround(-3.2e38);
 const plain = (v) => typeof v === "number" || typeof v === "boolean" || v === undefined || v === null;
 
-export function tableOf(objects, skip = []) {
+export function columnsOf(objects, skip = []) {
   const keys = new Map(), left = new Set(skip);
   for (const o of objects) for (const k of Object.keys(o)) {
     if (left.has(k)) continue;
@@ -27,6 +27,10 @@ export function tableOf(objects, skip = []) {
     const small = Float32Array.from(data), close = data.every((v, i) => v === small[i] || Math.abs(v - small[i]) < 0.004 && !Number.isInteger(v));
     columns.push({ k, n, bool, step: w, data: close ? small : data });
   }
+  return { count, columns };
+}
+
+export function tableOf({ count, columns }) {
   return {
     count, bytes: columns.reduce((s, c) => s + c.data.byteLength, 0),
     row(i) {

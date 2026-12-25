@@ -15,12 +15,12 @@ import { decodePng } from "./ground-data.js";
 const CELL = 32;
 const MODULE = 18.0;
 
-export async function loadParking(gpu, frame, bounds, base = new URL("./baked/", import.meta.url)) {
+export async function loadParking(gpu, frame, bounds, base = new URL("./baked/", import.meta.url), turn = null) {
   const { device } = gpu;
   const get = async (name) => { const r = await fetch(new URL(name, base)); if (!r.ok) throw new Error(`parking: ${name} HTTP ${r.status}`); return r; };
   const ptr = await (await get("parking.json")).json();
   const meta = await (await get(ptr.file)).json();
-  const atlas = await decodePng(await (await get(meta.atlas)).arrayBuffer());
+  const atlas = await decodePng(await (await get(meta.atlas)).arrayBuffer(), turn);
   const lots = meta.lots;
   const n = lots.length;
   if (!n) return null;

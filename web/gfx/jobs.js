@@ -46,8 +46,18 @@ export function job(kind, args, { key = null, transfer = [] } = {}) {
 // Startup jobs have large, temporary working sets (notably the aircraft's
 // cross-section tables). Use the same protocol, but release each worker as
 // soon as it transfers the result. null leaves the caller's local path intact.
-export async function prepareAsset(kind, input, name = kind) {
+// No more of them at once than `limitWorkers` says (lab/hero/fit.js: each holds its own copy of what it works on), nor
+// than the cores there are beside the page's: more would only slow each other, and the one the first picture waits for.
+// `patient`: a job others should not wait behind leaves one place free, for whoever comes while it works.
+let limit = 3, running = 0;
+const queue = [];
+export const limitWorkers = (n) => { limit = n; };
+const places = () => Math.max(2, Math.min(limit, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1));
+const next = () => { const k = queue.findIndex((q) => running + (q.patient ? 1 : 0) < places()); if (k >= 0) { running++; queue.splice(k, 1)[0].go(); next(); } };
+const place = (patient) => new Promise((go) => { queue.push({ go, patient }); next(); });
+export async function prepareAsset(kind, input, name = kind, { patient = false } = {}) {
   if (typeof Worker === "undefined") return null;
+  await place(patient);
   let worker, timer;
   const start = performance.now();
   try {
@@ -65,6 +75,7 @@ export async function prepareAsset(kind, input, name = kind) {
   } finally {
     clearTimeout(timer);
     worker?.terminate();
+    running--; next();
     performance.measure("sim:prepare-" + name, { start });
   }
 }

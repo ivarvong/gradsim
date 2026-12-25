@@ -21,7 +21,7 @@
 // frame into the window's height texture by a compute pass (one texel a metre; the clipmap's finest cells are 2 m, so
 // the bilinear lookup reproduces the drawn triangles to within their creases). `?grassAll=1` ignores the cover.
 import { coverWindow } from "./cover-window.js";
-import { shader } from "../gpu.js";
+import { shader, computePipeline, renderPipeline } from "../gpu.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { FRAME_WGSL } from "../shaders/common.js";
 import { PIGMENT_WGSL } from "./species.js";
@@ -249,7 +249,7 @@ export async function createGrass(ctx, { vegB, vegmap }) {
   const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: {} }, { binding: 1, visibility: V, buffer: {} },
     { binding: 2, visibility: V, texture: { sampleType: "unfilterable-float" } }, { binding: 3, visibility: V, texture: {} }, { binding: 4, visibility: V, sampler: {} }] });
   const bgl2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: {} }] });
-  const pipe = device.createRenderPipeline({ label: "veg grass", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] }),
+  const pipe = await renderPipeline(device, { label: "veg grass", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] }),
     vertex: { module: mod, entryPoint: "vs", buffers: [{ arrayStride: 4, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "uint32" }] }] }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   const g0 = device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }] });
@@ -269,13 +269,13 @@ export async function createGrass(ctx, { vegB, vegmap }) {
     ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } })) });
   const cg = device.createBindGroup({ layout: cgl, entries: [lvB, args, visible].map((buffer, binding) =>
     ({ binding, resource: { buffer } })) });
-  const compact = device.createComputePipeline({ label: "grass compact", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, cgl] }),
+  const compact = await computePipeline(device, { label: "grass compact", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, cgl] }),
     compute: { module: mod, entryPoint: "compact" } });
   WGSL.grassHeight = heightWGSL();
   const ground = groundGroup(device, terrain);
   const hbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: {} },
     { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "r32float" } }] });
-  const hPipe = device.createComputePipeline({ label: "veg grass heights", layout: device.createPipelineLayout({ bindGroupLayouts: [hbgl, ground.layout] }),
+  const hPipe = await computePipeline(device, { label: "veg grass heights", layout: device.createPipelineLayout({ bindGroupLayouts: [hbgl, ground.layout] }),
     compute: { module: await shader(gpu, "veg grass heights", WGSL.grassHeight), entryPoint: "heights" } });
   const hg = device.createBindGroup({ layout: hbgl, entries: [{ binding: 0, resource: { buffer: guB } }, { binding: 1, resource: hT.createView() }] });
 

@@ -1,5 +1,5 @@
 // The load budget: what a flight may ask for, download, compile and hand to the graphics chip before its FIRST picture (the
-// sim:frame1 mark), at the default address with nothing in the cache. Everything else comes in behind that picture
+// sim:frame1 mark) and before the flight can begin (sim:fly: the same moment, since nothing that comes later is waited for), at the default address with nothing in the cache. Everything else comes in behind that picture
 // (lab/hero/renderer.js finish()). test/load-budget.test.mjs starts the real page on a device that only counts and fails when a line is
 // passed; it also fails when a file meant for afterwards is asked for before.
 //
@@ -17,6 +17,9 @@ export default {
     shaders:  { max: 73, was: 105, unit: "shader modules" },
     uploadMB: { max: 415, was: 992, unit: "MB written to the graphics chip" },
   },
+  /** Fly, pressed on the first picture: the pictures drawn before the flight's first tick, and every line above still holds at that tick.
+   *  `was` waited for the whole world: at 50 Mbps the 10.8 s to 21.3 s of first-load.md's run, half of the wait. */
+  fly: { pictures: { max: 2, was: "every one until the last tree", unit: "pictures after Fly" } },
   /** How many waves of files may come one after another before the last that the first picture waits for is asked for; each costs a round trip.
    *  Two are the manifests (the test's stand-in for index.html reads them in turn, the page together), then what they name. */
   chain: { max: 5, was: 22 },

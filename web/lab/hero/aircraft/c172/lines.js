@@ -121,8 +121,8 @@ const girthCache = new Map();
 /** Let go of the sections worked out so far (70 MB after a full build). They are only for speed: any is worked out again when asked for. */
 export const forgetSections = () => { girthCache.clear(); lastKey = NaN; last = null; };
 // A full build asks for some 50,000 sections, 193 points round each: the angles and their sines are the same every time,
-// so they are worked out once. The arithmetic is quad's and geom/kernel.js arcParam's, term for term, to the last bit
-// (test/startup.test.mjs).
+// so they are worked out once, and the powers are taken through logarithms. The result is quad's and geom/kernel.js
+// arcParam's to 1e-12 (test/startup.test.mjs).
 const ARC = 192, PHI = Float64Array.from({ length: ARC + 1 }, (_, k) => Math.PI * k / ARC);
 const SIN = PHI.map((p) => Math.abs(Math.sin(p))), COS = PHI.map((p) => Math.abs(Math.cos(p))), LS = SIN.map(Math.log), LC = COS.map(Math.log);
 export function sectionArc(sec) {

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { sectionArc, sectionAt } from "../web/lab/hero/aircraft/c172/lines.js";
 import { arcParam } from "../web/lab/hero/aircraft/geom/kernel.js";
 import { runwayPaint } from "../web/airport.js";
-import { openShell } from "../web/lab/hero/terrain.js";
+import { openShell } from "../web/lab/hero/terrain-maps.js";
 
 test("a fuselage section's arc is the general one's (geom/kernel.js arcParam)", () => {
   for (let fs = -38; fs <= 229; fs += 0.93) {

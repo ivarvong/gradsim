@@ -406,9 +406,19 @@ from the renderer itself and never a stand-in image. What comes in behind it, a 
    buildings, roads; `FIRST` names the two that are not late), then the vegetation. The occlusion is done before these two.
 
 `join()` brings a module in: it is bound to the targets in use, no resize can happen meanwhile, and the cached shadows are
-drawn again. The flight waits at its first tick until all of it is in (`arriving` in `flight-page.js`), so a start flies the
-same whatever the connection; `window.sim` and `sim:ready` come then too, so that no check measures a loading page. The
-finished frame has the same passes, pipelines and memory as with `?late=0`, which draws nothing until everything is ready.
+drawn again. The finished frame has the same passes, pipelines and memory as with `?late=0`, which draws nothing until
+everything is ready.
+
+A flight from the runway, or from above 900 m, does not wait for any of it. The core flies on its own copy of the ground, the weather and the start, all in before
+the first picture; no tree, house or other object is known to it, so nothing a pilot could hit is missing, and the same hands fly
+the same flight whenever the rest comes in (`test/flight-page-arriving.test.mjs`: 900 frames of three flights, state for state, and
+their replays). A flight that begins low over the land does wait, for the look of it: on an approach bare ground turned to forest
+all round the airplane (`waiting` in `flight-page.js`). `window.sim` and `sim:ready` come when all of it is in, so that no check measures a loading page; a page a script
+drives (`navigator.webdriver`) waits at its first tick until then.
+
+Because somebody may be flying, what comes in must not hold up a frame. What only needs the processor is made in workers
+(`gfx/jobkinds.js`; at most `FIT.workers` at once, `gfx/jobs.js`); what has to happen on the page is cut into pieces of 5 ms, 24 ms
+in a pause (`gfx/turns.js`, `slice`); and pipelines compile beside the frames (`gpu.js` `compileBehind`).
 
 The files are asked for together (`web/files.js`) and not each when its reader gets there. What the first picture may cost
 is a budget, `web/gfx/load-budget.data.js`, held by `test/load-budget.test.mjs`. A new part goes behind the picture unless a

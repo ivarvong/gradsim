@@ -6,7 +6,7 @@
 // At run time a camera-facing polygon per tree blends the three nearest directions, each re-projected onto its own
 // plane; the fragment's depth in the crown places it in the form's leaf-area grid for the sun's attenuation.
 // The atlas is baked again when the date moves (leaf-out, leaf fall), so bare crowns and thin crowns are real.
-import { shader } from "../gpu.js";
+import { shader, renderPipeline } from "../gpu.js";
 import { supports } from "./grow.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { vegCommon, FRAME_BINDING, VEG_BINDINGS, CROWN_WGSL, MAT_LEAF } from "./shaders.js";
@@ -365,13 +365,13 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
   const bakeU = new Float32Array(NF * V * V * 64), bakeB = device.createBuffer({ size: bakeU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const gB = device.createBindGroup({ layout: bglB, entries: [{ binding: 0, resource: { buffer: bakeB, size: 48 } }] });
   const rgba = [{ format: "rgba8unorm" }, { format: "rgba8unorm" }];
-  const bakeP = device.createRenderPipeline({ label: "veg impostor bake", layout: device.createPipelineLayout({ bindGroupLayouts: [bglB, shared.bgl1] }),
+  const bakeP = await renderPipeline(device, { label: "veg impostor bake", layout: device.createPipelineLayout({ bindGroupLayouts: [bglB, shared.bgl1] }),
     vertex: { module: bakeMod, entryPoint: "vs", buffers: shared.buffers }, fragment: { module: bakeMod, entryPoint: "fs", targets: rgba },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   const bglD = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }] });
   const downL = device.createPipelineLayout({ bindGroupLayouts: [bglD] });
-  const downP = (entry) => device.createRenderPipeline({ label: "veg impostor " + entry, layout: downL, vertex: { module: downMod, entryPoint: "vs" }, fragment: { module: downMod, entryPoint: entry, targets: rgba }, primitive: { topology: "triangle-list" } });
-  const firstP = downP("fsFirst"), nextP = downP("fs");
+  const downP = (entry) => renderPipeline(device, { label: "veg impostor " + entry, layout: downL, vertex: { module: downMod, entryPoint: "vs" }, fragment: { module: downMod, entryPoint: entry, targets: rgba }, primitive: { topology: "triangle-list" } });
+  const firstP = await downP("fsFirst"), nextP = await downP("fs");
   const view = (t, layer, mip) => t.createView({ dimension: "2d", baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
   const tAv = tA.createView(), tNv = tN.createView(), tDv = tD.createView();
   const hemi = (u, v) => { const px = u * 2 - 1, py = v * 2 - 1, tx = (px + py) / 2, tz = (px - py) / 2, y = 1 - Math.abs(tx) - Math.abs(tz), l = Math.hypot(tx, y, tz); return [tx / l, y / l, tz / l]; };
@@ -421,11 +421,11 @@ export async function createImpostors(ctx, { forms, cfg, shared, high, WGSL }) {
   const impS = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const g3 = device.createBindGroup({ layout: bgl3, entries: [{ binding: 0, resource: impA.createView({ dimension: "2d-array" }) }, { binding: 1, resource: impN.createView({ dimension: "2d-array" }) }, { binding: 2, resource: impS }, { binding: 3, resource: { buffer: hullB } }] });
   const unclipped = gpu.features.has("depth-clip-control") ? { unclippedDepth: true } : {};
-  const drawP = device.createRenderPipeline({ label: "veg impostor", layout, vertex: { module: drawMod, entryPoint: "vs" }, fragment: { module: drawMod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
+  const drawP = await renderPipeline(device, { label: "veg impostor", layout, vertex: { module: drawMod, entryPoint: "vs" }, fragment: { module: drawMod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: false, depthCompare: "equal" } });
-  const depthP = device.createRenderPipeline({ label: "veg impostor depth", layout, vertex: { module: drawMod, entryPoint: "vs" }, fragment: { module: drawMod, entryPoint: "fsDepth", targets: GB.map((format) => ({ format, writeMask: 0 })) },
+  const depthP = await renderPipeline(device, { label: "veg impostor depth", layout, vertex: { module: drawMod, entryPoint: "vs" }, fragment: { module: drawMod, entryPoint: "fsDepth", targets: GB.map((format) => ({ format, writeMask: 0 })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
-  const shadowP = device.createRenderPipeline({ label: "veg impostor shadow", layout, vertex: { module: drawMod, entryPoint: "vsShadow" }, fragment: { module: drawMod, entryPoint: "fsShadow", targets: [] },
+  const shadowP = await renderPipeline(device, { label: "veg impostor shadow", layout, vertex: { module: drawMod, entryPoint: "vsShadow" }, fragment: { module: drawMod, entryPoint: "fsShadow", targets: [] },
     primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater", depthBias: -2, depthBiasSlopeScale: -2.0 } });
 
   return {

@@ -26,6 +26,7 @@
 //     bounced inside the cabin until the renderer carries interior bounce (ao.mjs used V^0.6 over a 0.22 floor, which lit a
 //     seat that sees 15 % of the sky at 47 % of the outdoor ambient).
 
+import { computePipeline, renderPipeline } from "../gpu.js";
 const WGSL_DEPTH = /* wgsl */`
 struct D { vp: mat4x4f, dir: vec4f }
 @group(0) @binding(0) var<uniform> U: D;
@@ -112,7 +113,7 @@ export async function bakeOcclusion(device, parts, o = {}) {
   const dview = depth.createView();
   const dmod = device.createShaderModule({ code: WGSL_DEPTH }), amod = device.createShaderModule({ code: wgslAccum(stride, o.normal === "oct16") }), wmod = device.createShaderModule({ code: wgslWrite(stride, word, mode) });
   const dbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.COMPUTE, buffer: { hasDynamicOffset: true, minBindingSize: 80 } }] });
-  const dpipe = device.createRenderPipeline({
+  const dpipe = await renderPipeline(device, {
     layout: device.createPipelineLayout({ bindGroupLayouts: [dbgl] }),
     vertex: { module: dmod, entryPoint: "vs", buffers: [{ arrayStride: stride * 4, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }] },
     primitive: { topology: "triangle-list", cullMode: "none" },
@@ -127,7 +128,7 @@ export async function bakeOcclusion(device, parts, o = {}) {
     { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
     { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
     { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: {} }] });
-  const apipe = device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [abgl0, abgl1] }), compute: { module: amod, entryPoint: "main" } });
+  const apipe = await computePipeline(device, { layout: device.createPipelineLayout({ bindGroupLayouts: [abgl0, abgl1] }), compute: { module: amod, entryPoint: "main" } });
   const cmp = device.createSampler({ compare: "less-equal", minFilter: "linear", magFilter: "linear" });
   const abg0 = device.createBindGroup({ layout: abgl0, entries: [{ binding: 0, resource: { buffer: ubuf, size: 80 } }, { binding: 1, resource: dview }, { binding: 2, resource: cmp }] });
 
@@ -165,7 +166,7 @@ export async function bakeOcclusion(device, parts, o = {}) {
     { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
     { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
     { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: {} }] });
-  const wpipe = device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [wbgl] }), compute: { module: wmod, entryPoint: "main" } });
+  const wpipe = await computePipeline(device, { layout: device.createPipelineLayout({ bindGroupLayouts: [wbgl] }), compute: { module: wmod, entryPoint: "main" } });
   const enc = device.createCommandEncoder({ label: "aircraft ao write" }), cp = enc.beginComputePass();
   cp.setPipeline(wpipe);
   for (const r of per) {

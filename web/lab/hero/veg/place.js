@@ -6,6 +6,7 @@
 // An instance is 12 floats (shaders.js `Inst`): x, y, z, height | crown radius, heading, random, form | vigour,
 // tendency to red, lateness (days), openness.
 import { SPECIES, SPECIES_INDEX, BIOMES } from "./species.js";
+import { NEVER } from "../../../gfx/turns.js";
 import { regionBounds, regionEdgeW } from "./edge.js";
 
 export const INST_FLOATS = 12;
@@ -76,7 +77,7 @@ export function formOf(forms, species, H, R, r) {
 export const bogusTree = (H, R) => H >= 63.5 || (H > 30 && R < 3) || (H > 50 && R < 5);
 
 /** Fill `out` with one instance per lidar tree (defects and trees standing in water get height 0: skipped). Returns { count }. */
-export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
+export async function placeLidarTrees(T, forms, { world, biome, groundAt, out, turn = NEVER }) {
   if (!T?.count) return { count: 0 };
   const site = makeSite({ world, biome, groundAt }), I = T.instances, C = T.colour, n = T.count;
   const shrub = site.understory[site.understory.length - 1], small = site.understory[0];
@@ -87,6 +88,7 @@ export function placeLidarTrees(T, forms, { world, biome, groundAt, out }) {
   const openCell = (x, z) => { if (!CG) return false; const j = Math.round((x - CG.x0) / CG.dx), i = Math.round((z - CG.z0) / CG.dz); if (i < 0 || j < 0 || i >= CG.rows || j >= CG.cols) return false; const q = i * CG.cols + j; return CG.height[q] < 2 && CG.cover[q] < 0.1 && waterAt(x, z) <= 100; };
   const edgeAt = (x, z) => openCell(x + 16, z) || openCell(x - 16, z) || openCell(x, z + 16) || openCell(x, z - 16);
   for (let k = 0; k < n; k++) {
+    if (!(k & 255)) { const pause = turn(); if (pause) await pause; }
     const x = I[8 * k], y = I[8 * k + 1], z = I[8 * k + 2], H = I[8 * k + 3], R = I[8 * k + 4], ever = I[8 * k + 5] > 0.5, rnd = I[8 * k + 6];
     // In the water: the mask is feathered at the shore (0..255); a crown standing well inside it is a lidar artefact.
     if (bogusTree(H, R) || waterAt(x, z) > 200) { out[k * INST_FLOATS + 3] = 0; dropped++; continue; }

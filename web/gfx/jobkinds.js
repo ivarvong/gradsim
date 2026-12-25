@@ -28,8 +28,14 @@ export const KINDS = {
   },
   /** The far field where the aircraft is going (lab/hero/data/fartravel.js). */
   farbox: async (input) => (await import("../lab/hero/data/fartravel.js")).buildBox(input),
-  water: async (world) => (await import("../lab/hero/world/water-data.js")).waterData(world),
-  vegetation: async (options) => (await import("../lab/hero/veg/forest.js")).growForest(options),
+  water: async (world) => { const m = await import("../lab/hero/world/water-data.js"); const field = m.packWater(m.waterData(world)); if (world.windFrom !== undefined) { field.wind = m.windField(m.attachWater(field), world, world.windFrom); field.sea0 = (await import("../lab/hero/world/water-waves.js")).seaFor(world.windSpeed); } return field; },
+  buildings: async (input) => (await import("../lab/hero/world/buildings-made.js")).makeBuildings(input),
+  roads: async (input) => (await import("../lab/hero/world/roads-made.js")).makeRoads(input),
+  vegmap: async (input) => (await import("../lab/hero/veg/vegmap.js")).readMaps(input),
+  terrain: async (input) => (await import("../lab/hero/terrain-maps.js")).terrainMaps(input),
+  /** The trees, buildings and roads of the region, placed on its ground (lab/hero/data/objects.js). */
+  objects: async (input) => (await import("../lab/hero/data/objects.js")).objectsFrom(input),
+  vegetation: async (options) => (await import("../lab/hero/veg/forest.js")).growShare(options),
 };
 
 /** The ArrayBuffers under every typed array in `value` (to move them between threads, not copy them). */

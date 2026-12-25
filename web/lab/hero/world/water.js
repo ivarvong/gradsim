@@ -14,7 +14,7 @@
 // camera-centred clipmap at each body's level. Until the ground carves the bed, the terrain under water is flat at
 // the level (and is the old MAT.water): the pass detects that and takes the depth from the field instead.
 import { clipGrid, drawGrid } from "../clip-grid.js";
-import { shader, tex, fullscreenPipeline } from "../gpu.js";
+import { shader, tex, fullscreenPipeline, renderPipeline } from "../gpu.js";
 import { FRAME_WGSL, ATMOS_WGSL, BRDF_WGSL, CLOUD_WGSL } from "../shaders/common.js";
 import { SHADOW_WGSL } from "../lighting.js";
 import { attachWater, buildWaterField, windField, uploadWaterField, WATER_TYPES } from "./water-data.js";
@@ -611,8 +611,8 @@ export default async function water(ctx, shared, prepared = null) {
 
   // ---- 1. the fields (shared.fields.water), first: the ground carves its lake beds from them ---------------------
   const field = prepared ? attachWater(prepared) : buildWaterField(world);
-  let wind = windField(field, world, env.wind.dir), windKey = Math.round(env.wind.dir / 6);
-  const ftex = await uploadWaterField(gpu, mipper, field, wind);
+  let wind = prepared?.wind?.dir === env.wind.dir ? prepared.wind : windField(field, world, env.wind.dir), windKey = Math.round(env.wind.dir / 6);
+  const ftex = await uploadWaterField(gpu, mipper, field, wind, ctx.turn);
   field.view = ftex.view; field.texture = ftex.main; field.wind = () => wind;
   shared.fields.water = field;
   // Boats (the life part) leave wakes: add({ x, z, heading (degrees true), speed (m/s), beam (m) }) -> { update(o), remove() }.
@@ -622,7 +622,7 @@ export default async function water(ctx, shared, prepared = null) {
   // ---- 2. waves ----------------------------------------------------------------------------------------------------
   const waves = await createWaves(gpu);
   let seaKey = "";
-  const setSea = () => { const U = env.wind.speed, key = (Math.round(U * 4) / 4).toFixed(2); if (key === seaKey) return; seaKey = key; waves.setWind(U); };
+  const setSea = () => { const U = env.wind.speed, key = (Math.round(U * 4) / 4).toFixed(2); if (key === seaKey) return; seaKey = key; waves.setWind(U, prepared?.sea0); };
   setSea();
 
   // ---- 3. the surface pass -------------------------------------------------------------------------------------------
@@ -649,7 +649,7 @@ export default async function water(ctx, shared, prepared = null) {
   WATER_TYPES.forEach((t, k) => { if (k < 8) { WU.set([...t.a, t.tidal], 116 + k * 12); WU.set([...t.bb, 0], 120 + k * 12); WU.set([...t.bed, 0], 124 + k * 12); } });
 
   const module = await shader(gpu, "water surface", SURFACE);
-  const pipeline = device.createRenderPipeline({
+  const pipeline = await renderPipeline(device, {
     label: "water surface", layout: "auto",
     vertex: { module, entryPoint: "vs", buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }] },
     fragment: { module, entryPoint: "fs", targets: [{ format: "rgba16float" }, { format: ctx.GB[3] }] },

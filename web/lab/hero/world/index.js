@@ -40,11 +40,11 @@ function enabledParts(ctx) {
 }
 
 export function prepareWorld(ctx) {
-  const { water, terrain, farfield, frame } = ctx.world;
+  const { water, terrain, canopy, farfield, frame } = ctx.world;
   if (!water || !enabledParts(ctx).some(([name]) => name === "water")) return null;
   const { geoidAt, ...grid } = terrain;
-  const inner = farfield?.tiers?.inner;
-  return prepareAsset("water", { water, terrain: grid, farfield: { tiers: { inner } }, origin: [frame.lat0, frame.lon0] });
+  const inner = farfield?.tiers?.inner, { wind } = createEnv(ctx);   // the first wind's fetch and waves are made there too
+  return prepareAsset("water", { water, terrain: grid, canopy, farfield: { tiers: { inner } }, origin: [frame.lat0, frame.lon0], windFrom: wind.dir, windSpeed: wind.speed });
 }
 
 export async function worldModule(ctx, prepared = null) {
@@ -56,13 +56,14 @@ export async function worldModule(ctx, prepared = null) {
   const data = where ? new URL(where, import.meta.url).href : null;
   const shared = { env: createEnv(ctx), fields: {}, lamps: null, parts: {}, data };
   const parts = [], order = enabled.map(([name]) => name);
+  const given = {};   // by part: what its own prepare() is making in a worker
   async function start1([name, load], ready = null) {
     const start = performance.now();
     const errorsBefore = ctx.gpu.errors.length;
     try {
       const mod = await load();
       // Water has a budget of its own (gfx/frame-budget.data.js); every other part is on the surface's line.
-      const part = await mod.default(name === "water" && ctx.own ? { ...ctx, gpu: ctx.own("water") } : ctx, shared, name === "water" ? prepared : undefined);
+      const part = await mod.default(name === "water" && ctx.own ? { ...ctx, gpu: ctx.own("water") } : ctx, shared, name === "water" ? prepared : given[name]);
       if (!part) return;
       if (name === "water") ctx.spans?.(part, "water", "update", "encodeBeforeGeometry", "drawGBuffer", "encodeAfterLighting", "encodeAfterClouds", "drawForward");
       if (ctx.gpu.errors.length > errorsBefore) console.warn(`world/${name}: started with GPU errors`, ctx.gpu.errors.slice(errorsBefore, errorsBefore + 3));
@@ -87,8 +88,20 @@ export async function worldModule(ctx, prepared = null) {
   };
   return {
     shared, parts,
-    /** ctx.late: start the other parts, each brought in by renderer.js join(), with a pause before each. */
-    rest: ctx.late ? async (data, join, pause) => { prepared = data; for (const p of enabled) if (!FIRST.has(p[0])) { await pause(); await start1(p, join); } } : undefined,
+    /**
+     * ctx.late: start the other parts, each brought in by renderer.js join(), with a pause before each. The buildings need
+     * nothing of the others and are worked out beside them; the roads ask the water how deep it is, and follow it.
+     * `data`: the promise of prepareWorld's answer.
+     */
+    rest: ctx.late ? async (data, join, pause) => {
+      const get = (name) => enabled.find((p) => p[0] === name), begin = async (name) => { const p = get(name); if (p) given[name] = (await p[1]()).prepare?.(ctx, shared); };
+      const come = async (name) => { const p = get(name); if (!p) return; await given[name]; await pause(); await start1(p, join); };
+      const others = enabled.map((p) => p[0]).filter((name) => !FIRST.has(name) && !["water", "ground", "buildings", "roads"].includes(name));
+      await Promise.all([
+        begin("buildings").then(() => come("buildings")),
+        (async () => { prepared = await data; await come("water"); await begin("roads"); await come("ground"); await come("roads"); for (const name of others) await come(name); })(),
+      ]);
+    } : undefined,
     get lightingTarget() { return shared.parts.water?.lightingTarget; },
     update(st) { shared.env.update(st); for (const p of parts) if (p.update && !dead.has(p)) try { p.update(st); } catch (e) { dead.add(p); console.error(`world/${p.name}.update threw; the part is off:`, e); } },
     encodeBeforeGeometry: each("encodeBeforeGeometry"),

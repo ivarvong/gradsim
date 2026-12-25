@@ -15,6 +15,7 @@
 // sky share and sun share at four heights through the crown (base to top; the sun's from the crown's sunward edge),
 // and the G-buffer shaders interpolate them by the leaf's height in its crown (standAt in VEG_BINDINGS).
 // Heights in the field: u32, cm + 1 km, nearest cell.
+import { computePipeline } from "../gpu.js";
 export const STAND_N = 1024;
 export const STAND_CELLS = [1, 6];
 
@@ -161,8 +162,8 @@ export async function createStand(ctx, { shader, instB, fmB, NF, count }) {
   device.queue.writeBuffer(per, 0, new Float32Array(Math.max(1, count) * 8).fill(1));
   const sU = new Float32Array(16), sB = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const mS = await shader(gpu, "veg stand splat", splatWGSL(NF)), mP = await shader(gpu, "veg stand probe", probeWGSL(NF));
-  const pS = device.createComputePipeline({ label: "veg stand splat", layout: "auto", compute: { module: mS, entryPoint: "splat" } });
-  const pP = device.createComputePipeline({ label: "veg stand probe", layout: "auto", compute: { module: mP, entryPoint: "probe" } });
+  const pS = await computePipeline(device, { label: "veg stand splat", layout: "auto", compute: { module: mS, entryPoint: "splat" } });
+  const pP = await computePipeline(device, { label: "veg stand probe", layout: "auto", compute: { module: mP, entryPoint: "probe" } });
   const bS = device.createBindGroup({ layout: pS.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: sB } }, { binding: 1, resource: { buffer: instB } }, { binding: 2, resource: { buffer: fmB } }, { binding: 3, resource: { buffer: field } }] });
   const bP = device.createBindGroup({ layout: pP.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: sB } }, { binding: 1, resource: { buffer: instB } }, { binding: 2, resource: { buffer: fmB } }, { binding: 3, resource: { buffer: field } }, { binding: 4, resource: { buffer: per } }] });
   let key = null, builds = 0;

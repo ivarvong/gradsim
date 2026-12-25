@@ -20,6 +20,7 @@
 // The WebP is lossless RGB with no alpha, so the canvas's premultiplied storage cannot change a byte; the decode asks
 // for no colour conversion.
 import { bytes as early } from "../../../files.js";
+import { prepareAsset } from "../../../gfx/jobs.js";
 import { FIT, thin } from "../fit.js";
 import { LAT0, LON0, M_NORTH, M_EAST } from "../data/frame.js";
 
@@ -27,6 +28,32 @@ import { LAT0, LON0, M_NORTH, M_EAST } from "../data/frame.js";
 export const VEGMAP_MANIFEST = "vegmap-059fbf741c4a.json";
 
 const BITMAP = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
+
+const decodeRGBA = async (bytes) => {
+  const bmp = await createImageBitmap(new Blob([bytes], { type: "image/webp" }), BITMAP);
+  const g = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d", { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0); bmp.close?.();
+  return g.getImageData(0, 0, g.canvas.width, g.canvas.height);
+};
+/** The two pictures' bytes as the numbers kept of them, row 0 south: { data, ndvi, cols, rows }. Pure: a worker's work (gfx/jobkinds.js "vegmap"). */
+export async function readMaps({ files: [main, second], full, cols, rows, keep }, decode = decodeRGBA) {
+  const img = await decode(main);
+  if (img.width !== cols || img.height !== rows) throw new Error(`vegmap: image is ${img.width} x ${img.height}, manifest says ${cols} x ${rows}`);
+  // The image's row 0 is north; ours is south.
+  const channels = full ? 4 : 1, src = img.data, line = cols * 4;
+  let data = new Uint8Array(cols * rows * channels);
+  if (full) for (let r = 0; r < rows; r++) data.set(src.subarray((rows - 1 - r) * line, (rows - r) * line), r * line);
+  else for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) data[d0 + c] = src[s0 + 4 * c]; }
+  // The NDVI runtime copy (grass): one byte a pixel, row 0 south, ndvi = byte / 255 * 1.2 - 0.2.
+  let ndvi = null;
+  if (second) {
+    const s2 = (await decode(second)).data;
+    ndvi = new Uint8Array(cols * rows);
+    for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) ndvi[d0 + c] = s2[s0 + 4 * c]; }
+  } else if (full) { ndvi = new Uint8Array(cols * rows); for (let k = 0; k < cols * rows; k++) ndvi[k] = data[4 * k]; }
+  if (keep > 1) { data = thin(data, cols, rows, channels, keep).data; if (ndvi) ndvi = thin(ndvi, cols, rows, 1, keep).data; cols = cols / keep | 0; rows = rows / keep | 0; }
+  return { data, ndvi, cols, rows };
+}
 
 /** NDVI of a channel-R byte: byte / 255 * 1.2 - 0.2 (-0.2 .. 1). */
 export const ndviOf = (v) => v / 255 * 1.2 - 0.2;
@@ -46,33 +73,13 @@ export async function loadVegMap(base, opts = {}) {
     name ??= VEGMAP_MANIFEST;
   }
   const manifest = await json(base + name);
-  const decode = opts.decodeRGBA ?? (async (bytes) => {
-    const bmp = await createImageBitmap(new Blob([bytes], { type: "image/webp" }), BITMAP);
-    const g = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d", { willReadFrequently: true });
-    g.drawImage(bmp, 0, 0); bmp.close?.();
-    return g.getImageData(0, 0, g.canvas.width, g.canvas.height);
-  });
   // The renderer reads the runtime copy (`manifest.runtime`: channel G alone, greyscale, in git) unless asked for the
   // full RGB product (`opts.full`; 20 MB, rebuilt by bake/vegmap.py, not in git). channels = 1 or 4.
-  const full = opts.full || !manifest.runtime;
-  const img = await decode(await fetchBytes(base + (full ? manifest.file : manifest.runtime.file)));
-  let { cols, rows } = manifest.grid;
-  if (img.width !== cols || img.height !== rows) throw new Error(`vegmap: image is ${img.width} x ${img.height}, manifest says ${cols} x ${rows}`);
-  // The image's row 0 is north; ours is south.
-  const channels = full ? 4 : 1, src = img.data, line = cols * 4;
-  let data = new Uint8Array(cols * rows * channels);
-  if (full) for (let r = 0; r < rows; r++) data.set(src.subarray((rows - 1 - r) * line, (rows - r) * line), r * line);
-  else for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) data[d0 + c] = src[s0 + 4 * c]; }
-  const G = full ? 1 : 0;
-  // The NDVI runtime copy (grass): one byte a pixel, row 0 south, ndvi = byte / 255 * 1.2 - 0.2.
-  let ndvi = null;
-  if (manifest.runtime_ndvi && opts.ndvi !== false) {
-    const im = await decode(await fetchBytes(base + manifest.runtime_ndvi.file)), s2 = im.data;
-    ndvi = new Uint8Array(cols * rows);
-    for (let r = 0; r < rows; r++) { const s0 = (rows - 1 - r) * line, d0 = r * cols; for (let c = 0; c < cols; c++) ndvi[d0 + c] = s2[s0 + 4 * c]; }
-  } else if (full) { ndvi = new Uint8Array(cols * rows); for (let k = 0; k < cols * rows; k++) ndvi[k] = data[4 * k]; }
+  const full = !!opts.full || !manifest.runtime, channels = full ? 4 : 1, G = full ? 1 : 0;
+  const files = await Promise.all([full ? manifest.file : manifest.runtime.file, opts.ndvi !== false && manifest.runtime_ndvi?.file].map((f) => (f ? fetchBytes(base + f) : null)));
   // A phone keeps one pixel of every FIT.vegmap squared (fit.js): the grid below is then the smaller one's.
-  if (FIT.vegmap > 1) { const k = FIT.vegmap; data = thin(data, cols, rows, channels, k).data; if (ndvi) ndvi = thin(ndvi, cols, rows, 1, k).data; cols = cols / k | 0; rows = rows / k | 0; }
+  const input = { files, full, cols: manifest.grid.cols, rows: manifest.grid.rows, keep: FIT.vegmap };
+  const { data, ndvi, cols, rows } = (opts.decodeRGBA ? null : await prepareAsset("vegmap", input)) ?? await readMaps(input, opts.decodeRGBA);
   const b = manifest.bounds, dLon = (b.east - b.west) / cols, dLat = (b.north - b.south) / rows;
   // The world frame (README "World interface": ctx.frame) when given; the HPN constants only as a fallback.
   const fr = opts.frame ?? { lat0: LAT0, lon0: LON0, mNorth: M_NORTH, mEast: M_EAST };

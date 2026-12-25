@@ -8,7 +8,8 @@
 // with the beam through the crown computed analytically for a dome and the neighbour toward the sun tested for shade.
 // So the sheet matches the impostors statistically (species mix, colour distribution, crown size, light and dark
 // sides), and they cross-fade by dither over the last `range2.x` metres of impostor range.
-import { shader } from "../gpu.js";
+import { breathe } from "../../../gfx/turns.js";
+import { shader, renderPipeline } from "../gpu.js";
 import { GBUF_WGSL } from "../terrain.js";
 import { SPECIES_INDEX, BIOMES } from "./species.js";
 import { vegCommon, FRAME_BINDING, MAT_LEAF } from "./shaders.js";
@@ -224,6 +225,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   device.queue.writeTexture({ texture: canT }, can, { bytesPerRow: C.cols * 4 }, [C.cols, C.rows]);
   const groundT = device.createTexture({ label: "veg ground", format: "r32float", size: [T.cols, T.rows], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: groundT }, T.heights, { bytesPerRow: T.cols * 4 }, [T.cols, T.rows]);
+  await breathe(ctx.turn);
   const cu = new Float32Array([C.x0, C.z0, 1 / C.dx, 1 / C.dz, T.x0, T.z0, 1 / T.dx, 1 / T.dz, C.cols, C.rows, T.cols, T.rows, ...regionBounds(world)]);
   const cuB = device.createBuffer({ size: cu.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(cuB, 0, cu);
@@ -252,7 +254,7 @@ export async function createCanopy(ctx, { cfg, biome, shared, WGSL }) {
   const g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: shared.vegB } }, { binding: 1, resource: { buffer: shared.spB } }, { binding: 2, resource: { buffer: cuB } }, { binding: 3, resource: canT.createView() }, { binding: 4, resource: lin }, { binding: 5, resource: groundT.createView() }, { binding: 6, resource: maskT.createView() }, { binding: 7, resource: { buffer: mkB } }] });
   const g2 = device.createBindGroup({ layout: bgl2, entries: [{ binding: 0, resource: { buffer: lvlB, size: 16 } }] });
   const ground = groundGroup(device, ctx.terrain, GPUShaderStage.VERTEX);
-  const pipe = device.createRenderPipeline({ label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, bgl2, ground.layout] }),
+  const pipe = await renderPipeline(device, { label: "veg canopy", layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bgl0, bgl1, bgl2, ground.layout] }),
     vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: GB.map((format) => ({ format })) },
     primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" } });
   return {

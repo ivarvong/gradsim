@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FITS, GRAPHICS_MB, PAGE_MB, fitName, thin } from "../web/lab/hero/fit.js";
-import { tableOf } from "../web/lab/hero/world/table.js";
+import { columnsOf, tableOf } from "../web/lab/hero/world/table.js";
 import { packMetres } from "../web/lab/hero/world/water-data.js";
 import { LADDER, ladder, createGovernor, GOVERNOR } from "../web/gfx/governor.js";
 
@@ -23,7 +23,7 @@ test("thin: the average of each n x n block, channel by channel", () => {
 
 test("tableOf gives back what was put in: numbers, flags, blanks and short arrays, to 4 mm", () => {
   const rows = [{ x: 12345.678, on: true, c: [1, 2.5, 3], id: 7 }, { x: -60000.125, on: false, c: [4, 5, 6], id: 4294967295, front: null }, { x: 0, on: true, c: [0, 0, 0], id: 0 }];
-  const t = tableOf(rows, []);
+  const t = tableOf(columnsOf(rows, []));
   assert.equal(t.count, 3);
   rows.forEach((r, k) => {
     const back = t.row(k); assert.deepEqual(Object.keys(back).sort(), Object.keys(r).sort());
@@ -31,11 +31,11 @@ test("tableOf gives back what was put in: numbers, flags, blanks and short array
   });
   assert.equal(t.row(1).front, null);
   // One value for all is kept once; small whole numbers take a byte; and both come back as they were.
-  const many = Array.from({ length: 100 }, (_, k) => ({ kind: k % 7, same: -3.7, flag: k % 2 === 0, seed: 0.1 * k })), m = tableOf(many);
+  const many = Array.from({ length: 100 }, (_, k) => ({ kind: k % 7, same: -3.7, flag: k % 2 === 0, seed: 0.1 * k })), m = tableOf(columnsOf(many));
   assert.ok(m.bytes <= 100 + 8 + 100 + 800, String(m.bytes));
   many.forEach((r, k) => { const b = m.row(k); assert.equal(b.kind, r.kind); assert.equal(b.same, r.same); assert.equal(b.flag, r.flag); assert.ok(Math.abs(b.seed - r.seed) < 1e-5); });
-  assert.throws(() => tableOf([{ s: "text" }]), /holds a string/);
-  assert.throws(() => tableOf([{ a: [1] }, { a: [1, 2] }]), /one length/);
+  assert.throws(() => columnsOf([{ s: "text" }]), /holds a string/);
+  assert.throws(() => columnsOf([{ a: [1] }, { a: [1, 2] }]), /one length/);
 });
 
 test("packMetres: within half a step, and held at the ends of 16 bits", () => {

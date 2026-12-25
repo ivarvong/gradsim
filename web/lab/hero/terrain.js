@@ -17,6 +17,8 @@
 //                                            Lagarde and de Rousiers, "Moving Frostbite to PBR", SIGGRAPH 2014 course (wet materials)
 //   de-lighting                              the relight gain is baked (bake/world_materials.py, after the shadow detection
 //                                            and relighting literature it cites); here it is applied and the skylight hue removed
+import { makeGroundAt, CLIP_S0 } from "./ground-at.js";
+import { terrainMaps } from "./terrain-maps.js";
 import { shader, tex, fullscreenPipeline } from "./gpu.js";
 import { FRAME_WGSL } from "./shaders/common.js";
 import { MAT } from "./lighting.js";
@@ -27,7 +29,8 @@ import { FIT } from "./fit.js";
 import { GEO_BLEND, GLOBE_UNIFORM_FIELDS, farHeightWGSL, GEO_WGSL, FAR_FRAG_WGSL, createFarField } from "./globe.js";
 
 // 12 levels: the last ring (4,096 m posts) reaches 524 km, past the horizon from 45,000 ft (globe.js).
-export const CLIP_N = 128, CLIP_LEVELS = 12, CLIP_S0 = 2.0;
+export const CLIP_N = 128, CLIP_LEVELS = 12;
+export { CLIP_S0 };
 export const FAR_SHADOW = 2048;
 
 // The far maps and sky visibility share an 8 × 8 tiling. Adjacent tiles
@@ -867,56 +870,6 @@ fn shellClear(xz: vec2f) -> f32 { return 1.0; }
 
 export const WGSL = { terrain: "const SHELL_DRAWN: f32 = 1.0;\nconst GRASS_REACH: f32 = 0.0;\nconst GRASS_FAR: f32 = 1.0;\n" + TERRAIN_WGSL, farShadow: FARSHADOW_FS };
 
-const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
-
-function derivatives(h, cols, rows, dx, dz) {
-  // Central differences of a row-0-south grid: d/dx (east) and d/dz (south; dz < 0 between rows).
-  const o = new Float32Array(cols * rows * 2);
-  for (let i = 0; i < rows; i++) {
-    const im = Math.max(i - 1, 0), ip = Math.min(i + 1, rows - 1);
-    for (let j = 0; j < cols; j++) {
-      const jm = Math.max(j - 1, 0), jp = Math.min(j + 1, cols - 1);
-      o[(i * cols + j) * 2] = (h[i * cols + jp] - h[i * cols + jm]) / ((jp - jm) * dx);
-      o[(i * cols + j) * 2 + 1] = (h[ip * cols + j] - h[im * cols + j]) / ((ip - im) * dz);
-    }
-  }
-  return o;
-}
-
-/** The canopy shell's 3x3 minimum, then maximum, then mean, in place (createTerrain says why). The first two go a row and then a column at a time. */
-export function openShell(shell, nc, nr) {
-  const tmp = new Float32Array(nc * nr);
-  for (const f of [Math.min, Math.max]) {
-    for (let i = 0; i < nr; i++) for (let j = 0, k = i * nc; j < nc; j++, k++) tmp[k] = f(shell[j ? k - 1 : k], shell[k], shell[j < nc - 1 ? k + 1 : k]);
-    for (let i = 0, k = 0; i < nr; i++) { const up = i ? nc : 0, dn = i < nr - 1 ? nc : 0; for (let j = 0; j < nc; j++, k++) shell[k] = f(tmp[k - up], tmp[k], tmp[k + dn]); }
-  }
-  for (let i = 0, k = 0; i < nr; i++) for (let j = 0; j < nc; j++, k++) {
-    const a1 = Math.min(nr - 1, i + 1), b0 = j ? j - 1 : 0, b1 = Math.min(nc - 1, j + 1); let v = 0, n = 0;
-    for (let a = i ? i - 1 : 0; a <= a1; a++) for (let b = b0; b <= b1; b++) { v += shell[a * nc + b]; n++; }
-    tmp[k] = v / n;
-  }
-  shell.set(tmp);
-}
-
-/** CPU copy of the height function (bare ground, no canopy shell) for placing things and for the camera: (x, z) in W. */
-export function makeGroundAt(world) {
-  const { terrain: R, fine: Fi } = world;
-  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  return (x, z) => {
-    const cl = (v, n) => Math.min(Math.max(v, 0), n - 1.0001);
-    const pj = cl((x - R.x0) / R.dx, R.cols), pi = cl((z - R.z0) / R.dz, R.rows);
-    const j = Math.floor(pj), i = Math.floor(pi), fx = pj - j, fy = pi - i, a = i * R.cols + j;
-    let h = (R.heights[a] * (1 - fx) + R.heights[a + 1] * fx) * (1 - fy) + (R.heights[a + R.cols] * (1 - fx) + R.heights[a + R.cols + 1] * fx) * fy;
-    const qj = (x - Fi.x0) / Fi.dx, qi = (z - Fi.z0) / Fi.dz;
-    if (qj >= 0 && qi >= 0 && qj <= Fi.cols - 1 && qi <= Fi.rows - 1) {
-      const jj = Math.min(Math.floor(qj), Fi.cols - 2), ii = Math.min(Math.floor(qi), Fi.rows - 2), gx = qj - jj, gy = qi - ii, b = ii * Fi.cols + jj;
-      const edge = Math.min(qj * Math.abs(Fi.dx), qi * Math.abs(Fi.dz), (Fi.cols - 1 - qj) * Math.abs(Fi.dx), (Fi.rows - 1 - qi) * Math.abs(Fi.dz));
-      h += ((Fi.residual[b] * (1 - gx) + Fi.residual[b + 1] * gx) * (1 - gy) + (Fi.residual[b + Fi.cols] * (1 - gx) + Fi.residual[b + Fi.cols + 1] * gx) * gy) * Fi.step * sm(0, 60, edge);
-    }
-    return h;
-  };
-}
-
 // Uniform slots (vec4 index).
 const U = { vt: 10, vt2: 11, vm: 12, vm2: 13, env: 14, wfield: 15, wfield2: 16, seas: 17, photo0: 18, photo1: 19, farGain: 20, rinv: 21, clip: 22 };
 
@@ -932,31 +885,12 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   };
   // Heights. Row 0 of every raster is south; textures keep that order (v grows north) and the shader maps to it.
   const regionT = up("h region", "r32float", R.cols, R.rows, R.heights, 4);
-  const fineT = up("h fine", "r16float", Fi.cols, Fi.rows, f16(Float32Array.from(Fi.residual, (v) => v * Fi.step)), 2);
-  const can = new Uint8Array(C.cols * C.rows * 4);
-  const shell = new Float32Array(C.cols * C.rows);
-  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  for (let k = 0; k < C.cols * C.rows; k++) shell[k] = Math.min(63, C.height[k]) * sm(0.25, 0.7, C.cover[k]);
-  // The shell as a canopy, not as hills: a morphological opening (3x3 minimum, then maximum) takes out what is under
-  // three cells (45 m) across: the lone yard trees and the roofs the lidar canopy kept, which stood as tents; then a
-  // 3x3 mean turns the 15 m steps at a wood's edge into a crown-like flank instead of a cliff with the photograph
-  // smeared down it (rounds w08 town, house, shore).
-  openShell(shell, C.cols, C.rows);
-  for (let k = 0; k < C.cols * C.rows; k++) {
-    can[k * 4] = Math.round(shell[k] / 63 * 255); can[k * 4 + 1] = Math.round(C.cover[k] * 255); can[k * 4 + 2] = C.groundShare[k] * 85; can[k * 4 + 3] = 255;
-  }
-  const canopyT = up("canopy", "rgba8unorm", C.cols, C.rows, can, 4);
-  // Derivative maps (m/m). In the fine box the true surface is bilinear(tile) + residual: differentiate that.
-  const derRegionT = up("der region", "rg16float", R.cols, R.rows, f16(derivatives(R.heights, R.cols, R.rows, R.dx, R.dz)), 4);
-  const fineH = new Float32Array(Fi.cols * Fi.rows);
-  { const per = Fi.perNode, i0 = Fi.nodes.i0, j0 = Fi.nodes.j0;
-    for (let i = 0; i < Fi.rows; i++) { const ti = Math.min(Math.floor(i / per), (Fi.rows - 1) / per - 1), fy = i / per - ti;
-      for (let j = 0; j < Fi.cols; j++) { const tj = Math.min(Math.floor(j / per), (Fi.cols - 1) / per - 1), fx = j / per - tj;
-        const a = (i0 + ti) * R.cols + j0 + tj;
-        const b = (R.heights[a] * (1 - fx) + R.heights[a + 1] * fx) * (1 - fy) + (R.heights[a + R.cols] * (1 - fx) + R.heights[a + R.cols + 1] * fx) * fy;
-        fineH[i * Fi.cols + j] = b + Fi.residual[i * Fi.cols + j] * Fi.step; } } }
-  const derFineT = up("der fine", "rg16float", Fi.cols, Fi.rows, f16(derivatives(fineH, Fi.cols, Fi.rows, Fi.dx, Fi.dz)), 4);
-  const derShellT = up("der shell", "rg16float", C.cols, C.rows, f16(derivatives(shell, C.cols, C.rows, C.dx, C.dz)), 4);
+  const maps = await opts.maps ?? terrainMaps(world);   // a worker's (renderer.js), or made here
+  const fineT = up("h fine", "r16float", Fi.cols, Fi.rows, maps.fine, 2);
+  const canopyT = up("canopy", "rgba8unorm", C.cols, C.rows, maps.canopy, 4);
+  const derRegionT = up("der region", "rg16float", R.cols, R.rows, maps.derRegion, 4);
+  const derFineT = up("der fine", "rg16float", Fi.cols, Fi.rows, maps.derFine, 4);
+  const derShellT = up("der shell", "rg16float", C.cols, C.rows, maps.derShell, 4);
 
   // Uniform.
   const TU = new Float32Array(4 * (U.clip + 12 + far.uniforms.length));

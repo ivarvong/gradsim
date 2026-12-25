@@ -1,7 +1,7 @@
 // Trees and buildings: instanced, chunk-culled, three levels of detail, into the G-buffer and the shadow cascades.
 // Trees are lidar-measured (position, height, crown radius, evergreen) and take the photo's colour under the crown;
 // their form is procedural. Buildings are footprint rectangles with a roof kind, and extruded polygons.
-import { shader } from "./gpu.js";
+import { shader, renderPipeline } from "./gpu.js";
 import { FRAME_WGSL } from "./shaders/common.js";
 import { GBUF_WGSL } from "./terrain.js";
 import { MAT } from "./lighting.js";
@@ -126,9 +126,9 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
   const depthStencil = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
   const shadowDepth = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater", depthBias: -2, depthBiasSlopeScale: -2.0 };
   const unclipped = gpu.features.has("depth-clip-control") ? { unclippedDepth: true } : {};
-  const pair = (label, module, vsEntry, buffers, cull = "back") => ({
-    main: device.createRenderPipeline({ label, layout, vertex: { module, entryPoint: vsEntry, buffers }, fragment: { module, entryPoint: "fs", targets }, primitive: { topology: "triangle-list", cullMode: cull, frontFace: "ccw" }, depthStencil }),
-    shadow: device.createRenderPipeline({ label: label + " shadow", layout, vertex: { module, entryPoint: vsEntry, buffers }, primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: shadowDepth }),
+  const pair = async (label, module, vsEntry, buffers, cull = "back") => ({
+    main: await renderPipeline(device, { label, layout, vertex: { module, entryPoint: vsEntry, buffers }, fragment: { module, entryPoint: "fs", targets }, primitive: { topology: "triangle-list", cullMode: cull, frontFace: "ccw" }, depthStencil }),
+    shadow: await renderPipeline(device, { label: label + " shadow", layout, vertex: { module, entryPoint: vsEntry, buffers }, primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: shadowDepth }),
   });
 
   // ---- trees (trees.js) ----
@@ -141,7 +141,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
   const rm = rectMesh();
   const rv = buf(rm.positions, VB), ri = buf(rm.indices, IB);
   const rinst = buf(B.rects.instances, VB), rcol = buf(B.rects.colours, VB);
-  const rectPipes = pair("rects", bldMod, "vsRect", [
+  const rectPipes = await pair("rects", bldMod, "vsRect", [
     { arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] },
     { arrayStride: 48, stepMode: "instance", attributes: [{ shaderLocation: 1, offset: 0, format: "float32x4" }, { shaderLocation: 2, offset: 16, format: "float32x4" }, { shaderLocation: 3, offset: 32, format: "float32x4" }] },
     { arrayStride: 4, stepMode: "instance", attributes: [{ shaderLocation: 4, offset: 0, format: "unorm8x4" }] },
@@ -149,7 +149,7 @@ export async function createScenery(gpu, frameBuffer, shadowFrameBuffers, object
   const Pm = B.polygons;
   const pcf = new Uint8Array(Pm.colours); for (let k = 0; k < Pm.flags.length; k++) pcf[k * 4 + 3] = Pm.flags[k] ? 255 : 0;
   const pv = buf(Pm.positions, VB), pc = buf(pcf, VB), pi = buf(Pm.indices, IB);
-  const polyPipes = pair("polys", bldMod, "vsPoly", [
+  const polyPipes = await pair("polys", bldMod, "vsPoly", [
     { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },
     { arrayStride: 4, attributes: [{ shaderLocation: 1, offset: 0, format: "unorm8x4" }] },
   ], "none");

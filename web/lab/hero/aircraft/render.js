@@ -772,10 +772,11 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   // A part `only: "cockpit"` (the SR-71's: sr71/cockpit.js) belongs to no tier: it is drawn in the cockpit view over
   // whichever tier the airframe is at, and nowhere else. `only: "outside"` is the reverse.
   const COCKPIT = -1;
-  const parts = tiers.flatMap((m, t) => m.parts.map((p) => ({ ...p, tier: p.only === "cockpit" ? COCKPIT : t }))).map((p) => {
+  const partsOf = (m, t) => m.parts.map((p) => ({ ...p, tier: p.only === "cockpit" ? COCKPIT : t })).map((p) => {
     const raw = p.packed ?? packVertices(p.positions, p.normals, p.uvs, p.ids), n = p.verts ?? p.positions.length / 3;
     return { ...p, positions: null, normals: null, uvs: null, ids: null, indices: null, packed: null, verts: n, vb: mk(new Uint8Array(raw), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE), ib: mk(p.indices, GPUBufferUsage.INDEX), count: p.indices.length };
   });
+  const parts = tiers.flatMap(partsOf);
   // The propeller disc: a unit disc in the local yz plane.
   const SEG = 64, dp = new Float32Array((SEG + 2) * 3), dn = new Float32Array((SEG + 2) * 3), di = new Uint32Array(SEG * 3);
   for (let k = 0; k <= SEG; k++) { const a = k / SEG * 2 * Math.PI; dp.set([0, Math.cos(a), Math.sin(a)], (k + 1) * 3); dn.set([1, 0, 0], (k + 1) * 3); }
@@ -788,9 +789,13 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const box = { vb: mk(new Uint8Array(packVertices(bp, new Float32Array(24).fill(0).map((_, k) => (k % 3 === 0 ? 1 : 0)), new Float32Array(32), new Uint8Array(32))), GPUBufferUsage.VERTEX), ib: mk(bi, GPUBufferUsage.INDEX), count: bi.length };
 
   // ---- Uniforms: parts, materials, charts.
-  const jets = model.jets ?? [], slots = parts.length + 1 + jets.length;   // the disc, then one slot per jet's flame
-  const PU = new Float32Array(slots * PART_BYTES / 4);
-  const pbuf = device.createBuffer({ size: PU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const jets = model.jets ?? [];
+  let PU, pbuf;
+  const makeSlots = () => {
+    PU = new Float32Array((parts.length + 1 + jets.length) * PART_BYTES / 4);   // the parts, the disc, then one slot per jet's flame
+    pbuf = device.createBuffer({ size: PU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  };
+  makeSlots();
   if (model.materials.length > MAX_MATERIALS) console.warn("aircraft: materials over the table's size", model.materials.length);
   const MU = new Float32Array(MAX_MATERIALS * 12);
   const mbuf = device.createBuffer({ size: MU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -851,11 +856,16 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   const g0s = shadowFrameBuffers.map((b) => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: { buffer: b } }] }));
   let g1 = null;
   const bind = () => { g1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }, { binding: 2, resource: { buffer: cbuf } }, { binding: 3, resource: { buffer: lbuf } }, { binding: 4, resource: { buffer: fbuf } }, { binding: 5, resource: artT.createView() }, { binding: 6, resource: regT.createView() }, { binding: 7, resource: linS }] }); };
-  bind();
-  const g1s = device.createBindGroup({ layout: sbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }] });
-  const g1spot = device.createBindGroup({ layout: spbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 224 } }] });
   const fg0 = device.createBindGroup({ layout: fbgl0, entries: [{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: atmo.env.createView() }, { binding: 2, resource: atmo.linWrapU }, { binding: 3, resource: atmo.trans.createView() }, { binding: 4, resource: atmo.lin }, { binding: 5, resource: atmo.irr.createView() }] });
-  const fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }] });
+  let g1s, g1spot, fg1;
+  /** Every group on the parts' uniforms (again when tiers are added: addTiers). */
+  const bindSlots = () => {
+    bind();
+    g1s = device.createBindGroup({ layout: sbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }] });
+    g1spot = device.createBindGroup({ layout: spbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 224 } }] });
+    fg1 = device.createBindGroup({ layout: fbgl1, entries: [{ binding: 0, resource: { buffer: pbuf, size: 160 } }, { binding: 1, resource: { buffer: mbuf } }] });
+  };
+  bindSlots();
 
   // The ghost (the checkride coach's corrected flight, checkride/ghost.js): the coarsest tier's opaque outside at a second
   // pose, blended in the forward pass. Nothing of it exists until it is first asked for.
@@ -909,7 +919,8 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   }
   if (!late) await bakeNow();
   const isGlass = (p) => !!p.transparent;
-  const order = parts.map((p, k) => k).sort((a, b) => ((parts[a].group === "interior") - (parts[b].group === "interior")) || parts[b].count - parts[a].count);
+  const largestFirst = () => parts.map((p, k) => k).sort((a, b) => ((parts[a].group === "interior") - (parts[b].group === "interior")) || parts[b].count - parts[a].count);
+  let order = largestFirst();
   // ---- LOD: the tier by the aircraft's projected radius (px), with hysteresis; a change cross-fades over FADE seconds
   // by a screen-door dither, the new tier taking a growing share of pixels, re-seeded every frame so the TAA resolves it
   // into a blend instead of a pop. ?actier=N pins a tier.
@@ -924,6 +935,13 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
     let t = 0; while (t < tiers.length - 1 && px < LOD_PX[t] * (t >= tierCur ? 1 : HYST)) t++;
     return t;
   };
+  /** Tiers made after the aircraft was first drawn, between two frames; until then the top one stands for them at any distance. */
+  function addTiers(lods) {
+    const was = pbuf; model.lods = lods;
+    lods.forEach((m) => { tiers.push(m); parts.push(...partsOf(m, tiers.length - 1)); });
+    makeSlots(); bindSlots(); order = largestFirst(); ghost = null;
+    was.destroy();
+  }
   let inCockpit = false;   // the view of the last update (its shadow pass follows it)
   const drawnTier = (p) => p.tier === COCKPIT || p.tier === tierCur || (fadeT < 1 && p.tier === tierFrom);
   const solidTier = () => (fadeT < 0.5 ? tierFrom : tierCur);   // shadows and glass: no dither, they switch half way
@@ -942,8 +960,8 @@ struct S { vp: mat4x4f, toBody: mat4x4f }
   };
   return {
     parts: parts.filter((p) => p.tier === 0),
-    /** The occlusion a `late` start left for after the first picture. */
-    finish: bakeNow,
+    /** What a `late` start left for after the first picture: the smaller tiers (model.lodsLater, index.js), then the occlusion of all. */
+    async finish() { const lods = await model.lodsLater; if (lods) addTiers(lods); await bakeNow(); },
     /** The LOD state: { tier, from, fade, tiers }. */
     lod: () => ({ tier: tierCur, from: tierFrom, fade: fadeT, tiers: tiers.length }),
     /** The cockpit's art atlas (a canvas), or null. */

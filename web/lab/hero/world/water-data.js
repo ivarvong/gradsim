@@ -14,6 +14,7 @@
 // Everything here is plain arrays (it runs in node for checks); uploadWaterField makes the textures.
 import { toW, makeFrame, setOrigin } from "../data/frame.js";
 import { FIT } from "../fit.js";
+import { NEVER } from "../../../gfx/turns.js";
 
 /**
  * Optical water types. Per channel (R, G, B ~ 620, 540, 460 nm), per metre:
@@ -240,22 +241,34 @@ export function waterData(world, opts = {}) {
   return field;
 }
 
+/** The field as it is kept. Three numbers a texel in 32 bits each are 200 MB. Distances get 12 cm steps (a texel is 4 m or
+ *  more), as far as 4 km from a shore; depths 4 mm. The level is the terrain nodes' own, interpolated as waterData interpolated it. */
+export function packWater(field) {
+  const kept = (a, step) => { const { q } = packMetres(a, step); return { q, step }; };
+  if (field.shore.q) return field;
+  // Beyond the region: what the graphics chip gets (uploadWaterField), and the one question the wind's fetch still asks, "open water?", a byte a cell.
+  const { data } = field.far ?? {}, far = field.far && { ...field.far, data: null, half: f16(data), open: new Uint8Array(field.far.size ** 2).map((_, k) => (data[k * 4 + 1] >= 0.5 ? 1 : 0)) };
+  return { ...field, far, shore: kept(field.shore, 1 / 8), depth: kept(field.depth, 1 / 256), level: null };
+}
+const metres = ({ q, step }) => ({ q, step, length: q.length, at: (k) => q[k] * step });
+/** (x, z) in W -> the depth there, from a packed field's grid and depth alone (roads-made.js, in its own worker). */
+export const depthSampler = ({ size: n, x0, z0, dx, dz, depth }) => bilinear(metres(depth), n, x0, z0, dx, dz);
+const bilinear = (arr, n, x0, z0, dx, dz) => (x, z) => {
+  const fj = Math.min(n - 1.001, Math.max(0, (x - x0) / dx)), fi = Math.min(n - 1.001, Math.max(0, (z - z0) / dz)), j = fj | 0, i = fi | 0, tx = fj - j, ty = fi - i, a = i * n + j;
+  return (arr.at(a) * (1 - tx) + arr.at(a + 1) * tx) * (1 - ty) + (arr.at(a + n) * (1 - tx) + arr.at(a + n + 1) * tx) * ty;
+};
+
 export function attachWater(field) {
   const { size: n, x0, z0, dx, dz, node } = field;
   const { rows, cols, type: nodeType, body: nodeBody } = node;
-  const bil = (arr) => (x, z) => {
-    const fj = Math.min(n - 1.001, Math.max(0, (x - x0) / dx)), fi = Math.min(n - 1.001, Math.max(0, (z - z0) / dz)), j = fj | 0, i = fi | 0, tx = fj - j, ty = fi - i, a = i * n + j;
-    return (arr.at(a) * (1 - tx) + arr.at(a + 1) * tx) * (1 - ty) + (arr.at(a + n) * (1 - tx) + arr.at(a + n + 1) * tx) * ty;
-  };
+  const bil = (arr) => bilinear(arr, n, x0, z0, dx, dz);
   const pj = (c) => Math.min(cols - 1.001, Math.max(0, (x0 + c * dx - node.x0) / node.dx)), pi = (r) => Math.min(rows - 1.001, Math.max(0, (z0 + r * dz - node.z0) / node.dz));
   function levelAt(k) {
     const r = k / n | 0, fi = pi(r), fj = pj(k - r * n), i = fi | 0, j = fj | 0, ty = fi - i, tx = fj - j, a = i * cols + j, L = node.level;
     return (L[a] * (1 - tx) + L[a + 1] * tx) * (1 - ty) + (L[a + cols] * (1 - tx) + L[a + cols + 1] * tx) * ty;
   }
   const nodeAt = (x, z) => Math.round(Math.min(rows - 1, Math.max(0, (z - node.z0) / node.dz))) * cols + Math.round(Math.min(cols - 1, Math.max(0, (x - node.x0) / node.dx)));
-  // Three numbers a texel in 32 bits each are 200 MB. Distances get 12 cm steps (a texel is 4 m or more), as far as 4 km
-  // from a shore; depths 4 mm. The level is the terrain nodes' own, interpolated as waterData interpolated it.
-  const small = field.shore.q ? field : { ...field, shore: packMetres(field.shore, 1 / 8), depth: packMetres(field.depth, 1 / 256), level: { at: levelAt } };
+  const kept = packWater(field), small = { ...kept, shore: metres(kept.shore), depth: metres(kept.depth), level: { at: levelAt } };
   return { ...small,
     sampleLevel: bil(small.level), sampleDepth: bil(small.depth), sampleShore: bil(small.shore),
     /** { index, ...WATER_TYPES[index] } at a point; body: the feature index or -1. */
@@ -314,7 +327,7 @@ export function windField(field, world, dirDeg) {
         if (!far) { ft = t; break; }
         const fj = Math.round((px - far.x0) / far.dx), fi = Math.round((pz - far.z0) / far.dz);
         if (fj < 0 || fi < 0 || fj >= far.size || fi >= far.size) continue;
-        if (!(far.open ? far.open[fi * far.size + fj] : far.data[(fi * far.size + fj) * 4 + 1] >= 0.5)) { ft = t; break; }
+        if (!far.open[fi * far.size + fj]) { ft = t; break; }
         continue;
       }
       const pk = Math.round((pz - z0) / dz) * n + Math.round((px - x0) / dx);
@@ -334,14 +347,15 @@ export function windField(field, world, dirDeg) {
 const f16 = (src) => { const o = new Float16Array(src.length); o.set(src); return o; };
 
 /** The textures: the public field (rgba16float + mips), the far field, and the private wind/type grid. */
-export async function uploadWaterField(gpu, mipper, field, wind) {
+export async function uploadWaterField(gpu, mipper, field, wind, turn = NEVER) {
   const { device } = gpu, n = field.size, U = GPUTextureUsage;
   const mips = 1 + Math.floor(Math.log2(n));
   const main = device.createTexture({ label: "water field", format: "rgba16float", size: [n, n], mipLevelCount: mips, usage: U.TEXTURE_BINDING | U.COPY_DST | U.RENDER_ATTACHMENT });
   await mipper.prepare("rgba16float");
-  const writeMain = (w) => {
+  // With `turn` (gfx/turns.js) it lets frames be drawn between its bands; without, it is done when it returns.
+  const writeMain = async (w, turn = NEVER) => {
     // In bands, so the half-float copy of the field is never whole in memory.
-    const BAND = 256, buf = new Float16Array(n * BAND * 4), m = w?.size ?? 0, S = w?.scale ?? 1;
+    const BAND = 64, buf = new Float16Array(n * BAND * 4), m = w?.size ?? 0, S = w?.scale ?? 1;
     for (let r0 = 0; r0 < n; r0 += BAND) {
       for (let r = r0; r < r0 + BAND; r++) {
         const fy = Math.min(m - 1.001, Math.max(0, (r + 0.5) / S - 0.5)), i = fy | 0, ty = fy - i;
@@ -353,10 +367,11 @@ export async function uploadWaterField(gpu, mipper, field, wind) {
         }
       }
       device.queue.writeTexture({ texture: main, origin: [0, r0] }, buf, { bytesPerRow: n * 8 }, [n, BAND]);
+      const pause = turn(); if (pause) await pause;
     }
     const enc = device.createCommandEncoder(); mipper.encode(enc, main); device.queue.submit([enc.finish()]);
   };
-  writeMain(wind);
+  await writeMain(wind, turn);
   // Private: fetch (log2 metres) and the water type per cell, on the wind grid; nearest-sampled for the type.
   const m = wind.size, aux = device.createTexture({ label: "water wind", format: "rgba16float", size: [m, m], usage: U.TEXTURE_BINDING | U.COPY_DST });
   const writeAux = (w) => {
@@ -373,9 +388,8 @@ export async function uploadWaterField(gpu, mipper, field, wind) {
   let far = null;
   if (field.far) {
     far = device.createTexture({ label: "water far", format: "rgba16float", size: [field.far.size, field.far.size], usage: U.TEXTURE_BINDING | U.COPY_DST });
-    device.queue.writeTexture({ texture: far }, f16(field.far.data), { bytesPerRow: field.far.size * 8 }, [field.far.size, field.far.size]);
-    // The wind's fetch asks it one question more, "open water?": a byte a cell for that, not sixteen.
-    const { data } = field.far; field.far.open = new Uint8Array(field.far.size ** 2).map((_, k) => (data[k * 4 + 1] >= 0.5 ? 1 : 0)); field.far.data = null;
+    device.queue.writeTexture({ texture: far }, field.far.half, { bytesPerRow: field.far.size * 8 }, [field.far.size, field.far.size]);
+    field.far.half = null;
   }
   return { main, view: main.createView(), aux, auxView: aux.createView(), far, farView: far?.createView() ?? null, setWind(w) { writeMain(w); writeAux(w); } };
 }

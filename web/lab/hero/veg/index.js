@@ -3,10 +3,11 @@
 //
 // Per frame: one compute pass tests every tree instance against the camera frustum and each shadow cascade, picks its
 // level of detail and appends its index to a bucket per (view, form, level); the draws are indirect, one per bucket.
-import { shader } from "../gpu.js";
+import { breathe } from "../../../gfx/turns.js";
+import { shader, computePipeline, renderPipeline } from "../gpu.js";
 import { SPECIES, biomeOf, speciesTable, seasonDay, SP_FLOATS } from "./species.js";
 import { VERTEX_BYTES, DENSITY_GRID } from "./grow.js";
-import { growForest, TILES } from "./forest.js";
+import { growForest, joinShares, TILES } from "./forest.js";
 import { prepareAsset } from "../../../gfx/jobs.js";
 import { cullWGSL, meshWGSL } from "./shaders.js";
 import { createImpostors, OUTLINE } from "./impostor.js";
@@ -32,7 +33,11 @@ function forestOptions({ world, frame, Q }) {
   return { site, biome, size, clump: Number(Q.get("vegClump") ?? 1), views: Number(Q.get("impV") ?? (Q.get("q") === "high" ? 6 : 7)) };
 }
 
-export const prepareVegetation = ctx => prepareAsset("vegetation", forestOptions(ctx));
+/** The trees grown and their leaves painted, in workers side by side (forest.js growShare). null: here, in createVegetation. */
+export async function prepareVegetation(ctx) {
+  const of = 3, shares = await Promise.all(Array.from({ length: of }, (_, share) => prepareAsset("vegetation", { ...forestOptions(ctx), share, of }, "vegetation " + share)));
+  return shares.every(Boolean) ? joinShares(shares) : null;
+}
 
 export async function createVegetation(ctx, prepared = null) {
   const { gpu, frameBuffer, shadowFrames, GB, world, objects, groundAt, frame, Q } = ctx, { device } = gpu;
@@ -60,6 +65,7 @@ export async function createVegetation(ctx, prepared = null) {
     formData.set([m.top, m.extent, m.crownRadius, m.crownBase, f.species, k, rb, m.trunkRadius], k * 8);
   });
 
+  await breathe(ctx.turn);
   // ---- atlas (only the species this biome uses are painted; layers are indexed by species) ----
   const used = new Set(forms.map((f) => f.species));
   const layerOfSpecies = new Map([...used].sort((a, b) => a - b).map((s, k) => [s, k]));
@@ -73,6 +79,7 @@ export async function createVegetation(ctx, prepared = null) {
   forms.forEach((f, k) => { formData[k * 8 + 5] = layerOfSpecies.get(f.species) * TILES; });
   const atlasA = mkAtlas("veg leaf atlas A", atlas.A), atlasN = mkAtlas("veg leaf atlas N", atlas.N);
 
+  await breathe(ctx.turn);
   // ---- instances ----
   // Measured trees first (static); then a pool of tile blocks for the trees derived from the canopy grid around the camera.
   const T = FIT.trees, R = Q.has("treeR") ? Q.get("treeR").split(",").map(Number) : (high ? [45, 190, 2200] : [70, 300, 3000]).map((r, k) => r * (k < 2 ? T.levels : T.reach));
@@ -98,13 +105,14 @@ export async function createVegetation(ctx, prepared = null) {
   const CAP = nLidar + (TILES_MAX + UNDER_MAX) * TILE_CAP;
   const keepForms = Q.has("pt") || typeof location === "undefined" || /\/lab\//.test(location.pathname);
   let instData = new Float32Array(Math.max(1, CAP) * INST_FLOATS);
-  const placed = placeLidarTrees(objects.trees, forms, { world, biome, groundAt, out: instData });
+  const turn = ctx.turn, placed = await placeLidarTrees(objects.trees, forms, { world, biome, groundAt, out: instData, turn });
   const count = CAP;
   const instB = device.createBuffer({ label: "veg instances", size: instData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   // Per instance, the cull's offset of the root to the ground as drawn (ground.js); the draws add it to the root's y.
   const dyB = device.createBuffer({ label: "veg root offsets", size: Math.max(1, CAP) * 4, usage: GPUBufferUsage.STORAGE });
   device.queue.writeBuffer(instB, 0, instData);
 
+  await breathe(turn);
   // ---- buckets: per view (camera, four cascades): form x level, then the impostors in BINS (by distance; for a cascade along the sun) ----
   const VIEWS = 5, BINS = 12, IMP = LODS * NF, PER = IMP + BINS, NB = VIEWS * PER;
   const bucket = new Uint32Array(NB * 2), template = new Uint32Array(NB * 5);
@@ -171,9 +179,9 @@ export async function createVegetation(ctx, prepared = null) {
   const shadowDepth = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater", depthBias: -2, depthBiasSlopeScale: -2.0 };
   const unclipped = gpu.features.has("depth-clip-control") ? { unclippedDepth: true } : {};
   const P = {
-    mesh: device.createRenderPipeline({ label: "veg mesh", layout, vertex: { module: meshMod, entryPoint: "vs", buffers }, fragment: { module: meshMod, entryPoint: "fs", targets: GB.map((format) => ({ format })) }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { ...depthStencil, depthWriteEnabled: false, depthCompare: "equal" } }),
-    meshDepth: device.createRenderPipeline({ label: "veg mesh depth", layout, vertex: { module: meshMod, entryPoint: "vsDepth", buffers }, fragment: { module: meshMod, entryPoint: "fsDepth", targets: GB.map((format) => ({ format, writeMask: 0 })) }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil }),
-    meshShadow: device.createRenderPipeline({ label: "veg mesh shadow", layout, vertex: { module: meshMod, entryPoint: "vsShadow", buffers }, fragment: { module: meshMod, entryPoint: "fsShadow", targets: [] }, primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: shadowDepth }),
+    mesh: await renderPipeline(device, { label: "veg mesh", layout, vertex: { module: meshMod, entryPoint: "vs", buffers }, fragment: { module: meshMod, entryPoint: "fs", targets: GB.map((format) => ({ format })) }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { ...depthStencil, depthWriteEnabled: false, depthCompare: "equal" } }),
+    meshDepth: await renderPipeline(device, { label: "veg mesh depth", layout, vertex: { module: meshMod, entryPoint: "vsDepth", buffers }, fragment: { module: meshMod, entryPoint: "fsDepth", targets: GB.map((format) => ({ format, writeMask: 0 })) }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil }),
+    meshShadow: await renderPipeline(device, { label: "veg mesh shadow", layout, vertex: { module: meshMod, entryPoint: "vsShadow", buffers }, fragment: { module: meshMod, entryPoint: "fsShadow", targets: [] }, primitive: { topology: "triangle-list", cullMode: "none", ...unclipped }, depthStencil: shadowDepth }),
   };
   const cbgl = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: {} }, { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: {} },
@@ -181,7 +189,7 @@ export async function createVegetation(ctx, prepared = null) {
     { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } }, { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
     { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } }, { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
     { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } }] });
-  const blocks = createBlocks(device, { instData, stride: INST_FLOATS, nLidar, count });
+  const blocks = await createBlocks(device, { instData, stride: INST_FLOATS, nLidar, count, turn });
   // The measured trees never change: once they are on the GPU and in their blocks, the page keeps only the streamed pools' part.
   let pool = instData, base = 0;
   // A computer keeps them (8 MB): live.js reads them to leave out the draws that no tree is in. A phone makes every draw instead.
@@ -189,10 +197,11 @@ export async function createVegetation(ctx, prepared = null) {
   if (!keepTrees) { pool = instData.slice(nLidar * INST_FLOATS); base = nLidar; blocks.keepFrom(pool, nLidar); instData = null; }
   const ground = groundGroup(device, ctx.terrain);
   const clayout = device.createPipelineLayout({ bindGroupLayouts: [cbgl, ground.layout] });
-  const cullP = device.createComputePipeline({ label: "veg cull", layout: clayout, compute: { module: cullMod, entryPoint: "cull" } });
-  const finishP = device.createComputePipeline({ label: "veg cull finish", layout: clayout, compute: { module: cullMod, entryPoint: "finish" } });
+  const cullP = await computePipeline(device, { label: "veg cull", layout: clayout, compute: { module: cullMod, entryPoint: "cull" } });
+  const finishP = await computePipeline(device, { label: "veg cull finish", layout: clayout, compute: { module: cullMod, entryPoint: "finish" } });
   const cg = device.createBindGroup({ layout: cbgl, entries: [{ binding: 0, resource: { buffer: cullB } }, { binding: 1, resource: { buffer: vegB } }, { binding: 2, resource: { buffer: instB } }, { binding: 3, resource: { buffer: visB } }, { binding: 4, resource: { buffer: indB } }, { binding: 5, resource: { buffer: bucketB } }, { binding: 6, resource: { buffer: dyB } }, { binding: 7, resource: { buffer: blocks.list } }, { binding: 8, resource: { buffer: blocks.order } }] });
 
+  await breathe(turn);
   // ---- impostors (baked here from the same meshes) ----
   const impostors = Q.get("vegImp") === "0" ? null : await createImpostors(ctx, { forms, cfg, shared: { bgl0, bgl1, bgl2, g1, meshV, meshI, buffers, vegB, spB, fmB, atlasA, atlasN, atlasS }, high, WGSL });
 
@@ -246,6 +255,7 @@ export async function createVegetation(ctx, prepared = null) {
     stats.tiles = pools.reduce((a, P) => a + P.tiles.size, 0); stats.tilesPending = pending;
   }
 
+  await breathe(turn);
   const grass = await createGrass(ctx, { vegB, vegmap }).catch((e) => { console.warn("veg: grass failed:", e); return null; });
   const canopy = Q.get("vegCanopy") === "0" ? null : await createCanopy(ctx, { cfg, biome, shared: { bgl0, vegB, spB }, WGSL });
   const stats = { instances: count, measured: nLidar, dropped: placed.dropped ?? 0, derived: 0, tiles: 0, forms: NF, full: 0, mesh: 0, far: 0, impostor: 0, tris: 0, shadowMesh: 0, shadowImpostor: 0, shadowTris: 0, startMs: 0, growMs, atlasMs, vegmapMs: tVegmap - tAtlas, vegmap: vegmap ? vegmap.manifest.runtime?.file ?? vegmap.manifest.file : null, canopyMask: canopy?.mask ?? null,

@@ -66,7 +66,7 @@ test("an impostor's outline holds the whole tree in every baked view", () => {
   assert.ok(area / square < 0.55, `the outline is ${(area / square).toFixed(2)} of the square it replaces`);
 });
 
-test("the cull's blocks: every tree once, neighbours together, none missed that a frame can see", () => {
+test("the cull's blocks: every tree once, neighbours together, none missed that a frame can see", async () => {
   globalThis.GPUBufferUsage ??= { STORAGE: 128, COPY_DST: 8 };
   const n = 5000, count = n + 2048, F = 12, inst = new Float32Array(count * F);
   let seed = 7; const rnd = () => ((seed = Math.imul(seed, 1103515245) + 12345 >>> 0) / 2 ** 32);
@@ -75,7 +75,7 @@ test("the cull's blocks: every tree once, neighbours together, none missed that 
   const order = mortonOrder(inst, F, n);
   assert.deepEqual([...order].sort((a, b) => a - b), Array.from({ length: n }, (_, k) => k));
   const written = new Map(), device = { createBuffer: (d) => d, queue: { writeBuffer: (b, o, a, s = 0, m = a.length) => written.set(b.label, a.slice(s, s + m)) } };
-  const blocks = createBlocks(device, { instData: inst, stride: F, nLidar: n, count });
+  const blocks = await createBlocks(device, { instData: inst, stride: F, nLidar: n, count });
   for (let k = n; k < n + 300; k++) plant(k);
   blocks.set(n, 300);
   // A camera at the origin looking along +x (90 degrees wide) and one cascade behind it.
@@ -92,7 +92,7 @@ test("the cull's blocks: every tree once, neighbours together, none missed that 
   assert.ok(wanted > 300 && seen.size < count * 0.6, `${wanted} wanted, ${seen.size} looked at of ${count}`);
   blocks.set(n, 0);
   // With only the pools' part kept, the same bounds: over a block the measured trees share with the first pool too.
-  const lean = createBlocks(device, { instData: inst, stride: F, nLidar: n, count }), pool = inst.slice(n * F);
+  const lean = await createBlocks(device, { instData: inst, stride: F, nLidar: n, count }), pool = inst.slice(n * F);
   lean.keepFrom(pool, n); inst.fill(NaN, 0, n * F);
   assert.ok(n % 64, "the case needs a shared block");
   lean.set(n, 300); blocks.set(n, 300);
@@ -100,13 +100,13 @@ test("the cull's blocks: every tree once, neighbours together, none missed that 
   assert.deepEqual([...written.get("veg blocks")], [...list]);
 });
 
-test("a vegetation draw is skipped only when the cull puts no tree in it", () => {
+test("a vegetation draw is skipped only when the cull puts no tree in it", async () => {
   globalThis.GPUBufferUsage ??= { STORAGE: 128, COPY_DST: 8 };
   const NF = 21, LODS = 5, BINS = 12, PER = LODS * NF + BINS, F = 12, n = 9000, inst = new Float32Array(n * F), R = [70, 300, 0.14, 150, 0.14], reach = 3000;
   let seed = 11; const rnd = () => ((seed = Math.imul(seed, 1103515245) + 12345 >>> 0) / 2 ** 32);
   // Woods in clumps, a third of it brush, and clearings between.
   for (let k = 0; k < n; k++) { const a = Math.floor(k / 300) * 2.4, d = 60 * Math.floor(k / 300); inst.set([Math.cos(a) * d + rnd() * 160 - 80, rnd() * 60, Math.sin(a) * d + rnd() * 160 - 80, k % 3 ? 8 + rnd() * 22 : 1 + rnd() * 7, 1 + rnd() * 6, rnd() * 6.28, rnd(), Math.floor(rnd() * NF)], k * F); }
-  const device = { createBuffer: (d) => d, queue: { writeBuffer() {} } }, blocks = createBlocks(device, { instData: inst, stride: F, nLidar: n, count: n });
+  const device = { createBuffer: (d) => d, queue: { writeBuffer() {} } }, blocks = await createBlocks(device, { instData: inst, stride: F, nLidar: n, count: n });
   const live = createLive({ views: 5, forms: NF, lods: LODS, bins: BINS }), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   assert.ok(live.on.every((v) => v === 1), "everything is drawn before the first cull");
   let used = 0, drawn = 0, frames = 0;

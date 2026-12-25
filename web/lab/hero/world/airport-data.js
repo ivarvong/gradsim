@@ -10,8 +10,8 @@ import { parseRunway } from "../../../aids.js";
 const FT = 0.3048;
 
 export async function loadAirportData(ctx) {
-  const manifest = await earlyJson(ctx.base + "world.json");
-  const product = manifest.airport_surfaces ? await earlyJson(ctx.base + manifest.airport_surfaces.file) : null;
+  const manifest = ctx.manifest ?? await earlyJson(ctx.base + "world.json");
+  const product = manifest.airport_surfaces ? ctx.product ?? await earlyJson(ctx.base + manifest.airport_surfaces.file) : null;
   const nasr = manifest.airports.find((a) => a.id === product?.airport) ?? manifest.airports[0];
   if (!nasr) return null;
   const o = product?.origin, q = product?.unit_deg;

@@ -5,6 +5,8 @@
 // height stood over a house (veg notebook r28). This rasterises the footprints once at load, on the GPU, into a
 // coverage texture (r8unorm, RES metres a texel) over the canopy grid's extent, which canopy.js samples (bilinear).
 // A 2D canvas did the same in 3.5-12 s of main thread; this is one render pass.
+import { breathe } from "../../../gfx/turns.js";
+import { renderPipeline } from "../gpu.js";
 import { parseVectors } from "../../../surroundings.js";
 import { toW } from "../data/frame.js";
 import { FIT } from "../fit.js";
@@ -40,7 +42,7 @@ async function footprints(ctx) {
         const w = WIDTH[f.mtfcc ?? deflt]; if (!w) continue;
         const h = w / 2;
         for (const [start, n] of f.parts) {
-          lines++;
+          if (!(++lines & 255)) await breathe(ctx.turn);
           let px = 0, pz = 0;
           for (let k = 0; k < n; k++) {
             const [la, lo] = v.latLon(start + k), p = toW(la, lo), x = p[0], z = p[2];
@@ -60,6 +62,7 @@ async function footprints(ctx) {
   if (R) {
     const I = R.instances, F = R.floats ?? 12;
     for (let k = 0; k < R.count; k++) {
+      if (!(k & 1023)) await breathe(ctx.turn);
       const o = k * F, x = I[o], z = I[o + 2], hl = I[o + 3] + MARGIN, hw = I[o + 4] + MARGIN, yaw = I[o + 7];
       // objects.js: u = (cos yaw, -sin yaw), v = (-sin yaw, -cos yaw) in (x, z).
       const ux = Math.cos(yaw) * hl, uz = -Math.sin(yaw) * hl, vx = -Math.sin(yaw) * hw, vz = -Math.cos(yaw) * hw;
@@ -85,7 +88,7 @@ export async function canopyMask(ctx, C) {
   const ub = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(ub, 0, new Float32Array([x0, z0, 1 / (W * sx), 1 / (H * sz)]));
   const mod = device.createShaderModule({ label: "veg canopy footprints", code: WGSL });
-  const pipe = device.createRenderPipeline({ label: "veg canopy footprints", layout: "auto",
+  const pipe = await renderPipeline(device, { label: "veg canopy footprints", layout: "auto",
     vertex: { module: mod, entryPoint: "vs", buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }] },
     fragment: { module: mod, entryPoint: "fs", targets: [{ format: "r8unorm" }] }, primitive: { topology: "triangle-list" } });
   const enc = device.createCommandEncoder({ label: "veg canopy footprints" });

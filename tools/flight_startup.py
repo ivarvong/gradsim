@@ -1,4 +1,4 @@
-"""Measure local WebGPU cold starts, with a real model turn and keyboard takeover."""
+"""Measure local WebGPU cold starts: a visitor who presses Fly on the first picture, then a real model turn and keyboard takeover."""
 import argparse
 import json
 import sys
@@ -50,10 +50,41 @@ def run(browser, url, workers, training):
     }"""))
     page.close()
     assert not errors, errors
-    for task in ("aircraft", "lods", "approach", "water", "vegetation"):
+    for task in ("airframe", "cabin", "lods", "approach", "terrain", "airport", "water", "trees", "buildings", "roads", "vegetation 0"):
         assert ("sim:prepare-" + task in result["measures"]) == workers, task
     print(json.dumps(dict(workers=workers, **result)), flush=True)
     return result["start"], result["end"]
+
+
+def visitor(browser, url):
+    """Fly pressed on the first picture, as a visitor may: when the flight begins, and the frames while the scenery comes in behind it."""
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    # A page a script drives gets no briefing and waits for the whole world (flight-page.js): this one is to be a visitor's.
+    page.add_init_script("""
+        Object.defineProperty(Navigator.prototype, "webdriver", {get: () => false});
+        window.frames_ = []; window.stalls = [];
+        new PerformanceObserver(list => { for (const e of list.getEntries()) stalls.push([e.startTime, e.duration]); }).observe({type: "longtask"});
+        const mark = performance.mark.bind(performance);
+        performance.mark = (name, o) => {
+          if (name === "sim:frame1") setTimeout(() => document.getElementById("briefGo").click(), 0);
+          if (name === "sim:fly") { let last = performance.now(); const tick = now => { frames_.push([now, now - last]); last = now; if (!performance.getEntriesByName("sim:ready").length) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
+          return mark(name, o);
+        };
+    """)
+    page.goto(url, wait_until="commit")
+    page.wait_for_function("performance.getEntriesByName('sim:ready').length", timeout=90000)
+    result = page.evaluate("""() => {
+      const at = n => Math.round(performance.getEntriesByName(n)[0]?.startTime), fly = at("sim:fly"), spans = frames_.slice(1).map(f => f[1]).sort((a, b) => a - b);
+      return {pictureMs: at("sim:frame1"), flyMs: fly, worldMs: at("sim:ready"), framesMeanwhile: spans.length,
+        medianFrameMs: +spans[spans.length >> 1]?.toFixed(1), worstFrameMs: +spans.at(-1)?.toFixed(1), over50: spans.filter(s => s > 50).length,
+        longestTaskMs: Math.round(Math.max(0, ...stalls.filter(([t]) => t > fly).map(s => s[1]))), tick: sim.core.get("tick")};
+    }""")
+    page.close()
+    assert not errors, errors
+    assert result["tick"] > 0 and result["flyMs"] - result["pictureMs"] < 1000, result
+    print(json.dumps(dict(visitor=True, **result)), flush=True)
 
 
 def main():
@@ -69,6 +100,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/?mode=flight&start=final&pilot=dual&t=2026-11-26T20:29:00Z"
         with sync_playwright() as p:
             browser = p.chromium.launch(channel="chrome", headless=True, args=flags)
+            visitor(browser, url.split("&")[0])
             reference = run(browser, url, True, True)
             if args.compare:
                 for workers, training in [(True, False), (False, True)]:

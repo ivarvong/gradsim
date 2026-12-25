@@ -1,5 +1,5 @@
 // The load budget (web/gfx/load-budget.data.js): the real page and its real renderer start under node on a device that only
-// counts (support/gpu-stub.mjs), up to the first picture. What was asked for by then is held to the budget.
+// counts (support/gpu-stub.mjs), up to the first picture and, Fly pressed there, the flight's first tick. What was asked for by then is held to the budget.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
@@ -25,7 +25,7 @@ let first = null;
  *  more than the last wave that had arrived when it was asked for: how many round trips came before it. */
 async function start() {
   if (first) return first;
-  const alive = setInterval(() => {}, 50), files = new Map(); let gpu, done, arrived = 0;
+  const alive = setInterval(() => {}, 50), files = new Map(); let gpu, done, arrived = 0, drawn = 0;
   const picture = new Promise((r) => { done = r; });
   page.drawing.real = true;
   page.boot("?mode=flight", { extra: "&acd=0.1", setup($) {   // a coarse airframe: the meshes are made here, and take most of the test's time
@@ -37,9 +37,10 @@ async function start() {
       await new Promise((r) => setTimeout(r, 25)); if (!low) arrived = Math.max(arrived, files.get(p).wave);
       return get(p, o);
     };
-    performance.mark = (m) => { if (m === "sim:frame1") done({ files: new Map(files), gpu: { ...gpu } }); };
+    // Fly is pressed on the first picture; what has been asked for is counted at the flight's first tick.
+    let frame1 = 0; performance.mark = (m) => { if (m === "sim:frame1") { frame1 = drawn; page.press("Enter"); } if (m === "sim:fly") done({ files: new Map(files), gpu: { ...gpu }, pictures: drawn - frame1 }); };
   } }).catch(done);
-  const frames = setInterval(() => page.frames(1), 5), r = await picture;
+  const frames = setInterval(() => { drawn++; page.frames(1); }, 5), r = await picture;
   clearInterval(alive); clearInterval(frames);
   if (r instanceof Error) throw r;
   return first = r;
@@ -60,6 +61,10 @@ test("the first picture's files are asked for together, not one after another", 
   const { files } = await start(), own = [...files].filter(([p, f]) => !f.low && !/imagery-.*webp$/.test(p)), last = Math.max(...own.map(([, f]) => f.wave));
   t.diagnostic(`${last} waves`);
   assert.ok(last <= budget.chain.max, `${last} waves, over ${budget.chain.max}: ${own.filter(([, f]) => f.wave > budget.chain.max).map(([p]) => p).join(", ")}`);
+});
+test("the flight begins with the first picture", { skip }, async (t) => {
+  const { pictures } = await start(), { max, unit } = budget.fly.pictures; t.diagnostic(`${pictures} ${unit}`);
+  assert.ok(pictures <= max, `${pictures} ${unit}, over ${max}: the flight waits for something that comes in later`);
 });
 test("the modules a flight starts with are within the load budget", { skip }, async (t) => {
   const M = graph(["scene.js", "usage.js", "webgpu.js", "files.js", "telemetry.js", "flight-page.js", "lab/hero/renderer.js", "lab/hero/world/index.js", "lab/hero/veg/index.js", "lab/hero/world/lamps.js", "lab/hero/world/airport.js"]);

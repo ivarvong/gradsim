@@ -14,6 +14,7 @@
 //               B  relight gain of the photograph's shadow, gain = 6 ^ (B / 255)
 //               A  1 + 254 * vegetation vigour (NDVI-based, leaf-on)
 //   reader    createCoverReader(...).at(x, z) -> { a, b, wb, tree, building, vigour, name } in frame W (CPU, exact bytes)
+import { breathe } from "../../../gfx/turns.js";
 import { DETAIL } from "./ground-detail.js";
 
 /** Typical RMS slope of each detail tile in tile units (MEASURED once from the generated tiles' mip 0, rounded). */
@@ -62,7 +63,7 @@ export function seasonOf(season, snow = 0) {
 }
 
 /** An 8-bit RGBA, non-interlaced PNG to its exact bytes (the browser's canvas would premultiply them away). */
-export async function decodePng(buffer) {
+export async function decodePng(buffer, turn = null) {
   const b = new Uint8Array(buffer), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   let at = 8, w = 0, h = 0, ct = 0; const idat = [];
   while (at < b.length) {
@@ -87,6 +88,7 @@ export async function decodePng(buffer) {
     }
     for (let x = 0; x < w; x++) { const o = (y * w + x) * 4, s = x * ch; out[o] = line[s]; out[o + 1] = ch > 1 ? line[s + 1] : line[s]; out[o + 2] = ch > 1 ? line[s + 2] : line[s]; out[o + 3] = ch === 4 ? line[s + 3] : 255; }
     prev = line;
+    if (!(y & 63)) await breathe(turn);
   }
   return { width: w, height: h, data: out };
 }

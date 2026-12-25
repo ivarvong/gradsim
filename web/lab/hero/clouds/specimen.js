@@ -16,7 +16,7 @@
 //   b  the same toward the lower hemisphere (the ground's light on the base);  a  unused (1)
 // The atlas stacks the specimens along z.
 import { FIT } from "../fit.js";
-import { shader } from "../gpu.js";
+import { shader, computePipeline } from "../gpu.js";
 
 export const VOX = FIT.voxels;
 /** The atlas tiles slots TILE_X across and stacks rows along z (a 3D texture is at most 2048 deep). */
@@ -237,7 +237,7 @@ export async function createSpecimens(gpu, noise, { reach = 0.28, seed = 1, kind
   // One slot's distance at a time (6.75 MB at 96^3), visibility-baked into the atlas before the next slot is baked.
   const raw = device.createTexture({ label: "cloud specimen (distance)", format: "rgba16float", dimension: "3d", size: [VOX, VOX, VOX], usage: U.TEXTURE_BINDING | U.STORAGE_BINDING });
   const t0 = performance.now();
-  const pipe = async (label, code) => device.createComputePipeline({ label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint: "cs" } });
+  const pipe = async (label, code) => computePipeline(device, { label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint: "cs" } });
   const pBake = await pipe("cloud specimen bake", BAKE_CS), pVis = await pipe("cloud specimen visibility", VIS_CS);
   const linR = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
   const linC = device.createSampler({ minFilter: "linear", magFilter: "linear" });

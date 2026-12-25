@@ -36,7 +36,7 @@ export default async function ground(ctx, shared) {
   att.table = materialTable(classes, index?.class_stats ?? null);
   // Painted parking stalls (parking.js; ?parking=0 leaves them out). They sit on the material map's asphalt.
   if (Q.get("parking") !== "0" && ctx.frame && ctx.world?.surveyed !== false) {
-    try { att.parking = await loadParking(gpu, ctx.frame, terrain.bounds); info.parking = att.parking?.stats ?? "none"; } catch (e) { console.warn("world/ground: no parking:", e); }
+    try { att.parking = await loadParking(gpu, ctx.frame, terrain.bounds, undefined, ctx.turn); info.parking = att.parking?.stats ?? "none"; } catch (e) { console.warn("world/ground: no parking:", e); }
   }
   terrain.attach(att);
   let waterOn = false;

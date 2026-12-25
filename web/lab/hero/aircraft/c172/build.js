@@ -32,6 +32,16 @@ export function build(o = {}) {
   return attachModel(buildData(o));
 }
 
+/** The generators as two halves that share nothing, for two workers: the airframe outside, and all that is seen of the cabin. */
+export const HALVES = ["^(fuselage|wing|tail|gear|prop|engine|fittings)$", "^(panel|controls|cabin)$"];
+/** The halves' data (buildData with `only`, in HALVES' order) as one build's: the same parts in the same order, to the last bit. */
+export function joinHalves(halves) {
+  const [a, b] = halves, n = a.parts.length + b.parts.length;
+  if (b.charts.length !== 1) throw new Error("the cabin has made a skin chart of its own: joinHalves would have to renumber them");
+  return { ...a, parts: [...a.parts, ...b.parts], lights: { ...a.lights, ...b.lights }, meta: { ...a.meta, ...b.meta }, hasArt: a.hasArt || b.hasArt,
+    stats: { ...a.stats, vertices: a.stats.vertices + b.stats.vertices, triangles: a.stats.triangles + b.stats.triangles, parts: n, per: { ...a.stats.per, ...b.stats.per }, timing: { ...a.stats.timing, ...b.stats.timing } } };
+}
+
 // Only plain data crosses the worker boundary. Animation and the live panel
 // atlas must run on the page, using the same parts as the synchronous builder.
 export function attachModel(data) {

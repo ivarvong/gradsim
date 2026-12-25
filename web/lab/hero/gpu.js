@@ -56,6 +56,17 @@ export async function shader(gpu, label, code) {
   return module;
 }
 
+/**
+ * A pipeline. While a flight is being drawn (`compileBehind(true)`: renderer.js finish(), whose parts come in one by one)
+ * the browser compiles it beside the frames and the part waits; made the plain way it would hold up the next frame that
+ * is submitted, by as long as the driver takes. Before the first picture there is no frame to hold up: the plain way,
+ * which lets the page go on.
+ */
+let behind = false;
+export const compileBehind = (on) => { behind = on; };
+export const renderPipeline = async (device, desc) => (behind ? device.createRenderPipelineAsync(desc) : device.createRenderPipeline(desc));
+export const computePipeline = async (device, desc) => (behind ? device.createComputePipelineAsync(desc) : device.createComputePipeline(desc));
+
 export function tex(gpu, label, format, w, h, usage, extra = {}) {
   const U = GPUTextureUsage;
   const map = { r: U.RENDER_ATTACHMENT, s: U.TEXTURE_BINDING, w: U.STORAGE_BINDING, c: U.COPY_DST, o: U.COPY_SRC };
@@ -75,7 +86,7 @@ struct FsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 /** A fullscreen fragment pipeline. `targets` are formats or full target states. */
 export async function fullscreenPipeline(gpu, label, fsCode, targets, { entry = "fs", layout = "auto", depth = null } = {}) {
   const module = await shader(gpu, label, FULLSCREEN_VS + fsCode);
-  return gpu.device.createRenderPipeline({
+  return renderPipeline(gpu.device, {
     label, layout,
     vertex: { module, entryPoint: "vsFull" },
     fragment: { module, entryPoint: entry, targets: targets.map((t) => (typeof t === "string" ? { format: t } : t)) },

@@ -160,7 +160,7 @@ function showCard(card, seconds) {
 function feelFrame(s) {
   // The head and the chase camera move by the frame's own span (the whole refreshes it is shown for, from the loop),
   // not by the wall clock at the time this runs, which wanders a millisecond or two a frame and made them beat.
-  const now = performance.now(), dt = paused || arriving ? 0 : Math.min(0.1, Math.max(0, paintSpan ?? (now - feel.wall) / 1000));
+  const now = performance.now(), dt = paused || waiting ? 0 : Math.min(0.1, Math.max(0, paintSpan ?? (now - feel.wall) / 1000));
   feel.wall = now;
   const onGround = s.contacts > 0, hz = core.schema.tick_hz;
   // A new flight (a reset, a restored state, a replay begun): nothing carries over, and no event is made of the start.
@@ -906,9 +906,13 @@ function openMenu(open) {
   } else if (bindTimer) { clearInterval(bindTimer); bindTimer = 0; }
 }
 let paused = false;
-// The picture is up and the rest of the world is still coming in behind it (renderer.js finish): the flight waits for all of it, so a
-// start flies the same however long that took.
-let arriving = false, saidArriving = false;
+// The picture is up and the rest of the world is still coming in behind it (renderer.js finish). The flight does not wait for it: the core
+// flies on its own ground, weather and start (loadWorld), all in before the first picture, and nothing that comes in later is known to it,
+// so the same hands fly the same flight whatever has been drawn by then (test/flight-page-arriving.test.mjs).
+// Only a flight that begins low over the land waits at its first tick (`waiting`): from the runway the trees are a line on the horizon that
+// fills in, but on an approach bare ground turned to forest all round the airplane (CHOSEN from the pictures, 24 December 2026).
+let arriving = false, waiting = false, saidWaiting = false;
+const LOW = 900;   // metres above the ground: under it single trees and houses are seen from the seat
 // Dual controls are opt-in. The model gets a turn on the same virtual keyboard.
 // The person at the controls can interrupt on any frame and must explicitly hand back.
 let dual = false, modelSeat = false, turn = null, deckHud = null, deckPanel = null;
@@ -1151,8 +1155,9 @@ function logFrame(now, ticks, cpu) {
   flog.fx[i] = viewCam.fwd[0]; flog.fy[i] = viewCam.fwd[1]; flog.fz[i] = viewCam.fwd[2];
   flog.pitch[i] = flownControls ? flownControls[0] / scale : 0; flog.roll[i] = flownControls ? flownControls[1] / scale : 0;
 }
-// Telemetry marks (web/telemetry.js reads them): the first frame drawn, and the world settled (checked every 32nd frame).
-let markedFrame = false, markedWorld = false, telFrames = 0;
+// Telemetry marks (web/telemetry.js reads them): the first frame drawn, and the world settled (checked every 32nd frame). sim:fly, the
+// first tick flown, is for the load budget and tools/flight_startup.py: it waits for the visitor's Fly, so it is not sent.
+let markedFrame = false, markedWorld = false, markedFlown = false, telFrames = 0;
 
 /** The core reports positions relative to the ground below its spawn point; the scene has its own anchor. */
 function useCoreAnchor(place) {
@@ -1527,7 +1532,7 @@ function flown(analog, dt) {
  */
 function beginLive(ticks, dt, from, to) {
   if (modelSeat && !turn) return null;
-  if (paused || arriving || core.get("status") !== 0) {
+  if (paused || waiting || core.get("status") !== 0) {
     // Nothing is flown. The controls still follow the hands (the levers can be set under a pause), a frame at a time.
     const ta = performance.now();
     settleKeys(keyline);
@@ -1537,6 +1542,7 @@ function beginLive(ticks, dt, from, to) {
     return null;
   }
   work.autopilot = 0;
+  if (!markedFlown && ticks > 0) { markedFlown = true; performance.mark("sim:fly"); }
   return { k: 0, ticks, from, to, analog: null, controls: null, recorder };
 }
 const autopilotOff = (why) => setAutopilot(false, why);
@@ -2007,13 +2013,13 @@ function frame(now) {
     const step = pacing.drawn(now);
     if (!governor && step !== paceStep && pacing.targetMs !== null) applyPace(step);
   }
-  if (governor && ++govFrames % 30 === 0) {
+  if (governor && !arriving && ++govFrames % 30 === 0) {   // as the pacer: frames drawn while parts arrive are not judged
     const step = governor.update(now, frameClock.stats());
     if (step !== govStep) { govStep = step; setTier(step.tier, false); }
   }
   // The flight is stepped until it has reached the frame's time (never short of it), and drawn `alpha` of the way from
   // the tick before to the newest: 1 when the frame falls on a tick.
-  acc = paused || arriving ? 0 : (whole ? 0 : acc) + dt;
+  acc = paused || waiting ? 0 : (whole ? 0 : acc) + dt;
   const hz = core.schema.tick_hz, ticks = Math.max(0, Math.ceil(acc * hz - 1e-6));
   acc -= ticks / hz;
   alpha = Math.min(1, Math.max(0, 1 + acc * hz));
@@ -2093,13 +2099,14 @@ function endFrame(now, t0) {
     profile.record({ ...work, ...(sceneOn ? renderer.timing() : {}) }, { tiles: c.tiles - countsBefore.tiles, cells: c.cells - countsBefore.cells });
     countsBefore = c;
   }
-  if (arriving && !paused && !briefShown && !saidArriving) { saidArriving = true; showMsg("The rest of the world is still arriving.\nYour flight starts when it's in."); }
+  if (waiting && !paused && !briefShown && !saidWaiting) { saidWaiting = true; showMsg("The land is still coming in.\nYour flight starts when it's all there."); }
   // A flight opened paused from a link keeps drawing until the world it shows has streamed in.
   if (!paused || arriving || gyro.on || head.held || recentring() || (now < settleUntil && !renderer.settled())) ensureFrame(false);
 }
 
 /** Benchmark mode (bench.js): runs every scenario at every tier, then shows the report; Close resumes flying. */
 async function startBench() {
+  if (arriving) return void showMsg("The benchmark can start once the whole world is in.");
   benchActive = true; openMenu(false);
   const { runBench, showReport, SCENARIOS } = await import("./bench.js");
   gpuCounts ??= (await import("./lab/hero/gate-hooks.js")).installGpuCounters();
@@ -2142,7 +2149,7 @@ export async function bootFlight(scene, catalog = null) {
     askForFlight(worldBase).catch(() => {});   // index.html has asked already; a file that fails is told by the loader that needs it
     // The renderer's hundred modules and the autopilot are asked for now, beside the core and the terrain, not after them.
     const drawing = drawModules(), pilotBytes = bytes("ext/autopilot.wasm");
-    const prepared = drawing.then(([hero]) => hero.prepareAircraft?.(VISUAL));   // the first picture waits longest for its meshes
+    const prepared = drawing.then(([hero]) => hero.prepareAircraft?.(VISUAL, { late: params.get("late") !== "0" }));   // the first picture waits longest for its meshes
     for (const p of [drawing, pilotBytes, prepared]) p.catch(() => {});   // each is awaited, and its failure told, below
     window.gradsimBoot?.working("wasm");
     window.gradsimBoot?.working("terrain");
@@ -2373,14 +2380,18 @@ export async function bootFlight(scene, catalog = null) {
     if (stateNote) showMsg(stateNote.text);
     else if (noLayer.length) showMsg(`This place has no layer “${noLayer.join("”, “")}”. The rest of the link was opened.`);
     else setTimeout(() => { if (mode === "live" && core.get("status") === 0) showMsg(""); }, 7000);
-    // The first picture: the airport, the land, the sky and the aircraft. Everything else comes in behind it, a part at a
-    // time, while the briefing is read; checks and measurements (window.sim, sim:ready) begin once it is all there.
+    // The first picture: the airport, the land, the sky and the aircraft, and a flight from the runway can begin. Everything else comes in
+    // behind it, a part at a time; checks and measurements (window.sim, sim:ready) begin once it is all there. A page a script drives
+    // waits at its first tick for that, as it gets no briefing (holdForBrief), so that a check finds the flight where it starts.
     if (renderer.finish) {
-      arriving = true; last = performance.now(); ensureFrame();
+      const s = core.snapshot();
+      arriving = true; waiting = !!navigator.webdriver || (!(s.contacts > 0) && s.agl < LOW);
+      last = performance.now(); ensureFrame();
       await nextFrame();
-      await renderer.finish(nextFrame);
-      arriving = false; settleUntil = performance.now() + 60000; forget();
-      if (saidArriving) showMsg("");
+      // While nothing is flown (the briefing, a pause) a part may take its time; in flight its work is cut so that a frame keeps its rate.
+      await renderer.finish(nextFrame, { slice: () => (paused || waiting ? 24 : 5) });
+      arriving = waiting = false; settleUntil = performance.now() + 60000; forget();
+      if (saidWaiting) showMsg("");
     }
     // For automated checks: the same objects the page flies with.
     window.sim = {
@@ -2527,7 +2538,7 @@ export async function bootFlight(scene, catalog = null) {
     };
     if (params.get("pilot") === "dual" && !checkride) enableDeck();
     performance.mark("sim:ready");
-    last = performance.now();
+    if (!renderer.finish) last = performance.now();   // the first frame: the flight's time begins here (else at the first picture, above)
     if (params.get("bench")) startBench(); else ensureFrame();
     // The menu's other flights.
     {

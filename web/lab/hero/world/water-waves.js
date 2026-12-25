@@ -12,7 +12,7 @@
 // surface is shaded, as a weight per cascade = sqrt(local band energy / reference band energy), from a table of the
 // same spectrum over (local wind, fetch). The total slope variance is tied to Cox and Munk (1954):
 // 0.003 + 0.00512 U; the part the cascades do not resolve is returned as `resid` for the shading to add.
-import { shader } from "./../gpu.js";
+import { shader, computePipeline } from "../gpu.js";
 
 export const N = 256, CASCADES = 4, LOGN = 8;
 const G = 9.81, SIGMA = 7.4e-5;   // surface tension / density, m^3/s^2
@@ -104,6 +104,9 @@ export function makeSpectrum(U, seed = 7) {
   const maxDisplacement = 2 * 3 * amplitude * 1.02;
   return { U, L, band, data, maxDisplacement, varH, mssX, mssZ, kMean, scale, hs: 4 * Math.sqrt(varH.reduce((a, b) => a + b, 0)), mss: total, coxMunk: cm, wp: J.wp };
 }
+
+/** Everything a wind speed needs worked out: { U, spec, lut }. */
+export function seaFor(Uw) { const U = Math.max(Uw, 0.3), spec = makeSpectrum(U), lut = new Float16Array(LUT.size * LUT.size * 4); lut.set(makeWeights(spec)); return { U, spec, lut }; }
 
 export const LUT = { size: 32, uMax: 1.5, f0: 3, f1: 17 };   // axes: local wind / reference wind (0..uMax), log2 fetch metres (f0..f1)
 /** Per-cascade amplitude weights over (local wind, fetch) for a spectrum made by makeSpectrum. */
@@ -232,7 +235,7 @@ export async function createWaves(gpu) {
   const dispT = mk("wave disp", "rgba16float", CASCADES, U.TEXTURE_BINDING | U.STORAGE_BINDING, MIPS);
   const slopeT = mk("wave slope", "rgba16float", CASCADES, U.TEXTURE_BINDING | U.STORAGE_BINDING, MIPS);
   const lutT = device.createTexture({ label: "wave weights", format: "rgba16float", size: [LUT.size, LUT.size], usage: U.TEXTURE_BINDING | U.COPY_DST });
-  const pipe = async (label, code) => device.createComputePipeline({ label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint: "main" } });
+  const pipe = async (label, code) => computePipeline(device, { label, layout: "auto", compute: { module: await shader(gpu, label, code), entryPoint: "main" } });
   const pEvolve = await pipe("wave evolve", EVOLVE), pFft = await pipe("wave fft", FFT), pAsm = await pipe("wave assemble", ASSEMBLE), pMip = await pipe("wave mip", MIP);
   const arr = (t, o = {}) => t.createView({ dimension: "2d-array", ...o });
   const PU = new Float32Array(12), pbuf = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -254,10 +257,9 @@ export async function createWaves(gpu) {
   const api = {
     dispView: arr(dispT), slopeView: arr(slopeT), lutView: lutT.createView(), spec: null, chop: 0.9,
     /** A new sea for wind speed U (the direction is the simulation frame's: the caller rotates). */
-    setWind(Uw) {
-      spec = makeSpectrum(Math.max(Uw, 0.3)); api.spec = spec;
+    setWind(Uw, made = null) {
+      const sea = made?.U === Math.max(Uw, 0.3) && made.spec.data ? made : seaFor(Uw), { lut } = sea; spec = sea.spec; api.spec = spec;
       device.queue.writeTexture({ texture: h0T }, spec.data, { bytesPerRow: N * 16, rowsPerImage: N }, [N, N, CASCADES]);
-      const lut = new Float16Array(LUT.size * LUT.size * 4); lut.set(makeWeights(spec));
       device.queue.writeTexture({ texture: lutT }, lut, { bytesPerRow: LUT.size * 8 }, [LUT.size, LUT.size]);
       spec.data = null;
     },
