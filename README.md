@@ -476,6 +476,9 @@ The default page, its C172 and its two reference fingerprints are unchanged.
   It rotates about the main gear with the pitch rate still growing and the tail meets the runway near 0.205 rad; at
   the full throw no release saves it. At 0.40 the key can be held from 180 to 230 KIAS until the wheels leave the
   ground (most pitch on the ground 0.18 rad; lift-off at 235 to 275 KIAS).
+- **Rotating with a thumb**: the same pull as the key's, from 0.6 of the circle out, while the wheels roll at take-off power
+  (`test/sr71-touch-takeoff.test.mjs`: 235 kt from 180, 254 from 210, as the key). The thumb had 0.64 of it, the Cessna's flare, and
+  lifted off at 293. The briefing says to pull at 180 kt, where the airplane's own pilots did; they lifted off at 210.
 - **Host**: the vehicle is chosen through the FFI (`sim_vehicle`, `sim_sr71_start`, `sim_step_controls`);
   snapshot **schema 5** adds `vehicle`, `mach`, `total_temperature`, `equivalent_airspeed`, `calibrated_airspeed`,
   `load_factor`, CIT and CIP per side, fuel per tank, total and flow, `cg_mac`, `mass`, power, afterburner, thrust,

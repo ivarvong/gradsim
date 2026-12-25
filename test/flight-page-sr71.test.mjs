@@ -12,7 +12,7 @@ const get = (name) => sim.core.get(name);
 test("the SR-71's briefing and key list are its own", { skip }, () => {
   assert.equal($("briefTitle").textContent, "SR-71A");
   const brief = $("briefLines").text;
-  assert.ok(brief.includes("210 KIAS") && brief.includes("F1 lists every key") && brief.includes("holds the centreline"));
+  assert.ok(brief.includes("At 180 kt") && brief.includes("F1 lists every key") && brief.includes("holds the centreline"));
   const rows = sim.keys().flatMap((g) => g.rows).map((r) => `${r.keys}: ${r.does}`).join("\n");
   for (const phrase of ["Landing gear", "Drag chute", "Stability augmentation", "Arrows", "Parking brake", "Auto-rudder"]) assert.ok(rows.includes(phrase), `no "${phrase}"`);
   for (const phrase of ["Flaps", "Mixture", "Magnetos", "OBS"]) assert.ok(!rows.includes(phrase), `the SR-71 has no "${phrase}"`);

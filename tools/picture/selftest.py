@@ -42,13 +42,15 @@ def main(folder):
     name = sorted(f for f in os.listdir(folder) if f.endswith(".json") and f[-7:-5] in ("-0", "-1", "-2", "-3"))[0]; meta = {**json.load(open(os.path.join(folder, name))), "overlays": {}, "crowded": [], "errors": []}; dpr = meta["dpr"]
     good = drawing(geo, art, dpr); H, W = good.shape; yy, xx = np.mgrid[0:H, 0:W]; glare = geo["glare"] * dpr
     screen = good.copy(); m = (yy > 0.2 * H) & (yy < glare - 20); screen[m] *= 1 + 0.35 * np.sign(np.sin(xx[m] * 2.4) * np.sin(yy[m] * 2.4))
+    # Trees half faded out: dots that run together on a slant, so that one direction has 0.4 of the other's power.
+    slant = good.copy(); slant[m] *= 1 + 0.35 * np.sign(np.sin(1.25 * xx[m] + 1.0 * yy[m]) + 0.88 * np.sin(1.0 * xx[m] - 1.3 * yy[m]))
     # Real things that repeat one way only: the stripes of a runway's threshold, seen at a slant.
     stripes = good.copy(); band = (yy > 0.2 * H) & (yy < glare - 20); stripes[band] *= 1 + 0.35 * np.sign(np.sin(xx[band] * 0.7 + yy[band] * 1.2))
     asi = next(f for f in geo["faces"] if f["name"] == "asi"); xs = [p[0] for p in asi["outline"]]; ys = [p[1] for p in asi["outline"]]
     lever = {"lever": {"x": max(xs) - 12, "y": min(ys), "w": 40, "h": max(ys) - min(ys)}}
     # A picture half the size put up without smoothing: its stair-steps, and none of its blur.
     coarse = drawing(geo, art, dpr * 0.5, sub=1); steps = coarse[np.minimum(yy // 2, coarse.shape[0] - 1), np.minimum(xx // 2, coarse.shape[1] - 1)]
-    cases = [("a good drawing", good, meta, geo, set()), ("a screen of dots over the hills", screen, meta, geo, {"dots"}), ("stripes painted on the ground", stripes, meta, geo, set()), ("no smoothing", steps, meta, geo, {"edges"}),
+    cases = [("a good drawing", good, meta, geo, set()), ("a screen of dots over the hills", screen, meta, geo, {"dots"}), ("dots that run together on a slant", slant, meta, geo, {"dots"}), ("stripes painted on the ground", stripes, meta, geo, set()), ("no smoothing", steps, meta, geo, {"edges"}),
              ("out of focus", blur(good, 2), meta, geo, {"blurred"}), ("a lever over a dial", good, {**meta, "overlays": lever}, geo, {"covered"}),
              ("a button over the throttle", good, {**meta, "crowded": ["button wxToggle and lever"]}, geo, {"crowded"}),
              ("a black picture", good * 0, meta, geo, {"missing", "empty"}), ("the renderer gave up", good, {**meta, "errors": ["draw failed"]}, geo, {"errors"})]

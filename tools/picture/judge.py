@@ -21,9 +21,11 @@ LIMITS = {
     # One false alarm in 1,000 pictures of 100 patches, and strong enough to see: the pattern's swing against its patch.
     # 1 % is the contrast a sharp eye sees at its best frequency (Campbell and Robson 1968); 3 % is a plain sight.
     "dots_p": 1e-5, "dots_contrast": 0.03,
-    # A screen of dots repeats in two directions, equally strongly (1.0 on the planted one); a runway's threshold stripes and a row of tree
-    # trunks, both real, in one (0.01 to 0.3 on the pictures of 24 December 2026). CHOSEN between them.
-    "dots_two_ways": 0.5,
+    # A screen of dots repeats in two directions: equally strongly (1.0) on the planted one, down to 0.23 a patch where half-faded trees'
+    # dots ran together on a slant (the iPhone's fourth picture, 24 December 2026: 47 patches, 18 of them over 0.35, none over 0.45). A
+    # runway's threshold stripes and a row of trunks, both real, repeat in one: at most 0.3 in that day's Chrome, and never 3 patches over
+    # 0.35 in our good pictures at seven sizes down to a sixth. CHOSEN between them; at 0.5 the fourth picture passed.
+    "dots_two_ways": 0.35,
     "specks_step": 0.05,
     # A window with a world in it: the haziest view here varies by several times this, a blank one by nothing.
     "world_spread": 0.02,
