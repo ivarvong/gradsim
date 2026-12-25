@@ -37,8 +37,14 @@ export const YOKE = {
  * pitch on the ground is 0.18 rad (from 180 KIAS), and lift-off comes at 235 to 275 KIAS. (Until 30 November the
  * keys' pitch throw was 0.45 for both aircraft; "the keys at full throw" removed it and the virtual yoke kept the
  * full throw.)
+ *
+ * `lift`: how a finger's pull raises the nose for take-off (stepHand). HAND.throw.pitch below is the Cessna's flare; on this
+ * aircraft it left a thumb at the rim with 0.64 of the key's elevator, too little to raise the nose before 278 KIAS, and the
+ * wheels left at 293 (the key's: 254). Rolling with the power up, the finger's pull is the key's instead: its throw, reached at
+ * its rate, and all of it from `full` of the circle out, so that a thumb short of the rim still flies it off. In the air it goes back
+ * to the finger's own law over `ease` seconds. CHOSEN on the core through the page (test/sr71-touch-takeoff.test.mjs).
  */
-export const YOKES = { c172: YOKE, sr71: { ...YOKE, pitch: { ...YOKE.pitch, throw: 0.40 } } };
+export const YOKES = { c172: YOKE, sr71: { ...YOKE, pitch: { ...YOKE.pitch, throw: 0.40, lift: { full: 0.6, power: 0.5, ease: 1 } } } };
 
 /**
  * The share of the throw a key commands at dynamic pressure `q` when full throw is right at `qRef` (the pressure at
@@ -303,7 +309,7 @@ export const handCurve = (x, soft = HAND.soft) => { const u = Math.min(1, Math.a
 export const handHolds = (h, near) => !!near && !near.onGround && h.pitch > 0 && near.agl < HAND.hold.agl && near.throttle <= HAND.hold.throttle;
 
 /** A hand off the stick. */
-export const createHand = () => ({ pitch: 0, roll: 0 });
+export const createHand = () => ({ pitch: 0, roll: 0, lift: 0, held: 0 });
 
 /**
  * One step of the finger's stick. `finger`: { pitch, roll } in -1..1 (fly.js travelToHand: the travel past the dead centre), or
@@ -328,9 +334,17 @@ export function stepHand(h, finger, dt, q = 0, qRef = 1, law = YOKE, near = null
     // rim is about the same moment and a thumb held there stalls the aircraft, as a yoke held back does.
     const open = q < qRef ? Math.min(1, top * qRef / Math.max(q, 1e-9)) : top;
     const share = top + (open - top) * Math.max(0, (u - HAND.edge) / (1 - HAND.edge));
-    const want = handCurve(finger[axis] ?? 0) * share * air;
-    if (axis === "pitch") h.air = air;
-    h[axis] += (want - h[axis]) * (1 - Math.exp(-dt / HAND.follow));
+    let want = handCurve(finger[axis] ?? 0) * share * air, step = 1 - Math.exp(-dt / HAND.follow);
+    if (axis === "pitch") {
+      h.air = air;
+      const pull = finger.pitch ?? 0, rolling = p.lift && near?.onGround && near.throttle >= p.lift.power && pull > 0;
+      h.lift = rolling ? 1 : h.lift * Math.exp(-dt / (p.lift?.ease ?? 1));
+      h.held = rolling ? h.held + dt : 0;
+      if (p.lift && pull > 0) want += (Math.min(1, pull / p.lift.full) * air - want) * h.lift;
+      // As a held key builds: not at once, or the nose is through the tail's angle before the wing has the weight.
+      if (rolling && want > h.pitch) { h.pitch = Math.min(want, h.pitch + (p.slow + (p.fast - p.slow) * Math.min(1, h.held / p.ramp)) * air * dt); continue; }
+    }
+    h[axis] += (want - h[axis]) * step;
   }
   return h;
 }

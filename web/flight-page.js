@@ -1046,7 +1046,7 @@ function readInput(dt, onGround) {
   // A finger (or a dragging mouse) is the stick through the hand's law (pilot.js stepHand: the keys' authority with
   // airspeed, a short follow, the yoke's own centring when it lifts). The locked mouse is the yoke itself, as before.
   // Low, at idle and airborne, a pull let go is held (pilot.js handHolds): the Cessna's flare.
-  stepHand(handYoke, stick.id !== null ? travelToHand(stick) : null, dt, q, qRef, YOKES[vehicle], sr71 ? null : { agl: core.get("agl"), throttle: input.throttle, onGround });
+  stepHand(handYoke, stick.id !== null ? travelToHand(stick) : null, dt, q, qRef, YOKES[vehicle], { agl: sr71 ? Infinity : core.get("agl"), throttle: input.throttle, onGround });
   const hand = mouse.locked ? travelToYoke(mouse.pos) : handYoke;
   input.pitch = lim(pad.axes.pitch + hand.pitch + yoke.pitch);
   input.roll = lim(pad.axes.roll + hand.roll + yoke.roll);
@@ -2367,7 +2367,7 @@ export async function bootFlight(scene, catalog = null) {
       const kind = where === "runway" || where === "final" ? where : "air";
       openBrief(kind === "final" ? `Final, runway ${end.id}, ${airport.name}` : kind === "air" ? `In flight near ${airport.name}` : `Runway ${end.id}, ${airport.name}`,
         briefFor({ device: deviceNow(), start: kind, vehicle: "c172", assist: assistIsOn(), elevationFt: airport.elevation_ft, runway: end.id, finalKt: kind === "final" ? APPROACH.kias : Math.round(FINAL.speed / KT), flapsDeg: kind === "final" ? [0, 10, 20, 30][APPROACH.flaps] : 0 }));
-      if (sr71) openBrief("SR-71A", [...sr71.welcome.split("\n").filter(Boolean), "? or F1 lists every key. The rudder holds the centreline for you on the ground (\\ turns that off)."]);
+      if (sr71) openBrief("SR-71A", sr71.brief(deviceNow(), assistIsOn()));
     }
     if (!briefShown) showNotice({ above: $("thumbs") });   // a link to an instant, or a checkride's own sheet, has no briefing
     if (stateNote) showMsg(stateNote.text);

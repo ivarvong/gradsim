@@ -71,8 +71,20 @@ export async function createSr71Page(core, { bytes, end, ground, places }) {
 
   return {
     keys: KEYS,
-    welcome: `SR-71A, runway ${end.id}. Power: W/S; past 70 % is afterburner. Rotate near 210 KIAS; gear up (G) below 300 KEAS.\n` +
-      "F: start cruising at Mach 3, 75 000 ft. Q: autopilot. U: inlet unstart test. H: SAS. I: no C172 panel in this aircraft.",
+    /**
+     * The briefing's lines for the device in hand (fly.js deviceOf). The nose comes up at 180 kt, as in the airplane (its pilots
+     * lifted off at 210: T.O. SR-71A-1 fig 2-6). Here, 6 000 lb heavier than that and a little late, the wheels leave at 235.
+     */
+    brief: (device, assist) => (device === "touch" ? [
+      `Runway ${end.id}. Drag anywhere to fly: down pulls. The throttle is on the right edge: push it to the top. Past 70 % is afterburner.`,
+      "At 180 kt pull down and hold; when the wheels leave, near 235 kt, ease off and climb. Tap Gear before 300 kt.",
+      `${assist ? "The rudder holds the centreline for you. " : ""}Gear, SAS and the drag chute are at the bottom. Put me on final, in the menu, starts at Mach 3 and 75 000 ft. The flight waits until you tap Fly.`,
+    ] : [
+      `Runway ${end.id}. Hold W for full power; past 70 % is afterburner. ${device === "gamepad" ? "The stick flies (back is pull)." : "Arrows: stick (down is pull)."}`,
+      "At 180 kt pull and hold; when the wheels leave, near 235 kt, ease off and climb. G: gear up, before 300 kt.",
+      "F: start cruising at Mach 3, 75 000 ft. Q: autopilot. U: inlet unstart test. H: SAS.",
+      `? or F1 lists every key. ${assist ? "The rudder holds the centreline for you on the ground (\\ turns that off)." : "The rudder is yours: A and D."}`,
+    ]),
     /** A new flight: switches to their starting positions, and the levers for the start. */
     reset(input, airborne) {
       shown.gear = undefined;   // drawn where this flight has it, not on its way from the last one's

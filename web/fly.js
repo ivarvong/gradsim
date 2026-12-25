@@ -23,8 +23,8 @@ export function shape(x, deadzone = 0) {
 
 /**
  * Rotation speed by vehicle, KIAS: the speed at which the keyboard yoke (pilot.js) has its full throw; faster than
- * this a key commands less. C172P: 55 (POH section 4, normal take-off). SR-71A: 210 (the flight manual's rotation
- * speed at a light take-off weight, the same number the page's briefing gives).
+ * this a key commands less. C172P: 55 (POH section 4, normal take-off). SR-71A: 210, the flight manual's take-off speed
+ * (T.O. SR-71A-1 fig 2-6: the wheels leave there). The nose comes up from 180 (sr71-page.js brief), where the throw is full too.
  */
 export const ROTATE_KT = Object.freeze({ c172: 55, sr71: 210 });
 
