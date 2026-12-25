@@ -38,7 +38,10 @@ export function makeSite({ world, biome, groundAt }) {
     }
     return v;
   };
-  const mixes = Object.fromEntries(Object.entries(B.canopy).map(([k, mix]) => [k, Object.entries(mix).map(([id, w]) => [SPECIES_INDEX[id], w])]));
+  // A city's streets and squares: its commonest trees (London plane, honey locust, pin oak, Callery pear: New York City Parks' street tree census of 2015)
+  // are not among the forms here; what stands for them keeps its leaves as late as they do, which the woods' maples and birches do not.
+  const canopy = world.city ? { ...B.canopy, yard: { "red-oak": 0.42, "white-oak": 0.26, "beech": 0.12, "tulip": 0.10, "sugar-maple": 0.06, "dogwood": 0.04 } } : B.canopy;
+  const mixes = Object.fromEntries(Object.entries(canopy).map(([k, mix]) => [k, Object.entries(mix).map(([id, w]) => [SPECIES_INDEX[id], w])]));
   return {
     lcAt, tpiAt,
     /** Site class of a point: conifer stands come from the caller's evergreen evidence. */

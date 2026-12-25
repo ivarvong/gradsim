@@ -16,7 +16,9 @@ struct Shadow {
   farMap2: vec4f,             // the outer far shadow (terrain.js, the far field casting on itself): x0, z0, 1/width, 1/height; x0 > 1e8: none
 }`;
 
-export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4, leaf: 5, cabin: 6 };
+export const MAT = { default: 0, foliage: 1, clearcoat: 2, water: 3, emissive: 4, leaf: 5, cabin: 6, city: 7 };
+/** The most a MAT.city surface gives off per unit of albedo, cd/m2 (RT2.b holds the square root of the share): signs reach it, a window is a tenth of it. */
+export const CITY_L = 2400;
 
 const AO_FS = FRAME_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -244,8 +246,11 @@ fn sunShadow(rel: vec3f, xz: vec2f, dist: f32, N: vec3f, nl: f32, px: vec2f) -> 
   let rot = ign(px, F.misc.y);
   return min(sunShadowWorld(rel, xz, dist, N, nl, rot), aircraftShadow(rel, N, nl, rot));
 }
+/** How far a surface stands clear of the ground the far shadow was marched for (it holds the light at 1.5 m): 0 on it, 1 from 40 m up, where a tower's
+ *  top keeps the last sun that the street lost long before. Only the city's surfaces set it. */
+var<private> farLift: f32 = 0.0;
 fn sunShadowWorld(rel: vec3f, xz: vec2f, dist: f32, N: vec3f, nl: f32, rot: f32) -> f32 {
-  let far = farShadow(xz);
+  let far = mix(farShadow(xz), 1.0, farLift);
   var c = 3;
   if (dist < S.splits.x) { c = 0; } else if (dist < S.splits.y) { c = 1; } else if (dist < S.splits.z) { c = 2; }
   if (dist >= S.splits.w) { return far; }
@@ -324,7 +329,7 @@ struct Out { @location(0) color: vec4f }
   let g0 = textureLoad(albedoT, px, 0);
   let g1 = textureLoad(normalT, px, 0);
   let g2 = textureLoad(matT, px, 0);
-  let albedo = g0.rgb; let rough = max(g0.a, 0.03);
+  var albedo = g0.rgb; let rough = max(g0.a, 0.03);
   let N = normalize(g1.xyz); let matId = i32(g1.w + 0.5);
   var metal = g2.r; let bakedAo = g2.g; var param = g2.b;
   // Leaves (veg/): RT2.r is not metalness but the share of the sun's beam that reaches the leaf through its own crown.
@@ -333,6 +338,13 @@ struct Out { @location(0) color: vec4f }
   // crown (veg/: the back faces away from the eye, into the crown; 0 = open, as a leaf on its own).
   var matte = g2.a; var backSky = 1.0;
   if (matId == ${MAT.leaf}) { crownSun = metal; metal = 0.0; backSky = 1.0 - g2.a; matte = 0.0; }
+  // Round a city the film's steeper curve (world/city.js FILM) would make spring's leaves lime and summer's nearly black. MEASURED on the photographs' parks by day: L* 33 to 43,
+  // ours 10 darker. The green (CHOSEN) is a leaf's own, less strong; autumn's reds are left as they are.
+  if (matId == ${MAT.leaf} || matId == ${MAT.foliage}) {
+    albedo = mix(albedo, luma(albedo) * vec3f(0.93, 1.05, 0.66), 0.7 * F.pad1.y * smoothstep(1.3, 1.05, albedo.r / max(albedo.g, 1e-4))) * (1.0 + F.pad1.y * max(0.8 * F.dbg.z, mix(0.5, 2.3, smoothstep(700.0, 2500.0, dist)) * smoothstep(0.0, 0.2, F.sunDir.y)));
+  }
+  // The city's surfaces (world/city.js) keep in RT2.a how much of the sky their neighbours leave open.
+  let cityOpen = g2.a; if (matId == ${MAT.city}) { matte = 0.0; }
 
   // Ambient occlusion: depth-aware 4-tap upsample of the half-resolution result.
   let viewZ = F.misc.z / depth;
@@ -362,17 +374,25 @@ struct Out { @location(0) color: vec4f }
   let nl = sat(nlRaw);
   let nv = max(dot(N, V), 1e-3);
   var shadow = 1.0;
+  if (matId == ${MAT.city}) {
+    let g = textureSampleLevel(skyVisT, lin, clamp((xz - S.farMap.xy) * S.farMap.zw, vec2f(0.0), vec2f(1.0)), 0.0).a;
+    farLift = smoothstep(4.0, 40.0, worldY - select(F.camPos.w + 12.0, g, S.params.w > 0.5));     // (until that map is made: ground 12 m over the sea)
+  }
   if (nl > 0.0 || matId == ${MAT.foliage} || matId == ${MAT.leaf}) { shadow = sunShadow(rel, xz, dist, N, max(nl, 0.15), i.pos.xy) * crownSun; }
   // Contact shadows on solid surfaces only (leaves are their own crown's business; water is shaded apart).
   if (shadow > 0.0 && nl > 0.0 && S.ac.w > 0.5 && (matId == ${MAT.default} || matId == ${MAT.cabin} || matId == ${MAT.clearcoat})) { shadow *= contactShadow(rel, N, dist, ign(i.pos.xy, F.misc.y + 17.0)); }
   let hKm = max((worldY - F.camPos.w) * 0.001, 0.0005);
   let cloud = cloudLight(xz, worldY - F.camPos.w);
   let clearSun = E0 * sunTrans(transT, lin, hKm, sun.y);
-  let Esun = clearSun * cloud.x;
+  var Esun = clearSun * cloud.x;
   // The sunlight that came down scattered through the clouds, from an evenly bright sky as seen by a surface facing N.
-  let Ecloud = clearSun * max(sun.y, 0.0) * cloud.y;
+  var Ecloud = clearSun * max(sun.y, 0.0) * cloud.y;
+  // Under a closed deck no wall of a city is sunlit: what comes through its thin places reaches the streets from the whole sky.
+  // Under the lowest sun a camera's film (world/city.js FILM) would make its red a neon one: CHOSEN against the photographs' copper.
+  if (matId == ${MAT.city}) { Esun = mix(vec3f(luma(Esun)), Esun, mix(0.7, 1.0, smoothstep(0.02, 0.12, sun.y))); }
+  if (matId == ${MAT.city}) { let hid = 0.9 * smoothstep(0.5, 0.8, F.dbg.z); Ecloud += vec3f(luma(Esun)) * (max(sun.y, 0.0) + 0.1) * hid; Esun *= 1.0 - hid; }
   let sunL = Esun * shadow;
-  let Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0 * mix(1.0, cloud.z, 0.5 + 0.5 * N.y) + Ecloud * (0.5 + 0.5 * N.y);
+  var Esky = textureSampleLevel(irrT, linWrap, envUv(N), 0.0).rgb * E0 * mix(1.0, cloud.z, 0.5 + 0.5 * N.y) + Ecloud * (0.5 + 0.5 * N.y);
   // Large-scale sky visibility (skyvis.js: the terrain and canopy height field from 12 m out) with the screen-space AO:
   // disjoint ranges near the camera (GTAO's radius is ~1 m there) multiply; far away GTAO's radius grows to tens of
   // metres and sees the same occluders, so the two combine by min there instead of counting them twice.
@@ -380,10 +400,28 @@ struct Out { @location(0) color: vec4f }
   let gtaoR = clamp(0.9 + 0.035 * viewZ, 0.9, 60.0);
   ao = mix(ao * sv.x, min(ao, sv.x), sat(gtaoR / 12.0));
   // Multi-bounce AO (Jimenez): bright surfaces fill their own creases.
-  let aoM = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
+  var aoM = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
   // RT2 alpha scales the dielectric reflectance down (0 = the usual 4 %, 1 = none) for matte blacks.
   let f0 = mix(vec3f(0.04) * (1.0 - matte), albedo, metal);
   let diffC = albedo * (1.0 - metal);
+  // A CITY LIGHTS ITSELF. What a wall in a street does not see of the sky is other walls, roofs and pavement, and by day most of those stand
+  // in the sun: with sky alone every shaded wall came out dark and blue, where photographs have it 0.4 to 0.6 as light (L*) as the sunlit
+  // one beside it and little cooler. One radiosity for the neighbourhood: a grey-brown city (albedo CITY_ALB, CHOSEN between brick 0.2,
+  // limestone 0.4, roofs 0.25 and asphalt 0.1) whose walls stand at every bearing, so the beam falls on them by 1 / pi of its level part,
+  // a quarter of them in each other's shade and nearly all when the sun is low, on its roofs and streets by its upright part; the lower a surface stands the less of that is lit.
+  var Ecity = vec3f(0.0);
+  if (matId == ${MAT.city}) {
+    let CITY_ALB = vec3f(0.185, 0.17, 0.15);
+    let lvl = sqrt(max(1.0 - sun.y * sun.y, 0.0)); let high = smoothstep(0.0, 0.22, sun.y);
+    let up = textureSampleLevel(irrT, linWrap, envUv(vec3f(0.0, 1.0, 0.0)), 0.0).rgb * E0 * cloud.z + Ecloud;
+    Ecity = CITY_ALB * (Esun * (0.55 * max(sun.y, 0.0) + mix(0.02, 0.24, high) * lvl) * mix(0.55, 1.0, cityOpen) + mix(vec3f(luma(up)), up, 0.4 * (1.0 - 0.7 * F.dbg.z)) * mix(mix(0.25, 1.0, F.dbg.z * high), mix(0.6, 1.0, F.dbg.z * high), cityOpen)) / (1.0 - 0.21 * 0.5);
+    // The table's sky is the clean-air one, 20,000 K and more; what lights a shaded wall under a city's haze is measured near 7,500 K (CIE D75, "north sky daylight"),
+    // red to blue 1 : 1.3 where the table has 1 : 3 and the film curve makes 1 : 9 of it in the darks. So most of its colour is taken out; less at dusk, when it is all there is.
+    Esky = mix(vec3f(luma(Esky)), Esky, mix(0.45, 0.16, high) * (1.0 - 0.7 * F.dbg.z)) * (1.0 + 0.25 * smoothstep(-0.2, -0.13, sun.y) * smoothstep(-0.05, -0.09, sun.y));      // an overcast is grey; and in the blue hour walls show their colour in a photograph (CHOSEN)
+    let seen = cityOpen * ao * (0.5 + 0.5 * N.y);           // the share of its hemisphere that is sky
+    Esky = Esky * cityOpen * ao + Ecity * (1.0 - seen);
+    ao = 1.0; aoM = vec3f(1.0);
+  }
   let H = normalize(V + sun);
   let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
   let a = rough * rough;
@@ -414,9 +452,19 @@ struct Out { @location(0) color: vec4f }
   var specAo = sat(pow(nv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao);
   if (cabin) { specAo *= contact; }
   // Reflections below the horizon see the scene, which the environment only estimates: fade them by occlusion.
-  let envL = textureSampleLevel(envT, linWrap, envUv(R), rough * maxMip).rgb * E0;
+  var envL = textureSampleLevel(envT, linWrap, envUv(R), rough * maxMip).rgb * E0;
+  if (matId == ${MAT.city}) { envL = mix(vec3f(luma(envL)), envL, mix(0.3, 0.2, rough)); }       // (panes lean every way and mirror haze and the bright sky as well as the blue: CHOSEN against the photographs' glass)
+  // Glass low in a street, or looked down on, mirrors the city and not the sky.
+  if (matId == ${MAT.city}) {
+    // Where nothing stands near, a ray that leaves the glass a little downward lands kilometres off, on water or in the haze: it brings the horizon back.
+    let fall = max(worldY - F.camPos.w, 0.0) / max(-R.y, 1e-3); let off = (1.0 - exp(-fall / 2500.0)) * smoothstep(0.4, 0.85, cityOpen) * step(R.y, 0.02);
+    let walls = vec3f(0.30, 0.275, 0.24) * (0.3 * Esun * sqrt(max(1.0 - sun.y * sun.y, 0.0)) * smoothstep(0.0, 0.05, sun.y) + 0.5 * Esky) / PI;          // (half of what it sees are walls the sun is on: a tower's lower half is darker than its top, not black)
+    let low = mix(max(max(Ecity / PI, walls), vec3f(0.07 * luma(textureSampleLevel(envT, linWrap, envUv(normalize(vec3f(R.x, 0.35, R.z))), 2.0).rgb)) * E0), 0.75 * textureSampleLevel(envT, linWrap, envUv(normalize(vec3f(R.x, 0.03, R.z))), 1.0).rgb * E0, off);
+    envL = mix(low, envL, smoothstep(-0.12, mix(0.22, 0.12, smoothstep(0.7, 1.0, cityOpen)) + 0.25 * rough, R.y - 1.1 * (1.0 - cityOpen))); specAo = localVis;
+  }
   Lo += envL * envBRDF(f0, rough, nv) * specAo;
 
+  if (matId == ${MAT.city}) { Lo += albedo * param * param * ${CITY_L}.0; }
   if (matId == ${MAT.foliage}) {
     // Leaves: light through the crown when the sun is behind it, and a soft wrap so crowns do not go black.
     let back = sat(-nlRaw * 0.6 + 0.4) * sat(dot(-V, sun) * 0.5 + 0.5);
@@ -474,7 +522,7 @@ struct Out { @location(0) color: vec4f }
   // (Bruneton & Neyret 2008, eq. 3 with the reversed ray), per channel, so distant ground reddens and fades as far as
   // it is drawn instead of keeping the 120 km haze. Cross-faded in from 90 km.
   let Tap = apTransmit(transT, lin, ap.a, dist, dir, altKm);   // (shaders/common.js)
-  let inscat = airLight(ap, skyT, linWrap, dir, altKm, Tap, dist) * E0;
+  let inscat = cityAir(airLight(ap, skyT, linWrap, dir, altKm, Tap, dist), dist, F.pad1.y * (1.0 - 0.6 * F.dbg.z)) * E0;
   let c = (Lo * Tap + inscat + sunGlare(dir, sun, E0 * sunTrans(transT, lin, altKm, sun.y))) * ex;
   o.color = vec4f(min(c, vec3f(400.0)), 1.0);
   return o;

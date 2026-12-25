@@ -17,7 +17,8 @@ const FRAMES = Number(process.env.FRAMES ?? 0);
 const alive = setInterval(() => {}, 1000), T0 = Date.now(), log = (...a) => console.log(((Date.now() - T0) / 1000).toFixed(1).padStart(7), ...a);
 page.drawing.real = true;
 let $, unsettled = () => [];
-const sim = await page.boot(plan.address, { width: W, height: H, extra: (plan.extra ?? "&acaodirs=16") + (process.env.EXTRA ?? ""), setup(q) { installGpu(q); $ = q; globalThis.gradsimBoot = { mark() {}, working() {}, frame() {}, watch(f) { unsettled = f; } }; } });
+const start = (address, o) => (/[?&](mode=observe|preset=)/.test(address) ? page.observe(address, o) : page.boot(address, o));
+const sim = await start(plan.address, { width: W, height: H, extra: (plan.extra ?? "&acaodirs=16") + (process.env.EXTRA ?? ""), setup(q) { installGpu(q); $ = q; globalThis.gradsimBoot = { mark() {}, working() {}, frame() {}, watch(f) { unsettled = f; } }; } });
 const gpu = $("scene").gpuContext?.d.device;
 log("booted:", sim.renderer(), "missing files:", missing.size);
 if (!gpu) { console.error("the page did not start WebGPU"); process.exit(1); }

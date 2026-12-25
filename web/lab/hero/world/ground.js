@@ -46,7 +46,11 @@ export default async function ground(ctx, shared) {
       const env = shared.env, s = seasonOf(env.season, env.snow ?? 0);
       terrain.setEnv({ wet: env.wet, puddles: env.puddles, season: [s.lush, s.dormant, s.autumn, s.snow], time: env.time });
       const h = shared.targets?.h ?? 1600, tanY = st.cam.tanY ?? Math.tan((st.cam.fov ?? 0.7) / 2);
-      terrain.setView({ eye: st.cam.eye, pixel: 2 * tanY / h, planes: st.planes });
+      // st.planes stand at the eye (renderer.js planesOf); the tiles are asked for in W. In a city 20 km from W's origin no tile finer than
+      // level 2 ever passed, and every street and roof was drawn from 40 m texels. (At an airport the eye is near the origin and the mistake
+      // drops only some of them: left as it is there until its pictures are looked at again.)
+      const e = st.cam.eye, planes = ctx.world?.city ? st.planes.map((p) => [p[0], p[1], p[2], p[3] - (p[0] * e[0] + p[1] * e[1] + p[2] * e[2])]) : st.planes;
+      terrain.setView({ eye: e, pixel: 2 * tanY / h, planes });
       // The bed: only when the water part is there to draw the surface over it.
       const want = !!(shared.parts.water && shared.fields.water?.view);
       if (want !== waterOn) { waterOn = want; terrain.setWaterField(want ? shared.fields.water : null); }

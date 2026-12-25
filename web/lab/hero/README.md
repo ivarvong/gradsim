@@ -614,6 +614,24 @@ the magenta twilight (f8faed9).
 Total: about 9-11 agent-days, of which hosting (1) needs approval. Without hosting, a corridor bake (a 200 km-wide
 strip along a fixed SR-71 route, about 1 GB in git-lfs or the static assets' limits) is the fallback.
 
+## The sky page: an eye that stands still (`web/observer-page.js`)
+
+`createHeroRenderer(canvas, { aircraft: null, observer: { hide: { lat, lon } }, page, … })` draws a place with nothing flying: no airframe
+is built, and the vehicle given to `draw` is null. What is different from a flight:
+
+- **The Earth's curve holds the light's bending.** `EARTH_R` (`data/frame.js`) is R / (1 - k) with k = 0.13 (Young 2006), read from
+  `globalThis.gradsimRefraction` when the shaders are written, so the sea horizon and a far tower's foot stand where they are seen.
+- **A city** (`world/city.js`, from the manifest's `skyline`): 560,000 outlines round New York, each drawn once it is taller than 1.2 pixels.
+  A 1 km cell's parts are stored tallest first, so a cell shows the start of its list; the meshes are made as the view asks for them (6 ms a
+  frame) and the longest unseen go at `FIT.city` MB. They wear the buildings' own shader (`buildings-wgsl.js`, style `NEW_YORK`).
+- **The Moon** (`stars.js`; flights have it too): Clementine's map turned by the IAU's orientation, flattened by refraction, its light from
+  Krisciunas and Schaefer. Checked in the drawn picture at 1.5 degrees of field: the centre within 2 pixels (0.004 degrees) of the ephemeris.
+- **What can't be seen from where the eye stands is not kept**: street furniture past its draw distance (`world/roads.js` `kept`), an
+  airport's paint maps at a runway's detail when it is more than 5 km off (`renderer.js` `airportDetail`). New York: about 1.5 GB on a
+  computer, 0.8 to 0.9 GB with a phone's sizes.
+
+Not drawn yet: places with no region of their own (`place=conus`), and an eclipsed Sun.
+
 ## Capturing frames (rule for every visual agent)
 
 Stills do not wait for the shared Chrome lock. Capture in your own headless Chrome: one browser at a time per agent,

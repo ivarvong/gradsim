@@ -28,7 +28,8 @@
 //               for r.finish(rest): the clouds, the aircraft's baked occlusion, water, ground materials, buildings, roads
 //               and trees. Until it resolves unsettled() names "objects". The finished picture is the same.
 //   prepared    prepareAircraft(aircraft)'s promise, when the page has started it already.
-//   aircraft    the airframe built at start: "c172" (default) or "sr71".
+//   aircraft    the airframe built at start: "c172" (default) or "sr71"; null for a page that flies nothing (observer-page.js).
+//   observer    { hide: { lat, lon } }: the eye stands inside a building there, which is not drawn (world/city.js).
 //   page        { world, anchor, controlGlass? } for the flight page's side (draw and the rest of B below): `world` is web/world.js
 //               loadWorld's answer (its tile is the core's ground), `anchor` { lat, lon, elevation } the scene frame's
 //               origin (the page's cameras arrive in north-east-down about it).
@@ -105,6 +106,7 @@ import { createClouds, PASS_NAMES as CLOUD_PASSES } from "./clouds/index.js";
 import { loadHeroWorld } from "./data/world.js";
 import { loadHeroObjects, loadPlaced, openWater } from "./data/objects.js";
 import { surfaceAngles } from "./data/aircraft.js";
+import { EARTH_R } from "./data/frame.js";
 import { localFrame } from "../../world.js";
 import { cameraIn, matricesOf, placed, sceneToW } from "./view.js";
 import { airframeIn, withGateHooks } from "./gate-hooks.js";
@@ -147,6 +149,8 @@ const Q_SHADOW_ALL = typeof location !== "undefined" && new URLSearchParams(loca
 export const NIGHT = {
   twilight: [[0, 2.6], [-6, 0.53], [-12, -2.1], [-18, -3.2]], moonLux: 0.32, glowLux: 0.02, glowEl: 70, glowAz: 205, sunFloor: -7,
   keyHi: 10, keyAt: 0.01, keyLo: 0.22, minScene: 2e-4, lightStep: 0.02,
+  // Set by world/city.js over a city: the most the meter may ask for (it reads the sky, and does not see the city's own light), and stops added by day.
+  maxExposure: Infinity, ev: 0, contrast: 1, colour: 1, warm: 0, glowWarm: 1,
 };
 const SUN_E = [128000 * 1.03, 128000 * 1.0, 128000 * 0.955];   // above the atmosphere: 128 klx, slightly warm of D65
 const dirOf = (az, el) => [Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD)];
@@ -169,7 +173,7 @@ export function lightOf(S, N = NIGHT) {
   // the scene's level: only the light's direction and colour change in that frame.
   const skyH = Math.max(N.glowLux, tw);
   if (moonH >= skyH) return { source: "moon", dir: dirOf(m.az, m.el), E: [moonE * 1.0, moonE * 0.97, moonE * 0.90], disc: Math.cos(0.259 * RAD) };
-  const e = skyH / Math.sin(N.glowEl * RAD), k = N.glowLux / (N.glowLux + Math.max(0, tw - N.glowLux)), c = [0.72 + 0.28 * k, 0.84 + 0.02 * k, 1.0 - 0.32 * k];
+  const e = skyH / Math.sin(N.glowEl * RAD), k = N.glowLux / (N.glowLux + Math.max(0, tw - N.glowLux)), c = [0.72 + 0.28 * k, 0.84 + 0.02 * k, 1.0 - 0.32 * k].map((v, i) => v + (1 - N.glowWarm) * k * [-0.04, 0.02, 0.14][i]);   // over the city itself: white LED streets under a camera's balance
   return { source: "glow", dir: dirOf(N.glowAz, N.glowEl), E: [e * c[0], e * c[1], e * c[2]], disc: 2 };
 }
 
@@ -193,6 +197,9 @@ export function exposureFor(scene, ev = 0, N = NIGHT) {
 limitWorkers(FIT.workers);
 /** The airframe's meshes, made in workers: needs neither the world nor the graphics chip, so a page may start it first (opts.prepared). */
 export const prepareAircraft = (type, { late = false } = {}) => (type === "sr71" ? prepareSR71() : prepareC172({ lateLods: late }));
+/** What stands in for the airframe where nothing flies (opts.aircraft: null). */
+const NO_MODEL = { parts: [], lods: [], lights: {}, reach: 4 };
+const NO_AIRCRAFT = { update() {}, draw() {}, drawShadow() {}, drawForward() {} };
 
 export async function createHeroRenderer(canvas, opts = {}) {
   const status = opts.status ?? (() => {});
@@ -210,8 +217,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   // the join so the page can fall back before the canvas has been attached.
   // Only the airframe the page flies is built (opts.aircraft, "c172" by default): the other's meshes and baked
   // occlusion are never made for a flight that does not draw it.
-  const firstType = opts.aircraft ?? "c172";
-  const aircraftData = (opts.prepared ?? prepareAircraft(firstType, { late: !!opts.late })).then(model => ({ model }), error => ({ error }));
+  // `null`: the page flies nothing (observer-page.js), and no airframe is built at all.
+  const firstType = opts.aircraft === null ? null : opts.aircraft ?? "c172";
+  const aircraftData = (firstType === null ? Promise.resolve(NO_MODEL) : opts.prepared ?? prepareAircraft(firstType, { late: !!opts.late })).then(model => ({ model }), error => ({ error }));
   const { device } = gpu;
   const t0 = performance.now();
   const mipper = await makeMipper(gpu);
@@ -249,7 +257,9 @@ export async function createHeroRenderer(canvas, opts = {}) {
   status("loading objects");
   // A building whose centre the water mask (NHD, shrunk where the 0.6 m photograph shows land) calls open water is not drawn.
   const isWater = openWater(world.water);
-  const objectOpts = { groundAt: (lat, lon) => { const [x, , z] = frame.toW(lat, lon); return groundAt(x, z); }, isWater, manifest: world.manifest };
+  // The sky page's eye stands where it stands: an airport more than 5 km off is drawn from a coarser map (JFK's is 260 MB at a runway's detail).
+  const standing = opts.observer?.hide && frame.toW(opts.observer.hide.lat, opts.observer.hide.lon), airportDetail = standing && Math.hypot(standing[0], standing[2]) > 5000 ? { maxTexels: 1024 } : {};
+  const objectOpts = { groundAt: (lat, lon) => { const [x, , z] = frame.toW(lat, lon); return groundAt(x, z); }, isWater, manifest: world.manifest, ...airportDetail };
   // Late, the airport is placed, and the ground's maps are made, by workers while the terrain starts here.
   const objects = late ? { trees: null, buildings: null, roads: null, airport: null } : await loadHeroObjects(base, objectOpts);
   const airport = late ? loadPlaced(base, world, ["airport"], { ...objectOpts, maxTexture: Math.min(8192, device.limits.maxTextureDimension2D) }) : null;
@@ -287,6 +297,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   async function startAircraft() {
     const { model, error } = await aircraftData;
     if (error) throw error;
+    if (firstType === null) return { model, aircraft: NO_AIRCRAFT };
     const aircraft = recordAircraft(await createAircraft(own("aircraft"), frameBuffer, shadowFrames, model, GB, atmo, { ...acOpts(firstType), late }));
     mark("aircraft");
     status("aircraft");
@@ -296,7 +307,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const stars = opts.page ? await createStars(own("sky"), frameBuffer, atmo, async () => {
     const root = opts.root ?? base, { stars: file } = await (await fetch(new URL("world.json", root))).json();
     return (await fetch(new URL(file.file, root))).arrayBuffer();
-  }) : null;
+  }, async () => {
+    const root = opts.root ?? base, map = (await (await fetch(new URL("regions.json", root))).json()).sky?.moon_albedo;
+    return map && { bytes: await (await fetch(new URL(map.file, root))).arrayBuffer(), mean: map.near_side_mean };
+  }, mipper) : null;
   const hiz = createHiZ(own("lighting"), { onDemand: !!opts.page });
   spans(atmo, "sky", "buildStatic", "update"); spans(terrain, "terrain", "update", "draw", "drawShadow"); spans(skyVis, "terrain", "update");
   spans(scenery, "scenery", "draw", "drawShadow"); spans(lights, "lights", "setDynamic", "update", "draw"); spans(hiz, "lighting", "encode");
@@ -304,7 +318,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const MODULE_METHODS = ["update", "encodeCull", "encodeBeforeGeometry", "drawShadow", "drawGBuffer", "encodeAfterLighting", "drawForward", "encodeAfterClouds"];
   const recordModule = (m, feature) => m && spans(m, m.feature ?? feature ?? (m.name === "veg" ? "vegetation" : "surface"), ...MODULE_METHODS);
   let turnNow = NEVER;   // finish()'s: long work of a part that arrives while frames are drawn asks it when to stop for one
-  const sceneryCtx = { turn: () => turnNow(), own, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, canvas };
+  const sceneryCtx = { turn: () => turnNow(), own, night: N, hidden: HIDDEN, spans, prof, hiz, worldData: opts.worldData ?? null, gpu: own("surface"), frameBuffer, shadowFrames, shadowBuffer, shadowT, mipper, terrain, scenery, lights, SKIP, base, GB, atmo, world, objects, groundAt, frame, Q, canvas, observer: opts.observer ?? null };
   async function startScenery(job) {
     try {
       const m = recordModule(await job.create({ ...sceneryCtx, gpu: own(job.name), late }, late && job.name === "surface" ? null : await job.data), job.name);   // the surface's is for its rest()
@@ -452,7 +466,6 @@ export async function createHeroRenderer(canvas, opts = {}) {
   const AC_LAYER_ON = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("acl") : null) !== "0";
   const CONTACT = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("cs") : null) !== "0";
   const SH_CACHE = (typeof location !== "undefined" ? new URLSearchParams(location.search).get("shcache") : null) !== "0";
-  const EARTH_R = 6371000;
   const cached = [null, null, null, null];
   let shadowRefresh = [true, true, true, true];
   function motionMatrix(dEye) {
@@ -576,9 +589,11 @@ export async function createHeroRenderer(canvas, opts = {}) {
     FU.set([S.time, S.frame, cam.near, S.mie], 104);
     FU.set([tanX, tanY, SCALE, S.taa && prev ? 0.1 : 1], 108);   // (the temporal filter stays on in reference mode: it antialiases the forward pass's glass and sprites, which are drawn over the mean one sample a frame)
     FU.set([OW, OH, 1 / OW, 1 / OH], 112);
-    FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116);
+    FU.set([S.tonemap, S.ev, S.bloom, S.vignette], 116); S.film = N; N.deck = S.cloud;
     // dbg.w dims every emissive surface with the eye's adaptation (panel post lights on a rheostat): full by day,
     // down to where a lit face sits near 0.3 after exposure by night, so the world outside stays visible.
+    FU[129] = N.air ?? 0;                                       // how far the air's far light is a big city's (shaders/common.js cityAir)
+    FU[130] = N.scatter ?? 0;                                   // the share of the lights' light its air throws aside (post.js)
     FU[128] = light.source === "moon" && stars?.moonDrawn ? 1 : 0;
     FU.set([S.sharpen, S.debug, S.cloud, Math.min(1, 0.3 / (15.7 * S.exposure))], 120);
     {
@@ -609,7 +624,7 @@ export async function createHeroRenderer(canvas, opts = {}) {
     } else SU.set([AC_R, 1, 0, CONTACT ? 1 : 0], 96);
     SU.set(terrain.farMap, 88); SU.set(terrain.farShadow2Done() ? terrain.farMap2 : [1e9, 0, 0, 0], 100); SU.set([SHADOW, 1, 0, !SKYVIS_ON || !skyVis.done() ? 0 : SKYVIS_BOUNCE ? 2 : 1], 92);
     device.queue.writeBuffer(shadowBuffer, 0, SU);
-    clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY }, prof);
+    clouds.update({ eye: cam.eye, seaY: world.terrain.geoid, time: S.time, sun, tanY, under: N.contrast > 1 ? 1 : 0 }, prof);
     const footprint = groundFootprint(vp, cam.eye);
     terrain.update(cam.eye, sun, footprint);
     skyVis.update(sun.map((x) => x.toFixed(4)).join());
@@ -636,9 +651,10 @@ export async function createHeroRenderer(canvas, opts = {}) {
     depthStencilAttachment: { view: g.depthView, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
   });
 
-  let splitNow = false, tail = null;
+  let splitNow = false, tail = null, lastCam = null;
   /** One frame: `v` = { cam, fs, mode } (see the contract at the top). */
   function render(v) {
+    lastCam = v.cam;
     const st = updateUniforms(v), { g, lighting, post } = T, ac = airframeIn(v.mode, st.fs) && !SKIP.has("aircraft");
     st.S = S; st.light = light; st.mode = v.mode; st.cascades = cascades;
     for (const m of MODS) m.update?.(st);
@@ -765,16 +781,21 @@ export async function createHeroRenderer(canvas, opts = {}) {
   }
 
   // ---- exposure ----
+  let metEv = 0;
   async function meterAndAdapt(instant = false) {
     const post = T.post, epoch = meterEpoch, m = await post.meter();
     if (!m || !S.autoExposure || epoch !== meterEpoch || post !== T.post) return m;
     // Scene log-average luminance in cd/m^2, then the exposure that puts it at the target (middle grey by day).
     const scene = m.logAvg / S.exposure;
-    let target = exposureFor(scene, S.ev, N);
+    let target = exposureFor(scene, S.ev + N.ev * (1 - 0.45 * S.cloud), N);
     // Incident-light metering (camera.js incidentExposure, ISO 2720 C = 250): keyed to the illuminance at the camera,
     // the reflected target above only corrects it (+-1 EV at most), so bright cumulus stays white. ?meter=hist: reflected only.
-    if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev, N);
+    if (m.incident && m.incident.lux > 0) target = incidentExposure(m.incident.lux, target, S.ev + N.ev * (1 - 0.45 * S.cloud), N);      // (an overcast fills a street's shade: less is asked for)
+    if (stars && lastCam) target = Math.min(target, stars.faceExposure({ dir: lastCam.dir, tanY: lastCam.tanY ?? Math.tan(lastCam.fov / 2), height: T.oh }));   // a telescope on the Moon
+    target = Math.min(target, N.maxExposure);
     exposureSteady = Math.abs(Math.log2(target / S.exposure)) < 0.06;
+    if (Math.abs(N.ev - metEv) > 0.25) snapExposure = true;       // a city has just come in: its film is put in at once, the eye does not get used to it
+    metEv = N.ev;
     if (snapExposure) { instant = true; snapExposure = false; }
     S.exposure = instant ? target : post.adapt ? post.adapt(S.exposure, target) : S.exposure * (target / S.exposure) ** 0.25;   // camera.js adapt: light and dark rates differ
     return m;
@@ -1015,7 +1036,7 @@ function pageSide(core, canvas, opts, inner) {
       S.sunAz = stepped(sky.sun.azimuth); S.sunEl = stepped(sky.sun.altitude);
       S.moon = sky.moon ? { az: stepped(sky.moon.azimuth), el: stepped(sky.moon.altitude), illuminated: sky.illuminated ?? 1 } : null;
       const under = toHero(camera.eye);
-      core.stars.update({ date, lat: under.lat, lon: under.lon, sun: sky.sun, moon: sky.moon }, dirOf);
+      core.stars.update({ date, lat: under.lat, lon: under.lon, sun: sky.sun, moon: sky.moon, moonRadius: sky.moonRadius }, dirOf);
       S.sunTime = date; S.time = seconds; S.landingLight = S.sunEl < 0;
       if (known !== core.modules.length) {
         known = core.modules.length; lastDay = lastWind = undefined;
@@ -1042,7 +1063,7 @@ function pageSide(core, canvas, opts, inner) {
     },
     jumped() { core.cut(); prop.seconds = null; srGear = srGearT = null; srChute = 0; },
     snap() { inner.snap(); },
-    unsettled: () => [["objects", core.finished()], ["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
+    unsettled: () => [["objects", core.finished()], ["imagery", inner.imageryDone()], ["far shadow", terrain.farShadowDone()], ["skyline", surface?.shared.parts.city?.settled() ?? true], ["targets", !inner.rebuilding()], ["exposure", inner.steady() && inner.sinceCut() >= 12]].filter(([, ok]) => !ok).map(([id]) => id),
     settled: () => api.unsettled().length === 0,
     // Let the resize fence drain instead of filling the queue with redraws
     // at the previous resolution while a paused view settles.
@@ -1073,6 +1094,8 @@ function pageSide(core, canvas, opts, inner) {
       if (env && w !== undefined) { env.set({ wet: w, puddles: Math.max(0, 2 * w - 1) }); core.cut(); }
       return env?.wet ?? 0;
     },
+    /** The display transform (post.js): 0 the camera's, 3 the light before it, for tools/city/tone.py. */
+    setTonemap(id) { S.tonemap = id; },
     /** The sky of a report (gfx/flight-renderer.js heroSky): the clouds' state and the haze. */
     setSky({ clouds, mie }) { if (clouds) core.clouds.setWeather(clouds); if (mie !== undefined) S.mie = mie; inner.snap(); },
     /** "hero": this renderer's own state (exposure, the light in use, sizes, GPU errors), for checks. */

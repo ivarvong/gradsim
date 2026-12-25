@@ -19,9 +19,10 @@
 //                                            and relighting literature it cites); here it is applied and the skylight hue removed
 import { makeGroundAt, CLIP_S0 } from "./ground-at.js";
 import { terrainMaps } from "./terrain-maps.js";
+import { EARTH_R } from "./data/frame.js";
 import { shader, tex, fullscreenPipeline } from "./gpu.js";
 import { FRAME_WGSL } from "./shaders/common.js";
-import { MAT } from "./lighting.js";
+import { MAT, CITY_L } from "./lighting.js";
 import { createTileCache, createPageTable, webpSource, wantedTiles } from "./world/ground-tiles.js";
 import { SLOPE_RANGE } from "./world/ground-detail.js";
 import { clipGrid, drawGrid, groundFootprint } from "./clip-grid.js";
@@ -84,7 +85,38 @@ struct Terrain {
   rinv: vec4f,        // 1 / region width, 1 / region depth, detail tile size (texels), cracks layer
   clip: array<vec4f, 12>,   // level centre x, z, spacing, 0
 ${GLOBE_UNIFORM_FIELDS}
+  city: vec4f,        // a city's street-level sky (world.json citysky): x0, z0 of sample (0,0), 1/dx, 1/dz; all 0: no city here
+  city2: vec4f,       // how lit its streets are, 0..1; the lamps' strength; -, -
 }`;
+
+/**
+ * The photograph's pyramid for another pass (a city's roofs: bake/nyc_ground.py holds them at their true place). `group`: the bind group the
+ * pass gives it (terrain.photo.layout / .group). roofPhoto(xz, dpdx(xz), dpdy(xz)): linear albedo, a = 1 where there is a photograph.
+ */
+export const PHOTO_WGSL = (group) => /* wgsl */`
+struct PhotoU { bounds: vec4f, vt: vec4f, vt2: vec4f, match0: vec4f, match1: vec4f, page: vec4f }
+@group(${group}) @binding(0) var<uniform> PH: PhotoU;
+@group(${group}) @binding(1) var photoPageT: texture_2d<u32>;
+@group(${group}) @binding(2) var photoT: texture_2d_array<f32>;
+@group(${group}) @binding(3) var photoS: sampler;
+fn roofPhoto(xz: vec2f, gx: vec2f, gy: vec2f) -> vec4f {
+  let uvR = (xz - PH.bounds.xy) * PH.bounds.zw;
+  if (PH.vt2.w < 0.5 || any(uvR < vec2f(0.0)) || any(uvR > vec2f(0.999999))) { return vec4f(0.0); }
+  // The footprint's minor axis, as the terrain takes it.
+  let a = dot(gx, gx); let b = dot(gx, gy); let c = dot(gy, gy); let m = 0.5 * (a + c); let q = sqrt(max(0.25 * (a - c) * (a - c) + b * b, 0.0));
+  let fp = sqrt(max(m - q, max(1e-6, (m + q) / 64.0)));
+  let pm = i32(PH.page.x); let k = clamp(i32(clamp(ceil(log2(PH.vt2.z / fp)), 0.0, PH.vt.w)), 0, pm); let n = 1 << u32(k);
+  let e = textureLoad(photoPageT, min(vec2i(uvR * f32(n)), vec2i(n - 1)), pm - k).r;
+  let layer = i32(e & 1023u) - 1; if (layer < 0) { return vec4f(0.0); }
+  let ts = f32(1u << ((e >> 10u) & 15u)); let f = fract(uvR * ts); let s = PH.bounds.zw * ts * PH.vt.xy * PH.vt2.xy;
+  var dx = gx * s; var dy = gy * s;
+  let ldx = length(dx / PH.vt2.xy); let ldy = length(dy / PH.vt2.xy); let big = max(ldx, ldy); let lim = max(min(ldx, ldy), 1.0) * 6.0;
+  if (big > lim) { let r = lim / big; if (ldx > ldy) { dx *= r; } else { dy *= r; } }
+  var o = textureSampleGrad(photoT, photoS, (PH.vt.z + f * PH.vt.xy) * PH.vt2.xy, layer, dx, dy).rgb;
+  o = max(o - PH.match0.rgb, vec3f(0.0)) * PH.match1.rgb; let l = dot(o, vec3f(0.2126, 0.7152, 0.0722));
+  return vec4f(max(mix(vec3f(l), o, PH.match0.w), vec3f(0.0)), 1.0);
+}
+`;
 
 // The height function, shared by the clipmap vertex shader and the far-shadow march.
 export const HEIGHT_WGSL = /* wgsl */`
@@ -454,6 +486,7 @@ fn shellClear(xz: vec2f) -> f32 { return select(1.0, smoothstep(F.craft.z * 0.45
 @group(2) @binding(1) var derFineT: texture_2d<f32>;
 @group(2) @binding(2) var derFarT: texture_2d_array<f32>;
 @group(2) @binding(3) var derShellT: texture_2d<f32>;
+@group(2) @binding(4) var citySkyT: texture_2d<f32>;   // the share of the sky a point of a city's streets sees (bake/nyc_ground.py citysky), and its street light / 51 lux
 @group(2) @binding(5) var farColorT: texture_2d_array<f32>;
 @group(2) @binding(6) var pageT: texture_2d<u32>;
 @group(2) @binding(7) var imgA: texture_2d_array<f32>;
@@ -514,7 +547,22 @@ struct VOut {
   // +-900 m (a 4 km noise), so no rectangle shows from altitude. wA <= wR: the far field is wanted wherever wA < 1.
   let wA = smoothstep(0.0, 2500.0, insideBox(xz, T.bounds) - 400.0 + (fbm(xz / 4000.0) - 0.5) * 1800.0) * wR;
   var farS: FarS;
-  if (wA < 1.0) { farS = farSurface(xz, gx, gy, i.h); }
+  if (wA < 1.0) {
+    farS = farSurface(xz, gx, gy, i.h);
+    // Round a city the far field is suburb to the horizon, which a colour a pixel of 500 m draws as bands of sand: roofs and the trees between them, as fine as the pixel
+    // can hold, about that colour's own lightness and greyer. CHOSEN against the photographs' far fields (tools/city).
+    if (T.city.z != 0.0) {
+      let ga = max(length(gx), 1e-3); let gb = max(length(gy), 1e-3); let fp = pow(min(ga, gb), 0.7) * pow(max(ga, gb), 0.3); var m = 0.0; var s = 45.0;
+      for (var k = 0; k < 5; k++) { m += (1.0 - smoothstep(0.35, 1.3, fp / s)) * (vnoise(xz / s + f32(k) * 17.3) - 0.5); s *= 2.4; }
+      let l = luma(farS.albedo); let town = mix(vec3f(l), farS.albedo, 0.15) * mix(vec3f(0.29, 0.275, 0.26), vec3f(0.23, 0.24, 0.265), smoothstep(9000.0, 22000.0, length(xz - F.camPos.xz)));
+      // What stands up in a suburb breaks its colour into grains as wide as they are high, however low the eye: a noise in the eye's own angles, three pixels a grain.
+      let rel = vec3f(xz.x, i.h, xz.y) - F.camPos.xyz; let run = max(length(rel.xz), 1.0); let grain = exp2(ceil(log2(F.proj.y * 6.0 / F.res.y)));
+      let eyeAt = vec2f(atan2(rel.x, rel.z), atan2(rel.y, run)) / grain; let near = smoothstep(0.2, 0.05, -rel.y / run);
+      let g1 = vnoise(eyeAt * vec2f(1.0, 1.5) + 400.0) - 0.5; let g2 = vnoise(eyeAt * vec2f(0.7, 0.9) + 900.0) - 0.5;
+      m = mix(m, 0.12 * m + 0.85 * g1 + 0.45 * g2, near) + 0.3 * near * smoothstep(0.26, 0.45, g1);
+      farS.albedo = mix(town * exp2(1.7 * m) * mix(vec3f(0.92, 1.0, 0.95), vec3f(1.02, 1.0, 1.02), smoothstep(-0.35, 0.35, m)), min(farS.albedo, vec3f(0.07, 0.08, 0.09)), farS.water);
+    }
+  }
   var slope = farS.slope;
   if (wR > 0.0) {
     var sr = textureSampleLevel(derRegionT, linC, ((xz - T.region.xy) * T.region.zw + 0.5) / T.sizes.xy, 0.0).rg;
@@ -587,6 +635,7 @@ struct VOut {
   if (SHELL_DRAWN < 0.5) {
     // veg/ owns what grows, this file the ground (README): under the crowns, leaf litter in deep shade.
     fol = smoothstep(0.35, 0.75, cover) * (1.0 - inWater);
+    if (T.city.z != 0.0) { fol = 0.0; }          // (a city's photograph already shows the ground under its trees)
     let lit = vec3f(0.085, 0.060, 0.038) * (0.7 + 0.6 * vnoise(xz * 0.9)) * (0.8 + 0.4 * vnoise(xz * 0.13));
     // (veg/edge.js: the forest thins out across the photograph's hand-off to the far field, wC; so does its floor.)
     albedo = mix(albedo, lit, fol * 0.9 * wC);
@@ -824,7 +873,24 @@ struct VOut {
     albedo = mix(albedo, base, ground);
     rough = mix(rough, r2, ground);
     bump += ds * ground;
-    if (puddle > 0.5) { slope *= 1.0 - puddle; }
+      if (puddle > 0.5) { slope *= 1.0 - puddle; }
+  }
+  // In a city the ground is lit as the walls about it are (lighting.js MAT.city): by the part of the sky the street leaves open, and by the
+  // sunlit walls for the rest. With the sky alone a street in shade came out black and blue.
+  // By night the pavement gives back the street lamps' light (setCityLight): RT2.b holds the square root of L / (albedo CITY_L).
+  var open = 0.0;
+  if (T.city.z != 0.0 && matId == ${MAT.default}.0) {
+    let cs = ((xz - T.city.xy) * T.city.zw + 0.5) / vec2f(textureDimensions(citySkyT));
+    if (all(cs > vec2f(0.0)) && all(cs < vec2f(1.0))) {
+      let c = textureSampleLevel(citySkyT, linC, cs, 0.0).rg; open = c.r; matId = ${MAT.city}.0; let noon = smoothstep(0.55, 0.85, F.sunDir.y); albedo *= mix(mix(vec3f(1.24, 1.13, 0.92), mix(vec3f(1.22, 1.11, 0.93), vec3f(1.05, 1.03, 1.02), noon), smoothstep(0.4, 0.85, open)), vec3f(1.0), inWater);          // (asphalt and dust are warmer than the photograph's shaded streets)
+      { let l = luma(albedo); albedo = mix(vec3f(max(albedo.r, l), albedo.g, min(albedo.b, (0.93 + 0.06 * noon) * l)), albedo, max(inWater, smoothstep(1.03, 1.12, albedo.g / max(albedo.r, 1e-4)))); }          // (no paving is blue: that is the sky's light in the shade the photograph was taken with)
+      // The ground picture is a metre to the pixel at best: near at hand a lawn or a square has its own patches, worn grass and mended asphalt, open lawns out to 2.5 km (CHOSEN).
+      if (dist < 2600.0) { albedo *= 1.0 + (1.0 - inWater) * (smoothstep(2600.0, 1400.0, dist) * smoothstep(0.85, 0.97, open) * (0.45 * (vnoise(xz * 0.28 + 9.0) - 0.5) + 0.3 * (vnoise(xz * 0.1 + 3.0) - 0.5)) + smoothstep(1500.0, 600.0, dist) * (0.5 * (vnoise(xz * 0.9) - 0.5) + 0.3 * (vnoise(xz * 0.28 + 9.0) - 0.5)) + smoothstep(320.0, 90.0, dist) * (0.4 * (vnoise(xz * 3.3 + 21.0) - 0.5) + smoothstep(120.0, 30.0, dist) * 0.4 * (vnoise(xz * 11.0 + 5.0) - 0.5))); }
+      // (Far off the houses that hide a street are not drawn: city-streets.js has the same share.)
+      let seen = mix(1.0, min(1.0, 0.03 + 1.6 * max(F.camPos.y - i.h, 0.0) / max(dist, 1.0)), smoothstep(3500.0, 9000.0, dist));
+      let lux = c.g * 51.0 * 2.8 * T.city2.y * T.city2.x * (1.0 - inWater) * seen;
+      if (lux > 0.0) { param = sqrt(lux / (3.14159 * ${CITY_L}.0)); albedo *= mix(vec3f(1.0), vec3f(1.13, 0.98, 0.8), T.city2.x); }
+    }
   }
   let Nl = normalize(vec3f(-(slope.x + bump.x), 1.0, -(slope.y + bump.y)));
   // Turned from the local vertical at xz to the camera's axes (identity within 20 km; 2.7 degrees at 300 km).
@@ -832,7 +898,7 @@ struct VOut {
   var o: GOut;
   o.albedo = vec4f(albedo, rough);
   o.normal = vec4f(N, matId);
-  o.mat = vec4f(0.0, occ, param, 0.0);
+  o.mat = vec4f(0.0, occ, param, open);
   o.motion = vec4f(motionOf(i.cur, i.prev), 0.0, 0.0);
   return o;
 }`;
@@ -892,8 +958,16 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const derFineT = up("der fine", "rg16float", Fi.cols, Fi.rows, maps.derFine, 4);
   const derShellT = up("der shell", "rg16float", C.cols, C.rows, maps.derShell, 4);
 
+  // The street-level sky of a region that has one (world.city, data/world.js), else one open texel that nothing reads.
+  const K = world.city, citySkyT = tex(gpu, "city sky", "rg8unorm", K?.cols ?? 1, K?.rows ?? 1, "sc");
+  const setCityLight = (light) => {
+    const n = K ? K.rows * K.cols : 1, d = new Uint8Array(2 * n); for (let i = 0; i < n; i++) { d[2 * i] = K ? K.values[i] : 255; d[2 * i + 1] = light?.[i] ?? 0; }
+    device.queue.writeTexture({ texture: citySkyT }, d, { bytesPerRow: 2 * citySkyT.width }, [citySkyT.width, citySkyT.height]);
+  };
+  setCityLight(null);
+
   // Uniform.
-  const TU = new Float32Array(4 * (U.clip + 12 + far.uniforms.length));
+  const uCity = U.clip + 12 + far.uniforms.length, TU = new Float32Array(4 * (uCity + 2));
   const set = (k, v) => TU.set(v, k * 4);
   set(0, [R.x0, R.z0, 1 / R.dx, 1 / R.dz]); set(1, [Fi.x0, Fi.z0, 1 / Fi.dx, 1 / Fi.dz]);   // 2 and 4: parking (attach)
   set(3, [C.x0, C.z0, 1 / C.dx, 1 / C.dz]); set(2, [0, 0, 0, 0]); set(4, [0, 0, 0, 0]);
@@ -909,6 +983,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   set(U.farGain, [mg[0] * 0.55, mg[1] * 0.55, mg[2] * 0.55, I.albedoScale]);
   set(U.photo0, [...I.match.haze, I.match.saturation]); set(U.photo1, [...I.match.gain, I.match.earth]);
   far.uniforms.forEach((u, k) => set(U.clip + 12 + k, u));
+  if (K) set(uCity, [K.x0, K.z0, 1 / K.dx, 1 / K.dz]);
   set(U.seas, [0, 0, 0, 0]); set(U.env, [0, 0, 0, 0]); set(U.wfield2, [1, 0, 0, 0]);
   const tbuf = device.createBuffer({ size: TU.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const MU = new Float32Array(MAX_MATERIALS * 24);
@@ -968,7 +1043,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const bgl1 = heightLayout(GPUShaderStage.VERTEX), bgl1F = heightLayout(FR);
   const fEntry = (binding) => ({ binding, visibility: FR, texture: {} });
   const arr = (binding) => ({ binding, visibility: FR, texture: { viewDimension: "2d-array" } });
-  const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 3].map(fEntry), arr(2), arr(5), { binding: 6, visibility: FR, texture: { sampleType: "uint" } }, arr(7), arr(8), arr(9),
+  const bgl2 = device.createBindGroupLayout({ entries: [...[0, 1, 3, 4].map(fEntry), arr(2), arr(5), { binding: 6, visibility: FR, texture: { sampleType: "uint" } }, arr(7), arr(8), arr(9),
     { binding: 10, visibility: FR, sampler: {} }, { binding: 11, visibility: FR, sampler: {} }, { binding: 12, visibility: FR, buffer: {} }, fEntry(13), { binding: 14, visibility: FR, sampler: {} },
     { binding: 15, visibility: FR, texture: { sampleType: "uint" } }, { binding: 16, visibility: FR, texture: { sampleType: "unfilterable-float" } }, fEntry(17)] });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bgl2] });
@@ -996,13 +1071,17 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   const rebind = () => {
     hEntries = [{ binding: 0, resource: { buffer: tbuf } }, { binding: 1, resource: regionT.createView() }, { binding: 2, resource: fineT.createView() }, { binding: 3, resource: far.heights.createView({ dimension: "2d-array" }) }, { binding: 4, resource: canopyT.createView() }, { binding: 5, resource: linC }, { binding: 6, resource: S.wfieldView }];
     g1 = device.createBindGroup({ layout: bgl1, entries: hEntries }); g1F = device.createBindGroup({ layout: bgl1F, entries: hEntries });
-    const views = [derRegionT, derFineT, far.slopes, derShellT, null, far.colour].map((t) => t?.createView(t.depthOrArrayLayers > 1 || t === far.slopes || t === far.colour ? { dimension: "2d-array" } : undefined));
+    const views = [derRegionT, derFineT, far.slopes, derShellT, citySkyT, far.colour].map((t) => t?.createView(t.depthOrArrayLayers > 1 || t === far.slopes || t === far.colour ? { dimension: "2d-array" } : undefined));
     g2 = device.createBindGroup({ layout: bgl2, entries: [...views.map((v, k) => ({ binding: k, resource: v })).filter((e) => e.resource),
       { binding: 6, resource: S.pages ? S.pages.view : dummy("r32uint") }, { binding: 7, resource: S.photo ? S.photo.view : dummy("rgba8unorm-srgb", "2d-array") },
       { binding: 8, resource: S.mats ? S.mats.view : dummy("rgba8unorm", "2d-array") }, { binding: 9, resource: S.detailView },
       { binding: 10, resource: aniso }, { binding: 11, resource: rep }, { binding: 12, resource: { buffer: mbuf } }, { binding: 13, resource: far.detail.createView() }, { binding: 14, resource: far.wrapS },
       { binding: 15, resource: S.park?.idx ?? dummy("r32uint") }, { binding: 16, resource: S.park?.lots ?? dummy("rgba32float") }, { binding: 17, resource: S.park?.cells ?? dummy("rgba8unorm") }] });
   };
+  const photoU = device.createBuffer({ label: "photo for others", size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const photoLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FR, buffer: {} }, { binding: 1, visibility: FR, texture: { sampleType: "uint" } }, arr(2), { binding: 3, visibility: FR, sampler: {} }] });
+  const photo = { layout: photoLayout, group: null };
+  const photoLayers = world.city ? FIT.cityPhoto : FIT.photo;
   const setPyramids = () => {
     const caches = [S.photo, S.mats].filter(Boolean);
     S.pages = caches.length ? createPageTable(gpu, [S.photo ?? S.mats, S.mats ?? S.photo]) : null;
@@ -1012,6 +1091,9 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     TU[U.env * 4 + 2] = S.pages ? S.pages.maxLevel : 0;
     S.pages?.update(true);
     rebind();
+    const u = (k) => TU.subarray(k * 4, k * 4 + 4);
+    device.queue.writeBuffer(photoU, 0, new Float32Array([bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1]), ...u(U.vt), ...u(U.vt2), ...u(U.photo0), ...u(U.photo1), TU[U.env * 4 + 2], 0, 0, 0]));
+    photo.group = device.createBindGroup({ layout: photoLayout, entries: [{ binding: 0, resource: { buffer: photoU } }, { binding: 1, resource: S.pages ? S.pages.view : dummy("r32uint") }, { binding: 2, resource: S.photo ? S.photo.view : dummy("rgba8unorm-srgb", "2d-array") }, { binding: 3, resource: aniso }] });
   };
   setPyramids();
 
@@ -1038,7 +1120,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
   return {
     /** The box of the instanced trees ([x0, y0, z0, x1, y1, z1] in W, or null): no canopy shell inside it. */
     setTreeBox,
-    bounds, groundAt, far, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
+    bounds, groundAt, far, photo, farShadowT, uniformBuffer: tbuf, heightLayout: bgl1, get heightGroup() { return g1; },
     /** The height textures' bind group entries 0..5 (HEIGHT_WGSL's bindings), for a pass of another file (skyvis.js). */
     get heightEntries() { return hEntries.filter((e) => e.binding <= 5); },
     farMap: [bounds[0], bounds[1], 1 / (bounds[2] - bounds[0]), 1 / (bounds[3] - bounds[1])],
@@ -1049,7 +1131,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
     farShadowDone: () => farTile >= 64 && far.settled() && (settled() || ++waited > 1500),
     /** The photograph's pyramid: the 0.6 m KTX2 pyramid when a source was attached (world/ground.js), else the old WebP imagery. Resolves when the first view's tiles are in. */
     async loadImagery() {
-      if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: FIT.photo, label: "photo (webp)" }); setPyramids(); }
+      if (!S.photo) { S.photo = createTileCache(gpu, webpSource(I), { layers: photoLayers, label: "photo (webp)" }); setPyramids(); }
       const t0 = performance.now();
       while ((updates < 2 || !settled()) && performance.now() - t0 < 90000) await new Promise((r) => setTimeout(r, 50));
       onProgress(`imagery ${JSON.stringify(S.photo.stats())}`);
@@ -1062,7 +1144,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
      */
     attach({ photo, materials, detail, table, cracksLayer, tier, parking } = {}) {
       if (parking) { S.park = parking; const g = parking.grid; set(2, [g[0], g[1], 1 / g[2], 1]); set(4, [g[3], g[4], 0, 0]); }
-      if (photo) S.photo = createTileCache(gpu, photo, { layers: photo.block ? 448 : FIT.photo, label: "photo" });
+      if (photo) S.photo = createTileCache(gpu, photo, { layers: photo.block ? 448 : photoLayers, label: "photo" });
       if (materials) S.mats = createTileCache(gpu, materials, { layers: FIT.materials, label: "materials" });
       if (detail) { S.detailView = detail.view; TU[U.rinv * 4 + 2] = detail.size; }
       if (cracksLayer !== undefined) TU[U.rinv * 4 + 3] = cracksLayer;
@@ -1080,6 +1162,8 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       S.wfieldView = f.view; set(U.wfield, [f.x0, f.z0, 1 / f.dx, 1 / f.dz]); TU[U.wfield2 * 4] = f.size; TU[U.wfield2 * 4 + 1] = 1; TU[U.env * 4 + 3] = 1;
       rebind();
     },
+    /** A city's street light on the ground (world/city-streets.js lightGrid: a byte a node of world.city, a fifth of a lux a step), and how much of it is on. */
+    setCityLight, setCityNight(v, strength = 1) { TU[(uCity + 1) * 4] = v; TU[(uCity + 1) * 4 + 1] = strength; },
     /** The view the streaming follows: { eye, pixel (radians a pixel), planes }. Without it the eye alone is used. */
     setView(v) { S.view = v; },
     stats: () => ({ photo: S.photo?.stats() ?? null, materials: S.mats?.stats() ?? null }),
@@ -1089,7 +1173,7 @@ export async function createTerrain(gpu, frameBuffer, shadowFrameBuffers, world,
       updates++;
       // A post every 1.5 thousandths of the height (a pixel and a half straight down at 1080 lines), from 1,500 m up.
       const up = cam[1] - 1500; skipped = Math.max(0, Math.floor(Math.log2(Math.max(1, up * 0.0015 / CLIP_S0))));
-      const horizon = Math.sqrt(2 * 6371e3 * Math.max(cam[1], 1));
+      const horizon = Math.sqrt(2 * EARTH_R * Math.max(cam[1], 1));
       nLevels = Math.min(CLIP_LEVELS, CLIP_LEVELS - skipped + (horizon > 480e3 ? 1 : 0));
       if (far.update) {
         const { lat0, lon0, mNorth, mEast } = world.frame;

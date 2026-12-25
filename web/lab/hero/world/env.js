@@ -9,7 +9,7 @@ export function createEnv(ctx) {
   const w = (Q.get("wind") ?? "").split(",").map(Number);
   const lon0 = ctx.frame?.lon0 ?? -73.7;
   const env = {
-    wind: { dir: Number.isFinite(w[0]) && Q.has("wind") ? w[0] : 250, speed: Number.isFinite(w[1]) ? w[1] : 4, gust: Number.isFinite(w[2]) ? w[2] : 0.35 },
+    wind: { dir: Number.isFinite(w[0]) && Q.has("wind") ? w[0] : 250, speed: Number.isFinite(w[1]) ? w[1] : ctx.world?.city ? 6.5 : 4, gust: Number.isFinite(w[2]) ? w[2] : 0.35 },
     /** Unit vector the wind blows TOWARD, in W (x east, z south), and the speed at 10 m. */
     windTo: [0, 0], wet: num("wet", 0), puddles: num("puddles", num("wet", 0)),
     date: Q.has("date") ? new Date(Q.get("date")) : null,

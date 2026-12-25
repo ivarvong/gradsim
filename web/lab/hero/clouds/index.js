@@ -62,7 +62,7 @@ struct CloudU {
   pad: vec4f,            // skin samples after entering a cloud, share of a fresh sample in the resolve, skin step / distance, crepuscular ray strength
   prof: vec4f,           // liquid water with height above the base: density (z / x)^y, clamped to [z, w]; x 0: the old 0.75..1 ramp
   far: vec4f,            // x: scale of the distances at which the small clouds thin out (0: off); y: history pixels per march texel each way (2 quarter, 4 sixteenth); z: transmittance at which the march stops; w: lit steps per surface normal
-  lit: vec4f,            // x: lit steps one look toward the sun serves behind the skin; y: lit steps in a cloud that each take their own; spare
+  lit: vec4f,            // x: lit steps one look toward the sun serves behind the skin; y: lit steps in a cloud that each take their own; z: 1 under a deck over a city
   opt: vec4f,            // WIP levers, 0 = off: x rim look-ahead from the pixel footprint through the fine field (r46 sticker rims); y coarse-first clear-air search, z its margin m; w fine light steps (4)
 }`;
 
@@ -1007,7 +1007,8 @@ struct RayQueue { count: atomic<u32>, rays: array<vec4u> }
       let ap = apLut(apT, linC, uv, t);
       let far = smoothstep(6000.0, 20000.0, t);
       let inFar = skyS.rgb * clamp((1.0 - luma(Ta)) / max(1.0 - skyS.a, 1e-3), 0.0, 1.0);
-      let inS = mix(ap.rgb, inFar, far);
+      // Over a city (update's under): the air below a closed deck is in its shade, as the ground's own air is (the composite's rays), so the two meet at the horizon.
+      let inS = mix(ap.rgb, inFar, far) * (1.0 - 0.31 * CU.lit.z * far);
       let gain = T * (1.0 - Tstep);
       L += T * Ta * Sint + gain * inS;
       if (front < 0.0) { front = t; }
@@ -1346,7 +1347,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
   if (depthView) resize({ depthView, hdrView, width, height });
 
   const RAD = Math.PI / 180;
-  function update({ eye, seaY, time, sun, tanY = 0.364 }, prof) {
+  function update({ eye, seaY, time, sun, tanY = 0.364, under = 0 }, prof) {
     const alt = eye[1] - seaY;
     // Wind: meteorological "from" direction, degrees true; W is x east, z south.
     const to = (state.wind[0] + 180) * RAD, wdir = [Math.sin(to), -Math.cos(to)];
@@ -1391,7 +1392,7 @@ export async function createClouds(gpu, frameBuffer, atmo, { depthView, hdrView 
     CUf.set([Qd.skin, Qd.blend, 1.5 * 2 * tanY / (hh / 2), Qd.rays], 64);
     CUf.set(Qd.lwc, 68);
     CUf.set([Qd.thin, Qd.hf, Qd.tEnd, Qd.nrmEvery], 72);
-    CUf.set([Qd.lightEvery, Qd.lightSkin, 0, 0], 76);
+    CUf.set([Qd.lightEvery, Qd.lightSkin, under * (state.deck > 0.001 && alt < state.deckBase ? 1 : 0), 0], 76);
     CUf.set([Qd.rimFine, Qd.coarseFirst, Qd.fineMargin, Qd.lightFine], 80);
     device.queue.writeBuffer(cuBuf, 0, CUf);
     planVolume([eye[0] - adv[0], eye[2] - adv[1]], hBot, hTop, sun);

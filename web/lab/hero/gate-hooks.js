@@ -22,6 +22,7 @@
 //      "pipeline"  the hero's targets and what it renders with.
 //      "shadows"   the hero's cascades and light.
 //    Anything else is the renderer's own inspect.
+import { EARTH_R } from "./data/frame.js";
 import { at as stationAt, GLARE, COMPASS, glareWL, screenBaseFS, topWL, EYE_STATION } from "../../aircraft/c172-geometry.js";
 import { papiColour } from "../../aids.js";
 import { formatBlock, textureBytes } from "../../gfx/gpu-ledger.js";
@@ -30,7 +31,6 @@ export { formatBlock, textureBytes };
 /** Whether a view has the airframe in it: "eye" is the pilot's eye with no airplane round it. The eye sits inside the cabin there, so whatever was drawn showed as slabs of it cut by the near plane. */
 export const airframeIn = (mode, fs) => !!fs && mode !== "eye";
 
-const EARTH_R = 6371000;   // shaders/common.js EARTH_R: curve()
 
 // ---- 1. GPU counters -------------------------------------------------------------------------------------------------
 
