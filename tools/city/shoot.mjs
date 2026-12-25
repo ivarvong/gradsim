@@ -24,13 +24,15 @@ async function shoot(v) {
   sim.set({ lat: v.lat, lon: v.lon, h: v.h, ref: "ellipsoid", bearing: v.bearing, elevation: v.el, fov: v.fov, t: v.t, paused: true });
   sim.weather({ clouds: v.weather?.clouds ?? null, vis: v.weather?.vis ?? v.vis ?? null });
   if (v.layers) for (const [id, on] of Object.entries(v.layers)) sim.layer(id, on);
+  // A new view's picture is the mean of its first frames, the first six read softly (post.js TAA): what a person standing still sees is there after
+  // some forty, two thirds of a second. At 16 a view of Midtown had a tenth less detail than it keeps, and lighter blacks.
   let n = 0, waiting = [];
   for (;;) {
     page.frames(1, v.ms ?? (waiting.length === 1 && waiting[0] === "exposure" ? 250 : 0.01)); n++;          // nothing left but the eye: let it have its seconds
     await gpu.queue.onSubmittedWorkDone(); await wait(1);
     waiting = unsettled(); if (process.env.VERBOSE) { const g = sim.inspect("hero").gpuSample; log("  frame", n, waiting.join(), g ? Object.entries(g.passes).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, q]) => k + " " + q.toFixed(0)).join(", ") : ""); }
-    if (n >= (v.frames ?? 16) && !waiting.length) break;
-    if (n >= (v.most ?? 60)) break;
+    if (n >= (v.frames ?? 40) && !waiting.length) break;
+    if (n >= (v.most ?? 70)) break;
   }
   writePng(`${out}/${v.id}.png`, await readTexture(gpu, $("scene").gpuContext.getCurrentTexture()));
   if (process.argv.includes("--log")) { sim.tonemap(3); page.frames(1, 0.01); await gpu.queue.onSubmittedWorkDone(); writePng(`${out}/${v.id}.log.png`, await readTexture(gpu, $("scene").gpuContext.getCurrentTexture())); sim.tonemap(0); }
